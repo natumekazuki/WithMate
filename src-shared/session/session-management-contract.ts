@@ -39,7 +39,13 @@ const page = {
   offset: z.number().int().min(0).optional(),
   limit: z.number().int().min(1).max(100).optional(),
 };
-const provider = z.enum(["codex", "copilot", "claude", "opencode"]);
+const provider = z.enum([
+  "codex",
+  "copilot",
+  "claude",
+  "opencode",
+  "antigravity",
+]);
 const child = z
   .object({
     requestId: id,

@@ -362,7 +362,8 @@ export function buildSessionContextTelemetryProjection(
     summaryLabel: `${telemetry.currentTokens.toLocaleString("en-US")} / ${telemetry.tokenLimit.toLocaleString("en-US")}`,
     currentTokensLabel: telemetry.currentTokens.toLocaleString("en-US"),
     tokenLimitLabel: telemetry.tokenLimit.toLocaleString("en-US"),
-    messagesLengthLabel: telemetry.messagesLength.toLocaleString("en-US"),
+    messagesLengthLabel:
+      telemetry.messagesLength?.toLocaleString("en-US") ?? "-",
     systemTokensLabel: telemetry.systemTokens?.toLocaleString("en-US") ?? "-",
     conversationTokensLabel:
       telemetry.conversationTokens?.toLocaleString("en-US") ?? "-",

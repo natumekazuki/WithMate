@@ -305,7 +305,7 @@ export type SessionContextTelemetry = {
   updatedAt: string;
   tokenLimit: number;
   currentTokens: number;
-  messagesLength: number;
+  messagesLength?: number;
   systemTokens?: number;
   conversationTokens?: number;
   toolDefinitionsTokens?: number;

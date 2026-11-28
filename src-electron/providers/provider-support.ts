@@ -26,6 +26,7 @@ type ResolveProviderAdapterArgs = {
   copilotAdapter: ProviderTurnAdapter;
   claudeAdapter: ProviderTurnAdapter;
   opencodeAdapter: ProviderTurnAdapter;
+  antigravityAdapter: ProviderTurnAdapter;
 };
 
 /** 指定プロバイダーの利用枠取得に必要な設定とアダプターを供給する。 */
@@ -53,6 +54,7 @@ const PROVIDER_ADAPTER_KEYS = {
   copilot: "copilotAdapter",
   claude: "claudeAdapter",
   opencode: "opencodeAdapter",
+  antigravity: "antigravityAdapter",
 } as const;
 
 /** 実行アダプターに登録済みのプロバイダー ID かを判定する。 */

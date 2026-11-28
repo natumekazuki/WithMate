@@ -26,6 +26,7 @@ type MainProviderFacadeDeps = {
   copilotAdapter: ProviderTurnAdapter;
   claudeAdapter: ProviderTurnAdapter;
   opencodeAdapter: ProviderTurnAdapter;
+  antigravityAdapter: ProviderTurnAdapter;
   /** 指定した Session とプロバイダーの組に対する実行権限を失効させる。 */
   revokeProviderExecution?(sessionId: string, providerId: string): void;
   /** アプリで発行したプロバイダー実行権限をすべて失効させる。 */
@@ -73,6 +74,7 @@ export class MainProviderFacade {
       copilotAdapter: this.deps.copilotAdapter,
       claudeAdapter: this.deps.claudeAdapter,
       opencodeAdapter: this.deps.opencodeAdapter,
+      antigravityAdapter: this.deps.antigravityAdapter,
     });
   }
 
@@ -118,6 +120,7 @@ export class MainProviderFacade {
       this.deps.copilotAdapter.invalidateAllSessionThreads(),
       this.deps.claudeAdapter.invalidateAllSessionThreads(),
       this.deps.opencodeAdapter.invalidateAllSessionThreads(),
+      this.deps.antigravityAdapter.invalidateAllSessionThreads(),
     ]);
   }
 }

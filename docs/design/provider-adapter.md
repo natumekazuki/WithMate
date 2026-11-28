@@ -21,12 +21,13 @@ WithMate では provider 実行境界を Main Process に置く。
 
 ## Current Runtime
 
-runtimeはshared contractの上に次の4 adapterを持つ。
+runtimeはshared contractの上に次のadapterを持つ。
 
 - `CodexAdapter`
 - `CopilotAdapter`
 - `ClaudeAdapter`
 - `OpenCodeAdapter`
+- `AntigravityAdapter`
 
 対応ProviderとAdapterの対応表は`src-electron/providers/provider-support.ts`を正本とし、capability、Coding Adapterの解決、Session launchで共有する。未知のProvider IDは実行前に明示的に拒否し、Codexへ置き換えない。AdapterのProvider指定を省略した場合だけCodexを既定とする。Sessionのproviderは作成時に固定し、model一覧の更新で変更しない。
 
@@ -46,6 +47,13 @@ Codexはitem IDと`commentary / partial_answer / final_answer`を保持し、com
 Main Processでは`MainProviderFacade`が通常turnのadapterを提供し、`SessionRuntimeService`が実行する。
 
 providerごとの差は次。
+
+- `AntigravityAdapter`
+  - 公式ACP TypeScript SDKのv1 bindingsで、公式CLIの`agy acp --process-per-session --sandbox`へ接続する。接続は各Turnが所有し、Windows Job Object／POSIX process groupで起動する。個人Google AI契約のnative応答を検査し、別認証や別Providerへfallbackしない。利用者のCLI側設定・許可規則はWithMateで書き換えない
+  - 一覧取得ではpromptを送らず、一覧専用Sessionだけでモデルを切り替えて各モデルのDepthを取得する。送信時も同じ設定APIの適用結果を照合する。既定モデルへの暗黙の置換はしない
+  - `session/new`または保存済みIDの`session/resume`に、そのTurnのCharacter等を含む共通system本文を`_meta.antigravity.systemPrompt.append`で渡す。追加rootと管理HTTP MCPも同じ要求で渡し、CLIの実行認可は接続の環境変数に限定する。`session/close`は会話履歴を削除しない
+  - `session/prompt`の終端と別に本文・思考・tool・plan更新を投影する。本文のACP chunkを最終回答だと推定しない。Cancelは現在の接続に送り、受信済み本文を保持する。`usage_update`のcontext情報とprompt応答のusageは別に扱い、契約残量は補わない
+  - `User`と`WithMate Auto Review`はnativeから届いた承認要求を既存の仲介で処理する。`Auto Run`の許可は提示された一回限りの選択肢に限定し、`Safety Focused`はnativeの`plan`で追加承認を拒否する。既存のnative設定が自動で許可／拒否した操作はWithMate承認の対象にできない。Codex相当のsandbox設定は公開しない
 
 - `CodexAdapter`
   - turnごとに公式Codex CLIの`app-server --listen stdio://`を起動し、`initialize` / `initialized`後に`thread/start`または保存済みIDの`thread/resume`、`turn/start`を実行する。native item / delta / usage通知からlive state、workspace snapshotを含むartifactを組み立てる
@@ -223,12 +231,12 @@ adapter 実行に必要な保存済み session context:
 
 GUI・MCP・CLIでは `Auto Run / Auto Review / User / Safety Focused` の同じ4択を公開する。承認方針と確認時の判断担当は、内部で `approvalMode` と `codexReviewer` に分けて保存・捕捉する。通常のSession作成・送信APIに権限上書き引数は追加しない。SandboxはCodexだけの独立設定であり、ApprovalによるOS隔離は保証しない。
 
-| Approval | Codex | Claude | Copilot | OpenCode |
-| --- | --- | --- | --- | --- |
-| Auto Run | `never`。nativeのSandbox・禁止規則を上書きしない | `bypassPermissions` ＋明示opt-in。SDKのdeny、hook、managed policyを維持 | 通常のpermission要求は `approve-once`。本人確認必須は手動へ、利用不能なら許可しない | native askへ `once`。native denyは上書きせず永続許可は発行しない |
-| Auto Review | `on-request` ＋native `auto_review` | `auto` のnative審査 | 適格な `on-request` を[WithMate仲介審査](withmate-auto-review.md)へ | 適格なnative askをWithMate仲介審査へ |
-| User | `on-request` ＋native `user` | `default`。現行どおりread-only以外を強制ask | SDKの確認要求を手動判断へ | native askを手動判断へ |
-| Safety Focused | `on-request` ＋native `user` で受けた実承認を拒否 | `default` でWithMateの強制askを追加せず、SDKの実承認を拒否 | SDKの通常read分類は通す。実ask、managed要求、readOnlyヒントだけのMCPは許可しない | native `permission.asked` を拒否。事前許可とdenyはnativeのまま |
+| Approval       | Codex                                             | Claude                                                                  | Copilot                                                                             | OpenCode                                                         |
+| -------------- | ------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Auto Run       | `never`。nativeのSandbox・禁止規則を上書きしない  | `bypassPermissions` ＋明示opt-in。SDKのdeny、hook、managed policyを維持 | 通常のpermission要求は `approve-once`。本人確認必須は手動へ、利用不能なら許可しない | native askへ `once`。native denyは上書きせず永続許可は発行しない |
+| Auto Review    | `on-request` ＋native `auto_review`               | `auto` のnative審査                                                     | 適格な `on-request` を[WithMate仲介審査](withmate-auto-review.md)へ                 | 適格なnative askをWithMate仲介審査へ                             |
+| User           | `on-request` ＋native `user`                      | `default`。現行どおりread-only以外を強制ask                             | SDKの確認要求を手動判断へ                                                           | native askを手動判断へ                                           |
+| Safety Focused | `on-request` ＋native `user` で受けた実承認を拒否 | `default` でWithMateの強制askを追加せず、SDKの実承認を拒否              | SDKの通常read分類は通す。実ask、managed要求、readOnlyヒントだけのMCPは許可しない    | native `permission.asked` を拒否。事前許可とdenyはnativeのまま   |
 
 Safety Focusedは承認不要の読取・nativeで既に許可された操作を止めず、実際に承認を求められれば読取／書込／shell等の種類にかかわらず拒否する。手動確認や自動審査は起動しない。一般の質問やその他の入力は承認と区別する。Copilot SDKの通常のpermission分類と、`promptRequest` や本人必須を示すmanaged／Assisted判定を区別する。Assisted通知の存在だけでは実確認ではなく、MCPの自己申告で実確認を許可しない。
 
@@ -240,14 +248,14 @@ Copilot／OpenCodeのAuto Reviewでは、委譲可能な承認要求を設定し
 
 新規の通常子（MCP／CLIの `create_child`）は、親の保存値や作成引数ではなく、呼出元の実行中Turnに捕捉された方針を使う。同一Providerの子には従来のApproval・Reviewer・Sandbox値を引き継ぐ。異なるProviderの子には、明示された4択の**承認要求への応答方針**を渡し、上表の宛先adapterで実行する。Codex・Claude・Copilot・OpenCode間の全12方向で同じ規則を使う。
 
-| 呼出元Turnの設定・条件 | 新規の異種子 |
-| --- | --- |
-| Auto Run／Safety Focused | それぞれ同じ方針を保存する。通常の実行や実承認は宛先のnativeルールに従い、権限を追加しない。 |
-| 明示User／Auto Review | Codex・Claudeならnative User／Auto Review。Copilot・OpenCodeなら明示マーカー付きで手動／WithMate仲介。仲介で審査できない場合は不許可にし、保存値は変えない。 |
-| 旧Copilot・OpenCodeの `on-request` でReviewer未指定 | 共通SettingsのOn/Offにかかわらず、Codex・Claudeの子は従来どおりnative User、仲介対応の子は未指定のまま。親を明示Userに変換しない。 |
-| Codex Sandbox | `danger-full-access` の親は異種に4択を渡せる。制限付きSandboxは非Codexに表せないので拒否。非CodexからCodexへは、親に保存された非適用の値を無視して `read-only` で開始する。 |
-| Copilotの選択済みCustom Agent | 捕捉した `customAgentName` が空白以外を含む場合、ツール制限を宛先で維持できるか確認できないため拒否する。名前から制限を推定せず、作成時の再探索・同名Agentへの置換はしない。 |
-| Provider固有の旧Approval（`untrusted`、Claudeの `accept-edits / dont-ask / plan`） | 共通方針に置き換えず拒否する。 |
+| 呼出元Turnの設定・条件                                                             | 新規の異種子                                                                                                                                                                 |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auto Run／Safety Focused                                                           | それぞれ同じ方針を保存する。通常の実行や実承認は宛先のnativeルールに従い、権限を追加しない。                                                                                 |
+| 明示User／Auto Review                                                              | Codex・Claudeならnative User／Auto Review。Copilot・OpenCodeなら明示マーカー付きで手動／WithMate仲介。仲介で審査できない場合は不許可にし、保存値は変えない。                 |
+| 旧Copilot・OpenCodeの `on-request` でReviewer未指定                                | 共通SettingsのOn/Offにかかわらず、Codex・Claudeの子は従来どおりnative User、仲介対応の子は未指定のまま。親を明示Userに変換しない。                                           |
+| Codex Sandbox                                                                      | `danger-full-access` の親は異種に4択を渡せる。制限付きSandboxは非Codexに表せないので拒否。非CodexからCodexへは、親に保存された非適用の値を無視して `read-only` で開始する。  |
+| Copilotの選択済みCustom Agent                                                      | 捕捉した `customAgentName` が空白以外を含む場合、ツール制限を宛先で維持できるか確認できないため拒否する。名前から制限を推定せず、作成時の再探索・同名Agentへの置換はしない。 |
+| Provider固有の旧Approval（`untrusted`、Claudeの `accept-edits / dont-ask / plan`） | 共通方針に置き換えず拒否する。                                                                                                                                               |
 
 子の作成はOS権限、native事前許可・禁止、管理者ルールや別Workspaceの設定を複製する操作ではない。宛先の強制deny・本人必須を上書きせず、OpenCode固有のSession移動・native subagent禁止も変えない。明示4択に写像できても上表の制限は独立して適用する。拒否時には子もlifecycle操作も作らない。作成済みの同一requestの再試行は受付済み設定を使う。通常送信（`enqueue`）は継承せず、宛先の保存設定を受付時に固定する。
 
@@ -319,7 +327,6 @@ turn 終了後の snapshot は provider outcome に対する enrichment であ�
 - `edit`: `before = 実行前 snapshot`, `after = 実行後本文`
 - `delete`: `before = 実行前 snapshot`, `after = null`
 - `ChangedFile.diffRows` は split diff viewer 向けに `add / edit / delete / modify / context` を持つ
-
 
 ## Streaming Policy
 

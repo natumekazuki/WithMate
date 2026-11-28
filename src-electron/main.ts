@@ -128,6 +128,7 @@ import { CodexAdapter } from "./providers/codex/codex-adapter.js";
 import { CopilotAdapter } from "./providers/copilot/copilot-adapter.js";
 import { ClaudeAdapter } from "./providers/claude/claude-adapter.js";
 import { OpenCodeAdapter } from "./providers/opencode/opencode-adapter.js";
+import { AntigravityAdapter } from "./providers/antigravity/antigravity-adapter.js";
 import {
   assertCapturedComposerAttachmentsAvailable,
   resolveComposerPreview,
@@ -571,6 +572,9 @@ const opencodeAdapter = new OpenCodeAdapter({
   ),
   /** OpenCode の診断イベントを Main のプロバイダーログに記録する。 */
   log: (input) => writeAppLog({ ...input, kind: "provider", process: "main" }),
+});
+const antigravityAdapter = new AntigravityAdapter({
+  appVersion: app.getVersion(),
 });
 const mainLogComposition = new MainLogComposition(writeAppLog, (error) =>
   appLogService.errorToLogError(error),
@@ -4170,6 +4174,7 @@ function requireMainProviderFacade(): MainProviderFacade {
       copilotAdapter,
       claudeAdapter,
       opencodeAdapter,
+      antigravityAdapter,
       /** 指定 Session とプロバイダーの組の実行バインディングだけを失効させる。 */
       revokeProviderExecution: (sessionId, providerId) =>
         agentRuntimeBindingRegistry.revokeProviderExecution(

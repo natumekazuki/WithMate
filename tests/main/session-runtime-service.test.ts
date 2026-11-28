@@ -5732,6 +5732,7 @@ describe("SessionRuntimeService", () => {
       copilotAdapter: adapter,
       claudeAdapter: adapter,
       opencodeAdapter: adapter,
+      antigravityAdapter: adapter,
       /** カタログ上には存在する未対応 Provider を、実 Provider ファサードへ返す。 */
       getModelCatalog: () => catalog,
     });

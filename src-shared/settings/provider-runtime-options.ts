@@ -57,11 +57,13 @@ export function mapApprovalModeToClaudePermissionMode(
   return CLAUDE_PERMISSION_MODES[approvalMode];
 }
 
-/** Claude と OpenCode は Provider 判断を既定とし、それ以外では共有の既定値を使う。 */
+/** Claude、OpenCode、Antigravity は Provider 判断を既定とし、それ以外では共有の既定値を使う。 */
 export function getDefaultApprovalModeForProvider(
   providerId: string | null | undefined,
 ): ApprovalMode {
-  return providerId === "claude" || providerId === "opencode"
+  return providerId === "claude" ||
+    providerId === "opencode" ||
+    providerId === "antigravity"
     ? "on-request"
     : DEFAULT_APPROVAL_MODE;
 }
@@ -70,7 +72,8 @@ export function getDefaultApprovalModeForProvider(
 export function getApprovalOptionsForProvider(
   providerId: string | null | undefined,
 ): RuntimeSelectOption<ApprovalMode>[] {
-  if (providerId === "opencode") {
+  if (providerId === "opencode" || providerId === "antigravity") {
+    // ACP と OpenCode は既存の WithMate 承認仲介を使い、Codex 固有の承認値を使わない。
     return approvalModeOptions
       .filter(
         (option) =>

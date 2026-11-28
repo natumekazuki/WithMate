@@ -129,7 +129,8 @@ export function getProviderAgentRuntimeBindingCapability(
       providerId === "codex" ||
       providerId === "copilot" ||
       providerId === "claude" ||
-      providerId === "opencode"
+      providerId === "opencode" ||
+      providerId === "antigravity"
         ? "env"
         : "unsupported",
   };

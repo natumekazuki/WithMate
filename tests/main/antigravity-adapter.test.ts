@@ -1,0 +1,343 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { test } from "node:test";
+import {
+  agent,
+  ndJsonStream,
+  type AgentConnection,
+  type ClientApp,
+  type NewSessionRequest,
+  type ResumeSessionRequest,
+  type SessionConfigOption,
+} from "@agentclientprotocol/sdk/unstable";
+import { AntigravityAdapter } from "../../src-electron/providers/antigravity/antigravity-adapter.js";
+import { ProviderTurnError } from "../../src-electron/providers/provider-runtime.js";
+import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import { buildNewSession } from "../../src-shared/session/session-state.js";
+import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
+
+const workspace = path.resolve("synthetic-antigravity");
+const appSettings = createDefaultAppSettings();
+const tierMeta = { antigravity: { tier: { id: "g1-synthetic-tier" } } };
+
+/** モデルごとに異なる Depth を広告する合成の設定一覧。 */
+function config(model = "fast", mode = "default"): SessionConfigOption[] {
+  const depth = model === "fast" ? "low" : "high";
+  return [
+    {
+      id: "runtime-model",
+      type: "select",
+      category: "model",
+      name: "Model",
+      currentValue: model,
+      options: [
+        { value: "fast", name: "Fast" },
+        { value: "deep", name: "Deep" },
+      ],
+    },
+    {
+      id: "runtime-depth",
+      type: "select",
+      category: "thought_level",
+      name: "Depth",
+      currentValue: depth,
+      options: [{ value: depth, name: depth }],
+    },
+    {
+      id: "runtime-mode",
+      type: "select",
+      category: "mode",
+      name: "Mode",
+      currentValue: mode,
+      options: [
+        { value: "default", name: "Default" },
+        { value: "plan", name: "Plan" },
+      ],
+    },
+  ];
+}
+
+/** SDK を両端に使い、独自の wire 模倣なしで production の request/notification を検査する。 */
+function fixture(options: { nonPersonal?: boolean } = {}) {
+  const calls = {
+    sessions: [] as Array<NewSessionRequest | ResumeSessionRequest>,
+    prompts: [] as unknown[],
+    environments: [] as NodeJS.ProcessEnv[],
+    closed: [] as string[],
+    canceled: [] as string[],
+  };
+  let connections = 0;
+  const adapter = new AntigravityAdapter({
+    /** 接続は SDK の一時ストリームなので、実行ファイルは検索しない。 */
+    resolveExecutable: async () => "fixture-agy",
+    /** agy が広告する機能と Session 状態をインメモリで返し、送信された要求を記録する。 */
+    connect: (_executable, _cwd, env, clientApp?: ClientApp) => {
+      assert.ok(clientApp);
+      calls.environments.push(env);
+      const request = new TransformStream<Uint8Array, Uint8Array>();
+      const response = new TransformStream<Uint8Array, Uint8Array>();
+      let currentModel = "fast";
+      let currentMode = "default";
+      const native: AgentConnection = agent()
+        .onRequest("initialize", () => ({
+          protocolVersion: 1,
+          agentCapabilities: {
+            sessionCapabilities: { resume: {}, additionalDirectories: {} },
+            mcpCapabilities: { http: true },
+            _meta: { antigravity: { systemPrompt: { append: true } } },
+          },
+        }))
+        .onRequest("session/new", ({ params }) => {
+          calls.sessions.push(params);
+          return {
+            sessionId: `thread-${++connections}`,
+            configOptions: config(),
+            _meta: options.nonPersonal ? {} : tierMeta,
+          };
+        })
+        .onRequest("session/resume", ({ params, client }) => {
+          calls.sessions.push(params);
+          void client.notify("session/update", {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "old playback" },
+            },
+          });
+          return { configOptions: config(), _meta: tierMeta };
+        })
+        .onRequest("session/set_config_option", ({ params }) => {
+          // 選択モデルに合わせて Depth の候補が変わる実ランタイムに合わせる。
+          if (params.configId === "runtime-model")
+            currentModel = String(params.value);
+          if (params.configId === "runtime-mode")
+            currentMode = String(params.value);
+          return { configOptions: config(currentModel, currentMode) };
+        })
+        .onRequest("session/prompt", async ({ params, client, signal }) => {
+          calls.prompts.push(params);
+          await client.notify("session/update", {
+            sessionId: params.sessionId,
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              messageId: "active-message",
+              content: { type: "text", text: "active output" },
+            },
+          });
+          await client.notify("session/update", {
+            sessionId: "wrong-session",
+            update: {
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: "wrong output" },
+            },
+          });
+          if (
+            params.prompt.some(
+              (item) => item.type === "text" && item.text.endsWith("pause"),
+            )
+          ) {
+            // 応答が保留の承認を作り、同じ接続で取消が届くまで完了しない故障を検査する。
+            await client.request(
+              "session/request_permission",
+              {
+                sessionId: params.sessionId,
+                toolCall: {
+                  toolCallId: "tool-1",
+                  title: "Mock command",
+                  kind: "execute",
+                  rawInput: { command: "fixture" },
+                },
+                options: [
+                  { optionId: "once", name: "Allow once", kind: "allow_once" },
+                  {
+                    optionId: "always",
+                    name: "Always allow",
+                    kind: "allow_always",
+                  },
+                  {
+                    optionId: "none",
+                    name: "Reject once",
+                    kind: "reject_once",
+                  },
+                ],
+              },
+              { cancellationSignal: signal, stopWaitingOnCancel: true },
+            );
+          }
+          return { stopReason: "end_turn" };
+        })
+        .onNotification("session/cancel", ({ params }) => {
+          calls.canceled.push(params.sessionId);
+        })
+        .onRequest("session/close", ({ params }) => {
+          calls.closed.push(params.sessionId);
+        })
+        .connect(ndJsonStream(response.writable, request.readable));
+      const acp = clientApp.connect(
+        ndJsonStream(request.writable, response.readable),
+      );
+      return {
+        acp,
+        ready: Promise.resolve(),
+        /** 一つの接続だけを閉じ、他の Session の SDK stream を終了させない。 */
+        async close() {
+          acp.close();
+          native.close();
+        },
+      };
+    },
+  });
+  return { adapter, calls };
+}
+
+/** Adapter の通常呼出しに渡す保存済み設定と、合成メッセージを構成する。 */
+function turnInput(id: string, threadId = "", userMessage = "hello") {
+  const session = buildNewSession({
+    id,
+    provider: "antigravity",
+    workspacePath: workspace,
+    workspaceLabel: "Synthetic",
+    taskTitle: "Synthetic",
+    branch: "",
+    characterId: "mate",
+    character: "Mate",
+    characterIconPath: "",
+    characterThemeColors: { main: "#fff", sub: "#000" },
+    model: "deep",
+    reasoningEffort: "high",
+    approvalMode: "on-request",
+  });
+  session.threadId = threadId;
+  return {
+    appSettings,
+    session,
+    attachments: [],
+    userMessage,
+    executionOptions: captureSessionExecutionOptions(session),
+    providerCatalog: {
+      id: "antigravity",
+      label: "Antigravity",
+      models: [],
+      defaultModelId: "deep",
+      defaultReasoningEffort: "high",
+    },
+  };
+}
+
+/** 各モデル固有の Depth を取得し、再開時は同じ ID・新しい system 指示・現行 MCP token を使い、再生通知を取り込まない。 */
+test("Antigravity uses advertised model configs and refreshes the same conversation at resume", async () => {
+  const { adapter, calls } = fixture();
+  const catalog = await adapter.listModels({
+    appSettings,
+    workspacePath: workspace,
+  });
+  assert.deepEqual(
+    catalog.models.map((model) => model.reasoningEfforts),
+    [["low"], ["high"]],
+  );
+  const first = await adapter.runSessionTurn({
+    ...turnInput("main"),
+    sessionInstructions: "first",
+  });
+  assert.ok(first.threadId);
+  const resumed = await adapter.runSessionTurn({
+    ...turnInput("main", first.threadId),
+    sessionInstructions: "second",
+    agentRuntimeBinding: {
+      bindingId: "binding",
+      bindingReference: "fixture-reference",
+      providerId: "antigravity",
+      executionGeneration: "generation",
+      transport: "env",
+      expiresAt: null,
+      turnCapability: "fixture-capability",
+      managedMcp: {
+        glossaryUrl: "http://127.0.0.1:12345/mcp/glossary",
+        sessionUrl: "http://127.0.0.1:12345/mcp/session",
+        token: "fixture-token",
+      },
+    },
+  });
+  const resume = calls.sessions.at(-1);
+  assert.ok(resume && "sessionId" in resume);
+  assert.equal(resume.sessionId, first.threadId);
+  assert.equal(
+    calls.environments.at(-1)?.WITHMATE_AGENT_RUNTIME_TURN_CAPABILITY,
+    "fixture-capability",
+  );
+  assert.match(JSON.stringify(resume._meta), /Session Instructions.*second/);
+  assert.doesNotMatch(
+    JSON.stringify(calls.prompts),
+    /Session Instructions|fixture-token/,
+  );
+  assert.equal(resume.mcpServers?.length, 2);
+  assert.match(
+    JSON.stringify(resume.mcpServers),
+    /x-withmate-mcp-token.*fixture-token/,
+  );
+  assert.equal(resumed.assistantText, "active output");
+  assert.equal(resumed.output?.finality, "unknown");
+  assert.equal(calls.closed.at(-1), first.threadId);
+});
+
+/** 最新の native 設定にないモデルと個人契約を確認できない接続では prompt を一切送らない。 */
+test("Antigravity rejects stale model selections and non-personal routes before prompting", async () => {
+  const normal = fixture();
+  const input = turnInput("normal");
+  await assert.rejects(
+    normal.adapter.runSessionTurn({
+      ...input,
+      executionOptions: { ...input.executionOptions, model: "removed" },
+    }),
+    /selected Antigravity model is unavailable/,
+  );
+  assert.equal(normal.calls.prompts.length, 0);
+  const rejected = fixture({ nonPersonal: true });
+  await assert.rejects(
+    rejected.adapter.runSessionTurn(input),
+    (err: ProviderTurnError) => err.reason === "auth",
+  );
+  assert.equal(rejected.calls.prompts.length, 0);
+});
+
+/** 承認待ちで取り消しても取得済み本文を返し、並走する別 Session の応答と接続は維持する。 */
+test(
+  "Antigravity cancellation with a pending permission is scoped to its session",
+  { timeout: 5_000 },
+  async () => {
+    const { adapter, calls } = fixture();
+    const controller = new AbortController();
+    const approval = Promise.withResolvers<AbortSignal>();
+    const canceled = adapter.runSessionTurn({
+      ...turnInput("first", "", "pause"),
+      signal: controller.signal,
+      /** GUI に見せた承認を保留し、当該 Turn の終了で同じ signal が失効することを観測する。 */
+      onApprovalRequest: (_request, signal) => {
+        assert.ok(signal);
+        approval.resolve(signal);
+        return new Promise((resolve) =>
+          signal.addEventListener("abort", () => resolve("deny"), {
+            once: true,
+          }),
+        );
+      },
+    });
+    const outcome = canceled.then(
+      (result) => result,
+      (error: unknown) => error,
+    );
+    const signal = await approval.promise;
+    const other = adapter.runSessionTurn(turnInput("parallel"));
+    controller.abort();
+    const error = await outcome;
+    assert.ok(error instanceof ProviderTurnError, JSON.stringify(error));
+    assert.equal(error.canceled, true);
+    assert.equal(error.partialResult.assistantText, "active output");
+    const result = await other;
+    assert.equal(result.assistantText, "active output");
+    assert.equal(signal.aborted, true);
+    assert.equal(calls.canceled.length, 1);
+    assert.notEqual(calls.canceled[0], result.threadId);
+    assert.equal(calls.closed.length, 2);
+  },
+);

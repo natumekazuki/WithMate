@@ -6,6 +6,7 @@ export const OPERATING_POLICY_PROVIDERS = [
   "copilot",
   "claude",
   "opencode",
+  "antigravity",
 ] as const;
 const provider = z.enum(OPERATING_POLICY_PROVIDERS);
 const text = z.string().trim().min(1).max(20000);
@@ -218,7 +219,7 @@ export const SESSION_OPERATING_POLICY_DESCRIPTIONS: Record<
   set_selection_policy:
     "Register/replace the complete device selection policy, or clear it with policy:null. Only use on the user's explicit request to change persistent configuration; never from a one-off instruction, evaluation or agent suggestion. Do not store API keys or authentication data. Does not change Session defaults, running Turns, catalog availability, permissions or external Provider rule files.",
   get_provider_quota:
-    "Read cached existing Provider quota telemetry without polling or saving policy. Omit provider for all four Providers. telemetry:null means not observed; preserve status, updatedAt, snapshots and rateLimits. An old success with error/loading is not fresh; unsupported/null/empty/unknown must not be interpreted as zero usage, unlimited quota or authorization to spend.",
+    "Read cached existing Provider quota telemetry without polling or saving policy. Omit provider for all registered Providers. telemetry:null means not observed; preserve status, updatedAt, snapshots and rateLimits. An old success with error/loading is not fresh; unsupported/null/empty/unknown must not be interpreted as zero usage, unlimited quota or authorization to spend.",
   get_worktree_policy:
     "Read the device root and repository-specific category/name/layout; null means unset. Omitted workspacePath uses the bound actor's Workspace. repositoryId is the canonical Git common directory, shared by that repository's Worktrees. Read-only; no Git or configuration changes.",
   set_worktree_root:

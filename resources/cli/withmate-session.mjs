@@ -5780,7 +5780,8 @@ var provider$1 = _enum([
 	"codex",
 	"copilot",
 	"claude",
-	"opencode"
+	"opencode",
+	"antigravity"
 ]);
 var text$2 = string().trim().min(1).max(2e4);
 var path$2 = string().min(1).max(32768);
@@ -5908,7 +5909,7 @@ var SESSION_OPERATING_POLICY_READ_NOTICE = "Before creating a child or reselecti
 var SESSION_OPERATING_POLICY_DESCRIPTIONS = {
 	get_selection_policy: "Read this device's saved selection criteria, execution guidelines and ordered contract routes; policy:null means unset. Read before child creation or execution-option reselection, then validate against the actual catalog. Reading never changes settings or external rules.",
 	set_selection_policy: "Register/replace the complete device selection policy, or clear it with policy:null. Only use on the user's explicit request to change persistent configuration; never from a one-off instruction, evaluation or agent suggestion. Do not store API keys or authentication data. Does not change Session defaults, running Turns, catalog availability, permissions or external Provider rule files.",
-	get_provider_quota: "Read cached existing Provider quota telemetry without polling or saving policy. Omit provider for all four Providers. telemetry:null means not observed; preserve status, updatedAt, snapshots and rateLimits. An old success with error/loading is not fresh; unsupported/null/empty/unknown must not be interpreted as zero usage, unlimited quota or authorization to spend.",
+	get_provider_quota: "Read cached existing Provider quota telemetry without polling or saving policy. Omit provider for all registered Providers. telemetry:null means not observed; preserve status, updatedAt, snapshots and rateLimits. An old success with error/loading is not fresh; unsupported/null/empty/unknown must not be interpreted as zero usage, unlimited quota or authorization to spend.",
 	get_worktree_policy: "Read the device root and repository-specific category/name/layout; null means unset. Omitted workspacePath uses the bound actor's Workspace. repositoryId is the canonical Git common directory, shared by that repository's Worktrees. Read-only; no Git or configuration changes.",
 	set_worktree_root: "Register/replace this device's absolute Worktree root, or clear with rootPath:null. Only on an explicit user request for persistent configuration. Does not create/move/delete directories or Worktrees, and preserves all repository rules.",
 	set_worktree_repository: "Register/replace this repository's complete categoryPath/repositoryName/layout rule, or remove it with rule:null. Only on explicit user request for persistent configuration. Omitted workspacePath uses the bound actor's Workspace. Applies across its linked Worktrees, not unrelated clones. Does not change the root or perform Git/filesystem mutations.",
@@ -7065,7 +7066,8 @@ var provider = _enum([
 	"codex",
 	"copilot",
 	"claude",
-	"opencode"
+	"opencode",
+	"antigravity"
 ]);
 var child = object({
 	requestId: id,

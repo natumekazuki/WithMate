@@ -104,6 +104,7 @@ function ExecutionSettings({
         claude: "Claude",
         copilot: "Copilot",
         opencode: "OpenCode",
+        antigravity: "Antigravity",
       } as Record<string, string>
     )[settings.provider] ?? settings.provider;
   const supportsReviewerAndSpeed =

@@ -1,12 +1,12 @@
 # WithMate
 
-WithMateは、Codex、GitHub Copilot、Claude Agent、OpenCodeのcoding agentを、キャラクターと一緒に使うElectronデスクトップアプリです。ワークスペースを選んでセッションを開始し、チャット、コマンド実行の確認、ファイル参照、差分確認までを一つのアプリで扱います。
+WithMateは、Codex、GitHub Copilot、Claude Agent、OpenCode、Antigravityのcoding agentを、キャラクターと一緒に使うElectronデスクトップアプリです。ワークスペースを選んでセッションを開始し、チャット、コマンド実行の確認、ファイル参照、差分確認までを一つのアプリで扱います。
 
 対応runtimeはElectronです。ブラウザー単体での利用はサポートしていません。
 
 ## 主な機能
 
-- Codex、GitHub Copilot、Claude Agent、OpenCodeを選んでセッションを作成・再開
+- 対応するcoding agentを選んでセッションを作成・再開
 - セッションごとのCharacter選択と、Character定義・icon・themeの編集
 - approval、sandbox、model、depthなど、providerが対応する実行オプションの変更
 - Markdown、添付ファイル、`@path`参照を使ったチャットと、コマンド・応答Detailsの確認
@@ -16,7 +16,7 @@ WithMateは、Codex、GitHub Copilot、Claude Agent、OpenCodeのcoding agentを
 - GitHubに送信せず、ローカルの[Pull Requests](docs/features/local-pull-requests.md)で提出・レビュー・CI・承認・merge
 - セッション、Character、SDKから取得したmodel候補などのローカル保存
 
-Codexが既定のproviderです。Claude AgentとOpenCodeはSettingsで有効化した場合に利用できます。providerごとの対応状況は[対応機能一覧](docs/design/coding-agent-capability-matrix.md)を参照してください。
+Codexが既定のproviderです。Claude Agent、OpenCode、AntigravityはSettingsで有効化した場合に利用できます。providerごとの対応状況は[対応機能一覧](docs/design/coding-agent-capability-matrix.md)を参照してください。
 
 Model候補とDepthは各providerのSDK／native一覧から取得します。SessionのModelを開くと検索でき、候補更新は現在の選択や実行中の設定を変更しません。詳細は[Provider Model Discovery](docs/design/model-catalog.md)を参照してください。
 
@@ -25,6 +25,12 @@ Settingsの各providerの`Models`でModelを無効化できます。OpenCodeはn
 Homeからセッションの作成・再開やCharacterの管理を行い、Session Windowで作業します。画面構成と操作は[Desktop UI](docs/design/desktop-ui.md)、機能別の使い方は[Feature Guides](docs/features/README.md)を参照してください。
 
 ## 利用上の注意
+
+### Antigravity
+
+公式の[Antigravity CLI](https://antigravity.google/docs/cli/acp/)を別途導入し、`agy acp --login`で利用者本人のGoogleアカウントへサインインしてください。WithMateはPATH上の`agy`、またはWindowsの既定のユーザー導入先を探します。アプリにはCLIを同梱しません。
+
+Settingsの`Coding Agent Providers`でAntigravityを有効にし、`Models`で取得状況を確認してください。WithMateは公式`agy acp`に接続し、個人Google AI契約を確認できない場合は実行を止めます。API keyや他のProviderへ切り替えません。Google AIクレジットの使用可否はAntigravity側の設定です。対応機能と制限は[対応機能一覧](docs/design/coding-agent-capability-matrix.md)を参照してください。
 
 ### OpenCode
 
