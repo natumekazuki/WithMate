@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, rm, writeFile } from "node:fs/promises";
 import {
   createServer,
   type IncomingMessage,
@@ -8,7 +8,12 @@ import {
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import type {
+  ToolCall,
+  ToolCallUpdate,
+} from "@agentclientprotocol/sdk/unstable";
 import { z } from "zod";
+import { detectSessionFileResourceKind } from "../../../src-shared/file-explorer/file-content-detection.js";
 import type { ComposerAttachment } from "../../../src-shared/session/runtime-state.js";
 import { ProviderSteerNotSentError } from "../provider-runtime.js";
 
@@ -16,6 +21,14 @@ const hookEvents = z.object({
   sessionId: z.string().min(1),
   event: z.enum(["PreInvocation", "PostInvocation"]),
 });
+const nativeImageRead = z.object({ Path: z.string() });
+const imageExtensions = new Map([
+  ["image/png", ".png"],
+  ["image/jpeg", ".jpg"],
+  ["image/gif", ".gif"],
+  ["image/webp", ".webp"],
+]);
+const maxSteerImageBytes = 10 * 1024 * 1024;
 
 // hook は公式 agy のイベントから必要な識別子だけを転送する。ユーザー入力や native transcript は読まない。
 const hookScript = String.raw`
@@ -41,6 +54,9 @@ type PendingSteer = {
   text: string;
   claimed: boolean;
   echo: string;
+  echoed: boolean;
+  unreadImages: Map<string, string>;
+  imageToolCalls: Map<string, string>;
   resolve: (value: { turnId: string }) => void;
   reject: (error: Error) => void;
 };
@@ -52,6 +68,8 @@ export class AntigravitySteer {
   readonly environment: Record<string, string>;
   private sessionId?: string;
   private pending?: PendingSteer;
+  private preparing = false;
+  private supportsImages = false;
   private ready = false;
   private finished = false;
 
@@ -126,8 +144,9 @@ export class AntigravitySteer {
   }
 
   /** 既存の native prompt を送る直前に対象を確定する。 */
-  target(sessionId: string): void {
+  target(sessionId: string, supportsImages: boolean): void {
     this.sessionId = sessionId;
+    this.supportsImages = supportsImages;
   }
 
   /** Hook がこの Turn の model 実行内に到達し、まだ停止していない場合だけ操作を公開する。 */
@@ -140,47 +159,169 @@ export class AntigravitySteer {
     return [...Object.values(this.environment), this.endpoint.slice(1)];
   }
 
-  /** 一つの対象へだけ追加入力を受け付け、別の Turn や表現できない画像は送信しない。 */
-  send(
+  /** 既存の prompt にだけ追加入力を渡し、画像は native が読み取れる場合だけ受け付ける。 */
+  async send(
     expectedTurnId: string,
     message: string,
     attachments: ComposerAttachment[],
   ): Promise<{ turnId: string }> {
-    if (!this.available || expectedTurnId !== this.turnId || this.pending) {
+    if (
+      !this.available ||
+      expectedTurnId !== this.turnId ||
+      this.pending ||
+      this.preparing
+    ) {
       // 次の invocation がない場合にも通常の session/prompt へ振り替えない。
       throw new ProviderSteerNotSentError(
         "The selected Antigravity turn no longer accepts input.",
       );
     }
+    const images = new Map<string, string>();
+    const refs: string[] = [];
     if (attachments.some((attachment) => attachment.kind === "image")) {
-      // 公開 hook は userMessage の文字列だけを受け付け、画像を落として送信しない。
-      throw new ProviderSteerNotSentError(
-        "Antigravity cannot send images while a turn runs.",
-      );
+      if (!this.supportsImages)
+        throw new ProviderSteerNotSentError(
+          "The current Antigravity runtime does not support image input.",
+        );
+      this.preparing = true;
+      try {
+        for (const attachment of attachments) {
+          if (attachment.kind !== "image") continue;
+          const { filename, mimeType } = await this.prepareImage(attachment);
+          images.set(filename, mimeType);
+        }
+      } catch {
+        throw new ProviderSteerNotSentError(
+          "An Antigravity follow-up image could not be prepared. Nothing was sent.",
+        );
+      } finally {
+        this.preparing = false;
+      }
+      if (!this.available)
+        throw new ProviderSteerNotSentError(
+          "The selected Antigravity turn ended before the input was sent.",
+        );
     }
-    const refs = attachments.map((attachment) => attachment.absolutePath);
+    for (const attachment of attachments) {
+      if (attachment.kind !== "image") refs.push(attachment.absolutePath);
+    }
     const text = [
       `# WithMate Follow-up ${randomUUID()}`,
       message,
       refs.length ? `# File References\n${JSON.stringify(refs)}` : "",
+      images.size
+        ? [
+            "# Images attached by the user to this follow-up",
+            "Use the native view_file tool to view each of these image files as images before answering this follow-up. Do not infer their contents from their paths or use other tools to open them.",
+            JSON.stringify([...images.keys()]),
+          ].join("\n")
+        : "",
     ]
       .filter(Boolean)
       .join("\n\n");
     return new Promise((resolve, reject) => {
-      this.pending = { text, resolve, reject, claimed: false, echo: "" };
+      this.pending = {
+        text,
+        resolve,
+        reject,
+        claimed: false,
+        echo: "",
+        echoed: false,
+        unreadImages: images,
+        imageToolCalls: new Map(),
+      };
     });
   }
 
   /** Native の user_message_chunk が当該入力そのものを通知したときだけ受付を確定する。 */
   observe(text: string): void {
     const pending = this.pending;
-    if (!this.available || !pending?.claimed) return;
+    if (!this.available || !pending?.claimed || pending.echoed) return;
     // 別の履歴や途中までの echo を同じ送信として確定しない。
     const expected = pending.text;
     pending.echo = (pending.echo + text).slice(-expected.length);
-    if (pending.echo === expected) {
+    if (pending.echo !== expected) return;
+    pending.echoed = true;
+    this.confirmIfComplete(pending);
+  }
+
+  /** 同じ prompt で開始した native read の画像結果だけを受理する。本文の echo やモデルの自称では確定しない。 */
+  observeImageRead(update: ToolCall | ToolCallUpdate): void {
+    const pending = this.pending;
+    if (!this.available || !pending?.echoed || !pending.unreadImages.size)
+      return;
+    const raw = nativeImageRead.safeParse(update.rawInput);
+    if (
+      update.status === "in_progress" &&
+      update.kind === "read" &&
+      raw.success
+    ) {
+      if (pending.unreadImages.has(raw.data.Path))
+        pending.imageToolCalls.set(update.toolCallId, raw.data.Path);
+      return;
+    }
+    if (update.status !== "completed" && update.status !== "failed") return;
+    const filename = pending.imageToolCalls.get(update.toolCallId);
+    pending.imageToolCalls.delete(update.toolCallId);
+    if (
+      !filename ||
+      update.status !== "completed" ||
+      (update.rawInput !== undefined &&
+        (!raw.success || raw.data.Path !== filename))
+    )
+      return;
+    const mimeType = pending.unreadImages.get(filename);
+    if (
+      !mimeType ||
+      !update.content?.some(
+        (item) =>
+          item.type === "content" &&
+          (item.content.type === "image"
+            ? item.content.mimeType === mimeType
+            : item.content.type === "text" &&
+              item.content.text === `Showing binary file of type ${mimeType}`),
+      )
+    )
+      return;
+    pending.unreadImages.delete(filename);
+    this.confirmIfComplete(pending);
+  }
+
+  /** 照合済みの本文に加え、添付画像がすべて native の画像結果になった場合だけ受付を返す。 */
+  private confirmIfComplete(pending: PendingSteer): void {
+    if (pending.echoed && !pending.unreadImages.size) {
       this.pending = undefined;
       pending.resolve({ turnId: this.turnId });
+    }
+  }
+
+  /** ユーザーが選んだ画像だけを、既存の Turn 専用領域へ固定した形式と名前で置く。 */
+  private async prepareImage(attachment: ComposerAttachment) {
+    const source = await open(attachment.absolutePath, "r");
+    try {
+      const stat = await source.stat();
+      if (!stat.isFile() || stat.size === 0 || stat.size > maxSteerImageBytes)
+        throw new Error("Unsupported follow-up image size.");
+      const buffer = Buffer.alloc(stat.size + 1);
+      const { buffer: bytes, bytesRead } = await source.read({
+        buffer,
+        length: buffer.length,
+      });
+      this.signal.throwIfAborted();
+      if (bytesRead !== stat.size)
+        throw new Error("The follow-up image changed.");
+      const payload = bytes.subarray(0, bytesRead);
+      const { mimeType } = detectSessionFileResourceKind("", payload);
+      const extension = imageExtensions.get(mimeType);
+      if (!extension) throw new Error("Unsupported follow-up image format.");
+      const filename = path.join(
+        this.workspace,
+        `image-${randomUUID()}${extension}`,
+      );
+      await writeFile(filename, payload, { flag: "wx", signal: this.signal });
+      return { filename, mimeType };
+    } finally {
+      await source.close();
     }
   }
 

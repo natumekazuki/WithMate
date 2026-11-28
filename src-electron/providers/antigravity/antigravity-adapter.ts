@@ -331,7 +331,7 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
       );
       turn.signal.throwIfAborted();
       turn.start(cwd, prompt.additionalDirectories);
-      steer.target(sessionId);
+      steer.target(sessionId, capabilities.promptCapabilities?.image === true);
       dispatched = true;
       const response = await agent.request(
         "session/prompt",

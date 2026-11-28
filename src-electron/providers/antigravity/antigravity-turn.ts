@@ -356,6 +356,7 @@ export class AntigravityTurn {
         break;
       case "tool_call":
       case "tool_call_update": {
+        this.steer?.observeImageRead(update);
         // update は部分フィールドなので、前回の項目を保持しながら更新する。
         const id = `agy-tool:${update.toolCallId}`;
         const previous = this.steps.get(id);

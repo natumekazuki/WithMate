@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
 import {
   agent,
   ndJsonStream,
@@ -16,6 +19,7 @@ import {
   ProviderTurnError,
 } from "../../src-electron/providers/provider-runtime.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import type { ComposerAttachment } from "../../src-shared/session/runtime-state.js";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 
@@ -71,6 +75,7 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
     elicitation: [] as unknown[],
   };
   const hookClaimed = Promise.withResolvers<void>();
+  const rejectedImageRead = Promise.withResolvers<void>();
   let connections = 0;
   /** 実 adapter の OS 接続だけを wire fixture に差し替え、認証・終端は通常実装を通す。 */
   const adapter = new AntigravityAdapter({
@@ -91,6 +96,7 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
           agentCapabilities: {
             sessionCapabilities: { resume: {}, additionalDirectories: {} },
             mcpCapabilities: { http: true },
+            promptCapabilities: { image: true },
             _meta: { antigravity: { systemPrompt: { append: true } } },
           },
         }))
@@ -126,7 +132,9 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
           const steerMode = params.prompt.find(
             (item) =>
               item.type === "text" &&
-              /steer-(ack|late|unknown)$/.test(item.text),
+              /steer-(ack|late|unknown|image|image-no-read|image-cancel|image-invalid)$/.test(
+                item.text,
+              ),
           );
           if (steerMode?.type === "text") {
             // 実際のループバックハンドラに native hook と同じ要求を通し、ACP 応答側では marker の echo を模擬する。
@@ -149,9 +157,17 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
             await fireHook("PreInvocation");
             if (steerMode.text.endsWith("steer-late"))
               return { stopReason: "end_turn" };
-            const delivery = (await (
-              await fireHook("PostInvocation")
-            ).json()) as { injectSteps?: { userMessage: string }[] };
+            const imageMode = steerMode.text.includes("steer-image");
+            let delivery: { injectSteps?: { userMessage: string }[] } = {};
+            for (let attempt = 0; attempt < (imageMode ? 20 : 1); attempt++) {
+              delivery = await (await fireHook("PostInvocation")).json();
+              if (delivery.injectSteps?.length) break;
+              await wait(10);
+            }
+            if (steerMode.text.endsWith("steer-image-invalid")) {
+              assert.deepEqual(delivery, {});
+              return { stopReason: "end_turn" };
+            }
             assert.ok(delivery.injectSteps?.[0]);
             assert.deepEqual(
               await (await fireHook("PostInvocation")).json(),
@@ -182,6 +198,115 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
                 content: { type: "text", text: data },
               },
             });
+            if (imageMode) {
+              const names = JSON.parse(
+                data.split("\n").at(-1) ?? "[]",
+              ) as string[];
+              assert.equal(names.length, 1);
+              const image = names[0];
+              assert.match(path.basename(image), /^image-[\w-]+\.png$/);
+              /** 同じ tool ID でも別 session、別 path、画像でない結果は受付に使えない。 */
+              const reportRead = async (
+                sessionId: string,
+                toolCallId: string,
+                filename: string,
+                status: "in_progress" | "completed" | "failed",
+                text?: string,
+              ) =>
+                await client.notify("session/update", {
+                  sessionId,
+                  update: {
+                    sessionUpdate: "tool_call",
+                    toolCallId,
+                    title: "File",
+                    status,
+                    kind: "read",
+                    rawInput: { Path: filename },
+                    ...(text
+                      ? {
+                          content: [
+                            {
+                              type: "content",
+                              content: { type: "text", text },
+                            },
+                          ],
+                        }
+                      : {}),
+                  },
+                });
+              const receipt = "Showing binary file of type image/png";
+              await reportRead("foreign", "foreign", image, "in_progress");
+              await reportRead(
+                "foreign",
+                "foreign",
+                image,
+                "completed",
+                receipt,
+              );
+              await reportRead(
+                params.sessionId,
+                "wrong",
+                image + ".other",
+                "in_progress",
+              );
+              await reportRead(
+                params.sessionId,
+                "wrong",
+                image,
+                "completed",
+                receipt,
+              );
+              await reportRead(
+                params.sessionId,
+                "not-an-image",
+                image,
+                "in_progress",
+              );
+              await reportRead(
+                params.sessionId,
+                "not-an-image",
+                image,
+                "completed",
+                "not an image",
+              );
+              await reportRead(
+                params.sessionId,
+                "denied",
+                image,
+                "in_progress",
+              );
+              await reportRead(
+                params.sessionId,
+                "denied",
+                image,
+                "failed",
+                receipt,
+              );
+              rejectedImageRead.resolve();
+              if (steerMode.text.endsWith("steer-image-cancel")) {
+                await new Promise<void>((resolve) =>
+                  signal.addEventListener("abort", () => resolve(), {
+                    once: true,
+                  }),
+                );
+                return { stopReason: "cancelled" };
+              }
+              if (steerMode.text.endsWith("steer-image")) {
+                await reportRead(
+                  params.sessionId,
+                  "read-image",
+                  image,
+                  "in_progress",
+                );
+                await reportRead(
+                  params.sessionId,
+                  "read-image",
+                  image,
+                  "completed",
+                  receipt,
+                );
+              }
+            }
             return { stopReason: "end_turn" };
           }
           await client.notify("session/update", {
@@ -315,7 +440,12 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
       };
     },
   });
-  return { adapter, calls, hookClaimed: hookClaimed.promise };
+  return {
+    adapter,
+    calls,
+    hookClaimed: hookClaimed.promise,
+    rejectedImageRead: rejectedImageRead.promise,
+  };
 }
 
 /** Adapter の通常呼出しに渡す保存済み設定と、合成メッセージを構成する。 */
@@ -554,6 +684,84 @@ test(
     }
   },
 );
+
+/** 同じ prompt の読み取りが揃ったときだけ画像の受付を確定し、未知の結果を別 prompt へ送らない。 */
+test("Antigravity confirms image Steer only after the owned native image read", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "withmate-ix-"));
+  try {
+    const filename = path.join(directory, "picture.png");
+    const invalidName = path.join(directory, "invalid.png");
+    await writeFile(
+      filename,
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jAzQAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    );
+    await writeFile(invalidName, "not a picture");
+    for (const mode of [
+      "image",
+      "image-no-read",
+      "image-cancel",
+      "image-invalid",
+    ]) {
+      const { adapter, calls, rejectedImageRead } = fixture();
+      const controller = new AbortController();
+      const attachment: ComposerAttachment = {
+        id: "picture",
+        source: "markdown-image",
+        kind: "image",
+        absolutePath: mode === "image-invalid" ? invalidName : filename,
+        displayPath: "picture.png",
+        workspaceRelativePath: null,
+        isOutsideWorkspace: true,
+      };
+      let steer: Promise<unknown> | undefined;
+      const prompt = adapter.runSessionTurn(
+        { ...turnInput(mode, "", `steer-${mode}`), signal: controller.signal },
+        (state) => {
+          if (steer || !state.inputAvailable) return;
+          assert.ok(state.turnId);
+          steer = adapter
+            .steerSessionTurn({
+              sessionId: mode,
+              expectedTurnId: state.turnId,
+              userMessage: "The picture",
+              attachments: [attachment],
+            })
+            .catch((error: unknown) => error);
+        },
+      );
+      if (mode === "image-cancel") {
+        const canceled = assert.rejects(
+          prompt,
+          (error: ProviderTurnError) => error.canceled,
+        );
+        await rejectedImageRead;
+        controller.abort();
+        await canceled;
+      } else {
+        await prompt;
+      }
+      assert.ok(steer);
+      const result = await steer;
+      if (mode === "image") {
+        assert.ok(result && typeof result === "object" && "turnId" in result);
+      } else if (mode === "image-invalid") {
+        assert.ok(result instanceof ProviderSteerNotSentError);
+      } else {
+        assert.ok(
+          result instanceof Error &&
+            !(result instanceof ProviderSteerNotSentError),
+        );
+        assert.match(result.message, /did not confirm/);
+      }
+      assert.equal(calls.prompts.length, 1);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 /** 承認待ちで取り消しても取得済み本文を返し、並走する別 Session の応答と接続は維持する。 */
 test(
