@@ -283,10 +283,22 @@ export class AntigravitySteer {
 /** 同梱 Electron の Node モードを子だけに適用し、アプリ本体やユーザーのシェル設定を変更しない。 */
 function hookCommand(filename: string): string {
   if (process.platform === "win32") {
+    const windowsRoot = process.env.SystemRoot;
+    if (!windowsRoot || !path.isAbsolute(windowsRoot)) {
+      throw new Error("Windows PowerShell could not be located.");
+    }
+    // Workspace や PATH 上の同名コマンドではなく、OS の実行ファイルに固定する。
+    const powershell = path.join(
+      windowsRoot,
+      "System32",
+      "WindowsPowerShell",
+      "v1.0",
+      "powershell.exe",
+    );
     /** 取り込みのない PowerShell の単一リテラルとしてパスを渡す。 */
     const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
     const script = `$env:ELECTRON_RUN_AS_NODE = '1'; & ${literal(process.execPath)} ${literal(filename)}; exit $LASTEXITCODE`;
-    return `powershell.exe -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`;
+    return `"${powershell}" -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(script, "utf16le").toString("base64")}`;
   }
   /** 場所に空白や引用符があっても POSIX シェルに一つのパスとして渡す。 */
   const literal = (value: string) => `'${value.replaceAll("'", "'\"'\"'")}'`;
