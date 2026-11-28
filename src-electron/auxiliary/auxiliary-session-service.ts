@@ -1309,7 +1309,10 @@ export class AuxiliarySessionService {
       reasoningEffort: launchSelection.reasoningEffort,
       approvalMode: launchSelection.approvalMode,
       codexSandboxMode: launchSelection.codexSandboxMode,
-      codexSpeed: parent.codexSpeed,
+      codexSpeed:
+        launchSelection.provider === "copilot"
+          ? launchSelection.codexSpeed
+          : parent.codexSpeed,
       codexReviewer: parent.codexReviewer,
       withMateReviewerExplicit:
         supportsWithMateAutoReview(launchSelection.provider) &&

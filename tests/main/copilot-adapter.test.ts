@@ -112,6 +112,18 @@ it("Copilot Auto speed honors discovery and checks the native routing acknowledg
       ...auto,
       providerCatalog: base.providerCatalog,
     }),
+    /could not be verified/,
+  );
+  await assert.rejects(
+    applyCopilotAutoSpeedPreference(runtime, {
+      ...auto,
+      providerCatalog: {
+        ...auto.providerCatalog,
+        models: [
+          { ...auto.providerCatalog.models[0], supportsFastMode: false },
+        ],
+      },
+    }),
     /not available/,
   );
   await assert.rejects(
@@ -127,6 +139,35 @@ it("Copilot Auto speed honors discovery and checks the native routing acknowledg
     /did not accept/,
   );
   assert.deepEqual(sent, ["fast", null]);
+});
+
+/** カタログから速度広告が消えても、再開会話に残る native Fast を Standard で解除する。 */
+it("Copilot restores provider-default Auto routing on a resumed Fast session without tier discovery", async () => {
+  const input = createRunSessionInput({ customAgentName: "" });
+  input.session = { ...input.session, threadId: "copilot-resume" };
+  input.executionOptions = {
+    ...input.executionOptions,
+    model: "auto",
+    codexSpeed: "standard",
+  };
+  const requested: Array<string | null> = [];
+  await applyCopilotAutoSpeedPreference(
+    {
+      rpc: {
+        model: {
+          /** カタログではなく再開した native 会話に Fast が残っていることを返す。 */
+          getCurrent: async () => ({ autoTier: "fast" }),
+        },
+      },
+      /** Standard が native の既定復帰として要求されたことを控える。 */
+      setAutoTier: async (tier) => {
+        requested.push(tier);
+        return { status: "pending", pendingAutoTier: tier };
+      },
+    },
+    input,
+  );
+  assert.deepEqual(requested, [null]);
 });
 
 // @test-value v2
@@ -147,9 +188,17 @@ it("Copilot keeps the prompt result when a pending Auto speed switch fails", asy
     model: "auto",
     codexSpeed: "fast",
   };
-  input.providerCatalog.models = [
-    { id: "auto", label: "Auto", reasoningEfforts: [], supportsFastMode: true },
-  ];
+  input.providerCatalog = {
+    ...input.providerCatalog,
+    models: [
+      {
+        id: "auto",
+        label: "Auto",
+        reasoningEfforts: [],
+        supportsFastMode: true,
+      },
+    ],
+  };
   const listeners = new Set<(event: SessionEvent) => void>();
   const calls: string[] = [];
   const live: LiveRunStep[] = [];

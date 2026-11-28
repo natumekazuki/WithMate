@@ -8,7 +8,7 @@ export type ModelCatalogItem = {
   sourceLabel?: string;
   reasoningEfforts: ModelReasoningEffort[];
   defaultReasoningEffort?: ModelReasoningEffort;
-  /** Native が、現在の接続に対して独立した速度選択を広告している場合だけ true。 */
+  /** 速度選択可なら true、確認済みの非提供は false、取得不能や未観測は未設定。 */
   supportsFastMode?: boolean;
 };
 

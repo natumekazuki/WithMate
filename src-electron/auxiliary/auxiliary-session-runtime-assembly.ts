@@ -125,6 +125,7 @@ export type AuxiliarySessionRuntimeAssemblyDeps = {
   interaction: {
     waitForApprovalDecision: SessionRuntimeServiceDeps["waitForApprovalDecision"];
     startWithMateApprovalReview?: SessionRuntimeServiceDeps["startWithMateApprovalReview"];
+    captureApprovalInput?: SessionRuntimeServiceDeps["captureApprovalInput"];
     /** 現在の Auxiliary の質問要求に対する応答を待ち、取消シグナルも受け取る。 */
     waitForElicitationResponse(
       sessionId: string,
@@ -373,6 +374,7 @@ export function createAuxiliarySessionRuntime(
     },
     waitForApprovalDecision: deps.interaction.waitForApprovalDecision,
     startWithMateApprovalReview: deps.interaction.startWithMateApprovalReview,
+    captureApprovalInput: deps.interaction.captureApprovalInput,
     waitForElicitationResponse: deps.interaction.waitForElicitationResponse,
     /** 利用枠の観測値を、失効していないランタイムからだけ反映する。 */
     setProviderQuotaTelemetry: (telemetry) => {

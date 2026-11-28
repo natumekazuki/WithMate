@@ -234,6 +234,8 @@ export type SessionRuntimeServiceDeps = {
     onDecisionSource?: ApprovalDecisionSourceObserver,
   ): Promise<LiveApprovalDecision> | LiveApprovalDecision;
   startWithMateApprovalReview?: StartWithMateApprovalReview;
+  /** Provider が GUI の待機列に入る前に入力の現在性を捕捉する。 */
+  captureApprovalInput?: () => () => boolean;
   /** Provider が求めた追加入力への回答を、要求の取消シグナルとともに待つ。 */
   waitForElicitationResponse(
     sessionId: string,
@@ -1233,10 +1235,12 @@ export class SessionRuntimeService {
     questionRequestId?: string,
   ): Promise<SteerSessionTurnResult> {
     /** キューでは Provider へ送出していない前提条件エラーを、結果不明の失敗と区別する。 */
+    const automaticCoordination = Boolean(queued?.captured.coordination);
     const restoreQueueOnPreparationFailure = Boolean(
-      queued && queued.dispatched?.provider !== "antigravity",
+      queued &&
+      (automaticCoordination || queued.dispatched?.provider !== "antigravity"),
     );
-    /** Antigravity で Steer に取得済みの予約は、終了と競合しても次の Turn へ戻さない。 */
+    /** 自動 Coordination は未送出なら同じ受領に戻す。Antigravity の明示 Steer は繰り越さない。 */
     const preflightError = (message: string) =>
       restoreQueueOnPreparationFailure
         ? new QueuedInputPreDispatchError(message)
@@ -1448,6 +1452,12 @@ export class SessionRuntimeService {
           if (parent && notSent) parent.dispatched = false;
           if (direct && inputSeq !== undefined)
             await direct.settle(inputSeq, notSent ? "not-sent" : "unknown");
+          if (automaticCoordination && notSent)
+            throw preflightError(
+              error instanceof Error
+                ? error.message
+                : "The input was not sent.",
+            );
           throw error;
         } finally {
           this.dispatchedSessionInputs.delete(sessionId);
@@ -2298,6 +2308,7 @@ export class SessionRuntimeService {
           /** Provider の応答後も後片付けが続く場合は、実行枠をその完了まで保持する。 */
           onCleanupPending: (completion) =>
             this.trackTerminatingSessionRun(sessionId, completion),
+          captureApprovalInput: this.deps.captureApprovalInput,
           /** 承認位置を固定し、拒否・通常待機・仲介レビューを実行時の承認設定に基づいて振り分ける。 */
           onApprovalRequest: (
             approvalRequest,
@@ -2318,6 +2329,7 @@ export class SessionRuntimeService {
             const request = {
               ...approvalRequest,
               textPosition:
+                approvalRequest.textPosition ??
                 this.deps.getLiveSessionRun(sessionId)?.assistantText.length ??
                 0,
             };

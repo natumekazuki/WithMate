@@ -77,6 +77,8 @@ export type RunSessionTurnInput = {
   signal?: AbortSignal;
   /** Turn の成否とは独立に、管理下のプロセスの後片付けを確認してから、渡す Promise が解決する。 */
   onCleanupPending?: (completion: Promise<void>) => void;
+  /** ネイティブ要求が届いた時点の入力世代を、その要求が待機しても変えない。 */
+  captureApprovalInput?: () => () => boolean;
   onApprovalRequest?: RunSessionTurnApprovalRequestHandler;
   onElicitationRequest?: RunSessionTurnElicitationRequestHandler;
   onElicitationDelivered?: (requestId: string) => void;

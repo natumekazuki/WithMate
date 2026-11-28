@@ -350,7 +350,7 @@ export class ManagedHttpMcpHost {
     const server = context.review
       ? createWithMateSessionMcpServer(deps, "_", {
           operations: APPROVAL_REVIEW_HISTORY_OPERATIONS,
-          onSuccessfulRead: context.review.onSuccessfulRead,
+          captureUserEvidenceRead: context.review.captureUserEvidenceRead,
         })
       : pathname === "/mcp/glossary"
         ? createWithMateGlossaryMcpServer(deps, false, nameSeparator)

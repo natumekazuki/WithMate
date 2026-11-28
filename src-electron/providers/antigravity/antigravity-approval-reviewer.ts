@@ -130,14 +130,13 @@ export async function openAntigravityApprovalReviewer(
     const gate = await prepareReviewHooks(workspace);
     signal.throwIfAborted();
     tools = runtime.openTools({
-      /** 審査の最中に既存の認可で取得した履歴だけを判定根拠として受け付ける。 */
-      onSuccessfulRead(operation) {
-        if (
-          pending &&
-          !signal.aborted &&
-          (operation === "get_execution_input" || operation === "get_message")
-        )
-          pending.evidenceRead = true;
+      /** 開始時と完了時が同じ審査である場合だけ、MCP が確認した本人入力を根拠に数える。 */
+      captureUserEvidenceRead() {
+        const review = pending;
+        if (!review || signal.aborted) return undefined;
+        return () => {
+          if (pending === review && !signal.aborted) review.evidenceRead = true;
+        };
       },
       /** 現在の審査依頼 ID と一致する分だけ、MCP の構造化引数で一度受け付ける。 */
       submit(requestId, decision) {
@@ -155,10 +154,11 @@ export async function openAntigravityApprovalReviewer(
     const app = client().onRequest(
       "session/request_permission",
       async ({ params }) => {
+        const review = pending;
         const name = params.toolCall.title?.replace(/^Run /, "");
         const allowed =
           !signal.aborted &&
-          pending &&
+          review &&
           params.sessionId === sessionId &&
           params.toolCall.kind === "other" &&
           name &&
@@ -167,7 +167,7 @@ export async function openAntigravityApprovalReviewer(
             () => "",
           )) === JSON.stringify(sessionId) &&
           !signal.aborted &&
-          pending;
+          pending === review;
         const option = params.options.find(
           (item) => item.kind === (allowed ? "allow_once" : "reject_once"),
         );
@@ -203,7 +203,7 @@ export async function openAntigravityApprovalReviewer(
             systemPrompt: {
               append: `${APPROVAL_REVIEW_INSTRUCTIONS}
 
-Use only the WithMate review tools: read the relevant saved history, then call submit_decision with the exact requestId from the prompt, decision and reason. A plain text decision is not accepted. Do not call any commands, workspace files, URLs, or mutation tools.`,
+Use only the WithMate review tools. For an allow_once or ask_user decision, read the original user's saved message with session_get_message during this request and verify its speaker is the user, not an agent or an unknown source. Then call submit_decision with the exact requestId, decision and reason. A plain text decision is not accepted. Do not call any commands, workspace files, URLs, or mutation tools.`,
             },
           },
         },

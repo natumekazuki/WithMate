@@ -12,7 +12,7 @@ Copilot／OpenCode／AntigravityのMain／Auxiliaryでは、`Approval` の `User
 
 審査の入力は実際の保留操作（Providerの引数・対象、既存要求から分かる影響）と要求元Session・世代・WithMate Turn。最初は本人の依頼、委譲経路、追加入力を調べ、後続では本人による元／親Sessionの新しい指示・訂正・撤回を読み、今回の操作に照らす。どの指示がこの操作を許すかの意味判断は審査役に委ねる。
 
-審査役はClaude Code SDK、Codex App Server、公式`agy acp`で起動し、組み込み指示で審査だけを担当させる。Claude／Codexでは審査役自身が行う操作の承認をClaudeの`auto`、またはCodexの`on-request`／`auto_review`に委ねる。Antigravityは元のWorkspaceを渡さず、専用rootのnative hookとACP承認で操作を制限する。審査側に公開する管理MCPは履歴読取と判定の登録だけで、元Turnの通常MCP資格やCLI権限は渡さない。保存済みのユーザー入力を読まない許可・手動確認は受け付けず、同じ依頼の構造化結果と正常終端を照合する。
+審査役はClaude Code SDK、Codex App Server、公式`agy acp`で起動し、組み込み指示で審査だけを担当させる。Claude／Codexでは審査役自身が行う操作の承認をClaudeの`auto`、またはCodexの`on-request`／`auto_review`に委ねる。Antigravityは元のWorkspaceを渡さず、専用rootのnative hookとACP承認で操作を制限する。審査側に公開する管理MCPは履歴読取と判定の登録だけで、元Turnの通常MCP資格やCLI権限は渡さない。Antigravityで許可・手動確認を返すには、同じ審査の開始後に履歴からGUI本人が送ったメッセージ本文を取得する必要がある。Agent発話や発話元不明の「原文あり」だけでは根拠にしない。同じ依頼の構造化結果と正常終端を照合する。
 
 履歴は元Turnとして既存の認証済みSession APIから取得する。その起点は読取先の上限ではなく、通常のアクセス規則が適用される。実操作と取得した保存済み会話は選択した審査Providerへ送信され、機微な情報を含み得る。認証情報は接続設定に渡し、審査プロンプトやWithMateの保存ログには含めない。
 

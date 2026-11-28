@@ -420,7 +420,12 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
       try {
         if (connection) await this.close(connection, sessionId);
       } finally {
-        await turn.steer?.dispose();
+        // 受付終了後の一時領域の回収失敗で、正常結果や部分結果を失わない。
+        await turn.steer?.dispose().catch(() => {
+          console.warn(
+            "[antigravity] Could not clean up the Turn input workspace.",
+          );
+        });
       }
     }
   }

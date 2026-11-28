@@ -448,6 +448,70 @@ function buildAuxiliarySession(
   };
 }
 
+/** Copilot は親の Fast を受け継がず、旧 DB 値を無効として扱い、Copilot での明示選択だけを再読する。 */
+test("Copilot Auxiliary distinguishes selected speed from an old inherited value", async () => {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), "withmate-copilot-aux-speed-"),
+  );
+  const dbPath = path.join(directory, "test.db");
+  const main = new SessionStorageV6(dbPath);
+  const storage = new AuxiliarySessionStorage(dbPath);
+  try {
+    const parent = buildNewSession({
+      id: "copilot-aux-parent",
+      taskTitle: "Synthetic repo",
+      workspacePath: "C:/synthetic",
+      workspaceLabel: "Synthetic",
+      branch: "",
+      characterId: "mate",
+      character: "Mate",
+      characterIconPath: "",
+      characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+      approvalMode: DEFAULT_APPROVAL_MODE,
+      codexSpeed: "fast",
+      codexReviewer: "user",
+    });
+    main.upsertSession(parent);
+    const service = new AuxiliarySessionService({
+      /** 速度を継承すべきでない Codex の親を返す。 */
+      getParentSession: () => parent,
+      /** Auxiliary の更新と再読は本物の一時 SQLite を使う。 */
+      getStorage: () => storage,
+      /** Provider の候補は合成し、ネットワークへ接続しない。 */
+      getModelCatalogSnapshot: () => buildTestModelCatalogSnapshot(),
+    });
+    const aux = await service.createAuxiliarySession({
+      parentSessionId: parent.id,
+      provider: "copilot",
+    });
+    assert.equal(aux.codexSpeed, "standard");
+    const db = new DatabaseSync(dbPath);
+    try {
+      db.prepare(
+        "UPDATE auxiliary_sessions SET codex_speed = 'fast' WHERE id = ?",
+      ).run(aux.id);
+    } finally {
+      db.close();
+    }
+    assert.equal(storage.getAuxiliarySession(aux.id)?.codexSpeed, "standard");
+    await service.setAuxiliaryExecutionOptions({
+      auxiliarySessionId: aux.id,
+      parentSessionId: parent.id,
+      createdAt: aux.createdAt,
+      executionOptions: {
+        ...captureSessionExecutionOptions(aux),
+        codexSpeed: "fast",
+      },
+    });
+    assert.equal(storage.getAuxiliarySession(aux.id)?.codexSpeed, "fast");
+    assert.equal(main.getSession(parent.id)?.codexSpeed, "fast");
+  } finally {
+    storage.close();
+    main.close();
+    await removeDirectoryWithRetry(directory);
+  }
+});
+
 /** 一時 DB の片付けで EBUSY の場合だけ待って再試行し、ほかの失敗は呼び出し元へ返す。 */
 async function removeDirectoryWithRetry(
   targetPath: string,

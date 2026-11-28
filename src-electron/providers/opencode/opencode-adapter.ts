@@ -998,7 +998,7 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
         native,
         AbortSignal.any([signal, AbortSignal.timeout(2_000)]),
       );
-      signal.throwIfAborted();
+      // Native 成功と idle は確定済み。ここでの取消は付随する差分取得だけを中止する。
       await publish();
       return result();
     } catch (error) {
@@ -1009,7 +1009,7 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
           ...transports.flatMap((item) => item.secrets ?? []),
         ],
       );
-      if (client && rootID && dispatched) {
+      if (client && rootID && dispatched && !terminal) {
         const cleanupController = new AbortController();
         const timer = setTimeout(() => cleanupController.abort(), 2_000);
         try {
@@ -1054,7 +1054,7 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
         ? `${detail}\nConfigure the provider in OpenCode with opencode auth login --standalone, then retry in WithMate.`
         : detail;
       const canceled =
-        nativeCanceled || (signal.aborted && !interactionFailure);
+        nativeCanceled || (!terminal && signal.aborted && !interactionFailure);
       const reason = canceled
         ? "canceled"
         : /auth|unauthori[sz]ed|api.?key|credential/i.test(message)

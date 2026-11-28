@@ -88,7 +88,10 @@ import {
   WITHMATE_CANCEL_AUXILIARY_SESSION_RUN_CHANNEL,
   WITHMATE_CANCEL_SESSION_RUN_CHANNEL,
 } from "../../src-shared/ipc/withmate-ipc-channels.js";
-import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
+import {
+  QueuedInputPreDispatchError,
+  SessionTurnQueueService,
+} from "../../src-electron/session/session-turn-queue-service.js";
 import type { SessionInstructionsTarget } from "../../src-shared/session/session-instructions.js";
 
 /** 状態変化を最長100回のイベントループ待機で観測し、到達しなければ指定の理由で失敗させる。 */
@@ -205,6 +208,71 @@ function createTestRuntime(
 ): SessionRuntimeService {
   return new SessionRuntimeService(deps);
 }
+
+/** 終端後に取得済みの自動 Coordination だけを、同じ受領へ戻せる未送出として分類する。 */
+it("Antigravity distinguishes automatic Coordination from explicit Steer after the target Turn ends", async () => {
+  const session = createSession({ provider: "antigravity" });
+  const run = mock.fn(async () => createPartialResult());
+  const runtime = createProgressRuntime(session, run, {});
+  const input = {
+    provider: session.provider,
+    workspacePath: session.workspacePath,
+    request: {
+      userMessage: "synthetic",
+      clientRequestId: "request",
+      executionOptions: captureSessionExecutionOptions(session),
+    },
+    attachments: [],
+  };
+  for (const automatic of [false, true]) {
+    const captured = {
+      ...input,
+      ...(automatic
+        ? {
+            coordination: {
+              id: "consultation",
+              operation: "answer",
+              targetKind: "main" as const,
+              actor: {
+                kind: "main" as const,
+                sessionId: "source",
+                incarnationId: "source-incarnation",
+                turnId: "2",
+              },
+            },
+          }
+        : {}),
+    };
+    await assert.rejects(
+      runtime.steerQueuedSessionTurn(
+        {
+          id: "same-receipt",
+          requestId: "request",
+          sessionId: session.id,
+          incarnationId: getSessionIncarnationId(session),
+          state: "starting",
+          sequence: 1,
+          queuePosition: 1,
+          turnId: "1",
+          inputTurnId: "ended",
+          userMessageSeq: null,
+          reason: null,
+          releasedAt: null,
+          createdAt: "now",
+          updatedAt: "now",
+          captured,
+          dispatched: captured,
+        },
+        "ended",
+      ),
+      (error: Error) => {
+        assert.match(error.message, /no longer accepts input/);
+        return error instanceof QueuedInputPreDispatchError === automatic;
+      },
+    );
+  }
+  assert.equal(run.mock.callCount(), 0);
+});
 
 /** 保存スタブ用の ID を補い、要求されたフィールドは変更しない。 */
 function createSessionTurnBase(

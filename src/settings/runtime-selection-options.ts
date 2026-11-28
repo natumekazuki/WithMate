@@ -78,13 +78,26 @@ export function buildRuntimeSelectionOptions({
       label: selectedReasoningEffort,
     });
   }
+  const copilotAuto = providerId === "copilot" && selectedModel === "auto";
+  const fastAvailability = models.find(
+    (model) => model.id === selectedModel,
+  )?.supportsFastMode;
+  const advertisedFast = fastAvailability === true;
+  // 保存済み Fast が利用できなくても、同じモデルの Standard に戻せるようにする。
   const speedSelectOptions = getCodexSpeedOptions(
     providerId,
-    selectedModel === "auto" &&
-      models.some(
-        (model) =>
-          model.id === selectedModel && model.supportsFastMode === true,
-      ),
+    copilotAuto && (advertisedFast || selectedCodexSpeed === "fast"),
+  ).map((option) =>
+    copilotAuto && !advertisedFast && option.value === "fast"
+      ? {
+          ...option,
+          label:
+            fastAvailability === false
+              ? "Fast (Unavailable)"
+              : "Fast (Unverified)",
+          disabled: true,
+        }
+      : option,
   );
 
   return {

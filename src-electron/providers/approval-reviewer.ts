@@ -29,8 +29,8 @@ export const APPROVAL_REVIEW_DECIDE_TOOL = "submit_decision";
 
 /** 読み取りと構造化判定だけを、元の Turn の認可と審査試行の間に限定する。 */
 export type ApprovalReviewMcpScope = {
-  /** 既存の認可で保存済みのユーザー入力を取得できたことを伝える。 */
-  onSuccessfulRead(operation: SessionOperation): void;
+  /** 読み取りの開始時点で審査要求を固定し、本人入力が読めた場合だけ完了通知を受ける。 */
+  captureUserEvidenceRead(): (() => void) | undefined;
   /** 現在の審査試行だけへ構造化した判定を返す。 */
   submit(requestId: string, decision: ApprovalReviewDecision): boolean;
 };

@@ -1762,7 +1762,7 @@ export class AuxiliarySessionStorage {
         options.reasoningEffort,
         options.approvalMode,
         options.codexSandboxMode,
-        options.codexSpeed,
+        storedAuxiliarySpeed(options.provider, options.codexSpeed),
         options.codexReviewer,
         options.withMateReviewerExplicit ? 1 : 0,
         options.customAgentName,
@@ -1914,6 +1914,11 @@ function parseAuxiliarySessionPayload(
   }
 }
 
+/** Copilot の選択を、公開済み版で保存された無効な親の Fast 継承値から区別する。 */
+function storedAuxiliarySpeed(provider: string, speed: string): string {
+  return provider === "copilot" && speed === "fast" ? "copilot-fast" : speed;
+}
+
 /** SQLite 行からメタデータを正規化する。履歴はここでは読み込まず、不正な行は null。 */
 function parseAuxiliarySessionRow(
   row: AuxiliarySessionRow,
@@ -1934,7 +1939,12 @@ function parseAuxiliarySessionRow(
       reasoningEffort: row.reasoning_effort,
       approvalMode: row.approval_mode,
       codexSandboxMode: row.codex_sandbox_mode,
-      codexSpeed: row.codex_speed,
+      codexSpeed:
+        row.provider_id === "copilot"
+          ? row.codex_speed === "copilot-fast"
+            ? "fast"
+            : "standard"
+          : row.codex_speed,
       codexReviewer: row.codex_reviewer,
       withMateReviewerExplicit:
         row.withmate_reviewer_explicit === 1 ? true : undefined,
@@ -2065,7 +2075,7 @@ function writeAuxiliaryMetadata(
     session.reasoningEffort,
     session.approvalMode,
     session.codexSandboxMode,
-    session.codexSpeed,
+    storedAuxiliarySpeed(session.provider, session.codexSpeed),
     session.codexReviewer,
     session.withMateReviewerExplicit ? 1 : 0,
     session.customAgentName,

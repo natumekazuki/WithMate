@@ -107,6 +107,7 @@ function fixture(
     lateInteraction?: "permission" | "form";
     holdSnapshot?: () => Promise<void>;
     diffUnavailable?: boolean;
+    diffStarted?: () => void;
   } = {},
 ) {
   const calls: string[] = [];
@@ -259,6 +260,7 @@ function fixture(
         assert.ok(prompt?.id);
         assert.equal(from, prompt.id);
         calls.push("diff");
+        options.diffStarted?.();
         if (options.diffUnavailable)
           throw new Error("synthetic diff unavailable");
         return [
@@ -887,6 +889,23 @@ it("OpenCode reports unavailable diffs without replacing a successful response",
   assert.deepEqual(result.artifact.runChecks, [
     { label: "File differences", value: "Unavailable" },
   ]);
+});
+
+/** Native の正常終端後、差分取得中に取り消しても元の応答を完了として返す。 */
+it("OpenCode does not interrupt a completed native Turn when its diff is aborted", async () => {
+  const controller = new AbortController();
+  const turn = { ...input(), signal: controller.signal };
+  const run = fixture(turn, {
+    diffUnavailable: true,
+    /** 終了前でなく、完了済み Turn の差分取得時にだけ取消を発生させる。 */
+    diffStarted: () => controller.abort(),
+  });
+  const result = await run.adapter.runSessionTurn(turn);
+  assert.equal(result.assistantText, "final");
+  assert.deepEqual(result.artifact?.runChecks, [
+    { label: "File differences", value: "Unavailable" },
+  ]);
+  assert.equal(run.calls.includes("interrupt"), false);
 });
 
 // @test-value v2

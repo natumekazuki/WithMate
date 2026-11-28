@@ -354,7 +354,7 @@ test("review MCP limits its credential to history and structured decisions", asy
       origin.handle,
       {
         /** この fixture の審査では履歴を読まず、判定入口の形だけを観測する。 */
-        onSuccessfulRead() {},
+        captureUserEvidenceRead: () => undefined,
         /** 現在の審査依頼と一致する構造化結果だけを記録する。 */
         submit(id, decision) {
           if (id !== requestId || recorded.length) return false;

@@ -14,6 +14,7 @@ import {
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk/unstable";
 import { AntigravityAdapter } from "../../src-electron/providers/antigravity/antigravity-adapter.js";
+import { AntigravityDiffs } from "../../src-electron/providers/antigravity/antigravity-diffs.js";
 import {
   ProviderSteerNotSentError,
   ProviderTurnError,
@@ -389,17 +390,23 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
               (item) => item.type === "text" && item.text.endsWith("pause"),
             )
           ) {
+            await client.notify("session/update", {
+              sessionId: params.sessionId,
+              update: {
+                sessionUpdate: "tool_call",
+                toolCallId: "tool-1",
+                title: "Mock command",
+                kind: "execute",
+                rawInput: { command: "fixture" },
+                status: "pending",
+              },
+            });
             // 応答が保留の承認を作り、同じ接続で取消が届くまで完了しない故障を検査する。
             await client.request(
               "session/request_permission",
               {
                 sessionId: params.sessionId,
-                toolCall: {
-                  toolCallId: "tool-1",
-                  title: "Mock command",
-                  kind: "execute",
-                  rawInput: { command: "fixture" },
-                },
+                toolCall: { toolCallId: "tool-1" },
                 options: [
                   { optionId: "once", name: "Allow once", kind: "allow_once" },
                   {
@@ -416,6 +423,29 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
               },
               { cancellationSignal: signal, stopWaitingOnCancel: true },
             );
+          }
+          if (
+            params.prompt.some(
+              (item) =>
+                item.type === "text" && item.text.endsWith("permission-queue"),
+            )
+          ) {
+            // 先頭の承認を待つ間に次の要求も送る。双方の ACP 受付時刻は GUI 表示より前になる。
+            const requests = ["first", "second"].map((toolCallId) =>
+              client.request("session/request_permission", {
+                sessionId: params.sessionId,
+                toolCall: {
+                  toolCallId,
+                  kind: "edit",
+                  rawInput: { path: toolCallId },
+                },
+                options: [
+                  { optionId: "yes", name: "Allow once", kind: "allow_once" },
+                  { optionId: "no", name: "Reject once", kind: "reject_once" },
+                ],
+              }),
+            );
+            await Promise.all(requests);
           }
           return { stopReason: "end_turn" };
         })
@@ -775,8 +805,15 @@ test(
       ...turnInput("first", "", "pause"),
       signal: controller.signal,
       /** GUI に見せた承認を保留し、当該 Turn の終了で同じ signal が失効することを観測する。 */
-      onApprovalRequest: (_request, signal) => {
+      onApprovalRequest: (request, signal, review) => {
         assert.ok(signal);
+        assert.equal(request.summary, "Mock command");
+        assert.equal(request.details, '{"command":"fixture"}');
+        assert.deepEqual(
+          (review?.operation as { toolCall: { rawInput: unknown } }).toolCall
+            .rawInput,
+          { command: "fixture" },
+        );
         approval.resolve(signal);
         return new Promise((resolve) =>
           signal.addEventListener("abort", () => resolve("deny"), {
@@ -804,3 +841,90 @@ test(
     assert.equal(calls.closed.length, 2);
   },
 );
+
+/** 待機中に入力世代が変わっても、ACP 受付済みの後続承認が新しい根拠で判定されたことにしない。 */
+test(
+  "Antigravity captures permission evidence before waiting for the GUI",
+  { timeout: 5_000 },
+  async () => {
+    const { adapter } = fixture();
+    const secondCaptured = Promise.withResolvers<void>();
+    const releaseFirst = Promise.withResolvers<"deny">();
+    let revision = 0;
+    let captured = 0;
+    const current: boolean[] = [];
+    const result = adapter.runSessionTurn({
+      ...turnInput("queued-permissions", "", "permission-queue"),
+      /** 受信時点の世代を控え、2件目到着後の入力変更を試験側へ通知する。 */
+      captureApprovalInput: () => {
+        const requestRevision = revision;
+        if (++captured === 2) secondCaptured.resolve();
+        return () => requestRevision === revision;
+      },
+      /** 表示順を維持して1件目を待たせ、各要求が持つ根拠の有効性を記録する。 */
+      onApprovalRequest: (_request, _signal, review) => {
+        current.push(review?.isCurrent?.() === true);
+        return current.length === 1 ? releaseFirst.promise : "deny";
+      },
+    });
+    await secondCaptured.promise;
+    revision++;
+    releaseFirst.resolve("deny");
+    assert.equal((await result).assistantText, "active output");
+    assert.deepEqual(current, [true, false]);
+  },
+);
+
+/** 容量超過した差分は展開せず、通常サイズの完了済み編集は省略の有無と一緒に返す。 */
+test("Antigravity bounds native diff expansion and reports partial output", () => {
+  const diffs = new AntigravityDiffs(workspace, []);
+  diffs.update(
+    "many-lines",
+    [
+      {
+        type: "diff",
+        path: path.join(workspace, "verbose.txt"),
+        oldText: null,
+        newText: "row\n".repeat(12_000),
+      },
+    ],
+    "edit",
+    "completed",
+  );
+  diffs.update(
+    "many-bytes",
+    [
+      {
+        type: "diff",
+        path: path.join(workspace, "oversize.txt"),
+        oldText: null,
+        newText: "z".repeat(150_000),
+      },
+    ],
+    "edit",
+    "in_progress",
+  );
+  diffs.update("many-bytes", undefined, "edit", "completed");
+  diffs.update(
+    "small",
+    [
+      {
+        type: "diff",
+        path: path.join(workspace, "small.txt"),
+        oldText: "old",
+        newText: "new",
+      },
+    ],
+    "edit",
+    "completed",
+  );
+  const files = diffs.changedFiles();
+  assert.deepEqual(
+    files.map(({ path, diffRows }) => [path, diffRows.length]),
+    [
+      ["verbose.txt", 0],
+      ["small.txt", 1],
+    ],
+  );
+  assert.equal(diffs.partial, true);
+});

@@ -116,8 +116,22 @@ export async function readAntigravityQuota(
     const closed = new Promise<number | null>((resolve) =>
       child.once("close", resolve),
     );
-    /** 終了や上限超過では所有下の子だけを止め、stderr や異常な payload を表示しない。 */
-    const terminate = () => process.terminate();
+    let rejectStop!: (error: Error) => void;
+    const stopFailed = new Promise<never>((_, reject) => {
+      rejectStop = reject;
+    });
+    // 読み取り開始より先にイベントから失敗が届いても未処理にしない。
+    void stopFailed.catch(() => undefined);
+    let terminationFailed = false;
+    /** イベントの送出元へ例外を漏らさず、取得中の Promise に停止失敗を通知する。 */
+    const terminate = () => {
+      try {
+        process.terminate();
+      } catch {
+        terminationFailed = true;
+        rejectStop(new Error("Antigravity quota process did not stop."));
+      }
+    };
     child.on("error", () => undefined);
     child.stderr.resume();
     child.stdout.on("data", (chunk: Buffer) => {
@@ -129,8 +143,10 @@ export async function readAntigravityQuota(
     try {
       child.stdin.end();
       if (stop.aborted) terminate();
-      await process.ready;
-      const code = await closed;
+      const code = await Promise.race([
+        process.ready.then(() => closed),
+        stopFailed,
+      ]);
       stop.throwIfAborted();
       if (code !== 0 || size > 1024 * 1024)
         throw new Error("Antigravity quota command failed.");
@@ -140,11 +156,10 @@ export async function readAntigravityQuota(
       return parseAntigravityQuota(value, new Date().toISOString());
     } finally {
       stop.removeEventListener("abort", terminate);
-      try {
-        terminate();
-      } finally {
-        process.release();
-      }
+      terminate();
+      process.release();
+      // 停止失敗時は close が来るとは限らない。ハンドルは解放済み。
+      if (terminationFailed) await stopFailed;
       await closed;
     }
   } catch (error) {
@@ -152,6 +167,8 @@ export async function readAntigravityQuota(
       error.owner.child?.on("error", () => undefined);
       try {
         error.owner.terminate();
+      } catch {
+        // 部分的な起動失敗でも、所有権を解放して公開用のエラーへ変換する。
       } finally {
         error.owner.release();
       }

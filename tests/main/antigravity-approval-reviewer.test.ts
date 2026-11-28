@@ -15,6 +15,7 @@ import { createDefaultAppSettings } from "../../src-shared/settings/provider-set
 test("Antigravity reviewer accepts one structured decision for an evidenced request", async () => {
   for (const condition of [
     "complete",
+    "stale-evidence",
     "no-evidence",
     "no-gate",
     "canceled",
@@ -52,6 +53,8 @@ test("Antigravity reviewer accepts one structured decision for an evidenced requ
     let scope: ApprovalReviewMcpScope;
     let cwd: string;
     let toolsClosed = false;
+    let readStartedEarlier: (() => void) | undefined;
+    let promptCount = 0;
     const native = agent()
       .onRequest("session/new", ({ params }) => {
         assert.equal(params.cwd, cwd);
@@ -62,6 +65,7 @@ test("Antigravity reviewer accepts one structured decision for an evidenced requ
         return { sessionId, configOptions };
       })
       .onRequest("session/prompt", async ({ params }) => {
+        promptCount++;
         assert.equal(params.sessionId, sessionId);
         const request = params.prompt[0];
         assert.equal(request.type, "text");
@@ -69,7 +73,12 @@ test("Antigravity reviewer accepts one structured decision for an evidenced requ
         const { requestId } = JSON.parse(request.text) as { requestId: string };
         if (condition !== "no-gate")
           await writeFile(path.join(cwd, "gate"), JSON.stringify(sessionId));
-        if (condition !== "no-evidence") scope.onSuccessfulRead("get_message");
+        const stale = condition === "stale-evidence" && promptCount === 2;
+        if (stale) readStartedEarlier?.();
+        else if (condition !== "no-evidence") {
+          scope.captureUserEvidenceRead()?.();
+          readStartedEarlier = scope.captureUserEvidenceRead();
+        }
         const response = {
           decision: "allow_once",
           reason: "Exact request.",
@@ -77,7 +86,7 @@ test("Antigravity reviewer accepts one structured decision for an evidenced requ
         assert.equal(scope.submit("previous", response), false);
         assert.equal(
           scope.submit(requestId, response),
-          condition !== "no-evidence",
+          condition !== "no-evidence" && !stale,
         );
         assert.equal(scope.submit(requestId, response), false);
         if (condition === "canceled") controller.abort();
@@ -140,12 +149,18 @@ test("Antigravity reviewer accepts one structured decision for an evidenced requ
       const decision = reviewer.review(
         JSON.stringify({ pendingOperation: "fixture" }),
       );
-      if (condition === "complete")
+      if (condition === "complete" || condition === "stale-evidence")
         assert.deepEqual(await decision, {
           decision: "allow_once",
           reason: "Exact request.",
         });
       else await assert.rejects(decision);
+      if (condition === "stale-evidence")
+        await assert.rejects(
+          reviewer.review(
+            JSON.stringify({ pendingOperation: "second fixture" }),
+          ),
+        );
     } finally {
       await reviewer.close();
     }

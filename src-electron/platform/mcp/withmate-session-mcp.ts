@@ -29,8 +29,8 @@ export function createWithMateSessionMcpServer(
   nameSeparator: "." | "_" = ".",
   review?: {
     operations: readonly SessionOperation[];
-    /** 判定根拠になり得る保存済みのユーザー入力を読んだときだけ通知する。 */
-    onSuccessfulRead(operation: SessionOperation): void;
+    /** 実際に判定根拠を読んだ場合の完了通知を、操作開始時に捕捉する。 */
+    captureUserEvidenceRead(): (() => void) | undefined;
   },
 ): McpServer {
   const server = new McpServer(
@@ -83,21 +83,24 @@ export function createWithMateSessionMcpServer(
         },
       },
       async (input: Record<string, unknown>) => {
+        const onUserEvidence =
+          operation === "get_message"
+            ? review?.captureUserEvidenceRead()
+            : undefined;
         const value = await callSessionRuntime(operation, input, deps);
         if (
-          review &&
+          onUserEvidence &&
           value.ok === true &&
           "text" in value &&
           typeof value.text === "string" &&
           value.text.trim() &&
-          ((operation === "get_message" &&
-            "role" in value &&
-            value.role === "user") ||
-            (operation === "get_execution_input" &&
-              "originalKnown" in value &&
-              value.originalKnown === true))
+          "role" in value &&
+          value.role === "user" &&
+          "speaker" in value &&
+          z.object({ kind: z.literal("user") }).safeParse(value.speaker).success
         )
-          review.onSuccessfulRead(operation);
+          // role だけでは Agent が投入したメッセージも user になる。保存済み発話元を確かめる。
+          onUserEvidence();
         return {
           content: [{ type: "text" as const, text: JSON.stringify(value) }],
           structuredContent: value,

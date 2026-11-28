@@ -11,7 +11,6 @@ import {
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionUpdate,
-  type ToolCallContent,
 } from "@agentclientprotocol/sdk/unstable";
 import { detectSessionFileResourceKind } from "../../../src-shared/file-explorer/file-content-detection.js";
 import {
@@ -77,6 +76,12 @@ export async function antigravityPromptBlocks(
   return blocks;
 }
 
+/** ACP の部分更新を承認に引き継ぐため、表示と判定に使う既知の操作だけを保持する。 */
+type ApprovalToolMetadata = Pick<
+  RequestPermissionRequest["toolCall"],
+  "title" | "kind" | "rawInput" | "name" | "locations"
+>;
+
 /** 1 Turn の受信内容と未処理の承認を所有し、別 Session や再開時のイベントを混ぜない。 */
 export class AntigravityTurn {
   private redactor;
@@ -95,7 +100,7 @@ export class AntigravityTurn {
   private usage: ProviderUsage | null = null;
   private readonly acceptedElicitations: string[] = [];
   private diffs?: AntigravityDiffs;
-  private readonly toolContents = new Map<string, ToolCallContent[]>();
+  private readonly approvalTools = new Map<string, ApprovalToolMetadata>();
   steer?: AntigravitySteer;
 
   /** 保存済み thread と外部 Cancel を引き継ぎ、以降に受信する表示用データを秘匿化する。 */
@@ -134,6 +139,7 @@ export class AntigravityTurn {
         evidence: null,
       }),
     );
+    const changedFiles = this.diffs?.changedFiles() ?? [];
     return {
       threadId: this.sessionId,
       ...projectProviderOutput(
@@ -147,8 +153,10 @@ export class AntigravityTurn {
         title: "Antigravity",
         activitySummary: [],
         operationTimeline: this.redactor.sanitize([...this.steps.values()]),
-        changedFiles: this.redactor.sanitize(this.diffs?.changedFiles() ?? []),
-        runChecks: [],
+        changedFiles: this.redactor.sanitize(changedFiles),
+        runChecks: this.diffs?.partial
+          ? [{ label: "File differences", value: "Partial" }]
+          : [],
       },
     };
   }
@@ -213,7 +221,29 @@ export class AntigravityTurn {
   client() {
     return client()
       .onRequest("session/request_permission", ({ params, signal }) => {
-        return this.enqueueInteraction(() => this.permission(params, signal));
+        if (
+          !this.running ||
+          signal.aborted ||
+          params.sessionId !== this.sessionId
+        )
+          return { outcome: { outcome: "cancelled" } };
+        // 質問などの先行処理を待つ前に操作・本文位置・入力世代を固定する。
+        const toolCall = {
+          ...params.toolCall,
+          ...this.mergeApprovalTool(params.toolCall),
+        };
+        const textPosition = this.redactor.sanitizeText(
+          this.assistantText,
+        ).length;
+        const inputsCurrent = this.input.captureApprovalInput?.();
+        return this.enqueueInteraction(() =>
+          this.permission(
+            { ...params, toolCall },
+            signal,
+            textPosition,
+            inputsCurrent,
+          ),
+        );
       })
       .onRequest("elicitation/create", ({ params, signal }) =>
         this.enqueueInteraction(() => this.elicitation(params, signal)),
@@ -283,6 +313,8 @@ export class AntigravityTurn {
   private async permission(
     params: RequestPermissionRequest,
     nativeSignal: AbortSignal,
+    textPosition: number,
+    inputsCurrent?: () => boolean,
   ): Promise<RequestPermissionResponse> {
     const signal = AbortSignal.any([
       this.signal,
@@ -315,18 +347,20 @@ export class AntigravityTurn {
           title: "Antigravity permission",
           summary: toolCall.title ?? "Antigravity tool",
           details:
-            toolCall.rawInput === undefined
+            toolCall.rawInput == null
               ? undefined
               : JSON.stringify(toolCall.rawInput),
           decisionMode: "direct-decision",
+          textPosition,
         }),
         signal,
-        toolCall.rawInput === undefined
+        toolCall.rawInput == null
           ? undefined
           : {
               operation: this.redactor.sanitize(params),
               /** Native 要求またはこの Turn が終わった後には判定を受理しない。 */
-              isCurrent: () => this.running && !signal.aborted,
+              isCurrent: () =>
+                this.running && !signal.aborted && (inputsCurrent?.() ?? true),
             },
       ) ?? "deny");
     }
@@ -334,6 +368,21 @@ export class AntigravityTurn {
     return !signal.aborted && selected
       ? { outcome: { outcome: "selected", optionId: selected.optionId } }
       : { outcome: { outcome: "cancelled" } };
+  }
+
+  /** ACP v1 では null／未指定は直前に報告したフィールドを変えない。 */
+  private mergeApprovalTool(
+    toolCall: Pick<RequestPermissionRequest["toolCall"], "toolCallId"> &
+      ApprovalToolMetadata,
+  ): ApprovalToolMetadata {
+    const previous = this.approvalTools.get(toolCall.toolCallId);
+    return {
+      title: toolCall.title ?? previous?.title,
+      kind: toolCall.kind ?? previous?.kind,
+      name: toolCall.name ?? previous?.name,
+      rawInput: toolCall.rawInput ?? previous?.rawInput,
+      locations: toolCall.locations ?? previous?.locations,
+    };
   }
 
   /** ストリームの本文・思考・tool 状態を共通進捗へ写す。未取得の終端状態は推定しない。 */
@@ -361,15 +410,22 @@ export class AntigravityTurn {
         const id = `agy-tool:${update.toolCallId}`;
         const previous = this.steps.get(id);
         const toolKind = update.kind ?? previous?.type ?? "tool";
-        if (update.content) this.toolContents.set(id, update.content);
-        if (update.status === "completed" && previous?.status !== "completed") {
-          // 試行途中・失敗した tool の差分を完了済みの変更として記録しない。
-          this.diffs?.record(this.toolContents.get(id) ?? [], toolKind);
-        }
-        if (update.status === "completed" || update.status === "failed") {
-          // 終端以降は表示に必要な内容だけを保持する。
-          this.toolContents.delete(id);
-        }
+        const status = update.status ?? previous?.status ?? "pending";
+        if (status === "completed" || status === "failed")
+          this.approvalTools.delete(update.toolCallId);
+        else
+          this.approvalTools.set(
+            update.toolCallId,
+            this.mergeApprovalTool(update),
+          );
+        // 試行途中・失敗した tool の差分を完了済みの変更として記録しない。
+        if (previous?.status !== "completed" && previous?.status !== "failed")
+          this.diffs?.update(
+            update.toolCallId,
+            update.content,
+            toolKind,
+            status,
+          );
         const content =
           update.content?.flatMap((item) =>
             item.type === "content" && item.content.type === "text"
@@ -380,10 +436,7 @@ export class AntigravityTurn {
           id,
           summary: update.title ?? previous?.summary ?? "Antigravity tool",
           type: toolKind === "execute" ? "command_execution" : toolKind,
-          status:
-            update.status === "in_progress"
-              ? "running"
-              : (update.status ?? previous?.status ?? "pending"),
+          status,
           details: content.length ? content.join("\n") : previous?.details,
         });
         break;
@@ -484,7 +537,7 @@ export class AntigravityTurn {
       entries.map((item) => `${item.status}: ${item.content}`).join("\n"),
       entries.every((item) => item.status === "completed")
         ? "completed"
-        : "running",
+        : "in_progress",
     );
   }
 
@@ -492,7 +545,7 @@ export class AntigravityTurn {
   private setPlan(
     planId: string,
     details: string,
-    status: LiveRunStep["status"] = "running",
+    status: LiveRunStep["status"] = "in_progress",
   ): void {
     const id = `agy-plan:${planId}`;
     this.steps.set(id, { id, status, type: "plan", summary: "Plan", details });

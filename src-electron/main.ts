@@ -5405,6 +5405,8 @@ function requireSessionRuntimeService(): SessionRuntimeService {
       interaction: {
         waitForApprovalDecision: waitForLiveApprovalDecision,
         startWithMateApprovalReview,
+        /** ACP 要求を待機列へ渡す前に、現在の本人入力を照合する境界を取得する。 */
+        captureApprovalInput: () => approvalReviewInputs.capture(),
         waitForElicitationResponse: waitForLiveElicitationResponse,
         /** 対象の通常 Session で保留中の承認を取り消す。 */
         resolvePendingApprovalRequest: (sessionId) =>
@@ -5713,6 +5715,8 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
       interaction: {
         waitForApprovalDecision: waitForLiveApprovalDecision,
         startWithMateApprovalReview,
+        /** Auxiliary でも Main と同じ本人入力の変更を監視する。 */
+        captureApprovalInput: () => approvalReviewInputs.capture(),
         waitForElicitationResponse: waitForLiveElicitationResponse,
         /** 対象 Auxiliary が待っている承認を取り消す。 */
         cancelApprovals: (sessionId) =>

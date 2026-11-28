@@ -127,4 +127,23 @@ test("Copilot shows the speed selector only for advertised Auto routing", () => 
     }).speedSelectOptions,
     [],
   );
+  // 非提供と取得不明の双方で、保存済み Fast を Standard へ戻せる。
+  for (const supportsFastMode of [false, undefined]) {
+    const options = buildRuntimeSelectionOptions({
+      ...input,
+      models: [{ ...input.models[0], supportsFastMode }],
+      selectedCodexSpeed: "fast",
+    }).speedSelectOptions;
+    assert.deepEqual(options, [
+      { value: "standard", label: "Standard" },
+      {
+        value: "fast",
+        label:
+          supportsFastMode === false
+            ? "Fast (Unavailable)"
+            : "Fast (Unverified)",
+        disabled: true,
+      },
+    ]);
+  }
 });
