@@ -9,16 +9,14 @@ import {
 } from "@agentclientprotocol/sdk/unstable";
 import { z } from "zod";
 import { buildManagedHttpMcpServers } from "../managed-http-mcp.js";
-import {
-  buildProviderAgentRuntimeBindingEnv,
-  mergeDefinedProviderEnv,
-} from "../provider-agent-runtime-binding.js";
+import { getProviderAppSettings } from "../../../src-shared/settings/provider-settings-state.js";
 import { composeProviderPrompt } from "../provider-prompt.js";
 import {
   ProviderModelSetupError,
   ProviderSteerNotSentError,
   ProviderTurnError,
   resolveRunWorkspacePath,
+  type GetProviderQuotaTelemetryInput,
   type ListProviderModelsInput,
   type ProviderTurnAdapter,
   type RunSessionTurnInput,
@@ -27,6 +25,7 @@ import {
 import {
   acpRequestOptions,
   AntigravityConnection,
+  antigravityEnvironment,
   resolveAntigravityExecutable,
 } from "./antigravity-connection.js";
 import {
@@ -38,6 +37,7 @@ import {
   antigravityPromptBlocks,
 } from "./antigravity-turn.js";
 import { AntigravitySteer } from "./antigravity-steer.js";
+import { readAntigravityQuota } from "./antigravity-quota.js";
 
 const antigravityCapabilities = z.object({
   systemPrompt: z.object({ append: z.literal(true) }),
@@ -60,26 +60,6 @@ type AntigravityAdapterOptions = {
     ...args: ConstructorParameters<typeof AntigravityConnection>
   ) => AntigravityConnectionHandle;
 };
-
-/** Native 認証を使う接続に、API key・クラウド認証の環境値を継承しない。 */
-function antigravityEnvironment(
-  input?: RunSessionTurnInput,
-): NodeJS.ProcessEnv {
-  const env = mergeDefinedProviderEnv(
-    process.env,
-    buildProviderAgentRuntimeBindingEnv(input?.agentRuntimeBinding),
-  );
-  for (const key of Object.keys(env)) {
-    // この経路の認証は対話的な個人ログインに限定し、別認証を組み立てない。
-    if (
-      /^(GEMINI_API_KEY|GOOGLE_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION|GOOGLE_GENAI_USE_VERTEXAI|GCLOUD_PROJECT|WITHMATE_AGY_STEER_HOOK)$/i.test(
-        key,
-      )
-    )
-      delete env[key];
-  }
-  return env;
-}
 
 /** 共通の managed MCP 投影を ACP の HTTP 型に変換し、設定や argv へ書き出さない。 */
 function antigravityMcpServers(input: RunSessionTurnInput): McpServer[] {
@@ -160,9 +140,17 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
     }
   }
 
-  /** ACP に契約枠の残量・リセット時刻がない場合は未取得とする。 */
-  async getProviderQuotaTelemetry(): Promise<null> {
-    return null;
+  /** 会話用 ACP を使わず、公式 CLI のネイティブな残量照会だけを実行する。 */
+  async getProviderQuotaTelemetry({
+    appSettings,
+    signal,
+  }: GetProviderQuotaTelemetryInput) {
+    if (!getProviderAppSettings(appSettings, "antigravity").enabled)
+      return null;
+    const exe = await (
+      this.options.resolveExecutable ?? resolveAntigravityExecutable
+    )();
+    return readAntigravityQuota(exe, signal);
   }
 
   /** 同じ WithMate Session が native Turn／cleanup の間に再入しないようにする。 */
@@ -404,7 +392,7 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
         outcome: { outcome: "cancelled" },
       }));
     const env = {
-      ...antigravityEnvironment(input),
+      ...antigravityEnvironment(input?.agentRuntimeBinding),
       ...turn?.steer?.environment,
     };
     const connection =

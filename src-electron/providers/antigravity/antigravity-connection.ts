@@ -3,6 +3,11 @@ import { access } from "node:fs/promises";
 import path from "node:path";
 import { Readable, Writable } from "node:stream";
 import {
+  buildProviderAgentRuntimeBindingEnv,
+  mergeDefinedProviderEnv,
+} from "../provider-agent-runtime-binding.js";
+import type { ProviderAgentRuntimeBindingProjection } from "../agent-runtime-binding.js";
+import {
   client,
   ndJsonStream,
   type ClientApp,
@@ -19,6 +24,25 @@ import { ProviderModelSetupError } from "../provider-runtime.js";
 /** SDK の待機を打ち切り、遅れて返った結果をその操作に採用しない。 */
 export function acpRequestOptions(signal: AbortSignal): SendRequestOptions {
   return { cancellationSignal: signal, stopWaitingOnCancel: true };
+}
+
+/** Native の個人ログインに別認証の環境値を混ぜず、渡された場合だけ現行 Turn の binding を公開する。 */
+export function antigravityEnvironment(
+  binding?: ProviderAgentRuntimeBindingProjection | null,
+): NodeJS.ProcessEnv {
+  const env = mergeDefinedProviderEnv(
+    process.env,
+    buildProviderAgentRuntimeBindingEnv(binding),
+  );
+  for (const key of Object.keys(env)) {
+    if (
+      /^(GEMINI_API_KEY|GOOGLE_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION|GOOGLE_GENAI_USE_VERTEXAI|GCLOUD_PROJECT|WITHMATE_AGY_STEER_HOOK)$/i.test(
+        key,
+      )
+    )
+      delete env[key];
+  }
+  return env;
 }
 
 /** シェルを介さず起動できる公式 CLI を探す。Windows の既定導入先は PATH が更新されていない場合にも使う。 */

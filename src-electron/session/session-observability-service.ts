@@ -181,7 +181,8 @@ export class SessionObservabilityService {
     const tracksStatus =
       providerId === "codex" ||
       providerId === "claude" ||
-      providerId === "opencode";
+      providerId === "opencode" ||
+      providerId === "antigravity";
     const current = this.getProviderQuotaTelemetry(providerId);
     const operation = {
       controller,
