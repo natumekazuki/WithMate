@@ -4344,19 +4344,23 @@ describe("SessionRuntimeService", () => {
 
   // @test-value v2
   // kind = "contract"
-  // claim = "Codexの追加入力は捕捉したactive turnだけへ一度送信され、確定user本文をterminal保存へ維持する"
-  // oracle = { type = "contract", ref = "Issue #780 explicit same-turn input" }
+  // claim = "Antigravityの追加入力も捕捉したactive turnだけへ一度送信され、確定user本文をterminal保存へ維持する"
+  // oracle = { type = "contract", ref = "Issue #987; docs/design/session-run-lifecycle.md" }
   // fault = "追加入力を新turnへ送る、重複送信する、またはterminalが受理済み本文を上書きする"
   // observable = "adapter steer要求と回数、公開API結果、保存済みmessage列、重複要求のreject"
   // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService Codex steer admission and terminal persistence"
+  // scope = "SessionRuntimeService Antigravity steer admission and terminal persistence"
   // lifecycle = "permanent"
   // impact = "入力が別作業へ適用されるか受理済み会話を失う"
   // distinction = "adapter単体testではruntime排他とterminal保存の競合を検出しない"
   // @end-test-value
-  /** ネイティブ Turn を指定した Codex Steer は一度だけ配信し、ACK 済み追加入力を終端保存に残し、遅い追加要求は拒否する。 */
-  it("Codex steerは同turnへ一度送りterminalに受理済み入力を残す", async () => {
-    let stored = createSession({ threadId: "thread-existing" });
+  /** Antigravity の Steer を元の Turn に一度だけ配信し、確定した追加入力を終端保存に残す。 */
+  it("Antigravity steerは同turnへ一度送りterminalに受理済み入力を残す", async () => {
+    let stored = createSession({
+      threadId: "thread-existing",
+      provider: "antigravity",
+      approvalMode: "on-request",
+    });
     let live: LiveSessionRunState | null = null;
     let finishTurn!: () => void;
     const turnEnd = new Promise<void>((resolve) => {
@@ -4420,12 +4424,15 @@ describe("SessionRuntimeService", () => {
       },
       /** 通常送信と Steer の双方で、添付検査の失敗を追加しない。 */
       resolveComposerPreview: async () => ({ attachments: [], errors: [] }),
-      /** Codex の既定設定を返し、特別なレビューや添付条件を設定しない。 */
-      getAppSettings: () => normalizeAppSettings({}),
-      /** 入力可能な Codex Run を、既定モデルのカタログで開始する。 */
+      /** Antigravity を有効にして、特別なレビューや添付条件は設定しない。 */
+      getAppSettings: () =>
+        normalizeAppSettings({
+          codingProviderSettings: { antigravity: { enabled: true } },
+        }),
+      /** 既存のカタログ fixture を入力先の Provider に対応付ける。 */
       resolveProviderCatalog: () => ({
-        snapshot: { providers: [createProviderCatalog()] },
-        provider: createProviderCatalog(),
+        snapshot: { providers: [createProviderCatalog("antigravity")] },
+        provider: createProviderCatalog("antigravity"),
       }),
       /** 追加入力を記録するテストアダプターを選択する。 */
       getProviderCodingAdapter: () => adapter,
@@ -4442,7 +4449,7 @@ describe("SessionRuntimeService", () => {
       waitForApprovalDecision: () => "deny",
       /** Steer 以外の対話入力をなくすため、質問への回答は取り消す。 */
       waitForElicitationResponse: () => ({ action: "cancel" }),
-      /** Codex の Steer 経路では利用枠の測定結果を保持しない。 */
+      /** Steer の結果と独立した利用枠の測定結果は保持しない。 */
       setProviderQuotaTelemetry() {},
       /** 追加入力の保存と別のコンテキスト通知を記録しない。 */
       setSessionContextTelemetry() {},
@@ -4458,7 +4465,7 @@ describe("SessionRuntimeService", () => {
       resolvePendingElicitationRequest() {},
     });
     const turn = service.runSessionTurn(stored.id, {
-      executionOptions: TEST_EXECUTION_OPTIONS,
+      executionOptions: captureSessionExecutionOptions(stored),
       userMessage: "start",
     });
     await waitForCondition(

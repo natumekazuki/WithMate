@@ -11,7 +11,10 @@ import {
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk/unstable";
 import { AntigravityAdapter } from "../../src-electron/providers/antigravity/antigravity-adapter.js";
-import { ProviderTurnError } from "../../src-electron/providers/provider-runtime.js";
+import {
+  ProviderSteerNotSentError,
+  ProviderTurnError,
+} from "../../src-electron/providers/provider-runtime.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
@@ -67,7 +70,9 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
     canceled: [] as string[],
     elicitation: [] as unknown[],
   };
+  const hookClaimed = Promise.withResolvers<void>();
   let connections = 0;
+  /** 実 adapter の OS 接続だけを wire fixture に差し替え、認証・終端は通常実装を通す。 */
   const adapter = new AntigravityAdapter({
     /** 接続は SDK の一時ストリームなので、実行ファイルは検索しない。 */
     resolveExecutable: async () => "fixture-agy",
@@ -79,6 +84,7 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
       const response = new TransformStream<Uint8Array, Uint8Array>();
       let currentModel = "fast";
       let currentMode = "default";
+      /** 合成の native 側で hook との連携と ACP 通知の順序を再現する。 */
       const native: AgentConnection = agent()
         .onRequest("initialize", () => ({
           protocolVersion: 1,
@@ -117,6 +123,67 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
         })
         .onRequest("session/prompt", async ({ params, client, signal }) => {
           calls.prompts.push(params);
+          const steerMode = params.prompt.find(
+            (item) =>
+              item.type === "text" &&
+              /steer-(ack|late|unknown)$/.test(item.text),
+          );
+          if (steerMode?.type === "text") {
+            // 実際のループバックハンドラに native hook と同じ要求を通し、ACP 応答側では marker の echo を模擬する。
+            const hookUrl = env.WITHMATE_AGY_STEER_HOOK;
+            assert.ok(hookUrl);
+            /** 指定した native セッションの hook を発火させる。 */
+            const fireHook = async (
+              event: string,
+              sessionId = params.sessionId,
+            ) =>
+              fetch(hookUrl, {
+                method: "POST",
+                body: JSON.stringify({ sessionId, event }),
+              });
+            assert.equal(
+              (await fireHook("PreInvocation", "different-native-session"))
+                .status,
+              409,
+            );
+            await fireHook("PreInvocation");
+            if (steerMode.text.endsWith("steer-late"))
+              return { stopReason: "end_turn" };
+            const delivery = (await (
+              await fireHook("PostInvocation")
+            ).json()) as { injectSteps?: { userMessage: string }[] };
+            assert.ok(delivery.injectSteps?.[0]);
+            assert.deepEqual(
+              await (await fireHook("PostInvocation")).json(),
+              {},
+            );
+            hookClaimed.resolve();
+            if (steerMode.text.endsWith("steer-unknown")) {
+              // Hook の取得後に ACP の受付通知を失った場合を作る。
+              await new Promise<void>((resolve) =>
+                signal.addEventListener("abort", () => resolve(), {
+                  once: true,
+                }),
+              );
+              return { stopReason: "cancelled" };
+            }
+            const data = delivery.injectSteps[0].userMessage;
+            await client.notify("session/update", {
+              sessionId: "different-native-session",
+              update: {
+                sessionUpdate: "user_message_chunk",
+                content: { type: "text", text: data },
+              },
+            });
+            await client.notify("session/update", {
+              sessionId: params.sessionId,
+              update: {
+                sessionUpdate: "user_message_chunk",
+                content: { type: "text", text: data },
+              },
+            });
+            return { stopReason: "end_turn" };
+          }
           await client.notify("session/update", {
             sessionId: params.sessionId,
             update: {
@@ -248,7 +315,7 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
       };
     },
   });
-  return { adapter, calls };
+  return { adapter, calls, hookClaimed: hookClaimed.promise };
 }
 
 /** Adapter の通常呼出しに渡す保存済み設定と、合成メッセージを構成する。 */
@@ -391,6 +458,102 @@ test("Antigravity rejects stale model selections and non-personal routes before 
   );
   assert.equal(rejected.calls.prompts.length, 0);
 });
+
+/** Main と Auxiliary の hook を並行させ、同じ ACP prompt の echo でだけ入力を確定する。 */
+test(
+  "Antigravity confirms Main and Auxiliary Steer on their owned prompt",
+  { timeout: 5_000 },
+  async () => {
+    const { adapter, calls } = fixture();
+    await Promise.all(
+      (["main", "auxiliary"] as const).map(async (kind) => {
+        const input = turnInput(kind, "", "steer-ack");
+        let expected = "";
+        let steer: Promise<{ turnId: string }> | undefined;
+        await adapter.runSessionTurn(
+          {
+            ...input,
+            runtimeOwner: { kind, id: kind, incarnationId: "fixture" },
+          },
+          (state) => {
+            if (steer || !state.inputAvailable) return;
+            assert.ok(state.turnId);
+            expected = state.turnId;
+            steer = adapter.steerSessionTurn({
+              sessionId: kind,
+              expectedTurnId: expected,
+              userMessage: `Follow-up for ${kind}`,
+              attachments: [],
+            });
+            void steer.catch(() => undefined);
+          },
+        );
+        assert.ok(steer);
+        assert.deepEqual(await steer, { turnId: expected });
+        await assert.rejects(
+          adapter.steerSessionTurn({
+            sessionId: kind,
+            expectedTurnId: expected,
+            userMessage: "late",
+            attachments: [],
+          }),
+          ProviderSteerNotSentError,
+        );
+      }),
+    );
+    assert.equal(calls.prompts.length, 2);
+  },
+);
+
+/** 終端が先なら未送信、hook 取得後に取り消して受付通知を失えば結果不明として閉じ、二重送信しない。 */
+test(
+  "Antigravity distinguishes undelivered Steer from canceled unknown outcome without starting another prompt",
+  { timeout: 5_000 },
+  async () => {
+    for (const mode of ["late", "unknown"]) {
+      const { adapter, calls, hookClaimed } = fixture();
+      const controller = new AbortController();
+      let result: Promise<unknown> | undefined;
+      const prompt = adapter.runSessionTurn(
+        { ...turnInput(mode, "", `steer-${mode}`), signal: controller.signal },
+        (state) => {
+          if (result || !state.inputAvailable) return;
+          assert.ok(state.turnId);
+          result = adapter
+            .steerSessionTurn({
+              sessionId: mode,
+              expectedTurnId: state.turnId,
+              userMessage: "One input",
+              attachments: [],
+            })
+            .then(
+              (value) => value,
+              (error: unknown) => error,
+            );
+        },
+      );
+      if (mode === "unknown") {
+        // 背後の受付が確認できていない Turn を取り消し、その後の空応答を成功にはしない。
+        const canceled = assert.rejects(
+          prompt,
+          (error: ProviderTurnError) => error.canceled,
+        );
+        await hookClaimed;
+        controller.abort();
+        await canceled;
+        const error = await result;
+        assert.ok(error instanceof Error);
+        assert.ok(!(error instanceof ProviderSteerNotSentError));
+        assert.match(error.message, /did not confirm/);
+      } else {
+        // 最初の hook の後、入力を取得する前に通常終端が来る場合を作る。
+        await prompt;
+        assert.ok((await result) instanceof ProviderSteerNotSentError);
+      }
+      assert.equal(calls.prompts.length, 1);
+    }
+  },
+);
 
 /** 承認待ちで取り消しても取得済み本文を返し、並走する別 Session の応答と接続は維持する。 */
 test(

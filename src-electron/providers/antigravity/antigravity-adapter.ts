@@ -16,6 +16,7 @@ import {
 import { composeProviderPrompt } from "../provider-prompt.js";
 import {
   ProviderModelSetupError,
+  ProviderSteerNotSentError,
   ProviderTurnError,
   resolveRunWorkspacePath,
   type ListProviderModelsInput,
@@ -36,6 +37,7 @@ import {
   AntigravityTurn,
   antigravityPromptBlocks,
 } from "./antigravity-turn.js";
+import { AntigravitySteer } from "./antigravity-steer.js";
 
 const antigravityCapabilities = z.object({
   systemPrompt: z.object({ append: z.literal(true) }),
@@ -70,7 +72,7 @@ function antigravityEnvironment(
   for (const key of Object.keys(env)) {
     // この経路の認証は対話的な個人ログインに限定し、別認証を組み立てない。
     if (
-      /^(GEMINI_API_KEY|GOOGLE_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION|GOOGLE_GENAI_USE_VERTEXAI|GCLOUD_PROJECT)$/i.test(
+      /^(GEMINI_API_KEY|GOOGLE_API_KEY|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_CLOUD_PROJECT|GOOGLE_CLOUD_LOCATION|GOOGLE_GENAI_USE_VERTEXAI|GCLOUD_PROJECT|WITHMATE_AGY_STEER_HOOK)$/i.test(
         key,
       )
     )
@@ -111,7 +113,11 @@ function requirePersonalTier(
 export class AntigravityAdapter implements ProviderTurnAdapter {
   private readonly active = new Map<
     string,
-    { controller: AbortController; completion: Promise<unknown> }
+    {
+      controller: AbortController;
+      completion: Promise<unknown>;
+      turn: AntigravityTurn;
+    }
   >();
 
   /** クライアント名は WithMate 自身のものを使い、他クライアントを名乗らない。 */
@@ -176,13 +182,29 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
     if (input.signal?.aborted) abort();
     const turn = new AntigravityTurn(input, controller, onProgress);
     const completion = this.execute(input, turn);
-    this.active.set(key, { controller, completion });
+    this.active.set(key, { controller, completion, turn });
     try {
       return await completion;
     } finally {
       input.signal?.removeEventListener("abort", abort);
       this.active.delete(key);
     }
+  }
+
+  /** 新しい ACP prompt を送らず、指定実行が所有する hook の受付だけを使う。 */
+  async steerSessionTurn(
+    input: Parameters<NonNullable<ProviderTurnAdapter["steerSessionTurn"]>>[0],
+  ): Promise<{ turnId: string }> {
+    const steer = this.active.get(input.sessionId)?.turn.steer;
+    if (!steer)
+      throw new ProviderSteerNotSentError(
+        "The selected Antigravity turn no longer accepts input.",
+      );
+    return steer.send(
+      input.expectedTurnId,
+      input.userMessage,
+      input.attachments,
+    );
   }
 
   /** 指定 Session の自分が起動した接続を止める。native の履歴は消さない。 */
@@ -208,6 +230,10 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
     let dispatched = false;
     try {
       const prompt = this.composePrompt(input);
+      const steer = await AntigravitySteer.create(turn.signal, () =>
+        turn.publish(),
+      );
+      turn.attachSteer(steer);
       const opened = await this.open(cwd, setup, input, turn);
       connection = opened.connection;
       const { agent } = connection.acp;
@@ -226,17 +252,17 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
           "Antigravity does not advertise system prompt append support. Update agy.",
         );
       }
-      if (
-        prompt.additionalDirectories.length &&
-        !capabilities.sessionCapabilities?.additionalDirectories
-      ) {
+      if (!capabilities.sessionCapabilities?.additionalDirectories) {
         throw new Error(
           "Antigravity does not advertise additional workspace directories.",
         );
       }
       const request: NewSessionRequest = {
         cwd,
-        additionalDirectories: prompt.additionalDirectories,
+        additionalDirectories: [
+          ...prompt.additionalDirectories,
+          steer.workspace,
+        ],
         mcpServers,
         _meta: {
           antigravity: {
@@ -305,6 +331,7 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
       );
       turn.signal.throwIfAborted();
       turn.start(cwd, prompt.additionalDirectories);
+      steer.target(sessionId);
       dispatched = true;
       const response = await agent.request(
         "session/prompt",
@@ -351,7 +378,11 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
           .notify("session/cancel", { sessionId })
           .catch(() => undefined);
       }
-      if (connection) await this.close(connection, sessionId);
+      try {
+        if (connection) await this.close(connection, sessionId);
+      } finally {
+        await turn.steer?.dispose();
+      }
     }
   }
 
@@ -372,9 +403,13 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
       client().onRequest("session/request_permission", () => ({
         outcome: { outcome: "cancelled" },
       }));
+    const env = {
+      ...antigravityEnvironment(input),
+      ...turn?.steer?.environment,
+    };
     const connection =
-      this.options.connect?.(exe, cwd, antigravityEnvironment(input), app) ??
-      new AntigravityConnection(exe, cwd, antigravityEnvironment(input), app);
+      this.options.connect?.(exe, cwd, env, app) ??
+      new AntigravityConnection(exe, cwd, env, app);
     try {
       // 初回の要求にも SDK の中断条件を通し、起動途中の CLI が固まっても後片付けへ進む。
       const [capabilities] = await Promise.all([

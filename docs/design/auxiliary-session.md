@@ -1,6 +1,5 @@
 # Auxiliary Session
 
-
 ## Goal
 
 AuxiliaryはMainと同じWindowで利用する独立した会話である。Main 1件とAuxiliary複数件を保持し、画面にはMainと選択中のAuxiliaryを表示する。非表示のAuxiliaryも会話、draft、Character、実行状態を保持し、後から同じ会話を継続できる。
@@ -160,7 +159,7 @@ Auxiliaryの実行設定選択は `src/chat/auxiliary/auxiliary-runtime-option-o
 
 app quitは保存失敗時に終了を中止し、生存Windowの入力と再試行導線を保持する。強制終了では最後のack後の未保存範囲を失い得る。
 
-Codexの実行中Turnが入力受付可能な間は、Main／Auxiliaryのチャット内の予約項目から`Steer`で追加入力できる。独立した追加入力shortcutは現在のComposer下書きを直接送る。捕捉したTurn IDをMainとadapterの両方で照合し、終了・取消・不一致を新規Turnへ振り替えず、実行設定と既存bindingを維持する。予約の追加入力が送信結果不明になった場合はreceiptを保留し、直接下書き入力の失敗ではdraftを保持する。受理済みuser本文は実行中の会話へ追加し、元Turnのterminal保存に含める。
+Codex／Antigravityの実行中Turnが入力受付可能な間は、Main／Auxiliaryのチャット内の予約項目から`Steer`で追加入力できる。独立した追加入力shortcutは現在のComposer下書きを直接送る。捕捉したTurn IDをMainとadapterの両方で照合し、終了・取消・不一致を新規Turnへ振り替えず、実行設定と既存bindingを維持する。AntigravityのSteerで画像を含む入力は送信せず、画像を取り除いて送信もしない。予約の追加入力が送信結果不明になった場合はreceiptを保留し、直接下書き入力の失敗ではdraftを保持する。受理済みuser本文は実行中の会話へ追加し、元Turnのterminal保存に含める。
 
 Main／Auxiliaryの本文更新は共通の保存通知購読を使う。Auxiliaryの通知ownerは親Session IDであり、対象の保存通知を受けると表示中・保持中のAuxiliary detailを再取得する。`detailChanged: false`や対象外の通知は本文を再取得しない。同じ実行状態の追加入力もこの経路で反映し、live本文deltaを保存通知の代用にしない。保存通知とterminalの詳細取得は同じ適用経路を使い、後続read・親切替・局所変更で古くなった応答を捨て、読込中のBookmarkと現在の実行設定を保持する。
 

@@ -172,6 +172,9 @@ export type ListProviderModelsInput = {
 /** モデル一覧の保存・画面に渡せる、秘密値を含まない導入・認証の案内。 */
 export class ProviderModelSetupError extends Error {}
 
+/** 追加入力が実行側へ渡っていないことを断定できる拒否。結果不明・取消済み ACK には使わない。 */
+export class ProviderSteerNotSentError extends Error {}
+
 /** 終了時の応答・スレッド・使用量を返す。プロバイダーが観測できた場合は操作記録や診断も含む。 */
 export type RunSessionTurnResult = {
   output?: ProviderOutput;

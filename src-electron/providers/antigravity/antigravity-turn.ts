@@ -35,6 +35,7 @@ import type {
 } from "../provider-runtime.js";
 import { antigravityElicitation } from "./antigravity-elicitation.js";
 import { AntigravityDiffs } from "./antigravity-diffs.js";
+import type { AntigravitySteer } from "./antigravity-steer.js";
 
 /** テキスト・参照と、広告された機能で送れる画像を ACP の入力に変換する。 */
 export async function antigravityPromptBlocks(
@@ -78,7 +79,7 @@ export async function antigravityPromptBlocks(
 
 /** 1 Turn の受信内容と未処理の承認を所有し、別 Session や再開時のイベントを混ぜない。 */
 export class AntigravityTurn {
-  private readonly redactor;
+  private redactor;
   private readonly delivery;
   private readonly steps = new ProviderProgressMap<LiveRunStep>();
   private pending = Promise.resolve();
@@ -95,6 +96,7 @@ export class AntigravityTurn {
   private readonly acceptedElicitations: string[] = [];
   private diffs?: AntigravityDiffs;
   private readonly toolContents = new Map<string, ToolCallContent[]>();
+  steer?: AntigravitySteer;
 
   /** 保存済み thread と外部 Cancel を引き継ぎ、以降に受信する表示用データを秘匿化する。 */
   constructor(
@@ -156,6 +158,15 @@ export class AntigravityTurn {
     this.sessionId = sessionId;
   }
 
+  /** Hook を有効にし、この接続の一時 credential も表示用のコピーから除く。 */
+  attachSteer(steer: AntigravitySteer): void {
+    this.steer = steer;
+    this.redactor = createProviderAgentRuntimeBindingRedactor(
+      this.input.agentRuntimeBinding,
+      steer.redactionValues,
+    );
+  }
+
   /** 以降のイベントと承認を当該 prompt のものとして受け付ける。 */
   start(workspace: string, additionalDirectories: readonly string[]): void {
     this.diffs = new AntigravityDiffs(workspace, additionalDirectories);
@@ -193,6 +204,7 @@ export class AntigravityTurn {
   /** 終端後の承認を失効させ、受信済み進捗の配送を待つ。 */
   async stop(): Promise<void> {
     this.running = false;
+    this.steer?.finish();
     this.lifetime.abort();
     await this.delivery.drain();
   }
@@ -327,6 +339,11 @@ export class AntigravityTurn {
   /** ストリームの本文・思考・tool 状態を共通進捗へ写す。未取得の終端状態は推定しない。 */
   private update(update: SessionUpdate): void {
     switch (update.sessionUpdate) {
+      case "user_message_chunk":
+        // Hook の返却ではなく、同じ native prompt からの受付通知を使う。
+        if (update.content.type === "text")
+          this.steer?.observe(update.content.text);
+        return;
       case "agent_message_chunk":
         // 受信順の本文だけを連結する。tool の本文は回答に足さない。
         if (update.content.type !== "text") return;
@@ -409,11 +426,19 @@ export class AntigravityTurn {
         // 未投影のイベントを回答や成功として表示しない。
         return;
     }
+    this.publish();
+  }
+
+  /** 最初の hook 確認も通常の進捗へ流し、受付可能な Turn を UI へ投影する。 */
+  publish(): void {
     const steps = this.steps.takeProgress(this.redactor, false);
     void this.delivery.deliver(
       {
         sessionId: this.input.session.id,
         threadId: this.sessionId ?? "",
+        ...(this.steer
+          ? { turnId: this.steer.turnId, inputAvailable: this.steer.available }
+          : {}),
         assistantText: this.redactor.sanitizeText(this.assistantText),
         reasoningText: this.redactor.sanitizeText(this.reasoningText),
         steps: steps.snapshot,

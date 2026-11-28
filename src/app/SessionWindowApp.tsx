@@ -16,6 +16,7 @@ import type {
   DiscoveredSkill,
   RunSessionTurnRequest,
 } from "../../src-shared/session/runtime-state.js";
+import { supportsSessionSteer } from "../../src-shared/session/runtime-state.js";
 import {
   getAuxiliarySessionIdFromLocation,
   getSessionIdFromLocation,
@@ -1324,7 +1325,7 @@ export default function AgentSessionWindowApp() {
           getSessionIncarnationId(selectedSession),
         );
   const canSendInput =
-    displayedSession?.provider === "codex" &&
+    supportsSessionSteer(displayedSession?.provider) &&
     visibleSessionRunState === "running" &&
     !!inputTurnId &&
     !isActiveCancelRequested;

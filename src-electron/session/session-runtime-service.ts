@@ -19,7 +19,10 @@ import type {
   MessageArtifact,
   TurnInputDeliveryState,
 } from "../../src-shared/session/session-state.js";
-import { normalizeSessionTurnCorrelation } from "../../src-shared/session/runtime-state.js";
+import {
+  normalizeSessionTurnCorrelation,
+  supportsSessionSteer,
+} from "../../src-shared/session/runtime-state.js";
 import { placeElicitationRecords } from "../../src-shared/session/question-placement.js";
 import {
   validateSessionExecutionOptions,
@@ -64,6 +67,7 @@ import type {
 } from "../../src-shared/settings/model-catalog.js";
 import type { MateStorageState } from "../../src-shared/mate/mate-state.js";
 import {
+  ProviderSteerNotSentError,
   ProviderTurnError,
   reportApprovalDecisionSource,
   type ApprovalDecisionSourceObserver,
@@ -1198,7 +1202,7 @@ export class SessionRuntimeService {
     );
   }
 
-  /** 連携入力の宛先が同じ世代・種別の Codex Session で、追加入力を受付中なら native Turn ID を返す。 */
+  /** 連携入力の宛先が同じ世代・種別で、Provider が追加入力を受付中なら実行識別子を返す。 */
   async getCoordinationInputTurnId(
     receipt: SessionTurnQueueReceipt,
   ): Promise<string | null> {
@@ -1210,7 +1214,7 @@ export class SessionRuntimeService {
     if (
       !session ||
       getSessionIncarnationId(session) !== receipt.incarnationId ||
-      session.provider !== "codex" ||
+      !supportsSessionSteer(session.provider) ||
       receipt.captured.coordination?.targetKind !== kind ||
       !live?.turnId ||
       !this.canAcceptSessionInput(receipt.sessionId, live.turnId)
@@ -1229,8 +1233,14 @@ export class SessionRuntimeService {
     questionRequestId?: string,
   ): Promise<SteerSessionTurnResult> {
     /** キューでは Provider へ送出していない前提条件エラーを、結果不明の失敗と区別する。 */
+    const restoreQueueOnPreparationFailure = Boolean(
+      queued && queued.dispatched?.provider !== "antigravity",
+    );
+    /** Antigravity で Steer に取得済みの予約は、終了と競合しても次の Turn へ戻さない。 */
     const preflightError = (message: string) =>
-      queued ? new QueuedInputPreDispatchError(message) : new Error(message);
+      restoreQueueOnPreparationFailure
+        ? new QueuedInputPreDispatchError(message)
+        : new Error(message);
     if (
       !request ||
       typeof request.expectedTurnId !== "string" ||
@@ -1289,7 +1299,7 @@ export class SessionRuntimeService {
         const session = await this.deps.getSession(sessionId);
         if (
           !session ||
-          session.provider !== "codex" ||
+          !supportsSessionSteer(session.provider) ||
           isReadOnlySession(session)
         )
           throw new Error("This session cannot accept input.");
@@ -1431,8 +1441,13 @@ export class SessionRuntimeService {
             );
           return result;
         } catch (error) {
+          const notSent =
+            !dispatched || error instanceof ProviderSteerNotSentError;
+          // 送出なしを Adapter が確認できた場合も、不明結果として保存しない。
+          // キューから明示的に Steer した入力は別 Turn に振り替えない。
+          if (parent && notSent) parent.dispatched = false;
           if (direct && inputSeq !== undefined)
-            await direct.settle(inputSeq, dispatched ? "unknown" : "not-sent");
+            await direct.settle(inputSeq, notSent ? "not-sent" : "unknown");
           throw error;
         } finally {
           this.dispatchedSessionInputs.delete(sessionId);
@@ -1440,7 +1455,7 @@ export class SessionRuntimeService {
       })
       .catch((error: unknown) => {
         if (
-          queued &&
+          restoreQueueOnPreparationFailure &&
           !dispatched &&
           !(error instanceof QueuedInputPreDispatchError)
         ) {
@@ -2031,7 +2046,7 @@ export class SessionRuntimeService {
     let activeRunningSession = runningSession;
     let queuedInputRecoveryError: QueuedInputRuntimeRecoveryError | null = null;
     if (
-      runningSession.provider === "codex" &&
+      supportsSessionSteer(runningSession.provider) &&
       this.deps.beginRunningInput &&
       this.deps.settleRunningInput
     ) {
@@ -2116,7 +2131,7 @@ export class SessionRuntimeService {
         },
       });
     }
-    if (runningSession.provider === "codex")
+    if (supportsSessionSteer(runningSession.provider))
       this.appendSessionInput.set(
         sessionId,
         async (text, queuedInput, inputTurnId, replyTo) => {
