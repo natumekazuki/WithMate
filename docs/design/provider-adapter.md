@@ -117,7 +117,7 @@ providerごとの差は次。
   - `on-request`は[WithMate Auto Review](withmate-auto-review.md)または手動承認で判断し、approveを`once`、denyを`reject`へ変換する。native承認応答は到着順で、解決先は同じnative要求IDとSessionに限る。別要求の到着・解決では先頭を失効させず、対象IDの`permission.replied`またはTurn終端・取消で未回答の要求を失効させる。`never`はnative askへ`once`を返し、永続許可`always`は発行しない
   - formは共通質問UIへ変換し、選択肢の説明をlabelへ併記する。string／multiselectの`custom`は自由入力として扱い、単一回答は文字列、複数回答は選択値と自由入力を含む文字列配列で返す。`metadata.kind = question`で`required`が未指定のfieldは必須とし、その他はnativeの指定を維持する。`external`／`hidden`／`when`／`pattern`の未対応fieldや帰属不明requestはcancel／rejectして失敗にする。実行中steerとturnを越えるbackground taskは接続しない
   - stringの選択肢と自由入力でも`minLength`／`maxLength`／`format`を共通fieldへ保持し、送信値をSubmit前に検証する。文字数はnativeと同じ未加工文字列のUTF-16長で判定する。optionalの未回答は送信しない。選択肢外の既定値の表示・変更は[Question Forms](desktop-ui.md#question-forms)に従い、nativeへ返す既定値と文字列配列を失わない
-  - token／contextは実取得値を投影する。quotaは公式`experimental.usage.limits`のGo枠だけを取得し、Mainの非永続cacheへ保持する。Go枠なしの正常応答は`null`から`unsupported`へ投影し、取得失敗とは区別する。独自Go HTTP APIやcredential読出しは行わない。詳細は[Provider Usage Telemetry](provider-usage-telemetry.md)に従う。artifactはtool操作を保持するが、変更fileのsnapshot差分は生成しない
+  - token／contextは実取得値を投影する。quotaは公式`experimental.usage.limits`のGo枠だけを取得し、Mainの非永続cacheへ保持する。Go枠なしの正常応答は`null`から`unsupported`へ投影し、取得失敗とは区別する。独自Go HTTP APIやcredential読出しは行わない。詳細は[Provider Usage Telemetry](provider-usage-telemetry.md)に従う。差分は受付を照合したuser messageを`from`に指定してnative`session.diff`から取得する。許可済みのWorkspace／Additional Directories内だけをartifactへ保存し、結果の欠落・上限・範囲外を差分なしとは区別する。失敗・取消でもnativeが返せる場合は保持し、全ファイルの独自snapshotは行わない
 
 ## Provider実行とManaged MCP
 

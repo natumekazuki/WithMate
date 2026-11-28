@@ -41,6 +41,7 @@ import {
   validateOpenCodeModel,
 } from "./opencode-model.js";
 import { OpenCodeTurnProjection } from "./opencode-events.js";
+import { projectOpenCodeTurnDiff } from "./opencode-diffs.js";
 import { buildOpenCodeElicitation } from "./opencode-interactions.js";
 import {
   migrateOpenCodeThread,
@@ -484,6 +485,9 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
     let terminal = false;
     let nativeCanceled = false;
     let dispatched = false;
+    let admittedPrompt = false;
+    let nativeDiff: ReturnType<typeof projectOpenCodeTurnDiff> | undefined;
+    let diffUnavailable = false;
     let interactionFailure: unknown;
     let interactionTail = Promise.resolve();
     let interactionsClosed = false;
@@ -492,6 +496,25 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
       string,
       { sessionId: string; requestId: string; answer: unknown }
     >();
+    /** 最新の無指定 diff を使わず、受付を照合した元の user message を指定する。 */
+    const captureNativeDiff = async (
+      source: OpenCodeClient,
+      signal: AbortSignal,
+    ) => {
+      try {
+        nativeDiff = projectOpenCodeTurnDiff(
+          await source.session.diff(
+            { sessionID: rootID, from: requestID, context: 3 },
+            { signal },
+          ),
+          workspacePath,
+          prompt.additionalDirectories,
+        );
+      } catch {
+        // 差分取得だけの失敗で、元の応答や取消理由は置き換えない。
+        diffUnavailable = true;
+      }
+    };
     /** 回答受付を確認したフォームの保留記録を消し、同じ回答の配達を一度だけ通知する。 */
     const confirmFormReply = (formId: string) => {
       const pending = pendingFormReplies.get(formId);
@@ -513,8 +536,16 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
         title: "OpenCode",
         activitySummary: [],
         operationTimeline: [...projection.steps.values()],
-        changedFiles: [],
-        runChecks: [],
+        changedFiles: nativeDiff?.changedFiles ?? [],
+        runChecks:
+          diffUnavailable || nativeDiff?.partial
+            ? [
+                {
+                  label: "File differences",
+                  value: diffUnavailable ? "Unavailable" : "Partial",
+                },
+              ]
+            : [],
       }),
     });
     /** 状態を秘匿化して進捗へ渡し、最新の操作を追加更新として伝える。通知先がなければ投影を省く。 */
@@ -751,6 +782,7 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
         throw new Error(
           "OpenCode prompt admission identity does not match this request",
         );
+      admittedPrompt = true;
       let delivered = false;
       while (!terminal) {
         const next = await withSignal(iterator.next(), signal);
@@ -962,6 +994,11 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
             });
         }
       }
+      await captureNativeDiff(
+        native,
+        AbortSignal.any([signal, AbortSignal.timeout(2_000)]),
+      );
+      signal.throwIfAborted();
       await publish();
       return result();
     } catch (error) {
@@ -1006,6 +1043,8 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
         } finally {
           clearTimeout(timer);
         }
+        if (admittedPrompt && !nativeDiff && !diffUnavailable)
+          await captureNativeDiff(client, AbortSignal.timeout(2_000));
       }
       const failure = interactionFailure ?? error;
       const detail = redactor.sanitizeText(
