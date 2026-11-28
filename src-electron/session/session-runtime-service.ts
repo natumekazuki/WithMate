@@ -2718,7 +2718,8 @@ export class SessionRuntimeService {
       } else if (
         runningSession.provider === "codex" ||
         runningSession.provider === "claude" ||
-        runningSession.provider === "opencode"
+        runningSession.provider === "opencode" ||
+        runningSession.provider === "antigravity"
       ) {
         this.deps.scheduleProviderQuotaTelemetryRefresh(
           runningSession.provider,
