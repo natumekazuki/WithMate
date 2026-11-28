@@ -22,6 +22,6 @@ WithMateが現在のSession UIから利用できるprovider機能を示す。pro
 
 OpenCodeの一覧とturnは既存native設定・DB・API key／OAuth認証を同じstandalone経路で利用する。WithMateは共有serviceの状態や設定を変更せず、認証UIと専用Go key設定を提供しない。service専用のmanaged環境変数はstandaloneへ適用されない。保存済みの専用DB上のthreadはID・owner・履歴を維持して公式export／importで移し、失敗時に新規threadへ切り替えない。
 
-AntigravityのSession Instructionsは各Turn開始時にsystem追記へ渡す。管理HTTP MCPとCLI用の実行権限もそのTurnに限って投影し、Session／Local PRの既存の認可やGUI承認を変更しない。Antigravityを審査役として使うWithMate Auto Review、Codex `visualize`相当の埋め込み表示は未対応。
+AntigravityのSession Instructionsは各Turn開始時にsystem追記へ渡す。管理HTTP MCPとCLI用の実行権限もそのTurnに限って投影し、Session／Local PRの既存の認可やGUI承認を変更しない。Antigravityを審査役として使うWithMate Auto Reviewは未対応。ローカルHTML／PDFは全対応Providerで[共通の埋め込み表示](message-rich-text.md#assistant-file-references)を使用できる。
 
 表示の詳細は[Desktop UI](desktop-ui.md)、usageの投影と保存境界は[Provider Usage Telemetry](provider-usage-telemetry.md)を参照する。capabilityが変わる実装では、この表を同じ論理変更で更新する。

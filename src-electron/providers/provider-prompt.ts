@@ -11,6 +11,7 @@ import {
   LOCAL_PR_AGENT_WORKFLOW,
   LOCAL_PR_CI_EXECUTION_NOTICE,
 } from "../../src-shared/local-pr/local-pr-agent-operations.js";
+import { WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION } from "../../src-shared/text/assistant-file-references.js";
 
 /** 通常の会話と成果物でキャラクター表現を使い分ける指示を、有効時だけ組み立てる。 */
 function buildCharacterOutputBoundarySection(enabled: boolean): string {
@@ -224,6 +225,7 @@ export function composeProviderPrompt(
   const systemPromptBody = [
     characterPromptBody,
     outputBoundaryBody,
+    !isCharacterAuthoringSession ? WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION : "",
     folderContextBody,
     !isCharacterAuthoringSession
       ? [

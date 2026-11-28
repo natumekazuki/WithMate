@@ -11,7 +11,7 @@ WithMateは、Codex、GitHub Copilot、Claude Agent、OpenCode、Antigravityのc
 - approval、sandbox、model、depthなど、providerが対応する実行オプションの変更
 - Markdown、添付ファイル、`@path`参照を使ったチャットと、コマンド・応答Detailsの確認
 - Workspace、Session Folder、Additional Directoryのファイル参照と、HTML・PDFなどのプレビュー
-- Codexの`visualize`で指定されたHTML／PDFのチャット内表示
+- 対応するProviderが指定したローカルHTML／PDFのチャット内表示（Codexの`visualize`を含む）
 - Gitの作業差分・commit履歴の確認と、Repository Glossaryの表示・検索
 - GitHubに送信せず、ローカルの[Pull Requests](docs/features/local-pull-requests.md)で提出・レビュー・CI・承認・merge
 - セッション、Character、SDKから取得したmodel候補などのローカル保存
