@@ -123,6 +123,12 @@ function ExecutionSettings({
       "reviewer",
       settings.codexReviewer === "auto-review" ? "Auto Review" : "User",
     ]);
+  if (
+    settings.provider === "copilot" &&
+    settings.model === "auto" &&
+    settings.codexSpeed === "fast"
+  )
+    rows.push(["speed", "Fast (Requested)"]);
   rows.push(
     ["model", settings.model],
     [

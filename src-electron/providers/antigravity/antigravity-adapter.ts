@@ -2,12 +2,18 @@ import {
   RequestError,
   client,
   PROTOCOL_VERSION,
+  type ClientApp,
   type ClientContext,
   type InitializeResponse,
   type McpServer,
   type NewSessionRequest,
 } from "@agentclientprotocol/sdk/unstable";
 import { z } from "zod";
+import type {
+  ApprovalReviewMcpConnection,
+  ApprovalReviewMcpScope,
+  OpenApprovalReviewer,
+} from "../approval-reviewer.js";
 import { buildManagedHttpMcpServers } from "../managed-http-mcp.js";
 import { getProviderAppSettings } from "../../../src-shared/settings/provider-settings-state.js";
 import { composeProviderPrompt } from "../provider-prompt.js";
@@ -38,6 +44,7 @@ import {
 } from "./antigravity-turn.js";
 import { AntigravitySteer } from "./antigravity-steer.js";
 import { readAntigravityQuota } from "./antigravity-quota.js";
+import { openAntigravityApprovalReviewer } from "./antigravity-approval-reviewer.js";
 
 const antigravityCapabilities = z.object({
   systemPrompt: z.object({ append: z.literal(true) }),
@@ -153,6 +160,46 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
     return readAntigravityQuota(exe, signal);
   }
 
+  /** 本人ログイン、同じ公式接続、専用の読み取り認可で審査会話を開く。 */
+  openApprovalReviewer(
+    input: Parameters<OpenApprovalReviewer>[0],
+    openTools: (scope: ApprovalReviewMcpScope) => ApprovalReviewMcpConnection,
+  ) {
+    return openAntigravityApprovalReviewer(input, {
+      requirePersonalTier,
+      openTools,
+      /** 既存の接続の起動・停止を使うが、通常実行の環境と tool 認可は渡さない。 */
+      open: async (cwd, app) => {
+        const setup = AbortSignal.any([
+          input.signal,
+          AbortSignal.timeout(20_000),
+        ]);
+        const { connection, capabilities } = await this.open(
+          cwd,
+          setup,
+          undefined,
+          undefined,
+          app,
+        );
+        if (
+          !capabilities.mcpCapabilities?.http ||
+          !antigravityCapabilities.safeParse(capabilities._meta?.antigravity)
+            .success
+        ) {
+          await this.close(connection);
+          throw new Error(
+            "Antigravity did not advertise the required review capabilities.",
+          );
+        }
+        return {
+          agent: connection.acp.agent,
+          /** 元の通常実行ではなく、この管理対象の審査接続だけを閉じる。 */
+          close: (id) => this.close(connection, id),
+        };
+      },
+    });
+  }
+
   /** 同じ WithMate Session が native Turn／cleanup の間に再入しないようにする。 */
   async runSessionTurn(
     input: RunSessionTurnInput,
@@ -254,7 +301,11 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
         mcpServers,
         _meta: {
           antigravity: {
-            systemPrompt: { append: prompt.systemBodyText },
+            systemPrompt: {
+              append: mcpServers.length
+                ? `${prompt.systemBodyText}\n\nIn Antigravity's managed WithMate MCP, a dotted operation described in WithMate docs, such as session.pr_get or glossary.search, appears with an underscore (session_pr_get or glossary_search). Use the available native MCP declaration for that operation; the authority and input contract are unchanged.`
+                : prompt.systemBodyText,
+            },
             eagerMcpServers: true,
           },
         },
@@ -380,6 +431,7 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
     signal: AbortSignal,
     input?: RunSessionTurnInput,
     turn?: AntigravityTurn,
+    appOverride?: ClientApp,
   ) {
     signal.throwIfAborted();
     const exe = await (
@@ -387,6 +439,7 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
     )();
     signal.throwIfAborted();
     const app =
+      appOverride ??
       turn?.client() ??
       client().onRequest("session/request_permission", () => ({
         outcome: { outcome: "cancelled" },

@@ -26,6 +26,7 @@ import type {
 } from "../../src-shared/settings/model-catalog.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import {
+  applyCopilotAutoSpeedPreference,
   applyCopilotBackgroundTaskEvent,
   CopilotAdapter,
   buildCopilotSessionSettings,
@@ -69,6 +70,64 @@ import {
   type RunSessionTurnInput,
   type RunSessionTurnResult,
 } from "../../src-electron/providers/provider-runtime.js";
+
+/** SDK が広告した Auto の同一選択にだけ、高速と既定ルーティングを送る。 */
+it("Copilot Auto speed honors discovery and checks the native routing acknowledgement", async () => {
+  const base = createRunSessionInput();
+  const auto = {
+    ...base,
+    providerCatalog: {
+      ...base.providerCatalog,
+      models: [
+        {
+          id: "auto",
+          label: "Auto",
+          reasoningEfforts: [],
+          supportsFastMode: true,
+        },
+      ],
+    },
+    executionOptions: {
+      ...base.executionOptions,
+      model: "auto",
+      codexSpeed: "fast" as const,
+    },
+  };
+  const sent: unknown[] = [];
+  const runtime = {
+    /** 空の設定を既定として受理し、変更は実行前の pending として返す。 */
+    async setAutoTier(preference: "fast" | null) {
+      sent.push(preference);
+      return { status: "pending" as const, pendingAutoTier: preference };
+    },
+  };
+  await applyCopilotAutoSpeedPreference(runtime, auto);
+  await applyCopilotAutoSpeedPreference(runtime, {
+    ...auto,
+    executionOptions: { ...auto.executionOptions, codexSpeed: "standard" },
+  });
+  await applyCopilotAutoSpeedPreference(runtime, base);
+  await assert.rejects(
+    applyCopilotAutoSpeedPreference(runtime, {
+      ...auto,
+      providerCatalog: base.providerCatalog,
+    }),
+    /not available/,
+  );
+  await assert.rejects(
+    applyCopilotAutoSpeedPreference(
+      {
+        /** Native の曖昧な応答は設定受付として扱わない。 */
+        async setAutoTier() {
+          return { status: "pending" };
+        },
+      },
+      auto,
+    ),
+    /did not accept/,
+  );
+  assert.deepEqual(sent, ["fast", null]);
+});
 
 const TEST_STRUCTURED_OUTPUT_SCHEMA = {
   type: "object",

@@ -8,6 +8,8 @@ export type ModelCatalogItem = {
   sourceLabel?: string;
   reasoningEfforts: ModelReasoningEffort[];
   defaultReasoningEffort?: ModelReasoningEffort;
+  /** Native が、現在の接続に対して独立した速度選択を広告している場合だけ true。 */
+  supportsFastMode?: boolean;
 };
 
 /** 一つの Provider で見つかったモデル一覧と Provider レベルの既定値。 */

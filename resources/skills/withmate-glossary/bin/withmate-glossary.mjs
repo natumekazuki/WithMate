@@ -23852,47 +23852,48 @@ async function invoke(operation, input, deps) {
 	};
 }
 /** 用語集 MCP を構成し、読み取り専用の場合は作成・更新・削除のツールを登録しない。 */
-function createWithMateGlossaryMcpServer(deps = {}, readOnly = false) {
+function createWithMateGlossaryMcpServer(deps = {}, readOnly = false, nameSeparator = ".") {
 	const server = new McpServer({
 		name: "withmate-glossary",
 		version: "1.0.0"
 	}, { instructions: GLOSSARY_MCP_SERVER_INSTRUCTIONS });
 	const definitions = new Map(GLOSSARY_MCP_TOOL_DEFINITIONS.map((definition) => [definition.operation, definition]));
-	server.registerTool("glossary.list_targets", {
+	const prefix = `glossary${nameSeparator}`;
+	server.registerTool(`${prefix}list_targets`, {
 		description: definitions.get("list_targets").description,
 		inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.list_targets
 	}, (input) => invoke("list_targets", input, deps));
-	server.registerTool("glossary.list", {
+	server.registerTool(`${prefix}list`, {
 		description: definitions.get("list").description,
 		inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.list
 	}, (input) => invoke("list", input, deps));
-	server.registerTool("glossary.search", {
+	server.registerTool(`${prefix}search`, {
 		description: definitions.get("search").description,
 		inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.search
 	}, (input) => invoke("search", input, deps));
-	server.registerTool("glossary.get", {
+	server.registerTool(`${prefix}get`, {
 		description: definitions.get("get").description,
 		inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.get
 	}, (input) => invoke("get", input, deps));
 	if (!readOnly) {
-		server.registerTool("glossary.create", {
+		server.registerTool(`${prefix}create`, {
 			description: definitions.get("create").description,
 			inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.create
 		}, (input) => invoke("create", input, deps));
-		server.registerTool("glossary.create_batch", {
+		server.registerTool(`${prefix}create_batch`, {
 			description: definitions.get("create_batch").description,
 			inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.create_batch
 		}, (input) => invoke("create_batch", input, deps));
-		server.registerTool("glossary.update", {
+		server.registerTool(`${prefix}update`, {
 			description: definitions.get("update").description,
 			inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.update
 		}, (input) => invoke("update", input, deps));
-		server.registerTool("glossary.delete", {
+		server.registerTool(`${prefix}delete`, {
 			description: definitions.get("delete").description,
 			inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.delete
 		}, (input) => invoke("delete", input, deps));
 	}
-	server.registerTool("glossary.validate", {
+	server.registerTool(`${prefix}validate`, {
 		description: definitions.get("validate").description,
 		inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.validate
 	}, (input) => invoke("validate", input, deps));

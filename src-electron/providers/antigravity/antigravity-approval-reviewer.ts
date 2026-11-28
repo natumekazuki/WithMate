@@ -1,0 +1,286 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  client,
+  type ClientApp,
+  type ClientContext,
+} from "@agentclientprotocol/sdk/unstable";
+import {
+  APPROVAL_REVIEW_DECIDE_TOOL,
+  APPROVAL_REVIEW_HISTORY_OPERATIONS,
+  APPROVAL_REVIEW_INSTRUCTIONS,
+  APPROVAL_REVIEW_NATIVE_SERVER,
+  type ApprovalReviewDecision,
+  type ApprovalReviewerConversation,
+  type ApprovalReviewMcpConnection,
+  type ApprovalReviewMcpScope,
+  type OpenApprovalReviewer,
+} from "../approval-reviewer.js";
+import { WITHMATE_MANAGED_MCP_TOKEN_HEADER } from "../managed-http-mcp.js";
+import { acpRequestOptions } from "./antigravity-connection.js";
+import { setAntigravityOption } from "./antigravity-models.js";
+import { antigravityHookCommand } from "./antigravity-steer.js";
+
+const nativeTools = [
+  APPROVAL_REVIEW_DECIDE_TOOL,
+  ...APPROVAL_REVIEW_HISTORY_OPERATIONS.map(
+    (operation) => `session_${operation}`,
+  ),
+].map((operation) => `mcp_${APPROVAL_REVIEW_NATIVE_SERVER}_${operation}`);
+
+/** 許可された MCP ツール以外を native 側の実行前に止める。会話 ID の確認は別のファイルへ出す。 */
+async function prepareReviewHooks(workspace: string): Promise<string> {
+  const gate = path.join(workspace, "gate");
+  const filename = path.join(workspace, "review-hook.cjs");
+  const folder = path.join(workspace, ".agents");
+  await mkdir(folder);
+  await writeFile(
+    filename,
+    `
+const { readFileSync, writeFileSync } = require("node:fs");
+try {
+  const input = JSON.parse(readFileSync(0, "utf8"));
+  if (input.hookEventName === "PreInvocation") {
+    writeFileSync(${JSON.stringify(gate)}, JSON.stringify(input.conversationId));
+    process.stdout.write("{}");
+  } else {
+    process.stdout.write(JSON.stringify({
+      decision: ${JSON.stringify(nativeTools)}.includes(input.toolCall?.name) ? "allow" : "deny",
+      reason: "Only bound WithMate history and review decisions are available in this review."
+    }));
+  }
+} catch {
+  process.stdout.write('{"decision":"deny"}');
+}
+`,
+    { flag: "wx", encoding: "utf8" },
+  );
+  const hook = {
+    type: "command",
+    command: antigravityHookCommand(filename),
+    timeout: 5,
+  };
+  await writeFile(
+    path.join(folder, "hooks.json"),
+    JSON.stringify({
+      "withmate-approval-review": {
+        PreInvocation: [hook],
+        PreToolUse: [{ matcher: ".*", hooks: [hook] }],
+      },
+    }),
+    { flag: "wx", encoding: "utf8" },
+  );
+  return gate;
+}
+
+/** Reviewer の既存起動依存から、同じ公式 ACP 接続・認証を使用する。 */
+type ReviewRuntime = {
+  /** レビュアー専用の管理下ACP接続を開く。 */
+  open(
+    cwd: string,
+    app: ClientApp,
+  ): Promise<{
+    agent: ClientContext;
+    /** 審査会話を閉じ、所有プロセスの停止を待つ。 */
+    close(sessionId?: string): Promise<void>;
+  }>;
+  /** Nativeの本人契約が確認できない接続を拒否する。 */
+  requirePersonalTier(meta: Record<string, unknown> | null | undefined): void;
+  /** 現行Turnに紐づく審査専用MCPを発行する。 */
+  openTools(scope: ApprovalReviewMcpScope): ApprovalReviewMcpConnection;
+};
+
+/** 元の Workspace には入らず、読み取り専用 MCP と構造化判定だけを持つ専用会話を開く。 */
+export async function openAntigravityApprovalReviewer(
+  { selection, signal }: Parameters<OpenApprovalReviewer>[0],
+  runtime: ReviewRuntime,
+): Promise<ApprovalReviewerConversation> {
+  signal.throwIfAborted();
+  const workspace = await mkdtemp(path.join(tmpdir(), "withmate-agy-review-"));
+  let tools: ApprovalReviewMcpConnection | undefined;
+  let native: Awaited<ReturnType<ReviewRuntime["open"]>> | undefined;
+  let sessionId: string | undefined;
+  let closing: Promise<void> | undefined;
+  let pending:
+    | {
+        requestId: string;
+        evidenceRead: boolean;
+        result?: ApprovalReviewDecision;
+      }
+    | undefined;
+  /** Native と個別 MCP の終了を確認してから、自己所有の隔離領域だけを片付ける。 */
+  const close = () =>
+    (closing ??= (async () => {
+      pending = undefined;
+      signal.removeEventListener("abort", onAbort);
+      tools?.close();
+      try {
+        await native?.close(sessionId);
+      } finally {
+        await rm(workspace, { recursive: true, force: true });
+      }
+    })());
+  /** 元の Turn を中断せず、審査側の接続だけを停止する。 */
+  const onAbort = () => {
+    void close().catch(() => undefined);
+  };
+  try {
+    const gate = await prepareReviewHooks(workspace);
+    signal.throwIfAborted();
+    tools = runtime.openTools({
+      /** 審査の最中に既存の認可で取得した履歴だけを判定根拠として受け付ける。 */
+      onSuccessfulRead(operation) {
+        if (
+          pending &&
+          !signal.aborted &&
+          (operation === "get_execution_input" || operation === "get_message")
+        )
+          pending.evidenceRead = true;
+      },
+      /** 現在の審査依頼 ID と一致する分だけ、MCP の構造化引数で一度受け付ける。 */
+      submit(requestId, decision) {
+        if (
+          signal.aborted ||
+          pending?.requestId !== requestId ||
+          pending.result ||
+          (decision.decision !== "deny" && !pending.evidenceRead)
+        )
+          return false;
+        pending.result = decision;
+        return true;
+      },
+    });
+    const app = client().onRequest(
+      "session/request_permission",
+      async ({ params }) => {
+        const name = params.toolCall.title?.replace(/^Run /, "");
+        const allowed =
+          !signal.aborted &&
+          pending &&
+          params.sessionId === sessionId &&
+          params.toolCall.kind === "other" &&
+          name &&
+          nativeTools.includes(name) &&
+          (await readFile(gate, { encoding: "utf8", signal }).catch(
+            () => "",
+          )) === JSON.stringify(sessionId) &&
+          !signal.aborted &&
+          pending;
+        const option = params.options.find(
+          (item) => item.kind === (allowed ? "allow_once" : "reject_once"),
+        );
+        return {
+          outcome: option
+            ? { outcome: "selected", optionId: option.optionId }
+            : { outcome: "cancelled" },
+        };
+      },
+    );
+    native = await runtime.open(workspace, app);
+    signal.throwIfAborted();
+    signal.addEventListener("abort", onAbort, { once: true });
+    const setup = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
+    const { agent } = native;
+    const session = await agent.request(
+      "session/new",
+      {
+        cwd: workspace,
+        mcpServers: [
+          {
+            type: "http",
+            name: APPROVAL_REVIEW_NATIVE_SERVER,
+            url: tools.url,
+            headers: [
+              { name: WITHMATE_MANAGED_MCP_TOKEN_HEADER, value: tools.token },
+            ],
+          },
+        ],
+        _meta: {
+          antigravity: {
+            eagerMcpServers: true,
+            systemPrompt: {
+              append: `${APPROVAL_REVIEW_INSTRUCTIONS}
+
+Use only the WithMate review tools: read the relevant saved history, then call submit_decision with the exact requestId from the prompt, decision and reason. A plain text decision is not accepted. Do not call any commands, workspace files, URLs, or mutation tools.`,
+            },
+          },
+        },
+      },
+      acpRequestOptions(setup),
+    );
+    sessionId = session.sessionId;
+    runtime.requirePersonalTier(session._meta);
+    let config = await setAntigravityOption(
+      agent,
+      session,
+      "model",
+      selection.model,
+      setup,
+    );
+    if (selection.reasoningEffort) {
+      config = await setAntigravityOption(
+        agent,
+        config,
+        "thought_level",
+        selection.reasoningEffort,
+        setup,
+      );
+    }
+    await setAntigravityOption(agent, config, "mode", "plan", setup);
+    const target = sessionId;
+    return {
+      close,
+      /** 成功終端・native hook 到達・同じ依頼の結果が揃う場合だけアプリへ判定を渡す。 */
+      async review(prompt) {
+        signal.throwIfAborted();
+        if (closing || pending)
+          throw new Error("Approval reviewer is unavailable.");
+        const review = {
+          requestId: randomUUID(),
+          evidenceRead: false,
+          result: undefined as ApprovalReviewDecision | undefined,
+        };
+        pending = review;
+        try {
+          // 過去の審査で成功した hook 到達は今回の証拠にしない。
+          await rm(gate, { force: true });
+          signal.throwIfAborted();
+          const result = await agent.request(
+            "session/prompt",
+            {
+              sessionId: target,
+              prompt: [
+                {
+                  type: "text",
+                  text: JSON.stringify({
+                    requestId: review.requestId,
+                    pendingReview: JSON.parse(prompt) as unknown,
+                  }),
+                },
+              ],
+            },
+            acpRequestOptions(signal),
+          );
+          const owner = await readFile(gate, { encoding: "utf8", signal });
+          signal.throwIfAborted();
+          if (
+            result.stopReason !== "end_turn" ||
+            owner !== JSON.stringify(target) ||
+            !review.result
+          )
+            throw new Error(
+              "Antigravity did not confirm a structured review for this request.",
+            );
+          return review.result;
+        } finally {
+          if (pending === review) pending = undefined;
+        }
+      },
+    };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}

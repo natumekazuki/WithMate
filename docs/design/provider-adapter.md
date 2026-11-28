@@ -125,6 +125,8 @@ providerごとの差は次。
 
 Coding planeのGlossary、[Session操作](session-run-lifecycle.md#bound-session-api)は、Mainが所有する1つのlocalhost Streamable HTTP listenerへ接続する。通常Turnのendpointは`/mcp/glossary`、`/mcp/session`である。tool schemaは`src-electron/platform/mcp/`、runtime clientは`src-electron/platform/agent-runtime/`に置き、対応するbound CLIと共有する。内側のruntime exchangeとapplication serviceを通し、DBへ直結しない。
 
+Antigravityに投影する名前だけは`session_pr_get`、`glossary_search`のように、namespaceと操作名をアンダースコアで区切る。agy 1.5.19はドット付きのtoolを取得してもモデルへ宣言しないためで、既存MCP／CLIの操作、引数、認可、Turn境界は変更しない。
+
 共有runtimeの正本は`src-electron/platform/agent-runtime/`の`runtime-api.ts`、`runtime-client.ts`、`runtime-exchange.ts`、`runtime-turn-admission.ts`、`managed-http-mcp-host.ts`である。既存registryの`runtimeKind: agent-runtime`と`runtimeOwner: RuntimeOwnerSelector`を使い、application instance／generationは`WITHMATE_AGENT_RUNTIME_APPLICATION_INSTANCE_ID`／`WITHMATE_AGENT_RUNTIME_GENERATION_ID`で渡す。Memory legacy discoveryやfallback admissionは使わず、通常Session／Glossaryで同じexact owner・短命binding・失効確認を維持する。
 
 - Mainはactor、provider、runtime owner、binding generation、captured logical turnへ固定した短命tokenをmemory内で発行する。全requestを`x-withmate-mcp-token`で認証し、MCP session IDはprotocol stateの選択にだけ使う。
@@ -264,11 +266,12 @@ Copilot／OpenCodeのAuto Reviewでは、委譲可能な承認要求を設定し
 
 ## Speed
 
-- 共通の`Standard / Fast`選択をCodexとClaudeで提供する。保存・送信時捕捉には既存の`codexSpeed` fieldを使用し、新しい保存fieldやmigrationは追加しない。既定値は`standard`
+- 共通の`Standard / Fast`選択はCodexとClaude、およびSDKが高速ルーティングを広告したCopilotのAutoで利用する。保存・送信時捕捉には既存の`codexSpeed` fieldを使用し、新しい保存fieldやmigrationは追加しない。既定値は`standard`
 - Codexは`standard -> serviceTier: "default"`、`fast -> serviceTier: "fast"`へ対応する
 - ClaudeはturnごとのSDK `settings.fastMode`へ`standard -> false`、`fast -> true`を明示し、user設定のFastをStandard選択へ持ち込まない。user設定fileへは書き込まない
 - Claude Fastのmodel・利用資格・追加課金条件はSDK／providerが判定する。起動時にFast無効化が確定していれば理由とStandardへの変更案をerrorとして返す。利用資格判定待ちは無効確定と扱わない
 - Claude SDKが実行結果へ速度状態を返した場合はartifactのspeed checkへ反映し、cooldown等でStandardになった結果をFastと表示しない。実速度状態が未提供の場合のFast表示は`Fast (Requested)`とする
+- Copilotは同じアカウントのSDKカタログでAutoと選択可能・表示可能なFast tierを確認した場合だけ、Autoの速度選択を公開する。Auto以外のmodel・Depth・認証を変更しない。SDKの`setAutoTier("fast")`／`setAutoTier(null)`へ写像し、受付不明・拒否を別tierで代用しない。履歴に表示するFastは要求値で、実速度の確認ではない
 
 ## Sandbox Modes
 

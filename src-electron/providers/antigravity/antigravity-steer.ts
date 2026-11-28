@@ -108,7 +108,11 @@ export class AntigravitySteer {
       await mkdir(definition);
       await writeFile(filename, hookScript, { encoding: "utf8", flag: "wx" });
       const hooks = [
-        { type: "command", command: hookCommand(filename), timeout: 5 },
+        {
+          type: "command",
+          command: antigravityHookCommand(filename),
+          timeout: 5,
+        },
       ];
       await writeFile(
         path.join(definition, "hooks.json"),
@@ -422,7 +426,7 @@ export class AntigravitySteer {
 }
 
 /** 同梱 Electron の Node モードを子だけに適用し、アプリ本体やユーザーのシェル設定を変更しない。 */
-function hookCommand(filename: string): string {
+export function antigravityHookCommand(filename: string): string {
   if (process.platform === "win32") {
     const windowsRoot = process.env.SystemRoot;
     if (!windowsRoot || !path.isAbsolute(windowsRoot)) {

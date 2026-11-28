@@ -35,7 +35,8 @@ const headCommit = "a".repeat(40),
   targetCommit = "b".repeat(40);
 
 /** 実際の公開通信経路は、コメントの対象を維持し、Workspace と Turn を厳密に照合する認証や共通のマージ判定を迂回しない。 */
-test("bundled Local PR CLI and managed HTTP MCP share the bound application and reject forged authority", async () => {
+async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
+  const toolPrefix = providerId === "antigravity" ? "session_" : "session.";
   const directory = await mkdtemp(join(tmpdir(), "withmate-pr-transport-"));
   const workspacePath = join(directory, "session-workspace");
   const registryDirectoryPath = join(directory, "runtime-registry");
@@ -60,7 +61,7 @@ test("bundled Local PR CLI and managed HTTP MCP share the bound application and 
     title: "Review",
     description: "",
     runState: "running",
-    provider: "codex",
+    provider: providerId,
     workspacePath,
   };
   const executionOptions: SessionExecutionOptions = {
@@ -76,7 +77,7 @@ test("bundled Local PR CLI and managed HTTP MCP share the bound application and 
     turns = new ProviderAgentRuntimeTurnCoordinator();
   const projection = bindings.issueOrReuse({
     actorSessionId: actor.sessionId,
-    providerId: "codex",
+    providerId,
     authoritySnapshot: {
       sessionIdentity: actor,
       sessionWorkspacePath: workspacePath,
@@ -85,7 +86,7 @@ test("bundled Local PR CLI and managed HTTP MCP share the bound application and 
   });
   const turn = turns.begin({
     actorSessionId: actor.sessionId,
-    providerId: "codex",
+    providerId,
     executionOptions,
   });
   /** PR と無関係な操作へ経路が漏れた場合は例外にし、fixture のアプリが処理を肩代わりしないようにする。 */
@@ -129,7 +130,7 @@ test("bundled Local PR CLI and managed HTTP MCP share the bound application and 
     async execute(operation, input, context) {
       assert.deepEqual(context.actor, actor);
       assert.equal(context.workspacePath, workspacePath);
-      assert.equal(context.providerId, "codex");
+      assert.equal(context.providerId, providerId);
       assert.deepEqual(context.executionOptions, executionOptions);
       await beforeEffect?.();
       context.assertCurrent();
@@ -252,7 +253,7 @@ test("bundled Local PR CLI and managed HTTP MCP share the bound application and 
     const cliSchema = (await cli("schema", {})).value.operations;
     assert.deepEqual(
       tools
-        .filter(({ name }) => name.startsWith("session.pr_"))
+        .filter(({ name }) => name.startsWith(toolPrefix + "pr_"))
         .map(({ name }) => name.slice("session.".length))
         .sort(),
       Object.keys(cliSchema)
@@ -270,7 +271,7 @@ test("bundled Local PR CLI and managed HTTP MCP share the bound application and 
     ]) {
       assert.equal(internal in cliSchema, false);
       assert.equal(
-        tools.some(({ name }) => name === `session.${internal}`),
+        tools.some(({ name }) => name === `${toolPrefix}${internal}`),
         false,
       );
     }
@@ -281,7 +282,9 @@ test("bundled Local PR CLI and managed HTTP MCP share the bound application and 
       "pr_merge",
       "pr_ci_rerun",
     ]) {
-      const tool = tools.find(({ name }) => name === `session.${operation}`)!;
+      const tool = tools.find(
+        ({ name }) => name === `${toolPrefix}${operation}`,
+      )!;
       assert.equal(tool.inputSchema.additionalProperties, false);
       assert.deepEqual(
         Object.keys(tool.inputSchema.properties ?? {}).sort(),
@@ -313,7 +316,7 @@ test("bundled Local PR CLI and managed HTTP MCP share the bound application and 
     ] as const) {
       const command = await cli(operation.replaceAll("_", "-"), body);
       const tool = await client.callTool({
-        name: `session.${operation}`,
+        name: `${toolPrefix}${operation}`,
         arguments: body,
       });
       assert.deepEqual(command, { exit: expected.ok ? 0 : 1, value: expected });
@@ -331,7 +334,7 @@ test("bundled Local PR CLI and managed HTTP MCP share the bound application and 
       const arguments_ = { ...comment, ...(anchor ? { anchor } : {}) };
       const command = await cli("pr-comment", arguments_);
       const tool = await client.callTool({
-        name: "session.pr_comment",
+        name: `${toolPrefix}pr_comment`,
         arguments: arguments_,
       });
       assert.equal(command.exit, 0);
@@ -348,7 +351,7 @@ test("bundled Local PR CLI and managed HTTP MCP share the bound application and 
     assert.deepEqual(
       (
         await client.callTool({
-          name: "session.pr_comment",
+          name: `${toolPrefix}pr_comment`,
           arguments: invalidComment,
         })
       ).structuredContent,
@@ -364,7 +367,7 @@ test("bundled Local PR CLI and managed HTTP MCP share the bound application and 
     };
     const invalid = await cli("pr-ci-start", override);
     const invalidTool = await client.callTool({
-      name: "session.pr_ci_start",
+      name: `${toolPrefix}pr_ci_start`,
       arguments: override,
     });
     assert.equal(invalid.exit, 2);
@@ -414,7 +417,7 @@ test("bundled Local PR CLI and managed HTTP MCP share the bound application and 
       saved = { ...original, ...changed };
       const command = await cli("pr-ci-start", start);
       const tool = await client.callTool({
-        name: "session.pr_ci_start",
+        name: `${toolPrefix}pr_ci_start`,
         arguments: start,
       });
       assert.equal(command.value.code, "SESSION_BINDING_INVALID");
@@ -463,4 +466,12 @@ test("bundled Local PR CLI and managed HTTP MCP share the bound application and 
     // このテストが作成した隔離ディレクトリだけを削除する。
     await rm(directory, { recursive: true, force: true });
   }
-});
+}
+
+/** Codex の canonical tool 名と従来の CLI 認可を維持する。 */
+test("bundled Local PR CLI and managed HTTP MCP keep the codex binding and GUI authority boundary", () =>
+  verifyBoundLocalPr("codex"));
+
+/** agy 向けの名前でも同じ Local PR 認可に接続し、GUI 承認を公開しない。 */
+test("bundled Local PR CLI and managed HTTP MCP keep the antigravity binding and GUI authority boundary", () =>
+  verifyBoundLocalPr("antigravity"));

@@ -1806,7 +1806,10 @@ const approvalReviewAdapters = {
   claude: (input) => claudeAdapter.openApprovalReviewer(input),
   /** Codex のアダプターで承認レビュー用の実行を開く。 */
   codex: (input) => codexAdapter.openApprovalReviewer(input),
-} satisfies Record<WithMateReviewProviderId, OpenApprovalReviewer>;
+} satisfies Record<
+  Exclude<WithMateReviewProviderId, "antigravity">,
+  OpenApprovalReviewer
+>;
 
 /** 管理 MCP を利用できる現行ターンに限り、自動承認レビューの実行を組み立てる。 */
 const startWithMateApprovalReview: StartWithMateApprovalReview = ({
@@ -1890,13 +1893,21 @@ const startWithMateApprovalReview: StartWithMateApprovalReview = ({
       signal.throwIfAborted();
       if (!policyCurrent())
         throw new Error("Approval reviewer settings are not current.");
-      return approvalReviewAdapters[selection.providerId]({
+      const input: Parameters<OpenApprovalReviewer>[0] = {
         selection,
         binding,
         workspacePath: turn.workspacePath,
         appSettings: settings,
         signal,
-      });
+      };
+      if (selection.providerId === "antigravity") {
+        const host = agentRuntimeApi?.managedMcp;
+        if (!host) throw new Error("Managed MCP runtime is unavailable.");
+        return antigravityAdapter.openApprovalReviewer(input, (scope) =>
+          host.issueApprovalReviewer(active.handle, scope, signal),
+        );
+      }
+      return approvalReviewAdapters[selection.providerId](input);
     },
   });
 };

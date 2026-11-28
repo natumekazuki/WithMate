@@ -78,7 +78,14 @@ export function buildRuntimeSelectionOptions({
       label: selectedReasoningEffort,
     });
   }
-  const speedSelectOptions = getCodexSpeedOptions(providerId);
+  const speedSelectOptions = getCodexSpeedOptions(
+    providerId,
+    selectedModel === "auto" &&
+      models.some(
+        (model) =>
+          model.id === selectedModel && model.supportsFastMode === true,
+      ),
+  );
 
   return {
     sandboxChoiceOptions,

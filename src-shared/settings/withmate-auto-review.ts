@@ -1,7 +1,11 @@
 import type { ModelReasoningEffort } from "./model-catalog.js";
 
 /** WithMateの自動レビューで判断する側として選択できるProvider。 */
-export const WITHMATE_REVIEW_PROVIDER_IDS = ["codex", "claude"] as const;
+export const WITHMATE_REVIEW_PROVIDER_IDS = [
+  "codex",
+  "claude",
+  "antigravity",
+] as const;
 /** レビューを受ける側のProviderではなく、判断役を指定するID。 */
 export type WithMateReviewProviderId =
   (typeof WITHMATE_REVIEW_PROVIDER_IDS)[number];

@@ -1650,6 +1650,39 @@ async function createOrResumeCopilotSession(
   }
 }
 
+/** SDK が公開した Auto のルーティングだけを変える。別モデル・別 Depth へ代用しない。 */
+export async function applyCopilotAutoSpeedPreference(
+  session: Pick<CopilotSession, "setAutoTier">,
+  input: RunSessionTurnInput,
+): Promise<void> {
+  if (input.executionOptions.model !== "auto") return;
+  input.signal?.throwIfAborted();
+  const fast = input.executionOptions.codexSpeed === "fast";
+  if (
+    !input.providerCatalog.models.some(
+      (model) => model.id === "auto" && model.supportsFastMode === true,
+    )
+  ) {
+    if (fast)
+      throw new Error("Copilot Auto Fast is not available for this account.");
+    return;
+  }
+  // Standard は保存済み Fast の継承ではなく、native の既定ルーティングへ明示的に戻す。
+  const requested = fast ? "fast" : null;
+  const status = await session.setAutoTier(requested);
+  input.signal?.throwIfAborted();
+  if (
+    status.status === "pending"
+      ? status.pendingAutoTier !== requested
+      : status.status !== "unchanged" ||
+        (status.effectiveAutoTier ?? null) !== requested
+  ) {
+    throw new Error(
+      "Copilot did not accept the selected Auto speed preference.",
+    );
+  }
+}
+
 /** SDK の未確定値を、キーで参照できる配列以外の非 null オブジェクトに絞る。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -2015,7 +2048,27 @@ export class CopilotAdapter implements ProviderTurnAdapter {
         (async () => {
           await ownedClient.start();
           signal.throwIfAborted();
-          return ownedClient.listModels();
+          const models = await ownedClient.listModels();
+          // 全モデル共通の速度設定ではない。Auto に速度の選択権がある場合だけ見せる。
+          const auto = models.some((model) => model.id === "auto")
+            ? (
+                await ownedClient.rpc.models
+                  .list({
+                    ...(apiKey ? { gitHubToken: apiKey } : {}),
+                  })
+                  .catch(() => null)
+              )?.auto
+            : undefined;
+          const fast =
+            !!auto &&
+            auto.defaultTier !== "fast" &&
+            auto.tiers.some(
+              (tier) =>
+                tier.id === "fast" &&
+                tier.status.enabled &&
+                tier.status.pickerVisible !== false,
+            );
+          return { models, fast };
         })(),
         new Promise<never>((_, reject) => {
           abort = () => reject(new Error("Canceled"));
@@ -2023,7 +2076,7 @@ export class CopilotAdapter implements ProviderTurnAdapter {
           if (signal.aborted) abort();
         }),
       ]);
-      const models = metadata
+      const models = metadata.models
         .filter((model) => !model.policy || model.policy.state === "enabled")
         .map((model) => ({
           id: model.id,
@@ -2034,6 +2087,9 @@ export class CopilotAdapter implements ProviderTurnAdapter {
           defaultReasoningEffort: model.capabilities.supports.reasoningEffort
             ? (model.defaultReasoningEffort ?? "")
             : "",
+          ...(model.id === "auto" && metadata.fast
+            ? { supportsFastMode: true }
+            : {}),
         }));
       return {
         id: "copilot",
@@ -2811,6 +2867,9 @@ export class CopilotAdapter implements ProviderTurnAdapter {
         });
         interestHandles.push(handle);
       }
+      if (!observingTurn || input.signal?.aborted) return;
+      if (input.executionOptions.model === "auto")
+        await applyCopilotAutoSpeedPreference(session, input);
       if (!observingTurn || input.signal?.aborted) return;
       // 確認応答が拒否されたり失われたりしても、SDK が入力を実行しなかったとは断定できない。
       onSendInvoked?.();

@@ -162,6 +162,7 @@ async function invoke(
 export function createWithMateGlossaryMcpServer(
   deps: GlossaryMcpRuntimeDeps = {},
   readOnly = false,
+  nameSeparator: "." | "_" = ".",
 ): McpServer {
   const server = new McpServer(
     { name: "withmate-glossary", version: "1.0.0" },
@@ -173,9 +174,10 @@ export function createWithMateGlossaryMcpServer(
       definition,
     ]),
   );
+  const prefix = `glossary${nameSeparator}`;
 
   server.registerTool(
-    "glossary.list_targets",
+    `${prefix}list_targets`,
     {
       description: definitions.get("list_targets")!.description,
       inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.list_targets,
@@ -183,7 +185,7 @@ export function createWithMateGlossaryMcpServer(
     (input) => invoke("list_targets", input, deps),
   );
   server.registerTool(
-    "glossary.list",
+    `${prefix}list`,
     {
       description: definitions.get("list")!.description,
       inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.list,
@@ -191,7 +193,7 @@ export function createWithMateGlossaryMcpServer(
     (input) => invoke("list", input, deps),
   );
   server.registerTool(
-    "glossary.search",
+    `${prefix}search`,
     {
       description: definitions.get("search")!.description,
       inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.search,
@@ -199,7 +201,7 @@ export function createWithMateGlossaryMcpServer(
     (input) => invoke("search", input, deps),
   );
   server.registerTool(
-    "glossary.get",
+    `${prefix}get`,
     {
       description: definitions.get("get")!.description,
       inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.get,
@@ -208,7 +210,7 @@ export function createWithMateGlossaryMcpServer(
   );
   if (!readOnly) {
     server.registerTool(
-      "glossary.create",
+      `${prefix}create`,
       {
         description: definitions.get("create")!.description,
         inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.create,
@@ -216,7 +218,7 @@ export function createWithMateGlossaryMcpServer(
       (input) => invoke("create", input, deps),
     );
     server.registerTool(
-      "glossary.create_batch",
+      `${prefix}create_batch`,
       {
         description: definitions.get("create_batch")!.description,
         inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.create_batch,
@@ -224,7 +226,7 @@ export function createWithMateGlossaryMcpServer(
       (input) => invoke("create_batch", input, deps),
     );
     server.registerTool(
-      "glossary.update",
+      `${prefix}update`,
       {
         description: definitions.get("update")!.description,
         inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.update,
@@ -232,7 +234,7 @@ export function createWithMateGlossaryMcpServer(
       (input) => invoke("update", input, deps),
     );
     server.registerTool(
-      "glossary.delete",
+      `${prefix}delete`,
       {
         description: definitions.get("delete")!.description,
         inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.delete,
@@ -241,7 +243,7 @@ export function createWithMateGlossaryMcpServer(
     );
   }
   server.registerTool(
-    "glossary.validate",
+    `${prefix}validate`,
     {
       description: definitions.get("validate")!.description,
       inputSchema: GLOSSARY_PUBLIC_INPUT_SCHEMAS.validate,
