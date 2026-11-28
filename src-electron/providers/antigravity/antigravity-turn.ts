@@ -4,11 +4,14 @@ import { pathToFileURL } from "node:url";
 import {
   client,
   type ContentBlock,
+  type CreateElicitationRequest,
+  type CreateElicitationResponse,
   type PlanEntry,
   type PromptResponse,
   type RequestPermissionRequest,
   type RequestPermissionResponse,
   type SessionUpdate,
+  type ToolCallContent,
 } from "@agentclientprotocol/sdk/unstable";
 import { detectSessionFileResourceKind } from "../../../src-shared/file-explorer/file-content-detection.js";
 import {
@@ -30,6 +33,8 @@ import type {
   RunSessionTurnProgressHandler,
   RunSessionTurnResult,
 } from "../provider-runtime.js";
+import { antigravityElicitation } from "./antigravity-elicitation.js";
+import { AntigravityDiffs } from "./antigravity-diffs.js";
 
 /** テキスト・参照と、広告された機能で送れる画像を ACP の入力に変換する。 */
 export async function antigravityPromptBlocks(
@@ -87,6 +92,9 @@ export class AntigravityTurn {
   private reasoningText = "";
   private complete = false;
   private usage: ProviderUsage | null = null;
+  private readonly acceptedElicitations: string[] = [];
+  private diffs?: AntigravityDiffs;
+  private readonly toolContents = new Map<string, ToolCallContent[]>();
 
   /** 保存済み thread と外部 Cancel を引き継ぎ、以降に受信する表示用データを秘匿化する。 */
   constructor(
@@ -137,7 +145,7 @@ export class AntigravityTurn {
         title: "Antigravity",
         activitySummary: [],
         operationTimeline: this.redactor.sanitize([...this.steps.values()]),
-        changedFiles: [],
+        changedFiles: this.redactor.sanitize(this.diffs?.changedFiles() ?? []),
         runChecks: [],
       },
     };
@@ -149,13 +157,19 @@ export class AntigravityTurn {
   }
 
   /** 以降のイベントと承認を当該 prompt のものとして受け付ける。 */
-  start(): void {
+  start(workspace: string, additionalDirectories: readonly string[]): void {
+    this.diffs = new AntigravityDiffs(workspace, additionalDirectories);
     this.running = true;
   }
 
   /** 取得できたターン使用量だけを保存し、契約枠や未取得の実行と混ぜない。 */
   acceptTerminal(response: PromptResponse): void {
     this.complete = response.stopReason === "end_turn";
+    if (this.complete && !this.signal.aborted) {
+      // ブロッキングの要求に回答した後、同じ prompt の正常終端を確認した分だけ履歴へ渡す。
+      for (const requestId of this.acceptedElicitations)
+        this.input.onElicitationDelivered?.(requestId);
+    }
     const usage = response.usage;
     if (
       usage &&
@@ -187,21 +201,70 @@ export class AntigravityTurn {
   client() {
     return client()
       .onRequest("session/request_permission", ({ params, signal }) => {
-        // GUI の待機を上書きしないよう、native の要求を順番に処理する。
-        const completion = this.pending.then(() =>
-          this.permission(params, signal),
-        );
-        this.pending = completion.then(
-          () => undefined,
-          () => undefined,
-        );
-        return completion;
+        return this.enqueueInteraction(() => this.permission(params, signal));
       })
+      .onRequest("elicitation/create", ({ params, signal }) =>
+        this.enqueueInteraction(() => this.elicitation(params, signal)),
+      )
       .onNotification("session/update", ({ params }) => {
         if (this.running && params.sessionId === this.sessionId) {
           this.update(params.update);
         }
       });
+  }
+
+  /** 承認と質問を同じ待機列に入れ、GUI にまだ返答がない要求を上書きしない。 */
+  private enqueueInteraction<T>(callback: () => Promise<T>): Promise<T> {
+    const completion = this.pending.then(callback);
+    this.pending = completion.then(
+      () => undefined,
+      () => undefined,
+    );
+    return completion;
+  }
+
+  /** 当該 Session の質問を GUI に渡し、取消後は値を返さない。 */
+  private async elicitation(
+    params: CreateElicitationRequest,
+    nativeSignal: AbortSignal,
+  ): Promise<CreateElicitationResponse> {
+    const signal = AbortSignal.any([
+      this.signal,
+      this.lifetime.signal,
+      nativeSignal,
+    ]);
+    if (
+      signal.aborted ||
+      !this.running ||
+      !("sessionId" in params) ||
+      params.sessionId !== this.sessionId
+    ) {
+      // `requestId` だけでセッションを確定できない要求は別の応答先に振らない。
+      return { action: "cancel" };
+    }
+    const request = antigravityElicitation(params);
+    if (!request) return { action: "decline" };
+    const visible = this.redactor.sanitize(request);
+    if (
+      visible.url !== request.url ||
+      visible.fields.some(
+        (field, index) => field.name !== request.fields[index]?.name,
+      )
+    ) {
+      // 秘匿化で意味が変わった URL やフィールド名を送達の対象にしない。
+      return { action: "decline" };
+    }
+    const response = await this.input.onElicitationRequest?.(visible, signal);
+    if (signal.aborted || !response || response.action === "cancel")
+      return { action: "cancel" };
+    if (response.action !== "accept") return { action: "decline" };
+    this.acceptedElicitations.push(request.requestId);
+    return {
+      action: "accept",
+      ...(request.mode === "form" && response.content
+        ? { content: response.content }
+        : {}),
+    };
   }
 
   /** native が提示した今回限りの選択だけを返す。許可できない要求は拒否または取消にする。 */
@@ -279,6 +342,16 @@ export class AntigravityTurn {
         // update は部分フィールドなので、前回の項目を保持しながら更新する。
         const id = `agy-tool:${update.toolCallId}`;
         const previous = this.steps.get(id);
+        const toolKind = update.kind ?? previous?.type ?? "tool";
+        if (update.content) this.toolContents.set(id, update.content);
+        if (update.status === "completed" && previous?.status !== "completed") {
+          // 試行途中・失敗した tool の差分を完了済みの変更として記録しない。
+          this.diffs?.record(this.toolContents.get(id) ?? [], toolKind);
+        }
+        if (update.status === "completed" || update.status === "failed") {
+          // 終端以降は表示に必要な内容だけを保持する。
+          this.toolContents.delete(id);
+        }
         const content =
           update.content?.flatMap((item) =>
             item.type === "content" && item.content.type === "text"
@@ -288,10 +361,7 @@ export class AntigravityTurn {
         this.steps.set(id, {
           id,
           summary: update.title ?? previous?.summary ?? "Antigravity tool",
-          type:
-            update.kind === "execute"
-              ? "command_execution"
-              : (update.kind ?? previous?.type ?? "tool"),
+          type: toolKind === "execute" ? "command_execution" : toolKind,
           status:
             update.status === "in_progress"
               ? "running"

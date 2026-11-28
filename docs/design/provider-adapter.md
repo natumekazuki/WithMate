@@ -53,7 +53,9 @@ providerごとの差は次。
   - 一覧取得ではpromptを送らず、一覧専用Sessionだけでモデルを切り替えて各モデルのDepthを取得する。送信時も同じ設定APIの適用結果を照合する。既定モデルへの暗黙の置換はしない
   - `session/new`または保存済みIDの`session/resume`に、そのTurnのCharacter等を含む共通system本文を`_meta.antigravity.systemPrompt.append`で渡す。追加rootと管理HTTP MCPも同じ要求で渡し、CLIの実行認可は接続の環境変数に限定する。`session/close`は会話履歴を削除しない
   - `session/prompt`の終端と別に本文・思考・tool・plan更新を投影する。本文のACP chunkを最終回答だと推定しない。Cancelは現在の接続に送り、受信済み本文を保持する。`usage_update`のcontext情報とprompt応答のusageは別に扱い、契約残量は補わない
+  - 完了したnative toolが返したファイル差分は、WorkspaceまたはAdditional Directoriesにあるものを共通artifactへ投影する。再読取や全ファイルのsnapshotは行わないため、shell等の操作で通知されなかった変更はここに含まれない
   - `User`と`WithMate Auto Review`はnativeから届いた承認要求を既存の仲介で処理する。`Auto Run`の許可は提示された一回限りの選択肢に限定し、`Safety Focused`はnativeの`plan`で追加承認を拒否する。既存のnative設定が自動で許可／拒否した操作はWithMate承認の対象にできない。Codex相当のsandbox設定は公開しない
+  - `elicitation/create`のうち実行中のSessionを指定する表現可能なブロッキングform／URLを、承認と同じ待機列から共通UIへ渡す。別Session・取消済み要求には回答せず、未知のformは拒否する。ACPの通常promptは対象Turnを指定する受付を持たないため、WithMateのSteerには接続しない
 
 - `CodexAdapter`
   - turnごとに公式Codex CLIの`app-server --listen stdio://`を起動し、`initialize` / `initialized`後に`thread/start`または保存済みIDの`thread/resume`、`turn/start`を実行する。native item / delta / usage通知からlive state、workspace snapshotを含むartifactを組み立てる

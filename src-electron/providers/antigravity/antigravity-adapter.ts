@@ -304,7 +304,7 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
         setup,
       );
       turn.signal.throwIfAborted();
-      turn.start();
+      turn.start(cwd, prompt.additionalDirectories);
       dispatched = true;
       const response = await agent.request(
         "session/prompt",
@@ -398,7 +398,9 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
       "initialize",
       {
         protocolVersion: PROTOCOL_VERSION,
-        clientCapabilities: turns ? { plan: {} } : {},
+        clientCapabilities: turns
+          ? { plan: {}, elicitation: { form: {}, url: {} } }
+          : {},
         clientInfo: {
           name: "withmate",
           title: "WithMate",

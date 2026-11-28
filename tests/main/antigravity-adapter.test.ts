@@ -65,6 +65,7 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
     environments: [] as NodeJS.ProcessEnv[],
     closed: [] as string[],
     canceled: [] as string[],
+    elicitation: [] as unknown[],
   };
   let connections = 0;
   const adapter = new AntigravityAdapter({
@@ -131,6 +132,66 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
               content: { type: "text", text: "wrong output" },
             },
           });
+          if (
+            params.prompt.some(
+              (item) => item.type === "text" && item.text.endsWith("details"),
+            )
+          ) {
+            // 元の Session に属さない form は GUI に届かないことも検査する。
+            const request = {
+              mode: "form" as const,
+              message: "Select a sample",
+              requestedSchema: {
+                type: "object" as const,
+                required: ["choice"],
+                properties: {
+                  choice: { type: "string" as const, enum: ["sand", "stone"] },
+                },
+              },
+            };
+            calls.elicitation.push(
+              await client.request("elicitation/create", {
+                ...request,
+                sessionId: "foreign-session",
+              }),
+            );
+            calls.elicitation.push(
+              await client.request("elicitation/create", {
+                ...request,
+                sessionId: params.sessionId,
+              }),
+            );
+            for (const [toolCallId, status] of [
+              ["edited", "completed"],
+              ["failed", "failed"],
+            ] as const) {
+              // 完了した編集だけ差分として保存し、許可ルート外のファイルは投影しない。
+              await client.notify("session/update", {
+                sessionId: params.sessionId,
+                update: {
+                  sessionUpdate: "tool_call",
+                  toolCallId,
+                  title: toolCallId,
+                  status,
+                  kind: "edit",
+                  content: [
+                    {
+                      type: "diff",
+                      path: path.join(workspace, `${toolCallId}.txt`),
+                      oldText: "old",
+                      newText: "new",
+                    },
+                    {
+                      type: "diff",
+                      path: path.resolve("outside.txt"),
+                      oldText: "outside secret",
+                      newText: "outside",
+                    },
+                  ],
+                },
+              });
+            }
+          }
           if (
             params.prompt.some(
               (item) => item.type === "text" && item.text.endsWith("pause"),
@@ -278,6 +339,37 @@ test("Antigravity uses advertised model configs and refreshes the same conversat
   assert.equal(resumed.assistantText, "active output");
   assert.equal(resumed.output?.finality, "unknown");
   assert.equal(calls.closed.at(-1), first.threadId);
+});
+
+/** 同じ native 要求に回答を返し、完了したルート内の編集だけを共通 artifact に保存する。 */
+test("Antigravity routes blocking forms to the original session and preserves completed edit diffs", async () => {
+  const { adapter, calls } = fixture();
+  const observed: string[] = [];
+  let requestId = "";
+  const result = await adapter.runSessionTurn({
+    ...turnInput("details", "", "details"),
+    /** 合成フォームは候補の送信値で回答し、後で配達の ID を照合する。 */
+    onElicitationRequest: (request) => {
+      requestId = request.requestId;
+      assert.equal(request.fields[0]?.type, "select");
+      return { action: "accept", content: { choice: "stone" } };
+    },
+    /** 同一 prompt の完了で照合された要求だけを記録する。 */
+    onElicitationDelivered: (id) => {
+      observed.push(id);
+    },
+  });
+  assert.ok(requestId);
+  assert.deepEqual(observed, [requestId]);
+  assert.deepEqual(calls.elicitation, [
+    { action: "cancel" },
+    { action: "accept", content: { choice: "stone" } },
+  ]);
+  assert.deepEqual(
+    result.artifact?.changedFiles.map((file) => file.path),
+    ["edited.txt"],
+  );
+  assert.equal(result.artifact?.changedFiles[0]?.diffRows[0]?.rightText, "new");
 });
 
 /** 最新の native 設定にないモデルと個人契約を確認できない接続では prompt を一切送らない。 */
