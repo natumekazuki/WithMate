@@ -500,6 +500,24 @@ function applyCopilotTurnEvent(args: {
     case "session.error":
       state.streamErrorMessage = event.data.message;
       break;
+    case "session.auto_tier_switch_failed": {
+      const { requestedAutoTier, effectiveAutoTier, reason } = event.data;
+      const requested =
+        requestedAutoTier === null ? "Provider Default" : requestedAutoTier;
+      const effective = effectiveAutoTier
+        ? `Still active: ${effectiveAutoTier}.`
+        : "The previous routing remains active; Copilot did not report its tier.";
+      // A routing failure does not fail the prompt. Preserve the native outcome in
+      // the operation timeline because the SDK does not replay this event on resume.
+      updateCopilotCommandStep(state, {
+        stepId: `copilot-auto-tier:${event.id}`,
+        type: "provider_status",
+        summary: `Copilot Auto speed could not switch to ${requested}. ${effective}`,
+        status: "failed",
+        details: `Copilot reported: ${reason}.`,
+      });
+      break;
+    }
     case "permission.requested": {
       const request = event.data.permissionRequest;
       const summary = buildCopilotPermissionSummary(request, workspacePath);
@@ -1032,6 +1050,7 @@ const SUPPORTED_COPILOT_EVENT_TYPES = new Set<string>([
   "assistant.message_start",
   "assistant.usage",
   "session.error",
+  "session.auto_tier_switch_failed",
   "session.idle",
   "permission.requested",
   "permission.completed",

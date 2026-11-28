@@ -271,7 +271,7 @@ Copilot／OpenCodeのAuto Reviewでは、委譲可能な承認要求を設定し
 - ClaudeはturnごとのSDK `settings.fastMode`へ`standard -> false`、`fast -> true`を明示し、user設定のFastをStandard選択へ持ち込まない。user設定fileへは書き込まない
 - Claude Fastのmodel・利用資格・追加課金条件はSDK／providerが判定する。起動時にFast無効化が確定していれば理由とStandardへの変更案をerrorとして返す。利用資格判定待ちは無効確定と扱わない
 - Claude SDKが実行結果へ速度状態を返した場合はartifactのspeed checkへ反映し、cooldown等でStandardになった結果をFastと表示しない。実速度状態が未提供の場合のFast表示は`Fast (Requested)`とする
-- Copilotは同じアカウントのSDKカタログでAutoと選択可能・表示可能なFast tierを確認した場合だけ、Autoの速度選択を公開する。Auto以外のmodel・Depth・認証を変更しない。SDKの`setAutoTier("fast")`／`setAutoTier(null)`へ写像し、受付不明・拒否を別tierで代用しない。履歴に表示するFastは要求値で、実速度の確認ではない
+- Copilotは同じアカウントのSDKカタログでAutoと選択可能・表示可能なFast tierを確認した場合だけ、Autoの速度選択を公開する。Auto以外のmodel・Depth・認証を変更しない。SDKの`setAutoTier("fast")`／`setAutoTier(null)`へ写像し、受付不明・拒否を別tierで代用しない。履歴のFastは要求値で、`pending`は適用を保証しない。`session.auto_tier_switch_failed`は有効なままの設定が分かる場合はその値とともに、実行中と履歴の操作欄へ表示する。速度切替だけでTurn全体は失敗にしない
 
 ## Sandbox Modes
 
@@ -387,7 +387,7 @@ runの解放は先行commandの後に配送し、Workerのowner削除応答かWo
 
 - provider 実行失敗時は Main Process が session を `runState=error` へ更新する
 - Renderer に raw stack trace は出さず、UI 向けの失敗メッセージへ整形する
-- Codex／OpenCodeの失敗時は保存済み`threadId`を保持し、resume拒否を新threadの成功へ置き換えない。他providerのstale session回復は各adapterの契約に従う
+- Codex／OpenCode／Antigravityの失敗時は保存済み`threadId`を保持し、resume拒否を新threadの成功へ置き換えない。AntigravityのMainとAuxiliaryは、後続入力でも同じIDへ`session/resume`する。他providerのstale session回復は各adapterの契約に従う
 - ユーザーキャンセル時は最小turnに `phase=canceled` を記録する
 - setup 中の cancel intent も保持し、setup dependency または provider が abort 後に settle しない場合は cancel grace 後に呼び出しを収束させる。元処理が実際に終了するまでは同一 session の再送を拒否する
 - Main は取消受付を live run の `cancellationState = requested`、cancel grace 後も未終了の処理を `terminating` として投影する。terminal Session の保存が `idle` を返しても取消待ちを解除せず、元処理と終端保存が終了して admission guard が解放された時に live 取消状態を解除・通知する。重複取消は同一 turn の要求として扱う

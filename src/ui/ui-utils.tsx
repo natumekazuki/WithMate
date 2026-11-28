@@ -126,6 +126,8 @@ export function operationTypeLabel(type: string): string {
       return "Reasoning";
     case "error":
       return "Error";
+    case "provider_status":
+      return "Provider";
     default:
       return type;
   }

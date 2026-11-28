@@ -129,6 +129,103 @@ it("Copilot Auto speed honors discovery and checks the native routing acknowledg
   assert.deepEqual(sent, ["fast", null]);
 });
 
+// @test-value v2
+// kind = "contract"
+// claim = "Copilot Auto speed の pending は実効値ではなく、切替失敗は本文を失敗扱いせずライブと履歴に残る"
+// oracle = { type = "contract", ref = "@github/copilot-sdk README: setAutoTier; docs/design/provider-adapter.md" }
+// fault = "受付を適用済みと表示する、失敗が見えない、または正常応答を切替失敗で置換する"
+// observable = "速度要求・送信順、ライブの操作、実効値を含む保存用操作、正常な応答と送信回数"
+// observation_boundary = "public-boundary"
+// scope = "CopilotAdapter Auto tier pending then native event"
+// lifecycle = "permanent"
+// @end-test-value
+/** 非同期の速度切替失敗を、成功した Turn と区別して表示する。 */
+it("Copilot keeps the prompt result when a pending Auto speed switch fails", async () => {
+  const input = createRunSessionInput({ customAgentName: "" });
+  input.executionOptions = {
+    ...input.executionOptions,
+    model: "auto",
+    codexSpeed: "fast",
+  };
+  input.providerCatalog.models = [
+    { id: "auto", label: "Auto", reasoningEfforts: [], supportsFastMode: true },
+  ];
+  const listeners = new Set<(event: SessionEvent) => void>();
+  const calls: string[] = [];
+  const live: LiveRunStep[] = [];
+  const session = {
+    sessionId: "copilot-auto-thread",
+    rpc: createInteractionRpc(),
+    /** 停止までライブ通知と終端の購読を保持する。 */
+    on(listener: (event: SessionEvent) => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    /** 選択を受け付けるが、native の適用はまだ確定しない。 */
+    async setAutoTier(requested: "fast") {
+      calls.push(requested);
+      return { status: "pending", pendingAutoTier: requested };
+    },
+    /** 速度切替に失敗してもプロンプト自体が成功するイベント列を届ける。 */
+    async send() {
+      calls.push("send");
+      for (const event of [
+        {
+          id: "speed-failure",
+          type: "session.auto_tier_switch_failed",
+          data: {
+            requestedAutoTier: "fast",
+            effectiveAutoTier: "intelligence",
+            reason: "request_failed",
+          },
+        },
+        {
+          id: "answer",
+          type: "assistant.message",
+          data: { messageId: "answer", content: "done" },
+        },
+        { id: "idle", type: "session.idle", data: {} },
+      ] as SessionEvent[]) {
+        for (const listener of listeners) listener(event);
+      }
+      return "sent";
+    },
+  };
+  const adapter = new CopilotAdapter();
+  (
+    adapter as unknown as {
+      /** 実行する SDK Session だけを合成のイベント配送に差し替える。 */
+      getSession(): Promise<unknown>;
+    }
+  ).getSession = async () => ({
+    session,
+    selection: {
+      requestedModel: "auto",
+      resolvedModel: "auto",
+      requestedReasoningEffort: "",
+      resolvedReasoningEffort: "",
+    },
+  });
+  const result = await adapter.runSessionTurn(input, (_state, changes) => {
+    live.push(...changes.steps.upserts);
+  });
+  assert.deepEqual(calls, ["fast", "send"]);
+  assert.equal(result.assistantText, "done");
+  assert.equal(input.executionOptions.codexSpeed, "fast");
+  const notice = result.artifact?.operationTimeline?.find(
+    (operation) => operation.type === "provider_status",
+  );
+  assert.equal(notice?.status, "failed");
+  assert.match(
+    notice.summary,
+    /could not switch to fast.*Still active: intelligence/,
+  );
+  assert.deepEqual(
+    live.find((operation) => operation.id === notice.id),
+    notice,
+  );
+});
+
 const TEST_STRUCTURED_OUTPUT_SCHEMA = {
   type: "object",
   additionalProperties: false,

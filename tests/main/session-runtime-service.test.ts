@@ -3,6 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it, mock } from "node:test";
+import {
+  agent,
+  ndJsonStream,
+  RequestError,
+} from "@agentclientprotocol/sdk/unstable";
+import { AntigravityAdapter } from "../../src-electron/providers/antigravity/antigravity-adapter.js";
 
 import {
   buildNewSession,
@@ -1300,6 +1306,117 @@ function assembleBackgroundEventRuntime(
     notification() {},
   });
 }
+
+// @test-value v2
+// kind = "contract"
+// claim = "Antigravity の resume 失敗後も Main と Auxiliary は保存済み ID を保持し、次の入力も同じ native Session の resume に限定する"
+// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#Error Handling" }
+// fault = "再開できなかった既存会話を暗黙に新規化して後続入力を別会話へ送る"
+// observable = "失敗 Turn の返却と保存、次の Turn を含む実 adapter の ACP request"
+// observation_boundary = "public-boundary"
+// scope = "Main/Auxiliary runtime assembly and Antigravity ACP adapter"
+// lifecycle = "permanent"
+// @end-test-value
+/** agy が会話を見つけられなくても、返り値と保存を通じて後続入力の送り先を維持する。 */
+it("keeps the saved Antigravity ACP resume target for Main and Auxiliary", async () => {
+  for (const kind of ["main", "auxiliary"] as const) {
+    const parent = createSession({ id: "agy-main" });
+    const session = createSession({
+      id: kind === "main" ? parent.id : "agy-auxiliary",
+      workspacePath: process.cwd(),
+      provider: "antigravity",
+      approvalMode: "on-request",
+      threadId: `stale-${kind}`,
+    });
+    const calls: string[] = [];
+    const catalog = createProviderCatalog("antigravity");
+    const adapter = new AntigravityAdapter({
+      /** 実 CLI を探索せず、下の SDK 接続だけを使う。 */
+      resolveExecutable: async () => "fixture-agy",
+      /** 公式 SDK を両端に使い、再開失敗を ACP 応答として返す。 */
+      connect: (_exe, _cwd, _env, app) => {
+        assert.ok(app);
+        const request = new TransformStream<Uint8Array, Uint8Array>();
+        const response = new TransformStream<Uint8Array, Uint8Array>();
+        const native = agent()
+          .onRequest("initialize", () => ({
+            protocolVersion: 1,
+            agentCapabilities: {
+              sessionCapabilities: { resume: {}, additionalDirectories: {} },
+              mcpCapabilities: { http: true },
+              _meta: { antigravity: { systemPrompt: { append: true } } },
+            },
+          }))
+          .onRequest("session/resume", ({ params }) => {
+            calls.push(`resume:${params.sessionId}`);
+            throw new RequestError(-32603, "Session not found");
+          })
+          .onRequest("session/new", () => {
+            calls.push("new");
+            assert.fail("must not create a replacement conversation");
+          })
+          .onRequest("session/prompt", () => {
+            calls.push("prompt");
+            assert.fail("must not send after failing to resume");
+          })
+          .connect(ndJsonStream(response.writable, request.readable));
+        const acp = app.connect(
+          ndJsonStream(request.writable, response.readable),
+        );
+        return {
+          acp,
+          ready: Promise.resolve(),
+          /** 今回の SDK 接続だけを解放する。 */
+          async close() {
+            acp.close();
+            native.close();
+          },
+        };
+      },
+    });
+    let saved = session;
+    const runtime = createProgressRuntime(
+      session,
+      (input) => adapter.runSessionTurn(input),
+      {
+        /** 呼出種別は実 ACP adapter の要求で観測する。 */
+        getProviderCodingAdapter: () => adapter,
+        /** 次の入力でも前回の終端で保存した値を読み直す。 */
+        getSession: () => saved,
+        /** 返り値とは別に保存された会話 ID を検査できるようにする。 */
+        upsertSession: (next) => (saved = next),
+        /** 再開の検証対象だけを有効にする。 */
+        getAppSettings: () =>
+          normalizeAppSettings({
+            codingProviderSettings: { antigravity: { enabled: true } },
+          }),
+        /** 再開前の入力選択を、本番と同じ検証へ通す。 */
+        resolveProviderCatalog: () => ({
+          provider: catalog,
+          snapshot: { providers: [catalog] },
+        }),
+      },
+      (deps) => assembleBackgroundEventRuntime(kind, deps, parent),
+    );
+    for (const [index, userMessage] of ["first", "second"].entries()) {
+      const result = await runtime.runSessionTurn(session.id, {
+        userMessage,
+        executionOptions: captureSessionExecutionOptions(session),
+      });
+      assert.equal(result.runState, "error", kind);
+      assert.match(
+        result.messages.at(-1)?.runFailure ?? "",
+        /Session not found/,
+      );
+      assert.equal(result.threadId, session.threadId, kind);
+      assert.equal(saved.threadId, session.threadId, kind);
+      assert.deepEqual(
+        calls,
+        Array(index + 1).fill(`resume:${session.threadId}`),
+      );
+    }
+  }
+});
 
 /** アダプターの実行中に書き込んでも取得済みの本文は変わらず、次の Turn は自身の所有者に対応する本文を読み直す。 */
 it("snapshots the exact Main or Auxiliary instructions for each new Turn", async () => {

@@ -2606,9 +2606,13 @@ export class SessionRuntimeService {
         this.deps.getLiveSessionRun(sessionId)?.threadId,
         activeRunningSession.threadId,
       );
+      // これらの Provider は既存会話を再開できない場合も、新規会話へ切り替えない。
+      const preservesSavedThread =
+        activeRunningSession.provider === "codex" ||
+        activeRunningSession.provider === "opencode" ||
+        activeRunningSession.provider === "antigravity";
       const shouldResetFailedThread =
-        activeRunningSession.provider !== "codex" &&
-        activeRunningSession.provider !== "opencode" &&
+        !preservesSavedThread &&
         shouldResetFailedSessionThread(
           error,
           activeRunningSession.threadId,
@@ -2616,9 +2620,7 @@ export class SessionRuntimeService {
           canceled,
         );
       const nextSessionThreadId =
-        (activeRunningSession.provider === "codex" ||
-          activeRunningSession.provider === "opencode") &&
-        activeRunningSession.threadId
+        preservesSavedThread && activeRunningSession.threadId
           ? activeRunningSession.threadId
           : shouldResetFailedThread
             ? ""
