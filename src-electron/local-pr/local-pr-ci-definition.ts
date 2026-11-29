@@ -39,6 +39,7 @@ export async function readLocalPrCiDefinition(
   commands: string[] | null;
 }> {
   const identity = { headCommit, path: definitionPath } as const;
+  /** 通常の Git で確認した共通ディレクトリから、隔離した設定で固定オブジェクトを読む。 */
   const readGit = (args: string[]) => git(gitDirectory, args, gitDirectory);
   /** 不正な定義を検証結果として返し、取得済みならエラー確認用の原文を添える。 */
   const invalid = (error: string, source: string | null = null) => ({
