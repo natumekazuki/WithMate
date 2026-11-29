@@ -243,6 +243,28 @@
   flex: 1 1 15rem;
   min-width: 0;
 }
+.local-pr-id {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.local-pr-app .local-pr-id button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 24px;
+  padding: 3px;
+}
+.local-pr-id svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
 .local-pr-header label {
   flex: 0 1 auto;
   flex-direction: row;

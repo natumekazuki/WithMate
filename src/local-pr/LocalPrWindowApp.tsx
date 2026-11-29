@@ -239,6 +239,7 @@ export default function LocalPrWindowApp({
   const workspace = useRef<HTMLDivElement>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [busy, setBusy] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("");
   const listLoad = useCallback(async () => {
     const entries: LocalPrData<"pr_list">["entries"] = [];
     let offset = 0;
@@ -324,6 +325,7 @@ export default function LocalPrWindowApp({
 
   /** PR を開いたときは最新版を選択し、一覧の表示状態は変えない。 */
   function selectPr(id: string) {
+    setCopyStatus("");
     setCreating(false);
     setSelected(id);
     setVersion(null);
@@ -490,6 +492,33 @@ export default function LocalPrWindowApp({
                 <header className="local-pr-header">
                   <div className="local-pr-heading">
                     <h2>{pr.title}</h2>
+                    <div className="local-pr-id">
+                      <span>PR ID</span>
+                      <code>{pr.id}</code>
+                      <button
+                        type="button"
+                        aria-label="Copy PR ID"
+                        title="Copy PR ID"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(pr.id);
+                            setCopyStatus("Copied");
+                          } catch {
+                            setCopyStatus("Copy failed");
+                          }
+                        }}
+                      >
+                        <svg
+                          aria-hidden="true"
+                          viewBox="0 0 24 24"
+                          focusable="false"
+                        >
+                          <path d="M8.5 15.5H7A2.5 2.5 0 0 1 4.5 13V7A2.5 2.5 0 0 1 7 4.5h6A2.5 2.5 0 0 1 15.5 7v1.5" />
+                          <rect x="8.5" y="8.5" width="11" height="11" rx="3" />
+                        </svg>
+                      </button>
+                      <span role="status">{copyStatus}</span>
+                    </div>
                     <p>
                       <code title={pr.repositoryId}>{pr.repositoryId}</code>
                     </p>
