@@ -118,7 +118,6 @@ export type SessionComposerFeatureBridge = {
     providerCatalog: ModelCatalogProvider | null | undefined;
     models: readonly ModelCatalogItem[];
     modelAvailability?: ModelAvailabilitySettings;
-    autoReviewOrchestrationBlocked?: boolean;
     modelDiscoveryStatus?: "idle" | "loading" | "ready" | "error";
     modelDiscoveryError?: string;
     modelDiscoveryHasCache?: boolean;
@@ -421,9 +420,7 @@ export function useSessionComposerFeature(input: {
       selectedCodexSpeed: bridge.session.codexSpeed,
     });
     const approval = getSessionApprovalDisplay(bridge.session);
-    const approvalOptions = getSessionApprovalChoices(
-      bridge.runtime.autoReviewOrchestrationBlocked,
-    );
+    const approvalOptions = getSessionApprovalChoices();
     const composerSendability =
       bridge.target === "auxiliary"
         ? buildComposerSendabilityState({

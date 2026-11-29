@@ -181,10 +181,7 @@ export type SessionManagementApplicationDeps = {
     ModelCatalogSnapshot & {
       orchestration?: {
         actorAllowed: boolean;
-        providers: Record<
-          string,
-          { allowed: boolean; autoReviewBlocked: boolean }
-        >;
+        providers: Record<string, boolean>;
       };
     }
   >;
@@ -275,16 +272,13 @@ export class SessionManagementApplication {
                 actorOrchestrationAllowed: orchestration.actorAllowed,
                 providers: catalog.providers.map((provider) => ({
                   ...provider,
-                  orchestrationAllowed:
-                    orchestration.providers[provider.id]?.allowed,
+                  orchestrationAllowed: orchestration.providers[provider.id],
                 })),
               }
             : catalog,
           options: catalog.providers.map((provider) => ({
             provider: provider.id,
-            approvalModes: getSessionApprovalChoices(
-              orchestration?.providers[provider.id]?.autoReviewBlocked,
-            ),
+            approvalModes: getSessionApprovalChoices(),
             sandboxModes: getSandboxOptionsForProvider(provider.id),
             reviewers: [],
           })),

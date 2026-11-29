@@ -270,7 +270,7 @@ describe("HomeSettingsContent", () => {
 
   // @test-value v2
   // kind = "contract"
-  // claim = "承認審査は既定Offで、Codexの明示的なProvider・Model・Depthの選択が揃うまで保存できない"
+  // claim = "承認審査は既定Off。参加OFFでも、利用可能な審査役・Model・Depthの選択を既存操作で保存・復元できる"
   // oracle = { type = "contract", ref = "docs/design/withmate-auto-review.md#設定と適用範囲" }
   // fault = "初期状態で審査が選択済みになる、不完全な設定で保存できる、または明示した選択がSaveに渡らない"
   // observable = "Provider初期値、各選択後のSaveボタン、Save callbackが捕捉した設定"
@@ -279,12 +279,13 @@ describe("HomeSettingsContent", () => {
   // lifecycle = "permanent"
   // distinction = "永続化testでは選択途中のSave抑止と明示した選択の受け渡しを扱えない"
   // @end-test-value
-  /** 自動審査を初期状態では無効にし、Provider・モデル・推論深度の選択をすべて揃えた後にだけ保存可能とする。 */
+  /** 参加OFFの審査役でも完全な選択を保存でき、保存値の操作を再表示できる。 */
   it("keeps approval review off until a complete selection is saved", async () => {
     await withSettingsDom(async (container, root) => {
       const initial = createDefaultAppSettings();
       initial.codingProviderSettings.codex = {
         enabled: true,
+        orchestrationAllowed: false,
         apiKey: "",
         skillRootPath: "",
       };
@@ -320,7 +321,9 @@ describe("HomeSettingsContent", () => {
       let saved: typeof initial.withMateAutoReview | undefined;
       /** 承認審査の選択を制御された下書きで保持し、保存操作で初めて確定値を記録する。 */
       function View() {
-        const [draft, setDraft] = useState(initial);
+        const [draft, setDraft] = useState(() =>
+          saved ? { ...initial, withMateAutoReview: saved } : initial,
+        );
         return React.cloneElement(buildSettingsContent(), {
           settingsDraft: draft,
           providerSettingRows: buildHomeProviderSettingRows(catalog, draft),
@@ -360,6 +363,9 @@ describe("HomeSettingsContent", () => {
       assert.ok(
         controls()[0].querySelector('option[value="claude"]:not(:disabled)'),
       );
+      assert.ok(
+        controls()[0].querySelector('option[value="codex"]:not(:disabled)'),
+      );
       await choose(0, "codex");
       assert.equal(save().disabled, true);
       await choose(1, "gpt-6-luna");
@@ -373,6 +379,27 @@ describe("HomeSettingsContent", () => {
         model: "gpt-6-luna",
         reasoningEffort: "high",
       });
+      await act(async () => root.render(<View key="restored" />));
+      const restored = [...container.querySelectorAll("details")].find(
+        (element) =>
+          element.querySelector("summary")?.textContent ===
+          "WithMate Auto Review",
+      )!;
+      assert.deepEqual(
+        [...restored.querySelectorAll("select")].map(({ value, disabled }) => [
+          value,
+          disabled,
+        ]),
+        [
+          ["codex", false],
+          ["gpt-6-luna", false],
+          ["high", false],
+        ],
+      );
+      assert.doesNotMatch(
+        restored.textContent ?? "",
+        /Orchestration Off|saved reviewer is unavailable/,
+      );
     });
   });
 
