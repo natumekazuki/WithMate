@@ -54,6 +54,7 @@ describe("app settings provider helpers", () => {
         },
         opencode: {
           enabled: true,
+          orchestrationAllowed: false,
           apiKey: "retired-key",
           skillRootPath: "C:/opencode",
           skillRelativePath: "skills",
@@ -64,6 +65,7 @@ describe("app settings provider helpers", () => {
 
     assert.deepEqual(getProviderAppSettings(settings, "codex"), {
       enabled: false,
+      orchestrationAllowed: true,
       apiKey: "codex-key",
       skillRootPath: "",
       skillRelativePath: "",
@@ -71,6 +73,7 @@ describe("app settings provider helpers", () => {
     });
     assert.deepEqual(getProviderAppSettings(settings, "copilot"), {
       enabled: true,
+      orchestrationAllowed: true,
       apiKey: "copilot-key",
       skillRootPath: "",
       skillRelativePath: "",
@@ -78,6 +81,7 @@ describe("app settings provider helpers", () => {
     });
     assert.deepEqual(getProviderAppSettings(settings, "opencode"), {
       enabled: true,
+      orchestrationAllowed: false,
       apiKey: "",
       skillRootPath: "C:/opencode",
       skillRelativePath: "skills",
@@ -106,6 +110,7 @@ describe("app settings provider helpers", () => {
     assert.deepEqual(settings.codingProviderSettings, {
       codex: {
         enabled: false,
+        orchestrationAllowed: true,
         apiKey: "canonical-key",
         skillRootPath: "",
         skillRelativePath: "",
@@ -114,6 +119,7 @@ describe("app settings provider helpers", () => {
     });
     assert.deepEqual(getProviderAppSettings(settings, "codex"), {
       enabled: false,
+      orchestrationAllowed: true,
       apiKey: "canonical-key",
       skillRootPath: "",
       skillRelativePath: "",
