@@ -90,6 +90,8 @@ export class WithMateApprovalReviewTurn {
       inputs: ApprovalReviewInputFence;
       /** 現在の設定が、レビューが開始された時の委任条件を引き続き満たすか確認する。 */
       policyCurrent(): boolean;
+      /** 既存の会話へ今回のレビューを送る直前に参加可否を確認する。新規起動の判定は open が担う。 */
+      assertOrchestrationAllowed?(): Promise<void>;
       /** 起点の Turn ではなく、レビュアーとの会話のシグナルを使う。 */
       open(signal: AbortSignal): Promise<ApprovalReviewerConversation>;
       timeoutMs?: number;
@@ -232,6 +234,10 @@ export class WithMateApprovalReviewTurn {
         ),
         onStopping,
       };
+    } else {
+      // 新規起動時と同じ操作を二度照合せず、会話を再利用する依頼だけ改めて判定する。
+      await this.options.assertOrchestrationAllowed?.();
+      if (signal.aborted || !isCurrent() || !this.#conversation) return null;
     }
     const conversation = await this.#conversation.ready;
     if (signal.aborted || !isCurrent()) return null;

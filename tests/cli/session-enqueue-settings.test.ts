@@ -40,12 +40,17 @@ import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-t
 import {
   createDefaultAppSettings,
   DEFAULT_PROVIDER_APP_SETTINGS,
+  getProviderAppSettings,
 } from "../../src-shared/settings/provider-settings-state.js";
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
 import { MainSessionCommandFacade } from "../../src-electron/app/main-session-command-facade.js";
 import { ProviderRuntimeOperationCoordinator } from "../../src-electron/providers/provider-runtime-operation-coordinator.js";
 import { ChildSessionCreationRejectedError } from "../../src-electron/session/session-storage-errors.js";
 import { SessionRuntimeService } from "../../src-electron/session/session-runtime-service.js";
+import { resolveSessionOrchestrationSource } from "../../src-electron/session/session-orchestration-source.js";
+import { CoordinationApplicationService } from "../../src-electron/coordination/coordination-application-service.js";
+import type { CoordinationIdentity } from "../../src-shared/coordination/coordination-contract.js";
+import { assertProviderOrchestrationAllowed } from "../../src-electron/settings/provider-orchestration.js";
 import { composeProviderPrompt } from "../../src-electron/providers/provider-prompt.js";
 import type { RunSessionTurnInput } from "../../src-electron/providers/provider-runtime.js";
 
@@ -66,7 +71,7 @@ const connection: AgentRuntimeConnection = {
 };
 
 /** 実際の SQLite Worker と両公開入口を使い、親子の実行設定を追跡できるようにする。 */
-async function fixture(provider = "codex") {
+async function fixture(provider = "codex", childProvider = provider) {
   const directory = await mkdtemp(join(tmpdir(), "withmate-enqueue-settings-"));
   const options = {
     dbPath: join(directory, "withmate-v6.db"),
@@ -96,7 +101,7 @@ async function fixture(provider = "codex") {
         character: "Unknown",
         characterIconPath: "",
         characterThemeColors: { main: "#123456", sub: "#abcdef" },
-        provider,
+        provider: parentSessionId ? childProvider : provider,
         model: "deep",
         reasoningEffort: "high",
         approvalMode: "on-request",
@@ -114,7 +119,7 @@ async function fixture(provider = "codex") {
       sessionId: session.id,
       phase: "running",
       createdAt: new Date().toISOString(),
-      provider,
+      provider: session.provider,
       model: session.model,
       reasoningEffort: session.reasoningEffort,
       approvalMode: session.approvalMode,
@@ -146,6 +151,15 @@ async function fixture(provider = "codex") {
   /** 指定したプロバイダーの検証用モデルと Depth 候補を返す。 */
   const catalogFor = (id: string) =>
     catalogs.find((catalog) => catalog.id === id)!;
+  /** 種別と世代を照合してから保存された送受信 Session を返す。 */
+  const readIdentity = async (identity: CoordinationIdentity) => {
+    const current = await bundle.stores.session.getSession(identity.sessionId);
+    return identity.kind === "main" &&
+      current &&
+      getSessionIncarnationId(current) === identity.incarnationId
+      ? current
+      : null;
+  };
   /** 検証対象外の依存が呼ばれた時点で失敗させる。 */
   const unused = async (): Promise<never> => {
     throw new Error("Unexpected operation");
@@ -303,6 +317,7 @@ async function fixture(provider = "codex") {
       assertAccepting() {},
       /** 受付に使う宛先設定を DB の現在値から読み直す。 */
       getSession: (id) => bundle.stores.session.getSession(id),
+      getSessionForCoordination: readIdentity,
       /** 受付時に共通設定の現在値を供給する。 */
       getAppSettings: async () => settings,
       /** 受付検証から実ファイルシステム条件を切り離す。 */
@@ -318,6 +333,26 @@ async function fixture(provider = "codex") {
     });
   };
   startQueue();
+  const coordination = new CoordinationApplicationService({
+    /** 実 Worker が担当する相談の保存とキューの登録を利用する。 */
+    getStore: () => bundle.stores.coordination,
+    /** 本番と同じキュー受付で宛先設定を固定する。 */
+    prepareDelivery: (owner, id) =>
+      facade.prepareCoordinationDelivery(owner, id),
+    /** キューを介さない回答の利用には保存主体の現在値を使う。 */
+    assertAgentPair: async (source, target) => {
+      const [sender, recipient] = await Promise.all([
+        readIdentity(source),
+        readIdentity(target),
+      ]);
+      assert.ok(sender && recipient);
+      assertProviderOrchestrationAllowed(
+        settings,
+        sender.provider,
+        recipient.provider,
+      );
+    },
+  });
   const operatingPolicy = new SessionOperatingPolicyService({
     /** 選択方針に実際の設定ストアを使う。 */
     getStore: () => bundle.stores.settings,
@@ -345,6 +380,20 @@ async function fixture(provider = "codex") {
     catalog: async (actor, input) => ({
       workspacePath: input.workspacePath ?? actor.workspacePath,
       providers: input.provider ? [catalogFor(input.provider)] : catalogs,
+      orchestration: {
+        actorAllowed: getProviderAppSettings(settings, actor.provider)
+          .orchestrationAllowed,
+        providers: Object.fromEntries(
+          catalogs.map(({ id }) => [
+            id,
+            {
+              allowed: getProviderAppSettings(settings, id)
+                .orchestrationAllowed,
+              autoReviewBlocked: false,
+            },
+          ]),
+        ),
+      },
     }),
     /** 送信者・Turn・宛先の世代を受付へ渡し、事前拒否を公開エラーに変換する。 */
     enqueue: async (recipient, input, actor, turnId, assertCurrent) => {
@@ -433,13 +482,13 @@ async function fixture(provider = "codex") {
   ) {
     const binding = bindings.issueOrReuse({
       actorSessionId: session.id,
-      providerId: provider,
+      providerId: session.provider,
       authoritySnapshot: { sessionIdentity: target(session) },
       operationGrants: getSessionAgentRuntimeOperations(),
     });
     const turn = turns.begin({
       actorSessionId: session.id,
-      providerId: provider,
+      providerId: session.provider,
       executionOptions: executionOptions ?? undefined,
     });
     const env = {
@@ -507,6 +556,7 @@ async function fixture(provider = "codex") {
     models,
     settings,
     endpoint,
+    coordination,
     /** 再接続後の操作には最新の Worker を参照させる。 */
     get bundle() {
       return bundle;
@@ -526,6 +576,24 @@ async function fixture(provider = "codex") {
       const runtime = new SessionRuntimeService({
         /** dispatch 時点の Session を SQLite から読み直す。 */
         getSession: (id) => bundle.stores.session.getSession(id),
+        /** 本番と同じ来歴の解決を使い、送信元の Provider を実ストアから取得する。 */
+        readOrchestrationSource: (receipt, input) =>
+          resolveSessionOrchestrationSource(input, {
+            /** 種別と世代を照合してから送信元の Provider を返す。 */
+            readProvider: async (identity) =>
+              (await readIdentity(identity))?.provider ?? null,
+            /** GUI を介しても保存済みの相談の起票者を特定できるようにする。 */
+            readCoordination: async (id) => {
+              const stored = await bundle.stores.coordination.execute({
+                actor: { kind: "user" },
+                request: { operation: "get", id },
+              });
+              return "record" in stored ? stored.record : null;
+            },
+            /** 同じ宛先に保存された元の受付だけを参照する。 */
+            readRetryReceipt: (id) =>
+              bundle.stores.queue.getReceiptById(receipt, id),
+          }),
         persistRunningTurnStart:
           persistence.persistRunningTurnStart.bind(persistence),
         persistQueuedTurnStart:
@@ -608,7 +676,13 @@ async function fixture(provider = "codex") {
           );
         },
       );
-      return { result, executed };
+      const settled = await bundle.stores.queue.settle(
+        target(session),
+        receipt.id,
+        result.state,
+        result.reason,
+      );
+      return { result, executed, settled };
     },
     /** DB を保持したまま Worker とキューを立ち上げ直し、受付の復元を検証可能にする。 */
     async reopen() {
@@ -627,6 +701,231 @@ async function fixture(provider = "codex") {
     },
   };
 }
+
+/** 実際の CLI と MCP の受付は設定を固定せず、実行時に片側でも OFF なら入力を保持して失敗が確定する。 */
+test("orchestration uses the live settings of both parties only when dispatch runs", async () => {
+  const f = await fixture("codex", "claude");
+  try {
+    const parent = await f.endpoint(f.parent, {
+      ...captureSessionExecutionOptions(f.parent),
+      codexSandboxMode: "danger-full-access",
+    });
+    for (const [transport, blocked] of [
+      ["mcp", "codex"],
+      ["cli", "claude"],
+    ] as const) {
+      // 一度は子を作成できないことを直接確認し、その同じ設定でも待機入力自体は受付できる。
+      f.settings.codingProviderSettings[blocked].orchestrationAllowed = false;
+      const catalog = await parent(transport, "get_catalog", {
+        provider: "claude",
+      });
+      assert.equal(catalog.actorOrchestrationAllowed, blocked !== "codex");
+      assert.equal(
+        (catalog.options as { orchestrationAllowed: boolean }[])[0]
+          .orchestrationAllowed,
+        blocked !== "claude",
+      );
+      const child = await parent(transport, "create_child", {
+        requestId: randomUUID(),
+        role: "executor",
+        provider: "claude",
+        model: "fast",
+        reasoningEffort: "low",
+        workspacePath: join(f.parent.workspacePath, ".."),
+      });
+      assert.equal(child.ok, false);
+      assert.match(
+        JSON.stringify(child),
+        new RegExp(`Orchestration is off for ${blocked}`),
+      );
+      const body = {
+        target: target(f.child),
+        requestId: randomUUID(),
+        message: "kept input",
+        model: "fast",
+        reasoningEffort: "low",
+      };
+      const accepted = await parent(transport, "enqueue", body);
+      assert.equal(accepted.ok, true, JSON.stringify(accepted));
+      // 許可を変えてもキューの入力や保存 Role は変わらず、試行時点だけを判定する。
+      const denied = await f.dispatchNext(f.child);
+      assert.equal(denied.result.state, "failed");
+      assert.equal(denied.executed.length, 0);
+      assert.match(
+        denied.settled.reason ?? "",
+        new RegExp(`Orchestration is off for ${blocked}`),
+      );
+      assert.equal(denied.settled.accepted?.request.userMessage, body.message);
+      f.settings.codingProviderSettings[blocked].orchestrationAllowed = true;
+      assert.equal(
+        await f.bundle.stores.queue.claimNext(target(f.child)),
+        null,
+      );
+      assert.equal(
+        (await f.bundle.stores.session.getSession(f.child.id))?.sessionRole,
+        "executor",
+      );
+    }
+    // 受付時に OFF でも、まだ未試行で実行時だけ双方が ON なら通常配送が成立する。
+    f.settings.codingProviderSettings.codex.orchestrationAllowed = false;
+    const allowed = await parent("cli", "enqueue", {
+      target: target(f.child),
+      requestId: randomUUID(),
+      message: "next input",
+      model: "fast",
+      reasoningEffort: "low",
+    });
+    assert.equal(allowed.ok, true);
+    f.settings.codingProviderSettings.codex.orchestrationAllowed = true;
+    const dispatched = await f.dispatchNext(f.child);
+    assert.equal(dispatched.result.state, "completed");
+    assert.equal(dispatched.executed.length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+/** GUI からの相談配送と Agent 回答は保存済み主体で判定し、本人が答える相談と Standalone の会話は維持する。 */
+test("orchestration keeps the saved Coordination sender through GUI delivery but does not block a user answer", async () => {
+  const f = await fixture("codex", "claude");
+  try {
+    const parent = await f.endpoint(f.parent);
+    const start = await parent("mcp", "enqueue", {
+      target: target(f.child),
+      requestId: randomUUID(),
+      message: "investigate",
+      model: "fast",
+      reasoningEffort: "low",
+    });
+    assert.equal(start.ok, true);
+    const childTurn = await f.dispatchNext(f.child);
+    assert.equal(childTurn.result.state, "completed");
+    const child = { ...target(f.child), turnId: childTurn.settled.turnId! };
+    const consultation = await f.coordination.executeAgent(child, {
+      operation: "create",
+      operationId: randomUUID(),
+      kind: "blocker",
+      body: "Which option?",
+      choices: [],
+      deliver: false,
+    });
+    assert.ok("record" in consultation);
+    assert.deepEqual(consultation.record.respondent, target(f.parent));
+    f.settings.codingProviderSettings.claude.orchestrationAllowed = false;
+    const forwarded = await f.coordination.executeUser(
+      {
+        operation: "deliver",
+        operationId: randomUUID(),
+        id: consultation.record.id,
+      },
+      () => true,
+    );
+    assert.ok("receipt" in forwarded && forwarded.receipt);
+    const blocked = await f.dispatchNext(f.parent);
+    assert.equal(blocked.executed.length, 0);
+    assert.match(
+      blocked.settled.reason ?? "",
+      /Orchestration is off for claude/,
+    );
+    assert.equal(
+      blocked.settled.accepted?.request.userMessage,
+      "Which option?",
+    );
+
+    // Agent がキューを使わずに保存しようとする回答も、相手側が OFF なら確定しない。
+    const answer = {
+      operation: "answer",
+      operationId: randomUUID(),
+      id: consultation.record.id,
+      body: "Use A",
+      selectedChoices: [],
+      expectedAnswerRevision: 0,
+      send: false,
+    } as const;
+    const responder = {
+      ...target(f.parent),
+      turnId: f.sourceTurns.get(f.parent.id)!,
+    };
+    await assert.rejects(
+      f.coordination.executeAgent(responder, {
+        ...answer,
+        selectedChoices: [],
+      }),
+      /Orchestration is off for claude/,
+    );
+    f.settings.codingProviderSettings.claude.orchestrationAllowed = true;
+    const agentAnswer = await f.coordination.executeAgent(responder, {
+      ...answer,
+      selectedChoices: [],
+    });
+    assert.ok("record" in agentAnswer && agentAnswer.record.answers[0]);
+    f.settings.codingProviderSettings.codex.orchestrationAllowed = false;
+    await assert.rejects(
+      f.coordination.executeAgent(child, {
+        operation: "consume",
+        operationId: randomUUID(),
+        id: consultation.record.id,
+        answerId: answer.operationId,
+        answerRevision: 1,
+      }),
+      /Orchestration is off for codex/,
+    );
+
+    // 本人の回答は、相手の既存 Role が Executor でも Agent 由来の再開として扱わない。
+    f.settings.codingProviderSettings.claude.orchestrationAllowed = false;
+    const question = await f.coordination.executeAgent(child, {
+      operation: "create",
+      operationId: randomUUID(),
+      kind: "user_decision_required",
+      body: "Continue?",
+      respondent: { kind: "user" },
+      choices: [],
+      deliver: true,
+    });
+    assert.ok("record" in question);
+    const replied = await f.coordination.executeUser(
+      {
+        ...answer,
+        id: question.record.id,
+        operationId: randomUUID(),
+        body: "Yes, continue",
+        selectedChoices: [],
+        send: true,
+      },
+      () => true,
+    );
+    assert.ok("receipt" in replied && replied.receipt);
+    const resumed = await f.dispatchNext(f.child);
+    assert.equal(resumed.result.state, "completed");
+    assert.equal(
+      resumed.settled.accepted?.request.userMessage,
+      "Yes, continue",
+    );
+
+    const direct = await f.bundle.stores.session.insertSession(
+      buildNewSession({
+        ...f.child,
+        id: "direct-session",
+        sessionRole: "standalone",
+        rootSessionId: "direct-session",
+        parentSessionId: null,
+        createdBySessionId: null,
+      }),
+    );
+    await f.facade.enqueueSessionTurn(direct.id, {
+      incarnationId: getSessionIncarnationId(direct),
+      clientRequestId: randomUUID(),
+      userMessage: "direct chat",
+      submitSource: "composer",
+      executionOptions: captureSessionExecutionOptions(direct),
+    });
+    const chatted = await f.dispatchNext(direct);
+    assert.equal(chatted.result.state, "completed");
+    assert.equal(chatted.executed.length, 1);
+  } finally {
+    await f.close();
+  }
+});
 
 // @test-value v2
 // kind = "contract"

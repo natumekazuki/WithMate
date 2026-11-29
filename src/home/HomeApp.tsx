@@ -792,6 +792,7 @@ export default function HomeApp() {
       buildHomeLaunchProjection({
         modelCatalog,
         launchProviderId: launchDraft.providerId,
+        launchRole: launchDraft.sessionRole,
         launchTitle: launchDraft.title,
         launchWorkspace: launchDraft.workspace,
         workspacePathInput: launchDraft.workspacePathInput,

@@ -1486,6 +1486,49 @@ it("keeps the saved Antigravity ACP resume target for Main and Auxiliary", async
   }
 });
 
+/** 参加を無効にしても本人の Main Standalone と Auxiliary は実ランタイムからアダプターへ届く。既存の統括 Role では新しい直接 Turn を開始しない。 */
+it("orchestration off preserves direct Standalone and Auxiliary Turns without changing a saved coordinator", async () => {
+  const parent = createSession({ id: "off-parent", incarnationId: "main-inc" });
+  const settings = normalizeAppSettings({
+    codingProviderSettings: {
+      codex: { enabled: true, orchestrationAllowed: false },
+    },
+  });
+  for (const [kind, role, allowed] of [
+    ["main", "standalone", true],
+    ["auxiliary", "standalone", true],
+    ["main", "overall-coordinator", false],
+  ] as const) {
+    const session =
+      kind === "main"
+        ? { ...parent, sessionRole: role }
+        : createSession({ id: "off-aux", incarnationId: "aux-inc" });
+    let calls = 0;
+    const runtime = createProgressRuntime(
+      session,
+      async () => {
+        calls++;
+        return createPartialResult({ assistantText: "Synthetic reply" });
+      },
+      {
+        /** 実行時点の既定 Provider は有効なまま、利用者による参加禁止だけを再現する。 */
+        getAppSettings: () => settings,
+      },
+      (deps) => assembleBackgroundEventRuntime(kind, deps, parent),
+    );
+    const turn = runtime.runSessionTurn(session.id, {
+      userMessage: "Hello",
+      executionOptions: captureSessionExecutionOptions(session),
+    });
+    if (allowed) {
+      assert.equal((await turn).messages.at(-1)?.text, "Synthetic reply");
+    } else {
+      await assert.rejects(turn, /Orchestration is off for codex/);
+    }
+    assert.equal(calls, allowed ? 1 : 0);
+  }
+});
+
 /** アダプターの実行中に書き込んでも取得済みの本文は変わらず、次の Turn は自身の所有者に対応する本文を読み直す。 */
 it("snapshots the exact Main or Auxiliary instructions for each new Turn", async () => {
   const parent = createSession({
@@ -1930,6 +1973,11 @@ it("queue runtimeはGUI再実行と元Session来歴をProviderへ渡す", async 
     {
       /** GUI 再実行の来歴検証では、捕捉添付が利用可能である前提で開始を通す。 */ assertCapturedComposerAttachmentsAvailable:
         async () => {},
+      /** 保存済みの再実行元を受け取り、履歴 fixture の親 Provider を解決する。 */
+      readOrchestrationSource: async (_, input) => {
+        assert.equal(input.retrySource?.receiptId, "old-receipt");
+        return { kind: "agent", provider: "codex" };
+      },
       /** 開始保存で履歴件数を一つ進め、固定の保存 Turn ID を割り当てる。 */
       persistQueuedTurnStart: async (next, count, _queueId, turn) => ({
         session: { ...next, messageCount: count + 1 },
@@ -1998,6 +2046,11 @@ it("queue runtimeは固定入力と実送信元をProviderへ渡し受付原文�
         async (_session, attachments) => {
           assert.deepEqual(attachments, []);
         },
+      /** 送信元の固定世代を照合し、この fixture の親 Provider を返す。 */
+      readOrchestrationSource: async (_, input) => {
+        assert.equal(input.origin?.actorIncarnationId, "parent-incarnation");
+        return { kind: "agent", provider: "codex" };
+      },
       /** 固定指示が利用者本文として保存されることを確認した上で開始 ID と履歴件数を返す。 */
       persistQueuedTurnStart: async (next, count, _queueId, turn) => {
         assert.equal(next.messages.at(-1)?.text, "fixed instruction");
@@ -4836,6 +4889,11 @@ describe("SessionRuntimeService", () => {
     const service = createTestRuntime({
       /** 追記の ACK が失われた場合も、コミット済み履歴を含む最新 Session を返す。 */
       getSession: () => stored,
+      /** 追加入力の元の親を固定し、選択した Provider だけを照合対象にする。 */
+      readOrchestrationSource: async (_, input) => {
+        assert.equal(input.origin?.actorSessionId, "actual-parent");
+        return { kind: "agent", provider: "codex" };
+      },
       /** 開始・追加・終端で書いた Session が同じ保存先で観測できるようにする。 */
       upsertSession: (next) => {
         stored = next;

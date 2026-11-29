@@ -15,6 +15,7 @@ import {
 } from "./model-availability.js";
 import {
   normalizeWithMateAutoReview,
+  supportsWithMateAutoReview,
   type WithMateAutoReviewSettings,
 } from "./withmate-auto-review.js";
 
@@ -37,18 +38,26 @@ export type AppSettings = {
   codingProviderSettings: Record<string, ProviderAppSettings>;
 };
 
-/** Provider ごとの有効状態、API キー、スキルや指示ファイルを探すパスの設定。 */
+/** Provider ごとの有効状態、オーケストレーション参加許可、認証とファイルの設定。 */
 export type ProviderAppSettings = {
   enabled: boolean;
+  /** 旧設定の欠落は許可として扱う。 */
+  orchestrationAllowed?: boolean;
   apiKey: string;
   skillRootPath: string;
   skillRelativePath?: string;
   instructionRelativePath?: string;
 };
 
+/** 保存済みの旧設定に参加許可の既定値を補った実効設定。 */
+type EffectiveProviderAppSettings = ProviderAppSettings & {
+  orchestrationAllowed: boolean;
+};
+
 /** 未設定の Provider を無効かつ認証情報・パスなしで扱うときの基準値。 */
-export const DEFAULT_PROVIDER_APP_SETTINGS: ProviderAppSettings = {
+export const DEFAULT_PROVIDER_APP_SETTINGS: EffectiveProviderAppSettings = {
   enabled: false,
+  orchestrationAllowed: true,
   apiKey: "",
   skillRootPath: "",
   skillRelativePath: "",
@@ -97,11 +106,8 @@ export function createDefaultAppSettings(): AppSettings {
     withMateAutoReview: null,
     codingProviderSettings: {
       [DEFAULT_PROVIDER_ID]: {
+        ...DEFAULT_PROVIDER_APP_SETTINGS,
         enabled: true,
-        apiKey: "",
-        skillRootPath: "",
-        skillRelativePath: "",
-        instructionRelativePath: "",
       },
     },
   };
@@ -111,14 +117,11 @@ export function createDefaultAppSettings(): AppSettings {
 function normalizeProviderAppSettings(
   value: unknown,
   defaultEnabled: boolean,
-): ProviderAppSettings {
+): EffectiveProviderAppSettings {
   if (!value || typeof value !== "object") {
     return {
+      ...DEFAULT_PROVIDER_APP_SETTINGS,
       enabled: defaultEnabled,
-      apiKey: "",
-      skillRootPath: "",
-      skillRelativePath: "",
-      instructionRelativePath: "",
     };
   }
 
@@ -128,6 +131,10 @@ function normalizeProviderAppSettings(
       typeof candidate.enabled === "boolean"
         ? candidate.enabled
         : defaultEnabled,
+    // 旧設定やエントリのない Provider は参加可能とし、明示的な OFF は保持する。
+    orchestrationAllowed:
+      candidate.orchestrationAllowed === undefined ||
+      candidate.orchestrationAllowed === true,
     apiKey: typeof candidate.apiKey === "string" ? candidate.apiKey : "",
     skillRootPath:
       typeof candidate.skillRootPath === "string"
@@ -270,7 +277,7 @@ export function normalizeAppSettings(value: unknown): AppSettings {
 export function getProviderAppSettings(
   settings: AppSettings,
   providerId: string | null | undefined,
-): ProviderAppSettings {
+): EffectiveProviderAppSettings {
   const normalizedProviderId = normalizeProviderId(providerId);
   const providerSettings = normalizeProviderAppSettings(
     settings.codingProviderSettings[normalizedProviderId],
@@ -279,4 +286,18 @@ export function getProviderAppSettings(
   return normalizedProviderId === "opencode"
     ? { ...providerSettings, apiKey: "" }
     : providerSettings;
+}
+
+/** 現在の Provider または保存済みの判断役が OFF なら、仲介レビュー候補を選択不可にする。ネイティブ承認方式には適用しない。 */
+export function isWithMateAutoReviewOrchestrationBlocked(
+  settings: AppSettings,
+  sourceProvider: string,
+): boolean {
+  const reviewer = settings.withMateAutoReview?.providerId;
+  return (
+    supportsWithMateAutoReview(sourceProvider) &&
+    (!getProviderAppSettings(settings, sourceProvider).orchestrationAllowed ||
+      (reviewer !== undefined &&
+        !getProviderAppSettings(settings, reviewer).orchestrationAllowed))
+  );
 }

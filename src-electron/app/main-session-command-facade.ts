@@ -222,7 +222,10 @@ export class MainSessionCommandFacade {
               `Workspace is unavailable. ${resolveWorkspaceDirectoryValidationMessage(validation)}`,
             );
           try {
-            await persistence.validateChildSessionCreation(input);
+            await persistence.validateChildSessionCreation(
+              input,
+              parent.provider,
+            );
           } catch (error) {
             throw new ChildSessionCreationRejectedError(
               error instanceof Error ? error.message : String(error),
@@ -280,7 +283,10 @@ export class MainSessionCommandFacade {
               throw new Error(
                 `Workspace is unavailable. ${resolveWorkspaceDirectoryValidationMessage(validation)}`,
               );
-            await persistence.validateChildSessionCreation(input);
+            await persistence.validateChildSessionCreation(
+              input,
+              parent.provider,
+            );
           }
           if (!operation.preparedSession) {
             if (
@@ -402,6 +408,10 @@ export class MainSessionCommandFacade {
 
   /** 既に解決済みの作成入力に Main 発行の ID を割り当て、SessionFolder とともに保存する。 */
   async createSession(input: MainOwnedCreateSessionInput): Promise<Session> {
+    if (input.sessionRole === "overall-coordinator")
+      await this.deps
+        .getSessionPersistenceService()
+        .assertCoordinatorCreationAllowed(input.provider);
     return this.createSessionWithFilesDirectory(
       input.provider,
       (sessionId) => ({ ...input, id: sessionId }),
@@ -437,6 +447,13 @@ export class MainSessionCommandFacade {
         "gui",
         input.clientRequestId?.trim() || reservedId,
       ]);
+    // 既存の作成操作を照会するだけなら、新たに参加許可を判定しない。
+    if (
+      sessionInput.sessionRole === "overall-coordinator" &&
+      !recoveringOperation &&
+      !(await persistence.getSessionLifecycleOperation(operationId))
+    )
+      await persistence.assertCoordinatorCreationAllowed(sessionInput.provider);
     const operation = await persistence.beginSessionLifecycleOperation({
       operationId,
       kind: "create",

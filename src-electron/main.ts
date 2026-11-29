@@ -8,6 +8,7 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   app,
@@ -38,6 +39,7 @@ import type {
 import { projectLiveSessionRunStatus } from "../src-shared/session/live-session-run-status.js";
 import {
   captureSessionTurnQueueDisplay,
+  type SessionTurnQueueCapturedInput,
   type SessionTurnQueueReceipt,
   type SessionTurnQueueOrigin,
   type SessionSteerOrigin,
@@ -267,8 +269,13 @@ import {
 import { hydrateSessionsFromSummaries } from "./session/session-summary-adapter.js";
 import {
   getProviderAppSettings,
+  isWithMateAutoReviewOrchestrationBlocked,
+  normalizeAppSettings,
   type AppSettings,
 } from "../src-shared/settings/provider-settings-state.js";
+import type { CoordinationIdentity } from "../src-shared/coordination/coordination-contract.js";
+import { assertProviderOrchestrationAllowed } from "./settings/provider-orchestration.js";
+import { resolveSessionOrchestrationSource } from "./session/session-orchestration-source.js";
 import { assertModelEnabled } from "../src-shared/settings/model-availability.js";
 import { resolveWorkspaceDirectoryValidationMessage } from "../src-shared/window/workspace-directory-validation.js";
 import type { ChatLayoutPreferenceUpdate } from "../src-shared/settings/chat-layout-preference.js";
@@ -1076,6 +1083,21 @@ const coordinationApplicationService = new CoordinationApplicationService({
       throw new Error("Coordination storage is unavailable.");
     return owner.storageWorker.stores.coordination;
   },
+  /** キューを使わない照会では、保存主体の Provider を照合した後に参加設定を一度だけ読む。 */
+  assertAgentPair: async (source, target) => {
+    const owner = requireActivePersistentStoreOwnerForFactory(
+      "Coordination participants",
+    );
+    const [sender, recipient] = await Promise.all([
+      readOrchestrationProvider(source),
+      readOrchestrationProvider(target),
+    ]);
+    if (!sender || !recipient)
+      throw new Error("The Coordination sender or recipient changed.");
+    const settings = await owner.appSettingsStorage.getSettings();
+    assertPersistentStoreOwnerIsActive(owner, "Coordination participants");
+    assertProviderOrchestrationAllowed(settings, sender, recipient);
+  },
   /** 送受信 Session の世代を照合し、配送元と配送先の表示情報および稼働中ターンの挿入位置を確定する。 */
   prepareDelivery: async (target, operationId, actor) => {
     const captured =
@@ -1493,6 +1515,23 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
       const settings = await requireAppSettingsStorage().getSettings();
       return {
         ...catalog,
+        orchestration: {
+          actorAllowed: getProviderAppSettings(settings, session.provider)
+            .orchestrationAllowed,
+          providers: Object.fromEntries(
+            catalog.providers.map(({ id }) => [
+              id,
+              {
+                allowed: getProviderAppSettings(settings, id)
+                  .orchestrationAllowed,
+                autoReviewBlocked: isWithMateAutoReviewOrchestrationBlocked(
+                  settings,
+                  id,
+                ),
+              },
+            ]),
+          ),
+        },
         providers: catalog.providers
           .filter(
             (provider) => getProviderAppSettings(settings, provider.id).enabled,
@@ -1858,6 +1897,13 @@ const startWithMateApprovalReview: StartWithMateApprovalReview = ({
             mainIncarnationId: source.parent.incarnationId,
           },
     policyCurrent,
+    /** レビュアーの会話を再利用する場合も、今回の依頼を送る前にだけ両 Provider を判定する。 */
+    assertOrchestrationAllowed: async () =>
+      assertProviderOrchestrationAllowed(
+        await requireAppSettingsStorage().getSettings(),
+        binding.providerId,
+        selection.providerId,
+      ),
     /** 選択したレビュアーの利用可否とモデル・推論深度を現行設定で確認し、失効していない場合だけアダプターを開く。 */
     open: async (signal) => {
       const settings = await requireAppSettingsStorage().getSettings();
@@ -1890,6 +1936,12 @@ const startWithMateApprovalReview: StartWithMateApprovalReview = ({
           : selection.reasoningEffort !== "")
       )
         throw new Error("Review model or depth is unavailable.");
+      // モデル探索後、実際にレビュアーを開く直前の参加設定を一度だけ確認する。
+      assertProviderOrchestrationAllowed(
+        await requireAppSettingsStorage().getSettings(),
+        binding.providerId,
+        selection.providerId,
+      );
       signal.throwIfAborted();
       if (!policyCurrent())
         throw new Error("Approval reviewer settings are not current.");
@@ -3128,14 +3180,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 /** 設定画面に現在のアプリ設定を返す。 */
                 getAppSettings: () =>
                   requireSettingsCatalogService().getAppSettings(),
-                /** 承認レビュー入力と設定更新を調整し、旧設定世代で開始されたレビューを失効させる。 */
-                updateAppSettings: (settings) =>
-                  approvalReviewInputs.during(() => {
-                    approvalReviewSettingsRevision++;
-                    return requireSettingsCatalogService().updateAppSettings(
-                      settings,
-                    );
-                  }),
+                updateAppSettings: saveAppSettingsFromWindow,
                 updateChatLayoutPreference,
                 getAppDatabaseDiagnostics,
                 /** ターン受付などと競合しない排他区間で Session Folder の候補を走査する。 */
@@ -4636,6 +4681,38 @@ async function updateAppSettings(settings: AppSettings): Promise<AppSettings> {
   return savedSettings;
 }
 
+/** 参加可否だけの編集は既存のレビューを失効させず、次のレビュー委任から適用する。 */
+async function saveAppSettingsFromWindow(
+  settings: AppSettings,
+): Promise<AppSettings> {
+  const service = requireSettingsCatalogService();
+  const inputCurrent = approvalReviewInputs.capture();
+  const previous = await service.getAppSettings();
+  const next = normalizeAppSettings(settings);
+  const providerIds = new Set([
+    ...Object.keys(previous.codingProviderSettings),
+    ...Object.keys(next.codingProviderSettings),
+  ]);
+  /** 未登録 Provider も既定値で揃え、参加許可を比較対象から除く。 */
+  const otherSettings = (value: AppSettings) => ({
+    ...value,
+    codingProviderSettings: Array.from(providerIds, (id) => ({
+      ...getProviderAppSettings(value, id),
+      orchestrationAllowed: true,
+    })),
+  });
+  // 比較中に別の承認根拠の変更が先行した場合は、従来の更新境界を使う。
+  if (
+    inputCurrent() &&
+    isDeepStrictEqual(otherSettings(previous), otherSettings(next))
+  )
+    return service.updateAppSettings(settings);
+  return approvalReviewInputs.during(() => {
+    approvalReviewSettingsRevision++;
+    return service.updateAppSettings(settings);
+  });
+}
+
 /** チャットのレイアウト差分だけを反映して保存を予約し、アプリ設定全体は再配信しない。 */
 async function updateChatLayoutPreference(
   update: ChatLayoutPreferenceUpdate,
@@ -4828,6 +4905,47 @@ async function getQueueRuntimeSession(
   const main = await getRuntimeSession(sessionId);
   if (main) return main;
   return requireAuxiliarySessionService().getAuxiliaryRuntimeSession(sessionId);
+}
+
+/** 送信元の種別と世代を合わせて照合し、現在の Provider を取得する。 */
+async function readOrchestrationProvider(
+  identity: CoordinationIdentity,
+): Promise<string | null> {
+  const session =
+    identity.kind === "main"
+      ? await getRuntimeSession(identity.sessionId)
+      : await requireAuxiliarySessionService().getAuxiliaryRuntimeSession(
+          identity.sessionId,
+        );
+  return session && getSessionIncarnationId(session) === identity.incarnationId
+    ? session.provider
+    : null;
+}
+
+/** 実行時のストアで、GUI を含む受付の保存済み来歴から実際の送信元を解決する。 */
+async function readQueuedOrchestrationSource(
+  receipt: SessionTurnQueueReceipt,
+  input: SessionTurnQueueCapturedInput,
+) {
+  const owner = requireActivePersistentStoreOwnerForFactory(
+    "Orchestration source",
+  );
+  const stores = owner.storageWorker!.stores;
+  const source = await resolveSessionOrchestrationSource(input, {
+    readProvider: readOrchestrationProvider,
+    /** GUI 配送を確定した利用者ではなく、元の相談の起票者を取得する。 */
+    readCoordination: async (id) => {
+      const result = await stores.coordination.execute({
+        actor: { kind: "user" },
+        request: { operation: "get", id },
+      });
+      return "record" in result ? result.record : null;
+    },
+    /** 再試行元は同じ宛先・世代の受付に限る。 */
+    readRetryReceipt: (id) => stores.queue.getReceiptById(receipt, id),
+  });
+  assertPersistentStoreOwnerIsActive(owner, "Orchestration source");
+  return source;
 }
 
 /** 送信元 Session の種別・世代・親がなお一致する場合に、送信一覧の更新を正しい Window へ通知する。 */
@@ -5363,6 +5481,7 @@ function requireSessionRuntimeService(): SessionRuntimeService {
       context: {
         /** 通常ランタイムのコンテキストに現行のアプリ設定を渡す。 */
         getAppSettings: () => requireAppSettingsStorage().getSettings(),
+        readOrchestrationSource: readQueuedOrchestrationSource,
         /** ランタイムの生成世代に属する Session 指示を読み取る。 */
         readSessionInstructions: (target) =>
           getSessionInstructions(target, owner),
@@ -5686,6 +5805,7 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
       context: {
         /** Auxiliary 実行へ現在のアプリ設定を渡す。 */
         getAppSettings: () => requireAppSettingsStorage().getSettings(),
+        readOrchestrationSource: readQueuedOrchestrationSource,
         /** Auxiliary のランタイム世代に属する保存済み指示を取得する。 */
         readSessionInstructions: (target) =>
           getSessionInstructions(target, owner),

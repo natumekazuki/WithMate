@@ -25,6 +25,7 @@ export type HomeLaunchDialogProps = {
   open: boolean;
   title: string;
   sessionRole: "standalone" | "overall-coordinator";
+  orchestrationAllowed?: boolean;
   sessionFolderSelected: boolean;
   workspacePathInput: string;
   workspaceValidation: DirectoryPathValidationState;
@@ -60,6 +61,7 @@ export function HomeLaunchDialog({
   open,
   title,
   sessionRole,
+  orchestrationAllowed = true,
   sessionFolderSelected,
   workspacePathInput,
   workspaceValidation,
@@ -192,7 +194,14 @@ export function HomeLaunchDialog({
             }
           >
             <option value="standalone">Standalone</option>
-            <option value="overall-coordinator">Overall Coordinator</option>
+            <option
+              value="overall-coordinator"
+              disabled={!orchestrationAllowed}
+            >
+              {orchestrationAllowed || !selectedLaunchProviderId
+                ? "Overall Coordinator"
+                : "Overall Coordinator (Orchestration Off)"}
+            </option>
           </select>
         </div>
       </section>

@@ -121,6 +121,8 @@ providerごとの差は次。
 
 ## Provider実行とManaged MCP
 
+`Allow Orchestration` はWithMateによるAgent間操作の参加設定。新しい統括Roleへの変更・作成、子の作成、Agent配送とSteer、CoordinationのAgent間操作、[仲介審査](withmate-auto-review.md)で実行時の参加元・宛先に適用する。Session MCP／CLIの `get_catalog` は `actorOrchestrationAllowed` と候補別 `orchestrationAllowed` を返すが、候補の取得やキュー受付は実行許可を確定しない。キューのAgent入力は開始／送出時に一度だけ判定し、拒否した受付は入力と理由を保持した失敗として残し、設定を戻しても自動再試行しない。GUIから既存の相談を配送した場合も保存済みの起票者を使用する。本人宛ての質問・本人の回答、直接のSteer・承認、通常のLocal PRや非委譲MCP／CLI、Providerのネイティブ機能には適用しない。
+
 ### Managed HTTP MCP
 
 Coding planeのGlossary、[Session操作](session-run-lifecycle.md#bound-session-api)は、Mainが所有する1つのlocalhost Streamable HTTP listenerへ接続する。通常Turnのendpointは`/mcp/glossary`、`/mcp/session`である。tool schemaは`src-electron/platform/mcp/`、runtime clientは`src-electron/platform/agent-runtime/`に置き、対応するbound CLIと共有する。内側のruntime exchangeとapplication serviceを通し、DBへ直結しない。

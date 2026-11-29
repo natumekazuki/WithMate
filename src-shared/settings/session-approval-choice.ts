@@ -29,8 +29,14 @@ type ApprovalSelection = {
 };
 
 /** 表示順と固定ラベルを保ち、呼び出し側で並べ替えられる別の配列を返す。 */
-export function getSessionApprovalChoices(): RuntimeSelectOption<SessionApprovalChoice>[] {
-  return [...approvalChoices];
+export function getSessionApprovalChoices(
+  orchestrationBlocked = false,
+): RuntimeSelectOption<SessionApprovalChoice>[] {
+  return approvalChoices.map((option) =>
+    orchestrationBlocked && option.value === "auto-review"
+      ? { ...option, label: "Auto Review (Orchestration Off)", disabled: true }
+      : option,
+  );
 }
 
 /** 旧形式の Provider モードと Settings の Default reviewer は、明示的な公開設定として扱わない。 */

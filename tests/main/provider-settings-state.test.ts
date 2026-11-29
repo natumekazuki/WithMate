@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 
 import {
   createDefaultAppSettings,
+  getProviderAppSettings,
   DEFAULT_GLOSSARY_PROACTIVE_CREATE_LIMIT,
   normalizeAppSettings,
   isPreviewWheelZoomStep,
@@ -10,6 +11,29 @@ import {
 
 /** 実行時に受け取った設定の欠落・不正値・有効な明示値を、各項目固有の規則で扱うことを確認する。 */
 describe("provider-settings-state", () => {
+  /** 公開済み設定と未登録 Provider は参加可否を ON で補うが、Provider 自体を有効にはしない。 */
+  it("orchestration defaults on independently of Provider enablement", () => {
+    const settings = normalizeAppSettings({
+      codingProviderSettings: {
+        codex: { enabled: true },
+        antigravity: { enabled: false },
+        claude: { enabled: true, orchestrationAllowed: false },
+      },
+    });
+    assert.equal(
+      getProviderAppSettings(settings, "codex").orchestrationAllowed,
+      true,
+    );
+    assert.equal(
+      getProviderAppSettings(settings, "claude").orchestrationAllowed,
+      false,
+    );
+    for (const provider of ["antigravity", "opencode", "future"]) {
+      const effective = getProviderAppSettings(settings, provider);
+      assert.equal(effective.orchestrationAllowed, true);
+      assert.equal(effective.enabled, false);
+    }
+  });
   // @test-value v2
   // kind = "contract"
   // claim = "アプリ設定境界はmodel無効化の未設定だけを空へ補い、未知IDを保持して明示不正値を拒否する"

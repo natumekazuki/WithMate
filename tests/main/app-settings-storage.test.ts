@@ -154,6 +154,7 @@ describe("AppSettingsStorage", () => {
       snapshot.codingProviderSettings.codex.apiKey = "codex-fixture";
       snapshot.codingProviderSettings.copilot = {
         enabled: true,
+        orchestrationAllowed: true,
         apiKey: "copilot-fixture",
         skillRootPath: "C:/copilot",
         skillRelativePath: "skills",
@@ -161,6 +162,7 @@ describe("AppSettingsStorage", () => {
       };
       snapshot.codingProviderSettings.opencode = {
         enabled: true,
+        orchestrationAllowed: false,
         apiKey: "retired-fixture",
         skillRootPath: "C:/opencode",
         skillRelativePath: "skills",
@@ -204,6 +206,7 @@ describe("AppSettingsStorage", () => {
             ...snapshot.codingProviderSettings,
             opencode: {
               enabled: true,
+              orchestrationAllowed: false,
               skillRootPath: "C:/opencode",
               skillRelativePath: "skills",
               instructionRelativePath: "AGENTS.md",
@@ -941,6 +944,7 @@ describe("AppSettingsStorage", () => {
           },
           copilot: {
             enabled: true,
+            orchestrationAllowed: false,
             apiKey: "copilot-key",
             skillRootPath: "C:/skills/copilot",
             skillRelativePath: "skills",
@@ -955,6 +959,14 @@ describe("AppSettingsStorage", () => {
       reopened.close();
 
       assert.deepEqual(loaded, updated);
+      assert.equal(
+        loaded.codingProviderSettings.codex.orchestrationAllowed,
+        true,
+      );
+      assert.equal(
+        loaded.codingProviderSettings.copilot.orchestrationAllowed,
+        false,
+      );
     } finally {
       await rm(tempDirectory, { recursive: true, force: true });
     }

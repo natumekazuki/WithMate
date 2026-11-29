@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ProviderOrchestrationDeniedError } from "../../src-electron/settings/provider-orchestration.js";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
 import {
@@ -420,6 +421,7 @@ test("queue lock取得後にactorの受付と取消権限を再検証する", as
 test("queued inputはdispatch境界を区別し正本completedを優先する", async () => {
   for (const mode of [
     "preflight",
+    "orchestration-off",
     "unknown",
     "committed",
     "success",
@@ -447,6 +449,8 @@ test("queued inputはdispatch境界を区別し正本completedを優先する", 
         inputs += 1;
         if (mode === "preflight")
           throw new QueuedInputPreDispatchError("not dispatched");
+        if (mode === "orchestration-off")
+          throw new ProviderOrchestrationDeniedError("Orchestration is off");
         if (mode === "committed" || mode === "success")
           await store.settle(receipt, receipt.id, "completed");
         if (mode === "success") return;
@@ -464,7 +468,11 @@ test("queued inputはdispatch境界を区別し正本completedを優先する", 
     } else
       await assert.rejects(
         service.sendQueuedInput(owner, "input", "provider-turn"),
-        mode === "preflight" ? /not dispatched/ : /reply lost/,
+        mode === "preflight"
+          ? /not dispatched/
+          : mode === "orchestration-off"
+            ? /Orchestration is off/
+            : /reply lost/,
       );
     assert.equal(
       rows[0]!.state,
@@ -472,7 +480,9 @@ test("queued inputはdispatch境界を区別し正本completedを優先する", 
         ? "queued"
         : mode === "unknown"
           ? "interrupted"
-          : "completed",
+          : mode === "orchestration-off"
+            ? "failed"
+            : "completed",
     );
     assert.equal(inputs, 1);
     if (mode === "unknown") {
@@ -486,6 +496,17 @@ test("queued inputはdispatch境界を区別し正本completedを優先する", 
       assert.equal(dispatched, 1);
       assert.equal(rows[1]!.state, "completed");
       assert.equal(rows[0]!.state, "interrupted");
+    }
+    if (mode === "orchestration-off") {
+      // 現行 Turn の終了後にも、拒否した入力を新しい Turn として送らない。
+      const refused = rows[0]!;
+      assert.equal(refused.reason, "Orchestration is off");
+      guarded = false;
+      service.wake(owner.sessionId);
+      await service.waitForPending();
+      assert.equal(dispatched, 1);
+      assert.equal(rows[0]!.state, "failed");
+      assert.equal(rows[1]!.state, "completed");
     }
     await service.close();
   }

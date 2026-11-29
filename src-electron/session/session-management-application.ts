@@ -177,7 +177,17 @@ export type SessionManagementApplicationDeps = {
   catalog(
     actor: RelatedSession,
     request: SessionOperationRequest<"get_catalog">,
-  ): Promise<ModelCatalogSnapshot>;
+  ): Promise<
+    ModelCatalogSnapshot & {
+      orchestration?: {
+        actorAllowed: boolean;
+        providers: Record<
+          string,
+          { allowed: boolean; autoReviewBlocked: boolean }
+        >;
+      };
+    }
+  >;
 };
 /** 予期できる操作拒否を、公開境界で判定できるエラーコード付きで伝える。 */
 export class SessionManagementError extends Error {
@@ -251,7 +261,7 @@ export class SessionManagementApplication {
     };
     switch (operation) {
       case "get_catalog": {
-        const catalog = await this.deps.catalog(
+        const { orchestration, ...catalog } = await this.deps.catalog(
           actor,
           parsed.data as SessionOperationRequest<"get_catalog">,
         );
@@ -259,9 +269,20 @@ export class SessionManagementApplication {
         return {
           ok: true,
           catalog,
+          ...(orchestration
+            ? { actorOrchestrationAllowed: orchestration.actorAllowed }
+            : {}),
           options: catalog.providers.map((provider) => ({
             provider: provider.id,
-            approvalModes: getSessionApprovalChoices(),
+            ...(orchestration
+              ? {
+                  orchestrationAllowed:
+                    orchestration.providers[provider.id]?.allowed,
+                }
+              : {}),
+            approvalModes: getSessionApprovalChoices(
+              orchestration?.providers[provider.id]?.autoReviewBlocked,
+            ),
             sandboxModes: getSandboxOptionsForProvider(provider.id),
             reviewers: [],
           })),

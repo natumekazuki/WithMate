@@ -31,6 +31,7 @@ import { startAppSettingsSubscription } from "../settings/app-settings-subscript
 import {
   createDefaultAppSettings,
   getProviderAppSettings,
+  isWithMateAutoReviewOrchestrationBlocked,
   type AppSettings,
 } from "../../src-shared/settings/provider-settings-state.js";
 import {
@@ -1117,6 +1118,10 @@ export default function AgentSessionWindowApp() {
     api: withmateApi,
     selectedSession,
     isReadOnly: isSelectedSessionReadOnly || !loadedSession,
+    orchestrationAllowed: selectedSession
+      ? getProviderAppSettings(appSettings, selectedSession.provider)
+          .orchestrationAllowed
+      : undefined,
     runState: selectedSessionRunState,
     /** 保存先のMainセッションと世代を確かめながらタイトルを更新する。 */
     updateTitle: async (session, title, isCurrent) => {
@@ -1285,6 +1290,18 @@ export default function AgentSessionWindowApp() {
       return "Provider is disabled. Enable it in Settings.";
     }
 
+    // 既存の Role はそのまま表示し、直接の Steer や承認が残る実行中の Turn は止めない。
+    if (
+      auxiliaryWorkspace.target === "main" &&
+      selectedSession &&
+      (selectedSession.sessionRole ?? "standalone") !== "standalone" &&
+      selectedSessionRunState !== "running" &&
+      !getProviderAppSettings(appSettings, selectedSession.provider)
+        .orchestrationAllowed
+    ) {
+      return "Orchestration is off for this Provider. Enable Allow Orchestration in Settings to start a Turn with this Role.";
+    }
+
     if (workspaceExecutionGate.blockedReason) {
       return workspaceExecutionGate.blockedReason;
     }
@@ -1292,12 +1309,14 @@ export default function AgentSessionWindowApp() {
     return "";
   }, [
     activeAuxiliarySession,
+    appSettings,
     auxiliaryWorkspace.detailError,
     auxiliaryWorkspace.error,
     auxiliaryWorkspace.target,
     isSelectedProviderEnabled,
     isSelectedSessionReadOnly,
     selectedSession,
+    selectedSessionRunState,
     workspaceExecutionGate,
     loadedSession,
     mainSessionRuntime.readError,
@@ -3246,6 +3265,10 @@ export default function AgentSessionWindowApp() {
       providerCatalog: selectedProviderCatalog,
       models: modelOptions,
       modelAvailability: appSettings.modelAvailability,
+      autoReviewOrchestrationBlocked: isWithMateAutoReviewOrchestrationBlocked(
+        appSettings,
+        renderedSession.provider,
+      ),
       modelDiscoveryHasCache: Boolean(
         isSameModelCatalogWorkspace(
           modelCatalog?.workspacePath,

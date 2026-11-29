@@ -11,6 +11,11 @@ import {
   WithMateApprovalReviewTurn,
 } from "../../src-electron/session/withmate-approval-review.js";
 import type { ApprovalDecisionSource } from "../../src-electron/providers/provider-runtime.js";
+import { assertProviderOrchestrationAllowed } from "../../src-electron/settings/provider-orchestration.js";
+import {
+  createDefaultAppSettings,
+  DEFAULT_PROVIDER_APP_SETTINGS,
+} from "../../src-shared/settings/provider-settings-state.js";
 
 const source = {
   kind: "main",
@@ -39,6 +44,8 @@ function fixture(
     open?(signal: AbortSignal): Promise<void>;
     /** 審査セッションの終了確認を任意のタイミングまで保留できるようにする。 */
     close?(): Promise<void>;
+    /** 会話を再利用する次の依頼を送り出す前に現在の参加可否を調べる。 */
+    assertOrchestrationAllowed?(): Promise<void>;
     publish?: boolean;
   } = {},
 ) {
@@ -91,6 +98,7 @@ function fixture(
       /** 判定待ちの間に保存された方針が失効した状態を返せるようにする。 */
       policyCurrent: () => policyCurrent,
       timeoutMs,
+      assertOrchestrationAllowed: provider.assertOrchestrationAllowed,
       /** 開始を記録して、停止前に起動完了が遅れるケースも再現できる会話を返す。 */
       open: async (signal) => {
         stats.opened++;
@@ -176,6 +184,54 @@ function fixture(
       approvals.resolveLiveApproval(source.sessionId, id, decision),
   };
 }
+
+/** 仲介審査の起動と会話の再利用の両方を実際の承認サービスまで通し、審査拒否を手動公開へ変えない。 */
+test("orchestration denial blocks reviewer open and reuse without manual fallback", async () => {
+  const settings = createDefaultAppSettings();
+  settings.codingProviderSettings.copilot = {
+    ...DEFAULT_PROVIDER_APP_SETTINGS,
+    enabled: true,
+    orchestrationAllowed: false,
+  };
+  let reviews = 0;
+  let checks = 0;
+  /** 新規・再利用の各送出境界で、実際の参加設定を一度だけ読んだことを数える。 */
+  const assertAllowed = async () => {
+    checks++;
+    assertProviderOrchestrationAllowed(settings, "copilot", "codex");
+  };
+  const run = fixture(
+    () => {
+      reviews++;
+      return allow;
+    },
+    undefined,
+    {
+      open: assertAllowed,
+      assertOrchestrationAllowed: assertAllowed,
+    },
+  );
+  const turn = run.run("41");
+  try {
+    assert.equal(await turn.wait("source-off"), "deny");
+    assert.equal(reviews, 0);
+    settings.codingProviderSettings.copilot.orchestrationAllowed = true;
+    assert.equal(await turn.wait("both-on"), "approve");
+    const opened = run.stats.opened;
+    settings.codingProviderSettings.codex.orchestrationAllowed = false;
+    assert.equal(await turn.wait("reviewer-off"), "deny");
+    assert.equal(run.stats.opened, opened);
+    assert.equal(reviews, 1);
+    assert.equal(checks, 3);
+    assert.deepEqual(run.publications, []);
+    const manual = turn.wait("user", undefined, false);
+    assert.equal(run.head(), "user");
+    run.manual("user", "approve");
+    assert.equal(await manual, "approve");
+  } finally {
+    turn.close();
+  }
+});
 
 // @test-value v2
 // kind = "contract"

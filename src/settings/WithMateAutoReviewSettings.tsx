@@ -24,7 +24,7 @@ export function isWithMateReviewDraftIncomplete(
   );
 }
 
-/** 自動レビューに使うプロバイダー・モデル・推論深度を選ぶ。利用不能な保存値は黙って置換せず、手動依頼のままであることを表示する。 */
+/** 自動レビューに使うプロバイダー・モデル・推論深度を選ぶ。利用不能な保存値は置換せず、理由と回復方法を表示する。 */
 export function WithMateAutoReviewSettings({
   selection,
   rows,
@@ -52,6 +52,7 @@ export function WithMateAutoReviewSettings({
   const unavailable =
     selection &&
     (!provider?.settings.enabled ||
+      !provider.settings.orchestrationAllowed ||
       (selection.model && !model) ||
       (selection.reasoningEffort &&
         !efforts.includes(selection.reasoningEffort)));
@@ -80,6 +81,7 @@ export function WithMateAutoReviewSettings({
                 value={entry.id}
                 disabled={
                   !settings.enabled ||
+                  !settings.orchestrationAllowed ||
                   !entry.models.some(
                     ({ id }) =>
                       !getModelDisabledReason(availability, entry.id, id),
@@ -88,10 +90,12 @@ export function WithMateAutoReviewSettings({
               >
                 {entry.label}
                 {!settings.enabled
-                  ? " (disabled)"
-                  : !entry.models.length
-                    ? " (models unavailable)"
-                    : ""}
+                  ? " (Disabled)"
+                  : !settings.orchestrationAllowed
+                    ? " (Orchestration Off)"
+                    : !entry.models.length
+                      ? " (Models Unavailable)"
+                      : ""}
               </option>
             ))}
             {selection && !provider ? (
@@ -107,7 +111,10 @@ export function WithMateAutoReviewSettings({
               <span className="settings-provider-name">Review Model</span>
               <select
                 value={selection.model}
-                disabled={!provider?.settings.enabled}
+                disabled={
+                  !provider?.settings.enabled ||
+                  !provider.settings.orchestrationAllowed
+                }
                 onChange={(event) => {
                   onChange({
                     ...selection,
@@ -134,6 +141,10 @@ export function WithMateAutoReviewSettings({
                 <span className="settings-provider-name">Review Depth</span>
                 <select
                   value={selection.reasoningEffort}
+                  disabled={
+                    !provider?.settings.enabled ||
+                    !provider.settings.orchestrationAllowed
+                  }
                   onChange={(event) =>
                     onChange({
                       ...selection,
@@ -161,12 +172,16 @@ export function WithMateAutoReviewSettings({
         ) : null}
         {unavailable ? (
           <p className="settings-help" role="status">
-            This selection is unavailable. Requests remain manual. Choose an
-            enabled reviewer or turn Auto Review off.
+            {provider?.settings.orchestrationAllowed === false
+              ? "Orchestration is off for the saved reviewer. Allow orchestration, choose another reviewer, or turn Auto Review off."
+              : "The saved reviewer is unavailable. Choose an available reviewer or turn Auto Review off."}
           </p>
-        ) : !providers.some((row) => row.settings.enabled) ? (
+        ) : !providers.some(
+            (row) => row.settings.enabled && row.settings.orchestrationAllowed,
+          ) ? (
           <p className="settings-help">
-            Enable a supported Coding Agent Provider to set up a reviewer.
+            Enable a supported provider and allow orchestration to set up a
+            reviewer.
           </p>
         ) : null}
       </div>

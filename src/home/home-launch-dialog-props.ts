@@ -47,6 +47,7 @@ export function buildHomeLaunchDialogProps({
     open: draft.open,
     title: draft.title,
     sessionRole: draft.sessionRole,
+    orchestrationAllowed: projection.orchestrationAllowed,
     sessionFolderSelected: projection.sessionFolderSelected,
     workspacePathInput: projection.workspacePathInput,
     workspaceValidation: projection.workspaceValidation,

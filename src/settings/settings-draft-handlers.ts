@@ -1,5 +1,8 @@
 import type { KeyboardShortcutSettings } from "../../src-shared/settings/keyboard-shortcut-state.js";
-import type { AppSettings } from "../../src-shared/settings/provider-settings-state.js";
+import {
+  getProviderAppSettings,
+  type AppSettings,
+} from "../../src-shared/settings/provider-settings-state.js";
 import type { HomeSettingsContentBaseProps } from "./home-settings-content-props.js";
 import {
   handleChangeAutoCollapseActionDockOnSend,
@@ -40,6 +43,7 @@ export type SettingsDraftHandlers = Pick<
   | "onChangeSessionTurnNotificationResponsePreviewEnabled"
   | "onChangeGlossaryProactiveCreateLimit"
   | "onChangeProviderEnabled"
+  | "onChangeProviderOrchestration"
   | "onChangeModelAvailability"
   | "onChangeWithMateAutoReview"
   | "onChangeProviderInstructionRelativePath"
@@ -155,6 +159,19 @@ export function buildSettingsDraftHandlers({
         enabled,
         setSettingsDraft: updateSettingsDraft,
       });
+    },
+    /** Provider 自体の有効状態やモデルは動かさず、参加設定だけを編集する。 */
+    onChangeProviderOrchestration: (providerId, orchestrationAllowed) => {
+      updateSettingsDraft((current) => ({
+        ...current,
+        codingProviderSettings: {
+          ...current.codingProviderSettings,
+          [providerId]: {
+            ...getProviderAppSettings(current, providerId),
+            orchestrationAllowed,
+          },
+        },
+      }));
     },
     /** プロバイダーごとのルートパスの入力を取り込む。 */
     onChangeProviderSkillRootPath: (providerId, skillRootPath) => {

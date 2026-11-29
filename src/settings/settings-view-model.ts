@@ -1,7 +1,6 @@
 import {
   getProviderAppSettings,
   type AppSettings,
-  type ProviderAppSettings,
 } from "../../src-shared/settings/provider-settings-state.js";
 import {
   type ModelCatalogProvider,
@@ -47,7 +46,7 @@ export function resolveProviderRelativePathFromSelection(
 /** カタログの Provider と、その ID に対応するアプリ設定を並べた表示行。 */
 export type HomeProviderSettingRow = {
   provider: ModelCatalogProvider;
-  settings: ProviderAppSettings;
+  settings: ReturnType<typeof getProviderAppSettings>;
 };
 
 /** カタログにある Provider の順に、現在の設定と対応付けた設定行を組み立てる。 */
