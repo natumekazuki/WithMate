@@ -6,8 +6,10 @@ import type {
 } from "../../src-shared/local-pr/local-pr-overview.js";
 import { getWithMateApi } from "../app/renderer-withmate-api.js";
 import { ButtonContent } from "../ui/button-content.js";
+import { BackNavigationButton } from "../ui/back-navigation-button.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
+import { renderHomeMonitorWindowIcon } from "./home-icons.js";
 import { useHomeLocalPr } from "./use-home-local-pr.js";
 
 const states = ["open", "merged", "closed"] as const;
@@ -17,6 +19,44 @@ const stateLabels = {
   closed: "Closed",
 } as const;
 
+/** 同名リポジトリだけを親フォルダーで識別し、必要な分だけ上位へたどる。 */
+function repositoryLabels(
+  groups: NonNullable<ReturnType<typeof useHomeLocalPr>["data"]>,
+) {
+  const result = new Map<string, string>();
+  for (const repo of groups) {
+    const matches = groups.filter((other) => other.label === repo.label);
+    if (matches.length === 1) {
+      result.set(repo.repositoryId, repo.label);
+      continue;
+    }
+    /** 表示名から除いた上位パスを返す。 */
+    const parents = (id: string) => {
+      const segments = id.split(/[\\/]+/u).filter(Boolean);
+      if (segments.at(-1)?.toLowerCase() === ".git") segments.pop();
+      segments.pop();
+      return segments;
+    };
+    const parts = parents(repo.repositoryId);
+    let depth = 1;
+    while (
+      depth < parts.length &&
+      matches.some(
+        (other) =>
+          other.repositoryId !== repo.repositoryId &&
+          parents(other.repositoryId).slice(-depth).join("/") ===
+            parts.slice(-depth).join("/"),
+      )
+    )
+      depth++;
+    result.set(
+      repo.repositoryId,
+      `${repo.label} · ${parts.slice(-depth).join("/")}`,
+    );
+  }
+  return result;
+}
+
 /** 保存済みの PR の状態別件数と、各 PR を開く操作をリポジトリ単位で描画する。 */
 export function HomeLocalPrPanel({
   api = getWithMateApi(),
@@ -25,6 +65,9 @@ export function HomeLocalPrPanel({
 }) {
   const { data, pending, error, retry } = useHomeLocalPr(api);
   const [filter, setFilter] = useState("open");
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const selected = data?.find((repo) => repo.repositoryId === selectedId);
+  const labels = repositoryLabels(data ?? []);
 
   return (
     <section
@@ -36,12 +79,26 @@ export function HomeLocalPrPanel({
     >
       {api && (
         <div className="home-local-pr-toolbar">
-          <HomeLocalPrOpen api={api} className="launch-toggle">
-            Open Pull Requests
+          {selectedId && (
+            <>
+              <BackNavigationButton
+                label="Back To Repositories"
+                onBack={() => setSelectedId(null)}
+              />
+              <h2>{labels.get(selectedId)}</h2>
+            </>
+          )}
+          <HomeLocalPrOpen
+            api={api}
+            className="launch-toggle home-local-pr-window"
+            label="Open Pull Requests"
+          >
+            {renderHomeMonitorWindowIcon()}
           </HomeLocalPrOpen>
-          <label className="home-local-pr-filter">
-            Status
+          {selectedId && (
             <select
+              className="home-local-pr-filter"
+              aria-label="Pull Request Status"
               value={filter}
               onChange={(event) => setFilter(event.target.value)}
             >
@@ -52,7 +109,7 @@ export function HomeLocalPrPanel({
               ))}
               <option value="all">All</option>
             </select>
-          </label>
+          )}
         </div>
       )}
       {pending && !data && <LoadingIndicator label="Loading Pull Requests" />}
@@ -68,38 +125,37 @@ export function HomeLocalPrPanel({
       )}
       <div className="home-local-pr-results">
         {api &&
+          !selectedId &&
           data?.map((repo) => (
-            <section
+            <button
+              type="button"
               className="home-local-pr-repo"
               key={repo.repositoryId}
-              aria-label={repo.repositoryId}
+              onClick={() => {
+                setFilter("open");
+                setSelectedId(repo.repositoryId);
+              }}
             >
-              <header>
-                <h2>{repo.label}</h2>
-                <div className="home-local-pr-path">{repo.repositoryId}</div>
-              </header>
-              <ul
-                className="home-local-pr-counts"
-                aria-label="Pull Request Counts"
-              >
+              <strong>{labels.get(repo.repositoryId)}</strong>
+              <span className="home-local-pr-counts">
                 {states.map((state) => (
-                  <li key={state}>
+                  <span key={state}>
                     {stateLabels[state]}{" "}
-                    <strong>
-                      {repo.counts[state].toLocaleString("en-US")}
-                    </strong>
-                  </li>
+                    {repo.counts[state].toLocaleString("en-US")}
+                  </span>
                 ))}
-              </ul>
-              <ul className="home-local-pr-items">
-                {repo.items
-                  .filter((item) => filter === "all" || item.state === filter)
-                  .map((item) => (
-                    <HomeLocalPrRow key={item.id} api={api} item={item} />
-                  ))}
-              </ul>
-            </section>
+              </span>
+            </button>
           ))}
+        {api && selected && (
+          <ul className="home-local-pr-items">
+            {selected.items
+              .filter((item) => filter === "all" || item.state === filter)
+              .map((item) => (
+                <HomeLocalPrRow key={item.id} api={api} item={item} />
+              ))}
+          </ul>
+        )}
       </div>
     </section>
   );
@@ -176,6 +232,7 @@ function HomeLocalPrOpen({
         aria-busy={opening}
         aria-describedby={describedBy}
         aria-label={label}
+        title={label}
         onClick={() => void open()}
       >
         <ButtonContent busy={opening}>{children}</ButtonContent>
