@@ -5942,10 +5942,14 @@ var branch = string().regex(/^refs\/heads\/.+$/u).max(1024);
 /** 省略形やブランチ名を受け付けず、完全なGitコミットIDだけを検証する。 */
 var localPrCommitSchema = string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u);
 var prId = { prId: id$2 };
+/** 対象を指定して共通の PR Window を開くときに使う識別子。 */
+var localPrWindowTargetSchema = strictObject(prId);
 var prVersion = {
 	...prId,
 	version
 };
+/** Session を起動しない GUI 作成も含む、保存時の来歴。 */
+var localPrActorSchema = union([sessionTargetSchema, strictObject({ kind: literal("user") })]);
 /** 版には、レビュー対象の差分に使った両側の先端コミットとマージベースを固定する。 */
 var localPrVersionSchema = strictObject({
 	version,
@@ -5953,7 +5957,7 @@ var localPrVersionSchema = strictObject({
 	targetCommit: localPrCommitSchema,
 	mergeBaseCommit: localPrCommitSchema,
 	submittedAt: stamp,
-	submittedBy: sessionTargetSchema
+	submittedBy: localPrActorSchema
 });
 /** アンカーは、固定された比較の片側にあるファイル、またはその行範囲を指す。 */
 var localPrAnchorSchema = strictObject({
@@ -5977,11 +5981,12 @@ var localPrCommentSchema = strictObject({
 });
 var prSummary = strictObject({
 	id: id$2,
+	repositoryId: path$1,
 	targetBranch: branch,
 	sourceBranch: branch.nullable(),
 	title: string(),
 	description: string(),
-	createdBy: sessionTargetSchema,
+	createdBy: localPrActorSchema,
 	createdAt: stamp,
 	updatedAt: stamp,
 	state: _enum([
@@ -6004,6 +6009,18 @@ var localPrDetailSchema = prSummary.extend({
 	comments: array(localPrCommentSchema),
 	approval: localPrApprovalTargetSchema.extend({ approvedAt: stamp }).nullable(),
 	currentTargetCommit: localPrCommitSchema.nullable()
+});
+/** 保存した配送先は返信元とは別で、GUI の表示だけに使う。 */
+var routedCommentSchema = localPrCommentSchema.extend({
+	senderTitle: string().optional(),
+	recipient: union([strictObject({ kind: literal("user") }), strictObject({
+		target: sessionTargetSchema,
+		title: string()
+	})]).optional()
+});
+localPrDetailSchema.extend({
+	comments: array(routedCommentSchema),
+	canManage: boolean().optional()
 });
 /** 記録済みの比較両端と、変更一覧または単一ファイルのパッチ。 */
 var localPrDiffSchema = strictObject({
@@ -6060,6 +6077,21 @@ var commentInput = strictObject({
 	anchor: localPrAnchorSchema.optional(),
 	replyTo: id$2.optional()
 });
+/** 返信先と独立した宛先。明示した投稿には再試行に使う要求 ID を必須とする。 */
+var agentCommentInput = commentInput.extend({
+	recipient: discriminatedUnion("kind", [strictObject({ kind: literal("user") }), strictObject({
+		kind: literal("session"),
+		target: sessionTargetSchema,
+		model: string().min(1).max(500).optional(),
+		reasoningEffort: string().max(100).optional()
+	})]).optional(),
+	requestId: id$2.optional()
+}).refine(({ recipient, requestId }) => !!recipient === !!requestId, {
+	path: ["requestId"],
+	message: "Specify recipient and requestId together."
+});
+/** コメント Window に固定する投稿位置。本文や宛先は Window を開く時点では未指定。 */
+var commentEditorTarget = commentInput.omit({ body: true }).extend({ draftId: id$2.optional() });
 var submitInput = {
 	headCommit: localPrCommitSchema,
 	expectedTargetCommit: localPrCommitSchema.optional()
@@ -6067,13 +6099,15 @@ var submitInput = {
 /** Agent 向けの全操作。GUI 専用の操作には、意図的にここで公開スキーマを定義しない。 */
 var localPrAgentInput = {
 	pr_list: strictObject({
+		repositoryId: path$1.optional(),
 		offset: number().int().nonnegative().optional(),
 		limit: number().int().min(1).max(100).optional()
 	}),
-	pr_branches: strictObject({}),
-	pr_get: strictObject(prId),
+	pr_branches: strictObject({ repositoryPath: path$1.optional() }),
+	pr_get: localPrWindowTargetSchema,
 	pr_create: strictObject({
 		...submitInput,
+		repositoryPath: path$1.optional(),
 		targetBranch: branch,
 		sourceBranch: branch.optional(),
 		title: text$1(200),
@@ -6090,7 +6124,7 @@ var localPrAgentInput = {
 		mode: _enum(["full", "previous"]),
 		path: path$1.optional()
 	}),
-	pr_comment: commentInput,
+	pr_comment: agentCommentInput,
 	pr_merge: localPrApprovalTargetSchema,
 	pr_ci_validate: strictObject(prVersion),
 	pr_ci_list: strictObject(prVersion),
@@ -6116,6 +6150,7 @@ var localPrAgentData = {
 		hasMore: boolean()
 	}),
 	pr_branches: strictObject({
+		repositoryId: path$1,
 		branches: array(strictObject({
 			ref: branch,
 			commit: localPrCommitSchema
@@ -6127,7 +6162,7 @@ var localPrAgentData = {
 	pr_create: localPrDetailSchema,
 	pr_submit: localPrDetailSchema,
 	pr_close: localPrDetailSchema,
-	pr_diff: localPrDiffSchema,
+	pr_diff: localPrDiffSchema.extend({ repositoryId: path$1 }),
 	pr_comment: localPrCommentSchema,
 	pr_merge: localPrDetailSchema,
 	pr_ci_validate: localPrCiDefinitionSchema,
@@ -6151,13 +6186,17 @@ var localPrAgentData = {
 	query: string().max(300).optional(),
 	offset: number().int().nonnegative().optional(),
 	preferred: sessionTargetSchema.optional()
-}), strictObject({
-	...prVersion,
+}), commentInput.extend({
 	target: sessionTargetSchema,
-	commentIds: array(id$2).max(50),
-	message: text$1(2e4),
-	requestId: id$2
-});
+	requestId: id$2,
+	draftId: id$2.optional()
+}).refine(({ draftId, requestId }) => !draftId || draftId === requestId, {
+	path: ["requestId"],
+	message: "Publishing a draft uses its existing ID."
+}), strictObject({
+	...prId,
+	commentId: id$2
+}), strictObject({}), strictObject({});
 ({ ...localPrAgentData }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({
 	sessions: array(strictObject({
 		target: sessionTargetSchema,
@@ -6166,7 +6205,11 @@ var localPrAgentData = {
 		iconPath: string().optional()
 	})),
 	hasMore: boolean()
-}), strictObject({ receiptId: string() });
+}), strictObject({}), strictObject({}), strictObject({
+	target: commentEditorTarget,
+	title: string(),
+	body: string()
+}), strictObject({});
 strictObject({
 	ok: literal(false),
 	code: string(),
@@ -6196,24 +6239,24 @@ var LOCAL_PR_AGENT_READS = [
 /** CI は Provider のコマンド実行境界の外側にある WithMate 側で実行する。 */
 var LOCAL_PR_CI_EXECUTION_NOTICE = "Local PR CI commands run with the WithMate application's OS permissions, not in the Provider sandbox.";
 /** Agent 共通の手順。紐付け先のリポジトリでのマージにだけ適用する。 */
-var LOCAL_PR_AGENT_WORKFLOW = "To merge work from a WithMate Session, submit a WithMate local PR, wait for user approval in the WithMate GUI, and merge through that PR. Do not use direct Git merge as a substitute. WithMate does not block external Git commands. Local PR tools act on the repository of the bound Session workspace.";
+var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. pr_get and pr_diff use the PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. A repository is a Git input or search filter, not a permission for creation or reading. Checks definitions, runs, and logs are read-only by PR ID and version across repositories. Session delivery, CI execution, and approval/merge retain their separate permissions. To merge work from a WithMate Session, submit a WithMate local PR, wait for GUI approval, and merge through that PR. Do not substitute direct Git merge.";
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 var LOCAL_PR_AGENT_DESCRIPTIONS = {
-	pr_list: "List local PRs in the bound Session repository.",
-	pr_branches: "List local branches and the bound checkout's HEAD for preparing a submission.",
-	pr_get: "Read a PR, submitted versions, published comments and the recorded GUI approval.",
-	pr_create: "Create a local PR from an exact committed head against the selected local target branch.",
+	pr_list: "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result.",
+	pr_branches: "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree, when Git is available there.",
+	pr_get: "Read a PR by ID, including its repositoryId, submitted versions, published comments and recorded GUI approval.",
+	pr_create: "Create a local PR from an exact committed head against a local target branch. Pass its absolute repositoryPath to select a repo independently of the Session worktree.",
 	pr_submit: "Submit a new version of a PR from an exact committed head. Compare and review the new version separately.",
 	pr_close: "Close an open PR at its expected version without merging it.",
-	pr_diff: "Read a submitted version's fixed full or previous-version diff. Specify a path to read that file's patch.",
-	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for a PR-wide comment, use null for both line values for a file comment, or use an ordered pair of positive line numbers for a line range. This does not start a Session Turn.",
+	pr_diff: "Read the fixed full or previous-version diff by PR ID and version. The result identifies the repository. Specify a path to read that file's patch.",
+	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo only identifies the PR thread. An omitted recipient or {kind:\"user\"} stays in the PR. An explicit {kind:\"session\",target,model?,reasoningEffort?} uses normal direct parent-child Session delivery within the PR repository. Include a UUID requestId with an explicit recipient and reuse the same request on retry. Parent-to-child delivery requires model and reasoningEffort.",
 	pr_merge: "Merge the exact version and commit pair only if it has a current user approval recorded in the WithMate GUI.",
-	pr_ci_validate: "Read and validate .withmate/ci.yml from the exact submitted head without running commands.",
-	pr_ci_list: "List CI runs for the exact submitted version.",
+	pr_ci_validate: "Read and validate .withmate/ci.yml by PR ID and submitted version across repositories, without running commands.",
+	pr_ci_list: "List saved CI runs by PR ID and exact submitted version across repositories.",
 	pr_ci_start: `Start CI using .withmate/ci.yml from the submitted head. ${LOCAL_PR_CI_EXECUTION_NOTICE}`,
 	pr_ci_cancel: "Cancel an active CI run for the specified PR and version.",
 	pr_ci_rerun: `Run CI again for the specified run's submitted version. ${LOCAL_PR_CI_EXECUTION_NOTICE}`,
-	pr_ci_log: "Read a page of log output from a specific CI run and submitted version."
+	pr_ci_log: "Read a page of saved log output by PR ID, run ID, and submitted version across repositories."
 };
 // src-shared/character/character-owner.ts
 /** 保存値から所有者を復元できない場合に割り当てる予約ID。 */

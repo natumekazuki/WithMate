@@ -7,17 +7,27 @@ import {
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import { isGlobalLocalPrOperation } from "../../src-shared/local-pr/local-pr-agent-operations.js";
+import type { SessionManagementApplication } from "../session/session-management-application.js";
 import {
   matchesRelatedSession,
   type SessionManagementScope,
 } from "../session/session-relationship-resolver.js";
 
-/** 保存済みの実行主体と紐付けられたチェックアウトを厳密に用いる。PR 要求で指定された値は使わない。 */
+/** 認証済みの実行主体と、従来の Session 限定操作で使う作業場所。 */
 export type LocalPrAgentContext = Readonly<{
   actor: SessionTarget;
-  workspacePath: string;
+  workspacePath: string | null;
   providerId: string;
   executionOptions: SessionExecutionOptions | undefined;
+  senderTitle: string;
+  /** PR の保存を挟んだ後も同じ通常送信権限で配送できるようにする。 */
+  prepareSessionEnqueue: (
+    input: Parameters<SessionManagementApplication["prepareEnqueue"]>[0],
+    validateDestination: Parameters<
+      SessionManagementApplication["prepareEnqueue"]
+    >[2],
+  ) => ReturnType<SessionManagementApplication["prepareEnqueue"]>;
   /** 捕捉した Turn と紐付けが、非同期処理後も有効か確認する。 */
   assertCurrent(): void;
 }>;
@@ -40,7 +50,7 @@ export async function executeLocalPrAgentOperation<
   deps?: LocalPrAgentRuntimeDeps;
   operation: K;
   body: unknown;
-  binding: Omit<LocalPrAgentContext, "workspacePath"> & {
+  binding: Omit<LocalPrAgentContext, "workspacePath" | "senderTitle"> & {
     workspacePath: unknown;
   };
   readSavedScope: (actor: SessionTarget) => Promise<SessionManagementScope>;
@@ -56,6 +66,22 @@ export async function executeLocalPrAgentOperation<
       effect: "none",
     };
   const workspacePath = binding.workspacePath;
+  if (isGlobalLocalPrOperation(operation)) {
+    // 来歴は同じ認証から受け取り、保存済み Session や Workspace の状態を閲覧・作成の条件にしない。
+    binding.assertCurrent();
+    if (!deps)
+      return {
+        ok: false,
+        code: "LOCAL_PR_UNAVAILABLE",
+        message: "Local PR operations are unavailable.",
+        effect: "none",
+      };
+    return deps.execute(operation, parsed.data as LocalPrInput<K>, {
+      ...binding,
+      workspacePath: typeof workspacePath === "string" ? workspacePath : null,
+      senderTitle: "",
+    });
+  }
   // ワークスペースの権限がないか曖昧な場合は、プロセスの cwd や選択中のウィンドウで代用しない。
   if (
     typeof workspacePath !== "string" ||
@@ -99,5 +125,6 @@ export async function executeLocalPrAgentOperation<
   return deps.execute(operation, parsed.data as LocalPrInput<K>, {
     ...binding,
     workspacePath,
+    senderTitle: saved.title,
   });
 }

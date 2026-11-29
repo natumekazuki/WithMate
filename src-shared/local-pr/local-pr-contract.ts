@@ -30,7 +30,18 @@ export const localPrCommitSchema = z
   .string()
   .regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u);
 const prId = { prId: id };
+/** 対象を指定して共通の PR Window を開くときに使う識別子。 */
+export const localPrWindowTargetSchema = z.strictObject(prId);
+/** Home と通知から同じ画面を開くときの任意の選択対象。 */
+export type LocalPrWindowTarget = z.infer<typeof localPrWindowTargetSchema>;
 const prVersion = { ...prId, version };
+/** Session を起動しない GUI 作成も含む、保存時の来歴。 */
+export const localPrActorSchema = z.union([
+  sessionTargetSchema,
+  z.strictObject({ kind: z.literal("user") }),
+]);
+/** PR の書き込み元。認可済みの境界で決定し、要求の本文からは取得しない。 */
+export type LocalPrActor = z.infer<typeof localPrActorSchema>;
 
 /** 版には、レビュー対象の差分に使った両側の先端コミットとマージベースを固定する。 */
 export const localPrVersionSchema = z.strictObject({
@@ -39,7 +50,7 @@ export const localPrVersionSchema = z.strictObject({
   targetCommit: localPrCommitSchema,
   mergeBaseCommit: localPrCommitSchema,
   submittedAt: stamp,
-  submittedBy: sessionTargetSchema,
+  submittedBy: localPrActorSchema,
 });
 
 /** アンカーは、固定された比較の片側にあるファイル、またはその行範囲を指す。 */
@@ -87,11 +98,12 @@ export const localPrCommentSchema = z.strictObject({
 
 const prSummary = z.strictObject({
   id,
+  repositoryId: path,
   targetBranch: branch,
   sourceBranch: branch.nullable(),
   title: z.string(),
   description: z.string(),
-  createdBy: sessionTargetSchema,
+  createdBy: localPrActorSchema,
   createdAt: stamp,
   updatedAt: stamp,
   state: z.enum(["open", "closed", "merged"]),
@@ -114,6 +126,21 @@ export const localPrDetailSchema = prSummary.extend({
     .extend({ approvedAt: stamp })
     .nullable(),
   currentTargetCommit: localPrCommitSchema.nullable(),
+});
+
+/** 保存した配送先は返信元とは別で、GUI の表示だけに使う。 */
+const routedCommentSchema = localPrCommentSchema.extend({
+  senderTitle: z.string().optional(),
+  recipient: z
+    .union([
+      z.strictObject({ kind: z.literal("user") }),
+      z.strictObject({ target: sessionTargetSchema, title: z.string() }),
+    ])
+    .optional(),
+});
+const guiLocalPrDetailSchema = localPrDetailSchema.extend({
+  comments: z.array(routedCommentSchema),
+  canManage: z.boolean().optional(),
 });
 
 const changedFile = z.strictObject({
@@ -166,6 +193,30 @@ const commentInput = z.strictObject({
   anchor: localPrAnchorSchema.optional(),
   replyTo: id.optional(),
 });
+/** 返信先と独立した宛先。明示した投稿には再試行に使う要求 ID を必須とする。 */
+const agentCommentInput = commentInput
+  .extend({
+    recipient: z
+      .discriminatedUnion("kind", [
+        z.strictObject({ kind: z.literal("user") }),
+        z.strictObject({
+          kind: z.literal("session"),
+          target: sessionTargetSchema,
+          model: z.string().min(1).max(500).optional(),
+          reasoningEffort: z.string().max(100).optional(),
+        }),
+      ])
+      .optional(),
+    requestId: id.optional(),
+  })
+  .refine(({ recipient, requestId }) => !!recipient === !!requestId, {
+    path: ["requestId"],
+    message: "Specify recipient and requestId together.",
+  });
+/** コメント Window に固定する投稿位置。本文や宛先は Window を開く時点では未指定。 */
+const commentEditorTarget = commentInput.omit({ body: true }).extend({
+  draftId: id.optional(),
+});
 const submitInput = {
   headCommit: localPrCommitSchema,
   expectedTargetCommit: localPrCommitSchema.optional(),
@@ -174,13 +225,15 @@ const submitInput = {
 /** Agent 向けの全操作。GUI 専用の操作には、意図的にここで公開スキーマを定義しない。 */
 export const localPrAgentInput = {
   pr_list: z.strictObject({
+    repositoryId: path.optional(),
     offset: z.number().int().nonnegative().optional(),
     limit: z.number().int().min(1).max(100).optional(),
   }),
-  pr_branches: z.strictObject({}),
-  pr_get: z.strictObject(prId),
+  pr_branches: z.strictObject({ repositoryPath: path.optional() }),
+  pr_get: localPrWindowTargetSchema,
   pr_create: z.strictObject({
     ...submitInput,
+    repositoryPath: path.optional(),
     targetBranch: branch,
     sourceBranch: branch.optional(),
     title: text(200),
@@ -197,7 +250,7 @@ export const localPrAgentInput = {
     mode: z.enum(["full", "previous"]),
     path: path.optional(),
   }),
-  pr_comment: commentInput,
+  pr_comment: agentCommentInput,
   pr_merge: localPrApprovalTargetSchema,
   pr_ci_validate: z.strictObject(prVersion),
   pr_ci_list: z.strictObject(prVersion),
@@ -218,6 +271,7 @@ export const localPrAgentData = {
     hasMore: z.boolean(),
   }),
   pr_branches: z.strictObject({
+    repositoryId: path,
     branches: z.array(
       z.strictObject({ ref: branch, commit: localPrCommitSchema }),
     ),
@@ -228,7 +282,7 @@ export const localPrAgentData = {
   pr_create: localPrDetailSchema,
   pr_submit: localPrDetailSchema,
   pr_close: localPrDetailSchema,
-  pr_diff: localPrDiffSchema,
+  pr_diff: localPrDiffSchema.extend({ repositoryId: path }),
   pr_comment: localPrCommentSchema,
   pr_merge: localPrDetailSchema,
   pr_ci_validate: localPrCiDefinitionSchema,
@@ -259,20 +313,32 @@ export const localPrGuiInput = {
     offset: z.number().int().nonnegative().optional(),
     preferred: sessionTargetSchema.optional(),
   }),
-  discuss: z.strictObject({
-    ...prVersion,
-    target: sessionTargetSchema,
-    commentIds: z.array(id).max(50),
-    message: text(20000),
-    requestId: id,
-  }),
+  post_comment: commentInput
+    .extend({
+      target: sessionTargetSchema,
+      requestId: id,
+      draftId: id.optional(),
+    })
+    .refine(({ draftId, requestId }) => !draftId || draftId === requestId, {
+      path: ["requestId"],
+      message: "Publishing a draft uses its existing ID.",
+    }),
+  open_comment_session: z.strictObject({ ...prId, commentId: id }),
+  open_comment_editor: commentEditorTarget,
+  get_comment_editor: z.strictObject({}),
+  close_comment_editor: z.strictObject({}),
 } as const;
 
 /** Agentと共通の結果に、承認・下書き・相談などウィンドウ専用操作の結果を加える。 */
 export const localPrGuiData = {
   ...localPrAgentData,
-  approve: localPrDetailSchema,
-  revoke: localPrDetailSchema,
+  pr_get: guiLocalPrDetailSchema,
+  pr_create: guiLocalPrDetailSchema,
+  pr_submit: guiLocalPrDetailSchema,
+  pr_close: guiLocalPrDetailSchema,
+  pr_merge: guiLocalPrDetailSchema,
+  approve: guiLocalPrDetailSchema,
+  revoke: guiLocalPrDetailSchema,
   save_draft: localPrCommentSchema,
   discard_draft: z.strictObject({ commentId: id }),
   publish_drafts: z.strictObject({ comments: z.array(localPrCommentSchema) }),
@@ -287,7 +353,15 @@ export const localPrGuiData = {
     ),
     hasMore: z.boolean(),
   }),
-  discuss: z.strictObject({ receiptId: z.string() }),
+  post_comment: routedCommentSchema,
+  open_comment_session: z.strictObject({}),
+  open_comment_editor: z.strictObject({}),
+  get_comment_editor: z.strictObject({
+    target: commentEditorTarget,
+    title: z.string(),
+    body: z.string(),
+  }),
+  close_comment_editor: z.strictObject({}),
 } as const satisfies Record<keyof typeof localPrGuiInput, z.ZodType>;
 
 /** 失敗の診断に加え、操作の作用がなかったか結果不明かを区別する。 */
@@ -318,9 +392,9 @@ export type LocalPrResult<T extends LocalPrOperation> =
 /** 元とマージ先のコミットを固定したPRの提出版。 */
 export type LocalPrVersion = z.infer<typeof localPrVersionSchema>;
 /** 提出版と対象を持つコメント。返信先と下書きかどうかも区別する。 */
-export type LocalPrComment = z.infer<typeof localPrCommentSchema>;
+export type LocalPrComment = z.infer<typeof routedCommentSchema>;
 /** 版の履歴、レビューコメント、承認と現在のマージ先を含むPR詳細。 */
-export type LocalPrDetail = z.infer<typeof localPrDetailSchema>;
+export type LocalPrDetail = z.infer<typeof guiLocalPrDetailSchema>;
 /** 特定の提出に対するCI実行の進行状況または終了結果。 */
 export type LocalPrCiRun = z.infer<typeof localPrCiRunSchema>;
 
@@ -345,10 +419,12 @@ export type LocalPrWindowApi = {
     target: string,
   ): Promise<import("../window/withmate-window-types.js").OpenPathResult>;
   /** 添付画像を分割取得する前に、サイズや版などの情報を調べる。 */
-  inspectImage(target: string): Promise<SessionFileDescriptor>;
+  inspectImage(target: string, prId?: string): Promise<SessionFileDescriptor>;
   /** 添付画像の必要な部分だけを、事前に調べた版に対して取得する。 */
   readImageChunk(
-    request: Omit<SessionImageChunkRequest, "sessionId" | "baseResource">,
+    request: Omit<SessionImageChunkRequest, "sessionId" | "baseResource"> & {
+      prId?: string;
+    },
   ): Promise<SessionFileChunkResult>;
   /** 同じウィンドウで表示するPRの変更を購読し、解除関数を返す。 */
   subscribeChanged(listener: () => void): () => void;

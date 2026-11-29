@@ -333,12 +333,16 @@ import {
   type LocalPrRepository,
 } from "./local-pr/local-pr-service.js";
 import { LocalPrWindowService } from "./local-pr/local-pr-window.js";
-import { enqueueLocalPrDiscussion } from "./local-pr/local-pr-session-bridge.js";
+import {
+  enqueueLocalPrDiscussion,
+  openLocalPrDiscussionWindow,
+} from "./local-pr/local-pr-session-bridge.js";
 import { saveLocalPrClipboardImage } from "./local-pr/local-pr-attachments.js";
 import type {
   LocalPrInput,
   LocalPrResult,
 } from "../src-shared/local-pr/local-pr-contract.js";
+import { isGlobalLocalPrOperation } from "../src-shared/local-pr/local-pr-agent-operations.js";
 import type { SessionTarget } from "../src-shared/session/session-target.js";
 import { ChildSessionCreationRejectedError } from "./session/session-storage-errors.js";
 import { MainStoreContext } from "./app/main-store-context.js";
@@ -1185,25 +1189,15 @@ const localPrCore = new LocalPrService({
   /** リポジトリに紐づく PR Window へ変更を通知する。 */
   onChanged: (repositoryId) => localPrWindowService.notify(repositoryId),
 });
-let localPrCiInitialization: Promise<LocalPrCiService> | null = null;
+let localPrCiService: LocalPrCiService | null = null;
 
-/** renderer の存続期間に依存せず、アプリが所有する CI ランナーを初期化する。 */
-function getLocalPrCi(): Promise<LocalPrCiService> {
-  if (localPrCiInitialization) return localPrCiInitialization;
-  const instance = new LocalPrCiService({
+/** アプリが所有する CI サービスを取得し、実行環境の初期化は必要になるまで行わない。 */
+function getLocalPrCi(): LocalPrCiService {
+  return (localPrCiService ??= new LocalPrCiService({
     userDataPath: app.getPath("userData"),
     /** CI の結果が変わったリポジトリの PR Window を更新する。 */
     onChanged: (id) => localPrWindowService.notify(id),
-  });
-  const initialization = instance
-    .initialize()
-    .then(() => instance)
-    .catch((error: unknown) => {
-      localPrCiInitialization = null;
-      throw error;
-    });
-  localPrCiInitialization = initialization;
-  return initialization;
+  }));
 }
 
 /** 保存された incarnation と、Auxiliary の場合は対象に含まれる正確な親が一致することを確認する。 */
@@ -1360,11 +1354,11 @@ async function chooseLocalPrSessions(
 
 const localPrApplication = new LocalPrApplication<LocalPrRepository>({
   /** 解決済みリポジトリと操作主体を Local PR の保存処理に渡す。 */
-  core: (repository, actor, origin, operation, input) =>
-    localPrCore.execute(repository, actor, origin, operation, input),
+  core: (repository, actor, origin, operation, input, dispatch) =>
+    localPrCore.execute(repository, actor, origin, operation, input, dispatch),
   /** 初期化済みの CI ランナーを取得し、対象 PR とバージョンを指定して操作する。 */
-  ci: async (repository, prId, version, operation, input) =>
-    (await getLocalPrCi()).execute(repository, prId, version, operation, input),
+  ci: (repository, prId, version, operation, input) =>
+    getLocalPrCi().execute(repository, prId, version, operation, input),
   sessionChoices: chooseLocalPrSessions,
   /** 議論の送信先を、同じリポジトリを扱う有効な Session に限定する。 */
   assertDiscussionTarget: async (target, repository) => {
@@ -1377,6 +1371,7 @@ const localPrApplication = new LocalPrApplication<LocalPrRepository>({
     ) {
       throw new Error("Choose an active Session for this repository.");
     }
+    return session.taskTitle;
   },
   /** 送信先を読み直してから、PR の議論文を Session のターンキューに入れる。 */
   sendDiscussion: (input, message, assertCurrent) =>
@@ -1387,35 +1382,58 @@ const localPrApplication = new LocalPrApplication<LocalPrRepository>({
       readLocalPrSession,
       assertCurrent,
     ),
+  /** 宛先を選んだコメントのリンクからだけ、既存の Session Window ルートを開く。 */
+  openDiscussionTarget: (target, assertCurrent) =>
+    openLocalPrDiscussionWindow(
+      target,
+      readLocalPrSession,
+      openSessionWindow,
+      assertCurrent,
+    ),
 });
 
 const localPrWindowService: LocalPrWindowService<LocalPrRepository> =
   new LocalPrWindowService({
-    /** アクティブな Session からリポジトリを解決し、途中で永続世代が変わっていない場合だけ Window 所有情報を返す。 */
+    /** Window の主体と保存世代を保持し、Git がない Session も全体の PR を開けるようにする。 */
     resolveOwner: async (actor) => {
       const generation = mainStoreContext.activePersistentStoreOwner;
       if (!generation || databaseMaintenanceRequested) return null;
       const session = await readLocalPrSession(actor);
-      if (!session || session.accessMode !== "active") return null;
-      const repository = await resolveLocalPrRepository(session.workspacePath);
+      if (!session) return null;
+      const repository =
+        session.accessMode === "active"
+          ? await resolveLocalPrRepository(session.workspacePath).catch(
+              () => null,
+            )
+          : null;
       if (
         generation !== mainStoreContext.activePersistentStoreOwner ||
         databaseMaintenanceRequested
       )
         return null;
-      return { actor, repository, generation };
+      return {
+        actor,
+        repository,
+        workspacePath: session.workspacePath,
+        generation,
+      };
     },
+    /** Home・通知からは Session を起動せず、現行ストア世代で直接開く。 */
+    getStandaloneGeneration: () =>
+      databaseMaintenanceRequested
+        ? null
+        : mainStoreContext.activePersistentStoreOwner,
     /** PR Window と関連付ける既存の Session Window を検索する。 */
     sessionWindow: (sessionId) =>
       requireSessionWindowBridge().getWindow(sessionId),
     /** Local PR 専用 preload と独立した設定で別 Window を作る。 */
-    createWindow: () =>
+    createWindow: (commentEditor) =>
       mainWindowComposition.createCursorPlacedWindow({
-        width: 1400,
-        height: 900,
-        minWidth: 720,
-        minHeight: 520,
-        title: "Pull Requests",
+        width: commentEditor ? 660 : 1400,
+        height: commentEditor ? 520 : 900,
+        minWidth: commentEditor ? 420 : 720,
+        minHeight: commentEditor ? 320 : 520,
+        title: commentEditor ? "Pull Request Comment" : "Pull Requests",
         webPreferences: {
           preload: path.resolve(currentDir, "local-pr/local-pr-preload.js"),
           contextIsolation: true,
@@ -1426,8 +1444,25 @@ const localPrWindowService: LocalPrWindowService<LocalPrRepository> =
         },
       }),
     /** PR Window に Local PR 用の renderer エントリを読み込む。 */
-    loadWindow: (window) => requireWindowEntryLoader().loadLocalPrEntry(window),
+    loadWindow: (window, commentEditor, prId) =>
+      requireWindowEntryLoader().loadLocalPrEntry(window, commentEditor, prId),
     application: localPrApplication,
+    attachmentsUserData: fixedUserDataPath,
+    /** 添付の分割読み取りでは保存済みの本文だけを照合し、Git を呼ばない。 */
+    readAttachmentDescription: async (prId) => {
+      const owner = requireActivePersistentStoreOwnerForFactory(
+        "PR image attachment",
+      );
+      const pr = await owner.storageWorker?.stores.localPr.readLocalPr(
+        undefined,
+        prId,
+        false,
+      );
+      assertPersistentStoreOwnerIsActive(owner, "PR image attachment");
+      return pr
+        ? { description: pr.summary.description, repositoryId: pr.repositoryId }
+        : null;
+    },
     /** 要求元の Window とワークスペースを使って添付ファイル用ダイアログを開く。 */
     pickAttachment: (window, workspacePath) =>
       requireWindowDialogService().pickFiles(window, workspacePath),
@@ -1444,20 +1479,34 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
   bindingRegistry: agentRuntimeBindingRegistry,
   providerAgentRuntimeTurns,
   localPr: {
-    /** 実行元のワークスペースをリポジトリに解決してから Local PR 操作を委譲し、解決失敗は専用の結果に変換する。 */
+    /** 共通操作の Git 対象と、従来の Session 限定操作の認可を分けて委譲する。 */
     execute: async (
       operation,
       input,
-      { actor, workspacePath, assertCurrent },
+      {
+        actor,
+        workspacePath,
+        assertCurrent,
+        senderTitle,
+        prepareSessionEnqueue,
+      },
     ) => {
-      let repository: LocalPrRepository;
-      try {
-        repository = await resolveLocalPrRepository(workspacePath);
-      } catch (error) {
-        return localPrFailure(
-          "PR_REPOSITORY_UNAVAILABLE",
-          error instanceof Error ? error.message : String(error),
-        );
+      let repository: LocalPrRepository | null = null;
+      const global = isGlobalLocalPrOperation(operation);
+      const needsDefault =
+        (operation === "pr_create" || operation === "pr_branches") &&
+        !("repositoryPath" in input && input.repositoryPath);
+      if (!global || needsDefault) {
+        try {
+          if (workspacePath)
+            repository = await resolveLocalPrRepository(workspacePath);
+        } catch (error) {
+          if (!global)
+            return localPrFailure(
+              "PR_REPOSITORY_UNAVAILABLE",
+              error instanceof Error ? error.message : String(error),
+            );
+        }
       }
       assertCurrent();
       return localPrApplication.execute(
@@ -1467,6 +1516,44 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         operation,
         input,
         assertCurrent,
+        {
+          senderTitle,
+          /** 既存の通常送信に委ね、保存済みの配送先が同じ PR リポジトリにあることも確認する。 */
+          prepareDelivery: async (recipient, requestId) => {
+            const { target, model, reasoningEffort } = recipient;
+            const prepared = await prepareSessionEnqueue(
+              { target, requestId, model, reasoningEffort },
+              async () => {
+                const session = await readLocalPrSession(target);
+                if (
+                  !session ||
+                  !repository ||
+                  session.accessMode !== "active" ||
+                  (await resolveLocalPrRepository(session.workspacePath))
+                    .repositoryId !== repository.repositoryId
+                )
+                  throw new SessionManagementError(
+                    "SESSION_FORBIDDEN",
+                    "The exact target Session must be active in the PR repository.",
+                  );
+              },
+            );
+            return {
+              title: prepared.title,
+              /** Agent 由来の通常送信として届け、GUI 入力を作らない。 */
+              send: async (message) => {
+                try {
+                  await prepared.send(message);
+                  return null;
+                } catch (error) {
+                  if (error instanceof SessionManagementError)
+                    return localPrFailure(error.code, error.message);
+                  throw error;
+                }
+              },
+            };
+          },
+        },
       );
     },
   },
@@ -6355,7 +6442,7 @@ function requireAppLifecycleService(): AppLifecycleService {
           try {
             await stopAgentRuntimeApiBestEffort();
           } finally {
-            await (await localPrCiInitialization)?.shutdown();
+            await localPrCiService?.shutdown();
           }
         },
         closePersistentStores,

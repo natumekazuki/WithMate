@@ -11,6 +11,7 @@ export const CREATE_LOCAL_PR_SCHEMA_SQL = `
   ) STRICT;
   CREATE INDEX IF NOT EXISTS idx_local_prs_v7_page
     ON local_prs_v7(repository_id, updated_at DESC, id);
+  CREATE INDEX IF NOT EXISTS idx_local_prs_v7_id ON local_prs_v7(id);
   CREATE TABLE IF NOT EXISTS local_pr_versions_v7 (
     repository_id TEXT NOT NULL,
     pr_id TEXT NOT NULL,

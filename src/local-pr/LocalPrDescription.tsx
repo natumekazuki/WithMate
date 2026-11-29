@@ -11,7 +11,7 @@ import {
   type MarkdownImageApi,
 } from "../ui/markdown/image-resource-loader.js";
 
-// PR の preload は renderer が渡した Session の識別情報を無視し、Main は所有元の Session で読み取る。
+// 共通 Markdown ローダーの型を満たし、ローカル画像の所属は Main が PR から検証する。
 const imageContext = { sessionId: "" };
 
 /** PR の説明を Markdown で描画し、添付の読み取りと外部で開く操作を PR 用の API に委ねる。 */
@@ -19,20 +19,22 @@ export function LocalPrDescription({
   api,
   text,
   revision,
+  prId,
 }: {
   api: LocalPrWindowApi;
   text: string;
   revision: number;
+  prId?: string;
 }) {
   const imageApi = useMemo<MarkdownImageApi>(
     () => ({
       /** 画像参照の情報を、PR の所有元に紐付いた API から取得する。 */
-      inspectSessionImage: ({ target }) => api.inspectImage(target),
+      inspectSessionImage: ({ target }) => api.inspectImage(target, prId),
       /** 検査時と同じリビジョンを指定し、必要な範囲の添付画像を読む。 */
       readSessionImageChunk: ({ target, offset, length, expectedRevision }) =>
-        api.readImageChunk({ target, offset, length, expectedRevision }),
+        api.readImageChunk({ target, offset, length, expectedRevision, prId }),
     }),
-    [api],
+    [api, prId],
   );
   const resolveImageSource = useMarkdownImageResolver(
     imageApi,

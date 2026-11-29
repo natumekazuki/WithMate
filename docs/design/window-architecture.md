@@ -2,24 +2,26 @@
 
 WithMateはHome、Session、Character Editor、Settings、Session Monitor、Diff、File Previewの各Windowを用途ごとに分ける。Windowの生成・再利用・配置はMain Processが所有し、rendererはpreloadの公開APIを通して必要な状態と操作を受け取る。実装境界は[Electron Window Runtime](electron-window-runtime.md)、画面ごとの表示は[Desktop UI](desktop-ui.md)を参照する。
 
-| Window | 責務 |
-| --- | --- |
-| Home | Sessionの検索・再開・新規作成、Character catalog、Session別File Preview一覧とWindow操作、SettingsとSession Monitorへの入口 |
-| Session | Main／Auxiliaryの共通chat shell、承認・実行設定、file／Git preview、artifact Details、会話操作、Window所有の組み込みTerminal |
-| Character Editor | Character profile、icon、theme、`character.md`、`character-notes.md`の編集 |
-| Settings | app共通設定、provider設定、診断 |
-| Session Monitor | 開いているSessionと、Windowの有無にかかわらず実行を開始して監視保持したSessionの状態をcompactに監視 |
-| Diff | 広い面でGit差分を比較 |
-| File Preview | 対象fileを独立Windowで表示 |
-| Pull Requests | SessionのGitリポジトリで固定版のレビュー、Checks、GUI承認・merge |
+| Window           | 責務                                                                                                                         |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Home             | Sessionの検索・再開・新規作成、Character catalog、Session別File Preview一覧とWindow操作、SettingsとSession Monitorへの入口   |
+| Session          | Main／Auxiliaryの共通chat shell、承認・実行設定、file／Git preview、artifact Details、会話操作、Window所有の組み込みTerminal |
+| Character Editor | Character profile、icon、theme、`character.md`、`character-notes.md`の編集                                                   |
+| Settings         | app共通設定、provider設定、診断                                                                                              |
+| Session Monitor  | 開いているSessionと、Windowの有無にかかわらず実行を開始して監視保持したSessionの状態をcompactに監視                          |
+| Diff             | 広い面でGit差分を比較                                                                                                        |
+| File Preview     | 対象fileを独立Windowで表示                                                                                                   |
+| Pull Requests    | 全リポジトリの作成・閲覧。固定版のレビュー、Checks、GUI承認・mergeは各操作の既存の認可に従う                                 |
 
 Homeは作業中のchatを抱えず、Sessionはcatalogやapp共通設定の編集面を持たない。Auxiliaryは専用Windowを作らず、親Session Windowの同じchat shell内でMainと切り替える。親配下の複数Auxiliaryはstable IDで保存し、表示中でないrunも継続・terminal保存する。詳細は[Auxiliary Session](auxiliary-session.md)を参照する。
 
 ## Pull Requestsのレビュー
 
+Mainの共通入口は `LocalPrWindowService.openFromApp(target?: LocalPrWindowTarget)`。Sessionを要求せず、引数なしで全体一覧、`{ prId }` で指定PRを開く。開始時の選択は認可ではなく、表示だけではSession起動・変更・CIを行わない。Session Windowから開く場合も同じ全体一覧を使用し、既存の変更操作の権限は元のSessionから取得する。
+
 PR一覧は共通splitterで幅を調整・開閉でき、閉じても表示中のPRと版を保持する。OverviewはMarkdownのDescriptionと版番号つきの会話を表示する。PR作成時はMarkdownを入力・プレビューでき、画像の挿入は既存ファイルへの絶対パス参照を本文に加える。表示は所有Sessionに紐づくPR Windowから既存の画像読み込みを使う。画像をコピー・永続化しないため、移動・削除した画像は表示されない。
 
-Changesでファイルまたは差分上の行（Shiftで同じ側の範囲）を選び、指摘を固定版の下書きにする。Send Reviewは送信対象の指摘と既存Sessionを明示して通常のTurn queueへ渡す。受付は返答や変更完了とは区別し、配送結果が不明な場合は同じ要求IDで照会する。Sessionからの返信は同じPRのスレッドに表示し、修正版は同じPRの新しい提出版として確認・承認する。Checksの結果、Approvalの対象、Mergeの判断は固定版を基準とする。
+Changesは比較範囲とUnified／Splitを独立に選び、実在する比較側の行だけをコメント対象にする。PR一覧と変更ファイル一覧の共通スプリッターは互いに独立し、差分はツールバーの下から残りの高さを使う。コメント入力は独立した非モーダルWindowだけで行う。Mainが生成時のPR・版・位置を保持し、投稿時に照合するため、親で表示対象を切り替えても別の箇所へ投稿されない。Session宛てを明示したコメントだけ、本文と短い位置参照を通常のTurn queueへ渡す。Agentからの配送は通常の親子送信と同じ認可・実行設定・来歴を使う。PRコメントとキュー受付で同じ要求IDを使用し、保存後の受付失敗や不明は成功として扱わない。コメントの宛先リンクを操作した時だけ、保存したSessionを開く。Checks、Approval、Mergeの判断は固定版を基準とする。
 
 ## PDF readerの隔離境界
 

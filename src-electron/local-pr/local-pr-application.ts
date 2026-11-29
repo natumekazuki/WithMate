@@ -2,20 +2,33 @@ import {
   localPrAgentInput,
   localPrGuiInput,
   type LocalPrFailure,
+  type LocalPrActor,
   type LocalPrInput,
   type LocalPrOperation,
   type LocalPrResult,
   type LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
+import {
+  isGlobalLocalPrOperation,
+  isLocalPrCiRead,
+} from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import { buildLocalPrDiscussionMessage } from "./local-pr-discussion.js";
+import type {
+  LocalPrDiscussionReceipt,
+  LocalPrDiscussionTarget,
+} from "./local-pr-session-bridge.js";
+import type { LocalPrCommentDispatch } from "./local-pr-service.js";
 
 /** 固定された提出版を対象とする CI 操作の種類。 */
 type CiOperation = Extract<LocalPrOperation, `pr_ci_${string}`>;
 /** CI、Session の候補選び、相談送信を除いた PR の操作。 */
 type CoreOperation = Exclude<
   LocalPrOperation,
-  CiOperation | "discuss" | "session_choices"
+  | CiOperation
+  | "session_choices"
+  | "open_comment_session"
+  | `${"open" | "get" | "close"}_comment_editor`
 >;
 /** GUI と Agent で異なる許可済み操作集合を選ぶための呼び出し元。 */
 export type LocalPrOrigin = "gui" | "agent";
@@ -24,19 +37,40 @@ type CheckCurrent = () => void | Promise<void>;
 
 /** リポジトリと実行主体を明示して、PR の操作に対応した入力と出力を扱う。 */
 type CoreExecutor<Repository> = <T extends CoreOperation>(
-  repository: Repository,
-  actor: SessionTarget,
+  repository: Repository | null,
+  actor: LocalPrActor,
   origin: LocalPrOrigin,
   operation: T,
   input: LocalPrInput<T>,
+  commentDispatch?: LocalPrCommentDispatch,
 ) => Promise<LocalPrResult<T>>;
+
+/** Agent が明示した Session の宛先と、通常送信に引き継ぐ選択。 */
+type AgentSessionRecipient = Extract<
+  LocalPrInput<"pr_comment">["recipient"],
+  { kind: "session" }
+>;
+
+/** 実行中の Agent の認可を、明示的に要求された配送だけに供給する。 */
+export type LocalPrAgentCommentContext = {
+  senderTitle: string;
+  /** PR を保存する前に通常送信を認可し、同じ宛先と要求 ID に対する送信だけを返す。 */
+  prepareDelivery(
+    recipient: AgentSessionRecipient,
+    requestId: string,
+  ): Promise<{
+    title: string;
+    /** 既存の通常送信で受け付ける。判定済みの失敗以外は呼び出し側へ伝える。 */
+    send(message: string): Promise<LocalPrFailure | null>;
+  }>;
+};
 
 /** PR の永続操作、固定版の CI、既存 Session への相談送信を組み立てる依存関係。 */
 type ApplicationDependencies<Repository> = {
   core: CoreExecutor<Repository>;
   /** 対象リポジトリの保存済み提出版に対して、指定された CI 操作を実行する。 */
   ci<T extends CiOperation>(
-    repository: Repository,
+    repository: { repositoryId: string; workspacePath?: string },
     prId: string,
     version: LocalPrVersion,
     operation: T,
@@ -47,32 +81,38 @@ type ApplicationDependencies<Repository> = {
     repository: Repository,
     input: LocalPrInput<"session_choices">,
   ): Promise<LocalPrResult<"session_choices">>;
-  /** 選択した宛先の Session が現在も同じリポジトリを扱えるか確認する。 */
+  /** 選択した宛先が同じリポジトリを扱えるか確認し、その時点の表示名を返す。 */
   assertDiscussionTarget(
     target: SessionTarget,
     repository: Repository,
-  ): Promise<void>;
+  ): Promise<string>;
   /** 認可を再確認しながら、組み立てた議論を通常の Turn キューへ渡す。 */
   sendDiscussion(
-    input: LocalPrInput<"discuss">,
+    input: LocalPrDiscussionTarget,
     message: string,
     assertCurrent: CheckCurrent,
-  ): Promise<LocalPrResult<"discuss">>;
+  ): Promise<LocalPrDiscussionReceipt>;
+  /** 保存した正確な宛先のウィンドウを、リンクの操作時だけ開く。 */
+  openDiscussionTarget(
+    target: SessionTarget,
+    assertCurrent: CheckCurrent,
+  ): Promise<void>;
 };
 
 /** 通信経路での受付、PR の状態、CI の所有、既存の Session キューを分離する。 */
-export class LocalPrApplication<Repository> {
+export class LocalPrApplication<Repository extends { repositoryId: string }> {
   /** PR・CI・Session がそれぞれ所有する操作への接続を保持する。 */
   constructor(private readonly deps: ApplicationDependencies<Repository>) {}
 
   /** 検証済みの呼び出し元に許された操作だけを振り分ける。 */
   async execute<T extends LocalPrOperation>(
-    repository: Repository,
-    actor: SessionTarget,
+    repository: Repository | null,
+    actor: LocalPrActor,
     origin: LocalPrOrigin,
     operation: T,
     input: unknown,
     assertCurrent: CheckCurrent,
+    agent?: LocalPrAgentCommentContext,
   ): Promise<LocalPrResult<T>> {
     const operations = origin === "agent" ? localPrAgentInput : localPrGuiInput;
     if (!Object.hasOwn(operations, operation))
@@ -87,6 +127,54 @@ export class LocalPrApplication<Repository> {
         parsed.error.issues.map((issue) => issue.message).join(" "),
       );
     await assertCurrent();
+    if (operation === "open_comment_session") {
+      return this.openCommentSession(
+        actor,
+        parsed.data as LocalPrInput<"open_comment_session">,
+        assertCurrent,
+      ) as Promise<LocalPrResult<T>>;
+    }
+    if (isLocalPrCiRead(operation)) {
+      const request = parsed.data as LocalPrInput<typeof operation>;
+      const pr = await this.deps.core(null, actor, origin, "pr_get", {
+        prId: request.prId,
+      });
+      if (!pr.ok) return pr;
+      const submitted = pr.data.versions.find(
+        (item) => item.version === request.version,
+      );
+      if (!submitted)
+        return failure(
+          "PR_VERSION_NOT_FOUND",
+          "The selected submission does not exist.",
+        );
+      await assertCurrent();
+      const result = await this.deps.ci(
+        { repositoryId: pr.data.repositoryId },
+        request.prId,
+        submitted,
+        operation,
+        request,
+      );
+      await assertCurrent();
+      return result as LocalPrResult<T>;
+    }
+    if (isGlobalLocalPrOperation(operation)) {
+      const result = await this.deps.core(
+        repository,
+        actor,
+        origin,
+        operation,
+        parsed.data as LocalPrInput<typeof operation>,
+      );
+      if (operation !== "pr_create") await assertCurrent();
+      return result as LocalPrResult<T>;
+    }
+    if (!repository || actor.kind === "user")
+      return failure(
+        "PR_FORBIDDEN",
+        "This operation still requires a Session in the PR repository.",
+      );
 
     // CI の版は、同じリポジトリにある PR の保存済み提出版からのみ特定する。
     if (operation.startsWith("pr_ci_")) {
@@ -95,6 +183,11 @@ export class LocalPrApplication<Repository> {
         prId: request.prId,
       });
       if (!pr.ok) return pr;
+      if (pr.data.repositoryId !== repository.repositoryId)
+        return failure(
+          "PR_NOT_FOUND",
+          "The Local PR does not exist in this repository.",
+        );
       const submitted = pr.data.versions.find(
         (item) => item.version === request.version,
       );
@@ -119,14 +212,46 @@ export class LocalPrApplication<Repository> {
         parsed.data as LocalPrInput<"session_choices">,
       ) as Promise<LocalPrResult<T>>;
     }
-    if (operation === "discuss") {
-      return this.discuss(
+    if (operation === "post_comment") {
+      return this.postComment(
         repository,
         actor,
-        parsed.data as LocalPrInput<"discuss">,
+        parsed.data as LocalPrInput<"post_comment">,
         assertCurrent,
       ) as Promise<LocalPrResult<T>>;
     }
+    if (operation === "pr_comment") {
+      const comment = parsed.data as LocalPrInput<"pr_comment">;
+      if (comment.recipient) {
+        if (origin !== "agent" || !agent)
+          return failure(
+            "PR_FORBIDDEN",
+            "Explicit Agent recipients require a bound Agent turn.",
+          );
+        return this.agentComment(
+          repository,
+          actor,
+          comment,
+          assertCurrent,
+          agent,
+        ) as Promise<LocalPrResult<T>>;
+      }
+      // 互換形式の新規返信は PR 内のユーザー宛て。通常送信の準備はしない。
+      if (origin === "agent" && comment.replyTo && agent)
+        return this.deps.core(
+          repository,
+          actor,
+          origin,
+          "pr_comment",
+          comment,
+          {
+            recipient: { kind: "user" },
+            senderTitle: agent.senderTitle,
+          },
+        ) as Promise<LocalPrResult<T>>;
+    }
+    if (operation.endsWith("_comment_editor"))
+      return failure("PR_FORBIDDEN", "Use the owning Pull Requests window.");
     return this.deps.core(
       repository,
       actor,
@@ -136,113 +261,144 @@ export class LocalPrApplication<Repository> {
     ) as Promise<LocalPrResult<T>>;
   }
 
-  /** ユーザーが明示的に送信したときだけ選択した下書きを公開する。キューへの受理は別の副作用。 */
-  private async discuss(
+  /** GUI の投稿だけが、1件の PR コメント保存と通常の Session 受付を行う。 */
+  private async postComment(
     repository: Repository,
     actor: SessionTarget,
-    input: LocalPrInput<"discuss">,
+    input: LocalPrInput<"post_comment">,
     assertCurrent: CheckCurrent,
-  ): Promise<LocalPrResult<"discuss">> {
-    const pr = await this.deps.core(repository, actor, "gui", "pr_get", {
+  ): Promise<LocalPrResult<"post_comment">> {
+    let title: string;
+    try {
+      title = await this.deps.assertDiscussionTarget(input.target, repository);
+    } catch (error) {
+      return failure(
+        "PR_POST_TARGET_NOT_SAVED",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+
+    await assertCurrent();
+    const saved = await this.deps.core(
+      repository,
+      actor,
+      "gui",
+      "post_comment",
+      input,
+      {
+        recipient: { target: input.target, title },
+      },
+    );
+    if (!saved.ok) return saved;
+
+    // PR 保存と受付は別の処理。受付の失敗をコメント保存の取消や成功に読み替えない。
+    try {
+      const receipt = await this.deps.sendDiscussion(
+        input,
+        buildLocalPrDiscussionMessage(input.prId, saved.data),
+        async () => {
+          await assertCurrent();
+          await this.deps.assertDiscussionTarget(input.target, repository);
+        },
+      );
+      return receipt.ok
+        ? saved
+        : { ...receipt, message: `Comment was posted. ${receipt.message}` };
+    } catch (error) {
+      return failure(
+        "PR_DISCUSSION_UNKNOWN",
+        `Comment was posted. Session acceptance could not be confirmed. ${error instanceof Error ? error.message : String(error)}`,
+        "unknown",
+      );
+    }
+  }
+
+  /** ユーザー宛ては PR 内だけ。Session 宛てだけを、認可済みの Agent 通常入力として送る。 */
+  private async agentComment(
+    repository: Repository,
+    actor: SessionTarget,
+    input: LocalPrInput<"pr_comment">,
+    assertCurrent: CheckCurrent,
+    agent: LocalPrAgentCommentContext,
+  ): Promise<LocalPrResult<"pr_comment">> {
+    const { recipient, requestId } = input;
+    if (!recipient || !requestId)
+      return failure(
+        "PR_INVALID_REQUEST",
+        "An explicit recipient requires a requestId.",
+      );
+    let prepared: Awaited<ReturnType<typeof agent.prepareDelivery>> | undefined;
+    // 返信の参照先とは無関係に、宛先を明示した場合だけ配送権限を確認する。
+    if (recipient.kind === "session") {
+      try {
+        prepared = await agent.prepareDelivery(recipient, requestId);
+      } catch (error) {
+        return failure(
+          "PR_DISCUSSION_TARGET",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+    }
+    await assertCurrent();
+    const saved = await this.deps.core(
+      repository,
+      actor,
+      "agent",
+      "pr_comment",
+      input,
+      {
+        senderTitle: agent.senderTitle,
+        recipient:
+          recipient.kind === "session" && prepared
+            ? { target: recipient.target, title: prepared.title }
+            : { kind: "user" },
+      },
+    );
+    if (!saved.ok || !prepared) return saved;
+    try {
+      const rejected = await prepared.send(
+        buildLocalPrDiscussionMessage(input.prId, saved.data),
+      );
+      return rejected
+        ? { ...rejected, message: `Comment was posted. ${rejected.message}` }
+        : saved;
+    } catch (error) {
+      return failure(
+        "PR_DISCUSSION_UNKNOWN",
+        `Comment was posted. Session acceptance could not be confirmed. ${error instanceof Error ? error.message : String(error)}`,
+        "unknown",
+      );
+    }
+  }
+
+  /** 画面から渡された Session ID ではなく、PR に保存した宛先を解決する。 */
+  private async openCommentSession(
+    actor: LocalPrActor,
+    input: LocalPrInput<"open_comment_session">,
+    assertCurrent: CheckCurrent,
+  ): Promise<LocalPrResult<"open_comment_session">> {
+    const pr = await this.deps.core(null, actor, "gui", "pr_get", {
       prId: input.prId,
     });
     if (!pr.ok) return pr;
+    const recipient = pr.data.comments.find(
+      (comment) => !comment.draft && comment.id === input.commentId,
+    )?.recipient;
+    if (!recipient || !("target" in recipient))
+      return failure(
+        "PR_DISCUSSION_TARGET",
+        "No Session was recorded for this comment.",
+      );
     try {
-      await this.deps.assertDiscussionTarget(input.target, repository);
+      await assertCurrent();
+      await this.deps.openDiscussionTarget(recipient.target, assertCurrent);
+      return { ok: true, data: {} };
     } catch (error) {
       return failure(
         "PR_DISCUSSION_TARGET",
         error instanceof Error ? error.message : String(error),
       );
     }
-
-    /** その時点の保存済み PR 詳細を使い、参照する差分を取得して相談本文を再構成する。 */
-    const makeMessage = (detail: typeof pr.data) =>
-      buildLocalPrDiscussionMessage(detail, input, async (request) => {
-        const diff = await this.deps.core(
-          repository,
-          actor,
-          "gui",
-          "pr_diff",
-          request,
-        );
-        if (!diff.ok) throw new Error(diff.message);
-        return diff.data;
-      });
-
-    // 公開前に選択された文脈を検証する。公開と編集が競合した場合は、保存済みコメントから組み立て直す。
-    let message: string;
-    try {
-      message = await makeMessage(pr.data);
-    } catch (error) {
-      return failure(
-        "PR_DISCUSSION_CONTEXT",
-        error instanceof Error ? error.message : String(error),
-      );
-    }
-    const ids = new Set(input.commentIds);
-    const draftIds = pr.data.comments
-      .filter((comment) => ids.has(comment.id) && comment.draft)
-      .map((comment) => comment.id);
-    let published = false;
-    if (draftIds.length) {
-      await assertCurrent();
-      const saved = await this.deps.core(
-        repository,
-        actor,
-        "gui",
-        "publish_drafts",
-        { prId: input.prId, commentIds: draftIds },
-      );
-      if (!saved.ok) return saved;
-      published = true;
-      if (
-        saved.data.comments.some((comment) => {
-          const before = pr.data.comments.find(
-            (entry) => entry.id === comment.id,
-          );
-          return (
-            !before ||
-            before.body !== comment.body ||
-            before.version !== comment.version ||
-            before.replyTo !== comment.replyTo ||
-            JSON.stringify(before.anchor) !== JSON.stringify(comment.anchor)
-          );
-        })
-      ) {
-        const latest = await this.deps.core(
-          repository,
-          actor,
-          "gui",
-          "pr_get",
-          { prId: input.prId },
-        );
-        if (!latest.ok)
-          return {
-            ...latest,
-            message: `Drafts were published. ${latest.message}`,
-          };
-        try {
-          message = await makeMessage(latest.data);
-        } catch (error) {
-          return failure(
-            "PR_DISCUSSION_CONTEXT",
-            `Drafts were published. ${error instanceof Error ? error.message : String(error)}`,
-          );
-        }
-      }
-    }
-
-    const receipt = await this.deps.sendDiscussion(input, message, async () => {
-      await assertCurrent();
-      await this.deps.assertDiscussionTarget(input.target, repository);
-    });
-    if (!receipt.ok && published)
-      return {
-        ...receipt,
-        message: `Drafts were published. ${receipt.message}`,
-      };
-    return receipt;
   }
 }
 

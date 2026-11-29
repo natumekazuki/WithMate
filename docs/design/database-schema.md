@@ -14,17 +14,17 @@ V6 SQLiteの起動、schema更新、WAL maintenance、診断、通常の保存�
 
 通常Sessionの端末共通運用設定は、`app_settings`の`session_selection_policy_json`（選定基準・実行設定の目安・順序付き契約経路）と`worktree_policy_json`（root・Git common directoryごとの配置ルール）に保存する。Storage Workerのtyped commandだけで更新し、未設定の読取で値を生成しない。通常の設定保存では保持し、設定全体resetでは解除する。実測quota、認証情報、Session実行設定とは独立し、schema migrationは追加しない。公開操作は[Sessionの選定方針とWorktree配置](../features/session-operating-policies.md)を参照する。
 
-| 領域 | 主な正本 |
-| --- | --- |
-| 設定・catalog | `app_settings`、`prompt_templates`、`provider_model_cache`、`characters` |
-| Project | `project_scopes_v6` |
-| Main Session | `sessions_v6`、`session_messages_v6` |
-| Turn Queue | `session_turn_queue_v6` |
-| Files Pin | `session_file_pins_v6` |
-| Coordination | `coordination_records_v7` |
-| Local Pull Requests | `local_prs_v7`、`local_pr_versions_v7`、`local_pr_comments_v7` |
-| Auxiliary | `auxiliary_sessions`、`auxiliary_session_messages`、`auxiliary_session_drafts` |
-| Turn | `session_turns_v6` |
+| 領域                | 主な正本                                                                       |
+| ------------------- | ------------------------------------------------------------------------------ |
+| 設定・catalog       | `app_settings`、`prompt_templates`、`provider_model_cache`、`characters`       |
+| Project             | `project_scopes_v6`                                                            |
+| Main Session        | `sessions_v6`、`session_messages_v6`                                           |
+| Turn Queue          | `session_turn_queue_v6`                                                        |
+| Files Pin           | `session_file_pins_v6`                                                         |
+| Coordination        | `coordination_records_v7`                                                      |
+| Local Pull Requests | `local_prs_v7`、`local_pr_versions_v7`、`local_pr_comments_v7`                 |
+| Auxiliary           | `auxiliary_sessions`、`auxiliary_session_messages`、`auxiliary_session_drafts` |
+| Turn                | `session_turns_v6`                                                             |
 
 Mainの`sessions_v6.incarnation_id`は同じSession IDの削除・再作成を区別する。既存行限定の更新はIDだけでなくincarnationを照合する。Auxiliaryは親Sessionに従属し、metadataと順序付きmessage行、artifact詳細を分離する。独立draftの正本は`auxiliary_session_drafts`であり、一覧の最終使用順には会話更新時刻とdraft更新時刻の新しい方を使う。詳細は[Auxiliary Session](auxiliary-session.md)を参照する。
 
@@ -111,6 +111,10 @@ Agent担当が未取得の回答をユーザーへ引き継ぐ場合は、その
 ## Local Pull Requests
 
 PR・提出版・コメント（GUI下書きを含む）・ApprovalはGit common directory単位でStorage Workerが保存する。作成元／投稿者のSession識別は履歴であり、Sessionの削除ではPRをcascade削除しない。既存V6 DBには専用テーブルを追加し、会話・設定・既存データの再作成は要求しない。
+
+共通一覧は `listLocalPrs(repositoryId | undefined, offset, limit)` の同じクエリを使い、repoなしで全repoをページ取得する。PR ID単独で保存行を取得でき、結果のrepo識別子は既存の `repository_id` 列を正本とする。Git作業場所が存在しなくても保存済み情報を閲覧でき、差分には記録済みGit共通ディレクトリの固定オブジェクトが必要になる。SessionなしのGUI作成は利用者を来歴として保存する。指定repoは作成・閲覧の認可ではない。
+
+宛先を明示した投稿は、既存の `comment_json` にユーザー宛ての区別またはSession identityと表示名を持つ。Agent投稿では発言者名も保持する。宛先なしの旧コメントや下書きに宛先を補わず、古い操作や `replyTo` から自動配送しない。これらの表示用項目は公開Agent応答に追加しない。同じ投稿の再試行はコメントIDと通常のキュー要求IDを共有する。受付の正本はSession queueにあり、PR保存自体は送達の証拠ではない。
 
 提出版の前後commitをGitオブジェクトとして維持し、branchの移動から独立させる。CI定義は提出commitの `.withmate/ci.yml` を正本とし、実行・ログは `<userData>/local-pr-ci/` で管理する。Session WindowやPR Windowの開閉だけで実行結果を変更しない。意図的にDBファイルを再作成する全対象ResetではDB上のPRも消えるが、GitオブジェクトやCI実行ファイルを同時に削除しない。
 

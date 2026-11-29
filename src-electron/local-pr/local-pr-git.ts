@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { realpath } from "node:fs/promises";
+import { isAbsolute, parse } from "node:path";
 import {
   localPrCommitSchema,
   type LocalPrFailure,
@@ -161,11 +162,31 @@ export function gitObjectId(value: string): string {
   return value;
 }
 
-/** 信頼された Session のワークスペースを解決する。ブランチや呼び出し元の入力はリポジトリの識別に使わない。 */
+/** 指定されたローカルの Git 作業場所を正規化し、共通 Git ディレクトリを識別子にする。 */
 export async function resolveLocalPrRepository(
   workspacePath: string,
+  allowGitDirectory = false,
 ): Promise<LocalPrRepository> {
+  if (
+    !isAbsolute(workspacePath) ||
+    (process.platform === "win32" && parse(workspacePath).root.length <= 1)
+  )
+    throw new LocalPrError(
+      "PR_REPOSITORY_UNAVAILABLE",
+      "Select an absolute local Git repository path.",
+    );
   const workspace = await realpath(workspacePath);
+  // 明示した対象だけは worktree のない bare repo や保存済みの共通 Git ディレクトリも選べる。
+  if (allowGitDirectory) {
+    const top = await runLocalPrGit(workspace, [
+      "rev-parse",
+      "--show-toplevel",
+    ]);
+    if (top.code !== 0) {
+      const repositoryId = await resolveSavedLocalPrGitDirectory(workspace);
+      return { repositoryId, root: repositoryId, workspacePath: workspace };
+    }
+  }
   const root = await realpath(
     gitLine(await localPrGit(workspace, ["rev-parse", "--show-toplevel"])),
   );
@@ -179,6 +200,28 @@ export async function resolveLocalPrRepository(
     ),
   );
   return { repositoryId, root, workspacePath: workspace };
+}
+
+/** 保存済み repo の Git オブジェクトを、作成時の worktree に依存せず読み取る。 */
+export async function resolveSavedLocalPrGitDirectory(
+  repositoryId: string,
+): Promise<string> {
+  const root = await realpath(repositoryId);
+  const current = await realpath(
+    gitLine(
+      await localPrGit(root, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-common-dir",
+      ]),
+    ),
+  );
+  if (root !== repositoryId || current !== repositoryId)
+    throw new LocalPrError(
+      "PR_REPOSITORY_UNAVAILABLE",
+      "The saved Git repository is no longer available at its recorded location.",
+    );
+  return root;
 }
 
 /** 共通の形式検査を通過していても、ref 入力にリビジョン構文が含まれていれば拒否する。 */

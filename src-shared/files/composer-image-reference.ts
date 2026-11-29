@@ -33,7 +33,10 @@ function decodePathComponent(value: string): string | null {
 }
 
 /** file URL、またはドライブ・UNCの絶対パスを取り出し、それ以外のリンク先を除外する。 */
-function decodeLocalImageTarget(target: string): string | null {
+function decodeLocalImageTarget(
+  target: string,
+  includePosix: boolean,
+): string | null {
   const trimmedTarget = target.trim();
   if (/^file:/i.test(trimmedTarget)) {
     try {
@@ -63,7 +66,8 @@ function decodeLocalImageTarget(target: string): string | null {
   }
 
   const normalizedTarget = normalizeSlash(decodedTarget);
-  return /^(?:[A-Za-z]:\/|\/\/)/.test(normalizedTarget)
+  return /^(?:[A-Za-z]:\/|\/\/)/.test(normalizedTarget) ||
+    (includePosix && normalizedTarget.startsWith("/"))
     ? normalizedTarget
     : null;
 }
@@ -113,12 +117,13 @@ export function formatMarkdownImageReference(filePath: string): string {
 /** 本文から対応するローカル画像だけを検出し、原文の位置と復号済みパスを返す。 */
 export function findLocalMarkdownImageReferences(
   text: string,
+  includePosix = false,
 ): MarkdownImageReferenceMatch[] {
   const matches: MarkdownImageReferenceMatch[] = [];
   const expression = new RegExp(MARKDOWN_IMAGE_PATTERN);
   for (const match of text.matchAll(expression)) {
     const target = match[1] ?? match[2] ?? "";
-    const localPath = decodeLocalImageTarget(target);
+    const localPath = decodeLocalImageTarget(target, includePosix);
     if (
       match.index === undefined ||
       localPath === null ||
@@ -137,8 +142,13 @@ export function findLocalMarkdownImageReferences(
 }
 
 /** ローカル画像参照を出現順に読み、位置情報を除いたパスだけを返す。 */
-export function extractLocalMarkdownImagePaths(text: string): string[] {
-  return findLocalMarkdownImageReferences(text).map((match) => match.path);
+export function extractLocalMarkdownImagePaths(
+  text: string,
+  includePosix = false,
+): string[] {
+  return findLocalMarkdownImageReferences(text, includePosix).map(
+    (match) => match.path,
+  );
 }
 
 /** 位置情報も必要な呼び出し元が使用するローカル画像検出の別名。 */

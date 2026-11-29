@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,10 +21,19 @@ import {
   localPrAgentData,
   localPrAgentInput,
   type LocalPrData,
+  type LocalPrResult,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { getSessionAgentRuntimeOperations } from "../../src-shared/session/session-management-contract.js";
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { fixtureSessionManagementScope } from "../main/fixtures/session-management-scope.js";
+import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
+import { LocalPrCiService } from "../../src-electron/local-pr/local-pr-ci-service.js";
+import {
+  LocalPrService,
+  type LocalPrChangeEvent,
+} from "../../src-electron/local-pr/local-pr-service.js";
+import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
 
 const bundledCli = fileURLToPath(
   new URL("../../resources/cli/withmate-session.mjs", import.meta.url),
@@ -34,11 +43,50 @@ const runId = "22222222-2222-4222-8222-222222222222";
 const headCommit = "a".repeat(40),
   targetCommit = "b".repeat(40);
 
+/** CI や Session のない使い捨て Git fixture を作り、比較に使うローカルの commit を返す。 */
+async function createRepository(directory: string) {
+  await mkdir(directory);
+  /** fixture 内だけに作業を限定し、利用者の署名と hook は実行しない。 */
+  const git = async (...args: string[]) =>
+    (
+      await promisify(execFile)(
+        "git",
+        [
+          "-c",
+          "user.name=Local PR Test",
+          "-c",
+          "user.email=local-pr@test.invalid",
+          "-c",
+          "commit.gpgsign=false",
+          "-c",
+          `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+          ...args,
+        ],
+        { cwd: directory },
+      )
+    ).stdout.trim();
+  await git("init", "-q", "-b", "main");
+  await writeFile(join(directory, "example.txt"), "before\n");
+  await git("add", "--", "example.txt");
+  await git("commit", "-qm", "Initial");
+  await git("switch", "-qc", "topic");
+  await writeFile(join(directory, "example.txt"), "after\n");
+  await mkdir(join(directory, ".withmate"));
+  await writeFile(
+    join(directory, ".withmate", "ci.yml"),
+    'version: 1\ncommands:\n  - "echo This is only a read fixture"\n',
+  );
+  await git("add", "--", ".withmate/ci.yml");
+  await git("commit", "-qam", "Review");
+  return git("rev-parse", "HEAD");
+}
+
 /** 実際の公開通信経路は、コメントの対象を維持し、Workspace と Turn を厳密に照合する認証や共通のマージ判定を迂回しない。 */
 async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
   const toolPrefix = providerId === "antigravity" ? "session_" : "session.";
   const directory = await mkdtemp(join(tmpdir(), "withmate-pr-transport-"));
   const workspacePath = join(directory, "session-workspace");
+  await mkdir(workspacePath);
   const registryDirectoryPath = join(directory, "runtime-registry");
   const actor = {
     kind: "auxiliary",
@@ -113,6 +161,9 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     readExecution: unused,
   });
   const operations: string[] = [];
+  const observedRecipients: Array<
+    ReturnType<typeof localPrAgentInput.pr_comment.parse>["recipient"]
+  > = [];
   const expectedRun = {
     id: runId,
     version: 1,
@@ -125,6 +176,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     error: null,
   };
   let beforeEffect: (() => Promise<void>) | undefined;
+  let globalApp: LocalPrApplication<{ repositoryId: string }> | undefined;
+  let worker: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
   const localPr: LocalPrAgentRuntimeDeps = {
     /** 実通信から受け取った Session・Workspace・実行設定を照合し、適用直前の有効性を確認してから PR 応答を返す。 */
     async execute(operation, input, context) {
@@ -132,6 +185,15 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       assert.equal(context.workspacePath, workspacePath);
       assert.equal(context.providerId, providerId);
       assert.deepEqual(context.executionOptions, executionOptions);
+      if (globalApp)
+        return globalApp.execute(
+          null,
+          context.actor,
+          "agent",
+          operation,
+          input,
+          context.assertCurrent,
+        );
       await beforeEffect?.();
       context.assertCurrent();
       operations.push(operation);
@@ -148,8 +210,9 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       let value: unknown = expectedRun;
       // アプリケーションと同様に送信されたアンカーを応答へ反映し、両クライアントが往復でアンカーを保持することを確認する。
       if (operation === "pr_comment") {
-        const { anchor, version, body, replyTo } =
+        const { anchor, version, body, replyTo, recipient } =
           localPrAgentInput.pr_comment.parse(input);
+        observedRecipients.push(recipient);
         value = {
           id: runId,
           version,
@@ -267,7 +330,11 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "discard_draft",
       "publish_drafts",
       "session_choices",
-      "discuss",
+      "post_comment",
+      "open_comment_session",
+      "open_comment_editor",
+      "get_comment_editor",
+      "close_comment_editor",
     ]) {
       assert.equal(internal in cliSchema, false);
       assert.equal(
@@ -341,6 +408,54 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       assert.deepEqual(command.value.data.anchor, anchor ?? null);
       assert.deepEqual(tool.structuredContent, command.value);
     }
+    // 両方の公開入口が旧コメントを維持しつつ、明示した宛先と再試行 ID を受け付ける。
+    const explicitRecipients = [
+      { kind: "user" },
+      {
+        kind: "session",
+        target: {
+          kind: "main",
+          sessionId: "parent",
+          incarnationId: "parent-v1",
+        },
+        model: "test",
+        reasoningEffort: "",
+      },
+    ];
+    for (const recipient of explicitRecipients) {
+      const arguments_ = { ...comment, recipient, requestId: runId };
+      const command = await cli("pr-comment", arguments_);
+      const tool = await client.callTool({
+        name: `${toolPrefix}pr_comment`,
+        arguments: arguments_,
+      });
+      assert.equal(command.exit, 0);
+      assert.deepEqual(tool.structuredContent, command.value);
+      assert.equal(command.value.data.recipient, undefined);
+    }
+    assert.deepEqual(
+      observedRecipients.slice(-4),
+      explicitRecipients.flatMap((recipient) => [recipient, recipient]),
+    );
+    const ambiguous = {
+      ...comment,
+      recipient: {
+        kind: "session",
+        target: { kind: "main", sessionId: "parent" },
+      },
+      requestId: runId,
+    };
+    const badRecipient = await cli("pr-comment", ambiguous);
+    assert.equal(badRecipient.exit, 2);
+    assert.deepEqual(
+      (
+        await client.callTool({
+          name: `${toolPrefix}pr_comment`,
+          arguments: ambiguous,
+        })
+      ).structuredContent,
+      badRecipient.value,
+    );
     const invalidComment = {
       ...comment,
       anchor: { ...file, startLine: null, endLine: 2 },
@@ -426,6 +541,231 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       saved = original;
     }
 
+    // 有効な公開経路と実ストレージをつなぐ。Session が保存側に存在しなくても PR の入力 repo を選べる。
+    const repoA = join(directory, "repo-a");
+    const repoB = join(directory, "repo-b");
+    const [headA, headB] = await Promise.all([
+      createRepository(repoA),
+      createRepository(repoB),
+    ]);
+    worker = createV6StorageWorkerBundle({
+      dbPath: join(directory, APP_DATABASE_V6_FILENAME),
+      userDataPath: directory,
+    });
+    await worker.initialize();
+    const changes: LocalPrChangeEvent["kind"][] = [];
+    const core = new LocalPrService({
+      /** テストで初期化した SQLite のみを使う。 */
+      getStore: () => worker?.stores.localPr ?? null,
+      /** テスト用 Worker を現行の保存先とする。 */
+      getActiveOwner: () => worker ?? null,
+      /** 作成が確定したときだけ新規イベントが出ることを確認する。 */
+      onChanged: (_repositoryId, event) => {
+        changes.push(event.kind);
+      },
+    });
+    const ci = new LocalPrCiService({ userDataPath: directory });
+    globalApp = new LocalPrApplication({
+      /** PR 作成・一覧・差分は実際の主要サービスへ渡す。 */
+      core: (_repository, originActor, origin, operation, input, dispatch) =>
+        core.execute(null, originActor, origin, operation, input, dispatch),
+      /** 実行せずに実 Git の定義と保存済み履歴・ログを取得する。 */
+      ci: (...args) => ci.execute(...args),
+      sessionChoices: unused,
+      assertDiscussionTarget: unused,
+      sendDiscussion: unused,
+      openDiscussionTarget: unused,
+    });
+    const original = saved;
+    saved = { ...saved, incarnationId: "no-current-session-for-binding" };
+    const create = {
+      targetBranch: "refs/heads/main",
+      sourceBranch: "refs/heads/topic",
+      title: "Global PR",
+    };
+    const rejectedCreate = await cli(
+      "pr-create",
+      { ...create, repositoryPath: repoA, headCommit: headA },
+      {
+        WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE: "forged",
+      },
+    );
+    assert.equal(rejectedCreate.value.code, "SESSION_BINDING_INVALID");
+    const firstPr = await cli("pr-create", {
+      ...create,
+      repositoryPath: repoA,
+      headCommit: headA,
+    });
+    assert.equal(firstPr.exit, 0, JSON.stringify(firstPr.value));
+    const secondPr = (
+      await client.callTool({
+        name: `${toolPrefix}pr_create`,
+        arguments: { ...create, repositoryPath: repoB, headCommit: headB },
+      })
+    ).structuredContent as { ok: true; data: LocalPrData<"pr_create"> };
+    assert.equal(secondPr.ok, true, JSON.stringify(secondPr));
+    const idA: string = firstPr.value.data.id;
+    const repositoryId: string = firstPr.value.data.repositoryId;
+    const versionA = firstPr.value.data.versions[0];
+    const history = join(directory, "local-pr-ci", "runs", runId);
+    await mkdir(history, { recursive: true });
+    const fixtureLog = "Saved CI output. No command was invoked.\n";
+    const runRecord = JSON.stringify({
+      repositoryId,
+      prId: idA,
+      mergeBaseCommit: versionA.mergeBaseCommit,
+      run: {
+        ...expectedRun,
+        id: runId,
+        state: "running",
+        headCommit: versionA.headCommit,
+        targetCommit: versionA.targetCommit,
+        finishedAt: null,
+        exitCode: null,
+      },
+    });
+    await writeFile(join(history, "run.json"), runRecord);
+    await writeFile(join(history, "output.log"), fixtureLog);
+    const checks = { prId: idA, version: 1 };
+    for (const operation of [
+      "pr_ci_validate",
+      "pr_ci_list",
+      "pr_ci_log",
+    ] as const) {
+      const input = operation === "pr_ci_log" ? { ...checks, runId } : checks;
+      const command = await cli(operation.replaceAll("_", "-"), input);
+      const tool = await client.callTool({
+        name: `${toolPrefix}${operation}`,
+        arguments: input,
+      });
+      const gui: LocalPrResult<typeof operation> = await globalApp.execute(
+        null,
+        { kind: "user" },
+        "gui",
+        operation,
+        input,
+        () => {},
+      );
+      assert.equal(command.exit, 0, JSON.stringify(command.value));
+      assert.deepEqual(tool.structuredContent, command.value);
+      assert.deepEqual(gui, command.value);
+      if (operation === "pr_ci_validate")
+        assert.match(command.value.data.source, /only a read fixture/);
+      if (operation === "pr_ci_list") {
+        assert.equal(command.value.data.runs[0].id, runId);
+        assert.equal(command.value.data.runs[0].state, "interrupted");
+      }
+      if (operation === "pr_ci_log")
+        assert.equal(command.value.data.log, fixtureLog);
+    }
+    assert.equal(await readFile(join(history, "run.json"), "utf8"), runRecord);
+    assert.equal(
+      await readFile(join(history, "output.log"), "utf8"),
+      fixtureLog,
+    );
+    const wrongPrLog = await cli("pr-ci-log", {
+      prId: secondPr.data.id,
+      version: 1,
+      runId,
+    });
+    assert.equal(wrongPrLog.value.code, "ci_run_not_found");
+    for (const operation of [
+      "pr_ci_start",
+      "pr_ci_cancel",
+      "pr_ci_rerun",
+    ] as const) {
+      const input = operation === "pr_ci_start" ? checks : { ...checks, runId };
+      assert.equal(
+        (await cli(operation.replaceAll("_", "-"), input)).value.code,
+        "SESSION_BINDING_INVALID",
+      );
+      const gui: LocalPrResult<typeof operation> = await globalApp.execute(
+        null,
+        { kind: "user" },
+        "gui",
+        operation,
+        input,
+        () => {},
+      );
+      assert.ok(!gui.ok && gui.code === "PR_FORBIDDEN");
+    }
+    assert.notEqual(repositoryId, secondPr.data.repositoryId);
+    const firstPage = await cli("pr-list", { limit: 1 });
+    const secondPage = await cli("pr-list", { offset: 1, limit: 1 });
+    assert.equal(firstPage.value.data.hasMore, true);
+    assert.equal(secondPage.value.data.hasMore, false);
+    assert.deepEqual(
+      new Set([
+        firstPage.value.data.entries[0].id,
+        secondPage.value.data.entries[0].id,
+      ]),
+      new Set([idA, secondPr.data.id]),
+    );
+    const filtered = await cli("pr-list", { repositoryId });
+    assert.deepEqual(
+      filtered.value.data.entries.map((entry: { id: string }) => entry.id),
+      [idA],
+    );
+    assert.equal(
+      (await cli("pr-get", { prId: idA })).value.data.repositoryId,
+      repositoryId,
+    );
+    const patch = await cli("pr-diff", {
+      prId: idA,
+      version: 1,
+      mode: "full",
+      path: "example.txt",
+    });
+    assert.equal(patch.value.data.repositoryId, repositoryId);
+    assert.match(patch.value.data.patch, /\+after/);
+    const mcpPatch = await client.callTool({
+      name: `${toolPrefix}pr_diff`,
+      arguments: { prId: idA, version: 1, mode: "full", path: "example.txt" },
+    });
+    assert.deepEqual(mcpPatch.structuredContent, patch.value);
+    const guiPr = await globalApp.execute(
+      null,
+      { kind: "user" },
+      "gui",
+      "pr_create",
+      {
+        ...create,
+        title: "Created without a Session",
+        repositoryPath: repositoryId,
+        headCommit: headA,
+      },
+      () => {},
+    );
+    assert.ok(guiPr.ok, JSON.stringify(guiPr));
+    assert.deepEqual(guiPr.data.createdBy, { kind: "user" });
+    const guiRead = await globalApp.execute(
+      null,
+      { kind: "user" },
+      "gui",
+      "pr_get",
+      {
+        prId: guiPr.data.id,
+      },
+      () => {},
+    );
+    assert.ok(guiRead.ok);
+    assert.equal(guiRead.data.canManage, false);
+    const forbidden = await globalApp.execute(
+      null,
+      { kind: "user" },
+      "gui",
+      "pr_ci_start",
+      {
+        prId: guiPr.data.id,
+        version: 1,
+      },
+      () => {},
+    );
+    assert.ok(!forbidden.ok && forbidden.code === "PR_FORBIDDEN");
+    assert.deepEqual(changes, ["created", "created", "created"]);
+    globalApp = undefined;
+    saved = original;
+
     // 失効前に受け付けた呼び出しも、アプリケーションが効果を適用する境界では拒否する必要がある。
     const started = Promise.withResolvers<void>(),
       release = Promise.withResolvers<void>();
@@ -457,12 +797,13 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "pr_ci_start",
       "pr_ci_rerun",
       "pr_ci_rerun",
-      ...Array<string>(6).fill("pr_comment"),
+      ...Array<string>(10).fill("pr_comment"),
     ]);
   } finally {
     await client.close();
     turns.end(turn);
     await runtime.stop();
+    await worker?.client.close();
     // このテストが作成した隔離ディレクトリだけを削除する。
     await rm(directory, { recursive: true, force: true });
   }

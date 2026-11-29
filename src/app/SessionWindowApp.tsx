@@ -3152,10 +3152,7 @@ export default function AgentSessionWindowApp() {
     ) : undefined;
 
   const localPrHeaderAction =
-    !isSelectedSessionReadOnly &&
-    isSelectedWorkspaceAvailable &&
-    selectedSession.sessionKind === "default" &&
-    withmateApi ? (
+    selectedSession.sessionKind === "default" && withmateApi ? (
       <div className="session-window-control-group session-local-pr-entry">
         <button
           type="button"

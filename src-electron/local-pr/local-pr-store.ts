@@ -10,11 +10,17 @@ import { openAppDatabase } from "../storage/sqlite-connection.js";
 /** 現在の Git ref に依存しない保存項目。 */
 export type LocalPrSummary = Omit<
   LocalPrDetail,
-  "versions" | "comments" | "approval" | "currentTargetCommit"
+  | "versions"
+  | "comments"
+  | "approval"
+  | "currentTargetCommit"
+  | "repositoryId"
+  | "canManage"
 >;
 
 /** SQLite の比較・交換に使う読み取りスナップショット。公開の呼び出し元には開示しない。 */
 export type LocalPrRecord = {
+  repositoryId: string;
   revision: number;
   summary: LocalPrSummary;
   approval: LocalPrDetail["approval"];
@@ -35,15 +41,16 @@ export type LocalPrChange = {
 export type LocalPrStore = {
   /** リポジトリの PR 概要を更新日時順でページ読み取りする。版やコメントの内容は含めない。 */
   listLocalPrs(
-    repositoryId: string,
+    repositoryId: string | undefined,
     offset: number,
     limit: number,
-  ): Promise<LocalPrSummary[]>;
+  ): Promise<Array<LocalPrSummary & { repositoryId: string }>>;
   /** 同じリポジトリの PR を一貫した状態で読み、要求元に必要な場合だけ下書きを含める。 */
   readLocalPr(
-    repositoryId: string,
+    repositoryId: string | undefined,
     prId: string,
     includeDrafts: boolean,
+    draftRepositoryId?: string,
   ): Promise<LocalPrRecord | null>;
   /** レビューの概要と比較端点を固定した初版を同時に保存する。 */
   createLocalPr(
@@ -63,6 +70,7 @@ export type LocalPrStore = {
 type JsonRow = { value: string };
 /** PR の比較・交換に使う版番号と、保存済みの概要・承認の JSON 列。 */
 type PrRow = {
+  repositoryId: string;
   revision: number;
   summary_json: string;
   approval_json: string | null;
@@ -84,45 +92,57 @@ export class LocalPrStorage {
 
   /** レビューの会話や Git オブジェクトを読み込まずに、表示用の一ページを組み立てる。 */
   listLocalPrs(
-    repositoryId: string,
+    repositoryId: string | undefined,
     offset: number,
     limit: number,
-  ): LocalPrSummary[] {
+  ): Array<LocalPrSummary & { repositoryId: string }> {
     assertRuntimeTurnAdmission();
     const rows = this.db
       .prepare(
         `
-      SELECT summary_json AS value FROM local_prs_v7 WHERE repository_id=?
-      ORDER BY updated_at DESC, id LIMIT ? OFFSET ?
+        SELECT repository_id AS repositoryId, summary_json AS value FROM local_prs_v7
+        WHERE (? IS NULL OR repository_id=?)
+        ORDER BY updated_at DESC, id, repository_id LIMIT ? OFFSET ?
     `,
       )
-      .all(repositoryId, limit, offset) as JsonRow[];
-    return rows.map((row) => JSON.parse(row.value) as LocalPrSummary);
+      .all(repositoryId ?? null, repositoryId ?? null, limit, offset) as Array<
+      JsonRow & { repositoryId: string }
+    >;
+    return rows.map((row) => ({
+      ...(JSON.parse(row.value) as LocalPrSummary),
+      repositoryId: row.repositoryId,
+    }));
   }
 
   /** 版とコメントを一貫したスナップショットから読み取る。Agent 向けでは SQL の段階で下書きを除外する。 */
   readLocalPr(
-    repositoryId: string,
+    repositoryId: string | undefined,
     prId: string,
     includeDrafts: boolean,
+    draftRepositoryId = repositoryId,
   ): LocalPrRecord | null {
     return this.transaction(() => {
-      const row = this.db
+      const rows = this.db
         .prepare(
           `
-        SELECT revision, summary_json, approval_json FROM local_prs_v7 WHERE repository_id=? AND id=?
+        SELECT repository_id AS repositoryId, revision, summary_json, approval_json
+        FROM local_prs_v7 WHERE id=? AND (? IS NULL OR repository_id=?) LIMIT 2
       `,
         )
-        .get(repositoryId, prId) as PrRow | undefined;
-      // 別リポジトリの PR ID は、未知の ID と区別しない。
+        .all(prId, repositoryId ?? null, repositoryId ?? null) as PrRow[];
+      // ID が一意でない既存データを、先頭の行で代用しない。
+      if (rows.length > 1) throw new Error("The saved PR ID is ambiguous.");
+      const row = rows[0];
       if (!row) return null;
+      const includePrivate =
+        includeDrafts && draftRepositoryId === row.repositoryId;
       const versions = this.db
         .prepare(
           `
         SELECT version_json AS value FROM local_pr_versions_v7 WHERE repository_id=? AND pr_id=? ORDER BY version
       `,
         )
-        .all(repositoryId, prId) as JsonRow[];
+        .all(row.repositoryId, prId) as JsonRow[];
       const comments = this.db
         .prepare(
           `
@@ -130,8 +150,9 @@ export class LocalPrStorage {
         WHERE repository_id=? AND pr_id=? AND (? OR draft=0) ORDER BY created_at, id
       `,
         )
-        .all(repositoryId, prId, Number(includeDrafts)) as JsonRow[];
+        .all(row.repositoryId, prId, Number(includePrivate)) as JsonRow[];
       return {
+        repositoryId: row.repositoryId,
         revision: row.revision,
         summary: JSON.parse(row.summary_json) as LocalPrSummary,
         approval:

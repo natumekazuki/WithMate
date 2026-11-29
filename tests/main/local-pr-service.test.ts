@@ -25,14 +25,19 @@ import {
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
 import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
-import { enqueueLocalPrDiscussion } from "../../src-electron/local-pr/local-pr-session-bridge.js";
+import {
+  enqueueLocalPrDiscussion,
+  openLocalPrDiscussionWindow,
+} from "../../src-electron/local-pr/local-pr-session-bridge.js";
 import {
   LocalPrService,
   resolveLocalPrRepository,
   type LocalPrCoreOperation,
+  type LocalPrChangeEvent,
   type LocalPrStore,
 } from "../../src-electron/local-pr/local-pr-service.js";
 import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
+import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
 import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 
@@ -141,6 +146,7 @@ async function fixture(
   if (options.detachedTarget) git(root, "switch", "-qc", "parking");
   const repository = await resolveLocalPrRepository(source);
   const changed: string[] = [];
+  const changeEvents: LocalPrChangeEvent[] = [];
   const dbPath = path.join(folder, APP_DATABASE_V6_FILENAME);
   let storeOverride: ((store: LocalPrStore) => LocalPrStore) | undefined;
   const service = new LocalPrService({
@@ -152,8 +158,9 @@ async function fixture(
         ? (storeOverride?.(worker.stores.localPr) ?? worker.stores.localPr)
         : null,
     /** 変更通知が届いたリポジトリの識別子を保存する。 */
-    onChanged: (id) => {
+    onChanged: (id, event) => {
       changed.push(id);
+      changeEvents.push(event);
     },
   });
   /** 同じ一時 DB を新しい Worker で開き、永続化を再起動越しに確認できるようにする。 */
@@ -187,6 +194,7 @@ async function fixture(
     repository,
     service,
     changed,
+    changeEvents,
     execute,
     create,
     restart,
@@ -209,31 +217,58 @@ function tuple(
   return { prId, version, headCommit, targetCommit };
 }
 
-/** レビューで示した固定行と返信の関連を保存し、同じ PR の再提出を新しい版として扱う。 */
-test("Local PR review exposes the selected fixed range, reply, and resubmission on the same PR", async (t) => {
+/** 左右の投稿を別の Session に1件ずつ送り、受付再試行と再起動後の宛先リンクを確認する。 */
+test("Local PR posts to two sessions once and restores the recorded destinations", async (t) => {
   const f = await fixture(t);
   const { repository } = f;
-  const receivingSession = await f.stores.session.insertSession({
-    ...buildNewSession({
-      id: "fixer",
-      taskTitle: "Review Agent",
-      workspaceLabel: "Review Fixture",
-      workspacePath: f.source,
-      branch: "topic",
-      characterId: "fixture",
-      character: "Fixture",
-      characterIconPath: "",
-      characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
-      approvalMode: "on-request",
-    }),
-    model: "fixture-model",
-    reasoningEffort: "high",
-  });
-  const recipient = {
-    kind: "main",
-    sessionId: receivingSession.id,
-    incarnationId: getSessionIncarnationId(receivingSession),
-  } as const;
+  /** 同じリポジトリにある独立した受信 Session を作る。 */
+  const createRecipient = async (
+    id: string,
+    title: string,
+    parent?: string,
+  ) => {
+    const session = await f.stores.session.insertSession({
+      ...buildNewSession({
+        id,
+        taskTitle: title,
+        workspaceLabel: "Review Fixture",
+        workspacePath: f.source,
+        branch: "topic",
+        characterId: "fixture",
+        character: "Fixture",
+        characterIconPath: "",
+        characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+        approvalMode: "on-request",
+      }),
+      model: "fixture-model",
+      reasoningEffort: "high",
+      sessionRole: parent ? "executor" : "overall-coordinator",
+      ...(parent
+        ? {
+            rootSessionId: parent,
+            parentSessionId: parent,
+            createdBySessionId: parent,
+          }
+        : {}),
+    });
+    return {
+      kind: "main",
+      sessionId: id,
+      incarnationId: getSessionIncarnationId(session),
+    } as const;
+  };
+  const recipient = await createRecipient("before-reviewer", "Before Review");
+  const other = await createRecipient(
+    "after-reviewer",
+    "After Review",
+    recipient.sessionId,
+  );
+  const unrelated = await createRecipient("unrelated", "Unrelated");
+  const opened: string[] = [];
+  let unavailableSession: string | undefined;
+  let loseAck = true;
+  let loseLookup = false;
+  let rejectPreview = false;
   const store = f.stores.queue;
   const queueService = new SessionTurnQueueService({
     store,
@@ -268,24 +303,75 @@ test("Local PR review exposes the selected fixed range, reply, and resubmission 
       provider: {
         id: "codex",
         label: "Codex",
-        defaultModelId: receivingSession.model,
-        defaultReasoningEffort: receivingSession.reasoningEffort,
+        defaultModelId: "fixture-model",
+        defaultReasoningEffort: "high",
         models: [
           {
-            id: receivingSession.model,
+            id: "fixture-model",
             label: "Fixture Model",
-            reasoningEfforts: [receivingSession.reasoningEffort],
+            reasoningEfforts: ["high"],
           },
         ],
       },
     }),
-    /** 画像や文面の配送を観測するケースのため、添付解析失敗は注入しない。 */
-    preview: async () => ({ errors: [], attachments: [] }),
+    /** 宛先の送信前検査が確定失敗しても、同じ投稿をやり直せる状態を作る。 */
+    preview: async () => ({
+      errors: rejectPreview ? ["Fixture preview rejected"] : [],
+      attachments: [],
+    }),
+  });
+  let loseAgentAck = true;
+  /** このテストで呼ばれてはいけない管理操作を検出する。 */
+  const unused = () => {
+    throw new Error("Unexpected Session operation.");
+  };
+  const normalSend = new SessionManagementApplication({
+    /** 合成 Session の保存済み親子関係と世代を Worker から読み取る。 */
+    readSessionScope: (sender, selection) =>
+      f.stores.session.readSessionManagementScope(sender, selection),
+    /** PR 操作を起こした実行中の Turn を表す。 */
+    currentTurn: async () => ({ turnId: "907", receipt: null, origin: null }),
+    /** 本番の受理と同じ手順で Agent の来歴・設定を保存し、最初の応答だけを失わせる。 */
+    enqueue: async (target, input, sender, turnId, assertCurrent) => {
+      const receipt = await queue.enqueueSessionMessage(
+        input,
+        {
+          kind: "session",
+          actorKind: sender.kind,
+          actorSessionId: sender.id,
+          actorIncarnationId: sender.incarnationId,
+          actorTurnId: turnId,
+          operation: "send",
+          targetSessionId: target.id,
+          targetIncarnationId: target.incarnationId,
+        },
+        assertCurrent,
+      );
+      if (loseAgentAck) {
+        loseAgentAck = false;
+        throw new Error("Agent receipt response lost.");
+      }
+      return receipt;
+    },
+    operatingPolicy: unused,
+    getInstructions: unused,
+    setInstructions: unused,
+    crewFolder: unused,
+    directories: unused,
+    updateMetadata: unused,
+    getReceipt: unused,
+    cancelReceipt: unused,
+    stopTurn: unused,
+    steer: unused,
+    readExecution: unused,
+    coordinate: unused,
+    createChild: unused,
+    catalog: unused,
   });
   const app = new LocalPrApplication<typeof repository>({
     /** アプリケーションからの主要操作をテスト用 Git と実ストレージを持つサービスへ渡す。 */
-    core: (repo, caller, origin, operation, input) =>
-      f.service.execute(repo, caller, origin, operation, input),
+    core: (repo, caller, origin, operation, input, title) =>
+      f.service.execute(repo, caller, origin, operation, input, title),
     /** レビュー相談には CI を要求しないため、起動されたら失敗させる。 */
     ci: async () => {
       throw new Error("This review does not run CI.");
@@ -300,16 +386,56 @@ test("Local PR review exposes the selected fixed range, reply, and resubmission 
     }),
     /** 相談先の identity と PR の所属リポジトリがともに一致することを確認する。 */
     assertDiscussionTarget: async (target, ownerRepository) => {
-      assert.deepEqual(target, recipient);
       assert.equal(ownerRepository.repositoryId, repository.repositoryId);
+      const session = await f.stores.session.getSession(target.sessionId);
+      assert.ok(
+        session && getSessionIncarnationId(session) === target.incarnationId,
+      );
+      return session.taskTitle;
     },
     /** 生成したレビュー相談を、宛先を再確認しながら実際のキューへ登録する。 */
     sendDiscussion: (request, message, assertCurrent) =>
       enqueueLocalPrDiscussion(
-        queue,
+        {
+          /** 受理した後に応答だけを失い、再確認も一度だけ失敗させる。 */
+          enqueueSessionTurn: async (...args) => {
+            const accepted = await queue.enqueueSessionTurn(...args);
+            if (loseAck) {
+              loseAck = false;
+              loseLookup = true;
+              throw new Error("Receipt response lost");
+            }
+            return accepted;
+          },
+          /** 再試行では同じ要求の保存済み受付が読める。 */
+          getSessionTurnQueueReceipt: async (...args) => {
+            if (loseLookup) {
+              loseLookup = false;
+              throw new Error("Receipt lookup interrupted");
+            }
+            return queue.getSessionTurnQueueReceipt(...args);
+          },
+        },
         request,
         message,
         (target) => f.stores.session.getSession(target.sessionId),
+        assertCurrent,
+      ),
+    /** リンク操作だけが正確な保存済み宛先を開く。 */
+    openDiscussionTarget: (target, assertCurrent) =>
+      openLocalPrDiscussionWindow(
+        target,
+        async (recorded) => {
+          if (recorded.sessionId === unavailableSession) return null;
+          const live = await f.stores.session.getSession(recorded.sessionId);
+          return live &&
+            getSessionIncarnationId(live) === recorded.incarnationId
+            ? live
+            : null;
+        },
+        async (mainId) => {
+          opened.push(mainId);
+        },
         assertCurrent,
       ),
   });
@@ -320,7 +446,40 @@ test("Local PR review exposes the selected fixed range, reply, and resubmission 
     operation: T,
     input: LocalPrInput<T>,
   ) =>
-    app.execute(repository, session, origin, operation, input, () => undefined);
+    app.execute(
+      repository,
+      session,
+      origin,
+      operation,
+      input,
+      () => undefined,
+      {
+        senderTitle: "Before Review",
+        /** PR の宛先を通常送信と同じ親子認可・世代照合へ通し、受理結果まで確認する。 */
+        prepareDelivery: async (
+          { target, model, reasoningEffort },
+          requestId,
+        ) => {
+          const planned = await normalSend.prepareEnqueue(
+            { target, model, reasoningEffort, requestId },
+            {
+              actor: session,
+              /** この fixture は送信元 Turn の失効を注入しない。 */
+              assertCurrent: () => undefined,
+            },
+            async (entry) => assert.equal(entry.workspacePath, f.source),
+          );
+          return {
+            title: planned.title,
+            /** 受付喪失は成功に変換しない。 */
+            send: async (message) => {
+              await planned.send(message);
+              return null;
+            },
+          };
+        },
+      },
+    );
   const description = `## What changed\n\n${formatMarkdownImageReference(path.join(f.root, "Design Notes.png"))}`;
   const created = await execute(recipient, "agent", "pr_create", {
     title: "Review with screenshots",
@@ -338,54 +497,86 @@ test("Local PR review exposes the selected fixed range, reply, and resubmission 
     startLine: 4,
     endLine: 5,
   } as const;
-  const saved = await execute(actor, "gui", "save_draft", {
-    prId,
-    version: 1,
-    anchor,
-    body: "Cover this failure case.",
-  });
-  assert.ok(saved.ok);
-  assert.equal(saved.data.draft, true);
+  const draft = value<"save_draft">(
+    await execute(actor, "gui", "save_draft", {
+      prId,
+      version: 1,
+      body: "Old draft without a recipient.",
+    }),
+  );
   const request = {
     prId,
     version: 1,
     target: recipient,
-    commentIds: [saved.data.id],
-    message: "Please fix and resubmit.",
+    anchor,
+    body: "Cover this failure case.",
     requestId: "131cd4f2-3be4-4151-a256-c80df17145f0",
   };
-  const sent = await execute(actor, "gui", "discuss", request);
-  assert.ok(sent.ok, JSON.stringify(sent));
-  const owner = {
-    sessionId: recipient.sessionId,
-    incarnationId: recipient.incarnationId,
-  };
-  const receipt = await store.getReceipt(owner, request.requestId);
-  assert.equal(receipt?.id, sent.data.receiptId);
-  assert.equal(receipt?.state, "queued");
-  assert.equal(receipt?.accepted?.origin?.kind, "gui");
-  assert.deepEqual(await execute(actor, "gui", "discuss", request), sent);
-  assert.equal((await store.listActive(owner)).length, 1);
-  const message = receipt?.accepted?.request.userMessage ?? "";
-  assert.match(message, new RegExp(`^headCommit: "${f.head}"$`, "m"));
-  for (const [key, expected] of Object.entries(anchor)) {
-    assert.ok(
-      message.split("\n").includes(`${key}: ${JSON.stringify(expected)}`),
-      key,
-    );
-  }
-  const lines = Array.from(
-    message.matchAll(/^- Line (\d+): (.+)$/gm),
-    (match) => ({ line: Number(match[1]), text: JSON.parse(match[2]) }),
+  rejected(
+    await execute(actor, "gui", "post_comment", { ...request, body: " " }),
+    "PR_INVALID_REQUEST",
   );
+  rejected(
+    await execute(actor, "gui", "post_comment", { ...request, target: actor }),
+    "PR_POST_TARGET_NOT_SAVED",
+  );
+  rejected(
+    await execute(recipient, "agent", "post_comment", request),
+    "PR_FORBIDDEN",
+  );
+
+  // キュー受理後に応答も照会も失うと、成功は返さない。同じ ID なら保存済み受付を利用する。
+  const unknown = await execute(actor, "gui", "post_comment", request);
+  rejected(unknown, "PR_DISCUSSION_UNKNOWN", "unknown");
+  assert.match(unknown.ok ? "" : unknown.message, /Comment was posted/);
+  const sent = value<"post_comment">(
+    await execute(actor, "gui", "post_comment", request),
+  );
+  assert.equal(sent.id, request.requestId);
+  assert.deepEqual(sent.recipient, {
+    target: recipient,
+    title: "Before Review",
+  });
   assert.deepEqual(
-    lines,
-    [2, 3, 4, 5, 6, 7].map((line) => ({ line, text: `line ${line}` })),
+    value<"post_comment">(await execute(actor, "gui", "post_comment", request)),
+    sent,
   );
+  rejected(
+    await execute(actor, "gui", "post_comment", { ...request, target: other }),
+    "COMMENT_REQUEST_CONFLICT",
+  );
+  const received = await store.getReceipt(recipient, request.requestId);
+  assert.equal(received?.state, "queued");
+  assert.equal(received?.accepted?.origin?.kind, "gui");
+  assert.equal(
+    received?.accepted?.request.userMessage,
+    `Cover this failure case.\n\nLocal PR ${prId} v1 · new name.txt · Before · Lines 4–5`,
+  );
+  assert.equal((await store.listActive(recipient)).length, 1);
+  assert.equal((await store.listActive(other)).length, 0);
+
+  // Agent 側から読めるのは公開本文と元の位置まで。Session の宛先は GUI だけが持つ。
+  const published = value<"pr_get">(
+    await execute(recipient, "agent", "pr_get", { prId }),
+  );
+  const selected = published.comments.find((comment) => comment.id === sent.id);
+  assert.ok(selected?.anchor);
+  assert.deepEqual(selected.anchor, anchor);
+  assert.equal(selected.recipient, undefined);
+  const diff = value<"pr_diff">(
+    await execute(recipient, "agent", "pr_diff", {
+      prId,
+      version: selected.version,
+      mode: selected.anchor.mode,
+      path: selected.anchor.path,
+    }),
+  );
+  assert.deepEqual([diff.beforeCommit, diff.afterCommit], [f.base, f.head]);
+  assert.match(diff.patch ?? "", /^-line 4$/m);
   const reply = await execute(recipient, "agent", "pr_comment", {
     prId,
-    version: 1,
-    replyTo: saved.data.id,
+    version: selected.version,
+    replyTo: selected.id,
     body: "Test added; submitting a new version.",
   });
   assert.ok(reply.ok);
@@ -401,6 +592,125 @@ test("Local PR review exposes the selected fixed range, reply, and resubmission 
     expectedTargetCommit: f.base,
   });
   assert.ok(submitted.ok);
+  // 親で版を切り替えた後でも、先に開いていた v1・右側のコメントとして保存する。
+  const savedDraft = value<"save_draft">(
+    await execute(actor, "gui", "save_draft", {
+      prId,
+      version: 1,
+      anchor: { ...anchor, side: "after" as const, endLine: 4 },
+      body: "Check the after-side fallback.",
+    }),
+  );
+  const otherRequest = {
+    prId,
+    version: savedDraft.version,
+    anchor: savedDraft.anchor!,
+    body: savedDraft.body,
+    target: other,
+    draftId: savedDraft.id,
+    requestId: savedDraft.id,
+  };
+  assert.equal((await store.listActive(other)).length, 0);
+  rejected(
+    await execute(actor, "gui", "post_comment", {
+      ...otherRequest,
+      target: actor,
+    }),
+    "PR_POST_TARGET_NOT_SAVED",
+  );
+  assert.deepEqual(
+    value<"pr_get">(await f.execute("pr_get", { prId }, "gui")).comments.find(
+      (comment) => comment.id === savedDraft.id,
+    ),
+    savedDraft,
+  );
+  rejectPreview = true;
+  const failed = await execute(actor, "gui", "post_comment", otherRequest);
+  rejected(failed, "PR_DISCUSSION_REJECTED");
+  assert.match(failed.ok ? "" : failed.message, /Comment was posted/);
+  assert.equal((await store.listActive(other)).length, 0);
+  rejectPreview = false;
+  loseAck = true;
+  rejected(
+    await execute(actor, "gui", "post_comment", otherRequest),
+    "PR_DISCUSSION_UNKNOWN",
+    "unknown",
+  );
+  const second = value<"post_comment">(
+    await execute(actor, "gui", "post_comment", otherRequest),
+  );
+  assert.equal(second.id, savedDraft.id);
+  assert.equal(second.createdAt, savedDraft.createdAt);
+  assert.equal(second.draft, false);
+  assert.deepEqual(
+    value<"post_comment">(
+      await execute(actor, "gui", "post_comment", otherRequest),
+    ),
+    second,
+  );
+  assert.equal(
+    (await store.getReceipt(other, otherRequest.requestId))?.accepted?.request
+      .userMessage,
+    `Check the after-side fallback.\n\nLocal PR ${prId} v1 · new name.txt · After · Line 4`,
+  );
+  assert.equal((await store.listActive(other)).length, 1);
+  assert.equal((await store.listActive(recipient)).length, 1);
+  assert.deepEqual(opened, []);
+  const userReply = {
+    prId,
+    version: 1,
+    replyTo: sent.id,
+    recipient: { kind: "user" as const },
+    body: "I checked this for you.",
+    requestId: "69e5c1a7-11b6-4cc8-9b12-458bf3aa2559",
+  };
+  assert.ok((await execute(recipient, "agent", "pr_comment", userReply)).ok);
+  assert.ok((await execute(recipient, "agent", "pr_comment", userReply)).ok);
+  assert.equal((await store.listActive(other)).length, 1);
+  assert.equal((await store.listActive(recipient)).length, 1);
+  const sessionReply = {
+    ...userReply,
+    body: "Please check the same location, B.",
+    requestId: "b8a4f417-4484-4cb4-a023-6bed992b5ef8",
+    recipient: {
+      kind: "session" as const,
+      target: other,
+      model: "fixture-model",
+      reasoningEffort: "high",
+    },
+  };
+  // 世代違い・親子でない宛先・親→子の設定不足は、PR 保存前に拒否する。
+  for (const invalid of [
+    { ...sessionReply.recipient, target: { ...other, incarnationId: "stale" } },
+    { ...sessionReply.recipient, target: unrelated },
+    { ...sessionReply.recipient, model: undefined },
+  ]) {
+    rejected(
+      await execute(recipient, "agent", "pr_comment", {
+        ...sessionReply,
+        recipient: invalid,
+      }),
+      "PR_DISCUSSION_TARGET",
+    );
+  }
+  assert.equal(await store.getReceipt(other, sessionReply.requestId), null);
+  const lost = await execute(recipient, "agent", "pr_comment", sessionReply);
+  rejected(lost, "PR_DISCUSSION_UNKNOWN", "unknown");
+  assert.ok((await execute(recipient, "agent", "pr_comment", sessionReply)).ok);
+  const agentReceipt = await store.getReceipt(other, sessionReply.requestId);
+  assert.equal(agentReceipt?.accepted?.origin?.kind, "session");
+  assert.equal(
+    agentReceipt?.accepted?.origin?.actorSessionId,
+    recipient.sessionId,
+  );
+  assert.equal(agentReceipt?.accepted?.origin?.actorTurnId, "907");
+  assert.equal(
+    agentReceipt?.accepted?.request.userMessage,
+    `Please check the same location, B.\n\nLocal PR ${prId} v1 · new name.txt · Before · Lines 4–5`,
+  );
+  assert.equal((await store.listActive(other)).length, 2);
+  assert.equal((await store.listActive(recipient)).length, 1);
+  assert.equal((await store.listActive(unrelated)).length, 0);
   const pins = tuple(
     prId,
     submitted.data.versions.find((v) => v.version === 2)!,
@@ -417,19 +727,88 @@ test("Local PR review exposes the selected fixed range, reply, and resubmission 
   await queueService.close();
   await f.restart();
   assert.equal(
-    (await f.stores.queue.getReceipt(owner, request.requestId))?.id,
-    sent.data.receiptId,
+    (await f.stores.queue.getReceipt(recipient, request.requestId))?.id,
+    received?.id,
   );
   const result = value<"pr_get">(await f.execute("pr_get", { prId }, "gui"));
+  const publicView = value<"pr_get">(
+    await f.service.execute(null, { kind: "user" }, "gui", "pr_get", { prId }),
+  );
+  assert.equal(publicView.repositoryId, f.repository.repositoryId);
+  assert.equal(publicView.canManage, false);
+  assert.equal(
+    publicView.comments.some((comment) => comment.draft),
+    false,
+  );
+  assert.ok(publicView.comments.some((comment) => comment.id === sent.id));
   assert.equal(result.description, description);
   assert.equal(result.approval?.headCommit, newHead);
   assert.equal(
-    result.comments.find((comment) => comment.id === saved.data.id)?.draft,
-    false,
+    result.comments.filter((comment) => comment.recipient).length,
+    5,
+  );
+  const toUser = result.comments.find(
+    (comment) => comment.id === userReply.requestId,
+  );
+  assert.deepEqual(toUser?.recipient, { kind: "user" });
+  assert.equal(toUser?.senderTitle, "Before Review");
+  assert.deepEqual(
+    result.comments.find((comment) => comment.id === sessionReply.requestId)
+      ?.recipient,
+    { target: other, title: "After Review" },
   );
   assert.equal(
-    result.comments.find((comment) => comment.id === reply.data.id)?.replyTo,
-    saved.data.id,
+    result.comments.find((comment) => comment.id === draft.id)?.draft,
+    true,
+  );
+  assert.deepEqual(
+    result.comments.find((comment) => comment.id === reply.data.id)?.recipient,
+    { kind: "user" },
+  );
+  assert.equal(
+    result.comments.filter((comment) => comment.id === savedDraft.id).length,
+    1,
+  );
+  /** Session 非依存の同じウィンドウ入口で、公開済みの宛先だけに移動する。 */
+  const navigate = (commentId: string) =>
+    app.execute(
+      null,
+      { kind: "user" },
+      "gui",
+      "open_comment_session",
+      { prId, commentId },
+      () => {},
+    );
+  const view = await app.execute(
+    null,
+    { kind: "user" },
+    "gui",
+    "pr_get",
+    { prId },
+    () => {},
+  );
+  assert.ok(view.ok && view.data.canManage === false);
+  assert.deepEqual(opened, []);
+  const queueCounts = await Promise.all([
+    f.stores.queue.listActive(recipient),
+    f.stores.queue.listActive(other),
+  ]);
+  const firstLink = await navigate(sent.id);
+  const secondLink = await navigate(second.id);
+  assert.ok(firstLink.ok && secondLink.ok);
+  assert.deepEqual(opened, ["before-reviewer", "after-reviewer"]);
+  const legacyLink = await navigate(draft.id);
+  assert.ok(!legacyLink.ok && legacyLink.code === "PR_DISCUSSION_TARGET");
+  unavailableSession = recipient.sessionId;
+  const unavailable = await navigate(sent.id);
+  assert.ok(!unavailable.ok && unavailable.code === "PR_DISCUSSION_TARGET");
+  assert.deepEqual(opened, ["before-reviewer", "after-reviewer"]);
+  assert.deepEqual(
+    await Promise.all([
+      f.stores.queue.listActive(recipient),
+      f.stores.queue.listActive(other),
+    ]),
+    queueCounts,
   );
 });
 
@@ -618,12 +997,21 @@ test("Local PR rejects stale approval, dirty or locked checkout, and merges clea
     }),
   );
   assert.equal(submitted.latestVersion, 2);
+  assert.ok(
+    f.changeEvents.some(
+      (event) =>
+        event.kind === "submitted" &&
+        event.pr.id === pr.id &&
+        event.pr.latestVersion === 2,
+    ),
+  );
   assert.equal(submitted.approval, null);
   assert.equal(submitted.versions[1].mergeBaseCommit, f.base);
   const increment = value<"pr_diff">(
     await f.execute("pr_diff", { prId: pr.id, version: 2, mode: "previous" }),
   );
   assert.deepEqual(increment, {
+    repositoryId: f.repository.repositoryId,
     beforeCommit: f.head,
     afterCommit: f.head,
     files: [],

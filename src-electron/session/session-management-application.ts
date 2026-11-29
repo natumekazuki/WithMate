@@ -202,6 +202,102 @@ export class SessionManagementApplication {
   /** 保存済みの関係と現在の実行を使う依存を受け取る。公開入力ごとの処理は execute で分ける。 */
   constructor(readonly deps: SessionManagementApplicationDeps) {}
 
+  /** 他の保存処理を挟む送信でも、開始前と配送直前に同じ通常送信の条件を適用する。 */
+  async prepareEnqueue(
+    input: Omit<SessionOperationRequest<"enqueue">, "message">,
+    context: SessionManagementContext,
+    validateDestination: (target: RelatedSession) => Promise<void>,
+  ): Promise<{
+    title: string;
+    /** 当初と同じ宛先・起点で通常のキューに受け付ける。 */
+    send(message: string): Promise<unknown>;
+  }> {
+    /** 現行の保存主体・対象・実行を読み、必要な機能固有の境界も確認する。 */
+    const resolve = async () => {
+      const { actor, target } = await this.deps.readSessionScope(
+        context.actor,
+        { target: input.target },
+      );
+      context.assertCurrent();
+      if (!actor || !matchesRelatedSession(actor, context.actor))
+        throw new SessionManagementError(
+          "SESSION_ACTOR_UNAVAILABLE",
+          "The bound actor no longer exists.",
+        );
+      if (!target || !matchesRelatedSession(target, input.target))
+        throw new SessionManagementError(
+          "SESSION_REPLACED",
+          "The exact target Session is unavailable.",
+        );
+      const turnId = await this.authorizeEnqueue(
+        actor,
+        target,
+        input,
+        context.assertCurrent,
+      );
+      await validateDestination(target);
+      context.assertCurrent();
+      return { actor, target, turnId };
+    };
+    const first = await resolve();
+    return {
+      title: first.target.title,
+      /** 別の Turn へ付け替えず、認可済みの投稿を通常の受付所有者へ渡す。 */
+      send: async (message) => {
+        const { actor, target, turnId } = await resolve();
+        if (turnId !== first.turnId)
+          throw new SessionManagementError(
+            "SESSION_TURN_UNAVAILABLE",
+            "The initiating WithMate Turn changed.",
+          );
+        return this.deps.enqueue(
+          target,
+          { ...input, message },
+          actor,
+          turnId,
+          context.assertCurrent,
+        );
+      },
+    };
+  }
+
+  /** 通常送信を直接の親子と現行の実行に限定し、子宛ての実行設定を要求する。 */
+  private async authorizeEnqueue(
+    actor: RelatedSession,
+    destination: RelatedSession,
+    input: Pick<
+      SessionOperationRequest<"enqueue">,
+      "model" | "reasoningEffort"
+    >,
+    assertCurrent: () => void,
+  ): Promise<string> {
+    try {
+      assertDirectSessionSend(actor, destination);
+    } catch {
+      throw new SessionManagementError(
+        "SESSION_FORBIDDEN",
+        "Messages require actual direct parent-child Sessions.",
+      );
+    }
+    if (
+      destination.parentSessionId === actor.id &&
+      (input.model === undefined || input.reasoningEffort === undefined)
+    ) {
+      throw new SessionManagementError(
+        "SESSION_INVALID_REQUEST",
+        "Parent-to-child messages require model and reasoningEffort (use an empty string for no Depth).",
+      );
+    }
+    const current = await this.deps.currentTurn(actor);
+    assertCurrent();
+    if (!current.turnId)
+      throw new SessionManagementError(
+        "SESSION_TURN_UNAVAILABLE",
+        "The actor has no current saved WithMate Turn.",
+      );
+    return current.turnId;
+  }
+
   /** 公開入力を検証して保存済みの主体と対象を照合し、操作別の関係・現在性を確認してから担当処理へ渡す。 */
   async execute(
     operation: Exclude<SessionOperation, LocalPrAgentOperation>,
@@ -499,37 +595,19 @@ export class SessionManagementApplication {
       case "enqueue": {
         const input = parsed.data as SessionOperationRequest<"enqueue">;
         const destination = target(input.target);
-        try {
-          assertDirectSessionSend(actor, destination);
-        } catch {
-          throw new SessionManagementError(
-            "SESSION_FORBIDDEN",
-            "Messages require actual direct parent-child Sessions.",
-          );
-        }
-        if (
-          destination.parentSessionId === actor.id &&
-          (input.model === undefined || input.reasoningEffort === undefined)
-        ) {
-          throw new SessionManagementError(
-            "SESSION_INVALID_REQUEST",
-            "Parent-to-child messages require model and reasoningEffort (use an empty string for no Depth).",
-          );
-        }
-        const current = await this.deps.currentTurn(actor);
-        context.assertCurrent();
-        if (!current.turnId)
-          throw new SessionManagementError(
-            "SESSION_TURN_UNAVAILABLE",
-            "The actor has no current saved WithMate Turn.",
-          );
+        const turnId = await this.authorizeEnqueue(
+          actor,
+          destination,
+          input,
+          context.assertCurrent,
+        );
         return {
           ok: true,
           receipt: await this.deps.enqueue(
             destination,
             input,
             actor,
-            current.turnId,
+            turnId,
             context.assertCurrent,
           ),
         };

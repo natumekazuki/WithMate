@@ -688,6 +688,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
     };
     const submission = {
       id: prId,
+      repositoryId: "C:/fixture/repo/.git",
       targetBranch,
       sourceBranch: null,
       title: "Review",
@@ -741,6 +742,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_list: { data: { entries: [submission], hasMore: false } },
       pr_branches: {
         data: {
+          repositoryId: submission.repositoryId,
           branches: [{ ref: targetBranch, commit: targetCommit }],
           head: headCommit,
           headBranch: null,
@@ -752,6 +754,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_close: { data: { ...detail, state: "closed" } },
       pr_diff: {
         data: {
+          repositoryId: submission.repositoryId,
           beforeCommit: targetCommit,
           afterCommit: headCommit,
           files: [],
