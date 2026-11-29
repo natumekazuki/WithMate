@@ -29,6 +29,7 @@ import {
   type LocalPrVersion,
   type LocalPrCiRun,
 } from "../../src-shared/local-pr/local-pr-contract.js";
+import { isLocalPrCiRead } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import {
   assertRuntimeTurnAdmission,
   runWithoutRuntimeTurnAdmission,
@@ -38,12 +39,13 @@ import {
   prepareLocalPrCiCheckout,
   readLocalPrCiDefinition,
 } from "./local-pr-ci-definition.js";
+import { resolveSavedLocalPrGitDirectory } from "./local-pr-git.js";
 import { runLocalPrCiShell } from "./local-pr-ci-process.js";
 
 /** CI の操作は、GUI と Agent で共通の操作契約に従う。 */
 export type LocalPrCiOperation = Extract<LocalPrOperation, `pr_ci_${string}`>;
 /** 実行履歴を分離するリポジトリ ID と、固定版をコピー元から取得するためのワークスペース。 */
-type Repository = { repositoryId: string; workspacePath: string };
+type Repository = { repositoryId: string; workspacePath?: string };
 /** CI の管理ディレクトリの基準パスと、PR ごとの実行状態の変更通知。 */
 type Options = {
   userDataPath: string;
@@ -91,13 +93,20 @@ export class LocalPrCiService {
 
   /** 保存済みの実行中レコードを復旧する。前回のアプリ起動時に保存された PID にはシグナルを送らない。 */
   initialize(): Promise<void> {
-    return (this.initialization ??= this.loadRecords());
+    return (this.initialization ??= this.loadRecords().catch(
+      (error: unknown) => {
+        this.initialization = undefined;
+        this.records.clear();
+        throw error;
+      },
+    ));
   }
 
   /** 新規実行を拒否し、実行中の処理を中断し、終了を確認してからアプリの後処理に進む。 */
   async shutdown(): Promise<void> {
     this.accepting = false;
-    await this.initialize();
+    if (!this.initialization) return;
+    await this.initialization;
     const current = [...this.active.values()];
     for (const task of current) this.requestStop(task, "interrupted");
     const completed = await Promise.race([
@@ -138,20 +147,22 @@ export class LocalPrCiService {
         return failure("invalid_input", "Unknown CI operation.");
       }
       const parsed = localPrAgentInput[operation].safeParse(input);
+      const reading = isLocalPrCiRead(operation);
+      const workspacePath = repository.workspacePath;
       if (
         !parsed.success ||
         parsed.data.prId !== prId ||
         parsed.data.version !== version.version ||
         !localPrVersionSchema.safeParse(version).success ||
         !repository.repositoryId ||
-        !isAbsolute(repository.workspacePath)
+        (!reading && (!workspacePath || !isAbsolute(workspacePath)))
       ) {
         return failure(
           "invalid_input",
           "The CI operation does not match the resolved PR version.",
         );
       }
-      await this.initialize();
+      if (!reading) await this.initialize();
       if (!this.accepting)
         return failure("ci_unavailable", "Local PR CI is shutting down.");
       /** リポジトリ・PR・提出版と固定コミットがすべて一致する履歴だけを対象にする。 */
@@ -167,16 +178,25 @@ export class LocalPrCiService {
         return ok(
           (
             await readLocalPrCiDefinition(
-              repository.workspacePath,
+              await resolveSavedLocalPrGitDirectory(repository.repositoryId),
               version.headCommit,
             )
           ).definition,
         );
+      const initializing = this.initialization;
+      const records = initializing
+        ? (await initializing, this.records)
+        : await this.readHistory();
       if (operation === "pr_ci_list")
         return ok({
-          runs: [...this.records.values()]
+          runs: [...records.values()]
             .filter(matches)
-            .map(({ run }) => run)
+            // このプロセスで実行を所有していない記録は中断と表示するが、この閲覧では保存しない。
+            .map(({ run }) =>
+              !initializing && run.state === "running"
+                ? interruptedRun(run, null)
+                : run,
+            )
             .sort((a, b) => b.startedAt.localeCompare(a.startedAt)),
         });
 
@@ -184,7 +204,7 @@ export class LocalPrCiService {
         "runId" in parsed.data && typeof parsed.data.runId === "string"
           ? parsed.data.runId
           : undefined;
-      const previous = runId ? this.records.get(runId) : undefined;
+      const previous = runId ? records.get(runId) : undefined;
       if (runId && (!previous || !matches(previous)))
         return failure(
           "ci_run_not_found",
@@ -220,8 +240,10 @@ export class LocalPrCiService {
         return ok(this.records.get(previous.run.id)!.run);
       }
 
+      if (!workspacePath)
+        return failure("invalid_input", "CI execution requires a workspace.");
       const { definition, commands } = await readLocalPrCiDefinition(
-        repository.workspacePath,
+        workspacePath,
         version.headCommit,
       );
       if (!commands)
@@ -268,7 +290,7 @@ export class LocalPrCiService {
       assertRuntimeTurnAdmission();
       effect = "unknown";
       const { saved, run } = runWithoutRuntimeTurnAdmission(() =>
-        this.start(record, repository.workspacePath, commands),
+        this.start(record, workspacePath, commands),
       );
       await saved;
       return ok(run);
@@ -283,7 +305,33 @@ export class LocalPrCiService {
     await directory(this.root);
     await directory(this.history);
     if (process.platform !== "win32") await directory(this.work);
-    for (const entry of await readdir(this.history, { withFileTypes: true })) {
+    for (const record of (await this.readHistory()).values()) {
+      if (record.run.state === "running") {
+        record.run = interruptedRun(record.run, new Date().toISOString());
+        await this.save(record);
+      }
+      this.records.set(record.run.id, record);
+    }
+  }
+
+  /** 読むだけなら履歴ディレクトリを作らず、以前の実行状態も書き換えない。 */
+  private async readHistory(): Promise<Map<string, RecordEntry>> {
+    const records = new Map<string, RecordEntry>();
+    for (const path of [this.root, this.history]) {
+      const info = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return null;
+        throw error;
+      });
+      if (!info) return records;
+      if (!info.isDirectory()) throw new Error("Invalid managed CI directory.");
+    }
+    const entries = await readdir(this.history, { withFileTypes: true }).catch(
+      (error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return [];
+        throw error;
+      },
+    );
+    for (const entry of entries) {
       if (!entry.isDirectory() || !z.uuid().safeParse(entry.name).success)
         continue;
       const path = this.runPath(entry.name, "run.json");
@@ -299,17 +347,9 @@ export class LocalPrCiService {
       );
       if (record.run.id !== entry.name)
         throw new Error("Managed CI record does not match its location.");
-      if (record.run.state === "running") {
-        record.run = {
-          ...record.run,
-          state: "interrupted",
-          finishedAt: new Date().toISOString(),
-          error: "The application stopped before the CI result was confirmed.",
-        };
-        await this.save(record);
-      }
-      this.records.set(record.run.id, record);
+      records.set(record.run.id, record);
     }
+    return records;
   }
 
   /** Git の準備やリポジトリに対するコマンドの実行より先に、永続化された予約を公開する。 */
@@ -523,6 +563,19 @@ async function directory(path: string): Promise<void> {
   });
   if (!(await lstat(path)).isDirectory())
     throw new Error("Invalid managed CI directory.");
+}
+
+/** 起動前の実行は所有するプロセスがないため中断扱いにし、閲覧時は未知の終了時刻を補完しない。 */
+function interruptedRun(
+  run: LocalPrCiRun,
+  finishedAt: string | null,
+): LocalPrCiRun {
+  return {
+    ...run,
+    state: "interrupted",
+    finishedAt,
+    error: "The application stopped before the CI result was confirmed.",
+  };
 }
 
 /** 境界での失敗を共通の Local PR の結果に変換する。 */

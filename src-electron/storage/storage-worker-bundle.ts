@@ -144,6 +144,7 @@ const STORE_METHODS = {
     "admit",
     "verifySourceDisplayPosition",
     "getReceipt",
+    "readStoredReceipt",
     "getReceiptById",
     "listActive",
     "listReceipts",

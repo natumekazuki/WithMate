@@ -14,17 +14,44 @@ import {
 } from "../app/main-session-turn-queue-facade.js";
 import { failure } from "./local-pr-application.js";
 
+/** 保存済みのコメント ID と同じ要求 ID を既存の Session 受付へ渡す。 */
+export type LocalPrDiscussionTarget = Pick<
+  LocalPrInput<"post_comment">,
+  "target" | "requestId"
+>;
+/** 通常の Session キューが確定した受付を表す。 */
+export type LocalPrDiscussionReceipt =
+  | { ok: true; data: { receiptId: string } }
+  | Extract<LocalPrResult<"post_comment">, { ok: false }>;
+
+/** 保存先の正確な世代を確認してから、読み取り専用の Window 移動だけを実行する。 */
+export async function openLocalPrDiscussionWindow(
+  target: SessionTarget,
+  readCurrentTarget: (target: SessionTarget) => Promise<Session | null>,
+  openWindow: (
+    mainSessionId: string,
+    auxiliarySessionId?: string,
+  ) => Promise<unknown>,
+  assertCurrent: () => void | Promise<void>,
+): Promise<void> {
+  if (!(await readCurrentTarget(target)))
+    throw new Error("The recorded Session is no longer available.");
+  await assertCurrent();
+  if (target.kind === "main") await openWindow(target.sessionId);
+  else await openWindow(target.mainSessionId, target.sessionId);
+}
+
 /** 組み立てた議論を、既存の GUI Turn の受付経路と受領記録の契約に従って送信する。 */
 export async function enqueueLocalPrDiscussion(
   queue: Pick<
     MainSessionTurnQueueFacade,
     "enqueueSessionTurn" | "getSessionTurnQueueReceipt"
   >,
-  input: LocalPrInput<"discuss">,
+  input: LocalPrDiscussionTarget,
   message: string,
   readCurrentTarget: (target: SessionTarget) => Promise<Session | null>,
   assertCurrent: () => void | Promise<void>,
-): Promise<LocalPrResult<"discuss">> {
+): Promise<LocalPrDiscussionReceipt> {
   const { sessionId, incarnationId } = input.target;
   await assertCurrent();
   const session = await readCurrentTarget(input.target);
@@ -41,7 +68,7 @@ export async function enqueueLocalPrDiscussion(
 
   // 結果が不明な場合は元の要求 ID で照合する。暗黙に二つ目の Turn を開始しない。
   /** 元の要求 ID を使って受理済みの結果を探し、別の送信内容に紐付く ID なら衝突を返す。 */
-  const receipt = async (): Promise<LocalPrResult<"discuss"> | null> => {
+  const receipt = async (): Promise<LocalPrDiscussionReceipt | null> => {
     const previous = await queue.getSessionTurnQueueReceipt(
       sessionId,
       input.requestId,

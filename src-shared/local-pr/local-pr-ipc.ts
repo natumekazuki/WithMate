@@ -37,6 +37,7 @@ export const LOCAL_PR_READ_IMAGE_CHUNK = "withmate:local-pr:read-image-chunk";
 /** 画像添付を識別する空でない対象を受け取る。 */
 export const localPrImageInput = z.strictObject({
   target: z.string().trim().min(1).max(32768),
+  prId: z.uuid().optional(),
 });
 /** 画像の対象に加え、取得するバイト範囲と、事前に照会した版を要求する。 */
 export const localPrImageChunkInput = localPrImageInput.extend({

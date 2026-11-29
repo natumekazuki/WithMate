@@ -55,8 +55,20 @@ export class WindowEntryLoader {
   }
 
   /** リポジトリや実行主体の識別情報を URL に渡さず、隔離された PR renderer を読み込む。 */
-  async loadLocalPrEntry(window: WindowLike): Promise<void> {
-    await this.load(window, "local-pr.html", "");
+  async loadLocalPrEntry(
+    window: WindowLike,
+    commentEditor = false,
+    prId?: string,
+  ): Promise<void> {
+    await this.load(
+      window,
+      "local-pr.html",
+      commentEditor
+        ? "?mode=comment"
+        : prId
+          ? `?prId=${encodeURIComponent(prId)}`
+          : "",
+    );
   }
 
   /** Session ページを開き、指定された Main と Auxiliary の表示先をクエリで渡す。 */

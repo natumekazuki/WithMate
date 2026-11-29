@@ -1,6 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
+  localPrActorSchema,
   localPrGuiInput,
+  type LocalPrActor,
   type LocalPrComment,
   type LocalPrData,
   type LocalPrDetail,
@@ -9,10 +12,6 @@ import {
   type LocalPrResult,
   type LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
-import {
-  sessionTargetSchema,
-  type SessionTarget,
-} from "../../src-shared/session/session-target.js";
 import {
   assertRuntimeTurnAdmission,
   runWithoutRuntimeTurnAdmission,
@@ -35,6 +34,7 @@ import {
   localPrGit,
   readLocalPrBranch,
   resolveLocalPrRepository,
+  resolveSavedLocalPrGitDirectory,
   runLocalPrGit,
   validateLocalPrBranch,
   verifyLocalPrCommit,
@@ -57,30 +57,50 @@ export type { LocalPrStore } from "./local-pr-store.js";
 /** PR の中核が担う操作。CI と Session への振り分けは含まない。 */
 export type LocalPrCoreOperation = Exclude<
   LocalPrOperation,
-  `pr_ci_${string}` | "session_choices" | "discuss"
+  | `pr_ci_${string}`
+  | "session_choices"
+  | "open_comment_session"
+  | `${"open" | "get" | "close"}_comment_editor`
 >;
 /** 共通入力スキーマで検証した操作名と、その操作固有の入力の組。 */
 type CoreRequest = {
   [K in LocalPrCoreOperation]: { operation: K; input: LocalPrInput<K> };
 }[LocalPrCoreOperation];
+/** 一覧・ID 閲覧を処理した後に、実際の Git 操作へ渡す要求。 */
+type GitCoreRequest = Exclude<
+  CoreRequest,
+  { operation: "pr_list" | "pr_get" | "pr_diff" }
+>;
 /** 下書きや承認などの GUI 限定操作を区別するための要求元。 */
 type Origin = "agent" | "gui";
 /** 開いている PR の版・元コミット・先コミットをまとめて確認する承認入力。 */
 type ApprovalTuple = LocalPrInput<"approve">;
 /** 保存するコメントまたは返信の本文と、対象位置を指定する入力。 */
 type CommentInput = LocalPrInput<"pr_comment">;
+/** 認可済みの宛先と、投稿時点の送信者表示。GUI リクエストからは受け取らない。 */
+export type LocalPrCommentDispatch = Required<
+  Pick<LocalPrComment, "recipient">
+> &
+  Pick<LocalPrComment, "senderTitle"> & { recoverOnly?: true };
 /** リポジトリ単位で直列化された要求に使う、捕捉済みの保存先・主体と再検証の手続き。 */
 type Execution = {
   store: LocalPrStore;
   repository: LocalPrRepository;
-  actor: SessionTarget;
+  actor: LocalPrActor;
   origin: Origin;
+  /** アプリケーション境界で認可した、確定済みの投稿先。 */
+  commentDispatch?: LocalPrCommentDispatch;
   /** 保存効果を記録する Worker の世代が、操作開始時から変わっていないか確認する。 */
   assertOwner(): void;
   /** ストア世代に加え、Agent の操作なら開始した Turn が現在も有効か確認する。 */
   guard(): void;
 };
 
+/** 確定した変更と再取得だけが必要な場合を区別する、Main 内部のイベント。 */
+export type LocalPrChangeEvent =
+  | { kind: "created" | "submitted"; pr: LocalPrSummary }
+  | { kind: "state"; pr: LocalPrSummary }
+  | { kind: "updated" | "invalidated" };
 /** 現在有効な SQLite Worker と、リポジトリ単位の UI 更新通知を提供する。 */
 export type LocalPrServiceDeps = {
   /** 現在のストレージ Worker の Local PR 操作を取得する。利用できなければ null。 */
@@ -88,7 +108,7 @@ export type LocalPrServiceDeps = {
   /** 遅延処理中に Worker が置き換わったか照合するため、現在の所有者を取得する。 */
   getActiveOwner(): object | null;
   /** 指定のリポジトリに関する PR の変更を、ウィンドウが再取得できるよう知らせる。 */
-  onChanged(repositoryId: string): void;
+  onChanged(repositoryId: string, event: LocalPrChangeEvent): void;
 };
 
 const operations = new Set<LocalPrCoreOperation>([
@@ -100,6 +120,7 @@ const operations = new Set<LocalPrCoreOperation>([
   "pr_close",
   "pr_diff",
   "pr_comment",
+  "post_comment",
   "pr_merge",
   "approve",
   "revoke",
@@ -108,6 +129,7 @@ const operations = new Set<LocalPrCoreOperation>([
   "publish_drafts",
 ]);
 const guiOnly = new Set<LocalPrCoreOperation>([
+  "post_comment",
   "approve",
   "revoke",
   "save_draft",
@@ -125,12 +147,23 @@ const readOnly = new Set<LocalPrCoreOperation>([
 function detail(
   record: LocalPrRecord,
   currentTargetCommit: string | null,
+  origin: Origin,
 ): LocalPrDetail {
   return {
     ...record.summary,
+    repositoryId: record.repositoryId,
     approval: record.approval,
     versions: record.versions,
-    comments: record.comments,
+    comments:
+      origin === "gui"
+        ? record.comments
+        : record.comments.map(
+            ({
+              recipient: _recipient,
+              senderTitle: _senderTitle,
+              ...comment
+            }) => comment,
+          ),
     currentTargetCommit,
   };
 }
@@ -221,11 +254,12 @@ export class LocalPrService {
 
   /** 信頼できない入力を検証し、信頼された呼び出し元が解決したリポジトリと実行主体だけを使う。 */
   async execute<T extends LocalPrCoreOperation>(
-    repository: LocalPrRepository,
-    actor: SessionTarget,
+    repository: LocalPrRepository | null,
+    actor: LocalPrActor,
     origin: Origin,
     operation: T,
     input: unknown,
+    commentDispatch?: LocalPrCommentDispatch,
   ): Promise<LocalPrResult<T>> {
     try {
       if (!operations.has(operation))
@@ -240,8 +274,12 @@ export class LocalPrService {
         );
       }
       const parsed = localPrGuiInput[operation].safeParse(input);
-      const identity = sessionTargetSchema.safeParse(actor);
-      if (!parsed.success || !identity.success)
+      const identity = localPrActorSchema.safeParse(actor);
+      if (
+        !parsed.success ||
+        !identity.success ||
+        (origin === "agent" && identity.data.kind === "user")
+      )
         throw new LocalPrError(
           "INVALID_REQUEST",
           "The Local PR request is invalid.",
@@ -266,12 +304,109 @@ export class LocalPrService {
         assertOwner();
         if (origin === "agent") assertRuntimeTurnAdmission();
       };
-      const data = await this.serial(repository.repositoryId, async () => {
+      const request = { operation, input: parsed.data } as CoreRequest;
+      guard();
+      if (request.operation === "pr_list") {
+        const limit = request.input.limit ?? 50;
+        const entries = await store.listLocalPrs(
+          request.input.repositoryId,
+          request.input.offset ?? 0,
+          limit + 1,
+        );
         guard();
-        const live = await resolveLocalPrRepository(repository.workspacePath);
+        return {
+          ok: true,
+          data: {
+            entries: entries.slice(0, limit),
+            hasMore: entries.length > limit,
+          } as LocalPrData<T>,
+        };
+      }
+      if (request.operation === "pr_get" || request.operation === "pr_diff") {
+        const record = await store.readLocalPr(
+          undefined,
+          request.input.prId,
+          origin === "gui",
+          repository?.repositoryId,
+        );
+        if (!record)
+          throw new LocalPrError(
+            "PR_NOT_FOUND",
+            "The Local PR does not exist.",
+          );
+        guard();
+        const root = await resolveSavedLocalPrGitDirectory(
+          record.repositoryId,
+        ).catch(() => null);
+        if (request.operation === "pr_diff") {
+          if (!root)
+            throw new LocalPrError(
+              "PR_REPOSITORY_UNAVAILABLE",
+              "The saved Git repository is unavailable.",
+            );
+          const diff = await readLocalPrDiff(
+            root,
+            record.versions,
+            request.input,
+          );
+          guard();
+          return {
+            ok: true,
+            data: {
+              ...diff,
+              repositoryId: record.repositoryId,
+            } as LocalPrData<T>,
+          };
+        }
+        const result = detail(
+          record,
+          root
+            ? await readLocalPrBranch(root, record.summary.targetBranch)
+            : null,
+          origin,
+        );
+        guard();
+        return {
+          ok: true,
+          data: {
+            ...result,
+            ...(origin === "gui"
+              ? { canManage: repository?.repositoryId === record.repositoryId }
+              : {}),
+          } as LocalPrData<T>,
+        };
+      }
+      // 作成・ブランチ選択はローカル Git 入力を選べる。CI や既存 PR の変更ではこの指定を受け取らない。
+      const explicit =
+        request.operation === "pr_create" || request.operation === "pr_branches"
+          ? request.input.repositoryPath
+          : undefined;
+      const selected = explicit
+        ? await resolveLocalPrRepository(explicit, true).catch(
+            (error: unknown) => {
+              throw new LocalPrError(
+                "PR_REPOSITORY_UNAVAILABLE",
+                error instanceof Error
+                  ? error.message
+                  : "The selected Git repository is unavailable.",
+              );
+            },
+          )
+        : repository;
+      if (!selected)
+        throw new LocalPrError(
+          "PR_REPOSITORY_UNAVAILABLE",
+          "Select a local Git repository.",
+        );
+      const data = await this.serial(selected.repositoryId, async () => {
+        guard();
+        const live = await resolveLocalPrRepository(
+          selected.workspacePath,
+          explicit !== undefined,
+        );
         if (
-          live.repositoryId !== repository.repositoryId ||
-          live.root !== repository.root
+          live.repositoryId !== selected.repositoryId ||
+          live.root !== selected.root
         ) {
           throw new LocalPrError(
             "REPOSITORY_CHANGED",
@@ -285,10 +420,11 @@ export class LocalPrService {
             repository: live,
             actor: identity.data,
             origin,
+            commentDispatch,
             assertOwner,
             guard,
           },
-          { operation, input: parsed.data } as CoreRequest,
+          request,
         );
         // 完了した変更には副作用があるが、失効した読み取り結果を呼び出し元に返してはならない。
         if (readOnly.has(operation)) guard();
@@ -345,23 +481,12 @@ export class LocalPrService {
   /** 対象リポジトリについて捕捉した一つのストレージに、読み取りと変更を振り分ける。 */
   private async perform(
     ctx: Execution,
-    request: CoreRequest,
+    request: GitCoreRequest,
   ): Promise<LocalPrData<LocalPrCoreOperation>> {
     const { root, repositoryId } = ctx.repository;
     const { operation, input } = request;
-    if (operation === "pr_list") {
-      const limit = input.limit ?? 50;
-      const entries = await ctx.store.listLocalPrs(
-        repositoryId,
-        input.offset ?? 0,
-        limit + 1,
-      );
-      return {
-        entries: entries.slice(0, limit),
-        hasMore: entries.length > limit,
-      };
-    }
-    if (operation === "pr_branches") return this.branches(root);
+    if (operation === "pr_branches")
+      return { ...(await this.branches(root)), repositoryId };
     if (operation === "pr_create") return this.create(ctx, input);
 
     // Agent の操作には、公開された返信を介しても下書きを返さない。
@@ -377,13 +502,6 @@ export class LocalPrService {
         "The Local PR does not exist in this repository.",
       );
     switch (operation) {
-      case "pr_get":
-        return detail(
-          record,
-          await readLocalPrBranch(root, record.summary.targetBranch),
-        );
-      case "pr_diff":
-        return readLocalPrDiff(root, record.versions, input);
       case "pr_submit":
         return this.submit(ctx, record, input);
       case "pr_close": {
@@ -398,20 +516,56 @@ export class LocalPrService {
           updatedAt: new Date().toISOString(),
         } as const;
         await this.save(ctx, record, { summary, approval: null });
-        return detail({ ...record, summary, approval: null }, current);
+        return detail(
+          { ...record, summary, approval: null },
+          current,
+          ctx.origin,
+        );
       }
       case "approve":
       case "revoke":
         return this.approval(ctx, record, input, operation);
       case "pr_merge":
         return this.merge(ctx, record, input);
-      case "pr_comment":
+      case "post_comment":
+        return this.postComment(
+          ctx,
+          record,
+          input,
+          input.requestId,
+          input.draftId,
+        );
+      case "pr_comment": {
+        // 互換入力の新規 Agent 返信は、配送なしのユーザー宛てとして保存する。
+        const legacyReply =
+          ctx.origin === "agent" && input.replyTo
+            ? {
+                recipient: { kind: "user" as const },
+                senderTitle: ctx.commentDispatch?.senderTitle,
+              }
+            : undefined;
+        const {
+          recipient: _recipient,
+          senderTitle: _senderTitle,
+          ...published
+        } = input.recipient && input.requestId
+          ? await this.postComment(ctx, record, input, input.requestId)
+          : await this.comment(
+              ctx,
+              record,
+              input,
+              false,
+              undefined,
+              legacyReply,
+            );
+        return published;
+      }
       case "save_draft":
         return this.comment(
           ctx,
           record,
           input,
-          operation === "save_draft",
+          true,
           "commentId" in input ? input.commentId : undefined,
         );
       case "discard_draft":
@@ -446,7 +600,9 @@ export class LocalPrService {
   }
 
   /** ローカルコミットだけを列挙し、まだコミットがないブランチも含めて、所有ワークスペースの HEAD を特定する。 */
-  private async branches(root: string): Promise<LocalPrData<"pr_branches">> {
+  private async branches(
+    root: string,
+  ): Promise<Omit<LocalPrData<"pr_branches">, "repositoryId">> {
     const [refs, head, headBranch] = await Promise.all([
       localPrGit(root, [
         "for-each-ref",
@@ -522,9 +678,10 @@ export class LocalPrService {
       if (failure.effect === "unknown") this.changed(ctx);
       throw failure;
     }
-    this.changed(ctx);
+    this.changed(ctx, { kind: "created", pr: summary });
     return detail(
       {
+        repositoryId,
         revision: 1,
         summary,
         approval: null,
@@ -532,6 +689,7 @@ export class LocalPrService {
         comments: [],
       },
       version.targetCommit,
+      ctx.origin,
     );
   }
 
@@ -572,6 +730,7 @@ export class LocalPrService {
         versions: [...record.versions, version],
       },
       version.targetCommit,
+      ctx.origin,
     );
   }
 
@@ -670,7 +829,7 @@ export class LocalPrService {
         ? { ...input, approvedAt: summary.updatedAt }
         : null;
     await this.save(ctx, record, { summary, approval });
-    return detail({ ...record, summary, approval }, current);
+    return detail({ ...record, summary, approval }, current, ctx.origin);
   }
 
   /** GUI 承認の組と Git のマージ先を、アプリケーションの同じ直列化の範囲内で検証する。 */
@@ -735,7 +894,65 @@ export class LocalPrService {
         "unknown",
       );
     }
-    return detail({ ...record, summary }, mergedCommit);
+    return detail({ ...record, summary }, mergedCommit, ctx.origin);
+  }
+
+  /** 同じ投稿 ID では同じコメントを返し、宛先・本文・対象を変えた再利用を拒否する。 */
+  private async postComment(
+    ctx: Execution,
+    record: LocalPrRecord,
+    input: CommentInput,
+    requestId: string,
+    draftId?: string,
+  ): Promise<LocalPrComment> {
+    const dispatch = ctx.commentDispatch;
+    if (!dispatch)
+      throw new LocalPrError(
+        "PR_DISCUSSION_TARGET",
+        "Choose an authorized recipient.",
+      );
+    const author = ctx.origin === "gui" ? { kind: "user" } : ctx.actor;
+    const target =
+      "target" in dispatch.recipient ? dispatch.recipient.target : null;
+    const previous = record.comments.find(
+      (comment) => comment.id === requestId,
+    );
+    if (previous && !(draftId && previous.draft)) {
+      // requestId はコメントそのものの ID でもある。公開済み行を再書き込みしない。
+      const previousTarget =
+        previous.recipient && "target" in previous.recipient
+          ? previous.recipient.target
+          : null;
+      if (
+        !isDeepStrictEqual(previous.author, author) ||
+        previous.draft ||
+        !previous.recipient ||
+        !isDeepStrictEqual(previousTarget, target) ||
+        previous.body !== input.body ||
+        previous.version !== input.version ||
+        previous.replyTo !== (input.replyTo ?? null) ||
+        (input.anchor !== undefined &&
+          !sameAnchor(previous.anchor, input.anchor)) ||
+        (!input.replyTo &&
+          input.anchor === undefined &&
+          previous.anchor !== null)
+      )
+        throw new LocalPrError(
+          "COMMENT_REQUEST_CONFLICT",
+          "This post ID belongs to a different comment.",
+        );
+      return previous;
+    }
+    if (dispatch.recoverOnly)
+      throw new LocalPrError(
+        "PR_POST_NOT_FOUND",
+        "No saved post matches this request.",
+      );
+    // 開始時の宛先を履歴に残し、後の改名や再作成で別の Session へ付け替えない。
+    return this.comment(ctx, record, input, false, draftId, {
+      id: requestId,
+      ...dispatch,
+    });
   }
 
   /** コメントを保存する前に、公開された返信先と、後から変わらない下書きの位置を解決する。 */
@@ -745,6 +962,7 @@ export class LocalPrService {
     input: CommentInput,
     draft: boolean,
     commentId?: string,
+    post?: LocalPrCommentDispatch & { id?: string },
   ): Promise<LocalPrComment> {
     const prior = commentId ? this.requireDraft(record, commentId) : null;
     localPrVersion(record.versions, input.version);
@@ -794,7 +1012,7 @@ export class LocalPrService {
       ? record.summary
       : { ...record.summary, updatedAt: stamp };
     const comment: LocalPrComment = {
-      id: prior?.id ?? randomUUID(),
+      id: post?.id ?? prior?.id ?? randomUUID(),
       version: input.version,
       anchor,
       replyTo,
@@ -803,6 +1021,10 @@ export class LocalPrService {
       draft,
       createdAt: prior?.createdAt ?? stamp,
       updatedAt: stamp,
+      ...(post ? { recipient: post.recipient } : {}),
+      ...(post?.senderTitle !== undefined
+        ? { senderTitle: post.senderTitle }
+        : {}),
     };
     await this.save(ctx, record, {
       summary,
@@ -857,13 +1079,24 @@ export class LocalPrService {
         "PR_CHANGED",
         "The PR changed while this operation was running. Refresh it and try again.",
       );
-    this.changed(ctx);
+    this.changed(
+      ctx,
+      change.version
+        ? { kind: "submitted", pr: change.summary }
+        : change.summary.state !== record.summary.state
+          ? { kind: "state", pr: change.summary }
+          : { kind: "updated" },
+    );
   }
 
   /** ウィンドウ通知の失敗を理由に、確定済みの書き込みを拒否として扱わない。 */
-  private changed(ctx: Execution): void {
+  private changed(
+    ctx: Execution,
+    event: LocalPrChangeEvent = { kind: "invalidated" },
+  ): void {
     try {
-      this.deps.onChanged(ctx.repository.repositoryId);
+      ctx.assertOwner();
+      this.deps.onChanged(ctx.repository.repositoryId, event);
     } catch (error) {
       // 開き直すか再読み込みすれば、Git と SQLite の正本の状態を取得できる。
       console.warn("Local PR change notification failed", error);

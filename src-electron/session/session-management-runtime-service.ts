@@ -150,6 +150,23 @@ export class SessionManagementRuntimeService {
           "The captured binding or provider Turn ended.",
         );
     };
+    /** PR コメントからの明示配送には、実行中の PR 権限に加えて通常送信の権限も必要。 */
+    const assertEnqueueCurrent = () => {
+      assertCurrent();
+      const send = this.deps.bindingRegistry.resolve(
+        request.bindingReference,
+        sessionAgentRuntimeOperation("enqueue"),
+      );
+      if (
+        !send.ok ||
+        send.binding.bindingId !== binding.bindingId ||
+        send.binding.executionGeneration !== binding.executionGeneration
+      )
+        throw new SessionManagementError(
+          "SESSION_FORBIDDEN",
+          "The bound Agent cannot send Session messages.",
+        );
+    };
     const isInstructions =
       operation === "get_instructions" || operation === "set_instructions";
     try {
@@ -173,6 +190,15 @@ export class SessionManagementRuntimeService {
                 providerId: admission.handle.providerId,
                 executionOptions: admission.handle.executionOptions,
                 assertCurrent,
+                /** 通常送信と同じ認可で確定した宛先だけを PR の配送に使う。 */
+                prepareSessionEnqueue: (input, validateDestination) => {
+                  assertEnqueueCurrent();
+                  return this.deps.application.prepareEnqueue(
+                    input,
+                    { actor: actor.data, assertCurrent: assertEnqueueCurrent },
+                    validateDestination,
+                  );
+                },
               },
               /** Local PR の認可に使う保存済み関係を特定の対象について読み、一覧は取得しない。 */
               readSavedScope: (target) =>

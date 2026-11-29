@@ -7,6 +7,7 @@ import {
   mkdtemp,
   readFile,
   readdir,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -72,7 +73,10 @@ async function fixture(t: TestContext, minimumDataPathLength = 0) {
   git(original, "commit", "-m", "base");
   const base = git(original, "rev-parse", "HEAD");
   git(original, "worktree", "add", "-b", "fixture", workspace);
-  const repository = { repositoryId: "repo fixture", workspacePath: workspace };
+  const repository = {
+    repositoryId: await realpath(join(original, ".git")),
+    workspacePath: workspace,
+  };
   const prId = randomUUID();
   const statuses: string[] = [];
   const service = new LocalPrCiService({

@@ -7,7 +7,7 @@ import type {
 import { gitUtf8, LocalPrError, localPrGit } from "./local-pr-git.js";
 
 /** 提出版の比較端点、変更ファイル一覧と要求時のパッチを返す公開結果。 */
-type Diff = LocalPrData<"pr_diff">;
+type Diff = Omit<LocalPrData<"pr_diff">, "repositoryId">;
 /** 変更一覧の一ファイル。リネームの場合は元パスも含む。 */
 type File = Diff["files"][number];
 /** コメントが対象とする比較方法、ファイルの側、必要に応じた行範囲。 */

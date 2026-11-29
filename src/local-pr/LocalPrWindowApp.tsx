@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,13 +10,16 @@ import {
   type ReactNode,
 } from "react";
 import { ChatDockSplitter } from "../chat/chat-window.js";
-import { ComposerIcon } from "../chat/composer/composer-icon.js";
-import { CharacterAvatar } from "../ui/ui-utils.js";
 import {
   commentThreads,
+  formatAnchor,
   isSameSession,
   unifiedReviewRows,
 } from "./local-pr-review.js";
+import {
+  parseUnifiedDiff,
+  type UnifiedDiffContentRow,
+} from "../../src-shared/file-explorer/unified-diff.js";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type {
   LocalPrComment,
@@ -26,6 +30,7 @@ import type {
   LocalPrWindowApi,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import { localPrCommitSchema } from "../../src-shared/local-pr/local-pr-contract.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { ButtonContent } from "../ui/button-content.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
@@ -41,8 +46,6 @@ type Mode = "full" | "previous";
 type Tab = "overview" | "changes" | "checks";
 /** 操作が作用しなかったことが確定している失敗と、結果不明の失敗を区別する。 */
 type Failure = { message: string; effect: "none" | "unknown" };
-/** Agent へ送るレビューの対象コメントと版、および任意の初期メッセージ。 */
-type OpenReview = { commentIds: string[]; version: number; message?: string };
 
 const prStateLabels: Record<LocalPrDetail["state"], string> = {
   open: "Open",
@@ -82,7 +85,6 @@ const comparisonLabels: Record<Mode, string> = {
   full: "Full",
   previous: "Previous",
 };
-const sideLabels = { before: "Before", after: "After" } as const;
 const dateTimeFormatter = new Intl.DateTimeFormat("en", {
   dateStyle: "medium",
   timeStyle: "short",
@@ -212,11 +214,18 @@ function ActionButton({
   );
 }
 
-/** PR 専用の作業画面。所有元の Window がリポジトリに紐付いた API を供給する。 */
-export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
+/** 全 repo を表示し、Home や通知から開いたときは指定 PR を選択する。 */
+export default function LocalPrWindowApp({
+  api,
+  initialPrId = null,
+}: {
+  api: LocalPrWindowApi;
+  initialPrId?: string | null;
+}) {
   const [revision, setRevision] = useState(0);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialPrId);
+  const [repositoryFilter, setRepositoryFilter] = useState("");
   const [version, setVersion] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
   const [anchorComment, setAnchorComment] = useState<LocalPrComment | null>(
@@ -224,19 +233,12 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
   );
   const [creating, setCreating] = useState(false);
   const [listExpanded, setListExpanded] = useState(true);
-  const [listWidth, setListWidth] = useState(272);
+  const [listWidth, setListWidth] = useState<number>();
   const listDragStart = useRef(272);
+  const listPane = useRef<HTMLElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
   const [failure, setFailure] = useState<Failure | null>(null);
   const [busy, setBusy] = useState(false);
-  const [review, setReview] = useState<OpenReview | null>(null);
-  const [delivery, setDelivery] = useState<{
-    prId: string;
-    title: string;
-  } | null>(null);
-  const [uncertainDiscussions, setUncertainDiscussions] = useState<
-    Record<string, LocalPrInput<"discuss">>
-  >({});
   const listLoad = useCallback(async () => {
     const entries: LocalPrData<"pr_list">["entries"] = [];
     let offset = 0;
@@ -252,6 +254,9 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
     }
   }, [api]);
   const list = useRead("list", listLoad, revision);
+  const repositories = [
+    ...new Set(list.data?.entries.map((item) => item.repositoryId) ?? []),
+  ];
   const detailLoad = useCallback(
     () =>
       selected
@@ -261,16 +266,15 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
   );
   const detail = useRead(selected ?? "none", detailLoad, revision);
   const pr = detail.data;
-  const pendingReview = pr ? uncertainDiscussions[pr.id] : undefined;
   const agentNamesLoad = useCallback(
     () =>
-      selected
+      selected && pr && pr.canManage !== false
         ? api.execute("session_choices", {})
         : Promise.resolve({
             ok: true as const,
             data: { sessions: [], hasMore: false },
           }),
-    [api, selected],
+    [api, selected, pr],
   );
   const agentNames = useRead(selected ?? "none", agentNamesLoad, revision);
   /** 世代まで一致する送信先候補から表示名を引き、見つからなければ名前を推測しない。 */
@@ -307,45 +311,12 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
         return null;
       } finally {
         setBusy(false);
-        refresh();
-      }
-    },
-    [api, refresh],
-  );
-  const discuss = useCallback(
-    async (input: LocalPrInput<"discuss">) => {
-      setBusy(true);
-      setFailure(null);
-      try {
-        const result = await api.execute("discuss", input);
-        if (!result.ok) {
-          setFailure(result);
-          if (result.effect === "unknown")
-            setUncertainDiscussions((items) => ({
-              ...items,
-              [input.prId]: input,
-            }));
-          else
-            setUncertainDiscussions((items) => {
-              const next = { ...items };
-              delete next[input.prId];
-              return next;
-            });
-          return false;
-        }
-        setUncertainDiscussions((items) => {
-          const next = { ...items };
-          delete next[input.prId];
-          return next;
-        });
-        return true;
-      } catch (error) {
-        setFailure({ message: String(error), effect: "unknown" });
-        setUncertainDiscussions((items) => ({ ...items, [input.prId]: input }));
-        return false;
-      } finally {
-        setBusy(false);
-        refresh();
+        // Window を開くだけの操作は PR を変更しない。
+        if (
+          operation !== "open_comment_editor" &&
+          operation !== "open_comment_session"
+        )
+          refresh();
       }
     },
     [api, refresh],
@@ -357,31 +328,21 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
     setSelected(id);
     setVersion(null);
     setAnchorComment(null);
-    setReview(null);
     setTab("overview");
-  }
-
-  /** 送信確認を開く。前回結果が不明なら、新しい選択より元の版とコメント集合を優先する。 */
-  function startReview(
-    commentIds: string[],
-    reviewVersion: number,
-    message?: string,
-  ) {
-    setFailure(null);
-    setReview({
-      commentIds: pendingReview?.commentIds ?? commentIds,
-      version: pendingReview?.version ?? reviewVersion,
-      message,
-    });
   }
 
   return (
     <div
       ref={workspace}
       className={`page-shell session-page local-pr-app${listExpanded ? "" : " is-list-collapsed"}`}
-      style={{ "--local-pr-list-width": `${listWidth}px` } as CSSProperties}
+      style={
+        listWidth === undefined
+          ? undefined
+          : ({ "--local-pr-list-width": `${listWidth}px` } as CSSProperties)
+      }
     >
       <aside
+        ref={listPane}
         id="local-pr-list"
         className="local-pr-list"
         aria-label="Pull Requests"
@@ -395,7 +356,6 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
               onClick={() => {
                 setCreating(true);
                 setSelected(null);
-                setReview(null);
                 setTab("overview");
               }}
             >
@@ -417,20 +377,42 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
             </button>
           </div>
         </header>
-        <div className="local-pr-list-items">
-          {list.data?.entries.map((item) => (
-            <button
-              className="local-pr-list-item"
-              aria-current={selected === item.id ? "true" : undefined}
-              key={item.id}
-              onClick={() => selectPr(item.id)}
+        {repositories.length > 0 && (
+          <label className="local-pr-list-toolbar">
+            Repository
+            <select
+              value={repositoryFilter}
+              onChange={(event) => setRepositoryFilter(event.target.value)}
             >
-              <strong>{item.title}</strong>
-              <span>
-                {prStateLabels[item.state]} · v{item.latestVersion}
-              </span>
-            </button>
-          ))}
+              <option value="">All Repositories</option>
+              {repositories.map((repositoryId) => (
+                <option key={repositoryId} value={repositoryId}>
+                  {repositoryId}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <div className="local-pr-list-items">
+          {list.data?.entries
+            .filter(
+              (item) =>
+                !repositoryFilter || item.repositoryId === repositoryFilter,
+            )
+            .map((item) => (
+              <button
+                className="local-pr-list-item"
+                aria-current={selected === item.id ? "true" : undefined}
+                key={item.id}
+                onClick={() => selectPr(item.id)}
+              >
+                <strong>{item.title}</strong>
+                <small title={item.repositoryId}>{item.repositoryId}</small>
+                <span>
+                  {prStateLabels[item.state]} · v{item.latestVersion}
+                </span>
+              </button>
+            ))}
         </div>
         <div className="local-pr-list-feedback">
           <ReadState state={list} retry={refresh} />
@@ -453,7 +435,8 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
         }
         onTogglePanel={() => setListExpanded((expanded) => !expanded)}
         onPointerDown={() => {
-          listDragStart.current = listWidth;
+          listDragStart.current =
+            listPane.current?.clientWidth ?? listWidth ?? 272;
         }}
         onDrag={(_event, delta) => {
           if (listExpanded)
@@ -474,7 +457,8 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
           )
             return;
           event.preventDefault();
-          setListWidth((width) =>
+          const width = listPane.current?.clientWidth ?? listWidth ?? 272;
+          setListWidth(
             Math.max(
               160,
               Math.min(
@@ -506,6 +490,9 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
                 <header className="local-pr-header">
                   <div className="local-pr-heading">
                     <h2>{pr.title}</h2>
+                    <p>
+                      <code title={pr.repositoryId}>{pr.repositoryId}</code>
+                    </p>
                     <p className="local-pr-pr-meta">
                       <span className="local-pr-status" data-state={pr.state}>
                         {prStateLabels[pr.state]}
@@ -556,46 +543,6 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
                     </button>
                   ))}
                 </nav>
-                {delivery?.prId === pr.id && (
-                  <div className="local-pr-delivery" role="status">
-                    <span>Review queued for {delivery.title}.</span>
-                    <button onClick={() => setDelivery(null)}>Dismiss</button>
-                  </div>
-                )}
-                {pendingReview && !review && (
-                  <div className="local-pr-delivery" role="status">
-                    <span>Review delivery not confirmed.</span>
-                    <button
-                      disabled={busy}
-                      onClick={() =>
-                        startReview(
-                          pendingReview.commentIds,
-                          pendingReview.version,
-                        )
-                      }
-                    >
-                      Review Pending Send
-                    </button>
-                  </div>
-                )}
-                {review && (
-                  <SendReview
-                    key={`review:${pr.id}:${review.version}`}
-                    api={api}
-                    pr={pr}
-                    selection={review}
-                    pending={pendingReview}
-                    failure={failure}
-                    busy={busy || detail.loading || !!detail.error}
-                    nameAgent={nameAgent}
-                    send={discuss}
-                    onCancel={() => setReview(null)}
-                    onSent={(title) => {
-                      setReview(null);
-                      setDelivery({ prId: pr.id, title });
-                    }}
-                  />
-                )}
                 {tab === "overview" && (
                   <Overview
                     key={`overview:${pr.id}`}
@@ -605,7 +552,6 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
                     revision={revision}
                     run={run}
                     busy={busy || detail.loading || !!detail.error}
-                    openReview={startReview}
                     nameAgent={nameAgent}
                     onSubmitted={() => setVersion(null)}
                     openAnchor={(comment) => {
@@ -625,10 +571,6 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
                     refresh={refresh}
                     run={run}
                     busy={busy || detail.loading || !!detail.error}
-                    openReview={(commentIds, message) =>
-                      startReview(commentIds, currentVersion.version, message)
-                    }
-                    nameAgent={nameAgent}
                     initialComment={
                       anchorComment?.version === currentVersion.version
                         ? anchorComment
@@ -646,6 +588,7 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
                     refresh={refresh}
                     run={run}
                     busy={busy}
+                    canManage={pr.canManage !== false}
                   />
                 )}
               </>
@@ -655,7 +598,7 @@ export default function LocalPrWindowApp({ api }: { api: LocalPrWindowApi }) {
           list.data && <div className="local-pr-scroll local-pr-empty" />
         )}
         <div className="local-pr-main-feedback">
-          {failure && !review && (
+          {failure && (
             <div className="app-notification error local-pr-error" role="alert">
               {failure.message}
               {failure.effect === "unknown" &&
@@ -682,8 +625,6 @@ function Changes({
   run,
   busy,
   initialComment,
-  openReview,
-  nameAgent,
 }: {
   api: LocalPrWindowApi;
   pr: LocalPrDetail;
@@ -693,19 +634,22 @@ function Changes({
   run: Run;
   busy: boolean;
   initialComment: LocalPrComment | null;
-  openReview: (ids: string[], message?: string) => void;
-  nameAgent: (target: SessionTarget) => string;
 }) {
   const [mode, setMode] = useState<Mode>(
     initialComment?.anchor?.mode ?? "full",
   );
   const [selectedPath, setPath] = useState(initialComment?.anchor?.path ?? "");
+  const [view, setView] = useState<"unified" | "split">("unified");
+  const [filesExpanded, setFilesExpanded] = useState(true);
+  const [filesWidth, setFilesWidth] = useState<number>();
+  const filesDragStart = useRef(220);
+  const reader = useRef<HTMLDivElement>(null);
+  const filesPane = useRef<HTMLElement>(null);
   const [draftAnchor, setDraftAnchor] = useState<NonNullable<
     LocalPrComment["anchor"]
   > | null>(null);
   const [rangeOrigin, setRangeOrigin] = useState<number | null>(null);
   const [rangeError, setRangeError] = useState(false);
-  const [body, setBody] = useState("");
   const filesLoad = useCallback(
     () => api.execute("pr_diff", { prId: pr.id, version, mode }),
     [api, pr.id, version, mode],
@@ -726,8 +670,13 @@ function Changes({
     revision,
   );
   const rows = useMemo(
-    () => (patch.data?.patch ? unifiedReviewRows(patch.data.patch) : []),
-    [patch.data],
+    () =>
+      !patch.data?.patch
+        ? []
+        : view === "split"
+          ? parseUnifiedDiff(patch.data.patch).rows
+          : unifiedReviewRows(patch.data.patch),
+    [patch.data, view],
   );
   const lineNumbers = useMemo(() => {
     const before = new Set<number>();
@@ -741,14 +690,39 @@ function Changes({
   }, [rows]);
   const codeRef = useRef<HTMLDivElement>(null);
   const anchorMoved = useRef(false);
+  const rowScope = JSON.stringify([pr.id, version, mode, path, view]);
+  const getItemKey = useCallback(
+    (index: number) => `${rowScope}:${index}`,
+    [rowScope],
+  );
   const virtualRows = useVirtualizer({
     count: rows.length,
+    getItemKey,
     /** 差分行の仮想表示に、現在のコード領域のスクロールを使う。 */
     getScrollElement: () => codeRef.current,
     /** 差分行の描画前に用いる1行の高さの見積もり。 */
     estimateSize: () => 19,
     overscan: 20,
   });
+  useLayoutEffect(() => {
+    if (codeRef.current) codeRef.current.scrollTop = 0;
+  }, [pr.id, version, mode, path]);
+  useLayoutEffect(() => {
+    const code = codeRef.current;
+    const Observer = code?.ownerDocument.defaultView?.ResizeObserver;
+    if (!code || !Observer) return;
+    let width = code.clientWidth;
+    const observer = new Observer(() => {
+      const nextWidth = code.clientWidth;
+      if (width === nextWidth) return;
+      width = nextWidth;
+      virtualRows.measure();
+      for (const row of code.querySelectorAll<HTMLElement>("[data-index]"))
+        virtualRows.resizeItem(Number(row.dataset.index), row.offsetHeight);
+    });
+    observer.observe(code);
+    return () => observer.disconnect();
+  }, [path, virtualRows]);
   useEffect(() => {
     if (
       anchorMoved.current ||
@@ -777,9 +751,6 @@ function Changes({
       comment.anchor?.path === path &&
       comment.anchor.mode === mode,
   );
-  const drafts = pr.comments.filter(
-    (comment) => comment.version === version && comment.draft,
-  );
   const authorComments = new Map<string, number>();
   for (const comment of fileComments) {
     const anchor = comment.anchor;
@@ -807,10 +778,85 @@ function Changes({
     }
     setRangeError(false);
     setRangeOrigin(first);
-    setDraftAnchor({ mode, path, side, startLine, endLine });
+    const anchor = { mode, path, side, startLine, endLine };
+    setDraftAnchor(anchor);
+    return anchor;
   }
+  const selectedRange =
+    draftAnchor?.path === path && draftAnchor.mode === mode
+      ? draftAnchor
+      : null;
+
+  /** 画面内の選択は変更できるが、Window へ渡した位置はその後更新しない。 */
+  function openEditor(anchor: NonNullable<LocalPrComment["anchor"]>) {
+    if (pr.canManage === false) return;
+    return run("open_comment_editor", { prId: pr.id, version, anchor });
+  }
+
+  /** 追加・削除で存在しない側はボタンを作らず、実在する行だけを対象にする。 */
+  function renderLineNumber(
+    row: UnifiedDiffContentRow,
+    side: "before" | "after",
+  ) {
+    const number = side === "before" ? row.leftNumber : row.rightNumber;
+    if (number == null) return <span aria-hidden="true" />;
+    const notes = authorComments.get(`${side}:${number}`) ?? 0;
+    const label = `Select ${side} line ${number}`;
+    const selected =
+      selectedRange?.side === side &&
+      selectedRange.startLine !== null &&
+      selectedRange.endLine !== null &&
+      number >= selectedRange.startLine &&
+      number <= selectedRange.endLine;
+    return (
+      <button
+        type="button"
+        className="local-pr-line-number"
+        aria-label={label}
+        title={`${label} (Shift to extend selection)`}
+        data-has-comment={notes ? "true" : undefined}
+        aria-pressed={!!selected}
+        disabled={busy || pr.canManage === false}
+        onClick={(event) => selectLine(side, number, event.shiftKey)}
+        onDoubleClick={(event) => {
+          const anchor = selectLine(side, number, event.shiftKey);
+          if (anchor) void openEditor(anchor);
+        }}
+      >
+        {number}
+      </button>
+    );
+  }
+
+  /** 左右とも同じ行の高さとスクロールを共有し、片側の実在する行の本文だけを表示する。 */
+  function renderSplitSide(
+    row: UnifiedDiffContentRow,
+    side: "before" | "after",
+    highlighted: boolean,
+  ) {
+    const text = side === "before" ? row.leftText : row.rightText;
+    const changed = side === "before" ? "delete" : "add";
+    return (
+      <div
+        key={side}
+        className={`local-pr-split-side${text !== undefined && (row.kind === changed || row.kind === "modify") ? ` local-pr-row-${changed}` : ""}${highlighted ? " local-pr-row-anchor" : ""}`}
+      >
+        {renderLineNumber(row, side)}
+        {text !== undefined && <pre>{text}</pre>}
+      </div>
+    );
+  }
+
   return (
-    <div className="local-pr-changes local-pr-reader">
+    <div
+      ref={reader}
+      className={`local-pr-changes local-pr-reader${filesExpanded ? "" : " is-files-collapsed"}`}
+      style={
+        filesWidth === undefined
+          ? undefined
+          : ({ "--local-pr-files-width": `${filesWidth}px` } as CSSProperties)
+      }
+    >
       <header className="local-pr-reader-toolbar">
         <div
           className="session-file-preview-segmented"
@@ -839,6 +885,26 @@ function Changes({
             Since Previous
           </button>
         </div>
+        <div
+          className="session-file-preview-segmented"
+          role="group"
+          aria-label="Diff Layout"
+        >
+          <button
+            className={view === "unified" ? "is-active" : undefined}
+            aria-pressed={view === "unified"}
+            onClick={() => setView("unified")}
+          >
+            Unified
+          </button>
+          <button
+            className={view === "split" ? "is-active" : undefined}
+            aria-pressed={view === "split"}
+            onClick={() => setView("split")}
+          >
+            Split
+          </button>
+        </div>
         <div className="local-pr-actions local-pr-diff-actions">
           {files.data && (
             <code className="local-pr-revision-range">
@@ -846,18 +912,15 @@ function Changes({
               {files.data.afterCommit.slice(0, 12)}
             </code>
           )}
-          <button
-            className={drafts.length ? "local-pr-primary" : undefined}
-            disabled={busy}
-            onClick={() =>
-              openReview(drafts.slice(0, 50).map((comment) => comment.id))
-            }
-          >
-            {drafts.length ? `Send Review (${drafts.length})` : "Send to Agent"}
-          </button>
         </div>
       </header>
-      <aside className="local-pr-files" aria-label="Changed Files">
+      <aside
+        ref={filesPane}
+        className="local-pr-files"
+        id="local-pr-changed-files"
+        aria-label="Changed Files"
+        hidden={!filesExpanded}
+      >
         <ReadState state={files} retry={refresh} />
         {files.data?.files.map((file) => (
           <button
@@ -875,34 +938,93 @@ function Changes({
           </button>
         ))}
       </aside>
+      <ChatDockSplitter
+        edge="left"
+        className="local-pr-files-splitter"
+        isPanelExpanded={filesExpanded}
+        ariaControls="local-pr-changed-files"
+        ariaLabel={
+          filesExpanded ? "Collapse Changed Files" : "Expand Changed Files"
+        }
+        title={
+          filesExpanded ? "Collapse Changed Files" : "Expand Changed Files"
+        }
+        onTogglePanel={() => setFilesExpanded((expanded) => !expanded)}
+        onPointerDown={() => {
+          filesDragStart.current = filesPane.current?.clientWidth ?? 220;
+        }}
+        onDrag={(_event, delta) => {
+          if (filesExpanded)
+            setFilesWidth(
+              Math.max(
+                116,
+                Math.min(
+                  filesDragStart.current + delta.x,
+                  reader.current?.clientWidth ?? 600,
+                ),
+              ),
+            );
+        }}
+        onKeyDown={(event) => {
+          if (
+            !filesExpanded ||
+            (event.key !== "ArrowLeft" && event.key !== "ArrowRight")
+          )
+            return;
+          event.preventDefault();
+          const width = filesPane.current?.clientWidth ?? 220;
+          setFilesWidth(
+            Math.max(116, width + (event.key === "ArrowRight" ? 16 : -16)),
+          );
+        }}
+      />
       <section className="local-pr-diff local-pr-reader-content">
         {path ? (
           <>
             <div className="local-pr-file-toolbar">
               <h3>{path}</h3>
               <button
-                disabled={busy || !selectedFile}
-                onClick={() => {
-                  setRangeError(false);
-                  setDraftAnchor({
-                    mode,
-                    path,
-                    side: selectedFile?.kind === "deleted" ? "before" : "after",
-                    startLine: null,
-                    endLine: null,
-                  });
-                }}
+                disabled={
+                  busy ||
+                  pr.canManage === false ||
+                  !selectedFile ||
+                  (!!selectedRange && rangeError)
+                }
+                onClick={() =>
+                  void openEditor(
+                    selectedRange ?? {
+                      mode,
+                      path,
+                      side:
+                        selectedFile?.kind === "deleted" ? "before" : "after",
+                      startLine: null,
+                      endLine: null,
+                    },
+                  )
+                }
               >
-                Comment on File
+                {selectedRange
+                  ? selectedRange.startLine === selectedRange.endLine
+                    ? "Comment on Line"
+                    : "Comment on Lines"
+                  : "Comment on File"}
               </button>
             </div>
+            {selectedRange && rangeError && (
+              <p role="status" className="local-pr-warning">
+                Select a range without gaps in the diff.
+              </p>
+            )}
             <ReadState state={patch} retry={refresh} />
+            {view === "split" && (
+              <div className="local-pr-split-heading">
+                <span>Before</span>
+                <span>After</span>
+              </div>
+            )}
             <div
               ref={codeRef}
-              className="local-pr-code"
-              style={{
-                height: `min(55vh, ${Math.max(80, virtualRows.getTotalSize())}px)`,
-              }}
+              className={`local-pr-code${view === "split" ? " is-split" : ""}`}
               tabIndex={0}
               aria-label={`Diff for ${path}`}
             >
@@ -926,7 +1048,7 @@ function Changes({
                         </span>
                       </div>
                     );
-                  const anchor = draftAnchor ?? initialComment?.anchor;
+                  const anchor = selectedRange ?? initialComment?.anchor;
                   const line =
                     anchor?.side === "before"
                       ? row.leftNumber
@@ -950,11 +1072,13 @@ function Changes({
                           ? "true"
                           : undefined
                       }
-                      className={`local-pr-code-row local-pr-row-${row.kind}${matched ? " local-pr-row-anchor" : ""}`}
+                      className={`local-pr-code-row${view === "split" ? " local-pr-split-row" : ` local-pr-row-${row.kind}`}${matched && view === "unified" ? " local-pr-row-anchor" : ""}`}
                       style={{ transform: `translateY(${item.start}px)` }}
                       onDoubleClick={(event) => {
                         if (
                           busy ||
+                          pr.canManage === false ||
+                          view === "split" ||
                           (event.target instanceof window.Element &&
                             event.target.closest("button"))
                         )
@@ -962,43 +1086,36 @@ function Changes({
                         const side = row.kind === "delete" ? "before" : "after";
                         const number =
                           side === "before" ? row.leftNumber : row.rightNumber;
-                        if (number != null)
-                          selectLine(side, number, event.shiftKey);
+                        if (number != null) {
+                          const selected = selectLine(
+                            side,
+                            number,
+                            event.shiftKey,
+                          );
+                          if (selected) void openEditor(selected);
+                        }
                       }}
                     >
-                      {(["before", "after"] as const).map((side) => {
-                        const number =
-                          side === "before" ? row.leftNumber : row.rightNumber;
-                        if (number == null) return <span key={side} />;
-                        const notes =
-                          authorComments.get(`${side}:${number}`) ?? 0;
-                        const label = `Comment on ${side} line ${number}`;
-                        return (
-                          <button
-                            type="button"
-                            className="local-pr-line-number"
-                            key={side}
-                            aria-label={label}
-                            title={`${label} (Shift to extend selection)`}
-                            data-has-comment={notes ? "true" : undefined}
-                            aria-pressed={
-                              draftAnchor?.path === path &&
-                              draftAnchor.mode === mode &&
-                              draftAnchor.side === side &&
-                              matched === true
-                            }
-                            disabled={busy}
-                            onClick={(event) =>
-                              selectLine(side, number, event.shiftKey)
-                            }
-                          >
-                            {number}
-                          </button>
-                        );
-                      })}
-                      <pre>
-                        {`${row.kind === "add" ? "+" : row.kind === "delete" ? "−" : " "} ${row.rightText ?? row.leftText ?? ""}`}
-                      </pre>
+                      {view === "split" ? (
+                        <>
+                          {renderSplitSide(
+                            row,
+                            "before",
+                            !!matched && anchor?.side === "before",
+                          )}
+                          {renderSplitSide(
+                            row,
+                            "after",
+                            !!matched && anchor?.side === "after",
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          {renderLineNumber(row, "before")}
+                          {renderLineNumber(row, "after")}
+                          <pre>{`${row.kind === "add" ? "+" : row.kind === "delete" ? "−" : " "} ${row.rightText ?? row.leftText ?? ""}`}</pre>
+                        </>
+                      )}
                     </div>
                   );
                 })}
@@ -1007,88 +1124,6 @@ function Changes({
                 <p>Patch unavailable for this file.</p>
               )}
             </div>
-            {draftAnchor && (
-              <section className="local-pr-draft">
-                <h4>New Comment · v{version}</h4>
-                <p className="local-pr-anchor-label">
-                  {formatAnchor(draftAnchor)}
-                </p>
-                {rangeError && (
-                  <p role="status" className="local-pr-warning">
-                    Select a range without gaps in the diff.
-                  </p>
-                )}
-                <label>
-                  Comment
-                  <textarea
-                    value={body}
-                    disabled={busy}
-                    onChange={(e) => setBody(e.target.value)}
-                  />
-                </label>
-                <div className="local-pr-actions">
-                  <ActionButton
-                    className="local-pr-primary"
-                    disabled={busy || !body.trim() || rangeError}
-                    onAction={() =>
-                      run("save_draft", {
-                        prId: pr.id,
-                        version,
-                        body,
-                        anchor: draftAnchor,
-                      }).then((result) => {
-                        if (result) {
-                          setBody("");
-                          setDraftAnchor(null);
-                        }
-                      })
-                    }
-                  >
-                    Save Draft
-                  </ActionButton>
-                  <ActionButton
-                    disabled={busy || !body.trim() || rangeError}
-                    onAction={() =>
-                      run("save_draft", {
-                        prId: pr.id,
-                        version,
-                        body,
-                        anchor: draftAnchor,
-                      }).then((result) => {
-                        if (result) {
-                          setBody("");
-                          setDraftAnchor(null);
-                          openReview([result.id], body);
-                        }
-                      })
-                    }
-                  >
-                    Send to Agent
-                  </ActionButton>
-                  <button
-                    disabled={busy}
-                    onClick={() => {
-                      setDraftAnchor(null);
-                      setRangeError(false);
-                      setBody("");
-                    }}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </section>
-            )}
-            <Conversation
-              pr={pr}
-              version={version}
-              threads={commentThreads(pr.comments).filter(({ comment }) =>
-                fileComments.some((entry) => entry.id === comment.id),
-              )}
-              run={run}
-              busy={busy}
-              openReview={(ids) => openReview(ids)}
-              nameAgent={nameAgent}
-            />
           </>
         ) : files.data ? (
           <p>No changed files.</p>
@@ -1107,6 +1142,7 @@ function Checks({
   refresh,
   run,
   busy,
+  canManage,
 }: {
   api: LocalPrWindowApi;
   prId: string;
@@ -1115,6 +1151,7 @@ function Checks({
   refresh: () => void;
   run: Run;
   busy: boolean;
+  canManage: boolean;
 }) {
   const [selectedRunId, setRunId] = useState<string | null>(null);
   const definitionLoad = useCallback(
@@ -1172,13 +1209,15 @@ function Checks({
               <summary>.withmate/ci.yml</summary>
               <pre>{definition.data.source ?? "Not Configured"}</pre>
             </details>
-            <ActionButton
-              className="local-pr-primary"
-              disabled={busy || definition.data.state !== "valid"}
-              onAction={() => run("pr_ci_start", { prId, version })}
-            >
-              Run Checks
-            </ActionButton>
+            {canManage && (
+              <ActionButton
+                className="local-pr-primary"
+                disabled={busy || definition.data.state !== "valid"}
+                onAction={() => run("pr_ci_start", { prId, version })}
+              >
+                Run Checks
+              </ActionButton>
+            )}
           </>
         )}
       </header>
@@ -1207,24 +1246,26 @@ function Checks({
               <h3 className="local-pr-status" data-state={chosen.state}>
                 {ciRunLabels[chosen.state]}
               </h3>
-              <div className="local-pr-actions">
-                <ActionButton
-                  disabled={busy || chosen.state !== "running"}
-                  onAction={() =>
-                    run("pr_ci_cancel", { prId, version, runId: chosen.id })
-                  }
-                >
-                  Cancel Run
-                </ActionButton>
-                <ActionButton
-                  disabled={busy || chosen.state === "running"}
-                  onAction={() =>
-                    run("pr_ci_rerun", { prId, version, runId: chosen.id })
-                  }
-                >
-                  Rerun
-                </ActionButton>
-              </div>
+              {canManage && (
+                <div className="local-pr-actions">
+                  <ActionButton
+                    disabled={busy || chosen.state !== "running"}
+                    onAction={() =>
+                      run("pr_ci_cancel", { prId, version, runId: chosen.id })
+                    }
+                  >
+                    Cancel Run
+                  </ActionButton>
+                  <ActionButton
+                    disabled={busy || chosen.state === "running"}
+                    onAction={() =>
+                      run("pr_ci_rerun", { prId, version, runId: chosen.id })
+                    }
+                  >
+                    Rerun
+                  </ActionButton>
+                </div>
+              )}
             </header>
             <dl className="local-pr-commit-list">
               <dt>Head</dt>
@@ -1271,22 +1312,51 @@ function CreatePr({
   onCreated: (id: string) => void;
 }) {
   const [retry, setRetry] = useState(0);
-  const branchesLoad = useCallback(() => api.execute("pr_branches", {}), [api]);
-  const branches = useRead("branches", branchesLoad, retry);
+  const [repositoryPath, setRepositoryPath] = useState("");
+  const [loadedPath, setLoadedPath] = useState<string | null>(null);
+  const branchesLoad = useCallback(
+    () =>
+      loadedPath === null
+        ? Promise.resolve({ ok: true as const, data: null })
+        : api.execute("pr_branches", {
+            repositoryPath: loadedPath || undefined,
+          }),
+    [api, loadedPath],
+  );
+  const branches = useRead(loadedPath ?? "none", branchesLoad, retry);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [attachmentBusy, setAttachmentBusy] = useState(false);
   const [source, setSource] = useState("");
   const [target, setTarget] = useState("");
-  const sourceRef = branches.data?.branches.find(
-    (branch) => branch.ref === source,
-  );
+  const [headCommit, setHeadCommit] = useState("");
   const targetRef = branches.data?.branches.find(
     (branch) => branch.ref === target,
   );
   return (
     <section className="local-pr-form">
       <h2>New Pull Request</h2>
+      <label>
+        Repository Path
+        <input
+          value={repositoryPath}
+          maxLength={32768}
+          onChange={(e) => setRepositoryPath(e.target.value)}
+        />
+      </label>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          setLoadedPath(repositoryPath.trim());
+          setSource("");
+          setTarget("");
+          setHeadCommit("");
+          setRetry((n) => n + 1);
+        }}
+      >
+        Load Branches
+      </button>
       <ReadState state={branches} retry={() => setRetry((n) => n + 1)} />
       <label>
         Title
@@ -1305,14 +1375,32 @@ function CreatePr({
       />
       <label>
         Source Branch
-        <select value={source} onChange={(e) => setSource(e.target.value)}>
-          <option value="">Select Branch</option>
+        <select
+          value={source}
+          onChange={(e) => {
+            const ref = e.target.value;
+            setSource(ref);
+            setHeadCommit(
+              branches.data?.branches.find((item) => item.ref === ref)
+                ?.commit ?? "",
+            );
+          }}
+        >
+          <option value="">Detached Head</option>
           {branches.data?.branches.map((b) => (
             <option key={b.ref} value={b.ref}>
               {b.ref}
             </option>
           ))}
         </select>
+      </label>
+      <label>
+        Head Commit
+        <input
+          value={headCommit}
+          maxLength={64}
+          onChange={(e) => setHeadCommit(e.target.value)}
+        />
       </label>
       <label>
         Target Branch
@@ -1328,15 +1416,23 @@ function CreatePr({
       <ActionButton
         className="local-pr-primary"
         disabled={
-          busy || attachmentBusy || !title.trim() || !sourceRef || !targetRef
+          busy ||
+          attachmentBusy ||
+          branches.loading ||
+          !!branches.error ||
+          loadedPath !== repositoryPath.trim() ||
+          !title.trim() ||
+          !targetRef ||
+          !localPrCommitSchema.safeParse(headCommit.trim()).success
         }
         onAction={() =>
-          sourceRef && targetRef
+          targetRef && loadedPath !== null
             ? run("pr_create", {
                 title,
                 description,
-                headCommit: sourceRef.commit,
-                sourceBranch: sourceRef.ref,
+                ...(loadedPath ? { repositoryPath: loadedPath } : {}),
+                headCommit: headCommit.trim(),
+                ...(source ? { sourceBranch: source } : {}),
                 targetBranch: targetRef.ref,
                 expectedTargetCommit: targetRef.commit,
               }).then((result) => {
@@ -1359,7 +1455,6 @@ function Overview({
   revision,
   run,
   busy,
-  openReview,
   openAnchor,
   nameAgent,
   onSubmitted,
@@ -1370,7 +1465,6 @@ function Overview({
   revision: number;
   run: Run;
   busy: boolean;
-  openReview: (ids: string[], version: number) => void;
   openAnchor: (comment: LocalPrComment) => void;
   nameAgent: (target: SessionTarget) => string;
   onSubmitted: () => void;
@@ -1382,7 +1476,13 @@ function Overview({
     if (confirmClose) confirmationButton.current?.focus();
   }, [confirmClose]);
   const [branchRevision, setBranchRevision] = useState(0);
-  const branchesLoad = useCallback(() => api.execute("pr_branches", {}), [api]);
+  const branchesLoad = useCallback(
+    () =>
+      pr.canManage === false
+        ? Promise.resolve({ ok: true as const, data: null })
+        : api.execute("pr_branches", {}),
+    [api, pr.canManage],
+  );
   const branches = useRead(
     "overview-branches",
     branchesLoad,
@@ -1421,6 +1521,7 @@ function Overview({
             {pr.description.trim() ? (
               <LocalPrDescription
                 api={api}
+                prId={pr.id}
                 text={pr.description}
                 revision={revision}
               />
@@ -1432,10 +1533,8 @@ function Overview({
             threads={commentThreads(pr.comments)}
             run={run}
             busy={busy}
-            openReview={openReview}
             openAnchor={openAnchor}
             nameAgent={nameAgent}
-            general
           />
         </div>
         <aside className="local-pr-submission" aria-label="Review and Merge">
@@ -1457,7 +1556,7 @@ function Overview({
           {pr.state === "open" && pr.currentTargetCommit === null && (
             <p>Current Target Unavailable</p>
           )}
-          {pr.state === "open" && (
+          {pr.canManage !== false && pr.state === "open" && (
             <div className="local-pr-actions local-pr-review-actions">
               <ActionButton
                 className={!isApproved ? "local-pr-primary" : undefined}
@@ -1492,7 +1591,7 @@ function Overview({
               </ActionButton>
             </div>
           )}
-          {pr.state === "open" && (
+          {pr.canManage !== false && pr.state === "open" && (
             <details
               className="local-pr-more-actions"
               open={confirmClose || undefined}
@@ -1519,7 +1618,7 @@ function Overview({
               </div>
             </details>
           )}
-          {confirmClose && pr.state === "open" && (
+          {pr.canManage !== false && confirmClose && pr.state === "open" && (
             <div
               className="local-pr-confirm"
               role="group"
@@ -1560,37 +1659,13 @@ function Overview({
               </button>
             </div>
           )}
-          {pr.state === "open" && (sourceChanged || targetChanged) && (
-            <div className="local-pr-submit-version">
-              <h3>Submit Version</h3>
-              {sourceChanged && <p>New commits on the source branch.</p>}
-              <div className="local-pr-actions">
-                <ActionButton
-                  disabled={
-                    busy ||
-                    branches.loading ||
-                    !!branches.error ||
-                    !latest ||
-                    !target ||
-                    !source ||
-                    !sourceChanged
-                  }
-                  onAction={() =>
-                    latest && target && source
-                      ? run("pr_submit", {
-                          prId: pr.id,
-                          expectedVersion: latest.version,
-                          headCommit: source.commit,
-                          expectedTargetCommit: target.commit,
-                        }).then((saved) => {
-                          if (saved) onSubmitted();
-                        })
-                      : undefined
-                  }
-                >
-                  Submit New Version
-                </ActionButton>
-                {targetChanged && (
+          {pr.canManage !== false &&
+            pr.state === "open" &&
+            (sourceChanged || targetChanged) && (
+              <div className="local-pr-submit-version">
+                <h3>Submit Version</h3>
+                {sourceChanged && <p>New commits on the source branch.</p>}
+                <div className="local-pr-actions">
                   <ActionButton
                     disabled={
                       busy ||
@@ -1598,14 +1673,15 @@ function Overview({
                       !!branches.error ||
                       !latest ||
                       !target ||
-                      target.commit !== pr.currentTargetCommit
+                      !source ||
+                      !sourceChanged
                     }
                     onAction={() =>
-                      latest && target
+                      latest && target && source
                         ? run("pr_submit", {
                             prId: pr.id,
                             expectedVersion: latest.version,
-                            headCommit: latest.headCommit,
+                            headCommit: source.commit,
                             expectedTargetCommit: target.commit,
                           }).then((saved) => {
                             if (saved) onSubmitted();
@@ -1613,12 +1689,37 @@ function Overview({
                         : undefined
                     }
                   >
-                    Re-submit Reviewed Head for New Target
+                    Submit New Version
                   </ActionButton>
-                )}
+                  {targetChanged && (
+                    <ActionButton
+                      disabled={
+                        busy ||
+                        branches.loading ||
+                        !!branches.error ||
+                        !latest ||
+                        !target ||
+                        target.commit !== pr.currentTargetCommit
+                      }
+                      onAction={() =>
+                        latest && target
+                          ? run("pr_submit", {
+                              prId: pr.id,
+                              expectedVersion: latest.version,
+                              headCommit: latest.headCommit,
+                              expectedTargetCommit: target.commit,
+                            }).then((saved) => {
+                              if (saved) onSubmitted();
+                            })
+                          : undefined
+                      }
+                    >
+                      Re-submit Reviewed Head for New Target
+                    </ActionButton>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            )}
           {pr.state === "open" && (
             <ReadState
               state={branches}
@@ -1652,33 +1753,14 @@ function Overview({
   );
 }
 
-/** コメント位置をファイル全体、片側の単一行、または行範囲として表示する。 */
-function formatAnchor(anchor: NonNullable<LocalPrComment["anchor"]>): string {
-  const lines =
-    anchor.startLine === null
-      ? "Whole File"
-      : anchor.startLine === anchor.endLine
-        ? `Line ${anchor.startLine}`
-        : `Lines ${anchor.startLine}–${anchor.endLine}`;
-  return anchor.startLine === null
-    ? `${anchor.path} · ${lines}`
-    : `${anchor.path} · ${sideLabels[anchor.side]} · ${lines}`;
-}
-
-/** コメントの新規作成、返信、既存下書きの編集を区別し、後二者は元のコメントに紐付ける。 */
-type CommentEditor =
-  { kind: "new" } | { kind: "reply" | "edit"; comment: LocalPrComment };
-
-/** PR または差分の会話を表示し、返信や下書きの操作を元の版・アンカーに紐付ける。 */
+/** PR の会話を表示し、編集や返信は元の位置を固定した外部 Window で開く。 */
 function Conversation({
   pr,
   version,
   threads,
   run,
   busy,
-  openReview,
   openAnchor,
-  general = false,
   nameAgent,
 }: {
   pr: LocalPrDetail;
@@ -1686,98 +1768,13 @@ function Conversation({
   threads: ReturnType<typeof commentThreads>;
   run: Run;
   busy: boolean;
-  openReview: (ids: string[], version: number) => void;
   openAnchor?: (comment: LocalPrComment) => void;
-  general?: boolean;
   nameAgent?: (target: SessionTarget) => string;
 }) {
-  const [editor, setEditor] = useState<CommentEditor | null>(null);
-  const [body, setBody] = useState("");
-  const field = useRef<HTMLTextAreaElement>(null);
-  const editorComment =
-    editor?.kind === "reply" || editor?.kind === "edit" ? editor.comment : null;
-  const editorInThread =
-    !!editorComment &&
-    threads.some(
-      ({ comment, replies }) =>
-        comment.id === editorComment.id ||
-        replies.some((reply) => reply.id === editorComment.id),
-    );
-  useEffect(() => {
-    if (editor) field.current?.focus();
-  }, [editor, editorInThread]);
-
-  /** 編集なら保存済みの下書きで入力欄を埋め、新規・返信なら空から始める。 */
-  function begin(next: CommentEditor) {
-    setBody(next.kind === "edit" ? next.comment.body : "");
-    setEditor(next);
-  }
-  /** 編集欄を閉じ、その操作で使った本文を次の編集へ持ち越さない。 */
-  function dismiss() {
-    setEditor(null);
-    setBody("");
-  }
-  /** 操作に応じて投稿・返信・下書き更新を区別し、保存が確認できたときだけ入力欄を閉じる。 */
-  function compose(): ReactNode {
-    if (!editor) return null;
-    const item = editor.kind === "new" ? null : editor.comment;
-    const edit = editor.kind === "edit" && item;
-    return (
-      <div className="local-pr-comment-composer">
-        {item?.anchor && !editorInThread && (
-          <p className="local-pr-anchor-label">{formatAnchor(item.anchor)}</p>
-        )}
-        <label>
-          {edit
-            ? "Edit Draft"
-            : item
-              ? `Reply · v${item.version}`
-              : `New Comment · v${version}`}
-          <textarea
-            ref={field}
-            value={body}
-            disabled={busy}
-            onChange={(event) => setBody(event.target.value)}
-          />
-        </label>
-        <div className="local-pr-actions">
-          <ActionButton
-            className="local-pr-primary"
-            disabled={busy || !body.trim()}
-            onAction={() => {
-              const result = edit
-                ? run("save_draft", {
-                    prId: pr.id,
-                    version: edit.version,
-                    body,
-                    commentId: edit.id,
-                    ...(edit.anchor ? { anchor: edit.anchor } : {}),
-                    ...(edit.replyTo ? { replyTo: edit.replyTo } : {}),
-                  })
-                : run("pr_comment", {
-                    prId: pr.id,
-                    version: item?.version ?? version,
-                    body,
-                    ...(item ? { replyTo: item.id } : {}),
-                  });
-              return result.then((saved) => {
-                if (saved) dismiss();
-              });
-            }}
-          >
-            {edit ? "Save Draft" : item ? "Post Reply" : "Post Comment"}
-          </ActionButton>
-          <button disabled={busy} onClick={dismiss}>
-            Cancel
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   /** 本文と作者、当時の版・位置を示し、公開済みと下書きで使える操作を分ける。 */
   function commentBody(comment: LocalPrComment, root?: LocalPrComment) {
     const author = comment.author;
+    const recipient = comment.draft ? undefined : comment.recipient;
     return (
       <article
         className="local-pr-comment"
@@ -1785,9 +1782,37 @@ function Conversation({
         id={`local-pr-comment-${comment.id}`}
       >
         <div className="local-pr-comment-head">
-          <strong title={author.kind !== "user" ? author.sessionId : undefined}>
-            {author.kind === "user" ? "You" : (nameAgent?.(author) ?? "Agent")}
-          </strong>
+          <div className="local-pr-comment-route">
+            <strong
+              title={author.kind !== "user" ? author.sessionId : undefined}
+            >
+              {author.kind === "user"
+                ? "You"
+                : comment.senderTitle || nameAgent?.(author) || "Agent"}
+            </strong>
+            {recipient && (
+              <>
+                <span>→</span>
+                {"target" in recipient ? (
+                  <ActionButton
+                    className="local-pr-session-link"
+                    title="Open Session Window"
+                    disabled={busy}
+                    onAction={() =>
+                      run("open_comment_session", {
+                        prId: pr.id,
+                        commentId: comment.id,
+                      })
+                    }
+                  >
+                    {recipient.title || recipient.target.sessionId}
+                  </ActionButton>
+                ) : (
+                  <span>You</span>
+                )}
+              </>
+            )}
+          </div>
           <span>
             v{comment.version}
             {comment.draft ? " · Draft" : ""}
@@ -1816,30 +1841,33 @@ function Conversation({
           ))}
         <p>{comment.body}</p>
         <div className="local-pr-comment-actions">
-          {!comment.draft && (
+          {!comment.draft && pr.canManage !== false && (
             <button
-              disabled={busy || !!editor}
-              onClick={() => begin({ kind: "reply", comment })}
+              disabled={busy}
+              onClick={() =>
+                void run("open_comment_editor", {
+                  prId: pr.id,
+                  version: comment.version,
+                  replyTo: comment.id,
+                })
+              }
             >
               Reply
             </button>
           )}
-          <button
-            className="local-pr-comment-send"
-            aria-label="Send Comment to Agent"
-            title="Send Comment to Agent"
-            disabled={busy}
-            onClick={() => openReview([comment.id], comment.version)}
-          >
-            <ComposerIcon name="send" />
-          </button>
           {comment.draft && (
             <details className="local-pr-draft-menu">
               <summary>Draft Actions</summary>
               <div className="local-pr-actions">
                 <button
-                  disabled={busy || !!editor}
-                  onClick={() => begin({ kind: "edit", comment })}
+                  disabled={busy}
+                  onClick={() =>
+                    void run("open_comment_editor", {
+                      prId: pr.id,
+                      version: comment.version,
+                      draftId: comment.id,
+                    })
+                  }
                 >
                   Edit
                 </button>
@@ -1866,36 +1894,25 @@ function Conversation({
             </details>
           )}
         </div>
-        {editor?.kind !== "new" && editor?.comment.id === comment.id
-          ? compose()
-          : null}
       </article>
     );
   }
 
-  if (!general && threads.length === 0 && !editor) return null;
   return (
-    <section
-      className="local-pr-conversation"
-      aria-label={general ? "Conversation" : "File Conversation"}
-    >
+    <section className="local-pr-conversation" aria-label="Conversation">
       <div className="local-pr-section-heading">
-        <h3>{general ? "Conversation" : "File Conversation"}</h3>
-        {general && (
-          <div className="local-pr-actions">
-            <button
-              disabled={busy || !!editor}
-              onClick={() => begin({ kind: "new" })}
-            >
-              Comment
-            </button>
-            <button disabled={busy} onClick={() => openReview([], version)}>
-              Send to Agent
-            </button>
-          </div>
+        <h3>Conversation</h3>
+        {pr.canManage !== false && (
+          <button
+            disabled={busy}
+            onClick={() =>
+              void run("open_comment_editor", { prId: pr.id, version })
+            }
+          >
+            Comment
+          </button>
         )}
       </div>
-      {editor && !editorInThread && compose()}
       {threads.map(({ comment, replies }) => (
         <div className="local-pr-thread" key={comment.id}>
           {commentBody(comment)}
@@ -1907,272 +1924,5 @@ function Conversation({
         </div>
       ))}
     </section>
-  );
-}
-
-/** 送信はコメント投稿とは別の操作であり、宛先は推測しない。 */
-function SendReview({
-  api,
-  pr,
-  selection,
-  pending,
-  failure,
-  busy,
-  nameAgent,
-  send,
-  onCancel,
-  onSent,
-}: {
-  api: LocalPrWindowApi;
-  pr: LocalPrDetail;
-  selection: OpenReview;
-  pending?: LocalPrInput<"discuss">;
-  failure: Failure | null;
-  busy: boolean;
-  nameAgent: (target: SessionTarget) => string;
-  send: (input: LocalPrInput<"discuss">) => Promise<boolean>;
-  onCancel: () => void;
-  onSent: (title: string) => void;
-}) {
-  const [preferences, setPreferences] = useState<{
-    selection: OpenReview;
-    ids: string[];
-  } | null>(null);
-  const selected =
-    pending?.commentIds ??
-    (preferences?.selection === selection
-      ? preferences.ids
-      : selection.commentIds);
-  const [message, setMessage] = useState(selection.message ?? "");
-  const [query, setQuery] = useState("");
-  const [search, setSearch] = useState("");
-  const [offset, setOffset] = useState(0);
-  const [choice, setChoice] = useState<{
-    target: SessionTarget;
-    title: string;
-    character?: string;
-    iconPath?: string;
-  } | null>(null);
-  const [retry, setRetry] = useState(0);
-  const candidate = pr.versions.find(
-    (item) => item.version === selection.version,
-  )?.submittedBy;
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setOffset(0);
-      setSearch(query);
-    }, 250);
-    return () => window.clearTimeout(timer);
-  }, [query]);
-  const choicesLoad = useCallback(
-    () =>
-      api.execute("session_choices", {
-        query: search,
-        offset,
-        preferred: candidate,
-      }),
-    [api, search, offset, candidate],
-  );
-  const choices = useRead(`sessions:${search}:${offset}`, choicesLoad, retry);
-  const pendingChoice =
-    pending &&
-    choices.data?.sessions.find((item) =>
-      isSameSession(item.target, pending.target),
-    );
-  const recipient = pending ? pendingChoice : choice;
-  const comments = [...pr.comments].sort((a, b) => b.version - a.version);
-  const panel = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = panel.current;
-    dialog?.showModal();
-    return () => dialog?.close();
-  }, []);
-  return (
-    <dialog
-      className="local-pr-send-review"
-      aria-labelledby="local-pr-send-heading"
-      ref={panel}
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onCancel();
-      }}
-    >
-      <div className="local-pr-section-heading">
-        <h3 id="local-pr-send-heading">Send Review · v{selection.version}</h3>
-        <button disabled={busy} onClick={onCancel}>
-          {pending ? "Close" : "Cancel"}
-        </button>
-      </div>
-      <label>
-        Find Session{" "}
-        <input
-          value={query}
-          maxLength={300}
-          disabled={!!pending || busy}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setChoice(null);
-          }}
-        />
-      </label>
-      {pending && <p>{pendingChoice?.title ?? pending.target.sessionId}</p>}
-      <div
-        className="local-pr-session-choices"
-        role="group"
-        aria-label="Send to Session"
-      >
-        {choices.data?.sessions.map((item) => (
-          <button
-            type="button"
-            key={JSON.stringify(item.target)}
-            aria-pressed={
-              !!recipient && isSameSession(item.target, recipient.target)
-            }
-            disabled={!!pending || busy || query !== search || choices.loading}
-            onClick={() => setChoice(item)}
-          >
-            <CharacterAvatar
-              character={{
-                name: item.character ?? item.title,
-                iconPath: item.iconPath ?? "",
-              }}
-              size="tiny"
-            />
-            <span>
-              <strong>{item.title}</strong>
-              <small>
-                {item.character}
-                {candidate && isSameSession(candidate, item.target)
-                  ? " · Submitted This Version"
-                  : ""}
-              </small>
-            </span>
-          </button>
-        ))}
-      </div>
-      {(offset > 0 || choices.data?.hasMore) && (
-        <div className="local-pr-actions">
-          <button
-            disabled={
-              busy || query !== search || choices.loading || offset === 0
-            }
-            onClick={() => {
-              setChoice(null);
-              setOffset((n) => Math.max(0, n - 50));
-            }}
-          >
-            Previous
-          </button>
-          <button
-            disabled={
-              busy ||
-              query !== search ||
-              choices.loading ||
-              !choices.data?.hasMore
-            }
-            onClick={() => {
-              setChoice(null);
-              setOffset((n) => n + 50);
-            }}
-          >
-            Next
-          </button>
-        </div>
-      )}
-      <ReadState state={choices} retry={() => setRetry((n) => n + 1)} />
-      {comments.length > 0 && (
-        <details
-          className="local-pr-review-selection"
-          open={!!selection.commentIds.length || !!pending || undefined}
-        >
-          <summary>
-            {selected.length} {selected.length === 1 ? "Comment" : "Comments"}{" "}
-            Selected
-          </summary>
-          <div className="local-pr-selected-comments">
-            {comments.map((comment) => (
-              <label key={comment.id} title={comment.body}>
-                <input
-                  type="checkbox"
-                  checked={selected.includes(comment.id)}
-                  disabled={
-                    !!pending ||
-                    busy ||
-                    (!selected.includes(comment.id) && selected.length >= 50)
-                  }
-                  onChange={(event) => {
-                    setPreferences({
-                      selection,
-                      ids: event.target.checked
-                        ? [...selected, comment.id]
-                        : selected.filter((id) => id !== comment.id),
-                    });
-                  }}
-                />
-                <span>
-                  <small>
-                    v{comment.version}
-                    {comment.anchor ? ` · ${formatAnchor(comment.anchor)}` : ""}
-                  </small>
-                  <span>{comment.body}</span>
-                </span>
-                {comment.draft && <small>Draft</small>}
-              </label>
-            ))}
-          </div>
-        </details>
-      )}
-      <label>
-        Message
-        <textarea
-          disabled={!!pending || busy}
-          value={pending?.message ?? message}
-          maxLength={20000}
-          onChange={(event) => setMessage(event.target.value)}
-        />
-      </label>
-      {(pending || failure) && (
-        <div className="app-notification error" role="alert">
-          {failure && <p>{failure.message}</p>}
-          {pending && (
-            <p>
-              Delivery is unknown. Retry the same request before sending another
-              message.
-            </p>
-          )}
-        </div>
-      )}
-      <ActionButton
-        className="local-pr-primary"
-        disabled={
-          busy ||
-          (!pending &&
-            (!choice || !message.trim() || choices.loading || !!choices.error))
-        }
-        onAction={() => {
-          const input =
-            pending ??
-            (choice
-              ? {
-                  prId: pr.id,
-                  version: selection.version,
-                  target: choice.target,
-                  commentIds: selected,
-                  message,
-                  requestId: crypto.randomUUID(),
-                }
-              : null);
-          if (input)
-            return send(input).then((success) => {
-              if (success)
-                onSent(
-                  recipient?.title ?? choice?.title ?? nameAgent(input.target),
-                );
-            });
-        }}
-      >
-        {pending ? "Retry Same Request" : "Send Review"}
-      </ActionButton>
-    </dialog>
   );
 }

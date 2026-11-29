@@ -340,15 +340,23 @@ export class SessionTurnQueueStorageV6 {
     owner: SessionTurnQueueOwner,
     requestId: string,
   ): SessionTurnQueueReceipt | null {
-    return this.withOwner(owner, () => {
-      const row = this.db
-        .prepare(
-          "SELECT * FROM session_turn_queue_v6 WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ? AND request_id = ?",
-        )
-        .get(owner.sessionId, owner.incarnationId, requestId) as
-        QueueRow | undefined;
-      return row ? this.toReceipt(row) : null;
-    });
+    return this.withOwner(owner, () =>
+      this.readStoredReceipt(owner, requestId),
+    );
+  }
+
+  /** 照合済みの PR 投稿から使う履歴読取。宛先の現在の書込権限を要求しない。 */
+  readStoredReceipt(
+    owner: SessionTurnQueueOwner,
+    requestId: string,
+  ): SessionTurnQueueReceipt | null {
+    const row = this.db
+      .prepare(
+        "SELECT * FROM session_turn_queue_v6 WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ? AND request_id = ?",
+      )
+      .get(owner.sessionId, owner.incarnationId, requestId) as
+      QueueRow | undefined;
+    return row ? this.toReceipt(row) : null;
   }
 
   /** 進行中・再確認対象の受付をキュー順で返し、Main の必要な項目には元の会話フレームを補う。 */

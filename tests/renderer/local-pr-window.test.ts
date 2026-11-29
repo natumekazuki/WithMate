@@ -4,9 +4,11 @@ import { JSDOM } from "jsdom";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { createServer } from "vite";
-import type {
-  LocalPrDetail,
-  LocalPrWindowApi,
+import {
+  localPrGuiInput,
+  type LocalPrDetail,
+  type LocalPrInput,
+  type LocalPrWindowApi,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { installIntersectionObserver } from "../support/intersection-observer.js";
 
@@ -52,7 +54,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   } as const;
   const sha = "a".repeat(40);
   const detail: LocalPrDetail = {
-    id: "pr",
+    id: "fdbd5eb3-4f6d-411f-9bb5-a04e70ea2933",
+    repositoryId: "C:/fixture/repo/.git",
     title: "Review me",
     description: "### Review notes\n\n**lowercase USER text**",
     targetBranch: "refs/heads/main",
@@ -65,7 +68,68 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     mergedCommit: null,
     currentTargetCommit: sha,
     approval: null,
-    comments: [],
+    comments: [
+      {
+        id: "b223353a-63a0-4d68-802b-a57d12044f6e",
+        version: 1,
+        author,
+        createdAt: "",
+        updatedAt: "",
+        draft: false,
+        replyTo: "29860628-46e6-47a7-99b5-d90906e755fd",
+        anchor: null,
+        body: "Historical reply without a recorded recipient.",
+      },
+      {
+        id: "29860628-46e6-47a7-99b5-d90906e755fd",
+        version: 1,
+        author,
+        createdAt: "",
+        updatedAt: "",
+        draft: false,
+        replyTo: null,
+        anchor: {
+          mode: "full",
+          path: "src/my-file.ts",
+          side: "after",
+          startLine: 4,
+          endLine: 4,
+        },
+        body: "Check the boundary.",
+        recipient: {
+          target: { ...author, sessionId: "before-review" },
+          title: "Before Review",
+        },
+      },
+      {
+        id: "ea0f952d-ecf1-49f8-882c-89acdeb86ed1",
+        version: 1,
+        author,
+        createdAt: "",
+        updatedAt: "",
+        draft: false,
+        replyTo: null,
+        anchor: null,
+        body: "Does this affect callers?",
+        recipient: {
+          target: { ...author, sessionId: "after-review" },
+          title: "After Review",
+        },
+      },
+      {
+        id: "69e5c1a7-11b6-4cc8-9b12-458bf3aa2559",
+        version: 1,
+        author,
+        createdAt: "",
+        updatedAt: "",
+        draft: false,
+        replyTo: null,
+        anchor: null,
+        body: "User-facing result.",
+        senderTitle: "Review Agent",
+        recipient: { kind: "user" },
+      },
+    ],
     versions: [
       {
         version: 1,
@@ -81,6 +145,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   let fail = false;
   let reads = 0;
   const merges: unknown[] = [];
+  const editors: Array<LocalPrInput<"open_comment_editor">> = [];
+  const links: Array<LocalPrInput<"open_comment_session">> = [];
   let picked = 0;
   let pasted = 0;
   const opened: string[] = [];
@@ -88,6 +154,14 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   let finishLog: (() => void) | undefined;
   /** 両ウィンドウの PR 操作に決定的な応答を返し、読取障害とマージ・ログの応答待ちを制御する。 */
   const execute = async (operation: string, input: unknown) => {
+    if (operation === "open_comment_editor") {
+      editors.push(localPrGuiInput.open_comment_editor.parse(input));
+      return { ok: true, data: {} };
+    }
+    if (operation === "open_comment_session") {
+      links.push(localPrGuiInput.open_comment_session.parse(input));
+      return { ok: true, data: {} };
+    }
     if (operation === "pr_merge") {
       merges.push(input);
       await new Promise<void>((resolve) => {
@@ -310,46 +384,60 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       button("Changes").click();
     });
     assert.match(first.textContent ?? "", /src\/my-file\.ts\s*Modified/);
-    await act(async () => button("Send to Agent").click());
-    assert.equal(first.querySelectorAll("dialog[open]").length, 1);
-    const agent = Array.from(
-      first.querySelectorAll<HTMLButtonElement>(
-        ".local-pr-session-choices button",
-      ),
-    )[0];
-    assert.ok(agent?.querySelector(".character-avatar img"));
-    await act(async () => agent.click());
-    assert.equal(agent.getAttribute("aria-pressed"), "true");
-    await act(async () => button("Next").click());
-    assert.match(
-      first.querySelector(".local-pr-session-choices")?.textContent ?? "",
-      /Session 50/,
+    await act(async () => button("Comment on File").click());
+    assert.deepEqual(editors[0], {
+      prId: detail.id,
+      version: 1,
+      anchor: {
+        mode: "full",
+        path: "src/my-file.ts",
+        side: "after",
+        startLine: null,
+        endLine: null,
+      },
+    });
+    assert.equal(first.querySelector("textarea"), null);
+    const filesSplitter = first.querySelector<HTMLButtonElement>(
+      "button[aria-label='Collapse Changed Files']",
     );
+    assert.ok(filesSplitter);
+    await act(async () => filesSplitter.click());
+    assert.equal(
+      first.querySelector<HTMLElement>("#local-pr-changed-files")?.hidden,
+      true,
+    );
+    assert.equal(splitter.getAttribute("aria-expanded"), "true");
+    await act(async () => filesSplitter.click());
     assert.equal(
       first
-        .querySelector(".local-pr-session-choices button")
-        ?.getAttribute("aria-pressed"),
-      "false",
+        .querySelector(".local-pr-file[aria-current='true']")
+        ?.getAttribute("title"),
+      "src/my-file.ts",
     );
-    const search = first.querySelector<HTMLInputElement>(
-      "input[maxlength='300']",
+    await act(async () => button("Split").click());
+    assert.equal(button("Split").getAttribute("aria-pressed"), "true");
+    assert.equal(button("Full Diff").getAttribute("aria-pressed"), "true");
+    await act(async () => button("Overview").click());
+    await act(async () => button("Comment").click());
+    assert.deepEqual(editors[1], { prId: detail.id, version: 1 });
+    await act(async () => button("Before Review").click());
+    await act(async () => button("After Review").click());
+    assert.deepEqual(
+      links,
+      detail.comments
+        .filter((comment) => comment.recipient && "target" in comment.recipient)
+        .map((comment) => ({ prId: detail.id, commentId: comment.id })),
     );
-    assert.ok(search);
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(
-        dom.window.HTMLInputElement.prototype,
-        "value",
-      )?.set;
-      setter?.call(search, "Character 42");
-      search.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    });
-    assert.match(
-      first.querySelector(".local-pr-session-choices")?.textContent ?? "",
-      /Session 42/,
+    const userReply = first.querySelector(
+      "#local-pr-comment-69e5c1a7-11b6-4cc8-9b12-458bf3aa2559 .local-pr-comment-route",
     );
-    await act(async () => button("Cancel").click());
-    assert.equal(first.querySelectorAll("dialog").length, 0);
+    assert.equal(userReply?.textContent, "Review Agent→You");
+    assert.equal(userReply?.querySelector("button"), null);
+    const historicalReply = first.querySelector(
+      "#local-pr-comment-b223353a-63a0-4d68-802b-a57d12044f6e .local-pr-comment-route",
+    );
+    assert.ok(historicalReply);
+    assert.doesNotMatch(historicalReply.textContent ?? "", /→/);
     await act(async () => {
       button("Checks").click();
     });

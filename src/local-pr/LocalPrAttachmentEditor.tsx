@@ -7,7 +7,7 @@ import type { LocalPrWindowApi } from "../../src-shared/local-pr/local-pr-contra
 import { ComposerIcon } from "../chat/composer/composer-icon.js";
 import { ButtonContent } from "../ui/button-content.js";
 
-/** 既存ファイルをコピーしたり Session Files を使ったりせず、PR にファイル参照を挿入する。 */
+/** PR に画像添付またはファイルへのリンクを挿入する。 */
 export function LocalPrAttachmentEditor({
   api,
   text,
@@ -52,7 +52,7 @@ export function LocalPrAttachmentEditor({
     });
   }
 
-  /** 既存ファイルは元のパスのまま使う。クリップボードのバイト列だけが新規ファイルを必要とする。 */
+  /** 画像は PR の既存添付置き場に保存し、その他のファイルは元のパスへリンクする。 */
   async function attach(files?: File[]) {
     const start = field.current?.selectionStart ?? text.length;
     const end = field.current?.selectionEnd ?? start;
@@ -64,13 +64,12 @@ export function LocalPrAttachmentEditor({
         ? await Promise.all(
             files.map(async (file) => {
               const original = api.clipboardFilePath(file);
-              return (
-                original ||
-                api.saveClipboardImage({
-                  mimeType: file.type,
-                  data: await file.arrayBuffer(),
-                })
-              );
+              if (original && !isSupportedComposerImagePath(original))
+                return original;
+              return api.saveClipboardImage({
+                mimeType: file.type || "image/png",
+                data: await file.arrayBuffer(),
+              });
             }),
           )
         : await api.pickAttachment();
