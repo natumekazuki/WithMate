@@ -171,7 +171,7 @@ export function CrewDeletionDialog({
       <h2 id={headingId}>Delete “{title}”?</h2>
       {loading ? <LoadingIndicator label="Checking Crew deletion" /> : null}
       {statusError ? <LoadError message={statusError} onRetry={retry} /> : null}
-      {actionError ? <LoadError message={actionError} /> : null}
+      {actionError ? <p role="alert">{actionError}</p> : null}
       {status?.blockers.length ? (
         <ul className="crew-deletion-blockers">
           {status.blockers.map((blocker) => (
