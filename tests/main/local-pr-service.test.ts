@@ -384,6 +384,9 @@ test("Local PR posts to two sessions once and restores the recorded destinations
         hasMore: false,
       },
     }),
+    /** 保存済みの配送を宛先の現在の書込権限に依存せず照合する。 */
+    readDiscussionReceipt: ({ target, requestId }) =>
+      f.stores.queue.readStoredReceipt(target, requestId),
     /** 相談先の identity と PR の所属リポジトリがともに一致することを確認する。 */
     assertDiscussionTarget: async (target, ownerRepository) => {
       assert.equal(ownerRepository.repositoryId, repository.repositoryId);
@@ -391,6 +394,7 @@ test("Local PR posts to two sessions once and restores the recorded destinations
       assert.ok(
         session && getSessionIncarnationId(session) === target.incarnationId,
       );
+      assert.equal(session.accessMode, "active");
       return session.taskTitle;
     },
     /** 生成したレビュー相談を、宛先を再確認しながら実際のキューへ登録する。 */
@@ -467,7 +471,13 @@ test("Local PR posts to two sessions once and restores the recorded destinations
               /** この fixture は送信元 Turn の失効を注入しない。 */
               assertCurrent: () => undefined,
             },
-            async (entry) => assert.equal(entry.workspacePath, f.source),
+            async (entry) => {
+              assert.equal(entry.workspacePath, f.source);
+              assert.equal(
+                (await f.stores.session.getSession(entry.id))?.accessMode,
+                "active",
+              );
+            },
           );
           return {
             title: planned.title,
@@ -504,6 +514,27 @@ test("Local PR posts to two sessions once and restores the recorded destinations
       body: "Old draft without a recipient.",
     }),
   );
+  const overviewDraft = value<"save_draft">(
+    await execute(actor, "gui", "save_draft", {
+      prId,
+      version: 1,
+      body: "A review note for the whole PR.",
+    }),
+  );
+  assert.equal(overviewDraft.anchor, null);
+  assert.ok(
+    (
+      await execute(actor, "gui", "publish_drafts", {
+        prId,
+        commentIds: [overviewDraft.id],
+      })
+    ).ok,
+  );
+  const overviewNote = value<"pr_get">(
+    await f.execute("pr_get", { prId }, "gui"),
+  ).comments.find((item) => item.id === overviewDraft.id);
+  assert.ok(overviewNote && !overviewNote.draft && !overviewNote.recipient);
+  assert.equal((await store.listActive(recipient)).length, 0);
   const request = {
     prId,
     version: 1,
@@ -529,9 +560,17 @@ test("Local PR posts to two sessions once and restores the recorded destinations
   const unknown = await execute(actor, "gui", "post_comment", request);
   rejected(unknown, "PR_DISCUSSION_UNKNOWN", "unknown");
   assert.match(unknown.ok ? "" : unknown.message, /Comment was posted/);
+  const beforeSession = (await f.stores.session.getSession(
+    recipient.sessionId,
+  ))!;
+  await f.stores.session.updateSession({
+    ...beforeSession,
+    accessMode: "legacy_readonly",
+  });
   const sent = value<"post_comment">(
     await execute(actor, "gui", "post_comment", request),
   );
+  await f.stores.session.updateSession(beforeSession);
   assert.equal(sent.id, request.requestId);
   assert.deepEqual(sent.recipient, {
     target: recipient,
@@ -626,9 +665,22 @@ test("Local PR posts to two sessions once and restores the recorded destinations
   );
   rejectPreview = true;
   const failed = await execute(actor, "gui", "post_comment", otherRequest);
-  rejected(failed, "PR_DISCUSSION_REJECTED");
+  rejected(failed, "PR_DISCUSSION_REJECTED", "unknown");
   assert.match(failed.ok ? "" : failed.message, /Comment was posted/);
   assert.equal((await store.listActive(other)).length, 0);
+  const afterSession = (await f.stores.session.getSession(other.sessionId))!;
+  await f.stores.session.updateSession({
+    ...afterSession,
+    accessMode: "legacy_readonly",
+  });
+  const savedOnly = await execute(actor, "gui", "post_comment", otherRequest);
+  rejected(savedOnly, "PR_DISCUSSION_TARGET", "unknown");
+  assert.match(savedOnly.ok ? "" : savedOnly.message, /Comment was posted/);
+  assert.equal(
+    await store.readStoredReceipt(other, otherRequest.requestId),
+    null,
+  );
+  await f.stores.session.updateSession(afterSession);
   rejectPreview = false;
   loseAck = true;
   rejected(
@@ -694,9 +746,43 @@ test("Local PR posts to two sessions once and restores the recorded destinations
     );
   }
   assert.equal(await store.getReceipt(other, sessionReply.requestId), null);
+  rejectPreview = true;
+  const agentSavedOnly = await execute(
+    recipient,
+    "agent",
+    "pr_comment",
+    sessionReply,
+  );
+  rejected(agentSavedOnly, "PR_DISCUSSION_UNKNOWN", "unknown");
+  await f.stores.session.updateSession({
+    ...afterSession,
+    accessMode: "legacy_readonly",
+  });
+  const agentBlocked = await execute(
+    recipient,
+    "agent",
+    "pr_comment",
+    sessionReply,
+  );
+  rejected(agentBlocked, "PR_DISCUSSION_TARGET", "unknown");
+  assert.match(
+    agentBlocked.ok ? "" : agentBlocked.message,
+    /Comment was posted/,
+  );
+  assert.equal(
+    await store.readStoredReceipt(other, sessionReply.requestId),
+    null,
+  );
+  await f.stores.session.updateSession(afterSession);
+  rejectPreview = false;
   const lost = await execute(recipient, "agent", "pr_comment", sessionReply);
   rejected(lost, "PR_DISCUSSION_UNKNOWN", "unknown");
+  await f.stores.session.updateSession({
+    ...afterSession,
+    accessMode: "legacy_readonly",
+  });
   assert.ok((await execute(recipient, "agent", "pr_comment", sessionReply)).ok);
+  await f.stores.session.updateSession(afterSession);
   const agentReceipt = await store.getReceipt(other, sessionReply.requestId);
   assert.equal(agentReceipt?.accepted?.origin?.kind, "session");
   assert.equal(

@@ -1286,7 +1286,7 @@ async function chooseLocalPrSessions(
     )
       candidates.push({
         workspacePath: parent.workspacePath,
-        title: `${parent.taskTitle} / ${auxiliary.title}`,
+        title: `${parent.taskTitle.trim() || "Untitled"} / ${auxiliary.title.trim() || "Untitled"}`,
         character: auxiliary.character ?? parent.character,
         iconPath: auxiliary.characterIconPath ?? parent.characterIconPath,
         target: {
@@ -1360,6 +1360,18 @@ const localPrApplication = new LocalPrApplication<LocalPrRepository>({
   ci: (repository, prId, version, operation, input) =>
     getLocalPrCi().execute(repository, prId, version, operation, input),
   sessionChoices: chooseLocalPrSessions,
+  /** コメントと一致した元の配送を、現在の宛先の状態とは独立して照合する。 */
+  readDiscussionReceipt: async ({ target, requestId }) => {
+    const owner = requireActivePersistentStoreOwnerForFactory(
+      "PR discussion receipt",
+    );
+    const receipt = await owner.storageWorker!.stores.queue.readStoredReceipt(
+      target,
+      requestId,
+    );
+    assertPersistentStoreOwnerIsActive(owner, "PR discussion receipt");
+    return receipt;
+  },
   /** 議論の送信先を、同じリポジトリを扱う有効な Session に限定する。 */
   assertDiscussionTarget: async (target, repository) => {
     const session = await readLocalPrSession(target);

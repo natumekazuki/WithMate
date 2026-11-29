@@ -13,6 +13,8 @@ import {
   isLocalPrCiRead,
 } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
+import { isDeepStrictEqual } from "node:util";
 import { buildLocalPrDiscussionMessage } from "./local-pr-discussion.js";
 import type {
   LocalPrDiscussionReceipt,
@@ -86,6 +88,10 @@ type ApplicationDependencies<Repository> = {
     target: SessionTarget,
     repository: Repository,
   ): Promise<string>;
+  /** 投稿内容を確認した後だけ、当時の受付を正確な宛先と要求 ID で調べる。 */
+  readDiscussionReceipt(
+    input: LocalPrDiscussionTarget,
+  ): Promise<SessionTurnQueueReceipt | null>;
   /** 認可を再確認しながら、組み立てた議論を通常の Turn キューへ渡す。 */
   sendDiscussion(
     input: LocalPrDiscussionTarget,
@@ -268,13 +274,24 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
     input: LocalPrInput<"post_comment">,
     assertCurrent: CheckCurrent,
   ): Promise<LocalPrResult<"post_comment">> {
+    const recovery = await this.recoverDiscussion(
+      repository,
+      actor,
+      "gui",
+      "post_comment",
+      input,
+      input,
+      assertCurrent,
+    );
+    if (recovery.result) return recovery.result;
     let title: string;
     try {
       title = await this.deps.assertDiscussionTarget(input.target, repository);
     } catch (error) {
       return failure(
-        "PR_POST_TARGET_NOT_SAVED",
-        error instanceof Error ? error.message : String(error),
+        recovery.posted ? "PR_DISCUSSION_TARGET" : "PR_POST_TARGET_NOT_SAVED",
+        `${recovery.posted ? "Comment was posted. " : ""}${error instanceof Error ? error.message : String(error)}`,
+        recovery.posted ? "unknown" : "none",
       );
     }
 
@@ -303,7 +320,11 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
       );
       return receipt.ok
         ? saved
-        : { ...receipt, message: `Comment was posted. ${receipt.message}` };
+        : {
+            ...receipt,
+            effect: "unknown",
+            message: `Comment was posted. ${receipt.message}`,
+          };
     } catch (error) {
       return failure(
         "PR_DISCUSSION_UNKNOWN",
@@ -330,12 +351,24 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
     let prepared: Awaited<ReturnType<typeof agent.prepareDelivery>> | undefined;
     // 返信の参照先とは無関係に、宛先を明示した場合だけ配送権限を確認する。
     if (recipient.kind === "session") {
+      const recovery = await this.recoverDiscussion(
+        repository,
+        actor,
+        "agent",
+        "pr_comment",
+        input,
+        { target: recipient.target, requestId },
+        assertCurrent,
+        recipient,
+      );
+      if (recovery.result) return recovery.result;
       try {
         prepared = await agent.prepareDelivery(recipient, requestId);
       } catch (error) {
         return failure(
           "PR_DISCUSSION_TARGET",
-          error instanceof Error ? error.message : String(error),
+          `${recovery.posted ? "Comment was posted. " : ""}${error instanceof Error ? error.message : String(error)}`,
+          recovery.posted ? "unknown" : "none",
         );
       }
     }
@@ -360,7 +393,11 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
         buildLocalPrDiscussionMessage(input.prId, saved.data),
       );
       return rejected
-        ? { ...rejected, message: `Comment was posted. ${rejected.message}` }
+        ? {
+            ...rejected,
+            effect: "unknown",
+            message: `Comment was posted. ${rejected.message}`,
+          }
         : saved;
     } catch (error) {
       return failure(
@@ -368,6 +405,79 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
         `Comment was posted. Session acceptance could not be confirmed. ${error instanceof Error ? error.message : String(error)}`,
         "unknown",
       );
+    }
+  }
+
+  /** 保存と受付の両方が一致した場合だけ、現在の宛先を再認可せず元の成功を返す。 */
+  private async recoverDiscussion<T extends "post_comment" | "pr_comment">(
+    repository: Repository,
+    actor: SessionTarget,
+    origin: LocalPrOrigin,
+    operation: T,
+    input: LocalPrInput<T>,
+    target: LocalPrDiscussionTarget,
+    assertCurrent: CheckCurrent,
+    recipient?: AgentSessionRecipient,
+  ): Promise<{ posted: boolean; result?: LocalPrResult<T> }> {
+    const saved = await this.deps.core(
+      repository,
+      actor,
+      origin,
+      operation,
+      input,
+      {
+        recipient: { target: target.target, title: "" },
+        recoverOnly: true,
+      },
+    );
+    if (!saved.ok)
+      return saved.code === "PR_POST_NOT_FOUND"
+        ? { posted: false }
+        : { posted: false, result: saved };
+    try {
+      const receipt = await this.deps.readDiscussionReceipt(target);
+      await assertCurrent();
+      if (!receipt) return { posted: true };
+      const accepted = receipt.accepted;
+      const sender = accepted?.origin;
+      const requested = {
+        ...(recipient?.model === undefined ? {} : { model: recipient.model }),
+        ...(recipient?.reasoningEffort === undefined
+          ? {}
+          : { reasoningEffort: recipient.reasoningEffort }),
+      };
+      if (
+        accepted?.request.userMessage ===
+          buildLocalPrDiscussionMessage(input.prId, saved.data).trim() &&
+        (origin === "gui"
+          ? sender?.kind === "gui"
+          : sender?.kind === "session" &&
+            sender.actorKind === actor.kind &&
+            sender.actorSessionId === actor.sessionId &&
+            sender.actorIncarnationId === actor.incarnationId &&
+            isDeepStrictEqual(
+              sender.requestedExecutionOptions ?? {},
+              requested,
+            ))
+      )
+        return { posted: true, result: saved };
+      return {
+        posted: true,
+        result: failure(
+          "PR_DISCUSSION_REQUEST_CONFLICT",
+          "Comment was posted. That request ID belongs to a different Session message.",
+          "unknown",
+        ),
+      };
+    } catch {
+      return {
+        posted: true,
+        result: failure(
+          "PR_DISCUSSION_UNKNOWN",
+          "Comment was posted. Session acceptance could not be confirmed. Retry the same request to check its receipt.",
+          "unknown",
+        ),
+      };
     }
   }
 

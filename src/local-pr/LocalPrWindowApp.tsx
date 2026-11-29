@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -232,7 +233,7 @@ export default function LocalPrWindowApp({
   );
   const [creating, setCreating] = useState(false);
   const [listExpanded, setListExpanded] = useState(true);
-  const [listWidth, setListWidth] = useState(272);
+  const [listWidth, setListWidth] = useState<number>();
   const listDragStart = useRef(272);
   const listPane = useRef<HTMLElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
@@ -334,7 +335,11 @@ export default function LocalPrWindowApp({
     <div
       ref={workspace}
       className={`page-shell session-page local-pr-app${listExpanded ? "" : " is-list-collapsed"}`}
-      style={{ "--local-pr-list-width": `${listWidth}px` } as CSSProperties}
+      style={
+        listWidth === undefined
+          ? undefined
+          : ({ "--local-pr-list-width": `${listWidth}px` } as CSSProperties)
+      }
     >
       <aside
         ref={listPane}
@@ -430,7 +435,8 @@ export default function LocalPrWindowApp({
         }
         onTogglePanel={() => setListExpanded((expanded) => !expanded)}
         onPointerDown={() => {
-          listDragStart.current = listPane.current?.clientWidth ?? listWidth;
+          listDragStart.current =
+            listPane.current?.clientWidth ?? listWidth ?? 272;
         }}
         onDrag={(_event, delta) => {
           if (listExpanded)
@@ -451,7 +457,7 @@ export default function LocalPrWindowApp({
           )
             return;
           event.preventDefault();
-          const width = listPane.current?.clientWidth ?? listWidth;
+          const width = listPane.current?.clientWidth ?? listWidth ?? 272;
           setListWidth(
             Math.max(
               160,
@@ -684,14 +690,39 @@ function Changes({
   }, [rows]);
   const codeRef = useRef<HTMLDivElement>(null);
   const anchorMoved = useRef(false);
+  const rowScope = JSON.stringify([pr.id, version, mode, path, view]);
+  const getItemKey = useCallback(
+    (index: number) => `${rowScope}:${index}`,
+    [rowScope],
+  );
   const virtualRows = useVirtualizer({
     count: rows.length,
+    getItemKey,
     /** 差分行の仮想表示に、現在のコード領域のスクロールを使う。 */
     getScrollElement: () => codeRef.current,
     /** 差分行の描画前に用いる1行の高さの見積もり。 */
     estimateSize: () => 19,
     overscan: 20,
   });
+  useLayoutEffect(() => {
+    if (codeRef.current) codeRef.current.scrollTop = 0;
+  }, [pr.id, version, mode, path]);
+  useLayoutEffect(() => {
+    const code = codeRef.current;
+    const Observer = code?.ownerDocument.defaultView?.ResizeObserver;
+    if (!code || !Observer) return;
+    let width = code.clientWidth;
+    const observer = new Observer(() => {
+      const nextWidth = code.clientWidth;
+      if (width === nextWidth) return;
+      width = nextWidth;
+      virtualRows.measure();
+      for (const row of code.querySelectorAll<HTMLElement>("[data-index]"))
+        virtualRows.resizeItem(Number(row.dataset.index), row.offsetHeight);
+    });
+    observer.observe(code);
+    return () => observer.disconnect();
+  }, [path, virtualRows]);
   useEffect(() => {
     if (
       anchorMoved.current ||
@@ -801,13 +832,14 @@ function Changes({
   function renderSplitSide(
     row: UnifiedDiffContentRow,
     side: "before" | "after",
+    highlighted: boolean,
   ) {
     const text = side === "before" ? row.leftText : row.rightText;
     const changed = side === "before" ? "delete" : "add";
     return (
       <div
         key={side}
-        className={`local-pr-split-side${text !== undefined && (row.kind === changed || row.kind === "modify") ? ` local-pr-row-${changed}` : ""}`}
+        className={`local-pr-split-side${text !== undefined && (row.kind === changed || row.kind === "modify") ? ` local-pr-row-${changed}` : ""}${highlighted ? " local-pr-row-anchor" : ""}`}
       >
         {renderLineNumber(row, side)}
         {text !== undefined && <pre>{text}</pre>}
@@ -1040,11 +1072,12 @@ function Changes({
                           ? "true"
                           : undefined
                       }
-                      className={`local-pr-code-row${view === "split" ? " local-pr-split-row" : ` local-pr-row-${row.kind}`}${matched ? " local-pr-row-anchor" : ""}`}
+                      className={`local-pr-code-row${view === "split" ? " local-pr-split-row" : ` local-pr-row-${row.kind}`}${matched && view === "unified" ? " local-pr-row-anchor" : ""}`}
                       style={{ transform: `translateY(${item.start}px)` }}
                       onDoubleClick={(event) => {
                         if (
                           busy ||
+                          pr.canManage === false ||
                           view === "split" ||
                           (event.target instanceof window.Element &&
                             event.target.closest("button"))
@@ -1065,8 +1098,16 @@ function Changes({
                     >
                       {view === "split" ? (
                         <>
-                          {renderSplitSide(row, "before")}
-                          {renderSplitSide(row, "after")}
+                          {renderSplitSide(
+                            row,
+                            "before",
+                            !!matched && anchor?.side === "before",
+                          )}
+                          {renderSplitSide(
+                            row,
+                            "after",
+                            !!matched && anchor?.side === "after",
+                          )}
                         </>
                       ) : (
                         <>

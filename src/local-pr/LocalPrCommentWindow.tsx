@@ -70,7 +70,9 @@ function CommentForm({
   const [choiceError, setChoiceError] = useState("");
   const [choiceRetry, setChoiceRetry] = useState(0);
   const [pending, setPending] = useState<LocalPrInput<"post_comment">>();
-  const [busy, setBusy] = useState(false);
+  const [operation, setOperation] = useState<"post" | "retry" | "draft">();
+  const busy = operation !== undefined;
+  const posting = operation === "post" || operation === "retry";
   const [failure, setFailure] = useState("");
   useEffect(() => {
     // 検索中の応答や閉じた Window の応答を、次の候補に適用しない。
@@ -94,6 +96,13 @@ function CommentForm({
   const recipient = choices?.sessions.find(
     (item) => JSON.stringify(item.target) === selected,
   );
+  const options = choices?.sessions.map((item) => ({
+    key: JSON.stringify(item.target),
+    id: item.target.sessionId,
+    label: [item.title.trim() || "Untitled", item.character?.trim()]
+      .filter(Boolean)
+      .join(" · "),
+  }));
 
   /** 検索・ページを移動したときは、表示されなくなった宛先を送らない。 */
   function find(nextQuery: string, nextOffset: number) {
@@ -121,7 +130,7 @@ function CommentForm({
           : undefined));
     if (!asDraft && !request) return;
     if (request) setPending(request);
-    setBusy(true);
+    setOperation(asDraft ? "draft" : pending ? "retry" : "post");
     setFailure("");
     try {
       const result = request
@@ -152,7 +161,7 @@ function CommentForm({
     } catch (error) {
       setFailure(`The result could not be confirmed. ${String(error)}`);
     } finally {
-      setBusy(false);
+      setOperation(undefined);
     }
   }
 
@@ -213,14 +222,17 @@ function CommentForm({
                 }}
               >
                 <option value="">Select Session</option>
-                {choices?.sessions.map((item) => {
-                  const key = JSON.stringify(item.target);
-                  return (
-                    <option key={key} value={key}>
-                      {item.title}
-                    </option>
-                  );
-                })}
+                {options?.map((item) => (
+                  <option key={item.key} value={item.key}>
+                    {item.label}
+                    {options.some(
+                      (other) =>
+                        other.key !== item.key && other.label === item.label,
+                    )
+                      ? ` · ${item.id}`
+                      : ""}
+                  </option>
+                ))}
               </select>
             </label>
           </div>
@@ -268,22 +280,26 @@ function CommentForm({
           className="local-pr-primary"
           type="submit"
           disabled={busy || (!pending && (!body.trim() || !recipient))}
+          aria-busy={posting || undefined}
         >
-          <ButtonContent busy={busy}>
-            {pending
+          <ButtonContent busy={posting}>
+            {pending && operation !== "post"
               ? "Retry Post"
               : location.replyTo
                 ? "Post Reply"
                 : "Post Comment"}
           </ButtonContent>
         </button>
-        {(draftId || (!location.replyTo && location.anchor)) && (
+        {(draftId || !location.replyTo) && (
           <button
             type="button"
             disabled={busy || !!pending || !body.trim()}
+            aria-busy={operation === "draft" || undefined}
             onClick={() => void submit(true)}
           >
-            Save Draft
+            <ButtonContent busy={operation === "draft"}>
+              Save Draft
+            </ButtonContent>
           </button>
         )}
         <button

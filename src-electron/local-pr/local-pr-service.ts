@@ -81,7 +81,7 @@ type CommentInput = LocalPrInput<"pr_comment">;
 export type LocalPrCommentDispatch = Required<
   Pick<LocalPrComment, "recipient">
 > &
-  Pick<LocalPrComment, "senderTitle">;
+  Pick<LocalPrComment, "senderTitle"> & { recoverOnly?: true };
 /** リポジトリ単位で直列化された要求に使う、捕捉済みの保存先・主体と再検証の手続き。 */
 type Execution = {
   store: LocalPrStore;
@@ -943,6 +943,11 @@ export class LocalPrService {
         );
       return previous;
     }
+    if (dispatch.recoverOnly)
+      throw new LocalPrError(
+        "PR_POST_NOT_FOUND",
+        "No saved post matches this request.",
+      );
     // 開始時の宛先を履歴に残し、後の改名や再作成で別の Session へ付け替えない。
     return this.comment(ctx, record, input, false, draftId, {
       id: requestId,

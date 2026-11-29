@@ -573,6 +573,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       ci: (...args) => ci.execute(...args),
       sessionChoices: unused,
       assertDiscussionTarget: unused,
+      readDiscussionReceipt: unused,
       sendDiscussion: unused,
       openDiscussionTarget: unused,
     });

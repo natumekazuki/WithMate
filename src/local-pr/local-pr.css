@@ -1,11 +1,15 @@
 /* Session シェルと File Preview の操作要素を使い、レビュー用レイアウトでは自身のパネルだけを管理する。 */
 .page-shell.local-pr-app {
+  --local-pr-list-default: 272px;
   --local-pr-inset: clamp(12px, 2vw, 22px);
   --local-pr-strong-line: color-mix(in srgb, var(--muted) 36%, transparent);
   --local-pr-focus: color-mix(in srgb, var(--character-main) 72%, white);
   --session-dock-splitter-size: 20px;
   grid-template-columns:
-    min(var(--local-pr-list-width), max(160px, calc(100% - 260px)))
+    min(
+      var(--local-pr-list-width, var(--local-pr-list-default)),
+      max(160px, calc(100% - 260px))
+    )
     var(--session-dock-splitter-size) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 0;
@@ -836,12 +840,8 @@
 }
 
 @media (max-width: 900px) {
-  .page-shell.local-pr-app:not(.is-list-collapsed):not(
-      .local-pr-comment-window
-    ) {
-    grid-template-columns:
-      min(var(--local-pr-list-width), 25%) var(--session-dock-splitter-size)
-      minmax(0, 1fr);
+  .page-shell.local-pr-app {
+    --local-pr-list-default: 25%;
   }
   .local-pr-changes {
     --local-pr-files-default: 25%;
