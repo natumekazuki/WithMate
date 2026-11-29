@@ -51,8 +51,8 @@ type Failure = { message: string; effect: "none" | "unknown" };
 
 const prStateLabels: Record<LocalPrDetail["state"], string> = {
   open: "Open",
-  closed: "Closed",
   merged: "Merged",
+  closed: "Closed",
 };
 const fileKindLabels: Record<
   LocalPrData<"pr_diff">["files"][number]["kind"],
@@ -228,6 +228,7 @@ export default function LocalPrWindowApp({
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
   const [selected, setSelected] = useState<string | null>(initialPrId);
   const [repositoryFilter, setRepositoryFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [version, setVersion] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
   const [anchorComment, setAnchorComment] = useState<LocalPrComment | null>(
@@ -257,6 +258,11 @@ export default function LocalPrWindowApp({
     }
   }, [api]);
   const list = useRead("list", listLoad, revision);
+  const visibleEntries = list.data?.entries.filter(
+    (item) =>
+      (!repositoryFilter || item.repositoryId === repositoryFilter) &&
+      (statusFilter === "all" || item.state === statusFilter),
+  );
   const repositories = [
     ...new Set(list.data?.entries.map((item) => item.repositoryId) ?? []),
   ];
@@ -409,7 +415,7 @@ export default function LocalPrWindowApp({
           </div>
         </header>
         {repositories.length > 0 && (
-          <div className="local-pr-list-toolbar local-pr-repository-filter">
+          <div className="local-pr-list-toolbar local-pr-list-filters">
             <select
               aria-label="Repository"
               value={repositoryFilter}
@@ -426,30 +432,43 @@ export default function LocalPrWindowApp({
                 </option>
               ))}
             </select>
+            <select
+              aria-label="Pull Request Status"
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value)}
+            >
+              {Object.entries(prStateLabels).map(([state, label]) => (
+                <option key={state} value={state}>
+                  {label}
+                </option>
+              ))}
+              <option value="all">All Statuses</option>
+            </select>
           </div>
         )}
         <div className="local-pr-list-items">
-          {list.data?.entries
-            .filter(
-              (item) =>
-                !repositoryFilter || item.repositoryId === repositoryFilter,
-            )
-            .map((item) => (
-              <button
-                className="local-pr-list-item"
-                aria-current={selected === item.id ? "true" : undefined}
-                key={item.id}
-                onClick={() => selectPr(item.id)}
-              >
-                <strong>{item.title}</strong>
-                <small className="local-pr-list-repo" title={item.repositoryId}>
-                  {repositoryLabels.get(item.repositoryId)}
-                </small>
-                <span>
-                  {prStateLabels[item.state]} · v{item.latestVersion}
-                </span>
-              </button>
-            ))}
+          {visibleEntries?.map((item) => (
+            <button
+              className="local-pr-list-item"
+              aria-current={selected === item.id ? "true" : undefined}
+              key={item.id}
+              onClick={() => selectPr(item.id)}
+            >
+              <strong>{item.title}</strong>
+              <small className="local-pr-list-repo" title={item.repositoryId}>
+                {repositoryLabels.get(item.repositoryId)}
+              </small>
+              <span>
+                {prStateLabels[item.state]} · v{item.latestVersion}
+              </span>
+            </button>
+          ))}
+          {!list.loading &&
+            !list.error &&
+            visibleEntries?.length === 0 &&
+            (repositoryFilter || statusFilter !== "all") && (
+              <p role="status">No Matching Pull Requests</p>
+            )}
         </div>
         <div className="local-pr-list-feedback">
           <ReadState state={list} retry={refresh} />

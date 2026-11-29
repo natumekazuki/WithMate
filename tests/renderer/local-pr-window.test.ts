@@ -141,6 +141,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       },
     ],
   };
+  const entries = [detail];
   const listeners = new Set<() => void>();
   let fail = false;
   let reads = 0;
@@ -184,8 +185,14 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         effect: "none",
       };
     if (operation === "pr_list")
-      return { ok: true, data: { entries: [detail], hasMore: false } };
-    if (operation === "pr_get") return { ok: true, data: detail };
+      return { ok: true, data: { entries, hasMore: false } };
+    if (operation === "pr_get")
+      return {
+        ok: true,
+        data: entries.find(
+          (item) => item.id === localPrGuiInput.pr_get.parse(input).prId,
+        ),
+      };
     if (operation === "pr_diff")
       return {
         ok: true,
@@ -687,6 +694,43 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     } finally {
       globalThis.requestAnimationFrame = previousAnimationFrame;
     }
+
+    const another = {
+      ...detail,
+      id: "d57c676d-b91f-4104-b48b-d0e3d923e61e",
+      title: "Merged in another repository",
+      repositoryId: "C:/fixture/other/.git",
+    };
+    entries.push(another, {
+      ...another,
+      id: "17061653-1981-4fa6-8cec-7286a94cddcf",
+      title: "Closed in another repository",
+      state: "closed",
+    });
+    await act(async () => listeners.forEach((listener) => listener()));
+    const statusFilter = first.querySelector<HTMLSelectElement>(
+      "select[aria-label='Pull Request Status']",
+    );
+    assert.ok(repoFilter && statusFilter);
+    await act(async () => {
+      repoFilter.value = another.repositoryId;
+      repoFilter.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+      statusFilter.value = "merged";
+      statusFilter.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    const matches = first.querySelectorAll<HTMLButtonElement>(
+      ".local-pr-list-item",
+    );
+    assert.equal(matches.length, 1);
+    await act(async () => matches[0].click());
+    assert.equal(
+      first.querySelector(".local-pr-id code")?.textContent,
+      another.id,
+    );
   } finally {
     await act(async () => roots.forEach((root) => root.unmount()));
     await vite.close();

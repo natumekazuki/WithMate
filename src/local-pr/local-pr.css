@@ -209,11 +209,18 @@
 }
 
 .local-pr-list-toolbar {
+  flex: none;
   padding: 9px;
 }
-.local-pr-repository-filter select {
-  width: 100%;
+.local-pr-list-filters {
+  gap: 6px;
+}
+.local-pr-list-filters select {
+  flex: 1 1 7.25rem;
   min-width: 0;
+}
+.local-pr-list-filters select:first-child {
+  flex-basis: 9.5rem;
 }
 .local-pr-list-repo {
   overflow: hidden;
@@ -231,11 +238,17 @@
 }
 
 .local-pr-list-items {
-  display: grid;
-  align-content: start;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
   gap: 3px;
   padding: 6px;
   overflow: auto;
+}
+
+.local-pr-list-item {
+  flex: none;
 }
 
 .local-pr-app :is(.local-pr-list-item, .local-pr-file) {
