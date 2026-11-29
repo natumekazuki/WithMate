@@ -386,11 +386,7 @@ async function fixture(provider = "codex", childProvider = provider) {
         providers: Object.fromEntries(
           catalogs.map(({ id }) => [
             id,
-            {
-              allowed: getProviderAppSettings(settings, id)
-                .orchestrationAllowed,
-              autoReviewBlocked: false,
-            },
+            getProviderAppSettings(settings, id).orchestrationAllowed,
           ]),
         ),
       },

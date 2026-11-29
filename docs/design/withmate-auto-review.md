@@ -8,9 +8,9 @@ Copilot／OpenCode／AntigravityのMain／Auxiliaryでは、`Approval` の `User
 
 ## 審査会話と履歴の境界
 
-WithMate仲介審査は要求元と審査役の両Providerで `Allow Orchestration` がONの場合だけ委譲する。新規起動・既存会話への次の依頼のそれぞれで、実行直前の設定を一度だけ照合する。OFFはすでに開始した審査の失効理由にはならない。委譲できない要求は従来の審査不能と同様に不許可とし、他の審査役や手動承認へ自動切替しない。明示の `User` と、Providerのネイティブ審査には適用しない。
+WithMate仲介審査の選択・保存・初回起動・同じ会話での追加審査は、要求元と審査役のいずれの `Allow Orchestration` にも依存しない。新しい会話を開くときは保存済みのReviewer設定とProvider・Model・Depthの利用可否を確認する。委譲できない要求は不許可とし、他の審査役や手動承認へ自動切替しない。明示の `User` とProviderのネイティブ審査は、仲介審査の設定に依存しない。
 
-アプリ設定の保存受付から完了までは仲介審査の結果を採用しない。仲介審査の無効化やReviewer変更を受け付けた場合は旧条件の結果を採用しない。`Allow Orchestration` だけの変更では進行中の審査を失効させず、次に審査を委譲するときに適用する。
+アプリ設定の保存受付から完了までは仲介審査の結果を採用しない。仲介審査の無効化やReviewer変更を受け付けた場合は旧条件の結果を採用しない。`Allow Orchestration` だけの変更は審査条件を変えない。
 
 要求元の WithMate 実行Turnで、審査できる実要求が来た時だけ審査会話を開く。審査が正常に完了した会話は同じTurn内で再利用し、後続の操作を別に判定する。Turnをまたがず、Turn終了・取消で審査会話を閉じる。Session接続は元Turnの通常の認証・失効に従う。通常のCrew子、WithMateの審査会話記録や履歴コピーは作らない。Antigravity側のnative履歴をWithMateの保存履歴には使わない。
 

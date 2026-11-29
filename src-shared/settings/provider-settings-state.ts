@@ -15,7 +15,6 @@ import {
 } from "./model-availability.js";
 import {
   normalizeWithMateAutoReview,
-  supportsWithMateAutoReview,
   type WithMateAutoReviewSettings,
 } from "./withmate-auto-review.js";
 
@@ -286,18 +285,4 @@ export function getProviderAppSettings(
   return normalizedProviderId === "opencode"
     ? { ...providerSettings, apiKey: "" }
     : providerSettings;
-}
-
-/** 現在の Provider または保存済みの判断役が OFF なら、仲介レビュー候補を選択不可にする。ネイティブ承認方式には適用しない。 */
-export function isWithMateAutoReviewOrchestrationBlocked(
-  settings: AppSettings,
-  sourceProvider: string,
-): boolean {
-  const reviewer = settings.withMateAutoReview?.providerId;
-  return (
-    supportsWithMateAutoReview(sourceProvider) &&
-    (!getProviderAppSettings(settings, sourceProvider).orchestrationAllowed ||
-      (reviewer !== undefined &&
-        !getProviderAppSettings(settings, reviewer).orchestrationAllowed))
-  );
 }

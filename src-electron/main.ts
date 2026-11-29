@@ -269,7 +269,6 @@ import {
 import { hydrateSessionsFromSummaries } from "./session/session-summary-adapter.js";
 import {
   getProviderAppSettings,
-  isWithMateAutoReviewOrchestrationBlocked,
   type AppSettings,
 } from "../src-shared/settings/provider-settings-state.js";
 import type { CoordinationIdentity } from "../src-shared/coordination/coordination-contract.js";
@@ -1520,14 +1519,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
           providers: Object.fromEntries(
             catalog.providers.map(({ id }) => [
               id,
-              {
-                allowed: getProviderAppSettings(settings, id)
-                  .orchestrationAllowed,
-                autoReviewBlocked: isWithMateAutoReviewOrchestrationBlocked(
-                  settings,
-                  id,
-                ),
-              },
+              getProviderAppSettings(settings, id).orchestrationAllowed,
             ]),
           ),
         },
@@ -1896,13 +1888,6 @@ const startWithMateApprovalReview: StartWithMateApprovalReview = ({
             mainIncarnationId: source.parent.incarnationId,
           },
     policyCurrent,
-    /** レビュアーの会話を再利用する場合も、今回の依頼を送る前にだけ両 Provider を判定する。 */
-    assertOrchestrationAllowed: async () =>
-      assertProviderOrchestrationAllowed(
-        await requireAppSettingsStorage().getSettings(),
-        binding.providerId,
-        selection.providerId,
-      ),
     /** 選択したレビュアーの利用可否とモデル・推論深度を現行設定で確認し、失効していない場合だけアダプターを開く。 */
     open: async (signal) => {
       const settings = await requireAppSettingsStorage().getSettings();
@@ -1935,12 +1920,6 @@ const startWithMateApprovalReview: StartWithMateApprovalReview = ({
           : selection.reasoningEffort !== "")
       )
         throw new Error("Review model or depth is unavailable.");
-      // モデル探索後、実際にレビュアーを開く直前の参加設定を一度だけ確認する。
-      assertProviderOrchestrationAllowed(
-        await requireAppSettingsStorage().getSettings(),
-        binding.providerId,
-        selection.providerId,
-      );
       signal.throwIfAborted();
       if (!policyCurrent())
         throw new Error("Approval reviewer settings are not current.");

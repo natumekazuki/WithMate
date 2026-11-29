@@ -52,7 +52,6 @@ export function WithMateAutoReviewSettings({
   const unavailable =
     selection &&
     (!provider?.settings.enabled ||
-      !provider.settings.orchestrationAllowed ||
       (selection.model && !model) ||
       (selection.reasoningEffort &&
         !efforts.includes(selection.reasoningEffort)));
@@ -81,7 +80,6 @@ export function WithMateAutoReviewSettings({
                 value={entry.id}
                 disabled={
                   !settings.enabled ||
-                  !settings.orchestrationAllowed ||
                   !entry.models.some(
                     ({ id }) =>
                       !getModelDisabledReason(availability, entry.id, id),
@@ -91,11 +89,9 @@ export function WithMateAutoReviewSettings({
                 {entry.label}
                 {!settings.enabled
                   ? " (Disabled)"
-                  : !settings.orchestrationAllowed
-                    ? " (Orchestration Off)"
-                    : !entry.models.length
-                      ? " (Models Unavailable)"
-                      : ""}
+                  : !entry.models.length
+                    ? " (Models Unavailable)"
+                    : ""}
               </option>
             ))}
             {selection && !provider ? (
@@ -111,10 +107,7 @@ export function WithMateAutoReviewSettings({
               <span className="settings-provider-name">Review Model</span>
               <select
                 value={selection.model}
-                disabled={
-                  !provider?.settings.enabled ||
-                  !provider.settings.orchestrationAllowed
-                }
+                disabled={!provider?.settings.enabled}
                 onChange={(event) => {
                   onChange({
                     ...selection,
@@ -141,10 +134,7 @@ export function WithMateAutoReviewSettings({
                 <span className="settings-provider-name">Review Depth</span>
                 <select
                   value={selection.reasoningEffort}
-                  disabled={
-                    !provider?.settings.enabled ||
-                    !provider.settings.orchestrationAllowed
-                  }
+                  disabled={!provider?.settings.enabled}
                   onChange={(event) =>
                     onChange({
                       ...selection,
@@ -172,16 +162,12 @@ export function WithMateAutoReviewSettings({
         ) : null}
         {unavailable ? (
           <p className="settings-help" role="status">
-            {provider?.settings.orchestrationAllowed === false
-              ? "Orchestration is off for the saved reviewer. Allow orchestration, choose another reviewer, or turn Auto Review off."
-              : "The saved reviewer is unavailable. Choose an available reviewer or turn Auto Review off."}
+            The saved reviewer is unavailable. Choose an available reviewer or
+            turn Auto Review off.
           </p>
-        ) : !providers.some(
-            (row) => row.settings.enabled && row.settings.orchestrationAllowed,
-          ) ? (
+        ) : !providers.some((row) => row.settings.enabled) ? (
           <p className="settings-help">
-            Enable a supported provider and allow orchestration to set up a
-            reviewer.
+            Enable a supported provider to set up a reviewer.
           </p>
         ) : null}
       </div>

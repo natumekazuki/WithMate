@@ -31,7 +31,6 @@ import { startAppSettingsSubscription } from "../settings/app-settings-subscript
 import {
   createDefaultAppSettings,
   getProviderAppSettings,
-  isWithMateAutoReviewOrchestrationBlocked,
   type AppSettings,
 } from "../../src-shared/settings/provider-settings-state.js";
 import {
@@ -3265,10 +3264,6 @@ export default function AgentSessionWindowApp() {
       providerCatalog: selectedProviderCatalog,
       models: modelOptions,
       modelAvailability: appSettings.modelAvailability,
-      autoReviewOrchestrationBlocked: isWithMateAutoReviewOrchestrationBlocked(
-        appSettings,
-        renderedSession.provider,
-      ),
       modelDiscoveryHasCache: Boolean(
         isSameModelCatalogWorkspace(
           modelCatalog?.workspacePath,
