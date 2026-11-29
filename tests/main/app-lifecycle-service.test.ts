@@ -472,22 +472,23 @@ test("AppLifecycleService はbinding revoke、runtime stop、store closeが失�
 
 // @test-value v2
 // kind = "invariant"
-// claim = "全Windowのdraft flushが失敗したquit試行ではcleanupせず、再試行でのみ終了する"
+// claim = "全Windowのdraft flushが失敗したquit試行ではcleanupせず、再確認と保存が成功してから一度だけ終了処理を行う"
 // oracle = { type = "contract", ref = "AppLifecycleService#handleBeforeQuit" }
-// fault = "一部Windowのflush失敗を成功扱いし、未保存入力を失ったままcleanupとquitを実行する"
-// observable = "flush回数、cleanup呼出し、quit呼出し"
+// fault = "保存失敗を成功扱いする、失敗後に確認を飛ばす、または終了処理後の再入を止める"
+// observable = "確認の再表示、flushとcleanupの履歴、終了処理後の再入が差し止められないこと"
 // observation_boundary = "public-boundary"
 // scope = "application-shutdown-draft-flush"
 // lifecycle = "permanent"
 // @end-test-value
-/** すべての下書きが保存できなければ解放を始めず、再試行が成功してから終了する。 */
+/** 保存失敗後は再確認し、再試行に成功したら後処理を繰り返さず終了する。 */
 test("AppLifecycleService は複数Window flush失敗時にcleanupを保留し再quitで完了する", async () => {
   let flushAttempt = 0;
   const calls: string[] = [];
   let allowQuit = false;
+  let confirm = true;
   const service = new AppLifecycleService({
-    /** 実行中の会話ではなく、下書きの保存だけが終了を妨げる状態にする。 */
-    hasInFlightSessionRuns: () => false,
+    /** 終了時の確認が必要になるよう、実行中の会話を残す。 */
+    hasInFlightSessionRuns: () => true,
     /** 試行の間で保存される終了の許可状態を返す。 */
     getAllowQuitWithInFlightRuns: () => allowQuit,
     /** 後続試行にも終了許可の変更が反映されるよう、テスト側の状態を更新する。 */
@@ -500,8 +501,8 @@ test("AppLifecycleService は複数Window flush失敗時にcleanupを保留し�
     quitApp: () => calls.push("quit"),
     /** 通常のウィンドウ閉鎖で終了する方針を使う。 */
     shouldQuitWhenAllWindowsClosed: () => true,
-    /** 確認への同意を固定し、保存失敗だけが終了拒否の要因になるようにする。 */
-    confirmQuitWhileRunning: () => true,
+    /** 終了の試行ごとに利用者の応答を切り替える。 */
+    confirmQuitWhileRunning: () => confirm,
     /** 両方の画面の保存試行を記録し、二度目だけ成功を返す。 */
     flushSessionWindowDrafts: async () => {
       flushAttempt += 1;
@@ -527,8 +528,22 @@ test("AppLifecycleService は複数Window flush失敗時にcleanupを保留し�
     /** 初回の終了イベントでは、差し止めより下書き保存の試行を観測する。 */ preventDefault() {},
   });
   assert.deepEqual(calls, ["flush-1-window-a", "flush-1-window-b"]);
+
+  confirm = false;
   await service.handleBeforeQuit({
-    /** 二度目のイベントでも OS 動作は再現せず、最終終了の記録までを観測する。 */ preventDefault() {},
+    /** 確認を取り消した試行では保存も後処理も始まらない。 */ preventDefault() {},
+  });
+  assert.deepEqual(calls, ["flush-1-window-a", "flush-1-window-b"]);
+
+  confirm = true;
+  await service.handleBeforeQuit({
+    /** 同意し直した試行で保存と後処理を完了させる。 */ preventDefault() {},
+  });
+  await service.handleBeforeQuit({
+    /** 後処理後の再入では Electron の終了を止めない。 */
+    preventDefault() {
+      assert.fail("後処理が完了した終了を差し止めた");
+    },
   });
   assert.deepEqual(calls, [
     "flush-1-window-a",
