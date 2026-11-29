@@ -7,6 +7,7 @@ import {
 } from "../file-explorer/open-path-result.js";
 import { MessageRichText } from "../ui/markdown/MessageRichText.js";
 import { ComposerIcon } from "../chat/composer/composer-icon.js";
+import { findLocalPrCommentImages } from "../../src-shared/local-pr/local-pr-comment-images.js";
 import {
   useMarkdownImageResolver,
   type MarkdownImageApi,
@@ -14,6 +15,34 @@ import {
 
 // 共通 Markdown ローダーの型を満たし、ローカル画像の所属は Main が PR から検証する。
 const imageContext = { sessionId: "" };
+
+/** 表示中の説明またはコメントに紐付けた画像リーダーを作る。 */
+function useLocalPrImageResolver(
+  api: LocalPrWindowApi,
+  revision: number,
+  prId?: string,
+  commentId?: string,
+) {
+  const imageApi = useMemo<MarkdownImageApi>(
+    () => ({
+      /** 画像参照の情報を、PR の所有元に紐付いた API から取得する。 */
+      inspectSessionImage: ({ target }) =>
+        api.inspectImage(target, prId, commentId),
+      /** 検査時と同じリビジョンを指定し、必要な範囲の添付画像を読む。 */
+      readSessionImageChunk: ({ target, offset, length, expectedRevision }) =>
+        api.readImageChunk({
+          target,
+          offset,
+          length,
+          expectedRevision,
+          prId,
+          commentId,
+        }),
+    }),
+    [api, prId, commentId],
+  );
+  return useMarkdownImageResolver(imageApi, imageContext, revision);
+}
 
 /** PR の説明を Markdown で描画し、添付の読み取りと外部で開く操作を PR 用の API に委ねる。 */
 export function LocalPrDescription({
@@ -27,21 +56,7 @@ export function LocalPrDescription({
   revision: number;
   prId?: string;
 }) {
-  const imageApi = useMemo<MarkdownImageApi>(
-    () => ({
-      /** 画像参照の情報を、PR の所有元に紐付いた API から取得する。 */
-      inspectSessionImage: ({ target }) => api.inspectImage(target, prId),
-      /** 検査時と同じリビジョンを指定し、必要な範囲の添付画像を読む。 */
-      readSessionImageChunk: ({ target, offset, length, expectedRevision }) =>
-        api.readImageChunk({ target, offset, length, expectedRevision, prId }),
-    }),
-    [api, prId],
-  );
-  const resolveImageSource = useMarkdownImageResolver(
-    imageApi,
-    imageContext,
-    revision,
-  );
+  const resolveImageSource = useLocalPrImageResolver(api, revision, prId);
   return (
     <MessageRichText
       className="local-pr-description"
@@ -54,6 +69,45 @@ export function LocalPrDescription({
         ).then(showOpenPathFeedback);
       }}
     />
+  );
+}
+
+/** 公開コメントのローカル画像だけを展開し、それ以外の文章やコードは原文のまま表示する。 */
+export function LocalPrCommentBody({
+  api,
+  text,
+  revision,
+  prId,
+  commentId,
+}: {
+  api: LocalPrWindowApi;
+  text: string;
+  revision: number;
+  prId: string;
+  commentId: string;
+}) {
+  const resolveImageSource = useLocalPrImageResolver(
+    api,
+    revision,
+    prId,
+    commentId,
+  );
+  const images = useMemo(() => findLocalPrCommentImages(text, true), [text]);
+  if (!images.length) return <p>{text}</p>;
+  return (
+    <div>
+      {images.map(({ start, end }, index) => (
+        <div key={start}>
+          <p>{text.slice(images[index - 1]?.end ?? 0, start)}</p>
+          <MessageRichText
+            className="local-pr-description"
+            text={text.slice(start, end)}
+            resolveImageSource={resolveImageSource}
+          />
+        </div>
+      ))}
+      <p>{text.slice(images.at(-1)?.end)}</p>
+    </div>
   );
 }
 

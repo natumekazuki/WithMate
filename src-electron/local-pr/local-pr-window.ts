@@ -76,9 +76,12 @@ export class LocalPrWindowService<Repo extends Repository> {
       application: Pick<LocalPrApplication<Repo>, "execute">;
       /** PR が既に使っているアプリ管理の添付置き場。 */
       attachmentsUserData: string;
-      /** Git や Session を開かず、添付の所属判定に使う保存済み説明を取得する。 */
-      readAttachmentDescription(prId: string): Promise<{
-        description: string;
+      /** 添付の所属判定に使う保存済み説明または公開コメントを取得する。 */
+      readAttachmentText(
+        prId: string,
+        commentId?: string,
+      ): Promise<{
+        text: string;
         repositoryId: string;
         authorCrewDirectory?: string;
       } | null>;
@@ -147,11 +150,12 @@ export class LocalPrWindowService<Repo extends Repository> {
         false,
         false,
       );
-      const { target, prId } = localPrImageInput.parse(raw);
+      const { target, prId, commentId } = localPrImageInput.parse(raw);
       const directory = await this.authorizeImage(
         entry,
         target,
         prId,
+        commentId,
         assertCurrent,
       );
       const result = await this.deps.imageReader().inspectImage(
@@ -173,11 +177,12 @@ export class LocalPrWindowService<Repo extends Repository> {
         false,
         false,
       );
-      const { prId, ...input } = localPrImageChunkInput.parse(raw);
+      const { prId, commentId, ...input } = localPrImageChunkInput.parse(raw);
       const directory = await this.authorizeImage(
         entry,
         input.target,
         prId,
+        commentId,
         assertCurrent,
       );
       const result = await this.deps.imageReader().readImageChunk(
@@ -255,28 +260,36 @@ export class LocalPrWindowService<Repo extends Repository> {
     );
   }
 
-  /** 作成前の選択結果か、Main が読み出した保存済み説明に含まれる画像だけを通す。 */
+  /** 作成前の選択結果か、Main が読み出した保存済み説明・公開コメントの画像だけを通す。 */
   private async authorizeImage(
     entry: Entry<Repo>,
     target: string,
     prId: string | undefined,
+    commentId: string | undefined,
     assertCurrent: () => Promise<void>,
   ): Promise<string | undefined> {
     await assertCurrent();
-    const pr = prId ? await this.deps.readAttachmentDescription(prId) : null;
-    if (prId && !pr) throw new Error("The Pull Request is unavailable.");
+    if (commentId && !prId)
+      throw new Error("Select the comment's Pull Request.");
+    const saved = prId
+      ? await this.deps.readAttachmentText(prId, commentId)
+      : null;
+    if (prId && !saved)
+      throw new Error("The Pull Request attachment source is unavailable.");
     const directory = await authorizeLocalPrImage(
       this.deps.attachmentsUserData,
       target,
-      pr
+      saved
         ? {
-            description: pr.description,
-            authorCrewDirectory: pr.authorCrewDirectory,
+            description: saved.text,
+            comment: !!commentId,
+            authorCrewDirectory: saved.authorCrewDirectory,
             /** 保存済みの旧ファイル参照が従来の Session / repo から読めるかを確認する。 */
             allowLegacy: async () =>
+              !commentId &&
               entry.source.actor.kind === "main" &&
               (await this.deps.resolveOwner(entry.source.actor))?.repository
-                ?.repositoryId === pr.repositoryId,
+                ?.repositoryId === saved.repositoryId,
           }
         : { picked: entry.draftImages },
     );

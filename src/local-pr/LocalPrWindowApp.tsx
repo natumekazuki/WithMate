@@ -36,6 +36,7 @@ import { ButtonContent } from "../ui/button-content.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
 import { LocalPrIcon } from "./LocalPrIcon.js";
 import {
+  LocalPrCommentBody,
   LocalPrDescription,
   LocalPrDescriptionEditor,
 } from "./LocalPrDescription.js";
@@ -1836,6 +1837,8 @@ function Overview({
         )}
       </section>
       <Conversation
+        api={api}
+        revision={revision}
         pr={pr}
         version={version}
         threads={commentThreads(pr.comments)}
@@ -1850,6 +1853,8 @@ function Overview({
 
 /** PR の会話を表示し、編集や返信は元の位置を固定した外部 Window で開く。 */
 function Conversation({
+  api,
+  revision,
   pr,
   version,
   threads,
@@ -1858,6 +1863,8 @@ function Conversation({
   openAnchor,
   nameAgent,
 }: {
+  api: LocalPrWindowApi;
+  revision: number;
   pr: LocalPrDetail;
   version: number;
   threads: ReturnType<typeof commentThreads>;
@@ -1934,7 +1941,17 @@ function Conversation({
               {formatAnchor(comment.anchor)}
             </p>
           ))}
-        <p>{comment.body}</p>
+        {comment.draft ? (
+          <p>{comment.body}</p>
+        ) : (
+          <LocalPrCommentBody
+            api={api}
+            revision={revision}
+            prId={pr.id}
+            commentId={comment.id}
+            text={comment.body}
+          />
+        )}
         <div className="local-pr-comment-actions">
           {!comment.draft && pr.canManage !== false && (
             <button
