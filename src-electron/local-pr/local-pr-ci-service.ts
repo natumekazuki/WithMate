@@ -39,7 +39,10 @@ import {
   prepareLocalPrCiCheckout,
   readLocalPrCiDefinition,
 } from "./local-pr-ci-definition.js";
-import { resolveSavedLocalPrGitDirectory } from "./local-pr-git.js";
+import {
+  resolveLocalPrRepository,
+  resolveSavedLocalPrGitDirectory,
+} from "./local-pr-git.js";
 import { runLocalPrCiShell } from "./local-pr-ci-process.js";
 
 /** CI の操作は、GUI と Agent で共通の操作契約に従う。 */
@@ -242,8 +245,17 @@ export class LocalPrCiService {
 
       if (!workspacePath)
         return failure("invalid_input", "CI execution requires a workspace.");
-      const { definition, commands } = await readLocalPrCiDefinition(
+      const { repositoryId: gitDirectory } = await resolveLocalPrRepository(
         workspacePath,
+        true,
+      );
+      if (gitDirectory !== repository.repositoryId)
+        return failure(
+          "invalid_input",
+          "The workspace does not match the PR repository.",
+        );
+      const { definition, commands } = await readLocalPrCiDefinition(
+        gitDirectory,
         version.headCommit,
       );
       if (!commands)
@@ -290,7 +302,7 @@ export class LocalPrCiService {
       assertRuntimeTurnAdmission();
       effect = "unknown";
       const { saved, run } = runWithoutRuntimeTurnAdmission(() =>
-        this.start(record, workspacePath, commands),
+        this.start(record, gitDirectory, commands),
       );
       await saved;
       return ok(run);
@@ -355,7 +367,7 @@ export class LocalPrCiService {
   /** Git の準備やリポジトリに対するコマンドの実行より先に、永続化された予約を公開する。 */
   private start(
     record: RecordEntry,
-    workspacePath: string,
+    gitDirectory: string,
     commands: string[],
   ): { saved: Promise<void>; run: LocalPrCiRun } {
     const run = record.run;
@@ -376,7 +388,7 @@ export class LocalPrCiService {
     })();
     task.done = saved
       .then(
-        () => this.run(record, task, workspacePath, commands),
+        () => this.run(record, task, gitDirectory, commands),
         (error) => {
           this.records.delete(run.id);
           throw error;
@@ -392,7 +404,7 @@ export class LocalPrCiService {
   private async run(
     record: RecordEntry,
     task: Active,
-    workspacePath: string,
+    gitDirectory: string,
     commands: string[],
   ): Promise<void> {
     const log = createWriteStream(this.runPath(record.run.id, "output.log"), {
@@ -428,7 +440,7 @@ export class LocalPrCiService {
         work = await this.createWorkDirectory(record.run.id);
         const checkout = join(work, "checkout");
         await prepareLocalPrCiCheckout(
-          workspacePath,
+          gitDirectory,
           checkout,
           record.run.headCommit,
           task.controller.signal,
