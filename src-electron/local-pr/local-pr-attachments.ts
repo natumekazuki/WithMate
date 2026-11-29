@@ -106,7 +106,11 @@ export async function authorizeLocalPrImage(
   target: string,
   attachment:
     | { picked: ReadonlySet<string> }
-    | { description: string; allowLegacy: () => Promise<boolean> },
+    | {
+        description: string;
+        authorCrewDirectory?: string;
+        allowLegacy: () => Promise<boolean>;
+      },
 ): Promise<string | undefined> {
   const resolved = resolveOpenPathTarget(target);
   if (resolved.type !== "local-path" || !path.isAbsolute(resolved.targetPath))
@@ -126,12 +130,31 @@ export async function authorizeLocalPrImage(
   )
     throw new Error("The image is not attached to this Pull Request.");
   const directory = await localPrManagedImageDirectory(userData, imagePath);
-  if (
-    !directory &&
-    !("allowLegacy" in attachment && (await attachment.allowLegacy()))
-  )
-    throw new Error(
-      "The image is not stored in the Pull Request attachment directory.",
-    );
-  return directory ?? undefined;
+  if (directory) return directory;
+  if ("description" in attachment) {
+    const crew = attachment.authorCrewDirectory;
+    if (crew) {
+      const relative = path.relative(crew, imagePath);
+      if (
+        relative &&
+        relative !== ".." &&
+        !relative.startsWith(`..${path.sep}`) &&
+        !path.isAbsolute(relative) &&
+        isSupportedComposerImagePath(imagePath)
+      ) {
+        // 期待する親ディレクトリを、画像リーダーが開いたファイルの実体と照合する。
+        return path.dirname(
+          path.join(
+            await realpath(userData),
+            path.relative(userData, crew),
+            relative,
+          ),
+        );
+      }
+    }
+    if (await attachment.allowLegacy()) return undefined;
+  }
+  throw new Error(
+    "The image is not stored in the Pull Request attachment directory.",
+  );
 }
