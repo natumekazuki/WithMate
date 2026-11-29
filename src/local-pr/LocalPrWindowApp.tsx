@@ -1124,26 +1124,6 @@ function Changes({
                       }
                       className={`local-pr-code-row${view === "split" ? " local-pr-split-row" : ` local-pr-row-${row.kind}`}${matched && view === "unified" ? " local-pr-row-anchor" : ""}`}
                       style={{ transform: `translateY(${item.start}px)` }}
-                      onDoubleClick={(event) => {
-                        if (
-                          busy ||
-                          view === "split" ||
-                          (event.target instanceof window.Element &&
-                            event.target.closest("button"))
-                        )
-                          return;
-                        const side = row.kind === "delete" ? "before" : "after";
-                        const number =
-                          side === "before" ? row.leftNumber : row.rightNumber;
-                        if (number != null) {
-                          const selected = selectLine(
-                            side,
-                            number,
-                            event.shiftKey,
-                          );
-                          if (selected) void openEditor(selected);
-                        }
-                      }}
                     >
                       {view === "split" ? (
                         <>
