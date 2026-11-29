@@ -1924,7 +1924,10 @@ export class SessionRuntimeService {
     const sessionCharacter =
       (await this.deps.resolveSessionCharacter?.(session)) ?? null;
     throwIfRunCanceled(runAbortController.signal, queued);
+    let isAuxiliary: boolean;
     try {
+      // 実行用の Auxiliary 投影には親の Role が残るため、所有者の種別は保存側で確認する。
+      isAuxiliary = Boolean(await this.deps.isAuxiliarySession?.(sessionId));
       const source = queued
         ? await this.readOrchestrationSource(queued.receipt, queued.input)
         : { kind: "direct" as const };
@@ -1934,18 +1937,21 @@ export class SessionRuntimeService {
         provider.id,
         executionOptions.model,
       );
-      // 受付時には見ず、開始を書き込む直前に送受信側を一度だけ判定する。
-      if (source.kind === "agent")
+      if (source.kind === "agent") {
+        // 宛先の種別を問わず、受付時ではなく実行直前に送受信側を一度だけ判定する。
         assertProviderOrchestrationAllowed(
           currentSettings,
           source.provider,
           session.provider,
         );
-      else if (
+      } else if (
         source.kind === "direct" &&
+        !isAuxiliary &&
         (session.sessionRole ?? "standalone") !== "standalone"
-      )
+      ) {
+        // 本人による直接開始の Role 制限は Main にのみ適用する。
         assertProviderOrchestrationAllowed(currentSettings, session.provider);
+      }
     } catch (error) {
       if (queued)
         throw new QueuedTurnPreflightError(
@@ -2273,9 +2279,6 @@ export class SessionRuntimeService {
           turnSession)),
         allowedAdditionalDirectories: [...capturedAdditionalDirectories],
       };
-      const isAuxiliary = Boolean(
-        await this.deps.isAuxiliarySession?.(sessionId),
-      );
       const mainIdentity =
         !isAuxiliary &&
         session.sessionKind === "default" &&

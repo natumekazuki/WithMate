@@ -3,6 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it, mock } from "node:test";
+import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
+import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
+import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
 import {
   agent,
   ndJsonStream,
@@ -1486,46 +1489,101 @@ it("keeps the saved Antigravity ACP resume target for Main and Auxiliary", async
   }
 });
 
-/** 参加を無効にしても本人の Main Standalone と Auxiliary は実ランタイムからアダプターへ届く。既存の統括 Role では新しい直接 Turn を開始しない。 */
+/** 親が統括 Role の本番投影でも、参加 OFF の Auxiliary の本人入力はアダプターへ届き、Main の統括 Role だけは直接開始を拒否する。 */
 it("orchestration off preserves direct Standalone and Auxiliary Turns without changing a saved coordinator", async () => {
-  const parent = createSession({ id: "off-parent", incarnationId: "main-inc" });
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "withmate-off-auxiliary-"),
+  );
+  const dbPath = path.join(directory, "app.db");
+  const mainStorage = new SessionStorageV6(dbPath);
+  const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
   const settings = normalizeAppSettings({
     codingProviderSettings: {
       codex: { enabled: true, orchestrationAllowed: false },
     },
   });
-  for (const [kind, role, allowed] of [
-    ["main", "standalone", true],
-    ["auxiliary", "standalone", true],
-    ["main", "overall-coordinator", false],
-  ] as const) {
-    const session =
-      kind === "main"
-        ? { ...parent, sessionRole: role }
-        : createSession({ id: "off-aux", incarnationId: "aux-inc" });
-    let calls = 0;
-    const runtime = createProgressRuntime(
-      session,
-      async () => {
-        calls++;
-        return createPartialResult({ assistantText: "Synthetic reply" });
-      },
-      {
-        /** 実行時点の既定 Provider は有効なまま、利用者による参加禁止だけを再現する。 */
-        getAppSettings: () => settings,
-      },
-      (deps) => assembleBackgroundEventRuntime(kind, deps, parent),
+  try {
+    // 親 Role を残す本番の実行用投影を使い、Standalone のスタブで回帰を隠さない。
+    const parent = mainStorage.insertSession(
+      createSession({
+        id: "off-parent",
+        rootSessionId: "off-parent",
+        incarnationId: "main-inc",
+        sessionRole: "overall-coordinator",
+      }),
     );
-    const turn = runtime.runSessionTurn(session.id, {
-      userMessage: "Hello",
-      executionOptions: captureSessionExecutionOptions(session),
+    const id = "off-aux";
+    auxiliaryStorage.upsertAuxiliarySession({
+      ...parent,
+      id,
+      parentSessionId: parent.id,
+      characterId: undefined,
+      characterRuntimeSnapshot: undefined,
+      runState: "idle",
+      title: "Auxiliary",
+      composerDraft: "",
+      displayAfterMessageIndex: null,
+      createdAt: "2026-11-29T00:00:00.000Z",
     });
-    if (allowed) {
-      assert.equal((await turn).messages.at(-1)?.text, "Synthetic reply");
-    } else {
-      await assert.rejects(turn, /Orchestration is off for codex/);
+    const auxiliaryService = new AuxiliarySessionService({
+      /** 保存済みの統括 Main を、Auxiliary の実行用投影の親として返す。 */
+      getParentSession: (sessionId) => mainStorage.getSession(sessionId),
+      /** 合成データだけを含むテスト用のストレージを読む。 */
+      getStorage: () => auxiliaryStorage,
+      /** 既存の Auxiliary を読み取るだけなので作成操作の排他は追加しない。 */
+      runProviderRuntimeOperationExclusive: async (operation) => operation(),
+      /** 保存済みセッションの投影で起動設定を再選択しない。 */
+      resolveSessionLaunchSelection: async () =>
+        assert.fail("Unexpected launch selection"),
+      /** 既存セッションの投影で Character を選択し直さない。 */
+      listActiveCharacters: () => [],
+      /** 既存セッションの投影で Character を再作成しない。 */
+      createCharacterRuntimeSnapshot: () => null,
+    });
+    const auxiliary = await auxiliaryService.getAuxiliaryRuntimeSession(id);
+    assert.ok(auxiliary);
+    assert.equal(auxiliary.sessionRole, "overall-coordinator");
+    for (const [kind, session, allowed] of [
+      [
+        "main",
+        createSession({ id: "off-standalone", sessionRole: "standalone" }),
+        true,
+      ],
+      ["auxiliary", auxiliary, true],
+      ["main", parent, false],
+    ] as const) {
+      const received: string[] = [];
+      const runtime = createProgressRuntime(
+        session,
+        async (input) => {
+          received.push(input.userMessage);
+          return createPartialResult({ assistantText: "Synthetic reply" });
+        },
+        {
+          /** Provider は有効なまま、参加設定だけ OFF にする。 */
+          getAppSettings: () => settings,
+        },
+        (deps) => assembleBackgroundEventRuntime(kind, deps, parent),
+      );
+      const turn = runtime.runSessionTurn(session.id, {
+        userMessage: "Hello",
+        executionOptions: captureSessionExecutionOptions(session),
+      });
+      if (allowed) {
+        assert.equal((await turn).messages.at(-1)?.text, "Synthetic reply");
+      } else {
+        await assert.rejects(turn, /Orchestration is off for codex/);
+      }
+      assert.deepEqual(received, allowed ? ["Hello"] : []);
     }
-    assert.equal(calls, allowed ? 1 : 0);
+    assert.equal(
+      mainStorage.getSession(parent.id)?.sessionRole,
+      "overall-coordinator",
+    );
+  } finally {
+    auxiliaryStorage.close();
+    mainStorage.close();
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
