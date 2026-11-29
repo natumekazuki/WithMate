@@ -190,7 +190,6 @@ import type {
   SessionHtmlPreviewRequest,
   SessionHtmlPreviewResult,
 } from "../file-explorer/session-html-preview-contract.js";
-import type { MainSessionTarget } from "../session/session-target.js";
 import type { HomeLocalPrApi } from "../local-pr/local-pr-overview.js";
 
 /** Main が所有するウィンドウの切替と、OS に委ねるナビゲーション操作の契約。 */
@@ -217,8 +216,6 @@ export type WithMateWindowNavigationApi = HomeLocalPrApi & {
   closeSessionFilePreviewWindows(ownerSessionId: string): Promise<void>;
   /** Main Session の会話ウィンドウを表示し、所属する Auxiliary を指定したときは同じウィンドウ内で選ぶ。 */
   openSession(sessionId: string, auxiliarySessionId?: string): Promise<void>;
-  /** Main Session の厳密な識別情報を使い、その Session が所有する Local PR 画面を開く。 */
-  openLocalPrWindow(target: MainSessionTarget): Promise<void>;
   /** Session Monitor の項目とクリック位置を渡し、Main が提示したネイティブメニューの結果を受け取る。 */
   showSessionMonitorContextMenu(
     request: SessionMonitorContextMenuRequest,

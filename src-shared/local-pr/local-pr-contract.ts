@@ -140,7 +140,6 @@ const routedCommentSchema = localPrCommentSchema.extend({
 });
 const guiLocalPrDetailSchema = localPrDetailSchema.extend({
   comments: z.array(routedCommentSchema),
-  canManage: z.boolean().optional(),
 });
 
 const changedFile = z.strictObject({
@@ -162,28 +161,6 @@ export const localPrDiffSchema = z.strictObject({
   afterCommit: localPrCommitSchema,
   files: z.array(changedFile),
   patch: z.string().nullable(),
-});
-
-/** 提出した先端のCI設定を調べ、未設定、有効、不正とその内容を区別する。 */
-export const localPrCiDefinitionSchema = z.strictObject({
-  headCommit: localPrCommitSchema,
-  path: z.literal(".withmate/ci.yml"),
-  state: z.enum(["not_configured", "invalid", "valid"]),
-  source: z.string().nullable(),
-  error: z.string().nullable(),
-});
-
-/** CIを実行した提出版と両端のコミット、進行状態、時刻および終了結果。 */
-export const localPrCiRunSchema = z.strictObject({
-  id,
-  version,
-  headCommit: localPrCommitSchema,
-  targetCommit: localPrCommitSchema,
-  state: z.enum(["running", "succeeded", "failed", "canceled", "interrupted"]),
-  startedAt: stamp,
-  finishedAt: stamp.nullable(),
-  exitCode: z.number().int().nullable(),
-  error: z.string().nullable(),
 });
 
 const commentInput = z.strictObject({
@@ -252,16 +229,6 @@ export const localPrAgentInput = {
   }),
   pr_comment: agentCommentInput,
   pr_merge: localPrApprovalTargetSchema,
-  pr_ci_validate: z.strictObject(prVersion),
-  pr_ci_list: z.strictObject(prVersion),
-  pr_ci_start: z.strictObject(prVersion),
-  pr_ci_cancel: z.strictObject({ ...prVersion, runId: id }),
-  pr_ci_rerun: z.strictObject({ ...prVersion, runId: id }),
-  pr_ci_log: z.strictObject({
-    ...prVersion,
-    runId: id,
-    offset: z.number().int().nonnegative().optional(),
-  }),
 } as const;
 
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
@@ -285,16 +252,6 @@ export const localPrAgentData = {
   pr_diff: localPrDiffSchema.extend({ repositoryId: path }),
   pr_comment: localPrCommentSchema,
   pr_merge: localPrDetailSchema,
-  pr_ci_validate: localPrCiDefinitionSchema,
-  pr_ci_list: z.strictObject({ runs: z.array(localPrCiRunSchema) }),
-  pr_ci_start: localPrCiRunSchema,
-  pr_ci_cancel: localPrCiRunSchema,
-  pr_ci_rerun: localPrCiRunSchema,
-  pr_ci_log: z.strictObject({
-    log: z.string(),
-    nextOffset: z.number().int().nonnegative(),
-    hasMore: z.boolean(),
-  }),
 } as const satisfies Record<keyof typeof localPrAgentInput, z.ZodType>;
 
 /** 信頼済みのメインフレーム IPC 専用。これらの操作を Agent ツールに展開しない。 */
@@ -309,6 +266,7 @@ export const localPrGuiInput = {
     commentIds: z.array(id).min(1).max(50),
   }),
   session_choices: z.strictObject({
+    ...prId,
     query: z.string().max(300).optional(),
     offset: z.number().int().nonnegative().optional(),
     preferred: sessionTargetSchema.optional(),
@@ -395,12 +353,10 @@ export type LocalPrVersion = z.infer<typeof localPrVersionSchema>;
 export type LocalPrComment = z.infer<typeof routedCommentSchema>;
 /** 版の履歴、レビューコメント、承認と現在のマージ先を含むPR詳細。 */
 export type LocalPrDetail = z.infer<typeof guiLocalPrDetailSchema>;
-/** 特定の提出に対するCI実行の進行状況または終了結果。 */
-export type LocalPrCiRun = z.infer<typeof localPrCiRunSchema>;
 
-/** renderer からの呼び出しでは、Main が所有する Window に紐付いたリポジトリと送信元 Session が固定される。 */
+/** 専用 PR ウィンドウから実行する GUI 操作。 */
 export type LocalPrWindowApi = {
-  /** ウィンドウの所有リポジトリで、操作名に対応する入力を処理する。 */
+  /** PR に対して操作名に応じた入力を処理する。 */
   execute<T extends LocalPrOperation>(
     operation: T,
     input: LocalPrInput<T>,

@@ -372,10 +372,8 @@ test("Local PR posts to two sessions once and restores the recorded destinations
     /** アプリケーションからの主要操作をテスト用 Git と実ストレージを持つサービスへ渡す。 */
     core: (repo, caller, origin, operation, input, title) =>
       f.service.execute(repo, caller, origin, operation, input, title),
-    /** レビュー相談には CI を要求しないため、起動されたら失敗させる。 */
-    ci: async () => {
-      throw new Error("This review does not run CI.");
-    },
+    /** GUI では保存されたリポジトリを選ぶ。 */
+    resolveRepository: (id) => resolveLocalPrRepository(id, true),
     /** 相談先として同じ incarnation の受信セッションだけを提示する。 */
     sessionChoices: async () => ({
       ok: true,
@@ -443,7 +441,7 @@ test("Local PR posts to two sessions once and restores the recorded destinations
         assertCurrent,
       ),
   });
-  /** 同じリポジトリで、GUI とエージェントの呼び出し元を切り替えて操作する。 */
+  /** GUI は Session を持たず、Agent は保存済みの対象に紐付く。 */
   const execute = <T extends LocalPrOperation>(
     session: typeof actor | typeof recipient,
     origin: "gui" | "agent",
@@ -451,8 +449,8 @@ test("Local PR posts to two sessions once and restores the recorded destinations
     input: LocalPrInput<T>,
   ) =>
     app.execute(
-      repository,
-      session,
+      origin === "gui" ? null : repository,
+      origin === "gui" ? { kind: "user" } : session,
       origin,
       operation,
       input,
@@ -821,10 +819,9 @@ test("Local PR posts to two sessions once and restores the recorded destinations
     await f.service.execute(null, { kind: "user" }, "gui", "pr_get", { prId }),
   );
   assert.equal(publicView.repositoryId, f.repository.repositoryId);
-  assert.equal(publicView.canManage, false);
   assert.equal(
     publicView.comments.some((comment) => comment.draft),
-    false,
+    true,
   );
   assert.ok(publicView.comments.some((comment) => comment.id === sent.id));
   assert.equal(result.description, description);
@@ -873,7 +870,7 @@ test("Local PR posts to two sessions once and restores the recorded destinations
     { prId },
     () => {},
   );
-  assert.ok(view.ok && view.data.canManage === false);
+  assert.ok(view.ok);
   assert.deepEqual(opened, []);
   const queueCounts = await Promise.all([
     f.stores.queue.listActive(recipient),
@@ -1054,7 +1051,7 @@ test("Local PR persists fixed comparisons and private drafts across storage rest
 });
 
 /** 承認は正確なソースとターゲットにひも付き、追跡対象に未コミットの編集がある間はネイティブ Git を起動しない。 */
-test("Local PR rejects stale approval, dirty or locked checkout, and merges cleanly without CI", async (t) => {
+test("Local PR rejects stale approval, dirty or locked checkout, and merges with current approval", async (t) => {
   const f = await fixture(t);
   const pr = await f.create();
   const v1 = tuple(pr.id, pr.versions[0]);

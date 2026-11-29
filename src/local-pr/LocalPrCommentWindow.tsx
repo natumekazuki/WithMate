@@ -78,21 +78,23 @@ function CommentForm({
     // 検索中の応答や閉じた Window の応答を、次の候補に適用しない。
     let active = true;
     const timer = window.setTimeout(() => {
-      void api.execute("session_choices", { query, offset }).then(
-        (result) => {
-          if (active && result.ok) setChoices(result.data);
-          else if (active && !result.ok) setChoiceError(result.message);
-        },
-        (error) => {
-          if (active) setChoiceError(String(error));
-        },
-      );
+      void api
+        .execute("session_choices", { prId: location.prId, query, offset })
+        .then(
+          (result) => {
+            if (active && result.ok) setChoices(result.data);
+            else if (active && !result.ok) setChoiceError(result.message);
+          },
+          (error) => {
+            if (active) setChoiceError(String(error));
+          },
+        );
     }, 200);
     return () => {
       active = false;
       window.clearTimeout(timer);
     };
-  }, [api, query, offset, choiceRetry]);
+  }, [api, location.prId, query, offset, choiceRetry]);
   const recipient = choices?.sessions.find(
     (item) => JSON.stringify(item.target) === selected,
   );

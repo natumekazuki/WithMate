@@ -7,10 +7,7 @@ import { normalizeAllowedAdditionalDirectories } from "../files/additional-direc
 import { buildCharacterRuntimePromptSection } from "../../src-shared/character/character-runtime-snapshot.js";
 import { LOCAL_USER_ID } from "../../src-shared/character/character-participant.js";
 import { projectSessionInputSender } from "../../src-shared/session/session-turn-queue.js";
-import {
-  LOCAL_PR_AGENT_WORKFLOW,
-  LOCAL_PR_CI_EXECUTION_NOTICE,
-} from "../../src-shared/local-pr/local-pr-agent-operations.js";
+import { LOCAL_PR_AGENT_WORKFLOW } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import { WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION } from "../../src-shared/text/assistant-file-references.js";
 
 /** 通常の会話と成果物でキャラクター表現を使い分ける指示を、有効時だけ組み立てる。 */
@@ -233,7 +230,6 @@ export function composeProviderPrompt(
           "",
           LOCAL_PR_AGENT_WORKFLOW,
           "Use session.pr_* tools or withmate-session pr-* commands. Missing tools or approval do not authorize a direct merge.",
-          LOCAL_PR_CI_EXECUTION_NOTICE,
         ].join("\n")
       : "",
     !isCharacterAuthoringSession

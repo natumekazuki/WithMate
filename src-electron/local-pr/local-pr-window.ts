@@ -12,7 +12,6 @@ import {
   LOCAL_PR_CHANGED,
   LOCAL_PR_EXECUTE,
   LOCAL_PR_INSPECT_IMAGE,
-  LOCAL_PR_OPEN_WINDOW,
   LOCAL_PR_PICK_ATTACHMENT,
   LOCAL_PR_READ_IMAGE_CHUNK,
   LOCAL_PR_SAVE_CLIPBOARD_IMAGE,
@@ -20,11 +19,8 @@ import {
   localPrClipboardImageInput,
   localPrImageChunkInput,
   localPrImageInput,
-  openLocalPrWindowInput,
 } from "../../src-shared/local-pr/local-pr-ipc.js";
 import type { OpenPathResult } from "../../src-shared/window/withmate-window-types.js";
-import type { MainSessionTarget } from "../../src-shared/session/session-target.js";
-import { isGlobalLocalPrOperation } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import { assertNotHtmlPreviewSender } from "../files/html-preview-isolation.js";
 import type { SessionFileExplorerService } from "../files/session-file-explorer-service.js";
 import type { IpcHandleRegistrar } from "../ipc/contracts.js";
@@ -34,37 +30,24 @@ import {
   importLocalPrPickedImage,
 } from "./local-pr-attachments.js";
 
-/** リポジトリの識別情報と、この PR ウィンドウが紐付くチェックアウトのパス。 */
-type Repository = { repositoryId: string; workspacePath: string };
-/** ウィンドウを開く時点で Main が解決した実行主体、リポジトリ、ストレージ世代。 */
-type Source<Repo> = {
-  actor: MainSessionTarget | { kind: "user" };
-  repository: Repo | null;
-  workspacePath?: string;
-  generation: object;
-};
-/** 登録済み専用ウィンドウと、所有元およびネイティブ承認の待機状態。 */
-type Entry<Repo> = {
+/** 登録済みウィンドウの世代、添付とネイティブ承認を保持する。 */
+type Entry = {
   window: BrowserWindow;
-  source: Source<Repo>;
+  generation: object;
   approvalPending: boolean;
   draftImages: Set<string>;
   commentEditor?: LocalPrData<"get_comment_editor">;
 };
 
 /** PR ウィンドウを開く可否は Main が管理する。renderer はリポジトリや実行主体を選べない。 */
-export class LocalPrWindowService<Repo extends Repository> {
-  private readonly entries = new Map<number, Entry<Repo>>();
+export class LocalPrWindowService {
+  private readonly entries = new Map<number, Entry>();
 
-  /** 保存済みの所有元の解決、専用ウィンドウの生成と添付操作への接続を受け取る。 */
+  /** 専用ウィンドウの生成、ストレージ世代と添付操作への接続を受け取る。 */
   constructor(
     private readonly deps: {
-      /** Main Session の保存済み識別情報から、現在のリポジトリと世代を解決する。 */
-      resolveOwner(actor: MainSessionTarget): Promise<Source<Repo> | null>;
-      /** Session を持たない全体表示では現在の保存先だけを確認する。 */
-      getStandaloneGeneration(): object | null;
-      /** 専用ウィンドウを開こうとした IPC の送信元が、実際の Session の所有ウィンドウか照合する。 */
-      sessionWindow(id: string): BrowserWindow | null;
+      /** 正規の PR ウィンドウが使う現在のストレージ世代。 */
+      getGeneration(): object | null;
       /** PR 専用の renderer 設定で、新しいウィンドウを生成する。 */
       createWindow(commentEditor?: boolean): BrowserWindow;
       /** 専用ウィンドウへ PR 文書を読み込み、表示前に完了を待つ。 */
@@ -73,7 +56,10 @@ export class LocalPrWindowService<Repo extends Repository> {
         commentEditor?: boolean,
         prId?: string,
       ): Promise<void>;
-      application: Pick<LocalPrApplication<Repo>, "execute">;
+      application: Pick<
+        LocalPrApplication<{ repositoryId: string }>,
+        "execute"
+      >;
       /** PR が既に使っているアプリ管理の添付置き場。 */
       attachmentsUserData: string;
       /** 添付の所属判定に使う保存済み説明または公開コメントを取得する。 */
@@ -82,14 +68,10 @@ export class LocalPrWindowService<Repo extends Repository> {
         commentId?: string,
       ): Promise<{
         text: string;
-        repositoryId: string;
         authorCrewDirectory?: string;
       } | null>;
-      /** 専用ウィンドウを親とし、紐付く作業ディレクトリを初期位置に添付候補を選ぶ。 */
-      pickAttachment(
-        window: BrowserWindow,
-        workspacePath: string,
-      ): Promise<string[]>;
+      /** 専用ウィンドウを親とするファイル選択画面で添付候補を選ぶ。 */
+      pickAttachment(window: BrowserWindow): Promise<string[]>;
       /** 検証済みの画像バイト列を添付の置き場へ保存し、そのパスを返す。 */
       saveClipboardImage(
         input: ReturnType<typeof localPrClipboardImageInput.parse>,
@@ -106,16 +88,10 @@ export class LocalPrWindowService<Repo extends Repository> {
 
   /** 別の renderer と明示的なメインフレーム確認を使い、必要最小限の IPC だけを登録する。 */
   register(ipc: IpcHandleRegistrar): void {
-    ipc.handle(LOCAL_PR_OPEN_WINDOW, (event, raw) =>
-      this.open(event, openLocalPrWindowInput.parse(raw)),
-    );
     ipc.handle(LOCAL_PR_PICK_ATTACHMENT, async (event) => {
       const { entry, assertCurrent } = this.requirePrWindow(event);
       await assertCurrent();
-      const paths = await this.deps.pickAttachment(
-        entry.window,
-        entry.source.workspacePath ?? "",
-      );
+      const paths = await this.deps.pickAttachment(entry.window);
       const attachments = [];
       for (const path of paths) {
         await assertCurrent();
@@ -145,11 +121,7 @@ export class LocalPrWindowService<Repo extends Repository> {
       return this.deps.openAttachment(target);
     });
     ipc.handle(LOCAL_PR_INSPECT_IMAGE, async (event, raw) => {
-      const { entry, assertCurrent } = this.requirePrWindow(
-        event,
-        false,
-        false,
-      );
+      const { entry, assertCurrent } = this.requirePrWindow(event);
       const { target, prId, commentId } = localPrImageInput.parse(raw);
       const directory = await this.authorizeImage(
         entry,
@@ -161,10 +133,7 @@ export class LocalPrWindowService<Repo extends Repository> {
       const result = await this.deps.imageReader().inspectImage(
         {
           target,
-          sessionId:
-            entry.source.actor.kind === "main"
-              ? entry.source.actor.sessionId
-              : "",
+          sessionId: "",
         },
         directory,
       );
@@ -172,11 +141,7 @@ export class LocalPrWindowService<Repo extends Repository> {
       return result;
     });
     ipc.handle(LOCAL_PR_READ_IMAGE_CHUNK, async (event, raw) => {
-      const { entry, assertCurrent } = this.requirePrWindow(
-        event,
-        false,
-        false,
-      );
+      const { entry, assertCurrent } = this.requirePrWindow(event);
       const { prId, commentId, ...input } = localPrImageChunkInput.parse(raw);
       const directory = await this.authorizeImage(
         entry,
@@ -188,10 +153,7 @@ export class LocalPrWindowService<Repo extends Repository> {
       const result = await this.deps.imageReader().readImageChunk(
         {
           ...input,
-          sessionId:
-            entry.source.actor.kind === "main"
-              ? entry.source.actor.sessionId
-              : "",
+          sessionId: "",
         },
         directory,
       );
@@ -209,14 +171,9 @@ export class LocalPrWindowService<Repo extends Repository> {
             "PR_INVALID_REQUEST",
             "Unknown Pull Request operation.",
           );
-        let owner: ReturnType<LocalPrWindowService<Repo>["requirePrWindow"]>;
+        let owner: ReturnType<LocalPrWindowService["requirePrWindow"]>;
         try {
-          owner = this.requirePrWindow(
-            event,
-            true,
-            !isGlobalLocalPrOperation(operation) &&
-              operation !== "open_comment_session",
-          );
+          owner = this.requirePrWindow(event, true);
         } catch {
           return failure(
             "PR_FORBIDDEN",
@@ -241,10 +198,7 @@ export class LocalPrWindowService<Repo extends Repository> {
           // 承認はアプリが所有するネイティブ確認画面だけで行う。
           if (operation === "approve")
             return this.approve(entry, input, assertCurrent);
-          return await this.deps.application.execute(
-            entry.source.repository,
-            entry.source.actor,
-            "gui",
+          return await this.executeGui(
             operation as LocalPrOperation,
             input,
             assertCurrent,
@@ -262,7 +216,7 @@ export class LocalPrWindowService<Repo extends Repository> {
 
   /** 作成前の選択結果か、Main が読み出した保存済み説明・公開コメントの画像だけを通す。 */
   private async authorizeImage(
-    entry: Entry<Repo>,
+    entry: Entry,
     target: string,
     prId: string | undefined,
     commentId: string | undefined,
@@ -284,12 +238,6 @@ export class LocalPrWindowService<Repo extends Repository> {
             description: saved.text,
             comment: !!commentId,
             authorCrewDirectory: saved.authorCrewDirectory,
-            /** 保存済みの旧ファイル参照が従来の Session / repo から読めるかを確認する。 */
-            allowLegacy: async () =>
-              !commentId &&
-              entry.source.actor.kind === "main" &&
-              (await this.deps.resolveOwner(entry.source.actor))?.repository
-                ?.repositoryId === saved.repositoryId,
           }
         : { picked: entry.draftImages },
     );
@@ -298,11 +246,7 @@ export class LocalPrWindowService<Repo extends Repository> {
   }
 
   /** 登録済みの PR 文書からの IPC だけを認め、処理中の差し替えを検出する再確認手段も返す。 */
-  private requirePrWindow(
-    event: IpcMainInvokeEvent,
-    allowEditor = false,
-    requireWorkspace = true,
-  ) {
+  private requirePrWindow(event: IpcMainInvokeEvent, allowEditor = false) {
     const frame = event.senderFrame;
     const window = this.mainFrameWindow(event);
     const entry = this.entries.get(window.id);
@@ -314,7 +258,7 @@ export class LocalPrWindowService<Repo extends Repository> {
       !this.isPrDocument(frame.url, !!entry.commentEditor)
     )
       throw new Error("Use the owning Pull Requests window.");
-    /** 非同期の所有者解決を挟んでウィンドウを調べ、捕捉した世代・主体・リポジトリが有効か検証する。 */
+    /** 操作中も同じ文書と保存世代を使っているか確認する。 */
     const assertCurrent = async () => {
       /** 元のウィンドウとフレームが現在の登録および専用文書と一致するか確認する。 */
       const checkWindow = () => {
@@ -328,32 +272,14 @@ export class LocalPrWindowService<Repo extends Repository> {
           throw new Error("The Pull Requests window is no longer current.");
       };
       checkWindow();
-      if (entry.source.actor.kind === "user") {
-        if (this.deps.getStandaloneGeneration() !== entry.source.generation)
-          throw new Error("The Pull Request store changed.");
-        return;
-      }
-      const current = await this.deps.resolveOwner(entry.source.actor);
-      checkWindow();
-      if (
-        !current ||
-        current.generation !== entry.source.generation ||
-        !isDeepStrictEqual(current.actor, entry.source.actor) ||
-        (requireWorkspace &&
-          (current.repository?.repositoryId !==
-            entry.source.repository?.repositoryId ||
-            current.workspacePath !== entry.source.workspacePath))
-      ) {
-        throw new Error(
-          "The Pull Requests window's Session or repository changed. Reopen it from the Session.",
-        );
-      }
+      if (this.deps.getGeneration() !== entry.generation)
+        throw new Error("The Pull Request store changed.");
     };
     return { entry, assertCurrent };
   }
 
-  /** 再取得が必要になったことだけを一斉通知する。開いている各ウィンドウは引き続き認可されたリポジトリを読み取る。 */
-  notify(_repositoryId: string): void {
+  /** 開いている PR ウィンドウへ再取得が必要になったことを通知する。 */
+  notify(): void {
     for (const { window } of this.entries.values()) {
       if (
         window.isDestroyed() ||
@@ -369,98 +295,37 @@ export class LocalPrWindowService<Repo extends Repository> {
     }
   }
 
-  /** 削除した Session のビューを閉じる。ストレージ世代が変わった場合は全ビューを閉じる。 */
-  close(sessionId?: string): void {
-    for (const [id, { window, source }] of this.entries) {
-      if (
-        sessionId &&
-        (source.actor.kind !== "main" || source.actor.sessionId !== sessionId)
-      )
-        continue;
+  /** ストレージ世代が変わった場合は全ビューを閉じる。 */
+  close(): void {
+    for (const [id, { window }] of this.entries) {
       this.entries.delete(id);
       if (!window.isDestroyed()) window.destroy();
     }
   }
 
-  /** リポジトリのビューを開く前に、それを所有する保存済みの Session を解決する。 */
-  private async open(
-    event: IpcMainInvokeEvent,
-    actor: MainSessionTarget,
-  ): Promise<void> {
-    const senderWindow = this.mainFrameWindow(event);
-    const frame = event.senderFrame;
-    if (this.deps.sessionWindow(actor.sessionId) !== senderWindow)
-      throw new Error("Only the owning Session can open Pull Requests.");
-    const source = await this.deps.resolveOwner(actor);
-    if (
-      !source ||
-      senderWindow.isDestroyed() ||
-      this.deps.sessionWindow(actor.sessionId) !== senderWindow ||
-      event.sender.mainFrame !== frame
-    ) {
-      throw new Error("The Session window is no longer available.");
-    }
-
-    // 送信元が完全一致する場合だけ再利用する。同じリポジトリでも別の Session は独自のレビュー位置を持てる。
-    for (const entry of this.entries.values()) {
-      if (
-        !entry.window.isDestroyed() &&
-        !entry.commentEditor &&
-        entry.source.generation === source.generation &&
-        isDeepStrictEqual(entry.source.actor, actor) &&
-        entry.source.repository?.repositoryId ===
-          source.repository?.repositoryId &&
-        entry.source.workspacePath === source.workspacePath
-      ) {
-        entry.window.show();
-        entry.window.focus();
-        return;
-      }
-    }
-    await this.showWindow(source);
-  }
-
   /** Home や通知の認証済み Main 側から、Session を起動せず全体表示または指定した PR を開く。 */
   async openFromApp(target?: LocalPrWindowTarget): Promise<void> {
-    const generation = this.deps.getStandaloneGeneration();
+    const generation = this.deps.getGeneration();
     if (!generation) throw new Error("The Pull Request store is unavailable.");
     const prId = target ? localPrGuiInput.pr_get.parse(target).prId : undefined;
-    await this.showWindow(
-      { actor: { kind: "user" }, repository: null, generation },
-      undefined,
-      prId,
-    );
+    await this.showWindow(generation, undefined, prId);
   }
 
-  /** 指定の位置と元の Session 所有情報をコピーして、親とは別の Window で編集する。 */
+  /** 指定した PR と位置を固定し、親とは別の Window で編集する。 */
   private async openCommentEditor(
-    entry: Entry<Repo>,
+    entry: Entry,
     raw: unknown,
     assertCurrent: () => Promise<void>,
   ): Promise<LocalPrResult<"open_comment_editor">> {
     const input = localPrGuiInput.open_comment_editor.safeParse(raw);
     if (!input.success || (input.data.draftId && input.data.replyTo))
       return failure("PR_INVALID_REQUEST", "Select a comment location.");
-    const { repository, actor } = entry.source;
-    if (!repository || actor.kind !== "main")
-      return failure(
-        "PR_FORBIDDEN",
-        "Open the editor from a Session in the PR repository.",
-      );
-    const pr = await this.deps.application.execute(
-      repository,
-      actor,
-      "gui",
+    const pr = await this.executeGui(
       "pr_get",
       { prId: input.data.prId },
       assertCurrent,
     );
     if (!pr.ok) return pr;
-    if (pr.data.repositoryId !== repository.repositoryId)
-      return failure(
-        "PR_NOT_FOUND",
-        "The Local PR does not exist in this repository.",
-      );
     if (!pr.data.versions.some((item) => item.version === input.data.version))
       return failure(
         "PR_VERSION_NOT_FOUND",
@@ -495,9 +360,7 @@ export class LocalPrWindowService<Repo extends Repository> {
     for (const other of this.entries.values()) {
       if (
         !other.window.isDestroyed() &&
-        other.source.generation === entry.source.generation &&
-        other.source.repository?.repositoryId === repository.repositoryId &&
-        isDeepStrictEqual(other.source.actor, actor) &&
+        other.generation === entry.generation &&
         isDeepStrictEqual(other.commentEditor?.target, target)
       ) {
         // 同じ位置に入力欄があれば、再操作で本文や要求 ID を失わない。
@@ -505,13 +368,17 @@ export class LocalPrWindowService<Repo extends Repository> {
         return { ok: true, data: {} };
       }
     }
-    await this.showWindow(entry.source, { target, title: pr.data.title, body });
+    await this.showWindow(entry.generation, {
+      target,
+      title: pr.data.title,
+      body,
+    });
     return { ok: true, data: {} };
   }
 
   /** 固定した位置の投稿・下書き、宛先選択、編集 Window 自身の操作だけ許可する。 */
   private async executeCommentEditor(
-    entry: Entry<Repo>,
+    entry: Entry,
     operation: string,
     raw: unknown,
     assertCurrent: () => Promise<void>,
@@ -526,16 +393,15 @@ export class LocalPrWindowService<Repo extends Repository> {
       });
       return { ok: true, data: {} };
     }
-    const { repository, actor } = entry.source;
-    if (operation === "session_choices")
-      return this.deps.application.execute(
-        repository,
-        actor,
-        "gui",
-        operation,
-        raw,
-        assertCurrent,
-      );
+    if (operation === "session_choices") {
+      const choices = localPrGuiInput.session_choices.safeParse(raw);
+      if (!choices.success || choices.data.prId !== editor.target.prId)
+        return failure(
+          "PR_INVALID_REQUEST",
+          "The comment editor Pull Request does not match.",
+        );
+      return this.executeGui(operation, choices.data, assertCurrent);
+    }
     if (operation !== "post_comment" && operation !== "save_draft")
       return failure(
         "PR_FORBIDDEN",
@@ -560,27 +426,20 @@ export class LocalPrWindowService<Repo extends Repository> {
         "PR_INVALID_REQUEST",
         "The comment position no longer matches the editor.",
       );
-    return this.deps.application.execute(
-      repository,
-      actor,
-      "gui",
-      operation,
-      parsed.data,
-      assertCurrent,
-    );
+    return this.executeGui(operation, parsed.data, assertCurrent);
   }
 
   /** 共通の preload と文書分離を使う、独立した非モーダル Window を表示する。 */
   private async showWindow(
-    source: Source<Repo>,
+    generation: object,
     commentEditor?: LocalPrData<"get_comment_editor">,
     prId?: string,
   ): Promise<void> {
     const window = this.deps.createWindow(!!commentEditor);
-    const entry: Entry<Repo> = {
+    const entry: Entry = {
       draftImages: new Set(),
       window,
-      source,
+      generation,
       approvalPending: false,
       commentEditor,
     };
@@ -607,7 +466,7 @@ export class LocalPrWindowService<Repo extends Repository> {
 
   /** 表示中の組への GUI 承認を作成できるのは、このネイティブ操作だけ。 */
   private async approve(
-    entry: Entry<Repo>,
+    entry: Entry,
     raw: unknown,
     assertCurrent: () => Promise<void>,
   ): Promise<LocalPrResult<"approve">> {
@@ -622,31 +481,17 @@ export class LocalPrWindowService<Repo extends Repository> {
         "PR_APPROVAL_PENDING",
         "An approval confirmation is already open.",
       );
-    const { actor, repository } = entry.source;
-    if (!repository || actor.kind !== "main")
-      return failure(
-        "PR_FORBIDDEN",
-        "Approval requires a Session in the PR repository.",
-      );
     entry.approvalPending = true;
     const input: LocalPrInput<"approve"> = parsed.data;
     let confirmed = false;
     try {
-      const read = await this.deps.application.execute(
-        repository,
-        actor,
-        "gui",
+      const read = await this.executeGui(
         "pr_get",
         { prId: input.prId },
         assertCurrent,
       );
       if (!read.ok) return read;
       const pr: LocalPrData<"pr_get"> = read.data;
-      if (pr.repositoryId !== repository.repositoryId)
-        return failure(
-          "PR_NOT_FOUND",
-          "The Local PR does not exist in this repository.",
-        );
       const version = pr.versions.find(
         (item) => item.version === input.version,
       );
@@ -676,14 +521,7 @@ export class LocalPrWindowService<Repo extends Repository> {
       if (response.response !== 1)
         return failure("PR_APPROVAL_CANCELED", "Approval was canceled.");
       confirmed = true;
-      return await this.deps.application.execute(
-        repository,
-        actor,
-        "gui",
-        "approve",
-        input,
-        assertCurrent,
-      );
+      return await this.executeGui("approve", input, assertCurrent);
     } catch (error) {
       return failure(
         "PR_APPROVAL_FAILED",
@@ -693,6 +531,22 @@ export class LocalPrWindowService<Repo extends Repository> {
     } finally {
       entry.approvalPending = false;
     }
+  }
+
+  /** PR 専用ウィンドウの操作を、Session を持たない GUI ユーザーとして実行する。 */
+  private executeGui<T extends LocalPrOperation>(
+    operation: T,
+    input: unknown,
+    assertCurrent: () => Promise<void>,
+  ): Promise<LocalPrResult<T>> {
+    return this.deps.application.execute(
+      null,
+      { kind: "user" },
+      "gui",
+      operation,
+      input,
+      assertCurrent,
+    );
   }
 
   /** アプリのトップレベルの送信元だけを受け付け、サブフレームや HTML プレビューのゲストは除外する。 */

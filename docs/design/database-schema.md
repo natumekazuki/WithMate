@@ -116,7 +116,7 @@ PR・提出版・コメント（GUI下書きを含む）・ApprovalはGit common
 
 宛先を明示した投稿は、既存の `comment_json` にユーザー宛ての区別またはSession identityと表示名を持つ。Agent投稿では発言者名も保持する。宛先なしの旧コメントや下書きに宛先を補わず、古い操作や `replyTo` から自動配送しない。これらの表示用項目は公開Agent応答に追加しない。同じ投稿の再試行はコメントIDと通常のキュー要求IDを共有する。受付の正本はSession queueにあり、PR保存自体は送達の証拠ではない。
 
-提出版の前後commitをGitオブジェクトとして維持し、branchの移動から独立させる。CI定義は提出commitの `.withmate/ci.yml` を正本とし、実行・ログは `<userData>/local-pr-ci/` で管理する。Session WindowやPR Windowの開閉だけで実行結果を変更しない。意図的にDBファイルを再作成する全対象ResetではDB上のPRも消えるが、GitオブジェクトやCI実行ファイルを同時に削除しない。
+提出版の前後commitをGitオブジェクトとして維持し、branchの移動から独立させる。意図的にDBファイルを再作成する全対象ResetではDB上のPRも消えるが、Gitオブジェクトを同時に削除しない。
 
 ## Additional Directory
 

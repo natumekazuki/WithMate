@@ -1,4 +1,4 @@
-import type { KeyboardEventHandler, ReactNode } from "react";
+import type { KeyboardEventHandler } from "react";
 
 import type { SessionHeaderProps } from "./shell/session-header.js";
 import { SessionHeaderIcon } from "./shell/session-header-icon.js";
@@ -47,7 +47,6 @@ export type LiveSessionHeaderPropsInput = {
   onTogglePin?: () => void;
   onOpenWorkspaceExplorer: () => void;
   isWorkspaceExplorerDisabled?: boolean;
-  actions?: ReactNode;
 };
 
 /** ワークスペースを Explorer で開く操作を、フォルダーのアイコンボタンにする。 */
@@ -143,7 +142,6 @@ export function buildLiveSessionHeaderProps(
     onStartTitleEdit: input.onStartTitleEdit,
     onDeleteSession: input.onDeleteSession,
     onTogglePin: input.onTogglePin,
-    actions: input.actions,
     workspaceActions: createWorkspaceExplorerAction({
       disabled: input.isWorkspaceExplorerDisabled,
       onOpenExplorer: input.onOpenWorkspaceExplorer,

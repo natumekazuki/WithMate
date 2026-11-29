@@ -499,9 +499,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
     const operationId = "11111111-1111-4111-8111-111111111111";
     const coordination = { operationId, id: "consultation" };
     const prId = requestId;
-    const runId = "22222222-2222-4222-8222-222222222222";
     const pr = { prId, version: 1 };
-    const ci = { ...pr, runId };
     const headCommit = "a".repeat(40),
       targetCommit = "b".repeat(40);
     const targetBranch = "refs/heads/main";
@@ -515,12 +513,6 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_diff: { ...pr, mode: "full" },
       pr_comment: { ...pr, body: "Review" },
       pr_merge: { ...pr, headCommit, targetCommit },
-      pr_ci_validate: pr,
-      pr_ci_list: pr,
-      pr_ci_start: pr,
-      pr_ci_cancel: ci,
-      pr_ci_rerun: ci,
-      pr_ci_log: { ...ci, offset: 0 },
       get_selection_policy: {},
       set_selection_policy: { policy: null },
       get_provider_quota: {},
@@ -727,17 +719,6 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       approval: null,
       currentTargetCommit: targetCommit,
     };
-    const run = {
-      id: runId,
-      version: 1,
-      headCommit,
-      targetCommit,
-      state: "running",
-      startedAt: "t",
-      finishedAt: null,
-      exitCode: null,
-      error: null,
-    };
     const values: Record<SessionOperation, Record<string, unknown>> = {
       pr_list: { data: { entries: [submission], hasMore: false } },
       pr_branches: {
@@ -765,20 +746,6 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_merge: {
         data: { ...detail, state: "merged", mergedCommit: headCommit },
       },
-      pr_ci_validate: {
-        data: {
-          headCommit,
-          path: ".withmate/ci.yml",
-          state: "not_configured",
-          source: null,
-          error: null,
-        },
-      },
-      pr_ci_list: { data: { runs: [run] } },
-      pr_ci_start: { data: run },
-      pr_ci_cancel: { data: { ...run, state: "canceled", finishedAt: "t" } },
-      pr_ci_rerun: { data: run },
-      pr_ci_log: { data: { log: "output", nextOffset: 6, hasMore: false } },
       get_selection_policy: { policy: null },
       set_selection_policy: { policy: null },
       get_provider_quota: { providers: [] },
@@ -1141,7 +1108,6 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
     );
     for (const [operation, effect] of [
       ["pr_diff", "none"],
-      ["pr_ci_start", "unknown"],
       ["pr_merge", "unknown"],
     ] as const) {
       const command = await cli(

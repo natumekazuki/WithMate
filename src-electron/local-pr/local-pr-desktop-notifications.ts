@@ -32,7 +32,7 @@ export class LocalPrDesktopNotifications {
   /** 設定の取得、通知表示と閲覧 UI をテスト可能な境界として受け取る。 */
   constructor(private readonly deps: NotificationDeps) {}
 
-  /** 再取得、CI、下書き、未確定の保存結果からは通知を作らない。 */
+  /** 再取得、下書き、未確定の保存結果からは通知を作らない。 */
   async notify(repositoryId: string, event: LocalPrChangeEvent): Promise<void> {
     if (event.kind !== "created" && event.kind !== "submitted") return;
     try {

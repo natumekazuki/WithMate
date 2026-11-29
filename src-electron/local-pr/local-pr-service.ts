@@ -54,10 +54,9 @@ export {
 } from "./local-pr-git.js";
 export type { LocalPrStore } from "./local-pr-store.js";
 
-/** PR の中核が担う操作。CI と Session への振り分けは含まない。 */
+/** PR の中核が担う操作。Session への振り分けは含まない。 */
 export type LocalPrCoreOperation = Exclude<
   LocalPrOperation,
-  | `pr_ci_${string}`
   | "session_choices"
   | "open_comment_session"
   | `${"open" | "get" | "close"}_comment_editor`
@@ -327,7 +326,6 @@ export class LocalPrService {
           undefined,
           request.input.prId,
           origin === "gui",
-          repository?.repositoryId,
         );
         if (!record)
           throw new LocalPrError(
@@ -370,13 +368,10 @@ export class LocalPrService {
           ok: true,
           data: {
             ...result,
-            ...(origin === "gui"
-              ? { canManage: repository?.repositoryId === record.repositoryId }
-              : {}),
           } as LocalPrData<T>,
         };
       }
-      // 作成・ブランチ選択はローカル Git 入力を選べる。CI や既存 PR の変更ではこの指定を受け取らない。
+      // 作成・ブランチ選択はローカル Git 入力を選べる。既存 PR の変更ではこの指定を受け取らない。
       const explicit =
         request.operation === "pr_create" || request.operation === "pr_branches"
           ? request.input.repositoryPath
@@ -402,7 +397,9 @@ export class LocalPrService {
         guard();
         const live = await resolveLocalPrRepository(
           selected.workspacePath,
-          explicit !== undefined,
+          explicit !== undefined ||
+            (origin === "gui" &&
+              selected.workspacePath === selected.repositoryId),
         );
         if (
           live.repositoryId !== selected.repositoryId ||

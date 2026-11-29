@@ -10,12 +10,7 @@ import { openAppDatabase } from "../storage/sqlite-connection.js";
 /** 現在の Git ref に依存しない保存項目。 */
 export type LocalPrSummary = Omit<
   LocalPrDetail,
-  | "versions"
-  | "comments"
-  | "approval"
-  | "currentTargetCommit"
-  | "repositoryId"
-  | "canManage"
+  "versions" | "comments" | "approval" | "currentTargetCommit" | "repositoryId"
 >;
 
 /** SQLite の比較・交換に使う読み取りスナップショット。公開の呼び出し元には開示しない。 */
@@ -50,7 +45,6 @@ export type LocalPrStore = {
     repositoryId: string | undefined,
     prId: string,
     includeDrafts: boolean,
-    draftRepositoryId?: string,
   ): Promise<LocalPrRecord | null>;
   /** レビューの概要と比較端点を固定した初版を同時に保存する。 */
   createLocalPr(
@@ -119,7 +113,6 @@ export class LocalPrStorage {
     repositoryId: string | undefined,
     prId: string,
     includeDrafts: boolean,
-    draftRepositoryId = repositoryId,
   ): LocalPrRecord | null {
     return this.transaction(() => {
       const rows = this.db
@@ -134,8 +127,6 @@ export class LocalPrStorage {
       if (rows.length > 1) throw new Error("The saved PR ID is ambiguous.");
       const row = rows[0];
       if (!row) return null;
-      const includePrivate =
-        includeDrafts && draftRepositoryId === row.repositoryId;
       const versions = this.db
         .prepare(
           `
@@ -150,7 +141,7 @@ export class LocalPrStorage {
         WHERE repository_id=? AND pr_id=? AND (? OR draft=0) ORDER BY created_at, id
       `,
         )
-        .all(row.repositoryId, prId, Number(includePrivate)) as JsonRow[];
+        .all(row.repositoryId, prId, Number(includeDrafts)) as JsonRow[];
       return {
         repositoryId: row.repositoryId,
         revision: row.revision,

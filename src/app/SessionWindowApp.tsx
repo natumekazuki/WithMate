@@ -7,7 +7,6 @@ import {
   useSyncExternalStore,
 } from "react";
 import { flushSync } from "react-dom";
-import { ButtonContent } from "../ui/button-content.js";
 
 import { currentTimestampLabel } from "../../src-shared/time-state.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
@@ -943,8 +942,6 @@ export default function AgentSessionWindowApp() {
   const [filesPreviewHost, setFilesPreviewHost] =
     useState<HTMLDivElement | null>(null);
   const [isFilePreviewActive, setIsFilePreviewActive] = useState(false);
-  const [localPrOpening, setLocalPrOpening] = useState(false);
-  const [localPrError, setLocalPrError] = useState("");
   const closeFilePreviews = useCallback(
     () => filesFeatureRef.current?.closePreviews(),
     [],
@@ -3151,43 +3148,7 @@ export default function AgentSessionWindowApp() {
       <div ref={setFilesPreviewHost} className="session-feature-host" />
     ) : undefined;
 
-  const localPrHeaderAction =
-    selectedSession.sessionKind === "default" && withmateApi ? (
-      <div className="session-window-control-group session-local-pr-entry">
-        <button
-          type="button"
-          className="drawer-toggle compact secondary"
-          aria-label="Pull Requests"
-          disabled={localPrOpening}
-          aria-busy={localPrOpening || undefined}
-          onClick={() => {
-            setLocalPrError("");
-            setLocalPrOpening(true);
-            void withmateApi
-              .openLocalPrWindow({
-                kind: "main",
-                sessionId: selectedSession.id,
-                incarnationId: getSessionIncarnationId(selectedSession),
-              })
-              .catch((cause: unknown) =>
-                setLocalPrError(
-                  cause instanceof Error ? cause.message : String(cause),
-                ),
-              )
-              .finally(() => setLocalPrOpening(false));
-          }}
-        >
-          <ButtonContent busy={localPrOpening}>Pull Requests</ButtonContent>
-        </button>
-        {localPrError ? (
-          <span role="alert" className="session-local-pr-entry-error">
-            {localPrError}
-          </span>
-        ) : null}
-      </div>
-    ) : null;
   const chatHeaderFeature = sessionHeader.buildChatHeader({
-    actions: localPrHeaderAction,
     isRunning: isSelectedSessionRunning,
     isReadOnly: isSelectedSessionReadOnly,
     isPinned: selectedSession.isPinned === true,

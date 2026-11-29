@@ -6,12 +6,8 @@ import {
   type LocalPrInput,
   type LocalPrOperation,
   type LocalPrResult,
-  type LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
-import {
-  isGlobalLocalPrOperation,
-  isLocalPrCiRead,
-} from "../../src-shared/local-pr/local-pr-agent-operations.js";
+import { isGlobalLocalPrOperation } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
 import { isDeepStrictEqual } from "node:util";
@@ -22,12 +18,9 @@ import type {
 } from "./local-pr-session-bridge.js";
 import type { LocalPrCommentDispatch } from "./local-pr-service.js";
 
-/** 固定された提出版を対象とする CI 操作の種類。 */
-type CiOperation = Extract<LocalPrOperation, `pr_ci_${string}`>;
-/** CI、Session の候補選び、相談送信を除いた PR の操作。 */
+/** Session の候補選び、相談送信を除いた PR の操作。 */
 type CoreOperation = Exclude<
   LocalPrOperation,
-  | CiOperation
   | "session_choices"
   | "open_comment_session"
   | `${"open" | "get" | "close"}_comment_editor`
@@ -67,17 +60,11 @@ export type LocalPrAgentCommentContext = {
   }>;
 };
 
-/** PR の永続操作、固定版の CI、既存 Session への相談送信を組み立てる依存関係。 */
+/** PR の永続操作と既存 Session への相談送信を組み立てる依存関係。 */
 type ApplicationDependencies<Repository> = {
   core: CoreExecutor<Repository>;
-  /** 対象リポジトリの保存済み提出版に対して、指定された CI 操作を実行する。 */
-  ci<T extends CiOperation>(
-    repository: { repositoryId: string; workspacePath?: string },
-    prId: string,
-    version: LocalPrVersion,
-    operation: T,
-    input: LocalPrInput<T>,
-  ): Promise<LocalPrResult<T>>;
+  /** PR に保存された Git ディレクトリを、GUI 操作用に検証して取得する。 */
+  resolveRepository(repositoryId: string): Promise<Repository>;
   /** 同じリポジトリの議論を送れる Session の候補を取得する。 */
   sessionChoices(
     repository: Repository,
@@ -105,9 +92,9 @@ type ApplicationDependencies<Repository> = {
   ): Promise<void>;
 };
 
-/** 通信経路での受付、PR の状態、CI の所有、既存の Session キューを分離する。 */
+/** 通信経路での受付、PR の状態、既存の Session キューを分離する。 */
 export class LocalPrApplication<Repository extends { repositoryId: string }> {
-  /** PR・CI・Session がそれぞれ所有する操作への接続を保持する。 */
+  /** PR と Session がそれぞれ所有する操作への接続を保持する。 */
   constructor(private readonly deps: ApplicationDependencies<Repository>) {}
 
   /** 検証済みの呼び出し元に許された操作だけを振り分ける。 */
@@ -140,31 +127,6 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
         assertCurrent,
       ) as Promise<LocalPrResult<T>>;
     }
-    if (isLocalPrCiRead(operation)) {
-      const request = parsed.data as LocalPrInput<typeof operation>;
-      const pr = await this.deps.core(null, actor, origin, "pr_get", {
-        prId: request.prId,
-      });
-      if (!pr.ok) return pr;
-      const submitted = pr.data.versions.find(
-        (item) => item.version === request.version,
-      );
-      if (!submitted)
-        return failure(
-          "PR_VERSION_NOT_FOUND",
-          "The selected submission does not exist.",
-        );
-      await assertCurrent();
-      const result = await this.deps.ci(
-        { repositoryId: pr.data.repositoryId },
-        request.prId,
-        submitted,
-        operation,
-        request,
-      );
-      await assertCurrent();
-      return result as LocalPrResult<T>;
-    }
     if (isGlobalLocalPrOperation(operation)) {
       const result = await this.deps.core(
         repository,
@@ -176,41 +138,34 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
       if (operation !== "pr_create") await assertCurrent();
       return result as LocalPrResult<T>;
     }
-    if (!repository || actor.kind === "user")
-      return failure(
-        "PR_FORBIDDEN",
-        "This operation still requires a Session in the PR repository.",
-      );
-
-    // CI の版は、同じリポジトリにある PR の保存済み提出版からのみ特定する。
-    if (operation.startsWith("pr_ci_")) {
-      const request = parsed.data as LocalPrInput<CiOperation>;
-      const pr = await this.deps.core(repository, actor, origin, "pr_get", {
-        prId: request.prId,
+    if (origin === "gui" && parsed.data && "prId" in parsed.data) {
+      const pr = await this.deps.core(null, actor, "gui", "pr_get", {
+        prId: parsed.data.prId,
       });
       if (!pr.ok) return pr;
-      if (pr.data.repositoryId !== repository.repositoryId)
+      try {
+        repository = await this.deps.resolveRepository(pr.data.repositoryId);
+      } catch (error) {
         return failure(
-          "PR_NOT_FOUND",
-          "The Local PR does not exist in this repository.",
+          "PR_REPOSITORY_UNAVAILABLE",
+          error instanceof Error ? error.message : String(error),
         );
-      const submitted = pr.data.versions.find(
-        (item) => item.version === request.version,
-      );
-      if (!submitted)
+      }
+      if (repository.repositoryId !== pr.data.repositoryId)
         return failure(
-          "PR_VERSION_NOT_FOUND",
-          "The selected submission does not exist.",
+          "PR_REPOSITORY_UNAVAILABLE",
+          "The saved Git repository no longer matches this Pull Request.",
         );
       await assertCurrent();
-      return this.deps.ci(
-        repository,
-        request.prId,
-        submitted,
-        operation as CiOperation,
-        request,
-      ) as Promise<LocalPrResult<T>>;
     }
+    if (!repository || (origin === "agent" && actor.kind === "user"))
+      return failure(
+        "PR_FORBIDDEN",
+        origin === "agent"
+          ? "This operation requires a Session in the PR repository."
+          : "Select a saved Pull Request.",
+      );
+
     // Session の選択と送信はユーザーが行う操作であり、PR コメントの書き込みとは別。
     if (operation === "session_choices") {
       return this.deps.sessionChoices(
@@ -229,7 +184,7 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
     if (operation === "pr_comment") {
       const comment = parsed.data as LocalPrInput<"pr_comment">;
       if (comment.recipient) {
-        if (origin !== "agent" || !agent)
+        if (origin !== "agent" || actor.kind === "user" || !agent)
           return failure(
             "PR_FORBIDDEN",
             "Explicit Agent recipients require a bound Agent turn.",
@@ -270,7 +225,7 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
   /** GUI の投稿だけが、1件の PR コメント保存と通常の Session 受付を行う。 */
   private async postComment(
     repository: Repository,
-    actor: SessionTarget,
+    actor: LocalPrActor,
     input: LocalPrInput<"post_comment">,
     assertCurrent: CheckCurrent,
   ): Promise<LocalPrResult<"post_comment">> {
@@ -337,7 +292,7 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
   /** ユーザー宛ては PR 内だけ。Session 宛てだけを、認可済みの Agent 通常入力として送る。 */
   private async agentComment(
     repository: Repository,
-    actor: SessionTarget,
+    actor: LocalPrActor,
     input: LocalPrInput<"pr_comment">,
     assertCurrent: CheckCurrent,
     agent: LocalPrAgentCommentContext,
@@ -411,7 +366,7 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
   /** 保存と受付の両方が一致した場合だけ、現在の宛先を再認可せず元の成功を返す。 */
   private async recoverDiscussion<T extends "post_comment" | "pr_comment">(
     repository: Repository,
-    actor: SessionTarget,
+    actor: LocalPrActor,
     origin: LocalPrOrigin,
     operation: T,
     input: LocalPrInput<T>,
@@ -451,7 +406,8 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
           buildLocalPrDiscussionMessage(input.prId, saved.data).trim() &&
         (origin === "gui"
           ? sender?.kind === "gui"
-          : sender?.kind === "session" &&
+          : actor.kind !== "user" &&
+            sender?.kind === "session" &&
             sender.actorKind === actor.kind &&
             sender.actorSessionId === actor.sessionId &&
             sender.actorIncarnationId === actor.incarnationId &&
