@@ -26,23 +26,9 @@ import type { ModelAvailabilitySettings } from "../../src-shared/settings/model-
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
-// @test-value v2
-// kind = "contract"
-// claim = "runtime投影を通るpickerは開いた時点の無効Modelも再有効化で候補へ戻し、再無効化では隠し、現在値・DepthとSDK候補定義を保持する"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md#model-availability" }
-// fault = "open前の除外で再有効化した候補が戻らない、現在値を無効候補へ戻す、またはbackground更新後の別定義で選択を確定する"
-// observable = "現在Modelのtrigger表示、option ID集合、検索focus、Depth候補、選択callbackのModel定義"
-// observation_boundary = "component-behavior"
-// scope = "Composerのruntime投影からModelPickerへの候補snapshotとavailability通知"
-// lifecycle = "permanent"
-// impact = "設定を戻しても候補を選べないか、無効Modelの選択受付や意図しないDepth変更に見える"
-// distinction = "shared判定や投影単体ではsnapshot固定と呼出側の事前除外の組合せを検出できない"
-// @end-test-value
-/** 開いた一覧に許可設定の変更を反映しながら、現在の選択、検索フォーカス、表示したSDK定義を保つことを確かめる。 */
-test("開いているModel候補に再有効化と無効化を適用しSDK候補定義と現在値を保持する", async () => {
-  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
-    pretendToBeVisual: true,
-  });
+/** Picker の DOM と描画 root を準備し、変更したグローバルを復元できるようにする。 */
+async function createPickerView(html: string) {
+  const dom = new JSDOM(html, { pretendToBeVisual: true });
   const globals = [
     "window",
     "document",
@@ -65,9 +51,41 @@ test("開いているModel候補に再有効化と無効化を適用しSDK候補
       value: dom.window[key],
     });
   const { createRoot } = await import("react-dom/client");
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  return {
+    dom,
+    root,
+    /** DOM を閉じ、テスト前のグローバル定義に戻す。 */
+    close() {
+      dom.window.close();
+      for (const key of globals) {
+        if (previous[key])
+          Object.defineProperty(globalThis, key, previous[key]!);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    },
+  };
+}
+
+// @test-value v2
+// kind = "contract"
+// claim = "runtime投影を通るpickerは開いた時点の無効Modelも再有効化で候補へ戻し、再無効化では隠し、現在値・DepthとSDK候補定義を保持する"
+// oracle = { type = "contract", ref = "docs/design/model-catalog.md#model-availability" }
+// fault = "open前の除外で再有効化した候補が戻らない、現在値を無効候補へ戻す、またはbackground更新後の別定義で選択を確定する"
+// observable = "現在Modelのtrigger表示、option ID集合、検索focus、Depth候補、選択callbackのModel定義"
+// observation_boundary = "component-behavior"
+// scope = "Composerのruntime投影からModelPickerへの候補snapshotとavailability通知"
+// lifecycle = "permanent"
+// impact = "設定を戻しても候補を選べないか、無効Modelの選択受付や意図しないDepth変更に見える"
+// distinction = "shared判定や投影単体ではsnapshot固定と呼出側の事前除外の組合せを検出できない"
+// @end-test-value
+/** 開いた一覧に許可設定の変更を反映しながら、現在の選択、検索フォーカス、表示したSDK定義を保つことを確かめる。 */
+test("開いているModel候補に再有効化と無効化を適用しSDK候補定義と現在値を保持する", async () => {
+  const { dom, root, close } = await createPickerView(
+    '<!doctype html><div id="root"></div>',
+  );
   const { ModelPicker } =
     await import("../../src/chat/composer/model-picker.js");
-  const root = createRoot(dom.window.document.getElementById("root")!);
   const selected: ModelCatalogItem[] = [];
   let availability: ModelAvailabilitySettings = {
     opencode: {
@@ -226,11 +244,7 @@ test("開いているModel候補に再有効化と無効化を適用しSDK候補
     assert.equal(dom.window.document.activeElement, firstResultSearch);
   } finally {
     await act(async () => root.unmount());
-    dom.window.close();
-    for (const key of globals) {
-      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]!);
-      else Reflect.deleteProperty(globalThis, key);
-    }
+    close();
   }
 });
 
@@ -248,35 +262,11 @@ test("開いているModel候補に再有効化と無効化を適用しSDK候補
 // @end-test-value
 /** 大量の候補を仮想化し、空状態を区別しつつ検索、IME、Escapeで選択や焦点を不意に変えないことを確かめる。 */
 test("Model picker virtualizes, freezes open options and preserves keyboard/IME selection", async () => {
-  const dom = new JSDOM(
+  const { dom, root, close } = await createPickerView(
     '<!doctype html><body><div id="root"></div><button id="outside">Outside</button></body>',
-    { pretendToBeVisual: true },
   );
-  const globals = [
-    "window",
-    "document",
-    "Node",
-    "HTMLElement",
-    "HTMLInputElement",
-    "Event",
-    "MouseEvent",
-    "KeyboardEvent",
-  ] as const;
-  const previous = Object.fromEntries(
-    globals.map((key) => [
-      key,
-      Object.getOwnPropertyDescriptor(globalThis, key),
-    ]),
-  );
-  for (const key of globals)
-    Object.defineProperty(globalThis, key, {
-      configurable: true,
-      value: dom.window[key],
-    });
-  const { createRoot } = await import("react-dom/client");
   const { ModelPicker } =
     await import("../../src/chat/composer/model-picker.js");
-  const root = createRoot(dom.window.document.getElementById("root")!);
   const options = buildModelSelectOptions(
     Array.from({ length: 5000 }, (_, index) => ({
       id: `id-${index}`,
@@ -525,11 +515,7 @@ test("Model picker virtualizes, freezes open options and preserves keyboard/IME 
     assert.deepEqual(selected, ["id-12"]);
   } finally {
     await act(async () => root.unmount());
-    dom.window.close();
-    for (const key of globals) {
-      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]!);
-      else Reflect.deleteProperty(globalThis, key);
-    }
+    close();
   }
 });
 
@@ -547,34 +533,11 @@ test("Model picker virtualizes, freezes open options and preserves keyboard/IME 
 // @end-test-value
 /** 背景更新でモデルが消失したり深度定義が変わったりしても、表示時の候補でMainとAuxiliaryを確定する。 */
 test("Model pickerは背景更新前の候補定義でMainとAuxiliaryの選択を確定する", async () => {
-  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
-    pretendToBeVisual: true,
-  });
-  const globals = [
-    "window",
-    "document",
-    "Node",
-    "HTMLElement",
-    "HTMLInputElement",
-    "Event",
-    "MouseEvent",
-    "KeyboardEvent",
-  ] as const;
-  const previous = Object.fromEntries(
-    globals.map((key) => [
-      key,
-      Object.getOwnPropertyDescriptor(globalThis, key),
-    ]),
+  const { dom, root, close } = await createPickerView(
+    '<!doctype html><div id="root"></div>',
   );
-  for (const key of globals)
-    Object.defineProperty(globalThis, key, {
-      configurable: true,
-      value: dom.window[key],
-    });
-  const { createRoot } = await import("react-dom/client");
   const { ModelPicker } =
     await import("../../src/chat/composer/model-picker.js");
-  const root = createRoot(dom.window.document.getElementById("root")!);
   try {
     for (const target of ["main", "auxiliary"] as const) {
       for (const change of ["removed", "depth-changed"] as const) {
@@ -742,10 +705,6 @@ test("Model pickerは背景更新前の候補定義でMainとAuxiliaryの選択�
     }
   } finally {
     await act(async () => root.unmount());
-    dom.window.close();
-    for (const key of globals) {
-      if (previous[key]) Object.defineProperty(globalThis, key, previous[key]!);
-      else Reflect.deleteProperty(globalThis, key);
-    }
+    close();
   }
 });
