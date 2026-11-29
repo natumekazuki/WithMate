@@ -144,6 +144,8 @@ Model一覧の先頭に`Enable All`／`Disable All`を置く。OpenCodeでは展
 - Settings Window の古い Session 削除の確認文言と戻り値解釈は `home-settings-actions` が担当し、削除 orchestration は Main Process 側の session command API に委譲する
 - Settings 保存成功時は renderer 側で戻り値の `appSettings` を draft に同期し、dirty 状態を解消する。完了後に常設の成功説明を残さない
 - Settings の save が成功しても、その待機中に加えられた変更は上書きせず、`Unsaved Changes` として draft に残す
+- 未保存の変更がある Settings ウィンドウを閉じると、破棄の確認を表示する。`Cancel` では変更を保持し、`Discard And Close` で破棄して閉じる。未編集、または保存後に変更していなければ確認なしで閉じる。
+- Keyboard Shortcuts の登録待ちでは、修飾キーなしの `Escape` で割当を変えず一覧へ戻る。
 - Session Windowから変更するHeader・Action Dock・Side Paneの復元設定は即時適用する。Mainは変更項目の現在値を保持して設定再取得へ反映し、DBへの任意checkpointは別ラインで行う。保存失敗は診断ログへ残し、表示や操作は巻き戻さない。Settings Windowの明示的なSaveとは保存保証を分ける
 - Settings Window の Diagnostics 表示は`SettingsContent.tsx`が担当し、操作導線はfolder openとSettings saveに限定する
 - Character editor は Settings Window から分離し、Home の `Characters` panel から開く独立 `Character Editor Window` で扱う。

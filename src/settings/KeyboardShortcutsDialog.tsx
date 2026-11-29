@@ -89,9 +89,27 @@ export function KeyboardShortcutsDialog({
     const effectiveSettings = normalizeKeyboardShortcutSettings(settings);
     /** 捕捉中のキーを既存ショートカットへ伝播させず、登録できる組み合わせだけを設定に反映する。 */
     const handleCaptureKeyDown = (event: KeyboardEvent) => {
-      const result = captureShortcutAccelerator(event);
+      if (
+        event.target instanceof window.Element &&
+        event.target.closest('[role="dialog"]') &&
+        !dialogRef.current?.contains(event.target)
+      ) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
+      if (
+        event.key === "Escape" &&
+        !event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey
+      ) {
+        setCapturingCommandId(null);
+        setCaptureError("");
+        return;
+      }
+      const result = captureShortcutAccelerator(event);
       if (result.kind === "rejected") {
         setCaptureError(resolveCaptureErrorMessage(result.reason));
         return;
@@ -116,7 +134,7 @@ export function KeyboardShortcutsDialog({
     window.addEventListener("keydown", handleCaptureKeyDown, true);
     return () =>
       window.removeEventListener("keydown", handleCaptureKeyDown, true);
-  }, [capturingCommandId, onChange, open, platform, settings]);
+  }, [capturingCommandId, dialogRef, onChange, open, platform, settings]);
 
   if (!open) {
     return null;

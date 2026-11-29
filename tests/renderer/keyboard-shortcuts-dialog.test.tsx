@@ -232,6 +232,21 @@ test("Keyboard shortcuts dialogはChangeで押下した組み合わせを設定�
     assert.match(row.textContent ?? "", /PressKeys/);
 
     await act(async () => {
+      changeButton.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    assert.equal(changeButton.getAttribute("aria-pressed"), "false");
+    assert.match(row.textContent ?? "", /Ctrl\+Shift\+M/);
+    act(() => {
+      changeButton.click();
+    });
+
+    await act(async () => {
       dom.window.dispatchEvent(
         new dom.window.KeyboardEvent("keydown", {
           key: "x",

@@ -6465,6 +6465,14 @@ function requireAppLifecycleService(): AppLifecycleService {
         },
         /** ライフサイクルから Electron の通常の終了経路を起動する。 */
         quitApp: () => {
+          const windows = requireAuxWindowService();
+          const settings = windows
+            .listHomeWindows()
+            .find((window) => windows.isSettingsWindow(window));
+          // アプリ自体の終了時に Settings の個別の破棄確認で既存の終了処理を止めない。
+          settings?.webContents.once("will-prevent-unload", (event) =>
+            event.preventDefault(),
+          );
           app.quit();
         },
         /** 最後の Window が閉じてもアプリのプロセスを終了させない。 */

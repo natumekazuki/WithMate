@@ -55,6 +55,21 @@
   display: none;
 }
 
+.settings-close-dialog {
+  width: min(440px, 100%);
+}
+
+.settings-close-dialog h2 {
+  margin: 0;
+  padding: 22px 22px 0;
+  font-size: 1.1rem;
+}
+
+.settings-close-dialog > .launch-dialog-foot {
+  gap: 8px;
+  border-top: 0;
+}
+
 .settings-panel,
 .settings-section {
   display: grid;
