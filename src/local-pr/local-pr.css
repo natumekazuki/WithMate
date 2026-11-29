@@ -70,6 +70,28 @@
   background: var(--surface-strong);
 }
 
+.local-pr-app .local-pr-icon-control {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+.local-pr-icon-control > svg {
+  width: 17px;
+  height: 17px;
+}
+.local-pr-app summary.local-pr-icon-control {
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.local-pr-app summary.local-pr-icon-control:is(:hover, [aria-expanded="true"]),
+.local-pr-app details[open] > summary.local-pr-icon-control {
+  background: var(--surface-strong);
+}
+
 .local-pr-app :focus-visible {
   outline: 2px solid var(--local-pr-focus);
   outline-offset: 1px;
@@ -189,6 +211,15 @@
 .local-pr-list-toolbar {
   padding: 9px;
 }
+.local-pr-repository-filter select {
+  width: 100%;
+  min-width: 0;
+}
+.local-pr-list-repo {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .local-pr-list-toolbar .session-file-preview-actions {
   margin-inline-start: auto;
@@ -266,15 +297,6 @@
   stroke: currentColor;
   stroke-width: 1.5;
 }
-.local-pr-header label {
-  flex: 0 1 auto;
-  flex-direction: row;
-  align-items: center;
-  color: var(--muted);
-  font-size: 0.79rem;
-  gap: 8px;
-}
-
 .local-pr-pr-meta,
 .local-pr-review-bar {
   display: flex;
@@ -538,6 +560,8 @@
   overflow: auto;
 }
 .local-pr-comment-body-field {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 7rem;
 }
@@ -663,11 +687,7 @@
 .local-pr-revision-range {
   margin-inline-start: auto;
 }
-.local-pr-check-definition {
-  display: grid;
-  min-width: 0;
-}
-.local-pr-check-definition > code {
+.local-pr-definition-file > code {
   color: var(--muted);
   font-size: 0.78rem;
 }

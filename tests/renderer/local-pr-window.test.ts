@@ -339,6 +339,11 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       items.forEach((item) => item.click());
     });
     assert.equal(reads, 2);
+    const repoFilter = first.querySelector<HTMLSelectElement>(
+      "select[aria-label='Repository']",
+    );
+    assert.equal(repoFilter?.options[1]?.textContent, "repo");
+    assert.equal(repoFilter?.options[1]?.value, detail.repositoryId);
     assert.equal(
       first.querySelector(".local-pr-pr-meta .local-pr-status")?.textContent,
       "Open",
@@ -389,7 +394,9 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     /** 最初のウィンドウの、表示名が合うボタンを取得する。 */
     const button = (name: string) => {
       const found = Array.from(first.querySelectorAll("button")).find(
-        (item) => item.textContent?.trim() === name,
+        (item) =>
+          (item.getAttribute("aria-label") ?? item.textContent?.trim()) ===
+          name,
       );
       assert.ok(found, name);
       return found;
@@ -455,7 +462,20 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     await act(async () => {
       button("Checks").click();
     });
-    assert.match(first.textContent ?? "", /Definition: Not Configured/);
+    assert.match(
+      first.textContent ?? "",
+      /\.withmate\/ci\.yml · Not Configured/,
+    );
+    const definitionDetails = first.querySelector<HTMLDetailsElement>(
+      ".local-pr-definition-file",
+    );
+    assert.ok(definitionDetails);
+    await act(async () => definitionDetails.querySelector("summary")?.click());
+    assert.equal(definitionDetails.open, true);
+    assert.equal(
+      definitionDetails.querySelector(":scope > code")?.textContent,
+      sha,
+    );
     const formatted = new Intl.DateTimeFormat("en", {
       dateStyle: "medium",
       timeStyle: "short",

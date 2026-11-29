@@ -34,6 +34,7 @@ import { localPrCommitSchema } from "../../src-shared/local-pr/local-pr-contract
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { ButtonContent } from "../ui/button-content.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
+import { LocalPrIcon } from "./LocalPrIcon.js";
 import {
   LocalPrDescription,
   LocalPrDescriptionEditor,
@@ -258,6 +259,30 @@ export default function LocalPrWindowApp({
   const repositories = [
     ...new Set(list.data?.entries.map((item) => item.repositoryId) ?? []),
   ];
+  const repositoryParts = repositories.map((id) => {
+    const parts = id.split(/[\\/]+/u).filter(Boolean);
+    if (parts.at(-1)?.toLowerCase() === ".git") parts.pop();
+    return { id, parts, name: parts.pop()?.replace(/\.git$/iu, "") || id };
+  });
+  const repositoryLabels = new Map(
+    repositoryParts.map(({ id, parts, name }) => {
+      const sameName = repositoryParts.filter(
+        (item) =>
+          item.id !== id && item.name.toLowerCase() === name.toLowerCase(),
+      );
+      if (!sameName.length) return [id, name];
+      for (let depth = 1; depth <= parts.length; depth++) {
+        const suffix = parts.slice(-depth).join("/");
+        if (
+          sameName.every(
+            (item) => item.parts.slice(-depth).join("/") !== suffix,
+          )
+        )
+          return [id, `${name} · ${suffix}`];
+      }
+      return [id, id];
+    }),
+  );
   const detailLoad = useCallback(
     () =>
       selected
@@ -354,14 +379,17 @@ export default function LocalPrWindowApp({
           <h1>Pull Requests</h1>
           <div className="session-file-preview-actions">
             <button
-              className="local-pr-primary"
+              type="button"
+              className="local-pr-primary local-pr-icon-control"
+              aria-label="New PR"
+              title="New PR"
               onClick={() => {
                 setCreating(true);
                 setSelected(null);
                 setTab("overview");
               }}
             >
-              New PR
+              <LocalPrIcon name="add" />
             </button>
             <button
               aria-label="Reload Pull Requests"
@@ -380,20 +408,24 @@ export default function LocalPrWindowApp({
           </div>
         </header>
         {repositories.length > 0 && (
-          <label className="local-pr-list-toolbar">
-            Repository
+          <div className="local-pr-list-toolbar local-pr-repository-filter">
             <select
+              aria-label="Repository"
               value={repositoryFilter}
               onChange={(event) => setRepositoryFilter(event.target.value)}
             >
               <option value="">All Repositories</option>
               {repositories.map((repositoryId) => (
-                <option key={repositoryId} value={repositoryId}>
-                  {repositoryId}
+                <option
+                  key={repositoryId}
+                  value={repositoryId}
+                  title={repositoryId}
+                >
+                  {repositoryLabels.get(repositoryId)}
                 </option>
               ))}
             </select>
-          </label>
+          </div>
         )}
         <div className="local-pr-list-items">
           {list.data?.entries
@@ -409,7 +441,9 @@ export default function LocalPrWindowApp({
                 onClick={() => selectPr(item.id)}
               >
                 <strong>{item.title}</strong>
-                <small title={item.repositoryId}>{item.repositoryId}</small>
+                <small className="local-pr-list-repo" title={item.repositoryId}>
+                  {repositoryLabels.get(item.repositoryId)}
+                </small>
                 <span>
                   {prStateLabels[item.state]} · v{item.latestVersion}
                 </span>
@@ -524,7 +558,8 @@ export default function LocalPrWindowApp({
                         {prStateLabels[pr.state]}
                       </span>
                       <code className="local-pr-repo" title={pr.repositoryId}>
-                        {pr.repositoryId}
+                        {repositoryLabels.get(pr.repositoryId) ??
+                          pr.repositoryId}
                       </code>
                       <span
                         title={`${pr.sourceBranch ?? "Detached Head"} → ${pr.targetBranch}`}
@@ -872,6 +907,11 @@ function Changes({
     );
   }
 
+  const commentLabel = selectedRange
+    ? selectedRange.startLine === selectedRange.endLine
+      ? "Comment on Line"
+      : "Comment on Lines"
+    : "Comment on File";
   return (
     <div
       ref={reader}
@@ -1009,6 +1049,10 @@ function Changes({
             <div className="local-pr-file-toolbar">
               <h3>{path}</h3>
               <button
+                type="button"
+                className="local-pr-icon-control"
+                aria-label={commentLabel}
+                title={commentLabel}
                 disabled={
                   busy ||
                   pr.canManage === false ||
@@ -1028,11 +1072,7 @@ function Changes({
                   )
                 }
               >
-                {selectedRange
-                  ? selectedRange.startLine === selectedRange.endLine
-                    ? "Comment on Line"
-                    : "Comment on Lines"
-                  : "Comment on File"}
+                <LocalPrIcon name="comment" />
               </button>
             </div>
             {selectedRange && rangeError && (
@@ -1221,19 +1261,20 @@ function Checks({
         <ReadState state={definition} retry={refresh} />
         {definition.data && (
           <>
-            <div className="local-pr-check-definition">
-              <strong>
-                Definition: {ciDefinitionLabels[definition.data.state]}
-              </strong>
-              <code>{definition.data.headCommit}</code>
-              {definition.data.error && (
-                <p role="alert">{definition.data.error}</p>
-              )}
-            </div>
             <details className="local-pr-definition-file">
-              <summary>.withmate/ci.yml</summary>
-              <pre>{definition.data.source ?? "Not Configured"}</pre>
+              <summary>
+                <code>.withmate/ci.yml</code>
+                {" · "}
+                {ciDefinitionLabels[definition.data.state]}
+              </summary>
+              <code>{definition.data.headCommit}</code>
+              {definition.data.source !== null && (
+                <pre>{definition.data.source}</pre>
+              )}
             </details>
+            {definition.data.error && (
+              <p role="alert">{definition.data.error}</p>
+            )}
             {canManage && (
               <ActionButton
                 className="local-pr-primary"
@@ -1414,7 +1455,7 @@ function CreatePr({
           <option value="">Detached Head</option>
           {branches.data?.branches.map((b) => (
             <option key={b.ref} value={b.ref}>
-              {b.ref}
+              {branchName(b.ref)}
             </option>
           ))}
         </select>
@@ -1433,7 +1474,7 @@ function CreatePr({
           <option value="">Select Branch</option>
           {branches.data?.branches.map((b) => (
             <option key={b.ref} value={b.ref}>
-              {b.ref}
+              {branchName(b.ref)}
             </option>
           ))}
         </select>
@@ -1543,20 +1584,18 @@ function ReviewControls({
       role="group"
       aria-label="Review and Merge"
     >
-      <label>
-        Version
-        <select
-          value={submission.version}
-          onChange={(event) => onSelectVersion(Number(event.target.value))}
-        >
-          {pr.versions.map((item) => (
-            <option key={item.version} value={item.version}>
-              v{item.version}
-              {item.version === pr.latestVersion ? " (Latest)" : ""}
-            </option>
-          ))}
-        </select>
-      </label>
+      <select
+        aria-label="Version"
+        value={submission.version}
+        onChange={(event) => onSelectVersion(Number(event.target.value))}
+      >
+        {pr.versions.map((item) => (
+          <option key={item.version} value={item.version}>
+            v{item.version}
+            {item.version === pr.latestVersion ? " (Latest)" : ""}
+          </option>
+        ))}
+      </select>
       {pr.state === "open" && (
         <>
           {!selectedLatest && (
@@ -1668,8 +1707,13 @@ function ReviewControls({
           }
         }}
       >
-        <summary ref={detailsToggle}>
-          {canManage ? "More Actions" : "Submission Details"}
+        <summary
+          ref={detailsToggle}
+          className="local-pr-icon-control"
+          aria-label={canManage ? "More Actions" : "Submission Details"}
+          title={canManage ? "More Actions" : "Submission Details"}
+        >
+          <LocalPrIcon name="more" />
         </summary>
         <div className="local-pr-review-details-content">
           {canManage && (
@@ -1894,6 +1938,10 @@ function Conversation({
         <div className="local-pr-comment-actions">
           {!comment.draft && pr.canManage !== false && (
             <button
+              type="button"
+              className="local-pr-icon-control"
+              aria-label="Reply"
+              title="Reply"
               disabled={busy}
               onClick={() =>
                 void run("open_comment_editor", {
@@ -1903,12 +1951,18 @@ function Conversation({
                 })
               }
             >
-              Reply
+              <LocalPrIcon name="reply" />
             </button>
           )}
           {comment.draft && (
             <details className="local-pr-draft-menu">
-              <summary>Draft Actions</summary>
+              <summary
+                className="local-pr-icon-control"
+                aria-label="Draft Actions"
+                title="Draft Actions"
+              >
+                <LocalPrIcon name="more" />
+              </summary>
               <div className="local-pr-actions">
                 <button
                   disabled={busy}
@@ -1955,12 +2009,16 @@ function Conversation({
         <h3>Conversation</h3>
         {pr.canManage !== false && (
           <button
+            type="button"
+            className="local-pr-icon-control"
+            aria-label="Comment"
+            title="Comment"
             disabled={busy}
             onClick={() =>
               void run("open_comment_editor", { prId: pr.id, version })
             }
           >
-            Comment
+            <LocalPrIcon name="comment" />
           </button>
         )}
       </div>

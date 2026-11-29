@@ -6,6 +6,7 @@ import {
   showOpenPathFeedback,
 } from "../file-explorer/open-path-result.js";
 import { MessageRichText } from "../ui/markdown/MessageRichText.js";
+import { ComposerIcon } from "../chat/composer/composer-icon.js";
 import {
   useMarkdownImageResolver,
   type MarkdownImageApi,
@@ -83,21 +84,25 @@ export function LocalPrDescriptionEditor({
         >
           <button
             type="button"
+            aria-label="Write Markdown"
+            title="Write Markdown"
             disabled={disabled || picking}
             aria-pressed={!preview}
-            className={!preview ? "is-active" : undefined}
+            className={`local-pr-icon-control${!preview ? " is-active" : ""}`}
             onClick={() => setPreview(false)}
           >
-            Write Markdown
+            <ComposerIcon name="edit" />
           </button>
           <button
             type="button"
+            aria-label="Preview"
+            title="Preview"
             disabled={disabled || picking}
             aria-pressed={preview}
-            className={preview ? "is-active" : undefined}
+            className={`local-pr-icon-control${preview ? " is-active" : ""}`}
             onClick={() => setPreview(true)}
           >
-            Preview
+            <ComposerIcon name="preview" />
           </button>
         </div>
       </div>
