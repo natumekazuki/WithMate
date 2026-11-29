@@ -17,6 +17,8 @@ Homeは作業中のchatを抱えず、Sessionはcatalogやapp共通設定の編�
 
 ## Pull Requestsのレビュー
 
+PR詳細のヘッダーでは、選択版とレビュー状態の隣に、その時点で行える承認・マージ・再提出を表示する。マージ先が進んだときは、提出済みの変更を載せ直す操作と、提出元の新しい変更を出す操作を分ける。レビュー操作はOverview、Changes、Checksのどこからでも使える。
+
 Mainの共通入口は `LocalPrWindowService.openFromApp(target?: LocalPrWindowTarget)`。Sessionを要求せず、引数なしで全体一覧、`{ prId }` で指定PRを開く。開始時の選択は認可ではなく、表示だけではSession起動・変更・CIを行わない。Session Windowから開く場合も同じ全体一覧を使用し、既存の変更操作の権限は元のSessionから取得する。
 
 PR一覧は共通splitterで幅を調整・開閉でき、閉じても表示中のPRと版を保持する。OverviewはMarkdownのDescriptionと版番号つきの会話を表示する。選択・貼り付けした画像はWithMateの `local-pr-attachments` にコピーして保存し、本文にはコピーへの参照を加える。作成中はそのWindowで選んだ画像を、保存後はPRのDescriptionが参照する管理画像を表示する。コピーした画像は元ファイルを移動・削除しても表示できる。投稿元のCrew Folderにある画像を保存済みのDescriptionが直接参照している場合も、閲覧元のSessionに関係なく表示できる。この場合は共有フォルダーにある元画像を使う。

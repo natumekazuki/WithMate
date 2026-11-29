@@ -519,13 +519,13 @@ export default function LocalPrWindowApp({
                       </button>
                       <span role="status">{copyStatus}</span>
                     </div>
-                    <p>
-                      <code title={pr.repositoryId}>{pr.repositoryId}</code>
-                    </p>
                     <p className="local-pr-pr-meta">
                       <span className="local-pr-status" data-state={pr.state}>
                         {prStateLabels[pr.state]}
                       </span>
+                      <code className="local-pr-repo" title={pr.repositoryId}>
+                        {pr.repositoryId}
+                      </code>
                       <span
                         title={`${pr.sourceBranch ?? "Detached Head"} → ${pr.targetBranch}`}
                       >
@@ -536,23 +536,20 @@ export default function LocalPrWindowApp({
                       </span>
                     </p>
                   </div>
-                  <label>
-                    Version{" "}
-                    <select
-                      value={currentVersion.version}
-                      onChange={(event) => {
-                        setAnchorComment(null);
-                        setVersion(Number(event.target.value));
-                      }}
-                    >
-                      {pr.versions.map((item) => (
-                        <option key={item.version} value={item.version}>
-                          v{item.version}
-                          {item.version === pr.latestVersion ? " (Latest)" : ""}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <ReviewControls
+                    key={pr.id}
+                    api={api}
+                    pr={pr}
+                    submission={currentVersion}
+                    revision={revision}
+                    run={run}
+                    busy={busy || detail.loading || !!detail.error}
+                    onSelectVersion={(selectedVersion) => {
+                      setAnchorComment(null);
+                      setVersion(selectedVersion);
+                    }}
+                    onSubmitted={() => setVersion(null)}
+                  />
                 </header>
                 <nav
                   className="local-pr-tabs session-file-preview-segmented"
@@ -582,7 +579,6 @@ export default function LocalPrWindowApp({
                     run={run}
                     busy={busy || detail.loading || !!detail.error}
                     nameAgent={nameAgent}
-                    onSubmitted={() => setVersion(null)}
                     openAnchor={(comment) => {
                       setAnchorComment(comment);
                       setVersion(comment.version);
@@ -1476,49 +1472,49 @@ function CreatePr({
   );
 }
 
-/** 概要では、コメントと操作を記録時の版に紐付けたまま扱う。 */
-function Overview({
+/** 選択中の版と、タブを切り替えても使えるレビュー操作を表示する。 */
+function ReviewControls({
   api,
   pr,
-  version,
+  submission,
   revision,
   run,
   busy,
-  openAnchor,
-  nameAgent,
+  onSelectVersion,
   onSubmitted,
 }: {
   api: LocalPrWindowApi;
   pr: LocalPrDetail;
-  version: number;
+  submission: LocalPrDetail["versions"][number];
   revision: number;
   run: Run;
   busy: boolean;
-  openAnchor: (comment: LocalPrComment) => void;
-  nameAgent: (target: SessionTarget) => string;
+  onSelectVersion: (version: number) => void;
   onSubmitted: () => void;
 }) {
+  const canManage = pr.canManage !== false && pr.state === "open";
   const [confirmClose, setConfirmClose] = useState(false);
   const confirmationButton = useRef<HTMLButtonElement>(null);
   const triggerButton = useRef<HTMLButtonElement | null>(null);
+  const detailsToggle = useRef<HTMLElement>(null);
   useEffect(() => {
     if (confirmClose) confirmationButton.current?.focus();
   }, [confirmClose]);
   const [branchRevision, setBranchRevision] = useState(0);
   const branchesLoad = useCallback(
     () =>
-      pr.canManage === false
+      !canManage
         ? Promise.resolve({ ok: true as const, data: null })
         : api.execute("pr_branches", {}),
-    [api, pr.canManage],
+    [api, canManage],
   );
   const branches = useRead(
-    "overview-branches",
+    "review-branches",
     branchesLoad,
     branchRevision + revision,
   );
   const latest = pr.versions.find((v) => v.version === pr.latestVersion);
-  const selectedVersion = pr.versions.find((v) => v.version === version);
+  const selectedLatest = submission.version === pr.latestVersion;
   const source = branches.data?.branches.find((b) => b.ref === pr.sourceBranch);
   const target = branches.data?.branches.find((b) => b.ref === pr.targetBranch);
   const approvalTarget = latest && {
@@ -1539,115 +1535,165 @@ function Overview({
     latest.targetCommit !== pr.currentTargetCommit;
   const sourceChanged =
     !!source && !!latest && source.commit !== latest.headCommit;
+  const targetUnavailable = pr.currentTargetCommit === null;
+  const canReview = selectedLatest && !targetChanged && !targetUnavailable;
   return (
-    <div className="local-pr-scroll">
-      <div className="local-pr-overview-grid">
-        <div className="local-pr-overview-content">
-          <section aria-labelledby="local-pr-description-title">
-            <div className="local-pr-section-heading">
-              <h3 id="local-pr-description-title">Description</h3>
-            </div>
-            {pr.description.trim() ? (
-              <LocalPrDescription
-                api={api}
-                prId={pr.id}
-                text={pr.description}
-                revision={revision}
-              />
-            ) : null}
-          </section>
-          <Conversation
-            pr={pr}
-            version={version}
-            threads={commentThreads(pr.comments)}
-            run={run}
-            busy={busy}
-            openAnchor={openAnchor}
-            nameAgent={nameAgent}
-          />
-        </div>
-        <aside className="local-pr-submission" aria-label="Review and Merge">
-          <p className="local-pr-submission-status">
+    <div
+      className="local-pr-review-bar"
+      role="group"
+      aria-label="Review and Merge"
+    >
+      <label>
+        Version
+        <select
+          value={submission.version}
+          onChange={(event) => onSelectVersion(Number(event.target.value))}
+        >
+          {pr.versions.map((item) => (
+            <option key={item.version} value={item.version}>
+              v{item.version}
+              {item.version === pr.latestVersion ? " (Latest)" : ""}
+            </option>
+          ))}
+        </select>
+      </label>
+      {pr.state === "open" && (
+        <>
+          {!selectedLatest && (
+            <span className="local-pr-status">Previous Submission</span>
+          )}
+          {targetChanged || targetUnavailable ? (
+            <span className="local-pr-warning">
+              {targetChanged
+                ? "Target Branch Has Changed"
+                : "Current Target Unavailable"}
+            </span>
+          ) : selectedLatest ? (
             <span
               className="local-pr-status"
               data-state={isApproved ? "approved" : undefined}
             >
-              {isApproved
-                ? `Approved v${pr.approval?.version}`
-                : `v${version} · ${version === pr.latestVersion ? "Not Approved" : "Previous Submission"}`}
+              {isApproved ? "Approved" : "Not Approved"}
             </span>
-            {targetChanged && (
-              <span className="local-pr-warning">
-                Target Branch Has Changed
-              </span>
-            )}
-          </p>
-          {pr.state === "open" && pr.currentTargetCommit === null && (
-            <p>Current Target Unavailable</p>
-          )}
-          {pr.canManage !== false && pr.state === "open" && (
-            <div className="local-pr-actions local-pr-review-actions">
+          ) : null}
+        </>
+      )}
+      {canManage && canReview && approvalTarget && (
+        <ActionButton
+          className="local-pr-primary"
+          disabled={busy}
+          onAction={() =>
+            run(isApproved ? "pr_merge" : "approve", approvalTarget)
+          }
+          key={isApproved ? "merge" : "approve"}
+        >
+          {isApproved ? "Merge" : "Approve"}
+        </ActionButton>
+      )}
+      {canManage && targetChanged && latest && (
+        <ActionButton
+          className="local-pr-primary"
+          title={`Resubmit v${latest.version} for ${branchName(pr.targetBranch)}`}
+          disabled={
+            busy ||
+            branches.loading ||
+            !!branches.error ||
+            !target ||
+            target.commit !== pr.currentTargetCommit
+          }
+          onAction={() =>
+            target
+              ? run("pr_submit", {
+                  prId: pr.id,
+                  expectedVersion: latest.version,
+                  headCommit: latest.headCommit,
+                  expectedTargetCommit: target.commit,
+                }).then((saved) => {
+                  if (saved) onSubmitted();
+                })
+              : undefined
+          }
+        >
+          {selectedLatest
+            ? "Resubmit Reviewed Changes"
+            : `Resubmit v${latest.version}`}
+        </ActionButton>
+      )}
+      {canManage && sourceChanged && latest && (
+        <ActionButton
+          disabled={busy || branches.loading || !!branches.error || !target}
+          onAction={() =>
+            target && source
+              ? run("pr_submit", {
+                  prId: pr.id,
+                  expectedVersion: latest.version,
+                  headCommit: source.commit,
+                  expectedTargetCommit: target.commit,
+                }).then((saved) => {
+                  if (saved) onSubmitted();
+                })
+              : undefined
+          }
+        >
+          Submit New Changes
+        </ActionButton>
+      )}
+      {canManage && (
+        <ReadState
+          state={branches}
+          retry={() => setBranchRevision((n) => n + 1)}
+        />
+      )}
+      <details
+        className="local-pr-review-details"
+        onToggle={(event) => {
+          if (!event.currentTarget.open) setConfirmClose(false);
+        }}
+        onBlur={(event) => {
+          if (
+            !confirmClose &&
+            !event.currentTarget.contains(event.relatedTarget)
+          )
+            event.currentTarget.open = false;
+        }}
+        onKeyDown={(event) => {
+          if (
+            event.key === "Escape" &&
+            !confirmClose &&
+            event.currentTarget.open
+          ) {
+            event.stopPropagation();
+            event.currentTarget.open = false;
+            detailsToggle.current?.focus();
+          }
+        }}
+      >
+        <summary ref={detailsToggle}>
+          {canManage ? "More Actions" : "Submission Details"}
+        </summary>
+        <div className="local-pr-review-details-content">
+          {canManage && (
+            <div className="local-pr-actions">
               <ActionButton
-                className={!isApproved ? "local-pr-primary" : undefined}
-                disabled={
-                  busy ||
-                  !approvalTarget ||
-                  version !== pr.latestVersion ||
-                  targetChanged ||
-                  pr.currentTargetCommit === null
-                }
+                disabled={busy || !isApproved || !approvalTarget}
                 onAction={() =>
-                  approvalTarget ? run("approve", approvalTarget) : undefined
+                  approvalTarget ? run("revoke", approvalTarget) : undefined
                 }
               >
-                Approve
+                Revoke Approval
               </ActionButton>
-              <ActionButton
-                className={isApproved ? "local-pr-primary" : undefined}
-                disabled={
-                  busy ||
-                  !approvalTarget ||
-                  !isApproved ||
-                  version !== pr.latestVersion ||
-                  pr.currentTargetCommit === null ||
-                  targetChanged
-                }
-                onAction={() =>
-                  approvalTarget ? run("pr_merge", approvalTarget) : undefined
-                }
+              <button
+                disabled={busy}
+                onClick={(event) => {
+                  triggerButton.current = event.currentTarget;
+                  setConfirmClose(true);
+                }}
               >
-                Merge
-              </ActionButton>
+                Close PR
+              </button>
             </div>
           )}
-          {pr.canManage !== false && pr.state === "open" && (
-            <details
-              className="local-pr-more-actions"
-              open={confirmClose || undefined}
-            >
-              <summary>More Actions</summary>
-              <div className="local-pr-actions">
-                <ActionButton
-                  disabled={busy || !isApproved || !approvalTarget}
-                  onAction={() =>
-                    approvalTarget ? run("revoke", approvalTarget) : undefined
-                  }
-                >
-                  Revoke Approval
-                </ActionButton>
-                <button
-                  disabled={busy}
-                  onClick={(event) => {
-                    triggerButton.current = event.currentTarget;
-                    setConfirmClose(true);
-                  }}
-                >
-                  Close PR
-                </button>
-              </div>
-            </details>
-          )}
-          {pr.canManage !== false && confirmClose && pr.state === "open" && (
+          {canManage && confirmClose && (
             <div
               className="local-pr-confirm"
               role="group"
@@ -1688,96 +1734,72 @@ function Overview({
               </button>
             </div>
           )}
-          {pr.canManage !== false &&
-            pr.state === "open" &&
-            (sourceChanged || targetChanged) && (
-              <div className="local-pr-submit-version">
-                <h3>Submit Version</h3>
-                {sourceChanged && <p>New commits on the source branch.</p>}
-                <div className="local-pr-actions">
-                  <ActionButton
-                    disabled={
-                      busy ||
-                      branches.loading ||
-                      !!branches.error ||
-                      !latest ||
-                      !target ||
-                      !source ||
-                      !sourceChanged
-                    }
-                    onAction={() =>
-                      latest && target && source
-                        ? run("pr_submit", {
-                            prId: pr.id,
-                            expectedVersion: latest.version,
-                            headCommit: source.commit,
-                            expectedTargetCommit: target.commit,
-                          }).then((saved) => {
-                            if (saved) onSubmitted();
-                          })
-                        : undefined
-                    }
-                  >
-                    Submit New Version
-                  </ActionButton>
-                  {targetChanged && (
-                    <ActionButton
-                      disabled={
-                        busy ||
-                        branches.loading ||
-                        !!branches.error ||
-                        !latest ||
-                        !target ||
-                        target.commit !== pr.currentTargetCommit
-                      }
-                      onAction={() =>
-                        latest && target
-                          ? run("pr_submit", {
-                              prId: pr.id,
-                              expectedVersion: latest.version,
-                              headCommit: latest.headCommit,
-                              expectedTargetCommit: target.commit,
-                            }).then((saved) => {
-                              if (saved) onSubmitted();
-                            })
-                          : undefined
-                      }
-                    >
-                      Re-submit Reviewed Head for New Target
-                    </ActionButton>
-                  )}
-                </div>
-              </div>
-            )}
-          {pr.state === "open" && (
-            <ReadState
-              state={branches}
-              retry={() => setBranchRevision((n) => n + 1)}
-            />
-          )}
-          {selectedVersion && (
-            <details className="local-pr-version-details">
-              <summary>Submission Details</summary>
-              <dl className="local-pr-commit-list">
-                <dt>Submitted</dt>
-                <dd>{formatDateTime(selectedVersion.submittedAt)}</dd>
-                <dt>Head</dt>
-                <dd>
-                  <code>{selectedVersion.headCommit}</code>
-                </dd>
-                <dt>Target</dt>
-                <dd>
-                  <code>{selectedVersion.targetCommit}</code>
-                </dd>
-                <dt>Merge Base</dt>
-                <dd>
-                  <code>{selectedVersion.mergeBaseCommit}</code>
-                </dd>
-              </dl>
-            </details>
-          )}
-        </aside>
-      </div>
+          <dl className="local-pr-commit-list">
+            <dt>Submitted</dt>
+            <dd>{formatDateTime(submission.submittedAt)}</dd>
+            <dt>Head</dt>
+            <dd>
+              <code>{submission.headCommit}</code>
+            </dd>
+            <dt>Target</dt>
+            <dd>
+              <code>{submission.targetCommit}</code>
+            </dd>
+            <dt>Merge Base</dt>
+            <dd>
+              <code>{submission.mergeBaseCommit}</code>
+            </dd>
+          </dl>
+        </div>
+      </details>
+    </div>
+  );
+}
+
+/** 概要では PR 本文と選択版の会話を全幅で読めるようにする。 */
+function Overview({
+  api,
+  pr,
+  version,
+  revision,
+  run,
+  busy,
+  openAnchor,
+  nameAgent,
+}: {
+  api: LocalPrWindowApi;
+  pr: LocalPrDetail;
+  version: number;
+  revision: number;
+  run: Run;
+  busy: boolean;
+  openAnchor: (comment: LocalPrComment) => void;
+  nameAgent: (target: SessionTarget) => string;
+}) {
+  return (
+    <div className="local-pr-scroll">
+      <section aria-labelledby="local-pr-description-title">
+        <div className="local-pr-section-heading">
+          <h3 id="local-pr-description-title">Description</h3>
+        </div>
+        {pr.description.trim() && (
+          <LocalPrDescription
+            api={api}
+            prId={pr.id}
+            text={pr.description}
+            revision={revision}
+          />
+        )}
+      </section>
+      <Conversation
+        pr={pr}
+        version={version}
+        threads={commentThreads(pr.comments)}
+        run={run}
+        busy={busy}
+        openAnchor={openAnchor}
+        nameAgent={nameAgent}
+      />
     </div>
   );
 }
