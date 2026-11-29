@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, realpath } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { isAlias, parseDocument, visit } from "yaml";
@@ -32,13 +32,14 @@ const definitionSchema = z.strictObject({
 
 /** 検証する定義は、提出されたコミットの通常ファイルの blob からだけ取得する。 */
 export async function readLocalPrCiDefinition(
-  workspacePath: string,
+  gitDirectory: string,
   headCommit: string,
 ): Promise<{
   definition: LocalPrData<"pr_ci_validate">;
   commands: string[] | null;
 }> {
   const identity = { headCommit, path: definitionPath } as const;
+  const readGit = (args: string[]) => git(gitDirectory, args, gitDirectory);
   /** 不正な定義を検証結果として返し、取得済みならエラー確認用の原文を添える。 */
   const invalid = (error: string, source: string | null = null) => ({
     definition: { ...identity, state: "invalid" as const, source, error },
@@ -47,15 +48,14 @@ export async function readLocalPrCiDefinition(
 
   // パスがなければ未設定。コミットがなければ空のツリーではなく Git エラーとして扱う。
   if (
-    (await git(workspacePath, ["cat-file", "-t", headCommit]))
-      .toString()
-      .trim() !== "commit"
+    (await readGit(["cat-file", "-t", headCommit])).toString().trim() !==
+    "commit"
   ) {
     throw new Error("The pinned CI head is not a Git commit.");
   }
   // Session はサブディレクトリで始まることがあるが、CI は常にコミットのルートからのパスを使う。
   const entry = (
-    await git(workspacePath, [
+    await readGit([
       "ls-tree",
       "--full-tree",
       "-z",
@@ -81,13 +81,12 @@ export async function readLocalPrCiDefinition(
   if (!object)
     return invalid("The CI definition must be an ordinary Git file.");
   if (
-    Number(
-      (await git(workspacePath, ["cat-file", "-s", object])).toString().trim(),
-    ) > definitionBytes
+    Number((await readGit(["cat-file", "-s", object])).toString().trim()) >
+    definitionBytes
   ) {
     return invalid("The CI definition exceeds 64 KiB.");
   }
-  const bytes = await git(workspacePath, ["cat-file", "blob", object]);
+  const bytes = await readGit(["cat-file", "blob", object]);
   let source: string;
   try {
     source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -133,62 +132,59 @@ export async function readLocalPrCiDefinition(
 
 /** 固定した head から到達可能なオブジェクトだけを新規 Git リポジトリにコピーする。 */
 export async function prepareLocalPrCiCheckout(
-  workspacePath: string,
+  gitDirectory: string,
   checkout: string,
   headCommit: string,
   signal: AbortSignal,
 ): Promise<void> {
   /** チェックアウト準備の各 Git 操作を始める前に、キャンセル済みでないか確認する。 */
-  const step = (cwd: string, args: string[]) => {
+  const step = (args: string[], source?: string) => {
     // 実行中のローカル Git コマンドが閉じるまで、キャンセルを確定しない。
     signal.throwIfAborted();
-    return git(cwd, args);
+    return git(checkout, args, source);
   };
-  const common = (
-    await step(workspacePath, [
-      "rev-parse",
-      "--path-format=absolute",
-      "--git-common-dir",
-    ])
-  )
-    .toString()
-    .replace(/\r?\n$/u, "");
-  const localSource = pathToFileURL(await realpath(common)).href;
+  signal.throwIfAborted();
+  const localSource = pathToFileURL(gitDirectory).href;
 
   // ファイル転送は Git オブジェクトをコピーする。worktree やローカル clone と違い、メタデータ、リンク、alternates を共有しない。
   await mkdir(checkout, { mode: 0o700 });
-  await step(checkout, [
+  await step([
     "init",
     "--quiet",
     "--template=",
     `--object-format=${headCommit.length === 64 ? "sha256" : "sha1"}`,
   ]);
-  await step(checkout, [
-    "fetch",
-    "--no-tags",
-    "--no-recurse-submodules",
-    "--no-auto-maintenance",
-    "--no-write-fetch-head",
-    "--",
-    localSource,
-    headCommit,
-  ]);
-  await step(checkout, [
+  await step(
+    [
+      "fetch",
+      "--no-tags",
+      "--no-recurse-submodules",
+      "--no-auto-maintenance",
+      "--no-write-fetch-head",
+      "--",
+      localSource,
+      headCommit,
+    ],
+    gitDirectory,
+  );
+  await step([
     "checkout",
     "--detach",
     "--no-recurse-submodules",
     headCommit,
     "--",
   ]);
-  const checkedOut = (await step(checkout, ["rev-parse", "HEAD"]))
-    .toString()
-    .trim();
+  const checkedOut = (await step(["rev-parse", "HEAD"])).toString().trim();
   if (checkedOut !== headCommit)
     throw new Error("The CI checkout did not reach the pinned commit.");
 }
 
 /** Git の参照先変更、worktree の上書き設定、ヘルパー、テンプレート、グローバル・システム設定を引き継がない。 */
-async function git(cwd: string, args: string[]): Promise<Buffer> {
+async function git(
+  cwd: string,
+  args: string[],
+  source?: string,
+): Promise<Buffer> {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(([name]) => !/^git_/iu.test(name)),
   );
@@ -199,6 +195,13 @@ async function git(cwd: string, args: string[]): Promise<Buffer> {
     "-c",
     `core.hooksPath=${nullDevice}`,
     ...(windows ? ["-c", "core.longpaths=true"] : []),
+    // 通常の Git で確認済みのコピー元だけを渡す。末尾の /. はパスをワイルドカードにしない。
+    ...(source
+      ? [
+          "-c",
+          `safe.directory=${windows ? source.replaceAll("\\", "/") : source}/.`,
+        ]
+      : []),
   ];
   try {
     const { stdout } = await exec(
