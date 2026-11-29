@@ -97,7 +97,11 @@ export function saveApprovalReviewAppSettings(
   invalidatePolicy: () => void,
 ): Promise<AppSettings> {
   return inputs.duringSettingsSave(async () => {
-    const previous = await read();
+    const previous = await read().catch((error: unknown) => {
+      // 参加可否だけの変更だと確認できない場合、待機中の旧結果は採用しない。
+      inputs.invalidate();
+      throw error;
+    });
     const next = normalizeAppSettings(settings);
     const providerIds = new Set([
       ...Object.keys(previous.codingProviderSettings),

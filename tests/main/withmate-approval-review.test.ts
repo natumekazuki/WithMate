@@ -248,7 +248,12 @@ test("orchestration denial blocks reviewer open and reuse without manual fallbac
 // @end-test-value
 /** 新しい設定の比較前に旧結果が戻っても、比較結果が出るまでは実承認サービスへの採用を待つ。 */
 test("mediated review waits for an admitted settings save and retains its result for participation-only changes", async () => {
-  for (const mode of ["disabled", "reviewer", "participation"] as const) {
+  for (const mode of [
+    "disabled",
+    "reviewer",
+    "participation",
+    "read-failure",
+  ] as const) {
     const previous = createDefaultAppSettings();
     previous.withMateAutoReview = {
       providerId: "codex",
@@ -256,7 +261,8 @@ test("mediated review waits for an admitted settings save and retains its result
       reasoningEffort: "",
     };
     const next = structuredClone(previous);
-    if (mode === "disabled") next.withMateAutoReview = null;
+    if (mode === "disabled" || mode === "read-failure")
+      next.withMateAutoReview = null;
     if (mode === "reviewer")
       next.withMateAutoReview = {
         ...previous.withMateAutoReview,
@@ -290,8 +296,13 @@ test("mediated review waits for an admitted settings save and retains its result
       result.resolve(allow);
       await setImmediate();
       assert.equal(settled, false, mode);
-      read.resolve(previous);
-      assert.equal(await saving, next);
+      if (mode === "read-failure") {
+        read.reject(new Error("settings unavailable"));
+        await assert.rejects(saving, /settings unavailable/);
+      } else {
+        read.resolve(previous);
+        assert.equal(await saving, next);
+      }
       assert.equal(
         await decision,
         mode === "participation" ? "approve" : "deny",
