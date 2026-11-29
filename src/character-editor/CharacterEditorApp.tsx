@@ -16,7 +16,6 @@ import {
   areCharacterEditorDraftsEqual,
   isCharacterEditorDraftDirty,
   reconcileCharacterEditorDraftAfterSave,
-  replaceCharacterDefinitionDraft,
   resolveCharacterDefinitionMetadata,
   shouldBlockCharacterEditorBeforeUnload,
   type CharacterEditorDraft,
@@ -725,18 +724,7 @@ export default function CharacterEditorApp() {
 
       const markdown = reader.result as string;
       const parsed = parseCharacterDefinitionMarkdown(markdown);
-      setDraft((current) =>
-        replaceCharacterDefinitionDraft(
-          current,
-          markdown,
-          parsed.ok
-            ? {
-                name: parsed.value.frontmatter.name,
-                description: parsed.value.frontmatter.description,
-              }
-            : undefined,
-        ),
-      );
+      updateDraft({ definitionMarkdown: markdown });
       setSelectedTab("definition");
       setFeedback(
         parsed.ok

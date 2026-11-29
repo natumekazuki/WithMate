@@ -413,7 +413,6 @@ test("CharacterEditorApp はAuthoring再取得中のProfileと本文編集を保
     },
   });
   const { container } = editor;
-  const localDefinition = `${current.definitionMarkdown}\n## Local edit`;
   try {
     await editor.startAuthoring();
     await editor.focus();
@@ -425,6 +424,7 @@ test("CharacterEditorApp はAuthoring再取得中のProfileと本文編集を保
       "Local description",
     );
     await editor.click("character.md");
+    const localDefinition = `${container.querySelector("textarea")!.value}\n## Local edit`;
     await editor.fill("textarea", localDefinition);
     await editor.click("character-notes.md");
     await editor.fill("textarea", "# Local Notes");
@@ -639,7 +639,7 @@ test("CharacterEditorApp は後続操作失敗後も再取得と入力保護を�
       },
     });
     const { container, dom } = editor;
-    const localDefinition = `${original.definitionMarkdown}\n## Local Edit`;
+    let localDefinition = `${original.definitionMarkdown}\n## Local Edit`;
     try {
       await editor.startAuthoring();
       await editor.focus();
@@ -684,6 +684,7 @@ test("CharacterEditorApp は後続操作失敗後も再取得と入力保護を�
         await editor.click("Profile");
         await editor.fill("input", "Local Muse");
         await editor.click("character.md");
+        localDefinition = `${container.querySelector("textarea")!.value}\n## Local Edit`;
         await editor.fill("textarea", localDefinition);
         await editor.click("character-notes.md");
         await editor.fill("textarea", "# Local Notes");

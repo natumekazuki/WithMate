@@ -146,7 +146,11 @@
 }
 
 .character-editor-window .character-editor-tab.active {
-  border-color: color-mix(in srgb, var(--character-sub, #6f8cff) 42%, rgba(255, 255, 255, 0.16));
+  border-color: color-mix(
+    in srgb,
+    var(--character-sub, #6f8cff) 42%,
+    rgba(255, 255, 255, 0.16)
+  );
   background: var(--character-sub-soft, rgba(111, 140, 255, 0.16));
   color: var(--ink);
 }
@@ -191,7 +195,8 @@
   width: auto;
 }
 
-.character-editor-read-error .launch-toggle.compact.character-editor-error-toggle {
+.character-editor-read-error
+  .launch-toggle.compact.character-editor-error-toggle {
   flex: 0 0 38px;
   width: 38px;
   padding: 8px;
@@ -203,7 +208,10 @@
   position: fixed;
   inset: auto;
   position-area: bottom span-right;
-  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  position-try-fallbacks:
+    flip-block,
+    flip-inline,
+    flip-block flip-inline;
   box-sizing: border-box;
   margin: 8px;
   width: min(440px, calc(100vw - 32px));
@@ -232,7 +240,8 @@
   user-select: text;
 }
 
-.character-editor-error-popover .launch-toggle.compact.character-editor-error-close {
+.character-editor-error-popover
+  .launch-toggle.compact.character-editor-error-close {
   position: absolute;
   top: 8px;
   right: 8px;
@@ -381,7 +390,11 @@
   --teal-soft: rgba(111, 184, 199, 0.14);
   --shadow: 0 24px 48px rgba(0, 0, 0, 0.34);
   background:
-    radial-gradient(circle at top left, rgba(111, 140, 255, 0.12), transparent 28%),
+    radial-gradient(
+      circle at top left,
+      rgba(111, 140, 255, 0.12),
+      transparent 28%
+    ),
     linear-gradient(180deg, #0f131a 0%, #151a22 100%);
 }
 
@@ -459,8 +472,13 @@
 .character-editor-page input:focus,
 .character-editor-page textarea:focus,
 .character-editor-page select:focus {
-  border-color: color-mix(in srgb, var(--character-sub) 62%, rgba(203, 213, 225, 0.18));
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--character-sub) 22%, transparent);
+  border-color: color-mix(
+    in srgb,
+    var(--character-sub) 62%,
+    rgba(203, 213, 225, 0.18)
+  );
+  box-shadow: 0 0 0 3px
+    color-mix(in srgb, var(--character-sub) 22%, transparent);
 }
 
 .character-editor-page input:disabled,
@@ -534,21 +552,41 @@
 }
 
 .monologue-entry-card.mood-calm {
-  border-color: color-mix(in srgb, var(--character-sub, #7ea7ff) 26%, rgba(203, 213, 225, 0.12));
-  border-left-color: color-mix(in srgb, var(--character-sub, #7ea7ff) 68%, rgba(203, 213, 225, 0.2));
-  background: color-mix(in srgb, var(--character-sub-soft, rgba(126, 167, 255, 0.18)) 32%, rgba(255, 255, 255, 0.04));
+  border-color: color-mix(
+    in srgb,
+    var(--character-sub, #7ea7ff) 26%,
+    rgba(203, 213, 225, 0.12)
+  );
+  border-left-color: color-mix(
+    in srgb,
+    var(--character-sub, #7ea7ff) 68%,
+    rgba(203, 213, 225, 0.2)
+  );
+  background: color-mix(
+    in srgb,
+    var(--character-sub-soft, rgba(126, 167, 255, 0.18)) 32%,
+    rgba(255, 255, 255, 0.04)
+  );
 }
 
 .monologue-entry-card.mood-warm {
   border-color: color-mix(in srgb, #f6a85a 24%, rgba(203, 213, 225, 0.12));
   border-left-color: color-mix(in srgb, #f6a85a 78%, rgba(203, 213, 225, 0.2));
-  background: color-mix(in srgb, rgba(246, 168, 90, 0.22) 38%, rgba(255, 255, 255, 0.04));
+  background: color-mix(
+    in srgb,
+    rgba(246, 168, 90, 0.22) 38%,
+    rgba(255, 255, 255, 0.04)
+  );
 }
 
 .monologue-entry-card.mood-spark {
   border-color: color-mix(in srgb, #ffd166 26%, rgba(203, 213, 225, 0.12));
   border-left-color: color-mix(in srgb, #ffd166 82%, rgba(203, 213, 225, 0.2));
-  background: color-mix(in srgb, rgba(255, 209, 102, 0.2) 42%, rgba(255, 255, 255, 0.04));
+  background: color-mix(
+    in srgb,
+    rgba(255, 209, 102, 0.2) 42%,
+    rgba(255, 255, 255, 0.04)
+  );
 }
 
 .monologue-entry-row {
@@ -695,7 +733,9 @@
   width: 24px;
   height: 24px;
   border-radius: 999px;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.7), 0 4px 10px rgba(18, 24, 39, 0.12);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.7),
+    0 4px 10px rgba(18, 24, 39, 0.12);
 }
 
 .character-form-grid {
@@ -791,7 +831,8 @@
 .theme-rgb-grid input:focus,
 .character-markdown-textarea:focus {
   border-color: var(--character-main);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--character-main) 22%, transparent);
+  box-shadow: 0 0 0 3px
+    color-mix(in srgb, var(--character-main) 22%, transparent);
 }
 
 .theme-fieldset {
@@ -1069,7 +1110,8 @@
 
 .character-editor-page .character-editor-title-accent {
   color: var(--character-main);
-  text-shadow: 0 0 18px color-mix(in srgb, var(--character-main) 20%, transparent);
+  text-shadow: 0 0 18px
+    color-mix(in srgb, var(--character-main) 20%, transparent);
 }
 
 .character-editor-page .drawer-toggle:hover,
@@ -1081,5 +1123,12 @@
 .character-editor-page .start-session-button {
   background: var(--character-main);
   color: var(--character-main-ink);
-  box-shadow: 0 10px 22px color-mix(in srgb, var(--character-main) 28%, transparent);
+  box-shadow: 0 10px 22px
+    color-mix(in srgb, var(--character-main) 28%, transparent);
+}
+
+.character-editor-page .start-session-button:not(:disabled):hover {
+  background: var(--character-main);
+  box-shadow: 0 10px 22px
+    color-mix(in srgb, var(--character-main) 42%, transparent);
 }
