@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { LoadingIndicator } from "../../ui/loading-indicator.js";
+import { isImeKeyboardEvent } from "../../ui/ime.js";
 
 /** 現在の表示内容の検索語・結果状態と、結果移動や閉じる操作を受け取る。 */
 export type SessionContentFindBarProps = {
@@ -73,6 +74,10 @@ export function SessionContentFindBar({
         aria-label="Find in current content"
         onChange={(event) => onQueryChange(event.currentTarget.value)}
         onKeyDown={(event) => {
+          if (isImeKeyboardEvent(event.nativeEvent)) {
+            event.stopPropagation();
+            return;
+          }
           if (event.key === "Escape") {
             event.preventDefault();
             onClose();

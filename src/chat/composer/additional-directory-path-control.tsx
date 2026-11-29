@@ -12,6 +12,7 @@ import {
 } from "../../../src-shared/window/workspace-directory-validation.js";
 import { useDialogA11y } from "../../ui/a11y.js";
 import { ButtonContent } from "../../ui/button-content.js";
+import { isImeKeyboardEvent } from "../../ui/ime.js";
 import { ComposerIcon } from "./composer-icon.js";
 
 /** 手入力のパスを検証してから追加し、失敗時は同じ入力のまま再試行できるダイアログ。 */
@@ -34,6 +35,7 @@ export function AdditionalDirectoryPathControl({
   const [validationMessage, setValidationMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const composingRef = useRef(false);
   const inFlightRef = useRef(false);
   const validateRef = useRef(onValidate);
   validateRef.current = onValidate;
@@ -111,6 +113,7 @@ export function AdditionalDirectoryPathControl({
         disabled={disabled || busy}
         aria-haspopup="dialog"
         onClick={() => {
+          composingRef.current = false;
           validationController.cancel();
           setDirectoryPath("");
           setError("");
@@ -126,7 +129,13 @@ export function AdditionalDirectoryPathControl({
         <LaunchDialogShell
           onClose={close}
           dialogRef={dialogRef}
-          onKeyDown={handleDialogKeyDown}
+          onKeyDown={(event) => {
+            if (isImeKeyboardEvent(event.nativeEvent)) {
+              event.stopPropagation();
+              return;
+            }
+            handleDialogKeyDown(event);
+          }}
           ariaLabel="Add Directory By Path"
           className="launch-modal additional-directory-path-modal"
           dialogClassName="additional-directory-path-dialog"
@@ -156,9 +165,15 @@ export function AdditionalDirectoryPathControl({
           <h2>Add Directory By Path</h2>
           <form
             id="additional-directory-path-form"
+            onCompositionStart={() => {
+              composingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              composingRef.current = false;
+            }}
             onSubmit={(event) => {
               event.preventDefault();
-              void submit();
+              if (!composingRef.current) void submit();
             }}
           >
             <DirectoryPathField

@@ -8,6 +8,7 @@ import {
   type CSSProperties,
   type RefObject,
 } from "react";
+import { isImeKeyboardEvent } from "../ui/ime.js";
 
 import type {
   GlossaryEntry,
@@ -219,6 +220,12 @@ export function SessionGlossaryPane({
   onSelectTerm,
   onBackToList,
 }: SessionGlossaryPaneProps) {
+  const [composingQuery, setComposingQuery] = useState<string | null>(null);
+  const composingRef = useRef(false);
+  useLayoutEffect(() => {
+    composingRef.current = false;
+    setComposingQuery(null);
+  }, [projection?.sessionId]);
   const savedListScrollTopRef = useRef(0);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const recoveryRef = useRef<HTMLDivElement>(null);
@@ -320,8 +327,25 @@ export function SessionGlossaryPane({
                 <input
                   ref={searchInputRef}
                   type="search"
-                  value={searchQuery}
-                  onChange={(event) => onSearchQueryChange(event.target.value)}
+                  value={composingQuery ?? searchQuery}
+                  onKeyDown={(event) => {
+                    if (isImeKeyboardEvent(event.nativeEvent))
+                      event.stopPropagation();
+                  }}
+                  onCompositionStart={(event) => {
+                    composingRef.current = true;
+                    setComposingQuery(event.currentTarget.value);
+                  }}
+                  onChange={(event) => {
+                    const value = event.currentTarget.value;
+                    if (composingRef.current) setComposingQuery(value);
+                    else onSearchQueryChange(value);
+                  }}
+                  onCompositionEnd={(event) => {
+                    composingRef.current = false;
+                    setComposingQuery(null);
+                    onSearchQueryChange(event.currentTarget.value);
+                  }}
                 />
               </label>
               {searchError ? (
