@@ -77,6 +77,8 @@ export type RunSessionTurnInput = {
   signal?: AbortSignal;
   /** Turn の成否とは独立に、管理下のプロセスの後片付けを確認してから、渡す Promise が解決する。 */
   onCleanupPending?: (completion: Promise<void>) => void;
+  /** ネイティブ要求が届いた時点の入力世代を、その要求が待機しても変えない。 */
+  captureApprovalInput?: () => () => boolean;
   onApprovalRequest?: RunSessionTurnApprovalRequestHandler;
   onElicitationRequest?: RunSessionTurnElicitationRequestHandler;
   onElicitationDelivered?: (requestId: string) => void;
@@ -168,6 +170,12 @@ export type ListProviderModelsInput = {
   workspacePath: string;
   signal?: AbortSignal;
 };
+
+/** モデル一覧の保存・画面に渡せる、秘密値を含まない導入・認証の案内。 */
+export class ProviderModelSetupError extends Error {}
+
+/** 追加入力が実行側へ渡っていないことを断定できる拒否。結果不明・取消済み ACK には使わない。 */
+export class ProviderSteerNotSentError extends Error {}
 
 /** 終了時の応答・スレッド・使用量を返す。プロバイダーが観測できた場合は操作記録や診断も含む。 */
 export type RunSessionTurnResult = {

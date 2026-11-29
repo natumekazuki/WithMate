@@ -62,7 +62,7 @@ test("resolveProviderCatalogOrThrow は指定 provider の catalog を返す", (
 
 // @test-value v2
 // kind = "contract"
-// claim = "codingはCodex・Copilot・Claude・OpenCodeを区別して返し、未知IDはcapabilityと一致して拒否する"
+// claim = "codingは登録済みProviderを区別して返し、未知IDはcapabilityと一致して拒否する"
 // oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime" }
 // fault = "provider adapterを取り違え、別providerの実行経路を呼び出す"
 // observable = "coding adapter identity、未知IDの例外とproviderSupported"
@@ -95,6 +95,7 @@ test("resolveProviderCodingAdapter は providerId に応じて adapter を返す
   const copilotAdapter = createStubAdapter();
   const claudeAdapter = createStubAdapter();
   const opencodeAdapter = createStubAdapter();
+  const antigravityAdapter = createStubAdapter();
 
   assert.equal(
     resolveProviderCodingAdapter({
@@ -103,6 +104,7 @@ test("resolveProviderCodingAdapter は providerId に応じて adapter を返す
       copilotAdapter,
       claudeAdapter,
       opencodeAdapter,
+      antigravityAdapter,
     }),
     codexAdapter,
   );
@@ -113,6 +115,7 @@ test("resolveProviderCodingAdapter は providerId に応じて adapter を返す
       copilotAdapter,
       claudeAdapter,
       opencodeAdapter,
+      antigravityAdapter,
     }),
     copilotAdapter,
   );
@@ -123,6 +126,7 @@ test("resolveProviderCodingAdapter は providerId に応じて adapter を返す
       copilotAdapter,
       claudeAdapter,
       opencodeAdapter,
+      antigravityAdapter,
     }),
     claudeAdapter,
   );
@@ -133,8 +137,20 @@ test("resolveProviderCodingAdapter は providerId に応じて adapter を返す
       copilotAdapter,
       claudeAdapter,
       opencodeAdapter,
+      antigravityAdapter,
     }),
     opencodeAdapter,
+  );
+  assert.equal(
+    resolveProviderCodingAdapter({
+      providerId: "antigravity",
+      codexAdapter,
+      copilotAdapter,
+      claudeAdapter,
+      opencodeAdapter,
+      antigravityAdapter,
+    }),
+    antigravityAdapter,
   );
 
   for (const resolve of [resolveProviderCodingAdapter]) {
@@ -146,6 +162,7 @@ test("resolveProviderCodingAdapter は providerId に応じて adapter を返す
           copilotAdapter,
           claudeAdapter,
           opencodeAdapter,
+          antigravityAdapter,
         }),
         codexAdapter,
       );
@@ -170,11 +187,18 @@ test("resolveProviderCodingAdapter は providerId に応じて adapter を返す
             copilotAdapter,
             claudeAdapter,
             opencodeAdapter,
+            antigravityAdapter,
           }),
         /Unsupported provider:/,
       );
     }
-    for (const providerId of ["codex", "copilot", "claude", "opencode"]) {
+    for (const providerId of [
+      "codex",
+      "copilot",
+      "claude",
+      "opencode",
+      "antigravity",
+    ]) {
       assert.equal(
         getProviderRuntimeCapabilities({ providerId }).providerSupported,
         true,

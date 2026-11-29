@@ -30,6 +30,7 @@ WithMateのrepository内リリースノートです。各リリースで利用�
 
 | Version            | Release Notes                                        |
 | ------------------ | ---------------------------------------------------- |
+| v7.1.0-preview.1   | [WithMate v7.1.0-preview.1](v7.1.0-preview.1.md)     |
 | v7.1.0-preview.0   | [WithMate v7.1.0-preview.0](v7.1.0-preview.0.md)     |
 | v7.0.1             | [WithMate v7.0.1](v7.0.1.md)                         |
 | v7.0.1-preview.7   | [WithMate v7.0.1-preview.7](v7.0.1-preview.7.md)     |

@@ -10,6 +10,11 @@ declare module "micromark-util-types" {
 
 const visualizePrefix = "visualize";
 const citationPrefix = ":codex-file-citation{";
+const previewPrefix = ":withmate-preview{";
+
+/** Provider が任意のローカル成果物を共通の埋め込み表示へ渡す構文を案内する。 */
+export const WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION =
+  'To show a local HTML or PDF artifact inline in the chat when useful, put :withmate-preview{path="ABSOLUTE_LOCAL_PATH"} on its own line. Use ordinary Markdown links for other files.';
 
 /** 制御文字を除外し、構文上ローカル参照として扱う絶対パスまたはfile URLかを判定する。 */
 function isLocalPath(value: unknown): value is string {
@@ -80,7 +85,7 @@ type FileReference = {
   visualize?: { title?: string; mode?: "wide" };
 };
 
-/** visualizeのJSONまたは引用属性を解釈し、無効なパスや非対応モードでは参照を作らない。 */
+/** Codex の既存形式と共通プレビュー属性を解釈し、外部画像やHTMLは参照にしない。 */
 function reference(source: string): FileReference | null {
   if (source.startsWith(visualizePrefix)) {
     try {
@@ -105,6 +110,20 @@ function reference(source: string): FileReference | null {
       return null;
     }
   }
+  if (source.startsWith(previewPrefix)) {
+    // 新しい構文は既存の隔離rendererが扱えるローカル形式だけを opt-in とする。
+    const attributes = citationAttributes(
+      source.slice(previewPrefix.length, -1),
+    );
+    const path = attributes?.get("path");
+    if (!isLocalPath(path) || attributes?.get("mode") === "live") return null;
+    const filePath = /^file:/iu.test(path)
+      ? decodeURIComponent(new URL(path).pathname)
+      : path;
+    return /\.(?:html?|pdf)$/iu.test(filePath)
+      ? { path, visualize: { title: attributes?.get("title") } }
+      : null;
+  }
   const attributes = citationAttributes(
     source.slice(citationPrefix.length, -1),
   );
@@ -114,64 +133,73 @@ function reference(source: string): FileReference | null {
     : null;
 }
 
-/** Markdown本文中の単一行参照をひとつのトークンとして取り出し、不完全なら通常の解析に戻す。 */
-const tokenizeReference: Tokenizer = function (effects, ok, nok) {
-  const context = this;
-  let prefix: string;
-  let index = 0;
-  let quoted = false;
-  let escaped = false;
-  let token: ReturnType<typeof effects.enter>;
-  return start;
+/** 接頭辞ごとの単一行参照をトークンとして取り出す処理を作る。不完全な場合は通常の解析に戻す。 */
+function tokenizeReference(prefix: string): Tokenizer {
+  return function (effects, ok, nok) {
+    const context = this;
+    let index = 0;
+    let quoted = false;
+    let escaped = false;
+    let token: ReturnType<typeof effects.enter>;
+    return start;
 
-  /** 開始文字から参照形式を選び、トークンの記録を開始する。 */
-  function start(code: Code): ReturnType<State> {
-    prefix = code === 58 ? citationPrefix : visualizePrefix;
-    token = effects.enter("fileReference");
-    return opening(code);
-  }
-
-  /** 接頭辞を一文字ずつ照合し、一致しなければこの参照候補を棄却する。 */
-  function opening(code: Code): ReturnType<State> {
-    if (code !== prefix.charCodeAt(index)) return nok(code);
-    effects.consume(code);
-    index++;
-    return index === prefix.length ? body : opening;
-  }
-
-  /** 終端まで読み、引用属性の引用符内にある波括弧を終端と誤認しない。 */
-  function body(code: Code): ReturnType<State> {
-    if (code === null || code < 0 || code === 10 || code === 13)
-      return nok(code);
-    if (prefix === citationPrefix) {
-      if (!escaped && code === 34) quoted = !quoted;
-      if (code === 92 && !escaped) escaped = true;
-      else escaped = false;
+    /** 一つの参照候補としてトークンの記録を開始する。 */
+    function start(code: Code): ReturnType<State> {
+      token = effects.enter("fileReference");
+      return opening(code);
     }
-    effects.consume(code);
-    if (
-      (prefix === visualizePrefix && code === 0xe201) ||
-      (prefix === citationPrefix && code === 125 && !quoted)
-    ) {
-      effects.exit("fileReference");
-      return reference(context.sliceSerialize(token)) === null ? nok : ok;
-    }
-    return body;
-  }
-};
 
-/** Codexのファイル参照を認識する二つの接頭辞をmicromarkのテキスト構文に加える。 */
-export function codexFileReferencesSyntax(): Extension {
+    /** 接頭辞を一文字ずつ照合し、一致しなければこの参照候補を棄却する。 */
+    function opening(code: Code): ReturnType<State> {
+      if (code !== prefix.charCodeAt(index)) return nok(code);
+      effects.consume(code);
+      index++;
+      return index === prefix.length ? body : opening;
+    }
+
+    /** 終端まで読み、引用属性の引用符内にある波括弧を終端と誤認しない。 */
+    function body(code: Code): ReturnType<State> {
+      if (code === null || code < 0 || code === 10 || code === 13)
+        return nok(code);
+      if (prefix !== visualizePrefix) {
+        if (!escaped && code === 34) quoted = !quoted;
+        if (code === 92 && !escaped) escaped = true;
+        else escaped = false;
+      }
+      effects.consume(code);
+      if (
+        (prefix === visualizePrefix && code === 0xe201) ||
+        (prefix !== visualizePrefix && code === 125 && !quoted)
+      ) {
+        effects.exit("fileReference");
+        return reference(context.sliceSerialize(token)) === null ? nok : ok;
+      }
+      return body;
+    }
+  };
+}
+
+/** 共通プレビューを追加し、Codexの応答では既存の二形式も解析する。 */
+export function assistantFileReferencesSyntax(
+  includeCodex: boolean,
+): Extension {
   return {
     text: {
-      58: { tokenize: tokenizeReference },
-      0xe200: { tokenize: tokenizeReference },
+      58: [
+        { tokenize: tokenizeReference(previewPrefix) },
+        ...(includeCodex
+          ? [{ tokenize: tokenizeReference(citationPrefix) }]
+          : []),
+      ],
+      ...(includeCodex
+        ? { 0xe200: { tokenize: tokenizeReference(visualizePrefix) } }
+        : {}),
     },
   };
 }
 
 /** 参照トークンからmdastのリンクまたはテキストを作る拡張を返す。 */
-export function codexFileReferencesFromMarkdown(): FromMarkdownExtension {
+export function assistantFileReferencesFromMarkdown(): FromMarkdownExtension {
   return {
     enter: {
       /** 通常のリンクや画像の内側では二重にリンク化せず、外側では参照先と表示属性を組み立てる。 */

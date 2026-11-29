@@ -33,6 +33,8 @@ Session message と Markdown file preview に同じ rich text renderer を使い
 
 ## Assistant File References
 
+- 対応Providerのassistant本文では、行内の `:withmate-preview{path="絶対ローカルパス" title="任意の題名"}` で `.html`／`.htm`／`.pdf` を既存の隔離rendererへ埋め込める。User本文、コード例、通常のMarkdownリンク／画像、外部URLと他の拡張子には適用しない。Markdownのファイルリンクは従来どおり利用できる。
+
 - Codexを応答元とするMain／Auxiliaryのassistant本文とagent message DetailsのPreviewでは、`visualize`マーカーのローカルHTML（`.html`／`.htm`）とPDF（`.pdf`）を、その位置でFile Previewと共通の形式別隔離rendererへ埋め込む。headerのfile linkはファイル名を1行で表示し、幅を超える部分は省略する。元のpathはtooltipとaccessible name、open／context menuの対象へ保持する。Reloadは既存の再読込iconを使い、処理中は同じ外寸内を共通ButtonContentのspinnerへ切り替える。読込・描画失敗は理由を表示し、その他の形式は通常のfile linkとして扱う。`:codex-file-citation{...}`は拡張子を絞らず通常のfile linkとして扱う。明示openの解決・認可・失敗表示は既存のLink Handlingに従う。
 - 埋め込みPDFは表示領域がviewportへ入ってからMainのPDF専用inspect/chunk APIで読み込む。Session／base resourceの所有関係、通常file・実path・identity・revisionとPDF headerを確認し、detached Previewのcanonical file所有境界を維持する。1MiB chunk、50MiB以上のLoad Anyway確認、原本不変を維持する。読込中の容量、失敗理由、Reloadを表示し、Source切替・resource変更・unmountで旧結果とframeを破棄する。同じ参照を保った本文追記やcallback更新ではreaderを作り直さない。全量保持によるメモリー負荷は残る。
 - 本文埋め込みもreader内のページ操作・倍率・全文検索・sidebar・password等を共有し、Copy／利用可能なQuoteは現在のchat callbackへ明示buttonから渡す。文書外linkはホストの確認後にPDF fileを基準としてMainで解決する。File Preview全体やそのshortcut scopeを本文へ入れ子にせず、会話検索には表示file名と元のメッセージ本文を含め、readerの操作・状態・PDF内textは混ぜない。PDF内検索はreaderのFindを使う。
@@ -40,7 +42,7 @@ Session message と Markdown file preview に同じ rich text renderer を使い
 - 保存本文・Sourceは原文を保持する。title、mode、purpose、sheet、range等の属性を保存値から削除せず、visualizeのtitleはpreviewのaccessible nameに使う。filesystem pathはURLの予約文字をencodeして既存open経路へ渡し、`file:` URLは既存のencodeを維持する。Previewの選択Copy／Quoteには表示label（visualizeはファイル名、file citationはpath）を使う。会話検索は表示labelと元本文を対象とし、原文だけの属性やpathの一致は対応するlink／埋込headerを強調し、元の記法は既存Source表示で確認する。隔離されたHTML内部や補助UIは検索対象に含めない。折りたたみ見出しは既存の改行・空白を正規化したplain summaryとし、本文Previewと同じ描画を保証するものではない。
 - HTML本文は既存のSession／base resource認可を通して自動読込し、外部URLを最初のHTMLとして取得しない。相対CSS／JavaScript・画像等は認可済みlocal rootまたは同じGit commitから読み、外部CDN・通信・worker・iframe・Web storageは隔離されたWeb環境で扱う。表示枠が画面に入った時に実行し、画面外やSource切替では子Window・権限・storage・接続を含む実行環境を破棄する。再表示／Reloadは新partitionの初期状態から実行し、本文追記だけで同一位置・pathのpreviewを再読込しない。公式visualize host/runtime互換は提供しない。安全境界と上限は[HTML Preview Isolation](electron-window-runtime.md#html-preview-isolation)に従う。
 - HTMLはDOM内のwebviewとして既存のclipと重なり順へ参加する。Jump to latest、選択action、tooltip、通知、dialog、非対象会話のdimを覆わず、浮動操作のための専用領域や余白を追加しない。一時surfaceを表示するためにHTML全体を隠したり再実行したりしない。権限要求・子Window・外部protocolのhost確認ではHTMLを背後に残してdimを重ね、明示選択またはCancel／Escapeで回答する。
-- Codex固有構文は`src-shared/text/codex-file-references.ts`へ分離する。`src-shared/text/provider-response-markdown.ts`が応答元providerに応じたparser extensionを選び、本文描画・検索・plain summaryで共有する。providerは対象会話の所有元から渡し、User本文・通常のMarkdown・未対応providerには固有解析を適用しない。Markdownとfile linkの描画・操作はprovider共通とする。
+- ローカル成果物の参照構文は`src-shared/text/assistant-file-references.ts`に置く。`src-shared/text/provider-response-markdown.ts`が応答元providerに応じたparser extensionを選び、本文描画・検索・plain summaryで共有する。Codex固有構文は引き続きCodex応答だけで解釈する。ファイル読取・HTML／PDF実行環境の認可は共通で、構文によってアクセス範囲を広げない。
 
 - 会話内HTML／PDFのReloadとPDFのCopy Text／Quoteは、既存ヘッダー内でfile linkの手前にまとめ、幅が狭いときは操作群内で折り返す。本文右上に重なる会話操作とは別の位置で直接押せるようにする。HTML本文の初回取得中は、プレビュー領域に共通LoadingIndicatorの名前付き待機状態を表示し、Reloadは無効にするがbusyやspinnerには切り替えない。利用者がReloadを実行したときはボタンにもbusyと共通ButtonContentのspinnerを表示する。取得に失敗した場合は理由を表示し、Reloadから再試行できる。
 

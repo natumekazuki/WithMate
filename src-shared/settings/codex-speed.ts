@@ -29,11 +29,14 @@ export function mapCodexSpeedToServiceTier(
   return speed === "fast" ? "fast" : "default";
 }
 
-/** 速度設定を扱う Codex と Claude にだけ、共有の選択肢のコピーを返す。 */
+/** 速度設定を持つ Provider と、対応を広告した Copilot Auto モデルへ選択肢を返す。 */
 export function getCodexSpeedOptions(
   providerId: string | null | undefined,
+  copilotAutoFastAdvertised = false,
 ): RuntimeSelectOption<CodexSpeed>[] {
-  return providerId === "codex" || providerId === "claude"
+  return providerId === "codex" ||
+    providerId === "claude" ||
+    (providerId === "copilot" && copilotAutoFastAdvertised)
     ? codexSpeedOptions.map((option) => ({ ...option }))
     : [];
 }

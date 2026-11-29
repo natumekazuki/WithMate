@@ -6,7 +6,6 @@ AuxiliaryのrunはMainや兄弟Auxiliaryと独立し、非表示でも継続・t
 
 会話ごとの実行設定選択はMain / Auxiliaryの実行中も変更でき、対象会話の次送信へ反映する。実行中turnの捕捉済み設定は変えない。正常terminalで確定した最終assistant本文は、必要な場合に一覧preview projectionを更新する。
 
-
 ## Goal
 
 実行中の coding agent session が、`Session Window` の close やアプリ終了操作で意図せず失われにくいようにする。  
@@ -57,13 +56,13 @@ window は上の状態機械とは分離する。
 
 同じ会話の表示は、受付・実行・保存を一つの状態に置き換えず、各正本を同じ入力または応答に対応付ける。MainとAuxiliaryはこの境界を共有する。Mainの相手枠やALLは閲覧範囲であり、実行順や対象ownerにはしない。
 
-| 段階 | 正本・判断と引継ぎ |
-| --- | --- |
-| 入力・準備 | GUIはComposerのownerと編集revisionを捕捉する。通常Sendと直接Steerは同じ会話内で同時に草稿を消費しない。送信準備で捕捉が失効したら受付せず、受付開始後は画面選択と独立して元の要求を解決する。通常request IDの再照会は元入力に限り、後続の草稿は消さない。 |
-| 受付・予約 | Storage Workerのreceiptが受理の正本。GUIと通常Session間送信、明示再送は同じキューを使う。受付時入力・現在の予約編集・claimされた実行入力を区別する。未開始の取消・並べ替えは同一receiptを対象にし、表示順ではなく保存済み実行順を使う。配送元の解放待ちは宛先の別の実行可能な予約と区別する。 |
-| 開始・追加入力 | Main runtimeは会話identityとWithMate Turn、Provider adapterはその実行先を照合する。通常開始のreceipt、開始入力seq、Turnを同時保存する。予約をSteerした場合は同じreceiptの入力となり、直接Steerには別の通常receiptを作らない。質問・承認は実行中の対象要求へ回答し、通常送信としない。 |
-| ライブ・停止 | 本文・操作・要求・取消の一時状態はMain runtimeが通知し、rendererの会話列と操作面は必要部分だけ購読する。停止の受付や終端保存と、Provider等の実guard解放は別である。旧操作を次Turnに付け替えない。 |
-| 終端・再接続 | Storage Workerの終端transactionが本文・詳細とTurn/receipt状態を確定する。保存通知は再取得の契機であり、通知やライブ消失を本文保存の証明にしない。再openのスナップショット・保存履歴・起動回収は同じownerを照合し、送信や実行を再生しない。 |
+| 段階                 | 正本・判断と引継ぎ                                                                                                                                                                                                                                                                                                                                                 |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 入力・準備           | GUIはComposerのownerと編集revisionを捕捉する。通常Sendと直接Steerは同じ会話内で同時に草稿を消費しない。送信準備で捕捉が失効したら受付せず、受付開始後は画面選択と独立して元の要求を解決する。通常request IDの再照会は元入力に限り、後続の草稿は消さない。                                                                                                          |
+| 受付・予約           | Storage Workerのreceiptが受理の正本。GUIと通常Session間送信、明示再送は同じキューを使う。受付時入力・現在の予約編集・claimされた実行入力を区別する。未開始の取消・並べ替えは同一receiptを対象にし、表示順ではなく保存済み実行順を使う。配送元の解放待ちは宛先の別の実行可能な予約と区別する。                                                                      |
+| 開始・追加入力       | Main runtimeは会話identityとWithMate Turn、Provider adapterはその実行先を照合する。通常開始のreceipt、開始入力seq、Turnを同時保存する。予約をSteerした場合は同じreceiptの入力となり、直接Steerには別の通常receiptを作らない。質問・承認は実行中の対象要求へ回答し、通常送信としない。                                                                              |
+| ライブ・停止         | 本文・操作・要求・取消の一時状態はMain runtimeが通知し、rendererの会話列と操作面は必要部分だけ購読する。停止の受付や終端保存と、Provider等の実guard解放は別である。旧操作を次Turnに付け替えない。                                                                                                                                                                  |
+| 終端・再接続         | Storage Workerの終端transactionが本文・詳細とTurn/receipt状態を確定する。保存通知は再取得の契機であり、通知やライブ消失を本文保存の証明にしない。再openのスナップショット・保存履歴・起動回収は同じownerを照合し、送信や実行を再生しない。                                                                                                                         |
 | 表示引継ぎ・読み返し | 会話列は受付と保存入力を正確なID/seqで、応答と実行詳細を同じTurnで結合する。表示用keyはフォーカス・開閉・スクロールを保持し、返信・検索・詳細の参照は保存seq/Turnで行う。保存が遅い間は認識済みの内容を残し、別Turnへ付け替えず、正本が届いたらその内容へ更新する。詳細は[Session History](session-history.md)と[Desktop UI](desktop-ui.md#session-window)を参照。 |
 
 Mainの最新相手枠の保存ページは、会話全体の末尾より先に届いた場合も受付との照合に使う。相手枠だけの取得で全体末尾が必要とするreceiptを破棄しない。応答に付く送信カードとreceiptなし起票も、同じsource会話の対応するTurnまたは保存seqに置ける間は、ライブ終了と保存範囲の目録更新の間で保持する。目録の正本がその範囲を再照合した結果は反映し、取得前の不在を削除とは見なさない。
@@ -72,7 +71,7 @@ Mainの最新相手枠の保存ページは、会話全体の末尾より先に�
 
 失敗が確定したTurnの開始入力は、直近か過去かにかかわらず、対応する会話の失敗レスポンスカードの`Resend`から明示的に選択して新しいTurnとして再実行できる。Mainは対象Sessionとincarnation、失敗Turn、開始receipt、固定された入力と元の送信来歴を照合し、欠落や不一致、結果不明、取消済みを拒否する。受付後に編集された場合は実際に固定された入力を用い、追加入力や元の配送・付随操作は再演しない。新しい受付のactorはGUIユーザーであり、元のreceipt・Turn・送信者は別の来歴として保存する。現在の実行設定と権限、添付の現在のアクセス範囲を使い、添付内容の同一性は保証しない。履歴やdraftは変更しない。受付応答が不明な場合は元のrequest IDで照会する。
 
-Main／Auxiliaryの`Send`と通常送信shortcutは同じ永続受付を通り、実行中は次Turnを予約する。予約項目の`Steer`は現在Codex Turnへの追加入力である。独立した追加入力shortcutは現在のComposer下書きを直接送る。承認・質問への回答は予約に変換しない。受付・照会・取消・並べ替え・追加入力のIPCはowning Session Windowだけに許可し、Auxiliaryは親Windowをownerとする。
+Main／Auxiliaryの`Send`と通常送信shortcutは同じ永続受付を通り、実行中は次Turnを予約する。予約項目の`Steer`は、入力受付可能なCodex／Antigravityの現在Turnへの追加入力である。独立した追加入力shortcutは現在のComposer下書きを直接送る。承認・質問への回答は予約に変換しない。受付・照会・取消・並べ替え・追加入力のIPCはowning Session Windowだけに許可し、Auxiliaryは親Windowをownerとする。
 
 `MainSessionTurnQueueFacade`がSession ID／incarnation、本文、実行設定、provider／workspace、解決済み添付descriptorを捕捉する。添付はpath参照でありbytesをコピーしない。dispatchでは現在のowner・設定の利用可否・path認可と対象種類を再検証し、本文から添付を再解決しない。本文・設定は捕捉値、thread継続状態は最新Sessionを使う。
 
@@ -122,7 +121,7 @@ CIの起動・再実行もWithMateが注入する既存資格情報、有効なb
 
 actorは通常runtime bindingに捕捉した`sessionIdentity`と現在のProvider Turnから解決し、Main／Auxiliaryの同名IDを読み替えない。対象も会話種別・incarnationを固定し、Auxiliaryでは所属Mainのidentityも確認する。公開保存情報の全Crew読取は送信・取消・停止・Steerの権限を与えない。通常送信は実際の直属親子だけ、取消・停止・Steerは親から直属子だけに許可し、Auxiliary所属を通常親子として扱わない。GUI限定のRole変更、待機中指示編集、ユーザー回答・承認はこのAPIから公開しない。
 
-`steer`は親が明示した直属子の`target`（Session・incarnation）と`turnId`へ補足を送る。`get.currentTurn.turnId`で実行中のWithMate Turnを取得し、Provider native IDや最新Turnへ読み替えない。現在の対応宛先はCodexのみで、実行中TurnのModel・Depth・権限をそのまま使い、新Turn・receiptの作成や保存設定の変更はしない。通常送信の`enqueue`とは別操作であり、子からの報告は通常送信、Coordinationは以下の専用配送を使う。
+`steer`は親が明示した直属子の`target`（Session・incarnation）と`turnId`へ補足を送る。`get.currentTurn.turnId`で実行中のWithMate Turnを取得し、Provider側IDや最新Turnへ読み替えない。入力受付可能なCodex／Antigravityが対象で、実行中TurnのModel・Depth・権限をそのまま使い、新Turn・receiptの作成や保存設定の変更はしない。通常送信の`enqueue`とは別操作であり、子からの報告は通常送信、Coordinationは以下の専用配送を使う。
 
 `applied`はProviderの受理と追加入力保存の確定、`not-applied`はProvider未呼出を表す。終了・交代・非対応・送信準備中の失効では送信せず、別Turnや通常キューへ自動転送しない。Provider呼出後に受理または保存が確認できない場合は`SESSION_STEER_UNKNOWN`／`effect: unknown`と既知なら`result.messageSeq`を返す。自動再送せず、同じTurnの`list_execution_inputs`（不明分は`state: unresolved`）と`get_execution_input`で本文・配送状態・`inputOrigin`を照会する。`inputOrigin`はその補足を送った実親であり、開始入力の`origin`とは別に保持する。
 
@@ -147,11 +146,11 @@ Coordinationの配送は送信元Turnの終了を待たない即時経路を使�
 
 `list_directories`／`add_directory`／`remove_directory`は実行元自身または保存済みの直属子Mainを対象とし、正確なSession incarnationを要求する。Mainと配下Auxiliaryは追加Directory一覧を共有し、別のMainは親子でも独立する。Workspace、Session Folder、Crew Folderは追加登録一覧と分けて返す。追加は実在する絶対directoryを検証し、削除は登録解除のみでファイルを消さない。更新は開始済みTurnを変更せず、後から開始するTurnへ反映する。実際のfilesystemアクセスはProviderの権限設定とOS権限にも依存する。
 
-MCPは共有HTTP hostの通常Turn専用`/mcp/session`から4 Providerへ配布する。背景実行の限定履歴scopeを通常Agentに流用しない。受付成功とTurn完了を区別し、送信後の応答喪失は`effect: unknown`とする。enqueueの再確認は元request keyを使い、保存された送信元・操作・対象に照合する。取消は開始済み受付をTurn停止へ自動変換せず、Turn停止も最新Turnへ付け替えない。
+MCPは共有HTTP hostの通常Turn専用`/mcp/session`から Codex、Claude、Copilot、OpenCode、Antigravity へ配布する。背景実行の限定履歴scopeを通常Agentに流用しない。受付成功とTurn完了を区別し、送信後の応答喪失は`effect: unknown`とする。enqueueの再確認は元request keyを使い、保存された送信元・操作・対象に照合する。取消は開始済み受付をTurn停止へ自動変換せず、Turn停止も最新Turnへ付け替えない。
 
 ### Coordinationの関連Turn配送
 
-相談・GUI回答・Agent回答は、Coordinationと通常queue receiptを原子的に保存してから、入力可能なCodexの関連TurnへのSteerを既定で試す。回答はimmutable起票元のkind・Session・incarnation・起票Turnとの完全一致を必要とする。相談は起票Turnの元依頼を開始したreceiptのcaller kind・Session・incarnation・actorTurnIdが、宛先の実行中Turnと完全一致する場合だけ対象にする。追加Steerは開始originを置換せず、本文や別Turnの意味から関係を補わない。親依頼の実行中に子が起票しユーザーへ昇格された回答も、同じ起票Turnなら対象となる。関係不明・不一致・非対応Provider・非実行中の場合は同じreceiptの通常queue配送を維持する。
+相談・GUI回答・Agent回答は、Coordinationと通常queue receiptを原子的に保存してから、入力可能な対応Providerの関連TurnへのSteerを既定で試す。回答はimmutable起票元のkind・Session・incarnation・起票Turnとの完全一致を必要とする。相談は起票Turnの元依頼を開始したreceiptのcaller kind・Session・incarnation・actorTurnIdが、宛先の実行中Turnと完全一致する場合だけ対象にする。追加Steerは開始originを置換せず、本文や別Turnの意味から関係を補わない。親依頼の実行中に子が起票しユーザーへ昇格された回答も、同じ起票Turnなら対象となる。関係不明・不一致・非対応Provider・非実行中の場合は同じreceiptの通常queue配送を維持する。
 
 来歴をclaim transactionで照合し、runtimeはProvider呼出前にexact incarnation、WithMate Turn、native Turnを再確認する。Steerは実行中のModel・Depth・権限を維持する。Provider未呼出と確定した拒否や終了競合は同じreceiptをqueuedへ復元する。結果未確認の追加入力が送付されたかを推測せず、通常配送や新しい操作IDで自動再送しない。Main／AuxiliaryのSteer入力保存・回答取得済み・receipt完了は同一transactionで確定し、consume・resolveとは区別する。通常送信・起票元/実ユーザーのResolve権限は変更しない。
 

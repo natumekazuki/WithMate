@@ -3,16 +3,17 @@ import type { Plugin } from "unified";
 import type {} from "remark-parse";
 
 import {
-  codexFileReferencesFromMarkdown,
-  codexFileReferencesSyntax,
-} from "./codex-file-references.js";
+  assistantFileReferencesFromMarkdown,
+  assistantFileReferencesSyntax,
+} from "./assistant-file-references.js";
+import { OPERATING_POLICY_PROVIDERS } from "../session/session-operating-policy.js";
 
-/** Codexにだけ固有のファイル参照構文を使わせるため、対応する二種類のMarkdown拡張を選ぶ。 */
+/** 登録 Provider の応答だけにプレビューを適用し、Codex 固有構文は Codex に残す。 */
 export function providerResponseMarkdownExtensions(provider?: string) {
-  if (provider === "codex") {
+  if (OPERATING_POLICY_PROVIDERS.some((id) => id === provider)) {
     return {
-      extensions: [codexFileReferencesSyntax()],
-      mdastExtensions: [codexFileReferencesFromMarkdown()],
+      extensions: [assistantFileReferencesSyntax(provider === "codex")],
+      mdastExtensions: [assistantFileReferencesFromMarkdown()],
     };
   }
   return { extensions: [], mdastExtensions: [] };

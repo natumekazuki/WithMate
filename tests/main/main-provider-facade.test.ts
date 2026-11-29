@@ -76,6 +76,12 @@ test("MainProviderFacade は provider catalog を解決し adapter 無効化を�
         calls.push("opencode:all");
       },
     } as never,
+    antigravityAdapter: {
+      /** 一括無効化で Antigravity の所有接続も停止することを観測する。 */
+      invalidateAllSessionThreads: async () => {
+        calls.push("antigravity:all");
+      },
+    } as never,
     /** セッション単位の実行権限失効を対象プロバイダーとともに記録する。 */
     revokeProviderExecution(sessionId, providerId) {
       calls.push(`binding:${providerId}:${sessionId}`);
@@ -141,6 +147,7 @@ test("MainProviderFacade は provider catalog を解決し adapter 無効化を�
   assert.ok(revokeAllIndex < callIndex("copilot:all"));
   assert.ok(revokeAllIndex < callIndex("claude:all"));
   assert.ok(revokeAllIndex < callIndex("opencode:all"));
+  assert.ok(revokeAllIndex < callIndex("antigravity:all"));
 });
 
 // @test-value v2
@@ -179,6 +186,7 @@ test("MainProviderFacade の reset は adapter の reject を伝播する", asyn
       /** OpenCode 側の無効化も空の処理にする。 */ invalidateSessionThread:
         async () => undefined,
     } as never,
+    antigravityAdapter: {} as never,
   });
 
   await assert.rejects(
@@ -210,6 +218,7 @@ test("MainProviderFacade は未対応 provider の runtime capability を codex 
     copilotAdapter: copilotAdapter as never,
     claudeAdapter: {} as never,
     opencodeAdapter: {} as never,
+    antigravityAdapter: {} as never,
   });
 
   const capabilities = facade.getProviderRuntimeCapabilities("custom");
@@ -224,4 +233,8 @@ test("MainProviderFacade は未対応 provider の runtime capability を codex 
   assert.equal(claudeCapabilities.providerSupported, true);
   assert.equal(claudeCapabilities.agentRuntimeBindingSupported, true);
   assert.equal(claudeCapabilities.agentRuntimeBindingTransport, "env");
+  const antigravity = facade.getProviderRuntimeCapabilities("antigravity");
+  assert.equal(antigravity.instructionSyncSupported, true);
+  assert.equal(antigravity.agentRuntimeBindingTransport, "env");
+  assert.equal(antigravity.tokenUsageSupported, true);
 });

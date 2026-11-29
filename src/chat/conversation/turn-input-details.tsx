@@ -104,6 +104,7 @@ function ExecutionSettings({
         claude: "Claude",
         copilot: "Copilot",
         opencode: "OpenCode",
+        antigravity: "Antigravity",
       } as Record<string, string>
     )[settings.provider] ?? settings.provider;
   const supportsReviewerAndSpeed =
@@ -122,6 +123,12 @@ function ExecutionSettings({
       "reviewer",
       settings.codexReviewer === "auto-review" ? "Auto Review" : "User",
     ]);
+  if (
+    settings.provider === "copilot" &&
+    settings.model === "auto" &&
+    settings.codexSpeed === "fast"
+  )
+    rows.push(["speed", "Fast (Requested)"]);
   rows.push(
     ["model", settings.model],
     [

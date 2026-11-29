@@ -88,3 +88,62 @@ test("buildRuntimeSelectionOptions は Copilot 以外で sandbox 選択肢が空
     { value: "high", label: "High" },
   ]);
 });
+
+/** Native が選択できると返した Copilot Auto だけに速度欄を出す。 */
+test("Copilot shows the speed selector only for advertised Auto routing", () => {
+  const input = {
+    providerId: "copilot",
+    providerCatalog,
+    models: [
+      {
+        id: "auto",
+        label: "Auto",
+        reasoningEfforts: [],
+        supportsFastMode: true,
+      },
+    ],
+    selectedModel: "auto",
+    reasoningEfforts: [],
+    selectedCodexSandboxMode: "workspace-write" as const,
+    selectedCodexSpeed: "standard" as const,
+  };
+  assert.deepEqual(
+    buildRuntimeSelectionOptions(input).speedSelectOptions.map(
+      ({ value }) => value,
+    ),
+    ["standard", "fast"],
+  );
+  assert.deepEqual(
+    buildRuntimeSelectionOptions({
+      ...input,
+      selectedModel: "an-explicit-model",
+    }).speedSelectOptions,
+    [],
+  );
+  assert.deepEqual(
+    buildRuntimeSelectionOptions({
+      ...input,
+      models: [{ ...input.models[0], supportsFastMode: false }],
+    }).speedSelectOptions,
+    [],
+  );
+  // 非提供と取得不明の双方で、保存済み Fast を Standard へ戻せる。
+  for (const supportsFastMode of [false, undefined]) {
+    const options = buildRuntimeSelectionOptions({
+      ...input,
+      models: [{ ...input.models[0], supportsFastMode }],
+      selectedCodexSpeed: "fast",
+    }).speedSelectOptions;
+    assert.deepEqual(options, [
+      { value: "standard", label: "Standard" },
+      {
+        value: "fast",
+        label:
+          supportsFastMode === false
+            ? "Fast (Unavailable)"
+            : "Fast (Unverified)",
+        disabled: true,
+      },
+    ]);
+  }
+});

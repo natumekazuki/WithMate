@@ -106,6 +106,8 @@ function fixture(
     replyEvent?: "matching" | "different";
     lateInteraction?: "permission" | "form";
     holdSnapshot?: () => Promise<void>;
+    diffUnavailable?: boolean;
+    diffStarted?: () => void;
   } = {},
 ) {
   const calls: string[] = [];
@@ -245,6 +247,38 @@ function fixture(
       },
       /** 中断を要求したことを呼出履歴に残す。 */ interrupt: async () => {
         calls.push("interrupt");
+      },
+      /** 現在のルート入力そのものだけを差分対象とする。 */
+      diff: async ({
+        sessionID,
+        from,
+      }: {
+        sessionID: string;
+        from?: string;
+      }) => {
+        assert.equal(sessionID, "root");
+        assert.ok(prompt?.id);
+        assert.equal(from, prompt.id);
+        calls.push("diff");
+        options.diffStarted?.();
+        if (options.diffUnavailable)
+          throw new Error("synthetic diff unavailable");
+        return [
+          {
+            file: "changed.txt",
+            patch: "@@ -4,1 +4,1 @@\n-before\n+after\n",
+            additions: 1,
+            deletions: 1,
+            status: "modified" as const,
+          },
+          {
+            file: "../owned-by-other-turn.txt",
+            patch: "@@ -1 +1 @@\n-private\n+secret\n",
+            additions: 1,
+            deletions: 1,
+            status: "modified" as const,
+          },
+        ];
       },
       form: {
         /** フォームへ送った回答を記録し、早着イベントのケースではRPC応答を保留する。 */ reply:
@@ -821,7 +855,57 @@ it("OpenCode completes only the current root request and replaces provisional te
     reasoningOutputTokens: 0,
     totalTokens: 17,
   });
+  assert.ok(result.artifact);
+  assert.deepEqual(result.artifact.changedFiles, [
+    {
+      kind: "edit",
+      path: "changed.txt",
+      summary: "changed.txt updated",
+      diffRows: [
+        {
+          kind: "modify",
+          leftNumber: 4,
+          rightNumber: 4,
+          leftText: "before",
+          rightText: "after",
+        },
+      ],
+    },
+  ]);
+  assert.deepEqual(result.artifact.runChecks, [
+    { label: "File differences", value: "Partial" },
+  ]);
   assert.equal(run.calls.at(-1), "close");
+});
+
+/** Native 差分の取得失敗では、完了した通常応答を失敗にせず、差分が空だったとは扱わない。 */
+it("OpenCode reports unavailable diffs without replacing a successful response", async () => {
+  const turn = input();
+  const run = fixture(turn, { diffUnavailable: true });
+  const result = await run.adapter.runSessionTurn(turn);
+  assert.equal(result.assistantText, "final");
+  assert.ok(result.artifact);
+  assert.deepEqual(result.artifact.changedFiles, []);
+  assert.deepEqual(result.artifact.runChecks, [
+    { label: "File differences", value: "Unavailable" },
+  ]);
+});
+
+/** Native の正常終端後、差分取得中に取り消しても元の応答を完了として返す。 */
+it("OpenCode does not interrupt a completed native Turn when its diff is aborted", async () => {
+  const controller = new AbortController();
+  const turn = { ...input(), signal: controller.signal };
+  const run = fixture(turn, {
+    diffUnavailable: true,
+    /** 終了前でなく、完了済み Turn の差分取得時にだけ取消を発生させる。 */
+    diffStarted: () => controller.abort(),
+  });
+  const result = await run.adapter.runSessionTurn(turn);
+  assert.equal(result.assistantText, "final");
+  assert.deepEqual(result.artifact?.runChecks, [
+    { label: "File differences", value: "Unavailable" },
+  ]);
+  assert.equal(run.calls.includes("interrupt"), false);
 });
 
 // @test-value v2

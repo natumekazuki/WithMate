@@ -16,6 +16,8 @@ import {
 } from "../session/session-observability-service.js";
 import type { Awaitable } from "../storage/persistent-store-lifecycle-service.js";
 
+const POLLED_QUOTA_PROVIDERS = ["codex", "claude", "opencode", "antigravity"];
+
 /** 観測状態へのアクセスと、Provider 利用枠の取得に必要な依存。 */
 type MainObservabilityFacadeDeps = {
   /** 稼働中の観測サービスを取得する。 */
@@ -36,7 +38,7 @@ export class MainObservabilityFacade {
   /** 定期取得対象の設定を反映し、有効状態または認証キーが変わった Provider の取得済み利用枠を消去する。 */
   configureProviderQuotaPolling(settings: AppSettings): void {
     const service = this.deps.getSessionObservabilityService();
-    for (const providerId of ["codex", "claude", "opencode"]) {
+    for (const providerId of POLLED_QUOTA_PROVIDERS) {
       const next = getProviderAppSettings(settings, providerId);
       const previous = this.quotaSettings.get(providerId);
       if (
@@ -134,12 +136,7 @@ export class MainObservabilityFacade {
     providerId: string,
     options?: { cacheOnly?: boolean },
   ): Promise<ProviderQuotaTelemetry | null> {
-    if (
-      options?.cacheOnly ||
-      providerId === "codex" ||
-      providerId === "claude" ||
-      providerId === "opencode"
-    )
+    if (options?.cacheOnly || POLLED_QUOTA_PROVIDERS.includes(providerId))
       return this.getProviderQuotaTelemetry(providerId);
     return this.deps
       .getSessionObservabilityService()

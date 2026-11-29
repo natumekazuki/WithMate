@@ -8,6 +8,8 @@ export type ModelCatalogItem = {
   sourceLabel?: string;
   reasoningEfforts: ModelReasoningEffort[];
   defaultReasoningEffort?: ModelReasoningEffort;
+  /** 速度選択可なら true、確認済みの非提供は false、取得不能や未観測は未設定。 */
+  supportsFastMode?: boolean;
 };
 
 /** 一つの Provider で見つかったモデル一覧と Provider レベルの既定値。 */

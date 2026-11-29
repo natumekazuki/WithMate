@@ -305,7 +305,7 @@ export type SessionContextTelemetry = {
   updatedAt: string;
   tokenLimit: number;
   currentTokens: number;
-  messagesLength: number;
+  messagesLength?: number;
   systemTokens?: number;
   conversationTokens?: number;
   toolDefinitionsTokens?: number;
@@ -395,6 +395,13 @@ export type SteerSessionTurnRequest = {
 
 /** 追加入力の受付結果として、入力が対象としたターンの ID を返す。 */
 export type SteerSessionTurnResult = { turnId: string };
+
+/** 実行中の指定 Turn を識別できる追加入力経路に接続済みの Provider を返す。 */
+export function supportsSessionSteer(
+  providerId: string | null | undefined,
+): boolean {
+  return providerId === "codex" || providerId === "antigravity";
+}
 
 /** クライアントのターン要求 ID に認める UUID 形式。バージョンは限定しない。 */
 export const SESSION_TURN_CLIENT_REQUEST_ID_PATTERN =

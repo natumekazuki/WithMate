@@ -128,6 +128,7 @@ import { CodexAdapter } from "./providers/codex/codex-adapter.js";
 import { CopilotAdapter } from "./providers/copilot/copilot-adapter.js";
 import { ClaudeAdapter } from "./providers/claude/claude-adapter.js";
 import { OpenCodeAdapter } from "./providers/opencode/opencode-adapter.js";
+import { AntigravityAdapter } from "./providers/antigravity/antigravity-adapter.js";
 import {
   assertCapturedComposerAttachmentsAvailable,
   resolveComposerPreview,
@@ -571,6 +572,9 @@ const opencodeAdapter = new OpenCodeAdapter({
   ),
   /** OpenCode の診断イベントを Main のプロバイダーログに記録する。 */
   log: (input) => writeAppLog({ ...input, kind: "provider", process: "main" }),
+});
+const antigravityAdapter = new AntigravityAdapter({
+  appVersion: app.getVersion(),
 });
 const mainLogComposition = new MainLogComposition(writeAppLog, (error) =>
   appLogService.errorToLogError(error),
@@ -1802,7 +1806,10 @@ const approvalReviewAdapters = {
   claude: (input) => claudeAdapter.openApprovalReviewer(input),
   /** Codex のアダプターで承認レビュー用の実行を開く。 */
   codex: (input) => codexAdapter.openApprovalReviewer(input),
-} satisfies Record<WithMateReviewProviderId, OpenApprovalReviewer>;
+} satisfies Record<
+  Exclude<WithMateReviewProviderId, "antigravity">,
+  OpenApprovalReviewer
+>;
 
 /** 管理 MCP を利用できる現行ターンに限り、自動承認レビューの実行を組み立てる。 */
 const startWithMateApprovalReview: StartWithMateApprovalReview = ({
@@ -1886,13 +1893,21 @@ const startWithMateApprovalReview: StartWithMateApprovalReview = ({
       signal.throwIfAborted();
       if (!policyCurrent())
         throw new Error("Approval reviewer settings are not current.");
-      return approvalReviewAdapters[selection.providerId]({
+      const input: Parameters<OpenApprovalReviewer>[0] = {
         selection,
         binding,
         workspacePath: turn.workspacePath,
         appSettings: settings,
         signal,
-      });
+      };
+      if (selection.providerId === "antigravity") {
+        const host = agentRuntimeApi?.managedMcp;
+        if (!host) throw new Error("Managed MCP runtime is unavailable.");
+        return antigravityAdapter.openApprovalReviewer(input, (scope) =>
+          host.issueApprovalReviewer(active.handle, scope, signal),
+        );
+      }
+      return approvalReviewAdapters[selection.providerId](input);
     },
   });
 };
@@ -4170,6 +4185,7 @@ function requireMainProviderFacade(): MainProviderFacade {
       copilotAdapter,
       claudeAdapter,
       opencodeAdapter,
+      antigravityAdapter,
       /** 指定 Session とプロバイダーの組の実行バインディングだけを失効させる。 */
       revokeProviderExecution: (sessionId, providerId) =>
         agentRuntimeBindingRegistry.revokeProviderExecution(
@@ -5389,6 +5405,8 @@ function requireSessionRuntimeService(): SessionRuntimeService {
       interaction: {
         waitForApprovalDecision: waitForLiveApprovalDecision,
         startWithMateApprovalReview,
+        /** ACP 要求を待機列へ渡す前に、現在の本人入力を照合する境界を取得する。 */
+        captureApprovalInput: () => approvalReviewInputs.capture(),
         waitForElicitationResponse: waitForLiveElicitationResponse,
         /** 対象の通常 Session で保留中の承認を取り消す。 */
         resolvePendingApprovalRequest: (sessionId) =>
@@ -5697,6 +5715,8 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
       interaction: {
         waitForApprovalDecision: waitForLiveApprovalDecision,
         startWithMateApprovalReview,
+        /** Auxiliary でも Main と同じ本人入力の変更を監視する。 */
+        captureApprovalInput: () => approvalReviewInputs.capture(),
         waitForElicitationResponse: waitForLiveElicitationResponse,
         /** 対象 Auxiliary が待っている承認を取り消す。 */
         cancelApprovals: (sessionId) =>

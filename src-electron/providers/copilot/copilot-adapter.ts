@@ -500,6 +500,24 @@ function applyCopilotTurnEvent(args: {
     case "session.error":
       state.streamErrorMessage = event.data.message;
       break;
+    case "session.auto_tier_switch_failed": {
+      const { requestedAutoTier, effectiveAutoTier, reason } = event.data;
+      const requested =
+        requestedAutoTier === null ? "Provider Default" : requestedAutoTier;
+      const effective = effectiveAutoTier
+        ? `Still active: ${effectiveAutoTier}.`
+        : "The previous routing remains active; Copilot did not report its tier.";
+      // A routing failure does not fail the prompt. Preserve the native outcome in
+      // the operation timeline because the SDK does not replay this event on resume.
+      updateCopilotCommandStep(state, {
+        stepId: `copilot-auto-tier:${event.id}`,
+        type: "provider_status",
+        summary: `Copilot Auto speed could not switch to ${requested}. ${effective}`,
+        status: "failed",
+        details: `Copilot reported: ${reason}.`,
+      });
+      break;
+    }
     case "permission.requested": {
       const request = event.data.permissionRequest;
       const summary = buildCopilotPermissionSummary(request, workspacePath);
@@ -1032,6 +1050,7 @@ const SUPPORTED_COPILOT_EVENT_TYPES = new Set<string>([
   "assistant.message_start",
   "assistant.usage",
   "session.error",
+  "session.auto_tier_switch_failed",
   "session.idle",
   "permission.requested",
   "permission.completed",
@@ -1650,6 +1669,55 @@ async function createOrResumeCopilotSession(
   }
 }
 
+/** SDK が公開した Auto のルーティングだけを変える。別モデル・別 Depth へ代用しない。 */
+export async function applyCopilotAutoSpeedPreference(
+  session: Pick<CopilotSession, "setAutoTier"> & {
+    rpc?: { model: Pick<CopilotSession["rpc"]["model"], "getCurrent"> };
+  },
+  input: RunSessionTurnInput,
+): Promise<void> {
+  if (input.executionOptions.model !== "auto") return;
+  input.signal?.throwIfAborted();
+  const fast = input.executionOptions.codexSpeed === "fast";
+  const advertised = input.providerCatalog.models.find(
+    (model) => model.id === "auto",
+  )?.supportsFastMode;
+  if (fast && advertised !== true)
+    throw new Error(
+      advertised === false
+        ? "Copilot Auto Fast is not available for this account. Select Standard."
+        : "Copilot Auto Fast could not be verified. Refresh Models or select Standard.",
+    );
+  // 広告が消えていても、再開された会話に以前の有効値や保留値が残っていれば既定へ戻す。
+  if (advertised !== true) {
+    if (!input.session.threadId) return;
+    const current = await session.rpc?.model.getCurrent();
+    input.signal?.throwIfAborted();
+    if (!current)
+      throw new Error("Could not verify the current Copilot Auto speed.");
+    if (!(
+      current.autoTier ||
+      current.pendingAutoTier ||
+      current.activatingAutoTier
+    ))
+      return;
+  }
+  // Standard は保存済み Fast の継承ではなく、native の既定ルーティングへ明示的に戻す。
+  const requested = fast ? "fast" : null;
+  const status = await session.setAutoTier(requested);
+  input.signal?.throwIfAborted();
+  if (
+    status.status === "pending"
+      ? status.pendingAutoTier !== requested
+      : status.status !== "unchanged" ||
+        (status.effectiveAutoTier ?? null) !== requested
+  ) {
+    throw new Error(
+      "Copilot did not accept the selected Auto speed preference.",
+    );
+  }
+}
+
 /** SDK の未確定値を、キーで参照できる配列以外の非 null オブジェクトに絞る。 */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -2015,7 +2083,25 @@ export class CopilotAdapter implements ProviderTurnAdapter {
         (async () => {
           await ownedClient.start();
           signal.throwIfAborted();
-          return ownedClient.listModels();
+          const models = await ownedClient.listModels();
+          // 全モデル共通の速度設定ではない。Auto に速度の選択権がある場合だけ見せる。
+          const tierList = models.some((model) => model.id === "auto")
+            ? await ownedClient.rpc.models
+                .list({ ...(apiKey ? { gitHubToken: apiKey } : {}) })
+                .catch(() => null)
+            : null;
+          const auto = tierList?.auto;
+          const fast = tierList
+            ? !!auto &&
+              auto.defaultTier !== "fast" &&
+              auto.tiers.some(
+                (tier) =>
+                  tier.id === "fast" &&
+                  tier.status.enabled &&
+                  tier.status.pickerVisible !== false,
+              )
+            : undefined;
+          return { models, fast };
         })(),
         new Promise<never>((_, reject) => {
           abort = () => reject(new Error("Canceled"));
@@ -2023,7 +2109,7 @@ export class CopilotAdapter implements ProviderTurnAdapter {
           if (signal.aborted) abort();
         }),
       ]);
-      const models = metadata
+      const models = metadata.models
         .filter((model) => !model.policy || model.policy.state === "enabled")
         .map((model) => ({
           id: model.id,
@@ -2034,6 +2120,9 @@ export class CopilotAdapter implements ProviderTurnAdapter {
           defaultReasoningEffort: model.capabilities.supports.reasoningEffort
             ? (model.defaultReasoningEffort ?? "")
             : "",
+          ...(model.id === "auto" && metadata.fast !== undefined
+            ? { supportsFastMode: metadata.fast }
+            : {}),
         }));
       return {
         id: "copilot",
@@ -2811,6 +2900,9 @@ export class CopilotAdapter implements ProviderTurnAdapter {
         });
         interestHandles.push(handle);
       }
+      if (!observingTurn || input.signal?.aborted) return;
+      if (input.executionOptions.model === "auto")
+        await applyCopilotAutoSpeedPreference(session, input);
       if (!observingTurn || input.signal?.aborted) return;
       // 確認応答が拒否されたり失われたりしても、SDK が入力を実行しなかったとは断定できない。
       onSendInvoked?.();

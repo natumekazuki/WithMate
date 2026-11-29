@@ -3,6 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it, mock } from "node:test";
+import {
+  agent,
+  ndJsonStream,
+  RequestError,
+} from "@agentclientprotocol/sdk/unstable";
+import { AntigravityAdapter } from "../../src-electron/providers/antigravity/antigravity-adapter.js";
 
 import {
   buildNewSession,
@@ -82,7 +88,10 @@ import {
   WITHMATE_CANCEL_AUXILIARY_SESSION_RUN_CHANNEL,
   WITHMATE_CANCEL_SESSION_RUN_CHANNEL,
 } from "../../src-shared/ipc/withmate-ipc-channels.js";
-import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
+import {
+  QueuedInputPreDispatchError,
+  SessionTurnQueueService,
+} from "../../src-electron/session/session-turn-queue-service.js";
 import type { SessionInstructionsTarget } from "../../src-shared/session/session-instructions.js";
 
 /** 状態変化を最長100回のイベントループ待機で観測し、到達しなければ指定の理由で失敗させる。 */
@@ -199,6 +208,71 @@ function createTestRuntime(
 ): SessionRuntimeService {
   return new SessionRuntimeService(deps);
 }
+
+/** 終端後に取得済みの自動 Coordination だけを、同じ受領へ戻せる未送出として分類する。 */
+it("Antigravity distinguishes automatic Coordination from explicit Steer after the target Turn ends", async () => {
+  const session = createSession({ provider: "antigravity" });
+  const run = mock.fn(async () => createPartialResult());
+  const runtime = createProgressRuntime(session, run, {});
+  const input = {
+    provider: session.provider,
+    workspacePath: session.workspacePath,
+    request: {
+      userMessage: "synthetic",
+      clientRequestId: "request",
+      executionOptions: captureSessionExecutionOptions(session),
+    },
+    attachments: [],
+  };
+  for (const automatic of [false, true]) {
+    const captured = {
+      ...input,
+      ...(automatic
+        ? {
+            coordination: {
+              id: "consultation",
+              operation: "answer",
+              targetKind: "main" as const,
+              actor: {
+                kind: "main" as const,
+                sessionId: "source",
+                incarnationId: "source-incarnation",
+                turnId: "2",
+              },
+            },
+          }
+        : {}),
+    };
+    await assert.rejects(
+      runtime.steerQueuedSessionTurn(
+        {
+          id: "same-receipt",
+          requestId: "request",
+          sessionId: session.id,
+          incarnationId: getSessionIncarnationId(session),
+          state: "starting",
+          sequence: 1,
+          queuePosition: 1,
+          turnId: "1",
+          inputTurnId: "ended",
+          userMessageSeq: null,
+          reason: null,
+          releasedAt: null,
+          createdAt: "now",
+          updatedAt: "now",
+          captured,
+          dispatched: captured,
+        },
+        "ended",
+      ),
+      (error: Error) => {
+        assert.match(error.message, /no longer accepts input/);
+        return error instanceof QueuedInputPreDispatchError === automatic;
+      },
+    );
+  }
+  assert.equal(run.mock.callCount(), 0);
+});
 
 /** 保存スタブ用の ID を補い、要求されたフィールドは変更しない。 */
 function createSessionTurnBase(
@@ -1301,6 +1375,117 @@ function assembleBackgroundEventRuntime(
   });
 }
 
+// @test-value v2
+// kind = "contract"
+// claim = "Antigravity の resume 失敗後も Main と Auxiliary は保存済み ID を保持し、次の入力も同じ native Session の resume に限定する"
+// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#Error Handling" }
+// fault = "再開できなかった既存会話を暗黙に新規化して後続入力を別会話へ送る"
+// observable = "失敗 Turn の返却と保存、次の Turn を含む実 adapter の ACP request"
+// observation_boundary = "public-boundary"
+// scope = "Main/Auxiliary runtime assembly and Antigravity ACP adapter"
+// lifecycle = "permanent"
+// @end-test-value
+/** agy が会話を見つけられなくても、返り値と保存を通じて後続入力の送り先を維持する。 */
+it("keeps the saved Antigravity ACP resume target for Main and Auxiliary", async () => {
+  for (const kind of ["main", "auxiliary"] as const) {
+    const parent = createSession({ id: "agy-main" });
+    const session = createSession({
+      id: kind === "main" ? parent.id : "agy-auxiliary",
+      workspacePath: process.cwd(),
+      provider: "antigravity",
+      approvalMode: "on-request",
+      threadId: `stale-${kind}`,
+    });
+    const calls: string[] = [];
+    const catalog = createProviderCatalog("antigravity");
+    const adapter = new AntigravityAdapter({
+      /** 実 CLI を探索せず、下の SDK 接続だけを使う。 */
+      resolveExecutable: async () => "fixture-agy",
+      /** 公式 SDK を両端に使い、再開失敗を ACP 応答として返す。 */
+      connect: (_exe, _cwd, _env, app) => {
+        assert.ok(app);
+        const request = new TransformStream<Uint8Array, Uint8Array>();
+        const response = new TransformStream<Uint8Array, Uint8Array>();
+        const native = agent()
+          .onRequest("initialize", () => ({
+            protocolVersion: 1,
+            agentCapabilities: {
+              sessionCapabilities: { resume: {}, additionalDirectories: {} },
+              mcpCapabilities: { http: true },
+              _meta: { antigravity: { systemPrompt: { append: true } } },
+            },
+          }))
+          .onRequest("session/resume", ({ params }) => {
+            calls.push(`resume:${params.sessionId}`);
+            throw new RequestError(-32603, "Session not found");
+          })
+          .onRequest("session/new", () => {
+            calls.push("new");
+            assert.fail("must not create a replacement conversation");
+          })
+          .onRequest("session/prompt", () => {
+            calls.push("prompt");
+            assert.fail("must not send after failing to resume");
+          })
+          .connect(ndJsonStream(response.writable, request.readable));
+        const acp = app.connect(
+          ndJsonStream(request.writable, response.readable),
+        );
+        return {
+          acp,
+          ready: Promise.resolve(),
+          /** 今回の SDK 接続だけを解放する。 */
+          async close() {
+            acp.close();
+            native.close();
+          },
+        };
+      },
+    });
+    let saved = session;
+    const runtime = createProgressRuntime(
+      session,
+      (input) => adapter.runSessionTurn(input),
+      {
+        /** 呼出種別は実 ACP adapter の要求で観測する。 */
+        getProviderCodingAdapter: () => adapter,
+        /** 次の入力でも前回の終端で保存した値を読み直す。 */
+        getSession: () => saved,
+        /** 返り値とは別に保存された会話 ID を検査できるようにする。 */
+        upsertSession: (next) => (saved = next),
+        /** 再開の検証対象だけを有効にする。 */
+        getAppSettings: () =>
+          normalizeAppSettings({
+            codingProviderSettings: { antigravity: { enabled: true } },
+          }),
+        /** 再開前の入力選択を、本番と同じ検証へ通す。 */
+        resolveProviderCatalog: () => ({
+          provider: catalog,
+          snapshot: { providers: [catalog] },
+        }),
+      },
+      (deps) => assembleBackgroundEventRuntime(kind, deps, parent),
+    );
+    for (const [index, userMessage] of ["first", "second"].entries()) {
+      const result = await runtime.runSessionTurn(session.id, {
+        userMessage,
+        executionOptions: captureSessionExecutionOptions(session),
+      });
+      assert.equal(result.runState, "error", kind);
+      assert.match(
+        result.messages.at(-1)?.runFailure ?? "",
+        /Session not found/,
+      );
+      assert.equal(result.threadId, session.threadId, kind);
+      assert.equal(saved.threadId, session.threadId, kind);
+      assert.deepEqual(
+        calls,
+        Array(index + 1).fill(`resume:${session.threadId}`),
+      );
+    }
+  }
+});
+
 /** アダプターの実行中に書き込んでも取得済みの本文は変わらず、次の Turn は自身の所有者に対応する本文を読み直す。 */
 it("snapshots the exact Main or Auxiliary instructions for each new Turn", async () => {
   const parent = createSession({
@@ -2012,7 +2197,7 @@ it("承認の本文位置を受信時に固定してFIFOの交代まで保持す
 
 // @test-value v2
 // kind = "contract"
-// claim = "Codex・Claude・OpenCodeの正常・失敗turn終端で3秒後のquota更新を依頼し、Copilotの既存周期を維持する"
+// claim = "Codex・Claude・OpenCode・Antigravityの正常・失敗turn終端で3秒後のquota更新を依頼し、Copilotの既存周期を維持する"
 // oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
 // fault = "対象providerの終端で更新予約が欠けるかCopilotの予約周期を置き換える"
 // observable = "provider実行後にMainへ渡されるprovider IDとdelay配列"
@@ -2024,7 +2209,13 @@ it("承認の本文位置を受信時に固定してFIFOの交代まで保持す
 // @end-test-value
 /** プロバイダーごとに、成功・失敗のどちらの終端でも所定間隔の利用枠再取得が一度だけ予約されることを確認する。 */
 it("turn終端でprovider別のquota更新を予約する", async () => {
-  for (const provider of ["codex", "claude", "opencode", "copilot"]) {
+  for (const provider of [
+    "codex",
+    "claude",
+    "opencode",
+    "antigravity",
+    "copilot",
+  ]) {
     for (const fails of [false, true]) {
       const session = createSession({ provider, approvalMode: "on-request" });
       const calls: Array<[string, number[]]> = [];
@@ -4344,19 +4535,23 @@ describe("SessionRuntimeService", () => {
 
   // @test-value v2
   // kind = "contract"
-  // claim = "Codexの追加入力は捕捉したactive turnだけへ一度送信され、確定user本文をterminal保存へ維持する"
-  // oracle = { type = "contract", ref = "Issue #780 explicit same-turn input" }
+  // claim = "Antigravityの追加入力も捕捉したactive turnだけへ一度送信され、確定user本文をterminal保存へ維持する"
+  // oracle = { type = "contract", ref = "Issue #987; docs/design/session-run-lifecycle.md" }
   // fault = "追加入力を新turnへ送る、重複送信する、またはterminalが受理済み本文を上書きする"
   // observable = "adapter steer要求と回数、公開API結果、保存済みmessage列、重複要求のreject"
   // observation_boundary = "public-boundary"
-  // scope = "SessionRuntimeService Codex steer admission and terminal persistence"
+  // scope = "SessionRuntimeService Antigravity steer admission and terminal persistence"
   // lifecycle = "permanent"
   // impact = "入力が別作業へ適用されるか受理済み会話を失う"
   // distinction = "adapter単体testではruntime排他とterminal保存の競合を検出しない"
   // @end-test-value
-  /** ネイティブ Turn を指定した Codex Steer は一度だけ配信し、ACK 済み追加入力を終端保存に残し、遅い追加要求は拒否する。 */
-  it("Codex steerは同turnへ一度送りterminalに受理済み入力を残す", async () => {
-    let stored = createSession({ threadId: "thread-existing" });
+  /** Antigravity の Steer を元の Turn に一度だけ配信し、確定した追加入力を終端保存に残す。 */
+  it("Antigravity steerは同turnへ一度送りterminalに受理済み入力を残す", async () => {
+    let stored = createSession({
+      threadId: "thread-existing",
+      provider: "antigravity",
+      approvalMode: "on-request",
+    });
     let live: LiveSessionRunState | null = null;
     let finishTurn!: () => void;
     const turnEnd = new Promise<void>((resolve) => {
@@ -4420,12 +4615,15 @@ describe("SessionRuntimeService", () => {
       },
       /** 通常送信と Steer の双方で、添付検査の失敗を追加しない。 */
       resolveComposerPreview: async () => ({ attachments: [], errors: [] }),
-      /** Codex の既定設定を返し、特別なレビューや添付条件を設定しない。 */
-      getAppSettings: () => normalizeAppSettings({}),
-      /** 入力可能な Codex Run を、既定モデルのカタログで開始する。 */
+      /** Antigravity を有効にして、特別なレビューや添付条件は設定しない。 */
+      getAppSettings: () =>
+        normalizeAppSettings({
+          codingProviderSettings: { antigravity: { enabled: true } },
+        }),
+      /** 既存のカタログ fixture を入力先の Provider に対応付ける。 */
       resolveProviderCatalog: () => ({
-        snapshot: { providers: [createProviderCatalog()] },
-        provider: createProviderCatalog(),
+        snapshot: { providers: [createProviderCatalog("antigravity")] },
+        provider: createProviderCatalog("antigravity"),
       }),
       /** 追加入力を記録するテストアダプターを選択する。 */
       getProviderCodingAdapter: () => adapter,
@@ -4442,7 +4640,7 @@ describe("SessionRuntimeService", () => {
       waitForApprovalDecision: () => "deny",
       /** Steer 以外の対話入力をなくすため、質問への回答は取り消す。 */
       waitForElicitationResponse: () => ({ action: "cancel" }),
-      /** Codex の Steer 経路では利用枠の測定結果を保持しない。 */
+      /** Steer の結果と独立した利用枠の測定結果は保持しない。 */
       setProviderQuotaTelemetry() {},
       /** 追加入力の保存と別のコンテキスト通知を記録しない。 */
       setSessionContextTelemetry() {},
@@ -4458,7 +4656,7 @@ describe("SessionRuntimeService", () => {
       resolvePendingElicitationRequest() {},
     });
     const turn = service.runSessionTurn(stored.id, {
-      executionOptions: TEST_EXECUTION_OPTIONS,
+      executionOptions: captureSessionExecutionOptions(stored),
       userMessage: "start",
     });
     await waitForCondition(
@@ -5732,6 +5930,7 @@ describe("SessionRuntimeService", () => {
       copilotAdapter: adapter,
       claudeAdapter: adapter,
       opencodeAdapter: adapter,
+      antigravityAdapter: adapter,
       /** カタログ上には存在する未対応 Provider を、実 Provider ファサードへ返す。 */
       getModelCatalog: () => catalog,
     });

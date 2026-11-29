@@ -14,15 +14,15 @@ Worktreeを新しく用意する直前には`session.resolve_worktree`へ対象r
 
 MCP名は`session.<操作名>`です。CLIは同名のアンダースコアをハイフンへ置換します。どちらも起動中WithMateの通常Session bindingと実行中Turnが必要で、背景実行やunbound管理者モードには公開しません。正確な入力・出力schemaと説明は`withmate-session schema`から取得できます。
 
-| 操作 | 内容 |
-| --- | --- |
-| `get_selection_policy` | 保存済み方針を取得。`policy: null`は未設定 |
-| `set_selection_policy` | `policy`全体を登録・置換。`null`で解除 |
-| `get_provider_quota` | 既存cacheのquotaを読取。`provider`省略で4Provider |
-| `get_worktree_policy` | 端末rootと対象repositoryのルールを取得 |
-| `set_worktree_root` | 絶対`rootPath`を登録・置換。`null`で解除し、repository別ルールは保持 |
-| `set_worktree_repository` | 対象repositoryの`rule`全体を登録・置換。`null`でそのルールのみ解除 |
-| `resolve_worktree` | `branch`の既存Worktreeまたは作成先候補を取得 |
+| 操作                      | 内容                                                                                                |
+| ------------------------- | --------------------------------------------------------------------------------------------------- |
+| `get_selection_policy`    | 保存済み方針を取得。`policy: null`は未設定                                                          |
+| `set_selection_policy`    | `policy`全体を登録・置換。`null`で解除                                                              |
+| `get_provider_quota`      | 既存cacheのquotaを読取。`provider`省略で Codex、Claude、Copilot、OpenCode、Antigravity を対象とする |
+| `get_worktree_policy`     | 端末rootと対象repositoryのルールを取得                                                              |
+| `set_worktree_root`       | 絶対`rootPath`を登録・置換。`null`で解除し、repository別ルールは保持                                |
+| `set_worktree_repository` | 対象repositoryの`rule`全体を登録・置換。`null`でそのルールのみ解除                                  |
+| `resolve_worktree`        | `branch`の既存Worktreeまたは作成先候補を取得                                                        |
 
 `workspacePath`はGit repositoryを指定する操作で省略でき、その場合は実行元SessionのWorkspaceを使います。別repositoryを指定しても、その操作の対象になるだけでSessionのWorkspaceは変わりません。
 

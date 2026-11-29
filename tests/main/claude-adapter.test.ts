@@ -12,6 +12,9 @@ import type {
   SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { ClaudeAdapter } from "../../src-electron/providers/claude/claude-adapter.js";
+import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
+import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { createAuxiliaryRuntimeFixture } from "./fixtures/auxiliary-runtime.js";
 import {
   ProviderTurnError,
   type RunSessionTurnInput,
@@ -178,6 +181,75 @@ function input(threadId = "", signal?: AbortSignal): RunSessionTurnInput {
     signal,
   };
 }
+
+/** Claude の native Fast は同 Provider の親から継承するが、Copilot の Auto Fast は継承しない。 */
+it("Claude receives the destination speed for an Auxiliary created by Copilot Fast", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "withmate-claude-aux-speed-"));
+  const dbPath = join(directory, "app.db");
+  const main = new SessionStorageV6(dbPath);
+  const auxiliaries = new AuxiliarySessionStorage(dbPath);
+  try {
+    const base = input();
+    const sent: unknown[] = [];
+    const adapter = new ClaudeAdapter({
+      query: fakeQuery(
+        async function* () {
+          yield result("thread");
+        },
+        (options) => {
+          sent.push(options.settings);
+        },
+      ),
+    });
+    for (const [provider, codexSpeed] of [
+      ["copilot", "standard"],
+      ["copilot", "fast"],
+      ["claude", "standard"],
+    ] as const) {
+      const parent = main.insertSession({
+        ...base.session,
+        id: `parent-${provider}-${codexSpeed}`,
+        provider,
+        codexSpeed: "fast",
+        workspacePath: directory,
+      });
+      const service = createAuxiliaryRuntimeFixture({
+        /** 作成経路に保存済みの親を返す。 */
+        getParentSession: () => parent,
+        /** 補助の保存・再読取は隔離 SQLite を使う。 */
+        getStorage: () => auxiliaries,
+        /** Claude のモデル照会は合成カタログに閉じる。 */
+        getModelCatalogSnapshot: () => ({ providers: [base.providerCatalog] }),
+      });
+      const child = await service.createAuxiliarySession({
+        parentSessionId: parent.id,
+        provider: "claude",
+        model: base.session.model,
+        codexSpeed,
+      });
+      const runtime = await service.getAuxiliaryRuntimeSession(child.id);
+      assert.ok(runtime);
+      assert.equal(
+        runtime.codexSpeed,
+        provider === "claude" ? "fast" : codexSpeed,
+      );
+      await adapter.runSessionTurn({
+        ...base,
+        session: runtime,
+        executionOptions: captureSessionExecutionOptions(runtime),
+      });
+    }
+    assert.deepEqual(sent, [
+      { fastMode: false },
+      { fastMode: true },
+      { fastMode: true },
+    ]);
+  } finally {
+    auxiliaries.close();
+    main.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 /** 必要なフィールドだけを指定したテストメッセージを SDK 入力として扱う。 */
 function sdkMessage(value: Record<string, unknown>): SDKMessage {

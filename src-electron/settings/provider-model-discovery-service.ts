@@ -7,7 +7,10 @@ import type {
   ModelCatalogRequest,
   ModelCatalogSnapshot,
 } from "../../src-shared/settings/model-catalog.js";
-import type { ProviderCodingAdapter } from "../providers/provider-runtime.js";
+import {
+  ProviderModelSetupError,
+  type ProviderCodingAdapter,
+} from "../providers/provider-runtime.js";
 import type { CachedProviderModels } from "./model-catalog-storage.js";
 
 const PROVIDERS = {
@@ -15,6 +18,7 @@ const PROVIDERS = {
   claude: "Claude",
   copilot: "Copilot",
   opencode: "OpenCode",
+  antigravity: "Antigravity",
 } as const;
 const FRESH_MS = 10 * 60_000;
 const RETRY_DELAY_MS = 30_000;
@@ -260,12 +264,16 @@ export class ProviderModelDiscoveryService {
         });
         if (this.closed) return;
         this.states.set(key, { status: "ready", fetchedAt });
-      } catch {
+      } catch (error) {
+        // 既知の導入エラーだけを画面に渡す。native エラー原文には秘密値が含まれ得る。
         if (!this.closed)
           this.states.set(key, {
             status: "error",
             ...(previous ? { fetchedAt: previous.fetchedAt } : {}),
-            error: "Could not load models. Check the provider connection.",
+            error:
+              error instanceof ProviderModelSetupError
+                ? error.message
+                : "Could not load models. Check the provider connection.",
           });
       } finally {
         clearTimeout(timeout);

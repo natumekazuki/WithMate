@@ -2,17 +2,19 @@
 
 ## 設定と適用範囲
 
-Settings の `WithMate Auto Review` で `Review Provider`、`Review Model`、対応する場合は `Review Depth` を保存して、共通の審査エンジンを構成する。既定は `Off`。審査役はネイティブAuto Reviewと構造化出力を使えるClaudeまたはCodexで、選択先の通常の認証・利用枠を使用する。別モデル・別Providerへ切り替えない。
+Settings の `WithMate Auto Review` で `Review Provider`、`Review Model`、対応する場合は `Review Depth` を保存して、共通の審査エンジンを構成する。既定は `Off`。審査役はClaude、Codex、Antigravityから選択でき、選択先の通常の認証・利用枠を使用する。別モデル・別Providerへ切り替えない。
 
-Copilot／OpenCodeのMain／Auxiliaryでは、`Approval` の `User / Auto Review` が手動判断とWithMate仲介審査を選ぶ。未指定（`Settings Default` 表示）で共通設定が `Off` の場合と、明示した `User` は従来の手動承認を使う。仲介を選んだ場合は構成済みエンジンに委譲可能な要求だけを渡し、未構成・使用不能・委譲不可（Providerが人間の判断を必須とする場合を含む）なら公開せず不許可とする。明示 `Auto Review` で共通設定が `Off` の場合も同じで、選択は保持する。旧保存値は未指定のままとし、自動審査を一括で停止したり個別の選択へ書き換えたりしない。Codex／Claudeはネイティブ審査を使う。通常Session MCP／CLIはcatalogで共通のApproval候補を列挙するが、作成・送信時の権限上書きは受け付けない。
+Copilot／OpenCode／AntigravityのMain／Auxiliaryでは、`Approval` の `User / Auto Review` が手動判断とWithMate仲介審査を選ぶ。未指定（`Settings Default` 表示）で共通設定が `Off` の場合と、明示した `User` は従来の手動承認を使う。仲介を選んだ場合は構成済みエンジンに委譲可能な要求だけを渡し、未構成・使用不能・委譲不可（Providerが人間の判断を必須とする場合を含む）なら公開せず不許可とする。明示 `Auto Review` で共通設定が `Off` の場合も同じで、選択は保持する。旧保存値は未指定のままとし、自動審査を一括で停止したり個別の選択へ書き換えたりしない。Codex／Claudeはネイティブ審査を使う。通常Session MCP／CLIはcatalogで共通のApproval候補を列挙するが、作成・送信時の権限上書きは受け付けない。
 
 ## 審査会話と履歴の境界
 
-要求元の WithMate 実行Turnで、審査できる実要求が来た時だけ審査会話を開く。審査が正常に完了した会話は同じTurn内で再利用し、後続の操作を別に判定する。Turnをまたがず、Turn終了・取消で審査会話を閉じる。Session接続は元Turnの通常の認証・失効に従う。通常のCrew子、審査会話の永続化、履歴のコピーは作らない。
+要求元の WithMate 実行Turnで、審査できる実要求が来た時だけ審査会話を開く。審査が正常に完了した会話は同じTurn内で再利用し、後続の操作を別に判定する。Turnをまたがず、Turn終了・取消で審査会話を閉じる。Session接続は元Turnの通常の認証・失効に従う。通常のCrew子、WithMateの審査会話記録や履歴コピーは作らない。Antigravity側のnative履歴をWithMateの保存履歴には使わない。
 
 審査の入力は実際の保留操作（Providerの引数・対象、既存要求から分かる影響）と要求元Session・世代・WithMate Turn。最初は本人の依頼、委譲経路、追加入力を調べ、後続では本人による元／親Sessionの新しい指示・訂正・撤回を読み、今回の操作に照らす。どの指示がこの操作を許すかの意味判断は審査役に委ねる。
 
-審査役はClaude Code SDKまたはCodex App Serverの通常経路で起動し、組み込み指示で審査だけを担当させる。元の保留操作を審査するのはWithMateだが、審査役自身が行う操作の承認はClaudeの`auto`、またはCodexの`on-request`／`auto_review`に委ねる。WithMateは審査役の操作を承認しない。履歴は元Turnとして既存の認証済みSession APIから取得する。その起点は読取先の上限ではなく、通常のアクセス規則が適用される。実操作と取得した保存済み会話は選択した審査Providerへ送信され、機微な情報を含み得る。認証情報は通常の接続設定に渡し、審査プロンプトやWithMateの保存ログには含めない。
+審査役はClaude Code SDK、Codex App Server、公式`agy acp`で起動し、組み込み指示で審査だけを担当させる。Claude／Codexでは審査役自身が行う操作の承認をClaudeの`auto`、またはCodexの`on-request`／`auto_review`に委ねる。Antigravityは元のWorkspaceを渡さず、専用rootのnative hookとACP承認で操作を制限する。審査側に公開する管理MCPは履歴読取と判定の登録だけで、元Turnの通常MCP資格やCLI権限は渡さない。Antigravityで許可・手動確認を返すには、同じ審査の開始後に履歴からGUI本人が送ったメッセージ本文を取得する必要がある。Agent発話や発話元不明の「原文あり」だけでは根拠にしない。同じ依頼の構造化結果と正常終端を照合する。
+
+履歴は元Turnとして既存の認証済みSession APIから取得する。その起点は読取先の上限ではなく、通常のアクセス規則が適用される。実操作と取得した保存済み会話は選択した審査Providerへ送信され、機微な情報を含み得る。認証情報は接続設定に渡し、審査プロンプトやWithMateの保存ログには含めない。
 
 ## 一件の判定と手動承認
 

@@ -5,16 +5,16 @@ import type { Link, Root, RootContent } from "mdast";
 import { unified } from "unified";
 import remarkParse from "remark-parse";
 import {
-  codexFileReferencesFromMarkdown,
-  codexFileReferencesSyntax,
-} from "../../src-shared/text/codex-file-references.js";
+  assistantFileReferencesFromMarkdown,
+  assistantFileReferencesSyntax,
+} from "../../src-shared/text/assistant-file-references.js";
 import { remarkProviderResponse } from "../../src-shared/text/provider-response-markdown.js";
 
 /** ファイル参照の構文とmdast拡張を組み込んだMarkdownパーサーで入力を解析する。 */
 function parse(source: string): Root {
   return fromMarkdown(source, {
-    extensions: [codexFileReferencesSyntax()],
-    mdastExtensions: [codexFileReferencesFromMarkdown()],
+    extensions: [assistantFileReferencesSyntax(true)],
+    mdastExtensions: [assistantFileReferencesFromMarkdown()],
   });
 }
 
@@ -96,6 +96,45 @@ test("file references preserve links and exact offsets with visualize preview me
         .parse(body),
       tree,
     );
+  }
+});
+
+/** Codex以外の応答でも明示したローカルHTML／PDFだけを同じ埋め込み表示に渡し、普通のMarkdownへ適用しない。 */
+test("assistant file previews use a provider-neutral opt-in without enabling remote or user previews", () => {
+  const path = "C:/workspace/report draft.html";
+  const marker = `:withmate-preview{path="${path}" title="Report"}`;
+  const remote = ':withmate-preview{path="https://example.com/report.html"}';
+  const plain = ':withmate-preview{path="C:/workspace/report.txt"}';
+  for (const provider of [
+    "codex",
+    "copilot",
+    "claude",
+    "opencode",
+    "antigravity",
+    "unknown",
+    undefined,
+  ]) {
+    // 未登録の提供元と User 本文には変換を足さない。
+    const processor = unified()
+      .use(remarkParse)
+      .use(remarkProviderResponse, provider);
+    const parsed = links(
+      processor.parse(`${marker}\n\n${remote}\n\n${plain}\n\n\`${marker}\``),
+    );
+    if (!provider || provider === "unknown") {
+      assert.deepEqual(parsed, []);
+    } else {
+      assert.equal(parsed.length, 1);
+      assert.match(parsed[0].url, /report%20draft\.html$/);
+      assert.equal(
+        parsed[0].data?.hProperties?.["data-codex-visualize-path"],
+        path,
+      );
+      assert.equal(
+        parsed[0].data?.hProperties?.["data-codex-visualize-title"],
+        "Report",
+      );
+    }
   }
 });
 

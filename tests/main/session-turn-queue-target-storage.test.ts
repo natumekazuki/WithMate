@@ -1520,6 +1520,7 @@ test("旧Main queue schema移行はreceiptと受付順を保持する", async ()
       queue_position,
       accepted_json,
       dispatched_json,
+      copilot_auxiliary_fast_explicit,
       source_display_position,
       source_display_verified,
       ...retained
@@ -1530,6 +1531,7 @@ test("旧Main queue schema移行はreceiptと受付順を保持する", async ()
     assert.equal(input_turn_id, null);
     assert.equal(accepted_json, null);
     assert.equal(dispatched_json, null);
+    assert.equal(copilot_auxiliary_fast_explicit, 0);
     assert.equal(source_display_position, null);
     assert.equal(source_display_verified, 0);
     ensureV6Schema(db);

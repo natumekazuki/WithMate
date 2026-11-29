@@ -18,6 +18,7 @@ export function providerQuotaName(providerId: string): string {
         claude: "Claude",
         copilot: "Copilot",
         opencode: "OpenCode Go",
+        antigravity: "Antigravity",
       } as Record<string, string>
     )[providerId] ?? providerId
   );
@@ -52,21 +53,26 @@ export function projectQuotaRemaining(
           ? window.quotaKey === "five_hour" || window.quotaKey === "seven_day"
           : telemetry.provider === "opencode"
             ? ["rolling", "weekly", "monthly"].includes(window.quotaKey)
-            : telemetry.provider === "codex" &&
-              /^codex:(primary|secondary)$/.test(window.quotaKey);
+            : telemetry.provider === "antigravity"
+              ? window.windowDurationMinutes === 5 * 60
+              : telemetry.provider === "codex" &&
+                /^codex:(primary|secondary)$/.test(window.quotaKey);
       return {
         key: window.quotaKey,
-        label: summary
-          ? (period ?? window.label ?? window.quotaKey)
-          : telemetry.provider === "codex"
-            ? [
-                window.label ?? window.quotaKey,
-                period ?? (window.label ? window.quotaKey : null),
-              ]
-                .filter(Boolean)
-                .join(" · ")
-            : (window.label ??
-              [window.quotaKey, period].filter(Boolean).join(" · ")),
+        label:
+          telemetry.provider === "antigravity"
+            ? (window.label ?? window.quotaKey)
+            : summary
+              ? (period ?? window.label ?? window.quotaKey)
+              : telemetry.provider === "codex"
+                ? [
+                    window.label ?? window.quotaKey,
+                    period ?? (window.label ? window.quotaKey : null),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : (window.label ??
+                  [window.quotaKey, period].filter(Boolean).join(" · ")),
         remaining: percentage(100 - window.usedPercentage),
         resetDate: window.resetDate,
         summary,
