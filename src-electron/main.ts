@@ -8,7 +8,6 @@ import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isDeepStrictEqual } from "node:util";
 
 import {
   app,
@@ -170,6 +169,7 @@ import { SessionObservabilityService } from "./session/session-observability-ser
 import { SessionApprovalService } from "./session/session-approval-service.js";
 import {
   ApprovalReviewInputFence,
+  saveApprovalReviewAppSettings,
   WithMateApprovalReviewTurn,
   type PendingApprovalReview,
   type StartWithMateApprovalReview,
@@ -270,7 +270,6 @@ import { hydrateSessionsFromSummaries } from "./session/session-summary-adapter.
 import {
   getProviderAppSettings,
   isWithMateAutoReviewOrchestrationBlocked,
-  normalizeAppSettings,
   type AppSettings,
 } from "../src-shared/settings/provider-settings-state.js";
 import type { CoordinationIdentity } from "../src-shared/coordination/coordination-contract.js";
@@ -4682,35 +4681,19 @@ async function updateAppSettings(settings: AppSettings): Promise<AppSettings> {
 }
 
 /** 参加可否だけの編集は既存のレビューを失効させず、次のレビュー委任から適用する。 */
-async function saveAppSettingsFromWindow(
+function saveAppSettingsFromWindow(
   settings: AppSettings,
 ): Promise<AppSettings> {
   const service = requireSettingsCatalogService();
-  const inputCurrent = approvalReviewInputs.capture();
-  const previous = await service.getAppSettings();
-  const next = normalizeAppSettings(settings);
-  const providerIds = new Set([
-    ...Object.keys(previous.codingProviderSettings),
-    ...Object.keys(next.codingProviderSettings),
-  ]);
-  /** 未登録 Provider も既定値で揃え、参加許可を比較対象から除く。 */
-  const otherSettings = (value: AppSettings) => ({
-    ...value,
-    codingProviderSettings: Array.from(providerIds, (id) => ({
-      ...getProviderAppSettings(value, id),
-      orchestrationAllowed: true,
-    })),
-  });
-  // 比較中に別の承認根拠の変更が先行した場合は、従来の更新境界を使う。
-  if (
-    inputCurrent() &&
-    isDeepStrictEqual(otherSettings(previous), otherSettings(next))
-  )
-    return service.updateAppSettings(settings);
-  return approvalReviewInputs.during(() => {
-    approvalReviewSettingsRevision++;
-    return service.updateAppSettings(settings);
-  });
+  return saveApprovalReviewAppSettings(
+    approvalReviewInputs,
+    settings,
+    () => service.getAppSettings(),
+    (next) => service.updateAppSettings(next),
+    () => {
+      approvalReviewSettingsRevision++;
+    },
+  );
 }
 
 /** チャットのレイアウト差分だけを反映して保存を予約し、アプリ設定全体は再配信しない。 */

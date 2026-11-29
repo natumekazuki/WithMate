@@ -180,12 +180,13 @@ export function useSessionHeaderOperations(input: {
     input.closeWindow();
   }, [input]);
 
-  const canChangeRole =
+  const isRoleChangeEligible =
     !!input.api &&
-    input.orchestrationAllowed !== false &&
     canEdit &&
     input.selectedSession?.sessionKind === "default" &&
     (input.selectedSession.sessionRole ?? "standalone") === "standalone";
+  const canChangeRole =
+    isRoleChangeEligible && input.orchestrationAllowed !== false;
   useEffect(() => {
     if (!canChangeRole) setRoleChangeSession(null);
   }, [canChangeRole]);
@@ -251,6 +252,13 @@ export function useSessionHeaderOperations(input: {
             ? (session.sessionRole ?? "standalone")
             : undefined,
         isRoleChangePending,
+        roleChangeBlockedByOrchestration:
+          isRoleChangeEligible &&
+          input.orchestrationAllowed === false &&
+          !view.isAuxiliaryMode &&
+          !view.isReadOnly &&
+          !view.isRunning &&
+          !isRoleChangePending,
         onPromoteToOverallCoordinator:
           !view.isAuxiliaryMode &&
           session.sessionKind === "default" &&
@@ -334,6 +342,7 @@ export function useSessionHeaderOperations(input: {
       crewDeletionOpen,
       isEditingTitle,
       isRoleChangePending,
+      isRoleChangeEligible,
       promoteToOverallCoordinator,
       saveTitle,
       startTitleEdit,

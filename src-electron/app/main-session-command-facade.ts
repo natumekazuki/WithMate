@@ -52,6 +52,7 @@ import {
   type SessionLifecycleResource,
 } from "../session/session-lifecycle-operation.js";
 import { ChildSessionCreationRejectedError } from "../session/session-storage-errors.js";
+import { ProviderOrchestrationDeniedError } from "../settings/provider-orchestration.js";
 
 /** Session の作成・更新・削除と実行委譲に必要な Main 側の依存。 */
 type MainSessionCommandFacadeDeps = {
@@ -408,10 +409,6 @@ export class MainSessionCommandFacade {
 
   /** 既に解決済みの作成入力に Main 発行の ID を割り当て、SessionFolder とともに保存する。 */
   async createSession(input: MainOwnedCreateSessionInput): Promise<Session> {
-    if (input.sessionRole === "overall-coordinator")
-      await this.deps
-        .getSessionPersistenceService()
-        .assertCoordinatorCreationAllowed(input.provider);
     return this.createSessionWithFilesDirectory(
       input.provider,
       (sessionId) => ({ ...input, id: sessionId }),
@@ -447,13 +444,6 @@ export class MainSessionCommandFacade {
         "gui",
         input.clientRequestId?.trim() || reservedId,
       ]);
-    // 既存の作成操作を照会するだけなら、新たに参加許可を判定しない。
-    if (
-      sessionInput.sessionRole === "overall-coordinator" &&
-      !recoveringOperation &&
-      !(await persistence.getSessionLifecycleOperation(operationId))
-    )
-      await persistence.assertCoordinatorCreationAllowed(sessionInput.provider);
     const operation = await persistence.beginSessionLifecycleOperation({
       operationId,
       kind: "create",
@@ -474,6 +464,10 @@ export class MainSessionCommandFacade {
         "The created Session ID now belongs to another incarnation.",
       );
     if (operation.phase === "complete") {
+      if (!operation.targets[0].incarnationId && !existing)
+        throw new Error(
+          "The creation request was rejected. Start a new creation request to try again.",
+        );
       if (!existing)
         throw new Error("The successfully created Session no longer exists.");
       return existing;
@@ -548,6 +542,29 @@ export class MainSessionCommandFacade {
             "Session storage changed during creation. Try creating the session again.",
           );
         }
+        const persistence = this.deps.getSessionPersistenceService();
+        if (lifecycle) {
+          // 同じ要求が排他待ちの間に完了・拒否された場合、作成と許可照合を繰り返さない。
+          const current = await persistence.getSessionLifecycleOperation(
+            lifecycle.operationId,
+          );
+          const existing = await persistence.readSessionForLifecycle(sessionId);
+          if (existing) {
+            const incarnationId = current?.targets[0].incarnationId;
+            if (
+              incarnationId &&
+              getSessionIncarnationId(existing) !== incarnationId
+            )
+              throw new Error(
+                "The created Session ID now belongs to another incarnation.",
+              );
+            return existing;
+          }
+          if (current?.phase === "complete")
+            throw new Error(
+              "The creation request has ended without a saved Session. Start a new creation request to try again.",
+            );
+        }
         const latestSelection = await this.deps.resolveSessionLaunchSelection(
           providerId,
           discoveryWorkspacePath,
@@ -564,6 +581,19 @@ export class MainSessionCommandFacade {
           );
         }
         const input = buildInput(sessionId, sessionFilesPath, latestSelection);
+        // 操作記録があっても実体をまだ保存していなければ、新規作成として扱う。
+        if (input.sessionRole === "overall-coordinator") {
+          try {
+            await persistence.assertCoordinatorCreationAllowed(input.provider);
+          } catch (error) {
+            if (lifecycle && error instanceof ProviderOrchestrationDeniedError)
+              await persistence.advanceSessionLifecycleOperation(
+                lifecycle.operationId,
+                "rejected",
+              );
+            throw error;
+          }
+        }
         persistenceStarted = true;
         const session = await this.persistCreatedSession(input, !!lifecycle);
         if (lifecycle)

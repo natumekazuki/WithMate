@@ -12,7 +12,10 @@ import {
   validateSessionMetadataPatch,
   type SessionMetadataPatch,
 } from "../../src-shared/session/session-metadata.js";
-import type { SessionLifecycleOperation } from "./session-lifecycle-operation.js";
+import type {
+  SessionLifecycleAdvance,
+  SessionLifecycleOperation,
+} from "./session-lifecycle-operation.js";
 import type { ResolvedChildSessionCreation } from "../../src-shared/session/session-child-creation.js";
 import { DEFAULT_CODEX_SANDBOX_MODE } from "../../src-shared/settings/codex-sandbox-mode.js";
 import type { CrewDeletionStatus } from "../../src-shared/session/session-crew-deletion.js";
@@ -255,7 +258,7 @@ export type SessionPersistenceServiceDeps = {
   /** 操作IDに対応する進行段階と、渡された場合は管理対象リソースを保存する。 */
   advanceSessionLifecycleOperation?(
     operationId: string,
-    phase: SessionLifecycleOperation["phase"],
+    phase: SessionLifecycleAdvance,
     resources?: SessionLifecycleOperation["resources"],
   ): Awaitable<SessionLifecycleOperation>;
   /** 開始済みの削除操作に対してCrew削除を適用し、更新後の操作記録を返す。 */
@@ -543,7 +546,7 @@ export class SessionPersistenceService {
   /** ライフサイクル操作の進行段階と指定されたリソースを保存し、確定した記録を返す。 */
   async advanceSessionLifecycleOperation(
     operationId: string,
-    phase: SessionLifecycleOperation["phase"],
+    phase: SessionLifecycleAdvance,
     resources?: SessionLifecycleOperation["resources"],
   ): Promise<SessionLifecycleOperation> {
     if (!this.deps.advanceSessionLifecycleOperation)

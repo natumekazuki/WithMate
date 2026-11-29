@@ -872,7 +872,32 @@ test("orchestration keeps the saved Coordination sender through GUI delivery but
       selectedChoices: [],
     });
     assert.ok("record" in agentAnswer && agentAnswer.record.answers[0]);
+    const getAnswer = { operation: "get", id: consultation.record.id } as const;
+    for (const provider of ["codex", "claude"] as const) {
+      f.settings.codingProviderSettings[provider].orchestrationAllowed = false;
+      await assert.rejects(
+        f.coordination.read(child, getAnswer),
+        (error: Error) => {
+          assert.match(
+            error.message,
+            new RegExp(`Orchestration is off for ${provider}`),
+          );
+          assert.doesNotMatch(error.message, /Use A/);
+          return true;
+        },
+      );
+      const saved = await f.coordination.executeUser(getAnswer, () => true);
+      assert.ok("record" in saved);
+      assert.equal(saved.record.answers[0]?.acquiredAt, undefined);
+      f.settings.codingProviderSettings[provider].orchestrationAllowed = true;
+    }
+    const acquired = await f.coordination.read(child, getAnswer);
+    assert.ok("record" in acquired);
+    assert.equal(acquired.record.answers[0]?.body, "Use A");
+    assert.ok(acquired.record.answers[0]?.acquiredAt);
     f.settings.codingProviderSettings.codex.orchestrationAllowed = false;
+    const reread = await f.coordination.read(child, getAnswer);
+    assert.deepEqual(reread, acquired);
     await assert.rejects(
       f.coordination.executeAgent(child, {
         operation: "consume",
@@ -914,6 +939,12 @@ test("orchestration keeps the saved Coordination sender through GUI delivery but
       resumed.settled.accepted?.request.userMessage,
       "Yes, continue",
     );
+    const userAnswer = await f.coordination.read(child, {
+      operation: "get",
+      id: question.record.id,
+    });
+    assert.ok("record" in userAnswer);
+    assert.equal(userAnswer.record.answers[0]?.body, "Yes, continue");
 
     const direct = await f.bundle.stores.session.insertSession(
       buildNewSession({

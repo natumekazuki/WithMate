@@ -47,15 +47,18 @@ function setup(
   function Harness({
     session,
     readOnly = false,
+    orchestrationAllowed = true,
   }: {
     session: Session;
     readOnly?: boolean;
+    orchestrationAllowed?: boolean;
   }) {
     const operations = useSessionHeaderOperations({
       api: { promoteSessionToOverallCoordinator: promote } as WithMateWindowApi,
       selectedSession: session,
       isReadOnly: readOnly,
       runState: session.runState,
+      orchestrationAllowed,
       /** タイトル更新は実行経路から切り離し、Role 更新だけを観察する。 */
       updateTitle: async () => undefined,
       closeWindow: noop,
@@ -91,9 +94,19 @@ function setup(
     document: dom.window.document,
     button,
     /** セッションや読み取り専用状態の変更を描画へ反映する。 */
-    async render(session = standalone, readOnly = false) {
+    async render(
+      session = standalone,
+      readOnly = false,
+      orchestrationAllowed = true,
+    ) {
       await act(async () =>
-        root.render(<Harness session={session} readOnly={readOnly} />),
+        root.render(
+          <Harness
+            session={session}
+            readOnly={readOnly}
+            orchestrationAllowed={orchestrationAllowed}
+          />,
+        ),
       );
     },
     /** ヘッダーの操作メニューから Role 変更確認を開き、初期フォーカスを待つ。 */
@@ -213,6 +226,59 @@ test("Role変更はアプリ内で確認し、取消・busy・失敗後の再試
     ]);
     await act(async () => complete(standalone as unknown as SessionSummary));
     assert.equal(view.document.querySelector('[role="dialog"]'), null);
+  } finally {
+    await view.dispose();
+  }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "他条件では昇格できるStandaloneは参加OFFでも同じメニュー位置に理由付き無効項目を表示する"
+// oracle = { type = "contract", ref = "GitHub Issue #988: Session header Role availability" }
+// fault = "参加OFFでRole項目が消える・操作できる、または設定ONへの変更後も利用できない"
+// observable = "実ヘッダーメニューの項目順・文言・disabled、確認ダイアログとAPI呼び出し"
+// observation_boundary = "component-behavior"
+// scope = "SessionHeader と useSessionHeaderOperations"
+// lifecycle = "permanent"
+// impact = "利用できない理由を操作位置で分かるようにし、確認の抜け道を作らない"
+// distinction = "Main拒否テストでは画面に理由が残ることも同じ位置の操作が戻ることも観測できない"
+// @end-test-value
+/** 参加設定だけを切り替え、OFFでは理由を読み取れ、ONに戻すと同じ位置から確認を開けることを確かめる。 */
+test("Roleメニューは参加OFFの理由を同じ操作位置に残す", async () => {
+  const calls: string[][] = [];
+  const view = setup(async (...args) => {
+    calls.push(args);
+    return standalone as unknown as SessionSummary;
+  });
+  try {
+    await view.render(standalone, false, false);
+    const trigger = view.document.querySelector<HTMLElement>(
+      'summary[aria-label="Session actions"]',
+    )!;
+    await act(async () => trigger.click());
+    const blocked = view.button("Change Role… (Orchestration Off)");
+    assert.equal(blocked.disabled, true);
+    assert.equal(blocked.previousElementSibling?.textContent, "Rename");
+    assert.equal(blocked.nextElementSibling?.textContent, "Delete Crew");
+    await act(async () => blocked.click());
+    assert.equal(view.document.querySelector('[role="dialog"]'), null);
+    assert.deepEqual(calls, []);
+    await view.render();
+    const allowed = view.button("Change Role…");
+    assert.equal(allowed.disabled, false);
+    assert.equal(allowed.previousElementSibling?.textContent, "Rename");
+    await act(async () => allowed.click());
+    assert.ok(
+      view.document.querySelector('[aria-label="Change Session Role"]'),
+    );
+    await view.render(standalone, false, false);
+    assert.equal(view.document.querySelector('[role="dialog"]'), null);
+    assert.deepEqual(calls, []);
+    await view.render(standalone, true, false);
+    assert.doesNotMatch(
+      view.document.body.textContent ?? "",
+      /Orchestration Off/,
+    );
   } finally {
     await view.dispose();
   }

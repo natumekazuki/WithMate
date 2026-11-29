@@ -31,6 +31,10 @@ export type SessionLifecycleOperation = {
   updatedAt: string;
 };
 
+/** 未保存の作成を拒否した場合は世代のない完了として記録し、復旧対象にしない。 */
+export type SessionLifecycleAdvance =
+  SessionLifecycleOperation["phase"] | "rejected";
+
 /** プロパティ順や未指定のオブジェクト項目によらず、同じライフサイクル入力を照合できる JSON にする。 */
 export function canonicalSessionLifecycleInput(value: unknown): string {
   /** 配列順は維持し、オブジェクトだけをキー順に並べて undefined の項目を除く。 */

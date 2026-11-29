@@ -422,6 +422,8 @@ test("queued inputはdispatch境界を区別し正本completedを優先する", 
   for (const mode of [
     "preflight",
     "orchestration-off",
+    "orchestration-off-lost-committed",
+    "orchestration-off-lost-unknown",
     "unknown",
     "committed",
     "success",
@@ -430,9 +432,26 @@ test("queued inputはdispatch境界を区別し正本completedを優先する", 
     let guarded = true;
     let dispatched = 0;
     let inputs = 0;
+    let deniedSettlements = 0;
+    const denied = mode.startsWith("orchestration-off");
     const observed: Array<SessionTurnQueueReceipt["state"]> = [];
     const service = new SessionTurnQueueService({
-      store,
+      store: {
+        ...store,
+        /** 拒否の書き込みだけ、コミット前後で応答を失う経路を切り替える。 */
+        async settle(queueOwner, id, state, reason) {
+          if (reason === "Orchestration is off") {
+            deniedSettlements++;
+            if (mode === "orchestration-off-lost-unknown")
+              throw new Error("settle reply lost");
+            if (mode === "orchestration-off-lost-committed") {
+              await store.settle(queueOwner, id, state, reason);
+              throw new Error("settle reply lost");
+            }
+          }
+          return store.settle(queueOwner, id, state, reason);
+        },
+      },
       /** 非同期の実行ガード読込にも対応する経路で、現在の状態を返す。 */
       isRunInFlight: async () => guarded,
       /** 通知を受け取ったタイミングで保存行の状態を観測する。 */
@@ -449,7 +468,7 @@ test("queued inputはdispatch境界を区別し正本completedを優先する", 
         inputs += 1;
         if (mode === "preflight")
           throw new QueuedInputPreDispatchError("not dispatched");
-        if (mode === "orchestration-off")
+        if (denied)
           throw new ProviderOrchestrationDeniedError("Orchestration is off");
         if (mode === "committed" || mode === "success")
           await store.settle(receipt, receipt.id, "completed");
@@ -470,7 +489,7 @@ test("queued inputはdispatch境界を区別し正本completedを優先する", 
         service.sendQueuedInput(owner, "input", "provider-turn"),
         mode === "preflight"
           ? /not dispatched/
-          : mode === "orchestration-off"
+          : denied
             ? /Orchestration is off/
             : /reply lost/,
       );
@@ -480,8 +499,10 @@ test("queued inputはdispatch境界を区別し正本completedを優先する", 
         ? "queued"
         : mode === "unknown"
           ? "interrupted"
-          : mode === "orchestration-off"
-            ? "failed"
+          : denied
+            ? mode === "orchestration-off-lost-unknown"
+              ? "starting"
+              : "failed"
             : "completed",
     );
     assert.equal(inputs, 1);
@@ -497,16 +518,23 @@ test("queued inputはdispatch境界を区別し正本completedを優先する", 
       assert.equal(rows[1]!.state, "completed");
       assert.equal(rows[0]!.state, "interrupted");
     }
-    if (mode === "orchestration-off") {
+    if (denied) {
       // 現行 Turn の終了後にも、拒否した入力を新しい Turn として送らない。
       const refused = rows[0]!;
-      assert.equal(refused.reason, "Orchestration is off");
+      const unknown = mode === "orchestration-off-lost-unknown";
+      assert.equal(deniedSettlements, 1);
+      if (unknown) assert.ok(!observed.includes("failed"));
+      else {
+        assert.equal(refused.reason, "Orchestration is off");
+        assert.equal(observed.at(-1), "failed");
+      }
       guarded = false;
       service.wake(owner.sessionId);
       await service.waitForPending();
-      assert.equal(dispatched, 1);
-      assert.equal(rows[0]!.state, "failed");
-      assert.equal(rows[1]!.state, "completed");
+      assert.equal(dispatched, unknown ? 0 : 1);
+      assert.equal(rows[0]!.state, unknown ? "starting" : "failed");
+      assert.equal(rows[1]!.state, unknown ? "queued" : "completed");
+      assert.equal(inputs, 1);
     }
     await service.close();
   }

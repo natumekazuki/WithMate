@@ -173,6 +173,8 @@ export type CoordinationStorageInput = {
   actor: CoordinationActor;
   request: CoordinationRequest;
   defaultCrewRootSessionId?: string;
+  /** 許可を照合した未受領の Agent 回答。別の回答に置き換わった場合には使えない。 */
+  answerAcquisition?: { id: string; revision: number };
   delivery?: {
     target: CoordinationIdentity;
     captured: SessionTurnQueueCapturedInput;

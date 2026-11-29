@@ -8,6 +8,7 @@ import type {
 import { SessionApprovalService } from "../../src-electron/session/session-approval-service.js";
 import {
   ApprovalReviewInputFence,
+  saveApprovalReviewAppSettings,
   WithMateApprovalReviewTurn,
 } from "../../src-electron/session/withmate-approval-review.js";
 import type { ApprovalDecisionSource } from "../../src-electron/providers/provider-runtime.js";
@@ -230,6 +231,79 @@ test("orchestration denial blocks reviewer open and reuse without manual fallbac
     assert.equal(await manual, "approve");
   } finally {
     turn.close();
+  }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "設定保存の受付後は旧審査の結果を早期採用せず、参加許可だけなら同じ審査結果を維持する"
+// oracle = { type = "contract", ref = "GitHub Issue #988: review policy invalidation and execution-time participation" }
+// fault = "保存の事前読込中に旧Reviewerの結果を採用する、または参加許可のみの保存で進行中の審査を拒否する"
+// observable = "設定保存の事前読込を止めた間の未確定状態、再開後の判定と判定元、手動経路の非公開"
+// observation_boundary = "public-boundary"
+// scope = "Mainの設定保存分類、審査Turn、SessionApprovalService"
+// lifecycle = "permanent"
+// impact = "失効した審査条件での確定と、参加許可以外が変わらない進行中の審査の打ち切りを防ぐ"
+// distinction = "同期世代や設定比較の単体testだけでは事前読込と実承認serviceへの確定順序を確認できない"
+// @end-test-value
+/** 新しい設定の比較前に旧結果が戻っても、比較結果が出るまでは実承認サービスへの採用を待つ。 */
+test("mediated review waits for an admitted settings save and retains its result for participation-only changes", async () => {
+  for (const mode of ["disabled", "reviewer", "participation"] as const) {
+    const previous = createDefaultAppSettings();
+    previous.withMateAutoReview = {
+      providerId: "codex",
+      model: "synthetic",
+      reasoningEffort: "",
+    };
+    const next = structuredClone(previous);
+    if (mode === "disabled") next.withMateAutoReview = null;
+    if (mode === "reviewer")
+      next.withMateAutoReview = {
+        ...previous.withMateAutoReview,
+        providerId: "claude",
+      };
+    if (mode === "participation")
+      next.codingProviderSettings.codex.orchestrationAllowed = false;
+
+    const entered = Promise.withResolvers<void>();
+    const result = Promise.withResolvers<typeof allow>();
+    const read = Promise.withResolvers<typeof previous>();
+    const f = fixture(() => {
+      entered.resolve();
+      return result.promise;
+    });
+    const turn = f.run("settings-race");
+    try {
+      const decision = turn.wait(mode);
+      await entered.promise;
+      let settled = false;
+      void decision.then(() => {
+        settled = true;
+      });
+      const saving = saveApprovalReviewAppSettings(
+        f.inputs,
+        next,
+        () => read.promise,
+        async (value) => value,
+        turn.changePolicy,
+      );
+      result.resolve(allow);
+      await setImmediate();
+      assert.equal(settled, false, mode);
+      read.resolve(previous);
+      assert.equal(await saving, next);
+      assert.equal(
+        await decision,
+        mode === "participation" ? "approve" : "deny",
+        mode,
+      );
+      assert.deepEqual(f.sources, [
+        [mode, mode === "participation" ? "reviewer" : "blocked"],
+      ]);
+      assert.deepEqual(f.publications, []);
+    } finally {
+      turn.close();
+    }
   }
 });
 

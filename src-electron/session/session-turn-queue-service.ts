@@ -484,15 +484,25 @@ export class SessionTurnQueueService {
             }
             if (error instanceof ProviderOrchestrationDeniedError) {
               // 未送出が確定している。元の受付と入力は残し、別 Turn への繰越や再許可による再実行は行わない。
-              const failed = await this.deps.store.settle(
-                owner,
-                id,
-                "failed",
-                error.message,
-              );
-              this.rememberCanonicalClaim(failed);
-              this.notify(failed);
-              this.wake(owner.sessionId);
+              const settled = await this.deps.store
+                .settle(owner, id, "failed", error.message)
+                .catch(() =>
+                  this.deps.store.getReceipt(owner, receipt.requestId),
+                )
+                .catch(() => undefined);
+              if (
+                this.isCurrentOwner(owner) &&
+                settled &&
+                settled.id === id &&
+                settled.requestId === receipt.requestId &&
+                settled.sessionId === owner.sessionId &&
+                settled.incarnationId === owner.incarnationId &&
+                isConfirmedTerminal(settled)
+              ) {
+                this.rememberCanonicalClaim(settled);
+                this.notify(settled);
+                this.wake(owner.sessionId);
+              }
               throw error;
             }
             if (error instanceof QueuedInputPreDispatchError) {

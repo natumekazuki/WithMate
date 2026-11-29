@@ -192,24 +192,36 @@ export class SessionApprovalService {
             );
           },
         });
-        if (isCurrent()) verdict = value;
+        verdict = value;
       }
     } catch {
       // レビューが利用できないか失敗した場合、そのレビューに判定する権限はない。
     }
-    if (!isCurrentHead()) return;
-    if (verdict === "allow_once" || verdict === "deny") {
-      this.settle(
-        sessionId,
-        pending,
-        verdict === "allow_once" ? "approve" : "deny",
-        "reviewer",
-      );
-    } else if (verdict === "ask_user") {
-      this.publishManualHead(sessionId, pending);
-    } else {
-      this.settle(sessionId, pending, "deny", "blocked");
-    }
+    /** 設定保存の待ち時間も含め、確定する瞬間にキュー先頭と判定根拠が有効か照合する。 */
+    const settle = () => {
+      if (!isCurrentHead()) return;
+      let currentVerdict: typeof verdict = null;
+      try {
+        if (verdict && isCurrent()) currentVerdict = verdict;
+      } catch {
+        // 現在性を確認できない場合も、有効な判定として扱わない。
+      }
+      if (currentVerdict === "allow_once" || currentVerdict === "deny") {
+        this.settle(
+          sessionId,
+          pending,
+          currentVerdict === "allow_once" ? "approve" : "deny",
+          "reviewer",
+        );
+      } else if (currentVerdict === "ask_user") {
+        this.publishManualHead(sessionId, pending);
+      } else {
+        this.settle(sessionId, pending, "deny", "blocked");
+      }
+    };
+    if (verdict && review.whenSettingsSaved)
+      await review.whenSettingsSaved(settle);
+    else settle();
   }
 
   /** 指定要求だけをキューから取り除いて確定する。先頭を処理した場合にだけ次の要求へ進む。 */

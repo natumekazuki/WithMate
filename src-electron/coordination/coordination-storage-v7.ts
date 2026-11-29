@@ -143,6 +143,15 @@ export class CoordinationStorageV7 {
         const storedRecord = result.record as StoredCoordinationRecord;
         const answer = storedRecord.answers.at(-1);
         if (answer && !answer.acquiredAt) {
+          // 設定を照合した回答だけを返す。照合後の新規・差し替え回答は本文も返さず、この操作を確定しない。
+          if (
+            answer.actor.kind !== "user" &&
+            (input.answerAcquisition?.id !== answer.id ||
+              input.answerAcquisition.revision !== answer.revision)
+          )
+            throw new Error(
+              "Coordination answer acquisition was not authorized for this revision.",
+            );
           answer.acquiredAt = new Date().toISOString();
           storedRecord.updatedAt = answer.acquiredAt;
           this.save(storedRecord);

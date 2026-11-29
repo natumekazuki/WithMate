@@ -479,6 +479,7 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
 - 保存側が削除済みを確定したCoordinationは`Deleted`へ切り替え、古い本文・回答・操作formを現行表示しない。未送信draftは読取専用で保持し、遅い旧応答で記録を復活させない。一般の通信失敗では取得済み内容とdraftを保持して再取得を提供する
 - 通常Sessionの起点headerに`Delete Crew`を置く。確認dialogの通常表示は起点のタイトルを含む短い問い（例: `Delete “Release Review”?`）と、右寄せで隣り合う`Cancel`／`Delete Crew`のみとする。問いをdialogの読み上げ名にも使い、長い名前は省略せず折り返す。初期focusは`Cancel`とし、`Tab`／`Shift+Tab`はdialog内で循環する。確定前は`Cancel`／`Escape`で削除せず閉じ、操作元へfocusを戻す。確定要求の処理中は閉鎖と重複要求を防ぐ。保存側のCrew全体の削除可否を取得し、拒否時には理由・必要なCoordinationへの移動・可否の再取得を残す。Coordinationや実行状態の更新で再取得し、受理済みqueue等の拒否理由も保持する。削除そのものはtransactionで再検証する
 - 自分自身の非実行Standaloneではheaderの`Change Role…`から、アプリ内dialogで対象名と変更先`Overall Coordinator`を短く確認してRoleを変更できる。CancelまたはEscapeでは変更せず、変更中は重複操作を止め、失敗時はdialog内から詳細確認・再試行できる。実際のIPC送信Window・mainFrame・保存identity・非実行条件をMainで検証し、既存会話・Workspace・Provider threadを維持してTurnを起動しない
+- Providerの参加許可だけがRole変更を妨げている場合は、同じメニュー位置に`Change Role… (Orchestration Off)`を無効表示し、Mainでも昇格を拒否する
 - right pane 上部には collapsed state の `title handle` を置く
 - right pane shell は Agent で共有する。表示する内容がない mode では pane 構造だけを残し、説明文や空メッセージを常設しない
 - right pane の本文scrollbarはtab直下からpane下端まで共通の高さにし、`Messages`と`Coordination`のfilter・操作欄、`Glossary`の検索欄は本文の上端へ固定して一覧だけを流す。Coordinationは詳細から一覧へ戻る時に、選んだ行とスクロール位置へ戻る
