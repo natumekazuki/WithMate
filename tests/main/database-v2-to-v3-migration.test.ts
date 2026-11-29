@@ -9,10 +9,7 @@ import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.j
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import type { MessageArtifact } from "../../src-shared/session/session-state.js";
 import { CREATE_V2_SCHEMA_SQL } from "../../src-electron/storage/database-schema-v2.js";
-import {
-  CREATE_V3_SCHEMA_SQL,
-  V3_TEXT_PREVIEW_MAX_LENGTH,
-} from "../../src-electron/storage/database-schema-v3.js";
+import { V3_TEXT_PREVIEW_MAX_LENGTH } from "../../src-electron/storage/database-schema-v3.js";
 import { SessionStorageV2 } from "../../src-electron/session/session-storage-v2.js";
 import { SessionStorageV3 } from "../../src-electron/session/session-storage-v3.js";
 import {
@@ -319,17 +316,17 @@ describe("V2 to V3 database migration dry-run", () => {
 describe("V2 to V3 database migration write mode", () => {
   // @test-value v2
   // kind = "invariant"
-  // claim = "V2からV3への移行はsession messageのbookmark stateとblob-backed artifactを維持する"
-  // oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md: V2/V3 migration" }
-  // fault = "V2 session sourceのbookmark stateを読み落とすか、V3 targetへの書込時に解除し、またはartifactを失う"
-  // observable = "write reportとV3 SQLiteのsession/message/artifact/settings/catalog/blob件数、およびSessionStorageV3から復元したbookmark・本文・artifact detail"
+  // claim = "V2からV3への移行はbookmarkと全文を保持し、長文の末尾をSQLiteのTEXT列に残さない"
+  // oracle = { type = "contract", ref = "src-electron/storage/migrations/migrate-database-v2-to-v3.ts" }
+  // fault = "bookmarkや成果物の詳細を失うか、長文をSQLiteへ重複保存する"
+  // observable = "V3から復元したbookmark・本文・成果物、設定とcatalogの行、SQLiteに残るTEXT値"
   // observation_boundary = "public-boundary"
   // scope = "database-v2-to-v3 message bookmark migration"
   // lifecycle = "permanent"
   // impact = "既存利用者の保存済みbookmarkがmigration後に失われる"
   // distinction = "単体storageのroundtripとは別に、V2 sourceからV3 targetまでの変換経路を確認する"
   // @end-test-value
-  /** セッション・成果物・設定・カタログが移り、読み取り API から元の会話を復元できることを確かめる。 */
+  /** 会話と成果物をblobから復元でき、設定・カタログは移るが本文の末尾はSQLiteのTEXT列に残らない。 */
   it("V3 DB と blob store に session/app_settings/model_catalog を移す", async () => {
     const fixture = createV2FixtureDatabase();
     try {
@@ -353,14 +350,33 @@ describe("V2 to V3 database migration write mode", () => {
 
       const db = new DatabaseSync(v3DbPath, { readOnly: true });
       try {
-        for (const statement of CREATE_V3_SCHEMA_SQL) {
-          assert.equal(typeof statement, "string");
-        }
         assert.equal(readCount(db, "sessions"), 1);
         assert.equal(readCount(db, "session_messages"), 2);
-        assert.equal(readCount(db, "app_settings"), 1);
-        assert.equal(readCount(db, "model_catalog_models"), 1);
+        assert.equal(
+          readRequiredRow<{ setting_value: string }>(
+            db,
+            "SELECT setting_value FROM app_settings WHERE setting_key = ?",
+            "system_prompt_prefix",
+          ).setting_value,
+          "prefix-v2",
+        );
+        assert.equal(
+          readRequiredRow<{ model_id: string }>(
+            db,
+            "SELECT model_id FROM model_catalog_models WHERE revision = ? AND provider_id = ?",
+            10,
+            "codex",
+          ).model_id,
+          "gpt-5.4-mini",
+        );
         assert.equal(readCount(db, "blob_objects") > 0, true);
+        assert.equal(
+          readAllTextValues(db).some((value) =>
+            value.includes("SENTINEL_V2_TO_V3_BLOB_ONLY"),
+          ),
+          false,
+          "sentinel tail must be stored in blobs, not sqlite text columns",
+        );
       } finally {
         db.close();
       }
@@ -381,65 +397,6 @@ describe("V2 to V3 database migration write mode", () => {
           (await sessionStorage.getSessionMessageArtifact("session-1", 1))
             ?.changedFiles[0]?.diffRows[0]?.rightText,
           "SENTINEL_V2_TO_V3_BLOB_ONLY:artifact-diff-tail",
-        );
-      } finally {
-        sessionStorage.close();
-      }
-    } finally {
-      fixture.cleanup();
-    }
-  });
-
-  // @test-value v2
-  // kind = "contract"
-  // claim = "V2からV3への移行は長いSession message/artifactをSQLite text columnへ戻さずblobへ保持する"
-  // oracle = { type = "contract", ref = "src-electron/storage/migrations/migrate-database-v2-to-v3.ts" }
-  // fault = "重いpayloadのtailをV3 SQLite text columnへ保存し、blob-backed storage境界を破る"
-  // observable = "V3 SQLite text values and migrated blob-backed detail values"
-  // observation_boundary = "public-boundary"
-  // scope = "database-v2-to-v3 blob payload boundary"
-  // lifecycle = "permanent"
-  // @end-test-value
-  /** 長い本文と成果物を読み戻せても、それらの末尾が SQLite の TEXT 列には残らないことを確認する。 */
-  it("長い message / artifact の sentinel tail を sqlite text columns に残さない", async () => {
-    const fixture = createV2FixtureDatabase();
-    try {
-      const sentinel =
-        "SENTINEL_SQLITE_TEXT_COLUMNS_MUST_NOT_CONTAIN_THIS_TAIL";
-      seedV2Storage(fixture.dbPath, sentinel);
-      const v3DbPath = join(fixture.dirPath, "withmate-v3.db");
-      const blobRootPath = join(fixture.dirPath, "blobs");
-
-      await createMigrationWriteReport({
-        sourceDatabaseFile: fixture.dbPath,
-        targetDatabaseFile: v3DbPath,
-        blobRootPath,
-      });
-
-      const db = new DatabaseSync(v3DbPath, { readOnly: true });
-      try {
-        const textValues = readAllTextValues(db);
-        assert.equal(
-          textValues.some((value) => value.includes(sentinel)),
-          false,
-          "sentinel tail must be stored in blobs, not sqlite text columns",
-        );
-      } finally {
-        db.close();
-      }
-
-      const sessionStorage = new SessionStorageV3(v3DbPath, blobRootPath);
-      try {
-        const session = await sessionStorage.getSession("session-1");
-        assert.ok(session);
-        assert.equal(
-          session.messages[0]?.text.includes(`${sentinel}:message-tail`),
-          true,
-        );
-        assert.equal(
-          (await sessionStorage.getSessionMessageArtifact("session-1", 1))
-            ?.changedFiles[0]?.diffRows[0]?.rightText,
-          `${sentinel}:artifact-diff-tail`,
         );
       } finally {
         sessionStorage.close();

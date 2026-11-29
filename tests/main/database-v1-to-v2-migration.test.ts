@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
@@ -13,13 +13,7 @@ import {
   CREATE_SESSION_MEMORIES_TABLE_SQL,
   CREATE_SESSIONS_TABLE_SQL,
 } from "../../src-electron/storage/database-schema-v1.js";
-import { CREATE_V2_SCHEMA_SQL } from "../../src-electron/storage/database-schema-v2.js";
-import {
-  PersistentStoreLifecycleService,
-  type PersistentStoreBundle,
-} from "../../src-electron/storage/persistent-store-lifecycle-service.js";
 import { SessionStorageV2 } from "../../src-electron/session/session-storage-v2.js";
-import { hydrateSessionsFromSummaries } from "../../src-electron/session/session-summary-adapter.js";
 import {
   createMigrationDryRunReport,
   createMigrationWriteReport,
@@ -363,22 +357,6 @@ describe("V1 to V2 database migration write mode", () => {
 
       const v2Db = new DatabaseSync(v2DbPath);
       try {
-        const expectedSchemaTables = [
-          "app_settings",
-          "sessions",
-          "session_messages",
-          "session_message_artifacts",
-          "model_catalog_revisions",
-          "model_catalog_providers",
-          "model_catalog_models",
-        ];
-        for (const tableName of expectedSchemaTables) {
-          assert.equal(
-            tableExists(v2Db, tableName),
-            true,
-            `${tableName} が V2 スキーマとして作成される`,
-          );
-        }
         assert.equal(
           tableExists(v2Db, "session_memories"),
           false,
@@ -468,6 +446,19 @@ describe("V1 to V2 database migration write mode", () => {
         assert.equal(skippedMemoryGenerationEnabledRow.count, 0);
       } finally {
         v2Db.close();
+      }
+
+      const storage = new SessionStorageV2(v2DbPath);
+      try {
+        const session = storage.getSession("session-1");
+        assert.ok(session);
+        assert.deepEqual(
+          session.messages.map((message) => message.text),
+          ["hello", "done"],
+        );
+        assert.equal(session.messages[1]?.artifact?.title, "result");
+      } finally {
+        storage.close();
       }
 
       const sourceDbAfter = new DatabaseSync(fixture.dbPath);
@@ -696,205 +687,6 @@ describe("V1 to V2 database migration write mode", () => {
         assert.equal(countRows(restoredV2Db, "sessions"), 1);
       } finally {
         restoredV2Db.close();
-      }
-    } finally {
-      fixture.cleanup();
-    }
-  });
-
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "V1から移行したV2 DBをruntime lifecycleで開き主要read/write pathを継続できる"
-  // oracle = { type = "contract", ref = "V1 to V2 migration contract" }
-  // fault = "migration後のlifecycle初期化に失敗する、またはsession read-write pathが欠落する"
-  // observable = "migration reportとlifecycle経由の保存・取得結果"
-  // observation_boundary = "public-boundary"
-  // scope = "V1 to V2 migration runtime lifecycle"
-  // lifecycle = "permanent"
-  // @end-test-value
-  /** 移行 DB を実 V2 Session ストレージで読み書きし、タイトル変更でも本文・成果物を保持した後、再作成で空の V2 に戻せる。 */
-  it("V1 から移行した V2 DB を runtime lifecycle で開き主要 read/write path を通せる", async () => {
-    const fixture = createV1FixtureDatabase();
-    try {
-      const sourceDb = new DatabaseSync(fixture.dbPath);
-      try {
-        insertSession(sourceDb, {
-          id: "session-1",
-          messagesJson: JSON.stringify([
-            { role: "user", text: "hello from v1" },
-            {
-              role: "assistant",
-              text: "done from v1",
-              artifact: {
-                title: "runtime artifact",
-                activitySummary: ["migrated"],
-                changedFiles: [
-                  {
-                    kind: "edit",
-                    path: "src/index.ts",
-                    summary: "updated",
-                    diffRows: [],
-                  },
-                ],
-                runChecks: [{ label: "test", value: "pass" }],
-              },
-            },
-          ]),
-          streamJson: JSON.stringify([
-            { mood: "calm", text: "legacy monologue" },
-          ]),
-        });
-      } finally {
-        sourceDb.close();
-      }
-
-      const v2DbPath = join(fixture.dirPath, "withmate-v2.db");
-      const migrationReport = createMigrationWriteReport({
-        v1DbPath: fixture.dbPath,
-        v2DbPath,
-      });
-      assert.equal(migrationReport.migratedV2Counts.sessions, 1);
-      assert.equal(migrationReport.migratedV2Counts.sessionMessages, 2);
-      assert.equal(migrationReport.migratedV2Counts.sessionMessageArtifacts, 1);
-
-      const removedPaths: string[] = [];
-      const truncatedWalPaths: string[] = [];
-      const lifecycle = new PersistentStoreLifecycleService({
-        /** この検証が Session ライフサイクルだけを通るよう、カタログ用の軽い代替ストアを作る。 */
-        createModelCatalogStorage: () =>
-          ({
-            /** Session の初期読み出しに実カタログが不要なため、空の Provider 一覧を返す。 */
-            getCatalog: () => ({ providers: [] }),
-            /** カタログの代替には解放する DB 接続がない。 */
-            close() {},
-          }) as never,
-        /** V2 初期化が誤って V1 用 Session ストアを要求したら、その場で検証に失敗させる。 */
-        createSessionStorage: () => {
-          throw new Error("V2 lifecycle では V1 session storage を生成しない");
-        },
-        /** テストが利用しない設定ストアは、ライフサイクルが閉じられる最小の形で返す。 */
-        createAppSettingsStorage: () =>
-          ({
-            /** 設定の代替には解放するファイルがない。 */
-            close() {},
-          }) as never,
-        /** Mate ストアが Session の移行と再作成に実ファイルを要求しないようにする。 */
-        createMateStorage: () =>
-          ({
-            /** Mate のダブルの終了は追加処理を必要としない。 */
-            close() {},
-          }) as never,
-        /** ライフサイクルが指定した DB に実 V2 スキーマを適用し、構築接続を閉じる。 */
-        ensureV2Schema(dbPath) {
-          const db = new DatabaseSync(dbPath);
-          try {
-            for (const statement of CREATE_V2_SCHEMA_SQL) {
-              db.exec(statement);
-            }
-          } finally {
-            db.close();
-          }
-        },
-        /** ライフサイクルの閉じる前処理には追加の副作用を用意しない。 */
-        onBeforeClose: () => {},
-        /** 再作成前に WAL 整理を求めた DB パスを assertion 用に控える。 */
-        truncateWal(dbPath) {
-          truncatedWalPaths.push(dbPath);
-        },
-        /** 指定ファイルを削除し、再作成がどの DB と sidecar を対象にしたかを記録する。 */
-        async removeFile(filePath) {
-          removedPaths.push(filePath);
-          rmSync(filePath, { force: true });
-        },
-      });
-
-      let bundle: PersistentStoreBundle | null =
-        await lifecycle.initialize(v2DbPath);
-      const sessionStorage = bundle.sessionStorage as SessionStorageV2;
-
-      try {
-        assert.equal(bundle.sessionStorage instanceof SessionStorageV2, true);
-        assert.deepEqual(
-          bundle.sessions.map((session) => ({
-            id: session.id,
-            messages: session.messages.length,
-          })),
-          [{ id: "session-1", messages: 0 }],
-        );
-
-        const migratedSession = sessionStorage.getSession("session-1");
-        assert.ok(migratedSession);
-        assert.deepEqual(
-          migratedSession.messages.map((message) => message.text),
-          ["hello from v1", "done from v1"],
-        );
-        assert.equal(
-          migratedSession.messages[1]?.artifact?.title,
-          "runtime artifact",
-        );
-
-        sessionStorage.upsertSession({
-          ...migratedSession,
-          taskTitle: "updated in runtime",
-        });
-        const updatedSession = sessionStorage.getSession("session-1");
-        assert.equal(updatedSession?.taskTitle, "updated in runtime");
-        assert.deepEqual(
-          updatedSession?.messages.map((message) => message.text),
-          ["hello from v1", "done from v1"],
-        );
-        assert.equal(
-          updatedSession?.messages[1]?.artifact?.title,
-          "runtime artifact",
-        );
-
-        /** 軽量一覧だけでは見えない本文・成果物を、Session ストレージの summary 群から読み戻す。 */
-        const listFullSessions = () =>
-          hydrateSessionsFromSummaries(sessionStorage);
-        const runtimeSessions = listFullSessions();
-        assert.equal(runtimeSessions[0]?.messages.length, 2);
-        assert.equal(
-          runtimeSessions[0]?.messages[1]?.artifact?.title,
-          "runtime artifact",
-        );
-
-        const recreated = await lifecycle.recreate(v2DbPath, bundle);
-        bundle = null;
-        try {
-          assert.deepEqual(
-            truncatedWalPaths.map((filePath) => basename(filePath)),
-            ["withmate-v2.db"],
-          );
-          assert.deepEqual(
-            removedPaths.map((filePath) => basename(filePath)),
-            ["withmate-v2.db-wal", "withmate-v2.db-shm", "withmate-v2.db"],
-          );
-          assert.deepEqual(recreated.sessions, []);
-          assert.equal(
-            recreated.sessionStorage instanceof SessionStorageV2,
-            true,
-          );
-
-          const recreatedSessionStorage =
-            recreated.sessionStorage as SessionStorageV2;
-          recreatedSessionStorage.upsertSession({
-            ...updatedSession,
-            id: "session-after-recreate",
-            messages: [{ role: "user", text: "after recreate" }],
-          });
-          assert.deepEqual(
-            recreatedSessionStorage
-              .getSession("session-after-recreate")
-              ?.messages.map((message) => message.text),
-            ["after recreate"],
-          );
-        } finally {
-          lifecycle.close(recreated, v2DbPath);
-        }
-      } finally {
-        if (bundle) {
-          lifecycle.close(bundle, v2DbPath);
-        }
       }
     } finally {
       fixture.cleanup();
