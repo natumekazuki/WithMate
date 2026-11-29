@@ -268,18 +268,20 @@ export class SessionManagementApplication {
         context.assertCurrent();
         return {
           ok: true,
-          catalog,
-          ...(orchestration
-            ? { actorOrchestrationAllowed: orchestration.actorAllowed }
-            : {}),
-          options: catalog.providers.map((provider) => ({
-            provider: provider.id,
-            ...(orchestration
-              ? {
+          // 公開済みクライアントは応答直下と options の未知フィールドを拒む。拡張可能な catalog 内だけに参加設定を載せる。
+          catalog: orchestration
+            ? {
+                ...catalog,
+                actorOrchestrationAllowed: orchestration.actorAllowed,
+                providers: catalog.providers.map((provider) => ({
+                  ...provider,
                   orchestrationAllowed:
                     orchestration.providers[provider.id]?.allowed,
-                }
-              : {}),
+                })),
+              }
+            : catalog,
+          options: catalog.providers.map((provider) => ({
+            provider: provider.id,
             approvalModes: getSessionApprovalChoices(
               orchestration?.providers[provider.id]?.autoReviewBlocked,
             ),

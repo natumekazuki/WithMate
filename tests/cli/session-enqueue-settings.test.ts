@@ -719,11 +719,24 @@ test("orchestration uses the live settings of both parties only when dispatch ru
       const catalog = await parent(transport, "get_catalog", {
         provider: "claude",
       });
-      assert.equal(catalog.actorOrchestrationAllowed, blocked !== "codex");
+      // preview の厳密な応答境界を変えず、拡張可能なモデルカタログだけに新規メタデータを返す。
+      assert.deepEqual(Object.keys(catalog).sort(), [
+        "catalog",
+        "ok",
+        "options",
+      ]);
+      const discovery = catalog.catalog as {
+        actorOrchestrationAllowed: boolean;
+        providers: { orchestrationAllowed: boolean }[];
+      };
+      assert.equal(discovery.actorOrchestrationAllowed, blocked !== "codex");
       assert.equal(
-        (catalog.options as { orchestrationAllowed: boolean }[])[0]
-          .orchestrationAllowed,
+        discovery.providers[0].orchestrationAllowed,
         blocked !== "claude",
+      );
+      assert.deepEqual(
+        Object.keys((catalog.options as Record<string, unknown>[])[0]).sort(),
+        ["approvalModes", "provider", "reviewers", "sandboxModes"],
       );
       const child = await parent(transport, "create_child", {
         requestId: randomUUID(),
