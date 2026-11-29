@@ -70,6 +70,28 @@
   background: var(--surface-strong);
 }
 
+.local-pr-app .local-pr-icon-control {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+}
+.local-pr-icon-control > svg {
+  width: 17px;
+  height: 17px;
+}
+.local-pr-app summary.local-pr-icon-control {
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.local-pr-app summary.local-pr-icon-control:is(:hover, [aria-expanded="true"]),
+.local-pr-app details[open] > summary.local-pr-icon-control {
+  background: var(--surface-strong);
+}
+
 .local-pr-app :focus-visible {
   outline: 2px solid var(--local-pr-focus);
   outline-offset: 1px;
@@ -189,6 +211,15 @@
 .local-pr-list-toolbar {
   padding: 9px;
 }
+.local-pr-repository-filter select {
+  width: 100%;
+  min-width: 0;
+}
+.local-pr-list-repo {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 .local-pr-list-toolbar .session-file-preview-actions {
   margin-inline-start: auto;
@@ -236,11 +267,12 @@
 }
 
 .local-pr-header {
+  flex-direction: column;
+  align-items: stretch;
   padding: 14px var(--local-pr-inset) 10px;
 }
 
 .local-pr-heading {
-  flex: 1 1 15rem;
   min-width: 0;
 }
 .local-pr-id {
@@ -265,17 +297,8 @@
   stroke: currentColor;
   stroke-width: 1.5;
 }
-.local-pr-header label {
-  flex: 0 1 auto;
-  flex-direction: row;
-  align-items: center;
-  color: var(--muted);
-  font-size: 0.79rem;
-  gap: 8px;
-}
-
 .local-pr-pr-meta,
-.local-pr-submission-status {
+.local-pr-review-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -288,8 +311,27 @@
 .local-pr-pr-meta code {
   min-width: 0;
 }
-.local-pr-submission-status {
-  margin-block: 12px 6px;
+.local-pr-repo {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.local-pr-review-bar {
+  position: relative;
+}
+.local-pr-review-details {
+  margin-inline-start: auto;
+}
+.local-pr-review-details-content {
+  position: absolute;
+  z-index: 3;
+  inset-inline-end: 0;
+  width: min(30rem, 100%);
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-deep);
+  box-shadow: 0 4px 14px #0003;
 }
 .local-pr-status {
   display: inline-flex;
@@ -392,27 +434,6 @@
   justify-self: start;
 }
 
-.local-pr-overview-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) clamp(13rem, 22vw, 17.5rem);
-  gap: clamp(18px, 2.5vw, 38px);
-  align-items: start;
-}
-
-.local-pr-overview-content,
-.local-pr-submission {
-  min-width: 0;
-}
-.local-pr-overview-content > section:first-child {
-  max-width: 78ch;
-}
-.local-pr-submission {
-  padding: 13px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--surface-deep);
-}
-
 .local-pr-section-heading,
 .local-pr-description-toolbar,
 .local-pr-file-toolbar {
@@ -424,8 +445,7 @@
   margin-bottom: 10px;
 }
 
-.local-pr-conversation,
-.local-pr-version-details {
+.local-pr-conversation {
   margin-top: 18px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
@@ -462,16 +482,12 @@
 .local-pr-description-editor > button {
   margin-top: 6px;
 }
-.local-pr-submit-version,
 .local-pr-draft {
   margin-top: 16px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
 }
 
-.local-pr-submit-version h3 {
-  margin-bottom: 6px;
-}
 .local-pr-definition-file > summary {
   width: fit-content;
   color: var(--ink);
@@ -544,6 +560,8 @@
   overflow: auto;
 }
 .local-pr-comment-body-field {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-height: 7rem;
 }
@@ -669,11 +687,7 @@
 .local-pr-revision-range {
   margin-inline-start: auto;
 }
-.local-pr-check-definition {
-  display: grid;
-  min-width: 0;
-}
-.local-pr-check-definition > code {
+.local-pr-definition-file > code {
   color: var(--muted);
   font-size: 0.78rem;
 }
@@ -852,13 +866,6 @@
   padding: 10px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-@media (max-width: 1020px) {
-  .local-pr-overview-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 14px;
-  }
 }
 
 @media (max-width: 900px) {

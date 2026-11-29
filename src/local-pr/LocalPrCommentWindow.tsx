@@ -188,9 +188,9 @@ function CommentForm({
           {location.anchor ? formatAnchor(location.anchor) : "Pull Request"}
         </p>
       </header>
-      <label className="local-pr-comment-body-field">
-        Comment
+      <div className="local-pr-comment-body-field">
         <textarea
+          aria-label="Comment"
           autoFocus
           required
           maxLength={20000}
@@ -198,13 +198,14 @@ function CommentForm({
           disabled={busy || !!pending}
           onChange={(event) => setBody(event.target.value)}
         />
-      </label>
+      </div>
       {
         <>
           <div className="local-pr-comment-recipient">
             <label>
-              Find Session
               <input
+                aria-label="Find Session"
+                placeholder="Find Session"
                 value={query}
                 maxLength={300}
                 disabled={busy || !!pending}
@@ -212,8 +213,8 @@ function CommentForm({
               />
             </label>
             <label>
-              Send to Session
               <select
+                aria-label="Send to Session"
                 value={selected}
                 disabled={!choices || busy || !!pending}
                 onChange={(event) => {

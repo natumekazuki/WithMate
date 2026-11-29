@@ -419,11 +419,16 @@ export type LocalPrWindowApi = {
     target: string,
   ): Promise<import("../window/withmate-window-types.js").OpenPathResult>;
   /** 添付画像を分割取得する前に、サイズや版などの情報を調べる。 */
-  inspectImage(target: string, prId?: string): Promise<SessionFileDescriptor>;
+  inspectImage(
+    target: string,
+    prId?: string,
+    commentId?: string,
+  ): Promise<SessionFileDescriptor>;
   /** 添付画像の必要な部分だけを、事前に調べた版に対して取得する。 */
   readImageChunk(
     request: Omit<SessionImageChunkRequest, "sessionId" | "baseResource"> & {
       prId?: string;
+      commentId?: string;
     },
   ): Promise<SessionFileChunkResult>;
   /** 同じウィンドウで表示するPRの変更を購読し、解除関数を返す。 */

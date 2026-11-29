@@ -6,6 +6,7 @@ import {
   extractLocalMarkdownImagePaths,
   isSupportedComposerImagePath,
 } from "../../src-shared/files/composer-image-reference.js";
+import { findLocalPrCommentImages } from "../../src-shared/local-pr/local-pr-comment-images.js";
 import { detectLocalImageResource } from "../files/session-file-explorer-service.js";
 import { resolveOpenPathTarget } from "../files/open-path.js";
 
@@ -108,6 +109,7 @@ export async function authorizeLocalPrImage(
     | { picked: ReadonlySet<string> }
     | {
         description: string;
+        comment?: boolean;
         authorCrewDirectory?: string;
         allowLegacy: () => Promise<boolean>;
       },
@@ -119,10 +121,15 @@ export async function authorizeLocalPrImage(
   const candidates =
     "picked" in attachment
       ? [...attachment.picked]
-      : extractLocalMarkdownImagePaths(
-          attachment.description,
-          process.platform !== "win32",
-        );
+      : attachment.comment
+        ? findLocalPrCommentImages(
+            attachment.description,
+            process.platform !== "win32",
+          ).map(({ path }) => path)
+        : extractLocalMarkdownImagePaths(
+            attachment.description,
+            process.platform !== "win32",
+          );
   if (
     !candidates.some(
       (item) => path.isAbsolute(item) && path.relative(item, imagePath) === "",

@@ -1479,8 +1479,8 @@ const localPrWindowService: LocalPrWindowService<LocalPrRepository> =
       requireWindowEntryLoader().loadLocalPrEntry(window, commentEditor, prId),
     application: localPrApplication,
     attachmentsUserData: fixedUserDataPath,
-    /** 添付の分割読み取りでは保存済みの本文だけを照合し、Git を呼ばない。 */
-    readAttachmentDescription: async (prId) => {
+    /** 添付を現在の PR の保存済み説明か、指定された公開コメントと照合する。 */
+    readAttachmentText: async (prId, commentId) => {
       const owner = requireActivePersistentStoreOwnerForFactory(
         "PR image attachment",
       );
@@ -1489,7 +1489,13 @@ const localPrWindowService: LocalPrWindowService<LocalPrRepository> =
         prId,
         false,
       );
-      const createdBy = pr?.summary.createdBy;
+      assertPersistentStoreOwnerIsActive(owner, "PR image attachment");
+      if (!pr) return null;
+      const comment = commentId
+        ? pr.comments.find((item) => item.id === commentId && !item.draft)
+        : undefined;
+      if (commentId && !comment) return null;
+      const createdBy = comment?.author ?? pr.summary.createdBy;
       const author = createdBy?.kind === "user" ? undefined : createdBy;
       const mainId =
         author?.kind === "auxiliary" ? author.mainSessionId : author?.sessionId;
@@ -1497,13 +1503,12 @@ const localPrWindowService: LocalPrWindowService<LocalPrRepository> =
         ? await owner.sessionStorage.getSessionSummary?.(mainId)
         : undefined;
       assertPersistentStoreOwnerIsActive(owner, "PR image attachment");
-      if (!pr) return null;
       const incarnationId =
         author?.kind === "auxiliary"
           ? author.mainIncarnationId
           : author?.incarnationId;
       return {
-        description: pr.summary.description,
+        text: comment?.body ?? pr.summary.description,
         repositoryId: pr.repositoryId,
         authorCrewDirectory:
           main && getSessionIncarnationId(main) === incarnationId

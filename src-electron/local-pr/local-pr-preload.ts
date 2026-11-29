@@ -26,8 +26,8 @@ contextBridge.exposeInMainWorld("withmateLocalPr", {
   openAttachment: (target) =>
     ipcRenderer.invoke(LOCAL_PR_OPEN_ATTACHMENT, target),
   /** 添付画像のサイズ・種別を取得する要求を Main に送る。 */
-  inspectImage: (target, prId) =>
-    ipcRenderer.invoke(LOCAL_PR_INSPECT_IMAGE, { target, prId }),
+  inspectImage: (target, prId, commentId) =>
+    ipcRenderer.invoke(LOCAL_PR_INSPECT_IMAGE, { target, prId, commentId }),
   /** 大きい画像を一括で渡さず、指定された範囲の読み取りを要求する。 */
   readImageChunk: (request) =>
     ipcRenderer.invoke(LOCAL_PR_READ_IMAGE_CHUNK, request),

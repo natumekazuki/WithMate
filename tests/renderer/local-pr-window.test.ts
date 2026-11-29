@@ -145,6 +145,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   let fail = false;
   let reads = 0;
   const merges: unknown[] = [];
+  const submissions: Array<LocalPrInput<"pr_submit">> = [];
+  let sourceCommit = sha;
   const editors: Array<LocalPrInput<"open_comment_editor">> = [];
   const links: Array<LocalPrInput<"open_comment_session">> = [];
   let picked = 0;
@@ -167,6 +169,10 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       await new Promise<void>((resolve) => {
         finishMerge = resolve;
       });
+      return { ok: true, data: detail };
+    }
+    if (operation === "pr_submit") {
+      submissions.push(localPrGuiInput.pr_submit.parse(input));
       return { ok: true, data: detail };
     }
     if (operation === "pr_get") reads += 1;
@@ -242,7 +248,17 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       };
     }
     if (operation === "pr_branches")
-      return { ok: true, data: { branches: [], head: null, headBranch: null } };
+      return {
+        ok: true,
+        data: {
+          branches: [
+            { ref: detail.sourceBranch, commit: sourceCommit },
+            { ref: detail.targetBranch, commit: detail.currentTargetCommit },
+          ],
+          head: sourceCommit,
+          headBranch: detail.sourceBranch,
+        },
+      };
     if (operation === "session_choices") {
       const request = input as { query?: string; offset?: number };
       const entries = Array.from({ length: 51 }, (_, index) => ({
@@ -323,16 +339,19 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       items.forEach((item) => item.click());
     });
     assert.equal(reads, 2);
+    const repoFilter = first.querySelector<HTMLSelectElement>(
+      "select[aria-label='Repository']",
+    );
+    assert.equal(repoFilter?.options[1]?.textContent, "repo");
+    assert.equal(repoFilter?.options[1]?.value, detail.repositoryId);
     assert.equal(
       first.querySelector(".local-pr-pr-meta .local-pr-status")?.textContent,
       "Open",
     );
     assert.equal(
-      first.querySelector(".local-pr-pr-meta code")?.textContent,
+      first.querySelector("[title='refs/heads/my-feature → refs/heads/main']")
+        ?.textContent,
       "my-feature → main",
-    );
-    assert.ok(
-      first.querySelector("[title='refs/heads/my-feature → refs/heads/main']"),
     );
     assert.equal(
       first.querySelector(".local-pr-description h3")?.textContent,
@@ -375,7 +394,9 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     /** 最初のウィンドウの、表示名が合うボタンを取得する。 */
     const button = (name: string) => {
       const found = Array.from(first.querySelectorAll("button")).find(
-        (item) => item.textContent?.trim() === name,
+        (item) =>
+          (item.getAttribute("aria-label") ?? item.textContent?.trim()) ===
+          name,
       );
       assert.ok(found, name);
       return found;
@@ -441,7 +462,20 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     await act(async () => {
       button("Checks").click();
     });
-    assert.match(first.textContent ?? "", /Definition: Not Configured/);
+    assert.match(
+      first.textContent ?? "",
+      /\.withmate\/ci\.yml · Not Configured/,
+    );
+    const definitionDetails = first.querySelector<HTMLDetailsElement>(
+      ".local-pr-definition-file",
+    );
+    assert.ok(definitionDetails);
+    await act(async () => definitionDetails.querySelector("summary")?.click());
+    assert.equal(definitionDetails.open, true);
+    assert.equal(
+      definitionDetails.querySelector(":scope > code")?.textContent,
+      sha,
+    );
     const formatted = new Intl.DateTimeFormat("en", {
       dateStyle: "medium",
       timeStyle: "short",
@@ -541,8 +575,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     });
     assert.equal(reads, 7);
 
-    await act(async () => button("Overview").click());
-    assert.equal(button("Merge").disabled, true);
+    assert.equal(button("Approve").disabled, false);
     detail.approval = {
       prId: detail.id,
       version: 1,
@@ -559,7 +592,6 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     assert.equal(merge.getAttribute("aria-busy"), "true");
     assert.ok(merge.disabled);
     assert.ok(merge.querySelector(".button-content-spinner"));
-    assert.equal(button("Approve").getAttribute("aria-busy"), "false");
     assert.ok(finishMerge);
     await act(async () => finishMerge?.());
     assert.equal(merge.getAttribute("aria-busy"), "false");
@@ -567,6 +599,36 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       { prId: detail.id, version: 1, headCommit: sha, targetCommit: sha },
     ]);
     assert.doesNotMatch(first.textContent ?? "", /Confirm Merge/);
+    detail.currentTargetCommit = "c".repeat(40);
+    await act(async () => listeners.forEach((listener) => listener()));
+    assert.match(first.textContent ?? "", /Target Branch Has Changed/);
+    assert.ok(
+      !Array.from(first.querySelectorAll("button")).some(
+        (item) =>
+          ["Approve", "Merge", "Submit New Changes"].includes(
+            item.textContent?.trim() ?? "",
+          ) && !item.disabled,
+      ),
+    );
+    await act(async () => button("Resubmit Reviewed Changes").click());
+    sourceCommit = "d".repeat(40);
+    await act(async () => listeners.forEach((listener) => listener()));
+    await act(async () => button("Changes").click());
+    await act(async () => button("Submit New Changes").click());
+    assert.deepEqual(submissions, [
+      {
+        prId: detail.id,
+        expectedVersion: 1,
+        headCommit: sha,
+        expectedTargetCommit: detail.currentTargetCommit,
+      },
+      {
+        prId: detail.id,
+        expectedVersion: 1,
+        headCommit: sourceCommit,
+        expectedTargetCommit: detail.currentTargetCommit,
+      },
+    ]);
     detail.state = "merged";
     detail.currentTargetCommit = detail.mergedCommit = "b".repeat(40);
     await act(async () => {

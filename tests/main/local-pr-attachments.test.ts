@@ -94,6 +94,24 @@ test("a saved PR can show images from its author's Crew Folder without a viewing
     directory,
   );
   assert.deepEqual(Buffer.from(chunk.data), bytes);
+  const comment = {
+    ...attachment,
+    comment: true,
+    description: [
+      formatMarkdownImageReference(screenshot),
+      `\`${formatMarkdownImageReference(unlisted)}\``,
+      "\`\`\`md",
+      formatMarkdownImageReference(aliased),
+      "\`\`\`",
+    ].join("\n"),
+  };
+  assert.equal(await authorizeLocalPrImage(root, target, comment), directory);
+  for (const example of [unlisted, aliased]) {
+    await assert.rejects(
+      () => authorizeLocalPrImage(root, pathToFileURL(example).href, comment),
+      /not attached/,
+    );
+  }
   await assert.rejects(
     () => authorizeLocalPrImage(root, pathToFileURL(unlisted).href, attachment),
     /not attached/,
