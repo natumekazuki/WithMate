@@ -10,6 +10,7 @@ import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 
 import { MessageRichText } from "../ui/markdown/MessageRichText.js";
@@ -38,6 +39,7 @@ import type {
   FileRootGitDiffScope,
 } from "../../src-shared/file-explorer/file-explorer-contract.js";
 import {
+  areSessionFileResourcesEqual,
   getSessionFileResourceDisplayPath,
   isSessionFileGitCommitResource,
 } from "../../src-shared/file-explorer/file-explorer-contract.js";
@@ -327,6 +329,10 @@ type VirtualizedTextContentProps = {
   currentMatchIndex: number;
   variant?: "text" | "diff";
   syntaxTokens?: PreviewSyntaxToken[][] | null;
+  surfaceRef?: RefObject<HTMLDivElement | null>;
+  scrollToMatch?: boolean;
+  pendingScrollRef?: RefObject<{ top: number; left: number } | null>;
+  waitingForFormatting?: boolean;
 };
 
 /** 行内の検索一致に全文での順位を持たせ、現在位置と照合できるようにする。 */
@@ -456,6 +462,10 @@ function VirtualizedTextContent({
   currentMatchIndex,
   variant = "text",
   syntaxTokens = null,
+  surfaceRef,
+  scrollToMatch = true,
+  pendingScrollRef,
+  waitingForFormatting = false,
 }: VirtualizedTextContentProps) {
   const lines = useMemo(() => splitPreviewLines(text), [text]);
   const matchesByLine = useMemo(() => {
@@ -468,7 +478,8 @@ function VirtualizedTextContent({
     return grouped;
   }, [matches]);
   const targetLine = matches[currentMatchIndex]?.lineIndex ?? null;
-  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const localScrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = surfaceRef ?? localScrollRef;
   const virtualizer = useVirtualizer({
     count: lines.length,
     /** テキストの仮想行を表示するスクロール要素を返す。 */
@@ -479,11 +490,34 @@ function VirtualizedTextContent({
     useFlushSync: false,
   });
 
+  useLayoutEffect(() => {
+    const surface = scrollRef.current;
+    const position = pendingScrollRef?.current;
+    if (!surface || !pendingScrollRef || !position || waitingForFormatting) {
+      return;
+    }
+    pendingScrollRef.current = null;
+    surface.scrollLeft = position.left;
+    if (position.top >= surface.scrollHeight - surface.clientHeight) {
+      // 行の実測で高さが変わっても最終行に合わせる。
+      virtualizer.scrollToIndex(lines.length - 1, { align: "end" });
+    } else {
+      virtualizer.scrollToOffset(position.top);
+    }
+  }, [
+    lines.length,
+    pendingScrollRef,
+    scrollRef,
+    text,
+    virtualizer,
+    waitingForFormatting,
+  ]);
+
   useEffect(() => {
-    if (targetLine !== null) {
+    if (scrollToMatch && targetLine !== null) {
       virtualizer.scrollToIndex(targetLine, { align: "center" });
     }
-  }, [targetLine, virtualizer]);
+  }, [scrollToMatch, targetLine, virtualizer]);
 
   return (
     <SelectionTextActionSurface
@@ -716,9 +750,10 @@ export function SessionFilePreview({
   diffAvailabilityMessage = "",
 }: SessionFilePreviewProps) {
   const targetRef = useRef({ source: sourceRequest, resource: sourceRequest });
-  if (targetRef.current.source !== sourceRequest) {
+  if (!areSessionFileResourcesEqual(targetRef.current.source, sourceRequest)) {
     targetRef.current = { source: sourceRequest, resource: sourceRequest };
   }
+  const source = targetRef.current.source;
   const request = targetRef.current.resource;
   const fileObjectCopyAvailable =
     api?.isSessionFileObjectCopyAvailable?.() ?? false;
@@ -775,7 +810,9 @@ export function SessionFilePreview({
   const [busyAction, setBusyAction] = useState<PreviewAction | null>(null);
   const actionRevisionRef = useRef(0);
   const busyActionRef = useRef<PreviewAction | null>(null);
-  const markdownSurfaceRef = useRef<HTMLDivElement | null>(null);
+  const contentScrollRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrollRef = useRef<{ top: number; left: number } | null>(null);
+  const [scrollToFindMatch, setScrollToFindMatch] = useState(true);
   const pdfPreviewRef = useRef<PdfFilePreviewHandle>(null);
   const [pdfActionsContainer, setPdfActionsContainer] =
     useState<HTMLSpanElement | null>(null);
@@ -862,21 +899,26 @@ export function SessionFilePreview({
   );
 
   useEffect(() => {
+    setEncoding("auto");
+    setMarkdownMode("preview");
+    setStructuredTextMode("formatted");
+    setFindOpen(false);
+    setFindQuery("");
+    setCurrentMatch(0);
+    pendingScrollRef.current = null;
+    setScrollToFindMatch(true);
+  }, [source]);
+
+  useEffect(() => {
     const revision = loadRevisionRef.current + 1;
     loadRevisionRef.current = revision;
     activePreviewAccumulatorRef.current?.release();
     activePreviewAccumulatorRef.current = null;
     setLoadState({ status: "inspecting" });
-    setEncoding("auto");
-    setMarkdownMode("preview");
-    setStructuredTextMode("formatted");
     setStructuredTextProjection({ status: "idle" });
     setImageObjectUrl("");
     setFeedback("");
     setCopyFeedback(null);
-    setFindOpen(false);
-    setFindQuery("");
-    setCurrentMatch(0);
     actionRevisionRef.current += 1;
     busyActionRef.current = null;
     setBusyAction(null);
@@ -932,7 +974,7 @@ export function SessionFilePreview({
       activePreviewAccumulatorRef.current?.release();
       activePreviewAccumulatorRef.current = null;
     };
-  }, [api, loadDescriptor, reloadRevision, sourceRequest]);
+  }, [api, loadDescriptor, reloadRevision, source]);
 
   const descriptor =
     loadState.status === "inspecting" || loadState.status === "error"
@@ -985,7 +1027,6 @@ export function SessionFilePreview({
       return;
     }
     let current = true;
-    setStructuredTextMode("formatted");
     setStructuredTextProjection({ status: "loading" });
     void projectStructuredText(decodedText, structuredTextFormat)
       .then((projection) => {
@@ -1051,6 +1092,25 @@ export function SessionFilePreview({
     : currentStructuredTextError
       ? currentStructuredTextError.rawTokens
       : null;
+
+  const waitingForFormatting =
+    structuredTextEligible &&
+    structuredTextMode === "formatted" &&
+    !currentStructuredTextProjection &&
+    !currentStructuredTextError;
+  useLayoutEffect(() => {
+    const position = pendingScrollRef.current;
+    if (!loaded || !position || previewKind === "text") {
+      return;
+    }
+    const surface = contentScrollRef.current;
+    if (surface) {
+      // 新しい本文のスクロール範囲を超えた分はブラウザーが末尾に丸める。
+      surface.scrollTop = position.top;
+      surface.scrollLeft = position.left;
+    }
+    pendingScrollRef.current = null;
+  }, [loaded, previewKind]);
   const textLines = useMemo(
     () => splitPreviewLines(displayedText),
     [displayedText],
@@ -1061,12 +1121,8 @@ export function SessionFilePreview({
   );
 
   useEffect(() => {
-    setCurrentMatch(0);
-  }, [findQuery, request]);
-
-  useEffect(() => {
     const container =
-      markdownSurfaceRef.current?.querySelector<HTMLElement>(
+      contentScrollRef.current?.querySelector<HTMLElement>(
         ".session-file-markdown",
       ) ?? null;
     if (!container || markdownMode !== "preview" || !isRichPreview) {
@@ -1078,7 +1134,7 @@ export function SessionFilePreview({
       setRenderedMarkdownMatchCount(0);
       return;
     }
-    /** リッチ表示の本文を検索用に索引化する。本文が変化したときだけ一致の選択位置を先頭へ戻す。 */
+    /** リッチ表示を索引化し、Reload 中は現在の検索結果を維持する。 */
     const rebuildIndex = () => {
       const index = createRenderedTextSearchIndex(
         container,
@@ -1090,8 +1146,9 @@ export function SessionFilePreview({
           ),
       );
       if (
+        scrollToFindMatch &&
         renderedMarkdownIndexRef.current?.normalizedText !==
-        index.normalizedText
+          index.normalizedText
       ) {
         setCurrentMatch(0);
       }
@@ -1106,7 +1163,13 @@ export function SessionFilePreview({
       subtree: true,
     });
     return () => observer.disconnect();
-  }, [decodedText, isRichPreview, markdownMode, previewKind]);
+  }, [
+    decodedText,
+    isRichPreview,
+    markdownMode,
+    previewKind,
+    scrollToFindMatch,
+  ]);
 
   useLayoutEffect(() => {
     const index = renderedMarkdownIndexRef.current;
@@ -1125,12 +1188,6 @@ export function SessionFilePreview({
     currentMatch,
     activeFindMatchCount,
   );
-
-  useEffect(() => {
-    setCurrentMatch((current) =>
-      clampFindMatchIndex(current, activeFindMatchCount),
-    );
-  }, [activeFindMatchCount]);
 
   useLayoutEffect(() => {
     if (!findOpen || markdownMode !== "preview" || !isRichPreview) {
@@ -1152,7 +1209,9 @@ export function SessionFilePreview({
       resolvedMatches,
       resolvedCurrentMatch,
     );
-    scrollRenderedTextMatchIntoView(resolvedCurrentMatch);
+    if (scrollToFindMatch) {
+      scrollRenderedTextMatchIntoView(resolvedCurrentMatch);
+    }
     return () => clearRenderedTextHighlights(document);
   }, [
     activeCurrentMatch,
@@ -1161,6 +1220,7 @@ export function SessionFilePreview({
     isRichPreview,
     markdownMode,
     renderedMarkdownIndexRevision,
+    scrollToFindMatch,
   ]);
 
   useEffect(() => {
@@ -1186,6 +1246,7 @@ export function SessionFilePreview({
     if (previewKind === "html") {
       setMarkdownMode("source");
     }
+    setScrollToFindMatch(true);
     setFindOpen(true);
     setFeedback("");
   };
@@ -1216,6 +1277,7 @@ export function SessionFilePreview({
 
   const navigateMatch = useCallback(
     (direction: 1 | -1) => {
+      setScrollToFindMatch(true);
       if (isRichPreview && markdownMode === "preview") {
         const matches = renderedMarkdownMatchesRef.current;
         const index = renderedMarkdownIndexRef.current;
@@ -1569,11 +1631,13 @@ export function SessionFilePreview({
             <select
               aria-label="Text encoding"
               value={encoding}
-              onChange={(event) =>
+              onChange={(event) => {
+                setScrollToFindMatch(true);
+                setStructuredTextMode("formatted");
                 setEncoding(
                   event.currentTarget.value as SessionFileEncodingSelection,
-                )
-              }
+                );
+              }}
             >
               {ENCODING_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -1593,6 +1657,7 @@ export function SessionFilePreview({
                 className={markdownMode === "preview" ? "is-active" : ""}
                 aria-pressed={markdownMode === "preview"}
                 onClick={() => {
+                  setScrollToFindMatch(true);
                   if (previewKind === "html") {
                     setFindOpen(false);
                   }
@@ -1605,7 +1670,10 @@ export function SessionFilePreview({
                 type="button"
                 className={markdownMode === "source" ? "is-active" : ""}
                 aria-pressed={markdownMode === "source"}
-                onClick={() => setMarkdownMode("source")}
+                onClick={() => {
+                  setScrollToFindMatch(true);
+                  setMarkdownMode("source");
+                }}
               >
                 Source
               </button>
@@ -1718,6 +1786,15 @@ export function SessionFilePreview({
               if (contentLoading || reloadPending || busyAction) {
                 return;
               }
+              const surface = contentScrollRef.current;
+              if (surface) {
+                pendingScrollRef.current = {
+                  top: surface.scrollTop,
+                  left: surface.scrollLeft,
+                };
+                setScrollToFindMatch(false);
+                setCurrentMatch(activeCurrentMatch);
+              }
               setReloadPending(true);
               setReloadRevision((current) => current + 1);
             }}
@@ -1787,7 +1864,11 @@ export function SessionFilePreview({
           query={findQuery}
           currentMatch={activeCurrentMatch}
           matchCount={activeFindMatchCount}
-          onQueryChange={setFindQuery}
+          onQueryChange={(query) => {
+            setCurrentMatch(0);
+            setScrollToFindMatch(true);
+            setFindQuery(query);
+          }}
           onPrevious={() => navigateMatch(-1)}
           onNext={() => navigateMatch(1)}
           onClose={() => setFindOpen(false)}
@@ -1938,6 +2019,10 @@ export function SessionFilePreview({
           matches={findMatches}
           currentMatchIndex={activeCurrentMatch}
           syntaxTokens={displayedSyntaxTokens}
+          surfaceRef={contentScrollRef}
+          scrollToMatch={scrollToFindMatch}
+          pendingScrollRef={pendingScrollRef}
+          waitingForFormatting={waitingForFormatting}
         />
       ) : null}
       {loadState.status === "ready" && loaded && isDocumentPreview ? (
@@ -1956,7 +2041,7 @@ export function SessionFilePreview({
               className="session-file-markdown-scroll"
               onCopyText={onCopyText}
               onQuoteText={onQuoteText}
-              surfaceRef={markdownSurfaceRef}
+              surfaceRef={contentScrollRef}
             >
               {previewKind === "mermaid" ? (
                 <div className="session-file-markdown session-file-mermaid">
@@ -1985,6 +2070,9 @@ export function SessionFilePreview({
             quoteText={onQuoteText}
             matches={findMatches}
             currentMatchIndex={activeCurrentMatch}
+            surfaceRef={contentScrollRef}
+            scrollToMatch={scrollToFindMatch}
+            pendingScrollRef={pendingScrollRef}
           />
         )
       ) : null}
