@@ -8,15 +8,11 @@ import type {
 import { SessionApprovalService } from "../../src-electron/session/session-approval-service.js";
 import {
   ApprovalReviewInputFence,
-  resolveApprovalReviewerSettings,
   saveApprovalReviewAppSettings,
   WithMateApprovalReviewTurn,
 } from "../../src-electron/session/withmate-approval-review.js";
 import type { ApprovalDecisionSource } from "../../src-electron/providers/provider-runtime.js";
-import {
-  createDefaultAppSettings,
-  DEFAULT_PROVIDER_APP_SETTINGS,
-} from "../../src-shared/settings/provider-settings-state.js";
+import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 
 const source = {
   kind: "main",
@@ -182,123 +178,6 @@ function fixture(
       approvals.resolveLiveApproval(source.sessionId, id, decision),
   };
 }
-
-// @test-value v2
-// kind = "contract"
-// claim = "要求元または審査役の参加OFFに関係なく初回と継続の仲介審査を同じ構成済みReviewerに渡す"
-// oracle = { type = "contract", ref = "docs/design/withmate-auto-review.md#審査会話と履歴の境界" }
-// fault = "参加OFFのどれかで審査を起動または再利用できない、別Reviewerを使う、または利用不能時に自動許可・手動公開する"
-// observable = "起動時に照合したReviewerの組、審査へ到達した要求、承認の結果と出所、手動公開の有無"
-// observation_boundary = "public-boundary"
-// scope = "本番の審査役設定解決、審査Turn、SessionApprovalService"
-// lifecycle = "permanent"
-// distinction = "個々の設定比較だけでは初回・継続で実際に結果が届くことを検証できない"
-// @end-test-value
-/** 参加設定の組を変え、別機能の利用不能と区別して審査Adapterへの到達・結果を観測する。 */
-test("configured reviewer opens and is reused independently of orchestration", async () => {
-  for (const mode of [
-    "source-off",
-    "reviewer-off",
-    "both-off",
-    "disabled",
-    "model-disabled",
-    "model-unavailable",
-    "unconfigured",
-  ] as const) {
-    const settings = createDefaultAppSettings();
-    const selection = {
-      providerId: "codex",
-      model: "review-fixture",
-      reasoningEffort: "high",
-    } as const;
-    settings.withMateAutoReview = mode === "unconfigured" ? null : selection;
-    if (mode === "model-disabled") {
-      settings.modelAvailability.codex = {
-        disabledServiceIds: [],
-        disabledModelIds: [selection.model],
-      };
-    }
-    settings.codingProviderSettings.copilot = {
-      ...DEFAULT_PROVIDER_APP_SETTINGS,
-      enabled: true,
-      orchestrationAllowed: mode !== "both-off" && mode !== "source-off",
-    };
-    settings.codingProviderSettings.codex = {
-      ...DEFAULT_PROVIDER_APP_SETTINGS,
-      enabled: mode !== "disabled",
-      orchestrationAllowed: mode !== "both-off" && mode !== "reviewer-off",
-    };
-    const requests: string[] = [];
-    const reviewers: unknown[] = [];
-    const run = fixture(
-      (prompt) => {
-        requests.push(JSON.parse(prompt).pendingOperation.requestId);
-        return requests.length === 1 ? allow : deny;
-      },
-      undefined,
-      {
-        /** Main と同じ解決処理で許可された審査役の組だけを合成 Adapter に渡す。 */
-        open: async () => {
-          const current = await resolveApprovalReviewerSettings(selection, {
-            /** 保存された選択と両 Provider の設定を返す。 */
-            readSettings: async () => settings,
-            /** 元の Workspace に対する合成カタログを返す。 */
-            resolveCatalog: async () => ({
-              id: "codex",
-              label: "Codex",
-              defaultModelId: selection.model,
-              defaultReasoningEffort: "high",
-              models:
-                mode === "model-unavailable"
-                  ? []
-                  : [
-                      {
-                        id: selection.model,
-                        label: "Review fixture",
-                        reasoningEfforts: ["high"],
-                      },
-                    ],
-            }),
-            /** 別テストで扱う Turn の失効はここでは起こさない。 */
-            policyCurrent: () => true,
-          });
-          reviewers.push(current.withMateAutoReview);
-        },
-      },
-    );
-    const turn = run.run(mode);
-    try {
-      const canReview =
-        mode === "source-off" || mode === "reviewer-off" || mode === "both-off";
-      assert.equal(
-        await turn.wait("first"),
-        canReview ? "approve" : "deny",
-        mode,
-      );
-      if (canReview) assert.equal(await turn.wait("next"), "deny", mode);
-      assert.deepEqual(reviewers, canReview ? [selection] : [], mode);
-      assert.deepEqual(requests, canReview ? ["first", "next"] : [], mode);
-      assert.equal(run.stats.opened, 1);
-      assert.deepEqual(
-        run.sources,
-        canReview
-          ? [
-              ["first", "reviewer"],
-              ["next", "reviewer"],
-            ]
-          : [["first", "blocked"]],
-        mode,
-      );
-      assert.deepEqual(run.publications, []);
-      const manual = turn.wait("user", undefined, false);
-      assert.equal(run.head(), "user");
-      run.manual("user", "approve");
-      assert.equal(await manual, "approve");
-    } finally {
-      turn.close();
-    }
-  }
-});
 
 // @test-value v2
 // kind = "contract"

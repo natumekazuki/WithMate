@@ -169,7 +169,6 @@ import { SessionObservabilityService } from "./session/session-observability-ser
 import { SessionApprovalService } from "./session/session-approval-service.js";
 import {
   ApprovalReviewInputFence,
-  resolveApprovalReviewerSettings,
   saveApprovalReviewAppSettings,
   WithMateApprovalReviewTurn,
   type PendingApprovalReview,
@@ -275,6 +274,7 @@ import {
 import type { CoordinationIdentity } from "../src-shared/coordination/coordination-contract.js";
 import { assertProviderOrchestrationAllowed } from "./settings/provider-orchestration.js";
 import { resolveSessionOrchestrationSource } from "./session/session-orchestration-source.js";
+import { assertModelEnabled } from "../src-shared/settings/model-availability.js";
 import { resolveWorkspaceDirectoryValidationMessage } from "../src-shared/window/workspace-directory-validation.js";
 import type { ChatLayoutPreferenceUpdate } from "../src-shared/settings/chat-layout-preference.js";
 import { discoverSessionSkills } from "./skills/skill-discovery.js";
@@ -1890,19 +1890,36 @@ const startWithMateApprovalReview: StartWithMateApprovalReview = ({
     policyCurrent,
     /** 選択したレビュアーの利用可否とモデル・推論深度を現行設定で確認し、失効していない場合だけアダプターを開く。 */
     open: async (signal) => {
-      const settings = await resolveApprovalReviewerSettings(selection, {
-        /** 審査役の保存設定と利用可否を現在のストアから取得する。 */
-        readSettings: () => requireAppSettingsStorage().getSettings(),
-        /** 選択された審査役のカタログを元の作業場所で解決する。 */
-        resolveCatalog: async () =>
-          (
-            await resolveProviderCatalog(
-              selection.providerId,
-              turn.workspacePath,
-            )
-          ).provider,
-        policyCurrent,
-      });
+      const settings = await requireAppSettingsStorage().getSettings();
+      const current = settings.withMateAutoReview;
+      if (
+        !policyCurrent() ||
+        !getProviderAppSettings(settings, selection.providerId).enabled ||
+        current?.providerId !== selection.providerId ||
+        current.model !== selection.model ||
+        current.reasoningEffort !== selection.reasoningEffort
+      ) {
+        throw new Error("Approval reviewer settings are not current.");
+      }
+      assertModelEnabled(
+        settings.modelAvailability,
+        selection.providerId,
+        selection.model,
+      );
+      const { provider } = await resolveProviderCatalog(
+        selection.providerId,
+        turn.workspacePath,
+      );
+      const model = provider.models.find(({ id }) => id === selection.model);
+      if (
+        provider.id !== selection.providerId ||
+        !model ||
+        (model.reasoningEfforts.length
+          ? !selection.reasoningEffort ||
+            !model.reasoningEfforts.includes(selection.reasoningEffort)
+          : selection.reasoningEffort !== "")
+      )
+        throw new Error("Review model or depth is unavailable.");
       signal.throwIfAborted();
       if (!policyCurrent())
         throw new Error("Approval reviewer settings are not current.");

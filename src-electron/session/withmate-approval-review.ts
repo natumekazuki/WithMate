@@ -6,8 +6,6 @@ import {
   type AppSettings,
 } from "../../src-shared/settings/provider-settings-state.js";
 import type { WithMateAutoReviewSettings } from "../../src-shared/settings/withmate-auto-review.js";
-import { assertModelEnabled } from "../../src-shared/settings/model-availability.js";
-import type { ModelCatalogProvider } from "../../src-shared/settings/model-catalog.js";
 import type { SessionTarget } from "../../src-shared/session/session-management-contract.js";
 import {
   approvalReviewDecisionSchema,
@@ -134,47 +132,6 @@ export type StartWithMateApprovalReview = (input: {
   binding?: ProviderAgentRuntimeBindingProjection | null;
   signal: AbortSignal;
 }) => WithMateApprovalReviewTurn | undefined;
-
-/** 保存済みの審査設定と実際に使用できるモデル・深度を照合し、起動に使う設定を取得する。 */
-export async function resolveApprovalReviewerSettings(
-  selection: WithMateAutoReviewSettings,
-  deps: {
-    /** 起動時の保存済み審査設定とモデルの有効状態を読む。 */
-    readSettings(): AppSettings | Promise<AppSettings>;
-    /** 選択した審査役のモデルと深度を作業場所に対して解決する。 */
-    resolveCatalog(): Promise<ModelCatalogProvider>;
-    /** 待機中に起点や審査方針が失効していないことを確認する。 */
-    policyCurrent(): boolean;
-  },
-): Promise<AppSettings> {
-  const settings = await deps.readSettings();
-  const current = settings.withMateAutoReview;
-  if (
-    !deps.policyCurrent() ||
-    !getProviderAppSettings(settings, selection.providerId).enabled ||
-    current?.providerId !== selection.providerId ||
-    current.model !== selection.model ||
-    current.reasoningEffort !== selection.reasoningEffort
-  )
-    throw new Error("Approval reviewer settings are not current.");
-  assertModelEnabled(
-    settings.modelAvailability,
-    selection.providerId,
-    selection.model,
-  );
-  const provider = await deps.resolveCatalog();
-  const model = provider.models.find(({ id }) => id === selection.model);
-  if (
-    provider.id !== selection.providerId ||
-    !model ||
-    (model.reasoningEfforts.length
-      ? !selection.reasoningEffort ||
-        !model.reasoningEfforts.includes(selection.reasoningEffort)
-      : selection.reasoningEffort !== "")
-  )
-    throw new Error("Review model or depth is unavailable.");
-  return settings;
-}
 
 /** 必要になってからレビュアーとの会話を開始し、中断されるまで起点の Turn 内で再利用する。 */
 export class WithMateApprovalReviewTurn {

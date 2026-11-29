@@ -674,7 +674,7 @@ it("GUI Cancel IPC leaves the next Main and Auxiliary turns and their requests i
 
 // @test-value v2
 // kind = "contract"
-// claim = "Copilot/OpenCodeの明示Userと既定Off、ネイティブは従来の手動要求を維持し、仲介選択時は適格な実要求だけを設定先へ渡し、経路不成立は公開せず不許可とする"
+// claim = "手動経路を維持し、参加OFFでも適格な初回・継続の仲介審査を設定先へ渡す。経路不成立は公開せず不許可とする"
 // oracle = { type = "contract", ref = "docs/design/withmate-auto-review.md#設定と適用範囲" }
 // fault = "旧Userを明示Userと誤る、明示Auto ReviewのOff・設定先不成立を手動に落とす、または実際の判断元をProviderへ渡さない"
 // observable = "Provider callbackに返った決定とsource、公開・通知、設定先に渡すbinding、審査会話の開閉と元Turn・実引数"
@@ -708,8 +708,20 @@ it(
           [provider, "auto-review", true, true, "throws", "blocked"],
         ] as const,
     );
-    for (const [provider, preference, enabled, hasEvidence, route, source] of [
+    for (const [
+      provider,
+      preference,
+      enabled,
+      hasEvidence,
+      route,
+      source,
+      sourceAllowed = true,
+      reviewerAllowed = true,
+    ] of [
       ...cases,
+      ["copilot", "auto-review", true, true, "pass", "reviewer", false, true],
+      ["copilot", "auto-review", true, true, "pass", "reviewer", true, false],
+      ["copilot", "auto-review", true, true, "pass", "reviewer", false, false],
       ["codex", "legacy", true, true, "pass", "manual"],
       ["claude", "legacy", true, true, "pass", "manual"],
     ] as const) {
@@ -771,27 +783,34 @@ it(
             summary: "Read fixture",
             decisionMode: "direct-decision",
           };
-          decisions.push(
-            await input.onApprovalRequest?.(
-              request,
-              undefined,
-              hasEvidence
-                ? {
-                    operation: {
-                      file: "fixture.txt",
-                      cwd: session.workspacePath,
-                    },
-                  }
-                : undefined,
-              (decisionSource) => {
-                sources.push(decisionSource);
-              },
-            ),
-          );
+          // 審査経路では初回と継続の実コールバックから、それぞれ許可と拒否を受け取る。
+          const requests =
+            source === "reviewer"
+              ? [request, { ...request, requestId: "next" }]
+              : [request];
+          for (const pending of requests) {
+            decisions.push(
+              await input.onApprovalRequest?.(
+                pending,
+                undefined,
+                hasEvidence
+                  ? {
+                      operation: {
+                        file: "fixture.txt",
+                        cwd: session.workspacePath,
+                      },
+                    }
+                  : undefined,
+                (decisionSource) => {
+                  sources.push(decisionSource);
+                },
+              ),
+            );
+          }
           assert.deepEqual(
             sources,
-            [source],
-            `${provider}/${preference}/${enabled}/${hasEvidence}/${route}`,
+            requests.map(() => source),
+            `${provider}/${preference}/${enabled}/${hasEvidence}/${route}/${sourceAllowed}/${reviewerAllowed}`,
           );
           return createPartialResult({ assistantText: "done" });
         },
@@ -799,7 +818,13 @@ it(
           /** ケースが有効にしたプロバイダーと、指定時だけ共通レビュー設定を返す。 */
           getAppSettings: () =>
             normalizeAppSettings({
-              codingProviderSettings: { [provider]: { enabled: true } },
+              codingProviderSettings: {
+                codex: { enabled: true, orchestrationAllowed: reviewerAllowed },
+                [provider]: {
+                  enabled: true,
+                  orchestrationAllowed: sourceAllowed,
+                },
+              },
               withMateAutoReview: enabled ? selection : null,
             }),
           /** ケース対象のプロバイダーを既定でも解決できるカタログとして渡す。 */
@@ -850,8 +875,11 @@ it(
                         /source-token|source-reference|source-turn/,
                       );
                       return {
-                        decision: "allow_once",
-                        reason: "Explicitly authorized.",
+                        decision:
+                          evidence.pendingOperation.requestId === "next"
+                            ? "deny"
+                            : "allow_once",
+                        reason: "Synthetic reviewer result.",
                       };
                     },
                 };
@@ -880,7 +908,12 @@ it(
         executionOptions: captureSessionExecutionOptions(session),
       });
       assert.equal(result.runState, "idle");
-      assert.deepEqual(decisions, [source === "blocked" ? "deny" : "approve"]);
+      assert.deepEqual(
+        decisions,
+        source === "reviewer"
+          ? ["approve", "deny"]
+          : [source === "blocked" ? "deny" : "approve"],
+      );
       assert.deepEqual(
         [opened, closed],
         source === "reviewer" ? [1, 1] : route === "fail" ? [1, 0] : [0, 0],
