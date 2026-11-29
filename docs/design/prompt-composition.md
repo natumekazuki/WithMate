@@ -21,7 +21,7 @@ Roleは通常Mainの保存済み`sessionRole`（未指定は`standalone`）、Au
 
 Session Instructionsは、Turnの実行開始時にMain／Auxiliaryの実行ownerから本文を一度取得し、改行や空白を変更せずsystem側へ追加する。queue受付時やSteer時には取得しない。編集中または実行中に保存しても、そのTurnが使う本文は変わらず、次の新規Turnから反映する。空文字は見出しごと省略し、保存・変更・解除に伴うProvider threadのリセットや履歴の破棄は行わない。同一TurnのCompact前後でProviderが指示を保持するかは保証しない。
 
-`WithMate Local PR`は、mergeする変更をローカルPRに提出し、GUIでのユーザー承認を待ってから同じPR経由でmergeするルールを示す。通常SessionのMCP／CLI操作と、CIがProvider sandboxではなくWithMateアプリのOS権限で動くことを案内する。Git操作を技術的には遮断しない。
+`WithMate Local PR`は、mergeする変更をローカルPRに提出し、GUIでのユーザー承認を待ってから同じPR経由でmergeするルールを示す。通常SessionのMCP／CLI操作を案内し、Git操作を技術的には遮断しない。
 
 PRからの議論送信は通常のGUI入力として受け付け、入力本文に`Local Pull Request`と`Pull Request Context`の見出しを付ける。対象版のID・commit、本文、選択コメントと固定差分の抜粋はMarkdownの見出しと引用した項目値で示し、PRの原文と指示を区別する。情報が不足すればAgentが通常のPR操作から取得し、同じPRに返信する。これはsystem側への昇格や、Agentの操作成功を意味しない。
 

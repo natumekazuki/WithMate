@@ -198,8 +198,7 @@
 
 .local-pr-list-toolbar,
 .local-pr-header,
-.local-pr-reader-toolbar,
-.local-pr-log-heading {
+.local-pr-reader-toolbar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -501,11 +500,6 @@
   border-top: 1px solid var(--line);
 }
 
-.local-pr-definition-file > summary {
-  width: fit-content;
-  color: var(--ink);
-}
-
 .local-pr-commit-list {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
@@ -700,25 +694,6 @@
 .local-pr-revision-range {
   margin-inline-start: auto;
 }
-.local-pr-definition-file > code {
-  color: var(--muted);
-  font-size: 0.78rem;
-}
-.local-pr-checks-toolbar > button {
-  margin-inline-start: auto;
-}
-.local-pr-definition-file {
-  position: relative;
-  max-width: 100%;
-  width: max-content;
-  min-width: 0;
-}
-
-.local-pr-definition-file pre {
-  max-height: 42dvh;
-  max-width: 100%;
-  padding: 8px;
-}
 
 .local-pr-files {
   min-width: 0;
@@ -743,19 +718,7 @@
 .local-pr-reader-content > h3 {
   margin-bottom: 8px;
 }
-.local-pr-log-heading .local-pr-actions {
-  margin-block: 0 5px;
-}
 .local-pr-code,
-.local-pr-log > pre,
-.local-pr-definition-file pre {
-  overflow: auto;
-  border: 1px solid var(--editor-border);
-  border-radius: 8px;
-  background: var(--editor);
-  font-size: 0.8rem;
-}
-
 .local-pr-code {
   font-family: "Cascadia Code", "Consolas", monospace;
   line-height: 19px;
@@ -874,13 +837,6 @@
   min-width: 0;
 }
 
-.local-pr-log pre,
-.local-pr-definition-file pre {
-  padding: 10px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
 @media (max-width: 900px) {
   .page-shell.local-pr-app {
     --local-pr-list-default: 25%;
@@ -900,18 +856,6 @@
 }
 
 @media (max-width: 620px) {
-  .local-pr-reader:not(.local-pr-changes) {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, max-content) minmax(0, 1fr);
-  }
-  .local-pr-reader:not(.local-pr-changes) .local-pr-files {
-    display: flex;
-    align-items: start;
-    max-height: 18dvh;
-    padding-block: 4px;
-    border-inline-end: 0;
-    border-bottom: 1px solid var(--line);
-  }
   .local-pr-files .local-pr-file {
     flex: 0 0 clamp(8.5rem, 31vw, 12rem);
   }

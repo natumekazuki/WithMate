@@ -1,11 +1,4 @@
 import { z } from "zod";
-import { mainSessionTargetSchema } from "../session/session-target.js";
-
-/** 所有元 Session のメインフレームだけが、そのリポジトリの Pull Requests ウィンドウを開ける。 */
-export const openLocalPrWindowInput = mainSessionTargetSchema;
-
-/** 対象SessionのリポジトリでローカルPRウィンドウを開く要求チャネル。 */
-export const LOCAL_PR_OPEN_WINDOW = "withmate:local-pr:open-window";
 /** ローカルPRウィンドウが操作名と検証対象の引数を送るチャネル。 */
 export const LOCAL_PR_EXECUTE = "withmate:local-pr:execute";
 /** 対象のリポジトリでPRが変わり、一覧や詳細の再取得が必要なことを伝える通知。 */

@@ -101,7 +101,7 @@ export async function localPrManagedImageDirectory(
   return actual;
 }
 
-/** Main が発行した未保存の画像か、保存済み説明にある画像だけを読む。パスを指定しただけでは読めない。 */
+/** Main が発行した未保存の画像か、保存済み説明・コメントにある画像だけを読む。パスを指定しただけでは読めない。 */
 export async function authorizeLocalPrImage(
   userData: string,
   target: string,
@@ -111,7 +111,6 @@ export async function authorizeLocalPrImage(
         description: string;
         comment?: boolean;
         authorCrewDirectory?: string;
-        allowLegacy: () => Promise<boolean>;
       },
 ): Promise<string | undefined> {
   const resolved = resolveOpenPathTarget(target);
@@ -159,7 +158,6 @@ export async function authorizeLocalPrImage(
         );
       }
     }
-    if (await attachment.allowLegacy()) return undefined;
   }
   throw new Error(
     "The image is not stored in the Pull Request attachment directory.",

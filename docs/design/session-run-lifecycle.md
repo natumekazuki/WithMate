@@ -115,8 +115,6 @@ Submitは同じ予約の本文・添付を保存し、Mainが保存成功を確�
 
 コメントは提出版を指定し、PR全体なら`anchor`を省略する。ファイルへの指摘では比較mode・path・sideを指定し、`startLine`と`endLine`を両方`null`にする。行・行範囲への指摘では両方を正の行番号にする。
 
-CIの起動・再実行もWithMateが注入する既存資格情報、有効なbindingとTurnに従う。提出版の`.withmate/ci.yml`のコマンドはWithMateアプリのOS権限で実行され、Provider sandbox内の実行とは異なる。CIの起動はPRのGUI Approvalを作成せず、CI成功もmergeの必須条件ではない。
-
 通常の保存会話は`list_messages`／`get_message`、保存artifactは`list_operations`／`get_operation_detail`で取得し、Turnに未対応の過去messageも対象にする。既存保存history helperのpaging／欠落契約を使い、背景実行の限定scopeやgrantを流用しない。実行参照には保存receipt、WithMate Turn、保存message sequenceのいずれか一つを指定し、messageから確定した対応がない場合は欠落として返す。
 
 actorは通常runtime bindingに捕捉した`sessionIdentity`と現在のProvider Turnから解決し、Main／Auxiliaryの同名IDを読み替えない。対象も会話種別・incarnationを固定し、Auxiliaryでは所属Mainのidentityも確認する。公開保存情報の全Crew読取は送信・取消・停止・Steerの権限を与えない。通常送信は実際の直属親子だけ、取消・停止・Steerは親から直属子だけに許可し、Auxiliary所属を通常親子として扱わない。GUI限定のRole変更、待機中指示編集、ユーザー回答・承認はこのAPIから公開しない。

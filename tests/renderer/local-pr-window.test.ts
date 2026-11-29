@@ -154,7 +154,6 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   let pasted = 0;
   const opened: string[] = [];
   let finishMerge: (() => void) | undefined;
-  let finishLog: (() => void) | undefined;
   /** 両ウィンドウの PR 操作に決定的な応答を返し、読取障害とマージ・ログの応答待ちを制御する。 */
   const execute = async (operation: string, input: unknown) => {
     if (operation === "open_comment_editor") {
@@ -205,55 +204,6 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           ],
         },
       };
-    if (operation === "pr_ci_validate")
-      return {
-        ok: true,
-        data: {
-          headCommit: sha,
-          path: ".withmate/ci.yml",
-          state: "not_configured",
-          source: null,
-          error: null,
-        },
-      };
-    if (operation === "pr_ci_list")
-      return {
-        ok: true,
-        data: {
-          runs: [
-            "running",
-            "succeeded",
-            "failed",
-            "canceled",
-            "interrupted",
-          ].map((state) => ({
-            id: state,
-            version: 1,
-            headCommit: sha,
-            targetCommit: sha,
-            state,
-            startedAt: "2026-11-27T19:00:00.000Z",
-            finishedAt: null,
-            exitCode: null,
-            error: null,
-          })),
-        },
-      };
-    if (operation === "pr_ci_log") {
-      if ((input as { runId?: string }).runId === "failed") {
-        await new Promise<void>((resolve) => {
-          finishLog = resolve;
-        });
-        return {
-          ok: true,
-          data: { log: "failed run log", nextOffset: 14, hasMore: false },
-        };
-      }
-      return {
-        ok: true,
-        data: { log: "mixed CASE log", nextOffset: 14, hasMore: false },
-      };
-    }
     if (operation === "pr_branches")
       return {
         ok: true,
@@ -466,65 +416,6 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     assert.ok(historicalReply);
     assert.doesNotMatch(historicalReply.textContent ?? "", /→/);
-    await act(async () => {
-      button("Checks").click();
-    });
-    assert.match(
-      first.textContent ?? "",
-      /\.withmate\/ci\.yml · Not Configured/,
-    );
-    const definitionDetails = first.querySelector<HTMLDetailsElement>(
-      ".local-pr-definition-file",
-    );
-    assert.ok(definitionDetails);
-    await act(async () => definitionDetails.querySelector("summary")?.click());
-    assert.equal(definitionDetails.open, true);
-    assert.equal(
-      definitionDetails.querySelector(":scope > code")?.textContent,
-      sha,
-    );
-    const formatted = new Intl.DateTimeFormat("en", {
-      dateStyle: "medium",
-      timeStyle: "short",
-    }).format(new Date("2026-11-27T19:00:00.000Z"));
-    const runButton = Array.from(first.querySelectorAll("button")).find(
-      (item) => item.textContent?.includes("Succeeded"),
-    );
-    assert.ok(runButton);
-    for (const status of [
-      "Running",
-      "Succeeded",
-      "Failed",
-      "Canceled",
-      "Interrupted",
-    ]) {
-      assert.ok(
-        Array.from(first.querySelectorAll("button")).some((item) =>
-          item.textContent?.includes(status),
-        ),
-        status,
-      );
-    }
-    assert.ok(runButton.textContent?.includes(formatted));
-    await act(async () => {
-      runButton.click();
-    });
-    assert.equal(
-      first.querySelector("pre[aria-label='CI Log']")?.textContent?.trim(),
-      "mixed CASE log",
-    );
-    const failedRun = Array.from(first.querySelectorAll("button")).find(
-      (item) => item.textContent?.includes("Failed"),
-    );
-    assert.ok(failedRun);
-    await act(async () => failedRun.click());
-    const log = first.querySelector("pre[aria-label='CI Log']");
-    assert.equal(log?.textContent, "");
-    assert.equal(log?.getAttribute("aria-busy"), "true");
-    assert.ok(finishLog);
-    await act(async () => finishLog?.());
-    assert.equal(log?.textContent, "failed run log");
-    assert.equal(log?.getAttribute("aria-busy"), "false");
     fail = true;
     await act(async () => {
       listeners.forEach((listener) => listener());

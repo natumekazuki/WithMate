@@ -330,7 +330,6 @@ import {
   LocalPrApplication,
   failure as localPrFailure,
 } from "./local-pr/local-pr-application.js";
-import { LocalPrCiService } from "./local-pr/local-pr-ci-service.js";
 import {
   LocalPrService,
   resolveLocalPrRepository,
@@ -1205,23 +1204,12 @@ const localPrCore = new LocalPrService({
   /** 共通の保存確定イベントを PR Window・通知・Home のそれぞれへ渡す。 */
   onChanged: (repositoryId, event) => {
     homeLocalPrOverview.invalidate();
-    localPrWindowService.notify(repositoryId);
+    localPrWindowService.notify();
     void localPrDesktopNotifications.notify(repositoryId, event);
     // コメントなどで並びは変わり得るが、Home の件数と版は変わらない。
     if (event.kind !== "updated") invalidateHomeLocalPr();
   },
 });
-let localPrCiService: LocalPrCiService | null = null;
-
-/** アプリが所有する CI サービスを取得し、実行環境の初期化は必要になるまで行わない。 */
-function getLocalPrCi(): LocalPrCiService {
-  return (localPrCiService ??= new LocalPrCiService({
-    userDataPath: app.getPath("userData"),
-    /** CI の結果が変わったリポジトリの PR Window を更新する。 */
-    onChanged: (id) => localPrWindowService.notify(id),
-  }));
-}
-
 /** 保存された incarnation と、Auxiliary の場合は対象に含まれる正確な親が一致することを確認する。 */
 async function readLocalPrSession(
   target: SessionTarget,
@@ -1378,9 +1366,9 @@ const localPrApplication = new LocalPrApplication<LocalPrRepository>({
   /** 解決済みリポジトリと操作主体を Local PR の保存処理に渡す。 */
   core: (repository, actor, origin, operation, input, dispatch) =>
     localPrCore.execute(repository, actor, origin, operation, input, dispatch),
-  /** 初期化済みの CI ランナーを取得し、対象 PR とバージョンを指定して操作する。 */
-  ci: (repository, prId, version, operation, input) =>
-    getLocalPrCi().execute(repository, prId, version, operation, input),
+  /** 保存された共通 Git ディレクトリを GUI の操作対象にする。 */
+  resolveRepository: (repositoryId) =>
+    resolveLocalPrRepository(repositoryId, true),
   sessionChoices: chooseLocalPrSessions,
   /** コメントと一致した元の配送を、現在の宛先の状態とは独立して照合する。 */
   readDiscussionReceipt: async ({ target, requestId }) => {
@@ -1426,109 +1414,79 @@ const localPrApplication = new LocalPrApplication<LocalPrRepository>({
     ),
 });
 
-const localPrWindowService: LocalPrWindowService<LocalPrRepository> =
-  new LocalPrWindowService({
-    /** Window の主体と保存世代を保持し、Git がない Session も全体の PR を開けるようにする。 */
-    resolveOwner: async (actor) => {
-      const generation = mainStoreContext.activePersistentStoreOwner;
-      if (!generation || databaseMaintenanceRequested) return null;
-      const session = await readLocalPrSession(actor);
-      if (!session) return null;
-      const repository =
-        session.accessMode === "active"
-          ? await resolveLocalPrRepository(session.workspacePath).catch(
-              () => null,
+const localPrWindowService = new LocalPrWindowService({
+  getGeneration: getLocalPrStorageOwner,
+  /** Local PR 専用 preload と独立した設定で別 Window を作る。 */
+  createWindow: (commentEditor) =>
+    mainWindowComposition.createCursorPlacedWindow({
+      width: commentEditor ? 660 : 1400,
+      height: commentEditor ? 520 : 900,
+      minWidth: commentEditor ? 420 : 720,
+      minHeight: commentEditor ? 320 : 520,
+      title: commentEditor ? "Pull Request Comment" : "Pull Requests",
+      webPreferences: {
+        preload: path.resolve(currentDir, "local-pr/local-pr-preload.js"),
+        contextIsolation: true,
+        nodeIntegration: false,
+        nodeIntegrationInSubFrames: false,
+        sandbox: false,
+        webviewTag: false,
+      },
+    }),
+  /** PR Window に Local PR 用の renderer エントリを読み込む。 */
+  loadWindow: (window, commentEditor, prId) =>
+    requireWindowEntryLoader().loadLocalPrEntry(window, commentEditor, prId),
+  application: localPrApplication,
+  attachmentsUserData: fixedUserDataPath,
+  /** 添付を現在の PR の保存済み説明か、指定された公開コメントと照合する。 */
+  readAttachmentText: async (prId, commentId) => {
+    const owner = requireActivePersistentStoreOwnerForFactory(
+      "PR image attachment",
+    );
+    const pr = await owner.storageWorker?.stores.localPr.readLocalPr(
+      undefined,
+      prId,
+      false,
+    );
+    assertPersistentStoreOwnerIsActive(owner, "PR image attachment");
+    if (!pr) return null;
+    const comment = commentId
+      ? pr.comments.find((item) => item.id === commentId && !item.draft)
+      : undefined;
+    if (commentId && !comment) return null;
+    const createdBy = comment?.author ?? pr.summary.createdBy;
+    const author = createdBy?.kind === "user" ? undefined : createdBy;
+    const mainId =
+      author?.kind === "auxiliary" ? author.mainSessionId : author?.sessionId;
+    const main = mainId
+      ? await owner.sessionStorage.getSessionSummary?.(mainId)
+      : undefined;
+    assertPersistentStoreOwnerIsActive(owner, "PR image attachment");
+    const incarnationId =
+      author?.kind === "auxiliary"
+        ? author.mainIncarnationId
+        : author?.incarnationId;
+    return {
+      text: comment?.body ?? pr.summary.description,
+      authorCrewDirectory:
+        main && getSessionIncarnationId(main) === incarnationId
+          ? resolveCrewFilesDirectory(
+              fixedUserDataPath,
+              main.rootSessionId ?? main.id,
             )
-          : null;
-      if (
-        generation !== mainStoreContext.activePersistentStoreOwner ||
-        databaseMaintenanceRequested
-      )
-        return null;
-      return {
-        actor,
-        repository,
-        workspacePath: session.workspacePath,
-        generation,
-      };
-    },
-    /** Home・通知からは Session を起動せず、現行ストア世代で直接開く。 */
-    getStandaloneGeneration: getLocalPrStorageOwner,
-    /** PR Window と関連付ける既存の Session Window を検索する。 */
-    sessionWindow: (sessionId) =>
-      requireSessionWindowBridge().getWindow(sessionId),
-    /** Local PR 専用 preload と独立した設定で別 Window を作る。 */
-    createWindow: (commentEditor) =>
-      mainWindowComposition.createCursorPlacedWindow({
-        width: commentEditor ? 660 : 1400,
-        height: commentEditor ? 520 : 900,
-        minWidth: commentEditor ? 420 : 720,
-        minHeight: commentEditor ? 320 : 520,
-        title: commentEditor ? "Pull Request Comment" : "Pull Requests",
-        webPreferences: {
-          preload: path.resolve(currentDir, "local-pr/local-pr-preload.js"),
-          contextIsolation: true,
-          nodeIntegration: false,
-          nodeIntegrationInSubFrames: false,
-          sandbox: false,
-          webviewTag: false,
-        },
-      }),
-    /** PR Window に Local PR 用の renderer エントリを読み込む。 */
-    loadWindow: (window, commentEditor, prId) =>
-      requireWindowEntryLoader().loadLocalPrEntry(window, commentEditor, prId),
-    application: localPrApplication,
-    attachmentsUserData: fixedUserDataPath,
-    /** 添付を現在の PR の保存済み説明か、指定された公開コメントと照合する。 */
-    readAttachmentText: async (prId, commentId) => {
-      const owner = requireActivePersistentStoreOwnerForFactory(
-        "PR image attachment",
-      );
-      const pr = await owner.storageWorker?.stores.localPr.readLocalPr(
-        undefined,
-        prId,
-        false,
-      );
-      assertPersistentStoreOwnerIsActive(owner, "PR image attachment");
-      if (!pr) return null;
-      const comment = commentId
-        ? pr.comments.find((item) => item.id === commentId && !item.draft)
-        : undefined;
-      if (commentId && !comment) return null;
-      const createdBy = comment?.author ?? pr.summary.createdBy;
-      const author = createdBy?.kind === "user" ? undefined : createdBy;
-      const mainId =
-        author?.kind === "auxiliary" ? author.mainSessionId : author?.sessionId;
-      const main = mainId
-        ? await owner.sessionStorage.getSessionSummary?.(mainId)
-        : undefined;
-      assertPersistentStoreOwnerIsActive(owner, "PR image attachment");
-      const incarnationId =
-        author?.kind === "auxiliary"
-          ? author.mainIncarnationId
-          : author?.incarnationId;
-      return {
-        text: comment?.body ?? pr.summary.description,
-        repositoryId: pr.repositoryId,
-        authorCrewDirectory:
-          main && getSessionIncarnationId(main) === incarnationId
-            ? resolveCrewFilesDirectory(
-                fixedUserDataPath,
-                main.rootSessionId ?? main.id,
-              )
-            : undefined,
-      };
-    },
-    /** 要求元の Window とワークスペースを使って添付ファイル用ダイアログを開く。 */
-    pickAttachment: (window, workspacePath) =>
-      requireWindowDialogService().pickFiles(window, workspacePath),
-    /** クリップボード画像をアプリデータ配下に Local PR の添付として保存する。 */
-    saveClipboardImage: (input) =>
-      saveLocalPrClipboardImage(fixedUserDataPath, input),
-    /** Local PR の添付を共通のパス起動処理に渡す。 */
-    openAttachment: (target) => openPathTarget(target),
-    imageReader: createSessionFileExplorerService,
-  });
+          : undefined,
+    };
+  },
+  /** PR Window を親として添付ファイル用ダイアログを開く。 */
+  pickAttachment: (window) =>
+    requireWindowDialogService().pickFiles(window, ""),
+  /** クリップボード画像をアプリデータ配下に Local PR の添付として保存する。 */
+  saveClipboardImage: (input) =>
+    saveLocalPrClipboardImage(fixedUserDataPath, input),
+  /** Local PR の添付を共通のパス起動処理に渡す。 */
+  openAttachment: (target) => openPathTarget(target),
+  imageReader: createSessionFileExplorerService,
+});
 
 /** DB 保守中は Home から保存済み PR を取得・表示できない。 */
 function getHomeLocalPrStorage() {
@@ -6099,18 +6057,16 @@ function requireSessionPersistenceService(): SessionPersistenceService {
           agentRuntimeBindingRegistry.revokeSession(sessionId);
           auxiliaryLiveRunParents.delete(sessionId, owner);
         },
-        /** 対象をモニター追跡から除き、Session、Local PR、ファイルプレビューの関連 Window を閉じる。 */
+        /** 対象をモニター追跡から除き、Session とファイルプレビューを閉じる。 */
         closeSessionWindow: (sessionId) => {
           requireSessionWindowBridge().forgetSessionForMonitor(sessionId);
-          localPrWindowService.close(sessionId);
           requireSessionWindowBridge().closeSessionWindow(sessionId);
           requireMainWindowFacade().closeFilePreviewWindowsForSession(
             sessionId,
           );
         },
-        /** Session Window を破棄する際に、関連する Local PR とファイルプレビューの Window も閉じる。 */
+        /** Session Window と関連するファイルプレビューを閉じる。 */
         discardSessionWindow: (sessionId) => {
-          localPrWindowService.close(sessionId);
           requireSessionWindowBridge().discardSessionWindow(sessionId);
           requireMainWindowFacade().closeFilePreviewWindowsForSession(
             sessionId,
@@ -6542,14 +6498,7 @@ function requireAppLifecycleService(): AppLifecycleService {
             if (!flushed) sessionTurnQueueService?.resume();
           }
         },
-        /** Agent API を停止し、結果にかかわらず初期化された Local PR CI の終了も待つ。 */
-        stopAgentRuntime: async () => {
-          try {
-            await stopAgentRuntimeApiBestEffort();
-          } finally {
-            await localPrCiService?.shutdown();
-          }
-        },
+        stopAgentRuntime: stopAgentRuntimeApiBestEffort,
         closePersistentStores,
         invalidateAllProviderSessionThreads,
         /** アプリの終了処理でエージェントツールのバインディングをすべて失効させる。 */

@@ -7,7 +7,6 @@ import {
   normalizeSessionWindowRestoreResult,
 } from "../../src-shared/window/session-window-restore.js";
 import * as channels from "../../src-shared/ipc/withmate-ipc-channels.js";
-import { LOCAL_PR_OPEN_WINDOW } from "../../src-shared/local-pr/local-pr-ipc.js";
 import {
   HOME_LOCAL_PR_LIST,
   HOME_LOCAL_PR_OPEN,
@@ -91,9 +90,6 @@ export function createWindowApi(
       );
     },
     /** 対象 Session の所有ウィンドウから、Local PR の専用画面を開くよう要求する。 */
-    openLocalPrWindow(target) {
-      return ipcRenderer.invoke(LOCAL_PR_OPEN_WINDOW, target);
-    },
     /** Session 監視画面で対象に対するネイティブメニューを表示する。 */
     showSessionMonitorContextMenu(request) {
       return ipcRenderer.invoke(

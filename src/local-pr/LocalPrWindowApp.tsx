@@ -44,8 +44,8 @@ import "./local-pr.css";
 
 /** PR 全体の比較と、一つ前の版との差分を区別する。 */
 type Mode = "full" | "previous";
-/** 選択中の PR に対する概要、変更、CI 結果のタブ。 */
-type Tab = "overview" | "changes" | "checks";
+/** 選択中の PR に対する概要と変更のタブ。 */
+type Tab = "overview" | "changes";
 /** 操作が作用しなかったことが確定している失敗と、結果不明の失敗を区別する。 */
 type Failure = { message: string; effect: "none" | "unknown" };
 
@@ -64,24 +64,6 @@ const fileKindLabels: Record<
   renamed: "Renamed",
   copied: "Copied",
   "type-changed": "Type-Changed",
-};
-const ciDefinitionLabels: Record<
-  LocalPrData<"pr_ci_validate">["state"],
-  string
-> = {
-  not_configured: "Not Configured",
-  invalid: "Invalid",
-  valid: "Valid",
-};
-const ciRunLabels: Record<
-  LocalPrData<"pr_ci_list">["runs"][number]["state"],
-  string
-> = {
-  running: "Running",
-  succeeded: "Succeeded",
-  failed: "Failed",
-  canceled: "Canceled",
-  interrupted: "Interrupted",
 };
 const comparisonLabels: Record<Mode, string> = {
   full: "Full",
@@ -301,8 +283,8 @@ export default function LocalPrWindowApp({
   const pr = detail.data;
   const agentNamesLoad = useCallback(
     () =>
-      selected && pr && pr.canManage !== false
-        ? api.execute("session_choices", {})
+      selected && pr
+        ? api.execute("session_choices", { prId: pr.id })
         : Promise.resolve({
             ok: true as const,
             data: { sessions: [], hasMore: false },
@@ -610,7 +592,7 @@ export default function LocalPrWindowApp({
                   className="local-pr-tabs session-file-preview-segmented"
                   aria-label="PR Sections"
                 >
-                  {(["overview", "changes", "checks"] as const).map((name) => (
+                  {(["overview", "changes"] as const).map((name) => (
                     <button
                       key={name}
                       className={tab === name ? "is-active" : undefined}
@@ -656,19 +638,6 @@ export default function LocalPrWindowApp({
                         ? anchorComment
                         : null
                     }
-                  />
-                )}
-                {tab === "checks" && (
-                  <Checks
-                    key={`checks:${pr.id}:${currentVersion.version}`}
-                    api={api}
-                    prId={pr.id}
-                    version={currentVersion.version}
-                    revision={revision}
-                    refresh={refresh}
-                    run={run}
-                    busy={busy}
-                    canManage={pr.canManage !== false}
                   />
                 )}
               </>
@@ -869,7 +838,6 @@ function Changes({
 
   /** 画面内の選択は変更できるが、Window へ渡した位置はその後更新しない。 */
   function openEditor(anchor: NonNullable<LocalPrComment["anchor"]>) {
-    if (pr.canManage === false) return;
     return run("open_comment_editor", { prId: pr.id, version, anchor });
   }
 
@@ -896,7 +864,7 @@ function Changes({
         title={`${label} (Shift to extend selection)`}
         data-has-comment={notes ? "true" : undefined}
         aria-pressed={!!selected}
-        disabled={busy || pr.canManage === false}
+        disabled={busy}
         onClick={(event) => selectLine(side, number, event.shiftKey)}
         onDoubleClick={(event) => {
           const anchor = selectLine(side, number, event.shiftKey);
@@ -1074,10 +1042,7 @@ function Changes({
                 aria-label={commentLabel}
                 title={commentLabel}
                 disabled={
-                  busy ||
-                  pr.canManage === false ||
-                  !selectedFile ||
-                  (!!selectedRange && rangeError)
+                  busy || !selectedFile || (!!selectedRange && rangeError)
                 }
                 onClick={() =>
                   void openEditor(
@@ -1162,7 +1127,6 @@ function Changes({
                       onDoubleClick={(event) => {
                         if (
                           busy ||
-                          pr.canManage === false ||
                           view === "split" ||
                           (event.target instanceof window.Element &&
                             event.target.closest("button"))
@@ -1212,167 +1176,6 @@ function Changes({
           </>
         ) : files.data ? (
           <p>No changed files.</p>
-        ) : null}
-      </section>
-    </div>
-  );
-}
-
-/** 選択した変更不能な版の CI 定義、実行履歴、ログを読み取る。 */
-function Checks({
-  api,
-  prId,
-  version,
-  revision,
-  refresh,
-  run,
-  busy,
-  canManage,
-}: {
-  api: LocalPrWindowApi;
-  prId: string;
-  version: number;
-  revision: number;
-  refresh: () => void;
-  run: Run;
-  busy: boolean;
-  canManage: boolean;
-}) {
-  const [selectedRunId, setRunId] = useState<string | null>(null);
-  const definitionLoad = useCallback(
-    () => api.execute("pr_ci_validate", { prId, version }),
-    [api, prId, version],
-  );
-  const runsLoad = useCallback(
-    () => api.execute("pr_ci_list", { prId, version }),
-    [api, prId, version],
-  );
-  const definition = useRead(
-    `${prId}:${version}:definition`,
-    definitionLoad,
-    revision,
-  );
-  const runs = useRead(`${prId}:${version}:runs`, runsLoad, revision);
-  const runId = selectedRunId ?? runs.data?.runs[0]?.id;
-  const loadLog = useCallback(async () => {
-    if (!runId) return { ok: true as const, data: "" };
-    let offset = 0;
-    let content = "";
-    for (;;) {
-      const result = await api.execute("pr_ci_log", {
-        prId,
-        version,
-        runId,
-        offset,
-      });
-      if (!result.ok) return result;
-      content += result.data.log;
-      if (!result.data.hasMore) return { ok: true as const, data: content };
-      if (result.data.nextOffset <= offset)
-        throw new Error("Log cursor did not advance.");
-      offset = result.data.nextOffset;
-    }
-  }, [api, prId, version, runId]);
-  const log = useRead(runId ?? "none", loadLog, revision);
-  const chosen = runs.data?.runs.find((item) => item.id === runId);
-  return (
-    <div className="local-pr-checks local-pr-reader">
-      <header className="local-pr-reader-toolbar local-pr-checks-toolbar">
-        <ReadState state={definition} retry={refresh} />
-        {definition.data && (
-          <>
-            <details className="local-pr-definition-file">
-              <summary>
-                <code>.withmate/ci.yml</code>
-                {" · "}
-                {ciDefinitionLabels[definition.data.state]}
-              </summary>
-              <code>{definition.data.headCommit}</code>
-              {definition.data.source !== null && (
-                <pre>{definition.data.source}</pre>
-              )}
-            </details>
-            {definition.data.error && (
-              <p role="alert">{definition.data.error}</p>
-            )}
-            {canManage && (
-              <ActionButton
-                className="local-pr-primary"
-                disabled={busy || definition.data.state !== "valid"}
-                onAction={() => run("pr_ci_start", { prId, version })}
-              >
-                Run Checks
-              </ActionButton>
-            )}
-          </>
-        )}
-      </header>
-      <aside className="local-pr-files" aria-label="Check Runs">
-        <h4>Runs</h4>
-        <ReadState state={runs} retry={refresh} />
-        {runs.data?.runs.map((item) => (
-          <button
-            key={item.id}
-            className="local-pr-file"
-            aria-current={runId === item.id ? "true" : undefined}
-            onClick={() => setRunId(item.id)}
-          >
-            <strong>{ciRunLabels[item.state]}</strong>
-            <small>
-              {formatDateTime(item.startedAt)} · v{item.version}
-            </small>
-          </button>
-        ))}
-        {runs.data && runs.data.runs.length === 0 && <p>Not Run</p>}
-      </aside>
-      <section className="local-pr-log local-pr-reader-content">
-        {chosen ? (
-          <>
-            <header className="local-pr-log-heading">
-              <h3 className="local-pr-status" data-state={chosen.state}>
-                {ciRunLabels[chosen.state]}
-              </h3>
-              {canManage && (
-                <div className="local-pr-actions">
-                  <ActionButton
-                    disabled={busy || chosen.state !== "running"}
-                    onAction={() =>
-                      run("pr_ci_cancel", { prId, version, runId: chosen.id })
-                    }
-                  >
-                    Cancel Run
-                  </ActionButton>
-                  <ActionButton
-                    disabled={busy || chosen.state === "running"}
-                    onAction={() =>
-                      run("pr_ci_rerun", { prId, version, runId: chosen.id })
-                    }
-                  >
-                    Rerun
-                  </ActionButton>
-                </div>
-              )}
-            </header>
-            <dl className="local-pr-commit-list">
-              <dt>Head</dt>
-              <dd>
-                <code>{chosen.headCommit}</code>
-              </dd>
-              <dt>Target</dt>
-              <dd>
-                <code>{chosen.targetCommit}</code>
-              </dd>
-            </dl>
-            {chosen.error && <p role="alert">{chosen.error}</p>}
-            <ReadState
-              state={log}
-              retry={refresh}
-              loadingLabel="Loading CI Log"
-            />
-            <pre tabIndex={0} aria-label="CI Log" aria-busy={log.loading}>
-              {log.data}
-            </pre>
-          </>
         ) : null}
       </section>
     </div>
@@ -1553,7 +1356,7 @@ function ReviewControls({
   onSelectVersion: (version: number) => void;
   onSubmitted: () => void;
 }) {
-  const canManage = pr.canManage !== false && pr.state === "open";
+  const open = pr.state === "open";
   const [confirmClose, setConfirmClose] = useState(false);
   const confirmationButton = useRef<HTMLButtonElement>(null);
   const triggerButton = useRef<HTMLButtonElement | null>(null);
@@ -1564,10 +1367,10 @@ function ReviewControls({
   const [branchRevision, setBranchRevision] = useState(0);
   const branchesLoad = useCallback(
     () =>
-      !canManage
+      !open
         ? Promise.resolve({ ok: true as const, data: null })
-        : api.execute("pr_branches", {}),
-    [api, canManage],
+        : api.execute("pr_branches", { repositoryPath: pr.repositoryId }),
+    [api, open, pr.repositoryId],
   );
   const branches = useRead(
     "review-branches",
@@ -1637,7 +1440,7 @@ function ReviewControls({
           ) : null}
         </>
       )}
-      {canManage && canReview && approvalTarget && (
+      {open && canReview && approvalTarget && (
         <ActionButton
           className="local-pr-primary"
           disabled={busy}
@@ -1649,7 +1452,7 @@ function ReviewControls({
           {isApproved ? "Merge" : "Approve"}
         </ActionButton>
       )}
-      {canManage && targetChanged && latest && (
+      {open && targetChanged && latest && (
         <ActionButton
           className="local-pr-primary"
           title={`Resubmit v${latest.version} for ${branchName(pr.targetBranch)}`}
@@ -1678,7 +1481,7 @@ function ReviewControls({
             : `Resubmit v${latest.version}`}
         </ActionButton>
       )}
-      {canManage && sourceChanged && latest && (
+      {open && sourceChanged && latest && (
         <ActionButton
           disabled={busy || branches.loading || !!branches.error || !target}
           onAction={() =>
@@ -1697,7 +1500,7 @@ function ReviewControls({
           Submit New Changes
         </ActionButton>
       )}
-      {canManage && (
+      {open && (
         <ReadState
           state={branches}
           retry={() => setBranchRevision((n) => n + 1)}
@@ -1730,13 +1533,13 @@ function ReviewControls({
         <summary
           ref={detailsToggle}
           className="local-pr-icon-control"
-          aria-label={canManage ? "More Actions" : "Submission Details"}
-          title={canManage ? "More Actions" : "Submission Details"}
+          aria-label={open ? "More Actions" : "Submission Details"}
+          title={open ? "More Actions" : "Submission Details"}
         >
           <LocalPrIcon name="more" />
         </summary>
         <div className="local-pr-review-details-content">
-          {canManage && (
+          {open && (
             <div className="local-pr-actions">
               <ActionButton
                 disabled={busy || !isApproved || !approvalTarget}
@@ -1757,7 +1560,7 @@ function ReviewControls({
               </button>
             </div>
           )}
-          {canManage && confirmClose && (
+          {open && confirmClose && (
             <div
               className="local-pr-confirm"
               role="group"
@@ -1972,7 +1775,7 @@ function Conversation({
           />
         )}
         <div className="local-pr-comment-actions">
-          {!comment.draft && pr.canManage !== false && (
+          {!comment.draft && (
             <button
               type="button"
               className="local-pr-icon-control"
@@ -2043,20 +1846,18 @@ function Conversation({
     <section className="local-pr-conversation" aria-label="Conversation">
       <div className="local-pr-section-heading">
         <h3>Conversation</h3>
-        {pr.canManage !== false && (
-          <button
-            type="button"
-            className="local-pr-icon-control"
-            aria-label="Comment"
-            title="Comment"
-            disabled={busy}
-            onClick={() =>
-              void run("open_comment_editor", { prId: pr.id, version })
-            }
-          >
-            <LocalPrIcon name="comment" />
-          </button>
-        )}
+        <button
+          type="button"
+          className="local-pr-icon-control"
+          aria-label="Comment"
+          title="Comment"
+          disabled={busy}
+          onClick={() =>
+            void run("open_comment_editor", { prId: pr.id, version })
+          }
+        >
+          <LocalPrIcon name="comment" />
+        </button>
       </div>
       {threads.map(({ comment, replies }) => (
         <div className="local-pr-thread" key={comment.id}>

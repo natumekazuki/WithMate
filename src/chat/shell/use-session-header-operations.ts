@@ -36,7 +36,6 @@ export type SessionHeaderOperations = {
   deleteSession(): Promise<void>;
   /** 選択セッションとウィンドウの表示状態を基に、ヘッダーの操作を組み立てる。 */
   buildChatHeader(input: {
-    actions?: ReactNode;
     isRunning: boolean;
     isReadOnly: boolean;
     isPinned: boolean;
@@ -267,7 +266,6 @@ export function useSessionHeaderOperations(input: {
           !view.isReadOnly
             ? () => void promoteToOverallCoordinator()
             : undefined,
-        actions: view.actions,
         taskTitle: session.taskTitle,
         isEditingTitle,
         titleDraft,

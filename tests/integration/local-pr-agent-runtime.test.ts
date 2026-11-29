@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,13 +21,15 @@ import {
   localPrAgentData,
   localPrAgentInput,
   type LocalPrData,
-  type LocalPrResult,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { getSessionAgentRuntimeOperations } from "../../src-shared/session/session-management-contract.js";
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { fixtureSessionManagementScope } from "../main/fixtures/session-management-scope.js";
 import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
-import { LocalPrCiService } from "../../src-electron/local-pr/local-pr-ci-service.js";
+import {
+  resolveLocalPrRepository,
+  type LocalPrRepository,
+} from "../../src-electron/local-pr/local-pr-git.js";
 import {
   LocalPrService,
   type LocalPrChangeEvent,
@@ -71,12 +73,6 @@ async function createRepository(directory: string) {
   await git("commit", "-qm", "Initial");
   await git("switch", "-qc", "topic");
   await writeFile(join(directory, "example.txt"), "after\n");
-  await mkdir(join(directory, ".withmate"));
-  await writeFile(
-    join(directory, ".withmate", "ci.yml"),
-    'version: 1\ncommands:\n  - "echo This is only a read fixture"\n',
-  );
-  await git("add", "--", ".withmate/ci.yml");
   await git("commit", "-qam", "Review");
   return git("rev-parse", "HEAD");
 }
@@ -164,19 +160,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
   const observedRecipients: Array<
     ReturnType<typeof localPrAgentInput.pr_comment.parse>["recipient"]
   > = [];
-  const expectedRun = {
-    id: runId,
-    version: 1,
-    headCommit,
-    targetCommit,
-    state: "running",
-    startedAt: "t",
-    finishedAt: null,
-    exitCode: null,
-    error: null,
-  };
   let beforeEffect: (() => Promise<void>) | undefined;
-  let globalApp: LocalPrApplication<{ repositoryId: string }> | undefined;
+  let globalApp: LocalPrApplication<LocalPrRepository> | undefined;
   let worker: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
   const localPr: LocalPrAgentRuntimeDeps = {
     /** 実通信から受け取った Session・Workspace・実行設定を照合し、適用直前の有効性を確認してから PR 応答を返す。 */
@@ -197,7 +182,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       await beforeEffect?.();
       context.assertCurrent();
       operations.push(operation);
-      // 承認と CI の効果は共通アプリケーションだけが担う。この fixture はその契約を再現し、シェルや Git は実行しない。
+      // 承認の効果は共通アプリケーションだけが担う。この fixture はその契約を再現し、シェルや Git は実行しない。
       if (operation === "pr_merge")
         return {
           ok: false,
@@ -205,9 +190,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
           message: "GUI approval is required.",
           effect: "none",
         };
-      if (operation === "pr_ci_start" || operation === "pr_ci_rerun")
-        assert.equal((input as { prId: string }).prId, prId);
-      let value: unknown = expectedRun;
+      let value: unknown;
       // アプリケーションと同様に送信されたアンカーを応答へ反映し、両クライアントが往復でアンカーを保持することを確認する。
       if (operation === "pr_comment") {
         const { anchor, version, body, replyTo, recipient } =
@@ -324,6 +307,12 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         .sort(),
     );
     for (const internal of [
+      "pr_ci_validate",
+      "pr_ci_list",
+      "pr_ci_log",
+      "pr_ci_start",
+      "pr_ci_cancel",
+      "pr_ci_rerun",
       "approve",
       "revoke",
       "save_draft",
@@ -347,7 +336,6 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "pr_create",
       "pr_comment",
       "pr_merge",
-      "pr_ci_rerun",
     ]) {
       const tool = tools.find(
         ({ name }) => name === `${toolPrefix}${operation}`,
@@ -373,12 +361,6 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
           message: "GUI approval is required.",
           effect: "none",
         },
-      ],
-      ["pr_ci_start", { prId, version: 1 }, { ok: true, data: expectedRun }],
-      [
-        "pr_ci_rerun",
-        { prId, version: 1, runId },
-        { ok: true, data: expectedRun },
       ],
     ] as const) {
       const command = await cli(operation.replaceAll("_", "-"), body);
@@ -473,16 +455,16 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       badComment.value,
     );
 
-    const start = { prId, version: 1 };
+    const start = comment;
     const override = {
       ...start,
       repoPath: directory,
       workspacePath: directory,
       actor,
     };
-    const invalid = await cli("pr-ci-start", override);
+    const invalid = await cli("pr-comment", override);
     const invalidTool = await client.callTool({
-      name: `${toolPrefix}pr_ci_start`,
+      name: `${toolPrefix}pr_comment`,
       arguments: override,
     });
     assert.equal(invalid.exit, 2);
@@ -501,7 +483,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     }
     assert.equal(
       (
-        await cli("pr-ci-start", start, {
+        await cli("pr-comment", start, {
           WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE: "",
         })
       ).value.code,
@@ -509,7 +491,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     );
     assert.equal(
       (
-        await cli("pr-ci-start", start, {
+        await cli("pr-comment", start, {
           WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE: "forged",
         })
       ).value.code,
@@ -517,7 +499,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     );
     assert.equal(
       (
-        await cli("pr-ci-start", start, {
+        await cli("pr-comment", start, {
           WITHMATE_AGENT_RUNTIME_TURN_CAPABILITY: "forged",
         })
       ).value.code,
@@ -530,9 +512,9 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     ]) {
       const original = saved;
       saved = { ...original, ...changed };
-      const command = await cli("pr-ci-start", start);
+      const command = await cli("pr-comment", start);
       const tool = await client.callTool({
-        name: `${toolPrefix}pr_ci_start`,
+        name: `${toolPrefix}pr_comment`,
         arguments: start,
       });
       assert.equal(command.value.code, "SESSION_BINDING_INVALID");
@@ -564,13 +546,19 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         changes.push(event.kind);
       },
     });
-    const ci = new LocalPrCiService({ userDataPath: directory });
     globalApp = new LocalPrApplication({
       /** PR 作成・一覧・差分は実際の主要サービスへ渡す。 */
-      core: (_repository, originActor, origin, operation, input, dispatch) =>
-        core.execute(null, originActor, origin, operation, input, dispatch),
-      /** 実行せずに実 Git の定義と保存済み履歴・ログを取得する。 */
-      ci: (...args) => ci.execute(...args),
+      core: (repository, originActor, origin, operation, input, dispatch) =>
+        core.execute(
+          repository,
+          originActor,
+          origin,
+          operation,
+          input,
+          dispatch,
+        ),
+      /** GUI は保存済みリポジトリから操作対象を選ぶ。 */
+      resolveRepository: (id) => resolveLocalPrRepository(id, true),
       sessionChoices: unused,
       assertDiscussionTarget: unused,
       readDiscussionReceipt: unused,
@@ -607,89 +595,6 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.equal(secondPr.ok, true, JSON.stringify(secondPr));
     const idA: string = firstPr.value.data.id;
     const repositoryId: string = firstPr.value.data.repositoryId;
-    const versionA = firstPr.value.data.versions[0];
-    const history = join(directory, "local-pr-ci", "runs", runId);
-    await mkdir(history, { recursive: true });
-    const fixtureLog = "Saved CI output. No command was invoked.\n";
-    const runRecord = JSON.stringify({
-      repositoryId,
-      prId: idA,
-      mergeBaseCommit: versionA.mergeBaseCommit,
-      run: {
-        ...expectedRun,
-        id: runId,
-        state: "running",
-        headCommit: versionA.headCommit,
-        targetCommit: versionA.targetCommit,
-        finishedAt: null,
-        exitCode: null,
-      },
-    });
-    await writeFile(join(history, "run.json"), runRecord);
-    await writeFile(join(history, "output.log"), fixtureLog);
-    const checks = { prId: idA, version: 1 };
-    for (const operation of [
-      "pr_ci_validate",
-      "pr_ci_list",
-      "pr_ci_log",
-    ] as const) {
-      const input = operation === "pr_ci_log" ? { ...checks, runId } : checks;
-      const command = await cli(operation.replaceAll("_", "-"), input);
-      const tool = await client.callTool({
-        name: `${toolPrefix}${operation}`,
-        arguments: input,
-      });
-      const gui: LocalPrResult<typeof operation> = await globalApp.execute(
-        null,
-        { kind: "user" },
-        "gui",
-        operation,
-        input,
-        () => {},
-      );
-      assert.equal(command.exit, 0, JSON.stringify(command.value));
-      assert.deepEqual(tool.structuredContent, command.value);
-      assert.deepEqual(gui, command.value);
-      if (operation === "pr_ci_validate")
-        assert.match(command.value.data.source, /only a read fixture/);
-      if (operation === "pr_ci_list") {
-        assert.equal(command.value.data.runs[0].id, runId);
-        assert.equal(command.value.data.runs[0].state, "interrupted");
-      }
-      if (operation === "pr_ci_log")
-        assert.equal(command.value.data.log, fixtureLog);
-    }
-    assert.equal(await readFile(join(history, "run.json"), "utf8"), runRecord);
-    assert.equal(
-      await readFile(join(history, "output.log"), "utf8"),
-      fixtureLog,
-    );
-    const wrongPrLog = await cli("pr-ci-log", {
-      prId: secondPr.data.id,
-      version: 1,
-      runId,
-    });
-    assert.equal(wrongPrLog.value.code, "ci_run_not_found");
-    for (const operation of [
-      "pr_ci_start",
-      "pr_ci_cancel",
-      "pr_ci_rerun",
-    ] as const) {
-      const input = operation === "pr_ci_start" ? checks : { ...checks, runId };
-      assert.equal(
-        (await cli(operation.replaceAll("_", "-"), input)).value.code,
-        "SESSION_BINDING_INVALID",
-      );
-      const gui: LocalPrResult<typeof operation> = await globalApp.execute(
-        null,
-        { kind: "user" },
-        "gui",
-        operation,
-        input,
-        () => {},
-      );
-      assert.ok(!gui.ok && gui.code === "PR_FORBIDDEN");
-    }
     assert.notEqual(repositoryId, secondPr.data.repositoryId);
     const firstPage = await cli("pr-list", { limit: 1 });
     const secondPage = await cli("pr-list", { offset: 1, limit: 1 });
@@ -750,20 +655,33 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       () => {},
     );
     assert.ok(guiRead.ok);
-    assert.equal(guiRead.data.canManage, false);
+    const pair = {
+      prId: guiPr.data.id,
+      version: 1,
+      headCommit: headA,
+      targetCommit: guiRead.data.versions[0].targetCommit,
+    };
     const forbidden = await globalApp.execute(
       null,
-      { kind: "user" },
-      "gui",
-      "pr_ci_start",
-      {
-        prId: guiPr.data.id,
-        version: 1,
-      },
+      actor,
+      "agent",
+      "approve",
+      pair,
       () => {},
     );
     assert.ok(!forbidden.ok && forbidden.code === "PR_FORBIDDEN");
-    assert.deepEqual(changes, ["created", "created", "created"]);
+    const approved = await globalApp.execute(
+      null,
+      { kind: "user" },
+      "gui",
+      "approve",
+      pair,
+      () => {},
+    );
+    assert.ok(approved.ok, JSON.stringify(approved));
+    assert.equal(approved.data.repositoryId, repositoryId);
+    assert.equal(approved.data.approval?.headCommit, headA);
+    assert.deepEqual(changes, ["created", "created", "created", "updated"]);
     globalApp = undefined;
     saved = original;
 
@@ -774,12 +692,12 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       started.resolve();
       return release.promise;
     };
-    const pending = cli("pr-ci-start", start);
+    const pending = cli("pr-comment", start);
     try {
       await Promise.race([
         started.promise,
         pending.then(() => {
-          throw new Error("CI never reached the effect boundary.");
+          throw new Error("The comment never reached the effect boundary.");
         }),
       ]);
       turns.end(turn);
@@ -794,10 +712,6 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "pr_list",
       "pr_merge",
       "pr_merge",
-      "pr_ci_start",
-      "pr_ci_start",
-      "pr_ci_rerun",
-      "pr_ci_rerun",
       ...Array<string>(10).fill("pr_comment"),
     ]);
   } finally {

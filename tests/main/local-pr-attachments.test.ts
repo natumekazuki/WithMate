@@ -69,8 +69,6 @@ test("a saved PR can show images from its author's Crew Folder without a viewing
       .map(formatMarkdownImageReference)
       .join("\n"),
     authorCrewDirectory,
-    /** 閲覧元からは従来の添付を読めない条件に固定する。 */
-    allowLegacy: async () => false,
   };
   const reader = new SessionFileExplorerService({
     userDataPath: root,
@@ -156,15 +154,12 @@ test("standalone PR image preview and saved read share the managed attachment bo
     /** Session を検索した場合、共通画像の読み取り経路の不備として失敗させる。 */
     getSessionContext: () => assert.fail("Must not read a Session"),
   });
-  /** 正しい PR の本文に含まれる管理済み画像以外は許可しない。 */
-  const allowLegacy = async () => false;
   const directory = await authorizeLocalPrImage(root, target, {
     picked: new Set([attached]),
   });
   assert.equal(
     await authorizeLocalPrImage(root, target, {
       description: reference,
-      allowLegacy,
     }),
     directory,
   );
@@ -193,7 +188,6 @@ test("standalone PR image preview and saved read share the managed attachment bo
     () =>
       authorizeLocalPrImage(root, target, {
         description: "Another PR",
-        allowLegacy,
       }),
     /not attached/,
   );
@@ -201,7 +195,6 @@ test("standalone PR image preview and saved read share the managed attachment bo
     () =>
       authorizeLocalPrImage(root, original, {
         description: formatMarkdownImageReference(original),
-        allowLegacy,
       }),
     /not stored/,
   );
