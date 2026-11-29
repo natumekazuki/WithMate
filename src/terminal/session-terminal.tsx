@@ -326,13 +326,21 @@ function TerminalPane({
             if (event.type === "keydown") {
               event.preventDefault();
               if (instance.hasSelection()) {
+                const selection = instance.getSelection();
                 void navigator.clipboard
-                  .writeText(instance.getSelection())
+                  .writeText(selection)
+                  .then(() => {
+                    if (
+                      !disposed &&
+                      !event.shiftKey &&
+                      instance.getSelection() === selection
+                    )
+                      instance.clearSelection();
+                  })
                   .catch((error: unknown) => {
                     if (!disposed)
                       setOperationError(`Copy failed: ${String(error)}`);
                   });
-                if (!event.shiftKey) instance.clearSelection();
               }
             }
             return false;

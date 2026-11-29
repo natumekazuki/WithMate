@@ -82,6 +82,7 @@ it("端末のClipboard操作とシェルへの制御入力を分離する", asyn
     value: "Win32",
   });
   const copies: string[] = [];
+  let failNextCopy = false;
   let reads = 0;
   let clipboardError: Error | undefined;
   const clipboardText = "paste 日本語";
@@ -89,6 +90,10 @@ it("端末のClipboard操作とシェルへの制御入力を分離する", asyn
     value: {
       /** システムの Clipboard を使わず、選択コピーが渡した文字列を記録する。 */
       writeText: async (text: string) => {
+        if (failNextCopy) {
+          failNextCopy = false;
+          throw new Error("Clipboard unavailable");
+        }
         copies.push(text);
       },
       /** 貼り付け1回あたりの読取を数え、指定時はクリップボード障害を発生させる。 */
@@ -169,9 +174,8 @@ it("端末のClipboard操作とシェルへの制御入力を分離する", asyn
     );
     assert.ok(input);
     input.focus();
-    for (const shiftKey of [true, false]) {
-      terminal.select(7, 0, 8);
-      assert.equal(terminal.getSelection(), "選択文字");
+    /** 端末へコピーキーを送り、既定動作の抑止と入力配送を確認できるようにする。 */
+    const pressCopy = async (shiftKey = false) => {
       const keydown = new dom.window.KeyboardEvent("keydown", {
         key: shiftKey ? "C" : "c",
         code: "KeyC",
@@ -194,39 +198,35 @@ it("端末のClipboard操作とシェルへの制御入力を分離する", asyn
           }),
         );
       });
-      assert.equal(keydown.defaultPrevented, true);
-      assert.deepEqual(writes, []);
-      if (!shiftKey) assert.equal(terminal.hasSelection(), false);
-    }
-    assert.deepEqual(copies, ["選択文字", "選択文字"]);
+      return keydown;
+    };
 
-    await act(async () => {
-      input.dispatchEvent(
-        new dom.window.KeyboardEvent("keydown", {
-          key: "c",
-          code: "KeyC",
-          keyCode: 67,
-          ctrlKey: true,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-    });
+    terminal.select(7, 0, 8);
+    assert.equal((await pressCopy(true)).defaultPrevented, true);
+    assert.deepEqual(copies, ["選択文字"]);
+    assert.deepEqual(writes, []);
+
+    failNextCopy = true;
+    assert.equal((await pressCopy()).defaultPrevented, true);
+    assert.equal(terminal.getSelection(), "選択文字");
+    assert.deepEqual(copies, ["選択文字"]);
+    assert.deepEqual(writes, []);
+    assert.match(
+      dom.window.document.querySelector('[role="alert"]')?.textContent ?? "",
+      /Copy failed:.*Clipboard unavailable/,
+    );
+
+    assert.equal((await pressCopy()).defaultPrevented, true);
+    assert.equal(terminal.hasSelection(), false);
+    assert.deepEqual(copies, ["選択文字", "選択文字"]);
+    assert.deepEqual(writes, []);
+
+    await pressCopy();
     assert.deepEqual(writes, [{ terminalId, data: "\u0003" }]);
     assert.deepEqual(copies, ["選択文字", "選択文字"]);
 
     writes.length = 0;
-    const copyWithoutSelection = new dom.window.KeyboardEvent("keydown", {
-      key: "C",
-      code: "KeyC",
-      keyCode: 67,
-      ctrlKey: true,
-      shiftKey: true,
-      bubbles: true,
-      cancelable: true,
-    });
-    await act(async () => input.dispatchEvent(copyWithoutSelection));
-    assert.equal(copyWithoutSelection.defaultPrevented, true);
+    assert.equal((await pressCopy(true)).defaultPrevented, true);
     assert.deepEqual(writes, []);
     assert.deepEqual(copies, ["選択文字", "選択文字"]);
 
