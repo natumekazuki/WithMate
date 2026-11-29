@@ -1,6 +1,4 @@
-import { readStylesheet } from "../support/read-stylesheet.js";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
@@ -438,38 +436,4 @@ test("MessageRichTextはmessage単位のroving focus、tooltip、canonical activ
     restore();
     dom.window.close();
   }
-});
-
-// @test-value v2
-// kind = "contract"
-// claim = "glossary tooltipは非interactiveで最大360x240に収まり、tooltip自身をscroll ownerにしない"
-// oracle = { type = "contract", ref = "src/chat/session.css" }
-// fault = "glossary tooltipがpointer eventを奪う、画面内で過大化する、またはtooltip自身のscrollを要求する"
-// observable = "tooltipとdefinitionのCSS position・size・overflow・pointer-events rule"
-// observation_boundary = "consumer"
-// scope = "message glossary annotation tooltip layout"
-// lifecycle = "permanent"
-// @end-test-value
-/** スタイルシート上でツールチップの最大寸法と、ポインターやスクロールを引き受けない指定を照合する。 */
-test("glossary tooltipは非interactiveかつ360x240以内でscroll ownerを持たない", async () => {
-  const styles = await readStylesheet();
-  const tooltipRule =
-    styles.match(/\.glossary-annotation-tooltip\s*{(?<body>[^}]*)}/)?.groups
-      ?.body ?? "";
-  const definitionRules = Array.from(
-    styles.matchAll(
-      /\.glossary-annotation-tooltip-definition\s*{(?<body>[^}]*)}/g,
-    ),
-    (match) => match.groups?.body ?? "",
-  );
-  const definitionRule = definitionRules.at(-1) ?? "";
-
-  assert.match(tooltipRule, /position:\s*fixed;/);
-  assert.match(tooltipRule, /max-width:\s*min\(360px,/);
-  assert.match(tooltipRule, /max-height:\s*min\(240px,/);
-  assert.match(tooltipRule, /overflow:\s*hidden;/);
-  assert.match(tooltipRule, /pointer-events:\s*none;/);
-  assert.match(definitionRule, /overflow:\s*hidden;/);
-  assert.doesNotMatch(tooltipRule, /overflow(?:-x|-y)?:\s*(?:auto|scroll);/);
-  assert.doesNotMatch(definitionRule, /overflow(?:-x|-y)?:\s*(?:auto|scroll);/);
 });

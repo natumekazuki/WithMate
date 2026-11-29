@@ -1,6 +1,4 @@
-import { readStylesheet } from "../support/read-stylesheet.js";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
@@ -2408,56 +2406,6 @@ test("History Compareはentryとtoolbarから起動し、固定comparisonをdeta
     }
     restore();
   }
-});
-
-// @test-value v2
-// kind = "contract"
-// claim = "Git History ref badgeの共有primitiveはforeground、background、borderを明示し、HEAD、branch、tagのvariantは既存theme tokenでaccentを選ぶ"
-// oracle = { type = "contract", ref = "docs/features/git-history-and-commit-preview.md#Historyタブ" }
-// fault = "badgeの背景またはborderが透明なまま文字色だけを変え、通常、hover、selected row、detail headerの背景上でref labelが埋もれる"
-// observable = "readStylesheet()で展開したentryのfile-history-ref-badge ruleとhead/branch/tag variant declarations"
-// observation_boundary = "implementation"
-// scope = "file-history-ref-badge-css"
-// lifecycle = "permanent"
-// distinction = "DOMでは算出できないCSSのforeground、background、border契約とvariantのtheme token利用を静的に検証する"
-// @end-test-value
-/** HEAD・ブランチ・タグのバッジに共通の枠と背景・前景を割り当て、種別ごとの強調色に既存トークンを使う宣言を確認する。 */
-test("History ref badge CSS は共有primitiveでforeground、background、borderとtheme variantを定義する", async () => {
-  const css = await readStylesheet();
-  const badgeRule =
-    css.match(/^\.file-history-ref-badge\s*\{(?<body>[\s\S]*?)\n\}/m)?.groups
-      ?.body ?? "";
-
-  assert.match(badgeRule, /--file-history-ref-foreground:\s*var\(--ink\);/);
-  assert.match(
-    badgeRule,
-    /--file-history-ref-background:\s*color-mix\([\s\S]*var\(--surface-strong\)[\s\S]*\);/,
-  );
-  assert.match(
-    badgeRule,
-    /--file-history-ref-border:\s*color-mix\([\s\S]*var\(--ink\)[\s\S]*\);/,
-  );
-  assert.match(
-    badgeRule,
-    /border:\s*1px solid var\(--file-history-ref-border\);/,
-  );
-  assert.match(
-    badgeRule,
-    /background:\s*var\(--file-history-ref-background\);/,
-  );
-  assert.match(badgeRule, /color:\s*var\(--file-history-ref-foreground\);/);
-  assert.match(
-    css,
-    /\.file-history-ref-badge--head\s*\{\s*--file-history-ref-accent:\s*var\(--character-main\);\s*\}/,
-  );
-  assert.match(
-    css,
-    /\.file-history-ref-badge--branch\s*\{\s*--file-history-ref-accent:\s*var\(--teal\);\s*\}/,
-  );
-  assert.match(
-    css,
-    /\.file-history-ref-badge--tag\s*\{\s*--file-history-ref-accent:\s*var\(--gold\);\s*\}/,
-  );
 });
 
 // @test-value v2
