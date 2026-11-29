@@ -1489,10 +1489,30 @@ const localPrWindowService: LocalPrWindowService<LocalPrRepository> =
         prId,
         false,
       );
+      const createdBy = pr?.summary.createdBy;
+      const author = createdBy?.kind === "user" ? undefined : createdBy;
+      const mainId =
+        author?.kind === "auxiliary" ? author.mainSessionId : author?.sessionId;
+      const main = mainId
+        ? await owner.sessionStorage.getSessionSummary?.(mainId)
+        : undefined;
       assertPersistentStoreOwnerIsActive(owner, "PR image attachment");
-      return pr
-        ? { description: pr.summary.description, repositoryId: pr.repositoryId }
-        : null;
+      if (!pr) return null;
+      const incarnationId =
+        author?.kind === "auxiliary"
+          ? author.mainIncarnationId
+          : author?.incarnationId;
+      return {
+        description: pr.summary.description,
+        repositoryId: pr.repositoryId,
+        authorCrewDirectory:
+          main && getSessionIncarnationId(main) === incarnationId
+            ? resolveCrewFilesDirectory(
+                fixedUserDataPath,
+                main.rootSessionId ?? main.id,
+              )
+            : undefined,
+      };
     },
     /** 要求元の Window とワークスペースを使って添付ファイル用ダイアログを開く。 */
     pickAttachment: (window, workspacePath) =>

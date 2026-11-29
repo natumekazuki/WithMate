@@ -77,9 +77,11 @@ export class LocalPrWindowService<Repo extends Repository> {
       /** PR が既に使っているアプリ管理の添付置き場。 */
       attachmentsUserData: string;
       /** Git や Session を開かず、添付の所属判定に使う保存済み説明を取得する。 */
-      readAttachmentDescription(
-        prId: string,
-      ): Promise<{ description: string; repositoryId: string } | null>;
+      readAttachmentDescription(prId: string): Promise<{
+        description: string;
+        repositoryId: string;
+        authorCrewDirectory?: string;
+      } | null>;
       /** 専用ウィンドウを親とし、紐付く作業ディレクトリを初期位置に添付候補を選ぶ。 */
       pickAttachment(
         window: BrowserWindow,
@@ -269,6 +271,7 @@ export class LocalPrWindowService<Repo extends Repository> {
       pr
         ? {
             description: pr.description,
+            authorCrewDirectory: pr.authorCrewDirectory,
             /** 保存済みの旧ファイル参照が従来の Session / repo から読めるかを確認する。 */
             allowLegacy: async () =>
               entry.source.actor.kind === "main" &&

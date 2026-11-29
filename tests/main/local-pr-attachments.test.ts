@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { link, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  link,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -34,6 +42,80 @@ test("PR clipboard images are stored in the PR attachment directory", async (t) 
       mimeType: "application/octet-stream",
       data: bytes.buffer,
     }),
+  );
+});
+
+/** 投稿元の共有画像だけを、閲覧元 Session なしで本文から取得できる。 */
+test("a saved PR can show images from its author's Crew Folder without a viewing Session", async (t) => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "withmate-pr-crew-"));
+  /** このテスト専用の共有フォルダーと画像を片付ける。 */
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const authorCrewDirectory = path.join(root, "crew-files", "author");
+  const nested = path.join(authorCrewDirectory, "screenshots");
+  const otherCrew = path.join(root, "crew-files", "other");
+  await mkdir(nested, { recursive: true });
+  await mkdir(otherCrew, { recursive: true });
+  const bytes = Buffer.from("89504e470d0a1a0a", "hex");
+  const screenshot = path.join(nested, "before.png");
+  const unlisted = path.join(nested, "unlisted.png");
+  const unrelated = path.join(otherCrew, "before.png");
+  for (const file of [screenshot, unlisted, unrelated])
+    await writeFile(file, bytes);
+  const alias = path.join(authorCrewDirectory, "aliased");
+  await symlink(otherCrew, alias, "junction");
+  const aliased = path.join(alias, "before.png");
+  const attachment = {
+    description: [screenshot, unrelated, aliased]
+      .map(formatMarkdownImageReference)
+      .join("\n"),
+    authorCrewDirectory,
+    /** 閲覧元からは従来の添付を読めない条件に固定する。 */
+    allowLegacy: async () => false,
+  };
+  const reader = new SessionFileExplorerService({
+    userDataPath: root,
+    /** 閲覧元のSessionに依存したら失敗させる。 */
+    getSessionContext: () => assert.fail("Must not read a viewing Session"),
+  });
+  const target = pathToFileURL(screenshot).href;
+  const directory = await authorizeLocalPrImage(root, target, attachment);
+  const descriptor = await reader.inspectImage(
+    { target, sessionId: "" },
+    directory,
+  );
+  const chunk = await reader.readImageChunk(
+    {
+      target,
+      sessionId: "",
+      offset: 0,
+      length: bytes.length,
+      expectedRevision: descriptor.revision,
+    },
+    directory,
+  );
+  assert.deepEqual(Buffer.from(chunk.data), bytes);
+  await assert.rejects(
+    () => authorizeLocalPrImage(root, pathToFileURL(unlisted).href, attachment),
+    /not attached/,
+  );
+  await assert.rejects(
+    () =>
+      authorizeLocalPrImage(root, pathToFileURL(unrelated).href, attachment),
+    /not stored/,
+  );
+  const aliasTarget = pathToFileURL(aliased).href;
+  const aliasDirectory = await authorizeLocalPrImage(
+    root,
+    aliasTarget,
+    attachment,
+  );
+  await assert.rejects(
+    () =>
+      reader.inspectImage(
+        { target: aliasTarget, sessionId: "" },
+        aliasDirectory,
+      ),
+    /not a managed image/,
   );
 });
 
