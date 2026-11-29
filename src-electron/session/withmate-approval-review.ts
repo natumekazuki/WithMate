@@ -1,4 +1,10 @@
+import { isDeepStrictEqual } from "node:util";
 import type { LiveApprovalRequest } from "../../src-shared/session/runtime-state.js";
+import {
+  getProviderAppSettings,
+  normalizeAppSettings,
+  type AppSettings,
+} from "../../src-shared/settings/provider-settings-state.js";
 import type { WithMateAutoReviewSettings } from "../../src-shared/settings/withmate-auto-review.js";
 import type { SessionTarget } from "../../src-shared/session/session-management-contract.js";
 import {
@@ -18,6 +24,8 @@ export type PendingApprovalReview = {
   ): Promise<ApprovalReviewDecision["decision"] | null>;
   /** 受付時と判定の受入直前に確認する。キューは先頭のリクエストが同一であることを確認する。 */
   isCurrent(): boolean;
+  /** 設定保存の分類と確定を待ち、現在性の照合と判定の採用を同じ実行区間で行う。 */
+  whenSettingsSaved?(settle: () => void): Promise<void>;
 };
 
 /** レビュー対象が先頭に残っていることと、以前のレビュアーの停止を確認するためのキュー境界。 */
@@ -33,6 +41,28 @@ type ApprovalReviewQueueContext = {
 export class ApprovalReviewInputFence {
   #revision = 0;
   #writes = 0;
+  #settingsWrite?: Promise<void>;
+
+  /** 設定の保存を受付時に登録し、最新の保存済み設定と比較できるように直列化する。 */
+  async duringSettingsSave<T>(operation: () => Promise<T>): Promise<T> {
+    const next = (this.#settingsWrite ?? Promise.resolve()).then(operation);
+    const done = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.#settingsWrite = done;
+    try {
+      return await next;
+    } finally {
+      if (this.#settingsWrite === done) this.#settingsWrite = undefined;
+    }
+  }
+
+  /** 保存待ちがなければ同期的に判定する。待っている間に受け付けた保存も先に完了させる。 */
+  async whenSettingsSaved(settle: () => void): Promise<void> {
+    while (this.#settingsWrite) await this.#settingsWrite;
+    settle();
+  }
 
   /** 入力の開始で既存の判定根拠を無効にし、処理が成功・失敗のどちらでも終了後に実行中の件数を戻す。 */
   async during<T>(operation: () => T | Promise<T>): Promise<T> {
@@ -56,6 +86,42 @@ export class ApprovalReviewInputFence {
     const writing = this.#writes > 0;
     return () => !writing && this.#writes === 0 && this.#revision === revision;
   }
+}
+
+/** 参加可否だけを変更する場合は判定根拠を残し、それ以外の変更では従来どおり失効させる。 */
+export function saveApprovalReviewAppSettings(
+  inputs: ApprovalReviewInputFence,
+  settings: AppSettings,
+  read: () => Promise<AppSettings>,
+  save: (settings: AppSettings) => Promise<AppSettings>,
+  invalidatePolicy: () => void,
+): Promise<AppSettings> {
+  return inputs.duringSettingsSave(async () => {
+    const previous = await read().catch((error: unknown) => {
+      // 参加可否だけの変更だと確認できない場合、待機中の旧結果は採用しない。
+      inputs.invalidate();
+      throw error;
+    });
+    const next = normalizeAppSettings(settings);
+    const providerIds = new Set([
+      ...Object.keys(previous.codingProviderSettings),
+      ...Object.keys(next.codingProviderSettings),
+    ]);
+    /** 未登録 Provider も既定値で揃え、参加許可を比較対象から除く。 */
+    const otherSettings = (value: AppSettings) => ({
+      ...value,
+      codingProviderSettings: Array.from(providerIds, (id) => ({
+        ...getProviderAppSettings(value, id),
+        orchestrationAllowed: true,
+      })),
+    });
+    if (isDeepStrictEqual(otherSettings(previous), otherSettings(next)))
+      return save(settings);
+    return inputs.during(() => {
+      invalidatePolicy();
+      return save(settings);
+    });
+  });
 }
 
 /** 選択設定と起点 Turn からレビューの管理役を作る。利用できない経路なら undefined を返せる。 */
@@ -90,6 +156,8 @@ export class WithMateApprovalReviewTurn {
       inputs: ApprovalReviewInputFence;
       /** 現在の設定が、レビューが開始された時の委任条件を引き続き満たすか確認する。 */
       policyCurrent(): boolean;
+      /** 既存の会話へ今回のレビューを送る直前に参加可否を確認する。新規起動の判定は open が担う。 */
+      assertOrchestrationAllowed?(): Promise<void>;
       /** 起点の Turn ではなく、レビュアーとの会話のシグナルを使う。 */
       open(signal: AbortSignal): Promise<ApprovalReviewerConversation>;
       timeoutMs?: number;
@@ -116,6 +184,9 @@ export class WithMateApprovalReviewTurn {
       (nativeReview.isCurrent?.() ?? true);
     return {
       isCurrent,
+      /** 有効な審査結果の採用だけを、受け付け済みの設定保存が終わるまで待たせる。 */
+      whenSettingsSaved: (settle) =>
+        this.options.inputs.whenSettingsSaved(settle),
       /** 並行する試行を拒否し、以前の停止確認と今回の期限を守って有効な判定だけを返す。 */
       decide: async (signal, queue) => {
         /** 判定根拠の有効性に加え、キュー経由では要求が今も先頭であることを確認する。 */
@@ -232,6 +303,10 @@ export class WithMateApprovalReviewTurn {
         ),
         onStopping,
       };
+    } else {
+      // 新規起動時と同じ操作を二度照合せず、会話を再利用する依頼だけ改めて判定する。
+      await this.options.assertOrchestrationAllowed?.();
+      if (signal.aborted || !isCurrent() || !this.#conversation) return null;
     }
     const conversation = await this.#conversation.ready;
     if (signal.aborted || !isCurrent()) return null;

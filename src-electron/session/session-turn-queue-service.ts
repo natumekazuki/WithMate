@@ -5,6 +5,7 @@ import type {
   SessionTurnQueueStore,
   SessionTurnQueueOrigin,
 } from "../../src-shared/session/session-turn-queue.js";
+import { ProviderOrchestrationDeniedError } from "../settings/provider-orchestration.js";
 
 /** 通常 Turn の送出側で確定した完了・失敗・取消と、必要な説明。 */
 export type SessionTurnQueueDispatchResult = {
@@ -480,6 +481,29 @@ export class SessionTurnQueueService {
               this.reconcileKnownReceipt(canonical);
               this.notify(canonical);
               return canonical;
+            }
+            if (error instanceof ProviderOrchestrationDeniedError) {
+              // 未送出が確定している。元の受付と入力は残し、別 Turn への繰越や再許可による再実行は行わない。
+              const settled = await this.deps.store
+                .settle(owner, id, "failed", error.message)
+                .catch(() =>
+                  this.deps.store.getReceipt(owner, receipt.requestId),
+                )
+                .catch(() => undefined);
+              if (
+                this.isCurrentOwner(owner) &&
+                settled &&
+                settled.id === id &&
+                settled.requestId === receipt.requestId &&
+                settled.sessionId === owner.sessionId &&
+                settled.incarnationId === owner.incarnationId &&
+                isConfirmedTerminal(settled)
+              ) {
+                this.rememberCanonicalClaim(settled);
+                this.notify(settled);
+                this.wake(owner.sessionId);
+              }
+              throw error;
             }
             if (error instanceof QueuedInputPreDispatchError) {
               try {

@@ -93,6 +93,7 @@ export type AuxiliarySessionRuntimeAssemblyDeps = {
   };
   context: {
     getAppSettings: SessionRuntimeServiceDeps["getAppSettings"];
+    readOrchestrationSource?: SessionRuntimeServiceDeps["readOrchestrationSource"];
     /** Auxiliary と親の識別情報で、当該 Auxiliary の非公開指示本文を取得する。 */
     readSessionInstructions(
       target: Extract<SessionInstructionsTarget, { kind: "auxiliary" }>,
@@ -319,6 +320,7 @@ export function createAuxiliarySessionRuntime(
       : undefined,
     /** 現在の所有世代に属するアプリ設定を取得する。 */
     getAppSettings: () => guarded("settings read", deps.context.getAppSettings),
+    readOrchestrationSource: deps.context.readOrchestrationSource,
     /** 要求されたプロバイダーとカタログ指定を、実行用の候補解決へ渡す。 */
     resolveProviderCatalog: (providerId, revision) =>
       guarded("provider catalog", () =>

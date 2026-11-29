@@ -8,9 +8,15 @@ import type {
 import { SessionApprovalService } from "../../src-electron/session/session-approval-service.js";
 import {
   ApprovalReviewInputFence,
+  saveApprovalReviewAppSettings,
   WithMateApprovalReviewTurn,
 } from "../../src-electron/session/withmate-approval-review.js";
 import type { ApprovalDecisionSource } from "../../src-electron/providers/provider-runtime.js";
+import { assertProviderOrchestrationAllowed } from "../../src-electron/settings/provider-orchestration.js";
+import {
+  createDefaultAppSettings,
+  DEFAULT_PROVIDER_APP_SETTINGS,
+} from "../../src-shared/settings/provider-settings-state.js";
 
 const source = {
   kind: "main",
@@ -39,6 +45,8 @@ function fixture(
     open?(signal: AbortSignal): Promise<void>;
     /** 審査セッションの終了確認を任意のタイミングまで保留できるようにする。 */
     close?(): Promise<void>;
+    /** 会話を再利用する次の依頼を送り出す前に現在の参加可否を調べる。 */
+    assertOrchestrationAllowed?(): Promise<void>;
     publish?: boolean;
   } = {},
 ) {
@@ -91,6 +99,7 @@ function fixture(
       /** 判定待ちの間に保存された方針が失効した状態を返せるようにする。 */
       policyCurrent: () => policyCurrent,
       timeoutMs,
+      assertOrchestrationAllowed: provider.assertOrchestrationAllowed,
       /** 開始を記録して、停止前に起動完了が遅れるケースも再現できる会話を返す。 */
       open: async (signal) => {
         stats.opened++;
@@ -176,6 +185,138 @@ function fixture(
       approvals.resolveLiveApproval(source.sessionId, id, decision),
   };
 }
+
+/** 仲介審査の起動と会話の再利用の両方を実際の承認サービスまで通し、審査拒否を手動公開へ変えない。 */
+test("orchestration denial blocks reviewer open and reuse without manual fallback", async () => {
+  const settings = createDefaultAppSettings();
+  settings.codingProviderSettings.copilot = {
+    ...DEFAULT_PROVIDER_APP_SETTINGS,
+    enabled: true,
+    orchestrationAllowed: false,
+  };
+  let reviews = 0;
+  let checks = 0;
+  /** 新規・再利用の各送出境界で、実際の参加設定を一度だけ読んだことを数える。 */
+  const assertAllowed = async () => {
+    checks++;
+    assertProviderOrchestrationAllowed(settings, "copilot", "codex");
+  };
+  const run = fixture(
+    () => {
+      reviews++;
+      return allow;
+    },
+    undefined,
+    {
+      open: assertAllowed,
+      assertOrchestrationAllowed: assertAllowed,
+    },
+  );
+  const turn = run.run("41");
+  try {
+    assert.equal(await turn.wait("source-off"), "deny");
+    assert.equal(reviews, 0);
+    settings.codingProviderSettings.copilot.orchestrationAllowed = true;
+    assert.equal(await turn.wait("both-on"), "approve");
+    const opened = run.stats.opened;
+    settings.codingProviderSettings.codex.orchestrationAllowed = false;
+    assert.equal(await turn.wait("reviewer-off"), "deny");
+    assert.equal(run.stats.opened, opened);
+    assert.equal(reviews, 1);
+    assert.equal(checks, 3);
+    assert.deepEqual(run.publications, []);
+    const manual = turn.wait("user", undefined, false);
+    assert.equal(run.head(), "user");
+    run.manual("user", "approve");
+    assert.equal(await manual, "approve");
+  } finally {
+    turn.close();
+  }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "設定保存の受付後は旧審査の結果を早期採用せず、参加許可だけなら同じ審査結果を維持する"
+// oracle = { type = "contract", ref = "GitHub Issue #988: review policy invalidation and execution-time participation" }
+// fault = "保存の事前読込中に旧Reviewerの結果を採用する、または参加許可のみの保存で進行中の審査を拒否する"
+// observable = "設定保存の事前読込を止めた間の未確定状態、再開後の判定と判定元、手動経路の非公開"
+// observation_boundary = "public-boundary"
+// scope = "Mainの設定保存分類、審査Turn、SessionApprovalService"
+// lifecycle = "permanent"
+// impact = "失効した審査条件での確定と、参加許可以外が変わらない進行中の審査の打ち切りを防ぐ"
+// distinction = "同期世代や設定比較の単体testだけでは事前読込と実承認serviceへの確定順序を確認できない"
+// @end-test-value
+/** 新しい設定の比較前に旧結果が戻っても、比較結果が出るまでは実承認サービスへの採用を待つ。 */
+test("mediated review waits for an admitted settings save and retains its result for participation-only changes", async () => {
+  for (const mode of [
+    "disabled",
+    "reviewer",
+    "participation",
+    "read-failure",
+  ] as const) {
+    const previous = createDefaultAppSettings();
+    previous.withMateAutoReview = {
+      providerId: "codex",
+      model: "synthetic",
+      reasoningEffort: "",
+    };
+    const next = structuredClone(previous);
+    if (mode === "disabled" || mode === "read-failure")
+      next.withMateAutoReview = null;
+    if (mode === "reviewer")
+      next.withMateAutoReview = {
+        ...previous.withMateAutoReview,
+        providerId: "claude",
+      };
+    if (mode === "participation")
+      next.codingProviderSettings.codex.orchestrationAllowed = false;
+
+    const entered = Promise.withResolvers<void>();
+    const result = Promise.withResolvers<typeof allow>();
+    const read = Promise.withResolvers<typeof previous>();
+    const f = fixture(() => {
+      entered.resolve();
+      return result.promise;
+    });
+    const turn = f.run("settings-race");
+    try {
+      const decision = turn.wait(mode);
+      await entered.promise;
+      let settled = false;
+      void decision.then(() => {
+        settled = true;
+      });
+      const saving = saveApprovalReviewAppSettings(
+        f.inputs,
+        next,
+        () => read.promise,
+        async (value) => value,
+        turn.changePolicy,
+      );
+      result.resolve(allow);
+      await setImmediate();
+      assert.equal(settled, false, mode);
+      if (mode === "read-failure") {
+        read.reject(new Error("settings unavailable"));
+        await assert.rejects(saving, /settings unavailable/);
+      } else {
+        read.resolve(previous);
+        assert.equal(await saving, next);
+      }
+      assert.equal(
+        await decision,
+        mode === "participation" ? "approve" : "deny",
+        mode,
+      );
+      assert.deepEqual(f.sources, [
+        [mode, mode === "participation" ? "reviewer" : "blocked"],
+      ]);
+      assert.deepEqual(f.publications, []);
+    } finally {
+      turn.close();
+    }
+  }
+});
 
 // @test-value v2
 // kind = "contract"

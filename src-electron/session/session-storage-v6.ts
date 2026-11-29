@@ -53,6 +53,7 @@ import {
 import {
   beginSessionLifecycleOperation,
   readSessionLifecycleOperation,
+  type SessionLifecycleAdvance,
   type SessionLifecycleOperation,
 } from "./session-lifecycle-operation.js";
 import { listCrewCoordinationBlockers } from "../coordination/coordination-schema-v7.js";
@@ -1968,7 +1969,7 @@ export class SessionStorageV6 {
   /** 操作を後戻りさせず、作成先の世代と初期 Auxiliary、または削除適用と資源の後処理を照合して段階を保存する。 */
   advanceSessionLifecycleOperation(
     operationId: string,
-    phase: SessionLifecycleOperation["phase"],
+    advance: SessionLifecycleAdvance,
     resources?: SessionLifecycleOperation["resources"],
   ): SessionLifecycleOperation {
     this.db.exec("BEGIN IMMEDIATE TRANSACTION");
@@ -1976,11 +1977,25 @@ export class SessionStorageV6 {
       const operation = readSessionLifecycleOperation(this.db, operationId);
       if (!operation)
         throw new Error("The lifecycle operation could not be found.");
+      const rejected = advance === "rejected";
+      const phase = rejected ? "complete" : advance;
+      if (
+        rejected &&
+        (operation.kind !== "create" ||
+          operation.phase !== "preparing" ||
+          operation.targets.some(
+            (target) =>
+              target.incarnationId || this.getSessionSummary(target.id),
+          ))
+      )
+        throw new Error(
+          "Only an unpublished creation without a saved Session can be rejected.",
+        );
       const phases = ["preparing", "applied", "complete"];
       if (phases.indexOf(phase) < phases.indexOf(operation.phase))
         throw new Error("A lifecycle operation cannot move backwards.");
       const targets =
-        operation.kind === "create" && phase !== "preparing"
+        operation.kind === "create" && phase !== "preparing" && !rejected
           ? operation.targets.map((target) => {
               const session = this.getSessionSummary(target.id);
               if (
@@ -1997,7 +2012,7 @@ export class SessionStorageV6 {
               };
             })
           : operation.targets;
-      if (operation.kind === "create" && phase === "complete") {
+      if (operation.kind === "create" && phase === "complete" && !rejected) {
         for (const target of targets) {
           if (
             !this.db

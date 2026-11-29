@@ -3,6 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it, mock } from "node:test";
+import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
+import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
+import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
 import {
   agent,
   ndJsonStream,
@@ -1486,6 +1489,104 @@ it("keeps the saved Antigravity ACP resume target for Main and Auxiliary", async
   }
 });
 
+/** 親が統括 Role の本番投影でも、参加 OFF の Auxiliary の本人入力はアダプターへ届き、Main の統括 Role だけは直接開始を拒否する。 */
+it("orchestration off preserves direct Standalone and Auxiliary Turns without changing a saved coordinator", async () => {
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "withmate-off-auxiliary-"),
+  );
+  const dbPath = path.join(directory, "app.db");
+  const mainStorage = new SessionStorageV6(dbPath);
+  const auxiliaryStorage = new AuxiliarySessionStorage(dbPath);
+  const settings = normalizeAppSettings({
+    codingProviderSettings: {
+      codex: { enabled: true, orchestrationAllowed: false },
+    },
+  });
+  try {
+    // 親 Role を残す本番の実行用投影を使い、Standalone のスタブで回帰を隠さない。
+    const parent = mainStorage.insertSession(
+      createSession({
+        id: "off-parent",
+        rootSessionId: "off-parent",
+        incarnationId: "main-inc",
+        sessionRole: "overall-coordinator",
+      }),
+    );
+    const id = "off-aux";
+    auxiliaryStorage.upsertAuxiliarySession({
+      ...parent,
+      id,
+      parentSessionId: parent.id,
+      characterId: undefined,
+      characterRuntimeSnapshot: undefined,
+      runState: "idle",
+      title: "Auxiliary",
+      composerDraft: "",
+      displayAfterMessageIndex: null,
+      createdAt: "2026-11-29T00:00:00.000Z",
+    });
+    const auxiliaryService = new AuxiliarySessionService({
+      /** 保存済みの統括 Main を、Auxiliary の実行用投影の親として返す。 */
+      getParentSession: (sessionId) => mainStorage.getSession(sessionId),
+      /** 合成データだけを含むテスト用のストレージを読む。 */
+      getStorage: () => auxiliaryStorage,
+      /** 既存の Auxiliary を読み取るだけなので作成操作の排他は追加しない。 */
+      runProviderRuntimeOperationExclusive: async (operation) => operation(),
+      /** 保存済みセッションの投影で起動設定を再選択しない。 */
+      resolveSessionLaunchSelection: async () =>
+        assert.fail("Unexpected launch selection"),
+      /** 既存セッションの投影で Character を選択し直さない。 */
+      listActiveCharacters: () => [],
+      /** 既存セッションの投影で Character を再作成しない。 */
+      createCharacterRuntimeSnapshot: () => null,
+    });
+    const auxiliary = await auxiliaryService.getAuxiliaryRuntimeSession(id);
+    assert.ok(auxiliary);
+    assert.equal(auxiliary.sessionRole, "overall-coordinator");
+    for (const [kind, session, allowed] of [
+      [
+        "main",
+        createSession({ id: "off-standalone", sessionRole: "standalone" }),
+        true,
+      ],
+      ["auxiliary", auxiliary, true],
+      ["main", parent, false],
+    ] as const) {
+      const received: string[] = [];
+      const runtime = createProgressRuntime(
+        session,
+        async (input) => {
+          received.push(input.userMessage);
+          return createPartialResult({ assistantText: "Synthetic reply" });
+        },
+        {
+          /** Provider は有効なまま、参加設定だけ OFF にする。 */
+          getAppSettings: () => settings,
+        },
+        (deps) => assembleBackgroundEventRuntime(kind, deps, parent),
+      );
+      const turn = runtime.runSessionTurn(session.id, {
+        userMessage: "Hello",
+        executionOptions: captureSessionExecutionOptions(session),
+      });
+      if (allowed) {
+        assert.equal((await turn).messages.at(-1)?.text, "Synthetic reply");
+      } else {
+        await assert.rejects(turn, /Orchestration is off for codex/);
+      }
+      assert.deepEqual(received, allowed ? ["Hello"] : []);
+    }
+    assert.equal(
+      mainStorage.getSession(parent.id)?.sessionRole,
+      "overall-coordinator",
+    );
+  } finally {
+    auxiliaryStorage.close();
+    mainStorage.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 /** アダプターの実行中に書き込んでも取得済みの本文は変わらず、次の Turn は自身の所有者に対応する本文を読み直す。 */
 it("snapshots the exact Main or Auxiliary instructions for each new Turn", async () => {
   const parent = createSession({
@@ -1930,6 +2031,11 @@ it("queue runtimeはGUI再実行と元Session来歴をProviderへ渡す", async 
     {
       /** GUI 再実行の来歴検証では、捕捉添付が利用可能である前提で開始を通す。 */ assertCapturedComposerAttachmentsAvailable:
         async () => {},
+      /** 保存済みの再実行元を受け取り、履歴 fixture の親 Provider を解決する。 */
+      readOrchestrationSource: async (_, input) => {
+        assert.equal(input.retrySource?.receiptId, "old-receipt");
+        return { kind: "agent", provider: "codex" };
+      },
       /** 開始保存で履歴件数を一つ進め、固定の保存 Turn ID を割り当てる。 */
       persistQueuedTurnStart: async (next, count, _queueId, turn) => ({
         session: { ...next, messageCount: count + 1 },
@@ -1998,6 +2104,11 @@ it("queue runtimeは固定入力と実送信元をProviderへ渡し受付原文�
         async (_session, attachments) => {
           assert.deepEqual(attachments, []);
         },
+      /** 送信元の固定世代を照合し、この fixture の親 Provider を返す。 */
+      readOrchestrationSource: async (_, input) => {
+        assert.equal(input.origin?.actorIncarnationId, "parent-incarnation");
+        return { kind: "agent", provider: "codex" };
+      },
       /** 固定指示が利用者本文として保存されることを確認した上で開始 ID と履歴件数を返す。 */
       persistQueuedTurnStart: async (next, count, _queueId, turn) => {
         assert.equal(next.messages.at(-1)?.text, "fixed instruction");
@@ -4836,6 +4947,11 @@ describe("SessionRuntimeService", () => {
     const service = createTestRuntime({
       /** 追記の ACK が失われた場合も、コミット済み履歴を含む最新 Session を返す。 */
       getSession: () => stored,
+      /** 追加入力の元の親を固定し、選択した Provider だけを照合対象にする。 */
+      readOrchestrationSource: async (_, input) => {
+        assert.equal(input.origin?.actorSessionId, "actual-parent");
+        return { kind: "agent", provider: "codex" };
+      },
       /** 開始・追加・終端で書いた Session が同じ保存先で観測できるようにする。 */
       upsertSession: (next) => {
         stored = next;

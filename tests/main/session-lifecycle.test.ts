@@ -24,7 +24,10 @@ import {
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
 import { MainSessionCommandFacade } from "../../src-electron/app/main-session-command-facade.js";
 import { ProviderRuntimeOperationCoordinator } from "../../src-electron/providers/provider-runtime-operation-coordinator.js";
-import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
+import {
+  createDefaultAppSettings,
+  DEFAULT_PROVIDER_APP_SETTINGS,
+} from "../../src-shared/settings/provider-settings-state.js";
 import type { Session } from "../../src-shared/session/session-state.js";
 import type { ModelCatalogProvider } from "../../src-shared/settings/model-catalog.js";
 import type { SessionLifecycleResource } from "../../src-electron/session/session-lifecycle-operation.js";
@@ -49,6 +52,7 @@ function input(id: string) {
 function lifecyclePersistence(
   storage: SessionStorageV6,
   catalog: ModelCatalogProvider,
+  getAppSettings = createDefaultAppSettings,
 ) {
   let cached = storage.listSessions();
   const persistence = new SessionPersistenceService({
@@ -87,7 +91,9 @@ function lifecyclePersistence(
       storage.advanceSessionLifecycleOperation.bind(storage),
     deleteSessionCrewForLifecycle:
       storage.deleteSessionCrewForLifecycle.bind(storage),
-    getAppSettings: createDefaultAppSettings,
+    getAppSettings,
+    promoteStoredSessionToOverallCoordinator:
+      storage.promoteSessionToOverallCoordinator.bind(storage),
     /** 渡されたProvider一件をモデル検証に使用する。 */
     getModelCatalogSnapshot: () => ({ providers: [catalog] }),
     /** コンテキスト計測の破棄をテスト外へ伝えない。 */
@@ -1598,5 +1604,181 @@ it("converges GUI and child creation across each staging publication crash bound
         await rm(directory, { recursive: true, force: true });
       }
     }
+  }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "GUI統括作成は本体が未保存の場合だけ解決済みProviderの参加許可を照合する。拒否後の再許可で保留復旧しない"
+// oracle = { type = "contract", ref = "GitHub Issue #988: GUI creation and recovery participation" }
+// fault = "受理済み操作記録を許可済み本体とみなす、設定変更で既存本体を失う、または拒否済みを起動復旧で自動作成する"
+// observable = "SQLiteのSession・操作phase、解決済みProvider別の許可照合回数、再取得したincarnationとRole"
+// observation_boundary = "public-boundary"
+// scope = "MainSessionCommandFacade + SessionPersistenceService + V6 storage"
+// lifecycle = "permanent"
+// impact = "設定OFFの新規委譲と、既存Sessionの再取得不能を防ぐ"
+// distinction = "純粋な設定検査では操作記録のみ・実体保存済み・拒否済みの復旧差を観測できない"
+// @end-test-value
+/** GUI再試行と起動復旧の両方を、記録だけの場合と実体が保存済みの場合で照合する。 */
+it("gates unresolved coordinator creation on the resolved provider without gating a saved Session", async (t) => {
+  const directory = await mkdtemp(
+    path.join(os.tmpdir(), "withmate-orchestration-creation-"),
+  );
+  const dbPath = path.join(directory, "app.db");
+  const storage = new SessionStorageV6(dbPath);
+  const auxiliary = new AuxiliarySessionStorage(dbPath);
+  try {
+    const setup = new DatabaseSync(dbPath);
+    setup
+      .prepare(
+        "INSERT INTO characters(id,name,created_at,updated_at) VALUES('azki','AZKi','now','now')",
+      )
+      .run();
+    setup.close();
+    const catalog: ModelCatalogProvider = {
+      id: "claude",
+      label: "Claude",
+      defaultModelId: "model",
+      defaultReasoningEffort: "high",
+      models: [{ id: "model", label: "Model", reasoningEfforts: ["high"] }],
+    };
+    const settings = createDefaultAppSettings();
+    settings.codingProviderSettings.claude = {
+      ...DEFAULT_PROVIDER_APP_SETTINGS,
+      enabled: true,
+    };
+    const harness = lifecyclePersistence(storage, catalog, () => settings);
+    const gate = t.mock.method(
+      harness.persistence,
+      "assertCoordinatorCreationAllowed",
+    );
+    let issued = 0;
+    let beforeSave = false;
+    let afterSave = false;
+    const facade = lifecycleFacade(storage, directory, harness, {
+      /** 拒否した予約IDと新しい作成のIDを区別する。 */
+      createSessionId: () => `launch-orchestration-${++issued}`,
+      /** 本体保存前で中断でき、要求と異なるProviderへ解決できるようにする。 */
+      resolveSessionLaunchSelection: async () => {
+        if (beforeSave) throw new Error("crash before save");
+        return {
+          provider: "claude",
+          model: "model",
+          reasoningEffort: "high",
+          approvalMode: "on-request",
+          codexSandboxMode: "read-only",
+          codexSpeed: "standard",
+          codexReviewer: "user",
+          customAgentName: "",
+        };
+      },
+      /** 本体保存後の中断を再現し、復旧時は正しい初期Auxiliaryを保存する。 */
+      initializeCreatedSession: async (session) => {
+        if (afterSave) throw new Error("crash after save");
+        auxiliary.upsertAuxiliarySession({
+          ...session,
+          id: `${session.id}-aux`,
+          parentSessionId: session.id,
+          title: "Aux",
+          runState: "idle",
+          createdAt: session.updatedAt,
+          composerDraft: "",
+          displayAfterMessageIndex: null,
+          creationContext: {
+            generationId: "test",
+            parentIncarnationId: session.incarnationId!,
+          },
+        });
+      },
+    });
+    const request = {
+      ...input("ignored"),
+      provider: "codex",
+      sessionRole: "overall-coordinator" as const,
+      workspace: { kind: "session-folder" as const },
+      clientRequestId: "fixture",
+    };
+    for (const mode of ["retry", "recover"] as const) {
+      const attempt = { ...request, clientRequestId: mode };
+      beforeSave = true;
+      await assert.rejects(
+        facade.createSessionFromRequest(attempt),
+        /crash before save/,
+      );
+      beforeSave = false;
+      const [pending] = storage.listPendingSessionLifecycleOperations();
+      assert.ok(pending);
+      assert.equal(storage.getSession(pending.targets[0].id), null);
+      settings.codingProviderSettings.claude.orchestrationAllowed = false;
+      if (mode === "retry") {
+        await assert.rejects(
+          facade.createSessionFromRequest(attempt),
+          /Orchestration is off for claude/,
+        );
+      } else {
+        await assert.rejects(
+          facade.recoverPendingSessionLifecycleOperations(),
+          (error: AggregateError) => {
+            assert.match(
+              String(error.errors[0]),
+              /Orchestration is off for claude/,
+            );
+            return true;
+          },
+        );
+      }
+      assert.equal(storage.getSession(pending.targets[0].id), null);
+      assert.deepEqual(storage.listPendingSessionLifecycleOperations(), []);
+      settings.codingProviderSettings.claude.orchestrationAllowed = true;
+      await facade.recoverPendingSessionLifecycleOperations();
+      await assert.rejects(
+        facade.createSessionFromRequest(attempt),
+        /creation request was rejected/,
+      );
+      assert.equal(storage.getSession(pending.targets[0].id), null);
+    }
+    afterSave = true;
+    await assert.rejects(
+      facade.createSessionFromRequest(request),
+      /crash after save/,
+    );
+    afterSave = false;
+    const [saved] = storage.listPendingSessionLifecycleOperations();
+    assert.equal(saved.phase, "applied");
+    settings.codingProviderSettings.claude.orchestrationAllowed = false;
+    const resumed = await facade.createSessionFromRequest(request);
+    assert.equal(resumed.incarnationId, saved.targets[0].incarnationId);
+    assert.equal(
+      (await facade.createSessionFromRequest(request)).incarnationId,
+      resumed.incarnationId,
+    );
+    assert.deepEqual(
+      gate.mock.calls.map(({ arguments: args }) => args),
+      [["claude"], ["claude"], ["claude"]],
+    );
+
+    const standalone = await facade.createSessionFromRequest({
+      ...request,
+      clientRequestId: "standalone",
+      sessionRole: "standalone",
+    });
+    await assert.rejects(
+      facade.promoteSessionToOverallCoordinator(
+        standalone.id,
+        standalone.incarnationId!,
+      ),
+      /Orchestration is off for claude/,
+    );
+    assert.equal(storage.getSession(standalone.id)?.sessionRole, "standalone");
+    settings.codingProviderSettings.claude.orchestrationAllowed = true;
+    const promoted = await facade.promoteSessionToOverallCoordinator(
+      standalone.id,
+      standalone.incarnationId!,
+    );
+    assert.equal(promoted.sessionRole, "overall-coordinator");
+  } finally {
+    auxiliary.close();
+    storage.close();
+    await rm(directory, { recursive: true, force: true });
   }
 });

@@ -5,6 +5,7 @@ import {
   type CoordinationRecord,
   type CoordinationRequest,
   type CoordinationResult,
+  type CoordinationStorageInput,
   type CoordinationStore,
 } from "../../src-shared/coordination/coordination-contract.js";
 import type {
@@ -24,6 +25,11 @@ import {
 export type CoordinationApplicationDeps = {
   /** 現在のストアを取得し、非同期の配送準備中に世代が変わっていないか照合できるようにする。 */
   getStore(): CoordinationStore;
+  /** キューを介さない Agent 間の回答・初回取得・回答利用を、操作するときの参加設定で照合する。 */
+  assertAgentPair?(
+    source: CoordinationIdentity,
+    target: CoordinationIdentity,
+  ): Promise<void>;
   /** 保存先が定めた受信者に対し、操作 ID と実行主体を使ってキュー入力を準備する。 */
   prepareDelivery(
     target: CoordinationIdentity,
@@ -89,12 +95,75 @@ export class CoordinationApplicationService {
     check();
     let target: CoordinationIdentity | null;
     let captured: SessionTurnQueueCapturedInput | null;
+    let answerAcquisition: CoordinationStorageInput["answerAcquisition"];
     try {
       target = await store.deliveryTarget({ actor, request });
       captured =
         target && "operationId" in request
           ? await this.deps.prepareDelivery(target, request.operationId, actor)
           : null;
+      // 配送つきの回答はキューの実行時、キューを通らない取得は保存側が受領を確定する直前に判定する。
+      if (
+        actor.kind !== "user" &&
+        request.operation !== "list" &&
+        request.operation !== "escalate" &&
+        !(request.operation === "answer" && request.send)
+      ) {
+        const saved = await store
+          .execute({
+            actor: { kind: "user" },
+            request: {
+              operation: "get",
+              id:
+                request.operation === "create"
+                  ? request.operationId
+                  : request.id,
+            },
+          })
+          .catch((error: unknown) => {
+            if (
+              request.operation === "create" &&
+              isCoordinationDeletedError(error)
+            )
+              return null;
+            throw error;
+          });
+        check();
+        if (saved && "record" in saved) {
+          const { record } = saved;
+          /** 他の主体が指定した要求は、設定を照会せず既存の保存側で拒否する。 */
+          const sameActor = (identity: CoordinationRecord["respondent"]) =>
+            identity.kind === actor.kind &&
+            identity.sessionId === actor.sessionId &&
+            identity.incarnationId === actor.incarnationId;
+          if (
+            request.operation === "answer" &&
+            sameActor(record.respondent) &&
+            !record.answers.some(({ id }) => id === request.operationId)
+          ) {
+            await this.deps.assertAgentPair?.(actor, record.initiator);
+          } else if (sameActor(record.initiator)) {
+            const answer = record.answers.at(-1);
+            const consuming =
+              request.operation === "consume" &&
+              answer?.id === request.answerId &&
+              answer.revision === request.answerRevision &&
+              !answer.consumedByOperationId;
+            if (
+              answer &&
+              answer.actor.kind !== "user" &&
+              (!answer.acquiredAt || consuming)
+            ) {
+              await this.deps.assertAgentPair?.(answer.actor, actor);
+              if (!answer.acquiredAt)
+                answerAcquisition = {
+                  id: answer.id,
+                  revision: answer.revision,
+                };
+            }
+          }
+        }
+      }
     } catch (error) {
       if (isCoordinationDeletedError(error)) throw error;
       throw new CoordinationRejectedError(
@@ -105,6 +174,7 @@ export class CoordinationApplicationService {
     const stored = await store.execute({
       actor,
       request,
+      answerAcquisition,
       ...(target && captured ? { delivery: { target, captured } } : {}),
     });
     const { queueUpdates = [], ...result } = stored;

@@ -3,6 +3,7 @@ import {
   getProviderAppSettings,
   type AppSettings,
 } from "../../src-shared/settings/provider-settings-state.js";
+import { assertProviderOrchestrationAllowed } from "../settings/provider-orchestration.js";
 import {
   assertSameSessionRelationship,
   normalizeSessionRelationship,
@@ -11,7 +12,10 @@ import {
   validateSessionMetadataPatch,
   type SessionMetadataPatch,
 } from "../../src-shared/session/session-metadata.js";
-import type { SessionLifecycleOperation } from "./session-lifecycle-operation.js";
+import type {
+  SessionLifecycleAdvance,
+  SessionLifecycleOperation,
+} from "./session-lifecycle-operation.js";
 import type { ResolvedChildSessionCreation } from "../../src-shared/session/session-child-creation.js";
 import { DEFAULT_CODEX_SANDBOX_MODE } from "../../src-shared/settings/codex-sandbox-mode.js";
 import type { CrewDeletionStatus } from "../../src-shared/session/session-crew-deletion.js";
@@ -29,6 +33,7 @@ import {
   DEFAULT_PROVIDER_ID,
   getProviderCatalog,
   getModelCatalogItem,
+  normalizeProviderId,
   resolveModelSelection,
   type ModelCatalogProvider,
   type ModelCatalogSnapshot,
@@ -253,7 +258,7 @@ export type SessionPersistenceServiceDeps = {
   /** 操作IDに対応する進行段階と、渡された場合は管理対象リソースを保存する。 */
   advanceSessionLifecycleOperation?(
     operationId: string,
-    phase: SessionLifecycleOperation["phase"],
+    phase: SessionLifecycleAdvance,
     resources?: SessionLifecycleOperation["resources"],
   ): Awaitable<SessionLifecycleOperation>;
   /** 開始済みの削除操作に対してCrew削除を適用し、更新後の操作記録を返す。 */
@@ -438,18 +443,20 @@ export class SessionPersistenceService {
   /** 解決済みの子Session作成条件を現在のモデル探索結果・設定と照合し、保存せずに検証する。 */
   async validateChildSessionCreation(
     input: ResolvedChildSessionCreation,
+    sourceProvider: string,
   ): Promise<void> {
-    const settings = await this.deps.getAppSettings();
     const catalog = await this.deps.getModelCatalogSnapshot(
       input.workspacePath,
       input.provider,
     );
+    const settings = await this.deps.getAppSettings();
     const provider = this.resolveEnabledProviderCatalog(
       catalog,
       settings,
       input.provider,
       true,
     );
+    assertProviderOrchestrationAllowed(settings, sourceProvider, provider.id);
     const model = getModelCatalogItem(provider, input.model);
     if (!model)
       throw new Error(
@@ -483,6 +490,16 @@ export class SessionPersistenceService {
       title: input.title ?? "New task",
       description: input.description ?? "",
     });
+  }
+
+  /** 保存済みの設定で、この Provider による統括 Session の新規作成が許可されているか確認する。 */
+  async assertCoordinatorCreationAllowed(
+    providerId: string | undefined,
+  ): Promise<void> {
+    assertProviderOrchestrationAllowed(
+      await this.deps.getAppSettings(),
+      normalizeProviderId(providerId),
+    );
   }
 
   /** 作成条件の準備を保存層に委ね、再開に使うライフサイクル操作の記録を返す。 */
@@ -529,7 +546,7 @@ export class SessionPersistenceService {
   /** ライフサイクル操作の進行段階と指定されたリソースを保存し、確定した記録を返す。 */
   async advanceSessionLifecycleOperation(
     operationId: string,
-    phase: SessionLifecycleOperation["phase"],
+    phase: SessionLifecycleAdvance,
     resources?: SessionLifecycleOperation["resources"],
   ): Promise<SessionLifecycleOperation> {
     if (!this.deps.advanceSessionLifecycleOperation)
@@ -782,6 +799,7 @@ export class SessionPersistenceService {
     assertCurrent?: () => void,
   ): Promise<SessionSummary> {
     return this.enqueueSessionMutation(async () => {
+      const settings = await this.deps.getAppSettings();
       const current = this.deps.getSession(sessionId);
       if (!current || getSessionIncarnationId(current) !== incarnationId)
         throw new SessionNotFoundError(sessionId);
@@ -798,6 +816,7 @@ export class SessionPersistenceService {
       }
       if (!this.deps.promoteStoredSessionToOverallCoordinator)
         throw new Error("Session Role storage is unavailable.");
+      assertProviderOrchestrationAllowed(settings, current.provider);
       assertCurrent?.();
       const summary = await this.deps.promoteStoredSessionToOverallCoordinator(
         sessionId,

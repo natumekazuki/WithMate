@@ -90,6 +90,11 @@ import { DEFAULT_PROVIDER_CANCEL_GRACE_MS } from "./session-run-timeouts.js";
 import { applyProviderProgressChanges } from "../providers/provider-progress.js";
 import { questionAnswerHistory } from "./question-answer-history.js";
 import { supportsWithMateAutoReview } from "../../src-shared/settings/withmate-auto-review.js";
+import {
+  assertProviderOrchestrationAllowed,
+  ProviderOrchestrationDeniedError,
+} from "../settings/provider-orchestration.js";
+import type { SessionOrchestrationSource } from "./session-orchestration-source.js";
 import type {
   PendingApprovalReview,
   StartWithMateApprovalReview,
@@ -116,6 +121,11 @@ export type SessionRuntimeServiceDeps = {
   ): Promise<T>;
   /** 保存済み Session を取得する。存在しない ID には null を返す。 */
   getSession(sessionId: string): Awaitable<Session | null>;
+  /** 実行するキュー入力を、保存済みの直接入力・本人の回答・Agent 配送に分ける。 */
+  readOrchestrationSource?(
+    receipt: SessionTurnQueueReceipt,
+    input: SessionTurnQueueCapturedInput,
+  ): Promise<SessionOrchestrationSource>;
   /** 新しい Turn ごとに、特定した所有者の指示を一度だけ読み込む。Steer では使わない。 */
   readSessionInstructions?(session: Session): Awaitable<string>;
   /** 更新前のメッセージ件数を照合して、入力と実行中の Session を保存する。 */
@@ -741,6 +751,7 @@ class QueuedTurnPreStartCanceledError extends Error {
 /** 親からの Steer で、送信元・対象 Turn・送信境界を越えたかどうかを保持する。 */
 type ParentSessionInput = {
   origin: SessionSteerOrigin;
+  provider: string;
   turnId: string;
   /** 対象が現在も同じ子 Session と Turn であることを送信直前にも照合する。 */
   assertCurrent(): void;
@@ -1123,6 +1134,7 @@ export class SessionRuntimeService {
         throw new Error("The saved parent or child identity changed.");
       parent = {
         turnId,
+        provider: sender.provider,
         assertCurrent,
         dispatched: false,
         messageSeq: null,
@@ -1350,14 +1362,26 @@ export class SessionRuntimeService {
           );
         }
         if (preview.errors.length) throw new Error(preview.errors[0]);
-        if (
-          queued &&
-          !getProviderAppSettings(
-            await this.deps.getAppSettings(),
-            session.provider,
-          ).enabled
-        ) {
-          throw new Error("This provider is disabled in Settings.");
+        if (queued || parent) {
+          const source = queued
+            ? await this.readOrchestrationSource(queued, queued.dispatched!)
+            : undefined;
+          const settings = await this.deps.getAppSettings();
+          if (
+            queued &&
+            !getProviderAppSettings(settings, session.provider).enabled
+          )
+            throw new Error("This provider is disabled in Settings.");
+          // GUI が押したキュー Steer でも保存済みの Agent 来歴を使う。直接入力や本人の回答には適用しない。
+          const sourceProvider =
+            parent?.provider ??
+            (source?.kind === "agent" ? source.provider : undefined);
+          if (sourceProvider !== undefined)
+            assertProviderOrchestrationAllowed(
+              settings,
+              sourceProvider,
+              session.provider,
+            );
         }
         assertActiveTurn();
         const direct = queued
@@ -1467,7 +1491,8 @@ export class SessionRuntimeService {
         if (
           restoreQueueOnPreparationFailure &&
           !dispatched &&
-          !(error instanceof QueuedInputPreDispatchError)
+          !(error instanceof QueuedInputPreDispatchError) &&
+          !(error instanceof ProviderOrchestrationDeniedError)
         ) {
           throw new QueuedInputPreDispatchError(
             error instanceof Error
@@ -1899,12 +1924,34 @@ export class SessionRuntimeService {
     const sessionCharacter =
       (await this.deps.resolveSessionCharacter?.(session)) ?? null;
     throwIfRunCanceled(runAbortController.signal, queued);
+    let isAuxiliary: boolean;
     try {
+      // 実行用の Auxiliary 投影には親の Role が残るため、所有者の種別は保存側で確認する。
+      isAuxiliary = Boolean(await this.deps.isAuxiliarySession?.(sessionId));
+      const source = queued
+        ? await this.readOrchestrationSource(queued.receipt, queued.input)
+        : { kind: "direct" as const };
+      const currentSettings = await this.deps.getAppSettings();
       assertModelEnabled(
-        (await this.deps.getAppSettings()).modelAvailability,
+        currentSettings.modelAvailability,
         provider.id,
         executionOptions.model,
       );
+      if (source.kind === "agent") {
+        // 宛先の種別を問わず、受付時ではなく実行直前に送受信側を一度だけ判定する。
+        assertProviderOrchestrationAllowed(
+          currentSettings,
+          source.provider,
+          session.provider,
+        );
+      } else if (
+        source.kind === "direct" &&
+        !isAuxiliary &&
+        (session.sessionRole ?? "standalone") !== "standalone"
+      ) {
+        // 本人による直接開始の Role 制限は Main にのみ適用する。
+        assertProviderOrchestrationAllowed(currentSettings, session.provider);
+      }
     } catch (error) {
       if (queued)
         throw new QueuedTurnPreflightError(
@@ -2232,9 +2279,6 @@ export class SessionRuntimeService {
           turnSession)),
         allowedAdditionalDirectories: [...capturedAdditionalDirectories],
       };
-      const isAuxiliary = Boolean(
-        await this.deps.isAuxiliarySession?.(sessionId),
-      );
       const mainIdentity =
         !isAuxiliary &&
         session.sessionKind === "default" &&
@@ -2779,6 +2823,29 @@ export class SessionRuntimeService {
           : "null",
       });
     }
+  }
+
+  /** 実際の入力を分類する。Agent 由来の入力は来歴を解決できなければ送らない。 */
+  private async readOrchestrationSource(
+    receipt: SessionTurnQueueReceipt,
+    input: SessionTurnQueueCapturedInput,
+  ): Promise<SessionOrchestrationSource> {
+    if (
+      input.coordination?.operation === "answer" &&
+      input.coordination.actor.kind === "user"
+    )
+      return { kind: "user-answer" };
+    if (
+      !input.coordination &&
+      !input.retrySource &&
+      input.origin?.kind !== "session"
+    )
+      return { kind: "direct" };
+    if (!this.deps.readOrchestrationSource)
+      throw new ProviderOrchestrationDeniedError(
+        "The original input could not be verified.",
+      );
+    return this.deps.readOrchestrationSource(receipt, input);
   }
 
   /** 終端応答上の質問位置を反映し、未回答の要求を期限切れとして履歴に残す。 */

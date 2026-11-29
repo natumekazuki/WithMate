@@ -85,6 +85,7 @@ export type HomeSettingsContentProps = {
   onChangeGlossaryProactiveCreateLimit: (value: string) => void;
   onChangeSessionCleanupCutoffDate: (value: string) => void;
   onChangeProviderEnabled: (providerId: string, enabled: boolean) => void;
+  onChangeProviderOrchestration: (providerId: string, allowed: boolean) => void;
   onChangeProviderSkillRootPath: (
     providerId: string,
     skillRootPath: string,
@@ -201,6 +202,7 @@ export function HomeSettingsContent({
   onChangeGlossaryProactiveCreateLimit,
   onChangeSessionCleanupCutoffDate,
   onChangeProviderEnabled,
+  onChangeProviderOrchestration,
   onChangeProviderSkillRootPath,
   onChangeProviderSkillRelativePath,
   onChangeProviderInstructionRelativePath,
@@ -541,22 +543,42 @@ export function HomeSettingsContent({
                                   </summary>
                                   <div className="settings-subsection-body">
                                     <div className="settings-provider-model-entry">
-                                      <label className="settings-provider-toggle-row">
-                                        <span className="settings-provider-name">
-                                          Enabled
-                                        </span>
-                                        <input
-                                          type="checkbox"
-                                          aria-label={`${provider.label} Enabled`}
-                                          checked={settings.enabled}
-                                          onChange={(event) =>
-                                            onChangeProviderEnabled(
-                                              provider.id,
-                                              event.target.checked,
-                                            )
-                                          }
-                                        />
-                                      </label>
+                                      <div className="settings-provider-toggles">
+                                        <label className="settings-provider-toggle-row">
+                                          <span className="settings-provider-name">
+                                            Enabled
+                                          </span>
+                                          <input
+                                            type="checkbox"
+                                            aria-label={`${provider.label} Enabled`}
+                                            checked={settings.enabled}
+                                            onChange={(event) =>
+                                              onChangeProviderEnabled(
+                                                provider.id,
+                                                event.target.checked,
+                                              )
+                                            }
+                                          />
+                                        </label>
+                                        <label className="settings-provider-toggle-row">
+                                          <span className="settings-provider-name">
+                                            Allow Orchestration
+                                          </span>
+                                          <input
+                                            type="checkbox"
+                                            aria-label={`${provider.label} Allow Orchestration`}
+                                            checked={
+                                              settings.orchestrationAllowed
+                                            }
+                                            onChange={(event) =>
+                                              onChangeProviderOrchestration(
+                                                provider.id,
+                                                event.currentTarget.checked,
+                                              )
+                                            }
+                                          />
+                                        </label>
+                                      </div>
                                       <button
                                         ref={(element) => {
                                           if (element)

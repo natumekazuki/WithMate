@@ -59,6 +59,7 @@ export function useSessionHeaderOperations(input: {
   api: WithMateWindowApi | null;
   selectedSession: Session | null;
   isReadOnly: boolean;
+  orchestrationAllowed?: boolean;
   runState: Session["runState"] | null;
   /** 対象がまだ有効かを確認できる関数と共にタイトル更新を受け取り、警告があれば返す。 */
   updateTitle(
@@ -179,11 +180,13 @@ export function useSessionHeaderOperations(input: {
     input.closeWindow();
   }, [input]);
 
-  const canChangeRole =
+  const isRoleChangeEligible =
     !!input.api &&
     canEdit &&
     input.selectedSession?.sessionKind === "default" &&
     (input.selectedSession.sessionRole ?? "standalone") === "standalone";
+  const canChangeRole =
+    isRoleChangeEligible && input.orchestrationAllowed !== false;
   useEffect(() => {
     if (!canChangeRole) setRoleChangeSession(null);
   }, [canChangeRole]);
@@ -199,6 +202,7 @@ export function useSessionHeaderOperations(input: {
     if (
       !input.api ||
       !session ||
+      input.orchestrationAllowed === false ||
       input.isReadOnly ||
       input.runState === "running" ||
       session.sessionKind !== "default" ||
@@ -248,10 +252,18 @@ export function useSessionHeaderOperations(input: {
             ? (session.sessionRole ?? "standalone")
             : undefined,
         isRoleChangePending,
+        roleChangeBlockedByOrchestration:
+          isRoleChangeEligible &&
+          input.orchestrationAllowed === false &&
+          !view.isAuxiliaryMode &&
+          !view.isReadOnly &&
+          !view.isRunning &&
+          !isRoleChangePending,
         onPromoteToOverallCoordinator:
           !view.isAuxiliaryMode &&
           session.sessionKind === "default" &&
           (session.sessionRole ?? "standalone") === "standalone" &&
+          input.orchestrationAllowed !== false &&
           !view.isReadOnly
             ? () => void promoteToOverallCoordinator()
             : undefined,
@@ -330,6 +342,7 @@ export function useSessionHeaderOperations(input: {
       crewDeletionOpen,
       isEditingTitle,
       isRoleChangePending,
+      isRoleChangeEligible,
       promoteToOverallCoordinator,
       saveTitle,
       startTitleEdit,

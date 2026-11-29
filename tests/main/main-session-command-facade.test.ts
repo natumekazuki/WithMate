@@ -130,6 +130,9 @@ function createMainSessionCommandFacade(
       },
       /** 公開前のセッションをライフサイクル ID で読み取る。 */
       readSessionForLifecycle: async (id: string) => sessions.get(id) ?? null,
+      /** 同じ要求が排他待ちの間に完了したか確認するため、正本を返す。 */
+      getSessionLifecycleOperation: async (id: string) =>
+        operations.get(id) ?? null,
       /** 操作段階を更新し、指定された場合だけ資源一覧も差し替える。 */
       advanceSessionLifecycleOperation: async (
         id: string,

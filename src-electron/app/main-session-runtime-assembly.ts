@@ -75,6 +75,7 @@ export type MainSessionRuntimeAssemblyDeps = {
   >;
   context: {
     getAppSettings: SessionRuntimeServiceDeps["getAppSettings"];
+    readOrchestrationSource?: SessionRuntimeServiceDeps["readOrchestrationSource"];
     /** Session ID と世代が一致する Main Session の指示本文を取得する。 */
     readSessionInstructions(target: MainSessionTarget): Promise<string>;
     assertSavedReplyTo?: SessionRuntimeServiceDeps["assertSavedReplyTo"];
@@ -247,6 +248,7 @@ export function createMainSessionRuntime(
       : undefined,
     /** 現行の所有者からアプリ設定を取得する。 */
     getAppSettings: () => guarded("settings read", deps.context.getAppSettings),
+    readOrchestrationSource: deps.context.readOrchestrationSource,
     /** Provider と設定の版に対応するモデルカタログを解決する。 */
     resolveProviderCatalog: (providerId, revision) =>
       guarded("provider catalog", () =>

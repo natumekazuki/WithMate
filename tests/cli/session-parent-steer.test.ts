@@ -271,9 +271,10 @@ async function fixture(provider = "codex") {
         sent.push(input);
         const saved = await bundle.stores.session.getSession(child.id);
         assert.equal(saved!.messages.at(-1)!.turnInput!.state, "pending");
+        // Agent Steer の起点は親。本人の直接入力には Agent 来歴を付けない。
         assert.equal(
-          saved!.messages.at(-1)!.turnInput!.origin!.actorSessionId,
-          parent.id,
+          saved!.messages.at(-1)!.turnInput!.origin?.actorSessionId,
+          input.userMessage === "User input" ? undefined : parent.id,
         );
         await hooks.dispatch();
         return { turnId: input.expectedTurnId };
@@ -572,6 +573,7 @@ async function fixture(provider = "codex") {
       live,
       sent,
       runs,
+      settings,
       endpoint,
       /** 子を起動し、adapter が追加入力可能になってから公開 Turn ID を返す。 */
       async start() {
@@ -610,6 +612,33 @@ async function fixture(provider = "codex") {
     throw error;
   }
 }
+
+/** 実行中に参加設定を OFF にしても Turn は止めず、親 Steer だけを拒み、同じ Turn への本人 Steer は維持する。 */
+test("orchestration off rejects parent Steer but preserves manual input to the running Turn", async () => {
+  const f = await fixture();
+  try {
+    const turnId = await f.start();
+    const parent = await f.endpoint(f.parent);
+    f.settings.codingProviderSettings.codex.orchestrationAllowed = false;
+    for (const transport of ["mcp", "cli"] as const) {
+      const result = await parent.call(transport, "steer", {
+        target: target(f.child),
+        turnId,
+        message: "Agent input",
+      });
+      assert.match(JSON.stringify(result), /Orchestration is off for codex/);
+    }
+    assert.equal(f.sent.length, 0);
+    await f.runtime.steerSessionTurn(f.child.id, {
+      expectedTurnId: f.live.get(f.child.id)!.turnId!,
+      userMessage: "User input",
+    });
+    assert.equal(f.sent.length, 1);
+    await f.finish();
+  } finally {
+    await f.close();
+  }
+});
 
 // @test-value v2
 // kind = "contract"

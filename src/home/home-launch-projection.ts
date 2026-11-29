@@ -34,6 +34,7 @@ export type HomeLaunchProjection = {
   providerLoadStatus: ProviderLaunchLoadStatus;
   providerLoadError: string;
   selectedLaunchProvider: ModelCatalogProvider | null;
+  orchestrationAllowed: boolean;
   characterOptions: CharacterCatalogEntry[];
   selectedCharacter: CharacterCatalogEntry | null;
   randomCharacterSelected: boolean;
@@ -51,6 +52,7 @@ export type HomeLaunchProjection = {
 /** 入力と取得済みデータから候補と開始可否を計算する。ランダム選択では履歴とウィンドウ一覧も必要とする。 */
 export function buildHomeLaunchProjection({
   launchProviderId,
+  launchRole = "standalone",
   launchTitle,
   launchWorkspace,
   workspacePathInput = "",
@@ -69,6 +71,7 @@ export function buildHomeLaunchProjection({
   providerLoadError,
 }: {
   launchProviderId: string;
+  launchRole?: "standalone" | "overall-coordinator";
   launchTitle: string;
   launchWorkspace: LaunchWorkspaceSelection | null;
   workspacePathInput?: string;
@@ -97,6 +100,10 @@ export function buildHomeLaunchProjection({
     enabledLaunchProviders.find(
       (provider) => provider.id === selectedLaunchProviderId,
     ) ?? null;
+  const orchestrationAllowed =
+    selectedLaunchProvider !== null &&
+    getProviderAppSettings(appSettings, selectedLaunchProvider.id)
+      .orchestrationAllowed;
   const activeCharacterEntries = characterEntries.filter(
     (character) => character.state === "active",
   );
@@ -126,6 +133,7 @@ export function buildHomeLaunchProjection({
     providerLoadStatus: resolvedProviderLoadStatus,
     providerLoadError: providerLoadError ?? "",
     selectedLaunchProvider,
+    orchestrationAllowed,
     characterOptions: [...activeCharacterEntries],
     selectedCharacter,
     randomCharacterSelected: launchCharacterSelectionMode === "random",
@@ -146,6 +154,7 @@ export function buildHomeLaunchProjection({
       !!launchTitle.trim() &&
       !!launchWorkspace &&
       !!selectedLaunchProvider &&
+      (launchRole === "standalone" || orchestrationAllowed) &&
       validCharacterSelection &&
       randomSelectionReady,
   };

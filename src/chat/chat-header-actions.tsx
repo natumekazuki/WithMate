@@ -21,6 +21,7 @@ export type WorkspaceExplorerActionOptions = {
 export type LiveSessionHeaderPropsInput = {
   sessionRole?: SessionRole;
   isRoleChangePending?: boolean;
+  roleChangeBlockedByOrchestration?: boolean;
   onPromoteToOverallCoordinator?: () => void;
   taskTitle: string;
   isEditingTitle: boolean;
@@ -114,6 +115,7 @@ export function buildLiveSessionHeaderProps(
   return {
     sessionRole: input.sessionRole,
     isRoleChangePending: input.isRoleChangePending,
+    roleChangeBlockedByOrchestration: input.roleChangeBlockedByOrchestration,
     onPromoteToOverallCoordinator: input.onPromoteToOverallCoordinator,
     taskTitle: input.taskTitle,
     isEditingTitle: input.isEditingTitle,

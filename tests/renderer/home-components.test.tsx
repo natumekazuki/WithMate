@@ -128,6 +128,7 @@ describe("HomeSettingsContent", () => {
       onChangeGlossaryProactiveCreateLimit={noOp}
       onChangeSessionCleanupCutoffDate={noOp}
       onChangeProviderEnabled={noOp}
+      onChangeProviderOrchestration={noOp}
       onChangeModelAvailability={noOp}
       onChangeWithMateAutoReview={noOp}
       onChangeProviderSkillRootPath={noOp}

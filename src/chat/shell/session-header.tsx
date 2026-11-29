@@ -31,6 +31,7 @@ const SESSION_ROLE_LABELS: Record<SessionRole, string> = {
 export type SessionHeaderProps = {
   sessionRole?: SessionRole;
   isRoleChangePending?: boolean;
+  roleChangeBlockedByOrchestration?: boolean;
   onPromoteToOverallCoordinator?: () => void;
   taskTitle: string;
   isEditingTitle: boolean;
@@ -62,6 +63,7 @@ export type SessionHeaderProps = {
 export function SessionHeader({
   sessionRole,
   isRoleChangePending = false,
+  roleChangeBlockedByOrchestration = false,
   onPromoteToOverallCoordinator,
   taskTitle,
   isEditingTitle,
@@ -219,7 +221,8 @@ export function SessionHeader({
             {onTogglePin ||
             showRenameButton ||
             showDeleteButton ||
-            onPromoteToOverallCoordinator ? (
+            onPromoteToOverallCoordinator ||
+            roleChangeBlockedByOrchestration ? (
               <details
                 ref={sessionActionsRef}
                 className="session-header-more"
@@ -283,23 +286,36 @@ export function SessionHeader({
                       Rename
                     </button>
                   ) : null}
-                  {onPromoteToOverallCoordinator ? (
+                  {onPromoteToOverallCoordinator ||
+                  roleChangeBlockedByOrchestration ? (
                     <button
                       className="session-role-change-action"
                       type="button"
                       role="menuitem"
                       onClick={() => {
+                        if (
+                          !onPromoteToOverallCoordinator ||
+                          roleChangeBlockedByOrchestration
+                        )
+                          return;
                         sessionActionsTriggerRef.current?.focus();
                         runSessionAction(onPromoteToOverallCoordinator);
                       }}
-                      disabled={isRunning || isReadOnly || isRoleChangePending}
+                      disabled={
+                        isRunning ||
+                        isReadOnly ||
+                        isRoleChangePending ||
+                        roleChangeBlockedByOrchestration
+                      }
                       aria-busy={isRoleChangePending || undefined}
                     >
                       <ButtonContent
                         busy={isRoleChangePending}
                         busyLabel="Changing session role."
                       >
-                        Change Role…
+                        {roleChangeBlockedByOrchestration
+                          ? "Change Role… (Orchestration Off)"
+                          : "Change Role…"}
                       </ButtonContent>
                     </button>
                   ) : null}
