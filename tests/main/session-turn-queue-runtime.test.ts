@@ -14,6 +14,7 @@ import { SessionApprovalService } from "../../src-electron/session/session-appro
 import { SessionObservabilityService } from "../../src-electron/session/session-observability-service.js";
 import { readSessionMonitorPage } from "../../src-electron/session/session-monitor-query.js";
 import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
+import { resolveSessionOrchestrationSource } from "../../src-electron/session/session-orchestration-source.js";
 import { sessionSummaryToSession } from "../../src-electron/session/session-summary-adapter.js";
 import {
   assertCapturedComposerAttachmentsAvailable,
@@ -330,6 +331,23 @@ test(
       context: {
         /** ターン開始時に参照するアプリ設定を固定する。 */ getAppSettings:
           () => settings,
+        /** 通常配送の開始時にも Worker が保存する実際の親を照合する。 */
+        readOrchestrationSource: (receipt, input) =>
+          resolveSessionOrchestrationSource(input, {
+            /** Test の親子は Main なので、生成し直された送信元も拒否する。 */
+            readProvider: async (identity) => {
+              const source = await saved.getSession(identity.sessionId);
+              return identity.kind === "main" &&
+                source &&
+                getSessionIncarnationId(source) === identity.incarnationId
+                ? source.provider
+                : null;
+            },
+            /** 通常送信だけが対象で、別の相談に来歴を取り直さない。 */
+            readCoordination: async () => null,
+            /** 同じ保存世代でだけ再実行の来歴を追跡する。 */
+            readRetryReceipt: (id) => queueStore.getReceiptById(receipt, id),
+          }),
         /** 実行には追加のセッション指示を含めない。 */ readSessionInstructions:
           async () => "",
       },
@@ -578,7 +596,15 @@ test(
       const target = targetOf(child);
       const accepted = await enqueue(target, waitForApproval);
       assert.equal(accepted.state, "starting");
-      await running.promise;
+      // 送出前に拒否された場合は、アダプターの開始通知を待ち続けず失敗を表に出す。
+      await Promise.race([
+        running.promise,
+        queue
+          .waitForPending()
+          .then(() =>
+            assert.fail("Child dispatch ended before entering the Provider"),
+          ),
+      ]);
       const active = await queueStore.getReceipt(target, accepted.requestId);
       assert.equal(active?.state, "running");
       assert.deepEqual(
