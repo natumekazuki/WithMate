@@ -319,15 +319,21 @@ function TerminalPane({
             }
             return false;
           }
-          if (event.key.toLowerCase() === "c" && instance.hasSelection()) {
+          if (
+            event.key.toLowerCase() === "c" &&
+            (event.shiftKey || instance.hasSelection())
+          ) {
             if (event.type === "keydown") {
               event.preventDefault();
-              void navigator.clipboard
-                .writeText(instance.getSelection())
-                .catch((error: unknown) => {
-                  if (!disposed)
-                    setOperationError(`Copy failed: ${String(error)}`);
-                });
+              if (instance.hasSelection()) {
+                void navigator.clipboard
+                  .writeText(instance.getSelection())
+                  .catch((error: unknown) => {
+                    if (!disposed)
+                      setOperationError(`Copy failed: ${String(error)}`);
+                  });
+                if (!event.shiftKey) instance.clearSelection();
+              }
             }
             return false;
           }

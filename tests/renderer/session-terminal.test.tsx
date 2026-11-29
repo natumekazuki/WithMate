@@ -15,7 +15,7 @@ import {
 
 // @test-value v2
 // kind = "contract"
-// claim = "WindowsのCtrl+VとCtrl+Shift+VはClipboardを一度貼り付け、Ctrl+Cは選択時だけコピーし、非WindowsのCtrl+Vは制御入力を維持する"
+// claim = "Windowsの貼り付けと端末のコピーを制御入力から分離し、選択コピー後は次のCtrl+Cを割り込みとして送る"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/772; docs/design/desktop-ui.md: 組み込みTerminalの入力とコピー" }
 // fault = "WindowsのCtrl+VでClipboardではなく制御文字を送る、貼り付けを重複する、bracketed pasteを失う、コピー時もPTYへ送る、または非Windowsの制御入力を横取りする"
 // observable = "Clipboardの読取回数とコピー内容、writeTerminalInputの引数と回数、keydown.defaultPrevented、貼り付け失敗のalert"
@@ -169,7 +169,7 @@ it("端末のClipboard操作とシェルへの制御入力を分離する", asyn
     );
     assert.ok(input);
     input.focus();
-    for (const shiftKey of [false, true]) {
+    for (const shiftKey of [true, false]) {
       terminal.select(7, 0, 8);
       assert.equal(terminal.getSelection(), "選択文字");
       const keydown = new dom.window.KeyboardEvent("keydown", {
@@ -196,10 +196,10 @@ it("端末のClipboard操作とシェルへの制御入力を分離する", asyn
       });
       assert.equal(keydown.defaultPrevented, true);
       assert.deepEqual(writes, []);
+      if (!shiftKey) assert.equal(terminal.hasSelection(), false);
     }
     assert.deepEqual(copies, ["選択文字", "選択文字"]);
 
-    terminal.clearSelection();
     await act(async () => {
       input.dispatchEvent(
         new dom.window.KeyboardEvent("keydown", {
@@ -213,6 +213,21 @@ it("端末のClipboard操作とシェルへの制御入力を分離する", asyn
       );
     });
     assert.deepEqual(writes, [{ terminalId, data: "\u0003" }]);
+    assert.deepEqual(copies, ["選択文字", "選択文字"]);
+
+    writes.length = 0;
+    const copyWithoutSelection = new dom.window.KeyboardEvent("keydown", {
+      key: "C",
+      code: "KeyC",
+      keyCode: 67,
+      ctrlKey: true,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => input.dispatchEvent(copyWithoutSelection));
+    assert.equal(copyWithoutSelection.defaultPrevented, true);
+    assert.deepEqual(writes, []);
     assert.deepEqual(copies, ["選択文字", "選択文字"]);
 
     /** Shift の有無を指定して貼り付けキーを発火し、既定動作を抑止したか調べるため keydown を返す。 */
