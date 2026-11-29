@@ -164,13 +164,10 @@ export function HomeSessionCard({
   ) : null;
 
   return (
-    <div
-      className="home-monitor-card"
-      onContextMenu={windowState ? undefined : showMenu}
-    >
+    <div className="home-monitor-card">
       <div
         className="home-monitor-parent-row"
-        onContextMenu={windowState ? showMenu : undefined}
+        onContextMenu={showMenu}
         onKeyDown={windowState ? showMenu : undefined}
       >
         <div
@@ -192,7 +189,6 @@ export function HomeSessionCard({
             type="button"
             onClick={onOpenMain}
             onKeyDown={windowState ? undefined : showMenu}
-            aria-haspopup="menu"
             aria-label={mainLabel}
             title={windowState ? `${title} — ${windowState}` : title}
           >
