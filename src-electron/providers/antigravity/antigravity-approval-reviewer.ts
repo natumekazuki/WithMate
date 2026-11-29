@@ -37,8 +37,8 @@ function reviewToolName(title: string): string | false {
   return nativeTools.includes(name) && name;
 }
 
-/** 履歴・判定の許可照合に必要なメタデータだけを審査依頼ごとに保持する。 */
-type ReviewTool = { name?: string | false; other?: boolean };
+/** 許可照合に必要なメタデータ、または再承認できない終端を審査依頼ごとに保持する。 */
+type ReviewTool = { name?: string | false; other?: boolean } | "terminal";
 
 /** 許可された MCP ツール以外を native 側の実行前に止める。会話 ID の確認は別のファイルへ出す。 */
 async function prepareReviewHooks(workspace: string): Promise<string> {
@@ -118,6 +118,7 @@ export async function openAntigravityApprovalReviewer(
         requestId: string;
         evidenceRead: boolean;
         tools: Map<string, ReviewTool>;
+        untrackedTools: boolean;
         result?: ApprovalReviewDecision;
       }
     | undefined;
@@ -175,21 +176,24 @@ export async function openAntigravityApprovalReviewer(
         )
           return;
         const { toolCallId } = update;
-        // 終端済みの操作と、同じ ID を持つ新しい操作に以前の許可情報を持ち越さない。
+        const recorded = review.tools.get(toolCallId);
+        if (recorded === "terminal") return;
+        if (
+          !recorded &&
+          (review.tools.size >= MAX_REVIEW_TOOLS || toolCallId.length > 512)
+        ) {
+          // 通知を保持できなかった場合、未登録 ID を未通知と見なして許可しない。
+          review.untrackedTools = true;
+          return;
+        }
+        // 完全な承認要求でも、既に終端を観測した ID を新規操作として扱わない。
         if (update.status === "completed" || update.status === "failed") {
-          review.tools.delete(toolCallId);
+          review.tools.set(toolCallId, "terminal");
           return;
         }
         const previous =
-          update.sessionUpdate === "tool_call_update"
-            ? review.tools.get(toolCallId)
-            : undefined;
-        if (
-          !review.tools.has(toolCallId) &&
-          (review.tools.size >= MAX_REVIEW_TOOLS || toolCallId.length > 512)
-        )
-          return;
-        const tool: ReviewTool = {
+          update.sessionUpdate === "tool_call_update" ? recorded : undefined;
+        const tool = {
           name:
             update.title == null
               ? previous?.name
@@ -210,22 +214,29 @@ export async function openAntigravityApprovalReviewer(
           const review = pending;
           const { toolCallId, title, kind } = params.toolCall;
           const known = review?.tools.get(toolCallId);
+          const reported = known === "terminal" ? undefined : known;
+          // ACP の先行通知は必須ではない。要求の欠けた項目だけ同じ審査・会話の通知から補う。
+          const name = title == null ? reported?.name : reviewToolName(title);
+          const other = kind == null ? reported?.other : kind === "other";
           const allowed =
             !signal.aborted &&
             !requestSignal.aborted &&
             review &&
             params.sessionId === sessionId &&
-            known?.other === true &&
-            known.name &&
-            (kind == null || kind === "other") &&
-            (title == null || reviewToolName(title) === known.name) &&
+            known !== "terminal" &&
+            name &&
+            other === true &&
+            (reported?.name === undefined || name === reported.name) &&
+            (reported?.other === undefined || other === reported.other) &&
+            (reported !== undefined || !review.untrackedTools) &&
             (await readFile(gate, { encoding: "utf8", signal }).catch(
               () => "",
             )) === JSON.stringify(sessionId) &&
             !signal.aborted &&
             !requestSignal.aborted &&
             pending === review &&
-            review.tools.get(toolCallId) === known;
+            review.tools.get(toolCallId) === known &&
+            (reported !== undefined || !review.untrackedTools);
           const option = params.options.find(
             (item) => item.kind === (allowed ? "allow_once" : "reject_once"),
           );
@@ -299,6 +310,7 @@ Use only the WithMate review tools. For an allow_once or ask_user decision, read
           requestId: randomUUID(),
           evidenceRead: false,
           tools: new Map<string, ReviewTool>(),
+          untrackedTools: false,
           result: undefined as ApprovalReviewDecision | undefined,
         };
         pending = review;
