@@ -156,7 +156,11 @@ import {
 } from "./app/main-session-turn-queue-facade.js";
 import { SessionTurnQueueService } from "./session/session-turn-queue-service.js";
 import { createAuxiliarySessionRuntime } from "./auxiliary/auxiliary-session-runtime-assembly.js";
-import { SessionTurnNotificationService } from "./session/session-turn-notification-service.js";
+import {
+  SessionTurnNotificationService,
+  type SessionTurnNotificationHandle,
+  type SessionTurnNotificationOptions,
+} from "./session/session-turn-notification-service.js";
 import { SessionPersistenceService } from "./session/session-persistence-service.js";
 import { manageSessionDirectories } from "./session/session-directory-management.js";
 import { createSessionStorageCommandAdapter } from "./session/session-storage-command-adapter.js";
@@ -333,6 +337,12 @@ import {
   type LocalPrRepository,
 } from "./local-pr/local-pr-service.js";
 import { LocalPrWindowService } from "./local-pr/local-pr-window.js";
+import { LocalPrOverviewService } from "./local-pr/local-pr-overview-service.js";
+import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
+import {
+  registerHomeLocalPrHandlers,
+  notifyHomeLocalPrChanged,
+} from "./ipc/home-local-pr.js";
 import {
   enqueueLocalPrDiscussion,
   openLocalPrDiscussionWindow,
@@ -1175,19 +1185,31 @@ const coordinationApplicationService = new CoordinationApplicationService({
     }),
 });
 
+/** Local PR の読み取り・書き込みに使える現在の永続ストア世代。 */
+function getLocalPrStorageOwner() {
+  return databaseMaintenanceRequested
+    ? null
+    : mainStoreContext.activePersistentStoreOwner;
+}
+
+/** 保守中は保存済み PR を取得しない。 */
+function getLocalPrStore() {
+  return databaseMaintenanceRequested
+    ? null
+    : (mainStoreContext.storageWorker?.stores.localPr ?? null);
+}
+
 const localPrCore = new LocalPrService({
-  /** Local PR 操作が利用できる現行の永続データ所有者を返す。 */
-  getActiveOwner: () =>
-    databaseMaintenanceRequested
-      ? null
-      : mainStoreContext.activePersistentStoreOwner,
-  /** メンテナンスとの同時操作を避け、利用可能な Worker の Local PR ストアだけを供給する。 */
-  getStore: () =>
-    databaseMaintenanceRequested
-      ? null
-      : (mainStoreContext.storageWorker?.stores.localPr ?? null),
-  /** リポジトリに紐づく PR Window へ変更を通知する。 */
-  onChanged: (repositoryId) => localPrWindowService.notify(repositoryId),
+  getActiveOwner: getLocalPrStorageOwner,
+  getStore: getLocalPrStore,
+  /** 共通の保存確定イベントを PR Window・通知・Home のそれぞれへ渡す。 */
+  onChanged: (repositoryId, event) => {
+    homeLocalPrOverview.invalidate();
+    localPrWindowService.notify(repositoryId);
+    void localPrDesktopNotifications.notify(repositoryId, event);
+    // コメントなどで並びは変わり得るが、Home の件数と版は変わらない。
+    if (event.kind !== "updated") invalidateHomeLocalPr();
+  },
 });
 let localPrCiService: LocalPrCiService | null = null;
 
@@ -1431,10 +1453,7 @@ const localPrWindowService: LocalPrWindowService<LocalPrRepository> =
       };
     },
     /** Home・通知からは Session を起動せず、現行ストア世代で直接開く。 */
-    getStandaloneGeneration: () =>
-      databaseMaintenanceRequested
-        ? null
-        : mainStoreContext.activePersistentStoreOwner,
+    getStandaloneGeneration: getLocalPrStorageOwner,
     /** PR Window と関連付ける既存の Session Window を検索する。 */
     sessionWindow: (sessionId) =>
       requireSessionWindowBridge().getWindow(sessionId),
@@ -1485,6 +1504,42 @@ const localPrWindowService: LocalPrWindowService<LocalPrRepository> =
     openAttachment: (target) => openPathTarget(target),
     imageReader: createSessionFileExplorerService,
   });
+
+/** DB 保守中は Home から保存済み PR を取得・表示できない。 */
+function getHomeLocalPrStorage() {
+  const generation = getLocalPrStorageOwner();
+  const store = getLocalPrStore();
+  return generation && store ? { generation, store } : null;
+}
+
+const homeLocalPrOverview = new LocalPrOverviewService(getHomeLocalPrStorage);
+
+/** Home に新しい内容の再取得を通知する。 */
+function invalidateHomeLocalPr(): void {
+  notifyHomeLocalPrChanged(requireAuxWindowService().getHomeWindow());
+}
+
+const localPrDesktopNotifications = new LocalPrDesktopNotifications({
+  /** 既存の Windows ネイティブ通知基盤だけを使う。 */
+  isSupported: () => process.platform === "win32" && Notification.isSupported(),
+  /** PR の更新通知にも既存のターン通知設定を使う。 */
+  isEnabled: async () =>
+    (await requireAppSettingsStorage().getSettings())
+      .sessionTurnNotificationEnabled,
+  getGeneration: getLocalPrStorageOwner,
+  create: createDesktopNotification,
+  /** Session を起動せず、共通 PR 画面の対象を開く。 */
+  open: (target) => localPrWindowService.openFromApp(target),
+  /** 通知の失敗を PR の保存成否から分離してログに残す。 */
+  logWarning: (error) =>
+    writeAppLog({
+      level: "warn",
+      kind: "local-pr.notification-failed",
+      process: "main",
+      message: "A Local PR notification failed",
+      error: appLogService.errorToLogError(error),
+    }),
+});
 
 /** Session 管理ツールを現在のバインディングと永続サービスへ接続する。 */
 const sessionManagementRuntimeService = new SessionManagementRuntimeService({
@@ -2686,6 +2741,14 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
             registerMainIpcHandlers: (ipc, deps) => {
               registerMainIpcHandlers(ipc, deps);
               localPrWindowService.register(ipc);
+              registerHomeLocalPrHandlers(ipc, {
+                /** 現在の Home だけを起動要求の送信元にできる。 */
+                homeWindow: () => requireAuxWindowService().getHomeWindow(),
+                /** 共通の保存済み一覧を Home の集計へ投影する。 */
+                list: () => homeLocalPrOverview.list(),
+                /** 共通 PR 画面を全件または指定 PR で開く。 */
+                open: (target) => localPrWindowService.openFromApp(target),
+              });
               registerSessionRoleHandlers(ipc, {
                 /** Role 操作の IPC 送信元を Electron Window に対応付ける。 */
                 resolveEventWindow: (event) =>
@@ -3290,6 +3353,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     );
                   } finally {
                     databaseMaintenanceRequested = false;
+                    invalidateHomeLocalPr();
                     if (!requireSessionWindowBridge().isQuitPending())
                       sessionTurnQueueService?.resume();
                   }
@@ -5654,28 +5718,7 @@ function requireSessionTurnNotificationService(): SessionTurnNotificationService
         const icon = nativeImage.createFromPath(iconPath);
         return icon.isEmpty() ? null : icon;
       },
-      /** Electron 通知を作成し、サービスが必要とする操作とイベント購読を公開する。 */
-      createNotification: (options) => {
-        const notification = new Notification(options);
-        return {
-          /** 作成済みの OS 通知を表示する。 */
-          show: () => notification.show(),
-          /** 表示中の OS 通知を閉じる。 */
-          close: () => notification.close(),
-          /** 通知のクリックを指定リスナーで受ける。 */
-          onClick: (listener) => {
-            notification.on("click", listener);
-          },
-          /** 通知が閉じられた理由をリスナーへ渡す。 */
-          onClose: (listener) => {
-            notification.on("close", (details) => listener(details.reason));
-          },
-          /** Electron の表示失敗イベントから通知エラーをリスナーへ渡す。 */
-          onFailed: (listener) => {
-            notification.on("failed", (_event, error) => listener(error));
-          },
-        };
-      },
+      createNotification: createDesktopNotification,
       /** 通知内容を解決するため、対象の通常 Session を保存層から読む。 */
       getSession: (sessionId) => requireSessionStorage().getSession(sessionId),
       /** 通知で指定された通常 Session の Window を開く。 */
@@ -5726,6 +5769,31 @@ function requireSessionTurnNotificationService(): SessionTurnNotificationService
   }
 
   return sessionTurnNotificationService;
+}
+
+/** Session と Local PR が共有する Electron ネイティブ通知とイベントの変換。 */
+function createDesktopNotification(
+  options: SessionTurnNotificationOptions<NativeImage>,
+): SessionTurnNotificationHandle {
+  const notification = new Notification(options);
+  return {
+    /** 作成済みの OS 通知を表示する。 */
+    show: () => notification.show(),
+    /** 表示中の OS 通知を閉じる。 */
+    close: () => notification.close(),
+    /** 通知のクリックを指定リスナーで受ける。 */
+    onClick: (listener) => {
+      notification.on("click", listener);
+    },
+    /** 通知が閉じられた理由をリスナーへ渡す。 */
+    onClose: (listener) => {
+      notification.on("close", (details) => listener(details.reason));
+    },
+    /** Electron の表示失敗イベントから通知エラーをリスナーへ渡す。 */
+    onFailed: (listener) => {
+      notification.on("failed", (_event, error) => listener(error));
+    },
+  };
 }
 
 /** 親の実行文脈と表示先を利用できるように、Auxiliary 専用ランタイムを現在の永続世代へ結び付ける。 */
@@ -7028,6 +7096,7 @@ function hasRunningSessions(): boolean {
 /** DB をリセットする前に Local PR と永続データに関連する Window を閉じる。 */
 function closeResetTargetWindows(): void {
   localPrWindowService.close();
+  localPrDesktopNotifications.close();
   requireMainWindowFacade().closeResetTargetWindows();
 }
 
@@ -7640,6 +7709,7 @@ if (!hasSingleInstanceLock) {
 
   app.on("will-quit", () => {
     localPrWindowService.close();
+    localPrDesktopNotifications.close();
     sessionObservabilityService?.dispose();
     terminalService?.releaseAll();
     writeAppLog({

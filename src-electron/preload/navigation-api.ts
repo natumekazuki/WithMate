@@ -8,13 +8,32 @@ import {
 } from "../../src-shared/window/session-window-restore.js";
 import * as channels from "../../src-shared/ipc/withmate-ipc-channels.js";
 import { LOCAL_PR_OPEN_WINDOW } from "../../src-shared/local-pr/local-pr-ipc.js";
-import type { IpcRendererLike } from "./ipc.js";
+import {
+  HOME_LOCAL_PR_LIST,
+  HOME_LOCAL_PR_OPEN,
+  HOME_LOCAL_PR_CHANGED,
+} from "../../src-shared/local-pr/local-pr-overview.js";
+import { subscribe, type IpcRendererLike } from "./ipc.js";
 
 /** renderer の画面遷移、ネイティブメニューとローカルパス操作を Main に接続する。 */
 export function createWindowApi(
   ipcRenderer: IpcRendererLike,
 ): WithMateWindowNavigationApi {
   return {
+    /** 保存済み PR のリポジトリ別一覧を Home のメインフレームから取得する。 */
+    listHomeLocalPrs() {
+      return ipcRenderer.invoke(HOME_LOCAL_PR_LIST);
+    },
+    /** Home から共通の PR 一覧または選択した PR を開く。 */
+    openHomeLocalPr(target) {
+      return target
+        ? ipcRenderer.invoke(HOME_LOCAL_PR_OPEN, target)
+        : ipcRenderer.invoke(HOME_LOCAL_PR_OPEN);
+    },
+    /** Home 一覧を再取得する契機を購読する。 */
+    subscribeHomeLocalPrs(listener) {
+      return subscribe(ipcRenderer, HOME_LOCAL_PR_CHANGED, listener);
+    },
     /** Home で使う Crew のページを、カーソルなどの指定とともに取得する。 */
     listHomeCrewPage(request) {
       return ipcRenderer.invoke(
