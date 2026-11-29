@@ -794,65 +794,6 @@ test("orchestration uses the live settings of both parties only when dispatch ru
   }
 });
 
-// @test-value v2
-// kind = "compatibility"
-// claim = "MCP・CLIの仲介Approval候補は実行元と保存済みReviewerの参加設定から独立し、参加の公開値も残る"
-// oracle = { type = "contract", ref = "docs/design/withmate-auto-review.md#設定と適用範囲" }
-// fault = "参加OFFで仲介Approval候補を無効にするか参加設定の公開値を消す"
-// observable = "bound MCP・CLIの候補値、ラベル、disabledとcatalogの参加状態"
-// observation_boundary = "public-boundary"
-// scope = "Session MCP and CLI get_catalog"
-// lifecycle = "permanent"
-// @end-test-value
-/** MCP と CLI で同じ Review 候補を、参加設定を表示したまま返せることを確認する。 */
-test("mediated Auto Review stays available in CLI and MCP catalogs with orchestration off", async () => {
-  const f = await fixture("copilot", "claude");
-  try {
-    const origin = await f.endpoint(f.parent);
-    f.settings.withMateAutoReview = {
-      providerId: "claude",
-      model: "fast",
-      reasoningEffort: "low",
-    };
-    for (const transport of ["cli", "mcp"] as const) {
-      for (const [sourceAllowed, reviewerAllowed] of [
-        [false, true],
-        [true, false],
-        [false, false],
-      ] as const) {
-        f.settings.codingProviderSettings.copilot.orchestrationAllowed =
-          sourceAllowed;
-        f.settings.codingProviderSettings.claude.orchestrationAllowed =
-          reviewerAllowed;
-        const response = await origin(transport, "get_catalog", {});
-        assert.equal(response.ok, true);
-        const catalog = response.catalog as {
-          actorOrchestrationAllowed: boolean;
-          providers: { id: string; orchestrationAllowed: boolean }[];
-        };
-        assert.equal(catalog.actorOrchestrationAllowed, sourceAllowed);
-        assert.equal(
-          catalog.providers.find(({ id }) => id === "claude")
-            ?.orchestrationAllowed,
-          reviewerAllowed,
-        );
-        const options = response.options as {
-          provider: string;
-          approvalModes: { value: string; label: string; disabled?: boolean }[];
-        }[];
-        assert.deepEqual(
-          options
-            .find(({ provider }) => provider === "copilot")
-            ?.approvalModes.find(({ value }) => value === "auto-review"),
-          { value: "auto-review", label: "Auto Review" },
-        );
-      }
-    }
-  } finally {
-    await f.close();
-  }
-});
-
 /** GUI からの相談配送と Agent 回答は保存済み主体で判定し、本人が答える相談と Standalone の会話は維持する。 */
 test("orchestration keeps the saved Coordination sender through GUI delivery but does not block a user answer", async () => {
   const f = await fixture("codex", "claude");

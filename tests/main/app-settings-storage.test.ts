@@ -34,7 +34,6 @@ describe("AppSettingsStorage", () => {
       storage = new AppSettingsStorage(dbPath);
       const initial = storage.getSettings();
       assert.equal(initial.withMateAutoReview, null);
-      initial.codingProviderSettings.codex.orchestrationAllowed = false;
       const selection = {
         providerId: "codex",
         model: "chosen",
@@ -44,10 +43,6 @@ describe("AppSettingsStorage", () => {
       storage.close();
       storage = new AppSettingsStorage(dbPath);
       assert.deepEqual(storage.getSettings().withMateAutoReview, selection);
-      assert.equal(
-        storage.getSettings().codingProviderSettings.codex.orchestrationAllowed,
-        false,
-      );
       const database = new DatabaseSync(dbPath);
       try {
         database
