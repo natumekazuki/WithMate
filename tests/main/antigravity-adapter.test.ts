@@ -384,6 +384,38 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
                 },
               });
             }
+            // 同じパスへの後続の大容量編集は content なしの終端で確定し、古い差分を失効させる。
+            for (const [toolCallId, status, oldText, newText] of [
+              ["first-edit", "completed", "A", "B"],
+              ["large-edit", "in_progress", "B", "C".repeat(150_000)],
+            ] as const) {
+              await client.notify("session/update", {
+                sessionId: params.sessionId,
+                update: {
+                  sessionUpdate: "tool_call",
+                  toolCallId,
+                  title: toolCallId,
+                  kind: "edit",
+                  status,
+                  content: [
+                    {
+                      type: "diff",
+                      path: path.join(workspace, "superseded.txt"),
+                      oldText,
+                      newText,
+                    },
+                  ],
+                },
+              });
+            }
+            await client.notify("session/update", {
+              sessionId: params.sessionId,
+              update: {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "large-edit",
+                status: "completed",
+              },
+            });
           }
           if (
             params.prompt.some(
@@ -597,6 +629,9 @@ test("Antigravity routes blocking forms to the original session and preserves co
     ["edited.txt"],
   );
   assert.equal(result.artifact?.changedFiles[0]?.diffRows[0]?.rightText, "new");
+  assert.deepEqual(result.artifact?.runChecks, [
+    { label: "File differences", value: "Partial" },
+  ]);
 });
 
 /** 最新の native 設定にないモデルと個人契約を確認できない接続では prompt を一切送らない。 */
@@ -879,7 +914,7 @@ test(
 test("Antigravity bounds native diff expansion and reports partial output", () => {
   const diffs = new AntigravityDiffs(workspace, []);
   diffs.update(
-    "many-lines",
+    undefined,
     [
       {
         type: "diff",
@@ -891,8 +926,8 @@ test("Antigravity bounds native diff expansion and reports partial output", () =
     "edit",
     "completed",
   );
-  diffs.update(
-    "many-bytes",
+  const pending = diffs.update(
+    undefined,
     [
       {
         type: "diff",
@@ -904,9 +939,9 @@ test("Antigravity bounds native diff expansion and reports partial output", () =
     "edit",
     "in_progress",
   );
-  diffs.update("many-bytes", undefined, "edit", "completed");
+  diffs.update(pending, undefined, "edit", "completed");
   diffs.update(
-    "small",
+    undefined,
     [
       {
         type: "diff",
@@ -927,4 +962,94 @@ test("Antigravity bounds native diff expansion and reports partial output", () =
     ],
   );
   assert.equal(diffs.partial, true);
+});
+
+/** 大きすぎる B→C は成功時だけ A→B を失効させる。失敗・明示置換のときは Partial にしない。 */
+test("Antigravity commits omission only for the effective successful tool content", () => {
+  for (const terminal of [
+    "completed",
+    "failed",
+    "replacement",
+    "empty",
+  ] as const) {
+    const diffs = new AntigravityDiffs(workspace, []);
+    /** 合成ファイルの前後を ACP diff block として送る。 */
+    const change = (file: string, oldText: string, newText: string) => ({
+      type: "diff" as const,
+      path: path.join(workspace, file),
+      oldText,
+      newText,
+    });
+    diffs.update(
+      undefined,
+      [change("target.txt", "A", "B"), change("other.txt", "X", "Y")],
+      "edit",
+      "completed",
+    );
+    const pending = diffs.update(
+      undefined,
+      [change("target.txt", "B", "C".repeat(150_000))],
+      "edit",
+      "in_progress",
+    );
+    assert.equal(diffs.partial, false);
+    if (terminal === "replacement") {
+      const next = diffs.update(
+        pending,
+        [change("target.txt", "B", "Final")],
+        "edit",
+        "in_progress",
+      );
+      diffs.update(next, undefined, "edit", "completed");
+    } else {
+      diffs.update(
+        pending,
+        terminal === "empty" ? [] : undefined,
+        "edit",
+        terminal === "failed" ? "failed" : "completed",
+      );
+    }
+    const files = diffs.changedFiles();
+    assert.deepEqual(
+      files.map((file) => file.path),
+      terminal === "completed" ? ["other.txt"] : ["target.txt", "other.txt"],
+    );
+    if (terminal === "replacement") {
+      const expected = new AntigravityDiffs(workspace, []);
+      expected.update(
+        undefined,
+        [change("target.txt", "A", "Final")],
+        "edit",
+        "completed",
+      );
+      assert.deepEqual(files[0], expected.changedFiles()[0]);
+    }
+    assert.equal(diffs.partial, terminal === "completed");
+  }
+});
+
+/** ACP 拡張情報を保持せず、差分を確定するために必要な三フィールドだけを保留する。 */
+test("Antigravity strips ACP extension data before retaining diff content", () => {
+  const diffs = new AntigravityDiffs(workspace, []);
+  const pending = diffs.update(
+    undefined,
+    [
+      {
+        type: "diff",
+        path: path.join(workspace, "allowed.txt"),
+        oldText: "before",
+        newText: "after",
+        _meta: { unused: "opaque".repeat(200_000) },
+      },
+    ],
+    "edit",
+    "in_progress",
+  );
+  assert.deepEqual(pending, {
+    bytes: 22,
+    changes: [{ path: "allowed.txt", before: "before", after: "after" }],
+  });
+  diffs.update(pending, undefined, "edit", "completed");
+  assert.equal(diffs.changedFiles().length, 1);
+  assert.equal(diffs.partial, false);
 });

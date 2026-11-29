@@ -6,8 +6,12 @@ import { buildDiffRows, summarizeChangedFile } from "../provider-artifact.js";
 
 /** 認可済みの表示ルートにある、native が返した編集前後のテキスト。 */
 type NativeEdit = { before: string | null; after: string; removed: boolean };
-/** ACP の本文や端末情報を除き、保持上限の対象となる差分 block だけを取り出す。 */
-type DiffContent = Extract<ToolCallContent, { type: "diff" }>;
+/** 許可された表示パスと差分本文だけ。本文を保留できない場合も、判明しているパスは残す。 */
+type PendingChange =
+  { path: string; before: string | null; after: string } | { path: string };
+/** Tool の先行通知は確定まで隔離する。パスも保持できない場合は定数一つだけで表す。 */
+export type PendingAntigravityDiff =
+  { changes: PendingChange[]; bytes: number } | "unknown-paths";
 const MAX_FILES = 200;
 const MAX_BYTES = 1024 * 1024;
 const MAX_EDIT_BYTES = 128 * 1024;
@@ -31,10 +35,7 @@ function editBytes(before: string | null, after: string): number {
 /** ACP が完了済み tool で報告した差分だけを保持する。ローカルファイルは再読取しない。 */
 export class AntigravityDiffs {
   private readonly edits = new Map<string, NativeEdit>();
-  private readonly pending = new Map<
-    string,
-    { items: DiffContent[]; size: number }
-  >();
+  private pendingCount = 0;
   private pendingBytes = 0;
   private retainedBytes = 0;
   partial = false;
@@ -47,91 +48,141 @@ export class AntigravityDiffs {
 
   /** 実行途中の通知からは少量の差分だけを保持し、完了時にのみ確定済みの編集へ渡す。 */
   update(
-    toolCallId: string,
+    previous: PendingAntigravityDiff | undefined,
     content: ToolCallContent[] | null | undefined,
     toolKind: string,
     status: string,
-  ): void {
-    const previous = this.pending.get(toolCallId);
-    if (content || status === "completed" || status === "failed") {
-      this.pending.delete(toolCallId);
-      this.pendingBytes -= previous?.size ?? 0;
+  ): PendingAntigravityDiff | undefined {
+    if (content == null && status !== "completed" && status !== "failed")
+      return previous;
+    // 先行通知の置換・終端で予算を返す。失敗時は確定済み差分と Partial に影響させない。
+    if (previous && previous !== "unknown-paths") {
+      this.pendingBytes -= previous.bytes;
+      this.pendingCount -= previous.changes.length;
     }
     if (status === "failed") return;
     if (status === "completed") {
-      this.record(content ?? previous?.items ?? [], toolKind);
+      // 終端に明示された content が正本。省略時だけ先行通知を確定する。
+      if (content != null) {
+        for (const item of content) {
+          if (item.type !== "diff") continue;
+          const displayPath = this.displayPath(item.path);
+          if (displayPath)
+            this.record(
+              displayPath,
+              item.oldText ?? null,
+              item.newText,
+              toolKind,
+            );
+        }
+      } else if (previous === "unknown-paths") {
+        // 対象を特定できないまま成功した場合は、古い結果を最終結果として提示しない。
+        this.edits.clear();
+        this.retainedBytes = 0;
+        this.partial = true;
+      } else if (previous) {
+        for (const change of previous.changes) {
+          if ("after" in change)
+            this.record(change.path, change.before, change.after, toolKind);
+          else this.omit(change.path);
+        }
+      }
       return;
     }
     if (!content) return;
-    const items: DiffContent[] = [];
-    let size = 0;
-    // 生の通知を Turn 全体で握らず、保留中の差分の量も制限する。
+    const changes: PendingChange[] = [];
+    let bytes = 0;
+    // 全ツールで保留上限を共有し、描画に不要な ACP メタデータや領域外の差分は保持しない。
     for (const item of content) {
       if (item.type !== "diff") continue;
-      const bytes =
-        Buffer.byteLength(item.path) +
-        editBytes(item.oldText ?? null, item.newText);
+      const displayPath = this.displayPath(item.path);
+      if (!displayPath) continue;
+      const pathBytes = Buffer.byteLength(displayPath);
+      const available = MAX_BYTES - this.pendingBytes - bytes;
       if (
-        items.length >= MAX_FILES ||
-        this.pending.size >= MAX_FILES ||
-        bytes > MAX_EDIT_BYTES ||
-        this.pendingBytes + size + bytes > MAX_BYTES
-      ) {
-        this.partial = true;
-        continue;
+        this.pendingCount + changes.length >= MAX_FILES ||
+        pathBytes > Math.min(MAX_EDIT_BYTES, available)
+      )
+        return "unknown-paths";
+      const before = item.oldText ?? null;
+      const size = pathBytes + editBytes(before, item.newText);
+      if (size > Math.min(MAX_EDIT_BYTES, available)) {
+        changes.push({ path: displayPath });
+        bytes += pathBytes;
+      } else {
+        changes.push({ path: displayPath, before, after: item.newText });
+        bytes += size;
       }
-      size += bytes;
-      items.push(item);
     }
-    if (items.length) {
-      this.pending.set(toolCallId, { items, size });
-      this.pendingBytes += size;
+    if (!changes.length) return;
+    this.pendingCount += changes.length;
+    this.pendingBytes += bytes;
+    return { changes, bytes };
+  }
+
+  /** 認可済みのファイルだけを表示用のパスに変換し、新しいファイル読取は行わない。 */
+  private displayPath(filename: string): string | null {
+    if (!path.isAbsolute(filename)) return null;
+    const absolute = path.resolve(filename);
+    if (isPathWithinDirectory(absolute, this.workspace))
+      return path.relative(this.workspace, absolute) || null;
+    return this.additional.some((directory) =>
+      isPathWithinDirectory(absolute, directory),
+    )
+      ? absolute
+      : null;
+  }
+
+  /** 省略が確定したパスの古い差分を破棄し、他パスの確定結果は保持する。 */
+  private omit(displayPath: string): void {
+    this.removeEdit(displayPath);
+    this.partial = true;
+  }
+
+  /** 以前の差分とその使用量を取り除く。 */
+  private removeEdit(displayPath: string): void {
+    const previous = this.edits.get(displayPath);
+    if (previous) {
+      this.retainedBytes -=
+        Buffer.byteLength(displayPath) +
+        editBytes(previous.before, previous.after);
+      this.edits.delete(displayPath);
     }
   }
 
-  /** 編集同士が連続している場合だけ一つの前後差分にまとめ、保持予算を超えたパスの過去値は使わない。 */
-  private record(content: ToolCallContent[], toolKind: string): void {
-    for (const item of content) {
-      // 表示を作るために、外部のパスを新しい読取対象にはしない。
-      if (item.type !== "diff" || !path.isAbsolute(item.path)) continue;
-      const absolute = path.resolve(item.path);
-      const displayPath = isPathWithinDirectory(absolute, this.workspace)
-        ? path.relative(this.workspace, absolute)
-        : this.additional.some((directory) =>
-              isPathWithinDirectory(absolute, directory),
-            )
-          ? absolute
-          : null;
-      if (!displayPath) continue;
-      const previous = this.edits.get(displayPath);
-      const before = item.oldText ?? null;
-      const first =
-        previous && (previous.removed ? null : previous.after) === before
-          ? previous.before
-          : before;
-      const previousBytes = previous
-        ? Buffer.byteLength(displayPath) +
-          editBytes(previous.before, previous.after)
-        : 0;
-      const bytes =
-        Buffer.byteLength(displayPath) + editBytes(first, item.newText);
-      this.retainedBytes -= previousBytes;
-      if (
-        (!previous && this.edits.size >= MAX_FILES) ||
-        bytes > MAX_EDIT_BYTES ||
-        this.retainedBytes + bytes > MAX_BYTES
-      ) {
-        this.edits.delete(displayPath);
-        this.partial = true;
-        continue;
-      }
-      this.retainedBytes += bytes;
-      this.edits.set(displayPath, {
-        before: first,
-        after: item.newText,
-        removed: toolKind === "delete" && item.newText === "",
-      });
+  /** 連続した確定編集だけをまとめ、保持予算を超えたパスの過去値は使わない。 */
+  private record(
+    displayPath: string,
+    before: string | null,
+    after: string,
+    toolKind: string,
+  ): void {
+    const previous = this.edits.get(displayPath);
+    const first =
+      previous && (previous.removed ? null : previous.after) === before
+        ? previous.before
+        : before;
+    const bytes = Buffer.byteLength(displayPath) + editBytes(first, after);
+    // Map の既存キーは位置を維持し、確定ファイルの表示順を変えない。
+    const previousBytes = previous
+      ? Buffer.byteLength(displayPath) +
+        editBytes(previous.before, previous.after)
+      : 0;
+    const retained = this.retainedBytes - previousBytes + bytes;
+    if (
+      (!previous && this.edits.size >= MAX_FILES) ||
+      bytes > MAX_EDIT_BYTES ||
+      retained > MAX_BYTES
+    ) {
+      this.omit(displayPath);
+      return;
     }
+    this.retainedBytes = retained;
+    this.edits.set(displayPath, {
+      before: first,
+      after,
+      removed: toolKind === "delete" && after === "",
+    });
   }
 
   /** 真に差のあるファイルを共通 Details と差分表示へ渡す。 */

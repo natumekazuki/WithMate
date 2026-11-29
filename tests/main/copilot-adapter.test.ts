@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 
 import type {
@@ -64,6 +68,10 @@ import {
   WITHMATE_AGENT_RUNTIME_GENERATION_ID_ENV,
 } from "../../src-electron/providers/provider-agent-runtime-binding.js";
 import { SessionApprovalService } from "../../src-electron/session/session-approval-service.js";
+import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
+import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
+import { createAuxiliaryRuntimeFixture } from "./fixtures/auxiliary-runtime.js";
 import {
   ProviderTurnError,
   type ProviderPromptComposition,
@@ -139,6 +147,133 @@ it("Copilot Auto speed honors discovery and checks the native routing acknowledg
     /did not accept/,
   );
   assert.deepEqual(sent, ["fast", null]);
+});
+
+/** preview.0 と同じ予約行を再開すると Standard、新規の明示選択では Fast が native に渡る。 */
+it("Copilot dispatches a preview.0 Auxiliary Auto reservation at Standard without changing the acceptance", async () => {
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "withmate-copilot-queue-"),
+  );
+  const dbPath = path.join(directory, "withmate-v6.db");
+  const main = new SessionStorageV6(dbPath);
+  const auxiliaries = new AuxiliarySessionStorage(dbPath);
+  let queue = new SessionTurnQueueStorageV6(dbPath);
+  const db = new DatabaseSync(dbPath);
+  try {
+    const base = createRunSessionInput({
+      customAgentName: "",
+      model: "auto",
+      reasoningEffort: "",
+    });
+    const parent = main.insertSession({ ...base.session, codexSpeed: "fast" });
+    const providerCatalog = {
+      ...base.providerCatalog,
+      defaultModelId: "auto",
+      defaultReasoningEffort: "",
+      models: [
+        {
+          id: "auto",
+          label: "Auto",
+          reasoningEfforts: [],
+          supportsFastMode: true,
+        },
+      ],
+    } satisfies ModelCatalogProvider;
+    const service = createAuxiliaryRuntimeFixture({
+      /** 保存済みの親を補助の作成に渡す。 */
+      getParentSession: () => parent,
+      /** 補助の保存・再読取は隔離 SQLite を使う。 */
+      getStorage: () => auxiliaries,
+      /** Auto Fast を広告する合成カタログを返す。 */
+      getModelCatalogSnapshot: () => ({ providers: [providerCatalog] }),
+    });
+    const requests: Array<string | null> = [];
+    const native = {
+      /** SDK の Auto 速度 API に渡る引数を記録する。 */
+      async setAutoTier(tier: "fast" | null) {
+        requests.push(tier);
+        return { status: "pending" as const, pendingAutoTier: tier };
+      },
+    };
+    for (const legacy of [true, false]) {
+      const auxiliary = await service.createAuxiliarySession({
+        parentSessionId: parent.id,
+        provider: "copilot",
+        model: "auto",
+        codexSpeed: legacy ? "standard" : "fast",
+      });
+      assert.equal(auxiliary.codexSpeed, legacy ? "standard" : "fast");
+      const runtime = await service.getAuxiliaryRuntimeSession(auxiliary.id);
+      assert.ok(runtime);
+      const owner = {
+        sessionId: auxiliary.id,
+        incarnationId: auxiliary.createdAt,
+      };
+      const userMessage = legacy
+        ? "Original preview.0 prompt"
+        : "New explicit prompt";
+      const draft = auxiliaries.getAuxiliaryDraft(auxiliary.id)!;
+      const savedDraft = auxiliaries.saveAuxiliaryDraft({
+        auxiliarySessionId: auxiliary.id,
+        parentSessionId: parent.id,
+        incarnation: draft.incarnation,
+        expectedDurableRevision: draft.durableRevision,
+        text: userMessage,
+        updatedAt: "fixture",
+      });
+      assert.equal(savedDraft.outcome, "saved");
+      const nextDraft = auxiliaries.getAuxiliaryDraft(auxiliary.id)!;
+      const request = {
+        userMessage,
+        clientRequestId: randomUUID(),
+        submitSource: "composer" as const,
+        executionOptions: captureSessionExecutionOptions(
+          legacy ? { ...runtime, codexSpeed: "fast" } : runtime,
+        ),
+        auxiliaryDraftIncarnation: nextDraft.incarnation,
+        auxiliaryDraftDurableRevision: nextDraft.durableRevision,
+      };
+      const original = queue.enqueue(owner, {
+        request,
+        provider: "copilot",
+        workspacePath: runtime.workspacePath,
+        attachments: [],
+      });
+      if (legacy) {
+        // preview.0 は親の Fast を補助会話と受付に保存したが、明示選択の印を持たなかった。
+        queue.close();
+        db.prepare(
+          "UPDATE auxiliary_sessions SET codex_speed = 'fast' WHERE id = ?",
+        ).run(auxiliary.id);
+        db.exec(
+          "ALTER TABLE session_turn_queue_v6 DROP COLUMN copilot_auxiliary_fast_explicit",
+        );
+        queue = new SessionTurnQueueStorageV6(dbPath);
+      }
+      const claimed = queue.claimNext(owner);
+      assert.ok(claimed?.dispatched);
+      assert.deepEqual(claimed.accepted, original.accepted);
+      assert.deepEqual(claimed.captured.request, request);
+      assert.equal(claimed.dispatched.request.userMessage, userMessage);
+      assert.equal(
+        claimed.dispatched.request.executionOptions.codexSpeed,
+        legacy ? "standard" : "fast",
+      );
+      await applyCopilotAutoSpeedPreference(native, {
+        ...base,
+        session: runtime,
+        providerCatalog,
+        executionOptions: claimed.dispatched.request.executionOptions,
+      });
+    }
+    assert.deepEqual(requests, [null, "fast"]);
+  } finally {
+    db.close();
+    queue.close();
+    auxiliaries.close();
+    main.close();
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 /** カタログから速度広告が消えても、再開会話に残る native Fast を Standard で解除する。 */

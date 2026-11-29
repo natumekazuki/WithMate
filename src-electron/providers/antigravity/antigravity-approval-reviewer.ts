@@ -29,6 +29,16 @@ const nativeTools = [
     (operation) => `session_${operation}`,
   ),
 ].map((operation) => `mcp_${APPROVAL_REVIEW_NATIVE_SERVER}_${operation}`);
+const MAX_REVIEW_TOOLS = 200;
+
+/** 許可リストの名前だけを保持し、リスト外の明示値を未指定とは区別する。 */
+function reviewToolName(title: string): string | false {
+  const name = title.replace(/^Run /, "");
+  return nativeTools.includes(name) && name;
+}
+
+/** 履歴・判定の許可照合に必要なメタデータだけを審査依頼ごとに保持する。 */
+type ReviewTool = { name?: string | false; other?: boolean };
 
 /** 許可された MCP ツール以外を native 側の実行前に止める。会話 ID の確認は別のファイルへ出す。 */
 async function prepareReviewHooks(workspace: string): Promise<string> {
@@ -107,6 +117,7 @@ export async function openAntigravityApprovalReviewer(
     | {
         requestId: string;
         evidenceRead: boolean;
+        tools: Map<string, ReviewTool>;
         result?: ApprovalReviewDecision;
       }
     | undefined;
@@ -151,33 +162,80 @@ export async function openAntigravityApprovalReviewer(
         return true;
       },
     });
-    const app = client().onRequest(
-      "session/request_permission",
-      async ({ params }) => {
+    const app = client()
+      .onNotification("session/update", ({ params }) => {
         const review = pending;
-        const name = params.toolCall.title?.replace(/^Run /, "");
-        const allowed =
-          !signal.aborted &&
-          review &&
-          params.sessionId === sessionId &&
-          params.toolCall.kind === "other" &&
-          name &&
-          nativeTools.includes(name) &&
-          (await readFile(gate, { encoding: "utf8", signal }).catch(
-            () => "",
-          )) === JSON.stringify(sessionId) &&
-          !signal.aborted &&
-          pending === review;
-        const option = params.options.find(
-          (item) => item.kind === (allowed ? "allow_once" : "reject_once"),
-        );
-        return {
-          outcome: option
-            ? { outcome: "selected", optionId: option.optionId }
-            : { outcome: "cancelled" },
+        const update = params.update;
+        if (
+          !review ||
+          signal.aborted ||
+          params.sessionId !== sessionId ||
+          (update.sessionUpdate !== "tool_call" &&
+            update.sessionUpdate !== "tool_call_update")
+        )
+          return;
+        const { toolCallId } = update;
+        // 終端済みの操作と、同じ ID を持つ新しい操作に以前の許可情報を持ち越さない。
+        if (update.status === "completed" || update.status === "failed") {
+          review.tools.delete(toolCallId);
+          return;
+        }
+        const previous =
+          update.sessionUpdate === "tool_call_update"
+            ? review.tools.get(toolCallId)
+            : undefined;
+        if (
+          !review.tools.has(toolCallId) &&
+          (review.tools.size >= MAX_REVIEW_TOOLS || toolCallId.length > 512)
+        )
+          return;
+        const tool: ReviewTool = {
+          name:
+            update.title == null
+              ? previous?.name
+              : reviewToolName(update.title),
+          other:
+            update.kind == null ? previous?.other : update.kind === "other",
         };
-      },
-    );
+        if (
+          !previous ||
+          previous.name !== tool.name ||
+          previous.other !== tool.other
+        )
+          review.tools.set(toolCallId, tool);
+      })
+      .onRequest(
+        "session/request_permission",
+        async ({ params, signal: requestSignal }) => {
+          const review = pending;
+          const { toolCallId, title, kind } = params.toolCall;
+          const known = review?.tools.get(toolCallId);
+          const allowed =
+            !signal.aborted &&
+            !requestSignal.aborted &&
+            review &&
+            params.sessionId === sessionId &&
+            known?.other === true &&
+            known.name &&
+            (kind == null || kind === "other") &&
+            (title == null || reviewToolName(title) === known.name) &&
+            (await readFile(gate, { encoding: "utf8", signal }).catch(
+              () => "",
+            )) === JSON.stringify(sessionId) &&
+            !signal.aborted &&
+            !requestSignal.aborted &&
+            pending === review &&
+            review.tools.get(toolCallId) === known;
+          const option = params.options.find(
+            (item) => item.kind === (allowed ? "allow_once" : "reject_once"),
+          );
+          return {
+            outcome: option
+              ? { outcome: "selected", optionId: option.optionId }
+              : { outcome: "cancelled" },
+          };
+        },
+      );
     native = await runtime.open(workspace, app);
     signal.throwIfAborted();
     signal.addEventListener("abort", onAbort, { once: true });
@@ -240,6 +298,7 @@ Use only the WithMate review tools. For an allow_once or ask_user decision, read
         const review = {
           requestId: randomUUID(),
           evidenceRead: false,
+          tools: new Map<string, ReviewTool>(),
           result: undefined as ApprovalReviewDecision | undefined,
         };
         pending = review;

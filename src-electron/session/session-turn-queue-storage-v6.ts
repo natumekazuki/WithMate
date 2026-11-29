@@ -54,6 +54,7 @@ type QueueRow = {
   queue_position: number;
   accepted_json: string | null;
   dispatched_json: string | null;
+  copilot_auxiliary_fast_explicit: 0 | 1;
 };
 
 // 現在の incarnation に属する、起点となった特定の Turn を参照する。送信元の最新 Turn ではない。
@@ -112,6 +113,30 @@ function capturedJson(captured: SessionTurnQueueCapturedInput): string {
     return value;
   };
   return JSON.stringify(sort(normalized));
+}
+
+/** 旧 Copilot Auxiliary の予約は、受付原文を保ったまま送出時だけ当時の実効速度に戻す。 */
+function auxiliaryDispatch(
+  row: QueueRow,
+  input: SessionTurnQueueCapturedInput,
+): SessionTurnQueueCapturedInput {
+  if (
+    row.auxiliary_session_id === null ||
+    row.copilot_auxiliary_fast_explicit === 1 ||
+    input.provider !== "copilot" ||
+    input.request.executionOptions.codexSpeed !== "fast"
+  )
+    return input;
+  return {
+    ...input,
+    request: {
+      ...input.request,
+      executionOptions: {
+        ...input.request.executionOptions,
+        codexSpeed: "standard",
+      },
+    },
+  };
 }
 
 /** 指定所有者の受付・取得・送出権・回復を SQLite のトランザクションで管理する。 */
@@ -247,8 +272,8 @@ export class SessionTurnQueueStorageV6 {
       this.db
         .prepare(
           `INSERT INTO session_turn_queue_v6
-        (id, session_id, auxiliary_session_id, incarnation_id, request_id, state, captured_json, accepted_json, source_display_position, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
+        (id, session_id, auxiliary_session_id, incarnation_id, request_id, state, captured_json, accepted_json, source_display_position, copilot_auxiliary_fast_explicit, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           id,
@@ -259,6 +284,11 @@ export class SessionTurnQueueStorageV6 {
           json,
           json,
           displayPosition,
+          auxiliary &&
+            acceptance.provider === "copilot" &&
+            acceptance.request.executionOptions.codexSpeed === "fast"
+            ? 1
+            : 0,
           now,
           now,
         );
@@ -532,7 +562,7 @@ export class SessionTurnQueueStorageV6 {
     const captured =
       row.auxiliary_session_id === null
         ? this.withInheritedFrame(owner, prepared)
-        : prepared;
+        : auxiliaryDispatch(row, prepared);
     const sourceTurnPhase = this.toReceipt(row).sourceTurnPhase;
     if (
       captured.origin?.deliveryTiming === "after_source_turn" &&

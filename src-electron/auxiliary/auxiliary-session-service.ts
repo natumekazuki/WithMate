@@ -1309,8 +1309,9 @@ export class AuxiliarySessionService {
       reasoningEffort: launchSelection.reasoningEffort,
       approvalMode: launchSelection.approvalMode,
       codexSandboxMode: launchSelection.codexSandboxMode,
+      // Copilot の速度は別 Provider へ持ち出さず、Copilot 側も独立した選択を保存する。
       codexSpeed:
-        launchSelection.provider === "copilot"
+        launchSelection.provider === "copilot" || parent.provider === "copilot"
           ? launchSelection.codexSpeed
           : parent.codexSpeed,
       codexReviewer: parent.codexReviewer,

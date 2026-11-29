@@ -33,7 +33,10 @@ import type {
   RunSessionTurnResult,
 } from "../provider-runtime.js";
 import { antigravityElicitation } from "./antigravity-elicitation.js";
-import { AntigravityDiffs } from "./antigravity-diffs.js";
+import {
+  AntigravityDiffs,
+  type PendingAntigravityDiff,
+} from "./antigravity-diffs.js";
 import type { AntigravitySteer } from "./antigravity-steer.js";
 
 /** テキスト・参照と、広告された機能で送れる画像を ACP の入力に変換する。 */
@@ -87,6 +90,11 @@ export class AntigravityTurn {
   private redactor;
   private readonly delivery;
   private readonly steps = new ProviderProgressMap<LiveRunStep>();
+  // 省略状態も既存の tool step に付随させ、別に tool ID や生通知を蓄積しない。
+  private readonly pendingDiffs = new WeakMap<
+    LiveRunStep,
+    PendingAntigravityDiff
+  >();
   private pending = Promise.resolve();
   private readonly progressFailure = new AbortController();
   readonly signal: AbortSignal;
@@ -419,26 +427,31 @@ export class AntigravityTurn {
             this.mergeApprovalTool(update),
           );
         // 試行途中・失敗した tool の差分を完了済みの変更として記録しない。
-        if (previous?.status !== "completed" && previous?.status !== "failed")
-          this.diffs?.update(
-            update.toolCallId,
-            update.content,
-            toolKind,
-            status,
-          );
+        const pendingDiff =
+          previous?.status !== "completed" && previous?.status !== "failed"
+            ? this.diffs?.update(
+                previous ? this.pendingDiffs.get(previous) : undefined,
+                update.content,
+                toolKind,
+                status,
+              )
+            : undefined;
+        if (previous) this.pendingDiffs.delete(previous);
         const content =
           update.content?.flatMap((item) =>
             item.type === "content" && item.content.type === "text"
               ? [item.content.text]
               : [],
           ) ?? [];
-        this.steps.set(id, {
+        const step: LiveRunStep = {
           id,
           summary: update.title ?? previous?.summary ?? "Antigravity tool",
           type: toolKind === "execute" ? "command_execution" : toolKind,
           status,
           details: content.length ? content.join("\n") : previous?.details,
-        });
+        };
+        if (pendingDiff) this.pendingDiffs.set(step, pendingDiff);
+        this.steps.set(id, step);
         break;
       }
       case "plan":

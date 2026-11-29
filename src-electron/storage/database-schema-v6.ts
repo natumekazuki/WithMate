@@ -850,6 +850,7 @@ export const CREATE_V6_SESSION_TURN_QUEUE_TABLE_SQL = `
     captured_json TEXT NOT NULL CHECK (json_valid(captured_json)),
     accepted_json TEXT CHECK (accepted_json IS NULL OR json_valid(accepted_json)),
     dispatched_json TEXT CHECK (dispatched_json IS NULL OR json_valid(dispatched_json)),
+    copilot_auxiliary_fast_explicit INTEGER NOT NULL DEFAULT 0 CHECK (copilot_auxiliary_fast_explicit IN (0, 1)),
     source_display_position INTEGER CHECK (source_display_position IS NULL OR source_display_position >= 0),
     source_display_verified INTEGER NOT NULL DEFAULT 0 CHECK (source_display_verified IN (0, 1)),
     turn_id TEXT,
@@ -1176,6 +1177,12 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
     db.exec("UPDATE session_turn_queue_v6 SET queue_position = sequence");
   }
   const queueColumns = tableColumnNames(db, "session_turn_queue_v6");
+  // 旧版では補助会話の受付に親の Fast が入っても Copilot へ反映されなかった。
+  if (!queueColumns.has("copilot_auxiliary_fast_explicit")) {
+    db.exec(
+      "ALTER TABLE session_turn_queue_v6 ADD COLUMN copilot_auxiliary_fast_explicit INTEGER NOT NULL DEFAULT 0 CHECK (copilot_auxiliary_fast_explicit IN (0, 1))",
+    );
+  }
   for (const name of ["accepted_json", "dispatched_json"]) {
     if (!queueColumns.has(name)) {
       db.exec(

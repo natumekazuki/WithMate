@@ -8,7 +8,11 @@ import {
   type SessionConfigOption,
 } from "@agentclientprotocol/sdk/unstable";
 import { openAntigravityApprovalReviewer } from "../../src-electron/providers/antigravity/antigravity-approval-reviewer.js";
-import type { ApprovalReviewMcpScope } from "../../src-electron/providers/approval-reviewer.js";
+import {
+  APPROVAL_REVIEW_DECIDE_TOOL,
+  APPROVAL_REVIEW_NATIVE_SERVER,
+  type ApprovalReviewMcpScope,
+} from "../../src-electron/providers/approval-reviewer.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 
 /** 正規の ACP 審査結果と、保留依頼・履歴閲覧の根拠が揃うケースだけを区別する。 */
@@ -55,16 +59,21 @@ test("Antigravity reviewer accepts one structured decision for an evidenced requ
     let toolsClosed = false;
     let readStartedEarlier: (() => void) | undefined;
     let promptCount = 0;
+    /** 審査専用の ACP 通知・要求を送る合成 Agent。 */
     const native = agent()
-      .onRequest("session/new", ({ params }) => {
-        assert.equal(params.cwd, cwd);
-        assert.deepEqual(
-          params.mcpServers?.map(({ name }) => name),
-          ["withmate-review"],
-        );
-        return { sessionId, configOptions };
-      })
-      .onRequest("session/prompt", async ({ params }) => {
+      .onRequest(
+        "session/new",
+        /** 起動先と MCP が専用審査のものだけであることを確認する。 */
+        ({ params }) => {
+          assert.equal(params.cwd, cwd);
+          assert.deepEqual(
+            params.mcpServers?.map(({ name }) => name),
+            ["withmate-review"],
+          );
+          return { sessionId, configOptions };
+        },
+      )
+      .onRequest("session/prompt", async ({ params, client }) => {
         promptCount++;
         assert.equal(params.sessionId, sessionId);
         const request = params.prompt[0];
@@ -73,6 +82,58 @@ test("Antigravity reviewer accepts one structured decision for an evidenced requ
         const { requestId } = JSON.parse(request.text) as { requestId: string };
         if (condition !== "no-gate")
           await writeFile(path.join(cwd, "gate"), JSON.stringify(sessionId));
+        if (condition === "complete" || condition === "stale-evidence") {
+          const title = `Run mcp_${APPROVAL_REVIEW_NATIVE_SERVER}_${APPROVAL_REVIEW_DECIDE_TOOL}`;
+          /** 通知・承認の順と審査会話の区別を、SDK を挟んで実際に通す。 */
+          const notify = (
+            owner: string,
+            toolCallId: string,
+            toolTitle = title,
+          ) =>
+            client.notify("session/update", {
+              sessionId: owner,
+              update: {
+                sessionUpdate: "tool_call",
+                toolCallId,
+                title: toolTitle,
+                kind: "other",
+                status: "pending",
+              },
+            });
+          /** 要求には通常 ID しか載せず、必要な否定例だけ現行通知と矛盾する title を入れる。 */
+          const permission = (
+            owner: string,
+            toolCallId: string,
+            requestTitle?: string,
+          ) =>
+            client.request("session/request_permission", {
+              sessionId: owner,
+              toolCall: { toolCallId, title: requestTitle },
+              options: [
+                { optionId: "yes", kind: "allow_once", name: "Allow" },
+                { optionId: "no", kind: "reject_once", name: "Reject" },
+              ],
+            });
+          const toolCallId = `known-${promptCount}`;
+          await notify(sessionId, toolCallId);
+          await notify("different-review", "foreign");
+          await notify(sessionId, "unlisted", "Run mcp_outside_other");
+          assert.deepEqual(await permission(sessionId, toolCallId), {
+            outcome: { outcome: "selected", optionId: "yes" },
+          });
+          for (const check of [
+            ["different-review", toolCallId],
+            [sessionId, "foreign"],
+            [sessionId, "unlisted", title],
+            [sessionId, "unknown", title],
+            [sessionId, toolCallId, "Run mcp_outside_other"],
+            ...(promptCount === 2 ? [[sessionId, "known-1"]] : []),
+          ]) {
+            assert.deepEqual(await permission(check[0], check[1], check[2]), {
+              outcome: { outcome: "selected", optionId: "no" },
+            });
+          }
+        }
         const stale = condition === "stale-evidence" && promptCount === 2;
         if (stale) readStartedEarlier?.();
         else if (condition !== "no-evidence") {
