@@ -11,6 +11,7 @@ export const homeRightPaneLabels = {
   crew: "Crew",
   characters: "Characters",
   previews: "Previews",
+  localPr: "Pull Requests",
 } as const;
 /** ヘッダーと右ペインが共通で使う、選択中のタブの識別子。 */
 export type HomeRightPaneView = keyof typeof homeRightPaneLabels;

@@ -191,9 +191,10 @@ import type {
   SessionHtmlPreviewResult,
 } from "../file-explorer/session-html-preview-contract.js";
 import type { MainSessionTarget } from "../session/session-target.js";
+import type { HomeLocalPrApi } from "../local-pr/local-pr-overview.js";
 
 /** Main が所有するウィンドウの切替と、OS に委ねるナビゲーション操作の契約。 */
-export type WithMateWindowNavigationApi = {
+export type WithMateWindowNavigationApi = HomeLocalPrApi & {
   /** Home のメインフレーム専用。続きの取得が拒否されたら先頭ページからやり直し、一部のページだけを表示に反映しない。 */
   listHomeCrewPage(
     request?: OpenSessionWindowIdsPageRequest | null,

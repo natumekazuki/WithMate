@@ -2,6 +2,10 @@
 
 Session Windowの **Pull Requests** では、GitでないWorkspaceからも全リポジトリの保存済みPRを表示できます。**Repository** で対象を絞り込みます。各PRはリポジトリ、提出版、投稿済みコメント、差分を表示します。リポジトリは検索条件であり、作成・閲覧の認可には用いません。GitHubへのpush、PR作成、レビュー投稿は行いません。
 
+Homeの **Pull Requests** では、リポジトリごとに **Open**、**Merged**、**Closed** の総件数を確認できます。リポジトリを選ぶとPR一覧が開き、初期表示の **Open** を **Merged**、**Closed**、**All** に切り替えられます。行を選ぶとそのPRが開き、戻る操作でリポジトリ一覧へ戻れます。**Open Pull Requests** のアイコンからは、まだPRがないときも全体一覧と作成画面へ進めます。元のSessionを開く必要はありません。
+
+Windowsでは **Session Turn Notification** がオンのとき、作成または新しい版の保存が成功すると一度通知します。クリックすると対象PRが開きます。再取得、コメント、下書き、Checksの更新では通知しません。
+
 ## 提出とレビュー
 
 1. **New Pull Request** で対象のローカルGitリポジトリの絶対パスを入力し、**Load Branches** でブランチを取得します。merge先と変更元のcommitを選びます。現在のWorkspaceがGitなら、パスを空欄にしてそのリポジトリを使うこともできます。未コミットのファイルは提出されず、自動commitやstashも行いません。

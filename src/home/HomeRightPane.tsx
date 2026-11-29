@@ -15,6 +15,7 @@ import { HomeCrewPanel } from "./HomeCrewPanel.js";
 import type { HomeRightPaneView } from "./HomeHeader.js";
 import { HomeMonitorContent } from "./HomeMonitorContent.js";
 import { HomePreviewsPanel } from "./HomePreviewsPanel.js";
+import { HomeLocalPrPanel } from "./HomeLocalPrPanel.js";
 
 /** 現在の右ペインに表示する検索・監視・Character の状態と、各操作の実行先。 */
 export type HomeRightPaneProps = {
@@ -107,6 +108,8 @@ export function HomeRightPane({
         >
           <HomePreviewsPanel />
         </section>
+      ) : rightPaneView === "localPr" ? (
+        <HomeLocalPrPanel />
       ) : rightPaneView === "characters" ? (
         <section
           id="home-panel-characters"
