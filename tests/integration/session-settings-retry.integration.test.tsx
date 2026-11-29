@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
 import test from "node:test";
-import { runInNewContext } from "node:vm";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
+import {
+  createSessionWindowDom,
+  loadBenchmarkWindowApi,
+  loadSessionWindowApp,
+} from "../support/session-window-fixture.js";
 
 /** 設定とカタログの応答をテストから個別に成功・失敗させるため、決着前の Promise とその操作を返す。 */
 function deferred<T>() {
@@ -32,81 +33,12 @@ function deferred<T>() {
 // @end-test-value
 /** 設定とカタログの初回失敗を別々に再試行し、会話 DOM・下書き・選択したタブを保ったまま、両方の成功後にだけ送信可能になることを確かめる。 */
 test("Sessionの設定とcatalogを独立して再試行し会話とdraftを保持する", async () => {
-  const dom = new JSDOM("<!doctype html><div id='root'></div>", {
-    url: "https://withmate.test/session.html?sessionId=benchmark-main",
-    pretendToBeVisual: true,
-  });
-  const globals = {
-    window: dom.window,
-    document: dom.window.document,
-    navigator: dom.window.navigator,
-    HTMLElement: dom.window.HTMLElement,
-    HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
-    localStorage: dom.window.localStorage,
-    IS_REACT_ACT_ENVIRONMENT: true,
-    /** 描画待ちのコールバックを JSDOM 上のタイマーに予約する。 */
-    requestAnimationFrame: (callback: FrameRequestCallback) =>
-      setTimeout(() => callback(performance.now()), 0),
-    /** 予約した描画コールバックを取り消す。 */
-    cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) =>
-      clearTimeout(id),
-    ResizeObserver: class {
-      observe /** サイズ通知を発生させずに監視を受け付ける。 */() {}
-      disconnect /** サイズ監視の終了を受け付ける。 */() {}
-      unobserve /** 要素単位のサイズ監視解除を受け付ける。 */() {}
-    },
-    IntersectionObserver: class {
-      observe /** 交差通知を発生させずに監視を受け付ける。 */() {}
-      disconnect /** 交差監視の終了を受け付ける。 */() {}
-      unobserve /** 要素単位の交差監視解除を受け付ける。 */() {}
-    },
-  };
-  const originals = new Map(
-    Object.keys(globals).map((key) => [
-      key,
-      Object.getOwnPropertyDescriptor(globalThis, key),
-    ]),
-  );
-  for (const [key, value] of Object.entries(globals))
-    Object.defineProperty(globalThis, key, {
-      configurable: true,
-      writable: true,
-      value,
-    });
-  Object.defineProperty(dom.window, "matchMedia", {
-    /** メディアクエリに一致しない固定環境を返す。 */ value: () => ({
-      matches: false,
-      /** 一致条件の変更通知を登録しても発火させない。 */ addEventListener() {},
-      /** メディアクエリの変更通知の解除を受け付ける。 */ removeEventListener() {},
-    }),
-  });
+  const { dom, closeDom } = createSessionWindowDom("https");
   Object.defineProperty(dom.window.HTMLElement.prototype, "scrollIntoView", {
     /** JSDOM ではレイアウトを動かさず、表示位置へのスクロール要求を受け付ける。 */ value() {},
   });
   dom.window.HTMLElement.prototype.scrollTo = function () {};
-  let api!: WithMateWindowApi;
-  runInNewContext(
-    readFileSync(
-      new URL(
-        "../../scripts/benchmarks/benchmark-composer-input-preload.cjs",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-    {
-      /** ベンチマーク用 preload に Electron の公開用ブリッジだけを渡す。 */
-      require: () => ({
-        contextBridge: {
-          /** preload が公開した API を捕捉し、取得応答を試験で差し替えられるようにする。 */ exposeInMainWorld:
-            (_key: string, value: WithMateWindowApi) => {
-              api = value;
-            },
-        },
-      }),
-      process: { argv: [] },
-      Buffer,
-    },
-  );
+  const api = loadBenchmarkWindowApi();
   const settings = await api.getAppSettings();
   let settingsRead = deferred<typeof settings>();
   let catalogRead =
@@ -145,21 +77,7 @@ test("Sessionの設定とcatalogを独立して再試行し会話とdraftを保�
   });
   Object.defineProperty(dom.window, "withmate", { value: api });
   const { createRoot } = await import("react-dom/client");
-  const cssImports = registerHooks({
-    /** Session 画面が読み込む CSS は空モジュールに換え、それ以外の読み込みは次のフックへ渡す。 */ load(
-      url,
-      context,
-      next,
-    ) {
-      return url.endsWith(".css")
-        ? { format: "module", shortCircuit: true, source: "" }
-        : next(url, context);
-    },
-  });
-  const { default: App } =
-    await import("../../src/app/SessionWindowApp.js").finally(() =>
-      cssImports.deregister(),
-    );
+  const App = await loadSessionWindowApp();
   const container = dom.window.document.getElementById("root")!;
   const root = createRoot(container);
   /** 描画済みの画面から指定ラベルのボタンを取得し、見つからなければテストを失敗させる。 */
@@ -276,10 +194,6 @@ test("Sessionの設定とcatalogを独立して再試行し会話とdraftを保�
     await act(async () => {
       root.unmount();
     });
-    dom.window.close();
-    for (const [key, descriptor] of originals) {
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    }
+    closeDom();
   }
 });

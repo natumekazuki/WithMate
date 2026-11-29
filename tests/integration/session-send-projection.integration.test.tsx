@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
 import test from "node:test";
-import { runInNewContext } from "node:vm";
 import React, { act, useState } from "react";
 import { JSDOM } from "jsdom";
 import type { AuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
@@ -18,6 +15,11 @@ import { useAuxiliaryWorkspace } from "../../src/chat/use-auxiliary-workspace.js
 import type { OwnedLiveSessionRunState } from "../../src/chat/runtime/session-live-run-state.js";
 import { useAuxiliaryDraftPersistence } from "../../src/chat/auxiliary/use-auxiliary-draft-persistence.js";
 import type { AuxiliaryDraftRecord } from "../../src-shared/auxiliary/auxiliary-draft-contract.js";
+import {
+  createSessionWindowDom,
+  loadBenchmarkWindowApi,
+  loadSessionWindowApp,
+} from "../support/session-window-fixture.js";
 
 /** 送信受付や保存済み会話を任意の順に応答させるため、保留中の Promise と成功・失敗の操作を返す。 */
 function deferred<T>() {
@@ -52,29 +54,7 @@ async function setup() {
       writable: true,
       value,
     });
-  let api!: WithMateWindowApi;
-  runInNewContext(
-    readFileSync(
-      new URL(
-        "../../scripts/benchmarks/benchmark-composer-input-preload.cjs",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-    {
-      /** ベンチマーク用 preload に、検証環境の API 公開用ブリッジを渡す。 */
-      require: () => ({
-        contextBridge: {
-          /** Main と二つの Auxiliary を含む公開 API を捕捉し、受付と保存応答を差し替えられるようにする。 */ exposeInMainWorld:
-            (_key: string, value: WithMateWindowApi) => {
-              api = value;
-            },
-        },
-      }),
-      process: { argv: ["--benchmark-auxiliary-count=2"] },
-      Buffer,
-    },
-  );
+  const api = loadBenchmarkWindowApi(["--benchmark-auxiliary-count=2"]);
   const registry = new ComposerControllerRegistry();
   const drafts = new Map<string, AuxiliaryDraftRecord>();
   api.getAuxiliaryDraft = async (id) => {
@@ -756,54 +736,7 @@ test(
   "Session Windowはdurable受付の旧rejectから新入力を保護し、canonical Provider失敗の本文を保持する",
   { timeout: 30_000 },
   async () => {
-    const dom = new JSDOM("<!doctype html><div id='root'></div>", {
-      url: "http://withmate.test/session.html?sessionId=benchmark-main",
-      pretendToBeVisual: true,
-    });
-    const globals = {
-      window: dom.window,
-      document: dom.window.document,
-      navigator: dom.window.navigator,
-      HTMLElement: dom.window.HTMLElement,
-      HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
-      localStorage: dom.window.localStorage,
-      IS_REACT_ACT_ENVIRONMENT: true,
-      /** 仮想リストの描画待ちを JSDOM のタイマーで処理する。 */
-      requestAnimationFrame: (callback: FrameRequestCallback) =>
-        setTimeout(() => callback(performance.now()), 0),
-      /** 予約済みの描画タイマーを取り消す。 */
-      cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) =>
-        clearTimeout(id),
-      ResizeObserver: class {
-        observe /** 実レイアウトのサイズ通知を送らず、観測の登録に応じる。 */() {}
-        disconnect /** サイズ監視の終了を受け付ける。 */() {}
-        unobserve /** 個別要素の監視解除を受け付ける。 */() {}
-      },
-      IntersectionObserver: class {
-        observe /** 実際の交差判定を行わず観測の登録に応じる。 */() {}
-        disconnect /** 交差監視の終了を受け付ける。 */() {}
-        unobserve /** 個別要素の交差監視解除を受け付ける。 */() {}
-      },
-    };
-    const originals = new Map(
-      Object.keys(globals).map((key) => [
-        key,
-        Object.getOwnPropertyDescriptor(globalThis, key),
-      ]),
-    );
-    for (const [key, value] of Object.entries(globals))
-      Object.defineProperty(globalThis, key, {
-        configurable: true,
-        writable: true,
-        value,
-      });
-    Object.defineProperty(dom.window, "matchMedia", {
-      /** メディアクエリが一致しない固定の結果を返す。 */ value: () => ({
-        matches: false,
-        /** メディア条件の変更購読を受け付けるが通知はしない。 */ addEventListener() {},
-        /** メディア条件の購読解除を受け付ける。 */ removeEventListener() {},
-      }),
-    });
+    const { dom, closeDom } = createSessionWindowDom("http");
     Object.defineProperty(dom.window.HTMLElement.prototype, "scrollIntoView", {
       /** 表示位置への移動は JSDOM のレイアウトに反映しない。 */ value() {},
     });
@@ -827,29 +760,7 @@ test(
           ? (y ?? this.scrollTop)
           : (options?.top ?? this.scrollTop);
     };
-    let api!: WithMateWindowApi;
-    runInNewContext(
-      readFileSync(
-        new URL(
-          "../../scripts/benchmarks/benchmark-composer-input-preload.cjs",
-          import.meta.url,
-        ),
-        "utf8",
-      ),
-      {
-        /** Auxiliary が一つある preload fixture に公開用ブリッジを渡す。 */
-        require: () => ({
-          contextBridge: {
-            /** 公開 API を捕捉し、現在の Main と Auxiliary の保存状態を検証から供給できるようにする。 */ exposeInMainWorld:
-              (_key: string, value: WithMateWindowApi) => {
-                api = value;
-              },
-          },
-        }),
-        process: { argv: ["--benchmark-auxiliary-count=1"] },
-        Buffer,
-      },
-    );
+    const api = loadBenchmarkWindowApi(["--benchmark-auxiliary-count=1"]);
     const getModelCatalog = api.getModelCatalog;
     api.getModelCatalog = async (request) => {
       const snapshot = await getModelCatalog(request);
@@ -945,21 +856,7 @@ test(
     };
     Object.defineProperty(dom.window, "withmate", { value: api });
     const { createRoot } = await import("react-dom/client");
-    const cssImports = registerHooks({
-      /** 実画面を Node で読み込めるよう CSS だけを空モジュールに差し替える。 */ load(
-        url,
-        context,
-        next,
-      ) {
-        return url.endsWith(".css")
-          ? { format: "module", shortCircuit: true, source: "" }
-          : next(url, context);
-      },
-    });
-    const { default: App } =
-      await import("../../src/app/SessionWindowApp.js").finally(() =>
-        cssImports.deregister(),
-      );
+    const App = await loadSessionWindowApp();
     const root = createRoot(dom.window.document.getElementById("root")!);
     /** ショートカット対象である Composer の入力欄を取得し、描画されていなければ失敗させる。 */
     const textarea = () => {
@@ -1352,11 +1249,7 @@ test(
       await act(async () => {
         root.unmount();
       });
-      dom.window.close();
-      for (const [key, descriptor] of originals) {
-        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-        else Reflect.deleteProperty(globalThis, key);
-      }
+      closeDom();
     }
   },
 );

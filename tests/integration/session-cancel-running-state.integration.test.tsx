@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
 import test from "node:test";
-import { runInNewContext } from "node:vm";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import type {
   CancelSessionRunRequest,
@@ -16,6 +12,11 @@ import {
 } from "../../src-shared/session/session-state.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
+import {
+  createSessionWindowDom,
+  loadBenchmarkWindowApi,
+  loadSessionWindowApp,
+} from "../support/session-window-fixture.js";
 
 // @test-value v2
 // kind = "contract"
@@ -34,54 +35,7 @@ test(
   "Mainの取消待ちでも次Turnを予約し、遅い取消ACKは後続run表示へ反映しない",
   { timeout: 30_000 },
   async () => {
-    const dom = new JSDOM("<!doctype html><div id='root'></div>", {
-      url: "http://withmate.test/session.html?sessionId=benchmark-main",
-      pretendToBeVisual: true,
-    });
-    const globals = {
-      window: dom.window,
-      document: dom.window.document,
-      navigator: dom.window.navigator,
-      HTMLElement: dom.window.HTMLElement,
-      HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
-      localStorage: dom.window.localStorage,
-      IS_REACT_ACT_ENVIRONMENT: true,
-      /** 描画コールバックを JSDOM のタイマーで実行する。 */
-      requestAnimationFrame: (callback: FrameRequestCallback) =>
-        setTimeout(() => callback(performance.now()), 0),
-      /** DOM の更新待ちに予約したタイマーを取り消す。 */
-      cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) =>
-        clearTimeout(id),
-      ResizeObserver: class {
-        observe /** 実際のサイズ測定を行わず、監視の開始を受け付ける。 */() {}
-        disconnect /** サイズ監視を停止する呼び出しを受け付ける。 */() {}
-        unobserve /** 要素個別のサイズ監視解除を受け付ける。 */() {}
-      },
-      IntersectionObserver: class {
-        observe /** 交差判定は発生させずに監視登録を受け付ける。 */() {}
-        disconnect /** 交差監視の終了を受け付ける。 */() {}
-        unobserve /** 要素ごとの交差監視解除を受け付ける。 */() {}
-      },
-    };
-    const originals = new Map(
-      Object.keys(globals).map((key) => [
-        key,
-        Object.getOwnPropertyDescriptor(globalThis, key),
-      ]),
-    );
-    for (const [key, value] of Object.entries(globals))
-      Object.defineProperty(globalThis, key, {
-        configurable: true,
-        writable: true,
-        value,
-      });
-    Object.defineProperty(dom.window, "matchMedia", {
-      /** メディアクエリに一致しない画面条件を返す。 */ value: () => ({
-        matches: false,
-        /** 画面条件を固定しているため、監視登録から通知は送らない。 */ addEventListener() {},
-        /** 固定した画面条件の変更監視を解除できるようにする。 */ removeEventListener() {},
-      }),
-    });
+    const { dom, closeDom } = createSessionWindowDom("http");
     Object.defineProperty(dom.window.HTMLElement.prototype, "scrollIntoView", {
       /** 実スクロールを伴わず、要素を表示範囲へ移す要求を受け付ける。 */ value() {},
     });
@@ -90,29 +44,7 @@ test(
     dom.window.alert = (message) => {
       alerts.push(String(message));
     };
-    let api!: WithMateWindowApi;
-    runInNewContext(
-      readFileSync(
-        new URL(
-          "../../scripts/benchmarks/benchmark-composer-input-preload.cjs",
-          import.meta.url,
-        ),
-        "utf8",
-      ),
-      {
-        /** ベンチマーク用 preload に API 公開用の Electron スタブを渡す。 */
-        require: () => ({
-          contextBridge: {
-            /** 公開された API を捕捉し、取消と送信の応答をテストで制御できるようにする。 */ exposeInMainWorld:
-              (_key: string, value: WithMateWindowApi) => {
-                api = value;
-              },
-          },
-        }),
-        process: { argv: [] },
-        Buffer,
-      },
-    );
+    const api = loadBenchmarkWindowApi();
 
     const getModelCatalog = api.getModelCatalog;
     api.getModelCatalog = async (request) => {
@@ -223,21 +155,7 @@ test(
     };
     Object.defineProperty(dom.window, "withmate", { value: api });
     const { createRoot } = await import("react-dom/client");
-    const cssImports = registerHooks({
-      /** CSS だけを空のモジュールに置き換え、Session 画面の読み込みを続ける。 */ load(
-        url,
-        context,
-        next,
-      ) {
-        return url.endsWith(".css")
-          ? { format: "module", shortCircuit: true, source: "" }
-          : next(url, context);
-      },
-    });
-    const { default: App } =
-      await import("../../src/app/SessionWindowApp.js").finally(() =>
-        cssImports.deregister(),
-      );
+    const App = await loadSessionWindowApp();
     const root = createRoot(dom.window.document.getElementById("root")!);
     /** 画面内のボタンをラベルで抽出し、両ドックの同名操作を調べられるようにする。 */
     const buttons = (label: string) =>
@@ -467,11 +385,7 @@ test(
       await act(async () => {
         root.unmount();
       });
-      dom.window.close();
-      for (const [key, descriptor] of originals) {
-        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-        else Reflect.deleteProperty(globalThis, key);
-      }
+      closeDom();
     }
   },
 );
