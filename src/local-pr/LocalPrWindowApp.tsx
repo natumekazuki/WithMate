@@ -30,12 +30,14 @@ import type {
   LocalPrDetail,
   LocalPrInput,
   LocalPrOperation,
+  LocalPrParticipant,
   LocalPrWindowApi,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { localPrCommitSchema } from "../../src-shared/local-pr/local-pr-contract.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { ButtonContent } from "../ui/button-content.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
+import { CharacterAvatar } from "../ui/ui-utils.js";
 import { LocalPrIcon } from "./LocalPrIcon.js";
 import "./local-pr.css";
 
@@ -313,7 +315,8 @@ export default function LocalPrWindowApp({
         // Window を開くだけの操作は PR を変更しない。
         if (
           operation !== "open_comment_editor" &&
-          operation !== "open_comment_session"
+          operation !== "open_comment_session" &&
+          operation !== "open_participant_session"
         )
           refresh();
       }
@@ -539,7 +542,7 @@ export default function LocalPrWindowApp({
                       </button>
                       <span role="status">{copyStatus}</span>
                     </div>
-                    <p className="local-pr-pr-meta">
+                    <div className="local-pr-pr-meta">
                       <span className="local-pr-status" data-state={pr.state}>
                         {prStateLabels[pr.state]}
                       </span>
@@ -555,7 +558,18 @@ export default function LocalPrWindowApp({
                           {branchName(pr.targetBranch)}
                         </code>
                       </span>
-                    </p>
+                      <div className="local-pr-created-by">
+                        <span>Created by</span>
+                        <Participant
+                          author={pr.createdBy}
+                          participant={pr.creator}
+                          busy={busy}
+                          open={() =>
+                            run("open_participant_session", { prId: pr.id })
+                          }
+                        />
+                      </div>
+                    </div>
                   </div>
                   <ReviewControls
                     key={pr.id}
@@ -1659,6 +1673,42 @@ function Overview({
   );
 }
 
+/** 本人・過去の名前・開ける Session を、作成者とコメントで同じ形に表示する。 */
+function Participant({
+  author,
+  participant,
+  savedTitle,
+  busy,
+  open,
+}: {
+  author: LocalPrComment["author"];
+  participant: LocalPrParticipant | undefined;
+  savedTitle?: string;
+  busy: boolean;
+  open: () => Promise<unknown>;
+}) {
+  if (author.kind === "user") return <strong>You</strong>;
+  const title = savedTitle || participant?.title || "Agent";
+  if (!participant) return <strong>{title}</strong>;
+  return (
+    <div className="local-pr-participant">
+      <CharacterAvatar
+        key={participant.iconPath}
+        character={participant}
+        size="tiny"
+      />
+      <ActionButton
+        className="local-pr-session-link"
+        title="Open Session Window"
+        disabled={busy}
+        onAction={open}
+      >
+        {title}
+      </ActionButton>
+    </div>
+  );
+}
+
 /** PR の会話を表示し、編集や返信は元の位置を固定した外部 Window で開く。 */
 function Conversation({
   api,
@@ -1681,7 +1731,6 @@ function Conversation({
 }) {
   /** 本文と作者、当時の版・位置を示し、公開済みと下書きで使える操作を分ける。 */
   function commentBody(comment: LocalPrComment, root?: LocalPrComment) {
-    const author = comment.author;
     const recipient = comment.draft ? undefined : comment.recipient;
     return (
       <article
@@ -1691,11 +1740,18 @@ function Conversation({
       >
         <div className="local-pr-comment-head">
           <div className="local-pr-comment-route">
-            <strong
-              title={author.kind !== "user" ? author.sessionId : undefined}
-            >
-              {author.kind === "user" ? "You" : comment.senderTitle || "Agent"}
-            </strong>
+            <Participant
+              author={comment.author}
+              participant={comment.draft ? undefined : comment.participant}
+              savedTitle={comment.senderTitle}
+              busy={busy}
+              open={() =>
+                run("open_participant_session", {
+                  prId: pr.id,
+                  commentId: comment.id,
+                })
+              }
+            />
             {recipient && (
               <>
                 <span>→</span>

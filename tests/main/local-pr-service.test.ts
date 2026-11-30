@@ -24,6 +24,10 @@ import {
 } from "../../src-shared/session/session-state.js";
 import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
 import {
+  openLocalPrDiscussionWindow,
+  readLocalPrParticipant,
+} from "../../src-electron/local-pr/local-pr-session-bridge.js";
+import {
   LocalPrService,
   resolveLocalPrRepository,
   type LocalPrCoreOperation,
@@ -226,7 +230,6 @@ function mergeTarget({ prId, version }: LocalPrInput<"approve">) {
 /** 投稿者を見分けられ、過去のコメントや Session の受付は書き換わらない。 */
 test("Local PR displays authors and publishes drafts and replies without Session delivery", async (t) => {
   const f = await fixture(t);
-  const pr = await f.create();
   /** PR と同じ一時 DB に、名前の異なる投稿者を保存する。 */
   const createAuthor = (id: string, taskTitle: string) =>
     f.stores.session.insertSession(
@@ -255,6 +258,14 @@ test("Local PR displays authors and publishes drafts and replies without Session
     sessionId: secondSession.id,
     incarnationId: getSessionIncarnationId(secondSession),
   } as const;
+  const pr = value<"pr_create">(
+    await f.service.execute(f.repository, implementer, "agent", "pr_create", {
+      title: "Review fixture",
+      headCommit: f.head,
+      targetBranch: "refs/heads/main",
+      sourceBranch: "refs/heads/topic",
+    }),
+  );
   const draft = value<"save_draft">(
     await f.execute(
       "save_draft",
@@ -330,18 +341,29 @@ test("Local PR displays authors and publishes drafts and replies without Session
     "Refactor Refresh",
   );
   await f.restart();
-  const lookups: SessionTarget[] = [];
+  const opened: string[] = [];
+  /** 投稿時の識別子に対応する現在の Session を一時ストアから読む。 */
+  const readParticipant = (target: SessionTarget) =>
+    readLocalPrParticipant(
+      target,
+      (id) => f.stores.session.getSession(id),
+      async () => null,
+    );
   const app = new LocalPrApplication<typeof f.repository>({
     /** 公開用の詳細を、実ストアに接続した PR サービスから読む。 */
     core: (repository, actor, origin, operation, input) =>
       f.service.execute(repository, actor, origin, operation, input),
-    /** Overview が補完のために指定した作者だけを読み取る。 */
-    readCommentAuthorTitle: (author) => {
-      lookups.push(author);
-      return f.readCommentAuthorTitle(author);
-    },
-    /** 投稿や表示では Session を開かない。 */
-    openDiscussionTarget: async () => assert.fail("Unexpected Session open"),
+    readParticipant,
+    /** デスクトップの代わりに、正確な遷移先を記録する。 */
+    openDiscussionTarget: (target, assertCurrent) =>
+      openLocalPrDiscussionWindow(
+        target,
+        readParticipant,
+        async (id) => {
+          opened.push(id);
+        },
+        assertCurrent,
+      ),
   });
   const g = value<"pr_get">(
     await app.execute(
@@ -353,10 +375,12 @@ test("Local PR displays authors and publishes drafts and replies without Session
       () => {},
     ),
   );
-  assert.deepEqual(lookups, [implementer]);
+  const author = { title: "Refactor Refresh", name: "Fixture", iconPath: "" };
+  const reviewer = { title: session.taskTitle, name: "Fixture", iconPath: "" };
+  assert.deepEqual(g.creator, author);
   assert.deepEqual(
     g.comments.find(({ id }) => id === historic.id),
-    { ...historic, senderTitle: "Refactor Refresh" },
+    { ...historic, participant: author },
   );
   const stored = await f.stores.localPr.readLocalPr(
     f.repository.repositoryId,
@@ -373,17 +397,35 @@ test("Local PR displays authors and publishes drafts and replies without Session
   );
   assert.deepEqual(
     g.comments.find(({ id }) => id === reply.id),
-    { ...reply, senderTitle: secondSession.taskTitle },
+    { ...reply, senderTitle: secondSession.taskTitle, participant: author },
   );
   assert.deepEqual(
     g.comments.find(({ id }) => id === review.id),
     {
       ...review,
       senderTitle: session.taskTitle,
+      participant: reviewer,
     },
   );
+  /** 投稿を保存した本人以外の、GUI 利用者によるタイトル押下を実行する。 */
+  const openParticipant = (commentId?: string) =>
+    app.execute(
+      null,
+      { kind: "user" },
+      "gui",
+      "open_participant_session",
+      { prId: pr.id, ...(commentId ? { commentId } : {}) },
+      () => {},
+    );
+  assert.equal((await openParticipant()).ok, true);
+  assert.equal((await openParticipant(review.id)).ok, true);
+  assert.equal((await openParticipant(posted.id)).ok, false);
   assert.deepEqual(await f.stores.queue.listActive(recipient), []);
   assert.deepEqual(await f.stores.queue.listActive(implementer), []);
+  await f.stores.session.deleteSession(implementer.sessionId);
+  await createAuthor(implementer.sessionId, secondSession.taskTitle);
+  assert.equal((await openParticipant(reply.id)).ok, false);
+  assert.deepEqual(opened, [implementer.sessionId, recipient.sessionId]);
 });
 
 /** 名前変更、文字どおりのメタ文字、片側の欠落、返信、GUI の下書きは、最初に固定した比較版にひも付き続ける。 */

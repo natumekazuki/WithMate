@@ -5,6 +5,7 @@ import {
   type LocalPrActor,
   type LocalPrInput,
   type LocalPrOperation,
+  type LocalPrParticipant,
   type LocalPrResult,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
@@ -25,9 +26,9 @@ type ApplicationDependencies<Repository> = {
     operation: T,
     input: LocalPrInput<T>,
   ): Promise<LocalPrResult<T>>;
-  /** 名前が保存されていないコメントの、正確な作者だけを取得する。 */
-  readCommentAuthorTitle(target: SessionTarget): Promise<string | null>;
-  /** 過去のコメントに記録された宛先のウィンドウを開く。 */
+  /** 保存された正確な Session の表示情報だけを取得する。 */
+  readParticipant(target: SessionTarget): Promise<LocalPrParticipant | null>;
+  /** 保存された Session のウィンドウを開く。 */
   openDiscussionTarget(
     target: SessionTarget,
     assertCurrent: CheckCurrent,
@@ -64,10 +65,14 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
         parsed.error.issues.map((issue) => issue.message).join(" "),
       );
     await assertCurrent();
-    if (operation === "open_comment_session")
-      return this.openCommentSession(
+    if (
+      operation === "open_comment_session" ||
+      operation === "open_participant_session"
+    )
+      return this.openRecordedSession(
         actor,
-        parsed.data as LocalPrInput<"open_comment_session">,
+        operation,
+        parsed.data as LocalPrInput<"open_participant_session">,
         assertCurrent,
       ) as Promise<LocalPrResult<T>>;
     if (operation.endsWith("_comment_editor"))
@@ -84,33 +89,42 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
         await assertCurrent();
         return result;
       }
-      const titles = new Map<string, Promise<string | null>>();
-      const comments = await Promise.all(
-        result.data.comments.map(async (comment) => {
-          const { author } = comment;
-          if (comment.senderTitle || author.kind === "user") return comment;
-          const key = JSON.stringify([
-            author.kind,
-            author.sessionId,
-            author.incarnationId,
-            ...(author.kind === "auxiliary"
-              ? [author.mainSessionId, author.mainIncarnationId]
-              : []),
-          ]);
-          let title = titles.get(key);
-          if (!title) {
-            // 作者を確認できなくても PR の表示は続ける。
-            title = this.deps.readCommentAuthorTitle(author).catch(() => null);
-            titles.set(key, title);
-          }
-          const senderTitle = await title;
-          return senderTitle ? { ...comment, senderTitle } : comment;
-        }),
-      );
+      const participants = new Map<
+        string,
+        Promise<LocalPrParticipant | null>
+      >();
+      /** 同じ投稿者が繰り返し出る場合も、保存された対象ごとに一度だけ読む。 */
+      const readParticipant = (author: LocalPrActor) => {
+        if (author.kind === "user") return null;
+        const key = JSON.stringify([
+          author.kind,
+          author.sessionId,
+          author.incarnationId,
+          ...(author.kind === "auxiliary"
+            ? [author.mainSessionId, author.mainIncarnationId]
+            : []),
+        ]);
+        let participant = participants.get(key);
+        if (!participant) {
+          // 作者を確認できなくても PR の表示は続ける。
+          participant = this.deps.readParticipant(author).catch(() => null);
+          participants.set(key, participant);
+        }
+        return participant;
+      };
+      const [creator, comments] = await Promise.all([
+        readParticipant(result.data.createdBy),
+        Promise.all(
+          result.data.comments.map(async (comment) => {
+            const participant = await readParticipant(comment.author);
+            return participant ? { ...comment, participant } : comment;
+          }),
+        ),
+      ]);
       await assertCurrent();
       return {
         ...result,
-        data: { ...result.data, comments },
+        data: { ...result.data, ...(creator ? { creator } : {}), comments },
       } as LocalPrResult<T>;
     }
     const result = await this.deps.core(
@@ -130,27 +144,38 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
     return result as LocalPrResult<T>;
   }
 
-  /** 画面から渡された Session ID ではなく、PR に保存した宛先を解決する。 */
-  private async openCommentSession(
+  /** 画面から渡された Session ID ではなく、保存済みの作成者・投稿者・配送先を解決する。 */
+  private async openRecordedSession(
     actor: LocalPrActor,
-    input: LocalPrInput<"open_comment_session">,
+    operation: "open_comment_session" | "open_participant_session",
+    input: LocalPrInput<"open_participant_session">,
     assertCurrent: CheckCurrent,
-  ): Promise<LocalPrResult<"open_comment_session">> {
+  ): Promise<LocalPrResult<"open_participant_session">> {
     const pr = await this.deps.core(null, actor, "gui", "pr_get", {
       prId: input.prId,
     });
     if (!pr.ok) return pr;
-    const recipient = pr.data.comments.find(
+    const comment = pr.data.comments.find(
       (comment) => !comment.draft && comment.id === input.commentId,
-    )?.recipient;
-    if (!recipient || !("target" in recipient))
+    );
+    let target: LocalPrActor | undefined;
+    if (operation === "open_comment_session") {
+      const recipient = comment?.recipient;
+      target =
+        recipient && "target" in recipient ? recipient.target : undefined;
+    } else {
+      target = input.commentId ? comment?.author : pr.data.createdBy;
+    }
+    if (!target || target.kind === "user")
       return failure(
         "PR_DISCUSSION_TARGET",
-        "No Session was recorded for this comment.",
+        operation === "open_comment_session"
+          ? "No Session was recorded for this comment."
+          : "No Session was recorded for this author.",
       );
     try {
       await assertCurrent();
-      await this.deps.openDiscussionTarget(recipient.target, assertCurrent);
+      await this.deps.openDiscussionTarget(target, assertCurrent);
       return { ok: true, data: {} };
     } catch (error) {
       return failure(

@@ -128,9 +128,20 @@ export const localPrDetailSchema = prSummary.extend({
   currentTargetCommit: localPrCommitSchema.nullable(),
 });
 
-/** 保存した配送先は返信元とは別で、GUI の表示だけに使う。 */
+/** 保存時と同じ Session が現在も開ける場合に使う、GUI 専用の表示情報。 */
+const localPrParticipantSchema = z.strictObject({
+  title: z.string(),
+  name: z.string(),
+  iconPath: z.string(),
+});
+
+/** 保存時の投稿名と、現在の Session の表示・遷移に使う情報。 */
+export type LocalPrParticipant = z.infer<typeof localPrParticipantSchema>;
+
+/** 保存した配送先は投稿者とは別で、GUI の表示だけに使う。 */
 const routedCommentSchema = localPrCommentSchema.extend({
   senderTitle: z.string().optional(),
+  participant: localPrParticipantSchema.optional(),
   recipient: z
     .union([
       z.strictObject({ kind: z.literal("user") }),
@@ -139,6 +150,7 @@ const routedCommentSchema = localPrCommentSchema.extend({
     .optional(),
 });
 const guiLocalPrDetailSchema = localPrDetailSchema.extend({
+  creator: localPrParticipantSchema.optional(),
   comments: z.array(routedCommentSchema),
 });
 
@@ -255,6 +267,10 @@ export const localPrGuiInput = {
       message: "Publishing a draft uses its existing ID.",
     }),
   open_comment_session: z.strictObject({ ...prId, commentId: id }),
+  open_participant_session: z.strictObject({
+    ...prId,
+    commentId: id.optional(),
+  }),
   open_comment_editor: commentEditorTarget,
   get_comment_editor: z.strictObject({}),
   close_comment_editor: z.strictObject({}),
@@ -275,6 +291,7 @@ export const localPrGuiData = {
   publish_drafts: z.strictObject({ comments: z.array(localPrCommentSchema) }),
   post_comment: localPrCommentSchema,
   open_comment_session: z.strictObject({}),
+  open_participant_session: z.strictObject({}),
   open_comment_editor: z.strictObject({}),
   get_comment_editor: z.strictObject({
     target: commentEditorTarget,

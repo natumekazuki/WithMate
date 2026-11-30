@@ -57,7 +57,9 @@ export type { LocalPrStore } from "./local-pr-store.js";
 /** PR の中核が担う操作。Session への振り分けは含まない。 */
 export type LocalPrCoreOperation = Exclude<
   LocalPrOperation,
-  "open_comment_session" | `${"open" | "get" | "close"}_comment_editor`
+  | "open_comment_session"
+  | "open_participant_session"
+  | `${"open" | "get" | "close"}_comment_editor`
 >;
 /** 共通入力スキーマで検証した操作名と、その操作固有の入力の組。 */
 type CoreRequest = {
