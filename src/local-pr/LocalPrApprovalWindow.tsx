@@ -35,22 +35,13 @@ export function LocalPrApprovalWindow({
         aria-labelledby="approval-title"
       >
         <header>
-          <h1 id="approval-title">Approve This Submission?</h1>
-          {review && <p>{review.title}</p>}
+          <h1 id="approval-title">{review?.title}</h1>
         </header>
         {review ? (
-          <dl>
-            <dt>Submission v{review.version}</dt>
-            <dd>
-              <code>{review.headCommit}</code>
-            </dd>
-            <dt>
-              Target · {review.targetBranch.replace(/^refs\/heads\//, "")}
-            </dt>
-            <dd>
-              <code>{review.targetCommit}</code>
-            </dd>
-          </dl>
+          <p>
+            v{review.version} →{" "}
+            {review.targetBranch.replace(/^refs\/heads\//, "")}
+          </p>
         ) : !error ? (
           <LoadingIndicator label="Loading Submission" />
         ) : null}

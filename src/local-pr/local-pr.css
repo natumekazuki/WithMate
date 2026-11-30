@@ -600,20 +600,6 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
-.local-pr-approval dl {
-  display: grid;
-  gap: 4px;
-  margin: 0;
-}
-.local-pr-approval dt {
-  color: var(--muted);
-}
-.local-pr-approval dd {
-  margin: 0;
-}
-.local-pr-approval dd + dt {
-  margin-top: 8px;
-}
 .local-pr-approval .local-pr-actions {
   justify-content: flex-end;
   margin-top: auto;
