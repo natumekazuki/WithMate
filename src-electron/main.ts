@@ -488,12 +488,13 @@ const sessionFileTreeContextMenuService = new SessionFileTreeContextMenuService(
   },
 );
 const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
-  /** 一覧の Session ID に対応する Window が現在開いているかを返す。 */
-  isSessionWindowOpen: (sessionId) =>
-    requireSessionWindowBridge().getWindow(sessionId) !== null,
-  /** Session Window に通常の終了手順と同じ確認経路で閉じるよう要求する。 */
-  requestCloseSessionWindow: (sessionId) =>
-    requireMainWindowFacade().requestCloseSessionWindow(sessionId),
+  /** 選択時に Window がなければ監視だけを解除し、両方の Monitor へ再取得を通知する。 */
+  closeMonitorSession: async (sessionId) => {
+    const result =
+      await requireSessionWindowBridge().closeSessionFromMonitor(sessionId);
+    if (result === "hidden") broadcastSessions([sessionId], false);
+    return result !== "dismissed";
+  },
   /** 表示用の Session 概要からタイトルを取得し、見つからなければ null を返す。 */
   readSessionTitle: async (sessionId) =>
     (await getDisplaySessionSummary(sessionId))?.taskTitle ?? null,
@@ -2456,17 +2457,14 @@ const auxiliaryLiveRunParents = new AuxiliaryLiveRunParents({
   /** 承認待ちや取消中も親をモニターに残し、Auxiliary の実行更新を Window へ配信する。 */
   broadcastLiveSessionRun: (sessionId, state) => {
     const status = projectLiveSessionRunStatus(state);
-    if (
+    requireSessionWindowBridge().updateSessionMonitorRun(
+      sessionId,
+      auxiliaryLiveRunParents.get(sessionId) ??
+        auxiliaryRunParents.get(sessionId)?.parentSessionId ??
+        sessionId,
       status?.runState === "running" ||
-      status?.cancellationState ||
-      status?.approvalPending
-    ) {
-      requireSessionWindowBridge().retainSessionForMonitor(
-        auxiliaryLiveRunParents.get(sessionId) ??
-          auxiliaryRunParents.get(sessionId)?.parentSessionId ??
-          sessionId,
-      );
-    }
+        Boolean(status?.cancellationState || status?.approvalPending),
+    );
     requireWindowBroadcastService().broadcastLiveSessionRun(sessionId, state);
   },
 });

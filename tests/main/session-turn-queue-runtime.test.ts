@@ -185,12 +185,12 @@ test(
       onLiveSessionRunChanged: (id, state) => {
         const status = projectLiveSessionRunStatus(state);
         // 通常の実行（Auxiliary ではない）でも同じ Main の組み立て用コールバックを使う。
-        if (
+        bridge.updateSessionMonitorRun(
+          id,
+          id,
           status?.runState === "running" ||
-          status?.cancellationState ||
-          status?.approvalPending
-        )
-          bridge.retainSessionForMonitor(id);
+            Boolean(status?.cancellationState || status?.approvalPending),
+        );
         broadcast.broadcastLiveSessionRun(id, state);
         if (state?.approvalRequest) attention.resolve();
       },
@@ -635,6 +635,23 @@ test(
         );
 
       const fromAttention = attentionEntries[0]!.session.id;
+      assert.equal(
+        await bridge.closeSessionFromMonitor(fromAttention),
+        "hidden",
+      );
+      assert.deepEqual((await readMonitor()).entries, []);
+      assert.equal((await saved.getSession(fromAttention))?.id, fromAttention);
+      assert.equal(runtime.isRunInFlight(fromAttention), true);
+      assert.equal(
+        (await queueStore.getReceipt(target, accepted.requestId))?.state,
+        "running",
+      );
+      live.setLiveSessionRun(
+        fromAttention,
+        live.getLiveSessionRun(fromAttention),
+      );
+      assert.deepEqual((await readMonitor()).entries, []);
+      assert.equal(windowCount, 0, "hiding must not create a Window");
       const window = await bridge.openSessionWindow(fromAttention);
       assert.equal(await bridge.openSessionWindow(fromAttention), window);
       assert.equal(windowCount, 1);

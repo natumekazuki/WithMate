@@ -71,13 +71,6 @@ export class MainWindowFacade {
     this.deps.getSessionWindowBridge().closeSessionWindow(sessionId);
   }
 
-  /** 通常の閉鎖手順を要求し、実際に閉じられたかを返す。対象がなければ false を返す。 */
-  requestCloseSessionWindow(sessionId: string): Promise<boolean> {
-    return this.deps
-      .getSessionWindowBridge()
-      .requestCloseSessionWindow(sessionId);
-  }
-
   /** 渡された比較内容を表示する差分ウィンドウを開く。 */
   async openDiffWindow(
     diffPreview: DiffPreviewPayload,
