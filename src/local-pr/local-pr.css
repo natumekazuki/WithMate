@@ -537,9 +537,28 @@
 .local-pr-comment-route {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: 4px;
   min-width: 0;
+}
+.local-pr-created-by,
+.local-pr-participant {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.local-pr-created-by > span {
+  flex-shrink: 0;
+}
+.local-pr-participant .character-avatar {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+.local-pr-app .local-pr-participant .local-pr-session-link {
+  min-width: 0;
+  text-align: left;
 }
 .local-pr-comment-actions {
   margin-top: 8px;

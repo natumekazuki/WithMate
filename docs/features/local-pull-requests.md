@@ -17,6 +17,8 @@ Windowsでは **Session Turn Notification** がオンのとき、作成または
 4. **Post Comment** または **Post Reply** でPR内に公開します。PR全体・ファイル・行の新規コメントは **Save Draft** で保存できます。下書きは開き直して投稿するか、**Draft Actions → Publish** で公開できます。投稿結果が不明なときは **Retry Post** で同じ投稿を確認できます。過去のコメントと、記録済みの宛先へのリンクは引き続き閲覧できます。
 5. 修正後は同じPRに新しいcommitを提出します。merge先が進んだ場合も、新しい比較対象で提出し直してからレビュー・承認します。
 
+PRの作成者とコメント・返信の投稿者には、キャラクターのアイコンとSession名が表示されます。Session名を押すと、元のMainまたはAuxiliaryの会話を開けます。GUIで自分が作成・投稿したものは **You** と表示されます。
+
 ## 承認とmerge
 
 **Approve** は、表示した提出commitとmerge先commitの組をGUIで承認します。承認を取り消したとき、新しい版を提出したとき、merge先が進んだときは、以前の承認ではmergeできません。Homeから開いても通知から開いても、選んだPRの保存先リポジトリを操作します。

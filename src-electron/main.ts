@@ -339,7 +339,10 @@ import {
   registerHomeLocalPrHandlers,
   notifyHomeLocalPrChanged,
 } from "./ipc/home-local-pr.js";
-import { openLocalPrDiscussionWindow } from "./local-pr/local-pr-session-bridge.js";
+import {
+  openLocalPrDiscussionWindow,
+  readLocalPrParticipant,
+} from "./local-pr/local-pr-session-bridge.js";
 import { saveLocalPrClipboardImage } from "./local-pr/local-pr-attachments.js";
 import type { SessionTarget } from "../src-shared/session/session-target.js";
 import { ChildSessionCreationRejectedError } from "./session/session-storage-errors.js";
@@ -1202,74 +1205,30 @@ const localPrCore = new LocalPrService({
     if (event.kind !== "updated") invalidateHomeLocalPr();
   },
 });
-/** 保存された incarnation と、Auxiliary の場合は対象に含まれる正確な親が一致することを確認する。 */
-async function readLocalPrSession(
-  target: SessionTarget,
-): Promise<Session | null> {
-  if (target.kind === "main") {
-    const session = await getRuntimeSession(target.sessionId);
-    return session &&
-      session.sessionKind === "default" &&
-      getSessionIncarnationId(session) === target.incarnationId
-      ? session
-      : null;
-  }
-  const service = requireAuxiliarySessionService();
-  const metadata = await service.getAuxiliarySessionMetadata(target.sessionId);
-  if (
-    !metadata ||
-    metadata.parentSessionId !== target.mainSessionId ||
-    metadata.createdAt !== target.incarnationId
-  )
-    return null;
-  const parent = await readLocalPrSession({
-    kind: "main",
-    sessionId: target.mainSessionId,
-    incarnationId: target.mainIncarnationId,
-  });
-  if (!parent || parent.accessMode !== "active") return null;
-  const session = await service.getAuxiliaryRuntimeSession(target.sessionId);
-  return session && getSessionIncarnationId(session) === target.incarnationId
-    ? session
-    : null;
+/** PR が記録した Session を、会話本文を読まずメタデータから解決する。 */
+function readLocalPrSessionParticipant(target: SessionTarget) {
+  return readLocalPrParticipant(target, getDisplaySessionSummary, (id) =>
+    requireAuxiliarySessionService().getAuxiliarySessionMetadata(id),
+  );
 }
 
-/** PR のコメント作者を保存 ID と世代で確認し、当該 Session の名前だけを読む。 */
+/** コメントの保存時に使う投稿者名だけを返す。 */
 async function readLocalPrCommentAuthorTitle(
   target: SessionTarget,
 ): Promise<string | null> {
-  if (target.kind === "main") {
-    return (await readLocalPrSession(target))?.taskTitle ?? null;
-  }
-  const [auxiliary, parent] = await Promise.all([
-    requireAuxiliarySessionService().getAuxiliarySessionMetadata(
-      target.sessionId,
-    ),
-    readLocalPrSession({
-      kind: "main",
-      sessionId: target.mainSessionId,
-      incarnationId: target.mainIncarnationId,
-    }),
-  ]);
-  if (
-    !parent ||
-    auxiliary?.parentSessionId !== parent.id ||
-    auxiliary.createdAt !== target.incarnationId
-  )
-    return null;
-  return `${parent.taskTitle.trim() || "Untitled"} / ${auxiliary.title.trim() || "Untitled"}`;
+  return (await readLocalPrSessionParticipant(target))?.title ?? null;
 }
 
 const localPrApplication = new LocalPrApplication<LocalPrRepository>({
-  readCommentAuthorTitle: readLocalPrCommentAuthorTitle,
+  readParticipant: readLocalPrSessionParticipant,
   /** 解決済みリポジトリと操作主体を Local PR の保存処理に渡す。 */
   core: (repository, actor, origin, operation, input) =>
     localPrCore.execute(repository, actor, origin, operation, input),
-  /** 宛先を選んだコメントのリンクからだけ、既存の Session Window ルートを開く。 */
+  /** 保存された PR の作成者・投稿者・配送先から既存の Session Window を開く。 */
   openDiscussionTarget: (target, assertCurrent) =>
     openLocalPrDiscussionWindow(
       target,
-      readLocalPrSession,
+      readLocalPrSessionParticipant,
       openSessionWindow,
       assertCurrent,
     ),
