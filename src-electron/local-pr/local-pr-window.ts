@@ -221,7 +221,7 @@ export class LocalPrWindowService {
     prId: string | undefined,
     commentId: string | undefined,
     assertCurrent: () => Promise<void>,
-  ): Promise<string | undefined> {
+  ): Promise<string | null> {
     await assertCurrent();
     if (commentId && !prId)
       throw new Error("Select the comment's Pull Request.");

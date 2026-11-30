@@ -1431,7 +1431,7 @@ export class SessionFileExplorerService {
   /** ローカル画像の先頭を調べ、対応するラスタ形式またはSVGの表示情報を返す。 */
   async inspectImage(
     request: SessionImageResourceRequest,
-    managedDirectory?: string,
+    managedDirectory?: string | null,
   ): Promise<SessionFileDescriptor> {
     const opened = await this.openPreviewImage(request, managedDirectory);
     return this.inspectOpenedFile(
@@ -1514,19 +1514,19 @@ export class SessionFileExplorerService {
   /** ローカル画像を開き直し、指定の版と対応画像形式を確認して要求範囲を返す。 */
   async readImageChunk(
     request: SessionImageChunkRequest,
-    managedDirectory?: string,
+    managedDirectory?: string | null,
   ): Promise<SessionFileChunkResult> {
     this.validateChunkRequest(request);
     const opened = await this.openPreviewImage(request, managedDirectory);
     return this.readOpenedFileChunk(request, opened, "image");
   }
 
-  /** Main が所属を検証した PR 管理画像だけ、Session なしで保存場所の直下から開く。 */
+  /** 保存済みPRに記載された画像または管理添付をSessionなしで開く。 */
   private async openPreviewImage(
     request: SessionImageResourceRequest,
-    directory?: string,
+    directory?: string | null,
   ): Promise<AuthorizedOpenedFile> {
-    if (!directory) return this.openLinkedFile(request, "image");
+    if (directory === undefined) return this.openLinkedFile(request, "image");
     const resolved = resolveOpenPathTarget(request.target);
     if (resolved.type !== "local-path" || !path.isAbsolute(resolved.targetPath))
       throw new Error("Select a local PR image attachment.");
@@ -1535,6 +1535,7 @@ export class SessionFileExplorerService {
       sessionId: "local-pr-attachment",
       absolutePath: resolved.targetPath,
     });
+    if (directory === null) return opened;
     const target = opened.candidate.unresolvedTargetPath;
     if (
       path.relative(directory, path.dirname(opened.targetRealPath)) ||
