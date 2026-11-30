@@ -1315,28 +1315,7 @@ const localPrWindowService = new LocalPrWindowService({
       ? pr.comments.find((item) => item.id === commentId && !item.draft)
       : undefined;
     if (commentId && !comment) return null;
-    const createdBy = comment?.author ?? pr.summary.createdBy;
-    const author = createdBy?.kind === "user" ? undefined : createdBy;
-    const mainId =
-      author?.kind === "auxiliary" ? author.mainSessionId : author?.sessionId;
-    const main = mainId
-      ? await owner.sessionStorage.getSessionSummary?.(mainId)
-      : undefined;
-    assertPersistentStoreOwnerIsActive(owner, "PR image attachment");
-    const incarnationId =
-      author?.kind === "auxiliary"
-        ? author.mainIncarnationId
-        : author?.incarnationId;
-    return {
-      text: comment?.body ?? pr.summary.description,
-      authorCrewDirectory:
-        main && getSessionIncarnationId(main) === incarnationId
-          ? resolveCrewFilesDirectory(
-              fixedUserDataPath,
-              main.rootSessionId ?? main.id,
-            )
-          : undefined,
-    };
+    return { text: comment?.body ?? pr.summary.description };
   },
   /** PR Window を親として添付ファイル用ダイアログを開く。 */
   pickAttachment: (window) =>

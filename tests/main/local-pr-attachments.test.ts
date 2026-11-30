@@ -45,13 +45,13 @@ test("PR clipboard images are stored in the PR attachment directory", async (t) 
   );
 });
 
-/** 投稿元の共有画像だけを、閲覧元 Session なしで本文から取得できる。 */
-test("a saved PR can show images from its author's Crew Folder without a viewing Session", async (t) => {
+/** 保存済み本文やコメントのローカル画像は、場所を問わず閲覧元Sessionなしで取得できる。 */
+test("saved PR descriptions and comments can show referenced local images without a viewing Session", async (t) => {
   const root = await mkdtemp(path.join(os.tmpdir(), "withmate-pr-crew-"));
   /** このテスト専用の共有フォルダーと画像を片付ける。 */
   t.after(() => rm(root, { recursive: true, force: true }));
-  const authorCrewDirectory = path.join(root, "crew-files", "author");
-  const nested = path.join(authorCrewDirectory, "screenshots");
+  const fixtureDirectory = path.join(root, "crew-files", "author");
+  const nested = path.join(fixtureDirectory, "screenshots");
   const otherCrew = path.join(root, "crew-files", "other");
   await mkdir(nested, { recursive: true });
   await mkdir(otherCrew, { recursive: true });
@@ -61,14 +61,13 @@ test("a saved PR can show images from its author's Crew Folder without a viewing
   const unrelated = path.join(otherCrew, "before.png");
   for (const file of [screenshot, unlisted, unrelated])
     await writeFile(file, bytes);
-  const alias = path.join(authorCrewDirectory, "aliased");
+  const alias = path.join(fixtureDirectory, "aliased");
   await symlink(otherCrew, alias, "junction");
   const aliased = path.join(alias, "before.png");
   const attachment = {
     description: [screenshot, unrelated, aliased]
       .map(formatMarkdownImageReference)
       .join("\n"),
-    authorCrewDirectory,
   };
   const reader = new SessionFileExplorerService({
     userDataPath: root,
@@ -97,6 +96,7 @@ test("a saved PR can show images from its author's Crew Folder without a viewing
     comment: true,
     description: [
       formatMarkdownImageReference(screenshot),
+      formatMarkdownImageReference(unrelated),
       `\`${formatMarkdownImageReference(unlisted)}\``,
       "\`\`\`md",
       formatMarkdownImageReference(aliased),
@@ -104,6 +104,25 @@ test("a saved PR can show images from its author's Crew Folder without a viewing
     ].join("\n"),
   };
   assert.equal(await authorizeLocalPrImage(root, target, comment), directory);
+  const externalTarget = pathToFileURL(unrelated).href;
+  for (const source of [attachment, comment]) {
+    const allowed = await authorizeLocalPrImage(root, externalTarget, source);
+    const external = await reader.inspectImage(
+      { target: externalTarget, sessionId: "" },
+      allowed,
+    );
+    const content = await reader.readImageChunk(
+      {
+        target: externalTarget,
+        sessionId: "",
+        offset: 0,
+        length: bytes.length,
+        expectedRevision: external.revision,
+      },
+      allowed,
+    );
+    assert.deepEqual(Buffer.from(content.data), bytes);
+  }
   for (const example of [unlisted, aliased]) {
     await assert.rejects(
       () => authorizeLocalPrImage(root, pathToFileURL(example).href, comment),
@@ -114,10 +133,22 @@ test("a saved PR can show images from its author's Crew Folder without a viewing
     () => authorizeLocalPrImage(root, pathToFileURL(unlisted).href, attachment),
     /not attached/,
   );
-  await assert.rejects(
-    () =>
-      authorizeLocalPrImage(root, pathToFileURL(unrelated).href, attachment),
-    /not stored/,
+  const invalidImage = path.join(otherCrew, "not-image.png");
+  await writeFile(invalidImage, "not an image");
+  const invalidTarget = pathToFileURL(invalidImage).href;
+  const invalidSource = {
+    description: formatMarkdownImageReference(invalidImage),
+  };
+  const invalidAllowed = await authorizeLocalPrImage(
+    root,
+    invalidTarget,
+    invalidSource,
+  );
+  await assert.rejects(() =>
+    reader.inspectImage(
+      { target: invalidTarget, sessionId: "" },
+      invalidAllowed,
+    ),
   );
   const aliasTarget = pathToFileURL(aliased).href;
   const aliasDirectory = await authorizeLocalPrImage(
@@ -125,13 +156,14 @@ test("a saved PR can show images from its author's Crew Folder without a viewing
     aliasTarget,
     attachment,
   );
-  await assert.rejects(
-    () =>
-      reader.inspectImage(
+  assert.equal(
+    (
+      await reader.inspectImage(
         { target: aliasTarget, sessionId: "" },
         aliasDirectory,
-      ),
-    /not a managed image/,
+      )
+    ).kind,
+    "image",
   );
 });
 
@@ -158,10 +190,8 @@ test("standalone PR image preview and saved read share the managed attachment bo
     picked: new Set([attached]),
   });
   assert.equal(
-    await authorizeLocalPrImage(root, target, {
-      description: reference,
-    }),
-    directory,
+    await authorizeLocalPrImage(root, target, { description: reference }),
+    null,
   );
   const descriptor = await reader.inspectImage(
     { target, sessionId: "" },
@@ -191,12 +221,11 @@ test("standalone PR image preview and saved read share the managed attachment bo
       }),
     /not attached/,
   );
-  await assert.rejects(
-    () =>
-      authorizeLocalPrImage(root, original, {
-        description: formatMarkdownImageReference(original),
-      }),
-    /not stored/,
+  assert.equal(
+    await authorizeLocalPrImage(root, original, {
+      description: formatMarkdownImageReference(original),
+    }),
+    null,
   );
   // 管理名を持つパスでも、他の実体へのハードリンクを許可しない。
   await link(attached, original);

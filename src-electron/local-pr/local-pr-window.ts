@@ -66,10 +66,7 @@ export class LocalPrWindowService {
       readAttachmentText(
         prId: string,
         commentId?: string,
-      ): Promise<{
-        text: string;
-        authorCrewDirectory?: string;
-      } | null>;
+      ): Promise<{ text: string } | null>;
       /** 専用ウィンドウを親とするファイル選択画面で添付候補を選ぶ。 */
       pickAttachment(window: BrowserWindow): Promise<string[]>;
       /** 検証済みの画像バイト列を添付の置き場へ保存し、そのパスを返す。 */
@@ -221,7 +218,7 @@ export class LocalPrWindowService {
     prId: string | undefined,
     commentId: string | undefined,
     assertCurrent: () => Promise<void>,
-  ): Promise<string | undefined> {
+  ): Promise<string | null> {
     await assertCurrent();
     if (commentId && !prId)
       throw new Error("Select the comment's Pull Request.");
@@ -237,7 +234,6 @@ export class LocalPrWindowService {
         ? {
             description: saved.text,
             comment: !!commentId,
-            authorCrewDirectory: saved.authorCrewDirectory,
           }
         : { picked: entry.draftImages },
     );
