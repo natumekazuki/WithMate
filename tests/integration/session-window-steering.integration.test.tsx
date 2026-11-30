@@ -445,6 +445,15 @@ test(
       });
       assert.equal(calls.at(-1)!.request.userMessage, "sent part");
       assert.equal(textarea().value, " plus a continuation");
+      await draft("確認");
+      await sendInput();
+      await draft("");
+      await draft("確認事項をまとめて");
+      await act(async () => {
+        accept();
+      });
+      assert.equal(calls.at(-1)!.request.userMessage, "確認");
+      assert.equal(textarea().value, "確認事項をまとめて");
       await emit("benchmark-main", true, "requested");
       await draft("input while canceling");
       const beforeCancelingInput = calls.length;
@@ -520,6 +529,17 @@ test(
       assert.ok(
         records.get(auxiliaryId)!.durableRevision > acceptedInputRevision,
       );
+      await draft("確認");
+      await sendInput();
+      await draft("");
+      await draft("確認事項をまとめて");
+      await act(async () => {
+        accept();
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      });
+      assert.equal(calls.at(-1)!.request.userMessage, "確認");
+      assert.equal(textarea().value, "確認事項をまとめて");
+      assert.equal(records.get(auxiliaryId)!.text, textarea().value);
       await sendInput();
       const failedInputRevision =
         calls.at(-1)!.request.auxiliaryDraftDurableRevision!;

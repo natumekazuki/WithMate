@@ -86,6 +86,7 @@ export function useSessionTurnInput(input: {
       let submission: Awaited<
         ReturnType<AuxiliaryDraftPersistence["prepareSubmission"]>
       > = null;
+      let stopWatchingDraft: (() => void) | undefined;
       try {
         if (target.auxiliarySession) {
           submission = await input.drafts.prepareSubmission(
@@ -123,6 +124,12 @@ export function useSessionTurnInput(input: {
               }
             : {}),
         };
+        let keptSentPrefix = true;
+        stopWatchingDraft = registry.subscribe(owner, () => {
+          // 一度消した本文は、その後の入力が同じ書き出しでも送信済み部分ではない。
+          if (!registry.get(owner).draft.startsWith(captured.draft))
+            keptSentPrefix = false;
+        });
         const result = submission
           ? await submission.consume(() =>
               api.steerAuxiliarySessionTurn(owner.id, request),
@@ -130,6 +137,8 @@ export function useSessionTurnInput(input: {
           : await api.steerSessionTurn(owner.id, request);
         if (result.turnId !== turnId)
           throw new Error("Input acceptance could not be confirmed.");
+        stopWatchingDraft();
+        stopWatchingDraft = undefined;
         target.onAccepted?.();
         if (!target.isCurrentOwner()) return;
         const latest = registry.get(owner);
@@ -137,8 +146,8 @@ export function useSessionTurnInput(input: {
           if (submission) submission.clear();
           else registry.clearIfRevision(owner, captured.revision);
         } else if (
-          latest.draft.length > captured.draft.length &&
-          latest.draft.startsWith(captured.draft)
+          keptSentPrefix &&
+          latest.draft.length > captured.draft.length
         ) {
           // 送信した本文がそのまま先頭にあり、後ろだけ増えた場合は追記を残す。
           const offset = captured.draft.length;
@@ -169,6 +178,7 @@ export function useSessionTurnInput(input: {
           },
         }));
       } finally {
+        stopWatchingDraft?.();
         releaseDetail();
         lease.release();
         setPendingIds((previous) => {
