@@ -10,6 +10,7 @@ import {
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import {
   LOCAL_PR_APPROVAL_REVIEW,
+  LOCAL_PR_APPROVAL_ACK,
   LOCAL_PR_CHANGED,
   LOCAL_PR_EXECUTE,
   LOCAL_PR_INSPECT_IMAGE,
@@ -492,7 +493,7 @@ export class LocalPrWindowService {
       );
     entry.approvalPending = true;
     const input: LocalPrInput<"approve"> = parsed.data;
-    let confirmed = false;
+    let saving = false;
     try {
       const read = await this.executeGui(
         "pr_get",
@@ -517,22 +518,23 @@ export class LocalPrWindowService {
         );
       }
       await assertCurrent();
-      confirmed = await this.confirmApproval(entry.window, {
+      const confirmed = await this.confirmApproval(entry.window, {
         title: pr.title,
         version: input.version,
         repositoryId: pr.repositoryId,
         sourceBranch: pr.sourceBranch,
-        headCommit: input.headCommit,
         targetBranch: pr.targetBranch,
-        targetCommit: input.targetCommit,
       });
-      if (!confirmed) return read;
+      if (!confirmed)
+        return failure("PR_APPROVAL_CANCELED", "Approval was canceled.");
+      await assertCurrent();
+      saving = true;
       return await this.executeGui("approve", input, assertCurrent);
     } catch (error) {
       return failure(
         "PR_APPROVAL_FAILED",
         error instanceof Error ? error.message : String(error),
-        confirmed ? "unknown" : "none",
+        saving ? "unknown" : "none",
       );
     } finally {
       entry.approvalPending = false;
@@ -548,6 +550,7 @@ export class LocalPrWindowService {
     try {
       return await new Promise<boolean>((resolve, reject) => {
         const contents = window.webContents;
+        let decision: boolean | undefined;
         window.once("closed", () => resolve(false));
         contents.once("render-process-gone", () =>
           reject(
@@ -568,9 +571,21 @@ export class LocalPrWindowService {
             if (confirmed === undefined) return review;
             if (typeof confirmed !== "boolean")
               throw new Error("Invalid approval decision.");
-            resolve(confirmed);
+            if (decision !== undefined) return false;
+            decision = confirmed;
+            return true;
           },
         );
+        contents.ipc.on(LOCAL_PR_APPROVAL_ACK, (event) => {
+          if (
+            event.sender === contents &&
+            event.senderFrame &&
+            event.senderFrame === contents.mainFrame &&
+            this.isPrDocument(event.senderFrame.url, "approval") &&
+            decision !== undefined
+          )
+            resolve(decision);
+        });
         void this.deps
           .loadWindow(window, "approval")
           .then(() => {

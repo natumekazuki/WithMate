@@ -310,7 +310,8 @@ export default function LocalPrWindowApp({
       try {
         const result = await api.execute(operation, input);
         if (!result.ok) {
-          setFailure(result);
+          if (operation !== "approve" || result.code !== "PR_APPROVAL_CANCELED")
+            setFailure(result);
           return null;
         }
         return result.data;

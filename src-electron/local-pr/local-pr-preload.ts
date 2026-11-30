@@ -4,6 +4,7 @@ import {
   LOCAL_PR_CHANGED,
   LOCAL_PR_EXECUTE,
   LOCAL_PR_APPROVAL_REVIEW,
+  LOCAL_PR_APPROVAL_ACK,
   LOCAL_PR_APPROVAL_WINDOW_ARG,
   LOCAL_PR_APPROVAL_BUTTON_ID,
   LOCAL_PR_INSPECT_IMAGE,
@@ -26,9 +27,15 @@ declare const document: {
 };
 
 if (process.argv.includes(LOCAL_PR_APPROVAL_WINDOW_ARG)) {
+  /** Main の応答を受け取ってから、確認窓を閉じられることを通知する。 */
+  const sendDecision = async (confirmed: boolean) => {
+    if (await ipcRenderer.invoke(LOCAL_PR_APPROVAL_REVIEW, confirmed))
+      ipcRenderer.send(LOCAL_PR_APPROVAL_ACK);
+  };
   document.addEventListener(
     "click",
     (event) => {
+      // Approve は直接テキストを持つボタン。子要素へのクリックは承認に広げない。
       if (
         event.isTrusted &&
         event.target &&
@@ -37,11 +44,9 @@ if (process.argv.includes(LOCAL_PR_APPROVAL_WINDOW_ARG)) {
             `button#${LOCAL_PR_APPROVAL_BUTTON_ID}:enabled`,
           )
       ) {
-        void ipcRenderer
-          .invoke(LOCAL_PR_APPROVAL_REVIEW, true)
-          .catch((error) => {
-            console.error("Could not confirm Pull Request approval.", error);
-          });
+        void sendDecision(true).catch((error) => {
+          console.error("Could not confirm Pull Request approval.", error);
+        });
       }
     },
     true,
@@ -50,7 +55,7 @@ if (process.argv.includes(LOCAL_PR_APPROVAL_WINDOW_ARG)) {
     /** Main が固定した表示対象を取得する。 */
     read: () => ipcRenderer.invoke(LOCAL_PR_APPROVAL_REVIEW),
     /** ページからはキャンセルだけを要求できる。 */
-    cancel: () => ipcRenderer.invoke(LOCAL_PR_APPROVAL_REVIEW, false),
+    cancel: () => sendDecision(false),
   } satisfies LocalPrApprovalWindowApi);
 } else {
   // 専用ウィンドウでは Session ウィンドウ向けのその他の preload 機能は不要。

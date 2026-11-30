@@ -1443,7 +1443,7 @@ const localPrWindowService = new LocalPrWindowService({
       width: 480,
       height: 260,
       minWidth: 360,
-      minHeight: 220,
+      minHeight: 250,
       minimizable: false,
       maximizable: false,
       title: "Approve Pull Request",

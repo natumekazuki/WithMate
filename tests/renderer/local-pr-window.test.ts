@@ -154,8 +154,16 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   let pasted = 0;
   const opened: string[] = [];
   let finishMerge: (() => void) | undefined;
+  let approvalFailure = "PR_APPROVAL_CANCELED";
   /** 両ウィンドウの PR 操作に決定的な応答を返し、読取障害とマージ・ログの応答待ちを制御する。 */
   const execute = async (operation: string, input: unknown) => {
+    if (operation === "approve")
+      return {
+        ok: false,
+        code: approvalFailure,
+        message: approvalFailure,
+        effect: "none",
+      };
     if (operation === "open_comment_editor") {
       editors.push(localPrGuiInput.open_comment_editor.parse(input));
       return { ok: true, data: {} };
@@ -474,6 +482,17 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     assert.equal(reads, 7);
 
     assert.equal(button("Approve").disabled, false);
+    await act(async () => button("Approve").click());
+    assert.equal(button("Approve").disabled, false);
+    assert.doesNotMatch(first.textContent ?? "", /PR_APPROVAL_CANCELED/);
+    assert.ok(
+      ![...first.querySelectorAll("button")].some(
+        (item) => item.textContent?.trim() === "Merge",
+      ),
+    );
+    approvalFailure = "PR_APPROVAL_STALE";
+    await act(async () => button("Approve").click());
+    assert.match(first.textContent ?? "", /PR_APPROVAL_STALE/);
     detail.approval = {
       prId: detail.id,
       version: 1,

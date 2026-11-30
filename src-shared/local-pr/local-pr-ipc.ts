@@ -3,6 +3,8 @@ import { z } from "zod";
 export const LOCAL_PR_EXECUTE = "withmate:local-pr:execute";
 /** 確認専用ウィンドウが Main に固定された承認対象を読み、確認結果だけを返す。 */
 export const LOCAL_PR_APPROVAL_REVIEW = "withmate:local-pr:approval-review";
+/** 確認窓が判断への応答を受領し、閉じられることを Main に知らせる。 */
+export const LOCAL_PR_APPROVAL_ACK = "withmate:local-pr:approval-ack";
 /** 確認専用 preload API の公開を Main が指定する引数。 */
 export const LOCAL_PR_APPROVAL_WINDOW_ARG = "--withmate-local-pr-approval";
 /** 確認専用 preload が信頼済みのクリックを受け取るボタン。 */
@@ -16,9 +18,7 @@ export type LocalPrApprovalReview = {
   version: number;
   repositoryId: string;
   sourceBranch: string | null;
-  headCommit: string;
   targetBranch: string;
-  targetCommit: string;
 };
 /** 確認ページには読み取りと取り消しだけを公開する。 */
 export type LocalPrApprovalWindowApi = {

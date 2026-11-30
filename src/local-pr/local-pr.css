@@ -588,7 +588,7 @@
 
 .page-shell.local-pr-approval-window {
   display: flex;
-  padding: var(--local-pr-inset);
+  padding: 8px;
 }
 .local-pr-approval {
   display: flex;
@@ -596,7 +596,7 @@
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  padding: var(--local-pr-inset);
+  padding: 10px var(--local-pr-inset);
   overflow: auto;
   overflow-wrap: anywhere;
 }
@@ -614,7 +614,7 @@
 }
 .local-pr-approval .local-pr-actions {
   justify-content: flex-end;
-  margin-top: auto;
+  margin: auto 0 0;
 }
 
 .local-pr-thread {
@@ -881,7 +881,7 @@
 }
 
 @media (max-width: 740px) {
-  .page-shell.local-pr-app {
+  .page-shell.local-pr-app:not(.local-pr-approval-window) {
     padding: 4px 6px;
   }
 }
