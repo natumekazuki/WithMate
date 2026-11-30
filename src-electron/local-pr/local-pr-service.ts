@@ -11,6 +11,7 @@ import {
   type LocalPrResult,
   type LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import {
   assertRuntimeTurnAdmission,
   runWithoutRuntimeTurnAdmission,
@@ -96,6 +97,8 @@ export type LocalPrServiceDeps = {
   getStore(): LocalPrStore | null;
   /** 遅延処理中に Worker が置き換わったか照合するため、現在の所有者を取得する。 */
   getActiveOwner(): object | null;
+  /** 記録された正確な投稿者の Session 名を取得する。 */
+  readCommentAuthorTitle?(author: SessionTarget): Promise<string | null>;
   /** 指定のリポジトリに関する PR の変更を、ウィンドウが再取得できるよう知らせる。 */
   onChanged(repositoryId: string, event: LocalPrChangeEvent): void;
 };
@@ -352,6 +355,23 @@ export class LocalPrService {
             : null,
           origin,
         );
+        if (origin === "gui") {
+          const titles = new Map<string, Promise<string | undefined>>();
+          result.comments = await Promise.all(
+            result.comments.map(async (comment) => {
+              if (comment.author.kind === "user" || comment.senderTitle?.trim())
+                return comment;
+              const key = JSON.stringify(comment.author);
+              let title = titles.get(key);
+              if (!title) {
+                title = this.commentAuthorTitle(comment.author);
+                titles.set(key, title);
+              }
+              const senderTitle = await title;
+              return senderTitle ? { ...comment, senderTitle } : comment;
+            }),
+          );
+        }
         guard();
         return {
           ok: true,
@@ -539,8 +559,15 @@ export class LocalPrService {
           input.requestId,
           input.draftId,
         );
-      case "pr_comment":
-        return this.comment(ctx, record, input, false);
+      case "pr_comment": {
+        const { senderTitle: _senderTitle, ...comment } = await this.comment(
+          ctx,
+          record,
+          input,
+          false,
+        );
+        return comment;
+      }
       case "save_draft":
         return this.comment(
           ctx,
@@ -973,6 +1000,10 @@ export class LocalPrService {
     const summary = draft
       ? record.summary
       : { ...record.summary, updatedAt: stamp };
+    const senderTitle =
+      ctx.origin === "agent"
+        ? await this.commentAuthorTitle(ctx.actor)
+        : undefined;
     const comment: LocalPrComment = {
       id: postId ?? prior?.id ?? randomUUID(),
       version: input.version,
@@ -983,6 +1014,7 @@ export class LocalPrService {
       draft,
       createdAt: prior?.createdAt ?? stamp,
       updatedAt: stamp,
+      ...(senderTitle ? { senderTitle } : {}),
     };
     await this.save(ctx, record, {
       summary,
@@ -990,6 +1022,17 @@ export class LocalPrService {
       comments: [comment],
     });
     return comment;
+  }
+
+  /** 名前を取得できなくてもコメント本文の表示や保存は妨げない。 */
+  private async commentAuthorTitle(
+    author: LocalPrActor,
+  ): Promise<string | undefined> {
+    if (author.kind === "user") return undefined;
+    const title = await this.deps
+      .readCommentAuthorTitle?.(author)
+      .catch(() => null);
+    return title?.trim() || undefined;
   }
 
   /** この PR に属する GUI の下書きだけが、編集・公開・破棄の対象になることを確認する。 */

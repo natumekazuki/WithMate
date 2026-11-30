@@ -147,6 +147,14 @@ async function fixture(
       worker
         ? (storeOverride?.(worker.stores.localPr) ?? worker.stores.localPr)
         : null,
+    /** 解決できる投稿者は、一時 DB に同じ世代で保存されている Session だけとする。 */
+    readCommentAuthorTitle: async (author) => {
+      const session = await worker?.stores.session.getSession(author.sessionId);
+      return session &&
+        getSessionIncarnationId(session) === author.incarnationId
+        ? session.taskTitle
+        : null;
+    },
     /** 変更通知が届いたリポジトリの識別子を保存する。 */
     onChanged: (id, event) => {
       changed.push(id);
@@ -207,28 +215,37 @@ function tuple(
   return { prId, version, headCommit, targetCommit };
 }
 
-/** PR 内で公開・返信し、既存の配送記録は正確な履歴として維持する。 */
-test("Local PR publishes drafts and replies without Session delivery", async (t) => {
+/** 投稿者を見分けられ、過去のコメントや Session の受付は書き換わらない。 */
+test("Local PR displays authors and publishes drafts and replies without Session delivery", async (t) => {
   const f = await fixture(t);
   const pr = await f.create();
-  const session = await f.stores.session.insertSession(
-    buildNewSession({
-      id: "recorded-recipient",
-      taskTitle: "Previous Session",
-      workspaceLabel: "Review Fixture",
-      workspacePath: f.source,
-      branch: "topic",
-      characterId: "fixture",
-      character: "Fixture",
-      characterIconPath: "",
-      characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
-      approvalMode: "on-request",
-    }),
-  );
+  /** PR と同じ一時 DB に、名前の異なる投稿者を保存する。 */
+  const createAuthor = (id: string, taskTitle: string) =>
+    f.stores.session.insertSession(
+      buildNewSession({
+        id,
+        taskTitle,
+        workspaceLabel: "Review Fixture",
+        workspacePath: f.source,
+        branch: "topic",
+        characterId: "fixture",
+        character: "Fixture",
+        characterIconPath: "",
+        characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+        approvalMode: "on-request",
+      }),
+    );
+  const session = await createAuthor("recorded-recipient", "Review Changes");
   const recipient = {
     kind: "main",
     sessionId: session.id,
     incarnationId: getSessionIncarnationId(session),
+  } as const;
+  const secondSession = await createAuthor("implementer", "Implement Refresh");
+  const implementer = {
+    kind: "main",
+    sessionId: secondSession.id,
+    incarnationId: getSessionIncarnationId(secondSession),
   } as const;
   const draft = value<"save_draft">(
     await f.execute(
@@ -246,6 +263,7 @@ test("Local PR publishes drafts and replies without Session delivery", async (t)
     id: "713bb51d-7b7c-4000-8999-357d8976f4b5",
     body: "Previously delivered review",
     draft: false,
+    author: implementer,
     recipient: { target: recipient, title: session.taskTitle },
   };
   const record = await f.stores.localPr.readLocalPr(
@@ -282,19 +300,40 @@ test("Local PR publishes drafts and replies without Session delivery", async (t)
     value<"post_comment">(await f.execute("post_comment", request, "gui")),
     posted,
   );
+  const review = value<"pr_comment">(
+    await f.service.execute(null, recipient, "agent", "pr_comment", {
+      prId: pr.id,
+      version: 1,
+      body: "Please cover the failed refresh.",
+    }),
+  );
   const reply = value<"pr_comment">(
-    await f.service.execute(null, actor, "agent", "pr_comment", {
+    await f.service.execute(null, implementer, "agent", "pr_comment", {
       prId: pr.id,
       version: 1,
       body: "Updated",
-      replyTo: posted.id,
+      replyTo: review.id,
     }),
   );
-  assert.equal(reply.replyTo, posted.id);
+  assert.equal(reply.replyTo, review.id);
+  await f.stores.session.setSessionTitle(
+    implementer.sessionId,
+    implementer.incarnationId,
+    "Refactor Refresh",
+  );
   await f.restart();
   const g = value<"pr_get">(await f.execute("pr_get", { prId: pr.id }, "gui"));
   assert.deepEqual(
     g.comments.find(({ id }) => id === historic.id),
+    { ...historic, senderTitle: "Refactor Refresh" },
+  );
+  const saved = await f.stores.localPr.readLocalPr(
+    f.repository.repositoryId,
+    pr.id,
+    true,
+  );
+  assert.deepEqual(
+    saved?.comments.find(({ id }) => id === historic.id),
     historic,
   );
   assert.deepEqual(
@@ -303,9 +342,17 @@ test("Local PR publishes drafts and replies without Session delivery", async (t)
   );
   assert.deepEqual(
     g.comments.find(({ id }) => id === reply.id),
-    reply,
+    { ...reply, senderTitle: secondSession.taskTitle },
+  );
+  assert.deepEqual(
+    g.comments.find(({ id }) => id === review.id),
+    {
+      ...review,
+      senderTitle: session.taskTitle,
+    },
   );
   assert.deepEqual(await f.stores.queue.listActive(recipient), []);
+  assert.deepEqual(await f.stores.queue.listActive(implementer), []);
 });
 
 /** 名前変更、文字どおりのメタ文字、片側の欠落、返信、GUI の下書きは、最初に固定した比較版にひも付き続ける。 */

@@ -1190,6 +1190,9 @@ function getLocalPrStore() {
 const localPrCore = new LocalPrService({
   getActiveOwner: getLocalPrStorageOwner,
   getStore: getLocalPrStore,
+  /** 保存された投稿者だけを参照し、宛先やWorkspaceから名前を推定しない。 */
+  readCommentAuthorTitle: async (author) =>
+    (await readLocalPrSession(author))?.taskTitle ?? null,
   /** 共通の保存確定イベントを PR Window・通知・Home のそれぞれへ渡す。 */
   onChanged: (repositoryId, event) => {
     homeLocalPrOverview.invalidate();
