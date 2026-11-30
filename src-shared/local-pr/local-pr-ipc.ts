@@ -1,6 +1,32 @@
 import { z } from "zod";
 /** ローカルPRウィンドウが操作名と検証対象の引数を送るチャネル。 */
 export const LOCAL_PR_EXECUTE = "withmate:local-pr:execute";
+/** 確認専用ウィンドウが Main に固定された承認対象を読み、確認結果だけを返す。 */
+export const LOCAL_PR_APPROVAL_REVIEW = "withmate:local-pr:approval-review";
+/** 確認窓が判断への応答を受領し、閉じられることを Main に知らせる。 */
+export const LOCAL_PR_APPROVAL_ACK = "withmate:local-pr:approval-ack";
+/** 確認専用 preload API の公開を Main が指定する引数。 */
+export const LOCAL_PR_APPROVAL_WINDOW_ARG = "--withmate-local-pr-approval";
+/** 確認専用 preload が信頼済みのクリックを受け取るボタン。 */
+export const LOCAL_PR_APPROVAL_BUTTON_ID = "local-pr-approval-confirm";
+
+/** 既定の PR 一覧以外に使う専用文書の種別。 */
+export type LocalPrWindowMode = "comment" | "approval";
+/** 確認画面に表示する、Main で照合済みの対象。 */
+export type LocalPrApprovalReview = {
+  title: string;
+  version: number;
+  repositoryId: string;
+  sourceBranch: string | null;
+  targetBranch: string;
+};
+/** 確認ページには読み取りと取り消しだけを公開する。 */
+export type LocalPrApprovalWindowApi = {
+  /** 変更できない確認対象を Main から読む。 */
+  read(): Promise<LocalPrApprovalReview>;
+  /** 承認せずに確認を閉じる。 */
+  cancel(): Promise<void>;
+};
 /** 対象のリポジトリでPRが変わり、一覧や詳細の再取得が必要なことを伝える通知。 */
 export const LOCAL_PR_CHANGED = "withmate:local-pr:changed";
 /** レビューコメントに添えるファイルをシステムの選択画面で指定するチャネル。 */

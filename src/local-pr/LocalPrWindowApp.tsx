@@ -13,8 +13,10 @@ import {
 } from "react";
 import { ChatDockSplitter } from "../chat/shell/chat-dock-splitter.js";
 import {
+  branchName,
   commentThreads,
   formatAnchor,
+  repositoryParts,
   unifiedReviewRows,
 } from "./local-pr-review.js";
 import {
@@ -83,11 +85,6 @@ const dateTimeFormatter = new Intl.DateTimeFormat("en", {
 function formatDateTime(value: string): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : dateTimeFormatter.format(date);
-}
-
-/** ローカルブランチ参照は接頭辞を除き、参照がなければ切り離された HEAD として表示する。 */
-function branchName(ref: string | null): string {
-  return ref?.replace(/^refs\/heads\//, "") ?? "Detached Head";
 }
 
 /** 再読み込みに失敗した場合は直近の成功値を保持するが、キーが変わった場合は引き継がない。 */
@@ -253,14 +250,10 @@ export default function LocalPrWindowApp({
   const repositories = [
     ...new Set(list.data?.entries.map((item) => item.repositoryId) ?? []),
   ];
-  const repositoryParts = repositories.map((id) => {
-    const parts = id.split(/[\\/]+/u).filter(Boolean);
-    if (parts.at(-1)?.toLowerCase() === ".git") parts.pop();
-    return { id, parts, name: parts.pop()?.replace(/\.git$/iu, "") || id };
-  });
+  const partsByRepository = repositories.map(repositoryParts);
   const repositoryLabels = new Map(
-    repositoryParts.map(({ id, parts, name }) => {
-      const sameName = repositoryParts.filter(
+    partsByRepository.map(({ id, parts, name }) => {
+      const sameName = partsByRepository.filter(
         (item) =>
           item.id !== id && item.name.toLowerCase() === name.toLowerCase(),
       );
@@ -307,7 +300,8 @@ export default function LocalPrWindowApp({
       try {
         const result = await api.execute(operation, input);
         if (!result.ok) {
-          setFailure(result);
+          if (operation !== "approve" || result.code !== "PR_APPROVAL_CANCELED")
+            setFailure(result);
           return null;
         }
         return result.data;

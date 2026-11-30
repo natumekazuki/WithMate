@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, type IpcMainInvokeEvent } from "electron";
+import { BrowserWindow, type IpcMainInvokeEvent } from "electron";
 import { isDeepStrictEqual } from "node:util";
 import {
   localPrGuiInput,
@@ -9,6 +9,8 @@ import {
   type LocalPrWindowTarget,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import {
+  LOCAL_PR_APPROVAL_REVIEW,
+  LOCAL_PR_APPROVAL_ACK,
   LOCAL_PR_CHANGED,
   LOCAL_PR_EXECUTE,
   LOCAL_PR_INSPECT_IMAGE,
@@ -19,6 +21,8 @@ import {
   localPrClipboardImageInput,
   localPrImageChunkInput,
   localPrImageInput,
+  type LocalPrApprovalReview,
+  type LocalPrWindowMode,
 } from "../../src-shared/local-pr/local-pr-ipc.js";
 import type { OpenPathResult } from "../../src-shared/window/withmate-window-types.js";
 import { assertNotHtmlPreviewSender } from "../files/html-preview-isolation.js";
@@ -30,7 +34,7 @@ import {
   importLocalPrPickedImage,
 } from "./local-pr-attachments.js";
 
-/** 登録済みウィンドウの世代、添付とネイティブ承認を保持する。 */
+/** 登録済みウィンドウの世代、添付と承認確認の状態を保持する。 */
 type Entry = {
   window: BrowserWindow;
   generation: object;
@@ -50,10 +54,12 @@ export class LocalPrWindowService {
       getGeneration(): object | null;
       /** PR 専用の renderer 設定で、新しいウィンドウを生成する。 */
       createWindow(commentEditor?: boolean): BrowserWindow;
+      /** PR 窓の操作を止め、確認文書だけを表示する子ウィンドウを生成する。 */
+      createApprovalWindow(parent: BrowserWindow): BrowserWindow;
       /** 専用ウィンドウへ PR 文書を読み込み、表示前に完了を待つ。 */
       loadWindow(
         window: BrowserWindow,
-        commentEditor?: boolean,
+        mode?: LocalPrWindowMode,
         prId?: string,
       ): Promise<void>;
       application: Pick<
@@ -192,7 +198,7 @@ export class LocalPrWindowService {
             return await this.openCommentEditor(entry, input, assertCurrent);
           if (operation === "post_comment")
             return failure("PR_FORBIDDEN", "Post from the comment window.");
-          // 承認はアプリが所有するネイティブ確認画面だけで行う。
+          // PR の本文を表示する窓は、承認の確定を送れない。
           if (operation === "approve")
             return this.approve(entry, input, assertCurrent);
           return await this.executeGui(
@@ -251,7 +257,7 @@ export class LocalPrWindowService {
       entry.window !== window ||
       (!allowEditor && !!entry.commentEditor) ||
       !frame ||
-      !this.isPrDocument(frame.url, !!entry.commentEditor)
+      !this.isPrDocument(frame.url, entry.commentEditor ? "comment" : null)
     )
       throw new Error("Use the owning Pull Requests window.");
     /** 操作中も同じ文書と保存世代を使っているか確認する。 */
@@ -263,7 +269,7 @@ export class LocalPrWindowService {
           this.entries.get(window.id) !== entry ||
           event.sender.isDestroyed() ||
           event.sender.mainFrame !== frame ||
-          !this.isPrDocument(frame.url, !!entry.commentEditor)
+          !this.isPrDocument(frame.url, entry.commentEditor ? "comment" : null)
         )
           throw new Error("The Pull Requests window is no longer current.");
       };
@@ -442,7 +448,11 @@ export class LocalPrWindowService {
     );
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     try {
-      await this.deps.loadWindow(window, !!commentEditor, prId);
+      await this.deps.loadWindow(
+        window,
+        commentEditor ? "comment" : undefined,
+        prId,
+      );
       if (!window.isDestroyed()) window.show();
     } catch (error) {
       this.entries.delete(window.id);
@@ -451,7 +461,7 @@ export class LocalPrWindowService {
     }
   }
 
-  /** 表示中の組への GUI 承認を作成できるのは、このネイティブ操作だけ。 */
+  /** Main が照合した組だけを確認に出し、確定後も保存処理に同じ組を渡す。 */
   private async approve(
     entry: Entry,
     raw: unknown,
@@ -470,7 +480,7 @@ export class LocalPrWindowService {
       );
     entry.approvalPending = true;
     const input: LocalPrInput<"approve"> = parsed.data;
-    let confirmed = false;
+    let saving = false;
     try {
       const read = await this.executeGui(
         "pr_get",
@@ -495,28 +505,83 @@ export class LocalPrWindowService {
         );
       }
       await assertCurrent();
-      const response = await dialog.showMessageBox(entry.window, {
-        type: "question",
-        title: "Approve Pull Request",
-        message: "Approve This Submission?",
-        detail: `${pr.title}\nSubmission ${input.version}: ${input.headCommit}\n${pr.targetBranch}: ${input.targetCommit}`,
-        buttons: ["Cancel", "Approve"],
-        cancelId: 0,
-        defaultId: 0,
-        noLink: true,
+      const confirmed = await this.confirmApproval(entry.window, {
+        title: pr.title,
+        version: input.version,
+        repositoryId: pr.repositoryId,
+        sourceBranch: pr.sourceBranch,
+        targetBranch: pr.targetBranch,
       });
-      if (response.response !== 1)
+      if (!confirmed)
         return failure("PR_APPROVAL_CANCELED", "Approval was canceled.");
-      confirmed = true;
+      await assertCurrent();
+      saving = true;
       return await this.executeGui("approve", input, assertCurrent);
     } catch (error) {
       return failure(
         "PR_APPROVAL_FAILED",
         error instanceof Error ? error.message : String(error),
-        confirmed ? "unknown" : "none",
+        saving ? "unknown" : "none",
       );
     } finally {
       entry.approvalPending = false;
+    }
+  }
+
+  /** 判定を受け取る IPC は、Main が作った確認窓の文書だけに登録する。 */
+  private async confirmApproval(
+    parent: BrowserWindow,
+    review: LocalPrApprovalReview,
+  ): Promise<boolean> {
+    const window = this.deps.createApprovalWindow(parent);
+    try {
+      return await new Promise<boolean>((resolve, reject) => {
+        const contents = window.webContents;
+        let decision: boolean | undefined;
+        window.once("closed", () => resolve(false));
+        contents.once("render-process-gone", () =>
+          reject(
+            new Error("The approval confirmation window stopped responding."),
+          ),
+        );
+        contents.on("will-navigate", (event) => event.preventDefault());
+        contents.on("will-redirect", (event) => event.preventDefault());
+        contents.setWindowOpenHandler(() => ({ action: "deny" }));
+        contents.ipc.handle(
+          LOCAL_PR_APPROVAL_REVIEW,
+          (event, confirmed: unknown) => {
+            if (
+              this.mainFrameWindow(event) !== window ||
+              !this.isPrDocument(event.senderFrame?.url ?? "", "approval")
+            )
+              throw new Error("Use the approval confirmation window.");
+            if (confirmed === undefined) return review;
+            if (typeof confirmed !== "boolean")
+              throw new Error("Invalid approval decision.");
+            if (decision !== undefined) return false;
+            decision = confirmed;
+            return true;
+          },
+        );
+        contents.ipc.on(LOCAL_PR_APPROVAL_ACK, (event) => {
+          if (
+            event.sender === contents &&
+            event.senderFrame &&
+            event.senderFrame === contents.mainFrame &&
+            this.isPrDocument(event.senderFrame.url, "approval") &&
+            decision !== undefined
+          )
+            resolve(decision);
+        });
+        void this.deps
+          .loadWindow(window, "approval")
+          .then(() => {
+            if (!window.isDestroyed()) window.show();
+          })
+          .catch(reject);
+      });
+    } finally {
+      if (!window.isDestroyed()) window.destroy();
     }
   }
 
@@ -550,13 +615,13 @@ export class LocalPrWindowService {
   }
 
   /** 制限された専用ウィンドウは、配布版または開発用の PR 文書だけを読み込む。 */
-  private isPrDocument(value: string, commentEditor: boolean): boolean {
+  private isPrDocument(value: string, mode: LocalPrWindowMode | null): boolean {
     const url = URL.parse(value);
     return (
       !!url &&
       ["file:", "http:"].includes(url.protocol) &&
       url.pathname.endsWith("/local-pr.html") &&
-      (url.searchParams.get("mode") === "comment") === commentEditor
+      url.searchParams.get("mode") === mode
     );
   }
 }
