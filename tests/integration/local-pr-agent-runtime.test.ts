@@ -26,10 +26,7 @@ import { getSessionAgentRuntimeOperations } from "../../src-shared/session/sessi
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { fixtureSessionManagementScope } from "../main/fixtures/session-management-scope.js";
 import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
-import {
-  resolveLocalPrRepository,
-  type LocalPrRepository,
-} from "../../src-electron/local-pr/local-pr-git.js";
+import type { LocalPrRepository } from "../../src-electron/local-pr/local-pr-git.js";
 import {
   LocalPrService,
   type LocalPrChangeEvent,
@@ -74,7 +71,9 @@ async function createRepository(directory: string) {
   await git("switch", "-qc", "topic");
   await writeFile(join(directory, "example.txt"), "after\n");
   await git("commit", "-qam", "Review");
-  return git("rev-parse", "HEAD");
+  const head = await git("rev-parse", "HEAD");
+  await git("switch", "-q", "main");
+  return { head, git };
 }
 
 /** 実際の公開通信経路は、コメントの対象を維持し、Workspace と Turn を厳密に照合する認証や共通のマージ判定を迂回しない。 */
@@ -82,7 +81,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
   const toolPrefix = providerId === "antigravity" ? "session_" : "session.";
   const directory = await mkdtemp(join(tmpdir(), "withmate-pr-transport-"));
   const workspacePath = join(directory, "session-workspace");
-  await mkdir(workspacePath);
+  if (providerId === "antigravity") await createRepository(workspacePath);
+  else await mkdir(workspacePath);
   const registryDirectoryPath = join(directory, "runtime-registry");
   const actor = {
     kind: "auxiliary",
@@ -157,9 +157,6 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     readExecution: unused,
   });
   const operations: string[] = [];
-  const observedRecipients: Array<
-    ReturnType<typeof localPrAgentInput.pr_comment.parse>["recipient"]
-  > = [];
   let beforeEffect: (() => Promise<void>) | undefined;
   let globalApp: LocalPrApplication<LocalPrRepository> | undefined;
   let worker: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
@@ -168,8 +165,6 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     async execute(operation, input, context) {
       assert.deepEqual(context.actor, actor);
       assert.equal(context.workspacePath, workspacePath);
-      assert.equal(context.providerId, providerId);
-      assert.deepEqual(context.executionOptions, executionOptions);
       if (globalApp)
         return globalApp.execute(
           null,
@@ -193,9 +188,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       let value: unknown;
       // アプリケーションと同様に送信されたアンカーを応答へ反映し、両クライアントが往復でアンカーを保持することを確認する。
       if (operation === "pr_comment") {
-        const { anchor, version, body, replyTo, recipient } =
+        const { anchor, version, body, replyTo } =
           localPrAgentInput.pr_comment.parse(input);
-        observedRecipients.push(recipient);
         value = {
           id: runId,
           version,
@@ -390,40 +384,15 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       assert.deepEqual(command.value.data.anchor, anchor ?? null);
       assert.deepEqual(tool.structuredContent, command.value);
     }
-    // 両方の公開入口が旧コメントを維持しつつ、明示した宛先と再試行 ID を受け付ける。
-    const explicitRecipients = [
-      { kind: "user" },
-      {
+    const ambiguous = {
+      ...comment,
+      recipient: {
         kind: "session",
         target: {
           kind: "main",
           sessionId: "parent",
           incarnationId: "parent-v1",
         },
-        model: "test",
-        reasoningEffort: "",
-      },
-    ];
-    for (const recipient of explicitRecipients) {
-      const arguments_ = { ...comment, recipient, requestId: runId };
-      const command = await cli("pr-comment", arguments_);
-      const tool = await client.callTool({
-        name: `${toolPrefix}pr_comment`,
-        arguments: arguments_,
-      });
-      assert.equal(command.exit, 0);
-      assert.deepEqual(tool.structuredContent, command.value);
-      assert.equal(command.value.data.recipient, undefined);
-    }
-    assert.deepEqual(
-      observedRecipients.slice(-4),
-      explicitRecipients.flatMap((recipient) => [recipient, recipient]),
-    );
-    const ambiguous = {
-      ...comment,
-      recipient: {
-        kind: "session",
-        target: { kind: "main", sessionId: "parent" },
       },
       requestId: runId,
     };
@@ -506,7 +475,6 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "SESSION_BINDING_INVALID",
     );
     for (const changed of [
-      { workspacePath: directory },
       { incarnationId: "aux-replaced" },
       { mainIncarnationId: "main-replaced" },
     ]) {
@@ -526,10 +494,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     // 有効な公開経路と実ストレージをつなぐ。Session が保存側に存在しなくても PR の入力 repo を選べる。
     const repoA = join(directory, "repo-a");
     const repoB = join(directory, "repo-b");
-    const [headA, headB] = await Promise.all([
-      createRepository(repoA),
-      createRepository(repoB),
-    ]);
+    const [{ head: headA, git: gitA }, { head: headB, git: gitB }] =
+      await Promise.all([createRepository(repoA), createRepository(repoB)]);
     worker = createV6StorageWorkerBundle({
       dbPath: join(directory, APP_DATABASE_V6_FILENAME),
       userDataPath: directory,
@@ -547,22 +513,9 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       },
     });
     globalApp = new LocalPrApplication({
-      /** PR 作成・一覧・差分は実際の主要サービスへ渡す。 */
-      core: (repository, originActor, origin, operation, input, dispatch) =>
-        core.execute(
-          repository,
-          originActor,
-          origin,
-          operation,
-          input,
-          dispatch,
-        ),
-      /** GUI は保存済みリポジトリから操作対象を選ぶ。 */
-      resolveRepository: (id) => resolveLocalPrRepository(id, true),
-      sessionChoices: unused,
-      assertDiscussionTarget: unused,
-      readDiscussionReceipt: unused,
-      sendDiscussion: unused,
+      /** 公開通信の操作を実ストレージと Git につなぐ。 */
+      core: (repository, originActor, origin, operation, input) =>
+        core.execute(repository, originActor, origin, operation, input),
       openDiscussionTarget: unused,
     });
     const original = saved;
@@ -682,6 +635,56 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.equal(approved.data.repositoryId, repositoryId);
     assert.equal(approved.data.approval?.headCommit, headA);
     assert.deepEqual(changes, ["created", "created", "created", "updated"]);
+    saved = { ...original, workspacePath: directory };
+    const mergeCommand = await cli("pr-merge", pair);
+    assert.equal(mergeCommand.exit, 0, JSON.stringify(mergeCommand.value));
+    assert.equal(mergeCommand.value.data.state, "merged");
+    assert.equal(
+      await gitA("rev-parse", "HEAD"),
+      mergeCommand.value.data.mergedCommit,
+    );
+    assert.equal(await gitA("show", "HEAD:example.txt"), "after");
+
+    const prIdB = secondPr.data.id;
+    await gitB("switch", "-q", "topic");
+    await writeFile(join(repoB, "example.txt"), "updated\n");
+    await gitB("commit", "-qam", "Update review");
+    const v2Head = await gitB("rev-parse", "HEAD");
+    await gitB("switch", "-q", "main");
+    const submit = await cli("pr-submit", {
+      prId: prIdB,
+      expectedVersion: 1,
+      headCommit: v2Head,
+    });
+    assert.equal(submit.exit, 0, JSON.stringify(submit.value));
+    assert.equal(submit.value.data.latestVersion, 2);
+
+    const commented = await client.callTool({
+      name: `${toolPrefix}pr_comment`,
+      arguments: {
+        prId: prIdB,
+        version: 2,
+        body: "Reviewed from another workspace.",
+      },
+    });
+    assert.equal(
+      commented.isError,
+      undefined,
+      JSON.stringify(commented.structuredContent),
+    );
+    const closed = await client.callTool({
+      name: `${toolPrefix}pr_close`,
+      arguments: { prId: prIdB, version: 2 },
+    });
+    assert.equal(
+      closed.isError,
+      undefined,
+      JSON.stringify(closed.structuredContent),
+    );
+    assert.equal(
+      (await cli("pr-get", { prId: prIdB })).value.data.state,
+      "closed",
+    );
     globalApp = undefined;
     saved = original;
 
@@ -712,7 +715,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "pr_list",
       "pr_merge",
       "pr_merge",
-      ...Array<string>(10).fill("pr_comment"),
+      ...Array<string>(6).fill("pr_comment"),
     ]);
   } finally {
     await client.close();

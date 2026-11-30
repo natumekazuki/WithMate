@@ -216,29 +216,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           headBranch: detail.sourceBranch,
         },
       };
-    if (operation === "session_choices") {
-      const request = input as { query?: string; offset?: number };
-      const entries = Array.from({ length: 51 }, (_, index) => ({
-        target: { ...author, sessionId: `agent-${index}` },
-        title: `Session ${index}`,
-        character: `Character ${index}`,
-        iconPath:
-          "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E",
-      })).filter((entry) =>
-        `${entry.title} ${entry.character}`
-          .toLowerCase()
-          .includes((request.query ?? "").toLowerCase()),
-      );
-      const offset = request.offset ?? 0;
-      return {
-        ok: true,
-        data: {
-          sessions: entries.slice(offset, offset + 50),
-          hasMore: entries.length > offset + 50,
-        },
-      };
-    }
-    return { ok: true, data: { sessions: [], hasMore: false } };
+    assert.fail(`Unexpected Local PR renderer operation: ${operation}`);
   };
   const api: LocalPrWindowApi = {
     execute: execute as unknown as LocalPrWindowApi["execute"],

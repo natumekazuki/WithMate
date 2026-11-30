@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import {
   localPrActorSchema,
   localPrGuiInput,
@@ -57,9 +56,7 @@ export type { LocalPrStore } from "./local-pr-store.js";
 /** PR の中核が担う操作。Session への振り分けは含まない。 */
 export type LocalPrCoreOperation = Exclude<
   LocalPrOperation,
-  | "session_choices"
-  | "open_comment_session"
-  | `${"open" | "get" | "close"}_comment_editor`
+  "open_comment_session" | `${"open" | "get" | "close"}_comment_editor`
 >;
 /** 共通入力スキーマで検証した操作名と、その操作固有の入力の組。 */
 type CoreRequest = {
@@ -76,19 +73,12 @@ type Origin = "agent" | "gui";
 type ApprovalTuple = LocalPrInput<"approve">;
 /** 保存するコメントまたは返信の本文と、対象位置を指定する入力。 */
 type CommentInput = LocalPrInput<"pr_comment">;
-/** 認可済みの宛先と、投稿時点の送信者表示。GUI リクエストからは受け取らない。 */
-export type LocalPrCommentDispatch = Required<
-  Pick<LocalPrComment, "recipient">
-> &
-  Pick<LocalPrComment, "senderTitle"> & { recoverOnly?: true };
 /** リポジトリ単位で直列化された要求に使う、捕捉済みの保存先・主体と再検証の手続き。 */
 type Execution = {
   store: LocalPrStore;
   repository: LocalPrRepository;
   actor: LocalPrActor;
   origin: Origin;
-  /** アプリケーション境界で認可した、確定済みの投稿先。 */
-  commentDispatch?: LocalPrCommentDispatch;
   /** 保存効果を記録する Worker の世代が、操作開始時から変わっていないか確認する。 */
   assertOwner(): void;
   /** ストア世代に加え、Agent の操作なら開始した Turn が現在も有効か確認する。 */
@@ -258,7 +248,6 @@ export class LocalPrService {
     origin: Origin,
     operation: T,
     input: unknown,
-    commentDispatch?: LocalPrCommentDispatch,
   ): Promise<LocalPrResult<T>> {
     try {
       if (!operations.has(operation))
@@ -376,8 +365,24 @@ export class LocalPrService {
         request.operation === "pr_create" || request.operation === "pr_branches"
           ? request.input.repositoryPath
           : undefined;
-      const selected = explicit
-        ? await resolveLocalPrRepository(explicit, true).catch(
+      let savedRepositoryId: string | undefined;
+      if ("prId" in request.input) {
+        const saved = await store.readLocalPr(
+          undefined,
+          request.input.prId,
+          false,
+        );
+        guard();
+        if (!saved)
+          throw new LocalPrError(
+            "PR_NOT_FOUND",
+            "The Local PR does not exist.",
+          );
+        savedRepositoryId = saved.repositoryId;
+      }
+      const selectedPath = savedRepositoryId ?? explicit;
+      const selected = selectedPath
+        ? await resolveLocalPrRepository(selectedPath, true).catch(
             (error: unknown) => {
               throw new LocalPrError(
                 "PR_REPOSITORY_UNAVAILABLE",
@@ -393,13 +398,16 @@ export class LocalPrService {
           "PR_REPOSITORY_UNAVAILABLE",
           "Select a local Git repository.",
         );
+      if (savedRepositoryId && selected.repositoryId !== savedRepositoryId)
+        throw new LocalPrError(
+          "PR_REPOSITORY_UNAVAILABLE",
+          "The saved Git repository no longer matches this Pull Request.",
+        );
       const data = await this.serial(selected.repositoryId, async () => {
         guard();
         const live = await resolveLocalPrRepository(
           selected.workspacePath,
-          explicit !== undefined ||
-            (origin === "gui" &&
-              selected.workspacePath === selected.repositoryId),
+          selectedPath !== undefined,
         );
         if (
           live.repositoryId !== selected.repositoryId ||
@@ -417,7 +425,6 @@ export class LocalPrService {
             repository: live,
             actor: identity.data,
             origin,
-            commentDispatch,
             assertOwner,
             guard,
           },
@@ -532,31 +539,8 @@ export class LocalPrService {
           input.requestId,
           input.draftId,
         );
-      case "pr_comment": {
-        // 互換入力の新規 Agent 返信は、配送なしのユーザー宛てとして保存する。
-        const legacyReply =
-          ctx.origin === "agent" && input.replyTo
-            ? {
-                recipient: { kind: "user" as const },
-                senderTitle: ctx.commentDispatch?.senderTitle,
-              }
-            : undefined;
-        const {
-          recipient: _recipient,
-          senderTitle: _senderTitle,
-          ...published
-        } = input.recipient && input.requestId
-          ? await this.postComment(ctx, record, input, input.requestId)
-          : await this.comment(
-              ctx,
-              record,
-              input,
-              false,
-              undefined,
-              legacyReply,
-            );
-        return published;
-      }
+      case "pr_comment":
+        return this.comment(ctx, record, input, false);
       case "save_draft":
         return this.comment(
           ctx,
@@ -894,7 +878,7 @@ export class LocalPrService {
     return detail({ ...record, summary }, mergedCommit, ctx.origin);
   }
 
-  /** 同じ投稿 ID では同じコメントを返し、宛先・本文・対象を変えた再利用を拒否する。 */
+  /** 同じ投稿 ID では同じ公開コメントを返し、本文や対象を変えた再利用を拒否する。 */
   private async postComment(
     ctx: Execution,
     record: LocalPrRecord,
@@ -902,29 +886,14 @@ export class LocalPrService {
     requestId: string,
     draftId?: string,
   ): Promise<LocalPrComment> {
-    const dispatch = ctx.commentDispatch;
-    if (!dispatch)
-      throw new LocalPrError(
-        "PR_DISCUSSION_TARGET",
-        "Choose an authorized recipient.",
-      );
-    const author = ctx.origin === "gui" ? { kind: "user" } : ctx.actor;
-    const target =
-      "target" in dispatch.recipient ? dispatch.recipient.target : null;
     const previous = record.comments.find(
       (comment) => comment.id === requestId,
     );
     if (previous && !(draftId && previous.draft)) {
       // requestId はコメントそのものの ID でもある。公開済み行を再書き込みしない。
-      const previousTarget =
-        previous.recipient && "target" in previous.recipient
-          ? previous.recipient.target
-          : null;
       if (
-        !isDeepStrictEqual(previous.author, author) ||
+        previous.author.kind !== "user" ||
         previous.draft ||
-        !previous.recipient ||
-        !isDeepStrictEqual(previousTarget, target) ||
         previous.body !== input.body ||
         previous.version !== input.version ||
         previous.replyTo !== (input.replyTo ?? null) ||
@@ -938,18 +907,14 @@ export class LocalPrService {
           "COMMENT_REQUEST_CONFLICT",
           "This post ID belongs to a different comment.",
         );
-      return previous;
+      const {
+        recipient: _recipient,
+        senderTitle: _senderTitle,
+        ...published
+      } = previous;
+      return published;
     }
-    if (dispatch.recoverOnly)
-      throw new LocalPrError(
-        "PR_POST_NOT_FOUND",
-        "No saved post matches this request.",
-      );
-    // 開始時の宛先を履歴に残し、後の改名や再作成で別の Session へ付け替えない。
-    return this.comment(ctx, record, input, false, draftId, {
-      id: requestId,
-      ...dispatch,
-    });
+    return this.comment(ctx, record, input, false, draftId, requestId);
   }
 
   /** コメントを保存する前に、公開された返信先と、後から変わらない下書きの位置を解決する。 */
@@ -959,7 +924,7 @@ export class LocalPrService {
     input: CommentInput,
     draft: boolean,
     commentId?: string,
-    post?: LocalPrCommentDispatch & { id?: string },
+    postId?: string,
   ): Promise<LocalPrComment> {
     const prior = commentId ? this.requireDraft(record, commentId) : null;
     localPrVersion(record.versions, input.version);
@@ -1009,7 +974,7 @@ export class LocalPrService {
       ? record.summary
       : { ...record.summary, updatedAt: stamp };
     const comment: LocalPrComment = {
-      id: post?.id ?? prior?.id ?? randomUUID(),
+      id: postId ?? prior?.id ?? randomUUID(),
       version: input.version,
       anchor,
       replyTo,
@@ -1018,10 +983,6 @@ export class LocalPrService {
       draft,
       createdAt: prior?.createdAt ?? stamp,
       updatedAt: stamp,
-      ...(post ? { recipient: post.recipient } : {}),
-      ...(post?.senderTitle !== undefined
-        ? { senderTitle: post.senderTitle }
-        : {}),
     };
     await this.save(ctx, record, {
       summary,

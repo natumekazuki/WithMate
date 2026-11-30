@@ -170,27 +170,7 @@ const commentInput = z.strictObject({
   anchor: localPrAnchorSchema.optional(),
   replyTo: id.optional(),
 });
-/** 返信先と独立した宛先。明示した投稿には再試行に使う要求 ID を必須とする。 */
-const agentCommentInput = commentInput
-  .extend({
-    recipient: z
-      .discriminatedUnion("kind", [
-        z.strictObject({ kind: z.literal("user") }),
-        z.strictObject({
-          kind: z.literal("session"),
-          target: sessionTargetSchema,
-          model: z.string().min(1).max(500).optional(),
-          reasoningEffort: z.string().max(100).optional(),
-        }),
-      ])
-      .optional(),
-    requestId: id.optional(),
-  })
-  .refine(({ recipient, requestId }) => !!recipient === !!requestId, {
-    path: ["requestId"],
-    message: "Specify recipient and requestId together.",
-  });
-/** コメント Window に固定する投稿位置。本文や宛先は Window を開く時点では未指定。 */
+/** コメント Window に固定する投稿位置。 */
 const commentEditorTarget = commentInput.omit({ body: true }).extend({
   draftId: id.optional(),
 });
@@ -227,7 +207,7 @@ export const localPrAgentInput = {
     mode: z.enum(["full", "previous"]),
     path: path.optional(),
   }),
-  pr_comment: agentCommentInput,
+  pr_comment: commentInput,
   pr_merge: localPrApprovalTargetSchema,
 } as const;
 
@@ -265,15 +245,8 @@ export const localPrGuiInput = {
     ...prId,
     commentIds: z.array(id).min(1).max(50),
   }),
-  session_choices: z.strictObject({
-    ...prId,
-    query: z.string().max(300).optional(),
-    offset: z.number().int().nonnegative().optional(),
-    preferred: sessionTargetSchema.optional(),
-  }),
   post_comment: commentInput
     .extend({
-      target: sessionTargetSchema,
       requestId: id,
       draftId: id.optional(),
     })
@@ -300,18 +273,7 @@ export const localPrGuiData = {
   save_draft: localPrCommentSchema,
   discard_draft: z.strictObject({ commentId: id }),
   publish_drafts: z.strictObject({ comments: z.array(localPrCommentSchema) }),
-  session_choices: z.strictObject({
-    sessions: z.array(
-      z.strictObject({
-        target: sessionTargetSchema,
-        title: z.string(),
-        character: z.string().optional(),
-        iconPath: z.string().optional(),
-      }),
-    ),
-    hasMore: z.boolean(),
-  }),
-  post_comment: routedCommentSchema,
+  post_comment: localPrCommentSchema,
   open_comment_session: z.strictObject({}),
   open_comment_editor: z.strictObject({}),
   get_comment_editor: z.strictObject({
