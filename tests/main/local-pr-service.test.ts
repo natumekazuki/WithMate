@@ -325,15 +325,6 @@ test("Local PR displays authors and publishes drafts and replies without Session
   const g = value<"pr_get">(await f.execute("pr_get", { prId: pr.id }, "gui"));
   assert.deepEqual(
     g.comments.find(({ id }) => id === historic.id),
-    { ...historic, senderTitle: "Refactor Refresh" },
-  );
-  const saved = await f.stores.localPr.readLocalPr(
-    f.repository.repositoryId,
-    pr.id,
-    true,
-  );
-  assert.deepEqual(
-    saved?.comments.find(({ id }) => id === historic.id),
     historic,
   );
   assert.deepEqual(

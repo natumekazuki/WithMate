@@ -355,23 +355,6 @@ export class LocalPrService {
             : null,
           origin,
         );
-        if (origin === "gui") {
-          const titles = new Map<string, Promise<string | undefined>>();
-          result.comments = await Promise.all(
-            result.comments.map(async (comment) => {
-              if (comment.author.kind === "user" || comment.senderTitle?.trim())
-                return comment;
-              const key = JSON.stringify(comment.author);
-              let title = titles.get(key);
-              if (!title) {
-                title = this.commentAuthorTitle(comment.author);
-                titles.set(key, title);
-              }
-              const senderTitle = await title;
-              return senderTitle ? { ...comment, senderTitle } : comment;
-            }),
-          );
-        }
         guard();
         return {
           ok: true,
@@ -1024,7 +1007,7 @@ export class LocalPrService {
     return comment;
   }
 
-  /** 名前を取得できなくてもコメント本文の表示や保存は妨げない。 */
+  /** 名前を取得できなくてもコメント本文の保存は妨げない。 */
   private async commentAuthorTitle(
     author: LocalPrActor,
   ): Promise<string | undefined> {
