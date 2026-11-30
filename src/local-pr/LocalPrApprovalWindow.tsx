@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
-import type {
-  LocalPrApprovalReview,
-  LocalPrApprovalWindowApi,
+import {
+  LOCAL_PR_APPROVAL_BUTTON_ID,
+  type LocalPrApprovalReview,
+  type LocalPrApprovalWindowApi,
 } from "../../src-shared/local-pr/local-pr-ipc.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import "./local-pr.css";
 
-/** Main が固定した提出版を表示し、ユーザーの選択だけを返す。 */
+/** Main が固定した提出版を表示する。 */
 export function LocalPrApprovalWindow({
   api,
 }: {
@@ -21,7 +22,7 @@ export function LocalPrApprovalWindow({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
-      void api.decide(false).catch((cause) => setError(String(cause)));
+      void api.cancel().catch((cause) => setError(String(cause)));
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -59,19 +60,16 @@ export function LocalPrApprovalWindow({
             type="button"
             autoFocus
             onClick={() =>
-              void api.decide(false).catch((cause) => setError(String(cause)))
+              void api.cancel().catch((cause) => setError(String(cause)))
             }
           >
             Cancel
           </button>
           <button
+            id={LOCAL_PR_APPROVAL_BUTTON_ID}
             type="button"
             className="local-pr-primary"
             disabled={!review}
-            onClick={(event) => {
-              if (event.nativeEvent.isTrusted)
-                void api.decide(true).catch((cause) => setError(String(cause)));
-            }}
           >
             Approve
           </button>

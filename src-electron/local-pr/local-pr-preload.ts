@@ -5,6 +5,7 @@ import {
   LOCAL_PR_EXECUTE,
   LOCAL_PR_APPROVAL_REVIEW,
   LOCAL_PR_APPROVAL_WINDOW_ARG,
+  LOCAL_PR_APPROVAL_BUTTON_ID,
   LOCAL_PR_INSPECT_IMAGE,
   LOCAL_PR_PICK_ATTACHMENT,
   LOCAL_PR_READ_IMAGE_CHUNK,
@@ -13,13 +14,43 @@ import {
   type LocalPrApprovalWindowApi,
 } from "../../src-shared/local-pr/local-pr-ipc.js";
 
+declare const document: {
+  /** 実際のポインター操作やキーボード操作で発生したクリックを確認する。 */
+  addEventListener(
+    type: "click",
+    listener: (event: { isTrusted: boolean; target: unknown }) => void,
+    capture: boolean,
+  ): void;
+  /** 有効な承認ボタンを探す。 */
+  querySelector(selector: string): object | null;
+};
+
 if (process.argv.includes(LOCAL_PR_APPROVAL_WINDOW_ARG)) {
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (
+        event.isTrusted &&
+        event.target &&
+        event.target ===
+          document.querySelector(
+            `button#${LOCAL_PR_APPROVAL_BUTTON_ID}:enabled`,
+          )
+      ) {
+        void ipcRenderer
+          .invoke(LOCAL_PR_APPROVAL_REVIEW, true)
+          .catch((error) => {
+            console.error("Could not confirm Pull Request approval.", error);
+          });
+      }
+    },
+    true,
+  );
   contextBridge.exposeInMainWorld("withmateLocalPrApproval", {
     /** Main が固定した表示対象を取得する。 */
     read: () => ipcRenderer.invoke(LOCAL_PR_APPROVAL_REVIEW),
-    /** 選択結果だけを、確認窓の IPC に渡す。 */
-    decide: (confirmed) =>
-      ipcRenderer.invoke(LOCAL_PR_APPROVAL_REVIEW, confirmed),
+    /** ページからはキャンセルだけを要求できる。 */
+    cancel: () => ipcRenderer.invoke(LOCAL_PR_APPROVAL_REVIEW, false),
   } satisfies LocalPrApprovalWindowApi);
 } else {
   // 専用ウィンドウでは Session ウィンドウ向けのその他の preload 機能は不要。
