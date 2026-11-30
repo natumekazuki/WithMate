@@ -374,6 +374,14 @@ test("Local PR posts to two sessions once and restores the recorded destinations
       f.service.execute(repo, caller, origin, operation, input, title),
     /** GUI では保存されたリポジトリを選ぶ。 */
     resolveRepository: (id) => resolveLocalPrRepository(id, true),
+    /** 指定の作者だけを保存済みの Session から読み取る。 */
+    readCommentAuthorTitle: async (target) => {
+      const session = await f.stores.session.getSession(target.sessionId);
+      return session &&
+        getSessionIncarnationId(session) === target.incarnationId
+        ? session.taskTitle
+        : null;
+    },
     /** 相談先として同じ incarnation の受信セッションだけを提示する。 */
     sessionChoices: async () => ({
       ok: true,
@@ -619,6 +627,22 @@ test("Local PR posts to two sessions once and restores the recorded destinations
   assert.ok(reply.ok);
   assert.deepEqual(reply.data.author, recipient);
   assert.deepEqual(reply.data.anchor, anchor);
+  const guiView = value<"pr_get">(
+    await execute(actor, "gui", "pr_get", { prId }),
+  );
+  assert.equal(
+    guiView.comments.find((comment) => comment.id === reply.data.id)
+      ?.senderTitle,
+    "Before Review",
+  );
+  const agentView = value<"pr_get">(
+    await execute(recipient, "agent", "pr_get", { prId }),
+  );
+  assert.equal(
+    agentView.comments.find((comment) => comment.id === reply.data.id)
+      ?.senderTitle,
+    undefined,
+  );
   await writeFile(path.join(f.source, "l.txt"), "Regression test on retry\n");
   git(f.source, "commit", "-qam", "Cover failure and retry");
   const newHead = git(f.source, "rev-parse", "HEAD");
@@ -913,6 +937,15 @@ test("Local PR persists fixed comparisons and private drafts across storage rest
       kind: "renamed",
     },
   );
+  const renamed = value<"pr_diff">(
+    await f.execute("pr_diff", { ...request, path: "new name.txt" }),
+  );
+  assert.deepEqual(renamed.files, [
+    { path: "new name.txt", previousPath: "old name.txt", kind: "renamed" },
+  ]);
+  assert.match(renamed.patch!, /rename from old name\.txt/);
+  assert.match(renamed.patch!, /rename to new name\.txt/);
+  assert.match(renamed.patch!, /\+changed line 4/);
   const literal = value<"pr_diff">(
     await f.execute("pr_diff", { ...request, path: "[literal].txt" }),
   );

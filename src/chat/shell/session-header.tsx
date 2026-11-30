@@ -18,6 +18,12 @@ import type { LiveBackgroundTask } from "../../../src-shared/session/runtime-sta
 
 import type { ChatWindowModeKind } from "../../chat/chat-window-mode.js";
 import { SessionHeaderIcon } from "./session-header-icon.js";
+import {
+  SESSION_ACTION_DOCK_ID,
+  SESSION_HEADER_DOCK_ID,
+  SESSION_LEFT_PANE_ID,
+  SESSION_RIGHT_PANE_ID,
+} from "./chat-dock-splitter.js";
 import type { SessionRole } from "../../../src-shared/session/session-role.js";
 
 const SESSION_ROLE_LABELS: Record<SessionRole, string> = {
@@ -377,15 +383,6 @@ export function SessionHeaderHandle({
     </button>
   );
 }
-
-/** 右ペインの区切りボタンが操作対象として参照する ID。 */
-export const SESSION_RIGHT_PANE_ID = "session-right-pane";
-/** ファイルペインの区切りボタンが操作対象として参照する ID。 */
-export const SESSION_LEFT_PANE_ID = "session-left-pane";
-/** ヘッダーの開閉を行う区切りとドックを関連付ける ID。 */
-export const SESSION_HEADER_DOCK_ID = "session-header-dock";
-/** 下部ドックの開閉を行う区切りとドックを関連付ける ID。 */
-export const SESSION_ACTION_DOCK_ID = "session-action-dock";
 
 /** 会話列、差し替え用の作業領域、各ドックとペインを共通の配置に渡す契約。 */
 export type SessionChatScreenProps = {

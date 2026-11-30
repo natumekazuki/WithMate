@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -9,11 +11,10 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { ChatDockSplitter } from "../chat/chat-window.js";
+import { ChatDockSplitter } from "../chat/shell/chat-dock-splitter.js";
 import {
   commentThreads,
   formatAnchor,
-  isSameSession,
   unifiedReviewRows,
 } from "./local-pr-review.js";
 import {
@@ -29,18 +30,22 @@ import type {
   LocalPrOperation,
   LocalPrWindowApi,
 } from "../../src-shared/local-pr/local-pr-contract.js";
-import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import { localPrCommitSchema } from "../../src-shared/local-pr/local-pr-contract.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { ButtonContent } from "../ui/button-content.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
 import { LocalPrIcon } from "./LocalPrIcon.js";
-import {
-  LocalPrCommentBody,
-  LocalPrDescription,
-  LocalPrDescriptionEditor,
-} from "./LocalPrDescription.js";
 import "./local-pr.css";
+
+const LocalPrCommentBody = lazy(async () => ({
+  default: (await import("./LocalPrDescription.js")).LocalPrCommentBody,
+}));
+const LocalPrDescription = lazy(async () => ({
+  default: (await import("./LocalPrDescription.js")).LocalPrDescription,
+}));
+const LocalPrDescriptionEditor = lazy(async () => ({
+  default: (await import("./LocalPrDescription.js")).LocalPrDescriptionEditor,
+}));
 
 /** PR 全体の比較と、一つ前の版との差分を区別する。 */
 type Mode = "full" | "previous";
@@ -281,21 +286,6 @@ export default function LocalPrWindowApp({
   );
   const detail = useRead(selected ?? "none", detailLoad, revision);
   const pr = detail.data;
-  const agentNamesLoad = useCallback(
-    () =>
-      selected && pr
-        ? api.execute("session_choices", { prId: pr.id })
-        : Promise.resolve({
-            ok: true as const,
-            data: { sessions: [], hasMore: false },
-          }),
-    [api, selected, pr],
-  );
-  const agentNames = useRead(selected ?? "none", agentNamesLoad, revision);
-  /** 世代まで一致する送信先候補から表示名を引き、見つからなければ名前を推測しない。 */
-  const nameAgent = (target: SessionTarget) =>
-    agentNames.data?.sessions.find((item) => isSameSession(item.target, target))
-      ?.title ?? "Agent";
   const currentVersion =
     pr?.versions.find((item) => item.version === version) ??
     pr?.versions.find((item) => item.version === pr.latestVersion) ??
@@ -615,7 +605,6 @@ export default function LocalPrWindowApp({
                     revision={revision}
                     run={run}
                     busy={busy || detail.loading || !!detail.error}
-                    nameAgent={nameAgent}
                     openAnchor={(comment) => {
                       setAnchorComment(comment);
                       setVersion(comment.version);
@@ -1255,13 +1244,15 @@ function CreatePr({
           onChange={(e) => setTitle(e.target.value)}
         />
       </label>
-      <LocalPrDescriptionEditor
-        api={api}
-        text={description}
-        onChange={setDescription}
-        disabled={busy}
-        onAttachmentBusy={setAttachmentBusy}
-      />
+      <Suspense fallback={<LoadingIndicator inline label="Loading" />}>
+        <LocalPrDescriptionEditor
+          api={api}
+          text={description}
+          onChange={setDescription}
+          disabled={busy}
+          onAttachmentBusy={setAttachmentBusy}
+        />
+      </Suspense>
       <label>
         Source Branch
         <select
@@ -1632,7 +1623,6 @@ function Overview({
   run,
   busy,
   openAnchor,
-  nameAgent,
 }: {
   api: LocalPrWindowApi;
   pr: LocalPrDetail;
@@ -1641,7 +1631,6 @@ function Overview({
   run: Run;
   busy: boolean;
   openAnchor: (comment: LocalPrComment) => void;
-  nameAgent: (target: SessionTarget) => string;
 }) {
   return (
     <div className="local-pr-scroll">
@@ -1650,12 +1639,14 @@ function Overview({
           <h3 id="local-pr-description-title">Description</h3>
         </div>
         {pr.description.trim() && (
-          <LocalPrDescription
-            api={api}
-            prId={pr.id}
-            text={pr.description}
-            revision={revision}
-          />
+          <Suspense fallback={<LoadingIndicator inline label="Loading" />}>
+            <LocalPrDescription
+              api={api}
+              prId={pr.id}
+              text={pr.description}
+              revision={revision}
+            />
+          </Suspense>
         )}
       </section>
       <Conversation
@@ -1667,7 +1658,6 @@ function Overview({
         run={run}
         busy={busy}
         openAnchor={openAnchor}
-        nameAgent={nameAgent}
       />
     </div>
   );
@@ -1683,7 +1673,6 @@ function Conversation({
   run,
   busy,
   openAnchor,
-  nameAgent,
 }: {
   api: LocalPrWindowApi;
   revision: number;
@@ -1693,7 +1682,6 @@ function Conversation({
   run: Run;
   busy: boolean;
   openAnchor?: (comment: LocalPrComment) => void;
-  nameAgent?: (target: SessionTarget) => string;
 }) {
   /** 本文と作者、当時の版・位置を示し、公開済みと下書きで使える操作を分ける。 */
   function commentBody(comment: LocalPrComment, root?: LocalPrComment) {
@@ -1710,9 +1698,7 @@ function Conversation({
             <strong
               title={author.kind !== "user" ? author.sessionId : undefined}
             >
-              {author.kind === "user"
-                ? "You"
-                : comment.senderTitle || nameAgent?.(author) || "Agent"}
+              {author.kind === "user" ? "You" : comment.senderTitle || "Agent"}
             </strong>
             {recipient && (
               <>
@@ -1766,13 +1752,15 @@ function Conversation({
         {comment.draft ? (
           <p>{comment.body}</p>
         ) : (
-          <LocalPrCommentBody
-            api={api}
-            revision={revision}
-            prId={pr.id}
-            commentId={comment.id}
-            text={comment.body}
-          />
+          <Suspense fallback={<LoadingIndicator inline label="Loading" />}>
+            <LocalPrCommentBody
+              api={api}
+              revision={revision}
+              prId={pr.id}
+              commentId={comment.id}
+              text={comment.body}
+            />
+          </Suspense>
         )}
         <div className="local-pr-comment-actions">
           {!comment.draft && (

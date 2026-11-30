@@ -559,6 +559,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         ),
       /** GUI は保存済みリポジトリから操作対象を選ぶ。 */
       resolveRepository: (id) => resolveLocalPrRepository(id, true),
+      readCommentAuthorTitle: unused,
       sessionChoices: unused,
       assertDiscussionTarget: unused,
       readDiscussionReceipt: unused,

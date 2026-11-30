@@ -79,6 +79,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         replyTo: "29860628-46e6-47a7-99b5-d90906e755fd",
         anchor: null,
         body: "Historical reply without a recorded recipient.",
+        senderTitle: "Historical Author",
       },
       {
         id: "29860628-46e6-47a7-99b5-d90906e755fd",
@@ -145,6 +146,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const listeners = new Set<() => void>();
   let fail = false;
   let reads = 0;
+  let sessionChoiceReads = 0;
   const merges: unknown[] = [];
   const submissions: Array<LocalPrInput<"pr_submit">> = [];
   let sourceCommit = sha;
@@ -217,6 +219,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         },
       };
     if (operation === "session_choices") {
+      sessionChoiceReads += 1;
       const request = input as { query?: string; offset?: number };
       const entries = Array.from({ length: 51 }, (_, index) => ({
         target: { ...author, sessionId: `agent-${index}` },
@@ -295,6 +298,14 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     await act(async () => {
       items.forEach((item) => item.click());
     });
+    // Overview の Markdown が遅延読み込みされた後に、実際の見出しを確認する。
+    for (
+      let attempt = 0;
+      attempt < 100 && !first.querySelector(".local-pr-description h3");
+      attempt += 1
+    ) {
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
     assert.equal(reads, 2);
     const repoFilter = first.querySelector<HTMLSelectElement>(
       "select[aria-label='Repository']",
@@ -415,7 +426,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       "#local-pr-comment-b223353a-63a0-4d68-802b-a57d12044f6e .local-pr-comment-route",
     );
     assert.ok(historicalReply);
-    assert.doesNotMatch(historicalReply.textContent ?? "", /→/);
+    assert.equal(historicalReply.textContent, "Historical Author");
     fail = true;
     await act(async () => {
       listeners.forEach((listener) => listener());
@@ -463,6 +474,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       dom.window.dispatchEvent(new dom.window.Event("focus"));
     });
     assert.equal(reads, 6);
+    assert.equal(sessionChoiceReads, 0);
     assert.doesNotMatch(first.textContent ?? "", /Read failed/);
     const reload = first.querySelector<HTMLButtonElement>(
       "button[aria-label='Reload Pull Requests']",

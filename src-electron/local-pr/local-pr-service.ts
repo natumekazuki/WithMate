@@ -22,8 +22,8 @@ import {
   StorageWorkerRemoteError,
 } from "../storage/storage-worker-client.js";
 import {
+  createLocalPrDiffReader,
   localPrVersion,
-  readLocalPrDiff,
   validateLocalPrAnchor,
 } from "./local-pr-diff.js";
 import {
@@ -247,6 +247,7 @@ function storeWriteError(error: unknown): LocalPrError {
 /** Main が管理するリポジトリレビューと、全呼び出し元で共通の GUI 承認条件。 */
 export class LocalPrService {
   private readonly queues = new Map<string, Promise<void>>();
+  private readonly readDiff = createLocalPrDiffReader();
 
   /** 要求ごとにストアの所有者を捕捉し、キューでの待機中に暗黙に切り替えない。 */
   constructor(private readonly deps: LocalPrServiceDeps) {}
@@ -342,7 +343,7 @@ export class LocalPrService {
               "PR_REPOSITORY_UNAVAILABLE",
               "The saved Git repository is unavailable.",
             );
-          const diff = await readLocalPrDiff(
+          const diff = await this.readDiff(
             root,
             record.versions,
             request.input,
@@ -996,6 +997,7 @@ export class LocalPrService {
     } else if (anchor && !prior) {
       // 返信や編集の位置は、元のコメントを作成したときに検証済み。
       await validateLocalPrAnchor(
+        this.readDiff,
         ctx.repository.root,
         record.versions,
         record.summary.id,
