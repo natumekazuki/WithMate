@@ -124,10 +124,18 @@ export function useSessionTurnInput(input: {
               }
             : {}),
         };
+        const offset = captured.draft.length;
         let keptSentPrefix = true;
-        stopWatchingDraft = registry.subscribe(owner, () => {
-          // 一度消した本文は、その後の入力が同じ書き出しでも送信済み部分ではない。
-          if (!registry.get(owner).draft.startsWith(captured.draft))
+        let previousDraft = captured.draft;
+        let editedDraft = false;
+        stopWatchingDraft = registry.subscribe(owner, (editStart) => {
+          const { draft } = registry.get(owner);
+          editedDraft ||= draft !== previousDraft;
+          previousDraft = draft;
+          if (
+            (editStart !== undefined && editStart < offset) ||
+            !draft.startsWith(captured.draft)
+          )
             keptSentPrefix = false;
         });
         const result = submission
@@ -145,12 +153,7 @@ export function useSessionTurnInput(input: {
         if (latest.revision === captured.revision) {
           if (submission) submission.clear();
           else registry.clearIfRevision(owner, captured.revision);
-        } else if (
-          keptSentPrefix &&
-          latest.draft.length > captured.draft.length
-        ) {
-          // 送信した本文がそのまま先頭にあり、後ろだけ増えた場合は追記を残す。
-          const offset = captured.draft.length;
+        } else if (editedDraft && keptSentPrefix) {
           const remaining = latest.draft.slice(offset);
           const selection = {
             start: Math.max(0, latest.selection.start - offset),

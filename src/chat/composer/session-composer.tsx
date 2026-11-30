@@ -317,6 +317,17 @@ export function SessionComposerExpanded({
   const displayedDraft = composerController
     ? composerControllerState.draft
     : draft;
+  const draftEditStart = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    const textarea = composerTextareaRef.current;
+    if (!textarea) return;
+    /** ブラウザーが置換後のカーソルへ動かす前に、編集の開始位置を控える。 */
+    const captureEditStart = () => {
+      draftEditStart.current = textarea.selectionStart;
+    };
+    textarea.addEventListener("beforeinput", captureEditStart);
+    return () => textarea.removeEventListener("beforeinput", captureEditStart);
+  }, [composerTextareaRef]);
   const composerFrozen = composerController?.registry.isFrozen === true;
   const composerSaveFailed = composerControllerState.saveState === "error";
   const canQueueTurn = !!queuedTurnEdit || (isRunning && !!onQueueTurn);
@@ -745,12 +756,17 @@ export function SessionComposerExpanded({
             data-shortcut-scope="composer"
             value={displayedDraft}
             placeholder={placeholder}
-            onChange={(event) =>
-              onDraftChange(
-                event.target.value,
-                event.target.selectionStart ?? event.target.value.length,
-              )
-            }
+            onChange={(event) => {
+              const { value, selectionStart } = event.currentTarget;
+              if (draftEditStart.current !== undefined) {
+                composerController?.registry.notifyDraftEdit(
+                  controllerOwner,
+                  Math.min(draftEditStart.current, selectionStart),
+                );
+                draftEditStart.current = undefined;
+              }
+              onDraftChange(value, selectionStart);
+            }}
             onFocus={onDraftFocus}
             onKeyDown={onDraftKeyDown}
             onPaste={onDraftPaste}

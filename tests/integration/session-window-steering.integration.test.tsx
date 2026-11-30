@@ -311,9 +311,15 @@ test(
         dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
       ).find((item) => item.textContent?.trim() === text)!;
     /** Composer に入力イベントを送り、選択中の会話の下書きを編集する。 */
-    const draft = async (value: string) =>
+    const draft = async (value: string, selectionStart?: number) =>
       act(async () => {
         const field = textarea();
+        if (selectionStart !== undefined) {
+          field.setSelectionRange(selectionStart, field.value.length);
+          field.dispatchEvent(
+            new dom.window.InputEvent("beforeinput", { bubbles: true }),
+          );
+        }
         Object.getOwnPropertyDescriptor(
           dom.window.HTMLTextAreaElement.prototype,
           "value",
@@ -439,20 +445,35 @@ test(
       assert.equal(textarea().value, "");
       await draft("sent part");
       await sendInput();
-      await draft("sent part plus a continuation");
+      await draft("sent part plus a continuation", "sent part".length);
       await act(async () => {
         accept();
       });
       assert.equal(calls.at(-1)!.request.userMessage, "sent part");
       assert.equal(textarea().value, " plus a continuation");
+      await draft("sent part");
+      await sendInput();
+      await draft("sent part plus a continuation", "sent part".length);
+      await draft("sent part", "sent part".length);
+      await act(async () => {
+        accept();
+      });
+      assert.equal(textarea().value, "");
       await draft("確認");
       await sendInput();
       await draft("");
-      await draft("確認事項をまとめて");
+      await draft("確認事項をまとめて", 0);
       await act(async () => {
         accept();
       });
       assert.equal(calls.at(-1)!.request.userMessage, "確認");
+      assert.equal(textarea().value, "確認事項をまとめて");
+      await draft("確認");
+      await sendInput();
+      await draft("確認事項をまとめて", 0);
+      await act(async () => {
+        accept();
+      });
       assert.equal(textarea().value, "確認事項をまとめて");
       await emit("benchmark-main", true, "requested");
       await draft("input while canceling");
@@ -511,7 +532,10 @@ test(
       await sendInput();
       const acceptedInputRevision =
         calls.at(-1)!.request.auxiliaryDraftDurableRevision!;
-      await draft("auxiliary next input plus a continuation");
+      await draft(
+        "auxiliary next input plus a continuation",
+        "auxiliary next input".length,
+      );
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 250));
       });
@@ -529,10 +553,20 @@ test(
       assert.ok(
         records.get(auxiliaryId)!.durableRevision > acceptedInputRevision,
       );
+      await draft("sent part");
+      await sendInput();
+      await draft("sent part plus a continuation", "sent part".length);
+      await draft("sent part", "sent part".length);
+      await act(async () => {
+        accept();
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      });
+      assert.equal(textarea().value, "");
+      assert.equal(records.get(auxiliaryId)!.text, "");
+
       await draft("確認");
       await sendInput();
-      await draft("");
-      await draft("確認事項をまとめて");
+      await draft("確認事項をまとめて", 0);
       await act(async () => {
         accept();
         await new Promise((resolve) => setTimeout(resolve, 250));
