@@ -132,8 +132,31 @@ export function useSessionTurnInput(input: {
           throw new Error("Input acceptance could not be confirmed.");
         target.onAccepted?.();
         if (!target.isCurrentOwner()) return;
-        if (submission) submission.clear();
-        else registry.clearIfRevision(owner, captured.revision);
+        const latest = registry.get(owner);
+        if (latest.revision === captured.revision) {
+          if (submission) submission.clear();
+          else registry.clearIfRevision(owner, captured.revision);
+        } else if (
+          latest.draft.length > captured.draft.length &&
+          latest.draft.startsWith(captured.draft)
+        ) {
+          // 送信した本文がそのまま先頭にあり、後ろだけ増えた場合は追記を残す。
+          const offset = captured.draft.length;
+          const remaining = latest.draft.slice(offset);
+          const selection = {
+            start: Math.max(0, latest.selection.start - offset),
+            end: Math.max(0, latest.selection.end - offset),
+          };
+          if (target.auxiliarySession) {
+            await input.drafts.changeDraft(
+              target.auxiliarySession,
+              remaining,
+              selection.start,
+            );
+          } else {
+            registry.setDraft(owner, remaining, selection);
+          }
+        }
         await submission?.reload().catch(() => undefined);
       } catch (error) {
         await submission?.reload().catch(() => undefined);

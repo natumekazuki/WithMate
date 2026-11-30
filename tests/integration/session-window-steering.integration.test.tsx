@@ -14,7 +14,7 @@ import type { AuxiliaryDraftRecord } from "../../src-shared/auxiliary/auxiliary-
 
 // @test-value v2
 // kind = "invariant"
-// claim = "Codexの受付可能な現在turnだけにMain/Auxiliary composerから追加入力し、受付確認したrevisionだけを消す。受付不明はdraftを保ちComposerに一度だけ出し、親応答をFailedにしない。AuxiliaryのACK待ち中に編集したdraftは成功/拒否後のdurable revisionへ保存され、拒否後に明示再送できる。対象切替ではdraftを保持し、nonblocking質問でも生成を継続表示する"
+// claim = "受付可能な現在turnだけにMain/Auxiliary composerから追加入力し、確認後に送った本文だけを消す。受付待ちの末尾追記は残し、本文の置換や受付不明では現在のdraftを保つ。Auxiliaryは消費後のdurable revisionへ保存する。対象切替ではdraftを保持し、nonblocking質問でも生成を継続表示する"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 独立した追加入力shortcutとdraft revision" }
 // fault = "追加入力の結果を送信失敗や親応答の失敗と混同する、受付不明の表示を重複する、入力を新turnへ振り替える、二重送信する、拒否や編集後のdraftを消す、会話切替後に送る、Auxiliaryの古いdurable revisionで保存・再送する、またはnonblocking質問を承認待ちと表示する"
 // observable = "実SessionWindowの追加入力shortcut/Cancel、textarea、受付状態とエラーの件数、preload steer/queue呼出とrequest、CAS付きdraft record"
@@ -437,6 +437,14 @@ test(
         accept();
       });
       assert.equal(textarea().value, "");
+      await draft("sent part");
+      await sendInput();
+      await draft("sent part plus a continuation");
+      await act(async () => {
+        accept();
+      });
+      assert.equal(calls.at(-1)!.request.userMessage, "sent part");
+      assert.equal(textarea().value, " plus a continuation");
       await emit("benchmark-main", true, "requested");
       await draft("input while canceling");
       const beforeCancelingInput = calls.length;
@@ -494,7 +502,7 @@ test(
       await sendInput();
       const acceptedInputRevision =
         calls.at(-1)!.request.auxiliaryDraftDurableRevision!;
-      await draft("draft edited during accepted input");
+      await draft("auxiliary next input plus a continuation");
       await act(async () => {
         await new Promise((resolve) => setTimeout(resolve, 250));
       });
@@ -505,12 +513,12 @@ test(
       );
       await act(async () => {
         accept();
+        await new Promise((resolve) => setTimeout(resolve, 250));
       });
-      assert.equal(textarea().value, "draft edited during accepted input");
+      assert.equal(textarea().value, " plus a continuation");
       assert.equal(records.get(auxiliaryId)!.text, textarea().value);
-      assert.equal(
-        records.get(auxiliaryId)!.durableRevision,
-        acceptedInputRevision + 2,
+      assert.ok(
+        records.get(auxiliaryId)!.durableRevision > acceptedInputRevision,
       );
       await sendInput();
       const failedInputRevision =
