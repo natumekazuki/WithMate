@@ -79,6 +79,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         replyTo: "29860628-46e6-47a7-99b5-d90906e755fd",
         anchor: null,
         body: "Historical reply without a recorded recipient.",
+        senderTitle: "Historical Author",
       },
       {
         id: "29860628-46e6-47a7-99b5-d90906e755fd",
@@ -224,29 +225,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           headBranch: detail.sourceBranch,
         },
       };
-    if (operation === "session_choices") {
-      const request = input as { query?: string; offset?: number };
-      const entries = Array.from({ length: 51 }, (_, index) => ({
-        target: { ...author, sessionId: `agent-${index}` },
-        title: `Session ${index}`,
-        character: `Character ${index}`,
-        iconPath:
-          "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E",
-      })).filter((entry) =>
-        `${entry.title} ${entry.character}`
-          .toLowerCase()
-          .includes((request.query ?? "").toLowerCase()),
-      );
-      const offset = request.offset ?? 0;
-      return {
-        ok: true,
-        data: {
-          sessions: entries.slice(offset, offset + 50),
-          hasMore: entries.length > offset + 50,
-        },
-      };
-    }
-    return { ok: true, data: { sessions: [], hasMore: false } };
+    assert.fail(`Unexpected Local PR renderer operation: ${operation}`);
   };
   const api: LocalPrWindowApi = {
     execute: execute as unknown as LocalPrWindowApi["execute"],
@@ -303,6 +282,14 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     await act(async () => {
       items.forEach((item) => item.click());
     });
+    // Overview の Markdown が遅延読み込みされた後に、実際の見出しを確認する。
+    for (
+      let attempt = 0;
+      attempt < 100 && !first.querySelector(".local-pr-description h3");
+      attempt += 1
+    ) {
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
     assert.equal(reads, 2);
     const repoFilter = first.querySelector<HTMLSelectElement>(
       "select[aria-label='Repository']",
@@ -423,7 +410,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       "#local-pr-comment-b223353a-63a0-4d68-802b-a57d12044f6e .local-pr-comment-route",
     );
     assert.ok(historicalReply);
-    assert.doesNotMatch(historicalReply.textContent ?? "", /→/);
+    assert.equal(historicalReply.textContent, "Historical Author");
     fail = true;
     await act(async () => {
       listeners.forEach((listener) => listener());
@@ -512,9 +499,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     assert.ok(finishMerge);
     await act(async () => finishMerge?.());
     assert.equal(merge.getAttribute("aria-busy"), "false");
-    assert.deepEqual(merges, [
-      { prId: detail.id, version: 1, headCommit: sha, targetCommit: sha },
-    ]);
+    assert.deepEqual(merges, [{ prId: detail.id, version: 1 }]);
     assert.doesNotMatch(first.textContent ?? "", /Confirm Merge/);
     detail.currentTargetCommit = "c".repeat(40);
     await act(async () => listeners.forEach((listener) => listener()));

@@ -1,4 +1,3 @@
-import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { LocalPrComment } from "../../src-shared/local-pr/local-pr-contract.js";
 import {
   parseUnifiedDiff,
@@ -61,19 +60,6 @@ export function unifiedReviewRows(patch: string): UnifiedDiffDisplayRow[] {
       ? row.patchLineIndex
       : (row.leftPatchLineIndex ?? row.rightPatchLineIndex ?? 0);
   return rows.sort((left, right) => position(left) - position(right));
-}
-
-/** 種別と ID・世代を比較し、Auxiliary では所有元 Main の ID と世代も一致する必要がある。 */
-export function isSameSession(a: SessionTarget, b: SessionTarget): boolean {
-  return (
-    a.sessionId === b.sessionId &&
-    a.incarnationId === b.incarnationId &&
-    (a.kind === "main"
-      ? b.kind === "main"
-      : b.kind === "auxiliary" &&
-        a.mainSessionId === b.mainSessionId &&
-        a.mainIncarnationId === b.mainIncarnationId)
-  );
 }
 
 /** 返信を辿れる最上位コメントごとにまとめ、参照欠落や循環では追跡を止める。 */

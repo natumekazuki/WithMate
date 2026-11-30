@@ -26,10 +26,7 @@ import { getSessionAgentRuntimeOperations } from "../../src-shared/session/sessi
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { fixtureSessionManagementScope } from "../main/fixtures/session-management-scope.js";
 import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
-import {
-  resolveLocalPrRepository,
-  type LocalPrRepository,
-} from "../../src-electron/local-pr/local-pr-git.js";
+import type { LocalPrRepository } from "../../src-electron/local-pr/local-pr-git.js";
 import {
   LocalPrService,
   type LocalPrChangeEvent,
@@ -42,8 +39,6 @@ const bundledCli = fileURLToPath(
 );
 const prId = "11111111-1111-4111-8111-111111111111";
 const runId = "22222222-2222-4222-8222-222222222222";
-const headCommit = "a".repeat(40),
-  targetCommit = "b".repeat(40);
 
 /** CI や Session のない使い捨て Git fixture を作り、比較に使うローカルの commit を返す。 */
 async function createRepository(directory: string) {
@@ -74,7 +69,9 @@ async function createRepository(directory: string) {
   await git("switch", "-qc", "topic");
   await writeFile(join(directory, "example.txt"), "after\n");
   await git("commit", "-qam", "Review");
-  return git("rev-parse", "HEAD");
+  const head = await git("rev-parse", "HEAD");
+  await git("switch", "-q", "main");
+  return { head, git };
 }
 
 /** 実際の公開通信経路は、コメントの対象を維持し、Workspace と Turn を厳密に照合する認証や共通のマージ判定を迂回しない。 */
@@ -82,7 +79,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
   const toolPrefix = providerId === "antigravity" ? "session_" : "session.";
   const directory = await mkdtemp(join(tmpdir(), "withmate-pr-transport-"));
   const workspacePath = join(directory, "session-workspace");
-  await mkdir(workspacePath);
+  if (providerId === "antigravity") await createRepository(workspacePath);
+  else await mkdir(workspacePath);
   const registryDirectoryPath = join(directory, "runtime-registry");
   const actor = {
     kind: "auxiliary",
@@ -157,9 +155,6 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     readExecution: unused,
   });
   const operations: string[] = [];
-  const observedRecipients: Array<
-    ReturnType<typeof localPrAgentInput.pr_comment.parse>["recipient"]
-  > = [];
   let beforeEffect: (() => Promise<void>) | undefined;
   let globalApp: LocalPrApplication<LocalPrRepository> | undefined;
   let worker: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
@@ -168,8 +163,6 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     async execute(operation, input, context) {
       assert.deepEqual(context.actor, actor);
       assert.equal(context.workspacePath, workspacePath);
-      assert.equal(context.providerId, providerId);
-      assert.deepEqual(context.executionOptions, executionOptions);
       if (globalApp)
         return globalApp.execute(
           null,
@@ -193,9 +186,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       let value: unknown;
       // アプリケーションと同様に送信されたアンカーを応答へ反映し、両クライアントが往復でアンカーを保持することを確認する。
       if (operation === "pr_comment") {
-        const { anchor, version, body, replyTo, recipient } =
+        const { anchor, version, body, replyTo } =
           localPrAgentInput.pr_comment.parse(input);
-        observedRecipients.push(recipient);
         value = {
           id: runId,
           version,
@@ -354,7 +346,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       ["pr_list", {}, { ok: true, data: { entries: [], hasMore: false } }],
       [
         "pr_merge",
-        { prId, version: 1, headCommit, targetCommit },
+        { prId, version: 1 },
         {
           ok: false,
           code: "LOCAL_PR_APPROVAL_REQUIRED",
@@ -390,40 +382,15 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       assert.deepEqual(command.value.data.anchor, anchor ?? null);
       assert.deepEqual(tool.structuredContent, command.value);
     }
-    // 両方の公開入口が旧コメントを維持しつつ、明示した宛先と再試行 ID を受け付ける。
-    const explicitRecipients = [
-      { kind: "user" },
-      {
+    const ambiguous = {
+      ...comment,
+      recipient: {
         kind: "session",
         target: {
           kind: "main",
           sessionId: "parent",
           incarnationId: "parent-v1",
         },
-        model: "test",
-        reasoningEffort: "",
-      },
-    ];
-    for (const recipient of explicitRecipients) {
-      const arguments_ = { ...comment, recipient, requestId: runId };
-      const command = await cli("pr-comment", arguments_);
-      const tool = await client.callTool({
-        name: `${toolPrefix}pr_comment`,
-        arguments: arguments_,
-      });
-      assert.equal(command.exit, 0);
-      assert.deepEqual(tool.structuredContent, command.value);
-      assert.equal(command.value.data.recipient, undefined);
-    }
-    assert.deepEqual(
-      observedRecipients.slice(-4),
-      explicitRecipients.flatMap((recipient) => [recipient, recipient]),
-    );
-    const ambiguous = {
-      ...comment,
-      recipient: {
-        kind: "session",
-        target: { kind: "main", sessionId: "parent" },
       },
       requestId: runId,
     };
@@ -506,7 +473,6 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "SESSION_BINDING_INVALID",
     );
     for (const changed of [
-      { workspacePath: directory },
       { incarnationId: "aux-replaced" },
       { mainIncarnationId: "main-replaced" },
     ]) {
@@ -526,10 +492,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     // 有効な公開経路と実ストレージをつなぐ。Session が保存側に存在しなくても PR の入力 repo を選べる。
     const repoA = join(directory, "repo-a");
     const repoB = join(directory, "repo-b");
-    const [headA, headB] = await Promise.all([
-      createRepository(repoA),
-      createRepository(repoB),
-    ]);
+    const [{ head: headA, git: gitA }, { head: headB, git: gitB }] =
+      await Promise.all([createRepository(repoA), createRepository(repoB)]);
     worker = createV6StorageWorkerBundle({
       dbPath: join(directory, APP_DATABASE_V6_FILENAME),
       userDataPath: directory,
@@ -547,22 +511,10 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       },
     });
     globalApp = new LocalPrApplication({
-      /** PR 作成・一覧・差分は実際の主要サービスへ渡す。 */
-      core: (repository, originActor, origin, operation, input, dispatch) =>
-        core.execute(
-          repository,
-          originActor,
-          origin,
-          operation,
-          input,
-          dispatch,
-        ),
-      /** GUI は保存済みリポジトリから操作対象を選ぶ。 */
-      resolveRepository: (id) => resolveLocalPrRepository(id, true),
-      sessionChoices: unused,
-      assertDiscussionTarget: unused,
-      readDiscussionReceipt: unused,
-      sendDiscussion: unused,
+      readCommentAuthorTitle: unused,
+      /** 公開通信の操作を実ストレージと Git につなぐ。 */
+      core: (repository, originActor, origin, operation, input) =>
+        core.execute(repository, originActor, origin, operation, input),
       openDiscussionTarget: unused,
     });
     const original = saved;
@@ -661,6 +613,30 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       headCommit: headA,
       targetCommit: guiRead.data.versions[0].targetCommit,
     };
+    const mergeRequest = { prId: pair.prId, version: pair.version };
+    saved = { ...original, workspacePath: directory };
+    /** PR 作成と同じ実ランタイムへ、MCP からマージを要求する。 */
+    const callMergeTool = (arguments_: Record<string, unknown>) =>
+      client.callTool({
+        name: `${toolPrefix}pr_merge`,
+        arguments: arguments_,
+      });
+    /** 拒否理由と副作用なしの応答が、両入口で一致することを確認する。 */
+    const assertMergeRejected = async (
+      request: Record<string, unknown>,
+      code: string,
+      exit = 1,
+    ) => {
+      const command = await cli("pr-merge", request);
+      const tool = await callMergeTool(request);
+      assert.equal(command.exit, exit, JSON.stringify(command.value));
+      assert.equal(command.value.code, code);
+      assert.equal(command.value.effect, "none");
+      assert.equal(tool.isError, true);
+      assert.deepEqual(tool.structuredContent, command.value);
+    };
+    await assertMergeRejected(pair, "SESSION_INVALID_REQUEST", 2);
+    await assertMergeRejected(mergeRequest, "APPROVAL_REQUIRED");
     const forbidden = await globalApp.execute(
       null,
       actor,
@@ -682,6 +658,104 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.equal(approved.data.repositoryId, repositoryId);
     assert.equal(approved.data.approval?.headCommit, headA);
     assert.deepEqual(changes, ["created", "created", "created", "updated"]);
+    await assertMergeRejected(
+      { ...mergeRequest, version: 2 },
+      "VERSION_CHANGED",
+    );
+    const revoked = await globalApp.execute(
+      null,
+      { kind: "user" },
+      "gui",
+      "revoke",
+      pair,
+      () => {},
+    );
+    assert.ok(revoked.ok && revoked.data.approval === null);
+    await assertMergeRejected(mergeRequest, "APPROVAL_REQUIRED");
+    assert.equal(await gitA("rev-parse", "HEAD"), pair.targetCommit);
+    assert.ok(
+      (
+        await globalApp.execute(
+          null,
+          { kind: "user" },
+          "gui",
+          "approve",
+          pair,
+          () => {},
+        )
+      ).ok,
+    );
+    const merged =
+      providerId === "codex"
+        ? (await cli("pr-merge", mergeRequest)).value
+        : (await callMergeTool(mergeRequest)).structuredContent;
+    assert.equal(merged.ok, true, JSON.stringify(merged));
+    assert.equal(merged.data.state, "merged");
+    assert.equal(await gitA("rev-parse", "HEAD"), merged.data.mergedCommit);
+    assert.equal(await gitA("show", "HEAD:example.txt"), "after");
+
+    const prIdB = secondPr.data.id;
+    await gitB("switch", "-q", "topic");
+    await writeFile(join(repoB, "example.txt"), "updated\n");
+    await gitB("commit", "-qam", "Update review");
+    const v2Head = await gitB("rev-parse", "HEAD");
+    await gitB("switch", "-q", "main");
+    const submit = await cli("pr-submit", {
+      prId: prIdB,
+      expectedVersion: 1,
+      headCommit: v2Head,
+    });
+    assert.equal(submit.exit, 0, JSON.stringify(submit.value));
+    assert.equal(submit.value.data.latestVersion, 2);
+    await assertMergeRejected({ prId: prIdB, version: 1 }, "VERSION_CHANGED");
+    assert.ok(
+      (
+        await globalApp.execute(
+          null,
+          { kind: "user" },
+          "gui",
+          "approve",
+          {
+            prId: prIdB,
+            version: 2,
+            headCommit: v2Head,
+            targetCommit: submit.value.data.versions[1].targetCommit,
+          },
+          () => {},
+        )
+      ).ok,
+    );
+    await gitB("commit", "--allow-empty", "-qm", "Advance target");
+    const advanced = await gitB("rev-parse", "HEAD");
+    await assertMergeRejected({ prId: prIdB, version: 2 }, "TARGET_CHANGED");
+    assert.equal(await gitB("rev-parse", "HEAD"), advanced);
+
+    const commented = await client.callTool({
+      name: `${toolPrefix}pr_comment`,
+      arguments: {
+        prId: prIdB,
+        version: 2,
+        body: "Reviewed from another workspace.",
+      },
+    });
+    assert.equal(
+      commented.isError,
+      undefined,
+      JSON.stringify(commented.structuredContent),
+    );
+    const closed = await client.callTool({
+      name: `${toolPrefix}pr_close`,
+      arguments: { prId: prIdB, version: 2 },
+    });
+    assert.equal(
+      closed.isError,
+      undefined,
+      JSON.stringify(closed.structuredContent),
+    );
+    assert.equal(
+      (await cli("pr-get", { prId: prIdB })).value.data.state,
+      "closed",
+    );
     globalApp = undefined;
     saved = original;
 
@@ -712,7 +786,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "pr_list",
       "pr_merge",
       "pr_merge",
-      ...Array<string>(10).fill("pr_comment"),
+      ...Array<string>(6).fill("pr_comment"),
     ]);
   } finally {
     await client.close();

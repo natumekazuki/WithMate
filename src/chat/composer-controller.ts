@@ -48,7 +48,7 @@ export type ComposerDraftCapture = Pick<
 >;
 
 /** 対象のスナップショットが更新されたことを購読側へ知らせる。 */
-type Listener = () => void;
+type Listener = (editStart?: number) => void;
 /** 編集状態と、その編集対象を監視する購読者の集合。 */
 type Entry = ComposerControllerState & {
   listeners: Set<Listener>;
@@ -146,6 +146,12 @@ export class ComposerControllerRegistry {
     const entry = this.get(owner, initialDraft) as Entry;
     entry.listeners.add(listener);
     return () => entry.listeners.delete(listener);
+  }
+
+  /** 入力操作が本文のどこから変更したかを、その対象の購読者に知らせる。 */
+  notifyDraftEdit(owner: ComposerOwner, start: number): void {
+    const entry = this.get(owner) as Entry;
+    entry.listeners.forEach((listener) => listener(start));
   }
 
   /** 購読者の集合を保ったままスナップショットを複製し、適用後の状態を通知する。 */

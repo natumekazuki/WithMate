@@ -326,10 +326,7 @@ import { registerSessionCrewHandlers } from "./ipc/session-crew.js";
 import { assertOwningSessionWindowSender } from "./ipc/shared.js";
 import { registerCoordinationHandlers } from "./ipc/coordination.js";
 import { CoordinationApplicationService } from "./coordination/coordination-application-service.js";
-import {
-  LocalPrApplication,
-  failure as localPrFailure,
-} from "./local-pr/local-pr-application.js";
+import { LocalPrApplication } from "./local-pr/local-pr-application.js";
 import {
   LocalPrService,
   resolveLocalPrRepository,
@@ -343,16 +340,8 @@ import {
   registerHomeLocalPrHandlers,
   notifyHomeLocalPrChanged,
 } from "./ipc/home-local-pr.js";
-import {
-  enqueueLocalPrDiscussion,
-  openLocalPrDiscussionWindow,
-} from "./local-pr/local-pr-session-bridge.js";
+import { openLocalPrDiscussionWindow } from "./local-pr/local-pr-session-bridge.js";
 import { saveLocalPrClipboardImage } from "./local-pr/local-pr-attachments.js";
-import type {
-  LocalPrInput,
-  LocalPrResult,
-} from "../src-shared/local-pr/local-pr-contract.js";
-import { isGlobalLocalPrOperation } from "../src-shared/local-pr/local-pr-agent-operations.js";
 import type { SessionTarget } from "../src-shared/session/session-target.js";
 import { ChildSessionCreationRejectedError } from "./session/session-storage-errors.js";
 import { MainStoreContext } from "./app/main-store-context.js";
@@ -489,12 +478,13 @@ const sessionFileTreeContextMenuService = new SessionFileTreeContextMenuService(
   },
 );
 const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
-  /** 一覧の Session ID に対応する Window が現在開いているかを返す。 */
-  isSessionWindowOpen: (sessionId) =>
-    requireSessionWindowBridge().getWindow(sessionId) !== null,
-  /** Session Window に通常の終了手順と同じ確認経路で閉じるよう要求する。 */
-  requestCloseSessionWindow: (sessionId) =>
-    requireMainWindowFacade().requestCloseSessionWindow(sessionId),
+  /** 選択時に Window がなければ監視だけを解除し、両方の Monitor へ再取得を通知する。 */
+  closeMonitorSession: async (sessionId) => {
+    const result =
+      await requireSessionWindowBridge().closeSessionFromMonitor(sessionId);
+    if (result === "hidden") broadcastSessions([sessionId], false);
+    return result !== "dismissed";
+  },
   /** 表示用の Session 概要からタイトルを取得し、見つからなければ null を返す。 */
   readSessionTitle: async (sessionId) =>
     (await getDisplaySessionSummary(sessionId))?.taskTitle ?? null,
@@ -1202,6 +1192,8 @@ function getLocalPrStore() {
 const localPrCore = new LocalPrService({
   getActiveOwner: getLocalPrStorageOwner,
   getStore: getLocalPrStore,
+  /** 保存された投稿者だけを参照し、宛先やWorkspaceから名前を推定しない。 */
+  readCommentAuthorTitle: readLocalPrCommentAuthorTitle,
   /** 共通の保存確定イベントを PR Window・通知・Home のそれぞれへ渡す。 */
   onChanged: (repositoryId, event) => {
     homeLocalPrOverview.invalidate();
@@ -1243,168 +1235,37 @@ async function readLocalPrSession(
     : null;
 }
 
-/** 通常の PR ツールで同じリポジトリを扱える、有効な保存済み Session だけを候補にする。 */
-async function chooseLocalPrSessions(
-  repository: LocalPrRepository,
-  input: LocalPrInput<"session_choices">,
-): Promise<LocalPrResult<"session_choices">> {
-  const owner =
-    requireActivePersistentStoreOwnerForFactory("PR Session choices");
-  const mains = await owner.sessionStorage.listSessionSummaries();
-  const query = input.query?.trim().toLowerCase() ?? "";
-  const active = mains.filter(
-    (session) =>
-      session.sessionKind === "default" && session.accessMode === "active",
-  );
-  const parents = new Map(active.map((session) => [session.id, session]));
-  const candidates: Array<{
-    workspacePath: string;
-    target: SessionTarget;
-    title: string;
-    character: string;
-    iconPath: string;
-  }> = [];
-  for (const main of active) {
-    if (`${main.taskTitle} ${main.character}`.toLowerCase().includes(query))
-      candidates.push({
-        workspacePath: main.workspacePath,
-        title: main.taskTitle,
-        character: main.character,
-        iconPath: main.characterIconPath,
-        target: {
-          kind: "main",
-          sessionId: main.id,
-          incarnationId: getSessionIncarnationId(main),
-        },
-      });
+/** PR のコメント作者を保存 ID と世代で確認し、当該 Session の名前だけを読む。 */
+async function readLocalPrCommentAuthorTitle(
+  target: SessionTarget,
+): Promise<string | null> {
+  if (target.kind === "main") {
+    return (await readLocalPrSession(target))?.taskTitle ?? null;
   }
-  // 保存済み Session が数千件ある場合でも、SQLite に渡すパラメーター数を制限する。
-  const auxiliaries = [];
-  for (let start = 0; start < active.length; start += 500) {
-    auxiliaries.push(
-      ...(await requireAuxiliarySessionService().listAuxiliarySessionSummaries(
-        active.slice(start, start + 500).map((session) => session.id),
-      )),
-    );
-  }
-  for (const auxiliary of auxiliaries) {
-    const parent = parents.get(auxiliary.parentSessionId);
-    if (
-      parent &&
-      `${parent.taskTitle} / ${auxiliary.title} ${auxiliary.character ?? parent.character}`
-        .toLowerCase()
-        .includes(query)
-    )
-      candidates.push({
-        workspacePath: parent.workspacePath,
-        title: `${parent.taskTitle.trim() || "Untitled"} / ${auxiliary.title.trim() || "Untitled"}`,
-        character: auxiliary.character ?? parent.character,
-        iconPath: auxiliary.characterIconPath ?? parent.characterIconPath,
-        target: {
-          kind: "auxiliary",
-          sessionId: auxiliary.id,
-          incarnationId: auxiliary.createdAt,
-          mainSessionId: parent.id,
-          mainIncarnationId: getSessionIncarnationId(parent),
-        },
-      });
-  }
-  /** 優先表示の対象を判定する。Auxiliary では親の ID と incarnation も一致条件に含める。 */
-  const isPreferred = (target: SessionTarget) =>
-    target.kind === input.preferred?.kind &&
-    target.sessionId === input.preferred.sessionId &&
-    target.incarnationId === input.preferred.incarnationId &&
-    (target.kind === "main" ||
-      (input.preferred.kind === "auxiliary" &&
-        target.mainSessionId === input.preferred.mainSessionId &&
-        target.mainIncarnationId === input.preferred.mainIncarnationId));
-  candidates.sort(
-    (a, b) => Number(isPreferred(b.target)) - Number(isPreferred(a.target)),
-  );
-  const offset = input.offset ?? 0;
-  const matches = new Map<string, Promise<boolean>>();
-  const sessions: Array<{
-    target: SessionTarget;
-    title: string;
-    character: string;
-    iconPath: string;
-  }> = [];
-  // 要求されたページに必要な候補までを解決し、Git の同時実行数も制限する。
-  for (
-    let start = 0;
-    start < candidates.length && sessions.length <= offset + 50;
-    start += 16
-  ) {
-    const batch = candidates.slice(start, start + 16);
-    const results = await Promise.all(
-      batch.map((candidate) => {
-        let match = matches.get(candidate.workspacePath);
-        if (!match) {
-          match = resolveLocalPrRepository(candidate.workspacePath).then(
-            (value) => value.repositoryId === repository.repositoryId,
-            () => false,
-          );
-          matches.set(candidate.workspacePath, match);
-        }
-        return match;
-      }),
-    );
-    batch.forEach(({ workspacePath: _workspacePath, ...candidate }, index) => {
-      if (results[index]) sessions.push(candidate);
-    });
-  }
-  assertPersistentStoreOwnerIsActive(owner, "PR Session choices");
-  return {
-    ok: true,
-    data: {
-      sessions: sessions.slice(offset, offset + 50),
-      hasMore: sessions.length > offset + 50,
-    },
-  };
+  const [auxiliary, parent] = await Promise.all([
+    requireAuxiliarySessionService().getAuxiliarySessionMetadata(
+      target.sessionId,
+    ),
+    readLocalPrSession({
+      kind: "main",
+      sessionId: target.mainSessionId,
+      incarnationId: target.mainIncarnationId,
+    }),
+  ]);
+  if (
+    !parent ||
+    auxiliary?.parentSessionId !== parent.id ||
+    auxiliary.createdAt !== target.incarnationId
+  )
+    return null;
+  return `${parent.taskTitle.trim() || "Untitled"} / ${auxiliary.title.trim() || "Untitled"}`;
 }
 
 const localPrApplication = new LocalPrApplication<LocalPrRepository>({
+  readCommentAuthorTitle: readLocalPrCommentAuthorTitle,
   /** 解決済みリポジトリと操作主体を Local PR の保存処理に渡す。 */
-  core: (repository, actor, origin, operation, input, dispatch) =>
-    localPrCore.execute(repository, actor, origin, operation, input, dispatch),
-  /** 保存された共通 Git ディレクトリを GUI の操作対象にする。 */
-  resolveRepository: (repositoryId) =>
-    resolveLocalPrRepository(repositoryId, true),
-  sessionChoices: chooseLocalPrSessions,
-  /** コメントと一致した元の配送を、現在の宛先の状態とは独立して照合する。 */
-  readDiscussionReceipt: async ({ target, requestId }) => {
-    const owner = requireActivePersistentStoreOwnerForFactory(
-      "PR discussion receipt",
-    );
-    const receipt = await owner.storageWorker!.stores.queue.readStoredReceipt(
-      target,
-      requestId,
-    );
-    assertPersistentStoreOwnerIsActive(owner, "PR discussion receipt");
-    return receipt;
-  },
-  /** 議論の送信先を、同じリポジトリを扱う有効な Session に限定する。 */
-  assertDiscussionTarget: async (target, repository) => {
-    const session = await readLocalPrSession(target);
-    if (
-      !session ||
-      session.accessMode !== "active" ||
-      (await resolveLocalPrRepository(session.workspacePath)).repositoryId !==
-        repository.repositoryId
-    ) {
-      throw new Error("Choose an active Session for this repository.");
-    }
-    return session.taskTitle;
-  },
-  /** 送信先を読み直してから、PR の議論文を Session のターンキューに入れる。 */
-  sendDiscussion: (input, message, assertCurrent) =>
-    enqueueLocalPrDiscussion(
-      requireMainSessionTurnQueueFacade(),
-      input,
-      message,
-      readLocalPrSession,
-      assertCurrent,
-    ),
+  core: (repository, actor, origin, operation, input) =>
+    localPrCore.execute(repository, actor, origin, operation, input),
   /** 宛先を選んだコメントのリンクからだけ、既存の Session Window ルートを開く。 */
   openDiscussionTarget: (target, assertCurrent) =>
     openLocalPrDiscussionWindow(
@@ -1473,28 +1334,7 @@ const localPrWindowService = new LocalPrWindowService({
       ? pr.comments.find((item) => item.id === commentId && !item.draft)
       : undefined;
     if (commentId && !comment) return null;
-    const createdBy = comment?.author ?? pr.summary.createdBy;
-    const author = createdBy?.kind === "user" ? undefined : createdBy;
-    const mainId =
-      author?.kind === "auxiliary" ? author.mainSessionId : author?.sessionId;
-    const main = mainId
-      ? await owner.sessionStorage.getSessionSummary?.(mainId)
-      : undefined;
-    assertPersistentStoreOwnerIsActive(owner, "PR image attachment");
-    const incarnationId =
-      author?.kind === "auxiliary"
-        ? author.mainIncarnationId
-        : author?.incarnationId;
-    return {
-      text: comment?.body ?? pr.summary.description,
-      authorCrewDirectory:
-        main && getSessionIncarnationId(main) === incarnationId
-          ? resolveCrewFilesDirectory(
-              fixedUserDataPath,
-              main.rootSessionId ?? main.id,
-            )
-          : undefined,
-    };
+    return { text: comment?.body ?? pr.summary.description };
   },
   /** PR Window を親として添付ファイル用ダイアログを開く。 */
   pickAttachment: (window) =>
@@ -1548,36 +1388,19 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
   bindingRegistry: agentRuntimeBindingRegistry,
   providerAgentRuntimeTurns,
   localPr: {
-    /** 共通操作の Git 対象と、従来の Session 限定操作の認可を分けて委譲する。 */
+    /** リポジトリをまだ指定していない作成・ブランチ一覧だけ Workspace を使う。 */
     execute: async (
       operation,
       input,
-      {
-        actor,
-        workspacePath,
-        assertCurrent,
-        senderTitle,
-        prepareSessionEnqueue,
-      },
+      { actor, workspacePath, assertCurrent },
     ) => {
-      let repository: LocalPrRepository | null = null;
-      const global = isGlobalLocalPrOperation(operation);
       const needsDefault =
         (operation === "pr_create" || operation === "pr_branches") &&
         !("repositoryPath" in input && input.repositoryPath);
-      if (!global || needsDefault) {
-        try {
-          if (workspacePath)
-            repository = await resolveLocalPrRepository(workspacePath);
-        } catch (error) {
-          if (!global)
-            return localPrFailure(
-              "PR_REPOSITORY_UNAVAILABLE",
-              error instanceof Error ? error.message : String(error),
-            );
-        }
-      }
-      assertCurrent();
+      const repository =
+        needsDefault && workspacePath
+          ? await resolveLocalPrRepository(workspacePath).catch(() => null)
+          : null;
       return localPrApplication.execute(
         repository,
         actor,
@@ -1585,44 +1408,6 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         operation,
         input,
         assertCurrent,
-        {
-          senderTitle,
-          /** 既存の通常送信に委ね、保存済みの配送先が同じ PR リポジトリにあることも確認する。 */
-          prepareDelivery: async (recipient, requestId) => {
-            const { target, model, reasoningEffort } = recipient;
-            const prepared = await prepareSessionEnqueue(
-              { target, requestId, model, reasoningEffort },
-              async () => {
-                const session = await readLocalPrSession(target);
-                if (
-                  !session ||
-                  !repository ||
-                  session.accessMode !== "active" ||
-                  (await resolveLocalPrRepository(session.workspacePath))
-                    .repositoryId !== repository.repositoryId
-                )
-                  throw new SessionManagementError(
-                    "SESSION_FORBIDDEN",
-                    "The exact target Session must be active in the PR repository.",
-                  );
-              },
-            );
-            return {
-              title: prepared.title,
-              /** Agent 由来の通常送信として届け、GUI 入力を作らない。 */
-              send: async (message) => {
-                try {
-                  await prepared.send(message);
-                  return null;
-                } catch (error) {
-                  if (error instanceof SessionManagementError)
-                    return localPrFailure(error.code, error.message);
-                  throw error;
-                }
-              },
-            };
-          },
-        },
       );
     },
   },
@@ -2475,17 +2260,14 @@ const auxiliaryLiveRunParents = new AuxiliaryLiveRunParents({
   /** 承認待ちや取消中も親をモニターに残し、Auxiliary の実行更新を Window へ配信する。 */
   broadcastLiveSessionRun: (sessionId, state) => {
     const status = projectLiveSessionRunStatus(state);
-    if (
+    requireSessionWindowBridge().updateSessionMonitorRun(
+      sessionId,
+      auxiliaryLiveRunParents.get(sessionId) ??
+        auxiliaryRunParents.get(sessionId)?.parentSessionId ??
+        sessionId,
       status?.runState === "running" ||
-      status?.cancellationState ||
-      status?.approvalPending
-    ) {
-      requireSessionWindowBridge().retainSessionForMonitor(
-        auxiliaryLiveRunParents.get(sessionId) ??
-          auxiliaryRunParents.get(sessionId)?.parentSessionId ??
-          sessionId,
-      );
-    }
+        Boolean(status?.cancellationState || status?.approvalPending),
+    );
     requireWindowBroadcastService().broadcastLiveSessionRun(sessionId, state);
   },
 });

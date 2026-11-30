@@ -764,7 +764,9 @@ describe("SessionWindowBridge", () => {
       "focus",
     ]);
     assert.equal(windows.length, 1);
-    window.destroy();
+    assert.equal(await bridge.closeSessionFromMonitor("auto"), "closed");
+    assert.equal(window.destroyed, true);
+    assert.deepEqual(bridge.listMonitorSessionIds(), []);
   });
 
   // @test-value v2
@@ -2015,8 +2017,8 @@ describe("SessionWindowBridge", () => {
     });
 
     await bridge.openSessionWindow(session.id);
-    const closeResult = bridge.requestCloseSessionWindow(session.id);
-    assert.equal(await closeResult, true);
+    const closeResult = bridge.closeSessionFromMonitor(session.id);
+    assert.equal(await closeResult, "closed");
 
     assert.equal(confirmCount, 1);
     assert.equal(window.destroyed, true);

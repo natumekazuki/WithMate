@@ -127,6 +127,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     }
   >();
   private readonly retainedMonitorSessionIds = new Set<string>();
+  private readonly activeMonitorRunIds = new Set<string>();
   private readonly retainMonitorOnClose = new Map<TWindow, boolean>();
   private readonly openingSessionWindows = new Map<string, Promise<TWindow>>();
   private readonly windowPresentations = new Map<
@@ -208,9 +209,36 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
       this.retainMonitorOnClose.set(window, true);
   }
 
+  /** 実行が始まった時だけ監視に載せ、表示を外した同じ実行の更新では載せ直さない。 */
+  updateSessionMonitorRun(
+    runSessionId: string,
+    monitorSessionId: string,
+    active: boolean,
+  ): void {
+    if (!active) {
+      this.activeMonitorRunIds.delete(runSessionId);
+    } else if (!this.activeMonitorRunIds.has(runSessionId)) {
+      this.activeMonitorRunIds.add(runSessionId);
+      this.retainSessionForMonitor(monitorSessionId);
+    }
+  }
+
   /** 閉鎖後も残していた監視対象から指定 Session を外す。ウィンドウ自体は操作しない。 */
   forgetSessionForMonitor(sessionId: string): void {
     this.retainedMonitorSessionIds.delete(sessionId);
+  }
+
+  /** Monitor の Close は現在の Window に対して通常の閉鎖を行い、なければ一覧からだけ外す。 */
+  async closeSessionFromMonitor(
+    sessionId: string,
+  ): Promise<"closed" | "hidden" | "dismissed"> {
+    if (this.getWindow(sessionId))
+      return (await this.requestCloseSessionWindow(sessionId))
+        ? "closed"
+        : "dismissed";
+    return this.retainedMonitorSessionIds.delete(sessionId)
+      ? "hidden"
+      : "dismissed";
   }
 
   /** 破棄されておらず、初回読み込みが完了した復元保存対象だけを列挙する。 */
@@ -622,6 +650,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
   closeAllSessionWindows(): void {
     // DB リセットは Session を明示的に破棄する。通常のウィンドウ終了では先に下書きの保存を試みる。
     this.retainedMonitorSessionIds.clear();
+    this.activeMonitorRunIds.clear();
     for (const sessionId of Array.from(this.sessionWindows.keys())) {
       this.discardSessionWindow(sessionId);
     }

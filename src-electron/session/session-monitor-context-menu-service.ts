@@ -10,10 +10,8 @@ type SessionMonitorContextMenu = Pick<Menu, "popup">;
 
 /** 現在の Window と保存タイトルの確認、閉じる操作、クリップボード、メニュー表示を担う依存。 */
 export type SessionMonitorContextMenuServiceDeps = {
-  /** 指定 Session の Window が現在開いており、閉じる候補にできるかを返す。 */
-  isSessionWindowOpen(sessionId: string): boolean;
-  /** 指定 Session の Window を閉じる手続きを開始し、閉じなかった場合は false を返す。 */
-  requestCloseSessionWindow(sessionId: string): Promise<boolean>;
+  /** Window を通常の手順で閉じるか、Window がなければ監視だけを解除する。 */
+  closeMonitorSession(sessionId: string): Promise<boolean>;
   /** 選択した Session の最新の保存タイトルを返す。取得できなければ null。 */
   readSessionTitle(sessionId: string): Promise<string | null>;
   /** 選択された文字列をシステムのクリップボードへ書く。 */
@@ -52,9 +50,6 @@ export class SessionMonitorContextMenuService {
         settled = true;
         resolve(result);
       };
-      /** 現在選択されている対象 Session ID で閉じる処理を要求する。 */
-      const closeTarget = (): Promise<boolean> =>
-        this.deps.requestCloseSessionWindow(request.sessionId);
       /** 他の操作が始まっていなければコピーを試み、読み込みや書き込みの失敗を結果へ反映する。 */
       const copyText = async (
         readText: () => string | Promise<string | null>,
@@ -79,7 +74,6 @@ export class SessionMonitorContextMenuService {
       const template: MenuItemConstructorOptions[] = [
         {
           label: "Close",
-          enabled: this.deps.isSessionWindowOpen(request.sessionId),
           /** 閉じる操作を一件だけ開始し、実際に閉じなかった場合はキャンセルと同じ結果にする。 */
           click: () => {
             if (settled || selectionStarted) {
@@ -87,7 +81,7 @@ export class SessionMonitorContextMenuService {
             }
             selectionStarted = true;
             void Promise.resolve()
-              .then(async () => await closeTarget())
+              .then(() => this.deps.closeMonitorSession(request.sessionId))
               .then((closed) => {
                 settle(
                   closed === false

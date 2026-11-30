@@ -110,9 +110,8 @@ export async function authorizeLocalPrImage(
     | {
         description: string;
         comment?: boolean;
-        authorCrewDirectory?: string;
       },
-): Promise<string | undefined> {
+): Promise<string | null> {
   const resolved = resolveOpenPathTarget(target);
   if (resolved.type !== "local-path" || !path.isAbsolute(resolved.targetPath))
     throw new Error("Select a local PR image attachment.");
@@ -135,30 +134,9 @@ export async function authorizeLocalPrImage(
     )
   )
     throw new Error("The image is not attached to this Pull Request.");
+  if ("description" in attachment) return null;
   const directory = await localPrManagedImageDirectory(userData, imagePath);
   if (directory) return directory;
-  if ("description" in attachment) {
-    const crew = attachment.authorCrewDirectory;
-    if (crew) {
-      const relative = path.relative(crew, imagePath);
-      if (
-        relative &&
-        relative !== ".." &&
-        !relative.startsWith(`..${path.sep}`) &&
-        !path.isAbsolute(relative) &&
-        isSupportedComposerImagePath(imagePath)
-      ) {
-        // 期待する親ディレクトリを、画像リーダーが開いたファイルの実体と照合する。
-        return path.dirname(
-          path.join(
-            await realpath(userData),
-            path.relative(userData, crew),
-            relative,
-          ),
-        );
-      }
-    }
-  }
   throw new Error(
     "The image is not stored in the Pull Request attachment directory.",
   );

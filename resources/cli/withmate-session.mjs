@@ -6044,20 +6044,7 @@ var commentInput = strictObject({
 	anchor: localPrAnchorSchema.optional(),
 	replyTo: id$2.optional()
 });
-/** 返信先と独立した宛先。明示した投稿には再試行に使う要求 ID を必須とする。 */
-var agentCommentInput = commentInput.extend({
-	recipient: discriminatedUnion("kind", [strictObject({ kind: literal("user") }), strictObject({
-		kind: literal("session"),
-		target: sessionTargetSchema,
-		model: string().min(1).max(500).optional(),
-		reasoningEffort: string().max(100).optional()
-	})]).optional(),
-	requestId: id$2.optional()
-}).refine(({ recipient, requestId }) => !!recipient === !!requestId, {
-	path: ["requestId"],
-	message: "Specify recipient and requestId together."
-});
-/** コメント Window に固定する投稿位置。本文や宛先は Window を開く時点では未指定。 */
+/** コメント Window に固定する投稿位置。 */
 var commentEditorTarget = commentInput.omit({ body: true }).extend({ draftId: id$2.optional() });
 var submitInput = {
 	headCommit: localPrCommitSchema,
@@ -6091,8 +6078,8 @@ var localPrAgentInput = {
 		mode: _enum(["full", "previous"]),
 		path: path$1.optional()
 	}),
-	pr_comment: agentCommentInput,
-	pr_merge: localPrApprovalTargetSchema
+	pr_comment: commentInput,
+	pr_merge: strictObject(prVersion)
 };
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
 var localPrAgentData = {
@@ -6123,13 +6110,7 @@ var localPrAgentData = {
 }), strictObject({
 	...prId,
 	commentIds: array(id$2).min(1).max(50)
-}), strictObject({
-	...prId,
-	query: string().max(300).optional(),
-	offset: number().int().nonnegative().optional(),
-	preferred: sessionTargetSchema.optional()
 }), commentInput.extend({
-	target: sessionTargetSchema,
 	requestId: id$2,
 	draftId: id$2.optional()
 }).refine(({ draftId, requestId }) => !draftId || draftId === requestId, {
@@ -6139,15 +6120,7 @@ var localPrAgentData = {
 	...prId,
 	commentId: id$2
 }), strictObject({}), strictObject({});
-({ ...localPrAgentData }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({
-	sessions: array(strictObject({
-		target: sessionTargetSchema,
-		title: string(),
-		character: string().optional(),
-		iconPath: string().optional()
-	})),
-	hasMore: boolean()
-}), strictObject({}), strictObject({}), strictObject({
+({ ...localPrAgentData }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({
 	target: commentEditorTarget,
 	title: string(),
 	body: string()
@@ -6175,8 +6148,8 @@ var LOCAL_PR_AGENT_READS = [
 	"pr_get",
 	"pr_diff"
 ];
-/** Agent 共通の手順。紐付け先のリポジトリでのマージにだけ適用する。 */
-var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. pr_get and pr_diff use the PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. A repository is a Git input or search filter, not a permission for creation or reading. Session delivery and approval/merge retain their separate permissions. To merge work from a WithMate Session, submit a WithMate local PR, wait for GUI approval, and merge through that PR. Do not substitute direct Git merge.";
+/** Agent 共通の手順。認証と既存 PR の対象解決を説明する。 */
+var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. Existing PR operations resolve the saved repository by PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. Only the WithMate GUI user can approve or revoke approval. Use normal Session send for discussion outside the PR. To merge work from a WithMate Session, submit a WithMate local PR, wait for GUI approval, and merge through that PR. Do not substitute direct Git merge.";
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_list: "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result.",
@@ -6186,8 +6159,8 @@ var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_submit: "Submit a new version of a PR from an exact committed head. Compare and review the new version separately.",
 	pr_close: "Close an open PR at its expected version without merging it.",
 	pr_diff: "Read the fixed full or previous-version diff by PR ID and version. The result identifies the repository. Specify a path to read that file's patch.",
-	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo only identifies the PR thread. An omitted recipient or {kind:\"user\"} stays in the PR. An explicit {kind:\"session\",target,model?,reasoningEffort?} uses normal direct parent-child Session delivery within the PR repository. Include a UUID requestId with an explicit recipient and reuse the same request on retry. Parent-to-child delivery requires model and reasoningEffort.",
-	pr_merge: "Merge the exact version and commit pair only if it has a current user approval recorded in the WithMate GUI."
+	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. The comment stays in the PR.",
+	pr_merge: "Merge the saved Pull Request by prId and its expected version. WithMate checks the stored commits and requires a current user approval recorded in the GUI."
 };
 // src-shared/character/character-owner.ts
 /** 保存値から所有者を復元できない場合に割り当てる予約ID。 */

@@ -86,6 +86,7 @@ export function useSessionTurnInput(input: {
       let submission: Awaited<
         ReturnType<AuxiliaryDraftPersistence["prepareSubmission"]>
       > = null;
+      let stopWatchingDraft: (() => void) | undefined;
       try {
         if (target.auxiliarySession) {
           submission = await input.drafts.prepareSubmission(
@@ -123,6 +124,20 @@ export function useSessionTurnInput(input: {
               }
             : {}),
         };
+        const offset = captured.draft.length;
+        let keptSentPrefix = true;
+        let previousDraft = captured.draft;
+        let editedDraft = false;
+        stopWatchingDraft = registry.subscribe(owner, (editStart) => {
+          const { draft } = registry.get(owner);
+          editedDraft ||= draft !== previousDraft;
+          previousDraft = draft;
+          if (
+            (editStart !== undefined && editStart < offset) ||
+            !draft.startsWith(captured.draft)
+          )
+            keptSentPrefix = false;
+        });
         const result = submission
           ? await submission.consume(() =>
               api.steerAuxiliarySessionTurn(owner.id, request),
@@ -130,10 +145,30 @@ export function useSessionTurnInput(input: {
           : await api.steerSessionTurn(owner.id, request);
         if (result.turnId !== turnId)
           throw new Error("Input acceptance could not be confirmed.");
+        stopWatchingDraft();
+        stopWatchingDraft = undefined;
         target.onAccepted?.();
         if (!target.isCurrentOwner()) return;
-        if (submission) submission.clear();
-        else registry.clearIfRevision(owner, captured.revision);
+        const latest = registry.get(owner);
+        if (latest.revision === captured.revision) {
+          if (submission) submission.clear();
+          else registry.clearIfRevision(owner, captured.revision);
+        } else if (editedDraft && keptSentPrefix) {
+          const remaining = latest.draft.slice(offset);
+          const selection = {
+            start: Math.max(0, latest.selection.start - offset),
+            end: Math.max(0, latest.selection.end - offset),
+          };
+          if (target.auxiliarySession) {
+            await input.drafts.changeDraft(
+              target.auxiliarySession,
+              remaining,
+              selection.start,
+            );
+          } else {
+            registry.setDraft(owner, remaining, selection);
+          }
+        }
         await submission?.reload().catch(() => undefined);
       } catch (error) {
         await submission?.reload().catch(() => undefined);
@@ -146,6 +181,7 @@ export function useSessionTurnInput(input: {
           },
         }));
       } finally {
+        stopWatchingDraft?.();
         releaseDetail();
         lease.release();
         setPendingIds((previous) => {

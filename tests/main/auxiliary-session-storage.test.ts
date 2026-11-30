@@ -28,7 +28,6 @@ import type {
   CharacterCatalogEntry,
   CharacterRuntimeSnapshot,
 } from "../../src-shared/character/character-catalog.js";
-import { resolveAuxiliaryParentSession } from "../../src-electron/auxiliary/auxiliary-parent-session.js";
 import { AuxiliarySessionService as AuxiliarySessionServiceImpl } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { ensureV6Schema } from "../../src-electron/storage/database-schema-v6.js";
@@ -535,66 +534,6 @@ async function removeDirectoryWithRetry(
     }
   }
 }
-
-// @test-value v2
-// kind = "contract"
-// claim = "Auxiliaryの親Session解決はcached summaryより保存済みfull Sessionを優先する"
-// oracle = { type = "contract", ref = "src-electron/auxiliary-parent-session.ts" }
-// fault = "古いcached summaryを親Sessionとして採用し、保存済みruntime snapshotを失う"
-// observable = "resolved parent session and character runtime snapshot"
-// observation_boundary = "public-boundary"
-// scope = "auxiliary parent session resolution"
-// lifecycle = "permanent"
-// @end-test-value
-/** キャッシュに親の要約があっても、保存済みの完全なセッションを優先してキャラクターの定義を取得できることを確かめる。 */
-test("resolveAuxiliaryParentSession は cached summary より stored full session を優先する", async () => {
-  const storedSession = {
-    ...buildNewSession({
-      taskTitle: "main task",
-      workspaceLabel: "workspace",
-      workspacePath: "C:/workspace",
-      branch: "main",
-      characterId: "mate",
-      character: "Mate",
-      characterIconPath: "",
-      characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
-      characterRuntimeSnapshot: {
-        characterId: "mate",
-        name: "Mate",
-        description: "Stored snapshot",
-        iconFilePath: "",
-        theme: { main: "#6f8cff", sub: "#6fb8c7" },
-        definitionMarkdown: "# Character\n\nStored snapshot prompt.",
-        definitionSha256: "stored-character-sha",
-        definitionByteSize: 36,
-        snapshotAt: "2026-07-03T00:00:00.000Z",
-      },
-      approvalMode: DEFAULT_APPROVAL_MODE,
-    }),
-    id: "session-main",
-  };
-  const cachedSession = {
-    ...storedSession,
-    characterRuntimeSnapshot: null,
-    messages: [],
-  };
-
-  const resolved = await resolveAuxiliaryParentSession({
-    parentSessionId: storedSession.id,
-    /** 親 ID が一致する場合に、実行時スナップショット付きの保存済みデータを返す。 */
-    getStoredSession: (sessionId) =>
-      sessionId === storedSession.id ? storedSession : null,
-    /** 親 ID が一致する場合に、比較対象となるキャッシュ上のデータを返す。 */
-    getCachedSession: (sessionId) =>
-      sessionId === cachedSession.id ? cachedSession : null,
-  });
-
-  assert.equal(resolved, storedSession);
-  assert.equal(
-    resolved?.characterRuntimeSnapshot?.definitionMarkdown,
-    "# Character\n\nStored snapshot prompt.",
-  );
-});
 
 // @test-value v2
 // kind = "contract"

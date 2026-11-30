@@ -72,10 +72,7 @@ export class LocalPrWindowService {
       readAttachmentText(
         prId: string,
         commentId?: string,
-      ): Promise<{
-        text: string;
-        authorCrewDirectory?: string;
-      } | null>;
+      ): Promise<{ text: string } | null>;
       /** 専用ウィンドウを親とするファイル選択画面で添付候補を選ぶ。 */
       pickAttachment(window: BrowserWindow): Promise<string[]>;
       /** 検証済みの画像バイト列を添付の置き場へ保存し、そのパスを返す。 */
@@ -227,7 +224,7 @@ export class LocalPrWindowService {
     prId: string | undefined,
     commentId: string | undefined,
     assertCurrent: () => Promise<void>,
-  ): Promise<string | undefined> {
+  ): Promise<string | null> {
     await assertCurrent();
     if (commentId && !prId)
       throw new Error("Select the comment's Pull Request.");
@@ -243,7 +240,6 @@ export class LocalPrWindowService {
         ? {
             description: saved.text,
             comment: !!commentId,
-            authorCrewDirectory: saved.authorCrewDirectory,
           }
         : { picked: entry.draftImages },
     );
@@ -382,7 +378,7 @@ export class LocalPrWindowService {
     return { ok: true, data: {} };
   }
 
-  /** 固定した位置の投稿・下書き、宛先選択、編集 Window 自身の操作だけ許可する。 */
+  /** 固定した位置の投稿・下書きと、編集 Window 自身の操作だけ許可する。 */
   private async executeCommentEditor(
     entry: Entry,
     operation: string,
@@ -398,15 +394,6 @@ export class LocalPrWindowService {
         if (!entry.window.isDestroyed()) entry.window.close();
       });
       return { ok: true, data: {} };
-    }
-    if (operation === "session_choices") {
-      const choices = localPrGuiInput.session_choices.safeParse(raw);
-      if (!choices.success || choices.data.prId !== editor.target.prId)
-        return failure(
-          "PR_INVALID_REQUEST",
-          "The comment editor Pull Request does not match.",
-        );
-      return this.executeGui(operation, choices.data, assertCurrent);
     }
     if (operation !== "post_comment" && operation !== "save_draft")
       return failure(
