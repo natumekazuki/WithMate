@@ -110,7 +110,6 @@ export async function authorizeLocalPrImage(
     | {
         description: string;
         comment?: boolean;
-        authorCrewDirectory?: string;
       },
 ): Promise<string | null> {
   const resolved = resolveOpenPathTarget(target);

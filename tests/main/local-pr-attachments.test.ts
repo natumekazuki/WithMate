@@ -50,8 +50,8 @@ test("saved PR descriptions and comments can show referenced local images withou
   const root = await mkdtemp(path.join(os.tmpdir(), "withmate-pr-crew-"));
   /** このテスト専用の共有フォルダーと画像を片付ける。 */
   t.after(() => rm(root, { recursive: true, force: true }));
-  const authorCrewDirectory = path.join(root, "crew-files", "author");
-  const nested = path.join(authorCrewDirectory, "screenshots");
+  const fixtureDirectory = path.join(root, "crew-files", "author");
+  const nested = path.join(fixtureDirectory, "screenshots");
   const otherCrew = path.join(root, "crew-files", "other");
   await mkdir(nested, { recursive: true });
   await mkdir(otherCrew, { recursive: true });
@@ -61,14 +61,13 @@ test("saved PR descriptions and comments can show referenced local images withou
   const unrelated = path.join(otherCrew, "before.png");
   for (const file of [screenshot, unlisted, unrelated])
     await writeFile(file, bytes);
-  const alias = path.join(authorCrewDirectory, "aliased");
+  const alias = path.join(fixtureDirectory, "aliased");
   await symlink(otherCrew, alias, "junction");
   const aliased = path.join(alias, "before.png");
   const attachment = {
     description: [screenshot, unrelated, aliased]
       .map(formatMarkdownImageReference)
       .join("\n"),
-    authorCrewDirectory,
   };
   const reader = new SessionFileExplorerService({
     userDataPath: root,
