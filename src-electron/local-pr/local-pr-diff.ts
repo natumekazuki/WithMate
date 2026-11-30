@@ -81,8 +81,31 @@ function parseChangedFiles(bytes: Buffer): File[] {
   return files;
 }
 
+/** 最後に要求したリポジトリと固定コミットの比較だけ、ファイル一覧を使い回す。 */
+export function createLocalPrDiffReader() {
+  let last: { key: string; files: Promise<File[]> } | undefined;
+
+  /** 同じ比較の同時要求は途中の読み込みも共有し、失敗した比較は次回読み直す。 */
+  function readFiles(root: string, range: Comparison, args: string[]) {
+    const key = JSON.stringify([root, range.beforeCommit, range.afterCommit]);
+    if (last?.key === key) return last.files;
+    const files = localPrGit(root, args).then(parseChangedFiles);
+    last = { key, files };
+    void files.catch(() => {
+      if (last?.files === files) last = undefined;
+    });
+    return files;
+  }
+  return readLocalPrDiff.bind(null, readFiles);
+}
+
 /** 変更一覧全体、または指定したファイルのパッチを読み取る。リネーム時は前後両方の名前を扱う。 */
-export async function readLocalPrDiff(
+async function readLocalPrDiff(
+  readFiles: (
+    root: string,
+    range: Comparison,
+    args: string[],
+  ) => Promise<File[]>,
   root: string,
   versions: LocalPrVersion[],
   input: LocalPrInput<"pr_diff">,
@@ -102,9 +125,12 @@ export async function readLocalPrDiff(
     "--diff-algorithm=myers",
   ];
   const commits = [range.beforeCommit, range.afterCommit, "--"];
-  const files = parseChangedFiles(
-    await localPrGit(root, [...args, "--name-status", "-z", ...commits]),
-  );
+  const files = await readFiles(root, range, [
+    ...args,
+    "--name-status",
+    "-z",
+    ...commits,
+  ]);
   if (input.path === undefined) return { ...range, files, patch: null };
   // 公開された名前と完全一致させる。呼び出し元からの Git pathspec 構文の持ち込みや比較側の切り替えを許さない。
   const file = files.find(({ path }) => path === input.path);
@@ -138,6 +164,7 @@ export async function readLocalPrDiff(
 
 /** アンカーは、ファイルが存在する比較側か、その側のテキストパッチに表示される行を指す。 */
 export async function validateLocalPrAnchor(
+  readDiff: ReturnType<typeof createLocalPrDiffReader>,
   root: string,
   versions: LocalPrVersion[],
   prId: string,
@@ -145,7 +172,7 @@ export async function validateLocalPrAnchor(
   anchor: Anchor,
 ): Promise<void> {
   const fileOnly = anchor.startLine === null && anchor.endLine === null;
-  const diff = await readLocalPrDiff(root, versions, {
+  const diff = await readDiff(root, versions, {
     prId,
     version,
     mode: anchor.mode,

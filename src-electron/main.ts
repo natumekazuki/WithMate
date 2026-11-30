@@ -1242,6 +1242,32 @@ async function readLocalPrSession(
     : null;
 }
 
+/** PR のコメント作者を保存 ID と世代で確認し、当該 Session の名前だけを読む。 */
+async function readLocalPrCommentAuthorTitle(
+  target: SessionTarget,
+): Promise<string | null> {
+  if (target.kind === "main") {
+    return (await readLocalPrSession(target))?.taskTitle ?? null;
+  }
+  const [auxiliary, parent] = await Promise.all([
+    requireAuxiliarySessionService().getAuxiliarySessionMetadata(
+      target.sessionId,
+    ),
+    readLocalPrSession({
+      kind: "main",
+      sessionId: target.mainSessionId,
+      incarnationId: target.mainIncarnationId,
+    }),
+  ]);
+  if (
+    !parent ||
+    auxiliary?.parentSessionId !== parent.id ||
+    auxiliary.createdAt !== target.incarnationId
+  )
+    return null;
+  return `${parent.taskTitle.trim() || "Untitled"} / ${auxiliary.title.trim() || "Untitled"}`;
+}
+
 /** 通常の PR ツールで同じリポジトリを扱える、有効な保存済み Session だけを候補にする。 */
 async function chooseLocalPrSessions(
   repository: LocalPrRepository,
@@ -1369,6 +1395,7 @@ const localPrApplication = new LocalPrApplication<LocalPrRepository>({
   /** 保存された共通 Git ディレクトリを GUI の操作対象にする。 */
   resolveRepository: (repositoryId) =>
     resolveLocalPrRepository(repositoryId, true),
+  readCommentAuthorTitle: readLocalPrCommentAuthorTitle,
   sessionChoices: chooseLocalPrSessions,
   /** コメントと一致した元の配送を、現在の宛先の状態とは独立して照合する。 */
   readDiscussionReceipt: async ({ target, requestId }) => {
