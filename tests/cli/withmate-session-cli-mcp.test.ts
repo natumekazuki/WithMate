@@ -512,7 +512,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_close: pr,
       pr_diff: { ...pr, mode: "full" },
       pr_comment: { ...pr, body: "Review" },
-      pr_merge: { ...pr, headCommit, targetCommit },
+      pr_merge: pr,
       get_selection_policy: {},
       set_selection_policy: { policy: null },
       get_provider_quota: {},

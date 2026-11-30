@@ -1436,7 +1436,9 @@ function ReviewControls({
           className="local-pr-primary"
           disabled={busy}
           onAction={() =>
-            run(isApproved ? "pr_merge" : "approve", approvalTarget)
+            isApproved
+              ? run("pr_merge", { prId: pr.id, version: submission.version })
+              : run("approve", approvalTarget)
           }
           key={isApproved ? "merge" : "approve"}
         >

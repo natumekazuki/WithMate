@@ -146,7 +146,6 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const listeners = new Set<() => void>();
   let fail = false;
   let reads = 0;
-  let sessionChoiceReads = 0;
   const merges: unknown[] = [];
   const submissions: Array<LocalPrInput<"pr_submit">> = [];
   let sourceCommit = sha;
@@ -218,30 +217,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           headBranch: detail.sourceBranch,
         },
       };
-    if (operation === "session_choices") {
-      sessionChoiceReads += 1;
-      const request = input as { query?: string; offset?: number };
-      const entries = Array.from({ length: 51 }, (_, index) => ({
-        target: { ...author, sessionId: `agent-${index}` },
-        title: `Session ${index}`,
-        character: `Character ${index}`,
-        iconPath:
-          "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E",
-      })).filter((entry) =>
-        `${entry.title} ${entry.character}`
-          .toLowerCase()
-          .includes((request.query ?? "").toLowerCase()),
-      );
-      const offset = request.offset ?? 0;
-      return {
-        ok: true,
-        data: {
-          sessions: entries.slice(offset, offset + 50),
-          hasMore: entries.length > offset + 50,
-        },
-      };
-    }
-    return { ok: true, data: { sessions: [], hasMore: false } };
+    assert.fail(`Unexpected Local PR renderer operation: ${operation}`);
   };
   const api: LocalPrWindowApi = {
     execute: execute as unknown as LocalPrWindowApi["execute"],
@@ -474,7 +450,6 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       dom.window.dispatchEvent(new dom.window.Event("focus"));
     });
     assert.equal(reads, 6);
-    assert.equal(sessionChoiceReads, 0);
     assert.doesNotMatch(first.textContent ?? "", /Read failed/);
     const reload = first.querySelector<HTMLButtonElement>(
       "button[aria-label='Reload Pull Requests']",
@@ -505,9 +480,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     assert.ok(finishMerge);
     await act(async () => finishMerge?.());
     assert.equal(merge.getAttribute("aria-busy"), "false");
-    assert.deepEqual(merges, [
-      { prId: detail.id, version: 1, headCommit: sha, targetCommit: sha },
-    ]);
+    assert.deepEqual(merges, [{ prId: detail.id, version: 1 }]);
     assert.doesNotMatch(first.textContent ?? "", /Confirm Merge/);
     detail.currentTargetCommit = "c".repeat(40);
     await act(async () => listeners.forEach((listener) => listener()));
