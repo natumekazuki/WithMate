@@ -14,6 +14,8 @@ export type LocalPrWindowMode = "comment" | "approval";
 export type LocalPrApprovalReview = {
   title: string;
   version: number;
+  repositoryId: string;
+  sourceBranch: string | null;
   headCommit: string;
   targetBranch: string;
   targetCommit: string;

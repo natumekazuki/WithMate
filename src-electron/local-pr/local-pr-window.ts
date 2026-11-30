@@ -520,6 +520,8 @@ export class LocalPrWindowService {
       confirmed = await this.confirmApproval(entry.window, {
         title: pr.title,
         version: input.version,
+        repositoryId: pr.repositoryId,
+        sourceBranch: pr.sourceBranch,
         headCommit: input.headCommit,
         targetBranch: pr.targetBranch,
         targetCommit: input.targetCommit,

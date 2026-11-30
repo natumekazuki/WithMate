@@ -5,6 +5,22 @@ import {
   type UnifiedDiffDisplayRow,
 } from "../../src-shared/file-explorer/unified-diff.js";
 
+/** ローカル参照を短いブランチ名として表示する。 */
+export function branchName(ref: string | null): string {
+  return ref?.replace(/^refs\/heads\//, "") ?? "Detached Head";
+}
+
+/** リポジトリ識別子から名前と親パスを取り出す。 */
+export function repositoryParts(id: string): {
+  id: string;
+  parts: string[];
+  name: string;
+} {
+  const parts = id.split(/[\\/]+/u).filter(Boolean);
+  if (parts.at(-1)?.toLowerCase() === ".git") parts.pop();
+  return { id, parts, name: parts.pop()?.replace(/\.git$/iu, "") || id };
+}
+
 /** ファイル全体か、比較の片側にある単一行・行範囲かを表示する。 */
 export function formatAnchor(
   anchor: NonNullable<LocalPrComment["anchor"]>,

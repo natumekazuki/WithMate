@@ -594,11 +594,23 @@
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 16px;
+  gap: 10px;
   min-width: 0;
   padding: var(--local-pr-inset);
   overflow: auto;
   overflow-wrap: anywhere;
+}
+.local-pr-approval header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.local-pr-approval header h1 {
+  flex: 1;
+  min-width: 0;
+}
+.local-pr-approval-version {
+  color: var(--muted);
 }
 .local-pr-approval .local-pr-actions {
   justify-content: flex-end;

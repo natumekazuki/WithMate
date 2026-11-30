@@ -5,6 +5,7 @@ import {
   type LocalPrApprovalWindowApi,
 } from "../../src-shared/local-pr/local-pr-ipc.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
+import { branchName, repositoryParts } from "./local-pr-review.js";
 import "./local-pr.css";
 
 /** Main が固定した提出版を表示する。 */
@@ -36,11 +37,15 @@ export function LocalPrApprovalWindow({
       >
         <header>
           <h1 id="approval-title">{review?.title}</h1>
+          {review && (
+            <span className="local-pr-approval-version">v{review.version}</span>
+          )}
         </header>
         {review ? (
           <p>
-            v{review.version} →{" "}
-            {review.targetBranch.replace(/^refs\/heads\//, "")}
+            {repositoryParts(review.repositoryId).name} ·{" "}
+            {branchName(review.sourceBranch)} →{" "}
+            {branchName(review.targetBranch)}
           </p>
         ) : !error ? (
           <LoadingIndicator label="Loading Submission" />

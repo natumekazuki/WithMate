@@ -1440,10 +1440,10 @@ const localPrWindowService = new LocalPrWindowService({
     mainWindowComposition.createBaseWindow({
       parent,
       modal: true,
-      width: 584,
-      height: 350,
+      width: 480,
+      height: 260,
       minWidth: 360,
-      minHeight: 300,
+      minHeight: 220,
       minimizable: false,
       maximizable: false,
       title: "Approve Pull Request",
