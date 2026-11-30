@@ -22,28 +22,28 @@ type PopupOptions = {
 
 // @test-value v2
 // kind = "contract"
-// claim = "閉じた監視対象はCloseを無効化し、Session IDのコピーは利用できる"
+// claim = "MonitorはWindowがない対象でもCloseを選べる"
 // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-window-close" }
-// fault = "Windowがない対象へ無効なClose操作を提示するかコピーを阻害する"
+// fault = "Windowがない対象ではCloseやコピーを選べない"
 // observable = "menu enabled状態とcopy結果"
 // observation_boundary = "public-boundary"
 // scope = "monitor-closed-window-menu"
 // lifecycle = "permanent"
 // @end-test-value
-/** 既に閉じたウィンドウは閉じられない一方、保存済みの識別子はコピーできることを確認する。 */
-test("閉じた監視対象のCloseは無効でもSession IDをコピーできる", async () => {
+/** Windowがない監視対象でも Close と ID のコピーが使えることを確認する。 */
+test("Windowがない監視対象でCloseとSession IDコピーを選べる", async () => {
   const harness = createMenuHarness();
   const copied: string[] = [];
+  const closed: string[] = [];
   const service = new SessionMonitorContextMenuService({
-    /** 対象セッションのウィンドウが既に閉じていると報告する。 */
-    isSessionWindowOpen: () => false,
     /** 識別子のコピーにタイトル取得を使った場合は失敗させる。 */
     readSessionTitle: async () => {
       throw new Error("ID copy must not read the title");
     },
-    /** 閉じたセッションを再度閉じようとした場合は検証を失敗させる。 */
-    requestCloseSessionWindow: async () => {
-      throw new Error("Window is not open");
+    /** 選択された監視対象のIDを記録する。 */
+    closeMonitorSession: async (sessionId) => {
+      closed.push(sessionId);
+      return true;
     },
     /** 実際のクリップボードへ書かず、コピー対象を記録する。 */
     writeText: (value) => {
@@ -51,12 +51,18 @@ test("閉じた監視対象のCloseは無効でもSession IDをコピーでき�
     },
     buildMenu: harness.buildMenu,
   });
-  const result = service.showContextMenu({} as BrowserWindow, {
+  const request = {
     kind: "agent",
     sessionId: "closed",
     point: { x: 0, y: 0 },
-  });
-  assert.equal(harness.getTemplate()[0]!.enabled, false);
+  } as const;
+  const closing = service.showContextMenu({} as BrowserWindow, request);
+  const closeItem = harness.getTemplate()[0]!;
+  assert.notEqual(closeItem.enabled, false);
+  invokeMenuItem(closeItem);
+  assert.deepEqual(await closing, { status: "closed" });
+  assert.deepEqual(closed, ["closed"]);
+  const result = service.showContextMenu({} as BrowserWindow, request);
   invokeMenuItem(
     harness.getTemplate().find((item) => item.label === "Copy Session ID")!,
   );
@@ -120,14 +126,12 @@ test("Session Monitor context menu は対象kindへ閉じる操作を送り、�
     const harness = createMenuHarness();
     const closedTargets: string[] = [];
     const deps: SessionMonitorContextMenuServiceDeps = {
-      /** 閉じる項目が有効になるよう対象を開いていると報告する。 */
-      isSessionWindowOpen: () => true,
       /** ウィンドウを閉じるために不要なタイトルの読み取りを拒否する。 */
       readSessionTitle: async () => {
         throw new Error("Close must not read the title");
       },
       /** 通常セッションを閉じる処理に渡された識別子を記録する。 */
-      requestCloseSessionWindow(sessionId) {
+      closeMonitorSession(sessionId) {
         closedTargets.push(`agent:${sessionId}`);
         return Promise.resolve(true);
       },
@@ -160,11 +164,9 @@ test("Session Monitor context menu は対象kindへ閉じる操作を送り、�
   const harness = createMenuHarness();
   const service = new SessionMonitorContextMenuService({
     /** 閉じる操作が選ばれた場合にだけ成功を返せるようにする。 */
-    requestCloseSessionWindow() {
+    closeMonitorSession() {
       return Promise.resolve(true);
     },
-    /** 開いている対象でも何も選ばずメニューを閉じられる状況を作る。 */
-    isSessionWindowOpen: () => true,
     /** 選択なしに閉じたメニューからタイトルを取得した場合は失敗させる。 */
     readSessionTitle: async () => {
       throw new Error("Dismiss must not read the title");
@@ -201,13 +203,11 @@ test("Session Monitor context menu はclose delegateの取消をclosedとして�
   const harness = createMenuHarness();
   const service = new SessionMonitorContextMenuService({
     /** ウィンドウを閉じる処理側での取り消しを再現する。 */
-    requestCloseSessionWindow: async () => false,
+    closeMonitorSession: async () => false,
     /** 閉じる処理の成否に不要なタイトル取得を拒否する。 */
     readSessionTitle: async () => {
       throw new Error("Close must not read the title");
     },
-    /** 開いている対象に対して閉じる処理を選べるようにする。 */
-    isSessionWindowOpen: () => true,
     /** 閉鎖の取り消しとクリップボード処理を分離する。 */
     writeText() {},
     buildMenu: harness.buildMenu,
@@ -247,12 +247,10 @@ test("Session Monitor context menuのSession IDをコピーは対象IDだけをc
     const closedTargets: string[] = [];
     const service = new SessionMonitorContextMenuService({
       /** コピー時に通常セッションの閉鎖も起きていないかを記録する。 */
-      requestCloseSessionWindow(sessionId) {
+      closeMonitorSession(sessionId) {
         closedTargets.push(`agent:${sessionId}`);
         return Promise.resolve(true);
       },
-      /** 開いているセッションでも識別子のコピーを実行するための状態を返す。 */
-      isSessionWindowOpen: () => true,
       /** 識別子のコピーに保存済みタイトルを使用していないことを検証する。 */
       readSessionTitle: async () => {
         throw new Error("ID copy must not read the title");
@@ -283,12 +281,10 @@ test("Session Monitor context menuのSession IDをコピーは対象IDだけをc
     const closedTargets: string[] = [];
     const service = new SessionMonitorContextMenuService({
       /** クリップボードが失敗した際に、対象を閉じていないかを記録する。 */
-      requestCloseSessionWindow() {
+      closeMonitorSession() {
         closedTargets.push("agent");
         return Promise.resolve(true);
       },
-      /** クリップボード失敗のケースでもウィンドウは開いているとする。 */
-      isSessionWindowOpen: () => true,
       /** 識別子のコピーが失敗してもタイトル取得へ退避させない。 */
       readSessionTitle: async () => {
         throw new Error("ID copy must not read the title");
@@ -339,10 +335,8 @@ test("Session Monitorは選択時の更新済みタイトル全文を一度だ�
   const copied: string[] = [];
   let closeCalls = 0;
   const service = new SessionMonitorContextMenuService({
-    /** 対象のウィンドウが閉じていても保存済みタイトルをコピーできる状況を作る。 */
-    isSessionWindowOpen: () => false,
     /** タイトルのコピー時に閉じる処理が呼ばれていないかを計数する。 */
-    requestCloseSessionWindow: async () => {
+    closeMonitorSession: async () => {
       closeCalls += 1;
       return true;
     },
@@ -393,10 +387,8 @@ test("Session Monitorはタイトル取得とコピーの失敗を成功扱い�
     const harness = createMenuHarness();
     const written: string[] = [];
     const service = new SessionMonitorContextMenuService({
-      /** タイトルコピーの失敗がウィンドウの閉鎖状態に依存しないようにする。 */
-      isSessionWindowOpen: () => true,
       /** タイトルコピー中にウィンドウを閉じようとした場合は失敗させる。 */
-      requestCloseSessionWindow: async () => {
+      closeMonitorSession: async () => {
         throw new Error("Copy must not close");
       },
       /** タイトルが取得できない場合と保存ストレージが失敗する場合を切り替える。 */
