@@ -19,7 +19,7 @@ Windowsでは **Session Turn Notification** がオンのとき、作成または
 
 ## 承認とmerge
 
-**Approve** は、表示した提出commitとmerge先commitの組をGUIで承認します。承認を取り消したとき、新しい版を提出したとき、merge先が進んだときは、以前の承認ではmergeできません。Homeから開いても通知から開いても、選んだPRの保存先リポジトリを操作します。
+**Approve** を押すと、提出版、提出commit、merge先commitをアプリ内の確認画面に表示します。そこで **Approve** を選んだときだけ、その組を承認します。**Cancel** または **Esc** で閉じても承認は変わりません。承認を取り消したとき、新しい版を提出したとき、merge先が進んだときは、以前の承認ではmergeできません。Homeから開いても通知から開いても、選んだPRの保存先リポジトリを操作します。
 
 承認後の **Merge** は、GUI・MCP・CLIのどの入口からも同じ判定を通ります。merge先をcheckoutしているworktreeで、ブランチとcommitを再確認し、提出commitを指定して通常のGit mergeを実行します。merge先がどのworktreeにもcheckoutされていない場合は、Gitでcheckoutしてから同じPRで再実行してください。WithMateがブランチを切り替えることはありません。提出元の未コミット変更はmergeに含まれません。
 

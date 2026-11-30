@@ -586,6 +586,39 @@
   margin: 0;
 }
 
+.page-shell.local-pr-approval-window {
+  display: flex;
+  padding: var(--local-pr-inset);
+}
+.local-pr-approval {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  padding: var(--local-pr-inset);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.local-pr-approval dl {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+}
+.local-pr-approval dt {
+  color: var(--muted);
+}
+.local-pr-approval dd {
+  margin: 0;
+}
+.local-pr-approval dd + dt {
+  margin-top: 8px;
+}
+.local-pr-approval .local-pr-actions {
+  justify-content: flex-end;
+  margin-top: auto;
+}
+
 .local-pr-thread {
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -684,6 +717,7 @@
 .local-pr-diff > .local-pr-code {
   flex: 1;
   min-height: 0;
+  overflow: auto;
 }
 
 .local-pr-reader-toolbar {
@@ -718,7 +752,6 @@
 .local-pr-reader-content > h3 {
   margin-bottom: 8px;
 }
-.local-pr-code,
 .local-pr-code {
   font-family: "Cascadia Code", "Consolas", monospace;
   line-height: 19px;

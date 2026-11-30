@@ -336,6 +336,7 @@ import {
   type LocalPrRepository,
 } from "./local-pr/local-pr-service.js";
 import { LocalPrWindowService } from "./local-pr/local-pr-window.js";
+import { LOCAL_PR_APPROVAL_WINDOW_ARG } from "../src-shared/local-pr/local-pr-ipc.js";
 import { LocalPrOverviewService } from "./local-pr/local-pr-overview-service.js";
 import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
 import {
@@ -1414,6 +1415,14 @@ const localPrApplication = new LocalPrApplication<LocalPrRepository>({
     ),
 });
 
+const localPrWebPreferences = {
+  preload: path.resolve(currentDir, "local-pr/local-pr-preload.js"),
+  contextIsolation: true,
+  nodeIntegration: false,
+  nodeIntegrationInSubFrames: false,
+  sandbox: false,
+  webviewTag: false,
+};
 const localPrWindowService = new LocalPrWindowService({
   getGeneration: getLocalPrStorageOwner,
   /** Local PR 専用 preload と独立した設定で別 Window を作る。 */
@@ -1424,18 +1433,28 @@ const localPrWindowService = new LocalPrWindowService({
       minWidth: commentEditor ? 420 : 720,
       minHeight: commentEditor ? 320 : 520,
       title: commentEditor ? "Pull Request Comment" : "Pull Requests",
+      webPreferences: localPrWebPreferences,
+    }),
+  /** 承認を待つ間は親窓をモーダルで止め、確認本文はアプリの UI で描く。 */
+  createApprovalWindow: (parent) =>
+    mainWindowComposition.createBaseWindow({
+      parent,
+      modal: true,
+      width: 584,
+      height: 350,
+      minWidth: 360,
+      minHeight: 300,
+      minimizable: false,
+      maximizable: false,
+      title: "Approve Pull Request",
       webPreferences: {
-        preload: path.resolve(currentDir, "local-pr/local-pr-preload.js"),
-        contextIsolation: true,
-        nodeIntegration: false,
-        nodeIntegrationInSubFrames: false,
-        sandbox: false,
-        webviewTag: false,
+        ...localPrWebPreferences,
+        additionalArguments: [LOCAL_PR_APPROVAL_WINDOW_ARG],
       },
     }),
   /** PR Window に Local PR 用の renderer エントリを読み込む。 */
-  loadWindow: (window, commentEditor, prId) =>
-    requireWindowEntryLoader().loadLocalPrEntry(window, commentEditor, prId),
+  loadWindow: (window, mode, prId) =>
+    requireWindowEntryLoader().loadLocalPrEntry(window, mode, prId),
   application: localPrApplication,
   attachmentsUserData: fixedUserDataPath,
   /** 添付を現在の PR の保存済み説明か、指定された公開コメントと照合する。 */
