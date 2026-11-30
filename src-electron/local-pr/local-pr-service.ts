@@ -176,7 +176,7 @@ function requireOpenVersion(
   return localPrVersion(record.versions, requested);
 }
 
-/** 承認とマージは PR 番号だけでなく、固定した両方の先端コミットを指定する必要がある。 */
+/** 承認と取消では、表示した両方のコミットが保存済みの版と一致することを確認する。 */
 function requireTuple(
   record: LocalPrRecord,
   input: ApprovalTuple,
@@ -829,7 +829,7 @@ export class LocalPrService {
     record: LocalPrRecord,
     input: LocalPrInput<"pr_merge">,
   ): Promise<LocalPrDetail> {
-    const version = requireTuple(record, input);
+    const version = requireOpenVersion(record, input.version);
     const branch = record.summary.targetBranch;
     const approval = record.approval;
     if (

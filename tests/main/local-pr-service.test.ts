@@ -215,6 +215,11 @@ function tuple(
   return { prId, version, headCommit, targetCommit };
 }
 
+/** マージには確認した版だけを指定し、コミットは保存済みの版から解決させる。 */
+function mergeTarget({ prId, version }: LocalPrInput<"approve">) {
+  return { prId, version };
+}
+
 /** 投稿者を見分けられ、過去のコメントや Session の受付は書き換わらない。 */
 test("Local PR displays authors and publishes drafts and replies without Session delivery", async (t) => {
   const f = await fixture(t);
@@ -515,13 +520,13 @@ test("Local PR rejects stale approval, dirty or locked checkout, and merges with
   );
   rejected(await f.execute("approve", v1), "GUI_REQUIRED");
   rejected(await f.execute("revoke", v1), "GUI_REQUIRED");
-  rejected(await f.execute("pr_merge", v1), "APPROVAL_REQUIRED");
+  rejected(await f.execute("pr_merge", mergeTarget(v1)), "APPROVAL_REQUIRED");
   value(await f.execute("approve", v1, "gui"));
   await writeFile(path.join(f.root, "target.txt"), "target advance\n");
   git(f.root, "add", "target.txt");
   git(f.root, "commit", "-qm", "target advances");
   const target = git(f.root, "rev-parse", "HEAD");
-  rejected(await f.execute("pr_merge", v1), "TARGET_CHANGED");
+  rejected(await f.execute("pr_merge", mergeTarget(v1)), "TARGET_CHANGED");
   const submitted = value<"pr_submit">(
     await f.execute("pr_submit", {
       prId: pr.id,
@@ -562,18 +567,26 @@ test("Local PR rejects stale approval, dirty or locked checkout, and merges with
     "REPLY_NOT_FOUND",
   );
   rejected(await f.execute("approve", v1, "gui"), "VERSION_CHANGED");
-  rejected(await f.execute("pr_merge", v1), "VERSION_CHANGED");
+  rejected(await f.execute("pr_merge", mergeTarget(v1)), "VERSION_CHANGED");
   value(await f.execute("approve", v2, "gui"));
   value(await f.execute("revoke", v2, "gui"));
-  rejected(await f.execute("pr_merge", v2), "APPROVAL_REQUIRED");
+  rejected(await f.execute("pr_merge", mergeTarget(v2)), "APPROVAL_REQUIRED");
   value(await f.execute("approve", v2, "gui"));
 
   const dirty = path.join(f.root, "base.txt");
   await writeFile(dirty, "unsaved edit\n");
-  rejected(await f.execute("pr_merge", v2), "WORKTREE_DIRTY", "unknown");
+  rejected(
+    await f.execute("pr_merge", mergeTarget(v2)),
+    "WORKTREE_DIRTY",
+    "unknown",
+  );
   assert.equal(await readFile(dirty, "utf8"), "unsaved edit\n");
   git(f.root, "add", "base.txt");
-  rejected(await f.execute("pr_merge", v2), "WORKTREE_DIRTY", "unknown");
+  rejected(
+    await f.execute("pr_merge", mergeTarget(v2)),
+    "WORKTREE_DIRTY",
+    "unknown",
+  );
   assert.equal(git(f.root, "show", ":base.txt"), "unsaved edit");
   await writeFile(dirty, "base\n");
   git(f.root, "add", "base.txt");
@@ -581,14 +594,22 @@ test("Local PR rejects stale approval, dirty or locked checkout, and merges with
   const contents = await readFile(missing);
   const index = await readFile(path.join(f.root, ".git", "index"));
   await rm(missing);
-  rejected(await f.execute("pr_merge", v2), "WORKTREE_DIRTY", "unknown");
+  rejected(
+    await f.execute("pr_merge", mergeTarget(v2)),
+    "WORKTREE_DIRTY",
+    "unknown",
+  );
   await assert.rejects(readFile(missing), { code: "ENOENT" });
   assert.deepEqual(await readFile(path.join(f.root, ".git", "index")), index);
   assert.equal(git(f.root, "rev-parse", "HEAD"), target);
   await writeFile(missing, contents);
   const indexLock = path.join(f.root, ".git", "index.lock");
   await writeFile(indexLock, "another Git command");
-  rejected(await f.execute("pr_merge", v2), "GIT_FAILED", "unknown");
+  rejected(
+    await f.execute("pr_merge", mergeTarget(v2)),
+    "GIT_FAILED",
+    "unknown",
+  );
   assert.equal(await readFile(indexLock, "utf8"), "another Git command");
   assert.equal(git(f.root, "rev-parse", "HEAD"), target);
   await rm(indexLock);
@@ -596,7 +617,11 @@ test("Local PR rejects stale approval, dirty or locked checkout, and merges with
   // 衝突する未追跡ファイルは Git に拒否させ、無関係な未追跡の作業は維持する。
   const untracked = path.join(f.root, "l.txt");
   await writeFile(untracked, "untracked user content\n");
-  rejected(await f.execute("pr_merge", v2), "GIT_FAILED", "unknown");
+  rejected(
+    await f.execute("pr_merge", mergeTarget(v2)),
+    "GIT_FAILED",
+    "unknown",
+  );
   assert.equal(await readFile(untracked, "utf8"), "untracked user content\n");
   assert.equal(git(f.root, "rev-parse", "HEAD"), target);
   await rm(untracked);
@@ -608,7 +633,9 @@ test("Local PR rejects stale approval, dirty or locked checkout, and merges with
   await writeFile(path.join(f.source, "not-submitted.txt"), "moving branch\n");
   git(f.source, "add", "not-submitted.txt");
   git(f.source, "commit", "-qm", "not part of this PR version");
-  const merged = value<"pr_merge">(await f.execute("pr_merge", v2));
+  const merged = value<"pr_merge">(
+    await f.execute("pr_merge", mergeTarget(v2)),
+  );
   assert.equal(merged.state, "merged");
   assert.equal(git(f.root, "rev-parse", "HEAD"), merged.mergedCommit);
   assert.equal(
@@ -676,7 +703,10 @@ test("Local PR uses the checkout's Git driver and filter only after approval", a
 
   // エージェントは自ら承認できず、GUI 承認より前に選択されたプログラムを実行させることもできない。
   rejected(await f.execute("approve", approved, "agent"), "GUI_REQUIRED");
-  rejected(await f.execute("pr_merge", approved, "agent"), "APPROVAL_REQUIRED");
+  rejected(
+    await f.execute("pr_merge", mergeTarget(approved), "agent"),
+    "APPROVAL_REQUIRED",
+  );
   assert.equal(git(f.root, "rev-parse", "HEAD"), target);
   for (const file of [driverLog, filterLog, unusedLog])
     await assert.rejects(readFile(file), { code: "ENOENT" });
@@ -685,7 +715,7 @@ test("Local PR uses the checkout's Git driver and filter only after approval", a
     await assert.rejects(readFile(file), { code: "ENOENT" });
 
   const merged = value<"pr_merge">(
-    await f.execute("pr_merge", approved, "agent"),
+    await f.execute("pr_merge", mergeTarget(approved), "agent"),
   );
   assert.equal(merged.state, "merged");
   assert.equal(merged.mergedCommit, git(f.root, "rev-parse", "HEAD"));
@@ -724,14 +754,21 @@ test("Local PR reports possible filter effects when the target checkout is dirty
   await writeFile(path.join(f.root, "base.txt"), "edit\n");
   const pr = await f.create();
   const approved = tuple(pr.id, pr.versions[0]);
-  rejected(await f.execute("pr_merge", approved), "APPROVAL_REQUIRED");
+  rejected(
+    await f.execute("pr_merge", mergeTarget(approved)),
+    "APPROVAL_REQUIRED",
+  );
   assert.equal(
     await readFile(path.join(f.root, "deleted.txt"), "utf8"),
     "remove me\n",
   );
 
   value(await f.execute("approve", approved, "gui"));
-  rejected(await f.execute("pr_merge", approved), "WORKTREE_DIRTY", "unknown");
+  rejected(
+    await f.execute("pr_merge", mergeTarget(approved)),
+    "WORKTREE_DIRTY",
+    "unknown",
+  );
   assert.equal(git(f.root, "rev-parse", "HEAD"), f.base);
   assert.equal(git(f.root, "show", ":deleted.txt"), "remove me");
   assert.equal(await readFile(path.join(f.root, "base.txt"), "utf8"), "edit\n");
@@ -752,12 +789,21 @@ test("Local PR requires a manual checkout, then merges in the linked worktree", 
   await writeFile(path.join(f.root, "base.txt"), "unrelated work\n");
   const approved = tuple(pr.id, pr.versions[0]);
   value(await f.execute("approve", approved, "gui"));
-  rejected(await f.execute("pr_merge", approved), "TARGET_NOT_CHECKED_OUT");
+  rejected(
+    await f.execute("pr_merge", mergeTarget(approved)),
+    "TARGET_NOT_CHECKED_OUT",
+  );
   assert.equal(git(f.root, "rev-parse", "refs/heads/main"), f.base);
   git(f.source, "switch", "main");
   const workspace = await resolveLocalPrRepository(f.root);
   const merged = value<"pr_merge">(
-    await f.service.execute(workspace, actor, "agent", "pr_merge", approved),
+    await f.service.execute(
+      workspace,
+      actor,
+      "agent",
+      "pr_merge",
+      mergeTarget(approved),
+    ),
   );
   assert.equal(
     git(f.root, "rev-parse", "refs/heads/main"),
@@ -791,7 +837,9 @@ test("Local PR applies the submitted files to a branch whose name contains equal
   );
   const approved = tuple(pr.id, pr.versions[0]);
   value(await f.execute("approve", approved, "gui"));
-  const merged = value<"pr_merge">(await f.execute("pr_merge", approved));
+  const merged = value<"pr_merge">(
+    await f.execute("pr_merge", mergeTarget(approved)),
+  );
   assert.equal(merged.state, "merged");
   assert.equal(
     git(f.root, "show", "-s", "--format=%P", "HEAD"),
@@ -813,7 +861,11 @@ test("Local PR does not treat a Git merge conflict as a merged PR", async (t) =>
   const pr = await f.create();
   const approved = tuple(pr.id, pr.versions[0]);
   value(await f.execute("approve", approved, "gui"));
-  rejected(await f.execute("pr_merge", approved), "MERGE_CONFLICT", "unknown");
+  rejected(
+    await f.execute("pr_merge", mergeTarget(approved)),
+    "MERGE_CONFLICT",
+    "unknown",
+  );
   assert.equal(git(f.root, "rev-parse", "HEAD"), approved.targetCommit);
   assert.equal(git(f.root, "rev-parse", "MERGE_HEAD"), f.head);
   assert.match(git(f.root, "status", "--porcelain"), /UU base\.txt/u);
@@ -821,7 +873,7 @@ test("Local PR does not treat a Git merge conflict as a merged PR", async (t) =>
     await readFile(path.join(f.root, "base.txt"), "utf8"),
     /<<<<<<< HEAD\ntarget\n=======\nsource\n>>>>>>>/u,
   );
-  rejected(await f.execute("pr_merge", approved), "WORKTREE_BUSY");
+  rejected(await f.execute("pr_merge", mergeTarget(approved)), "WORKTREE_BUSY");
   assert.equal(
     value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).state,
     "open",
@@ -838,7 +890,7 @@ test("Local PR reports that an already-included submission did not produce a mer
   const approved = tuple(pr.id, pr.versions[0]);
   value(await f.execute("approve", approved, "gui"));
   rejected(
-    await f.execute("pr_merge", approved),
+    await f.execute("pr_merge", mergeTarget(approved)),
     "ALREADY_UP_TO_DATE",
     "unknown",
   );
@@ -860,7 +912,7 @@ test("Local PR preserves the observed worktree and reports unknown when Git cann
   await mkdir(reflog);
   await writeFile(path.join(reflog, "blocker"), "occupied\n");
   rejected(
-    await f.execute("pr_merge", approved),
+    await f.execute("pr_merge", mergeTarget(approved)),
     "MERGE_EFFECT_UNKNOWN",
     "unknown",
   );
@@ -897,7 +949,7 @@ test("Local PR reports an uncertain overall effect when Git succeeds but review 
     },
   }));
   rejected(
-    await f.execute("pr_merge", approved),
+    await f.execute("pr_merge", mergeTarget(approved)),
     "MERGE_EFFECT_UNKNOWN",
     "unknown",
   );
@@ -908,5 +960,8 @@ test("Local PR reports an uncertain overall effect when Git succeeds but review 
   const observed = value<"pr_get">(await f.execute("pr_get", { prId: pr.id }));
   assert.equal(observed.state, "open");
   assert.equal(observed.currentTargetCommit, branch);
-  rejected(await f.execute("pr_merge", approved), "TARGET_CHANGED");
+  rejected(
+    await f.execute("pr_merge", mergeTarget(approved)),
+    "TARGET_CHANGED",
+  );
 });

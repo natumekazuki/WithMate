@@ -39,8 +39,6 @@ const bundledCli = fileURLToPath(
 );
 const prId = "11111111-1111-4111-8111-111111111111";
 const runId = "22222222-2222-4222-8222-222222222222";
-const headCommit = "a".repeat(40),
-  targetCommit = "b".repeat(40);
 
 /** CI や Session のない使い捨て Git fixture を作り、比較に使うローカルの commit を返す。 */
 async function createRepository(directory: string) {
@@ -348,7 +346,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       ["pr_list", {}, { ok: true, data: { entries: [], hasMore: false } }],
       [
         "pr_merge",
-        { prId, version: 1, headCommit, targetCommit },
+        { prId, version: 1 },
         {
           ok: false,
           code: "LOCAL_PR_APPROVAL_REQUIRED",
@@ -614,6 +612,30 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       headCommit: headA,
       targetCommit: guiRead.data.versions[0].targetCommit,
     };
+    const mergeRequest = { prId: pair.prId, version: pair.version };
+    saved = { ...original, workspacePath: directory };
+    /** PR 作成と同じ実ランタイムへ、MCP からマージを要求する。 */
+    const callMergeTool = (arguments_: Record<string, unknown>) =>
+      client.callTool({
+        name: `${toolPrefix}pr_merge`,
+        arguments: arguments_,
+      });
+    /** 拒否理由と副作用なしの応答が、両入口で一致することを確認する。 */
+    const assertMergeRejected = async (
+      request: Record<string, unknown>,
+      code: string,
+      exit = 1,
+    ) => {
+      const command = await cli("pr-merge", request);
+      const tool = await callMergeTool(request);
+      assert.equal(command.exit, exit, JSON.stringify(command.value));
+      assert.equal(command.value.code, code);
+      assert.equal(command.value.effect, "none");
+      assert.equal(tool.isError, true);
+      assert.deepEqual(tool.structuredContent, command.value);
+    };
+    await assertMergeRejected(pair, "SESSION_INVALID_REQUEST", 2);
+    await assertMergeRejected(mergeRequest, "APPROVAL_REQUIRED");
     const forbidden = await globalApp.execute(
       null,
       actor,
@@ -635,14 +657,40 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.equal(approved.data.repositoryId, repositoryId);
     assert.equal(approved.data.approval?.headCommit, headA);
     assert.deepEqual(changes, ["created", "created", "created", "updated"]);
-    saved = { ...original, workspacePath: directory };
-    const mergeCommand = await cli("pr-merge", pair);
-    assert.equal(mergeCommand.exit, 0, JSON.stringify(mergeCommand.value));
-    assert.equal(mergeCommand.value.data.state, "merged");
-    assert.equal(
-      await gitA("rev-parse", "HEAD"),
-      mergeCommand.value.data.mergedCommit,
+    await assertMergeRejected(
+      { ...mergeRequest, version: 2 },
+      "VERSION_CHANGED",
     );
+    const revoked = await globalApp.execute(
+      null,
+      { kind: "user" },
+      "gui",
+      "revoke",
+      pair,
+      () => {},
+    );
+    assert.ok(revoked.ok && revoked.data.approval === null);
+    await assertMergeRejected(mergeRequest, "APPROVAL_REQUIRED");
+    assert.equal(await gitA("rev-parse", "HEAD"), pair.targetCommit);
+    assert.ok(
+      (
+        await globalApp.execute(
+          null,
+          { kind: "user" },
+          "gui",
+          "approve",
+          pair,
+          () => {},
+        )
+      ).ok,
+    );
+    const merged =
+      providerId === "codex"
+        ? (await cli("pr-merge", mergeRequest)).value
+        : (await callMergeTool(mergeRequest)).structuredContent;
+    assert.equal(merged.ok, true, JSON.stringify(merged));
+    assert.equal(merged.data.state, "merged");
+    assert.equal(await gitA("rev-parse", "HEAD"), merged.data.mergedCommit);
     assert.equal(await gitA("show", "HEAD:example.txt"), "after");
 
     const prIdB = secondPr.data.id;
@@ -658,6 +706,28 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     });
     assert.equal(submit.exit, 0, JSON.stringify(submit.value));
     assert.equal(submit.value.data.latestVersion, 2);
+    await assertMergeRejected({ prId: prIdB, version: 1 }, "VERSION_CHANGED");
+    assert.ok(
+      (
+        await globalApp.execute(
+          null,
+          { kind: "user" },
+          "gui",
+          "approve",
+          {
+            prId: prIdB,
+            version: 2,
+            headCommit: v2Head,
+            targetCommit: submit.value.data.versions[1].targetCommit,
+          },
+          () => {},
+        )
+      ).ok,
+    );
+    await gitB("commit", "--allow-empty", "-qm", "Advance target");
+    const advanced = await gitB("rev-parse", "HEAD");
+    await assertMergeRejected({ prId: prIdB, version: 2 }, "TARGET_CHANGED");
+    assert.equal(await gitB("rev-parse", "HEAD"), advanced);
 
     const commented = await client.callTool({
       name: `${toolPrefix}pr_comment`,

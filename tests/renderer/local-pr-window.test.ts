@@ -471,9 +471,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     assert.ok(finishMerge);
     await act(async () => finishMerge?.());
     assert.equal(merge.getAttribute("aria-busy"), "false");
-    assert.deepEqual(merges, [
-      { prId: detail.id, version: 1, headCommit: sha, targetCommit: sha },
-    ]);
+    assert.deepEqual(merges, [{ prId: detail.id, version: 1 }]);
     assert.doesNotMatch(first.textContent ?? "", /Confirm Merge/);
     detail.currentTargetCommit = "c".repeat(40);
     await act(async () => listeners.forEach((listener) => listener()));

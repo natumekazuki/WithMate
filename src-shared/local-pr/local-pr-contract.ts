@@ -208,7 +208,7 @@ export const localPrAgentInput = {
     path: path.optional(),
   }),
   pr_comment: commentInput,
-  pr_merge: localPrApprovalTargetSchema,
+  pr_merge: z.strictObject(prVersion),
 } as const;
 
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */

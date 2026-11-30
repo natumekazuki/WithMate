@@ -6079,7 +6079,7 @@ var localPrAgentInput = {
 		path: path$1.optional()
 	}),
 	pr_comment: commentInput,
-	pr_merge: localPrApprovalTargetSchema
+	pr_merge: strictObject(prVersion)
 };
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
 var localPrAgentData = {
@@ -6160,7 +6160,7 @@ var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_close: "Close an open PR at its expected version without merging it.",
 	pr_diff: "Read the fixed full or previous-version diff by PR ID and version. The result identifies the repository. Specify a path to read that file's patch.",
 	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. The comment stays in the PR.",
-	pr_merge: "Merge the exact version and commit pair only if it has a current user approval recorded in the WithMate GUI."
+	pr_merge: "Merge the saved Pull Request by prId and its expected version. WithMate checks the stored commits and requires a current user approval recorded in the GUI."
 };
 // src-shared/character/character-owner.ts
 /** 保存値から所有者を復元できない場合に割り当てる予約ID。 */

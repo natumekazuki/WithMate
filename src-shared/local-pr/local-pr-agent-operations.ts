@@ -55,5 +55,5 @@ export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_comment:
     "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. The comment stays in the PR.",
   pr_merge:
-    "Merge the exact version and commit pair only if it has a current user approval recorded in the WithMate GUI.",
+    "Merge the saved Pull Request by prId and its expected version. WithMate checks the stored commits and requires a current user approval recorded in the GUI.",
 } satisfies Record<LocalPrAgentOperation, string>;

@@ -35,4 +35,6 @@ merge先のworktreeに未コミットのtracked変更があれば開始しませ
 
 Agentは提出・差分確認・コメントと返信・承認済みPRのmergeを行えます。承認や取消の代理操作はありません。WithMateで行った作業を統合するときは、PRを提出し、ユーザーのGUI承認を待ってからWithMate PR経由でmergeします。
 
+MCPの `session.pr_merge` とCLIの `withmate-session pr-merge` は、`prId` と期待する `version` だけを受け取ります。CLIの例: `withmate-session pr-merge --json '{"prId":"a2673e5d-de9e-4d1e-a290-2c3b84645d71","version":2}'`。WithMateは保存した版のコミットとGUI承認の組が一致することを確認し、現在のマージ先を再照合します。
+
 `pr_comment` はPR内の投稿・返信だけを行います。`replyTo` は返信元のコメントを指定します。エージェントに対応を依頼するときは、対象Sessionの通常の送信でPR ID、版、対象コメントの参照を添えてください。
