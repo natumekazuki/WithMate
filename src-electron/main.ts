@@ -1191,8 +1191,7 @@ const localPrCore = new LocalPrService({
   getActiveOwner: getLocalPrStorageOwner,
   getStore: getLocalPrStore,
   /** 保存された投稿者だけを参照し、宛先やWorkspaceから名前を推定しない。 */
-  readCommentAuthorTitle: async (author) =>
-    (await readLocalPrSession(author))?.taskTitle ?? null,
+  readCommentAuthorTitle: readLocalPrCommentAuthorTitle,
   /** 共通の保存確定イベントを PR Window・通知・Home のそれぞれへ渡す。 */
   onChanged: (repositoryId, event) => {
     homeLocalPrOverview.invalidate();
@@ -1234,7 +1233,34 @@ async function readLocalPrSession(
     : null;
 }
 
+/** PR のコメント作者を保存 ID と世代で確認し、当該 Session の名前だけを読む。 */
+async function readLocalPrCommentAuthorTitle(
+  target: SessionTarget,
+): Promise<string | null> {
+  if (target.kind === "main") {
+    return (await readLocalPrSession(target))?.taskTitle ?? null;
+  }
+  const [auxiliary, parent] = await Promise.all([
+    requireAuxiliarySessionService().getAuxiliarySessionMetadata(
+      target.sessionId,
+    ),
+    readLocalPrSession({
+      kind: "main",
+      sessionId: target.mainSessionId,
+      incarnationId: target.mainIncarnationId,
+    }),
+  ]);
+  if (
+    !parent ||
+    auxiliary?.parentSessionId !== parent.id ||
+    auxiliary.createdAt !== target.incarnationId
+  )
+    return null;
+  return `${parent.taskTitle.trim() || "Untitled"} / ${auxiliary.title.trim() || "Untitled"}`;
+}
+
 const localPrApplication = new LocalPrApplication<LocalPrRepository>({
+  readCommentAuthorTitle: readLocalPrCommentAuthorTitle,
   /** 解決済みリポジトリと操作主体を Local PR の保存処理に渡す。 */
   core: (repository, actor, origin, operation, input) =>
     localPrCore.execute(repository, actor, origin, operation, input),

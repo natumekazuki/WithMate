@@ -25,6 +25,8 @@ type ApplicationDependencies<Repository> = {
     operation: T,
     input: LocalPrInput<T>,
   ): Promise<LocalPrResult<T>>;
+  /** 名前が保存されていないコメントの、正確な作者だけを取得する。 */
+  readCommentAuthorTitle(target: SessionTarget): Promise<string | null>;
   /** 過去のコメントに記録された宛先のウィンドウを開く。 */
   openDiscussionTarget(
     target: SessionTarget,
@@ -70,6 +72,47 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
       ) as Promise<LocalPrResult<T>>;
     if (operation.endsWith("_comment_editor"))
       return failure("PR_FORBIDDEN", "Use the owning Pull Requests window.");
+    if (origin === "gui" && operation === "pr_get") {
+      const result = await this.deps.core(
+        repository,
+        actor,
+        origin,
+        "pr_get",
+        parsed.data as LocalPrInput<"pr_get">,
+      );
+      if (!result.ok) {
+        await assertCurrent();
+        return result;
+      }
+      const titles = new Map<string, Promise<string | null>>();
+      const comments = await Promise.all(
+        result.data.comments.map(async (comment) => {
+          const { author } = comment;
+          if (comment.senderTitle || author.kind === "user") return comment;
+          const key = JSON.stringify([
+            author.kind,
+            author.sessionId,
+            author.incarnationId,
+            ...(author.kind === "auxiliary"
+              ? [author.mainSessionId, author.mainIncarnationId]
+              : []),
+          ]);
+          let title = titles.get(key);
+          if (!title) {
+            // 作者を確認できなくても PR の表示は続ける。
+            title = this.deps.readCommentAuthorTitle(author).catch(() => null);
+            titles.set(key, title);
+          }
+          const senderTitle = await title;
+          return senderTitle ? { ...comment, senderTitle } : comment;
+        }),
+      );
+      await assertCurrent();
+      return {
+        ...result,
+        data: { ...result.data, comments },
+      } as LocalPrResult<T>;
+    }
     const result = await this.deps.core(
       repository,
       actor,

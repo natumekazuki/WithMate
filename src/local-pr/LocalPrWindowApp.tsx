@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -9,7 +11,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { ChatDockSplitter } from "../chat/chat-window.js";
+import { ChatDockSplitter } from "../chat/shell/chat-dock-splitter.js";
 import {
   commentThreads,
   formatAnchor,
@@ -33,12 +35,17 @@ import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { ButtonContent } from "../ui/button-content.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
 import { LocalPrIcon } from "./LocalPrIcon.js";
-import {
-  LocalPrCommentBody,
-  LocalPrDescription,
-  LocalPrDescriptionEditor,
-} from "./LocalPrDescription.js";
 import "./local-pr.css";
+
+const LocalPrCommentBody = lazy(async () => ({
+  default: (await import("./LocalPrDescription.js")).LocalPrCommentBody,
+}));
+const LocalPrDescription = lazy(async () => ({
+  default: (await import("./LocalPrDescription.js")).LocalPrDescription,
+}));
+const LocalPrDescriptionEditor = lazy(async () => ({
+  default: (await import("./LocalPrDescription.js")).LocalPrDescriptionEditor,
+}));
 
 /** PR 全体の比較と、一つ前の版との差分を区別する。 */
 type Mode = "full" | "previous";
@@ -1237,13 +1244,15 @@ function CreatePr({
           onChange={(e) => setTitle(e.target.value)}
         />
       </label>
-      <LocalPrDescriptionEditor
-        api={api}
-        text={description}
-        onChange={setDescription}
-        disabled={busy}
-        onAttachmentBusy={setAttachmentBusy}
-      />
+      <Suspense fallback={<LoadingIndicator inline label="Loading" />}>
+        <LocalPrDescriptionEditor
+          api={api}
+          text={description}
+          onChange={setDescription}
+          disabled={busy}
+          onAttachmentBusy={setAttachmentBusy}
+        />
+      </Suspense>
       <label>
         Source Branch
         <select
@@ -1632,12 +1641,14 @@ function Overview({
           <h3 id="local-pr-description-title">Description</h3>
         </div>
         {pr.description.trim() && (
-          <LocalPrDescription
-            api={api}
-            prId={pr.id}
-            text={pr.description}
-            revision={revision}
-          />
+          <Suspense fallback={<LoadingIndicator inline label="Loading" />}>
+            <LocalPrDescription
+              api={api}
+              prId={pr.id}
+              text={pr.description}
+              revision={revision}
+            />
+          </Suspense>
         )}
       </section>
       <Conversation
@@ -1743,13 +1754,15 @@ function Conversation({
         {comment.draft ? (
           <p>{comment.body}</p>
         ) : (
-          <LocalPrCommentBody
-            api={api}
-            revision={revision}
-            prId={pr.id}
-            commentId={comment.id}
-            text={comment.body}
-          />
+          <Suspense fallback={<LoadingIndicator inline label="Loading" />}>
+            <LocalPrCommentBody
+              api={api}
+              revision={revision}
+              prId={pr.id}
+              commentId={comment.id}
+              text={comment.body}
+            />
+          </Suspense>
         )}
         <div className="local-pr-comment-actions">
           {!comment.draft && (

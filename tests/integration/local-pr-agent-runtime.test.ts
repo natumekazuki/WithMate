@@ -511,6 +511,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       },
     });
     globalApp = new LocalPrApplication({
+      readCommentAuthorTitle: unused,
       /** 公開通信の操作を実ストレージと Git につなぐ。 */
       core: (repository, originActor, origin, operation, input) =>
         core.execute(repository, originActor, origin, operation, input),

@@ -17,10 +17,12 @@ import type {
   LocalPrResult,
   LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import {
   buildNewSession,
   getSessionIncarnationId,
 } from "../../src-shared/session/session-state.js";
+import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
 import {
   LocalPrService,
   resolveLocalPrRepository,
@@ -139,6 +141,13 @@ async function fixture(
   const changeEvents: LocalPrChangeEvent[] = [];
   const dbPath = path.join(folder, APP_DATABASE_V6_FILENAME);
   let storeOverride: ((store: LocalPrStore) => LocalPrStore) | undefined;
+  /** 一時 DB で同じ世代の Session が見つかった場合だけ名前を返す。 */
+  const readCommentAuthorTitle = async (author: SessionTarget) => {
+    const session = await worker?.stores.session.getSession(author.sessionId);
+    return session && getSessionIncarnationId(session) === author.incarnationId
+      ? session.taskTitle
+      : null;
+  };
   const service = new LocalPrService({
     /** 再起動後もその時点の Worker を現在の実行所有者として返す。 */
     getActiveOwner: () => worker ?? null,
@@ -147,14 +156,7 @@ async function fixture(
       worker
         ? (storeOverride?.(worker.stores.localPr) ?? worker.stores.localPr)
         : null,
-    /** 解決できる投稿者は、一時 DB に同じ世代で保存されている Session だけとする。 */
-    readCommentAuthorTitle: async (author) => {
-      const session = await worker?.stores.session.getSession(author.sessionId);
-      return session &&
-        getSessionIncarnationId(session) === author.incarnationId
-        ? session.taskTitle
-        : null;
-    },
+    readCommentAuthorTitle,
     /** 変更通知が届いたリポジトリの識別子を保存する。 */
     onChanged: (id, event) => {
       changed.push(id);
@@ -194,6 +196,7 @@ async function fixture(
     changed,
     changeEvents,
     execute,
+    readCommentAuthorTitle,
     create,
     restart,
     /** 現在の Worker のストアを直接参照して、受付や再起動後の保存結果を検査する。 */
@@ -327,9 +330,41 @@ test("Local PR displays authors and publishes drafts and replies without Session
     "Refactor Refresh",
   );
   await f.restart();
-  const g = value<"pr_get">(await f.execute("pr_get", { prId: pr.id }, "gui"));
+  const lookups: SessionTarget[] = [];
+  const app = new LocalPrApplication<typeof f.repository>({
+    /** 公開用の詳細を、実ストアに接続した PR サービスから読む。 */
+    core: (repository, actor, origin, operation, input) =>
+      f.service.execute(repository, actor, origin, operation, input),
+    /** Overview が補完のために指定した作者だけを読み取る。 */
+    readCommentAuthorTitle: (author) => {
+      lookups.push(author);
+      return f.readCommentAuthorTitle(author);
+    },
+    /** 投稿や表示では Session を開かない。 */
+    openDiscussionTarget: async () => assert.fail("Unexpected Session open"),
+  });
+  const g = value<"pr_get">(
+    await app.execute(
+      null,
+      { kind: "user" },
+      "gui",
+      "pr_get",
+      { prId: pr.id },
+      () => {},
+    ),
+  );
+  assert.deepEqual(lookups, [implementer]);
   assert.deepEqual(
     g.comments.find(({ id }) => id === historic.id),
+    { ...historic, senderTitle: "Refactor Refresh" },
+  );
+  const stored = await f.stores.localPr.readLocalPr(
+    f.repository.repositoryId,
+    pr.id,
+    true,
+  );
+  assert.deepEqual(
+    stored?.comments.find(({ id }) => id === historic.id),
     historic,
   );
   assert.deepEqual(
@@ -369,6 +404,15 @@ test("Local PR persists fixed comparisons and private drafts across storage rest
       kind: "renamed",
     },
   );
+  const renamed = value<"pr_diff">(
+    await f.execute("pr_diff", { ...request, path: "new name.txt" }),
+  );
+  assert.deepEqual(renamed.files, [
+    { path: "new name.txt", previousPath: "old name.txt", kind: "renamed" },
+  ]);
+  assert.match(renamed.patch!, /rename from old name\.txt/);
+  assert.match(renamed.patch!, /rename to new name\.txt/);
+  assert.match(renamed.patch!, /\+changed line 4/);
   const literal = value<"pr_diff">(
     await f.execute("pr_diff", { ...request, path: "[literal].txt" }),
   );
