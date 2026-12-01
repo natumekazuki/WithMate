@@ -270,12 +270,11 @@ Copilot／OpenCodeのAuto Reviewでは、委譲可能な承認要求を設定し
 
 ## Speed
 
-- 共通の`Standard / Fast`選択はCodexとClaude、およびSDKが高速ルーティングを広告したCopilotのAutoで利用する。保存・送信時捕捉には既存の`codexSpeed` fieldを使用し、新しい保存fieldやmigrationは追加しない。既定値は`standard`
-- Codexは`standard -> serviceTier: "default"`、`fast -> serviceTier: "fast"`へ対応する。モデルが`model/list`の`serviceTiers`で`ultrafast`を広告している場合はUltraFastも選べる。UltraFastは`turn/start.serviceTierForTurn`だけに指定し、スレッドの既定値やModel・Depthを変更しない。カタログへの掲載は契約上の利用資格や実際の速度を保証しない
-- ClaudeはturnごとのSDK `settings.fastMode`へ`standard -> false`、`fast -> true`を明示し、user設定のFastをStandard選択へ持ち込まない。user設定fileへは書き込まない
-- Claude Fastのmodel・利用資格・追加課金条件はSDK／providerが判定する。起動時にFast無効化が確定していれば理由とStandardへの変更案をerrorとして返す。利用資格判定待ちは無効確定と扱わない
-- Claude SDKが実行結果へ速度状態を返した場合はartifactのspeed checkへ反映し、cooldown等でStandardになった結果をFastと表示しない。実速度状態が未提供の場合のFast表示は`Fast (Requested)`とする
-- Copilotは同じアカウントのSDKカタログでAutoと選択可能・表示可能なFast tierを確認した場合だけ、Autoの速度選択を公開する。Auto以外のmodel・Depth・認証を変更しない。SDKの`setAutoTier("fast")`／`setAutoTier(null)`へ写像し、受付不明・拒否を別tierで代用しない。履歴のFastは要求値で、`pending`は適用を保証しない。`session.auto_tier_switch_failed`は有効なままの設定が分かる場合はその値とともに、実行中と履歴の操作欄へ表示する。速度切替だけでTurn全体は失敗にしない
+SessionのSpeedメニューから選ぶ。表示された候補は契約上の利用資格、追加料金の有無、実際の速度を保証しない。
+
+- Codexは対応モデルでUltraFastを選べる。スレッドの既定値やSteer先の速度を変えないよう、新しいTurnだけに指定する。StandardとFastは旧版のCodexでも使えるよう従来の方式を維持する。
+- ClaudeでFastが使えないと表示された場合はStandardを選び直す。`Fast (Requested)`は要求した速度で、実際に適用されたかは未確認。
+- CopilotのFastはアカウントが対応する場合にAutoで選べる。切替に失敗した場合は実行中または履歴の操作欄を確認する。
 
 ## Sandbox Modes
 

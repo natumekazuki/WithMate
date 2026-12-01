@@ -26,14 +26,14 @@
 ### 親として依頼するとき
 
 - 子作成前と既存Sessionの実行設定を選び直す前にget_selection_policyを読み、
-  宛先Provider/Workspaceのget_catalogで選択肢を確認する。必要ならget_provider_quotaも参照する。
+  宛先Provider/Workspaceのget_catalogでModel・Depth・Speedの候補を確認する。
+  必要ならget_provider_quotaも参照する。
   未設定の方針を推測で補わず、quotaの取得失敗・古い観測・未対応を残量十分と扱わない。
   既存SessionのProviderは変更できない。単発指示は今回の選択だけへ適用する。
 - Worktree作成直前に対象repositoryとbranchでresolve_worktreeを読み、既存利用と新規候補を区別する。
   未設定をSession Folder/Crew Folderで代替しない。単発の配置先は恒久設定へ反映しない。
   Git操作、base branch、作成先とWorkspaceの検証・承認は別途行う。
 - 通常送信では毎回modelとreasoningEffortを明示する。Depth非対応Modelでは空文字列を指定する。
-- Speedは宛先ModelのspeedsからcodexSpeedで指定できる。省略時は子作成ならStandard、通常送信なら受付時の宛先の保存値を使う。
 - 子のApproval・Sandbox・Reviewerは作成元の実行中TurnからWithMateが解決する。
   同じProviderではその設定を継承し、異なるProviderでは保護を広げない対応を使う。
   対応先でアクセス制限を表現できない場合は作成を受け付けない。
@@ -51,7 +51,7 @@
   steerは実直属親から通常子へのみ使える。子→親・兄弟・祖父母→孫・Auxiliaryには使わない。
 - getで子のtargetとcurrentTurn.turnIdを確認し、steerへtarget・turnId・messageを渡す。
   turnIdはWithMateのIDであり、Provider native IDを渡さない。現在はCodex宛のみ対応する。
-  実行中のModel・Depth・Speed・権限を使い、実行設定を指定・変更しない。
+  実行中の設定と権限をそのまま使う。
 - appliedは補足の受理・保存の確定であり、作業の完了ではない。
   not-appliedなら未送信、effect: unknownなら配送結果不明として扱う。
   終了・交代後の別Turnや通常送信へ自動的に切り替えず、不明時も自動再送しない。
@@ -61,8 +61,7 @@
 
 ### 子として報告するとき
 
-- 親の次Turnのmodel、reasoningEffort、codexSpeedは通常省略し、受付時の親の保存設定を使う。
-  明示指定するときは宛先のcatalogに従う。
+- 報告では親の次TurnのModel・Depth・Speedを通常は指定せず、親の保存設定を使う。
 - 作業を一区切りしたら、親へSession APIで明示的に報告する。
   自分の最終応答が自動で親へ転送されると仮定しない。
 - 自分のTurnの保存結果を親が参照する最終報告はafter_source_turnを選び、
