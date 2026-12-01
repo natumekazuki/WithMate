@@ -271,7 +271,7 @@ Copilot／OpenCodeのAuto Reviewでは、委譲可能な承認要求を設定し
 ## Speed
 
 - 共通の`Standard / Fast`選択はCodexとClaude、およびSDKが高速ルーティングを広告したCopilotのAutoで利用する。保存・送信時捕捉には既存の`codexSpeed` fieldを使用し、新しい保存fieldやmigrationは追加しない。既定値は`standard`
-- Codexは`standard -> serviceTier: "default"`、`fast -> serviceTier: "fast"`へ対応する
+- Codexは`standard -> serviceTier: "default"`、`fast -> serviceTier: "fast"`へ対応する。モデルが`model/list`の`serviceTiers`で`ultrafast`を広告している場合はUltraFastも選べる。UltraFastは`turn/start.serviceTierForTurn`だけに指定し、スレッドの既定値やModel・Depthを変更しない。カタログへの掲載は契約上の利用資格や実際の速度を保証しない
 - ClaudeはturnごとのSDK `settings.fastMode`へ`standard -> false`、`fast -> true`を明示し、user設定のFastをStandard選択へ持ち込まない。user設定fileへは書き込まない
 - Claude Fastのmodel・利用資格・追加課金条件はSDK／providerが判定する。起動時にFast無効化が確定していれば理由とStandardへの変更案をerrorとして返す。利用資格判定待ちは無効確定と扱わない
 - Claude SDKが実行結果へ速度状態を返した場合はartifactのspeed checkへ反映し、cooldown等でStandardになった結果をFastと表示しない。実速度状態が未提供の場合のFast表示は`Fast (Requested)`とする

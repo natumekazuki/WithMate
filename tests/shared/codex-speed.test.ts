@@ -33,7 +33,9 @@ describe("Codex speed runtime option", () => {
       { value: "standard", label: "Standard" },
       { value: "fast", label: "Fast" },
     ]);
-    assert.deepEqual(getCodexSpeedOptions("copilot"), []);
+    assert.deepEqual(getCodexSpeedOptions("copilot"), [
+      { value: "standard", label: "Standard" },
+    ]);
     assert.deepEqual(getCodexSpeedOptions("claude"), [
       { value: "standard", label: "Standard" },
       { value: "fast", label: "Fast" },
@@ -81,6 +83,54 @@ describe("Codex speed runtime option", () => {
         { value: "standard", label: "Standard" },
         { value: "fast", label: "Fast" },
       ],
+    );
+  });
+
+  /** モデルを切り替えても、利用できなくなった保存済み UltraFast から Standard に戻せる。 */
+  it("exposes UltraFast only on a Codex model that advertises it and keeps Standard available to recover a saved choice", () => {
+    const models = [
+      {
+        id: "supported",
+        label: "Supported",
+        reasoningEfforts: [],
+        supportsUltraFastMode: true,
+      },
+      { id: "unsupported", label: "Unsupported", reasoningEfforts: [] },
+    ];
+    const common = {
+      providerId: "codex",
+      providerCatalog: null,
+      models,
+      reasoningEfforts: [],
+      selectedCodexSandboxMode: "workspace-write" as const,
+      selectedCodexSpeed: "standard" as const,
+      selectedModel: "supported",
+    };
+    assert.deepEqual(
+      buildRuntimeSelectionOptions(common).speedSelectOptions.map(
+        ({ value }) => value,
+      ),
+      ["standard", "fast", "ultrafast"],
+    );
+    assert.deepEqual(
+      buildRuntimeSelectionOptions({
+        ...common,
+        selectedModel: "unsupported",
+      }).speedSelectOptions.map(({ value }) => value),
+      ["standard", "fast"],
+    );
+    const saved = buildRuntimeSelectionOptions({
+      ...common,
+      selectedModel: "unsupported",
+      selectedCodexSpeed: "ultrafast",
+    }).speedSelectOptions;
+    assert.equal(
+      saved.find(({ value }) => value === "ultrafast")?.disabled,
+      true,
+    );
+    assert.equal(
+      saved.find(({ value }) => value === "standard")?.disabled,
+      undefined,
     );
   });
 });

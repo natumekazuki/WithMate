@@ -101,7 +101,7 @@ Submitは同じ予約の本文・添付を保存し、Mainが保存成功を確�
 
 ## Bound Session API
 
-通常親子の`enqueue`は一件ごとにModelとDepthを選ぶ。親→直属子は`model`と`reasoningEffort`を必須とし、Depth非対応Modelでは空文字列を明示する。子→直属親は両項目を個別に省略でき、省略分は受付時の親保存設定から確定する。権限は両方向とも受付時の宛先の保存Approval・Sandbox・Reviewerを捕捉し、受付済みsnapshot、同一request keyの再確認、実行中Turnを後の設定変更で変えない。`get`／`list`の宛先`provider`／`workspacePath`を`get_catalog`へ渡して利用可能な選択肢を取得できる。実効ModelとDepthの組合せ、Provider対応権限、保存ReviewerとApprovalの整合を受付前に検証し、不整合ではreceiptを作らない。個別操作のユーザー承認・認証は従来どおり必要である。
+通常親子の`enqueue`は一件ごとにModel・Depth・Speedを選ぶ。親→直属子は`model`と`reasoningEffort`を必須とし、Depth非対応Modelでは空文字列を明示する。子→直属親は両項目を個別に省略でき、省略分は受付時の親保存設定から確定する。両方向ともcodexSpeedは任意で、省略時は受付時の宛先の保存値を使う。権限は両方向とも受付時の宛先の保存Approval・Sandbox・Reviewerを捕捉し、受付済みsnapshot、同一request keyの再確認、実行中Turnを後の設定変更で変えない。`get`／`list`の宛先`provider`／`workspacePath`を`get_catalog`へ渡して利用可能な選択肢を取得できる。実効Model・Depth・Speedの組合せ、Provider対応権限、保存ReviewerとApprovalの整合を受付前に検証し、不整合ではreceiptを作らない。個別操作のユーザー承認・認証は従来どおり必要である。
 
 即時・遅延どちらも実効設定を`receipt.accepted.request.executionOptions`へ固定し、当該通常Turnだけに適用する。宛先Provider、保存設定、他の受付、実行中Turnは変更しない。明示設定と省略の区別を`accepted.origin.requestedExecutionOptions`へ保存し、同じrequestIdの再送は同じ本文・設定指定・配送タイミングだけを許可する。受付後の保存設定・catalog変更や送信元の後続Turnによって元の受付内容を再解決しない。過去の受付は設定指定を現在値から補記せず、そのまま照会できる。GUI送信、Coordination専用配送、進行中TurnへのSteer、受付済み条件の編集はこの指定の対象外である。
 
@@ -131,7 +131,7 @@ Main／Auxiliaryの通常終端または当該Turnの回収を確定するとき
 
 取消grace後に終端を保存しても元Provider処理がterminating guardへ残る場合は、exact送信元Turnの実解放まで配送を開始しない。receiptの`sourceTurnPendingRelease`で区別し、Steerでも迂回しない。保存済み終端だけを元処理の停止完了と同一視しない。
 
-通常子の作成はMCP／CLIの`create_child`から共通lifecycleへ接続する。作成・作成復旧はSessionを保存して利用可能にするだけで、Windowを生成しない。OはM／W、MはWを作成でき、Provider／Model／Depth／Workspaceを明示する。Approval・Reviewer・Sandboxは呼出元の実行中Turnに捕捉された設定から決まり、Speedは継承しない。
+通常子の作成はMCP／CLIの`create_child`から共通lifecycleへ接続する。作成・作成復旧はSessionを保存して利用可能にするだけで、Windowを生成しない。OはM／W、MはWを作成でき、Provider／Model／Depth／Workspaceを明示する。Approval・Reviewer・Sandboxは呼出元の実行中Turnに捕捉された設定から決まり、SpeedはcodexSpeedで指定し、省略時はStandardとする。
 
 [子Sessionへの承認設定の継承](provider-adapter.md#子sessionへの承認設定の継承)に従い、明示したAuto Run・Auto Review・User・Safety Focusedは異種12方向でも子に渡す。宛先のnative権限環境は複製しない。制限付きCodex Sandbox、選択済みCopilot Custom Agent、旧固有Approvalは異種に転送しない。旧未指定Reviewerの互換動作は明示User／Auto Reviewと区別する。拒否したrequestには子Sessionもlifecycle操作も作らない。通常の `enqueue` は継承せず宛先の保存設定を使う。両操作は権限上書き引数や継承スイッチを公開しない。
 

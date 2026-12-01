@@ -369,6 +369,7 @@ export class MainSessionCommandFacade {
                 provider: input.provider,
                 model: input.model,
                 reasoningEffort: input.reasoningEffort,
+                codexSpeed: input.codexSpeed,
                 approvalMode: input.approvalMode,
                 codexSandboxMode: input.codexSandboxMode,
                 codexReviewer: input.codexReviewer,

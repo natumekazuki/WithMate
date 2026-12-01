@@ -51,6 +51,12 @@ export function parseCodexModelPage(value: unknown): {
       defaultReasoningEffort: reasoningEfforts.length
         ? model.defaultReasoningEffort
         : "",
+      ...(Array.isArray(model.serviceTiers) &&
+      model.serviceTiers.some(
+        (tier: { id?: unknown } | null) => tier?.id === "ultrafast",
+      )
+        ? { supportsUltraFastMode: true }
+        : {}),
     });
     if (model.isDefault === true) defaultModelId = model.model;
   }

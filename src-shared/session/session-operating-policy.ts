@@ -20,7 +20,7 @@ export const selectionPolicySchema = z
       "Task/output/judgment criteria for choosing Provider and Model; not a fixed Role mapping.",
     ),
     executionGuidelines: text.describe(
-      "Depth, Approval and Sandbox guidelines; these never grant permissions.",
+      "Depth, Speed, Approval and Sandbox guidelines; these never grant permissions. Check model speeds in get_catalog.",
     ),
     contractRoutes: z
       .array(
@@ -207,7 +207,7 @@ export const sessionOperatingPolicySuccessSchemas = {
 
 /** Session MCP の利用者に、実行設定の選び直しや Worktree 作成の前に照会する項目と照会結果の限界を伝える。 */
 export const SESSION_OPERATING_POLICY_READ_NOTICE =
-  "Before creating a child or reselecting execution settings for an existing Session, read get_selection_policy and get_catalog for the intended Provider/Workspace; use get_provider_quota when relevant. Policy is guidance, not availability, free access, permission or authority. An existing Session's Provider is fixed; enqueue selects only its next Turn's options and Steer retains running settings. Before creating a Git Worktree, read resolve_worktree for the repository and branch; distinguish an existing Worktree from a planned destination. Unconfigured policy is explicit; never substitute Session/Crew Folders. One-off instructions do not change saved policies. Git operations and external Provider rule files remain the caller's responsibility under existing user authority.";
+  "Before creating a child or choosing its Provider, Model, Depth or Speed, read get_selection_policy and get_catalog for the intended Provider/Workspace; use get_provider_quota when relevant. Follow the same steps when reselecting execution settings for an existing Session. Policy is guidance, not availability, free access, permission or authority. An existing Session's Provider is fixed; enqueue selects only its next Turn's options and Steer retains running settings. Before creating a Git Worktree, read resolve_worktree for the repository and branch; distinguish an existing Worktree from a planned destination. Unconfigured policy is explicit; never substitute Session/Crew Folders. One-off instructions do not change saved policies. Git operations and external Provider rule files remain the caller's responsibility under existing user authority.";
 
 /** 公開ツールの操作別説明。永続設定の更新に必要な明示依頼や、未観測の利用枠・未設定の配置方針の扱いを示す。 */
 export const SESSION_OPERATING_POLICY_DESCRIPTIONS: Record<
