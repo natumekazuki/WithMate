@@ -30,7 +30,8 @@ export function CrewDeletionDialog({
   onDeleted(): void;
 }) {
   const [status, setStatus] = useState<CrewDeletionStatus | null>(null);
-  const [error, setError] = useState("");
+  const [statusError, setStatusError] = useState("");
+  const [actionError, setActionError] = useState("");
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -59,12 +60,12 @@ export function CrewDeletionDialog({
       .then((value) => {
         if (generation.current === current) {
           setStatus(value);
-          setError("");
+          setStatusError("");
         }
       })
       .catch((reason: unknown) => {
         if (generation.current === current)
-          setError(
+          setStatusError(
             reason instanceof Error
               ? reason.message
               : "Could not check Crew deletion.",
@@ -87,6 +88,7 @@ export function CrewDeletionDialog({
   }, [api, retry]);
   /** 妨げとなる相談の正確な起点を読み、その相談を開けた場合だけ確認を閉じる。 */
   const openBlocker = async (blocker: CrewDeletionBlocker) => {
+    setActionError("");
     try {
       const result = await api.executeCoordination({
         operation: "get",
@@ -100,7 +102,7 @@ export function CrewDeletionDialog({
       });
       onClose();
     } catch (reason) {
-      setError(
+      setActionError(
         reason instanceof Error
           ? reason.message
           : "Could not open Coordination.",
@@ -109,15 +111,17 @@ export function CrewDeletionDialog({
   };
   /** 削除が許可され確認エラーもない場合に一度だけ実行し、失敗時は条件を再取得する。 */
   const remove = async () => {
-    if (pendingDelete.current || loading || !status?.allowed || error) return;
+    if (pendingDelete.current || loading || !status?.allowed || statusError)
+      return;
     pendingDelete.current = true;
     dialogRef.current?.focus();
     setDeleting(true);
+    setActionError("");
     try {
       await api.deleteSession(sessionId);
       onDeleted();
     } catch (reason) {
-      setError(
+      setActionError(
         reason instanceof Error ? reason.message : "Crew was not deleted.",
       );
       retry();
@@ -151,7 +155,9 @@ export function CrewDeletionDialog({
           <button
             type="button"
             className="drawer-toggle compact danger"
-            disabled={deleting || loading || !status?.allowed || Boolean(error)}
+            disabled={
+              deleting || loading || !status?.allowed || Boolean(statusError)
+            }
             aria-busy={deleting}
             onClick={() => void remove()}
           >
@@ -164,7 +170,8 @@ export function CrewDeletionDialog({
     >
       <h2 id={headingId}>Delete “{title}”?</h2>
       {loading ? <LoadingIndicator label="Checking Crew deletion" /> : null}
-      {error ? <LoadError message={error} onRetry={retry} /> : null}
+      {statusError ? <LoadError message={statusError} onRetry={retry} /> : null}
+      {actionError ? <p role="alert">{actionError}</p> : null}
       {status?.blockers.length ? (
         <ul className="crew-deletion-blockers">
           {status.blockers.map((blocker) => (
@@ -183,7 +190,7 @@ export function CrewDeletionDialog({
           ))}
         </ul>
       ) : null}
-      {!loading && !error && status && !status.allowed ? (
+      {!loading && !statusError && status && !status.allowed ? (
         <button
           className="drawer-toggle compact secondary crew-deletion-refresh"
           type="button"

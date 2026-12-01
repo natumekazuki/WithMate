@@ -3317,15 +3317,15 @@ describe("HomeMonitorContent", () => {
 
   // @test-value v2
   // kind = "contract"
-  // claim = "開いているAgentのMonitor parent buttonは右クリックとContextMenu/Shift+F10を対象Sessionと座標へ変換する"
+  // claim = "Monitorでは親行だけが右クリックとContextMenu/Shift+F10を対象Sessionと座標へ変換する"
   // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-monitor-window" }
-  // fault = "Agentの種別またはkeyboard context menuの分岐が別Sessionへ送られるか、keyboard座標が原点に固定される"
+  // fault = "Auxiliaryの右クリックで親メニューが開くか、親行から別Sessionまたは原点へメニューを要求する"
   // observable = "callbackへ渡されたkind、sessionId、point、aria-haspopup、およびcontext menu eventのdefaultPrevented"
   // observation_boundary = "component-behavior"
   // scope = "HomeMonitorContent agent context menu interaction"
   // lifecycle = "permanent"
   // @end-test-value
-  /** 対象 Agent の右クリックとキーボードのメニュー操作を抑止し、正しい Session と入力手段に対応した座標でメニューを要求する。 */
+  /** Auxiliary の右クリックは親へ届かず、親行ではマウスとキーの操作を既存のメニューへ渡す。 */
   it("Monitor row は右クリックとkeyboard context menuを対象entryへ渡す", async () => {
     const previousGlobals = {
       window: globalThis.window,
@@ -3367,7 +3367,7 @@ describe("HomeMonitorContent", () => {
       },
       state: { kind: "neutral", label: "待機" },
       mainState: { kind: "neutral", label: "待機" },
-      auxiliarySessions: [],
+      auxiliarySessions: [createMonitorAuxiliary("aux-context-menu", {})],
     } as HomeMonitorEntry;
     Object.defineProperties(globalThis, {
       window: { configurable: true, value: dom.window },
@@ -3400,7 +3400,23 @@ describe("HomeMonitorContent", () => {
         "button.home-monitor-parent-button",
       );
       assert.ok(row);
-      assert.equal(row.getAttribute("aria-haspopup"), "menu");
+      assert.equal(row.hasAttribute("aria-haspopup"), false);
+      await act(async () =>
+        container
+          .querySelector<HTMLButtonElement>(".home-monitor-disclosure")!
+          .click(),
+      );
+      const auxiliary = container.querySelector(".home-monitor-auxiliary-row")!;
+      await act(async () =>
+        auxiliary.dispatchEvent(
+          new dom.window.MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            button: 2,
+          }),
+        ),
+      );
+      assert.deepEqual(requests, []);
       Object.defineProperty(row, "getBoundingClientRect", {
         configurable: true,
         /** キー操作時のメニュー基準となる行位置を固定し、座標の丸めも観測できるようにする。 */

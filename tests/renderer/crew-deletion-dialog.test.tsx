@@ -56,6 +56,7 @@ test("Crew deletion keeps remaining queue blockers after Coordination resolves",
   /** 相談購読が設定されるまでは状態変更の通知先がない。 */
   let changed = () => {};
   let deletes = 0;
+  let statusReads = 0;
   let closes = 0;
   let completed = 0;
   const api = {
@@ -63,6 +64,7 @@ test("Crew deletion keeps remaining queue blockers after Coordination resolves",
     async getCrewDeletionStatus(id: string, incarnation: string) {
       assert.equal(id, "root");
       assert.equal(incarnation, "inc");
+      statusReads += 1;
       return status;
     },
     /** 相談の解決をテストから通知できるよう購読先を保持する。 */
@@ -78,6 +80,7 @@ test("Crew deletion keeps remaining queue blockers after Coordination resolves",
     async deleteSession(id: string) {
       assert.equal(id, "root");
       deletes += 1;
+      if (deletes === 1) throw new Error("Crew was not deleted.");
       return true;
     },
   } as unknown as WithMateWindowApi;
@@ -195,8 +198,23 @@ test("Crew deletion keeps remaining queue blockers after Coordination resolves",
     assert.equal(dom.window.document.querySelector("[role=dialog]"), null);
     assert.equal(dom.window.document.activeElement, opener);
     await act(async () => render());
+    const readsBeforeFailure = statusReads;
     await act(async () => deleteButton().click());
     assert.equal(deletes, 1);
+    assert.equal(completed, 0);
+    assert.equal(statusReads, readsBeforeFailure + 1);
+    assert.match(
+      dom.window.document.querySelector("[role=alert]")?.textContent ?? "",
+      /Crew was not deleted/,
+    );
+    await act(async () => changed());
+    assert.match(
+      dom.window.document.querySelector("[role=alert]")?.textContent ?? "",
+      /Crew was not deleted/,
+    );
+    assert.equal(deleteButton().disabled, false);
+    await act(async () => deleteButton().click());
+    assert.equal(deletes, 2);
     assert.equal(completed, 1);
   } finally {
     await act(async () => root.unmount());
