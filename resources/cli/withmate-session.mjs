@@ -6025,9 +6025,26 @@ var routedCommentSchema = localPrCommentSchema.extend({
 		title: string()
 	})]).optional()
 });
+/** マージの開始前に確認できる Git の状態。承認とは独立している。 */
+var localPrMergeAvailabilitySchema = strictObject({
+	state: _enum([
+		"ready",
+		"conflict",
+		"merge-in-progress",
+		"operation-in-progress",
+		"dirty",
+		"unsupported-index",
+		"worktree-unavailable",
+		"target-changed",
+		"already-included",
+		"unavailable"
+	]),
+	worktreePath: path$1.optional()
+});
 localPrDetailSchema.extend({
 	creator: localPrParticipantSchema.optional(),
-	comments: array(routedCommentSchema)
+	comments: array(routedCommentSchema),
+	mergeAvailability: localPrMergeAvailabilitySchema.optional()
 });
 /** 記録済みの比較両端と、変更一覧または単一ファイルのパッチ。 */
 var localPrDiffSchema = strictObject({

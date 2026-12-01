@@ -11,13 +11,11 @@ WithMateはHome、Session、Character Editor、Settings、Session Monitor、Diff
 | Session Monitor  | 開いているSessionと、Windowの有無にかかわらず実行を開始して監視保持したSessionの状態をcompactに監視                          |
 | Diff             | 広い面でGit差分を比較                                                                                                        |
 | File Preview     | 対象fileを独立Windowで表示                                                                                                   |
-| Pull Requests    | 全リポジトリの作成・閲覧。固定版のレビュー、GUI承認・mergeは各操作の既存の認可に従う                                         |
+| Pull Requests    | 全リポジトリのPRの作成、閲覧、レビュー、承認、merge                                                                          |
 
 Homeは作業中のchatを抱えず、Sessionはcatalogやapp共通設定の編集面を持たない。Auxiliaryは専用Windowを作らず、親Session Windowの同じchat shell内でMainと切り替える。親配下の複数Auxiliaryはstable IDで保存し、表示中でないrunも継続・terminal保存する。詳細は[Auxiliary Session](auxiliary-session.md)を参照する。
 
 ## Pull Requestsのレビュー
-
-PR詳細のヘッダーでは、選択版とレビュー状態の隣に、その時点で行える承認・マージ・再提出を表示する。マージ先が進んだときは、提出済みの変更を載せ直す操作と、提出元の新しい変更を出す操作を分ける。レビュー操作はOverviewとChangesのどちらからでも使える。
 
 Mainの共通入口は `LocalPrWindowService.openFromApp(target?: LocalPrWindowTarget)`。Sessionを要求せず、引数なしで全体一覧、`{ prId }` で指定PRを開く。表示だけではSessionの起動やPRの変更を行わない。Homeと通知のどちらから開いても、GUI操作の対象は選択したPRの保存先リポジトリで決まる。
 
@@ -25,7 +23,7 @@ PR一覧は共通splitterで幅を調整・開閉でき、閉じても表示中�
 
 公開コメント内の画像も、そのコメントに記載されたローカル画像を元の絶対パスから表示する。コード中に書いた画像記法や他の文章は原文のまま表示する。
 
-Changesは比較範囲とUnified／Splitを独立に選び、実在する比較側の行だけをコメント対象にする。PR一覧と変更ファイル一覧の共通スプリッターは互いに独立し、差分はツールバーの下から残りの高さを使う。コメント入力は独立した非モーダルWindowだけで行う。Mainが生成時のPR・版・位置を保持し、投稿時に照合するため、親で表示対象を切り替えても別の箇所へ投稿されない。コメントと返信の公開はPR内で完結し、Sessionには送らない。以前に保存された宛先リンクを押したときだけ、そのSessionを開く。ApprovalとMergeの判断は固定版を基準とする。
+Changesは比較範囲とUnified／Splitを独立に選び、実在する比較側の行だけをコメント対象にする。PR一覧と変更ファイル一覧の共通スプリッターは互いに独立し、差分はツールバーの下から残りの高さを使う。コメント入力は独立した非モーダルWindowだけで行う。Mainが生成時のPR・版・位置を保持し、投稿時に照合するため、親で表示対象を切り替えても別の箇所へ投稿されない。コメントと返信の公開はPR内で完結し、Sessionには送らない。以前に保存された宛先リンクを押したときだけ、そのSessionを開く。
 
 ## PDF readerの隔離境界
 
