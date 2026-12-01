@@ -14,6 +14,45 @@ import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api
 import { projectQuotaRemaining } from "../../src/provider-usage/provider-quota-projection.js";
 import type { ProviderQuotaApi } from "../../src/provider-usage/use-provider-quota.js";
 
+/** 利用枠 UI の DOM と描画 root を作り、変更したグローバルを復元できるようにする。 */
+function createQuotaView() {
+  const dom = new JSDOM("<!doctype html><div id='root'></div>", {
+    url: "https://withmate.local",
+  });
+  const keys = [
+    "window",
+    "document",
+    "HTMLElement",
+    "IS_REACT_ACT_ENVIRONMENT",
+  ] as const;
+  const previous = keys.map((key) =>
+    Object.getOwnPropertyDescriptor(globalThis, key),
+  );
+  [dom.window, dom.window.document, dom.window.HTMLElement, true].forEach(
+    (value, index) =>
+      Object.defineProperty(globalThis, keys[index], {
+        configurable: true,
+        value,
+      }),
+  );
+  const element = dom.window.document.getElementById("root")!;
+  const root = createRoot(element);
+  return {
+    dom,
+    element,
+    root,
+    /** DOM を閉じ、テスト前のグローバル定義に戻す。 */
+    close() {
+      dom.window.close();
+      keys.forEach((key, index) => {
+        const descriptor = previous[index];
+        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+        else Reflect.deleteProperty(globalThis, key);
+      });
+    },
+  };
+}
+
 /** Provider ごとの代表的な利用枠を、使用率を変更できる取得済みデータとして作る。 */
 function quota(provider = "codex", used = 20): ProviderQuotaTelemetry {
   return {
@@ -201,25 +240,7 @@ test("quotaは残率に統一し未知値と追加枠を分離する", () => {
 // @end-test-value
 /** 初回取得より更新通知を優先し、Provider 切替後に古い値を出さない。未取得・待機・失敗を区別し、OpenCode Go の非対応だけを非表示にする。 */
 test("quota UIは通知と送信先を優先し、失敗時も値と状態を区別する", async () => {
-  const dom = new JSDOM("<!doctype html><div id='root'></div>", {
-    url: "https://withmate.local",
-  });
-  const keys = [
-    "window",
-    "document",
-    "HTMLElement",
-    "IS_REACT_ACT_ENVIRONMENT",
-  ] as const;
-  const previous = keys.map((key) =>
-    Object.getOwnPropertyDescriptor(globalThis, key),
-  );
-  [dom.window, dom.window.document, dom.window.HTMLElement, true].forEach(
-    (value, index) =>
-      Object.defineProperty(globalThis, keys[index], {
-        configurable: true,
-        value,
-      }),
-  );
+  const { dom, element, root, close } = createQuotaView();
   const first = deferred<ProviderQuotaTelemetry | null>();
   const second = deferred<ProviderQuotaTelemetry | null>();
   const listeners = new Set<
@@ -240,8 +261,6 @@ test("quota UIは通知と送信先を優先し、失敗時も値と状態を区
       };
     },
   };
-  const element = dom.window.document.getElementById("root")!;
-  const root = createRoot(element);
   /** 指定 Provider の利用枠通知を配信し、React の描画更新を確定する。 */
   const emit = async (id: string, value: ProviderQuotaTelemetry | null) =>
     act(async () => {
@@ -429,12 +448,7 @@ test("quota UIは通知と送信先を優先し、失敗時も値と状態を区
   } finally {
     await act(async () => root.unmount());
     assert.equal(listeners.size, 0);
-    dom.window.close();
-    keys.forEach((key, index) => {
-      const descriptor = previous[index];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    });
+    close();
   }
 });
 
@@ -451,25 +465,7 @@ test("quota UIは通知と送信先を優先し、失敗時も値と状態を区
 // @end-test-value
 /** 有効な Provider の利用枠だけを読み込んで表示し、遅い初期設定は新しい通知を上書きせず、無効化後は不要な購読を解除する。 */
 test("quota一覧は有効provider集合へ追従する", async () => {
-  const dom = new JSDOM("<!doctype html><div id='root'></div>", {
-    url: "https://withmate.local",
-  });
-  const keys = [
-    "window",
-    "document",
-    "HTMLElement",
-    "IS_REACT_ACT_ENVIRONMENT",
-  ] as const;
-  const previous = keys.map((key) =>
-    Object.getOwnPropertyDescriptor(globalThis, key),
-  );
-  [dom.window, dom.window.document, dom.window.HTMLElement, true].forEach(
-    (value, index) =>
-      Object.defineProperty(globalThis, keys[index], {
-        configurable: true,
-        value,
-      }),
-  );
+  const { element, root, close } = createQuotaView();
   const initial = deferred<ReturnType<typeof createDefaultAppSettings>>();
   const settingsListeners = new Set<
     Parameters<WithMateWindowApi["subscribeAppSettings"]>[0]
@@ -507,8 +503,6 @@ test("quota一覧は有効provider集合へ追従する", async () => {
       };
     },
   };
-  const element = dom.window.document.getElementById("root")!;
-  const root = createRoot(element);
   try {
     await act(async () => root.render(<ProviderQuotaOverview api={api} />));
     assert.ok(
@@ -548,12 +542,7 @@ test("quota一覧は有効provider集合へ追従する", async () => {
     await act(async () => root.unmount());
     assert.equal(settingsListeners.size, 0);
     assert.equal(quotaListeners.size, 0);
-    dom.window.close();
-    keys.forEach((key, index) => {
-      const descriptor = previous[index];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    });
+    close();
   }
 });
 
@@ -571,25 +560,7 @@ test("quota一覧は有効provider集合へ追従する", async () => {
 // @end-test-value
 /** Monitor の利用枠要約を閉じても更新通知を受け、再表示時に新しい残量と失敗を示す。Session 一覧とスクロール位置は保持する。 */
 test("Monitorの残量要約は開閉中も購読と一覧を維持する", async () => {
-  const dom = new JSDOM("<!doctype html><div id='root'></div>", {
-    url: "https://withmate.local",
-  });
-  const keys = [
-    "window",
-    "document",
-    "HTMLElement",
-    "IS_REACT_ACT_ENVIRONMENT",
-  ] as const;
-  const previous = keys.map((key) =>
-    Object.getOwnPropertyDescriptor(globalThis, key),
-  );
-  [dom.window, dom.window.document, dom.window.HTMLElement, true].forEach(
-    (value, index) =>
-      Object.defineProperty(globalThis, keys[index], {
-        configurable: true,
-        value,
-      }),
-  );
+  const { element, root, close } = createQuotaView();
   const listeners = new Set<
     Parameters<ProviderQuotaApi["subscribeProviderQuotaTelemetry"]>[0]
   >();
@@ -618,8 +589,6 @@ test("Monitorの残量要約は開閉中も購読と一覧を維持する", asyn
       };
     },
   };
-  const element = dom.window.document.getElementById("root")!;
-  const root = createRoot(element);
   /** 同じ利用枠要約を持つ Monitor を描画し、フィードバックだけ更新しても一覧が再作成されないか確かめる。 */
   const render = (feedback = "") =>
     root.render(
@@ -687,11 +656,6 @@ test("Monitorの残量要約は開閉中も購読と一覧を維持する", asyn
     assert.deepEqual(reads, [["codex", { cacheOnly: true }]]);
   } finally {
     await act(async () => root.unmount());
-    dom.window.close();
-    keys.forEach((key, index) => {
-      const descriptor = previous[index];
-      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-      else Reflect.deleteProperty(globalThis, key);
-    });
+    close();
   }
 });
