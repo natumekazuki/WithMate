@@ -9,6 +9,7 @@ import {
   collectedInputQueueId,
   type CollectedTurnInput,
   type SessionTurnContext,
+  type SessionTurnContextSummary,
 } from "../../src-shared/session/session-turn-context.js";
 import { projectQueuedTurnContext } from "./session-turn-context-projection.js";
 import type { QueuedRunningInput } from "./session-runtime-storage-contract.js";
@@ -409,7 +410,22 @@ export class SessionTurnQueueStorageV6 {
     );
   }
 
-  /** 開始直前と実行中の両方で、同じ保存済みの待機項目と最新回答を投影する。 */
+  /** 本文を開示せず、待機中の入力と回答済みの未解決相談の件数だけを返す。 */
+  readTurnContextSummary(
+    owner: CoordinationIdentity,
+    turnId: string,
+  ): SessionTurnContextSummary {
+    const { queuedMessages, unresolvedCoordination } = this.readTurnContext(
+      owner,
+      turnId,
+    );
+    return {
+      queuedMessageCount: queuedMessages.length,
+      unresolvedCoordinationCount: unresolvedCoordination.length,
+    };
+  }
+
+  /** 保存済みの待機項目と最新回答を投影し、本文を開示する場合に回答を受領済みにする。 */
   readTurnContext(
     owner: CoordinationIdentity,
     turnId: string,

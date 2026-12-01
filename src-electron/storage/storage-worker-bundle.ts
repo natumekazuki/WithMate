@@ -147,6 +147,7 @@ const STORE_METHODS = {
     "readStoredReceipt",
     "getReceiptById",
     "listActive",
+    "readTurnContextSummary",
     "readTurnContext",
     "readCollectedTurnInput",
     "listReceipts",

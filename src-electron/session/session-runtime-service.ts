@@ -133,12 +133,12 @@ export type SessionRuntimeServiceDeps = {
   ): Promise<SessionOrchestrationSource>;
   /** 新しい Turn ごとに、特定した所有者の指示を一度だけ読み込む。Steer では使わない。 */
   readSessionInstructions?(session: Session): Awaitable<string>;
-  /** 認証済みの実行所有者に、開始時点のキューと未解決回答を読み込む。 */
-  readTurnContext?(
+  /** 開始プロンプトに載せる件数を読み込む。 */
+  readTurnContextSummary?(
     owner: SessionTurnQueueOwner & { kind: "main" | "auxiliary" },
     turnId: string,
   ): Promise<
-    import("../../src-shared/session/session-turn-context.js").SessionTurnContext
+    import("../../src-shared/session/session-turn-context.js").SessionTurnContextSummary
   >;
   /** 更新前のメッセージ件数を照合して、入力と実行中の Session を保存する。 */
   persistRunningTurnStart(
@@ -2443,9 +2443,9 @@ export class SessionRuntimeService {
         id: sessionId,
         incarnationId: getSessionIncarnationId(turnSession),
       };
-      const turnContext =
+      const turnContextSummary =
         session.sessionKind === "default"
-          ? await this.deps.readTurnContext?.(
+          ? await this.deps.readTurnContextSummary?.(
               { ...runtimeOwner, sessionId },
               String(runningTurn.id),
             )
@@ -2479,7 +2479,7 @@ export class SessionRuntimeService {
               ? formatCurrentDateTime(observedAt)
               : undefined,
           sessionInstructions,
-          turnContext,
+          turnContextSummary,
           agentRuntimeBinding,
           signal: runAbortController.signal,
           /** Provider の応答後も後片付けが続く場合は、実行枠をその完了まで保持する。 */

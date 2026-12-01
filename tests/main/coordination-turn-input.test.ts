@@ -81,6 +81,11 @@ test("Turn context acquires exposed answers and collects only into the exact cur
         request: { operation: "get", id: consultation.id },
       }),
     );
+  assert.deepEqual(f.queue.readTurnContextSummary(actor, actor.turnId), {
+    queuedMessageCount: 2,
+    unresolvedCoordinationCount: 1,
+  });
+  assert.equal(read().answers[0]?.acquiredAt, undefined);
   const context = f.queue.readTurnContext(
     actor,
     actor.turnId,
@@ -843,23 +848,9 @@ test("GUI Coordination replies retain original thread and accepted text through 
       const settings = createDefaultAppSettings();
       const runtime = new SessionRuntimeService({
         getSession: metadata,
-        /** Provider の開始プロンプトにも実際の待機受付を渡す。 */
-        readTurnContext: async (target, turnId) =>
-          f.queue.readTurnContext(
-            target,
-            turnId,
-            [],
-            [],
-            await runtime.previewableQueueReceiptIds(
-              target.sessionId,
-              f.queue
-                .listActive(target)
-                .filter(
-                  ({ state, captured }) =>
-                    state === "queued" && !captured.coordination,
-                ),
-            ),
-          ),
+        /** Provider の開始プロンプトには保存済み入力の件数だけを渡す。 */
+        readTurnContextSummary: async (target, turnId) =>
+          f.queue.readTurnContextSummary(target, turnId),
         /** テストの送信元 Provider を受信先と別にして、両方の参加設定を確認する。 */
         readOrchestrationSource: async () => ({
           kind: "agent",
@@ -1032,10 +1023,13 @@ test("GUI Coordination replies retain original thread and accepted text through 
       await entered.wait;
       if (collectable && retained) {
         assert.match(startSystem, /WithMate Turn Context/);
-        assert.ok(startSystem.includes(collectable.id));
+        assert.match(startSystem, /Queued messages: 2/);
+        assert.ok(!startSystem.includes(collectable.id));
         assert.ok(!startSystem.includes(first.id));
-        assert.match(startSystem, /Collect without Steer/);
-        assert.match(startSystem, /Keep for the next Turn/);
+        assert.doesNotMatch(
+          startSystem,
+          /Collect without Steer|Keep for the next Turn/,
+        );
         for (const provider of ["claude", session.provider]) {
           const original = getProviderAppSettings(settings, provider);
           settings.codingProviderSettings[provider] = {

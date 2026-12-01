@@ -22,7 +22,7 @@ Roleは通常Mainの保存済み`sessionRole`（未指定は`standalone`）、Au
 
 Session Instructionsは、Turnの実行開始時にMain／Auxiliaryの実行ownerから本文を一度取得し、改行や空白を変更せずsystem側へ追加する。queue受付時やSteer時には取得しない。編集中または実行中に保存しても、そのTurnが使う本文は変わらず、次の新規Turnから反映する。空文字は見出しごと省略し、保存・変更・解除に伴うProvider threadのリセットや履歴の破棄は行わない。同一TurnのCompact前後でProviderが指示を保持するかは保証しない。
 
-`WithMate Turn Context`は、待機中の入力を選び、回答が届いた未解決の相談を見落とさないための情報であり、固定指示や今回の開始入力とは区別する。実行中の確認方法は[報告を取り込む手順](../features/parent-child-session-rules.md#実行中に報告を取り込む)を参照する。
+`WithMate Turn Context`は、待機入力と回答済みの未解決相談の件数だけを知らせる。毎Turnの入力を増やさないよう、本文は必要になったときだけ[実行中のツール](../features/parent-child-session-rules.md#実行中に報告を取り込む)で確認する。
 
 `WithMate Local PR`は、mergeする変更をローカルPRに提出し、GUIでのユーザー承認を待ってから同じPR経由でmergeするルールを示す。通常SessionのMCP／CLI操作を案内し、Git操作を技術的には遮断しない。
 

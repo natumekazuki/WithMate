@@ -56,6 +56,12 @@ export const sessionTurnContextSchema = z.object({
 /** Turn に提示するキューと回答のスナップショット。 */
 export type SessionTurnContext = z.infer<typeof sessionTurnContextSchema>;
 
+/** 開始プロンプトに載せる件数。本文は実行中に必要な場合だけ取得する。 */
+export type SessionTurnContextSummary = {
+  queuedMessageCount: number;
+  unresolvedCoordinationCount: number;
+};
+
 /** 保存されたキュー受理の内容と、その入力が属する WithMate Turn。 */
 export const collectedTurnInputSchema = queuedMessage.extend({
   turnId: z.string(),

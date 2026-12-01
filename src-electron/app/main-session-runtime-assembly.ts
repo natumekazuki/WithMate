@@ -78,7 +78,7 @@ export type MainSessionRuntimeAssemblyDeps = {
     readOrchestrationSource?: SessionRuntimeServiceDeps["readOrchestrationSource"];
     /** Session ID と世代が一致する Main Session の指示本文を取得する。 */
     readSessionInstructions(target: MainSessionTarget): Promise<string>;
-    readTurnContext?: SessionRuntimeServiceDeps["readTurnContext"];
+    readTurnContextSummary?: SessionRuntimeServiceDeps["readTurnContextSummary"];
     assertSavedReplyTo?: SessionRuntimeServiceDeps["assertSavedReplyTo"];
     readMainMessageThread?: SessionRuntimeServiceDeps["readMainMessageThread"];
   };
@@ -133,7 +133,7 @@ export function createMainSessionRuntime(
   };
 
   const assembled: SessionRuntimeServiceDeps = {
-    readTurnContext: deps.context.readTurnContext,
+    readTurnContextSummary: deps.context.readTurnContextSummary,
     /** Session 単位で受付を直列化し、排他区間の前後で所有者を確認する。 */
     runSessionAdmissionExclusive: (sessionId, operation, signal) =>
       deps.admission.runSessionAdmissionExclusive(
