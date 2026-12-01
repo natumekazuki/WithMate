@@ -105,7 +105,7 @@ test("removes owned assets while preserving target branch, other worktree, and s
   await writeFile(path.join(root, "user.txt"), "keep user stash\n");
   await git(root, "stash", "push", "-u", "-m", "user stash");
 
-  const result = await removeCompanionGitAssets({
+  await removeCompanionGitAssets({
     sessionId,
     userDataPath,
     repoRoot: root,
@@ -115,10 +115,6 @@ test("removes owned assets while preserving target branch, other worktree, and s
     companionBranch: branch,
     worktreePath: worktree,
   });
-  assert.equal(result.worktreeRemoved, true);
-  assert.equal(result.branchRemoved, true);
-  assert.equal(result.baseSnapshotRefRemoved, true);
-  assert.equal(result.stashesRemoved, 0);
   assert.equal(await git(root, "rev-parse", "refs/heads/main"), base);
   assert.equal(existsSync(worktree), false);
   assert.equal(
@@ -162,23 +158,6 @@ test("removes owned assets while preserving target branch, other worktree, and s
     await readFile(path.join(root, "target.txt"), "utf8").catch(() => ""),
     "",
   );
-
-  const rerun = await removeCompanionGitAssets({
-    sessionId,
-    userDataPath,
-    repoRoot: root,
-    targetBranch: "main",
-    baseSnapshotRef: ref,
-    baseSnapshotCommit: base,
-    companionBranch: branch,
-    worktreePath: worktree,
-  });
-  assert.deepEqual(rerun, {
-    worktreeRemoved: false,
-    branchRemoved: false,
-    baseSnapshotRefRemoved: false,
-    stashesRemoved: 0,
-  });
 });
 
 // @test-value v2

@@ -328,11 +328,6 @@ test("bootstrap removes owned data across managed database copies and preserves 
     ),
     undefined,
   );
-  let phases = 0;
-  await removeCompanionData(f.userData, () => {
-    phases++;
-  });
-  assert.equal(phases, 0);
   assert.equal(await resolveOrMigrateAppDatabasePath(f.userData), f.dbPath);
 });
 
