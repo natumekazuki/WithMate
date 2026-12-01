@@ -102,7 +102,7 @@ function invokeMenuItem(item: MenuItemConstructorOptions): void {
   item.click?.({} as never, {} as never, {} as never);
 }
 
-/** Pin の状態をメニューに反映し、同じ Session の保存状態を両方向に切り替える。 */
+/** Pin の状態に応じた操作名を示し、同じ Session の保存状態を両方向に切り替える。 */
 test("Session Monitor の Pin を切り替える", async () => {
   const harness = createMenuHarness();
   let pinned = false;
@@ -133,9 +133,11 @@ test("Session Monitor の Pin を切り替える", async () => {
       request,
       pinned,
     );
-    const item = harness.getTemplate().find((entry) => entry.label === "Pin")!;
-    assert.equal(item.type, "checkbox");
-    assert.equal(item.checked, expected);
+    const item = harness
+      .getTemplate()
+      .find((entry) => entry.label === (expected ? "Unpin" : "Pin"))!;
+    assert.ok(item);
+    assert.equal(item.type ?? "normal", "normal");
     invokeMenuItem(item);
     harness.getPopupOptions()?.callback?.();
     assert.deepEqual(await result, { status: "pinned" });

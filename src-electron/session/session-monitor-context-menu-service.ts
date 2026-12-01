@@ -98,9 +98,7 @@ export class SessionMonitorContextMenuService {
           },
         },
         {
-          label: "Pin",
-          type: "checkbox",
-          checked: isPinned,
+          label: isPinned ? "Unpin" : "Pin",
           /** 選択した Session のピン留めを切り替える。 */
           click: () => {
             if (settled || selectionStarted) return;
