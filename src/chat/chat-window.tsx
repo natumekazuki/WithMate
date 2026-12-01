@@ -21,6 +21,7 @@ export {
 } from "./shell/chat-dock-splitter.js";
 
 import type { AdditionalDirectoryItem } from "./composer/session-composer-paths.js";
+import { isImeKeyboardEvent } from "../ui/ime.js";
 import { CloseButton } from "../ui/close-button.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
@@ -469,6 +470,10 @@ export function ChatSkillPickerPanel({
         aria-label="Skill options"
         tabIndex={-1}
         onKeyDown={(event) => {
+          if (isImeKeyboardEvent(event.nativeEvent)) {
+            event.stopPropagation();
+            return;
+          }
           if (event.key === "Escape") {
             event.preventDefault();
             onDismiss();
@@ -501,7 +506,11 @@ export function ChatSkillPickerPanel({
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key !== "ArrowDown" || !hasItems) {
+              if (
+                isImeKeyboardEvent(event.nativeEvent) ||
+                event.key !== "ArrowDown" ||
+                !hasItems
+              ) {
                 return;
               }
               event.preventDefault();
@@ -850,7 +859,6 @@ export function ChatWindow({
   ]);
   const errorSurfaceId = useId();
   const skillButtonRef = useRef<HTMLButtonElement | null>(null);
-  const wasSkillPickerOpenRef = useRef(false);
   const showMessageViewModeControls =
     messageColumnProps.onQuoteMessageText !== undefined;
   useShortcutCommandHandler(
@@ -962,14 +970,6 @@ export function ChatWindow({
       concurrentChats.widthRatio > 0,
     ),
   );
-
-  useEffect(() => {
-    const isOpen = skillPickerProps?.isOpen ?? false;
-    if (wasSkillPickerOpenRef.current && !isOpen) {
-      skillButtonRef.current?.focus();
-    }
-    wasSkillPickerOpenRef.current = isOpen;
-  }, [skillPickerProps?.isOpen]);
 
   const visibleErrorNotices = errorNotices.filter((notice) =>
     notice.message.trim(),
@@ -1244,7 +1244,13 @@ export function ChatWindow({
         }
         workSurfaceOverlay={
           skillPickerProps ? (
-            <ChatSkillPickerPanel {...skillPickerProps} />
+            <ChatSkillPickerPanel
+              {...skillPickerProps}
+              onDismiss={() => {
+                skillPickerProps.onDismiss();
+                skillButtonRef.current?.focus();
+              }}
+            />
           ) : null
         }
         messageColumn={

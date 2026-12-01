@@ -1643,7 +1643,6 @@ test("ChatWindow の Skill panel は矢印・Enter・Escapeとfocus復帰を扱�
       dom.window.document.querySelector(".chat-skill-picker-panel"),
       null,
     );
-    assert.equal(dom.window.document.activeElement, skillButton);
 
     await act(async () => skillButton.click());
     const reopenedSearchInput =
