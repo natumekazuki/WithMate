@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -98,7 +99,8 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
   const sessions = new SessionStorageV6(dbPath),
     queue = new SessionTurnQueueStorageV6(dbPath);
   const turns = new SessionTurnStorageV6(dbPath),
-    execution = new SessionExecutionReadStorage(dbPath);
+    execution = new SessionExecutionReadStorage(dbPath),
+    coordination = new CoordinationStorageV7(dbPath);
   const bindings = new AgentRuntimeBindingRegistry(),
     providerTurns = new ProviderAgentRuntimeTurnCoordinator();
   const client = new Client({ name: "thread-parity", version: "1" });
@@ -204,7 +206,50 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
       operatingPolicy: unused,
       directories: unused,
       /** 権限を持つ呼出元にテストの現在 Turn を割り当てる。 */
-      currentTurn: async () => ({ turnId: "1", receipt: null, origin: null }),
+      currentTurn: async () => ({
+        turnId: currentTurnId,
+        receipt: null,
+        origin: null,
+      }),
+      /** 状態を見せるだけの一覧と、正本に受理を確定する回収を同じ所有者で処理する。 */
+      getTurnContext: async (actor, turnId) =>
+        queue.readTurnContext(
+          {
+            kind: actor.kind,
+            sessionId: actor.id,
+            incarnationId: actor.incarnationId,
+          },
+          turnId,
+          [],
+          [],
+        ),
+      /** 回収した本文は保存と同じ位置から返し、両方の入口から再取得しても増やさない。 */
+      collectTurnInput: async (actor, turnId, receiptId) => {
+        const owner = {
+          kind: actor.kind,
+          sessionId: actor.id,
+          incarnationId: actor.incarnationId,
+        };
+        const receipt = queue.getReceiptById(owner, receiptId)!;
+        const saved = queue.readCollectedTurnInput(owner, turnId, receiptId);
+        if (saved) return saved;
+        sessions.appendSessionSteer({
+          ...owner,
+          turnId: Number(turnId),
+          expectedMessageCount: 4,
+          updatedAt: "now",
+          userMessage: {
+            role: "user",
+            text: receipt.captured.request.userMessage,
+          },
+          queuedInput: {
+            queueId: receiptId,
+            inputTurnId: collectedInputQueueId(turnId),
+            collection: { unreleasedSourceTurnIds: [] },
+          },
+        });
+        return queue.readCollectedTurnInput(owner, turnId, receiptId)!;
+      },
       crewFolder: unused,
       getInstructions: unused,
       setInstructions: unused,
@@ -228,6 +273,7 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
         });
       },
     });
+    let currentTurnId = String(stored.id);
     const runtime = new SessionManagementRuntimeService({
       application,
       bindingRegistry: bindings,
@@ -304,6 +350,83 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
       assert.equal(stale.exit, 1);
       assert.equal(stale.value.code, "EXECUTION_THREAD_UNAVAILABLE");
       assert.equal(stale.value.items, undefined);
+
+      const start = queue.enqueue(target, {
+        ...receipt.captured,
+        request: {
+          ...request,
+          clientRequestId: randomUUID(),
+          userMessage: "Running",
+        },
+      });
+      queue.claimNext(target);
+      const running = sessions.appendRunningTurnStart({
+        ...target,
+        expectedMessageCount: 3,
+        userMessage: { role: "user", text: "Running" },
+        updatedAt: "now",
+        queuedTurn: {
+          queueId: start.id,
+          turn: {
+            ...stored,
+            phase: "running",
+            userMessageSeq: 3,
+            assistantMessageSeq: undefined,
+            completedAt: undefined,
+            sandboxMode: request.executionOptions.codexSandboxMode,
+          },
+        },
+      });
+      currentTurnId = String(running.queuedTurn!.id);
+      const pending = queue.enqueue(target, {
+        ...receipt.captured,
+        request: {
+          ...request,
+          clientRequestId: randomUUID(),
+          userMessage: "Collect this",
+        },
+      });
+      const fromCli = await cli(
+        "get-turn-context",
+        {},
+        runtimeCall,
+        boundEnv,
+        bundle.runWithMateSessionCli,
+      );
+      assert.equal(fromCli.exit, 0, JSON.stringify(fromCli.value));
+      const fromMcp = await client.callTool({
+        name: "session.get_turn_context",
+        arguments: {},
+      });
+      assert.deepEqual(fromMcp.structuredContent, fromCli.value);
+      assert.equal(queue.getReceiptById(target, pending.id)?.state, "queued");
+      const collect = { turnId: currentTurnId, receiptId: pending.id };
+      const applied = await client.callTool({
+        name: "session.collect_turn_input",
+        arguments: collect,
+      });
+      assert.equal(
+        applied.isError,
+        undefined,
+        JSON.stringify(applied.structuredContent),
+      );
+      const replay = await cli(
+        "collect-turn-input",
+        collect,
+        runtimeCall,
+        boundEnv,
+        bundle.runWithMateSessionCli,
+      );
+      assert.equal(replay.exit, 0, JSON.stringify(replay.value));
+      assert.deepEqual(replay.value, applied.structuredContent);
+      assert.equal(
+        queue.getReceiptById(target, pending.id)?.turnId,
+        currentTurnId,
+      );
+      assert.equal(
+        sessions.getSession(main.id)?.messages[4]?.text,
+        "Collect this",
+      );
     } finally {
       await client.close();
       await server.close();
@@ -311,6 +434,7 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
     }
   } finally {
     bindings.revokeAll();
+    coordination.close();
     execution.close();
     turns.close();
     queue.close();
@@ -522,6 +646,8 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       resolve_worktree: { branch: "feat/task" },
       self: {},
       get_instructions: {},
+      get_turn_context: {},
+      collect_turn_input: { turnId: "1", receiptId: requestId },
       set_instructions: { body: " Fixed instructions.\n" },
       list: { allCrews: true, limit: 2 },
       get: { target },
@@ -804,6 +930,25 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         },
       },
       get_instructions: { body: " Fixed instructions.\n" },
+      get_turn_context: {
+        turnId: "1",
+        context: { queuedMessages: [], unresolvedCoordination: [] },
+      },
+      collect_turn_input: {
+        input: {
+          receiptId: requestId,
+          turnId: "1",
+          messageSeq: 1,
+          text: "queued message",
+          sender: { kind: "user" },
+          replyTo: null,
+          mainConversationFrame: null,
+          availability: "ready",
+          coordinationId: null,
+          coordination: null,
+          attachments: [],
+        },
+      },
       set_instructions: { byteLength: 21 },
       update_metadata: {
         metadata: { id: "child", taskTitle: "updated", description: "full" },

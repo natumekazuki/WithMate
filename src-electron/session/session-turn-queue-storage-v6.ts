@@ -1,5 +1,18 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type {
+  CoordinationIdentity,
+  CoordinationRecord,
+} from "../../src-shared/coordination/coordination-contract.js";
+import { readCoordinationNotification } from "../../src-shared/coordination/coordination-delivery.js";
+import {
+  collectedInputQueueId,
+  type CollectedTurnInput,
+  type SessionTurnContext,
+} from "../../src-shared/session/session-turn-context.js";
+import { projectQueuedTurnContext } from "./session-turn-context-projection.js";
+import type { QueuedRunningInput } from "./session-runtime-storage-contract.js";
+import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { normalizeSessionTurnClientRequestId } from "../../src-shared/session/runtime-state.js";
 import type {
   SessionTurnQueueAdmission,
@@ -23,10 +36,14 @@ import {
 } from "./session-turn-restart-recovery.js";
 import type { ConversationMutationSink } from "../storage/conversation-query.js";
 import {
+  acquireCoordinationAnswerRevision,
   assertCoordinationInputTurn,
   coordinationDispatchJson,
 } from "../coordination/coordination-dispatch.js";
-import type { ConversationThreads } from "../../src-shared/session/conversation-threads.js";
+import {
+  savedMessageConversationFrame,
+  type ConversationThreads,
+} from "../../src-shared/session/conversation-threads.js";
 import {
   readConversationCoordinationOrigin,
   readConversationThreads,
@@ -392,6 +409,162 @@ export class SessionTurnQueueStorageV6 {
     );
   }
 
+  /** 開始直前と実行中の両方で、同じ保存済みの待機項目と最新回答を投影する。 */
+  readTurnContext(
+    owner: CoordinationIdentity,
+    turnId: string,
+    unreleasedSourceTurnIds: readonly string[] = [],
+    authorizedAnswerIds?: readonly string[],
+  ): SessionTurnContext {
+    return this.withOwner(owner, () => {
+      assertRuntimeTurnAdmission();
+      const pending = this.listActive(owner).filter(
+        ({ state }) => state === "queued",
+      );
+      let threads: ConversationThreads | undefined;
+      const queuedMessages = pending.map((receipt) =>
+        this.projectContextItem(
+          owner,
+          receipt,
+          unreleasedSourceTurnIds,
+          () =>
+            (threads ??= readConversationThreads(this.db, {
+              ...owner,
+              kind: "main",
+            })),
+        ),
+      );
+      const displayedAnswers = new Set<string>();
+      for (const row of this.db
+        .prepare(
+          `SELECT json_extract(dispatched_json, '$.coordination.answerId') AS answerId
+       FROM session_turn_queue_v6 WHERE COALESCE(auxiliary_session_id, session_id) = ?
+       AND incarnation_id = ? AND turn_id = ? AND user_message_seq IS NOT NULL`,
+        )
+        .all(owner.sessionId, owner.incarnationId, turnId)) {
+        if (typeof row.answerId === "string")
+          displayedAnswers.add(row.answerId);
+      }
+      const unresolvedCoordination = this.db
+        .prepare(
+          `SELECT payload_json FROM coordination_records_v7 WHERE initiator_session_id = ?
+       AND initiator_kind = ? AND state IN ('open', 'withdrawn')
+       AND initiator_incarnation_id = ?
+       AND json_array_length(payload_json, '$.answers') > 0 ORDER BY id`,
+        )
+        .all(owner.sessionId, owner.kind, owner.incarnationId)
+        .flatMap((row) => {
+          const record = JSON.parse(
+            String(row.payload_json),
+          ) as CoordinationRecord;
+          let answer = record.answers.at(-1);
+          if (!answer || displayedAnswers.has(answer.id)) return [];
+          if (authorizedAnswerIds && !answer.acquiredAt) {
+            if (
+              answer.actor.kind !== "user" &&
+              !authorizedAnswerIds.includes(answer.id)
+            )
+              return [];
+            answer = acquireCoordinationAnswerRevision(
+              this.db,
+              owner,
+              record.id,
+              answer.id,
+              answer.revision,
+            );
+          }
+          return [
+            {
+              id: record.id,
+              kind: record.kind,
+              consultation: record.body,
+              state: record.state,
+              answer,
+              withdrawalReason: record.withdrawalReason ?? null,
+            },
+          ];
+        });
+      return { queuedMessages, unresolvedCoordination };
+    });
+  }
+
+  /** 待機項目と回収結果に、保存済みの宛先・返信先から会話の所属を補う。 */
+  private projectContextItem(
+    owner: CoordinationIdentity,
+    receipt: SessionTurnQueueReceipt,
+    unreleasedSourceTurnIds?: readonly string[],
+    readThreads = () =>
+      readConversationThreads(this.db, { ...owner, kind: "main" }),
+  ) {
+    const input = receipt.dispatched ?? receipt.captured;
+    const item = projectQueuedTurnContext(receipt, unreleasedSourceTurnIds);
+    if (
+      owner.kind !== "main" ||
+      input.request.mainConversationFrame !== undefined
+    )
+      return item;
+    const reply = item.replyTo;
+    if (item.sender.sessionKind !== "main" && !(reply && "seq" in reply))
+      return item;
+    const threads = readThreads();
+    const senderFrame = threads.children.find(
+      ({ target }) =>
+        target.sessionId === item.sender.sessionId &&
+        target.incarnationId === item.sender.incarnationId,
+    )?.target;
+    item.mainConversationFrame =
+      (senderFrame?.kind === "main" ? senderFrame : undefined) ??
+      (reply &&
+      "seq" in reply &&
+      reply.target.kind === "main" &&
+      reply.target.sessionId === owner.sessionId &&
+      reply.target.incarnationId === owner.incarnationId
+        ? (savedMessageConversationFrame(threads, reply.seq) ?? null)
+        : null);
+    return item;
+  }
+
+  /** 回収済みの同一 Turn・receipt から、確定した入力を返す。 */
+  readCollectedTurnInput(
+    owner: CoordinationIdentity,
+    turnId: string,
+    receiptId: string,
+  ): CollectedTurnInput | null {
+    const receipt = this.getReceiptById(owner, receiptId);
+    if (
+      receipt?.state !== "completed" ||
+      receipt.turnId !== turnId ||
+      receipt.inputTurnId !== collectedInputQueueId(turnId) ||
+      receipt.userMessageSeq === null ||
+      !receipt.dispatched
+    )
+      return null;
+    const notice = readCoordinationNotification(receipt.dispatched);
+    return {
+      ...this.projectContextItem(owner, receipt),
+      turnId,
+      messageSeq: receipt.userMessageSeq,
+      text: receipt.dispatched.request.userMessage,
+      attachments: receipt.dispatched.attachments.map(
+        ({ kind, absolutePath, displayPath }) => ({
+          kind,
+          absolutePath,
+          displayPath,
+        }),
+      ),
+      coordination: notice
+        ? {
+            id: notice.coordinationId,
+            kind: notice.kind,
+            consultation: notice.consultation,
+            state: notice.state,
+            answer: notice.answer,
+            withdrawalReason: notice.withdrawalReason,
+          }
+        : null,
+    };
+  }
+
   /** 宛先が一致する GUI 入力でフレームが未指定の場合だけ、回答や再試行の元フレームを復元する。 */
   private withInheritedFrame(
     owner: SessionTurnQueueOwner,
@@ -625,6 +798,7 @@ export class SessionTurnQueueStorageV6 {
     id: string,
     expectedTurnId: string,
     unreleasedSourceTurnIds: readonly string[] = [],
+    collectionTurnId?: string,
   ): SessionTurnQueueReceipt {
     if (!expectedTurnId.trim())
       throw new Error("Input turn identity is invalid.");
@@ -635,7 +809,10 @@ export class SessionTurnQueueStorageV6 {
         receipt.inputTurnId === expectedTurnId
       )
         return receipt;
-      if (receipt.state !== "queued")
+      if (
+        receipt.state !== "queued" ||
+        (collectionTurnId && receipt.captured.retrySource)
+      )
         throw new Error("Only a queued receipt can be sent as input.");
       if (
         receipt.sourceTurnPhase === "running" ||
@@ -669,8 +846,9 @@ export class SessionTurnQueueStorageV6 {
           owner.sessionId,
           owner.incarnationId,
         ) as { id: number; auxiliary_session_id: string | null } | undefined;
-      if (!turn) throw new Error("The current running turn no longer matches.");
-      if (receipt.captured.coordination)
+      if (!turn || (collectionTurnId && collectionTurnId !== String(turn.id)))
+        throw new Error("The current running turn no longer matches.");
+      if (receipt.captured.coordination && !collectionTurnId)
         assertCoordinationInputTurn(
           this.db,
           receipt.captured,
@@ -975,4 +1153,22 @@ export class SessionTurnQueueStorageV6 {
       throw error;
     }
   }
+}
+
+/** 回収時は、呼び出し側の追加入力トランザクション内で同じキューを確保する。 */
+export function claimCollectedQueueInput(
+  db: DatabaseSync,
+  owner: SessionTurnQueueOwner,
+  turnId: number,
+  input: QueuedRunningInput,
+): void {
+  if (!input.collection) return;
+  assertRuntimeTurnAdmission();
+  new SessionTurnQueueStorageV6(db).claimForInput(
+    owner,
+    input.queueId,
+    input.inputTurnId,
+    input.collection.unreleasedSourceTurnIds,
+    String(turnId),
+  );
 }

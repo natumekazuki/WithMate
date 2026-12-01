@@ -6,6 +6,7 @@ import type {
   SessionTurnQueueOrigin,
 } from "../../src-shared/session/session-turn-queue.js";
 import { ProviderOrchestrationDeniedError } from "../settings/provider-orchestration.js";
+import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
 
 /** 通常 Turn の送出側で確定した完了・失敗・取消と、必要な説明。 */
 export type SessionTurnQueueDispatchResult = {
@@ -364,6 +365,42 @@ export class SessionTurnQueueService {
     expectedTurnId: string,
   ): Promise<SessionTurnQueueReceipt> {
     return this.sendInput(owner, id, expectedTurnId, false);
+  }
+
+  /** GUI 編集や Steer と競合させず、自分の実行中 Turn へ一件だけ回収する。 */
+  collectQueuedInput(
+    owner: SessionTurnQueueOwner,
+    id: string,
+    turnId: string,
+    append: (
+      receipt: SessionTurnQueueReceipt,
+      unreleased: readonly string[],
+    ) => Promise<void>,
+  ): Promise<void> {
+    this.requireAccepting();
+    return this.track(
+      this.withLock(owner.sessionId, async () => {
+        this.requireAccepting();
+        const receipt = await this.deps.store.getReceiptById(owner, id);
+        if (
+          receipt?.state === "completed" &&
+          receipt.turnId === turnId &&
+          receipt.inputTurnId === collectedInputQueueId(turnId)
+        )
+          return;
+        this.assertNotEditing(owner, id);
+        if (
+          !receipt ||
+          receipt.state !== "queued" ||
+          receipt.captured.retrySource
+        )
+          throw new Error(
+            "The queued input is no longer available for collection.",
+          );
+        await append(receipt, this.deps.getUnreleasedSourceTurnIds?.() ?? []);
+        this.notify(receipt);
+      }),
+    );
   }
 
   /** 対象と起点を照合して入力権を取得し、ロック外で送出する。失敗時は正本を読み、送出前の失敗と結果不明を区別する。 */

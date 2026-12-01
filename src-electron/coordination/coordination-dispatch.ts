@@ -103,9 +103,26 @@ export function acquireCoordinationAnswer(
 ): void {
   const delivery = captured.coordination;
   if (!delivery || delivery.operation !== "answer") return;
+  acquireCoordinationAnswerRevision(
+    db,
+    owner,
+    delivery.id,
+    delivery.answerId,
+    delivery.answerRevision,
+  );
+}
+
+/** 現在の回答と起票者が一致するときだけ、本文の取得を記録する。 */
+export function acquireCoordinationAnswerRevision(
+  db: DatabaseSync,
+  owner: CoordinationIdentity,
+  id: string,
+  answerId: string | undefined,
+  answerRevision: number | undefined,
+) {
   const row = db
     .prepare("SELECT payload_json FROM coordination_records_v7 WHERE id=?")
-    .get(delivery.id) as { payload_json: string } | undefined;
+    .get(id) as { payload_json: string } | undefined;
   if (!row)
     throw new Error("Coordination delivery no longer has its saved record.");
   const record = JSON.parse(row.payload_json) as CoordinationRecord;
@@ -115,17 +132,18 @@ export function acquireCoordinationAnswer(
     record.initiator.sessionId !== owner.sessionId ||
     record.initiator.incarnationId !== owner.incarnationId ||
     !answer ||
-    answer.id !== delivery.answerId ||
-    answer.revision !== delivery.answerRevision
+    answer.id !== answerId ||
+    answer.revision !== answerRevision
   ) {
     throw new Error(
       "The Coordination answer or recipient changed before delivery.",
     );
   }
-  if (answer.acquiredAt) return;
+  if (answer.acquiredAt) return answer;
   answer.acquiredAt = new Date().toISOString();
   record.updatedAt = answer.acquiredAt;
   db.prepare(
     "UPDATE coordination_records_v7 SET payload_json=? WHERE id=?",
   ).run(JSON.stringify(record), record.id);
+  return answer;
 }

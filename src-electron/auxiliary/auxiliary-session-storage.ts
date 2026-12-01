@@ -18,6 +18,8 @@ import { readSessionHistory } from "../storage/session-history-read.js";
 import { randomUUID } from "node:crypto";
 import { validateSessionMetadataPatch } from "../../src-shared/session/session-metadata.js";
 import { acquireCoordinationAnswer } from "../coordination/coordination-dispatch.js";
+import { claimCollectedQueueInput } from "../session/session-turn-queue-storage-v6.js";
+import type { QueuedRunningInput } from "../session/session-runtime-storage-contract.js";
 
 import {
   normalizeAuxiliarySession,
@@ -164,7 +166,7 @@ export type AuxiliaryRunningTurnStartInput = AuxiliaryRuntimeWriteInput & {
 export type AuxiliarySteerAppendInput = AuxiliaryRuntimeWriteInput & {
   turnId: number;
   userMessage: Message;
-  queuedInput?: { queueId: string; inputTurnId: string };
+  queuedInput?: QueuedRunningInput;
 };
 /** 直接の Steer を保留状態で保存するための、プロバイダー側識別子と添付を含む入力。 */
 export type AuxiliarySteerBeginInput = AuxiliarySteerAppendInput &
@@ -619,6 +621,12 @@ export class AuxiliarySessionStorage {
           return false;
         let message = input.userMessage;
         if (input.queuedInput) {
+          claimCollectedQueueInput(
+            db,
+            { sessionId: current.id, incarnationId: current.createdAt },
+            input.turnId,
+            input.queuedInput,
+          );
           const receipt = db
             .prepare(
               `SELECT dispatched_json AS captured_json FROM session_turn_queue_v6 WHERE id = ?
@@ -655,7 +663,9 @@ export class AuxiliarySessionStorage {
             ...message,
             turnInput: {
               turnId: String(input.turnId),
-              nativeTurnId: input.queuedInput.inputTurnId,
+              nativeTurnId: input.queuedInput.collection
+                ? null
+                : input.queuedInput.inputTurnId,
               state: "confirmed",
               queueId: input.queuedInput.queueId,
               attachments: captured.attachments,

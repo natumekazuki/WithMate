@@ -147,6 +147,8 @@ const STORE_METHODS = {
     "readStoredReceipt",
     "getReceiptById",
     "listActive",
+    "readTurnContext",
+    "readCollectedTurnInput",
     "listReceipts",
     "listPendingOwners",
     "claimNext",
@@ -252,6 +254,7 @@ const STORE_METHODS = {
 } as const;
 
 const MUTATIONS = new Set([
+  "readTurnContext",
   "createLocalPr",
   "saveLocalPr",
   "reorderQueued",
@@ -513,6 +516,9 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
           input.store === "execution" ||
           input.store === "instructions" ||
           input.store === "localPr" ||
+          input.method === "readTurnContext" ||
+          input.method === "appendSessionSteer" ||
+          input.method === "appendAuxiliarySteer" ||
           input.method === "setSessionAdditionalDirectories" ||
           input.method === "readSessionHistory") &&
         input.runtimeTurnAdmission !== undefined
@@ -633,6 +639,11 @@ export function createV6StorageWorkerBundle(options: {
                 store === "execution" ||
                 store === "instructions" ||
                 store === "localPr" ||
+                property === "readTurnContext" ||
+                ((property === "appendSessionSteer" ||
+                  property === "appendAuxiliarySteer") &&
+                  (args[0] as { queuedInput?: { collection?: unknown } })
+                    .queuedInput?.collection !== undefined) ||
                 property === "setSessionAdditionalDirectories" ||
                 property === "readSessionHistory" ||
                 property === "readBackgroundSource" ||

@@ -94,6 +94,7 @@ export type AuxiliarySessionRuntimeAssemblyDeps = {
   context: {
     getAppSettings: SessionRuntimeServiceDeps["getAppSettings"];
     readOrchestrationSource?: SessionRuntimeServiceDeps["readOrchestrationSource"];
+    readTurnContext?: SessionRuntimeServiceDeps["readTurnContext"];
     /** Auxiliary と親の識別情報で、当該 Auxiliary の非公開指示本文を取得する。 */
     readSessionInstructions(
       target: Extract<SessionInstructionsTarget, { kind: "auxiliary" }>,
@@ -193,6 +194,7 @@ export function createAuxiliarySessionRuntime(
   };
 
   const runtime: SessionRuntimeServiceDeps = {
+    readTurnContext: deps.context.readTurnContext,
     /** 指定 Session の受付を直列化し、排他待ちが終わってから所有世代を照合する。 */
     runSessionAdmissionExclusive: (sessionId, operation, signal) =>
       deps.admission.runSessionAdmissionExclusive(

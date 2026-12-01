@@ -39,7 +39,14 @@ export type SessionSteerAppendInput = SessionAppendOwner & {
   turnId: number;
   userMessage: Message;
   updatedAt: string;
-  queuedInput?: { queueId: string; inputTurnId: string };
+  queuedInput?: QueuedRunningInput;
+};
+
+/** 既に送達した入力、または保存と同時に回収する入力のキュー識別子。 */
+export type QueuedRunningInput = {
+  queueId: string;
+  inputTurnId: string;
+  collection?: { unreleasedSourceTurnIds: readonly string[] };
 };
 
 /** 配信が未確定の入力を保存する際に、ネイティブ側の対象 Turn と添付情報を渡す。 */

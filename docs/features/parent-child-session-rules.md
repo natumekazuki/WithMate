@@ -94,7 +94,9 @@ MCPは`session.<操作名>`、CLIは`withmate-session`から同じ操作を利�
 
 ## この運用で保証されないこと
 
-子からの報告は親の通常キューへ入り、親が実行中なら次のTurnとして待機します。`immediate`では子自身のTurnが継続している場合があり、報告の到着は子の最終結果の保存完了を保証しません。`after_source_turn`では送信元Turnの保存済み`completed`／`failed`／`canceled`を確認してから親が処理を開始します。子Session全体のidleは待ちません。結果不明では配送を開始せず、receiptの`sourceTurnPhase`で状態を区別します。待機中の報告は親の即時相談・GUI入力を塞がず、自動Steerもしません。
+子からの報告は親の通常キューへ入り、親が実行中なら待機します。親は配送可能な報告を`get_turn_context`で確認し、必要なら`collect_turn_input`でそのTurnに回収できます。回収しなければ通常キューとして次のTurnに配送します。
+
+`immediate`では子自身のTurnが継続している場合があり、報告の到着は子の最終結果の保存完了を保証しません。`after_source_turn`では送信元Turnの保存済み`completed`／`failed`／`canceled`を確認してから親が処理を開始します。子Session全体のidleは待ちません。結果不明では配送を開始せず、receiptの`sourceTurnPhase`で状態を区別します。待機中の報告は親の即時相談・GUI入力を塞がず、自動Steerもしません。
 
 子が報告前に失敗・中断した場合、この明示報告の経路だけでは親の自動再開を保証できません。また、操作記録に項目がないことだけで、その操作が行われなかったとは判断しないでください。
 

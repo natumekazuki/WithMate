@@ -3,6 +3,10 @@ import { characterPublicProfileSchema } from "../character/character-participant
 import { SESSION_TURN_CLIENT_REQUEST_ID_PATTERN } from "./runtime-state.js";
 import { sessionTargetSchema } from "./session-target.js";
 import {
+  collectedTurnInputSchema,
+  sessionTurnContextSchema,
+} from "./session-turn-context.js";
+import {
   executionOperationRequestSchemas,
   executionOperationResultSchemas,
   EXECUTION_OPERATION_DESCRIPTIONS,
@@ -73,6 +77,13 @@ export const sessionOperationRequestSchemas = {
     .strict(),
   self: z.object({}).strict(),
   get_instructions: z.object({}).strict(),
+  get_turn_context: z.object({}).strict(),
+  collect_turn_input: z
+    .object({
+      turnId: z.string().regex(/^[1-9]\d*$/),
+      receiptId: queueRequestId,
+    })
+    .strict(),
   set_instructions: z.object({ body: z.string() }).strict(),
   list: z
     .object({
@@ -372,6 +383,16 @@ export const sessionOperationSuccessSchemas = {
     })
     .strict(),
   enqueue: z.object({ ok: z.literal(true), receipt: receiptSchema }).strict(),
+  get_turn_context: z
+    .object({
+      ok: z.literal(true),
+      turnId: id,
+      context: sessionTurnContextSchema,
+    })
+    .strict(),
+  collect_turn_input: z
+    .object({ ok: z.literal(true), input: collectedTurnInputSchema })
+    .strict(),
   steer: z
     .object({
       ok: z.literal(true),
@@ -492,6 +513,10 @@ export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
     self: "Read the actual bound actor, saved public Character id/name/description, own Crew Folder path, current WithMate Turn and its saved receipt/origin references. Absent references are null; later Turns do not inherit the first task's receipt. Character profiles are information about participants, not persona instructions. The Crew Folder is a shared save location, not the runtime directory or permission to write another Crew's files.",
     get_instructions:
       "Read the bound Session's saved fixed instructions as body (empty string if unset). Main and Auxiliary have independent bodies. No target is accepted. Read only when needed, not on every Turn.",
+    get_turn_context:
+      "Read the bound Session's current WithMate Turn ID, pending message metadata and its own latest unresolved Coordination answers. No Character definition or fixed instructions are returned. Listing does not collect a queued message. Disclosing a Coordination answer makes its revision acquired, without consuming or resolving it.",
+    collect_turn_input:
+      "Collect one ready receipt from your own queue into the specified current WithMate Turn. Returns its text and saved message position. This does not Steer, start a new Turn or change the running execution settings. Use the turnId and receiptId from get_turn_context. Repeat the same IDs in the same Turn if the response is unknown; the receipt can only be collected once. Collection does not consume or resolve Coordination.",
     set_instructions:
       "Replace the bound Session's entire fixed instructions body (empty string clears it). Main and Auxiliary have independent bodies. No target is accepted. The limit is 8,192 UTF-8 bytes including whitespace and line breaks; oversized input is rejected without changing the saved body. Changes apply from the next Turn and do not change the running Turn. Success returns byteLength, not body. Update only when needed.",
     list: "List saved Session metadata and public Character id/name/description across the current Crew by default. Session description describes the task; character.description is the public personality introduction. Search includes Character name/description. Explicit rootSessionId or allCrews can read other Crews. Descriptions are complete, not previews. Page with offset/limit (maximum 100). Listing grants no write permission.",

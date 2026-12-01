@@ -29,6 +29,7 @@ import {
 } from "../storage/conversation-query.js";
 import { withMessageRunFailure } from "../../src-shared/session/message-run-failure.js";
 import type { ConversationPageRequest } from "../../src-shared/session/conversation-page.js";
+import { claimCollectedQueueInput } from "./session-turn-queue-storage-v6.js";
 import type {
   SessionHistoryReadInput,
   SessionHistoryResult,
@@ -1385,6 +1386,12 @@ export class SessionStorageV6 {
       )
         throw new Error("The current input turn no longer matches.");
       if (input.queuedInput) {
+        claimCollectedQueueInput(
+          this.db,
+          input,
+          input.turnId,
+          input.queuedInput,
+        );
         const receipt = this.db
           .prepare(
             `SELECT dispatched_json AS captured_json FROM session_turn_queue_v6 WHERE id = ?
@@ -1415,7 +1422,9 @@ export class SessionStorageV6 {
           ...message,
           turnInput: {
             turnId: String(input.turnId),
-            nativeTurnId: input.queuedInput.inputTurnId,
+            nativeTurnId: input.queuedInput.collection
+              ? null
+              : input.queuedInput.inputTurnId,
             state: "confirmed",
             queueId: input.queuedInput.queueId,
             attachments: captured.attachments,

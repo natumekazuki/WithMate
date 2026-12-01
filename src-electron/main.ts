@@ -1545,6 +1545,60 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
     },
     /** 指定 incarnation の Session に保存された指示を取得する。 */
     getInstructions: (target) => getSessionInstructions(target),
+    /** 現在実行している主体のコンテキストを、開始時と同じ取得先から読む。 */
+    getTurnContext: (actor, turnId, assertCurrent) =>
+      readSessionTurnContext(
+        requireActivePersistentStoreOwnerForFactory("Turn context"),
+        {
+          kind: actor.kind,
+          sessionId: actor.id,
+          incarnationId: actor.incarnationId,
+        },
+        turnId,
+        assertCurrent,
+      ),
+    /** 同じストレージ世代で回収を確定し、保存結果から応答を組み立てる。 */
+    collectTurnInput: async (actor, turnId, receiptId, assertCurrent) => {
+      const owner = requireActivePersistentStoreOwnerForFactory(
+        "Turn input collection",
+      );
+      if (databaseMaintenanceRequested || !owner.storageWorker)
+        throw new SessionManagementError(
+          "SESSION_TURN_UNAVAILABLE",
+          "Turn input storage is unavailable.",
+        );
+      const target = {
+        kind: actor.kind,
+        sessionId: actor.id,
+        incarnationId: actor.incarnationId,
+      };
+      const runtime =
+        actor.kind === "main"
+          ? requireSessionRuntimeService()
+          : requireAuxiliarySessionRuntimeService();
+      await requireMainSessionTurnQueueService().collectQueuedInput(
+        target,
+        receiptId,
+        turnId,
+        (receipt, unreleased) =>
+          runtime.collectQueuedSessionInput(receipt, turnId, unreleased, () => {
+            assertCurrent();
+            assertPersistentStoreOwnerIsActive(owner, "Turn input collection");
+          }),
+      );
+      assertPersistentStoreOwnerIsActive(owner, "Turn input collection");
+      const result =
+        await owner.storageWorker.stores.queue.readCollectedTurnInput(
+          target,
+          turnId,
+          receiptId,
+        );
+      if (!result)
+        throw new Error(
+          "The saved Turn input collection could not be confirmed.",
+        );
+      return result;
+    },
     setInstructions: setSessionInstructions,
     /** 通常 Session と Auxiliary の保存先を振り分け、Auxiliary の変更を親の一覧にも反映する。 */
     updateMetadata: async (actor, patch, assertCurrent) => {
@@ -2316,6 +2370,59 @@ async function getSessionInstructions(
       "The Session was replaced or deleted.",
     );
   return body;
+}
+
+/** 開始プロンプトと実行中のツールで、回答の開示と受領を同じ扱いにする。 */
+async function readSessionTurnContext(
+  owner: ReturnType<typeof requireActivePersistentStoreOwnerForFactory>,
+  target: CoordinationIdentity,
+  turnId: string,
+  assertCurrent?: () => void,
+) {
+  assertPersistentStoreOwnerIsActive(owner, "Turn context");
+  const queue = owner.storageWorker?.stores.queue;
+  if (!queue || databaseMaintenanceRequested)
+    throw new Error("Turn context storage is unavailable.");
+  const unreleased = sessionRuntimeService?.getUnreleasedTurnIds() ?? [];
+  const preview = await queue.readTurnContext(target, turnId, unreleased);
+  assertCurrent?.();
+  assertPersistentStoreOwnerIsActive(owner, "Turn context");
+  const pending = preview.unresolvedCoordination.filter(
+    ({ answer }) => !answer.acquiredAt,
+  );
+  if (!pending.length) return preview;
+  const agentAnswers = pending.filter(
+    ({ answer }) => answer.actor.kind !== "user",
+  );
+  const authorized: string[] = [];
+  if (agentAnswers.length) {
+    const recipient = await readOrchestrationProvider(target);
+    const settings = await owner.appSettingsStorage.getSettings();
+    if (
+      recipient &&
+      getProviderAppSettings(settings, recipient).orchestrationAllowed
+    ) {
+      for (const { answer } of agentAnswers) {
+        if (answer.actor.kind === "user") continue;
+        const sender = await readOrchestrationProvider(answer.actor);
+        if (
+          sender &&
+          getProviderAppSettings(settings, sender).orchestrationAllowed
+        )
+          authorized.push(answer.id);
+      }
+    }
+  }
+  assertCurrent?.();
+  assertPersistentStoreOwnerIsActive(owner, "Turn context");
+  const context = await queue.readTurnContext(
+    target,
+    turnId,
+    sessionRuntimeService?.getUnreleasedTurnIds() ?? [],
+    authorized,
+  );
+  assertPersistentStoreOwnerIsActive(owner, "Turn context");
+  return context;
 }
 
 /** 実行オプション、活動、履歴を書き換えず、指示本文だけを置き換える。 */
@@ -5349,6 +5456,9 @@ function requireSessionRuntimeService(): SessionRuntimeService {
       context: {
         /** 通常ランタイムのコンテキストに現行のアプリ設定を渡す。 */
         getAppSettings: () => requireAppSettingsStorage().getSettings(),
+        /** この Main ランタイムと同じストレージ世代から開始時のコンテキストを取得する。 */
+        readTurnContext: (target, turnId) =>
+          readSessionTurnContext(owner, target, turnId),
         readOrchestrationSource: readQueuedOrchestrationSource,
         /** ランタイムの生成世代に属する Session 指示を読み取る。 */
         readSessionInstructions: (target) =>
@@ -5677,6 +5787,9 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
       context: {
         /** Auxiliary 実行へ現在のアプリ設定を渡す。 */
         getAppSettings: () => requireAppSettingsStorage().getSettings(),
+        /** Auxiliary 自身の開始時コンテキストを同じストレージ世代から取得する。 */
+        readTurnContext: (target, turnId) =>
+          readSessionTurnContext(owner, target, turnId),
         readOrchestrationSource: readQueuedOrchestrationSource,
         /** Auxiliary のランタイム世代に属する保存済み指示を取得する。 */
         readSessionInstructions: (target) =>

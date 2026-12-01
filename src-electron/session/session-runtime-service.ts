@@ -1,6 +1,11 @@
 import { currentTimestampLabel as defaultCurrentTimestampLabel } from "../../src-shared/time-state.js";
 import { isDeepStrictEqual } from "node:util";
-import { readCoordinationNotification } from "../../src-shared/coordination/coordination-delivery.js";
+import {
+  coordinationNotificationText,
+  readCoordinationNotification,
+} from "../../src-shared/coordination/coordination-delivery.js";
+import { StorageWorkerUnknownOutcomeError } from "../storage/storage-worker-client.js";
+import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
 import type {
   ComposerAttachment,
   ComposerPreview,
@@ -128,6 +133,13 @@ export type SessionRuntimeServiceDeps = {
   ): Promise<SessionOrchestrationSource>;
   /** 新しい Turn ごとに、特定した所有者の指示を一度だけ読み込む。Steer では使わない。 */
   readSessionInstructions?(session: Session): Awaitable<string>;
+  /** 認証済みの実行所有者に、開始時点のキューと未解決回答を読み込む。 */
+  readTurnContext?(
+    owner: SessionTurnQueueOwner & { kind: "main" | "auxiliary" },
+    turnId: string,
+  ): Promise<
+    import("../../src-shared/session/session-turn-context.js").SessionTurnContext
+  >;
   /** 更新前のメッセージ件数を照合して、入力と実行中の Session を保存する。 */
   persistRunningTurnStart(
     session: Session,
@@ -156,7 +168,7 @@ export type SessionRuntimeServiceDeps = {
     session: Session,
     text: string,
     turnId: number,
-    queuedInput?: { queueId: string; inputTurnId: string },
+    queuedInput?: import("./session-runtime-storage-contract.js").QueuedRunningInput,
     replyTo?: SessionReply,
   ): Awaitable<Session>;
   /** Provider に直接送る入力を、対象の native Turn と結び付けて送達待ちで保存する。 */
@@ -794,10 +806,7 @@ export class SessionRuntimeService {
   private readonly waitingSessionRunAdmissions = new Set<string>();
   private readonly pendingSessionRunCancels = new Set<string>();
   private readonly sessionRunControllers = new Map<string, AbortController>();
-  private readonly pendingSessionInputs = new Map<
-    string,
-    Promise<SteerSessionTurnResult>
-  >();
+  private readonly pendingSessionInputs = new Map<string, Promise<unknown>>();
   private readonly dispatchedSessionInputs = new Set<string>();
   private readonly finishingSessionTurns = new Set<string>();
   private readonly appendSessionInput = new Map<
@@ -807,6 +816,7 @@ export class SessionRuntimeService {
       queued?: SessionTurnQueueReceipt,
       inputTurnId?: string,
       replyTo?: SessionReply,
+      collection?: { unreleasedSourceTurnIds: readonly string[] },
     ) => Promise<void>
   >();
   private readonly directSessionInput = new Map<
@@ -1214,6 +1224,86 @@ export class SessionRuntimeService {
       { expectedTurnId, userMessage: receipt.dispatched.request.userMessage },
       receipt,
     );
+  }
+
+  /** キュー入力を現在の保存済み Turn に追加し、Provider への Steer は送らない。 */
+  collectQueuedSessionInput(
+    receipt: SessionTurnQueueReceipt,
+    turnId: string,
+    unreleasedSourceTurnIds: readonly string[],
+    assertCurrent: () => void,
+  ): Promise<void> {
+    const { sessionId, incarnationId, captured } = receipt;
+    const append = this.appendSessionInput.get(sessionId);
+    if (!append || this.pendingSessionInputs.has(sessionId))
+      return Promise.reject(
+        new Error("The Turn cannot collect input right now."),
+      );
+    const operation = Promise.resolve().then(async () => {
+      const session = await this.deps.getSession(sessionId);
+      if (
+        !session ||
+        getSessionIncarnationId(session) !== incarnationId ||
+        session.provider !== captured.provider ||
+        session.workspacePath !== captured.workspacePath ||
+        isReadOnlySession(session)
+      )
+        throw new Error(
+          "The queued Session owner or execution context changed.",
+        );
+      const source = await this.readOrchestrationSource(receipt, captured);
+      const settings = await this.deps.getAppSettings();
+      if (!getProviderAppSettings(settings, session.provider).enabled)
+        throw new Error("This provider is disabled in Settings.");
+      if (source.kind === "agent")
+        assertProviderOrchestrationAllowed(
+          settings,
+          source.provider,
+          session.provider,
+        );
+      if (captured.attachments.length) {
+        if (!this.deps.assertCapturedComposerAttachmentsAvailable)
+          throw new Error("Captured attachment validation is unavailable.");
+        const providerSession = await (this.deps.resolveProviderSession?.(
+          session,
+        ) ?? session);
+        await this.deps.assertCapturedComposerAttachmentsAvailable(
+          providerSession,
+          captured.attachments,
+        );
+      }
+      assertCurrent();
+      if (
+        this.appendSessionInput.get(sessionId) !== append ||
+        this.deps.getLiveSessionRun(sessionId)?.sessionTurnId !== turnId ||
+        this.finishingSessionTurns.has(sessionId) ||
+        this.terminatingSessionRuns.has(sessionId) ||
+        this.sessionRunControllers.get(sessionId)?.signal.aborted !== false
+      )
+        throw new Error(
+          "The current WithMate Turn no longer accepts collection.",
+        );
+      this.dispatchedSessionInputs.add(sessionId);
+      const notice = readCoordinationNotification(captured);
+      await append(
+        notice
+          ? coordinationNotificationText(notice)
+          : captured.request.userMessage,
+        receipt,
+        collectedInputQueueId(turnId),
+        captured.request.replyTo,
+        { unreleasedSourceTurnIds },
+      );
+    });
+    this.pendingSessionInputs.set(sessionId, operation);
+    /** 保存処理が終わった時点で、追加入力・停止の待機状態を解除する。 */
+    const release = () => {
+      this.dispatchedSessionInputs.delete(sessionId);
+      this.pendingSessionInputs.delete(sessionId);
+      this.releaseCancellationState(sessionId);
+    };
+    void operation.then(release, release);
+    return operation;
   }
 
   /** 連携入力の宛先が同じ世代・種別で、Provider が追加入力を受付中なら実行識別子を返す。 */
@@ -2188,61 +2278,64 @@ export class SessionRuntimeService {
         },
       });
     }
-    if (supportsSessionSteer(runningSession.provider))
-      this.appendSessionInput.set(
-        sessionId,
-        async (text, queuedInput, inputTurnId, replyTo) => {
+    this.appendSessionInput.set(
+      sessionId,
+      async (text, queuedInput, inputTurnId, replyTo, collection) => {
+        try {
+          activeRunningSession = await this.deps.appendRunningInput(
+            { ...activeRunningSession, updatedAt: currentTimestampLabel() },
+            text,
+            runningTurn.id,
+            queuedInput && inputTurnId
+              ? { queueId: queuedInput.id, inputTurnId, collection }
+              : undefined,
+            replyTo,
+          );
+        } catch (error) {
+          if (!queuedInput || !inputTurnId) throw error;
+          if (
+            collection &&
+            !(error instanceof StorageWorkerUnknownOutcomeError)
+          )
+            throw error;
           try {
-            activeRunningSession = await this.deps.appendRunningInput(
-              { ...activeRunningSession, updatedAt: currentTimestampLabel() },
-              text,
-              runningTurn.id,
-              queuedInput && inputTurnId
-                ? { queueId: queuedInput.id, inputTurnId }
-                : undefined,
-              replyTo,
+            if (!this.deps.getQueuedInputReceipt) throw error;
+            const receipt = await this.deps.getQueuedInputReceipt(queuedInput);
+            if (
+              receipt?.state !== "completed" ||
+              receipt.inputTurnId !== inputTurnId
+            )
+              throw error;
+            const canonical = await this.deps.getSession(sessionId);
+            if (
+              !canonical ||
+              getSessionIncarnationId(canonical) !==
+                queuedInput.incarnationId ||
+              canonical.messageCount !==
+                (activeRunningSession.messageCount ??
+                  activeRunningSession.messages.length) +
+                  1
+            )
+              throw error;
+            activeRunningSession = {
+              ...canonical,
+              messages: [
+                ...activeRunningSession.messages,
+                { role: "user", text, ...(replyTo ? { replyTo } : {}) },
+              ],
+            };
+          } catch (recoveryError) {
+            queuedInputRecoveryError = new QueuedInputRuntimeRecoveryError(
+              recoveryError instanceof Error
+                ? recoveryError.message
+                : "Queued input runtime persistence could not be confirmed.",
             );
-          } catch (error) {
-            if (!queuedInput || !inputTurnId) throw error;
-            try {
-              if (!this.deps.getQueuedInputReceipt) throw error;
-              const receipt =
-                await this.deps.getQueuedInputReceipt(queuedInput);
-              if (
-                receipt?.state !== "completed" ||
-                receipt.inputTurnId !== inputTurnId
-              )
-                throw error;
-              const canonical = await this.deps.getSession(sessionId);
-              if (
-                !canonical ||
-                getSessionIncarnationId(canonical) !==
-                  queuedInput.incarnationId ||
-                canonical.messageCount !==
-                  (activeRunningSession.messageCount ??
-                    activeRunningSession.messages.length) +
-                    1
-              )
-                throw error;
-              activeRunningSession = {
-                ...canonical,
-                messages: [
-                  ...activeRunningSession.messages,
-                  { role: "user", text, ...(replyTo ? { replyTo } : {}) },
-                ],
-              };
-            } catch (recoveryError) {
-              queuedInputRecoveryError = new QueuedInputRuntimeRecoveryError(
-                recoveryError instanceof Error
-                  ? recoveryError.message
-                  : "Queued input runtime persistence could not be confirmed.",
-              );
-              throw queuedInputRecoveryError;
-            }
+            throw queuedInputRecoveryError;
           }
-          this.deps.broadcastLiveSessionRun(sessionId);
-        },
-      );
+        }
+        this.deps.broadcastLiveSessionRun(sessionId);
+      },
+    );
     /** 固定した実行条件を Provider に渡し、終端へ進む前に送出済みの入力と対象の回答を回収する。 */
     const runProviderTurn = async (turnSession: Session) => {
       throwIfRunCanceled(runAbortController.signal);
@@ -2314,15 +2407,23 @@ export class SessionRuntimeService {
       const sessionFolderPath = await this.deps.resolveSessionFolderPath?.(
         effectiveTurnSession.id,
       );
+      const runtimeOwner = {
+        kind: isAuxiliary ? ("auxiliary" as const) : ("main" as const),
+        id: sessionId,
+        incarnationId: getSessionIncarnationId(turnSession),
+      };
+      const turnContext =
+        session.sessionKind === "default"
+          ? await this.deps.readTurnContext?.(
+              { ...runtimeOwner, sessionId },
+              String(runningTurn.id),
+            )
+          : undefined;
       throwIfRunCanceled(runAbortController.signal);
       const providerPromise = providerAdapter.runSessionTurn(
         {
           session: effectiveTurnSession,
-          runtimeOwner: {
-            kind: isAuxiliary ? "auxiliary" : "main",
-            id: sessionId,
-            incarnationId: getSessionIncarnationId(turnSession),
-          },
+          runtimeOwner,
           executionOptions,
           sessionFolderPath,
           crewFolderPath: capturedCrewFolderPath,
@@ -2347,6 +2448,7 @@ export class SessionRuntimeService {
               ? formatCurrentDateTime(observedAt)
               : undefined,
           sessionInstructions,
+          turnContext,
           agentRuntimeBinding,
           signal: runAbortController.signal,
           /** Provider の応答後も後片付けが続く場合は、実行枠をその完了まで保持する。 */
