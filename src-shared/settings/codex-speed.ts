@@ -1,8 +1,9 @@
 import type { RuntimeSelectOption } from "./provider-runtime-options.js";
+import type { ModelCatalogItem } from "./model-catalog.js";
 
 /** 実行速度として共有設定に保存できる値。 */
-export const CODEX_SPEED_VALUES = ["standard", "fast"] as const;
-/** 標準・高速を区別する設定値。Codex のサービスティア表記とは別に扱う。 */
+export const CODEX_SPEED_VALUES = ["standard", "fast", "ultrafast"] as const;
+/** Provider 間で共有する速度の設定値。 */
 export type CodexSpeed = (typeof CODEX_SPEED_VALUES)[number];
 
 /** 高速が明示されていないときに使用する標準速度。 */
@@ -12,31 +13,46 @@ export const DEFAULT_CODEX_SPEED: CodexSpeed = "standard";
 export const codexSpeedOptions = [
   { value: "standard", label: "Standard" },
   { value: "fast", label: "Fast" },
+  { value: "ultrafast", label: "UltraFast" },
 ] as const satisfies readonly RuntimeSelectOption<CodexSpeed>[];
 
 /** Codex へのリクエストに指定するサービスティア。 */
-export type CodexServiceTier = "default" | "fast";
+export type CodexServiceTier = "default" | "fast" | "ultrafast";
 
-/** 高速の ID に一致する入力だけを高速として受理し、それ以外を標準に戻す。 */
+/** 保存済みの速度を読み取り、未指定や未知の値は標準に戻す。 */
 export function normalizeCodexSpeed(value: unknown): CodexSpeed {
-  return value === "fast" ? "fast" : DEFAULT_CODEX_SPEED;
+  return value === "fast" || value === "ultrafast"
+    ? value
+    : DEFAULT_CODEX_SPEED;
 }
 
-/** 標準速度を Codex の default ティア、高速を fast ティアに対応付ける。 */
+/** 標準速度を Codex の default ティアに対応付ける。 */
 export function mapCodexSpeedToServiceTier(
   speed: CodexSpeed,
 ): CodexServiceTier {
-  return speed === "fast" ? "fast" : "default";
+  return speed === "standard" ? "default" : speed;
 }
 
-/** 速度設定を持つ Provider と、対応を広告した Copilot Auto モデルへ選択肢を返す。 */
+/** Provider とモデルで選択できる速度。速度設定を持たないモデルでは標準のみ使う。 */
 export function getCodexSpeedOptions(
   providerId: string | null | undefined,
-  copilotAutoFastAdvertised = false,
+  model?: Pick<
+    ModelCatalogItem,
+    "id" | "supportsFastMode" | "supportsUltraFastMode"
+  >,
 ): RuntimeSelectOption<CodexSpeed>[] {
-  return providerId === "codex" ||
+  const fast =
+    providerId === "codex" ||
     providerId === "claude" ||
-    (providerId === "copilot" && copilotAutoFastAdvertised)
-    ? codexSpeedOptions.map((option) => ({ ...option }))
-    : [];
+    (providerId === "copilot" &&
+      model?.id === "auto" &&
+      model.supportsFastMode);
+  return codexSpeedOptions.filter(
+    ({ value }) =>
+      value === "standard" ||
+      (value === "fast" && fast) ||
+      (value === "ultrafast" &&
+        providerId === "codex" &&
+        model?.supportsUltraFastMode),
+  );
 }
