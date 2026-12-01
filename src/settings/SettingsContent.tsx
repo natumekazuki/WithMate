@@ -48,6 +48,8 @@ import { LoadError } from "../ui/load-error.js";
 import { SettingsActionButton } from "./SettingsActionButton.js";
 import { SessionFolderCleanup } from "./SessionFolderCleanup.js";
 import { AppVersion } from "./AppVersion.js";
+import { LaunchDialogShell } from "../launch/launch-dialog-shell.js";
+import { useDialogA11y } from "../ui/a11y.js";
 
 /** アプリ設定の下書き、読込状態、操作別の結果と、画面から親へ通知する操作。 */
 export type HomeSettingsContentProps = {
@@ -234,6 +236,30 @@ export function HomeSettingsContent({
     }
   }, [modelProviderId]);
   const previewWheelZoomStepInvalid = invalidPreviewWheelZoomStep !== null;
+  const hasUnsavedChanges = settingsDirty || previewWheelZoomStepInvalid;
+  const [closeConfirmationOpen, setCloseConfirmationOpen] = useState(false);
+  const confirmedClose = useRef(false);
+  const cancelCloseRef = useRef<HTMLButtonElement>(null);
+  /** 破棄を取り消して編集を続ける。 */
+  const cancelClose = () => setCloseConfirmationOpen(false);
+  const { dialogRef, handleDialogKeyDown } = useDialogA11y<HTMLElement>({
+    open: closeConfirmationOpen,
+    onClose: cancelClose,
+    initialFocusRef: cancelCloseRef,
+  });
+
+  useLayoutEffect(() => {
+    if (!hasUnsavedChanges) return;
+    /** ネイティブの閉じる操作を止め、Settings 内で破棄を確認する。 */
+    const beforeUnload = (event: BeforeUnloadEvent) => {
+      if (confirmedClose.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+      setCloseConfirmationOpen(true);
+    };
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => window.removeEventListener("beforeunload", beforeUnload);
+  }, [hasUnsavedChanges]);
   const autoReviewIncomplete = isWithMateReviewDraftIncomplete(
     settingsDraft.withMateAutoReview,
     providerSettingRows,
@@ -1026,7 +1052,7 @@ export function HomeSettingsContent({
       </div>
       <div className="launch-dialog-foot settings-dialog-foot">
         <div className="settings-footer-status" aria-live="polite">
-          {settingsDirty || previewWheelZoomStepInvalid ? (
+          {hasUnsavedChanges ? (
             <span className="settings-dirty-state">Unsaved Changes</span>
           ) : null}
           {settingsFeedback ? (
@@ -1064,6 +1090,41 @@ export function HomeSettingsContent({
           </ButtonContent>
         </SettingsActionButton>
       </div>
+      {closeConfirmationOpen ? (
+        <LaunchDialogShell
+          ariaLabelledBy="settings-close-confirmation"
+          dialogClassName="settings-close-dialog"
+          dialogRef={dialogRef}
+          onKeyDown={handleDialogKeyDown}
+          onClose={cancelClose}
+          showDismissControl={false}
+          closeOnBackdropClick={false}
+          footer={
+            <>
+              <button
+                ref={cancelCloseRef}
+                className="launch-toggle"
+                type="button"
+                onClick={cancelClose}
+              >
+                Cancel
+              </button>
+              <button
+                className="launch-toggle danger-button"
+                type="button"
+                onClick={() => {
+                  confirmedClose.current = true;
+                  window.close();
+                }}
+              >
+                Discard And Close
+              </button>
+            </>
+          }
+        >
+          <h2 id="settings-close-confirmation">Discard unsaved changes?</h2>
+        </LaunchDialogShell>
+      ) : null}
     </>
   );
 }
