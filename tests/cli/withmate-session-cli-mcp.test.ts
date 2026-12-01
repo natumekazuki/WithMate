@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
-import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
+import {
+  collectedInputQueueId,
+  sessionTurnContextSchema,
+} from "../../src-shared/session/session-turn-context.js";
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -222,6 +225,12 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
           turnId,
           [],
           [],
+          queue
+            .listActive({
+              sessionId: actor.id,
+              incarnationId: actor.incarnationId,
+            })
+            .map(({ id }) => id),
         ),
       /** 回収した本文は保存と同じ位置から返し、両方の入口から再取得しても増やさない。 */
       collectTurnInput: async (actor, turnId, receiptId) => {
@@ -386,6 +395,14 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
           userMessage: "Collect this",
         },
       });
+      const retained = queue.enqueue(target, {
+        ...receipt.captured,
+        request: {
+          ...request,
+          clientRequestId: randomUUID(),
+          userMessage: "Leave this queued",
+        },
+      });
       const fromCli = await cli(
         "get-turn-context",
         {},
@@ -399,6 +416,16 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
         arguments: {},
       });
       assert.deepEqual(fromMcp.structuredContent, fromCli.value);
+      const listed = sessionTurnContextSchema.parse(
+        fromCli.value.context,
+      ).queuedMessages;
+      assert.deepEqual(
+        listed.map(({ receiptId, text }) => [receiptId, text]),
+        [
+          [pending.id, "Collect this"],
+          [retained.id, "Leave this queued"],
+        ],
+      );
       assert.equal(queue.getReceiptById(target, pending.id)?.state, "queued");
       const collect = { turnId: currentTurnId, receiptId: pending.id };
       const applied = await client.callTool({
@@ -419,6 +446,7 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
       );
       assert.equal(replay.exit, 0, JSON.stringify(replay.value));
       assert.deepEqual(replay.value, applied.structuredContent);
+      assert.equal(queue.getReceiptById(target, retained.id)?.state, "queued");
       assert.equal(
         queue.getReceiptById(target, pending.id)?.turnId,
         currentTurnId,

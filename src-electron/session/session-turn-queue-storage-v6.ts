@@ -415,6 +415,7 @@ export class SessionTurnQueueStorageV6 {
     turnId: string,
     unreleasedSourceTurnIds: readonly string[] = [],
     authorizedAnswerIds?: readonly string[],
+    previewableReceiptIds: readonly string[] = [],
   ): SessionTurnContext {
     return this.withOwner(owner, () => {
       assertRuntimeTurnAdmission();
@@ -422,8 +423,9 @@ export class SessionTurnQueueStorageV6 {
         ({ state }) => state === "queued",
       );
       let threads: ConversationThreads | undefined;
-      const queuedMessages = pending.map((receipt) =>
-        this.projectContextItem(
+      const canPreview = new Set(previewableReceiptIds);
+      const queuedMessages = pending.map((receipt) => {
+        const item = this.projectContextItem(
           owner,
           receipt,
           unreleasedSourceTurnIds,
@@ -432,8 +434,15 @@ export class SessionTurnQueueStorageV6 {
               ...owner,
               kind: "main",
             })),
-        ),
-      );
+        );
+        if (
+          item.availability === "ready" &&
+          !item.coordinationId &&
+          canPreview.has(receipt.id)
+        )
+          item.text = receipt.captured.request.userMessage;
+        return item;
+      });
       const displayedAnswers = new Set<string>();
       for (const row of this.db
         .prepare(

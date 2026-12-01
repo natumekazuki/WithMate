@@ -35,7 +35,10 @@ import type {
   SessionTurnQueueStore,
 } from "../../src-shared/session/session-turn-queue.js";
 import type { LiveSessionRunState } from "../../src-shared/session/runtime-state.js";
-import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
+import {
+  createDefaultAppSettings,
+  getProviderAppSettings,
+} from "../../src-shared/settings/provider-settings-state.js";
 import { executionOperationResultSchemas } from "../../src-shared/session/session-execution-read.js";
 import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
 
@@ -78,15 +81,22 @@ test("Turn context acquires exposed answers and collects only into the exact cur
         request: { operation: "get", id: consultation.id },
       }),
     );
-  const context = f.queue.readTurnContext(actor, actor.turnId, [], []);
+  const context = f.queue.readTurnContext(
+    actor,
+    actor.turnId,
+    [],
+    [],
+    [receipt.id, delayed.id],
+  );
   assert.deepEqual(
-    context.queuedMessages.map(({ receiptId, availability }) => [
+    context.queuedMessages.map(({ receiptId, availability, text }) => [
       receiptId,
       availability,
+      text,
     ]),
     [
-      [receipt.id, "ready"],
-      [delayed.id, "source-turn-pending"],
+      [receipt.id, "ready", null],
+      [delayed.id, "source-turn-pending", null],
     ],
   );
   assert.equal(context.unresolvedCoordination.length, 1);
@@ -830,11 +840,31 @@ test("GUI Coordination replies retain original thread and accepted text through 
           },
         ],
       };
+      const settings = createDefaultAppSettings();
       const runtime = new SessionRuntimeService({
         getSession: metadata,
         /** Provider の開始プロンプトにも実際の待機受付を渡す。 */
         readTurnContext: async (target, turnId) =>
-          f.queue.readTurnContext(target, turnId, [], []),
+          f.queue.readTurnContext(
+            target,
+            turnId,
+            [],
+            [],
+            await runtime.previewableQueueReceiptIds(
+              target.sessionId,
+              f.queue
+                .listActive(target)
+                .filter(
+                  ({ state, captured }) =>
+                    state === "queued" && !captured.coordination,
+                ),
+            ),
+          ),
+        /** テストの送信元 Provider を受信先と別にして、両方の参加設定を確認する。 */
+        readOrchestrationSource: async () => ({
+          kind: "agent",
+          provider: "claude",
+        }),
         /** キューを経由しない通常のターン開始を検出したら失敗させる。 */ persistRunningTurnStart:
           () => {
             throw new Error("Expected queued start");
@@ -897,7 +927,7 @@ test("GUI Coordination replies retain original thread and accepted text through 
             throw new Error("Never parse Coordination body as attachments");
           },
         /** 実行サービスが参照するアプリの既定設定を返す。 */
-        getAppSettings: () => createDefaultAppSettings(),
+        getAppSettings: () => settings,
         /** 固定の検証用プロバイダーを含むカタログを返す。 */ resolveProviderCatalog:
           () => ({ snapshot: { providers: [catalog] }, provider: catalog }),
         /** 起動と回答の送信を観測できる検証用アダプターを返す。 */ getProviderCodingAdapter:
@@ -976,13 +1006,23 @@ test("GUI Coordination replies retain original thread and accepted text through 
         targetIncarnationId: owner.incarnationId,
       };
       const first = f.queue.enqueue(owner, firstInput);
-      const collectable =
+      const [collectable, retained] =
         outcome === "collect"
-          ? f.queue.enqueue(
-              owner,
-              f.input(session, randomUUID(), "Collect without Steer"),
+          ? ["Collect without Steer", "Keep for the next Turn"].map((text) =>
+              f.queue.enqueue(owner, {
+                ...f.input(session, randomUUID(), text),
+                origin: {
+                  kind: "session",
+                  operation: "send",
+                  actorKind: peer.kind,
+                  actorSessionId: peer.sessionId,
+                  actorIncarnationId: peer.incarnationId,
+                  targetSessionId: owner.sessionId,
+                  targetIncarnationId: owner.incarnationId,
+                },
+              }),
             )
-          : null;
+          : [];
       execution = runtime.runQueuedSessionTurn(
         f.queue.claimNext(owner)!,
         async (value) => {
@@ -990,11 +1030,27 @@ test("GUI Coordination replies retain original thread and accepted text through 
         },
       );
       await entered.wait;
-      if (collectable) {
+      if (collectable && retained) {
         assert.match(startSystem, /WithMate Turn Context/);
         assert.ok(startSystem.includes(collectable.id));
         assert.ok(!startSystem.includes(first.id));
-        assert.doesNotMatch(startSystem, /Collect without Steer/);
+        assert.match(startSystem, /Collect without Steer/);
+        assert.match(startSystem, /Keep for the next Turn/);
+        for (const provider of ["claude", session.provider]) {
+          const original = getProviderAppSettings(settings, provider);
+          settings.codingProviderSettings[provider] = {
+            ...original,
+            orchestrationAllowed: false,
+          };
+          assert.deepEqual(
+            await runtime.previewableQueueReceiptIds(session.id, [
+              collectable,
+              retained,
+            ]),
+            [],
+          );
+          settings.codingProviderSettings[provider] = original;
+        }
         const turnId = live!.sessionTurnId!;
         for (let retry = 0; retry < 2; retry++) {
           await service.collectQueuedInput(
@@ -1011,6 +1067,10 @@ test("GUI Coordination replies retain original thread and accepted text through 
           );
         }
         assert.deepEqual(sent, []);
+        assert.equal(
+          f.queue.getReceiptById(owner, retained.id)?.state,
+          "queued",
+        );
         assert.equal(
           f.queue.readCollectedTurnInput(owner, turnId, collectable.id)
             ?.messageSeq,

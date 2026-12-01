@@ -22,7 +22,7 @@ Roleは通常Mainの保存済み`sessionRole`（未指定は`standalone`）、Au
 
 Session Instructionsは、Turnの実行開始時にMain／Auxiliaryの実行ownerから本文を一度取得し、改行や空白を変更せずsystem側へ追加する。queue受付時やSteer時には取得しない。編集中または実行中に保存しても、そのTurnが使う本文は変わらず、次の新規Turnから反映する。空文字は見出しごと省略し、保存・変更・解除に伴うProvider threadのリセットや履歴の破棄は行わない。同一TurnのCompact前後でProviderが指示を保持するかは保証しない。
 
-Turn Contextは、開始入力の確定後に同じSessionの待機項目と起票したCoordinationの未解決回答を取得する。キューには受付ID・送信元・返信先・会話スレッドと回収可否を表示し、本文は明示回収で返す。開始入力の受付や、同じTurnの入力として渡った回答は重ねて表示しない。実行中は[同じ取得先を使うツール](session-run-lifecycle.md#bound-session-api)を利用できる。JSON内の保存データは固定指示とは区別する。
+Turn Contextは、開始入力の確定後に同じSessionの待機項目と起票したCoordinationの未解決回答を取得する。キューには受付ID・送信元・返信先・会話スレッドと回収可否を表示する。回収時の配送条件を満たす通常メッセージは、受理せずに本文も確認できる。Coordinationの回答本文は未解決回答として扱い、キュー一覧に重ねない。開始入力の受付や、同じTurnの入力として渡った回答も重ねて表示しない。実行中は[同じ取得先を使うツール](session-run-lifecycle.md#bound-session-api)を利用できる。JSON内の保存データは固定指示とは区別する。
 
 `WithMate Local PR`は、mergeする変更をローカルPRに提出し、GUIでのユーザー承認を待ってから同じPR経由でmergeするルールを示す。通常SessionのMCP／CLI操作を案内し、Git操作を技術的には遮断しない。
 

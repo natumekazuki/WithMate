@@ -514,7 +514,7 @@ export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
     get_instructions:
       "Read the bound Session's saved fixed instructions as body (empty string if unset). Main and Auxiliary have independent bodies. No target is accepted. Read only when needed, not on every Turn.",
     get_turn_context:
-      "Read the bound Session's current WithMate Turn ID, pending message metadata and its own latest unresolved Coordination answers. No Character definition or fixed instructions are returned. Listing does not collect a queued message. Disclosing a Coordination answer makes its revision acquired, without consuming or resolving it.",
+      "Read the bound Session's current WithMate Turn ID, pending message metadata and its own latest unresolved Coordination answers. This includes text for deliverable ordinary messages without collecting them. Held messages have null text. No Character definition or fixed instructions are returned. Disclosing a Coordination answer makes its revision acquired, without consuming or resolving it.",
     collect_turn_input:
       "Collect one ready receipt from your own queue into the specified current WithMate Turn. Returns its text and saved message position. This does not Steer, start a new Turn or change the running execution settings. Use the turnId and receiptId from get_turn_context. Repeat the same IDs in the same Turn if the response is unknown; the receipt can only be collected once. Collection does not consume or resolve Coordination.",
     set_instructions:

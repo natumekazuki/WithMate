@@ -111,7 +111,7 @@ Submitは同じ予約の本文・添付を保存し、Mainが保存成功を確�
 
 固定指示の取得はMCPの `session.get_instructions`／CLIの `withmate-session get-instructions`（入力 `{}`、成功 `{ok: true, body}`）。全置換は `session.set_instructions`／`withmate-session set-instructions`（JSON入力 `{"body":"..."}`、成功 `{ok: true, byteLength}`）を使う。対象は実行中Turnの認証済みSession自身に固定し、別Sessionの指定を受け付けない。WorkerはbindingとTurnの失効を反映し、未確定の更新を拒否する。MainとAuxiliaryの本文は独立し、本文は `self`／`get`／`list` の通常metadataや更新成功応答に含めない。必要なときだけ取得・更新する。
 
-`session.get_turn_context`（CLIは `withmate-session get-turn-context`）は、開始プロンプトと同じキューの項目情報と起票元の未解決回答を、現在のWithMate Turn IDとともに返す。Character定義や固定指示は含まない。キューを一覧するだけでは受理しない。回答本文の開示は回答の受領として記録するが、消費やResolveは行わない。
+`session.get_turn_context`（CLIは `withmate-session get-turn-context`）は、開始プロンプトと同じキューの項目情報と起票元の未解決回答を、現在のWithMate Turn IDとともに返す。回収時の配送条件を満たす通常メッセージは本文も返す。送信元Turnの終了・解放待ちや参加設定で配送できない項目は本文を返さない。Character定義や固定指示は含まない。キューを一覧するだけでは受理しない。回答本文の開示は回答の受領として記録するが、消費やResolveは行わない。
 
 `session.collect_turn_input`（CLIは `withmate-session collect-turn-input`）は、`turnId`と`receiptId`で自分宛ての配送可能な待機入力を1件回収する。回収した本文・添付参照・保存位置を返し、同じWithMate Turnへの追加入力と受付の完了を同時に保存する。Steerや新規Turnは起こさず、送信元Turnの終了・解放待ちや、通常配送の実行設定を変えない。同じTurn内で同じIDを指定し直した場合は、保存済みの回収結果を返す。
 

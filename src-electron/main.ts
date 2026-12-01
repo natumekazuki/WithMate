@@ -2390,7 +2390,35 @@ async function readSessionTurnContext(
   const pending = preview.unresolvedCoordination.filter(
     ({ answer }) => !answer.acquiredAt,
   );
-  if (!pending.length) return preview;
+  const ready = new Set(
+    preview.queuedMessages.flatMap((item) =>
+      item.availability === "ready" && !item.coordinationId
+        ? [item.receiptId]
+        : [],
+    ),
+  );
+  let previewableReceipts: string[] = [];
+  if (ready.size) {
+    const runtime =
+      target.kind === "main"
+        ? requireSessionRuntimeService()
+        : requireAuxiliarySessionRuntimeService();
+    const receipts = await queue.listActive(target);
+    previewableReceipts = await runtime.previewableQueueReceiptIds(
+      target.sessionId,
+      receipts.filter(
+        (receipt) =>
+          receipt.state === "queued" &&
+          !receipt.captured.coordination &&
+          ready.has(receipt.id),
+      ),
+    );
+  }
+  if (!pending.length && !previewableReceipts.length) {
+    assertCurrent?.();
+    assertPersistentStoreOwnerIsActive(owner, "Turn context");
+    return preview;
+  }
   const agentAnswers = pending.filter(
     ({ answer }) => answer.actor.kind !== "user",
   );
@@ -2415,11 +2443,13 @@ async function readSessionTurnContext(
   }
   assertCurrent?.();
   assertPersistentStoreOwnerIsActive(owner, "Turn context");
+  const editing = sessionTurnQueueService?.getEditingReceiptId(target);
   const context = await queue.readTurnContext(
     target,
     turnId,
     sessionRuntimeService?.getUnreleasedTurnIds() ?? [],
     authorized,
+    previewableReceipts.filter((id) => id !== editing),
   );
   assertPersistentStoreOwnerIsActive(owner, "Turn context");
   return context;

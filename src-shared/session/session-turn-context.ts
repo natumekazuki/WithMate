@@ -46,6 +46,7 @@ const queuedMessage = z.object({
   mainConversationFrame: mainSessionTargetSchema.nullable(),
   availability: z.enum(["ready", "source-turn-pending", "new-turn-required"]),
   coordinationId: z.string().nullable(),
+  text: z.string().nullable(),
 });
 /** 新規 Turn と実行中の取得で共通の業務データ。固定指示・Character 定義は含めない。 */
 export const sessionTurnContextSchema = z.object({

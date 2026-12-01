@@ -1226,6 +1226,64 @@ export class SessionRuntimeService {
     );
   }
 
+  /** 本文を先に表示できる受付を、回収時と同じ配送条件で照合する。 */
+  async previewableQueueReceiptIds(
+    sessionId: string,
+    receipts: readonly SessionTurnQueueReceipt[],
+  ): Promise<string[]> {
+    if (!receipts.length) return [];
+    const session = await this.deps.getSession(sessionId);
+    const settings = await this.deps.getAppSettings();
+    const previewable: string[] = [];
+    for (const receipt of receipts) {
+      try {
+        await this.assertQueuedCollectionDelivery(receipt, session, settings);
+        previewable.push(receipt.id);
+      } catch {
+        // 配送条件を確認できない受付も、本文を除いた一覧には残す。
+      }
+    }
+    return previewable;
+  }
+
+  /** 回収と本文の事前表示で共通の宛先、参加設定、添付の配送条件を検証する。 */
+  private async assertQueuedCollectionDelivery(
+    receipt: SessionTurnQueueReceipt,
+    session: Session | null,
+    settings: AppSettings,
+  ): Promise<void> {
+    const { sessionId, incarnationId, captured } = receipt;
+    if (
+      !session ||
+      session.id !== sessionId ||
+      getSessionIncarnationId(session) !== incarnationId ||
+      session.provider !== captured.provider ||
+      session.workspacePath !== captured.workspacePath ||
+      isReadOnlySession(session)
+    )
+      throw new Error("The queued Session owner or execution context changed.");
+    const source = await this.readOrchestrationSource(receipt, captured);
+    if (!getProviderAppSettings(settings, session.provider).enabled)
+      throw new Error("This provider is disabled in Settings.");
+    if (source.kind === "agent")
+      assertProviderOrchestrationAllowed(
+        settings,
+        source.provider,
+        session.provider,
+      );
+    if (captured.attachments.length) {
+      if (!this.deps.assertCapturedComposerAttachmentsAvailable)
+        throw new Error("Captured attachment validation is unavailable.");
+      const providerSession = await (this.deps.resolveProviderSession?.(
+        session,
+      ) ?? session);
+      await this.deps.assertCapturedComposerAttachmentsAvailable(
+        providerSession,
+        captured.attachments,
+      );
+    }
+  }
+
   /** キュー入力を現在の保存済み Turn に追加し、Provider への Steer は送らない。 */
   collectQueuedSessionInput(
     receipt: SessionTurnQueueReceipt,
@@ -1233,45 +1291,18 @@ export class SessionRuntimeService {
     unreleasedSourceTurnIds: readonly string[],
     assertCurrent: () => void,
   ): Promise<void> {
-    const { sessionId, incarnationId, captured } = receipt;
+    const { sessionId, captured } = receipt;
     const append = this.appendSessionInput.get(sessionId);
     if (!append || this.pendingSessionInputs.has(sessionId))
       return Promise.reject(
         new Error("The Turn cannot collect input right now."),
       );
     const operation = Promise.resolve().then(async () => {
-      const session = await this.deps.getSession(sessionId);
-      if (
-        !session ||
-        getSessionIncarnationId(session) !== incarnationId ||
-        session.provider !== captured.provider ||
-        session.workspacePath !== captured.workspacePath ||
-        isReadOnlySession(session)
-      )
-        throw new Error(
-          "The queued Session owner or execution context changed.",
-        );
-      const source = await this.readOrchestrationSource(receipt, captured);
-      const settings = await this.deps.getAppSettings();
-      if (!getProviderAppSettings(settings, session.provider).enabled)
-        throw new Error("This provider is disabled in Settings.");
-      if (source.kind === "agent")
-        assertProviderOrchestrationAllowed(
-          settings,
-          source.provider,
-          session.provider,
-        );
-      if (captured.attachments.length) {
-        if (!this.deps.assertCapturedComposerAttachmentsAvailable)
-          throw new Error("Captured attachment validation is unavailable.");
-        const providerSession = await (this.deps.resolveProviderSession?.(
-          session,
-        ) ?? session);
-        await this.deps.assertCapturedComposerAttachmentsAvailable(
-          providerSession,
-          captured.attachments,
-        );
-      }
+      await this.assertQueuedCollectionDelivery(
+        receipt,
+        await this.deps.getSession(sessionId),
+        await this.deps.getAppSettings(),
+      );
       assertCurrent();
       if (
         this.appendSessionInput.get(sessionId) !== append ||

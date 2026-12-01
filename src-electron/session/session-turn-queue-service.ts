@@ -330,9 +330,14 @@ export class SessionTurnQueueService {
 
   /** 該当世代の受付が編集用に保持されている場合は、競合する取消や送出を防ぐ。 */
   private assertNotEditing(owner: SessionTurnQueueOwner, id: string): void {
-    const edit = this.edits.get(owner.sessionId);
-    if (edit?.incarnationId === owner.incarnationId && edit.id === id)
+    if (this.getEditingReceiptId(owner) === id)
       throw new Error("The queued message is being edited.");
+  }
+
+  /** 指定世代で編集のために保持されている受付を返す。 */
+  getEditingReceiptId(owner: SessionTurnQueueOwner): string | undefined {
+    const edit = this.edits.get(owner.sessionId);
+    return edit?.incarnationId === owner.incarnationId ? edit.id : undefined;
   }
 
   /** 想定した ID 順と現在の保存順をストアで照合して並べ替え、競合時も表示の再取得を促す。 */
