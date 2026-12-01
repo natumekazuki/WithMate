@@ -37,6 +37,5 @@ export function projectQueuedTurnContext(
         ? "source-turn-pending"
         : "ready",
     coordinationId: input.coordination?.id ?? null,
-    text: null,
   };
 }

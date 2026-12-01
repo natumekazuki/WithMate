@@ -195,7 +195,6 @@ export class SessionManagementRuntimeService {
       SESSION_READ_OPERATIONS.includes(operation) ||
       isSessionOperatingPolicyOperation(operation) ||
       operation.startsWith("coordination_") ||
-      operation === "get_turn_context" ||
       operation === "collect_turn_input" ||
       operation === "add_directory" ||
       operation === "remove_directory" ||

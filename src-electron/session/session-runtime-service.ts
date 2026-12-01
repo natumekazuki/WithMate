@@ -1226,27 +1226,7 @@ export class SessionRuntimeService {
     );
   }
 
-  /** 本文を先に表示できる受付を、回収時と同じ配送条件で照合する。 */
-  async previewableQueueReceiptIds(
-    sessionId: string,
-    receipts: readonly SessionTurnQueueReceipt[],
-  ): Promise<string[]> {
-    if (!receipts.length) return [];
-    const session = await this.deps.getSession(sessionId);
-    const settings = await this.deps.getAppSettings();
-    const previewable: string[] = [];
-    for (const receipt of receipts) {
-      try {
-        await this.assertQueuedCollectionDelivery(receipt, session, settings);
-        previewable.push(receipt.id);
-      } catch {
-        // 配送条件を確認できない受付も、本文を除いた一覧には残す。
-      }
-    }
-    return previewable;
-  }
-
-  /** 回収と本文の事前表示で共通の宛先、参加設定、添付の配送条件を検証する。 */
+  /** 回収時に宛先、参加設定、添付の配送条件を検証する。 */
   private async assertQueuedCollectionDelivery(
     receipt: SessionTurnQueueReceipt,
     session: Session | null,

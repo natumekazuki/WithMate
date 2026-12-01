@@ -50,7 +50,7 @@ function savedRecord(result: CoordinationResult) {
 }
 
 /** 開始入力を重複掲載せず、回答の開示とキューの回収を独立して確定する。 */
-test("Turn context acquires exposed answers and collects only into the exact current Turn", async (t) => {
+test("Turn context leaves answers unread until individually collected or read", async (t) => {
   const f = await openFixture();
   /** 検証用ストレージ接続と一時ディレクトリを終了時に片付ける。 */
   t.after(() => f.dispose());
@@ -60,6 +60,19 @@ test("Turn context acquires exposed answers and collects only into the exact cur
   const actor = f.begin(session);
   const consultation = f.ask(actor);
   const { receipt } = f.answer(consultation.id, actor, session);
+  const standalone = f.ask(actor);
+  f.coordination.execute({
+    actor: gui,
+    request: {
+      operation: "answer",
+      operationId: randomUUID(),
+      id: standalone.id,
+      body: "Use the alternate option",
+      selectedChoices: [],
+      expectedAnswerRevision: 0,
+      send: false,
+    },
+  });
   const body = f.input(session, randomUUID(), "wait for my result");
   body.origin = {
     kind: "session",
@@ -83,30 +96,51 @@ test("Turn context acquires exposed answers and collects only into the exact cur
     );
   assert.deepEqual(f.queue.readTurnContextSummary(actor, actor.turnId), {
     queuedMessageCount: 2,
-    unresolvedCoordinationCount: 1,
+    unresolvedCoordinationCount: 2,
   });
   assert.equal(read().answers[0]?.acquiredAt, undefined);
-  const context = f.queue.readTurnContext(
-    actor,
-    actor.turnId,
-    [],
-    [],
-    [receipt.id, delayed.id],
-  );
+  const context = f.queue.readTurnContext(actor, actor.turnId);
   assert.deepEqual(
-    context.queuedMessages.map(({ receiptId, availability, text }) => [
+    context.queuedMessages.map(({ receiptId, availability }) => [
       receiptId,
       availability,
-      text,
     ]),
     [
-      [receipt.id, "ready", null],
-      [delayed.id, "source-turn-pending", null],
+      [receipt.id, "ready"],
+      [delayed.id, "source-turn-pending"],
     ],
   );
-  assert.equal(context.unresolvedCoordination.length, 1);
-  assert.equal(context.unresolvedCoordination[0]?.answer.body, "Proceed");
-  assert.ok(read().answers[0]?.acquiredAt);
+  assert.deepEqual(
+    context.unresolvedCoordination.find(({ id }) => id === consultation.id),
+    {
+      id: consultation.id,
+      kind: "blocker",
+      state: "open",
+      sender: { kind: "user" },
+      receiptId: receipt.id,
+    },
+  );
+  assert.deepEqual(
+    context.unresolvedCoordination.find(({ id }) => id === standalone.id),
+    {
+      id: standalone.id,
+      kind: "blocker",
+      state: "open",
+      sender: { kind: "user" },
+      receiptId: null,
+    },
+  );
+  assert.ok(context.queuedMessages.every((item) => !("text" in item)));
+  assert.equal(read().answers[0]?.acquiredAt, undefined);
+  const detail = savedRecord(
+    f.coordination.execute({
+      actor,
+      request: { operation: "get", id: standalone.id },
+    }),
+  );
+  assert.equal(detail.answers[0]?.body, "Use the alternate option");
+  assert.ok(detail.answers[0]?.acquiredAt);
+  assert.equal(detail.state, "open");
   assert.equal(f.queue.getReceiptById(actor, receipt.id)?.state, "queued");
 
   /** 指定した受付と Turn で実際の追記トランザクションを試す。 */
@@ -153,9 +187,12 @@ test("Turn context acquires exposed answers and collects only into the exact cur
   assert.equal(f.queue.getReceiptById(actor, receipt.id)?.state, "completed");
   assert.equal(f.queue.claimNext(actor), null);
   assert.deepEqual(
-    f.queue.readTurnContext(actor, actor.turnId, [], []).unresolvedCoordination,
-    [],
+    f.queue
+      .readTurnContext(actor, actor.turnId)
+      .unresolvedCoordination.map(({ id }) => id),
+    [standalone.id],
   );
+  assert.ok(read().answers[0]?.acquiredAt);
   assert.equal(read().answers[0]?.consumedByOperationId, undefined);
   assert.equal(read().state, "open");
 });
@@ -490,6 +527,12 @@ test("Coordination input follows the original exact Turn", async () => {
       "interrupted",
       "ACK unknown",
     );
+    const interrupted = f.queue
+      .readTurnContext(childTurn, childTurn.turnId)
+      .unresolvedCoordination.find(({ id }) => id === sent.record.id);
+    assert.equal(interrupted?.sender.sessionTitle, parent.taskTitle);
+    assert.equal(interrupted?.sender.sessionId, parent.id);
+    assert.equal(interrupted?.receiptId, null);
     assert.throws(
       () =>
         f.coordination.execute({
@@ -1030,22 +1073,24 @@ test("GUI Coordination replies retain original thread and accepted text through 
           startSystem,
           /Collect without Steer|Keep for the next Turn/,
         );
+        const turnId = live!.sessionTurnId!;
         for (const provider of ["claude", session.provider]) {
           const original = getProviderAppSettings(settings, provider);
           settings.codingProviderSettings[provider] = {
             ...original,
             orchestrationAllowed: false,
           };
-          assert.deepEqual(
-            await runtime.previewableQueueReceiptIds(session.id, [
+          await assert.rejects(
+            runtime.collectQueuedSessionInput(
               collectable,
-              retained,
-            ]),
-            [],
+              turnId,
+              [],
+              () => {},
+            ),
+            /Orchestration is off/,
           );
           settings.codingProviderSettings[provider] = original;
         }
-        const turnId = live!.sessionTurnId!;
         for (let retry = 0; retry < 2; retry++) {
           await service.collectQueuedInput(
             owner,

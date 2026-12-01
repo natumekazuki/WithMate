@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type {
+  CoordinationActor,
   CoordinationIdentity,
   CoordinationRecord,
 } from "../../src-shared/coordination/coordination-contract.js";
@@ -27,6 +28,7 @@ import type {
 import { ensureV6Schema } from "../storage/database-schema-v6.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 import {
+  AUXILIARY_PUBLIC_CHARACTER_NAME,
   consumeAuxiliaryDraftInTransaction,
   hasWritableAuxiliaryParent,
 } from "../auxiliary/auxiliary-session-storage.js";
@@ -37,7 +39,6 @@ import {
 } from "./session-turn-restart-recovery.js";
 import type { ConversationMutationSink } from "../storage/conversation-query.js";
 import {
-  acquireCoordinationAnswerRevision,
   assertCoordinationInputTurn,
   coordinationDispatchJson,
 } from "../coordination/coordination-dispatch.js";
@@ -51,6 +52,7 @@ import {
   readMainCoordinationFrame,
   readMainRetryFrame,
 } from "../storage/conversation-threads.js";
+import { MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS } from "./session-storage-v6.js";
 
 /** キュー受付の DB 行。元の受付、編集後の入力、送出時の内容と、実行状態・メッセージ位置を別々に持つ。 */
 type QueueRow = {
@@ -415,23 +417,23 @@ export class SessionTurnQueueStorageV6 {
     owner: CoordinationIdentity,
     turnId: string,
   ): SessionTurnContextSummary {
-    const { queuedMessages, unresolvedCoordination } = this.readTurnContext(
-      owner,
-      turnId,
-    );
-    return {
-      queuedMessageCount: queuedMessages.length,
-      unresolvedCoordinationCount: unresolvedCoordination.length,
-    };
+    return this.withOwner(owner, () => {
+      assertRuntimeTurnAdmission();
+      return {
+        queuedMessageCount: this.listActive(owner).filter(
+          ({ state }) => state === "queued",
+        ).length,
+        unresolvedCoordinationCount: this.readUnresolvedAnswers(owner, turnId)
+          .length,
+      };
+    });
   }
 
-  /** 保存済みの待機項目と最新回答を投影し、本文を開示する場合に回答を受領済みにする。 */
+  /** 待機中の受付と未解決の回答を一覧にする。本文の開示や受領は行わない。 */
   readTurnContext(
     owner: CoordinationIdentity,
     turnId: string,
     unreleasedSourceTurnIds: readonly string[] = [],
-    authorizedAnswerIds?: readonly string[],
-    previewableReceiptIds: readonly string[] = [],
   ): SessionTurnContext {
     return this.withOwner(owner, () => {
       assertRuntimeTurnAdmission();
@@ -439,7 +441,6 @@ export class SessionTurnQueueStorageV6 {
         ({ state }) => state === "queued",
       );
       let threads: ConversationThreads | undefined;
-      const canPreview = new Set(previewableReceiptIds);
       const queuedMessages = pending.map((receipt) => {
         const item = this.projectContextItem(
           owner,
@@ -451,66 +452,89 @@ export class SessionTurnQueueStorageV6 {
               kind: "main",
             })),
         );
-        if (
-          item.availability === "ready" &&
-          !item.coordinationId &&
-          canPreview.has(receipt.id)
-        )
-          item.text = receipt.captured.request.userMessage;
-        return item;
+        const title = receipt.captured.origin?.actorSnapshot?.sessionTitle;
+        return {
+          ...item,
+          sender: {
+            ...item.sender,
+            ...(title && { sessionTitle: title }),
+          },
+        };
       });
-      const displayedAnswers = new Set<string>();
-      for (const row of this.db
+      const queuedById = new Map(
+        queuedMessages.map((item) => [item.receiptId, item]),
+      );
+      const unresolvedCoordination = this.readUnresolvedAnswers(
+        owner,
+        turnId,
+      ).map(({ record, answer }) => {
+        const queued = answer.receiptId && queuedById.get(answer.receiptId);
+        return {
+          id: record.id,
+          kind: record.kind,
+          state: record.state,
+          sender: queued ? queued.sender : this.readAnswerSender(answer.actor),
+          receiptId: queued ? queued.receiptId : null,
+        };
+      });
+      return { queuedMessages, unresolvedCoordination };
+    });
+  }
+
+  /** 起票元の最新回答から、すでにこの Turn の入力にある回答を除く。 */
+  private readUnresolvedAnswers(owner: CoordinationIdentity, turnId: string) {
+    const displayedAnswers = new Set(
+      this.db
         .prepare(
           `SELECT json_extract(dispatched_json, '$.coordination.answerId') AS answerId
        FROM session_turn_queue_v6 WHERE COALESCE(auxiliary_session_id, session_id) = ?
        AND incarnation_id = ? AND turn_id = ? AND user_message_seq IS NOT NULL`,
         )
-        .all(owner.sessionId, owner.incarnationId, turnId)) {
-        if (typeof row.answerId === "string")
-          displayedAnswers.add(row.answerId);
-      }
-      const unresolvedCoordination = this.db
-        .prepare(
-          `SELECT payload_json FROM coordination_records_v7 WHERE initiator_session_id = ?
+        .all(owner.sessionId, owner.incarnationId, turnId)
+        .map(({ answerId }) => answerId),
+    );
+    return this.db
+      .prepare(
+        `SELECT payload_json FROM coordination_records_v7 WHERE initiator_session_id = ?
        AND initiator_kind = ? AND state IN ('open', 'withdrawn')
        AND initiator_incarnation_id = ?
        AND json_array_length(payload_json, '$.answers') > 0 ORDER BY id`,
-        )
-        .all(owner.sessionId, owner.kind, owner.incarnationId)
-        .flatMap((row) => {
-          const record = JSON.parse(
-            String(row.payload_json),
-          ) as CoordinationRecord;
-          let answer = record.answers.at(-1);
-          if (!answer || displayedAnswers.has(answer.id)) return [];
-          if (authorizedAnswerIds && !answer.acquiredAt) {
-            if (
-              answer.actor.kind !== "user" &&
-              !authorizedAnswerIds.includes(answer.id)
-            )
-              return [];
-            answer = acquireCoordinationAnswerRevision(
-              this.db,
-              owner,
-              record.id,
-              answer.id,
-              answer.revision,
-            );
-          }
-          return [
-            {
-              id: record.id,
-              kind: record.kind,
-              consultation: record.body,
-              state: record.state,
-              answer,
-              withdrawalReason: record.withdrawalReason ?? null,
-            },
-          ];
-        });
-      return { queuedMessages, unresolvedCoordination };
-    });
+      )
+      .all(owner.sessionId, owner.kind, owner.incarnationId)
+      .flatMap((row) => {
+        const record = JSON.parse(
+          String(row.payload_json),
+        ) as CoordinationRecord;
+        const answer = record.answers.at(-1);
+        if (!answer || displayedAnswers.has(answer.id)) return [];
+        return [{ record, answer }];
+      });
+  }
+
+  /** 対応する待機受付がない回答は、回答した Session の保存済み表示名を使う。 */
+  private readAnswerSender(
+    actor: CoordinationActor,
+  ): SessionTurnContext["unresolvedCoordination"][number]["sender"] {
+    if (actor.kind === "user") return { kind: "user" };
+    const session = this.db
+      .prepare(
+        actor.kind === "main"
+          ? `SELECT s.title, ${MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS}
+             FROM sessions_v6 s WHERE s.id = ? AND s.incarnation_id = ?`
+          : `SELECT a.title, ${AUXILIARY_PUBLIC_CHARACTER_NAME} AS character_name
+             FROM auxiliary_sessions a WHERE a.id = ? AND a.created_at = ?`,
+      )
+      .get(actor.sessionId, actor.incarnationId) as
+      { title: string; character_name: string | null } | undefined;
+    return {
+      kind: "agent",
+      sessionKind: actor.kind,
+      sessionId: actor.sessionId,
+      incarnationId: actor.incarnationId,
+      turnId: actor.turnId,
+      ...(session?.title && { sessionTitle: session.title }),
+      ...(session?.character_name && { characterName: session.character_name }),
+    };
   }
 
   /** 待機項目と回収結果に、保存済みの宛先・返信先から会話の所属を補う。 */

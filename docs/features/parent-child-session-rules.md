@@ -86,8 +86,8 @@
 
 ## 実行中に報告を取り込む
 
-1. `session.get_turn_context`（CLIは `withmate-session get-turn-context`）で、配送可能な報告の本文を確認します。閲覧だけではキューの報告を受理しません。
-2. 今の作業に必要な報告だけ、一覧の`turnId`と対象の`receiptId`を `session.collect_turn_input`（CLIは `withmate-session collect-turn-input`）に渡します。選ばなかった報告はキューに残ります。
+1. `session.get_turn_context`（CLIは `withmate-session get-turn-context`）で、送信元のキャラクター名やセッションタイトルを確認します。一覧に本文はありません。
+2. 必要な報告や相談回答だけ、一覧の`turnId`と対象の`receiptId`を `session.collect_turn_input`（CLIは `withmate-session collect-turn-input`）に渡します。受付がない相談回答は `session.coordination_get` で個別に読みます。相談のResolveは別の操作です。
 
 ## 保存結果を確認する入口
 

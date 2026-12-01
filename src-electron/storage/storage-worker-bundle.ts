@@ -255,7 +255,6 @@ const STORE_METHODS = {
 } as const;
 
 const MUTATIONS = new Set([
-  "readTurnContext",
   "createLocalPr",
   "saveLocalPr",
   "reorderQueued",

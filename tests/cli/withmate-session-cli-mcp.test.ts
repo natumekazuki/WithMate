@@ -27,6 +27,7 @@ import { SessionExecutionReadStorage } from "../../src-electron/storage/session-
 import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
 import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
 import { CoordinationStorageV7 } from "../../src-electron/coordination/coordination-storage-v7.js";
 import { CoordinationApplicationService } from "../../src-electron/coordination/coordination-application-service.js";
 import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
@@ -133,6 +134,9 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
     const peer = sessions.insertSession({
       ...base,
       id: "thread-peer",
+      taskTitle: "Review the migration",
+      characterId: "reviewer",
+      character: "Reviewer",
       sessionRole: "executor",
       parentSessionId: main.id,
       createdBySessionId: main.id,
@@ -223,14 +227,6 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
             incarnationId: actor.incarnationId,
           },
           turnId,
-          [],
-          [],
-          queue
-            .listActive({
-              sessionId: actor.id,
-              incarnationId: actor.incarnationId,
-            })
-            .map(({ id }) => id),
         ),
       /** 回収した本文は保存と同じ位置から返し、両方の入口から再取得しても増やさない。 */
       collectTurnInput: async (actor, turnId, receiptId) => {
@@ -387,8 +383,21 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
         },
       });
       currentTurnId = String(running.queuedTurn!.id);
-      const pending = queue.enqueue(target, {
+      const queuedFromPeer = {
         ...receipt.captured,
+        origin: {
+          kind: "session" as const,
+          operation: "send" as const,
+          actorKind: thread.kind,
+          actorSessionId: thread.sessionId,
+          actorIncarnationId: thread.incarnationId,
+          actorSnapshot: captureSessionTurnQueueDisplay(peer),
+          targetSessionId: target.sessionId,
+          targetIncarnationId: target.incarnationId,
+        },
+      };
+      const pending = queue.enqueue(target, {
+        ...queuedFromPeer,
         request: {
           ...request,
           clientRequestId: randomUUID(),
@@ -396,7 +405,7 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
         },
       });
       const retained = queue.enqueue(target, {
-        ...receipt.captured,
+        ...queuedFromPeer,
         request: {
           ...request,
           clientRequestId: randomUUID(),
@@ -420,11 +429,20 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
         fromCli.value.context,
       ).queuedMessages;
       assert.deepEqual(
-        listed.map(({ receiptId, text }) => [receiptId, text]),
+        listed.map(({ receiptId, sender }) => [
+          receiptId,
+          sender.characterName,
+          sender.sessionTitle,
+        ]),
         [
-          [pending.id, "Collect this"],
-          [retained.id, "Leave this queued"],
+          [pending.id, "Reviewer", "Review the migration"],
+          [retained.id, "Reviewer", "Review the migration"],
         ],
+      );
+      assert.ok(listed.every((item) => !("text" in item)));
+      assert.doesNotMatch(
+        JSON.stringify(fromMcp.structuredContent),
+        /Collect this|Leave this queued/,
       );
       assert.equal(queue.getReceiptById(target, pending.id)?.state, "queued");
       const collect = { turnId: currentTurnId, receiptId: pending.id };

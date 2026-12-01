@@ -2397,7 +2397,7 @@ async function readSessionTurnContextSummary(
   return summary;
 }
 
-/** 実行中に要求された本文を開示する。回答の開示は受領として扱う。 */
+/** 実行中の Turn に関係する待機項目と回答の一覧を返す。 */
 async function readSessionTurnContext(
   owner: ReturnType<typeof requireActivePersistentStoreOwnerForFactory>,
   target: CoordinationIdentity,
@@ -2406,73 +2406,8 @@ async function readSessionTurnContext(
 ) {
   const queue = requireTurnContextQueue(owner);
   const unreleased = sessionRuntimeService?.getUnreleasedTurnIds() ?? [];
-  const preview = await queue.readTurnContext(target, turnId, unreleased);
+  const context = await queue.readTurnContext(target, turnId, unreleased);
   assertCurrent();
-  assertPersistentStoreOwnerIsActive(owner, "Turn context");
-  const pending = preview.unresolvedCoordination.filter(
-    ({ answer }) => !answer.acquiredAt,
-  );
-  const ready = new Set(
-    preview.queuedMessages.flatMap((item) =>
-      item.availability === "ready" && !item.coordinationId
-        ? [item.receiptId]
-        : [],
-    ),
-  );
-  let previewableReceipts: string[] = [];
-  if (ready.size) {
-    const runtime =
-      target.kind === "main"
-        ? requireSessionRuntimeService()
-        : requireAuxiliarySessionRuntimeService();
-    const receipts = await queue.listActive(target);
-    previewableReceipts = await runtime.previewableQueueReceiptIds(
-      target.sessionId,
-      receipts.filter(
-        (receipt) =>
-          receipt.state === "queued" &&
-          !receipt.captured.coordination &&
-          ready.has(receipt.id),
-      ),
-    );
-  }
-  if (!pending.length && !previewableReceipts.length) {
-    assertCurrent();
-    assertPersistentStoreOwnerIsActive(owner, "Turn context");
-    return preview;
-  }
-  const agentAnswers = pending.filter(
-    ({ answer }) => answer.actor.kind !== "user",
-  );
-  const authorized: string[] = [];
-  if (agentAnswers.length) {
-    const recipient = await readOrchestrationProvider(target);
-    const settings = await owner.appSettingsStorage.getSettings();
-    if (
-      recipient &&
-      getProviderAppSettings(settings, recipient).orchestrationAllowed
-    ) {
-      for (const { answer } of agentAnswers) {
-        if (answer.actor.kind === "user") continue;
-        const sender = await readOrchestrationProvider(answer.actor);
-        if (
-          sender &&
-          getProviderAppSettings(settings, sender).orchestrationAllowed
-        )
-          authorized.push(answer.id);
-      }
-    }
-  }
-  assertCurrent();
-  assertPersistentStoreOwnerIsActive(owner, "Turn context");
-  const editing = sessionTurnQueueService?.getEditingReceiptId(target);
-  const context = await queue.readTurnContext(
-    target,
-    turnId,
-    sessionRuntimeService?.getUnreleasedTurnIds() ?? [],
-    authorized,
-    previewableReceipts.filter((id) => id !== editing),
-  );
   assertPersistentStoreOwnerIsActive(owner, "Turn context");
   return context;
 }

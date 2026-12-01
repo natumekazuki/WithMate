@@ -39,6 +39,7 @@ const sender = z.object({
   turnId: z.string().optional(),
   characterName: z.string().optional(),
 });
+const listedSender = sender.extend({ sessionTitle: z.string().optional() });
 const queuedMessage = z.object({
   receiptId: z.string(),
   sender,
@@ -46,12 +47,16 @@ const queuedMessage = z.object({
   mainConversationFrame: mainSessionTargetSchema.nullable(),
   availability: z.enum(["ready", "source-turn-pending", "new-turn-required"]),
   coordinationId: z.string().nullable(),
-  text: z.string().nullable(),
 });
-/** 新規 Turn と実行中の取得で共通の業務データ。固定指示・Character 定義は含めない。 */
+/** 実行中の Turn に関係する待機項目と回答の一覧。本文は含めない。 */
 export const sessionTurnContextSchema = z.object({
-  queuedMessages: z.array(queuedMessage),
-  unresolvedCoordination: z.array(coordination.extend({ answer })),
+  queuedMessages: z.array(queuedMessage.extend({ sender: listedSender })),
+  unresolvedCoordination: z.array(
+    coordination.pick({ id: true, kind: true, state: true }).extend({
+      sender: listedSender,
+      receiptId: z.string().nullable(),
+    }),
+  ),
 });
 /** Turn に提示するキューと回答のスナップショット。 */
 export type SessionTurnContext = z.infer<typeof sessionTurnContextSchema>;
