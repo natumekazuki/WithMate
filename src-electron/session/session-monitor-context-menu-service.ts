@@ -12,6 +12,8 @@ type SessionMonitorContextMenu = Pick<Menu, "popup">;
 export type SessionMonitorContextMenuServiceDeps = {
   /** Window を通常の手順で閉じるか、Window がなければ監視だけを解除する。 */
   closeMonitorSession(sessionId: string): Promise<boolean>;
+  /** 選択された Session のピン留め状態を保存する。 */
+  setSessionPinned(sessionId: string, isPinned: boolean): Promise<unknown>;
   /** 選択した Session の最新の保存タイトルを返す。取得できなければ null。 */
   readSessionTitle(sessionId: string): Promise<string | null>;
   /** 選択された文字列をシステムのクリップボードへ書く。 */
@@ -31,6 +33,7 @@ export class SessionMonitorContextMenuService {
   showContextMenu(
     window: BrowserWindow | null,
     request: SessionMonitorContextMenuRequest,
+    isPinned: boolean,
   ): Promise<SessionMonitorContextMenuResult> {
     if (!window) {
       return Promise.resolve({
@@ -91,6 +94,22 @@ export class SessionMonitorContextMenuService {
               })
               .catch(() =>
                 settle({ status: "failed", message: MENU_FAILED_MESSAGE }),
+              );
+          },
+        },
+        {
+          label: "Pin",
+          type: "checkbox",
+          checked: isPinned,
+          /** 選択した Session のピン留めを切り替える。 */
+          click: () => {
+            if (settled || selectionStarted) return;
+            selectionStarted = true;
+            void this.deps
+              .setSessionPinned(request.sessionId, !isPinned)
+              .then(() => settle({ status: "pinned" }))
+              .catch(() =>
+                settle({ status: "failed", message: "Could not update pin." }),
               );
           },
         },
