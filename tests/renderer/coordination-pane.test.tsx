@@ -997,6 +997,11 @@ test("Coordination distinguishes transient reads from terminal deletion without 
     const refresh = dom.window.document.querySelector<HTMLButtonElement>(
       'button[aria-label="Refresh Coordination"]',
     )!;
+    assert.equal(refresh.title, "Refresh Coordination");
+    assert.equal(
+      refresh.querySelector('[aria-hidden="true"]')?.textContent,
+      "↻",
+    );
     mode = "transient";
     await act(async () => refresh.click());
     assert.match(

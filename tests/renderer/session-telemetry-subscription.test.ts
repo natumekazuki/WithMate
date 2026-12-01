@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
+import { JSDOM } from "jsdom";
+import { act, createElement } from "react";
+import { createRoot } from "react-dom/client";
 
+import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import type {
   ProviderQuotaTelemetry,
   SessionContextTelemetry,
@@ -16,6 +19,7 @@ import type {
   ProviderOwnedQuotaTelemetry,
   SessionOwnedContextTelemetry,
 } from "../../src/chat/runtime/session-telemetry-state.js";
+import { useSessionTelemetry } from "../../src/chat/runtime/session-window-telemetry-hooks.js";
 
 const providerTelemetry: ProviderQuotaTelemetry = {
   provider: "copilot",
@@ -37,6 +41,61 @@ const flushPromises = () =>
   new Promise<void>((resolve) => {
     queueMicrotask(resolve);
   });
+
+/** 会話IDを固定し、プロバイダーの変更だけで両方の購読が止まることを確かめる。 */
+test("Copilot の選択時だけ使用枠と会話コンテキストの取得・購読を行う", async (t) => {
+  const dom = new JSDOM("<div></div>");
+  Object.assign(globalThis, {
+    window: dom.window,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const root = createRoot(dom.window.document.body.firstElementChild!);
+  /** Reactの解除処理がDOMを使えるよう、グローバルの後片付けより先にアンマウントする。 */
+  t.after(async () => {
+    await act(async () => root.unmount());
+    Reflect.deleteProperty(globalThis, "window");
+    Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+    dom.window.close();
+  });
+
+  const stopQuota = t.mock.fn();
+  const stopContext = t.mock.fn();
+  const api = {
+    getProviderQuotaTelemetry: t.mock.fn(async () => providerTelemetry),
+    getSessionContextTelemetry: t.mock.fn(async () => sessionTelemetry),
+    subscribeProviderQuotaTelemetry: t.mock.fn(() => stopQuota),
+    subscribeSessionContextTelemetry: t.mock.fn(() => stopContext),
+  };
+
+  /** 画面全体を起動せず、実際の購読フックを描画サイクルに載せる。 */
+  function Telemetry({ providerId }: { providerId: string }) {
+    useSessionTelemetry(
+      api as unknown as WithMateWindowApi,
+      providerId,
+      sessionTelemetry.sessionId,
+    );
+    return null;
+  }
+
+  await act(async () =>
+    root.render(createElement(Telemetry, { providerId: "copilot" })),
+  );
+  await act(async () =>
+    root.render(createElement(Telemetry, { providerId: "codex" })),
+  );
+  assert.deepEqual(
+    api.getProviderQuotaTelemetry.mock.calls.map((call) => call.arguments),
+    [["copilot"]],
+  );
+  assert.deepEqual(
+    api.getSessionContextTelemetry.mock.calls.map((call) => call.arguments),
+    [[sessionTelemetry.sessionId]],
+  );
+  assert.equal(api.subscribeProviderQuotaTelemetry.mock.callCount(), 1);
+  assert.equal(api.subscribeSessionContextTelemetry.mock.callCount(), 1);
+  assert.equal(stopQuota.mock.callCount(), 1);
+  assert.equal(stopContext.mock.callCount(), 1);
+});
 
 // @test-value v2
 // kind = "contract"
@@ -331,35 +390,6 @@ test("startProviderQuotaTelemetrySubscription は cleanup 後の初回取得結�
   assert.deepEqual(updates, [{ ownerProviderId: "copilot", telemetry: null }]);
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "session telemetry hookはCopilot providerだけquota/context telemetryを有効にする"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-window-telemetry-hooks.ts" }
-// fault = "非Copilot providerでtelemetry subscriptionを開始する、またはCopilotで無効化する"
-// observable = "telemetry hookのprovider guardとenabled値"
-// observation_boundary = "declaration"
-// scope = "session-window-telemetry-hooks.provider-guard"
-// lifecycle = "permanent"
-// @end-test-value
-/** プロバイダーの使用枠購読に渡す有効条件が Copilot 限定であることを配線コードから確かめる。 */
-test("App の provider quota telemetry subscription は Copilot provider だけ有効にする", async () => {
-  const source = await readFile(
-    new URL(
-      "../../src/chat/runtime/session-window-telemetry-hooks.ts",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  const subscriptionIndex = source.indexOf(
-    "startProviderQuotaTelemetrySubscription({",
-  );
-
-  assert.notEqual(subscriptionIndex, -1);
-  assert.match(
-    source.slice(source.indexOf("const isCopilot"), subscriptionIndex + 240),
-    /const isCopilot = providerId === "copilot";[\s\S]*enabled: isCopilot/,
-  );
-});
 /** 会話コンテキスト API がなければ対象会話を空で通知し、解除処理を実行しても更新は増えない。 */
 test("startSessionContextTelemetrySubscription は api 不在なら null telemetry を反映して no-op cleanup を返す", () => {
   const updates: SessionOwnedContextTelemetry[] = [];
@@ -642,34 +672,4 @@ test("startSessionContextTelemetrySubscription は cleanup 後の初回取得結
   await flushPromises();
 
   assert.deepEqual(updates, [{ ownerSessionId: "session-1", telemetry: null }]);
-});
-
-// @test-value v2
-// kind = "contract"
-// claim = "session context telemetry hookはCopilot providerだけ有効にする"
-// oracle = { type = "contract", ref = "src/chat/runtime/session-window-telemetry-hooks.ts" }
-// fault = "非Copilot providerでsession context telemetry subscriptionを開始する、またはCopilotで無効化する"
-// observable = "telemetry hookのprovider guardとenabled値"
-// observation_boundary = "declaration"
-// scope = "session-window-telemetry-hooks.session-context-guard"
-// lifecycle = "permanent"
-// @end-test-value
-/** 会話コンテキスト購読の有効条件に Copilot 判定を渡していることを配線コードから確かめる。 */
-test("App の session context telemetry subscription は Copilot provider だけ有効にする", async () => {
-  const source = await readFile(
-    new URL(
-      "../../src/chat/runtime/session-window-telemetry-hooks.ts",
-      import.meta.url,
-    ),
-    "utf8",
-  );
-  const subscriptionIndex = source.indexOf(
-    "startSessionContextTelemetrySubscription({",
-  );
-
-  assert.notEqual(subscriptionIndex, -1);
-  assert.match(
-    source.slice(source.indexOf("const isCopilot"), subscriptionIndex + 240),
-    /const isCopilot = providerId === "copilot";[\s\S]*enabled: isCopilot/,
-  );
 });

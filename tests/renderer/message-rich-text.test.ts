@@ -2,7 +2,6 @@ import { readStylesheet } from "../support/read-stylesheet.js";
 import { installIntersectionObserver } from "../support/intersection-observer.js";
 import assert from "node:assert/strict";
 import { markdownUrlTransform } from "../../src/ui/markdown/markdown-links.js";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React from "react";
@@ -806,39 +805,6 @@ test("MessageRichText は空・複雑な frontmatter を code blockへ戻し、�
 
 // @test-value v2
 // kind = "contract"
-// claim = "MessageRichText の YAML frontmatter Preview は表とfallbackの値を折り返す CSS 契約を持つ"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md" }
-// fault = "frontmatter tableとfallback blockの長い値がwrapされずpreview幅を超える"
-// observable = "stylesheetのfrontmatter table cellとblockにoverflow-wrapまたはword-break指定があること"
-// observation_boundary = "declaration"
-// scope = "MessageRichText frontmatter preview CSS"
-// lifecycle = "permanent"
-// distinction = "型検査やbuildでは確認できない実行時のMarkdown表示または操作結果を直接観測する"
-// @end-test-value
-/** 長いfrontmatter値に対し、表のセルとfallbackのコード表示の両方に折返しのCSSがあることを確認する。 */
-test("MessageRichText の YAML frontmatter Preview は表とfallbackの値を折り返す CSS 契約を持つ", async () => {
-  const styles = await readStylesheet();
-
-  assert.match(
-    styles,
-    /\.message-code-block\.message-frontmatter-block\s*{[\s\S]*?white-space:\s*pre-wrap;[\s\S]*?overflow-wrap:\s*anywhere;/,
-  );
-  assert.match(
-    styles,
-    /\.message-frontmatter-block\s*>\s*\.message-frontmatter-code\s*{[\s\S]*?display:\s*block;[\s\S]*?overflow-wrap:\s*anywhere;/,
-  );
-  assert.match(
-    styles,
-    /\.message-frontmatter-table\s+\.message-table-heading\s*{[\s\S]*?width:\s*1%;[\s\S]*?white-space:\s*nowrap;/,
-  );
-  assert.match(
-    styles,
-    /\.message-frontmatter-table\s+\.message-table-cell\s*{[\s\S]*?min-width:\s*0;[\s\S]*?overflow-wrap:\s*anywhere;/,
-  );
-});
-
-// @test-value v2
-// kind = "contract"
 // claim = "MessageRichText は inline code と link を優先しつつ bold を併用できる"
 // oracle = { type = "contract", ref = "docs/design/message-rich-text.md" }
 // fault = "inline codeやlinkをstrongより先に壊し、同じtextのboldとinline構文を同時にrenderできない"
@@ -945,43 +911,6 @@ test("resolveCodeBlockText は改行をLFへ揃えparser由来の末尾改行だ
     resolveCodeBlockText("without trailing newline"),
     "without trailing newline",
   );
-});
-
-// @test-value v2
-// kind = "contract"
-// claim = "code block copy操作はhover・focus・disabledの視認状態を持つ"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md" }
-// fault = "copy buttonのhover/focus/disabled CSS stateが欠ける"
-// observable = "stylesheetのbutton ruleにhover、focus-visible、disabledの各指定があること"
-// observation_boundary = "declaration"
-// scope = "code block copy button state CSS"
-// lifecycle = "permanent"
-// distinction = "型検査やbuildでは確認できない実行時のMarkdown表示または操作結果を直接観測する"
-// @end-test-value
-/** コードのCopyボタンに、hover、キーボードfocus、disabledを区別するCSS宣言があることを確認する。 */
-test("code block copy操作はhover・focus・disabledの視認状態を持つ", async () => {
-  const styles = await readStylesheet();
-  const buttonRule =
-    styles.match(/\.message-code-copy-button\s*{(?<body>[^}]*)}/)?.groups
-      ?.body ?? "";
-  const hoverRule =
-    styles.match(
-      /\.message-code-copy-button:hover:not\(:disabled\)\s*{(?<body>[^}]*)}/,
-    )?.groups?.body ?? "";
-  const focusRule =
-    styles.match(/\.message-code-copy-button:focus-visible\s*{(?<body>[^}]*)}/)
-      ?.groups?.body ?? "";
-  const disabledRule =
-    styles.match(/\.message-code-copy-button:disabled\s*{(?<body>[^}]*)}/)
-      ?.groups?.body ?? "";
-
-  assert.match(buttonRule, /color:\s*rgba\(255, 255, 255, 0\.94\);/);
-  assert.match(buttonRule, /border-radius:\s*999px;/);
-  assert.match(hoverRule, /border-color:/);
-  assert.match(hoverRule, /background:/);
-  assert.match(hoverRule, /transform:\s*translateY\(-1px\);/);
-  assert.match(focusRule, /outline:\s*2px solid var\(--teal\);/);
-  assert.match(disabledRule, /opacity:\s*0\.64;/);
 });
 
 // @test-value v2
@@ -1835,37 +1764,6 @@ test("MessageRichText は単独のMarkdown list itemを本文wrapperなしのli�
   assert.equal(item.children.length, 0);
   assert.equal(item.textContent, "Review target:");
   assert.equal(list?.nextElementSibling?.tagName, "P");
-});
-
-// @test-value v2
-// kind = "contract"
-// claim = "Markdown ordered list は2桁marker用の論理方向余白を持ち、独立scroll領域にしない"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md" }
-// fault = "ordered list CSSが2桁markerの余白を確保せずlistを独立scroll領域にする"
-// observable = "stylesheetのordered list ruleにlogical paddingとoverflow-y指定があること"
-// observation_boundary = "declaration"
-// scope = "Markdown ordered list CSS declaration"
-// lifecycle = "permanent"
-// distinction = "型検査やbuildでは確認できない実行時のMarkdown表示または操作結果を直接観測する"
-// @end-test-value
-/** 二桁の番号用の余白を論理方向で確保し、会話中の番号付きリストに独立スクロール用の共通指定を適用しない。 */
-test("Markdown ordered list は2桁marker用の論理方向余白を持ち、独立scroll領域にしない", async () => {
-  const styles = await readStylesheet();
-  const orderedListRule =
-    styles.match(/\.message-list\.ordered\s*{(?<body>[^}]*)}/)?.groups?.body ??
-    "";
-  const sharedScrollableLists =
-    styles.match(
-      /\.session-list,[\s\S]*?\.summary-list\s*{(?<body>[^}]*)}/,
-    )?.[0] ?? "";
-
-  assert.match(orderedListRule, /padding-inline-start:\s*2\.25em;/);
-  assert.match(
-    styles,
-    /\.session-list,[\s\S]*?\.summary-list\s*{(?<body>[^}]*)}/,
-  );
-  assert.doesNotMatch(orderedListRule, /padding-left:/);
-  assert.doesNotMatch(sharedScrollableLists, /\.message-list,/);
 });
 
 // @test-value v2

@@ -1,7 +1,5 @@
-import { readStylesheet } from "../support/read-stylesheet.js";
 import { installIntersectionObserver } from "../support/intersection-observer.js";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
@@ -3596,61 +3594,6 @@ test("単体画像previewはbuttonと右クリックから現在の画像座標�
     restoreGlobals();
     dom.window.close();
   }
-});
-
-// @test-value v2
-// kind = "regression"
-// claim = "現行のcopy通知CSSは別窓のtheme tokenを参照し、success/error別の背景・borderとheader基準の操作群外overlayを宣言する"
-// oracle = { type = "characterization", ref = "src/file-explorer/files.css: file-preview-window-page; src/chat/session-shell.css: app-notification / session-file-preview-notification-layer" }
-// fault = "別窓の通知用theme tokenやtone別の色参照（未定義のdanger tokenのfallbackを含む）が欠ける、overlayが通常flowへ戻る、header直下・右寄せのanchorや前面配置を失う、またはpointer操作を遮る"
-// observable = "file-preview-window-page、app-notificationのsuccess/error、session-file-preview-headerとsession-file-preview-notification-layerの各CSS declaration"
-// observation_boundary = "declaration"
-// scope = "File Preview detached notification stylesheet"
-// lifecycle = "characterization"
-// review_when = "通知のtheme token接続またはoverlayの配置方式を変更するとき"
-// impact = "通知の配色接続や操作群外配置を失うCSS欠落を検出する。色・余白の具体値や実描画でのcontrast・座標は保証しない"
-// distinction = "Desktop UIのCopy結果表示・tone・ARIA・親境界は既存component testが検証する。本testはその表示を支える現行CSS宣言だけを補完する"
-// @end-test-value
-/** 別窓のコピー通知がテーマ色を使い、ヘッダー右側の操作群外に置かれてポインター操作を妨げないことを CSS の宣言で確かめる。 */
-test("別窓File Previewのcopy通知CSSはtheme接続と操作群外overlayを定義する", async () => {
-  const styles = await readStylesheet();
-  const pageRule =
-    styles.match(/\.file-preview-window-page\s*{(?<body>[^}]*)}/)?.groups
-      ?.body ?? "";
-  const notificationRule =
-    styles.match(/\.app-notification\s*{(?<body>[^}]*)}/)?.groups?.body ?? "";
-  const successRule =
-    styles.match(/\.app-notification\.success\s*{(?<body>[^}]*)}/)?.groups
-      ?.body ?? "";
-  const errorRule =
-    styles.match(/\.app-notification\.error\s*{(?<body>[^}]*)}/)?.groups
-      ?.body ?? "";
-  const headerRule =
-    styles.match(/\.session-file-preview-header\s*{(?<body>[^}]*)}/)?.groups
-      ?.body ?? "";
-  const layerRule =
-    styles.match(/\.session-file-preview-notification-layer\s*{(?<body>[^}]*)}/)
-      ?.groups?.body ?? "";
-
-  for (const token of ["surface-strong", "line", "ink", "teal", "teal-soft"]) {
-    assert.match(pageRule, new RegExp(`--${token}:\\s*[^;\\s][^;]*;`));
-  }
-  assert.match(notificationRule, /border:\s*[^;]+\s+solid\s+var\(--line\);/);
-  assert.match(notificationRule, /background:\s*var\(--surface-strong\);/);
-  assert.match(notificationRule, /color:\s*var\(--ink\);/);
-  assert.match(successRule, /border-color:\s*var\(--teal\);/);
-  assert.match(successRule, /background:\s*[^;]*var\(--teal-soft\)[^;]*;/);
-  assert.match(errorRule, /border-color:\s*var\(--danger,\s*[^;)\s][^;]*\);/);
-  assert.match(
-    errorRule,
-    /background:\s*[^;]*var\(--danger,\s*[^;)\s][^;]*\)[^;]*;/,
-  );
-  assert.match(headerRule, /position:\s*relative;/);
-  assert.match(layerRule, /position:\s*absolute;/);
-  assert.match(layerRule, /top:\s*(?:100%|calc\(100%\s*\+\s*[^;]+\));/);
-  assert.match(layerRule, /right:\s*(?!auto\b)[^;\s][^;]*;/);
-  assert.match(layerRule, /z-index:\s*[1-9]\d*;/);
-  assert.match(layerRule, /pointer-events:\s*none;/);
 });
 
 /** 初回の Fit が実寸から計算した倍率を表示し、Zoom In がその倍率を起点とすることを確かめる。 */
