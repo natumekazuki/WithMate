@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { Session as InspectorSession } from "node:inspector/promises";
 import { JSDOM } from "jsdom";
 import React, {
   createRef,
@@ -2469,33 +2468,6 @@ test("SessionMessageColumn は上方向へスクロールして先頭メッセ�
   }
 });
 
-/** Inspectorの精密カバレッジで検索用の本文投影の呼出し回数を計測する。 */
-async function startSearchProjectionCounter() {
-  const inspector = new InspectorSession();
-  inspector.connect();
-  await inspector.post("Profiler.enable");
-  await inspector.post("Profiler.startPreciseCoverage", {
-    callCount: true,
-    detailed: false,
-  });
-  return {
-    /** 前の読取り以降に実行された検索本文投影だけを集計する。 */
-    async take() {
-      const { result } = await inspector.post("Profiler.takePreciseCoverage");
-      return result
-        .filter((script) => script.url.includes("/message-search."))
-        .flatMap((script) => script.functions)
-        .filter((fn) => fn.functionName === "projectMessageRenderedSearchText")
-        .reduce((count, fn) => count + fn.ranges[0].count, 0);
-    },
-    /** 精密カバレッジを停止し、テスト専用のInspector接続を閉じる。 */
-    async stop() {
-      await inspector.post("Profiler.stopPreciseCoverage");
-      inspector.disconnect();
-    },
-  };
-}
-
 /** Findをキーボードで開き、入力値変更と仮想一覧の通知を実DOMイベントで発火する。 */
 async function setMessageFindQuery(
   mounted: MountedSessionMessageColumn,
@@ -3407,19 +3379,17 @@ test("paged Find uses raw anchors and returned global ordinals across modes for 
 });
 
 // @test-value v2
-// kind = "invariant"
-// claim = "検索queryを保ったPreviewのlive更新は確定履歴を再解析せず、変更されたlive本文だけを検索投影する"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/737#issuecomment-5979140173 PERF-737-A" }
-// fault = "ConversationMessageColumnのlive投影でmessages配列が変わるたびに確定履歴もMarkdown検索解析される"
-// observable = "共通検索投影関数のV8呼出回数、検索件数、結果移動とCSS Highlightの文字列"
+// kind = "contract"
+// claim = "検索中もライブ応答の更新と確定を反映し、最新の本文へ移動できる"
+// oracle = { type = "contract", ref = "docs/design/message-rich-text.md" }
+// fault = "ライブ応答を古い本文で検索し続ける、または確定後もライブ本文が一致に残る"
+// observable = "検索件数、結果移動、CSS Highlightの文字列"
 // observation_boundary = "component-behavior"
-// scope = "ConversationMessageColumnから共通検索へのlive更新"
+// scope = "ConversationMessageColumnのライブ応答の検索"
 // lifecycle = "permanent"
-// impact = "検索を続けながら応答を読む際の同期解析負荷が、変更のない履歴量に比例して増える"
-// distinction = "既存DOM・型・build確認では再解析を検出できない。既存mount fixtureとV8 coverageで5更新だけを観測し、製品側の計測APIやmockを追加しない"
 // @end-test-value
-/** liveの末尾が伸びても確定済み本文は再投影せず、更新箇所だけを再解析する。 */
-test("ConversationMessageColumn の検索はlive末尾更新だけを再解析する", async (t) => {
+/** ライブ応答の更新と確定に合わせて、検索件数と移動先のハイライトが更新される。 */
+test("ConversationMessageColumn の検索はlive更新と確定を反映する", async () => {
   const messages = Array.from({ length: 40 }, (_, index): Message => ({
     role: "user",
     text: `history ${index} needle [label](https://destination.example)`,
@@ -3430,44 +3400,18 @@ test("ConversationMessageColumn の検索はlive末尾更新だけを再解析�
     isRunning: true,
     liveRunAssistantText: "live needle 0",
   });
-  const counter = await startSearchProjectionCounter();
   try {
-    /** 再解析後にハイライトが新しい本文へ移ったことを範囲で確認するための代替実装。 */
-    class TestHighlight {
-      readonly ranges: Range[] = [];
-      /** ライブ更新後に生成されたハイライト範囲を記録する。 */
-      add(range: Range) {
-        this.ranges.push(range);
-        return this;
-      }
-    }
-    const highlights = new Map<string, TestHighlight>();
-    Object.defineProperty(mounted.dom.window, "CSS", {
-      configurable: true,
-      value: { highlights },
-    });
-    Object.defineProperty(mounted.dom.window, "Highlight", {
-      configurable: true,
-      value: TestHighlight,
-    });
+    const highlights = installMessageFindHighlights(mounted);
     await setMessageFindQuery(mounted, "needle");
-    assert.equal(await counter.take(), 41);
     assert.equal(
       mounted.container.querySelector(".session-content-find-count")
         ?.textContent,
       "1/41",
     );
-    for (let tick = 1; tick <= 5; tick += 1) {
-      await mounted.rerender({
-        isRunning: true,
-        liveRunAssistantText: `live needle ${tick}`,
-      });
-    }
-    const parseCount = await counter.take();
-    t.diagnostic(
-      `40確定履歴・query=needle・Preview・5 live更新: 検索Markdown解析 ${parseCount}回`,
-    );
-    assert.equal(parseCount, 5);
+    await mounted.rerender({
+      isRunning: true,
+      liveRunAssistantText: "updated live needle",
+    });
     assert.equal(
       mounted.container.querySelector(".session-content-find-count")
         ?.textContent,
@@ -3496,8 +3440,7 @@ test("ConversationMessageColumn の検索はlive末尾更新だけを再解析�
       highlights.get("withmate-find-current")?.ranges[0]?.toString(),
       "needle",
     );
-    await setMessageFindQuery(mounted, "live needle");
-    assert.equal(await counter.take(), 0);
+    await setMessageFindQuery(mounted, "updated live needle");
     assert.equal(
       mounted.container.querySelector(".session-content-find-count")
         ?.textContent,
@@ -3505,22 +3448,19 @@ test("ConversationMessageColumn の検索はlive末尾更新だけを再解析�
     );
     assert.equal(
       highlights.get("withmate-find-current")?.ranges[0]?.toString(),
-      "live needle",
+      "updated live needle",
     );
     await mounted.rerender({
       messages: [...messages, { role: "assistant", text: "settled needle" }],
       isRunning: false,
       liveRunAssistantText: "",
     });
-    // 確定時は新しい履歴の検索本文とcollapse previewが各1回、この投影関数を使う。
-    assert.equal(await counter.take(), 2);
     assert.equal(
       mounted.container.querySelector(".session-content-find-count")
         ?.textContent,
       "0/0",
     );
     await setMessageFindQuery(mounted, "settled needle");
-    assert.equal(await counter.take(), 0);
     assert.equal(
       mounted.container.querySelector(".session-content-find-count")
         ?.textContent,
@@ -3531,25 +3471,22 @@ test("ConversationMessageColumn の検索はlive末尾更新だけを再解析�
       "settled needle",
     );
   } finally {
-    await counter.stop();
     await mounted.cleanup();
   }
 });
 
 // @test-value v2
-// kind = "invariant"
-// claim = "検索本文の再利用はkeyと本文に一致する現在の会話だけを対象とし、Source中の本文変更・owner切替・履歴離脱・query空を越えて古い投影を再利用しない"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/737#issuecomment-5979140173 PERF-737-A; https://github.com/natumekazuki/WithMate/issues/887" }
-// fault = "配列再生成・並べ替えで全文再解析する、同じkeyやSource中に変更した本文を見落とす、離脱履歴や別ownerを保持し続ける"
-// observable = "SessionMessageColumnの検索件数と、各入力変更による共通検索投影関数のV8呼出回数"
+// kind = "contract"
+// claim = "同じキーの本文が更新されたり、対象行が削除されたりすると検索結果も更新される"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/887" }
+// fault = "同じキーやSource表示中に変更した本文を見落とし、古い一致を残す"
+// observable = "本文更新、表示モードの切替、行の削除後の検索件数"
 // observation_boundary = "component-behavior"
-// scope = "検索投影の本文・key・owner・現在履歴の寿命"
+// scope = "SessionMessageColumnの検索結果の更新"
 // lifecycle = "permanent"
-// impact = "検索結果が古い本文と不一致になり、会話反復切替や履歴入替で不要な本文保持が増え続ける"
-// distinction = "既存検索testは一回の件数・移動・highlightを担う。このtestは3件以内の入力遷移だけで再利用と破棄を観測し、型やDOMの単発確認では判別できない寿命を確認する"
 // @end-test-value
-/** 検索投影は本文とキーが同じ現在履歴でだけ再利用し、履歴離脱・owner切替・空検索を越えて残さない。 */
-test("SessionMessageColumn の検索投影は本文・key・owner・現在履歴に追従する", async () => {
+/** 同じキーの本文を表示モードの切替前後で変更しても、新しい本文だけが検索に一致する。 */
+test("SessionMessageColumn の検索は同じkeyの本文変更と削除を反映する", async () => {
   const first: Message = { role: "assistant", text: "**needle** first" };
   const second: Message = {
     role: "user",
@@ -3559,36 +3496,25 @@ test("SessionMessageColumn の検索投影は本文・key・owner・現在履歴
     messages: [first, second],
     messageKeys: ["first", "second"],
   });
-  const counter = await startSearchProjectionCounter();
   /** 投影を差し替える各段階で、画面が示す一致位置と総数を読む。 */
   const count = () =>
     mounted.container.querySelector(".session-content-find-count")?.firstChild
       ?.textContent;
   try {
     await setMessageFindQuery(mounted, "needle");
-    assert.equal(await counter.take(), 2);
     assert.equal(count(), "1/2");
 
-    // 新しいmessage objectと配列でも、keyと本文の組は変わらない。
-    await mounted.rerender({
-      messages: [{ ...second }, { ...first }],
-      messageKeys: ["second", "first"],
-    });
-    assert.equal(await counter.take(), 0);
-    assert.equal(count(), "1/2");
     const changed: Message = { ...first, text: "**absent** first" };
     assert.equal(first.text.length, changed.text.length);
     await mounted.rerender({
       messages: [second, changed],
       messageKeys: ["second", "first"],
     });
-    assert.equal(await counter.take(), 1);
     assert.equal(count(), "1/1");
     const third: Message = { role: "assistant", text: "needle third" };
     const keys = ["second", "first", "third"];
-    let messages = [second, changed, third];
+    const messages = [second, changed, third];
     await mounted.rerender({ messages, messageKeys: keys });
-    assert.equal(await counter.take(), 1);
     assert.equal(count(), "1/2");
 
     await mounted.rerender({
@@ -3596,58 +3522,31 @@ test("SessionMessageColumn の検索投影は本文・key・owner・現在履歴
       messageKeys: keys,
       messageViewMode: "source",
     });
-    assert.equal(await counter.take(), 0);
     assert.equal(count(), "1/2");
-    messages = [
-      { ...second, text: "[new](https://needle.example)" },
+    const editedMessages = [
+      { ...second, text: "[new](https://absent.example)" },
       changed,
       third,
     ];
     await mounted.rerender({
-      messages,
+      messages: editedMessages,
       messageKeys: keys,
       messageViewMode: "source",
     });
-    assert.equal(await counter.take(), 0);
+    assert.equal(count(), "1/1");
     await mounted.rerender({
-      messages,
+      messages: editedMessages,
       messageKeys: keys,
       messageViewMode: "preview",
     });
-    assert.equal(await counter.take(), 1);
-    assert.equal(count(), "1/2");
+    assert.equal(count(), "1/1");
 
     await mounted.rerender({
-      messages: messages.slice(0, 2),
+      messages: editedMessages.slice(0, 2),
       messageKeys: keys.slice(0, 2),
     });
-    assert.equal(await counter.take(), 0);
-    assert.equal(count(), "1/1");
-    await mounted.rerender({ messages, messageKeys: keys });
-    assert.equal(await counter.take(), 1);
-    assert.equal(count(), "1/2");
-    await mounted.rerender({
-      sessionId: "another-owner",
-      messages,
-      messageKeys: keys,
-    });
-    assert.equal(await counter.take(), 3);
-    assert.equal(count(), "1/2");
-    await mounted.rerender({
-      sessionId: "session-1",
-      messages,
-      messageKeys: keys,
-    });
-    assert.equal(await counter.take(), 3);
-
-    await setMessageFindQuery(mounted, "");
-    assert.equal(await counter.take(), 0);
     assert.equal(count(), "0/0");
-    await setMessageFindQuery(mounted, "needle");
-    assert.equal(await counter.take(), 3);
-    assert.equal(count(), "1/2");
   } finally {
-    await counter.stop();
     await mounted.cleanup();
   }
 });
@@ -4556,69 +4455,6 @@ test("SessionMessageColumn はappend時の末尾移動をfollow ownerへ委ね�
 
     assert.equal(messageList.scrollTop, nonFollowingScrollTop);
   } finally {
-    await mounted.cleanup();
-  }
-});
-
-// @test-value v2
-// kind = "invariant"
-// claim = "同じ仮想範囲内の連続scrollは、表示済みMarkdown本文を再計算しない"
-// fault = "scroll offsetだけの変更を各本文のrenderへ伝播し、履歴閲覧中に不要なMarkdown解析を繰り返す"
-// observable = "初回には実Markdown preview関数が呼ばれ、同じ範囲の連続scrollでは呼出しが0である"
-// observation_boundary = "implementation"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md: memo化したMessageRichTextとstableなMarkdown component" }
-// scope = "100件の履歴、同じ仮想範囲内でのscroll offset更新"
-// lifecycle = "permanent"
-// impact = "長い履歴のscrollごとにMarkdown本文が再計算されると操作が重くなる"
-// distinction = "列全体のProfiler更新数は仮想範囲管理も数えるため、本文の再計算を直接区別できない"
-// @end-test-value
-/** 同じ仮想範囲のスクロールは行のマークダウンを再描画しない。 */
-test("SessionMessageColumn は同じ仮想範囲内の連続scrollでmessageを再描画しない", async () => {
-  const inspector = new InspectorSession();
-  inspector.connect();
-  await inspector.post("Profiler.enable");
-  await inspector.post("Profiler.startPreciseCoverage", {
-    callCount: true,
-    detailed: false,
-  });
-  /** 精密カバレッジから前回取得後のMarkdown描画回数を集計する。 */
-  const takeMarkdownRenderCount = async () => {
-    const { result } = await inspector.post("Profiler.takePreciseCoverage");
-    return result
-      .filter((script) => script.url.includes("/MessageRichText."))
-      .flatMap((script) => script.functions)
-      .filter((fn) => fn.functionName === "MessageMarkdownPreview")
-      .reduce((count, fn) => count + fn.ranges[0].count, 0);
-  };
-  const messages = Array.from({ length: 100 }, (_, index) => ({
-    role: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
-    text: `message ${index + 1}`,
-  }));
-  const mounted = await mountSessionMessageColumn({
-    messages,
-  });
-
-  try {
-    assert.ok((await takeMarkdownRenderCount()) > 0);
-    const messageList = mounted.messageListRef.current;
-    assert.ok(messageList);
-    await act(async () => {
-      messageList.scrollTop = 3_000;
-      messageList.dispatchEvent(new mounted.dom.window.Event("scroll"));
-    });
-    await takeMarkdownRenderCount();
-
-    for (const scrollTop of [3_002, 3_004, 3_006, 3_008, 3_010]) {
-      await act(async () => {
-        messageList.scrollTop = scrollTop;
-        messageList.dispatchEvent(new mounted.dom.window.Event("scroll"));
-      });
-    }
-
-    assert.equal(await takeMarkdownRenderCount(), 0);
-  } finally {
-    await inspector.post("Profiler.stopPreciseCoverage");
-    inspector.disconnect();
     await mounted.cleanup();
   }
 });

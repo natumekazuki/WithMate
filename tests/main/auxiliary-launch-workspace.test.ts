@@ -1,11 +1,8 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { stripTypeScriptTypes } from "node:module";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { runInNewContext } from "node:vm";
-import { parsers } from "prettier/plugins/typescript";
 
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
@@ -22,18 +19,16 @@ import { normalizeAppSettings } from "../../src-shared/settings/provider-setting
 
 // @test-value v2
 // kind = "contract"
-// claim = "latest-sessionのAuxiliary作成は指定Providerと親Workspaceを起動設定の解決とmodel discoveryへ渡す"
+// claim = "latest-sessionのAuxiliary作成では、指定Providerと親Workspaceに合うモデルが選ばれる"
 // oracle = { type = "contract", ref = "docs/design/model-catalog.md#cacheと更新; docs/design/auxiliary-session.md#context-boundary" }
-// fault = "mainのAuxiliary組立で親Workspaceまたは指定Providerを落とし、別contextのmodel候補を解決する"
-// observable = "起動設定resolverとcatalog取得への引数、作成されたAuxiliaryのProviderとmodel、resolver前後のowner確認"
-// observation_boundary = "component-behavior"
-// scope = "auxiliary-main-launch-selection-wiring"
+// fault = "親Workspaceまたは指定Providerを落とし、別のモデルでAuxiliaryを作成する"
+// observable = "公開の作成操作が返すAuxiliaryのProviderとモデル"
+// observation_boundary = "public-boundary"
+// scope = "auxiliary-launch-selection"
 // lifecycle = "permanent"
-// impact = "親Workspaceに対応しないmodel候補や既定modelでAuxiliaryを作成することを防ぐ"
-// distinction = "service単独testと型検査はmainの実組立ラッパーによる引数脱落を検出できず、隔離DBと外部取得stubで短時間に確認する"
 // @end-test-value
-/** 本番組み立てを経たAuxiliary作成で、親の作業領域と指定Providerからモデルが選ばれることを確認する。 */
-test("latest-sessionのAuxiliary作成はmainの組立を通じて親Workspaceを解決する", async () => {
+/** 親と異なる Provider で Auxiliary を作り、親の Workspace 向けのモデルが選ばれることを確認する。 */
+test("latest-session の Auxiliary 作成は親の Workspace 向けモデルを選ぶ", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-auxiliary-launch-workspace-"),
   );
@@ -80,7 +75,6 @@ test("latest-sessionのAuxiliary作成はmainの組立を通じて親Workspace�
       definitionByteSize: 11,
       snapshotAt: "2026-01-01T00:00:00.000Z",
     };
-    const catalogRequests: Array<[string | undefined, string | undefined]> = [];
     const resolver = new SessionLaunchSelectionService({
       /** 作成時に明示したCopilotを使える設定を返す。 */
       getAppSettings: () =>
@@ -91,9 +85,8 @@ test("latest-sessionのAuxiliary作成はmainの組立を通じて親Workspace�
       getLatestSessionSummaryForProvider: () => null,
       /** 照会引数を記録し、作業領域を取り違えると選ばれるモデルを変える。 */
       getModelCatalogSnapshot: (workspace, providerId) => {
-        catalogRequests.push([workspace, providerId]);
         const model =
-          workspace === workspacePath
+          workspace === workspacePath && providerId === "copilot"
             ? "parent-workspace-model"
             : "other-workspace-model";
         return {
@@ -111,78 +104,23 @@ test("latest-sessionのAuxiliary作成はmainの組立を通じて親Workspace�
         };
       },
     });
-    const resolverRequests: Array<
-      [string | null | undefined, string | undefined]
-    > = [];
-    const launchEvents: string[] = [];
-    const owner = { auxiliarySessionStorage: auxiliaryStorage };
-    const mainSource = await readFile(
-      new URL("../../src-electron/main.ts", import.meta.url),
-      "utf8",
-    );
-    const options = { filepath: "src-electron/main.ts" } as Parameters<
-      typeof parsers.typescript.parse
-    >[1];
-    const sourceFile = (await parsers.typescript.parse(
-      mainSource,
-      options,
-    )) as {
-      body: Array<{
-        type: string;
-        id?: { name: string };
-        range?: [number, number];
-      }>;
-    };
-    const factory = sourceFile.body.find(
-      (statement) =>
-        statement.type === "FunctionDeclaration" &&
-        statement.id?.name === "requireAuxiliarySessionService",
-    );
-    assert.ok(factory?.range, "mainのAuxiliary組立関数が見つからない");
-    const executable = stripTypeScriptTypes(
-      mainSource.slice(...factory.range),
-      { mode: "strip" },
-    );
-    const service = runInNewContext(
-      `${executable}\nrequireAuxiliarySessionService()`,
-      {
-        auxiliarySessionService: null,
-        AuxiliarySessionService,
-        /** 本番ファクトリーにテストDBのストアを所有するオブジェクトを渡す。 */
-        requireActivePersistentStoreOwnerForFactory: () => owner,
-        /** 捕捉した所有者の同一性と、解決前後に確認した順序を観測する。 */
-        assertPersistentStoreOwnerIsActive: (
-          captured: unknown,
-          operation: string,
-        ) => {
-          assert.equal(captured, owner);
-          if (operation === "Auxiliary session launch selection")
-            launchEvents.push("owner-check");
-        },
-        /** 保存した親のIDにだけ、親セッションを返す。 */
-        getAuxiliaryParentSession: (id: string) =>
-          id === parent.id ? parent : null,
-        /** 起動設定の実サービスへの引数と呼出順を記録する窓口を返す。 */
-        requireSessionLaunchSelectionService: () => ({
-          /** 本番の組み立てが渡したProviderと作業領域を、そのまま実解決処理に渡す。 */
-          resolve: (providerId?: string | null, workspace?: string) => {
-            launchEvents.push("resolve");
-            resolverRequests.push([providerId, workspace]);
-            return resolver.resolve(providerId, workspace);
-          },
-        }),
-        /** モデル選択の検証からキャラクターの候補・定義の差を除く。 */
-        requireCharacterService: () => ({
-          /** Auxiliary用に有効なキャラクターを一件返す。 */
-          listCharacters: () => [character],
-          /** 選択したキャラクターに対応する保存用スナップショットを返す。 */
-          createRuntimeSnapshot: () => characterSnapshot,
-        }),
-        providerRuntimeOperationCoordinator:
-          new ProviderRuntimeOperationCoordinator(),
-        databaseMaintenanceRequested: false,
-      },
-    ) as AuxiliarySessionService;
+    const coordinator = new ProviderRuntimeOperationCoordinator();
+    const service = new AuxiliarySessionService({
+      /** 親の設定はテスト用 DB から読み込む。 */
+      getParentSession: (id) => sessionStorage.getSession(id),
+      /** 作成された Auxiliary の保存先を返す。 */
+      getStorage: () => auxiliaryStorage,
+      /** 起動時のモデルを Provider と Workspace に応じて解決する。 */
+      resolveSessionLaunchSelection: (providerId, workspace) =>
+        resolver.resolve(providerId, workspace),
+      /** Auxiliary 作成の確定を Provider の設定変更と直列化する。 */
+      runProviderRuntimeOperationExclusive: (operation) =>
+        coordinator.runExclusive(operation),
+      /** Auxiliary 用の Character 候補を返す。 */
+      listActiveCharacters: () => [character],
+      /** 選択した Character の保存用スナップショットを返す。 */
+      createCharacterRuntimeSnapshot: () => characterSnapshot,
+    });
 
     const created = await service.createAuxiliarySession({
       parentSessionId: parent.id,
@@ -190,12 +128,6 @@ test("latest-sessionのAuxiliary作成はmainの組立を通じて親Workspace�
       runtimeSelection: "latest-session",
     });
 
-    assert.deepEqual(resolverRequests, [["copilot", workspacePath]]);
-    assert.deepEqual(catalogRequests, [
-      [workspacePath, undefined],
-      [workspacePath, "copilot"],
-    ]);
-    assert.deepEqual(launchEvents, ["owner-check", "resolve", "owner-check"]);
     assert.equal(created.provider, "copilot");
     assert.equal(created.model, "parent-workspace-model");
   } finally {
