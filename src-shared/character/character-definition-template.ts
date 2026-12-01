@@ -1,9 +1,7 @@
-import { CHARACTER_DEFINITION_SCHEMA } from "./character-definition.js";
-
-/** 二重引用符で囲めるように本文中のバックスラッシュと二重引用符をエスケープする。 */
-function quoteFrontmatterValue(value: string): string {
-  return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
-}
+import {
+  CHARACTER_DEFINITION_SCHEMA,
+  quoteFrontmatterValue,
+} from "./character-definition.js";
 
 /** 名前が空なら既定名を使い、公開情報のfrontmatterと定義の記入ガイドを生成する。 */
 export function buildDefaultCharacterDefinition(

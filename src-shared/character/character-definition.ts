@@ -66,6 +66,41 @@ const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 const PATH_REFERENCE_PATTERN =
   /(?:!\[[^\]]*]\(([^)\s]+)(?:\s+"[^"]*")?\)|\[[^\]]+]\(([^)\s]+)(?:\s+"[^"]*")?\)|^\s*[-*]?\s*[a-zA-Z][\w-]*_path:\s*`?([^`\s]+)`?\s*$)/gm;
 
+/** 定義の単一行に書けるよう、値を二重引用符で囲んでエスケープする。 */
+export function quoteFrontmatterValue(value: string): string {
+  return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+}
+
+/** 既存のfrontmatterで指定された公開項目だけを更新し、それ以外の行と本文を残す。 */
+export function updateCharacterDefinitionFrontmatter(
+  markdown: string,
+  metadata: Partial<
+    Pick<CharacterDefinitionFrontmatter, "name" | "description">
+  >,
+): string {
+  return markdown.replace(FRONTMATTER_PATTERN, (block, frontmatter: string) => {
+    const newline = block.startsWith("---\r\n") ? "\r\n" : "\n";
+    const lines = frontmatter.split(/\r?\n/);
+    for (const key of ["name", "description"] as const) {
+      const value = metadata[key];
+      if (value === undefined) {
+        continue;
+      }
+      let index = lines.length - 1;
+      while (index >= 0 && !lines[index]?.trimStart().startsWith(`${key}:`)) {
+        index -= 1;
+      }
+      const line = `${key}: ${quoteFrontmatterValue(value.trim())}`;
+      if (index === -1) {
+        lines.push(line);
+      } else {
+        lines[index] = line;
+      }
+    }
+    return `---${newline}${lines.join(newline)}${newline}---${block.endsWith("\n") ? newline : ""}`;
+  });
+}
+
 /** 補助メモの保存サイズをUTF-8のバイト数で数える。 */
 function getUtf8ByteLength(value: string): number {
   return new TextEncoder().encode(value).byteLength;

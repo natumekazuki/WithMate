@@ -7,6 +7,7 @@ import {
 } from "../../src-shared/character/character-catalog.js";
 import {
   parseCharacterDefinitionMarkdown,
+  updateCharacterDefinitionFrontmatter,
   validateCharacterDefinitionMarkdown,
   validateCharacterNotesMarkdown,
   type CharacterDefinitionValidationIssue,
@@ -231,17 +232,34 @@ export function normalizeThemeColorDraft(
   return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toLowerCase() : fallback;
 }
 
-/** 下書きの差分と妥当な色を適用し、名前の変更で本文を作り直すのは未編集の新規定義だけに限る。 */
+/** Profile と Definition で同じ公開情報を編集し、本文は未編集の新規テンプレートだけ改名に合わせる。 */
 export function updateCharacterEditorDraft(
   current: CharacterEditorDraft,
   patch: Partial<CharacterEditorDraft>,
 ): CharacterEditorDraft {
-  const shouldRegenerateDefinition =
-    patch.name !== undefined &&
-    patch.definitionMarkdown === undefined &&
-    current.mode === "create" &&
-    current.definitionMarkdown ===
-      buildDefaultCharacterDefinition(current.name);
+  let definitionMarkdown =
+    patch.definitionMarkdown ?? current.definitionMarkdown;
+  let metadata = null;
+  if (patch.definitionMarkdown !== undefined) {
+    metadata = resolveCharacterDefinitionMetadata(definitionMarkdown);
+  } else if (patch.name !== undefined || patch.description !== undefined) {
+    if (
+      patch.name !== undefined &&
+      current.mode === "create" &&
+      current.definitionMarkdown ===
+        buildDefaultCharacterDefinition(current.name, current.description)
+    ) {
+      definitionMarkdown = buildDefaultCharacterDefinition(
+        patch.name,
+        patch.description ?? current.description,
+      );
+    } else {
+      definitionMarkdown = updateCharacterDefinitionFrontmatter(
+        definitionMarkdown,
+        patch,
+      );
+    }
+  }
   const nextTheme = patch.theme
     ? {
         main: normalizeThemeColorDraft(patch.theme.main, current.theme.main),
@@ -252,10 +270,9 @@ export function updateCharacterEditorDraft(
   return {
     ...current,
     ...patch,
+    ...metadata,
     theme: nextTheme,
-    definitionMarkdown: shouldRegenerateDefinition
-      ? buildDefaultCharacterDefinition(patch.name ?? current.name)
-      : (patch.definitionMarkdown ?? current.definitionMarkdown),
+    definitionMarkdown,
   };
 }
 
@@ -272,19 +289,6 @@ export function buildCreateCharacterInputFromDraft(
     definitionMarkdown: draft.definitionMarkdown,
     notesMarkdown: draft.notesMarkdown,
   };
-}
-
-/** 定義本文を下書きで置き換え、渡された名前・説明だけをプロフィールにも反映する。 */
-export function replaceCharacterDefinitionDraft(
-  current: CharacterEditorDraft,
-  definitionMarkdown: string,
-  metadata?: { name?: string; description?: string },
-): CharacterEditorDraft {
-  return updateCharacterEditorDraft(current, {
-    definitionMarkdown,
-    name: metadata?.name ?? current.name,
-    description: metadata?.description ?? current.description,
-  });
 }
 
 /** 定義とノートをそれぞれ検証し、タブごとの指摘と保存前に解決すべき全件を返す。 */

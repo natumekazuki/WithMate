@@ -19,7 +19,6 @@ import {
   createNewCharacterEditorDraft,
   getCharacterIconDraftValidationMessage,
   isCharacterEditorDraftDirty,
-  replaceCharacterDefinitionDraft,
   reconcileCharacterEditorDraftAfterSave,
   shouldBlockCharacterEditorBeforeUnload,
   updateCharacterEditorDraft,
@@ -95,9 +94,16 @@ describe("Character editor state", () => {
   /** 未編集の新規定義だけを改名に合わせて再生成する。本文にユーザー編集があれば、改名しても元の本文を保つ。 */
   it("未編集の新規 character.md だけ name 変更に追従する", () => {
     const draft = createNewCharacterEditorDraft();
-    const renamed = updateCharacterEditorDraft(draft, { name: "Mia" });
+    const described = updateCharacterEditorDraft(draft, {
+      description: "New profile",
+    });
+    const renamed = updateCharacterEditorDraft(described, { name: "Mia" });
 
     assert.equal(renamed.name, "Mia");
+    assert.equal(
+      buildCreateCharacterInputFromDraft(renamed).description,
+      "New profile",
+    );
     assert.match(renamed.definitionMarkdown, /name: "Mia"/);
     assert.match(renamed.definitionMarkdown, /Miaと気心の知れた相手/);
     assert.match(renamed.definitionMarkdown, /# Character Kernel/);
@@ -111,7 +117,7 @@ describe("Character editor state", () => {
       { name: "Noa" },
     );
     assert.equal(edited.name, "Noa");
-    assert.match(edited.definitionMarkdown, /name: "New Character"/);
+    assert.match(edited.definitionMarkdown, /name: "Noa"/);
     assert.match(edited.definitionMarkdown, /## Custom/);
   });
 
@@ -437,28 +443,41 @@ describe("Character editor state", () => {
     assert.equal(input.description, "frontmatter description");
   });
 
-  /** 定義の入れ替えだけでは notes と表示名を変えず、インポートに表示情報を添えた場合にだけ名前と説明も置き換える。 */
-  it("import / replace は character.md draft と任意 metadata を置き換える", () => {
+  /** 定義を直接変えてから Profile を編集しても、最後の名前と説明が本文を壊さず保存入力へ入る。 */
+  it("Definition と Profile が同じ frontmatter を編集する", () => {
     const draft = createNewCharacterEditorDraft("Mia");
-    const replaced = replaceCharacterDefinitionDraft(
-      draft,
-      "---\nschema: withmate-character-v5\nname: Noa\n---\n\n# Noa\n",
-    );
+    const definitionMarkdown = [
+      "---",
+      "schema: withmate-character-v5",
+      "# Keep this comment",
+      "name: Noa",
+      "---",
+      "",
+      "# Noa",
+      "name: body text",
+      "",
+    ].join("\r\n");
+    const replaced = updateCharacterEditorDraft(draft, { definitionMarkdown });
+    assert.equal(replaced.name, "Noa");
+    assert.equal(replaced.description, "");
+    assert.equal(replaced.definitionMarkdown, definitionMarkdown);
 
-    assert.match(replaced.definitionMarkdown, /name: Noa/);
-    assert.equal(replaced.notesMarkdown, draft.notesMarkdown);
-    assert.equal(replaced.name, "Mia");
-
-    const metadataReplaced = replaceCharacterDefinitionDraft(
-      draft,
-      replaced.definitionMarkdown,
-      {
-        name: "Noa",
-        description: "Imported",
-      },
+    const description = 'Quotes: "hello" and C:\\lab';
+    const edited = updateCharacterEditorDraft(replaced, {
+      name: "Revised",
+      description,
+    });
+    const input = buildCreateCharacterInputFromDraft(edited);
+    assert.equal(input.name, "Revised");
+    assert.equal(input.description, description);
+    assert.equal(
+      edited.definitionMarkdown,
+      definitionMarkdown.replace(
+        "name: Noa",
+        'name: "Revised"\r\ndescription: "Quotes: \\"hello\\" and C:\\\\lab"',
+      ),
     );
-    assert.equal(metadataReplaced.name, "Noa");
-    assert.equal(metadataReplaced.description, "Imported");
+    assert.equal(edited.notesMarkdown, draft.notesMarkdown);
   });
 
   /** 不正な定義と notes の問題をそれぞれ保持し、保存を止める問題一覧に双方を集約する。 */
