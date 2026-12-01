@@ -488,6 +488,9 @@ const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
     if (result === "hidden") broadcastSessions([sessionId], false);
     return result !== "dismissed";
   },
+  /** Monitor と Recent Sessions で同じピン留め更新を使う。 */
+  setSessionPinned: (sessionId, isPinned) =>
+    requireMainSessionCommandFacade().setSessionPinned({ sessionId, isPinned }),
   /** 表示用の Session 概要からタイトルを取得し、見つからなければ null を返す。 */
   readSessionTitle: async (sessionId) =>
     (await getDisplaySessionSummary(sessionId))?.taskTitle ?? null,
@@ -2888,11 +2891,21 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 showHomeCrewContextMenu: (home, request) =>
                   createHomeCrewContextMenuService().show(home, request),
                 /** 送信元 Window を解決して Session モニターの右クリック操作を表示する。 */
-                showSessionMonitorContextMenu: (event, request) =>
-                  sessionMonitorContextMenuService.showContextMenu(
+                showSessionMonitorContextMenu: async (event, request) => {
+                  const session = await getDisplaySessionSummary(
+                    request.sessionId,
+                  );
+                  if (!session)
+                    return {
+                      status: "failed",
+                      message: "Session could not be found.",
+                    };
+                  return sessionMonitorContextMenuService.showContextMenu(
                     BrowserWindow.fromWebContents(event.sender) ?? null,
                     request,
-                  ),
+                    session.isPinned,
+                  );
+                },
                 /** 保存された Session Window の復元スナップショットを取得する。 */
                 getSessionWindowRestoreSet: () =>
                   requireSessionWindowRestoreService().getSnapshot(),

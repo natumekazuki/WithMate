@@ -20,6 +20,9 @@ type PopupOptions = {
   callback?: () => void;
 };
 
+/** Pin 以外の操作の確認では保存処理を実行しない。 */
+async function ignorePin(): Promise<void> {}
+
 // @test-value v2
 // kind = "contract"
 // claim = "MonitorはWindowがない対象でもCloseを選べる"
@@ -49,6 +52,7 @@ test("Windowがない監視対象でCloseとSession IDコピーを選べる", as
     writeText: (value) => {
       copied.push(value);
     },
+    setSessionPinned: ignorePin,
     buildMenu: harness.buildMenu,
   });
   const request = {
@@ -56,13 +60,13 @@ test("Windowがない監視対象でCloseとSession IDコピーを選べる", as
     sessionId: "closed",
     point: { x: 0, y: 0 },
   } as const;
-  const closing = service.showContextMenu({} as BrowserWindow, request);
+  const closing = service.showContextMenu({} as BrowserWindow, request, false);
   const closeItem = harness.getTemplate()[0]!;
   assert.notEqual(closeItem.enabled, false);
   invokeMenuItem(closeItem);
   assert.deepEqual(await closing, { status: "closed" });
   assert.deepEqual(closed, ["closed"]);
-  const result = service.showContextMenu({} as BrowserWindow, request);
+  const result = service.showContextMenu({} as BrowserWindow, request, false);
   invokeMenuItem(
     harness.getTemplate().find((item) => item.label === "Copy Session ID")!,
   );
@@ -97,6 +101,53 @@ function createMenuHarness() {
 function invokeMenuItem(item: MenuItemConstructorOptions): void {
   item.click?.({} as never, {} as never, {} as never);
 }
+
+/** Pin の状態に応じた操作名を示し、同じ Session の保存状態を両方向に切り替える。 */
+test("Session Monitor の Pin を切り替える", async () => {
+  const harness = createMenuHarness();
+  let pinned = false;
+  const updates: Array<[string, boolean]> = [];
+  const service = new SessionMonitorContextMenuService({
+    /** この確認では Close を選択しない。 */
+    closeMonitorSession: async () => true,
+    /** この確認ではタイトルを使わない。 */
+    readSessionTitle: async () => "title",
+    /** この確認ではコピーを行わない。 */
+    writeText: () => {},
+    /** 保存対象と新しい Pin 状態を記録する。 */
+    setSessionPinned: async (sessionId, isPinned) => {
+      updates.push([sessionId, isPinned]);
+      pinned = isPinned;
+    },
+    buildMenu: harness.buildMenu,
+  });
+  const request = {
+    kind: "agent",
+    sessionId: "target",
+    point: { x: 1, y: 2 },
+  } as const;
+
+  for (const expected of [false, true]) {
+    const result = service.showContextMenu(
+      {} as BrowserWindow,
+      request,
+      pinned,
+    );
+    const item = harness
+      .getTemplate()
+      .find((entry) => entry.label === (expected ? "Unpin" : "Pin"))!;
+    assert.ok(item);
+    assert.equal(item.type ?? "normal", "normal");
+    invokeMenuItem(item);
+    harness.getPopupOptions()?.callback?.();
+    assert.deepEqual(await result, { status: "pinned" });
+    assert.equal(pinned, !expected);
+  }
+  assert.deepEqual(updates, [
+    ["target", true],
+    ["target", false],
+  ]);
+});
 
 // @test-value v2
 // kind = "contract"
@@ -137,6 +188,7 @@ test("Session Monitor context menu は対象kindへ閉じる操作を送り、�
       },
       /** 閉じる操作ではクリップボードの実環境に書き込まない。 */
       writeText() {},
+      setSessionPinned: ignorePin,
       buildMenu: harness.buildMenu,
     };
     const service = new SessionMonitorContextMenuService(deps);
@@ -144,6 +196,7 @@ test("Session Monitor context menu は対象kindへ閉じる操作を送り、�
     const resultPromise = service.showContextMenu(
       {} as BrowserWindow,
       testCase.request,
+      false,
     );
     const [menuItem] = harness.getTemplate();
     assert.equal(menuItem?.label, "Close");
@@ -173,13 +226,18 @@ test("Session Monitor context menu は対象kindへ閉じる操作を送り、�
     },
     /** 取り消しの検証では実際のクリップボードを使わない。 */
     writeText() {},
+    setSessionPinned: ignorePin,
     buildMenu: harness.buildMenu,
   });
-  const dismissedPromise = service.showContextMenu({} as BrowserWindow, {
-    kind: "agent",
-    sessionId: "dismissed",
-    point: { x: 1, y: 2 },
-  });
+  const dismissedPromise = service.showContextMenu(
+    {} as BrowserWindow,
+    {
+      kind: "agent",
+      sessionId: "dismissed",
+      point: { x: 1, y: 2 },
+    },
+    false,
+  );
   harness.getPopupOptions()?.callback?.();
   assert.deepEqual(await dismissedPromise, {
     status: "dismissed",
@@ -210,13 +268,18 @@ test("Session Monitor context menu はclose delegateの取消をclosedとして�
     },
     /** 閉鎖の取り消しとクリップボード処理を分離する。 */
     writeText() {},
+    setSessionPinned: ignorePin,
     buildMenu: harness.buildMenu,
   });
-  const resultPromise = service.showContextMenu({} as BrowserWindow, {
-    kind: "agent",
-    sessionId: "cancelled-close",
-    point: { x: 1, y: 2 },
-  });
+  const resultPromise = service.showContextMenu(
+    {} as BrowserWindow,
+    {
+      kind: "agent",
+      sessionId: "cancelled-close",
+      point: { x: 1, y: 2 },
+    },
+    false,
+  );
   invokeMenuItem(harness.getTemplate()[0]!);
   assert.deepEqual(await resultPromise, {
     status: "dismissed",
@@ -259,10 +322,15 @@ test("Session Monitor context menuのSession IDをコピーは対象IDだけをc
       writeText(value) {
         copiedTexts.push(value);
       },
+      setSessionPinned: ignorePin,
       buildMenu: harness.buildMenu,
     });
 
-    const resultPromise = service.showContextMenu({} as BrowserWindow, request);
+    const resultPromise = service.showContextMenu(
+      {} as BrowserWindow,
+      request,
+      false,
+    );
     const copyItem = harness
       .getTemplate()
       .find((item) => item.label === "Copy Session ID");
@@ -294,13 +362,18 @@ test("Session Monitor context menuのSession IDをコピーは対象IDだけをc
         copyAttempts += 1;
         throw new Error("clipboard unavailable");
       },
+      setSessionPinned: ignorePin,
       buildMenu: harness.buildMenu,
     });
-    const resultPromise = service.showContextMenu({} as BrowserWindow, {
-      kind,
-      sessionId: `${kind}-copy-failed`,
-      point: { x: 5, y: 6 },
-    });
+    const resultPromise = service.showContextMenu(
+      {} as BrowserWindow,
+      {
+        kind,
+        sessionId: `${kind}-copy-failed`,
+        point: { x: 5, y: 6 },
+      },
+      false,
+    );
     const copyItem = harness
       .getTemplate()
       .find((item) => item.label === "Copy Session ID");
@@ -349,13 +422,18 @@ test("Session Monitorは選択時の更新済みタイトル全文を一度だ�
     writeText: (value) => {
       copied.push(value);
     },
+    setSessionPinned: ignorePin,
     buildMenu: harness.buildMenu,
   });
-  const result = service.showContextMenu({} as BrowserWindow, {
-    kind: "agent",
-    sessionId: "title-target",
-    point: { x: 12, y: 34 },
-  });
+  const result = service.showContextMenu(
+    {} as BrowserWindow,
+    {
+      kind: "agent",
+      sessionId: "title-target",
+      point: { x: 12, y: 34 },
+    },
+    false,
+  );
   assert.deepEqual(reads, []);
   title = `更新済みタイトル ${"省略されても全文をコピー / ".repeat(30)}末尾`;
   const copyItem = harness
@@ -401,13 +479,18 @@ test("Session Monitorはタイトル取得とコピーの失敗を成功扱い�
         written.push(value);
         throw new Error("clipboard unavailable");
       },
+      setSessionPinned: ignorePin,
       buildMenu: harness.buildMenu,
     });
-    const result = service.showContextMenu({} as BrowserWindow, {
-      kind: "agent",
-      sessionId: "failed-title",
-      point: { x: 0, y: 0 },
-    });
+    const result = service.showContextMenu(
+      {} as BrowserWindow,
+      {
+        kind: "agent",
+        sessionId: "failed-title",
+        point: { x: 0, y: 0 },
+      },
+      false,
+    );
     invokeMenuItem(
       harness
         .getTemplate()

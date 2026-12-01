@@ -150,7 +150,7 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - 全分類で同じSessionカードの描画・状態icon・Main／Auxiliary識別・展開・context menuを共有する。親行はMain状態icon、24pxのCharacter avatar、通常weightのSession titleをまとめる。workspaceの副行や状態文字、provider / command / transcriptは常設しない。親titleとAuxiliary previewは既存の省略表示規則を使う
   - 分類幅320px以下では共通カードのAuxiliary開閉欄を親identityの次行へ回し、カード幅いっぱいに配置する。文字・avatarを縮小せず、Auxiliaryの状態と操作を保持する。Coordinationの初回取得と背景再取得を区別し、取得済み一覧は背景更新中に読込行で押し下げず、busy状態を通知する。取得成功の0件と失敗を区別し、失敗時も直前の成功snapshotを保持する
   - 通常の親titleは親Window、Coordinationの親titleは相談への移動を行う。disclosureでAuxiliary一覧を展開し、展開行のクリックはstable Auxiliary IDを指定して同じ親Window内の対象を選択する
-  - 親行の右クリック、またはfocus中のShift+F10／Context Menu keyで共通のnative menuを開く。`Copy Session ID`は親Session ID、`Copy Session Title`は選択時に取得した現在のタイトル全文をコピーする。表示の省略はコピー内容へ適用せず、取得・コピー失敗はMonitor内へ表示する。Homeと独立Monitorで同じ操作を使う。`Close`はWindowがあれば通常どおり閉じ、なければMonitorの一覧からだけ外す。Sessionと実行中のTurnは残り、同じ実行の更新では一覧に戻らない
+  - 親行の右クリック、またはfocus中のShift+F10／Context Menu keyでメニューを開き、Pin、Close、コピーを操作する。`Close`はWindowがなければMonitorの一覧からだけ外し、Sessionと実行中のTurnは残す
   - Main／Auxiliaryの新しい終了結果は、未読の間だけMain title、Aux状態集約、対象Auxiliary previewを青で示す。実行状態とは分け、件数ラベル・未読dot・未読による並べ替えは追加しない。成功・失敗・取消の結果を対象とし、OS通知の設定や配送とは独立する
   - 対象Session Windowがfocus中で、その会話の保存済み最新結果が表示領域内に見えていると自動で既読にする。本文なしの結果は失敗理由、または取得済みDetailsの展開表示で判定し、Detailsの読込中・取得失敗だけでは既読にしない。Windowの単なる表示・最前面固定、過去履歴・別会話の閲覧、Auxiliary一覧の展開だけでは既読にしない。Main／Auxiliaryを独立に扱い、古い結果の既読要求で新しい結果を既読にしない
   - 既読・未読はMain Processのメモリだけで共有し、アプリ再起動やDB切替・初期化でリセットする。過去の結果から未読を復元せず、新たに保存された終了結果から追跡する
