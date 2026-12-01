@@ -1401,7 +1401,7 @@ function ReviewControls({
     "already-included": ["Changes Already Included", "Close PR"],
     unavailable: [
       "Git Status Unavailable",
-      mergeWorktreePath ? "Run git status · Refresh" : "Refresh",
+      mergeWorktreePath ? "Run git status, then Refresh" : "Refresh",
     ],
   }[mergeState];
   return (

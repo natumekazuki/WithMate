@@ -507,7 +507,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     assert.equal(button("Merge").disabled, true);
     assert.match(
       first.textContent ?? "",
-      /Git Status Unavailable.*Run git status.*Refresh/,
+      /Git Status Unavailable.*Run git status, then Refresh/,
     );
     detail.mergeAvailability = undefined;
     await act(async () => listeners.forEach((listener) => listener()));
