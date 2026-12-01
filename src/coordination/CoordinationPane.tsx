@@ -77,6 +77,8 @@ export function CoordinationPane({
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [attachingAnswer, setAttachingAnswer] = useState(false);
+  const [attachmentTarget, setAttachmentTarget] =
+    useState<HTMLDivElement | null>(null);
   const [originError, setOriginError] = useState<{
     id: string;
     message: string;
@@ -636,12 +638,16 @@ export function CoordinationPane({
                 value={draft.body}
                 disabled={!active || buttonsDisabled}
                 sessionId={attachmentSessionId}
-                attachmentTarget={null}
+                attachmentTarget={attachmentTarget}
                 onChange={(body) => updateDraft({ body, editing: true })}
                 onBusyChange={setAttachingAnswer}
                 onSubmit={submitAnswer}
               />
               <div className="coordination-answer-actions">
+                <div
+                  className="question-answer-attachment-actions"
+                  ref={setAttachmentTarget}
+                />
                 {latestUserAnswer ? (
                   <button
                     type="button"
