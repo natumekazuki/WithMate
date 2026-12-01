@@ -499,6 +499,16 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       /Unresolved Conflicts.*Resolve or Abort in Git/,
     );
     assert.ok(first.querySelector("button[aria-label='Target Worktree']"));
+    detail.mergeAvailability = {
+      state: "unavailable",
+      worktreePath: "C:/fixture/checkout",
+    };
+    await act(async () => listeners.forEach((listener) => listener()));
+    assert.equal(button("Merge").disabled, true);
+    assert.match(
+      first.textContent ?? "",
+      /Git Status Unavailable.*Run git status.*Refresh/,
+    );
     detail.mergeAvailability = undefined;
     await act(async () => listeners.forEach((listener) => listener()));
     assert.equal(button("Merge").disabled, true);

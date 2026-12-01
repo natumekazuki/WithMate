@@ -1386,6 +1386,9 @@ function ReviewControls({
   const mergeState = detailFailed
     ? "unavailable"
     : (pr.mergeAvailability?.state ?? "unavailable");
+  const mergeWorktreePath = detailFailed
+    ? undefined
+    : pr.mergeAvailability?.worktreePath;
   const mergeIssue = {
     ready: null,
     conflict: ["Unresolved Conflicts", "Resolve or Abort in Git"],
@@ -1396,7 +1399,10 @@ function ReviewControls({
     "worktree-unavailable": ["Worktree Unavailable", "Check Worktrees in Git"],
     "target-changed": ["Target Branch Has Changed", "Refresh"],
     "already-included": ["Changes Already Included", "Close PR"],
-    unavailable: ["Git Status Unavailable", "Refresh"],
+    unavailable: [
+      "Git Status Unavailable",
+      mergeWorktreePath ? "Run git status · Refresh" : "Refresh",
+    ],
   }[mergeState];
   return (
     <div
@@ -1456,10 +1462,10 @@ function ReviewControls({
           <span className="local-pr-warning" role="status">
             {mergeIssue[0]} · {mergeIssue[1]}
           </span>
-          {!detailFailed && pr.mergeAvailability?.worktreePath && (
+          {mergeWorktreePath && (
             <ErrorDetailsButton
               label="Target Worktree"
-              message={pr.mergeAvailability.worktreePath}
+              message={mergeWorktreePath}
             />
           )}
         </>
