@@ -1,67 +1,20 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
 import test from "node:test";
-import { runInNewContext } from "node:vm";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { getSessionIncarnationId } from "../../src-shared/session/session-state.js";
 import type { ConversationThread } from "../../src-shared/session/conversation-threads.js";
+import {
+  createSessionWindowDom,
+  loadBenchmarkWindowApi,
+  loadSessionWindowApp,
+} from "../support/session-window-fixture.js";
 
 /** 通常の予約と失敗再送の予約を用意し、必要に応じて Main の相手枠を追加して実画面を開く。 */
 async function mount(withPeers = false) {
-  const dom = new JSDOM("<!doctype html><div id='root'></div>", {
-    url: "http://withmate.test/session.html?sessionId=benchmark-main",
-    pretendToBeVisual: true,
-  });
-  const globals = {
-    window: dom.window,
-    document: dom.window.document,
-    navigator: dom.window.navigator,
-    HTMLElement: dom.window.HTMLElement,
-    HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
-    localStorage: dom.window.localStorage,
-    IS_REACT_ACT_ENVIRONMENT: true,
-    /** 描画フレームをタイマーで代替し、コールバックに現在時刻を渡す。 */
-    requestAnimationFrame: (callback: FrameRequestCallback) =>
-      setTimeout(() => callback(performance.now()), 0),
-    /** フレームの取り消しを、予約したタイマーの解除に対応させる。 */
-    cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) =>
-      clearTimeout(id),
-    ResizeObserver: class {
-      /** 実測値を通知せず、サイズ監視の登録だけを受け付ける。 */ observe() {}
-      /** サイズ監視の後処理を受け付ける。登録状態は持たない。 */ disconnect() {}
-      /** サイズ監視からの個別解除を副作用なしで受け付ける。 */ unobserve() {}
-    },
-    IntersectionObserver: class {
-      /** 交差状態を計算せず、可視性の監視登録を受け付ける。 */ observe() {}
-      /** 可視性監視の後処理を受け付ける。登録状態は持たない。 */ disconnect() {}
-      /** 可視性監視からの個別解除を副作用なしで受け付ける。 */ unobserve() {}
-    },
-  };
-  const originals = new Map(
-    Object.keys(globals).map((key) => [
-      key,
-      Object.getOwnPropertyDescriptor(globalThis, key),
-    ]),
-  );
-  for (const [key, value] of Object.entries(globals))
-    Object.defineProperty(globalThis, key, {
-      configurable: true,
-      writable: true,
-      value,
-    });
-  Object.defineProperty(dom.window, "matchMedia", {
-    /** メディアクエリを非一致に固定し、条件変化に左右されない表示を作る。 */ value:
-      () => ({
-        matches: false,
-        /** メディアクエリの変化通知は配信せず、登録だけを受け付ける。 */ addEventListener() {},
-        /** 保存していないメディアクエリのリスナーを副作用なく解除した扱いにする。 */ removeEventListener() {},
-      }),
-  });
+  const { dom, closeDom } = createSessionWindowDom("http");
   Object.defineProperty(dom.window.HTMLElement.prototype, "scrollIntoView", {
     /** スクロール位置を検査しないため、履歴行へのスクロール要求をそのまま受け流す。 */ value() {},
   });
@@ -79,29 +32,7 @@ async function mount(withPeers = false) {
   dom.window.alert = (message) => {
     throw new Error(String(message));
   };
-  let api!: WithMateWindowApi;
-  runInNewContext(
-    readFileSync(
-      new URL(
-        "../../scripts/benchmarks/benchmark-composer-input-preload.cjs",
-        import.meta.url,
-      ),
-      "utf8",
-    ),
-    {
-      /** Electron の contextBridge だけを模した依存で、検証用 preload を VM に読み込む。 */
-      require: () => ({
-        contextBridge: {
-          /** preload が公開する API を取得し、予約や会話枠の差し替えを接続する。 */ exposeInMainWorld:
-            (_key: string, value: WithMateWindowApi) => {
-              api = value;
-            },
-        },
-      }),
-      process: { argv: ["--benchmark-auxiliary-count=1"] },
-      Buffer,
-    },
-  );
+  const api = loadBenchmarkWindowApi(["--benchmark-auxiliary-count=1"]);
   const main = (await api.getSession("benchmark-main"))!;
   if (withPeers) main.incarnationId = "benchmark-main-incarnation";
   const auxiliary = (await api.listAuxiliarySessions(main.id))[0];
@@ -316,21 +247,7 @@ async function mount(withPeers = false) {
   api.listSessionFileRoots = async () => [];
   Object.defineProperty(dom.window, "withmate", { value: api });
   const { createRoot } = await import("react-dom/client");
-  const css = registerHooks({
-    /** Node が解釈しない CSS を空モジュールで代用し、実際の画面コンポーネントを読み込む。 */ load(
-      url,
-      context,
-      next,
-    ) {
-      return url.endsWith(".css")
-        ? { format: "module", shortCircuit: true, source: "" }
-        : next(url, context);
-    },
-  });
-  const { default: App } =
-    await import("../../src/app/SessionWindowApp.js").finally(() =>
-      css.deregister(),
-    );
+  const App = await loadSessionWindowApp();
   const root = createRoot(dom.window.document.getElementById("root")!);
   await act(async () => {
     root.render(<App />);
@@ -448,11 +365,7 @@ async function mount(withPeers = false) {
       await act(async () => {
         root.unmount();
       });
-      dom.window.close();
-      for (const [key, descriptor] of originals) {
-        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-        else Reflect.deleteProperty(globalThis, key);
-      }
+      closeDom();
     },
   };
 }

@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
 import test from "node:test";
-import { runInNewContext } from "node:vm";
 import React, { act } from "react";
-import { JSDOM } from "jsdom";
-import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
+import {
+  createSessionWindowDom,
+  loadBenchmarkWindowApi,
+  loadSessionWindowApp,
+} from "../support/session-window-fixture.js";
 
 // @test-value v2
 // kind = "contract"
@@ -24,54 +24,7 @@ test(
   "Main/AuxiliaryのResendとEditは前回依頼とdraftのownerを維持する",
   { timeout: 10000 },
   async () => {
-    const dom = new JSDOM("<!doctype html><div id='root'></div>", {
-      url: "https://withmate.test/session.html?sessionId=benchmark-main",
-      pretendToBeVisual: true,
-    });
-    const globals = {
-      window: dom.window,
-      document: dom.window.document,
-      navigator: dom.window.navigator,
-      HTMLElement: dom.window.HTMLElement,
-      HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
-      localStorage: dom.window.localStorage,
-      IS_REACT_ACT_ENVIRONMENT: true,
-      /** JSDOM で描画コールバックをタイマーに予約する。 */
-      requestAnimationFrame: (callback: FrameRequestCallback) =>
-        setTimeout(() => callback(performance.now()), 0),
-      /** テストで予約した描画タイマーを取り消す。 */
-      cancelAnimationFrame: (id: ReturnType<typeof setTimeout>) =>
-        clearTimeout(id),
-      ResizeObserver: class {
-        observe /** サイズの変化は通知せず監視登録だけを受け付ける。 */() {}
-        disconnect /** サイズ監視の一括終了を受け付ける。 */() {}
-        unobserve /** 要素単位でのサイズ監視解除を受け付ける。 */() {}
-      },
-      IntersectionObserver: class {
-        observe /** 交差判定を模倣せず監視登録を受け付ける。 */() {}
-        disconnect /** 交差監視の終了を受け付ける。 */() {}
-        unobserve /** 個別要素に対する交差監視解除を受け付ける。 */() {}
-      },
-    };
-    const originals = new Map(
-      Object.keys(globals).map((key) => [
-        key,
-        Object.getOwnPropertyDescriptor(globalThis, key),
-      ]),
-    );
-    for (const [key, value] of Object.entries(globals))
-      Object.defineProperty(globalThis, key, {
-        configurable: true,
-        writable: true,
-        value,
-      });
-    Object.defineProperty(dom.window, "matchMedia", {
-      /** メディアクエリに一致しない画面条件を返す。 */ value: () => ({
-        matches: false,
-        /** 画面条件の変更登録を受けても通知は送らない。 */ addEventListener() {},
-        /** 条件変更の監視解除を受け付ける。 */ removeEventListener() {},
-      }),
-    });
+    const { dom, closeDom } = createSessionWindowDom("https");
     Object.defineProperty(dom.window.HTMLElement.prototype, "scrollIntoView", {
       /** 表示位置へのスクロール要求を実レイアウトなしで受け付ける。 */ value() {},
     });
@@ -83,29 +36,7 @@ test(
       this.open = false;
       this.dispatchEvent(new dom.window.Event("close"));
     };
-    let api!: WithMateWindowApi;
-    runInNewContext(
-      readFileSync(
-        new URL(
-          "../../scripts/benchmarks/benchmark-composer-input-preload.cjs",
-          import.meta.url,
-        ),
-        "utf8",
-      ),
-      {
-        /** ベンチマーク用 preload が使う公開用ブリッジを返す。 */
-        require: () => ({
-          contextBridge: {
-            /** 公開された API を捕捉し、回復と下書き保存の経路を差し替えられるようにする。 */ exposeInMainWorld:
-              (_key: string, value: WithMateWindowApi) => {
-                api = value;
-              },
-          },
-        }),
-        process: { argv: [] },
-        Buffer,
-      },
-    );
+    const api = loadBenchmarkWindowApi();
 
     const getModelCatalog = api.getModelCatalog;
     api.getModelCatalog = async (request) => {
@@ -189,21 +120,7 @@ test(
     });
     Object.defineProperty(dom.window, "withmate", { value: api });
     const { createRoot } = await import("react-dom/client");
-    const cssImports = registerHooks({
-      /** Session 画面に必要な CSS import だけを空のモジュールに差し替える。 */ load(
-        url,
-        context,
-        next,
-      ) {
-        return url.endsWith(".css")
-          ? { format: "module", shortCircuit: true, source: "" }
-          : next(url, context);
-      },
-    });
-    const { default: App } =
-      await import("../../src/app/SessionWindowApp.js").finally(() =>
-        cssImports.deregister(),
-      );
+    const App = await loadSessionWindowApp();
     const container = dom.window.document.getElementById("root")!;
     const root = createRoot(container);
     /** 選択中の会話の Composer 入力欄を取得する。 */
@@ -327,11 +244,7 @@ test(
       await act(async () => {
         root.unmount();
       });
-      dom.window.close();
-      for (const [key, descriptor] of originals) {
-        if (descriptor) Object.defineProperty(globalThis, key, descriptor);
-        else Reflect.deleteProperty(globalThis, key);
-      }
+      closeDom();
     }
   },
 );
