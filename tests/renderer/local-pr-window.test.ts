@@ -34,6 +34,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     /** 閉じたダイアログが検索に残らないよう open 属性を外す。 */
     close(this: HTMLDialogElement) {
       this.removeAttribute("open");
+      this.dispatchEvent(new dom.window.Event("close"));
     },
   });
   const previous = {
@@ -261,6 +262,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         listeners.delete(callback);
       };
     },
+    /** この fixture ではアプリからの詳細指定を受け取らない。 */
+    subscribeOpen: () => () => {},
   };
   const first = dom.window.document.getElementById("first");
   const second = dom.window.document.getElementById("second");
@@ -513,10 +516,12 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       ),
     );
     await act(async () => button("Resubmit Reviewed Changes").click());
+    await act(async () => button("Resubmit").click());
     sourceCommit = "d".repeat(40);
     await act(async () => listeners.forEach((listener) => listener()));
     await act(async () => button("Changes").click());
     await act(async () => button("Submit New Changes").click());
+    await act(async () => button("Resubmit").click());
     assert.deepEqual(submissions, [
       {
         prId: detail.id,

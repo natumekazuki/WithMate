@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { LocalPrWindowApi } from "../../src-shared/local-pr/local-pr-contract.js";
 import {
   LOCAL_PR_CHANGED,
+  LOCAL_PR_OPEN,
   LOCAL_PR_EXECUTE,
   LOCAL_PR_APPROVAL_REVIEW,
   LOCAL_PR_APPROVAL_ACK,
@@ -58,6 +59,12 @@ if (process.argv.includes(LOCAL_PR_APPROVAL_WINDOW_ARG)) {
     cancel: () => sendDecision(false),
   } satisfies LocalPrApprovalWindowApi);
 } else {
+  let pendingPrId: string | undefined;
+  let openListener: ((prId: string) => void) | undefined;
+  ipcRenderer.on(LOCAL_PR_OPEN, (_event, prId: string) => {
+    if (openListener) openListener(prId);
+    else pendingPrId = prId;
+  });
   // 専用ウィンドウでは Session ウィンドウ向けのその他の preload 機能は不要。
   contextBridge.exposeInMainWorld("withmateLocalPr", {
     /** 専用ウィンドウの操作名と入力を、認可と実行を担う Main の IPC へ渡す。 */
@@ -85,6 +92,18 @@ if (process.argv.includes(LOCAL_PR_APPROVAL_WINDOW_ARG)) {
       const onChanged = () => listener();
       ipcRenderer.on(LOCAL_PR_CHANGED, onChanged);
       return () => ipcRenderer.removeListener(LOCAL_PR_CHANGED, onChanged);
+    },
+    /** 読み込み直後の通知も一覧の購読が始まってから一度だけ渡す。 */
+    subscribeOpen(listener) {
+      openListener = listener;
+      if (pendingPrId) {
+        const prId = pendingPrId;
+        pendingPrId = undefined;
+        listener(prId);
+      }
+      return () => {
+        if (openListener === listener) openListener = undefined;
+      };
     },
   } satisfies LocalPrWindowApi);
 }

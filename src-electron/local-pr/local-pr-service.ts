@@ -111,6 +111,7 @@ const operations = new Set<LocalPrCoreOperation>([
   "pr_get",
   "pr_create",
   "pr_submit",
+  "pr_update_description",
   "pr_close",
   "pr_diff",
   "pr_comment",
@@ -514,6 +515,19 @@ export class LocalPrService {
     switch (operation) {
       case "pr_submit":
         return this.submit(ctx, record, input);
+      case "pr_update_description": {
+        requireOpenVersion(record, input.expectedVersion);
+        const current = await readLocalPrBranch(
+          root,
+          record.summary.targetBranch,
+        );
+        const summary = {
+          ...this.touched(record),
+          description: input.description,
+        };
+        await this.save(ctx, record, { summary, approval: record.approval });
+        return detail({ ...record, summary }, current, ctx.origin);
+      }
       case "pr_close": {
         requireOpenVersion(record, input.version);
         const current = await readLocalPrBranch(
@@ -712,6 +726,7 @@ export class LocalPrService {
     await this.pin(ctx, record.summary.id, version);
     const summary = {
       ...record.summary,
+      description: input.description ?? record.summary.description,
       latestVersion: version.version,
       updatedAt: version.submittedAt,
     };

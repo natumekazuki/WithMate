@@ -48,7 +48,9 @@ export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_create:
     "Create a local PR from an exact committed head against a local target branch. Pass its absolute repositoryPath to select a repo independently of the Session worktree.",
   pr_submit:
-    "Submit a new version of a PR from an exact committed head. Compare and review the new version separately.",
+    "Submit a new version of a PR from an exact committed head. Set description to replace the PR description with the new summary and evidence, or omit it to keep the existing description. Compare and review the new version separately.",
+  pr_update_description:
+    "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval.",
   pr_close: "Close an open PR at its expected version without merging it.",
   pr_diff:
     "Read the fixed full or previous-version diff by PR ID and version. The result identifies the repository. Specify a path to read that file's patch.",

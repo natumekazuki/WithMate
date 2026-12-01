@@ -212,6 +212,12 @@ export const localPrAgentInput = {
     ...prId,
     ...submitInput,
     expectedVersion: version,
+    description: z.string().max(20000).optional(),
+  }),
+  pr_update_description: z.strictObject({
+    ...prId,
+    expectedVersion: version,
+    description: z.string().max(20000),
   }),
   pr_close: z.strictObject({ ...prVersion }),
   pr_diff: z.strictObject({
@@ -240,6 +246,7 @@ export const localPrAgentData = {
   pr_get: localPrDetailSchema,
   pr_create: localPrDetailSchema,
   pr_submit: localPrDetailSchema,
+  pr_update_description: localPrDetailSchema,
   pr_close: localPrDetailSchema,
   pr_diff: localPrDiffSchema.extend({ repositoryId: path }),
   pr_comment: localPrCommentSchema,
@@ -282,6 +289,7 @@ export const localPrGuiData = {
   pr_get: guiLocalPrDetailSchema,
   pr_create: guiLocalPrDetailSchema,
   pr_submit: guiLocalPrDetailSchema,
+  pr_update_description: guiLocalPrDetailSchema,
   pr_close: guiLocalPrDetailSchema,
   pr_merge: guiLocalPrDetailSchema,
   approve: guiLocalPrDetailSchema,
@@ -368,4 +376,6 @@ export type LocalPrWindowApi = {
   ): Promise<SessionFileChunkResult>;
   /** 同じウィンドウで表示するPRの変更を購読し、解除関数を返す。 */
   subscribeChanged(listener: () => void): () => void;
+  /** Home や通知が既存の Window に開く PR を購読する。 */
+  subscribeOpen(listener: (prId: string) => void): () => void;
 };

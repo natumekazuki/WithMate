@@ -215,6 +215,7 @@ export default function LocalPrWindowApp({
   const [selected, setSelected] = useState<string | null>(initialPrId);
   const [repositoryFilter, setRepositoryFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [search, setSearch] = useState("");
   const [version, setVersion] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
   const [anchorComment, setAnchorComment] = useState<LocalPrComment | null>(
@@ -244,10 +245,14 @@ export default function LocalPrWindowApp({
     }
   }, [api]);
   const list = useRead("list", listLoad, revision);
+  const query = search.trim().toLowerCase();
   const visibleEntries = list.data?.entries.filter(
     (item) =>
       (!repositoryFilter || item.repositoryId === repositoryFilter) &&
-      (statusFilter === "all" || item.state === statusFilter),
+      (statusFilter === "all" || item.state === statusFilter) &&
+      (!query ||
+        item.title.toLowerCase().includes(query) ||
+        item.id.toLowerCase().includes(query)),
   );
   const repositories = [
     ...new Set(list.data?.entries.map((item) => item.repositoryId) ?? []),
@@ -325,14 +330,21 @@ export default function LocalPrWindowApp({
   );
 
   /** PR を開いたときは最新版を選択し、一覧の表示状態は変えない。 */
-  function selectPr(id: string) {
+  const selectPr = useCallback((id: string) => {
     setCopyStatus("");
     setCreating(false);
     setSelected(id);
     setVersion(null);
     setAnchorComment(null);
     setTab("overview");
-  }
+  }, []);
+  useEffect(
+    () =>
+      api.subscribeOpen((id) => {
+        if (id !== selected) selectPr(id);
+      }),
+    [api, selected, selectPr],
+  );
 
   return (
     <div
@@ -383,6 +395,15 @@ export default function LocalPrWindowApp({
             </button>
           </div>
         </header>
+        <div className="local-pr-list-toolbar local-pr-list-search">
+          <input
+            type="search"
+            aria-label="Search PR Title or ID"
+            placeholder="Search Title or ID"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
         {repositories.length > 0 && (
           <div className="local-pr-list-toolbar local-pr-list-filters">
             <select
@@ -435,7 +456,7 @@ export default function LocalPrWindowApp({
           {!list.loading &&
             !list.error &&
             visibleEntries?.length === 0 &&
-            (repositoryFilter || statusFilter !== "all") && (
+            (query || repositoryFilter || statusFilter !== "all") && (
               <p role="status">No Matching Pull Requests</p>
             )}
         </div>
@@ -579,6 +600,7 @@ export default function LocalPrWindowApp({
                     revision={revision}
                     run={run}
                     busy={busy || detail.loading || !!detail.error}
+                    failure={failure}
                     onSelectVersion={(selectedVersion) => {
                       setAnchorComment(null);
                       setVersion(selectedVersion);
@@ -612,6 +634,7 @@ export default function LocalPrWindowApp({
                     version={currentVersion.version}
                     revision={revision}
                     run={run}
+                    failure={failure}
                     busy={busy || detail.loading || !!detail.error}
                     openAnchor={(comment) => {
                       setAnchorComment(comment);
@@ -748,8 +771,10 @@ function Changes({
     getScrollElement: () => codeRef.current,
     /** 差分行の描画前に用いる1行の高さの見積もり。 */
     estimateSize: () => 19,
+    anchorTo: "end",
     overscan: 20,
   });
+  const visibleRows = virtualRows.getVirtualItems();
   useLayoutEffect(() => {
     if (codeRef.current) codeRef.current.scrollTop = 0;
   }, [pr.id, version, mode, path]);
@@ -1071,80 +1096,98 @@ function Changes({
             )}
             <div
               ref={codeRef}
-              className={`local-pr-code${view === "split" ? " is-split" : ""}`}
+              className="local-pr-code"
               tabIndex={0}
               aria-label={`Diff for ${path}`}
+              onKeyDown={(event) => {
+                if (event.target !== event.currentTarget || event.key !== "End")
+                  return;
+                event.preventDefault();
+                virtualRows.scrollToEnd();
+              }}
             >
               <div
                 className="local-pr-code-body"
                 style={{ height: virtualRows.getTotalSize() }}
               >
-                {virtualRows.getVirtualItems().map((item) => {
-                  const row = rows[item.index];
-                  if ("text" in row)
+                <div
+                  className="local-pr-code-rows"
+                  style={{ top: visibleRows[0]?.start ?? 0 }}
+                >
+                  {visibleRows.map((item) => {
+                    const row = rows[item.index];
+                    if ("text" in row)
+                      return (
+                        <div
+                          key={item.key}
+                          data-index={item.index}
+                          ref={virtualRows.measureElement}
+                          className={`local-pr-code-row local-pr-row-${row.kind}`}
+                        >
+                          <span className="local-pr-code-metadata">
+                            {row.text}
+                          </span>
+                        </div>
+                      );
+                    const anchor = selectedRange ?? initialComment?.anchor;
+                    const line =
+                      anchor?.side === "before"
+                        ? row.leftNumber
+                        : row.rightNumber;
+                    const matched =
+                      anchor &&
+                      anchor.startLine !== null &&
+                      anchor.endLine !== null &&
+                      anchor.path === path &&
+                      anchor.mode === mode &&
+                      line !== undefined &&
+                      line >= anchor.startLine &&
+                      line <= anchor.endLine;
                     return (
                       <div
                         key={item.key}
                         data-index={item.index}
                         ref={virtualRows.measureElement}
-                        className={`local-pr-code-row local-pr-row-${row.kind}`}
-                        style={{ transform: `translateY(${item.start}px)` }}
+                        data-anchor-start={
+                          matched && line === anchor?.startLine
+                            ? "true"
+                            : undefined
+                        }
+                        className={`local-pr-code-row${view === "split" ? " local-pr-split-row" : ` local-pr-row-${row.kind}`}${matched && view === "unified" ? " local-pr-row-anchor" : ""}`}
                       >
-                        <span className="local-pr-code-metadata">
-                          {row.text}
-                        </span>
+                        {view === "split" ? (
+                          <>
+                            {renderSplitSide(
+                              row,
+                              "before",
+                              !!matched && anchor?.side === "before",
+                            )}
+                            {renderSplitSide(
+                              row,
+                              "after",
+                              !!matched && anchor?.side === "after",
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            {renderLineNumber(row, "before")}
+                            {renderLineNumber(row, "after")}
+                            <pre className="local-pr-unified-text">
+                              <span>
+                                {row.kind === "add"
+                                  ? "+"
+                                  : row.kind === "delete"
+                                    ? "−"
+                                    : " "}{" "}
+                              </span>
+                              <span>{row.rightText ?? row.leftText ?? ""}</span>
+                            </pre>
+                          </>
+                        )}
                       </div>
                     );
-                  const anchor = selectedRange ?? initialComment?.anchor;
-                  const line =
-                    anchor?.side === "before"
-                      ? row.leftNumber
-                      : row.rightNumber;
-                  const matched =
-                    anchor &&
-                    anchor.startLine !== null &&
-                    anchor.endLine !== null &&
-                    anchor.path === path &&
-                    anchor.mode === mode &&
-                    line !== undefined &&
-                    line >= anchor.startLine &&
-                    line <= anchor.endLine;
-                  return (
-                    <div
-                      key={item.key}
-                      data-index={item.index}
-                      ref={virtualRows.measureElement}
-                      data-anchor-start={
-                        matched && line === anchor?.startLine
-                          ? "true"
-                          : undefined
-                      }
-                      className={`local-pr-code-row${view === "split" ? " local-pr-split-row" : ` local-pr-row-${row.kind}`}${matched && view === "unified" ? " local-pr-row-anchor" : ""}`}
-                      style={{ transform: `translateY(${item.start}px)` }}
-                    >
-                      {view === "split" ? (
-                        <>
-                          {renderSplitSide(
-                            row,
-                            "before",
-                            !!matched && anchor?.side === "before",
-                          )}
-                          {renderSplitSide(
-                            row,
-                            "after",
-                            !!matched && anchor?.side === "after",
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          {renderLineNumber(row, "before")}
-                          {renderLineNumber(row, "after")}
-                          <pre>{`${row.kind === "add" ? "+" : row.kind === "delete" ? "−" : " "} ${row.rightText ?? row.leftText ?? ""}`}</pre>
-                        </>
-                      )}
-                    </div>
-                  );
-                })}
+                  })}
+                </div>
               </div>
               {patch.data && patch.data.patch === null && (
                 <p>Patch unavailable for this file.</p>
@@ -1323,6 +1366,7 @@ function ReviewControls({
   revision,
   run,
   busy,
+  failure,
   onSelectVersion,
   onSubmitted,
 }: {
@@ -1332,10 +1376,13 @@ function ReviewControls({
   revision: number;
   run: Run;
   busy: boolean;
+  failure: Failure | null;
   onSelectVersion: (version: number) => void;
   onSubmitted: () => void;
 }) {
   const open = pr.state === "open";
+  const [resubmission, setResubmission] =
+    useState<LocalPrInput<"pr_submit"> | null>(null);
   const [confirmClose, setConfirmClose] = useState(false);
   const confirmationButton = useRef<HTMLButtonElement>(null);
   const triggerButton = useRef<HTMLButtonElement | null>(null);
@@ -1434,7 +1481,7 @@ function ReviewControls({
         </ActionButton>
       )}
       {open && targetChanged && latest && (
-        <ActionButton
+        <button
           className="local-pr-primary"
           title={`Resubmit v${latest.version} for ${branchName(pr.targetBranch)}`}
           disabled={
@@ -1444,42 +1491,56 @@ function ReviewControls({
             !target ||
             target.commit !== pr.currentTargetCommit
           }
-          onAction={() =>
-            target
-              ? run("pr_submit", {
-                  prId: pr.id,
-                  expectedVersion: latest.version,
-                  headCommit: latest.headCommit,
-                  expectedTargetCommit: target.commit,
-                }).then((saved) => {
-                  if (saved) onSubmitted();
-                })
-              : undefined
-          }
+          onClick={() => {
+            if (target)
+              setResubmission({
+                prId: pr.id,
+                expectedVersion: latest.version,
+                headCommit: latest.headCommit,
+                expectedTargetCommit: target.commit,
+              });
+          }}
         >
           {selectedLatest
             ? "Resubmit Reviewed Changes"
             : `Resubmit v${latest.version}`}
-        </ActionButton>
+        </button>
       )}
       {open && sourceChanged && latest && (
-        <ActionButton
+        <button
           disabled={busy || branches.loading || !!branches.error || !target}
-          onAction={() =>
-            target && source
-              ? run("pr_submit", {
-                  prId: pr.id,
-                  expectedVersion: latest.version,
-                  headCommit: source.commit,
-                  expectedTargetCommit: target.commit,
-                }).then((saved) => {
-                  if (saved) onSubmitted();
-                })
-              : undefined
-          }
+          onClick={() => {
+            if (target && source)
+              setResubmission({
+                prId: pr.id,
+                expectedVersion: latest.version,
+                headCommit: source.commit,
+                expectedTargetCommit: target.commit,
+              });
+          }}
         >
           Submit New Changes
-        </ActionButton>
+        </button>
+      )}
+      {resubmission && (
+        <DescriptionDialog
+          api={api}
+          prId={pr.id}
+          description={pr.description}
+          title="Resubmit Pull Request"
+          action="Resubmit"
+          busy={busy}
+          failure={failure}
+          onClose={() => setResubmission(null)}
+          onSave={async (text, original) => {
+            const saved = await run("pr_submit", {
+              ...resubmission,
+              ...(text !== original ? { description: text } : {}),
+            });
+            if (saved) onSubmitted();
+            return !!saved;
+          }}
+        />
       )}
       {open && (
         <ReadState
@@ -1604,6 +1665,86 @@ function ReviewControls({
   );
 }
 
+/** PR の説明を変更し、保存が失敗した場合は編集中の内容を保持する。 */
+function DescriptionDialog({
+  api,
+  prId,
+  description,
+  title,
+  action,
+  busy,
+  failure,
+  onClose,
+  onSave,
+}: {
+  api: LocalPrWindowApi;
+  prId: string;
+  description: string;
+  title: string;
+  action: string;
+  busy: boolean;
+  failure: Failure | null;
+  onClose: () => void;
+  onSave: (text: string, original: string) => Promise<boolean>;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [original] = useState(description);
+  const [text, setText] = useState(description);
+  const [attaching, setAttaching] = useState(false);
+  const [attempted, setAttempted] = useState(false);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="local-pr-description-dialog"
+      aria-labelledby="local-pr-description-dialog-title"
+      onClose={onClose}
+      onCancel={(event) => {
+        if (busy || attaching) event.preventDefault();
+      }}
+    >
+      <h3 id="local-pr-description-dialog-title">{title}</h3>
+      <Suspense fallback={<LoadingIndicator inline label="Loading Editor" />}>
+        <LocalPrDescriptionEditor
+          api={api}
+          prId={prId}
+          text={text}
+          onChange={setText}
+          disabled={busy}
+          onAttachmentBusy={setAttaching}
+        />
+      </Suspense>
+      {attempted && failure && (
+        <p className="local-pr-warning" role="alert">
+          {failure.message}
+        </p>
+      )}
+      <div className="local-pr-actions">
+        <button
+          type="button"
+          disabled={busy || attaching}
+          onClick={() => dialog.current?.close()}
+        >
+          Cancel
+        </button>
+        <ActionButton
+          className="local-pr-primary"
+          disabled={busy || attaching}
+          onAction={async () => {
+            setAttempted(true);
+            if (await onSave(text, original)) dialog.current?.close();
+          }}
+        >
+          {action}
+        </ActionButton>
+      </div>
+    </dialog>
+  );
+}
+
 /** 概要では PR 本文と選択版の会話を全幅で読めるようにする。 */
 function Overview({
   api,
@@ -1611,6 +1752,7 @@ function Overview({
   version,
   revision,
   run,
+  failure,
   busy,
   openAnchor,
 }: {
@@ -1619,15 +1761,56 @@ function Overview({
   version: number;
   revision: number;
   run: Run;
+  failure: Failure | null;
   busy: boolean;
   openAnchor: (comment: LocalPrComment) => void;
 }) {
+  const [editing, setEditing] = useState<{
+    version: number;
+    description: string;
+  } | null>(null);
   return (
     <div className="local-pr-scroll">
       <section aria-labelledby="local-pr-description-title">
         <div className="local-pr-section-heading">
           <h3 id="local-pr-description-title">Description</h3>
+          {pr.state === "open" && (
+            <div className="local-pr-actions">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  setEditing({
+                    version: pr.latestVersion,
+                    description: pr.description,
+                  })
+                }
+              >
+                Edit Description
+              </button>
+            </div>
+          )}
         </div>
+        {editing && (
+          <DescriptionDialog
+            api={api}
+            prId={pr.id}
+            description={editing.description}
+            title="Edit Description"
+            action="Save"
+            busy={busy}
+            failure={failure}
+            onClose={() => setEditing(null)}
+            onSave={async (text, original) =>
+              text === original ||
+              !!(await run("pr_update_description", {
+                prId: pr.id,
+                expectedVersion: editing.version,
+                description: text,
+              }))
+            }
+          />
+        )}
         {pr.description.trim() && (
           <Suspense fallback={<LoadingIndicator inline label="Loading" />}>
             <LocalPrDescription
