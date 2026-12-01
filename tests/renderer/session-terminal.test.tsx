@@ -15,7 +15,7 @@ import {
 
 // @test-value v2
 // kind = "contract"
-// claim = "WindowsのCtrl+VとCtrl+Shift+VはClipboardを一度貼り付け、Ctrl+Cは選択時だけコピーし、非WindowsのCtrl+Vは制御入力を維持する"
+// claim = "Windowsの貼り付けと端末のコピーを制御入力から分離し、選択コピー後は次のCtrl+Cを割り込みとして送る"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/772; docs/design/desktop-ui.md: 組み込みTerminalの入力とコピー" }
 // fault = "WindowsのCtrl+VでClipboardではなく制御文字を送る、貼り付けを重複する、bracketed pasteを失う、コピー時もPTYへ送る、または非Windowsの制御入力を横取りする"
 // observable = "Clipboardの読取回数とコピー内容、writeTerminalInputの引数と回数、keydown.defaultPrevented、貼り付け失敗のalert"
@@ -82,6 +82,7 @@ it("端末のClipboard操作とシェルへの制御入力を分離する", asyn
     value: "Win32",
   });
   const copies: string[] = [];
+  let failNextCopy = false;
   let reads = 0;
   let clipboardError: Error | undefined;
   const clipboardText = "paste 日本語";
@@ -89,6 +90,10 @@ it("端末のClipboard操作とシェルへの制御入力を分離する", asyn
     value: {
       /** システムの Clipboard を使わず、選択コピーが渡した文字列を記録する。 */
       writeText: async (text: string) => {
+        if (failNextCopy) {
+          failNextCopy = false;
+          throw new Error("Clipboard unavailable");
+        }
         copies.push(text);
       },
       /** 貼り付け1回あたりの読取を数え、指定時はクリップボード障害を発生させる。 */
@@ -169,9 +174,8 @@ it("端末のClipboard操作とシェルへの制御入力を分離する", asyn
     );
     assert.ok(input);
     input.focus();
-    for (const shiftKey of [false, true]) {
-      terminal.select(7, 0, 8);
-      assert.equal(terminal.getSelection(), "選択文字");
+    /** 端末へコピーキーを送り、既定動作の抑止と入力配送を確認できるようにする。 */
+    const pressCopy = async (shiftKey = false) => {
       const keydown = new dom.window.KeyboardEvent("keydown", {
         key: shiftKey ? "C" : "c",
         code: "KeyC",
@@ -194,25 +198,36 @@ it("端末のClipboard操作とシェルへの制御入力を分離する", asyn
           }),
         );
       });
-      assert.equal(keydown.defaultPrevented, true);
-      assert.deepEqual(writes, []);
-    }
+      return keydown;
+    };
+
+    terminal.select(7, 0, 8);
+    assert.equal((await pressCopy(true)).defaultPrevented, true);
+    assert.deepEqual(copies, ["選択文字"]);
+    assert.deepEqual(writes, []);
+
+    failNextCopy = true;
+    assert.equal((await pressCopy()).defaultPrevented, true);
+    assert.equal(terminal.getSelection(), "選択文字");
+    assert.deepEqual(copies, ["選択文字"]);
+    assert.deepEqual(writes, []);
+    assert.match(
+      dom.window.document.querySelector('[role="alert"]')?.textContent ?? "",
+      /Copy failed:.*Clipboard unavailable/,
+    );
+
+    assert.equal((await pressCopy()).defaultPrevented, true);
+    assert.equal(terminal.hasSelection(), false);
+    assert.deepEqual(copies, ["選択文字", "選択文字"]);
+    assert.deepEqual(writes, []);
+
+    await pressCopy();
+    assert.deepEqual(writes, [{ terminalId, data: "\u0003" }]);
     assert.deepEqual(copies, ["選択文字", "選択文字"]);
 
-    terminal.clearSelection();
-    await act(async () => {
-      input.dispatchEvent(
-        new dom.window.KeyboardEvent("keydown", {
-          key: "c",
-          code: "KeyC",
-          keyCode: 67,
-          ctrlKey: true,
-          bubbles: true,
-          cancelable: true,
-        }),
-      );
-    });
-    assert.deepEqual(writes, [{ terminalId, data: "\u0003" }]);
+    writes.length = 0;
+    assert.equal((await pressCopy(true)).defaultPrevented, true);
+    assert.deepEqual(writes, []);
     assert.deepEqual(copies, ["選択文字", "選択文字"]);
 
     /** Shift の有無を指定して貼り付けキーを発火し、既定動作を抑止したか調べるため keydown を返す。 */
