@@ -94,7 +94,7 @@ function createSession(options?: {
   reasoningEffort?: ModelReasoningEffort;
   approvalMode?: "never" | "on-request" | "untrusted";
   codexSandboxMode?: "read-only" | "workspace-write" | "danger-full-access";
-  codexSpeed?: "standard" | "fast";
+  codexSpeed?: "standard" | "fast" | "ultrafast";
   codexReviewer?: "user" | "auto-review";
   allowedAdditionalDirectories?: string[];
 }) {
@@ -2682,6 +2682,10 @@ it("foregroundは保存thread resumeとnative設定、履歴結果を維持す�
     );
     assert.equal(freshResult.threadId, "thread-1");
     assert.equal(freshResult.assistantText, "fresh");
+    const freshStart = fresh.calls.find((call) => call.method === "turn/start")!
+      .params as Record<string, unknown>;
+    assert.equal(freshStart.serviceTier, "default");
+    assert.equal(Object.hasOwn(freshStart, "serviceTierForTurn"), false);
     assert.equal(fresh.closed, true);
     const transport = new FakeTransport();
     transport.events = [
@@ -2714,6 +2718,7 @@ it("foregroundは保存thread resumeとnative設定、履歴結果を維持す�
     const start = transport.calls.find((call) => call.method === "turn/start")!
       .params as Record<string, any>;
     assert.equal(start.serviceTier, "fast");
+    assert.equal(Object.hasOwn(start, "serviceTierForTurn"), false);
     assert.equal(start.approvalsReviewer, "auto_review");
     assert.equal(start.sandboxPolicy.networkAccess, true);
     assert.deepEqual(start.sandboxPolicy.writableRoots, [
@@ -2731,6 +2736,31 @@ it("foregroundは保存thread resumeとnative設定、履歴結果を維持す�
     assert.equal(result.assistantText, "done");
     assert.equal(result.threadId, "thread-1");
     assert.equal(transport.closed, true);
+    const ultrafast = new FakeTransport();
+    ultrafast.events = [completed([message("answer", "ultrafast")])];
+    input.executionOptions = {
+      ...input.executionOptions,
+      model: "gpt-6.2-sol",
+      reasoningEffort: "medium",
+      codexSpeed: "ultrafast",
+    };
+    const ultrafastResult = await new CodexAdapter(undefined, {
+      /** UltraFast の指定が再開リクエストに混ざらないことを観測する。 */
+      createTransport: () => ultrafast,
+    }).runSessionTurn(input);
+    const ultraResume = ultrafast.calls.find(
+      ({ method }) => method === "thread/resume",
+    )!.params as { config: object };
+    assert.equal(Object.hasOwn(ultraResume, "serviceTier"), false);
+    assert.equal(Object.hasOwn(ultraResume.config, "service_tier"), false);
+    const ultraStart = ultrafast.calls.find(
+      ({ method }) => method === "turn/start",
+    )!.params as Record<string, unknown>;
+    assert.equal(ultraStart.serviceTierForTurn, "ultrafast");
+    assert.equal(Object.hasOwn(ultraStart, "serviceTier"), false);
+    assert.equal(ultraStart.model, "gpt-6.2-sol");
+    assert.equal(ultraStart.effort, "medium");
+    assert.equal(ultrafastResult.assistantText, "ultrafast");
     for (const reasoningEffort of ["max", "ultra"] as const) {
       const updated = new FakeTransport();
       updated.events = [completed([message("answer", "updated")])];

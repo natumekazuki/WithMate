@@ -40,7 +40,7 @@ export type SessionExecutionOptions = Readonly<{
 
 /** メッセージごとに公開指定できる項目。保存済みの権限は宛先側から取得する。 */
 export type SessionMessageExecutionOptions = Partial<
-  Pick<SessionExecutionOptions, "model" | "reasoningEffort">
+  Pick<SessionExecutionOptions, "model" | "reasoningEffort" | "codexSpeed">
 >;
 
 /** 保存済みSessionから実行に必要な値だけを取り出し、受付後の書き換えを防ぐ。 */
@@ -97,6 +97,9 @@ export function validateSessionExecutionOptions(
   }
   if (!CODEX_SPEED_VALUES.includes(candidate.codexSpeed as CodexSpeed)) {
     throw new Error("The selected speed is invalid.");
+  }
+  if (candidate.codexSpeed === "ultrafast" && providerCatalog.id !== "codex") {
+    throw new Error("UltraFast is not available for the selected provider.");
   }
   if (
     !CODEX_REVIEWER_VALUES.includes(candidate.codexReviewer as CodexReviewer)

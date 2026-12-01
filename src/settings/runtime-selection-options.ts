@@ -78,43 +78,36 @@ export function buildRuntimeSelectionOptions({
       label: selectedReasoningEffort,
     });
   }
-  const copilotAuto = providerId === "copilot" && selectedModel === "auto";
-  const fastAvailability = models.find(
-    (model) => model.id === selectedModel,
-  )?.supportsFastMode;
-  const advertisedFast = fastAvailability === true;
-  // 保存済み Fast が利用できなくても、同じモデルの Standard に戻せるようにする。
-  const speedSelectOptions = getCodexSpeedOptions(
-    providerId,
-    copilotAuto && (advertisedFast || selectedCodexSpeed === "fast"),
-  ).map((option) =>
-    copilotAuto && !advertisedFast && option.value === "fast"
-      ? {
-          ...option,
-          label:
-            fastAvailability === false
-              ? "Fast (Unavailable)"
-              : "Fast (Unverified)",
-          disabled: true,
-        }
-      : option,
-  );
+  const model = models.find((model) => model.id === selectedModel);
+  const speedSelectOptions = getCodexSpeedOptions(providerId, model);
+  if (!speedSelectOptions.some(({ value }) => value === selectedCodexSpeed)) {
+    if (providerId === "codex" && selectedCodexSpeed === "ultrafast") {
+      speedSelectOptions.push({
+        value: "ultrafast",
+        label: model ? "UltraFast (Unavailable)" : "UltraFast (Unverified)",
+        disabled: true,
+      });
+    } else if (
+      providerId === "copilot" &&
+      selectedModel === "auto" &&
+      selectedCodexSpeed === "fast"
+    ) {
+      speedSelectOptions.push({
+        value: "fast",
+        label:
+          model?.supportsFastMode === false
+            ? "Fast (Unavailable)"
+            : "Fast (Unverified)",
+        disabled: true,
+      });
+    }
+  }
 
   return {
     sandboxChoiceOptions,
     modelSelectOptions,
     selectedModelFallbackLabel,
     reasoningSelectOptions,
-    speedSelectOptions:
-      speedSelectOptions.length === 0
-        ? []
-        : speedSelectOptions.some(
-              (option) => option.value === selectedCodexSpeed,
-            )
-          ? speedSelectOptions
-          : [
-              { value: selectedCodexSpeed, label: selectedCodexSpeed },
-              ...speedSelectOptions,
-            ],
+    speedSelectOptions: speedSelectOptions.length > 1 ? speedSelectOptions : [],
   };
 }
