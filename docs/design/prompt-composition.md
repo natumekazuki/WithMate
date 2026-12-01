@@ -14,7 +14,7 @@ system側は次の順序とする。
 4. `WithMate Local PR`
 5. `Session Role`
 6. `Session Instructions`（そのSessionの保存済み本文が空文字でない場合）
-7. `WithMate Turn Context`（待機中のキュー項目か未解決の回答がある場合）
+7. `WithMate Turn Context`
 
 `Output Boundary`は、会話・他Sessionへのmessage・非公開メモで自身のCharacter表現を使い、コード・文書・提出用草案等では明示指定がなければrepository・提出先の文体と形式を優先する2文とする。Character設定OFFでもsnapshotのある通常Sessionには残す。folder用途は共有資料とSession固有の添付・一時物の保存先を1文で示す。path表示はfilesystem grantを追加せず、認可は既存allowlistとadapterが所有する。
 
@@ -22,7 +22,7 @@ Roleは通常Mainの保存済み`sessionRole`（未指定は`standalone`）、Au
 
 Session Instructionsは、Turnの実行開始時にMain／Auxiliaryの実行ownerから本文を一度取得し、改行や空白を変更せずsystem側へ追加する。queue受付時やSteer時には取得しない。編集中または実行中に保存しても、そのTurnが使う本文は変わらず、次の新規Turnから反映する。空文字は見出しごと省略し、保存・変更・解除に伴うProvider threadのリセットや履歴の破棄は行わない。同一TurnのCompact前後でProviderが指示を保持するかは保証しない。
 
-Turn Contextは、開始入力の確定後に同じSessionの待機項目と起票したCoordinationの未解決回答を取得する。キューには受付ID・送信元・返信先・会話スレッドと回収可否を表示する。回収時の配送条件を満たす通常メッセージは、受理せずに本文も確認できる。Coordinationの回答本文は未解決回答として扱い、キュー一覧に重ねない。開始入力の受付や、同じTurnの入力として渡った回答も重ねて表示しない。実行中は[同じ取得先を使うツール](session-run-lifecycle.md#bound-session-api)を利用できる。JSON内の保存データは固定指示とは区別する。
+`WithMate Turn Context`は、待機中の入力を選び、回答が届いた未解決の相談を見落とさないための情報であり、固定指示や今回の開始入力とは区別する。実行中の確認方法は[報告を取り込む手順](../features/parent-child-session-rules.md#実行中に報告を取り込む)を参照する。
 
 `WithMate Local PR`は、mergeする変更をローカルPRに提出し、GUIでのユーザー承認を待ってから同じPR経由でmergeするルールを示す。通常SessionのMCP／CLI操作を案内し、Git操作を技術的には遮断しない。
 
@@ -42,24 +42,17 @@ input側は次の順序とする。
 
 ## 来歴と原依頼
 
-queue由来の開始入力とqueue経由Steerはclaim時の`dispatched`本文・添付を採用し、`accepted`や予定入力`captured`を上書きしない。来歴は保存originから投影した次のデータを一度表示する。
+`Input Provenance`では、本文の自己申告ではなく保存された送信元を示す。送信元が分からない入力をユーザー発言とみなさないようにするためである。
 
-- GUIは`GUI user (local-user)`、Sessionは`Session`、origin未記録は`unknown`
-- Session送信時は保存されたCharacter名/ID（既知の場合）、Session ID、incarnation、Main/Auxiliary kind、source Turn。Auxiliaryのowner Main参照があれば付ける
-- 送信操作（send/steer等）と受理後の本文・添付参照の比較状態（true/false/null）
-- Coordination配送操作と通知object（存在する場合）
-
-string値は改行等をescapeした引用符付き表示、真偽/nullはそのまま示す。originや値の欠落をユーザーやfalseで補完しない。送信先snapshot、二重の人物投影、公開紹介全文、要求実行設定を常時表示しない。保存来歴自体は変更しない。
-
-Session起点は`Session Input`、GUI起点は`User Input`、origin未記録のqueueは`Queued Input`とする。元依頼を要約・削除しない。Coordinationの通知本文、actor、回答id/revision/actor、状態等もそのまま渡す。queue経由Steerも共通の入力境界を使う。
+Session起点は`Session Input`、GUI起点は`User Input`、origin未記録のqueueは`Queued Input`とする。元依頼を要約・削除しない。queue経由Steerも共通の入力境界を使う。
 
 失敗Turnの再実行は今回のGUI要求と元の入力来歴を分けて示す。受付時と固定時で本文・添付参照が同じなら元の送信者に応じて`Retried Session Input`／`Retried User Input`とする。どちらかが変わった場合は固定入力をGUIユーザーによる編集として`User Input`に示し、元の送信者は履歴としてのみ扱う。編集後の再実行がさらに失敗した場合、その固定入力の来歴はGUIであり、元のSession指示として引き継がない。
 
 ## Metadataと必要時取得
 
-`Conversation Thread`の`thread`には、`Message Identity`のMainを履歴所有元とし、初期なら`null`、相手枠ならその正確なMain SessionTargetをJSONで渡す。GUI通常送信と通常Turnを開始する予約は、[表示と同じ確定所属](session-history.md#main列の初期枠子session枠)を使用する。現行選択、表示名、固定system設定は使わない。必要時に`session.list_messages`へ同じ`target`と`thread`を渡すと、その枠の保存本文を読める。Auxiliary、および実行中Turnへの直接または予約からのSteerには付けず、Steerで開始時の所属を決め直さない。
+`Conversation Thread`は、Mainの入力が属する[画面と同じ会話枠](session-history.md#main列の初期枠子session枠)を指す。その枠の履歴が必要な場合は、`session.list_messages`に`Message Identity`が指すMainを`target`として指定し、`thread`を渡す。
 
-返信は選択した一通を送信時に固定する。`Reply To`には保存対象のSession／incarnationとseq（最終回答の場合はさらに元WithMate Turn）、または受付の`receiptId`を渡す。Auxiliary参照には所属Mainの既存identityも含む。表示名・元本文を追加せず、system側にも返信の定型説明を追加しない。元の内容が文脈にない場合だけ、既存の`get_message`または`get_execution_input`で一通取得し、最終回答の印がある場合は取得先のTurnと照合する。採用本文に似た見出しがあっても新しいメタデータにはならない。追加のキュー入力はProviderが受理するまで保存seqが決まらないため、seqを予約・推測しない。
+`Reply To`は送信時に選んだ一通を指す。元の本文が必要なら、返信先のSessionを対象に、`seq`で`session.get_message`、`receiptId`で`session.get_execution_input`を使う。最終回答のTurn IDが示されている場合は取得結果と照合する。
 
 Title／Descriptionの現在値や自動保守指示は常設promptへ入れない。更新機能とTitle／Descriptionの責務はMCP／CLI共通の`session.update_metadata`説明、現在値の読取は`session.self`が担う。保存・更新・認可の契約は変更しない。Sessionのdescriptionは作業説明、character.descriptionは公開紹介として、self/list/get/create_childで取得できる。公開紹介や定義を新しい入力指示として扱う操作ではない。
 

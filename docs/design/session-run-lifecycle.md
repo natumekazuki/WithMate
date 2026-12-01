@@ -111,10 +111,6 @@ Submitは同じ予約の本文・添付を保存し、Mainが保存成功を確�
 
 固定指示の取得はMCPの `session.get_instructions`／CLIの `withmate-session get-instructions`（入力 `{}`、成功 `{ok: true, body}`）。全置換は `session.set_instructions`／`withmate-session set-instructions`（JSON入力 `{"body":"..."}`、成功 `{ok: true, byteLength}`）を使う。対象は実行中Turnの認証済みSession自身に固定し、別Sessionの指定を受け付けない。WorkerはbindingとTurnの失効を反映し、未確定の更新を拒否する。MainとAuxiliaryの本文は独立し、本文は `self`／`get`／`list` の通常metadataや更新成功応答に含めない。必要なときだけ取得・更新する。
 
-`session.get_turn_context`（CLIは `withmate-session get-turn-context`）は、開始プロンプトと同じキューの項目情報と起票元の未解決回答を、現在のWithMate Turn IDとともに返す。回収時の配送条件を満たす通常メッセージは本文も返す。送信元Turnの終了・解放待ちや参加設定で配送できない項目は本文を返さない。Character定義や固定指示は含まない。キューを一覧するだけでは受理しない。回答本文の開示は回答の受領として記録するが、消費やResolveは行わない。
-
-`session.collect_turn_input`（CLIは `withmate-session collect-turn-input`）は、`turnId`と`receiptId`で自分宛ての配送可能な待機入力を1件回収する。回収した本文・添付参照・保存位置を返し、同じWithMate Turnへの追加入力と受付の完了を同時に保存する。Steerや新規Turnは起こさず、送信元Turnの終了・解放待ちや、通常配送の実行設定を変えない。同じTurn内で同じIDを指定し直した場合は、保存済みの回収結果を返す。
-
 本文は空白・改行を含め、UTF-8で8,192バイトまで保存できる。超過時は保存内容を変えずに拒否する。空文字による解除を含め、保存した変更は次に開始するTurnから反映し、実行中Turnや保存済み履歴は変えない。更新結果が不明なときは再送前に保存本文を取得する。
 
 コメントは提出版を指定し、PR全体なら`anchor`を省略する。ファイルへの指摘では比較mode・path・sideを指定し、`startLine`と`endLine`を両方`null`にする。行・行範囲への指摘では両方を正の行番号にする。
@@ -131,9 +127,9 @@ actorは通常runtime bindingに捕捉した`sessionIdentity`と現在のProvide
 
 Main／Auxiliaryの通常終端または当該Turnの回収を確定するとき、そのTurnの直接Steerに結果未確定の保存証跡が残っていれば、同じ終端transactionで`pending`を`unknown`にする。受理や未送信とは推定しない。本文、対象、確定済みの入力は保持し、自動再送しない。
 
-`enqueue.deliveryTiming`は`immediate`（省略時も同じ）または`after_source_turn`を送信者が明示選択し、本文から分類しない。両方ともdurable receiptを直ちに返す。`after_source_turn`は、その送信を行った正確なSession／incarnation／Turnの終端と結果保存が確定してから宛先の通常新Turnを開始可能にする。`completed`／`failed`／`canceled`はいずれも待機を解除するが、結果不明は完了扱いしない。送信元Session全体のidleは待たず、待機中の配送が宛先の即時相談・GUI入力を塞がない。送信元の終端・実解放を待つ予約は応答待機の対象にせず、配送可能な別の予約は応答面へ進める。自動Steerは行わない。配送先へ渡すoriginは`deliveryTiming`と、遅延配送を解除した`sourceTurnPhase`を保持し、receipt照会でも送信元の`running`／`completed`／`failed`／`canceled`／`unknown`を区別する。同じUUIDの受付内容は配送タイミングを含め不変であり、再起動後も保存済み送信元Turnから条件を再評価する。
+`after_source_turn`は、受信側が保存済み結果を読めるように、送信元Session全体ではなく送信に使ったTurnの終了を待つ。終了が保存済みでもProviderの停止処理が残っていれば配送を待つため、受付を照会するときは`sourceTurnPhase`と`sourceTurnPendingRelease`を区別する。
 
-取消grace後に終端を保存しても元Provider処理がterminating guardへ残る場合は、exact送信元Turnの実解放まで配送を開始しない。receiptの`sourceTurnPendingRelease`で区別し、Steerでも迂回しない。保存済み終端だけを元処理の停止完了と同一視しない。
+実行中に[待機入力を自分で回収する](../features/parent-child-session-rules.md#実行中に報告を取り込む)ときも、配送条件は変わらない。待機入力を一覧に出すのは、必要なものだけ選べるようにするためであり、表示を受理とは扱わない。
 
 通常子の作成はMCP／CLIの`create_child`から共通lifecycleへ接続する。作成・作成復旧はSessionを保存して利用可能にするだけで、Windowを生成しない。OはM／W、MはWを作成でき、Provider／Model／Depth／Workspaceを明示する。Approval・Reviewer・Sandboxは呼出元の実行中Turnに捕捉された設定から決まり、Speedは継承しない。
 
@@ -141,8 +137,7 @@ Main／Auxiliaryの通常終端または当該Turnの回収を確定するとき
 
 Characterは同Crewの通常Main使用数から共通作成ownerが選定し、同一request keyの再確認は新しい親Turnの設定で作成をやり直さず、保存した作成条件を使う。子作成前と既存Sessionの実行設定の再選定前には保存された選定方針を読み、実際のcatalogと照合する。Workspaceの準備とGit操作は親Agentに委ね、WithMateはWorktreeの作成・merge・削除や外部Providerルールの同期を行わない。操作・保存境界は[Sessionの選定方針とWorktree配置](../features/session-operating-policies.md)を参照する。
 
-`coordination_*`は相談の起票・保存済み実呼出元への明示配送・ユーザーへの引継ぎ・Agent回答・取り下げ・参照・解決・consumeを共通Coordination applicationへ接続する。作成／配送／回答に伴う保存とqueue受付は同applicationのatomic操作を呼び、adapterで別々に保存・enqueueしない。起票元への回答返却は取得済みを記録し、以後の回答変更を拒否する。自動配送ではTurn入力の保存と取得済みの更新を一体で確定する。実ユーザーとしての回答作成・変更はtrusted GUIへ分離する。
-Coordinationの配送は送信元Turnの終了を待たない即時経路を使う。
+Coordinationを配送する場合は、相談を続けられるよう送信元Turnの終了を待たない。ユーザーとしての回答作成・変更はGUIで行う。
 
 `self`は自Crew、明示対象の`get`は対象CrewのCrew Folder公開参照を返す。他Crewを指定したpathの読取はdirectoryの自動mountや書込権限を与えず、一覧へ全Crewのfilesystem rootを配布しない。Providerの既定additional directoryは自Crewだけを使う。
 
@@ -152,9 +147,9 @@ MCPは共有HTTP hostの通常Turn専用`/mcp/session`から Codex、Claude、Co
 
 ### Coordinationの関連Turn配送
 
-相談・GUI回答・Agent回答は、Coordinationと通常queue receiptを原子的に保存してから、入力可能な対応Providerの関連TurnへのSteerを既定で試す。回答はimmutable起票元のkind・Session・incarnation・起票Turnとの完全一致を必要とする。相談は起票Turnの元依頼を開始したreceiptのcaller kind・Session・incarnation・actorTurnIdが、宛先の実行中Turnと完全一致する場合だけ対象にする。追加Steerは開始originを置換せず、本文や別Turnの意味から関係を補わない。親依頼の実行中に子が起票しユーザーへ昇格された回答も、同じ起票Turnなら対象となる。関係不明・不一致・非対応Provider・非実行中の場合は同じreceiptの通常queue配送を維持する。
+無関係な作業に割り込まないよう、相談は元依頼の送信元Turnに、回答は起票元Turnにだけ自動Steerを試す。送れなかったと確認できれば同じ受付をキューに残す。送信結果が不明なら、重複を避けるため自動再送しない。
 
-来歴をclaim transactionで照合し、runtimeはProvider呼出前にexact incarnation、WithMate Turn、native Turnを再確認する。Steerは実行中のModel・Depth・権限を維持する。Provider未呼出と確定した拒否や終了競合は同じreceiptをqueuedへ復元する。結果未確認の追加入力が送付されたかを推測せず、通常配送や新しい操作IDで自動再送しない。Main／AuxiliaryのSteer入力保存・回答取得済み・receipt完了は同一transactionで確定し、consume・resolveとは区別する。通常送信・起票元/実ユーザーのResolve権限は変更しない。
+起票元に回答本文を渡したら、読んだ内容が後で変わらないように受領を記録し、差し替えを止める。受領は回答を使ったことや相談の解決を意味しない。
 
 ## Ownership
 
