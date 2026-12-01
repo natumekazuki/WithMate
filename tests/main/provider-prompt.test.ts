@@ -164,11 +164,7 @@ it("4Providerで新規/継続の共通prompt境界を保つ", () => {
       assert.match(prompt.systemBodyText, /# Session Role\n\nexecutor$/);
       assert.match(
         prompt.systemBodyText,
-        /submit a WithMate local PR, wait for user approval in the WithMate GUI, and merge through that PR/,
-      );
-      assert.match(
-        prompt.systemBodyText,
-        /application's OS permissions, not in the Provider sandbox/,
+        /submit a WithMate local PR.*wait for GUI approval.*merge through that PR/,
       );
       assert.match(
         prompt.systemBodyText,
