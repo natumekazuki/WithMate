@@ -16,6 +16,7 @@ import type {
 } from "../approval-reviewer.js";
 import { buildManagedHttpMcpServers } from "../managed-http-mcp.js";
 import { getProviderAppSettings } from "../../../src-shared/settings/provider-settings-state.js";
+import { usesWithMateAutoReview } from "../../../src-shared/session/session-execution-options.js";
 import { composeProviderPrompt } from "../provider-prompt.js";
 import {
   ProviderModelSetupError,
@@ -265,8 +266,14 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
     let dispatched = false;
     try {
       const prompt = this.composePrompt(input);
-      const steer = await AntigravitySteer.create(turn.signal, () =>
-        turn.publish(),
+      const steer = await AntigravitySteer.create(
+        turn.signal,
+        () => turn.publish(),
+        usesWithMateAutoReview(
+          "antigravity",
+          input.executionOptions,
+          input.appSettings.withMateAutoReview,
+        ),
       );
       turn.attachSteer(steer);
       const opened = await this.open(cwd, setup, input, turn);

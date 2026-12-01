@@ -674,7 +674,7 @@ it("GUI Cancel IPC leaves the next Main and Auxiliary turns and their requests i
 
 // @test-value v2
 // kind = "contract"
-// claim = "Copilot/OpenCodeの明示Userと既定Off、ネイティブは従来の手動要求を維持し、仲介選択時は適格な実要求だけを設定先へ渡し、経路不成立は公開せず不許可とする"
+// claim = "Copilot/OpenCode/Antigravityの明示Userと既定Off、ネイティブは従来の手動要求を維持し、仲介選択時は適格な実要求だけを設定先へ渡し、経路不成立は公開せず不許可とする"
 // oracle = { type = "contract", ref = "docs/design/withmate-auto-review.md#設定と適用範囲" }
 // fault = "旧Userを明示Userと誤る、明示Auto ReviewのOff・設定先不成立を手動に落とす、または実際の判断元をProviderへ渡さない"
 // observable = "Provider callbackに返った決定とsource、公開・通知、設定先に渡すbinding、審査会話の開閉と元Turn・実引数"
@@ -694,7 +694,7 @@ it(
       model: "reviewer",
       reasoningEffort: "high",
     } as const;
-    const cases = (["copilot", "opencode"] as const).flatMap(
+    const cases = (["copilot", "opencode", "antigravity"] as const).flatMap(
       (provider) =>
         [
           [provider, "legacy", true, true, "pass", "reviewer"],

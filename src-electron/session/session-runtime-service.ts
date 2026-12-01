@@ -25,6 +25,7 @@ import {
 } from "../../src-shared/session/runtime-state.js";
 import { placeElicitationRecords } from "../../src-shared/session/question-placement.js";
 import {
+  usesWithMateAutoReview,
   validateSessionExecutionOptions,
   type SessionExecutionOptions,
 } from "../../src-shared/session/session-execution-options.js";
@@ -89,7 +90,6 @@ import type { SessionTurnTerminalCommit } from "./session-turn-terminal-commit.j
 import { DEFAULT_PROVIDER_CANCEL_GRACE_MS } from "./session-run-timeouts.js";
 import { applyProviderProgressChanges } from "../providers/provider-progress.js";
 import { questionAnswerHistory } from "./question-answer-history.js";
-import { supportsWithMateAutoReview } from "../../src-shared/settings/withmate-auto-review.js";
 import {
   assertProviderOrchestrationAllowed,
   ProviderOrchestrationDeniedError,
@@ -2378,13 +2378,13 @@ export class SessionRuntimeService {
                 0,
             };
             const selection = appSettings.withMateAutoReview;
-            const useReview =
-              executionOptions.approvalMode === "on-request" &&
-              supportsWithMateAutoReview(effectiveTurnSession.provider) &&
-              (executionOptions.withMateReviewerExplicit
-                ? executionOptions.codexReviewer === "auto-review"
-                : !!selection);
-            if (!useReview)
+            if (
+              !usesWithMateAutoReview(
+                effectiveTurnSession.provider,
+                executionOptions,
+                selection,
+              )
+            )
               return this.deps.waitForApprovalDecision(
                 sessionId,
                 request,
