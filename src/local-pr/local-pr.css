@@ -214,6 +214,10 @@
 .local-pr-list-filters {
   gap: 6px;
 }
+.local-pr-list-search input {
+  width: 100%;
+  min-width: 0;
+}
 .local-pr-list-filters select {
   flex: 1 1 7.25rem;
   min-width: 0;
@@ -494,6 +498,25 @@
 .local-pr-description-editor > button {
   margin-top: 6px;
 }
+.local-pr-description-dialog {
+  width: min(42rem, calc(100% - 2rem));
+  max-height: calc(100% - 2rem);
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-deep);
+  color: var(--ink);
+}
+.local-pr-description-dialog::backdrop {
+  background: rgb(0 0 0 / 55%);
+}
+.local-pr-description-dialog h3 {
+  margin-block: 0 12px;
+}
+.local-pr-description-dialog .local-pr-actions {
+  justify-content: flex-end;
+  margin-top: 12px;
+}
 .local-pr-draft {
   margin-top: 16px;
   padding-top: 12px;
@@ -730,6 +753,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  overflow-anchor: none;
 }
 
 .local-pr-reader-toolbar {
@@ -771,19 +795,17 @@
 
 .local-pr-code-body {
   position: relative;
-  min-width: 100%;
-  width: max-content;
+  overflow: clip;
+}
+
+.local-pr-code-rows {
+  position: absolute;
+  inset-inline: 0;
 }
 
 .local-pr-code-row {
-  position: absolute;
-  top: 0;
-  left: 0;
   display: grid;
-  grid-template-columns: 3rem 3rem 1fr;
-  min-width: 100%;
-  width: max-content;
-  white-space: pre;
+  grid-template-columns: 3rem 3rem minmax(0, 1fr);
 }
 
 .local-pr-app .local-pr-line-number {
@@ -814,8 +836,17 @@
 .local-pr-code-row pre {
   margin: 0;
   padding: 0 8px;
-  white-space: pre;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   font: inherit;
+}
+
+.local-pr-code-row > .local-pr-line-number {
+  align-self: start;
+}
+.local-pr-unified-text {
+  display: grid;
+  grid-template-columns: 2ch minmax(0, 1fr);
 }
 
 .local-pr-split-heading {
@@ -826,16 +857,6 @@
 }
 .local-pr-split-heading span {
   padding-inline: 8px;
-}
-.local-pr-code.is-split .local-pr-code-body {
-  width: 100%;
-}
-.local-pr-code.is-split .local-pr-code-row {
-  width: 100%;
-}
-.local-pr-code.is-split .local-pr-code-metadata {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
 }
 .local-pr-code .local-pr-split-row {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -848,10 +869,6 @@
 .local-pr-split-side + .local-pr-split-side {
   border-inline-start: 1px solid var(--line);
 }
-.local-pr-code .local-pr-split-side pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .local-pr-app .local-pr-line-number[aria-pressed="true"] {
   background: var(--character-sub-soft);
   color: var(--ink);
@@ -861,6 +878,8 @@
   grid-column: 1 / -1;
   padding: 0 8px;
   color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .local-pr-row-add {

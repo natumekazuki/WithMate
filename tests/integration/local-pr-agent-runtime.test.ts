@@ -704,9 +704,14 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       prId: prIdB,
       expectedVersion: 1,
       headCommit: v2Head,
+      description: "## Evidence\n\n![after.png](C:/fixture/after.png)",
     });
     assert.equal(submit.exit, 0, JSON.stringify(submit.value));
     assert.equal(submit.value.data.latestVersion, 2);
+    assert.equal(
+      submit.value.data.description,
+      "## Evidence\n\n![after.png](C:/fixture/after.png)",
+    );
     await assertMergeRejected({ prId: prIdB, version: 1 }, "VERSION_CHANGED");
     assert.ok(
       (
@@ -724,6 +729,46 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
           () => {},
         )
       ).ok,
+    );
+    const current = (await cli("pr-get", { prId: prIdB })).value.data;
+    const rejectedEdit = await cli("pr-update-description", {
+      prId: prIdB,
+      expectedVersion: 1,
+      description: "Stale evidence",
+    });
+    assert.equal(rejectedEdit.value.code, "VERSION_CHANGED");
+    const update = await cli("pr-update-description", {
+      prId: prIdB,
+      expectedVersion: 2,
+      description: "Updated via CLI",
+    });
+    assert.equal(update.exit, 0, JSON.stringify(update.value));
+    assert.equal(update.value.data.description, "Updated via CLI");
+    const edit = await client.callTool({
+      name: `${toolPrefix}pr_update_description`,
+      arguments: {
+        prId: prIdB,
+        expectedVersion: 2,
+        description: "Updated via MCP",
+      },
+    });
+    assert.equal(
+      edit.isError,
+      undefined,
+      JSON.stringify(edit.structuredContent),
+    );
+    const edited = (await cli("pr-get", { prId: prIdB })).value.data;
+    assert.equal(edited.description, "Updated via MCP");
+    assert.equal(edited.latestVersion, current.latestVersion);
+    assert.deepEqual(edited.versions, current.versions);
+    assert.deepEqual(edited.approval, current.approval);
+    const toolSubmit = await client.callTool({
+      name: `${toolPrefix}pr_submit`,
+      arguments: { prId: prIdB, expectedVersion: 2, headCommit: v2Head },
+    });
+    assert.deepEqual(
+      (toolSubmit.structuredContent as { code?: string } | undefined)?.code,
+      "VERSION_UNCHANGED",
     );
     await gitB("commit", "--allow-empty", "-qm", "Advance target");
     const advanced = await gitB("rev-parse", "HEAD");
