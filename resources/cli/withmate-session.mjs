@@ -6010,15 +6010,42 @@ var localPrDetailSchema = prSummary.extend({
 	approval: localPrApprovalTargetSchema.extend({ approvedAt: stamp }).nullable(),
 	currentTargetCommit: localPrCommitSchema.nullable()
 });
-/** 保存した配送先は返信元とは別で、GUI の表示だけに使う。 */
+/** 保存時と同じ Session が現在も開ける場合に使う、GUI 専用の表示情報。 */
+var localPrParticipantSchema = strictObject({
+	title: string(),
+	name: string(),
+	iconPath: string()
+});
+/** 保存した配送先は投稿者とは別で、GUI の表示だけに使う。 */
 var routedCommentSchema = localPrCommentSchema.extend({
 	senderTitle: string().optional(),
+	participant: localPrParticipantSchema.optional(),
 	recipient: union([strictObject({ kind: literal("user") }), strictObject({
 		target: sessionTargetSchema,
 		title: string()
 	})]).optional()
 });
-localPrDetailSchema.extend({ comments: array(routedCommentSchema) });
+/** マージの開始前に確認できる Git の状態。承認とは独立している。 */
+var localPrMergeAvailabilitySchema = strictObject({
+	state: _enum([
+		"ready",
+		"conflict",
+		"merge-in-progress",
+		"operation-in-progress",
+		"dirty",
+		"unsupported-index",
+		"worktree-unavailable",
+		"target-changed",
+		"already-included",
+		"unavailable"
+	]),
+	worktreePath: path$1.optional()
+});
+localPrDetailSchema.extend({
+	creator: localPrParticipantSchema.optional(),
+	comments: array(routedCommentSchema),
+	mergeAvailability: localPrMergeAvailabilitySchema.optional()
+});
 /** 記録済みの比較両端と、変更一覧または単一ファイルのパッチ。 */
 var localPrDiffSchema = strictObject({
 	beforeCommit: localPrCommitSchema,
@@ -6119,8 +6146,11 @@ var localPrAgentData = {
 }), strictObject({
 	...prId,
 	commentId: id$2
+}), strictObject({
+	...prId,
+	commentId: id$2.optional()
 }), strictObject({}), strictObject({});
-({ ...localPrAgentData }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({
+({ ...localPrAgentData }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({}), strictObject({
 	target: commentEditorTarget,
 	title: string(),
 	body: string()

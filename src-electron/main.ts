@@ -1193,6 +1193,10 @@ function getLocalPrStore() {
 }
 
 const localPrCore = new LocalPrService({
+  mergeWorktreeDirectory: path.join(
+    app.getPath("userData"),
+    "local-pr-worktrees",
+  ),
   getActiveOwner: getLocalPrStorageOwner,
   getStore: getLocalPrStore,
   /** 保存された投稿者だけを参照し、宛先やWorkspaceから名前を推定しない。 */

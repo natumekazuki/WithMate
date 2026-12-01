@@ -501,6 +501,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     await worker.initialize();
     const changes: LocalPrChangeEvent["kind"][] = [];
     const core = new LocalPrService({
+      mergeWorktreeDirectory: join(directory, "merge-worktrees"),
       /** テストで初期化した SQLite のみを使う。 */
       getStore: () => worker?.stores.localPr ?? null,
       /** テスト用 Worker を現行の保存先とする。 */

@@ -67,6 +67,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     latestVersion: 1,
     mergedCommit: null,
     currentTargetCommit: sha,
+    mergeAvailability: { state: "ready" },
     approval: null,
     comments: [
       {
@@ -487,6 +488,22 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       targetCommit: sha,
       approvedAt: "2026-11-27T19:00:00.000Z",
     };
+    detail.mergeAvailability = {
+      state: "conflict",
+      worktreePath: "C:/fixture/checkout",
+    };
+    await act(async () => listeners.forEach((listener) => listener()));
+    assert.equal(button("Merge").disabled, true);
+    assert.match(
+      first.textContent ?? "",
+      /Unresolved Conflicts.*Resolve or Abort in Git/,
+    );
+    assert.ok(first.querySelector("button[aria-label='Target Worktree']"));
+    detail.mergeAvailability = undefined;
+    await act(async () => listeners.forEach((listener) => listener()));
+    assert.equal(button("Merge").disabled, true);
+    assert.match(first.textContent ?? "", /Git Status Unavailable/);
+    detail.mergeAvailability = { state: "ready" };
     await act(async () => {
       listeners.forEach((listener) => listener());
     });
