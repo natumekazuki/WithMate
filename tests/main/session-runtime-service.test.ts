@@ -693,6 +693,7 @@ it(
       providerId: "codex",
       model: "reviewer",
       reasoningEffort: "high",
+      codexSpeed: "fast",
     } as const;
     const cases = (["copilot", "opencode"] as const).flatMap(
       (provider) =>
@@ -715,6 +716,8 @@ it(
     ] as const) {
       const session = createSession({
         provider,
+        reasoningEffort: "medium",
+        codexSpeed: "standard",
         approvalMode: "on-request",
         codexReviewer: preference === "legacy" ? "user" : preference,
         withMateReviewerExplicit: preference === "legacy" ? undefined : true,
@@ -763,6 +766,11 @@ it(
       const runtime = createProgressRuntime(
         session,
         async (input) => {
+          if (source === "reviewer") {
+            assert.equal(input.executionOptions.model, session.model);
+            assert.equal(input.executionOptions.reasoningEffort, "medium");
+            assert.equal(input.executionOptions.codexSpeed, "standard");
+          }
           const request: LiveApprovalRequest = {
             requestId: "request",
             provider,

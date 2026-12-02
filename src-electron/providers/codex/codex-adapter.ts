@@ -934,7 +934,10 @@ export class CodexAdapter implements ProviderTurnAdapter {
     const approvalsReviewer =
       mapCodexReviewerToApprovalsReviewer("auto-review");
     const approvalPolicy = "on-request";
-    const { model, reasoningEffort } = selection;
+    const { model, reasoningEffort, codexSpeed } = selection;
+    const serviceTier = codexSpeed && mapCodexSpeedToServiceTier(codexSpeed);
+    const threadTier =
+      serviceTier && serviceTier !== "ultrafast" ? serviceTier : undefined;
     try {
       await transport.start(signal);
       if (apiKey) {
@@ -967,11 +970,13 @@ export class CodexAdapter implements ProviderTurnAdapter {
           approvalsReviewer,
           sandbox: "read-only",
           ephemeral: true,
+          ...(threadTier ? { serviceTier: threadTier } : {}),
           allowProviderModelFallback: false,
           developerInstructions: APPROVAL_REVIEW_INSTRUCTIONS,
           config: {
             mcp_servers: mcpServers,
             approvals_reviewer: approvalsReviewer,
+            ...(threadTier ? { service_tier: threadTier } : {}),
             ...(reasoningEffort
               ? { model_reasoning_effort: reasoningEffort }
               : {}),
@@ -1007,6 +1012,11 @@ export class CodexAdapter implements ProviderTurnAdapter {
               approvalsReviewer,
               input: userInput(prompt, []),
               ...(reasoningEffort ? { effort: reasoningEffort } : {}),
+              ...(serviceTier === "ultrafast"
+                ? { serviceTierForTurn: serviceTier }
+                : threadTier
+                  ? { serviceTier: threadTier }
+                  : {}),
               outputSchema: approvalReviewOutputSchema,
             },
             { signal },

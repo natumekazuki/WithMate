@@ -294,6 +294,11 @@ describe("HomeSettingsContent", () => {
         apiKey: "",
         skillRootPath: "",
       };
+      initial.codingProviderSettings.antigravity = {
+        enabled: true,
+        apiKey: "",
+        skillRootPath: "",
+      };
       const catalog: ModelCatalogSnapshot = {
         providers: [
           {
@@ -302,6 +307,12 @@ describe("HomeSettingsContent", () => {
             defaultModelId: "other",
             defaultReasoningEffort: "low",
             models: [
+              {
+                id: "gpt-6.2-sol",
+                label: "GPT-6.2 Sol",
+                reasoningEfforts: ["low", "high"],
+                supportsUltraFastMode: true,
+              },
               {
                 id: "gpt-6-luna",
                 label: "GPT-6 Luna",
@@ -315,6 +326,19 @@ describe("HomeSettingsContent", () => {
             defaultModelId: "sonnet",
             defaultReasoningEffort: "",
             models: [{ id: "sonnet", label: "Sonnet", reasoningEfforts: [] }],
+          },
+          {
+            id: "antigravity",
+            label: "Antigravity",
+            defaultModelId: "gemini-3.1-pro",
+            defaultReasoningEffort: "",
+            models: [
+              {
+                id: "gemini-3.1-pro",
+                label: "Gemini 3.1 Pro",
+                reasoningEfforts: [],
+              },
+            ],
           },
         ],
       };
@@ -339,13 +363,15 @@ describe("HomeSettingsContent", () => {
         });
       }
       await act(async () => root.render(<View />));
-      const area = [...container.querySelectorAll("details")].find(
-        (element) =>
-          element.querySelector("summary")?.textContent ===
-          "WithMate Auto Review",
-      )!;
-      /** 審査設定の Provider、モデル、推論深度の各選択欄を現在の DOM から取り出す。 */
-      const controls = () => area.querySelectorAll("select");
+      /** 審査設定の各選択欄を現在の DOM から取り出す。 */
+      const controls = () =>
+        [...container.querySelectorAll("details")]
+          .find(
+            (element) =>
+              element.querySelector("summary")?.textContent ===
+              "WithMate Auto Review",
+          )!
+          .querySelectorAll("select");
       /** 選択に応じて操作可否が変わる Save Settings を取得する。 */
       const save = () =>
         container.querySelector<HTMLButtonElement>(
@@ -368,16 +394,22 @@ describe("HomeSettingsContent", () => {
       );
       await choose(0, "codex");
       assert.equal(save().disabled, true);
-      await choose(1, "gpt-6-luna");
+      await choose(1, "gpt-6.2-sol");
       assert.equal(save().disabled, true);
       await choose(2, "high");
       assert.equal(save().disabled, false);
+      assert.deepEqual(
+        [...controls()[3].options].map(({ value }) => value),
+        ["", "standard", "fast", "ultrafast"],
+      );
+      await choose(3, "ultrafast");
       assert.equal(saved, undefined);
       await act(async () => save().click());
       assert.deepEqual(saved, {
         providerId: "codex",
-        model: "gpt-6-luna",
+        model: "gpt-6.2-sol",
         reasoningEffort: "high",
+        codexSpeed: "ultrafast",
       });
       await act(async () => root.render(<View key="restored" />));
       const restored = [...container.querySelectorAll("details")].find(
@@ -392,14 +424,31 @@ describe("HomeSettingsContent", () => {
         ]),
         [
           ["codex", false],
-          ["gpt-6-luna", false],
+          ["gpt-6.2-sol", false],
           ["high", false],
+          ["ultrafast", false],
         ],
       );
       assert.doesNotMatch(
         restored.textContent ?? "",
         /Orchestration Off|saved reviewer is unavailable/,
       );
+      await choose(1, "gpt-6-luna");
+      assert.deepEqual(
+        [...controls()[3].options].map(({ value }) => value),
+        ["", "standard", "fast"],
+      );
+      assert.equal(controls()[3].value, "");
+      await choose(0, "antigravity");
+      await choose(1, "gemini-3.1-pro");
+      assert.equal(controls().length, 2);
+      assert.equal(save().disabled, false);
+      await act(async () => save().click());
+      assert.deepEqual(saved, {
+        providerId: "antigravity",
+        model: "gemini-3.1-pro",
+        reasoningEffort: "",
+      });
     });
   });
 
