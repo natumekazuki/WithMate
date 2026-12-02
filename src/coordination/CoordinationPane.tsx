@@ -25,6 +25,7 @@ import {
 } from "./CoordinationAnswerDelivery.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
 import { ComposerIcon } from "../chat/composer/composer-icon.js";
+import { QuestionAnswerEditor } from "../chat/runtime/question-answer-editor.js";
 import {
   coordinationIdentityKey,
   useCoordinationIdentities,
@@ -75,6 +76,9 @@ export function CoordinationPane({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [attachingAnswer, setAttachingAnswer] = useState(false);
+  const [attachmentTarget, setAttachmentTarget] =
+    useState<HTMLDivElement | null>(null);
   const [originError, setOriginError] = useState<{
     id: string;
     message: string;
@@ -397,6 +401,24 @@ export function CoordinationPane({
       item.respondent.kind === "user" &&
       !answerAcquired &&
       (!latestUserAnswer || draft.editing || Boolean(draft.pendingRequest));
+    const attachmentSessionId =
+      initiatorTarget?.kind === "auxiliary"
+        ? initiatorTarget.mainSessionId
+        : initiatorTarget?.sessionId;
+    const answerBody = draft.body.trim() || draft.choices.join("\n");
+    /** 送信ボタンと自由回答エディターのショートカットで同じ回答を送る。 */
+    const submitAnswer = () => {
+      if (buttonsDisabled || attachingAnswer || !answerBody) return;
+      void mutate({
+        operation: "answer",
+        id: item.id,
+        operationId: crypto.randomUUID(),
+        body: answerBody,
+        selectedChoices: draft.choices,
+        expectedAnswerRevision: item.answerRevision,
+        send: true,
+      });
+    };
     const editAnswer =
       latestUserAnswer &&
       item.respondent.kind === "user" &&
@@ -581,17 +603,7 @@ export function CoordinationPane({
             }}
             onSubmit={(event) => {
               event.preventDefault();
-              const body = draft.body.trim() || draft.choices.join("\n");
-              if (buttonsDisabled || !body) return;
-              void mutate({
-                operation: "answer",
-                id: item.id,
-                operationId: crypto.randomUUID(),
-                body,
-                selectedChoices: draft.choices,
-                expectedAnswerRevision: item.answerRevision,
-                send: true,
-              });
+              submitAnswer();
             }}
           >
             <fieldset
@@ -620,15 +632,22 @@ export function CoordinationPane({
                   <span>{choice}</span>
                 </label>
               ))}
-              <textarea
-                aria-label="Coordination answer"
-                rows={3}
+              <QuestionAnswerEditor
+                key={draftKey}
+                label="Coordination answer"
                 value={draft.body}
-                onChange={(event) =>
-                  updateDraft({ body: event.target.value, editing: true })
-                }
+                disabled={!active || buttonsDisabled}
+                sessionId={attachmentSessionId}
+                attachmentTarget={attachmentTarget}
+                onChange={(body) => updateDraft({ body, editing: true })}
+                onBusyChange={setAttachingAnswer}
+                onSubmit={submitAnswer}
               />
               <div className="coordination-answer-actions">
+                <div
+                  className="question-answer-attachment-actions"
+                  ref={setAttachmentTarget}
+                />
                 {latestUserAnswer ? (
                   <button
                     type="button"
@@ -643,7 +662,7 @@ export function CoordinationPane({
                   className="drawer-toggle composer-icon-button coordination-primary-action"
                   aria-label="Save And Send Answer"
                   title="Save And Send Answer"
-                  disabled={!draft.body.trim() && !draft.choices.length}
+                  disabled={attachingAnswer || !answerBody}
                   aria-busy={busyId === item.id}
                 >
                   <ButtonContent

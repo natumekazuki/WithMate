@@ -150,14 +150,18 @@ export class SessionManagementRuntimeService {
           "The captured binding or provider Turn ended.",
         );
     };
-    const isInstructions =
-      operation === "get_instructions" || operation === "set_instructions";
+    const requiresBoundAdmission =
+      operation === "get_instructions" ||
+      operation === "set_instructions" ||
+      operation === "get_turn_context" ||
+      operation === "collect_turn_input";
     try {
-      // 指示の読み書きでは Worker で両方の有効期間を確認する。他の操作の既存の実行許可は変えない。
-      const bindingState = isInstructions
+      // 指示と Turn Context の操作では Worker でもバインディングと Turn の両方を確認する。
+      const bindingState = requiresBoundAdmission
         ? this.deps.bindingRegistry.getBindingRevocationState(binding)
         : null;
-      if (isInstructions && !bindingState) throw new RuntimeTurnInactiveError();
+      if (requiresBoundAdmission && !bindingState)
+        throw new RuntimeTurnInactiveError();
       const isLocalPr = isLocalPrAgentOperation(operation);
       /** 認証した主体と実行設定を保ったまま、Local PR または通常の Session 操作へ振り分ける。 */
       const execute = () =>
@@ -192,6 +196,7 @@ export class SessionManagementRuntimeService {
       SESSION_READ_OPERATIONS.includes(operation) ||
       isSessionOperatingPolicyOperation(operation) ||
       operation.startsWith("coordination_") ||
+      operation === "collect_turn_input" ||
       operation === "add_directory" ||
       operation === "remove_directory" ||
       operation === "set_instructions"
@@ -232,7 +237,7 @@ export class SessionManagementRuntimeService {
         return failure(
           401,
           "SESSION_BINDING_INVALID",
-          isInstructions
+          requiresBoundAdmission
             ? "The captured binding or provider Turn ended before the operation was applied."
             : "The captured provider Turn ended before the operation was applied.",
         );
@@ -256,6 +261,7 @@ export class SessionManagementRuntimeService {
               : 409,
           error.code,
           error.message,
+          error.effect,
         );
       return failure(
         500,

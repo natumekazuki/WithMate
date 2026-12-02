@@ -78,7 +78,7 @@ export type SessionMonitorContextMenuRequest = {
 
 /** セッション Window の終了、クリップボードへのコピー、選択なし、または失敗の結果。 */
 export type SessionMonitorContextMenuResult =
-  | { status: "closed" | "copied" | "dismissed" }
+  | { status: "closed" | "copied" | "dismissed" | "pinned" }
   | { status: "failed"; message: string };
 
 /** 対象種別、空でない ID、非負の安全な整数座標を検証し、未知のキーも TypeError で拒否する。 */

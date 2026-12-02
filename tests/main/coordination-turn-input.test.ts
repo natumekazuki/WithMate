@@ -15,7 +15,18 @@ import {
   SessionTurnQueueService,
 } from "../../src-electron/session/session-turn-queue-service.js";
 import { SessionRuntimeService } from "../../src-electron/session/session-runtime-service.js";
+import { ApprovalReviewInputFence } from "../../src-electron/session/withmate-approval-review.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
+import { readConversationThreads } from "../../src-electron/storage/conversation-threads.js";
+import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import {
+  RuntimeTurnInactiveError,
+  runWithRuntimeTurnAdmission,
+} from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
+import {
+  markTurnContextOrchestrationAvailability,
+  resolveSessionOrchestrationSource,
+} from "../../src-electron/session/session-orchestration-source.js";
 import { sessionSummaryToSession } from "../../src-electron/session/session-summary-adapter.js";
 import { composeProviderPrompt } from "../../src-electron/providers/provider-prompt.js";
 import type { ProviderCodingAdapter } from "../../src-electron/providers/provider-runtime.js";
@@ -35,8 +46,12 @@ import type {
   SessionTurnQueueStore,
 } from "../../src-shared/session/session-turn-queue.js";
 import type { LiveSessionRunState } from "../../src-shared/session/runtime-state.js";
-import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
+import {
+  createDefaultAppSettings,
+  getProviderAppSettings,
+} from "../../src-shared/settings/provider-settings-state.js";
 import { executionOperationResultSchemas } from "../../src-shared/session/session-execution-read.js";
+import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
 
 const gui = { kind: "user" as const };
 /** 調整操作の結果に保存済みの記録があることを確認し、その記録を取り出す。 */
@@ -44,6 +59,314 @@ function savedRecord(result: CoordinationResult) {
   assert.ok("record" in result);
   return result.record;
 }
+
+/** 開始入力を重複掲載せず、回答の開示とキューの回収を独立して確定する。 */
+test("Turn context leaves answers unread until individually collected or read", async (t) => {
+  const f = await openFixture();
+  /** 検証用ストレージ接続と一時ディレクトリを終了時に片付ける。 */
+  t.after(() => f.dispose());
+  const parent = f.newSession("parent");
+  const session = f.newSession("recipient");
+  const source = f.begin(parent);
+  const actor = f.begin(session);
+  const consultation = f.ask(actor);
+  const { receipt } = f.answer(consultation.id, actor, session);
+  const standalone = f.ask(actor);
+  f.coordination.execute({
+    actor: gui,
+    request: {
+      operation: "answer",
+      operationId: randomUUID(),
+      id: standalone.id,
+      body: "Use the alternate option",
+      selectedChoices: [],
+      expectedAnswerRevision: 0,
+      send: false,
+    },
+  });
+  const body = f.input(session, randomUUID(), "wait for my result");
+  body.origin = {
+    kind: "session",
+    actorKind: "main",
+    actorSessionId: source.sessionId,
+    actorIncarnationId: source.incarnationId,
+    actorTurnId: source.turnId,
+    targetSessionId: actor.sessionId,
+    targetIncarnationId: actor.incarnationId,
+    operation: "send",
+    deliveryTiming: "after_source_turn",
+  };
+  const delayed = f.queue.enqueue(actor, body);
+  /** 読み手本人として受領させずに回答の保存状態を観測する。 */
+  const read = () =>
+    savedRecord(
+      f.coordination.execute({
+        actor: gui,
+        request: { operation: "get", id: consultation.id },
+      }),
+    );
+  assert.deepEqual(f.queue.readTurnContextSummary(actor, actor.turnId), {
+    queuedMessageCount: 2,
+    unresolvedCoordinationCount: 1,
+  });
+  assert.equal(read().answers[0]?.acquiredAt, undefined);
+  const context = f.queue.readTurnContext(actor, actor.turnId);
+  assert.deepEqual(
+    context.queuedMessages.map(({ receiptId, availability }) => [
+      receiptId,
+      availability,
+    ]),
+    [
+      [receipt.id, "ready"],
+      [delayed.id, "source-turn-pending"],
+    ],
+  );
+  assert.deepEqual(context.unresolvedCoordination, [
+    {
+      id: standalone.id,
+      kind: "blocker",
+      state: "open",
+      sender: { kind: "user" },
+    },
+  ]);
+  assert.equal(context.queuedMessages[0]?.coordinationId, consultation.id);
+  assert.ok(context.queuedMessages.every((item) => !("text" in item)));
+  assert.equal(read().answers[0]?.acquiredAt, undefined);
+  const detail = savedRecord(
+    f.coordination.execute({
+      actor,
+      request: { operation: "get", id: standalone.id },
+    }),
+  );
+  assert.equal(detail.answers[0]?.body, "Use the alternate option");
+  assert.ok(detail.answers[0]?.acquiredAt);
+  assert.equal(detail.state, "open");
+  assert.equal(f.queue.getReceiptById(actor, receipt.id)?.state, "queued");
+
+  /** 指定した受付と Turn で実際の追記トランザクションを試す。 */
+  const append = (
+    selected = receipt,
+    turnId = actor.turnId,
+    text = "Proceed",
+  ) =>
+    f.sessions.appendSessionSteer({
+      ...actor,
+      turnId: Number(turnId),
+      expectedMessageCount: 1,
+      updatedAt: "collected",
+      userMessage: { role: "user", text },
+      queuedInput: {
+        queueId: selected.id,
+        inputTurnId: collectedInputQueueId(turnId),
+        collection: { unreleasedSourceTurnIds: [] },
+      },
+    });
+  assert.throws(() => append(receipt, "999999"), /turn/i);
+  assert.throws(
+    () => append(delayed, actor.turnId, "wait for my result"),
+    /sender Turn/,
+  );
+  assert.throws(
+    () => append(receipt, actor.turnId, "different text"),
+    /captured message/,
+  );
+  assert.equal(f.queue.getReceiptById(actor, receipt.id)?.state, "queued");
+  append();
+  const collected = f.queue.readCollectedTurnInput(
+    actor,
+    actor.turnId,
+    receipt.id,
+  );
+  assert.equal(collected?.text, "Proceed");
+  assert.equal(collected?.turnId, actor.turnId);
+  assert.equal(collected?.messageSeq, 1);
+  assert.equal(
+    f.sessions.getSession(session.id)?.messages[1]?.turnInput?.nativeTurnId,
+    null,
+  );
+  assert.equal(f.queue.getReceiptById(actor, receipt.id)?.state, "completed");
+  assert.equal(f.queue.claimNext(actor), null);
+  assert.deepEqual(
+    f.queue
+      .readTurnContext(actor, actor.turnId)
+      .unresolvedCoordination.map(({ id }) => id),
+    [standalone.id],
+  );
+  assert.deepEqual(f.queue.readTurnContextSummary(actor, actor.turnId), {
+    queuedMessageCount: 1,
+    unresolvedCoordinationCount: 1,
+  });
+  assert.ok(read().answers[0]?.acquiredAt);
+  assert.equal(read().answers[0]?.consumedByOperationId, undefined);
+  assert.equal(read().state, "open");
+
+  const worker = createV6StorageWorkerBundle({
+    dbPath: f.filename,
+    userDataPath: f.directory,
+  });
+  try {
+    const state = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT);
+    const replay = runWithRuntimeTurnAdmission({ state }, () =>
+      worker.stores.queue.readCollectedTurnInput(
+        actor,
+        actor.turnId,
+        receipt.id,
+      ),
+    );
+    Atomics.store(new Int32Array(state), 0, 1);
+    await assert.rejects(replay, RuntimeTurnInactiveError);
+    assert.deepEqual(
+      await worker.stores.queue.readCollectedTurnInput(
+        actor,
+        actor.turnId,
+        receipt.id,
+      ),
+      collected,
+    );
+    await assert.rejects(
+      worker.stores.session.appendSessionSteer({
+        ...actor,
+        turnId: Number(actor.turnId),
+        expectedMessageCount: 2,
+        updatedAt: "refused",
+        userMessage: { role: "user", text: body.request.userMessage },
+        queuedInput: {
+          queueId: delayed.id,
+          inputTurnId: collectedInputQueueId(actor.turnId),
+          collection: { unreleasedSourceTurnIds: [] },
+        },
+      }),
+      (error) =>
+        error instanceof QueuedInputPreDispatchError &&
+        /sender Turn/.test(error.message),
+    );
+    assert.equal(f.queue.getReceiptById(actor, delayed.id)?.state, "queued");
+  } finally {
+    await worker.client.close();
+  }
+});
+
+/** 回収結果の所属は一覧時の予約枠ではなく、実際に保存した追加入力の所属と一致する。 */
+test("collected GUI input and an answer to an earlier Turn retain their saved frames", async (t) => {
+  const f = await openFixture();
+  /** 一時 SQLite を閉じて検証データを片付ける。 */
+  t.after(() => f.dispose());
+  const session = f.newSession("owner", {
+    sessionRole: "overall-coordinator",
+    rootSessionId: "owner",
+  });
+  const owner = mainIdentity(session);
+  const child = mainIdentity(
+    f.newSession("child", {
+      sessionRole: "executor",
+      rootSessionId: session.id,
+      parentSessionId: session.id,
+      createdBySessionId: session.id,
+    }),
+  );
+  const origin = {
+    kind: "gui" as const,
+    operation: "send" as const,
+    targetSessionId: session.id,
+    targetIncarnationId: owner.incarnationId,
+  };
+  const initial = f.input(session);
+  const first = f.begin(session, {
+    ...initial,
+    origin,
+    request: {
+      ...initial.request,
+      submitSource: "composer",
+      mainConversationFrame: child,
+    },
+  });
+  const consultation = f.ask(first);
+  f.queue.settle(
+    owner,
+    f.queue.getReceipt(owner, initial.request.clientRequestId!)!.id,
+    "completed",
+  );
+  f.db
+    .prepare("UPDATE session_turns_v6 SET phase='completed' WHERE id=?")
+    .run(first.turnId);
+  const current = f.begin(session);
+  const { receipt: answer } = f.answer(consultation.id, owner, session);
+  const original = f.input(session, randomUUID(), "Unedited content");
+  const report = f.queue.enqueue(owner, {
+    ...original,
+    origin,
+    request: {
+      ...original.request,
+      submitSource: "composer",
+      mainConversationFrame: child,
+    },
+  });
+  f.queue.updateQueued(owner, report.id, {
+    userMessage: "Edited content",
+    attachments: [],
+  });
+
+  /** 本文と受理を追加入力の保存と同じ SQLite トランザクションで確定する。 */
+  const collect = (
+    receiptId: string,
+    text: string,
+    expectedMessageCount: number,
+  ) => {
+    f.sessions.appendSessionSteer({
+      ...owner,
+      turnId: Number(current.turnId),
+      expectedMessageCount,
+      updatedAt: "collected",
+      userMessage: { role: "user", text },
+      queuedInput: {
+        queueId: receiptId,
+        inputTurnId: collectedInputQueueId(current.turnId),
+        collection: { unreleasedSourceTurnIds: [] },
+      },
+    });
+    return f.queue.readCollectedTurnInput(owner, current.turnId, receiptId);
+  };
+  const answerResult = collect(answer.id, "Proceed", 2);
+  const reportResult = collect(report.id, "Edited content", 3);
+  assert.deepEqual(answerResult?.mainConversationFrame, child);
+  assert.equal(reportResult?.mainConversationFrame, null);
+  assert.deepEqual(reportResult?.sender, { kind: "user" });
+  assert.equal(reportResult?.text, "Edited content");
+  assert.equal(reportResult?.changedSinceAcceptance, true);
+  assert.equal(answerResult?.changedSinceAcceptance, false);
+  assert.doesNotMatch(JSON.stringify(reportResult), /Unedited content/);
+  assert.deepEqual(
+    f.queue.readCollectedTurnInput(owner, current.turnId, report.id),
+    reportResult,
+  );
+  const threads = readConversationThreads(f.db, owner);
+  assert.deepEqual(threads.children[0]?.messageIndexes, [0, 2]);
+  assert.deepEqual(threads.initialMessageIndexes, [1, 3]);
+  assert.deepEqual(f.queue.readTurnContextSummary(owner, current.turnId), {
+    queuedMessageCount: 0,
+    unresolvedCoordinationCount: 0,
+  });
+  f.queue.settle(
+    owner,
+    f.queue.listActive(owner).find(({ turnId }) => turnId === current.turnId)!
+      .id,
+    "completed",
+  );
+  f.db
+    .prepare("UPDATE session_turns_v6 SET phase='completed' WHERE id=?")
+    .run(current.turnId);
+  const next = f.begin(session);
+  assert.deepEqual(f.queue.readTurnContextSummary(owner, next.turnId), {
+    queuedMessageCount: 0,
+    unresolvedCoordinationCount: 1,
+  });
+  assert.deepEqual(
+    f.queue
+      .readTurnContext(owner, next.turnId)
+      .unresolvedCoordination.map(({ id }) => id),
+    [consultation.id],
+  );
+});
 /** 保存済み Main の識別子と現在の世代から、厳密な宛先参照を作る。 */
 const mainIdentity = (session: Session) => ({
   kind: "main" as const,
@@ -112,9 +435,11 @@ async function openFixture() {
     queue.enqueue(owner, captured);
     const receipt = queue.claimNext(owner)!;
     const options = captured.request.executionOptions;
+    const messageCount =
+      sessions.getSessionMetadata(session.id)?.messageCount ?? 0;
     const started = sessions.appendRunningTurnStart({
       ...owner,
-      expectedMessageCount: 0,
+      expectedMessageCount: messageCount,
       userMessage: { role: "user", text: captured.request.userMessage },
       updatedAt: "start",
       queuedTurn: {
@@ -122,7 +447,7 @@ async function openFixture() {
         turn: {
           sessionId: session.id,
           phase: "running",
-          userMessageSeq: 0,
+          userMessageSeq: messageCount,
           provider: session.provider,
           model: options.model,
           reasoningEffort: options.reasoningEffort,
@@ -375,6 +700,11 @@ test("Coordination input follows the original exact Turn", async () => {
       "interrupted",
       "ACK unknown",
     );
+    const interrupted = f.queue
+      .readTurnContext(childTurn, childTurn.turnId)
+      .unresolvedCoordination.find(({ id }) => id === sent.record.id);
+    assert.equal(interrupted?.sender.sessionTitle, parent.taskTitle);
+    assert.equal(interrupted?.sender.sessionId, parent.id);
     assert.throws(
       () =>
         f.coordination.execute({
@@ -607,7 +937,12 @@ test("Main and Auxiliary acquire an answer only with committed input", async () 
 // @end-test-value
 /** 画面からの回答を実行中の元スレッドに送り、追記の応答が失われても確定本文との整合を維持する。 */
 test("GUI Coordination replies retain original thread and accepted text through live runtime", async () => {
-  for (const outcome of ["confirmed", "append-ack-lost", "unknown"] as const) {
+  for (const outcome of [
+    "collect",
+    "confirmed",
+    "append-ack-lost",
+    "unknown",
+  ] as const) {
     const f = await openFixture(),
       entered = latch(),
       finish = latch();
@@ -641,6 +976,7 @@ test("GUI Coordination replies retain original thread and accepted text through 
         consultationId = "";
       const sent: string[] = [];
       const started: string[] = [];
+      let startSystem = "";
       /** プロバイダープロンプトに含まれたスレッド情報を読み取る。 */
       const promptFrame = (text: string) =>
         JSON.parse(text.match(/^thread: (.+)$/m)?.[1] ?? "null");
@@ -655,7 +991,9 @@ test("GUI Coordination replies retain original thread and accepted text through 
           async () => {},
         /** プロンプトと起動時の進捗を記録し、回答を送れるまで元ターンの完了を待たせる。 */
         runSessionTurn: async (input, progress) => {
-          started.push(composeProviderPrompt(input).inputBodyText);
+          const prompt = composeProviderPrompt(input);
+          started.push(prompt.inputBodyText);
+          startSystem = prompt.systemBodyText;
           await progress?.(
             {
               sessionId: input.session.id,
@@ -722,8 +1060,19 @@ test("GUI Coordination replies retain original thread and accepted text through 
           },
         ],
       };
+      const settings = createDefaultAppSettings();
+      const approvalReviewInputs = new ApprovalReviewInputFence();
       const runtime = new SessionRuntimeService({
         getSession: metadata,
+        approvalReviewInputs,
+        /** Provider の開始プロンプトには保存済み入力の件数だけを渡す。 */
+        readTurnContextSummary: async (target, turnId) =>
+          f.queue.readTurnContextSummary(target, turnId),
+        /** テストの送信元 Provider を受信先と別にして、両方の参加設定を確認する。 */
+        readOrchestrationSource: async () => ({
+          kind: "agent",
+          provider: "claude",
+        }),
         /** キューを経由しない通常のターン開始を検出したら失敗させる。 */ persistRunningTurnStart:
           () => {
             throw new Error("Expected queued start");
@@ -786,7 +1135,7 @@ test("GUI Coordination replies retain original thread and accepted text through 
             throw new Error("Never parse Coordination body as attachments");
           },
         /** 実行サービスが参照するアプリの既定設定を返す。 */
-        getAppSettings: () => createDefaultAppSettings(),
+        getAppSettings: () => settings,
         /** 固定の検証用プロバイダーを含むカタログを返す。 */ resolveProviderCatalog:
           () => ({ snapshot: { providers: [catalog] }, provider: catalog }),
         /** 起動と回答の送信を観測できる検証用アダプターを返す。 */ getProviderCodingAdapter:
@@ -865,6 +1214,23 @@ test("GUI Coordination replies retain original thread and accepted text through 
         targetIncarnationId: owner.incarnationId,
       };
       const first = f.queue.enqueue(owner, firstInput);
+      const [collectable, retained] =
+        outcome === "collect"
+          ? ["Collect without Steer", "Keep for the next Turn"].map((text) =>
+              f.queue.enqueue(owner, {
+                ...f.input(session, randomUUID(), text),
+                origin: {
+                  kind: "session",
+                  operation: "send",
+                  actorKind: peer.kind,
+                  actorSessionId: peer.sessionId,
+                  actorIncarnationId: peer.incarnationId,
+                  targetSessionId: owner.sessionId,
+                  targetIncarnationId: owner.incarnationId,
+                },
+              }),
+            )
+          : [];
       execution = runtime.runQueuedSessionTurn(
         f.queue.claimNext(owner)!,
         async (value) => {
@@ -872,6 +1238,125 @@ test("GUI Coordination replies retain original thread and accepted text through 
         },
       );
       await entered.wait;
+      if (collectable && retained) {
+        assert.match(startSystem, /WithMate Turn Context/);
+        assert.match(startSystem, /Queued messages: 2/);
+        assert.ok(!startSystem.includes(collectable.id));
+        assert.ok(!startSystem.includes(first.id));
+        assert.doesNotMatch(
+          startSystem,
+          /Collect without Steer|Keep for the next Turn/,
+        );
+        const turnId = live!.sessionTurnId!;
+        const agentAnswer = f.queue.enqueue(owner, {
+          ...f.input(session, randomUUID(), "Agent answer"),
+          coordination: {
+            id: randomUUID(),
+            operation: "answer",
+            actor: { ...peer, turnId: "answer-turn" },
+          },
+        });
+        const guiAnswer = f.queue.enqueue(owner, {
+          ...f.input(session, randomUUID(), "GUI answer"),
+          coordination: { id: randomUUID(), operation: "answer", actor: gui },
+        });
+        for (const provider of ["claude", session.provider]) {
+          const original = getProviderAppSettings(settings, provider);
+          settings.codingProviderSettings[provider] = {
+            ...original,
+            orchestrationAllowed: false,
+          };
+          const context = f.queue.readTurnContext(owner, turnId);
+          await markTurnContextOrchestrationAvailability(
+            context,
+            async () => session.provider,
+            async (receiptId) => {
+              const receipt = f.queue.getReceiptById(owner, receiptId)!;
+              return resolveSessionOrchestrationSource(receipt.captured, {
+                /** この検証では Agent の送信元は Claude とする。 */
+                readProvider: async () => "claude",
+                /** 既存の相談を GUI が配送する経路はこの入力には含まれない。 */
+                readCoordination: async () => null,
+                /** 検証対象は初回の受付に限る。 */
+                readRetryReceipt: async () => null,
+              });
+            },
+            async () => settings,
+          );
+          for (const id of [collectable.id, agentAnswer.id])
+            assert.equal(
+              context.queuedMessages.find(({ receiptId }) => receiptId === id)
+                ?.availability,
+              "orchestration-unavailable",
+            );
+          assert.equal(
+            context.queuedMessages.find(
+              ({ receiptId }) => receiptId === guiAnswer.id,
+            )?.availability,
+            "ready",
+          );
+          await assert.rejects(
+            runtime.collectQueuedSessionInput(
+              collectable,
+              turnId,
+              [],
+              () => {},
+            ),
+            /Orchestration is off/,
+          );
+          settings.codingProviderSettings[provider] = original;
+        }
+        /** キューの実回収を、本文を追記する実行中ランタイムにつなぐ。 */
+        const collectInput = () =>
+          service!.collectQueuedInput(
+            owner,
+            collectable.id,
+            turnId,
+            (receipt, unreleased) =>
+              runtime.collectQueuedSessionInput(
+                receipt,
+                turnId,
+                unreleased,
+                () => {},
+              ),
+          );
+        await service.beginQueuedEdit(owner, retained.id, async () => {});
+        assert.equal(
+          f.queue.readTurnContext(owner, turnId).queuedMessages.length,
+          4,
+        );
+        await assert.rejects(collectInput(), {
+          name: "Error",
+          message: "The queue is held for editing.",
+        });
+        await service.cancelQueuedEdit(owner, retained.id);
+        const reviewBeforeCollection = approvalReviewInputs.capture();
+        assert.equal(reviewBeforeCollection(), true);
+        assert.equal(await collectInput(), "collected");
+        assert.equal(reviewBeforeCollection(), false);
+        await service.beginQueuedEdit(owner, retained.id, async () => {});
+        const reviewAfterCollection = approvalReviewInputs.capture();
+        assert.equal(await collectInput(), "already-collected");
+        assert.equal(reviewAfterCollection(), true);
+        await service.cancelQueuedEdit(owner, retained.id);
+        assert.deepEqual(sent, []);
+        assert.equal(
+          f.queue.getReceiptById(owner, retained.id)?.state,
+          "queued",
+        );
+        assert.equal(
+          f.queue.readCollectedTurnInput(owner, turnId, collectable.id)
+            ?.messageSeq,
+          1,
+        );
+        finish.release();
+        await execution;
+        assert.deepEqual(
+          f.sessions.getSession(session.id)?.messages.map(({ text }) => text),
+          ["Start task", "Collect without Steer", "Completed"],
+        );
+        continue;
+      }
       consultationId = savedRecord(
         await app.executeAgent(
           { ...owner, turnId: live!.sessionTurnId! },

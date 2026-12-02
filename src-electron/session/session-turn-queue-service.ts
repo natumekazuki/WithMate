@@ -6,6 +6,8 @@ import type {
   SessionTurnQueueOrigin,
 } from "../../src-shared/session/session-turn-queue.js";
 import { ProviderOrchestrationDeniedError } from "../settings/provider-orchestration.js";
+import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
+import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
 import type { ApprovalReviewInputFence } from "./withmate-approval-review.js";
 
 /** 通常 Turn の送出側で確定した完了・失敗・取消と、必要な説明。 */
@@ -70,7 +72,7 @@ export type SessionTurnQueueServiceDeps = {
 };
 
 /** プロバイダーへ入力が渡る前に失敗し、取得済みの入力枠を戻せることを表す。 */
-export class QueuedInputPreDispatchError extends Error {}
+export { QueuedInputPreDispatchError };
 /** 受付が確定済みでも、ランタイム側の回復が必要であることを表す。 */
 export class QueuedInputRuntimeRecoveryError extends Error {}
 
@@ -367,6 +369,51 @@ export class SessionTurnQueueService {
     expectedTurnId: string,
   ): Promise<SessionTurnQueueReceipt> {
     return this.sendInput(owner, id, expectedTurnId, false);
+  }
+
+  /** GUI 編集や Steer と競合させず、自分の実行中 Turn へ一件だけ回収する。 */
+  collectQueuedInput(
+    owner: SessionTurnQueueOwner,
+    id: string,
+    turnId: string,
+    append: (
+      receipt: SessionTurnQueueReceipt,
+      unreleased: readonly string[],
+    ) => Promise<void>,
+  ): Promise<"collected" | "already-collected"> {
+    return this.track(
+      this.withLock(owner.sessionId, async () => {
+        let receipt;
+        try {
+          this.requireAccepting();
+          receipt = await this.deps.store.getReceiptById(owner, id);
+          if (
+            receipt?.state === "completed" &&
+            receipt.turnId === turnId &&
+            receipt.inputTurnId === collectedInputQueueId(turnId)
+          )
+            return "already-collected";
+          if (
+            this.edits.get(owner.sessionId)?.incarnationId ===
+            owner.incarnationId
+          )
+            throw new Error("The queue is held for editing.");
+          if (
+            !receipt ||
+            receipt.state !== "queued" ||
+            receipt.captured.retrySource
+          )
+            throw new Error(
+              "The queued input is no longer available for collection.",
+            );
+        } catch (error) {
+          throw new QueuedInputPreDispatchError(error);
+        }
+        await append(receipt, this.deps.getUnreleasedSourceTurnIds?.() ?? []);
+        this.notify(receipt);
+        return "collected";
+      }),
+    );
   }
 
   /** 対象と起点を照合して入力権を取得し、ロック外で送出する。失敗時は正本を読み、送出前の失敗と結果不明を区別する。 */

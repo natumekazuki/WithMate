@@ -4,6 +4,7 @@ import type {
   StorageWorkerRequestContext,
 } from "./storage-worker-protocol.js";
 import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
+import { QueuedInputPreDispatchError } from "../session/session-runtime-storage-contract.js";
 import {
   CoordinationDeletedError,
   CoordinationRejectedError,
@@ -79,6 +80,8 @@ export function serializeStorageWorkerError(
   let code = "STORAGE_WORKER_COMMAND_FAILED";
   if (normalized instanceof RuntimeTurnInactiveError) {
     code = "RUNTIME_TURN_INACTIVE";
+  } else if (normalized instanceof QueuedInputPreDispatchError) {
+    code = "QUEUED_INPUT_REJECTED";
   } else if (
     normalized instanceof CoordinationRejectedError ||
     normalized instanceof CoordinationDeletedError

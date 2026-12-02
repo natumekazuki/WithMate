@@ -278,7 +278,10 @@ import {
 } from "../src-shared/settings/provider-settings-state.js";
 import type { CoordinationIdentity } from "../src-shared/coordination/coordination-contract.js";
 import { assertProviderOrchestrationAllowed } from "./settings/provider-orchestration.js";
-import { resolveSessionOrchestrationSource } from "./session/session-orchestration-source.js";
+import {
+  markTurnContextOrchestrationAvailability,
+  resolveSessionOrchestrationSource,
+} from "./session/session-orchestration-source.js";
 import { assertModelEnabled } from "../src-shared/settings/model-availability.js";
 import { resolveWorkspaceDirectoryValidationMessage } from "../src-shared/window/workspace-directory-validation.js";
 import type { ChatLayoutPreferenceUpdate } from "../src-shared/settings/chat-layout-preference.js";
@@ -491,6 +494,9 @@ const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
     if (result === "hidden") broadcastSessions([sessionId], false);
     return result !== "dismissed";
   },
+  /** Monitor と Recent Sessions で同じピン留め更新を使う。 */
+  setSessionPinned: (sessionId, isPinned) =>
+    requireMainSessionCommandFacade().setSessionPinned({ sessionId, isPinned }),
   /** 表示用の Session 概要からタイトルを取得し、見つからなければ null を返す。 */
   readSessionTitle: async (sessionId) =>
     (await getDisplaySessionSummary(sessionId))?.taskTitle ?? null,
@@ -1575,6 +1581,81 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
     },
     /** 指定 incarnation の Session に保存された指示を取得する。 */
     getInstructions: (target) => getSessionInstructions(target),
+    /** 現在実行している主体のコンテキストを、開始時と同じ取得先から読む。 */
+    getTurnContext: (actor, turnId, assertCurrent) =>
+      readSessionTurnContext(
+        requireActivePersistentStoreOwnerForFactory("Turn context"),
+        {
+          kind: actor.kind,
+          sessionId: actor.id,
+          incarnationId: actor.incarnationId,
+        },
+        turnId,
+        assertCurrent,
+      ),
+    /** 同じストレージ世代で回収を確定し、保存結果から応答を組み立てる。 */
+    collectTurnInput: async (
+      actor,
+      turnId,
+      receiptId,
+      assertCurrent,
+      onCollected,
+    ) => {
+      const owner = requireActivePersistentStoreOwnerForFactory(
+        "Turn input collection",
+      );
+      if (databaseMaintenanceRequested || !owner.storageWorker)
+        throw new SessionManagementError(
+          "SESSION_TURN_UNAVAILABLE",
+          "Turn input storage is unavailable.",
+        );
+      const target = {
+        kind: actor.kind,
+        sessionId: actor.id,
+        incarnationId: actor.incarnationId,
+      };
+      const runtime =
+        actor.kind === "main"
+          ? requireSessionRuntimeService()
+          : requireAuxiliarySessionRuntimeService();
+      /** 保存や再照会の前後で、別の Turn に切り替わっていないことを確認する。 */
+      const assertCollectionCurrent = () => {
+        assertCurrent();
+        assertPersistentStoreOwnerIsActive(owner, "Turn input collection");
+        if (getLiveSessionRun(actor.id)?.sessionTurnId !== turnId)
+          throw new SessionManagementError(
+            "SESSION_TURN_UNAVAILABLE",
+            "The selected WithMate Turn is no longer active.",
+          );
+      };
+      const outcome =
+        await requireMainSessionTurnQueueService().collectQueuedInput(
+          target,
+          receiptId,
+          turnId,
+          (receipt, unreleased) =>
+            runtime.collectQueuedSessionInput(
+              receipt,
+              turnId,
+              unreleased,
+              assertCollectionCurrent,
+            ),
+        );
+      if (outcome === "collected") onCollected();
+      assertCollectionCurrent();
+      const result =
+        await owner.storageWorker.stores.queue.readCollectedTurnInput(
+          target,
+          turnId,
+          receiptId,
+        );
+      assertCollectionCurrent();
+      if (!result)
+        throw new Error(
+          "The saved Turn input collection could not be confirmed.",
+        );
+      return result;
+    },
     setInstructions: setSessionInstructions,
     /** 通常 Session と Auxiliary の保存先を振り分け、Auxiliary の変更を親の一覧にも反映する。 */
     updateMetadata: async (actor, patch, assertCurrent) => {
@@ -2359,6 +2440,58 @@ async function getSessionInstructions(
   return body;
 }
 
+/** 現在の永続世代から Turn Context を取得するキューストアを選ぶ。 */
+function requireTurnContextQueue(
+  owner: ReturnType<typeof requireActivePersistentStoreOwnerForFactory>,
+) {
+  assertPersistentStoreOwnerIsActive(owner, "Turn context");
+  const queue = owner.storageWorker?.stores.queue;
+  if (!queue || databaseMaintenanceRequested)
+    throw new Error("Turn context storage is unavailable.");
+  return queue;
+}
+
+/** 開始プロンプトには件数だけを渡し、未読の回答を受領済みにしない。 */
+async function readSessionTurnContextSummary(
+  owner: ReturnType<typeof requireActivePersistentStoreOwnerForFactory>,
+  target: CoordinationIdentity,
+  turnId: string,
+) {
+  const summary = await requireTurnContextQueue(owner).readTurnContextSummary(
+    target,
+    turnId,
+  );
+  assertPersistentStoreOwnerIsActive(owner, "Turn context");
+  return summary;
+}
+
+/** 実行中の Turn に関係する待機項目と回答の一覧を返す。 */
+async function readSessionTurnContext(
+  owner: ReturnType<typeof requireActivePersistentStoreOwnerForFactory>,
+  target: CoordinationIdentity,
+  turnId: string,
+  assertCurrent: () => void,
+) {
+  const queue = requireTurnContextQueue(owner);
+  const unreleased = sessionRuntimeService?.getUnreleasedTurnIds() ?? [];
+  const context = await queue.readTurnContext(target, turnId, unreleased);
+  assertCurrent();
+  await markTurnContextOrchestrationAvailability(
+    context,
+    () => readOrchestrationProvider(target),
+    async (receiptId) => {
+      const receipt = await queue.getReceiptById(target, receiptId);
+      return receipt
+        ? readQueuedOrchestrationSource(receipt, receipt.captured)
+        : null;
+    },
+    () => owner.appSettingsStorage.getSettings(),
+  );
+  assertCurrent();
+  assertPersistentStoreOwnerIsActive(owner, "Turn context");
+  return context;
+}
+
 /** 実行オプション、活動、履歴を書き換えず、指示本文だけを置き換える。 */
 async function setSessionInstructions(
   target: SessionInstructionsTarget,
@@ -2940,11 +3073,21 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 showHomeCrewContextMenu: (home, request) =>
                   createHomeCrewContextMenuService().show(home, request),
                 /** 送信元 Window を解決して Session モニターの右クリック操作を表示する。 */
-                showSessionMonitorContextMenu: (event, request) =>
-                  sessionMonitorContextMenuService.showContextMenu(
+                showSessionMonitorContextMenu: async (event, request) => {
+                  const session = await getDisplaySessionSummary(
+                    request.sessionId,
+                  );
+                  if (!session)
+                    return {
+                      status: "failed",
+                      message: "Session could not be found.",
+                    };
+                  return sessionMonitorContextMenuService.showContextMenu(
                     BrowserWindow.fromWebContents(event.sender) ?? null,
                     request,
-                  ),
+                    session.isPinned,
+                  );
+                },
                 /** 保存された Session Window の復元スナップショットを取得する。 */
                 getSessionWindowRestoreSet: () =>
                   requireSessionWindowRestoreService().getSnapshot(),
@@ -5404,6 +5547,9 @@ function requireSessionRuntimeService(): SessionRuntimeService {
       context: {
         /** 通常ランタイムのコンテキストに現行のアプリ設定を渡す。 */
         getAppSettings: () => requireAppSettingsStorage().getSettings(),
+        /** この Main ランタイムと同じストレージ世代から、開始時の件数を取得する。 */
+        readTurnContextSummary: (target, turnId) =>
+          readSessionTurnContextSummary(owner, target, turnId),
         readOrchestrationSource: readQueuedOrchestrationSource,
         /** ランタイムの生成世代に属する Session 指示を読み取る。 */
         readSessionInstructions: (target) =>
@@ -5743,6 +5889,9 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
       context: {
         /** Auxiliary 実行へ現在のアプリ設定を渡す。 */
         getAppSettings: () => requireAppSettingsStorage().getSettings(),
+        /** Auxiliary 自身の開始時の件数を同じストレージ世代から取得する。 */
+        readTurnContextSummary: (target, turnId) =>
+          readSessionTurnContextSummary(owner, target, turnId),
         readOrchestrationSource: readQueuedOrchestrationSource,
         /** Auxiliary のランタイム世代に属する保存済み指示を取得する。 */
         readSessionInstructions: (target) =>

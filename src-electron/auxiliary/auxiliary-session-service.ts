@@ -1818,7 +1818,7 @@ export class AuxiliarySessionService {
     runtimeSession: Session,
     text: string,
     turnId: number,
-    queuedInput?: { queueId: string; inputTurnId: string },
+    queuedInput?: import("../session/session-runtime-storage-contract.js").QueuedRunningInput,
     replyTo?: import("../../src-shared/session/session-reply.js").SessionReply,
   ): Promise<Session> {
     const storage = this.deps.getStorage();

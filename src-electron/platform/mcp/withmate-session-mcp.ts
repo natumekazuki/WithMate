@@ -52,6 +52,8 @@ export function createWithMateSessionMcpServer(
     const inputSchema =
       isLocalPrAgentOperation(operation) ||
       operation === "get_instructions" ||
+      operation === "get_turn_context" ||
+      operation === "collect_turn_input" ||
       operation === "set_instructions"
         ? z
             .looseObject({})

@@ -29,6 +29,7 @@ import {
 } from "../storage/conversation-query.js";
 import { withMessageRunFailure } from "../../src-shared/session/message-run-failure.js";
 import type { ConversationPageRequest } from "../../src-shared/session/conversation-page.js";
+import { claimCollectedQueueInput } from "./session-turn-queue-storage-v6.js";
 import type {
   SessionHistoryReadInput,
   SessionHistoryResult,
@@ -145,6 +146,8 @@ import type {
   SessionTerminalAppendInput,
   SessionRunMetadataCheckpointInput,
 } from "./session-runtime-storage-contract.js";
+import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
+import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
 
 /** Main Session の識別・関係・実行設定を保持し、会話本文を含まない保存行。 */
 type SessionV6Row = {
@@ -1385,6 +1388,12 @@ export class SessionStorageV6 {
       )
         throw new Error("The current input turn no longer matches.");
       if (input.queuedInput) {
+        claimCollectedQueueInput(
+          this.db,
+          input,
+          input.turnId,
+          input.queuedInput,
+        );
         const receipt = this.db
           .prepare(
             `SELECT dispatched_json AS captured_json FROM session_turn_queue_v6 WHERE id = ?
@@ -1415,7 +1424,9 @@ export class SessionStorageV6 {
           ...message,
           turnInput: {
             turnId: String(input.turnId),
-            nativeTurnId: input.queuedInput.inputTurnId,
+            nativeTurnId: input.queuedInput.collection
+              ? null
+              : input.queuedInput.inputTurnId,
             state: "confirmed",
             queueId: input.queuedInput.queueId,
             attachments: captured.attachments,
@@ -1454,6 +1465,11 @@ export class SessionStorageV6 {
       return result;
     } catch (error) {
       this.db.exec("ROLLBACK");
+      if (
+        input.queuedInput?.collection &&
+        !(error instanceof RuntimeTurnInactiveError)
+      )
+        throw new QueuedInputPreDispatchError(error);
       throw error;
     }
   }
