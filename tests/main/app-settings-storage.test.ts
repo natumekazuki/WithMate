@@ -23,7 +23,7 @@ describe("AppSettingsStorage", () => {
   // risk_tags = ["authorization", "privacy"]
   // distinction = "rendererの初期状態だけでは既存DBと破損保存値を確認できない"
   // @end-test-value
-  /** 明示選択した審査 Provider・Model・推論強度だけが再読込され、未設定、壊れた JSON、リセット後はいずれも Off になる。 */
+  /** 保存した審査設定はSpeedの指定有無も再読込され、壊れた JSON とリセット後はいずれも Off になる。 */
   it("requires an explicit saved review selection and never enables from a broken row", async () => {
     const directory = await mkdtemp(
       path.join(os.tmpdir(), "withmate-review-settings-"),
@@ -43,6 +43,11 @@ describe("AppSettingsStorage", () => {
       storage.close();
       storage = new AppSettingsStorage(dbPath);
       assert.deepEqual(storage.getSettings().withMateAutoReview, selection);
+      const fastSelection = { ...selection, codexSpeed: "ultrafast" } as const;
+      storage.updateSettings({ ...initial, withMateAutoReview: fastSelection });
+      storage.close();
+      storage = new AppSettingsStorage(dbPath);
+      assert.deepEqual(storage.getSettings().withMateAutoReview, fastSelection);
       const database = new DatabaseSync(dbPath);
       try {
         database

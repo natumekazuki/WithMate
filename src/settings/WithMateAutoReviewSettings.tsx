@@ -1,3 +1,4 @@
+import { getCodexSpeedOptions } from "../../src-shared/settings/codex-speed.js";
 import {
   getModelDisabledReason,
   type ModelAvailabilitySettings,
@@ -24,7 +25,7 @@ export function isWithMateReviewDraftIncomplete(
   );
 }
 
-/** 自動レビューに使うプロバイダー・モデル・推論深度を選ぶ。利用不能な保存値は置換せず、理由と回復方法を表示する。 */
+/** 自動レビューに使うプロバイダー・モデルと、対応する推論深度・速度を選ぶ。 */
 export function WithMateAutoReviewSettings({
   selection,
   rows,
@@ -49,6 +50,12 @@ export function WithMateAutoReviewSettings({
     ) ?? [];
   const model = models.find(({ id }) => id === selection?.model);
   const efforts = model?.reasoningEfforts ?? [];
+  const speeds = model
+    ? getCodexSpeedOptions(selection?.providerId, model)
+    : [];
+  const selectedSpeed = speeds.find(
+    ({ value }) => value === selection?.codexSpeed,
+  );
   const unavailable =
     selection &&
     (!provider?.settings.enabled ||
@@ -110,7 +117,7 @@ export function WithMateAutoReviewSettings({
                 disabled={!provider?.settings.enabled}
                 onChange={(event) => {
                   onChange({
-                    ...selection,
+                    providerId: selection.providerId,
                     model: event.currentTarget.value,
                     reasoningEffort: "",
                   });
@@ -155,6 +162,30 @@ export function WithMateAutoReviewSettings({
                       Saved depth unavailable
                     </option>
                   ) : null}
+                </select>
+              </label>
+            ) : null}
+            {speeds.length > 1 ? (
+              <label className="settings-inline-input-row settings-review-select-row">
+                <span className="settings-provider-name">Review Speed</span>
+                <select
+                  value={selectedSpeed?.value ?? ""}
+                  disabled={!provider?.settings.enabled}
+                  onChange={(event) =>
+                    onChange({
+                      ...selection,
+                      codexSpeed: speeds.find(
+                        ({ value }) => value === event.currentTarget.value,
+                      )?.value,
+                    })
+                  }
+                >
+                  <option value="">Default</option>
+                  {speeds.map(({ value, label }) => (
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
                 </select>
               </label>
             ) : null}
