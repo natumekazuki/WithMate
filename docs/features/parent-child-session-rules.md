@@ -17,7 +17,9 @@
 - 通常送信（enqueue）の受付と、送信先での実行完了を区別する。
   送信結果が不明なら元のrequestIdで受付を照会し、別のrequestIdで重複送信しない。
 - 通常送信では宛先のproviderとworkspacePathをget/listで確認し、get_catalogで選択肢を取得する。
-  権限は親子のどちらの方向でも受付時に宛先の保存Approval・Sandbox・Reviewerを捕捉する。実行開始時に[アプリ共通の固定設定](../design/settings-ui.md#current-scope)がオンなら、ApprovalとCodexのSandboxは固定値を使う。
+  権限は親子のどちらの方向でも受付時に宛先の保存Approval・Sandbox・Reviewerを捕捉する。
+  WithMateの「Settings → App → Force Auto Run And Full Access」が実行開始時にオンなら、
+  ApprovalはAuto Run、CodexのSandboxはDanger Full Accessを使う。
   受付済みの設定や実行中Turnは変更せず、ユーザーの個別操作承認を代替しない。
 - enqueueのdeliveryTimingは送信者が明示選択する。省略時のimmediateは即時配送、
   after_source_turnは今回送信した正確なTurnの終端・結果保存後の配送である。
