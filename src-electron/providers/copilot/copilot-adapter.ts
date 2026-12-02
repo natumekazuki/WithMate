@@ -39,10 +39,6 @@ import {
 } from "../../../src-shared/settings/model-catalog.js";
 import { buildArtifactFromOperations } from "../provider-artifact.js";
 import {
-  createDisabledWorkspaceSnapshotCapture,
-  WORKSPACE_DIFF_CAPTURE_ENABLED,
-} from "../../files/workspace-diff-policy.js";
-import {
   composeProviderPrompt,
   isCanceledProviderMessage,
 } from "../provider-prompt.js";
@@ -56,12 +52,6 @@ import {
   type RunSessionTurnProgressHandler,
   type RunSessionTurnResult,
 } from "../provider-runtime.js";
-import {
-  captureWorkspaceSnapshot,
-  type SnapshotCaptureStats,
-  type WorkspaceSnapshot,
-} from "../../platform/snapshot-ignore.js";
-import { normalizeAllowedAdditionalDirectories } from "../../files/additional-directories.js";
 import { resolveSessionCustomAgentConfigs } from "../../skills/custom-agent-discovery.js";
 import { normalizeCopilotTokenUsage } from "../provider-token-usage.js";
 import {
@@ -2605,7 +2595,7 @@ export class CopilotAdapter implements ProviderTurnAdapter {
   }
 
   /** 取得済み本文・全操作を共通の結果にまとめ、秘匿を施して正常終了と途中失敗の両方に使う。 */
-  private async buildTurnResult(
+  private buildTurnResult(
     agentRuntimeBinding:
       ProviderAgentRuntimeBindingProjection | null | undefined,
     threadId: string | null,
@@ -2614,28 +2604,15 @@ export class CopilotAdapter implements ProviderTurnAdapter {
     steps: Map<string, LiveRunStep>,
     usage: ProviderUsage | null,
     providerMetadata: ProviderDiagnosticMetadata[],
-    workspacePath: string,
     session: Session,
     executionOptions: SessionExecutionOptions,
     providerCatalog: RunSessionTurnInput["providerCatalog"],
     selection: ResolvedModelSelection,
-    beforeSnapshot: WorkspaceSnapshot,
-    beforeSnapshotStats: SnapshotCaptureStats,
     providerQuotaTelemetry: ProviderQuotaTelemetry | null,
     outputProjection?: CopilotOutputProjection,
-  ): Promise<RunSessionTurnResult> {
+  ): RunSessionTurnResult {
     const redactor =
       createProviderAgentRuntimeBindingRedactor(agentRuntimeBinding);
-    const { snapshot: afterSnapshot, stats: afterSnapshotStats } =
-      WORKSPACE_DIFF_CAPTURE_ENABLED
-        ? await captureWorkspaceSnapshot([
-            workspacePath,
-            ...normalizeAllowedAdditionalDirectories(
-              workspacePath,
-              session.allowedAdditionalDirectories,
-            ),
-          ])
-        : createDisabledWorkspaceSnapshotCapture();
     const operations = redactor.sanitize(toMessageOperations(steps));
     for (const metadata of providerMetadata) {
       this.writeLog({
@@ -2651,10 +2628,6 @@ export class CopilotAdapter implements ProviderTurnAdapter {
       operations,
       usage,
       threadId,
-      beforeSnapshot,
-      afterSnapshot,
-      beforeSnapshotStats,
-      afterSnapshotStats,
       providerCatalog,
       selection,
     });
@@ -2689,16 +2662,6 @@ export class CopilotAdapter implements ProviderTurnAdapter {
     const workspacePath = resolveRunWorkspacePath(input);
 
     const cliPath = resolveCopilotCliPath();
-    const { snapshot: beforeSnapshot, stats: beforeSnapshotStats } =
-      WORKSPACE_DIFF_CAPTURE_ENABLED
-        ? await captureWorkspaceSnapshot([
-            workspacePath,
-            ...normalizeAllowedAdditionalDirectories(
-              workspacePath,
-              input.session.allowedAdditionalDirectories,
-            ),
-          ])
-        : createDisabledWorkspaceSnapshotCapture();
     let session: CopilotSession;
     let selection: ResolvedModelSelection;
     let client: CopilotClient;
@@ -2978,7 +2941,7 @@ export class CopilotAdapter implements ProviderTurnAdapter {
       if (interactionFailure) throw interactionFailure;
 
       if (streamState.streamErrorMessage) {
-        const partialResult = await this.buildTurnResult(
+        const partialResult = this.buildTurnResult(
           input.agentRuntimeBinding,
           session.sessionId,
           streamState.assistantText,
@@ -2986,13 +2949,10 @@ export class CopilotAdapter implements ProviderTurnAdapter {
           streamState.operationSteps,
           streamState.usage,
           streamState.providerMetadata,
-          workspacePath,
           input.session,
           input.executionOptions,
           input.providerCatalog,
           selection,
-          beforeSnapshot,
-          beforeSnapshotStats,
           null,
           streamState.outputProjection,
         );
@@ -3012,13 +2972,10 @@ export class CopilotAdapter implements ProviderTurnAdapter {
         streamState.operationSteps,
         streamState.usage,
         streamState.providerMetadata,
-        workspacePath,
         input.session,
         input.executionOptions,
         input.providerCatalog,
         selection,
-        beforeSnapshot,
-        beforeSnapshotStats,
         null,
         streamState.outputProjection,
       );
@@ -3032,7 +2989,7 @@ export class CopilotAdapter implements ProviderTurnAdapter {
       const failure = progressFailure ?? interactionFailure ?? error;
       const message =
         failure instanceof Error ? failure.message : String(failure);
-      const partialResult = await this.buildTurnResult(
+      const partialResult = this.buildTurnResult(
         input.agentRuntimeBinding,
         session.sessionId,
         streamState.assistantText,
@@ -3040,13 +2997,10 @@ export class CopilotAdapter implements ProviderTurnAdapter {
         streamState.operationSteps,
         streamState.usage,
         streamState.providerMetadata,
-        workspacePath,
         input.session,
         input.executionOptions,
         input.providerCatalog,
         selection,
-        beforeSnapshot,
-        beforeSnapshotStats,
         null,
         streamState.outputProjection,
       );

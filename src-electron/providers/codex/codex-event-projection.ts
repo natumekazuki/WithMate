@@ -2,7 +2,6 @@ import type {
   MessageOperation,
   ProviderDiagnosticMetadata,
   ChangedFile,
-  DiffRow,
 } from "../../../src-shared/session/runtime-state.js";
 import {
   PROVIDER_RAW_ITEM_CLONE_LIMIT,
@@ -11,7 +10,6 @@ import {
   toProviderTextPreview,
   type BoundedProviderRawItem,
 } from "../../session/provider-payload-limits.js";
-import type { WorkspaceSnapshot } from "../../platform/snapshot-ignore.js";
 import {
   getCodexActivityOperation,
   getCodexCommandOutputPreview,
@@ -19,7 +17,7 @@ import {
   type CodexTurnItem,
 } from "./codex-turn-events.js";
 export type { CodexTurnItem } from "./codex-turn-events.js";
-/** Codex の変更通知と前後のワークスペース取得結果を、共通のファイル差分に写すための処理。 */
+/** Codex の完了通知から変更ファイルを投影するための処理。 */
 export type CodexChangedFileProjectionDeps = {
   normalizeWorkspaceRelativePath: (
     workspacePath: string,
@@ -28,21 +26,13 @@ export type CodexChangedFileProjectionDeps = {
   collectCompletedFileChanges: (
     items: CodexTurnItem[],
   ) => Array<{ changes: Array<{ kind: { type: string }; path: string }> }>;
-  compareSnapshotChanges: (
-    before: WorkspaceSnapshot,
-    after: WorkspaceSnapshot,
-  ) => Array<{ path: string; kind: ChangedFile["kind"] }>;
   summarizeChangedFile: (kind: ChangedFile["kind"], filePath: string) => string;
-  buildDiffRows: (before: string | null, after: string | null) => DiffRow[];
 };
 
-/** 完了した Codex の通知を優先し、指定時は通知のないパスをスナップショット差分から補って、パス順に返す。 */
+/** 完了した Codex の変更通知をパスごとにまとめ、パス順で返す。 */
 export function buildChangedFilesFromSources(
   workspacePath: string,
   items: CodexTurnItem[],
-  beforeSnapshot: WorkspaceSnapshot,
-  afterSnapshot: WorkspaceSnapshot,
-  useSnapshotFallback: boolean,
   deps: CodexChangedFileProjectionDeps,
 ): ChangedFile[] {
   const explicitChanges = deps
@@ -57,22 +47,13 @@ export function buildChangedFilesFromSources(
     }));
   const merged = new Map<string, ChangedFile["kind"]>();
   for (const change of explicitChanges) merged.set(change.path, change.kind);
-  if (useSnapshotFallback)
-    for (const change of deps.compareSnapshotChanges(
-      beforeSnapshot,
-      afterSnapshot,
-    ))
-      if (!merged.has(change.path)) merged.set(change.path, change.kind);
   return Array.from(merged.entries())
     .sort((left, right) => left[0].localeCompare(right[0]))
     .map(([filePath, kind]) => ({
       kind,
       path: filePath,
       summary: deps.summarizeChangedFile(kind, filePath),
-      diffRows: deps.buildDiffRows(
-        kind === "add" ? null : (beforeSnapshot.get(filePath) ?? null),
-        kind === "delete" ? null : (afterSnapshot.get(filePath) ?? null),
-      ),
+      diffRows: [],
     }));
 }
 

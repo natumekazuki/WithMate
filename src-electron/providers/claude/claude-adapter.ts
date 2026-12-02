@@ -59,11 +59,6 @@ import {
   toProviderTextPreview,
 } from "../../session/provider-payload-limits.js";
 import { buildArtifactFromOperations } from "../provider-artifact.js";
-import { captureWorkspaceSnapshot } from "../../platform/snapshot-ignore.js";
-import {
-  createDisabledWorkspaceSnapshotCapture,
-  WORKSPACE_DIFF_CAPTURE_ENABLED,
-} from "../../files/workspace-diff-policy.js";
 import { buildLiveElicitationFieldFromMcpSchema } from "../mcp-elicitation.js";
 import {
   ProviderProgressDelivery,
@@ -1028,17 +1023,12 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
           : "\n\n",
     );
     const operations = redactor.sanitize(trace.operations);
-    const emptySnapshot = createDisabledWorkspaceSnapshotCapture();
     const artifact = buildArtifactFromOperations({
       session: input.session,
       executionOptions: input.executionOptions,
       operations,
       usage: trace.usage,
       threadId: trace.threadId,
-      beforeSnapshot: emptySnapshot.snapshot,
-      afterSnapshot: emptySnapshot.snapshot,
-      beforeSnapshotStats: emptySnapshot.stats,
-      afterSnapshotStats: emptySnapshot.stats,
       providerCatalog: input.providerCatalog,
       selection: resolveModelSelection(
         input.providerCatalog,
@@ -1376,12 +1366,6 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
         }
       },
     };
-    const snapshotRoots = [workspacePath, ...prompt.additionalDirectories];
-    const before = WORKSPACE_DIFF_CAPTURE_ENABLED
-      ? await captureWorkspaceSnapshot(snapshotRoots).catch(() =>
-          createDisabledWorkspaceSnapshotCapture(),
-        )
-      : createDisabledWorkspaceSnapshotCapture();
     let iterator: ReturnType<ClaudeQuery> | null = null;
     const userMessageId = randomUUID();
     let releaseInput!: () => void;
@@ -1485,29 +1469,7 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
       if (!terminalReceived)
         throw new Error("Claude stream ended before session idle");
       if (trace.backgroundFailure) throw new Error(trace.backgroundFailure);
-      const result = this.result(input, trace);
-      const after = WORKSPACE_DIFF_CAPTURE_ENABLED
-        ? await captureWorkspaceSnapshot(snapshotRoots).catch(() =>
-            createDisabledWorkspaceSnapshotCapture(),
-          )
-        : createDisabledWorkspaceSnapshotCapture();
-      result.artifact = redactor.sanitize(
-        buildArtifactFromOperations({
-          session: input.session,
-          executionOptions: input.executionOptions,
-          operations: result.artifact?.operationTimeline ?? [],
-          usage: result.usage,
-          threadId: result.threadId,
-          beforeSnapshot: before.snapshot,
-          afterSnapshot: after.snapshot,
-          beforeSnapshotStats: before.stats,
-          afterSnapshotStats: after.stats,
-          providerCatalog: input.providerCatalog,
-          selection,
-        }),
-      );
-      this.addExecutionChecks(result.artifact, input, trace);
-      return result;
+      return this.result(input, trace);
     } catch (error) {
       const failure = progressFailure ?? error;
       const message =

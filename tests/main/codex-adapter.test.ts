@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 
-import type { Stats } from "node:fs";
-import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { it } from "node:test";
 import { Worker } from "node:worker_threads";
 import type { CodexProjectionRequest } from "../../src-electron/providers/codex/codex-projection-protocol.js";
 import { CodexProjectionClient } from "../../src-electron/providers/codex/codex-projection-client.js";
@@ -12,12 +11,6 @@ import type {
   CodexProjectionCommand,
   CodexProjectionProgress,
 } from "../../src-electron/providers/codex/codex-projection-protocol.js";
-import {
-  _setWalkDirectoryStatOverrideForTesting,
-  captureWorkspaceSnapshotPaths,
-  createWorkspaceSnapshotIndex,
-  refreshWorkspaceSnapshotIndex,
-} from "../../src-electron/platform/snapshot-ignore.js";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
@@ -2852,159 +2845,6 @@ it("foregroundは保存thread resumeとnative設定、履歴結果を維持す�
     assert.equal(failed.closed, true);
   }));
 
-/** 対象パスだけの捕捉と、差分更新から完全再構築へ切り替える境界を実ファイルで照合する。 */
-describe("workspace snapshot targeted capture", () => {
-  /** 候補にある実ファイルだけを本文と件数へ反映し、未指定ファイルと候補中の削除済みパスを含めない。 */
-  it("指定された候補ファイルだけを snapshot に含める", async () => {
-    const workspacePath = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-snapshot-targeted-"),
-    );
-
-    try {
-      await mkdir(path.join(workspacePath, "src"), { recursive: true });
-      await writeFile(
-        path.join(workspacePath, "src", "changed.ts"),
-        "changed\n",
-        "utf8",
-      );
-      await writeFile(
-        path.join(workspacePath, "src", "unchanged.ts"),
-        "unchanged\n",
-        "utf8",
-      );
-
-      const result = await captureWorkspaceSnapshotPaths(workspacePath, [
-        "src/changed.ts",
-        "src/deleted.ts",
-      ]);
-
-      assert.deepEqual(Array.from(result.snapshot.keys()), ["src/changed.ts"]);
-      assert.equal(result.snapshot.get("src/changed.ts"), "changed\n");
-      assert.equal(result.stats.capturedFiles, 1);
-      assert.equal(result.stats.skippedBinaryOrOversizeFiles, 0);
-      assert.equal(result.stats.skippedByLimitFiles, 0);
-    } finally {
-      await rm(workspacePath, { recursive: true, force: true });
-    }
-  });
-
-  /** 既存ファイルの本文だけを変更すると完全再構築せず、差分更新後の snapshot が最新の本文を返す。 */
-  it("既存ファイルの本文更新は index の incremental refresh で反映する", async () => {
-    const workspacePath = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-snapshot-index-edit-"),
-    );
-
-    try {
-      await mkdir(path.join(workspacePath, "src"), { recursive: true });
-      const filePath = path.join(workspacePath, "src", "changed.ts");
-      await writeFile(filePath, "before\n", "utf8");
-
-      const index = await createWorkspaceSnapshotIndex(workspacePath);
-      await writeFile(filePath, "after\n", "utf8");
-
-      const refreshed = await refreshWorkspaceSnapshotIndex(index);
-
-      assert.equal(refreshed.usedFullRebuild, false);
-      assert.equal(refreshed.reason, "file-refresh");
-      assert.equal(refreshed.snapshot.get("src/changed.ts"), "after\n");
-    } finally {
-      await rm(workspacePath, { recursive: true, force: true });
-    }
-  });
-
-  /** サブディレクトリにファイルを追加して構造変更を観測すると、完全再構築で新しいファイルを取り込む。 */
-  it("directory 構造が変わった場合は full rebuild に戻す", async () => {
-    const workspacePath = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-snapshot-index-structure-"),
-    );
-
-    try {
-      await mkdir(path.join(workspacePath, "src"), { recursive: true });
-      await writeFile(
-        path.join(workspacePath, "src", "existing.ts"),
-        "existing\n",
-        "utf8",
-      );
-
-      const index = await createWorkspaceSnapshotIndex(workspacePath);
-      await writeFile(
-        path.join(workspacePath, "src", "added.ts"),
-        "added\n",
-        "utf8",
-      );
-      const srcDirectoryPath = path.resolve(path.join(workspacePath, "src"));
-      const realSrcStat = await stat(srcDirectoryPath);
-
-      _setWalkDirectoryStatOverrideForTesting(async (directoryPath) => {
-        if (path.resolve(directoryPath) === srcDirectoryPath) {
-          return {
-            ...realSrcStat,
-            mtimeMs: realSrcStat.mtimeMs + 1_000,
-          } as Stats;
-        }
-        return stat(directoryPath);
-      });
-
-      const refreshed = await refreshWorkspaceSnapshotIndex(index);
-
-      assert.equal(refreshed.usedFullRebuild, true);
-      assert.equal(refreshed.reason, "structure-change");
-      assert.equal(refreshed.snapshot.get("src/added.ts"), "added\n");
-    } finally {
-      _setWalkDirectoryStatOverrideForTesting(null);
-      await rm(workspacePath, { recursive: true, force: true });
-    }
-  });
-
-  /** ファイル数が上限と等しく内容も変わらなければ、上限到達だけで完全再構築しない。 */
-  it("refresh 後の file count が limit と一致する場合は incremental refresh を維持する", async () => {
-    const workspacePath = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-snapshot-index-limit-"),
-    );
-
-    try {
-      await writeFile(path.join(workspacePath, "only.txt"), "only\n", "utf8");
-
-      const index = await createWorkspaceSnapshotIndex(workspacePath, {
-        maxFileCount: 1,
-      });
-      const refreshed = await refreshWorkspaceSnapshotIndex(index);
-
-      assert.equal(refreshed.usedFullRebuild, false);
-      assert.equal(refreshed.reason, "unchanged");
-      assert.equal(refreshed.stats.capturedFiles, 1);
-    } finally {
-      await rm(workspacePath, { recursive: true, force: true });
-    }
-  });
-
-  /** 信頼済み候補の追加でファイル数が上限を超えたら、差分更新を続けず完全再構築へ切り替える。 */
-  it("refresh 後に file count limit を超過した場合は full rebuild に戻す", async () => {
-    const workspacePath = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-snapshot-index-limit-exceeded-"),
-    );
-
-    try {
-      await writeFile(path.join(workspacePath, "one.txt"), "one\n", "utf8");
-      await writeFile(path.join(workspacePath, "two.txt"), "two\n", "utf8");
-
-      const index = await createWorkspaceSnapshotIndex(workspacePath, {
-        maxFileCount: 2,
-      });
-      await writeFile(path.join(workspacePath, "three.txt"), "three\n", "utf8");
-
-      const refreshed = await refreshWorkspaceSnapshotIndex(index, {
-        candidatePaths: [path.join(workspacePath, "three.txt")],
-        trustCandidatePaths: true,
-      });
-
-      assert.equal(refreshed.usedFullRebuild, true);
-      assert.equal(refreshed.reason, "limit");
-    } finally {
-      await rm(workspacePath, { recursive: true, force: true });
-    }
-  });
-});
 // @test-value v2
 // kind = "invariant"
 // claim = "retry通知後もterminal statusで成否を決めpartialを保持し、You've hit your usage limit.・purchase more credits・try again atの3句が揃う失敗だけをusage_limit、1句でも欠ければunknownとする"
@@ -3335,7 +3175,7 @@ it("fresh process bindingを2 foreground ownerで分離し全出力境界をreda
   }));
 // @test-value v2
 // kind = "invariant"
-// claim = "native fileChangeのkindをartifact変更一覧へ正規化しcollaborationをtimelineへ投影する"
+// claim = "native fileChangeのkindを変更一覧へ正規化し、通知された差分本文とcollaborationを履歴に保持する"
 // oracle = { type = "contract", ref = "docs/design/provider-adapter.md" }
 // fault = "App Serverのkind objectを解釈せず変更一覧を失う"
 // observable = "artifact.changedFilesとoperationTimeline"
@@ -3343,12 +3183,13 @@ it("fresh process bindingを2 foreground ownerで分離し全出力境界をreda
 // scope = "codex-adapter"
 // lifecycle = "permanent"
 // impact = "利用者が変更されたfileや委譲作業の履歴を履歴で確認できなくなる"
-// distinction = "snapshot helper単体ではnative itemから変更一覧とtimelineへの実行時投影を確認できない"
+// distinction = "変更一覧と操作履歴の両方を実行結果で確認する"
 // @end-test-value
 /** native の fileChange を相対パスと edit に変換し、協同ツールの wait を別種の履歴操作として残す。 */
 it("native fileChangeとcollaborationをartifactへ投影する", async () =>
   workspace(async (directory) => {
     const transport = new FakeTransport();
+    const nativeDiff = "@@ -1 +1 @@\n-before\n+after";
     const items = [
       {
         type: "fileChange",
@@ -3358,7 +3199,7 @@ it("native fileChangeとcollaborationをartifactへ投影する", async () =>
           {
             path: path.join(directory, "changed.ts"),
             kind: { type: "update", move_path: null },
-            diff: "@@ -1 +1 @@\n-before\n+after",
+            diff: nativeDiff,
           },
         ],
       },
@@ -3382,6 +3223,12 @@ it("native fileChangeとcollaborationをartifactへ投影する", async () =>
         kind: file.kind,
       })),
       [{ path: "changed.ts", kind: "edit" }],
+    );
+    assert.equal(
+      result.artifact?.operationTimeline?.find(
+        (operation) => operation.type === "file_change",
+      )?.details,
+      nativeDiff,
     );
     assert.ok(
       result.artifact?.operationTimeline?.some(

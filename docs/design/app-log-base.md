@@ -1,6 +1,5 @@
 # App Log Base
 
-
 ## Goal
 
 WithMate のクラッシュやフリーズを調査するため、アプリ起動から終了までの重要イベントを追跡できるようにする。Main/Renderer の未捕捉例外、Renderer / child process の異常終了、IPC 失敗、ロード失敗も対象とし、JSONL とクラッシュダンプ保存先で確認する。
@@ -132,7 +131,6 @@ Codex の通常ログに残す summary:
 - `codex.run.parse-noise.ignored`
 - `codex.run.stream-close-failed`
 - `codex.run.stream-close-timeout`
-- `codex.run.snapshot-timeout`
 
 `codex.run.completed` / `codex.run.failed` / `codex.run.provider-error` / `codex.run.stream-error` には、原因分析に必要な `providerErrorReason`、`turnCompleted`、`hasUsage`、`itemCount`、`liveStepCount`、`streamErrorMessage` などの構造化 summary を残す。
 
@@ -165,4 +163,3 @@ Renderer からは `window.withmate` の navigation API として呼び出す。
 - ログ書き込み失敗はアプリ動作を止めず、Main Process の `console.warn` に落とす。
 - `ipc.error` は元の IPC 例外を握りつぶさず、記録後に再 throw する。
 - crashReporter 起動失敗は `crash-reporter.start-failed` として記録する。
-
