@@ -46,6 +46,8 @@ import {
 import { validateSessionInstructions } from "../../src-shared/session/session-instructions.js";
 import type { LocalPrAgentOperation } from "../../src-shared/local-pr/local-pr-contract.js";
 import type { Awaitable } from "../storage/persistent-store-lifecycle-service.js";
+import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
+import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
 
 /** 現在の WithMate Turn の ID と、それに対応する受付・保存された起点。該当情報がなければ null。 */
 export type SessionCurrentTurn = {
@@ -79,6 +81,24 @@ export type SessionManagementApplicationDeps = {
   ): Promise<SessionManagementScope>;
   /** 指定の実行主体に対応する現在の Turn と、利用できる受付・起点を読み出す。 */
   currentTurn(actor: RelatedSession): Promise<SessionCurrentTurn>;
+  /** 実行中の主体へ、固定指示を含まない Turn Context を取得する。 */
+  getTurnContext?(
+    actor: RelatedSession,
+    turnId: string,
+    assertCurrent: () => void,
+  ): Promise<
+    import("../../src-shared/session/session-turn-context.js").SessionTurnContext
+  >;
+  /** 一件の受付を同じ実行中の Turn に回収し、新規保存だけを結果の再照会前に通知する。 */
+  collectTurnInput?(
+    actor: RelatedSession,
+    turnId: string,
+    receiptId: string,
+    assertCurrent: () => void,
+    onCollected: () => void,
+  ): Promise<
+    import("../../src-shared/session/session-turn-context.js").CollectedTurnInput
+  >;
   /** バインディングに対応する実行主体の本文だけを読み取る。Auxiliary から Main へのフォールバックはしない。 */
   getInstructions(target: SessionTarget): Awaitable<string>;
   /** バインディングに対応する実行主体の本文だけを置き換える。不正な入力は書き込む前に拒否する。 */
@@ -192,6 +212,7 @@ export class SessionManagementError extends Error {
   constructor(
     readonly code: string,
     message: string,
+    readonly effect: "none" | "unknown" = "none",
   ) {
     super(message);
   }
@@ -353,6 +374,75 @@ export class SessionManagementApplication {
       return found;
     };
     switch (operation) {
+      case "get_turn_context":
+      case "collect_turn_input": {
+        const { turnId } = await this.deps.currentTurn(actor);
+        context.assertCurrent();
+        if (
+          !turnId ||
+          (operation === "collect_turn_input" &&
+            (parsed.data as SessionOperationRequest<"collect_turn_input">)
+              .turnId !== turnId)
+        )
+          throw new SessionManagementError(
+            "SESSION_TURN_UNAVAILABLE",
+            "The selected WithMate Turn is no longer active.",
+          );
+        if (operation === "get_turn_context" && this.deps.getTurnContext)
+          return {
+            ok: true,
+            turnId,
+            context: await this.deps.getTurnContext(
+              actor,
+              turnId,
+              context.assertCurrent,
+            ),
+          };
+        if (operation === "collect_turn_input" && this.deps.collectTurnInput) {
+          const { receiptId } =
+            parsed.data as SessionOperationRequest<"collect_turn_input">;
+          let collected = false;
+          /** 同じ呼び出しで保存した場合だけ、後続の失効を結果未確認として返す。 */
+          const onCollected = () => {
+            collected = true;
+          };
+          try {
+            const input = await this.deps.collectTurnInput(
+              actor,
+              turnId,
+              receiptId,
+              context.assertCurrent,
+              onCollected,
+            );
+            context.assertCurrent();
+            return { ok: true, input };
+          } catch (error) {
+            if (collected) {
+              const code =
+                error instanceof RuntimeTurnInactiveError
+                  ? "SESSION_BINDING_INVALID"
+                  : error instanceof SessionManagementError
+                    ? error.code
+                    : "SESSION_OPERATION_FAILED";
+              throw new SessionManagementError(
+                code,
+                "The Turn input was saved, but the collection response could not be confirmed.",
+                "unknown",
+              );
+            }
+            if (error instanceof QueuedInputPreDispatchError)
+              throw new SessionManagementError(
+                "SESSION_REJECTED",
+                error.message,
+              );
+            throw error;
+          }
+        }
+        throw new SessionManagementError(
+          "SESSION_TURN_UNAVAILABLE",
+          "Turn context is unavailable.",
+        );
+      }
       case "get_catalog": {
         const { orchestration, ...catalog } = await this.deps.catalog(
           actor,

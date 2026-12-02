@@ -73,6 +73,7 @@ export type RunSessionTurnInput = {
   currentDateTime?: string;
   /** この Turn の開始時に一度だけ取得した、保存済みの本文そのもの。 */
   readonly sessionInstructions?: string;
+  readonly turnContextSummary?: import("../../src-shared/session/session-turn-context.js").SessionTurnContextSummary;
   agentRuntimeBinding?: ProviderAgentRuntimeBindingProjection | null;
   signal?: AbortSignal;
   /** Turn の成否とは独立に、管理下のプロセスの後片付けを確認してから、渡す Promise が解決する。 */

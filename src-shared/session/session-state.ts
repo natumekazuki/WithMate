@@ -75,7 +75,7 @@ export type TurnInputDeliveryState =
 /** 保存したユーザー入力の配送記録。WithMate と Provider のターン識別子を区別し、添付や配送来歴を保持する。 */
 export type TurnInputMetadata = {
   turnId: string;
-  nativeTurnId: string;
+  nativeTurnId: string | null;
   state: TurnInputDeliveryState;
   queueId?: string;
   questionRequestId?: string;
@@ -609,8 +609,11 @@ export function normalizeMessage(value: unknown): Message | null {
       !candidate.turnInput ||
       typeof candidate.turnInput.turnId !== "string" ||
       !candidate.turnInput.turnId.trim() ||
-      typeof candidate.turnInput.nativeTurnId !== "string" ||
-      !candidate.turnInput.nativeTurnId.trim() ||
+      (candidate.turnInput.nativeTurnId === null
+        ? !candidate.turnInput.queueId ||
+          candidate.turnInput.state !== "confirmed"
+        : typeof candidate.turnInput.nativeTurnId !== "string" ||
+          !candidate.turnInput.nativeTurnId.trim()) ||
       !["pending", "confirmed", "unknown", "not-sent"].includes(
         candidate.turnInput.state,
       ) ||

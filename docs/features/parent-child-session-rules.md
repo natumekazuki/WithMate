@@ -84,6 +84,11 @@
   送信元Turnの失敗・取消として扱う。配送の成立を作業成功へ読み替えない。
 ```
 
+## 実行中に報告を取り込む
+
+1. `session.get_turn_context`（CLIは `withmate-session get-turn-context`）で、送信元のキャラクター名やセッションタイトルを確認します。一覧に本文はありません。
+2. 必要な報告や相談回答だけ、一覧の`turnId`と対象の`receiptId`を `session.collect_turn_input`（CLIは `withmate-session collect-turn-input`）に渡します。受付がない相談回答は `session.coordination_get` で個別に読みます。相談のResolveは別の操作です。
+
 ## 保存結果を確認する入口
 
 MCPは`session.<操作名>`、CLIは`withmate-session`から同じ操作を利用します。以下はMCPの操作名で、CLIでは`get-execution`のようにハイフン区切りになります。
@@ -94,7 +99,7 @@ MCPは`session.<操作名>`、CLIは`withmate-session`から同じ操作を利�
 
 ## この運用で保証されないこと
 
-子からの報告は親の通常キューへ入り、親が実行中なら次のTurnとして待機します。`immediate`では子自身のTurnが継続している場合があり、報告の到着は子の最終結果の保存完了を保証しません。`after_source_turn`では送信元Turnの保存済み`completed`／`failed`／`canceled`を確認してから親が処理を開始します。子Session全体のidleは待ちません。結果不明では配送を開始せず、receiptの`sourceTurnPhase`で状態を区別します。待機中の報告は親の即時相談・GUI入力を塞がず、自動Steerもしません。
+`immediate`の報告が届いても、子の最終結果が保存済みとは限りません。保存結果を参照してほしい報告には`after_source_turn`を使います。報告を受理できたことと、子が作業に成功したことは別です。
 
 子が報告前に失敗・中断した場合、この明示報告の経路だけでは親の自動再開を保証できません。また、操作記録に項目がないことだけで、その操作が行われなかったとは判断しないでください。
 

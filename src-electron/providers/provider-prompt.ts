@@ -219,6 +219,8 @@ export function composeProviderPrompt(
   const outputBoundaryBody = buildCharacterOutputBoundarySection(
     !isCharacterAuthoringSession && hasCharacterSnapshot,
   );
+  const { queuedMessageCount = 0, unresolvedCoordinationCount = 0 } =
+    input.turnContextSummary ?? {};
   const systemPromptBody = [
     characterPromptBody,
     outputBoundaryBody,
@@ -241,6 +243,21 @@ export function composeProviderPrompt(
     // 指示を無効にするのは空文字列だけ。空でない本文の空白はそのまま保持する。
     input.sessionInstructions
       ? "# Session Instructions\n\n" + input.sessionInstructions
+      : "",
+    queuedMessageCount || unresolvedCoordinationCount
+      ? [
+          "# WithMate Turn Context",
+          "",
+          ...(queuedMessageCount
+            ? [`Queued messages: ${queuedMessageCount}`]
+            : []),
+          ...(unresolvedCoordinationCount
+            ? [
+                `Unresolved Coordinations with answers: ${unresolvedCoordinationCount}`,
+              ]
+            : []),
+          "Inspect only if needed: session.get_turn_context or withmate-session get-turn-context.",
+        ].join("\n")
       : "",
   ]
     .filter((section) => section.trim().length > 0)

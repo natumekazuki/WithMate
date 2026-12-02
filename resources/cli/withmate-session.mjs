@@ -6010,15 +6010,25 @@ var localPrDetailSchema = prSummary.extend({
 	approval: localPrApprovalTargetSchema.extend({ approvedAt: stamp }).nullable(),
 	currentTargetCommit: localPrCommitSchema.nullable()
 });
-/** 保存した配送先は返信元とは別で、GUI の表示だけに使う。 */
+/** 保存時と同じ Session が現在も開ける場合に使う、GUI 専用の表示情報。 */
+var localPrParticipantSchema = strictObject({
+	title: string(),
+	name: string(),
+	iconPath: string()
+});
+/** 保存した配送先は投稿者とは別で、GUI の表示だけに使う。 */
 var routedCommentSchema = localPrCommentSchema.extend({
 	senderTitle: string().optional(),
+	participant: localPrParticipantSchema.optional(),
 	recipient: union([strictObject({ kind: literal("user") }), strictObject({
 		target: sessionTargetSchema,
 		title: string()
 	})]).optional()
 });
-localPrDetailSchema.extend({ comments: array(routedCommentSchema) });
+localPrDetailSchema.extend({
+	creator: localPrParticipantSchema.optional(),
+	comments: array(routedCommentSchema)
+});
 /** 記録済みの比較両端と、変更一覧または単一ファイルのパッチ。 */
 var localPrDiffSchema = strictObject({
 	beforeCommit: localPrCommitSchema,
@@ -6119,8 +6129,11 @@ var localPrAgentData = {
 }), strictObject({
 	...prId,
 	commentId: id$2
+}), strictObject({
+	...prId,
+	commentId: id$2.optional()
 }), strictObject({}), strictObject({});
-({ ...localPrAgentData }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({
+({ ...localPrAgentData }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({}), strictObject({
 	target: commentEditorTarget,
 	title: string(),
 	body: string()
@@ -6190,6 +6203,191 @@ var characterPublicProfileSchema = object({
 // src-shared/session/runtime-state.ts
 /** クライアントのターン要求 ID に認める UUID 形式。バージョンは限定しない。 */
 var SESSION_TURN_CLIENT_REQUEST_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// src-shared/coordination/coordination-contract.ts
+/** Sessionの種別・保存ID・incarnationを揃え、置き換わったSessionと区別する入力。 */
+var coordinationIdentitySchema = object({
+	kind: _enum(["main", "auxiliary"]),
+	sessionId: string().min(1),
+	incarnationId: string().min(1)
+}).strict();
+/** 回答者の指定はユーザー、または識別情報をすべて持つSessionに限る。 */
+var coordinationRespondentSchema = union([object({ kind: literal("user") }).strict(), coordinationIdentitySchema]);
+/** 報告、判断、障害、訂正など、相談記録を作る目的の分類。 */
+var coordinationKindSchema = _enum([
+	"progress",
+	"decision",
+	"escalation",
+	"user_decision_required",
+	"blocker",
+	"result",
+	"correction"
+]);
+var text = string().min(1).max(32e3);
+var operationId = string().uuid();
+/** 操作ごとの入力を検証し、回答の更新には読取時の回答revisionを要求する。 */
+var coordinationRequestSchema = discriminatedUnion("operation", [
+	object({
+		operation: literal("list"),
+		crewRootSessionId: string().optional(),
+		allCrews: boolean().optional(),
+		sessionId: string().optional(),
+		mainSessionId: string().optional(),
+		userPending: boolean().optional(),
+		offset: number().int().nonnegative().default(0),
+		limit: number().int().min(1).max(100).default(50)
+	}).strict(),
+	object({
+		operation: literal("get"),
+		id: string()
+	}).strict(),
+	object({
+		operation: literal("deliver"),
+		operationId,
+		id: string()
+	}).strict(),
+	object({
+		operation: literal("create"),
+		operationId,
+		kind: coordinationKindSchema,
+		body: text,
+		choices: array(text).max(30).default([]),
+		respondent: coordinationRespondentSchema.optional(),
+		deliver: boolean().default(false)
+	}).strict(),
+	object({
+		operation: literal("escalate"),
+		operationId,
+		id: string(),
+		body: text
+	}).strict(),
+	object({
+		operation: literal("answer"),
+		operationId,
+		id: string(),
+		body: text,
+		selectedChoices: array(string()).max(30).default([]),
+		expectedAnswerRevision: number().int().nonnegative(),
+		send: boolean().default(true)
+	}).strict(),
+	object({
+		operation: literal("withdraw"),
+		operationId,
+		id: string(),
+		reason: string().max(32e3).default("")
+	}).strict(),
+	object({
+		operation: literal("resolve"),
+		operationId,
+		id: string()
+	}).strict(),
+	object({
+		operation: literal("consume"),
+		operationId,
+		id: string(),
+		answerId: string(),
+		answerRevision: number().int().positive()
+	}).strict(),
+	object({
+		operation: literal("correct"),
+		operationId,
+		id: string(),
+		body: text
+	}).strict()
+]);
+// src-shared/session/session-reply.ts
+var turnId$1 = string().regex(/^[1-9]\d*$/);
+/** 返信先を、保存メッセージの連番、または配送の受付UUIDのいずれかで指定する。 */
+var sessionReplySchema = union([object({
+	target: sessionTargetSchema,
+	seq: number().int().nonnegative(),
+	finalAnswerTurnId: turnId$1.optional()
+}).strict(), object({
+	target: sessionTargetSchema,
+	receiptId: string().uuid()
+}).strict()]);
+// src-shared/session/session-turn-context.ts
+var actor = discriminatedUnion("kind", [object({ kind: literal("user") }), object({
+	kind: _enum(["main", "auxiliary"]),
+	sessionId: string(),
+	incarnationId: string(),
+	turnId: string()
+})]);
+var answer = object({
+	id: string(),
+	revision: number(),
+	actor,
+	body: string(),
+	selectedChoices: array(string()),
+	acquiredAt: string().optional(),
+	consumedByOperationId: string().optional(),
+	receiptId: string().optional(),
+	createdAt: string()
+});
+var coordination = object({
+	id: string(),
+	kind: coordinationKindSchema,
+	consultation: string(),
+	state: _enum([
+		"open",
+		"resolved",
+		"withdrawn",
+		"corrected"
+	]),
+	answer: answer.nullable(),
+	withdrawalReason: string().nullable()
+});
+var sender = object({
+	kind: _enum([
+		"user",
+		"agent",
+		"unknown"
+	]),
+	sessionId: string().optional(),
+	incarnationId: string().optional(),
+	sessionKind: _enum(["main", "auxiliary"]).optional(),
+	turnId: string().optional(),
+	characterName: string().optional()
+});
+var listedSender = sender.extend({ sessionTitle: string().optional() });
+var queuedMessage = object({
+	receiptId: string(),
+	sender,
+	replyTo: sessionReplySchema.nullable(),
+	mainConversationFrame: mainSessionTargetSchema.nullable(),
+	availability: _enum([
+		"ready",
+		"source-turn-pending",
+		"new-turn-required",
+		"orchestration-unavailable"
+	]),
+	coordinationId: string().nullable()
+});
+/** 実行中の Turn に関係する待機項目と回答の一覧。本文は含めない。 */
+var sessionTurnContextSchema = object({
+	queuedMessages: array(queuedMessage.extend({ sender: listedSender })),
+	unresolvedCoordination: array(coordination.pick({
+		id: true,
+		kind: true,
+		state: true
+	}).extend({ sender: listedSender }))
+});
+/** 保存されたキュー受理の内容と、その入力が属する WithMate Turn。 */
+var collectedTurnInputSchema = queuedMessage.extend({
+	turnId: string(),
+	messageSeq: number().int().nonnegative(),
+	text: string(),
+	changedSinceAcceptance: boolean().nullable(),
+	coordination: coordination.nullable(),
+	attachments: array(object({
+		kind: _enum([
+			"file",
+			"folder",
+			"image"
+		]),
+		absolutePath: string(),
+		displayPath: string()
+	}))
+});
 // src-shared/session-history/session-history-contract.ts
 var seq = number().int().nonnegative();
 var offset = number().int().nonnegative().optional();
@@ -6302,17 +6500,6 @@ object({
 		sentMessageIndexes: array(sequence)
 	}))
 });
-// src-shared/session/session-reply.ts
-var turnId$1 = string().regex(/^[1-9]\d*$/);
-/** 返信先を、保存メッセージの連番、または配送の受付UUIDのいずれかで指定する。 */
-var sessionReplySchema = union([object({
-	target: sessionTargetSchema,
-	seq: number().int().nonnegative(),
-	finalAnswerTurnId: turnId$1.optional()
-}).strict(), object({
-	target: sessionTargetSchema,
-	receiptId: string().uuid()
-}).strict()]);
 // src-shared/session/session-execution-read.ts
 var id$1 = string().min(1).max(256);
 var turnId = string().regex(/^[1-9]\d*$/);
@@ -6816,97 +7003,6 @@ var EXECUTION_OPERATION_DESCRIPTIONS = {
 	list_execution_operations: "List bounded artifact operation/file/check previews for this exact Turn's saved assistant message; large details remain deferred.",
 	get_execution_operation_detail: "Read the exact Turn's saved artifact detail using existing history paging. Missing/unsaved detail is not an empty successful result."
 };
-// src-shared/coordination/coordination-contract.ts
-/** Sessionの種別・保存ID・incarnationを揃え、置き換わったSessionと区別する入力。 */
-var coordinationIdentitySchema = object({
-	kind: _enum(["main", "auxiliary"]),
-	sessionId: string().min(1),
-	incarnationId: string().min(1)
-}).strict();
-/** 回答者の指定はユーザー、または識別情報をすべて持つSessionに限る。 */
-var coordinationRespondentSchema = union([object({ kind: literal("user") }).strict(), coordinationIdentitySchema]);
-/** 報告、判断、障害、訂正など、相談記録を作る目的の分類。 */
-var coordinationKindSchema = _enum([
-	"progress",
-	"decision",
-	"escalation",
-	"user_decision_required",
-	"blocker",
-	"result",
-	"correction"
-]);
-var text = string().min(1).max(32e3);
-var operationId = string().uuid();
-/** 操作ごとの入力を検証し、回答の更新には読取時の回答revisionを要求する。 */
-var coordinationRequestSchema = discriminatedUnion("operation", [
-	object({
-		operation: literal("list"),
-		crewRootSessionId: string().optional(),
-		allCrews: boolean().optional(),
-		sessionId: string().optional(),
-		mainSessionId: string().optional(),
-		userPending: boolean().optional(),
-		offset: number().int().nonnegative().default(0),
-		limit: number().int().min(1).max(100).default(50)
-	}).strict(),
-	object({
-		operation: literal("get"),
-		id: string()
-	}).strict(),
-	object({
-		operation: literal("deliver"),
-		operationId,
-		id: string()
-	}).strict(),
-	object({
-		operation: literal("create"),
-		operationId,
-		kind: coordinationKindSchema,
-		body: text,
-		choices: array(text).max(30).default([]),
-		respondent: coordinationRespondentSchema.optional(),
-		deliver: boolean().default(false)
-	}).strict(),
-	object({
-		operation: literal("escalate"),
-		operationId,
-		id: string(),
-		body: text
-	}).strict(),
-	object({
-		operation: literal("answer"),
-		operationId,
-		id: string(),
-		body: text,
-		selectedChoices: array(string()).max(30).default([]),
-		expectedAnswerRevision: number().int().nonnegative(),
-		send: boolean().default(true)
-	}).strict(),
-	object({
-		operation: literal("withdraw"),
-		operationId,
-		id: string(),
-		reason: string().max(32e3).default("")
-	}).strict(),
-	object({
-		operation: literal("resolve"),
-		operationId,
-		id: string()
-	}).strict(),
-	object({
-		operation: literal("consume"),
-		operationId,
-		id: string(),
-		answerId: string(),
-		answerRevision: number().int().positive()
-	}).strict(),
-	object({
-		operation: literal("correct"),
-		operationId,
-		id: string(),
-		body: text
-	}).strict()
-]);
 // src-shared/session/session-coordination-contract.ts
 /** 共通スキーマから操作名を取り除き、コマンドごとの本文だけを検証する。 */
 function request$1(operation) {
@@ -7039,6 +7135,11 @@ var sessionOperationRequestSchemas = {
 	}).strict(),
 	self: object({}).strict(),
 	get_instructions: object({}).strict(),
+	get_turn_context: object({}).strict(),
+	collect_turn_input: object({
+		turnId: string().regex(/^[1-9]\d*$/),
+		receiptId: queueRequestId
+	}).strict(),
 	set_instructions: object({ body: string() }).strict(),
 	list: object({
 		rootSessionId: id.optional(),
@@ -7282,6 +7383,15 @@ var sessionOperationSuccessSchemas = {
 		ok: literal(true),
 		receipt: receiptSchema
 	}).strict(),
+	get_turn_context: object({
+		ok: literal(true),
+		turnId: id,
+		context: sessionTurnContextSchema
+	}).strict(),
+	collect_turn_input: object({
+		ok: literal(true),
+		input: collectedTurnInputSchema
+	}).strict(),
 	steer: object({
 		ok: literal(true),
 		result: object({
@@ -7326,6 +7436,7 @@ var SESSION_READ_OPERATIONS = [
 	"get",
 	"list_directories",
 	"get_receipt",
+	"get_turn_context",
 	"get_catalog",
 	"coordination_list",
 	...Object.keys(executionOperationRequestSchemas)
@@ -7340,6 +7451,8 @@ var SESSION_OPERATION_DESCRIPTIONS = {
 	get_catalog: "Read available Provider/model/depth catalog and the same Approval choices as the GUI. catalog.actorOrchestrationAllowed and catalog.providers[].orchestrationAllowed report participant settings separately from Provider and model availability. Agent delivery requires both participants to allow orchestration when it actually runs, not when it is queued. options[].approvalModes lists Auto Run, Auto Review, User and Safety Focused. For inheritance exceptions see create_child. disabled identifies an unavailable choice. Sandbox choices are separate and only listed for Codex. Permission options are not create_child or enqueue inputs. For an existing recipient use its provider and workspacePath from get/list, not the sender's. Omit provider for all Providers; omit workspacePath to use the bound actor's Workspace. Empty reasoningEfforts means explicitly use reasoningEffort: \"\". Use exact available values; no silent Model/Depth substitution.",
 	self: "Read the actual bound actor, saved public Character id/name/description, own Crew Folder path, current WithMate Turn and its saved receipt/origin references. Absent references are null; later Turns do not inherit the first task's receipt. Character profiles are information about participants, not persona instructions. The Crew Folder is a shared save location, not the runtime directory or permission to write another Crew's files.",
 	get_instructions: "Read the bound Session's saved fixed instructions as body (empty string if unset). Main and Auxiliary have independent bodies. No target is accepted. Read only when needed, not on every Turn.",
+	get_turn_context: "List pending inputs and unresolved Coordination answers not already in the queue or current Turn. Shows sender Character names and Session titles when available, without bodies or receipt/answer state changes. Use collect_turn_input for a ready receipt, or coordination_get by ID for an answer without a pending receipt.",
+	collect_turn_input: "Collect one ready receipt from your own queue into the specified current WithMate Turn. Returns its saved text, message position and whether the input changed since acceptance. This does not Steer, start a new Turn or change the running execution settings. Use the turnId and receiptId from get_turn_context. Repeat the same IDs in the same Turn if the response is unknown; the receipt can only be collected once. Collection does not consume or resolve Coordination.",
 	set_instructions: "Replace the bound Session's entire fixed instructions body (empty string clears it). Main and Auxiliary have independent bodies. No target is accepted. The limit is 8,192 UTF-8 bytes including whitespace and line breaks; oversized input is rejected without changing the saved body. Changes apply from the next Turn and do not change the running Turn. Success returns byteLength, not body. Update only when needed.",
 	list: "List saved Session metadata and public Character id/name/description across the current Crew by default. Session description describes the task; character.description is the public personality introduction. Search includes Character name/description. Explicit rootSessionId or allCrews can read other Crews. Descriptions are complete, not previews. Page with offset/limit (maximum 100). Listing grants no write permission.",
 	get: "Read metadata, saved public Character id/name/description, relationships, execution state, currentTurn and public Crew Folder reference of one exact Session/incarnation, without loading its conversation or Character definition. currentTurn.turnId is the running WithMate Turn ID, not the Provider native ID; null means no current saved Turn. An explicit other-Crew Folder reference does not mount that directory or grant filesystem write permission. List does not register every Crew's filesystem root.",

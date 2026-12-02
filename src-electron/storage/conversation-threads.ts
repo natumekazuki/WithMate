@@ -8,6 +8,7 @@ import type { CoordinationRecord } from "../../src-shared/coordination/coordinat
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import { mainSessionTargetSchema } from "../../src-shared/session/session-target.js";
 import { sessionReplySchema } from "../../src-shared/session/session-reply.js";
+import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
 import { MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS } from "../session/session-storage-v6.js";
 
 /** Main 会話の所属を照合するときに使う Session 識別子。 */
@@ -311,7 +312,8 @@ export function readConversationThreads(
       AND origin_receipt.session_id=q.session_id AND origin_receipt.incarnation_id=q.incarnation_id
       AND origin_receipt.auxiliary_session_id IS NULL AND origin_receipt.input_turn_id IS NULL
       AND origin_receipt.turn_id=COALESCE(json_extract(c.payload_json, '$.initiatorTurnId'), json_extract(q.accepted_json, '$.retrySource.turnId'))
-      AND (q.input_turn_id IS NULL OR origin_receipt.turn_id=q.turn_id)
+      AND (q.input_turn_id IS NULL OR origin_receipt.turn_id=q.turn_id
+        OR q.input_turn_id='${collectedInputQueueId("")}' || q.turn_id)
     LEFT JOIN session_turns_v6 origin_turn ON origin_turn.id=CAST(origin_receipt.turn_id AS INTEGER)
       AND origin_receipt.turn_id=CAST(origin_turn.id AS TEXT) AND origin_turn.session_id=q.session_id
       AND origin_turn.auxiliary_session_id IS NULL AND origin_turn.user_message_seq=origin_receipt.user_message_seq
