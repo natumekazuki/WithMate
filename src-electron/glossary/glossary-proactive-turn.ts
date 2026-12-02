@@ -31,11 +31,13 @@ export class GlossaryProactiveTurnCoordinator {
     actorSessionId: string;
     providerId: string;
     proactiveCreateLimit: number | null | undefined;
+    sessionTurnId?: string;
     executionOptions?: SessionExecutionOptions;
   }): GlossaryProactiveTurnHandle {
     const handle = this.#providerTurns.begin({
       actorSessionId: input.actorSessionId,
       providerId: input.providerId,
+      sessionTurnId: input.sessionTurnId,
       executionOptions: input.executionOptions,
     });
     this.#stateByHandle.set(handle, {
