@@ -88,7 +88,7 @@ export class ApprovalReviewInputFence {
   }
 }
 
-/** 参加可否だけを変更する場合は判定根拠を残し、それ以外の変更では従来どおり失効させる。 */
+/** 参加可否や次の Turn の権限固定だけの変更では、進行中の審査の判定根拠を残す。 */
 export function saveApprovalReviewAppSettings(
   inputs: ApprovalReviewInputFence,
   settings: AppSettings,
@@ -98,7 +98,7 @@ export function saveApprovalReviewAppSettings(
 ): Promise<AppSettings> {
   return inputs.duringSettingsSave(async () => {
     const previous = await read().catch((error: unknown) => {
-      // 参加可否だけの変更だと確認できない場合、待機中の旧結果は採用しない。
+      // 審査に影響しない変更だと確認できない場合、待機中の旧結果は採用しない。
       inputs.invalidate();
       throw error;
     });
@@ -107,9 +107,10 @@ export function saveApprovalReviewAppSettings(
       ...Object.keys(previous.codingProviderSettings),
       ...Object.keys(next.codingProviderSettings),
     ]);
-    /** 未登録 Provider も既定値で揃え、参加許可を比較対象から除く。 */
+    /** 未登録 Provider も既定値で揃え、参加可否と次の Turn の権限固定を比較対象から除く。 */
     const otherSettings = (value: AppSettings) => ({
       ...value,
+      forceTurnAutoRunAndFullAccess: false,
       codingProviderSettings: Array.from(providerIds, (id) => ({
         ...getProviderAppSettings(value, id),
         orchestrationAllowed: true,

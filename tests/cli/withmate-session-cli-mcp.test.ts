@@ -439,6 +439,25 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
         arguments: {},
       });
       assert.deepEqual(fromMcp.structuredContent, fromCli.value);
+      const invalidContext = { target };
+      const invalidContextCli = await cli(
+        "get-turn-context",
+        invalidContext,
+        runtimeCall,
+        boundEnv,
+        bundle.runWithMateSessionCli,
+      );
+      const invalidContextMcp = await client.callTool({
+        name: "session.get_turn_context",
+        arguments: invalidContext,
+      });
+      assert.equal(invalidContextMcp.isError, true);
+      assert.deepEqual(
+        invalidContextMcp.structuredContent,
+        invalidContextCli.value,
+      );
+      assert.equal(invalidContextCli.value.code, "SESSION_INVALID_REQUEST");
+      assert.equal(invalidContextCli.value.effect, "none");
       const listed = sessionTurnContextSchema.parse(
         fromCli.value.context,
       ).queuedMessages;
@@ -774,6 +793,11 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_get: { prId },
       pr_create: { headCommit, targetBranch, title: "Review" },
       pr_submit: { prId, headCommit, expectedVersion: 1 },
+      pr_update_description: {
+        prId,
+        expectedVersion: 1,
+        description: "Evidence",
+      },
       pr_close: pr,
       pr_diff: { ...pr, mode: "full" },
       pr_comment: { ...pr, body: "Review" },
@@ -999,6 +1023,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_get: { data: detail },
       pr_create: { data: detail },
       pr_submit: { data: detail },
+      pr_update_description: { data: detail },
       pr_close: { data: { ...detail, state: "closed" } },
       pr_diff: {
         data: {

@@ -180,6 +180,7 @@ import {
 } from "./session/withmate-approval-review.js";
 import type { OpenApprovalReviewer } from "./providers/approval-reviewer.js";
 import type { WithMateReviewProviderId } from "../src-shared/settings/withmate-auto-review.js";
+import { getCodexSpeedOptions } from "../src-shared/settings/codex-speed.js";
 import { SessionElicitationService } from "./session/session-elicitation-service.js";
 import { WindowBroadcastService } from "./windows/window-broadcast-service.js";
 import { WindowDialogService } from "./windows/window-dialog-service.js";
@@ -338,6 +339,8 @@ import {
 import { LocalPrWindowService } from "./local-pr/local-pr-window.js";
 import { LOCAL_PR_APPROVAL_WINDOW_ARG } from "../src-shared/local-pr/local-pr-ipc.js";
 import { LocalPrOverviewService } from "./local-pr/local-pr-overview-service.js";
+import { SESSION_LOCAL_PR_CHANGED } from "../src-shared/local-pr/local-pr-chat.js";
+import { registerSessionLocalPrHandlers } from "./ipc/session-local-pr.js";
 import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
 import {
   registerHomeLocalPrHandlers,
@@ -1207,10 +1210,19 @@ const localPrCore = new LocalPrService({
   getStore: getLocalPrStore,
   /** 保存された投稿者だけを参照し、宛先やWorkspaceから名前を推定しない。 */
   readCommentAuthorTitle: readLocalPrCommentAuthorTitle,
+  /** 実行元の会話を所有する Window だけに読み直しを知らせる。 */
+  onChatLinkSaved: (actor) => {
+    const owner = actor.kind === "main" ? actor.sessionId : actor.mainSessionId;
+    const window = requireSessionWindowBridge().getWindow(owner);
+    if (window && !window.isDestroyed())
+      window.webContents.send(SESSION_LOCAL_PR_CHANGED, actor.sessionId);
+  },
   /** 共通の保存確定イベントを PR Window・通知・Home のそれぞれへ渡す。 */
-  onChanged: (repositoryId, event) => {
+  onChanged: (repositoryId, event, prId) => {
     homeLocalPrOverview.invalidate();
-    localPrWindowService.notify();
+    localPrWindowService.notify(
+      event.kind === "state" && event.pr.state === "merged" ? undefined : prId,
+    );
     void localPrDesktopNotifications.notify(repositoryId, event);
     // コメントなどで並びは変わり得るが、Home の件数と版は変わらない。
     if (event.kind !== "updated") invalidateHomeLocalPr();
@@ -1233,8 +1245,15 @@ async function readLocalPrCommentAuthorTitle(
 const localPrApplication = new LocalPrApplication<LocalPrRepository>({
   readParticipant: readLocalPrSessionParticipant,
   /** 解決済みリポジトリと操作主体を Local PR の保存処理に渡す。 */
-  core: (repository, actor, origin, operation, input) =>
-    localPrCore.execute(repository, actor, origin, operation, input),
+  core: (repository, actor, origin, operation, input, sessionTurnId) =>
+    localPrCore.execute(
+      repository,
+      actor,
+      origin,
+      operation,
+      input,
+      sessionTurnId,
+    ),
   /** 保存された PR の作成者・投稿者・配送先から既存の Session Window を開く。 */
   openDiscussionTarget: (target, assertCurrent) =>
     openLocalPrDiscussionWindow(
@@ -1266,12 +1285,17 @@ const localPrWindowService = new LocalPrWindowService({
       webPreferences: localPrWebPreferences,
     }),
   /** 承認を待つ間は親窓をモーダルで止め、確認本文はアプリの UI で描く。 */
-  createApprovalWindow: (parent) =>
-    mainWindowComposition.createBaseWindow({
+  createApprovalWindow: (parent) => {
+    const bounds = parent.getBounds();
+    const width = 480;
+    const height = 260;
+    return mainWindowComposition.createBaseWindow({
       parent,
       modal: true,
-      width: 480,
-      height: 260,
+      x: bounds.x + Math.round((bounds.width - width) / 2),
+      y: bounds.y + Math.round((bounds.height - height) / 2),
+      width,
+      height,
       minWidth: 360,
       minHeight: 250,
       minimizable: false,
@@ -1281,7 +1305,8 @@ const localPrWindowService = new LocalPrWindowService({
         ...localPrWebPreferences,
         additionalArguments: [LOCAL_PR_APPROVAL_WINDOW_ARG],
       },
-    }),
+    });
+  },
   /** PR Window に Local PR 用の renderer エントリを読み込む。 */
   loadWindow: (window, mode, prId) =>
     requireWindowEntryLoader().loadLocalPrEntry(window, mode, prId),
@@ -1361,7 +1386,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
     execute: async (
       operation,
       input,
-      { actor, workspacePath, assertCurrent },
+      { actor, workspacePath, assertCurrent, sessionTurnId },
     ) => {
       const needsDefault =
         (operation === "pr_create" || operation === "pr_branches") &&
@@ -1377,6 +1402,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         operation,
         input,
         assertCurrent,
+        sessionTurnId,
       );
     },
   },
@@ -1788,6 +1814,7 @@ async function beginManagedProviderTurn(
     | null,
   signal: AbortSignal,
   executionOptions: import("../src-shared/session/session-execution-options.js").SessionExecutionOptions,
+  sessionTurnId: string,
 ) {
   if (!binding) return undefined;
   signal.throwIfAborted();
@@ -1795,6 +1822,7 @@ async function beginManagedProviderTurn(
     session.id,
     binding,
     executionOptions,
+    sessionTurnId,
   );
   try {
     const host = agentRuntimeApi?.managedMcp;
@@ -1873,7 +1901,7 @@ const startWithMateApprovalReview: StartWithMateApprovalReview = ({
             mainIncarnationId: source.parent.incarnationId,
           },
     policyCurrent,
-    /** 選択したレビュアーの利用可否とモデル・推論深度を現行設定で確認し、失効していない場合だけアダプターを開く。 */
+    /** レビュアーの現行設定を照合し、選択モデルで使える速度だけをアダプターに渡す。 */
     open: async (signal) => {
       const settings = await requireAppSettingsStorage().getSettings();
       const current = settings.withMateAutoReview;
@@ -1882,7 +1910,8 @@ const startWithMateApprovalReview: StartWithMateApprovalReview = ({
         !getProviderAppSettings(settings, selection.providerId).enabled ||
         current?.providerId !== selection.providerId ||
         current.model !== selection.model ||
-        current.reasoningEffort !== selection.reasoningEffort
+        current.reasoningEffort !== selection.reasoningEffort ||
+        current.codexSpeed !== selection.codexSpeed
       ) {
         throw new Error("Approval reviewer settings are not current.");
       }
@@ -1908,8 +1937,16 @@ const startWithMateApprovalReview: StartWithMateApprovalReview = ({
       signal.throwIfAborted();
       if (!policyCurrent())
         throw new Error("Approval reviewer settings are not current.");
+      const speedOptions = getCodexSpeedOptions(selection.providerId, model);
       const input: Parameters<OpenApprovalReviewer>[0] = {
-        selection,
+        selection: {
+          ...selection,
+          codexSpeed:
+            speedOptions.length > 1 &&
+            speedOptions.some(({ value }) => value === selection.codexSpeed)
+              ? selection.codexSpeed
+              : undefined,
+        },
         binding,
         workspacePath: turn.workspacePath,
         appSettings: settings,
@@ -2441,8 +2478,13 @@ async function readSessionTurnContext(
   assertCurrent();
   await markTurnContextOrchestrationAvailability(
     context,
-    target,
-    readOrchestrationProvider,
+    () => readOrchestrationProvider(target),
+    async (receiptId) => {
+      const receipt = await queue.getReceiptById(target, receiptId);
+      return receipt
+        ? readQueuedOrchestrationSource(receipt, receipt.captured)
+        : null;
+    },
     () => owner.appSettingsStorage.getSettings(),
   );
   assertCurrent();
@@ -2624,6 +2666,17 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 /** 共通 PR 画面を全件または指定 PR で開く。 */
                 open: (target) => localPrWindowService.openFromApp(target),
               });
+              registerSessionLocalPrHandlers(
+                ipc,
+                deps.sessionQuery,
+                async (request) => {
+                  const store = getLocalPrStore();
+                  if (!store)
+                    throw new Error("The Local PR store is unavailable.");
+                  return store.readLocalPrChatLinks(request);
+                },
+                (target) => localPrWindowService.openFromApp(target),
+              );
               registerSessionRoleHandlers(ipc, {
                 /** Role 操作の IPC 送信元を Electron Window に対応付ける。 */
                 resolveEventWindow: (event) =>
@@ -5477,11 +5530,18 @@ function requireSessionRuntimeService(): SessionRuntimeService {
         /** 通常ターンの開始時に、ターン限定の管理 MCP バインディングを発行する。 */
         beginProviderAgentRuntimeTurn: ({
           session,
+          sessionTurnId,
           binding,
           signal,
           executionOptions,
         }) =>
-          beginManagedProviderTurn(session, binding, signal, executionOptions),
+          beginManagedProviderTurn(
+            session,
+            binding,
+            signal,
+            executionOptions,
+            sessionTurnId,
+          ),
         endProviderAgentRuntimeTurn: endManagedProviderTurn,
       },
       context: {
@@ -5811,8 +5871,20 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
         issueRuntimeBinding: async (session, provider, source) =>
           await issueProviderAgentRuntimeBinding(session, provider.id, source),
         /** Auxiliary ターンを管理 MCP に接続し、そのターンに限る実行権限を発行する。 */
-        beginRuntimeTurn: ({ session, binding, signal, executionOptions }) =>
-          beginManagedProviderTurn(session, binding, signal, executionOptions),
+        beginRuntimeTurn: ({
+          session,
+          binding,
+          signal,
+          executionOptions,
+          sessionTurnId,
+        }) =>
+          beginManagedProviderTurn(
+            session,
+            binding,
+            signal,
+            executionOptions,
+            sessionTurnId,
+          ),
       },
       context: {
         /** Auxiliary 実行へ現在のアプリ設定を渡す。 */

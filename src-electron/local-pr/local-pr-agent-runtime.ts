@@ -13,6 +13,7 @@ import {
 /** 認証した主体と、新規作成・ブランチ一覧の既定として使う作業場所。 */
 export type LocalPrAgentContext = Readonly<{
   actor: SessionTarget;
+  sessionTurnId?: string;
   workspacePath: string | null;
   /** 捕捉した Turn と紐付けが、非同期処理後も有効か確認する。 */
   assertCurrent(): void;
@@ -54,6 +55,7 @@ export async function executeLocalPrAgentOperation<
   binding.assertCurrent();
   if (
     operation === "pr_submit" ||
+    operation === "pr_update_description" ||
     operation === "pr_close" ||
     operation === "pr_comment" ||
     operation === "pr_merge"

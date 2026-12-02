@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { LocalPrWindowApi } from "../../src-shared/local-pr/local-pr-contract.js";
 import {
   LOCAL_PR_CHANGED,
+  LOCAL_PR_OPEN,
   LOCAL_PR_EXECUTE,
   LOCAL_PR_APPROVAL_REVIEW,
   LOCAL_PR_APPROVAL_ACK,
@@ -58,6 +59,12 @@ if (process.argv.includes(LOCAL_PR_APPROVAL_WINDOW_ARG)) {
     cancel: () => sendDecision(false),
   } satisfies LocalPrApprovalWindowApi);
 } else {
+  let pendingPrId: string | undefined;
+  let openListener: ((prId: string) => void) | undefined;
+  ipcRenderer.on(LOCAL_PR_OPEN, (_event, prId: string) => {
+    if (openListener) openListener(prId);
+    else pendingPrId = prId;
+  });
   // 専用ウィンドウでは Session ウィンドウ向けのその他の preload 機能は不要。
   contextBridge.exposeInMainWorld("withmateLocalPr", {
     /** 専用ウィンドウの操作名と入力を、認可と実行を担う Main の IPC へ渡す。 */
@@ -82,9 +89,21 @@ if (process.argv.includes(LOCAL_PR_APPROVAL_WINDOW_ARG)) {
     /** PR の再取得通知を購読する。指定した購読だけを解除する関数を返す。 */
     subscribeChanged(listener) {
       /** 生の IPC イベントや送信元を renderer の購読側へ公開せず、変更だけを通知する。 */
-      const onChanged = () => listener();
+      const onChanged = (_event: unknown, prId?: string) => listener(prId);
       ipcRenderer.on(LOCAL_PR_CHANGED, onChanged);
       return () => ipcRenderer.removeListener(LOCAL_PR_CHANGED, onChanged);
+    },
+    /** 読み込み直後の通知も一覧の購読が始まってから一度だけ渡す。 */
+    subscribeOpen(listener) {
+      openListener = listener;
+      if (pendingPrId) {
+        const prId = pendingPrId;
+        pendingPrId = undefined;
+        listener(prId);
+      }
+      return () => {
+        if (openListener === listener) openListener = undefined;
+      };
     },
   } satisfies LocalPrWindowApi);
 }

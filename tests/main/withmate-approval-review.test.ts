@@ -181,22 +181,24 @@ function fixture(
 
 // @test-value v2
 // kind = "contract"
-// claim = "設定保存の受付後は旧審査の結果を早期採用せず、参加許可だけなら同じ審査結果を維持する"
+// claim = "設定保存の受付後は旧審査の結果を早期採用せず、参加許可や次のTurnの権限固定だけの変更では同じ審査結果を維持する"
 // oracle = { type = "contract", ref = "GitHub Issue #988: review policy invalidation and execution-time participation" }
-// fault = "保存の事前読込中に旧Reviewerの結果を採用する、または参加許可のみの保存で進行中の審査を拒否する"
+// fault = "保存の事前読込中やReviewer・Modelの変更後に旧結果を採用する、または現在の審査に無関係な設定だけの保存で判定を拒否する"
 // observable = "設定保存の事前読込を止めた間の未確定状態、再開後の判定と判定元、手動経路の非公開"
 // observation_boundary = "public-boundary"
 // scope = "Mainの設定保存分類、審査Turn、SessionApprovalService"
 // lifecycle = "permanent"
-// impact = "失効した審査条件での確定と、参加許可以外が変わらない進行中の審査の打ち切りを防ぐ"
+// impact = "失効した審査条件での確定と、審査に無関係な設定保存による進行中の審査の打ち切りを防ぐ"
 // distinction = "同期世代や設定比較の単体testだけでは事前読込と実承認serviceへの確定順序を確認できない"
 // @end-test-value
 /** 新しい設定の比較前に旧結果が戻っても、比較結果が出るまでは実承認サービスへの採用を待つ。 */
-test("mediated review waits for an admitted settings save and retains its result for participation-only changes", async () => {
+test("mediated review waits for settings saves and retains its result for participation and next-turn permission changes", async () => {
   for (const mode of [
     "disabled",
     "reviewer",
+    "model",
     "participation",
+    "turn-permissions",
     "read-failure",
   ] as const) {
     const previous = createDefaultAppSettings();
@@ -213,8 +215,16 @@ test("mediated review waits for an admitted settings save and retains its result
         ...previous.withMateAutoReview,
         providerId: "claude",
       };
+    if (mode === "model")
+      next.withMateAutoReview = {
+        ...previous.withMateAutoReview,
+        model: "another-model",
+      };
     if (mode === "participation")
       next.codingProviderSettings.codex.orchestrationAllowed = false;
+    if (mode === "turn-permissions") next.forceTurnAutoRunAndFullAccess = true;
+    const retainsDecision =
+      mode === "participation" || mode === "turn-permissions";
 
     const entered = Promise.withResolvers<void>();
     const result = Promise.withResolvers<typeof allow>();
@@ -248,13 +258,9 @@ test("mediated review waits for an admitted settings save and retains its result
         read.resolve(previous);
         assert.equal(await saving, next);
       }
-      assert.equal(
-        await decision,
-        mode === "participation" ? "approve" : "deny",
-        mode,
-      );
+      assert.equal(await decision, retainsDecision ? "approve" : "deny", mode);
       assert.deepEqual(f.sources, [
-        [mode, mode === "participation" ? "reviewer" : "blocked"],
+        [mode, retainsDecision ? "reviewer" : "blocked"],
       ]);
       assert.deepEqual(f.publications, []);
     } finally {

@@ -1,4 +1,5 @@
 import type { ModelReasoningEffort } from "./model-catalog.js";
+import type { CodexSpeed } from "./codex-speed.js";
 
 /** WithMateの自動レビューで判断する側として選択できるProvider。 */
 export const WITHMATE_REVIEW_PROVIDER_IDS = [
@@ -10,11 +11,12 @@ export const WITHMATE_REVIEW_PROVIDER_IDS = [
 export type WithMateReviewProviderId =
   (typeof WITHMATE_REVIEW_PROVIDER_IDS)[number];
 
-/** 判断役のProviderとモデル設定。推論レベルを指定しない場合は空文字列。 */
+/** 判断役のProviderとモデル設定。Speedの未指定は従来の起動設定を使う。 */
 export type WithMateAutoReviewSettings = {
   providerId: WithMateReviewProviderId;
   model: string;
   reasoningEffort: ModelReasoningEffort | "";
+  codexSpeed?: CodexSpeed;
 };
 
 /** 保存値が判断役として認識されているProviderかを調べる。 */
@@ -38,7 +40,7 @@ export function normalizeWithMateAutoReview(
   value: unknown,
 ): WithMateAutoReviewSettings | null {
   if (!value || typeof value !== "object") return null;
-  const { providerId, model, reasoningEffort } =
+  const { providerId, model, reasoningEffort, codexSpeed } =
     value as Partial<WithMateAutoReviewSettings>;
   if (
     !isWithMateReviewProvider(providerId) ||
@@ -48,5 +50,15 @@ export function normalizeWithMateAutoReview(
     reasoningEffort.trim() !== reasoningEffort
   )
     return null;
-  return { providerId, model: model.trim(), reasoningEffort };
+  return {
+    providerId,
+    model: model.trim(),
+    reasoningEffort,
+    ...((providerId === "codex" || providerId === "claude") &&
+    (codexSpeed === "standard" ||
+      codexSpeed === "fast" ||
+      (providerId === "codex" && codexSpeed === "ultrafast"))
+      ? { codexSpeed }
+      : {}),
+  };
 }

@@ -266,6 +266,8 @@ Copilot／OpenCodeのAuto Reviewでは、委譲可能な承認要求を設定し
 | Copilotの選択済みCustom Agent                                                      | 捕捉した `customAgentName` が空白以外を含む場合、ツール制限を宛先で維持できるか確認できないため拒否する。名前から制限を推定せず、作成時の再探索・同名Agentへの置換はしない。 |
 | Provider固有の旧Approval（`untrusted`、Claudeの `accept-edits / dont-ask / plan`） | 共通方針に置き換えず拒否する。                                                                                                                                               |
 
+子の初期値は、作成元の Turn にアプリ共通の権限固定を適用する前の Approval と Sandbox を使って解決する。固定設定が有効なら、子も Turn 開始時に固定値で実行する。子の保存値には固定値を残さない。
+
 子の作成はOS権限、native事前許可・禁止、管理者ルールや別Workspaceの設定を複製する操作ではない。宛先の強制deny・本人必須を上書きせず、OpenCode固有のSession移動・native subagent禁止も変えない。明示4択に写像できても上表の制限は独立して適用する。拒否時には子もlifecycle操作も作らない。作成済みの同一requestの再試行は受付済み設定を使う。通常送信（`enqueue`）は継承せず、宛先の保存設定を受付時に固定する。
 
 ## Speed

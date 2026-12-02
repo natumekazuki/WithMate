@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { LocalPrWindowApi } from "../../src-shared/local-pr/local-pr-contract.js";
 import { LocalPrAttachmentEditor } from "./LocalPrAttachmentEditor.js";
 import {
@@ -19,27 +19,36 @@ const imageContext = { sessionId: "" };
 /** 表示中の説明またはコメントに紐付けた画像リーダーを作る。 */
 function useLocalPrImageResolver(
   api: LocalPrWindowApi,
-  revision: number,
+  revision: string | number,
   prId?: string,
   commentId?: string,
+  draft = false,
 ) {
   const imageApi = useMemo<MarkdownImageApi>(
     () => ({
       /** 画像参照の情報を、PR の所有元に紐付いた API から取得する。 */
       inspectSessionImage: ({ target }) =>
-        api.inspectImage(target, prId, commentId),
+        draft
+          ? api.inspectImage(target, prId).catch(() => api.inspectImage(target))
+          : api.inspectImage(target, prId, commentId),
       /** 検査時と同じリビジョンを指定し、必要な範囲の添付画像を読む。 */
-      readSessionImageChunk: ({ target, offset, length, expectedRevision }) =>
-        api.readImageChunk({
+      readSessionImageChunk: ({ target, offset, length, expectedRevision }) => {
+        const request = {
           target,
           offset,
           length,
           expectedRevision,
           prId,
           commentId,
-        }),
+        };
+        return draft
+          ? api
+              .readImageChunk(request)
+              .catch(() => api.readImageChunk({ ...request, prId: undefined }))
+          : api.readImageChunk(request);
+      },
     }),
-    [api, prId, commentId],
+    [api, prId, commentId, draft],
   );
   return useMarkdownImageResolver(imageApi, imageContext, revision);
 }
@@ -50,24 +59,37 @@ export function LocalPrDescription({
   text,
   revision,
   prId,
+  draft,
 }: {
   api: LocalPrWindowApi;
   text: string;
-  revision: number;
+  revision: string | number;
   prId?: string;
+  draft?: boolean;
 }) {
-  const resolveImageSource = useLocalPrImageResolver(api, revision, prId);
+  const resolveImageSource = useLocalPrImageResolver(
+    api,
+    revision,
+    prId,
+    undefined,
+    draft,
+  );
+  /** 添付リンクは共通のパス操作の結果として表示する。 */
+  const openAttachment = useCallback(
+    (target: string) => {
+      void resolveOpenPathFeedback(
+        () => api.openAttachment(target),
+        "The path could not be opened.",
+      ).then(showOpenPathFeedback);
+    },
+    [api],
+  );
   return (
     <MessageRichText
       className="local-pr-description"
       text={text}
       resolveImageSource={resolveImageSource}
-      onOpenPath={(target) => {
-        void resolveOpenPathFeedback(
-          () => api.openAttachment(target),
-          "The path could not be opened.",
-        ).then(showOpenPathFeedback);
-      }}
+      onOpenPath={openAttachment}
     />
   );
 }
@@ -114,12 +136,14 @@ export function LocalPrCommentBody({
 /** 同じ説明を編集欄と Markdown プレビューで切り替え、添付の取得中は切り替えを止める。 */
 export function LocalPrDescriptionEditor({
   api,
+  prId,
   text,
   onChange,
   disabled,
   onAttachmentBusy,
 }: {
   api: LocalPrWindowApi;
+  prId?: string;
   text: string;
   onChange: (text: string) => void;
   disabled: boolean;
@@ -163,7 +187,13 @@ export function LocalPrDescriptionEditor({
       {preview ? (
         <div aria-label="Description Preview">
           {text.trim() ? (
-            <LocalPrDescription api={api} text={text} revision={0} />
+            <LocalPrDescription
+              api={api}
+              text={text}
+              revision={0}
+              prId={prId}
+              draft={!!prId}
+            />
           ) : (
             <p>No description.</p>
           )}

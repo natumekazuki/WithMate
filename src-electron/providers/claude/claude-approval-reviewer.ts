@@ -82,7 +82,12 @@ export const createClaudeApprovalReviewer =
             ? { effort: selection.reasoningEffort as Options["effort"] }
             : {}),
           settingSources: ["user", "project", "local"],
-          settings: { fallbackModel: [] },
+          settings: {
+            fallbackModel: [],
+            ...(selection.codexSpeed
+              ? { fastMode: selection.codexSpeed === "fast" }
+              : {}),
+          },
           persistSession: false,
           permissionMode,
           mcpServers: buildManagedHttpMcpServers(binding),

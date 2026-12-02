@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   mkdir,
   mkdtemp,
@@ -144,7 +145,9 @@ async function fixture(
   const changed: string[] = [];
   const changeEvents: LocalPrChangeEvent[] = [];
   const dbPath = path.join(folder, APP_DATABASE_V6_FILENAME);
-  let storeOverride: ((store: LocalPrStore) => LocalPrStore) | undefined;
+  let overrideSave:
+    | ((save: LocalPrStore["saveLocalPr"]) => LocalPrStore["saveLocalPr"])
+    | undefined;
   /** 一時 DB で同じ世代の Session が見つかった場合だけ名前を返す。 */
   const readCommentAuthorTitle = async (author: SessionTarget) => {
     const session = await worker?.stores.session.getSession(author.sessionId);
@@ -157,10 +160,18 @@ async function fixture(
     /** 再起動後もその時点の Worker を現在の実行所有者として返す。 */
     getActiveOwner: () => worker ?? null,
     /** 実ストアを既定とし、障害を再現するケースでは差し替えを許す。 */
-    getStore: () =>
-      worker
-        ? (storeOverride?.(worker.stores.localPr) ?? worker.stores.localPr)
-        : null,
+    getStore: () => {
+      const store = worker?.stores.localPr;
+      if (!store) return null;
+      if (!overrideSave) return store;
+      return {
+        listLocalPrs: store.listLocalPrs,
+        readLocalPr: store.readLocalPr,
+        createLocalPr: store.createLocalPr,
+        readLocalPrChatLinks: store.readLocalPrChatLinks,
+        saveLocalPr: overrideSave(store.saveLocalPr),
+      };
+    },
     readCommentAuthorTitle,
     /** 変更通知が届いたリポジトリの識別子を保存する。 */
     onChanged: (id, event) => {
@@ -186,6 +197,7 @@ async function fixture(
     value<"pr_create">(
       await execute("pr_create", {
         title,
+        description: "Original evidence",
         headCommit: head,
         targetBranch: "refs/heads/main",
         sourceBranch: "refs/heads/topic",
@@ -209,8 +221,8 @@ async function fixture(
       return worker!.stores;
     },
     /** 指定ケースだけ実ストアを包み、障害解除時に元の経路に戻す。 */
-    override: (fn: typeof storeOverride) => {
-      storeOverride = fn;
+    overrideSave: (fn: typeof overrideSave) => {
+      overrideSave = fn;
     },
   };
 }
@@ -227,6 +239,156 @@ function tuple(
 function mergeTarget({ prId, version }: LocalPrInput<"approve">) {
   return { prId, version };
 }
+
+/** 実ストアに、PR操作の実行元となるMain SessionとTurnを用意する。 */
+async function startChatTurn(f: Awaited<ReturnType<typeof fixture>>) {
+  const session = await f.stores.session.insertSession({
+    ...buildNewSession({
+      id: actor.sessionId,
+      taskTitle: "Chat links",
+      workspaceLabel: "Fixture",
+      workspacePath: f.source,
+      branch: "topic",
+      characterId: "fixture",
+      character: "Fixture",
+      characterIconPath: "",
+      characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+      approvalMode: "never",
+    }),
+    messages: [{ role: "user", text: "Create a pull request." }],
+  });
+  const target = { ...actor, incarnationId: getSessionIncarnationId(session) };
+  const turn = await f.stores.turn.createSessionTurn({
+    sessionId: session.id,
+    phase: "running",
+    provider: session.provider,
+    model: session.model,
+    reasoningEffort: session.reasoningEffort,
+    approvalMode: session.approvalMode,
+    createdAt: new Date().toISOString(),
+    userMessageSeq: 0,
+    threadId: "",
+    errorMessage: "",
+  });
+  return { target, turn };
+}
+
+// @test-value v2
+// kind = "contract"
+// claim = "確定したAgent操作だけが実行元Turnに残り、PR保存と分離しない"
+// oracle = { type = "contract", ref = "src-electron/local-pr/local-pr-store.ts#LocalPrStorage" }
+// fault = "失敗やGUI操作も記録する、別Turnへ出す、リンク失敗時にPR状態だけ保存する"
+// observable = "実SQLite WorkerのPR詳細と実行元・別実行元でのリンク読取"
+// observation_boundary = "consumer"
+// scope = "実GitとSQLite Workerを通るAgent操作と会話リンクの読取"
+// lifecycle = "permanent"
+// impact = "会話から保存済み結果に到達できないか、誤った会話へ誘導される"
+// distinction = "PR詳細の既存テストだけでは、同時保存と実行元への帰属を検査できない"
+// @end-test-value
+/** 実PRの保存と同時に、確定した操作だけを実行元の会話へ残す。 */
+test("Local PR saves only committed agent chat links for the exact source turn", async (t) => {
+  const f = await fixture(t);
+  const { target, turn } = await startChatTurn(f);
+  const turnId = String(turn.id);
+  const request = { target, messageSeqs: [0] };
+  const pr = value<"pr_create">(
+    await f.service.execute(
+      f.repository,
+      target,
+      "agent",
+      "pr_create",
+      {
+        title: "Links in Chat",
+        headCommit: f.head,
+        targetBranch: "refs/heads/main",
+      },
+      turnId,
+    ),
+  );
+  const edited = value<"pr_update_description">(
+    await f.service.execute(
+      f.repository,
+      target,
+      "agent",
+      "pr_update_description",
+      { prId: pr.id, expectedVersion: 1, description: "Revised evidence" },
+      turnId,
+    ),
+  );
+  assert.equal(edited.description, "Revised evidence");
+  assert.equal(edited.latestVersion, 1);
+  const comment = { prId: pr.id, version: 1, body: "Looks good." };
+  value(
+    await f.service.execute(
+      f.repository,
+      { kind: "user" },
+      "gui",
+      "post_comment",
+      { ...comment, requestId: randomUUID() },
+    ),
+  );
+  const close = { prId: pr.id, version: 1 };
+  const rejectedClose = await f.service.execute(
+    f.repository,
+    target,
+    "agent",
+    "pr_close",
+    close,
+    String(turn.id + 100),
+  );
+  assert.equal(rejectedClose.ok, false);
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).state,
+    "open",
+  );
+  value(
+    await f.service.execute(
+      f.repository,
+      target,
+      "agent",
+      "pr_close",
+      close,
+      turnId,
+    ),
+  );
+  await f.restart();
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).state,
+    "closed",
+  );
+  const links = await f.stores.localPr.readLocalPrChatLinks(request);
+  assert.deepEqual(
+    links.map(({ prId, title, action, turnId, userMessageSeq }) => ({
+      prId,
+      title,
+      action,
+      turnId,
+      userMessageSeq,
+    })),
+    ["created", "description_updated", "closed"].map((action) => ({
+      prId: pr.id,
+      title: "Links in Chat",
+      action,
+      turnId,
+      userMessageSeq: 0,
+    })),
+  );
+  assert.deepEqual(
+    await f.stores.localPr.readLocalPrChatLinks({
+      ...request,
+      target: { ...target, incarnationId: "replaced" },
+    }),
+    [],
+  );
+  assert.deepEqual(
+    await f.stores.localPr.readLocalPrChatLinks({
+      ...request,
+      messageSeqs: [],
+      liveTurnId: String(turn.id + 1),
+    }),
+    [],
+  );
+});
 
 /** 投稿者を見分けられ、過去のコメントや Session の受付は書き換わらない。 */
 test("Local PR displays authors and publishes drafts and replies without Session delivery", async (t) => {
@@ -623,6 +785,11 @@ test("Local PR rejects stale approval, dirty or locked checkout, and merges with
     }),
   );
   assert.equal(submitted.latestVersion, 2);
+  assert.equal(submitted.description, pr.description);
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).description,
+    pr.description,
+  );
   assert.ok(
     f.changeEvents.some(
       (event) =>
@@ -1070,21 +1237,78 @@ test("Local PR preserves the observed worktree and reports unknown when Git cann
   );
 });
 
+/** Git の ref は先に確定する。元の Turn が削除されても PR は Merged になり、残っていればリンクも保存される。 */
+test("Local PR records a completed Git merge even when its source turn is deleted", async (t) => {
+  for (const deleteSource of [false, true]) {
+    const f = await fixture(t);
+    const { target, turn } = await startChatTurn(f);
+    const pr = await f.create();
+    const approved = tuple(pr.id, pr.versions[0]);
+    value(await f.execute("approve", approved, "gui"));
+    f.overrideSave((save) => {
+      /** Git が終わり、PR の最終保存へ入る境界で元の Turn を終了・削除する。 */
+      return async (...args) => {
+        const ref = git(f.root, "rev-parse", "refs/heads/main");
+        assert.notEqual(ref, f.base);
+        assert.equal(args[2].summary.mergedCommit, ref);
+        await f.stores.turn.updateSessionTurn(turn.id, {
+          ...turn,
+          phase: "canceled",
+        });
+        if (deleteSource) {
+          await f.stores.session.deleteSession(target.sessionId);
+          assert.equal(
+            await f.stores.turn.getLatestSessionTurn(target.sessionId),
+            null,
+          );
+        }
+        return save(...args);
+      };
+    });
+
+    const merged = value<"pr_merge">(
+      await f.service.execute(
+        f.repository,
+        target,
+        "agent",
+        "pr_merge",
+        mergeTarget(approved),
+        String(turn.id),
+      ),
+    );
+    const ref = git(f.root, "rev-parse", "refs/heads/main");
+    assert.equal(merged.state, "merged");
+    assert.equal(merged.mergedCommit, ref);
+    const persisted = value<"pr_get">(
+      await f.execute("pr_get", { prId: pr.id }),
+    );
+    assert.equal(persisted.state, "merged");
+    assert.equal(persisted.mergedCommit, ref);
+    const links = await f.stores.localPr.readLocalPrChatLinks({
+      target,
+      messageSeqs: [0],
+    });
+    assert.deepEqual(
+      links.map(({ prId, action, turnId }) => ({ prId, action, turnId })),
+      deleteSource
+        ? []
+        : [{ prId: pr.id, action: "merged", turnId: String(turn.id) }],
+    );
+  }
+});
+
 /** ref の確定後に保存が切断された場合、結果を確かめずに再試行したり、副作用のない拒否として報告したりしない。 */
 test("Local PR reports an uncertain overall effect when Git succeeds but review persistence does not", async (t) => {
   const f = await fixture(t);
   const pr = await f.create();
   const approved = tuple(pr.id, pr.versions[0]);
   value(await f.execute("approve", approved, "gui"));
-  f.override((store) => ({
-    listLocalPrs: store.listLocalPrs,
-    readLocalPr: store.readLocalPr,
-    createLocalPr: store.createLocalPr,
+  f.overrideSave(() => {
     /** Git の ref が更新された後で、レビュー結果の保存だけを失敗させる。 */
-    saveLocalPr: async () => {
+    return async () => {
       throw new Error("test store disconnect");
-    },
-  }));
+    };
+  });
   rejected(
     await f.execute("pr_merge", mergeTarget(approved)),
     "MERGE_EFFECT_UNKNOWN",
@@ -1093,7 +1317,7 @@ test("Local PR reports an uncertain overall effect when Git succeeds but review 
   const branch = git(f.root, "rev-parse", "HEAD");
   assert.notEqual(branch, f.base);
   assert.equal(git(f.root, "status", "--porcelain"), "");
-  f.override(undefined);
+  f.overrideSave(undefined);
   const observed = value<"pr_get">(await f.execute("pr_get", { prId: pr.id }));
   assert.equal(observed.state, "open");
   assert.equal(observed.currentTargetCommit, branch);

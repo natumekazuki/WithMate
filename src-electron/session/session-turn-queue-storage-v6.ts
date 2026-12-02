@@ -19,6 +19,8 @@ import {
 import type { QueuedRunningInput } from "./session-runtime-storage-contract.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { normalizeSessionTurnClientRequestId } from "../../src-shared/session/runtime-state.js";
+import { applyTurnPermissionOverride } from "../../src-shared/session/session-execution-options.js";
+import { readForceTurnAutoRunAndFullAccess } from "../app/app-settings-storage.js";
 import type {
   SessionTurnQueueAdmission,
   SessionTurnQueueCapturedInput,
@@ -819,6 +821,11 @@ export class SessionTurnQueueStorageV6 {
       row.auxiliary_session_id === null
         ? this.withInheritedFrame(owner, prepared)
         : auxiliaryDispatch(row, prepared);
+    captured.request.executionOptions = applyTurnPermissionOverride(
+      captured.request.executionOptions,
+      captured.provider,
+      readForceTurnAutoRunAndFullAccess(this.db),
+    );
     const sourceTurnPhase = this.toReceipt(row).sourceTurnPhase;
     if (
       captured.origin?.deliveryTiming === "after_source_turn" &&

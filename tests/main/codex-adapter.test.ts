@@ -1619,6 +1619,7 @@ it("runs each Codex approval review on the same native Auto Review thread", asyn
       providerId: "codex",
       model: "chosen-codex",
       reasoningEffort: "high",
+      codexSpeed: "ultrafast",
     },
     workspacePath: process.cwd(),
     appSettings: createDefaultAppSettings(),
@@ -1671,6 +1672,8 @@ it("runs each Codex approval review on the same native Auto Review thread", asyn
       ["chosen-codex", "on-request", "auto_review", "high"],
     );
     assert.equal(start.ephemeral, true);
+    assert.equal("serviceTier" in start, false);
+    assert.equal("service_tier" in start.config, false);
     assert.equal(start.allowProviderModelFallback, false);
     assert.match(
       start.developerInstructions,
@@ -1703,6 +1706,11 @@ it("runs each Codex approval review on the same native Auto Review thread", asyn
     const requests = transport.calls.filter(
       ({ method }) => method === "turn/start",
     );
+    for (const { params } of requests) {
+      const request = params as Record<string, unknown>;
+      assert.equal(request.serviceTierForTurn, "ultrafast");
+      assert.equal("serviceTier" in request, false);
+    }
     assert.deepEqual(
       requests.map(({ params }) => {
         const {
@@ -1750,6 +1758,35 @@ it("runs each Codex approval review on the same native Auto Review thread", asyn
   } finally {
     controller.abort();
     assert.equal(transport.closed, true);
+  }
+
+  // Fastは通常のtierを使い、未指定では審査会話の従来の設定を上書きしない。
+  for (const codexSpeed of ["fast", undefined] as const) {
+    turns = 0;
+    const reviewTransport = new ReviewTransport();
+    const conversation = await new CodexAdapter(undefined, {
+      /** 審査会話ごとに独立したRPC記録とイベントを扱う。 */
+      createTransport: () => reviewTransport,
+    }).openApprovalReviewer({
+      ...input,
+      selection: { ...input.selection, codexSpeed },
+      signal: new AbortController().signal,
+    });
+    try {
+      assert.deepEqual(await conversation.review("operation"), results[0]);
+      const thread = reviewTransport.calls.find(
+        ({ method }) => method === "thread/start",
+      )?.params as { serviceTier?: string; config: Record<string, unknown> };
+      const turn = reviewTransport.calls.find(
+        ({ method }) => method === "turn/start",
+      )?.params as Record<string, unknown>;
+      assert.equal(thread.serviceTier, codexSpeed);
+      assert.equal(thread.config.service_tier, codexSpeed);
+      assert.equal(turn.serviceTier, codexSpeed);
+      assert.equal("serviceTierForTurn" in turn, false);
+    } finally {
+      await conversation.close();
+    }
   }
 });
 

@@ -2,7 +2,9 @@
 
 ## 設定と適用範囲
 
-Settings の `WithMate Auto Review` で `Review Provider`、`Review Model`、対応する場合は `Review Depth` を保存して、共通の審査エンジンを構成する。既定は `Off`。審査役はClaude、Codex、Antigravityから選択でき、選択先の通常の認証・利用枠を使用する。別モデル・別Providerへ切り替えない。
+Settings の `WithMate Auto Review` で `Review Provider`、`Review Model`、対応する場合は `Review Depth` と `Review Speed` を保存して、共通の審査エンジンを構成する。既定は `Off`。審査役はClaude、Codex、Antigravityから選択でき、選択先の通常の認証・利用枠を使用する。別モデル・別Providerへ切り替えない。
+
+`Review Speed` は通常のSpeed選択と同じProvider・モデル条件を使い、審査役自身のTurnだけに適用する。`Default`（未指定）や現在のモデルで選べない保存値では、速度を上書きしない。
 
 Copilot／OpenCode／AntigravityのMain／Auxiliaryでは、`Approval` の `User / Auto Review` が手動判断とWithMate仲介審査を選ぶ。未指定（`Settings Default` 表示）で共通設定が `Off` の場合と、明示した `User` は従来の手動承認を使う。仲介を選んだ場合は構成済みエンジンに委譲可能な要求だけを渡し、未構成・使用不能・委譲不可（Providerが人間の判断を必須とする場合を含む）なら公開せず不許可とする。明示 `Auto Review` で共通設定が `Off` の場合も同じで、選択は保持する。旧保存値は未指定のままとし、自動審査を一括で停止したり個別の選択へ書き換えたりしない。Codex／Claudeはネイティブ審査を使う。通常Session MCP／CLIはcatalogで共通のApproval候補を列挙するが、作成・送信時の権限上書きは受け付けない。
 

@@ -6,12 +6,12 @@ import type {
   SessionTurnQueueCapturedInput,
   SessionTurnQueueReceipt,
 } from "../../src-shared/session/session-turn-queue.js";
-import { ProviderOrchestrationDeniedError } from "../settings/provider-orchestration.js";
-import type { SessionTurnContext } from "../../src-shared/session/session-turn-context.js";
 import {
-  getProviderAppSettings,
-  type AppSettings,
-} from "../../src-shared/settings/provider-settings-state.js";
+  assertProviderOrchestrationAllowed,
+  ProviderOrchestrationDeniedError,
+} from "../settings/provider-orchestration.js";
+import type { SessionTurnContext } from "../../src-shared/session/session-turn-context.js";
+import type { AppSettings } from "../../src-shared/settings/provider-settings-state.js";
 
 /** 実行直前の判定に必要な、保存済み入力の起点。 */
 export type SessionOrchestrationSource =
@@ -27,39 +27,40 @@ type OrchestrationSourceReads = {
   readRetryReceipt(id: string): Promise<SessionTurnQueueReceipt | null>;
 };
 
-/** 参加できない送信元・宛先の通常メッセージを、本文を読まず一覧上で区別する。 */
+/** 回収と同じ送信元と参加設定を使い、一覧には回収可否だけを反映する。 */
 export async function markTurnContextOrchestrationAvailability(
   context: SessionTurnContext,
-  target: CoordinationIdentity,
-  readProvider: OrchestrationSourceReads["readProvider"],
+  readRecipientProvider: () => Promise<string | null>,
+  readSource: (receiptId: string) => Promise<SessionOrchestrationSource | null>,
   readSettings: () => AppSettings | Promise<AppSettings>,
 ): Promise<void> {
   const candidates = context.queuedMessages.filter(
     (item) =>
       item.availability === "ready" &&
-      item.coordinationId === null &&
-      item.sender.kind === "agent",
+      (item.coordinationId !== null || item.sender.kind === "agent"),
   );
   if (!candidates.length) return;
   const [recipient, settings] = await Promise.all([
-    readProvider(target),
+    readRecipientProvider(),
     readSettings(),
   ]);
-  const recipientAllowed =
-    recipient &&
-    getProviderAppSettings(settings, recipient).orchestrationAllowed;
   await Promise.all(
     candidates.map(async (item) => {
-      const { sessionKind, sessionId, incarnationId } = item.sender;
-      const source =
-        recipientAllowed && sessionKind && sessionId && incarnationId
-          ? await readProvider({ kind: sessionKind, sessionId, incarnationId })
-          : null;
-      if (
-        !source ||
-        !getProviderAppSettings(settings, source).orchestrationAllowed
-      )
+      try {
+        const source = await readSource(item.receiptId);
+        if (!source || (source.kind === "agent" && !recipient)) {
+          item.availability = "orchestration-unavailable";
+        } else if (source.kind === "agent" && recipient) {
+          assertProviderOrchestrationAllowed(
+            settings,
+            source.provider,
+            recipient,
+          );
+        }
+      } catch (error) {
+        if (!(error instanceof ProviderOrchestrationDeniedError)) throw error;
         item.availability = "orchestration-unavailable";
+      }
     }),
   );
 }

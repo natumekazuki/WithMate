@@ -25,6 +25,7 @@ type ApplicationDependencies<Repository> = {
     origin: LocalPrOrigin,
     operation: T,
     input: LocalPrInput<T>,
+    sessionTurnId?: string,
   ): Promise<LocalPrResult<T>>;
   /** 保存された正確な Session の表示情報だけを取得する。 */
   readParticipant(target: SessionTarget): Promise<LocalPrParticipant | null>;
@@ -48,6 +49,7 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
     operation: T,
     input: unknown,
     assertCurrent: CheckCurrent,
+    sessionTurnId?: string,
   ): Promise<LocalPrResult<T>> {
     const operations = origin === "agent" ? localPrAgentInput : localPrGuiInput;
     if (
@@ -133,6 +135,7 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
       origin,
       operation as LocalPrCoreOperation,
       parsed.data as LocalPrInput<LocalPrCoreOperation>,
+      sessionTurnId,
     );
     if (
       operation === "pr_list" ||

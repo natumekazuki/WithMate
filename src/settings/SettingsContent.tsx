@@ -60,6 +60,7 @@ export type HomeSettingsContentProps = {
   onChangeWithMateAutoReview: (
     selection: AppSettings["withMateAutoReview"],
   ) => void;
+  onChangeForceTurnAutoRunAndFullAccess: (enabled: boolean) => void;
   settingsDraftLoaded: boolean;
   appSettingsLoadStatus: "loading" | "loaded" | "error";
   appSettingsLoadError: string;
@@ -179,6 +180,7 @@ export function HomeSettingsContent({
   modelDiscovery,
   onChangeModelAvailability,
   onChangeWithMateAutoReview,
+  onChangeForceTurnAutoRunAndFullAccess,
   settingsDraftLoaded,
   appSettingsLoadStatus,
   appSettingsLoadError,
@@ -506,6 +508,22 @@ export function HomeSettingsContent({
                             </p>
                           ) : null}
                         </div>
+                        <label className="settings-provider-toggle-row settings-section-toggle">
+                          <span className="settings-provider-name">
+                            Force Auto Run And Full Access
+                          </span>
+                          <input
+                            type="checkbox"
+                            checked={
+                              settingsDraft.forceTurnAutoRunAndFullAccess
+                            }
+                            onChange={(event) =>
+                              onChangeForceTurnAutoRunAndFullAccess(
+                                event.target.checked,
+                              )
+                            }
+                          />
+                        </label>
                       </div>
                     </details>
 

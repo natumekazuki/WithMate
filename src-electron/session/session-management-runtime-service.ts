@@ -175,6 +175,7 @@ export class SessionManagementRuntimeService {
                 actor: actor.data,
                 workspacePath: binding.authoritySnapshot.sessionWorkspacePath,
                 providerId: admission.handle.providerId,
+                sessionTurnId: admission.handle.sessionTurnId,
                 assertCurrent,
               },
               /** 既存 PR の変更では保存済みの Session identity を再確認する。 */

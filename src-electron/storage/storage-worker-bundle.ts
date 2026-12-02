@@ -76,7 +76,13 @@ type AsyncStore<T extends object> = {
 };
 
 const STORE_METHODS = {
-  localPr: ["listLocalPrs", "readLocalPr", "createLocalPr", "saveLocalPr"],
+  localPr: [
+    "listLocalPrs",
+    "readLocalPr",
+    "createLocalPr",
+    "saveLocalPr",
+    "readLocalPrChatLinks",
+  ],
   coordination: ["execute", "deliveryTarget", "readStatus"],
   execution: ["execute"],
   instructions: ["get", "set"],

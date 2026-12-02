@@ -23,7 +23,10 @@ import {
   RuntimeTurnInactiveError,
   runWithRuntimeTurnAdmission,
 } from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
-import { markTurnContextOrchestrationAvailability } from "../../src-electron/session/session-orchestration-source.js";
+import {
+  markTurnContextOrchestrationAvailability,
+  resolveSessionOrchestrationSource,
+} from "../../src-electron/session/session-orchestration-source.js";
 import { sessionSummaryToSession } from "../../src-electron/session/session-summary-adapter.js";
 import { composeProviderPrompt } from "../../src-electron/providers/provider-prompt.js";
 import type { ProviderCodingAdapter } from "../../src-electron/providers/provider-runtime.js";
@@ -1245,6 +1248,18 @@ test("GUI Coordination replies retain original thread and accepted text through 
           /Collect without Steer|Keep for the next Turn/,
         );
         const turnId = live!.sessionTurnId!;
+        const agentAnswer = f.queue.enqueue(owner, {
+          ...f.input(session, randomUUID(), "Agent answer"),
+          coordination: {
+            id: randomUUID(),
+            operation: "answer",
+            actor: { ...peer, turnId: "answer-turn" },
+          },
+        });
+        const guiAnswer = f.queue.enqueue(owner, {
+          ...f.input(session, randomUUID(), "GUI answer"),
+          coordination: { id: randomUUID(), operation: "answer", actor: gui },
+        });
         for (const provider of ["claude", session.provider]) {
           const original = getProviderAppSettings(settings, provider);
           settings.codingProviderSettings[provider] = {
@@ -1254,16 +1269,31 @@ test("GUI Coordination replies retain original thread and accepted text through 
           const context = f.queue.readTurnContext(owner, turnId);
           await markTurnContextOrchestrationAvailability(
             context,
-            owner,
-            async ({ sessionId }) =>
-              sessionId === session.id ? session.provider : "claude",
+            async () => session.provider,
+            async (receiptId) => {
+              const receipt = f.queue.getReceiptById(owner, receiptId)!;
+              return resolveSessionOrchestrationSource(receipt.captured, {
+                /** この検証では Agent の送信元は Claude とする。 */
+                readProvider: async () => "claude",
+                /** 既存の相談を GUI が配送する経路はこの入力には含まれない。 */
+                readCoordination: async () => null,
+                /** 検証対象は初回の受付に限る。 */
+                readRetryReceipt: async () => null,
+              });
+            },
             async () => settings,
           );
+          for (const id of [collectable.id, agentAnswer.id])
+            assert.equal(
+              context.queuedMessages.find(({ receiptId }) => receiptId === id)
+                ?.availability,
+              "orchestration-unavailable",
+            );
           assert.equal(
             context.queuedMessages.find(
-              ({ receiptId }) => receiptId === collectable.id,
+              ({ receiptId }) => receiptId === guiAnswer.id,
             )?.availability,
-            "orchestration-unavailable",
+            "ready",
           );
           await assert.rejects(
             runtime.collectQueuedSessionInput(
@@ -1293,7 +1323,7 @@ test("GUI Coordination replies retain original thread and accepted text through 
         await service.beginQueuedEdit(owner, retained.id, async () => {});
         assert.equal(
           f.queue.readTurnContext(owner, turnId).queuedMessages.length,
-          2,
+          4,
         );
         await assert.rejects(collectInput(), {
           name: "Error",
