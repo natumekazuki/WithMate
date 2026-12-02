@@ -180,6 +180,7 @@ import {
 } from "./session/withmate-approval-review.js";
 import type { OpenApprovalReviewer } from "./providers/approval-reviewer.js";
 import type { WithMateReviewProviderId } from "../src-shared/settings/withmate-auto-review.js";
+import { getCodexSpeedOptions } from "../src-shared/settings/codex-speed.js";
 import { SessionElicitationService } from "./session/session-elicitation-service.js";
 import { WindowBroadcastService } from "./windows/window-broadcast-service.js";
 import { WindowDialogService } from "./windows/window-dialog-service.js";
@@ -1819,7 +1820,7 @@ const startWithMateApprovalReview: StartWithMateApprovalReview = ({
             mainIncarnationId: source.parent.incarnationId,
           },
     policyCurrent,
-    /** 選択したレビュアーの利用可否とモデル・推論深度を現行設定で確認し、失効していない場合だけアダプターを開く。 */
+    /** レビュアーの現行設定を照合し、選択モデルで使える速度だけをアダプターに渡す。 */
     open: async (signal) => {
       const settings = await requireAppSettingsStorage().getSettings();
       const current = settings.withMateAutoReview;
@@ -1828,7 +1829,8 @@ const startWithMateApprovalReview: StartWithMateApprovalReview = ({
         !getProviderAppSettings(settings, selection.providerId).enabled ||
         current?.providerId !== selection.providerId ||
         current.model !== selection.model ||
-        current.reasoningEffort !== selection.reasoningEffort
+        current.reasoningEffort !== selection.reasoningEffort ||
+        current.codexSpeed !== selection.codexSpeed
       ) {
         throw new Error("Approval reviewer settings are not current.");
       }
@@ -1854,8 +1856,16 @@ const startWithMateApprovalReview: StartWithMateApprovalReview = ({
       signal.throwIfAborted();
       if (!policyCurrent())
         throw new Error("Approval reviewer settings are not current.");
+      const speedOptions = getCodexSpeedOptions(selection.providerId, model);
       const input: Parameters<OpenApprovalReviewer>[0] = {
-        selection,
+        selection: {
+          ...selection,
+          codexSpeed:
+            speedOptions.length > 1 &&
+            speedOptions.some(({ value }) => value === selection.codexSpeed)
+              ? selection.codexSpeed
+              : undefined,
+        },
         binding,
         workspacePath: turn.workspacePath,
         appSettings: settings,

@@ -98,7 +98,7 @@ test("Claude review uses native Auto Review and correlates structured output wit
       assert.deepEqual(options.settingSources, ["user", "project", "local"]);
       assert.equal(options.permissionMode, "auto");
       assert.equal(options.persistSession, false);
-      assert.deepEqual(options.settings, { fallbackModel: [] });
+      assert.deepEqual(options.settings, { fallbackModel: [], fastMode: true });
       assert.equal(options.canUseTool, undefined);
       assert.equal(options.mcpServersDelivery, "initialize");
       assert.deepEqual(options.mcpServers?.["withmate-session"], {
@@ -160,7 +160,12 @@ test("Claude review uses native Auto Review and correlates structured output wit
     },
   });
   const signal = new AbortController();
-  const conversation = await open({ ...input(), signal: signal.signal });
+  const reviewInput = input();
+  const conversation = await open({
+    ...reviewInput,
+    selection: { ...reviewInput.selection, codexSpeed: "fast" },
+    signal: signal.signal,
+  });
   assert.deepEqual(await conversation.review("operation 0"), decisions[0]);
   assert.equal(await conversation.review("operation 1"), undefined);
   await assert.rejects(conversation.review("operation 2"), /for this request/);
