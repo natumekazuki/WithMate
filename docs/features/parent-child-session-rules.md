@@ -37,6 +37,7 @@
   Git操作、base branch、作成先とWorkspaceの検証・承認は別途行う。
 - 通常送信では毎回modelとreasoningEffortを明示する。Depth非対応Modelでは空文字列を指定する。
 - 子のApproval・Sandbox・Reviewerは作成元の実行中TurnからWithMateが解決する。
+  実行時の固定設定は子の初期値に残さず、親Turnの上書き前のApprovalとSandboxを使う。
   同じProviderではその設定を継承し、異なるProviderでは保護を広げない対応を使う。
   対応先でアクセス制限を表現できない場合は作成を受け付けない。
   create_childとenqueueには権限の上書きや継承スイッチを指定しない。

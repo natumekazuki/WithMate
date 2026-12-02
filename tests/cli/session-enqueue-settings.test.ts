@@ -567,13 +567,17 @@ async function fixture(provider = "codex", childProvider = provider) {
       return facade;
     },
     /** 受付を実 Session runtime に渡し、完了状態と adapter が受け取った入力を返す。 */
-    async dispatchNext(session: Session) {
+    async dispatchNext(
+      session: Session,
+      onRun?: (call: Awaited<ReturnType<typeof endpoint>>) => Promise<void>,
+    ) {
       const receipt = await bundle.stores.queue.claimNext(target(session));
       assert.ok(receipt);
       const executed: {
         provider: string | null | undefined;
         input: RunSessionTurnInput;
       }[] = [];
+      let boundCall: Awaited<ReturnType<typeof endpoint>> | undefined;
       const runtime = new SessionRuntimeService({
         /** dispatch 時点の Session を SQLite から読み直す。 */
         getSession: (id) => bundle.stores.session.getSession(id),
@@ -614,6 +618,14 @@ async function fixture(provider = "codex", childProvider = provider) {
         resolveComposerPreview: unused,
         /** dispatch 時に参照する共通設定の現在値を返す。 */
         getAppSettings: () => settings,
+        /** 実際の Turn が登録した設定で、Provider からの操作を受け付ける。 */
+        beginProviderAgentRuntimeTurn: async ({ executionOptions }) => {
+          if (!onRun) return undefined;
+          boundCall = await endpoint(session, executionOptions);
+          return { handle: boundCall, binding: null };
+        },
+        /** Provider の実行が終わったら Turn の操作権限を取り消す。 */
+        endProviderAgentRuntimeTurn: () => boundCall?.endTurn(),
         /** 指定があれば該当プロバイダーを、なければ宛先 Session のカタログを選ぶ。 */
         resolveProviderCatalog: (providerId) => ({
           snapshot: { providers: catalogs },
@@ -631,6 +643,7 @@ async function fixture(provider = "codex", childProvider = provider) {
           /** adapter に届いた入力を記録し、実プロバイダーを呼ばずに正常結果を返す。 */
           runSessionTurn: async (input) => {
             executed.push({ provider: providerId, input });
+            if (onRun && boundCall) await onRun(boundCall);
             return {
               assistantText: "done",
               threadId: "fixture-thread",
@@ -670,6 +683,7 @@ async function fixture(provider = "codex", childProvider = provider) {
       const result = await runtime.runQueuedSessionTurn(
         receipt,
         async (started) => {
+          if (onRun) sourceTurns.set(session.id, started.turnId);
           await bundle.stores.queue.markStarted(
             target(session),
             receipt.id,
@@ -702,6 +716,81 @@ async function fixture(provider = "codex", childProvider = provider) {
     },
   };
 }
+
+/** 固定設定がオンの親から作成した子は、実行時だけ固定値を使い、オフに戻すと親の元の権限で開始する。 */
+test("children inherit the active parent Turn's permissions before the app override", async () => {
+  const f = await fixture();
+  try {
+    await f.bundle.stores.character.createCharacter({ name: "Child fixture" });
+    await f.bundle.stores.settings.updateSettings({
+      ...f.settings,
+      forceTurnAutoRunAndFullAccess: true,
+    });
+    const inherited = {
+      approvalMode: "safety-focused",
+      codexSandboxMode: "read-only",
+    } as const;
+    const forced = {
+      approvalMode: "never",
+      codexSandboxMode: "danger-full-access",
+    } as const;
+    await f.facade.enqueueSessionTurn(f.parent.id, {
+      clientRequestId: randomUUID(),
+      incarnationId: getSessionIncarnationId(f.parent),
+      submitSource: "composer",
+      userMessage: "Create a child",
+      executionOptions: {
+        ...captureSessionExecutionOptions(f.parent),
+        ...inherited,
+      },
+    });
+    let childId: string | undefined;
+    const parentResult = await f.dispatchNext(f.parent, async (call) => {
+      const result = await call("mcp", "create_child", {
+        requestId: randomUUID(),
+        role: "executor",
+        provider: "codex",
+        model: "fast",
+        reasoningEffort: "low",
+        workspacePath: join(f.parent.workspacePath, ".."),
+      });
+      assert.equal(result.ok, true, JSON.stringify(result));
+      childId = (result.session as { id: string }).id;
+    });
+    assert.equal(parentResult.result.state, "completed");
+    assert.partialDeepStrictEqual(
+      parentResult.executed[0].input.executionOptions,
+      forced,
+    );
+    assert.ok(childId);
+    const child = await f.bundle.stores.session.getSession(childId);
+    assert.ok(child);
+    assert.equal(child.approvalMode, inherited.approvalMode);
+    assert.equal(child.codexSandboxMode, inherited.codexSandboxMode);
+
+    for (const enabled of [true, false]) {
+      await f.bundle.stores.settings.updateSettings({
+        ...f.settings,
+        forceTurnAutoRunAndFullAccess: enabled,
+      });
+      await f.facade.enqueueSessionTurn(child.id, {
+        clientRequestId: randomUUID(),
+        incarnationId: getSessionIncarnationId(child),
+        submitSource: "composer",
+        userMessage: "Run the child",
+        executionOptions: captureSessionExecutionOptions(child),
+      });
+      const result = await f.dispatchNext(child);
+      assert.equal(result.result.state, "completed");
+      assert.partialDeepStrictEqual(
+        result.executed[0].input.executionOptions,
+        enabled ? forced : inherited,
+      );
+    }
+  } finally {
+    await f.close();
+  }
+});
 
 /** 実際の CLI と MCP の受付は設定を固定せず、実行時に片側でも OFF なら入力を保持して失敗が確定する。 */
 test("orchestration uses the live settings of both parties only when dispatch runs", async () => {
