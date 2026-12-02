@@ -359,6 +359,7 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
               ["failed", "failed"],
             ] as const) {
               // 完了した編集だけ差分として保存し、許可ルート外のファイルは投影しない。
+              const editedPath = path.join(workspace, `${toolCallId}.txt`);
               await client.notify("session/update", {
                 sessionId: params.sessionId,
                 update: {
@@ -370,7 +371,10 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
                   content: [
                     {
                       type: "diff",
-                      path: path.join(workspace, `${toolCallId}.txt`),
+                      path:
+                        process.platform === "win32"
+                          ? `/${editedPath.replaceAll("\\", "/")}`
+                          : editedPath,
                       oldText: "old",
                       newText: "new",
                     },

@@ -122,8 +122,13 @@ export class AntigravityDiffs {
 
   /** 認可済みのファイルだけを表示用のパスに変換し、新しいファイル読取は行わない。 */
   private displayPath(filename: string): string | null {
-    if (!path.isAbsolute(filename)) return null;
-    const absolute = path.resolve(filename);
+    // Windows の agy が返す /C:/... を比較前にドライブ付きパスへ戻す。
+    const nativePath =
+      process.platform === "win32" && /^\/[a-z]:[\\/]/i.test(filename)
+        ? filename.slice(1)
+        : filename;
+    if (!path.isAbsolute(nativePath)) return null;
+    const absolute = path.resolve(nativePath);
     if (isPathWithinDirectory(absolute, this.workspace))
       return path.relative(this.workspace, absolute) || null;
     return this.additional.some((directory) =>
