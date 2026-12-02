@@ -393,6 +393,7 @@ function createComposerBridge(
       busyReason: "",
       blockedReason: "",
       isReadOnly: false,
+      forceTurnAutoRunAndFullAccess: false,
       forceBlockedFeedback: false,
       isMessageListFollowing: true,
       isPromptTemplateWorkspaceOpen: false,

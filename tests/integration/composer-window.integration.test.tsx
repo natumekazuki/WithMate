@@ -1553,3 +1553,118 @@ test(
     }
   },
 );
+
+/** 設定通知で承認と Codex の Sandbox だけを固定し、解除後は会話ごとの値で操作を再開できることを確認する。 */
+test("Session WindowはForceを保存値とは別にMainとAuxiliaryのComposerへ表示する", async () => {
+  const { dom, closeDom } = createSessionWindowDom("http");
+  const api = loadBenchmarkWindowApi();
+  const savedMainApproval = {
+    approvalMode: "on-request",
+    withMateReviewerExplicit: true,
+  } as const;
+  const getSession = api.getSession;
+  api.getSession = async (id) => {
+    const session = await getSession(id);
+    return session && { ...session, ...savedMainApproval };
+  };
+  const getSessionSummary = api.getSessionSummary;
+  api.getSessionSummary = async (id) => {
+    const summary = await getSessionSummary(id);
+    return summary && { ...summary, ...savedMainApproval };
+  };
+  const getAuxiliary = api.getAuxiliarySession;
+  api.getAuxiliarySession = async (id) => {
+    const session = await getAuxiliary(id);
+    return (
+      session && {
+        ...session,
+        provider: "copilot",
+        approvalMode: "safety-focused",
+        providerSandboxMode: "workspace-write-network",
+      }
+    );
+  };
+  const settings = {
+    ...(await api.getAppSettings()),
+    forceTurnAutoRunAndFullAccess: true,
+    codingProviderSettings: {
+      copilot: { enabled: true, apiKey: "", skillRootPath: "" },
+    },
+  };
+  api.getAppSettings = async () => settings;
+  let notifySettings!: Parameters<WithMateWindowApi["subscribeAppSettings"]>[0];
+  api.subscribeAppSettings = (listener) => {
+    notifySettings = listener;
+    return () => {};
+  };
+  const saves: Parameters<
+    WithMateWindowApi["setAuxiliaryExecutionOptions"]
+  >[0][] = [];
+  api.setAuxiliaryExecutionOptions = async (request) => {
+    saves.push(request);
+    return { status: "accepted", checkpointSaved: true };
+  };
+  Object.defineProperty(dom.window, "withmate", { value: api });
+  const { createRoot } = await import("react-dom/client");
+  const App = await loadSessionWindowApp();
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  /** 読み上げ名から欄を特定し、選択された表示ラベルとネイティブの無効状態を確かめる。 */
+  const assertSetting = (
+    label: string,
+    selected: string,
+    disabled: boolean,
+  ) => {
+    const select = dom.window.document.querySelector<HTMLSelectElement>(
+      `select[aria-label="${label}"]`,
+    );
+    assert.ok(select);
+    assert.equal(select.selectedOptions[0]?.textContent, selected);
+    assert.equal(select.disabled, disabled);
+    return select;
+  };
+  /** 実際の Composer の対象切替を操作する。 */
+  const selectTarget = async (label: string) => {
+    const target = Array.from(
+      dom.window.document.querySelectorAll<HTMLButtonElement>(
+        ".concurrent-chat-target-dock button",
+      ),
+    ).find((button) => button.textContent === label);
+    assert.ok(target);
+    await act(async () => target.click());
+  };
+  try {
+    await act(async () => root.render(<App />));
+    assertSetting("Approval", "Auto Run", true);
+    assertSetting("Sandbox", "Danger Full Access", true);
+    await selectTarget("Auxiliary");
+    assertSetting("Approval", "Auto Run", true);
+    const sandbox = assertSetting(
+      "Sandbox",
+      "Workspace Write With Network",
+      false,
+    );
+    await act(async () => {
+      sandbox.value = "danger-full-access";
+      sandbox.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.deepEqual(
+      saves.map(({ auxiliarySessionId, executionOptions }) => [
+        auxiliarySessionId,
+        executionOptions.approvalMode,
+        executionOptions.providerSandboxMode,
+      ]),
+      [["benchmark-aux-1", "safety-focused", "danger-full-access"]],
+    );
+    await act(async () =>
+      notifySettings({ ...settings, forceTurnAutoRunAndFullAccess: false }),
+    );
+    assertSetting("Approval", "Safety Focused", false);
+    assertSetting("Sandbox", "Danger Full Access", false);
+    await selectTarget("Main");
+    assertSetting("Approval", "User", false);
+    assertSetting("Sandbox", "Workspace Write", false);
+  } finally {
+    await act(async () => root.unmount());
+    closeDom();
+  }
+});

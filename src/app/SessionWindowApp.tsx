@@ -3216,6 +3216,7 @@ export default function AgentSessionWindowApp() {
         (!activeAuxiliarySession && !loadedSession) ||
         appSettingsLoadStatus !== "loaded" ||
         modelCatalogLoadStatus !== "loaded",
+      forceTurnAutoRunAndFullAccess: appSettings.forceTurnAutoRunAndFullAccess,
       forceBlockedFeedback: forceComposerBlockedFeedback,
       isMessageListFollowing,
       isPromptTemplateWorkspaceOpen,
