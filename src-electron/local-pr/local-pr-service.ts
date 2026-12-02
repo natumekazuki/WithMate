@@ -40,7 +40,10 @@ import {
   verifyLocalPrCommit,
   type LocalPrRepository,
 } from "./local-pr-git.js";
-import { mergeLocalPr } from "./local-pr-merge.js";
+import {
+  mergeLocalPr,
+  readLocalPrMergeAvailability,
+} from "./local-pr-merge.js";
 import type {
   LocalPrChange,
   LocalPrRecord,
@@ -95,6 +98,8 @@ export type LocalPrChangeEvent =
   | { kind: "updated" | "invalidated" };
 /** 現在有効な SQLite Worker と、リポジトリ単位の UI 更新通知を提供する。 */
 export type LocalPrServiceDeps = {
+  /** 新しくマージ先をチェックアウトする場合に使う作業領域。 */
+  mergeWorktreeDirectory: string;
   /** 現在のストレージ Worker の Local PR 操作を取得する。利用できなければ null。 */
   getStore(): LocalPrStore | null;
   /** 遅延処理中に Worker が置き換わったか照合するため、現在の所有者を取得する。 */
@@ -359,6 +364,18 @@ export class LocalPrService {
             : null,
           origin,
         );
+        const latest = result.versions.find(
+          ({ version }) => version === result.latestVersion,
+        );
+        if (origin === "gui" && result.state === "open" && latest) {
+          result.mergeAvailability = root
+            ? await readLocalPrMergeAvailability(
+                root,
+                result.targetBranch,
+                latest,
+              )
+            : { state: "unavailable" };
+        }
         guard();
         return {
           ok: true,
@@ -861,21 +878,13 @@ export class LocalPrService {
         "The current version needs approval from the Local PR window.",
       );
     }
-    if (
-      (await readLocalPrBranch(ctx.repository.root, branch)) !==
-      version.targetCommit
-    ) {
-      throw new LocalPrError(
-        "TARGET_CHANGED",
-        "The approved target moved. Submit and approve a new version.",
-      );
-    }
     let mergedCommit: string;
     try {
       mergedCommit = await mergeLocalPr(
         ctx.repository,
         branch,
         version,
+        this.deps.mergeWorktreeDirectory,
         ctx.guard,
       );
     } catch (error) {

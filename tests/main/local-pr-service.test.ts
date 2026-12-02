@@ -153,6 +153,7 @@ async function fixture(
       : null;
   };
   const service = new LocalPrService({
+    mergeWorktreeDirectory: path.join(folder, "merge-worktrees"),
     /** 再起動後もその時点の Worker を現在の実行所有者として返す。 */
     getActiveOwner: () => worker ?? null,
     /** 実ストアを既定とし、障害を再現するケースでは差し替えを許す。 */
@@ -666,11 +667,21 @@ test("Local PR rejects stale approval, dirty or locked checkout, and merges with
   value(await f.execute("approve", v2, "gui"));
 
   const dirty = path.join(f.root, "base.txt");
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id }, "gui"))
+      .mergeAvailability?.state,
+    "ready",
+  );
   await writeFile(dirty, "unsaved edit\n");
   rejected(
     await f.execute("pr_merge", mergeTarget(v2)),
     "WORKTREE_DIRTY",
     "unknown",
+  );
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id }, "gui"))
+      .mergeAvailability?.state,
+    "dirty",
   );
   assert.equal(await readFile(dirty, "utf8"), "unsaved edit\n");
   git(f.root, "add", "base.txt");
@@ -697,11 +708,7 @@ test("Local PR rejects stale approval, dirty or locked checkout, and merges with
   await writeFile(missing, contents);
   const indexLock = path.join(f.root, ".git", "index.lock");
   await writeFile(indexLock, "another Git command");
-  rejected(
-    await f.execute("pr_merge", mergeTarget(v2)),
-    "GIT_FAILED",
-    "unknown",
-  );
+  rejected(await f.execute("pr_merge", mergeTarget(v2)), "WORKTREE_BUSY");
   assert.equal(await readFile(indexLock, "utf8"), "another Git command");
   assert.equal(git(f.root, "rev-parse", "HEAD"), target);
   await rm(indexLock);
@@ -843,9 +850,15 @@ test("Local PR reports possible filter effects when the target checkout is dirty
     "filter.fixture.clean",
     "echo filter-ran > deleted.txt; cat",
   );
-  await writeFile(path.join(f.root, "base.txt"), "edit\n");
   const pr = await f.create();
   const approved = tuple(pr.id, pr.versions[0]);
+  const read = { prId: pr.id };
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", read, "gui")).mergeAvailability
+      ?.state,
+    "ready",
+  );
+  await writeFile(path.join(f.root, "base.txt"), "edit\n");
   rejected(
     await f.execute("pr_merge", mergeTarget(approved)),
     "APPROVAL_REQUIRED",
@@ -856,6 +869,15 @@ test("Local PR reports possible filter effects when the target checkout is dirty
   );
 
   value(await f.execute("approve", approved, "gui"));
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", read, "gui")).mergeAvailability
+      ?.state,
+    "unavailable",
+  );
+  assert.equal(
+    await readFile(path.join(f.root, "deleted.txt"), "utf8"),
+    "remove me\n",
+  );
   rejected(
     await f.execute("pr_merge", mergeTarget(approved)),
     "WORKTREE_DIRTY",
@@ -874,19 +896,20 @@ test("Local PR reports possible filter effects when the target checkout is dirty
   );
 });
 
-/** アプリは必要に応じてチェックアウトを求め、その後は他の作業を変更せず、選ばれたリンク先 worktree を使う。 */
-test("Local PR requires a manual checkout, then merges in the linked worktree", async (t) => {
+/** 未チェックアウトの対象に通常のマージを行い、既存の他のチェックアウトを変更しない。 */
+test("Local PR merges an unchecked-out target without changing existing worktrees", async (t) => {
   const f = await fixture(t, { detachedTarget: true });
   const pr = await f.create();
   await writeFile(path.join(f.root, "base.txt"), "unrelated work\n");
   const approved = tuple(pr.id, pr.versions[0]);
-  value(await f.execute("approve", approved, "gui"));
-  rejected(
-    await f.execute("pr_merge", mergeTarget(approved)),
-    "TARGET_NOT_CHECKED_OUT",
+  const worktrees = git(f.root, "worktree", "list", "--porcelain");
+  assert.deepEqual(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id }, "gui"))
+      .mergeAvailability,
+    { state: "ready" },
   );
-  assert.equal(git(f.root, "rev-parse", "refs/heads/main"), f.base);
-  git(f.source, "switch", "main");
+  assert.equal(git(f.root, "worktree", "list", "--porcelain"), worktrees);
+  value(await f.execute("approve", approved, "gui"));
   const workspace = await resolveLocalPrRepository(f.root);
   const merged = value<"pr_merge">(
     await f.service.execute(
@@ -901,10 +924,11 @@ test("Local PR requires a manual checkout, then merges in the linked worktree", 
     git(f.root, "rev-parse", "refs/heads/main"),
     merged.mergedCommit,
   );
-  assert.equal(git(f.source, "rev-parse", "HEAD"), merged.mergedCommit);
+  assert.equal(git(f.source, "rev-parse", "HEAD"), f.head);
+  assert.equal(git(f.root, "worktree", "list", "--porcelain"), worktrees);
   assert.equal(
-    await readFile(path.join(f.source, "l.txt"), "utf8"),
-    "other file\n",
+    git(f.root, "show", "-s", "--format=%P", "main"),
+    `${f.base} ${f.head}`,
   );
   assert.equal(git(f.root, "symbolic-ref", "HEAD"), "refs/heads/parking");
   assert.equal(git(f.root, "rev-parse", "HEAD"), f.base);
@@ -948,8 +972,8 @@ test("Local PR applies the submitted files to a branch whose name contains equal
 });
 
 /** PR をマージ済みにせず、Git の競合をユーザーが解消できるよう残す。 */
-test("Local PR does not treat a Git merge conflict as a merged PR", async (t) => {
-  const f = await fixture(t, { conflict: true });
+test("Local PR reports conflicts in the newly created worktree until they are resolved or aborted", async (t) => {
+  const f = await fixture(t, { conflict: true, detachedTarget: true });
   const pr = await f.create();
   const approved = tuple(pr.id, pr.versions[0]);
   value(await f.execute("approve", approved, "gui"));
@@ -958,18 +982,45 @@ test("Local PR does not treat a Git merge conflict as a merged PR", async (t) =>
     "MERGE_CONFLICT",
     "unknown",
   );
-  assert.equal(git(f.root, "rev-parse", "HEAD"), approved.targetCommit);
-  assert.equal(git(f.root, "rev-parse", "MERGE_HEAD"), f.head);
-  assert.match(git(f.root, "status", "--porcelain"), /UU base\.txt/u);
+  const reopened = value<"pr_get">(
+    await f.execute("pr_get", { prId: pr.id }, "gui"),
+  );
+  assert.deepEqual(reopened.approval, {
+    ...approved,
+    approvedAt: reopened.approval?.approvedAt,
+  });
+  assert.equal(reopened.mergeAvailability?.state, "conflict");
+  const checkout = reopened.mergeAvailability?.worktreePath;
+  assert.ok(checkout && checkout !== f.root && checkout !== f.source);
+  assert.equal(git(checkout, "rev-parse", "HEAD"), approved.targetCommit);
+  assert.equal(git(checkout, "rev-parse", "MERGE_HEAD"), f.head);
+  assert.match(git(checkout, "status", "--porcelain"), /UU base\.txt/u);
   assert.match(
-    await readFile(path.join(f.root, "base.txt"), "utf8"),
+    await readFile(path.join(checkout, "base.txt"), "utf8"),
     /<<<<<<< HEAD\ntarget\n=======\nsource\n>>>>>>>/u,
   );
   rejected(await f.execute("pr_merge", mergeTarget(approved)), "WORKTREE_BUSY");
+  await writeFile(path.join(checkout, "base.txt"), "resolved\n");
+  git(checkout, "add", "base.txt");
   assert.equal(
-    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).state,
-    "open",
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id }, "gui"))
+      .mergeAvailability?.state,
+    "merge-in-progress",
   );
+  git(checkout, "merge", "--abort");
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id }, "gui"))
+      .mergeAvailability?.state,
+    "ready",
+  );
+  // rebase で HEAD が一時的に外れても同じ対象の作業を発見できる。
+  assert.throws(() => git(checkout, "rebase", "topic"));
+  assert.deepEqual(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id }, "gui"))
+      .mergeAvailability,
+    { state: "conflict", worktreePath: checkout },
+  );
+  git(checkout, "rebase", "--abort");
 });
 
 /** ネイティブ Git が何もしなかった場合は、必要なマージコミットを作成したことにならない。 */

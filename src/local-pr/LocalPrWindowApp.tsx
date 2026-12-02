@@ -601,6 +601,7 @@ export default function LocalPrWindowApp({
                     run={run}
                     busy={busy || detail.loading || !!detail.error}
                     failure={failure}
+                    detailFailed={!!detail.error}
                     onSelectVersion={(selectedVersion) => {
                       setAnchorComment(null);
                       setVersion(selectedVersion);
@@ -1367,6 +1368,7 @@ function ReviewControls({
   run,
   busy,
   failure,
+  detailFailed,
   onSelectVersion,
   onSubmitted,
 }: {
@@ -1377,6 +1379,7 @@ function ReviewControls({
   run: Run;
   busy: boolean;
   failure: Failure | null;
+  detailFailed: boolean;
   onSelectVersion: (version: number) => void;
   onSubmitted: () => void;
 }) {
@@ -1427,6 +1430,27 @@ function ReviewControls({
     !!source && !!latest && source.commit !== latest.headCommit;
   const targetUnavailable = pr.currentTargetCommit === null;
   const canReview = selectedLatest && !targetChanged && !targetUnavailable;
+  const mergeState = detailFailed
+    ? "unavailable"
+    : (pr.mergeAvailability?.state ?? "unavailable");
+  const mergeWorktreePath = detailFailed
+    ? undefined
+    : pr.mergeAvailability?.worktreePath;
+  const mergeIssue = {
+    ready: null,
+    conflict: ["Unresolved Conflicts", "Resolve or Abort in Git"],
+    "merge-in-progress": ["Merge in Progress", "Finish or Abort in Git"],
+    "operation-in-progress": ["Git Operation in Progress", "Finish in Git"],
+    dirty: ["Uncommitted Changes", "Commit or Stash in Git"],
+    "unsupported-index": ["Unsupported Git Index", "Check Index in Git"],
+    "worktree-unavailable": ["Worktree Unavailable", "Check Worktrees in Git"],
+    "target-changed": ["Target Branch Has Changed", "Refresh"],
+    "already-included": ["Changes Already Included", "Close PR"],
+    unavailable: [
+      "Git Status Unavailable",
+      mergeWorktreePath ? "Run git status, then Refresh" : "Refresh",
+    ],
+  }[mergeState];
   return (
     <div
       className="local-pr-review-bar"
@@ -1454,7 +1478,7 @@ function ReviewControls({
             <span className="local-pr-warning">
               {targetChanged
                 ? "Target Branch Has Changed"
-                : "Current Target Unavailable"}
+                : "Current Target Unavailable · Refresh"}
             </span>
           ) : selectedLatest ? (
             <span
@@ -1469,7 +1493,7 @@ function ReviewControls({
       {open && canReview && approvalTarget && (
         <ActionButton
           className="local-pr-primary"
-          disabled={busy}
+          disabled={busy || (isApproved && mergeState !== "ready")}
           onAction={() =>
             isApproved
               ? run("pr_merge", { prId: pr.id, version: submission.version })
@@ -1479,6 +1503,19 @@ function ReviewControls({
         >
           {isApproved ? "Merge" : "Approve"}
         </ActionButton>
+      )}
+      {open && canReview && mergeIssue && (
+        <>
+          <span className="local-pr-warning" role="status">
+            {mergeIssue[0]} · {mergeIssue[1]}
+          </span>
+          {mergeWorktreePath && (
+            <ErrorDetailsButton
+              label="Target Worktree"
+              message={mergeWorktreePath}
+            />
+          )}
+        </>
       )}
       {open && targetChanged && latest && (
         <button

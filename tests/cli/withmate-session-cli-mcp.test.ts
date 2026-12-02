@@ -413,7 +413,9 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
       const mcpInput = published.inputSchema;
       const fields = Object.keys(cliInput.properties ?? {}).sort();
       assert.ok(
-        fields.includes("model") && fields.includes("reasoningEffort"),
+        fields.includes("model") &&
+          fields.includes("reasoningEffort") &&
+          fields.includes("codexSpeed"),
         operation,
       );
       assert.deepEqual(

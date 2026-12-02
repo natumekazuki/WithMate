@@ -128,6 +128,7 @@ it("Codex discovery maps paginated models and SDK defaults then closes its trans
                     {
                       ...codexModel("preferred", true),
                       id: "preferred-preset",
+                      serviceTiers: [{ id: "priority" }, { id: "ultrafast" }],
                     },
                     { ...codexModel("hidden"), hidden: true },
                   ],
@@ -148,6 +149,7 @@ it("Codex discovery maps paginated models and SDK defaults then closes its trans
       label: `Label ${id}`,
       reasoningEfforts: ["low", "persistent"],
       defaultReasoningEffort: "persistent",
+      ...(id === "preferred" ? { supportsUltraFastMode: true } : {}),
     })),
   );
   assert.equal(catalog.defaultModelId, "preferred");

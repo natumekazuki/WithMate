@@ -132,7 +132,12 @@ async function fixture(provider = "codex", childProvider = provider) {
     turns = new ProviderAgentRuntimeTurnCoordinator();
   const settings = createDefaultAppSettings();
   const models = [
-    { id: "fast", label: "Fast", reasoningEfforts: ["low"] },
+    {
+      id: "fast",
+      label: "Fast",
+      reasoningEfforts: ["low"],
+      supportsUltraFastMode: true,
+    },
     { id: "deep", label: "Deep", reasoningEfforts: ["high"] },
     { id: "plain", label: "Plain", reasoningEfforts: [] },
   ];
@@ -1020,7 +1025,14 @@ test("child creation uses the active parent permissions through retry and first 
         ["copilot", "auto-review", "workspace-write", true],
         ["opencode", "auto-review", "workspace-write", true],
       ] as const) {
-        const request = { ...base, provider, requestId: randomUUID() };
+        const codexSpeed =
+          transport === "cli" && provider === "codex" ? "ultrafast" : undefined;
+        const request = {
+          ...base,
+          provider,
+          requestId: randomUUID(),
+          ...(codexSpeed ? { codexSpeed } : {}),
+        };
         const response = await parent(transport, "create_child", request);
         assert.equal(response.ok, true, JSON.stringify(response));
         const options = response.executionOptions as SessionExecutionOptions;
@@ -1030,7 +1042,7 @@ test("child creation uses the active parent permissions through retry and first 
         assert.equal(options.codexSandboxMode, sandbox);
         assert.equal(options.model, "fast");
         assert.equal(options.reasoningEffort, "low");
-        assert.equal(options.codexSpeed, "standard");
+        assert.equal(options.codexSpeed, codexSpeed ?? "standard");
         const session = (await f.bundle.stores.session.getSession(
           (response.session as { id: string }).id,
         ))!;
@@ -1464,7 +1476,7 @@ test("parent reads policy and recipient catalog without persisting one-off enque
     const policy = {
       selectionCriteria:
         "Judgment-heavy tasks use deep; routine work uses fast.",
-      executionGuidelines: "Select Depth per task.",
+      executionGuidelines: "Select Depth and Speed per task.",
       contractRoutes: [
         {
           name: "subscription",
@@ -1485,13 +1497,21 @@ test("parent reads policy and recipient catalog without persisting one-off enque
       });
       const catalog = choices.catalog as {
         workspacePath: string;
-        providers: { models: { id: string; reasoningEfforts: string[] }[] }[];
+        providers: {
+          models: {
+            id: string;
+            reasoningEfforts: string[];
+            speeds: string[];
+          }[];
+        }[];
       };
       assert.equal(catalog.workspacePath, f.child.workspacePath);
       assert.ok(
         catalog.providers[0].models.some(
           (model) =>
-            model.id === "fast" && model.reasoningEfforts.includes("low"),
+            model.id === "fast" &&
+            model.reasoningEfforts.includes("low") &&
+            model.speeds.includes("ultrafast"),
         ),
       );
       const sent = await parent(transport, "enqueue", {
@@ -1500,12 +1520,29 @@ test("parent reads policy and recipient catalog without persisting one-off enque
         message: "routine task with one-off low Depth",
         model: "fast",
         reasoningEffort: "low",
+        codexSpeed: "ultrafast",
       });
       assert.equal(sent.ok, true);
       const effective = (sent.receipt as SessionTurnQueueReceipt).accepted!
         .request.executionOptions;
       assert.equal(effective.model, "fast");
       assert.equal(effective.reasoningEffort, "low");
+      assert.equal(effective.codexSpeed, "ultrafast");
+      assert.equal(
+        (await f.bundle.stores.session.getSession(f.child.id))?.codexSpeed,
+        f.child.codexSpeed,
+      );
+      const rejected = await parent(transport, "enqueue", {
+        target: target(f.child),
+        requestId: randomUUID(),
+        message: "unsupported speed",
+        model: "deep",
+        reasoningEffort: "high",
+        codexSpeed: "ultrafast",
+      });
+      assert.equal(rejected.ok, false);
+      assert.equal(rejected.effect, "none");
+      assert.match(String(rejected.message), /selected speed/i);
       assert.deepEqual(
         (await parent(transport, "get_selection_policy", {})).policy,
         policy,
@@ -1783,6 +1820,7 @@ test("enqueue freezes per-Turn settings across retries, delayed dispatch and res
         for (const patch of [
           { model: "deep" },
           { reasoningEffort: "high" },
+          { codexSpeed: "standard" },
           { deliveryTiming: deliveryTimingOther(String(body.deliveryTiming)) },
           { message: "different" },
         ]) {

@@ -1908,6 +1908,13 @@ export class SessionRuntimeService {
         request.executionOptions,
         provider,
       );
+      if (
+        executionOptions.codexSpeed === "ultrafast" &&
+        !provider.models.find((model) => model.id === executionOptions.model)
+          ?.supportsUltraFastMode
+      ) {
+        throw new Error("UltraFast is not available for the selected model.");
+      }
     } catch (error) {
       if (queued)
         throw new QueuedTurnPreflightError(

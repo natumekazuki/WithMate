@@ -16,6 +16,7 @@ import {
   type SessionExecutionOptions,
   type SessionMessageExecutionOptions,
 } from "../../src-shared/session/session-execution-options.js";
+import { getCodexSpeedOptions } from "../../src-shared/settings/codex-speed.js";
 import type { SessionOperationRequest } from "../../src-shared/session/session-management-contract.js";
 import {
   getSessionIncarnationId,
@@ -117,6 +118,9 @@ export class MainSessionTurnQueueFacade {
       ...(input.reasoningEffort === undefined
         ? {}
         : { reasoningEffort: input.reasoningEffort }),
+      ...(input.codexSpeed === undefined
+        ? {}
+        : { codexSpeed: input.codexSpeed }),
     };
     return this.withAcceptanceLock(input.target.sessionId, async () =>
       this.projectSourceRelease(
@@ -542,7 +546,7 @@ export class MainSessionTurnQueueFacade {
         request,
         () => this.readSession(sessionId),
         true,
-        requested !== undefined,
+        requested,
       );
       await assertActorCurrent?.();
     } catch (error) {
@@ -621,7 +625,7 @@ export class MainSessionTurnQueueFacade {
     request: SessionTurnQueueCapturedInput["request"],
     readCurrent: () => Promise<Session>,
     resolveAttachments: boolean,
-    validateMessageSelection = false,
+    requested?: SessionMessageExecutionOptions,
   ): Promise<SessionTurnQueueCapturedInput> {
     this.deps.assertAccepting();
     await this.deps.validateWorkspace(session);
@@ -630,10 +634,21 @@ export class MainSessionTurnQueueFacade {
       request.executionOptions,
       catalog.provider,
     );
-    if (validateMessageSelection) {
-      const model = catalog.provider.models.find(
-        (entry) => entry.id === executionOptions.model,
-      );
+    const model = catalog.provider.models.find(
+      (entry) => entry.id === executionOptions.model,
+    );
+    const speed =
+      requested?.codexSpeed ??
+      (executionOptions.codexSpeed === "ultrafast" ? "ultrafast" : undefined);
+    if (
+      speed !== undefined &&
+      !getCodexSpeedOptions(catalog.provider.id, model).some(
+        (option) => option.value === speed,
+      )
+    ) {
+      throw new Error("The selected speed is not supported by this model.");
+    }
+    if (requested) {
       if (!model)
         throw new Error(
           "The selected message model is not in the recipient's discovered model list.",
