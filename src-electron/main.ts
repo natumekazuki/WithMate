@@ -1212,9 +1212,11 @@ const localPrCore = new LocalPrService({
       window.webContents.send(SESSION_LOCAL_PR_CHANGED, actor.sessionId);
   },
   /** 共通の保存確定イベントを PR Window・通知・Home のそれぞれへ渡す。 */
-  onChanged: (repositoryId, event) => {
+  onChanged: (repositoryId, event, prId) => {
     homeLocalPrOverview.invalidate();
-    localPrWindowService.notify();
+    localPrWindowService.notify(
+      event.kind === "state" && event.pr.state === "merged" ? undefined : prId,
+    );
     void localPrDesktopNotifications.notify(repositoryId, event);
     // コメントなどで並びは変わり得るが、Home の件数と版は変わらない。
     if (event.kind !== "updated") invalidateHomeLocalPr();
@@ -1277,12 +1279,17 @@ const localPrWindowService = new LocalPrWindowService({
       webPreferences: localPrWebPreferences,
     }),
   /** 承認を待つ間は親窓をモーダルで止め、確認本文はアプリの UI で描く。 */
-  createApprovalWindow: (parent) =>
-    mainWindowComposition.createBaseWindow({
+  createApprovalWindow: (parent) => {
+    const bounds = parent.getBounds();
+    const width = 480;
+    const height = 260;
+    return mainWindowComposition.createBaseWindow({
       parent,
       modal: true,
-      width: 480,
-      height: 260,
+      x: bounds.x + Math.round((bounds.width - width) / 2),
+      y: bounds.y + Math.round((bounds.height - height) / 2),
+      width,
+      height,
       minWidth: 360,
       minHeight: 250,
       minimizable: false,
@@ -1292,7 +1299,8 @@ const localPrWindowService = new LocalPrWindowService({
         ...localPrWebPreferences,
         additionalArguments: [LOCAL_PR_APPROVAL_WINDOW_ARG],
       },
-    }),
+    });
+  },
   /** PR Window に Local PR 用の renderer エントリを読み込む。 */
   loadWindow: (window, mode, prId) =>
     requireWindowEntryLoader().loadLocalPrEntry(window, mode, prId),

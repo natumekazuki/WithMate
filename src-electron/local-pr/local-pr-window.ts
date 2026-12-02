@@ -283,7 +283,7 @@ export class LocalPrWindowService {
   }
 
   /** 開いている PR ウィンドウへ再取得が必要になったことを通知する。 */
-  notify(): void {
+  notify(prId?: string): void {
     for (const { window } of this.entries.values()) {
       if (
         window.isDestroyed() ||
@@ -292,7 +292,7 @@ export class LocalPrWindowService {
       )
         continue;
       try {
-        window.webContents.send(LOCAL_PR_CHANGED);
+        window.webContents.send(LOCAL_PR_CHANGED, prId);
       } catch {
         /* 通知中に renderer が閉じても、正本から再読み込みできる。 */
       }

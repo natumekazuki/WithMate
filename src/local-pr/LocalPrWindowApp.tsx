@@ -171,7 +171,15 @@ function ReadState({
             message={state.error.message}
             label="Read Error Details"
           />
-          <button onClick={retry}>Retry</button>
+          <button
+            type="button"
+            className="local-pr-icon-control"
+            aria-label="Retry"
+            title="Retry"
+            onClick={retry}
+          >
+            <span aria-hidden="true">↻</span>
+          </button>
         </div>
       )}
     </>
@@ -215,8 +223,21 @@ export default function LocalPrWindowApp({
   api: LocalPrWindowApi;
   initialPrId?: string | null;
 }) {
-  const [revision, setRevision] = useState(0);
-  const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  const [listRevision, setListRevision] = useState(0);
+  const [detailRevision, setDetailRevision] = useState(0);
+  const [branchRevision, setBranchRevision] = useState(0);
+  const [contentRevision, setContentRevision] = useState(0);
+  /** 明示的な再読込では、編集中でない画面が参照するデータをすべて読み直す。 */
+  const refresh = () => {
+    setListRevision((value) => value + 1);
+    refreshReview();
+    setContentRevision((value) => value + 1);
+  };
+  /** レビューに使う現在のコミットとマージ先の状態を確認する。 */
+  const refreshReview = useCallback(() => {
+    setDetailRevision((value) => value + 1);
+    setBranchRevision((value) => value + 1);
+  }, []);
   const [selected, setSelected] = useState<string | null>(initialPrId);
   const [repositoryFilter, setRepositoryFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -252,7 +273,7 @@ export default function LocalPrWindowApp({
       offset += page.data.entries.length;
     }
   }, [api]);
-  const list = useRead("list", listLoad, revision);
+  const list = useRead("list", listLoad, listRevision);
   const query = search.trim().toLowerCase();
   const visibleEntries = list.data?.entries.filter(
     (item) =>
@@ -292,19 +313,28 @@ export default function LocalPrWindowApp({
         : Promise.resolve({ ok: true as const, data: null }),
     [api, selected],
   );
-  const detail = useRead(selected ?? "none", detailLoad, revision);
+  const detail = useRead(selected ?? "none", detailLoad, detailRevision);
   const pr = detail.data;
   const currentVersion =
     pr?.versions.find((item) => item.version === version) ??
     pr?.versions.find((item) => item.version === pr.latestVersion) ??
     null;
-  useEffect(() => api.subscribeChanged(refresh), [api, refresh]);
+  useEffect(
+    () =>
+      api.subscribeChanged((prId) => {
+        setListRevision((value) => value + 1);
+        if (!prId) refreshReview();
+        else if (prId === selected) setDetailRevision((value) => value + 1);
+      }),
+    [api, refreshReview, selected],
+  );
   useEffect(() => {
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
-  }, [refresh]);
+    if (pr?.state !== "open" || busy) return;
+    window.addEventListener("focus", refreshReview);
+    return () => window.removeEventListener("focus", refreshReview);
+  }, [busy, pr?.state, refreshReview]);
 
-  /** 変更操作の後は、結果が不明な場合も含め、常に正本の状態を読み直す。 */
+  /** 保存は変更通知で反映し、操作が古い状態を検出した場合だけレビューを再確認する。 */
   const run = useCallback(
     async <T extends LocalPrOperation>(
       operation: T,
@@ -317,6 +347,16 @@ export default function LocalPrWindowApp({
         if (!result.ok) {
           if (operation !== "approve" || result.code !== "PR_APPROVAL_CANCELED")
             setFailure(result);
+          if (
+            result.code === "PR_APPROVAL_STALE" ||
+            result.code === "VERSION_CHANGED" ||
+            result.code === "PR_CHANGED" ||
+            result.code === "PR_NOT_OPEN" ||
+            result.code === "TARGET_CHANGED" ||
+            (operation === "pr_submit" && result.code === "BRANCH_NOT_FOUND") ||
+            operation === "pr_merge"
+          )
+            refreshReview();
           return null;
         }
         return result.data;
@@ -325,16 +365,9 @@ export default function LocalPrWindowApp({
         return null;
       } finally {
         setBusy(false);
-        // Window を開くだけの操作は PR を変更しない。
-        if (
-          operation !== "open_comment_editor" &&
-          operation !== "open_comment_session" &&
-          operation !== "open_participant_session"
-        )
-          refresh();
       }
     },
-    [api, refresh],
+    [api, refreshReview],
   );
 
   /** PR を開いたときは最新版を選択し、一覧の表示状態は変えない。 */
@@ -392,12 +425,12 @@ export default function LocalPrWindowApp({
             <button
               aria-label="Reload Pull Requests"
               title="Reload Pull Requests"
-              aria-busy={list.loading || detail.loading}
-              disabled={list.loading || detail.loading}
+              aria-busy={list.loading}
+              disabled={list.loading}
               onClick={refresh}
             >
               <ButtonContent
-                busy={list.loading || detail.loading}
+                busy={list.loading}
                 busyLabel="Refreshing Pull Requests"
               >
                 ↻
@@ -471,7 +504,10 @@ export default function LocalPrWindowApp({
             )}
         </div>
         <div className="local-pr-list-feedback">
-          <ReadState state={list} retry={refresh} />
+          <ReadState
+            state={list}
+            retry={() => setListRevision((value) => value + 1)}
+          />
         </div>
       </aside>
       <ChatDockSplitter
@@ -596,7 +632,9 @@ export default function LocalPrWindowApp({
                     api={api}
                     pr={pr}
                     submission={currentVersion}
-                    revision={revision}
+                    revision={branchRevision}
+                    refresh={refreshReview}
+                    refreshing={detail.loading}
                     run={run}
                     busy={busy || detail.loading || !!detail.error}
                     detailFailed={!!detail.error}
@@ -637,7 +675,7 @@ export default function LocalPrWindowApp({
                     api={api}
                     pr={pr}
                     version={currentVersion.version}
-                    revision={revision}
+                    revision={contentRevision}
                     run={run}
                     busy={busy || detail.loading || !!detail.error}
                     onEditDescription={() =>
@@ -702,8 +740,7 @@ export default function LocalPrWindowApp({
                     api={api}
                     pr={pr}
                     version={currentVersion.version}
-                    revision={revision}
-                    refresh={refresh}
+                    revision={contentRevision}
                     run={run}
                     busy={busy || detail.loading || !!detail.error}
                     initialComment={
@@ -729,7 +766,7 @@ export default function LocalPrWindowApp({
             </div>
           )}
           {!creating && selected && (
-            <ReadState state={detail} retry={refresh} />
+            <ReadState state={detail} retry={refreshReview} />
           )}
         </div>
       </main>
@@ -742,8 +779,7 @@ function Changes({
   api,
   pr,
   version,
-  revision,
-  refresh,
+  revision: contentRevision,
   run,
   busy,
   initialComment,
@@ -752,7 +788,6 @@ function Changes({
   pr: LocalPrDetail;
   version: number;
   revision: number;
-  refresh: () => void;
   run: Run;
   busy: boolean;
   initialComment: LocalPrComment | null;
@@ -776,7 +811,13 @@ function Changes({
     () => api.execute("pr_diff", { prId: pr.id, version, mode }),
     [api, pr.id, version, mode],
   );
-  const files = useRead(`${pr.id}:${version}:${mode}`, filesLoad, revision);
+  const [filesRevision, setFilesRevision] = useState(0);
+  const [patchRevision, setPatchRevision] = useState(0);
+  const files = useRead(
+    `${pr.id}:${version}:${mode}`,
+    filesLoad,
+    contentRevision + filesRevision,
+  );
   const path = selectedPath || files.data?.files[0]?.path || "";
   const selectedFile = files.data?.files.find((file) => file.path === path);
   const patchLoad = useCallback(
@@ -789,7 +830,7 @@ function Changes({
   const patch = useRead(
     `${pr.id}:${version}:${mode}:${path}`,
     patchLoad,
-    revision,
+    contentRevision + patchRevision,
   );
   const rows = useMemo(
     () =>
@@ -1082,7 +1123,10 @@ function Changes({
         aria-label="Changed Files"
         hidden={!filesExpanded}
       >
-        <ReadState state={files} retry={refresh} />
+        <ReadState
+          state={files}
+          retry={() => setFilesRevision((value) => value + 1)}
+        />
         {files.data?.files.map((file) => (
           <button
             key={file.path}
@@ -1173,7 +1217,10 @@ function Changes({
                 Select a range without gaps in the diff.
               </p>
             )}
-            <ReadState state={patch} retry={refresh} />
+            <ReadState
+              state={patch}
+              retry={() => setPatchRevision((value) => value + 1)}
+            />
             {view === "split" && (
               <div className="local-pr-split-heading">
                 <span>Before</span>
@@ -1456,6 +1503,8 @@ function ReviewControls({
   pr,
   submission,
   revision,
+  refresh,
+  refreshing,
   run,
   busy,
   detailFailed,
@@ -1466,6 +1515,8 @@ function ReviewControls({
   pr: LocalPrDetail;
   submission: LocalPrDetail["versions"][number];
   revision: number;
+  refresh: () => void;
+  refreshing: boolean;
   run: Run;
   busy: boolean;
   detailFailed: boolean;
@@ -1489,7 +1540,7 @@ function ReviewControls({
     [api, open, pr.repositoryId],
   );
   const branches = useRead(
-    "review-branches",
+    `review-branches:${pr.latestVersion}:${pr.currentTargetCommit}`,
     branchesLoad,
     branchRevision + revision,
   );
@@ -1531,13 +1582,17 @@ function ReviewControls({
     dirty: ["Uncommitted Changes", "Commit or Stash in Git"],
     "unsupported-index": ["Unsupported Git Index", "Check Index in Git"],
     "worktree-unavailable": ["Worktree Unavailable", "Check Worktrees in Git"],
-    "target-changed": ["Target Branch Has Changed", "Refresh"],
+    "target-changed": ["Target Branch Has Changed"],
     "already-included": ["Changes Already Included", "Close PR"],
     unavailable: [
       "Git Status Unavailable",
-      mergeWorktreePath ? "Run git status, then Refresh" : "Refresh",
+      mergeWorktreePath && "Run git status",
     ],
   }[mergeState];
+  const needsRefresh =
+    targetUnavailable ||
+    (canReview &&
+      (mergeState === "unavailable" || mergeState === "target-changed"));
   return (
     <div
       className="local-pr-review-bar"
@@ -1565,7 +1620,7 @@ function ReviewControls({
             <span className="local-pr-warning">
               {targetChanged
                 ? "Target Branch Has Changed"
-                : "Current Target Unavailable · Refresh"}
+                : "Current Target Unavailable"}
             </span>
           ) : selectedLatest ? (
             <span
@@ -1594,7 +1649,8 @@ function ReviewControls({
       {open && canReview && mergeIssue && (
         <>
           <span className="local-pr-warning" role="status">
-            {mergeIssue[0]} · {mergeIssue[1]}
+            {mergeIssue[0]}
+            {mergeIssue[1] && ` · ${mergeIssue[1]}`}
           </span>
           {mergeWorktreePath && (
             <ErrorDetailsButton
@@ -1603,6 +1659,18 @@ function ReviewControls({
             />
           )}
         </>
+      )}
+      {open && needsRefresh && (
+        <button
+          type="button"
+          className="local-pr-icon-control"
+          aria-label="Refresh Git Status"
+          title="Refresh Git Status"
+          disabled={refreshing}
+          onClick={refresh}
+        >
+          <span aria-hidden="true">↻</span>
+        </button>
       )}
       {open && targetChanged && latest && (
         <button
@@ -1890,7 +1958,7 @@ function Overview({
               api={api}
               prId={pr.id}
               text={pr.description}
-              revision={revision}
+              revision={`${pr.latestVersion}:${revision}`}
             />
           </Suspense>
         )}
