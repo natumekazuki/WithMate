@@ -171,7 +171,15 @@ function ReadState({
             message={state.error.message}
             label="Read Error Details"
           />
-          <button onClick={retry}>Retry</button>
+          <button
+            type="button"
+            className="local-pr-icon-control"
+            aria-label="Retry"
+            title="Retry"
+            onClick={retry}
+          >
+            <span aria-hidden="true">↻</span>
+          </button>
         </div>
       )}
     </>
@@ -1652,8 +1660,15 @@ function ReviewControls({
         </>
       )}
       {open && needsRefresh && (
-        <button type="button" disabled={refreshing} onClick={refresh}>
-          Refresh
+        <button
+          type="button"
+          className="local-pr-icon-control"
+          aria-label="Refresh Git Status"
+          title="Refresh Git Status"
+          disabled={refreshing}
+          onClick={refresh}
+        >
+          <span aria-hidden="true">↻</span>
         </button>
       )}
       {open && targetChanged && latest && (

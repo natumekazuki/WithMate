@@ -437,11 +437,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       assert.ok(
         container.querySelector("button[aria-label='Read Error Details']"),
       );
-      assert.ok(
-        Array.from(container.querySelectorAll("button")).some(
-          (item) => item.textContent === "Retry",
-        ),
-      );
+      assert.ok(container.querySelector("button[aria-label='Retry']"));
     }
     await act(async () =>
       first
@@ -525,13 +521,13 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       first.textContent ?? "",
       /Git Status Unavailable.*Run git status/,
     );
-    assert.equal(button("Refresh").disabled, false);
+    assert.equal(button("Refresh Git Status").disabled, false);
     detail.mergeAvailability = undefined;
     await act(async () => listeners.forEach((listener) => listener()));
     assert.equal(button("Merge").disabled, true);
     assert.match(first.textContent ?? "", /Git Status Unavailable/);
     detail.mergeAvailability = { state: "ready" };
-    await act(async () => button("Refresh").click());
+    await act(async () => button("Refresh Git Status").click());
     assert.equal(button("Merge").disabled, false);
     const merge = button("Merge");
     await act(async () => merge.click());
