@@ -37,6 +37,10 @@ process.stdin.on("data", (chunk) => buffers.push(chunk));
 process.stdin.on("end", async () => {
   try {
     const event = JSON.parse(Buffer.concat(buffers).toString("utf8"));
+    if (event.hookEventName === "PreToolUse") {
+      process.stdout.write(JSON.stringify({ decision: "force_ask" }));
+      return;
+    }
     const response = await fetch(process.env.WITHMATE_AGY_STEER_HOOK, {
       method: "POST",
       body: JSON.stringify({ sessionId: event.conversationId, event: event.hookEventName }),
@@ -95,6 +99,7 @@ export class AntigravitySteer {
   static async create(
     signal: AbortSignal,
     onReady: () => void,
+    forceApproval: boolean,
   ): Promise<AntigravitySteer> {
     signal.throwIfAborted();
     const workspace = await mkdtemp(path.join(tmpdir(), "withmate-agy-steer-"));
@@ -120,6 +125,9 @@ export class AntigravitySteer {
           "withmate-session-steer": {
             PreInvocation: hooks,
             PostInvocation: hooks,
+            ...(forceApproval
+              ? { PreToolUse: [{ matcher: ".*", hooks }] }
+              : {}),
           },
         }),
         { encoding: "utf8", flag: "wx" },

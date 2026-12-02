@@ -24,6 +24,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     "<!doctype html><div id='first'></div><div id='second'></div>",
     {
       url: "http://localhost",
+      pretendToBeVisual: true,
     },
   );
   Object.assign(dom.window.HTMLDialogElement.prototype, {
@@ -146,6 +147,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   };
   const entries = [detail];
   const listeners = new Set<() => void>();
+  const openListeners = new Set<(id: string) => void>();
   let fail = false;
   let reads = 0;
   let listReads = 0;
@@ -266,8 +268,13 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         listeners.delete(callback);
       };
     },
-    /** この fixture ではアプリからの詳細指定を受け取らない。 */
-    subscribeOpen: () => () => {},
+    /** Home や通知を模した PR の明示指定を、表示中のウィンドウへ届ける。 */
+    subscribeOpen(callback) {
+      openListeners.add(callback);
+      return () => {
+        openListeners.delete(callback);
+      };
+    },
   };
   const first = dom.window.document.getElementById("first");
   const second = dom.window.document.getElementById("second");
@@ -659,6 +666,53 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     assert.equal(matches.length, 1);
     await act(async () => matches[0].click());
+    assert.equal(
+      first.querySelector(".local-pr-id code")?.textContent,
+      another.id,
+    );
+
+    detail.state = "open";
+    detail.latestVersion = 2;
+    detail.versions.push({ ...detail.versions[0], version: 2 });
+    await act(async () =>
+      openListeners.forEach((listener) => listener(detail.id)),
+    );
+    const versions = first.querySelector<HTMLSelectElement>(
+      "select[aria-label='Version']",
+    );
+    assert.ok(versions);
+    await act(async () => {
+      versions.value = "1";
+      versions.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(versions.value, "1");
+    await act(async () =>
+      openListeners.forEach((listener) => listener(detail.id)),
+    );
+    assert.equal(versions.value, "2");
+
+    await act(async () => button("Edit Description").click());
+    const animationFrame = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = () => 0;
+    try {
+      await act(async () => button("Attach Files").click());
+    } finally {
+      globalThis.requestAnimationFrame = animationFrame;
+    }
+    await act(async () =>
+      openListeners.forEach((listener) => listener(another.id)),
+    );
+    assert.match(
+      first.querySelector<HTMLTextAreaElement>("dialog textarea")?.value ?? "",
+      /!\[review\.png\]\(C:\/fixture\/review\.png\)/,
+    );
+    fail = true;
+    await act(async () => listeners.forEach((listener) => listener()));
+    assert.equal(button("Save").disabled, true);
+    assert.equal(button("Cancel").disabled, false);
+    fail = false;
+    await act(async () => button("Cancel").click());
+    assert.equal(first.querySelector("dialog[open]"), null);
     assert.equal(
       first.querySelector(".local-pr-id code")?.textContent,
       another.id,
