@@ -182,6 +182,40 @@ function input(threadId = "", signal?: AbortSignal): RunSessionTurnInput {
   };
 }
 
+/** SDK に隔離が利用不能なホストで未隔離実行へ切り替えない設定を渡す。 */
+it("Claude only configures command isolation after an explicit sandbox selection", async () => {
+  const sent: Array<Options["sandbox"]> = [];
+  const adapter = new ClaudeAdapter({
+    query: fakeQuery(
+      async function* () {
+        yield result("thread");
+      },
+      (options) => sent.push(options.sandbox),
+    ),
+  });
+  const base = input();
+  for (const providerSandboxMode of [
+    undefined,
+    "workspace-write",
+    "danger-full-access",
+  ] as const) {
+    await adapter.runSessionTurn({
+      ...base,
+      executionOptions: { ...base.executionOptions, providerSandboxMode },
+    });
+  }
+  assert.deepEqual(sent, [
+    undefined,
+    {
+      enabled: true,
+      failIfUnavailable: true,
+      allowUnsandboxedCommands: false,
+      autoAllowBashIfSandboxed: false,
+    },
+    { enabled: false },
+  ]);
+});
+
 /** Claude の native Fast は同 Provider の親から継承するが、Copilot の Auto Fast は継承しない。 */
 it("Claude receives the destination speed for an Auxiliary created by Copilot Fast", async () => {
   const directory = await mkdtemp(join(tmpdir(), "withmate-claude-aux-speed-"));

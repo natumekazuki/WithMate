@@ -469,9 +469,11 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
       ...antigravityEnvironment(input?.agentRuntimeBinding),
       ...turn?.steer?.environment,
     };
+    const sandboxEnabled =
+      input?.executionOptions.providerSandboxMode !== "danger-full-access";
     const connection =
-      this.options.connect?.(exe, cwd, env, app) ??
-      new AntigravityConnection(exe, cwd, env, app);
+      this.options.connect?.(exe, cwd, env, app, undefined, sandboxEnabled) ??
+      new AntigravityConnection(exe, cwd, env, app, undefined, sandboxEnabled);
     try {
       // 初回の要求にも SDK の中断条件を通し、起動途中の CLI が固まっても後片付けへ進む。
       const [capabilities] = await Promise.all([

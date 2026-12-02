@@ -5,6 +5,10 @@ import type {
 } from "../../src-shared/session/session-turn-state.js";
 import { ensureV6Schema } from "../storage/database-schema-v6.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
+import {
+  readSandboxSelection,
+  writeSandboxSelection,
+} from "../storage/provider-sandbox-selection.js";
 
 /** V6 の Turn 行。Main と Auxiliary は別の所有列を使い、開始・終了と入出力の位置を保持する。 */
 type TurnRow = {
@@ -61,6 +65,7 @@ export function deleteSessionTurnsForTargets(
 
 /** V6 行を共通の Turn レコードへ変換し、未設定のメッセージ位置・終了時刻などは省く。 */
 function turnRowToRecord(row: TurnRow): SessionTurnRecord {
+  const sandbox = readSandboxSelection(row.sandbox_mode);
   return {
     id: row.id,
     sessionId: row.session_id ?? row.auxiliary_session_id!,
@@ -69,8 +74,9 @@ function turnRowToRecord(row: TurnRow): SessionTurnRecord {
     model: row.model_id,
     reasoningEffort: row.reasoning_effort,
     approvalMode: row.approval_mode,
-    ...(row.sandbox_mode
-      ? { sandboxMode: row.sandbox_mode as SessionTurnRecord["sandboxMode"] }
+    ...(row.sandbox_mode ? { sandboxMode: sandbox.codexSandboxMode } : {}),
+    ...(sandbox.providerSandboxMode
+      ? { providerSandboxMode: sandbox.providerSandboxMode }
       : {}),
     ...(row.user_message_seq !== null
       ? { userMessageSeq: row.user_message_seq }
@@ -109,7 +115,10 @@ export function insertSessionTurn(
       input.model,
       input.reasoningEffort,
       input.approvalMode,
-      input.sandboxMode ?? "",
+      writeSandboxSelection({
+        codexSandboxMode: input.sandboxMode,
+        providerSandboxMode: input.providerSandboxMode,
+      }),
       input.userMessageSeq ?? null,
       input.assistantMessageSeq ?? null,
       input.threadId,
@@ -157,7 +166,10 @@ export class SessionTurnStorageV6 {
         input.model,
         input.reasoningEffort,
         input.approvalMode,
-        input.sandboxMode ?? "",
+        writeSandboxSelection({
+          codexSandboxMode: input.sandboxMode,
+          providerSandboxMode: input.providerSandboxMode,
+        }),
         input.userMessageSeq ?? null,
         input.assistantMessageSeq ?? null,
         input.threadId,

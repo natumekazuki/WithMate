@@ -15,6 +15,10 @@ import type {
   SessionHistoryResult,
 } from "../../src-shared/session-history/session-history-contract.js";
 import { readSessionHistory } from "../storage/session-history-read.js";
+import {
+  readSandboxSelection,
+  writeSandboxSelection,
+} from "../storage/provider-sandbox-selection.js";
 import { randomUUID } from "node:crypto";
 import { validateSessionMetadataPatch } from "../../src-shared/session/session-metadata.js";
 import { acquireCoordinationAnswer } from "../coordination/coordination-dispatch.js";
@@ -206,6 +210,7 @@ export type AuxiliaryExecutionOptions = Pick<
   | "reasoningEffort"
   | "approvalMode"
   | "codexSandboxMode"
+  | "providerSandboxMode"
   | "codexSpeed"
   | "codexReviewer"
   | "withMateReviewerExplicit"
@@ -542,7 +547,9 @@ export class AuxiliarySessionStorage {
             turn.approvalMode !==
               captured.request.executionOptions.approvalMode ||
             turn.sandboxMode !==
-              captured.request.executionOptions.codexSandboxMode
+              captured.request.executionOptions.codexSandboxMode ||
+            turn.providerSandboxMode !==
+              captured.request.executionOptions.providerSandboxMode
           ) {
             throw new Error(
               "The Auxiliary queued turn does not match its captured request.",
@@ -1785,7 +1792,7 @@ export class AuxiliarySessionStorage {
         options.model,
         options.reasoningEffort,
         options.approvalMode,
-        options.codexSandboxMode,
+        writeSandboxSelection(options),
         storedAuxiliarySpeed(options.provider, options.codexSpeed),
         options.codexReviewer,
         options.withMateReviewerExplicit ? 1 : 0,
@@ -1962,7 +1969,7 @@ function parseAuxiliarySessionRow(
       model: row.model_id,
       reasoningEffort: row.reasoning_effort,
       approvalMode: row.approval_mode,
-      codexSandboxMode: row.codex_sandbox_mode,
+      ...readSandboxSelection(row.codex_sandbox_mode),
       codexSpeed:
         row.provider_id === "copilot"
           ? row.codex_speed === "copilot-fast"
@@ -2098,7 +2105,7 @@ function writeAuxiliaryMetadata(
     session.model,
     session.reasoningEffort,
     session.approvalMode,
-    session.codexSandboxMode,
+    writeSandboxSelection(session),
     storedAuxiliarySpeed(session.provider, session.codexSpeed),
     session.codexReviewer,
     session.withMateReviewerExplicit ? 1 : 0,

@@ -1132,8 +1132,21 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
         backgroundTasks: backgroundTasks.changes,
       });
     };
+    const mode = input.executionOptions.providerSandboxMode;
+    const sandbox: Options["sandbox"] =
+      mode === undefined
+        ? undefined
+        : mode === "danger-full-access"
+          ? { enabled: false }
+          : {
+              enabled: true,
+              failIfUnavailable: true,
+              allowUnsandboxedCommands: false,
+              autoAllowBashIfSandboxed: false,
+            };
     const options: Options = {
       cwd: workspacePath,
+      ...(sandbox ? { sandbox } : {}),
       title: input.session.taskTitle || "WithMate session",
       pathToClaudeCodeExecutable: resolveClaudeBinaryPath(),
       env: mergeDefinedProviderEnv(process.env, {

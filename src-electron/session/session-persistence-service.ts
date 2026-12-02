@@ -493,6 +493,7 @@ export class SessionPersistenceService {
         reasoningEffort: input.reasoningEffort,
         approvalMode: input.approvalMode,
         codexSandboxMode: input.codexSandboxMode ?? DEFAULT_CODEX_SANDBOX_MODE,
+        providerSandboxMode: input.providerSandboxMode,
         codexSpeed: input.codexSpeed ?? DEFAULT_CODEX_SPEED,
         codexReviewer: input.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
         withMateReviewerExplicit: input.withMateReviewerExplicit,

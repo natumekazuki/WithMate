@@ -1309,6 +1309,7 @@ export class AuxiliarySessionService {
       reasoningEffort: launchSelection.reasoningEffort,
       approvalMode: launchSelection.approvalMode,
       codexSandboxMode: launchSelection.codexSandboxMode,
+      providerSandboxMode: launchSelection.providerSandboxMode,
       // Copilot の速度は別 Provider へ持ち出さず、Copilot 側も独立した選択を保存する。
       codexSpeed:
         launchSelection.provider === "copilot" || parent.provider === "copilot"
@@ -2120,6 +2121,7 @@ export class AuxiliarySessionService {
       reasoningEffort: runtimeSession.reasoningEffort,
       approvalMode: runtimeSession.approvalMode,
       codexSandboxMode: runtimeSession.codexSandboxMode,
+      providerSandboxMode: runtimeSession.providerSandboxMode,
       codexSpeed: runtimeSession.codexSpeed,
       codexReviewer: runtimeSession.codexReviewer,
       withMateReviewerExplicit: runtimeSession.withMateReviewerExplicit,
@@ -2211,6 +2213,7 @@ export class AuxiliarySessionService {
       reasoningEffort: current.reasoningEffort,
       approvalMode: current.approvalMode,
       codexSandboxMode: current.codexSandboxMode,
+      providerSandboxMode: current.providerSandboxMode,
       codexSpeed: current.codexSpeed,
       codexReviewer: current.codexReviewer,
       customAgentName: current.customAgentName,
@@ -2262,6 +2265,7 @@ export class AuxiliarySessionService {
       runState: auxiliary.runState,
       approvalMode: auxiliary.approvalMode,
       codexSandboxMode: auxiliary.codexSandboxMode,
+      providerSandboxMode: auxiliary.providerSandboxMode,
       codexSpeed: auxiliary.codexSpeed,
       codexReviewer: auxiliary.codexReviewer,
       withMateReviewerExplicit: auxiliary.withMateReviewerExplicit,

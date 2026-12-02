@@ -1701,11 +1701,23 @@ test("enqueue settings validate both directions and all Provider options through
           { value: "user", label: "User" },
           { value: "safety-focused", label: "Safety Focused" },
         ]);
-        assert.equal(
-          native.sandboxModes.some((option) => option.value === "read-only"),
-          provider === "codex",
+        assert.deepEqual(
+          native.sandboxModes.map(({ value }) => value),
+          {
+            codex: [
+              "read-only",
+              "workspace-write",
+              "workspace-write-network",
+              "danger-full-access",
+            ],
+            copilot: ["workspace-write-network", "danger-full-access"],
+            claude:
+              process.platform === "win32"
+                ? ["danger-full-access"]
+                : ["workspace-write", "danger-full-access"],
+            opencode: [],
+          }[provider],
         );
-        if (provider !== "codex") assert.deepEqual(native.sandboxModes, []);
         assert.deepEqual(native.reviewers, []);
         const request = {
           target: target(f.child),

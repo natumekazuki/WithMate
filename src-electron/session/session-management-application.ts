@@ -473,7 +473,10 @@ export class SessionManagementApplication {
           options: catalog.providers.map((provider) => ({
             provider: provider.id,
             approvalModes: getSessionApprovalChoices(),
-            sandboxModes: getSandboxOptionsForProvider(provider.id),
+            sandboxModes: getSandboxOptionsForProvider(
+              provider.id,
+              process.platform === "win32",
+            ),
             reviewers: [],
           })),
         };

@@ -278,6 +278,7 @@ export const sessionOperationSuccessSchemas = {
           reasoningEffort: z.string(),
           approvalMode: z.enum(APPROVAL_MODE_VALUES),
           codexSandboxMode: z.enum(CODEX_SANDBOX_MODE_VALUES),
+          providerSandboxMode: z.enum(CODEX_SANDBOX_MODE_VALUES).optional(),
           codexReviewer: z.enum(CODEX_REVIEWER_VALUES),
         })
         .passthrough(),

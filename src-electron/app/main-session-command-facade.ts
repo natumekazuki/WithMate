@@ -134,6 +134,7 @@ function childCreationRequest(
   const {
     approvalMode: _approval,
     codexSandboxMode: _sandbox,
+    providerSandboxMode: _providerSandbox,
     codexReviewer: _reviewer,
     withMateReviewerExplicit: _explicit,
     ...request
@@ -372,6 +373,7 @@ export class MainSessionCommandFacade {
                 codexSpeed: input.codexSpeed,
                 approvalMode: input.approvalMode,
                 codexSandboxMode: input.codexSandboxMode,
+                providerSandboxMode: input.providerSandboxMode,
                 codexReviewer: input.codexReviewer,
                 withMateReviewerExplicit: input.withMateReviewerExplicit,
                 workspacePath: input.workspacePath,

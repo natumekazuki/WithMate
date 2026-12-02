@@ -6525,6 +6525,14 @@ object({
 		sentMessageIndexes: array(sequence)
 	}))
 });
+// src-shared/settings/codex-sandbox-mode.ts
+/** 共有設定から選べる Codex のサンドボックスモード。ネットワーク付きの派生値も含む。 */
+var CODEX_SANDBOX_MODE_VALUES = [
+	"read-only",
+	"workspace-write",
+	"workspace-write-network",
+	"danger-full-access"
+];
 // src-shared/session/session-execution-read.ts
 var id$1 = string().min(1).max(256);
 var turnId = string().regex(/^[1-9]\d*$/);
@@ -6776,6 +6784,7 @@ var executionSettings = object({
 	approvalMode: string(),
 	reasoningEffort: string(),
 	codexSandboxMode: string(),
+	providerSandboxMode: _enum(CODEX_SANDBOX_MODE_VALUES).optional(),
 	codexReviewer: string().nullable(),
 	codexSpeed: string().nullable(),
 	customAgentName: string().nullable(),
@@ -7112,14 +7121,6 @@ var APPROVAL_MODE_VALUES = [
 	"plan",
 	"safety-focused"
 ];
-// src-shared/settings/codex-sandbox-mode.ts
-/** 共有設定から選べる Codex のサンドボックスモード。ネットワーク付きの派生値も含む。 */
-var CODEX_SANDBOX_MODE_VALUES = [
-	"read-only",
-	"workspace-write",
-	"workspace-write-network",
-	"danger-full-access"
-];
 // src-shared/settings/codex-reviewer.ts
 /** 承認の判断者として設定に保存できる値。 */
 var CODEX_REVIEWER_VALUES = ["user", "auto-review"];
@@ -7322,6 +7323,7 @@ var sessionOperationSuccessSchemas = {
 			reasoningEffort: string(),
 			approvalMode: _enum(APPROVAL_MODE_VALUES),
 			codexSandboxMode: _enum(CODEX_SANDBOX_MODE_VALUES),
+			providerSandboxMode: _enum(CODEX_SANDBOX_MODE_VALUES).optional(),
 			codexReviewer: _enum(CODEX_REVIEWER_VALUES)
 		}).passthrough()
 	}).strict(),

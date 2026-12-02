@@ -85,13 +85,18 @@ export class AntigravityConnection {
     env: NodeJS.ProcessEnv,
     app: ClientApp = client(),
     spawnProcess = spawnOwnedProviderProcess,
+    sandboxEnabled = true,
   ) {
     let owned;
     try {
       owned = spawnProcess({
         executable,
         // コマンドや MCP の子プロセスも、この接続の所有範囲に入れる。
-        arguments: ["acp", "--process-per-session", "--sandbox"],
+        arguments: [
+          "acp",
+          "--process-per-session",
+          sandboxEnabled ? "--sandbox" : "--sandbox=false",
+        ],
         cwd,
         env,
       });

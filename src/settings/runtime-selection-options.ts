@@ -19,10 +19,14 @@ import {
   getSandboxOptionsForProviderSelection,
   type RuntimeSelectOption,
 } from "../../src-shared/settings/provider-runtime-options.js";
+import {
+  detectShortcutPlatform,
+  type ShortcutPlatform,
+} from "./shortcut-registry.js";
 
 /** Provider とモデルの能力に応じた実行設定の候補と、モデル表示名の代替。 */
 export type RuntimeSelectionOptions = {
-  sandboxChoiceOptions: RuntimeSelectOption<CodexSandboxMode>[];
+  sandboxChoiceOptions: RuntimeSelectOption<CodexSandboxMode | "">[];
   modelSelectOptions: ModelSelectOption[];
   selectedModelFallbackLabel: string;
   reasoningSelectOptions: ReasoningEffortSelectOption[];
@@ -39,6 +43,7 @@ export function buildRuntimeSelectionOptions({
   reasoningEfforts,
   selectedCodexSandboxMode,
   selectedCodexSpeed,
+  platform = detectShortcutPlatform(),
 }: {
   providerId: string | null | undefined;
   providerCatalog: ModelCatalogProvider | null | undefined;
@@ -46,12 +51,14 @@ export function buildRuntimeSelectionOptions({
   selectedModel: string;
   selectedReasoningEffort?: string;
   reasoningEfforts: readonly ModelReasoningEffort[];
-  selectedCodexSandboxMode: CodexSandboxMode;
+  selectedCodexSandboxMode: CodexSandboxMode | "";
   selectedCodexSpeed: CodexSpeed;
+  platform?: ShortcutPlatform;
 }): RuntimeSelectionOptions {
   const sandboxChoiceOptions = getSandboxOptionsForProviderSelection(
     providerId,
     selectedCodexSandboxMode,
+    platform === "windows",
   );
   const modelSelectOptions = buildModelSelectOptions(models, selectedModel);
   const selectedModelFallbackLabel = resolveModelFallbackLabel(

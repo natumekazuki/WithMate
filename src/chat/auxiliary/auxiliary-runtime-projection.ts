@@ -12,6 +12,7 @@ export type AuxiliaryRuntimeProjectionInput = Pick<
   | "reasoningEffort"
   | "approvalMode"
   | "codexSandboxMode"
+  | "providerSandboxMode"
   | "codexSpeed"
   | "codexReviewer"
   | "withMateReviewerExplicit"
@@ -45,6 +46,7 @@ export function buildMainAuxiliaryRuntimeSession(
     runState: auxiliary.runState,
     approvalMode: auxiliary.approvalMode,
     codexSandboxMode: auxiliary.codexSandboxMode,
+    providerSandboxMode: auxiliary.providerSandboxMode,
     codexSpeed: auxiliary.codexSpeed,
     codexReviewer: auxiliary.codexReviewer,
     withMateReviewerExplicit: auxiliary.withMateReviewerExplicit,

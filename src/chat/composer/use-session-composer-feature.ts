@@ -33,6 +33,7 @@ import {
   resolveSessionApprovalChoice,
   type SessionApprovalChoice,
 } from "../../../src-shared/settings/session-approval-choice.js";
+import { getSessionSandboxSelection } from "../../../src-shared/settings/provider-runtime-options.js";
 import type { AuxiliaryDraftPersistence } from "../auxiliary/use-auxiliary-draft-persistence.js";
 import type {
   ComposerControllerRegistry,
@@ -416,7 +417,7 @@ export function useSessionComposerFeature(input: {
       selectedModel: bridge.session.model,
       selectedReasoningEffort: bridge.session.reasoningEffort,
       reasoningEfforts: bridge.runtime.reasoningEfforts,
-      selectedCodexSandboxMode: bridge.session.codexSandboxMode,
+      selectedCodexSandboxMode: getSessionSandboxSelection(bridge.session),
       selectedCodexSpeed: bridge.session.codexSpeed,
     });
     const approval = getSessionApprovalDisplay(bridge.session);
@@ -732,7 +733,7 @@ export function useSessionComposerFeature(input: {
       providerId: bridge.session.provider,
       selectedApprovalMode: approval.value,
       sandboxOptions: runtimeOptions.sandboxChoiceOptions,
-      selectedCodexSandboxMode: bridge.session.codexSandboxMode,
+      selectedCodexSandboxMode: getSessionSandboxSelection(bridge.session),
       speedOptions: runtimeOptions.speedSelectOptions,
       selectedCodexSpeed: bridge.session.codexSpeed,
       modelOptions: runtimeOptions.modelSelectOptions,

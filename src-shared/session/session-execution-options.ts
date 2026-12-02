@@ -5,6 +5,7 @@ import {
 import {
   getApprovalOptionsForProvider,
   getApprovalReviewerOptionsForProvider,
+  validateProviderSandboxMode,
 } from "../settings/provider-runtime-options.js";
 import {
   CODEX_REVIEWER_VALUES,
@@ -35,6 +36,7 @@ export type SessionExecutionOptions = Readonly<{
   reasoningEffort: ModelReasoningEffort;
   approvalMode: ApprovalMode;
   codexSandboxMode: CodexSandboxMode;
+  providerSandboxMode?: CodexSandboxMode;
   codexSpeed: CodexSpeed;
   codexReviewer: CodexReviewer;
   withMateReviewerExplicit?: true;
@@ -85,6 +87,9 @@ export function captureSessionExecutionOptions(
     reasoningEffort: source.reasoningEffort,
     approvalMode: source.approvalMode,
     codexSandboxMode: source.codexSandboxMode,
+    ...(source.providerSandboxMode
+      ? { providerSandboxMode: source.providerSandboxMode }
+      : {}),
     codexSpeed: source.codexSpeed,
     codexReviewer: source.codexReviewer,
     ...(source.withMateReviewerExplicit
@@ -128,6 +133,10 @@ export function validateSessionExecutionOptions(
   ) {
     throw new Error("The selected sandbox mode is invalid.");
   }
+  const providerSandboxMode = validateProviderSandboxMode(
+    providerCatalog.id,
+    candidate.providerSandboxMode,
+  );
   if (!CODEX_SPEED_VALUES.includes(candidate.codexSpeed as CodexSpeed)) {
     throw new Error("The selected speed is invalid.");
   }
@@ -168,6 +177,7 @@ export function validateSessionExecutionOptions(
     reasoningEffort: candidate.reasoningEffort,
     approvalMode: candidate.approvalMode as ApprovalMode,
     codexSandboxMode: candidate.codexSandboxMode as CodexSandboxMode,
+    ...(providerSandboxMode ? { providerSandboxMode } : {}),
     codexSpeed: candidate.codexSpeed as CodexSpeed,
     codexReviewer: candidate.codexReviewer as CodexReviewer,
     ...(candidate.withMateReviewerExplicit
