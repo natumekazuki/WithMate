@@ -377,7 +377,7 @@ export class SessionTurnQueueService {
       receipt: SessionTurnQueueReceipt,
       unreleased: readonly string[],
     ) => Promise<void>,
-  ): Promise<void> {
+  ): Promise<"collected" | "already-collected"> {
     return this.track(
       this.withLock(owner.sessionId, async () => {
         let receipt;
@@ -389,7 +389,7 @@ export class SessionTurnQueueService {
             receipt.turnId === turnId &&
             receipt.inputTurnId === collectedInputQueueId(turnId)
           )
-            return;
+            return "already-collected";
           if (
             this.edits.get(owner.sessionId)?.incarnationId ===
             owner.incarnationId
@@ -408,6 +408,7 @@ export class SessionTurnQueueService {
         }
         await append(receipt, this.deps.getUnreleasedSourceTurnIds?.() ?? []);
         this.notify(receipt);
+        return "collected";
       }),
     );
   }

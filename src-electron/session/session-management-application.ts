@@ -46,6 +46,8 @@ import {
 import { validateSessionInstructions } from "../../src-shared/session/session-instructions.js";
 import type { LocalPrAgentOperation } from "../../src-shared/local-pr/local-pr-contract.js";
 import type { Awaitable } from "../storage/persistent-store-lifecycle-service.js";
+import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
+import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
 
 /** 現在の WithMate Turn の ID と、それに対応する受付・保存された起点。該当情報がなければ null。 */
 export type SessionCurrentTurn = {
@@ -87,12 +89,13 @@ export type SessionManagementApplicationDeps = {
   ): Promise<
     import("../../src-shared/session/session-turn-context.js").SessionTurnContext
   >;
-  /** 一件の受付を同じ実行中の Turn に回収し、保存済みの結果を返す。 */
+  /** 一件の受付を同じ実行中の Turn に回収し、新規保存だけを結果の再照会前に通知する。 */
   collectTurnInput?(
     actor: RelatedSession,
     turnId: string,
     receiptId: string,
     assertCurrent: () => void,
+    onCollected: () => void,
   ): Promise<
     import("../../src-shared/session/session-turn-context.js").CollectedTurnInput
   >;
@@ -209,6 +212,7 @@ export class SessionManagementError extends Error {
   constructor(
     readonly code: string,
     message: string,
+    readonly effect: "none" | "unknown" = "none",
   ) {
     super(message);
   }
@@ -397,18 +401,42 @@ export class SessionManagementApplication {
         if (operation === "collect_turn_input" && this.deps.collectTurnInput) {
           const { receiptId } =
             parsed.data as SessionOperationRequest<"collect_turn_input">;
-          const input = await this.deps
-            .collectTurnInput(actor, turnId, receiptId, context.assertCurrent)
-            .catch((error: unknown) => {
-              if (error instanceof QueuedInputPreDispatchError)
-                throw new SessionManagementError(
-                  "SESSION_REJECTED",
-                  error.message,
-                );
-              throw error;
-            });
-          context.assertCurrent();
-          return { ok: true, input };
+          let collected = false;
+          /** 同じ呼び出しで保存した場合だけ、後続の失効を結果未確認として返す。 */
+          const onCollected = () => {
+            collected = true;
+          };
+          try {
+            const input = await this.deps.collectTurnInput(
+              actor,
+              turnId,
+              receiptId,
+              context.assertCurrent,
+              onCollected,
+            );
+            context.assertCurrent();
+            return { ok: true, input };
+          } catch (error) {
+            if (collected) {
+              const code =
+                error instanceof RuntimeTurnInactiveError
+                  ? "SESSION_BINDING_INVALID"
+                  : error instanceof SessionManagementError
+                    ? error.code
+                    : "SESSION_OPERATION_FAILED";
+              throw new SessionManagementError(
+                code,
+                "The Turn input was saved, but the collection response could not be confirmed.",
+                "unknown",
+              );
+            }
+            if (error instanceof QueuedInputPreDispatchError)
+              throw new SessionManagementError(
+                "SESSION_REJECTED",
+                error.message,
+              );
+            throw error;
+          }
         }
         throw new SessionManagementError(
           "SESSION_TURN_UNAVAILABLE",
@@ -770,4 +798,3 @@ export class SessionManagementApplication {
     }
   }
 }
-import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";

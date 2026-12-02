@@ -1561,7 +1561,13 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         assertCurrent,
       ),
     /** 同じストレージ世代で回収を確定し、保存結果から応答を組み立てる。 */
-    collectTurnInput: async (actor, turnId, receiptId, assertCurrent) => {
+    collectTurnInput: async (
+      actor,
+      turnId,
+      receiptId,
+      assertCurrent,
+      onCollected,
+    ) => {
       const owner = requireActivePersistentStoreOwnerForFactory(
         "Turn input collection",
       );
@@ -1589,18 +1595,20 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
             "The selected WithMate Turn is no longer active.",
           );
       };
-      await requireMainSessionTurnQueueService().collectQueuedInput(
-        target,
-        receiptId,
-        turnId,
-        (receipt, unreleased) =>
-          runtime.collectQueuedSessionInput(
-            receipt,
-            turnId,
-            unreleased,
-            assertCollectionCurrent,
-          ),
-      );
+      const outcome =
+        await requireMainSessionTurnQueueService().collectQueuedInput(
+          target,
+          receiptId,
+          turnId,
+          (receipt, unreleased) =>
+            runtime.collectQueuedSessionInput(
+              receipt,
+              turnId,
+              unreleased,
+              assertCollectionCurrent,
+            ),
+        );
+      if (outcome === "collected") onCollected();
       assertCollectionCurrent();
       const result =
         await owner.storageWorker.stores.queue.readCollectedTurnInput(

@@ -195,7 +195,7 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
       authoritySnapshot: { sessionIdentity: target },
       operationGrants: getSessionAgentRuntimeOperations(),
     });
-    const turn = providerTurns.begin({
+    let turn = providerTurns.begin({
       actorSessionId: main.id,
       providerId: main.provider,
     });
@@ -231,7 +231,13 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
           turnId,
         ),
       /** 回収した本文は保存と同じ位置から返し、両方の入口から再取得しても増やさない。 */
-      collectTurnInput: async (actor, turnId, receiptId) => {
+      collectTurnInput: async (
+        actor,
+        turnId,
+        receiptId,
+        _assertCurrent,
+        onCollected,
+      ) => {
         const owner = {
           kind: actor.kind,
           sessionId: actor.id,
@@ -259,6 +265,8 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
             collection: { unreleasedSourceTurnIds: [] },
           },
         });
+        onCollected();
+        if (expireOnCollectedRead) providerTurns.end(turn);
         return queue.readCollectedTurnInput(owner, turnId, receiptId)!;
       },
       crewFolder: unused,
@@ -513,10 +521,11 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
         arguments: collect,
       });
       assert.equal(expired.isError, true);
-      assert.equal(
-        sessionOperationFailureSchema.parse(expired.structuredContent).code,
-        "SESSION_BINDING_INVALID",
+      const expiredReplay = sessionOperationFailureSchema.parse(
+        expired.structuredContent,
       );
+      assert.equal(expiredReplay.code, "SESSION_BINDING_INVALID");
+      assert.equal(expiredReplay.effect, "none");
       assert.doesNotMatch(
         JSON.stringify(expired.structuredContent),
         /Collect this/,
@@ -524,6 +533,38 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
       assert.equal(
         queue.getReceiptById(target, pending.id)?.state,
         "completed",
+      );
+      turn = providerTurns.begin({
+        actorSessionId: main.id,
+        providerId: main.provider,
+      });
+      boundEnv.WITHMATE_AGENT_RUNTIME_TURN_CAPABILITY = turn.capability;
+      const first = queue.enqueue(target, {
+        ...queuedFromPeer,
+        request: {
+          ...request,
+          clientRequestId: randomUUID(),
+          userMessage: "Saved during revocation",
+        },
+      });
+      const expiredFirst = await client.callTool({
+        name: "session.collect_turn_input",
+        arguments: { ...collect, receiptId: first.id },
+      });
+      assert.equal(expiredFirst.isError, true);
+      const committed = sessionOperationFailureSchema.parse(
+        expiredFirst.structuredContent,
+      );
+      assert.equal(committed.code, "SESSION_BINDING_INVALID");
+      assert.equal(committed.effect, "unknown");
+      assert.doesNotMatch(
+        JSON.stringify(expiredFirst.structuredContent),
+        /Saved during revocation/,
+      );
+      assert.equal(queue.getReceiptById(target, first.id)?.state, "completed");
+      assert.equal(
+        sessions.getSession(main.id)?.messages[5]?.text,
+        "Saved during revocation",
       );
     } finally {
       await client.close();

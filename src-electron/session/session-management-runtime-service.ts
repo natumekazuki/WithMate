@@ -260,6 +260,7 @@ export class SessionManagementRuntimeService {
               : 409,
           error.code,
           error.message,
+          error.effect,
         );
       return failure(
         500,

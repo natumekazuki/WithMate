@@ -1297,9 +1297,9 @@ test("GUI Coordination replies retain original thread and accepted text through 
           message: "The queue is held for editing.",
         });
         await service.cancelQueuedEdit(owner, retained.id);
-        await collectInput();
+        assert.equal(await collectInput(), "collected");
         await service.beginQueuedEdit(owner, retained.id, async () => {});
-        await collectInput();
+        assert.equal(await collectInput(), "already-collected");
         await service.cancelQueuedEdit(owner, retained.id);
         assert.deepEqual(sent, []);
         assert.equal(
