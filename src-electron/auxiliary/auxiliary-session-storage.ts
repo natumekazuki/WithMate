@@ -547,8 +547,9 @@ export class AuxiliarySessionStorage {
             turn.approvalMode !==
               captured.request.executionOptions.approvalMode ||
             turn.sandboxMode !==
-              (captured.request.executionOptions.providerSandboxMode ??
-                captured.request.executionOptions.codexSandboxMode)
+              captured.request.executionOptions.codexSandboxMode ||
+            turn.providerSandboxMode !==
+              captured.request.executionOptions.providerSandboxMode
           ) {
             throw new Error(
               "The Auxiliary queued turn does not match its captured request.",

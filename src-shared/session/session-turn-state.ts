@@ -16,6 +16,7 @@ export type SessionTurnRecord = {
   reasoningEffort: ModelReasoningEffort;
   approvalMode: ApprovalMode;
   sandboxMode?: CodexSandboxMode;
+  providerSandboxMode?: CodexSandboxMode;
   userMessageSeq?: number;
   assistantMessageSeq?: number;
   threadId: string;

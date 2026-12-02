@@ -58,14 +58,7 @@ export function buildRuntimeSelectionOptions({
   const sandboxChoiceOptions = getSandboxOptionsForProviderSelection(
     providerId,
     selectedCodexSandboxMode,
-  ).flatMap((option) =>
-    providerId === "claude" &&
-    platform === "windows" &&
-    option.value === "workspace-write"
-      ? selectedCodexSandboxMode === option.value
-        ? [{ ...option, disabled: true }]
-        : []
-      : [option],
+    platform === "windows",
   );
   const modelSelectOptions = buildModelSelectOptions(models, selectedModel);
   const selectedModelFallbackLabel = resolveModelFallbackLabel(

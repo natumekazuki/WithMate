@@ -2125,18 +2125,20 @@ describe("CopilotAdapter env", () => {
   // @end-test-value
   /** Electron 開発時は OS・アーキテクチャ別 native SDK の配下にあるランタイム実行物を選ぶ。 */
   it("Electron では native Copilot CLI binary を優先して使う", () => {
-    const resolved = resolveCopilotCliPath(
-      (specifier) => {
+    const resolved = resolveCopilotCliPath({
+      /** 選ばれたプラットフォームの SDK パッケージを返す。 */
+      resolvePackagePath: (specifier) => {
         assert.equal(specifier, "@github/copilot-sdk-win32-x64/package.json");
         return path.join("C:\\sdk", "package.json");
       },
-      (candidate) =>
+      /** 開発バイナリは SDK パッケージ内にだけ存在する。 */
+      fileExists: (candidate) =>
         candidate ===
         path.join("C:\\sdk", "prebuilds", "win32-x64", "copilot-runtime.exe"),
-      "win32",
-      "x64",
-      undefined,
-    );
+      platform: "win32",
+      arch: "x64",
+      requireSdkRuntime: true,
+    });
 
     assert.equal(
       resolved,
@@ -2164,8 +2166,9 @@ describe("CopilotAdapter env", () => {
       "win32-x64",
       "copilot-runtime.exe",
     );
-    const resolved = resolveCopilotCliPath(
-      (specifier) => {
+    const resolved = resolveCopilotCliPath({
+      /** package.json が非公開で、エントリーから実行物が解決される状態を再現する。 */
+      resolvePackagePath: (specifier) => {
         if (specifier === "@github/copilot-sdk-win32-x64/package.json") {
           throw Object.assign(
             new Error(
@@ -2179,14 +2182,14 @@ describe("CopilotAdapter env", () => {
         assert.equal(specifier, "@github/copilot-sdk-win32-x64");
         return expected;
       },
-      (candidate) =>
+      /** SDK 実行物と外部 CLI が両方ある状態を再現する。 */
+      fileExists: (candidate) =>
         candidate === expected ||
         candidate ===
           path.resolve(process.cwd(), "node_modules", ".bin", "copilot.cmd"),
-      "win32",
-      "x64",
-      undefined,
-    );
+      platform: "win32",
+      arch: "x64",
+    });
 
     assert.equal(resolved, expected);
   });
@@ -2216,50 +2219,59 @@ describe("CopilotAdapter env", () => {
       "copilot-runtime.exe",
     );
 
-    const resolved = resolveCopilotCliPath(
-      () => {
+    const resolved = resolveCopilotCliPath({
+      /** 同梱済みのときは、開発パッケージの解決へ進まない。 */
+      resolvePackagePath: () => {
         throw new Error("development binary は見ない");
       },
-      (candidate) => candidate === expected,
-      "win32",
-      "x64",
+      /** resources 内の同梱実行物だけが存在する。 */
+      fileExists: (candidate) => candidate === expected,
+      platform: "win32",
+      arch: "x64",
       resourcesPath,
-    );
+      requireSdkRuntime: true,
+    });
 
     assert.equal(resolved, expected);
   });
 
   /** native 実行物が解決できなければ、プロジェクトの node_modules に置いた CLI を使う。 */
   it("native binary が見つからない時は local node_modules command を返す", () => {
-    const resolved = resolveCopilotCliPath(
-      () => {
+    const localCommand = path.resolve(
+      process.cwd(),
+      "node_modules",
+      ".bin",
+      "copilot.cmd",
+    );
+    const search = {
+      /** 開発用ランタイムを解決できない環境を再現する。 */
+      resolvePackagePath: () => {
         throw new Error("not found");
       },
-      (candidate) =>
-        candidate ===
-        path.resolve(process.cwd(), "node_modules", ".bin", "copilot.cmd"),
-      "win32",
-      "x64",
-      undefined,
-    );
-
-    assert.equal(
-      resolved,
-      path.resolve(process.cwd(), "node_modules", ".bin", "copilot.cmd"),
+      /** 外部 CLI はあるが、同梱ランタイムはない。 */
+      fileExists: (candidate: string) => candidate === localCommand,
+      platform: "win32" as const,
+      arch: "x64",
+    };
+    assert.equal(resolveCopilotCliPath(search), localCommand);
+    assert.throws(
+      () => resolveCopilotCliPath({ ...search, requireSdkRuntime: true }),
+      /Copilot Sandbox requires the runtime/,
     );
   });
 
   /** native 実行物もローカル CLI も見つからなければ、パスなしの Windows コマンド名へフォールバックする。 */
   it("local command も無い時だけ bare command fallback を返す", () => {
-    const resolved = resolveCopilotCliPath(
-      () => {
+    const resolved = resolveCopilotCliPath({
+      /** 開発パッケージは見つからない。 */
+      resolvePackagePath: () => {
         throw new Error("not found");
       },
-      () => false,
-      "win32",
-      "x64",
-      undefined,
-    );
+      /** 同梱バイナリもローカル CLI もない。 */
+      fileExists: () => false,
+      platform: "win32",
+      arch: "x64",
+    });
 
     assert.equal(resolved, "copilot.cmd");
   });

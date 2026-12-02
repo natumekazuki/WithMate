@@ -310,6 +310,7 @@ export function resolveExecutionOptionsReviewerUpdate(
 /** 各 Provider のネイティブ設定に変換できるモードだけを返す。 */
 export function getSandboxOptionsForProvider(
   providerId: string | null | undefined,
+  nativeWindows = false,
 ): RuntimeSelectOption<CodexSandboxMode>[] {
   if (
     providerId !== "codex" &&
@@ -323,10 +324,17 @@ export function getSandboxOptionsForProvider(
       ({ id }) =>
         providerId === "codex" ||
         providerId === "copilot" ||
-        id === "workspace-write" ||
-        id === "danger-full-access",
+        id === "danger-full-access" ||
+        (id === "workspace-write" &&
+          !(providerId === "claude" && nativeWindows)),
     )
-    .map(({ id, label }) => ({ value: id, label }));
+    .map(({ id, label }) => ({
+      value: id,
+      label:
+        providerId === "antigravity" && id === "workspace-write"
+          ? "Workspace Write (Requested)"
+          : label,
+    }));
 }
 
 /** 対象の Provider に指定できないモードでは受付を失敗させる。 */
@@ -365,8 +373,19 @@ export function getSessionSandboxSelection(session: {
 export function getSandboxOptionsForProviderSelection(
   providerId: string | null | undefined,
   selectedValue: CodexSandboxMode | "",
+  nativeWindows = false,
 ): RuntimeSelectOption<CodexSandboxMode | "">[] {
-  const options = getSandboxOptionsForProvider(providerId);
+  const options = getSandboxOptionsForProvider(providerId, nativeWindows);
+  if (
+    providerId === "claude" &&
+    nativeWindows &&
+    selectedValue === "workspace-write"
+  ) {
+    return [
+      { value: selectedValue, label: "Workspace Write", disabled: true },
+      ...options,
+    ];
+  }
   return selectedValue === "" && options.length > 0
     ? [{ value: "", label: "Default", disabled: true }, ...options]
     : options;

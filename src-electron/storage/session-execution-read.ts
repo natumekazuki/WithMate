@@ -37,6 +37,7 @@ import type { ComposerAttachment } from "../../src-shared/session/runtime-state.
 import { readConversationQuerySnapshot } from "./conversation-query.js";
 import { readConversationThreads } from "./conversation-threads.js";
 import { readSessionHistory } from "./session-history-read.js";
+import { readSandboxSelection } from "./provider-sandbox-selection.js";
 import { ensureV6Schema } from "./database-schema-v6.js";
 import { openAppDatabase } from "./sqlite-connection.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
@@ -1344,6 +1345,7 @@ export class SessionExecutionReadStorage {
       const input = receipt
         ? captured(receipt.dispatched_json ?? receipt.captured_json)
         : null;
+      const sandbox = turn ? readSandboxSelection(turn.sandbox_mode) : null;
       const executionSettings = input
         ? {
             source: "input",
@@ -1357,7 +1359,12 @@ export class SessionExecutionReadStorage {
               model: turn.model_id,
               reasoningEffort: turn.reasoning_effort,
               approvalMode: turn.approval_mode,
-              codexSandboxMode: turn.sandbox_mode,
+              codexSandboxMode: sandbox?.providerSandboxMode
+                ? sandbox.codexSandboxMode
+                : turn.sandbox_mode,
+              ...(sandbox?.providerSandboxMode
+                ? { providerSandboxMode: sandbox.providerSandboxMode }
+                : {}),
               codexReviewer: null,
               codexSpeed: null,
               customAgentName: null,

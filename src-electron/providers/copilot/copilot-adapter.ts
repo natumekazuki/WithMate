@@ -245,14 +245,22 @@ export function resolveNativeCopilotPackageName(
   );
 }
 
-/** 同梱バイナリ、開発用ネイティブパッケージ、ローカルコマンドの順に探し、見つからなければコマンド名を返す。 */
-export function resolveCopilotCliPath(
-  resolvePackagePath: (specifier: string) => string = require.resolve,
-  fileExists: (candidate: string) => boolean = existsSync,
-  platform: NodeJS.Platform = process.platform,
-  arch: string = process.arch,
-  resourcesPath: string | undefined = process.resourcesPath,
-): string {
+/** SDK と対になった実行物を優先する。Sandbox の明示指定には外部 CLI を使わない。 */
+export function resolveCopilotCliPath({
+  resolvePackagePath = require.resolve,
+  fileExists = existsSync,
+  platform = process.platform,
+  arch = process.arch,
+  resourcesPath = process.resourcesPath,
+  requireSdkRuntime = false,
+}: {
+  resolvePackagePath?: (specifier: string) => string;
+  fileExists?: (candidate: string) => boolean;
+  platform?: NodeJS.Platform;
+  arch?: string;
+  resourcesPath?: string;
+  requireSdkRuntime?: boolean;
+} = {}): string {
   const packagedBinary = resolvePackagedProviderBinaryPath(
     "copilot",
     resourcesPath,
@@ -273,6 +281,11 @@ export function resolveCopilotCliPath(
   );
   if (nativeBinary) {
     return nativeBinary;
+  }
+  if (requireSdkRuntime) {
+    throw new Error(
+      "Copilot Sandbox requires the runtime shipped with the app or the Copilot SDK.",
+    );
   }
 
   const commandFileName = platform === "win32" ? "copilot.cmd" : "copilot";
@@ -311,11 +324,14 @@ function buildCopilotClientKey(
   providerId: string,
   input: RunSessionTurnInput,
 ): string {
-  return buildCopilotClientKeyFromAppSettings(
+  const key = buildCopilotClientKeyFromAppSettings(
     providerId,
     input.appSettings,
     input.agentRuntimeBinding,
   );
+  return input.executionOptions.providerSandboxMode === undefined
+    ? key
+    : `sandbox:${key}`;
 }
 
 /** 接続切断と終了コード 0 の CLI 停止だけを、接続準備のやり直し候補にする。 */
@@ -2250,7 +2266,10 @@ export class CopilotAdapter implements ProviderTurnAdapter {
       return { client: cached, clientKey };
     }
 
-    const cliPath = resolveCopilotCliPath();
+    const cliPath = resolveCopilotCliPath({
+      requireSdkRuntime:
+        input.executionOptions.providerSandboxMode !== undefined,
+    });
     const client = (
       this.options.createClient ?? ((options) => new CopilotClient(options))
     )({

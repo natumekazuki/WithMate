@@ -2561,8 +2561,8 @@ export class SessionStorageV6 {
           turn.model !== options.model ||
           turn.reasoningEffort !== options.reasoningEffort ||
           turn.approvalMode !== options.approvalMode ||
-          turn.sandboxMode !==
-            (options.providerSandboxMode ?? options.codexSandboxMode)
+          turn.sandboxMode !== options.codexSandboxMode ||
+          turn.providerSandboxMode !== options.providerSandboxMode
         ) {
           throw new Error(
             "The queued turn start does not match its captured request and message sequence.",

@@ -8,6 +8,7 @@ import {
   mainConversationThreadSchema,
 } from "./conversation-threads.js";
 import { sessionReplySchema } from "./session-reply.js";
+import { CODEX_SANDBOX_MODE_VALUES } from "../settings/codex-sandbox-mode.js";
 
 const id = z.string().min(1).max(256);
 const turnId = z.string().regex(/^[1-9]\d*$/);
@@ -328,6 +329,7 @@ const executionSettings = z.object({
   approvalMode: z.string(),
   reasoningEffort: z.string(),
   codexSandboxMode: z.string(),
+  providerSandboxMode: z.enum(CODEX_SANDBOX_MODE_VALUES).optional(),
   codexReviewer: z.string().nullable(),
   codexSpeed: z.string().nullable(),
   customAgentName: z.string().nullable(),

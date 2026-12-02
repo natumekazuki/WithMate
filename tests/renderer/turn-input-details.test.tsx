@@ -96,13 +96,14 @@ test("response details keep captured settings and exact delivery state", async (
           userMessageSeq: 6,
           executionSettings: {
             source: "input",
-            provider: "codex",
+            provider: "claude",
             model: "captured-model",
             approvalMode: "on-request",
             codexReviewer: "auto-review",
             codexSpeed: "fast",
             reasoningEffort: "xhigh",
             codexSandboxMode: "workspace-write",
+            providerSandboxMode: "danger-full-access",
             customAgentName: "",
           },
         };
@@ -142,13 +143,13 @@ test("response details keep captured settings and exact delivery state", async (
         term.nextElementSibling?.textContent,
       ]),
       [
-        ["provider", "Codex"],
+        ["provider", "Claude"],
         ["approval", "Provider Controlled"],
         ["reviewer", "auto-review"],
         ["speed", "fast"],
         ["model", "captured-model"],
         ["reasoning", "X High"],
-        ["sandbox", "Workspace Write"],
+        ["sandbox", "Danger Full Access"],
       ],
     );
     assert.deepEqual(

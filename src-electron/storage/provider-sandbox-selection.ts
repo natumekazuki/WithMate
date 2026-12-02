@@ -14,10 +14,12 @@ type SandboxSelection = {
 const explicitPrefix = "provider:";
 
 /** 未指定の旧行と、ほかの Provider の明示選択を区別する。 */
-export function writeSandboxSelection(selection: SandboxSelection): string {
+export function writeSandboxSelection(
+  selection: Partial<SandboxSelection>,
+): string {
   return selection.providerSandboxMode
     ? explicitPrefix + selection.providerSandboxMode
-    : selection.codexSandboxMode;
+    : (selection.codexSandboxMode ?? "");
 }
 
 /** 旧行を明示選択に変換せずに読み出す。 */

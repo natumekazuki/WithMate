@@ -285,12 +285,16 @@ Main と Auxiliary の composer は Approval とは別に Sandbox を表示す�
 | Provider    | 選べるモードと実行時の指定                                                                                                                                                                                                                                                                           |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Codex       | 従来の4択。Workspace Write With Network は App Server の `workspaceWrite` に `networkAccess: true` を渡す。                                                                                                                                                                                          |
-| Antigravity | Workspace Write は ACP 起動時に `--sandbox` を渡す。未指定時も同じ動作。Danger Full Access は `--sandbox=false` を渡す。いずれも native Approval と許可規則は維持する。                                                                                                                              |
+| Antigravity | Workspace Write (Requested) は ACP 起動時に `--sandbox` を渡す。未指定時も同じ動作。非対応ホストでは [agy が隔離を有効にできない](https://antigravity.google/docs/sandbox/#if-the-sandbox-isnt-available) ため、表示は隔離の成立を表さない。Danger Full Access は `--sandbox=false` を渡す。         |
 | Copilot     | SDK 1.0.34 の `sandboxConfig` を新規接続と再開に渡す。Read Only では作業領域への自動書込許可を外す。Workspace Write の2択は外部通信の可否で分ける。Danger Full Access で隔離を無効にする。SDK の既定の一時領域や管理ポリシーは残る。                                                                 |
 | Claude      | Workspace Write は Agent SDK の `SandboxSettings` でコマンド隔離を有効にする。native Windows では隔離に対応していないため、新たに選べない。選択済みで隔離が使えない場合は隔離なしで実行せず失敗を返す。Danger Full Access はコマンド隔離を無効にする。いずれも Approval や管理ポリシーとは別の設定。 |
 | OpenCode    | ツールの allow/deny は OS の隔離ではないため、Sandbox は表示しない。                                                                                                                                                                                                                                 |
 
 Copilot と Claude は、未指定なら SDK に Sandbox を指定せず従来の動作を維持する。
+
+Copilot の明示選択にはアプリ同梱か開発用 SDK の runtime が必要で、外部 CLI へは切り替えない。Read Only とネットワークなしの Workspace Write はローカル通信も制限するため、WithMate の HTTP 管理 MCP には接続できない。
+
+応答の Details と実行読取には、送信時に記録された Sandbox の指定を表示する。隔離の実効状態や、記録から区別できない旧 Turn の非 Codex 選択は推定しない。
 
 ## Model Resolution Policy
 

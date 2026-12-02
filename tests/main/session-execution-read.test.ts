@@ -2357,7 +2357,9 @@ test("execution settings retain the captured selection through queued and saved 
   await fixture(({ sessions, queue, turns, read }) => {
     const saved = sessions.insertSession({
       ...session(),
+      provider: "copilot",
       model: "captured-model",
+      providerSandboxMode: "read-only",
       reasoningEffort: "xhigh",
       codexReviewer: "auto-review",
       codexSpeed: "fast",
@@ -2382,6 +2384,7 @@ test("execution settings retain the captured selection through queued and saved 
     sessions.setSessionExecutionOptions(saved.id, owner.incarnationId, {
       ...options,
       model: "next-model",
+      providerSandboxMode: "danger-full-access",
       codexSpeed: "standard",
       approvalMode: "never",
     });
@@ -2422,27 +2425,32 @@ test("execution settings retain the captured selection through queued and saved 
     queue.settle(owner, receipt.id, "completed");
     assert.equal(queue.listActive(owner).length, 0);
     assert.deepEqual(get({ messageSeq: 0 }).executionSettings, expected);
-    const historical = turns.createSessionTurn({
+    const directTurn = {
       sessionId: saved.id,
-      phase: "completed",
-      provider: "codex",
-      model: "historical-model",
-      reasoningEffort: "low",
-      approvalMode: "untrusted",
+      phase: "completed" as const,
+      provider: "copilot",
+      model: "direct-model",
+      reasoningEffort: "low" as const,
+      approvalMode: "on-request" as const,
+      sandboxMode: "workspace-write" as const,
       threadId: "",
       errorMessage: "",
       createdAt: "2026-11-07T00:00:00Z",
+    };
+    const historical = turns.createSessionTurn(directTurn);
+    const explicit = turns.createSessionTurn({
+      ...directTurn,
+      providerSandboxMode: "workspace-write",
     });
-    assert.deepEqual(get({ turnId: String(historical.id) }).executionSettings, {
-      source: "turn",
-      provider: "codex",
-      model: "historical-model",
-      reasoningEffort: "low",
-      approvalMode: "untrusted",
-      codexSandboxMode: "",
-      codexReviewer: null,
-      codexSpeed: null,
-      customAgentName: null,
+    const legacySettings = get({
+      turnId: String(historical.id),
+    }).executionSettings;
+    assert.equal(legacySettings?.source, "turn");
+    assert.equal(legacySettings?.codexReviewer, null);
+    assert.equal(legacySettings?.providerSandboxMode, undefined);
+    assert.deepEqual(get({ turnId: String(explicit.id) }).executionSettings, {
+      ...legacySettings,
+      providerSandboxMode: "workspace-write",
     });
   });
 });
