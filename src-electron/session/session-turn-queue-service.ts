@@ -6,6 +6,7 @@ import type {
   SessionTurnQueueOrigin,
 } from "../../src-shared/session/session-turn-queue.js";
 import { ProviderOrchestrationDeniedError } from "../settings/provider-orchestration.js";
+import type { ApprovalReviewInputFence } from "./withmate-approval-review.js";
 
 /** 通常 Turn の送出側で確定した完了・失敗・取消と、必要な説明。 */
 export type SessionTurnQueueDispatchResult = {
@@ -35,6 +36,8 @@ type NormalTurnClaim = {
 /** キューの正本と、通常実行・追加入力、それぞれの受付や回復を投影するための依存。 */
 export type SessionTurnQueueServiceDeps = {
   store: SessionTurnQueueStore;
+  /** キューから送る追加入力の保存状態が変わる間だけ、審査根拠を失効させる。 */
+  approvalReviewInputs?: ApprovalReviewInputFence;
   /** Session に実行中または終了待ちの処理が残っているかを確かめる。 */
   isRunInFlight(sessionId: string): boolean | Promise<boolean>;
   /** 処理終了の保存後も、実行側で解放されていない起点 Turn の ID を取得する。 */
@@ -376,9 +379,15 @@ export class SessionTurnQueueService {
     this.requireAccepting();
     if (!expectedTurnId?.trim())
       return Promise.reject(new Error("The active turn is required."));
+    /** キューの入力権を変更する間だけ審査を止め、プロバイダーの受付は境界の外で待つ。 */
+    const withInputWrite = <T>(write: () => Promise<T>) =>
+      this.withLock(
+        owner.sessionId,
+        () => this.deps.approvalReviewInputs?.during(write) ?? write(),
+      );
     return this.track(
       (async () => {
-        const receipt = await this.withLock(owner.sessionId, async () => {
+        const receipt = await withInputWrite(async () => {
           this.requireAccepting();
           if (
             coordination &&
@@ -467,7 +476,7 @@ export class SessionTurnQueueService {
           this.notify(canonical);
           return canonical;
         } catch (error) {
-          return this.withLock(owner.sessionId, async () => {
+          return withInputWrite(async () => {
             if (this.isCurrentOwner(owner)) this.blocked.add(owner.sessionId);
             const canonical = await this.deps.store.getReceipt(
               owner,

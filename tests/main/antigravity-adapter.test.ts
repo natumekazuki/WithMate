@@ -130,6 +130,42 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
         })
         .onRequest("session/prompt", async ({ params, client, signal }) => {
           calls.prompts.push(params);
+          if (
+            params.prompt.some(
+              (item) =>
+                item.type === "text" && item.text.endsWith("denied-mcp-only"),
+            )
+          ) {
+            // 読み取り専用 MCP の拒否を受けた native 側が、操作失敗だけで終わる経路を再現する。
+            const permission = await client.request(
+              "session/request_permission",
+              {
+                sessionId: params.sessionId,
+                toolCall: {
+                  toolCallId: "read-probe",
+                  name: "read_probe",
+                  kind: "other",
+                  rawInput: {},
+                },
+                options: [
+                  { optionId: "yes", name: "Allow once", kind: "allow_once" },
+                  { optionId: "no", name: "Reject once", kind: "reject_once" },
+                ],
+              },
+            );
+            assert.deepEqual(permission, {
+              outcome: { outcome: "selected", optionId: "no" },
+            });
+            await client.notify("session/update", {
+              sessionId: params.sessionId,
+              update: {
+                sessionUpdate: "tool_call_update",
+                toolCallId: "read-probe",
+                status: "failed",
+              },
+            });
+            return { stopReason: "end_turn" };
+          }
           const steerMode = params.prompt.find(
             (item) =>
               item.type === "text" &&
@@ -909,6 +945,29 @@ test(
     assert.deepEqual(current, [true, false]);
   },
 );
+
+/** 操作を拒否した結果、失敗通知だけで本文が届かなければ、操作履歴を残して失敗を返す。 */
+test("Antigravity reports an empty turn after a denied tool", async () => {
+  const { adapter, calls } = fixture();
+  await assert.rejects(
+    adapter.runSessionTurn({
+      ...turnInput("empty-after-denial", "", "denied-mcp-only"),
+      /** WithMate の承認仲介から拒否が返った場合を検証する。 */
+      onApprovalRequest: () => "deny",
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof ProviderTurnError);
+      assert.match(error.message, /without an assistant response/);
+      assert.equal(error.partialResult.assistantText, "");
+      assert.equal(
+        error.partialResult.artifact?.operationTimeline?.[0]?.status,
+        "failed",
+      );
+      return true;
+    },
+  );
+  assert.equal(calls.prompts.length, 1);
+});
 
 /** 容量超過した差分は展開せず、通常サイズの完了済み編集は省略の有無と一緒に返す。 */
 test("Antigravity bounds native diff expansion and reports partial output", () => {
