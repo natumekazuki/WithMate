@@ -10,7 +10,10 @@ import {
   CODEX_REVIEWER_VALUES,
   type CodexReviewer,
 } from "../settings/codex-reviewer.js";
-import { supportsWithMateAutoReview } from "../settings/withmate-auto-review.js";
+import {
+  supportsWithMateAutoReview,
+  type WithMateAutoReviewSettings,
+} from "../settings/withmate-auto-review.js";
 import {
   CODEX_SANDBOX_MODE_VALUES,
   type CodexSandboxMode,
@@ -37,6 +40,21 @@ export type SessionExecutionOptions = Readonly<{
   withMateReviewerExplicit?: true;
   customAgentName: string;
 }>;
+
+/** Turn の承認を WithMate の審査に回すかを、アダプターと承認仲介で同じように判定する。 */
+export function usesWithMateAutoReview(
+  providerId: string,
+  options: SessionExecutionOptions,
+  selection: WithMateAutoReviewSettings | null,
+): boolean {
+  return (
+    options.approvalMode === "on-request" &&
+    supportsWithMateAutoReview(providerId) &&
+    (options.withMateReviewerExplicit
+      ? options.codexReviewer === "auto-review"
+      : selection !== null)
+  );
+}
 
 /** メッセージごとに公開指定できる項目。保存済みの権限は宛先側から取得する。 */
 export type SessionMessageExecutionOptions = Partial<

@@ -109,6 +109,7 @@ export class AntigravityTurn {
   private readonly acceptedElicitations: string[] = [];
   private diffs?: AntigravityDiffs;
   private readonly approvalTools = new Map<string, ApprovalToolMetadata>();
+  private readonly rejectedToolIds = new Set<string>();
   steer?: AntigravitySteer;
 
   /** 保存済み thread と外部 Cancel を引き継ぎ、以降に受信する表示用データを秘匿化する。 */
@@ -172,6 +173,13 @@ export class AntigravityTurn {
   /** 保存対象の native Session を確定する。prompt を送るまでは履歴再生等のイベントを受け付けない。 */
   setSession(sessionId: string): void {
     this.sessionId = sessionId;
+  }
+
+  /** ACP に拒否を返した操作が、同じ Turn で失敗として通知されたかを確認する。 */
+  get hasFailedRejectedTool(): boolean {
+    return [...this.rejectedToolIds].some(
+      (id) => this.steps.get(id)?.status === "failed",
+    );
   }
 
   /** Hook を有効にし、この接続の一時 credential も表示用のコピーから除く。 */
@@ -373,9 +381,11 @@ export class AntigravityTurn {
       ) ?? "deny");
     }
     const selected = decision === "approve" ? approval : reject;
-    return !signal.aborted && selected
-      ? { outcome: { outcome: "selected", optionId: selected.optionId } }
-      : { outcome: { outcome: "cancelled" } };
+    if (signal.aborted || !selected)
+      return { outcome: { outcome: "cancelled" } };
+    if (decision === "deny")
+      this.rejectedToolIds.add(`agy-tool:${toolCall.toolCallId}`);
+    return { outcome: { outcome: "selected", optionId: selected.optionId } };
   }
 
   /** ACP v1 では null／未指定は直前に報告したフィールドを変えない。 */
