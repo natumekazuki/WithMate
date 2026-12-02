@@ -19,6 +19,7 @@ import { CharacterAvatar } from "../../ui/ui-utils.js";
 import { approvalModeLabel } from "../../../src-shared/settings/approval-mode.js";
 import { reasoningEffortLabel } from "../../../src-shared/settings/model-catalog.js";
 import { getSandboxOptionsForProvider } from "../../../src-shared/settings/provider-runtime-options.js";
+import { codexSandboxModeOptions } from "../../../src-shared/settings/codex-sandbox-mode.js";
 import { getQueuedSourceWaitState } from "./queued-source-wait.js";
 
 /** 保存済み入力を読むための呼び出し元と、表示している会話の対象。 */
@@ -149,7 +150,9 @@ function ExecutionSettings({
       "sandbox",
       getSandboxOptionsForProvider(settings.provider).find(
         (option) => option.value === sandboxMode,
-      )?.label ?? sandboxMode,
+      )?.label ??
+        codexSandboxModeOptions.find(({ id }) => id === sandboxMode)?.label ??
+        sandboxMode,
     ]);
   if (settings.customAgentName) rows.push(["agent", settings.customAgentName]);
   return (
