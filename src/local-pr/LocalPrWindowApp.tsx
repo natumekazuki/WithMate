@@ -240,7 +240,7 @@ export default function LocalPrWindowApp({
   }, []);
   const [selected, setSelected] = useState<string | null>(initialPrId);
   const [repositoryFilter, setRepositoryFilter] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("open");
   const [search, setSearch] = useState("");
   const [version, setVersion] = useState<number | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
