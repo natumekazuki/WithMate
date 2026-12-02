@@ -923,6 +923,7 @@ export type WithMateWindowApi = {
 } & WithMateHtmlPreviewApi &
   import("../coordination/coordination-window-contract.js").CoordinationWindowApi &
   import("../session/session-execution-window-contract.js").SessionExecutionWindowApi &
+  import("../local-pr/local-pr-chat.js").LocalPrChatApi &
   WithMateWindowNavigationApi &
   WithMateWindowCatalogApi &
   WithMateWindowAuxiliaryApi &

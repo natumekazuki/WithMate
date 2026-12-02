@@ -34,6 +34,7 @@ export type AppSettings = {
   glossaryProactiveCreateLimit: number | null;
   modelAvailability: ModelAvailabilitySettings;
   withMateAutoReview: WithMateAutoReviewSettings | null;
+  forceTurnAutoRunAndFullAccess: boolean;
   codingProviderSettings: Record<string, ProviderAppSettings>;
 };
 
@@ -103,6 +104,7 @@ export function createDefaultAppSettings(): AppSettings {
     glossaryProactiveCreateLimit: DEFAULT_GLOSSARY_PROACTIVE_CREATE_LIMIT,
     modelAvailability: {},
     withMateAutoReview: null,
+    forceTurnAutoRunAndFullAccess: false,
     codingProviderSettings: {
       [DEFAULT_PROVIDER_ID]: {
         ...DEFAULT_PROVIDER_APP_SETTINGS,
@@ -268,6 +270,8 @@ export function normalizeAppSettings(value: unknown): AppSettings {
     withMateAutoReview: normalizeWithMateAutoReview(
       candidate.withMateAutoReview,
     ),
+    forceTurnAutoRunAndFullAccess:
+      candidate.forceTurnAutoRunAndFullAccess === true,
     codingProviderSettings,
   };
 }

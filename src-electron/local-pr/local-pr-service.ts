@@ -11,6 +11,7 @@ import {
   type LocalPrResult,
   type LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
+import type { LocalPrChatAction } from "../../src-shared/local-pr/local-pr-chat.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import {
   assertRuntimeTurnAdmission,
@@ -46,6 +47,7 @@ import {
 } from "./local-pr-merge.js";
 import type {
   LocalPrChange,
+  LocalPrChatSource,
   LocalPrRecord,
   LocalPrStore,
   LocalPrSummary,
@@ -85,6 +87,7 @@ type Execution = {
   repository: LocalPrRepository;
   actor: LocalPrActor;
   origin: Origin;
+  chatSource?: LocalPrChatSource;
   /** 保存効果を記録する Worker の世代が、操作開始時から変わっていないか確認する。 */
   assertOwner(): void;
   /** ストア世代に加え、Agent の操作なら開始した Turn が現在も有効か確認する。 */
@@ -112,6 +115,17 @@ export type LocalPrServiceDeps = {
     event: LocalPrChangeEvent,
     prId?: string,
   ): void;
+  /** 保存済みの実行元にリンクの追加を知らせる。 */
+  onChatLinkSaved?(actor: SessionTarget): void;
+};
+
+const chatActions: Partial<Record<LocalPrCoreOperation, LocalPrChatAction>> = {
+  pr_create: "created",
+  pr_submit: "resubmitted",
+  pr_update_description: "description_updated",
+  pr_comment: "commented",
+  pr_merge: "merged",
+  pr_close: "closed",
 };
 
 const operations = new Set<LocalPrCoreOperation>([
@@ -264,6 +278,7 @@ export class LocalPrService {
     origin: Origin,
     operation: T,
     input: unknown,
+    sessionTurnId?: string,
   ): Promise<LocalPrResult<T>> {
     try {
       if (!operations.has(operation))
@@ -447,12 +462,23 @@ export class LocalPrService {
           );
         }
         guard();
+        const action =
+          request.operation === "pr_comment" && request.input.replyTo
+            ? "replied"
+            : chatActions[request.operation];
         const result = await this.perform(
           {
             store,
             repository: live,
             actor: identity.data,
             origin,
+            chatSource:
+              origin === "agent" &&
+              identity.data.kind !== "user" &&
+              sessionTurnId &&
+              action
+                ? { actor: identity.data, turnId: sessionTurnId, action }
+                : undefined,
             assertOwner,
             guard,
           },
@@ -700,7 +726,12 @@ export class LocalPrService {
     await this.pin(ctx, summary.id, version);
     ctx.guard();
     try {
-      await ctx.store.createLocalPr(repositoryId, summary, version);
+      await ctx.store.createLocalPr(
+        repositoryId,
+        summary,
+        version,
+        ctx.chatSource,
+      );
     } catch (error) {
       // 保存前にコミットを固定し、書き込み結果が不明でもそのコミットオブジェクトが孤立しないようにする。
       const failure = storeWriteError(error);
@@ -1082,7 +1113,8 @@ export class LocalPrService {
       saved = await ctx.store.saveLocalPr(
         ctx.repository.repositoryId,
         record.revision,
-        change,
+        ctx.chatSource ? { ...change, chatSource: ctx.chatSource } : change,
+        finishingMerge,
       );
     } catch (error) {
       // 接続が中断されても、トランザクションがロールバックされたとは限らない。
@@ -1115,6 +1147,8 @@ export class LocalPrService {
     try {
       ctx.assertOwner();
       this.deps.onChanged(ctx.repository.repositoryId, event, prId);
+      if (event.kind !== "invalidated" && ctx.chatSource)
+        this.deps.onChatLinkSaved?.(ctx.chatSource.actor);
     } catch (error) {
       // 開き直すか再読み込みすれば、Git と SQLite の正本の状態を取得できる。
       console.warn("Local PR change notification failed", error);
