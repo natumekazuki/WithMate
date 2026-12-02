@@ -2845,7 +2845,6 @@ it("foregroundは保存thread resumeとnative設定、履歴結果を維持す�
     assert.equal(failed.closed, true);
   }));
 
-/** 対象パスだけの捕捉と、差分更新から完全再構築へ切り替える境界を実ファイルで照合する。 */
 // @test-value v2
 // kind = "invariant"
 // claim = "retry通知後もterminal statusで成否を決めpartialを保持し、You've hit your usage limit.・purchase more credits・try again atの3句が揃う失敗だけをusage_limit、1句でも欠ければunknownとする"
