@@ -151,8 +151,12 @@ export type SessionComposerExpandedProps = {
   approvalOptions: Array<{ value: string; label: string; disabled?: boolean }>;
   providerId?: string;
   selectedApprovalMode: string;
-  sandboxOptions: Array<{ value: CodexSandboxMode; label: string }>;
-  selectedCodexSandboxMode: CodexSandboxMode;
+  sandboxOptions: Array<{
+    value: CodexSandboxMode | "";
+    label: string;
+    disabled?: boolean;
+  }>;
+  selectedCodexSandboxMode: CodexSandboxMode | "";
   speedOptions: Array<{ value: CodexSpeed; label: string }>;
   selectedCodexSpeed: CodexSpeed;
   modelOptions: ModelSelectOption[];

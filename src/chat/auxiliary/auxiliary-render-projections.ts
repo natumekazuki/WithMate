@@ -21,6 +21,7 @@ function toAuxiliaryRuntimeProjectionInput(
     reasoningEffort: session.reasoningEffort,
     approvalMode: session.approvalMode,
     codexSandboxMode: session.codexSandboxMode,
+    providerSandboxMode: session.providerSandboxMode,
     codexSpeed: session.codexSpeed,
     codexReviewer: session.codexReviewer,
     withMateReviewerExplicit: session.withMateReviewerExplicit,
@@ -47,6 +48,7 @@ function useRuntimeProjectionSession(
     [
       activeSession?.approvalMode,
       activeSession?.codexSandboxMode,
+      activeSession?.providerSandboxMode,
       activeSession?.codexSpeed,
       activeSession?.codexReviewer,
       activeSession?.withMateReviewerExplicit,

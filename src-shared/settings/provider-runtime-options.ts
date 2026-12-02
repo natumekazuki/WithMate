@@ -119,6 +119,7 @@ type ChildSessionPermissions = {
   approvalMode: ApprovalMode;
   codexReviewer: CodexReviewer;
   codexSandboxMode?: CodexSandboxMode;
+  providerSandboxMode?: CodexSandboxMode;
   withMateReviewerExplicit?: true;
 };
 
@@ -153,6 +154,9 @@ export function resolveChildSessionPermissions(
     return {
       approvalMode,
       codexSandboxMode,
+      ...(source.providerSandboxMode
+        ? { providerSandboxMode: source.providerSandboxMode }
+        : {}),
       codexReviewer,
       ...(withMateReviewerExplicit ? { withMateReviewerExplicit } : {}),
     };
@@ -172,6 +176,14 @@ export function resolveChildSessionPermissions(
   ) {
     throw new Error(
       `Cannot inherit the Codex sandbox mode "${codexSandboxMode}" in ${targetProviderId}.`,
+    );
+  }
+  if (
+    source.providerSandboxMode &&
+    source.providerSandboxMode !== "danger-full-access"
+  ) {
+    throw new Error(
+      `Cannot inherit the selected sandbox mode in ${targetProviderId}.`,
     );
   }
   if (sourceProviderId === "copilot" && source.customAgentName.trim()) {
@@ -295,32 +307,67 @@ export function resolveExecutionOptionsReviewerUpdate(
   return { codexReviewer: "user" };
 }
 
-/** サンドボックス設定を選べる Codex にだけ、保存 ID と表示ラベルの組を返す。 */
+/** 各 Provider のネイティブ設定に変換できるモードだけを返す。 */
 export function getSandboxOptionsForProvider(
   providerId: string | null | undefined,
 ): RuntimeSelectOption<CodexSandboxMode>[] {
-  if (providerId !== "codex") {
+  if (
+    providerId !== "codex" &&
+    providerId !== "copilot" &&
+    providerId !== "claude" &&
+    providerId !== "antigravity"
+  )
     return [];
-  }
-
-  return codexSandboxModeOptions.map((option) => ({
-    value: option.id,
-    label: option.label,
-  }));
+  return codexSandboxModeOptions
+    .filter(
+      ({ id }) =>
+        providerId === "codex" ||
+        providerId === "copilot" ||
+        id === "workspace-write" ||
+        id === "danger-full-access",
+    )
+    .map(({ id, label }) => ({ value: id, label }));
 }
 
-/** 利用できる選択肢がある場合は、一覧にない現在値もそのまま表示できるよう先頭に補う。 */
+/** 対象の Provider に指定できないモードでは受付を失敗させる。 */
+export function validateProviderSandboxMode(
+  providerId: string,
+  value: CodexSandboxMode | undefined,
+): CodexSandboxMode | undefined {
+  if (
+    value !== undefined &&
+    (providerId === "codex" ||
+      !getSandboxOptionsForProvider(providerId).some(
+        ({ value: mode }) => mode === value,
+      ))
+  ) {
+    throw new Error(
+      "The selected sandbox mode is not supported by this provider.",
+    );
+  }
+  return value;
+}
+
+/** Antigravity の未指定は従来の起動設定を表示する。 */
+export function getSessionSandboxSelection(session: {
+  provider: string;
+  codexSandboxMode: CodexSandboxMode;
+  providerSandboxMode?: CodexSandboxMode;
+}): CodexSandboxMode | "" {
+  if (session.provider === "codex") return session.codexSandboxMode;
+  return (
+    session.providerSandboxMode ??
+    (session.provider === "antigravity" ? "workspace-write" : "")
+  );
+}
+
+/** 既定の動作で実行する未選択状態を、明示モードと区別する。 */
 export function getSandboxOptionsForProviderSelection(
   providerId: string | null | undefined,
-  selectedValue: CodexSandboxMode,
-): RuntimeSelectOption<CodexSandboxMode>[] {
+  selectedValue: CodexSandboxMode | "",
+): RuntimeSelectOption<CodexSandboxMode | "">[] {
   const options = getSandboxOptionsForProvider(providerId);
-  if (
-    options.length === 0 ||
-    options.some((option) => option.value === selectedValue)
-  ) {
-    return options;
-  }
-
-  return [{ value: selectedValue, label: selectedValue }, ...options];
+  return selectedValue === "" && options.length > 0
+    ? [{ value: "", label: "Default", disabled: true }, ...options]
+    : options;
 }

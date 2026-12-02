@@ -447,8 +447,8 @@ function buildAuxiliarySession(
   };
 }
 
-/** Copilot は親の Fast を受け継がず、旧 DB 値を無効として扱い、Copilot での明示選択だけを再読する。 */
-test("Copilot Auxiliary distinguishes selected speed from an old inherited value", async () => {
+/** Copilot は旧 DB 値を新しい明示 Sandbox・Speed 選択へ自動変換しない。 */
+test("Copilot Auxiliary distinguishes selected speed and sandbox from old values", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-copilot-aux-speed-"),
   );
@@ -487,12 +487,16 @@ test("Copilot Auxiliary distinguishes selected speed from an old inherited value
     const db = new DatabaseSync(dbPath);
     try {
       db.prepare(
-        "UPDATE auxiliary_sessions SET codex_speed = 'fast' WHERE id = ?",
+        "UPDATE auxiliary_sessions SET codex_speed = 'fast', codex_sandbox_mode = 'workspace-write' WHERE id = ?",
       ).run(aux.id);
     } finally {
       db.close();
     }
     assert.equal(storage.getAuxiliarySession(aux.id)?.codexSpeed, "standard");
+    assert.equal(
+      storage.getAuxiliarySession(aux.id)?.providerSandboxMode,
+      undefined,
+    );
     await service.setAuxiliaryExecutionOptions({
       auxiliarySessionId: aux.id,
       parentSessionId: parent.id,
@@ -500,10 +504,16 @@ test("Copilot Auxiliary distinguishes selected speed from an old inherited value
       executionOptions: {
         ...captureSessionExecutionOptions(aux),
         codexSpeed: "fast",
+        providerSandboxMode: "read-only",
       },
     });
     assert.equal(storage.getAuxiliarySession(aux.id)?.codexSpeed, "fast");
+    assert.equal(
+      storage.getAuxiliarySession(aux.id)?.providerSandboxMode,
+      "read-only",
+    );
     assert.equal(main.getSession(parent.id)?.codexSpeed, "fast");
+    assert.equal(main.getSession(parent.id)?.providerSandboxMode, undefined);
   } finally {
     storage.close();
     main.close();

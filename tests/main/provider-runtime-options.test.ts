@@ -225,16 +225,41 @@ test("getSandboxOptionsForProvider は Codex provider に Sandbox 選択肢を�
   assert.ok(codexOptions.some((option) => option.value === "workspace-write"));
 });
 
-/** Copilot または Provider 未選択の状態には Codex 専用の Sandbox 候補を返さないことを確認する。 */
-test("getSandboxOptionsForProvider は非 Codex provider では Sandbox 選択肢を返さない", () => {
-  assert.deepEqual(getSandboxOptionsForProvider("copilot"), []);
+/** コマンド隔離だけを公開する Provider には対応する二択を表示する。 */
+test("Antigravity and Claude expose only the native sandbox toggle", () => {
+  for (const provider of ["antigravity", "claude"]) {
+    assert.deepEqual(
+      getSandboxOptionsForProvider(provider).map(({ value }) => value),
+      ["workspace-write", "danger-full-access"],
+    );
+  }
   assert.deepEqual(getSandboxOptionsForProvider(null), []);
 });
 
-/** Workspace Write が保存済みでも、Copilot 選択時には Sandbox 候補が空のままであることを確かめる。 */
-test("getSandboxOptionsForProviderSelection は非 Codex provider で保存済み値を補完しない", () => {
+/** 同一 Provider の子だけが親の明示的な制限を引き継ぐ。 */
+test("a restricted sandbox is inherited only by the same provider", () => {
+  const options = {
+    approvalMode: "on-request",
+    codexSandboxMode: "workspace-write",
+    codexReviewer: "user",
+    providerSandboxMode: "read-only",
+    customAgentName: "",
+  } as const;
+  assert.equal(
+    resolveChildSessionPermissions("copilot", options, "copilot")
+      .providerSandboxMode,
+    "read-only",
+  );
+  assert.throws(
+    () => resolveChildSessionPermissions("copilot", options, "claude"),
+    /Cannot inherit the selected sandbox mode/,
+  );
+});
+
+/** OpenCode のツール許可を Sandbox として表示しない。 */
+test("OpenCode has no sandbox choice", () => {
   assert.deepEqual(
-    getSandboxOptionsForProviderSelection("copilot", "workspace-write"),
+    getSandboxOptionsForProviderSelection("opencode", "workspace-write"),
     [],
   );
 });

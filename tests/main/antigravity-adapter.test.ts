@@ -8,7 +8,6 @@ import {
   agent,
   ndJsonStream,
   type AgentConnection,
-  type ClientApp,
   type NewSessionRequest,
   type ResumeSessionRequest,
   type SessionConfigOption,
@@ -71,6 +70,7 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
     sessions: [] as Array<NewSessionRequest | ResumeSessionRequest>,
     prompts: [] as unknown[],
     environments: [] as NodeJS.ProcessEnv[],
+    sandboxEnabled: [] as Array<boolean | undefined>,
     closed: [] as string[],
     canceled: [] as string[],
     elicitation: [] as unknown[],
@@ -83,9 +83,10 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
     /** 接続は SDK の一時ストリームなので、実行ファイルは検索しない。 */
     resolveExecutable: async () => "fixture-agy",
     /** agy が広告する機能と Session 状態をインメモリで返し、送信された要求を記録する。 */
-    connect: (_executable, _cwd, env, clientApp?: ClientApp) => {
+    connect: (_executable, _cwd, env, clientApp, _spawn, sandboxEnabled) => {
       assert.ok(clientApp);
       calls.environments.push(env);
+      calls.sandboxEnabled.push(sandboxEnabled);
       const request = new TransformStream<Uint8Array, Uint8Array>();
       const response = new TransformStream<Uint8Array, Uint8Array>();
       let currentModel = "fast";
@@ -583,6 +584,26 @@ function turnInput(id: string, threadId = "", userMessage = "hello") {
     },
   };
 }
+
+/** 接続の Sandbox は受付済み Turn に従い、保存値の後からの変更を使わない。 */
+test("Antigravity uses the captured sandbox setting for the new ACP connection", async () => {
+  const { adapter, calls } = fixture();
+  const input = turnInput("main");
+  await adapter.runSessionTurn(input);
+  input.session.providerSandboxMode = "workspace-write";
+  await adapter.runSessionTurn({
+    ...input,
+    executionOptions: {
+      ...input.executionOptions,
+      providerSandboxMode: "danger-full-access",
+    },
+  });
+  await adapter.runSessionTurn({
+    ...input,
+    executionOptions: captureSessionExecutionOptions(input.session),
+  });
+  assert.deepEqual(calls.sandboxEnabled, [true, false, true]);
+});
 
 /** 各モデル固有の Depth を取得し、再開時は同じ ID・新しい system 指示・現行 MCP token を使い、再生通知を取り込まない。 */
 test("Antigravity uses advertised model configs and refreshes the same conversation at resume", async () => {

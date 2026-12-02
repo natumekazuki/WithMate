@@ -707,7 +707,9 @@ function buildRunningTurn(params: {
     model: params.executionOptions.model,
     reasoningEffort: params.executionOptions.reasoningEffort,
     approvalMode: params.executionOptions.approvalMode,
-    sandboxMode: params.executionOptions.codexSandboxMode,
+    sandboxMode:
+      params.executionOptions.providerSandboxMode ??
+      params.executionOptions.codexSandboxMode,
     userMessageSeq: Math.max(
       0,
       (params.session.messageCount ?? params.session.messages.length) - 1,

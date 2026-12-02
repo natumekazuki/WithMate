@@ -21,6 +21,7 @@ export type CreateChildSessionRequest = {
 export type ResolvedChildSessionCreation = CreateChildSessionRequest & {
   approvalMode: ApprovalMode;
   codexSandboxMode?: CodexSandboxMode;
+  providerSandboxMode?: CodexSandboxMode;
   codexReviewer?: CodexReviewer;
   withMateReviewerExplicit?: true;
 };

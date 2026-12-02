@@ -211,7 +211,7 @@ function listSessionTurnThreadIds(dbPath: string): string[] {
 describe("SessionStorageV6", () => {
   // @test-value v2
   // kind = "contract"
-  // claim = "Claudeの全6 permission modeを表すApprovalとReviewerの組合せ・SpeedはV6 checkpointから再読込しても失われない"
+  // claim = "ClaudeのApproval・Reviewer・Speedと明示SandboxはV6 checkpointから再読込しても失われない"
   // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#実行設定と-send; docs/design/provider-adapter.md#approval-modes" }
   // fault = "新しいClaude modeやFast選択が保存後に既定値へ戻り次turnの権限が変わる"
   // observable = "setSessionExecutionOptions後のgetSessionが返すapprovalMode・codexReviewer・codexSpeed"
@@ -222,7 +222,7 @@ describe("SessionStorageV6", () => {
   // distinction = "normalizerとAdapter testは実SQLite checkpointの書込・読取を通らない"
   // @end-test-value
   /** Claude の対応する承認モードと速度を checkpoint に保存し、読み直したときの Reviewer を含む実行設定を照合する。 */
-  it("roundtrips every Claude permission mode and speed through execution checkpoints", async () => {
+  it("roundtrips Claude approval, speed and explicit sandbox through execution checkpoints", async () => {
     const tempDirectory = await mkdtemp(
       path.join(os.tmpdir(), "withmate-claude-options-"),
     );
@@ -247,6 +247,7 @@ describe("SessionStorageV6", () => {
       );
       assert.equal(session.approvalMode, "on-request");
       assert.equal(session.codexSpeed, "standard");
+      assert.equal(session.providerSandboxMode, undefined);
       for (const [approvalMode, codexReviewer] of [
         ["never", "user"],
         ["on-request", "user"],
@@ -264,6 +265,10 @@ describe("SessionStorageV6", () => {
               reasoningEffort: session.reasoningEffort,
               approvalMode,
               codexSandboxMode: session.codexSandboxMode,
+              providerSandboxMode:
+                codexSpeed === "fast"
+                  ? "workspace-write"
+                  : "danger-full-access",
               codexReviewer,
               customAgentName: session.customAgentName,
               codexSpeed,
@@ -273,6 +278,10 @@ describe("SessionStorageV6", () => {
           assert.equal(restored?.approvalMode, approvalMode);
           assert.equal(restored?.codexReviewer, codexReviewer);
           assert.equal(restored?.codexSpeed, codexSpeed);
+          assert.equal(
+            restored?.providerSandboxMode,
+            codexSpeed === "fast" ? "workspace-write" : "danger-full-access",
+          );
         }
       }
     } finally {

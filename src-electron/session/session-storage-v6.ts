@@ -136,6 +136,10 @@ import type {
 import { assertCharacterDefinitionSnapshotUpdate } from "./session-running-turn-start.js";
 import type { ProviderRuntimeMetadataPatch } from "../providers/provider-runtime-metadata-patch.js";
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import {
+  readSandboxSelection,
+  writeSandboxSelection,
+} from "../storage/provider-sandbox-selection.js";
 import type {
   SessionMetadataResult,
   SessionMessageIdentityInput,
@@ -2194,7 +2198,7 @@ export class SessionStorageV6 {
         options.model,
         options.reasoningEffort,
         options.approvalMode,
-        options.codexSandboxMode,
+        writeSandboxSelection(options),
         options.customAgentName,
         options.codexSpeed,
         options.codexReviewer,
@@ -2557,7 +2561,8 @@ export class SessionStorageV6 {
           turn.model !== options.model ||
           turn.reasoningEffort !== options.reasoningEffort ||
           turn.approvalMode !== options.approvalMode ||
-          turn.sandboxMode !== options.codexSandboxMode
+          turn.sandboxMode !==
+            (options.providerSandboxMode ?? options.codexSandboxMode)
         ) {
           throw new Error(
             "The queued turn start does not match its captured request and message sequence.",
@@ -3124,7 +3129,7 @@ export class SessionStorageV6 {
         session.reasoningEffort,
         session.customAgentName,
         session.approvalMode,
-        session.codexSandboxMode,
+        writeSandboxSelection(session),
         JSON.stringify(session.allowedAdditionalDirectories),
         JSON.stringify(runtimePolicy),
         session.threadId,
@@ -3289,7 +3294,7 @@ export class SessionStorageV6 {
         snapshot?.theme ?? runtimePolicy.characterThemeColors,
       runState: runtimePolicy.runState,
       approvalMode: row.approval_mode,
-      codexSandboxMode: row.codex_sandbox_mode,
+      ...readSandboxSelection(row.codex_sandbox_mode),
       codexSpeed: runtimePolicy.codexSpeed,
       codexReviewer: runtimePolicy.codexReviewer,
       withMateReviewerExplicit: runtimePolicy.withMateReviewerExplicit,

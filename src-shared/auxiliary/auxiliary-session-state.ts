@@ -111,6 +111,7 @@ export type AuxiliarySession = {
   reasoningEffort: ModelReasoningEffort;
   approvalMode: ApprovalMode;
   codexSandboxMode: CodexSandboxMode;
+  providerSandboxMode?: CodexSandboxMode;
   codexSpeed: CodexSpeed;
   codexReviewer: CodexReviewer;
   withMateReviewerExplicit?: true;
@@ -175,6 +176,7 @@ export function applyAuxiliarySessionRuntimeOptionsPatch(
       AuxiliarySession,
       | "approvalMode"
       | "codexSandboxMode"
+      | "providerSandboxMode"
       | "codexSpeed"
       | "codexReviewer"
       | "withMateReviewerExplicit"
@@ -206,7 +208,9 @@ export function applyAuxiliarySessionCodexSandboxModeChange(
 ): AuxiliarySession {
   return applyAuxiliarySessionRuntimeOptionsPatch(
     session,
-    { codexSandboxMode },
+    session.provider === "codex"
+      ? { codexSandboxMode }
+      : { providerSandboxMode: codexSandboxMode },
     updatedAt,
   );
 }
@@ -554,6 +558,9 @@ export function normalizeAuxiliarySession(
       : "medium",
     approvalMode: normalizeApprovalMode(candidate.approvalMode),
     codexSandboxMode: normalizeCodexSandboxMode(candidate.codexSandboxMode),
+    ...(candidate.providerSandboxMode
+      ? { providerSandboxMode: candidate.providerSandboxMode }
+      : {}),
     codexSpeed: normalizeCodexSpeed(candidate.codexSpeed),
     codexReviewer: normalizeCodexReviewer(candidate.codexReviewer),
     ...(candidate.withMateReviewerExplicit === true

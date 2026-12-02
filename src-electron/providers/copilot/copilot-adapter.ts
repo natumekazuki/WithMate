@@ -1590,6 +1590,32 @@ export function buildCopilotSessionSettings(
     input.executionOptions.customAgentName,
   );
   const systemMessage = buildCopilotSystemMessage(prompt);
+  const mode = input.executionOptions.providerSandboxMode;
+  const sandboxConfig: SessionConfig["sandboxConfig"] =
+    mode === undefined
+      ? undefined
+      : mode === "danger-full-access"
+        ? { enabled: false }
+        : {
+            enabled: true,
+            addCurrentWorkingDirectory: mode !== "read-only",
+            ...(mode === "read-only" ? { allowDevToolAccess: false } : {}),
+            userPolicy: {
+              filesystem:
+                mode === "read-only"
+                  ? {
+                      readonlyPaths: [
+                        workspacePath,
+                        ...prompt.additionalDirectories,
+                      ],
+                    }
+                  : { readwritePaths: prompt.additionalDirectories },
+              network: {
+                allowOutbound: mode === "workspace-write-network",
+                allowLocalNetwork: mode === "workspace-write-network",
+              },
+            },
+          };
   const config: CopilotSessionSettings["config"] = {
     model: selection.resolvedModel,
     ...(selection.resolvedReasoningEffort
@@ -1601,6 +1627,7 @@ export function buildCopilotSessionSettings(
       : {}),
     workingDirectory: workspacePath,
     additionalDirectories: prompt.additionalDirectories,
+    ...(sandboxConfig ? { sandboxConfig } : {}),
     streaming: true,
     onPermissionRequest: buildPermissionHandler(input),
     ...(input.agentRuntimeBinding?.managedMcp
@@ -1625,6 +1652,7 @@ export function buildCopilotSessionSettings(
       config.workingDirectory,
       config.additionalDirectories,
       input.executionOptions.approvalMode,
+      mode,
       systemMessage?.mode ?? "",
       systemMessage?.content ?? "",
       input.executionOptions.customAgentName,

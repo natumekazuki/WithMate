@@ -20,6 +20,7 @@ type CreateSessionMetadataInput = Omit<
   | "branch"
   | "approvalMode"
   | "codexSandboxMode"
+  | "providerSandboxMode"
   | "codexSpeed"
   | "codexReviewer"
   | "withMateReviewerExplicit"

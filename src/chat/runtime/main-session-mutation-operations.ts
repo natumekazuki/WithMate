@@ -8,6 +8,7 @@ import {
 } from "../../../src-shared/session/session-state.js";
 import type { ApprovalMode } from "../../../src-shared/settings/approval-mode.js";
 import type { CodexSandboxMode } from "../../../src-shared/settings/codex-sandbox-mode.js";
+import { getSandboxOptionsForProvider } from "../../../src-shared/settings/provider-runtime-options.js";
 import type { CodexSpeed } from "../../../src-shared/settings/codex-speed.js";
 import type { CodexReviewer } from "../../../src-shared/settings/codex-reviewer.js";
 import { supportsWithMateAutoReview } from "../../../src-shared/settings/withmate-auto-review.js";
@@ -123,7 +124,20 @@ export async function runMainRuntimeOptionOperation(input: {
   }
 
   if (option.kind === "codex-sandbox-mode") {
-    if (session.provider !== "codex") return null;
+    if (session.provider !== "codex") {
+      if (
+        option.value === session.providerSandboxMode ||
+        !getSandboxOptionsForProvider(session.provider).some(
+          ({ value }) => value === option.value,
+        )
+      )
+        return null;
+      return persist({
+        ...session,
+        providerSandboxMode: option.value,
+        updatedAt: createTimestampLabel(),
+      });
+    }
     const next = buildSessionWithCodexSandboxMode(
       session,
       option.value,

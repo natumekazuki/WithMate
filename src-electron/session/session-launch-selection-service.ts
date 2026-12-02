@@ -36,6 +36,7 @@ export type SessionLaunchSelection = {
   reasoningEffort: ModelReasoningEffort;
   approvalMode: ApprovalMode;
   codexSandboxMode: CodexSandboxMode;
+  providerSandboxMode?: CodexSandboxMode;
   codexSpeed: CodexSpeed;
   codexReviewer: CodexReviewer;
   withMateReviewerExplicit?: true;
@@ -132,6 +133,9 @@ export class SessionLaunchSelectionService {
         getDefaultApprovalModeForProvider(provider.id),
       codexSandboxMode:
         latestSession?.codexSandboxMode ?? DEFAULT_CODEX_SANDBOX_MODE,
+      ...(latestSession?.providerSandboxMode
+        ? { providerSandboxMode: latestSession.providerSandboxMode }
+        : {}),
       codexSpeed: latestSession?.codexSpeed ?? DEFAULT_CODEX_SPEED,
       codexReviewer: latestSession?.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
       ...(latestSession?.withMateReviewerExplicit

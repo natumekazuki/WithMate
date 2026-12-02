@@ -1030,6 +1030,63 @@ function createRunSessionInput(options?: {
   };
 }
 
+/** cwd を書き込めるモードと通信ができるモードを、SDK 接続設定でも分ける。 */
+it("Copilot passes the captured filesystem and network policy to the SDK", () => {
+  const input = createRunSessionInput();
+  const prompt = new CopilotAdapter().composePrompt(input);
+  const modes = [
+    undefined,
+    "read-only",
+    "workspace-write",
+    "workspace-write-network",
+    "danger-full-access",
+  ] as const;
+  const configurations = modes.map((providerSandboxMode) =>
+    buildCopilotSessionSettings(
+      {
+        ...input,
+        executionOptions: { ...input.executionOptions, providerSandboxMode },
+      },
+      prompt,
+      "client",
+      resolveCustomAgents,
+    ),
+  );
+  const [unspecified, readonly, writable, networked, full] = configurations;
+  assert.equal(Object.hasOwn(unspecified.config, "sandboxConfig"), false);
+  assert.deepEqual(readonly.config.sandboxConfig, {
+    enabled: true,
+    addCurrentWorkingDirectory: false,
+    allowDevToolAccess: false,
+    userPolicy: {
+      filesystem: {
+        readonlyPaths: [
+          readonly.config.workingDirectory,
+          ...prompt.additionalDirectories,
+        ],
+      },
+      network: { allowOutbound: false, allowLocalNetwork: false },
+    },
+  });
+  assert.deepEqual(writable.config.sandboxConfig, {
+    enabled: true,
+    addCurrentWorkingDirectory: true,
+    userPolicy: {
+      filesystem: { readwritePaths: prompt.additionalDirectories },
+      network: { allowOutbound: false, allowLocalNetwork: false },
+    },
+  });
+  assert.deepEqual(networked.config.sandboxConfig?.userPolicy?.network, {
+    allowOutbound: true,
+    allowLocalNetwork: true,
+  });
+  assert.deepEqual(full.config.sandboxConfig, { enabled: false });
+  assert.equal(
+    new Set(configurations.map(({ settingsKey }) => settingsKey)).size,
+    modes.length,
+  );
+});
+
 // @test-value v2
 // kind = "contract"
 // claim = "Copilot foregroundは当turnのGlossary・Graph HTTP MCP endpointとcredentialをsession設定へ渡し、promptへtokenを混ぜず第三者設定探索を無効にしない"

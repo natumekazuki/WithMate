@@ -143,6 +143,7 @@ export type Session = Partial<SessionRelationship> & {
   runState: string;
   approvalMode: ApprovalMode;
   codexSandboxMode: CodexSandboxMode;
+  providerSandboxMode?: CodexSandboxMode;
   codexSpeed: CodexSpeed;
   codexReviewer: CodexReviewer;
   withMateReviewerExplicit?: true;
@@ -258,6 +259,7 @@ export type CreateSessionInput = {
   characterRuntimeSnapshot?: CharacterRuntimeSnapshot | null;
   approvalMode: ApprovalMode;
   codexSandboxMode?: CodexSandboxMode;
+  providerSandboxMode?: CodexSandboxMode;
   codexSpeed?: CodexSpeed;
   codexReviewer?: CodexReviewer;
   withMateReviewerExplicit?: true;
@@ -288,6 +290,7 @@ export type CreateSessionRequest = Omit<
   | "branch"
   | "approvalMode"
   | "codexSandboxMode"
+  | "providerSandboxMode"
   | "codexSpeed"
   | "codexReviewer"
   | "withMateReviewerExplicit"
@@ -804,6 +807,9 @@ function normalizeSessionSummaryShape(value: unknown): SessionSummary | null {
     codexSpeed: normalizeCodexSpeed(
       (candidate as { codexSpeed?: unknown }).codexSpeed,
     ),
+    ...(candidate.providerSandboxMode
+      ? { providerSandboxMode: candidate.providerSandboxMode }
+      : {}),
     codexReviewer: normalizeCodexReviewer(
       (candidate as { codexReviewer?: unknown }).codexReviewer,
     ),
@@ -1109,6 +1115,9 @@ export function buildNewSession(input: CreateSessionInput): Session {
       DEFAULT_CODEX_SANDBOX_MODE,
     ),
     codexSpeed: normalizeCodexSpeed(input.codexSpeed ?? DEFAULT_CODEX_SPEED),
+    ...(input.providerSandboxMode
+      ? { providerSandboxMode: input.providerSandboxMode }
+      : {}),
     codexReviewer: normalizeCodexReviewer(
       input.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
     ),
@@ -1203,6 +1212,7 @@ export function buildSessionSummarySignature(summary: SessionSummary): string {
     summary.reasoningEffort,
     summary.approvalMode,
     summary.codexSandboxMode,
+    summary.providerSandboxMode,
     summary.codexSpeed,
     summary.codexReviewer,
     summary.withMateReviewerExplicit,
