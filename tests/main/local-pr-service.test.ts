@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   mkdir,
   mkdtemp,
@@ -227,6 +228,138 @@ function tuple(
 function mergeTarget({ prId, version }: LocalPrInput<"approve">) {
   return { prId, version };
 }
+
+// @test-value v2
+// kind = "contract"
+// claim = "確定したAgent操作だけが実行元Turnに残り、PR保存と分離しない"
+// oracle = { type = "contract", ref = "docs/design/database-schema.md#local-pull-requests: PR操作と会話リンクの同時保存" }
+// fault = "失敗やGUI操作も記録する、別Turnへ出す、リンク失敗時にPR状態だけ保存する"
+// observable = "実SQLite WorkerのPR詳細と実行元・別実行元でのリンク読取"
+// observation_boundary = "consumer"
+// scope = "実GitとSQLite Workerを通るAgent操作と会話リンクの読取"
+// lifecycle = "permanent"
+// impact = "会話から保存済み結果に到達できないか、誤った会話へ誘導される"
+// distinction = "PR詳細の既存テストだけでは、同時保存と実行元への帰属を検査できない"
+// @end-test-value
+/** 実PRの保存と同時に、確定した操作だけを実行元の会話へ残す。 */
+test("Local PR saves only committed agent chat links for the exact source turn", async (t) => {
+  const f = await fixture(t);
+  const session = await f.stores.session.insertSession({
+    ...buildNewSession({
+      id: actor.sessionId,
+      taskTitle: "Chat links",
+      workspaceLabel: "Fixture",
+      workspacePath: f.source,
+      branch: "topic",
+      characterId: "fixture",
+      character: "Fixture",
+      characterIconPath: "",
+      characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+      approvalMode: "never",
+    }),
+    messages: [{ role: "user", text: "Create a pull request." }],
+  });
+  const target = { ...actor, incarnationId: getSessionIncarnationId(session) };
+  const turn = await f.stores.turn.createSessionTurn({
+    sessionId: session.id,
+    phase: "running",
+    provider: session.provider,
+    model: session.model,
+    reasoningEffort: session.reasoningEffort,
+    approvalMode: session.approvalMode,
+    createdAt: new Date().toISOString(),
+    userMessageSeq: 0,
+    threadId: "",
+    errorMessage: "",
+  });
+  const turnId = String(turn.id);
+  const request = { target, messageSeqs: [0] };
+  const pr = value<"pr_create">(
+    await f.service.execute(
+      f.repository,
+      target,
+      "agent",
+      "pr_create",
+      {
+        title: "Links in Chat",
+        headCommit: f.head,
+        targetBranch: "refs/heads/main",
+      },
+      turnId,
+    ),
+  );
+  const comment = { prId: pr.id, version: 1, body: "Looks good." };
+  value(
+    await f.service.execute(
+      f.repository,
+      { kind: "user" },
+      "gui",
+      "post_comment",
+      { ...comment, requestId: randomUUID() },
+    ),
+  );
+  const close = { prId: pr.id, version: 1 };
+  const rejectedClose = await f.service.execute(
+    f.repository,
+    target,
+    "agent",
+    "pr_close",
+    close,
+    String(turn.id + 100),
+  );
+  assert.equal(rejectedClose.ok, false);
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).state,
+    "open",
+  );
+  value(
+    await f.service.execute(
+      f.repository,
+      target,
+      "agent",
+      "pr_close",
+      close,
+      turnId,
+    ),
+  );
+  await f.restart();
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).state,
+    "closed",
+  );
+  const links = await f.stores.localPr.readLocalPrChatLinks(request);
+  assert.deepEqual(
+    links.map(({ prId, title, action, turnId, userMessageSeq }) => ({
+      prId,
+      title,
+      action,
+      turnId,
+      userMessageSeq,
+    })),
+    ["created", "closed"].map((action) => ({
+      prId: pr.id,
+      title: "Links in Chat",
+      action,
+      turnId,
+      userMessageSeq: 0,
+    })),
+  );
+  assert.deepEqual(
+    await f.stores.localPr.readLocalPrChatLinks({
+      ...request,
+      target: { ...target, incarnationId: "replaced" },
+    }),
+    [],
+  );
+  assert.deepEqual(
+    await f.stores.localPr.readLocalPrChatLinks({
+      ...request,
+      messageSeqs: [],
+      liveTurnId: String(turn.id + 1),
+    }),
+    [],
+  );
+});
 
 /** 投稿者を見分けられ、過去のコメントや Session の受付は書き換わらない。 */
 test("Local PR displays authors and publishes drafts and replies without Session delivery", async (t) => {
@@ -1080,6 +1213,7 @@ test("Local PR reports an uncertain overall effect when Git succeeds but review 
     listLocalPrs: store.listLocalPrs,
     readLocalPr: store.readLocalPr,
     createLocalPr: store.createLocalPr,
+    readLocalPrChatLinks: store.readLocalPrChatLinks,
     /** Git の ref が更新された後で、レビュー結果の保存だけを失敗させる。 */
     saveLocalPr: async () => {
       throw new Error("test store disconnect");

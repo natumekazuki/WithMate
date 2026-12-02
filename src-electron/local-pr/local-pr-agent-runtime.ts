@@ -13,6 +13,7 @@ import {
 /** 認証した主体と、新規作成・ブランチ一覧の既定として使う作業場所。 */
 export type LocalPrAgentContext = Readonly<{
   actor: SessionTarget;
+  sessionTurnId?: string;
   workspacePath: string | null;
   /** 捕捉した Turn と紐付けが、非同期処理後も有効か確認する。 */
   assertCurrent(): void;

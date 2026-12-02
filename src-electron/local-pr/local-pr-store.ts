@@ -1,5 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import type {
+  LocalPrChatAction,
+  LocalPrChatLink,
+  LocalPrChatRead,
+} from "../../src-shared/local-pr/local-pr-chat.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import type {
   LocalPrComment,
   LocalPrDetail,
   LocalPrVersion,
@@ -30,6 +36,14 @@ export type LocalPrChange = {
   version?: LocalPrVersion;
   comments?: LocalPrComment[];
   deleteDraft?: string;
+  chatSource?: LocalPrChatSource;
+};
+
+/** PR と同時に保存する操作種別と、認可済みの実行元。 */
+export type LocalPrChatSource = {
+  actor: SessionTarget;
+  turnId: string;
+  action: LocalPrChatAction;
 };
 
 /** 既存の SQLite Worker が公開する非同期インターフェース。 */
@@ -51,6 +65,7 @@ export type LocalPrStore = {
     repositoryId: string,
     summary: LocalPrSummary,
     version: LocalPrVersion,
+    chatSource?: LocalPrChatSource,
   ): Promise<void>;
   /** 期待リビジョンと一致した PR にだけ変更を適用する。不一致は false を返す。 */
   saveLocalPr(
@@ -58,6 +73,8 @@ export type LocalPrStore = {
     expectedRevision: number,
     change: LocalPrChange,
   ): Promise<boolean>;
+  /** 指定された会話の表示範囲に属する操作の結果だけを返す。 */
+  readLocalPrChatLinks(request: LocalPrChatRead): Promise<LocalPrChatLink[]>;
 };
 
 /** SQLite で別名を付けて取得する、概要・提出版・コメントなどの JSON 列。 */
@@ -165,6 +182,7 @@ export class LocalPrStorage {
     repositoryId: string,
     summary: LocalPrSummary,
     version: LocalPrVersion,
+    chatSource?: LocalPrChatSource,
   ): void {
     this.transaction(() => {
       this.db
@@ -180,6 +198,7 @@ export class LocalPrStorage {
           JSON.stringify(summary),
         );
       this.insertVersion(repositoryId, summary.id, version);
+      if (chatSource) this.insertChatLink(repositoryId, summary, chatSource);
     });
   }
 
@@ -237,8 +256,64 @@ export class LocalPrStorage {
           )
           .run(repositoryId, id, change.deleteDraft);
       }
+      if (change.chatSource)
+        this.insertChatLink(repositoryId, change.summary, change.chatSource);
       return true;
     });
+  }
+
+  /** 実行元の照合と表示位置の決定に、同じ保存済み Turn を使う。 */
+  readLocalPrChatLinks({
+    target,
+    messageSeqs,
+    liveTurnId,
+  }: LocalPrChatRead): LocalPrChatLink[] {
+    const owner =
+      target.kind === "main" ? "session_id" : "auxiliary_session_id";
+    return this.db
+      .prepare(
+        `
+      SELECT l.id, l.pr_id AS prId, l.title, l.action, CAST(l.turn_id AS TEXT) AS turnId,
+             t.user_message_seq AS userMessageSeq, t.assistant_message_seq AS assistantMessageSeq
+      FROM local_pr_chat_links_v7 l JOIN session_turns_v6 t ON t.id = l.turn_id
+      WHERE l.session_id = ? AND l.incarnation_id = ? AND t.${owner} = l.session_id
+        AND (l.turn_id = ? OR EXISTS (
+          SELECT 1 FROM json_each(?)
+          WHERE value IN (t.user_message_seq, t.assistant_message_seq)
+        ))
+      ORDER BY l.id
+    `,
+      )
+      .all(
+        target.sessionId,
+        target.incarnationId,
+        liveTurnId ?? null,
+        JSON.stringify(messageSeqs),
+      ) as LocalPrChatLink[];
+  }
+
+  /** 既存の PR 保存トランザクション内で、確定する操作とその実行元を結び付ける。 */
+  private insertChatLink(
+    repositoryId: string,
+    summary: LocalPrSummary,
+    source: LocalPrChatSource,
+  ): void {
+    this.db
+      .prepare(
+        `
+      INSERT INTO local_pr_chat_links_v7 (repository_id, pr_id, session_id, incarnation_id, turn_id, title, action)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `,
+      )
+      .run(
+        repositoryId,
+        summary.id,
+        source.actor.sessionId,
+        source.actor.incarnationId,
+        source.turnId,
+        summary.title,
+        source.action,
+      );
   }
 
   /** 新版の不変の Git 比較端点を記録する。 */

@@ -118,6 +118,8 @@ PR・提出版・コメント（GUI下書きを含む）・ApprovalはGit common
 
 提出版の前後commitをGitオブジェクトとして維持し、branchの移動から独立させる。意図的にDBファイルを再作成する全対象ResetではDB上のPRも消えるが、Gitオブジェクトを同時に削除しない。
 
+AgentがPRを作成・再提出・コメント・返信・マージ・Closeした結果は、PRと同じトランザクションで `local_pr_chat_links_v7` に保存する。リンクは実行元のSessionとTurn、PR ID、操作時のタイトルと種別を持ち、現在のPR状態とは独立する。既存PRの履歴からTurnを推定して補完しない。
+
 ## Additional Directory
 
 Additional Directoryは`sessions_v6.allowed_additional_directories_json`にだけ保存する。Auxiliaryの保存データとAPIのmetadataにはDirectoryを持たせず、Files認可・表示・次turnの実行contextは親Mainの現在の一覧から解決する。親Mainと配下の全Auxiliaryが共有し、別のMain配下とは共有しない。

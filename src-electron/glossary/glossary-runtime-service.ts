@@ -209,6 +209,7 @@ export class GlossaryRuntimeService {
     actorSessionId: string,
     binding: ProviderAgentRuntimeBindingProjection,
     executionOptions?: import("../../src-shared/session/session-execution-options.js").SessionExecutionOptions,
+    sessionTurnId?: string,
   ): Promise<{
     handle: GlossaryProactiveTurnHandle;
     binding: ProviderAgentRuntimeBindingProjection;
@@ -218,6 +219,7 @@ export class GlossaryRuntimeService {
       providerId: binding.providerId,
       proactiveCreateLimit: await this.#getProactiveCreateLimit(),
       executionOptions,
+      sessionTurnId,
     });
     return {
       handle,

@@ -32,4 +32,18 @@ export const CREATE_LOCAL_PR_SCHEMA_SQL = `
     FOREIGN KEY (repository_id, pr_id, version)
       REFERENCES local_pr_versions_v7(repository_id, pr_id, version) ON DELETE CASCADE
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS local_pr_chat_links_v7 (
+    id INTEGER PRIMARY KEY,
+    repository_id TEXT NOT NULL,
+    pr_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    incarnation_id TEXT NOT NULL,
+    turn_id INTEGER NOT NULL,
+    title TEXT NOT NULL,
+    action TEXT NOT NULL CHECK(action IN ('created','resubmitted','commented','replied','merged','closed')),
+    FOREIGN KEY (repository_id, pr_id) REFERENCES local_prs_v7(repository_id, id) ON DELETE CASCADE,
+    FOREIGN KEY (turn_id) REFERENCES session_turns_v6(id) ON DELETE CASCADE
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS idx_local_pr_chat_links_v7_source
+    ON local_pr_chat_links_v7(session_id, incarnation_id, turn_id);
 `;

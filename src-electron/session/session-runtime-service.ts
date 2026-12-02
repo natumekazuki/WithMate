@@ -276,6 +276,7 @@ export type SessionRuntimeServiceDeps = {
   /** 実行条件に合わせて Turn 用の実行環境を開き、解放用ハンドルと有効なバインディングを返す。 */
   beginProviderAgentRuntimeTurn?(input: {
     session: Session;
+    sessionTurnId: string;
     executionOptions: SessionExecutionOptions;
     provider: ModelCatalogProvider;
     binding: ProviderAgentRuntimeBindingProjection | null;
@@ -2542,6 +2543,7 @@ export class SessionRuntimeService {
       const providerAgentRuntimeTurn = await Promise.resolve(
         this.deps.beginProviderAgentRuntimeTurn?.({
           session: activeRunningSession,
+          sessionTurnId: String(runningTurn.id),
           executionOptions,
           provider,
           binding: agentRuntimeBinding,
