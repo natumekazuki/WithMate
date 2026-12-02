@@ -19,7 +19,7 @@ const imageContext = { sessionId: "" };
 /** 表示中の説明またはコメントに紐付けた画像リーダーを作る。 */
 function useLocalPrImageResolver(
   api: LocalPrWindowApi,
-  revision: number,
+  revision: string | number,
   prId?: string,
   commentId?: string,
   draft = false,
@@ -63,7 +63,7 @@ export function LocalPrDescription({
 }: {
   api: LocalPrWindowApi;
   text: string;
-  revision: number;
+  revision: string | number;
   prId?: string;
   draft?: boolean;
 }) {

@@ -146,7 +146,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     ],
   };
   const entries = [detail];
-  const listeners = new Set<() => void>();
+  const listeners = new Set<(prId?: string) => void>();
   const openListeners = new Set<(id: string) => void>();
   let fail = false;
   let reads = 0;
@@ -186,6 +186,13 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       return { ok: true, data: detail };
     }
     if (operation === "pr_submit") {
+      if (detail.currentTargetCommit === null)
+        return {
+          ok: false,
+          code: "BRANCH_NOT_FOUND",
+          message: "The target branch no longer exists.",
+          effect: "none",
+        };
       submissions.push(localPrGuiInput.pr_submit.parse(input));
       return { ok: true, data: detail };
     }
@@ -540,7 +547,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     assert.deepEqual(merges, [{ prId: detail.id, version: 1 }]);
     assert.doesNotMatch(first.textContent ?? "", /Confirm Merge/);
     detail.currentTargetCommit = "c".repeat(40);
-    await act(async () => listeners.forEach((listener) => listener()));
+    await act(async () => listeners.forEach((listener) => listener(detail.id)));
     assert.match(first.textContent ?? "", /Target Branch Has Changed/);
     assert.ok(
       !Array.from(first.querySelectorAll("button")).some(
@@ -550,6 +557,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           ) && !item.disabled,
       ),
     );
+    assert.equal(button("Resubmit Reviewed Changes").disabled, false);
     await act(async () => button("Resubmit Reviewed Changes").click());
     await act(async () => button("Resubmit").click());
     sourceCommit = "d".repeat(40);
@@ -571,6 +579,15 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         expectedTargetCommit: detail.currentTargetCommit,
       },
     ]);
+    detail.currentTargetCommit = sha;
+    await act(async () => listeners.forEach((listener) => listener(detail.id)));
+    assert.equal(button("Merge").disabled, false);
+    await act(async () => button("Submit New Changes").click());
+    detail.currentTargetCommit = null;
+    await act(async () => button("Resubmit").click());
+    await act(async () => button("Cancel").click());
+    assert.match(first.textContent ?? "", /Current Target Unavailable/);
+    assert.equal(button("Refresh Git Status").disabled, false);
     detail.state = "merged";
     detail.currentTargetCommit = detail.mergedCommit = "b".repeat(40);
     await act(async () => {

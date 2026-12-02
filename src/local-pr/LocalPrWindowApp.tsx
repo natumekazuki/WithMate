@@ -353,6 +353,7 @@ export default function LocalPrWindowApp({
             result.code === "PR_CHANGED" ||
             result.code === "PR_NOT_OPEN" ||
             result.code === "TARGET_CHANGED" ||
+            (operation === "pr_submit" && result.code === "BRANCH_NOT_FOUND") ||
             operation === "pr_merge"
           )
             refreshReview();
@@ -1539,7 +1540,7 @@ function ReviewControls({
     [api, open, pr.repositoryId],
   );
   const branches = useRead(
-    `review-branches:${pr.latestVersion}`,
+    `review-branches:${pr.latestVersion}:${pr.currentTargetCommit}`,
     branchesLoad,
     branchRevision + revision,
   );
@@ -1957,7 +1958,7 @@ function Overview({
               api={api}
               prId={pr.id}
               text={pr.description}
-              revision={revision}
+              revision={`${pr.latestVersion}:${revision}`}
             />
           </Suspense>
         )}
