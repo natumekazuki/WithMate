@@ -125,6 +125,7 @@ export type SessionComposerExpandedProps = {
   showPromptTemplateButton?: boolean;
   showAdditionalDirectoryControls?: boolean;
   showExecutionModeControls?: boolean;
+  forceTurnAutoRunAndFullAccess?: boolean;
   showMessageViewModeControls?: boolean;
   messageViewMode?: MessageViewMode;
   isAgentPickerOpen: boolean;
@@ -237,6 +238,7 @@ export function SessionComposerExpanded({
   showPromptTemplateButton = false,
   showAdditionalDirectoryControls = true,
   showExecutionModeControls = true,
+  forceTurnAutoRunAndFullAccess,
   showMessageViewModeControls = false,
   messageViewMode = "preview",
   isAgentPickerOpen,
@@ -929,6 +931,7 @@ export function SessionComposerExpanded({
                   }
                 }}
                 disabled={executionControlsDisabled}
+                locked={forceTurnAutoRunAndFullAccess}
               />
 
               {sandboxOptions.length > 0 ? (
@@ -941,6 +944,9 @@ export function SessionComposerExpanded({
                     onChangeCodexSandboxMode(value as CodexSandboxMode)
                   }
                   disabled={executionControlsDisabled}
+                  locked={
+                    forceTurnAutoRunAndFullAccess && providerId === "codex"
+                  }
                 />
               ) : null}
             </>

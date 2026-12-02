@@ -8,6 +8,7 @@ export function ComposerSettingSelect({
   options,
   onChange,
   disabled,
+  locked,
   invalid,
   selectRef,
 }: {
@@ -17,6 +18,7 @@ export function ComposerSettingSelect({
   options: { value: string; label: string; disabled?: boolean }[];
   onChange: (value: string) => void;
   disabled?: boolean;
+  locked?: boolean;
   invalid?: boolean;
   selectRef?: RefObject<HTMLSelectElement | null>;
 }) {
@@ -28,11 +30,12 @@ export function ComposerSettingSelect({
     >
       <select
         ref={selectRef}
+        className={locked ? "composer-setting-locked" : undefined}
         aria-label={label}
         title={`${label}: ${selectedLabel}`}
         value={value}
-        onChange={(event) => onChange(event.target.value)}
-        disabled={disabled}
+        onChange={locked ? undefined : (event) => onChange(event.target.value)}
+        disabled={disabled || locked}
         aria-invalid={invalid || undefined}
       >
         {options.map((option) => (

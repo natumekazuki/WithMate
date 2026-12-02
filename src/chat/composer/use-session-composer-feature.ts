@@ -23,6 +23,7 @@ import {
   getSessionIncarnationId,
   type Session,
 } from "../../../src-shared/session/session-state.js";
+import { applyTurnPermissionOverride } from "../../../src-shared/session/session-execution-options.js";
 import {
   applyAuxiliarySessionRuntimeOptionsPatch,
   type AuxiliarySession,
@@ -113,6 +114,7 @@ export type SessionComposerFeatureBridge = {
     busyReason: string;
     blockedReason: string;
     isReadOnly: boolean;
+    forceTurnAutoRunAndFullAccess: boolean;
     forceBlockedFeedback: boolean;
     isMessageListFollowing: boolean;
     isPromptTemplateWorkspaceOpen: boolean;
@@ -410,6 +412,15 @@ export function useSessionComposerFeature(input: {
         searchText: `${skill.name}\n${skill.description}`,
       };
     });
+    const displayedPermissions = {
+      ...applyTurnPermissionOverride(
+        bridge.session,
+        bridge.session.provider,
+        bridge.runtime.forceTurnAutoRunAndFullAccess,
+      ),
+      provider: bridge.session.provider,
+    };
+    const sandboxSelection = getSessionSandboxSelection(displayedPermissions);
     const runtimeOptions = buildRuntimeSelectionOptions({
       providerId: bridge.session.provider,
       providerCatalog: bridge.runtime.providerCatalog,
@@ -417,10 +428,10 @@ export function useSessionComposerFeature(input: {
       selectedModel: bridge.session.model,
       selectedReasoningEffort: bridge.session.reasoningEffort,
       reasoningEfforts: bridge.runtime.reasoningEfforts,
-      selectedCodexSandboxMode: getSessionSandboxSelection(bridge.session),
+      selectedCodexSandboxMode: sandboxSelection,
       selectedCodexSpeed: bridge.session.codexSpeed,
     });
-    const approval = getSessionApprovalDisplay(bridge.session);
+    const approval = getSessionApprovalDisplay(displayedPermissions);
     const approvalOptions = getSessionApprovalChoices();
     const composerSendability =
       bridge.target === "auxiliary"
@@ -724,6 +735,8 @@ export function useSessionComposerFeature(input: {
       forceComposerBlockedFeedback: bridge.runtime.forceBlockedFeedback,
       sendButtonTitle,
       isComposerBlockedFeedbackActive,
+      forceTurnAutoRunAndFullAccess:
+        bridge.runtime.forceTurnAutoRunAndFullAccess,
       approvalOptions: approval.value
         ? approvalOptions
         : [
@@ -733,7 +746,7 @@ export function useSessionComposerFeature(input: {
       providerId: bridge.session.provider,
       selectedApprovalMode: approval.value,
       sandboxOptions: runtimeOptions.sandboxChoiceOptions,
-      selectedCodexSandboxMode: getSessionSandboxSelection(bridge.session),
+      selectedCodexSandboxMode: sandboxSelection,
       speedOptions: runtimeOptions.speedSelectOptions,
       selectedCodexSpeed: bridge.session.codexSpeed,
       modelOptions: runtimeOptions.modelSelectOptions,
