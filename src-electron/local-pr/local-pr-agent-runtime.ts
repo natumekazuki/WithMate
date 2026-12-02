@@ -54,6 +54,7 @@ export async function executeLocalPrAgentOperation<
   binding.assertCurrent();
   if (
     operation === "pr_submit" ||
+    operation === "pr_update_description" ||
     operation === "pr_close" ||
     operation === "pr_comment" ||
     operation === "pr_merge"

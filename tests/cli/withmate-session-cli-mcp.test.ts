@@ -511,6 +511,11 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_get: { prId },
       pr_create: { headCommit, targetBranch, title: "Review" },
       pr_submit: { prId, headCommit, expectedVersion: 1 },
+      pr_update_description: {
+        prId,
+        expectedVersion: 1,
+        description: "Evidence",
+      },
       pr_close: pr,
       pr_diff: { ...pr, mode: "full" },
       pr_comment: { ...pr, body: "Review" },
@@ -734,6 +739,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_get: { data: detail },
       pr_create: { data: detail },
       pr_submit: { data: detail },
+      pr_update_description: { data: detail },
       pr_close: { data: { ...detail, state: "closed" } },
       pr_diff: {
         data: {

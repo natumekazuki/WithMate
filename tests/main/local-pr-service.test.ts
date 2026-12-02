@@ -186,6 +186,7 @@ async function fixture(
     value<"pr_create">(
       await execute("pr_create", {
         title,
+        description: "Original evidence",
         headCommit: head,
         targetBranch: "refs/heads/main",
         sourceBranch: "refs/heads/topic",
@@ -623,6 +624,11 @@ test("Local PR rejects stale approval, dirty or locked checkout, and merges with
     }),
   );
   assert.equal(submitted.latestVersion, 2);
+  assert.equal(submitted.description, pr.description);
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).description,
+    pr.description,
+  );
   assert.ok(
     f.changeEvents.some(
       (event) =>

@@ -22,24 +22,33 @@ function useLocalPrImageResolver(
   revision: number,
   prId?: string,
   commentId?: string,
+  draft = false,
 ) {
   const imageApi = useMemo<MarkdownImageApi>(
     () => ({
       /** 画像参照の情報を、PR の所有元に紐付いた API から取得する。 */
       inspectSessionImage: ({ target }) =>
-        api.inspectImage(target, prId, commentId),
+        draft
+          ? api.inspectImage(target, prId).catch(() => api.inspectImage(target))
+          : api.inspectImage(target, prId, commentId),
       /** 検査時と同じリビジョンを指定し、必要な範囲の添付画像を読む。 */
-      readSessionImageChunk: ({ target, offset, length, expectedRevision }) =>
-        api.readImageChunk({
+      readSessionImageChunk: ({ target, offset, length, expectedRevision }) => {
+        const request = {
           target,
           offset,
           length,
           expectedRevision,
           prId,
           commentId,
-        }),
+        };
+        return draft
+          ? api
+              .readImageChunk(request)
+              .catch(() => api.readImageChunk({ ...request, prId: undefined }))
+          : api.readImageChunk(request);
+      },
     }),
-    [api, prId, commentId],
+    [api, prId, commentId, draft],
   );
   return useMarkdownImageResolver(imageApi, imageContext, revision);
 }
@@ -50,13 +59,21 @@ export function LocalPrDescription({
   text,
   revision,
   prId,
+  draft,
 }: {
   api: LocalPrWindowApi;
   text: string;
   revision: number;
   prId?: string;
+  draft?: boolean;
 }) {
-  const resolveImageSource = useLocalPrImageResolver(api, revision, prId);
+  const resolveImageSource = useLocalPrImageResolver(
+    api,
+    revision,
+    prId,
+    undefined,
+    draft,
+  );
   return (
     <MessageRichText
       className="local-pr-description"
@@ -114,12 +131,14 @@ export function LocalPrCommentBody({
 /** 同じ説明を編集欄と Markdown プレビューで切り替え、添付の取得中は切り替えを止める。 */
 export function LocalPrDescriptionEditor({
   api,
+  prId,
   text,
   onChange,
   disabled,
   onAttachmentBusy,
 }: {
   api: LocalPrWindowApi;
+  prId?: string;
   text: string;
   onChange: (text: string) => void;
   disabled: boolean;
@@ -163,7 +182,13 @@ export function LocalPrDescriptionEditor({
       {preview ? (
         <div aria-label="Description Preview">
           {text.trim() ? (
-            <LocalPrDescription api={api} text={text} revision={0} />
+            <LocalPrDescription
+              api={api}
+              text={text}
+              revision={0}
+              prId={prId}
+              draft={!!prId}
+            />
           ) : (
             <p>No description.</p>
           )}
