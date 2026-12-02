@@ -12,6 +12,7 @@ import {
   LOCAL_PR_APPROVAL_REVIEW,
   LOCAL_PR_APPROVAL_ACK,
   LOCAL_PR_CHANGED,
+  LOCAL_PR_OPEN,
   LOCAL_PR_EXECUTE,
   LOCAL_PR_INSPECT_IMAGE,
   LOCAL_PR_PICK_ATTACHMENT,
@@ -40,6 +41,7 @@ type Entry = {
   generation: object;
   approvalPending: boolean;
   draftImages: Set<string>;
+  ready?: Promise<void>;
   commentEditor?: LocalPrData<"get_comment_editor">;
 };
 
@@ -305,11 +307,27 @@ export class LocalPrWindowService {
     }
   }
 
-  /** Home や通知の認証済み Main 側から、Session を起動せず全体表示または指定した PR を開く。 */
+  /** 一覧 Window を再利用し、明示された PR があればその詳細を開く。 */
   async openFromApp(target?: LocalPrWindowTarget): Promise<void> {
     const generation = this.deps.getGeneration();
     if (!generation) throw new Error("The Pull Request store is unavailable.");
     const prId = target ? localPrGuiInput.pr_get.parse(target).prId : undefined;
+    const existing = [...this.entries.values()].find(
+      (entry) =>
+        !entry.commentEditor &&
+        entry.generation === generation &&
+        !entry.window.isDestroyed(),
+    );
+    if (existing) {
+      await existing.ready;
+      const { window } = existing;
+      if (window.isDestroyed()) return;
+      if (prId) window.webContents.send(LOCAL_PR_OPEN, prId);
+      if (window.isMinimized()) window.restore();
+      window.show();
+      window.focus();
+      return;
+    }
     await this.showWindow(generation, undefined, prId);
   }
 
@@ -448,11 +466,12 @@ export class LocalPrWindowService {
     );
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     try {
-      await this.deps.loadWindow(
+      entry.ready = this.deps.loadWindow(
         window,
         commentEditor ? "comment" : undefined,
         prId,
       );
+      await entry.ready;
       if (!window.isDestroyed()) window.show();
     } catch (error) {
       this.entries.delete(window.id);

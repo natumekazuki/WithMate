@@ -6097,7 +6097,13 @@ var localPrAgentInput = {
 	pr_submit: strictObject({
 		...prId,
 		...submitInput,
-		expectedVersion: version
+		expectedVersion: version,
+		description: string().max(2e4).optional()
+	}),
+	pr_update_description: strictObject({
+		...prId,
+		expectedVersion: version,
+		description: string().max(2e4)
 	}),
 	pr_close: strictObject({ ...prVersion }),
 	pr_diff: strictObject({
@@ -6126,6 +6132,7 @@ var localPrAgentData = {
 	pr_get: localPrDetailSchema,
 	pr_create: localPrDetailSchema,
 	pr_submit: localPrDetailSchema,
+	pr_update_description: localPrDetailSchema,
 	pr_close: localPrDetailSchema,
 	pr_diff: localPrDiffSchema.extend({ repositoryId: path$1 }),
 	pr_comment: localPrCommentSchema,
@@ -6186,7 +6193,8 @@ var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_branches: "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree, when Git is available there.",
 	pr_get: "Read a PR by ID, including its repositoryId, submitted versions, published comments and recorded GUI approval.",
 	pr_create: "Create a local PR from an exact committed head against a local target branch. Pass its absolute repositoryPath to select a repo independently of the Session worktree.",
-	pr_submit: "Submit a new version of a PR from an exact committed head. Compare and review the new version separately.",
+	pr_submit: "Submit a new version of a PR from an exact committed head. Set description to replace the PR description with the new summary and evidence, or omit it to keep the existing description. Compare and review the new version separately.",
+	pr_update_description: "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval.",
 	pr_close: "Close an open PR at its expected version without merging it.",
 	pr_diff: "Read the fixed full or previous-version diff by PR ID and version. The result identifies the repository. Specify a path to read that file's patch.",
 	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. The comment stays in the PR.",

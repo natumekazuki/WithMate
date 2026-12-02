@@ -93,6 +93,9 @@ import {
   ReceivedCoordinationContent,
 } from "./coordination-notice.js";
 import { useIssuedCoordinations } from "./use-issued-coordinations.js";
+import { LocalPrChatNotice } from "./local-pr-chat-notice.js";
+import { useLocalPrChatLinks } from "./use-local-pr-chat-links.js";
+import { ErrorDetailsButton } from "../../ui/error-details.js";
 import type { SessionTurnQueueActionKind } from "./use-session-turn-queue.js";
 import { PendingRunIndicator } from "../runtime/pending-run-indicator.js";
 import {
@@ -799,6 +802,13 @@ export function SessionMessageColumn({
     isContentActive && artifactDetailsEnabled,
     suppliedSavedReplySourceIndexes,
     suppliedResponseExecutionTurnIds,
+  );
+  const localPr = useLocalPrChatLinks(
+    inputReadContext?.target,
+    suppliedSavedReplySourceIndexes ??
+      suppliedMessages.map((message) => message.historyIndex),
+    sentTurnId,
+    artifactDetailsEnabled,
   );
   const issuedWithoutReceipt = issued.items.filter(
     (record) =>
@@ -2485,6 +2495,40 @@ export function SessionMessageColumn({
     if (row) row.push(record);
     else issuedRows.set(index, [record]);
   }
+  const localPrRows = new Map<number, typeof localPr.links>();
+  const localPrTail: typeof localPr.links = [];
+  for (const link of localPr.links) {
+    const savedAssistant =
+      link.assistantMessageSeq === null
+        ? undefined
+        : outgoingSavedRows.get(link.assistantMessageSeq);
+    const index =
+      savedAssistant ??
+      sourceRow({
+        sourceTurnId: link.turnId,
+        sourceMessageSeq: link.userMessageSeq,
+      });
+    if (index === undefined) {
+      if (link.turnId === liveWithMateTurnId) localPrTail.push(link);
+    } else if (
+      !isSentOnly(
+        savedReplySourceIndexes?.[index] ?? messages[index].historyIndex,
+      )
+    ) {
+      const row = localPrRows.get(index);
+      if (row) row.push(link);
+      else localPrRows.set(index, [link]);
+    }
+  }
+  /** 開く操作には現在の Window の所有 Session を渡す。 */
+  const renderLocalPr = (link: (typeof localPr.links)[number]) =>
+    inputReadContext ? (
+      <LocalPrChatNotice
+        key={link.id}
+        link={link}
+        ownerSessionId={inputReadContext.ownerSessionId}
+      />
+    ) : null;
   /** 送信カードを応答内の記録済み位置へ割り当て、位置未確定または本文より先なら末尾に添える。 */
   const renderInlineSent = (items: typeof liveSent, text: string) =>
     !inputReadContext
@@ -3320,6 +3364,11 @@ export function SessionMessageColumn({
                                       .get(absoluteIndex)
                                       ?.map((record) => renderIssued(record))
                                   : null}
+                                {shouldRenderFullMessage
+                                  ? localPrRows
+                                      .get(absoluteIndex)
+                                      ?.map(renderLocalPr)
+                                  : null}
                                 <TurnInputStatus message={message} />
                                 {isSessionOrigin && read.readError ? (
                                   <p
@@ -3716,6 +3765,26 @@ export function SessionMessageColumn({
                   .map((item) => renderSent(item))
               : null}
             {issuedTail.map((record) => renderIssued(record, true))}
+            {localPrTail.length ? (
+              <div className="issued-coordination-tail">
+                {localPrTail.map(renderLocalPr)}
+              </div>
+            ) : null}
+            {localPr.error ? (
+              <div className="coordination-notice">
+                <ErrorDetailsButton
+                  message={localPr.error}
+                  label="Pull Request Links Error"
+                />
+                <button
+                  type="button"
+                  className="related-session-route"
+                  onClick={localPr.retry}
+                >
+                  Retry
+                </button>
+              </div>
+            ) : null}
             {renderQueueTail?.(resolveImageSource, markdownLinkFileContext)}
             {sentDeliveries.error ? (
               <p role="alert">

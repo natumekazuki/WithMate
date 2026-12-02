@@ -278,6 +278,7 @@ export type SessionRuntimeServiceDeps = {
   /** 子への継承に使う上書き前の権限を登録し、Turn 用の解放ハンドルとバインディングを返す。 */
   beginProviderAgentRuntimeTurn?(input: {
     session: Session;
+    sessionTurnId: string;
     executionOptions: SessionExecutionOptions;
     provider: ModelCatalogProvider;
     binding: ProviderAgentRuntimeBindingProjection | null;
@@ -2565,6 +2566,7 @@ export class SessionRuntimeService {
       const providerAgentRuntimeTurn = await Promise.resolve(
         this.deps.beginProviderAgentRuntimeTurn?.({
           session: activeRunningSession,
+          sessionTurnId: String(runningTurn.id),
           executionOptions: {
             ...executionOptions,
             approvalMode: permissionsBeforeOverride.approvalMode,

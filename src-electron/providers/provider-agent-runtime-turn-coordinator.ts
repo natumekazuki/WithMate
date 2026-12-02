@@ -5,6 +5,7 @@ import type { SessionExecutionOptions } from "../../src-shared/session/session-e
 export type ProviderAgentRuntimeTurnHandle = Readonly<{
   actorSessionId: string;
   providerId: string;
+  sessionTurnId?: string;
   capability: string;
   revocationState: SharedArrayBuffer;
   executionOptions?: SessionExecutionOptions;
@@ -39,6 +40,7 @@ export class ProviderAgentRuntimeTurnCoordinator {
   begin(input: {
     actorSessionId: string;
     providerId: string;
+    sessionTurnId?: string;
     executionOptions?: SessionExecutionOptions;
   }): ProviderAgentRuntimeTurnHandle {
     const key = turnKey(input.actorSessionId, input.providerId);
@@ -50,6 +52,7 @@ export class ProviderAgentRuntimeTurnCoordinator {
     const handle = Object.freeze({
       actorSessionId: input.actorSessionId,
       providerId: input.providerId,
+      sessionTurnId: input.sessionTurnId,
       ...(input.executionOptions
         ? { executionOptions: Object.freeze({ ...input.executionOptions }) }
         : {}),
