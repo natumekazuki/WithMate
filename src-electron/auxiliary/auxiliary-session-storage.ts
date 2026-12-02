@@ -19,7 +19,11 @@ import { randomUUID } from "node:crypto";
 import { validateSessionMetadataPatch } from "../../src-shared/session/session-metadata.js";
 import { acquireCoordinationAnswer } from "../coordination/coordination-dispatch.js";
 import { claimCollectedQueueInput } from "../session/session-turn-queue-storage-v6.js";
-import type { QueuedRunningInput } from "../session/session-runtime-storage-contract.js";
+import {
+  QueuedInputPreDispatchError,
+  type QueuedRunningInput,
+} from "../session/session-runtime-storage-contract.js";
+import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
 
 import {
   normalizeAuxiliarySession,
@@ -604,7 +608,7 @@ export class AuxiliarySessionStorage {
   appendAuxiliarySteer(
     input: AuxiliarySteerAppendInput,
   ): AuxiliarySession | null {
-    return this.writeRuntime(
+    const saved = this.writeRuntime(
       input,
       (db, current) => {
         if (
@@ -704,6 +708,11 @@ export class AuxiliarySessionStorage {
       },
       true,
     );
+    if (!saved && input.queuedInput?.collection)
+      throw new QueuedInputPreDispatchError(
+        "Saving was canceled because the Auxiliary Session or Turn was deleted or changed.",
+      );
+    return saved;
   }
 
   /** 直接 Steer の配送が確定する前に、ターン識別情報と添付を持つ保留中の入力を保存する。 */
@@ -877,7 +886,7 @@ export class AuxiliarySessionStorage {
 
   /** 書き込み可能な親と対象の作成時刻・会話件数をトランザクション内で照合し、確定後に会話変更を知らせる。 */
   private writeRuntime(
-    input: AuxiliaryRuntimeWriteInput,
+    input: AuxiliaryRuntimeWriteInput & { queuedInput?: QueuedRunningInput },
     write: (db: DatabaseSync, current: AuxiliarySession) => boolean,
     changesConversation: boolean,
   ): AuxiliarySession | null {
@@ -910,6 +919,11 @@ export class AuxiliarySessionStorage {
         return saved;
       } catch (error) {
         db.exec("ROLLBACK");
+        if (
+          input.queuedInput?.collection &&
+          !(error instanceof RuntimeTurnInactiveError)
+        )
+          throw new QueuedInputPreDispatchError(error);
         throw error;
       }
     });

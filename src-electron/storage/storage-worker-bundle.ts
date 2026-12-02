@@ -517,6 +517,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
           input.store === "instructions" ||
           input.store === "localPr" ||
           input.method === "readTurnContext" ||
+          input.method === "readCollectedTurnInput" ||
           input.method === "appendSessionSteer" ||
           input.method === "appendAuxiliarySteer" ||
           input.method === "setSessionAdditionalDirectories" ||
@@ -640,6 +641,7 @@ export function createV6StorageWorkerBundle(options: {
                 store === "instructions" ||
                 store === "localPr" ||
                 property === "readTurnContext" ||
+                property === "readCollectedTurnInput" ||
                 ((property === "appendSessionSteer" ||
                   property === "appendAuxiliarySteer") &&
                   (args[0] as { queuedInput?: { collection?: unknown } })

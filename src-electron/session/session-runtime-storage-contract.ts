@@ -49,6 +49,16 @@ export type QueuedRunningInput = {
   collection?: { unreleasedSourceTurnIds: readonly string[] };
 };
 
+/** 追加入力が送出・保存される前に確定した拒否。 */
+export class QueuedInputPreDispatchError extends Error {
+  /** 元の拒否理由を表示用のメッセージとして保持する。 */
+  constructor(reason: unknown) {
+    super(reason instanceof Error ? reason.message : String(reason), {
+      cause: reason,
+    });
+  }
+}
+
 /** 配信が未確定の入力を保存する際に、ネイティブ側の対象 Turn と添付情報を渡す。 */
 export type SessionSteerBeginInput = SessionSteerAppendInput &
   Pick<TurnInputMetadata, "nativeTurnId" | "attachments">;

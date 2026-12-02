@@ -146,6 +146,8 @@ import type {
   SessionTerminalAppendInput,
   SessionRunMetadataCheckpointInput,
 } from "./session-runtime-storage-contract.js";
+import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
+import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
 
 /** Main Session の識別・関係・実行設定を保持し、会話本文を含まない保存行。 */
 type SessionV6Row = {
@@ -1463,6 +1465,11 @@ export class SessionStorageV6 {
       return result;
     } catch (error) {
       this.db.exec("ROLLBACK");
+      if (
+        input.queuedInput?.collection &&
+        !(error instanceof RuntimeTurnInactiveError)
+      )
+        throw new QueuedInputPreDispatchError(error);
       throw error;
     }
   }

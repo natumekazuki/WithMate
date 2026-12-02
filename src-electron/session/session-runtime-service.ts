@@ -1,5 +1,5 @@
 import { currentTimestampLabel as defaultCurrentTimestampLabel } from "../../src-shared/time-state.js";
-import { isDeepStrictEqual } from "node:util";
+import { queuedInputChangedSinceAcceptance } from "./session-turn-context-projection.js";
 import {
   coordinationNotificationText,
   readCoordinationNotification,
@@ -733,15 +733,7 @@ function queuedInputProvenance(
 ): NonNullable<RunSessionTurnInput["inputProvenance"]> {
   return {
     origin: input.origin ?? null,
-    originalChanged: receipt.accepted
-      ? !isDeepStrictEqual(
-          {
-            text: receipt.accepted.request.userMessage,
-            attachments: receipt.accepted.attachments,
-          },
-          { text: input.request.userMessage, attachments: input.attachments },
-        )
-      : null,
+    originalChanged: queuedInputChangedSinceAcceptance(receipt.accepted, input),
     ...(input.retrySource ? { retrySource: input.retrySource } : {}),
     ...(input.coordination
       ? {
@@ -1275,14 +1267,20 @@ export class SessionRuntimeService {
     const append = this.appendSessionInput.get(sessionId);
     if (!append || this.pendingSessionInputs.has(sessionId))
       return Promise.reject(
-        new Error("The Turn cannot collect input right now."),
+        new QueuedInputPreDispatchError(
+          "The Turn cannot collect input right now.",
+        ),
       );
     const operation = Promise.resolve().then(async () => {
-      await this.assertQueuedCollectionDelivery(
-        receipt,
-        await this.deps.getSession(sessionId),
-        await this.deps.getAppSettings(),
-      );
+      try {
+        await this.assertQueuedCollectionDelivery(
+          receipt,
+          await this.deps.getSession(sessionId),
+          await this.deps.getAppSettings(),
+        );
+      } catch (error) {
+        throw new QueuedInputPreDispatchError(error);
+      }
       assertCurrent();
       if (
         this.appendSessionInput.get(sessionId) !== append ||
@@ -1291,7 +1289,7 @@ export class SessionRuntimeService {
         this.terminatingSessionRuns.has(sessionId) ||
         this.sessionRunControllers.get(sessionId)?.signal.aborted !== false
       )
-        throw new Error(
+        throw new QueuedInputPreDispatchError(
           "The current WithMate Turn no longer accepts collection.",
         );
       this.dispatchedSessionInputs.add(sessionId);

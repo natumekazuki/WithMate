@@ -397,15 +397,18 @@ export class SessionManagementApplication {
         if (operation === "collect_turn_input" && this.deps.collectTurnInput) {
           const { receiptId } =
             parsed.data as SessionOperationRequest<"collect_turn_input">;
-          return {
-            ok: true,
-            input: await this.deps.collectTurnInput(
-              actor,
-              turnId,
-              receiptId,
-              context.assertCurrent,
-            ),
-          };
+          const input = await this.deps
+            .collectTurnInput(actor, turnId, receiptId, context.assertCurrent)
+            .catch((error: unknown) => {
+              if (error instanceof QueuedInputPreDispatchError)
+                throw new SessionManagementError(
+                  "SESSION_REJECTED",
+                  error.message,
+                );
+              throw error;
+            });
+          context.assertCurrent();
+          return { ok: true, input };
         }
         throw new SessionManagementError(
           "SESSION_TURN_UNAVAILABLE",
@@ -767,3 +770,4 @@ export class SessionManagementApplication {
     }
   }
 }
+import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";

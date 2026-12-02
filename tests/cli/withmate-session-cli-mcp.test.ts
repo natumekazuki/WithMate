@@ -20,6 +20,7 @@ import type {
 import {
   SESSION_RUNTIME_OPERATION_PATHS,
   getSessionAgentRuntimeOperations,
+  sessionOperationFailureSchema,
   type SessionOperation,
 } from "../../src-shared/session/session-management-contract.js";
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
@@ -206,6 +207,7 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
     const unused = async () => {
       throw new Error("Unexpected operation");
     };
+    let expireOnCollectedRead = false;
     const application = new SessionManagementApplication({
       /** 要求元が読める Session の範囲を SQLite の親子関係から解決する。 */
       readSessionScope: async (actor, selection) =>
@@ -237,11 +239,15 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
         };
         const receipt = queue.getReceiptById(owner, receiptId)!;
         const saved = queue.readCollectedTurnInput(owner, turnId, receiptId);
-        if (saved) return saved;
+        if (saved) {
+          if (expireOnCollectedRead) providerTurns.end(turn);
+          return saved;
+        }
         sessions.appendSessionSteer({
           ...owner,
           turnId: Number(turnId),
-          expectedMessageCount: 4,
+          expectedMessageCount: sessions.getSessionMetadata(actor.id)!
+            .messageCount,
           updatedAt: "now",
           userMessage: {
             role: "user",
@@ -446,6 +452,22 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
       );
       assert.equal(queue.getReceiptById(target, pending.id)?.state, "queued");
       const collect = { turnId: currentTurnId, receiptId: pending.id };
+      const invalid = { ...collect, extra: true };
+      const invalidCli = await cli(
+        "collect-turn-input",
+        invalid,
+        runtimeCall,
+        boundEnv,
+        bundle.runWithMateSessionCli,
+      );
+      const invalidMcp = await client.callTool({
+        name: "session.collect_turn_input",
+        arguments: invalid,
+      });
+      assert.equal(invalidMcp.isError, true);
+      assert.deepEqual(invalidMcp.structuredContent, invalidCli.value);
+      assert.equal(invalidCli.value.code, "SESSION_INVALID_REQUEST");
+      assert.equal(invalidCli.value.effect, "none");
       const applied = await client.callTool({
         name: "session.collect_turn_input",
         arguments: collect,
@@ -472,6 +494,36 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
       assert.equal(
         sessions.getSession(main.id)?.messages[4]?.text,
         "Collect this",
+      );
+      queue.cancelQueued(target, retained.id);
+      const refused = await client.callTool({
+        name: "session.collect_turn_input",
+        arguments: { ...collect, receiptId: retained.id },
+      });
+      assert.equal(refused.isError, true);
+      const refusal = sessionOperationFailureSchema.parse(
+        refused.structuredContent,
+      );
+      assert.equal(refusal.code, "SESSION_REJECTED");
+      assert.equal(refusal.effect, "none");
+      assert.match(String(refusal.message), /queued receipt/);
+      expireOnCollectedRead = true;
+      const expired = await client.callTool({
+        name: "session.collect_turn_input",
+        arguments: collect,
+      });
+      assert.equal(expired.isError, true);
+      assert.equal(
+        sessionOperationFailureSchema.parse(expired.structuredContent).code,
+        "SESSION_BINDING_INVALID",
+      );
+      assert.doesNotMatch(
+        JSON.stringify(expired.structuredContent),
+        /Collect this/,
+      );
+      assert.equal(
+        queue.getReceiptById(target, pending.id)?.state,
+        "completed",
       );
     } finally {
       await client.close();
@@ -986,6 +1038,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
           turnId: "1",
           messageSeq: 1,
           text: "queued message",
+          changedSinceAcceptance: false,
           sender: { kind: "user" },
           replyTo: null,
           mainConversationFrame: null,

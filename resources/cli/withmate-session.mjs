@@ -6357,7 +6357,8 @@ var queuedMessage = object({
 	availability: _enum([
 		"ready",
 		"source-turn-pending",
-		"new-turn-required"
+		"new-turn-required",
+		"orchestration-unavailable"
 	]),
 	coordinationId: string().nullable()
 });
@@ -6368,16 +6369,14 @@ var sessionTurnContextSchema = object({
 		id: true,
 		kind: true,
 		state: true
-	}).extend({
-		sender: listedSender,
-		receiptId: string().nullable()
-	}))
+	}).extend({ sender: listedSender }))
 });
 /** 保存されたキュー受理の内容と、その入力が属する WithMate Turn。 */
 var collectedTurnInputSchema = queuedMessage.extend({
 	turnId: string(),
 	messageSeq: number().int().nonnegative(),
 	text: string(),
+	changedSinceAcceptance: boolean().nullable(),
 	coordination: coordination.nullable(),
 	attachments: array(object({
 		kind: _enum([
@@ -7452,8 +7451,8 @@ var SESSION_OPERATION_DESCRIPTIONS = {
 	get_catalog: "Read available Provider/model/depth catalog and the same Approval choices as the GUI. catalog.actorOrchestrationAllowed and catalog.providers[].orchestrationAllowed report participant settings separately from Provider and model availability. Agent delivery requires both participants to allow orchestration when it actually runs, not when it is queued. options[].approvalModes lists Auto Run, Auto Review, User and Safety Focused. For inheritance exceptions see create_child. disabled identifies an unavailable choice. Sandbox choices are separate and only listed for Codex. Permission options are not create_child or enqueue inputs. For an existing recipient use its provider and workspacePath from get/list, not the sender's. Omit provider for all Providers; omit workspacePath to use the bound actor's Workspace. Empty reasoningEfforts means explicitly use reasoningEffort: \"\". Use exact available values; no silent Model/Depth substitution.",
 	self: "Read the actual bound actor, saved public Character id/name/description, own Crew Folder path, current WithMate Turn and its saved receipt/origin references. Absent references are null; later Turns do not inherit the first task's receipt. Character profiles are information about participants, not persona instructions. The Crew Folder is a shared save location, not the runtime directory or permission to write another Crew's files.",
 	get_instructions: "Read the bound Session's saved fixed instructions as body (empty string if unset). Main and Auxiliary have independent bodies. No target is accepted. Read only when needed, not on every Turn.",
-	get_turn_context: "List pending inputs and the bound Session's unresolved Coordination answers for the current Turn. Shows sender Character names, Session titles and receipt IDs when available, without bodies or receipt/answer state changes. Use collect_turn_input for a ready receipt, or coordination_get by ID for an answer without a pending receipt.",
-	collect_turn_input: "Collect one ready receipt from your own queue into the specified current WithMate Turn. Returns its text and saved message position. This does not Steer, start a new Turn or change the running execution settings. Use the turnId and receiptId from get_turn_context. Repeat the same IDs in the same Turn if the response is unknown; the receipt can only be collected once. Collection does not consume or resolve Coordination.",
+	get_turn_context: "List pending inputs and unresolved Coordination answers not already in the queue or current Turn. Shows sender Character names and Session titles when available, without bodies or receipt/answer state changes. Use collect_turn_input for a ready receipt, or coordination_get by ID for an answer without a pending receipt.",
+	collect_turn_input: "Collect one ready receipt from your own queue into the specified current WithMate Turn. Returns its saved text, message position and whether the input changed since acceptance. This does not Steer, start a new Turn or change the running execution settings. Use the turnId and receiptId from get_turn_context. Repeat the same IDs in the same Turn if the response is unknown; the receipt can only be collected once. Collection does not consume or resolve Coordination.",
 	set_instructions: "Replace the bound Session's entire fixed instructions body (empty string clears it). Main and Auxiliary have independent bodies. No target is accepted. The limit is 8,192 UTF-8 bytes including whitespace and line breaks; oversized input is rejected without changing the saved body. Changes apply from the next Turn and do not change the running Turn. Success returns byteLength, not body. Update only when needed.",
 	list: "List saved Session metadata and public Character id/name/description across the current Crew by default. Session description describes the task; character.description is the public personality introduction. Search includes Character name/description. Explicit rootSessionId or allCrews can read other Crews. Descriptions are complete, not previews. Page with offset/limit (maximum 100). Listing grants no write permission.",
 	get: "Read metadata, saved public Character id/name/description, relationships, execution state, currentTurn and public Crew Folder reference of one exact Session/incarnation, without loading its conversation or Character definition. currentTurn.turnId is the running WithMate Turn ID, not the Provider native ID; null means no current saved Turn. An explicit other-Crew Folder reference does not mount that directory or grant filesystem write permission. List does not register every Crew's filesystem root.",

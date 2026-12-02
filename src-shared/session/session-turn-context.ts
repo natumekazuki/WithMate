@@ -45,7 +45,12 @@ const queuedMessage = z.object({
   sender,
   replyTo: sessionReplySchema.nullable(),
   mainConversationFrame: mainSessionTargetSchema.nullable(),
-  availability: z.enum(["ready", "source-turn-pending", "new-turn-required"]),
+  availability: z.enum([
+    "ready",
+    "source-turn-pending",
+    "new-turn-required",
+    "orchestration-unavailable",
+  ]),
   coordinationId: z.string().nullable(),
 });
 /** 実行中の Turn に関係する待機項目と回答の一覧。本文は含めない。 */
@@ -54,7 +59,6 @@ export const sessionTurnContextSchema = z.object({
   unresolvedCoordination: z.array(
     coordination.pick({ id: true, kind: true, state: true }).extend({
       sender: listedSender,
-      receiptId: z.string().nullable(),
     }),
   ),
 });
@@ -72,6 +76,7 @@ export const collectedTurnInputSchema = queuedMessage.extend({
   turnId: z.string(),
   messageSeq: z.number().int().nonnegative(),
   text: z.string(),
+  changedSinceAcceptance: z.boolean().nullable(),
   coordination: coordination.nullable(),
   attachments: z.array(
     z.object({

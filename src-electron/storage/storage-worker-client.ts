@@ -7,6 +7,7 @@ import {
   type StorageWorkerRequest,
 } from "./storage-worker-protocol.js";
 import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
+import { QueuedInputPreDispatchError } from "../session/session-runtime-storage-contract.js";
 import {
   createStorageOperationDiagnosticContext,
   emitStorageOperationDiagnostic,
@@ -477,6 +478,9 @@ function rehydrateStorageWorkerError(
   switch (message.code) {
     case "RUNTIME_TURN_INACTIVE":
       error = new RuntimeTurnInactiveError();
+      break;
+    case "QUEUED_INPUT_REJECTED":
+      error = new QueuedInputPreDispatchError(message.message);
       break;
     default:
       return new StorageWorkerRemoteError(

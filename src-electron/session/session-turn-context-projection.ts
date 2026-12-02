@@ -1,8 +1,21 @@
+import { isDeepStrictEqual } from "node:util";
 import type { SessionTurnContext } from "../../src-shared/session/session-turn-context.js";
 import {
   projectSessionInputSender,
+  type SessionTurnQueueCapturedInput,
   type SessionTurnQueueReceipt,
 } from "../../src-shared/session/session-turn-queue.js";
+
+/** 受付原本と現在の本文・添付が異なるかを、原本が残っている場合だけ返す。 */
+export function queuedInputChangedSinceAcceptance(
+  accepted: SessionTurnQueueReceipt["accepted"],
+  current: SessionTurnQueueCapturedInput,
+): boolean | null {
+  return accepted
+    ? accepted.request.userMessage !== current.request.userMessage ||
+        !isDeepStrictEqual(accepted.attachments, current.attachments)
+    : null;
+}
 
 /** 待機項目と回収済み項目で共通のメタデータを返す。 */
 export function projectQueuedTurnContext(
@@ -11,7 +24,8 @@ export function projectQueuedTurnContext(
 ): SessionTurnContext["queuedMessages"][number] {
   const input = receipt.dispatched ?? receipt.captured;
   const { origin, request, retrySource } = input;
-  const sender = projectSessionInputSender(origin);
+  const senderOrigin = receipt.accepted?.origin ?? origin;
+  const sender = projectSessionInputSender(senderOrigin);
   const sourcePending =
     receipt.sourceTurnPhase === "running" ||
     receipt.sourceTurnPhase === "unknown" ||
@@ -26,7 +40,7 @@ export function projectQueuedTurnContext(
         incarnationId: sender.session.incarnationId,
       }),
       ...(sender.session?.kind && { sessionKind: sender.session.kind }),
-      ...(origin?.actorTurnId && { turnId: origin.actorTurnId }),
+      ...(senderOrigin?.actorTurnId && { turnId: senderOrigin.actorTurnId }),
       ...(sender.character && { characterName: sender.character.name }),
     },
     replyTo: request.replyTo ?? null,

@@ -12,7 +12,10 @@ import {
   type SessionTurnContext,
   type SessionTurnContextSummary,
 } from "../../src-shared/session/session-turn-context.js";
-import { projectQueuedTurnContext } from "./session-turn-context-projection.js";
+import {
+  projectQueuedTurnContext,
+  queuedInputChangedSinceAcceptance,
+} from "./session-turn-context-projection.js";
 import type { QueuedRunningInput } from "./session-runtime-storage-contract.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { normalizeSessionTurnClientRequestId } from "../../src-shared/session/runtime-state.js";
@@ -89,6 +92,25 @@ const sourceTurnPhaseSql = `(SELECT CASE WHEN t.phase = 'running' THEN
     AND json_extract(q.accepted_json, '$.origin.actorKind') = 'main')`;
 const eligibleDeliverySql = `(COALESCE(json_extract(q.accepted_json, '$.origin.deliveryTiming'), 'immediate') = 'immediate'
   OR ${sourceTurnPhaseSql} IN ('completed', 'failed', 'canceled'))`;
+const turnContextQueueOwnerSql = `q.incarnation_id = :incarnationId AND
+  ((:kind = 'main' AND q.auxiliary_session_id IS NULL AND q.session_id = :sessionId)
+    OR (:kind = 'auxiliary' AND q.auxiliary_session_id = :sessionId))`;
+const queuedTurnContextSql = `FROM session_turn_queue_v6 q
+  WHERE ${turnContextQueueOwnerSql} AND q.state = 'queued'`;
+const unresolvedTurnContextSql = `FROM coordination_records_v7 c
+  WHERE c.initiator_session_id = :sessionId AND c.initiator_incarnation_id = :incarnationId AND c.initiator_kind = :kind
+    AND c.state IN ('open', 'withdrawn')
+    AND json_extract(c.payload_json, '$.answers[#-1].id') IS NOT NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM session_turn_queue_v6 q
+      WHERE q.id = json_extract(c.payload_json, '$.answers[#-1].receiptId')
+        AND q.state = 'queued' AND ${turnContextQueueOwnerSql}
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM session_turn_queue_v6 q
+      WHERE q.turn_id = :turnId AND q.user_message_seq IS NOT NULL AND ${turnContextQueueOwnerSql}
+        AND json_extract(q.dispatched_json, '$.coordination.answerId') = json_extract(c.payload_json, '$.answers[#-1].id')
+    )`;
 
 /** 保存行から受付を復元し、Auxiliary のときは所属 Main ではなく実際の宛先 ID を返す。 */
 function toReceipt(row: QueueRow): SessionTurnQueueReceipt {
@@ -419,13 +441,19 @@ export class SessionTurnQueueStorageV6 {
   ): SessionTurnContextSummary {
     return this.withOwner(owner, () => {
       assertRuntimeTurnAdmission();
-      return {
-        queuedMessageCount: this.listActive(owner).filter(
-          ({ state }) => state === "queued",
-        ).length,
-        unresolvedCoordinationCount: this.readUnresolvedAnswers(owner, turnId)
-          .length,
-      };
+      const { sessionId, incarnationId, kind } = owner;
+      const counts = this.db
+        .prepare(
+          `SELECT (SELECT count(*) ${queuedTurnContextSql}) AS queuedMessageCount,
+          (SELECT count(*) ${unresolvedTurnContextSql}) AS unresolvedCoordinationCount`,
+        )
+        .get({
+          sessionId,
+          incarnationId,
+          kind,
+          turnId,
+        }) as SessionTurnContextSummary;
+      return { ...counts };
     });
   }
 
@@ -437,22 +465,35 @@ export class SessionTurnQueueStorageV6 {
   ): SessionTurnContext {
     return this.withOwner(owner, () => {
       assertRuntimeTurnAdmission();
-      const pending = this.listActive(owner).filter(
-        ({ state }) => state === "queued",
-      );
+      const { sessionId, incarnationId, kind } = owner;
+      const pending = this.db
+        .prepare(
+          `SELECT q.* ${queuedTurnContextSql} ORDER BY q.queue_position, q.sequence`,
+        )
+        .all({ sessionId, incarnationId, kind }) as QueueRow[];
       let threads: ConversationThreads | undefined;
-      const queuedMessages = pending.map((receipt) => {
+      /** 保存された会話枠が必要なときだけ取得し、一覧の中で使い回す。 */
+      const readThreads = () =>
+        (threads ??= readConversationThreads(this.db, {
+          ...owner,
+          kind: "main",
+        }));
+      const queuedMessages = pending.map((row) => {
+        const receipt = this.toReceipt(row);
+        if (owner.kind === "main")
+          receipt.captured = this.withInheritedFrame(
+            owner,
+            receipt.captured,
+            readThreads,
+          );
         const item = this.projectContextItem(
           owner,
           receipt,
           unreleasedSourceTurnIds,
-          () =>
-            (threads ??= readConversationThreads(this.db, {
-              ...owner,
-              kind: "main",
-            })),
+          readThreads,
         );
-        const title = receipt.captured.origin?.actorSnapshot?.sessionTitle;
+        const title = (receipt.accepted?.origin ?? receipt.captured.origin)
+          ?.actorSnapshot?.sessionTitle;
         return {
           ...item,
           sender: {
@@ -461,54 +502,26 @@ export class SessionTurnQueueStorageV6 {
           },
         };
       });
-      const queuedById = new Map(
-        queuedMessages.map((item) => [item.receiptId, item]),
+      const answers = this.db
+        .prepare(
+          `SELECT c.id, c.state, json_extract(c.payload_json, '$.kind') AS kind,
+          json_extract(c.payload_json, '$.answers[#-1].actor') AS actor
+          ${unresolvedTurnContextSql} ORDER BY c.id`,
+        )
+        .all({ sessionId, incarnationId, kind, turnId }) as (Pick<
+        CoordinationRecord,
+        "id" | "kind" | "state"
+      > & { actor: string })[];
+      const unresolvedCoordination = answers.map(
+        ({ id, kind, state, actor }) => ({
+          id,
+          kind,
+          state,
+          sender: this.readAnswerSender(JSON.parse(actor) as CoordinationActor),
+        }),
       );
-      const unresolvedCoordination = this.readUnresolvedAnswers(
-        owner,
-        turnId,
-      ).map(({ record, answer }) => {
-        const queued = answer.receiptId && queuedById.get(answer.receiptId);
-        return {
-          id: record.id,
-          kind: record.kind,
-          state: record.state,
-          sender: queued ? queued.sender : this.readAnswerSender(answer.actor),
-          receiptId: queued ? queued.receiptId : null,
-        };
-      });
       return { queuedMessages, unresolvedCoordination };
     });
-  }
-
-  /** 起票元の最新回答から、すでにこの Turn の入力にある回答を除く。 */
-  private readUnresolvedAnswers(owner: CoordinationIdentity, turnId: string) {
-    const displayedAnswers = new Set(
-      this.db
-        .prepare(
-          `SELECT json_extract(dispatched_json, '$.coordination.answerId') AS answerId
-       FROM session_turn_queue_v6 WHERE COALESCE(auxiliary_session_id, session_id) = ?
-       AND incarnation_id = ? AND turn_id = ? AND user_message_seq IS NOT NULL`,
-        )
-        .all(owner.sessionId, owner.incarnationId, turnId)
-        .map(({ answerId }) => answerId),
-    );
-    return this.db
-      .prepare(
-        `SELECT payload_json FROM coordination_records_v7 WHERE initiator_session_id = ?
-       AND initiator_kind = ? AND state IN ('open', 'withdrawn')
-       AND initiator_incarnation_id = ?
-       AND json_array_length(payload_json, '$.answers') > 0 ORDER BY id`,
-      )
-      .all(owner.sessionId, owner.kind, owner.incarnationId)
-      .flatMap((row) => {
-        const record = JSON.parse(
-          String(row.payload_json),
-        ) as CoordinationRecord;
-        const answer = record.answers.at(-1);
-        if (!answer || displayedAnswers.has(answer.id)) return [];
-        return [{ record, answer }];
-      });
   }
 
   /** 対応する待機受付がない回答は、回答した Session の保存済み表示名を使う。 */
@@ -579,6 +592,7 @@ export class SessionTurnQueueStorageV6 {
     turnId: string,
     receiptId: string,
   ): CollectedTurnInput | null {
+    assertRuntimeTurnAdmission();
     const receipt = this.getReceiptById(owner, receiptId);
     if (
       receipt?.state !== "completed" ||
@@ -589,11 +603,23 @@ export class SessionTurnQueueStorageV6 {
     )
       return null;
     const notice = readCoordinationNotification(receipt.dispatched);
+    const item = projectQueuedTurnContext(receipt);
     return {
-      ...this.projectContextItem(owner, receipt),
+      ...item,
+      mainConversationFrame:
+        owner.kind === "main"
+          ? (savedMessageConversationFrame(
+              readConversationThreads(this.db, { ...owner, kind: "main" }),
+              receipt.userMessageSeq,
+            ) ?? null)
+          : item.mainConversationFrame,
       turnId,
       messageSeq: receipt.userMessageSeq,
       text: receipt.dispatched.request.userMessage,
+      changedSinceAcceptance: queuedInputChangedSinceAcceptance(
+        receipt.accepted,
+        receipt.captured,
+      ),
       attachments: receipt.dispatched.attachments.map(
         ({ kind, absolutePath, displayPath }) => ({
           kind,

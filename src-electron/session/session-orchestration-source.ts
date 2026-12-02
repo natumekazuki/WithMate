@@ -7,6 +7,11 @@ import type {
   SessionTurnQueueReceipt,
 } from "../../src-shared/session/session-turn-queue.js";
 import { ProviderOrchestrationDeniedError } from "../settings/provider-orchestration.js";
+import type { SessionTurnContext } from "../../src-shared/session/session-turn-context.js";
+import {
+  getProviderAppSettings,
+  type AppSettings,
+} from "../../src-shared/settings/provider-settings-state.js";
 
 /** 実行直前の判定に必要な、保存済み入力の起点。 */
 export type SessionOrchestrationSource =
@@ -21,6 +26,43 @@ type OrchestrationSourceReads = {
   /** この宛先の同一世代に属する再試行元の受付を ID で読み取る。 */
   readRetryReceipt(id: string): Promise<SessionTurnQueueReceipt | null>;
 };
+
+/** 参加できない送信元・宛先の通常メッセージを、本文を読まず一覧上で区別する。 */
+export async function markTurnContextOrchestrationAvailability(
+  context: SessionTurnContext,
+  target: CoordinationIdentity,
+  readProvider: OrchestrationSourceReads["readProvider"],
+  readSettings: () => AppSettings | Promise<AppSettings>,
+): Promise<void> {
+  const candidates = context.queuedMessages.filter(
+    (item) =>
+      item.availability === "ready" &&
+      item.coordinationId === null &&
+      item.sender.kind === "agent",
+  );
+  if (!candidates.length) return;
+  const [recipient, settings] = await Promise.all([
+    readProvider(target),
+    readSettings(),
+  ]);
+  const recipientAllowed =
+    recipient &&
+    getProviderAppSettings(settings, recipient).orchestrationAllowed;
+  await Promise.all(
+    candidates.map(async (item) => {
+      const { sessionKind, sessionId, incarnationId } = item.sender;
+      const source =
+        recipientAllowed && sessionKind && sessionId && incarnationId
+          ? await readProvider({ kind: sessionKind, sessionId, incarnationId })
+          : null;
+      if (
+        !source ||
+        !getProviderAppSettings(settings, source).orchestrationAllowed
+      )
+        item.availability = "orchestration-unavailable";
+    }),
+  );
+}
 
 /** 本文や GUI の操作主体ではなく、固定された配送・再試行の来歴から参加元を特定する。 */
 export async function resolveSessionOrchestrationSource(

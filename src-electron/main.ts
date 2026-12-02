@@ -277,7 +277,10 @@ import {
 } from "../src-shared/settings/provider-settings-state.js";
 import type { CoordinationIdentity } from "../src-shared/coordination/coordination-contract.js";
 import { assertProviderOrchestrationAllowed } from "./settings/provider-orchestration.js";
-import { resolveSessionOrchestrationSource } from "./session/session-orchestration-source.js";
+import {
+  markTurnContextOrchestrationAvailability,
+  resolveSessionOrchestrationSource,
+} from "./session/session-orchestration-source.js";
 import { assertModelEnabled } from "../src-shared/settings/model-availability.js";
 import { resolveWorkspaceDirectoryValidationMessage } from "../src-shared/window/workspace-directory-validation.js";
 import type { ChatLayoutPreferenceUpdate } from "../src-shared/settings/chat-layout-preference.js";
@@ -1576,23 +1579,36 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         actor.kind === "main"
           ? requireSessionRuntimeService()
           : requireAuxiliarySessionRuntimeService();
+      /** 保存や再照会の前後で、別の Turn に切り替わっていないことを確認する。 */
+      const assertCollectionCurrent = () => {
+        assertCurrent();
+        assertPersistentStoreOwnerIsActive(owner, "Turn input collection");
+        if (getLiveSessionRun(actor.id)?.sessionTurnId !== turnId)
+          throw new SessionManagementError(
+            "SESSION_TURN_UNAVAILABLE",
+            "The selected WithMate Turn is no longer active.",
+          );
+      };
       await requireMainSessionTurnQueueService().collectQueuedInput(
         target,
         receiptId,
         turnId,
         (receipt, unreleased) =>
-          runtime.collectQueuedSessionInput(receipt, turnId, unreleased, () => {
-            assertCurrent();
-            assertPersistentStoreOwnerIsActive(owner, "Turn input collection");
-          }),
+          runtime.collectQueuedSessionInput(
+            receipt,
+            turnId,
+            unreleased,
+            assertCollectionCurrent,
+          ),
       );
-      assertPersistentStoreOwnerIsActive(owner, "Turn input collection");
+      assertCollectionCurrent();
       const result =
         await owner.storageWorker.stores.queue.readCollectedTurnInput(
           target,
           turnId,
           receiptId,
         );
+      assertCollectionCurrent();
       if (!result)
         throw new Error(
           "The saved Turn input collection could not be confirmed.",
@@ -2407,6 +2423,13 @@ async function readSessionTurnContext(
   const queue = requireTurnContextQueue(owner);
   const unreleased = sessionRuntimeService?.getUnreleasedTurnIds() ?? [];
   const context = await queue.readTurnContext(target, turnId, unreleased);
+  assertCurrent();
+  await markTurnContextOrchestrationAvailability(
+    context,
+    target,
+    readOrchestrationProvider,
+    () => owner.appSettingsStorage.getSettings(),
+  );
   assertCurrent();
   assertPersistentStoreOwnerIsActive(owner, "Turn context");
   return context;

@@ -7,6 +7,7 @@ import type {
 } from "../../src-shared/session/session-turn-queue.js";
 import { ProviderOrchestrationDeniedError } from "../settings/provider-orchestration.js";
 import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
+import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
 
 /** 通常 Turn の送出側で確定した完了・失敗・取消と、必要な説明。 */
 export type SessionTurnQueueDispatchResult = {
@@ -68,7 +69,7 @@ export type SessionTurnQueueServiceDeps = {
 };
 
 /** プロバイダーへ入力が渡る前に失敗し、取得済みの入力枠を戻せることを表す。 */
-export class QueuedInputPreDispatchError extends Error {}
+export { QueuedInputPreDispatchError };
 /** 受付が確定済みでも、ランタイム側の回復が必要であることを表す。 */
 export class QueuedInputRuntimeRecoveryError extends Error {}
 
@@ -377,26 +378,34 @@ export class SessionTurnQueueService {
       unreleased: readonly string[],
     ) => Promise<void>,
   ): Promise<void> {
-    this.requireAccepting();
     return this.track(
       this.withLock(owner.sessionId, async () => {
-        this.requireAccepting();
-        const receipt = await this.deps.store.getReceiptById(owner, id);
-        if (
-          receipt?.state === "completed" &&
-          receipt.turnId === turnId &&
-          receipt.inputTurnId === collectedInputQueueId(turnId)
-        )
-          return;
-        this.assertNotEditing(owner, id);
-        if (
-          !receipt ||
-          receipt.state !== "queued" ||
-          receipt.captured.retrySource
-        )
-          throw new Error(
-            "The queued input is no longer available for collection.",
-          );
+        let receipt;
+        try {
+          this.requireAccepting();
+          receipt = await this.deps.store.getReceiptById(owner, id);
+          if (
+            receipt?.state === "completed" &&
+            receipt.turnId === turnId &&
+            receipt.inputTurnId === collectedInputQueueId(turnId)
+          )
+            return;
+          if (
+            this.edits.get(owner.sessionId)?.incarnationId ===
+            owner.incarnationId
+          )
+            throw new Error("The queue is held for editing.");
+          if (
+            !receipt ||
+            receipt.state !== "queued" ||
+            receipt.captured.retrySource
+          )
+            throw new Error(
+              "The queued input is no longer available for collection.",
+            );
+        } catch (error) {
+          throw new QueuedInputPreDispatchError(error);
+        }
         await append(receipt, this.deps.getUnreleasedSourceTurnIds?.() ?? []);
         this.notify(receipt);
       }),

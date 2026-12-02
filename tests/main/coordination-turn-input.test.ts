@@ -16,6 +16,13 @@ import {
 } from "../../src-electron/session/session-turn-queue-service.js";
 import { SessionRuntimeService } from "../../src-electron/session/session-runtime-service.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
+import { readConversationThreads } from "../../src-electron/storage/conversation-threads.js";
+import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import {
+  RuntimeTurnInactiveError,
+  runWithRuntimeTurnAdmission,
+} from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
+import { markTurnContextOrchestrationAvailability } from "../../src-electron/session/session-orchestration-source.js";
 import { sessionSummaryToSession } from "../../src-electron/session/session-summary-adapter.js";
 import { composeProviderPrompt } from "../../src-electron/providers/provider-prompt.js";
 import type { ProviderCodingAdapter } from "../../src-electron/providers/provider-runtime.js";
@@ -96,7 +103,7 @@ test("Turn context leaves answers unread until individually collected or read", 
     );
   assert.deepEqual(f.queue.readTurnContextSummary(actor, actor.turnId), {
     queuedMessageCount: 2,
-    unresolvedCoordinationCount: 2,
+    unresolvedCoordinationCount: 1,
   });
   assert.equal(read().answers[0]?.acquiredAt, undefined);
   const context = f.queue.readTurnContext(actor, actor.turnId);
@@ -110,26 +117,15 @@ test("Turn context leaves answers unread until individually collected or read", 
       [delayed.id, "source-turn-pending"],
     ],
   );
-  assert.deepEqual(
-    context.unresolvedCoordination.find(({ id }) => id === consultation.id),
-    {
-      id: consultation.id,
-      kind: "blocker",
-      state: "open",
-      sender: { kind: "user" },
-      receiptId: receipt.id,
-    },
-  );
-  assert.deepEqual(
-    context.unresolvedCoordination.find(({ id }) => id === standalone.id),
+  assert.deepEqual(context.unresolvedCoordination, [
     {
       id: standalone.id,
       kind: "blocker",
       state: "open",
       sender: { kind: "user" },
-      receiptId: null,
     },
-  );
+  ]);
+  assert.equal(context.queuedMessages[0]?.coordinationId, consultation.id);
   assert.ok(context.queuedMessages.every((item) => !("text" in item)));
   assert.equal(read().answers[0]?.acquiredAt, undefined);
   const detail = savedRecord(
@@ -192,9 +188,180 @@ test("Turn context leaves answers unread until individually collected or read", 
       .unresolvedCoordination.map(({ id }) => id),
     [standalone.id],
   );
+  assert.deepEqual(f.queue.readTurnContextSummary(actor, actor.turnId), {
+    queuedMessageCount: 1,
+    unresolvedCoordinationCount: 1,
+  });
   assert.ok(read().answers[0]?.acquiredAt);
   assert.equal(read().answers[0]?.consumedByOperationId, undefined);
   assert.equal(read().state, "open");
+
+  const worker = createV6StorageWorkerBundle({
+    dbPath: f.filename,
+    userDataPath: f.directory,
+  });
+  try {
+    const state = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT);
+    const replay = runWithRuntimeTurnAdmission({ state }, () =>
+      worker.stores.queue.readCollectedTurnInput(
+        actor,
+        actor.turnId,
+        receipt.id,
+      ),
+    );
+    Atomics.store(new Int32Array(state), 0, 1);
+    await assert.rejects(replay, RuntimeTurnInactiveError);
+    assert.deepEqual(
+      await worker.stores.queue.readCollectedTurnInput(
+        actor,
+        actor.turnId,
+        receipt.id,
+      ),
+      collected,
+    );
+    await assert.rejects(
+      worker.stores.session.appendSessionSteer({
+        ...actor,
+        turnId: Number(actor.turnId),
+        expectedMessageCount: 2,
+        updatedAt: "refused",
+        userMessage: { role: "user", text: body.request.userMessage },
+        queuedInput: {
+          queueId: delayed.id,
+          inputTurnId: collectedInputQueueId(actor.turnId),
+          collection: { unreleasedSourceTurnIds: [] },
+        },
+      }),
+      (error) =>
+        error instanceof QueuedInputPreDispatchError &&
+        /sender Turn/.test(error.message),
+    );
+    assert.equal(f.queue.getReceiptById(actor, delayed.id)?.state, "queued");
+  } finally {
+    await worker.client.close();
+  }
+});
+
+/** 回収結果の所属は一覧時の予約枠ではなく、実際に保存した追加入力の所属と一致する。 */
+test("collected GUI input and an answer to an earlier Turn retain their saved frames", async (t) => {
+  const f = await openFixture();
+  /** 一時 SQLite を閉じて検証データを片付ける。 */
+  t.after(() => f.dispose());
+  const session = f.newSession("owner", {
+    sessionRole: "overall-coordinator",
+    rootSessionId: "owner",
+  });
+  const owner = mainIdentity(session);
+  const child = mainIdentity(
+    f.newSession("child", {
+      sessionRole: "executor",
+      rootSessionId: session.id,
+      parentSessionId: session.id,
+      createdBySessionId: session.id,
+    }),
+  );
+  const origin = {
+    kind: "gui" as const,
+    operation: "send" as const,
+    targetSessionId: session.id,
+    targetIncarnationId: owner.incarnationId,
+  };
+  const initial = f.input(session);
+  const first = f.begin(session, {
+    ...initial,
+    origin,
+    request: {
+      ...initial.request,
+      submitSource: "composer",
+      mainConversationFrame: child,
+    },
+  });
+  const consultation = f.ask(first);
+  f.queue.settle(
+    owner,
+    f.queue.getReceipt(owner, initial.request.clientRequestId!)!.id,
+    "completed",
+  );
+  f.db
+    .prepare("UPDATE session_turns_v6 SET phase='completed' WHERE id=?")
+    .run(first.turnId);
+  const current = f.begin(session);
+  const { receipt: answer } = f.answer(consultation.id, owner, session);
+  const original = f.input(session, randomUUID(), "Unedited content");
+  const report = f.queue.enqueue(owner, {
+    ...original,
+    origin,
+    request: {
+      ...original.request,
+      submitSource: "composer",
+      mainConversationFrame: child,
+    },
+  });
+  f.queue.updateQueued(owner, report.id, {
+    userMessage: "Edited content",
+    attachments: [],
+  });
+
+  /** 本文と受理を追加入力の保存と同じ SQLite トランザクションで確定する。 */
+  const collect = (
+    receiptId: string,
+    text: string,
+    expectedMessageCount: number,
+  ) => {
+    f.sessions.appendSessionSteer({
+      ...owner,
+      turnId: Number(current.turnId),
+      expectedMessageCount,
+      updatedAt: "collected",
+      userMessage: { role: "user", text },
+      queuedInput: {
+        queueId: receiptId,
+        inputTurnId: collectedInputQueueId(current.turnId),
+        collection: { unreleasedSourceTurnIds: [] },
+      },
+    });
+    return f.queue.readCollectedTurnInput(owner, current.turnId, receiptId);
+  };
+  const answerResult = collect(answer.id, "Proceed", 2);
+  const reportResult = collect(report.id, "Edited content", 3);
+  assert.deepEqual(answerResult?.mainConversationFrame, child);
+  assert.equal(reportResult?.mainConversationFrame, null);
+  assert.deepEqual(reportResult?.sender, { kind: "user" });
+  assert.equal(reportResult?.text, "Edited content");
+  assert.equal(reportResult?.changedSinceAcceptance, true);
+  assert.equal(answerResult?.changedSinceAcceptance, false);
+  assert.doesNotMatch(JSON.stringify(reportResult), /Unedited content/);
+  assert.deepEqual(
+    f.queue.readCollectedTurnInput(owner, current.turnId, report.id),
+    reportResult,
+  );
+  const threads = readConversationThreads(f.db, owner);
+  assert.deepEqual(threads.children[0]?.messageIndexes, [0, 2]);
+  assert.deepEqual(threads.initialMessageIndexes, [1, 3]);
+  assert.deepEqual(f.queue.readTurnContextSummary(owner, current.turnId), {
+    queuedMessageCount: 0,
+    unresolvedCoordinationCount: 0,
+  });
+  f.queue.settle(
+    owner,
+    f.queue.listActive(owner).find(({ turnId }) => turnId === current.turnId)!
+      .id,
+    "completed",
+  );
+  f.db
+    .prepare("UPDATE session_turns_v6 SET phase='completed' WHERE id=?")
+    .run(current.turnId);
+  const next = f.begin(session);
+  assert.deepEqual(f.queue.readTurnContextSummary(owner, next.turnId), {
+    queuedMessageCount: 0,
+    unresolvedCoordinationCount: 1,
+  });
+  assert.deepEqual(
+    f.queue
+      .readTurnContext(owner, next.turnId)
+      .unresolvedCoordination.map(({ id }) => id),
+    [consultation.id],
+  );
 });
 /** 保存済み Main の識別子と現在の世代から、厳密な宛先参照を作る。 */
 const mainIdentity = (session: Session) => ({
@@ -264,9 +431,11 @@ async function openFixture() {
     queue.enqueue(owner, captured);
     const receipt = queue.claimNext(owner)!;
     const options = captured.request.executionOptions;
+    const messageCount =
+      sessions.getSessionMetadata(session.id)?.messageCount ?? 0;
     const started = sessions.appendRunningTurnStart({
       ...owner,
-      expectedMessageCount: 0,
+      expectedMessageCount: messageCount,
       userMessage: { role: "user", text: captured.request.userMessage },
       updatedAt: "start",
       queuedTurn: {
@@ -274,7 +443,7 @@ async function openFixture() {
         turn: {
           sessionId: session.id,
           phase: "running",
-          userMessageSeq: 0,
+          userMessageSeq: messageCount,
           provider: session.provider,
           model: options.model,
           reasoningEffort: options.reasoningEffort,
@@ -532,7 +701,6 @@ test("Coordination input follows the original exact Turn", async () => {
       .unresolvedCoordination.find(({ id }) => id === sent.record.id);
     assert.equal(interrupted?.sender.sessionTitle, parent.taskTitle);
     assert.equal(interrupted?.sender.sessionId, parent.id);
-    assert.equal(interrupted?.receiptId, null);
     assert.throws(
       () =>
         f.coordination.execute({
@@ -1080,6 +1248,20 @@ test("GUI Coordination replies retain original thread and accepted text through 
             ...original,
             orchestrationAllowed: false,
           };
+          const context = f.queue.readTurnContext(owner, turnId);
+          await markTurnContextOrchestrationAvailability(
+            context,
+            owner,
+            async ({ sessionId }) =>
+              sessionId === session.id ? session.provider : "claude",
+            async () => settings,
+          );
+          assert.equal(
+            context.queuedMessages.find(
+              ({ receiptId }) => receiptId === collectable.id,
+            )?.availability,
+            "orchestration-unavailable",
+          );
           await assert.rejects(
             runtime.collectQueuedSessionInput(
               collectable,
@@ -1091,8 +1273,9 @@ test("GUI Coordination replies retain original thread and accepted text through 
           );
           settings.codingProviderSettings[provider] = original;
         }
-        for (let retry = 0; retry < 2; retry++) {
-          await service.collectQueuedInput(
+        /** キューの実回収を、本文を追記する実行中ランタイムにつなぐ。 */
+        const collectInput = () =>
+          service!.collectQueuedInput(
             owner,
             collectable.id,
             turnId,
@@ -1104,7 +1287,20 @@ test("GUI Coordination replies retain original thread and accepted text through 
                 () => {},
               ),
           );
-        }
+        await service.beginQueuedEdit(owner, retained.id, async () => {});
+        assert.equal(
+          f.queue.readTurnContext(owner, turnId).queuedMessages.length,
+          2,
+        );
+        await assert.rejects(collectInput(), {
+          name: "Error",
+          message: "The queue is held for editing.",
+        });
+        await service.cancelQueuedEdit(owner, retained.id);
+        await collectInput();
+        await service.beginQueuedEdit(owner, retained.id, async () => {});
+        await collectInput();
+        await service.cancelQueuedEdit(owner, retained.id);
         assert.deepEqual(sent, []);
         assert.equal(
           f.queue.getReceiptById(owner, retained.id)?.state,
