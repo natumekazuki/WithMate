@@ -674,7 +674,7 @@ it("GUI Cancel IPC leaves the next Main and Auxiliary turns and their requests i
 
 // @test-value v2
 // kind = "contract"
-// claim = "Copilot/OpenCodeの明示Userと既定Off、ネイティブは従来の手動要求を維持し、仲介選択時は適格な実要求だけを設定先へ渡し、経路不成立は公開せず不許可とする"
+// claim = "Copilot/OpenCode/Antigravityの明示Userと既定Off、ネイティブは従来の手動要求を維持し、仲介選択時は適格な実要求だけを設定先へ渡し、経路不成立は公開せず不許可とする"
 // oracle = { type = "contract", ref = "docs/design/withmate-auto-review.md#設定と適用範囲" }
 // fault = "旧Userを明示Userと誤る、明示Auto ReviewのOff・設定先不成立を手動に落とす、または実際の判断元をProviderへ渡さない"
 // observable = "Provider callbackに返った決定とsource、公開・通知、設定先に渡すbinding、審査会話の開閉と元Turn・実引数"
@@ -694,7 +694,7 @@ it(
       model: "reviewer",
       reasoningEffort: "high",
     } as const;
-    const cases = (["copilot", "opencode"] as const).flatMap(
+    const cases = (["copilot", "opencode", "antigravity"] as const).flatMap(
       (provider) =>
         [
           [provider, "legacy", true, true, "pass", "reviewer"],
@@ -4646,9 +4646,9 @@ describe("SessionRuntimeService", () => {
 
   // @test-value v2
   // kind = "contract"
-  // claim = "Antigravityの追加入力も捕捉したactive turnだけへ一度送信され、確定user本文をterminal保存へ維持する"
+  // claim = "Antigravityの追加入力を同じ実行中Turnへ一度だけ送り、送達を待つ間は承認要求を審査でき、確定した本文を終端保存に残す"
   // oracle = { type = "contract", ref = "Issue #987; docs/design/session-run-lifecycle.md" }
-  // fault = "追加入力を新turnへ送る、重複送信する、またはterminalが受理済み本文を上書きする"
+  // fault = "追加入力を重複送信する、プロバイダーの応答を待つ間も審査を止める、または終端保存が受理済み本文を上書きする"
   // observable = "adapter steer要求と回数、公開API結果、保存済みmessage列、重複要求のreject"
   // observation_boundary = "public-boundary"
   // scope = "SessionRuntimeService Antigravity steer admission and terminal persistence"
@@ -4656,8 +4656,11 @@ describe("SessionRuntimeService", () => {
   // impact = "入力が別作業へ適用されるか受理済み会話を失う"
   // distinction = "adapter単体testではruntime排他とterminal保存の競合を検出しない"
   // @end-test-value
-  /** Antigravity の Steer を元の Turn に一度だけ配信し、確定した追加入力を終端保存に残す。 */
-  it("Antigravity steerは同turnへ一度送りterminalに受理済み入力を残す", async () => {
+  /** Steer の送達待ちでも審査根拠を取得でき、確定した追加入力を同じ Turn の終端保存に残す。 */
+  it("Antigravity Steer keeps approval available while awaiting the provider", async () => {
+    const approvalReviewInputs = new ApprovalReviewInputFence();
+    let captureApprovalInput: (() => () => boolean) | undefined;
+    let reviewIsCurrent: (() => boolean) | undefined;
     let stored = createSession({
       threadId: "thread-existing",
       provider: "antigravity",
@@ -4696,6 +4699,7 @@ describe("SessionRuntimeService", () => {
       invalidateAllSessionThreads: async () => {},
       /** 入力可能なネイティブ Turn をライブ値に公開し、Steer の ACK と競合できるよう終端を待機する。 */
       runSessionTurn: async (input, progress) => {
+        captureApprovalInput = input.captureApprovalInput;
         await emitTestProgress(progress, {
           ...createLiveRunState(),
           sessionId: input.session.id,
@@ -4711,12 +4715,14 @@ describe("SessionRuntimeService", () => {
       },
       /** 実送信した追加入力を記録し、ACK を後から解放して同じネイティブ Turn を返す。 */
       steerSessionTurn: async (input) => {
+        reviewIsCurrent = captureApprovalInput?.();
         sent.push(input);
         await inputEnd;
         return { turnId: input.expectedTurnId };
       },
     };
     const service = createTestRuntime({
+      approvalReviewInputs,
       /** 未確認と確認済みの追加入力を比較するため、最新の保存 Session を返す。 */
       getSession: () => stored,
       /** pending・confirmed の追加入力および終端保存をメモリに保持する。 */
@@ -4781,11 +4787,14 @@ describe("SessionRuntimeService", () => {
       }),
       /no longer accepts input/,
     );
+    const priorReviewIsCurrent = captureApprovalInput?.();
     const steer = service.steerSessionTurn(stored.id, {
       expectedTurnId: "turn-one",
       userMessage: "additional",
     });
     await waitForCondition(() => sent.length === 1, "input dispatched");
+    assert.equal(priorReviewIsCurrent?.(), false);
+    assert.equal(reviewIsCurrent?.(), true);
     await assert.rejects(
       service.steerSessionTurn(stored.id, {
         expectedTurnId: "turn-one",
@@ -4796,6 +4805,7 @@ describe("SessionRuntimeService", () => {
     finishTurn();
     finishInput();
     assert.deepEqual(await steer, { turnId: "turn-one" });
+    assert.equal(reviewIsCurrent?.(), false);
     const completed = await turn;
     assert.deepEqual(
       completed.messages.map((message) => message.text),

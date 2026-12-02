@@ -25,6 +25,7 @@ import {
 } from "../../src-shared/session/runtime-state.js";
 import { placeElicitationRecords } from "../../src-shared/session/question-placement.js";
 import {
+  usesWithMateAutoReview,
   validateSessionExecutionOptions,
   type SessionExecutionOptions,
 } from "../../src-shared/session/session-execution-options.js";
@@ -89,13 +90,13 @@ import type { SessionTurnTerminalCommit } from "./session-turn-terminal-commit.j
 import { DEFAULT_PROVIDER_CANCEL_GRACE_MS } from "./session-run-timeouts.js";
 import { applyProviderProgressChanges } from "../providers/provider-progress.js";
 import { questionAnswerHistory } from "./question-answer-history.js";
-import { supportsWithMateAutoReview } from "../../src-shared/settings/withmate-auto-review.js";
 import {
   assertProviderOrchestrationAllowed,
   ProviderOrchestrationDeniedError,
 } from "../settings/provider-orchestration.js";
 import type { SessionOrchestrationSource } from "./session-orchestration-source.js";
 import type {
+  ApprovalReviewInputFence,
   PendingApprovalReview,
   StartWithMateApprovalReview,
   WithMateApprovalReviewTurn,
@@ -244,8 +245,8 @@ export type SessionRuntimeServiceDeps = {
     onDecisionSource?: ApprovalDecisionSourceObserver,
   ): Promise<LiveApprovalDecision> | LiveApprovalDecision;
   startWithMateApprovalReview?: StartWithMateApprovalReview;
-  /** Provider が GUI の待機列に入る前に入力の現在性を捕捉する。 */
-  captureApprovalInput?: () => () => boolean;
+  /** 追加入力の保存と、Provider 承認要求の根拠の取得に同じ境界を使う。 */
+  approvalReviewInputs?: ApprovalReviewInputFence;
   /** Provider が求めた追加入力への回答を、要求の取消シグナルとともに待つ。 */
   waitForElicitationResponse(
     sessionId: string,
@@ -1298,7 +1299,7 @@ export class SessionRuntimeService {
       }
     };
     let dispatched = false;
-    // 同期的に動く依存処理も含め、準備を始める前に入力を登録する。
+    /** 同期的に動く依存処理も含め、準備を始める前に入力を登録する。 */
     const operation = Promise.resolve()
       .then(async () => {
         const reference = queued
@@ -1391,15 +1392,20 @@ export class SessionRuntimeService {
           throw new Error("Durable Session input storage is unavailable.");
         this.dispatchedSessionInputs.add(sessionId);
         let inputSeq: number | undefined;
+        /** 保存中だけ審査の根拠を無効にし、プロバイダーの応答は境界の外で待つ。 */
+        const persistInput = <T>(save: () => Promise<T>) =>
+          this.deps.approvalReviewInputs?.during(save) ?? save();
         try {
           if (direct)
-            inputSeq = await direct.begin(
-              request.userMessage.trim(),
-              request.expectedTurnId,
-              preview.attachments,
-              parent?.origin,
-              questionRequestId,
-              replyTo,
+            inputSeq = await persistInput(() =>
+              direct.begin(
+                request.userMessage.trim(),
+                request.expectedTurnId,
+                preview.attachments,
+                parent?.origin,
+                questionRequestId,
+                replyTo,
+              ),
             );
           if (parent) parent.messageSeq = inputSeq ?? null;
           if (parent) {
@@ -1459,13 +1465,15 @@ export class SessionRuntimeService {
               "The selected turn ended before input could be saved.",
             );
           if (direct && inputSeq !== undefined)
-            await direct.settle(inputSeq, "confirmed");
+            await persistInput(() => direct.settle(inputSeq!, "confirmed"));
           else
-            await appendInput(
-              queued ? request.userMessage : request.userMessage.trim(),
-              queued,
-              request.expectedTurnId,
-              replyTo,
+            await persistInput(() =>
+              appendInput(
+                queued ? request.userMessage : request.userMessage.trim(),
+                queued,
+                request.expectedTurnId,
+                replyTo,
+              ),
             );
           return result;
         } catch (error) {
@@ -1475,7 +1483,9 @@ export class SessionRuntimeService {
           // キューから明示的に Steer した入力は別 Turn に振り替えない。
           if (parent && notSent) parent.dispatched = false;
           if (direct && inputSeq !== undefined)
-            await direct.settle(inputSeq, notSent ? "not-sent" : "unknown");
+            await persistInput(() =>
+              direct.settle(inputSeq!, notSent ? "not-sent" : "unknown"),
+            );
           if (automaticCoordination && notSent)
             throw preflightError(
               error instanceof Error
@@ -2253,6 +2263,7 @@ export class SessionRuntimeService {
     /** 固定した実行条件を Provider に渡し、終端へ進む前に送出済みの入力と対象の回答を回収する。 */
     const runProviderTurn = async (turnSession: Session) => {
       throwIfRunCanceled(runAbortController.signal);
+      const approvalReviewInputs = this.deps.approvalReviewInputs;
       const elicitationResponses: Promise<LiveElicitationResponse>[] = [];
       const pendingQuestionAnswers = new Map<
         string,
@@ -2359,7 +2370,9 @@ export class SessionRuntimeService {
           /** Provider の応答後も後片付けが続く場合は、実行枠をその完了まで保持する。 */
           onCleanupPending: (completion) =>
             this.trackTerminatingSessionRun(sessionId, completion),
-          captureApprovalInput: this.deps.captureApprovalInput,
+          captureApprovalInput: approvalReviewInputs
+            ? () => approvalReviewInputs.capture()
+            : undefined,
           /** 承認位置を固定し、拒否・通常待機・仲介レビューを実行時の承認設定に基づいて振り分ける。 */
           onApprovalRequest: (
             approvalRequest,
@@ -2385,13 +2398,13 @@ export class SessionRuntimeService {
                 0,
             };
             const selection = appSettings.withMateAutoReview;
-            const useReview =
-              executionOptions.approvalMode === "on-request" &&
-              supportsWithMateAutoReview(effectiveTurnSession.provider) &&
-              (executionOptions.withMateReviewerExplicit
-                ? executionOptions.codexReviewer === "auto-review"
-                : !!selection);
-            if (!useReview)
+            if (
+              !usesWithMateAutoReview(
+                effectiveTurnSession.provider,
+                executionOptions,
+                selection,
+              )
+            )
               return this.deps.waitForApprovalDecision(
                 sessionId,
                 request,
