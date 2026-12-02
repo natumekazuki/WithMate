@@ -72,6 +72,7 @@ export type LocalPrStore = {
     repositoryId: string,
     expectedRevision: number,
     change: LocalPrChange,
+    finishingMerge?: boolean,
   ): Promise<boolean>;
   /** 指定された会話の表示範囲に属する操作の結果だけを返す。 */
   readLocalPrChatLinks(request: LocalPrChatRead): Promise<LocalPrChatLink[]>;
@@ -207,6 +208,7 @@ export class LocalPrStorage {
     repositoryId: string,
     expectedRevision: number,
     change: LocalPrChange,
+    finishingMerge = false,
   ): boolean {
     return this.transaction(() => {
       const id = change.summary.id;
@@ -257,7 +259,12 @@ export class LocalPrStorage {
           .run(repositoryId, id, change.deleteDraft);
       }
       if (change.chatSource)
-        this.insertChatLink(repositoryId, change.summary, change.chatSource);
+        this.insertChatLink(
+          repositoryId,
+          change.summary,
+          change.chatSource,
+          finishingMerge,
+        );
       return true;
     });
   }
@@ -292,17 +299,19 @@ export class LocalPrStorage {
       ) as LocalPrChatLink[];
   }
 
-  /** 既存の PR 保存トランザクション内で、確定する操作とその実行元を結び付ける。 */
+  /** Git 成功後のマージ確定だけは、削除済みの Turn にリンクを作らず PR を保存する。 */
   private insertChatLink(
     repositoryId: string,
     summary: LocalPrSummary,
     source: LocalPrChatSource,
+    finishingMerge = false,
   ): void {
     this.db
       .prepare(
         `
       INSERT INTO local_pr_chat_links_v7 (repository_id, pr_id, session_id, incarnation_id, turn_id, title, action)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      SELECT ?, ?, ?, ?, ?, ?, ?
+      WHERE ? = 0 OR EXISTS (SELECT 1 FROM session_turns_v6 WHERE id = ?)
     `,
       )
       .run(
@@ -313,6 +322,8 @@ export class LocalPrStorage {
         source.turnId,
         summary.title,
         source.action,
+        Number(finishingMerge),
+        source.turnId,
       );
   }
 

@@ -40,7 +40,7 @@ export const CREATE_LOCAL_PR_SCHEMA_SQL = `
     incarnation_id TEXT NOT NULL,
     turn_id INTEGER NOT NULL,
     title TEXT NOT NULL,
-    action TEXT NOT NULL CHECK(action IN ('created','resubmitted','commented','replied','merged','closed')),
+    action TEXT NOT NULL CHECK(action IN ('created','resubmitted','description_updated','commented','replied','merged','closed')),
     FOREIGN KEY (repository_id, pr_id) REFERENCES local_prs_v7(repository_id, id) ON DELETE CASCADE,
     FOREIGN KEY (turn_id) REFERENCES session_turns_v6(id) ON DELETE CASCADE
   ) STRICT;

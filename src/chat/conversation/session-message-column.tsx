@@ -808,7 +808,7 @@ export function SessionMessageColumn({
     suppliedSavedReplySourceIndexes ??
       suppliedMessages.map((message) => message.historyIndex),
     sentTurnId,
-    isContentActive && artifactDetailsEnabled,
+    artifactDetailsEnabled,
   );
   const issuedWithoutReceipt = issued.items.filter(
     (record) =>

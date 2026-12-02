@@ -3,10 +3,12 @@ import type { LocalPrChatLink } from "../../../src-shared/local-pr/local-pr-chat
 import { getWithMateApi } from "../../app/renderer-withmate-api.js";
 import { LocalPrIcon } from "../../local-pr/LocalPrIcon.js";
 import { ErrorDetailsButton } from "../../ui/error-details.js";
+import { ComposerIcon } from "../composer/composer-icon.js";
 
 const actions = {
   created: "Created",
   resubmitted: "Resubmitted",
+  description_updated: "Description Updated",
   commented: "Commented",
   replied: "Replied",
   merged: "Merged",
@@ -43,9 +45,11 @@ export function LocalPrChatNotice({
             );
         }}
       >
-        {link.action === "created" ||
-        link.action === "commented" ||
-        link.action === "replied" ? (
+        {link.action === "description_updated" ? (
+          <ComposerIcon name="edit" />
+        ) : link.action === "created" ||
+          link.action === "commented" ||
+          link.action === "replied" ? (
           <LocalPrIcon
             name={
               link.action === "created"

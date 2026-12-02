@@ -3,7 +3,13 @@ import { sessionTargetSchema } from "../session/session-target.js";
 
 /** Session の会話に保存する Local PR 操作の種類。 */
 export type LocalPrChatAction =
-  "created" | "resubmitted" | "commented" | "replied" | "merged" | "closed";
+  | "created"
+  | "resubmitted"
+  | "description_updated"
+  | "commented"
+  | "replied"
+  | "merged"
+  | "closed";
 
 /** 現在の PR 状態ではなく、実行元 Turn で確定した操作への入口。 */
 export type LocalPrChatLink = {

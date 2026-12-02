@@ -11,6 +11,7 @@ import {
   type LocalPrResult,
   type LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
+import type { LocalPrChatAction } from "../../src-shared/local-pr/local-pr-chat.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import {
   assertRuntimeTurnAdmission,
@@ -112,6 +113,15 @@ export type LocalPrServiceDeps = {
   onChanged(repositoryId: string, event: LocalPrChangeEvent): void;
   /** 保存済みの実行元にリンクの追加を知らせる。 */
   onChatLinkSaved?(actor: SessionTarget): void;
+};
+
+const chatActions: Partial<Record<LocalPrCoreOperation, LocalPrChatAction>> = {
+  pr_create: "created",
+  pr_submit: "resubmitted",
+  pr_update_description: "description_updated",
+  pr_comment: "commented",
+  pr_merge: "merged",
+  pr_close: "closed",
 };
 
 const operations = new Set<LocalPrCoreOperation>([
@@ -449,19 +459,9 @@ export class LocalPrService {
         }
         guard();
         const action =
-          request.operation === "pr_create"
-            ? "created"
-            : request.operation === "pr_submit"
-              ? "resubmitted"
-              : request.operation === "pr_comment"
-                ? request.input.replyTo
-                  ? "replied"
-                  : "commented"
-                : request.operation === "pr_merge"
-                  ? "merged"
-                  : request.operation === "pr_close"
-                    ? "closed"
-                    : null;
+          request.operation === "pr_comment" && request.input.replyTo
+            ? "replied"
+            : chatActions[request.operation];
         const result = await this.perform(
           {
             store,
@@ -1110,6 +1110,7 @@ export class LocalPrService {
         ctx.repository.repositoryId,
         record.revision,
         ctx.chatSource ? { ...change, chatSource: ctx.chatSource } : change,
+        finishingMerge,
       );
     } catch (error) {
       // 接続が中断されても、トランザクションがロールバックされたとは限らない。
