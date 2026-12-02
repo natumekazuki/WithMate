@@ -323,9 +323,10 @@ export function getSandboxOptionsForProvider(
     .filter(
       ({ id }) =>
         providerId === "codex" ||
-        providerId === "copilot" ||
+        (providerId === "copilot" && id === "workspace-write-network") ||
         id === "danger-full-access" ||
         (id === "workspace-write" &&
+          providerId !== "copilot" &&
           !(providerId === "claude" && nativeWindows)),
     )
     .map(({ id, label }) => ({
@@ -377,14 +378,17 @@ export function getSandboxOptionsForProviderSelection(
 ): RuntimeSelectOption<CodexSandboxMode | "">[] {
   const options = getSandboxOptionsForProvider(providerId, nativeWindows);
   if (
-    providerId === "claude" &&
-    nativeWindows &&
-    selectedValue === "workspace-write"
+    (providerId === "claude" &&
+      nativeWindows &&
+      selectedValue === "workspace-write") ||
+    (providerId === "copilot" &&
+      (selectedValue === "read-only" || selectedValue === "workspace-write"))
   ) {
-    return [
-      { value: selectedValue, label: "Workspace Write", disabled: true },
-      ...options,
-    ];
+    const label = codexSandboxModeOptions.find(
+      ({ id }) => id === selectedValue,
+    )?.label;
+    if (label)
+      return [{ value: selectedValue, label, disabled: true }, ...options];
   }
   return selectedValue === "" && options.length > 0
     ? [{ value: "", label: "Default", disabled: true }, ...options]

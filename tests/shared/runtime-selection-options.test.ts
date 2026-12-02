@@ -28,7 +28,7 @@ const providerCatalog: ModelCatalogProvider = {
 // scope = "runtime-selection-options"
 // lifecycle = "permanent"
 // @end-test-value
-/** Copilot の未選択を表示しつつ、四つの指定値を選べる。 */
+/** Copilot の未選択を表示しつつ、二つの指定値を選べる。 */
 test("buildRuntimeSelectionOptions は Copilot の sandbox / model / reasoning / fallback を構築する", () => {
   const options = buildRuntimeSelectionOptions({
     providerId: "copilot",
@@ -47,12 +47,7 @@ test("buildRuntimeSelectionOptions は Copilot の sandbox / model / reasoning /
   });
   assert.deepEqual(
     options.sandboxChoiceOptions.slice(1).map(({ value }) => value),
-    [
-      "read-only",
-      "workspace-write",
-      "workspace-write-network",
-      "danger-full-access",
-    ],
+    ["workspace-write-network", "danger-full-access"],
   );
   assert.deepEqual(options.modelSelectOptions[0], {
     value: "legacy-model",

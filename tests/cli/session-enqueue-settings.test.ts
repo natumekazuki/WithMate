@@ -1710,12 +1710,7 @@ test("enqueue settings validate both directions and all Provider options through
               "workspace-write-network",
               "danger-full-access",
             ],
-            copilot: [
-              "read-only",
-              "workspace-write",
-              "workspace-write-network",
-              "danger-full-access",
-            ],
+            copilot: ["workspace-write-network", "danger-full-access"],
             claude:
               process.platform === "win32"
                 ? ["danger-full-access"]

@@ -31,6 +31,7 @@ import type {
 import type { Session } from "../../../src-shared/session/session-state.js";
 import type { SessionExecutionOptions } from "../../../src-shared/session/session-execution-options.js";
 import { getProviderAppSettings } from "../../../src-shared/settings/provider-settings-state.js";
+import { validateProviderSandboxMode } from "../../../src-shared/settings/provider-runtime-options.js";
 import { normalizeApprovalMode } from "../../../src-shared/settings/approval-mode.js";
 import {
   resolveModelSelection,
@@ -1606,7 +1607,10 @@ export function buildCopilotSessionSettings(
     input.executionOptions.customAgentName,
   );
   const systemMessage = buildCopilotSystemMessage(prompt);
-  const mode = input.executionOptions.providerSandboxMode;
+  const mode = validateProviderSandboxMode(
+    "copilot",
+    input.executionOptions.providerSandboxMode,
+  );
   const sandboxConfig: SessionConfig["sandboxConfig"] =
     mode === undefined
       ? undefined
@@ -1614,22 +1618,9 @@ export function buildCopilotSessionSettings(
         ? { enabled: false }
         : {
             enabled: true,
-            addCurrentWorkingDirectory: mode !== "read-only",
-            ...(mode === "read-only" ? { allowDevToolAccess: false } : {}),
             userPolicy: {
-              filesystem:
-                mode === "read-only"
-                  ? {
-                      readonlyPaths: [
-                        workspacePath,
-                        ...prompt.additionalDirectories,
-                      ],
-                    }
-                  : { readwritePaths: prompt.additionalDirectories },
-              network: {
-                allowOutbound: mode === "workspace-write-network",
-                allowLocalNetwork: mode === "workspace-write-network",
-              },
+              filesystem: { readwritePaths: prompt.additionalDirectories },
+              network: { allowOutbound: true, allowLocalNetwork: true },
             },
           };
   const config: CopilotSessionSettings["config"] = {

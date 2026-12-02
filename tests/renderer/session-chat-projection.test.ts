@@ -1214,13 +1214,13 @@ test("composer featureは共通Approvalの選択を対象会話へ配送する",
     };
     feature
       .buildSurface(auxiliary)
-      .composer.onChangeCodexSandboxMode("read-only");
+      .composer.onChangeCodexSandboxMode("workspace-write-network");
     await act(async () => await Promise.resolve());
     assert.deepEqual(mainCalls.at(-1), {
       kind: "codex-sandbox-mode",
       value: "danger-full-access",
     });
-    assert.deepEqual(sandboxCalls, ["read-only"]);
+    assert.deepEqual(sandboxCalls, ["workspace-write-network"]);
   });
 });
 

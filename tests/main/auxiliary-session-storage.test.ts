@@ -504,13 +504,13 @@ test("Copilot Auxiliary distinguishes selected speed and sandbox from old values
       executionOptions: {
         ...captureSessionExecutionOptions(aux),
         codexSpeed: "fast",
-        providerSandboxMode: "read-only",
+        providerSandboxMode: "workspace-write-network",
       },
     });
     assert.equal(storage.getAuxiliarySession(aux.id)?.codexSpeed, "fast");
     assert.equal(
       storage.getAuxiliarySession(aux.id)?.providerSandboxMode,
-      "read-only",
+      "workspace-write-network",
     );
     assert.equal(main.getSession(parent.id)?.codexSpeed, "fast");
     assert.equal(main.getSession(parent.id)?.providerSandboxMode, undefined);

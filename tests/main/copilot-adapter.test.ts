@@ -1036,8 +1036,6 @@ it("Copilot passes the captured filesystem and network policy to the SDK", () =>
   const prompt = new CopilotAdapter().composePrompt(input);
   const modes = [
     undefined,
-    "read-only",
-    "workspace-write",
     "workspace-write-network",
     "danger-full-access",
   ] as const;
@@ -1052,34 +1050,33 @@ it("Copilot passes the captured filesystem and network policy to the SDK", () =>
       resolveCustomAgents,
     ),
   );
-  const [unspecified, readonly, writable, networked, full] = configurations;
+  const [unspecified, networked, full] = configurations;
   assert.equal(Object.hasOwn(unspecified.config, "sandboxConfig"), false);
-  assert.deepEqual(readonly.config.sandboxConfig, {
+  assert.deepEqual(networked.config.sandboxConfig, {
     enabled: true,
-    addCurrentWorkingDirectory: false,
-    allowDevToolAccess: false,
-    userPolicy: {
-      filesystem: {
-        readonlyPaths: [
-          readonly.config.workingDirectory,
-          ...prompt.additionalDirectories,
-        ],
-      },
-      network: { allowOutbound: false, allowLocalNetwork: false },
-    },
-  });
-  assert.deepEqual(writable.config.sandboxConfig, {
-    enabled: true,
-    addCurrentWorkingDirectory: true,
     userPolicy: {
       filesystem: { readwritePaths: prompt.additionalDirectories },
-      network: { allowOutbound: false, allowLocalNetwork: false },
+      network: { allowOutbound: true, allowLocalNetwork: true },
     },
   });
-  assert.deepEqual(networked.config.sandboxConfig?.userPolicy?.network, {
-    allowOutbound: true,
-    allowLocalNetwork: true,
-  });
+  for (const providerSandboxMode of ["read-only", "workspace-write"] as const) {
+    assert.throws(
+      () =>
+        buildCopilotSessionSettings(
+          {
+            ...input,
+            executionOptions: {
+              ...input.executionOptions,
+              providerSandboxMode,
+            },
+          },
+          prompt,
+          "client",
+          resolveCustomAgents,
+        ),
+      /sandbox mode is not supported/,
+    );
+  }
   assert.deepEqual(full.config.sandboxConfig, { enabled: false });
   assert.equal(
     new Set(configurations.map(({ settingsKey }) => settingsKey)).size,
