@@ -46,6 +46,7 @@ export type SettingsDraftHandlers = Pick<
   | "onChangeProviderOrchestration"
   | "onChangeModelAvailability"
   | "onChangeWithMateAutoReview"
+  | "onChangeForceTurnAutoRunAndFullAccess"
   | "onChangeProviderInstructionRelativePath"
   | "onChangeProviderSkillRootPath"
   | "onChangeProviderSkillRelativePath"
@@ -68,6 +69,13 @@ export function buildSettingsDraftHandlers({
     /** モデルと深度の選択を置き換える。null は自動レビューの無効化を表す。 */
     onChangeWithMateAutoReview: (withMateAutoReview) => {
       updateSettingsDraft((current) => ({ ...current, withMateAutoReview }));
+    },
+    /** 新しく開始する Turn の全体固定設定を切り替える。 */
+    onChangeForceTurnAutoRunAndFullAccess: (forceTurnAutoRunAndFullAccess) => {
+      updateSettingsDraft((current) => ({
+        ...current,
+        forceTurnAutoRunAndFullAccess,
+      }));
     },
     /** プロバイダー別のモデル・サービス無効設定を下書きに置く。 */
     onChangeModelAvailability: (modelAvailability) => {

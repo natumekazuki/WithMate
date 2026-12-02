@@ -736,9 +736,9 @@ test(
 
 // @test-value v2
 // kind = "contract"
-// claim = "初回受付で実行枠を同時確保し、後続の固定入力・Provider thread・会話枠を保持する。終端返信喪失は正本を保持し、開始保存の返信不明は稼働中に実guard解放後だけ照合して後続を進める"
+// claim = "初回受付で実行枠を同時確保し、後続の固定入力・Provider thread・会話枠を保持する。Turnの権限固定は開始時の設定を使う。終端返信喪失は正本を保持し、開始保存の返信不明は稼働中に実guard解放後だけ照合して後続を進める"
 // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#gui-turn-queue; docs/design/electron-session-store.md#turn-queue; docs/design/prompt-composition.md#metadataと必要時取得" }
-// fault = "即時開始の受付を先にqueuedでcommitまたは通知する、同時送信も開始する、受付後に入力や表示所属が変わる、または不明実行を自動再送する"
+// fault = "即時開始の受付を先にqueuedでcommitまたは通知する、同時送信も開始する、受付後に入力や表示所属が変わる、権限固定が待機中のTurnに反映されない、または不明実行を自動再送する"
 // observable = "Worker commit直後と受付通知からの一覧、ACK、保存receipt、Provider入力に含む会話枠と呼出順、公開履歴seq、実guard解除前後の実WorkerのTurn状態・thread・終端"
 // observation_boundary = "public-boundary"
 // scope = "MainSessionRuntimeAssembly + QueueFacade/Service + SessionPersistenceService + V6StorageWorkerBundle"
@@ -746,7 +746,7 @@ test(
 // impact = "受付した指示が異なる設定/pathで実行される、同じ会話が重複実行される、receiptと履歴が乖離することを防ぐ"
 // distinction = "個別fake port testではMain owner guard・async Worker proxy・partial persistenceの実結合を検証できない"
 // @end-test-value
-/** キューへの受付時に入力と設定を取得するが、指示は実行を送出する時点で初めて Worker から読み取る。 */
+/** 受付済みの入力は保持し、Turn の権限固定と Session Instructions は開始時の保存値を使う。 */
 test("Main queued runtimeは実Worker保存でFIFO捕捉とthread継承を結合する", async () => {
   const temporary = await mkdtemp(
     path.join(os.tmpdir(), "withmate-queue-runtime-"),
@@ -1151,6 +1151,10 @@ test("Main queued runtimeは実Worker保存でFIFO捕捉とthread継承を結合
     allowDispatch.resolve();
     await startedFirst.promise;
     await bundle.stores.instructions.set(target, "after first dispatch");
+    await bundle.stores.settings.updateSettings({
+      ...(await bundle.stores.settings.getSettings()),
+      forceTurnAutoRunAndFullAccess: true,
+    });
     assert.match(
       composeProviderPrompt(providerInputs[0]).systemBodyText,
       /# Session Instructions\n\nbefore first dispatch$/,
@@ -1185,6 +1189,13 @@ test("Main queued runtimeは実Worker保存でFIFO捕捉とthread継承を結合
       composeProviderPrompt(providerInputs[1]).systemBodyText,
       /# Session Instructions\n\nafter first dispatch$/,
     );
+    assert.deepEqual(providerInputs[0].executionOptions, options);
+    assert.deepEqual(providerInputs[1].executionOptions, {
+      ...options,
+      reasoningEffort: "medium",
+      approvalMode: "never",
+      codexSandboxMode: "danger-full-access",
+    });
     assert.equal(previews, 2);
     const page = await bundle.stores.queue.listReceipts(owner);
     assert.deepEqual(
@@ -1199,7 +1210,17 @@ test("Main queued runtimeは実Worker保存でFIFO捕捉とthread継承を結合
       ],
     );
     assert.notEqual(page.receipts[0]!.turnId, page.receipts[1]!.turnId);
+    assert.equal(
+      page.receipts[1]?.accepted?.request.executionOptions.approvalMode,
+      options.approvalMode,
+    );
+    assert.deepEqual(
+      page.receipts[1]?.dispatched?.request.executionOptions,
+      providerInputs[1].executionOptions,
+    );
     const stored = await bundle.stores.session.getSession(saved.id);
+    assert.equal(stored?.approvalMode, options.approvalMode);
+    assert.equal(stored?.codexSandboxMode, options.codexSandboxMode);
     assert.deepEqual(
       stored?.messages.map((message) => message.text),
       ["First @input.txt", "answer-1", "Second @input.txt", "answer-2"],

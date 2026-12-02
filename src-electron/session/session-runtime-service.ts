@@ -25,6 +25,7 @@ import {
 } from "../../src-shared/session/runtime-state.js";
 import { placeElicitationRecords } from "../../src-shared/session/question-placement.js";
 import {
+  applyTurnPermissionOverride,
   usesWithMateAutoReview,
   validateSessionExecutionOptions,
   type SessionExecutionOptions,
@@ -274,7 +275,7 @@ export type SessionRuntimeServiceDeps = {
     session: Session;
     provider: ModelCatalogProvider;
   }): Awaitable<ProviderAgentRuntimeBindingProjection | null>;
-  /** 実行条件に合わせて Turn 用の実行環境を開き、解放用ハンドルと有効なバインディングを返す。 */
+  /** 子への継承に使う上書き前の権限を登録し、Turn 用の解放ハンドルとバインディングを返す。 */
   beginProviderAgentRuntimeTurn?(input: {
     session: Session;
     sessionTurnId: string;
@@ -1916,7 +1917,13 @@ export class SessionRuntimeService {
     let executionOptions: SessionExecutionOptions;
     try {
       executionOptions = validateSessionExecutionOptions(
-        request.executionOptions,
+        queued
+          ? request.executionOptions
+          : applyTurnPermissionOverride(
+              request.executionOptions,
+              provider.id,
+              appSettings.forceTurnAutoRunAndFullAccess,
+            ),
         provider,
       );
       if (
@@ -2553,11 +2560,18 @@ export class SessionRuntimeService {
         runningSession,
         String(runningTurn.id),
       );
+      const permissionsBeforeOverride = (
+        queued?.receipt.captured.request ?? request
+      ).executionOptions;
       const providerAgentRuntimeTurn = await Promise.resolve(
         this.deps.beginProviderAgentRuntimeTurn?.({
           session: activeRunningSession,
           sessionTurnId: String(runningTurn.id),
-          executionOptions,
+          executionOptions: {
+            ...executionOptions,
+            approvalMode: permissionsBeforeOverride.approvalMode,
+            codexSandboxMode: permissionsBeforeOverride.codexSandboxMode,
+          },
           provider,
           binding: agentRuntimeBinding,
           signal: runAbortController.signal,
