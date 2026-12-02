@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { LocalPrWindowApi } from "../../src-shared/local-pr/local-pr-contract.js";
 import { LocalPrAttachmentEditor } from "./LocalPrAttachmentEditor.js";
 import {
@@ -74,17 +74,22 @@ export function LocalPrDescription({
     undefined,
     draft,
   );
+  /** 添付リンクは共通のパス操作の結果として表示する。 */
+  const openAttachment = useCallback(
+    (target: string) => {
+      void resolveOpenPathFeedback(
+        () => api.openAttachment(target),
+        "The path could not be opened.",
+      ).then(showOpenPathFeedback);
+    },
+    [api],
+  );
   return (
     <MessageRichText
       className="local-pr-description"
       text={text}
       resolveImageSource={resolveImageSource}
-      onOpenPath={(target) => {
-        void resolveOpenPathFeedback(
-          () => api.openAttachment(target),
-          "The path could not be opened.",
-        ).then(showOpenPathFeedback);
-      }}
+      onOpenPath={openAttachment}
     />
   );
 }

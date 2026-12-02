@@ -107,7 +107,11 @@ export type LocalPrServiceDeps = {
   /** 記録された正確な投稿者の Session 名を取得する。 */
   readCommentAuthorTitle?(author: SessionTarget): Promise<string | null>;
   /** 指定のリポジトリに関する PR の変更を、ウィンドウが再取得できるよう知らせる。 */
-  onChanged(repositoryId: string, event: LocalPrChangeEvent): void;
+  onChanged(
+    repositoryId: string,
+    event: LocalPrChangeEvent,
+    prId?: string,
+  ): void;
 };
 
 const operations = new Set<LocalPrCoreOperation>([
@@ -703,7 +707,7 @@ export class LocalPrService {
       if (failure.effect === "unknown") this.changed(ctx);
       throw failure;
     }
-    this.changed(ctx, { kind: "created", pr: summary });
+    this.changed(ctx, { kind: "created", pr: summary }, summary.id);
     return detail(
       {
         repositoryId,
@@ -1098,6 +1102,7 @@ export class LocalPrService {
         : change.summary.state !== record.summary.state
           ? { kind: "state", pr: change.summary }
           : { kind: "updated" },
+      change.summary.id,
     );
   }
 
@@ -1105,10 +1110,11 @@ export class LocalPrService {
   private changed(
     ctx: Execution,
     event: LocalPrChangeEvent = { kind: "invalidated" },
+    prId?: string,
   ): void {
     try {
       ctx.assertOwner();
-      this.deps.onChanged(ctx.repository.repositoryId, event);
+      this.deps.onChanged(ctx.repository.repositoryId, event, prId);
     } catch (error) {
       // 開き直すか再読み込みすれば、Git と SQLite の正本の状態を取得できる。
       console.warn("Local PR change notification failed", error);

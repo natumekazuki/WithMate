@@ -148,6 +148,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const listeners = new Set<() => void>();
   let fail = false;
   let reads = 0;
+  let listReads = 0;
   const merges: unknown[] = [];
   const submissions: Array<LocalPrInput<"pr_submit">> = [];
   let sourceCommit = sha;
@@ -194,8 +195,10 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         message: "Read failed",
         effect: "none",
       };
-    if (operation === "pr_list")
+    if (operation === "pr_list") {
+      listReads += 1;
       return { ok: true, data: { entries, hasMore: false } };
+    }
     if (operation === "pr_get")
       return {
         ok: true,
@@ -458,10 +461,12 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       "Read Error Details",
     );
     fail = false;
+    const listReadsBeforeFocus = listReads;
     await act(async () => {
       dom.window.dispatchEvent(new dom.window.Event("focus"));
     });
     assert.equal(reads, 6);
+    assert.equal(listReads, listReadsBeforeFocus);
     assert.doesNotMatch(first.textContent ?? "", /Read failed/);
     const reload = first.querySelector<HTMLButtonElement>(
       "button[aria-label='Reload Pull Requests']",
@@ -474,6 +479,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
 
     assert.equal(button("Approve").disabled, false);
     await act(async () => button("Approve").click());
+    assert.equal(reads, 7);
     assert.equal(button("Approve").disabled, false);
     assert.doesNotMatch(first.textContent ?? "", /PR_APPROVAL_CANCELED/);
     assert.ok(
@@ -510,16 +516,15 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     assert.equal(button("Merge").disabled, true);
     assert.match(
       first.textContent ?? "",
-      /Git Status Unavailable.*Run git status, then Refresh/,
+      /Git Status Unavailable.*Run git status/,
     );
+    assert.equal(button("Refresh").disabled, false);
     detail.mergeAvailability = undefined;
     await act(async () => listeners.forEach((listener) => listener()));
     assert.equal(button("Merge").disabled, true);
     assert.match(first.textContent ?? "", /Git Status Unavailable/);
     detail.mergeAvailability = { state: "ready" };
-    await act(async () => {
-      listeners.forEach((listener) => listener());
-    });
+    await act(async () => button("Refresh").click());
     assert.equal(button("Merge").disabled, false);
     const merge = button("Merge");
     await act(async () => merge.click());

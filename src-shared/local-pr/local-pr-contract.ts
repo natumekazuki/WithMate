@@ -396,8 +396,8 @@ export type LocalPrWindowApi = {
       commentId?: string;
     },
   ): Promise<SessionFileChunkResult>;
-  /** 同じウィンドウで表示するPRの変更を購読し、解除関数を返す。 */
-  subscribeChanged(listener: () => void): () => void;
+  /** 変更されたPRを購読する。影響がそのPRに限られない場合はIDを渡さない。 */
+  subscribeChanged(listener: (prId?: string) => void): () => void;
   /** Home や通知が既存の Window に開く PR を購読する。 */
   subscribeOpen(listener: (prId: string) => void): () => void;
 };
