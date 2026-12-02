@@ -10,7 +10,10 @@ import {
   CODEX_REVIEWER_VALUES,
   type CodexReviewer,
 } from "../settings/codex-reviewer.js";
-import { supportsWithMateAutoReview } from "../settings/withmate-auto-review.js";
+import {
+  supportsWithMateAutoReview,
+  type WithMateAutoReviewSettings,
+} from "../settings/withmate-auto-review.js";
 import {
   CODEX_SANDBOX_MODE_VALUES,
   type CodexSandboxMode,
@@ -38,9 +41,24 @@ export type SessionExecutionOptions = Readonly<{
   customAgentName: string;
 }>;
 
+/** Turn の承認を WithMate の審査に回すかを、アダプターと承認仲介で同じように判定する。 */
+export function usesWithMateAutoReview(
+  providerId: string,
+  options: SessionExecutionOptions,
+  selection: WithMateAutoReviewSettings | null,
+): boolean {
+  return (
+    options.approvalMode === "on-request" &&
+    supportsWithMateAutoReview(providerId) &&
+    (options.withMateReviewerExplicit
+      ? options.codexReviewer === "auto-review"
+      : selection !== null)
+  );
+}
+
 /** メッセージごとに公開指定できる項目。保存済みの権限は宛先側から取得する。 */
 export type SessionMessageExecutionOptions = Partial<
-  Pick<SessionExecutionOptions, "model" | "reasoningEffort">
+  Pick<SessionExecutionOptions, "model" | "reasoningEffort" | "codexSpeed">
 >;
 
 /** 保存済みSessionから実行に必要な値だけを取り出し、受付後の書き換えを防ぐ。 */
@@ -97,6 +115,9 @@ export function validateSessionExecutionOptions(
   }
   if (!CODEX_SPEED_VALUES.includes(candidate.codexSpeed as CodexSpeed)) {
     throw new Error("The selected speed is invalid.");
+  }
+  if (candidate.codexSpeed === "ultrafast" && providerCatalog.id !== "codex") {
+    throw new Error("UltraFast is not available for the selected provider.");
   }
   if (
     !CODEX_REVIEWER_VALUES.includes(candidate.codexReviewer as CodexReviewer)

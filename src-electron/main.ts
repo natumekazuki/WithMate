@@ -1199,6 +1199,10 @@ function getLocalPrStore() {
 }
 
 const localPrCore = new LocalPrService({
+  mergeWorktreeDirectory: path.join(
+    app.getPath("userData"),
+    "local-pr-worktrees",
+  ),
   getActiveOwner: getLocalPrStorageOwner,
   getStore: getLocalPrStore,
   /** 保存された投稿者だけを参照し、宛先やWorkspaceから名前を推定しない。 */
@@ -3692,60 +3696,58 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   ),
                 /** 指定した下書き世代から稼働中の Auxiliary に追加入力し、プロバイダーの受付結果を返す。 */
                 steerAuxiliarySessionTurn: (auxiliarySessionId, request) =>
-                  approvalReviewInputs.during(() =>
-                    requireAuxiliarySessionService().trackPendingDraftSend(
-                      async () => {
-                        if (
-                          mainWindowRuntime
-                            .getSessionWindowBridge()
-                            .isQuitPending()
-                        )
-                          throw new Error(
-                            "The app is quitting, so input cannot be sent.",
-                          );
-                        const service = requireAuxiliarySessionService();
-                        const session =
-                          await service.getAuxiliarySessionMetadata(
-                            auxiliarySessionId,
-                          );
-                        if (!session)
-                          throw new Error(
-                            "The Auxiliary Session could not be found.",
-                          );
-                        if (
-                          !request.auxiliaryDraftIncarnation ||
-                          request.auxiliaryDraftDurableRevision === undefined
-                        )
-                          throw new Error(
-                            "The Auxiliary draft revision could not be found.",
-                          );
-                        let accepted:
-                          | import("../src-shared/session/runtime-state.js").SteerSessionTurnResult
-                          | undefined;
-                        await service.runAuxiliaryInputWithDraft({
+                  requireAuxiliarySessionService().trackPendingDraftSend(
+                    async () => {
+                      if (
+                        mainWindowRuntime
+                          .getSessionWindowBridge()
+                          .isQuitPending()
+                      )
+                        throw new Error(
+                          "The app is quitting, so input cannot be sent.",
+                        );
+                      const service = requireAuxiliarySessionService();
+                      const session =
+                        await service.getAuxiliarySessionMetadata(
                           auxiliarySessionId,
-                          parentSessionId: session.parentSessionId,
-                          incarnation: request.auxiliaryDraftIncarnation,
-                          expectedDurableRevision:
-                            request.auxiliaryDraftDurableRevision,
-                          userMessage: request.userMessage,
-                          /** 下書き処理の内側で追加入力を送り、プロバイダーから返る受付結果を保持する。 */
-                          run: async () => {
-                            accepted =
-                              await requireAuxiliarySessionRuntimeService().steerSessionTurn(
-                                auxiliarySessionId,
-                                request,
-                              );
-                          },
-                        });
-                        if (!accepted)
-                          throw new Error(
-                            "The provider did not confirm the input.",
-                          );
-                        broadcastSessions([session.parentSessionId]);
-                        return accepted;
-                      },
-                    ),
+                        );
+                      if (!session)
+                        throw new Error(
+                          "The Auxiliary Session could not be found.",
+                        );
+                      if (
+                        !request.auxiliaryDraftIncarnation ||
+                        request.auxiliaryDraftDurableRevision === undefined
+                      )
+                        throw new Error(
+                          "The Auxiliary draft revision could not be found.",
+                        );
+                      let accepted:
+                        | import("../src-shared/session/runtime-state.js").SteerSessionTurnResult
+                        | undefined;
+                      await service.runAuxiliaryInputWithDraft({
+                        auxiliarySessionId,
+                        parentSessionId: session.parentSessionId,
+                        incarnation: request.auxiliaryDraftIncarnation,
+                        expectedDurableRevision:
+                          request.auxiliaryDraftDurableRevision,
+                        userMessage: request.userMessage,
+                        /** 下書き処理の内側で追加入力を送り、プロバイダーから返る受付結果を保持する。 */
+                        run: async () => {
+                          accepted =
+                            await requireAuxiliarySessionRuntimeService().steerSessionTurn(
+                              auxiliarySessionId,
+                              request,
+                            );
+                        },
+                      });
+                      if (!accepted)
+                        throw new Error(
+                          "The provider did not confirm the input.",
+                        );
+                      broadcastSessions([session.parentSessionId]);
+                      return accepted;
+                    },
                   ),
                 /** Window の権限を確認する経路で、対象 Auxiliary の実行停止を要求する。 */
                 cancelAuxiliarySessionRun: (request, assertAuthorized) =>
@@ -3761,12 +3763,10 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 queue: {
                   /** キュー項目を指定した実行中ターンへの追加入力として送り、承認レビュー入力との整合を保つ。 */
                   sendQueuedSessionInput: (sessionId, id, expectedTurnId) =>
-                    approvalReviewInputs.during(() =>
-                      requireMainSessionTurnQueueFacade().sendQueuedSessionInput(
-                        sessionId,
-                        id,
-                        expectedTurnId,
-                      ),
+                    requireMainSessionTurnQueueFacade().sendQueuedSessionInput(
+                      sessionId,
+                      id,
+                      expectedTurnId,
                     ),
                   /** GUI のターン要求を承認レビュー入力と調整してキューへ登録する。 */
                   enqueueSessionTurn: (sessionId, request) =>
@@ -3956,22 +3956,21 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     return session;
                   }),
                 /** 終了中でないことを確かめて実行中ターンに追加入力を送り、Session を再配信する。 */
-                steerSessionTurn: (sessionId, request) =>
-                  approvalReviewInputs.during(async () => {
-                    if (
-                      mainWindowRuntime.getSessionWindowBridge().isQuitPending()
-                    )
-                      throw new Error(
-                        "The app is quitting, so input cannot be sent.",
-                      );
-                    const result =
-                      await requireMainSessionCommandFacade().steerSessionTurn(
-                        sessionId,
-                        request,
-                      );
-                    broadcastSessions([sessionId]);
-                    return result;
-                  }),
+                steerSessionTurn: async (sessionId, request) => {
+                  if (
+                    mainWindowRuntime.getSessionWindowBridge().isQuitPending()
+                  )
+                    throw new Error(
+                      "The app is quitting, so input cannot be sent.",
+                    );
+                  const result =
+                    await requireMainSessionCommandFacade().steerSessionTurn(
+                      sessionId,
+                      request,
+                    );
+                  broadcastSessions([sessionId]);
+                  return result;
+                },
                 /** Window の権限を確認する経路で、通常 Session の実行停止を要求する。 */
                 cancelSessionRun: (request, assertAuthorized) =>
                   stopWindowSessionRun(
@@ -5037,6 +5036,7 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
       );
     sessionTurnQueueService = new SessionTurnQueueService({
       store,
+      approvalReviewInputs,
       /** 送信先をまだ解放していない通常ランタイムのターン ID を返す。 */
       getUnreleasedSourceTurnIds: () =>
         sessionRuntimeService?.getUnreleasedTurnIds() ?? [],
@@ -5533,8 +5533,7 @@ function requireSessionRuntimeService(): SessionRuntimeService {
       interaction: {
         waitForApprovalDecision: waitForLiveApprovalDecision,
         startWithMateApprovalReview,
-        /** ACP 要求を待機列へ渡す前に、現在の本人入力を照合する境界を取得する。 */
-        captureApprovalInput: () => approvalReviewInputs.capture(),
+        approvalReviewInputs,
         waitForElicitationResponse: waitForLiveElicitationResponse,
         /** 対象の通常 Session で保留中の承認を取り消す。 */
         resolvePendingApprovalRequest: (sessionId) =>
@@ -5851,8 +5850,7 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
       interaction: {
         waitForApprovalDecision: waitForLiveApprovalDecision,
         startWithMateApprovalReview,
-        /** Auxiliary でも Main と同じ本人入力の変更を監視する。 */
-        captureApprovalInput: () => approvalReviewInputs.capture(),
+        approvalReviewInputs,
         waitForElicitationResponse: waitForLiveElicitationResponse,
         /** 対象 Auxiliary が待っている承認を取り消す。 */
         cancelApprovals: (sessionId) =>

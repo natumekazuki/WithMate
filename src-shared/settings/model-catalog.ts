@@ -10,6 +10,8 @@ export type ModelCatalogItem = {
   defaultReasoningEffort?: ModelReasoningEffort;
   /** 速度選択可なら true、確認済みの非提供は false、取得不能や未観測は未設定。 */
   supportsFastMode?: boolean;
+  /** Codex の model/list が ultrafast ティアを広告している場合に true。 */
+  supportsUltraFastMode?: boolean;
 };
 
 /** 一つの Provider で見つかったモデル一覧と Provider レベルの既定値。 */

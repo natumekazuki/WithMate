@@ -38,6 +38,7 @@ import {
 import { getSandboxOptionsForProvider } from "../../src-shared/settings/provider-runtime-options.js";
 import { getSessionApprovalChoices } from "../../src-shared/settings/session-approval-choice.js";
 import type { ModelCatalogSnapshot } from "../../src-shared/settings/model-catalog.js";
+import { getCodexSpeedOptions } from "../../src-shared/settings/codex-speed.js";
 import type { SessionSteerResult } from "../../src-shared/session/session-turn-queue.js";
 import {
   isSessionOperatingPolicyOperation,
@@ -451,17 +452,24 @@ export class SessionManagementApplication {
         context.assertCurrent();
         return {
           ok: true,
-          // 公開済みクライアントは応答直下と options の未知フィールドを拒む。拡張可能な catalog 内だけに参加設定を載せる。
-          catalog: orchestration
-            ? {
-                ...catalog,
-                actorOrchestrationAllowed: orchestration.actorAllowed,
-                providers: catalog.providers.map((provider) => ({
-                  ...provider,
-                  orchestrationAllowed: orchestration.providers[provider.id],
-                })),
-              }
-            : catalog,
+          catalog: {
+            ...catalog,
+            ...(orchestration
+              ? { actorOrchestrationAllowed: orchestration.actorAllowed }
+              : {}),
+            providers: catalog.providers.map((provider) => ({
+              ...provider,
+              ...(orchestration
+                ? { orchestrationAllowed: orchestration.providers[provider.id] }
+                : {}),
+              models: provider.models.map((model) => ({
+                ...model,
+                speeds: getCodexSpeedOptions(provider.id, model).map(
+                  ({ value }) => value,
+                ),
+              })),
+            })),
+          },
           options: catalog.providers.map((provider) => ({
             provider: provider.id,
             approvalModes: getSessionApprovalChoices(),

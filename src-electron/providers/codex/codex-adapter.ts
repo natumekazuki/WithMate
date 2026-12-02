@@ -1539,19 +1539,27 @@ export class CodexAdapter implements ProviderTurnAdapter {
         sessionInput?.agentRuntimeBinding,
         signal,
       );
+      const threadTier =
+        args.serviceTier === "ultrafast"
+          ? {}
+          : {
+              serviceTier: args.serviceTier,
+            };
       const threadParams = {
         model: options.model,
         cwd: options.workingDirectory,
         approvalPolicy: options.approvalPolicy,
         approvalsReviewer: args.reviewer,
         sandbox: options.sandboxMode,
-        serviceTier: args.serviceTier,
+        ...threadTier,
         config: {
           ...(managedMcpConfig ? { mcp_servers: managedMcpConfig } : {}),
           ...(options.modelReasoningEffort
             ? { model_reasoning_effort: options.modelReasoningEffort }
             : {}),
-          service_tier: args.serviceTier,
+          ...(threadTier.serviceTier
+            ? { service_tier: threadTier.serviceTier }
+            : {}),
           approvals_reviewer: args.reviewer,
           ...(options.additionalDirectories?.length
             ? {
@@ -1594,7 +1602,9 @@ export class CodexAdapter implements ProviderTurnAdapter {
           ...(options.modelReasoningEffort
             ? { effort: options.modelReasoningEffort }
             : {}),
-          serviceTier: args.serviceTier,
+          ...(args.serviceTier === "ultrafast"
+            ? { serviceTierForTurn: args.serviceTier }
+            : threadTier),
         },
         { signal },
       );

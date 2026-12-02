@@ -149,9 +149,31 @@ const routedCommentSchema = localPrCommentSchema.extend({
     ])
     .optional(),
 });
+/** マージの開始前に確認できる Git の状態。承認とは独立している。 */
+const localPrMergeAvailabilitySchema = z.strictObject({
+  state: z.enum([
+    "ready",
+    "conflict",
+    "merge-in-progress",
+    "operation-in-progress",
+    "dirty",
+    "unsupported-index",
+    "worktree-unavailable",
+    "target-changed",
+    "already-included",
+    "unavailable",
+  ]),
+  worktreePath: path.optional(),
+});
+/** レビュー欄で表示するマージ可否の結果。 */
+export type LocalPrMergeAvailability = z.infer<
+  typeof localPrMergeAvailabilitySchema
+>;
+
 const guiLocalPrDetailSchema = localPrDetailSchema.extend({
   creator: localPrParticipantSchema.optional(),
   comments: z.array(routedCommentSchema),
+  mergeAvailability: localPrMergeAvailabilitySchema.optional(),
 });
 
 const changedFile = z.strictObject({

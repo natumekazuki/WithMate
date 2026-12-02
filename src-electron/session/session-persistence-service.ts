@@ -17,6 +17,10 @@ import type {
   SessionLifecycleOperation,
 } from "./session-lifecycle-operation.js";
 import type { ResolvedChildSessionCreation } from "../../src-shared/session/session-child-creation.js";
+import {
+  DEFAULT_CODEX_SPEED,
+  getCodexSpeedOptions,
+} from "../../src-shared/settings/codex-speed.js";
 import { DEFAULT_CODEX_SANDBOX_MODE } from "../../src-shared/settings/codex-sandbox-mode.js";
 import type { CrewDeletionStatus } from "../../src-shared/session/session-crew-deletion.js";
 import {
@@ -470,6 +474,16 @@ export class SessionPersistenceService {
       throw new Error(
         "The selected child depth is not supported by this model.",
       );
+    if (
+      input.codexSpeed !== undefined &&
+      !getCodexSpeedOptions(provider.id, model).some(
+        (option) => option.value === input.codexSpeed,
+      )
+    ) {
+      throw new Error(
+        "The selected child speed is not supported by this model.",
+      );
+    }
     assertModelEnabled(settings.modelAvailability, provider.id, model.id);
     if (provider.id === "codex" && input.codexSandboxMode === undefined)
       throw new Error("The resolved Codex sandbox mode is unavailable.");
@@ -479,7 +493,7 @@ export class SessionPersistenceService {
         reasoningEffort: input.reasoningEffort,
         approvalMode: input.approvalMode,
         codexSandboxMode: input.codexSandboxMode ?? DEFAULT_CODEX_SANDBOX_MODE,
-        codexSpeed: "standard",
+        codexSpeed: input.codexSpeed ?? DEFAULT_CODEX_SPEED,
         codexReviewer: input.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
         withMateReviewerExplicit: input.withMateReviewerExplicit,
         customAgentName: "",

@@ -15,6 +15,7 @@ import {
   SessionTurnQueueService,
 } from "../../src-electron/session/session-turn-queue-service.js";
 import { SessionRuntimeService } from "../../src-electron/session/session-runtime-service.js";
+import { ApprovalReviewInputFence } from "../../src-electron/session/withmate-approval-review.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
 import { readConversationThreads } from "../../src-electron/storage/conversation-threads.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
@@ -1057,8 +1058,10 @@ test("GUI Coordination replies retain original thread and accepted text through 
         ],
       };
       const settings = createDefaultAppSettings();
+      const approvalReviewInputs = new ApprovalReviewInputFence();
       const runtime = new SessionRuntimeService({
         getSession: metadata,
+        approvalReviewInputs,
         /** Provider の開始プロンプトには保存済み入力の件数だけを渡す。 */
         readTurnContextSummary: async (target, turnId) =>
           f.queue.readTurnContextSummary(target, turnId),
@@ -1297,9 +1300,14 @@ test("GUI Coordination replies retain original thread and accepted text through 
           message: "The queue is held for editing.",
         });
         await service.cancelQueuedEdit(owner, retained.id);
+        const reviewBeforeCollection = approvalReviewInputs.capture();
+        assert.equal(reviewBeforeCollection(), true);
         assert.equal(await collectInput(), "collected");
+        assert.equal(reviewBeforeCollection(), false);
         await service.beginQueuedEdit(owner, retained.id, async () => {});
+        const reviewAfterCollection = approvalReviewInputs.capture();
         assert.equal(await collectInput(), "already-collected");
+        assert.equal(reviewAfterCollection(), true);
         await service.cancelQueuedEdit(owner, retained.id);
         assert.deepEqual(sent, []);
         assert.equal(

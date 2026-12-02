@@ -16,6 +16,7 @@ import type {
 } from "../approval-reviewer.js";
 import { buildManagedHttpMcpServers } from "../managed-http-mcp.js";
 import { getProviderAppSettings } from "../../../src-shared/settings/provider-settings-state.js";
+import { usesWithMateAutoReview } from "../../../src-shared/session/session-execution-options.js";
 import { composeProviderPrompt } from "../provider-prompt.js";
 import {
   ProviderModelSetupError,
@@ -265,8 +266,14 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
     let dispatched = false;
     try {
       const prompt = this.composePrompt(input);
-      const steer = await AntigravitySteer.create(turn.signal, () =>
-        turn.publish(),
+      const steer = await AntigravitySteer.create(
+        turn.signal,
+        () => turn.publish(),
+        usesWithMateAutoReview(
+          "antigravity",
+          input.executionOptions,
+          input.appSettings.withMateAutoReview,
+        ),
       );
       turn.attachSteer(steer);
       const opened = await this.open(cwd, setup, input, turn);
@@ -380,16 +387,25 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
       turn.acceptTerminal(response);
       await turn.stop();
       turn.signal.throwIfAborted();
+      const result = turn.result();
       if (response.stopReason !== "end_turn") {
         const canceled = response.stopReason === "cancelled";
         // 制限・拒否・取消で途切れた本文を成功扱いしない。
         throw new ProviderTurnError(
           `Antigravity stopped: ${response.stopReason}.`,
-          turn.result(),
+          result,
           canceled,
         );
       }
-      return turn.result();
+      // 拒否を返した操作が失敗し、本文も届かなければ、正常終端だけで成功としない。
+      if (!result.assistantText.trim() && turn.hasFailedRejectedTool) {
+        throw new ProviderTurnError(
+          "Antigravity ended without an assistant response after a tool permission was denied.",
+          result,
+          false,
+        );
+      }
+      return result;
     } catch (error) {
       // 接続の EOF は正常終了の証拠にしない。すでに取得した本文と thread は返す。
       if (error instanceof ProviderTurnError) throw error;
