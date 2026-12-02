@@ -1062,7 +1062,7 @@ test("session composer feature は Speed の値・route・running guard を維�
 
 // @test-value v2
 // kind = "contract"
-// claim = "共通Approvalの選択は対象のMainまたはAuxiliaryへ配送し、AuxiliaryではApprovalとReviewerを一括で変更する"
+// claim = "共通ApprovalとSandboxの選択は対象のMainまたはAuxiliaryへ配送し、AuxiliaryではApprovalとReviewerを一括で変更する"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md: runtime settings; docs/design/withmate-auto-review.md#設定と適用範囲" }
 // fault = "Auto Review/Userを別の会話へ配送するか、旧Auto RunのままReviewerだけ変更する"
 // observable = "4 Providerの実featureが描画する候補／現在値／Sandbox、Main operationの選択値、Auxiliary updateの実効設定"
@@ -1138,7 +1138,7 @@ test("composer featureは共通Approvalの選択を対象会話へ配送する",
         assert.equal(select.selectedOptions[0]?.disabled, provider !== "codex");
         assert.equal(
           !!dom.window.document.querySelector('select[aria-label="Sandbox"]'),
-          provider === "codex",
+          provider !== "opencode",
         );
         assert.equal(
           dom.window.document.querySelector('select[aria-label="Reviewer"]'),
@@ -1206,6 +1206,21 @@ test("composer featureは共通Approvalの選択を対象会話へ配送する",
       ["on-request", "user", true, undefined, "user"],
     ]);
     assert.equal(mainCalls.length, 1);
+
+    mainSurface.onChangeCodexSandboxMode("danger-full-access");
+    const sandboxCalls: unknown[] = [];
+    auxiliary.operations.runtimeOptions.auxiliary.update = async (recipe) => {
+      sandboxCalls.push(recipe(auxiliarySession).providerSandboxMode);
+    };
+    feature
+      .buildSurface(auxiliary)
+      .composer.onChangeCodexSandboxMode("read-only");
+    await act(async () => await Promise.resolve());
+    assert.deepEqual(mainCalls.at(-1), {
+      kind: "codex-sandbox-mode",
+      value: "danger-full-access",
+    });
+    assert.deepEqual(sandboxCalls, ["read-only"]);
   });
 });
 
