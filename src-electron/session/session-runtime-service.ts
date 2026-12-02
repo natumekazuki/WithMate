@@ -25,6 +25,7 @@ import {
 } from "../../src-shared/session/runtime-state.js";
 import { placeElicitationRecords } from "../../src-shared/session/question-placement.js";
 import {
+  applyTurnPermissionOverride,
   usesWithMateAutoReview,
   validateSessionExecutionOptions,
   type SessionExecutionOptions,
@@ -1915,7 +1916,13 @@ export class SessionRuntimeService {
     let executionOptions: SessionExecutionOptions;
     try {
       executionOptions = validateSessionExecutionOptions(
-        request.executionOptions,
+        queued
+          ? request.executionOptions
+          : applyTurnPermissionOverride(
+              request.executionOptions,
+              provider.id,
+              appSettings.forceTurnAutoRunAndFullAccess,
+            ),
         provider,
       );
       if (

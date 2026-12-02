@@ -41,6 +41,21 @@ export type SessionExecutionOptions = Readonly<{
   customAgentName: string;
 }>;
 
+/** 固定設定が有効な Turn だけ承認を Auto Run にし、Codex では Sandbox も Full Access にする。 */
+export function applyTurnPermissionOverride(
+  options: SessionExecutionOptions,
+  provider: string,
+  enabled: boolean,
+): SessionExecutionOptions {
+  if (!enabled) return options;
+  return {
+    ...options,
+    approvalMode: "never",
+    codexSandboxMode:
+      provider === "codex" ? "danger-full-access" : options.codexSandboxMode,
+  };
+}
+
 /** Turn の承認を WithMate の審査に回すかを、アダプターと承認仲介で同じように判定する。 */
 export function usesWithMateAutoReview(
   providerId: string,

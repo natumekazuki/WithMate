@@ -53,6 +53,8 @@ const GLOSSARY_PROACTIVE_CREATE_LIMIT_INITIALIZED_KEY =
 const CODING_PROVIDER_SETTINGS_KEY = "coding_provider_settings_json";
 const MODEL_AVAILABILITY_KEY = "model_availability_json";
 const WITHMATE_AUTO_REVIEW_KEY = "withmate_auto_review_json";
+const FORCE_TURN_AUTO_RUN_AND_FULL_ACCESS_KEY =
+  "force_turn_auto_run_and_full_access";
 const SELECTION_POLICY_KEY = "session_selection_policy_json";
 const WORKTREE_POLICY_KEY = "worktree_policy_json";
 const OBSOLETE_MICROCOPY_SETTING_KEYS = [
@@ -65,6 +67,14 @@ type AppSettingRow = {
   setting_key: string;
   setting_value: string;
 };
+
+/** 新しいキュー Turn を開始するトランザクション内で現在の固定設定を読む。 */
+export function readForceTurnAutoRunAndFullAccess(db: DatabaseSync): boolean {
+  const row = db
+    .prepare("SELECT setting_value FROM app_settings WHERE setting_key = ?")
+    .get(FORCE_TURN_AUTO_RUN_AND_FULL_ACCESS_KEY);
+  return row?.setting_value === "true";
+}
 
 /** アプリ設定と端末共通の運用方針を SQLite に保存し、それぞれの更新境界を分ける。 */
 export class AppSettingsStorage {
@@ -399,6 +409,10 @@ export class AppSettingsStorage {
         }
         continue;
       }
+      if (row.setting_key === FORCE_TURN_AUTO_RUN_AND_FULL_ACCESS_KEY) {
+        settings.forceTurnAutoRunAndFullAccess = row.setting_value === "true";
+        continue;
+      }
       if (row.setting_key === SESSION_HEADER_VISIBILITY_KEY) {
         settings.chatLayoutPreference.header = isChatHeaderVisibility(
           row.setting_value,
@@ -646,6 +660,21 @@ export class AppSettingsStorage {
         .run(
           SCROLL_TO_LATEST_ON_SEND_KEY,
           String(normalized.scrollToLatestOnSend),
+          updatedAt,
+        );
+      this.db
+        .prepare(
+          `
+          INSERT INTO app_settings (setting_key, setting_value, updated_at)
+          VALUES (?, ?, ?)
+          ON CONFLICT(setting_key) DO UPDATE SET
+            setting_value = excluded.setting_value,
+            updated_at = excluded.updated_at
+        `,
+        )
+        .run(
+          FORCE_TURN_AUTO_RUN_AND_FULL_ACCESS_KEY,
+          String(normalized.forceTurnAutoRunAndFullAccess),
           updatedAt,
         );
       this.db

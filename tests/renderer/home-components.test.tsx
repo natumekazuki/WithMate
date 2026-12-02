@@ -131,6 +131,7 @@ describe("HomeSettingsContent", () => {
       onChangeProviderOrchestration={noOp}
       onChangeModelAvailability={noOp}
       onChangeWithMateAutoReview={noOp}
+      onChangeForceTurnAutoRunAndFullAccess={noOp}
       onChangeProviderSkillRootPath={noOp}
       onChangeProviderSkillRelativePath={noOp}
       onChangeProviderInstructionRelativePath={noOp}
