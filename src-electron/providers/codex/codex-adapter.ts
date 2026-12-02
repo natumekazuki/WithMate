@@ -32,7 +32,6 @@ import type {
   ProviderUsage,
   ProviderQuotaTelemetry,
   ChangedFile,
-  DiffRow,
   RunCheck,
 } from "../../../src-shared/session/runtime-state.js";
 import type {
@@ -64,18 +63,7 @@ import {
   type ModelReasoningEffort,
   type ResolvedModelSelection,
 } from "../../../src-shared/settings/model-catalog.js";
-import {
-  createWorkspaceSnapshotIndex,
-  refreshWorkspaceSnapshotIndex,
-  type SnapshotCaptureStats,
-  type WorkspaceSnapshotIndex,
-  type WorkspaceSnapshot,
-} from "../../platform/snapshot-ignore.js";
 import { normalizeAllowedAdditionalDirectories } from "../../files/additional-directories.js";
-import {
-  createDisabledWorkspaceSnapshotCapture,
-  WORKSPACE_DIFF_CAPTURE_ENABLED,
-} from "../../files/workspace-diff-policy.js";
 import {
   composeProviderPrompt,
   isCanceledProviderMessage,
@@ -125,7 +113,6 @@ import {
   type CodexTurnStreamState,
   type CodexTurnItem,
 } from "./codex-turn-events.js";
-const MAX_DIFF_MATRIX_CELLS = 2_000_000;
 
 /** ファイル操作の種別とパスから、成果物に載せる一行の説明を作る。 */
 function summarizeChangedFile(
@@ -162,27 +149,6 @@ function normalizeWorkspaceRelativePath(
 
   return filePath.replace(/\\/g, "/");
 }
-
-/** テキストの内容を LF または CRLF で分割し、空または未取得なら行を返さない。 */
-function toLines(content: string | null): string[] {
-  if (!content) {
-    return [];
-  }
-
-  return content.split(/\r?\n/);
-}
-
-/** 対応付け前の差分操作。共通行は両側、追加・削除は該当側の行番号と内容を持つ。 */
-type RawDiffOp =
-  | {
-      kind: "context";
-      leftNumber: number;
-      rightNumber: number;
-      leftText: string;
-      rightText: string;
-    }
-  | { kind: "delete"; leftNumber: number; leftText: string }
-  | { kind: "add"; rightNumber: number; rightText: string };
 
 /** Codex 実行から診断先へ渡す重要度・種別・説明と、任意のデータやエラー情報。 */
 type CodexAdapterLogInput = {
@@ -226,16 +192,13 @@ async function codexManagedMcpConfig(
     ...buildCodexManagedHttpMcpConfig(binding),
   };
 }
-/** クライアントの表示バージョンと差分処理の待機上限、テスト等で置き換える接続ファクトリー。 */
+/** クライアントの表示バージョンと接続ファクトリー。 */
 export type CodexAdapterOptions = {
   appVersion?: string;
-  snapshotDeadlineMs?: number;
   createTransport?: (
     options: ConstructorParameters<typeof CodexAppServerTransport>[0],
   ) => CodexTransport;
 };
-const DEFAULT_CODEX_SNAPSHOT_DEADLINE_MS = 5_000;
-const CODEX_SNAPSHOT_TIMEOUT = Symbol("codex-snapshot-timeout");
 const require = createRequire(import.meta.url);
 /** API キーでの認証失敗を、Turn 本体や接続の失敗と区別する。 */
 class CodexAuthenticationError extends Error {}
@@ -292,25 +255,6 @@ function resolveCodexApiKey(
   );
 }
 
-/** 指定された期限までは元の処理を待ち、先に期限が来た場合は呼び出し側の代替値を返す。 */
-async function raceWithDeadline<T, TTimeout>(
-  promise: Promise<T>,
-  timeoutMs: number,
-  timeoutValue: TTimeout,
-): Promise<T | TTimeout> {
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<TTimeout>((resolve) => {
-        timeout = setTimeout(() => resolve(timeoutValue), timeoutMs);
-        timeout.unref?.();
-      }),
-    ]);
-  } finally {
-    if (timeout) clearTimeout(timeout);
-  }
-}
 /** 残高購入と再開時刻を伴う既知の Codex 利用上限メッセージだけを判別する。 */
 export function isCodexUsageLimitMessage(message: string): boolean {
   return (
@@ -337,30 +281,6 @@ function collectCompletedFileChangeItems(
   return items.filter(
     (item): item is Extract<CodexTurnItem, { type: "fileChange" }> =>
       item.type === "fileChange" && item.status === "completed",
-  );
-}
-/** 完了通知のファイルパスをワークスペース基準に揃え、重複なしの比較候補として返す。 */
-function collectCompletedFileChangePaths(
-  workspacePath: string,
-  items: CodexTurnItem[],
-): string[] {
-  return [
-    ...new Set(
-      collectCompletedFileChangeItems(items).flatMap((item) =>
-        item.changes.map((change) =>
-          normalizeWorkspaceRelativePath(workspacePath, change.path),
-        ),
-      ),
-    ),
-  ].sort();
-}
-/** コマンド・MCP・協同エージェントなど、通知されたファイル以外も変更し得る操作があったかを判定する。 */
-function hasBroadFilesystemChangeSource(items: CodexTurnItem[]): boolean {
-  return items.some(
-    (item) =>
-      item.type === "commandExecution" ||
-      item.type === "mcpToolCall" ||
-      item.type === "collabAgentToolCall",
   );
 }
 /** アシスタント本文を除いた操作の先頭最大 6 件を、短い成果要約にする。 */
@@ -474,276 +394,13 @@ function workspaceKey(workspacePath: string): string {
   const resolved = path.resolve(workspacePath);
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
 }
-/** 差分行列の上限を超えたとき、同じ位置の行だけを比較して表示する。 */
-function buildFallbackDiffRows(
-  beforeLines: string[],
-  afterLines: string[],
-): DiffRow[] {
-  const rows: DiffRow[] = [];
-  const maxLength = Math.max(beforeLines.length, afterLines.length);
-
-  for (let index = 0; index < maxLength; index += 1) {
-    const beforeLine = beforeLines[index];
-    const afterLine = afterLines[index];
-
-    if (beforeLine === afterLine && beforeLine !== undefined) {
-      rows.push({
-        kind: "context",
-        leftNumber: index + 1,
-        rightNumber: index + 1,
-        leftText: beforeLine,
-        rightText: afterLine,
-      });
-      continue;
-    }
-
-    if (beforeLine !== undefined && afterLine !== undefined) {
-      rows.push({
-        kind: "modify",
-        leftNumber: index + 1,
-        rightNumber: index + 1,
-        leftText: beforeLine,
-        rightText: afterLine,
-      });
-      continue;
-    }
-
-    if (beforeLine !== undefined) {
-      rows.push({
-        kind: "delete",
-        leftNumber: index + 1,
-        leftText: beforeLine,
-      });
-      continue;
-    }
-
-    rows.push({
-      kind: "add",
-      rightNumber: index + 1,
-      rightText: afterLine ?? "",
-    });
-  }
-
-  return rows;
-}
-
-/** 最長共通部分列を基にファイルの差分を並べる。行列が大きすぎるときは位置比較を使う。 */
-function buildDiffRows(
-  beforeContent: string | null,
-  afterContent: string | null,
-): DiffRow[] {
-  const beforeLines = toLines(beforeContent);
-  const afterLines = toLines(afterContent);
-
-  if (beforeLines.length === 0 && afterLines.length === 0) {
-    return [];
-  }
-
-  const cellCount = (beforeLines.length + 1) * (afterLines.length + 1);
-  if (cellCount > MAX_DIFF_MATRIX_CELLS) {
-    return buildFallbackDiffRows(beforeLines, afterLines);
-  }
-
-  const lcs: number[][] = Array.from({ length: beforeLines.length + 1 }, () =>
-    Array.from({ length: afterLines.length + 1 }, () => 0),
-  );
-
-  for (let left = beforeLines.length - 1; left >= 0; left -= 1) {
-    for (let right = afterLines.length - 1; right >= 0; right -= 1) {
-      lcs[left][right] =
-        beforeLines[left] === afterLines[right]
-          ? lcs[left + 1][right + 1] + 1
-          : Math.max(lcs[left + 1][right], lcs[left][right + 1]);
-    }
-  }
-
-  const operations: RawDiffOp[] = [];
-  let leftIndex = 0;
-  let rightIndex = 0;
-
-  while (leftIndex < beforeLines.length && rightIndex < afterLines.length) {
-    if (beforeLines[leftIndex] === afterLines[rightIndex]) {
-      operations.push({
-        kind: "context",
-        leftNumber: leftIndex + 1,
-        rightNumber: rightIndex + 1,
-        leftText: beforeLines[leftIndex],
-        rightText: afterLines[rightIndex],
-      });
-      leftIndex += 1;
-      rightIndex += 1;
-      continue;
-    }
-
-    if (lcs[leftIndex][rightIndex + 1] >= lcs[leftIndex + 1][rightIndex]) {
-      operations.push({
-        kind: "add",
-        rightNumber: rightIndex + 1,
-        rightText: afterLines[rightIndex],
-      });
-      rightIndex += 1;
-      continue;
-    }
-
-    operations.push({
-      kind: "delete",
-      leftNumber: leftIndex + 1,
-      leftText: beforeLines[leftIndex],
-    });
-    leftIndex += 1;
-  }
-
-  while (leftIndex < beforeLines.length) {
-    operations.push({
-      kind: "delete",
-      leftNumber: leftIndex + 1,
-      leftText: beforeLines[leftIndex],
-    });
-    leftIndex += 1;
-  }
-
-  while (rightIndex < afterLines.length) {
-    operations.push({
-      kind: "add",
-      rightNumber: rightIndex + 1,
-      rightText: afterLines[rightIndex],
-    });
-    rightIndex += 1;
-  }
-
-  const rows: DiffRow[] = [];
-
-  for (let index = 0; index < operations.length; index += 1) {
-    const operation = operations[index];
-    if (operation.kind === "context") {
-      rows.push({
-        kind: "context",
-        leftNumber: operation.leftNumber,
-        rightNumber: operation.rightNumber,
-        leftText: operation.leftText,
-        rightText: operation.rightText,
-      });
-      continue;
-    }
-
-    const block: RawDiffOp[] = [];
-    let cursor = index;
-    while (
-      cursor < operations.length &&
-      operations[cursor].kind !== "context"
-    ) {
-      block.push(operations[cursor]);
-      cursor += 1;
-    }
-
-    const deletes = block.filter(
-      (entry): entry is Extract<RawDiffOp, { kind: "delete" }> =>
-        entry.kind === "delete",
-    );
-    const adds = block.filter(
-      (entry): entry is Extract<RawDiffOp, { kind: "add" }> =>
-        entry.kind === "add",
-    );
-    const pairedCount = Math.min(deletes.length, adds.length);
-
-    for (let pairIndex = 0; pairIndex < pairedCount; pairIndex += 1) {
-      rows.push({
-        kind: "modify",
-        leftNumber: deletes[pairIndex].leftNumber,
-        rightNumber: adds[pairIndex].rightNumber,
-        leftText: deletes[pairIndex].leftText,
-        rightText: adds[pairIndex].rightText,
-      });
-    }
-
-    for (
-      let deleteIndex = pairedCount;
-      deleteIndex < deletes.length;
-      deleteIndex += 1
-    ) {
-      rows.push({
-        kind: "delete",
-        leftNumber: deletes[deleteIndex].leftNumber,
-        leftText: deletes[deleteIndex].leftText,
-      });
-    }
-
-    for (let addIndex = pairedCount; addIndex < adds.length; addIndex += 1) {
-      rows.push({
-        kind: "add",
-        rightNumber: adds[addIndex].rightNumber,
-        rightText: adds[addIndex].rightText,
-      });
-    }
-
-    index = cursor - 1;
-  }
-
-  return rows;
-}
-
-/** 変更前後の内容の有無・一致から追加、削除、編集を区別する。変更がなければ null。 */
-function inferChangedFileKind(
-  beforeContent: string | null,
-  afterContent: string | null,
-): ChangedFile["kind"] | null {
-  if (beforeContent === null && afterContent !== null) {
-    return "add";
-  }
-
-  if (beforeContent !== null && afterContent === null) {
-    return "delete";
-  }
-
-  if (
-    beforeContent !== null &&
-    afterContent !== null &&
-    beforeContent !== afterContent
-  ) {
-    return "edit";
-  }
-
-  return null;
-}
-
-/** どちらかのスナップショットに存在する全パスで変更を判定し、パス順に返す。 */
-function compareSnapshotChanges(
-  beforeSnapshot: WorkspaceSnapshot,
-  afterSnapshot: WorkspaceSnapshot,
-): Array<{
-  path: string;
-  kind: ChangedFile["kind"];
-}> {
-  const paths = new Set<string>([
-    ...beforeSnapshot.keys(),
-    ...afterSnapshot.keys(),
-  ]);
-  const changes: Array<{ path: string; kind: ChangedFile["kind"] }> = [];
-
-  for (const filePath of paths) {
-    const kind = inferChangedFileKind(
-      beforeSnapshot.get(filePath) ?? null,
-      afterSnapshot.get(filePath) ?? null,
-    );
-    if (!kind) {
-      continue;
-    }
-
-    changes.push({ path: filePath, kind });
-  }
-
-  return changes.sort((left, right) => left.path.localeCompare(right.path));
-}
-
-/** モデル・承認・速度等の実行条件に、観測できた使用量とスナップショット警告を加える。 */
+/** モデル・承認・速度等の実行条件に、観測できた使用量を加える。 */
 function toRunChecks(
   executionOptions: SessionExecutionOptions,
   usage: ProviderUsage | null,
   threadId: string | null,
   providerCatalog: ModelCatalogProvider,
   selection: ResolvedModelSelection,
-  beforeSnapshotStats: SnapshotCaptureStats,
-  afterSnapshotStats: SnapshotCaptureStats,
 ): RunCheck[] {
   const checks: RunCheck[] = [
     { label: "provider", value: providerCatalog.label },
@@ -768,16 +425,6 @@ function toRunChecks(
     });
   }
 
-  const beforeSnapshotWarning = summarizeSnapshotWarning(beforeSnapshotStats);
-  if (beforeSnapshotWarning) {
-    checks.push({ label: "snapshot before", value: beforeSnapshotWarning });
-  }
-
-  const afterSnapshotWarning = summarizeSnapshotWarning(afterSnapshotStats);
-  if (afterSnapshotWarning) {
-    checks.push({ label: "snapshot after", value: afterSnapshotWarning });
-  }
-
   return checks;
 }
 
@@ -788,55 +435,22 @@ export function buildCodexSpeedRunCheck(
   return { label: "speed", value: speed };
 }
 
-/** 除外されたファイルの件数と達した取得上限を警告にし、該当しなければ空にする。 */
-function summarizeSnapshotWarning(stats: SnapshotCaptureStats): string {
-  const warnings: string[] = [];
-  if (stats.skippedBinaryOrOversizeFiles > 0) {
-    warnings.push(`binary/oversize ${stats.skippedBinaryOrOversizeFiles}`);
-  }
-  if (stats.skippedByLimitFiles > 0) {
-    warnings.push(`limit skipped ${stats.skippedByLimitFiles}`);
-  }
-  if (stats.hitFileCountLimit) {
-    warnings.push("file limit hit");
-  }
-  if (stats.hitTotalBytesLimit) {
-    warnings.push("size limit hit");
-  }
-
-  return warnings.join(", ");
-}
-
-/** Codex の確定操作・スナップショットを使い、変更ファイルと時系列・実行条件を成果物へまとめる。 */
-async function buildArtifact(
+/** Codex の確定操作と実行条件を成果物へまとめる。 */
+function buildArtifact(
   session: Session,
   executionOptions: SessionExecutionOptions,
   workspacePath: string,
   items: CodexTurnItem[],
   usage: ProviderUsage | null,
   threadId: string | null,
-  beforeSnapshot: WorkspaceSnapshot,
-  afterSnapshot: WorkspaceSnapshot,
-  beforeSnapshotStats: SnapshotCaptureStats,
-  afterSnapshotStats: SnapshotCaptureStats,
-  useSnapshotFallback: boolean,
   providerCatalog: ModelCatalogProvider,
   selection: ResolvedModelSelection,
-): Promise<MessageArtifact | undefined> {
-  const changedFiles = buildChangedFilesProjection(
-    workspacePath,
-    items,
-    beforeSnapshot,
-    afterSnapshot,
-    useSnapshotFallback,
-    {
-      normalizeWorkspaceRelativePath,
-      collectCompletedFileChanges: collectCompletedFileChangeItems,
-      compareSnapshotChanges,
-      summarizeChangedFile,
-      buildDiffRows,
-    },
-  );
+): MessageArtifact | undefined {
+  const changedFiles = buildChangedFilesProjection(workspacePath, items, {
+    normalizeWorkspaceRelativePath,
+    collectCompletedFileChanges: collectCompletedFileChangeItems,
+    summarizeChangedFile,
+  });
   const activitySummary = toActivitySummary(items);
   const operationTimeline = toMessageOperationsProjection(items);
   const runChecks = toRunChecks(
@@ -845,8 +459,6 @@ async function buildArtifact(
     threadId,
     providerCatalog,
     selection,
-    beforeSnapshotStats,
-    afterSnapshotStats,
   );
 
   if (
@@ -873,10 +485,6 @@ export class CodexAdapter implements ProviderTurnAdapter {
   private readonly pendingCleanups = new Map<
     CodexTransport,
     { sessionId?: string; workspace: string; threadId: string | null }
-  >();
-  private readonly workspaceSnapshotIndexes = new Map<
-    string,
-    WorkspaceSnapshotIndex
   >();
   /** 診断先と接続の構築条件を保持する。接続は操作の開始時に作る。 */
   constructor(
@@ -1203,11 +811,10 @@ export class CodexAdapter implements ProviderTurnAdapter {
         .map(([transport]) => transport.close()),
     );
   }
-  /** 全実行の追加入力を閉じて接続を止め、ワークスペース差分のキャッシュも破棄する。 */
+  /** 全実行の追加入力を閉じて接続を止める。 */
   async invalidateAllSessionThreads(): Promise<void> {
     const active = [...this.activeTurns.values()];
     this.activeTurns.clear();
-    this.workspaceSnapshotIndexes.clear();
     await Promise.all([
       ...active.map((turn) => {
         turn.inputAvailable = false;
@@ -1899,118 +1506,16 @@ export class CodexAdapter implements ProviderTurnAdapter {
         throw projectionError;
     }
   }
-  /** 差分の取得対象に、実行ワークスペースと正規化済みの追加ディレクトリを含める。 */
-  private buildSnapshotRoots(input: RunSessionTurnInput): string[] {
-    const workspacePath = resolveRunWorkspacePath(input);
-    return [
-      workspacePath,
-      ...normalizeAllowedAdditionalDirectories(
-        workspacePath,
-        input.session.allowedAdditionalDirectories,
-      ),
-    ];
-  }
-
-  /** 同じ取得ルートの組で差分インデックスを共有できるよう、絶対パスでキーを作る。 */
-  private buildSnapshotIndexKey(roots: readonly string[]): string {
-    return JSON.stringify(
-      roots.map((root) => {
-        const resolved = path.resolve(root);
-        return process.platform === "win32" ? resolved.toLowerCase() : resolved;
-      }),
-    );
-  }
-
-  /** 取得が有効な場合、実行前の状態を新規取得するかキャッシュから更新する。無効なら空の取得結果を使う。 */
-  private async prepareBeforeWorkspaceSnapshot(
-    input: RunSessionTurnInput,
-  ): Promise<{
-    beforeSnapshot: WorkspaceSnapshot;
-    beforeSnapshotStats: SnapshotCaptureStats;
-  }> {
-    if (!WORKSPACE_DIFF_CAPTURE_ENABLED) {
-      const { snapshot, stats } = createDisabledWorkspaceSnapshotCapture();
-      return {
-        beforeSnapshot: snapshot,
-        beforeSnapshotStats: stats,
-      };
-    }
-
-    const snapshotRoots = this.buildSnapshotRoots(input);
-    const indexKey = this.buildSnapshotIndexKey(snapshotRoots);
-    const cachedIndex = this.workspaceSnapshotIndexes.get(indexKey);
-
-    if (!cachedIndex) {
-      const index = await createWorkspaceSnapshotIndex(snapshotRoots);
-      this.workspaceSnapshotIndexes.set(indexKey, index);
-      return {
-        beforeSnapshot: new Map(index.snapshot),
-        beforeSnapshotStats: { ...index.stats },
-      };
-    }
-
-    const refreshed = await refreshWorkspaceSnapshotIndex(cachedIndex);
-    this.workspaceSnapshotIndexes.set(indexKey, refreshed.index);
-    return {
-      beforeSnapshot: refreshed.snapshot,
-      beforeSnapshotStats: refreshed.stats,
-    };
-  }
-
-  /** 実行後の状態を更新する。完了通知から変更範囲を限定できる場合だけ対象パスに絞る。 */
-  private async captureAfterWorkspaceSnapshot(
-    input: RunSessionTurnInput,
-    finalItems: CodexTurnItem[],
-  ): Promise<{
-    afterSnapshot: WorkspaceSnapshot;
-    afterSnapshotStats: SnapshotCaptureStats;
-    useSnapshotFallback: boolean;
-  }> {
-    if (!WORKSPACE_DIFF_CAPTURE_ENABLED) {
-      const { snapshot, stats } = createDisabledWorkspaceSnapshotCapture();
-      return {
-        afterSnapshot: snapshot,
-        afterSnapshotStats: stats,
-        useSnapshotFallback: false,
-      };
-    }
-
-    const snapshotRoots = this.buildSnapshotRoots(input);
-    const indexKey = this.buildSnapshotIndexKey(snapshotRoots);
-    const cachedIndex =
-      this.workspaceSnapshotIndexes.get(indexKey) ??
-      (await createWorkspaceSnapshotIndex(snapshotRoots));
-    const candidatePaths = collectCompletedFileChangePaths(
-      resolveRunWorkspacePath(input),
-      finalItems,
-    );
-    const canUseTargetedSnapshot =
-      candidatePaths.length > 0 && !hasBroadFilesystemChangeSource(finalItems);
-    const refreshed = await refreshWorkspaceSnapshotIndex(cachedIndex, {
-      candidatePaths: canUseTargetedSnapshot ? candidatePaths : undefined,
-      trustCandidatePaths: canUseTargetedSnapshot,
-    });
-    this.workspaceSnapshotIndexes.set(indexKey, refreshed.index);
-
-    return {
-      afterSnapshot: refreshed.snapshot,
-      afterSnapshotStats: refreshed.stats,
-      useSnapshotFallback: !canUseTargetedSnapshot,
-    };
-  }
-
-  /** 最終投影から本文・使用量・成果物を組み立てる。差分取得が期限切れなら実行結果を残して診断を添える。 */
-  private async buildTurnResult(
+  /** 最終投影から本文・使用量・成果物を組み立てる。 */
+  private buildTurnResult(
     input: RunSessionTurnInput,
     items: Map<string, CodexTurnItem>,
     usage: ProviderUsage | null,
     threadId: string | null,
     streamedAssistantText: string,
     selection: ResolvedModelSelection,
-    beforeSnapshot: WorkspaceSnapshot,
-    beforeSnapshotStats: SnapshotCaptureStats,
     diagnostics: CodexTurnDiagnostics,
-  ): Promise<RunSessionTurnResult> {
+  ): RunSessionTurnResult {
     const redactor = createProviderAgentRuntimeBindingRedactor(
       input.agentRuntimeBinding,
       [resolveCodexApiKey(input.providerCatalog.id, input.appSettings)],
@@ -2066,58 +1571,13 @@ export class CodexAdapter implements ProviderTurnAdapter {
       itemLastNonEmptyAssistantMessageText.trim().length > 0
         ? itemLastNonEmptyAssistantMessageText
         : streamedAssistantText;
-    const snapshotResult = await raceWithDeadline(
-      this.captureAfterWorkspaceSnapshot(input, finalItems),
-      this.options.snapshotDeadlineMs ?? DEFAULT_CODEX_SNAPSHOT_DEADLINE_MS,
-      CODEX_SNAPSHOT_TIMEOUT,
-    );
-    const snapshotTimedOut = snapshotResult === CODEX_SNAPSHOT_TIMEOUT;
-    if (snapshotTimedOut) {
-      const summary =
-        "Workspace snapshot timed out after the provider turn; diff may be incomplete";
-      providerMetadata.push({
-        provider: "codex",
-        kind: "postprocess_degraded",
-        source: "codex-adapter.workspace-snapshot",
-        summary,
-        payload: {
-          timeoutMs:
-            this.options.snapshotDeadlineMs ??
-            DEFAULT_CODEX_SNAPSHOT_DEADLINE_MS,
-        },
-      });
-      this.writeLog({
-        level: "warn",
-        kind: "codex.run.snapshot-timeout",
-        message: summary,
-        data: {
-          sessionId: input.session.id,
-          timeoutMs:
-            this.options.snapshotDeadlineMs ??
-            DEFAULT_CODEX_SNAPSHOT_DEADLINE_MS,
-        },
-      });
-    }
-    const { afterSnapshot, afterSnapshotStats, useSnapshotFallback } =
-      snapshotTimedOut
-        ? {
-            afterSnapshot: beforeSnapshot,
-            afterSnapshotStats: beforeSnapshotStats,
-            useSnapshotFallback: false,
-          }
-        : snapshotResult;
-    const artifact = await buildArtifact(
+    const artifact = buildArtifact(
       input.session,
       input.executionOptions,
       resolveRunWorkspacePath(input),
       finalItems,
       usage,
       threadId,
-      beforeSnapshot,
-      afterSnapshot,
-      beforeSnapshotStats,
-      afterSnapshotStats,
-      useSnapshotFallback,
       input.providerCatalog,
       selection,
     );
@@ -2157,7 +1617,7 @@ export class CodexAdapter implements ProviderTurnAdapter {
     };
   }
 
-  /** 実行条件とスナップショットを準備して Codex Turn を実行し、実行中の失敗は取得済みの部分結果とともに返す。 */
+  /** Codex Turn を実行し、実行中の失敗は取得済みの部分結果とともに返す。 */
   async runSessionTurn(
     input: RunSessionTurnInput,
     onProgress?: RunSessionTurnProgressHandler,
@@ -2176,8 +1636,6 @@ export class CodexAdapter implements ProviderTurnAdapter {
       input.executionOptions,
       resolveRunWorkspacePath(input),
     );
-    const { beforeSnapshot, beforeSnapshotStats } =
-      await this.prepareBeforeWorkspaceSnapshot(input);
     try {
       const { transport, apiKey } = this.createTransport(
         input.providerCatalog.id,
@@ -2205,15 +1663,13 @@ export class CodexAdapter implements ProviderTurnAdapter {
         sessionInput: input,
         onProgress,
       });
-      return await this.buildTurnResult(
+      return this.buildTurnResult(
         input,
         state.items,
         state.usage,
         state.threadId,
         diagnostics.projection?.assistantText ?? "",
         selection,
-        beforeSnapshot,
-        beforeSnapshotStats,
         diagnostics,
       );
     } catch (error) {
@@ -2222,15 +1678,13 @@ export class CodexAdapter implements ProviderTurnAdapter {
         Boolean(input.signal?.aborted) ||
         state.terminalStatus === "interrupted" ||
         isCanceledProviderMessage(message);
-      const partial = await this.buildTurnResult(
+      const partial = this.buildTurnResult(
         input,
         state.items,
         state.usage,
         state.threadId,
         diagnostics.projection?.assistantText ?? "",
         selection,
-        beforeSnapshot,
-        beforeSnapshotStats,
         diagnostics,
       );
       throw new ProviderTurnError(

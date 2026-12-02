@@ -59,7 +59,7 @@ providerごとの差は次。
   - `Steer`は通常`session/prompt`を重ねず、公式`PreInvocation`／`PostInvocation` hookから同じ実行へ`userMessage`を注入する。ユーザーのworkspaceやglobal設定は変更せず、Turnごとの一時rootのhookだけを追加する。hookの到達で入力受付を表示し、同じnative Sessionの`user_message_chunk`が固有の入力を通知した場合だけ本文の受付を確認する。画像付きでは、画像入力対応のnative Sessionに限り、添付したPNG／JPEG／GIF／WebP（1件10 MiB以下）だけをTurn専用rootへ複製し、元prompt内のnative `view_file`に渡す。本文通知に加え、全画像について専用pathのread開始と画像結果を照合して受付を確定する。未対応形式や準備失敗では入力全体を送らず、終端・取消前にhookが取得した後の通知欠落や画像未読は結果不明とする。別Turnへの振替・自動再送は行わない
 
 - `CodexAdapter`
-  - turnごとに公式Codex CLIの`app-server --listen stdio://`を起動し、`initialize` / `initialized`後に`thread/start`または保存済みIDの`thread/resume`、`turn/start`を実行する。native item / delta / usage通知からlive state、workspace snapshotを含むartifactを組み立てる
+  - turnごとに公式Codex CLIの`app-server --listen stdio://`を起動し、`initialize` / `initialized`後に`thread/start`または保存済みIDの`thread/resume`、`turn/start`を実行する。native item / delta / usage通知からlive stateとartifactを組み立てる
   - `imageView`、`sleep`、`contextCompaction`、`subAgentActivity`はitemの開始・完了をlive stepへ、画像確認・待機・会話圧縮・子Agent活動を通常のOperationsへ投影する。画像確認はファイル名とpathを保持し、画像実体の複製・本文への自動挿入を行わない。子Agent活動は操作履歴であり、Tasks UIの実行管理には接続しない。未知itemはbounded rawと未対応診断を保持する。WithMate自身の受理済みsteer診断は未対応警告と分けてinfoで記録する
   - command / file approval、permissions、user-input、MCP elicitationのserver requestを元のrequest IDとの対応を保持して共通GUIへ直列中継し、応答は元のIDへ返す。GUIのrequest IDは独立したopaque IDとする。`serverRequest/resolved`、turn終了、取消でpendingと待機列を解放し、二重回答・別turnへの回答を拒否する
   - 質問はnative `item/tool/requestUserInput`のblocking／nonblockingと、`agentMessage.delivery = async`の構造化`questions`を識別し、共通`LiveElicitationRequest.kind = question`へ投影する。本文から質問を推測しない。asyncはitem IDで重複を除き、providerの進行を待機させず複数のformを表示する。native requestの応答先とasyncの通常入力配送は分離する。質問表示時のWindows通知条件とactivationは[Desktop UI](desktop-ui.md#windows-session-notifications)を参照する
@@ -90,7 +90,7 @@ providerごとの差は次。
   - `elicitation.requested`は同じ`onElicitationRequest` bridgeからform / URL UIへ中継し、`handlePendingElicitation`へ`accept / decline / cancel`を返す。変換できないfieldが1つでもあれば全体を`decline`し診断を残す。UI不在は`cancel`とし、不完全なformを受理しない。質問・elicitationの回答RPCの拒否・失敗はturn失敗として扱うが、取消cleanup開始後の切断は新たな回答失敗へ昇格させない。取消より先に発生した回答失敗は維持する
   - Electron main process では `src-electron/providers/provider-binary-paths.ts` を正本にして staged native Copilot CLI binary を明示して起動する
   - `LatestCommand` と artifact `operationTimeline` には、`shell / powershell / bash` に加えて `create / edit / replace / move / delete` のような mutating tool も `command_execution` として正規化して返す
-  - `artifact` は snapshot diff fallback を使って `changedFiles / runChecks / operationTimeline` を最小構成で返す
+  - `artifact` はSDKの操作通知と実行条件から `operationTimeline / runChecks` を組み立てる
   - `Premium Requests` は `client.rpc.account.getQuota()` と `assistant.usage.quotaSnapshots` から app-wide telemetry として更新する
   - `Context Usage` は `session.usage_info` を session local telemetry として Main Process memory に保持する
   - background task は `session.idle.backgroundTasks` と `system.notification` を `LiveSessionRunState.backgroundTasks` へ正規化し、Session 右ペインの Copilot 専用 `Tasks` tab へ流す
@@ -302,42 +302,16 @@ Codex session は `codexSandboxMode` を持つ。UI では Codex provider のと
 
 ## Artifact Summary Policy
 
-Codex App Serverのnative itemsとworkspace snapshot差分からsummaryを組み立てる。
+Codex App Serverのnative itemsからsummaryを組み立てる。
 
-- `fileChange` + snapshot diff -> changed files
+- 完了した `fileChange` → 変更ファイル一覧。通知された差分本文は操作履歴に残す
 - `commandExecution` -> activity summary
 - `mcpToolCall` / `webSearch` / `plan` / `reasoning` -> activity summary
 - approval -> run checks の provider-neutral canonical value
 - usage -> run checks
 - model / reasoning -> run checks
 
-diff 本文は turn items からは直接取れないため、Main Process 側で `before / after` スナップショットを補完取得する。
-
-CodexAdapter は `workspacePath + allowedAdditionalDirectories` ごとに process memory の `WorkspaceSnapshotIndex` を持つ。初回または invalidation 時は full rebuild し、全 session thread の invalidation 時は index cache も破棄する。その後の turn 開始時・終了時は index refresh を通して snapshot を取得する。
-
-既存 file の mtime / size だけが変わった場合は、全 file 本文を読み直さず、変化した file だけ再読込する。
-
-turn 終了後の snapshot は provider outcome に対する enrichment である。取得が deadline を超えても turn 自体を失敗へ変更しない。取得済み item から result を確定し、diff が不完全になり得ることを provider metadata と app log に残す。
-
-`fileChange`だけで変更候補を確定でき、`commandExecution` / `mcpToolCall`のような副作用範囲が不明なoperationが無い場合は、候補ファイルだけをtrusted candidateとしてrefreshする。副作用範囲が不明な場合でも、directory構造とignore sourceが変わっていなければ、known fileのstat差分からincremental refreshする。directory mtime変化、ignore source変化、snapshot limit超過またはlimit hit状態、不確定なignore状態がある場合はfull rebuildへfallbackする。
-
-- 実行前に `workspacePath + allowedAdditionalDirectories` 全体の text file snapshot を取る
-- 初回以降は `WorkspaceSnapshotIndex` の snapshot を before として使い、turn 前に index refresh で外部変更を反映する
-- 実行後はcompleted `fileChange`の候補ファイルだけをtrusted candidateとしてrefreshできる場合がある
-- `commandExecution` / `mcpToolCall`がある場合も、directory構造とignore sourceが変わっていなければknown fileのstat差分だけでrefreshする
-- directory 構造変化、ignore source 変化、limit 超過または limit hit 状態、不確定な ignore 状態では full rebuild へ戻す
-- snapshot の除外判定は、workspace から親方向へ探索した `.gitignore` を使う
-- `.git` は `.gitignore` に関係なく常に除外する
-- Git 管理下なら Git root までの `.gitignore` を上から順に積む
-- Git 管理下なら `.git/info/exclude` も Git root 基準の ignore source として使う
-- Git 管理下でない場合は、workspace 直下と最初に見つかった親の `.gitignore` までを使う
-- workspace 配下で見つかった nested `.gitignore` は、そのディレクトリ以下にだけ適用する
-- snapshot は 1 file あたり 1 MiB、全体で 4,000 files / 16 MiB を上限にする
-- skipped / limit hit がある場合は artifact `runChecks` に warning を残し、`Changed Files 0 件 = 変更なし` と断定しない
-- `add`: `before = null`, `after = 実行後本文`
-- `edit`: `before = 実行前 snapshot`, `after = 実行後本文`
-- `delete`: `before = 実行前 snapshot`, `after = null`
-- `ChangedFile.diffRows` は split diff viewer 向けに `add / edit / delete / modify / context` を持つ
+実行前後にワークスペースのファイルを比較して、Provider が通知しなかった編集を補うことはしない。Files の Git Diff は別の機能で、作業ツリーの変更を表示する。
 
 ## Streaming Policy
 
@@ -386,7 +360,7 @@ Worker clientは未応答commandの件数・容量だけで受付を拒否せず
 
 runの解放は先行commandの後に配送し、Workerのowner削除応答かWorker異常終了なしにclient登録だけを失わない。native itemsとredactorを孤立したownerとして保持し続けない。
 
-最終assistant本文、operations、必要なprovider metadataはWorkerで集約・秘匿化する。artifactのfilesystem snapshot／diffはMainで補完する。live previewの長さでfinal本文を切らず、取消・失敗時も取得済みpartialを回収する。正常なWorker入力へ容量上限を適用しない。通常turnのraw JSONを独立して永続化しない。
+最終assistant本文、operations、必要なprovider metadataはWorkerで集約・秘匿化する。artifactの変更ファイルと操作履歴はMainで受信済みのnative itemから組み立てる。live previewの長さでfinal本文を切らず、取消・失敗時も取得済みpartialを回収する。正常なWorker入力へ容量上限を適用しない。通常turnのraw JSONを独立して永続化しない。
 
 ## Error Handling
 

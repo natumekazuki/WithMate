@@ -19,7 +19,6 @@ import {
   appendSessionFilesDirectory,
   resolveSessionFilesDirectory,
 } from "../../src-electron/files/session-files.js";
-import { captureWorkspaceSnapshot } from "../../src-electron/platform/snapshot-ignore.js";
 
 /** テストごとに固定の Character で Session を組み立て、追加ディレクトリを省略すれば workspace だけを認可する。 */
 function createSession(
@@ -224,46 +223,6 @@ describe("additional directories", () => {
       assert.equal(preview.attachments[0]?.kind, "folder");
       assert.equal(preview.attachments[0]?.absolutePath, sessionFilesPath);
       assert.equal(preview.attachments[0]?.isOutsideWorkspace, true);
-    } finally {
-      await rm(tempDirectory, { recursive: true, force: true });
-    }
-  });
-
-  /** 複数ルートを一括捕捉しても、workspace 側の相対キーと追加ルート側の絶対キーで両方の本文を取得できる。 */
-  it("snapshot は workspace と追加ディレクトリを同時に取得できる", async () => {
-    const tempDirectory = await mkdtemp(
-      path.join(os.tmpdir(), "withmate-additional-dir-"),
-    );
-    const workspacePath = path.join(tempDirectory, "workspace");
-    const externalPath = path.join(tempDirectory, "external");
-    await mkdir(path.join(workspacePath, "src"), { recursive: true });
-    await mkdir(externalPath, { recursive: true });
-    await writeFile(
-      path.join(workspacePath, "src", "main.ts"),
-      "console.log('workspace');\n",
-      "utf8",
-    );
-    await writeFile(
-      path.join(externalPath, "notes.md"),
-      "# external\n",
-      "utf8",
-    );
-
-    try {
-      const result = await captureWorkspaceSnapshot([
-        workspacePath,
-        externalPath,
-      ]);
-      assert.equal(
-        result.snapshot.get("src/main.ts"),
-        "console.log('workspace');\n",
-      );
-      assert.equal(
-        result.snapshot.get(
-          path.join(path.resolve(externalPath), "notes.md").replace(/\\/g, "/"),
-        ),
-        "# external\n",
-      );
     } finally {
       await rm(tempDirectory, { recursive: true, force: true });
     }

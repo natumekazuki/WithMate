@@ -12,10 +12,6 @@ import type {
   ResolvedModelSelection,
 } from "../../src-shared/settings/model-catalog.js";
 import { buildArtifactFromOperations } from "../../src-electron/providers/provider-artifact.js";
-import type {
-  SnapshotCaptureStats,
-  WorkspaceSnapshot,
-} from "../../src-electron/platform/snapshot-ignore.js";
 import { normalizeMessage } from "../../src-shared/session/session-state.js";
 
 // @test-value v2
@@ -70,15 +66,6 @@ it("履歴の操作結果を保持し旧操作の未記録を補完しない", (
   assert.equal(message.text, "body");
 });
 
-const EMPTY_SNAPSHOT_STATS: SnapshotCaptureStats = {
-  capturedFiles: 1,
-  capturedBytes: 10,
-  skippedBinaryOrOversizeFiles: 0,
-  skippedByLimitFiles: 0,
-  hitFileCountLimit: false,
-  hitTotalBytesLimit: false,
-};
-
 /** Copilot の操作結果を投影するため、実行時の選択と成果物に現れるタスク名を持つ Session を用意する。 */
 function createSession(): Session {
   return {
@@ -119,22 +106,18 @@ function createSession(): Session {
 describe("provider artifact", () => {
   // @test-value v2
   // kind = "invariant"
-  // claim = "artifactはoperationsとsnapshot diffから変更ファイルとrun checksを組み立てる"
+  // claim = "artifactはoperationsとrun checksを保持する"
   // oracle = { type = "contract", ref = "docs/design/provider-adapter.md#Artifact-Summary-Policy" }
-  // fault = "snapshot差分または操作をartifactから落とす"
-  // observable = "artifact changedFiles、operationTimeline、runChecks"
+  // fault = "操作や実行条件をartifactから落とす"
+  // observable = "artifact operationTimeline、runChecks"
   // observation_boundary = "component-behavior"
-  // scope = "operations と snapshot diff"
+  // scope = "operations と run checks"
   // lifecycle = "permanent"
-  // impact = "turn結果の変更内容を利用者が確認できない"
+  // impact = "操作と実行条件を履歴から確認できない"
   // distinction = "Provider SDK設定testではartifact projectionを観測しない"
   // @end-test-value
-  /** 空のスナップショットからファイル一件を追加すると、成果物に追加パス、作成操作、Copilot の実行情報が揃う。 */
-  it("operations と snapshot diff から最小 artifact を組み立てる", () => {
-    const beforeSnapshot: WorkspaceSnapshot = new Map();
-    const afterSnapshot: WorkspaceSnapshot = new Map([
-      ["tmp/output.txt", "hello"],
-    ]);
+  /** 成果物に操作と実行情報が揃うことを確認する。 */
+  it("operations と実行条件から artifact を組み立てる", () => {
     const operations: MessageOperation[] = [
       {
         type: "command_execution",
@@ -172,19 +155,12 @@ describe("provider artifact", () => {
       operations,
       usage,
       threadId: "thread-1",
-      beforeSnapshot,
-      afterSnapshot,
-      beforeSnapshotStats: EMPTY_SNAPSHOT_STATS,
-      afterSnapshotStats: EMPTY_SNAPSHOT_STATS,
       providerCatalog,
       selection,
     });
 
     assert.ok(artifact);
     assert.equal(artifact.title, "CSV を作る");
-    assert.equal(artifact.changedFiles.length, 1);
-    assert.equal(artifact.changedFiles[0]?.path, "tmp/output.txt");
-    assert.equal(artifact.changedFiles[0]?.kind, "add");
     assert.equal(
       artifact.operationTimeline?.[0]?.summary,
       "create tmp/output.txt",
