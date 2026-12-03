@@ -209,6 +209,37 @@ async function mountEditor(
   };
 }
 
+/** 編集中の定義は原文のまま扱い、プレビューでは送信用の外側のフェンスを表示せず本文のMarkdownを描画する。 */
+test("CharacterEditorApp は編集中の定義を読み取り専用のMarkdownで表示する", async () => {
+  const detail = createCharacterDetail();
+  const editor = await mountEditor({
+    /** 原文を編集してからプレビューへ移れる既存の定義を返す。 */
+    async getCharacter() {
+      return detail;
+    },
+  });
+  const definition = `${detail.definitionMarkdown}\n\n- **Keep this**\n\n\`\`\`text\nexample\n\`\`\``;
+  try {
+    await editor.click("character.md");
+    await editor.fill('textarea[aria-label="character.md"]', definition);
+    await editor.click("Preview");
+
+    const preview = editor.container.querySelector(
+      'section[aria-labelledby="character-runtime-preview-label"]',
+    );
+    assert.ok(preview);
+    assert.equal(preview.querySelector("h1")?.textContent, "Profile");
+    assert.equal(preview.querySelector("li strong")?.textContent, "Keep this");
+    assert.equal(preview.querySelector("pre code")?.textContent, "example");
+    assert.equal(preview.querySelector("textarea, button"), null);
+
+    await editor.click("character.md");
+    assert.equal(editor.container.querySelector("textarea")?.value, definition);
+  } finally {
+    await editor.cleanup();
+  }
+});
+
 // @test-value v2
 // kind = "contract"
 // claim = "既存Characterの未取得・失敗・not foundは編集/保存を許可せず、失敗概要と原文の詳細入口を提供し、同じIDのRetry成功後だけ対象draftを操作できる"
