@@ -154,8 +154,8 @@ describe("discoverSessionCustomAgents", () => {
     assert.equal(resolved.customAgents[0]?.prompt, "workspace prompt");
   });
 
-  /** 一覧から非公開の候補を除いても、実行用の設定解決には残す。 */
-  it("picker には user-invocable: true の agent だけを出す", async () => {
+  /** ワークスペースとグローバルの省略指定を表示し、false を明記した定義は実行用の設定だけに残す。 */
+  it("picker は user-invocable が未指定または true の agent を表示する", async () => {
     const workspacePath = createTempDir();
     const homeDirectory = createTempDir();
     writeCustomAgent(
@@ -173,11 +173,16 @@ describe("discoverSessionCustomAgents", () => {
       prompt: "hidden prompt",
     });
     writeCustomAgent(
+      path.join(workspacePath, ".github", "agents"),
+      "workspace-helper",
+      { displayName: "Workspace Helper", prompt: "workspace helper prompt" },
+    );
+    writeCustomAgent(
       path.join(homeDirectory, ".copilot", "agents"),
-      "implicit-hidden",
+      "global-helper",
       {
-        displayName: "Implicit Hidden",
-        prompt: "implicit hidden prompt",
+        displayName: "Global Helper",
+        prompt: "global helper prompt",
       },
     );
 
@@ -193,9 +198,12 @@ describe("discoverSessionCustomAgents", () => {
 
     assert.deepEqual(
       agents.map((agent) => agent.displayName),
-      ["Reviewer"],
+      ["Reviewer", "Workspace Helper", "Global Helper"],
     );
-    assert.equal(resolved.customAgents.length, 3);
+    assert.deepEqual(
+      resolved.customAgents.map((agent) => agent.name),
+      ["hidden", "reviewer", "workspace-helper", "global-helper"],
+    );
     assert.equal(resolved.selectedAgentName, "hidden");
   });
 
