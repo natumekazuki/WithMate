@@ -169,6 +169,9 @@ const STORE_METHODS = {
     "recoverInterrupted",
   ],
   auxiliary: [
+    "startManagedSubagent",
+    "listManagedSubagents",
+    "getManagedSubagentCaller",
     "getAuxiliarySessionView",
     "getConversationPage",
     "readSessionHistory",

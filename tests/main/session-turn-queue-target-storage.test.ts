@@ -23,6 +23,122 @@ import type {
 } from "../../src-shared/session/session-turn-queue.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
 
+/** 所属 Main を共用しても作成・追加依頼を実際の呼出元で区別する。 */
+test("managed Subagent creation and first input share a receipt and preserve the exact caller", async () => {
+  const f = await fixture();
+  try {
+    const auxiliary = {
+      ...f.session,
+      id: "aux-caller",
+      parentSessionId: f.session.id,
+      title: "Manual auxiliary",
+      runState: "idle" as const,
+      composerDraft: "",
+      messages: [],
+      displayAfterMessageIndex: null,
+      createdAt: "aux-caller-created",
+      updatedAt: "aux-caller-created",
+    };
+    const store = f.bundle.stores.auxiliary;
+    await store.upsertAuxiliarySession(auxiliary);
+    const main = {
+      kind: "main" as const,
+      sessionId: f.session.id,
+      incarnationId: getSessionIncarnationId(f.session),
+    };
+    const caller = {
+      kind: "auxiliary" as const,
+      sessionId: auxiliary.id,
+      incarnationId: auxiliary.createdAt,
+      mainSessionId: main.sessionId,
+      mainIncarnationId: main.incarnationId,
+    };
+    const prepared = {
+      ...auxiliary,
+      id: "managed",
+      title: "Managed",
+      createdAt: "managed-created",
+    };
+    const initial = f.captured("First request");
+    const result = await store.startManagedSubagent(caller, prepared, initial);
+    assert.equal(result.receipt.captured.request.userMessage, "First request");
+    assert.deepEqual(
+      await store.getManagedSubagentCaller(result.child.id),
+      caller,
+    );
+    assert.deepEqual(await store.listManagedSubagents(main), []);
+    const mainChild = await store.startManagedSubagent(
+      main,
+      { ...prepared, id: "main-managed" },
+      initial,
+    );
+    assert.equal(mainChild.receipt.captured.origin?.actorKind, "main");
+    assert.deepEqual(
+      (await store.listManagedSubagents(main)).map(({ id }) => id),
+      [mainChild.child.id],
+    );
+    assert.deepEqual(
+      (await store.listAuxiliarySessions(main.sessionId)).map(({ id }) => id),
+      [auxiliary.id],
+    );
+    assert.deepEqual(
+      await store.startManagedSubagent(
+        caller,
+        { ...prepared, id: "unused" },
+        initial,
+      ),
+      result,
+    );
+    const owner = {
+      sessionId: result.child.id,
+      incarnationId: result.child.createdAt,
+    };
+    await assert.rejects(
+      f.bundle.stores.queue.enqueue(owner, f.captured("GUI direct input")),
+      /Only the saved caller/,
+    );
+    const next = await f.bundle.stores.queue.enqueue(owner, {
+      ...f.captured("Follow-up"),
+      origin: result.receipt.captured.origin,
+    });
+    assert.equal(next.sessionId, result.child.id);
+    assert.deepEqual(
+      (await f.bundle.stores.queue.listActive(owner)).map(({ id }) => id),
+      [result.receipt.id, next.id],
+    );
+    await assert.rejects(
+      store.startManagedSubagent(
+        {
+          ...caller,
+          sessionId: prepared.id,
+          incarnationId: prepared.createdAt,
+        },
+        { ...prepared, id: "grandchild" },
+        f.captured("re-delegate"),
+      ),
+      /caller is unavailable/,
+    );
+    const invalid = f.captured("invalid first input");
+    invalid.request.clientRequestId = " ";
+    await assert.rejects(
+      store.startManagedSubagent(
+        caller,
+        { ...prepared, id: "failed" },
+        invalid,
+      ),
+      /request ID is invalid/,
+    );
+    assert.deepEqual(
+      (await store.listManagedSubagents(caller)).map(({ id }) => id),
+      [result.child.id],
+    );
+    assert.equal(await store.getAuxiliarySession("failed"), null);
+  } finally {
+    await f.bundle.client.close();
+    await rm(f.directory, { recursive: true, force: true });
+  }
+});
+
 // @test-value v2
 // kind = "contract"
 // claim = "Main/Auxの待機順変更は捕捉内容と受付履歴を保持して永続化し、列競合と書込失敗では部分変更せず、移行後も保存順でclaimする"

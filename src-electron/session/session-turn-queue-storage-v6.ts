@@ -38,6 +38,7 @@ import {
   hasWritableAuxiliaryParent,
 } from "../auxiliary/auxiliary-session-storage.js";
 import { assertSessionLifecycleReady } from "./session-lifecycle-operation.js";
+import { readManagedSubagentCaller } from "../auxiliary/managed-subagent-caller.js";
 import {
   recoverReleasedSessionTurn,
   recoverSessionTurnsAfterRestart,
@@ -243,6 +244,24 @@ export class SessionTurnQueueStorageV6 {
         this.db,
         target?.parent_session_id ?? owner.sessionId,
       );
+      const managedCaller =
+        target && readManagedSubagentCaller(this.db, owner.sessionId);
+      if (managedCaller) {
+        const { origin } = acceptance;
+        if (
+          origin?.kind !== "session" ||
+          origin.actorKind !== managedCaller.kind ||
+          origin.actorSessionId !== managedCaller.sessionId ||
+          origin.actorIncarnationId !== managedCaller.incarnationId ||
+          (managedCaller.kind === "auxiliary" &&
+            origin.actorMainSessionId !== managedCaller.mainSessionId) ||
+          origin.targetSessionId !== owner.sessionId ||
+          origin.targetIncarnationId !== owner.incarnationId
+        )
+          throw new Error(
+            "Only the saved caller can enqueue input for a managed Subagent.",
+          );
+      }
       const existing = this.db
         .prepare(
           "SELECT * FROM session_turn_queue_v6 WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ? AND request_id = ?",
@@ -283,7 +302,7 @@ export class SessionTurnQueueStorageV6 {
           ? this.withInheritedFrame(owner, acceptance)
           : acceptance,
       );
-      if (auxiliary) {
+      if (auxiliary && !managedCaller) {
         const request = captured.request;
         if (request.submitSource !== "retry") {
           if (

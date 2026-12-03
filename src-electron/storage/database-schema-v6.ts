@@ -8,6 +8,7 @@ import {
 } from "./migrations/memory-affect-removal.js";
 import { CREATE_V7_COORDINATION_RECORDS_SQL } from "../coordination/coordination-schema-v7.js";
 import { CREATE_LOCAL_PR_SCHEMA_SQL } from "../local-pr/local-pr-schema.js";
+import { CREATE_MANAGED_SUBAGENT_CALLERS_SQL } from "../auxiliary/managed-subagent-caller.js";
 
 /** 通常起動で使用するV6 DBのファイル名。 */
 export const APP_DATABASE_V6_FILENAME = "withmate-v6.db";
@@ -892,6 +893,7 @@ export const CREATE_V6_SCHEMA_SQL = [
   CREATE_V6_SESSION_FILE_PINS_TABLE_SQL,
   CREATE_V6_SESSION_MESSAGES_TABLE_SQL,
   CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL,
+  CREATE_MANAGED_SUBAGENT_CALLERS_SQL,
   CREATE_V6_SESSION_TURNS_TABLE_SQL,
   CREATE_V6_SESSION_TURN_QUEUE_TABLE_SQL,
   `PRAGMA user_version = ${APP_DATABASE_V6_SCHEMA_VERSION};`,
@@ -1112,6 +1114,7 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
   }
 
   db.exec(CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL);
+  db.exec(CREATE_MANAGED_SUBAGENT_CALLERS_SQL);
   const auxiliaryColumns = tableColumnNames(db, "auxiliary_sessions");
   // 旧 Auxiliary テーブルの構成が確定してから列を追加する。
   if (!auxiliaryColumns.has("instructions_json")) {
