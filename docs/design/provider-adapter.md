@@ -80,7 +80,7 @@ providerごとの差は次。
   - character prompt は `SessionConfig.systemMessage` `mode: "append"` に載せ、`session.send()` には user input 本文を送る
   - `file / folder` は Copilot SDK `attachments` (`file` / `directory`) へ変換して送る
   - `image` も `attachments` の `file` として送り、専用 UI 分岐は持たない
-  - custom agent は `~/.copilot/agents` と workspace `.github/agents` を探索し、picker には `user-invocable: true` の定義だけを出す。turn の送信値は `customAgents` / `agent` に変換する
+  - Custom Agent の定義は `~/.copilot/agents` または workspace の `.github/agents` に置く。手動選択の候補から外し、実行用の定義には残す場合は `user-invocable: false` を指定する
   - rich command timeline は未対応
   - `on-request` の承認は Main Process の `onApprovalRequest` bridge を通す。実 `promptRequest` に対する SDK Assisted Permissions の `completed: requireApproval` は明示判断要求であり、それだけで本人専用にはならない。通常の分類 Read（実 prompt・本人必須・明示判断要求なし）はこの仲介を通らない
   - [WithMate Auto Review](withmate-auto-review.md)に渡すのは、操作対象を特定できる完全な native 要求と実行 workspace、SDK から届いた prompt・判定文脈（仲介の認証情報は除去済み）。raw／prompt の `managedApprovalRequired`、sandbox 昇格、SDK 除外・失敗、判断根拠が不足する要求は審査に渡さない。Auto Review 中は本人必須の要求を実行せず、通常手動では人が実際に決着した場合だけ人間の応答とする。審査結果 `ask_user` の後の実回答も手動に属する
@@ -411,7 +411,7 @@ runの解放は先行commandの後に配送し、Workerのowner削除応答かWo
   - OpenCode: skill名のdirectiveをpromptへ付加する。nativeのSkill探索はOpenCodeの設定に従い、任意同期先を自動登録しない
 - `agent` は provider 専用 command とする
   - Codex: 未対応
-  - Copilot: custom agent selection を session metadata に保存し、送信時に固定した選択値と `~/.copilot/agents`・workspace `.github/agents` から探索した agent catalog を adapter が `customAgents` / `agent` に変換する
+  - Copilot: 選択した Custom Agent は Session に保存する
 
 ## References
 

@@ -127,7 +127,7 @@ function parseFrontmatterTools(
   return tools.length > 0 ? tools : undefined;
 }
 
-/** 同期・非同期で共通の定義解釈を使い、user-invocable が明示的に false の場合だけ選択候補から除く。 */
+/** 選択候補に出さない定義も Copilot が実行に使えるよう、表示可否を定義の有効性と分ける。 */
 function parseCustomAgentMarkdown(markdown: string): {
   name: string;
   displayName: string;
