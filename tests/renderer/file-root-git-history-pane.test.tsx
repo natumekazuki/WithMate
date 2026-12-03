@@ -1949,6 +1949,9 @@ test("History branch選択は同一rootのrefreshで保持しroot変更でcurren
 test("History detail はref種別、commit metadata、changed file tree、file diffとOpen All Changesを同じ状態で開く", async () => {
   const { dom, restore } = installDom();
   const targetCommit = commit("1", "history detail");
+  targetCommit.authoredAt = new Date(
+    Date.now() - 3.5 * 60 * 60 * 1000,
+  ).toISOString();
   targetCommit.refs = [
     { kind: "head", name: "HEAD" },
     { kind: "branch", name: "feature/history-layout" },
@@ -2031,6 +2034,7 @@ test("History detail はref種別、commit metadata、changed file tree、file d
       ),
     ][0];
     assert.ok(commitButton);
+    assert.equal(commitButton.querySelector("time")?.textContent, "3h ago");
     assert.match(commitButton.textContent ?? "", /feature\/history-layout/);
     assert.ok(
       commitButton.querySelector(".file-history-commit-row-ref-badges"),
@@ -2071,6 +2075,13 @@ test("History detail はref種別、commit metadata、changed file tree、file d
     assert.equal(
       detailHeader.querySelector("time")?.getAttribute("dateTime"),
       targetCommit.authoredAt,
+    );
+    assert.equal(
+      detailHeader.querySelector("time")?.textContent,
+      new Intl.DateTimeFormat("en", {
+        dateStyle: "medium",
+        timeStyle: "short",
+      }).format(new Date(targetCommit.authoredAt)),
     );
     assert.deepEqual(badgeStates(detailHeader), expectedBadges);
     const fileButton = dom.window.document.querySelector<HTMLButtonElement>(

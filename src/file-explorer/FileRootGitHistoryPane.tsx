@@ -572,24 +572,26 @@ function HistoryComparisonRefPicker({
   );
 }
 
-/** 一週間未満の経過を相対表記し、それより前は英語の日付時刻で表示する。不正な値はそのまま返す。 */
-function formatCommitDate(value: string): string {
+/** 一覧の直近コミットは経過時間、詳細と古いコミットは英語の日付時刻で表示する。不正な値はそのまま返す。 */
+function formatCommitDate(value: string, mode: "list" | "detail"): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
     return value;
   }
-  const elapsedSeconds = Math.max(0, (Date.now() - date.getTime()) / 1000);
-  if (elapsedSeconds < 60) {
-    return "just now";
-  }
-  if (elapsedSeconds < 60 * 60) {
-    return `${Math.floor(elapsedSeconds / 60)}m ago`;
-  }
-  if (elapsedSeconds < 60 * 60 * 24) {
-    return `${Math.floor(elapsedSeconds / (60 * 60))}h ago`;
-  }
-  if (elapsedSeconds < 60 * 60 * 24 * 7) {
-    return `${Math.floor(elapsedSeconds / (60 * 60 * 24))}d ago`;
+  if (mode === "list") {
+    const elapsedSeconds = Math.max(0, (Date.now() - date.getTime()) / 1000);
+    if (elapsedSeconds < 60) {
+      return "just now";
+    }
+    if (elapsedSeconds < 60 * 60) {
+      return `${Math.floor(elapsedSeconds / 60)}m ago`;
+    }
+    if (elapsedSeconds < 60 * 60 * 24) {
+      return `${Math.floor(elapsedSeconds / (60 * 60))}h ago`;
+    }
+    if (elapsedSeconds < 60 * 60 * 24 * 7) {
+      return `${Math.floor(elapsedSeconds / (60 * 60 * 24))}d ago`;
+    }
   }
   return new Intl.DateTimeFormat("en", {
     dateStyle: "medium",
@@ -2057,7 +2059,7 @@ export function FileRootGitHistoryPane({
                   <span>{commitAuthor(selectedCommit)}</span>
                   <span aria-hidden="true">·</span>
                   <time dateTime={selectedCommit.authoredAt}>
-                    {formatCommitDate(selectedCommit.authoredAt)}
+                    {formatCommitDate(selectedCommit.authoredAt, "detail")}
                   </time>
                 </div>
                 <div className="file-history-ref-badges">
@@ -2186,7 +2188,7 @@ export function FileRootGitHistoryPane({
                     <code>{commit.shortHash}</code>
                     <span>{commitAuthor(commit)}</span>
                     <time dateTime={commit.authoredAt}>
-                      {formatCommitDate(commit.authoredAt)}
+                      {formatCommitDate(commit.authoredAt, "list")}
                     </time>
                   </span>
                   {commit.refs.length > 0 ? (
