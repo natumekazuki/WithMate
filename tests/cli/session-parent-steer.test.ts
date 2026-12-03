@@ -738,6 +738,13 @@ test("live requests share RPC resolution across MCP, CLI and the GUI without gra
             required: true,
             options: [{ label: "Text", value: "text" }],
           },
+          {
+            key: "tags",
+            type: "multiselect",
+            required: false,
+            minItems: 1,
+            options: [{ label: "Draft", value: "draft" }],
+          },
         ],
         metadata: { kind: "question" },
       },
@@ -852,6 +859,15 @@ test("live requests share RPC resolution across MCP, CLI and the GUI without gra
         await parent.call("mcp", "answer_live_request", {
           ...answer,
           response: { action: "accept", content: { format: "unsupported" } },
+        })
+      ).code,
+      "SESSION_INVALID_REQUEST",
+    );
+    assert.equal(
+      (
+        await parent.call("cli", "answer_live_request", {
+          ...answer,
+          response: { action: "accept", content: { format: "text", tags: [] } },
         })
       ).code,
       "SESSION_INVALID_REQUEST",

@@ -1824,6 +1824,59 @@ test("LiveRequestSurface validates native constraints before submitting custom s
   }
 });
 
+/** 任意欄は制約付きでも省略でき、値を入力したときにだけ長さ・選択数の制約を適用する。 */
+test("LiveRequestSurface validates optional fields only when submitted", async () => {
+  const mounted = await mountElicitation({
+    requestId: "optional-form",
+    provider: "antigravity",
+    mode: "form",
+    message: "Package metadata",
+    fields: [
+      {
+        name: "name",
+        title: "Name",
+        type: "text",
+        required: true,
+        defaultValue: "Sample",
+      },
+      {
+        name: "label",
+        title: "Label",
+        type: "text",
+        required: false,
+        minLength: 3,
+      },
+      {
+        name: "tags",
+        title: "Tags",
+        type: "multi-select",
+        required: false,
+        minItems: 1,
+        options: [{ label: "Draft", value: "draft" }],
+      },
+    ],
+  });
+  try {
+    const label = mounted.container.querySelectorAll("textarea")[1];
+    await enterText(mounted.dom, label, "ab");
+    await submit(mounted.container);
+    assert.equal(
+      mounted.container.querySelector('[role="alert"]')?.textContent,
+      "Label must be at least 3 characters.",
+    );
+    assert.deepEqual(mounted.responses, []);
+
+    await enterText(mounted.dom, label, "");
+    await submit(mounted.container);
+    assert.equal(mounted.container.querySelector('[role="alert"]'), null);
+    assert.deepEqual(mounted.responses, [
+      { action: "accept", content: { name: "Sample" } },
+    ]);
+  } finally {
+    await mounted.cleanup();
+  }
+});
+
 // @test-value v2
 // kind = "contract"
 // claim = "単一選択の候補外既定値は選択済み自由入力として表示され、編集・draft復元・空欄への削除が送信へ反映される"

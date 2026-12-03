@@ -6,140 +6,141 @@ import type {
 
 const mcpDateTimePattern = regexes.datetime({ offset: true });
 
-/** エディターの下書きではなく送信された値を検証する。省略は任意項目だけに許可する。 */
-export function isValidCodexElicitationField(
+/** 送信に含まれる値だけを検証する。任意欄の省略には、その値の型や範囲の制約を適用しない。 */
+function validateField(
   field: LiveElicitationField,
   value: unknown,
-): boolean {
-  if (value === undefined) return !field.required;
-  switch (field.type) {
-    case "text": {
-      if (typeof value !== "string" || (field.required && !value.trim()))
-        return false;
-      const length = [...value].length;
-      if (
-        (field.minLength !== undefined && length < field.minLength) ||
-        (field.maxLength !== undefined && length > field.maxLength)
-      )
-        return false;
-      if (field.format === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value))
-        return false;
-      if (field.format === "uri" && !URL.canParse(value)) return false;
-      if (field.format === "date" && !regexes.date.test(value)) return false;
-      if (
-        field.format === "date-time" &&
-        !mcpDateTimePattern.test(value.toUpperCase())
-      )
-        return false;
-      return true;
-    }
-    case "select":
-      return (
-        typeof value === "string" &&
-        Boolean(value.trim()) &&
-        (field.allowFreeText === true ||
-          field.options.some((option) => option.value === value))
-      );
-    case "multi-select":
-      return (
-        Array.isArray(value) &&
-        new Set(value).size === value.length &&
-        (!field.required || value.length > 0) &&
-        (field.minItems === undefined || value.length >= field.minItems) &&
-        (field.maxItems === undefined || value.length <= field.maxItems) &&
-        value.every(
-          (item) =>
-            typeof item === "string" &&
-            Boolean(item.trim()) &&
-            (field.allowFreeText === true ||
-              field.options.some((option) => option.value === item)),
-        )
-      );
-    case "boolean":
-      return typeof value === "boolean";
-    case "number":
-      return (
-        typeof value === "number" &&
-        Number.isFinite(value) &&
-        (field.numberKind !== "integer" || Number.isInteger(value)) &&
-        (field.minimum === undefined || value >= field.minimum) &&
-        (field.maximum === undefined || value <= field.maximum)
-      );
+  codex: boolean,
+): string | null {
+  const { title } = field;
+  const invalid = `Enter a valid answer for ${title}.`;
+  if (value === undefined) {
+    if (!field.required) return null;
+    if (field.type === "multi-select") return `Select at least 1 ${title}.`;
+    return `${title} is required.`;
   }
-}
 
-/** Codex フォームの回答を受け付ける境界で、回答全体を検証する。 */
-export function isValidCodexElicitationContent(
-  fields: LiveElicitationField[],
-  content: unknown,
-): boolean {
-  const values = content === undefined ? {} : content;
-  if (values === null || typeof values !== "object" || Array.isArray(values))
-    return false;
-  const record = values as Record<string, unknown>;
-  return (
-    Object.keys(record).every((name) =>
-      fields.some((field) => field.name === name),
-    ) &&
-    fields.every((field) =>
-      isValidCodexElicitationField(
-        field,
-        Object.hasOwn(record, field.name) ? record[field.name] : undefined,
-      ),
-    )
-  );
-}
-
-/** 共通フォームの送信済みの値を検証する。Codex MCP の厳密な書式と他のフォームの入力制約を保つ。 */
-export function isValidLiveElicitationContent(
-  request: LiveElicitationRequest,
-  content: unknown,
-): boolean {
-  if (request.provider === "codex")
-    return isValidCodexElicitationContent(request.fields, content);
-
-  const values = content === undefined ? {} : content;
-  if (values === null || typeof values !== "object" || Array.isArray(values))
-    return false;
-  const record = values as Record<string, unknown>;
-  if (
-    Object.keys(record).some(
-      (name) => !request.fields.some((field) => field.name === name),
-    )
-  )
-    return false;
-
-  return request.fields.every((field) => {
-    const value = Object.hasOwn(record, field.name)
-      ? record[field.name]
-      : undefined;
-    // 任意の空欄は GUI が応答から省くが、選択数の下限があれば選択は必要。
-    if (value === undefined)
-      return (
-        !field.required && (field.type !== "multi-select" || !field.minItems)
-      );
-    // 通常フォームの文字数判定と選択値の書式は既存 GUI に合わせる。
-    if (field.type === "text" || field.type === "select") {
-      if (typeof value !== "string" || !value.trim()) return false;
+  switch (field.type) {
+    case "text":
+    case "select": {
+      if (typeof value !== "string") return invalid;
+      if (!value.trim() && (field.required || field.type === "select"))
+        return field.type === "text"
+          ? `${title} is required.`
+          : field.allowFreeText
+            ? `Enter ${title}.`
+            : `Select ${title}.`;
       if (
         field.type === "select" &&
         !field.allowFreeText &&
         !field.options.some((option) => option.value === value)
       )
-        return false;
-      const checked = field.type === "text" ? value.trim() : value;
-      return (
-        (field.minLength === undefined || checked.length >= field.minLength) &&
-        (field.maxLength === undefined || checked.length <= field.maxLength) &&
-        (field.format !== "email" ||
-          /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(checked)) &&
-        (field.format !== "uri" || URL.canParse(checked)) &&
-        (field.format !== "date" || regexes.date.test(checked)) &&
-        (field.format !== "date-time" ||
-          !Number.isNaN(new Date(checked).getTime()))
-      );
+        return invalid;
+
+      // Codex は文字列をそのまま検証する。他の Provider は既存のフォーム制約を保つ。
+      const checked = !codex && field.type === "text" ? value.trim() : value;
+      const length = codex ? [...checked].length : checked.length;
+      if (field.minLength !== undefined && length < field.minLength)
+        return `${title} must be at least ${field.minLength} characters.`;
+      if (field.maxLength !== undefined && length > field.maxLength)
+        return `${title} must be at most ${field.maxLength} characters.`;
+      if (
+        field.format === "email" &&
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(checked)
+      )
+        return `Enter a valid email address for ${title}.`;
+      if (field.format === "uri" && !URL.canParse(checked))
+        return `Enter a valid URI for ${title}.`;
+      if (field.format === "date" && !regexes.date.test(checked))
+        return codex
+          ? `Enter a valid date (YYYY-MM-DD) for ${title}.`
+          : `Enter a valid date for ${title}.`;
+      if (
+        field.format === "date-time" &&
+        (codex
+          ? !mcpDateTimePattern.test(checked.toUpperCase())
+          : Number.isNaN(new Date(checked).getTime()))
+      )
+        return codex
+          ? `Enter ${title} as an ISO date and time with a time zone (Z or +09:00).`
+          : `Enter a valid date and time for ${title}.`;
+      return null;
     }
-    // 選択肢・型・数値範囲は Provider が違っても同じ制約で扱う。
-    return isValidCodexElicitationField(field, value);
-  });
+    case "multi-select": {
+      if (!Array.isArray(value)) return invalid;
+      if (value.length === 0 && (field.required || (field.minItems ?? 0) > 0))
+        return `Select at least 1 ${title}.`;
+      if (field.minItems !== undefined && value.length < field.minItems)
+        return `${title} must have at least ${field.minItems} items.`;
+      if (field.maxItems !== undefined && value.length > field.maxItems)
+        return `${title} must have at most ${field.maxItems} items.`;
+      if (
+        new Set(value).size !== value.length ||
+        !value.every(
+          (item) =>
+            typeof item === "string" &&
+            Boolean(item.trim()) &&
+            (field.allowFreeText ||
+              field.options.some((option) => option.value === item)),
+        )
+      )
+        return invalid;
+      return null;
+    }
+    case "number":
+      if (typeof value !== "number" || !Number.isFinite(value))
+        return `Enter a number for ${title}.`;
+      if (field.numberKind === "integer" && !Number.isInteger(value))
+        return `Enter an integer for ${title}.`;
+      if (field.minimum !== undefined && value < field.minimum)
+        return `${title} must be at least ${field.minimum}.`;
+      if (field.maximum !== undefined && value > field.maximum)
+        return `${title} must be at most ${field.maximum}.`;
+      return null;
+    case "boolean":
+      return typeof value === "boolean" ? null : invalid;
+  }
+}
+
+/** 送信値に未知の欄を許さず、元の欄順で最初の違反を返す。 */
+function validateContent(
+  fields: readonly LiveElicitationField[],
+  content: unknown,
+  codex: boolean,
+): string | null {
+  const values = content === undefined ? {} : content;
+  if (values === null || typeof values !== "object" || Array.isArray(values))
+    return "Invalid input response.";
+  const record = values as Record<string, unknown>;
+  if (
+    Object.keys(record).some(
+      (name) => !fields.some((field) => field.name === name),
+    )
+  )
+    return "Invalid input response.";
+  for (const field of fields) {
+    const error = validateField(
+      field,
+      Object.hasOwn(record, field.name) ? record[field.name] : undefined,
+      codex,
+    );
+    if (error) return error;
+  }
+  return null;
+}
+
+/** Codex へ元の RPC を返す直前に、Provider 側のフォーム定義に対しても回答を照合する。 */
+export function isValidCodexElicitationContent(
+  fields: LiveElicitationField[],
+  content: unknown,
+): boolean {
+  return validateContent(fields, content, true) === null;
+}
+
+/** GUI と共通の回答受付で、構築済みの送信値を同じ条件で検証する。 */
+export function validateLiveElicitationContent(
+  request: LiveElicitationRequest,
+  content: unknown,
+): string | null {
+  return validateContent(request.fields, content, request.provider === "codex");
 }

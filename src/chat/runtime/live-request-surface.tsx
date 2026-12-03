@@ -8,7 +8,7 @@ import {
 } from "react";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { projectMessageRenderedSearchText } from "../../../src-shared/session/message-search.js";
-import { isValidCodexElicitationField } from "../../../src-shared/session/codex-elicitation-validation.js";
+import { validateLiveElicitationContent } from "../../../src-shared/session/codex-elicitation-validation.js";
 import { ButtonContent } from "../../ui/button-content.js";
 import { ComposerIcon } from "../composer/composer-icon.js";
 import { QuestionAnswerEditor } from "./question-answer-editor.js";
@@ -69,172 +69,28 @@ function createLiveElicitationFormState(
   );
 }
 
-/** 項目の型に応じて必須、長さ、数値範囲などの条件を確認し、最初の違反を返す。 */
-function validateLiveElicitationField(
-  field: LiveElicitationField,
-  value: LiveElicitationFieldValue,
-): string | null {
-  switch (field.type) {
-    case "text": {
-      const normalized = typeof value === "string" ? value.trim() : "";
-      if (field.required && !normalized) {
-        return `${field.title} is required.`;
-      }
-      if (
-        field.minLength !== undefined &&
-        normalized.length < field.minLength
-      ) {
-        return `${field.title} must be at least ${field.minLength} characters.`;
-      }
-      if (
-        field.maxLength !== undefined &&
-        normalized.length > field.maxLength
-      ) {
-        return `${field.title} must be at most ${field.maxLength} characters.`;
-      }
-      return null;
-    }
-    case "select": {
-      const text = typeof value === "string" ? value : "";
-      if (field.required && !text.trim()) {
-        return field.allowFreeText
-          ? `Enter ${field.title}.`
-          : `Select ${field.title}.`;
-      }
-      if (!field.required && !text.trim()) return null;
-      if (field.minLength !== undefined && text.length < field.minLength)
-        return `${field.title} must be at least ${field.minLength} characters.`;
-      if (field.maxLength !== undefined && text.length > field.maxLength)
-        return `${field.title} must be at most ${field.maxLength} characters.`;
-      if (field.format === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(text))
-        return `Enter a valid email address for ${field.title}.`;
-      if (field.format === "uri" && !URL.canParse(text))
-        return `Enter a valid URI for ${field.title}.`;
-      if (field.format === "date") {
-        const date = new Date(`${text}T00:00:00.000Z`);
-        if (
-          !/^\d{4}-\d{2}-\d{2}$/.test(text) ||
-          Number.isNaN(date.getTime()) ||
-          date.toISOString().slice(0, 10) !== text
-        )
-          return `Enter a valid date for ${field.title}.`;
-      }
-      if (
-        field.format === "date-time" &&
-        Number.isNaN(new Date(text).getTime())
-      )
-        return `Enter a valid date and time for ${field.title}.`;
-      return null;
-    }
-    case "multi-select": {
-      const items = Array.isArray(value) ? value : [];
-      if ((field.required || (field.minItems ?? 0) > 0) && items.length === 0) {
-        return `Select at least 1 ${field.title}.`;
-      }
-      if (field.minItems !== undefined && items.length < field.minItems) {
-        return `${field.title} must have at least ${field.minItems} items.`;
-      }
-      if (field.maxItems !== undefined && items.length > field.maxItems) {
-        return `${field.title} must have at most ${field.maxItems} items.`;
-      }
-      return null;
-    }
-    case "number": {
-      if (value === "") {
-        return field.required ? `${field.title} is required.` : null;
-      }
-      if (typeof value !== "number" || Number.isNaN(value)) {
-        return `Enter a number for ${field.title}.`;
-      }
-      if (field.numberKind === "integer" && !Number.isInteger(value)) {
-        return `Enter an integer for ${field.title}.`;
-      }
-      if (field.minimum !== undefined && value < field.minimum) {
-        return `${field.title} must be at least ${field.minimum}.`;
-      }
-      if (field.maximum !== undefined && value > field.maximum) {
-        return `${field.title} must be at most ${field.maximum}.`;
-      }
-      return null;
-    }
-    case "boolean":
-      return null;
-    default:
-      return null;
-  }
-}
-
-/** 要求に含まれる項目だけから応答を作り、省略可能な空欄と型の合わない値を除く。 */
+/** 下書きから未入力の欄を除き、検証する送信値を組み立てる。 */
 function buildLiveElicitationResponseContent(
   request: LiveElicitationRequest,
   fieldValues: Record<string, LiveElicitationFieldValue>,
 ): Record<string, LiveElicitationFieldValue> {
-  const entries = request.fields.flatMap<LiveElicitationContentEntry>(
-    (field) => {
+  return Object.fromEntries(
+    request.fields.flatMap<LiveElicitationContentEntry>((field) => {
       const value = fieldValues[field.name];
-      if (field.type === "text" || field.type === "select") {
-        if (typeof value !== "string") {
-          return [];
-        }
-        if (!field.required && !value.trim()) {
-          return [];
-        }
-        return [[field.name, value] as const];
-      }
-
-      if (field.type === "multi-select") {
-        if (!Array.isArray(value)) {
-          return [];
-        }
-        if (!field.required && value.length === 0) {
-          return [];
-        }
-        return [[field.name, value] as const];
-      }
-
-      if (field.type === "number") {
-        if (value === "" || typeof value !== "number" || Number.isNaN(value)) {
-          return [];
-        }
-        return [[field.name, value] as const];
-      }
-
-      if (field.type === "boolean" && typeof value === "boolean") {
-        return [[field.name, value] as const];
-      }
-
-      return [];
-    },
-  );
-
-  return Object.fromEntries(entries);
-}
-
-/** Codex フォームの制約を用い、違反があれば値を修正するための文を返す。 */
-function codexFormFieldError(
-  field: LiveElicitationField,
-  value: LiveElicitationFieldValue | undefined,
-): string | null {
-  if (isValidCodexElicitationField(field, value)) return null;
-  if (value === undefined) return `${field.title} is required.`;
-  if (field.type === "text" && typeof value === "string") {
-    if (field.required && !value.trim()) return `${field.title} is required.`;
-    const length = [...value].length;
-    if (field.minLength !== undefined && length < field.minLength)
-      return `${field.title} must be at least ${field.minLength} characters.`;
-    if (field.maxLength !== undefined && length > field.maxLength)
-      return `${field.title} must be at most ${field.maxLength} characters.`;
-    if (field.format === "date-time")
-      return `Enter ${field.title} as an ISO date and time with a time zone (Z or +09:00).`;
-    if (field.format === "date")
-      return `Enter a valid date (YYYY-MM-DD) for ${field.title}.`;
-    if (field.format === "email")
-      return `Enter a valid email address for ${field.title}.`;
-    if (field.format === "uri") return `Enter a valid URI for ${field.title}.`;
-  }
-  return (
-    validateLiveElicitationField(field, value) ??
-    `Enter a valid answer for ${field.title}.`
+      if (value === undefined || (field.type === "number" && value === ""))
+        return [];
+      if (
+        !field.required &&
+        (((field.type === "text" || field.type === "select") &&
+          typeof value === "string" &&
+          !value.trim()) ||
+          (field.type === "multi-select" &&
+            Array.isArray(value) &&
+            value.length === 0))
+      )
+        return [];
+      return [[field.name, value]];
+    }),
   );
 }
 
@@ -403,21 +259,10 @@ function LiveElicitationCard({
           answers[field.name] = freeTextValues[field.name] ?? "";
       }
       const content = buildLiveElicitationResponseContent(request, answers);
-      const codexForm =
-        request.provider === "codex" && request.kind !== "question";
-      for (const field of request.fields) {
-        const validation = codexForm
-          ? codexFormFieldError(
-              field,
-              Object.hasOwn(content, field.name)
-                ? content[field.name]
-                : undefined,
-            )
-          : validateLiveElicitationField(field, answers[field.name] ?? "");
-        if (validation) {
-          setValidationMessage(validation);
-          return;
-        }
+      const validation = validateLiveElicitationContent(request, content);
+      if (validation) {
+        setValidationMessage(validation);
+        return;
       }
 
       setValidationMessage(null);

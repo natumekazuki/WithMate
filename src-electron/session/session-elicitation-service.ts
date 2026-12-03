@@ -5,7 +5,7 @@ import type {
   LiveElicitationResponse,
   LiveSessionRunState,
 } from "../../src-shared/session/runtime-state.js";
-import { isValidLiveElicitationContent } from "../../src-shared/session/codex-elicitation-validation.js";
+import { validateLiveElicitationContent } from "../../src-shared/session/codex-elicitation-validation.js";
 
 /** 要求を発行した保存済み Session の世代と WithMate Turn。Provider の Turn ID とは別に保持する。 */
 export type LiveRequestTurn = { incarnationId: string; turnId: string };
@@ -212,7 +212,7 @@ export class SessionElicitationService {
     if (
       response.action === "accept" &&
       pending.request.mode === "form" &&
-      !isValidLiveElicitationContent(pending.request, response.content)
+      validateLiveElicitationContent(pending.request, response.content)
     ) {
       throw new LiveElicitationRejectedError(
         "SESSION_INVALID_REQUEST",
