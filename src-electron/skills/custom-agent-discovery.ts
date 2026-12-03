@@ -72,23 +72,6 @@ function parseFrontmatterValue(frontmatter: string, key: string): string {
   return match[1].trim().replace(/^['"]|['"]$/g, "");
 }
 
-/** 先頭メタデータの真偽値を読み取り、真偽を表す値でなければ null を返す。 */
-function parseFrontmatterBoolean(
-  frontmatter: string,
-  key: string,
-): boolean | null {
-  const rawValue = parseFrontmatterValue(frontmatter, key).toLowerCase();
-  if (rawValue === "true") {
-    return true;
-  }
-
-  if (rawValue === "false") {
-    return false;
-  }
-
-  return null;
-}
-
 /** tools の指定を読み取る。全ツールを表す all と null は null に、指定が読み取れなければ undefined にする。 */
 function parseFrontmatterTools(
   frontmatter: string,
@@ -144,8 +127,8 @@ function parseFrontmatterTools(
   return tools.length > 0 ? tools : undefined;
 }
 
-/** エージェント定義を同期で読み取り、先頭メタデータとプロンプト本文に分ける。明示的な true の場合だけユーザーから呼び出せる。 */
-function parseCustomAgentMarkdown(agentFilePath: string): {
+/** 選択候補に出さない定義も Copilot が実行に使えるよう、表示可否を定義の有効性と分ける。 */
+function parseCustomAgentMarkdown(markdown: string): {
   name: string;
   displayName: string;
   description: string;
@@ -153,7 +136,6 @@ function parseCustomAgentMarkdown(agentFilePath: string): {
   tools?: string[] | null;
   userInvocable: boolean;
 } {
-  const markdown = fs.readFileSync(agentFilePath, "utf8");
   const frontmatterMatch = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(markdown);
   const frontmatter = frontmatterMatch?.[1] ?? "";
   const prompt = (
@@ -169,36 +151,9 @@ function parseCustomAgentMarkdown(agentFilePath: string): {
     prompt,
     tools: parseFrontmatterTools(frontmatter),
     userInvocable:
-      parseFrontmatterBoolean(frontmatter, "user-invocable") === true,
-  };
-}
-
-/** エージェント定義を非同期で読み取り、先頭メタデータとプロンプト本文に分ける。明示的な true の場合だけユーザーから呼び出せる。 */
-async function parseCustomAgentMarkdownAsync(agentFilePath: string): Promise<{
-  name: string;
-  displayName: string;
-  description: string;
-  prompt: string;
-  tools?: string[] | null;
-  userInvocable: boolean;
-}> {
-  const markdown = await fs.promises.readFile(agentFilePath, "utf8");
-  const frontmatterMatch = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(markdown);
-  const frontmatter = frontmatterMatch?.[1] ?? "";
-  const prompt = (
-    frontmatterMatch ? markdown.slice(frontmatterMatch[0].length) : markdown
-  ).trim();
-
-  return {
-    name: parseFrontmatterValue(frontmatter, "name"),
-    displayName:
-      parseFrontmatterValue(frontmatter, "displayName") ||
-      parseFrontmatterValue(frontmatter, "display_name"),
-    description: parseFrontmatterValue(frontmatter, "description"),
-    prompt,
-    tools: parseFrontmatterTools(frontmatter),
-    userInvocable:
-      parseFrontmatterBoolean(frontmatter, "user-invocable") === true,
+      !/^user-invocable:\s*(?:false|"false"|'false')(?:[ \t]+#.*)?[ \t]*$/im.test(
+        frontmatter,
+      ),
   };
 }
 
@@ -347,7 +302,9 @@ function discoverCustomAgentsInRoot(
     }
 
     const agentFilePath = path.join(root.rootPath, entry.name);
-    const parsed = parseCustomAgentMarkdown(agentFilePath);
+    const parsed = parseCustomAgentMarkdown(
+      fs.readFileSync(agentFilePath, "utf8"),
+    );
     const fallbackName = entry.name.replace(/\.agent\.md$/i, "");
     const name = (parsed.name || fallbackName).trim();
     const prompt = parsed.prompt.trim();
@@ -395,7 +352,9 @@ async function discoverCustomAgentsInRootAsync(
     }
 
     const agentFilePath = path.join(root.rootPath, entry.name);
-    const parsed = await parseCustomAgentMarkdownAsync(agentFilePath);
+    const parsed = parseCustomAgentMarkdown(
+      await fs.promises.readFile(agentFilePath, "utf8"),
+    );
     const fallbackName = entry.name.replace(/\.agent\.md$/i, "");
     const name = (parsed.name || fallbackName).trim();
     const prompt = parsed.prompt.trim();
