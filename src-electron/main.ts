@@ -1531,6 +1531,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
             actorSnapshot: captureSessionTurnQueueDisplay(sender),
             targetSessionId: prepared.child.id,
             targetIncarnationId: prepared.child.createdAt,
+            targetSnapshot: captureSessionTurnQueueDisplay(prepared.runtime),
           },
         };
       } catch (error) {
@@ -7531,6 +7532,7 @@ async function queueManagedSubagentReturn(
       workspacePath: recipient.workspacePath,
       attachments: [],
       executionOptions: captureSessionExecutionOptions(recipient),
+      targetSnapshot: captureSessionTurnQueueDisplay(recipient),
     },
   );
   if (receipt) queue.acceptCommittedReceipt(receipt);
@@ -7550,7 +7552,7 @@ async function notifyManagedSubagentRequest(
   const caller = await stores.auxiliary.getManagedSubagentCaller(sessionId);
   if (!caller || signal.aborted) return;
   const [child, recipient] = await Promise.all([
-    stores.auxiliary.getAuxiliarySessionSummary(sessionId),
+    getQueueRuntimeSession(sessionId),
     getQueueRuntimeSession(caller.sessionId),
   ]);
   const turnId = getLiveSessionRun(sessionId)?.sessionTurnId;
@@ -7566,8 +7568,9 @@ async function notifyManagedSubagentRequest(
   const target = {
     kind: "auxiliary",
     sessionId,
-    incarnationId: child.createdAt,
-    mainSessionId: child.parentSessionId,
+    incarnationId: getSessionIncarnationId(child),
+    mainSessionId:
+      caller.kind === "main" ? caller.sessionId : caller.mainSessionId,
     mainIncarnationId:
       caller.kind === "main" ? caller.incarnationId : caller.mainIncarnationId,
   };
@@ -7589,11 +7592,13 @@ async function notifyManagedSubagentRequest(
       operation: "send",
       actorKind: "auxiliary",
       actorSessionId: sessionId,
-      actorIncarnationId: child.createdAt,
-      actorMainSessionId: child.parentSessionId,
+      actorIncarnationId: target.incarnationId,
+      actorMainSessionId: target.mainSessionId,
       actorTurnId: turnId,
+      actorSnapshot: captureSessionTurnQueueDisplay(child),
       targetSessionId: caller.sessionId,
       targetIncarnationId: caller.incarnationId,
+      targetSnapshot: captureSessionTurnQueueDisplay(recipient),
       subagentRequest: { requestId },
     },
   });

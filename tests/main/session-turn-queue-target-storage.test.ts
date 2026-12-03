@@ -16,6 +16,7 @@ import { SessionTurnQueueService } from "../../src-electron/session/session-turn
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { executionOperationResultSchemas } from "../../src-shared/session/session-execution-read.js";
 import type { SessionTurnInput } from "../../src-shared/session/session-turn-state.js";
+import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
 import type {
   SessionTurnQueueCapturedInput,
   SessionTurnQueueOwner,
@@ -215,9 +216,18 @@ test("managed Subagent results are batched before ordinary input without requeui
       workspacePath: f.session.workspacePath,
       attachments: [],
       executionOptions: captureSessionExecutionOptions(f.session),
+      targetSnapshot: captureSessionTurnQueueDisplay(f.session),
     };
     const delivery = await queue.enqueueManagedReturns(caller, input);
     assert.ok(delivery);
+    assert.equal(
+      delivery.captured.origin?.actorSnapshot?.sessionTitle,
+      "Child 0",
+    );
+    assert.equal(
+      delivery.captured.origin?.targetSnapshot?.sessionTitle,
+      f.session.taskTitle,
+    );
     const results = JSON.parse(
       delivery.captured.request.userMessage.split("\n").slice(1).join("\n"),
     );

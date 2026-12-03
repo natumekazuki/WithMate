@@ -25,6 +25,7 @@ import { isManagedSubagentDelivery } from "../../src-shared/session/session-turn
 import type {
   SessionTurnQueueAdmission,
   SessionTurnQueueCapturedInput,
+  SessionTurnQueueDisplaySnapshot,
   SessionTurnQueueOwner,
   SessionTurnQueueReceipt,
   SessionTurnQueueReceiptPage,
@@ -34,6 +35,7 @@ import type {
 import { ensureV6Schema } from "../storage/database-schema-v6.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 import {
+  AUXILIARY_PUBLIC_CHARACTER_DESCRIPTION,
   AUXILIARY_PUBLIC_CHARACTER_NAME,
   consumeAuxiliaryDraftInTransaction,
   hasWritableAuxiliaryParent,
@@ -237,8 +239,9 @@ export class SessionTurnQueueStorageV6 {
   /** この処理の時点で揃った結果だけを、受付と同じトランザクションで結び付ける。 */
   enqueueManagedReturns(
     caller: SessionTarget,
-    input: Omit<SessionTurnQueueCapturedInput, "request"> & {
+    input: Omit<SessionTurnQueueCapturedInput, "request" | "origin"> & {
       executionOptions: SessionTurnQueueCapturedInput["request"]["executionOptions"];
+      targetSnapshot: SessionTurnQueueDisplaySnapshot;
     },
   ): SessionTurnQueueReceipt | null {
     return this.withOwner(caller, () => {
@@ -246,6 +249,9 @@ export class SessionTurnQueueStorageV6 {
         .prepare(
           `
         SELECT a.id AS child_id, a.created_at, a.title, t.id AS turn_id, t.provider_id, t.phase, t.error_summary,
+          a.character_id, a.character_icon_path,
+          ${AUXILIARY_PUBLIC_CHARACTER_NAME} AS character_name,
+          ${AUXILIARY_PUBLIC_CHARACTER_DESCRIPTION} AS character_description,
           json_extract(m.body, '$.text') AS text,
           (SELECT q.request_id FROM session_turn_queue_v6 q WHERE q.auxiliary_session_id = a.id
             AND q.incarnation_id = a.created_at AND q.turn_id = CAST(t.id AS TEXT)
@@ -264,6 +270,10 @@ export class SessionTurnQueueStorageV6 {
         child_id: string;
         created_at: string;
         title: string;
+        character_id: string | null;
+        character_icon_path: string;
+        character_name: string | null;
+        character_description: string | null;
         turn_id: number;
         provider_id: string;
         phase: string;
@@ -273,7 +283,7 @@ export class SessionTurnQueueStorageV6 {
       }>;
       const first = rows[0];
       if (!first) return null;
-      const { executionOptions, ...captured } = input;
+      const { executionOptions, targetSnapshot, ...captured } = input;
       const subagentResults = rows.map((row) => ({
         childSessionId: row.child_id,
         childIncarnationId: row.created_at,
@@ -305,8 +315,18 @@ export class SessionTurnQueueStorageV6 {
           actorTurnId: String(first.turn_id),
           actorMainSessionId:
             caller.kind === "main" ? caller.sessionId : caller.mainSessionId,
+          actorSnapshot: {
+            sessionTitle: first.title,
+            character: {
+              id: first.character_id ?? "",
+              name: first.character_name ?? "",
+              iconPath: first.character_icon_path,
+              description: first.character_description ?? "",
+            },
+          },
           targetSessionId: caller.sessionId,
           targetIncarnationId: caller.incarnationId,
+          targetSnapshot,
           subagentResults,
         },
       });
