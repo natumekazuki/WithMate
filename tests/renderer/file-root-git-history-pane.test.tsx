@@ -1945,7 +1945,7 @@ test("History branch選択は同一rootのrefreshで保持しroot変更でcurren
 // lifecycle = "permanent"
 // distinction = "単一commitをdetailへ開き、headerのref/metadata、changed file、通常のOpen All Changes requestを同時に観測する"
 // @end-test-value
-/** 同じ詳細画面でコミット情報・refバッジ・変更ツリーを示し、単一ファイルと全変更の差分を開ける。 */
+/** 一覧の経過時間と詳細の作成日時を区別し、詳細から同じコミットの差分を開けることを確かめる。 */
 test("History detail はref種別、commit metadata、changed file tree、file diffとOpen All Changesを同じ状態で開く", async () => {
   const { dom, restore } = installDom();
   const targetCommit = commit("1", "history detail");
