@@ -628,7 +628,10 @@ export function normalizeMessage(value: unknown): Message | null {
     inputOrigin !== undefined &&
     (!inputOrigin ||
       inputOrigin.kind !== "session" ||
-      inputOrigin.actorKind !== "main" ||
+      (inputOrigin.actorKind !== "main" &&
+        (inputOrigin.actorKind !== "auxiliary" ||
+          typeof inputOrigin.actorMainSessionId !== "string" ||
+          !inputOrigin.actorMainSessionId.trim())) ||
       inputOrigin.operation !== "steer" ||
       [
         inputOrigin.actorSessionId,

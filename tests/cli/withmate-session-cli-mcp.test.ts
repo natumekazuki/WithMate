@@ -884,6 +884,14 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         reasoningEffort: "medium",
         workspacePath: "workspace",
       },
+      start_subagent: {
+        requestId: "de9df29d-0a99-43e6-8b33-c6e2d361f704",
+        provider: "codex",
+        model: "model",
+        reasoningEffort: "medium",
+        message: "Read the example.",
+      },
+      list_subagents: {},
       get_catalog: {},
       list_messages: { target },
       get_message: { target, seq: 1 },
@@ -1278,6 +1286,23 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
           codexReviewer: "auto-review",
         },
       },
+      start_subagent: {
+        child: {
+          target,
+          title: "Example",
+          provider: "codex",
+          runState: "idle",
+        },
+        receipt: {
+          id: "receipt",
+          requestId: "request",
+          sessionId: "child",
+          incarnationId: "child-v1",
+          state: "queued",
+          turnId: null,
+        },
+      },
+      list_subagents: { children: [] },
       get_catalog: {
         catalog: {
           providers: [

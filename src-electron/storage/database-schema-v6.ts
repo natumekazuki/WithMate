@@ -893,8 +893,8 @@ export const CREATE_V6_SCHEMA_SQL = [
   CREATE_V6_SESSION_FILE_PINS_TABLE_SQL,
   CREATE_V6_SESSION_MESSAGES_TABLE_SQL,
   CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL,
-  CREATE_MANAGED_SUBAGENT_CALLERS_SQL,
   CREATE_V6_SESSION_TURNS_TABLE_SQL,
+  CREATE_MANAGED_SUBAGENT_CALLERS_SQL,
   CREATE_V6_SESSION_TURN_QUEUE_TABLE_SQL,
   `PRAGMA user_version = ${APP_DATABASE_V6_SCHEMA_VERSION};`,
 ] as const;
@@ -1114,7 +1114,6 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
   }
 
   db.exec(CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL);
-  db.exec(CREATE_MANAGED_SUBAGENT_CALLERS_SQL);
   const auxiliaryColumns = tableColumnNames(db, "auxiliary_sessions");
   // 旧 Auxiliary テーブルの構成が確定してから列を追加する。
   if (!auxiliaryColumns.has("instructions_json")) {
@@ -1173,6 +1172,7 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
     }
   }
   db.exec(CREATE_V6_SESSION_TURN_QUEUE_TABLE_SQL);
+  db.exec(CREATE_MANAGED_SUBAGENT_CALLERS_SQL);
   if (!tableColumnNames(db, "session_turn_queue_v6").has("queue_position")) {
     db.exec(
       "ALTER TABLE session_turn_queue_v6 ADD COLUMN queue_position INTEGER NOT NULL DEFAULT 0 CHECK (queue_position >= 0)",

@@ -139,6 +139,118 @@ test("managed Subagent creation and first input share a receipt and preserve the
   }
 });
 
+/** 二つの終端を一つの優先受付にまとめ、子と元依頼の対応や重複防止を保つ。 */
+test("managed Subagent results are batched before ordinary input without requeuing a completed child", async () => {
+  const f = await fixture();
+  const { auxiliary, queue } = f.bundle.stores;
+  const caller = {
+    kind: "main" as const,
+    sessionId: f.session.id,
+    incarnationId: getSessionIncarnationId(f.session),
+  };
+  try {
+    const ordinary = await queue.enqueue(caller, f.captured("ordinary"));
+    const expected = [];
+    for (const [i, phase] of (["completed", "failed"] as const).entries()) {
+      const id = `subagent-${i}`;
+      const input = f.captured(`Task ${i}`);
+      const { child, receipt } = await auxiliary.startManagedSubagent(
+        caller,
+        {
+          ...f.session,
+          id,
+          title: `Child ${i}`,
+          parentSessionId: caller.sessionId,
+          runState: "idle",
+          composerDraft: "",
+          messages: [],
+          displayAfterMessageIndex: null,
+          characterId: undefined,
+          characterRuntimeSnapshot: undefined,
+          createdAt: id,
+        },
+        input,
+      );
+      const childOwner = { sessionId: id, incarnationId: child.createdAt };
+      const target = {
+        auxiliarySessionId: id,
+        parentSessionId: caller.sessionId,
+        createdAt: child.createdAt,
+      };
+      assert.equal((await queue.claimNext(childOwner))?.id, receipt.id);
+      const started = await auxiliary.appendAuxiliaryRunningTurnStart({
+        ...target,
+        expectedMessageCount: 0,
+        updatedAt: "start",
+        userMessage: { role: "user", text: input.request.userMessage },
+        queuedTurn: { queueId: receipt.id, turn: f.turn(id) },
+      });
+      const turnId = started!.queuedTurn!.id;
+      await auxiliary.appendAuxiliaryTerminal({
+        ...target,
+        expectedMessageCount: 1,
+        updatedAt: `end-${i}`,
+        runState: phase === "completed" ? "idle" : "error",
+        threadId: id,
+        preview: "",
+        assistantMessage: {
+          role: "assistant",
+          text: phase === "completed" ? "First answer" : "",
+        },
+        terminalCommit: {
+          sessionId: id,
+          turnId,
+          phase,
+          assistantMessageSeq: 1,
+          threadId: id,
+          errorMessage: phase === "failed" ? "Second child failed" : "",
+          completedAt: `end-${i}`,
+        },
+      });
+      expected.push([id, String(turnId), receipt.requestId, phase]);
+    }
+    assert.deepEqual(await queue.listManagedReturnCallers(), [caller]);
+    const input = {
+      provider: f.session.provider,
+      workspacePath: f.session.workspacePath,
+      attachments: [],
+      executionOptions: captureSessionExecutionOptions(f.session),
+    };
+    const delivery = await queue.enqueueManagedReturns(caller, input);
+    assert.ok(delivery);
+    const results = JSON.parse(
+      delivery.captured.request.userMessage.split("\n").slice(1).join("\n"),
+    );
+    assert.deepEqual(
+      results.map(
+        (result: {
+          childSessionId: string;
+          turnId: string;
+          requestId: string;
+          status: string;
+        }) => [
+          result.childSessionId,
+          result.turnId,
+          result.requestId,
+          result.status,
+        ],
+      ),
+      expected,
+    );
+    assert.equal(results[0].response, "First answer");
+    assert.equal(results[1].error, "Second child failed");
+    assert.deepEqual(
+      (await queue.listActive(caller)).map(({ id }) => id),
+      [delivery.id, ordinary.id],
+    );
+    assert.equal(await queue.enqueueManagedReturns(caller, input), null);
+    assert.deepEqual(await queue.listManagedReturnCallers(), []);
+  } finally {
+    await f.bundle.client.close();
+    await rm(f.directory, { recursive: true, force: true });
+  }
+});
+
 // @test-value v2
 // kind = "contract"
 // claim = "Main/Auxの待機順変更は捕捉内容と受付履歴を保持して永続化し、列競合と書込失敗では部分変更せず、移行後も保存順でclaimする"

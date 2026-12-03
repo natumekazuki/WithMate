@@ -1405,13 +1405,14 @@ export class AuxiliarySessionService {
     mainCharacterId: string,
     storage: AuxiliarySessionStorageAccess,
     parentSessionId: string,
+    managedChildren?: readonly AuxiliarySessionSummary[],
   ): Promise<{
     characterId?: string;
     characterRuntimeSnapshot: CharacterRuntimeSnapshot | null;
   }> {
     const listActiveCharacters = await this.deps.listActiveCharacters();
     const existingAuxiliaries =
-      await storage.listAuxiliarySessions(parentSessionId);
+      managedChildren ?? (await storage.listAuxiliarySessions(parentSessionId));
     const candidates = listActiveCharacters.filter(
       (entry) => entry.id !== mainCharacterId,
     );
@@ -1433,6 +1434,44 @@ export class AuxiliarySessionService {
       );
     }
     return { characterId: selectedId, characterRuntimeSnapshot: snapshot };
+  }
+
+  /** 実呼出元の Character と区別できる、空の独立会話を準備する。 */
+  async prepareManagedSubagent(
+    caller: Session,
+    mainSessionId: string,
+    siblings: readonly AuxiliarySessionSummary[],
+    provider: string,
+    title: string,
+    description: string,
+    executionOptions: SessionExecutionOptions,
+  ): Promise<{ child: AuxiliarySession; runtime: Session }> {
+    const character = await this.resolveAuxiliaryCharacter(
+      resolveParentCharacterId(caller),
+      this.deps.getStorage(),
+      mainSessionId,
+      siblings,
+    );
+    const now = currentTimestampLabel();
+    const child: AuxiliarySession = {
+      ...executionOptions,
+      ...character,
+      id: `aux-${randomUUID()}`,
+      parentSessionId: mainSessionId,
+      provider,
+      title,
+      description,
+      catalogRevision: 0,
+      runState: "idle",
+      composerDraft: "",
+      messages: [],
+      threadId: "",
+      displayAfterMessageIndex: null,
+      characterIconPath: character.characterRuntimeSnapshot?.iconFilePath ?? "",
+      createdAt: now,
+      updatedAt: now,
+    };
+    return { child, runtime: await this.toRuntimeSession(child) };
   }
 
   /** 親の Workspace で明示指定の Provider・モデルと承認設定をカタログで検証し、起動選択に変換する。 */

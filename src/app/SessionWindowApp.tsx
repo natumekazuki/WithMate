@@ -199,7 +199,11 @@ import { useSessionWorkspaceAvailability } from "../chat/runtime/session-window-
 import { useSessionRunControls } from "../chat/runtime/session-window-live-run-hooks.js";
 import { useSessionRunActions } from "../chat/runtime/session-run-actions.js";
 import { useLatestSessionTurn } from "../chat/runtime/use-latest-session-turn.js";
-import { type AuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
+import {
+  type AuxiliarySession,
+  type AuxiliarySessionSummary,
+} from "../../src-shared/auxiliary/auxiliary-session-state.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import { createPastedSessionAttachmentHandler } from "../chat/composer-paste-handlers.js";
 import { createCopyMessageTextHandler } from "../chat/message-text-actions.js";
 import {
@@ -605,6 +609,45 @@ export default function AgentSessionWindowApp() {
   );
   const isAuxiliaryMode = activeAuxiliarySession !== null;
   const selectedSessionId = selectedSession?.id ?? null;
+  const [managedView, setManagedView] = useState<{
+    callerId: string;
+    child: AuxiliarySessionSummary;
+  } | null>(null);
+  const mainCaller = useMemo<SessionTarget | null>(
+    () =>
+      selectedSession
+        ? {
+            kind: "main",
+            sessionId: selectedSession.id,
+            incarnationId: getSessionIncarnationId(selectedSession),
+          }
+        : null,
+    [selectedSession?.id, selectedSession?.incarnationId],
+  );
+  const auxiliaryCaller = useMemo<SessionTarget | null>(() => {
+    const auxiliary = auxiliaryWorkspace.selectedSession;
+    return auxiliary && mainCaller
+      ? {
+          kind: "auxiliary",
+          sessionId: auxiliary.id,
+          incarnationId: auxiliary.createdAt,
+          mainSessionId: mainCaller.sessionId,
+          mainIncarnationId: mainCaller.incarnationId,
+        }
+      : null;
+  }, [
+    mainCaller,
+    auxiliaryWorkspace.selectedSession?.id,
+    auxiliaryWorkspace.selectedSession?.createdAt,
+  ]);
+  const managedChild =
+    managedView &&
+    ((managedView.callerId === mainCaller?.sessionId &&
+      auxiliaryWorkspace.widthRatio < 1) ||
+      (managedView.callerId === auxiliaryCaller?.sessionId &&
+        auxiliaryWorkspace.widthRatio > 0))
+      ? managedView.child
+      : null;
   const handleSidePaneChange = useCallback(
     (sidePane: SessionSidePane) => {
       void persistChatLayoutPreference(withmateApi, {
@@ -751,6 +794,22 @@ export default function AgentSessionWindowApp() {
       stopClaims.auxiliary,
     ],
   );
+  const managedRun = useSessionRunControls(
+    withmateApi,
+    selectedSession,
+    managedChild?.id ?? null,
+  );
+  const managedStopTarget = buildSessionStopTarget(
+    managedChild
+      ? { sessionId: managedChild.id, incarnationId: managedChild.createdAt }
+      : null,
+    {
+      turnId: managedRun.stopTurnId,
+      receiptId: managedRun.stopReceiptId,
+      incarnationId: managedRun.stopIncarnationId,
+    },
+    undefined,
+  );
   const {
     approvalActionRequestId,
     elicitationActionRequestId,
@@ -761,7 +820,10 @@ export default function AgentSessionWindowApp() {
   } = useSessionRunActions({
     api: withmateApi,
     activeRunSessionId,
-    stopTargets: [mainStopTarget, auxiliaryStopTarget],
+    stopTargets: [
+      mainStopTarget,
+      managedChild ? managedStopTarget : auxiliaryStopTarget,
+    ],
     setLiveRunState,
     /** 承認・入力要求・停止の操作で返ったエラーをダイアログに出す。 */
     onError: (message) => window.alert(message),
@@ -1530,7 +1592,7 @@ export default function AgentSessionWindowApp() {
       draft: getComposerDraft(),
     });
   const isComposerDisabled =
-    !!composerBlockedReason || isSelectedSessionReadOnly;
+    !!managedChild || !!composerBlockedReason || isSelectedSessionReadOnly;
   const composerSendability = useMemo(
     () =>
       resolveComposerSendabilityState({
@@ -1816,7 +1878,7 @@ export default function AgentSessionWindowApp() {
 
   /** 入力欄の確定を予約編集・Auxiliary送信・Main送信に振り分け、送信条件を満たさなければ理由を表示する。 */
   const handleSend = async () => {
-    if (composerRegistry.isFrozen) return;
+    if (managedChild || composerRegistry.isFrozen) return;
     if (activeQueuedTurnEdit) {
       const id = activeQueuedTurnEdit.receipt.sessionId;
       if (await queueEditor.submit(id))
@@ -1914,7 +1976,11 @@ export default function AgentSessionWindowApp() {
 
   /** 通常送信や予約更新とは分けて実行中のターンへ入力し、受付時に対象と下書きの所有者を照合できるようにする。 */
   const handleSendInput = async () => {
-    if (activeQueuedTurnEdit || (selectedReply && !selectedReply.reference))
+    if (
+      managedChild ||
+      activeQueuedTurnEdit ||
+      (selectedReply && !selectedReply.reference)
+    )
       return;
     const selectionContext = dockContextRef.current;
     if (
@@ -1964,6 +2030,7 @@ export default function AgentSessionWindowApp() {
 
   /** 取消待ちなら重ねて要求せず、Mainの停止対象だけを取り消す。 */
   const handleCancelRun = async () => {
+    if (managedChild) return cancelRun(managedStopTarget, "auxiliary");
     if (selectedSessionCancellationState) return;
     await cancelRun(mainStopTarget, "main");
   };
@@ -2360,6 +2427,7 @@ export default function AgentSessionWindowApp() {
 
   /** 取消待ちでなければ、選択中のAuxiliaryの停止対象だけを取り消す。 */
   const handleCancelAuxiliaryRun = async () => {
+    if (managedChild) return cancelRun(managedStopTarget, "auxiliary");
     if (activeCancellationState) return;
     await cancelRun(auxiliaryStopTarget, "auxiliary");
   };
@@ -3766,6 +3834,43 @@ export default function AgentSessionWindowApp() {
           >
             <ChatWindow
               {...chatWindowProps}
+              managedSubagents={
+                withmateApi && mainCaller
+                  ? {
+                      api: withmateApi,
+                      mainCaller,
+                      auxiliaryCaller,
+                      callerId: managedChild
+                        ? managedView?.callerId
+                        : undefined,
+                      child: managedChild,
+                      /** 送信先を変えず、指定した列の閲覧先だけを変える。 */
+                      onSelect: (caller, child) =>
+                        setManagedView(
+                          child ? { callerId: caller.sessionId, child } : null,
+                        ),
+                    }
+                  : undefined
+              }
+              recoveryActions={
+                managedChild ? undefined : chatWindowProps.recoveryActions
+              }
+              compactActionDockProps={
+                managedChild
+                  ? {
+                      ...chatWindowProps.compactActionDockProps,
+                      isRunning: Boolean(managedStopTarget),
+                      isCanceling: Boolean(
+                        managedRun.cancellationState ||
+                        pendingCancelSessionIds.has(managedChild.id),
+                      ),
+                      /** 閲覧中の子に停止を送る。 */
+                      onCancel: () => {
+                        void handleCancelRun();
+                      },
+                    }
+                  : chatWindowProps.compactActionDockProps
+              }
               errorNotices={[
                 ...(chatWindowProps.errorNotices ?? []),
                 ...settingsReadErrors,
@@ -3785,8 +3890,33 @@ export default function AgentSessionWindowApp() {
               ]}
               composerProps={{
                 ...chatWindowProps.composerProps,
+                ...(managedChild
+                  ? {
+                      isComposerDisabled: true,
+                      isSendDisabled: true,
+                      isRunning: Boolean(managedStopTarget),
+                      isCanceling: Boolean(
+                        managedRun.cancellationState ||
+                        pendingCancelSessionIds.has(managedChild.id),
+                      ),
+                      /** 子の表示中は同じ操作を停止専用にする。 */
+                      onSendOrCancel: () => {
+                        void handleCancelRun();
+                      },
+                      canSendInput: false,
+                      onSendInput: undefined,
+                      onQueueTurn: undefined,
+                      showAttachmentControls: false,
+                      showExecutionModeControls: false,
+                      showAdditionalDirectoryControls: false,
+                      showPromptTemplateButton: false,
+                      showSkillPicker: false,
+                      showCustomAgentPicker: false,
+                      queuedTurnEdit: undefined,
+                    }
+                  : {}),
                 sessionInstructionsControl:
-                  withmateApi && instructionTarget ? (
+                  !managedChild && withmateApi && instructionTarget ? (
                     <SessionInstructionsControl
                       key={JSON.stringify(instructionTarget)}
                       api={withmateApi}

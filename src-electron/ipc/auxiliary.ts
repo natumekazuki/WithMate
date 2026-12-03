@@ -1,4 +1,5 @@
 import type { IpcMainInvokeEvent } from "electron";
+import { sessionTargetSchema } from "../../src-shared/session/session-target.js";
 import { toConversationView } from "../storage/conversation-query.js";
 import type { RunSessionTurnRequest } from "../../src-shared/session/runtime-state.js";
 
@@ -109,10 +110,22 @@ export function registerAuxiliaryHandlers(
 
   ipcMain.handle(
     WITHMATE_LIST_AUXILIARY_SESSIONS_CHANNEL,
-    (_event, parentSessionId: string) => {
+    (event, parentSessionId: string, managedCaller?: unknown) => {
       const auxiliaryDeps = getAuxiliaryDeps(deps);
       if (!parentSessionId) {
         return [];
+      }
+      if (managedCaller !== undefined) {
+        assertAuxiliaryOwnerWindowSender(event, parentSessionId, deps);
+        const caller = sessionTargetSchema.parse(managedCaller);
+        if (
+          (caller.kind === "main" ? caller.sessionId : caller.mainSessionId) !==
+          parentSessionId
+        )
+          throw new Error(
+            "The managed Subagent caller belongs to a different window.",
+          );
+        return auxiliaryDeps.listAuxiliarySessions(parentSessionId, caller);
       }
       return auxiliaryDeps.listAuxiliarySessions(parentSessionId);
     },

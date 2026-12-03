@@ -8,10 +8,11 @@ export function createAuxiliaryApi(
 ): WithMateWindowAuxiliaryApi {
   return {
     /** 指定した親に所属する Auxiliary の概要一覧を取得する。 */
-    listAuxiliarySessions(parentSessionId) {
+    listAuxiliarySessions(parentSessionId, managedCaller) {
       return ipcRenderer.invoke(
         channels.WITHMATE_LIST_AUXILIARY_SESSIONS_CHANNEL,
         parentSessionId,
+        ...(managedCaller ? [managedCaller] : []),
       );
     },
     /** 開いている Auxiliary の概要を Main からまとめて取得する。 */

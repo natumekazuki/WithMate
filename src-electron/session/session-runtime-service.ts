@@ -43,6 +43,7 @@ import type {
   SessionTurnRecord,
 } from "../../src-shared/session/session-turn-state.js";
 import { toProviderTextPreview } from "./provider-payload-limits.js";
+import { isManagedSubagentDelivery } from "../../src-shared/session/session-turn-queue.js";
 import {
   getProviderAppSettings,
   type AppSettings,
@@ -773,6 +774,7 @@ type ParentSessionInput = {
   assertCurrent(): void;
   dispatched: boolean;
   messageSeq: number | null;
+  managedCaller?: true;
 };
 
 /** ウィンドウの停止要求を、対象としたキューの受付記録または実行中の Turn に振り分ける。 */
@@ -1136,6 +1138,11 @@ export class SessionRuntimeService {
     source: SessionTurnQueueOwner & { turnId: string },
     assertCurrent: () => void,
     question?: { nativeTurnId: string; requestId: string; answer: string },
+    managedCaller?: {
+      session: Session;
+      kind: "main" | "auxiliary";
+      mainSessionId: string;
+    },
   ): Promise<SessionSteerResult> {
     let parent: ParentSessionInput | undefined;
     try {
@@ -1149,7 +1156,7 @@ export class SessionRuntimeService {
           "The question's original provider Turn is no longer running.",
         );
       const [sender, session] = await Promise.all([
-        this.deps.getSession(source.sessionId),
+        managedCaller?.session ?? this.deps.getSession(source.sessionId),
         this.deps.getSession(target.sessionId),
       ]);
       assertCurrent();
@@ -1158,8 +1165,9 @@ export class SessionRuntimeService {
         getSessionIncarnationId(sender) !== source.incarnationId ||
         !session ||
         getSessionIncarnationId(session) !== target.incarnationId ||
-        session.parentSessionId !== sender.id ||
-        session.rootSessionId !== sender.rootSessionId
+        (!managedCaller &&
+          (session.parentSessionId !== sender.id ||
+            session.rootSessionId !== sender.rootSessionId))
       )
         throw new Error("The saved parent or child identity changed.");
       parent = {
@@ -1168,10 +1176,14 @@ export class SessionRuntimeService {
         assertCurrent,
         dispatched: false,
         messageSeq: null,
+        ...(managedCaller ? { managedCaller: true as const } : {}),
         origin: {
           kind: "session",
           operation: "steer",
-          actorKind: "main",
+          actorKind: managedCaller?.kind ?? "main",
+          ...(managedCaller
+            ? { actorMainSessionId: managedCaller.mainSessionId }
+            : {}),
           actorSessionId: sender.id,
           actorIncarnationId: source.incarnationId,
           actorTurnId: source.turnId,
@@ -1388,7 +1400,9 @@ export class SessionRuntimeService {
     const automaticCoordination = Boolean(queued?.captured.coordination);
     const restoreQueueOnPreparationFailure = Boolean(
       queued &&
-      (automaticCoordination || queued.dispatched?.provider !== "antigravity"),
+      (automaticCoordination ||
+        isManagedSubagentDelivery(queued.captured.origin) ||
+        queued.dispatched?.provider !== "antigravity"),
     );
     /** 自動 Coordination は未送出なら同じ受領に戻す。Antigravity の明示 Steer は繰り越さない。 */
     const preflightError = (message: string) =>
@@ -1462,7 +1476,8 @@ export class SessionRuntimeService {
           parent &&
           (getSessionIncarnationId(session) !==
             parent.origin.targetIncarnationId ||
-            session.parentSessionId !== parent.origin.actorSessionId)
+            (!parent.managedCaller &&
+              session.parentSessionId !== parent.origin.actorSessionId))
         ) {
           throw new Error("The child Session identity or parent changed.");
         }

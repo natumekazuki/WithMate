@@ -1,3 +1,4 @@
+import { isManagedSubagentDelivery } from "../../src-shared/session/session-turn-queue.js";
 import type {
   SessionTurnQueueCapturedInput,
   SessionTurnQueueOwner,
@@ -154,7 +155,8 @@ export class SessionTurnQueueService {
     this.notify(receipt);
     if (
       receipt.state === "queued" &&
-      receipt.captured.coordination &&
+      (receipt.captured.coordination ||
+        isManagedSubagentDelivery(receipt.captured.origin)) &&
       this.deps.getCoordinationInputTurnId
     ) {
       void this.track(
@@ -452,9 +454,16 @@ export class SessionTurnQueueService {
             throw new Error("The queued input is no longer available.");
           if (candidate.captured.retrySource)
             throw new Error("A failed Turn retry must start a new Turn.");
-          if (Boolean(candidate.captured.coordination) !== coordination)
+          if (
+            Boolean(
+              candidate.captured.coordination ||
+              isManagedSubagentDelivery(candidate.captured.origin),
+            ) !== coordination
+          )
             throw new Error(
-              "Coordination input requires automatic related-Turn delivery.",
+              isManagedSubagentDelivery(candidate.captured.origin)
+                ? "Managed Subagent input requires automatic delivery."
+                : "Coordination input requires automatic related-Turn delivery.",
             );
           let claimed: SessionTurnQueueReceipt;
           try {

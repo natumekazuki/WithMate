@@ -146,6 +146,8 @@ const STORE_METHODS = {
   ],
   turn: ["createSessionTurn", "updateSessionTurn", "getLatestSessionTurn"],
   queue: [
+    "listManagedReturnCallers",
+    "enqueueManagedReturns",
     "enqueue",
     "admit",
     "verifySourceDisplayPosition",

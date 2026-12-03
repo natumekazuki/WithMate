@@ -75,6 +75,11 @@ type PendingElicitationRequest = {
 /** 入力要求を表示・通知し、非同期の質問回答を指定 Turn に送るための依存。 */
 type SessionElicitationServiceOptions = {
   notifyQuestion?: (sessionId: string, signal: AbortSignal) => void;
+  notifyBlockingRequest?: (
+    sessionId: string,
+    requestId: string,
+    signal: AbortSignal,
+  ) => void;
   sendUserMessage?: (
     sessionId: string,
     turnId: string,
@@ -427,6 +432,12 @@ export class SessionElicitationService {
           : {}),
       };
     });
+    if (request.delivery !== "user-message" && request.blocking !== false)
+      this.options.notifyBlockingRequest?.(
+        sessionId,
+        request.requestId,
+        notificationController.signal,
+      );
     if (request.provider === "codex" && request.kind === "question") {
       this.options.notifyQuestion?.(sessionId, notificationController.signal);
     }

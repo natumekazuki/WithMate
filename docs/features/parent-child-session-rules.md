@@ -100,6 +100,12 @@
 
 RPCの回答受付はProviderへの送達を保証しません。Codexの非同期質問は元のTurnへの追加入力の送達を確認しますが、Turnの再開や作業完了を示すものではありません。結果が不明な回答は再送しないでください。
 
+## サブエージェントへ依頼する
+
+呼出元が管理するサブエージェントを起動するには、`session.start_subagent`（CLIは `withmate-session start-subagent`）へ初回依頼を渡します。手動で開くAuxiliaryとは別の会話です。`session.list_subagents`（CLIは `withmate-session list-subagents`）で自分が呼び出した子を確認し、続きは同じ子へ `enqueue` します。
+
+結果は実際に呼び出したMainまたはAuxiliaryへ返ります。受信時点で揃っている結果はまとめて渡しますが、それぞれの子と元のTurnを区別できます。子の会話は、呼出元の会話ヘッダーから閲覧できます。
+
 ## 保存結果を確認する入口
 
 MCPは`session.<操作名>`、CLIは`withmate-session`から同じ操作を利用します。以下はMCPの操作名で、CLIでは`get-execution`のようにハイフン区切りになります。

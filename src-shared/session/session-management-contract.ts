@@ -82,6 +82,11 @@ export const sessionOperationRequestSchemas = {
   ...sessionOperatingPolicyRequestSchemas,
   ...sessionLiveRequestInput,
   create_child: child,
+  start_subagent: child.omit({ role: true, workspacePath: true }).extend({
+    requestId: queueRequestId,
+    message: z.string().trim().min(1).max(100000),
+  }),
+  list_subagents: z.object({}).strict(),
   get_catalog: z
     .object({
       provider: provider.optional(),
@@ -265,12 +270,28 @@ const receiptSchema = z
     sourceTurnPendingRelease: z.boolean().optional(),
   })
   .passthrough();
+const subagentSchema = z.object({
+  target: sessionTargetSchema,
+  title: z.string(),
+  provider: z.string(),
+  runState: z.enum(["idle", "running", "error"]),
+});
 /** 管理操作の成功データを検証するスキーマ。子の作成、設定変更、送信などの操作固有の結果を保持する。 */
 export const sessionOperationSuccessSchemas = {
   ...localPrAgentSuccessSchemas,
   ...executionOperationResultSchemas,
   ...sessionCoordinationSuccessSchemas,
   ...sessionOperatingPolicySuccessSchemas,
+  start_subagent: z
+    .object({
+      ok: z.literal(true),
+      child: subagentSchema,
+      receipt: receiptSchema,
+    })
+    .strict(),
+  list_subagents: z
+    .object({ ok: z.literal(true), children: z.array(subagentSchema) })
+    .strict(),
   create_child: z
     .object({
       ok: z.literal(true),
@@ -510,6 +531,7 @@ export const SESSION_READ_OPERATIONS: readonly SessionOperation[] = [
   "get_receipt",
   "get_turn_context",
   "list_live_requests",
+  "list_subagents",
   "get_catalog",
   "coordination_list",
   ...(Object.keys(
@@ -531,6 +553,10 @@ export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
     ...SESSION_OPERATING_POLICY_DESCRIPTIONS,
     ...LOCAL_PR_AGENT_DESCRIPTIONS,
     ...SESSION_LIVE_REQUEST_DESCRIPTIONS,
+    start_subagent:
+      "Start a managed Subagent and its first task in the bound Session's Workspace. Specify a request UUID, Provider, model, reasoningEffort (empty for no Depth), and the task message with any explicit file references. The child has an independent conversation and inherits the calling Turn's supported permissions. Keep the request ID for retries. The receipt confirms acceptance, not task completion. Managed Subagents cannot create children.",
+    list_subagents:
+      "List the managed Subagents of this exact bound Main or Auxiliary. Use the returned target for follow-up enqueue and live request operations.",
     create_child:
       "Create a saved normal direct child without opening a Session Window: overall-coordinator may create task-coordinator/executor, task-coordinator only executor. Specify Provider, model, reasoningEffort and a prepared workspacePath. Optional codexSpeed selects a speed advertised for the model; omission uses standard, not the caller's speed. The child inherits the calling Turn's Auto Run, Auto Review, User or Safety Focused choice when the transfer is supported. A child involving Antigravity can only be created within Antigravity. This controls responses to approval requests; it does not copy native policy or grant OS access. Restricted Codex Sandbox and legacy provider-specific modes cannot transfer. A selected Copilot custom agent also prevents cross-Provider creation because its tool restrictions cannot be verified. A new Codex child from another Provider starts read-only. A legacy unset Copilot/OpenCode reviewer remains unset on a mediated child, and becomes native User on Codex/Claude. Approval, Sandbox, Reviewer and inheritance switches are not request inputs. Character selection is automatic, never caller-selected. For a new selection, exclude the direct parent's Character if another active candidate exists, then choose uniformly among the remaining active candidates with the lowest usage by normal Mains in this Crew. Use the parent's Character if it is the only active candidate; fail if there are no active candidates. requestId recovers the same child/Character/settings on identical retry. Read get_selection_policy and the intended Workspace get_catalog before selecting settings. No Worktree creation/merge/deletion, external rule synchronization or user approval is performed.",
     get_catalog:

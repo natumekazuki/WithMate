@@ -38,7 +38,10 @@ import {
   QueuedInputPreDispatchError,
   type QueuedRunningInput,
 } from "../session/session-runtime-storage-contract.js";
-import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
+import {
+  assertRuntimeTurnAdmission,
+  RuntimeTurnInactiveError,
+} from "../platform/agent-runtime/runtime-turn-admission.js";
 
 import {
   normalizeAuxiliarySession,
@@ -435,6 +438,7 @@ export class AuxiliarySessionStorage {
             },
           },
         );
+        assertRuntimeTurnAdmission();
         db.exec("COMMIT");
         return { child, receipt };
       } catch (error) {
@@ -487,7 +491,10 @@ export class AuxiliarySessionStorage {
   }
 
   /** 指定した親だけの軽量な概要を、下書きも考慮した更新時刻順で返す。 */
-  listAuxiliarySessions(parentSessionId: string): AuxiliarySessionSummary[] {
+  listAuxiliarySessions(
+    parentSessionId: string,
+    includeManaged = false,
+  ): AuxiliarySessionSummary[] {
     return this.withDb((db) => {
       const rows = db
         .prepare(
@@ -496,11 +503,14 @@ export class AuxiliarySessionStorage {
         FROM auxiliary_sessions a
         LEFT JOIN auxiliary_session_drafts d ON d.auxiliary_session_id = a.id
         WHERE a.parent_session_id = ?
-          AND NOT EXISTS (SELECT 1 FROM managed_subagent_callers m WHERE m.child_session_id = a.id)
+          AND (? OR NOT EXISTS (SELECT 1 FROM managed_subagent_callers m WHERE m.child_session_id = a.id))
         ORDER BY MAX(d.updated_at, a.updated_at) DESC, a.id DESC
       `,
         )
-        .all(parentSessionId) as AuxiliarySessionSummaryRow[];
+        .all(
+          parentSessionId,
+          includeManaged ? 1 : 0,
+        ) as AuxiliarySessionSummaryRow[];
       return rows
         .map(parseAuxiliarySessionSummaryRow)
         .filter(

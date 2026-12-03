@@ -241,6 +241,18 @@ const origin = z.object({
   actorIncarnationId: id.optional(),
   actorTurnId: id.optional(),
   actorMainSessionId: id.optional(),
+  subagentResults: z
+    .array(
+      z.object({
+        childSessionId: id,
+        childIncarnationId: id,
+        turnId: id,
+        requestId: id.nullable(),
+        provider: id,
+      }),
+    )
+    .optional(),
+  subagentRequest: z.object({ requestId: id }).optional(),
   actorSnapshot: displaySnapshot.optional(),
   deliveryTiming: z.enum(["immediate", "after_source_turn"]).optional(),
   sourceTurnPhase: z.enum(["completed", "failed", "canceled"]).optional(),
@@ -280,12 +292,13 @@ const steerOrigin = origin
   .omit({
     deliveryTiming: true,
     sourceTurnPhase: true,
-    actorMainSessionId: true,
+    subagentResults: true,
+    subagentRequest: true,
   })
   .extend({
     kind: z.literal("session"),
     operation: z.literal("steer"),
-    actorKind: z.literal("main"),
+    actorKind: z.enum(["main", "auxiliary"]),
     actorSessionId: id,
     actorIncarnationId: id,
     actorTurnId: id,

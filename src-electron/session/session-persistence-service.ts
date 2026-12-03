@@ -446,7 +446,7 @@ export class SessionPersistenceService {
 
   /** 解決済みの子Session作成条件を現在のモデル探索結果・設定と照合し、保存せずに検証する。 */
   async validateChildSessionCreation(
-    input: ResolvedChildSessionCreation,
+    input: Omit<ResolvedChildSessionCreation, "role" | "requestId">,
     sourceProvider: string,
   ): Promise<void> {
     const catalog = await this.deps.getModelCatalogSnapshot(

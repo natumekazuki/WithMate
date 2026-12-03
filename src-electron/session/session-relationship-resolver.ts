@@ -19,6 +19,7 @@ export type RelatedSession = SessionRelationship & {
   id: string;
   incarnationId: string;
   kind: "main" | "auxiliary";
+  managedCaller?: SessionTarget;
   role: RelatedSessionRole;
   mainSessionId: string;
   mainIncarnationId: string;

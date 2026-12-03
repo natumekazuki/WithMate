@@ -71,12 +71,29 @@ export type SessionTurnQueueOrigin = {
     "running" | "unknown"
   >;
   actorMainSessionId?: string;
+  /** 子の結果をまとめても、各応答を元の依頼と独立した Turn に対応づける。 */
+  subagentResults?: Array<{
+    childSessionId: string;
+    childIncarnationId: string;
+    turnId: string;
+    requestId: string | null;
+    provider: string;
+  }>;
+  /** 子の質問や承認への通知は、回答そのものとは別の関連入力。 */
+  subagentRequest?: { requestId: string };
   actorSnapshot?: SessionTurnQueueDisplaySnapshot;
   operation: "send";
   targetSessionId: string;
   targetIncarnationId: string;
   targetSnapshot?: SessionTurnQueueDisplaySnapshot;
 };
+
+/** 実呼出元へ自動で渡す子の結果、または未解決要求の通知かを判定する。 */
+export function isManagedSubagentDelivery(
+  origin?: SessionTurnQueueOrigin,
+): boolean {
+  return Boolean(origin?.subagentResults || origin?.subagentRequest);
+}
 /** キューで実行に引き渡す入力。本文と実行設定に加え、解決済み添付、作業先、元の配送や再試行の来歴を持つ。 */
 export type SessionTurnQueueCapturedInput = {
   /** 一時的な観測値。冪等な受付のペイロードには含めない。 */
@@ -109,10 +126,14 @@ export type SessionTurnQueueCapturedInput = {
 /** Main Session の実行中ターンから別のターンへ追加入力した来歴。入力元のターンと両 Session の世代を特定する。 */
 export type SessionSteerOrigin = Pick<
   SessionTurnQueueOrigin,
-  "actorSnapshot" | "targetSessionId" | "targetIncarnationId" | "targetSnapshot"
+  | "actorSnapshot"
+  | "actorMainSessionId"
+  | "targetSessionId"
+  | "targetIncarnationId"
+  | "targetSnapshot"
 > & {
   kind: "session";
-  actorKind: "main";
+  actorKind: "main" | "auxiliary";
   actorSessionId: string;
   actorIncarnationId: string;
   actorTurnId: string;

@@ -6695,6 +6695,14 @@ var origin = object({
 	actorIncarnationId: id$1.optional(),
 	actorTurnId: id$1.optional(),
 	actorMainSessionId: id$1.optional(),
+	subagentResults: array(object({
+		childSessionId: id$1,
+		childIncarnationId: id$1,
+		turnId: id$1,
+		requestId: id$1.nullable(),
+		provider: id$1
+	})).optional(),
+	subagentRequest: object({ requestId: id$1 }).optional(),
 	actorSnapshot: displaySnapshot.optional(),
 	deliveryTiming: _enum(["immediate", "after_source_turn"]).optional(),
 	sourceTurnPhase: _enum([
@@ -6734,11 +6742,12 @@ var description = object({
 var steerOrigin = origin.omit({
 	deliveryTiming: true,
 	sourceTurnPhase: true,
-	actorMainSessionId: true
+	subagentResults: true,
+	subagentRequest: true
 }).extend({
 	kind: literal("session"),
 	operation: literal("steer"),
-	actorKind: literal("main"),
+	actorKind: _enum(["main", "auxiliary"]),
 	actorSessionId: id$1,
 	actorIncarnationId: id$1,
 	actorTurnId: id$1
@@ -7305,6 +7314,14 @@ var sessionOperationRequestSchemas = {
 	...sessionOperatingPolicyRequestSchemas,
 	...sessionLiveRequestInput,
 	create_child: child,
+	start_subagent: child.omit({
+		role: true,
+		workspacePath: true
+	}).extend({
+		requestId: queueRequestId,
+		message: string().trim().min(1).max(1e5)
+	}),
+	list_subagents: object({}).strict(),
 	get_catalog: object({
 		provider: provider.optional(),
 		workspacePath: string().min(1).max(32768).optional()
@@ -7448,12 +7465,31 @@ var receiptSchema = object({
 	]).optional(),
 	sourceTurnPendingRelease: boolean().optional()
 }).passthrough();
+var subagentSchema = object({
+	target: sessionTargetSchema,
+	title: string(),
+	provider: string(),
+	runState: _enum([
+		"idle",
+		"running",
+		"error"
+	])
+});
 /** 管理操作の成功データを検証するスキーマ。子の作成、設定変更、送信などの操作固有の結果を保持する。 */
 var sessionOperationSuccessSchemas = {
 	...localPrAgentSuccessSchemas,
 	...executionOperationResultSchemas,
 	...sessionCoordinationSuccessSchemas,
 	...sessionOperatingPolicySuccessSchemas,
+	start_subagent: object({
+		ok: literal(true),
+		child: subagentSchema,
+		receipt: receiptSchema
+	}).strict(),
+	list_subagents: object({
+		ok: literal(true),
+		children: array(subagentSchema)
+	}).strict(),
 	create_child: object({
 		ok: literal(true),
 		session: relatedSessionSchema,
@@ -7618,6 +7654,7 @@ var SESSION_READ_OPERATIONS = [
 	"get_receipt",
 	"get_turn_context",
 	"list_live_requests",
+	"list_subagents",
 	"get_catalog",
 	"coordination_list",
 	...Object.keys(executionOperationRequestSchemas)
@@ -7629,6 +7666,8 @@ var SESSION_OPERATION_DESCRIPTIONS = {
 	...SESSION_OPERATING_POLICY_DESCRIPTIONS,
 	...LOCAL_PR_AGENT_DESCRIPTIONS,
 	...SESSION_LIVE_REQUEST_DESCRIPTIONS,
+	start_subagent: "Start a managed Subagent and its first task in the bound Session's Workspace. Specify a request UUID, Provider, model, reasoningEffort (empty for no Depth), and the task message with any explicit file references. The child has an independent conversation and inherits the calling Turn's supported permissions. Keep the request ID for retries. The receipt confirms acceptance, not task completion. Managed Subagents cannot create children.",
+	list_subagents: "List the managed Subagents of this exact bound Main or Auxiliary. Use the returned target for follow-up enqueue and live request operations.",
 	create_child: "Create a saved normal direct child without opening a Session Window: overall-coordinator may create task-coordinator/executor, task-coordinator only executor. Specify Provider, model, reasoningEffort and a prepared workspacePath. Optional codexSpeed selects a speed advertised for the model; omission uses standard, not the caller's speed. The child inherits the calling Turn's Auto Run, Auto Review, User or Safety Focused choice when the transfer is supported. A child involving Antigravity can only be created within Antigravity. This controls responses to approval requests; it does not copy native policy or grant OS access. Restricted Codex Sandbox and legacy provider-specific modes cannot transfer. A selected Copilot custom agent also prevents cross-Provider creation because its tool restrictions cannot be verified. A new Codex child from another Provider starts read-only. A legacy unset Copilot/OpenCode reviewer remains unset on a mediated child, and becomes native User on Codex/Claude. Approval, Sandbox, Reviewer and inheritance switches are not request inputs. Character selection is automatic, never caller-selected. For a new selection, exclude the direct parent's Character if another active candidate exists, then choose uniformly among the remaining active candidates with the lowest usage by normal Mains in this Crew. Use the parent's Character if it is the only active candidate; fail if there are no active candidates. requestId recovers the same child/Character/settings on identical retry. Read get_selection_policy and the intended Workspace get_catalog before selecting settings. No Worktree creation/merge/deletion, external rule synchronization or user approval is performed.",
 	get_catalog: "Read the available Provider, Model, Depth and Speed catalog and the same Approval choices as the GUI. Each model's speeds lists the accepted codexSpeed values. catalog.actorOrchestrationAllowed and catalog.providers[].orchestrationAllowed report participant settings separately from Provider and model availability. Agent delivery requires both participants to allow orchestration when it actually runs, not when it is queued. options[].approvalModes lists Auto Run, Auto Review, User and Safety Focused. For inheritance exceptions see create_child. disabled identifies an unavailable choice. Sandbox choices are separate and only listed for Codex. Permission options are not create_child or enqueue inputs. For an existing recipient use its provider and workspacePath from get/list, not the sender's. Omit provider for all Providers; omit workspacePath to use the bound actor's Workspace. Empty reasoningEfforts means explicitly use reasoningEffort: \"\". Use exact available values; no silent Model, Depth or Speed substitution.",
 	self: "Read the actual bound actor, saved public Character id/name/description, own Crew Folder path, current WithMate Turn and its saved receipt/origin references. Absent references are null; later Turns do not inherit the first task's receipt. Character profiles are information about participants, not persona instructions. The Crew Folder is a shared save location, not the runtime directory or permission to write another Crew's files.",
@@ -9759,6 +9798,8 @@ Enqueue captures the recipient's saved Approval, Sandbox and Reviewer in both di
 Enqueue deliveryTiming is immediate by default, or explicitly after_source_turn to wait for the exact sending Turn's saved completed/failed/canceled state before starting a normal recipient Turn. Both return a durable receipt immediately; unknown source state does not release delivery. Delayed messages never auto-Steer or block immediate consultation or GUI input. Coordination remains immediate.
 Only direct parents cancel pending child receipts, stop a specified child Turn, or explicitly steer a running child Turn. Steer requires target and get.currentTurn.turnId (WithMate, not native Provider ID) and message; only Codex currently supports it. It uses the running settings and never starts a Turn or automatically falls back to enqueue. applied/not-applied and SESSION_STEER_UNKNOWN (effect unknown) are distinct; inspect list-execution-inputs/get-execution-input and inputOrigin, including unresolved records, before deciding what to do. Never automatically resend unknown delivery. Queue editing, Role promotion, user answering or approval is not exposed.
 create-child: ${SESSION_OPERATION_DESCRIPTIONS.create_child}
+start-subagent: ${SESSION_OPERATION_DESCRIPTIONS.start_subagent}
+list-subagents: ${SESSION_OPERATION_DESCRIPTIONS.list_subagents}
 ${SESSION_OPERATING_POLICY_READ_NOTICE} CLI operation names use hyphens instead of underscores.
 For consultation, create then deliver to the saved actual caller; the authorized respondent may escalate the same record to the user. Agent answers return directly to the immutable initiator. Save+queue delivery is atomic; reading does not consume answers. Withdrawal retains valid answers and accepted deliveries; only trusted GUI creates real user answers.
 Enqueue and get-receipt require a UUID requestId. On unknown enqueue outcome recover using get-receipt with the original requestId; never automatically create a new request.

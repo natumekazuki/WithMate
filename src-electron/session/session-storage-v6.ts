@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { readManagedSubagentCaller } from "../auxiliary/managed-subagent-caller.js";
 import {
   AUXILIARY_PUBLIC_CHARACTER_DESCRIPTION,
   AUXILIARY_PUBLIC_CHARACTER_NAME,
@@ -806,7 +807,13 @@ export class SessionStorageV6 {
       WHERE a.id = ? AND ${readySessionClause("s.id")}`,
       )
       .get(reference.sessionId) as RelatedAuxiliaryRow | undefined;
-    return row ? relatedAuxiliaryFromRow(row) : null;
+    if (!row) return null;
+    const related = relatedAuxiliaryFromRow(row);
+    const managedCaller = readManagedSubagentCaller(
+      this.db,
+      reference.sessionId,
+    );
+    return related && managedCaller ? { ...related, managedCaller } : related;
   }
 
   /** Crew・関係・検索で絞った件数を求め、Main を先、Auxiliary を後とする一続きのページを返す。 */
@@ -879,6 +886,7 @@ export class SessionStorageV6 {
         "trim(a.id) <> ''",
         "trim(a.parent_session_id) = a.parent_session_id",
         "a.parent_session_id <> ''",
+        "NOT EXISTS (SELECT 1 FROM managed_subagent_callers m WHERE m.child_session_id = a.id)",
       ];
       const args = [...params];
       if (query.relationship === "creator") {

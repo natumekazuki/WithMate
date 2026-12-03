@@ -21,6 +21,7 @@ import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-tu
 import { normalizeSessionTurnClientRequestId } from "../../src-shared/session/runtime-state.js";
 import { applyTurnPermissionOverride } from "../../src-shared/session/session-execution-options.js";
 import { readForceTurnAutoRunAndFullAccess } from "../app/app-settings-storage.js";
+import { isManagedSubagentDelivery } from "../../src-shared/session/session-turn-queue.js";
 import type {
   SessionTurnQueueAdmission,
   SessionTurnQueueCapturedInput,
@@ -39,6 +40,10 @@ import {
 } from "../auxiliary/auxiliary-session-storage.js";
 import { assertSessionLifecycleReady } from "./session-lifecycle-operation.js";
 import { readManagedSubagentCaller } from "../auxiliary/managed-subagent-caller.js";
+import {
+  sessionTargetSchema,
+  type SessionTarget,
+} from "../../src-shared/session/session-target.js";
 import {
   recoverReleasedSessionTurn,
   recoverSessionTurnsAfterRestart,
@@ -211,6 +216,108 @@ export class SessionTurnQueueStorageV6 {
     return this.admit(owner, captured).receipt;
   }
 
+  /** アプリ再開時には、確定した子Turnにまだ受付が作られていない呼出元を拾う。 */
+  listManagedReturnCallers(): SessionTarget[] {
+    const rows = this.db
+      .prepare(
+        `
+      SELECT DISTINCT caller.caller_json
+      FROM managed_subagent_callers caller
+      JOIN session_turns_v6 t ON t.auxiliary_session_id = caller.child_session_id
+      WHERE t.phase IN ('completed','failed','canceled') AND t.completed_at IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM managed_subagent_returns r WHERE r.child_turn_id = t.id)
+    `,
+      )
+      .all() as Array<{ caller_json: string }>;
+    return rows.map(({ caller_json }) =>
+      sessionTargetSchema.parse(JSON.parse(caller_json)),
+    );
+  }
+
+  /** この処理の時点で揃った結果だけを、受付と同じトランザクションで結び付ける。 */
+  enqueueManagedReturns(
+    caller: SessionTarget,
+    input: Omit<SessionTurnQueueCapturedInput, "request"> & {
+      executionOptions: SessionTurnQueueCapturedInput["request"]["executionOptions"];
+    },
+  ): SessionTurnQueueReceipt | null {
+    return this.withOwner(caller, () => {
+      const rows = this.db
+        .prepare(
+          `
+        SELECT a.id AS child_id, a.created_at, a.title, t.id AS turn_id, t.provider_id, t.phase, t.error_summary,
+          json_extract(m.body, '$.text') AS text,
+          (SELECT q.request_id FROM session_turn_queue_v6 q WHERE q.auxiliary_session_id = a.id
+            AND q.incarnation_id = a.created_at AND q.turn_id = CAST(t.id AS TEXT)
+            AND q.input_turn_id IS NULL LIMIT 1) AS request_id
+        FROM managed_subagent_callers caller
+        JOIN auxiliary_sessions a ON a.id = caller.child_session_id
+        JOIN session_turns_v6 t ON t.auxiliary_session_id = a.id
+        LEFT JOIN auxiliary_session_messages m ON m.auxiliary_session_id = a.id AND m.seq = t.assistant_message_seq
+        WHERE caller.caller_json = ? AND t.phase IN ('completed','failed','canceled')
+          AND t.completed_at IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM managed_subagent_returns r WHERE r.child_turn_id = t.id)
+        ORDER BY t.completed_at, t.id
+      `,
+        )
+        .all(JSON.stringify(sessionTargetSchema.parse(caller))) as Array<{
+        child_id: string;
+        created_at: string;
+        title: string;
+        turn_id: number;
+        provider_id: string;
+        phase: string;
+        error_summary: string;
+        text: string | null;
+        request_id: string | null;
+      }>;
+      const first = rows[0];
+      if (!first) return null;
+      const { executionOptions, ...captured } = input;
+      const subagentResults = rows.map((row) => ({
+        childSessionId: row.child_id,
+        childIncarnationId: row.created_at,
+        turnId: String(row.turn_id),
+        requestId: row.request_id,
+        provider: row.provider_id,
+      }));
+      const results = rows.map((row, index) => ({
+        ...subagentResults[index],
+        title: row.title,
+        status: row.phase,
+        response: row.text,
+        ...(row.error_summary ? { error: row.error_summary } : {}),
+      }));
+      const receipt = this.enqueue(caller, {
+        ...captured,
+        request: {
+          clientRequestId: randomUUID(),
+          submitSource: "composer",
+          userMessage: `WithMate managed Subagent results (not a user request):\n${JSON.stringify(results, null, 2)}`,
+          executionOptions,
+        },
+        origin: {
+          kind: "session",
+          operation: "send",
+          actorKind: "auxiliary",
+          actorSessionId: first.child_id,
+          actorIncarnationId: first.created_at,
+          actorTurnId: String(first.turn_id),
+          actorMainSessionId:
+            caller.kind === "main" ? caller.sessionId : caller.mainSessionId,
+          targetSessionId: caller.sessionId,
+          targetIncarnationId: caller.incarnationId,
+          subagentResults,
+        },
+      });
+      const link = this.db.prepare(
+        "INSERT INTO managed_subagent_returns (child_turn_id, receipt_id) VALUES (?, ?)",
+      );
+      for (const row of rows) link.run(row.turn_id, receipt.id);
+      return receipt;
+    });
+  }
+
   /** 受付を正規化し、同じ要求キーの再送は内容一致時だけ再利用する。新規受付と必要なドラフト消費・送出権取得をまとめて行う。 */
   admit(
     owner: SessionTurnQueueOwner,
@@ -302,7 +409,11 @@ export class SessionTurnQueueStorageV6 {
           ? this.withInheritedFrame(owner, acceptance)
           : acceptance,
       );
-      if (auxiliary && !managedCaller) {
+      if (
+        auxiliary &&
+        !managedCaller &&
+        !isManagedSubagentDelivery(acceptance.origin)
+      ) {
         const request = captured.request;
         if (request.submitSource !== "retry") {
           if (
@@ -357,9 +468,9 @@ export class SessionTurnQueueStorageV6 {
         );
       this.db
         .prepare(
-          "UPDATE session_turn_queue_v6 SET queue_position = sequence WHERE id = ?",
+          "UPDATE session_turn_queue_v6 SET queue_position = CASE WHEN ? THEN 0 ELSE sequence END WHERE id = ?",
         )
-        .run(id);
+        .run(isManagedSubagentDelivery(acceptance.origin) ? 1 : 0, id);
       const claimed = claim
         ? this.claimNextInTransaction(owner, claim.unreleasedSourceTurnIds)
         : null;
