@@ -88,7 +88,7 @@ export class SessionLiveRequestManagement {
       request,
       sending,
     } of this.deps.elicitations.listLiveElicitations(target.id, turn)) {
-      const { requestId, provider, source, message, fields, url } = request;
+      const { requestId, provider, source, message, fields } = request;
       const actions = canRespond ? agentElicitationActions(request) : [];
       const delivery =
         request.mode === "url"
@@ -111,8 +111,8 @@ export class SessionLiveRequestManagement {
                 delivery !== "turn-input" ||
                 this.deps.canAcceptInput(target.id, request.turnId),
             ),
-        message: url ? message.replaceAll(url, "[URL in GUI]") : message,
-        source: url ? source?.replaceAll(url, "[URL in GUI]") : source,
+        message,
+        source,
         fields: fields.map((field) => {
           if (field.type !== "text" || !field.secret) return field;
           const { defaultValue: _defaultValue, ...publicField } = field;

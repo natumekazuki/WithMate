@@ -1683,6 +1683,17 @@ export class SessionRuntimeService {
     );
   }
 
+  /** 非同期質問へ今すぐ回答できるかを、現在の Turn と既存の送信待ちから判定する。 */
+  canAnswerSessionQuestion(
+    sessionId: string,
+    expectedTurnId?: string,
+  ): boolean {
+    return (
+      !this.pendingSessionInputs.has(sessionId) &&
+      this.canAcceptSessionInput(sessionId, expectedTurnId)
+    );
+  }
+
   /** 直接送信の新規 Turn を開始し、終端までの処理を終了待機の対象として登録する。 */
   runSessionTurn(
     sessionId: string,

@@ -1737,7 +1737,7 @@ test("LiveRequestSurface validates native constraints before submitting custom s
       invalid: ["ab", "toolong"],
       valid: " a ",
     },
-    { constraints: { maxLength: 1 }, invalid: ["😀"], valid: "a" },
+    { constraints: { maxLength: 1 }, invalid: ["😀a"], valid: "😀" },
     {
       constraints: { format: "email" },
       invalid: ["not-an-email"],
@@ -1755,7 +1755,7 @@ test("LiveRequestSurface validates native constraints before submitting custom s
     },
     {
       constraints: { format: "date-time" },
-      invalid: ["not a date-time"],
+      invalid: ["not a date-time", "2026-11-01"],
       valid: "2026-11-01T00:00:00+09:00",
     },
   ];
@@ -1824,7 +1824,7 @@ test("LiveRequestSurface validates native constraints before submitting custom s
   }
 });
 
-/** 任意欄は制約付きでも省略でき、値を入力したときにだけ長さ・選択数の制約を適用する。 */
+/** 任意欄を省略でき、送信する本文のコードポイント数と明示された空文字の選択肢を正しく扱う。 */
 test("LiveRequestSurface validates optional fields only when submitted", async () => {
   const mounted = await mountElicitation({
     requestId: "optional-form",
@@ -1837,7 +1837,8 @@ test("LiveRequestSurface validates optional fields only when submitted", async (
         title: "Name",
         type: "text",
         required: true,
-        defaultValue: "Sample",
+        defaultValue: "😀",
+        maxLength: 1,
       },
       {
         name: "label",
@@ -1852,7 +1853,7 @@ test("LiveRequestSurface validates optional fields only when submitted", async (
         type: "multi-select",
         required: false,
         minItems: 1,
-        options: [{ label: "Draft", value: "draft" }],
+        options: [{ label: "No tag", value: "" }],
       },
     ],
   });
@@ -1867,11 +1868,31 @@ test("LiveRequestSurface validates optional fields only when submitted", async (
     assert.deepEqual(mounted.responses, []);
 
     await enterText(mounted.dom, label, "");
+    const name = mounted.container.querySelectorAll("textarea")[0];
+    await enterText(mounted.dom, name, " a ");
+    await submit(mounted.container);
+    assert.equal(
+      mounted.container.querySelector('[role="alert"]')?.textContent,
+      "Name must be at most 1 characters.",
+    );
+    assert.deepEqual(mounted.responses, []);
+
+    await enterText(mounted.dom, name, "😀");
     await submit(mounted.container);
     assert.equal(mounted.container.querySelector('[role="alert"]'), null);
     assert.deepEqual(mounted.responses, [
-      { action: "accept", content: { name: "Sample" } },
+      { action: "accept", content: { name: "😀" } },
     ]);
+    await act(async () =>
+      mounted.container
+        .querySelector<HTMLInputElement>('input[type="checkbox"]')!
+        .click(),
+    );
+    await submit(mounted.container);
+    assert.deepEqual(mounted.responses.at(-1), {
+      action: "accept",
+      content: { name: "😀", tags: [""] },
+    });
   } finally {
     await mounted.cleanup();
   }

@@ -1566,8 +1566,10 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
       },
       /** 親 Agent に返す非同期回答の操作一覧には、いま受付が可能な操作だけを載せる。 */
       canAcceptInput: (sessionId, nativeTurnId) =>
-        sessionRuntimeService?.canAcceptSessionInput(sessionId, nativeTurnId) ??
-        false,
+        sessionRuntimeService?.canAnswerSessionQuestion(
+          sessionId,
+          nativeTurnId,
+        ) ?? false,
       /** 通常子の非同期質問には Agent の出所を保持した既存の追加入力を使う。 */
       steerChild: (...args) =>
         requireSessionRuntimeService().steerChildSessionTurn(...args),

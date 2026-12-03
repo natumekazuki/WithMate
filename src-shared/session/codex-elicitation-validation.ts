@@ -5,6 +5,7 @@ import type {
 } from "./runtime-state.js";
 
 const mcpDateTimePattern = regexes.datetime({ offset: true });
+const formDateTimePattern = regexes.datetime({ offset: true, local: true });
 
 /** 送信に含まれる値だけを検証する。任意欄の省略には、その値の型や範囲の制約を適用しない。 */
 function validateField(
@@ -37,9 +38,9 @@ function validateField(
       )
         return invalid;
 
-      // Codex は文字列をそのまま検証する。他の Provider は既存のフォーム制約を保つ。
+      // 文字数は Provider に送る原文を数え、既存の書式判定とは分ける。
       const checked = !codex && field.type === "text" ? value.trim() : value;
-      const length = codex ? [...checked].length : checked.length;
+      const length = [...value].length;
       if (field.minLength !== undefined && length < field.minLength)
         return `${title} must be at least ${field.minLength} characters.`;
       if (field.maxLength !== undefined && length > field.maxLength)
@@ -57,9 +58,9 @@ function validateField(
           : `Enter a valid date for ${title}.`;
       if (
         field.format === "date-time" &&
-        (codex
-          ? !mcpDateTimePattern.test(checked.toUpperCase())
-          : Number.isNaN(new Date(checked).getTime()))
+        !(codex ? mcpDateTimePattern : formDateTimePattern).test(
+          checked.toUpperCase(),
+        )
       )
         return codex
           ? `Enter ${title} as an ISO date and time with a time zone (Z or +09:00).`
@@ -79,9 +80,8 @@ function validateField(
         !value.every(
           (item) =>
             typeof item === "string" &&
-            Boolean(item.trim()) &&
-            (field.allowFreeText ||
-              field.options.some((option) => option.value === item)),
+            (field.options.some((option) => option.value === item) ||
+              (field.allowFreeText && Boolean(item.trim()))),
         )
       )
         return invalid;

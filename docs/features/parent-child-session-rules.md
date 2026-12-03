@@ -98,7 +98,7 @@
 
 親Agentは、一覧の `target`、`turnId`、`requestId` と `agentActions` にある操作を `session.answer_live_request`（CLIは `withmate-session answer-live-request`）に渡します。通常の質問やsecretを含まないフォームの回答を、元の要求に返します。RPCでは回答の受付を返しますが、Providerへの送達は未確認です。Codexの非同期質問では、元Turnへの追加入力の送達を確認してから成功を返します。どちらもTurnの再開や作業完了を示しません。結果が不明な回答は再送しません。
 
-手動承認、URLの外部操作、secret入力は `responder: "user"` として表示されます。URL本体やsecretの既定値は含みません。ユーザーにはGUIで同じ要求を処理してもらい、別の要求は作りません。Coordinationは既存の `coordination_*` 操作を使い、Agent回答とユーザー回答は区別します。
+手動承認、URLの外部操作、secret入力は `responder: "user"` として表示されます。一覧は本文と出所の文字列をそのまま返しますが、専用のURL欄とsecretの既定値は返しません。ユーザーにはGUIで同じ要求を処理してもらい、別の要求は作りません。Coordinationは既存の `coordination_*` 操作を使い、Agent回答とユーザー回答は区別します。
 
 ## 保存結果を確認する入口
 

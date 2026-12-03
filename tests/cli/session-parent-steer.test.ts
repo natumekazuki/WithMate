@@ -444,7 +444,7 @@ async function fixture(provider = "codex") {
         getSettings: async () => settings,
         /** 非同期回答には既存の追加入力の条件を適用する。 */
         canAcceptInput: (id, turnId) =>
-          runtime.canAcceptSessionInput(id, turnId),
+          runtime.canAnswerSessionQuestion(id, turnId),
         /** 実ストアと同じ子 Turn への追加入力を使う。 */
         steerChild: (...args) => runtime.steerChildSessionTurn(...args),
       }),
@@ -778,6 +778,7 @@ test("live requests share RPC resolution across MCP, CLI and the GUI without gra
         fields: [],
         url: "https://example.test/token",
         message: "Visit https://example.test/token",
+        source: "Source https://example.test/token",
       },
       input.signal,
     );
@@ -799,10 +800,13 @@ test("live requests share RPC resolution across MCP, CLI and the GUI without gra
       await parent.call("mcp", "list_live_requests", { target: requestTarget }),
       listed,
     );
-    assert.doesNotMatch(
-      JSON.stringify(listed),
-      /private-default|example\.test\/token/,
+    assert.doesNotMatch(JSON.stringify(listed), /private-default/);
+    const listedUrl = listed.requests.find(
+      (request: { kind: string }) => request.kind === "url",
     );
+    assert.equal(listedUrl.message, "Visit https://example.test/token");
+    assert.equal(listedUrl.source, "Source https://example.test/token");
+    assert.equal(Object.hasOwn(listedUrl, "url"), false);
     assert.deepEqual(
       listed.requests.map(
         ({
@@ -960,6 +964,7 @@ test("live request answers retain the parent and original Codex Turn across GUI 
       };
     };
     const first = ask("first");
+    const late = ask("late");
     const answer = {
       target: target(f.child),
       turnId,
@@ -996,8 +1001,16 @@ test("live request answers retain the parent and original Codex Turn across GUI 
     });
     assert.equal(listing.requests[0].state, "sending");
     assert.deepEqual(listing.requests[0].agentActions, []);
+    assert.equal(listing.requests[1].requestId, late.request.requestId);
+    assert.equal(listing.requests[1].state, "pending");
+    assert.deepEqual(listing.requests[1].agentActions, ["cancel"]);
     resume.resolve();
     assert.equal((await answering).delivery, "confirmed");
+    const after = await parent.call("mcp", "list_live_requests", {
+      target: answer.target,
+    });
+    assert.equal(after.requests[0].requestId, late.request.requestId);
+    assert.deepEqual(after.requests[0].agentActions, ["accept", "cancel"]);
     assert.deepEqual((await first.result).content, answer.response.content);
     assert.match(
       f.sent[0].userMessage,
@@ -1040,7 +1053,6 @@ test("live request answers retain the parent and original Codex Turn across GUI 
       "SESSION_LIVE_REQUEST_UNAVAILABLE",
     );
 
-    const late = ask("late");
     await f.finish();
     assert.deepEqual(await late.result, { action: "cancel" });
     assert.notEqual(await f.start(), turnId);
