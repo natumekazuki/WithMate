@@ -251,7 +251,7 @@ test("複数質問を独立に解決しフォーム入力値を履歴へ保存�
 // impact = "回答の消失や重複を利用者に成功と表示する"
 // distinction = "adapterのsteer testではフォーム状態と送信結果の対応は検証できない"
 // @end-test-value
-/** 失敗した回答は再試行可能なまま残し、対象 turn に受理されてからフォームを閉じる。 */
+/** 未受付が確定した場合を扱う。送達不明とは異なり、元のフォームから再試行できる。 */
 test("非同期回答は受付後に確定し失敗時はフォームを維持する", async () => {
   let state = createLiveRunState();
   let release!: () => void;
