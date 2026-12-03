@@ -273,10 +273,7 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - authoring notes / evidence / revision notes 用である説明
   - `character-notes.md`はruntime promptに常設注入せず、editor内で同じ説明を常設表示しない
   - raw markdown editor。file名はaccessible labelとして保持するが、visible headingとnotes説明を重複表示しない
-- `Preview`
-  - Home card preview
-  - launch selector row preview
-  - runtime snapshot boundary の説明
+- `Preview` では編集中の定義を送信せずに確認できる。実行時のプロンプトに何が含まれるかは[Prompt Composition](prompt-composition.md)を参照する
 - footer
   - destructive な `Archive` は左へ離して置き、confirm を挟む
   - `Reload` / `Cancel` / `Save`
