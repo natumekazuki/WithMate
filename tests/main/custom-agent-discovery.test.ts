@@ -34,7 +34,7 @@ function writeCustomAgent(
     name?: string;
     displayName?: string;
     description?: string;
-    userInvocable?: boolean;
+    userInvocable?: boolean | string;
     prompt: string;
   },
 ): void {
@@ -44,8 +44,8 @@ function writeCustomAgent(
     ...(name ? [`name: ${name}`] : []),
     ...(displayName ? [`displayName: ${displayName}`] : []),
     ...(description ? [`description: ${description}`] : []),
-    ...(typeof userInvocable === "boolean"
-      ? [`user-invocable: ${userInvocable ? "true" : "false"}`]
+    ...(userInvocable !== undefined
+      ? [`user-invocable: ${userInvocable}`]
       : []),
     "---",
     "",
@@ -154,7 +154,7 @@ describe("discoverSessionCustomAgents", () => {
     assert.equal(resolved.customAgents[0]?.prompt, "workspace prompt");
   });
 
-  /** ワークスペースとグローバルの省略指定を表示し、false を明記した定義は実行用の設定だけに残す。 */
+  /** 省略指定は表示し、行末コメントの有無によらず false の定義は実行用の設定だけに残す。 */
   it("picker は user-invocable が未指定または true の agent を表示する", async () => {
     const workspacePath = createTempDir();
     const homeDirectory = createTempDir();
@@ -172,6 +172,15 @@ describe("discoverSessionCustomAgents", () => {
       userInvocable: false,
       prompt: "hidden prompt",
     });
+    writeCustomAgent(
+      path.join(workspacePath, ".github", "agents"),
+      "hidden-with-comment",
+      {
+        displayName: "Hidden Agent With Comment",
+        userInvocable: "false # pickerには出さない",
+        prompt: "hidden prompt with comment",
+      },
+    );
     writeCustomAgent(
       path.join(workspacePath, ".github", "agents"),
       "workspace-helper",
@@ -202,7 +211,13 @@ describe("discoverSessionCustomAgents", () => {
     );
     assert.deepEqual(
       resolved.customAgents.map((agent) => agent.name),
-      ["hidden", "reviewer", "workspace-helper", "global-helper"],
+      [
+        "hidden",
+        "hidden-with-comment",
+        "reviewer",
+        "workspace-helper",
+        "global-helper",
+      ],
     );
     assert.equal(resolved.selectedAgentName, "hidden");
   });

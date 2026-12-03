@@ -151,8 +151,9 @@ function parseCustomAgentMarkdown(markdown: string): {
     prompt,
     tools: parseFrontmatterTools(frontmatter),
     userInvocable:
-      parseFrontmatterValue(frontmatter, "user-invocable").toLowerCase() !==
-      "false",
+      !/^user-invocable:\s*(?:false|"false"|'false')(?:[ \t]+#.*)?[ \t]*$/im.test(
+        frontmatter,
+      ),
   };
 }
 
