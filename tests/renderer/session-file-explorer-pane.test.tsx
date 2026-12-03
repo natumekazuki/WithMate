@@ -31,15 +31,19 @@ type Deferred<T> = {
   promise: Promise<T>;
   /** 非同期操作を指定した値で完了する。 */
   resolve(value: T): void;
+  /** 一覧取得元の失敗を再現する。 */
+  reject(error: Error): void;
 };
 
 /** 取得やメニューが待機している状態を作るため、応答の解決を呼び出し側へ委ねる。 */
 function deferred<T>(): Deferred<T> {
   let resolve!: (value: T) => void;
-  const promise = new Promise<T>((nextResolve) => {
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((nextResolve, nextReject) => {
     resolve = nextResolve;
+    reject = nextReject;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 /** React の非同期更新を進めながら DOM 条件を待ち、期限内に成立しなければ失敗させる。 */
@@ -137,7 +141,7 @@ test("File Explorer root revisionはworkspace path変更を検出する", () => 
 // impact = "展開階層と取得待ちを伝え、重複実行を防ぎ、失敗後も診断と回復操作へkeyboardで到達できる"
 // distinction = "型検査では検出できない遅延取得・詳細開閉・focus・再試行のDOM状態を既存のcomponent testで観測する。位置とclipは実描画で確認する"
 // @end-test-value
-/** Files のパスメニューと展開状態を検査し、再取得中も既存ツリーと待機表示を保つ。Files と Pins の失敗は詳細のフォーカスと再試行で回復できる。 */
+/** Files のパスメニューと展開状態を検査し、再取得中も既存ツリーと待機表示を保つ。子フォルダーの失敗はその場で知らせ、Files と Pins の失敗は既存の詳細と再試行で回復できる。 */
 test("SessionFileExplorerPane は path menu対象と既存tree操作をowner単位に保つ", async () => {
   const previousActEnvironment = (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -427,6 +431,7 @@ test("SessionFileExplorerPane は path menu対象と既存tree操作をowner単�
       directoryRequests[1]?.resolve([
         fileEntry("new.txt"),
         directoryEntry("folder"),
+        directoryEntry("empty"),
         { ...fileEntry("linked.txt"), kind: "symbolic-link" },
       ]);
       await directoryRequests[1]?.promise;
@@ -443,11 +448,13 @@ test("SessionFileExplorerPane は path menu対象と既存tree操作をowner単�
     const directoryRow = rows.find((row) =>
       row.textContent?.includes("folder"),
     );
+    const emptyRow = rows.find((row) => row.textContent?.includes("empty"));
     const symbolicLinkRow = rows.find((row) =>
       row.textContent?.includes("linked.txt"),
     );
     assert.ok(fileRow);
     assert.ok(directoryRow);
+    assert.ok(emptyRow);
     assert.ok(symbolicLinkRow);
     assert.equal(directoryRow.getAttribute("aria-expanded"), "false");
     assert.equal(fileRow.hasAttribute("aria-expanded"), false);
@@ -533,11 +540,69 @@ test("SessionFileExplorerPane は path menu対象と既存tree操作をowner単�
 
     assert.match(dom.window.document.body.textContent ?? "", /new\.txt/);
     assert.doesNotMatch(dom.window.document.body.textContent ?? "", /old\.txt/);
+    directoryRow.focus();
     await act(async () => directoryRow.click());
     assert.equal(directoryRow.getAttribute("aria-expanded"), "true");
+    const folder = directoryRow.closest(".session-file-tree-virtual-row");
+    assert.ok(folder);
+    assert.ok(
+      folder.nextElementSibling?.querySelector(
+        '[aria-label="Loading directory"]',
+      ),
+    );
     await act(async () => {
-      directoryRequests[2]?.resolve([]);
-      await directoryRequests[2]?.promise;
+      directoryRequests[2]?.reject(new Error("Folder access denied."));
+    });
+    const folderError =
+      folder.nextElementSibling?.querySelector('[role="alert"]');
+    assert.equal(folderError?.textContent, "Directory could not be loaded.");
+    assert.equal(dom.window.document.activeElement, directoryRow);
+    assert.equal(
+      dom.window.document.querySelector('[aria-label="Files Error Details"]'),
+      null,
+    );
+
+    await act(async () => emptyRow.click());
+    await act(async () => directoryRequests[3]?.resolve([]));
+    assert.equal(emptyRow.getAttribute("aria-expanded"), "true");
+    assert.equal(
+      folder.nextElementSibling?.querySelector('[role="alert"]'),
+      folderError,
+    );
+    assert.equal(
+      emptyRow
+        .closest(".session-file-tree-virtual-row")
+        ?.nextElementSibling?.querySelector('[role="alert"]'),
+      null,
+    );
+    await act(async () => emptyRow.click());
+
+    await act(async () => directoryRow.click());
+    await act(async () => directoryRow.click());
+    assert.equal(
+      folder.nextElementSibling?.querySelector('[role="alert"]'),
+      null,
+    );
+    assert.ok(
+      folder.nextElementSibling?.querySelector(
+        '[aria-label="Loading directory"]',
+      ),
+    );
+    await act(async () => {
+      directoryRequests[4]?.resolve([
+        { ...fileEntry("recovered.txt"), relativePath: "folder/recovered.txt" },
+      ]);
+    });
+    assert.ok(
+      folder.nextElementSibling?.querySelector(
+        'button[title="folder/recovered.txt"]',
+      ),
+    );
+    assert.equal(
+      folder.nextElementSibling?.querySelector('[role="alert"]'),
+      null,
+    );
+    await act(async () => {
       directoryRow.click();
     });
     assert.equal(directoryRow.getAttribute("aria-expanded"), "false");

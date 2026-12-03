@@ -1717,6 +1717,12 @@
   color: var(--danger, #fca5a5);
 }
 
+.session-file-tree-status.session-file-tree-error {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .session-file-preview {
   --session-file-error: #fca5a5;
   position: relative;

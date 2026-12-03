@@ -70,7 +70,7 @@ type FileTreeRow =
       depth: number;
     }
   | { kind: "pin"; pin: SessionFilePin; depth: number }
-  | { kind: "status"; id: string; depth: number };
+  | { kind: "status"; id: string; depth: number; error?: string };
 
 /** 同じ世代のディレクトリ取得を共有し、後から始まった要求と識別するための情報。 */
 type DirectoryLoadRequest = {
@@ -216,6 +216,9 @@ export function SessionFileExplorerPane({
   const [loadingDirectories, setLoadingDirectories] = useState<
     Record<string, boolean>
   >({});
+  const [directoryErrors, setDirectoryErrors] = useState<
+    Record<string, string>
+  >({});
   const [rootsLoadState, setRootsLoadState] = useState<RootsLoadState>(() =>
     api && sessionId && enabled ? "loading" : "unavailable",
   );
@@ -310,7 +313,7 @@ export function SessionFileExplorerPane({
       rootId: string,
       relativePath: string,
       revision: number,
-      clearError = true,
+      clearRootError = true,
     ): Promise<boolean> => {
       if (!api || !sessionId) {
         return Promise.resolve(false);
@@ -323,6 +326,14 @@ export function SessionFileExplorerPane({
       const requestId = directoryRequestSequenceRef.current + 1;
       directoryRequestSequenceRef.current = requestId;
       latestDirectoryRequestsRef.current.set(key, { revision, requestId });
+      if (relativePath) {
+        setDirectoryErrors((current) => {
+          if (!(key in current)) return current;
+          const next = { ...current };
+          delete next[key];
+          return next;
+        });
+      }
       setLoadingDirectories((current) => ({ ...current, [key]: true }));
       let request!: DirectoryLoadRequest;
       /** IPC取得の結果を、まだ現在の要求である場合にのみキャッシュと展開状態へ反映する。 */
@@ -372,6 +383,13 @@ export function SessionFileExplorerPane({
             for (const candidate of latestDirectoryRequestsRef.current.keys())
               if (deleted(candidate))
                 latestDirectoryRequestsRef.current.delete(candidate);
+            setDirectoryErrors((current) =>
+              Object.fromEntries(
+                Object.entries(current).filter(
+                  ([candidate]) => !deleted(candidate),
+                ),
+              ),
+            );
             const expanded = { ...expandedDirectoriesRef.current };
             for (const candidate of Object.keys(expanded))
               if (deleted(candidate)) delete expanded[candidate];
@@ -380,15 +398,20 @@ export function SessionFileExplorerPane({
             entriesByDirectoryRef.current = next;
             setEntriesByDirectory(next);
           }
-          if (clearError) setErrorMessage("");
+          if (!relativePath && clearRootError) setErrorMessage("");
           return true;
         } catch (error) {
           if (isCurrentRequest()) {
-            setErrorMessage(
+            const message =
               error instanceof Error
                 ? error.message
-                : "Directory could not be loaded.",
-            );
+                : "Directory could not be loaded.";
+            if (relativePath) {
+              captureReadingContextRef.current();
+              setDirectoryErrors((current) => ({ ...current, [key]: message }));
+            } else {
+              setErrorMessage(message);
+            }
           }
           return false;
         } finally {
@@ -449,6 +472,13 @@ export function SessionFileExplorerPane({
             latestDirectoryRequestsRef.current.delete(key);
         entriesByDirectoryRef.current = entries;
         setEntriesByDirectory(entries);
+        setDirectoryErrors((current) =>
+          Object.fromEntries(
+            Object.entries(current).filter(([key]) =>
+              retained.has(key.split("\u0000")[0]),
+            ),
+          ),
+        );
         const expanded = Object.fromEntries(
           Object.entries(expandedDirectoriesRef.current).filter(([key]) =>
             retained.has(key.split("\u0000")[0]),
@@ -530,6 +560,7 @@ export function SessionFileExplorerPane({
     expandedDirectoriesRef.current = {};
     setExpandedDirectories({});
     setLoadingDirectories({});
+    setDirectoryErrors({});
     setErrorMessage("");
     setFeedbackMessage("");
     setRootsLoadState(api && sessionId && enabled ? "ready" : "unavailable");
@@ -701,6 +732,10 @@ export function SessionFileExplorerPane({
         rows.push({ kind: "status", id: `${key}\u0000loading`, depth });
         return;
       }
+      const error = directoryErrors[key];
+      if (error !== undefined) {
+        rows.push({ kind: "status", id: `${key}\u0000error`, depth, error });
+      }
       const entries = entriesByDirectory[key] ?? [];
       /** 現在のディレクトリの項目が、ピン付きの並びに属するかを判定する。 */
       const isPinned = (entry: SessionDirectoryEntry) =>
@@ -724,6 +759,7 @@ export function SessionFileExplorerPane({
     }
     return rows;
   }, [
+    directoryErrors,
     entriesByDirectory,
     expandedDirectories,
     loadingDirectories,
@@ -1006,10 +1042,20 @@ export function SessionFileExplorerPane({
               >
                 {row.kind === "status" ? (
                   <div
-                    className="session-file-tree-status"
+                    className={
+                      row.error === undefined
+                        ? "session-file-tree-status"
+                        : "session-file-tree-status session-file-tree-error"
+                    }
                     style={{ paddingLeft: `${10 + row.depth * 14}px` }}
+                    role={row.error === undefined ? undefined : "alert"}
+                    title={row.error}
                   >
-                    <LoadingIndicator inline label="Loading directory" />
+                    {row.error === undefined ? (
+                      <LoadingIndicator inline label="Loading directory" />
+                    ) : (
+                      "Directory could not be loaded."
+                    )}
                   </div>
                 ) : row.kind === "pin" ? (
                   <>
