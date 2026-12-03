@@ -53,6 +53,8 @@ export function createWithMateSessionMcpServer(
       isLocalPrAgentOperation(operation) ||
       operation === "get_instructions" ||
       operation === "get_turn_context" ||
+      operation === "list_live_requests" ||
+      operation === "answer_live_request" ||
       operation === "collect_turn_input" ||
       operation === "set_instructions"
         ? z

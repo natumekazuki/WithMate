@@ -33,6 +33,11 @@ import {
   SESSION_OPERATING_POLICY_READS,
   SESSION_OPERATING_POLICY_DESCRIPTIONS,
 } from "./session-operating-policy.js";
+import {
+  sessionLiveRequestInput,
+  sessionLiveRequestSuccess,
+  SESSION_LIVE_REQUEST_DESCRIPTIONS,
+} from "./session-live-request-contract.js";
 export { sessionTargetSchema, type SessionTarget } from "./session-target.js";
 
 const id = z.string().trim().min(1).max(256);
@@ -75,6 +80,7 @@ export const sessionOperationRequestSchemas = {
   ...executionOperationRequestSchemas,
   ...sessionCoordinationRequestSchemas,
   ...sessionOperatingPolicyRequestSchemas,
+  ...sessionLiveRequestInput,
   create_child: child,
   get_catalog: z
     .object({
@@ -398,6 +404,7 @@ export const sessionOperationSuccessSchemas = {
     })
     .strict(),
   enqueue: z.object({ ok: z.literal(true), receipt: receiptSchema }).strict(),
+  ...sessionLiveRequestSuccess,
   get_turn_context: z
     .object({
       ok: z.literal(true),
@@ -502,6 +509,7 @@ export const SESSION_READ_OPERATIONS: readonly SessionOperation[] = [
   "list_directories",
   "get_receipt",
   "get_turn_context",
+  "list_live_requests",
   "get_catalog",
   "coordination_list",
   ...(Object.keys(
@@ -522,6 +530,7 @@ export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
     ...SESSION_COORDINATION_DESCRIPTIONS,
     ...SESSION_OPERATING_POLICY_DESCRIPTIONS,
     ...LOCAL_PR_AGENT_DESCRIPTIONS,
+    ...SESSION_LIVE_REQUEST_DESCRIPTIONS,
     create_child:
       "Create a saved normal direct child without opening a Session Window: overall-coordinator may create task-coordinator/executor, task-coordinator only executor. Specify Provider, model, reasoningEffort and a prepared workspacePath. Optional codexSpeed selects a speed advertised for the model; omission uses standard, not the caller's speed. The child inherits the calling Turn's Auto Run, Auto Review, User or Safety Focused choice when the transfer is supported. A child involving Antigravity can only be created within Antigravity. This controls responses to approval requests; it does not copy native policy or grant OS access. Restricted Codex Sandbox and legacy provider-specific modes cannot transfer. A selected Copilot custom agent also prevents cross-Provider creation because its tool restrictions cannot be verified. A new Codex child from another Provider starts read-only. A legacy unset Copilot/OpenCode reviewer remains unset on a mediated child, and becomes native User on Codex/Claude. Approval, Sandbox, Reviewer and inheritance switches are not request inputs. Character selection is automatic, never caller-selected. For a new selection, exclude the direct parent's Character if another active candidate exists, then choose uniformly among the remaining active candidates with the lowest usage by normal Mains in this Crew. Use the parent's Character if it is the only active candidate; fail if there are no active candidates. requestId recovers the same child/Character/settings on identical retry. Read get_selection_policy and the intended Workspace get_catalog before selecting settings. No Worktree creation/merge/deletion, external rule synchronization or user approval is performed.",
     get_catalog:

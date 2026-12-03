@@ -812,6 +812,13 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       self: {},
       get_instructions: {},
       get_turn_context: {},
+      list_live_requests: { target },
+      answer_live_request: {
+        target,
+        turnId: "21",
+        requestId: "question",
+        response: { action: "cancel" },
+      },
       collect_turn_input: { turnId: "1", receiptId: requestId },
       set_instructions: { body: " Fixed instructions.\n" },
       list: { allCrews: true, limit: 2 },
@@ -1096,6 +1103,13 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         },
       },
       get_instructions: { body: " Fixed instructions.\n" },
+      list_live_requests: { target, turnId: "21", requests: [] },
+      answer_live_request: {
+        turnId: "21",
+        requestId: "question",
+        accepted: true,
+        delivery: "unconfirmed",
+      },
       get_turn_context: {
         turnId: "1",
         context: { queuedMessages: [], unresolvedCoordination: [] },

@@ -1,14 +1,67 @@
 import type {
   ElicitationRecord,
+  LiveElicitationAction,
   LiveElicitationRequest,
   LiveElicitationResponse,
   LiveSessionRunState,
 } from "../../src-shared/session/runtime-state.js";
-import { isValidCodexElicitationContent } from "../../src-shared/session/codex-elicitation-validation.js";
+import { validateLiveElicitationContent } from "../../src-shared/session/codex-elicitation-validation.js";
+
+/** 要求を発行した保存済み Session の世代と WithMate Turn。Provider の Turn ID とは別に保持する。 */
+export type LiveRequestTurn = { incarnationId: string; turnId: string };
+
+/** 非同期回答を Provider に送出した後で、受理を確認できなかったことを示す。 */
+export class QuestionAnswerDeliveryUnknownError extends Error {}
+
+/** 元の要求を消費せず拒否した理由を公開入口へ伝える。 */
+export class LiveElicitationRejectedError extends Error {
+  /** GUI 用の説明に加え、MCP と CLI が共用する失敗コードを保持する。 */
+  constructor(
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** 送信元を捕捉した Agent 回答経路。非同期回答では送出直前にも要求の有効性を確かめる。 */
+type AgentElicitationAnswer = {
+  turn: LiveRequestTurn;
+  /** Provider の元 Turn へ、親の来歴が付いた追加入力を送る。 */
+  sendAsyncAnswer(
+    nativeTurnId: string,
+    message: string,
+    answer: string,
+    assertPending: () => void,
+  ): Promise<void>;
+};
+
+/** URL の外部操作と secret 入力は既存 GUI のユーザーに委ねる。 */
+export function elicitationRequiresUser(
+  request: LiveElicitationRequest,
+): boolean {
+  return (
+    request.mode === "url" ||
+    request.fields.some(
+      (field) => field.type === "text" && field.secret === true,
+    )
+  );
+}
+
+/** Agent に許可するフォーム操作を、GUI の質問と汎用フォームの区別に合わせる。 */
+export function agentElicitationActions(
+  request: LiveElicitationRequest,
+): LiveElicitationAction[] {
+  if (elicitationRequiresUser(request)) return [];
+  return request.kind === "question"
+    ? ["accept", "cancel"]
+    : ["accept", "decline", "cancel"];
+}
 
 /** Session の入力要求一件と、回答の送信中・期限切れ・結果確定を追跡する状態。 */
 type PendingElicitationRequest = {
   request: LiveElicitationRequest;
+  turn?: LiveRequestTurn;
   response: Promise<LiveElicitationResponse>;
   settle: (
     response: LiveElicitationResponse,
@@ -28,6 +81,7 @@ type SessionElicitationServiceOptions = {
     message: string,
     answer: string,
     requestId: string,
+    assertPending: () => void,
   ) => Promise<void>;
   updateLiveSessionRun: (
     sessionId: string,
@@ -43,7 +97,10 @@ function questionAnswerMessage(
   const answers = request.fields.map((field) => {
     const value = response.content?.[field.name];
     if (typeof value !== "string" || !value.trim())
-      throw new Error("An answer is required for each question.");
+      throw new LiveElicitationRejectedError(
+        "SESSION_INVALID_REQUEST",
+        "An answer is required for each question.",
+      );
     return { question: field.title, answer: value.trim() };
   });
   return {
@@ -80,58 +137,143 @@ export class SessionElicitationService {
       pending.expire();
   }
 
-  /** 対象要求への回答を検証し、通常は直ちに確定する。メッセージ送信型は実際の受付後に確定し、失敗すれば再入力できる状態に戻す。 */
+  /** 指定された世代・Turn の未解決要求と送信中の状態を、消費せず取得する。 */
+  public listLiveElicitations(sessionId: string, turn: LiveRequestTurn) {
+    return [...(this.pendingRequests.get(sessionId)?.values() ?? [])]
+      .filter(
+        (pending) =>
+          !pending.expired &&
+          pending.turn?.incarnationId === turn.incarnationId &&
+          pending.turn.turnId === turn.turnId,
+      )
+      .map(({ request, sending }) => ({ request, sending }));
+  }
+
+  /** 対象要求を検証して回答する。追加入力を確認できたら確定し、未送信が確かな場合だけ再入力を許す。 */
   public resolveLiveElicitation(
     sessionId: string,
     requestId: string,
     response: LiveElicitationResponse,
+    agent?: AgentElicitationAnswer,
   ): void | Promise<void> {
     const pending = this.pendingRequests.get(sessionId)?.get(requestId);
-    if (!pending || pending.expired)
-      throw new Error("The input request no longer exists.");
-    if (pending.sending) throw new Error("The answer is already being sent.");
+    if (
+      !pending ||
+      pending.expired ||
+      (agent &&
+        (pending.turn?.incarnationId !== agent.turn.incarnationId ||
+          pending.turn.turnId !== agent.turn.turnId))
+    )
+      throw new LiveElicitationRejectedError(
+        "SESSION_LIVE_REQUEST_UNAVAILABLE",
+        "The input request no longer exists.",
+      );
+    if (agent && elicitationRequiresUser(pending.request))
+      throw new LiveElicitationRejectedError(
+        "SESSION_LIVE_REQUEST_REQUIRES_USER",
+        "The user must handle this request in the GUI.",
+      );
+    if (pending.sending)
+      throw new LiveElicitationRejectedError(
+        "SESSION_LIVE_REQUEST_BUSY",
+        "The answer is already being sent.",
+      );
     if (
       response.action !== "accept" &&
       response.action !== "decline" &&
       response.action !== "cancel"
     ) {
-      throw new Error("Invalid input response.");
+      throw new LiveElicitationRejectedError(
+        "SESSION_INVALID_REQUEST",
+        "Invalid input response.",
+      );
     }
     if (
+      agent &&
+      !agentElicitationActions(pending.request).includes(response.action)
+    )
+      throw new LiveElicitationRejectedError(
+        "SESSION_INVALID_REQUEST",
+        "This action is not available for the input request.",
+      );
+    if (
+      response.content !== undefined &&
+      (response.action !== "accept" || pending.request.mode === "url")
+    )
+      throw new LiveElicitationRejectedError(
+        "SESSION_INVALID_REQUEST",
+        "Only a form answer accepts content.",
+      );
+    const asyncAnswer =
+      pending.request.delivery === "user-message" &&
+      response.action === "accept"
+        ? questionAnswerMessage(pending.request, response)
+        : null;
+    if (
       response.action === "accept" &&
-      pending.request.provider === "codex" &&
-      pending.request.kind !== "question" &&
       pending.request.mode === "form" &&
-      !isValidCodexElicitationContent(pending.request.fields, response.content)
+      validateLiveElicitationContent(pending.request, response.content)
     ) {
-      throw new Error(
+      throw new LiveElicitationRejectedError(
+        "SESSION_INVALID_REQUEST",
         "Some answers do not match the form. Correct the answers and submit the same form again.",
       );
     }
     if (
-      pending.request.delivery === "user-message" &&
-      response.action === "accept"
+      agent &&
+      response.action === "accept" &&
+      pending.request.kind === "question"
     ) {
-      const { turnId } = pending.request;
-      if (!turnId || !this.options.sendUserMessage)
-        throw new Error("Question answering is unavailable.");
-      const { message, answer } = questionAnswerMessage(
-        pending.request,
-        response,
+      // Agent は表示用データを送らない。選択の表示は、検証済みの送信値から組み立てる。
+      const answerPresentation = Object.fromEntries(
+        pending.request.fields.flatMap((field) => {
+          const value = response.content?.[field.name];
+          if (value === undefined) return [];
+          const values = Array.isArray(value) ? value : [String(value)];
+          const options =
+            field.type === "select" || field.type === "multi-select"
+              ? field.options
+              : [];
+          const selected: number[] = [];
+          const text: string[] = [];
+          for (const item of values) {
+            const index = options.findIndex((option) => option.value === item);
+            if (index < 0) text.push(item);
+            else selected.push(index);
+          }
+          return [[field.name, { selected, text }]];
+        }),
       );
+      response = { ...response, answerPresentation };
+    }
+    if (asyncAnswer) {
+      const { turnId } = pending.request;
+      if (!turnId || (!agent && !this.options.sendUserMessage))
+        throw new Error("Question answering is unavailable.");
+      const { message, answer } = asyncAnswer;
       if (!message) throw new Error("The question has no answer fields.");
       pending.sending = true;
+      /** 送出の直前に、Provider または Turn が元の要求を取り消していないことを確かめる。 */
+      const assertPending = () => {
+        if (pending.expired)
+          throw new LiveElicitationRejectedError(
+            "SESSION_LIVE_REQUEST_UNAVAILABLE",
+            "The input request no longer exists.",
+          );
+      };
       return Promise.resolve()
         .then(() => {
-          if (pending.expired)
-            throw new Error("The input request no longer exists.");
-          return this.options.sendUserMessage!(
-            sessionId,
-            turnId,
-            message,
-            answer,
-            pending.request.requestId,
-          );
+          assertPending();
+          return agent
+            ? agent.sendAsyncAnswer(turnId, message, answer, assertPending)
+            : this.options.sendUserMessage!(
+                sessionId,
+                turnId,
+                message,
+                answer,
+                requestId,
+                assertPending,
+              );
         })
         .then(
           () => {
@@ -139,8 +281,13 @@ export class SessionElicitationService {
           },
           (error: unknown) => {
             pending.sending = false;
-            if (pending.expired)
+            // 送達を確認できなくても届いている場合がある。回答の二重送信を防ぐ。
+            const deliveryUnknown =
+              error instanceof QuestionAnswerDeliveryUnknownError;
+            if (pending.expired || deliveryUnknown)
               pending.settle({ action: "cancel" }, "expired");
+            // 送達不明の分類は Agent の再送判断に使う。GUI の既存エラー表示には持ち込まない。
+            if (!agent && deliveryUnknown) throw error.cause;
             throw error;
           },
         );
@@ -160,6 +307,7 @@ export class SessionElicitationService {
     sessionId: string,
     request: LiveElicitationRequest,
     signal: AbortSignal,
+    turn?: LiveRequestTurn,
   ): Promise<LiveElicitationResponse> {
     if (signal.aborted) return Promise.resolve({ action: "cancel" });
     const existing = this.pendingRequests
@@ -227,6 +375,7 @@ export class SessionElicitationService {
     };
     const pending: PendingElicitationRequest = {
       request,
+      turn,
       response,
       settle,
       expire,

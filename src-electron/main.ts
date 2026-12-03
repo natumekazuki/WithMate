@@ -181,7 +181,11 @@ import {
 import type { OpenApprovalReviewer } from "./providers/approval-reviewer.js";
 import type { WithMateReviewProviderId } from "../src-shared/settings/withmate-auto-review.js";
 import { getCodexSpeedOptions } from "../src-shared/settings/codex-speed.js";
-import { SessionElicitationService } from "./session/session-elicitation-service.js";
+import {
+  SessionElicitationService,
+  type LiveRequestTurn,
+} from "./session/session-elicitation-service.js";
+import { SessionLiveRequestManagement } from "./session/session-live-request-management.js";
 import { WindowBroadcastService } from "./windows/window-broadcast-service.js";
 import { WindowDialogService } from "./windows/window-dialog-service.js";
 import { WorkspaceDirectoryValidationService } from "./files/workspace-directory-validation-service.js";
@@ -1536,6 +1540,40 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
     readSessionScope: createSessionManagementScopeReader(
       () => mainStoreContext.activePersistentStoreOwner,
     ),
+    liveRequests: new SessionLiveRequestManagement({
+      /** GUI が操作する現在の承認サービスを参照する。 */
+      get approvals() {
+        return requireSessionApprovalService();
+      },
+      /** GUI が操作する現在の質問サービスを参照する。 */
+      get elicitations() {
+        return requireSessionElicitationService();
+      },
+      /** 通常と Auxiliary の実行状態を区別し、違う種類の実行を対象にしない。 */
+      getLiveRun: (target) =>
+        (target.kind === "main"
+          ? sessionRuntimeService
+          : auxiliarySessionRuntimeService
+        )?.getLiveRequestRun(target.id) ?? null,
+      /** 取得を待つ間にストアが切り替わった場合は、古い参加設定を使わない。 */
+      getSettings: async () => {
+        const owner = requireActivePersistentStoreOwnerForFactory(
+          "Session live requests",
+        );
+        const settings = await owner.appSettingsStorage.getSettings();
+        assertPersistentStoreOwnerIsActive(owner, "Session live requests");
+        return settings;
+      },
+      /** 親 Agent に返す非同期回答の操作一覧には、いま受付が可能な操作だけを載せる。 */
+      canAcceptInput: (sessionId, nativeTurnId) =>
+        sessionRuntimeService?.canAnswerSessionQuestion(
+          sessionId,
+          nativeTurnId,
+        ) ?? false,
+      /** 通常子の非同期質問には Agent の出所を保持した既存の追加入力を使う。 */
+      steerChild: (...args) =>
+        requireSessionRuntimeService().steerChildSessionTurn(...args),
+    }),
     /** 実行元が一致する進行中ターンを特定し、そのターンを開始した受領と送信元情報を返す。 */
     currentTurn: async (actor) => {
       const owner = requireActivePersistentStoreOwnerForFactory(
@@ -6296,6 +6334,7 @@ function requireSessionElicitationService(): SessionElicitationService {
         message,
         answer,
         requestId,
+        assertPending,
       ) => {
         const { runtime } = await resolveQueueSessionRuntime(sessionId);
         await runtime.answerSessionQuestion(
@@ -6304,6 +6343,7 @@ function requireSessionElicitationService(): SessionElicitationService {
           message,
           answer,
           requestId,
+          assertPending,
         );
       },
       /** プロバイダーの質問を OS 通知に渡し、通知失敗を Session ID とともに記録する。 */
@@ -7108,6 +7148,7 @@ function waitForLiveApprovalDecision(
   signal: AbortSignal,
   review?: PendingApprovalReview | null,
   onDecisionSource?: ApprovalDecisionSourceObserver,
+  turn?: LiveRequestTurn,
 ): Promise<LiveApprovalDecision> {
   return requireSessionApprovalService().waitForLiveApprovalDecision(
     sessionId,
@@ -7115,6 +7156,7 @@ function waitForLiveApprovalDecision(
     signal,
     review,
     onDecisionSource,
+    turn,
   );
 }
 
@@ -7136,11 +7178,13 @@ function waitForLiveElicitationResponse(
   sessionId: string,
   request: LiveElicitationRequest,
   signal: AbortSignal,
+  turn: LiveRequestTurn,
 ): Promise<LiveElicitationResponse> {
   return requireSessionElicitationService().waitForLiveElicitationResponse(
     sessionId,
     request,
     signal,
+    turn,
   );
 }
 

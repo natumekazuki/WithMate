@@ -9,10 +9,12 @@ import {
   type ApprovalDecisionSourceObserver,
 } from "../providers/provider-runtime.js";
 import type { PendingApprovalReview } from "./withmate-approval-review.js";
+import type { LiveRequestTurn } from "./session-elicitation-service.js";
 
 /** 承認キューの一項目。重複した待機者が同じ判定を共有し、手動表示・レビュー・中断の状態を保持する。 */
 type PendingApprovalRequest = {
   request: LiveApprovalRequest;
+  turn?: LiveRequestTurn;
   decision: Promise<LiveApprovalDecision>;
   signals: Set<AbortSignal>;
   handleAbort: () => void;
@@ -67,6 +69,20 @@ export class SessionApprovalService {
       this.clearPublishedRequest(sessionId, queue[0].request.requestId);
   }
 
+  /** 実際に GUI で待機中の手動承認のみを照会する。判断やレビューのキューには触れない。 */
+  public readPublishedApproval(
+    sessionId: string,
+    turn: LiveRequestTurn,
+  ): LiveApprovalRequest | null {
+    const pending = this.pendingRequests.get(sessionId)?.[0];
+    return pending?.manual === "published" &&
+      pending.turn?.incarnationId === turn.incarnationId &&
+      pending.turn.turnId === turn.turnId &&
+      this.isCurrentHead(sessionId, pending)
+      ? pending.request
+      : null;
+  }
+
   /** 手動で判断できる現在の先頭要求にだけ応答を適用する。古い ID や審査中の要求は拒否する。 */
   public resolveLiveApproval(
     sessionId: string,
@@ -98,6 +114,7 @@ export class SessionApprovalService {
     signal: AbortSignal,
     review?: PendingApprovalReview | null,
     onDecisionSource?: ApprovalDecisionSourceObserver,
+    turn?: LiveRequestTurn,
   ): Promise<LiveApprovalDecision> {
     const queue = this.pendingRequests.get(sessionId) ?? [];
     const existing = queue.find(
@@ -125,6 +142,7 @@ export class SessionApprovalService {
     });
     const pending: PendingApprovalRequest = {
       request,
+      turn,
       decision,
       signals: new Set([signal]),
       /** この要求の待機者が中断したら、共有判定をブロックによる拒否として確定する。 */

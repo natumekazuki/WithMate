@@ -1309,6 +1309,7 @@ function buildPermissionHandler(input: RunSessionTurnInput): PermissionHandler {
   const redactor = createProviderAgentRuntimeBindingRedactor(
     input.agentRuntimeBinding,
   );
+  // SDK は要求 ID を渡さない。同じ操作に見えても別の要求なら承認を共有しない。
   const requestIds = new WeakMap<PermissionRequest, string>();
   const approvalMode = normalizeApprovalMode(
     input.executionOptions.approvalMode,

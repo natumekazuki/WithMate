@@ -4,8 +4,6 @@ import {
 } from "../../src-shared/session/session-state.js";
 import type { AuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import type {
-  LiveElicitationResponse,
-  LiveElicitationRequest,
   LiveSessionRunState,
   ProviderQuotaTelemetry,
   SessionContextTelemetry,
@@ -129,11 +127,7 @@ export type AuxiliarySessionRuntimeAssemblyDeps = {
     startWithMateApprovalReview?: SessionRuntimeServiceDeps["startWithMateApprovalReview"];
     approvalReviewInputs?: SessionRuntimeServiceDeps["approvalReviewInputs"];
     /** 現在の Auxiliary の質問要求に対する応答を待ち、取消シグナルも受け取る。 */
-    waitForElicitationResponse(
-      sessionId: string,
-      request: LiveElicitationRequest,
-      signal: AbortSignal,
-    ): Promise<LiveElicitationResponse> | LiveElicitationResponse;
+    waitForElicitationResponse: SessionRuntimeServiceDeps["waitForElicitationResponse"];
     /** 指定 Auxiliary に残る承認待ちを取り消す。 */
     cancelApprovals(sessionId: string): void;
     /** 指定 Auxiliary に残る質問への応答待ちを取り消す。 */
