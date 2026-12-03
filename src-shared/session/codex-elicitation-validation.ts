@@ -43,7 +43,7 @@ function validateField(
       )
         return invalid;
 
-      // 文字数は Provider に送る原文を数え、既存の書式判定とは分ける。
+      // 書式チェックで空白を除く場合も、長さは Provider に届く原文に対して検証する。
       const checked = !codex && field.type === "text" ? value.trim() : value;
       const length = [...value].length;
       if (field.minLength !== undefined && length < field.minLength)
@@ -144,7 +144,7 @@ export function isValidCodexElicitationContent(
   return validateContent(fields, content, true) === null;
 }
 
-/** GUI と共通の回答受付で、構築済みの送信値を同じ条件で検証する。 */
+/** GUI と Agent の入口の違いで、同じ回答の可否が変わらないようにする。 */
 export function validateLiveElicitationContent(
   request: LiveElicitationRequest,
   content: unknown,

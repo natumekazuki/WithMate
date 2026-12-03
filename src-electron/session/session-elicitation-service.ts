@@ -281,12 +281,12 @@ export class SessionElicitationService {
           },
           (error: unknown) => {
             pending.sending = false;
-            // 届いた可能性がある回答を GUI や Agent から再送できる状態に戻さない。
+            // 送達を確認できなくても届いている場合がある。回答の二重送信を防ぐ。
             const deliveryUnknown =
               error instanceof QuestionAnswerDeliveryUnknownError;
             if (pending.expired || deliveryUnknown)
               pending.settle({ action: "cancel" }, "expired");
-            // GUI には従来どおり送信元のエラーを返す。Agent は送達不明の分類を受け取る。
+            // 送達不明の分類は Agent の再送判断に使う。GUI の既存エラー表示には持ち込まない。
             if (!agent && deliveryUnknown) throw error.cause;
             throw error;
           },
