@@ -2429,6 +2429,114 @@ function handleIntersectionResults(result, left, right) {
 	result.value = merged.data;
 	return result;
 }
+var $ZodTuple = /*@__PURE__*/ $constructor("$ZodTuple", (inst, def) => {
+	$ZodType.init(inst, def);
+	const items = def.items;
+	const memo = globalConfig.memoizer;
+	memo?.attach(inst);
+	inst._zod.parse = (payload, ctx) => {
+		const input = payload.value;
+		if (!Array.isArray(input)) {
+			payload.issues.push({
+				input,
+				inst,
+				expected: "tuple",
+				code: "invalid_type"
+			});
+			return payload;
+		}
+		payload.value = memo ? memo.alloc(inst, payload, [], ctx) : [];
+		const proms = [];
+		const optinStart = getTupleOptStart(items, "optin");
+		const optoutStart = getTupleOptStart(items, "optout");
+		if (!def.rest) {
+			if (input.length < optinStart) {
+				payload.issues.push({
+					code: "too_small",
+					minimum: optinStart,
+					inclusive: true,
+					input,
+					inst,
+					origin: "array"
+				});
+				return payload;
+			}
+			if (input.length > items.length) payload.issues.push({
+				code: "too_big",
+				maximum: items.length,
+				inclusive: true,
+				input,
+				inst,
+				origin: "array"
+			});
+		}
+		const itemResults = new Array(items.length);
+		const abortEarly = def.rest ? ctx?.abortEarly : void 0;
+		let itemAborted = false;
+		for (let i = 0; i < items.length; i++) {
+			const r = items[i]._zod.run({
+				value: input[i],
+				issues: []
+			}, ctx);
+			if (r instanceof Promise) proms.push(r.then((rr) => {
+				itemResults[i] = rr;
+			}));
+			else {
+				itemResults[i] = r;
+				if (abortEarly && !itemAborted && r.issues.length) itemAborted = aborted(r);
+			}
+		}
+		if (def.rest && !itemAborted) {
+			let i = items.length - 1;
+			const rest = input.slice(items.length);
+			let seen = payload.issues.length;
+			for (const el of rest) {
+				if (abortEarly && payload.issues.length !== seen) {
+					if (aborted(payload, seen)) break;
+					seen = payload.issues.length;
+				}
+				i++;
+				const result = def.rest._zod.run({
+					value: el,
+					issues: []
+				}, ctx);
+				if (result instanceof Promise) proms.push(result.then((r) => handleTupleResult(r, payload, i)));
+				else handleTupleResult(result, payload, i);
+			}
+		}
+		if (proms.length) return Promise.all(proms).then(() => handleTupleResults(itemResults, payload, items, input, optoutStart));
+		return handleTupleResults(itemResults, payload, items, input, optoutStart);
+	};
+});
+function getTupleOptStart(items, key) {
+	for (let i = items.length - 1; i >= 0; i--) if (!(key === "optin" ? items[i]._zod.optin !== void 0 : items[i]._zod.optout === "optional")) return i + 1;
+	return 0;
+}
+function handleTupleResult(result, final, index) {
+	if (result.issues.length) final.issues.push(...prefixIssues(index, result.issues));
+	final.value[index] = result.value;
+}
+function handleTupleResults(itemResults, final, items, input, optoutStart) {
+	for (let i = 0; i < items.length; i++) {
+		const r = itemResults[i];
+		const isPresent = i < input.length;
+		if (!isPresent && i >= optoutStart && items[i]._zod.optin === "optional") {
+			final.value.length = i;
+			break;
+		}
+		if (r.issues.length) {
+			if (!isPresent && i >= optoutStart) {
+				final.value.length = i;
+				break;
+			}
+			final.issues.push(...prefixIssues(i, r.issues));
+		}
+		final.value[i] = r.value;
+	}
+	for (let i = final.value.length - 1; i >= input.length; i--) if (items[i]._zod.optout === "optional" && final.value[i] === void 0) final.value.length = i;
+	else break;
+	return final;
+}
 var $ZodRecord = /*@__PURE__*/ $constructor("$ZodRecord", (inst, def) => {
 	$ZodType.init(inst, def);
 	const memo = globalConfig.memoizer;
@@ -5536,6 +5644,39 @@ function intersection(left, right) {
 		right
 	});
 }
+var ZodTuple = /*@__PURE__*/ $constructor("ZodTuple", (inst, def) => {
+	_ensureDefaultMemoizer();
+	$ZodTuple.init(inst, def);
+	ZodType.init(inst, def);
+	inst._zod.processJSONSchema = (ctx, json, params) => tupleProcessor(inst, ctx, json, params);
+}, {
+	rest(rest) {
+		return this.clone({
+			...this._zod.def,
+			rest
+		});
+	},
+	partial() {
+		const def = this._zod.def;
+		if (def.checks?.length) throw new Error(".partial() cannot be used on tuple schemas containing refinements");
+		return this.clone({
+			...def,
+			items: def.items.map((item) => new ZodOptional({
+				type: "optional",
+				innerType: item
+			}))
+		});
+	}
+});
+function tuple(items, _paramsOrRest, _params) {
+	const hasRest = _paramsOrRest instanceof $ZodType;
+	return new ZodTuple({
+		type: "tuple",
+		items,
+		rest: hasRest ? _paramsOrRest : null,
+		...normalizeParams(hasRest ? _params : _paramsOrRest)
+	});
+}
 var ZodRecord = /*@__PURE__*/ $constructor("ZodRecord", (inst, def) => {
 	_ensureDefaultMemoizer();
 	$ZodRecord.init(inst, def);
@@ -6320,12 +6461,12 @@ var coordinationRequestSchema = discriminatedUnion("operation", [
 	}).strict()
 ]);
 // src-shared/session/session-reply.ts
-var turnId$1 = string().regex(/^[1-9]\d*$/);
+var turnId$2 = string().regex(/^[1-9]\d*$/);
 /** 返信先を、保存メッセージの連番、または配送の受付UUIDのいずれかで指定する。 */
 var sessionReplySchema = union([object({
 	target: sessionTargetSchema,
 	seq: number().int().nonnegative(),
-	finalAnswerTurnId: turnId$1.optional()
+	finalAnswerTurnId: turnId$2.optional()
 }).strict(), object({
 	target: sessionTargetSchema,
 	receiptId: string().uuid()
@@ -6535,7 +6676,7 @@ var CODEX_SANDBOX_MODE_VALUES = [
 ];
 // src-shared/session/session-execution-read.ts
 var id$1 = string().min(1).max(256);
-var turnId = string().regex(/^[1-9]\d*$/);
+var turnId$1 = string().regex(/^[1-9]\d*$/);
 var page$1 = {
 	offset: number().int().nonnegative().optional(),
 	limit: number().int().min(1).max(100).optional()
@@ -6549,7 +6690,7 @@ var reference = {
 var sentScope = {
 	target: sessionTargetSchema,
 	messageSeqs: array(number().int().nonnegative()).max(180),
-	liveTurnIds: array(turnId).max(1).optional()
+	liveTurnIds: array(turnId$1).max(1).optional()
 };
 var sentRequest = object({
 	...sentScope,
@@ -6617,7 +6758,7 @@ var executionOperationRequestSchemas = {
 	get_execution_operation_detail: exactReference(sessionHistoryOperationRequestSchemas.get_operation_detail.omit({ seq: true }).shape)
 };
 var sentCardCursor = object({
-	sourceTurnId: turnId,
+	sourceTurnId: turnId$1,
 	sequence: number().int().nonnegative()
 }).strict();
 var sentCardCursors = object({
@@ -7131,6 +7272,147 @@ var CODEX_SPEED_VALUES = [
 	"fast",
 	"ultrafast"
 ];
+// src-shared/session/session-live-request-contract.ts
+var fieldBase = object({
+	name: string(),
+	title: string(),
+	description: string().optional(),
+	required: boolean()
+});
+var textConstraints = {
+	minLength: number().optional(),
+	maxLength: number().optional(),
+	format: _enum([
+		"email",
+		"uri",
+		"date",
+		"date-time"
+	]).optional()
+};
+var options = array(object({
+	value: string(),
+	label: string()
+}).strict());
+var field = discriminatedUnion("type", [
+	fieldBase.extend({
+		type: literal("text"),
+		secret: boolean().optional(),
+		defaultValue: string().optional(),
+		...textConstraints
+	}).strict(),
+	fieldBase.extend({
+		type: literal("select"),
+		options,
+		allowFreeText: boolean().optional(),
+		defaultValue: string().optional(),
+		...textConstraints
+	}).strict(),
+	fieldBase.extend({
+		type: literal("multi-select"),
+		options,
+		allowFreeText: boolean().optional(),
+		defaultValue: array(string()).optional(),
+		minItems: number().optional(),
+		maxItems: number().optional()
+	}).strict(),
+	fieldBase.extend({
+		type: literal("number"),
+		numberKind: _enum(["number", "integer"]),
+		defaultValue: number().optional(),
+		minimum: number().optional(),
+		maximum: number().optional()
+	}).strict(),
+	fieldBase.extend({
+		type: literal("boolean"),
+		defaultValue: boolean().optional()
+	}).strict()
+]);
+var action = _enum([
+	"accept",
+	"decline",
+	"cancel"
+]);
+var requestId = string().min(1);
+var turnId = string().regex(/^[1-9]\d*$/);
+var answerContent = record$1(string(), union([
+	string(),
+	number(),
+	boolean(),
+	array(string())
+]));
+var entry = discriminatedUnion("kind", [object({
+	kind: literal("approval"),
+	requestId,
+	provider: string(),
+	state: literal("pending"),
+	responder: literal("user"),
+	agentActions: tuple([]),
+	approval: object({
+		kind: string(),
+		title: string(),
+		summary: string(),
+		details: string().optional(),
+		warning: string().optional(),
+		decisionMode: _enum(["direct-decision", "retry-with-policy-change"])
+	}).strict()
+}).strict(), object({
+	kind: _enum([
+		"question",
+		"form",
+		"url"
+	]),
+	requestId,
+	provider: string(),
+	state: _enum(["pending", "sending"]),
+	responder: _enum(["user", "agent-or-user"]),
+	agentActions: array(action),
+	delivery: _enum([
+		"rpc",
+		"turn-input",
+		"url-completion"
+	]),
+	message: string(),
+	source: string().optional(),
+	fields: array(field)
+}).strict()]);
+/** 未解決の要求を取得する操作と、元の要求に Agent の回答を一度受け付ける操作。 */
+var sessionLiveRequestInput = {
+	list_live_requests: object({ target: sessionTargetSchema }).strict(),
+	answer_live_request: object({
+		target: mainSessionTargetSchema,
+		turnId,
+		requestId,
+		response: discriminatedUnion("action", [object({
+			action: literal("accept"),
+			content: answerContent.optional()
+		}).strict(), object({ action: _enum(["decline", "cancel"]) }).strict()])
+	}).strict()
+};
+/** 共通サービスで観測できた受付・送達の違いを、Turn の再開や完了とは分けて返す。 */
+var sessionLiveRequestSuccess = {
+	list_live_requests: object({
+		ok: literal(true),
+		target: sessionTargetSchema,
+		turnId: turnId.nullable(),
+		requests: array(entry)
+	}).strict(),
+	answer_live_request: object({
+		ok: literal(true),
+		requestId,
+		turnId,
+		accepted: literal(true),
+		delivery: _enum([
+			"confirmed",
+			"unconfirmed",
+			"not-required"
+		])
+	}).strict()
+};
+/** MCP と CLI が公開する、対象・許可される回答・結果の意味の説明。 */
+var SESSION_LIVE_REQUEST_DESCRIPTIONS = {
+	list_live_requests: "Read pending GUI interaction requests from your exact Session or your saved direct Main child without consuming them. The result includes the WithMate Turn ID, request IDs, form fields, and available Agent actions. If responder is user, direct the user to the same request in the GUI. URLs and secret defaults are not returned. Use the existing Coordination tools for consultations.",
+	answer_live_request: "Answer the exact pending request of your saved direct Main child as an Agent. Pass target, WithMate turnId, requestId and an action from list_live_requests. Manual approvals, URL completion and secret forms require the GUI user. accepted confirms local acceptance; delivery is unconfirmed for a Provider RPC and confirmed only for an acknowledged input on the original Turn. Cancellation of a nonblocking question needs no Provider input. No result confirms Turn resumption or completion. Do not resend an unknown result."
+};
 // src-shared/session/session-management-contract.ts
 var id = string().trim().min(1).max(256);
 var queueRequestId = string().trim().regex(SESSION_TURN_CLIENT_REQUEST_ID_PATTERN, "requestId must be a UUID.");
@@ -7162,6 +7444,7 @@ var sessionOperationRequestSchemas = {
 	...executionOperationRequestSchemas,
 	...sessionCoordinationRequestSchemas,
 	...sessionOperatingPolicyRequestSchemas,
+	...sessionLiveRequestInput,
 	create_child: child,
 	get_catalog: object({
 		provider: provider.optional(),
@@ -7420,6 +7703,7 @@ var sessionOperationSuccessSchemas = {
 		ok: literal(true),
 		receipt: receiptSchema
 	}).strict(),
+	...sessionLiveRequestSuccess,
 	get_turn_context: object({
 		ok: literal(true),
 		turnId: id,
@@ -7474,6 +7758,7 @@ var SESSION_READ_OPERATIONS = [
 	"list_directories",
 	"get_receipt",
 	"get_turn_context",
+	"list_live_requests",
 	"get_catalog",
 	"coordination_list",
 	...Object.keys(executionOperationRequestSchemas)
@@ -7484,6 +7769,7 @@ var SESSION_OPERATION_DESCRIPTIONS = {
 	...SESSION_COORDINATION_DESCRIPTIONS,
 	...SESSION_OPERATING_POLICY_DESCRIPTIONS,
 	...LOCAL_PR_AGENT_DESCRIPTIONS,
+	...SESSION_LIVE_REQUEST_DESCRIPTIONS,
 	create_child: "Create a saved normal direct child without opening a Session Window: overall-coordinator may create task-coordinator/executor, task-coordinator only executor. Specify Provider, model, reasoningEffort and a prepared workspacePath. Optional codexSpeed selects a speed advertised for the model; omission uses standard, not the caller's speed. The child inherits the calling Turn's Auto Run, Auto Review, User or Safety Focused choice when the transfer is supported. A child involving Antigravity can only be created within Antigravity. This controls responses to approval requests; it does not copy native policy or grant OS access. Restricted Codex Sandbox and legacy provider-specific modes cannot transfer. A selected Copilot custom agent also prevents cross-Provider creation because its tool restrictions cannot be verified. A new Codex child from another Provider starts read-only. A legacy unset Copilot/OpenCode reviewer remains unset on a mediated child, and becomes native User on Codex/Claude. Approval, Sandbox, Reviewer and inheritance switches are not request inputs. Character selection is automatic, never caller-selected. For a new selection, exclude the direct parent's Character if another active candidate exists, then choose uniformly among the remaining active candidates with the lowest usage by normal Mains in this Crew. Use the parent's Character if it is the only active candidate; fail if there are no active candidates. requestId recovers the same child/Character/settings on identical retry. Read get_selection_policy and the intended Workspace get_catalog before selecting settings. No Worktree creation/merge/deletion, external rule synchronization or user approval is performed.",
 	get_catalog: "Read the available Provider, Model, Depth and Speed catalog and the same Approval choices as the GUI. Each model's speeds lists the accepted codexSpeed values. catalog.actorOrchestrationAllowed and catalog.providers[].orchestrationAllowed report participant settings separately from Provider and model availability. Agent delivery requires both participants to allow orchestration when it actually runs, not when it is queued. options[].approvalModes lists Auto Run, Auto Review, User and Safety Focused. For inheritance exceptions see create_child. disabled identifies an unavailable choice. Sandbox choices are separate and only listed for Codex. Permission options are not create_child or enqueue inputs. For an existing recipient use its provider and workspacePath from get/list, not the sender's. Omit provider for all Providers; omit workspacePath to use the bound actor's Workspace. Empty reasoningEfforts means explicitly use reasoningEffort: \"\". Use exact available values; no silent Model, Depth or Speed substitution.",
 	self: "Read the actual bound actor, saved public Character id/name/description, own Crew Folder path, current WithMate Turn and its saved receipt/origin references. Absent references are null; later Turns do not inherit the first task's receipt. Character profiles are information about participants, not persona instructions. The Crew Folder is a shared save location, not the runtime directory or permission to write another Crew's files.",
@@ -9509,7 +9795,7 @@ function createSessionTransportError(operation, body) {
 	return {
 		ok: false,
 		code: "SESSION_TRANSPORT_ERROR",
-		message: operation && isLocalPrAgentOperation(operation) ? "The local PR response was not confirmed. Read the PR or CI state before deciding whether to retry. Do not automatically resend a mutation." : operation === "set_instructions" ? "The Session instructions update was not confirmed. Read the saved body with get_instructions before deciding whether to retry. Do not automatically resend the replacement." : "The Session response was not confirmed. Recover enqueue with get_receipt and its original requestId. Child creation and Coordination retries must keep the identical request and original requestId/operationId. A coordination_get can be repeated to recover its current state. Do not automatically resend mutations or invent new keys.",
+		message: operation && isLocalPrAgentOperation(operation) ? "The local PR response was not confirmed. Read the PR or CI state before deciding whether to retry. Do not automatically resend a mutation." : operation === "set_instructions" ? "The Session instructions update was not confirmed. Read the saved body with get_instructions before deciding whether to retry. Do not automatically resend the replacement." : operation === "answer_live_request" ? "The answer was not confirmed. Do not resend it. Check list_live_requests and, for a Turn input, list_execution_inputs for the original Turn." : "The Session response was not confirmed. Recover enqueue with get_receipt and its original requestId. Child creation and Coordination retries must keep the identical request and original requestId/operationId. A coordination_get can be repeated to recover its current state. Do not automatically resend mutations or invent new keys.",
 		effect: operation && !SESSION_READ_OPERATIONS.includes(operation) ? "unknown" : "none",
 		...request?.success ? { recovery: {
 			operation: "get_receipt",
@@ -9606,6 +9892,8 @@ Session self/list/get/create-child return saved public Character id/name/descrip
 Directory operations target your own Session or its direct child. Main and Auxiliary share their list; changes affect subsequent Turns, not the running Turn. Removal unregisters a path and never deletes files.
 get-instructions: ${SESSION_OPERATION_DESCRIPTIONS.get_instructions}
 set-instructions (JSON input: {"body":"..."}): ${SESSION_OPERATION_DESCRIPTIONS.set_instructions}
+list-live-requests: ${SESSION_OPERATION_DESCRIPTIONS.list_live_requests}
+answer-live-request: ${SESSION_OPERATION_DESCRIPTIONS.answer_live_request}
 Normal messages enqueue only between actual direct parents and children, including mixed Providers. A receipt is not a completed Turn.
 get-catalog reports participant settings. Agent delivery, Steer and child creation require both Providers to allow orchestration when they execute; enqueue acceptance does not grant permission to deliver.
 Enqueue captures the recipient's saved Approval, Sandbox and Reviewer in both directions. Permission overrides and inheritance switches are not accepted. Parent-to-child requests also require model and reasoningEffort; use "" for models without Depth. Child-to-parent may omit model/depth to capture the parent's saved choices at acceptance. For either direction, codexSpeed can select a speed from the recipient model's get-catalog entry; omitting it captures the recipient's saved speed. These choices affect only this receipt's normal Turn, never saved settings or a running Turn; Reviewer is retained and incompatible Approval is rejected. Retries must preserve explicit choices, including omissions; inspect receipt.accepted.request.executionOptions for the acceptance snapshot. The app's Turn permission setting may override Approval and Codex Sandbox at start; inspect receipt.dispatched.request.executionOptions for the settings used by a new Turn.

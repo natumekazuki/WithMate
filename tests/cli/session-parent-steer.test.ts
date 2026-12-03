@@ -4,17 +4,24 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { runWithMateSessionCli } from "../../src-cli/session/withmate-session.js";
-import { createWithMateSessionMcpServer } from "../../src-electron/platform/mcp/withmate-session-mcp.js";
-import type {
-  callAgentRuntime,
-  AgentRuntimeConnection,
-} from "../../src-electron/platform/agent-runtime/runtime-client.js";
+import {
+  startAgentRuntimeApi,
+  type AgentRuntimeApiHandle,
+} from "../../src-electron/platform/agent-runtime/runtime-api.js";
+import { resolveAgentRuntimeApi } from "../../src-electron/platform/agent-runtime/runtime-client.js";
+import { WITHMATE_MANAGED_MCP_TOKEN_HEADER } from "../../src-electron/providers/managed-http-mcp.js";
 import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
 import { SessionManagementRuntimeService } from "../../src-electron/session/session-management-runtime-service.js";
 import { SessionRuntimeService } from "../../src-electron/session/session-runtime-service.js";
+import { SessionElicitationService } from "../../src-electron/session/session-elicitation-service.js";
+import { SessionApprovalService } from "../../src-electron/session/session-approval-service.js";
+import { SessionLiveRequestManagement } from "../../src-electron/session/session-live-request-management.js";
+import { buildOpenCodeElicitation } from "../../src-electron/providers/opencode/opencode-interactions.js";
+import { buildCodexAsyncQuestionRequest } from "../../src-electron/providers/codex/codex-app-server-interactions.js";
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
 import {
   resolveRelatedSessions,
@@ -55,15 +62,6 @@ const owner = (session: Session) => ({
   sessionId: session.id,
   incarnationId: getSessionIncarnationId(session),
 });
-const connection: AgentRuntimeConnection = {
-  api: {
-    baseUrl: "http://127.0.0.1:7777",
-    apiSecret: "secret",
-    applicationInstanceId: "instance",
-    runtimeGenerationId: "generation",
-  },
-  credential: { adapter: "mcp", adapterSecret: "adapter" },
-};
 /** 非同期の開始や中断をテストから明示的に解除できる待機点を作る。 */
 const deferred = () => {
   let resolve!: () => void;
@@ -90,6 +88,7 @@ async function fixture(provider = "codex") {
     workerOptions: { execArgv: ["--import", "tsx"] },
   };
   const bundle = createV6StorageWorkerBundle(options);
+  let api: AgentRuntimeApiHandle | undefined;
   try {
     await bundle.initialize();
     /** 同じ Crew に親や子孫を作成し、関係に応じた Role と実行環境を保存する。 */
@@ -214,6 +213,25 @@ async function fixture(provider = "codex") {
       broadcastSessions() {},
     });
     const live = new Map<string, LiveSessionRunState | null>();
+    /** GUI と Agent が参照する同じライブ要求を、実際のレスポンス待機サービスで更新する。 */
+    const updateLiveSessionRun = (
+      id: string,
+      recipe: (state: LiveSessionRunState) => LiveSessionRunState,
+    ) => {
+      const state = live.get(id);
+      if (!state) return null;
+      const next = recipe(state);
+      live.set(id, next);
+      return next;
+    };
+    const approvals = new SessionApprovalService({ updateLiveSessionRun });
+    const elicitations = new SessionElicitationService({
+      updateLiveSessionRun,
+      /** GUI の非同期回答も同じ runtime の質問入力として送る。 */
+      sendUserMessage: async (...args) => {
+        await runtime.answerSessionQuestion(...args);
+      },
+    });
     const runs: RunSessionTurnInput[] = [],
       sent: Parameters<
         NonNullable<ProviderCodingAdapter["steerSessionTurn"]>
@@ -323,10 +341,12 @@ async function fixture(provider = "codex") {
       },
       /** 実行中の Turn があれば ID から状態を取得する。 */
       getLiveSessionRun: (id) => live.get(id) ?? null,
-      /** 承認 UI を待たず実行を継続する。 */
-      waitForApprovalDecision: () => "approve",
-      /** 追加入力を要求された場合は実ユーザーの応答を待たず取り消す。 */
-      waitForElicitationResponse: () => ({ action: "cancel" }),
+      /** GUI の手動承認を実サービスへ登録する。 */
+      waitForApprovalDecision: (...args) =>
+        approvals.waitForLiveApprovalDecision(...args),
+      /** Provider の質問を実サービスへ登録し、元の要求と Turn の紐づきを保つ。 */
+      waitForElicitationResponse: (...args) =>
+        elicitations.waitForLiveElicitationResponse(...args),
       /** 外部計測を伴わないため利用枠を記録しない。 */
       setProviderQuotaTelemetry() {},
       /** 画面向けコンテキスト使用量は保持しない。 */
@@ -341,10 +361,10 @@ async function fixture(provider = "codex") {
       onSentInputChanged(origin) {
         sentInputChanges.push(origin);
       },
-      /** 画面に保留中の承認要求はないため解決しない。 */
-      resolvePendingApprovalRequest() {},
-      /** 画面に保留中の入力要求はないため解決しない。 */
-      resolvePendingElicitationRequest() {},
+      /** Turn の終了とともに GUI と Agent の承認待ちを失効させる。 */
+      resolvePendingApprovalRequest: (id) => approvals.cancelSession(id),
+      /** Turn の終了とともに元の質問を失効させる。 */
+      resolvePendingElicitationRequest: (id) => elicitations.cancelSession(id),
     });
     const source = await bundle.stores.turn.createSessionTurn({
       sessionId: parent.id,
@@ -415,6 +435,19 @@ async function fixture(provider = "codex") {
         receipt: null,
         origin: null,
       }),
+      liveRequests: new SessionLiveRequestManagement({
+        approvals,
+        elicitations,
+        /** 動作中の要求を持つ実行状態だけを使う。 */
+        getLiveRun: (destination) => runtime.getLiveRequestRun(destination.id),
+        /** Agent の既存の Provider 参加設定を渡す。 */
+        getSettings: async () => settings,
+        /** 非同期回答には既存の追加入力の条件を適用する。 */
+        canAcceptInput: (id, turnId) =>
+          runtime.canAcceptSessionInput(id, turnId),
+        /** 実ストアと同じ子 Turn への追加入力を使う。 */
+        steerChild: (...args) => runtime.steerChildSessionTurn(...args),
+      }),
       /** 隔離したテストルートを Crew Folder として返す。 */
       crewFolder: async () => ({ rootSessionId: parent.id, path: directory }),
       /** 呼出元と宛先の世代、および双方の Turn を保持して実 Steer 処理へ渡す。 */
@@ -468,25 +501,31 @@ async function fixture(provider = "codex") {
       bindingRegistry: bindings,
       providerAgentRuntimeTurns: turns,
     });
-    /** HTTP サーバーを介さず、binding と capability 付きの要求を本番のルーティングへ渡す。 */
-    const runtimeCall: typeof callAgentRuntime = async (
-      _connection,
-      operation,
-      bound,
-    ) => {
-      const response = await routing.route({
-        ...operation,
-        transport: "mcp",
-        bindingReference: bound.bindingReference,
-        turnCapability: bound.turnCapability,
-      });
-      assert.ok(response);
-      return {
-        ok: response.status >= 200 && response.status < 300,
-        status: response.status,
-        value: response.value,
-      };
+    const registryRootDirectoryPath = join(directory, "runtime");
+    const apiServer = await startAgentRuntimeApi({
+      applicationInstanceId: randomUUID(),
+      buildChannel: "development",
+      registryDirectoryPath: registryRootDirectoryPath,
+      /** 一時フォルダーの ACL を変更せず、アプリと同じ loopback 認証を使う。 */
+      runtimePathSecurity: async () => {},
+      agentRuntimeBindingRegistry: bindings,
+      providerAgentRuntimeTurns: turns,
+      /** MCP と CLI の受信を本番と同じルーターへ渡す。 */
+      routeAgentRuntimeExtension: (request) => routing.route(request),
+    });
+    api = apiServer;
+    const runtimeOwner = {
+      applicationInstanceId: apiServer.applicationInstanceId,
+      runtimeGenerationId: apiServer.runtimeGenerationId,
     };
+    const resolved = await resolveAgentRuntimeApi({
+      adapter: "mcp",
+      env: {},
+      registryRootDirectoryPath,
+      ...runtimeOwner,
+    });
+    assert.equal(resolved.kind, "selected");
+    const { connection } = resolved;
     const cleanups: (() => Promise<void>)[] = [];
     /** Session の世代にバインドした実行権限を用意し、CLI と SDK MCP の両方で使えるようにする。 */
     async function endpoint(session: Session, identity = target(session)) {
@@ -504,18 +543,21 @@ async function fixture(provider = "codex") {
         WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE: binding.bindingReference,
         WITHMATE_AGENT_RUNTIME_TURN_CAPABILITY: active.capability,
       };
-      const server = createWithMateSessionMcpServer({
-        env,
-        connection,
-        runtimeCall,
-      });
+      const mcp = apiServer.managedMcp.issue(
+        { ...binding, runtimeOwner, turnCapability: active.capability },
+        active,
+      );
+      assert.ok(mcp.sessionUrl);
       const client = new Client({ name: "parent-steer", version: "1" });
-      const [a, b] = InMemoryTransport.createLinkedPair();
-      await server.connect(b);
-      await client.connect(a);
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(mcp.sessionUrl), {
+          requestInit: {
+            headers: { [WITHMATE_MANAGED_MCP_TOKEN_HEADER]: mcp.token },
+          },
+        }),
+      );
       cleanups.push(async () => {
         await client.close();
-        await server.close();
         turns.end(active);
       });
       return {
@@ -540,7 +582,6 @@ async function fixture(provider = "codex") {
             {
               env,
               connection,
-              runtimeCall,
               stdout: {
                 /** CLI の JSON 出力を解析できるよう標準出力を連結する。 */
                 write: (text) => {
@@ -574,6 +615,8 @@ async function fixture(provider = "codex") {
       sent,
       runs,
       settings,
+      approvals,
+      elicitations,
       endpoint,
       /** 子を起動し、adapter が追加入力可能になってから公開 Turn ID を返す。 */
       async start() {
@@ -601,12 +644,14 @@ async function fixture(provider = "codex") {
         finish.resolve();
         await running?.catch(() => {});
         for (const cleanup of cleanups) await cleanup();
+        await apiServer.stop();
         await queue.close();
         await bundle.client.close();
         await rm(directory, { recursive: true, force: true });
       },
     };
   } catch (error) {
+    await api?.stop();
     await bundle.client.close();
     await rm(directory, { recursive: true, force: true });
     throw error;
@@ -642,12 +687,372 @@ test("orchestration off rejects parent Steer but preserves manual input to the r
 
 // @test-value v2
 // kind = "contract"
+// claim = "MCPとCLIで親だけが別方式の質問へ回答し、承認・URL・secretは同じGUI要求に残す"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/990" }
+// fault = "Steer非対応でRPCを拒否する、無効な回答で要求を消費する、またはGUIに委ねるデータ・操作をAgentへ渡す"
+// observable = "MCPとCLIの取得・拒否と受付結果、元のProvider待機結果、GUIから同じ要求を処理した結果"
+// observation_boundary = "public-boundary"
+// scope = "MCPとCLIの実HTTPから認証済みruntime、実Workerの関係照合、OpenCode変換と共通待機サービスまで。Provider外部接続はfixture"
+// lifecycle = "permanent"
+// impact = "正当な親が応答できない、別主体がユーザーの判断や秘密入力を横取りする"
+// distinction = "schemaやBuilder単体では認証・失効・GUIと共有する待機を同時に検証しない"
+// @end-test-value
+/** 非 Steer Provider の普通の質問には元の待機へ返し、ユーザーが処理する要求には接触できない。 */
+test("live requests share RPC resolution across MCP, CLI and the GUI without granting user decisions", async () => {
+  const f = await fixture("opencode");
+  try {
+    const turnId = await f.start();
+    const parent = await f.endpoint(f.parent);
+    const child = await f.endpoint(f.child);
+    const sibling = await f.endpoint(f.sibling);
+    const auxTarget = {
+      kind: "auxiliary",
+      sessionId: "live-requests-aux",
+      incarnationId: "2026-12-01T00:00:00.000Z",
+      mainSessionId: f.parent.id,
+      mainIncarnationId: getSessionIncarnationId(f.parent),
+    } as const;
+    await f.bundle.stores.auxiliary.upsertAuxiliarySession({
+      ...f.parent,
+      id: auxTarget.sessionId,
+      parentSessionId: f.parent.id,
+      title: "Auxiliary",
+      runState: "idle",
+      composerDraft: "",
+      createdAt: auxTarget.incarnationId,
+      displayAfterMessageIndex: null,
+    });
+    const auxiliary = await f.endpoint(f.parent, auxTarget);
+    const requestTarget = target(f.child);
+    const input = f.runs.at(-1)!;
+    const form = buildOpenCodeElicitation(
+      {
+        id: "form-1",
+        sessionID: "thread",
+        title: "Choose a format",
+        fields: [
+          {
+            key: "format",
+            title: "Format",
+            type: "string",
+            required: true,
+            options: [{ label: "Text", value: "text" }],
+          },
+        ],
+        metadata: { kind: "question" },
+      },
+      "rpc-form",
+    );
+    const rpc = input.onElicitationRequest!(form, input.signal);
+    const secret = input.onElicitationRequest!(
+      {
+        ...form,
+        requestId: "secret-form",
+        kind: undefined,
+        fields: [
+          {
+            name: "token",
+            title: "Token",
+            type: "text",
+            secret: true,
+            defaultValue: "private-default",
+            required: true,
+          },
+        ],
+      },
+      input.signal,
+    );
+    const url = input.onElicitationRequest!(
+      {
+        ...form,
+        requestId: "url-form",
+        kind: undefined,
+        mode: "url",
+        fields: [],
+        url: "https://example.test/token",
+        message: "Visit https://example.test/token",
+      },
+      input.signal,
+    );
+    const approval = input.onApprovalRequest!(
+      {
+        requestId: "manual-approval",
+        provider: "opencode",
+        kind: "command",
+        title: "Example",
+        summary: "Run a command?",
+        decisionMode: "direct-decision",
+      },
+      input.signal,
+    );
+    const listed = await parent.call("cli", "list_live_requests", {
+      target: requestTarget,
+    });
+    assert.deepEqual(
+      await parent.call("mcp", "list_live_requests", { target: requestTarget }),
+      listed,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(listed),
+      /private-default|example\.test\/token/,
+    );
+    assert.deepEqual(
+      listed.requests.map(
+        ({
+          requestId,
+          responder,
+          agentActions,
+        }: {
+          requestId: string;
+          responder: string;
+          agentActions: string[];
+        }) => [requestId, responder, agentActions],
+      ),
+      [
+        ["manual-approval", "user", []],
+        ["rpc-form", "agent-or-user", ["accept", "cancel"]],
+        ["secret-form", "user", []],
+        ["url-form", "user", []],
+      ],
+    );
+    assert.equal(listed.turnId, turnId);
+    const answer = {
+      target: requestTarget,
+      turnId,
+      requestId: form.requestId,
+      response: { action: "accept", content: { format: "text" } },
+    };
+    assert.equal(
+      (await child.call("mcp", "answer_live_request", answer)).code,
+      "SESSION_FORBIDDEN",
+    );
+    assert.deepEqual(
+      await auxiliary.call("mcp", "list_live_requests", { target: auxTarget }),
+      { ok: true, target: auxTarget, turnId: null, requests: [] },
+    );
+    assert.equal(
+      (await auxiliary.call("mcp", "answer_live_request", answer)).code,
+      "SESSION_FORBIDDEN",
+    );
+    assert.equal(
+      (await child.call("cli", "list_live_requests", { target: requestTarget }))
+        .requests[1].responder,
+      "user",
+    );
+    assert.equal(
+      (
+        await sibling.call("cli", "list_live_requests", {
+          target: requestTarget,
+        })
+      ).code,
+      "SESSION_FORBIDDEN",
+    );
+    assert.equal(
+      (
+        await parent.call("mcp", "answer_live_request", {
+          ...answer,
+          response: { action: "accept", content: { format: "unsupported" } },
+        })
+      ).code,
+      "SESSION_INVALID_REQUEST",
+    );
+    for (const requestId of ["manual-approval", "secret-form", "url-form"]) {
+      assert.equal(
+        (
+          await parent.call("cli", "answer_live_request", {
+            ...answer,
+            requestId,
+            response: { action: "cancel" },
+          })
+        ).code,
+        "SESSION_LIVE_REQUEST_REQUIRES_USER",
+      );
+    }
+    assert.deepEqual(await parent.call("cli", "answer_live_request", answer), {
+      ok: true,
+      accepted: true,
+      turnId,
+      requestId: form.requestId,
+      delivery: "unconfirmed",
+    });
+    assert.equal(
+      (await parent.call("mcp", "answer_live_request", answer)).code,
+      "SESSION_LIVE_REQUEST_UNAVAILABLE",
+    );
+    assert.throws(
+      () =>
+        f.elicitations.resolveLiveElicitation(f.child.id, form.requestId, {
+          action: "cancel",
+        }),
+      /no longer exists/,
+    );
+    assert.deepEqual((await rpc).content, { format: "text" });
+    f.elicitations.resolveLiveElicitation(f.child.id, "secret-form", {
+      action: "accept",
+      content: { token: "gui-secret" },
+    });
+    f.elicitations.resolveLiveElicitation(f.child.id, "url-form", {
+      action: "accept",
+    });
+    f.approvals.resolveLiveApproval(f.child.id, "manual-approval", "deny");
+    assert.equal((await secret).content?.token, "gui-secret");
+    assert.deepEqual(await url, { action: "accept" });
+    assert.equal(await approval, "deny");
+    assert.equal(f.sent.length, 0);
+  } finally {
+    await f.close();
+  }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "非同期質問は元Turnに親の来歴付きで一度だけ入り、GUIとの競合・送達不明・旧Turnでは重複しない"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/990" }
+// fault = "Agent回答をユーザー入力の出所として保存する、同時にGUI回答を送る、結果不明を再送する"
+// observable = "共通の受付結果と保存された親の来歴、Providerへの入力回数とTurn、GUIからの遅延回答拒否"
+// observation_boundary = "public-boundary"
+// scope = "SDK MCPとCLIから同じruntime、Codex質問の変換、実Storage Workerに到達。Provider送信応答はfixture"
+// lifecycle = "permanent"
+// impact = "回答が重複・消失するか、新しい作業のTurnに混入する"
+// distinction = "元Turnと要求の両方を指定し、異なる入口で同じ応答待ちを奪い合う"
+// @end-test-value
+/** Codex の非同期質問を親の来歴付きの実入力で処理し、送達結果が不明でも再送しない。 */
+test("live request answers retain the parent and original Codex Turn across GUI races and unknown delivery", async () => {
+  const f = await fixture();
+  const resume = deferred();
+  const entered = deferred();
+  try {
+    const parent = await f.endpoint(f.parent);
+    const turnId = await f.start();
+    const nativeTurnId = f.live.get(f.child.id)!.turnId!;
+    const input = f.runs.at(-1)!;
+    /** Codex の実際の非同期質問の変換を通し、元の要求と待機結果を取得する。 */
+    const ask = (id: string) => {
+      const request = buildCodexAsyncQuestionRequest(
+        {
+          id,
+          type: "agentMessage",
+          delivery: "async",
+          questions: [{ title: "Which format?" }],
+        },
+        nativeTurnId,
+        (text) => text,
+      )!;
+      return {
+        request,
+        result: input.onElicitationRequest!(request, input.signal),
+      };
+    };
+    const first = ask("first");
+    const answer = {
+      target: target(f.child),
+      turnId,
+      requestId: first.request.requestId,
+      response: { action: "accept", content: { "question-1": "Text" } },
+    };
+    const guiResponse = {
+      action: "accept" as const,
+      content: { "question-1": "GUI" },
+    };
+    /** Provider の応答を止めたまま GUI が同じ入力待ちへ答える競合を発生させる。 */
+    f.hooks.dispatch = async () => {
+      entered.resolve();
+      await resume.promise;
+    };
+    const answering = parent.call("mcp", "answer_live_request", answer);
+    await Promise.race([
+      entered.promise,
+      answering.then((value) => {
+        throw new Error(JSON.stringify(value));
+      }),
+    ]);
+    assert.throws(
+      () =>
+        f.elicitations.resolveLiveElicitation(
+          f.child.id,
+          answer.requestId,
+          guiResponse,
+        ),
+      /already being sent/,
+    );
+    const listing = await parent.call("cli", "list_live_requests", {
+      target: answer.target,
+    });
+    assert.equal(listing.requests[0].state, "sending");
+    assert.deepEqual(listing.requests[0].agentActions, []);
+    resume.resolve();
+    assert.equal((await answering).delivery, "confirmed");
+    assert.deepEqual((await first.result).content, answer.response.content);
+    assert.match(
+      f.sent[0].userMessage,
+      /【質問】\nWhich format\?\n【回答】\nText/,
+    );
+    assert.equal(f.sent[0].expectedTurnId, nativeTurnId);
+    const stored = (await f.bundle.stores.session.getSession(
+      f.child.id,
+    ))!.messages.at(-1)!.turnInput!;
+    assert.equal(stored.origin?.actorSessionId, f.parent.id);
+    assert.equal(stored.turnId, turnId);
+    assert.equal(stored.questionRequestId, answer.requestId);
+    assert.equal(stored.state, "confirmed");
+
+    const unknown = ask("unknown");
+    /** 送出後の通信喪失を Provider の送信応答で再現する。 */
+    f.hooks.dispatch = async () => {
+      throw new Error("ACK lost");
+    };
+    const unknownInput = { ...answer, requestId: unknown.request.requestId };
+    const failed = await parent.call(
+      "cli",
+      "answer_live_request",
+      unknownInput,
+    );
+    assert.equal(failed.code, "SESSION_LIVE_REQUEST_DELIVERY_UNKNOWN");
+    assert.equal(failed.effect, "unknown");
+    assert.deepEqual(await unknown.result, { action: "cancel" });
+    assert.throws(
+      () =>
+        f.elicitations.resolveLiveElicitation(
+          f.child.id,
+          unknownInput.requestId,
+          guiResponse,
+        ),
+      /no longer exists/,
+    );
+    assert.equal(
+      (await parent.call("mcp", "answer_live_request", unknownInput)).code,
+      "SESSION_LIVE_REQUEST_UNAVAILABLE",
+    );
+
+    const late = ask("late");
+    await f.finish();
+    assert.deepEqual(await late.result, { action: "cancel" });
+    assert.notEqual(await f.start(), turnId);
+    assert.equal(
+      (
+        await parent.call("cli", "answer_live_request", {
+          ...answer,
+          requestId: late.request.requestId,
+        })
+      ).code,
+      "SESSION_TURN_UNAVAILABLE",
+    );
+    assert.equal(f.sent.length, 2);
+  } finally {
+    resume.resolve();
+    await setImmediate();
+    await f.close();
+  }
+});
+
+// @test-value v2
+// kind = "contract"
 // claim = "MCPとCLIの親Steerは同じ子Turnへ本文と実親来歴を保存し、pendingとconfirmed保存後それぞれ送信元無効化callbackを呼び、通常enqueueは次Turnを待ち保存設定を変えない"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/938; https://github.com/natumekazuki/WithMate/issues/966; docs/design/desktop-ui.md#turn-input-details; docs/design/session-run-lifecycle.md#bound-session-api" }
 // fault = "pendingまたは確定後の通知を欠落させる、Steerを通常queueへ送る、来歴をGUI扱いする、確定追加入力を取得できない、進行中設定や保存設定を変更する"
 // observable = "両入口の結果、実Workerの送信元・受信元読取と入力状態、Provider到達時および確定保存応答時からのruntime通知件数の増加と新規origin、Providerへのnative Turnと来歴、receipt状態とTurn設定"
 // observation_boundary = "public-boundary"
-// scope = "SDK MCP/bound CLI→binding→application→production runtime/persistence→実Storage Worker。Provider・HTTP交換・currentTurn解決はfixture"
+// scope = "MCPとCLIの実HTTPからruntime・persistence・実Storage Workerまで。ProviderとcurrentTurn解決はfixture"
 // lifecycle = "permanent"
 // impact = "親の訂正が別作業へ届く、またはユーザーの発話と誤認される"
 // distinction = "schema検査とruntime単体では両入口から永続化・履歴読取までの接続を検証できない"

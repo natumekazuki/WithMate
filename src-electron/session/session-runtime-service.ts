@@ -97,6 +97,10 @@ import { DEFAULT_PROVIDER_CANCEL_GRACE_MS } from "./session-run-timeouts.js";
 import { applyProviderProgressChanges } from "../providers/provider-progress.js";
 import { questionAnswerHistory } from "./question-answer-history.js";
 import {
+  QuestionAnswerDeliveryUnknownError,
+  type LiveRequestTurn,
+} from "./session-elicitation-service.js";
+import {
   assertProviderOrchestrationAllowed,
   ProviderOrchestrationDeniedError,
 } from "../settings/provider-orchestration.js";
@@ -256,6 +260,7 @@ export type SessionRuntimeServiceDeps = {
     signal: AbortSignal,
     review?: PendingApprovalReview | null,
     onDecisionSource?: ApprovalDecisionSourceObserver,
+    turn?: LiveRequestTurn,
   ): Promise<LiveApprovalDecision> | LiveApprovalDecision;
   startWithMateApprovalReview?: StartWithMateApprovalReview;
   /** 追加入力の保存と、Provider 承認要求の根拠の取得に同じ境界を使う。 */
@@ -265,6 +270,7 @@ export type SessionRuntimeServiceDeps = {
     sessionId: string,
     request: LiveElicitationRequest,
     signal: AbortSignal,
+    turn: LiveRequestTurn,
   ): Promise<LiveElicitationResponse> | LiveElicitationResponse;
   /** Provider から報告された利用枠の計測値を反映する。 */
   setProviderQuotaTelemetry(telemetry: ProviderQuotaTelemetry): void;
@@ -870,6 +876,17 @@ export class SessionRuntimeService {
     );
   }
 
+  /** Provider がまだ実行中の Turn だけをライブ要求操作に返す。終端保存や停止待ちは含めない。 */
+  getLiveRequestRun(sessionId: string): LiveSessionRunState | null {
+    if (
+      !this.inFlightSessionRuns.has(sessionId) ||
+      this.finishingSessionTurns.has(sessionId) ||
+      this.cancellationState(sessionId)
+    )
+      return null;
+    return this.deps.getLiveSessionRun(sessionId);
+  }
+
   /** 閉じる操作が後続実行へ作用しないよう、現在処理中の実行を識別するオブジェクトを返す。 */
   getCloseRunIdentity(sessionId: string): object | null {
     if (!this.isRunInFlight(sessionId)) return null;
@@ -1118,6 +1135,7 @@ export class SessionRuntimeService {
     message: string,
     source: SessionTurnQueueOwner & { turnId: string },
     assertCurrent: () => void,
+    question?: { nativeTurnId: string; requestId: string; answer: string },
   ): Promise<SessionSteerResult> {
     let parent: ParentSessionInput | undefined;
     try {
@@ -1126,6 +1144,10 @@ export class SessionRuntimeService {
       if (live?.sessionTurnId !== turnId || !live.turnId)
         throw new Error("The selected WithMate Turn is not running.");
       const nativeTurnId = live.turnId;
+      if (question && question.nativeTurnId !== nativeTurnId)
+        throw new Error(
+          "The question's original provider Turn is no longer running.",
+        );
       const [sender, session] = await Promise.all([
         this.deps.getSession(source.sessionId),
         this.deps.getSession(target.sessionId),
@@ -1161,10 +1183,14 @@ export class SessionRuntimeService {
       };
       await this.sendSessionInput(
         target.sessionId,
-        { expectedTurnId: nativeTurnId, userMessage: message },
+        {
+          expectedTurnId: nativeTurnId,
+          userMessage: question?.answer ?? message,
+        },
         undefined,
-        undefined,
+        question ? message : undefined,
         parent,
+        question?.requestId,
       );
       return { outcome: "applied", turnId, messageSeq: parent.messageSeq };
     } catch (error) {
@@ -1197,6 +1223,7 @@ export class SessionRuntimeService {
     message: string,
     answer: string,
     requestId?: string,
+    assertPending?: () => void,
   ): Promise<SteerSessionTurnResult> {
     return this.sendSessionInput(
       sessionId,
@@ -1205,6 +1232,7 @@ export class SessionRuntimeService {
       message,
       undefined,
       requestId,
+      assertPending,
     );
   }
 
@@ -1354,6 +1382,7 @@ export class SessionRuntimeService {
     providerMessage?: string,
     parent?: ParentSessionInput,
     questionRequestId?: string,
+    assertQuestionPending?: () => void,
   ): Promise<SteerSessionTurnResult> {
     /** キューでは Provider へ送出していない前提条件エラーを、結果不明の失敗と区別する。 */
     const automaticCoordination = Boolean(queued?.captured.coordination);
@@ -1386,6 +1415,7 @@ export class SessionRuntimeService {
     /** 非同期の準備を挟んでも、捕捉した実行が入れ替わらず、取消前かつ入力受付中であることを確認する。 */
     const assertActiveTurn = () => {
       parent?.assertCurrent();
+      assertQuestionPending?.();
       const live = this.deps.getLiveSessionRun(sessionId);
       if (
         !this.inFlightSessionRuns.has(sessionId) ||
@@ -1587,6 +1617,7 @@ export class SessionRuntimeService {
         } catch (error) {
           const notSent =
             !dispatched || error instanceof ProviderSteerNotSentError;
+          dispatched = !notSent;
           // 送出なしを Adapter が確認できた場合も、不明結果として保存しない。
           // キューから明示的に Steer した入力は別 Turn に振り替えない。
           if (parent && notSent) parent.dispatched = false;
@@ -1606,6 +1637,11 @@ export class SessionRuntimeService {
         }
       })
       .catch((error: unknown) => {
+        if (questionRequestId && dispatched)
+          throw new QuestionAnswerDeliveryUnknownError(
+            "Delivery of the question answer could not be confirmed. Do not resend it.",
+            { cause: error },
+          );
         if (
           restoreQueueOnPreparationFailure &&
           !dispatched &&
@@ -2527,6 +2563,10 @@ export class SessionRuntimeService {
                 this.deps.getLiveSessionRun(sessionId)?.assistantText.length ??
                 0,
             };
+            const turn = {
+              incarnationId: getSessionIncarnationId(effectiveTurnSession),
+              turnId: String(runningTurn.id),
+            };
             const selection = appSettings.withMateAutoReview;
             if (
               !usesWithMateAutoReview(
@@ -2541,6 +2581,7 @@ export class SessionRuntimeService {
                 signal,
                 undefined,
                 onDecisionSource,
+                turn,
               );
 
             let review: PendingApprovalReview | null = null;
@@ -2570,6 +2611,7 @@ export class SessionRuntimeService {
               signal,
               review,
               onDecisionSource,
+              turn,
             );
           },
           /** 追加入力を待ち、受理した回答を送達確認まで保留する。ユーザーメッセージ経由の回答はこの場で反映する。 */
@@ -2583,6 +2625,10 @@ export class SessionRuntimeService {
                 sessionId,
                 elicitationRequest,
                 signal,
+                {
+                  incarnationId: getSessionIncarnationId(effectiveTurnSession),
+                  turnId: String(runningTurn.id),
+                },
               ),
             ).then((value) => {
               if (value.action === "accept") {

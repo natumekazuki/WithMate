@@ -490,7 +490,14 @@ test("Codex質問の表示から解決までを通知signalの有効期間とす
     const controller = new AbortController();
     const pending = service.waitForLiveElicitationResponse(
       "session-1",
-      { ...base, requestId: "native", kind: "question" },
+      {
+        ...base,
+        requestId: "native",
+        kind: "question",
+        fields: [
+          { name: "q", title: "Question", type: "text", required: true },
+        ],
+      },
       controller.signal,
     );
     assert.equal(notifications.length, 1);

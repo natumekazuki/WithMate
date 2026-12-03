@@ -49,6 +49,7 @@ import type { LocalPrAgentOperation } from "../../src-shared/local-pr/local-pr-c
 import type { Awaitable } from "../storage/persistent-store-lifecycle-service.js";
 import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
 import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
+import type { SessionLiveRequestManagement } from "./session-live-request-management.js";
 
 /** 現在の WithMate Turn の ID と、それに対応する受付・保存された起点。該当情報がなければ null。 */
 export type SessionCurrentTurn = {
@@ -82,6 +83,8 @@ export type SessionManagementApplicationDeps = {
   ): Promise<SessionManagementScope>;
   /** 指定の実行主体に対応する現在の Turn と、利用できる受付・起点を読み出す。 */
   currentTurn(actor: RelatedSession): Promise<SessionCurrentTurn>;
+  /** Agent のライブ要求操作を、実行中の要求を所有するサービスへ渡す。 */
+  liveRequests?: Pick<SessionLiveRequestManagement, "list" | "answer">;
   /** 実行中の主体へ、固定指示を含まない Turn Context を取得する。 */
   getTurnContext?(
     actor: RelatedSession,
@@ -375,6 +378,56 @@ export class SessionManagementApplication {
       return found;
     };
     switch (operation) {
+      case "list_live_requests":
+      case "answer_live_request": {
+        const input = parsed.data as SessionOperationRequest<typeof operation>;
+        const destination = target(input.target);
+        const own = matchesRelatedSession(actor, input.target);
+        if (operation === "answer_live_request" || !own) {
+          try {
+            assertDirectChildSessionControl(actor, destination);
+          } catch {
+            throw new SessionManagementError(
+              "SESSION_FORBIDDEN",
+              "Live requests can be answered only by the saved direct parent. Listing is also available for your own Session.",
+            );
+          }
+        }
+        const management = this.deps.liveRequests;
+        if (!management)
+          throw new SessionManagementError(
+            "SESSION_REJECTED",
+            "Live requests are unavailable.",
+          );
+        if (operation === "list_live_requests")
+          return {
+            ok: true,
+            target: input.target,
+            ...(await management.list(
+              destination,
+              own ? null : actor,
+              context.assertCurrent,
+            )),
+          };
+
+        const { turnId } = await this.deps.currentTurn(actor);
+        context.assertCurrent();
+        if (!turnId)
+          throw new SessionManagementError(
+            "SESSION_TURN_UNAVAILABLE",
+            "The actor has no current saved WithMate Turn.",
+          );
+        return {
+          ok: true,
+          ...(await management.answer(
+            destination,
+            actor,
+            turnId,
+            input as SessionOperationRequest<"answer_live_request">,
+            context.assertCurrent,
+          )),
+        };
+      }
       case "get_turn_context":
       case "collect_turn_input": {
         const { turnId } = await this.deps.currentTurn(actor);

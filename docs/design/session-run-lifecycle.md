@@ -107,6 +107,8 @@ Submitは同じ予約の本文・添付を保存し、Mainが保存成功を確�
 
 通常Agentの`session.*` MCPと`withmate-session` CLIは同じSession applicationとdurable queueを使う。公開入力の正本は`src-shared/session/session-management-contract.ts`で、自己情報、Crew内既定／全Crew明示のmetadata探索、自己Title／Description更新、直属親子へのenqueue、元request keyによる受付回復、親から直属子の指定受付取消・指定Turn停止を扱う。保存済み受付／Turnの一覧、入力原文・比較対象・追加入力、出力境界とartifact詳細は同じ公開入口から`session-execution-read.ts`のbounded readへ接続し、指定実行を最新結果へ置き換えない。CLIは起動中applicationへのbound clientであり、actor指定や独立Runtimeを持たない。
 
+[実行中の質問や承認](../features/parent-child-session-rules.md#実行中の質問や承認を確認する)も同じ認証を通る。要求の正本はGUIと共有する質問・承認サービスにあり、照会では保存キューに複製しない。Agent回答は対象Sessionの世代・WithMate Turn・要求IDを照合する。非同期質問への回答は親の来歴を付けて元Turnに送信し、送出後に結果が不明なら同じ要求から再送できる状態には戻さない。
+
 ローカルPRの`session.pr_*` MCPと`withmate-session pr-*` CLIも同じbound runtimeを使う。操作対象は資格情報が指す実行中TurnのSessionと、その保存済みWorkspaceから解決したrepositoryに限る。呼出側からSession・cwd・GUIで選択中のrepositoryを指定できない。AgentはPRを提出し、GUIのユーザー承認を待ってから、承認対象の版をWithMate PR経由でmergeする。承認・取消、下書き操作、GUIからの議論送信はAgent APIに公開しない。WithMate以外のGit操作は技術的に遮断しない。
 
 固定指示の取得はMCPの `session.get_instructions`／CLIの `withmate-session get-instructions`（入力 `{}`、成功 `{ok: true, body}`）。全置換は `session.set_instructions`／`withmate-session set-instructions`（JSON入力 `{"body":"..."}`、成功 `{ok: true, byteLength}`）を使う。対象は実行中Turnの認証済みSession自身に固定し、別Sessionの指定を受け付けない。WorkerはbindingとTurnの失効を反映し、未確定の更新を拒否する。MainとAuxiliaryの本文は独立し、本文は `self`／`get`／`list` の通常metadataや更新成功応答に含めない。必要なときだけ取得・更新する。

@@ -152,7 +152,9 @@ test("質問serviceの回答・取消・終了をMonitor用待機状態へ反映
         await service.resolveLiveElicitation(
           state.sessionId,
           request.requestId,
-          { action, content: { answer: "Yes" } },
+          action === "accept" && request.mode === "form"
+            ? { action, content: { answer: "Yes" } }
+            : { action },
         );
       await response;
       assert.equal(

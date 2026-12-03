@@ -92,6 +92,14 @@
 1. `session.get_turn_context`（CLIは `withmate-session get-turn-context`）で、送信元のキャラクター名やセッションタイトルを確認します。一覧に本文はありません。
 2. 必要な報告や相談回答だけ、一覧の`turnId`と対象の`receiptId`を `session.collect_turn_input`（CLIは `withmate-session collect-turn-input`）に渡します。受付がない相談回答は `session.coordination_get` で個別に読みます。相談のResolveは別の操作です。
 
+## 実行中の質問や承認を確認する
+
+`session.list_live_requests`（CLIは `withmate-session list-live-requests`）で、自分自身または直属の通常子について、GUIと同じ未解決の要求を確認できます。一覧を読んでも要求は消費されません。
+
+親Agentは、一覧の `target`、`turnId`、`requestId` と `agentActions` にある操作を `session.answer_live_request`（CLIは `withmate-session answer-live-request`）に渡します。通常の質問やsecretを含まないフォームの回答を、元の要求に返します。RPCでは回答の受付を返しますが、Providerへの送達は未確認です。Codexの非同期質問では、元Turnへの追加入力の送達を確認してから成功を返します。どちらもTurnの再開や作業完了を示しません。結果が不明な回答は再送しません。
+
+手動承認、URLの外部操作、secret入力は `responder: "user"` として表示されます。URL本体やsecretの既定値は含みません。ユーザーにはGUIで同じ要求を処理してもらい、別の要求は作りません。Coordinationは既存の `coordination_*` 操作を使い、Agent回答とユーザー回答は区別します。
+
 ## 保存結果を確認する入口
 
 MCPは`session.<操作名>`、CLIは`withmate-session`から同じ操作を利用します。以下はMCPの操作名で、CLIでは`get-execution`のようにハイフン区切りになります。
