@@ -393,7 +393,8 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - 未作成の `Session Folder`／`Crew Folder` は root の初回展開時に空ディレクトリとして作成する
   - tree row は仮想化し、file 本文は選択時に 1 件だけ chunk read する
   - 表示中のtabは初回表示・tab／pane／Windowの復帰、関連するMain／Auxiliaryのturn終端（成功・失敗・取消）で再取得する。非表示tab・折りたたんだpane・非表示Windowでは新しい取得を開始せず、復帰時に一度最新化する。短時間の通知を集約し、取得中の追加要求は最後の1回へまとめる。定期polling・再帰watcherは持たず、見続けている間の外部編集やTerminal実行途中の即時反映は保証しない。必要な時は`Refresh`で更新できる
-  - Filesの更新はroot一覧、展開中directoryの直下、Pin状態に限定する。同一owner／rootでは取得済み内容・展開・選択・focus・scroll位置を保持し、削除されたpathは一覧から除く。Changesは許可済みGit rootを再確認してstatusを取得し、並列数を2に制限する。更新失敗は取得済み内容を保持してerrorと再試行を示し、空の正常状態へ置き換えない。owner／root変更前の遅延応答は適用しない
+  - 個別フォルダーが読み込めなかった場合はその直下を、ルートの読み込みに失敗した場合はパネル上部を確認する。`Refresh`で再取得する間も、同じルートの一覧、展開状態、閲覧位置は保たれる
+  - Changesの更新では許可済みGit rootを再確認し、並列数を2に制限してstatusを取得する。失敗時は取得済み内容と再試行手段を残し、owner／root変更前の遅延応答は適用しない
   - Historyの同一repository更新では選択中branch、commit詳細、Compareと中央Diffを保持する。詳細／Compare閲覧中のcommit一覧更新は一覧へ戻るまで延期し、一覧の更新では新しい先頭pageと古いoffset cursorを混在させない。file preview本文と開いているDiffはFile Explorerの自動・手動更新では再取得せず、各previewの再読込操作で更新する
   - Filesのregular file／directoryは行末の`Pin`／`Unpin`で目印を付与・解除する。Pin状態は塗りつぶしiconとpressed stateで示し、hoverや色だけに依存しない。TabとEnter／Spaceで操作でき、通常treeはroot順序と階層を保ったまま、同じ親直下でPinを第一条件、同条件で既存のdirectory優先・名前順とする
   - `Pinned Only`はroot名と相対pathを併記するPinだけの一覧へ切り替える。未展開の祖先配下も表示し、Pin directoryの未Pin子孫は含めない。fileは既存previewへ開き、directoryは通常treeへ戻して対象まで展開・移動する。解除後は次のPin、末尾なら直前のPinへfocusを移し、最後の解除後はfilterへ戻す。Pinが0件なら本文はblankとし、filterのON/OFFと通常表示へ戻る操作は残す
@@ -404,7 +405,7 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - Historyのbranch selectorは現在選択中のbranchを`Current`で示し、branch名自体はraw valueのまま表示する
   - History Compareは4つ目のtabや独自のdiff surfaceを増やさず、Historyのfile tree、filter、Open All Changesを再利用する。比較時に解決したcommit object IDを保持し、branchの移動でpatchを暗黙に差し替えない。patchはcentral surfaceまたはdetached File Preview Windowで開け、before / after previewはcentral diffのactionからcommit-scoped File Preview Windowで開ける
   - Changes は user configuration から外部 command を実行しない。root の認可と表示 scope は ADR 015、Git executable、directory identity、config / index の隔離境界は ADR 014 を正本とする。有効な clean / process filter が必要な repository では、他の操作 feedback がある場合も理由を表示して利用不可にする
-  - Git rootがない正常状態はblankで表現する。Changesは変更が0件でも対象Git rootの見出し・path・0件表示を残し、ファイル一覧の本文だけをblankにする。変更ありから0件への更新後や、変更あり・なしの混在でも同じ表示を維持する。Git repositoryのdiscovery・availability・rejectと、Changes / Historyの取得・diff操作の失敗は理由を持つ実エラーとして扱い、正常blankへ潰さない。File Explorerのroot読込失敗は`role="alert"`で示し、読込中はspinner/statusと区別する
+  - Git rootがない正常状態はblankで表現する。Changesは変更が0件でも対象Git rootの見出し・path・0件表示を残し、ファイル一覧の本文だけをblankにする。変更ありから0件への更新後や、変更あり・なしの混在でも同じ表示を維持する。Git repositoryのdiscovery・availability・rejectと、Changes / Historyの取得・diff操作の失敗は理由を持つ実エラーとして扱い、正常blankへ潰さない
 - 中央 file preview
   - message list だけを置き換え、Action Dock は表示したまま入力、添付、送信を受け付ける
   - 通常File Previewの読込・Reload・Open・Show In Explorer・Copy Fileと相対linkの基準は、Mainが解決した実fileのcanonical absolute pathを使う。Workspace／Additional Directoryの登録・解除は開いたPreviewの利用条件にせず、エージェントの作業範囲も変更しない。Git Changes／History／DiffはSession作業rootの対象範囲を維持する

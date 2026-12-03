@@ -141,7 +141,7 @@ test("File Explorer root revisionはworkspace path変更を検出する", () => 
 // impact = "展開階層と取得待ちを伝え、重複実行を防ぎ、失敗後も診断と回復操作へkeyboardで到達できる"
 // distinction = "型検査では検出できない遅延取得・詳細開閉・focus・再試行のDOM状態を既存のcomponent testで観測する。位置とclipは実描画で確認する"
 // @end-test-value
-/** Files のパスメニューと展開状態を検査し、再取得中も既存ツリーと待機表示を保つ。子フォルダーの失敗はその場で知らせ、Files と Pins の失敗は既存の詳細と再試行で回復できる。 */
+/** フォルダー取得の失敗を空のフォルダーやルートの失敗と区別し、操作位置を保って回復できることを確かめる。 */
 test("SessionFileExplorerPane は path menu対象と既存tree操作をowner単位に保つ", async () => {
   const previousActEnvironment = (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
