@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
-import type {
-  CharacterDetail,
-  CharacterRuntimeSnapshot,
-} from "../../src-shared/character/character-catalog.js";
-import { parseCharacterDefinitionMarkdown } from "../../src-shared/character/character-definition.js";
-import { buildCharacterRuntimePromptSection } from "../../src-shared/character/character-runtime-snapshot.js";
+import type { CharacterDetail } from "../../src-shared/character/character-catalog.js";
+import {
+  parseCharacterDefinitionMarkdown,
+  stripCharacterDefinitionFrontmatter,
+} from "../../src-shared/character/character-definition.js";
 import {
   buildCharacterEditorValidationSummary,
   buildCreateCharacterInputFromDraft,
@@ -49,6 +50,7 @@ import { CharacterAvatar } from "../ui/ui-utils.js";
 import { LoadingIndicator, type ReadStatus } from "../ui/loading-indicator.js";
 import { CharacterEditorReadError } from "./character-editor-read-error.js";
 import { ButtonContent } from "../ui/button-content.js";
+import { markdownComponents } from "../ui/markdown/markdown-components.js";
 
 /** ウィンドウの URL で指定された編集先を返し、ID が空またはウィンドウがなければ新規扱いにする。 */
 function getCharacterEditorCharacterIdFromLocation(): string | null {
@@ -60,24 +62,6 @@ function getCharacterEditorCharacterIdFromLocation(): string | null {
     new URLSearchParams(window.location.search).get("characterId")?.trim() ??
     "";
   return characterId || null;
-}
-
-/** 保存済みのスナップショットを要求せず、現在の下書きから実行時プロンプトのプレビュー用入力を作る。 */
-function buildPreviewRuntimeSnapshot(
-  draft: CharacterEditorDraft,
-): CharacterRuntimeSnapshot {
-  return {
-    characterId: draft.characterId ?? "preview-character",
-    name: draft.name,
-    description: draft.description,
-    iconFilePath: draft.iconFilePath,
-    theme: draft.theme,
-    definitionMarkdown: draft.definitionMarkdown,
-    definitionSha256: "",
-    definitionByteSize: new TextEncoder().encode(draft.definitionMarkdown)
-      .byteLength,
-    snapshotAt: new Date().toISOString(),
-  };
 }
 
 /** カタログと設定の両方が揃った時点で、設定上有効な作成支援用 Provider に絞る。 */
@@ -234,9 +218,8 @@ export default function CharacterEditorApp() {
     [draft.theme.main, draft.theme.sub],
   );
   const runtimePromptPreview = useMemo(
-    () =>
-      buildCharacterRuntimePromptSection(buildPreviewRuntimeSnapshot(draft)),
-    [draft],
+    () => stripCharacterDefinitionFrontmatter(draft.definitionMarkdown),
+    [draft.definitionMarkdown],
   );
 
   useEffect(() => {
@@ -1017,15 +1000,48 @@ export default function CharacterEditorApp() {
                 <strong>{draft.name || "New Character"}</strong>
                 {draft.description ? <p>{draft.description}</p> : null}
               </div>
-              <label className="settings-provider-input character-editor-runtime-preview">
-                <span>Runtime Prompt Preview</span>
-                <textarea
-                  value={runtimePromptPreview}
-                  readOnly
-                  rows={14}
-                  spellCheck={false}
-                />
-              </label>
+              <section
+                aria-labelledby="character-runtime-preview-label"
+                className="settings-provider-input character-editor-runtime-preview"
+              >
+                <span id="character-runtime-preview-label">
+                  Runtime Prompt Preview
+                </span>
+                <div className="message-body rich-text character-editor-runtime-preview-body">
+                  {runtimePromptPreview ? (
+                    <>
+                      <h2 className="message-heading level-1">
+                        Character Definition Snapshot
+                      </h2>
+                      <p className="message-paragraph">
+                        Character: {draft.name.trim() || "Unnamed Character"}
+                        {draft.description.trim() ? (
+                          <>
+                            <br />
+                            Description: {draft.description.trim()}
+                          </>
+                        ) : null}
+                      </p>
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        components={{
+                          ...markdownComponents,
+                          /** リンクは操作を追加せず、ラベルを本文として表示する。 */
+                          a: ({ children }) => <span>{children}</span>,
+                          /** 画像の読み込みはせず、定義にある代替テキストを表示する。 */
+                          img: ({ alt }) => alt,
+                          /** コード例をコピー操作なしで整形する。 */
+                          pre: ({ children }) => (
+                            <pre className="message-code-block">{children}</pre>
+                          ),
+                        }}
+                      >
+                        {runtimePromptPreview}
+                      </ReactMarkdown>
+                    </>
+                  ) : null}
+                </div>
+              </section>
             </section>
           ) : null}
         </main>
