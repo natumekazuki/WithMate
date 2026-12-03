@@ -944,9 +944,7 @@ export function SessionComposerExpanded({
                     onChangeCodexSandboxMode(value as CodexSandboxMode)
                   }
                   disabled={executionControlsDisabled}
-                  locked={
-                    forceTurnAutoRunAndFullAccess && providerId === "codex"
-                  }
+                  locked={forceTurnAutoRunAndFullAccess}
                 />
               ) : null}
             </>

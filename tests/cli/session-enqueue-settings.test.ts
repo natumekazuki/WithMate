@@ -792,6 +792,50 @@ test("children inherit the active parent Turn's permissions before the app overr
   }
 });
 
+/** 実行直前に切り替えた Force が Copilot の Sandbox にだけ効き、元の設定は保存されたままか確かめる。 */
+test("queued turns force Sandbox only for providers that support it", async () => {
+  const f = await fixture("copilot", "opencode");
+  try {
+    const savedSandbox = "workspace-write-network";
+    const copilot = {
+      ...f.parent,
+      providerSandboxMode: savedSandbox,
+    } as const;
+    await f.bundle.stores.session.updateSession(copilot);
+
+    for (const [session, enabled, expectedSandbox] of [
+      [copilot, true, "danger-full-access"],
+      [f.child, true, undefined],
+      [copilot, false, savedSandbox],
+    ] as const) {
+      await f.facade.enqueueSessionTurn(session.id, {
+        clientRequestId: randomUUID(),
+        incarnationId: getSessionIncarnationId(session),
+        submitSource: "composer",
+        userMessage: "Run a queued turn",
+        executionOptions: captureSessionExecutionOptions(session),
+      });
+      await f.bundle.stores.settings.updateSettings({
+        ...f.settings,
+        forceTurnAutoRunAndFullAccess: enabled,
+      });
+      const dispatched = await f.dispatchNext(session);
+      assert.equal(dispatched.result.state, "completed");
+      assert.equal(
+        dispatched.executed[0].input.executionOptions.providerSandboxMode,
+        expectedSandbox,
+      );
+      assert.equal(
+        (await f.bundle.stores.session.getSession(session.id))
+          ?.providerSandboxMode,
+        session.providerSandboxMode,
+      );
+    }
+  } finally {
+    await f.close();
+  }
+});
+
 /** 実際の CLI と MCP の受付は設定を固定せず、実行時に片側でも OFF なら入力を保持して失敗が確定する。 */
 test("orchestration uses the live settings of both parties only when dispatch runs", async () => {
   const f = await fixture("codex", "claude");
