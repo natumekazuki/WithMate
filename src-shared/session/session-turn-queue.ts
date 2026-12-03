@@ -320,7 +320,7 @@ export type SessionTurnQueueStore = {
     owner: SessionTurnQueueOwner,
     id: string,
     expectedTurnId: string | null,
-  ): Promise<SessionTurnQueueReceipt | null>;
+  ): Promise<SessionTurnQueueReceipt>;
   /** 新規ターンとして準備中の受付を実行中へ進め、保存されたターン ID とユーザーメッセージの連番を関連付ける。 */
   markStarted(
     owner: SessionTurnQueueOwner,

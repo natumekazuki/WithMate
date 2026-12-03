@@ -272,16 +272,20 @@ export class SessionTurnQueueStorageV6 {
       targetSnapshot: SessionTurnQueueDisplaySnapshot;
       deniedProviders?: readonly string[];
     },
+    asInput = false,
   ): SessionTurnQueueReceipt | null {
     return this.withOwner(caller, () => {
-      const unclaimed = this.db
-        .prepare(
-          `SELECT id FROM session_turn_queue_v6
+      // 待機中の返却は次の通常 Turn 用。実行中 Turn への配送では、新たに揃った結果だけを拾う。
+      if (!asInput) {
+        const unclaimed = this.db
+          .prepare(
+            `SELECT id FROM session_turn_queue_v6
         WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ?
           AND state = 'queued' AND json_type(accepted_json, '$.origin.subagentResults') = 'array'`,
-        )
-        .all(caller.sessionId, caller.incarnationId) as { id: string }[];
-      for (const { id } of unclaimed) this.releaseUnsentManagedReturn(id);
+          )
+          .all(caller.sessionId, caller.incarnationId) as { id: string }[];
+        for (const { id } of unclaimed) this.releaseUnsentManagedReturn(id);
+      }
       const rows = this.db
         .prepare(
           `
@@ -1200,7 +1204,7 @@ export class SessionTurnQueueStorageV6 {
     owner: SessionTurnQueueOwner,
     id: string,
     expectedTurnId: string | null,
-  ): SessionTurnQueueReceipt | null {
+  ): SessionTurnQueueReceipt {
     return this.withOwner(owner, () => {
       const receipt = this.required(owner, id);
       if (
@@ -1212,10 +1216,6 @@ export class SessionTurnQueueStorageV6 {
             !receipt.captured.origin?.subagentResults))
       )
         throw new Error("The queued input cannot be restored.");
-      if (receipt.captured.origin?.subagentResults) {
-        this.releaseUnsentManagedReturn(id);
-        return null;
-      }
       this.db
         .prepare(
           `UPDATE session_turn_queue_v6 SET state = 'queued', turn_id = NULL, input_turn_id = NULL, dispatched_json = NULL, updated_at = ? WHERE id = ?`,

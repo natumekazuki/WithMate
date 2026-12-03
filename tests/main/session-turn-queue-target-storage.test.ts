@@ -12,7 +12,10 @@ import {
   getSessionIncarnationId,
   type Message,
 } from "../../src-shared/session/session-state.js";
-import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
+import {
+  QueuedInputPreDispatchError,
+  SessionTurnQueueService,
+} from "../../src-electron/session/session-turn-queue-service.js";
 import { assertManagedReturnOrchestrationAllowed } from "../../src-electron/settings/provider-orchestration.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { executionOperationResultSchemas } from "../../src-shared/session/session-execution-read.js";
@@ -146,11 +149,17 @@ test("managed Subagent creation and first input share a receipt and preserve the
 });
 
 /** 受付できるまでは子の結果を固定せず、通常入力の前に一つの入力として取得する。 */
-test("managed results precede ordinary input both after a busy caller and after reopening storage", async (t) => {
-  for (const restart of [false, true]) {
+test("managed results precede ordinary input without resending to the same live Turn", async (t) => {
+  for (const scenario of ["busy", "restart", "steer"] as const) {
+    const restart = scenario === "restart";
+    const steer = scenario === "steer";
     /** キューを再開する場合と実行枠の解放を待つ場合を、同じ永続化条件で比べる。 */
     await t.test(
-      restart ? "reopened queue" : "caller cannot steer",
+      restart
+        ? "restart after claim and before Turn start"
+        : steer
+          ? "the next child completion does not retry to the same live Turn"
+          : "caller cannot steer",
       async () => {
         const f = await fixture();
         let bundle = f.bundle;
@@ -160,7 +169,7 @@ test("managed results precede ordinary input both after a busy caller and after 
           sessionId: f.session.id,
           incarnationId: getSessionIncarnationId(f.session),
         };
-        const input = {
+        const returnInput = {
           provider: f.session.provider,
           workspacePath: f.session.workspacePath,
           attachments: [],
@@ -174,7 +183,8 @@ test("managed results precede ordinary input both after a busy caller and after 
           orchestrationAllowed: false,
         };
         let callerRunning = !restart;
-        let steerAttempts = 0;
+        let nativeTurnId: string | null = steer ? "native-caller" : null;
+        const steerAttempts: SessionTurnQueueReceipt[] = [];
         const dispatched: SessionTurnQueueReceipt[] = [];
         /** 実Workerが取得した順にだけ送出を記録する。 */
         const service = () =>
@@ -182,28 +192,37 @@ test("managed results precede ordinary input both after a busy caller and after 
             store: bundle.stores.queue,
             /** 呼出元の通常実行が解放されるまで、新しい Turn は始めない。 */
             isRunInFlight: () => callerRunning,
-            /** 受付不可の実行中 Turn へ送っていないことを送出境界で確かめる。 */
-            sendInput: async () => {
-              steerAttempts += 1;
+            /** 最初の送達は未送出と確定し、次の送達は ACK が不明になる。 */
+            sendInput: async (receipt) => {
+              steerAttempts.push(receipt);
+              if (steerAttempts.length === 1)
+                throw new QueuedInputPreDispatchError(
+                  new Error("Input was not sent"),
+                );
+              throw new Error("Provider ACK lost");
             },
             managedReturns: {
               /** 新しいキューサービスも保存済みの未返却結果から宛先を復元する。 */
               owners: () => bundle.stores.queue.listManagedReturnCallers(),
-              /** この Provider は実行中に返却を受け付けない。 */
-              inputTurn: async () => null,
+              /** 子の完了で起こされたときにも同じ Turn を返す。 */
+              inputTurn: async () => nativeTurnId,
               /** 現在の参加設定で、実Workerに返却の取得を任せる。 */
-              prepare: (owner) =>
-                bundle.stores.queue.enqueueManagedReturns(owner, input),
+              prepare: (owner, live) =>
+                bundle.stores.queue.enqueueManagedReturns(
+                  owner,
+                  returnInput,
+                  live,
+                ),
             },
             /** 実Workerが選んで固定した内容だけを送出順に記録する。 */
             dispatch: async (receipt) => {
               const results = receipt.dispatched?.origin?.subagentResults;
               if (results) {
                 // 再起動側では、最初の取得直後に変わった設定を次の取得で読み直す。
-                input.deniedProviders = ["opencode"];
+                returnInput.deniedProviders = ["opencode"];
                 assertManagedReturnOrchestrationAllowed(
                   settings,
-                  input.provider,
+                  returnInput.provider,
                   results,
                 );
               }
@@ -213,6 +232,20 @@ test("managed results precede ordinary input both after a busy caller and after 
           });
         let runtime = restart ? null : service();
         try {
+          let callerTurnId: number | undefined;
+          if (steer) {
+            await bundle.stores.session.appendRunningTurnStart({
+              ...caller,
+              expectedMessageCount: 0,
+              updatedAt: "caller-start",
+              userMessage: { role: "user", text: "Parent request" },
+            });
+            callerTurnId = (
+              await bundle.stores.turn.createSessionTurn(
+                f.turn(caller.sessionId),
+              )
+            ).id;
+          }
           const ordinary = await (runtime ?? queue).enqueue(
             caller,
             f.captured("ordinary"),
@@ -301,14 +334,28 @@ test("managed results precede ordinary input both after a busy caller and after 
                 completedAt: new Date(i).toISOString(),
               },
             });
-            if (i !== 2)
+            if (i !== 2 && (!steer || i !== 1))
               expected.push([id, String(turnId), receipt.requestId, phase]);
+            if (restart && i === 0) {
+              const pending = await queue.enqueueManagedReturns(
+                caller,
+                returnInput,
+              );
+              assert.ok(pending);
+              const claimed = await queue.claimNext(caller);
+              assert.equal(claimed?.id, pending.id);
+              assert.equal(claimed?.state, "starting");
+              assert.equal(claimed?.turnId, null);
+              assert.equal(claimed?.userMessageSeq, null);
+            }
             runtime?.wakeManagedReturns(caller);
             await runtime?.waitForPending();
-            assert.deepEqual(
-              (await queue.listActive(caller)).map(({ id }) => id),
-              [ordinary.id],
-            );
+            if (steer && i === 1) nativeTurnId = null;
+            if (scenario === "busy")
+              assert.deepEqual(
+                (await queue.listActive(caller)).map(({ id }) => id),
+                [ordinary.id],
+              );
           }
           assert.deepEqual(await queue.listManagedReturnCallers(), [caller]);
           if (restart) {
@@ -317,11 +364,50 @@ test("managed results precede ordinary input both after a busy caller and after 
             runtime = service();
             await runtime.start();
           } else {
+            if (callerTurnId !== undefined)
+              await bundle.stores.session.appendSessionTerminal({
+                ...caller,
+                expectedMessageCount: 1,
+                metadata: {
+                  status: "idle",
+                  runState: "idle",
+                  threadId: "",
+                  updatedAt: "caller-end",
+                },
+                assistantMessage: {
+                  role: "assistant",
+                  text: "Parent response",
+                },
+                terminalCommit: {
+                  sessionId: caller.sessionId,
+                  turnId: callerTurnId,
+                  phase: "completed",
+                  assistantMessageSeq: 1,
+                  threadId: "",
+                  errorMessage: "",
+                  completedAt: new Date().toISOString(),
+                },
+              });
             callerRunning = false;
             runtime!.wake(caller.sessionId);
           }
           await runtime!.waitForPending();
-          assert.equal(steerAttempts, 0);
+          assert.deepEqual(
+            steerAttempts.map(({ captured }) =>
+              captured.origin?.subagentResults?.map(
+                ({ childSessionId }) => childSessionId,
+              ),
+            ),
+            steer ? [["subagent-0"], ["subagent-1"]] : [],
+          );
+          if (steer) {
+            const unknown = await queue.getReceipt(
+              caller,
+              steerAttempts[1].requestId,
+            );
+            assert.equal(unknown?.state, "interrupted");
+            assert.equal(unknown?.inputTurnId, "native-caller");
+          }
           assert.equal(dispatched.length, 2);
           assert.equal(dispatched[1].id, ordinary.id);
           const delivery = dispatched[0];
@@ -357,17 +443,21 @@ test("managed results precede ordinary input both after a busy caller and after 
             expected,
           );
           assert.equal(results[0].response, "First answer");
-          assert.equal(results[1].error, "Second child failed");
-          assert.equal(results[2].error, "Attachment disappeared before start");
-          const active = await bundle.stores.queue.listActive(caller);
-          assert.equal(active.length, 1);
-          assert.equal(active[0].state, "failed");
+          if (!steer) assert.equal(results[1].error, "Second child failed");
           assert.equal(
-            active[0].captured.origin?.subagentResults?.[0].provider,
+            results.at(-1).error,
+            "Attachment disappeared before start",
+          );
+          const active = await bundle.stores.queue.listActive(caller);
+          assert.equal(active.length, steer ? 2 : 1);
+          const denied = active.find(({ state }) => state === "failed");
+          assert.ok(denied);
+          assert.equal(
+            denied.captured.origin?.subagentResults?.[0].provider,
             "opencode",
           );
           assert.doesNotMatch(
-            active[0].captured.request.userMessage,
+            denied.captured.request.userMessage,
             /Blocked answer/,
           );
           assert.deepEqual(

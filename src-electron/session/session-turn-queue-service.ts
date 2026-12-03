@@ -66,6 +66,7 @@ export type SessionTurnQueueServiceDeps = {
     /** 送出可能な時点で未返却の結果を一件の受付にする。 */
     prepare(
       owner: SessionTurnQueueOwner,
+      asInput?: boolean,
     ): Promise<SessionTurnQueueReceipt | null>;
     /** Turn の開始前に確定した子の結果を配送対象にする。 */
     childSettled?(receipt: SessionTurnQueueReceipt): void;
@@ -493,7 +494,7 @@ export class SessionTurnQueueService {
             throw new Error("The active turn is unavailable.");
           const candidate = receiptId
             ? active.find((entry) => entry.id === receiptId)
-            : await this.deps.managedReturns?.prepare(owner);
+            : await this.deps.managedReturns?.prepare(owner, true);
           if (!candidate || candidate.state !== "queued")
             throw new Error("The queued input is no longer available.");
           if (candidate.captured.retrySource)
@@ -545,7 +546,6 @@ export class SessionTurnQueueService {
                     candidate.id,
                     expectedTurnId,
                     candidate.requestId,
-                    Boolean(candidate.captured.origin?.subagentResults),
                   );
                   if (this.isCurrentOwner(owner)) {
                     this.blocked.delete(owner.sessionId);
@@ -629,14 +629,11 @@ export class SessionTurnQueueService {
                   id,
                   expectedTurnId,
                   receipt.requestId,
-                  Boolean(receipt.captured.origin?.subagentResults),
                 );
                 if (this.isCurrentOwner(owner)) {
                   this.blocked.delete(owner.sessionId);
                   this.lastClaim.delete(owner.sessionId);
-                  if (error instanceof ManagedReturnOrchestrationChangedError)
-                    this.wakeManagedReturns(owner);
-                  else this.wake(owner.sessionId);
+                  this.wake(owner.sessionId);
                 }
               } finally {
                 this.notify(receipt);
@@ -676,8 +673,7 @@ export class SessionTurnQueueService {
     id: string,
     expectedTurnId: string,
     requestId: string,
-    managedReturn = false,
-  ): Promise<SessionTurnQueueReceipt | null> {
+  ): Promise<SessionTurnQueueReceipt> {
     try {
       return await this.deps.store.restoreQueuedInput(
         owner,
@@ -686,7 +682,6 @@ export class SessionTurnQueueService {
       );
     } catch (error) {
       const current = await this.deps.store.getReceipt(owner, requestId);
-      if (!current && managedReturn) return null;
       if (current?.state === "queued") return current;
       if (
         current?.state === "starting" &&

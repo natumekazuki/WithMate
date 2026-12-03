@@ -7524,7 +7524,10 @@ async function getManagedSubagentInputTurn(caller: SessionTurnQueueOwner) {
 }
 
 /** 通常実行または追加入力を取得する時点で揃った分を一つの受付にする。 */
-async function prepareManagedSubagentReturns(caller: SessionTurnQueueOwner) {
+async function prepareManagedSubagentReturns(
+  caller: SessionTurnQueueOwner,
+  asInput?: boolean,
+) {
   const owner = requireActivePersistentStoreOwnerForFactory(
     "Managed Subagent result",
   );
@@ -7534,17 +7537,21 @@ async function prepareManagedSubagentReturns(caller: SessionTurnQueueOwner) {
   const settings = await owner.appSettingsStorage.getSettings();
   assertPersistentStoreOwnerIsActive(owner, "Managed Subagent result");
   return runWithoutRuntimeTurnAdmission(() =>
-    owner.storageWorker!.stores.queue.enqueueManagedReturns(caller, {
-      provider: recipient.provider,
-      workspacePath: recipient.workspacePath,
-      attachments: [],
-      executionOptions: captureSessionExecutionOptions(recipient),
-      targetSnapshot: captureSessionTurnQueueDisplay(recipient),
-      deniedProviders: Object.keys(settings.codingProviderSettings).filter(
-        (provider) =>
-          !getProviderAppSettings(settings, provider).orchestrationAllowed,
-      ),
-    }),
+    owner.storageWorker!.stores.queue.enqueueManagedReturns(
+      caller,
+      {
+        provider: recipient.provider,
+        workspacePath: recipient.workspacePath,
+        attachments: [],
+        executionOptions: captureSessionExecutionOptions(recipient),
+        targetSnapshot: captureSessionTurnQueueDisplay(recipient),
+        deniedProviders: Object.keys(settings.codingProviderSettings).filter(
+          (provider) =>
+            !getProviderAppSettings(settings, provider).orchestrationAllowed,
+        ),
+      },
+      asInput,
+    ),
   );
 }
 
