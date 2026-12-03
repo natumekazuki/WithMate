@@ -282,11 +282,12 @@ export class SessionElicitationService {
           (error: unknown) => {
             pending.sending = false;
             // 届いた可能性がある回答を GUI や Agent から再送できる状態に戻さない。
-            if (
-              pending.expired ||
-              error instanceof QuestionAnswerDeliveryUnknownError
-            )
+            const deliveryUnknown =
+              error instanceof QuestionAnswerDeliveryUnknownError;
+            if (pending.expired || deliveryUnknown)
               pending.settle({ action: "cancel" }, "expired");
+            // GUI には従来どおり送信元のエラーを返す。Agent は送達不明の分類を受け取る。
+            if (!agent && deliveryUnknown) throw error.cause;
             throw error;
           },
         );

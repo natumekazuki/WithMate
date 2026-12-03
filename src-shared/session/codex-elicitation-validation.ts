@@ -12,12 +12,17 @@ function validateField(
   field: LiveElicitationField,
   value: unknown,
   codex: boolean,
+  codexForm: boolean,
 ): string | null {
   const { title } = field;
   const invalid = `Enter a valid answer for ${title}.`;
   if (value === undefined) {
     if (!field.required) return null;
-    if (field.type === "multi-select") return `Select at least 1 ${title}.`;
+    if (!codexForm) {
+      if (field.type === "multi-select") return `Select at least 1 ${title}.`;
+      if (field.type === "select")
+        return field.allowFreeText ? `Enter ${title}.` : `Select ${title}.`;
+    }
     return `${title} is required.`;
   }
 
@@ -53,7 +58,7 @@ function validateField(
       if (field.format === "uri" && !URL.canParse(checked))
         return `Enter a valid URI for ${title}.`;
       if (field.format === "date" && !regexes.date.test(checked))
-        return codex
+        return codexForm
           ? `Enter a valid date (YYYY-MM-DD) for ${title}.`
           : `Enter a valid date for ${title}.`;
       if (
@@ -62,7 +67,7 @@ function validateField(
           checked.toUpperCase(),
         )
       )
-        return codex
+        return codexForm
           ? `Enter ${title} as an ISO date and time with a time zone (Z or +09:00).`
           : `Enter a valid date and time for ${title}.`;
       return null;
@@ -107,6 +112,7 @@ function validateContent(
   fields: readonly LiveElicitationField[],
   content: unknown,
   codex: boolean,
+  codexForm = codex,
 ): string | null {
   const values = content === undefined ? {} : content;
   if (values === null || typeof values !== "object" || Array.isArray(values))
@@ -123,6 +129,7 @@ function validateContent(
       field,
       Object.hasOwn(record, field.name) ? record[field.name] : undefined,
       codex,
+      codexForm,
     );
     if (error) return error;
   }
@@ -142,5 +149,11 @@ export function validateLiveElicitationContent(
   request: LiveElicitationRequest,
   content: unknown,
 ): string | null {
-  return validateContent(request.fields, content, request.provider === "codex");
+  const codex = request.provider === "codex";
+  return validateContent(
+    request.fields,
+    content,
+    codex,
+    codex && request.kind !== "question",
+  );
 }

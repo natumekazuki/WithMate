@@ -1638,10 +1638,9 @@ export class SessionRuntimeService {
       })
       .catch((error: unknown) => {
         if (questionRequestId && dispatched)
-          throw new QuestionAnswerDeliveryUnknownError(
-            "Delivery of the question answer could not be confirmed. Do not resend it.",
-            { cause: error },
-          );
+          throw new QuestionAnswerDeliveryUnknownError(undefined, {
+            cause: error,
+          });
         if (
           restoreQueueOnPreparationFailure &&
           !dispatched &&

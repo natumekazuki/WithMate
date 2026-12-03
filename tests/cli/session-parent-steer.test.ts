@@ -292,7 +292,10 @@ async function fixture(provider = "codex") {
         // Agent Steer の起点は親。本人の直接入力には Agent 来歴を付けない。
         assert.equal(
           saved!.messages.at(-1)!.turnInput!.origin?.actorSessionId,
-          input.userMessage === "User input" ? undefined : parent.id,
+          input.userMessage === "User input" ||
+            input.userMessage === "【質問】\nWhich format?\n【回答】\nGUI"
+            ? undefined
+            : parent.id,
         );
         await hooks.dispatch();
         return { turnId: input.expectedTurnId };
@@ -1053,6 +1056,27 @@ test("live request answers retain the parent and original Codex Turn across GUI 
       "SESSION_LIVE_REQUEST_UNAVAILABLE",
     );
 
+    const guiUnknown = ask("gui-unknown");
+    await assert.rejects(
+      async () =>
+        f.elicitations.resolveLiveElicitation(
+          f.child.id,
+          guiUnknown.request.requestId,
+          guiResponse,
+        ),
+      { message: "ACK lost" },
+    );
+    assert.deepEqual(await guiUnknown.result, { action: "cancel" });
+    assert.throws(
+      () =>
+        f.elicitations.resolveLiveElicitation(
+          f.child.id,
+          guiUnknown.request.requestId,
+          guiResponse,
+        ),
+      /no longer exists/,
+    );
+
     await f.finish();
     assert.deepEqual(await late.result, { action: "cancel" });
     assert.notEqual(await f.start(), turnId);
@@ -1065,7 +1089,7 @@ test("live request answers retain the parent and original Codex Turn across GUI 
       ).code,
       "SESSION_TURN_UNAVAILABLE",
     );
-    assert.equal(f.sent.length, 2);
+    assert.equal(f.sent.length, 3);
   } finally {
     resume.resolve();
     await setImmediate();
