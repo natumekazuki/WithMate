@@ -20,6 +20,7 @@ import { assertManagedReturnOrchestrationAllowed } from "../../src-electron/sett
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { executionOperationResultSchemas } from "../../src-shared/session/session-execution-read.js";
 import type { SessionTurnInput } from "../../src-shared/session/session-turn-state.js";
+import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
 import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
 import type {
   SessionTurnQueueCapturedInput,
@@ -350,6 +351,28 @@ test("managed results precede ordinary input without resending to the same live 
             }
             runtime?.wakeManagedReturns(caller);
             await runtime?.waitForPending();
+            if (i === 0 && callerTurnId !== undefined) {
+              const turnId = String(callerTurnId);
+              const context = await queue.readTurnContext(caller, turnId);
+              const waiting = context.queuedMessages[0];
+              assert.equal(waiting.receiptId, steerAttempts[0].id);
+              assert.equal(waiting.availability, "new-turn-required");
+              await assert.rejects(
+                bundle.stores.session.appendSessionSteer({
+                  ...caller,
+                  expectedMessageCount: 1,
+                  turnId: callerTurnId,
+                  userMessage: { role: "user", text: "Collected result" },
+                  updatedAt: "collection",
+                  queuedInput: {
+                    queueId: waiting.receiptId,
+                    inputTurnId: collectedInputQueueId(turnId),
+                    collection: { unreleasedSourceTurnIds: [] },
+                  },
+                }),
+                /must start a new Turn/,
+              );
+            }
             if (steer && i === 1) nativeTurnId = null;
             if (scenario === "busy")
               assert.deepEqual(

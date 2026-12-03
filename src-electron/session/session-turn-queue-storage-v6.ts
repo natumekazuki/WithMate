@@ -1111,6 +1111,8 @@ export class SessionTurnQueueStorageV6 {
         receipt.inputTurnId === expectedTurnId
       )
         return receipt;
+      if (collectionTurnId && receipt.captured.origin?.subagentResults)
+        throw new Error("Managed Subagent results must start a new Turn.");
       if (
         receipt.state !== "queued" ||
         (collectionTurnId && receipt.captured.retrySource)
