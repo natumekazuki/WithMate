@@ -13,6 +13,7 @@ import {
   type Message,
 } from "../../src-shared/session/session-state.js";
 import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
+import { assertManagedReturnOrchestrationAllowed } from "../../src-electron/settings/provider-orchestration.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { executionOperationResultSchemas } from "../../src-shared/session/session-execution-read.js";
 import type { SessionTurnInput } from "../../src-shared/session/session-turn-state.js";
@@ -23,6 +24,10 @@ import type {
   SessionTurnQueueReceipt,
 } from "../../src-shared/session/session-turn-queue.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
+import {
+  createDefaultAppSettings,
+  DEFAULT_PROVIDER_APP_SETTINGS,
+} from "../../src-shared/settings/provider-settings-state.js";
 
 /** 所属 Main を共用しても作成・追加依頼を実際の呼出元で区別する。 */
 test("managed Subagent creation and first input share a receipt and preserve the exact caller", async () => {
@@ -140,124 +145,242 @@ test("managed Subagent creation and first input share a receipt and preserve the
   }
 });
 
-/** 二つの終端を一つの優先受付にまとめ、子と元依頼の対応や重複防止を保つ。 */
-test("managed Subagent results are batched before ordinary input without requeuing a completed child", async () => {
-  const f = await fixture();
-  const { auxiliary, queue } = f.bundle.stores;
-  const caller = {
-    kind: "main" as const,
-    sessionId: f.session.id,
-    incarnationId: getSessionIncarnationId(f.session),
-  };
-  try {
-    const ordinary = await queue.enqueue(caller, f.captured("ordinary"));
-    const expected = [];
-    for (const [i, phase] of (["completed", "failed"] as const).entries()) {
-      const id = `subagent-${i}`;
-      const input = f.captured(`Task ${i}`);
-      const { child, receipt } = await auxiliary.startManagedSubagent(
-        caller,
-        {
-          ...f.session,
-          id,
-          title: `Child ${i}`,
-          parentSessionId: caller.sessionId,
-          runState: "idle",
-          composerDraft: "",
-          messages: [],
-          displayAfterMessageIndex: null,
-          characterId: undefined,
-          characterRuntimeSnapshot: undefined,
-          createdAt: id,
-        },
-        input,
-      );
-      const childOwner = { sessionId: id, incarnationId: child.createdAt };
-      const target = {
-        auxiliarySessionId: id,
-        parentSessionId: caller.sessionId,
-        createdAt: child.createdAt,
-      };
-      assert.equal((await queue.claimNext(childOwner))?.id, receipt.id);
-      const started = await auxiliary.appendAuxiliaryRunningTurnStart({
-        ...target,
-        expectedMessageCount: 0,
-        updatedAt: "start",
-        userMessage: { role: "user", text: input.request.userMessage },
-        queuedTurn: { queueId: receipt.id, turn: f.turn(id) },
-      });
-      const turnId = started!.queuedTurn!.id;
-      await auxiliary.appendAuxiliaryTerminal({
-        ...target,
-        expectedMessageCount: 1,
-        updatedAt: `end-${i}`,
-        runState: phase === "completed" ? "idle" : "error",
-        threadId: id,
-        preview: "",
-        assistantMessage: {
-          role: "assistant",
-          text: phase === "completed" ? "First answer" : "",
-        },
-        terminalCommit: {
-          sessionId: id,
-          turnId,
-          phase,
-          assistantMessageSeq: 1,
-          threadId: id,
-          errorMessage: phase === "failed" ? "Second child failed" : "",
-          completedAt: `end-${i}`,
-        },
-      });
-      expected.push([id, String(turnId), receipt.requestId, phase]);
-    }
-    assert.deepEqual(await queue.listManagedReturnCallers(), [caller]);
-    const input = {
-      provider: f.session.provider,
-      workspacePath: f.session.workspacePath,
-      attachments: [],
-      executionOptions: captureSessionExecutionOptions(f.session),
-      targetSnapshot: captureSessionTurnQueueDisplay(f.session),
-    };
-    const delivery = await queue.enqueueManagedReturns(caller, input);
-    assert.ok(delivery);
-    assert.equal(
-      delivery.captured.origin?.actorSnapshot?.sessionTitle,
-      "Child 0",
+/** 受付できるまでは子の結果を固定せず、通常入力の前に一つの入力として取得する。 */
+test("managed results precede ordinary input both after a busy caller and after reopening storage", async (t) => {
+  for (const restart of [false, true]) {
+    /** キューを再開する場合と実行枠の解放を待つ場合を、同じ永続化条件で比べる。 */
+    await t.test(
+      restart ? "reopened queue" : "caller cannot steer",
+      async () => {
+        const f = await fixture();
+        let bundle = f.bundle;
+        const { auxiliary, queue } = f.bundle.stores;
+        const caller = {
+          kind: "main" as const,
+          sessionId: f.session.id,
+          incarnationId: getSessionIncarnationId(f.session),
+        };
+        const input = {
+          provider: f.session.provider,
+          workspacePath: f.session.workspacePath,
+          attachments: [],
+          executionOptions: captureSessionExecutionOptions(f.session),
+          targetSnapshot: captureSessionTurnQueueDisplay(f.session),
+          deniedProviders: restart ? [] : ["opencode"],
+        };
+        const settings = createDefaultAppSettings();
+        settings.codingProviderSettings.opencode = {
+          ...DEFAULT_PROVIDER_APP_SETTINGS,
+          orchestrationAllowed: false,
+        };
+        let callerRunning = !restart;
+        let steerAttempts = 0;
+        const dispatched: SessionTurnQueueReceipt[] = [];
+        /** 実Workerが取得した順にだけ送出を記録する。 */
+        const service = () =>
+          new SessionTurnQueueService({
+            store: bundle.stores.queue,
+            /** 呼出元の通常実行が解放されるまで、新しい Turn は始めない。 */
+            isRunInFlight: () => callerRunning,
+            /** 受付不可の実行中 Turn へ送っていないことを送出境界で確かめる。 */
+            sendInput: async () => {
+              steerAttempts += 1;
+            },
+            managedReturns: {
+              /** 新しいキューサービスも保存済みの未返却結果から宛先を復元する。 */
+              owners: () => bundle.stores.queue.listManagedReturnCallers(),
+              /** この Provider は実行中に返却を受け付けない。 */
+              inputTurn: async () => null,
+              /** 現在の参加設定で、実Workerに返却の取得を任せる。 */
+              prepare: (owner) =>
+                bundle.stores.queue.enqueueManagedReturns(owner, input),
+            },
+            /** 実Workerが選んで固定した内容だけを送出順に記録する。 */
+            dispatch: async (receipt) => {
+              const results = receipt.dispatched?.origin?.subagentResults;
+              if (results) {
+                // 再起動側では、最初の取得直後に変わった設定を次の取得で読み直す。
+                input.deniedProviders = ["opencode"];
+                assertManagedReturnOrchestrationAllowed(
+                  settings,
+                  input.provider,
+                  results,
+                );
+              }
+              dispatched.push(receipt);
+              return { state: "completed" };
+            },
+          });
+        let runtime = restart ? null : service();
+        try {
+          const ordinary = await (runtime ?? queue).enqueue(
+            caller,
+            f.captured("ordinary"),
+          );
+          const expected = [];
+          for (const [i, phase] of (
+            ["completed", "failed", "completed", "failed"] as const
+          ).entries()) {
+            const id = `subagent-${i}`;
+            const input = f.captured(`Task ${i}`);
+            if (i === 2) input.provider = "opencode";
+            const { child, receipt } = await auxiliary.startManagedSubagent(
+              caller,
+              {
+                ...f.session,
+                id,
+                provider: input.provider,
+                title: `Child ${i}`,
+                parentSessionId: caller.sessionId,
+                runState: "idle",
+                composerDraft: "",
+                messages: [],
+                displayAfterMessageIndex: null,
+                characterId: undefined,
+                characterRuntimeSnapshot: undefined,
+                createdAt: id,
+              },
+              input,
+            );
+            const childOwner = {
+              sessionId: id,
+              incarnationId: child.createdAt,
+            };
+            const target = {
+              auxiliarySessionId: id,
+              parentSessionId: caller.sessionId,
+              createdAt: child.createdAt,
+            };
+            assert.equal((await queue.claimNext(childOwner))?.id, receipt.id);
+            if (i === 3) {
+              await queue.settle(
+                childOwner,
+                receipt.id,
+                "failed",
+                "Attachment disappeared before start",
+              );
+              expected.push([id, null, receipt.requestId, "failed"]);
+              runtime?.wakeManagedReturns(caller);
+              await runtime?.waitForPending();
+              continue;
+            }
+            const started = await auxiliary.appendAuxiliaryRunningTurnStart({
+              ...target,
+              expectedMessageCount: 0,
+              updatedAt: "start",
+              userMessage: { role: "user", text: input.request.userMessage },
+              queuedTurn: {
+                queueId: receipt.id,
+                turn: { ...f.turn(id), provider: input.provider },
+              },
+            });
+            const turnId = started!.queuedTurn!.id;
+            await auxiliary.appendAuxiliaryTerminal({
+              ...target,
+              expectedMessageCount: 1,
+              updatedAt: `end-${i}`,
+              runState: phase === "completed" ? "idle" : "error",
+              threadId: id,
+              preview: "",
+              assistantMessage: {
+                role: "assistant",
+                text:
+                  i === 2
+                    ? "Blocked answer"
+                    : phase === "completed"
+                      ? "First answer"
+                      : "",
+              },
+              terminalCommit: {
+                sessionId: id,
+                turnId,
+                phase,
+                assistantMessageSeq: 1,
+                threadId: id,
+                errorMessage: phase === "failed" ? "Second child failed" : "",
+                completedAt: new Date(i).toISOString(),
+              },
+            });
+            if (i !== 2)
+              expected.push([id, String(turnId), receipt.requestId, phase]);
+            runtime?.wakeManagedReturns(caller);
+            await runtime?.waitForPending();
+            assert.deepEqual(
+              (await queue.listActive(caller)).map(({ id }) => id),
+              [ordinary.id],
+            );
+          }
+          assert.deepEqual(await queue.listManagedReturnCallers(), [caller]);
+          if (restart) {
+            await bundle.client.close();
+            bundle = createV6StorageWorkerBundle(f.options);
+            runtime = service();
+            await runtime.start();
+          } else {
+            callerRunning = false;
+            runtime!.wake(caller.sessionId);
+          }
+          await runtime!.waitForPending();
+          assert.equal(steerAttempts, 0);
+          assert.equal(dispatched.length, 2);
+          assert.equal(dispatched[1].id, ordinary.id);
+          const delivery = dispatched[0];
+          assert.ok(delivery);
+          assert.equal(
+            delivery.captured.origin?.actorSnapshot?.sessionTitle,
+            "Child 0",
+          );
+          assert.equal(
+            delivery.captured.origin?.targetSnapshot?.sessionTitle,
+            f.session.taskTitle,
+          );
+          const results = JSON.parse(
+            delivery.captured.request.userMessage
+              .split("\n")
+              .slice(1)
+              .join("\n"),
+          );
+          assert.deepEqual(
+            results.map(
+              (result: {
+                childSessionId: string;
+                turnId: string | null;
+                requestId: string;
+                status: string;
+              }) => [
+                result.childSessionId,
+                result.turnId,
+                result.requestId,
+                result.status,
+              ],
+            ),
+            expected,
+          );
+          assert.equal(results[0].response, "First answer");
+          assert.equal(results[1].error, "Second child failed");
+          assert.equal(results[2].error, "Attachment disappeared before start");
+          const active = await bundle.stores.queue.listActive(caller);
+          assert.equal(active.length, 1);
+          assert.equal(active[0].state, "failed");
+          assert.equal(
+            active[0].captured.origin?.subagentResults?.[0].provider,
+            "opencode",
+          );
+          assert.doesNotMatch(
+            active[0].captured.request.userMessage,
+            /Blocked answer/,
+          );
+          assert.deepEqual(
+            await bundle.stores.queue.listManagedReturnCallers(),
+            [],
+          );
+        } finally {
+          await runtime?.close();
+          await bundle.client.close();
+          await rm(f.directory, { recursive: true, force: true });
+        }
+      },
     );
-    assert.equal(
-      delivery.captured.origin?.targetSnapshot?.sessionTitle,
-      f.session.taskTitle,
-    );
-    const results = JSON.parse(
-      delivery.captured.request.userMessage.split("\n").slice(1).join("\n"),
-    );
-    assert.deepEqual(
-      results.map(
-        (result: {
-          childSessionId: string;
-          turnId: string;
-          requestId: string;
-          status: string;
-        }) => [
-          result.childSessionId,
-          result.turnId,
-          result.requestId,
-          result.status,
-        ],
-      ),
-      expected,
-    );
-    assert.equal(results[0].response, "First answer");
-    assert.equal(results[1].error, "Second child failed");
-    assert.deepEqual(
-      (await queue.listActive(caller)).map(({ id }) => id),
-      [delivery.id, ordinary.id],
-    );
-    assert.equal(await queue.enqueueManagedReturns(caller, input), null);
-    assert.deepEqual(await queue.listManagedReturnCallers(), []);
-  } finally {
-    await f.bundle.client.close();
-    await rm(f.directory, { recursive: true, force: true });
   }
 });
 

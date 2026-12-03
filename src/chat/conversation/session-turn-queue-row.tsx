@@ -20,6 +20,7 @@ import {
   useTurnInputRead,
   TurnInputOriginAvatar,
   SessionOriginRoute,
+  ManagedSubagentResultContent,
   type TurnInputReadContext,
 } from "./turn-input-details.js";
 import { ReplyQuote } from "./reply-quote.js";
@@ -314,7 +315,7 @@ export function SessionTurnQueueRow(
           }
         >
           <div className="message-card-content">
-            {isSessionOrigin ? (
+            {isSessionOrigin && !read.managedResults ? (
               <SessionOriginRoute origin={origin} onError={read.setReadError} />
             ) : null}
             {props.receipt.captured.request.replyTo &&
@@ -324,7 +325,17 @@ export function SessionTurnQueueRow(
                 reference={props.receipt.captured.request.replyTo}
               />
             ) : null}
-            {read.coordination && props.inputReadContext ? (
+            {read.managedResults ? (
+              isSessionOrigin && (
+                <ManagedSubagentResultContent
+                  origin={origin}
+                  results={read.managedResults}
+                  resolveImageSource={props.resolveImageSource}
+                  markdownImageContext={props.markdownImageContext}
+                  markdownLinkFileContext={props.markdownImageContext}
+                />
+              )
+            ) : read.coordination && props.inputReadContext ? (
               <>
                 <CoordinationNotice
                   id={read.coordination.id}

@@ -76,6 +76,7 @@ import {
   TurnInputStatus,
   TurnInputOriginAvatar,
   SessionOriginRoute,
+  ManagedSubagentResultContent,
   type TurnInputReadContext,
 } from "./turn-input-details.js";
 import {
@@ -2984,13 +2985,22 @@ export function SessionMessageColumn({
                         const messageSent = isAssistant
                           ? (outgoingRows.get(absoluteIndex) ?? [])
                           : [];
-                        const collapsedPreview = read.coordination
+                        const collapsedPreview = read.managedResults
                           ? projectMessagePlainText(
-                              read.coordination.consultation ?? read.text,
+                              read.managedResults
+                                .map(
+                                  ({ title, response }) =>
+                                    `${title}: ${response ?? ""}`,
+                                )
+                                .join("\n"),
                             )
-                          : read.text === message.text
-                            ? messageCollapseTarget?.preview
-                            : projectMessagePlainText(read.text);
+                          : read.coordination
+                            ? projectMessagePlainText(
+                                read.coordination.consultation ?? read.text,
+                              )
+                            : read.text === message.text
+                              ? messageCollapseTarget?.preview
+                              : projectMessagePlainText(read.text);
                         const displayedRole = isSessionOrigin
                           ? "session-origin"
                           : message.role;
@@ -3062,7 +3072,7 @@ export function SessionMessageColumn({
                               }
                             >
                               <div className="message-card-content">
-                                {displayOrigin ? (
+                                {displayOrigin && !read.managedResults ? (
                                   <SessionOriginRoute
                                     origin={displayOrigin}
                                     onError={read.setReadError}
@@ -3212,8 +3222,27 @@ export function SessionMessageColumn({
                                     }
                                   >
                                     {shouldRenderFullMessage &&
-                                    read.coordination &&
-                                    inputReadContext ? (
+                                    read.managedResults ? (
+                                      displayOrigin && (
+                                        <ManagedSubagentResultContent
+                                          results={read.managedResults}
+                                          origin={displayOrigin}
+                                          displayMode={messageViewMode}
+                                          onOpenPath={onOpenPath}
+                                          resolveImageSource={
+                                            resolveImageSource
+                                          }
+                                          markdownImageContext={
+                                            markdownLinkFileContext
+                                          }
+                                          markdownLinkFileContext={
+                                            markdownLinkFileContext
+                                          }
+                                        />
+                                      )
+                                    ) : shouldRenderFullMessage &&
+                                      read.coordination &&
+                                      inputReadContext ? (
                                       <>
                                         <CoordinationNotice
                                           id={read.coordination.id}

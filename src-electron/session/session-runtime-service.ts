@@ -103,6 +103,8 @@ import {
 } from "./session-elicitation-service.js";
 import {
   assertProviderOrchestrationAllowed,
+  assertManagedReturnOrchestrationAllowed,
+  ManagedReturnOrchestrationChangedError,
   ProviderOrchestrationDeniedError,
 } from "../settings/provider-orchestration.js";
 import type { SessionOrchestrationSource } from "./session-orchestration-source.js";
@@ -1283,7 +1285,13 @@ export class SessionRuntimeService {
     const source = await this.readOrchestrationSource(receipt, captured);
     if (!getProviderAppSettings(settings, session.provider).enabled)
       throw new Error("This provider is disabled in Settings.");
-    if (source.kind === "agent")
+    if (captured.origin?.subagentResults)
+      assertManagedReturnOrchestrationAllowed(
+        settings,
+        session.provider,
+        captured.origin.subagentResults,
+      );
+    else if (source.kind === "agent")
       assertProviderOrchestrationAllowed(
         settings,
         source.provider,
@@ -1530,7 +1538,14 @@ export class SessionRuntimeService {
           const sourceProvider =
             parent?.provider ??
             (source?.kind === "agent" ? source.provider : undefined);
-          if (sourceProvider !== undefined)
+          const managedResults = queued?.dispatched?.origin?.subagentResults;
+          if (managedResults)
+            assertManagedReturnOrchestrationAllowed(
+              settings,
+              session.provider,
+              managedResults,
+            );
+          else if (sourceProvider !== undefined)
             assertProviderOrchestrationAllowed(
               settings,
               sourceProvider,
@@ -2129,7 +2144,13 @@ export class SessionRuntimeService {
         provider.id,
         executionOptions.model,
       );
-      if (source.kind === "agent") {
+      if (queued?.input.origin?.subagentResults) {
+        assertManagedReturnOrchestrationAllowed(
+          currentSettings,
+          session.provider,
+          queued.input.origin.subagentResults,
+        );
+      } else if (source.kind === "agent") {
         // 宛先の種別を問わず、受付時ではなく実行直前に送受信側を一度だけ判定する。
         assertProviderOrchestrationAllowed(
           currentSettings,
@@ -2145,6 +2166,7 @@ export class SessionRuntimeService {
         assertProviderOrchestrationAllowed(currentSettings, session.provider);
       }
     } catch (error) {
+      if (error instanceof ManagedReturnOrchestrationChangedError) throw error;
       if (queued)
         throw new QueuedTurnPreflightError(
           error instanceof Error

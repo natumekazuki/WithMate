@@ -1,21 +1,32 @@
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
 import {
   coordinationDeliveryText,
   readCoordinationNotification,
 } from "../../../src-shared/coordination/coordination-delivery.js";
 import type { Message } from "../../../src-shared/session/session-state.js";
 import {
+  isManagedSubagentDelivery,
   projectRetryInputAuthor,
   type SessionTurnQueueCapturedInput,
   type SessionTurnQueueReceipt,
   type SessionTurnQueueOrigin,
   type SessionSteerOrigin,
 } from "../../../src-shared/session/session-turn-queue.js";
+import {
+  MANAGED_SUBAGENT_RESULT_PREFIX,
+  readManagedSubagentResults,
+} from "../../../src-shared/session/managed-subagent-delivery.js";
 import type { SessionTarget } from "../../../src-shared/session/session-target.js";
 import type { SessionExecutionReadResult } from "../../../src-shared/session/session-execution-window-contract.js";
 import { getWithMateApi } from "../../app/renderer-withmate-api.js";
 import { LoadingIndicator } from "../../ui/loading-indicator.js";
 import { CharacterAvatar } from "../../ui/ui-utils.js";
+import { MessageRichText } from "../../ui/markdown/MessageRichText.js";
 import { approvalModeLabel } from "../../../src-shared/settings/approval-mode.js";
 import { reasoningEffortLabel } from "../../../src-shared/settings/model-catalog.js";
 import { getSandboxOptionsForProvider } from "../../../src-shared/settings/provider-runtime-options.js";
@@ -405,12 +416,25 @@ export function useTurnInputRead(
   const readError =
     currentRead?.error ??
     (routeError?.key === referenceIdentity ? routeError.message : "");
+  // 保存来歴の読取前に配送 JSON を通常の発言として一瞬表示しない。
+  const managedResults =
+    mode === "display" && message.role === "user"
+      ? (readManagedSubagentResults(text, displayOrigin) ??
+        (!origin &&
+        !observed &&
+        context &&
+        statusReference &&
+        text.startsWith(MANAGED_SUBAGENT_RESULT_PREFIX)
+          ? []
+          : null))
+      : null;
   /** 関連セッションを開けなかったエラーを、現在の入力参照に関連付ける。 */
   const setReadError = (message: string) =>
     setRouteError({ key: referenceIdentity, message });
   return {
     input,
     text,
+    managedResults,
     coordination,
     execution,
     observed,
@@ -525,17 +549,27 @@ export function SessionOriginRoute({
   target,
   onError,
   onOpenRecipientThread,
+  managedResult,
 }: {
   origin: SessionTurnQueueOrigin | SessionSteerOrigin;
   target?: SessionTarget;
-  onError: (message: string) => void;
+  onError?: (message: string) => void;
   onOpenRecipientThread?: () => void;
+  managedResult?: {
+    title: string;
+    status: "completed" | "failed" | "canceled";
+  };
 }) {
   const outbound = target !== undefined;
   const snapshot = outbound ? origin.targetSnapshot : origin.actorSnapshot;
   const recipient =
     origin.targetSnapshot?.character.name ?? "Unknown Recipient";
-  const sessionTitle = snapshot?.sessionTitle ?? "Unknown Session";
+  const sessionTitle =
+    managedResult?.title ?? snapshot?.sessionTitle ?? "Unknown Session";
+  const managedSource =
+    !outbound &&
+    origin.operation === "send" &&
+    isManagedSubagentDelivery(origin);
   const route = target
     ? target.kind === "auxiliary"
       ? ([target.mainSessionId, target.sessionId] as const)
@@ -547,6 +581,16 @@ export function SessionOriginRoute({
       : origin.actorSessionId
         ? ([origin.actorSessionId] as const)
         : null;
+  const routeLabel = (
+    <>
+      <span className="related-session-direction">
+        {outbound ? "To" : "From"}
+      </span>
+      <span className="related-session-title">{sessionTitle}</span>
+      {managedResult?.status === "failed" ? <span>Failed</span> : null}
+      {managedResult?.status === "canceled" ? <span>Stopped</span> : null}
+    </>
+  );
   return (
     <div className="session-message-address">
       {outbound && onOpenRecipientThread ? (
@@ -567,30 +611,56 @@ export function SessionOriginRoute({
           @{recipient}
         </span>
       )}
-      <button
-        type="button"
-        className="related-session-route"
-        disabled={!route || !getWithMateApi()?.openSession}
-        title={sessionTitle}
-        aria-label={`${outbound ? "Open Recipient" : "Open Sender"}: ${sessionTitle}`}
-        onClick={() => {
-          if (route)
-            void getWithMateApi()!
-              .openSession(route[0], route[1])
-              .catch((failure) =>
-                onError(
-                  failure instanceof Error
-                    ? failure.message
-                    : "Could not open sender Session.",
-                ),
-              );
-        }}
-      >
-        <span className="related-session-direction" aria-hidden="true">
-          {outbound ? "To" : "From"}
+      {managedSource ? (
+        <span className="related-session-route" title={sessionTitle}>
+          {routeLabel}
         </span>
-        <span className="related-session-title">{sessionTitle}</span>
-      </button>
+      ) : (
+        <button
+          type="button"
+          className="related-session-route"
+          disabled={!route || !getWithMateApi()?.openSession}
+          title={sessionTitle}
+          aria-label={`${outbound ? "Open Recipient" : "Open Sender"}: ${sessionTitle}`}
+          onClick={() => {
+            if (route)
+              void getWithMateApi()!
+                .openSession(route[0], route[1])
+                .catch((failure) =>
+                  onError?.(
+                    failure instanceof Error
+                      ? failure.message
+                      : "Could not open sender Session.",
+                  ),
+                );
+          }}
+        >
+          {routeLabel}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 配送済みの結果を、既存の宛名と本文の形で子ごとに描画する。 */
+export function ManagedSubagentResultContent({
+  results,
+  origin,
+  ...messageContext
+}: Omit<ComponentProps<typeof MessageRichText>, "text"> & {
+  results: NonNullable<ReturnType<typeof readManagedSubagentResults>>;
+  origin: SessionTurnQueueOrigin | SessionSteerOrigin;
+}) {
+  return (
+    <div className="managed-subagent-results">
+      {results.map((result) => (
+        <div key={result.turnId ?? result.requestId}>
+          <SessionOriginRoute origin={origin} managedResult={result} />
+          {result.response ? (
+            <MessageRichText {...messageContext} text={result.response} />
+          ) : null}
+        </div>
+      ))}
     </div>
   );
 }

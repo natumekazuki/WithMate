@@ -6698,7 +6698,7 @@ var origin = object({
 	subagentResults: array(object({
 		childSessionId: id$1,
 		childIncarnationId: id$1,
-		turnId: id$1,
+		turnId: id$1.nullable(),
 		requestId: id$1.nullable(),
 		provider: id$1
 	})).optional(),

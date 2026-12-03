@@ -6,7 +6,10 @@ import type {
   SessionTurnQueueStore,
   SessionTurnQueueOrigin,
 } from "../../src-shared/session/session-turn-queue.js";
-import { ProviderOrchestrationDeniedError } from "../settings/provider-orchestration.js";
+import {
+  ManagedReturnOrchestrationChangedError,
+  ProviderOrchestrationDeniedError,
+} from "../settings/provider-orchestration.js";
 import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
 import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
 import type { ApprovalReviewInputFence } from "./withmate-approval-review.js";
@@ -54,6 +57,19 @@ export type SessionTurnQueueServiceDeps = {
   getCoordinationInputTurnId?(
     receipt: SessionTurnQueueReceipt,
   ): Promise<string | null>;
+  /** 保存済みの子の結果がある所有者と、今の配送先を照合する。 */
+  managedReturns?: {
+    /** 再起動時に未返却の結果がある呼出元を列挙する。 */
+    owners(): Promise<readonly SessionTurnQueueOwner[]>;
+    /** 呼出元が追加入力を受け取れる native Turn を確認する。 */
+    inputTurn(owner: SessionTurnQueueOwner): Promise<string | null>;
+    /** 送出可能な時点で未返却の結果を一件の受付にする。 */
+    prepare(
+      owner: SessionTurnQueueOwner,
+    ): Promise<SessionTurnQueueReceipt | null>;
+    /** Turn の開始前に確定した子の結果を配送対象にする。 */
+    childSettled?(receipt: SessionTurnQueueReceipt): void;
+  };
   /** 予約済みの通常受付を実行し、実際の開始を保存する窓口と停止の接続先を使って終了状態を返す。 */
   dispatch(
     receipt: SessionTurnQueueReceipt,
@@ -103,7 +119,10 @@ export class SessionTurnQueueService {
         await this.deps.store.recoverInterrupted();
         await refreshRecoveredSessions?.();
         const owners = await this.deps.store.listPendingOwners();
-        for (const owner of owners) {
+        const returning = (await this.deps.managedReturns?.owners()) ?? [];
+        for (const owner of new Map(
+          [...owners, ...returning].map((item) => [item.sessionId, item]),
+        ).values()) {
           this.adoptOwner(owner);
           this.notify(owner);
           this.wake(owner.sessionId);
@@ -122,6 +141,10 @@ export class SessionTurnQueueService {
     const admission = this.withLock(owner.sessionId, async () => {
       const available = await this.canClaim(owner);
       await assertAuthorized?.();
+      if (available && !this.claimHeld(owner) && this.deps.managedReturns) {
+        await this.deps.managedReturns.prepare(owner);
+        await assertAuthorized?.();
+      }
       const claim =
         available && !this.claimHeld(owner)
           ? {
@@ -173,6 +196,17 @@ export class SessionTurnQueueService {
         }),
       );
     } else this.wake(receipt.sessionId);
+  }
+
+  /** 受付可能な実行中 Turn にだけ追加入力を試し、そうでなければ通常の取得まで結果を固定しない。 */
+  wakeManagedReturns(owner: SessionTurnQueueOwner): void {
+    if (this.closing || this.closed) return;
+    this.adoptOwner(owner);
+    void this.track(
+      this.sendInput(owner, null, null, true)
+        .then(() => this.wakeManagedReturns(owner))
+        .catch(() => this.wake(owner.sessionId)),
+    );
   }
 
   /** 正本から読んだ受付を回復状態と照合し、再通知せずキューを起こす。 */
@@ -421,12 +455,12 @@ export class SessionTurnQueueService {
   /** 対象と起点を照合して入力権を取得し、ロック外で送出する。失敗時は正本を読み、送出前の失敗と結果不明を区別する。 */
   private sendInput(
     owner: SessionTurnQueueOwner,
-    id: string,
-    expectedTurnId: string,
+    receiptId: string | null,
+    requestedTurnId: string | null,
     coordination: boolean,
   ): Promise<SessionTurnQueueReceipt> {
     this.requireAccepting();
-    if (!expectedTurnId?.trim())
+    if (receiptId && !requestedTurnId?.trim())
       return Promise.reject(new Error("The active turn is required."));
     /** キューの入力権を変更する間だけ審査を止め、プロバイダーの受付は境界の外で待つ。 */
     const withInputWrite = <T>(write: () => Promise<T>) =>
@@ -436,7 +470,7 @@ export class SessionTurnQueueService {
       );
     return this.track(
       (async () => {
-        const receipt = await withInputWrite(async () => {
+        const { receipt, expectedTurnId } = await withInputWrite(async () => {
           this.requireAccepting();
           if (
             coordination &&
@@ -444,12 +478,22 @@ export class SessionTurnQueueService {
               this.edits.has(owner.sessionId))
           )
             throw new Error("The queue is held for recovery or editing.");
-          this.assertNotEditing(owner, id);
+          if (receiptId) this.assertNotEditing(owner, receiptId);
           if (!this.deps.sendInput)
             throw new Error("Queued Session input is unavailable.");
-          const candidate = (await this.deps.store.listActive(owner)).find(
-            (entry) => entry.id === id,
-          );
+          const active = await this.deps.store.listActive(owner);
+          const expectedTurnId = receiptId
+            ? requestedTurnId
+            : active.some(
+                  (entry) => entry.state === "starting" && entry.inputTurnId,
+                )
+              ? null
+              : await this.deps.managedReturns?.inputTurn(owner);
+          if (!expectedTurnId)
+            throw new Error("The active turn is unavailable.");
+          const candidate = receiptId
+            ? active.find((entry) => entry.id === receiptId)
+            : await this.deps.managedReturns?.prepare(owner);
           if (!candidate || candidate.state !== "queued")
             throw new Error("The queued input is no longer available.");
           if (candidate.captured.retrySource)
@@ -469,7 +513,7 @@ export class SessionTurnQueueService {
           try {
             claimed = await this.deps.store.claimForInput(
               owner,
-              id,
+              candidate.id,
               expectedTurnId,
               this.deps.getUnreleasedSourceTurnIds?.(),
             );
@@ -490,7 +534,7 @@ export class SessionTurnQueueService {
                   canonical.state === "starting" &&
                   canonical.sessionId === owner.sessionId &&
                   canonical.incarnationId === owner.incarnationId &&
-                  canonical.id === id &&
+                  canonical.id === candidate.id &&
                   canonical.inputTurnId === expectedTurnId &&
                   canonical.userMessageSeq === null
                 ) {
@@ -498,9 +542,10 @@ export class SessionTurnQueueService {
                   // 応答を受け取れなかった場合は再試行せず、読み取りで結果を確認する。
                   await this.restoreInputClaim(
                     owner,
-                    id,
+                    candidate.id,
                     expectedTurnId,
                     candidate.requestId,
+                    Boolean(candidate.captured.origin?.subagentResults),
                   );
                   if (this.isCurrentOwner(owner)) {
                     this.blocked.delete(owner.sessionId);
@@ -518,8 +563,9 @@ export class SessionTurnQueueService {
           this.adoptOwner(owner);
           this.lastClaim.set(owner.sessionId, claimed);
           this.notify(claimed);
-          return claimed;
+          return { receipt: claimed, expectedTurnId };
         });
+        const id = receipt.id;
         try {
           await this.deps.sendInput!(receipt, expectedTurnId);
           const canonical = await this.deps.store.getReceipt(
@@ -547,7 +593,10 @@ export class SessionTurnQueueService {
               this.notify(canonical);
               return canonical;
             }
-            if (error instanceof ProviderOrchestrationDeniedError) {
+            if (
+              error instanceof ProviderOrchestrationDeniedError &&
+              !(error instanceof ManagedReturnOrchestrationChangedError)
+            ) {
               // 未送出が確定している。元の受付と入力は残し、別 Turn への繰越や再許可による再実行は行わない。
               const settled = await this.deps.store
                 .settle(owner, id, "failed", error.message)
@@ -570,18 +619,24 @@ export class SessionTurnQueueService {
               }
               throw error;
             }
-            if (error instanceof QueuedInputPreDispatchError) {
+            if (
+              error instanceof QueuedInputPreDispatchError ||
+              error instanceof ManagedReturnOrchestrationChangedError
+            ) {
               try {
                 await this.restoreInputClaim(
                   owner,
                   id,
                   expectedTurnId,
                   receipt.requestId,
+                  Boolean(receipt.captured.origin?.subagentResults),
                 );
                 if (this.isCurrentOwner(owner)) {
                   this.blocked.delete(owner.sessionId);
                   this.lastClaim.delete(owner.sessionId);
-                  this.wake(owner.sessionId);
+                  if (error instanceof ManagedReturnOrchestrationChangedError)
+                    this.wakeManagedReturns(owner);
+                  else this.wake(owner.sessionId);
                 }
               } finally {
                 this.notify(receipt);
@@ -621,7 +676,8 @@ export class SessionTurnQueueService {
     id: string,
     expectedTurnId: string,
     requestId: string,
-  ): Promise<SessionTurnQueueReceipt> {
+    managedReturn = false,
+  ): Promise<SessionTurnQueueReceipt | null> {
     try {
       return await this.deps.store.restoreQueuedInput(
         owner,
@@ -630,6 +686,7 @@ export class SessionTurnQueueService {
       );
     } catch (error) {
       const current = await this.deps.store.getReceipt(owner, requestId);
+      if (!current && managedReturn) return null;
       if (current?.state === "queued") return current;
       if (
         current?.state === "starting" &&
@@ -663,6 +720,7 @@ export class SessionTurnQueueService {
         !this.isCurrentOwner(owner)
       )
         return null;
+      await this.deps.managedReturns?.prepare(owner);
       const receipt = await this.deps.store.claimNext(
         owner,
         this.deps.getUnreleasedSourceTurnIds?.(),
@@ -899,6 +957,11 @@ export class SessionTurnQueueService {
           );
     } catch (error) {
       if (!this.isCurrentOwner(receipt)) return;
+      if (error instanceof ManagedReturnOrchestrationChangedError) {
+        await this.deps.store.restoreQueuedInput(receipt, receipt.id, null);
+        this.notify(receipt);
+        return;
+      }
       this.blocked.add(sessionId);
       // 並行するキュー経由の Steer が lastClaim を置き換えている可能性がある。
       // 通常の送出から戻った後は、その送出自体の受付レコードを照合し、Steer 入力とは区別する。
@@ -918,8 +981,9 @@ export class SessionTurnQueueService {
       return;
     }
     if (!this.isCurrentOwner(receipt)) return;
+    let settled: SessionTurnQueueReceipt;
     try {
-      await this.deps.store.settle(
+      settled = await this.deps.store.settle(
         receipt,
         receipt.id,
         result.state,
@@ -941,9 +1005,13 @@ export class SessionTurnQueueService {
         !isConfirmedTerminal(current)
       )
         return;
+      settled = current;
       this.blocked.delete(sessionId);
     }
-    if (this.isCurrentOwner(receipt)) this.notify(receipt);
+    if (this.isCurrentOwner(receipt)) {
+      if (!settled.turnId) this.deps.managedReturns?.childSettled?.(settled);
+      this.notify(settled);
+    }
   }
 
   /** 終了準備に入った後、新しい操作を受け付けない。 */

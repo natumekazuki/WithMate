@@ -75,7 +75,7 @@ export type SessionTurnQueueOrigin = {
   subagentResults?: Array<{
     childSessionId: string;
     childIncarnationId: string;
-    turnId: string;
+    turnId: string | null;
     requestId: string | null;
     provider: string;
   }>;
@@ -319,8 +319,8 @@ export type SessionTurnQueueStore = {
   restoreQueuedInput(
     owner: SessionTurnQueueOwner,
     id: string,
-    expectedTurnId: string,
-  ): Promise<SessionTurnQueueReceipt>;
+    expectedTurnId: string | null,
+  ): Promise<SessionTurnQueueReceipt | null>;
   /** 新規ターンとして準備中の受付を実行中へ進め、保存されたターン ID とユーザーメッセージの連番を関連付ける。 */
   markStarted(
     owner: SessionTurnQueueOwner,

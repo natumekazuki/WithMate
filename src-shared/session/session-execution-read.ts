@@ -246,7 +246,7 @@ const origin = z.object({
       z.object({
         childSessionId: id,
         childIncarnationId: id,
-        turnId: id,
+        turnId: id.nullable(),
         requestId: id.nullable(),
         provider: id,
       }),

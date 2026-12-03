@@ -41,6 +41,7 @@ import {
   captureSessionTurnQueueDisplay,
   isManagedSubagentDelivery,
   type SessionTurnQueueCapturedInput,
+  type SessionTurnQueueOwner,
   type SessionTurnQueueReceipt,
   type SessionTurnQueueOrigin,
   type SessionSteerOrigin,
@@ -5251,15 +5252,6 @@ async function readQueuedOrchestrationSource(
     "Orchestration source",
   );
   const stores = owner.storageWorker!.stores;
-  if (input.origin?.subagentResults) {
-    const settings = await owner.appSettingsStorage.getSettings();
-    for (const result of input.origin.subagentResults)
-      assertProviderOrchestrationAllowed(
-        settings,
-        result.provider,
-        input.provider,
-      );
-  }
   const source = await resolveSessionOrchestrationSource(input, {
     readProvider: readOrchestrationProvider,
     /** GUI 配送を確定した利用者ではなく、元の相談の起票者を取得する。 */
@@ -5361,6 +5353,18 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
     sessionTurnQueueService = new SessionTurnQueueService({
       store,
       approvalReviewInputs,
+      managedReturns: {
+        /** 再起動前に確定した結果を持つ呼出元を読む。 */
+        owners: () => store.listManagedReturnCallers(),
+        prepare: prepareManagedSubagentReturns,
+        inputTurn: getManagedSubagentInputTurn,
+        /** Turn が作られなかった子の受付終端も実呼出元へ知らせる。 */
+        childSettled: (receipt) => {
+          void wakeManagedSubagentCaller(receipt.sessionId).catch(
+            logManagedSubagentReturnFailure,
+          );
+        },
+      },
       /** 送信先をまだ解放していない通常ランタイムのターン ID を返す。 */
       getUnreleasedSourceTurnIds: () =>
         sessionRuntimeService?.getUnreleasedTurnIds() ?? [],
@@ -5422,19 +5426,7 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
         )
           return null;
         if (isManagedSubagentDelivery(receipt.captured.origin)) {
-          const { runtime } = await resolveQueueSessionRuntime(
-            receipt.sessionId,
-          );
-          const session = await getQueueRuntimeSession(receipt.sessionId);
-          assertPersistentStoreOwnerIsActive(owner, "Managed Subagent result");
-          const turnId = getLiveSessionRun(receipt.sessionId)?.turnId;
-          return session &&
-            getSessionIncarnationId(session) === receipt.incarnationId &&
-            supportsSessionSteer(session.provider) &&
-            turnId &&
-            runtime.canAnswerSessionQuestion(receipt.sessionId, turnId)
-            ? turnId
-            : null;
+          return getManagedSubagentInputTurn(receipt);
         }
         const kind = receipt.captured.coordination?.targetKind;
         if (!kind) return null;
@@ -6099,7 +6091,7 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
             );
           await verifySourceDisplays(session, String(commit.turnId));
           sessionResultReadService.recordResult(commit);
-          void queueManagedSubagentReturnForChild(session.id).catch(
+          void wakeManagedSubagentCaller(session.id).catch(
             logManagedSubagentReturnFailure,
           );
           return persisted;
@@ -7492,16 +7484,10 @@ async function recoverInterruptedSessions(
     mainStoreContext.setSessions(sessionSummariesToSessions(summaries));
     await beforeDispatch?.();
   });
-  for (const caller of await owner.storageWorker.stores.queue.listManagedReturnCallers())
-    await queueManagedSubagentReturn(caller).catch(
-      logManagedSubagentReturnFailure,
-    );
 }
 
-/** 終端の保存後にだけ、子の実呼出元を取得して未配送分をまとめる。 */
-async function queueManagedSubagentReturnForChild(
-  sessionId: string,
-): Promise<void> {
+/** 終端を保存した子の実呼出元だけに配送を再確認させる。 */
+async function wakeManagedSubagentCaller(sessionId: string): Promise<void> {
   const owner = requireActivePersistentStoreOwnerForFactory(
     "Managed Subagent result",
   );
@@ -7510,32 +7496,56 @@ async function queueManagedSubagentReturnForChild(
       sessionId,
     );
   assertPersistentStoreOwnerIsActive(owner, "Managed Subagent result");
-  if (caller) await queueManagedSubagentReturn(caller);
+  if (caller)
+    runWithoutRuntimeTurnAdmission(() =>
+      requireMainSessionTurnQueueService().wakeManagedReturns(caller),
+    );
 }
 
-/** 保存済みの実呼出元へ結果を送る。受付が作られた後は同じ子Turnを再び集めない。 */
-async function queueManagedSubagentReturn(
-  caller: SessionTarget,
-): Promise<void> {
+/** 実際に追加入力を受け付けている実呼出元の native Turn を確認する。 */
+async function getManagedSubagentInputTurn(caller: SessionTurnQueueOwner) {
+  if (
+    databaseMaintenanceRequested ||
+    requireSessionWindowBridge().isQuitPending()
+  )
+    return null;
+  const session = await getQueueRuntimeSession(caller.sessionId);
+  if (
+    !session ||
+    getSessionIncarnationId(session) !== caller.incarnationId ||
+    !supportsSessionSteer(session.provider)
+  )
+    return null;
+  const { runtime } = await resolveQueueSessionRuntime(caller.sessionId);
+  const turnId = getLiveSessionRun(caller.sessionId)?.turnId;
+  return turnId && runtime.canAnswerSessionQuestion(caller.sessionId, turnId)
+    ? turnId
+    : null;
+}
+
+/** 通常実行または追加入力を取得する時点で揃った分を一つの受付にする。 */
+async function prepareManagedSubagentReturns(caller: SessionTurnQueueOwner) {
   const owner = requireActivePersistentStoreOwnerForFactory(
     "Managed Subagent result",
   );
   const recipient = await getQueueRuntimeSession(caller.sessionId);
   if (!recipient || getSessionIncarnationId(recipient) !== caller.incarnationId)
-    return;
+    return null;
+  const settings = await owner.appSettingsStorage.getSettings();
   assertPersistentStoreOwnerIsActive(owner, "Managed Subagent result");
-  const queue = requireMainSessionTurnQueueService();
-  const receipt = await owner.storageWorker!.stores.queue.enqueueManagedReturns(
-    caller,
-    {
+  return runWithoutRuntimeTurnAdmission(() =>
+    owner.storageWorker!.stores.queue.enqueueManagedReturns(caller, {
       provider: recipient.provider,
       workspacePath: recipient.workspacePath,
       attachments: [],
       executionOptions: captureSessionExecutionOptions(recipient),
       targetSnapshot: captureSessionTurnQueueDisplay(recipient),
-    },
+      deniedProviders: Object.keys(settings.codingProviderSettings).filter(
+        (provider) =>
+          !getProviderAppSettings(settings, provider).orchestrationAllowed,
+      ),
+    }),
   );
-  if (receipt) queue.acceptCommittedReceipt(receipt);
 }
 
 /** 子の要求本文を保存通知へ複製せず、元の #990 操作へ案内する。 */

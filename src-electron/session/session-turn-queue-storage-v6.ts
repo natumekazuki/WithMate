@@ -22,6 +22,7 @@ import { normalizeSessionTurnClientRequestId } from "../../src-shared/session/ru
 import { applyTurnPermissionOverride } from "../../src-shared/session/session-execution-options.js";
 import { readForceTurnAutoRunAndFullAccess } from "../app/app-settings-storage.js";
 import { isManagedSubagentDelivery } from "../../src-shared/session/session-turn-queue.js";
+import { MANAGED_SUBAGENT_RESULT_PREFIX } from "../../src-shared/session/managed-subagent-delivery.js";
 import type {
   SessionTurnQueueAdmission,
   SessionTurnQueueCapturedInput,
@@ -191,6 +192,37 @@ function auxiliaryDispatch(
   };
 }
 
+const unreturnedManagedResults = `
+  SELECT caller.caller_json, a.id AS child_id, t.id AS turn_id, t.provider_id, t.phase,
+    t.error_summary, t.completed_at AS finished_at,
+    json_extract(m.body, '$.text') AS text,
+    (SELECT q.request_id FROM session_turn_queue_v6 q WHERE q.auxiliary_session_id = a.id
+      AND q.incarnation_id = a.created_at AND q.turn_id = CAST(t.id AS TEXT)
+      AND q.input_turn_id IS NULL LIMIT 1) AS request_id
+  FROM managed_subagent_callers caller
+  JOIN auxiliary_sessions a ON a.id = caller.child_session_id
+  JOIN session_turns_v6 t ON t.auxiliary_session_id = a.id
+  LEFT JOIN auxiliary_session_messages m ON m.auxiliary_session_id = a.id AND m.seq = t.assistant_message_seq
+  WHERE t.phase IN ('completed','failed','canceled') AND t.completed_at IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM managed_subagent_returns r WHERE r.child_turn_id = t.id)
+  UNION ALL
+  SELECT caller.caller_json, a.id, NULL, a.provider_id, q.state, q.reason, q.updated_at, NULL, q.request_id
+  FROM managed_subagent_callers caller
+  JOIN auxiliary_sessions a ON a.id = caller.child_session_id
+  JOIN session_turn_queue_v6 q ON q.auxiliary_session_id = a.id AND q.incarnation_id = a.created_at
+  WHERE q.state IN ('failed','canceled') AND q.turn_id IS NULL AND q.input_turn_id IS NULL
+    AND q.user_message_seq IS NULL
+    AND NOT EXISTS (
+      SELECT 1 FROM session_turn_queue_v6 returned,
+        json_each(returned.accepted_json, '$.origin.subagentResults') source
+      WHERE COALESCE(returned.auxiliary_session_id, returned.session_id) = json_extract(caller.caller_json, '$.sessionId')
+        AND returned.incarnation_id = json_extract(caller.caller_json, '$.incarnationId')
+        AND json_extract(source.value, '$.childSessionId') = a.id
+        AND json_extract(source.value, '$.childIncarnationId') = a.created_at
+        AND json_extract(source.value, '$.requestId') = q.request_id
+        AND json_type(source.value, '$.turnId') = 'null'
+    )`;
+
 /** 指定所有者の受付・取得・送出権・回復を SQLite のトランザクションで管理する。 */
 export class SessionTurnQueueStorageV6 {
   private readonly db: DatabaseSync;
@@ -223,11 +255,7 @@ export class SessionTurnQueueStorageV6 {
     const rows = this.db
       .prepare(
         `
-      SELECT DISTINCT caller.caller_json
-      FROM managed_subagent_callers caller
-      JOIN session_turns_v6 t ON t.auxiliary_session_id = caller.child_session_id
-      WHERE t.phase IN ('completed','failed','canceled') AND t.completed_at IS NOT NULL
-        AND NOT EXISTS (SELECT 1 FROM managed_subagent_returns r WHERE r.child_turn_id = t.id)
+      SELECT DISTINCT caller_json FROM (${unreturnedManagedResults})
     `,
       )
       .all() as Array<{ caller_json: string }>;
@@ -238,104 +266,142 @@ export class SessionTurnQueueStorageV6 {
 
   /** この処理の時点で揃った結果だけを、受付と同じトランザクションで結び付ける。 */
   enqueueManagedReturns(
-    caller: SessionTarget,
+    caller: SessionTurnQueueOwner,
     input: Omit<SessionTurnQueueCapturedInput, "request" | "origin"> & {
       executionOptions: SessionTurnQueueCapturedInput["request"]["executionOptions"];
       targetSnapshot: SessionTurnQueueDisplaySnapshot;
+      deniedProviders?: readonly string[];
     },
   ): SessionTurnQueueReceipt | null {
     return this.withOwner(caller, () => {
+      const unclaimed = this.db
+        .prepare(
+          `SELECT id FROM session_turn_queue_v6
+        WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ?
+          AND state = 'queued' AND json_type(accepted_json, '$.origin.subagentResults') = 'array'`,
+        )
+        .all(caller.sessionId, caller.incarnationId) as { id: string }[];
+      for (const { id } of unclaimed) this.releaseUnsentManagedReturn(id);
       const rows = this.db
         .prepare(
           `
-        SELECT a.id AS child_id, a.created_at, a.title, t.id AS turn_id, t.provider_id, t.phase, t.error_summary,
+        SELECT r.*, a.created_at, a.title, a.parent_session_id,
           a.character_id, a.character_icon_path,
           ${AUXILIARY_PUBLIC_CHARACTER_NAME} AS character_name,
-          ${AUXILIARY_PUBLIC_CHARACTER_DESCRIPTION} AS character_description,
-          json_extract(m.body, '$.text') AS text,
-          (SELECT q.request_id FROM session_turn_queue_v6 q WHERE q.auxiliary_session_id = a.id
-            AND q.incarnation_id = a.created_at AND q.turn_id = CAST(t.id AS TEXT)
-            AND q.input_turn_id IS NULL LIMIT 1) AS request_id
-        FROM managed_subagent_callers caller
-        JOIN auxiliary_sessions a ON a.id = caller.child_session_id
-        JOIN session_turns_v6 t ON t.auxiliary_session_id = a.id
-        LEFT JOIN auxiliary_session_messages m ON m.auxiliary_session_id = a.id AND m.seq = t.assistant_message_seq
-        WHERE caller.caller_json = ? AND t.phase IN ('completed','failed','canceled')
-          AND t.completed_at IS NOT NULL
-          AND NOT EXISTS (SELECT 1 FROM managed_subagent_returns r WHERE r.child_turn_id = t.id)
-        ORDER BY t.completed_at, t.id
+          ${AUXILIARY_PUBLIC_CHARACTER_DESCRIPTION} AS character_description
+        FROM (${unreturnedManagedResults}) r
+        JOIN auxiliary_sessions a ON a.id = r.child_id
+        WHERE json_extract(r.caller_json, '$.sessionId') = ? AND json_extract(r.caller_json, '$.incarnationId') = ?
+        ORDER BY r.finished_at, r.turn_id, r.request_id
       `,
         )
-        .all(JSON.stringify(sessionTargetSchema.parse(caller))) as Array<{
+        .all(caller.sessionId, caller.incarnationId) as Array<{
         child_id: string;
         created_at: string;
         title: string;
+        parent_session_id: string;
         character_id: string | null;
         character_icon_path: string;
         character_name: string | null;
         character_description: string | null;
-        turn_id: number;
+        turn_id: number | null;
         provider_id: string;
         phase: string;
-        error_summary: string;
+        error_summary: string | null;
         text: string | null;
         request_id: string | null;
       }>;
-      const first = rows[0];
-      if (!first) return null;
-      const { executionOptions, targetSnapshot, ...captured } = input;
-      const subagentResults = rows.map((row) => ({
-        childSessionId: row.child_id,
-        childIncarnationId: row.created_at,
-        turnId: String(row.turn_id),
-        requestId: row.request_id,
-        provider: row.provider_id,
-      }));
-      const results = rows.map((row, index) => ({
-        ...subagentResults[index],
-        title: row.title,
-        status: row.phase,
-        response: row.text,
-        ...(row.error_summary ? { error: row.error_summary } : {}),
-      }));
-      const receipt = this.enqueue(caller, {
-        ...captured,
-        request: {
-          clientRequestId: randomUUID(),
-          submitSource: "composer",
-          userMessage: `WithMate managed Subagent results (not a user request):\n${JSON.stringify(results, null, 2)}`,
-          executionOptions,
-        },
-        origin: {
-          kind: "session",
-          operation: "send",
-          actorKind: "auxiliary",
-          actorSessionId: first.child_id,
-          actorIncarnationId: first.created_at,
-          actorTurnId: String(first.turn_id),
-          actorMainSessionId:
-            caller.kind === "main" ? caller.sessionId : caller.mainSessionId,
-          actorSnapshot: {
-            sessionTitle: first.title,
-            character: {
-              id: first.character_id ?? "",
-              name: first.character_name ?? "",
-              iconPath: first.character_icon_path,
-              description: first.character_description ?? "",
-            },
+      const {
+        executionOptions,
+        targetSnapshot,
+        deniedProviders = [],
+        ...captured
+      } = input;
+      /** 参加できない結果は送出せず、元の結果を公開しない失敗受付として確定する。 */
+      const capture = (batch: typeof rows, denied?: string) => {
+        const first = batch[0];
+        if (!first) return null;
+        const subagentResults = batch.map((row) => ({
+          childSessionId: row.child_id,
+          childIncarnationId: row.created_at,
+          turnId: row.turn_id === null ? null : String(row.turn_id),
+          requestId: row.request_id,
+          provider: row.provider_id,
+        }));
+        const results = batch.map((row, index) => ({
+          ...subagentResults[index],
+          title: row.title,
+          status: row.phase,
+          response: denied ? null : row.text,
+          ...(!denied && row.error_summary ? { error: row.error_summary } : {}),
+        }));
+        const receipt = this.enqueue(caller, {
+          ...captured,
+          request: {
+            clientRequestId: randomUUID(),
+            submitSource: "composer",
+            userMessage:
+              MANAGED_SUBAGENT_RESULT_PREFIX + JSON.stringify(results, null, 2),
+            executionOptions,
           },
-          targetSessionId: caller.sessionId,
-          targetIncarnationId: caller.incarnationId,
-          targetSnapshot,
-          subagentResults,
-        },
-      });
-      const link = this.db.prepare(
-        "INSERT INTO managed_subagent_returns (child_turn_id, receipt_id) VALUES (?, ?)",
+          origin: {
+            kind: "session",
+            operation: "send",
+            actorKind: "auxiliary",
+            actorSessionId: first.child_id,
+            actorIncarnationId: first.created_at,
+            ...(first.turn_id === null
+              ? {}
+              : { actorTurnId: String(first.turn_id) }),
+            actorMainSessionId: first.parent_session_id,
+            actorSnapshot: {
+              sessionTitle: first.title,
+              character: {
+                id: first.character_id ?? "",
+                name: first.character_name ?? "",
+                iconPath: first.character_icon_path,
+                description: first.character_description ?? "",
+              },
+            },
+            targetSessionId: caller.sessionId,
+            targetIncarnationId: caller.incarnationId,
+            targetSnapshot,
+            subagentResults,
+          },
+        });
+        const link = this.db.prepare(
+          "INSERT INTO managed_subagent_returns (child_turn_id, receipt_id) VALUES (?, ?)",
+        );
+        for (const row of batch) {
+          if (row.turn_id !== null) link.run(row.turn_id, receipt.id);
+        }
+        if (!denied) return receipt;
+        this.db
+          .prepare(
+            `UPDATE session_turn_queue_v6 SET state = 'failed', reason = ? WHERE id = ?`,
+          )
+          .run(`Orchestration is off for ${denied}.`, receipt.id);
+        return null;
+      };
+      if (deniedProviders.includes(input.provider))
+        return capture(rows, input.provider);
+      for (const provider of new Set(deniedProviders))
+        capture(
+          rows.filter((row) => row.provider_id === provider),
+          provider,
+        );
+      return capture(
+        rows.filter((row) => !deniedProviders.includes(row.provider_id)),
       );
-      for (const row of rows) link.run(row.turn_id, receipt.id);
-      return receipt;
     });
+  }
+
+  /** 送出なしが確定した内部受付を解放し、返却元の確定結果は次回の配送に残す。 */
+  private releaseUnsentManagedReturn(id: string): void {
+    this.db
+      .prepare("DELETE FROM managed_subagent_returns WHERE receipt_id = ?")
+      .run(id);
+    this.db.prepare("DELETE FROM session_turn_queue_v6 WHERE id = ?").run(id);
   }
 
   /** 受付を正規化し、同じ要求キーの再送は内容一致時だけ再利用する。新規受付と必要なドラフト消費・送出権取得をまとめて行う。 */
@@ -1133,16 +1199,23 @@ export class SessionTurnQueueStorageV6 {
   restoreQueuedInput(
     owner: SessionTurnQueueOwner,
     id: string,
-    expectedTurnId: string,
-  ): SessionTurnQueueReceipt {
+    expectedTurnId: string | null,
+  ): SessionTurnQueueReceipt | null {
     return this.withOwner(owner, () => {
       const receipt = this.required(owner, id);
       if (
         receipt.state !== "starting" ||
         receipt.inputTurnId !== expectedTurnId ||
-        receipt.userMessageSeq !== null
+        receipt.userMessageSeq !== null ||
+        (!expectedTurnId &&
+          (receipt.turnId !== null ||
+            !receipt.captured.origin?.subagentResults))
       )
         throw new Error("The queued input cannot be restored.");
+      if (receipt.captured.origin?.subagentResults) {
+        this.releaseUnsentManagedReturn(id);
+        return null;
+      }
       this.db
         .prepare(
           `UPDATE session_turn_queue_v6 SET state = 'queued', turn_id = NULL, input_turn_id = NULL, dispatched_json = NULL, updated_at = ? WHERE id = ?`,
