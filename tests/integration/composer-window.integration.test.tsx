@@ -1644,7 +1644,7 @@ test("Session WindowはForceを保存値とは別にMainとAuxiliaryのComposer�
         new dom.window.Event("change", { bubbles: true }),
       );
     });
-    assert.deepEqual(saves, []);
+    assert.equal(saves.length, 0);
     await act(async () =>
       notifySettings({ ...settings, forceTurnAutoRunAndFullAccess: false }),
     );
