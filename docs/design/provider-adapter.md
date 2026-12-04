@@ -249,26 +249,13 @@ GUI・MCP・CLIでは `Auto Run / Auto Review / User / Safety Focused` の同じ
 
 Safety Focusedは承認不要の読取・nativeで既に許可された操作を止めず、実際に承認を求められれば読取／書込／shell等の種類にかかわらず拒否する。手動確認や自動審査は起動しない。一般の質問やその他の入力は承認と区別する。Copilot SDKの通常のpermission分類と、`promptRequest` や本人必須を示すmanaged／Assisted判定を区別する。Assisted通知の存在だけでは実確認ではなく、MCPの自己申告で実確認を許可しない。
 
-Copilot／OpenCodeのAuto Reviewでは、委譲可能な承認要求を設定した審査Providerへ渡す。有効な `ask_user` の先頭だけを共通UIに公開して本人に確認する。委譲できない、審査先が未構成または利用不能、審査結果が得られない場合は手動に切り替えず不許可にする。選択は書き換えない。Codex／Claudeのネイティブ審査と通常の手動モードはこの扱いの対象外。Copilot／OpenCodeの明示UserとAuto Reviewには `withMateReviewerExplicit` を添えて保存し、未指定の旧値を明示Userとみなさない。通常の子Sessionは呼出元の明示Reviewerを継承する。Speed・Sandbox・Reviewerの実効性は別々に検証する。
+Copilot／OpenCodeのAuto Reviewでは、委譲可能な承認要求を設定した審査Providerへ渡す。有効な `ask_user` の先頭だけを共通UIに公開して本人に確認する。委譲できない、審査先が未構成または利用不能、審査結果が得られない場合は手動に切り替えず不許可にする。選択は書き換えない。Codex／Claudeのネイティブ審査と通常の手動モードはこの扱いの対象外。Copilot／OpenCodeの明示UserとAuto Reviewには `withMateReviewerExplicit` を添えて保存し、未指定の旧値を明示Userとみなさない。Speed・Sandbox・Reviewerの実効性は別々に検証する。
 
 既存の `untrusted` は従来の制限のまま（Codexのnative untrusted、Copilotのread-only分類）。新しい `safety-focused` に自動変換しない。Claudeの保存済み `accept-edits / dont-ask / plan` は対応する `acceptEdits / dontAsk / plan` を維持し、新規選択肢には出さない。旧 `allow-all / safety / provider-controlled` の読取時正規化と、保存履歴・捕捉済み受付、新規の初期値は変更しない。Claudeで使用中のnative permission modeが要求と異なる場合は失敗を通知する。
 
 ### 子Sessionへの承認設定の継承
 
-新規の通常子（MCP／CLIの `create_child`）は、親の保存値や作成引数ではなく、呼出元の実行中Turnに捕捉された方針を使う。同一Providerの子には従来のApproval・Reviewer・Sandbox値を引き継ぐ。異なるProviderの子には、明示された4択の**承認要求への応答方針**を渡し、上表の宛先adapterで実行する。Codex・Claude・Copilot・OpenCode間の全12方向で同じ規則を使う。
-
-| 呼出元Turnの設定・条件                                                             | 新規の異種子                                                                                                                                                                 |
-| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Auto Run／Safety Focused                                                           | それぞれ同じ方針を保存する。通常の実行や実承認は宛先のnativeルールに従い、権限を追加しない。                                                                                 |
-| 明示User／Auto Review                                                              | Codex・Claudeならnative User／Auto Review。Copilot・OpenCodeなら明示マーカー付きで手動／WithMate仲介。仲介で審査できない場合は不許可にし、保存値は変えない。                 |
-| 旧Copilot・OpenCodeの `on-request` でReviewer未指定                                | 共通SettingsのOn/Offにかかわらず、Codex・Claudeの子は従来どおりnative User、仲介対応の子は未指定のまま。親を明示Userに変換しない。                                           |
-| Sandbox                                                                            | 制限付きの選択は異種の子に引き継がず、作成を拒否する。制限の指定がない場合も、非CodexからCodexへは従来どおり `read-only` で開始する。                                        |
-| Copilotの選択済みCustom Agent                                                      | 捕捉した `customAgentName` が空白以外を含む場合、ツール制限を宛先で維持できるか確認できないため拒否する。名前から制限を推定せず、作成時の再探索・同名Agentへの置換はしない。 |
-| Provider固有の旧Approval（`untrusted`、Claudeの `accept-edits / dont-ask / plan`） | 共通方針に置き換えず拒否する。                                                                                                                                               |
-
-子の初期値は、作成元の Turn にアプリ共通の権限固定を適用する前の Approval と Sandbox を使って解決する。固定設定が有効なら、子も Turn 開始時に固定値で実行する。子の保存値には固定値を残さない。
-
-子の作成はOS権限、native事前許可・禁止、管理者ルールや別Workspaceの設定を複製する操作ではない。宛先の強制deny・本人必須を上書きせず、OpenCode固有のSession移動・native subagent禁止も変えない。明示4択に写像できても上表の制限は独立して適用する。拒否時には子もlifecycle操作も作らない。作成済みの同一requestの再試行は受付済み設定を使う。通常送信（`enqueue`）は継承せず、宛先の保存設定を受付時に固定する。
+子の作成は、OS権限やProvider側の事前許可・禁止、管理者ルール、別Workspaceの設定を複製する操作ではない。子の作業に必要な許可は宛先の環境で確認する。
 
 ## Speed
 
