@@ -1,10 +1,11 @@
-import fs from "node:fs";
+import type { Stats } from "node:fs";
 import path from "node:path";
 
 import type {
   DiscoveredSkill,
   DiscoveredSkillSource,
 } from "../../src-shared/session/runtime-state.js";
+import { physicalFs } from "../files/physical-fs.js";
 
 /** 探索ディレクトリと、検出したスキルに付ける出所情報。 */
 type SkillRoot = {
@@ -66,7 +67,7 @@ function parseFrontmatterValue(frontmatter: string, key: string): string {
 async function parseSkillMarkdown(
   skillFilePath: string,
 ): Promise<{ name: string; description: string }> {
-  const markdown = await fs.promises.readFile(skillFilePath, "utf8");
+  const markdown = await physicalFs.readFile(skillFilePath, "utf8");
   const frontmatterMatch = /^---\r?\n([\s\S]*?)\r?\n---/.exec(markdown);
   if (frontmatterMatch) {
     const frontmatter = frontmatterMatch[1] ?? "";
@@ -121,9 +122,9 @@ function getSkillDiscoveryCacheKey(
 }
 
 /** ファイル情報を取得し、取得に失敗した場合は存在しない場合と同様に扱う。 */
-async function statFileIfExists(filePath: string): Promise<fs.Stats | null> {
+async function statFileIfExists(filePath: string): Promise<Stats | null> {
   try {
-    return await fs.promises.stat(filePath);
+    return await physicalFs.stat(filePath);
   } catch {
     return null;
   }
@@ -136,7 +137,7 @@ async function buildSkillRootFingerprint(rootPath: string): Promise<string> {
     return "missing";
   }
 
-  const entries = await fs.promises.readdir(rootPath, { withFileTypes: true });
+  const entries = await physicalFs.readdir(rootPath, { withFileTypes: true });
   const entryFingerprints = await Promise.all(
     entries
       .filter((entry) => entry.isDirectory())
@@ -180,7 +181,7 @@ async function discoverSkillsInRoot(
     return [];
   }
 
-  const entries = await fs.promises.readdir(root.rootPath, {
+  const entries = await physicalFs.readdir(root.rootPath, {
     withFileTypes: true,
   });
   const skills: DiscoveredSkill[] = [];

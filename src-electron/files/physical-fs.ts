@@ -1,11 +1,14 @@
 import { createRequire } from "node:module";
 
-/** Main とディレクトリ一覧の子プロセスで使う実ファイルシステムのモジュール名。 */
-export const physicalFsModule = process.versions.electron
-  ? "original-fs/promises"
-  : "node:fs/promises";
+const moduleName = process.versions.electron ? "original-fs" : "node:fs";
 
-/** ユーザーのファイルを Electron の仮想 ASAR ディレクトリとして解釈しない。 */
-export const physicalFs: typeof import("node:fs/promises") = createRequire(
+/** ディレクトリ一覧の子プロセスで使う実ファイルシステムの Promise API のモジュール名。 */
+export const physicalFsModule = `${moduleName}/promises`;
+
+/** ユーザーのパスを仮想 ASAR ディレクトリとして解釈しない同期ファイル API。 */
+export const physicalFsSync: typeof import("node:fs") = createRequire(
   import.meta.url,
-)(physicalFsModule);
+)(moduleName);
+
+/** 同じ実ファイルシステムを使う非同期ファイル API。 */
+export const physicalFs = physicalFsSync.promises;

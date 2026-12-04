@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
@@ -50,9 +50,9 @@ function createService({
 
 /** Workspace の候補を検証する際のパスの扱いと、利用できない理由の区分を確認する。 */
 describe("WorkspaceDirectoryValidationService", () => {
-  /** 実 Electron でフォルダー候補に ASAR を指定しても、検証後に別プロセスで削除できることを確かめる。 */
+  /** 実 Electron で検証した ASAR を、掃除が実サイズの通常ファイルとして削除することを確かめる。 */
   it(
-    "Windows Electron の Workspace 検証は ASAR をロックしない",
+    "Windows Electron では Workspace 検証後の ASAR を掃除できる",
     { skip: process.platform !== "win32" },
     async (t) => {
       const electron = path.join(
@@ -70,7 +70,9 @@ describe("WorkspaceDirectoryValidationService", () => {
       }
       const root = await mkdtemp(path.join(os.tmpdir(), "withmate-asar-"));
       try {
-        const archive = path.join(root, "workspace-candidate.asar");
+        const folder = path.join(root, "session-files", "saved");
+        await mkdir(folder, { recursive: true });
+        const archive = path.join(folder, "workspace-candidate.asar");
         await writeFile(
           archive,
           // Chromium Pickle で符号化した空のアーカイブのヘッダー。
@@ -79,19 +81,37 @@ describe("WorkspaceDirectoryValidationService", () => {
             "hex",
           ),
         );
-        const source = new URL(
-          "../../src-electron/files/workspace-directory-validation-service.ts",
-          import.meta.url,
-        ).href;
+        const files = new URL("../../src-electron/files/", import.meta.url)
+          .href;
         const script = `
           import assert from "node:assert/strict";
           import { execFileSync } from "node:child_process";
-          const [moduleUrl, node, archive] = process.argv.slice(1);
-          const { WorkspaceDirectoryValidationService } = await import(moduleUrl);
-          const result = await new WorkspaceDirectoryValidationService().validate(archive);
-          execFileSync(node, ["-e", 'require("node:fs").unlinkSync(process.argv[1])', archive],
-            { windowsHide: true, stdio: "pipe", timeout: 5000 });
-          assert.deepEqual(result, { valid: false, reason: "not-directory" });
+          const [files, node, root, archive, sizeArg] = process.argv.slice(1);
+          const size = Number(sizeArg);
+          const { WorkspaceDirectoryValidationService } = await import(files + "workspace-directory-validation-service.ts");
+          assert.deepEqual(await new WorkspaceDirectoryValidationService().validate(archive),
+            { valid: false, reason: "not-directory" });
+          const { SessionFolderCleanupService } = await import(files + "session-folder-cleanup-service.ts");
+          const { physicalFs } = await import(files + "physical-fs.ts");
+          const identity = {};
+          const cleanup = new SessionFolderCleanupService({
+            fs: physicalFs, userDataPath: root,
+            readState: async () => ({ identity, sessions: [{
+              id: "saved", incarnationId: "saved", updatedAt: new Date(2026, 4, 12).toISOString(),
+              workspacePath: "", status: "saved", runState: "idle",
+            }] }),
+            assertCurrent: value => assert.equal(value, identity),
+            isRunning: () => false,
+          });
+          const scan = await cleanup.scan({ fromDate: "", toDate: "", minimumFileSizeMiB: 0 });
+          assert.deepEqual([scan.totalFileCount, scan.totalBytes, scan.matchedFileCount, scan.matchedBytes],
+            [1, size, 1, size]);
+          const result = await cleanup.run(scan.scanId);
+          assert.deepEqual([result.deletedFileCount, result.deletedBytes, result.deletedDirectoryCount, result.issues],
+            [1, size, 0, []]);
+          execFileSync(node, ["-e",
+            'require("node:assert/strict").throws(() => require("node:fs").statSync(process.argv[1]), { code: "ENOENT" })',
+            archive], { windowsHide: true, stdio: "pipe", timeout: 10000 });
         `;
         execFileSync(
           electron,
@@ -101,14 +121,16 @@ describe("WorkspaceDirectoryValidationService", () => {
             "--input-type=module",
             "-e",
             script,
-            source,
+            files,
             process.execPath,
+            root,
             archive,
+            String((await stat(archive)).size),
           ],
           {
             env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
             windowsHide: true,
-            timeout: 10000,
+            timeout: 30000,
           },
         );
       } finally {
