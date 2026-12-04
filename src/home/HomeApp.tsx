@@ -159,12 +159,11 @@ export default function HomeApp() {
     useState<HomeRightPaneView>("monitor");
   const {
     settingsFeedback,
+    storageMaintenanceFeedback,
     settingsErrors,
     setSettingsFeedback,
     clearSettingsFeedback,
   } = useSettingsFeedback();
-  const [sessionCleanupCutoffDate, setSessionCleanupCutoffDate] = useState("");
-  const [deletingOldSessions, setDeletingOldSessions] = useState(false);
   const [appSettings, setAppSettings] = useState<AppSettings>(
     createDefaultAppSettings(),
   );
@@ -987,8 +986,6 @@ export default function HomeApp() {
     getPersistedSettingsDraft: () => settingsDraftRef.current ?? settingsDraft,
     setSettingsFeedback,
     /** 削除操作の対象を決めるため、設定画面で入力された基準日を渡す。 */
-    getSessionCleanupCutoffDate: () => sessionCleanupCutoffDate,
-    setDeletingOldSessions,
     /** 設定画面の操作で一覧が変わった後、表示中のページ範囲を保って再取得する。 */
     refreshSessionSummaries: async () => {
       await refreshSessionSummaries("preserve");
@@ -1020,10 +1017,8 @@ export default function HomeApp() {
     },
     settingsDirty,
     settingsFeedback,
+    storageMaintenanceFeedback,
     settingsErrors,
-    sessionCleanupCutoffDate,
-    deletingOldSessions,
-    onChangeSessionCleanupCutoffDate: setSessionCleanupCutoffDate,
     ...settingsDraftHandlers,
     ...settingsCommandHandlers,
   };

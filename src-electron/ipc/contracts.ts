@@ -1,10 +1,5 @@
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from "electron";
 import type {
-  SessionFolderCleanupRequest,
-  SessionFolderCleanupScan,
-  SessionFolderCleanupResult,
-} from "../../src-shared/session/session-folder-cleanup.js";
-import type {
   SessionHtmlPreviewRequest,
   SessionHtmlPreviewResult,
 } from "../../src-shared/file-explorer/session-html-preview-contract.js";
@@ -153,8 +148,6 @@ import {
   type ImageFilePickerPurpose,
   type OpenPathOptions,
   type OpenPathResult,
-  type DeleteSessionsLastActiveBeforeRequest,
-  type DeleteSessionsResult,
   type OpenSessionWindowIdsPageRequest,
   type OpenSessionWindowIdsPageResult,
   type SessionMonitorPageResult,
@@ -394,14 +387,12 @@ export type MainIpcSettingsDeps = MainIpcEventWindowDeps &
     ): Awaitable<void>;
     /** ストレージ診断画面に表示するデータベースの状態を取得する。 */
     getAppDatabaseDiagnostics(): Awaitable<AppDatabaseDiagnostics>;
-    /** 削除を実行せず、条件に合うSessionFolderと実行用の走査IDを返す。 */
-    scanSessionFolderCleanup(
-      request: SessionFolderCleanupRequest,
-    ): Promise<SessionFolderCleanupScan>;
-    /** 指定された走査IDに基づいてSessionFolderの整理を実行する。 */
-    runSessionFolderCleanup(request: {
-      scanId: string;
-    }): Promise<SessionFolderCleanupResult>;
+    /** 設定画面で指定された日付と操作で Crew の保守を実行する。 */
+    maintainSessionStorage(
+      request: import("../../src-shared/session/session-storage-maintenance.js").SessionStorageMaintenanceRequest,
+    ): Promise<
+      import("../../src-shared/session/session-storage-maintenance.js").SessionStorageMaintenanceResult
+    >;
     /** Settingsから認可されたリセット要求をDB保守処理へ渡す。 */
     resetAppDatabase(
       request: ResetAppDatabaseRequest | null | undefined,
@@ -845,10 +836,6 @@ export type MainIpcSessionRuntimeDeps = MainIpcEventWindowDeps &
     ): Awaitable<SessionSummary>;
     /** 指定Sessionを削除し、削除の成功後に紐づく端末を解放する。 */
     deleteSession(sessionId: string): Awaitable<void>;
-    /** 最終活動時刻を基準に削除し、実際に削除したSessionの端末を解放する。 */
-    deleteSessionsLastActiveBefore(
-      request: DeleteSessionsLastActiveBeforeRequest | null | undefined,
-    ): Awaitable<DeleteSessionsResult>;
     /** 現行のSession個体でターンをキューに登録し、その時点の表示用Sessionを返す。 */
     runSessionTurn(
       sessionId: string,

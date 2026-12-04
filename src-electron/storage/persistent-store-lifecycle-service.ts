@@ -94,8 +94,8 @@ export type SessionStorageRead = AwaitableStorageMethods<
   | "getLatestSessionSummaryForProvider"
   | "getSession"
   | "getSessionMessageArtifact"
-  | "listSessionIdsLastActiveBefore"
 > &
+  AwaitableStorageMethods<SessionStorageV6, "listSessionIdsLastActiveBefore"> &
   Pick<SessionStorage, "close"> & {
     getSessionView?: AwaitableStorageMethods<
       SessionStorageV6,
@@ -160,6 +160,10 @@ export type SessionStorageWrite = AwaitableStorageMethods<
   | "clearSessions"
 > &
   SessionStorageRead & {
+    deleteSessionsForMaintenance?: AwaitableStorageMethods<
+      SessionStorageV6,
+      "deleteSessionsForMaintenance"
+    >["deleteSessionsForMaintenance"];
     listSessionFilePins?: SessionFilePinStorage["listSessionFilePins"];
     pinSessionFile?: SessionFilePinStorage["pinSessionFile"];
     unpinSessionFile?: SessionFilePinStorage["unpinSessionFile"];

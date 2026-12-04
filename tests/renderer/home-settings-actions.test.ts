@@ -5,7 +5,6 @@ import { createDefaultAppSettings } from "../../src-shared/settings/provider-set
 import {
   resetHomeDatabase,
   saveHomeSettings,
-  deleteOldSessions,
   type HomeSettingsApi,
 } from "../../src/settings/settings-actions.js";
 import { buildSettingsCommandHandlers } from "../../src/settings/settings-command-handlers.js";
@@ -23,13 +22,6 @@ function createApi(overrides?: Partial<HomeSettingsApi>): HomeSettingsApi {
       sessions: [],
       appSettings: createDefaultAppSettings(),
       modelCatalog: { providers: [] },
-    }),
-    /** 指定基準日でSessionを1件削除した結果を返す。 */
-    deleteSessionsLastActiveBefore: async () => ({
-      cutoffDate: "2026-07-01",
-      cutoffTimestampMs: 1782831600000,
-      deletedSessionIds: ["s-1"],
-      skippedRunningSessionIds: [],
     }),
     ...overrides,
   };
@@ -241,77 +233,6 @@ describe("home-settings-actions", () => {
       kind: "canceled",
     });
     assert.equal(resetCalls, 0);
-  });
-
-  // @test-value v2
-  // kind = "contract"
-  // claim = "old session delete actionはconfirm後に削除件数を返し、対象sessionの影響をfeedbackへ示す"
-  // oracle = { type = "contract", ref = "src/settings/settings-actions.ts: deleteOldSessions" }
-  // fault = "削除結果の件数または対象を落とし、破壊的操作の完了状態を誤表示する"
-  // observable = "delete result kind、feedback、deletedSessionIds"
-  // observation_boundary = "public-boundary"
-  // scope = "home-settings-session-cleanup-success"
-  // lifecycle = "permanent"
-  // @end-test-value
-  /** 期限切れSessionの削除を承認すると成功結果に削除IDが残り、件数を案内する。 */
-  it("old session delete は confirm と result を扱う", async () => {
-    const api = createApi();
-    const result = await deleteOldSessions({
-      api,
-      cutoffDate: "2026-07-01",
-      /** 古いSessionの削除を利用者が承認した状態にする。 */
-      confirm: () => true,
-    });
-
-    assert.equal(result.kind, "success");
-    if (result.kind === "success") {
-      assert.equal(result.feedback, "1 old session deleted.");
-      assert.deepEqual(result.result.deletedSessionIds, ["s-1"]);
-    }
-  });
-
-  // @test-value v2
-  // kind = "contract"
-  // claim = "old session delete actionはcleanup date未指定をnoopとし、confirm拒否をcanceledとして返す"
-  // oracle = { type = "contract", ref = "src/settings/settings-actions.ts: deleteOldSessions" }
-  // fault = "日付なしで削除を実行するか、confirm falseを成功扱いしてSessionを削除する"
-  // observable = "noop/canceled resultのkindとfeedback、deleteSessionsLastActiveBefore呼び出し数"
-  // observation_boundary = "public-boundary"
-  // scope = "home-settings-session-cleanup-guard"
-  // lifecycle = "permanent"
-  // @end-test-value
-  /** 基準日がなければnoop、拒否ならcanceledとし、どちらも古いSessionの削除APIには到達しない。 */
-  it("old session delete は cutoff 未指定なら noop、confirm false なら canceled を返す", async () => {
-    let deleteCalls = 0;
-    const api = createApi({
-      /** 削除APIへの呼出しが発生したか数える。 */
-      deleteSessionsLastActiveBefore: async () => {
-        deleteCalls += 1;
-        throw new Error("delete must not run");
-      },
-    });
-
-    const noopResult = await deleteOldSessions({
-      api,
-      cutoffDate: "",
-      /** 日付が未指定でも確認側は許可を返すようにし、日付チェックを独立して検査する。 */
-      confirm: () => true,
-    });
-    assert.deepEqual(noopResult, {
-      kind: "noop",
-      feedback: "Select a cleanup date.",
-    });
-
-    const canceledResult = await deleteOldSessions({
-      api,
-      cutoffDate: "2026-07-01",
-      /** 基準日があっても利用者が削除を拒否した場合を再現する。 */
-      confirm: () => false,
-    });
-    assert.deepEqual(canceledResult, {
-      kind: "canceled",
-    });
-    assert.equal(deleteCalls, 0);
   });
 
   // @test-value v2

@@ -1,9 +1,4 @@
 import type { BrowserWindow, IpcMainInvokeEvent } from "electron";
-import type {
-  SessionFolderCleanupRequest,
-  SessionFolderCleanupScan,
-  SessionFolderCleanupResult,
-} from "../../src-shared/session/session-folder-cleanup.js";
 import type { RendererLogInput } from "../../src-shared/window/app-log-types.js";
 
 import type { SessionTurnRecord } from "../../src-shared/session/session-turn-state.js";
@@ -129,8 +124,6 @@ import type {
 import type {
   ImageFilePickerPurpose,
   OpenPathOptions,
-  DeleteSessionsLastActiveBeforeRequest,
-  DeleteSessionsResult,
   ResetAppDatabaseRequest,
   SavePastedSessionFileRequest,
   SavePastedSessionFileResult,
@@ -168,7 +161,10 @@ import {
   type MainIpcSessionRuntimeServiceDeps,
 } from "../ipc/session-runtime.js";
 import type { MainIpcSessionInstructionsDeps } from "../ipc/session-instructions.js";
-import { createSettingsIpcDeps } from "../ipc/settings.js";
+import {
+  createSettingsIpcDeps,
+  type MainIpcSettingsServiceDeps,
+} from "../ipc/settings.js";
 import { createWindowIpcDeps } from "../ipc/window.js";
 import type { SessionWindowRestoreResult } from "../../src-shared/window/session-window-restore.js";
 
@@ -360,14 +356,8 @@ export type MainIpcSettingsDepsArgs = {
   ): Awaitable<void>;
   /** 設定画面で表示するアプリデータベースの診断情報を取得する。 */
   getAppDatabaseDiagnostics(): Awaitable<AppDatabaseDiagnostics>;
-  /** Session Folder の整理候補を調べ、実行時に使うスキャン結果を返す。 */
-  scanSessionFolderCleanup(
-    request: SessionFolderCleanupRequest,
-  ): Promise<SessionFolderCleanupScan>;
-  /** スキャン ID で指定された整理を実行し、処理結果を返す。 */
-  runSessionFolderCleanup(request: {
-    scanId: string;
-  }): Promise<SessionFolderCleanupResult>;
+  /** Settings から指定された Crew の保守操作を実行する。 */
+  maintainSessionStorage: MainIpcSettingsServiceDeps["maintainSessionStorage"];
   /** アプリデータベースの初期化を保守処理として実行する。 */
   resetAppDatabase(
     request: ResetAppDatabaseRequest | null | undefined,
@@ -695,10 +685,6 @@ export type MainIpcSessionRuntimeDepsArgs = {
   setSessionPinned(request: SetSessionPinnedRequest): Awaitable<SessionSummary>;
   /** 指定セッションを削除し、そのセッションの端末管理を解放する。 */
   deleteSession(sessionId: string): Awaitable<void>;
-  /** 最終活動時刻が指定時点より前のセッションを削除し、削除分と実行中で除外した分を返す。 */
-  deleteSessionsLastActiveBefore(
-    request: DeleteSessionsLastActiveBeforeRequest | null | undefined,
-  ): Awaitable<DeleteSessionsResult>;
   /** 現在のセッション世代にターンをキュー登録し、実行完了を待たず表示データを返す。 */
   runSessionTurn(
     sessionId: string,

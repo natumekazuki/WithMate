@@ -1082,19 +1082,14 @@ it("guards expiry and unresolved Coordination by the actual Crew conversation id
       storage.getCrewDeletionStatus(root.id, root.incarnationId!).allowed,
       true,
     );
-    storage.beginSessionLifecycleOperation({
-      operationId: "expired-root",
-      kind: "delete",
-      input: { cutoffIso: cutoff.cutoffIso },
-      targets: [root, child].map((item) => ({
-        id: item.id,
-        incarnationId: item.incarnationId,
-      })),
-    });
     storage.updateSession({ ...child, updatedAt: recent });
-    assert.throws(
-      () => storage.deleteSessionCrewForLifecycle("expired-root"),
-      /activity cutoff/,
+    assert.equal(
+      storage.deleteSessionsForMaintenance(
+        root.id,
+        [root.id, child.id],
+        cutoff,
+      ),
+      false,
     );
     assert.notEqual(storage.getSession(root.id), null);
     assert.notEqual(storage.getSession(child.id), null);

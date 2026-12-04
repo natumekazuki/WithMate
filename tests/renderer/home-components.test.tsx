@@ -95,6 +95,7 @@ describe("HomeSettingsContent", () => {
     settingsDraft?: typeof settingsDraft;
     providerSettingRows?: typeof providerSettingRows;
     settingsFeedback?: string;
+    storageMaintenanceFeedback?: string;
     settingsErrors?: ReadonlyMap<string, string>;
   };
 
@@ -112,9 +113,8 @@ describe("HomeSettingsContent", () => {
       onRetryModelCatalog={noOp}
       settingsDirty={false}
       settingsFeedback={params?.settingsFeedback ?? ""}
+      storageMaintenanceFeedback={params?.storageMaintenanceFeedback ?? ""}
       settingsErrors={params?.settingsErrors ?? new Map()}
-      sessionCleanupCutoffDate=""
-      deletingOldSessions={false}
       onChangeAutoCollapseActionDockOnSend={noOp}
       onChangeCharacterDefinitionEnabled={noOp}
       onChangeCurrentDateEnabled={noOp}
@@ -126,7 +126,6 @@ describe("HomeSettingsContent", () => {
       onChangeSessionTurnNotificationResponsePreviewEnabled={noOp}
       onChangeKeyboardShortcuts={noOp}
       onChangeGlossaryProactiveCreateLimit={noOp}
-      onChangeSessionCleanupCutoffDate={noOp}
       onChangeProviderEnabled={noOp}
       onChangeProviderOrchestration={noOp}
       onChangeModelAvailability={noOp}
@@ -140,7 +139,7 @@ describe("HomeSettingsContent", () => {
       onBrowseProviderInstructionRelativePath={noOp}
       onOpenAppLogFolder={noOp}
       onOpenCrashDumpFolder={noOp}
-      onDeleteSessionsLastActiveBefore={noOp}
+      onMaintainSessionStorage={noOp}
       onSaveSettings={noOp}
     />
   );
@@ -1043,11 +1042,16 @@ describe("HomeSettingsContent", () => {
   // @end-test-value
   /** 保存と削除、または picker の競合だけを排他し、実行した操作に限って進行中を公開する。削除時だけ対象日も編集不可とする。 */
   it("操作の競合範囲だけをdisabledにし、実行したbuttonだけをbusyにする", async () => {
-    const updates = ["Save Settings", "Delete"];
+    const deleteLabel = "Delete Old Sessions";
+    const cleanLabel = "Clean Session Files";
     const dialogs = ["Browse"];
     const cases = [
-      { label: "Save Settings", blocked: updates },
-      { label: "Delete", blocked: updates },
+      { label: "Save Settings", blocked: ["Save Settings", deleteLabel] },
+      {
+        label: deleteLabel,
+        blocked: ["Save Settings", deleteLabel, cleanLabel],
+      },
+      { label: cleanLabel, blocked: [deleteLabel, cleanLabel] },
       { label: "Browse", blocked: dialogs },
     ];
     for (const scenario of cases) {
@@ -1065,15 +1069,40 @@ describe("HomeSettingsContent", () => {
           root.render(
             React.cloneElement(buildSettingsContent({}), {
               settingsDirty: true,
-              sessionCleanupCutoffDate: "2026-01-01",
               onSaveSettings: pending,
-              onDeleteSessionsLastActiveBefore: pending,
+              /** 両操作の呼び出しに共有の日付が渡ったことを確認する。 */
+              onMaintainSessionStorage: (
+                request: Parameters<
+                  HomeSettingsContentProps["onMaintainSessionStorage"]
+                >[0],
+              ) => {
+                assert.deepEqual(request, {
+                  action: scenario.label === cleanLabel ? "clean" : "delete",
+                  cutoffDate: "2026-01-01",
+                });
+                return pending();
+              },
               onBrowseProviderSkillRootPath: pending,
               onBrowseProviderSkillRelativePath: pending,
               onBrowseProviderInstructionRelativePath: pending,
             }),
           ),
         );
+        const date =
+          container.querySelector<HTMLInputElement>('input[type="date"]')!;
+        const view = date.ownerDocument.defaultView!;
+        for (const label of [cleanLabel, deleteLabel]) {
+          assert.equal(
+            container.querySelector<HTMLButtonElement>(
+              `button[aria-label="${label}"]`,
+            )?.disabled,
+            true,
+          );
+        }
+        await act(async () => {
+          date.value = "2026-01-01";
+          date.dispatchEvent(new view.Event("input", { bubbles: true }));
+        });
         const buttons = [
           ...container.querySelectorAll<HTMLButtonElement>(
             "button[aria-busy][aria-label]",
@@ -1113,7 +1142,7 @@ describe("HomeSettingsContent", () => {
         assert.equal(
           container.querySelector<HTMLInputElement>('input[type="date"]')!
             .disabled,
-          scenario.label === "Delete",
+          scenario.label === deleteLabel || scenario.label === cleanLabel,
         );
         await act(async () => release());
         for (const button of buttons) {
@@ -1146,12 +1175,19 @@ describe("HomeSettingsContent", () => {
         },
         /** 別操作の成功が入力修正の案内を消さないか調べるため、ダンプを開く操作だけ成功させる。 */
         openCrashDumpFolder: async (): Promise<void> => undefined,
-      } as WithMateWindowApi;
+        /** 見送りも含む保守結果を返し、設定エラーから独立した表示を確認する。 */
+        maintainSessionStorage: async () => ({
+          completedCrewCount: 1,
+          skippedCrewCount: 2,
+          failures: [],
+        }),
+      } as Partial<WithMateWindowApi> as WithMateWindowApi;
       /** 実際の設定通知状態と、設定操作・入力変更の本番ハンドラーを描画へ接続する。 */
       function Harness() {
         const [draft, setDraft] = useState(settingsDraft);
         const {
           settingsFeedback,
+          storageMaintenanceFeedback,
           settingsErrors,
           setSettingsFeedback,
           clearSettingsFeedback,
@@ -1160,6 +1196,7 @@ describe("HomeSettingsContent", () => {
           buildSettingsContent({
             settingsDraft: draft,
             settingsFeedback,
+            storageMaintenanceFeedback,
             settingsErrors,
           }),
           {
@@ -1197,7 +1234,8 @@ describe("HomeSettingsContent", () => {
       );
       /** 診断ポップアップとは別に、直接表示された修正案内の本文を読む。 */
       const guidance = () =>
-        container.querySelector(".settings-feedback")?.textContent;
+        container.querySelector(".settings-footer-status .settings-feedback")
+          ?.textContent;
       assert.equal(
         guidance(),
         "Set a root directory before choosing a skill folder.",
@@ -1212,6 +1250,29 @@ describe("HomeSettingsContent", () => {
         guidance(),
         "Set a root directory before choosing a skill folder.",
       );
+      const date = container.querySelector<HTMLInputElement>(
+        "#storage-maintenance-cutoff",
+      )!;
+      await act(async () => {
+        date.value = "2026-06-01";
+        date.dispatchEvent(
+          new date.ownerDocument.defaultView!.Event("input", { bubbles: true }),
+        );
+      });
+      await act(async () => button("Clean Session Files").click());
+      assert.equal(
+        date.closest("details")?.querySelector('[role="status"]')?.textContent,
+        "Crew completed: 1. Skipped: 2.",
+      );
+      assert.equal(
+        guidance(),
+        "Set a root directory before choosing a skill folder.",
+      );
+      assert.equal(
+        container.querySelector('[aria-label="Open Logs error details"] p')
+          ?.textContent,
+        "Log folder diagnostic",
+      );
       const launch = container.querySelector<HTMLInputElement>(
         '.settings-section-toggle input[type="checkbox"]',
       )!;
@@ -1220,25 +1281,6 @@ describe("HomeSettingsContent", () => {
       assert.equal(guidance(), undefined);
       assert.equal(container.querySelector("[popover]"), null);
     });
-  });
-
-  // @test-value v2
-  // kind = "security"
-  // claim = "Storage maintenanceはDelete Old Sessionsと選択日より前を対象にし実行中Sessionを保持するhelpを表示する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#current-scope" }
-  // fault = "削除対象の日付境界を説明せず、任意のSessionまたは実行中Sessionを削除する操作と誤認させる"
-  // observable = "delete labelとcleanup date・Running sessions are keptのhelp"
-  // observation_boundary = "component-behavior"
-  // scope = "home-settings-session-cleanup"
-  // lifecycle = "permanent"
-  // @end-test-value
-  /** 指定日より前に最終利用した Session を対象にする削除操作と、実行中 Session は保持する旨を表示する。 */
-  it("古い Session の削除操作を Settings に表示する", () => {
-    const html = renderSettings();
-
-    assert.match(html, /Delete Old Sessions/);
-    assert.match(html, /Delete sessions last active before the selected date/);
-    assert.match(html, /Running sessions are kept\./);
   });
 
   // @test-value v2

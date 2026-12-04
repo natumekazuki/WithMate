@@ -46,6 +46,12 @@ export type SessionWindowLike = {
 
 /** ウィンドウの生成・読込、永続化、実行状況と終了前の調停をつなぐ操作。 */
 export type SessionWindowBridgeDeps<TWindow extends SessionWindowLike> = {
+  /** Crew の保守中なら終了を待ち、現行の対象だけを Window 登録へ渡す。 */
+  runWindowOpen?(
+    sessionId: string,
+    auxiliarySessionId: string | null,
+    open: () => Promise<TWindow>,
+  ): Promise<TWindow>;
   /** 指定 Session の会話を表示する新しいウィンドウを作る。 */
   createWindow(sessionId: string): TWindow;
   /** 下書き保存を継続できるか判断するため、renderer の応答状態の変化を受け取る。 */
@@ -326,12 +332,26 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     sessionId: string,
     options: SessionWindowOpenOptions = {},
   ): Promise<TWindow> {
+    const auxiliarySessionId = options.auxiliarySessionId?.trim() || null;
+    /** Crew の利用可否が確定してから通常の登録に進む。 */
+    const open = () =>
+      this.openSessionWindowNow(sessionId, auxiliarySessionId, options);
+    return this.deps.runWindowOpen
+      ? this.deps.runWindowOpen(sessionId, auxiliarySessionId, open)
+      : open();
+  }
+
+  /** 開くことが許可された要求を既存ウィンドウへ合流させるか、新しく登録する。 */
+  private async openSessionWindowNow(
+    sessionId: string,
+    auxiliarySessionId: string | null,
+    options: SessionWindowOpenOptions,
+  ): Promise<TWindow> {
     if (this.draftFlushGateActive) {
       throw new Error(
         "Session Window open is suspended while drafts are flushing.",
       );
     }
-    const auxiliarySessionId = options.auxiliarySessionId?.trim() || null;
     const foreground = options.presentation !== "minimized";
     const openingWindow = this.openingSessionWindows.get(sessionId);
     if (openingWindow) {

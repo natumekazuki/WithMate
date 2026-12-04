@@ -50,7 +50,7 @@ function createService({
 
 /** Workspace の候補を検証する際のパスの扱いと、利用できない理由の区分を確認する。 */
 describe("WorkspaceDirectoryValidationService", () => {
-  /** 実 Electron で検証した ASAR を、掃除が実サイズの通常ファイルとして削除することを確かめる。 */
+  /** 実 Electron で Workspace 候補として検証した ASAR を、Crew のファイル掃除で削除できることを確かめる。 */
   it(
     "Windows Electron では Workspace 検証後の ASAR を掃除できる",
     { skip: process.platform !== "win32" },
@@ -81,34 +81,30 @@ describe("WorkspaceDirectoryValidationService", () => {
             "hex",
           ),
         );
-        const files = new URL("../../src-electron/files/", import.meta.url)
-          .href;
+        const main = new URL("../../src-electron/", import.meta.url).href;
         const script = `
           import assert from "node:assert/strict";
           import { execFileSync } from "node:child_process";
-          const [files, node, root, archive, sizeArg] = process.argv.slice(1);
-          const size = Number(sizeArg);
-          const { WorkspaceDirectoryValidationService } = await import(files + "workspace-directory-validation-service.ts");
+          const [main, node, root, archive] = process.argv.slice(1);
+          const { WorkspaceDirectoryValidationService } = await import(main + "files/workspace-directory-validation-service.ts");
           assert.deepEqual(await new WorkspaceDirectoryValidationService().validate(archive),
             { valid: false, reason: "not-directory" });
-          const { SessionFolderCleanupService } = await import(files + "session-folder-cleanup-service.ts");
-          const { physicalFs } = await import(files + "physical-fs.ts");
-          const identity = {};
-          const cleanup = new SessionFolderCleanupService({
+          const { maintainSessionStorage } = await import(main + "session/session-storage-maintenance.ts");
+          const { CrewMaintenanceCoordinator } = await import(main + "session/crew-maintenance-coordinator.ts");
+          const { physicalFs } = await import(main + "files/physical-fs.ts");
+          const result = await maintainSessionStorage({ action: "clean", cutoffDate: "2026-06-01" }, {
+            coordinator: new CrewMaintenanceCoordinator(),
             fs: physicalFs, userDataPath: root,
-            readState: async () => ({ identity, sessions: [{
-              id: "saved", incarnationId: "saved", updatedAt: new Date(2026, 4, 12).toISOString(),
-              workspacePath: "", status: "saved", runState: "idle",
-            }] }),
-            assertCurrent: value => assert.equal(value, identity),
+            storage: {
+              listSessionIdsLastActiveBefore: () => ["saved"],
+              listSessionSummaries: () => [{ id: "saved", status: "idle", runState: "idle" }],
+            },
+            auxiliaryStorage: { listAuxiliarySessionSummaries: () => [] },
+            listOpenSessionIds: () => [],
             isRunning: () => false,
+            deleteCrew: () => assert.fail("Clean must keep the Crew"),
           });
-          const scan = await cleanup.scan({ fromDate: "", toDate: "", minimumFileSizeMiB: 0 });
-          assert.deepEqual([scan.totalFileCount, scan.totalBytes, scan.matchedFileCount, scan.matchedBytes],
-            [1, size, 1, size]);
-          const result = await cleanup.run(scan.scanId);
-          assert.deepEqual([result.deletedFileCount, result.deletedBytes, result.deletedDirectoryCount, result.issues],
-            [1, size, 0, []]);
+          assert.deepEqual(result, { completedCrewCount: 1, skippedCrewCount: 0, failures: [] });
           execFileSync(node, ["-e",
             'require("node:assert/strict").throws(() => require("node:fs").statSync(process.argv[1]), { code: "ENOENT" })',
             archive], { windowsHide: true, stdio: "pipe", timeout: 10000 });
@@ -121,11 +117,10 @@ describe("WorkspaceDirectoryValidationService", () => {
             "--input-type=module",
             "-e",
             script,
-            files,
+            main,
             process.execPath,
             root,
             archive,
-            String((await stat(archive)).size),
           ],
           {
             env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
