@@ -2239,7 +2239,7 @@ test("SessionFileExplorerService は inspection read 中の file 変更を descr
         /** 検査用バイトの取得と呼出元への返却の間にファイルの変更を挟む。 */
         async read(buffer, offset, length, position) {
           const result = await handle.read(buffer, offset, length, position);
-          await writeFile(targetPath, "modified");
+          await writeFile(targetPath, "modified content");
           return result;
         },
         /** 検査結果がエラーになった場合も実ハンドルを閉じられるようにする。 */
