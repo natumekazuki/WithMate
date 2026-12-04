@@ -50,10 +50,6 @@ async function createRepository(directory: string) {
         "git",
         [
           "-c",
-          "user.name=Local PR Test",
-          "-c",
-          "user.email=local-pr@test.invalid",
-          "-c",
           "commit.gpgsign=false",
           "-c",
           `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
@@ -63,6 +59,9 @@ async function createRepository(directory: string) {
       )
     ).stdout.trim();
   await git("init", "-q", "-b", "main");
+  // 実アプリが別の Git プロセスでマージするときにも同じテスト用の名義を使う。
+  await git("config", "--local", "user.name", "Local PR Test");
+  await git("config", "--local", "user.email", "local-pr@test.invalid");
   await writeFile(join(directory, "example.txt"), "before\n");
   await git("add", "--", "example.txt");
   await git("commit", "-qm", "Initial");
