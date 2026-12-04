@@ -6,6 +6,7 @@ import { readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { SessionFolderCleanupService } from "./files/session-folder-cleanup-service.js";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
+import { promises as originalFs } from "node:original-fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -2393,6 +2394,7 @@ const auxiliaryLiveRunParents = new AuxiliaryLiveRunParents({
 let databaseMaintenanceRequested = false;
 let sessionFolderCleanupLoadedSessions: readonly Session[] | null = null;
 const sessionFolderCleanupService = new SessionFolderCleanupService({
+  fs: originalFs,
   writeLog: writeAppLog,
   /** Session Folder を解決するため、Electron が現在使用しているデータルートを返す。 */
   get userDataPath() {

@@ -11,7 +11,6 @@ import {
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { syncBuiltinESMExports } from "node:module";
 import { it } from "node:test";
 import { SessionFolderCleanupService } from "../../src-electron/files/session-folder-cleanup-service.js";
 import { parseSessionFolderCleanupRequest } from "../../src-shared/session/session-folder-cleanup.js";
@@ -38,6 +37,7 @@ async function fixture(writeLog?: (input: AppLogInput) => void) {
   const running = new Set<string>();
   const logs: AppLogInput[] = [];
   const service = new SessionFolderCleanupService({
+    fs,
     /** 診断イベントを検証用に保持し、任意の外部ライターにも渡す。 */
     writeLog: (input) => {
       logs.push(input);
@@ -354,7 +354,6 @@ it("失敗を固定分類し例外の個別情報を診断へ出さない", asyn
         if (String(target) === path.join(f.folder(), "blocked")) throw error;
         return Reflect.apply(originalReaddir, fs, [target, ...options]);
       }) as typeof fs.readdir;
-      syncBuiltinESMExports();
       const scan = await f.service.scan(all);
       assert.equal(scan.issues.length, 1);
       const partial = f.logs.at(-1)!;
@@ -371,6 +370,7 @@ it("失敗を固定分類し例外の個別情報を診断へ出さない", asyn
       });
       assert.equal(data.scanFailureCategory, null);
       const failing = new SessionFolderCleanupService({
+        fs,
         userDataPath: f.root,
         /** スキャン自体を中断する経路で、その時点のエラーをそのまま投げる。 */
         readState: async () => {
@@ -409,7 +409,6 @@ it("失敗を固定分類し例外の個別情報を診断へ出さない", asyn
     }
   } finally {
     fs.readdir = originalReaddir;
-    syncBuiltinESMExports();
     await f.close();
   }
 });
