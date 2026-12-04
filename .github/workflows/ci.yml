@@ -59,7 +59,7 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: npm.cmd run test:shard -- --shard=${{ matrix.shard }}/3
+        run: npm.cmd run test:shard -- --shard=${{ matrix.shard }}/3${{ matrix.shard == 1 && ' --test-concurrency=1' || '' }}
 
   ci:
     name: Typecheck and test

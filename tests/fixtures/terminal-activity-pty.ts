@@ -1,13 +1,4 @@
 import assert from "node:assert/strict";
-import {
-  existsSync,
-  mkdtempSync,
-  readFileSync,
-  rmdirSync,
-  rmSync,
-} from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { spawn } from "node-pty";
 import {
@@ -28,16 +19,9 @@ assert.ok(
   "Pass the shell path and expected major version",
 );
 const workspace = process.cwd();
-// バージョンは端末に出力せず、起動時のチャンクやカーソル位置を変えない。
-const diagnosticDirectory = mkdtempSync(
-  path.join(os.tmpdir(), "withmate-pty-"),
-);
-const versionFile = path.join(diagnosticDirectory, "versions");
-const versionPath = versionFile.replaceAll("'", "''");
 // テストをユーザープロファイルに依存させず、テスト用コマンドを履歴に残さない。
 const script =
   "Import-Module PSReadLine; Set-PSReadLineOption -HistorySaveStyle SaveNothing;\n" +
-  `[IO.File]::WriteAllLines('${versionPath}', [string[]]@([string]$PSVersionTable.PSVersion, [string](Get-Module PSReadLine).Version));\n` +
   Buffer.from(integration.args[2], "base64").toString("utf16le");
 const pty = spawn(
   shell,
@@ -52,8 +36,6 @@ const pty = spawn(
 const tracker = new TerminalActivityTracker();
 const activities: string[] = [];
 let output = "";
-let starting = true;
-const startupTrace: { event: "output" | "response"; data: string }[] = [];
 let exited = false;
 let exitCode: number | undefined;
 let kills = 0;
@@ -130,12 +112,7 @@ pty.onExit((event) => {
 });
 pty.onData((data) => {
   output += data;
-  if (starting) startupTrace.push({ event: "output", data });
-  if (data.includes("\x1b[6n")) {
-    const response = "\x1b[1;1R";
-    if (starting) startupTrace.push({ event: "response", data: response });
-    pty.write(response);
-  }
+  if (data.includes("\x1b[6n")) pty.write("\x1b[1;1R");
 });
 /** 指定条件をポーリングし、終了または期限切れで条件に届かなければ活動状態と末尾出力を報告する。 */
 async function until(predicate: () => boolean, label: string) {
@@ -162,7 +139,6 @@ async function complete(command: string) {
 try {
   await service.create(owner, { terminalId, cols: 120, rows: 24 });
   await until(() => tracker.getActivity() === "idle", "initial empty prompt");
-  starting = false;
   assert.equal(service.countRequiringCloseConfirmation(owner), 0);
   output = "";
   await complete(
@@ -217,19 +193,5 @@ try {
   if (!exited) pty.kill();
   // ConPTY がネイティブヘルパーのハンドルを保持するため、その生存期間をこの子プロセス内に隔離する。
   await sleep(500);
-  const [powerShell, psReadLine] = existsSync(versionFile)
-    ? readFileSync(versionFile, "utf8").trimEnd().split(/\r?\n/)
-    : [];
-  console.log(
-    "PTY startup:",
-    JSON.stringify({
-      shell,
-      powerShell: powerShell || null,
-      psReadLine: psReadLine || null,
-      trace: startupTrace,
-    }),
-  );
-  rmSync(versionFile, { force: true });
-  rmdirSync(diagnosticDirectory);
   process.exit(process.exitCode ?? 0);
 }
