@@ -33,7 +33,7 @@ export type SessionFilesFeatureProps = {
   previewBindings: {
     onBack: () => void;
     onCopyText: (text: string) => void;
-    onQuoteText: (text: string) => void;
+    onQuoteText?: (text: string) => void;
   };
   previewEnabled: boolean;
   onPreviewActiveChange: (active: boolean) => void;

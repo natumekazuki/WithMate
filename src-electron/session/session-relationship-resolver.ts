@@ -19,6 +19,7 @@ export type RelatedSession = SessionRelationship & {
   id: string;
   incarnationId: string;
   kind: "main" | "auxiliary";
+  managedCaller?: SessionTarget;
   role: RelatedSessionRole;
   mainSessionId: string;
   mainIncarnationId: string;
@@ -34,7 +35,7 @@ export type RelatedSession = SessionRelationship & {
 export type RelatedSessionQuery = {
   rootSessionId?: string;
   allCrews?: boolean;
-  role?: RelatedSessionRole;
+  role?: Exclude<RelatedSessionRole, "subagent">;
   relationship?: "all" | "created" | "creator";
   searchText?: string;
   offset?: number;

@@ -1214,6 +1214,7 @@ test("GUI Coordination replies retain original thread and accepted text through 
         targetIncarnationId: owner.incarnationId,
       };
       const first = f.queue.enqueue(owner, firstInput);
+      const claimedFirst = f.queue.claimNext(owner)!;
       const [collectable, retained] =
         outcome === "collect"
           ? ["Collect without Steer", "Keep for the next Turn"].map((text) =>
@@ -1227,16 +1228,16 @@ test("GUI Coordination replies retain original thread and accepted text through 
                   actorIncarnationId: peer.incarnationId,
                   targetSessionId: owner.sessionId,
                   targetIncarnationId: owner.incarnationId,
+                  ...(text === "Collect without Steer" && {
+                    subagentRequest: { requestId: "child-request" },
+                  }),
                 },
               }),
             )
           : [];
-      execution = runtime.runQueuedSessionTurn(
-        f.queue.claimNext(owner)!,
-        async (value) => {
-          f.queue.markStarted(owner, first.id, value);
-        },
-      );
+      execution = runtime.runQueuedSessionTurn(claimedFirst, async (value) => {
+        f.queue.markStarted(owner, first.id, value);
+      });
       await entered.wait;
       if (collectable && retained) {
         assert.match(startSystem, /WithMate Turn Context/);
@@ -1306,6 +1307,7 @@ test("GUI Coordination replies retain original thread and accepted text through 
           );
           settings.codingProviderSettings[provider] = original;
         }
+        let requestPending = false;
         /** キューの実回収を、本文を追記する実行中ランタイムにつなぐ。 */
         const collectInput = () =>
           service!.collectQueuedInput(
@@ -1318,8 +1320,15 @@ test("GUI Coordination replies retain original thread and accepted text through 
                 turnId,
                 unreleased,
                 () => {},
+                () => requestPending,
               ),
           );
+        await assert.rejects(collectInput(), /input request no longer exists/);
+        assert.equal(
+          f.queue.readCollectedTurnInput(owner, turnId, collectable.id),
+          null,
+        );
+        requestPending = true;
         await service.beginQueuedEdit(owner, retained.id, async () => {});
         assert.equal(
           f.queue.readTurnContext(owner, turnId).queuedMessages.length,

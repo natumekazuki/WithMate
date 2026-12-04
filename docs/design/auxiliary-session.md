@@ -2,6 +2,8 @@
 
 ## Goal
 
+この文書は、ユーザーが手動で開くAuxiliaryを扱う。
+
 AuxiliaryはMainと同じWindowで利用する独立した会話である。Main 1件とAuxiliary複数件を保持し、画面にはMainと選択中のAuxiliaryを表示する。非表示のAuxiliaryも会話、draft、Character、実行状態を保持し、後から同じ会話を継続できる。
 
 Auxiliaryは監査専用ではなく、通常のprovider chat/coding sessionとして扱う。Main・兄弟Auxiliaryとのtranscript、provider contextを自動同期しない。
@@ -17,7 +19,7 @@ Auxiliaryは監査専用ではなく、通常のprovider chat/coding sessionと�
 ## Out Of Scope
 
 - Auxiliary専用Window、横並びの多数tab、常設AUX rail。
-- 監査preset、固定reviewer role、handoff、自動結果転送、shared source競合管理。
+- 監査preset、固定reviewer role、handoff、shared source競合管理。
 - AI要約、自動命名、preview用provider実行、AI backfill。
 - Auxiliary単独の削除／archive UI、手動Character picker、会話途中のCharacter owner変更。
 
@@ -37,7 +39,7 @@ Shared ActionDock ──┘
 
 取消済みの作成レコードは、作成処理が終了した時点（未作成要求は取消確定時点）で回収する。回収前に当該親の受付世代を更新し、同じ旧世代でまだ受け付けていない遅延要求を `expired` として拒否する。回収後の取消要求の再照会も `expired` となる。登録済みの別要求は継続し、`unknown` の保存結果照会は維持する。新しい作成操作は新しい context を取得する。
 
-保存された全会話を一覧・継続対象に含める。継続時は同じID、thread、messages、draft、Character identityを使い、勝手に新規turnを開始しない。Auxiliary自体に終了状態やClose操作は設けず、削除はCrew全体を対象にする。
+Auxiliary自体に終了状態やClose操作は設けず、削除はCrew全体を対象にする。
 
 ## Character identity
 
@@ -158,8 +160,6 @@ Auxiliaryの実行設定選択は `src/chat/auxiliary/auxiliary-runtime-option-o
 通常Window closeは未保存ownerのflushを試みるが、失敗・timeout・Renderer終了では入力中promptの未保存範囲を破棄して閉じる。provider応答とMainの保存処理は破棄対象にしない。
 
 app quitは保存失敗時に終了を中止し、生存Windowの入力と再試行導線を保持する。強制終了では最後のack後の未保存範囲を失い得る。
-
-Codex／Antigravityの実行中Turnが入力受付可能な間は、Main／Auxiliaryのチャット内の予約項目から`Steer`で追加入力できる。独立した追加入力shortcutは現在のComposer下書きを直接送る。捕捉したTurn IDをMainとadapterの両方で照合し、終了・取消・不一致を新規Turnへ振り替えず、実行設定と既存bindingを維持する。Antigravityの画像付きSteerは同じTurnのnative画像処理まで確認して受付を確定する。予約の追加入力が送信結果不明になった場合はreceiptを保留し、直接下書き入力の失敗ではdraftを保持する。受理済みuser本文は実行中の会話へ追加し、元Turnのterminal保存に含める。
 
 Main／Auxiliaryの本文更新は共通の保存通知購読を使う。Auxiliaryの通知ownerは親Session IDであり、対象の保存通知を受けると表示中・保持中のAuxiliary detailを再取得する。`detailChanged: false`や対象外の通知は本文を再取得しない。同じ実行状態の追加入力もこの経路で反映し、live本文deltaを保存通知の代用にしない。保存通知とterminalの詳細取得は同じ適用経路を使い、後続read・親切替・局所変更で古くなった応答を捨て、読込中のBookmarkと現在の実行設定を保持する。
 

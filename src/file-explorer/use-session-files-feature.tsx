@@ -172,7 +172,7 @@ export function useSessionFilesFeature(input: {
   function renderPreview(bindings: {
     onBack: () => void;
     onCopyText: (text: string) => void;
-    onQuoteText: (text: string) => void;
+    onQuoteText?: (text: string) => void;
   }) {
     const {
       selectedFilePreview,

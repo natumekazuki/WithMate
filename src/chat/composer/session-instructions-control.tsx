@@ -22,7 +22,10 @@ type InstructionsControlProps = {
 };
 
 /** 対象一つ分のエディターを持つ。完全な識別情報をキーにし、対象が変われば以前のエディターを破棄する。 */
-export function SessionInstructionsControl(props: InstructionsControlProps) {
+export function SessionInstructionsControl({
+  disabled,
+  ...props
+}: InstructionsControlProps & { disabled?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -30,6 +33,7 @@ export function SessionInstructionsControl(props: InstructionsControlProps) {
         type="button"
         className="composer-instructions-trigger"
         aria-haspopup="dialog"
+        disabled={disabled}
         onClick={() => setOpen(true)}
       >
         Instructions

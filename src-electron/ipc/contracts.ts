@@ -405,6 +405,7 @@ export type MainIpcAuxiliaryDeps = MainIpcEventWindowDeps &
     /** 親IDに属するAuxiliaryを本文なしの要約で列挙する。 */
     listAuxiliarySessions?(
       parentSessionId: string,
+      managedCaller?: import("../../src-shared/session/session-target.js").SessionTarget,
     ): Awaitable<AuxiliarySessionSummary[]>;
     /** Mainが開いている親を確定し、その配下の要約だけをHome向けに返す。 */
     listOpenAuxiliarySessionSummaries?(): Awaitable<AuxiliarySessionSummary[]>;
@@ -495,6 +496,7 @@ export type MainIpcAuxiliaryDeps = MainIpcEventWindowDeps &
 export type MainIpcAuxiliaryDepsRequired = {
   listAuxiliarySessions: (
     parentSessionId: string,
+    managedCaller?: import("../../src-shared/session/session-target.js").SessionTarget,
   ) => Awaitable<AuxiliarySessionSummary[]>;
   listOpenAuxiliarySessionSummaries: () => Awaitable<AuxiliarySessionSummary[]>;
   getLatestAuxiliarySession: (

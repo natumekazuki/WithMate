@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1343,6 +1344,9 @@ function assembleBackgroundEventRuntime(
         writes.persistRunningTurnStart(session, count),
       /** この組み立て経路では対象が Auxiliary であると報告する。 */ isAuxiliarySession:
         async () => true,
+      /** 保存関係を使う試験だけ実ストレージへ接続する。 */
+      getManagedSubagentCaller: async (id) =>
+        (await deps.getManagedSubagentCaller?.(id)) ?? null,
     },
     parent: {
       /** 固定した親 ID だけを親 Session として返す。 */ getSession: async (
@@ -1591,6 +1595,98 @@ it("orchestration off preserves direct Standalone and Auxiliary Turns without ch
   } finally {
     auxiliaryStorage.close();
     mainStorage.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+/** プロバイダーの binding や入力の来歴に依存せず、保存した呼出関係を後続 Turn のプロンプトにも使う。 */
+it("keeps the saved managed Subagent role across Turns without a provider binding", async () => {
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "withmate-runtime-role-"),
+  );
+  const dbPath = path.join(directory, "app.db");
+  const mains = new SessionStorageV6(dbPath);
+  const auxiliaries = new AuxiliarySessionStorage(dbPath);
+  try {
+    const parent = mains.insertSession(
+      createSession({ sessionRole: "overall-coordinator" }),
+    );
+    const manual = {
+      ...parent,
+      id: "manual-auxiliary",
+      parentSessionId: parent.id,
+      characterId: undefined,
+      characterRuntimeSnapshot: undefined,
+      runState: "idle" as const,
+      title: "Manual",
+      composerDraft: "",
+      displayAfterMessageIndex: null,
+      createdAt: "created",
+    };
+    auxiliaries.upsertAuxiliarySession(manual);
+    const managed = { ...manual, id: "managed-subagent", title: "Managed" };
+    auxiliaries.startManagedSubagent(
+      {
+        kind: "auxiliary",
+        sessionId: manual.id,
+        incarnationId: manual.createdAt,
+        mainSessionId: parent.id,
+        mainIncarnationId: getSessionIncarnationId(parent),
+      },
+      managed,
+      {
+        provider: parent.provider,
+        workspacePath: parent.workspacePath,
+        attachments: [],
+        request: {
+          clientRequestId: randomUUID(),
+          userMessage: "First task",
+          executionOptions: captureSessionExecutionOptions(parent),
+        },
+      },
+    );
+    for (const [saved, role] of [
+      [manual, "auxiliary"],
+      [managed, "subagent"],
+    ] as const) {
+      const session = createSession({
+        id: saved.id,
+        incarnationId: saved.createdAt,
+        sessionRole: parent.sessionRole,
+      });
+      const prompts: string[] = [];
+      const runtime = createProgressRuntime(
+        session,
+        async (input) => {
+          assert.equal(input.agentRuntimeBinding, null);
+          assert.equal(input.runtimeOwner?.kind, "auxiliary");
+          prompts.push(composeProviderPrompt(input).systemBodyText);
+          return createPartialResult({ assistantText: "Done" });
+        },
+        {
+          /** 実行基盤の種別は両方とも Auxiliary のまま。 */
+          isAuxiliarySession: () => true,
+          /** 役割は実際に保存した呼出関係に従う。 */
+          getManagedSubagentCaller: (id) =>
+            auxiliaries.getManagedSubagentCaller(id),
+        },
+      );
+      for (const userMessage of ["First task", "Follow-up"]) {
+        await runtime.runSessionTurn(session.id, {
+          userMessage,
+          executionOptions: captureSessionExecutionOptions(session),
+        });
+      }
+      assert.equal(prompts.length, 2);
+      for (const prompt of prompts)
+        assert.equal(
+          prompt.split("# Session Role\n\n")[1]?.split("\n\n")[0],
+          role,
+        );
+    }
+  } finally {
+    auxiliaries.close();
+    mains.close();
     await rm(directory, { recursive: true, force: true });
   }
 });
@@ -2651,8 +2747,11 @@ it("実行中の次設定とdirs変更は現在Turnの失敗後も次queueへ適
   );
   assert.equal(attempts, 2);
   assert.deepEqual(runtimeOptions, [
-    oldOptions,
-    captureSessionExecutionOptions(current),
+    { ...oldOptions, providerSandboxMode: undefined },
+    {
+      ...captureSessionExecutionOptions(current),
+      providerSandboxMode: undefined,
+    },
   ]);
 });
 
@@ -2967,6 +3066,46 @@ it("queued runtimeは無効になった捕捉入力を開始前にfailedで返�
     assert.equal(providers, 0);
     assert.equal(runtime.isRunInFlight(session.id), false);
   }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "開始準備中に解決された子のライブ要求通知は親Turnを開始しない"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/716" }
+// fault = "待機通知を受付時だけ検査し、解決された後も通常Turnに渡す"
+// observable = "通常実行の取消結果と開始保存・Provider呼び出しなし"
+// observation_boundary = "public-boundary"
+// scope = "通常キューから送る管理下の子のライブ要求通知"
+// lifecycle = "permanent"
+// impact = "解決済みの要求について親がユーザーに判断を求め直す"
+// distinction = "受付時の検査では開始準備中の解決を検知できない"
+// @end-test-value
+/** 開始準備中にユーザーが子の要求を解決したら、親側に通知の Turn を保存しない。 */
+it("子の要求が解決されたら通知の親Turnを開始しない", async () => {
+  const session = createSession({ incarnationId: "caller" });
+  const receipt = queuedReceipt(session);
+  let pending = true;
+  const runtime = createProgressRuntime(
+    session,
+    async () => assert.fail("Resolved request cannot reach the Provider"),
+    {
+      /** 受付後、Turn を保存する前に元の要求が解決された状態を再現する。 */
+      assertCapturedComposerAttachmentsAvailable: async () => {
+        pending = false;
+      },
+      /** 通知が不要なら、開始の書き込みは発行されない。 */
+      persistQueuedTurnStart: () =>
+        assert.fail("Resolved request cannot start a Turn"),
+    },
+  );
+  const result = await runtime.runQueuedSessionTurn(
+    receipt,
+    async () => assert.fail("Resolved request cannot be marked as started"),
+    undefined,
+    () => pending,
+  );
+  assert.equal(result.state, "canceled");
+  assert.equal(runtime.isRunInFlight(session.id), false);
 });
 
 // @test-value v2

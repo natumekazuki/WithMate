@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -25,6 +26,7 @@ import {
   sessionOperationSuccessSchemas,
   type SessionOperationRequest,
 } from "../../src-shared/session/session-management-contract.js";
+import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 
 const date = "2026-11-20T00:00:00.000Z";
 /** 固定時刻からのずれを ISO 形式へ変換し、永続化された順序をミリ秒単位で組み立てる。 */
@@ -191,8 +193,69 @@ function fixture(t: TestContext) {
     createChild: unused,
     catalog: unused,
   });
-  return { main, aux, application, mains, startWorker, unused };
+  return { main, aux, application, mains, auxiliaries, startWorker, unused };
 }
+
+/** 実呼出元を保存した子だけが self と get で subagent になり、通常一覧には追加されない。 */
+test("saved managed caller determines the public role without widening discovery", async (t) => {
+  const { main, aux, auxiliaries, application, startWorker } = fixture(t);
+  const root = main("root", 0);
+  const parent = mainTarget(root);
+  const manual = aux("manual", root, 0);
+  const { child } = auxiliaries.startManagedSubagent(
+    manual,
+    {
+      ...auxiliaries.getAuxiliarySession(manual.sessionId)!,
+      id: "managed",
+      title: "Managed",
+      messages: [],
+    },
+    {
+      provider: root.provider,
+      workspacePath: root.workspacePath,
+      attachments: [],
+      request: {
+        clientRequestId: randomUUID(),
+        userMessage: "First task",
+        executionOptions: captureSessionExecutionOptions(root),
+      },
+    },
+  );
+  await startWorker();
+  const managed = {
+    ...manual,
+    sessionId: child.id,
+    incarnationId: child.createdAt,
+  };
+  /** 役割を読み取る間は各実行主体を失効させない。 */
+  const context = (actor: typeof parent | typeof manual) => ({
+    actor,
+    /** このテストでは有効な binding の読み取りだけを扱う。 */
+    assertCurrent() {},
+  });
+  for (const [target, role] of [
+    [parent, "overall-coordinator"],
+    [manual, "auxiliary"],
+    [managed, "subagent"],
+  ] as const) {
+    const self = sessionOperationSuccessSchemas.self.parse(
+      await application.execute("self", {}, context(target)),
+    );
+    const get = sessionOperationSuccessSchemas.get.parse(
+      await application.execute("get", { target }, context(manual)),
+    );
+    assert.equal(self.session.role, role);
+    assert.equal(get.session.role, role);
+    assert.equal(get.session.kind, target.kind);
+  }
+  const discovery = sessionOperationSuccessSchemas.list.parse(
+    await application.execute("list", {}, context(parent)),
+  );
+  assert.deepEqual(
+    discovery.entries.map(({ id }) => id),
+    [root.id, manual.sessionId],
+  );
+});
 
 // @test-value v2
 // kind = "contract"

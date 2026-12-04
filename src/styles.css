@@ -19,6 +19,7 @@
 @import "./chat/composer/composer-setting-select.css";
 @import "./chat/composer/session-instructions-control.css";
 @import "./chat/conversation/turn-input-details.css";
+@import "./chat/conversation/managed-subagent-results.css";
 @import "./terminal/terminal.css";
 @import "./diff/diff-shell.css";
 @import "./character-editor/character-editor.css";

@@ -37,9 +37,12 @@ import type {
   SessionContextTelemetry,
 } from "../src-shared/session/runtime-state.js";
 import { projectLiveSessionRunStatus } from "../src-shared/session/live-session-run-status.js";
+import { supportsSessionSteer } from "../src-shared/session/runtime-state.js";
 import {
   captureSessionTurnQueueDisplay,
+  isManagedSubagentDelivery,
   type SessionTurnQueueCapturedInput,
+  type SessionTurnQueueOwner,
   type SessionTurnQueueReceipt,
   type SessionTurnQueueOrigin,
   type SessionSteerOrigin,
@@ -54,6 +57,12 @@ import {
 } from "../src-shared/session/conversation-threads.js";
 import { initiatingReply } from "./session/initiating-reply.js";
 import { currentTimestampLabel } from "../src-shared/time-state.js";
+import { captureSessionExecutionOptions } from "../src-shared/session/session-execution-options.js";
+import { resolveChildSessionPermissions } from "../src-shared/settings/provider-runtime-options.js";
+import { DEFAULT_CODEX_SANDBOX_MODE } from "../src-shared/settings/codex-sandbox-mode.js";
+import { DEFAULT_CODEX_SPEED } from "../src-shared/settings/codex-speed.js";
+import { DEFAULT_CODEX_REVIEWER } from "../src-shared/settings/codex-reviewer.js";
+import { runWithoutRuntimeTurnAdmission } from "./platform/agent-runtime/runtime-turn-admission.js";
 import type {
   SessionCharacterUsage,
   SessionSummaryPageRequest,
@@ -91,6 +100,7 @@ import type {
 } from "../src-shared/window/withmate-window-types.js";
 import { isSessionFileGitCommitResource } from "../src-shared/file-explorer/file-explorer-contract.js";
 import { SessionTurnService } from "./session/session-turn-service.js";
+import { matchesRelatedSession } from "./session/session-relationship-resolver.js";
 import { SessionResultReadService } from "./session/session-result-read-service.js";
 import { registerHtmlPreviewHandlers } from "./ipc/html-preview.js";
 import { registerHtmlPreviewScheme } from "./files/html-preview-service.js";
@@ -155,7 +165,10 @@ import {
   MainSessionTurnQueueFacade,
   SessionTurnQueuePreflightRejectedError,
 } from "./app/main-session-turn-queue-facade.js";
-import { SessionTurnQueueService } from "./session/session-turn-queue-service.js";
+import {
+  QueuedInputPreDispatchError,
+  SessionTurnQueueService,
+} from "./session/session-turn-queue-service.js";
 import { createAuxiliarySessionRuntime } from "./auxiliary/auxiliary-session-runtime-assembly.js";
 import {
   SessionTurnNotificationService,
@@ -1412,6 +1425,170 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
     },
   },
   application: new SessionManagementApplication({
+    /** 管理下の子を実呼出元と同じ Workspace に作り、保存済みの受付を通常キューへ渡す。 */
+    managedSubagents: async (actor, context, operation, input) => {
+      const owner =
+        requireActivePersistentStoreOwnerForFactory("Managed Subagents");
+      const store = owner.storageWorker!.stores.auxiliary;
+      /** 呼出元が参照できるよう、公開結果に子の世代を付ける。 */
+      const describe = (
+        child: Awaited<ReturnType<typeof store.listManagedSubagents>>[number],
+      ) => ({
+        target: {
+          kind: "auxiliary" as const,
+          sessionId: child.id,
+          incarnationId: child.createdAt,
+          mainSessionId: actor.mainSessionId,
+          mainIncarnationId: actor.mainIncarnationId,
+        },
+        title: child.title,
+        provider: child.provider,
+        runState: child.runState,
+      });
+      if (operation === "list_subagents") {
+        const siblings = await store.listManagedSubagents(context.actor);
+        context.assertCurrent();
+        return { ok: true, children: siblings.map(describe) };
+      }
+      if (!input) throw new Error("Missing Subagent start input.");
+      const sender = await getQueueRuntimeSession(actor.id);
+      const actorTurnId = getLiveSessionRun(actor.id)?.sessionTurnId;
+      const actorExecution = context.actorExecution;
+      if (
+        !sender ||
+        getSessionIncarnationId(sender) !== actor.incarnationId ||
+        !actorTurnId ||
+        !actorExecution ||
+        actorExecution.providerId !== actor.provider
+      )
+        throw new SessionManagementError(
+          "SESSION_TURN_UNAVAILABLE",
+          "The calling Turn is unavailable.",
+        );
+      const queue = requireMainSessionTurnQueueService();
+      /** 作成済みの受付をキューへ渡し、子一覧に変更を通知する。 */
+      const accept = ({
+        child,
+        receipt,
+      }: Awaited<ReturnType<typeof store.startManagedSubagent>>) => {
+        runWithoutRuntimeTurnAdmission(() => {
+          queue.acceptCommittedReceipt(receipt);
+          broadcastSessions([actor.mainSessionId]);
+        });
+        return { ok: true as const, child: describe(child), receipt };
+      };
+      /** 入力の不一致による拒否を、保存結果が不明な失敗と区別する。 */
+      const reportRejection = (error: unknown): never => {
+        if (error instanceof QueuedInputPreDispatchError)
+          throw new SessionManagementError("SESSION_REJECTED", error.message);
+        throw error;
+      };
+      /** 受付と再照会のどちらでも、現在の Turn と保存先を再確認する。 */
+      const assertStartAdmission = () => {
+        context.assertCurrent();
+        assertPersistentStoreOwnerIsActive(owner, "Managed Subagents");
+        if (
+          databaseMaintenanceRequested ||
+          requireSessionWindowBridge().isQuitPending()
+        )
+          throw new SessionManagementError(
+            "SESSION_REJECTED",
+            "The app is quitting or maintaining its database.",
+          );
+      };
+      const existing = await store
+        .getManagedSubagentStart(context.actor, input)
+        .catch(reportRejection);
+      assertStartAdmission();
+      if (existing) return accept(existing);
+      const title = input.title ?? "Subagent";
+      const description = input.description ?? "";
+      let prepared: Awaited<
+        ReturnType<AuxiliarySessionService["prepareManagedSubagent"]>
+      >;
+      let captured: SessionTurnQueueCapturedInput;
+      try {
+        const executionOptions = {
+          ...resolveChildSessionPermissions(
+            actorExecution.providerId,
+            actorExecution.executionOptions,
+            input.provider,
+          ),
+          model: input.model,
+          reasoningEffort: input.reasoningEffort,
+          codexSpeed: input.codexSpeed ?? DEFAULT_CODEX_SPEED,
+          customAgentName:
+            input.provider === actorExecution.providerId
+              ? actorExecution.executionOptions.customAgentName
+              : "",
+        };
+        await assertSessionQueueWorkspaceAvailable(sender);
+        await requireSessionPersistenceService().validateChildSessionCreation(
+          {
+            ...input,
+            ...executionOptions,
+            title,
+            description,
+            workspacePath: sender.workspacePath,
+          },
+          actor.provider,
+        );
+        const siblings = await store.listManagedSubagents(context.actor);
+        prepared =
+          await requireAuxiliarySessionService().prepareManagedSubagent(
+            sender,
+            actor.mainSessionId,
+            siblings,
+            input.provider,
+            title,
+            description,
+            {
+              ...executionOptions,
+              codexSandboxMode:
+                executionOptions.codexSandboxMode ?? DEFAULT_CODEX_SANDBOX_MODE,
+              codexReviewer:
+                executionOptions.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
+            },
+          );
+        const resolved = await resolveManagedProviderSession(
+          prepared.runtime,
+          actor.mainSessionId,
+        );
+        const preview = await resolveComposerPreview(resolved, input.message);
+        if (preview.errors.length) throw new Error(preview.errors[0]);
+        captured = {
+          request: {
+            clientRequestId: input.requestId,
+            userMessage: input.message,
+            executionOptions: captureSessionExecutionOptions(prepared.child),
+            submitSource: "composer",
+          },
+          provider: prepared.child.provider,
+          workspacePath: prepared.runtime.workspacePath,
+          attachments: preview.attachments,
+          origin: {
+            kind: "session",
+            operation: "send",
+            actorTurnId,
+            actorSnapshot: captureSessionTurnQueueDisplay(sender),
+            targetSessionId: prepared.child.id,
+            targetIncarnationId: prepared.child.createdAt,
+            targetSnapshot: captureSessionTurnQueueDisplay(prepared.runtime),
+          },
+        };
+      } catch (error) {
+        throw new SessionManagementError(
+          "SESSION_REJECTED",
+          error instanceof Error ? error.message : String(error),
+        );
+      }
+      assertStartAdmission();
+      return accept(
+        await store
+          .startManagedSubagent(context.actor, prepared.child, captured)
+          .catch(reportRejection),
+      );
+    },
     /** 主体のワークスペース、設定、利用枠を使って Session の運用ポリシーを判定する。 */
     operatingPolicy: (actor, operation, request, assertCurrent) =>
       new SessionOperatingPolicyService({
@@ -1566,14 +1743,56 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         return settings;
       },
       /** 親 Agent に返す非同期回答の操作一覧には、いま受付が可能な操作だけを載せる。 */
-      canAcceptInput: (sessionId, nativeTurnId) =>
-        sessionRuntimeService?.canAnswerSessionQuestion(
-          sessionId,
-          nativeTurnId,
-        ) ?? false,
+      canAcceptInput: (sessionId, nativeTurnId, target) =>
+        (target?.kind === "auxiliary"
+          ? auxiliarySessionRuntimeService
+          : sessionRuntimeService
+        )?.canAnswerSessionQuestion(sessionId, nativeTurnId) ?? false,
       /** 通常子の非同期質問には Agent の出所を保持した既存の追加入力を使う。 */
       steerChild: (...args) =>
         requireSessionRuntimeService().steerChildSessionTurn(...args),
+      /** 保存された実呼出元を再照合し、GUIの質問と同じ Auxiliary runtime へ送る。 */
+      steerManagedQuestion: async (
+        child,
+        actor,
+        target,
+        turnId,
+        message,
+        source,
+        assertCurrent,
+        question,
+      ) => {
+        const saved = await requireActivePersistentStoreOwnerForFactory(
+          "Managed Subagent question",
+        ).storageWorker!.stores.auxiliary.getManagedSubagentCaller(child.id);
+        const sender = await getQueueRuntimeSession(actor.id);
+        assertCurrent();
+        if (
+          !saved ||
+          !matchesRelatedSession(actor, saved) ||
+          !sender ||
+          getSessionIncarnationId(sender) !== actor.incarnationId
+        )
+          return {
+            outcome: "not-applied",
+            turnId,
+            messageSeq: null,
+            reason: "The saved Subagent caller changed.",
+          };
+        return requireAuxiliarySessionRuntimeService().steerChildSessionTurn(
+          target,
+          turnId,
+          message,
+          source,
+          assertCurrent,
+          question,
+          {
+            session: sender,
+            kind: actor.kind,
+            mainSessionId: actor.mainSessionId,
+          },
+        );
+      },
     }),
     /** 実行元が一致する進行中ターンを特定し、そのターンを開始した受領と送信元情報を返す。 */
     currentTurn: async (actor) => {
@@ -1678,6 +1897,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
               turnId,
               unreleased,
               assertCollectionCurrent,
+              managedSubagentRequestCheck(receipt.captured.origin),
             ),
         );
       if (outcome === "collected") onCollected();
@@ -1738,6 +1958,12 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         actorSessionId: actor.id,
         actorIncarnationId: actor.incarnationId,
         actorTurnId: turnId,
+        ...(actor.kind === "auxiliary"
+          ? {
+              actorMainSessionId: actor.mainSessionId,
+              actorMainIncarnationId: actor.mainIncarnationId,
+            }
+          : {}),
         actorSnapshot: captureSessionTurnQueueDisplay(sender),
         operation: "send" as const,
         targetSessionId: target.id,
@@ -1819,12 +2045,10 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
       ),
     /** 対象 Session の指定ターンへ停止を要求し、現在の主体かどうかを処理側でも確認できるようにする。 */
     stopTurn: (target, turnId, assertCurrent) =>
-      requireSessionRuntimeService().stopSessionTurn(
-        target.id,
-        target.incarnationId,
-        turnId,
-        assertCurrent,
-      ),
+      (target.kind === "auxiliary"
+        ? requireAuxiliarySessionRuntimeService()
+        : requireSessionRuntimeService()
+      ).stopSessionTurn(target.id, target.incarnationId, turnId, assertCurrent),
     /** 送り手の Session とターンを記録したうえで、通常子の実行中ターンへ追加入力を渡す。 */
     steer: (target, input, actor, turnId, assertCurrent) =>
       requireSessionRuntimeService().steerChildSessionTurn(
@@ -2468,14 +2692,17 @@ async function readSessionTurnContext(
   assertCurrent: () => void,
 ) {
   const queue = requireTurnContextQueue(owner);
-  const unreleased = sessionRuntimeService?.getUnreleasedTurnIds() ?? [];
+  const unreleased = getUnreleasedSourceTurnIds();
   const context = await queue.readTurnContext(target, turnId, unreleased);
   assertCurrent();
+  const requestChecks = new Map<string, () => boolean>();
   await markTurnContextOrchestrationAvailability(
     context,
     () => readOrchestrationProvider(target),
     async (receiptId) => {
       const receipt = await queue.getReceiptById(target, receiptId);
+      const check = managedSubagentRequestCheck(receipt?.captured.origin);
+      if (check) requestChecks.set(receiptId, check);
       return receipt
         ? readQueuedOrchestrationSource(receipt, receipt.captured)
         : null;
@@ -2484,6 +2711,10 @@ async function readSessionTurnContext(
   );
   assertCurrent();
   assertPersistentStoreOwnerIsActive(owner, "Turn context");
+  // 保存内容や参加設定の読取中にも子の要求は解決し得る。
+  context.queuedMessages = context.queuedMessages.filter(
+    ({ receiptId }) => requestChecks.get(receiptId)?.() !== false,
+  );
   return context;
 }
 
@@ -3548,10 +3779,42 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
               },
               auxiliary: {
                 /** 指定した親 Session に属する Auxiliary の一覧を返す。 */
-                listAuxiliarySessions: (parentSessionId) =>
-                  requireAuxiliarySessionService().listAuxiliarySessions(
-                    parentSessionId,
-                  ),
+                listAuxiliarySessions: async (parentSessionId, caller) => {
+                  if (!caller)
+                    return requireAuxiliarySessionService().listAuxiliarySessions(
+                      parentSessionId,
+                    );
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "Managed Subagent list",
+                  );
+                  const store = owner.storageWorker!.stores;
+                  const { actor } =
+                    await store.session.readSessionManagementScope(
+                      caller,
+                      null,
+                    );
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Managed Subagent list",
+                  );
+                  if (!actor || actor.managedCaller)
+                    throw new Error(
+                      "The managed Subagent caller is unavailable.",
+                    );
+                  const children =
+                    await store.auxiliary.listManagedSubagents(caller);
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Managed Subagent list",
+                  );
+                  return children.map((child) => ({
+                    ...child,
+                    approvalPending:
+                      projectLiveSessionRunStatus(
+                        getLiveSessionRun(child.id) ?? null,
+                      )?.approvalPending ?? false,
+                  }));
+                },
                 /** 複数の親 Session を指定して Auxiliary の表示用概要をまとめて取得する。 */
                 listAuxiliarySessionSummaries: (parentSessionIds) =>
                   requireAuxiliarySessionService().listAuxiliarySessionSummaries(
@@ -5069,11 +5332,23 @@ async function resolveQueueSessionRuntime(sessionId: string) {
   return { runtime, auxiliary };
 }
 
+/** どちらのランタイムで実行していても、終端保存だけでは起点 Turn の解放とみなさない。 */
+function getUnreleasedSourceTurnIds(): string[] {
+  return [
+    ...(sessionRuntimeService?.getUnreleasedTurnIds() ?? []),
+    ...(auxiliarySessionRuntimeService?.getUnreleasedTurnIds() ?? []),
+  ];
+}
+
 /** 実行枠が空いた Session のキューと、そのターンの解放を待つ送信先を再開する。 */
-function wakeSessionQueueAfterRunReleased(sessionId: string): void {
+function wakeSessionQueueAfterRunReleased(
+  sessionId: string,
+  turnId: string | undefined,
+): void {
   sessionTurnQueueService?.wake(sessionId);
+  if (!turnId) return;
   void sessionTurnQueueService
-    ?.wakeSourceTurnDependents(sessionId)
+    ?.wakeSourceTurnDependents(sessionId, turnId)
     .catch((error) =>
       writeAppLog({
         level: "warn",
@@ -5101,9 +5376,19 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
     sessionTurnQueueService = new SessionTurnQueueService({
       store,
       approvalReviewInputs,
-      /** 送信先をまだ解放していない通常ランタイムのターン ID を返す。 */
-      getUnreleasedSourceTurnIds: () =>
-        sessionRuntimeService?.getUnreleasedTurnIds() ?? [],
+      managedReturns: {
+        /** 再起動前に確定した結果を持つ呼出元を読む。 */
+        owners: () => store.listManagedReturnCallers(),
+        prepare: prepareManagedSubagentReturns,
+        inputTurn: getManagedSubagentInputTurn,
+        /** 子の取消や保存から回復した終端も実呼出元へ知らせる。 */
+        childSettled: (receipt) => {
+          void wakeManagedSubagentCaller(receipt.sessionId).catch(
+            logManagedSubagentReturnFailure,
+          );
+        },
+      },
+      getUnreleasedSourceTurnIds,
       /** 稼働中だけでなく終了・保守・プロバイダー停止中も、対象 Session の新規キュー実行を待たせる。 */
       isRunInFlight: async (sessionId) => {
         const session = await getQueueRuntimeSession(sessionId);
@@ -5129,7 +5414,12 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
         assertPersistentStoreOwnerIsActive(owner, "Queue dispatch");
         /** 受領内容と開始通知を選定したランタイムに渡してターンを実行する。 */
         const run = () =>
-          runtime.runQueuedSessionTurn(receipt, onStarted, control);
+          runtime.runQueuedSessionTurn(
+            receipt,
+            onStarted,
+            control,
+            managedSubagentRequestCheck(receipt.dispatched?.origin),
+          );
         const result = await (auxiliary
           ? auxiliaryLiveRunParents.trackRun(auxiliary, owner, run)
           : run());
@@ -5149,6 +5439,7 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
         const result = await runtime.steerQueuedSessionTurn(
           receipt,
           expectedTurnId,
+          managedSubagentRequestCheck(receipt.dispatched?.origin),
         );
         assertPersistentStoreOwnerIsActive(owner, "Queue input");
         return result;
@@ -5161,6 +5452,9 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
           requireSessionWindowBridge().isQuitPending()
         )
           return null;
+        if (isManagedSubagentDelivery(receipt.captured.origin)) {
+          return getManagedSubagentInputTurn(receipt);
+        }
         const kind = receipt.captured.coordination?.targetKind;
         if (!kind) return null;
         const runtime =
@@ -5179,9 +5473,10 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
             owner,
             "Recovered Turn publication",
           );
-          if (receipt.state !== "interrupted")
+          if (receipt.state !== "interrupted" && receipt.turnId)
             await sessionTurnQueueService?.wakeSourceTurnDependents(
               receipt.sessionId,
+              receipt.turnId,
             );
           const summary = await owner.sessionStorage.getSessionSummary?.(
             receipt.sessionId,
@@ -5321,9 +5616,7 @@ function requireMainSessionTurnQueueFacade(): MainSessionTurnQueueFacade {
           : undefined;
       },
       rememberSourceDisplay,
-      /** 配送を保留すべき通常 Session の未解放ターン ID を取得する。 */
-      getUnreleasedSourceTurnIds: () =>
-        sessionRuntimeService?.getUnreleasedTurnIds() ?? [],
+      getUnreleasedSourceTurnIds,
       /** キュー受理を開始した永続ストア世代がなお現行か確認する。 */
       assertActive: () =>
         assertPersistentStoreOwnerIsActive(owner, "Queue acceptance"),
@@ -5773,6 +6066,11 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
           requireAuxiliarySessionService().getAuxiliaryRuntimeSession(
             sessionId,
           ),
+        /** 管理下の子に記録された実呼出元を読む。 */
+        getManagedSubagentCaller: (sessionId) =>
+          owner.storageWorker!.stores.auxiliary.getManagedSubagentCaller(
+            sessionId,
+          ),
         /** 有効なストア世代で Auxiliary のメタデータを読み、監視表示のために親との関係を保持する。 */
         getSession: async (sessionId) => {
           const auxiliary =
@@ -5824,6 +6122,9 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
             );
           await verifySourceDisplays(session, String(commit.turnId));
           sessionResultReadService.recordResult(commit);
+          void wakeManagedSubagentCaller(session.id).catch(
+            logManagedSubagentReturnFailure,
+          );
           return persisted;
         },
         /** 期待状態と照合しながら Auxiliary の実行メタデータを保存する。 */
@@ -5956,9 +6257,11 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
           receipt,
           receipt.requestId,
         ),
-      /** Auxiliary の実行枠が空いた後に、対象 ID のキューを再開する。 */
-      onSessionRunReleased: (sessionId) =>
-        sessionTurnQueueService?.wake(sessionId),
+      /** 旧ストレージ世代が所有した実行の解放で、現在のキューを起こさない。 */
+      onSessionRunReleased: (sessionId, turnId) => {
+        if (mainStoreContext.activePersistentStoreOwner === owner)
+          wakeSessionQueueAfterRunReleased(sessionId, turnId);
+      },
       currentTimestampLabel,
     });
   }
@@ -6008,8 +6311,9 @@ function requireSessionPersistenceService(): SessionPersistenceService {
         /** 親の配下に保存された Auxiliary を、実行状態の管理に必要な識別情報へ絞って返す。 */
         listAuxiliarySessionRuntimeIdentities: async (parentSessionId) =>
           (
-            await requireAuxiliarySessionService().listAuxiliarySessions(
+            await requireAuxiliarySessionStorage().listAuxiliarySessions(
               parentSessionId,
+              true,
             )
           ).map((auxiliary) => ({
             id: auxiliary.id,
@@ -6271,6 +6575,12 @@ function requireSessionApprovalService(): SessionApprovalService {
     sessionApprovalService = new SessionApprovalService({
       /** 現在の承認要求の通知を発行し、通知の失敗が承認処理に波及しないよう警告に残す。 */
       notifyApproval: (sessionId, requestId, signal) => {
+        void notifyManagedSubagentRequest(
+          sessionId,
+          requestId,
+          signal,
+          true,
+        ).catch(logManagedSubagentReturnFailure);
         void notifyLiveApproval(sessionId, requestId, signal).catch(
           (error: unknown) => {
             writeAppLog({
@@ -6300,6 +6610,15 @@ function requireSessionApprovalService(): SessionApprovalService {
 function requireSessionElicitationService(): SessionElicitationService {
   if (!sessionElicitationService) {
     sessionElicitationService = new SessionElicitationService({
+      /** URLや秘密入力を含む本文を複製せず、元の要求を照会できるようにする。 */
+      notifyBlockingRequest: (sessionId, requestId, signal) => {
+        void notifyManagedSubagentRequest(
+          sessionId,
+          requestId,
+          signal,
+          false,
+        ).catch(logManagedSubagentReturnFailure);
+      },
       /** 対象の通常・Auxiliary ランタイムを解決し、質問とターンの識別情報を指定して回答する。 */
       sendUserMessage: async (
         sessionId,
@@ -7197,6 +7516,180 @@ async function recoverInterruptedSessions(
     );
     mainStoreContext.setSessions(sessionSummariesToSessions(summaries));
     await beforeDispatch?.();
+  });
+}
+
+/** 終端を保存した子の実呼出元だけに配送を再確認させる。 */
+async function wakeManagedSubagentCaller(sessionId: string): Promise<void> {
+  const owner = requireActivePersistentStoreOwnerForFactory(
+    "Managed Subagent result",
+  );
+  const caller =
+    await owner.storageWorker!.stores.auxiliary.getManagedSubagentCaller(
+      sessionId,
+    );
+  assertPersistentStoreOwnerIsActive(owner, "Managed Subagent result");
+  if (caller)
+    runWithoutRuntimeTurnAdmission(() =>
+      requireMainSessionTurnQueueService().wakeManagedReturns(caller),
+    );
+}
+
+/** 実際に追加入力を受け付けている実呼出元の native Turn を確認する。 */
+async function getManagedSubagentInputTurn(caller: SessionTurnQueueOwner) {
+  if (
+    databaseMaintenanceRequested ||
+    requireSessionWindowBridge().isQuitPending()
+  )
+    return null;
+  const session = await getQueueRuntimeSession(caller.sessionId);
+  if (
+    !session ||
+    getSessionIncarnationId(session) !== caller.incarnationId ||
+    !supportsSessionSteer(session.provider)
+  )
+    return null;
+  const { runtime } = await resolveQueueSessionRuntime(caller.sessionId);
+  const turnId = getLiveSessionRun(caller.sessionId)?.turnId;
+  return turnId && runtime.canAnswerSessionQuestion(caller.sessionId, turnId)
+    ? turnId
+    : null;
+}
+
+/** 通常実行または追加入力を取得する時点で揃った分を一つの受付にする。 */
+async function prepareManagedSubagentReturns(
+  caller: SessionTurnQueueOwner,
+  asInput?: boolean,
+) {
+  const owner = requireActivePersistentStoreOwnerForFactory(
+    "Managed Subagent result",
+  );
+  const recipient = await getQueueRuntimeSession(caller.sessionId);
+  if (!recipient || getSessionIncarnationId(recipient) !== caller.incarnationId)
+    return null;
+  const settings = await owner.appSettingsStorage.getSettings();
+  assertPersistentStoreOwnerIsActive(owner, "Managed Subagent result");
+  return runWithoutRuntimeTurnAdmission(() =>
+    owner.storageWorker!.stores.queue.enqueueManagedReturns(
+      caller,
+      {
+        provider: recipient.provider,
+        workspacePath: recipient.workspacePath,
+        attachments: [],
+        executionOptions: captureSessionExecutionOptions(recipient),
+        targetSnapshot: captureSessionTurnQueueDisplay(recipient),
+        deniedProviders: Object.keys(settings.codingProviderSettings).filter(
+          (provider) =>
+            !getProviderAppSettings(settings, provider).orchestrationAllowed,
+        ),
+      },
+      asInput,
+    ),
+  );
+}
+
+/** 配送を開始する時点で、保存された子の要求がまだ解決されていないか照合する。 */
+function managedSubagentRequestCheck(
+  origin: SessionTurnQueueOrigin | undefined,
+) {
+  const requestId = origin?.subagentRequest?.requestId;
+  if (!origin || !requestId) return undefined;
+  const { actorSessionId, actorIncarnationId, actorTurnId } = origin;
+  return () => {
+    if (!actorSessionId || !actorIncarnationId || !actorTurnId) return false;
+    const live = getLiveSessionRun(actorSessionId);
+    if (live?.sessionTurnId !== actorTurnId || live.cancellationState)
+      return false;
+    const turn = { turnId: actorTurnId, incarnationId: actorIncarnationId };
+    return (
+      requireSessionApprovalService().readPublishedApproval(
+        actorSessionId,
+        turn,
+      )?.requestId === requestId ||
+      requireSessionElicitationService()
+        .listLiveElicitations(actorSessionId, turn)
+        .some(({ request }) => request.requestId === requestId)
+    );
+  };
+}
+
+/** 子の要求本文を保存通知へ複製せず、元の #990 操作へ案内する。 */
+async function notifyManagedSubagentRequest(
+  sessionId: string,
+  requestId: string,
+  signal: AbortSignal,
+  approval: boolean,
+): Promise<void> {
+  const owner = requireActivePersistentStoreOwnerForFactory(
+    "Managed Subagent request",
+  );
+  const stores = owner.storageWorker!.stores;
+  const caller = await stores.auxiliary.getManagedSubagentCaller(sessionId);
+  if (!caller || signal.aborted) return;
+  const [child, recipient] = await Promise.all([
+    getQueueRuntimeSession(sessionId),
+    getQueueRuntimeSession(caller.sessionId),
+  ]);
+  const turnId = getLiveSessionRun(sessionId)?.sessionTurnId;
+  if (
+    !child ||
+    !recipient ||
+    getSessionIncarnationId(recipient) !== caller.incarnationId ||
+    !turnId ||
+    signal.aborted
+  )
+    return;
+  assertPersistentStoreOwnerIsActive(owner, "Managed Subagent request");
+  const target = {
+    kind: "auxiliary",
+    sessionId,
+    incarnationId: getSessionIncarnationId(child),
+    mainSessionId:
+      caller.kind === "main" ? caller.sessionId : caller.mainSessionId,
+    mainIncarnationId:
+      caller.kind === "main" ? caller.incarnationId : caller.mainIncarnationId,
+  };
+  const instruction = approval
+    ? "The user must decide in the GUI."
+    : "Use list_live_requests on the target to see who can answer.";
+  const receipt = await stores.queue.enqueue(caller, {
+    request: {
+      clientRequestId: crypto.randomUUID(),
+      submitSource: "composer",
+      userMessage: `A managed Subagent is waiting for input. ${instruction}\n${JSON.stringify({ target, turnId, requestId })}`,
+      executionOptions: captureSessionExecutionOptions(recipient),
+    },
+    attachments: [],
+    provider: recipient.provider,
+    workspacePath: recipient.workspacePath,
+    origin: {
+      kind: "session",
+      operation: "send",
+      actorKind: "auxiliary",
+      actorSessionId: sessionId,
+      actorIncarnationId: target.incarnationId,
+      actorMainSessionId: target.mainSessionId,
+      actorTurnId: turnId,
+      actorSnapshot: captureSessionTurnQueueDisplay(child),
+      targetSessionId: caller.sessionId,
+      targetIncarnationId: caller.incarnationId,
+      targetSnapshot: captureSessionTurnQueueDisplay(recipient),
+      subagentRequest: { requestId },
+    },
+  });
+  runWithoutRuntimeTurnAdmission(() =>
+    requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt),
+  );
+}
+
+/** 配送の失敗を子の作業失敗に変えない。 */
+function logManagedSubagentReturnFailure(error: unknown): void {
+  writeAppLog({
+    level: "warn",
+    kind: "session.subagent.return-failed",
+    process: "main",
+    message: "Managed Subagent result delivery failed",
+    error: appLogService.errorToLogError(error),
   });
 }
 

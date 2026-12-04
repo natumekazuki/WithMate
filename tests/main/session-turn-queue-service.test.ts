@@ -47,6 +47,76 @@ async function flush() {
   await setImmediate();
 }
 
+/** 子の結果を現Turnに送り、次Turnに使うのは未送達と確定した同じ受付だけにする。 */
+test("managed Subagent automatic delivery falls back only before dispatch", async () => {
+  for (const sent of ["confirmed", "not-sent", "unknown"] as const) {
+    const { store, rows } = boundary();
+    let running = true;
+    let steers = 0;
+    const started: string[] = [];
+    const service = new SessionTurnQueueService({
+      store,
+      /** 呼出元が実行中なら、既存Turnで受け取る。 */
+      isRunInFlight: () => running,
+      /** 自動配送が対象としたProvider Turnを返す。 */
+      getCoordinationInputTurnId: async () => "native-parent",
+      /** 未送信だけは次の通常Turnに進む。 */
+      dispatch: async (receipt) => {
+        started.push(receipt.id);
+        return { state: "completed" };
+      },
+      /** Providerへの送出境界ごとに結果を切り替える。 */
+      sendInput: async (receipt, nativeTurnId) => {
+        steers++;
+        assert.equal(nativeTurnId, "native-parent");
+        if (sent === "not-sent") throw new QueuedInputPreDispatchError("busy");
+        if (sent === "unknown") throw new Error("ACK lost");
+        await store.settle(owner, receipt.id, "completed");
+      },
+    });
+    try {
+      const receipt = await store.enqueue(owner, {
+        ...captured("subagent result"),
+        origin: {
+          kind: "session",
+          operation: "send",
+          actorKind: "auxiliary",
+          targetSessionId: owner.sessionId,
+          targetIncarnationId: owner.incarnationId,
+          subagentResults: [
+            {
+              childSessionId: "child",
+              childIncarnationId: "child-v1",
+              turnId: "42",
+              requestId: "initial",
+              provider: "codex",
+            },
+          ],
+        },
+      });
+      service.acceptCommittedReceipt(receipt);
+      await service.waitForPending();
+      assert.equal(steers, 1);
+      assert.deepEqual(started, []);
+      assert.equal(
+        rows[0].state,
+        sent === "confirmed"
+          ? "completed"
+          : sent === "not-sent"
+            ? "queued"
+            : "interrupted",
+      );
+      running = false;
+      service.wake(owner.sessionId);
+      await service.waitForPending();
+      assert.deepEqual(started, sent === "not-sent" ? [receipt.id] : []);
+      assert.equal(steers, 1);
+    } finally {
+      await service.close();
+    }
+  }
+});
+
 // @test-value v2
 // kind = "contract"
 // claim = "通常受付・外部commit済受付・取消・queue経由追加入力は各操作でonChangedを呼び、同じreceiptの不変accepted originを渡す"

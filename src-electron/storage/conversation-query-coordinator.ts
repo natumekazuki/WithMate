@@ -35,7 +35,7 @@ export type ConversationQueryReader = {
   readConversationQueryBatch(
     id: string,
     afterSeq: number,
-    includeSpeakers?: boolean,
+    includeInputOrigins?: boolean,
     messageIndexes?: readonly number[],
   ): ConversationQueryRow[];
 };
@@ -401,7 +401,8 @@ export class ConversationQueryCoordinator {
         job.reader.readConversationQueryBatch(
           producer.id,
           afterSeq,
-          producer.query.kind === "navigator",
+          producer.query.kind === "navigator" ||
+            producer.query.mode === "preview",
           window,
         ),
       );

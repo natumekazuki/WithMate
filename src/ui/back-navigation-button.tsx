@@ -1,7 +1,8 @@
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 /** 戻る先を示すラベルと、任意のアイコン・文言表示・無効状態を受け取る。 */
 type BackNavigationButtonProps = {
+  ref?: Ref<HTMLButtonElement>;
   label: string;
   showLabel?: boolean;
   icon?: ReactNode;
@@ -11,6 +12,7 @@ type BackNavigationButtonProps = {
 
 /** アイコンだけで表示する場合も、戻る操作の名前をボタンとツールチップに付ける。 */
 export function BackNavigationButton({
+  ref,
   label,
   showLabel = false,
   icon = "←",
@@ -19,6 +21,7 @@ export function BackNavigationButton({
 }: BackNavigationButtonProps) {
   return (
     <button
+      ref={ref}
       className="back-navigation-button"
       type="button"
       aria-label={label}

@@ -701,7 +701,10 @@ export class CoordinationStorageV7 {
           notification,
         },
       };
-      receipt = this.queue.enqueue(deliveryTarget, captured);
+      receipt =
+        actor.kind === "user" && request.operation === "answer"
+          ? this.queue.enqueueUserCoordinationAnswer(deliveryTarget, captured)
+          : this.queue.enqueue(deliveryTarget, captured);
       if (answer) answer.receiptId = receipt.id;
     }
     const history = {

@@ -76,6 +76,7 @@ import {
   TurnInputStatus,
   TurnInputOriginAvatar,
   SessionOriginRoute,
+  ManagedSubagentResultContent,
   type TurnInputReadContext,
 } from "./turn-input-details.js";
 import {
@@ -789,7 +790,8 @@ export function SessionMessageColumn({
     inputReadContext,
     suppliedMessages,
     sentTurnId,
-    (isContentActive || inputReadContext?.target.kind === "main") &&
+    !inputReadContext?.readOnly &&
+      (isContentActive || inputReadContext?.target.kind === "main") &&
       artifactDetailsEnabled,
     suppliedSavedReplySourceIndexes,
     suppliedResponseExecutionTurnIds,
@@ -799,7 +801,7 @@ export function SessionMessageColumn({
     inputReadContext,
     suppliedMessages,
     sentTurnId,
-    isContentActive && artifactDetailsEnabled,
+    !inputReadContext?.readOnly && isContentActive && artifactDetailsEnabled,
     suppliedSavedReplySourceIndexes,
     suppliedResponseExecutionTurnIds,
   );
@@ -1675,10 +1677,15 @@ export function SessionMessageColumn({
           }
         : tailFindMatch
       : messageFindMatches[activeCurrentFindMatch];
+  const managedFindMessageIndex =
+    savedFindMatch?.managedResultBody && selectedFindMatch?.kind === "message"
+      ? selectedFindMatch.messageIndex
+      : -1;
   const selectedSearchMatch = useMemo(() => {
     if (selectedFindMatch?.kind === "pending")
       return pendingSearchMatches[selectedFindMatch.occurrenceIndex];
-    if (!selectedFindMatch) return undefined;
+    if (!selectedFindMatch || savedFindMatch?.managedResultBody)
+      return undefined;
     const projection = messageSearchProjections[selectedFindMatch.messageIndex];
     if (!projection) return undefined;
     let occurrenceIndex = 0;
@@ -1694,6 +1701,7 @@ export function SessionMessageColumn({
     selectedFindMatch?.kind,
     selectedFindMatch?.occurrenceIndex,
     selectedFindMatch?.kind === "message" ? selectedFindMatch.messageIndex : -1,
+    savedFindMatch?.managedResultBody,
     pendingSearchMatches,
     messageSearchProjections,
     findQuery,
@@ -2060,7 +2068,10 @@ export function SessionMessageColumn({
       const target = messageCollapseTargetByKey.get(key);
       const isCollapsed = !!target && collapsedMessageKeys.has(key);
       const isTemporarilyExpanded =
-        findOpen && hasFindQuery && findMatchMessageIndexes.has(message.index);
+        findOpen &&
+        hasFindQuery &&
+        (message.index === managedFindMessageIndex ||
+          findMatchMessageIndexes.has(message.index));
       return `${message.index}:${isCollapsed && !isTemporarilyExpanded ? "collapsed" : "expanded"}`;
     })
     .join(",");
@@ -2136,8 +2147,15 @@ export function SessionMessageColumn({
         if (!Number.isInteger(messageIndex) || !body) {
           continue;
         }
-        for (const richText of body.querySelectorAll<HTMLElement>(
-          ":scope > .rich-text",
+        const managedResults =
+          messageViewMode === "preview"
+            ? body.querySelector(":scope > .managed-subagent-results")
+            : null;
+        let precedingResultMatches = 0;
+        for (const richText of (
+          managedResults ?? body
+        ).querySelectorAll<HTMLElement>(
+          managedResults ? ":scope > div > .rich-text" : ":scope > .rich-text",
         )) {
           const index = createRenderedTextSearchIndex(
             richText,
@@ -2150,6 +2168,15 @@ export function SessionMessageColumn({
             current.messageIndex === messageIndex &&
             !sourceMatch
           ) {
+            if (managedResults) {
+              resolvedCurrentMatch ??= resolveRenderedTextMatch(
+                index,
+                matches,
+                current.occurrenceIndex - precedingResultMatches,
+              );
+              precedingResultMatches += matches.offsets.length;
+              continue;
+            }
             // 現在コントロールに置き換えられている質問も含め、元の先頭部分を数える。
             // フォームのラベルやツールだけが挿入した質問はメッセージ本文に含まれない。
             const sourceStart = Number(richText.dataset.sourceStart ?? 0);
@@ -2896,7 +2923,9 @@ export function SessionMessageColumn({
                 const isMessageCollapsed =
                   !!messageCollapseTarget &&
                   collapsedMessageKeys.has(messageKey);
-                const isFindMatch = findMatchMessageIndexes.has(absoluteIndex);
+                const isFindMatch =
+                  absoluteIndex === managedFindMessageIndex ||
+                  findMatchMessageIndexes.has(absoluteIndex);
                 const shouldRenderFullMessage =
                   !isMessageCollapsed ||
                   (findOpen && hasFindQuery && isFindMatch) ||
@@ -2915,7 +2944,8 @@ export function SessionMessageColumn({
                   isAssistant &&
                   message.runFailure !== undefined &&
                   savedSeq !== undefined &&
-                  !!inputReadContext;
+                  !!inputReadContext &&
+                  !inputReadContext.readOnly;
                 const replyTarget =
                   onSelectReply &&
                   inputReadContext &&
@@ -2984,13 +3014,22 @@ export function SessionMessageColumn({
                         const messageSent = isAssistant
                           ? (outgoingRows.get(absoluteIndex) ?? [])
                           : [];
-                        const collapsedPreview = read.coordination
+                        const collapsedPreview = read.managedResults
                           ? projectMessagePlainText(
-                              read.coordination.consultation ?? read.text,
+                              read.managedResults
+                                .map(
+                                  ({ title, response }) =>
+                                    `${title}: ${response ?? ""}`,
+                                )
+                                .join("\n"),
                             )
-                          : read.text === message.text
-                            ? messageCollapseTarget?.preview
-                            : projectMessagePlainText(read.text);
+                          : read.coordination
+                            ? projectMessagePlainText(
+                                read.coordination.consultation ?? read.text,
+                              )
+                            : read.text === message.text
+                              ? messageCollapseTarget?.preview
+                              : projectMessagePlainText(read.text);
                         const displayedRole = isSessionOrigin
                           ? "session-origin"
                           : message.role;
@@ -3062,7 +3101,7 @@ export function SessionMessageColumn({
                               }
                             >
                               <div className="message-card-content">
-                                {displayOrigin ? (
+                                {displayOrigin && !read.managedResults ? (
                                   <SessionOriginRoute
                                     origin={displayOrigin}
                                     onError={read.setReadError}
@@ -3212,8 +3251,27 @@ export function SessionMessageColumn({
                                     }
                                   >
                                     {shouldRenderFullMessage &&
-                                    read.coordination &&
-                                    inputReadContext ? (
+                                    read.managedResults ? (
+                                      displayOrigin && (
+                                        <ManagedSubagentResultContent
+                                          results={read.managedResults}
+                                          origin={displayOrigin}
+                                          displayMode={messageViewMode}
+                                          onOpenPath={onOpenPath}
+                                          resolveImageSource={
+                                            resolveImageSource
+                                          }
+                                          markdownImageContext={
+                                            markdownLinkFileContext
+                                          }
+                                          markdownLinkFileContext={
+                                            markdownLinkFileContext
+                                          }
+                                        />
+                                      )
+                                    ) : shouldRenderFullMessage &&
+                                      read.coordination &&
+                                      inputReadContext ? (
                                       <>
                                         <CoordinationNotice
                                           id={read.coordination.id}
