@@ -2749,6 +2749,7 @@ export class SessionRuntimeService {
             ...executionOptions,
             approvalMode: permissionsBeforeOverride.approvalMode,
             codexSandboxMode: permissionsBeforeOverride.codexSandboxMode,
+            providerSandboxMode: permissionsBeforeOverride.providerSandboxMode,
           },
           provider,
           binding: agentRuntimeBinding,
