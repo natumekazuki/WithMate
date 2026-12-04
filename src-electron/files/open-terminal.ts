@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { stat } from "node:fs/promises";
+import { physicalFs } from "./physical-fs.js";
 
 /** シェル経由で連結せず、プロセス起動へ渡す端末の実行ファイルと引数。 */
 export type TerminalLaunchCommand = {
@@ -86,7 +86,7 @@ export function buildTerminalLaunchCommands(
 
 /** 起動前に作業場所を確認し、存在しないパスやディレクトリでないパスを拒否する。 */
 async function ensureDirectoryExists(workingDirectory: string): Promise<void> {
-  const directoryStat = await stat(workingDirectory);
+  const directoryStat = await physicalFs.stat(workingDirectory);
   if (!directoryStat.isDirectory()) {
     throw new Error(
       "The workspace path is not a directory, so the terminal could not be opened.",

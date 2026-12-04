@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
 
 import type { SessionDirectoryEntry } from "../../src-shared/file-explorer/file-explorer-contract.js";
+import { physicalFsModule } from "./physical-fs.js";
 
 const WORKER_SOURCE = String.raw`
-const { lstat, readdir, stat } = require("node:fs/promises");
+const { lstat, readdir, stat } = require(process.argv[1]);
 
 const STAT_CONCURRENCY = 32;
 
@@ -183,21 +184,25 @@ export function listIdentityBoundDirectory(
   options: IdentityBoundDirectoryListingOptions = {},
 ): Promise<IdentityBoundDirectorySnapshot> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ["-e", WORKER_SOURCE], {
-      cwd: targetPath,
-      env: {
-        ...process.env,
-        ELECTRON_RUN_AS_NODE: "1",
-        WITHMATE_IDENTITY_DIRECTORY_DELAY_MS: String(
-          options.delayAfterReadyMs ?? 0,
-        ),
-        WITHMATE_IDENTITY_DIRECTORY_HANG_AFTER_READY: options.hangAfterReady
-          ? "1"
-          : "0",
+    const child = spawn(
+      process.execPath,
+      ["-e", WORKER_SOURCE, physicalFsModule],
+      {
+        cwd: targetPath,
+        env: {
+          ...process.env,
+          ELECTRON_RUN_AS_NODE: "1",
+          WITHMATE_IDENTITY_DIRECTORY_DELAY_MS: String(
+            options.delayAfterReadyMs ?? 0,
+          ),
+          WITHMATE_IDENTITY_DIRECTORY_HANG_AFTER_READY: options.hangAfterReady
+            ? "1"
+            : "0",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
       },
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
-    });
+    );
     let stdout = "";
     let stderr = "";
     let identity: Pick<

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
-import fs, { lstat, readdir, realpath } from "node:fs/promises";
+import type * as FsPromises from "node:fs/promises";
 import path from "node:path";
 import type { AppLogInput } from "../../src-shared/window/app-log-types.js";
 import {
@@ -104,6 +104,10 @@ export class SessionFolderCleanupService {
   constructor(
     private readonly deps: {
       userDataPath: string;
+      fs: Pick<
+        typeof FsPromises,
+        "lstat" | "readdir" | "realpath" | "unlink" | "rmdir"
+      >;
       /** 現行の保存世代と全セッションの概要を取得する。 */
       readState(): Promise<State>;
       /** 同じ保存状態で操作を続けられないときに中断させる。 */
@@ -133,7 +137,7 @@ export class SessionFolderCleanupService {
       if (!session.workspacePath) continue;
       result.push(session.workspacePath);
       try {
-        result.push(await realpath(session.workspacePath));
+        result.push(await this.deps.fs.realpath(session.workspacePath));
       } catch (error) {
         if (errorCode(error) !== "ENOENT" && errorCode(error) !== "ENOTDIR")
           throw error;
@@ -228,7 +232,7 @@ export class SessionFolderCleanupService {
       let managedStat: Stats;
       diagnostics.stage = "check-managed-root";
       try {
-        managedStat = await lstat(managedRoot);
+        managedStat = await this.deps.fs.lstat(managedRoot);
         if (managedStat.isSymbolicLink() || !managedStat.isDirectory()) {
           diagnostics.managedRoot = "not-regular-directory";
           throw new Error(
@@ -260,7 +264,7 @@ export class SessionFolderCleanupService {
         );
         let canonicalRoot = root;
         try {
-          canonicalRoot = await realpath(root);
+          canonicalRoot = await this.deps.fs.realpath(root);
         } catch (error) {
           if (errorCode(error) !== "ENOENT") {
             diagnostics.failedEntryCount++;
@@ -297,7 +301,7 @@ export class SessionFolderCleanupService {
         const walk = async (relativePath: string): Promise<void> => {
           const absolutePath = path.join(root, relativePath);
           try {
-            const stat = await lstat(absolutePath);
+            const stat = await this.deps.fs.lstat(absolutePath);
             if (stat.isSymbolicLink()) {
               scan.skippedLinkCount++;
               diagnostics.skippedLinkCount++;
@@ -305,7 +309,7 @@ export class SessionFolderCleanupService {
             }
             if (stat.isDirectory()) {
               folder.directories.push({ relativePath, stat });
-              for (const name of await readdir(absolutePath))
+              for (const name of await this.deps.fs.readdir(absolutePath))
                 await walk(path.join(relativePath, name));
             } else if (stat.isFile()) {
               regularFileCount++;
@@ -449,7 +453,7 @@ export class SessionFolderCleanupService {
             relativePath: string,
             isDirectory = false,
           ): Promise<boolean> => {
-            const managed = await lstat(path.dirname(folder.root));
+            const managed = await this.deps.fs.lstat(path.dirname(folder.root));
             if (
               managed.isSymbolicLink() ||
               !managed.isDirectory() ||
@@ -464,7 +468,9 @@ export class SessionFolderCleanupService {
               if (parent === ".") parent = "";
               const expected = directories.get(parent);
               if (!expected) return false;
-              const stat = await lstat(path.join(folder.root, parent));
+              const stat = await this.deps.fs.lstat(
+                path.join(folder.root, parent),
+              );
               if (
                 stat.isSymbolicLink() ||
                 !stat.isDirectory() ||
@@ -478,7 +484,7 @@ export class SessionFolderCleanupService {
           for (const file of folder.files) {
             try {
               this.deps.assertCurrent(state.identity);
-              const stat = await lstat(
+              const stat = await this.deps.fs.lstat(
                 path.join(folder.root, file.relativePath),
               );
               if (
@@ -511,7 +517,9 @@ export class SessionFolderCleanupService {
                 });
                 continue;
               }
-              await fs.unlink(path.join(folder.root, file.relativePath));
+              await this.deps.fs.unlink(
+                path.join(folder.root, file.relativePath),
+              );
               result.deletedFileCount++;
               result.deletedBytes += file.stat.size;
             } catch (error) {
@@ -534,7 +542,9 @@ export class SessionFolderCleanupService {
                 continue;
               this.deps.assertCurrent(state.identity);
               if (this.running(current)) continue;
-              await fs.rmdir(path.join(folder.root, directory.relativePath));
+              await this.deps.fs.rmdir(
+                path.join(folder.root, directory.relativePath),
+              );
               result.deletedDirectoryCount++;
             } catch (error) {
               this.deps.assertCurrent(state.identity);

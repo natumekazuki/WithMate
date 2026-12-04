@@ -1,4 +1,3 @@
-import { realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 import type {
@@ -13,6 +12,9 @@ import {
   isPathWithinDirectory,
   normalizeAllowedAdditionalDirectories,
 } from "./additional-directories.js";
+import { physicalFs } from "./physical-fs.js";
+
+const { realpath, stat } = physicalFs;
 
 const IMAGE_EXTENSIONS = new Set([
   ".png",

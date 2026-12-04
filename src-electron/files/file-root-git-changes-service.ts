@@ -5,15 +5,14 @@ import {
   mkdir,
   mkdtemp,
   open,
-  realpath,
   rm,
-  stat,
   writeFile,
   type FileHandle,
 } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { getDefaultGitExecutablePath } from "../platform/git-executable.js";
+import { physicalFs } from "./physical-fs.js";
 
 import type {
   FileRootChangesRequest,
@@ -815,8 +814,8 @@ class WorkspaceGitCleanupError extends Error {
 async function captureDirectoryIdentity(
   directoryPath: string,
 ): Promise<DirectoryIdentity> {
-  const canonicalPath = await realpath(directoryPath);
-  const directoryStat = await stat(canonicalPath, { bigint: true });
+  const canonicalPath = await physicalFs.realpath(directoryPath);
+  const directoryStat = await physicalFs.stat(canonicalPath, { bigint: true });
   if (!directoryStat.isDirectory()) {
     throw new Error("Expected a directory while resolving Git identity.");
   }
@@ -2122,7 +2121,7 @@ export class FileRootGitChangesService {
         return { status: "failed", message };
       }
       try {
-        const workspaceStat = await stat(context.rootPath);
+        const workspaceStat = await physicalFs.stat(context.rootPath);
         if (!workspaceStat.isDirectory()) {
           return {
             status: "root-not-found",
@@ -2191,7 +2190,7 @@ export class FileRootGitChangesService {
         return { status: "failed", message };
       }
       try {
-        const workspaceStat = await stat(context.rootPath);
+        const workspaceStat = await physicalFs.stat(context.rootPath);
         if (!workspaceStat.isDirectory()) {
           return {
             status: "repository-not-found",
