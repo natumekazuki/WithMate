@@ -790,7 +790,8 @@ export function SessionMessageColumn({
     inputReadContext,
     suppliedMessages,
     sentTurnId,
-    (isContentActive || inputReadContext?.target.kind === "main") &&
+    !inputReadContext?.readOnly &&
+      (isContentActive || inputReadContext?.target.kind === "main") &&
       artifactDetailsEnabled,
     suppliedSavedReplySourceIndexes,
     suppliedResponseExecutionTurnIds,
@@ -800,7 +801,7 @@ export function SessionMessageColumn({
     inputReadContext,
     suppliedMessages,
     sentTurnId,
-    isContentActive && artifactDetailsEnabled,
+    !inputReadContext?.readOnly && isContentActive && artifactDetailsEnabled,
     suppliedSavedReplySourceIndexes,
     suppliedResponseExecutionTurnIds,
   );

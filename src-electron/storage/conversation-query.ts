@@ -158,14 +158,14 @@ export function readConversationQuerySnapshot(
   const row = db
     .prepare(
       `SELECT a.created_at, a.provider_id, d.incarnation, a.parent_session_id, p.incarnation_id AS parent_incarnation
-    FROM auxiliary_sessions a JOIN auxiliary_session_drafts d ON d.auxiliary_session_id = a.id
+    FROM auxiliary_sessions a LEFT JOIN auxiliary_session_drafts d ON d.auxiliary_session_id = a.id
     JOIN sessions_v6 p ON p.id = a.parent_session_id WHERE a.id = ?`,
     )
     .get(id) as
     | {
         created_at: string;
         provider_id: string;
-        incarnation: string;
+        incarnation: string | null;
         parent_session_id: string;
         parent_incarnation: string;
       }

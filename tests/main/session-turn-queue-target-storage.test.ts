@@ -22,7 +22,10 @@ import {
   runWithRuntimeTurnAdmission,
 } from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
-import { executionOperationResultSchemas } from "../../src-shared/session/session-execution-read.js";
+import {
+  executionOperationResultSchemas,
+  executionWindowResultSchemas,
+} from "../../src-shared/session/session-execution-read.js";
 import type { SessionTurnInput } from "../../src-shared/session/session-turn-state.js";
 import { projectProviderOutput } from "../../src-shared/session/provider-output.js";
 import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
@@ -99,6 +102,28 @@ test("managed Subagent creation and first input share a receipt and preserve the
       await store.getManagedSubagentCaller(result.child.id),
       caller,
     );
+    const childTarget = {
+      ...caller,
+      sessionId: result.child.id,
+      incarnationId: result.child.createdAt,
+    };
+    const displayedInput =
+      executionWindowResultSchemas.read_turn_input_display.parse(
+        await f.bundle.stores.execution.execute({
+          operation: "read_turn_input_display",
+          target: childTarget,
+          request: { target: childTarget, receiptId: result.receipt.id },
+        }),
+      );
+    assert.equal(displayedInput.origin?.actorSessionId, caller.sessionId);
+    const readChild = executionOperationResultSchemas.get_execution.parse(
+      await f.bundle.stores.execution.execute({
+        operation: "get_execution",
+        target: childTarget,
+        request: { target: childTarget, receiptId: result.receipt.id },
+      }),
+    );
+    assert.equal(readChild.receiptId, result.receipt.id);
     assert.deepEqual(await store.listManagedSubagents(main), []);
     const mainChild = await store.startManagedSubagent(
       main,
