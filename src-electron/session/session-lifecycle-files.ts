@@ -11,6 +11,14 @@ export type PrepareSessionLifecycleFilesInput = {
   persistResource(resource: SessionLifecycleResource): Promise<void>;
 };
 
+/** 最終フォルダーに対応する作成中ディレクトリのパス接頭辞。 */
+export function sessionCreationStagingPrefix(finalPath: string): string {
+  return path.join(
+    path.dirname(finalPath),
+    `.withmate-create-${path.basename(finalPath)}-`,
+  );
+}
+
 /** 保存した所有情報を照合して SessionFolder を用意する。まだ配置されていない場合も既存のパスを上書きしない。 */
 export async function prepareSessionLifecycleFiles(
   input: PrepareSessionLifecycleFilesInput,
@@ -19,12 +27,7 @@ export async function prepareSessionLifecycleFiles(
   let resource = input.resource;
   if (!resource) {
     await mkdir(path.dirname(finalPath), { recursive: true });
-    const stagingPath = await mkdtemp(
-      path.join(
-        path.dirname(finalPath),
-        `.withmate-create-${path.basename(finalPath)}-`,
-      ),
-    );
+    const stagingPath = await mkdtemp(sessionCreationStagingPrefix(finalPath));
     const captured = await captureSessionLifecycleResource(stagingPath);
     resource = { ...captured, path: finalPath, stagingPath };
     await input.persistResource(resource);

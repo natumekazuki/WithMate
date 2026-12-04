@@ -139,6 +139,8 @@ function childCreationRequest(
 
 /** Session の変更操作を Main 側の永続化、ファイル管理、Provider 実行につなぐ。 */
 export class MainSessionCommandFacade {
+  private readonly creatingSessionIds = new Set<string>();
+
   /** Session の正本や実行環境を操作する依存を受け取る。 */
   constructor(private readonly deps: MainSessionCommandFacadeDeps) {}
 
@@ -407,11 +409,23 @@ export class MainSessionCommandFacade {
 
   /** 既に解決済みの作成入力に Main 発行の ID を割り当て、SessionFolder とともに保存する。 */
   async createSession(input: MainOwnedCreateSessionInput): Promise<Session> {
-    return this.createSessionWithFilesDirectory(
-      input.provider,
-      (sessionId) => ({ ...input, id: sessionId }),
-      input.workspacePath,
-    );
+    const sessionId = this.issueSessionId();
+    this.creatingSessionIds.add(sessionId);
+    try {
+      return await this.createSessionWithFilesDirectory(
+        sessionId,
+        input.provider,
+        (id) => ({ ...input, id }),
+        input.workspacePath,
+      );
+    } finally {
+      this.creatingSessionIds.delete(sessionId);
+    }
+  }
+
+  /** ライフサイクル記録を作らずに現在準備している Session の ID を返す。 */
+  listCreatingSessionIds(): string[] {
+    return [...this.creatingSessionIds];
   }
 
   /** GUI の作成要求を解釈し、同じ操作 ID の保存状態を再利用して初期化後に公開する。 */
@@ -473,6 +487,7 @@ export class MainSessionCommandFacade {
     const session =
       existing ??
       (await this.createSessionWithFilesDirectory(
+        operation.targets[0].id,
         sessionInput.provider,
         (sessionId, sessionFilesPath, launchSelection) => ({
           ...sessionInput,
@@ -509,6 +524,7 @@ export class MainSessionCommandFacade {
 
   /** SessionFolder を先に準備し、Provider 排他内で保存先と起動設定が変わっていなければ作成する。 */
   private async createSessionWithFilesDirectory(
+    sessionId: string,
     providerId: string | undefined,
     buildInput: (
       sessionId: string,
@@ -519,7 +535,6 @@ export class MainSessionCommandFacade {
     lifecycle?: SessionLifecycleOperation,
   ): Promise<Session> {
     const storageIdentity = this.deps.getSessionStorageIdentity();
-    const sessionId = lifecycle?.targets[0].id ?? this.issueSessionId();
     const sessionFilesPath = lifecycle
       ? await this.prepareCreationFiles(lifecycle)
       : await this.deps.createSessionFilesDirectory(sessionId);
@@ -953,57 +968,54 @@ export class MainSessionCommandFacade {
     return resources;
   }
 
-  /** 作成または適用済み削除の保留操作を再開し、復旧できなかった操作のエラーを集約する。 */
+  /** 保留中の作成操作を再開し、復旧できなかった操作のエラーを集約する。 */
   async recoverPendingSessionLifecycleOperations(): Promise<void> {
     const persistence = this.deps.getSessionPersistenceService();
     const pending = await persistence.listPendingSessionLifecycleOperations();
     const failures: unknown[] = [];
     for (const operation of pending) {
+      if (operation.kind !== "create") continue;
       try {
-        if (operation.kind === "delete" && operation.phase === "applied")
-          await this.finishLifecycleResourceCleanup(operation);
-        else if (operation.kind === "create") {
-          const session = await persistence.readSessionForLifecycle(
-            operation.targets[0].id,
-          );
-          if (
-            session &&
-            operation.targets[0].incarnationId &&
-            getSessionIncarnationId(session) !==
-              operation.targets[0].incarnationId
-          )
-            throw new Error("The pending creation target identity changed.");
-          if (!session) {
-            const target = operation.targets[0];
-            if (target.parentSessionId && target.parentIncarnationId) {
-              await this.createChildSession(
-                {
-                  id: target.parentSessionId,
-                  incarnationId: target.parentIncarnationId,
-                },
-                childCreationRequest(
-                  operation.input as ResolvedChildSessionCreation,
-                ),
-                () => {},
-              );
-            } else if (!target.parentSessionId) {
-              await this.createSessionFromRequest(
-                operation.input as CreateSessionRequest,
-                operation,
-              );
-            } else
-              throw new Error(
-                "The pending child creation has no saved parent incarnation.",
-              );
-            continue;
-          }
-          await this.deps.initializeCreatedSession(session);
-          await persistence.advanceSessionLifecycleOperation(
-            operation.operationId,
-            "complete",
-          );
-          await persistence.publishCreatedSession(session.id);
+        const session = await persistence.readSessionForLifecycle(
+          operation.targets[0].id,
+        );
+        if (
+          session &&
+          operation.targets[0].incarnationId &&
+          getSessionIncarnationId(session) !==
+            operation.targets[0].incarnationId
+        )
+          throw new Error("The pending creation target identity changed.");
+        if (!session) {
+          const target = operation.targets[0];
+          if (target.parentSessionId && target.parentIncarnationId) {
+            await this.createChildSession(
+              {
+                id: target.parentSessionId,
+                incarnationId: target.parentIncarnationId,
+              },
+              childCreationRequest(
+                operation.input as ResolvedChildSessionCreation,
+              ),
+              () => {},
+            );
+          } else if (!target.parentSessionId) {
+            await this.createSessionFromRequest(
+              operation.input as CreateSessionRequest,
+              operation,
+            );
+          } else
+            throw new Error(
+              "The pending child creation has no saved parent incarnation.",
+            );
+          continue;
         }
+        await this.deps.initializeCreatedSession(session);
+        await persistence.advanceSessionLifecycleOperation(
+          operation.operationId,
+          "complete",
+        );
+        await persistence.publishCreatedSession(session.id);
       } catch (error) {
         failures.push(error);
       }

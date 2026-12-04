@@ -315,15 +315,31 @@ export function buildSettingsCommandHandlers({
           );
         }
       }),
-    /** 指定日と操作で保守を実行し、見送った Crew と処理に失敗した Crew を区別する。 */
+    /** ストレージ保守を実行し、操作に応じた処理件数と失敗を表示する。 */
     onMaintainSessionStorage: (request) => {
       const deleting = request.action === "delete";
       return withApi(
-        deleting ? "delete-sessions" : "clean-session-files",
+        request.action === "delete-orphaned-folders"
+          ? request.action
+          : deleting
+            ? "delete-sessions"
+            : "clean-session-files",
         async (api, setSettingsFeedback) => {
           try {
-            const { completedCrewCount, skippedCrewCount, failures } =
-              await api.maintainSessionStorage(request);
+            const result = await api.maintainSessionStorage(request);
+            if ("deletedFolderCount" in result) {
+              setSettingsFeedback(
+                [
+                  `Folders deleted: ${result.deletedFolderCount}.`,
+                  ...(result.failures.length
+                    ? [`Failed: ${result.failures.length}.`, ...result.failures]
+                    : []),
+                ].join(" "),
+                result.failures.length > 0,
+              );
+              return;
+            }
+            const { completedCrewCount, skippedCrewCount, failures } = result;
             if (deleting) await refreshSessionSummaries?.();
             const counts = [
               `Crew completed: ${completedCrewCount}.`,

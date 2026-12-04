@@ -23,7 +23,8 @@ export function useSettingsFeedback() {
     setFeedback((current) => {
       const maintenance =
         source.action === "clean-session-files" ||
-        source.action === "delete-sessions";
+        source.action === "delete-sessions" ||
+        source.action === "delete-orphaned-folders";
       const errors = new Map(current.errors);
       if (source.error) {
         errors.set(source.action, {

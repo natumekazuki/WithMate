@@ -49,3 +49,5 @@ pasteは保存先直下の同名fileが存在する場合にSHA-256で内容を�
 保守より先に開く操作や Turn 開始が進んだ Crew は見送る。保守が先なら、同じ Crew への操作だけを終了まで待たせる。Delete で消えた Session に対しては、待っていた操作を実行しない。
 
 Crew の処理開始時と Delete の履歴削除の確定時に、使用日を読み直す。ファイル掃除に失敗した Crew は会話を残し、別の Crew の処理は続ける。
+
+`Delete Orphaned Folders` は、対応する Session がない Session Folder と、所属する Session がない Crew Folder をフォルダーごと削除する。保存済み・作成中の Session が所有するフォルダーは残す。管理ルート直下の実ディレクトリだけを対象とし、リンク先はたどらない。Session や会話は削除しない。

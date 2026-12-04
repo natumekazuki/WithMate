@@ -690,11 +690,12 @@ export type WithMateWindowObservabilityApi = {
 
 /** アプリ共通設定と、設定画面から行うデータ診断・保守操作の契約。 */
 export type WithMateWindowSettingsApi = {
-  /** 選択した保守操作を、指定日より前の Crew に適用する。 */
+  /** 設定画面から選択したストレージ保守操作を実行する。 */
   maintainSessionStorage(
     request: import("../session/session-storage-maintenance.js").SessionStorageMaintenanceRequest,
   ): Promise<
-    import("../session/session-storage-maintenance.js").SessionStorageMaintenanceResult
+    | import("../session/session-storage-maintenance.js").SessionStorageMaintenanceResult
+    | import("../session/session-storage-maintenance.js").OrphanedFolderDeletionResult
   >;
   /** 設定画面の版表示に使う、現在実行しているアプリのバージョンを返す。 */
   getAppVersion(): Promise<string>;

@@ -54,7 +54,7 @@ Agentの子作成は保存済みの親RoleからO→M/W、M→Wを確認する�
 
 子Mainが未保存の再試行では、固定したCharacterとidentityを再利用したまま現在のWorkspace・Provider／Model／Depth・権限設定の対応と利用可能性を再検証する。不適合なら同じ操作をpendingに残し、値を補正して保存しない。作成完了済みの同要求再照会には現在catalogによる再作成・再検証を課さない。
 
-作成操作が`preparing`／`applied`のMainは通常一覧へ公開せず、queue受付も拒否する。Mainと必須初期Auxiliaryが揃って`complete`となってからcache・Windowへ公開する。初期Auxiliary作成はprovider runtime排他の外で行い、同じ初期化keyで再開する。起動時は未完了操作を有限に走査し、保存済みMainの初期化と適用済み削除の後処理を再開する。
+作成操作が`preparing`／`applied`のMainは通常一覧へ公開せず、queue受付も拒否する。Mainと必須初期Auxiliaryが揃って`complete`となってからcache・Windowへ公開する。初期Auxiliary作成はprovider runtime排他の外で行い、同じ初期化keyで再開する。起動時は未完了の作成を再開する。適用済み削除のファイル後処理は起動時に再開しない。所有 Session がなく残った管理フォルダーは[Storage Maintenance](session-local-files.md#storage-maintenance)から手動で削除できる。
 
 Filesは固定の公開先と同じ親directory内に`mkdtemp`で空のstaging directoryを作り、既存の作成操作へstaging path、公開先、device／inodeを保存してから、OSの非上書きrenameで公開する。Windowsは`MoveFileExW`のflags 0、Linuxは`renameat2(RENAME_NOREPLACE)`、macOSは`renamex_np(RENAME_EXCL)`を使用し、非対応OS・filesystem・native bindingでは明示的に失敗する。通常のrenameや存在確認による代替は行わない。再開時は公開先のidentityが一致すれば続行し、公開先が不在で記録済みstagingだけが一致する場合に再公開する。別実体、symlink、両方不在は回復待ちとして拒否する。receipt保存前の中断で残る未記録の空stagingは新たなstagingによる再試行を妨げないが、所有記録のないdirectoryを推測で再帰削除しない。
 

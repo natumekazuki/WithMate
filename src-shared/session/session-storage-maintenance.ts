@@ -1,16 +1,26 @@
 import type { DeleteSessionsLastActiveBeforeCutoff } from "../window/withmate-window-types.js";
 
 /** Storage Maintenance で指定日より前の Crew に適用する操作。 */
-export type SessionStorageMaintenanceRequest = {
+export type DatedSessionStorageMaintenanceRequest = {
   action: "clean" | "delete";
   cutoffDate: string;
 };
+
+/** Settings から明示的に実行するストレージ保守操作。 */
+export type SessionStorageMaintenanceRequest =
+  DatedSessionStorageMaintenanceRequest | { action: "delete-orphaned-folders" };
 
 /** Crew 単位で完了・見送り・失敗を区別した実行結果。 */
 export type SessionStorageMaintenanceResult = {
   completedCrewCount: number;
   skippedCrewCount: number;
   failures: { rootSessionId: string; message: string }[];
+};
+
+/** 削除した管理フォルダーの件数と、完了しなかった処理の内容。 */
+export type OrphanedFolderDeletionResult = {
+  deletedFolderCount: number;
+  failures: string[];
 };
 
 /** YYYY-MM-DD で実在する日付だけを受け付け、現地時刻でその日が始まる時刻を返す。 */

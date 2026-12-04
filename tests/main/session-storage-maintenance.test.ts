@@ -6,7 +6,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { createSessionPersistenceAssembly } from "../../src-electron/session/session-persistence-assembly.js";
 import { CrewMaintenanceCoordinator } from "../../src-electron/session/crew-maintenance-coordinator.js";
-import { maintainSessionStorage } from "../../src-electron/session/session-storage-maintenance.js";
+import {
+  deleteOrphanedSessionFolders,
+  maintainSessionStorage,
+} from "../../src-electron/session/session-storage-maintenance.js";
 import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { normalizeAuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
@@ -556,4 +559,104 @@ test("Crew の掃除と削除", { timeout: 20000 }, async (t) => {
   } finally {
     await bundle.client.close();
   }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "孤立フォルダーの削除は、所有者のいない実ディレクトリだけを対象にする"
+// oracle = { type = "contract", ref = "docs/design/session-local-files.md#storage-maintenance" }
+// fault = "保存済み・作成中のフォルダーや管理外ファイルを消す、または孤立フォルダーの本体を残す"
+// observable = "実ファイルシステムに残った管理フォルダー、リンク先、操作結果の削除件数"
+// observation_boundary = "public-boundary"
+// scope = "孤立フォルダーの所有判定と実ファイル操作"
+// lifecycle = "permanent"
+// impact = "Session の作業ファイルや管理外ファイルを誤って消す事故を防ぐ"
+// distinction = "同じ管理ルートに孤立・保存済み・作成中のフォルダーとリンクが混在する"
+// @end-test-value
+/** Session の保存と作成中の所有情報を照合し、孤立した実フォルダーだけを消す。 */
+test("孤立フォルダーだけを本体ごと削除する", async (t) => {
+  const userDataPath = await fs.mkdtemp(
+    path.join(os.tmpdir(), "withmate-orphan-folders-"),
+  );
+  /** この試験が使ったフォルダーだけを片付ける。 */
+  t.after(() => fs.rm(userDataPath, { recursive: true, force: true }));
+  const saved = buildNewSession({
+    id: "saved",
+    taskTitle: "Saved",
+    workspaceLabel: "External",
+    workspacePath: path.join(userDataPath, "external"),
+    branch: "",
+    characterId: "test",
+    character: "Test",
+    characterIconPath: "",
+    characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+    approvalMode: "on-request",
+  });
+  /** 検証用データ内のパスへ解決する。 */
+  const inside = (name: string) => path.join(userDataPath, name);
+  const savedFolder = process.platform === "win32" ? "SAVED" : saved.id;
+  const owned = [
+    `session-files/${savedFolder}`,
+    "session-files/pending",
+    "session-files/.withmate-create-pending-abcdef",
+    "session-files/creating",
+    "crew-files/saved",
+    "crew-files/pending-crew",
+    "external",
+  ];
+  for (const name of [...owned, "session-files/orphan", "crew-files/orphan"]) {
+    await fs.mkdir(inside(name), { recursive: true });
+    await fs.writeFile(inside(`${name}/content.txt`), name);
+  }
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  await fs.symlink(
+    inside("external"),
+    inside("session-files/orphan/external-link"),
+    linkType,
+  );
+  await fs.symlink(
+    inside("external"),
+    inside("crew-files/external-link"),
+    linkType,
+  );
+  await fs.writeFile(inside("session-files/root-file.txt"), "root");
+
+  const result = await deleteOrphanedSessionFolders({
+    userDataPath,
+    fs,
+    storage: {
+      /** 通常の一覧には公開済み Session だけが載る。 */
+      listSessionSummaries: () => [saved],
+    },
+    /** ライフサイクル記録を持たない作成処理を再現する。 */
+    listCreatingSessionIds: () => ["creating"],
+    /** 別の Crew に所属する、まだ公開されていない Session の予約を返す。 */
+    listPendingOperations: async () => [
+      {
+        operationId: "create-pending",
+        kind: "create",
+        input: {},
+        targets: [{ id: "pending", rootSessionId: "pending-crew" }],
+        resources: [],
+        phase: "preparing",
+        createdAt: saved.updatedAt,
+        updatedAt: saved.updatedAt,
+      },
+    ],
+  });
+  assert.deepEqual(result, { deletedFolderCount: 2, failures: [] });
+  for (const name of owned)
+    assert.equal(
+      await fs.readFile(inside(`${name}/content.txt`), "utf8"),
+      name,
+    );
+  for (const name of ["session-files/orphan", "crew-files/orphan"])
+    await assert.rejects(fs.lstat(inside(name)), { code: "ENOENT" });
+  assert.ok(
+    (await fs.lstat(inside("crew-files/external-link"))).isSymbolicLink(),
+  );
+  assert.equal(
+    await fs.readFile(inside("session-files/root-file.txt"), "utf8"),
+    "root",
+  );
 });

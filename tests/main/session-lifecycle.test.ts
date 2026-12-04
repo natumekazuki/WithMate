@@ -479,15 +479,15 @@ it("recovers the same prepared creation and publishes only the complete pair", a
 
 // @test-value v2
 // kind = "invariant"
-// claim = "Crew削除は全Mainを一括適用し、実行中の子を保護し、DB適用後のFiles cleanupを同じ操作から再開できる"
+// claim = "Crew削除は全Mainを一括適用し、実行中の子を保護し、DB適用後のFiles cleanupは起動時ではなく明示削除で再開できる"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833" }
 // fault = "起点だけ削除する、実行中の子を巻き込む、またはDB削除後にcleanup対象を失う"
-// observable = "削除拒否後のMain件数、保存されたapplied状態、元folderの存在とcleanup完了状態"
+// observable = "削除拒否後のMain件数、起動復旧後のapplied状態と元folder、明示削除後のcleanup完了状態"
 // observation_boundary = "component-behavior"
 // scope = "Crew atomic deletion and owned Files recovery"
 // lifecycle = "permanent"
 // @end-test-value
-/** CrewのMainを原子的に削除し、実行中の子がいれば保護し、DB適用後は記録されたFilesだけを再開処理する。 */
+/** CrewのDB適用後に残ったFilesは、起動復旧で保持し、明示削除で片付ける。 */
 it("deletes a whole idle Crew and resumes only its fixed owned Files cleanup", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-delete-lifecycle-"),
@@ -546,12 +546,25 @@ it("deletes a whole idle Crew and resumes only its fixed owned Files cleanup", a
       /identity changed/,
     );
     assert.equal((await stat(owned)).isDirectory(), true);
-    const cleaned = await cleanupSessionLifecycleResource(resource);
-    storage.advanceSessionLifecycleOperation(
-      operation.operationId,
-      "complete",
-      [cleaned],
+    const facade = lifecycleFacade(
+      storage,
+      directory,
+      lifecyclePersistence(storage, {
+        id: "codex",
+        label: "Codex",
+        defaultModelId: "",
+        defaultReasoningEffort: "high",
+        models: [],
+      }),
     );
+    await facade.recoverPendingSessionLifecycleOperations();
+    assert.equal((await stat(owned)).isDirectory(), true);
+    assert.equal(
+      storage.getSessionLifecycleOperation(operation.operationId)?.phase,
+      "applied",
+    );
+    await facade.deleteSession(root.id);
+    await assert.rejects(stat(owned), { code: "ENOENT" });
     assert.equal(
       storage.getSessionLifecycleOperation(operation.operationId)?.phase,
       "complete",

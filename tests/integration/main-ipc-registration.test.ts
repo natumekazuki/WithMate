@@ -4564,17 +4564,19 @@ test("Storage Maintenance IPC は Settings と有効な操作名に限る", asyn
     send() {},
   } as never);
   const request = { action: "delete", cutoffDate: "2026-06-01" } as const;
+  const orphanRequest = { action: "delete-orphaned-folders" } as const;
   assert.deepEqual(await api.maintainSessionStorage(request), result);
+  await api.maintainSessionStorage(orphanRequest);
   await assert.rejects(
     api.maintainSessionStorage({ ...request, action: "unknown" } as never),
     TypeError,
   );
   sender = createWindowStub("file:///home.html");
   await assert.rejects(
-    api.maintainSessionStorage(request),
+    api.maintainSessionStorage(orphanRequest),
     /Settings IPC is only available/,
   );
-  assert.deepEqual(requests, [request]);
+  assert.deepEqual(requests, [request, orphanRequest]);
 });
 
 /** Home、Settings、削除対象自身の Session Window の三つから、同じ ID の単体削除を要求できることを確認する。 */

@@ -14,7 +14,10 @@ export type SaveSessionFileInput = {
   saveAsCopy?: boolean;
 };
 
-const SESSION_FILES_ROOT = "session-files";
+/** userData にある Session Folder の管理ルート名。 */
+export const SESSION_FILES_ROOT = "session-files";
+/** userData にある Crew Folder の管理ルート名。 */
+export const CREW_FILES_ROOT = "crew-files";
 const MATE_TALK_SESSION_FILES_PREFIX = "mate-talk-";
 
 /** Session の識別子を単一のパス要素に整え、空または相対移動を表す要素を拒否する。 */
@@ -58,7 +61,11 @@ export function resolveCrewFilesDirectory(
   userDataPath: string,
   rootSessionId: string,
 ): string {
-  return path.join(userDataPath, "crew-files", safePathSegment(rootSessionId));
+  return path.join(
+    userDataPath,
+    CREW_FILES_ROOT,
+    safePathSegment(rootSessionId),
+  );
 }
 
 /** Crew のファイル置き場を必要な親ごと作成し、既にある場合はそのまま使う。 */

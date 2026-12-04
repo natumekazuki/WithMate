@@ -387,11 +387,12 @@ export type MainIpcSettingsDeps = MainIpcEventWindowDeps &
     ): Awaitable<void>;
     /** ストレージ診断画面に表示するデータベースの状態を取得する。 */
     getAppDatabaseDiagnostics(): Awaitable<AppDatabaseDiagnostics>;
-    /** 設定画面で指定された日付と操作で Crew の保守を実行する。 */
+    /** 設定画面から指定されたストレージ保守操作を実行する。 */
     maintainSessionStorage(
       request: import("../../src-shared/session/session-storage-maintenance.js").SessionStorageMaintenanceRequest,
     ): Promise<
-      import("../../src-shared/session/session-storage-maintenance.js").SessionStorageMaintenanceResult
+      | import("../../src-shared/session/session-storage-maintenance.js").SessionStorageMaintenanceResult
+      | import("../../src-shared/session/session-storage-maintenance.js").OrphanedFolderDeletionResult
     >;
     /** Settingsから認可されたリセット要求をDB保守処理へ渡す。 */
     resetAppDatabase(
