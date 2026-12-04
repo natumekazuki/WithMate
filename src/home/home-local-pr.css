@@ -1,0 +1,139 @@
+.home-page .home-settings-rail .home-pane-toggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+}
+
+@media (min-width: 961px) {
+  .home-page .home-settings-rail .home-header-search {
+    flex-basis: 205px;
+  }
+}
+
+.home-local-pr-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.home-local-pr-results {
+  overflow: auto;
+}
+
+.home-local-pr-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 12px 4px;
+}
+
+.home-local-pr-toolbar h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+}
+
+.home-local-pr-window {
+  display: inline-grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  margin-left: auto;
+}
+
+.home-local-pr-window svg {
+  width: 18px;
+  height: 18px;
+}
+
+.home-local-pr-filter {
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color-scheme: dark;
+  background: var(--surface-deep);
+  color: var(--ink);
+  font: inherit;
+}
+
+.home-local-pr-repo {
+  display: block;
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.home-local-pr-repo:hover {
+  background: var(--surface);
+}
+
+.home-local-pr-repo:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -2px;
+}
+
+.home-local-pr-repo + .home-local-pr-repo,
+.home-local-pr-row + .home-local-pr-row {
+  border-top: 1px solid var(--line);
+}
+
+.home-local-pr-meta {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.home-local-pr-counts,
+.home-local-pr-items {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+
+.home-local-pr-items {
+  margin: 8px 12px 0;
+}
+
+.home-local-pr-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  font-size: 0.88rem;
+}
+
+.home-local-pr-row {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+  padding: 8px 0;
+}
+
+.home-local-pr-open {
+  padding: 2px 0;
+  text-align: start;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.home-local-pr-open:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.home-local-pr-open:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}

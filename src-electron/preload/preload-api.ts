@@ -17,10 +17,11 @@ import {
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import { createTerminalApi } from "./terminal-api.js";
 import { createHtmlPreviewApi } from "./html-preview-api.js";
-import { createSessionGraphWindowApi } from "./session-graph-window-api.js";
 import { createCoordinationApi } from "./coordination-api.js";
 import { createSessionExecutionApi } from "./session-execution-api.js";
+import { createLocalPrChatApi } from "./local-pr-chat-api.js";
 
+/** 機能ごとの IPC 窓口を合成し、renderer のエラー転送も登録する。Electron 固有の File 判定は別で接続する。 */
 export function createWithMateWindowApi(
   ipcRenderer: IpcRendererLike,
   platform: NodeJS.Platform = process.platform,
@@ -40,8 +41,8 @@ export function createWithMateWindowApi(
     ...createCharacterApi(ipcRenderer),
     ...createTerminalApi(ipcRenderer),
     ...createHtmlPreviewApi(ipcRenderer),
-    ...createSessionGraphWindowApi(ipcRenderer),
     ...createCoordinationApi(ipcRenderer),
     ...createSessionExecutionApi(ipcRenderer),
+    ...createLocalPrChatApi(ipcRenderer),
   };
 }

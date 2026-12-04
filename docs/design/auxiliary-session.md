@@ -1,9 +1,8 @@
 # Auxiliary Session
 
-
 ## Goal
 
-AuxiliaryはMainと同じWindowで利用する独立した会話である。Main 1件とAuxiliary複数件を保持し、画面にはMainと選択中のAuxiliaryを表示する。Session Graphを開いている間は、送信対象の会話だけをGraphの隣に表示する（[Session Graph](session-graph.md#閲覧ui)）。非表示のAuxiliaryも会話、draft、Character、実行状態を保持し、後から同じ会話を継続できる。
+AuxiliaryはMainと同じWindowで利用する独立した会話である。Main 1件とAuxiliary複数件を保持し、画面にはMainと選択中のAuxiliaryを表示する。非表示のAuxiliaryも会話、draft、Character、実行状態を保持し、後から同じ会話を継続できる。
 
 Auxiliaryは監査専用ではなく、通常のprovider chat/coding sessionとして扱う。Main・兄弟Auxiliaryとのtranscript、provider contextを自動同期しない。
 
@@ -160,7 +159,7 @@ Auxiliaryの実行設定選択は `src/chat/auxiliary/auxiliary-runtime-option-o
 
 app quitは保存失敗時に終了を中止し、生存Windowの入力と再試行導線を保持する。強制終了では最後のack後の未保存範囲を失い得る。
 
-Codexの実行中Turnが入力受付可能な間は、Main／Auxiliaryのチャット内の予約項目から`Steer`で追加入力できる。独立した追加入力shortcutは現在のComposer下書きを直接送る。捕捉したTurn IDをMainとadapterの両方で照合し、終了・取消・不一致を新規Turnへ振り替えず、実行設定と既存bindingを維持する。予約の追加入力が送信結果不明になった場合はreceiptを保留し、直接下書き入力の失敗ではdraftを保持する。受理済みuser本文は実行中の会話へ追加し、元Turnのterminal保存に含める。
+Codex／Antigravityの実行中Turnが入力受付可能な間は、Main／Auxiliaryのチャット内の予約項目から`Steer`で追加入力できる。独立した追加入力shortcutは現在のComposer下書きを直接送る。捕捉したTurn IDをMainとadapterの両方で照合し、終了・取消・不一致を新規Turnへ振り替えず、実行設定と既存bindingを維持する。Antigravityの画像付きSteerは同じTurnのnative画像処理まで確認して受付を確定する。予約の追加入力が送信結果不明になった場合はreceiptを保留し、直接下書き入力の失敗ではdraftを保持する。受理済みuser本文は実行中の会話へ追加し、元Turnのterminal保存に含める。
 
 Main／Auxiliaryの本文更新は共通の保存通知購読を使う。Auxiliaryの通知ownerは親Session IDであり、対象の保存通知を受けると表示中・保持中のAuxiliary detailを再取得する。`detailChanged: false`や対象外の通知は本文を再取得しない。同じ実行状態の追加入力もこの経路で反映し、live本文deltaを保存通知の代用にしない。保存通知とterminalの詳細取得は同じ適用経路を使い、後続read・親切替・局所変更で古くなった応答を捨て、読込中のBookmarkと現在の実行設定を保持する。
 
@@ -168,7 +167,7 @@ Auxiliaryの直接追加入力も同じdraft owner / incarnation / durable revis
 
 再取得・保存の失敗はpending本文を保持して明示再試行へ渡す。draftの保存と失敗復元は入力受付可否から独立し、terminal / cancel後も親の生存、owner / incarnation / durable revisionの照合を保って保存する。
 
-直接追加入力の実行中consume許可は、Main serviceが現在のCodex turnと取消状態を確認してstorage内部inputへ付与する。rendererのpayloadを許可の根拠にせず、他providerには追加入力しない。次Turn予約はproviderの追加入力能力とは独立し、実guard解放まで開始しない。
+直接追加入力の実行中consume許可は、Main serviceが追加入力対応Providerの現在のTurnと取消状態を確認してstorage内部inputへ付与する。rendererのpayloadを許可の根拠にせず、未対応Providerには追加入力しない。次Turn予約はproviderの追加入力能力とは独立し、実guard解放まで開始しない。
 
 送信失敗でlocal draftを復元した場合は、その場で保存ownerのpendingへ戻す。終了待ちの入力凍結中も、編集revisionが一致する内部復元は表示へ反映する。復元では凍結を解除せず、終了中止後に復元本文を編集できるようにする。Main側の復元にも失敗した値を終了flushから漏らさず、保存障害ではRetryを表示する。永続値を再取得し、同じownerの復元済本文なら追加書込みせず受理する。空のconsume直後のrevisionにだけ復元を書き込み、後続の永続編集や別incarnationは上書きしない。Retryでもこの条件を維持する。
 

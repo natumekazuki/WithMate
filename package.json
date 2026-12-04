@@ -1,6 +1,6 @@
 {
   "name": "withmate",
-  "version": "7.0.1",
+  "version": "7.1.0",
   "description": "キャラクターロールプレイ対応 coding agent デスクトップアプリ",
   "private": true,
   "main": "dist-electron/src-electron/main.js",
@@ -21,19 +21,23 @@
     "dist:dir": "npm run icon:generate && npm run stage:provider-binaries && npm run build && electron-builder --dir",
     "preview": "vite preview",
     "benchmark:data-loading": "tsx scripts/benchmarks/benchmark-data-loading.ts",
+    "lint": "eslint . --max-warnings 0",
+    "format": "prettier --write --ignore-unknown",
+    "format:check": "prettier --check --ignore-unknown",
+    "check:staged": "node scripts/checks/run-staged-checks.mjs",
     "test": "node --import tsx scripts/checks/run-tests.ts",
     "test:shard": "node --import tsx scripts/checks/run-tests.ts",
     "typecheck:tests": "tsc -p tsconfig.tests.json --noEmit",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit && npm run typecheck:tests && npm run check:sqlite-owner-boundary && npm run check:dependency-boundaries",
     "check:dependency-boundaries": "tsx scripts/checks/check-dependency-boundaries.ts",
-    "check:sqlite-owner-boundary": "tsx scripts/checks/check-sqlite-owner-boundary.ts",
-    "validate:snapshot-ignore": "tsx scripts/checks/validate-snapshot-ignore.ts"
+    "check:sqlite-owner-boundary": "tsx scripts/checks/check-sqlite-owner-boundary.ts"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "module",
   "dependencies": {
+    "@agentclientprotocol/sdk": "2.12.0",
     "@anthropic-ai/claude-agent-sdk": "0.3.330",
     "@github/copilot-sdk": "^1.0.34",
     "@modelcontextprotocol/sdk": "^1.32.2",
@@ -48,7 +52,6 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-web-links": "^0.12.0",
     "@xterm/xterm": "^6.0.0",
-    "ignore": "^7.0.16",
     "katex": "^0.18.10",
     "koffi": "3.3.8",
     "mdast-util-from-markdown": "^2.1.0",
@@ -74,6 +77,8 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@babel/core": "^8.0.0",
+    "@babel/eslint-parser": "^8.1.2",
     "@electron/rebuild": "^4.2.1",
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.6.6",
@@ -83,6 +88,8 @@
     "@vitejs/plugin-react": "^6.3.0",
     "electron": "^44.11.5",
     "electron-builder": "^26.18.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-jsdoc": "63.0.0",
     "jsdom": "^31.0.1",
     "png-to-ico": "^3.0.2",
     "sharp": "^0.35.5",
@@ -104,6 +111,11 @@
     "files": [
       "dist/**",
       "dist-electron/**",
+      "!dist-electron/src-electron/session-graph/**",
+      "!dist-electron/src-shared/session-graph/**",
+      "!dist-electron/src-electron/ipc/session-graph-window.js{,.map}",
+      "!dist-electron/src-electron/preload/session-graph-window-api.js{,.map}",
+      "!dist-electron/src-electron/platform/mcp/withmate-session-graph-{mcp,runtime-client}.js{,.map}",
       "build/icon.ico",
       "LICENSE",
       "package.json",
@@ -121,7 +133,9 @@
     ],
     "asar": true,
     "beforePack": "./scripts/build/before-pack.mjs",
-    "asarUnpack": ["node_modules/node-pty/prebuilds/**"],
+    "asarUnpack": [
+      "node_modules/node-pty/prebuilds/**"
+    ],
     "extraResources": [
       {
         "from": "resources",
@@ -136,10 +150,6 @@
       {
         "from": "build/cli/withmate-glossary.cmd",
         "to": "withmate-glossary.cmd"
-      },
-      {
-        "from": "build/cli/withmate-session-graph.cmd",
-        "to": "withmate-session-graph.cmd"
       },
       {
         "from": "build/cli/withmate-session.cmd",

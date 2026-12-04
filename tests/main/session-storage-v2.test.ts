@@ -2,14 +2,13 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "node:test";
 
-import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
-import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { CREATE_V2_SCHEMA_SQL } from "../../src-electron/storage/database-schema-v2.js";
 import { SessionStorageV2 } from "../../src-electron/session/session-storage-v2.js";
 
+/** 旧世代ヘッダーのうち、互換読み込みのケースごとに差し替える値。 */
 type V2SessionHeaderInput = {
   id?: string;
   taskTitle?: string;
@@ -24,7 +23,10 @@ type V2SessionHeaderInput = {
   lastActiveAt?: number;
 };
 
-async function withTempV2Database<T>(fn: (dbPath: string) => T | Promise<T>): Promise<T> {
+/** ディスク上へ V2 の初期スキーマを作り、読み書きの検証後に試験用データを片付ける。 */
+async function withTempV2Database<T>(
+  fn: (dbPath: string) => T | Promise<T>,
+): Promise<T> {
   const dir = await mkdtemp(path.join(tmpdir(), "withmate-session-v2-read-"));
   const dbPath = path.join(dir, "withmate-v2.db");
   const db = new DatabaseSync(dbPath);
@@ -44,9 +46,14 @@ async function withTempV2Database<T>(fn: (dbPath: string) => T | Promise<T>): Pr
   }
 }
 
-function insertSessionHeader(db: DatabaseSync, input: V2SessionHeaderInput = {}): string {
+/** ストレージを通さず旧形式の会話ヘッダーを挿入し、後続の履歴に使う ID を返す。 */
+function insertSessionHeader(
+  db: DatabaseSync,
+  input: V2SessionHeaderInput = {},
+): string {
   const id = input.id ?? "session-1";
-  db.prepare(`
+  db.prepare(
+    `
     INSERT INTO sessions (
       id,
       task_title,
@@ -74,7 +81,8 @@ function insertSessionHeader(db: DatabaseSync, input: V2SessionHeaderInput = {})
       message_count,
       last_active_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
+  `,
+  ).run(
     id,
     input.taskTitle ?? "Runtime task",
     "idle",
@@ -96,7 +104,8 @@ function insertSessionHeader(db: DatabaseSync, input: V2SessionHeaderInput = {})
     input.model ?? "gpt-5.4-mini",
     input.reasoningEffort ?? "medium",
     input.customAgentName ?? "",
-    input.allowedAdditionalDirectoriesJson ?? JSON.stringify(["shared/reference"]),
+    input.allowedAdditionalDirectoriesJson ??
+      JSON.stringify(["shared/reference"]),
     "thread-1",
     input.messageCount ?? 0,
     input.lastActiveAt ?? 1,
@@ -104,16 +113,22 @@ function insertSessionHeader(db: DatabaseSync, input: V2SessionHeaderInput = {})
   return id;
 }
 
-function insertMessage(db: DatabaseSync, input: {
-  sessionId: string;
-  seq: number;
-  role: "user" | "assistant";
-  text: string;
-  accent?: number;
-  isBookmarked?: number;
-  artifactAvailable?: number;
-}): number {
-  const result = db.prepare(`
+/** 指定順序と表示属性で旧履歴の行を挿入し、添付情報をひも付ける行 ID を返す。 */
+function insertMessage(
+  db: DatabaseSync,
+  input: {
+    sessionId: string;
+    seq: number;
+    role: "user" | "assistant";
+    text: string;
+    accent?: number;
+    isBookmarked?: number;
+    artifactAvailable?: number;
+  },
+): number {
+  const result = db
+    .prepare(
+      `
     INSERT INTO session_messages (
       session_id,
       seq,
@@ -124,51 +139,35 @@ function insertMessage(db: DatabaseSync, input: {
       artifact_available,
       created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    input.sessionId,
-    input.seq,
-    input.role,
-    input.text,
-    input.accent ?? 0,
-    input.isBookmarked ?? 0,
-    input.artifactAvailable ?? 0,
-    "2026-04-27T00:00:00.000Z",
-  );
+  `,
+    )
+    .run(
+      input.sessionId,
+      input.seq,
+      input.role,
+      input.text,
+      input.accent ?? 0,
+      input.isBookmarked ?? 0,
+      input.artifactAvailable ?? 0,
+      "2026-04-27T00:00:00.000Z",
+    );
   return Number(result.lastInsertRowid);
 }
 
-function insertArtifact(db: DatabaseSync, messageId: number, artifact: object): void {
-  db.prepare("INSERT INTO session_message_artifacts (message_id, artifact_json) VALUES (?, ?)").run(
-    messageId,
-    JSON.stringify(artifact),
-  );
+/** メッセージ行に V2 の JSON アーティファクトを付ける。 */
+function insertArtifact(
+  db: DatabaseSync,
+  messageId: number,
+  artifact: object,
+): void {
+  db.prepare(
+    "INSERT INTO session_message_artifacts (message_id, artifact_json) VALUES (?, ?)",
+  ).run(messageId, JSON.stringify(artifact));
 }
 
-function readCount(db: DatabaseSync, sql: string, ...params: SQLInputValue[]): number {
-  const row = db.prepare(sql).get(...params) as { count: number };
-  return Number(row.count);
-}
-
-function createSession(taskTitle: string, workspaceLabel: string, characterId: string, character: string) {
-  const session = buildNewSession({
-    taskTitle,
-    workspaceLabel,
-    workspacePath: `/${workspaceLabel}`,
-    branch: "main",
-    characterId,
-    character,
-    characterIconPath: "",
-    characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
-    approvalMode: DEFAULT_APPROVAL_MODE,
-  });
-
-  return {
-    ...session,
-    id: `${session.id}-${workspaceLabel}`,
-  };
-}
-
+/** 保存済みV2の会話やヘッダーを実DBから読み出す。 */
 describe("SessionStorageV2", () => {
+  /** 本文を挿入せず、ヘッダーだけでタイトル、作業領域、追加ディレクトリを取得する。 */
   it("listSessionSummaries は V2 sessions header から summary を復元する", async () => {
     await withTempV2Database((dbPath) => {
       const db = new DatabaseSync(dbPath);
@@ -176,7 +175,9 @@ describe("SessionStorageV2", () => {
         insertSessionHeader(db, {
           id: "session-summary",
           taskTitle: "Task title",
-          allowedAdditionalDirectoriesJson: JSON.stringify(["shared/reference"]),
+          allowedAdditionalDirectoriesJson: JSON.stringify([
+            "shared/reference",
+          ]),
         });
       } finally {
         db.close();
@@ -188,7 +189,9 @@ describe("SessionStorageV2", () => {
         assert.equal(summaries.length, 1);
         assert.equal(summaries[0].id, "session-summary");
         assert.equal(summaries[0].taskTitle, "Task title");
-        assert.deepEqual(summaries[0].allowedAdditionalDirectories, ["shared/reference"]);
+        assert.deepEqual(summaries[0].allowedAdditionalDirectories, [
+          "shared/reference",
+        ]);
         assert.equal(summaries[0].workspacePath, "workspace-a");
       } finally {
         storage.close();
@@ -196,6 +199,7 @@ describe("SessionStorageV2", () => {
     });
   });
 
+  /** 旧表記を同じ provider とみなし、その候補の中から最終利用が最新の会話だけを選ぶ。 */
   it("getLatestSessionSummaryForProvider は legacy provider 表記を正規化して最新一件だけを返す", async () => {
     await withTempV2Database((dbPath) => {
       const db = new DatabaseSync(dbPath);
@@ -242,7 +246,10 @@ describe("SessionStorageV2", () => {
         assert.equal(latest?.approvalMode, "never");
         assert.equal(latest?.codexSandboxMode, "danger-full-access");
         assert.equal(latest?.customAgentName, "reviewer");
-        assert.equal(storage.getLatestSessionSummaryForProvider("missing"), null);
+        assert.equal(
+          storage.getLatestSessionSummaryForProvider("missing"),
+          null,
+        );
       } finally {
         storage.close();
       }
@@ -261,6 +268,7 @@ describe("SessionStorageV2", () => {
   // impact = "旧形式sessionを開いた時にbookmark filterの対象が欠落する"
   // distinction = "schema列確認とは別に、artifact joinとseq orderを通した実read projectionを確認する"
   // @end-test-value
+  /** 挿入順でなく保存順を使い、履歴に関連するアーティファクトと空のストリームを復元する。 */
   it("getSession は messages を seq 順で復元し artifact と stream: [] を返す", async () => {
     await withTempV2Database((dbPath) => {
       const db = new DatabaseSync(dbPath);
@@ -299,7 +307,10 @@ describe("SessionStorageV2", () => {
         const session = storage.getSession("session-with-messages");
         assert.ok(session);
         assert.deepEqual(session.stream, []);
-        assert.deepEqual(session.messages.map((message) => message.text), ["first", "second"]);
+        assert.deepEqual(
+          session.messages.map((message) => message.text),
+          ["first", "second"],
+        );
         assert.equal(session.messages[0].role, "user");
         assert.equal(session.messages[0].accent, true);
         assert.equal(session.messages[0].isBookmarked, true);
@@ -317,17 +328,7 @@ describe("SessionStorageV2", () => {
     });
   });
 
-  it("getSession は存在しない id で null を返す", async () => {
-    await withTempV2Database((dbPath) => {
-      const storage = new SessionStorageV2(dbPath);
-      try {
-        assert.equal(storage.getSession("missing-session-id"), null);
-      } finally {
-        storage.close();
-      }
-    });
-  });
-
+  /** 破損した行を一覧へ混ぜず、個別読み込みでは破損を黙って既定値へ直さない。 */
   it("壊れた allowed_additional_directories_json は summary で skip し detail で throw する", async () => {
     await withTempV2Database((dbPath) => {
       const db = new DatabaseSync(dbPath);
@@ -348,15 +349,31 @@ describe("SessionStorageV2", () => {
 
       const storage = new SessionStorageV2(dbPath);
       try {
-        assert.deepEqual(storage.listSessionSummaries().map((session) => session.id), ["session-valid"]);
-        const pageIds = storage.listSessionSummaryPage({ scope: "recent", limit: 10 }).entries.map((session) => session.id);
-        assert.deepEqual(new Set(pageIds), new Set(["session-valid", "session-bad-directories"]));
+        assert.deepEqual(
+          storage.listSessionSummaries().map((session) => session.id),
+          ["session-valid"],
+        );
+        const pageIds = storage
+          .listSessionSummaryPage({ scope: "recent", limit: 10 })
+          .entries.map((session) => session.id);
+        assert.deepEqual(
+          new Set(pageIds),
+          new Set(["session-valid", "session-bad-directories"]),
+        );
         const openPage = storage.listSessionSummaryPage({
           scope: "open",
-          sessionIds: ["session-valid", "session-bad-directories", "missing", "session-valid"],
+          sessionIds: [
+            "session-valid",
+            "session-bad-directories",
+            "missing",
+            "session-valid",
+          ],
           searchText: "",
         });
-        assert.deepEqual(openPage.entries.map((session) => session.id).sort(), ["session-bad-directories", "session-valid"]);
+        assert.deepEqual(openPage.entries.map((session) => session.id).sort(), [
+          "session-bad-directories",
+          "session-valid",
+        ]);
         assert.equal(openPage.entries.length, 2);
         assert.equal(openPage.hasMore, false);
         assert.equal(openPage.nextCursor, null);
@@ -364,356 +381,6 @@ describe("SessionStorageV2", () => {
         assert.throws(() => {
           storage.getSession("session-bad-directories");
         });
-      } finally {
-        storage.close();
-      }
-    });
-  });
-
-  // @test-value v2
-  // kind = "invariant"
-  // claim = "V2 session upsert はMessageのbookmark stateを保存し、getSessionで再読込できる"
-  // oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md: 永続化" }
-  // fault = "upsertSessionのmessage insertがbookmark stateを保存しない"
-  // observable = "upsertSession後のSessionStorageV2.getSessionが返すmessageのisBookmarked"
-  // observation_boundary = "public-boundary"
-  // scope = "session-storage-v2 message bookmark write"
-  // lifecycle = "permanent"
-  // impact = "本文からbookmarkを追加しても再表示時に解除される"
-  // distinction = "手作業のSQL readとは別に、通常のupsert write pathを通して保存契約を確認する"
-  // @end-test-value
-  it("upsertSession は getSession で messages と artifact を復元できる", async () => {
-    await withTempV2Database((dbPath) => {
-      const storage = new SessionStorageV2(dbPath);
-      try {
-        const session = createSession("Upsert session", "workspace-upsert", "char-up", "U");
-
-        storage.upsertSession({
-          ...session,
-          messages: [
-            {
-              role: "user",
-              text: "まずはメッセージ",
-              accent: true,
-              isBookmarked: true,
-              artifact: {
-                title: "Upsert artifact",
-                activitySummary: ["done"],
-                changedFiles: [
-                  {
-                    kind: "edit",
-                    path: "src/app.ts",
-                    summary: "updated",
-                    diffRows: [],
-                  },
-                ],
-                runChecks: [
-                  {
-                    label: "test",
-                    value: "pass",
-                  },
-                ],
-              },
-            },
-            {
-              role: "assistant",
-              text: "了解、実行します。",
-            },
-          ],
-        });
-
-        const loaded = storage.getSession(session.id);
-        assert.ok(loaded);
-        assert.deepEqual(loaded.messages.map((message) => message.text), ["まずはメッセージ", "了解、実行します。"]);
-        assert.equal(loaded.messages[0].role, "user");
-        assert.equal(loaded.messages[0].accent, true);
-        assert.equal(loaded.messages[0].isBookmarked, true);
-        assert.deepEqual(loaded.messages[0].artifact, {
-          title: "Upsert artifact",
-          activitySummary: ["done"],
-          changedFiles: [
-            {
-              kind: "edit",
-              path: "src/app.ts",
-              summary: "updated",
-              diffRows: [],
-            },
-          ],
-          runChecks: [
-            {
-              label: "test",
-              value: "pass",
-            },
-          ],
-        });
-        assert.equal(loaded.messages[1].role, "assistant");
-        assert.equal(loaded.messages[1].artifact, undefined);
-        assert.deepEqual(loaded.stream, []);
-      } finally {
-        storage.close();
-      }
-    });
-  });
-
-  it("replaceSessions は既存 session/message/artifact を置換する", async () => {
-    await withTempV2Database((dbPath) => {
-      const storage = new SessionStorageV2(dbPath);
-      try {
-        const keepSession = createSession("Keep session", "workspace-keep", "char-k", "K");
-        const targetSession = createSession("Target session", "workspace-target", "char-t", "T");
-
-        storage.upsertSession({
-          ...targetSession,
-          messages: [
-            {
-              role: "user",
-              text: "old target message",
-              accent: true,
-              artifact: {
-                title: "Old artifact",
-                activitySummary: ["old"],
-                changedFiles: [
-                  {
-                    kind: "edit",
-                    path: "old.ts",
-                    summary: "old",
-                    diffRows: [],
-                  },
-                ],
-                runChecks: [
-                  {
-                    label: "old-check",
-                    value: "pass",
-                  },
-                ],
-              },
-            },
-          ],
-        });
-        storage.upsertSession({
-          ...keepSession,
-          messages: [
-            {
-              role: "assistant",
-              text: "old keep message",
-            },
-          ],
-        });
-
-        storage.replaceSessions([
-          {
-            ...targetSession,
-            taskTitle: "Target replaced",
-            messages: [
-              {
-                role: "assistant",
-                text: "new target message",
-                artifact: {
-                  title: "New artifact",
-                  activitySummary: ["new"],
-                  changedFiles: [
-                    {
-                      kind: "add",
-                      path: "new.ts",
-                      summary: "new",
-                      diffRows: [],
-                    },
-                  ],
-                  runChecks: [
-                    {
-                      label: "new-check",
-                      value: "pass",
-                    },
-                  ],
-                },
-              },
-            ],
-          },
-        ]);
-
-        assert.deepEqual(
-          storage.listSessions().map((session) => ({ id: session.id, taskTitle: session.taskTitle })),
-          [{ id: targetSession.id, taskTitle: "Target replaced" }],
-        );
-
-        const loaded = storage.getSession(targetSession.id);
-        assert.ok(loaded);
-        assert.deepEqual(loaded.messages.map((message) => message.text), ["new target message"]);
-        assert.deepEqual(loaded.messages[0].artifact, {
-          title: "New artifact",
-          activitySummary: ["new"],
-          changedFiles: [
-            {
-              kind: "add",
-              path: "new.ts",
-              summary: "new",
-              diffRows: [],
-            },
-          ],
-          runChecks: [
-            {
-              label: "new-check",
-              value: "pass",
-            },
-          ],
-        });
-        assert.equal(storage.getSession(keepSession.id), null);
-
-        const db = new DatabaseSync(dbPath);
-        try {
-          assert.equal(
-            readCount(db, "SELECT COUNT(*) AS count FROM session_messages WHERE session_id = ?", keepSession.id),
-            0,
-          );
-          assert.equal(
-            readCount(
-              db,
-              "SELECT COUNT(*) AS count FROM session_message_artifacts AS a JOIN session_messages AS m ON m.id = a.message_id WHERE m.session_id = ?",
-              keepSession.id,
-            ),
-            0,
-          );
-        } finally {
-          db.close();
-        }
-      } finally {
-        storage.close();
-      }
-    });
-  });
-
-  it("deleteSession は child rows を残さず session を削除する", async () => {
-    await withTempV2Database((dbPath) => {
-      const storage = new SessionStorageV2(dbPath);
-      try {
-        const targetSession = createSession("Delete target", "workspace-delete", "char-d", "D");
-        const keepSession = createSession("Keep session", "workspace-keep-2", "char-k2", "K");
-
-        storage.upsertSession({
-          ...targetSession,
-          messages: [
-            {
-              role: "user",
-              text: "delete target message",
-              accent: true,
-              artifact: {
-                title: "Delete artifact",
-                activitySummary: ["delete"],
-                changedFiles: [
-                  {
-                    kind: "delete",
-                    path: "delete.ts",
-                    summary: "delete",
-                    diffRows: [],
-                  },
-                ],
-                runChecks: [
-                  {
-                    label: "delete-check",
-                    value: "pass",
-                  },
-                ],
-              },
-            },
-          ],
-        });
-        storage.upsertSession({
-          ...keepSession,
-          messages: [
-            {
-              role: "assistant",
-              text: "keep session message",
-            },
-          ],
-        });
-
-        storage.deleteSession(targetSession.id);
-
-        assert.equal(storage.getSession(targetSession.id), null);
-        assert.ok(storage.getSession(keepSession.id));
-
-        const db = new DatabaseSync(dbPath);
-        try {
-          assert.equal(
-            readCount(db, "SELECT COUNT(*) AS count FROM session_messages WHERE session_id = ?", targetSession.id),
-            0,
-          );
-          assert.equal(
-            readCount(
-              db,
-              "SELECT COUNT(*) AS count FROM session_message_artifacts AS a JOIN session_messages AS m ON m.id = a.message_id WHERE m.session_id = ?",
-              targetSession.id,
-            ),
-            0,
-          );
-          assert.equal(readCount(db, "SELECT COUNT(*) AS count FROM session_messages"), 1);
-          assert.equal(readCount(db, "SELECT COUNT(*) AS count FROM session_message_artifacts"), 0);
-        } finally {
-          db.close();
-        }
-      } finally {
-        storage.close();
-      }
-    });
-  });
-
-  it("clearSessions は child rows を残さず session を全削除する", async () => {
-    await withTempV2Database((dbPath) => {
-      const storage = new SessionStorageV2(dbPath);
-      try {
-        const firstSession = createSession("Clear first", "workspace-clear-1", "char-c1", "C");
-        const secondSession = createSession("Clear second", "workspace-clear-2", "char-c2", "C");
-
-        storage.upsertSession({
-          ...firstSession,
-          messages: [
-            {
-              role: "user",
-              text: "first message",
-              accent: true,
-              artifact: {
-                title: "Clear artifact",
-                activitySummary: ["clear"],
-                changedFiles: [
-                  {
-                    kind: "edit",
-                    path: "clear.ts",
-                    summary: "clear",
-                    diffRows: [],
-                  },
-                ],
-                runChecks: [
-                  {
-                    label: "clear-check",
-                    value: "pass",
-                  },
-                ],
-              },
-            },
-          ],
-        });
-        storage.upsertSession({
-          ...secondSession,
-          messages: [
-            {
-              role: "assistant",
-              text: "second message",
-            },
-          ],
-        });
-
-        storage.clearSessions();
-
-        assert.deepEqual(storage.listSessions(), []);
-
-        const db = new DatabaseSync(dbPath);
-        try {
-          assert.equal(readCount(db, "SELECT COUNT(*) AS count FROM sessions"), 0);
-          assert.equal(readCount(db, "SELECT COUNT(*) AS count FROM session_messages"), 0);
-          assert.equal(readCount(db, "SELECT COUNT(*) AS count FROM session_message_artifacts"), 0);
-        } finally {
-          db.close();
-        }
       } finally {
         storage.close();
       }

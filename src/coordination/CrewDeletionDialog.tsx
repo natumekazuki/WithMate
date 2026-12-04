@@ -11,6 +11,7 @@ import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { ButtonContent } from "../ui/button-content.js";
 
+/** 対象世代の Crew を削除できるか確かめ、妨げがある場合は理由と参照先を表示する。 */
 export function CrewDeletionDialog({
   api,
   sessionId,
@@ -23,11 +24,14 @@ export function CrewDeletionDialog({
   sessionId: string;
   incarnationId: string;
   title: string;
+  /** 確認を閉じる処理。削除済みの通知とは区別する。 */
   onClose(): void;
+  /** 削除 API の成功を呼び出し元に通知する。 */
   onDeleted(): void;
 }) {
   const [status, setStatus] = useState<CrewDeletionStatus | null>(null);
-  const [error, setError] = useState("");
+  const [statusError, setStatusError] = useState("");
+  const [actionError, setActionError] = useState("");
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -35,6 +39,7 @@ export function CrewDeletionDialog({
   const pendingDelete = useRef(false);
   const headingId = useId();
   const cancelRef = useRef<HTMLButtonElement>(null);
+  /** 削除の結果を待っている間は確認を閉じない。 */
   const cancel = () => {
     if (!pendingDelete.current) onClose();
   };
@@ -55,12 +60,12 @@ export function CrewDeletionDialog({
       .then((value) => {
         if (generation.current === current) {
           setStatus(value);
-          setError("");
+          setStatusError("");
         }
       })
       .catch((reason: unknown) => {
         if (generation.current === current)
-          setError(
+          setStatusError(
             reason instanceof Error
               ? reason.message
               : "Could not check Crew deletion.",
@@ -81,7 +86,9 @@ export function CrewDeletionDialog({
       live();
     };
   }, [api, retry]);
+  /** 妨げとなる相談の正確な起点を読み、その相談を開けた場合だけ確認を閉じる。 */
   const openBlocker = async (blocker: CrewDeletionBlocker) => {
+    setActionError("");
     try {
       const result = await api.executeCoordination({
         operation: "get",
@@ -95,23 +102,26 @@ export function CrewDeletionDialog({
       });
       onClose();
     } catch (reason) {
-      setError(
+      setActionError(
         reason instanceof Error
           ? reason.message
           : "Could not open Coordination.",
       );
     }
   };
+  /** 削除が許可され確認エラーもない場合に一度だけ実行し、失敗時は条件を再取得する。 */
   const remove = async () => {
-    if (pendingDelete.current || loading || !status?.allowed || error) return;
+    if (pendingDelete.current || loading || !status?.allowed || statusError)
+      return;
     pendingDelete.current = true;
     dialogRef.current?.focus();
     setDeleting(true);
+    setActionError("");
     try {
       await api.deleteSession(sessionId);
       onDeleted();
     } catch (reason) {
-      setError(
+      setActionError(
         reason instanceof Error ? reason.message : "Crew was not deleted.",
       );
       retry();
@@ -145,7 +155,9 @@ export function CrewDeletionDialog({
           <button
             type="button"
             className="drawer-toggle compact danger"
-            disabled={deleting || loading || !status?.allowed || Boolean(error)}
+            disabled={
+              deleting || loading || !status?.allowed || Boolean(statusError)
+            }
             aria-busy={deleting}
             onClick={() => void remove()}
           >
@@ -158,7 +170,8 @@ export function CrewDeletionDialog({
     >
       <h2 id={headingId}>Delete “{title}”?</h2>
       {loading ? <LoadingIndicator label="Checking Crew deletion" /> : null}
-      {error ? <LoadError message={error} onRetry={retry} /> : null}
+      {statusError ? <LoadError message={statusError} onRetry={retry} /> : null}
+      {actionError ? <p role="alert">{actionError}</p> : null}
       {status?.blockers.length ? (
         <ul className="crew-deletion-blockers">
           {status.blockers.map((blocker) => (
@@ -177,11 +190,15 @@ export function CrewDeletionDialog({
           ))}
         </ul>
       ) : null}
-      {!loading && !error && status && !status.allowed ? (
-        <button className="drawer-toggle compact secondary crew-deletion-refresh" type="button" onClick={() => {
-          cancelRef.current?.focus();
-          retry();
-        }}>
+      {!loading && !statusError && status && !status.allowed ? (
+        <button
+          className="drawer-toggle compact secondary crew-deletion-refresh"
+          type="button"
+          onClick={() => {
+            cancelRef.current?.focus();
+            retry();
+          }}
+        >
           Refresh Status
         </button>
       ) : null}

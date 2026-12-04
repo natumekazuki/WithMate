@@ -8,23 +8,27 @@
 
 V6 SQLiteの起動、schema更新、WAL maintenance、診断、通常の保存操作はstorage Workerが所有する。Mainは許可されたtyped commandを非同期で送る。close、reset、reopen後に旧storage generationの遅延応答を新しいDBへ適用しない。
 
+固定指示は `sessions_v6.instructions_json` と `auxiliary_sessions.instructions_json` に各Sessionの全文をJSON文字列として独立保存する。既存V6 DBへ空文字を既定値とする列を追加し、既存の会話・実行設定・threadは書き換えない。本文はSession一覧・履歴の投影に含めず、Workerで対象incarnation（Auxiliaryは所属Mainも）を照合し、UTF-8で8,192 byte以内の本文だけを全文置換する。
+
 ## Storage Overview
 
 通常Sessionの端末共通運用設定は、`app_settings`の`session_selection_policy_json`（選定基準・実行設定の目安・順序付き契約経路）と`worktree_policy_json`（root・Git common directoryごとの配置ルール）に保存する。Storage Workerのtyped commandだけで更新し、未設定の読取で値を生成しない。通常の設定保存では保持し、設定全体resetでは解除する。実測quota、認証情報、Session実行設定とは独立し、schema migrationは追加しない。公開操作は[Sessionの選定方針とWorktree配置](../features/session-operating-policies.md)を参照する。
 
-| 領域 | 主な正本 |
-| --- | --- |
-| 設定・catalog | `app_settings`、`prompt_templates`、`provider_model_cache`、`characters` |
-| Project | `project_scopes_v6` |
-| Main Session | `sessions_v6`、`session_messages_v6` |
-| Turn Queue | `session_turn_queue_v6` |
-| Files Pin | `session_file_pins_v6` |
-| Session Graph | `session_graphs_v6`、`session_graph_topics_v6`、`session_graph_records_v6`、`session_graph_relations_v6` |
-| Coordination | `coordination_records_v7` |
-| Auxiliary | `auxiliary_sessions`、`auxiliary_session_messages`、`auxiliary_session_drafts` |
-| Turn | `session_turns_v6` |
+| 領域                | 主な正本                                                                       |
+| ------------------- | ------------------------------------------------------------------------------ |
+| 設定・catalog       | `app_settings`、`prompt_templates`、`provider_model_cache`、`characters`       |
+| Project             | `project_scopes_v6`                                                            |
+| Main Session        | `sessions_v6`、`session_messages_v6`                                           |
+| Turn Queue          | `session_turn_queue_v6`                                                        |
+| Files Pin           | `session_file_pins_v6`                                                         |
+| Coordination        | `coordination_records_v7`                                                      |
+| Local Pull Requests | `local_prs_v7`、`local_pr_versions_v7`、`local_pr_comments_v7`                 |
+| Auxiliary           | `auxiliary_sessions`、`auxiliary_session_messages`、`auxiliary_session_drafts` |
+| Turn                | `session_turns_v6`                                                             |
 
 Mainの`sessions_v6.incarnation_id`は同じSession IDの削除・再作成を区別する。既存行限定の更新はIDだけでなくincarnationを照合する。Auxiliaryは親Sessionに従属し、metadataと順序付きmessage行、artifact詳細を分離する。独立draftの正本は`auxiliary_session_drafts`であり、一覧の最終使用順には会話更新時刻とdraft更新時刻の新しい方を使う。詳細は[Auxiliary Session](auxiliary-session.md)を参照する。
+
+Copilot／OpenCodeの明示Reviewerは、Mainでは `sessions_v6.runtime_policy_json.withMateReviewerExplicit`、Auxiliaryでは `auxiliary_sessions.withmate_reviewer_explicit` に保持する。旧データのマークなし／0は未指定であり、保存済みReviewerを明示したものと解釈しない。受付時に捕捉した値は後から書き換えない。
 
 turnはMainまたはAuxiliaryの一方だけをownerとし、phase、実行設定、message位置、thread、時刻、error summaryを`session_turns_v6`へ保存する。会話本文と操作結果の正本は通常履歴と`MessageArtifact.operationTimeline`であり、軽量messageと重いartifact detailを分け、detailは対象を開いたときに取得する。開始と終端の最小turn保存、取消・失敗判定、Timingとの関連付けは[Session Run Lifecycle](session-run-lifecycle.md)を参照する。
 
@@ -104,13 +108,15 @@ Agent担当が未取得の回答をユーザーへ引き継ぐ場合は、その
 
 詳細取得は起票元の保存identityから共通execution read用の`initiatorTarget`を投影する。Auxiliaryでは現在の親Main identityも同じ読取transactionで解決し、記録自身へ重複保存しない。存在しない記録・明示指定された削除済みCrew／Mainの照会は`COORDINATION_DELETED`としてGUIへ返す。通信失敗や認可失敗をこの終端結果へ変換せず、一時取得失敗と削除済み表示を区別する。
 
-## Session Graph
+## Local Pull Requests
 
-Session Graphも親MainのID/incarnationを所有境界とし、Mainと配下Auxiliaryが共有する。親削除で全記録をcascade削除し、AuxiliaryのCloseでは消さない。構造・競合・MCP・表示の契約は[Session Graph](session-graph.md)を参照する。
+PR・提出版・コメント（GUI下書きを含む）・ApprovalはGit common directory単位でStorage Workerが保存する。作成元／投稿者のSession識別は履歴であり、Sessionの削除ではPRをcascade削除しない。既存V6 DBには専用テーブルを追加し、会話・設定・既存データの再作成は要求しない。
 
-起動時の`ensureV6Schema`は、`app_settings.session_graph_agent_origin_contract_initialized_at`が未設定の場合に全Session・全TopicのGraph専用4 tableの行をrevision・payloadごと初期化する。Graphの初期化とmarker保存は同じtransaction内で行い、Window／MCPの利用前に完了する。markerは設定リセットでも保持し、再呼出し・再起動では新しく保存したGraphを消さない。Session、会話・draft・turn、Character資産や参照先fileは初期化対象に含めず、旧Graphの変換・読取互換は提供しない。
+共通一覧は `listLocalPrs(repositoryId | undefined, offset, limit)` の同じクエリを使い、repoなしで全repoをページ取得する。PR ID単独で保存行を取得でき、結果のrepo識別子は既存の `repository_id` 列を正本とする。Git作業場所が存在しなくても保存済み情報を閲覧でき、差分には記録済みGit共通ディレクトリの固定オブジェクトが必要になる。SessionなしのGUI作成は利用者を来歴として保存する。指定repoは作成・閲覧の認可ではない。
 
-Copilot／OpenCodeの明示Reviewerは、Mainでは `sessions_v6.runtime_policy_json.withMateReviewerExplicit`、Auxiliaryでは `auxiliary_sessions.withmate_reviewer_explicit` に保持する。旧データのマークなし／0は未指定であり、保存済みReviewerを明示したものと解釈しない。受付時に捕捉した値は後から書き換えない。
+宛先を明示した投稿は、既存の `comment_json` にユーザー宛ての区別またはSession identityと表示名を持つ。Agent投稿では発言者名も保持する。宛先なしの旧コメントや下書きに宛先を補わず、古い操作や `replyTo` から自動配送しない。これらの表示用項目は公開Agent応答に追加しない。同じ投稿の再試行はコメントIDと通常のキュー要求IDを共有する。受付の正本はSession queueにあり、PR保存自体は送達の証拠ではない。
+
+提出版の前後commitをGitオブジェクトとして維持し、branchの移動から独立させる。意図的にDBファイルを再作成する全対象ResetではDB上のPRも消えるが、Gitオブジェクトを同時に削除しない。
 
 ## Additional Directory
 
@@ -155,7 +161,7 @@ Memory／Affectの専用データは、起動時のstorage更新で退避せず�
 - `memory_recording_frequencies_json`
 - `background_execution_settings_json`
 
-通常Main／Auxiliary、会話・artifact・最小turn、Session Graph、Coordination、Character catalog・定義・snapshot、`project_scopes_v6`、Prompt Templateと共有file／blobは専用破棄の対象外である。元取込file、利用者export（SessionFolder内の`memory-exports/`も含む）、V4 sourceは保持し、破棄済み専用データの再取込元にはしない。製品外のルール・設定・既設CLI登録は清掃しない。再実行では削除済みの専用table・設定・fileを再作成しない。
+通常Main／Auxiliary、会話・artifact・最小turn、Coordination、Character catalog・定義・snapshot、`project_scopes_v6`、Prompt Templateと共有file／blobは専用破棄の対象外である。元取込file、利用者export（SessionFolder内の`memory-exports/`も含む）、V4 sourceは保持し、破棄済み専用データの再取込元にはしない。製品外のルール・設定・既設CLI登録は清掃しない。再実行では削除済みの専用table・設定・fileを再作成しない。
 
 ### 専用データ破棄のfilesystem境界
 

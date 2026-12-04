@@ -3,7 +3,8 @@
 UIの設計・変更・reviewでは、画面横断の原則と共通パターンを定めた[UI Design Guidelines](ui-design-guidelines.md)を参照する。
 
 ## Auxiliary Session (Issue #710)
-Mainと選択中Auxiliaryの末尾移動は`Scroll Main To Bottom`／`Scroll Auxiliary To Bottom`としてSettingsから個別にキー登録できる。既存の有効な割当を維持するため、全platformで初期は`Not Assigned`とし、`Reset`も指定commandだけ未割当へ戻す。登録後はComposer入力中も使え、送信対象とfocusを変えず指定列だけ末尾追従へ戻す。取得済みの同じAuxiliary本文を表示している間は、再取得中・失敗後も実行できる。未取得・折りたたみ中の列、Graph表示中に送信対象でない列、中央Previewやfull表示のGraphで会話が隠れている間は実行しない。Terminal本文、IME変換中、key repeatでは会話shortcutの既存抑止を維持する。
+
+Mainと選択中Auxiliaryの末尾移動は`Scroll Main To Bottom`／`Scroll Auxiliary To Bottom`としてSettingsから個別にキー登録できる。既存の有効な割当を維持するため、全platformで初期は`Not Assigned`とし、`Reset`も指定commandだけ未割当へ戻す。登録後はComposer入力中も使え、送信対象とfocusを変えず指定列だけ末尾追従へ戻す。取得済みの同じAuxiliary本文を表示している間は、再取得中・失敗後も実行できる。未取得・折りたたみ中の列、中央Previewで会話が隠れている間は実行しない。Terminal本文、IME変換中、key repeatでは会話shortcutの既存抑止を維持する。
 
 Session WindowはMain左と選択中Auxiliary右を同じchat shellで表示できる。Auxiliaryは複数保持し、中央のタイトル枠内にある`＋`から既存会話を閉じず最終使用順の一覧へ反映する。Auxiliary中央の左右矢印と表示名一覧はstable Session IDで選択し、一覧行はCharacter iconと非AIの会話previewだけを表示する。
 
@@ -14,7 +15,6 @@ Session WindowはMain左と選択中Auxiliary右を同じchat shellで表示で�
 Auxiliary追加のprovider pickerはHome `New Session`、Character authoringと同じloading / error / ready 0件の状態境界を使い、開始処理中のbusyをalertへ変換しない。
 
 保存済みmessageのBookmarkは送信先Main / Auxiliaryの選択や実行中かどうかに依存せず、表示中の両会話で操作できる。read-only Sessionと未確定のlive / pending messageは変更対象にしない。本文付近の既存button、accessible nameとpressed stateを維持する。保存・競合の境界は[Message Bookmark](../features/message-bookmark-filter.md)を参照する。
-
 
 ## Goal
 
@@ -41,6 +41,7 @@ Electronデスクトップアプリとして、各Windowの現行UIと操作の�
 ## Windows Session Notifications
 
 - `Session Turn Notification`は既存のturn完了・失敗通知とCodexの構造化質問通知を有効／無効にする。Windowsの通常Session、Character作成Session、Auxiliary Sessionが対象で、対象Session Windowがfocus中なら通知しない。Auxiliaryでは親Windowのfocusを使う。
+- ローカルPRの作成・新版の通知も同じ設定に従う。PR Windowの表示状態には依存せず、クリックで対象PRを開く。通知だけではSessionを起動しない。
 - 質問は`item/tool/requestUserInput`のblocking／nonblocking両方と、`agentMessage`の`delivery = async`かつ`questions`を持つ通知を対象とし、質問フォームを表示する時点で通知する。同一itemの開始・完了で二重通知しない。通常の会話本文を質問と推測せず、MCP elicitation・承認待ち・他providerの質問はこの通知に含めない。Monitorの分類は通知設定とは独立して入力待ちを反映する。
 - 質問通知はtitleを`WithMate`、bodyを`<Session名>: Codex has a question.`とし、Character icon、通知の識別・置換、クリック時の会話復帰は既存のturn通知を共有する。質問文・選択肢・入力値・会話本文はOS通知へ出さず、`Notification Response Preview`は成功したturnの完了通知だけに適用する。
 - 回答、取消、server側解決、runtime resetで質問通知を撤去する。解決後に設定読込みが完了しても古い通知を表示せず、同じ会話の後続通知を古い質問の解決で撤去しない。通知の作成・配送・撤去失敗は診断として扱い、質問への回答やprovider実行を失敗させない。
@@ -75,11 +76,7 @@ Electronデスクトップアプリとして、各Windowの現行UIと操作の�
 
 ## UI Implementation Boundary
 
-Session headerの`Graph`はMainと配下Auxiliaryが共有する[Session Graph](session-graph.md)を、現在の送信対象の会話の隣に開く。Graph全体表示と2領域への復帰、`Close Graph`による元の会話分割への復帰、幅の扱いは同文書の閲覧UIに従う。入口はヘッダーの展開時に表示する。隣の外向きiconまたはCtrl/Cmd付きの操作では元の表示を維持して独立Graph Windowを追加でき、同じ話題の複数ビューも並べられる。
-
-`All Topics`で話題を横断する閲覧専用面である。初期表示はTopicごと1枚のカードとし、ダブルクリックまたは展開アイコン（▸）で対象Topicの実record・状態・担当と有向関係を展開する。見出しのダブルクリックまたは縮小アイコン（▾）でそのTopicだけを縮小できる。recordを選ぶと全体を保ったまま一件の本文を開き、帯の外向きbuttonまたはselectorでTopic単独表示へ進める。全体とTopic単独の往復、会話切替、Graph開閉でTopicの展開状態と閲覧位置を保ち、送信先や下書きを変更しない。
-
-新しさの背景・最新帯、選択枠、担当アイコンの色縁を中央/独立Windowで共用する。画像・mmdと同じCtrl＋wheelの拡縮とCtrl＋左dragのpanを使い、共通のwheel刻み設定・倍率範囲に従う。詳細の×は選択解除、独立Windowのnative ×はそのWindowだけを閉じる。Main削除の確認は、Auxiliary会話とGraphも削除されることを示す。
+Main削除の確認は、配下のAuxiliary会話も削除されることを示す。
 
 Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示す。保存済みで通知・投影だけが失敗した場合はtitleの表示を正本summaryから復旧し、保存済みであることと他Windowの再openによる更新をalertで伝える。復旧readも失敗した場合はcommit済みtitleを表示に保持し、再openでの再取得を案内する。保存応答・復旧readが遅れても、別会話・別incarnation・後続のtitle保存へ古いtitleやalertを反映しない。
 
@@ -94,7 +91,7 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
 - File Explorer と中央 file / Git preview は `file-explorer/session-files-feature.tsx` が独立した描画境界で `use-session-files-feature.tsx` を呼ぶ。タブ、再読込、preview requestと読込結果をその境界内に保持し、shellの安定したpane／preview hostへ表示する。Windowにはpreview有無、閉じる操作、composerへの挿入接続だけを渡す
 - `chat/runtime/session-context-feature.tsx` はContext tab、telemetry、Glossaryの検索・選択を所有する。会話へ必要なannotation matcherと用語を開く操作だけを共有し、検索入力や結果更新でWindowを再投影しない。Retryは最小turnを参照し、Latest Commandはliveと対象turnの通常artifactを使う
 - live本文・step・usageの表示snapshotは会話列、Contextの表示ownerが購読する。Window shellの購読は実行有無、入力待ち、本文出力開始、command実行有無、errorという操作・通知に必要な変化だけを反映し、本文tokenごとに他機能を再構築しない
-- 会話列は確定履歴の投影とlive末尾を分離し、保存確定時のmessage key、Bookmark、検索、navigatorを保持する。Preview、幅0、Graph表示中の送信対象外などで見えない会話列は表示用live購読と追従を休止し、再表示時に最新snapshotへ追いつく。runとdraft保存の寿命は表示状態から独立する
+- 会話列は確定履歴の投影とlive末尾を分離し、保存確定時のmessage key、Bookmark、検索、navigatorを保持する。Preview、幅0などで見えない会話列は表示用live購読と追従を休止し、再表示時に最新snapshotへ追いつく。runとdraft保存の寿命は表示状態から独立する
 - selection toolbarの位置計測は対象列に選択がある時だけ行い、DOMのresize／mutation監視も選択中に限定する。選択・Copy／Quoteとkeyboard操作を維持する
 - splitterのdrag中は対象領域の寸法を局所更新し、pointer up／cancelで最後の表示値を状態ownerへ確定する。中央幅の保存も確定時だけ行い、clickとkeyboard変更はその操作内で確定する
 - Session Window は機能間の接続を担当し、Composer の入力・picker・表示 props、Context Pane の選択・表示投影、Shell の dock 操作・resize props は各機能 owner が組み立てる。`chat/session-chat-window-composition.tsx` は owner が返す表示面を共通 ChatWindow へ接続し、全機能の詳細状態を受け取る projection は持たない
@@ -119,10 +116,10 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
 
 - 黒基調の管理ハブとして表示する
 - `Settings` は別 window で開く前提のため、Home は session / Character catalog 管理ハブを優先する
-- 左の`RecentSessions`と右の`Monitor`／`Crew`／`Characters`／`Previews`を、Session WindowのMain／Auxiliaryと共通のスプリッターで分割する。初期は左右1:1で、比率は表示中のHome内だけで保持する
+  - 左の`RecentSessions`と右の`Monitor`／`Crew`／`Characters`／`Previews`／`Pull Requests`を、Session WindowのMain／Auxiliaryと共通のスプリッターで分割する。初期は左右1:1で、比率は表示中のHome内だけで保持する
   - ドラッグまたは左右矢印キーで幅を変え、端へ寄せると片側を全幅表示する。クリックは右側を閉じ、どちらかが閉じているときはクリックで1:1へ戻す。閉じた状態からのドラッグ・矢印キーでは再展開しない
   - 閉じたpaneは非表示・操作不可にし、検索入力や一覧のDOMを保持する。左右の最小幅はそれぞれ300px／320pxとし、両側を表示できる幅があるときはWindow縮小後も比率を補正して最小幅を維持する。縮小だけで閉じたpaneを開かない
-  - Monitor／Crew／Characters／Previews切替とSettings／Restore Sessions／独立Monitorの操作はHome共通headerに置く。切替は右寄せし、共通操作ボタン群の直前に置く。headerは左右分割の外に常設し、paneの幅調整・開閉で操作ボタンを移動・非表示にしない。開閉対象名は現在表示中のpaneへ合わせる
+    - Monitor／Crew／Characters／Previews／Pull Requests切替とSettings／Restore Sessions／独立Monitorの操作はHome共通headerに置く。切替は右寄せし、共通操作ボタン群の直前に置く。headerは左右分割の外に常設し、paneの幅調整・開閉で操作ボタンを移動・非表示にしない。開閉対象名は現在表示中のpaneへ合わせる
   - header左側には共通検索と＋iconの`New Session`を置く。検索は1つの語でRecentSessions、Home内Monitor、Crew、Charactersを絞り込み、対象切替は設けない。検索語はtab切替とpane開閉で保持し、`Clear Search`で全一覧の絞り込みを解除して検索inputへfocusを戻す。独立Monitor Windowへは共有しない
   - 入力文字は即座に表示し、最後の入力から300ms後に共通の検索語を各一覧へ適用する。IME変換中は適用せず、確定値から待機する。空入力・`Clear Search`は待機中の検索を取り消して即座に解除する。Recent／Pinnedの取得中は前回の結果を保持し、scopeごとの取得成功時に置換する
   - RecentSessionsとMonitorのSession検索は`taskTitle / workspacePath / workspaceLabel / kind label / Mainの保存済みCharacter表示名`のいずれかへの部分一致とする。CrewはMainのtitleと保存済みCharacter表示名、Charactersはcatalogの名前を対象とする。前後の空白とASCIIの大文字小文字を無視し、AuxiliaryのCharacter名、会話本文、Character説明文は検索しない。通常SessionのCharacter名はcatalogの改名へ追従しない
@@ -153,7 +150,7 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - 全分類で同じSessionカードの描画・状態icon・Main／Auxiliary識別・展開・context menuを共有する。親行はMain状態icon、24pxのCharacter avatar、通常weightのSession titleをまとめる。workspaceの副行や状態文字、provider / command / transcriptは常設しない。親titleとAuxiliary previewは既存の省略表示規則を使う
   - 分類幅320px以下では共通カードのAuxiliary開閉欄を親identityの次行へ回し、カード幅いっぱいに配置する。文字・avatarを縮小せず、Auxiliaryの状態と操作を保持する。Coordinationの初回取得と背景再取得を区別し、取得済み一覧は背景更新中に読込行で押し下げず、busy状態を通知する。取得成功の0件と失敗を区別し、失敗時も直前の成功snapshotを保持する
   - 通常の親titleは親Window、Coordinationの親titleは相談への移動を行う。disclosureでAuxiliary一覧を展開し、展開行のクリックはstable Auxiliary IDを指定して同じ親Window内の対象を選択する
-  - 親行の右クリック、またはfocus中のShift+F10／Context Menu keyで共通のnative menuを開く。`Copy Session ID`は親Session ID、`Copy Session Title`は選択時に取得した現在のタイトル全文をコピーする。表示の省略はコピー内容へ適用せず、取得・コピー失敗はMonitor内へ表示する。Homeと独立Monitorで同じ操作を使い、`Close`は対象Windowが開いている場合だけ有効とする
+  - 親行の右クリック、またはfocus中のShift+F10／Context Menu keyでメニューを開き、Pin、Close、コピーを操作する。`Close`はWindowがなければMonitorの一覧からだけ外し、Sessionと実行中のTurnは残す
   - Main／Auxiliaryの新しい終了結果は、未読の間だけMain title、Aux状態集約、対象Auxiliary previewを青で示す。実行状態とは分け、件数ラベル・未読dot・未読による並べ替えは追加しない。成功・失敗・取消の結果を対象とし、OS通知の設定や配送とは独立する
   - 対象Session Windowがfocus中で、その会話の保存済み最新結果が表示領域内に見えていると自動で既読にする。本文なしの結果は失敗理由、または取得済みDetailsの展開表示で判定し、Detailsの読込中・取得失敗だけでは既読にしない。Windowの単なる表示・最前面固定、過去履歴・別会話の閲覧、Auxiliary一覧の展開だけでは既読にしない。Main／Auxiliaryを独立に扱い、古い結果の既読要求で新しい結果を既読にしない
   - 既読・未読はMain Processのメモリだけで共有し、アプリ再起動やDB切替・初期化でリセットする。過去の結果から未読を復元せず、新たに保存された終了結果から追跡する
@@ -165,7 +162,7 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - 監視対象がないときは、正常なempty本文を出さず、Monitorのshellと必要なstatus/accessibilityだけを保つ
   - `MonitorWindow` button から独立した monitor window を開ける
 - `Crew`
-  - Main Session Windowが一つでも開いているCrewを、保存済みの最上位Main単位で載せる。root自身が閉じていても表示し、Windowを閉じた後のMonitor保持やPreview／Graph Windowだけでは載せない。初期はrootのみを表示し、Mainの展開で閉じた中間親・葉も含む直下の保存済みMainを出す。rootは作成日時の新しい順、兄弟は古い順、同日時はID順。開閉や実行状態では並べ替えない
+  - Main Session Windowが一つでも開いているCrewを、保存済みの最上位Main単位で載せる。root自身が閉じていても表示し、Windowを閉じた後のMonitor保持やPreview Windowだけでは載せない。初期はrootのみを表示し、Mainの展開で閉じた中間親・葉も含む直下の保存済みMainを出す。rootは作成日時の新しい順、兄弟は古い順、同日時はID順。開閉や実行状態では並べ替えない
   - 検索は一致するMainとその祖先の経路を表示し、一致したMain以下の枝も閲覧できる。検索中の展開操作は手動展開と分け、解除時に元の展開へ戻す。検索は子孫の集計やCloseの対象を変えない
   - Monitorと同じカード・状態マーク・未読表示を使い、状態文字は常設しない。Mainの展開側では本人とAuxiliaryを除く子孫Mainを集計し、Running／Canceling／Waiting For Stopは一つの実行中マークと合算件数で示す。正確な状態別内訳はツールチップとaccessible nameに残し、Main本人とAuxiliaryは状態別のマーク・集計を使う
   - Main titleは既存Windowの前面化、閉じていれば再開を行う。開閉状態はtooltipとaccessible nameに示す。Auxiliaryの一覧はMain子階層と独立して開閉し、個別行で所属Mainの同じWindow内にある該当Auxiliaryを選択する。狭幅ではidentityと展開欄を分け、二つの展開操作が重ならないようにする
@@ -195,9 +192,9 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - Monitorと共通の親行にCharacter avatarとSession titleを置き、titleのclickでそのSession Windowを開く。右側のPreview icon・件数・展開buttonからfile一覧を開閉する。Attention／Running／Stoppedの分類は設けない
   - 開いているSessionはClose All後も親行を残し、0件の位置へ並べ直す。previewが0件なら件数のみ表示して展開とClose Allを無効にする。Session Windowが閉じていてpreviewも0件になった親は一覧から除く
   - 子一覧はMonitorのAuxiliaryと同じ高さ上限と枠内scroll、1行省略表示の密度を使い、件数が増えてもcardを無制限に伸ばさない。開いているpreviewの総数や取得件数は制限しない
-  - fileの子行はfile名だけを常設表示し、識別pathはtooltipとaccessible nameに残す。Graphの子行は`Graph`と現在の話題・選択記録を示し、file pathは表示しない。clickは既存previewを前面化し、表示内容を再navigateしない
+  - fileの子行はfile名だけを常設表示し、識別pathはtooltipとaccessible nameに残す。clickは既存previewを前面化し、表示内容を再navigateしない
   - 個別Closeは子行、Close Allは親行のnative context menuから実行する。常設のClose buttonは置かず、右クリックに加えてContext Menuキー／Shift+F10でも操作できる。親単位CloseはそのSession配下のpreviewだけを閉じ、Session本体や他Sessionへ影響させない
-  - 通常file、live Git Diff、commit file、Git履歴diff、独立Graphを対象とし、chat artifactのsnapshot Diffは含めない。Window数は制限せず、Close後も同じresourceを再度開ける。Graphは閲覧ビュー単位で、明示した新窓操作のたびに追加する
+  - 通常file、live Git Diff、commit file、Git履歴diffを対象とし、chat artifactのsnapshot Diffは含めない。Window数は制限せず、Close後も同じresourceを再度開ける
   - 開閉・再利用による一覧の変化を反映し、読込中・取得失敗・正常な0件を区別する。取得失敗には再試行を提供し、操作失敗を正常なCloseとして表示しない
 - `Characters`
   - Home共通headerのsegmented toggleで `Monitor`／`Previews` と排他的に切り替える
@@ -360,7 +357,7 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - 表示の折りたたみ・Promptへの切り替え・タブ切り替えではprocessを維持する。`Close Terminal`は入力待ちと確認できた端末と終了済み端末を確認なしで閉じ、実行中・起動中・判別不能の場合は終了を確認する。確認は非同期で、Mainのイベント処理・AI更新・他端末の進行を待たせない。同じ端末の重複要求は一つの確認を共有し、取消では維持し、承認では対象の端末だけを閉じる。確認中の自然終了・owner破棄・起動完了は元の端末identityで扱う。最後のタブを閉じると共有パネルをPromptへ切り替えて展開し、その後の折りたたみ・再展開では端末を自動追加しない。Terminalを明示的に選び直すと新しい端末を作成する。自然終了は`Exited`と終了結果、失敗は`Failed`と理由を表示し、出力を残す
   - 入力待ち検出はPowerShell 7／Windows PowerShell 5系の`PSConsoleHostReadLine`を保持して包み、入力待ちへ入る時の未完了Job、同じconsoleのprocess、接続前も含む直下の子processを調べる。通常のトップレベルでこれらの作業がなく、read-line中の`PowerShell.OnIdle`で編集bufferが空かつconsoleに入力が残っていないと確認できた場合だけidleとする。read-line開始時点では貼付けの後続キーが残るためunknownとし、複数行・分割貼付けの未確定行や、処理を中断しているnested promptは確認する。PSReadLineの待機通知前に閉じる場合も確認する。単独のfocus-in/out通知はPTYへ転送しつつ状態を維持し、終了ボタンへのfocus移動だけでは確認を増やさない。実入力やfocus通知と混在した入力を送る時点でidleを失効させ、read-lineから戻った通知を挟まずに届いたidle通知は受理しない。コマンド名・プロンプト文字列・出力の静止時間では推測しない。通知は端末ごとに区別して出力から除き、分割された通知や終了時の未完出力も扱う。zsh、検出を使えないPowerShell、調査失敗、入力編集中は判別不能として確認する。Job・processの検出は入力待ちへ入る時点の状態であり、独立したprocessや入力待ち中に別経路で新たに始まる処理まで保証しない
   - Session Window全体を閉じる時も同じ端末判定を使い、入力待ち・終了済み端末だけなら端末理由の確認を省略する。実行中・起動中・判別不能な端末があれば非同期で一括確認し、AI実行中ならWindowを閉じてもAI実行を継続する確認へまとめる。同じWindowの確認は重複させず、取消では維持する。通常closeでは承認後に下書き保存を試み、その成功・失敗・timeoutの確定後にWindowを閉じてownerの端末を解放する。未保存入力は破棄可能であり、入力救済専用の保持・破棄確認は追加しない。保存済みdraft・送信済み会話・MainのAI実行と応答保存を維持し、app quitの保存契約とは区別する。詳細は[Session Run Lifecycle](session-run-lifecycle.md#session-window-close)を参照する。破棄済みWindowへの遅い承認を再作成したWindowへ適用しない
-  - 入力はAI実行と独立し、端末scopeではPrompt／Terminal切替だけをアプリshortcutとして扱い、会話のshortcutを発火させない。`Ctrl+C`は端末の文字選択があればその文字をコピーしてシェルへ送らず、選択がなければシェルへ渡す。`Escape`はシェルへ渡し、`Ctrl+Shift+C/V`はコピー／貼り付け、macOSの標準コピー／貼り付けはOS/xtermに従う。Windowsの`Ctrl+V`もアプリのClipboard貼り付けとして扱い、WSLを含むshell／実行プログラムへ制御文字として送らない。貼り付けはxtermの公開`paste` APIを通し、shellが指定するbracketed paste modeを維持する。macOS／Linuxの`Ctrl+V`は制御入力として維持する
+  - 入力はAI実行と独立し、端末scopeではPrompt／Terminal切替だけをアプリshortcutとして扱い、会話のshortcutを発火させない。`Ctrl+C`は端末の文字選択があればその文字をコピーし、シェルへ送らない。コピー成功後は選択を解除し、失敗時は再試行できるように選択を残す。選択がなければシェルへ渡す。`Escape`はシェルへ渡し、`Ctrl+Shift+C/V`はコピー／貼り付けとして扱う。`Ctrl+Shift+C`は選択がなくてもシェルへ送らない。macOSの標準コピー／貼り付けはOS/xtermに従う。Windowsの`Ctrl+V`もアプリのClipboard貼り付けとして扱い、WSLを含むshell／実行プログラムへ制御文字として送らない。貼り付けはxtermの公開`paste` APIを通し、shellが指定するbracketed paste modeを維持する。macOS／Linuxの`Ctrl+V`は制御入力として維持する
   - PowerShell／WSLを含む端末出力のHTTP(S)リンクはWebLinksAddonで検出し、`Ctrl＋左クリック`で既定ブラウザーへ開く。OSC 8で表示されたWebリンクも同じ操作と既存の`openPath` APIを使う。通常クリック・中／右クリックでは開かず、文字選択とコピーを維持する。HTTP(S)以外は開かず、開けない場合は端末内にエラーを表示し、PTYの入力・出力を維持する
   - ローカルシェルはアプリのOS権限で動き、Providerのapproval／sandboxとは独立する。Workspaceは開始cwdであってアクセス制限ではない
 - `Top Bar`
@@ -432,8 +429,8 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - Copy成功はsuccess toneと`role="status"` / `aria-live="polite"`、Copy失敗はerror toneと`role="alert"` / `aria-live="assertive"`で表示する。下端の`session-file-preview-feedback`はpreview自体のエラー専用で、Copy成功通知には使わない。`AppNotification`の現在のconsumerはFile Previewだけとし、他画面への適用は各UIの意味と配置を確認してから行う
   - Ctrl+F は active な chat / Text / Markdown / Mermaid / HTML Source / live Git Diff を検索する。Preview 中の chat component は状態保持のため mount したまま非表示にするが、shortcut と検索対象からは外す。Text、Markdown、Mermaid、HTML Source、live Git Diff の選択範囲には chat と同じ floating Copy / Quote を表示し、Quote は現在の writable composer へ挿入する。Preview 表示中の Ctrl+A は、Find input または Action Dock の入力中を除き、Window 全体ではなく表示中の document または diff の文字列だけを選択する。rich previewのCopy／Quoteはブラウザーが選択した本文を使い、倍率toolbarなど選択不可の操作表示を含めない
   - file、live Git Diff、Template workspace から chat へ戻る操作は、左向き icon-only control と具体的な accessible name を持つ同じ navigation primitive を使う。戻る操作には会話の状態を重ねて表示しない
-  - 会話の通知: File Preview、Git Diff、Git History Diff、Prompt Template、Graph全体表示（幅不足でGraphだけを表示する場合を含む）で送信対象の会話が隠れている間、現在の送信対象Mainまたは選択中Auxiliaryの承認要求・回答必須の質問・回答任意の質問・新着をActionDockの1つのicon buttonで示す。Graphと会話の2領域では会話が見えているため表示しない。Prompt展開・compact・Terminal展開と実行中・停止中・取消中のいずれでも、表示中の操作列の先頭に置き、他の操作を動かさない
-  - 通知のiconは最も優先する状態（承認 → 回答必須 → 回答任意 → 新着）の形を示し、色だけに依存しない。tooltipとaccessible nameは`<対象会話>: <全状態>. Show Chat`とし、代表以外の状態も含める。押すと会話を表示する（Graph全体表示は2領域へ、その他は既存の離脱確認を通して中央表示を閉じる）。承認・質問では、会話の再表示に伴う位置の復元が落ち着くまで、未対応の要求のフォーム（承認を優先）を会話の表示範囲へスクロールし、末尾追従は止める。focusは移さず、通知の到着だけで表示を変えず、押しても回答・承認・再送はしない
+  - 会話の通知: File Preview、Git Diff、Git History Diff、Prompt Templateで送信対象の会話が隠れている間、現在の送信対象Mainまたは選択中Auxiliaryの承認要求・回答必須の質問・回答任意の質問・新着をActionDockの1つのicon buttonで示す。Prompt展開・compact・Terminal展開と実行中・停止中・取消中のいずれでも、表示中の操作列の先頭に置き、他の操作を動かさない
+  - 通知のiconは最も優先する状態（承認 → 回答必須 → 回答任意 → 新着）の形を示し、色だけに依存しない。tooltipとaccessible nameは`<対象会話>: <全状態>. Show Chat`とし、代表以外の状態も含める。押すと既存の離脱確認を通して中央表示を閉じ、会話を表示する。承認・質問では、会話の再表示に伴う位置の復元が落ち着くまで、未対応の要求のフォーム（承認を優先）を会話の表示範囲へスクロールし、末尾追従は止める。focusは移さず、通知の到着だけで表示を変えず、押しても回答・承認・再送はしない
   - 支援技術へは単一のpolite live regionで伝える。会話が隠れている間に現れた要求をSessionとrequest IDで識別して一度だけ読み上げ、同じ要求の再描画では再通知しない。通知済みの要求のどれかが解決・取消・終了したら、他の通知が残っていても文言を消し、同じ文言でも別requestは再通知する。会話が見えている間に現れた要求は既知として扱い、Previewへ戻っても読み上げない。新着は会話が隠れている間に増えた本文を既存のpreview activityで判定し、会話を表示すると解除する
   - Template workspaceのSave / Delete処理中は入力を固定し、成功・失敗後に操作を戻す。本文・template IDを表示文言の変更で書き換えない
   - Template workspaceの診断エラーはアイコンで示し、詳細アイコンから非modal popoverで原文を開く。本文と回復操作の配置を保ち、画面端で位置・高さを補正する。重複見出しは置かず、本文右上のClose、Escape、入口の再操作、関連領域外のclickで閉じる。CloseとEscapeでは入口へfocusを戻し、外側で移ったfocusは奪わない。取得失敗にはRetryアイコンを併置し、短い失敗通知・操作名・開閉状態を支援技術へ伝える。名前や本文の入力不備・名前の重複は修正に必要な短い説明を表示し、失敗時の編集値は保持する
@@ -479,10 +476,11 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
 - Coordinationの一覧は本文previewを主にし、34pxのCharacter avatar、Main／Auxiliaryの共通pane iconとSession titleで起票元を識別する。Character名はaccessible nameに保持する。回答があるopen相談は`Reply Recorded` iconを添えるが、Agentの回答をユーザーの回答済みと断定しない。詳細の`Open Origin`は正確なMain／Auxiliaryを開く。表示identityは現在のSessionの軽量metadataから取得し、記録本体へ複製しない。選択肢は複数checkboxを使い、通常質問と共通の送信icon（`Save And Send Answer`）を明示操作した時だけ保存・送信する。操作名はtooltipとaccessible name、入力groupの名前はaccessible nameに保持する
 - 一覧filterの`For You`はopenかつuser担当の相談、`All`は関連する全記録を示す。回答済みのopen記録も`For You`に含み、未回答件数とは扱わない。短いfilterと更新は一行にまとめ、Session共通buttonの選択状態を使う。更新と一覧へ戻る操作はaccessible nameとtooltipを持つiconを使う。更新中はbutton内のspinnerとdisabledで示し、別のloading行を増やさない。詳細は相談本文・現在の回答を主内容とし、会話と共通の話者表現に回答と配送・取得状態をまとめる。起票元の取得前だけ`Change Answer`で編集でき、取得中に編集中だった未送信draftは読取専用で保持する。回答日時は話者表示のtooltipとaccessible nameから確認できる。過去回答や操作のHistoryは表示しない。解決・理由付き取り下げは起票元行の補助操作へまとめる。操作結果と結果不明時の回復は回答操作の近くに置く
 - 表示中の最新回答は、回答receiptと保存済み起票元identityに対応する受付配送状態を取得する。受付completedをTurn全体の完了と同一視せず、Turnの失敗・取消・配送の結果不明や回答の利用を区別する。開始入力が一致し、receiptとそのTurnが同じ実行の失敗を表す場合は`Turn Failed`と一度だけ表示する。追加配送自身の失敗はTurnの失敗と別に示す。保存済みTurnの内容は起票元の会話を開いて確認し、右ペインに出力viewerを重ねない。取得失敗は不明として再取得できる
-- Coordinationの下書きは実Sessionと記録IDへ結び付け、右ペインの閉鎖・tab切替・更新・取り下げで消さず、自動送信しない。送信結果不明では同じoperationIdによる明示retryと保存状態の再確認を提供する。通常Composerの送信先と下書き、中央Graph／Main／Auxiliaryの表示は右ペイン操作で変更しない
+- Coordinationの下書きは実Sessionと記録IDへ結び付け、右ペインの閉鎖・tab切替・更新・取り下げで消さず、自動送信しない。送信結果不明では同じoperationIdによる明示retryと保存状態の再確認を提供する。通常Composerの送信先と下書き、中央のMain／Auxiliaryの表示は右ペイン操作で変更しない
 - 保存側が削除済みを確定したCoordinationは`Deleted`へ切り替え、古い本文・回答・操作formを現行表示しない。未送信draftは読取専用で保持し、遅い旧応答で記録を復活させない。一般の通信失敗では取得済み内容とdraftを保持して再取得を提供する
 - 通常Sessionの起点headerに`Delete Crew`を置く。確認dialogの通常表示は起点のタイトルを含む短い問い（例: `Delete “Release Review”?`）と、右寄せで隣り合う`Cancel`／`Delete Crew`のみとする。問いをdialogの読み上げ名にも使い、長い名前は省略せず折り返す。初期focusは`Cancel`とし、`Tab`／`Shift+Tab`はdialog内で循環する。確定前は`Cancel`／`Escape`で削除せず閉じ、操作元へfocusを戻す。確定要求の処理中は閉鎖と重複要求を防ぐ。保存側のCrew全体の削除可否を取得し、拒否時には理由・必要なCoordinationへの移動・可否の再取得を残す。Coordinationや実行状態の更新で再取得し、受理済みqueue等の拒否理由も保持する。削除そのものはtransactionで再検証する
 - 自分自身の非実行Standaloneではheaderの`Change Role…`から、アプリ内dialogで対象名と変更先`Overall Coordinator`を短く確認してRoleを変更できる。CancelまたはEscapeでは変更せず、変更中は重複操作を止め、失敗時はdialog内から詳細確認・再試行できる。実際のIPC送信Window・mainFrame・保存identity・非実行条件をMainで検証し、既存会話・Workspace・Provider threadを維持してTurnを起動しない
+- Providerの参加許可だけがRole変更を妨げている場合は、同じメニュー位置に`Change Role… (Orchestration Off)`を無効表示し、Mainでも昇格を拒否する
 - right pane 上部には collapsed state の `title handle` を置く
 - right pane shell は Agent で共有する。表示する内容がない mode では pane 構造だけを残し、説明文や空メッセージを常設しない
 - right pane の本文scrollbarはtab直下からpane下端まで共通の高さにし、`Messages`と`Coordination`のfilter・操作欄、`Glossary`の検索欄は本文の上端へ固定して一覧だけを流す。Coordinationは詳細から一覧へ戻る時に、選んだ行とスクロール位置へ戻る
@@ -515,7 +513,7 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
 - right pane 自体の描画失敗は pane 専用 fallback に切り替え、`Retry Right Pane` と `Reload Window` を出す
 - right pane は run 中の command 安全確認面として扱い、full timeline や `Turn Inspector` は常設しない
 - 実行中は上段に `Cancel` を表示する。下段の主ボタンはMain／Auxiliaryとも常に単一の `Send` とし、入力欄を編集可能に保つ。通常送信shortcutも同じ永続受付を使い、実行中は次Turnを予約する。現在Turnが追加入力を受け付けないproviderや取消終了待ちでも予約を受け付け、実guard解放まで開始しない。quit／closeの入力凍結中は送信と添付を無効にする
-- Codexの現在Turnが入力受付可能な間はチャットの予約項目に `Steer` を表示する。捕捉した本文・添付を同じTurnへ一度だけ送り、開始準備中・取消中・終了後の操作を新Turnへ振り替えない。追加入力は実行中Turnの設定を維持する。独立した追加入力shortcutは現在のComposer下書きを直接送り、通常Sendとは混在させない
+- Codex／Antigravityの現在Turnが入力受付可能な間はチャットの予約項目に `Steer` を表示する。捕捉した本文・対応する添付を同じTurnへ一度だけ送り、開始準備中・取消中・終了後の操作を新Turnへ振り替えない。追加入力は実行中Turnの設定を維持する。独立した追加入力shortcutは現在のComposer下書きを直接送り、通常Sendとは混在させない
 - 予約は通常のuser bubbleとして現在Turnの応答より後へ保存済み実行順に置く。初期は受付順とし、Main／Auxiliaryとも未開始項目の`Move Up`／`Move Down`で1件ずつ移動できる。本文を主役にし、下部に右寄せの上下icon、個別`Cancel`と、利用可能な時だけ`Steer`を添える。待機順は上から下への配置で示し、開始・実行中の状態文字は表示しない。空queueに専用sectionは出さず、通常履歴と別のreceipt一覧や重複本文も表示しない。狭幅でも操作buttonは内容に合う幅を保ち、収まらない時だけ操作行を折り返す。本文を縮小しない
 - 上下操作はTabで到達しEnter／Spaceで実行できる。対象と方向のaccessible name、visible focus、busy stateを維持し、端を越える方向、read-only／入力凍結中は無効にする。保存後も先頭との入れ替えを含めて移動対象へfocusを保ち、端へ移動して元buttonが無効になった場合は同じ項目の操作groupへfocusを置く。開始・取消でfocus中の操作面が消える場合は会話一覧へ退避する。待機中に利用者が別controlへ移したfocusは奪わない。保存済みの変更後位置はaccessible statusで通知する。受付IDと本文の対応は変えず、現在Turnへの入力・質問回答・取消とは別操作にする
 - 並べ替え中は取得済みの順序を保ち、保存確定後に反映する。追加・取消・開始等で待機列が変わっていたら変更せず、最新列を再取得して再操作を案内する。再取得に失敗した場合は競合の案内で取得失敗を隠さず、表示が古い可能性と`Retry Queue`を示す。保存失敗・応答不明では成功表示や自動再送をせず、取得済み本文を保持して再取得手段を示す。開始済み項目と確定履歴は移動しない
@@ -538,6 +536,7 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - popover の `Attach` section は元 path を参照する `File / Folder / Image` を1行にまとめる
   - popover の `Session Files` section は session local files を扱う `Copy / File / Folder / Image` を1行にまとめる
   - `Skill` は別カテゴリの単独 button として区別する
+  - `Instructions`はModel・Approvalと同じ設定列に置く。ActionDockで選択中のMainまたはAuxiliaryの保存本文を、対象Session名とUTF-8の使用量・上限（8,192バイト）を表示する共通の`Session Instructions`ダイアログで編集する。実行中も編集でき、`Save`による全置換（空で解除）は次のTurnから適用する。超過時は保存できず、保存失敗時も入力を保持する。`Cancel`や対象切替は未保存編集を破棄し、切替前の読込・保存応答を新しいエディターへ適用しない。
   - Copilotの`Custom Agent`は入口に現在値のtooltipとaccessible nameを持ち、候補はDockの寸法を変えない非modal popoverで開く。画面内に収めた一覧に名前・説明・選択checkを表示し、多い候補は内部でscrollする。開くと選択中、なければ先頭候補へfocusし、矢印／Home／Endで移動、Enter／Spaceで選択する。Escape／Closeは変更せず閉じて入口へ戻し、選択時も入口にfocusを保つ。Tab／Shift+Tabは入口を基点にComposerの操作順へ戻り、外側の操作はfocusを奪わず閉じる。Main／Auxiliaryの既存の保存・実行設定経路を使う
   - 添付popoverをTab／Shift+Tabで抜ける時も、入口を基点にComposerの操作順を継続する
 - 添付 toolbar は Agent の作業 chat 用であり、メイトークでは表示しない
@@ -552,7 +551,7 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
 - 添付 picker は初回だけ workspace を開き、以後は最後に選んだディレクトリを開く
 - composer toolbar の `Add Directory` はフォルダーピッカーを開き、隣の `Add Directory By Path` は絶対パス入力dialogを開く。dialogの通常表示は操作名の見出し、可視label・placeholderのない入力欄、`Cancel`／`Add`のみとし、compactな角丸と余白を使い、背景をblurしない。dialogと入力欄は左右の余白を残してAction Dockの利用可能な横幅に追従し、狭幅ではみ出さない。入力幅を超える長いpathも値を省略・変形せず、選択・横スクロールで全体へ到達できる。入力欄のaccessible nameは維持する。パス入力はHomeのWorkspaceと共通部品・検証controllerを使い、入力停止から300ms後に検証する。検証待ち・確認中は入力内のspinnerとaccessible statusで示し、空欄・検証中・無効pathでは`Add`を無効にする。入力変更・閉鎖・対象切替後に古い検証結果を反映しない。Main／Auxiliaryとも、実在するアクセス可能なdirectoryを検証して既存の許可リストへ追加する。Windowsのパス入力はdrive付きまたはUNCの完全修飾pathを必要とする。drive未指定rooted path、相対path、不存在、file、利用不可、保存失敗では入力を保持してalertを表示し、再入力できる。追加時もパスを再検証し、追加処理中は `Add` を無効にして、dialog内のfocus移動、Enterで追加、Escape／Cancelで閉じた後のfocus復帰を維持する。追加処理中はdialogを閉じず、重複送信を防ぐ。横の `Dirs` toggle から `Additional Directories` 一覧を既定 closed で開閉できるようにする
 - `Additional Directories`一覧からの登録解除はProviderによらず利用できる。MainとAuxiliaryは同じMainの一覧を共有し、登録解除はファイルを削除しない。read-only、blocked、入力凍結の操作制限は維持する。
-  - composer下のruntime settingsはshared chat composerを正本とする。`Approval`に`Auto Run / Auto Review / User / Safety Focused`を同列で表示し、Main／Auxiliaryの次のTurnの選択として保持する。Codexの`Sandbox`は別設定。保存済みの旧制限や未指定は現在値を表示し、新規選択肢にしない。実行・書込制約は[Provider Adapter](provider-adapter.md#approval-modes)を正本とする
+  - composer下のruntime settingsはshared chat composerを正本とする。`Approval`に`Auto Run / Auto Review / User / Safety Focused`を同列で表示し、Main／Auxiliaryの次のTurnの選択として保持する。`Sandbox`は独立した選択欄で、対応 Provider の選択肢だけを表示する。保存済みの旧制限や未指定は現在値を表示し、新規選択肢にしない。実行・書込制約は[Provider Adapter](provider-adapter.md#approval-modes)を正本とする
   - Claudeの保存済み`Accept Edits / Preapproved Only / Plan`は、明示的に別のApprovalを選ぶまで保持する。これらは新規の候補に含めない
   - runtime設定は、Main／Auxiliaryの次送信用の現在選択を表示する。runningや取消終了待ちでも選べるが、実行中Turnと受付済み予約の捕捉値は変えない。対象切替では各会話の選択値・provider能力・read-only／blocked／freeze条件に対応する
   - Copilot／OpenCodeの`Settings Default`は共通エンジン設定に従う未指定状態で、選択肢ではない。`User / Auto Review`の明示選択と手動への復帰条件は[WithMate Auto Review](withmate-auto-review.md)を参照する

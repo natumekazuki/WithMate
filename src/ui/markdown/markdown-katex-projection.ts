@@ -2,13 +2,22 @@ import type { Element, Root, RootContent } from "hast";
 import rehypeKatex from "rehype-katex";
 import type { Plugin } from "unified";
 
+/** 既知の数式クラスを持つ要素が、自身または配下にあるかを判定する。 */
 function containsMath(node: RootContent): boolean {
   if (node.type !== "element") return false;
   const classes = node.properties.className;
-  return (Array.isArray(classes) && classes.some((value) => ["language-math", "math-inline", "math-display"].includes(String(value))))
-    || node.children.some(containsMath);
+  return (
+    (Array.isArray(classes) &&
+      classes.some((value) =>
+        ["language-math", "math-inline", "math-display"].includes(
+          String(value),
+        ),
+      )) ||
+    node.children.some(containsMath)
+  );
 }
 
+/** 同じソース位置と属性を持つ数式ブロックの描画結果を再利用し、後段にはコピーを渡す。 */
 export function createKatexProjectionPlugin(): Plugin<[], Root> {
   const render = rehypeKatex();
   let retained = new Map<string, RootContent[]>();
@@ -16,7 +25,7 @@ export function createKatexProjectionPlugin(): Plugin<[], Root> {
     const current = new Map<string, RootContent[]>();
     tree.children = tree.children.flatMap((node) => {
       if (!containsMath(node)) return [node];
-      // Include positions and properties: compiled blocks keep the current source offsets.
+      // 位置とプロパティをキーに含める。コンパイル済みブロックには現在のソースオフセットが残る。
       const key = JSON.stringify(node);
       let compiled = retained.get(key) ?? current.get(key);
       if (!compiled) {
@@ -25,7 +34,7 @@ export function createKatexProjectionPlugin(): Plugin<[], Root> {
         compiled = structuredClone(block.children);
       }
       current.set(key, compiled);
-      // Annotation and URL transforms own their mutable projection, not the cached one.
+      // 注釈と URL の変換は、キャッシュではなく自身の変更可能な投影を使う。
       return structuredClone(compiled);
     });
     retained = current;

@@ -21,12 +21,13 @@ WithMate では provider 実行境界を Main Process に置く。
 
 ## Current Runtime
 
-runtimeはshared contractの上に次の4 adapterを持つ。
+runtimeはshared contractの上に次のadapterを持つ。
 
 - `CodexAdapter`
 - `CopilotAdapter`
 - `ClaudeAdapter`
 - `OpenCodeAdapter`
+- `AntigravityAdapter`
 
 対応ProviderとAdapterの対応表は`src-electron/providers/provider-support.ts`を正本とし、capability、Coding Adapterの解決、Session launchで共有する。未知のProvider IDは実行前に明示的に拒否し、Codexへ置き換えない。AdapterのProvider指定を省略した場合だけCodexを既定とする。Sessionのproviderは作成時に固定し、model一覧の更新で変更しない。
 
@@ -47,8 +48,18 @@ Main Processでは`MainProviderFacade`が通常turnのadapterを提供し、`Ses
 
 providerごとの差は次。
 
+- `AntigravityAdapter`
+  - 公式ACP TypeScript SDKのv1 bindingsで、公式CLIの`agy acp --process-per-session`（Sandbox は別途指定）へ接続する。接続は各Turnが所有し、Windows Job Object／POSIX process groupで起動する。個人Google AI契約のnative応答を検査し、別認証や別Providerへfallbackしない。利用者のCLI側設定・許可規則はWithMateで書き換えない
+  - 一覧取得ではpromptを送らず、一覧専用Sessionだけでモデルを切り替えて各モデルのDepthを取得する。送信時も同じ設定APIの適用結果を照合する。既定モデルへの暗黙の置換はしない
+  - `session/new`または保存済みIDの`session/resume`に、そのTurnのCharacter等を含む共通system本文を`_meta.antigravity.systemPrompt.append`で渡す。追加rootと管理HTTP MCPも同じ要求で渡し、CLIの実行認可は接続の環境変数に限定する。`session/close`は会話履歴を削除しない
+  - `session/prompt`の終端と別に本文・思考・tool・plan更新を投影する。本文のACP chunkを最終回答だと推定しない。Cancelは現在の接続に送り、受信済み本文を保持する。`usage_update`のcontext情報、prompt応答のusage、公式`/usage`による契約枠は[それぞれ独立して扱う](provider-usage-telemetry.md)
+  - 完了したnative toolが返したファイル差分は、WorkspaceまたはAdditional Directoriesにあるものを共通artifactへ投影する。再読取や全ファイルのsnapshotは行わないため、shell等の操作で通知されなかった変更はここに含まれない
+  - `User`はnativeから届いた承認要求を本人に出す。`WithMate Auto Review`は、作業フォルダー内の読み取りを含むツール操作にも一回ごとの承認を要求し、agyではなくWithMateの審査へ回す。agyが承認要求を出さずに拒否した操作は対象外とする。`Auto Run`の許可は提示された一回限りの選択肢に限定し、`Safety Focused`はnativeの`plan`で追加承認を拒否する
+  - `elicitation/create`のうち実行中のSessionを指定する表現可能なブロッキングform／URLを、承認と同じ待機列から共通UIへ渡す。別Session・取消済み要求には回答せず、未知のformは拒否する
+  - `Steer`は通常`session/prompt`を重ねず、公式`PreInvocation`／`PostInvocation` hookから同じ実行へ`userMessage`を注入する。ユーザーのworkspaceやglobal設定は変更せず、Turnごとの一時rootのhookだけを追加する。hookの到達で入力受付を表示し、同じnative Sessionの`user_message_chunk`が固有の入力を通知した場合だけ本文の受付を確認する。画像付きでは、画像入力対応のnative Sessionに限り、添付したPNG／JPEG／GIF／WebP（1件10 MiB以下）だけをTurn専用rootへ複製し、元prompt内のnative `view_file`に渡す。本文通知に加え、全画像について専用pathのread開始と画像結果を照合して受付を確定する。未対応形式や準備失敗では入力全体を送らず、終端・取消前にhookが取得した後の通知欠落や画像未読は結果不明とする。別Turnへの振替・自動再送は行わない
+
 - `CodexAdapter`
-  - turnごとに公式Codex CLIの`app-server --listen stdio://`を起動し、`initialize` / `initialized`後に`thread/start`または保存済みIDの`thread/resume`、`turn/start`を実行する。native item / delta / usage通知からlive state、workspace snapshotを含むartifactを組み立てる
+  - turnごとに公式Codex CLIの`app-server --listen stdio://`を起動し、`initialize` / `initialized`後に`thread/start`または保存済みIDの`thread/resume`、`turn/start`を実行する。native item / delta / usage通知からlive stateとartifactを組み立てる
   - `imageView`、`sleep`、`contextCompaction`、`subAgentActivity`はitemの開始・完了をlive stepへ、画像確認・待機・会話圧縮・子Agent活動を通常のOperationsへ投影する。画像確認はファイル名とpathを保持し、画像実体の複製・本文への自動挿入を行わない。子Agent活動は操作履歴であり、Tasks UIの実行管理には接続しない。未知itemはbounded rawと未対応診断を保持する。WithMate自身の受理済みsteer診断は未対応警告と分けてinfoで記録する
   - command / file approval、permissions、user-input、MCP elicitationのserver requestを元のrequest IDとの対応を保持して共通GUIへ直列中継し、応答は元のIDへ返す。GUIのrequest IDは独立したopaque IDとする。`serverRequest/resolved`、turn終了、取消でpendingと待機列を解放し、二重回答・別turnへの回答を拒否する
   - 質問はnative `item/tool/requestUserInput`のblocking／nonblockingと、`agentMessage.delivery = async`の構造化`questions`を識別し、共通`LiveElicitationRequest.kind = question`へ投影する。本文から質問を推測しない。asyncはitem IDで重複を除き、providerの進行を待機させず複数のformを表示する。native requestの応答先とasyncの通常入力配送は分離する。質問表示時のWindows通知条件とactivationは[Desktop UI](desktop-ui.md#windows-session-notifications)を参照する
@@ -79,7 +90,7 @@ providerごとの差は次。
   - `elicitation.requested`は同じ`onElicitationRequest` bridgeからform / URL UIへ中継し、`handlePendingElicitation`へ`accept / decline / cancel`を返す。変換できないfieldが1つでもあれば全体を`decline`し診断を残す。UI不在は`cancel`とし、不完全なformを受理しない。質問・elicitationの回答RPCの拒否・失敗はturn失敗として扱うが、取消cleanup開始後の切断は新たな回答失敗へ昇格させない。取消より先に発生した回答失敗は維持する
   - Electron main process では `src-electron/providers/provider-binary-paths.ts` を正本にして staged native Copilot CLI binary を明示して起動する
   - `LatestCommand` と artifact `operationTimeline` には、`shell / powershell / bash` に加えて `create / edit / replace / move / delete` のような mutating tool も `command_execution` として正規化して返す
-  - `artifact` は snapshot diff fallback を使って `changedFiles / runChecks / operationTimeline` を最小構成で返す
+  - `artifact` はSDKの操作通知と実行条件から `operationTimeline / runChecks` を組み立てる
   - `Premium Requests` は `client.rpc.account.getQuota()` と `assistant.usage.quotaSnapshots` から app-wide telemetry として更新する
   - `Context Usage` は `session.usage_info` を session local telemetry として Main Process memory に保持する
   - background task は `session.idle.backgroundTasks` と `system.notification` を `LiveSessionRunState.backgroundTasks` へ正規化し、Session 右ペインの Copilot 専用 `Tasks` tab へ流す
@@ -91,7 +102,7 @@ providerごとの差は次。
   - coding入力は画像の有無によらずUUID付き`SDKUserMessage`のasync streamで送る。正常終端には、そのUUIDに対応する`user_message_uuid`／`user_message_uuids`のresultと、SDKの`session_state_changed: idle`の両方を必要とし、到着順は固定しない。queryの環境変数`CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS`と`CLAUDE_CODE_BG_TASKS_REPORT_RUNNING`を`1`にして、バックグラウンドagentの報告配送と親の取りまとめまでquery・入力stream・実行processを保持する。`running`／`requires_action`では承認・質問channelを維持する
   - 再開時の内部通知など別入力のresultでは終了せず、その本文・usageを入力対応resultとして採用しない。子の通知処理で続く親assistant本文は通常の受信経路で保持する。`background_tasks_changed`の非ambientなlive集合と`task_notification`を既存のbackground progressへ投影するが、snapshotからの消失を報告配送済み・親の完了とはみなさない。ambient監視や常駐shellを含む完了待ちの範囲はSDKのsession state契約に従う
   - 送信に紐づかないsession全体の失敗、子の失敗・停止、入力対応result後の子報告回収turnの失敗、正常終端前のEOFは失敗として扱い、取得済み本文・操作をpartial resultへ保持する。子の失敗・停止は親の取りまとめを回収してから失敗を返す。取消は既存の取消経路で停止する。空本文だけで正常結果を失敗へ変更しない
-  - modelとDepth候補はSDKから取得する。WithMateのApprovalとReviewerの組合せをSDKの6 permission modeへ写像し、Speedは`Standard / Fast`へ対応する。Codexのsandbox選択は提供しない
+  - modelとDepth候補はSDKから取得する。WithMateのApprovalとReviewerの組合せをSDKの6 permission modeへ写像し、Speedは`Standard / Fast`へ対応する
   - 共通promptのsystem本文を`claude_code` presetの`append`へ渡し、`snapshot: false`でturnごとのCharacter snapshotを反映する。既存のuser / project / local設定、repositoryの`CLAUDE.md`と`.claude/skills`、MCP設定をSDKのnative経路で読み込む
   - `Provider Controlled + User`ではSDKの`PreToolUse`でread-only以外をaskにし、native設定が自動許可する場合も`canUseTool`からWithMateの共通承認UIへ中継する。`Auto Run`と`Auto Review`では通常toolの強制askを行わず、選択したnative modeの制御へ任せる。いずれもSDKから届く承認要求は共通UIへ中継する。`AskUserQuestion`は選択肢と自由入力を保持した共通質問UIへ、MCP elicitationも共通UIへ中継する。同一turnの承認・質問は直列化し、未回答のpending要求を上書きしない。MCPのfield変換はCopilotと共有し、選択肢のlabel、既定値、入力制約を保持する。応答・tool操作・usageを共通live state、artifactへ投影し、Bashだけをraw command付きの`command_execution`として扱う
   - quotaはモデルを実行しないcontrol APIで取得し、Mainの非永続cacheへ保持する。取得用の非永続sessionはtools / MCP / hooksを無効化し、`resolveSettings({ cwd, settingSources: [] })`でmanaged sourceまたは設定検査失敗を検出した場合は実行物を起動せず拒否する。user / project / local設定は読まず、親プロセスの環境変数とSDKが参照する既存CLIログインを利用する。設定ファイルだけにある認証helperや認証・接続先設定は共有しない
@@ -106,25 +117,31 @@ providerごとの差は次。
   - `on-request`は[WithMate Auto Review](withmate-auto-review.md)または手動承認で判断し、approveを`once`、denyを`reject`へ変換する。native承認応答は到着順で、解決先は同じnative要求IDとSessionに限る。別要求の到着・解決では先頭を失効させず、対象IDの`permission.replied`またはTurn終端・取消で未回答の要求を失効させる。`never`はnative askへ`once`を返し、永続許可`always`は発行しない
   - formは共通質問UIへ変換し、選択肢の説明をlabelへ併記する。string／multiselectの`custom`は自由入力として扱い、単一回答は文字列、複数回答は選択値と自由入力を含む文字列配列で返す。`metadata.kind = question`で`required`が未指定のfieldは必須とし、その他はnativeの指定を維持する。`external`／`hidden`／`when`／`pattern`の未対応fieldや帰属不明requestはcancel／rejectして失敗にする。実行中steerとturnを越えるbackground taskは接続しない
   - stringの選択肢と自由入力でも`minLength`／`maxLength`／`format`を共通fieldへ保持し、送信値をSubmit前に検証する。文字数はnativeと同じ未加工文字列のUTF-16長で判定する。optionalの未回答は送信しない。選択肢外の既定値の表示・変更は[Question Forms](desktop-ui.md#question-forms)に従い、nativeへ返す既定値と文字列配列を失わない
-  - token／contextは実取得値を投影する。quotaは公式`experimental.usage.limits`のGo枠だけを取得し、Mainの非永続cacheへ保持する。Go枠なしの正常応答は`null`から`unsupported`へ投影し、取得失敗とは区別する。独自Go HTTP APIやcredential読出しは行わない。詳細は[Provider Usage Telemetry](provider-usage-telemetry.md)に従う。artifactはtool操作を保持するが、変更fileのsnapshot差分は生成しない
+  - token／contextは実取得値を投影する。quotaは公式`experimental.usage.limits`のGo枠だけを取得し、Mainの非永続cacheへ保持する。Go枠なしの正常応答は`null`から`unsupported`へ投影し、取得失敗とは区別する。独自Go HTTP APIやcredential読出しは行わない。詳細は[Provider Usage Telemetry](provider-usage-telemetry.md)に従う。差分は受付を照合したuser messageを`from`に指定してnative`session.diff`から取得する。許可済みのWorkspace／Additional Directories内だけをartifactへ保存し、結果の欠落・上限・範囲外を差分なしとは区別する。失敗・取消でもnativeが返せる場合は保持し、全ファイルの独自snapshotは行わない
 
 ## Provider実行とManaged MCP
 
+`Allow Orchestration` はWithMateによるAgent間操作の参加設定。新しい統括Roleへの変更・作成、子の作成、Agent配送とSteer、CoordinationのAgent間操作で実行時の参加元・宛先に適用する。Session MCP／CLIの `get_catalog` は `catalog.actorOrchestrationAllowed` と `catalog.providers[].orchestrationAllowed` を返すが、候補の取得やキュー受付は実行許可を確定しない。キューのAgent入力は開始／送出時に一度だけ判定し、拒否した受付は入力と理由を保持した失敗として残し、設定を戻しても自動再試行しない。GUIから既存の相談を配送した場合も保存済みの起票者を使用する。本人宛ての質問・本人の回答、直接のSteer・承認、通常のLocal PRや非委譲MCP／CLI、[WithMate仲介審査](withmate-auto-review.md)、Providerのネイティブ機能には適用しない。
+
+Agentが未受領のAgent回答を取得するときは双方の参加許可を照合し、拒否時は本文を返さず受領日時も更新しない。受領済みの回答の再読と本人の回答にはこの取得制限を適用しない。GUIの統括Session作成は、作成操作を復旧する場合もSession本体を新規保存する直前に解決済みProviderで判定する。保存済みSessionの再取得は新規作成とみなさず、参加OFFで拒否した作成操作は復旧対象にしない。
+
 ### Managed HTTP MCP
 
-Coding planeのGlossary、[Session Graph](session-graph.md)、[Session操作](session-run-lifecycle.md#bound-session-api)は、Mainが所有する1つのlocalhost Streamable HTTP listenerへ接続する。通常Turnのendpointは`/mcp/glossary`、`/mcp/session-graph`、`/mcp/session`である。tool schemaは`src-electron/platform/mcp/`、runtime clientは`src-electron/platform/agent-runtime/`に置き、対応するbound CLIと共有する。内側のruntime exchangeとapplication serviceを通し、DBへ直結しない。
+Coding planeのGlossary、[Session操作](session-run-lifecycle.md#bound-session-api)は、Mainが所有する1つのlocalhost Streamable HTTP listenerへ接続する。通常Turnのendpointは`/mcp/glossary`、`/mcp/session`である。tool schemaは`src-electron/platform/mcp/`、runtime clientは`src-electron/platform/agent-runtime/`に置き、対応するbound CLIと共有する。内側のruntime exchangeとapplication serviceを通し、DBへ直結しない。
 
-共有runtimeの正本は`src-electron/platform/agent-runtime/`の`runtime-api.ts`、`runtime-client.ts`、`runtime-exchange.ts`、`runtime-turn-admission.ts`、`managed-http-mcp-host.ts`である。既存registryの`runtimeKind: agent-runtime`と`runtimeOwner: RuntimeOwnerSelector`を使い、application instance／generationは`WITHMATE_AGENT_RUNTIME_APPLICATION_INSTANCE_ID`／`WITHMATE_AGENT_RUNTIME_GENERATION_ID`で渡す。Memory legacy discoveryやfallback admissionは使わず、通常Session／Graph／Glossaryで同じexact owner・短命binding・失効確認を維持する。
+Antigravityに投影する名前だけは`session_pr_get`、`glossary_search`のように、namespaceと操作名をアンダースコアで区切る。agy 1.5.19はドット付きのtoolを取得してもモデルへ宣言しないためで、既存MCP／CLIの操作、引数、認可、Turn境界は変更しない。
+
+共有runtimeの正本は`src-electron/platform/agent-runtime/`の`runtime-api.ts`、`runtime-client.ts`、`runtime-exchange.ts`、`runtime-turn-admission.ts`、`managed-http-mcp-host.ts`である。既存registryの`runtimeKind: agent-runtime`と`runtimeOwner: RuntimeOwnerSelector`を使い、application instance／generationは`WITHMATE_AGENT_RUNTIME_APPLICATION_INSTANCE_ID`／`WITHMATE_AGENT_RUNTIME_GENERATION_ID`で渡す。Memory legacy discoveryやfallback admissionは使わず、通常Session／Glossaryで同じexact owner・短命binding・失効確認を維持する。
 
 - Mainはactor、provider、runtime owner、binding generation、captured logical turnへ固定した短命tokenをmemory内で発行する。全requestを`x-withmate-mcp-token`で認証し、MCP session IDはprotocol stateの選択にだけ使う。
-- Codexはtokenをprivate envへ渡し、processとthreadの一時configに`env_http_headers`を設定する。native `config/read`で存在を確認したmanaged名だけを当threadで無効化し、通常Turnでは`withmate-glossary-http`／`withmate-session-graph-http`／`withmate-session-http`を登録する。第三者MCPと永続configは変更しない。
+- Codexはtokenをprivate envへ渡し、processとthreadの一時configに`env_http_headers`を設定する。native `config/read`で存在を確認したmanaged名だけを当threadで無効化し、通常Turnでは`withmate-glossary-http`／`withmate-session-http`を登録する。第三者MCPと永続configは変更しない。
 - CopilotとClaudeは当turnのnative session／query optionsへ標準managed名のHTTP設定を渡す。既存native設定の探索と保存済みthreadのresumeは維持する。
 - OpenCodeは確定workspaceのlocationへ`mcp.add`で当turnのHTTP設定を登録し、必要なmanaged MCPの接続を`mcp.list`で確認してからpromptを送る。第三者MCPと永続設定は変更しない。
 - tokenはprompt、通常log、通常履歴、artifactへ投影せず、bindingと同じredactorで除去する。
 - 取消受付、turn終了、binding失効、runtime停止でtokenとcaptured turnを失効させる。queued Workerにも共有失効stateを渡し、SQLite transactionとfilesystem副作用の境界で再確認する。確定済み副作用はpartial／unknownとして維持する。
 - HTTP hostが利用不能ならprovider起動を明示失敗にし、stdio自動fallbackや無認証設定へ切り替えない。CLIは同じ公開操作・認可の明示入口として利用できる。
 
-内側のextension exchangeはContent-Lengthが通常body上限以内なら共通枠（既定8件・各256KiB）、大きい／長さ不明なら既存34MiB・1件枠で受信する。宣言が小さくても実byte上限は拡張しない。小さいGlossaryも認証後に大要求と同じ1件枠を取得してからdispatchする。Session／Graphの小さい通常readは並列に実行でき、既存総受信容量とGlossary同時数は増やさない。Content-Lengthだけを先送りし、credentialと本文は103によるexact owner確認後に送る。
+内側のextension exchangeはContent-Lengthが通常body上限以内なら共通枠（既定8件・各256KiB）、大きい／長さ不明なら既存34MiB・1件枠で受信する。宣言が小さくても実byte上限は拡張しない。小さいGlossaryも認証後に大要求と同じ1件枠を取得してからdispatchする。Sessionの小さい通常readは並列に実行でき、既存総受信容量とGlossary同時数は増やさない。Content-Lengthだけを先送りし、credentialと本文は103によるexact owner確認後に送る。
 
 provider adapterは共通のnative実行を所有し、用途別の背景SDK engineは持たない。Copilotの通常turnに属するbackground task監視はlive stateとして維持する。
 
@@ -217,18 +234,18 @@ adapter 実行に必要な保存済み session context:
 - `session.characterId`
 - `session.threadId`
 
-実行値は保存済み session とは独立した送信時の `executionOptions` を正本にする。これは `model / reasoningEffort / approvalMode / codexSandboxMode / codexSpeed / codexReviewer / customAgentName` を含む。
+実行値は保存済み session とは独立した送信時の `executionOptions` を正本にする。これは `model / reasoningEffort / approvalMode / codexSandboxMode / providerSandboxMode / codexSpeed / codexReviewer / customAgentName` を含む。
 
 ## Approval Modes
 
-GUI・MCP・CLIでは `Auto Run / Auto Review / User / Safety Focused` の同じ4択を公開する。承認方針と確認時の判断担当は、内部で `approvalMode` と `codexReviewer` に分けて保存・捕捉する。通常のSession作成・送信APIに権限上書き引数は追加しない。SandboxはCodexだけの独立設定であり、ApprovalによるOS隔離は保証しない。
+GUI・MCP・CLIでは `Auto Run / Auto Review / User / Safety Focused` の同じ4択を公開する。承認方針と確認時の判断担当は、内部で `approvalMode` と `codexReviewer` に分けて保存・捕捉する。通常のSession作成・送信APIに権限上書き引数は追加しない。Sandboxは対応Providerの独立設定であり、ApprovalによるOS隔離は保証しない。
 
-| Approval | Codex | Claude | Copilot | OpenCode |
-| --- | --- | --- | --- | --- |
-| Auto Run | `never`。nativeのSandbox・禁止規則を上書きしない | `bypassPermissions` ＋明示opt-in。SDKのdeny、hook、managed policyを維持 | 通常のpermission要求は `approve-once`。本人確認必須は手動へ、利用不能なら許可しない | native askへ `once`。native denyは上書きせず永続許可は発行しない |
-| Auto Review | `on-request` ＋native `auto_review` | `auto` のnative審査 | 適格な `on-request` を[WithMate仲介審査](withmate-auto-review.md)へ | 適格なnative askをWithMate仲介審査へ |
-| User | `on-request` ＋native `user` | `default`。現行どおりread-only以外を強制ask | SDKの確認要求を手動判断へ | native askを手動判断へ |
-| Safety Focused | `on-request` ＋native `user` で受けた実承認を拒否 | `default` でWithMateの強制askを追加せず、SDKの実承認を拒否 | SDKの通常read分類は通す。実ask、managed要求、readOnlyヒントだけのMCPは許可しない | native `permission.asked` を拒否。事前許可とdenyはnativeのまま |
+| Approval       | Codex                                             | Claude                                                                  | Copilot                                                                             | OpenCode                                                         |
+| -------------- | ------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Auto Run       | `never`。nativeのSandbox・禁止規則を上書きしない  | `bypassPermissions` ＋明示opt-in。SDKのdeny、hook、managed policyを維持 | 通常のpermission要求は `approve-once`。本人確認必須は手動へ、利用不能なら許可しない | native askへ `once`。native denyは上書きせず永続許可は発行しない |
+| Auto Review    | `on-request` ＋native `auto_review`               | `auto` のnative審査                                                     | 適格な `on-request` を[WithMate仲介審査](withmate-auto-review.md)へ                 | 適格なnative askをWithMate仲介審査へ                             |
+| User           | `on-request` ＋native `user`                      | `default`。現行どおりread-only以外を強制ask                             | SDKの確認要求を手動判断へ                                                           | native askを手動判断へ                                           |
+| Safety Focused | `on-request` ＋native `user` で受けた実承認を拒否 | `default` でWithMateの強制askを追加せず、SDKの実承認を拒否              | SDKの通常read分類は通す。実ask、managed要求、readOnlyヒントだけのMCPは許可しない    | native `permission.asked` を拒否。事前許可とdenyはnativeのまま   |
 
 Safety Focusedは承認不要の読取・nativeで既に許可された操作を止めず、実際に承認を求められれば読取／書込／shell等の種類にかかわらず拒否する。手動確認や自動審査は起動しない。一般の質問やその他の入力は承認と区別する。Copilot SDKの通常のpermission分類と、`promptRequest` や本人必須を示すmanaged／Assisted判定を区別する。Assisted通知の存在だけでは実確認ではなく、MCPの自己申告で実確認を許可しない。
 
@@ -240,35 +257,44 @@ Copilot／OpenCodeのAuto Reviewでは、委譲可能な承認要求を設定し
 
 新規の通常子（MCP／CLIの `create_child`）は、親の保存値や作成引数ではなく、呼出元の実行中Turnに捕捉された方針を使う。同一Providerの子には従来のApproval・Reviewer・Sandbox値を引き継ぐ。異なるProviderの子には、明示された4択の**承認要求への応答方針**を渡し、上表の宛先adapterで実行する。Codex・Claude・Copilot・OpenCode間の全12方向で同じ規則を使う。
 
-| 呼出元Turnの設定・条件 | 新規の異種子 |
-| --- | --- |
-| Auto Run／Safety Focused | それぞれ同じ方針を保存する。通常の実行や実承認は宛先のnativeルールに従い、権限を追加しない。 |
-| 明示User／Auto Review | Codex・Claudeならnative User／Auto Review。Copilot・OpenCodeなら明示マーカー付きで手動／WithMate仲介。仲介で審査できない場合は不許可にし、保存値は変えない。 |
-| 旧Copilot・OpenCodeの `on-request` でReviewer未指定 | 共通SettingsのOn/Offにかかわらず、Codex・Claudeの子は従来どおりnative User、仲介対応の子は未指定のまま。親を明示Userに変換しない。 |
-| Codex Sandbox | `danger-full-access` の親は異種に4択を渡せる。制限付きSandboxは非Codexに表せないので拒否。非CodexからCodexへは、親に保存された非適用の値を無視して `read-only` で開始する。 |
-| Copilotの選択済みCustom Agent | 捕捉した `customAgentName` が空白以外を含む場合、ツール制限を宛先で維持できるか確認できないため拒否する。名前から制限を推定せず、作成時の再探索・同名Agentへの置換はしない。 |
-| Provider固有の旧Approval（`untrusted`、Claudeの `accept-edits / dont-ask / plan`） | 共通方針に置き換えず拒否する。 |
+| 呼出元Turnの設定・条件                                                             | 新規の異種子                                                                                                                                                                 |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auto Run／Safety Focused                                                           | それぞれ同じ方針を保存する。通常の実行や実承認は宛先のnativeルールに従い、権限を追加しない。                                                                                 |
+| 明示User／Auto Review                                                              | Codex・Claudeならnative User／Auto Review。Copilot・OpenCodeなら明示マーカー付きで手動／WithMate仲介。仲介で審査できない場合は不許可にし、保存値は変えない。                 |
+| 旧Copilot・OpenCodeの `on-request` でReviewer未指定                                | 共通SettingsのOn/Offにかかわらず、Codex・Claudeの子は従来どおりnative User、仲介対応の子は未指定のまま。親を明示Userに変換しない。                                           |
+| Sandbox                                                                            | 制限付きの選択は異種の子に引き継がず、作成を拒否する。制限の指定がない場合も、非CodexからCodexへは従来どおり `read-only` で開始する。                                        |
+| Copilotの選択済みCustom Agent                                                      | 捕捉した `customAgentName` が空白以外を含む場合、ツール制限を宛先で維持できるか確認できないため拒否する。名前から制限を推定せず、作成時の再探索・同名Agentへの置換はしない。 |
+| Provider固有の旧Approval（`untrusted`、Claudeの `accept-edits / dont-ask / plan`） | 共通方針に置き換えず拒否する。                                                                                                                                               |
+
+子の初期値は、作成元の Turn にアプリ共通の権限固定を適用する前の Approval と Sandbox を使って解決する。固定設定が有効なら、子も Turn 開始時に固定値で実行する。子の保存値には固定値を残さない。
 
 子の作成はOS権限、native事前許可・禁止、管理者ルールや別Workspaceの設定を複製する操作ではない。宛先の強制deny・本人必須を上書きせず、OpenCode固有のSession移動・native subagent禁止も変えない。明示4択に写像できても上表の制限は独立して適用する。拒否時には子もlifecycle操作も作らない。作成済みの同一requestの再試行は受付済み設定を使う。通常送信（`enqueue`）は継承せず、宛先の保存設定を受付時に固定する。
 
 ## Speed
 
-- 共通の`Standard / Fast`選択をCodexとClaudeで提供する。保存・送信時捕捉には既存の`codexSpeed` fieldを使用し、新しい保存fieldやmigrationは追加しない。既定値は`standard`
-- Codexは`standard -> serviceTier: "default"`、`fast -> serviceTier: "fast"`へ対応する
-- ClaudeはturnごとのSDK `settings.fastMode`へ`standard -> false`、`fast -> true`を明示し、user設定のFastをStandard選択へ持ち込まない。user設定fileへは書き込まない
-- Claude Fastのmodel・利用資格・追加課金条件はSDK／providerが判定する。起動時にFast無効化が確定していれば理由とStandardへの変更案をerrorとして返す。利用資格判定待ちは無効確定と扱わない
-- Claude SDKが実行結果へ速度状態を返した場合はartifactのspeed checkへ反映し、cooldown等でStandardになった結果をFastと表示しない。実速度状態が未提供の場合のFast表示は`Fast (Requested)`とする
+SessionのSpeedメニューから選ぶ。表示された候補は契約上の利用資格、追加料金の有無、実際の速度を保証しない。
+
+- Codexは対応モデルでUltraFastを選べる。スレッドの既定値やSteer先の速度を変えないよう、新しいTurnだけに指定する。StandardとFastは旧版のCodexでも使えるよう従来の方式を維持する。
+- ClaudeでFastが使えないと表示された場合はStandardを選び直す。`Fast (Requested)`は要求した速度で、実際に適用されたかは未確認。
+- CopilotのFastはアカウントが対応する場合にAutoで選べる。切替に失敗した場合は実行中または履歴の操作欄を確認する。
 
 ## Sandbox Modes
 
-Codex session は `codexSandboxMode` を持つ。UI では Codex provider のときだけ Sandbox dropdown を表示する。
+Main と Auxiliary の composer は Approval とは別に Sandbox を表示する。選択は Session ごとに保存し、送信受付時に固定する。選択後に実行中の Turn の設定は変わらない。
 
-- `read-only`
-- `workspace-write`
-- `workspace-write + network`
-- `danger-full-access`
+| Provider    | 選べるモードと実行時の指定                                                                                                                                                                                                                                                                           |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex       | 従来の4択。Workspace Write With Network は App Server の `workspaceWrite` に `networkAccess: true` を渡す。                                                                                                                                                                                          |
+| Antigravity | Workspace Write (Requested) は ACP 起動時に `--sandbox` を渡す。未指定時も同じ動作。非対応ホストでは [agy が隔離を有効にできない](https://antigravity.google/docs/sandbox/#if-the-sandbox-isnt-available) ため、表示は隔離の成立を表さない。Danger Full Access は `--sandbox=false` を渡す。         |
+| Copilot     | Workspace Write With Network は SDK 1.0.34 の `sandboxConfig` で隔離を有効にし、外部・ローカル通信を許可する。Danger Full Access は隔離を無効にする。同じ指定を新規接続と再開に渡す。                                                                                                                |
+| Claude      | Workspace Write は Agent SDK の `SandboxSettings` でコマンド隔離を有効にする。native Windows では隔離に対応していないため、新たに選べない。選択済みで隔離が使えない場合は隔離なしで実行せず失敗を返す。Danger Full Access はコマンド隔離を無効にする。いずれも Approval や管理ポリシーとは別の設定。 |
+| OpenCode    | ツールの allow/deny は OS の隔離ではないため、Sandbox は表示しない。                                                                                                                                                                                                                                 |
 
-`workspace-write + network`はWithMate側のUI optionであり、Codex App Serverへは`workspaceWrite` sandbox policyの`networkAccess: true`として渡す。他のproviderは現時点でsandbox dropdownを表示しない。
+Copilot と Claude は、未指定なら SDK に Sandbox を指定せず従来の動作を維持する。
+
+Copilot の明示選択にはアプリ同梱か開発用 SDK の runtime が必要で、外部 CLI へは切り替えない。ローカル通信を制限して管理 HTTP MCP に接続できなくなる Read Only とネットワークなしの Workspace Write は選択できない。
+
+応答の Details と実行読取には、送信時に記録された Sandbox の指定を表示する。隔離の実効状態や、記録から区別できない旧 Turn の非 Codex 選択は推定しない。
 
 ## Model Resolution Policy
 
@@ -283,43 +309,16 @@ Codex session は `codexSandboxMode` を持つ。UI では Codex provider のと
 
 ## Artifact Summary Policy
 
-Codex App Serverのnative itemsとworkspace snapshot差分からsummaryを組み立てる。
+Codex App Serverのnative itemsからsummaryを組み立てる。
 
-- `fileChange` + snapshot diff -> changed files
+- 完了した `fileChange` → 変更ファイル一覧。通知された差分本文は操作履歴に残す
 - `commandExecution` -> activity summary
 - `mcpToolCall` / `webSearch` / `plan` / `reasoning` -> activity summary
 - approval -> run checks の provider-neutral canonical value
 - usage -> run checks
 - model / reasoning -> run checks
 
-diff 本文は turn items からは直接取れないため、Main Process 側で `before / after` スナップショットを補完取得する。
-
-CodexAdapter は `workspacePath + allowedAdditionalDirectories` ごとに process memory の `WorkspaceSnapshotIndex` を持つ。初回または invalidation 時は full rebuild し、全 session thread の invalidation 時は index cache も破棄する。その後の turn 開始時・終了時は index refresh を通して snapshot を取得する。
-
-既存 file の mtime / size だけが変わった場合は、全 file 本文を読み直さず、変化した file だけ再読込する。
-
-turn 終了後の snapshot は provider outcome に対する enrichment である。取得が deadline を超えても turn 自体を失敗へ変更しない。取得済み item から result を確定し、diff が不完全になり得ることを provider metadata と app log に残す。
-
-`fileChange`だけで変更候補を確定でき、`commandExecution` / `mcpToolCall`のような副作用範囲が不明なoperationが無い場合は、候補ファイルだけをtrusted candidateとしてrefreshする。副作用範囲が不明な場合でも、directory構造とignore sourceが変わっていなければ、known fileのstat差分からincremental refreshする。directory mtime変化、ignore source変化、snapshot limit超過またはlimit hit状態、不確定なignore状態がある場合はfull rebuildへfallbackする。
-
-- 実行前に `workspacePath + allowedAdditionalDirectories` 全体の text file snapshot を取る
-- 初回以降は `WorkspaceSnapshotIndex` の snapshot を before として使い、turn 前に index refresh で外部変更を反映する
-- 実行後はcompleted `fileChange`の候補ファイルだけをtrusted candidateとしてrefreshできる場合がある
-- `commandExecution` / `mcpToolCall`がある場合も、directory構造とignore sourceが変わっていなければknown fileのstat差分だけでrefreshする
-- directory 構造変化、ignore source 変化、limit 超過または limit hit 状態、不確定な ignore 状態では full rebuild へ戻す
-- snapshot の除外判定は、workspace から親方向へ探索した `.gitignore` を使う
-- `.git` は `.gitignore` に関係なく常に除外する
-- Git 管理下なら Git root までの `.gitignore` を上から順に積む
-- Git 管理下なら `.git/info/exclude` も Git root 基準の ignore source として使う
-- Git 管理下でない場合は、workspace 直下と最初に見つかった親の `.gitignore` までを使う
-- workspace 配下で見つかった nested `.gitignore` は、そのディレクトリ以下にだけ適用する
-- snapshot は 1 file あたり 1 MiB、全体で 4,000 files / 16 MiB を上限にする
-- skipped / limit hit がある場合は artifact `runChecks` に warning を残し、`Changed Files 0 件 = 変更なし` と断定しない
-- `add`: `before = null`, `after = 実行後本文`
-- `edit`: `before = 実行前 snapshot`, `after = 実行後本文`
-- `delete`: `before = 実行前 snapshot`, `after = null`
-- `ChangedFile.diffRows` は split diff viewer 向けに `add / edit / delete / modify / context` を持つ
-
+実行前後にワークスペースのファイルを比較して、Provider が通知しなかった編集を補うことはしない。Files の Git Diff は別の機能で、作業ツリーの変更を表示する。
 
 ## Streaming Policy
 
@@ -368,13 +367,13 @@ Worker clientは未応答commandの件数・容量だけで受付を拒否せず
 
 runの解放は先行commandの後に配送し、Workerのowner削除応答かWorker異常終了なしにclient登録だけを失わない。native itemsとredactorを孤立したownerとして保持し続けない。
 
-最終assistant本文、operations、必要なprovider metadataはWorkerで集約・秘匿化する。artifactのfilesystem snapshot／diffはMainで補完する。live previewの長さでfinal本文を切らず、取消・失敗時も取得済みpartialを回収する。正常なWorker入力へ容量上限を適用しない。通常turnのraw JSONを独立して永続化しない。
+最終assistant本文、operations、必要なprovider metadataはWorkerで集約・秘匿化する。artifactの変更ファイルと操作履歴はMainで受信済みのnative itemから組み立てる。live previewの長さでfinal本文を切らず、取消・失敗時も取得済みpartialを回収する。正常なWorker入力へ容量上限を適用しない。通常turnのraw JSONを独立して永続化しない。
 
 ## Error Handling
 
 - provider 実行失敗時は Main Process が session を `runState=error` へ更新する
 - Renderer に raw stack trace は出さず、UI 向けの失敗メッセージへ整形する
-- Codex／OpenCodeの失敗時は保存済み`threadId`を保持し、resume拒否を新threadの成功へ置き換えない。他providerのstale session回復は各adapterの契約に従う
+- Codex／OpenCode／Antigravityの失敗時は保存済み`threadId`を保持し、resume拒否を新threadの成功へ置き換えない。AntigravityのMainとAuxiliaryは、後続入力でも同じIDへ`session/resume`する。他providerのstale session回復は各adapterの契約に従う
 - ユーザーキャンセル時は最小turnに `phase=canceled` を記録する
 - setup 中の cancel intent も保持し、setup dependency または provider が abort 後に settle しない場合は cancel grace 後に呼び出しを収束させる。元処理が実際に終了するまでは同一 session の再送を拒否する
 - Main は取消受付を live run の `cancellationState = requested`、cancel grace 後も未終了の処理を `terminating` として投影する。terminal Session の保存が `idle` を返しても取消待ちを解除せず、元処理と終端保存が終了して admission guard が解放された時に live 取消状態を解除・通知する。重複取消は同一 turn の要求として扱う

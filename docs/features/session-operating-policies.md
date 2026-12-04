@@ -4,9 +4,11 @@
 
 ## 通常作業での参照
 
-子Session作成前、または既存Sessionへ送る次Turnの実行設定を選び直す前に、`session.get_selection_policy`を読みます。実際の選択肢は宛先ProviderとWorkspaceの`session.get_catalog`から取得し、Model Availabilityを含む制約に従います。必要なら`session.get_provider_quota`で既存の利用枠観測も確認します。
+子Sessionを作る前や、既存Sessionへの依頼で実行設定を選び直す前に、`session.get_selection_policy`を読みます。宛先のProviderとWorkspaceを`session.get_catalog`に指定し、Model・Depthと、そのモデルの`speeds`を確認します。速さを優先するときは、契約経路の利用条件と、必要に応じて`session.get_provider_quota`の観測も確認します。
 
-方針は判断材料であり、自動選定・実行許可ではありません。既存SessionのProviderは固定です。`enqueue`のModel／Depthの指定は当該次Turnだけへ適用され、権限は受付時の宛先の保存設定を使います。`steer`は実行中Turnの設定を維持します。Roleによる作成権限、Characterの自動選定、個別操作の承認は変更しません。
+Speedを選ぶときは`create_child`または`enqueue`に`codexSpeed`を指定します。省略すると、子作成ではStandard、通常送信では宛先に保存されたSpeedを使います。`enqueue`の指定が適用されるのは、その依頼で新しく始まるTurnだけです。
+
+方針は判断材料であり、自動選定や実行許可ではありません。既存SessionのProviderは固定です。通常送信では受付時の宛先に保存された権限を使い、`steer`は実行中Turnの設定を維持します。
 
 Worktreeを新しく用意する直前には`session.resolve_worktree`へ対象repositoryのWorkspaceとbranch名を渡します。既存Worktreeの利用と新規作成候補を区別し、Git操作・base branch・作成先の占有・Workspaceの適否を別途確認します。照会自体はGitや設定を変更しません。
 
@@ -14,15 +16,15 @@ Worktreeを新しく用意する直前には`session.resolve_worktree`へ対象r
 
 MCP名は`session.<操作名>`です。CLIは同名のアンダースコアをハイフンへ置換します。どちらも起動中WithMateの通常Session bindingと実行中Turnが必要で、背景実行やunbound管理者モードには公開しません。正確な入力・出力schemaと説明は`withmate-session schema`から取得できます。
 
-| 操作 | 内容 |
-| --- | --- |
-| `get_selection_policy` | 保存済み方針を取得。`policy: null`は未設定 |
-| `set_selection_policy` | `policy`全体を登録・置換。`null`で解除 |
-| `get_provider_quota` | 既存cacheのquotaを読取。`provider`省略で4Provider |
-| `get_worktree_policy` | 端末rootと対象repositoryのルールを取得 |
-| `set_worktree_root` | 絶対`rootPath`を登録・置換。`null`で解除し、repository別ルールは保持 |
-| `set_worktree_repository` | 対象repositoryの`rule`全体を登録・置換。`null`でそのルールのみ解除 |
-| `resolve_worktree` | `branch`の既存Worktreeまたは作成先候補を取得 |
+| 操作                      | 内容                                                                                                |
+| ------------------------- | --------------------------------------------------------------------------------------------------- |
+| `get_selection_policy`    | 保存済み方針を取得。`policy: null`は未設定                                                          |
+| `set_selection_policy`    | `policy`全体を登録・置換。`null`で解除                                                              |
+| `get_provider_quota`      | 既存cacheのquotaを読取。`provider`省略で Codex、Claude、Copilot、OpenCode、Antigravity を対象とする |
+| `get_worktree_policy`     | 端末rootと対象repositoryのルールを取得                                                              |
+| `set_worktree_root`       | 絶対`rootPath`を登録・置換。`null`で解除し、repository別ルールは保持                                |
+| `set_worktree_repository` | 対象repositoryの`rule`全体を登録・置換。`null`でそのルールのみ解除                                  |
+| `resolve_worktree`        | `branch`の既存Worktreeまたは作成先候補を取得                                                        |
 
 `workspacePath`はGit repositoryを指定する操作で省略でき、その場合は実行元SessionのWorkspaceを使います。別repositoryを指定しても、その操作の対象になるだけでSessionのWorkspaceは変わりません。
 
@@ -40,7 +42,7 @@ MCP名は`session.<操作名>`です。CLIは同名のアンダースコアを�
 {
   "policy": {
     "selectionCriteria": "期待する成果と判断の難しさからProviderとModelを選ぶ。Roleだけでは固定しない。",
-    "executionGuidelines": "不確実な判断には深いDepthを検討する。ApprovalとSandboxは依頼の許可範囲に従う。",
+    "executionGuidelines": "不確実な判断には深いDepthを検討する。対話で素早い応答が必要なら、利用枠の消費や費用に見合うかを考えてSpeedを選ぶ。ApprovalとSandboxは依頼の許可範囲に従う。",
     "contractRoutes": [
       {
         "name": "Codex subscription",

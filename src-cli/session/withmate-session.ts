@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { SESSION_OPERATING_POLICY_READ_NOTICE } from "../../src-shared/session/session-operating-policy.js";
+import { LOCAL_PR_AGENT_WORKFLOW } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import {
   sessionOperationRequestSchemas,
   sessionOperationSuccessSchemas,
@@ -15,22 +16,26 @@ import {
   type SessionRuntimeClientDeps,
 } from "../../src-electron/platform/mcp/withmate-session-runtime-client.js";
 
+/** 操作失敗、入力不備、ランタイムとの通信失敗を呼び出し側が区別する終了コード。 */
 export const WITHMATE_SESSION_CLI_EXIT_CODES = {
   ok: 0,
   operationError: 1,
   usage: 2,
   transportError: 3,
 } as const;
+/** ランタイム接続に加え、CLIが使うファイル読み取りと標準入出力を差し替えられる。 */
 export type SessionCliDeps = SessionRuntimeClientDeps & {
   readFile?: typeof readFile;
   stdin?: NodeJS.ReadableStream;
   stdout?: Pick<NodeJS.WriteStream, "write">;
   stderr?: Pick<NodeJS.WriteStream, "write">;
 };
+/** 通信失敗ではなく、利用者が修正できる入力不備を表す。 */
 class SessionCliUsageError extends Error {}
 const operations = Object.keys(
   sessionOperationRequestSchemas,
 ) as SessionOperation[];
+/** 対応コマンドと接続先の指定、現在のSessionで許される操作を示すヘルプ。 */
 export const SESSION_CLI_HELP = `Usage: withmate-session <command> [--json <json> | --file <path> | @file | --stdin]
 Commands: ${operations.map((operation) => operation.replaceAll("_", "-")).join(", ")}, schema, help
 Connection: --api-url <loopback-url> --instance <id> --generation <id>
@@ -39,16 +44,21 @@ Crew reads default to this Crew; list supports explicit rootSessionId/allCrews. 
 list-messages optionally takes thread with a Main history target: null for its initial frame or the exact peer Main SessionTarget. Omit thread for the entire target history. Filtering preserves the owner's message seqs.
 Session self/list/get/create-child return saved public Character id/name/description, not persona definitions. Session description is the task; character.description is the public introduction. Listing grants no additional authority.
 Directory operations target your own Session or its direct child. Main and Auxiliary share their list; changes affect subsequent Turns, not the running Turn. Removal unregisters a path and never deletes files.
+get-instructions: ${SESSION_OPERATION_DESCRIPTIONS.get_instructions}
+set-instructions (JSON input: {"body":"..."}): ${SESSION_OPERATION_DESCRIPTIONS.set_instructions}
 Normal messages enqueue only between actual direct parents and children, including mixed Providers. A receipt is not a completed Turn.
-Enqueue captures the recipient's saved Approval, Sandbox and Reviewer in both directions. Permission overrides and inheritance switches are not accepted. Parent-to-child requests also require model and reasoningEffort; use "" for models without Depth. Child-to-parent may omit model/depth to capture the parent's saved choices at acceptance. Use the recipient's provider/workspacePath from get/list with get-catalog. These choices affect only this receipt's normal Turn, never saved settings or a running Turn; Reviewer is retained and incompatible Approval is rejected. Retries must preserve explicit choices, including omissions; inspect receipt.accepted.request.executionOptions for the effective snapshot.
+get-catalog reports participant settings. Agent delivery, Steer and child creation require both Providers to allow orchestration when they execute; enqueue acceptance does not grant permission to deliver.
+Enqueue captures the recipient's saved Approval, Sandbox and Reviewer in both directions. Permission overrides and inheritance switches are not accepted. Parent-to-child requests also require model and reasoningEffort; use "" for models without Depth. Child-to-parent may omit model/depth to capture the parent's saved choices at acceptance. For either direction, codexSpeed can select a speed from the recipient model's get-catalog entry; omitting it captures the recipient's saved speed. These choices affect only this receipt's normal Turn, never saved settings or a running Turn; Reviewer is retained and incompatible Approval is rejected. Retries must preserve explicit choices, including omissions; inspect receipt.accepted.request.executionOptions for the acceptance snapshot. The app's Turn permission setting may override Approval and Codex Sandbox at start; inspect receipt.dispatched.request.executionOptions for the settings used by a new Turn.
 Enqueue deliveryTiming is immediate by default, or explicitly after_source_turn to wait for the exact sending Turn's saved completed/failed/canceled state before starting a normal recipient Turn. Both return a durable receipt immediately; unknown source state does not release delivery. Delayed messages never auto-Steer or block immediate consultation or GUI input. Coordination remains immediate.
 Only direct parents cancel pending child receipts, stop a specified child Turn, or explicitly steer a running child Turn. Steer requires target and get.currentTurn.turnId (WithMate, not native Provider ID) and message; only Codex currently supports it. It uses the running settings and never starts a Turn or automatically falls back to enqueue. applied/not-applied and SESSION_STEER_UNKNOWN (effect unknown) are distinct; inspect list-execution-inputs/get-execution-input and inputOrigin, including unresolved records, before deciding what to do. Never automatically resend unknown delivery. Queue editing, Role promotion, user answering or approval is not exposed.
 create-child: ${SESSION_OPERATION_DESCRIPTIONS.create_child}
 ${SESSION_OPERATING_POLICY_READ_NOTICE} CLI operation names use hyphens instead of underscores.
 For consultation, create then deliver to the saved actual caller; the authorized respondent may escalate the same record to the user. Agent answers return directly to the immutable initiator. Save+queue delivery is atomic; reading does not consume answers. Withdrawal retains valid answers and accepted deliveries; only trusted GUI creates real user answers.
 Enqueue and get-receipt require a UUID requestId. On unknown enqueue outcome recover using get-receipt with the original requestId; never automatically create a new request.
+${LOCAL_PR_AGENT_WORKFLOW}
 Use schema for exact shared input schemas and operation descriptions.
 `;
+/** コマンド名を内部名に正規化し、単一のJSON入力元と接続先オプションを読み取る。 */
 export async function parseWithMateSessionCliArgs(
   args: readonly string[],
   deps: Pick<SessionCliDeps, "stdin" | "readFile"> = {},
@@ -64,12 +74,11 @@ export async function parseWithMateSessionCliArgs(
   let inputSeen = false;
   const connection: Pick<
     SessionRuntimeClientDeps,
-    | "apiUrl"
-    | "applicationInstanceId"
-    | "runtimeGenerationId"
+    "apiUrl" | "applicationInstanceId" | "runtimeGenerationId"
   > = {};
   for (let index = 1; index < args.length; index++) {
     const option = args[index];
+    /** 現在のオプションの値を消費し、省略や次の長形式オプションを値として扱わない。 */
     const take = () => {
       const value = args[++index];
       if (!value || value.startsWith("--"))
@@ -113,6 +122,7 @@ export async function parseWithMateSessionCliArgs(
     ...connection,
   };
 }
+/** ヘルプとスキーマはローカルで出力し、操作の応答を標準出力と終了コードに変換する。 */
 export async function runWithMateSessionCli(
   args: readonly string[],
   deps: SessionCliDeps = {},

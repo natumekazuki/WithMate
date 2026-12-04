@@ -1,12 +1,28 @@
-import type { MessageOperation, ProviderUsage, ChangedFile, DiffRow, RunCheck } from "../../src-shared/session/runtime-state.js";
-import type { MessageArtifact, Session } from "../../src-shared/session/session-state.js";
+import type {
+  MessageOperation,
+  ProviderUsage,
+  ChangedFile,
+  DiffRow,
+  RunCheck,
+} from "../../src-shared/session/runtime-state.js";
+import type {
+  MessageArtifact,
+  Session,
+} from "../../src-shared/session/session-state.js";
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
-import { reasoningEffortLabel, type ModelCatalogProvider, type ResolvedModelSelection } from "../../src-shared/settings/model-catalog.js";
-import type { SnapshotCaptureStats, WorkspaceSnapshot } from "../platform/snapshot-ignore.js";
+import {
+  reasoningEffortLabel,
+  type ModelCatalogProvider,
+  type ResolvedModelSelection,
+} from "../../src-shared/settings/model-catalog.js";
 
 const MAX_DIFF_MATRIX_CELLS = 2_000_000;
 
-export function summarizeChangedFile(kind: ChangedFile["kind"], filePath: string): string {
+/** 差分の種別と対象パスからアクティビティで使う一行の要約を組み立てる。 */
+export function summarizeChangedFile(
+  kind: ChangedFile["kind"],
+  filePath: string,
+): string {
   switch (kind) {
     case "add":
       return `${filePath} created`;
@@ -17,6 +33,7 @@ export function summarizeChangedFile(kind: ChangedFile["kind"], filePath: string
   }
 }
 
+/** 空または未取得の内容をゼロ行と扱い、内容があれば CRLF・LF の両方で分割する。 */
 function toLines(content: string | null): string[] {
   if (!content) {
     return [];
@@ -25,12 +42,23 @@ function toLines(content: string | null): string[] {
   return content.split(/\r?\n/);
 }
 
+/** 変更行を対応付ける前の操作列。共通行は両側、追加と削除は該当する側だけの行番号を持つ。 */
 type RawDiffOp =
-  | { kind: "context"; leftNumber: number; rightNumber: number; leftText: string; rightText: string }
+  | {
+      kind: "context";
+      leftNumber: number;
+      rightNumber: number;
+      leftText: string;
+      rightText: string;
+    }
   | { kind: "delete"; leftNumber: number; leftText: string }
   | { kind: "add"; rightNumber: number; rightText: string };
 
-function buildFallbackDiffRows(beforeLines: string[], afterLines: string[]): DiffRow[] {
+/** 差分行列の上限を超えたときは、行の再整列をせず同じ位置同士を比較する。 */
+function buildFallbackDiffRows(
+  beforeLines: string[],
+  afterLines: string[],
+): DiffRow[] {
   const rows: DiffRow[] = [];
   const maxLength = Math.max(beforeLines.length, afterLines.length);
 
@@ -79,7 +107,11 @@ function buildFallbackDiffRows(beforeLines: string[], afterLines: string[]): Dif
   return rows;
 }
 
-export function buildDiffRows(beforeContent: string | null, afterContent: string | null): DiffRow[] {
+/** 共通行を基準に前後の内容を整列し、同じ変更区間の削除と追加を変更行にまとめる。巨大な入力は位置比較に切り替える。 */
+export function buildDiffRows(
+  beforeContent: string | null,
+  afterContent: string | null,
+): DiffRow[] {
   const beforeLines = toLines(beforeContent);
   const afterLines = toLines(afterContent);
 
@@ -176,13 +208,22 @@ export function buildDiffRows(beforeContent: string | null, afterContent: string
 
     const block: RawDiffOp[] = [];
     let cursor = index;
-    while (cursor < operations.length && operations[cursor].kind !== "context") {
+    while (
+      cursor < operations.length &&
+      operations[cursor].kind !== "context"
+    ) {
       block.push(operations[cursor]);
       cursor += 1;
     }
 
-    const deletes = block.filter((entry): entry is Extract<RawDiffOp, { kind: "delete" }> => entry.kind === "delete");
-    const adds = block.filter((entry): entry is Extract<RawDiffOp, { kind: "add" }> => entry.kind === "add");
+    const deletes = block.filter(
+      (entry): entry is Extract<RawDiffOp, { kind: "delete" }> =>
+        entry.kind === "delete",
+    );
+    const adds = block.filter(
+      (entry): entry is Extract<RawDiffOp, { kind: "add" }> =>
+        entry.kind === "add",
+    );
     const pairedCount = Math.min(deletes.length, adds.length);
 
     for (let pairIndex = 0; pairIndex < pairedCount; pairIndex += 1) {
@@ -195,7 +236,11 @@ export function buildDiffRows(beforeContent: string | null, afterContent: string
       });
     }
 
-    for (let deleteIndex = pairedCount; deleteIndex < deletes.length; deleteIndex += 1) {
+    for (
+      let deleteIndex = pairedCount;
+      deleteIndex < deletes.length;
+      deleteIndex += 1
+    ) {
       rows.push({
         kind: "delete",
         leftNumber: deletes[deleteIndex].leftNumber,
@@ -217,100 +262,38 @@ export function buildDiffRows(beforeContent: string | null, afterContent: string
   return rows;
 }
 
-function inferChangedFileKind(beforeContent: string | null, afterContent: string | null): ChangedFile["kind"] | null {
-  if (beforeContent === null && afterContent !== null) {
-    return "add";
-  }
-
-  if (beforeContent !== null && afterContent === null) {
-    return "delete";
-  }
-
-  if (beforeContent !== null && afterContent !== null && beforeContent !== afterContent) {
-    return "edit";
-  }
-
-  return null;
-}
-
-function compareSnapshotChanges(beforeSnapshot: WorkspaceSnapshot, afterSnapshot: WorkspaceSnapshot): Array<{
-  path: string;
-  kind: ChangedFile["kind"];
-}> {
-  const paths = new Set<string>([...beforeSnapshot.keys(), ...afterSnapshot.keys()]);
-  const changes: Array<{ path: string; kind: ChangedFile["kind"] }> = [];
-
-  for (const filePath of paths) {
-    const kind = inferChangedFileKind(beforeSnapshot.get(filePath) ?? null, afterSnapshot.get(filePath) ?? null);
-    if (!kind) {
-      continue;
-    }
-
-    changes.push({ path: filePath, kind });
-  }
-
-  return changes.sort((left, right) => left.path.localeCompare(right.path));
-}
-
-function summarizeSnapshotWarning(stats: SnapshotCaptureStats): string {
-  const warnings: string[] = [];
-  if (stats.skippedBinaryOrOversizeFiles > 0) {
-    warnings.push(`binary/oversize ${stats.skippedBinaryOrOversizeFiles}`);
-  }
-  if (stats.skippedByLimitFiles > 0) {
-    warnings.push(`limit skipped ${stats.skippedByLimitFiles}`);
-  }
-  if (stats.hitFileCountLimit) {
-    warnings.push("file limit hit");
-  }
-  if (stats.hitTotalBytesLimit) {
-    warnings.push("size limit hit");
-  }
-
-  return warnings.join(", ");
-}
-
-function buildChangedFilesFromSnapshots(beforeSnapshot: WorkspaceSnapshot, afterSnapshot: WorkspaceSnapshot): ChangedFile[] {
-  return compareSnapshotChanges(beforeSnapshot, afterSnapshot)
-    .map(({ path, kind }) => {
-      const beforeContent = beforeSnapshot.get(path) ?? null;
-      const afterContent = afterSnapshot.get(path) ?? null;
-
-      return {
-        kind,
-        path,
-        summary: summarizeChangedFile(kind, path),
-        diffRows: buildDiffRows(kind === "add" ? null : beforeContent, kind === "delete" ? null : afterContent),
-      };
-    });
-}
-
-function buildActivitySummary(operations: MessageOperation[], changedFiles: ChangedFile[]): string[] {
+/** メッセージと不明な操作を除いて先頭最大 6 件を要約する。 */
+function buildActivitySummary(operations: MessageOperation[]): string[] {
   const summary = operations
-    .filter((operation) => operation.type !== "agent_message" && operation.type !== "unknown")
-    .map((operation) => (operation.type === "command_execution" ? `command: ${operation.summary}` : operation.summary));
+    .filter(
+      (operation) =>
+        operation.type !== "agent_message" && operation.type !== "unknown",
+    )
+    .map((operation) =>
+      operation.type === "command_execution"
+        ? `command: ${operation.summary}`
+        : operation.summary,
+    );
 
-  if (summary.length > 0) {
-    return summary.slice(0, 6);
-  }
-
-  return changedFiles.map((file) => file.summary).slice(0, 6);
+  return summary.slice(0, 6);
 }
 
+/** 選択済み実行設定と、取得できたスレッド・トークン使用量を記録する。 */
 function buildRunChecks(
   executionOptions: SessionExecutionOptions,
   usage: ProviderUsage | null,
   threadId: string | null,
   providerCatalog: ModelCatalogProvider,
   selection: ResolvedModelSelection,
-  beforeSnapshotStats: SnapshotCaptureStats,
-  afterSnapshotStats: SnapshotCaptureStats,
 ): RunCheck[] {
   const checks: RunCheck[] = [
     { label: "provider", value: providerCatalog.label },
     { label: "approval", value: executionOptions.approvalMode },
     { label: "model", value: selection.resolvedModel },
-    { label: "reasoning", value: reasoningEffortLabel(selection.resolvedReasoningEffort) },
+    {
+      label: "reasoning",
+      value: reasoningEffortLabel(selection.resolvedReasoningEffort),
+    },
   ];
 
   if (threadId) {
@@ -318,36 +301,25 @@ function buildRunChecks(
   }
 
   if (usage) {
-    checks.push({ label: "tokens", value: `${usage.inputTokens}/${usage.outputTokens}` });
-  }
-
-  const beforeSnapshotWarning = summarizeSnapshotWarning(beforeSnapshotStats);
-  if (beforeSnapshotWarning) {
-    checks.push({ label: "snapshot before", value: beforeSnapshotWarning });
-  }
-
-  const afterSnapshotWarning = summarizeSnapshotWarning(afterSnapshotStats);
-  if (afterSnapshotWarning) {
-    checks.push({ label: "snapshot after", value: afterSnapshotWarning });
+    checks.push({
+      label: "tokens",
+      value: `${usage.inputTokens}/${usage.outputTokens}`,
+    });
   }
 
   return checks;
 }
 
+/** 操作の時系列と実行条件の記録を Session 名付きのメッセージ成果物にまとめる。 */
 export function buildArtifactFromOperations(input: {
   session: Session;
   executionOptions: SessionExecutionOptions;
   operations: MessageOperation[];
   usage: ProviderUsage | null;
   threadId: string | null;
-  beforeSnapshot: WorkspaceSnapshot;
-  afterSnapshot: WorkspaceSnapshot;
-  beforeSnapshotStats: SnapshotCaptureStats;
-  afterSnapshotStats: SnapshotCaptureStats;
   providerCatalog: ModelCatalogProvider;
   selection: ResolvedModelSelection;
 }): MessageArtifact | undefined {
-  const changedFiles = buildChangedFilesFromSnapshots(input.beforeSnapshot, input.afterSnapshot);
   const operationTimeline = input.operations;
   const runChecks = buildRunChecks(
     input.executionOptions,
@@ -355,12 +327,10 @@ export function buildArtifactFromOperations(input: {
     input.threadId,
     input.providerCatalog,
     input.selection,
-    input.beforeSnapshotStats,
-    input.afterSnapshotStats,
   );
-  const activitySummary = buildActivitySummary(operationTimeline, changedFiles);
+  const activitySummary = buildActivitySummary(operationTimeline);
 
-  if (changedFiles.length === 0 && operationTimeline.length === 0 && runChecks.length === 0) {
+  if (operationTimeline.length === 0 && runChecks.length === 0) {
     return undefined;
   }
 
@@ -368,7 +338,7 @@ export function buildArtifactFromOperations(input: {
     title: input.session.taskTitle,
     activitySummary,
     operationTimeline,
-    changedFiles,
+    changedFiles: [],
     runChecks,
   };
 }

@@ -1,0 +1,740 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { JSDOM } from "jsdom";
+import React, { act } from "react";
+import { createRoot } from "react-dom/client";
+import { createServer } from "vite";
+import {
+  localPrGuiInput,
+  type LocalPrDetail,
+  type LocalPrInput,
+  type LocalPrWindowApi,
+} from "../../src-shared/local-pr/local-pr-contract.js";
+import { installIntersectionObserver } from "../support/intersection-observer.js";
+
+/** 両 Window とも読み取りに失敗しても取得済みの内容を維持し、各 Window のラベルやローカル日付で元の内容を書き換えない。 */
+test("local PR labels, dates, and independent window refreshes retain their boundaries", async () => {
+  const vite = await createServer({
+    configFile: false,
+    optimizeDeps: { noDiscovery: true },
+    server: { middlewareMode: true },
+    appType: "custom",
+  });
+  const dom = new JSDOM(
+    "<!doctype html><div id='first'></div><div id='second'></div>",
+    {
+      url: "http://localhost",
+      pretendToBeVisual: true,
+    },
+  );
+  Object.assign(dom.window.HTMLDialogElement.prototype, {
+    /** JSDOM でモーダルを開いた状態を open 属性で再現する。 */
+    showModal(this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+    /** 閉じたダイアログが検索に残らないよう open 属性を外す。 */
+    close(this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      this.dispatchEvent(new dom.window.Event("close"));
+    },
+  });
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const author = {
+    kind: "main",
+    sessionId: "fixture",
+    incarnationId: "fixture",
+  } as const;
+  const sha = "a".repeat(40);
+  const detail: LocalPrDetail = {
+    id: "fdbd5eb3-4f6d-411f-9bb5-a04e70ea2933",
+    repositoryId: "C:/fixture/repo/.git",
+    title: "Review me",
+    description: "### Review notes\n\n**lowercase USER text**",
+    targetBranch: "refs/heads/main",
+    sourceBranch: "refs/heads/my-feature",
+    createdBy: author,
+    createdAt: "",
+    updatedAt: "",
+    state: "open",
+    latestVersion: 1,
+    mergedCommit: null,
+    currentTargetCommit: sha,
+    mergeAvailability: { state: "ready" },
+    approval: null,
+    comments: [
+      {
+        id: "b223353a-63a0-4d68-802b-a57d12044f6e",
+        version: 1,
+        author,
+        createdAt: "",
+        updatedAt: "",
+        draft: false,
+        replyTo: "29860628-46e6-47a7-99b5-d90906e755fd",
+        anchor: null,
+        body: "Historical reply without a recorded recipient.",
+        senderTitle: "Historical Author",
+      },
+      {
+        id: "29860628-46e6-47a7-99b5-d90906e755fd",
+        version: 1,
+        author,
+        createdAt: "",
+        updatedAt: "",
+        draft: false,
+        replyTo: null,
+        anchor: {
+          mode: "full",
+          path: "src/my-file.ts",
+          side: "after",
+          startLine: 4,
+          endLine: 4,
+        },
+        body: "Check the boundary.",
+        recipient: {
+          target: { ...author, sessionId: "before-review" },
+          title: "Before Review",
+        },
+      },
+      {
+        id: "ea0f952d-ecf1-49f8-882c-89acdeb86ed1",
+        version: 1,
+        author,
+        createdAt: "",
+        updatedAt: "",
+        draft: false,
+        replyTo: null,
+        anchor: null,
+        body: "Does this affect callers?",
+        recipient: {
+          target: { ...author, sessionId: "after-review" },
+          title: "After Review",
+        },
+      },
+      {
+        id: "69e5c1a7-11b6-4cc8-9b12-458bf3aa2559",
+        version: 1,
+        author,
+        createdAt: "",
+        updatedAt: "",
+        draft: false,
+        replyTo: null,
+        anchor: null,
+        body: "User-facing result.",
+        senderTitle: "Review Agent",
+        recipient: { kind: "user" },
+      },
+    ],
+    versions: [
+      {
+        version: 1,
+        headCommit: sha,
+        targetCommit: sha,
+        mergeBaseCommit: sha,
+        submittedAt: "",
+        submittedBy: author,
+      },
+    ],
+  };
+  const entries = [detail];
+  const listeners = new Set<(prId?: string) => void>();
+  const openListeners = new Set<(id: string) => void>();
+  let fail = false;
+  let reads = 0;
+  let listReads = 0;
+  const merges: unknown[] = [];
+  const submissions: Array<LocalPrInput<"pr_submit">> = [];
+  let sourceCommit = sha;
+  const editors: Array<LocalPrInput<"open_comment_editor">> = [];
+  const links: Array<LocalPrInput<"open_comment_session">> = [];
+  let picked = 0;
+  let pasted = 0;
+  const opened: string[] = [];
+  let finishMerge: (() => void) | undefined;
+  let approvalFailure = "PR_APPROVAL_CANCELED";
+  /** 両ウィンドウの PR 操作に決定的な応答を返し、読取障害とマージ・ログの応答待ちを制御する。 */
+  const execute = async (operation: string, input: unknown) => {
+    if (operation === "approve")
+      return {
+        ok: false,
+        code: approvalFailure,
+        message: approvalFailure,
+        effect: "none",
+      };
+    if (operation === "open_comment_editor") {
+      editors.push(localPrGuiInput.open_comment_editor.parse(input));
+      return { ok: true, data: {} };
+    }
+    if (operation === "open_comment_session") {
+      links.push(localPrGuiInput.open_comment_session.parse(input));
+      return { ok: true, data: {} };
+    }
+    if (operation === "pr_merge") {
+      merges.push(input);
+      await new Promise<void>((resolve) => {
+        finishMerge = resolve;
+      });
+      return { ok: true, data: detail };
+    }
+    if (operation === "pr_submit") {
+      if (detail.currentTargetCommit === null)
+        return {
+          ok: false,
+          code: "BRANCH_NOT_FOUND",
+          message: "The target branch no longer exists.",
+          effect: "none",
+        };
+      submissions.push(localPrGuiInput.pr_submit.parse(input));
+      return { ok: true, data: detail };
+    }
+    if (operation === "pr_get") reads += 1;
+    if (operation === "pr_get" && fail)
+      return {
+        ok: false,
+        code: "READ",
+        message: "Read failed",
+        effect: "none",
+      };
+    if (operation === "pr_list") {
+      listReads += 1;
+      return { ok: true, data: { entries, hasMore: false } };
+    }
+    if (operation === "pr_get")
+      return {
+        ok: true,
+        data: entries.find(
+          (item) => item.id === localPrGuiInput.pr_get.parse(input).prId,
+        ),
+      };
+    if (operation === "pr_diff")
+      return {
+        ok: true,
+        data: {
+          beforeCommit: sha,
+          afterCommit: sha,
+          patch: null,
+          files: [
+            { path: "src/my-file.ts", previousPath: null, kind: "modified" },
+          ],
+        },
+      };
+    if (operation === "pr_branches")
+      return {
+        ok: true,
+        data: {
+          branches: [
+            { ref: detail.sourceBranch, commit: sourceCommit },
+            { ref: detail.targetBranch, commit: detail.currentTargetCommit },
+          ],
+          head: sourceCommit,
+          headBranch: detail.sourceBranch,
+        },
+      };
+    assert.fail(`Unexpected Local PR renderer operation: ${operation}`);
+  };
+  const api: LocalPrWindowApi = {
+    execute: execute as unknown as LocalPrWindowApi["execute"],
+    /** ファイル選択回数を記録し、画像とテキストの二種類を返す。 */
+    pickAttachment: async () => {
+      picked += 1;
+      return ["C:/fixture/review.png", "C:/fixture/notes.txt"];
+    },
+    /** 貼り付けを既存ローカルファイルとして扱わないよう、パスなしを返す。 */
+    clipboardFilePath: () => "",
+    /** クリップボード画像の保存回数を記録し、差し込み先のパスを返す。 */
+    saveClipboardImage: async () => {
+      pasted += 1;
+      return "C:/fixture/pasted.png";
+    },
+    /** 添付リンクの操作で委譲されたローカルパスを記録する。 */
+    openAttachment: async (target) => {
+      opened.push(target);
+      return { status: "opened", targetType: "local-path", target };
+    },
+    /** この fixture では画像の内容検査を利用できないことを返す。 */
+    inspectImage: async () => {
+      throw new Error("No image in this fixture.");
+    },
+    /** 画像の読み込み経路への意図しない進入を検出する。 */
+    readImageChunk: async () => {
+      throw new Error("No image in this fixture.");
+    },
+    /** 各ウィンドウの PR 更新通知を登録し、解除された購読を除外する。 */
+    subscribeChanged(callback) {
+      listeners.add(callback);
+      return () => {
+        listeners.delete(callback);
+      };
+    },
+    /** Home や通知を模した PR の明示指定を、表示中のウィンドウへ届ける。 */
+    subscribeOpen(callback) {
+      openListeners.add(callback);
+      return () => {
+        openListeners.delete(callback);
+      };
+    },
+  };
+  const first = dom.window.document.getElementById("first");
+  const second = dom.window.document.getElementById("second");
+  assert.ok(first);
+  assert.ok(second);
+  const roots = [createRoot(first), createRoot(second)];
+  const intersection = installIntersectionObserver();
+  try {
+    const { default: App } = await vite.ssrLoadModule(
+      "/src/local-pr/LocalPrWindowApp.tsx",
+    );
+    await act(async () => {
+      roots.forEach((root) => root.render(React.createElement(App, { api })));
+    });
+    const items = Array.from(
+      dom.window.document.querySelectorAll("button"),
+    ).filter((button) => button.textContent?.includes("Review me"));
+    assert.equal(items.length, 2);
+    await act(async () => {
+      items.forEach((item) => item.click());
+    });
+    // Overview の Markdown が遅延読み込みされた後に、実際の見出しを確認する。
+    for (
+      let attempt = 0;
+      attempt < 100 && !first.querySelector(".local-pr-description h3");
+      attempt += 1
+    ) {
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    assert.equal(reads, 2);
+    const repoFilter = first.querySelector<HTMLSelectElement>(
+      "select[aria-label='Repository']",
+    );
+    assert.equal(repoFilter?.options[1]?.textContent, "repo");
+    assert.equal(repoFilter?.options[1]?.value, detail.repositoryId);
+    assert.equal(
+      first.querySelector(".local-pr-pr-meta .local-pr-status")?.textContent,
+      "Open",
+    );
+    assert.equal(
+      first.querySelector("[title='refs/heads/my-feature → refs/heads/main']")
+        ?.textContent,
+      "my-feature → main",
+    );
+    assert.equal(
+      first.querySelector(".local-pr-description h3")?.textContent,
+      "Review notes",
+    );
+    assert.equal(
+      first.querySelector(".local-pr-description strong")?.textContent,
+      "lowercase USER text",
+    );
+    assert.match(first.textContent ?? "", /lowercase USER text/);
+    const splitter = first.querySelector<HTMLButtonElement>(
+      "button[aria-label='Collapse Pull Request List']",
+    );
+    assert.ok(splitter);
+    assert.equal(splitter.getAttribute("aria-expanded"), "true");
+    await act(async () => splitter.click());
+    assert.equal(splitter.getAttribute("aria-expanded"), "false");
+    assert.equal(
+      splitter.getAttribute("aria-label"),
+      "Expand Pull Request List",
+    );
+    assert.equal(
+      first.querySelector<HTMLElement>("#local-pr-list")?.hidden,
+      true,
+    );
+    assert.match(
+      first.querySelector("main")?.textContent ?? "",
+      /lowercase USER text/,
+    );
+    await act(async () => splitter.click());
+    assert.equal(
+      first.querySelector<HTMLElement>("#local-pr-list")?.hidden,
+      false,
+    );
+    assert.equal(
+      first.querySelector(".local-pr-list-item[aria-current='true'] strong")
+        ?.textContent,
+      "Review me",
+    );
+    /** 最初のウィンドウの、表示名が合うボタンを取得する。 */
+    const button = (name: string) => {
+      const found = Array.from(first.querySelectorAll("button")).find(
+        (item) =>
+          (item.getAttribute("aria-label") ?? item.textContent?.trim()) ===
+          name,
+      );
+      assert.ok(found, name);
+      return found;
+    };
+    await act(async () => {
+      button("Changes").click();
+    });
+    assert.match(first.textContent ?? "", /src\/my-file\.ts\s*Modified/);
+    await act(async () => button("Comment on File").click());
+    assert.deepEqual(editors[0], {
+      prId: detail.id,
+      version: 1,
+      anchor: {
+        mode: "full",
+        path: "src/my-file.ts",
+        side: "after",
+        startLine: null,
+        endLine: null,
+      },
+    });
+    assert.equal(first.querySelector("textarea"), null);
+    const filesSplitter = first.querySelector<HTMLButtonElement>(
+      "button[aria-label='Collapse Changed Files']",
+    );
+    assert.ok(filesSplitter);
+    await act(async () => filesSplitter.click());
+    assert.equal(
+      first.querySelector<HTMLElement>("#local-pr-changed-files")?.hidden,
+      true,
+    );
+    assert.equal(splitter.getAttribute("aria-expanded"), "true");
+    await act(async () => filesSplitter.click());
+    assert.equal(
+      first
+        .querySelector(".local-pr-file[aria-current='true']")
+        ?.getAttribute("title"),
+      "src/my-file.ts",
+    );
+    await act(async () => button("Split").click());
+    assert.equal(button("Split").getAttribute("aria-pressed"), "true");
+    assert.equal(button("Full Diff").getAttribute("aria-pressed"), "true");
+    await act(async () => button("Overview").click());
+    await act(async () => button("Comment").click());
+    assert.deepEqual(editors[1], { prId: detail.id, version: 1 });
+    await act(async () => button("Before Review").click());
+    await act(async () => button("After Review").click());
+    assert.deepEqual(
+      links,
+      detail.comments
+        .filter((comment) => comment.recipient && "target" in comment.recipient)
+        .map((comment) => ({ prId: detail.id, commentId: comment.id })),
+    );
+    const userReply = first.querySelector(
+      "#local-pr-comment-69e5c1a7-11b6-4cc8-9b12-458bf3aa2559 .local-pr-comment-route",
+    );
+    assert.equal(userReply?.textContent, "Review Agent→You");
+    assert.equal(userReply?.querySelector("button"), null);
+    const historicalReply = first.querySelector(
+      "#local-pr-comment-b223353a-63a0-4d68-802b-a57d12044f6e .local-pr-comment-route",
+    );
+    assert.ok(historicalReply);
+    assert.equal(historicalReply.textContent, "Historical Author");
+    fail = true;
+    await act(async () => {
+      listeners.forEach((listener) => listener());
+    });
+    assert.equal(reads, 4);
+    for (const container of [first, second]) {
+      assert.ok(
+        container.querySelector("h2")?.textContent?.includes("Review me"),
+      );
+      assert.ok(
+        container.querySelector("button[aria-label='Read Error Details']"),
+      );
+      assert.ok(container.querySelector("button[aria-label='Retry']"));
+    }
+    await act(async () =>
+      first
+        .querySelector<HTMLButtonElement>(
+          "button[aria-label='Read Error Details']",
+        )
+        ?.click(),
+    );
+    assert.match(
+      dom.window.document.querySelector("[role='dialog']")?.textContent ?? "",
+      /Read failed/,
+    );
+    await act(async () => {
+      dom.window.document.querySelector("[role='dialog']")?.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+        }),
+      );
+    });
+    assert.equal(dom.window.document.querySelector("[role='dialog']"), null);
+    assert.equal(
+      dom.window.document.activeElement?.getAttribute("aria-label"),
+      "Read Error Details",
+    );
+    fail = false;
+    const listReadsBeforeFocus = listReads;
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.window.Event("focus"));
+    });
+    assert.equal(reads, 6);
+    assert.equal(listReads, listReadsBeforeFocus);
+    assert.doesNotMatch(first.textContent ?? "", /Read failed/);
+    const reload = first.querySelector<HTMLButtonElement>(
+      "button[aria-label='Reload Pull Requests']",
+    );
+    assert.ok(reload);
+    await act(async () => {
+      reload.click();
+    });
+    assert.equal(reads, 7);
+
+    assert.equal(button("Approve").disabled, false);
+    await act(async () => button("Approve").click());
+    assert.equal(reads, 7);
+    assert.equal(button("Approve").disabled, false);
+    assert.doesNotMatch(first.textContent ?? "", /PR_APPROVAL_CANCELED/);
+    assert.ok(
+      ![...first.querySelectorAll("button")].some(
+        (item) => item.textContent?.trim() === "Merge",
+      ),
+    );
+    approvalFailure = "PR_APPROVAL_STALE";
+    await act(async () => button("Approve").click());
+    assert.match(first.textContent ?? "", /PR_APPROVAL_STALE/);
+    detail.approval = {
+      prId: detail.id,
+      version: 1,
+      headCommit: sha,
+      targetCommit: sha,
+      approvedAt: "2026-11-27T19:00:00.000Z",
+    };
+    detail.mergeAvailability = {
+      state: "conflict",
+      worktreePath: "C:/fixture/checkout",
+    };
+    await act(async () => listeners.forEach((listener) => listener()));
+    assert.equal(button("Merge").disabled, true);
+    assert.match(
+      first.textContent ?? "",
+      /Unresolved Conflicts.*Resolve or Abort in Git/,
+    );
+    assert.ok(first.querySelector("button[aria-label='Target Worktree']"));
+    detail.mergeAvailability = {
+      state: "unavailable",
+      worktreePath: "C:/fixture/checkout",
+    };
+    await act(async () => listeners.forEach((listener) => listener()));
+    assert.equal(button("Merge").disabled, true);
+    assert.match(
+      first.textContent ?? "",
+      /Git Status Unavailable.*Run git status/,
+    );
+    assert.equal(button("Refresh Git Status").disabled, false);
+    detail.mergeAvailability = undefined;
+    await act(async () => listeners.forEach((listener) => listener()));
+    assert.equal(button("Merge").disabled, true);
+    assert.match(first.textContent ?? "", /Git Status Unavailable/);
+    detail.mergeAvailability = { state: "ready" };
+    await act(async () => button("Refresh Git Status").click());
+    assert.equal(button("Merge").disabled, false);
+    const merge = button("Merge");
+    await act(async () => merge.click());
+    assert.equal(merge.getAttribute("aria-busy"), "true");
+    assert.ok(merge.disabled);
+    assert.ok(merge.querySelector(".button-content-spinner"));
+    assert.ok(finishMerge);
+    await act(async () => finishMerge?.());
+    assert.equal(merge.getAttribute("aria-busy"), "false");
+    assert.deepEqual(merges, [{ prId: detail.id, version: 1 }]);
+    assert.doesNotMatch(first.textContent ?? "", /Confirm Merge/);
+    detail.currentTargetCommit = "c".repeat(40);
+    await act(async () => listeners.forEach((listener) => listener(detail.id)));
+    assert.match(first.textContent ?? "", /Target Branch Has Changed/);
+    assert.ok(
+      !Array.from(first.querySelectorAll("button")).some(
+        (item) =>
+          ["Approve", "Merge", "Submit New Changes"].includes(
+            item.textContent?.trim() ?? "",
+          ) && !item.disabled,
+      ),
+    );
+    assert.equal(button("Resubmit Reviewed Changes").disabled, false);
+    await act(async () => button("Resubmit Reviewed Changes").click());
+    await act(async () => button("Resubmit").click());
+    sourceCommit = "d".repeat(40);
+    await act(async () => listeners.forEach((listener) => listener()));
+    await act(async () => button("Changes").click());
+    await act(async () => button("Submit New Changes").click());
+    await act(async () => button("Resubmit").click());
+    assert.deepEqual(submissions, [
+      {
+        prId: detail.id,
+        expectedVersion: 1,
+        headCommit: sha,
+        expectedTargetCommit: detail.currentTargetCommit,
+      },
+      {
+        prId: detail.id,
+        expectedVersion: 1,
+        headCommit: sourceCommit,
+        expectedTargetCommit: detail.currentTargetCommit,
+      },
+    ]);
+    detail.currentTargetCommit = sha;
+    await act(async () => listeners.forEach((listener) => listener(detail.id)));
+    assert.equal(button("Merge").disabled, false);
+    await act(async () => button("Submit New Changes").click());
+    detail.currentTargetCommit = null;
+    await act(async () => button("Resubmit").click());
+    await act(async () => button("Cancel").click());
+    assert.match(first.textContent ?? "", /Current Target Unavailable/);
+    assert.equal(button("Refresh Git Status").disabled, false);
+    detail.state = "merged";
+    detail.currentTargetCommit = detail.mergedCommit = "b".repeat(40);
+    await act(async () => {
+      listeners.forEach((listener) => listener());
+    });
+    assert.match(first.textContent ?? "", /Merged/);
+    assert.doesNotMatch(first.textContent ?? "", /Target Branch Has Changed/);
+    await act(async () => button("New PR").click());
+    const attach = first.querySelector<HTMLButtonElement>(
+      "button[aria-label='Attach Files']",
+    );
+    assert.ok(attach);
+    const previousAnimationFrame = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = (callback) => {
+      callback(0);
+      return 0;
+    };
+    try {
+      await act(async () => attach.click());
+      assert.equal(picked, 1);
+      const value =
+        first.querySelector<HTMLTextAreaElement>(
+          "textarea[aria-labelledby='local-pr-description-label']",
+        )?.value ?? "";
+      assert.match(value, /!\[review\.png\]\(C:\/fixture\/review\.png\)/);
+      assert.match(value, /\[notes\.txt\]\(C:\/fixture\/notes\.txt\)/);
+      const field = first.querySelector<HTMLTextAreaElement>(
+        "textarea[aria-labelledby='local-pr-description-label']",
+      );
+      assert.ok(field);
+      const paste = new dom.window.Event("paste", {
+        bubbles: true,
+        cancelable: true,
+      });
+      Object.defineProperty(paste, "clipboardData", {
+        value: {
+          files: [
+            {
+              type: "image/png",
+              /** 貼り付けられた画像ファイルから取得する固定のバイト列。 */
+              arrayBuffer: async () => new Uint8Array([1, 2]).buffer,
+            },
+          ],
+        },
+      });
+      await act(async () => field.dispatchEvent(paste));
+      assert.equal(pasted, 1);
+      assert.match(field.value, /!\[pasted\.png\]\(C:\/fixture\/pasted\.png\)/);
+      await act(async () => button("Preview").click());
+      const link = first.querySelector<HTMLAnchorElement>(
+        "a[href='C:/fixture/notes.txt']",
+      );
+      assert.ok(link);
+      await act(async () => link.click());
+      assert.deepEqual(opened, ["C:/fixture/notes.txt"]);
+    } finally {
+      globalThis.requestAnimationFrame = previousAnimationFrame;
+    }
+
+    const another = {
+      ...detail,
+      id: "d57c676d-b91f-4104-b48b-d0e3d923e61e",
+      title: "Merged in another repository",
+      repositoryId: "C:/fixture/other/.git",
+    };
+    entries.push(another, {
+      ...another,
+      id: "17061653-1981-4fa6-8cec-7286a94cddcf",
+      title: "Closed in another repository",
+      state: "closed",
+    });
+    await act(async () => listeners.forEach((listener) => listener()));
+    const statusFilter = first.querySelector<HTMLSelectElement>(
+      "select[aria-label='Pull Request Status']",
+    );
+    assert.ok(repoFilter && statusFilter);
+    await act(async () => {
+      repoFilter.value = another.repositoryId;
+      repoFilter.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+      statusFilter.value = "merged";
+      statusFilter.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    const matches = first.querySelectorAll<HTMLButtonElement>(
+      ".local-pr-list-item",
+    );
+    assert.equal(matches.length, 1);
+    await act(async () => matches[0].click());
+    assert.equal(
+      first.querySelector(".local-pr-id code")?.textContent,
+      another.id,
+    );
+
+    detail.state = "open";
+    detail.latestVersion = 2;
+    detail.versions.push({ ...detail.versions[0], version: 2 });
+    await act(async () =>
+      openListeners.forEach((listener) => listener(detail.id)),
+    );
+    const versions = first.querySelector<HTMLSelectElement>(
+      "select[aria-label='Version']",
+    );
+    assert.ok(versions);
+    await act(async () => {
+      versions.value = "1";
+      versions.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(versions.value, "1");
+    await act(async () =>
+      openListeners.forEach((listener) => listener(detail.id)),
+    );
+    assert.equal(versions.value, "2");
+
+    await act(async () => button("Edit Description").click());
+    const animationFrame = globalThis.requestAnimationFrame;
+    globalThis.requestAnimationFrame = () => 0;
+    try {
+      await act(async () => button("Attach Files").click());
+    } finally {
+      globalThis.requestAnimationFrame = animationFrame;
+    }
+    await act(async () =>
+      openListeners.forEach((listener) => listener(another.id)),
+    );
+    assert.match(
+      first.querySelector<HTMLTextAreaElement>("dialog textarea")?.value ?? "",
+      /!\[review\.png\]\(C:\/fixture\/review\.png\)/,
+    );
+    fail = true;
+    await act(async () => listeners.forEach((listener) => listener()));
+    assert.equal(button("Save").disabled, true);
+    assert.equal(button("Cancel").disabled, false);
+    fail = false;
+    await act(async () => button("Cancel").click());
+    assert.equal(first.querySelector("dialog[open]"), null);
+    assert.equal(
+      first.querySelector(".local-pr-id code")?.textContent,
+      another.id,
+    );
+  } finally {
+    await act(async () => roots.forEach((root) => root.unmount()));
+    await vite.close();
+    intersection.restore();
+    dom.window.close();
+    Object.assign(globalThis, previous);
+  }
+});

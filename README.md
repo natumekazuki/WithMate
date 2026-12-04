@@ -1,21 +1,22 @@
 # WithMate
 
-WithMateは、Codex、GitHub Copilot、Claude Agent、OpenCodeのcoding agentを、キャラクターと一緒に使うElectronデスクトップアプリです。ワークスペースを選んでセッションを開始し、チャット、コマンド実行の確認、ファイル参照、差分確認までを一つのアプリで扱います。
+WithMateは、Codex、GitHub Copilot、Claude Agent、OpenCode、Antigravityのcoding agentを、キャラクターと一緒に使うElectronデスクトップアプリです。ワークスペースを選んでセッションを開始し、チャット、コマンド実行の確認、ファイル参照、差分確認までを一つのアプリで扱います。
 
 対応runtimeはElectronです。ブラウザー単体での利用はサポートしていません。
 
 ## 主な機能
 
-- Codex、GitHub Copilot、Claude Agent、OpenCodeを選んでセッションを作成・再開
+- 対応するcoding agentを選んでセッションを作成・再開
 - セッションごとのCharacter選択と、Character定義・icon・themeの編集
 - approval、sandbox、model、depthなど、providerが対応する実行オプションの変更
 - Markdown、添付ファイル、`@path`参照を使ったチャットと、コマンド・応答Detailsの確認
 - Workspace、Session Folder、Additional Directoryのファイル参照と、HTML・PDFなどのプレビュー
-- Codexの`visualize`で指定されたHTML／PDFのチャット内表示
+- 対応するProviderが指定したローカルHTML／PDFのチャット内表示（Codexの`visualize`を含む）
 - Gitの作業差分・commit履歴の確認と、Repository Glossaryの表示・検索
+- GitHubに送信せず、ローカルの[Pull Requests](docs/features/local-pull-requests.md)で提出・レビュー・CI・承認・merge
 - セッション、Character、SDKから取得したmodel候補などのローカル保存
 
-Codexが既定のproviderです。Claude AgentとOpenCodeはSettingsで有効化した場合に利用できます。providerごとの対応状況は[対応機能一覧](docs/design/coding-agent-capability-matrix.md)を参照してください。
+Codexが既定のproviderです。Claude Agent、OpenCode、AntigravityはSettingsで有効化した場合に利用できます。providerごとの対応状況は[対応機能一覧](docs/design/coding-agent-capability-matrix.md)を参照してください。
 
 Model候補とDepthは各providerのSDK／native一覧から取得します。SessionのModelを開くと検索でき、候補更新は現在の選択や実行中の設定を変更しません。詳細は[Provider Model Discovery](docs/design/model-catalog.md)を参照してください。
 
@@ -24,6 +25,12 @@ Settingsの各providerの`Models`でModelを無効化できます。OpenCodeはn
 Homeからセッションの作成・再開やCharacterの管理を行い、Session Windowで作業します。画面構成と操作は[Desktop UI](docs/design/desktop-ui.md)、機能別の使い方は[Feature Guides](docs/features/README.md)を参照してください。
 
 ## 利用上の注意
+
+### Antigravity
+
+公式の[Antigravity CLI](https://antigravity.google/docs/cli/acp/)を別途導入し、`agy acp --login`で利用者本人のGoogleアカウントへサインインしてください。WithMateはPATH上の`agy`、またはWindowsの既定のユーザー導入先を探します。アプリにはCLIを同梱しません。
+
+Settingsの`Coding Agent Providers`でAntigravityを有効にし、`Models`で取得状況を確認してください。WithMateは公式`agy acp`に接続し、個人Google AI契約を確認できない場合は実行を止めます。API keyや他のProviderへ切り替えません。Google AIクレジットの使用可否はAntigravity側の設定です。対応機能と制限は[対応機能一覧](docs/design/coding-agent-capability-matrix.md)を参照してください。
 
 ### OpenCode
 
@@ -68,16 +75,20 @@ Viteが`http://localhost:4173`で起動したら、別のターミナルでElect
 npm run electron:dev
 ```
 
-`electron:dev`はElectron main、Glossary／Session Graph／Session CLI、PDF readerをbuildしてから、開発用Electronを起動します。PDF readerの変更には専用buildが必要です。[開発時の更新方法](docs/design/window-architecture.md#pdf-readerの隔離境界)を参照してください。
+`electron:dev`はElectron main、Glossary／Session CLI、PDF readerをbuildしてから、開発用Electronを起動します。PDF readerの変更には専用buildが必要です。[開発時の更新方法](docs/design/window-architecture.md#pdf-readerの隔離境界)を参照してください。
 
 ## 開発と検証
 
-| コマンド | 内容 |
-| --- | --- |
-| `npm run typecheck` | production・開発script・testの型検査と依存境界のcheck |
-| `npm test` | test全体の実行 |
-| `npm run build` | renderer、PDF reader、Electron main、Glossary／Session Graph／Session CLIのbuild |
-| `npm run electron:start` | 本番向けbuildとローカル起動 |
+| コマンド                         | 内容                                                               |
+| -------------------------------- | ------------------------------------------------------------------ |
+| `npm run lint`                   | 作業ツリーのJS/TSをESLintで検査（JSDocの有無・本文・表記）         |
+| `npm run format -- <パス>`       | 指定した作業ファイルをPrettierで整形                               |
+| `npm run format:check -- <パス>` | 指定した作業ファイルの書式を検査                                   |
+| `npm run check:staged`           | コミット前の検査を手動実行（ステージ済みの書式・lint・対象テスト） |
+| `npm run typecheck`              | production・開発script・testの型検査と依存境界のcheck              |
+| `npm test`                       | test全体の実行                                                     |
+| `npm run build`                  | renderer、PDF reader、Electron main、Glossary／Session CLIのbuild  |
+| `npm run electron:start`         | 本番向けbuildとローカル起動                                        |
 
 Windowsで作業branchのsmoke・目視確認を行う場合は、インストール版とデータを分離する[visual check手順](docs/runbooks/development-workflow.md#分離したvisual-check)を使用してください。testの絞り込み、shard、PowerShellの引数指定などは[Development Workflowの検証手順](docs/runbooks/development-workflow.md#検証)を参照してください。
 
@@ -85,12 +96,12 @@ Windowsで作業branchのsmoke・目視確認を行う場合は、インスト�
 
 `electron-builder`で配布物を作成します。
 
-| コマンド | 配布物 |
-| --- | --- |
-| `npm run dist` | current platformの既定target |
-| `npm run dist:win` | Windows NSIS installer |
-| `npm run dist:mac` | macOS DMG |
-| `npm run dist:dir` | unpacked directory |
+| コマンド           | 配布物                       |
+| ------------------ | ---------------------------- |
+| `npm run dist`     | current platformの既定target |
+| `npm run dist:win` | Windows NSIS installer       |
+| `npm run dist:mac` | macOS DMG                    |
+| `npm run dist:dir` | unpacked directory           |
 
 macOS向けの実buildにはmacOS環境またはmacOS CI runnerが必要です。packagingの詳細は[Distribution Packaging](docs/design/distribution-packaging.md)を参照してください。
 
@@ -99,13 +110,15 @@ macOS向けの実buildにはmacOS環境またはmacOS CI runnerが必要です�
 - `src/`: React renderer、UI state
 - `src-shared/`: Main、preload、renderer、CLIで共有する契約・正規化・定数
 - `src-electron/`: Electron main、preload、IPC、永続化、provider連携
-- `src-cli/`: 配布物に含めるGlossary／Session Graph／Session CLIの入力ソース
+- `src-cli/`: 配布物に含めるGlossary／Session CLIの入力ソース
 - `scripts/`: build、生成、migration、検証用script
 - `tests/`: Node test runner用test
 - `docs/`: 機能ガイド、現行設計、運用手順、ADR、リリースノート
 - `build/`: icon、installer、CLIなどのpackaging入力
 
 ## 開発への参加
+
+開発用lintにはNode.js 22.18.0以降の22系、または24.11.0以降が必要です。毎回のコミット前に検査するには、[Git hookの有効化](docs/runbooks/development-workflow.md#git-hookの有効化)を参照してください。依存関係のインストールでは既存hookを変更しません。
 
 コード変更・検証・Git操作は[Development Workflow](docs/runbooks/development-workflow.md)に従ってください。課題・不具合・レビュー残件・作業計画はGitHub Issue／PR、対応予定はGitHub Milestoneで管理します。[課題の対応予定と完了運用](docs/runbooks/development-workflow.md#課題の対応予定とmilestone)を参照してください。
 

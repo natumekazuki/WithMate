@@ -8,6 +8,18 @@ WithMateのコード変更、検証、課題管理、Git操作の運用規則で
 - TypeScriptは`strict`、ES modules、`NodeNext`、React JSX runtimeの既存構成に合わせる。既存コードの2 spaces、double quotes、末尾セミコロンを基本とし、ファイル名はkebab-case、React componentは既存に合わせてPascalCaseを使う。
 - 共通処理は既存helperとservice層へ寄せ、無関係な整形・rename・refactorを混ぜない。生成物、ドキュメント、commitにsecret、token、個人環境の絶対pathを残さない。
 
+### ソースコメント
+
+保守するソースの説明は日本語で書きます。ライセンス・著作権表示、識別子、API名、JSDocタグ、コマンド例、compiler／bundler／lint指示、`@test-value`等の機械向けメタデータは意味と形式を維持します。生成物・同梱の外部コードは直接翻訳せず、必要なら管理している入力ソースを直します。テスト内の文字列やfixtureが再現する原文は翻訳対象にしません。
+
+- 名前付きの型・クラス・関数・メソッド、公開変数、関数値を持つ変数／プロパティには、宣言の直前に本文のある日本語のJSDoc（`/** … */`）を置きます。非公開の処理・メソッドも対象です。必要に応じて契約・前提・結果・副作用・エラーを記します。名前のない一般のコールバックにはJSDocを要求しません。
+- `node:test`の登録・suite・setup／teardownは登録する式文／return文の直前にJSDocを置きます。守る条件、期待する観測結果、検出したい故障を自然文で説明します。テスト名だけで代用せず、既存メタデータがある場合はその後ろに置きます。
+- 各分岐・ループ・例外処理の目的と、長い直線処理の段落の区切りを通常コメントで説明します。別スコープの説明や機械向けタグだけで代用しません。これらの位置・段落長はレビューで確認し、lintでは判定しません。
+
+JS/TS系（JSX、TSX、MJS/CJS、MTS/CTSを含む）はESLintとBabelのESLint parserで構文解析し、`eslint-plugin-jsdoc`の既成ルールで対象宣言とJSDocの有無、空でない本文、日本語の文字を確認します。テストは `tests/**/*.test.ts(x)` の `test`／`it`／`describe` 等と `test.only`／`t.test` 等の設定済み構文を検査します。importの束縛・任意の別名は追跡しないため、設定にない呼び方はレビューで確認します。生成ディレクトリとSession／Glossary CLI同梱物2ファイルは対象外です。他形式のコメント、意味・根拠、説明の十分さはレビューで確認します。
+
+`npm run lint` は対象全体を抑制なしで検査します。日本語の説明が足りない場合は対象の実装・契約に沿って補い、ESLintの一括抑制ファイルや個別の無効化コメントで違反を回避しないでください。
+
 ## 実装境界
 
 Main、preload、renderer、CLIの境界をまたぐ型・定数・正規化処理は、`src-shared/`のIPC、session、settings、characterなどのdomainを正本とします。利用側は必要なdomainから直接importし、共有層へReact・DOM・Electron・filesystem・DBの実装を持ち込みません。
@@ -77,11 +89,11 @@ Windowsで作業branchのsmoke / 目視確認を行う場合は、対象Worktree
 
 このスクリプトは`%APPDATA%\WithMate-visual-check`を使用します。安全に識別できる既存のvisual check processがある場合は差し替えますが、インストール版WithMateは停止しません。データの扱いは`-DataMode`で選択します。
 
-| モード | データの扱い |
-| --- | --- |
+| モード          | データの扱い                                                                                                                                                                                |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Reuse`（既定） | 検証用ディレクトリを再コピーせず、そのデータで起動します。対象ディレクトリがなければ停止し、`Fresh`または`Copy`を案内します。必要なマイグレーション・初期化は通常のアプリ起動処理が行います |
-| `Fresh` | 検証用ディレクトリが不存在または空の場合だけ、コピー元のデータを持ち込まず初期状態で起動します。隠しファイルを含めて何か残っている場合は、削除・上書きせず停止します |
-| `Copy` | `%APPDATA%\WithMate`をコピー元として、検証用データを再作成します。通常ファイルをコピーし、SQLiteはbackup APIで整合したsnapshotを作成します。コピー元は変更しません |
+| `Fresh`         | 検証用ディレクトリが不存在または空の場合だけ、コピー元のデータを持ち込まず初期状態で起動します。隠しファイルを含めて何か残っている場合は、削除・上書きせず停止します                        |
+| `Copy`          | `%APPDATA%\WithMate`をコピー元として、検証用データを再作成します。通常ファイルをコピーし、SQLiteはbackup APIで整合したsnapshotを作成します。コピー元は変更しません                          |
 
 `Fresh`と`Reuse`にはコピー元の`%APPDATA%\WithMate`は不要です。`Fresh`で既存データがある場合や、`Copy`で検証用データを残したい場合は、必要なデータを事前に退避してください。自動退避や強制削除のオプションはありません。`Reuse`でもマイグレーション等による検証用データの更新は発生します。
 
@@ -91,7 +103,7 @@ agentが実行する場合は、選択モード、プロセスの差し替え、
 
 ブラウザー用の検証手段で実rendererを確認する場合は、`-RemoteDebuggingPort 0`を明示すると分離アプリだけにloopback用のdebug portを開きます。portは検証用user dataの`DevToolsActivePort`から確認できます。通常の起動ではこの指定を付けません。検証後はdebug port付きのプロセスを終了し、継続利用用には指定なしで起動し直します。
 
-撮影は、そのdebug接続で対象rendererのタブを選び、ブラウザー用のスクリーンショット機能でPNGへ保存します。対象の画面・viewport・選択状態を記録し、保存した画像を開いて内容を確認します。Session GraphはSession headerの`Graph`からAll TopicsのTopicカードへ進み、ダブルクリックまたは展開アイコン（▸）で対象Topicのrecord図を展開します。帯の縮小アイコン（▾）または見出しのダブルクリックで縮小し、他のTopicの状態を保つことも確認します。nodeを選ぶと一件の本文、帯の外向きbuttonまたはselectorでTopic単独の図を開きます。検証用のTopic／record／relationには現行のSession Graph操作を使い、古い未解決・完了した結論・空Topic・複数担当等、変更が影響する状態を分離したデータで再現します。
+撮影は、そのdebug接続で対象rendererのタブを選び、ブラウザー用のスクリーンショット機能でPNGへ保存します。対象の画面・viewport・選択状態を記録し、保存した画像を開いて内容を確認します。
 
 非表示のブラウザーでproduction componentを確認するfixtureは作業SessionFolderに置き、実データや認証・認可の迂回に依存させません。APIを置き換えた箇所は確認結果へ明記し、実IPC／storageの確認と区別します。画像もSessionFolderに保存し、機密情報がないことを確かめて返答へ埋め込みます。可視Windowやデスクトップ操作が必要な場合は、agentの操作許可を別途確認してください。
 
@@ -126,3 +138,19 @@ Milestoneは予定であり、実装・レビュー・対象ブランチへの�
 - commitは一つの論理変更単位を基本とし、messageはConventional Commits形式を使う。commit前に`git status --short`を確認し、ユーザー由来の無関係な変更を混ぜない。
 - `AGENTS.md`はユーザーが明示するまでcommitしない。pushはユーザーが明示した場合だけ実行する。
 - 通常の実装commitをリリースとみなさず、リリース規則だけでtag付与、push、外部公開を許可されたと解釈しない。releaseの保存・参照・互換性境界は[Release Notes](../releases/README.md)を参照する。
+
+### Git hookの有効化
+
+Node.jsとGit（WindowsではGit for Windows）をPATHに置き、`npm ci`で依存を準備してください。リポジトリの `.githooks/pre-commit` は自動登録されません。
+
+1. `git config --show-origin --get core.hooksPath` で設定を確認します。未設定の場合も、`git rev-parse --git-path hooks` のディレクトリに有効なhookがないか確認します（`*.sample`は対象外）。
+2. **単独cloneで既存hook／hook pathがない場合**は、リポジトリrootで `git config --local core.hooksPath .githooks` を実行すると、以後のコミットで自動実行します。既存hookがあれば上書きせず、既存のhook管理方法で `npm run check:staged` を組み込み、非ゼロ終了をコミットに返してください。
+3. **linked worktree**の `--local` 設定はほかのworktreeと共有されます。すでにworktree固有の設定を利用できる場合のみ、既存hookを確認して `git config --worktree core.hooksPath .githooks` を選べます。共有設定を変えない場合は `npm run check:staged` を手動実行するか、既存hookがないことを確かめて `git -c core.hooksPath=.githooks commit ...` でその1回だけ有効にします。
+
+hookと `npm run check:staged` はGitの空白／衝突マーカー検査に続いて、Git標準の `checkout-index` でステージ済みtreeを一時展開します。追加・変更・rename後のファイルを、[PrettierのCLI](https://prettier.io/docs/cli)の `--check` で検査します。Markdownも対象です。未対応形式と `.prettierignore` に記載した生成物は除きます。適用する設定は `.prettierrc.json` を正本とし、埋め込み文字列の整形は行いません。書式に違反したら作業側で `npm run format -- <パス>` を実行し、整形差分を確認して必要な箇所をステージし直してください。
+
+書式を通過すると、同じ一時展開先で `npm run lint`、配布設定とGlossary CLIの生成物一致、および変更された `tests/**/*.test.ts(x)` を実行します。先行する検査に失敗した場合は次へ進みません。対象が100ファイルを超える場合は通常の全testを実行します。生成CLIは `npm run build:cli` で入力ソースと同期し、出力もステージしてください。
+
+stashや作業ファイルの上書きは行いません。起動用のhookと接続スクリプトは作業ツリーから読み、実際のlint設定・ソース・テストはindexから展開したものを使用します。インストール済みの `node_modules` は再利用するので、package manifestやlockfileを変えた場合は対象に合う依存を先にインストールしてください。検証中にindexが変わった場合は再実行を要求します。
+
+空の差分では対象なしと表示します。Markdownだけの変更では書式検査まで実行します。この書式検査は変更ファイルに適用し、未変更のファイルは整形しません。GitHub CIも統合候補に同じ `npm run lint` を実行し、型・依存境界とテスト全体を検査します。
