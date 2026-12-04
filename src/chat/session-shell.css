@@ -640,6 +640,7 @@
   top: 100%;
   right: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.25rem;
   width: max-content;
   min-width: 12rem;
@@ -654,8 +655,8 @@
 }
 
 .managed-subagent-list > button {
-  display: flex;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
   gap: 0.75rem;
   text-align: left;
 }
