@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import type { LiveSessionRunStatus } from "../../src-shared/session/live-session-run-status.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import { BackNavigationButton } from "../ui/back-navigation-button.js";
 
@@ -24,31 +25,65 @@ export function ManagedSubagentSwitcher({
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const viewingChild = child !== null;
+  const listVisible = open && !viewingChild;
   const restoreCallerFocus = useRef(false);
   const parentId =
     caller.kind === "main" ? caller.sessionId : caller.mainSessionId;
   useEffect(() => {
-    if (!open) return;
+    if (!listVisible) return;
     let active = true;
-    setError("");
-    void api.listAuxiliarySessions(parentId, caller).then(
-      (rows) => {
-        if (active) setItems(rows);
-      },
-      (reason: unknown) => {
-        if (active)
-          setError(reason instanceof Error ? reason.message : String(reason));
+    let readRevision = 0;
+    const statuses = new Map<string, LiveSessionRunStatus | null>();
+    /** 一覧取得中に届いた入力待ちの状態も反映する。 */
+    const applyStatus = (item: AuxiliarySessionSummary) => {
+      if (!statuses.has(item.id)) return item;
+      const approvalPending = !!statuses.get(item.id)?.approvalPending;
+      return !!item.approvalPending === approvalPending
+        ? item
+        : { ...item, approvalPending };
+    };
+    /** 呼出元の保存された子を再取得する。 */
+    const refresh = () => {
+      const read = ++readRevision;
+      setError("");
+      void api.listAuxiliarySessions(parentId, caller).then(
+        (rows) => {
+          if (active && read === readRevision) setItems(rows.map(applyStatus));
+        },
+        (reason: unknown) => {
+          if (active && read === readRevision)
+            setError(reason instanceof Error ? reason.message : String(reason));
+        },
+      );
+    };
+    refresh();
+    const unsubscribe = api.subscribeSessionInvalidation((event) => {
+      if (event.scope === "all" || event.sessionIds.includes(parentId)) {
+        refresh();
+      }
+    });
+    const unsubscribeStatus = api.subscribeLiveSessionRunStatus(
+      (id, status) => {
+        statuses.set(id, status);
+        setItems((current) =>
+          current?.some((item) => item.id === id)
+            ? current.map(applyStatus)
+            : current,
+        );
       },
     );
     return () => {
       active = false;
+      unsubscribe();
+      unsubscribeStatus();
     };
-  }, [api, caller, open, parentId, revision]);
+  }, [api, caller, listVisible, parentId, revision]);
   useEffect(() => {
-    if (open) panel.current?.focus();
-  }, [open]);
+    if (listVisible) panel.current?.focus();
+  }, [listVisible]);
   useLayoutEffect(() => {
     if (viewingChild || restoreCallerFocus.current) button.current?.focus();
+    if (viewingChild) setOpen(false);
     restoreCallerFocus.current = false;
   }, [viewingChild]);
   /** この列で戻る操作をしたときだけ、一覧の入口へフォーカスを戻す。 */
@@ -103,7 +138,7 @@ export function ManagedSubagentSwitcher({
           </svg>
         </button>
       )}
-      {open && !child ? (
+      {listVisible ? (
         <div className="managed-subagent-list" ref={panel} tabIndex={-1}>
           {error ? (
             <>

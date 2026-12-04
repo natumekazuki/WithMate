@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
+import type { SentDelivery } from "../../src/chat/conversation/use-sent-deliveries.js";
 import { createPendingLiveSessionRunState } from "../../src/chat/runtime/session-live-run-state.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import { getSessionIncarnationId } from "../../src-shared/session/session-state.js";
+import { sentInstructionReaderFixture } from "../renderer/sent-instruction-reader-fixture.js";
 import {
   createSessionWindowDom,
   loadBenchmarkWindowApi,
@@ -22,9 +24,20 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     /** DOM fixture では表示領域のサイズを計測しない。 */
     value() {},
   });
+  Object.defineProperties(dom.window.HTMLElement.prototype, {
+    offsetHeight: { /** DOM fixture の表示高を固定する。 */ get: () => 720 },
+    clientHeight: {
+      /** DOM fixture の履歴の表示範囲を固定する。 */ get: () => 720,
+    },
+  });
   const api = loadBenchmarkWindowApi(["--benchmark-auxiliary-count=2"]);
   const main = (await api.getSession("benchmark-main"))!;
   main.incarnationId = "benchmark-main-incarnation";
+  main.messages = [
+    { role: "user", text: "Give the child a task.", historyIndex: 0 },
+    { role: "assistant", text: "The task was sent.", historyIndex: 1 },
+  ];
+  main.messageCount = main.messages.length;
   const list = api.listAuxiliarySessions;
   const get = api.getAuxiliarySession;
   const [manual] = await list("benchmark-main");
@@ -35,30 +48,92 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     title: "Auxiliary's child",
     runState: "running" as const,
   };
+  const delivery: SentDelivery = {
+    receiptId: "main-child-initial",
+    sequence: 1,
+    sourceTurnId: "main-turn",
+    sourceMessageSeq: 1,
+    target: {
+      kind: "auxiliary",
+      sessionId: mainChild.id,
+      incarnationId: mainChild.createdAt,
+      mainSessionId: main.id,
+      mainIncarnationId: main.incarnationId,
+    },
+    text: "A task sent to the child.",
+    state: "completed",
+    origin: {
+      kind: "session",
+      actorKind: "main",
+      actorSessionId: main.id,
+      actorIncarnationId: main.incarnationId,
+      operation: "send",
+      targetSessionId: mainChild.id,
+      targetIncarnationId: mainChild.createdAt,
+      targetSnapshot: {
+        sessionTitle: mainChild.title,
+        character: { id: "child", name: "Child", iconPath: "" },
+      },
+    },
+  };
+  let mainChildCreated = false;
+  let failAuxiliaryChildRead = true;
+  const invalidationListeners = new Set<
+    Parameters<WithMateWindowApi["subscribeSessionInvalidation"]>[0]
+  >();
+  const statusListeners = new Set<
+    Parameters<WithMateWindowApi["subscribeLiveSessionRunStatus"]>[0]
+  >();
+  api.subscribeSessionInvalidation = (listener) => {
+    invalidationListeners.add(listener);
+    return () => invalidationListeners.delete(listener);
+  };
+  api.subscribeLiveSessionRunStatus = (listener) => {
+    statusListeners.add(listener);
+    return () => statusListeners.delete(listener);
+  };
   /** Main に ALL と初期会話を表示し、履歴選択が戻ることを確認する。 */
-  api.readSessionExecution = (async (_id: string, operation: string) =>
+  api.readSessionExecution = (async (
+    _id: string,
+    operation: string,
+    request: unknown,
+  ) =>
     operation === "read_conversation_threads"
-      ? { ok: true, initialMessageIndexes: [], children: [] }
-      : {
+      ? { ok: true, initialMessageIndexes: [0, 1], children: [] }
+      : (sentInstructionReaderFixture([delivery], operation, request) ?? {
           ok: false,
           message: "No saved execution",
-        }) as WithMateWindowApi["readSessionExecution"];
+        })) as WithMateWindowApi["readSessionExecution"];
   api.getConversationPage = async (id) => ({
     sessionId: id,
     incarnationId:
       id === main.id ? getSessionIncarnationId(main) : manual.createdAt,
-    messages: [],
+    messages: id === main.id ? main.messages : [],
     startIndex: 0,
-    totalCount: 0,
+    totalCount: id === main.id ? main.messages.length : 0,
   });
+  const windowsOpened: Parameters<WithMateWindowApi["openSession"]>[] = [];
+  api.openSession = async (...args) => {
+    windowsOpened.push(args);
+  };
   api.listAuxiliarySessions = async (id, caller) =>
     caller
-      ? [caller.kind === "main" ? mainChild : auxChild]
+      ? caller.kind === "auxiliary"
+        ? [auxChild]
+        : mainChildCreated
+          ? [mainChild]
+          : []
       : (await list(id)).map((entry) => ({ ...entry, preview: entry.title }));
   api.getAuxiliarySession = async (id) => {
+    if (id === auxChild.id && failAuxiliaryChildRead) {
+      failAuxiliaryChildRead = false;
+      throw new Error("Child history read failed");
+    }
     const child = [mainChild, auxChild].find((entry) => entry.id === id);
     const original = await get(child ? manual.id : id);
-    return child && original ? { ...original, ...child } : original;
+    return child && original
+      ? { ...original, ...child, messageCount: 0 }
+      : original;
   };
   api.getLiveSessionRun = async (id) =>
     id === auxChild.id
@@ -124,6 +199,32 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
         message.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
       });
       await click(find<HTMLButtonElement>('[aria-label="Subagents"]', header));
+      if (caller === "Main") {
+        assert.match(
+          find(".managed-subagent-list", header).textContent!,
+          /No Subagents/,
+        );
+        await act(async () => {
+          mainChildCreated = true;
+          for (const listener of invalidationListeners) {
+            listener({ scope: "ids", sessionIds: [main.id] });
+          }
+        });
+      } else {
+        assert.equal(
+          find(".managed-subagent-list small", header).textContent,
+          "Running",
+        );
+        await act(async () => {
+          for (const listener of statusListeners) {
+            listener(child.id, { runState: "running", approvalPending: true });
+          }
+        });
+        assert.equal(
+          find(".managed-subagent-list small", header).textContent,
+          "Needs Input",
+        );
+      }
       await click(
         find<HTMLButtonElement>(".managed-subagent-list > button", header),
       );
@@ -149,6 +250,10 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
         find<HTMLButtonElement>(".composer-send-control button").disabled,
         true,
       );
+      assert.equal(
+        document.querySelector('.composer-settings [aria-label="Model"]'),
+        null,
+      );
       if (caller === "Main") {
         await act(async () =>
           back.dispatchEvent(
@@ -159,6 +264,16 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
           ),
         );
       } else {
+        const historyError = find(".conversation-page-feedback");
+        assert.equal(
+          find('[role="alert"]', historyError).textContent,
+          "Child history read failed",
+        );
+        await click(find<HTMLButtonElement>("button", historyError));
+        assert.equal(
+          document.querySelector(".conversation-page-feedback"),
+          null,
+        );
         await click(
           find<HTMLButtonElement>(".session-action-dock-cancel-slot button"),
         );
@@ -174,11 +289,27 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
         draft,
       );
       assert.equal(target.getAttribute("aria-pressed"), "true");
+      assert.ok(
+        document.querySelector('.composer-settings [aria-label="Model"]'),
+      );
       assert.equal(
         document.activeElement,
         find('[aria-label="Subagents"]', header),
       );
     }
+    const opposite = find('[aria-label="Auxiliary conversation"]');
+    const link = find<HTMLButtonElement>(
+      `[aria-label="Open Recipient: ${mainChild.title}"]`,
+    );
+    await click(link);
+    assert.equal(
+      find("h2.managed-subagent-title").textContent,
+      mainChild.title,
+    );
+    assert.equal(find('[aria-label="Auxiliary conversation"]'), opposite);
+    assert.deepEqual(windowsOpened, []);
+    await click(find<HTMLButtonElement>('[aria-label="Back to Caller"]'));
+    assert.equal(find('[aria-label="Auxiliary conversation"]'), opposite);
   } finally {
     await act(async () => root.unmount());
     closeDom();

@@ -1151,7 +1151,6 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
       pathToClaudeCodeExecutable: resolveClaudeBinaryPath(),
       env: mergeDefinedProviderEnv(process.env, {
         ...buildProviderAgentRuntimeBindingEnv(input.agentRuntimeBinding),
-        CLAUDE_CODE_DISABLE_WORKFLOWS: "1",
         CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1",
         CLAUDE_CODE_BG_TASKS_REPORT_RUNNING: "1",
       }),
@@ -1160,7 +1159,6 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
         ? { effort: selection.resolvedReasoningEffort as Options["effort"] }
         : {}),
       permissionMode,
-      disallowedTools: ["Agent"],
       allowDangerouslySkipPermissions:
         input.executionOptions.approvalMode === "never",
       settings: { fastMode: input.executionOptions.codexSpeed === "fast" },

@@ -62,6 +62,7 @@ import {
   type SessionTurnQueueCapturedInput,
 } from "../../src-shared/session/session-turn-queue.js";
 import {
+  ManagedSubagentRequestResolvedError,
   QueuedInputPreDispatchError,
   QueuedInputRuntimeRecoveryError,
   type SessionTurnQueueDispatchControl,
@@ -742,6 +743,7 @@ type QueuedTurnContext = {
     turnId: string;
     userMessageSeq: number;
   }) => Promise<void>;
+  isManagedRequestPending?: () => boolean;
   startIssued?: boolean;
   outcome?: SessionTurnQueueDispatchResult;
 };
@@ -1259,6 +1261,7 @@ export class SessionRuntimeService {
   steerQueuedSessionTurn(
     receipt: SessionTurnQueueReceipt,
     expectedTurnId: string,
+    isManagedRequestPending?: () => boolean,
   ): Promise<SteerSessionTurnResult> {
     if (!receipt.dispatched)
       return Promise.reject(
@@ -1268,6 +1271,17 @@ export class SessionRuntimeService {
       receipt.sessionId,
       { expectedTurnId, userMessage: receipt.dispatched.request.userMessage },
       receipt,
+      undefined,
+      undefined,
+      undefined,
+      isManagedRequestPending
+        ? () => {
+            if (!isManagedRequestPending())
+              throw new ManagedSubagentRequestResolvedError(
+                "The input request no longer exists.",
+              );
+          }
+        : undefined,
     );
   }
 
@@ -1301,6 +1315,7 @@ export class SessionRuntimeService {
         settings,
         source.provider,
         session.provider,
+        ...(source.batchProviders ?? []),
       );
     if (captured.attachments.length) {
       if (!this.deps.assertCapturedComposerAttachmentsAvailable)
@@ -1555,6 +1570,9 @@ export class SessionRuntimeService {
               settings,
               sourceProvider,
               session.provider,
+              ...(source?.kind === "agent"
+                ? (source.batchProviders ?? [])
+                : []),
             );
         }
         assertActiveTurn();
@@ -1741,6 +1759,7 @@ export class SessionRuntimeService {
     receipt: SessionTurnQueueReceipt,
     onStarted: QueuedTurnContext["onStarted"],
     control?: SessionTurnQueueDispatchControl,
+    isManagedRequestPending?: () => boolean,
   ): Promise<SessionTurnQueueDispatchResult> {
     if (!receipt.dispatched)
       throw new Error(
@@ -1750,6 +1769,7 @@ export class SessionRuntimeService {
       receipt,
       input: receipt.dispatched,
       onStarted,
+      isManagedRequestPending,
     };
     const controller = new AbortController();
     if (
@@ -2161,6 +2181,7 @@ export class SessionRuntimeService {
           currentSettings,
           source.provider,
           session.provider,
+          ...(source.batchProviders ?? []),
         );
       } else if (
         source.kind === "direct" &&
@@ -2181,6 +2202,10 @@ export class SessionRuntimeService {
       throw error;
     }
     throwIfRunCanceled(runAbortController.signal, queued);
+    if (queued?.isManagedRequestPending?.() === false)
+      throw new QueuedTurnPreStartCanceledError(
+        "The input request no longer exists.",
+      );
     const currentTimestampLabel =
       this.deps.currentTimestampLabel ?? defaultCurrentTimestampLabel;
 

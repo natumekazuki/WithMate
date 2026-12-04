@@ -37,6 +37,8 @@ import { getQueuedSourceWaitState } from "./queued-source-wait.js";
 export type TurnInputReadContext = {
   ownerSessionId: string;
   target: SessionTarget;
+  /** 現在の列が管理下の子を開いた場合だけ、通常の Session 移動を置き換える。 */
+  openManagedRecipient?: (target: SessionTarget) => Promise<boolean>;
 };
 /** 詳細欄で実行設定や入力の受付状態を確認するための取得結果。 */
 type Execution = Extract<
@@ -549,12 +551,14 @@ export function SessionOriginRoute({
   target,
   onError,
   onOpenRecipientThread,
+  openManagedRecipient,
   managedResult,
 }: {
   origin: SessionTurnQueueOrigin | SessionSteerOrigin;
   target?: SessionTarget;
   onError?: (message: string) => void;
   onOpenRecipientThread?: () => void;
+  openManagedRecipient?: TurnInputReadContext["openManagedRecipient"];
   managedResult?: {
     title: string;
     status: "completed" | "failed" | "canceled";
@@ -622,17 +626,18 @@ export function SessionOriginRoute({
           disabled={!route || !getWithMateApi()?.openSession}
           title={sessionTitle}
           aria-label={`${outbound ? "Open Recipient" : "Open Sender"}: ${sessionTitle}`}
-          onClick={() => {
-            if (route)
-              void getWithMateApi()!
-                .openSession(route[0], route[1])
-                .catch((failure) =>
-                  onError?.(
-                    failure instanceof Error
-                      ? failure.message
-                      : "Could not open sender Session.",
-                  ),
-                );
+          onClick={async () => {
+            if (!route) return;
+            try {
+              if (target && (await openManagedRecipient?.(target))) return;
+              await getWithMateApi()!.openSession(route[0], route[1]);
+            } catch (failure) {
+              onError?.(
+                failure instanceof Error
+                  ? failure.message
+                  : "Could not open sender Session.",
+              );
+            }
           }}
         >
           {routeLabel}

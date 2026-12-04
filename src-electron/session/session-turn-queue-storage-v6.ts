@@ -250,6 +250,14 @@ export class SessionTurnQueueStorageV6 {
     return this.admit(owner, captured).receipt;
   }
 
+  /** 相談側でユーザーと宛先を照合済みの回答を、相談の保存と同じトランザクションで受け付ける。 */
+  enqueueUserCoordinationAnswer(
+    owner: SessionTurnQueueOwner,
+    captured: SessionTurnQueueCapturedInput,
+  ): SessionTurnQueueReceipt {
+    return this.admitInput(owner, captured, undefined, true).receipt;
+  }
+
   /** アプリ再開時には、確定した子Turnにまだ受付が作られていない呼出元を拾う。 */
   listManagedReturnCallers(): SessionTarget[] {
     const rows = this.db
@@ -414,6 +422,16 @@ export class SessionTurnQueueStorageV6 {
     captured: SessionTurnQueueCapturedInput,
     claim?: { unreleasedSourceTurnIds: readonly string[] },
   ): SessionTurnQueueAdmission {
+    return this.admitInput(owner, captured, claim);
+  }
+
+  /** 一般の受付と正規のユーザー相談回答を、同じ保存処理へ渡す。 */
+  private admitInput(
+    owner: SessionTurnQueueOwner,
+    captured: SessionTurnQueueCapturedInput,
+    claim?: { unreleasedSourceTurnIds: readonly string[] },
+    userCoordinationAnswer = false,
+  ): SessionTurnQueueAdmission {
     const requestId = normalizeSessionTurnClientRequestId(
       captured.request.clientRequestId,
     );
@@ -443,7 +461,7 @@ export class SessionTurnQueueStorageV6 {
       );
       const managedCaller =
         target && readManagedSubagentCaller(this.db, owner.sessionId);
-      if (managedCaller) {
+      if (managedCaller && !userCoordinationAnswer) {
         const { origin } = acceptance;
         if (
           origin?.kind !== "session" ||
@@ -1294,6 +1312,8 @@ export class SessionTurnQueueStorageV6 {
         throw new Error(
           "Edit the Coordination answer with a new revision, not its accepted delivery.",
         );
+      if (isManagedSubagentDelivery(receipt.captured.origin))
+        throw new Error("Managed Subagent input requires automatic delivery.");
       const captured = {
         ...receipt.captured,
         request: {

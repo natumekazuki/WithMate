@@ -30,6 +30,8 @@ import {
   sessionTargetSchema,
   type SessionTarget,
 } from "../../src-shared/session/session-target.js";
+import type { SessionOperationRequest } from "../../src-shared/session/session-management-contract.js";
+import { DEFAULT_CODEX_SPEED } from "../../src-shared/settings/codex-speed.js";
 import {
   CREATE_MANAGED_SUBAGENT_CALLERS_SQL,
   readManagedSubagentCaller,
@@ -362,6 +364,53 @@ export class AuxiliarySessionStorage {
     this.db = null;
   }
 
+  /** 実呼出元と作成要求の UUID から、入力が一致する確定済みの子と受付を読む。 */
+  getManagedSubagentStart(
+    caller: SessionTarget,
+    request: Omit<SessionOperationRequest<"start_subagent">, "provider"> & {
+      provider: string;
+    },
+  ) {
+    return this.withDb((db) => {
+      const existing = db
+        .prepare(
+          "SELECT child_session_id FROM managed_subagent_callers WHERE caller_json = ? AND request_id = ?",
+        )
+        .get(
+          JSON.stringify(sessionTargetSchema.parse(caller)),
+          request.requestId,
+        ) as { child_session_id: string } | undefined;
+      if (!existing) return null;
+      const child = this.getAuxiliarySessionSummary(existing.child_session_id);
+      if (!child) throw new Error("Managed Subagent is unavailable.");
+      const receipt = new SessionTurnQueueStorageV6(db).readStoredReceipt(
+        { sessionId: child.id, incarnationId: child.createdAt },
+        request.requestId,
+      );
+      const accepted = receipt?.accepted;
+      const start = accepted?.managedSubagentStart;
+      if (!receipt || !accepted || !start)
+        throw new QueuedInputPreDispatchError(
+          "The original managed Subagent acceptance is unavailable.",
+        );
+      const { executionOptions, userMessage } = accepted.request;
+      if (
+        accepted.provider !== request.provider ||
+        executionOptions.model !== request.model ||
+        executionOptions.reasoningEffort !== request.reasoningEffort ||
+        executionOptions.codexSpeed !==
+          (request.codexSpeed ?? DEFAULT_CODEX_SPEED) ||
+        userMessage !== request.message ||
+        start.title !== (request.title ?? "Subagent") ||
+        start.description !== (request.description ?? "")
+      )
+        throw new QueuedInputPreDispatchError(
+          "Managed Subagent request ID was reused with different input.",
+        );
+      return { child, receipt };
+    });
+  }
+
   /** 作成と初回受付を一緒に保存し、再送時は同じ子へ戻る。 */
   startManagedSubagent(
     caller: SessionTarget,
@@ -397,34 +446,43 @@ export class AuxiliarySessionStorage {
             readManagedSubagentCaller(db, caller.sessionId))
         )
           throw new Error("Managed Subagent caller is unavailable.");
-        const callerJson = JSON.stringify(sessionTargetSchema.parse(caller));
         const requestId = initial.request.clientRequestId;
-        const existing = db
-          .prepare(
-            "SELECT child_session_id FROM managed_subagent_callers WHERE caller_json = ? AND request_id = ?",
-          )
-          .get(callerJson, requestId) as
-          { child_session_id: string } | undefined;
-        const childId = existing?.child_session_id ?? session.id;
-        if (!existing) {
-          db.prepare(
-            "INSERT INTO auxiliary_sessions (id, parent_session_id, created_at, updated_at) VALUES (?, ?, ?, ?)",
-          ).run(childId, mainId, session.createdAt, session.updatedAt);
-          writeAuxiliaryMetadata(db, session, true);
-          db.prepare(
-            "INSERT INTO managed_subagent_callers (child_session_id, caller_json, request_id) VALUES (?, ?, ?)",
-          ).run(childId, callerJson, requestId);
+        const existing = this.getManagedSubagentStart(caller, {
+          requestId,
+          provider: initial.provider,
+          model: initial.request.executionOptions.model,
+          reasoningEffort: initial.request.executionOptions.reasoningEffort,
+          codexSpeed: initial.request.executionOptions.codexSpeed,
+          message: initial.request.userMessage,
+          title: session.title,
+          description: session.description ?? "",
+        });
+        if (existing) {
+          assertRuntimeTurnAdmission();
+          db.exec("COMMIT");
+          return existing;
         }
-        const child = this.getAuxiliarySessionSummary(childId);
+        db.prepare(
+          "INSERT INTO auxiliary_sessions (id, parent_session_id, created_at, updated_at) VALUES (?, ?, ?, ?)",
+        ).run(session.id, mainId, session.createdAt, session.updatedAt);
+        writeAuxiliaryMetadata(db, session, true);
+        db.prepare(
+          "INSERT INTO managed_subagent_callers (child_session_id, caller_json, request_id) VALUES (?, ?, ?)",
+        ).run(
+          session.id,
+          JSON.stringify(sessionTargetSchema.parse(caller)),
+          requestId,
+        );
+        const child = this.getAuxiliarySessionSummary(session.id);
         if (!child) throw new Error("Managed Subagent is unavailable.");
-        if (child.title !== session.title)
-          throw new Error(
-            "Managed Subagent request ID was reused with a different title.",
-          );
         const receipt = new SessionTurnQueueStorageV6(db).enqueue(
           { sessionId: child.id, incarnationId: child.createdAt },
           {
             ...initial,
+            managedSubagentStart: {
+              title: session.title,
+              description: session.description ?? "",
+            },
             origin: {
               ...initial.origin,
               kind: "session",

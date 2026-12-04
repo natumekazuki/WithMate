@@ -1627,7 +1627,6 @@ export function buildCopilotSessionSettings(
     additionalDirectories: prompt.additionalDirectories,
     ...(sandboxConfig ? { sandboxConfig } : {}),
     streaming: true,
-    excludedTools: ["builtin:task", "builtin:search_code_subagent"],
     onPermissionRequest: buildPermissionHandler(input),
     ...(input.agentRuntimeBinding?.managedMcp
       ? { mcpServers: buildManagedHttpMcpServers(input.agentRuntimeBinding) }

@@ -2,6 +2,7 @@ import { parentPort } from "node:worker_threads";
 import { normalizeMessage } from "../../src-shared/session/session-state.js";
 import { withMessageRunFailure } from "../../src-shared/session/message-run-failure.js";
 import { projectMessagePlainText } from "../../src-shared/session/message-search.js";
+import { readManagedSubagentResults } from "../../src-shared/session/managed-subagent-delivery.js";
 import {
   createMessageSearchProjection,
   getMessageSearchMatchSourceRange,
@@ -138,27 +139,41 @@ export function projectConversationBatch(
       if (message.role !== "user" && message.role !== "assistant") continue;
       if (input.query.filter === "bookmarks" && message.isBookmarked !== true)
         continue;
+      const origin =
+        row.inputOriginJson === undefined
+          ? message.turnInput?.origin
+          : row.inputOriginJson
+            ? (JSON.parse(row.inputOriginJson) as SessionTurnQueueOrigin)
+            : null;
       retain(() => ({
         messageIndex: row.seq,
         role: message.role,
         preview: projection(
           `${input.cacheScope}:${input.provider}:${row.seq}:plain`,
-          () => projectMessagePlainText(message.text, responseProvider),
+          () => {
+            const results = readManagedSubagentResults(message.text, origin);
+            const text = results
+              ? results
+                  .map(({ title, response, status }) => {
+                    const state =
+                      status === "failed"
+                        ? "Failed"
+                        : status === "canceled"
+                          ? "Stopped"
+                          : "";
+                    return [title + (state ? ` (${state})` : ""), response]
+                      .filter(Boolean)
+                      .join(": ");
+                  })
+                  .join("\n")
+              : message.text;
+            return projectMessagePlainText(text, responseProvider);
+          },
         ),
         accent: message.accent === true,
         isBookmarked: message.isBookmarked === true,
         ...(message.role === "user"
-          ? {
-              speaker: conversationInputSpeaker(
-                row.inputOriginJson === undefined
-                  ? message.turnInput?.origin
-                  : row.inputOriginJson
-                    ? (JSON.parse(
-                        row.inputOriginJson,
-                      ) as SessionTurnQueueOrigin)
-                    : null,
-              ),
-            }
+          ? { speaker: conversationInputSpeaker(origin) }
           : {}),
       }));
     }

@@ -114,6 +114,8 @@ export type SessionTurnQueueCapturedInput = {
   provider: string;
   workspacePath: string;
   origin?: SessionTurnQueueOrigin;
+  /** 管理下の子自身がメタデータを編集しても、作成要求を元の値と照合する。 */
+  managedSubagentStart?: { title: string; description: string };
   /** GUI から要求された新しい実行の元の配送来歴。実行主体を示すものではない。 */
   retrySource?: {
     receiptId: string;

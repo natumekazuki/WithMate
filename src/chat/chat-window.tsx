@@ -67,6 +67,7 @@ import type {
   SessionSkillItem,
 } from "./composer/session-composer.js";
 import type { SessionMessageColumnProps } from "./conversation/session-message-column.js";
+import type { TurnInputReadContext } from "./conversation/turn-input-details.js";
 import {
   SessionSwitcher,
   type SessionSwitcherOption,
@@ -1018,7 +1019,41 @@ export function ChatWindow({
     | import("../../src-shared/auxiliary/auxiliary-session-state.js").AuxiliarySession
     | null
   >(null);
+  const [childReadError, setChildReadError] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
+  const [childReadRevision, retryChildRead] = useState(0);
   const managedApi = managedSubagents?.api;
+  /** 自列の管理下の子だけを、その列の詳細として開く。 */
+  const withManagedRecipient = (context?: TurnInputReadContext) =>
+    context && managedSubagents
+      ? {
+          ...context,
+          /** 通常の送信先は従来の Session への遷移に任せる。 */
+          openManagedRecipient: async (target: SessionTarget) => {
+            if (
+              target.kind !== "auxiliary" ||
+              target.mainSessionId !== managedSubagents.mainCaller.sessionId ||
+              target.mainIncarnationId !==
+                managedSubagents.mainCaller.incarnationId
+            )
+              return false;
+            const children = await managedSubagents.api.listAuxiliarySessions(
+              target.mainSessionId,
+              context.target,
+            );
+            const child = children.find(
+              (item) =>
+                item.id === target.sessionId &&
+                item.createdAt === target.incarnationId,
+            );
+            if (!child) return false;
+            managedSubagents.onSelect(context.target, child);
+            return true;
+          },
+        }
+      : context;
   const childId = managedChild?.id;
   useEffect(() => {
     if (!managedApi || !childId) return;
@@ -1027,14 +1062,26 @@ export function ChatWindow({
     /** 開いている子の履歴だけを読み直す。 */
     const reload = () => {
       const read = ++revision;
-      void managedApi.getAuxiliarySession(childId).then(
-        (session) => {
-          if (active && revision === read) setChildDetails(session);
-        },
-        () => {
-          if (active && revision === read) setChildDetails(null);
-        },
-      );
+      setChildReadError(null);
+      void managedApi
+        .getAuxiliarySession(childId)
+        .then((session) => {
+          if (active && revision === read) {
+            if (session) setChildDetails(session);
+            else
+              setChildReadError({
+                id: childId,
+                message: "Could not load conversations.",
+              });
+          }
+        })
+        .catch((error: unknown) => {
+          if (active && revision === read)
+            setChildReadError({
+              id: childId,
+              message: error instanceof Error ? error.message : String(error),
+            });
+        });
     };
     reload();
     const unsubscribe = managedApi.subscribeSessionInvalidation(reload);
@@ -1042,7 +1089,7 @@ export function ChatWindow({
       active = false;
       unsubscribe();
     };
-  }, [managedApi, childId]);
+  }, [managedApi, childId, childReadRevision]);
   const managedColumnApi = useMemo(
     () =>
       managedApi && {
@@ -1062,6 +1109,8 @@ export function ChatWindow({
     childDetails?.createdAt === managedChild?.createdAt
       ? childDetails
       : null;
+  const detailError =
+    childReadError?.id === childId ? (childReadError?.message ?? "") : "";
   const managedChildColumn =
     managedChild && managedSubagents ? (
       <ConversationMessageColumn
@@ -1098,9 +1147,19 @@ export function ChatWindow({
           elicitationDisabled: false,
           messageViewMode: renderedMessageViewMode,
           onSelectReply: undefined,
+          onQuoteMessageText: undefined,
           onToggleMessageBookmark: undefined,
           inputReadContext: undefined,
           turnSubmissions: undefined,
+          conversationPaging:
+            !detail || detailError
+              ? {
+                  loading: !detailError,
+                  error: detailError,
+                  /** 最初のページを同じ子から取得し直す。 */
+                  onRetry: () => retryChildRead((revision) => revision + 1),
+                }
+              : undefined,
         }}
       />
     ) : null;
@@ -1465,8 +1524,14 @@ export function ChatWindow({
                 composerRegistry={composerProps.composerController?.registry}
                 baseProps={{
                   ...resolvedMessageColumnProps,
-                  inputReadContext: concurrentChats.main.inputReadContext,
+                  inputReadContext: withManagedRecipient(
+                    concurrentChats.main.inputReadContext,
+                  ),
+                  onQuoteMessageText: managedChild
+                    ? undefined
+                    : resolvedMessageColumnProps.onQuoteMessageText,
                   isContentActive:
+                    !managedChild &&
                     (resolvedMessageColumnProps.isContentActive ?? true) &&
                     concurrentChats.target === "main",
                   messageViewMode: renderedMessageViewMode,
@@ -1586,7 +1651,14 @@ export function ChatWindow({
                       }
                       baseProps={{
                         ...concurrentChats.auxiliary,
+                        inputReadContext: withManagedRecipient(
+                          concurrentChats.auxiliary.inputReadContext,
+                        ),
+                        onQuoteMessageText: managedChild
+                          ? undefined
+                          : concurrentChats.auxiliary.onQuoteMessageText,
                         isContentActive:
+                          !managedChild &&
                           (concurrentChats.auxiliary.isContentActive ?? true) &&
                           concurrentChats.target === "auxiliary",
                         messageViewMode: renderedMessageViewMode,

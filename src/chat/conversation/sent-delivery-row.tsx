@@ -165,6 +165,7 @@ export function SentDeliveryRow({
             origin={item.origin}
             target={item.target}
             onError={setError}
+            openManagedRecipient={context.openManagedRecipient}
             onOpenRecipientThread={
               location && navigation
                 ? () => navigation.open(location)

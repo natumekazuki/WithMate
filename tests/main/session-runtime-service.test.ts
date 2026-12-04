@@ -3070,6 +3070,46 @@ it("queued runtimeは無効になった捕捉入力を開始前にfailedで返�
 
 // @test-value v2
 // kind = "contract"
+// claim = "開始準備中に解決された子のライブ要求通知は親Turnを開始しない"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/716" }
+// fault = "待機通知を受付時だけ検査し、解決された後も通常Turnに渡す"
+// observable = "通常実行の取消結果と開始保存・Provider呼び出しなし"
+// observation_boundary = "public-boundary"
+// scope = "通常キューから送る管理下の子のライブ要求通知"
+// lifecycle = "permanent"
+// impact = "解決済みの要求について親がユーザーに判断を求め直す"
+// distinction = "受付時の検査では開始準備中の解決を検知できない"
+// @end-test-value
+/** 開始準備中にユーザーが子の要求を解決したら、親側に通知の Turn を保存しない。 */
+it("子の要求が解決されたら通知の親Turnを開始しない", async () => {
+  const session = createSession({ incarnationId: "caller" });
+  const receipt = queuedReceipt(session);
+  let pending = true;
+  const runtime = createProgressRuntime(
+    session,
+    async () => assert.fail("Resolved request cannot reach the Provider"),
+    {
+      /** 受付後、Turn を保存する前に元の要求が解決された状態を再現する。 */
+      assertCapturedComposerAttachmentsAvailable: async () => {
+        pending = false;
+      },
+      /** 通知が不要なら、開始の書き込みは発行されない。 */
+      persistQueuedTurnStart: () =>
+        assert.fail("Resolved request cannot start a Turn"),
+    },
+  );
+  const result = await runtime.runQueuedSessionTurn(
+    receipt,
+    async () => assert.fail("Resolved request cannot be marked as started"),
+    undefined,
+    () => pending,
+  );
+  assert.equal(result.state, "canceled");
+  assert.equal(runtime.isRunInFlight(session.id), false);
+});
+
+// @test-value v2
+// kind = "contract"
 // claim = "queue待ち後や開始準備の待機中にModelまたは接続先が無効なら捕捉IDを保持したまま開始前に失敗する"
 // oracle = { type = "contract", ref = "docs/design/model-catalog.md#model-availability" }
 // fault = "受付時の設定だけで実行し、後から無効化された接続先やModelを起動する"

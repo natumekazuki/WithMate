@@ -1428,9 +1428,9 @@ test("only the origin acquires the current answer and queued replacements delive
 
 // @test-value v2
 // kind = "contract"
-// claim = "Auxiliaryへの自動配送はTurn入力が保存された時だけ回答取得を確定し、保存失敗では確定しない"
+// claim = "管理下の子に本人の相談回答を配送でき、Turn入力が保存された時だけ回答取得を確定する"
 // oracle = { type = "contract", ref = "docs/design/database-schema.md#coordination" }
-// fault = "claim時に先行確定する、Turn保存のrollback後も確定する、または保存後に回答の変更を許す"
+// fault = "管理下の子への本人回答を拒否する、一般受付まで許可する、または実際の開始前に取得を確定する"
 // observable = "開始中・保存失敗後・成功後の回答取得状態と回答変更の拒否"
 // observation_boundary = "public-boundary"
 // scope = "実SQLiteのAuxiliarySessionStorage、SessionTurnQueueStorageV6とCoordinationStorageV7"
@@ -1438,8 +1438,8 @@ test("only the origin acquires the current answer and queued replacements delive
 // impact = "未配送を取得済みと誤認することと配送済み回答の変更を防ぐ"
 // distinction = "Mainのruntime testはAuxiliaryの別の原子的開始経路とrollbackを通らない"
 // @end-test-value
-/** Auxiliary のキュー取得だけでは受領にせず、開始保存が確定したときだけ回答を変更不可にする。 */
-test("Auxiliary answer acquisition commits with the queued Turn input", async () => {
+/** 管理下の子への本人回答は通常入力と区別し、開始保存が確定したときだけ回答を変更不可にする。 */
+test("Managed child accepts a GUI Coordination answer and acquires it with the Turn input", async () => {
   const temporary = await mkdtemp(
     join(os.tmpdir(), "withmate-coordination-aux-acquire-"),
   );
@@ -1460,20 +1460,37 @@ test("Auxiliary answer acquisition commits with the queued Turn input", async ()
       approvalMode: DEFAULT_APPROVAL_MODE,
     }),
   );
-  const aux = auxiliaries.upsertAuxiliarySession({
-    ...source,
-    id: "aux-origin",
-    parentSessionId: source.id,
-    title: "Aux",
-    runState: "idle",
-    composerDraft: "",
-    messages: [],
-    displayAfterMessageIndex: null,
-    characterId: undefined,
-    characterRuntimeSnapshot: undefined,
-    createdAt: "created",
-    updatedAt: "created",
-  });
+  const { child: aux, receipt: launch } = auxiliaries.startManagedSubagent(
+    {
+      kind: "main",
+      sessionId: source.id,
+      incarnationId: getSessionIncarnationId(source),
+    },
+    {
+      ...source,
+      id: "aux-origin",
+      parentSessionId: source.id,
+      title: "Aux",
+      runState: "idle",
+      composerDraft: "",
+      messages: [],
+      displayAfterMessageIndex: null,
+      characterId: undefined,
+      characterRuntimeSnapshot: undefined,
+      createdAt: "created",
+      updatedAt: "created",
+    },
+    {
+      request: {
+        clientRequestId: randomUUID(),
+        userMessage: "Ask a question",
+        executionOptions: captureSessionExecutionOptions(source),
+      },
+      attachments: [],
+      provider: source.provider,
+      workspacePath: source.workspacePath,
+    },
+  );
   const actor = {
     kind: "auxiliary" as const,
     sessionId: aux.id,
@@ -1522,11 +1539,20 @@ test("Auxiliary answer acquisition commits with the queued Turn input", async ()
       provider: source.provider,
       workspacePath: source.workspacePath,
     };
-    store.execute({
+    queue.cancelQueued(actor, launch.id);
+    assert.throws(
+      () => queue.enqueue(actor, captured),
+      /Only the saved caller/,
+    );
+    const answered = store.execute({
       actor: user,
       request,
       delivery: { target: actor, captured },
     });
+    assert.ok(
+      "receipt" in answered &&
+        answered.receipt?.captured.coordination?.actor.kind === "user",
+    );
     const claimed = queue.claimNext(actor)!;
     const input = claimed.dispatched!,
       options = input.request.executionOptions;

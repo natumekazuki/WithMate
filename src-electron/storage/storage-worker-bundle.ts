@@ -172,6 +172,7 @@ const STORE_METHODS = {
   ],
   auxiliary: [
     "startManagedSubagent",
+    "getManagedSubagentStart",
     "listManagedSubagents",
     "getManagedSubagentCaller",
     "getAuxiliarySessionView",
@@ -322,6 +323,7 @@ const MUTATIONS = new Set([
   "updateAuxiliarySessionIfMatches",
   "updateTerminalAuxiliarySessionIfMatches",
   "upsertAuxiliarySession",
+  "startManagedSubagent",
   "deleteAuxiliarySessionsForParent",
   "deleteAuxiliarySessionsExceptParents",
   "saveAuxiliaryDraft",
@@ -527,6 +529,8 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
           input.store === "execution" ||
           input.store === "instructions" ||
           input.store === "localPr" ||
+          (input.store === "auxiliary" &&
+            input.method === "startManagedSubagent") ||
           input.method === "readTurnContext" ||
           input.method === "readCollectedTurnInput" ||
           input.method === "appendSessionSteer" ||
@@ -651,6 +655,8 @@ export function createV6StorageWorkerBundle(options: {
                 store === "execution" ||
                 store === "instructions" ||
                 store === "localPr" ||
+                (store === "auxiliary" &&
+                  property === "startManagedSubagent") ||
                 property === "readTurnContext" ||
                 property === "readCollectedTurnInput" ||
                 ((property === "appendSessionSteer" ||

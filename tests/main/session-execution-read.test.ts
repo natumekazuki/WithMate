@@ -21,6 +21,7 @@ import {
 } from "../../src-shared/session/session-execution-read.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
+import { MANAGED_SUBAGENT_RESULT_PREFIX } from "../../src-shared/session/managed-subagent-delivery.js";
 import { projectConversationBatch } from "../../src-electron/storage/conversation-projection-worker.js";
 import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
 import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
@@ -2194,6 +2195,74 @@ test("direct Steer uses the input sender theme and speaker", async () => {
       ],
     );
   });
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "ナビゲーターは自動返却の内部JSONでなく保存済みの送信元と一致する子の結果を表示する"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/716" }
+// fault = "配信用本文をそのままプレビューに使う、または送信元と一致しない本文を表示する"
+// observable = "メッセージナビゲーター項目のpreview"
+// observation_boundary = "public-boundary"
+// scope = "自動返却入力のConversation Navigator投影"
+// lifecycle = "permanent"
+// impact = "返却結果を識別できず、内部識別子が画面に出る"
+// distinction = "会話本文の表示テストではナビゲーター用の投影を通らない"
+// @end-test-value
+/** 保存済みの結果の順で子名と本文を短く示し、出所と一致しない結果は含めない。 */
+test("managed return navigator preview shows matching child results", () => {
+  const sources = ["one", "two", "three"].map((id) => ({
+    childSessionId: id,
+    childIncarnationId: `child-${id}`,
+    turnId: `turn-${id}`,
+    requestId: `request-${id}`,
+    provider: "codex",
+  }));
+  const inputOriginJson = JSON.stringify({
+    kind: "session",
+    operation: "send",
+    targetSessionId: "caller",
+    targetIncarnationId: "caller-incarnation",
+    subagentResults: sources,
+  });
+  const text =
+    MANAGED_SUBAGENT_RESULT_PREFIX +
+    JSON.stringify([
+      {
+        ...sources[0],
+        title: "Child A",
+        response: "First result",
+        status: "completed",
+      },
+      { ...sources[1], title: "Child B", response: null, status: "canceled" },
+      {
+        ...sources[2],
+        turnId: "unrelated-turn",
+        title: "Child C",
+        response: "Unrelated result",
+        status: "completed",
+      },
+    ]);
+  const result = projectConversationBatch({
+    cacheScope: "managed-return-preview",
+    provider: "codex",
+    rows: [
+      {
+        seq: 0,
+        role: "user",
+        body: JSON.stringify({ text }),
+        runFailure: null,
+        inputOriginJson,
+      },
+    ],
+    query: { kind: "navigator", filter: "all" },
+    offset: 0,
+    countBefore: 0,
+  });
+  assert.deepEqual(
+    result.items.map((item) => "preview" in item && item.preview),
+    ["Child A: First result Child B (Stopped)"],
+  );
 });
 
 // @test-value v2

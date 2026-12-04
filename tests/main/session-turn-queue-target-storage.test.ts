@@ -17,6 +17,10 @@ import {
   SessionTurnQueueService,
 } from "../../src-electron/session/session-turn-queue-service.js";
 import { assertManagedReturnOrchestrationAllowed } from "../../src-electron/settings/provider-orchestration.js";
+import {
+  RuntimeTurnInactiveError,
+  runWithRuntimeTurnAdmission,
+} from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { executionOperationResultSchemas } from "../../src-shared/session/session-execution-read.js";
 import type { SessionTurnInput } from "../../src-shared/session/session-turn-state.js";
@@ -67,9 +71,27 @@ test("managed Subagent creation and first input share a receipt and preserve the
       ...auxiliary,
       id: "managed",
       title: "Managed",
+      description: "Original description",
       createdAt: "managed-created",
     };
-    const initial = f.captured("First request");
+    const initial: SessionTurnQueueCapturedInput = {
+      ...f.captured("First request"),
+      origin: {
+        kind: "session",
+        operation: "send",
+        actorTurnId: "1",
+        targetSessionId: prepared.id,
+        targetIncarnationId: prepared.createdAt,
+      },
+    };
+    const firstRequest = {
+      requestId: initial.request.clientRequestId,
+      provider: initial.provider,
+      ...initial.request.executionOptions,
+      title: prepared.title,
+      description: prepared.description,
+      message: initial.request.userMessage,
+    };
     const result = await store.startManagedSubagent(caller, prepared, initial);
     assert.equal(result.receipt.captured.request.userMessage, "First request");
     assert.deepEqual(
@@ -92,12 +114,48 @@ test("managed Subagent creation and first input share a receipt and preserve the
       [auxiliary.id],
     );
     assert.deepEqual(
+      await store.getManagedSubagentStart(caller, firstRequest),
+      result,
+    );
+    assert.deepEqual(
       await store.startManagedSubagent(
         caller,
         { ...prepared, id: "unused" },
-        initial,
+        {
+          ...initial,
+          origin: {
+            ...initial.origin!,
+            actorTurnId: "2",
+            targetSnapshot: {
+              sessionTitle: prepared.title,
+              character: { id: "new-character", name: "New", iconPath: "" },
+            },
+          },
+        },
       ),
       result,
+    );
+    await store.patchAuxiliarySessionMetadata({
+      auxiliarySessionId: prepared.id,
+      parentSessionId: main.sessionId,
+      createdAt: prepared.createdAt,
+      patch: {
+        title: "Renamed after creation",
+        description: "Updated description",
+      },
+      updatedAt: "renamed",
+    });
+    const replay = await store.getManagedSubagentStart(caller, firstRequest);
+    assert.equal(replay?.child.title, "Renamed after creation");
+    assert.deepEqual(replay?.receipt, result.receipt);
+    await assert.rejects(
+      store.getManagedSubagentStart(caller, {
+        ...firstRequest,
+        description: "Updated description",
+      }),
+      (error) =>
+        error instanceof QueuedInputPreDispatchError &&
+        /different input/.test(error.message),
     );
     const owner = {
       sessionId: result.child.id,
@@ -146,6 +204,48 @@ test("managed Subagent creation and first input share a receipt and preserve the
   } finally {
     await f.bundle.client.close();
     await rm(f.directory, { recursive: true, force: true });
+  }
+});
+
+/** Worker へ渡した後で呼出元が失効すれば、子も初回受付も確定しない。 */
+test("managed Subagent start cannot commit once the requesting Turn is revoked", async () => {
+  const f = await fixture();
+  const db = new DatabaseSync(f.options.dbPath);
+  try {
+    const caller = {
+      kind: "main" as const,
+      sessionId: f.session.id,
+      incarnationId: getSessionIncarnationId(f.session),
+    };
+    const child = {
+      ...f.session,
+      id: "revoked-child",
+      parentSessionId: f.session.id,
+      title: "Managed",
+      runState: "idle" as const,
+      composerDraft: "",
+      createdAt: "revoked-child-created",
+      displayAfterMessageIndex: null,
+    };
+    const state = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT);
+    db.exec("BEGIN IMMEDIATE");
+    const acceptance = runWithRuntimeTurnAdmission({ state }, () =>
+      f.bundle.stores.auxiliary.startManagedSubagent(
+        caller,
+        child,
+        f.captured("Do not start"),
+      ),
+    );
+    Atomics.store(new Int32Array(state), 0, 1);
+    db.exec("ROLLBACK");
+    await assert.rejects(acceptance, RuntimeTurnInactiveError);
+    assert.deepEqual(
+      await f.bundle.stores.auxiliary.listManagedSubagents(caller),
+      [],
+    );
+  } finally {
+    db.close();
+    await f.dispose();
   }
 });
 
@@ -358,6 +458,21 @@ test("managed results precede ordinary input without resending to the same live 
               assert.equal(waiting.receiptId, steerAttempts[0].id);
               assert.equal(waiting.availability, "new-turn-required");
               await assert.rejects(
+                runtime!.beginQueuedEdit(
+                  caller,
+                  waiting.receiptId,
+                  async () => {},
+                ),
+                /requires automatic delivery/,
+              );
+              await assert.rejects(
+                queue.updateQueued(caller, waiting.receiptId, {
+                  userMessage: "replacement text",
+                  attachments: [],
+                }),
+                /requires automatic delivery/,
+              );
+              await assert.rejects(
                 bundle.stores.session.appendSessionSteer({
                   ...caller,
                   expectedMessageCount: 1,
@@ -494,6 +609,142 @@ test("managed results precede ordinary input without resending to the same live 
         }
       },
     );
+  }
+});
+
+/** 開始前の取消と保存済み終端の読み戻しは、別の操作を待たず実呼出元に返す。 */
+test("canceling or recovering a managed child wakes its idle caller", async () => {
+  const f = await fixture();
+  const { auxiliary, queue } = f.bundle.stores;
+  const caller = {
+    kind: "main" as const,
+    sessionId: f.session.id,
+    incarnationId: getSessionIncarnationId(f.session),
+  };
+  const canceledId = "canceled-child";
+  const dispatched: SessionTurnQueueReceipt[] = [];
+  let recoveredTurn: number | undefined;
+  const service = new SessionTurnQueueService({
+    store: queue,
+    /** 子の初回依頼は開始前に保留し、親の返却はすぐに受け取れる状態にする。 */
+    isRunInFlight: (sessionId) => sessionId === canceledId,
+    managedReturns: {
+      /** 親へ返し終わっていない結果を保存から取得する。 */
+      owners: () => queue.listManagedReturnCallers(),
+      /** 親は実行中ではないため、新しい Turn で受け取る。 */
+      inputTurn: async () => null,
+      /** 正本から返却を作る。 */
+      prepare: (owner, live) =>
+        queue.enqueueManagedReturns(
+          owner,
+          {
+            provider: f.session.provider,
+            workspacePath: f.session.workspacePath,
+            attachments: [],
+            executionOptions: captureSessionExecutionOptions(f.session),
+            targetSnapshot: captureSessionTurnQueueDisplay(f.session),
+            deniedProviders: [],
+          },
+          live,
+        ),
+      /** 保存済みの呼出元を起こす。 */
+      childSettled: () => service.wakeManagedReturns(caller),
+    },
+    /** 子の終端は保存するが応答を失い、親が受け取った返却はそのまま記録する。 */
+    dispatch: async (receipt) => {
+      if (receipt.sessionId === caller.sessionId) {
+        dispatched.push(receipt);
+        return { state: "completed" };
+      }
+      const target = {
+        auxiliarySessionId: receipt.sessionId,
+        parentSessionId: caller.sessionId,
+        createdAt: receipt.incarnationId,
+      };
+      const started = await auxiliary.appendAuxiliaryRunningTurnStart({
+        ...target,
+        expectedMessageCount: 0,
+        updatedAt: "start",
+        userMessage: {
+          role: "user",
+          text: receipt.captured.request.userMessage,
+        },
+        queuedTurn: { queueId: receipt.id, turn: f.turn(receipt.sessionId) },
+      });
+      assert.ok(started?.queuedTurn);
+      const turnId = started.queuedTurn.id;
+      await auxiliary.appendAuxiliaryTerminal({
+        ...target,
+        expectedMessageCount: 1,
+        updatedAt: "end",
+        runState: "idle",
+        threadId: "",
+        preview: "",
+        assistantMessage: { role: "assistant", text: "Saved result" },
+        terminalCommit: {
+          sessionId: receipt.sessionId,
+          turnId,
+          phase: "completed",
+          assistantMessageSeq: 1,
+          threadId: "",
+          errorMessage: "",
+          completedAt: "end",
+        },
+      });
+      recoveredTurn = turnId;
+      throw new Error("Terminal reply lost");
+    },
+  });
+  try {
+    for (const id of [canceledId, "recovered-child"]) {
+      const { receipt } = await auxiliary.startManagedSubagent(
+        caller,
+        {
+          ...f.session,
+          id,
+          title: "Child",
+          parentSessionId: caller.sessionId,
+          runState: "idle",
+          composerDraft: "",
+          messages: [],
+          displayAfterMessageIndex: null,
+          characterId: undefined,
+          characterRuntimeSnapshot: undefined,
+          createdAt: "child-created",
+        },
+        f.captured("Child task"),
+      );
+      service.acceptCommittedReceipt(receipt);
+      await service.waitForPending();
+      if (id === canceledId) {
+        await service.cancelQueued(receipt, receipt.id);
+        await service.waitForPending();
+      } else {
+        assert.ok(recoveredTurn);
+      }
+      const delivery = dispatched.shift();
+      assert.deepEqual(
+        delivery?.dispatched?.origin?.subagentResults?.map(
+          ({ childSessionId, requestId, turnId }) => ({
+            childSessionId,
+            requestId,
+            turnId,
+          }),
+        ),
+        [
+          {
+            childSessionId: id,
+            requestId: receipt.requestId,
+            turnId: recoveredTurn === undefined ? null : String(recoveredTurn),
+          },
+        ],
+      );
+      assert.deepEqual(dispatched, []);
+    }
+  } finally {
+    await service.close();
+    await f.bundle.client.close();
+    await rm(f.directory, { recursive: true, force: true });
   }
 });
 

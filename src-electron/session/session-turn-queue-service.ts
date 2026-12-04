@@ -68,7 +68,7 @@ export type SessionTurnQueueServiceDeps = {
       owner: SessionTurnQueueOwner,
       asInput?: boolean,
     ): Promise<SessionTurnQueueReceipt | null>;
-    /** Turn の開始前に確定した子の結果を配送対象にする。 */
+    /** 保存で確定した子の取消や回復結果を実呼出元へ知らせる。 */
     childSettled?(receipt: SessionTurnQueueReceipt): void;
   };
   /** 予約済みの通常受付を実行し、実際の開始を保存する窓口と停止の接続先を使って終了状態を返す。 */
@@ -91,6 +91,8 @@ export type SessionTurnQueueServiceDeps = {
 
 /** プロバイダーへ入力が渡る前に失敗し、取得済みの入力枠を戻せることを表す。 */
 export { QueuedInputPreDispatchError };
+/** 子の要求がすでに解決され、待機通知を送る必要がなくなった。 */
+export class ManagedSubagentRequestResolvedError extends QueuedInputPreDispatchError {}
 /** 受付が確定済みでも、ランタイム側の回復が必要であることを表す。 */
 export class QueuedInputRuntimeRecoveryError extends Error {}
 
@@ -248,6 +250,8 @@ export class SessionTurnQueueService {
         this.assertNotEditing(owner, id);
         const receipt = await this.deps.store.cancelQueued(owner, id);
         if (this.isCurrentOwner(owner)) {
+          if (receipt.state === "canceled")
+            this.deps.managedReturns?.childSettled?.(receipt);
           this.notify(receipt);
           this.wake(owner.sessionId);
         }
@@ -278,7 +282,7 @@ export class SessionTurnQueueService {
     await claim.released;
   }
 
-  /** 対象の世代と待機状態を確認し、一件だけ編集用に保持する。Coordination 配信は対象外。 */
+  /** 対象の世代と待機状態を確認し、編集可能な入力を一件だけ保持する。 */
   beginQueuedEdit(
     owner: SessionTurnQueueOwner,
     id: string,
@@ -303,6 +307,10 @@ export class SessionTurnQueueService {
         if (receipt.captured.coordination)
           throw new Error(
             "Coordination delivery cannot be edited as a queued message.",
+          );
+        if (isManagedSubagentDelivery(receipt.captured.origin))
+          throw new Error(
+            "Managed Subagent input requires automatic delivery.",
           );
         this.adoptOwner(owner);
         this.edits.set(owner.sessionId, {
@@ -593,6 +601,20 @@ export class SessionTurnQueueService {
               this.notify(canonical);
               return canonical;
             }
+            if (error instanceof ManagedSubagentRequestResolvedError) {
+              const settled = await this.deps.store.settle(
+                owner,
+                id,
+                "canceled",
+                error.message,
+              );
+              if (this.isCurrentOwner(owner)) {
+                this.rememberCanonicalClaim(settled);
+                this.notify(settled);
+                this.wake(owner.sessionId);
+              }
+              return settled;
+            }
             if (
               error instanceof ProviderOrchestrationDeniedError &&
               !(error instanceof ManagedReturnOrchestrationChangedError)
@@ -827,6 +849,7 @@ export class SessionTurnQueueService {
     if (!before) return;
     if (isConfirmedTerminal(before)) {
       this.rememberCanonicalClaim(before);
+      this.deps.managedReturns?.childSettled?.(before);
       this.notify(before);
       return;
     }
@@ -846,8 +869,10 @@ export class SessionTurnQueueService {
     const canonical = await read();
     if (!canonical) return;
     this.rememberCanonicalClaim(canonical);
-    if (isConfirmedTerminal(canonical)) this.notify(canonical);
-    else if (canonical.state === "interrupted" && !canonical.inputTurnId) {
+    if (isConfirmedTerminal(canonical)) {
+      this.deps.managedReturns?.childSettled?.(canonical);
+      this.notify(canonical);
+    } else if (canonical.state === "interrupted" && !canonical.inputTurnId) {
       // 今回の試行結果は不明のままだが、保存済みの受付レコードから、
       // 送出待ちの古い実行権が残っていないことは確認できる。
       this.blocked.delete(claim.sessionId);
@@ -973,10 +998,13 @@ export class SessionTurnQueueService {
       if (!this.isCurrentOwner(receipt)) return;
       this.notify(receipt);
       this.rememberCanonicalClaim(canonical);
+      if (isConfirmedTerminal(canonical))
+        this.deps.managedReturns?.childSettled?.(canonical);
       return;
     }
     if (!this.isCurrentOwner(receipt)) return;
     let settled: SessionTurnQueueReceipt;
+    let recovered = false;
     try {
       settled = await this.deps.store.settle(
         receipt,
@@ -1001,10 +1029,12 @@ export class SessionTurnQueueService {
       )
         return;
       settled = current;
+      recovered = true;
       this.blocked.delete(sessionId);
     }
     if (this.isCurrentOwner(receipt)) {
-      if (!settled.turnId) this.deps.managedReturns?.childSettled?.(settled);
+      if (recovered || !settled.turnId)
+        this.deps.managedReturns?.childSettled?.(settled);
       this.notify(settled);
     }
   }

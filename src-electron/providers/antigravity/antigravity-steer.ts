@@ -38,9 +38,7 @@ process.stdin.on("end", async () => {
   try {
     const event = JSON.parse(Buffer.concat(buffers).toString("utf8"));
     if (event.hookEventName === "PreToolUse") {
-      process.stdout.write(JSON.stringify(event.toolCall?.name === "invoke_subagent"
-        ? { decision: "deny", reason: "Use WithMate's session.start_subagent instead." }
-        : { decision: "force_ask" }));
+      process.stdout.write(JSON.stringify({ decision: "force_ask" }));
       return;
     }
     const response = await fetch(process.env.WITHMATE_AGY_STEER_HOOK, {
@@ -127,9 +125,9 @@ export class AntigravitySteer {
           "withmate-session-steer": {
             PreInvocation: hooks,
             PostInvocation: hooks,
-            PreToolUse: [
-              { matcher: forceApproval ? ".*" : "^invoke_subagent$", hooks },
-            ],
+            ...(forceApproval
+              ? { PreToolUse: [{ matcher: ".*", hooks }] }
+              : {}),
           },
         }),
         { encoding: "utf8", flag: "wx" },

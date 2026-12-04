@@ -1725,6 +1725,7 @@ export default function AgentSessionWindowApp() {
   /** 返信先を切り替えて引用情報を取得し、取得中に選び直した対象を古い応答で上書きしない。 */
   const selectReply = (key: string, reference: SessionReply) => {
     if (
+      managedChild ||
       !loadedSession ||
       loadedSession.sessionKind !== "default" ||
       isSelectedSessionReadOnly ||
@@ -2605,6 +2606,7 @@ export default function AgentSessionWindowApp() {
   const handleQuoteMessageText = createQuoteMessageTextHandler({
     /** 凍結と対象セッションの入力制限から、引用の挿入が許されるかを確かめる。 */
     isBlocked: () =>
+      !!managedChild ||
       composerRegistry.isFrozen ||
       (activeAuxiliarySession ? !!composerBlockedReason : isComposerDisabled),
     notifyBlocked: triggerComposerBlockedFeedback,
@@ -2637,7 +2639,12 @@ export default function AgentSessionWindowApp() {
 
   /** 選んだパスをワークスペース基準の参照として、現在の入力欄の選択位置に挿入する。 */
   const insertReferencePaths = (selectedPaths: string[]) => {
-    if (composerRegistry.isFrozen || isAuxiliaryTargetUnavailable) return;
+    if (
+      managedChild ||
+      composerRegistry.isFrozen ||
+      isAuxiliaryTargetUnavailable
+    )
+      return;
     const textarea =
       currentComposerOwner.current === composerOwner
         ? composerTextareaRef.current
@@ -3170,9 +3177,9 @@ export default function AgentSessionWindowApp() {
     );
   }
 
-  const canInsertFileTreePathReference = activeAuxiliarySession
-    ? !composerBlockedReason
-    : !isComposerDisabled;
+  const canInsertFileTreePathReference =
+    !managedChild &&
+    (activeAuxiliarySession ? !composerBlockedReason : !isComposerDisabled);
   const fileExplorerPane = (
     <div ref={setFilesPaneHost} className="session-feature-host" />
   );
@@ -3203,6 +3210,7 @@ export default function AgentSessionWindowApp() {
       <PromptTemplateWorkspace
         api={withmateApi}
         canInsert={
+          !managedChild &&
           !isComposerFrozen &&
           (activeAuxiliarySession
             ? !composerBlockedReason
@@ -3683,6 +3691,7 @@ export default function AgentSessionWindowApp() {
       selectedReplyKey: selectedReply?.key,
       onSelectReply:
         withmateApi?.readSessionExecution &&
+        !managedChild &&
         selectedSession.sessionKind === "default" &&
         !activeQueuedTurnEdit &&
         !isSelectedSessionReadOnly
@@ -3906,13 +3915,18 @@ export default function AgentSessionWindowApp() {
                       canSendInput: false,
                       onSendInput: undefined,
                       onQueueTurn: undefined,
+                      onDraftPaste: undefined,
                       showAttachmentControls: false,
                       showExecutionModeControls: false,
+                      showRuntimeSettings: false,
                       showAdditionalDirectoryControls: false,
                       showPromptTemplateButton: false,
                       showSkillPicker: false,
                       showCustomAgentPicker: false,
                       queuedTurnEdit: undefined,
+                      onCheckTurnReceipt: undefined,
+                      onRetryOriginalTurn: undefined,
+                      onRetryComposerSave: undefined,
                     }
                   : {}),
                 sessionInstructionsControl:
@@ -4012,7 +4026,7 @@ export default function AgentSessionWindowApp() {
             previewBindings={{
               onBack: closeCentralPreview,
               onCopyText: handleCopyMessageText,
-              onQuoteText: handleQuoteMessageText,
+              onQuoteText: managedChild ? undefined : handleQuoteMessageText,
             }}
             previewEnabled={!isPromptTemplateWorkspaceOpen}
             onPreviewActiveChange={setIsFilePreviewActive}
