@@ -362,8 +362,10 @@ export function ConcurrentChatSplitter({
 /** 入力や共通操作の対象を Main と Auxiliary のどちらにするか切り替える。 */
 function ConcurrentChatTargetDock({
   chats,
+  disabled,
 }: {
   chats: ConcurrentChatWindowProps;
+  disabled: boolean;
 }) {
   const targets = [
     {
@@ -390,6 +392,7 @@ function ConcurrentChatTargetDock({
             type="button"
             className={isActive ? "is-active" : ""}
             aria-pressed={isActive}
+            disabled={disabled}
             title={target.label}
             onClick={() => chats.onTargetChange(target.id)}
           >
@@ -1007,6 +1010,12 @@ export function ChatWindow({
   const resolvedMessageColumnProps =
     concurrentChats?.main ?? messageColumnProps;
   const managedChild = managedSubagents?.child;
+  const targetDock = concurrentChats ? (
+    <ConcurrentChatTargetDock
+      chats={concurrentChats}
+      disabled={!!managedChild}
+    />
+  ) : null;
   const viewingMainChild = Boolean(
     managedChild &&
     managedSubagents?.callerId === managedSubagents?.mainCaller.sessionId,
@@ -1791,11 +1800,7 @@ export function ChatWindow({
                 showMessageViewModeControls={showMessageViewModeControls}
                 messageViewMode={messageViewMode}
                 onMessageViewModeChange={handleMessageViewModeChange}
-                targetDock={
-                  concurrentChats && !managedChild ? (
-                    <ConcurrentChatTargetDock chats={concurrentChats} />
-                  ) : null
-                }
+                targetDock={targetDock}
                 dockModeSwitch={dockModeSwitch}
               />
             </div>
@@ -1829,11 +1834,7 @@ export function ChatWindow({
                 showMessageViewModeControls={showMessageViewModeControls}
                 messageViewMode={messageViewMode}
                 onMessageViewModeChange={handleMessageViewModeChange}
-                targetDock={
-                  concurrentChats && !managedChild ? (
-                    <ConcurrentChatTargetDock chats={concurrentChats} />
-                  ) : null
-                }
+                targetDock={targetDock}
                 dockModeSwitch={dockModeSwitch}
               />
             </div>
@@ -1875,11 +1876,7 @@ export function ChatWindow({
                   showMessageViewModeControls={showMessageViewModeControls}
                   messageViewMode={messageViewMode}
                   onMessageViewModeChange={handleMessageViewModeChange}
-                  targetDock={
-                    concurrentChats && !managedChild ? (
-                      <ConcurrentChatTargetDock chats={concurrentChats} />
-                    ) : null
-                  }
+                  targetDock={targetDock}
                   dockModeSwitch={dockModeSwitch}
                 />
                 {terminalContent}

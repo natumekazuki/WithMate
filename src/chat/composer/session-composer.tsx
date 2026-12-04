@@ -657,7 +657,11 @@ export function SessionComposerExpanded({
                   }
                   onToggleAdditionalDirectoryList();
                 }}
-                disabled={additionalDirectoryCount === 0 || composerFrozen}
+                disabled={
+                  additionalDirectoryCount === 0 ||
+                  composerBlocked ||
+                  composerFrozen
+                }
                 aria-expanded={isAdditionalDirectoryListOpen}
               >
                 <ComposerIcon name="folders" />

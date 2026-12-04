@@ -3854,10 +3854,18 @@ export default function AgentSessionWindowApp() {
                         : undefined,
                       child: managedChild,
                       /** 送信先を変えず、指定した列の閲覧先だけを変える。 */
-                      onSelect: (caller, child) =>
+                      onSelect: (caller, child) => {
+                        if (child) {
+                          setIsAgentPickerOpen(false);
+                          setIsSkillPickerOpen(false);
+                          composerFeature.setIsAdditionalDirectoryListOpen(
+                            false,
+                          );
+                        }
                         setManagedView(
                           child ? { callerId: caller.sessionId, child } : null,
-                        ),
+                        );
+                      },
                     }
                   : undefined
               }
@@ -3902,6 +3910,7 @@ export default function AgentSessionWindowApp() {
                 ...(managedChild
                   ? {
                       isComposerDisabled: true,
+                      composerBlocked: true,
                       isSendDisabled: true,
                       isRunning: Boolean(managedStopTarget),
                       isCanceling: Boolean(
@@ -3916,13 +3925,6 @@ export default function AgentSessionWindowApp() {
                       onSendInput: undefined,
                       onQueueTurn: undefined,
                       onDraftPaste: undefined,
-                      showAttachmentControls: false,
-                      showExecutionModeControls: false,
-                      showRuntimeSettings: false,
-                      showAdditionalDirectoryControls: false,
-                      showPromptTemplateButton: false,
-                      showSkillPicker: false,
-                      showCustomAgentPicker: false,
                       queuedTurnEdit: undefined,
                       onCheckTurnReceipt: undefined,
                       onRetryOriginalTurn: undefined,
@@ -3930,11 +3932,12 @@ export default function AgentSessionWindowApp() {
                     }
                   : {}),
                 sessionInstructionsControl:
-                  !managedChild && withmateApi && instructionTarget ? (
+                  withmateApi && instructionTarget ? (
                     <SessionInstructionsControl
-                      key={JSON.stringify(instructionTarget)}
+                      key={JSON.stringify([instructionTarget, !!managedChild])}
                       api={withmateApi}
                       target={instructionTarget}
+                      disabled={!!managedChild}
                       title={
                         instructionTarget.kind === "main"
                           ? selectedSession.taskTitle

@@ -198,6 +198,36 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
         )!.set!.call(message, draft);
         message.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
       });
+      /** 子を開く前後で、共通操作の表示内容と操作可否を比べる。 */
+      const composerControls = () => {
+        const composer = find(".composer");
+        return [
+          ...[
+            '[aria-label="Model"]',
+            '[aria-label="Approval"]',
+            ".composer-instructions-trigger",
+            '[aria-label="Attach"]',
+            '[title="Template"]',
+            '[title="Skill"]',
+            '[title="Add Directory"]',
+            '[title="Add Directory By Path"]',
+          ].map((selector) =>
+            find<HTMLButtonElement | HTMLSelectElement>(selector, composer),
+          ),
+          ...composer.querySelectorAll<HTMLButtonElement | HTMLSelectElement>(
+            '[aria-label="Sandbox"], [aria-label="Reasoning depth"], [aria-label="Speed"], [aria-label^="Additional Directories:"], [aria-label="Chat target"] button',
+          ),
+        ].map((control) => ({
+          label: control.getAttribute("aria-label") ?? control.title,
+          value:
+            control instanceof dom.window.HTMLSelectElement
+              ? control.value
+              : control.textContent,
+          selected: control.getAttribute("aria-pressed"),
+          disabled: control.disabled,
+        }));
+      };
+      const callerControls = composerControls();
       await click(find<HTMLButtonElement>('[aria-label="Subagents"]', header));
       if (caller === "Main") {
         assert.match(
@@ -250,9 +280,9 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
         find<HTMLButtonElement>(".composer-send-control button").disabled,
         true,
       );
-      assert.equal(
-        document.querySelector('.composer-settings [aria-label="Model"]'),
-        null,
+      assert.deepEqual(
+        composerControls(),
+        callerControls.map((control) => ({ ...control, disabled: true })),
       );
       if (caller === "Main") {
         await act(async () =>
@@ -289,9 +319,7 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
         draft,
       );
       assert.equal(target.getAttribute("aria-pressed"), "true");
-      assert.ok(
-        document.querySelector('.composer-settings [aria-label="Model"]'),
-      );
+      assert.deepEqual(composerControls(), callerControls);
       assert.equal(
         document.activeElement,
         find('[aria-label="Subagents"]', header),
