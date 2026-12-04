@@ -1382,25 +1382,27 @@ export function ChatWindow({
             {mainThreads.canRead ? (
               <div className="main-thread-header">
                 <div className="managed-subagent-header">
-                  <SessionSwitcher
-                    ariaLabel="Main conversation"
-                    className="concurrent-chat-session-switcher"
-                    options={threadOptions}
-                    selectedId={mainThreads.selectedId}
-                    searchable
-                    onSelect={selectConversation}
-                    onMove={(direction) => {
-                      const index = threadOptions.findIndex(
-                        ({ id }) => id === mainThreads.selectedId,
-                      );
-                      selectConversation(
-                        threadOptions[
-                          (index + direction + threadOptions.length) %
-                            threadOptions.length
-                        ].id,
-                      );
-                    }}
-                  />
+                  {!viewingMainChild ? (
+                    <SessionSwitcher
+                      ariaLabel="Main conversation"
+                      className="concurrent-chat-session-switcher"
+                      options={threadOptions}
+                      selectedId={mainThreads.selectedId}
+                      searchable
+                      onSelect={selectConversation}
+                      onMove={(direction) => {
+                        const index = threadOptions.findIndex(
+                          ({ id }) => id === mainThreads.selectedId,
+                        );
+                        selectConversation(
+                          threadOptions[
+                            (index + direction + threadOptions.length) %
+                              threadOptions.length
+                          ].id,
+                        );
+                      }}
+                    />
+                  ) : null}
                   {managedSubagents ? (
                     <ManagedSubagentSwitcher
                       key={managedSubagents.mainCaller.sessionId}
@@ -1416,7 +1418,7 @@ export function ChatWindow({
                     />
                   ) : null}
                 </div>
-                {mainThreads.error ? (
+                {!viewingMainChild && mainThreads.error ? (
                   <div className="main-thread-feedback">
                     <span role="alert">{mainThreads.error}</span>
                     <button
@@ -1428,15 +1430,21 @@ export function ChatWindow({
                     </button>
                   </div>
                 ) : null}
-                {concurrentChats?.mainContentReady !== false
+                {!viewingMainChild &&
+                concurrentChats?.mainContentReady !== false
                   ? concurrentChats?.mainReadFeedback
                   : null}
               </div>
             ) : null}
-            {!mainThreads.canRead || concurrentChats?.mainContentReady === false
+            {!viewingMainChild &&
+            (!mainThreads.canRead ||
+              concurrentChats?.mainContentReady === false)
               ? concurrentChats?.mainReadFeedback
               : null}
-            {mainVisible && mainThreads.loading && !mainThreads.ready ? (
+            {!viewingMainChild &&
+            mainVisible &&
+            mainThreads.loading &&
+            !mainThreads.ready ? (
               <LoadingIndicator
                 className="concurrent-chat-state"
                 label="Loading conversations"
@@ -1501,40 +1509,42 @@ export function ChatWindow({
           (concurrentChats.auxiliaryItems.length > 0 ||
             concurrentChats.onAddAuxiliary) ? (
             <div className="managed-subagent-header">
-              <SessionSwitcher
-                ariaLabel="Auxiliary conversation"
-                className="concurrent-chat-session-switcher"
-                options={concurrentChats.auxiliaryItems}
-                selectedId={concurrentChats.selectedAuxiliaryId ?? ""}
-                emptyLabel=""
-                currentAction={
-                  concurrentChats.onAddAuxiliary ? (
-                    <button
-                      type="button"
-                      className="session-switcher-add-button"
-                      aria-label="Add Auxiliary"
-                      title="Add Auxiliary"
-                      onClick={concurrentChats.onAddAuxiliary}
-                      disabled={concurrentChats.isAddAuxiliaryDisabled}
-                    >
-                      +
-                    </button>
-                  ) : null
-                }
-                searchable
-                onMove={(direction) => {
-                  const items = concurrentChats.auxiliaryItems;
-                  const current = items.findIndex(
-                    (item) => item.id === concurrentChats.selectedAuxiliaryId,
-                  );
-                  if (current < 0 || items.length < 2) return;
-                  concurrentChats.onSelectAuxiliary(
-                    items[(current + direction + items.length) % items.length]
-                      .id,
-                  );
-                }}
-                onSelect={concurrentChats.onSelectAuxiliary}
-              />
+              {!viewingAuxiliaryChild ? (
+                <SessionSwitcher
+                  ariaLabel="Auxiliary conversation"
+                  className="concurrent-chat-session-switcher"
+                  options={concurrentChats.auxiliaryItems}
+                  selectedId={concurrentChats.selectedAuxiliaryId ?? ""}
+                  emptyLabel=""
+                  currentAction={
+                    concurrentChats.onAddAuxiliary ? (
+                      <button
+                        type="button"
+                        className="session-switcher-add-button"
+                        aria-label="Add Auxiliary"
+                        title="Add Auxiliary"
+                        onClick={concurrentChats.onAddAuxiliary}
+                        disabled={concurrentChats.isAddAuxiliaryDisabled}
+                      >
+                        +
+                      </button>
+                    ) : null
+                  }
+                  searchable
+                  onMove={(direction) => {
+                    const items = concurrentChats.auxiliaryItems;
+                    const current = items.findIndex(
+                      (item) => item.id === concurrentChats.selectedAuxiliaryId,
+                    );
+                    if (current < 0 || items.length < 2) return;
+                    concurrentChats.onSelectAuxiliary(
+                      items[(current + direction + items.length) % items.length]
+                        .id,
+                    );
+                  }}
+                  onSelect={concurrentChats.onSelectAuxiliary}
+                />
+              ) : null}
               {managedSubagents?.auxiliaryCaller ? (
                 <ManagedSubagentSwitcher
                   key={managedSubagents.auxiliaryCaller.sessionId}

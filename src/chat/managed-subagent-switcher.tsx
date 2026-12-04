@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
+import { BackNavigationButton } from "../ui/back-navigation-button.js";
 
 /** 呼出元の会話列に置く子一覧の入口。 */
 export function ManagedSubagentSwitcher({
@@ -22,6 +23,8 @@ export function ManagedSubagentSwitcher({
   const [revision, retry] = useState(0);
   const button = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const viewingChild = child !== null;
+  const restoreCallerFocus = useRef(false);
   const parentId =
     caller.kind === "main" ? caller.sessionId : caller.mainSessionId;
   useEffect(() => {
@@ -44,52 +47,62 @@ export function ManagedSubagentSwitcher({
   useEffect(() => {
     if (open) panel.current?.focus();
   }, [open]);
+  useLayoutEffect(() => {
+    if (viewingChild || restoreCallerFocus.current) button.current?.focus();
+    restoreCallerFocus.current = false;
+  }, [viewingChild]);
+  /** この列で戻る操作をしたときだけ、一覧の入口へフォーカスを戻す。 */
+  const backToCaller = () => {
+    restoreCallerFocus.current = true;
+    onSelect(null);
+  };
   return (
     <div
       className="managed-subagent-switcher"
       onKeyDown={(event) => {
         if (event.key !== "Escape" || (!open && !child)) return;
         event.stopPropagation();
-        if (child) onSelect(null);
-        else setOpen(false);
-        button.current?.focus();
+        if (child) backToCaller();
+        else {
+          setOpen(false);
+          button.current?.focus();
+        }
       }}
     >
       {child ? (
-        <span className="managed-subagent-title">{child.title}</span>
-      ) : null}
-      <button
-        ref={button}
-        type="button"
-        className="drawer-toggle compact secondary"
-        aria-label={child ? "Back to Caller" : "Subagents"}
-        title={child ? "Back to Caller" : "Subagents"}
-        aria-expanded={child ? undefined : open}
-        onClick={() => {
-          if (child) onSelect(null);
-          else setOpen(!open);
-        }}
-      >
-        <svg
-          viewBox="0 0 16 16"
-          width="16"
-          height="16"
-          fill="none"
-          stroke="currentColor"
-          aria-hidden="true"
+        <>
+          <BackNavigationButton
+            ref={button}
+            label="Back to Caller"
+            onBack={backToCaller}
+          />
+          <h2 className="managed-subagent-title">{child.title}</h2>
+        </>
+      ) : (
+        <button
+          ref={button}
+          type="button"
+          className="drawer-toggle compact secondary"
+          aria-label="Subagents"
+          title="Subagents"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
         >
-          {child ? (
-            <path d="m8 3-5 5 5 5m-5-5h10" />
-          ) : (
-            <>
-              <path d="M4 4v8m0-4h5l3-4" />
-              <circle cx="4" cy="3" r="1.5" />
-              <circle cx="4" cy="13" r="1.5" />
-              <circle cx="12" cy="3" r="1.5" />
-            </>
-          )}
-        </svg>
-      </button>
+          <svg
+            viewBox="0 0 16 16"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            aria-hidden="true"
+          >
+            <path d="M4 4v8m0-4h5l3-4" />
+            <circle cx="4" cy="3" r="1.5" />
+            <circle cx="4" cy="13" r="1.5" />
+            <circle cx="12" cy="3" r="1.5" />
+          </svg>
+        </button>
+      )}
       {open && !child ? (
         <div className="managed-subagent-list" ref={panel} tabIndex={-1}>
           {error ? (
@@ -116,7 +129,6 @@ export function ManagedSubagentSwitcher({
                 onClick={() => {
                   onSelect(item);
                   setOpen(false);
-                  button.current?.focus();
                 }}
               >
                 <span>{item.title}</span>

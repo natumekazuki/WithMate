@@ -628,7 +628,8 @@
 }
 
 .managed-subagent-title {
-  max-width: 10rem;
+  margin: 0;
+  font: inherit;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
