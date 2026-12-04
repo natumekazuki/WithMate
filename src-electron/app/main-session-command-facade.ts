@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
-import { realpath } from "node:fs/promises";
+import { physicalFs } from "../files/physical-fs.js";
 import type {
   ProviderQuotaTelemetry,
   RunSessionTurnRequest,
@@ -915,7 +915,7 @@ export class MainSessionCommandFacade {
     const resolvePath = async (value: string): Promise<string> => {
       const absolute = path.resolve(value);
       try {
-        return await realpath(absolute);
+        return await physicalFs.realpath(absolute);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         return absolute;

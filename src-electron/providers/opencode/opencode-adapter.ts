@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { access, realpath } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { physicalFs } from "../../files/physical-fs.js";
 import type {
   OpenCodeClient,
   OpenCodeEvent,
@@ -588,9 +589,11 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
         signal,
       );
       for (const attachment of input.attachments)
-        await access(attachment.absolutePath);
+        await physicalFs.access(attachment.absolutePath);
       const canonicalDirectories = await Promise.all(
-        prompt.additionalDirectories.map((directory) => realpath(directory)),
+        prompt.additionalDirectories.map((directory) =>
+          physicalFs.realpath(directory),
+        ),
       );
       const permissions = buildOpenCodePermissions([
         ...prompt.additionalDirectories,

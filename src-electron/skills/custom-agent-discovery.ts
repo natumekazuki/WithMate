@@ -1,4 +1,4 @@
-import fs from "node:fs";
+import type { Stats } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -8,6 +8,7 @@ import type {
   DiscoveredCustomAgent,
   DiscoveredCustomAgentSource,
 } from "../../src-shared/session/runtime-state.js";
+import { physicalFs, physicalFsSync } from "../files/physical-fs.js";
 
 /** エージェントの探索ディレクトリと、結果を区別する出所情報。 */
 type CustomAgentRoot = {
@@ -196,20 +197,18 @@ function getCustomAgentDiscoveryCacheKey(
 }
 
 /** ファイル情報を同期取得し、取得に失敗した場合は null を返す。 */
-function statFileIfExists(filePath: string): fs.Stats | null {
+function statFileIfExists(filePath: string): Stats | null {
   try {
-    return fs.statSync(filePath);
+    return physicalFsSync.statSync(filePath);
   } catch {
     return null;
   }
 }
 
 /** ファイル情報を非同期取得し、取得に失敗した場合は null を返す。 */
-async function statFileIfExistsAsync(
-  filePath: string,
-): Promise<fs.Stats | null> {
+async function statFileIfExistsAsync(filePath: string): Promise<Stats | null> {
   try {
-    return await fs.promises.stat(filePath);
+    return await physicalFs.stat(filePath);
   } catch {
     return null;
   }
@@ -222,7 +221,7 @@ function buildCustomAgentRootFingerprint(rootPath: string): string {
     return "missing";
   }
 
-  const entries = fs.readdirSync(rootPath, { withFileTypes: true });
+  const entries = physicalFsSync.readdirSync(rootPath, { withFileTypes: true });
   const entryFingerprints = entries
     .filter(
       (entry) =>
@@ -249,7 +248,7 @@ async function buildCustomAgentRootFingerprintAsync(
     return "missing";
   }
 
-  const entries = await fs.promises.readdir(rootPath, { withFileTypes: true });
+  const entries = await physicalFs.readdir(rootPath, { withFileTypes: true });
   const entryFingerprints = await Promise.all(
     entries
       .filter(
@@ -287,13 +286,15 @@ function discoverCustomAgentsInRoot(
 ): ResolvedCustomAgent[] {
   if (
     !root.rootPath ||
-    !fs.existsSync(root.rootPath) ||
-    !fs.statSync(root.rootPath).isDirectory()
+    !physicalFsSync.existsSync(root.rootPath) ||
+    !physicalFsSync.statSync(root.rootPath).isDirectory()
   ) {
     return [];
   }
 
-  const entries = fs.readdirSync(root.rootPath, { withFileTypes: true });
+  const entries = physicalFsSync.readdirSync(root.rootPath, {
+    withFileTypes: true,
+  });
   const discovered: ResolvedCustomAgent[] = [];
 
   for (const entry of entries) {
@@ -303,7 +304,7 @@ function discoverCustomAgentsInRoot(
 
     const agentFilePath = path.join(root.rootPath, entry.name);
     const parsed = parseCustomAgentMarkdown(
-      fs.readFileSync(agentFilePath, "utf8"),
+      physicalFsSync.readFileSync(agentFilePath, "utf8"),
     );
     const fallbackName = entry.name.replace(/\.agent\.md$/i, "");
     const name = (parsed.name || fallbackName).trim();
@@ -341,7 +342,7 @@ async function discoverCustomAgentsInRootAsync(
     return [];
   }
 
-  const entries = await fs.promises.readdir(root.rootPath, {
+  const entries = await physicalFs.readdir(root.rootPath, {
     withFileTypes: true,
   });
   const discovered: ResolvedCustomAgent[] = [];
@@ -353,7 +354,7 @@ async function discoverCustomAgentsInRootAsync(
 
     const agentFilePath = path.join(root.rootPath, entry.name);
     const parsed = parseCustomAgentMarkdown(
-      await fs.promises.readFile(agentFilePath, "utf8"),
+      await physicalFs.readFile(agentFilePath, "utf8"),
     );
     const fallbackName = entry.name.replace(/\.agent\.md$/i, "");
     const name = (parsed.name || fallbackName).trim();

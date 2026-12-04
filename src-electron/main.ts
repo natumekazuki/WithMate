@@ -2,11 +2,11 @@ import {
   startAgentRuntimeApi,
   type AgentRuntimeApiHandle,
 } from "./platform/agent-runtime/runtime-api.js";
-import { readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
+import { physicalFs } from "./files/physical-fs.js";
 import { maintainSessionStorage } from "./session/session-storage-maintenance.js";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
-import { promises as originalFs } from "node:original-fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -782,8 +782,8 @@ const sessionFileExplorerRuntime = new SessionFileExplorerRuntime({
   /** 送信元を確認したうえで、解決済みのディレクトリを既定のファイルマネージャーで開く。 */
   openDirectory: (targetPath, assertSender) =>
     openResolvedDirectoryInFileManager(targetPath, {
-      statTarget: stat,
-      realpathTarget: realpath,
+      statTarget: physicalFs.stat,
+      realpathTarget: physicalFs.realpath,
       assertSender,
       /** 確認済みディレクトリを OS の既定アプリへ渡す。 */
       openWithDefaultApp: (directoryPath) => shell.openPath(directoryPath),
@@ -3263,7 +3263,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                       "Storage Maintenance",
                     );
                     return maintainSessionStorage(request, {
-                      fs: originalFs,
+                      fs: physicalFs,
                       userDataPath: app.getPath("userData"),
                       storage: owner.sessionStorage,
                       auxiliaryStorage: owner.auxiliarySessionStorage,
@@ -7404,7 +7404,7 @@ async function openSessionFilesTerminal(sessionId: string): Promise<void> {
 /** ローカルパスを検査する共通ルーチンを、Electron の既定アプリ起動へ接続する。 */
 async function openLocalPath(targetPath: string): Promise<OpenPathResult> {
   return openLocalPathWithDefaultApp(targetPath, {
-    statTarget: stat,
+    statTarget: physicalFs.stat,
     /** 存在を確認したローカルパスを OS の既定アプリで開く。 */
     openWithDefaultApp: (pathValue) => shell.openPath(pathValue),
   });
@@ -7428,7 +7428,7 @@ async function openPathTarget(
 
     if (options?.reveal) {
       return revealLocalPathInFileManager(resolved.targetPath, {
-        statTarget: stat,
+        statTarget: physicalFs.stat,
         /** 場所の表示処理に、OS の既定アプリへパスを渡す操作を提供する。 */
         openWithDefaultApp: (pathValue) => shell.openPath(pathValue),
         /** 対象項目をファイルマネージャーで表示する。 */
