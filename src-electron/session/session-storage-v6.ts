@@ -662,6 +662,20 @@ export class SessionStorageV6 {
     this.db = openAppDatabase(dbPath);
     registerSessionProviderIdNormalizer(this.db);
     registerRelatedSessionSearch(this.db);
+    this.db.function(
+      "session_activity_ms",
+      { deterministic: true },
+      (value) => {
+        // 保存時のローカル時刻はオフセットを付けず、ISO のオフセットはそのまま解釈する。
+        const timestamp = Date.parse(
+          textValue(value).replace(
+            /^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}:\d{2})$/,
+            "$1-$2-$3T$4",
+          ),
+        );
+        return Number.isFinite(timestamp) ? timestamp : null;
+      },
+    );
     ensureV6Schema(this.db);
     this.ensureSchema();
   }
@@ -2267,23 +2281,26 @@ export class SessionStorageV6 {
       WHERE root.parent_session_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM sessions_v6 member
           WHERE COALESCE(member.root_session_id, member.id) = root.id
-            AND (member.last_active_at >= ? OR NOT (${readySessionClause("member.id")})))
+            AND ((session_activity_ms(member.last_active_at) < ?) IS NOT TRUE
+              OR NOT (${readySessionClause("member.id")})))
         AND NOT EXISTS (SELECT 1 FROM auxiliary_sessions auxiliary JOIN sessions_v6 member ON member.id = auxiliary.parent_session_id
-          WHERE COALESCE(member.root_session_id, member.id) = root.id AND auxiliary.updated_at >= ?)
+          WHERE COALESCE(member.root_session_id, member.id) = root.id
+            AND (session_activity_ms(auxiliary.updated_at) < ?) IS NOT TRUE)
         ${
           includeDrafts
             ? `AND NOT EXISTS (SELECT 1 FROM auxiliary_session_drafts draft JOIN sessions_v6 member ON member.id = draft.parent_session_id
-          WHERE COALESCE(member.root_session_id, member.id) = root.id AND draft.updated_at >= ?)`
+          WHERE COALESCE(member.root_session_id, member.id) = root.id
+            AND (session_activity_ms(draft.updated_at) < ?) IS NOT TRUE)`
             : ""
         }
         ${rootSessionId === undefined ? "" : "AND root.id = ?"}
-      ORDER BY root.last_active_at ASC, root.id ASC
+      ORDER BY session_activity_ms(root.last_active_at) ASC, root.id ASC
     `,
       )
       .all(
-        cutoff.cutoffIso,
-        cutoff.cutoffIso,
-        ...(includeDrafts ? [cutoff.cutoffIso] : []),
+        cutoff.cutoffTimestampMs,
+        cutoff.cutoffTimestampMs,
+        ...(includeDrafts ? [cutoff.cutoffTimestampMs] : []),
         ...(rootSessionId === undefined ? [] : [rootSessionId]),
       ) as SessionIdRow[];
     return rows.map((row) => row.id).filter((id) => id.trim().length > 0);
