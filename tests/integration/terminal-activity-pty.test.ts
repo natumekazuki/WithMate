@@ -8,7 +8,7 @@ import { resolveTerminalShell } from "../../src-electron/terminal/terminal-servi
 
 /** 指定された PowerShell で端末の fixture を子プロセスとして起動し、タイムアウトと標準エラーを検査する。 */
 async function checkShell(file: string, major: number) {
-  const result = await promisify(execFile)(
+  const fixture = promisify(execFile)(
     process.execPath,
     [
       "--import",
@@ -21,6 +21,8 @@ async function checkShell(file: string, major: number) {
     ],
     { timeout: 55_000, windowsHide: true },
   );
+  fixture.child.stdout?.pipe(process.stdout, { end: false });
+  const result = await fixture;
   assert.equal(result.stderr, "");
 }
 
