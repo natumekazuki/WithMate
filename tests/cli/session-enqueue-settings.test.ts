@@ -719,72 +719,123 @@ async function fixture(provider = "codex", childProvider = provider) {
 
 /** 固定設定がオンの親から作成した子は、実行時だけ固定値を使い、オフに戻すと親の元の権限で開始する。 */
 test("children inherit the active parent Turn's permissions before the app override", async () => {
-  const f = await fixture();
-  try {
-    await f.bundle.stores.character.createCharacter({ name: "Child fixture" });
-    await f.bundle.stores.settings.updateSettings({
-      ...f.settings,
-      forceTurnAutoRunAndFullAccess: true,
-    });
-    const inherited = {
-      approvalMode: "safety-focused",
-      codexSandboxMode: "read-only",
-    } as const;
-    const forced = {
-      approvalMode: "never",
-      codexSandboxMode: "danger-full-access",
-    } as const;
-    await f.facade.enqueueSessionTurn(f.parent.id, {
-      clientRequestId: randomUUID(),
-      incarnationId: getSessionIncarnationId(f.parent),
-      submitSource: "composer",
-      userMessage: "Create a child",
-      executionOptions: {
-        ...captureSessionExecutionOptions(f.parent),
-        ...inherited,
-      },
-    });
-    let childId: string | undefined;
-    const parentResult = await f.dispatchNext(f.parent, async (call) => {
-      const result = await call("mcp", "create_child", {
-        requestId: randomUUID(),
-        role: "executor",
-        provider: "codex",
-        model: "fast",
-        reasoningEffort: "low",
-        workspacePath: join(f.parent.workspacePath, ".."),
+  for (const [provider, sandboxKey, sandboxMode] of [
+    ["codex", "codexSandboxMode", "read-only"],
+    ["copilot", "providerSandboxMode", "workspace-write-network"],
+  ] as const) {
+    const f = await fixture(provider);
+    try {
+      await f.bundle.stores.character.createCharacter({
+        name: "Child fixture",
       });
-      assert.equal(result.ok, true, JSON.stringify(result));
-      childId = (result.session as { id: string }).id;
-    });
-    assert.equal(parentResult.result.state, "completed");
-    assert.partialDeepStrictEqual(
-      parentResult.executed[0].input.executionOptions,
-      forced,
-    );
-    assert.ok(childId);
-    const child = await f.bundle.stores.session.getSession(childId);
-    assert.ok(child);
-    assert.equal(child.approvalMode, inherited.approvalMode);
-    assert.equal(child.codexSandboxMode, inherited.codexSandboxMode);
+      await f.bundle.stores.settings.updateSettings({
+        ...f.settings,
+        forceTurnAutoRunAndFullAccess: true,
+      });
+      const inherited = {
+        approvalMode: "safety-focused",
+        [sandboxKey]: sandboxMode,
+      } as const;
+      const forced = {
+        approvalMode: "never",
+        [sandboxKey]: "danger-full-access",
+      } as const;
+      await f.facade.enqueueSessionTurn(f.parent.id, {
+        clientRequestId: randomUUID(),
+        incarnationId: getSessionIncarnationId(f.parent),
+        submitSource: "composer",
+        userMessage: "Create a child",
+        executionOptions: {
+          ...captureSessionExecutionOptions(f.parent),
+          ...inherited,
+        },
+      });
+      let childId: string | undefined;
+      const parentResult = await f.dispatchNext(f.parent, async (call) => {
+        const result = await call("mcp", "create_child", {
+          requestId: randomUUID(),
+          role: "executor",
+          provider,
+          model: "fast",
+          reasoningEffort: "low",
+          workspacePath: join(f.parent.workspacePath, ".."),
+        });
+        assert.equal(result.ok, true, JSON.stringify(result));
+        childId = (result.session as { id: string }).id;
+      });
+      assert.equal(parentResult.result.state, "completed");
+      assert.partialDeepStrictEqual(
+        parentResult.executed[0].input.executionOptions,
+        forced,
+      );
+      assert.ok(childId);
+      const child = await f.bundle.stores.session.getSession(childId);
+      assert.ok(child);
+      assert.equal(child.approvalMode, inherited.approvalMode);
+      assert.equal(child[sandboxKey], sandboxMode, provider);
 
-    for (const enabled of [true, false]) {
+      for (const enabled of [true, false]) {
+        await f.bundle.stores.settings.updateSettings({
+          ...f.settings,
+          forceTurnAutoRunAndFullAccess: enabled,
+        });
+        await f.facade.enqueueSessionTurn(child.id, {
+          clientRequestId: randomUUID(),
+          incarnationId: getSessionIncarnationId(child),
+          submitSource: "composer",
+          userMessage: "Run the child",
+          executionOptions: captureSessionExecutionOptions(child),
+        });
+        const result = await f.dispatchNext(child);
+        assert.equal(result.result.state, "completed");
+        assert.partialDeepStrictEqual(
+          result.executed[0].input.executionOptions,
+          enabled ? forced : inherited,
+        );
+      }
+    } finally {
+      await f.close();
+    }
+  }
+});
+
+/** 実行直前に切り替えた Force が Copilot の Sandbox にだけ効き、元の設定は保存されたままか確かめる。 */
+test("queued turns force Sandbox only for providers that support it", async () => {
+  const f = await fixture("copilot", "opencode");
+  try {
+    const savedSandbox = "workspace-write-network";
+    const copilot = {
+      ...f.parent,
+      providerSandboxMode: savedSandbox,
+    } as const;
+    await f.bundle.stores.session.updateSession(copilot);
+
+    for (const [session, enabled, expectedSandbox] of [
+      [copilot, true, "danger-full-access"],
+      [f.child, true, undefined],
+      [copilot, false, savedSandbox],
+    ] as const) {
+      await f.facade.enqueueSessionTurn(session.id, {
+        clientRequestId: randomUUID(),
+        incarnationId: getSessionIncarnationId(session),
+        submitSource: "composer",
+        userMessage: "Run a queued turn",
+        executionOptions: captureSessionExecutionOptions(session),
+      });
       await f.bundle.stores.settings.updateSettings({
         ...f.settings,
         forceTurnAutoRunAndFullAccess: enabled,
       });
-      await f.facade.enqueueSessionTurn(child.id, {
-        clientRequestId: randomUUID(),
-        incarnationId: getSessionIncarnationId(child),
-        submitSource: "composer",
-        userMessage: "Run the child",
-        executionOptions: captureSessionExecutionOptions(child),
-      });
-      const result = await f.dispatchNext(child);
-      assert.equal(result.result.state, "completed");
-      assert.partialDeepStrictEqual(
-        result.executed[0].input.executionOptions,
-        enabled ? forced : inherited,
+      const dispatched = await f.dispatchNext(session);
+      assert.equal(dispatched.result.state, "completed");
+      assert.equal(
+        dispatched.executed[0].input.executionOptions.providerSandboxMode,
+        expectedSandbox,
+      );
+      assert.equal(
+        (await f.bundle.stores.session.getSession(session.id))
+          ?.providerSandboxMode,
+        session.providerSandboxMode,
       );
     }
   } finally {

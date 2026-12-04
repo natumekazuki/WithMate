@@ -1554,7 +1554,7 @@ test(
   },
 );
 
-/** 設定通知で承認と Codex の Sandbox だけを固定し、解除後は会話ごとの値で操作を再開できることを確認する。 */
+/** 固定中は Main と Auxiliary の権限が選べず、解除後は会話ごとの値で操作を再開できることを確認する。 */
 test("Session WindowはForceを保存値とは別にMainとAuxiliaryのComposerへ表示する", async () => {
   const { dom, closeDom } = createSessionWindowDom("http");
   const api = loadBenchmarkWindowApi();
@@ -1578,9 +1578,8 @@ test("Session WindowはForceを保存値とは別にMainとAuxiliaryのComposer�
     return (
       session && {
         ...session,
-        provider: "copilot",
+        provider: "antigravity",
         approvalMode: "safety-focused",
-        providerSandboxMode: "workspace-write-network",
       }
     );
   };
@@ -1588,7 +1587,7 @@ test("Session WindowはForceを保存値とは別にMainとAuxiliaryのComposer�
     ...(await api.getAppSettings()),
     forceTurnAutoRunAndFullAccess: true,
     codingProviderSettings: {
-      copilot: { enabled: true, apiKey: "", skillRootPath: "" },
+      antigravity: { enabled: true, apiKey: "", skillRootPath: "" },
     },
   };
   api.getAppSettings = async () => settings;
@@ -1638,9 +1637,21 @@ test("Session WindowはForceを保存値とは別にMainとAuxiliaryのComposer�
     assertSetting("Sandbox", "Danger Full Access", true);
     await selectTarget("Auxiliary");
     assertSetting("Approval", "Auto Run", true);
+    const lockedSandbox = assertSetting("Sandbox", "Danger Full Access", true);
+    await act(async () => {
+      lockedSandbox.value = "workspace-write";
+      lockedSandbox.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    assert.equal(saves.length, 0);
+    await act(async () =>
+      notifySettings({ ...settings, forceTurnAutoRunAndFullAccess: false }),
+    );
+    assertSetting("Approval", "Safety Focused", false);
     const sandbox = assertSetting(
       "Sandbox",
-      "Workspace Write With Network",
+      "Workspace Write (Requested)",
       false,
     );
     await act(async () => {
@@ -1655,11 +1666,6 @@ test("Session WindowはForceを保存値とは別にMainとAuxiliaryのComposer�
       ]),
       [["benchmark-aux-1", "safety-focused", "danger-full-access"]],
     );
-    await act(async () =>
-      notifySettings({ ...settings, forceTurnAutoRunAndFullAccess: false }),
-    );
-    assertSetting("Approval", "Safety Focused", false);
-    assertSetting("Sandbox", "Danger Full Access", false);
     await selectTarget("Main");
     assertSetting("Approval", "User", false);
     assertSetting("Sandbox", "Workspace Write", false);

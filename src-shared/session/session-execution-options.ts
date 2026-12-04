@@ -5,6 +5,7 @@ import {
 import {
   getApprovalOptionsForProvider,
   getApprovalReviewerOptionsForProvider,
+  getSandboxOptionsForProvider,
   validateProviderSandboxMode,
 } from "../settings/provider-runtime-options.js";
 import {
@@ -43,7 +44,7 @@ export type SessionExecutionOptions = Readonly<{
   customAgentName: string;
 }>;
 
-/** 固定設定が有効な Turn だけ承認を Auto Run にし、Codex では Sandbox も Full Access にする。 */
+/** 保存済みの選択を変更せず、Composer の表示と Turn 開始時に使う権限を固定する。 */
 export function applyTurnPermissionOverride(
   options: SessionExecutionOptions,
   provider: string,
@@ -53,8 +54,11 @@ export function applyTurnPermissionOverride(
   return {
     ...options,
     approvalMode: "never",
-    codexSandboxMode:
-      provider === "codex" ? "danger-full-access" : options.codexSandboxMode,
+    ...(getSandboxOptionsForProvider(provider).length === 0
+      ? {}
+      : provider === "codex"
+        ? { codexSandboxMode: "danger-full-access" }
+        : { providerSandboxMode: "danger-full-access" }),
   };
 }
 
