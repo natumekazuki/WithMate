@@ -686,7 +686,12 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
       string,
       { input: (typeof tools)[number]["inputSchema"] }
     >;
-    for (const operation of ["create_child", "enqueue"]) {
+    for (const operation of [
+      "create_child",
+      "enqueue",
+      "start_subagent",
+      "list_subagents",
+    ]) {
       const published = tools.find(
         (tool) => tool.name === `session.${operation}`,
       );
@@ -694,12 +699,13 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
       const cliInput = cliOperations[operation].input;
       const mcpInput = published.inputSchema;
       const fields = Object.keys(cliInput.properties ?? {}).sort();
-      assert.ok(
-        fields.includes("model") &&
-          fields.includes("reasoningEffort") &&
-          fields.includes("codexSpeed"),
-        operation,
-      );
+      if (operation !== "list_subagents")
+        assert.ok(
+          fields.includes("model") &&
+            fields.includes("reasoningEffort") &&
+            fields.includes("codexSpeed"),
+          operation,
+        );
       assert.deepEqual(
         Object.keys(mcpInput.properties ?? {}).sort(),
         fields,
@@ -1416,6 +1422,27 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         arguments: input,
       });
       assert.equal(invalidTool.isError, true);
+      assert.equal(calls.length, before);
+    }
+    for (const [operation, input] of [
+      ["start_subagent", { ...inputs.start_subagent, message: undefined }],
+      ["list_subagents", { extra: true }],
+    ] as const) {
+      const before = calls.length;
+      const command = await cli(
+        operation.replaceAll("_", "-"),
+        input,
+        runtimeCall,
+      );
+      const tool = await client.callTool({
+        name: `session.${operation}`,
+        arguments: input,
+      });
+      assert.equal(command.exit, 2);
+      assert.equal(command.value.code, "SESSION_INVALID_REQUEST");
+      assert.equal(command.value.effect, "none");
+      assert.equal(tool.isError, true);
+      assert.deepEqual(tool.structuredContent, command.value);
       assert.equal(calls.length, before);
     }
     lose = true;

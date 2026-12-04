@@ -66,7 +66,7 @@ export function readConversationQueryBatch(
   table: MessageTable,
   id: string,
   afterSeq: number,
-  includeSpeakers = true,
+  includeInputOrigins = true,
   messageIndexes?: readonly number[],
 ): ConversationQueryRow[] {
   if (messageIndexes?.length === 0) return [];
@@ -91,7 +91,7 @@ export function readConversationQueryBatch(
     bytes += size;
     if (bytes >= 256 * 1024) break;
   }
-  if (includeSpeakers) {
+  if (includeInputOrigins) {
     const userRows = rows.filter((row) => row.role === "user");
     if (!userRows.length) return rows;
     const main = table === "session_messages_v6";

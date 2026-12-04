@@ -11,6 +11,8 @@ import {
   type Message,
 } from "../../src-shared/session/session-state.js";
 import type { AuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
+import { MANAGED_SUBAGENT_RESULT_PREFIX } from "../../src-shared/session/managed-subagent-delivery.js";
+import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 
 /** 実ストレージ Worker を起動し、同じ会話履歴を持つ Main と Auxiliary を保存する。 */
 async function fixture() {
@@ -381,6 +383,114 @@ test("全履歴投影は会話ownerごとのproviderを使う", async () => {
     } finally {
       await f.close();
     }
+  }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "保存した子の結果をPreviewでは各応答本文の表示順で検索し、Sourceでは保存原文を検索する"
+// oracle = { type = "contract", ref = "#716 第5版レビュー指摘6" }
+// fault = "PreviewでWindowsパスのJSONエスケープを検索したり、画面にない子IDを一致として返したりする"
+// observable = "実Storage Workerの一致件数と保存seq・本文内の一致順"
+// observation_boundary = "public-boundary"
+// scope = "キュー受付の出所がある保存入力に対するPreviewとSourceの全履歴検索"
+// lifecycle = "permanent"
+// distinction = "投影単体のテストでは保存本文に含まれない受付の出所をWorkerが読み取れるか検出できない"
+// @end-test-value
+/** 受付の出所で管理下の結果を識別し、PreviewだけJSONではなく表示される本文を検索する。 */
+test("保存された子の結果のFindはPreviewとSourceを区別する", async () => {
+  const f = await fixture();
+  try {
+    const { session, queue } = f.bundle.stores;
+    const owner = {
+      sessionId: f.session.id,
+      incarnationId: f.session.incarnationId!,
+    };
+    const sources = ["internal-lemon-id", "internal-mint-id"].map(
+      (childSessionId) => ({
+        childSessionId,
+        childIncarnationId: "child-created",
+        turnId: null,
+        requestId: null,
+        provider: f.session.provider,
+      }),
+    );
+    const path = "C:\\task\\file.ts";
+    const text =
+      MANAGED_SUBAGENT_RESULT_PREFIX +
+      JSON.stringify(
+        sources.map((source, index) => ({
+          ...source,
+          title: index === 0 ? "Lemon" : "Mint",
+          status: "canceled",
+          response: `File: \`${path}\``,
+        })),
+      );
+    const executionOptions = captureSessionExecutionOptions(f.session);
+    const receipt = await queue.enqueue(owner, {
+      request: {
+        clientRequestId: "f5eefeb7-9321-4539-b464-81d6473b4470",
+        userMessage: text,
+        executionOptions,
+      },
+      provider: f.session.provider,
+      workspacePath: f.session.workspacePath,
+      attachments: [],
+      origin: {
+        kind: "session",
+        operation: "send",
+        targetSessionId: owner.sessionId,
+        targetIncarnationId: owner.incarnationId,
+        subagentResults: sources,
+      },
+    });
+    await queue.claimNext(owner);
+    const messageIndex = f.session.messages.length;
+    await session.appendRunningTurnStart({
+      ...owner,
+      expectedMessageCount: messageIndex,
+      userMessage: { role: "user", text },
+      updatedAt: "start",
+      queuedTurn: {
+        queueId: receipt.id,
+        turn: {
+          ...owner,
+          phase: "running",
+          provider: f.session.provider,
+          model: executionOptions.model,
+          reasoningEffort: executionOptions.reasoningEffort,
+          approvalMode: executionOptions.approvalMode,
+          sandboxMode: executionOptions.codexSandboxMode,
+          providerSandboxMode: executionOptions.providerSandboxMode,
+          userMessageSeq: messageIndex,
+          threadId: "",
+          errorMessage: "",
+          createdAt: "start",
+        },
+      },
+    });
+    /** 保存済み会話の各検索モードから、実際に返された一致を読む。 */
+    const find = async (query: string, mode: "preview" | "source") => {
+      const result = await session.searchConversation(owner.sessionId, {
+        producerId: "managed-results",
+        requestId: `${mode}-${query}`,
+        query,
+        mode,
+      });
+      assert.equal(result.status, "complete");
+      return result.items;
+    };
+    assert.deepEqual(await find(path, "preview"), [
+      { messageIndex, occurrenceIndex: 0, managedResultBody: true },
+      { messageIndex, occurrenceIndex: 1, managedResultBody: true },
+    ]);
+    assert.deepEqual(await find(sources[0].childSessionId, "preview"), []);
+    assert.deepEqual(await find(path, "source"), []);
+    assert.deepEqual(await find(sources[0].childSessionId, "source"), [
+      { messageIndex, occurrenceIndex: 0 },
+    ]);
+  } finally {
+    await f.close();
   }
 });
 

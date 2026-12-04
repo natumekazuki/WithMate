@@ -23,6 +23,7 @@ import { applyTurnPermissionOverride } from "../../src-shared/session/session-ex
 import { readForceTurnAutoRunAndFullAccess } from "../app/app-settings-storage.js";
 import { isManagedSubagentDelivery } from "../../src-shared/session/session-turn-queue.js";
 import { MANAGED_SUBAGENT_RESULT_PREFIX } from "../../src-shared/session/managed-subagent-delivery.js";
+import type { ProviderOutput } from "../../src-shared/session/provider-output.js";
 import type {
   SessionTurnQueueAdmission,
   SessionTurnQueueCapturedInput,
@@ -93,14 +94,24 @@ type QueueRow = {
 
 // 現在の incarnation に属する、起点となった特定の Turn を参照する。送信元の最新 Turn ではない。
 const sourceTurnPhaseSql = `(SELECT CASE WHEN t.phase = 'running' THEN
-    CASE WHEN json_extract(s.runtime_policy_json, '$.runState') = 'running' THEN 'running' ELSE 'unknown' END
+    CASE WHEN COALESCE(a.run_state, json_extract(s.runtime_policy_json, '$.runState')) = 'running'
+      THEN 'running' ELSE 'unknown' END
   WHEN t.completed_at IS NOT NULL THEN t.phase ELSE 'unknown' END
-  FROM session_turns_v6 t JOIN sessions_v6 s ON s.id = t.session_id
+  FROM session_turns_v6 t
+  LEFT JOIN auxiliary_sessions a ON a.id = t.auxiliary_session_id
+  JOIN sessions_v6 s ON s.id = COALESCE(t.session_id, a.parent_session_id)
   WHERE t.id = json_extract(q.accepted_json, '$.origin.actorTurnId')
-    AND t.session_id = json_extract(q.accepted_json, '$.origin.actorSessionId') AND t.auxiliary_session_id IS NULL
-    AND s.incarnation_id = json_extract(q.accepted_json, '$.origin.actorIncarnationId')
     AND json_extract(q.accepted_json, '$.origin.kind') = 'session'
-    AND json_extract(q.accepted_json, '$.origin.actorKind') = 'main')`;
+    AND (
+      (json_extract(q.accepted_json, '$.origin.actorKind') = 'main' AND t.auxiliary_session_id IS NULL
+        AND t.session_id = json_extract(q.accepted_json, '$.origin.actorSessionId')
+        AND s.incarnation_id = json_extract(q.accepted_json, '$.origin.actorIncarnationId'))
+      OR (json_extract(q.accepted_json, '$.origin.actorKind') = 'auxiliary' AND t.session_id IS NULL
+        AND a.id = json_extract(q.accepted_json, '$.origin.actorSessionId')
+        AND a.created_at = json_extract(q.accepted_json, '$.origin.actorIncarnationId')
+        AND s.id = json_extract(q.accepted_json, '$.origin.actorMainSessionId')
+        AND s.incarnation_id = json_extract(q.accepted_json, '$.origin.actorMainIncarnationId'))
+    ))`;
 const eligibleDeliverySql = `(COALESCE(json_extract(q.accepted_json, '$.origin.deliveryTiming'), 'immediate') = 'immediate'
   OR ${sourceTurnPhaseSql} IN ('completed', 'failed', 'canceled'))`;
 const turnContextQueueOwnerSql = `q.incarnation_id = :incarnationId AND
@@ -195,7 +206,7 @@ function auxiliaryDispatch(
 const unreturnedManagedResults = `
   SELECT caller.caller_json, a.id AS child_id, t.id AS turn_id, t.provider_id, t.phase,
     t.error_summary, t.completed_at AS finished_at,
-    json_extract(m.body, '$.text') AS text,
+    json_extract(m.body, '$.text') AS text, json_extract(m.body, '$.output') AS output,
     (SELECT q.request_id FROM session_turn_queue_v6 q WHERE q.auxiliary_session_id = a.id
       AND q.incarnation_id = a.created_at AND q.turn_id = CAST(t.id AS TEXT)
       AND q.input_turn_id IS NULL LIMIT 1) AS request_id
@@ -206,7 +217,7 @@ const unreturnedManagedResults = `
   WHERE t.phase IN ('completed','failed','canceled') AND t.completed_at IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM managed_subagent_returns r WHERE r.child_turn_id = t.id)
   UNION ALL
-  SELECT caller.caller_json, a.id, NULL, a.provider_id, q.state, q.reason, q.updated_at, NULL, q.request_id
+  SELECT caller.caller_json, a.id, NULL, a.provider_id, q.state, q.reason, q.updated_at, NULL, NULL, q.request_id
   FROM managed_subagent_callers caller
   JOIN auxiliary_sessions a ON a.id = caller.child_session_id
   JOIN session_turn_queue_v6 q ON q.auxiliary_session_id = a.id AND q.incarnation_id = a.created_at
@@ -321,6 +332,7 @@ export class SessionTurnQueueStorageV6 {
         phase: string;
         error_summary: string | null;
         text: string | null;
+        output: string | null;
         request_id: string | null;
       }>;
       const {
@@ -340,13 +352,31 @@ export class SessionTurnQueueStorageV6 {
           requestId: row.request_id,
           provider: row.provider_id,
         }));
-        const results = batch.map((row, index) => ({
-          ...subagentResults[index],
-          title: row.title,
-          status: row.phase,
-          response: denied ? null : row.text,
-          ...(!denied && row.error_summary ? { error: row.error_summary } : {}),
-        }));
+        const results = batch.map((row, index) => {
+          const output =
+            !denied && row.output
+              ? (JSON.parse(row.output) as ProviderOutput)
+              : null;
+          const final =
+            output?.finality === "identified"
+              ? output.units.filter((unit) => unit.final)
+              : [];
+          return {
+            ...subagentResults[index],
+            title: row.title,
+            status: row.phase,
+            response: denied
+              ? null
+              : row.text !== null && final.length
+                ? final
+                    .map(({ start, end }) => row.text!.slice(start, end))
+                    .join("\n\n")
+                : row.text,
+            ...(!denied && row.error_summary
+              ? { error: row.error_summary }
+              : {}),
+          };
+        });
         const receipt = this.enqueue(caller, {
           ...captured,
           request: {
@@ -984,7 +1014,10 @@ export class SessionTurnQueueStorageV6 {
   }
 
   /** 現在の世代に待機中の受付がある所有者を取得する。指定時は該当送信者の Turn 終了待ちだけに絞る。 */
-  listPendingOwners(sourceSessionId?: string): SessionTurnQueueOwner[] {
+  listPendingOwners(source?: {
+    sessionId: string;
+    turnId: string;
+  }): SessionTurnQueueOwner[] {
     return this.transaction(() =>
       (
         this.db
@@ -996,16 +1029,18 @@ export class SessionTurnQueueStorageV6 {
         OR (a.created_at = q.incarnation_id))
       AND q.state = 'queued'
       ${
-        sourceSessionId === undefined
-          ? ""
-          : `AND json_extract(q.accepted_json, '$.origin.deliveryTiming') = 'after_source_turn'
-        AND json_extract(q.accepted_json, '$.origin.actorKind') = 'main'
-        AND json_extract(q.accepted_json, '$.origin.actorSessionId') = ?`
+        source
+          ? `AND json_extract(q.accepted_json, '$.origin.deliveryTiming') = 'after_source_turn'
+        AND json_extract(q.accepted_json, '$.origin.actorSessionId') = ?
+        AND json_extract(q.accepted_json, '$.origin.actorTurnId') = ?
+        AND ${sourceTurnPhaseSql} IN ('completed', 'failed', 'canceled')`
+          : ""
       }`,
           )
-          .all(
-            ...(sourceSessionId === undefined ? [] : [sourceSessionId]),
-          ) as Array<{ session_id: string; incarnation_id: string }>
+          .all(...(source ? [source.sessionId, source.turnId] : [])) as Array<{
+          session_id: string;
+          incarnation_id: string;
+        }>
       ).map((row) => ({
         sessionId: row.session_id,
         incarnationId: row.incarnation_id,

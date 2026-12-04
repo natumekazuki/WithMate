@@ -776,6 +776,9 @@ export function ChatWindow({
   const auxiliaryColumnControlsRef = useRef<ConversationColumnControls | null>(
     null,
   );
+  const managedColumnControlsRef = useRef<ConversationColumnControls | null>(
+    null,
+  );
   const [, setColumnControlsRevision] = useState(0);
   const handleMainColumnControls = useCallback(
     (controls: ConversationColumnControls) => {
@@ -787,6 +790,13 @@ export function ChatWindow({
   const handleAuxiliaryColumnControls = useCallback(
     (controls: ConversationColumnControls) => {
       auxiliaryColumnControlsRef.current = controls;
+      setColumnControlsRevision((revision) => revision + 1);
+    },
+    [],
+  );
+  const handleManagedColumnControls = useCallback(
+    (controls: ConversationColumnControls) => {
+      managedColumnControlsRef.current = controls;
       setColumnControlsRevision((revision) => revision + 1);
     },
     [],
@@ -1109,6 +1119,7 @@ export function ChatWindow({
         resolveLiveElicitation: managedApi.resolveLiveElicitation,
         getSessionMessageArtifact: managedApi.getSessionMessageArtifact,
         searchConversation: managedApi.searchConversation,
+        listConversationNavigator: managedApi.listConversationNavigator,
         cancelConversationQuery: managedApi.cancelConversationQuery,
       },
     [managedApi],
@@ -1120,58 +1131,87 @@ export function ChatWindow({
       : null;
   const detailError =
     childReadError?.id === childId ? (childReadError?.message ?? "") : "";
-  const managedChildColumn =
-    managedChild && managedSubagents ? (
-      <ConversationMessageColumn
-        key={managedChild.id}
-        session={{
-          id: managedChild.id,
-          incarnationId: managedChild.createdAt,
-          provider: managedChild.provider,
-          runState: detail?.runState ?? managedChild.runState,
-          updatedAt: detail?.updatedAt,
-          messages: detail?.messages,
-          messageCount: detail?.messageCount,
-          characterId: managedChild.characterId,
-          character: managedChild.character,
-          characterIconPath: managedChild.characterIconPath,
-        }}
-        messageSourceKind="auxiliary"
-        enabled={isConversationVisible}
-        stateCache={conversationStateCacheRef.current}
-        api={managedColumnApi}
-        baseProps={{
-          ...resolvedMessageColumnProps,
-          sessionId: managedChild.id,
-          provider: managedChild.provider,
-          character: {
-            ...resolvedMessageColumnProps.character,
-            id: managedChild.characterId ?? managedChild.id,
-            name: managedChild.character ?? managedChild.title,
-            iconPath: managedChild.characterIconPath ?? "",
-            description: managedChild.characterDescription ?? "",
-          },
-          messages: [],
-          isContentActive: true,
-          elicitationDisabled: false,
-          messageViewMode: renderedMessageViewMode,
-          onSelectReply: undefined,
-          onQuoteMessageText: undefined,
-          onToggleMessageBookmark: undefined,
-          inputReadContext: undefined,
-          turnSubmissions: undefined,
-          conversationPaging:
-            !detail || detailError
-              ? {
-                  loading: !detailError,
-                  error: detailError,
-                  /** 最初のページを同じ子から取得し直す。 */
-                  onRetry: () => retryChildRead((revision) => revision + 1),
-                }
-              : undefined,
-        }}
-      />
-    ) : null;
+  const managedChildColumn = useMemo(
+    () =>
+      managedChild && managedSubagents ? (
+        <ConversationMessageColumn
+          key={managedChild.id}
+          session={{
+            id: managedChild.id,
+            incarnationId: managedChild.createdAt,
+            provider: managedChild.provider,
+            runState: detail?.runState ?? managedChild.runState,
+            updatedAt: detail?.updatedAt,
+            messages: detail?.messages,
+            messageCount: detail?.messageCount,
+            characterId: managedChild.characterId,
+            character: managedChild.character,
+            characterIconPath: managedChild.characterIconPath,
+          }}
+          messageSourceKind="auxiliary"
+          enabled={isConversationVisible}
+          navigatorActive={
+            messageNavigatorActive && screenProps.isRightPaneVisible !== false
+          }
+          stateCache={conversationStateCacheRef.current}
+          api={managedColumnApi}
+          onColumnControls={handleManagedColumnControls}
+          baseProps={{
+            ...resolvedMessageColumnProps,
+            sessionId: managedChild.id,
+            provider: managedChild.provider,
+            character: {
+              ...resolvedMessageColumnProps.character,
+              id: managedChild.characterId ?? managedChild.id,
+              name: managedChild.character ?? managedChild.title,
+              iconPath: managedChild.characterIconPath ?? "",
+              description: managedChild.characterDescription ?? "",
+            },
+            messages: [],
+            isContentActive: true,
+            elicitationDisabled: false,
+            messageViewMode: renderedMessageViewMode,
+            onSelectReply: undefined,
+            onQuoteMessageText: undefined,
+            onToggleMessageBookmark: undefined,
+            inputReadContext: {
+              ownerSessionId: managedSubagents.mainCaller.sessionId,
+              target: {
+                kind: "auxiliary",
+                sessionId: managedChild.id,
+                incarnationId: managedChild.createdAt,
+                mainSessionId: managedSubagents.mainCaller.sessionId,
+                mainIncarnationId: managedSubagents.mainCaller.incarnationId,
+              },
+              readOnly: true,
+            },
+            turnSubmissions: undefined,
+            conversationPaging:
+              !detail || detailError
+                ? {
+                    loading: !detailError,
+                    error: detailError,
+                    /** 最初のページを同じ子から取得し直す。 */
+                    onRetry: () => retryChildRead((revision) => revision + 1),
+                  }
+                : undefined,
+          }}
+        />
+      ) : null,
+    [
+      managedChild,
+      managedSubagents?.mainCaller,
+      detail,
+      detailError,
+      isConversationVisible,
+      messageNavigatorActive,
+      screenProps.isRightPaneVisible,
+      managedColumnApi,
+      handleManagedColumnControls,
+      resolvedMessageColumnProps,
+      renderedMessageViewMode,
+    ],
+  );
   const mainHasConversationContent =
     resolvedMessageColumnProps.messages.length > 0 ||
     resolvedMessageColumnProps.isRunning ||
@@ -1197,6 +1237,11 @@ export function ChatWindow({
     rawTargetColumnControls?.sessionId === targetSessionId
       ? rawTargetColumnControls
       : null;
+  const historyColumnControls = managedChild
+    ? managedColumnControlsRef.current?.sessionId === managedChild.id
+      ? managedColumnControlsRef.current
+      : null
+    : targetColumnControls;
   const captureMessageListSendRef = concurrentChats?.captureMessageListSendRef;
   useLayoutEffect(() => {
     if (!captureMessageListSendRef) return;
@@ -1222,11 +1267,12 @@ export function ChatWindow({
           <>
             {createMessageCollapseHeaderAction({
               allMessagesCollapsed:
-                targetColumnControls?.allMessagesCollapsed ?? false,
-              disabled: !targetColumnControls?.messageCollapseTargetKeys.length,
+                historyColumnControls?.allMessagesCollapsed ?? false,
+              disabled:
+                !historyColumnControls?.messageCollapseTargetKeys.length,
               /** 一括開閉は選択中の会話列の完了メッセージにだけ適用する。 */
               onToggle: () =>
-                targetColumnControls?.onToggleAllMessageCollapse(),
+                historyColumnControls?.onToggleAllMessageCollapse(),
             })}
             {headerProps.actions}
           </>
@@ -1239,17 +1285,22 @@ export function ChatWindow({
       ? {
           ...screenProps.rightPaneProps,
           messageNavigatorEntries:
-            targetColumnControls?.messageNavigatorEntries ??
-            screenProps.rightPaneProps.messageNavigatorEntries,
-          messageNavigatorPage: targetColumnControls?.messageNavigatorPage,
+            historyColumnControls?.messageNavigatorEntries ??
+            (managedChild
+              ? []
+              : screenProps.rightPaneProps.messageNavigatorEntries),
+          messageNavigatorPage: historyColumnControls?.messageNavigatorPage,
           messageNavigatorSessionId:
             screenProps.rightPaneProps.messageNavigatorSessionId === undefined
               ? undefined
-              : (targetColumnControls?.sessionId ??
+              : (managedChild?.id ??
+                historyColumnControls?.sessionId ??
                 screenProps.rightPaneProps.messageNavigatorSessionId),
           onJumpToMessage:
-            targetColumnControls?.onJumpToMessage ??
-            screenProps.rightPaneProps.onJumpToMessage,
+            historyColumnControls?.onJumpToMessage ??
+            (managedChild
+              ? undefined
+              : screenProps.rightPaneProps.onJumpToMessage),
           onMessageNavigatorActiveChange: setMessageNavigatorActive,
         }
       : screenProps.rightPaneProps;
@@ -1353,12 +1404,14 @@ export function ChatWindow({
               {renderRightPane(
                 {
                   messageNavigatorEntries:
-                    targetColumnControls?.messageNavigatorEntries,
+                    historyColumnControls?.messageNavigatorEntries,
                   messageNavigatorPage:
-                    targetColumnControls?.messageNavigatorPage,
+                    historyColumnControls?.messageNavigatorPage,
                   messageNavigatorSessionId:
-                    targetColumnControls?.sessionId ?? targetSessionId,
-                  onJumpToMessage: targetColumnControls?.onJumpToMessage,
+                    managedChild?.id ??
+                    historyColumnControls?.sessionId ??
+                    targetSessionId,
+                  onJumpToMessage: historyColumnControls?.onJumpToMessage,
                   onMessageNavigatorActiveChange: setMessageNavigatorActive,
                 },
                 screenProps.isRightPaneVisible !== false &&

@@ -1897,6 +1897,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
               turnId,
               unreleased,
               assertCollectionCurrent,
+              managedSubagentRequestCheck(receipt.captured.origin),
             ),
         );
       if (outcome === "collected") onCollected();
@@ -1958,7 +1959,10 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         actorIncarnationId: actor.incarnationId,
         actorTurnId: turnId,
         ...(actor.kind === "auxiliary"
-          ? { actorMainSessionId: actor.mainSessionId }
+          ? {
+              actorMainSessionId: actor.mainSessionId,
+              actorMainIncarnationId: actor.mainIncarnationId,
+            }
           : {}),
         actorSnapshot: captureSessionTurnQueueDisplay(sender),
         operation: "send" as const,
@@ -2733,14 +2737,17 @@ async function readSessionTurnContext(
   assertCurrent: () => void,
 ) {
   const queue = requireTurnContextQueue(owner);
-  const unreleased = sessionRuntimeService?.getUnreleasedTurnIds() ?? [];
+  const unreleased = getUnreleasedSourceTurnIds();
   const context = await queue.readTurnContext(target, turnId, unreleased);
   assertCurrent();
+  const requestChecks = new Map<string, () => boolean>();
   await markTurnContextOrchestrationAvailability(
     context,
     () => readOrchestrationProvider(target),
     async (receiptId) => {
       const receipt = await queue.getReceiptById(target, receiptId);
+      const check = managedSubagentRequestCheck(receipt?.captured.origin);
+      if (check) requestChecks.set(receiptId, check);
       return receipt
         ? readQueuedOrchestrationSource(receipt, receipt.captured)
         : null;
@@ -2749,6 +2756,10 @@ async function readSessionTurnContext(
   );
   assertCurrent();
   assertPersistentStoreOwnerIsActive(owner, "Turn context");
+  // 保存内容や参加設定の読取中にも子の要求は解決し得る。
+  context.queuedMessages = context.queuedMessages.filter(
+    ({ receiptId }) => requestChecks.get(receiptId)?.() !== false,
+  );
   return context;
 }
 
@@ -5350,11 +5361,23 @@ async function resolveQueueSessionRuntime(sessionId: string) {
   return { runtime, auxiliary };
 }
 
+/** どちらのランタイムで実行していても、終端保存だけでは起点 Turn の解放とみなさない。 */
+function getUnreleasedSourceTurnIds(): string[] {
+  return [
+    ...(sessionRuntimeService?.getUnreleasedTurnIds() ?? []),
+    ...(auxiliarySessionRuntimeService?.getUnreleasedTurnIds() ?? []),
+  ];
+}
+
 /** 実行枠が空いた Session のキューと、そのターンの解放を待つ送信先を再開する。 */
-function wakeSessionQueueAfterRunReleased(sessionId: string): void {
+function wakeSessionQueueAfterRunReleased(
+  sessionId: string,
+  turnId: string | undefined,
+): void {
   sessionTurnQueueService?.wake(sessionId);
+  if (!turnId) return;
   void sessionTurnQueueService
-    ?.wakeSourceTurnDependents(sessionId)
+    ?.wakeSourceTurnDependents(sessionId, turnId)
     .catch((error) =>
       writeAppLog({
         level: "warn",
@@ -5394,9 +5417,7 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
           );
         },
       },
-      /** 送信先をまだ解放していない通常ランタイムのターン ID を返す。 */
-      getUnreleasedSourceTurnIds: () =>
-        sessionRuntimeService?.getUnreleasedTurnIds() ?? [],
+      getUnreleasedSourceTurnIds,
       /** 稼働中だけでなく終了・保守・プロバイダー停止中も、対象 Session の新規キュー実行を待たせる。 */
       isRunInFlight: async (sessionId) => {
         const session = await getQueueRuntimeSession(sessionId);
@@ -5426,7 +5447,7 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
             receipt,
             onStarted,
             control,
-            managedSubagentRequestCheck(receipt),
+            managedSubagentRequestCheck(receipt.dispatched?.origin),
           );
         const result = await (auxiliary
           ? auxiliaryLiveRunParents.trackRun(auxiliary, owner, run)
@@ -5447,7 +5468,7 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
         const result = await runtime.steerQueuedSessionTurn(
           receipt,
           expectedTurnId,
-          managedSubagentRequestCheck(receipt),
+          managedSubagentRequestCheck(receipt.dispatched?.origin),
         );
         assertPersistentStoreOwnerIsActive(owner, "Queue input");
         return result;
@@ -5481,9 +5502,10 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
             owner,
             "Recovered Turn publication",
           );
-          if (receipt.state !== "interrupted")
+          if (receipt.state !== "interrupted" && receipt.turnId)
             await sessionTurnQueueService?.wakeSourceTurnDependents(
               receipt.sessionId,
+              receipt.turnId,
             );
           const summary = await owner.sessionStorage.getSessionSummary?.(
             receipt.sessionId,
@@ -5623,9 +5645,7 @@ function requireMainSessionTurnQueueFacade(): MainSessionTurnQueueFacade {
           : undefined;
       },
       rememberSourceDisplay,
-      /** 配送を保留すべき通常 Session の未解放ターン ID を取得する。 */
-      getUnreleasedSourceTurnIds: () =>
-        sessionRuntimeService?.getUnreleasedTurnIds() ?? [],
+      getUnreleasedSourceTurnIds,
       /** キュー受理を開始した永続ストア世代がなお現行か確認する。 */
       assertActive: () =>
         assertPersistentStoreOwnerIsActive(owner, "Queue acceptance"),
@@ -6266,9 +6286,11 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
           receipt,
           receipt.requestId,
         ),
-      /** Auxiliary の実行枠が空いた後に、対象 ID のキューを再開する。 */
-      onSessionRunReleased: (sessionId) =>
-        sessionTurnQueueService?.wake(sessionId),
+      /** 旧ストレージ世代が所有した実行の解放で、現在のキューを起こさない。 */
+      onSessionRunReleased: (sessionId, turnId) => {
+        if (mainStoreContext.activePersistentStoreOwner === owner)
+          wakeSessionQueueAfterRunReleased(sessionId, turnId);
+      },
       currentTimestampLabel,
     });
   }
@@ -7596,8 +7618,9 @@ async function prepareManagedSubagentReturns(
 }
 
 /** 配送を開始する時点で、保存された子の要求がまだ解決されていないか照合する。 */
-function managedSubagentRequestCheck(receipt: SessionTurnQueueReceipt) {
-  const origin = receipt.dispatched?.origin;
+function managedSubagentRequestCheck(
+  origin: SessionTurnQueueOrigin | undefined,
+) {
   const requestId = origin?.subagentRequest?.requestId;
   if (!origin || !requestId) return undefined;
   const { actorSessionId, actorIncarnationId, actorTurnId } = origin;

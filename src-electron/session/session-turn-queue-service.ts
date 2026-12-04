@@ -221,12 +221,18 @@ export class SessionTurnQueueService {
     this.wake(receipt.sessionId);
   }
 
-  /** 指定の起点 Session の終了を待つ宛先を読み、キューの条件を再評価する。終了準備中は起こさない。 */
-  async wakeSourceTurnDependents(sourceSessionId: string): Promise<void> {
+  /** 指定の起点 Turn の終了を待つ宛先を読み、キューの条件を再評価する。終了準備中は起こさない。 */
+  async wakeSourceTurnDependents(
+    sessionId: string,
+    turnId: string,
+  ): Promise<void> {
     if (this.closing || this.closed) return;
     await this.track(
       (async () => {
-        const owners = await this.deps.store.listPendingOwners(sourceSessionId);
+        const owners = await this.deps.store.listPendingOwners({
+          sessionId,
+          turnId,
+        });
         if (this.closing || this.closed) return;
         for (const owner of owners) {
           this.adoptOwner(owner);

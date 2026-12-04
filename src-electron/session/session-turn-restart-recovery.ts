@@ -309,6 +309,7 @@ function recoverOwner(
     ) {
       // 未処理の開始用実行権は、開始をアトミックに記録する段階に達していない。
       // 中断済みの受付レコードのフィールドが欠けているだけで、同じことを推定しない。
+      // 通常依頼は勝手にやり直さず、保存済みの子の結果だけを未送達の返却としてキューへ戻す。
       state = receipt.managedReturn ? "queued" : "failed";
       if (state === "failed") reason = reasonForAbandonedTurn;
     }

@@ -166,7 +166,14 @@ export function ManagedSubagentSwitcher({
                   setOpen(false);
                 }}
               >
-                <span>{item.title}</span>
+                <span className="managed-subagent-list-label">
+                  {item.title}
+                  {item.initialRequestExcerpt ? (
+                    <span className="managed-subagent-list-excerpt">
+                      {item.initialRequestExcerpt}
+                    </span>
+                  ) : null}
+                </span>
                 <small>
                   {item.approvalPending
                     ? "Needs Input"

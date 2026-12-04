@@ -171,7 +171,7 @@ export type SessionRuntimeServiceDeps = {
     attachments: ComposerAttachment[],
   ): Promise<void>;
   /** Session の実行枠が解放され、後続の入力を処理できることを通知する。 */
-  onSessionRunReleased?(sessionId: string): void;
+  onSessionRunReleased?(sessionId: string, turnId: string | undefined): void;
   /** 手元の受付記録を基に、保存済みの最新の受付記録を引き直す。 */
   getQueuedInputReceipt?(
     receipt: SessionTurnQueueReceipt,
@@ -963,6 +963,7 @@ export class SessionRuntimeService {
     ) {
       return;
     }
+    const turnId = this.unreleasedTurnIds.get(sessionId);
     this.unreleasedTurnIds.delete(sessionId);
     const liveState = this.deps.getLiveSessionRun(sessionId);
     if (liveState?.cancellationState) {
@@ -977,7 +978,7 @@ export class SessionRuntimeService {
       this.deps.broadcastLiveSessionRun(sessionId);
     }
     try {
-      this.deps.onSessionRunReleased?.(sessionId);
+      this.deps.onSessionRunReleased?.(sessionId, turnId);
     } catch {
       /* 解放の監視側は、実行や永続化を制御しない。 */
     }
@@ -1336,6 +1337,7 @@ export class SessionRuntimeService {
     turnId: string,
     unreleasedSourceTurnIds: readonly string[],
     assertCurrent: () => void,
+    isManagedRequestPending?: () => boolean,
   ): Promise<void> {
     const { sessionId, captured } = receipt;
     const append = this.appendSessionInput.get(sessionId);
@@ -1366,6 +1368,10 @@ export class SessionRuntimeService {
       )
         throw new QueuedInputPreDispatchError(
           "The current WithMate Turn no longer accepts collection.",
+        );
+      if (isManagedRequestPending && !isManagedRequestPending())
+        throw new ManagedSubagentRequestResolvedError(
+          "The input request no longer exists.",
         );
       this.dispatchedSessionInputs.add(sessionId);
       const notice = readCoordinationNotification(captured);

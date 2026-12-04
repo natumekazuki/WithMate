@@ -146,6 +146,8 @@ export type ConversationNavigatorRequest = ConversationQueryRequest & {
 export type ConversationSearchMatch = {
   messageIndex: number;
   occurrenceIndex: number;
+  /** 保存 JSON ではなく、表示された子の結果本文への一致。 */
+  managedResultBody?: true;
 };
 
 /** 一覧へ出す発話種別・プレビュー・印と、本文に移動するための列番号。 */

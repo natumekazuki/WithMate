@@ -660,6 +660,18 @@
   text-align: left;
 }
 
+.managed-subagent-list-label {
+  min-width: 0;
+}
+
+.managed-subagent-list-excerpt {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8em;
+}
+
 .main-thread-feedback {
   display: flex;
   flex-wrap: wrap;

@@ -1191,7 +1191,7 @@ export class SessionStorageV6 {
   readConversationQueryBatch(
     sessionId: string,
     afterSeq: number,
-    includeSpeakers = true,
+    includeInputOrigins = true,
     messageIndexes?: readonly number[],
   ) {
     return readConversationQueryBatch(
@@ -1199,7 +1199,7 @@ export class SessionStorageV6 {
       "session_messages_v6",
       sessionId,
       afterSeq,
-      includeSpeakers,
+      includeInputOrigins,
       messageIndexes,
     );
   }

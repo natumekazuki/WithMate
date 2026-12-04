@@ -37,6 +37,8 @@ import { getQueuedSourceWaitState } from "./queued-source-wait.js";
 export type TurnInputReadContext = {
   ownerSessionId: string;
   target: SessionTarget;
+  /** 入力の出所は読めるが、その入力を再送できない会話。 */
+  readOnly?: boolean;
   /** 現在の列が管理下の子を開いた場合だけ、通常の Session 移動を置き換える。 */
   openManagedRecipient?: (target: SessionTarget) => Promise<boolean>;
 };

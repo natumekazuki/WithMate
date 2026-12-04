@@ -56,6 +56,8 @@ export function createWithMateSessionMcpServer(
       operation === "list_live_requests" ||
       operation === "answer_live_request" ||
       operation === "collect_turn_input" ||
+      operation === "start_subagent" ||
+      operation === "list_subagents" ||
       operation === "set_instructions"
         ? z
             .looseObject({})

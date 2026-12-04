@@ -24,6 +24,7 @@ import {
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { executionOperationResultSchemas } from "../../src-shared/session/session-execution-read.js";
 import type { SessionTurnInput } from "../../src-shared/session/session-turn-state.js";
+import { projectProviderOutput } from "../../src-shared/session/provider-output.js";
 import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
 import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
 import type {
@@ -200,8 +201,153 @@ test("managed Subagent creation and first input share a receipt and preserve the
       (await store.listManagedSubagents(caller)).map(({ id }) => id),
       [result.child.id],
     );
+    assert.equal(
+      (await store.listManagedSubagents(caller))[0]?.initialRequestExcerpt,
+      undefined,
+    );
+    const second = await store.startManagedSubagent(
+      caller,
+      { ...prepared, id: "same-name", title: replay!.child.title },
+      { ...initial, request: f.captured("Different task").request },
+    );
+    const excerpts = await store.listManagedSubagents(caller);
+    assert.equal(
+      excerpts.find(({ id }) => id === result.child.id)?.initialRequestExcerpt,
+      "First request",
+    );
+    assert.equal(
+      excerpts.find(({ id }) => id === second.child.id)?.initialRequestExcerpt,
+      "Different task",
+    );
     assert.equal(await store.getAuxiliarySession("failed"), null);
   } finally {
+    await f.bundle.client.close();
+    await rm(f.directory, { recursive: true, force: true });
+  }
+});
+
+/** 手動 Auxiliary から自分の子への追指示は、指定した Turn の解放だけで配送される。 */
+test("managed child resumes delayed input after its exact Auxiliary caller Turn is released", async () => {
+  const f = await fixture();
+  const { auxiliary, queue } = f.bundle.stores;
+  let service: SessionTurnQueueService | undefined;
+  try {
+    const manual = {
+      ...f.session,
+      id: "manual-caller",
+      parentSessionId: f.session.id,
+      title: "Manual Auxiliary",
+      runState: "idle" as const,
+      composerDraft: "",
+      messages: [],
+      displayAfterMessageIndex: null,
+      characterId: undefined,
+      characterRuntimeSnapshot: undefined,
+      createdAt: "manual-created",
+      updatedAt: "manual-created",
+    };
+    await auxiliary.upsertAuxiliarySession(manual);
+    const caller = {
+      kind: "auxiliary" as const,
+      sessionId: manual.id,
+      incarnationId: manual.createdAt,
+      mainSessionId: manual.parentSessionId,
+      mainIncarnationId: getSessionIncarnationId(f.session),
+    };
+    const target = {
+      auxiliarySessionId: manual.id,
+      parentSessionId: manual.parentSessionId,
+      createdAt: manual.createdAt,
+    };
+    const started = await auxiliary.appendAuxiliaryRunningTurnStart({
+      ...target,
+      expectedMessageCount: 0,
+      updatedAt: "manual-start",
+      userMessage: { role: "user", text: "Run the task" },
+    });
+    assert.equal(started?.runState, "running");
+    const turn = await f.bundle.stores.turn.createSessionTurn(
+      f.turn(manual.id),
+    );
+    const { child, receipt: first } = await auxiliary.startManagedSubagent(
+      caller,
+      { ...manual, id: "delayed-child", createdAt: "child-created" },
+      f.captured("Initial"),
+    );
+    const childOwner = {
+      sessionId: child.id,
+      incarnationId: child.createdAt,
+    };
+    await queue.cancelQueued(childOwner, first.id);
+    const origin = {
+      ...first.accepted!.origin!,
+      deliveryTiming: "after_source_turn" as const,
+      actorTurnId: String(turn.id),
+      actorMainIncarnationId: caller.mainIncarnationId,
+    };
+    const stale = await queue.enqueue(childOwner, {
+      ...f.captured("Wrong Main generation"),
+      origin: { ...origin, actorMainIncarnationId: "replaced" },
+    });
+    const dispatched: SessionTurnQueueReceipt[] = [];
+    let unreleased = [String(turn.id)];
+    service = new SessionTurnQueueService({
+      store: queue,
+      /** 宛先を空け、送り手の保存と実行解放だけで配送可否が変わることを見る。 */
+      isRunInFlight: () => false,
+      /** 保存済みの終端と実行枠の解放を別々に切り替える。 */
+      getUnreleasedSourceTurnIds: () => unreleased,
+      /** 取得した受付の配送内容を記録する。 */
+      dispatch: async (receipt) => {
+        dispatched.push(receipt);
+        return { state: "completed" };
+      },
+    });
+    const delayed = await service.enqueue(childOwner, {
+      ...f.captured("After the caller Turn"),
+      origin,
+    });
+    assert.equal(delayed.state, "queued");
+    assert.equal(delayed.sourceTurnPhase, "running");
+    await service.waitForPending();
+    await auxiliary.appendAuxiliaryTerminal({
+      ...target,
+      expectedMessageCount: 1,
+      updatedAt: "manual-end",
+      runState: "idle",
+      threadId: "",
+      preview: "",
+      assistantMessage: { role: "assistant", text: "Caller completed" },
+      terminalCommit: {
+        sessionId: manual.id,
+        turnId: turn.id,
+        phase: "completed",
+        assistantMessageSeq: 1,
+        threadId: "",
+        errorMessage: "",
+        completedAt: new Date().toISOString(),
+      },
+    });
+    assert.equal(await queue.claimNext(childOwner, unreleased), null);
+    unreleased = [];
+    await service.wakeSourceTurnDependents(manual.id, String(turn.id + 1));
+    await service.waitForPending();
+    assert.equal(dispatched.length, 0);
+    await service.wakeSourceTurnDependents(manual.id, String(turn.id));
+    await service.waitForPending();
+    assert.deepEqual(
+      dispatched.map(({ id, dispatched: input }) => [
+        id,
+        input?.origin?.sourceTurnPhase,
+      ]),
+      [[delayed.id, "completed"]],
+    );
+    assert.equal(
+      (await queue.getReceiptById(childOwner, stale.id))?.sourceTurnPhase,
+      "unknown",
+    );
+  } finally {
+    await service?.close();
     await f.bundle.client.close();
     await rm(f.directory, { recursive: true, force: true });
   }
@@ -409,6 +555,29 @@ test("managed results precede ordinary input without resending to the same live 
               },
             });
             const turnId = started!.queuedTurn!.id;
+            const savedOutput = projectProviderOutput(
+              [
+                {
+                  id: "progress",
+                  text: "🔎 I am still working.",
+                  role: "progress",
+                  phase: "commentary",
+                  completion: "complete",
+                  final: false,
+                  evidence: null,
+                },
+                {
+                  id: "final",
+                  text: "First answer",
+                  role: "answer",
+                  phase: "final_answer",
+                  completion: "complete",
+                  final: true,
+                  evidence: "codex.final_answer:item/completed",
+                },
+              ],
+              "identified",
+            );
             await auxiliary.appendAuxiliaryTerminal({
               ...target,
               expectedMessageCount: 1,
@@ -422,8 +591,9 @@ test("managed results precede ordinary input without resending to the same live 
                   i === 2
                     ? "Blocked answer"
                     : phase === "completed"
-                      ? "First answer"
-                      : "",
+                      ? savedOutput.assistantText
+                      : "Partial work before failure",
+                ...(i === 0 && { output: savedOutput.output }),
               },
               terminalCommit: {
                 sessionId: id,
@@ -435,6 +605,12 @@ test("managed results precede ordinary input without resending to the same live 
                 completedAt: new Date(i).toISOString(),
               },
             });
+            if (i === 0)
+              assert.equal(
+                (await auxiliary.getAuxiliarySession(id))?.messages.at(-1)
+                  ?.text,
+                savedOutput.assistantText,
+              );
             if (i !== 2 && (!steer || i !== 1))
               expected.push([id, String(turnId), receipt.requestId, phase]);
             if (restart && i === 0) {
@@ -581,7 +757,10 @@ test("managed results precede ordinary input without resending to the same live 
             expected,
           );
           assert.equal(results[0].response, "First answer");
-          if (!steer) assert.equal(results[1].error, "Second child failed");
+          if (!steer) {
+            assert.equal(results[1].response, "Partial work before failure");
+            assert.equal(results[1].error, "Second child failed");
+          }
           assert.equal(
             results.at(-1).error,
             "Attachment disappeared before start",

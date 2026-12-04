@@ -68,6 +68,10 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
       actorSessionId: main.id,
       actorIncarnationId: main.incarnationId,
       operation: "send",
+      actorSnapshot: {
+        sessionTitle: main.taskTitle,
+        character: { id: "parent", name: "Parent Agent", iconPath: "" },
+      },
       targetSessionId: mainChild.id,
       targetIncarnationId: mainChild.createdAt,
       targetSnapshot: {
@@ -94,23 +98,38 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
   };
   /** Main に ALL と初期会話を表示し、履歴選択が戻ることを確認する。 */
   api.readSessionExecution = (async (
-    _id: string,
+    owner: string,
     operation: string,
     request: unknown,
   ) =>
     operation === "read_conversation_threads"
       ? { ok: true, initialMessageIndexes: [0, 1], children: [] }
-      : (sentInstructionReaderFixture([delivery], operation, request) ?? {
-          ok: false,
-          message: "No saved execution",
-        })) as WithMateWindowApi["readSessionExecution"];
+      : operation === "read_turn_input_display" &&
+          owner === main.id &&
+          JSON.stringify(request) ===
+            JSON.stringify({ target: delivery.target, messageSeq: 0 })
+        ? { ok: true, origin: delivery.origin, text: delivery.text }
+        : (sentInstructionReaderFixture([delivery], operation, request) ?? {
+            ok: false,
+            message: "No saved execution",
+          })) as WithMateWindowApi["readSessionExecution"];
+  const childMessages = [
+    { role: "user" as const, text: delivery.text, historyIndex: 0 },
+    { role: "assistant" as const, text: "Done.", historyIndex: 1 },
+  ];
   api.getConversationPage = async (id) => ({
     sessionId: id,
     incarnationId:
       id === main.id ? getSessionIncarnationId(main) : manual.createdAt,
-    messages: id === main.id ? main.messages : [],
+    messages:
+      id === main.id ? main.messages : id === mainChild.id ? childMessages : [],
     startIndex: 0,
-    totalCount: id === main.id ? main.messages.length : 0,
+    totalCount:
+      id === main.id
+        ? main.messages.length
+        : id === mainChild.id
+          ? childMessages.length
+          : 0,
   });
   const windowsOpened: Parameters<WithMateWindowApi["openSession"]>[] = [];
   api.openSession = async (...args) => {
@@ -121,7 +140,17 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
       ? caller.kind === "auxiliary"
         ? [auxChild]
         : mainChildCreated
-          ? [mainChild]
+          ? [
+              {
+                ...mainChild,
+                initialRequestExcerpt: "A task sent to the child.",
+              },
+              {
+                ...mainChild,
+                id: "same-name",
+                initialRequestExcerpt: "Another task.",
+              },
+            ]
           : []
       : (await list(id)).map((entry) => ({ ...entry, preview: entry.title }));
   api.getAuxiliarySession = async (id) => {
@@ -132,7 +161,12 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     const child = [mainChild, auxChild].find((entry) => entry.id === id);
     const original = await get(child ? manual.id : id);
     return child && original
-      ? { ...original, ...child, messageCount: 0 }
+      ? {
+          ...original,
+          ...child,
+          messages: child === mainChild ? childMessages : [],
+          messageCount: child === mainChild ? childMessages.length : 0,
+        }
       : original;
   };
   api.getLiveSessionRun = async (id) =>
@@ -240,6 +274,10 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
             listener({ scope: "ids", sessionIds: [main.id] });
           }
         });
+        assert.match(
+          find(".managed-subagent-list").textContent!,
+          /Another task/,
+        );
       } else {
         assert.equal(
           find(".managed-subagent-list small", header).textContent,
@@ -285,6 +323,16 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
         callerControls.map((control) => ({ ...control, disabled: true })),
       );
       if (caller === "Main") {
+        assert.match(document.body.textContent!, /Parent Agent/);
+        await click(
+          find<HTMLButtonElement>(
+            '[aria-label="Collapse all completed messages"]',
+          ),
+        );
+        assert.match(
+          find(".message-card.is-collapsed").textContent!,
+          /A task sent to the child|Done\./,
+        );
         await act(async () =>
           back.dispatchEvent(
             new dom.window.KeyboardEvent("keydown", {
@@ -320,6 +368,14 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
       );
       assert.equal(target.getAttribute("aria-pressed"), "true");
       assert.deepEqual(composerControls(), callerControls);
+      if (caller === "Main") {
+        assert.equal(
+          document.querySelector(
+            '[aria-label="Expand all completed messages"]',
+          ),
+          null,
+        );
+      }
       assert.equal(
         document.activeElement,
         find('[aria-label="Subagents"]', header),

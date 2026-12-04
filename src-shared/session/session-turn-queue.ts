@@ -71,6 +71,7 @@ export type SessionTurnQueueOrigin = {
     "running" | "unknown"
   >;
   actorMainSessionId?: string;
+  actorMainIncarnationId?: string;
   /** 子の結果をまとめても、各応答を元の依頼と独立した Turn に対応づける。 */
   subagentResults?: Array<{
     childSessionId: string;
@@ -304,7 +305,10 @@ export type SessionTurnQueueStore = {
     options?: { cursor?: number; limit?: number },
   ): Promise<SessionTurnQueueReceiptPage>;
   /** 未処理の受付を持つキューの所有者を列挙する。送信元を指定した場合は、その Main からの終了待ち配送だけを対象とする。 */
-  listPendingOwners(sourceSessionId?: string): Promise<SessionTurnQueueOwner[]>;
+  listPendingOwners(source?: {
+    sessionId: string;
+    turnId: string;
+  }): Promise<SessionTurnQueueOwner[]>;
   /** 配送可能な先頭の受付を準備中に移し、引き渡す内容を固定する。実行中・準備中の受付があるか、候補がなければ null。 */
   claimNext(
     owner: SessionTurnQueueOwner,
