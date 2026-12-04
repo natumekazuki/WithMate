@@ -13,6 +13,10 @@ import {
 } from "react";
 
 import { clampAuxiliaryWidthRatio } from "./use-auxiliary-workspace.js";
+import { ManagedSubagentSwitcher } from "./managed-subagent-switcher.js";
+import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import { useMessageViewTransition } from "./use-message-view-transition.js";
 import { ChatDockSplitter } from "./shell/chat-dock-splitter.js";
 export {
@@ -63,6 +67,7 @@ import type {
   SessionSkillItem,
 } from "./composer/session-composer.js";
 import type { SessionMessageColumnProps } from "./conversation/session-message-column.js";
+import type { TurnInputReadContext } from "./conversation/turn-input-details.js";
 import {
   SessionSwitcher,
   type SessionSwitcherOption,
@@ -171,6 +176,18 @@ export type ChatWindowProps = Omit<
   ) => ReactNode;
   mainContent?: ChatScreenProps["mainContent"];
   concurrentChats?: ConcurrentChatWindowProps;
+  managedSubagents?: {
+    api: WithMateWindowApi;
+    mainCaller: SessionTarget;
+    auxiliaryCaller: SessionTarget | null;
+    callerId?: string;
+    child: AuxiliarySessionSummary | null;
+    /** 子を選択するか呼出元へ戻る。 */
+    onSelect(
+      caller: SessionTarget,
+      child: AuxiliarySessionSummary | null,
+    ): void;
+  };
   conversationAttention?: ConversationAttention;
 };
 
@@ -345,8 +362,10 @@ export function ConcurrentChatSplitter({
 /** 入力や共通操作の対象を Main と Auxiliary のどちらにするか切り替える。 */
 function ConcurrentChatTargetDock({
   chats,
+  disabled,
 }: {
   chats: ConcurrentChatWindowProps;
+  disabled: boolean;
 }) {
   const targets = [
     {
@@ -373,6 +392,7 @@ function ConcurrentChatTargetDock({
             type="button"
             className={isActive ? "is-active" : ""}
             aria-pressed={isActive}
+            disabled={disabled}
             title={target.label}
             onClick={() => chats.onTargetChange(target.id)}
           >
@@ -657,6 +677,7 @@ export function ChatWindow({
   skillPickerProps,
   compactActionDockProps,
   concurrentChats,
+  managedSubagents,
   renderRightPane,
   conversationAttention,
   ...screenProps
@@ -755,6 +776,9 @@ export function ChatWindow({
   const auxiliaryColumnControlsRef = useRef<ConversationColumnControls | null>(
     null,
   );
+  const managedColumnControlsRef = useRef<ConversationColumnControls | null>(
+    null,
+  );
   const [, setColumnControlsRevision] = useState(0);
   const handleMainColumnControls = useCallback(
     (controls: ConversationColumnControls) => {
@@ -766,6 +790,13 @@ export function ChatWindow({
   const handleAuxiliaryColumnControls = useCallback(
     (controls: ConversationColumnControls) => {
       auxiliaryColumnControlsRef.current = controls;
+      setColumnControlsRevision((revision) => revision + 1);
+    },
+    [],
+  );
+  const handleManagedColumnControls = useCallback(
+    (controls: ConversationColumnControls) => {
+      managedColumnControlsRef.current = controls;
       setColumnControlsRevision((revision) => revision + 1);
     },
     [],
@@ -912,7 +943,11 @@ export function ChatWindow({
   useShortcutCommandHandler(
     SHORTCUT_COMMAND_IDS.conversationToggleTarget,
     () => {
-      if (!concurrentChats || concurrentChats.auxiliaryItems.length === 0) {
+      if (
+        managedSubagents?.child ||
+        !concurrentChats ||
+        concurrentChats.auxiliaryItems.length === 0
+      ) {
         return false;
       }
       concurrentChats.onTargetChange(
@@ -984,6 +1019,199 @@ export function ChatWindow({
     .join(" ");
   const resolvedMessageColumnProps =
     concurrentChats?.main ?? messageColumnProps;
+  const managedChild = managedSubagents?.child;
+  const targetDock = concurrentChats ? (
+    <ConcurrentChatTargetDock
+      chats={concurrentChats}
+      disabled={!!managedChild}
+    />
+  ) : null;
+  const viewingMainChild = Boolean(
+    managedChild &&
+    managedSubagents?.callerId === managedSubagents?.mainCaller.sessionId,
+  );
+  const viewingAuxiliaryChild = Boolean(
+    managedChild &&
+    managedSubagents?.callerId === managedSubagents?.auxiliaryCaller?.sessionId,
+  );
+  const [childDetails, setChildDetails] = useState<
+    | import("../../src-shared/auxiliary/auxiliary-session-state.js").AuxiliarySession
+    | null
+  >(null);
+  const [childReadError, setChildReadError] = useState<{
+    id: string;
+    message: string;
+  } | null>(null);
+  const [childReadRevision, retryChildRead] = useState(0);
+  const managedApi = managedSubagents?.api;
+  /** 自列の管理下の子だけを、その列の詳細として開く。 */
+  const withManagedRecipient = (context?: TurnInputReadContext) =>
+    context && managedSubagents
+      ? {
+          ...context,
+          /** 通常の送信先は従来の Session への遷移に任せる。 */
+          openManagedRecipient: async (target: SessionTarget) => {
+            if (
+              target.kind !== "auxiliary" ||
+              target.mainSessionId !== managedSubagents.mainCaller.sessionId ||
+              target.mainIncarnationId !==
+                managedSubagents.mainCaller.incarnationId
+            )
+              return false;
+            const children = await managedSubagents.api.listAuxiliarySessions(
+              target.mainSessionId,
+              context.target,
+            );
+            const child = children.find(
+              (item) =>
+                item.id === target.sessionId &&
+                item.createdAt === target.incarnationId,
+            );
+            if (!child) return false;
+            managedSubagents.onSelect(context.target, child);
+            return true;
+          },
+        }
+      : context;
+  const childId = managedChild?.id;
+  useEffect(() => {
+    if (!managedApi || !childId) return;
+    let active = true;
+    let revision = 0;
+    /** 開いている子の履歴だけを読み直す。 */
+    const reload = () => {
+      const read = ++revision;
+      setChildReadError(null);
+      void managedApi
+        .getAuxiliarySession(childId)
+        .then((session) => {
+          if (active && revision === read) {
+            if (session) setChildDetails(session);
+            else
+              setChildReadError({
+                id: childId,
+                message: "Could not load conversations.",
+              });
+          }
+        })
+        .catch((error: unknown) => {
+          if (active && revision === read)
+            setChildReadError({
+              id: childId,
+              message: error instanceof Error ? error.message : String(error),
+            });
+        });
+    };
+    reload();
+    const unsubscribe = managedApi.subscribeSessionInvalidation(reload);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [managedApi, childId, childReadRevision]);
+  const managedColumnApi = useMemo(
+    () =>
+      managedApi && {
+        getConversationPage: managedApi.getConversationPage,
+        getLiveSessionRun: managedApi.getLiveSessionRun,
+        subscribeLiveSessionRun: managedApi.subscribeLiveSessionRun,
+        resolveLiveApproval: managedApi.resolveLiveApproval,
+        resolveLiveElicitation: managedApi.resolveLiveElicitation,
+        getSessionMessageArtifact: managedApi.getSessionMessageArtifact,
+        searchConversation: managedApi.searchConversation,
+        listConversationNavigator: managedApi.listConversationNavigator,
+        cancelConversationQuery: managedApi.cancelConversationQuery,
+      },
+    [managedApi],
+  );
+  const detail =
+    childDetails?.id === managedChild?.id &&
+    childDetails?.createdAt === managedChild?.createdAt
+      ? childDetails
+      : null;
+  const detailError =
+    childReadError?.id === childId ? (childReadError?.message ?? "") : "";
+  const managedChildColumn = useMemo(
+    () =>
+      managedChild && managedSubagents ? (
+        <ConversationMessageColumn
+          key={managedChild.id}
+          session={{
+            id: managedChild.id,
+            incarnationId: managedChild.createdAt,
+            provider: managedChild.provider,
+            runState: detail?.runState ?? managedChild.runState,
+            updatedAt: detail?.updatedAt,
+            messages: detail?.messages,
+            messageCount: detail?.messageCount,
+            characterId: managedChild.characterId,
+            character: managedChild.character,
+            characterIconPath: managedChild.characterIconPath,
+          }}
+          messageSourceKind="auxiliary"
+          enabled={isConversationVisible}
+          navigatorActive={
+            messageNavigatorActive && screenProps.isRightPaneVisible !== false
+          }
+          stateCache={conversationStateCacheRef.current}
+          api={managedColumnApi}
+          onColumnControls={handleManagedColumnControls}
+          baseProps={{
+            ...resolvedMessageColumnProps,
+            sessionId: managedChild.id,
+            provider: managedChild.provider,
+            character: {
+              ...resolvedMessageColumnProps.character,
+              id: managedChild.characterId ?? managedChild.id,
+              name: managedChild.character ?? managedChild.title,
+              iconPath: managedChild.characterIconPath ?? "",
+              description: managedChild.characterDescription ?? "",
+            },
+            messages: [],
+            isContentActive: true,
+            elicitationDisabled: false,
+            messageViewMode: renderedMessageViewMode,
+            onSelectReply: undefined,
+            onQuoteMessageText: undefined,
+            onToggleMessageBookmark: undefined,
+            inputReadContext: {
+              ownerSessionId: managedSubagents.mainCaller.sessionId,
+              target: {
+                kind: "auxiliary",
+                sessionId: managedChild.id,
+                incarnationId: managedChild.createdAt,
+                mainSessionId: managedSubagents.mainCaller.sessionId,
+                mainIncarnationId: managedSubagents.mainCaller.incarnationId,
+              },
+              readOnly: true,
+            },
+            turnSubmissions: undefined,
+            conversationPaging:
+              !detail || detailError
+                ? {
+                    loading: !detailError,
+                    error: detailError,
+                    /** 最初のページを同じ子から取得し直す。 */
+                    onRetry: () => retryChildRead((revision) => revision + 1),
+                  }
+                : undefined,
+          }}
+        />
+      ) : null,
+    [
+      managedChild,
+      managedSubagents?.mainCaller,
+      detail,
+      detailError,
+      isConversationVisible,
+      messageNavigatorActive,
+      screenProps.isRightPaneVisible,
+      managedColumnApi,
+      handleManagedColumnControls,
+      resolvedMessageColumnProps,
+      renderedMessageViewMode,
+    ],
+  );
   const mainHasConversationContent =
     resolvedMessageColumnProps.messages.length > 0 ||
     resolvedMessageColumnProps.isRunning ||
@@ -1009,6 +1237,11 @@ export function ChatWindow({
     rawTargetColumnControls?.sessionId === targetSessionId
       ? rawTargetColumnControls
       : null;
+  const historyColumnControls = managedChild
+    ? managedColumnControlsRef.current?.sessionId === managedChild.id
+      ? managedColumnControlsRef.current
+      : null
+    : targetColumnControls;
   const captureMessageListSendRef = concurrentChats?.captureMessageListSendRef;
   useLayoutEffect(() => {
     if (!captureMessageListSendRef) return;
@@ -1034,11 +1267,12 @@ export function ChatWindow({
           <>
             {createMessageCollapseHeaderAction({
               allMessagesCollapsed:
-                targetColumnControls?.allMessagesCollapsed ?? false,
-              disabled: !targetColumnControls?.messageCollapseTargetKeys.length,
+                historyColumnControls?.allMessagesCollapsed ?? false,
+              disabled:
+                !historyColumnControls?.messageCollapseTargetKeys.length,
               /** 一括開閉は選択中の会話列の完了メッセージにだけ適用する。 */
               onToggle: () =>
-                targetColumnControls?.onToggleAllMessageCollapse(),
+                historyColumnControls?.onToggleAllMessageCollapse(),
             })}
             {headerProps.actions}
           </>
@@ -1051,17 +1285,22 @@ export function ChatWindow({
       ? {
           ...screenProps.rightPaneProps,
           messageNavigatorEntries:
-            targetColumnControls?.messageNavigatorEntries ??
-            screenProps.rightPaneProps.messageNavigatorEntries,
-          messageNavigatorPage: targetColumnControls?.messageNavigatorPage,
+            historyColumnControls?.messageNavigatorEntries ??
+            (managedChild
+              ? []
+              : screenProps.rightPaneProps.messageNavigatorEntries),
+          messageNavigatorPage: historyColumnControls?.messageNavigatorPage,
           messageNavigatorSessionId:
             screenProps.rightPaneProps.messageNavigatorSessionId === undefined
               ? undefined
-              : (targetColumnControls?.sessionId ??
+              : (managedChild?.id ??
+                historyColumnControls?.sessionId ??
                 screenProps.rightPaneProps.messageNavigatorSessionId),
           onJumpToMessage:
-            targetColumnControls?.onJumpToMessage ??
-            screenProps.rightPaneProps.onJumpToMessage,
+            historyColumnControls?.onJumpToMessage ??
+            (managedChild
+              ? undefined
+              : screenProps.rightPaneProps.onJumpToMessage),
           onMessageNavigatorActiveChange: setMessageNavigatorActive,
         }
       : screenProps.rightPaneProps;
@@ -1165,12 +1404,14 @@ export function ChatWindow({
               {renderRightPane(
                 {
                   messageNavigatorEntries:
-                    targetColumnControls?.messageNavigatorEntries,
+                    historyColumnControls?.messageNavigatorEntries,
                   messageNavigatorPage:
-                    targetColumnControls?.messageNavigatorPage,
+                    historyColumnControls?.messageNavigatorPage,
                   messageNavigatorSessionId:
-                    targetColumnControls?.sessionId ?? targetSessionId,
-                  onJumpToMessage: targetColumnControls?.onJumpToMessage,
+                    managedChild?.id ??
+                    historyColumnControls?.sessionId ??
+                    targetSessionId,
+                  onJumpToMessage: historyColumnControls?.onJumpToMessage,
                   onMessageNavigatorActiveChange: setMessageNavigatorActive,
                 },
                 screenProps.isRightPaneVisible !== false &&
@@ -1261,26 +1502,44 @@ export function ChatWindow({
           >
             {mainThreads.canRead ? (
               <div className="main-thread-header">
-                <SessionSwitcher
-                  ariaLabel="Main conversation"
-                  className="concurrent-chat-session-switcher"
-                  options={threadOptions}
-                  selectedId={mainThreads.selectedId}
-                  searchable
-                  onSelect={selectConversation}
-                  onMove={(direction) => {
-                    const index = threadOptions.findIndex(
-                      ({ id }) => id === mainThreads.selectedId,
-                    );
-                    selectConversation(
-                      threadOptions[
-                        (index + direction + threadOptions.length) %
-                          threadOptions.length
-                      ].id,
-                    );
-                  }}
-                />
-                {mainThreads.error ? (
+                <div className="managed-subagent-header">
+                  {!viewingMainChild ? (
+                    <SessionSwitcher
+                      ariaLabel="Main conversation"
+                      className="concurrent-chat-session-switcher"
+                      options={threadOptions}
+                      selectedId={mainThreads.selectedId}
+                      searchable
+                      onSelect={selectConversation}
+                      onMove={(direction) => {
+                        const index = threadOptions.findIndex(
+                          ({ id }) => id === mainThreads.selectedId,
+                        );
+                        selectConversation(
+                          threadOptions[
+                            (index + direction + threadOptions.length) %
+                              threadOptions.length
+                          ].id,
+                        );
+                      }}
+                    />
+                  ) : null}
+                  {managedSubagents ? (
+                    <ManagedSubagentSwitcher
+                      key={managedSubagents.mainCaller.sessionId}
+                      api={managedSubagents.api}
+                      caller={managedSubagents.mainCaller}
+                      child={viewingMainChild ? managedSubagents.child : null}
+                      onSelect={(child) =>
+                        managedSubagents.onSelect(
+                          managedSubagents.mainCaller,
+                          child,
+                        )
+                      }
+                    />
+                  ) : null}
+                </div>
+                {!viewingMainChild && mainThreads.error ? (
                   <div className="main-thread-feedback">
                     <span role="alert">{mainThreads.error}</span>
                     <button
@@ -1292,23 +1551,31 @@ export function ChatWindow({
                     </button>
                   </div>
                 ) : null}
-                {concurrentChats?.mainContentReady !== false
+                {!viewingMainChild &&
+                concurrentChats?.mainContentReady !== false
                   ? concurrentChats?.mainReadFeedback
                   : null}
               </div>
             ) : null}
-            {!mainThreads.canRead || concurrentChats?.mainContentReady === false
+            {!viewingMainChild &&
+            (!mainThreads.canRead ||
+              concurrentChats?.mainContentReady === false)
               ? concurrentChats?.mainReadFeedback
               : null}
-            {mainVisible && mainThreads.loading && !mainThreads.ready ? (
+            {!viewingMainChild &&
+            mainVisible &&
+            mainThreads.loading &&
+            !mainThreads.ready ? (
               <LoadingIndicator
                 className="concurrent-chat-state"
                 label="Loading conversations"
               />
             ) : null}
-            {concurrentChats &&
-            (concurrentChats.mainContentReady === false ||
-              !mainThreads.ready) ? null : concurrentChats ? (
+            {viewingMainChild ? (
+              managedChildColumn
+            ) : concurrentChats &&
+              (concurrentChats.mainContentReady === false ||
+                !mainThreads.ready) ? null : concurrentChats ? (
               <ConversationMessageColumn
                 session={
                   concurrentChats.mainSession ?? {
@@ -1319,8 +1586,14 @@ export function ChatWindow({
                 composerRegistry={composerProps.composerController?.registry}
                 baseProps={{
                   ...resolvedMessageColumnProps,
-                  inputReadContext: concurrentChats.main.inputReadContext,
+                  inputReadContext: withManagedRecipient(
+                    concurrentChats.main.inputReadContext,
+                  ),
+                  onQuoteMessageText: managedChild
+                    ? undefined
+                    : resolvedMessageColumnProps.onQuoteMessageText,
                   isContentActive:
+                    !managedChild &&
                     (resolvedMessageColumnProps.isContentActive ?? true) &&
                     concurrentChats.target === "main",
                   messageViewMode: renderedMessageViewMode,
@@ -1346,6 +1619,7 @@ export function ChatWindow({
               />
             )}
             {concurrentChats &&
+            !viewingMainChild &&
             concurrentChats.target !== "main" &&
             mainHasConversationContent &&
             (!mainThreads.selectedId || mainThreads.showAllThreads) ? (
@@ -1361,39 +1635,58 @@ export function ChatWindow({
           concurrentChats.widthRatio > 0 &&
           (concurrentChats.auxiliaryItems.length > 0 ||
             concurrentChats.onAddAuxiliary) ? (
-            <SessionSwitcher
-              ariaLabel="Auxiliary conversation"
-              className="concurrent-chat-session-switcher"
-              options={concurrentChats.auxiliaryItems}
-              selectedId={concurrentChats.selectedAuxiliaryId ?? ""}
-              emptyLabel=""
-              currentAction={
-                concurrentChats.onAddAuxiliary ? (
-                  <button
-                    type="button"
-                    className="session-switcher-add-button"
-                    aria-label="Add Auxiliary"
-                    title="Add Auxiliary"
-                    onClick={concurrentChats.onAddAuxiliary}
-                    disabled={concurrentChats.isAddAuxiliaryDisabled}
-                  >
-                    +
-                  </button>
-                ) : null
-              }
-              searchable
-              onMove={(direction) => {
-                const items = concurrentChats.auxiliaryItems;
-                const current = items.findIndex(
-                  (item) => item.id === concurrentChats.selectedAuxiliaryId,
-                );
-                if (current < 0 || items.length < 2) return;
-                concurrentChats.onSelectAuxiliary(
-                  items[(current + direction + items.length) % items.length].id,
-                );
-              }}
-              onSelect={concurrentChats.onSelectAuxiliary}
-            />
+            <div className="managed-subagent-header">
+              {!viewingAuxiliaryChild ? (
+                <SessionSwitcher
+                  ariaLabel="Auxiliary conversation"
+                  className="concurrent-chat-session-switcher"
+                  options={concurrentChats.auxiliaryItems}
+                  selectedId={concurrentChats.selectedAuxiliaryId ?? ""}
+                  emptyLabel=""
+                  currentAction={
+                    concurrentChats.onAddAuxiliary ? (
+                      <button
+                        type="button"
+                        className="session-switcher-add-button"
+                        aria-label="Add Auxiliary"
+                        title="Add Auxiliary"
+                        onClick={concurrentChats.onAddAuxiliary}
+                        disabled={concurrentChats.isAddAuxiliaryDisabled}
+                      >
+                        +
+                      </button>
+                    ) : null
+                  }
+                  searchable
+                  onMove={(direction) => {
+                    const items = concurrentChats.auxiliaryItems;
+                    const current = items.findIndex(
+                      (item) => item.id === concurrentChats.selectedAuxiliaryId,
+                    );
+                    if (current < 0 || items.length < 2) return;
+                    concurrentChats.onSelectAuxiliary(
+                      items[(current + direction + items.length) % items.length]
+                        .id,
+                    );
+                  }}
+                  onSelect={concurrentChats.onSelectAuxiliary}
+                />
+              ) : null}
+              {managedSubagents?.auxiliaryCaller ? (
+                <ManagedSubagentSwitcher
+                  key={managedSubagents.auxiliaryCaller.sessionId}
+                  api={managedSubagents.api}
+                  caller={managedSubagents.auxiliaryCaller}
+                  child={viewingAuxiliaryChild ? managedSubagents.child : null}
+                  onSelect={(child) =>
+                    managedSubagents.onSelect(
+                      managedSubagents.auxiliaryCaller!,
+                      child,
+                    )
+                  }
+                />
+              ) : null}
+            </div>
           ) : null
         }
         auxiliaryMessageColumn={
@@ -1404,7 +1697,9 @@ export function ChatWindow({
                 id="session-auxiliary-chat-pane"
                 className="concurrent-chat-column-content"
               >
-                {concurrentChats.auxiliary ? (
+                {viewingAuxiliaryChild ? (
+                  managedChildColumn
+                ) : concurrentChats.auxiliary ? (
                   <>
                     <ConversationMessageColumn
                       session={
@@ -1418,7 +1713,14 @@ export function ChatWindow({
                       }
                       baseProps={{
                         ...concurrentChats.auxiliary,
+                        inputReadContext: withManagedRecipient(
+                          concurrentChats.auxiliary.inputReadContext,
+                        ),
+                        onQuoteMessageText: managedChild
+                          ? undefined
+                          : concurrentChats.auxiliary.onQuoteMessageText,
                         isContentActive:
+                          !managedChild &&
                           (concurrentChats.auxiliary.isContentActive ?? true) &&
                           concurrentChats.target === "auxiliary",
                         messageViewMode: renderedMessageViewMode,
@@ -1456,7 +1758,8 @@ export function ChatWindow({
                   </div>
                 ) : null}
               </div>
-              {concurrentChats.target !== "auxiliary" &&
+              {!viewingAuxiliaryChild &&
+              concurrentChats.target !== "auxiliary" &&
               auxiliaryHasConversationContent ? (
                 <div
                   className="concurrent-chat-target-overlay"
@@ -1550,11 +1853,7 @@ export function ChatWindow({
                 showMessageViewModeControls={showMessageViewModeControls}
                 messageViewMode={messageViewMode}
                 onMessageViewModeChange={handleMessageViewModeChange}
-                targetDock={
-                  concurrentChats ? (
-                    <ConcurrentChatTargetDock chats={concurrentChats} />
-                  ) : null
-                }
+                targetDock={targetDock}
                 dockModeSwitch={dockModeSwitch}
               />
             </div>
@@ -1588,11 +1887,7 @@ export function ChatWindow({
                 showMessageViewModeControls={showMessageViewModeControls}
                 messageViewMode={messageViewMode}
                 onMessageViewModeChange={handleMessageViewModeChange}
-                targetDock={
-                  concurrentChats ? (
-                    <ConcurrentChatTargetDock chats={concurrentChats} />
-                  ) : null
-                }
+                targetDock={targetDock}
                 dockModeSwitch={dockModeSwitch}
               />
             </div>
@@ -1634,11 +1929,7 @@ export function ChatWindow({
                   showMessageViewModeControls={showMessageViewModeControls}
                   messageViewMode={messageViewMode}
                   onMessageViewModeChange={handleMessageViewModeChange}
-                  targetDock={
-                    concurrentChats ? (
-                      <ConcurrentChatTargetDock chats={concurrentChats} />
-                    ) : null
-                  }
+                  targetDock={targetDock}
                   dockModeSwitch={dockModeSwitch}
                 />
                 {terminalContent}

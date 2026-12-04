@@ -1,4 +1,4 @@
-/** 保存する Main の役割として認める値。Auxiliary は Main の役割の一種ではない。 */
+/** 保存する Main の役割として認める値。Auxiliary と Subagent は Main の役割ではない。 */
 export const SESSION_ROLE_VALUES = [
   "standalone",
   "overall-coordinator",
@@ -7,8 +7,10 @@ export const SESSION_ROLE_VALUES = [
 ] as const;
 /** 単独・全体統括・タスク統括・実行のいずれかを表す Main の役割。 */
 export type SessionRole = (typeof SESSION_ROLE_VALUES)[number];
-/** 関連 Session の表示・検索では、Main の役割に加えて Auxiliary 自体も区別する。 */
-export type RelatedSessionRole = SessionRole | "auxiliary";
+/** Auxiliary の実行基盤を使う二種類の会話の役割。 */
+export type AuxiliarySessionRole = "auxiliary" | "subagent";
+/** 公開する会話の役割。Main の保存済み役割とは分ける。 */
+export type RelatedSessionRole = SessionRole | AuxiliarySessionRole;
 
 /** Main の役割と保存済みの系譜。Crew の起点、直接の親、作成元を別に保持する。 */
 export type SessionRelationship = {

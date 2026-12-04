@@ -69,6 +69,13 @@ export type SessionManagementContext = {
 };
 /** Session 操作が利用する、保存関係・実行状態・履歴・永続化の境界。 */
 export type SessionManagementApplicationDeps = {
+  /** 管理下の子の開始と、実呼出元ごとの一覧。 */
+  managedSubagents?(
+    actor: RelatedSession,
+    context: SessionManagementContext,
+    operation: "start_subagent" | "list_subagents",
+    input?: SessionOperationRequest<"start_subagent">,
+  ): Promise<SessionOperationResult>;
   /** 実行主体の作業場所を基準に、選定方針・利用枠・Worktree の照会や設定を扱う。 */
   operatingPolicy(
     actor: RelatedSession,
@@ -297,7 +304,12 @@ export class SessionManagementApplication {
     assertCurrent: () => void,
   ): Promise<string> {
     try {
-      assertDirectSessionSend(actor, destination);
+      if (destination.managedCaller) {
+        if (!matchesRelatedSession(actor, destination.managedCaller))
+          throw new Error();
+      } else {
+        assertDirectSessionSend(actor, destination);
+      }
     } catch {
       throw new SessionManagementError(
         "SESSION_FORBIDDEN",
@@ -305,7 +317,7 @@ export class SessionManagementApplication {
       );
     }
     if (
-      destination.parentSessionId === actor.id &&
+      (destination.parentSessionId === actor.id || destination.managedCaller) &&
       (input.model === undefined || input.reasoningEffort === undefined)
     ) {
       throw new SessionManagementError(
@@ -378,6 +390,27 @@ export class SessionManagementApplication {
       return found;
     };
     switch (operation) {
+      case "start_subagent":
+      case "list_subagents": {
+        if (!this.deps.managedSubagents)
+          throw new SessionManagementError(
+            "SESSION_REJECTED",
+            "Managed Subagents are unavailable.",
+          );
+        if (operation === "start_subagent" && actor.managedCaller)
+          throw new SessionManagementError(
+            "SESSION_FORBIDDEN",
+            "A managed Subagent cannot create another Subagent.",
+          );
+        return this.deps.managedSubagents(
+          actor,
+          context,
+          operation,
+          operation === "start_subagent"
+            ? (parsed.data as SessionOperationRequest<"start_subagent">)
+            : undefined,
+        );
+      }
       case "list_live_requests":
       case "answer_live_request": {
         const input = parsed.data as SessionOperationRequest<typeof operation>;
@@ -385,7 +418,12 @@ export class SessionManagementApplication {
         const own = matchesRelatedSession(actor, input.target);
         if (operation === "answer_live_request" || !own) {
           try {
-            assertDirectChildSessionControl(actor, destination);
+            if (destination.managedCaller) {
+              if (!matchesRelatedSession(actor, destination.managedCaller))
+                throw new Error();
+            } else {
+              assertDirectChildSessionControl(actor, destination);
+            }
           } catch {
             throw new SessionManagementError(
               "SESSION_FORBIDDEN",
@@ -834,7 +872,12 @@ export class SessionManagementApplication {
           | SessionOperationRequest<"stop_turn">;
         const destination = target(input.target);
         try {
-          assertDirectChildSessionControl(actor, destination);
+          if (destination.managedCaller) {
+            if (!matchesRelatedSession(actor, destination.managedCaller))
+              throw new Error();
+          } else {
+            assertDirectChildSessionControl(actor, destination);
+          }
         } catch {
           throw new SessionManagementError(
             "SESSION_FORBIDDEN",

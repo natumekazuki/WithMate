@@ -939,6 +939,95 @@ test("orchestration uses the live settings of both parties only when dispatch ru
   }
 });
 
+/** GUI から再送する場合も、元のバッチを保存から読み直して 2 件目の参加設定を判定する。 */
+test("retrying a failed managed return checks the second provider before sending", async () => {
+  const f = await fixture("codex", "claude");
+  try {
+    const parent = target(f.parent);
+    const child = target(f.child);
+    const queue = f.bundle.stores.queue;
+    const childTurn = f.sourceTurns.get(child.sessionId)!;
+    const request = {
+      userMessage: "Two managed results",
+      executionOptions: captureSessionExecutionOptions(f.parent),
+    };
+    const original = await queue.enqueue(parent, {
+      provider: f.parent.provider,
+      workspacePath: f.parent.workspacePath,
+      attachments: [],
+      request: {
+        ...request,
+        clientRequestId: randomUUID(),
+        submitSource: "composer",
+      },
+      origin: {
+        kind: "session",
+        operation: "send",
+        actorKind: child.kind,
+        actorSessionId: child.sessionId,
+        actorIncarnationId: child.incarnationId,
+        actorTurnId: childTurn,
+        targetSessionId: parent.sessionId,
+        targetIncarnationId: parent.incarnationId,
+        subagentResults: [
+          {
+            childSessionId: child.sessionId,
+            childIncarnationId: child.incarnationId,
+            turnId: childTurn,
+            requestId: randomUUID(),
+            provider: "claude",
+          },
+          {
+            childSessionId: "second-child",
+            childIncarnationId: "second-generation",
+            turnId: "3",
+            requestId: randomUUID(),
+            provider: "opencode",
+          },
+        ],
+      },
+    });
+    const first = await f.dispatchNext(f.parent, async () => {
+      throw new Error("Provider execution failed");
+    });
+    assert.equal(first.result.state, "failed");
+    assert.equal(first.executed.length, 1);
+    assert.ok(first.settled.turnId);
+    f.settings.codingProviderSettings.opencode.orchestrationAllowed = false;
+    await queue.enqueue(parent, {
+      provider: f.parent.provider,
+      workspacePath: f.parent.workspacePath,
+      attachments: [],
+      request: {
+        ...request,
+        clientRequestId: randomUUID(),
+        submitSource: "retry",
+      },
+      origin: {
+        kind: "gui",
+        operation: "send",
+        targetSessionId: parent.sessionId,
+        targetIncarnationId: parent.incarnationId,
+      },
+      retrySource: {
+        receiptId: original.id,
+        turnId: first.settled.turnId,
+        origin: original.captured.origin!,
+        changedSinceAcceptance: false,
+      },
+    });
+    const retry = await f.dispatchNext(f.parent);
+    assert.equal(retry.result.state, "failed");
+    assert.equal(retry.executed.length, 0);
+    assert.match(
+      retry.result.reason ?? "",
+      /Orchestration is off for opencode/,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 /** GUI からの相談配送と Agent 回答は保存済み主体で判定し、本人が答える相談と Standalone の会話は維持する。 */
 test("orchestration keeps the saved Coordination sender through GUI delivery but does not block a user answer", async () => {
   const f = await fixture("codex", "claude");

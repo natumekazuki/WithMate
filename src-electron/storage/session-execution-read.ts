@@ -302,7 +302,7 @@ function readTurnInputDisplay(
     mainTarget
       ? db.prepare("SELECT incarnation_id FROM sessions_v6 WHERE id = ?")
       : db.prepare(`SELECT a.created_at AS incarnation_id, a.parent_session_id, p.incarnation_id AS parent_incarnation
-        FROM auxiliary_sessions a JOIN auxiliary_session_drafts d ON d.auxiliary_session_id = a.id
+        FROM auxiliary_sessions a
         JOIN sessions_v6 p ON p.id = a.parent_session_id WHERE a.id = ?`)
   ).get(target.sessionId) as
     | {

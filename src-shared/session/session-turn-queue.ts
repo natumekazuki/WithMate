@@ -71,12 +71,30 @@ export type SessionTurnQueueOrigin = {
     "running" | "unknown"
   >;
   actorMainSessionId?: string;
+  actorMainIncarnationId?: string;
+  /** 子の結果をまとめても、各応答を元の依頼と独立した Turn に対応づける。 */
+  subagentResults?: Array<{
+    childSessionId: string;
+    childIncarnationId: string;
+    turnId: string | null;
+    requestId: string | null;
+    provider: string;
+  }>;
+  /** 子の質問や承認への通知は、回答そのものとは別の関連入力。 */
+  subagentRequest?: { requestId: string };
   actorSnapshot?: SessionTurnQueueDisplaySnapshot;
   operation: "send";
   targetSessionId: string;
   targetIncarnationId: string;
   targetSnapshot?: SessionTurnQueueDisplaySnapshot;
 };
+
+/** 実呼出元へ自動で渡す子の結果、または未解決要求の通知かを判定する。 */
+export function isManagedSubagentDelivery(
+  origin?: SessionTurnQueueOrigin,
+): boolean {
+  return Boolean(origin?.subagentResults || origin?.subagentRequest);
+}
 /** キューで実行に引き渡す入力。本文と実行設定に加え、解決済み添付、作業先、元の配送や再試行の来歴を持つ。 */
 export type SessionTurnQueueCapturedInput = {
   /** 一時的な観測値。冪等な受付のペイロードには含めない。 */
@@ -97,6 +115,8 @@ export type SessionTurnQueueCapturedInput = {
   provider: string;
   workspacePath: string;
   origin?: SessionTurnQueueOrigin;
+  /** 管理下の子自身がメタデータを編集しても、作成要求を元の値と照合する。 */
+  managedSubagentStart?: { title: string; description: string };
   /** GUI から要求された新しい実行の元の配送来歴。実行主体を示すものではない。 */
   retrySource?: {
     receiptId: string;
@@ -109,10 +129,14 @@ export type SessionTurnQueueCapturedInput = {
 /** Main Session の実行中ターンから別のターンへ追加入力した来歴。入力元のターンと両 Session の世代を特定する。 */
 export type SessionSteerOrigin = Pick<
   SessionTurnQueueOrigin,
-  "actorSnapshot" | "targetSessionId" | "targetIncarnationId" | "targetSnapshot"
+  | "actorSnapshot"
+  | "actorMainSessionId"
+  | "targetSessionId"
+  | "targetIncarnationId"
+  | "targetSnapshot"
 > & {
   kind: "session";
-  actorKind: "main";
+  actorKind: "main" | "auxiliary";
   actorSessionId: string;
   actorIncarnationId: string;
   actorTurnId: string;
@@ -281,7 +305,10 @@ export type SessionTurnQueueStore = {
     options?: { cursor?: number; limit?: number },
   ): Promise<SessionTurnQueueReceiptPage>;
   /** 未処理の受付を持つキューの所有者を列挙する。送信元を指定した場合は、その Main からの終了待ち配送だけを対象とする。 */
-  listPendingOwners(sourceSessionId?: string): Promise<SessionTurnQueueOwner[]>;
+  listPendingOwners(source?: {
+    sessionId: string;
+    turnId: string;
+  }): Promise<SessionTurnQueueOwner[]>;
   /** 配送可能な先頭の受付を準備中に移し、引き渡す内容を固定する。実行中・準備中の受付があるか、候補がなければ null。 */
   claimNext(
     owner: SessionTurnQueueOwner,
@@ -298,7 +325,7 @@ export type SessionTurnQueueStore = {
   restoreQueuedInput(
     owner: SessionTurnQueueOwner,
     id: string,
-    expectedTurnId: string,
+    expectedTurnId: string | null,
   ): Promise<SessionTurnQueueReceipt>;
   /** 新規ターンとして準備中の受付を実行中へ進め、保存されたターン ID とユーザーメッセージの連番を関連付ける。 */
   markStarted(

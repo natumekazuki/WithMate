@@ -608,6 +608,71 @@
   min-width: 0;
 }
 
+.managed-subagent-header {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.managed-subagent-header > .concurrent-chat-session-switcher {
+  flex: 1;
+}
+
+.managed-subagent-switcher {
+  position: relative;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.managed-subagent-title {
+  margin: 0;
+  font: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.managed-subagent-list {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.25rem;
+  width: max-content;
+  min-width: 12rem;
+  max-width: min(24rem, 70vw);
+  max-height: 45vh;
+  overflow: auto;
+  padding: 0.4rem;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 0.35rem;
+}
+
+.managed-subagent-list > button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 0.75rem;
+  text-align: left;
+}
+
+.managed-subagent-list-label {
+  min-width: 0;
+}
+
+.managed-subagent-list-excerpt {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8em;
+}
+
 .main-thread-feedback {
   display: flex;
   flex-wrap: wrap;

@@ -18,11 +18,11 @@ system側は次の順序とする。
 
 `Output Boundary`は、会話・他Sessionへのmessage・非公開メモで自身のCharacter表現を使い、コード・文書・提出用草案等では明示指定がなければrepository・提出先の文体と形式を優先する2文とする。Character設定OFFでもsnapshotのある通常Sessionには残す。folder用途は共有資料とSession固有の添付・一時物の保存先を1文で示す。path表示はfilesystem grantを追加せず、認可は既存allowlistとadapterが所有する。
 
-Roleは通常Mainの保存済み`sessionRole`（未指定は`standalone`）、Auxiliaryは実行ownerから`auxiliary`を渡す。Role名から分担・報告方針を生成・同期しない。
+Role名から分担・報告方針を生成・同期しない。
 
 Session Instructionsは、Turnの実行開始時にMain／Auxiliaryの実行ownerから本文を一度取得し、改行や空白を変更せずsystem側へ追加する。queue受付時やSteer時には取得しない。編集中または実行中に保存しても、そのTurnが使う本文は変わらず、次の新規Turnから反映する。空文字は見出しごと省略し、保存・変更・解除に伴うProvider threadのリセットや履歴の破棄は行わない。同一TurnのCompact前後でProviderが指示を保持するかは保証しない。
 
-`WithMate Turn Context`は、待機入力と回答済みの未解決相談の件数だけを知らせる。毎Turnの入力を増やさないよう、本文は必要になったときだけ[実行中のツール](../features/parent-child-session-rules.md#実行中に報告を取り込む)で確認する。
+`WithMate Turn Context`は、待機入力と回答済みの未解決相談の件数だけを知らせる。毎Turnの入力を増やさないよう、本文は必要になったときだけ取得する。
 
 `WithMate Local PR`は、mergeする変更をローカルPRに提出し、GUIでのユーザー承認を待ってから同じPR経由でmergeするルールを示す。通常SessionのMCP／CLI操作を案内し、Git操作を技術的には遮断しない。
 

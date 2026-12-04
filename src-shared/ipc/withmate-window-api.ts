@@ -606,6 +606,7 @@ export type WithMateWindowAuxiliaryApi = {
   /** 親の会話ウィンドウで切り替えられる Auxiliary を、概要の一覧として返す。 */
   listAuxiliarySessions(
     parentSessionId: string,
+    managedCaller?: import("../session/session-target.js").SessionTarget,
   ): Promise<AuxiliarySessionSummary[]>;
   /** 現在開いている Main Session ウィンドウを対象に、その配下の Auxiliary の概要を取得する。 */
   listOpenAuxiliarySessionSummaries(): Promise<AuxiliarySessionSummary[]>;

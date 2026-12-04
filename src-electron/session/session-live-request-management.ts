@@ -30,8 +30,18 @@ type LiveRequestDeps = {
   /** 現行の Provider 参加設定を親と子に適用する。 */
   getSettings(): Promise<AppSettings>;
   /** 非同期質問では追加入力が可能な状態かを確認する。 */
-  canAcceptInput(sessionId: string, nativeTurnId?: string): boolean;
+  canAcceptInput(
+    sessionId: string,
+    nativeTurnId?: string,
+    target?: RelatedSession,
+  ): boolean;
   steerChild: SessionRuntimeService["steerChildSessionTurn"];
+  /** 保存済みの実呼出元に限って、管理下の子の非同期質問への回答を届ける。 */
+  steerManagedQuestion?(
+    child: RelatedSession,
+    caller: RelatedSession,
+    ...args: Parameters<SessionRuntimeService["steerChildSessionTurn"]>
+  ): ReturnType<SessionRuntimeService["steerChildSessionTurn"]>;
 };
 
 /** 保存済みの対象・操作主体を受け取り、GUI と同じ要求へ Agent 操作を接続する。 */
@@ -109,7 +119,7 @@ export class SessionLiveRequestManagement {
               (action) =>
                 action !== "accept" ||
                 delivery !== "turn-input" ||
-                this.deps.canAcceptInput(target.id, request.turnId),
+                this.deps.canAcceptInput(target.id, request.turnId, target),
             ),
         message,
         source,
@@ -179,7 +189,15 @@ export class SessionLiveRequestManagement {
             answer,
             assertPending,
           ) => {
-            const result = await this.deps.steerChild(
+            const send = target.managedCaller
+              ? this.deps.steerManagedQuestion?.bind(this.deps, target, parent)
+              : this.deps.steerChild;
+            if (!send)
+              throw new LiveElicitationRejectedError(
+                "SESSION_LIVE_REQUEST_NOT_SENT",
+                "The original question input route is unavailable.",
+              );
+            const result = await send(
               { sessionId: target.id, incarnationId: target.incarnationId },
               turnId,
               message,

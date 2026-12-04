@@ -15,7 +15,8 @@ import type { AppSettings } from "../../src-shared/settings/provider-settings-st
 
 /** 実行直前の判定に必要な、保存済み入力の起点。 */
 export type SessionOrchestrationSource =
-  { kind: "agent"; provider: string } | { kind: "direct" | "user-answer" };
+  | { kind: "agent"; provider: string; batchProviders?: readonly string[] }
+  | { kind: "direct" | "user-answer" };
 
 /** 現在の主体と、受付済み来歴を照合するための読取境界。 */
 type OrchestrationSourceReads = {
@@ -55,6 +56,7 @@ export async function markTurnContextOrchestrationAvailability(
             settings,
             source.provider,
             recipient,
+            ...(source.batchProviders ?? []),
           );
         }
       } catch (error) {
@@ -112,5 +114,15 @@ export async function resolveSessionOrchestrationSource(
     throw new ProviderOrchestrationDeniedError(
       "The Agent that originated this input is no longer available.",
     );
-  return { kind: "agent", provider };
+  return {
+    kind: "agent",
+    provider,
+    ...(original.retrySource && origin?.subagentResults
+      ? {
+          batchProviders: origin.subagentResults.map(
+            (result) => result.provider,
+          ),
+        }
+      : {}),
+  };
 }

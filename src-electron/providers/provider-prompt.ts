@@ -237,7 +237,7 @@ export function composeProviderPrompt(
     !isCharacterAuthoringSession
       ? "# Session Role\n\n" +
         (input.runtimeOwner?.kind === "auxiliary"
-          ? "auxiliary"
+          ? (input.auxiliaryRole ?? "auxiliary")
           : (input.session.sessionRole ?? "standalone"))
       : "",
     // 指示を無効にするのは空文字列だけ。空でない本文の空白はそのまま保持する。

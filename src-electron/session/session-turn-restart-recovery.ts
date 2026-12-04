@@ -29,6 +29,7 @@ type RecoveryReceipt = {
   inputTurnId: string | null;
   userMessageSeq: number | null;
   coordination: string | null;
+  managedReturn: number;
 };
 
 const failureReason = "The app stopped before this Turn finished.";
@@ -136,7 +137,8 @@ function recoverOwner(
   const receipts = db
     .prepare(
       `SELECT id, state, turn_id AS turnId, input_turn_id AS inputTurnId, user_message_seq AS userMessageSeq,
-      json_extract(COALESCE(dispatched_json, captured_json), '$.coordination.id') AS coordination
+      json_extract(COALESCE(dispatched_json, captured_json), '$.coordination.id') AS coordination,
+      json_type(accepted_json, '$.origin.subagentResults') IS 'array' AS managedReturn
     FROM session_turn_queue_v6 WHERE session_id = ? AND auxiliary_session_id IS ? AND incarnation_id = ?
       AND state IN ('starting', 'running', 'interrupted')${receiptId ? " AND id = ?" : ""}`,
     )
@@ -270,10 +272,13 @@ function recoverOwner(
     `${turnSelect} AND id = ? AND user_message_seq = ?`,
   );
   const updateReceipt = db.prepare(`UPDATE session_turn_queue_v6
-    SET state = ?, reason = ?, released_at = CASE WHEN ? = 'interrupted' THEN released_at ELSE NULL END, updated_at = ? WHERE id = ?`);
+    SET state = :state, reason = :reason,
+      released_at = CASE WHEN :state = 'interrupted' THEN released_at ELSE NULL END,
+      dispatched_json = CASE WHEN :state = 'queued' THEN NULL ELSE dispatched_json END,
+      updated_at = :now WHERE id = :id`);
   let receiptsChanged = 0;
   for (const receipt of receipts) {
-    let state: SavedTurn["phase"] | "interrupted" = "interrupted";
+    let state: SavedTurn["phase"] | "interrupted" | "queued" = "interrupted";
     let reason: string | null = null;
     if (receipt.inputTurnId !== null) {
       // キュー経由の入力の追記と受付レコードの完了はアトミックに行う。入力の実行権だけでは、配信済みとも未配信とも証明できない。
@@ -304,18 +309,19 @@ function recoverOwner(
     ) {
       // 未処理の開始用実行権は、開始をアトミックに記録する段階に達していない。
       // 中断済みの受付レコードのフィールドが欠けているだけで、同じことを推定しない。
-      state = "failed";
-      reason = reasonForAbandonedTurn;
+      // 通常依頼は勝手にやり直さず、保存済みの子の結果だけを未送達の返却としてキューへ戻す。
+      state = receipt.managedReturn ? "queued" : "failed";
+      if (state === "failed") reason = reasonForAbandonedTurn;
     }
     if (state === "interrupted" && receipt.state === "interrupted") continue;
     receiptsChanged += Number(
-      updateReceipt.run(
+      updateReceipt.run({
         state,
-        reason ?? (state === "interrupted" ? reasonForAbandonedTurn : null),
-        state,
+        reason:
+          reason ?? (state === "interrupted" ? reasonForAbandonedTurn : null),
         now,
-        receipt.id,
-      ).changes,
+        id: receipt.id,
+      }).changes,
     );
   }
   return { receiptsChanged, metadataChanged };

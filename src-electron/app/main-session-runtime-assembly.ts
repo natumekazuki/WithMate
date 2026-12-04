@@ -317,9 +317,9 @@ export function createMainSessionRuntime(
       if (deps.owner.isActive()) deps.notification.onSentInputChanged?.(origin);
     },
     /** 実行枠が解放されたことを、所有者が有効な間だけ通知する。 */
-    onSessionRunReleased: (sessionId) => {
+    onSessionRunReleased: (sessionId, turnId) => {
       if (deps.owner.isActive())
-        deps.notification.onSessionRunReleased?.(sessionId);
+        deps.notification.onSessionRunReleased?.(sessionId, turnId);
     },
     currentTimestampLabel: deps.timing.currentTimestampLabel,
   };

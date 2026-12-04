@@ -555,6 +555,7 @@ export type MainIpcAuxiliaryDepsArgs = {
   /** 指定された親セッションの補助セッション要約を列挙する。 */
   listAuxiliarySessions(
     parentSessionId: string,
+    managedCaller?: import("../../src-shared/session/session-target.js").SessionTarget,
   ): Awaitable<AuxiliarySessionSummary[]>;
   /** 複数の親セッションに属する補助セッション要約をまとめて取得する。 */
   listAuxiliarySessionSummaries(

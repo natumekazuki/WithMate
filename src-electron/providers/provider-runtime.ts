@@ -22,6 +22,7 @@ import type { ProviderAgentRuntimeBindingProjection } from "./agent-runtime-bind
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import type { ProviderOutput } from "../../src-shared/session/provider-output.js";
 import type { SessionTurnQueueOrigin } from "../../src-shared/session/session-turn-queue.js";
+import type { AuxiliarySessionRole } from "../../src-shared/session/session-role.js";
 
 /** システム指示と Turn 入力を分け、プロバイダー別の送信に使う結合版・画像・追加作業パスも保持する。 */
 export type ProviderPromptComposition = {
@@ -35,6 +36,7 @@ export type ProviderPromptComposition = {
 /** Turn 開始時の Session と実行条件、入力の履歴情報、実行中の承認・質問・診断の接続先をまとめる。 */
 export type RunSessionTurnInput = {
   session: Session;
+  auxiliaryRole?: AuxiliarySessionRole;
   runtimeOwner?: {
     kind: "main" | "auxiliary";
     id: string;

@@ -156,6 +156,7 @@ export class SessionManagementRuntimeService {
       operation === "get_turn_context" ||
       operation === "list_live_requests" ||
       operation === "answer_live_request" ||
+      operation === "start_subagent" ||
       operation === "collect_turn_input";
     try {
       // 指示と Turn Context の操作では Worker でもバインディングと Turn の両方を確認する。
@@ -200,6 +201,7 @@ export class SessionManagementRuntimeService {
       operation.startsWith("coordination_") ||
       operation === "collect_turn_input" ||
       operation === "answer_live_request" ||
+      operation === "start_subagent" ||
       operation === "add_directory" ||
       operation === "remove_directory" ||
       operation === "set_instructions"

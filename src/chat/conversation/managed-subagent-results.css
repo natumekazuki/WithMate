@@ -1,0 +1,16 @@
+span.related-session-route {
+  cursor: default;
+}
+
+span.related-session-route:hover .related-session-title {
+  text-decoration: none;
+}
+
+.managed-subagent-results {
+  display: grid;
+  gap: 10px;
+}
+
+.managed-subagent-results > div {
+  min-width: 0;
+}

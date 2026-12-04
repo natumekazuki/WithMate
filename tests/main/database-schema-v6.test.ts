@@ -506,7 +506,7 @@ describe("database-schema-v6", () => {
     }
   });
 
-  /** 新規 DB には Local PR テーブルを作成するが、旧 V6 DB での欠落は移行の条件にしない。 */
+  /** 新規 DB に作成するテーブルと、既存 V6 DB の検証に必要なテーブルは区別する。 */
   it("withmate-v6.db 用の schema constants、fresh path、required tables を固定する", () => {
     assert.equal(APP_DATABASE_V6_FILENAME, "withmate-v6.db");
     assert.equal(APP_DATABASE_V6_SCHEMA_VERSION, 6);
@@ -526,6 +526,9 @@ describe("database-schema-v6", () => {
           "local_prs_v7",
           "local_pr_versions_v7",
           "local_pr_comments_v7",
+          "local_pr_chat_links_v7",
+          "managed_subagent_callers",
+          "managed_subagent_returns",
         ].sort(),
       );
       const userVersion = db.prepare("PRAGMA user_version").get() as {
