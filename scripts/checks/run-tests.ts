@@ -6,10 +6,12 @@ function readShardOptions(args: string[]): {
   shard: ShardOptions | null;
   list: boolean;
   nodeArgs: string[];
+  excludeFile?: string;
 } {
   let index = process.env.TEST_SHARD_INDEX;
   let total = process.env.TEST_SHARD_TOTAL;
   let list = false;
+  let excludeFile: string | undefined;
   const nodeArgs: string[] = [];
   for (let position = 0; position < args.length; position += 1) {
     const arg = args[position];
@@ -30,6 +32,8 @@ function readShardOptions(args: string[]): {
       index = arg.slice("--shard-index=".length);
     } else if (arg.startsWith("--shard-total=")) {
       total = arg.slice("--shard-total=".length);
+    } else if (arg.startsWith("--exclude-file=")) {
+      excludeFile = arg.slice("--exclude-file=".length);
     } else {
       nodeArgs.push(arg);
     }
@@ -43,13 +47,18 @@ function readShardOptions(args: string[]): {
     shard: { index: Number(index ?? "1"), total: Number(total ?? "1") },
     list,
     nodeArgs,
+    excludeFile,
   };
 }
 
 const options = readShardOptions(process.argv.slice(2));
 const rootDirectory = process.cwd();
 const allFiles = listTestFiles(rootDirectory);
-const files = options.shard ? selectShard(allFiles, options.shard) : allFiles;
+const files = options.shard
+  ? selectShard(allFiles, options.shard).filter(
+      (file) => file.relativePath !== options.excludeFile,
+    )
+  : allFiles;
 if (files.length === 0) {
   throw new Error("No test files selected.");
 }
