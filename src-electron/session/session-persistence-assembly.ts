@@ -414,12 +414,13 @@ export function createSessionPersistenceAssembly(
       assertOwner("session deletion");
     },
     /** 主処理が選定した Crew のレコードと履歴を現行ストアで消す。 */
-    deleteStoredSessionsForMaintenance: async (sessionIds) => {
+    deleteStoredSessionsForMaintenance: async (...args) => {
       assertOwner("Crew maintenance deletion");
       if (!deps.storage.deleteSessionsForMaintenance)
         throw new Error("Crew maintenance deletion storage is unavailable.");
-      await deps.storage.deleteSessionsForMaintenance(sessionIds);
+      const deleted = await deps.storage.deleteSessionsForMaintenance(...args);
       assertOwner("Crew maintenance deletion");
+      return deleted;
     },
     /** 保存済みの最新の Crew 関係から、指定世代の削除可否を確認する。 */
     getStoredCrewDeletionStatus: async (sessionId, incarnationId) => {

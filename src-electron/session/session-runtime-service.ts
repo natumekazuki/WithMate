@@ -876,12 +876,13 @@ export class SessionRuntimeService {
   }
 
   /** 指定 Session に開始待ち・途中入力・終端処理・後片付けを含む未解放の処理があるかを返す。 */
-  isRunInFlight(sessionId: string): boolean {
+  isRunInFlight(sessionId: string, includeWaitingAdmission = true): boolean {
     return (
       this.inFlightSessionRuns.has(sessionId) ||
       this.startingSessionRuns.has(sessionId) ||
       this.terminatingSessionRuns.has(sessionId) ||
-      this.waitingSessionRunAdmissions.has(sessionId) ||
+      (includeWaitingAdmission &&
+        this.waitingSessionRunAdmissions.has(sessionId)) ||
       this.pendingSessionInputs.has(sessionId) ||
       this.finishingSessionTurns.has(sessionId)
     );

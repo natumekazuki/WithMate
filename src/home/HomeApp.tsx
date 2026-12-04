@@ -159,6 +159,7 @@ export default function HomeApp() {
     useState<HomeRightPaneView>("monitor");
   const {
     settingsFeedback,
+    storageMaintenanceFeedback,
     settingsErrors,
     setSettingsFeedback,
     clearSettingsFeedback,
@@ -1016,6 +1017,7 @@ export default function HomeApp() {
     },
     settingsDirty,
     settingsFeedback,
+    storageMaintenanceFeedback,
     settingsErrors,
     ...settingsDraftHandlers,
     ...settingsCommandHandlers,

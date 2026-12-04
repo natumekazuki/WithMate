@@ -59,7 +59,10 @@ import type { Awaitable } from "../storage/persistent-store-lifecycle-service.js
 import { sessionSummaryToSession } from "./session-summary-adapter.js";
 import type { CharacterRuntimeSnapshot } from "../../src-shared/character/character-catalog.js";
 import { hasSameCharacterRuntimeIdentity } from "../../src-shared/character/character-runtime-snapshot.js";
-import type { DeleteSessionsResult } from "../../src-shared/window/withmate-window-types.js";
+import type {
+  DeleteSessionsLastActiveBeforeCutoff,
+  DeleteSessionsResult,
+} from "../../src-shared/window/withmate-window-types.js";
 import {
   SessionIdCollisionError,
   SessionNotFoundError,
@@ -282,8 +285,10 @@ export type SessionPersistenceServiceDeps = {
   deleteStoredSessions?(sessionIds: readonly string[]): Awaitable<void>;
   /** 保守操作が選定した Crew のレコードと履歴を消す。 */
   deleteStoredSessionsForMaintenance?(
+    rootSessionId: string,
     sessionIds: readonly string[],
-  ): Awaitable<void>;
+    cutoff: DeleteSessionsLastActiveBeforeCutoff,
+  ): Awaitable<boolean>;
   getAppSettings: () => Awaitable<AppSettings>;
   /** 必要に応じて作業場所やProviderを指定し、モデル探索の結果を取得する。 */
   getModelCatalogSnapshot(
@@ -1079,9 +1084,11 @@ export class SessionPersistenceService {
 
   /** 保守操作で選定した Crew を削除し、ウィンドウには触れず保存結果を反映する。 */
   async deleteMaintenanceCrew(
+    rootSessionId: string,
     members: readonly Pick<SessionSummary, "id" | "provider">[],
     auxiliaries: readonly { id: string; provider: string }[],
-  ): Promise<DeleteSessionsResult> {
+    cutoff: DeleteSessionsLastActiveBeforeCutoff,
+  ): Promise<DeleteSessionsResult | null> {
     if (!this.deps.deleteStoredSessionsForMaintenance)
       throw new Error("Crew maintenance deletion storage is unavailable.");
     const result: DeleteSessionsResult = {
@@ -1089,9 +1096,14 @@ export class SessionPersistenceService {
       deletedAuxiliarySessionIds: auxiliaries.map((auxiliary) => auxiliary.id),
       skippedRunningSessionIds: [],
     };
-    await this.deps.deleteStoredSessionsForMaintenance(
-      result.deletedSessionIds,
-    );
+    if (
+      !(await this.deps.deleteStoredSessionsForMaintenance(
+        rootSessionId,
+        result.deletedSessionIds,
+        cutoff,
+      ))
+    )
+      return null;
     return this.finishSessionDeletion(
       this.projectSessionDeletion(result, [...members, ...auxiliaries], false),
     );

@@ -42,8 +42,10 @@ pasteは保存先直下の同名fileが存在する場合にSHA-256で内容を�
 
 ## Storage Maintenance
 
-Crew 内の最後の Session 使用日が指定日より古く、実行中または開いている Session がない Crew を対象にする。`Clean Session Files` は Session Folder と Crew Folder の中身だけを掃除し、`Delete Old Sessions` は同じ掃除に加えて Session 本体と履歴を削除する。
+作成済みの Crew のうち、Main・Auxiliary・Auxiliary の下書きを含む最後の使用日が指定日より前で、実行中または開いている Session がない Crew を対象にする。`Clean Session Files` は Crew に属する Main の Session Folder と Crew Folder の中身を掃除し、`Delete Old Sessions` は同じ掃除に加えて Session 本体と会話履歴を削除する。
 
 管理フォルダーのルートは残す。ルート内にあるリンクは、リンク先をたどらずリンク自体を削除する。ルート自体がリンクなら、その先には入らない。
 
-ファイル掃除に失敗した Crew は会話を残し、別の Crew の処理は続ける。Delete では履歴削除の直前にも開閉・実行状態を確認する。掃除中に開いた、または実行が始まった Crew は履歴削除を見送る。
+保守より先に開く操作や Turn 開始が進んだ Crew は見送る。保守が先なら、同じ Crew への操作だけを終了まで待たせる。Delete で消えた Session に対しては、待っていた操作を実行しない。
+
+Crew の処理開始時と Delete の履歴削除の確定時に、使用日を読み直す。ファイル掃除に失敗した Crew は会話を残し、別の Crew の処理は続ける。

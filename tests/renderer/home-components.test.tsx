@@ -95,6 +95,7 @@ describe("HomeSettingsContent", () => {
     settingsDraft?: typeof settingsDraft;
     providerSettingRows?: typeof providerSettingRows;
     settingsFeedback?: string;
+    storageMaintenanceFeedback?: string;
     settingsErrors?: ReadonlyMap<string, string>;
   };
 
@@ -112,6 +113,7 @@ describe("HomeSettingsContent", () => {
       onRetryModelCatalog={noOp}
       settingsDirty={false}
       settingsFeedback={params?.settingsFeedback ?? ""}
+      storageMaintenanceFeedback={params?.storageMaintenanceFeedback ?? ""}
       settingsErrors={params?.settingsErrors ?? new Map()}
       onChangeAutoCollapseActionDockOnSend={noOp}
       onChangeCharacterDefinitionEnabled={noOp}
@@ -1173,12 +1175,19 @@ describe("HomeSettingsContent", () => {
         },
         /** 別操作の成功が入力修正の案内を消さないか調べるため、ダンプを開く操作だけ成功させる。 */
         openCrashDumpFolder: async (): Promise<void> => undefined,
-      } as WithMateWindowApi;
+        /** 見送りも含む保守結果を返し、設定エラーから独立した表示を確認する。 */
+        maintainSessionStorage: async () => ({
+          completedCrewCount: 1,
+          skippedCrewCount: 2,
+          failures: [],
+        }),
+      } as Partial<WithMateWindowApi> as WithMateWindowApi;
       /** 実際の設定通知状態と、設定操作・入力変更の本番ハンドラーを描画へ接続する。 */
       function Harness() {
         const [draft, setDraft] = useState(settingsDraft);
         const {
           settingsFeedback,
+          storageMaintenanceFeedback,
           settingsErrors,
           setSettingsFeedback,
           clearSettingsFeedback,
@@ -1187,6 +1196,7 @@ describe("HomeSettingsContent", () => {
           buildSettingsContent({
             settingsDraft: draft,
             settingsFeedback,
+            storageMaintenanceFeedback,
             settingsErrors,
           }),
           {
@@ -1224,7 +1234,8 @@ describe("HomeSettingsContent", () => {
       );
       /** 診断ポップアップとは別に、直接表示された修正案内の本文を読む。 */
       const guidance = () =>
-        container.querySelector(".settings-feedback")?.textContent;
+        container.querySelector(".settings-footer-status .settings-feedback")
+          ?.textContent;
       assert.equal(
         guidance(),
         "Set a root directory before choosing a skill folder.",
@@ -1238,6 +1249,29 @@ describe("HomeSettingsContent", () => {
       assert.equal(
         guidance(),
         "Set a root directory before choosing a skill folder.",
+      );
+      const date = container.querySelector<HTMLInputElement>(
+        "#storage-maintenance-cutoff",
+      )!;
+      await act(async () => {
+        date.value = "2026-06-01";
+        date.dispatchEvent(
+          new date.ownerDocument.defaultView!.Event("input", { bubbles: true }),
+        );
+      });
+      await act(async () => button("Clean Session Files").click());
+      assert.equal(
+        date.closest("details")?.querySelector('[role="status"]')?.textContent,
+        "Crew completed: 1. Skipped: 2.",
+      );
+      assert.equal(
+        guidance(),
+        "Set a root directory before choosing a skill folder.",
+      );
+      assert.equal(
+        container.querySelector('[aria-label="Open Logs error details"] p')
+          ?.textContent,
+        "Log folder diagnostic",
       );
       const launch = container.querySelector<HTMLInputElement>(
         '.settings-section-toggle input[type="checkbox"]',

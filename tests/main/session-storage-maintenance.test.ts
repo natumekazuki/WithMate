@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { createSessionPersistenceAssembly } from "../../src-electron/session/session-persistence-assembly.js";
+import { CrewMaintenanceCoordinator } from "../../src-electron/session/crew-maintenance-coordinator.js";
 import { maintainSessionStorage } from "../../src-electron/session/session-storage-maintenance.js";
 import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
@@ -30,7 +31,7 @@ import {
 // distinction = "共有選定から管理ファイルの掃除・履歴削除までを本番モジュールで通す"
 // @end-test-value
 /** 一時データだけで共通の Crew 選定、実ファイル境界、掃除と削除の違いを確認する。 */
-test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を消す", async (t) => {
+test("Crew の掃除と削除", { timeout: 20000 }, async (t) => {
   const userDataPath = await fs.mkdtemp(
     path.join(os.tmpdir(), "withmate-crew-maintenance-"),
   );
@@ -116,7 +117,32 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
     const recent = await main("recent");
     await main("recent-child", recent, boundary);
     const recentAuxiliary = await main("recent-aux");
-    await auxiliary(recentAuxiliary, boundary);
+    const unrelatedAux = await auxiliary(recentAuxiliary, boundary);
+    const recentDraft = await main("recent-draft");
+    const draftAux = await auxiliary(recentDraft);
+    const draft = (await auxiliaryStorage.getAuxiliaryDraft(draftAux.id))!;
+    assert.equal(
+      (
+        await auxiliaryStorage.saveAuxiliaryDraft({
+          auxiliarySessionId: draftAux.id,
+          parentSessionId: recentDraft.id,
+          incarnation: draft.incarnation,
+          expectedDurableRevision: draft.durableRevision,
+          text: "newer draft",
+          updatedAt: boundary,
+        })
+      ).outcome,
+      "saved",
+    );
+    const sameIdMain = await main(aux.id, undefined, boundary);
+    await storage.beginSessionLifecycleOperation({
+      operationId: "incomplete",
+      kind: "create",
+      input: {},
+      targets: [{ id: "incomplete", rootSessionId: "incomplete" }],
+    });
+    const incomplete = await main("incomplete");
+    const reused = await main("used-after-selection");
     await turn.createSessionTurn({
       sessionId: child.id,
       createdAt: old,
@@ -154,12 +180,19 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
     const externalFile = await file("external", "keep.txt");
     const orphan = await file("session-files", "orphan", "keep.txt");
     const malformedFolder = await file("session-files", failed.id);
-    const members = [root.id, child.id, aux.id];
+    const members = [root.id, child.id];
     const protectedFiles = await Promise.all(
-      [open, running, recent, recentAuxiliary].map(({ id }) =>
-        file("crew-files", id, "keep.txt"),
-      ),
+      [
+        open,
+        running,
+        recent,
+        recentAuxiliary,
+        recentDraft,
+        incomplete,
+        reused,
+      ].map(({ id }) => file("crew-files", id, "keep.txt")),
     );
+    protectedFiles.push(await file("session-files", sameIdMain.id, "keep.txt"));
     const crewFolder = path.join(userDataPath, "crew-files", root.id);
     const link = path.join(crewFolder, "external-link");
     const linkType = process.platform === "win32" ? "junction" : "dir";
@@ -217,7 +250,9 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
 
     const openIds = [openChild.id];
     const liveRuns = new Set<string>();
+    const coordinator = new CrewMaintenanceCoordinator();
     const deps: Parameters<typeof maintainSessionStorage>[1] = {
+      coordinator,
       userDataPath,
       fs,
       storage,
@@ -225,11 +260,10 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
       /** Crew ルートではなく開いている子を返す。 */
       listOpenSessionIds: () => openIds,
       /** ファイル掃除中に稼働状態へ変わった対象を返す。 */
-      isRunning: (id) => liveRuns.has(id),
+      isRunning: ({ id }) => liveRuns.has(id),
       /** Main と同じ永続化サービスを通して実 Worker へ削除を依頼する。 */
-      deleteCrew: async (mains, auxiliaries) => {
-        await persistence.deleteMaintenanceCrew(mains, auxiliaries);
-      },
+      deleteCrew: async (...args) =>
+        Boolean(await persistence.deleteMaintenanceCrew(...args)),
     };
     await assert.rejects(
       maintainSessionStorage(
@@ -239,6 +273,7 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
       /cutoff date could not be parsed/,
     );
     for (const action of ["clean", "delete"] as const) {
+      await storage.updateSession({ ...reused, updatedAt: old });
       const managedFiles = await Promise.all([
         ...members.map((id) =>
           file("session-files", id, "nested", "sample.asar"),
@@ -248,10 +283,32 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
       await fs.symlink(external, link, linkType);
       const result = await maintainSessionStorage(
         { action, cutoffDate: "2026-06-01" },
-        deps,
+        {
+          ...deps,
+          fs: {
+            ...fs,
+            /** 実ファイル操作を保ったまま非ディレクトリの特殊項目を再現する。 */
+            async lstat(target) {
+              const stat = await fs.lstat(target);
+              if (target === managedFiles[0]) {
+                stat.isFile = () => false;
+              }
+              return stat;
+            },
+            /** 先に掃除した Crew の実ファイルを消す間に、次の Crew の利用時刻を更新する。 */
+            async unlink(target) {
+              await fs.unlink(target);
+              if (target === managedFiles.at(-1))
+                await storage.updateSession({
+                  ...reused,
+                  updatedAt: boundary,
+                });
+            },
+          },
+        },
       );
       assert.equal(result.completedCrewCount, 1);
-      assert.equal(result.skippedCrewCount, 2);
+      assert.equal(result.skippedCrewCount, 3);
       assert.deepEqual(
         result.failures.map((failure) => failure.rootSessionId),
         [failed.id],
@@ -298,12 +355,22 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
     const lateOpen = await main("late-open");
     const lateOpenChild = await main("late-open-child", lateOpen);
     const lateRun = await main("late-run");
+    const lateActivity = await main("late-activity");
     const lateOpenFile = await file("crew-files", lateOpen.id, "clean.txt");
     const lateRunFile = await file("crew-files", lateRun.id, "clean.txt");
     const lateResult = await maintainSessionStorage(
       { action: "delete", cutoffDate: "2026-06-01" },
       {
         ...deps,
+        /** 候補を選んだ後、履歴削除の直前に別の保存処理から Crew を更新する。 */
+        deleteCrew: async (...args) => {
+          if (args[0] === lateActivity.id)
+            await storage.updateSession({
+              ...lateActivity,
+              updatedAt: boundary,
+            });
+          return deps.deleteCrew(...args);
+        },
         fs: {
           ...fs,
           /** 実ファイルを削除した時点で、別経路からの Window 作成と実行開始を再現する。 */
@@ -316,7 +383,7 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
       },
     );
     assert.equal(lateResult.completedCrewCount, 0);
-    assert.equal(lateResult.skippedCrewCount, 4);
+    assert.equal(lateResult.skippedCrewCount, 5);
     assert.deepEqual(
       lateResult.failures.map((failure) => failure.rootSessionId),
       [failed.id],
@@ -324,7 +391,7 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
     for (const target of [lateOpenFile, lateRunFile]) {
       await assert.rejects(fs.lstat(target), { code: "ENOENT" });
     }
-    for (const { id } of [lateOpen, lateOpenChild, lateRun]) {
+    for (const { id } of [lateOpen, lateOpenChild, lateRun, lateActivity]) {
       assert.equal(
         (await storage.getSession(id))?.messages[0]?.text,
         `Main history: ${id}`,
@@ -346,6 +413,139 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
     );
     assert.equal((await fs.lstat(linkedRoot)).isSymbolicLink(), true);
     assert.equal(await fs.readFile(externalCrewFile, "utf8"), "fixture");
+
+    const swapped = await main("swapped");
+    const swappedFile = await file(
+      "crew-files",
+      swapped.id,
+      "nested",
+      "keep.txt",
+    );
+    const nested = path.dirname(swappedFile);
+    const displaced = path.join(userDataPath, "displaced");
+    const swapResult = await maintainSessionStorage(
+      { action: "delete", cutoffDate: "2026-06-01" },
+      {
+        ...deps,
+        fs: {
+          ...fs,
+          /** ファイルを調べた直後に祖先を junction に差し替える。 */
+          async lstat(target) {
+            const stat = await fs.lstat(target);
+            if (target === swappedFile) {
+              await fs.rename(nested, displaced);
+              await fs.symlink(external, nested, linkType);
+            }
+            return stat;
+          },
+        },
+      },
+    );
+    assert.ok(
+      swapResult.failures.some(
+        ({ rootSessionId }) => rootSessionId === swapped.id,
+      ),
+    );
+    assert.equal(await fs.readFile(externalFile, "utf8"), "fixture");
+    assert.equal(
+      await fs.readFile(path.join(displaced, "keep.txt"), "utf8"),
+      "fixture",
+    );
+    assert.ok(await storage.getSession(swapped.id));
+
+    const gateDate = new Date(2026, 3, 1, 12).toISOString();
+    const gateOpen = await main("gate-open", undefined, gateDate);
+    const gateRun = await main("gate-run", undefined, gateDate);
+    const gateDelete = await main("gate-delete", undefined, gateDate);
+    const gateRunAux = await auxiliary(gateRun, gateDate);
+    const gateDeleteAux = await auxiliary(gateDelete, gateDate);
+    const pendingFiles = await Promise.all(
+      [gateOpen, gateRun, gateDelete].map(({ id }) =>
+        file("crew-files", id, "clean.txt"),
+      ),
+    );
+    /** 到達と再開をテスト側で制御する。 */
+    const deferred = () => {
+      let resolve!: () => void;
+      const promise = new Promise<void>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    };
+    const firstUse = deferred();
+    const sweeping = deferred();
+    const sweepRelease = deferred();
+    /** 同じ調停役を使い、Window 登録または Turn 開始の前に SQLite の現行対象を読み直す。 */
+    const use = (
+      id: string,
+      kind: "main" | "auxiliary",
+      wait?: Promise<void>,
+    ) => {
+      /** 対象が存在する間だけ所属 Crew を返す。 */
+      const readRoot = async () => {
+        const mainId =
+          kind === "main"
+            ? id
+            : (await auxiliaryStorage.getAuxiliarySessionMetadata(id))
+                ?.parentSessionId;
+        const session = mainId && (await storage.getSessionSummary(mainId));
+        if (!session) throw new Error("Session no longer exists");
+        return session.rootSessionId ?? session.id;
+      };
+      return coordinator.use(readRoot, async () => {
+        await wait;
+        await readRoot();
+        return id;
+      });
+    };
+    const first = [
+      use(gateOpen.id, "main", firstUse.promise),
+      use(gateRunAux.id, "auxiliary", firstUse.promise),
+    ];
+    const deletion = maintainSessionStorage(
+      { action: "delete", cutoffDate: "2026-05-01" },
+      {
+        ...deps,
+        fs: {
+          ...fs,
+          /** 対象 Crew のファイル掃除を一時停止して他の Crew の進行を観測する。 */
+          async unlink(target) {
+            if (target === pendingFiles[2]) {
+              sweeping.resolve();
+              await sweepRelease.promise;
+            }
+            await fs.unlink(target);
+          },
+        },
+      },
+    );
+    try {
+      await sweeping.promise;
+      const opening = assert.rejects(
+        use(gateDelete.id, "main"),
+        /no longer exists/,
+      );
+      const turning = assert.rejects(
+        use(gateDeleteAux.id, "auxiliary"),
+        /no longer exists/,
+      );
+      assert.equal(await use(recent.id, "main"), recent.id);
+      assert.equal(await use(unrelatedAux.id, "auxiliary"), unrelatedAux.id);
+      for (const target of pendingFiles)
+        assert.equal(await fs.readFile(target, "utf8"), "fixture");
+      sweepRelease.resolve();
+      assert.deepEqual(await deletion, {
+        completedCrewCount: 1,
+        skippedCrewCount: 2,
+        failures: [],
+      });
+      await Promise.all([opening, turning]);
+      assert.equal(await storage.getSession(gateDelete.id), null);
+    } finally {
+      sweepRelease.resolve();
+      firstUse.resolve();
+      await Promise.allSettled([deletion, ...first]);
+    }
   } finally {
     await bundle.client.close();
   }

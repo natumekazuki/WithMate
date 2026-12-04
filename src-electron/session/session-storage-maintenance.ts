@@ -1,4 +1,4 @@
-import type * as FsPromises from "node:fs/promises";
+import type { Stats } from "node:fs";
 import path from "node:path";
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import { normalizeSessionRelationship } from "../../src-shared/session/session-role.js";
@@ -8,6 +8,8 @@ import {
   type SessionStorageMaintenanceRequest,
   type SessionStorageMaintenanceResult,
 } from "../../src-shared/session/session-storage-maintenance.js";
+import type { DeleteSessionsLastActiveBeforeCutoff } from "../../src-shared/window/withmate-window-types.js";
+import type { CrewMaintenanceCoordinator } from "./crew-maintenance-coordinator.js";
 import {
   resolveCrewFilesDirectory,
   resolveSessionFilesDirectory,
@@ -19,7 +21,17 @@ import type {
 
 /** 両方の保守操作で参照する保存済み Crew と Main の稼働状態。 */
 type MaintenanceDeps = {
-  fs: Pick<typeof FsPromises, "lstat" | "readdir" | "unlink" | "rmdir">;
+  coordinator: CrewMaintenanceCoordinator;
+  fs: {
+    /** リンクをたどらず対象の実体を取得する。 */
+    lstat(target: string): Promise<Stats>;
+    /** ディレクトリの直下にある名前を取得する。 */
+    readdir(target: string): Promise<string[]>;
+    /** ディレクトリ以外の項目を取り除く。 */
+    unlink(target: string): Promise<void>;
+    /** 空になった子ディレクトリを取り除く。 */
+    rmdir(target: string): Promise<void>;
+  };
   userDataPath: string;
   storage: Pick<
     SessionStorageRead,
@@ -32,12 +44,14 @@ type MaintenanceDeps = {
   /** 現在登録されている Session Window の所有 Session ID を返す。 */
   listOpenSessionIds(): readonly string[];
   /** 現在稼働している Main または Auxiliary を判定する。 */
-  isRunning(sessionId: string): boolean;
+  isRunning(actor: { kind: "main" | "auxiliary"; id: string }): boolean;
   /** 管理ファイルの掃除が完了した Crew の会話と保存レコードを消す。 */
   deleteCrew(
+    rootId: string,
     members: readonly SessionSummary[],
     auxiliaries: readonly AuxiliarySessionSummary[],
-  ): Promise<void>;
+    cutoff: DeleteSessionsLastActiveBeforeCutoff,
+  ): Promise<boolean>;
 };
 
 /** 対象 Crew を同じ条件で選び、管理フォルダーの掃除後に必要なら会話を削除する。 */
@@ -76,38 +90,53 @@ export async function maintainSessionStorage(
       (member) => auxiliariesByParent.get(member.id) ?? [],
     );
     const sessions = [...members, ...auxiliaries];
+    const actors = [
+      ...members.map(({ id }) => ({ id, kind: "main" as const })),
+      ...auxiliaries.map(({ id }) => ({ id, kind: "auxiliary" as const })),
+    ];
     /** 判定のたびにその時点のウィンドウ一覧と稼働中の Session を参照する。 */
     const isOpenOrRunning = () => {
       const openIds = new Set(deps.listOpenSessionIds());
-      return sessions.some(
-        (session) =>
-          openIds.has(session.id) ||
-          session.runState === "running" ||
-          ("status" in session && session.status === "running") ||
-          deps.isRunning(session.id),
+      return (
+        members.some((member) => openIds.has(member.id)) ||
+        sessions.some(
+          (session) =>
+            session.runState === "running" ||
+            ("status" in session && session.status === "running"),
+        ) ||
+        actors.some(deps.isRunning)
       );
     };
-    if (isOpenOrRunning()) {
-      result.skippedCrewCount++;
-      continue;
-    }
     try {
-      for (const folder of [
-        ...sessions.map((session) =>
-          resolveSessionFilesDirectory(deps.userDataPath, session.id),
-        ),
-        resolveCrewFilesDirectory(deps.userDataPath, rootId),
-      ]) {
-        await clearManagedFolder(folder, deps.fs);
-      }
-      if (request.action === "delete") {
-        if (isOpenOrRunning()) {
-          result.skippedCrewCount++;
-          continue;
-        }
-        await deps.deleteCrew(members, auxiliaries);
-      }
-      result.completedCrewCount++;
+      const completed = await deps.coordinator.tryMaintenance(
+        rootId,
+        async () => {
+          if (
+            !members.some(
+              (member) => member.id === rootId && !member.parentSessionId,
+            ) ||
+            !(await deps.storage.listSessionIdsLastActiveBefore(cutoff, rootId))
+              .length ||
+            isOpenOrRunning()
+          )
+            return false;
+          for (const folder of [
+            ...members.map((session) =>
+              resolveSessionFilesDirectory(deps.userDataPath, session.id),
+            ),
+            resolveCrewFilesDirectory(deps.userDataPath, rootId),
+          ]) {
+            await clearManagedFolder(folder, deps.fs);
+          }
+          return (
+            request.action === "clean" ||
+            (!isOpenOrRunning() &&
+              (await deps.deleteCrew(rootId, members, auxiliaries, cutoff)))
+          );
+        },
+      );
+      if (completed) result.completedCrewCount++;
+      else result.skippedCrewCount++;
     } catch (error) {
       result.failures.push({
         rootSessionId: rootId,
@@ -141,18 +170,46 @@ async function clearManagedFolder(
   if (!folderStat.isDirectory())
     throw new Error(`Not a managed directory: ${folder}`);
 
-  /** 削除対象外の項目が残るかを返し、残ったディレクトリには rmdir を呼ばない。 */
-  const clear = async (directory: string): Promise<boolean> => {
-    let empty = true;
+  /** 巡回時点で確認した祖先ディレクトリの実体。 */
+  type Directory = { path: string; stat: Stats };
+  /** 管理ルートから順に照合し、別のディレクトリやリンクに差し替わっていたら中止する。 */
+  const assertAncestors = async (
+    ancestors: readonly Directory[],
+  ): Promise<void> => {
+    for (const { path: target, stat: expected } of ancestors) {
+      const actual = await fs.lstat(target);
+      if (
+        !actual.isDirectory() ||
+        actual.isSymbolicLink() ||
+        actual.dev !== expected.dev ||
+        actual.ino !== expected.ino ||
+        actual.birthtimeMs !== expected.birthtimeMs
+      ) {
+        throw new Error(`Managed directory changed during cleanup: ${target}`);
+      }
+    }
+  };
+  /** 子のリンクは開かず、実ディレクトリだけを再帰的に掃除する。 */
+  const clear = async (ancestors: readonly Directory[]): Promise<void> => {
+    const directory = ancestors.at(-1)!.path;
+    await assertAncestors(ancestors);
     for (const name of await fs.readdir(directory)) {
       const child = path.join(directory, name);
+      await assertAncestors(ancestors);
       const stat = await fs.lstat(child);
-      if (stat.isSymbolicLink() || stat.isFile()) await fs.unlink(child);
-      else if (stat.isDirectory() && (await clear(child)))
+      if (stat.isDirectory() && !stat.isSymbolicLink()) {
+        const childAncestors = [...ancestors, { path: child, stat }];
+        await clear(childAncestors);
+        await assertAncestors(childAncestors);
         await fs.rmdir(child);
-      else empty = false;
+      } else {
+        await assertAncestors(ancestors);
+        await fs.unlink(child);
+      }
     }
-    return empty;
   };
-  await clear(folder);
+  await clear([
+    { path: managedRoot, stat: managedStat },
+    { path: folder, stat: folderStat },
+  ]);
 }

@@ -5,6 +5,7 @@ import {
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { physicalFs } from "./files/physical-fs.js";
 import { maintainSessionStorage } from "./session/session-storage-maintenance.js";
+import { CrewMaintenanceCoordinator } from "./session/crew-maintenance-coordinator.js";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -637,12 +638,42 @@ const mainWindowComposition = new MainWindowComposition(
   (window) => requireWindowEntryLoader().loadBootEntry(window),
 );
 let terminalService: TerminalService<BrowserWindow> | null = null;
+const crewMaintenance = new CrewMaintenanceCoordinator();
 const mainWindowRuntime = new MainWindowRuntime({
   composition: mainWindowComposition,
   devServerUrl,
   rendererDistPath,
   userDataPath: fixedUserDataPath,
   getSession,
+  /** すべての Window 登録を同じ Crew の保守と調停する。 */
+  runWindowOpen: (sessionId, auxiliarySessionId, open) => {
+    const owner = requireActivePersistentStoreOwnerForFactory(
+      "Session Window open",
+    );
+    return crewMaintenance.use(
+      async () => {
+        const session =
+          await owner.sessionStorage.getSessionSummary?.(sessionId);
+        if (!session) throw new Error("The session could not be found.");
+        return session.rootSessionId ?? session.id;
+      },
+      async () => {
+        const session =
+          await owner.sessionStorage.getSessionSummary?.(sessionId);
+        if (!session) throw new Error("The session could not be found.");
+        if (auxiliarySessionId) {
+          const auxiliary =
+            await owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(
+              auxiliarySessionId,
+            );
+          if (!auxiliary || auxiliary.parentSessionId !== sessionId)
+            throw new Error("The Auxiliary Session could not be found.");
+        }
+        assertPersistentStoreOwnerIsActive(owner, "Session Window open");
+        return open();
+      },
+    );
+  },
   /** Window 処理が現在のストレージ世代を参照できるようにする。 */
   getStorageGeneration: () => mainStoreContext.storageWorker,
   /** Session Window が表示する最新のデータを永続ストアから読み取る。 */
@@ -2539,55 +2570,72 @@ async function runSessionTurnAdmission<T>(
   signal: AbortSignal,
 ): Promise<T> {
   const owner = requireActivePersistentStoreOwnerForFactory("Turn admission");
-  return admitSessionTurn({
-    /** ターン受付をプロバイダー操作の排他区間に置く。 */
-    runExclusive: (callback) =>
-      providerRuntimeOperationCoordinator.runExclusive(
-        callback,
-        "session-turn-admission",
-      ),
-    /** 対象ストアの切替、取消、終了要求、DB メンテナンスがあれば新規ターンを拒否する。 */
-    assertCurrent: () => {
-      assertPersistentStoreOwnerIsActive(owner, "Turn admission");
-      if (signal.aborted) throw new Error("Session run canceled.");
-      if (mainWindowRuntime.getSessionWindowBridge().isQuitPending()) {
-        throw new Error(
-          "The app is quitting, so a new message cannot be sent.",
-        );
-      }
-      if (databaseMaintenanceRequested) {
-        throw new Error(
-          "A database maintenance operation is in progress, so a new turn cannot start.",
-        );
-      }
-    },
-    reserve: operation,
-    /** 現行の保存情報からプロバイダーを読み出し、Auxiliary の場合は親の存在も確認する。 */
-    readProvider: async () => {
-      const session = auxiliary
-        ? await owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(
+  /** Crew の利用順が確定した後、通常の受付を行う。 */
+  const admit = () =>
+    admitSessionTurn({
+      /** ターン受付をプロバイダー操作の排他区間に置く。 */
+      runExclusive: (callback) =>
+        providerRuntimeOperationCoordinator.runExclusive(
+          callback,
+          "session-turn-admission",
+        ),
+      /** 対象ストアの切替、取消、終了要求、DB メンテナンスがあれば新規ターンを拒否する。 */
+      assertCurrent: () => {
+        assertPersistentStoreOwnerIsActive(owner, "Turn admission");
+        if (signal.aborted) throw new Error("Session run canceled.");
+        if (mainWindowRuntime.getSessionWindowBridge().isQuitPending()) {
+          throw new Error(
+            "The app is quitting, so a new message cannot be sent.",
+          );
+        }
+        if (databaseMaintenanceRequested) {
+          throw new Error(
+            "A database maintenance operation is in progress, so a new turn cannot start.",
+          );
+        }
+      },
+      reserve: operation,
+      /** 現行の保存情報からプロバイダーを読み出し、Auxiliary の場合は親の存在も確認する。 */
+      readProvider: async () => {
+        const session = auxiliary
+          ? await owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(
+              sessionId,
+            )
+          : await getRuntimeSession(sessionId);
+        assertPersistentStoreOwnerIsActive(owner, "Turn admission");
+        if (!session) {
+          throw new Error("The session could not be found.");
+        }
+        if (
+          "createdAt" in session &&
+          !(await owner.sessionStorage.getSessionSummary?.(
+            session.parentSessionId,
+          ))
+        ) {
+          throw new Error("The Auxiliary parent session could not be found.");
+        }
+        assertPersistentStoreOwnerIsActive(owner, "Turn admission");
+        return session.provider;
+      },
+      /** ターン開始時に対象プロバイダーが設定上利用できることを確認する。 */
+      assertProviderAvailable: (provider) =>
+        requireSettingsCatalogService().assertProviderAvailableForTurn(
+          provider,
+        ),
+    });
+  return crewMaintenance.use(async () => {
+    const mainId = auxiliary
+      ? (
+          await owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(
             sessionId,
           )
-        : await getRuntimeSession(sessionId);
-      assertPersistentStoreOwnerIsActive(owner, "Turn admission");
-      if (!session) {
-        throw new Error("The session could not be found.");
-      }
-      if (
-        "createdAt" in session &&
-        !(await owner.sessionStorage.getSessionSummary?.(
-          session.parentSessionId,
-        ))
-      ) {
-        throw new Error("The Auxiliary parent session could not be found.");
-      }
-      assertPersistentStoreOwnerIsActive(owner, "Turn admission");
-      return session.provider;
-    },
-    /** ターン開始時に対象プロバイダーが設定上利用できることを確認する。 */
-    assertProviderAvailable: (provider) =>
-      requireSettingsCatalogService().assertProviderAvailableForTurn(provider),
-  });
+        )?.parentSessionId
+      : sessionId;
+    const main =
+      mainId && (await owner.sessionStorage.getSessionSummary?.(mainId));
+    if (!main) throw new Error("The session could not be found.");
+    return main.rootSessionId ?? main.id;
+  }, admit);
 }
 
 const auxiliaryRunParents = new Map<string, { parentSessionId: string }>();
@@ -3487,44 +3535,62 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 updateAppSettings: saveAppSettingsFromWindow,
                 updateChatLayoutPreference,
                 getAppDatabaseDiagnostics,
-                /** ターン受付と同じ排他区間で Crew を選定し、指定されたストレージ保守を実行する。 */
-                maintainSessionStorage: (request) =>
-                  providerRuntimeOperationCoordinator.runExclusive(async () => {
-                    const owner = requireActivePersistentStoreOwnerForFactory(
-                      "Storage Maintenance",
-                    );
-                    return maintainSessionStorage(request, {
-                      fs: physicalFs,
-                      userDataPath: app.getPath("userData"),
-                      storage: owner.sessionStorage,
-                      auxiliaryStorage: owner.auxiliarySessionStorage,
-                      listOpenSessionIds: listOpenSessionWindowIds,
-                      /** ランタイムと Main の現行キャッシュから実行状態を読む。 */
-                      isRunning: (id) => {
-                        const session = getSession(id);
+                /** 対象 Crew だけを Window 登録・ターン開始と調停して保守する。 */
+                maintainSessionStorage: (request) => {
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "Storage Maintenance",
+                  );
+                  return maintainSessionStorage(request, {
+                    coordinator: crewMaintenance,
+                    fs: physicalFs,
+                    userDataPath: app.getPath("userData"),
+                    storage: owner.sessionStorage,
+                    auxiliaryStorage: owner.auxiliarySessionStorage,
+                    listOpenSessionIds: listOpenSessionWindowIds,
+                    /** ランタイムと Main の現行キャッシュから実行状態を読む。 */
+                    isRunning: ({ kind, id }) => {
+                      if (kind === "auxiliary")
                         return (
-                          isSessionRunInFlight(id) ||
-                          (session !== null && isRunningSession(session))
-                        );
-                      },
-                      /** 会話の削除を保存サービスへ委譲し、削除済み Session の通知を撤去する。 */
-                      deleteCrew: async (members, auxiliaries) => {
-                        const deleted =
-                          await requireSessionPersistenceService().deleteMaintenanceCrew(
-                            members,
-                            auxiliaries,
-                          );
-                        for (const id of [
-                          ...deleted.deletedSessionIds,
-                          ...(deleted.deletedAuxiliarySessionIds ?? []),
-                        ]) {
-                          requireSessionTurnNotificationService().dismissSessionNotification(
+                          auxiliarySessionRuntimeService?.isRunInFlight(
                             id,
-                          );
-                        }
-                      },
-                    });
-                  }, "session-storage-maintenance"),
+                            false,
+                          ) ?? false
+                        );
+                      const session = getSession(id);
+                      return (
+                        Boolean(
+                          sessionRuntimeService?.isRunInFlight(id, false),
+                        ) ||
+                        (session !== null && isRunningSession(session))
+                      );
+                    },
+                    /** 会話の削除を保存サービスへ委譲し、削除済み Session の通知を撤去する。 */
+                    deleteCrew: async (
+                      rootId,
+                      members,
+                      auxiliaries,
+                      cutoff,
+                    ) => {
+                      const deleted =
+                        await requireSessionPersistenceService().deleteMaintenanceCrew(
+                          rootId,
+                          members,
+                          auxiliaries,
+                          cutoff,
+                        );
+                      if (!deleted) return false;
+                      for (const id of [
+                        ...deleted.deletedSessionIds,
+                        ...(deleted.deletedAuxiliarySessionIds ?? []),
+                      ]) {
+                        requireSessionTurnNotificationService().dismissSessionNotification(
+                          id,
+                        );
+                      }
+                      return true;
+                    },
+                  });
+                },
                 /** DB 初期化中の新規キュー処理を止めて保守操作を直列化し、終了要求がなければキューを再開する。 */
                 resetAppDatabase: async (request) => {
                   if (databaseMaintenanceRequested) {

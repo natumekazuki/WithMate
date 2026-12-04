@@ -94,8 +94,8 @@ export type SessionStorageRead = AwaitableStorageMethods<
   | "getLatestSessionSummaryForProvider"
   | "getSession"
   | "getSessionMessageArtifact"
-  | "listSessionIdsLastActiveBefore"
 > &
+  AwaitableStorageMethods<SessionStorageV6, "listSessionIdsLastActiveBefore"> &
   Pick<SessionStorage, "close"> & {
     getSessionView?: AwaitableStorageMethods<
       SessionStorageV6,

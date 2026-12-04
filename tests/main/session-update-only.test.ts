@@ -98,8 +98,8 @@ function createService(
     /** DBの生存行を実ストレージの一覧から返す。 */
     listStoredSessions: () => storage.listSessions(),
     /** 保守操作で選定した Crew の削除も実 SQLite へ渡す。 */
-    deleteStoredSessionsForMaintenance: (ids) =>
-      storage.deleteSessionsForMaintenance(ids),
+    deleteStoredSessionsForMaintenance: (...args) =>
+      storage.deleteSessionsForMaintenance(...args),
     /** 永続化の競合に無関係なアプリ設定は既定値で揃える。 */
     getAppSettings: () => normalizeAppSettings({}),
     /** Session更新で参照する固定のCodexモデル設定を提供する。 */
@@ -234,8 +234,17 @@ describe("Session update-only persistence", () => {
         const deleteResult =
           deletion === "single"
             ? await service.deleteSession(session.id)
-            : await service.deleteMaintenanceCrew([storedSession], []);
-        assert.deepEqual(deleteResult.deletedSessionIds, [session.id]);
+            : await service.deleteMaintenanceCrew(
+                session.id,
+                [storedSession],
+                [],
+                {
+                  cutoffDate: "2026-10-01",
+                  cutoffIso: "2026-10-01T00:00:00.000Z",
+                  cutoffTimestampMs: Date.parse("2026-10-01T00:00:00.000Z"),
+                },
+              );
+        assert.deepEqual(deleteResult?.deletedSessionIds, [session.id]);
         assert.deepEqual(getCached(), []);
         assert.deepEqual(sharedState.revoked, [session.id]);
         assert.deepEqual(sharedState.broadcasts, [[session.id]]);

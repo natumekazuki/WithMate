@@ -328,7 +328,7 @@ export function buildSettingsCommandHandlers({
             const counts = [
               `Crew completed: ${completedCrewCount}.`,
               ...(skippedCrewCount > 0
-                ? [`Skipped (open or running): ${skippedCrewCount}.`]
+                ? [`Skipped: ${skippedCrewCount}.`]
                 : []),
             ];
             if (failures.length) {

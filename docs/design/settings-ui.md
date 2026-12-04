@@ -113,7 +113,7 @@ Model一覧の先頭に`Enable All`／`Disable All`を置く。OpenCodeでは展
 
 ### Storage Maintenance
 
-`Last Active Before` はウィンドウ内の一時入力とする。指定日のローカル時刻 00:00 より前に最後に使われた Crew が対象になる。日付を指定してボタンを押すと実行し、結果で完了・見送り・失敗を区別する。対象とファイルの範囲は[Session Local Files](session-local-files.md#storage-maintenance)に従う。
+`Last Active Before` はウィンドウ内の一時入力とする。指定日のローカル時刻 00:00 より前に最後に使われた Crew が対象になる。日付を指定してボタンを押すと実行し、操作のそばで完了・見送り・失敗を区別する。対象とファイルの範囲は[Session Local Files](session-local-files.md#storage-maintenance)に従う。
 
 ### Settings Runtime
 

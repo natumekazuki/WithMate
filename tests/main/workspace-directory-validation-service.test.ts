@@ -90,8 +90,10 @@ describe("WorkspaceDirectoryValidationService", () => {
           assert.deepEqual(await new WorkspaceDirectoryValidationService().validate(archive),
             { valid: false, reason: "not-directory" });
           const { maintainSessionStorage } = await import(main + "session/session-storage-maintenance.ts");
+          const { CrewMaintenanceCoordinator } = await import(main + "session/crew-maintenance-coordinator.ts");
           const { physicalFs } = await import(main + "files/physical-fs.ts");
           const result = await maintainSessionStorage({ action: "clean", cutoffDate: "2026-06-01" }, {
+            coordinator: new CrewMaintenanceCoordinator(),
             fs: physicalFs, userDataPath: root,
             storage: {
               listSessionIdsLastActiveBefore: () => ["saved"],

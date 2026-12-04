@@ -68,6 +68,7 @@ export type HomeSettingsContentProps = {
   onRetryModelCatalog: () => void;
   settingsDirty: boolean;
   settingsFeedback: string;
+  storageMaintenanceFeedback: string;
   settingsErrors: ReadonlyMap<string, string>;
   onChangeAutoCollapseActionDockOnSend: (enabled: boolean) => void;
   onChangeCharacterDefinitionEnabled: (enabled: boolean) => void;
@@ -190,6 +191,7 @@ export function HomeSettingsContent({
   onRetryModelCatalog,
   settingsDirty,
   settingsFeedback,
+  storageMaintenanceFeedback,
   settingsErrors,
   onChangeAutoCollapseActionDockOnSend,
   onChangeCharacterDefinitionEnabled,
@@ -1049,6 +1051,15 @@ export function HomeSettingsContent({
                           </SettingsActionButton>
                         ))}
                       </div>
+                      {storageMaintenanceFeedback ? (
+                        <p
+                          className="settings-feedback"
+                          role="status"
+                          aria-live="polite"
+                        >
+                          {storageMaintenanceFeedback}
+                        </p>
+                      ) : null}
                     </div>
                   </details>
 
