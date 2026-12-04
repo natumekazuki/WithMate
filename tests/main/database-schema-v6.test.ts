@@ -526,6 +526,7 @@ describe("database-schema-v6", () => {
           "local_prs_v7",
           "local_pr_versions_v7",
           "local_pr_comments_v7",
+          "local_pr_chat_links_v7",
         ].sort(),
       );
       const userVersion = db.prepare("PRAGMA user_version").get() as {
