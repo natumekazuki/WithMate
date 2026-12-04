@@ -6,7 +6,7 @@
 
 ## 取り込み用サンプル
 
-Turn開始時の権限の固定については[Force Auto Run And Full Access](../design/settings-ui.md#current-scope)を参照してください。
+アプリ共通の権限設定は、設定ガイドの[Force Auto Run And Full Access](../design/settings-ui.md#current-scope)を参照してください。
 
 ```markdown
 ## 親子Sessionの非同期連携
@@ -20,7 +20,7 @@ Turn開始時の権限の固定については[Force Auto Run And Full Access](.
   送信結果が不明なら元のrequestIdで受付を照会し、別のrequestIdで重複送信しない。
 - 通常送信では宛先のproviderとworkspacePathをget/listで確認し、get_catalogで選択肢を取得する。
   権限は親子のどちらの方向でも受付時に宛先の保存Approval・Sandbox・Reviewerを捕捉する。
-  受付時に捕捉した権限設定は、ユーザーの個別操作承認を代替しない。
+  受付時や実行時の権限設定は、ユーザーの個別操作承認を代替しない。
 - enqueueのdeliveryTimingは送信者が明示選択する。省略時のimmediateは即時配送、
   after_source_turnは今回送信した正確なTurnの終端・結果保存後の配送である。
   どちらも受付は直ちに返る。同じrequestIdの再確認で配送タイミングを変えない。
