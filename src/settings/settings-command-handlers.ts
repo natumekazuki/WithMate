@@ -3,7 +3,7 @@ import {
   type AppSettings,
 } from "../../src-shared/settings/provider-settings-state.js";
 import type { HomeSettingsContentBaseProps } from "./home-settings-content-props.js";
-import { deleteOldSessions, saveHomeSettings } from "./settings-actions.js";
+import { saveHomeSettings } from "./settings-actions.js";
 import { resolveProviderRelativePathFromSelection } from "./settings-view-model.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import type { SettingsFeedbackSource } from "./use-settings-feedback.js";
@@ -19,8 +19,6 @@ type SettingsCommandHandlersContext = {
     feedback: string,
     source: SettingsFeedbackSource,
   ) => void;
-  getSessionCleanupCutoffDate?: () => string;
-  setDeletingOldSessions?: (deleting: boolean) => void;
   refreshSessionSummaries?: () => Promise<void>;
 };
 
@@ -32,7 +30,7 @@ export type SettingsCommandHandlers = Pick<
   | "onBrowseProviderSkillRootPath"
   | "onBrowseProviderSkillRelativePath"
   | "onBrowseProviderInstructionRelativePath"
-  | "onDeleteSessionsLastActiveBefore"
+  | "onMaintainSessionStorage"
   | "onSaveSettings"
 >;
 
@@ -44,8 +42,6 @@ export function buildSettingsCommandHandlers({
   setSettingsDraft,
   getPersistedSettingsDraft,
   setSettingsFeedback: reportSettingsFeedback,
-  getSessionCleanupCutoffDate = () => "",
-  setDeletingOldSessions = () => undefined,
   refreshSessionSummaries,
 }: SettingsCommandHandlersContext): SettingsCommandHandlers {
   /** API が取得できる場合だけ処理し、結果に操作 ID と失敗・追加入力の分類を付ける。 */
@@ -319,33 +315,44 @@ export function buildSettingsCommandHandlers({
           );
         }
       }),
-    /** 指定日より前のセッションを確認後に削除し、成功したらセッション概要を再取得する。 */
-    onDeleteSessionsLastActiveBefore: () =>
-      withApi("delete-sessions", async (api, setSettingsFeedback) => {
-        setDeletingOldSessions(true);
-        try {
-          const result = await deleteOldSessions({
-            api,
-            cutoffDate: getSessionCleanupCutoffDate(),
-            /** 削除処理が組み立てた確認文をネイティブ確認画面へ渡す。 */
-            confirm: (message) => window.confirm(message),
-          });
-          if (result.kind === "success") {
-            await refreshSessionSummaries?.();
-            setSettingsFeedback(result.feedback);
-          } else if (result.kind === "noop") {
-            setSettingsFeedback(result.feedback, true, true);
+    /** 共通の日付で確認後に保守を実行し、見送った Crew と処理に失敗した Crew を区別する。 */
+    onMaintainSessionStorage: (request) => {
+      const deleting = request.action === "delete";
+      return withApi(
+        deleting ? "delete-sessions" : "clean-session-files",
+        async (api, setSettingsFeedback) => {
+          const target = `Crew last active before ${request.cutoffDate}`;
+          const confirmation = deleting
+            ? `Permanently delete ${target}, including their sessions, conversation history, and managed files?`
+            : `Permanently delete the contents of Session Folders and Crew Folders for ${target}? Sessions and conversation history will be kept.`;
+          if (!window.confirm(confirmation)) return;
+          try {
+            const { completedCrewCount, skippedCrewCount, failures } =
+              await api.maintainSessionStorage(request);
+            if (deleting) await refreshSessionSummaries?.();
+            const counts = [
+              `Crew completed: ${completedCrewCount}.`,
+              ...(skippedCrewCount > 0
+                ? [`Skipped (open or running): ${skippedCrewCount}.`]
+                : []),
+            ];
+            if (failures.length) {
+              counts.push(
+                `Failed: ${failures.length}.`,
+                ...failures.map((failure) => failure.message),
+              );
+            }
+            setSettingsFeedback(counts.join(" "), failures.length > 0);
+          } catch (error) {
+            setSettingsFeedback(
+              error instanceof Error
+                ? error.message
+                : "Storage maintenance failed.",
+              true,
+            );
           }
-        } catch (error) {
-          setSettingsFeedback(
-            error instanceof Error
-              ? error.message
-              : "Could not delete old sessions.",
-            true,
-          );
-        } finally {
-          setDeletingOldSessions(false);
-        }
-      }),
+        },
+      );
+    },
   };
 }

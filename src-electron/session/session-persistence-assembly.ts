@@ -407,18 +407,19 @@ export function createSessionPersistenceAssembly(
       assertOwner("Crew lifecycle deletion");
       return result;
     },
-    /** 最後の活動時刻が基準より前の保存済み Session ID を列挙する。 */
-    listStoredSessionIdsLastActiveBefore: async (cutoff) => {
-      assertOwner("session cutoff list");
-      const result = await deps.storage.listSessionIdsLastActiveBefore(cutoff);
-      assertOwner("session cutoff list");
-      return result;
-    },
     /** 指定された Session の保存レコードを削除し、完了時にも所有者を照合する。 */
     deleteStoredSessions: async (sessionIds) => {
       assertOwner("session deletion");
       await deps.storage.deleteSessions(sessionIds);
       assertOwner("session deletion");
+    },
+    /** 主処理が選定した Crew のレコードと履歴を現行ストアで消す。 */
+    deleteStoredSessionsForMaintenance: async (sessionIds) => {
+      assertOwner("Crew maintenance deletion");
+      if (!deps.storage.deleteSessionsForMaintenance)
+        throw new Error("Crew maintenance deletion storage is unavailable.");
+      await deps.storage.deleteSessionsForMaintenance(sessionIds);
+      assertOwner("Crew maintenance deletion");
     },
     /** 保存済みの最新の Crew 関係から、指定世代の削除可否を確認する。 */
     getStoredCrewDeletionStatus: async (sessionId, incarnationId) => {

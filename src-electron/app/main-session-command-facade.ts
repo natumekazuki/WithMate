@@ -13,12 +13,7 @@ import {
   type SessionSummary,
   type SetSessionPinnedRequest,
 } from "../../src-shared/session/session-state.js";
-import {
-  resolveDeleteSessionsLastActiveBeforeCutoff,
-  type DeleteSessionsLastActiveBeforeCutoff,
-  type DeleteSessionsLastActiveBeforeRequest,
-  type DeleteSessionsResult,
-} from "../../src-shared/window/withmate-window-types.js";
+import { type DeleteSessionsResult } from "../../src-shared/window/withmate-window-types.js";
 import type { SessionPersistenceService } from "../session/session-persistence-service.js";
 import type { SessionRuntimeService } from "../session/session-runtime-service.js";
 import { parseCreateSessionRequest } from "../session/create-session-request.js";
@@ -714,11 +709,7 @@ export class MainSessionCommandFacade {
   }
 
   /** Crew ルートから削除を開始または再開し、永続化結果と管理ファイルの後片付けを扱う。 */
-  async deleteSession(
-    sessionId: string,
-    onDeleted?: (result: DeleteSessionsResult) => void,
-    cutoff?: DeleteSessionsLastActiveBeforeCutoff,
-  ): Promise<void> {
+  async deleteSession(sessionId: string): Promise<void> {
     if (this.deps.resolveSessionFilesDirectory) {
       const persistence = this.deps.getSessionPersistenceService();
       let operation = (
@@ -756,13 +747,12 @@ export class MainSessionCommandFacade {
             "delete",
             root.id,
             getSessionIncarnationId(root),
-            cutoff?.cutoffIso ?? null,
+            null,
           ]),
           kind: "delete",
           input: {
             sessionId: root.id,
             incarnationId: getSessionIncarnationId(root),
-            ...(cutoff ? { cutoffIso: cutoff.cutoffIso } : {}),
           },
           targets: [
             root,
@@ -786,7 +776,6 @@ export class MainSessionCommandFacade {
           ...(result.deletedAuxiliarySessionIds ?? []),
         ])
           this.deps.dismissSessionTurnNotification(id);
-        onDeleted?.(result);
         operation = (await persistence.getSessionLifecycleOperation(
           operation.operationId,
         ))!;
@@ -1024,72 +1013,6 @@ export class MainSessionCommandFacade {
         failures,
         "Some Session lifecycle operations still require recovery.",
       );
-  }
-
-  /** 指定日より前の対象を削除し、成功と実行中で見送った Session を別々に集計する。 */
-  async deleteSessionsLastActiveBefore(
-    request: DeleteSessionsLastActiveBeforeRequest | null | undefined,
-  ): Promise<DeleteSessionsResult> {
-    const cutoff = resolveDeleteSessionsLastActiveBeforeCutoff(request);
-    if (this.deps.resolveSessionFilesDirectory) {
-      const persistence = this.deps.getSessionPersistenceService();
-      const roots = await persistence.listCrewRootsLastActiveBefore(cutoff);
-      const result: DeleteSessionsResult = {
-        cutoffDate: cutoff.cutoffDate,
-        cutoffTimestampMs: cutoff.cutoffTimestampMs,
-        deletedSessionIds: [],
-        deletedAuxiliarySessionIds: [],
-        skippedRunningSessionIds: [],
-      };
-      const saved = await this.deps.getStoredSessionSummaries();
-      const failures: unknown[] = [];
-      for (const rootId of roots) {
-        try {
-          await this.deleteSession(
-            rootId,
-            (deleted) => {
-              result.deletedSessionIds.push(...deleted.deletedSessionIds);
-              result.deletedAuxiliarySessionIds!.push(
-                ...(deleted.deletedAuxiliarySessionIds ?? []),
-              );
-            },
-            cutoff,
-          );
-        } catch (error) {
-          if (
-            error instanceof Error &&
-            error.name === "SessionCrewDeletionBlockedError"
-          ) {
-            result.skippedRunningSessionIds.push(
-              ...saved
-                .filter(
-                  (member) =>
-                    normalizeSessionRelationship(member).rootSessionId ===
-                    rootId,
-                )
-                .map((member) => member.id),
-            );
-          } else failures.push(error);
-        }
-      }
-      if (failures.length > 0)
-        throw new AggregateError(
-          failures,
-          "Some Crew deletions or owned Files cleanup did not complete.",
-        );
-      return result;
-    }
-    const sessionsById = new Map(
-      [
-        ...(await this.deps.getStoredSessionSummaries()),
-        ...this.deps.getSessions(),
-      ].map((session) => [session.id, session] as const),
-    );
-    const result = await this.deps
-      .getSessionPersistenceService()
-      .deleteSessionsLastActiveBefore(cutoff);
-    await this.cleanupDeletedSessions(result, sessionsById);
-    return result;
   }
 
   /** 対象 Session とワークスペースを確認してから、進行中 Turn への入力を委譲する。 */

@@ -2,7 +2,6 @@ import {
   ALL_RESET_APP_DATABASE_TARGETS,
   areAllResetAppDatabaseTargetsSelected,
   normalizeResetAppDatabaseTargets,
-  type DeleteSessionsResult,
   type ResetAppDatabaseTarget,
 } from "../../src-shared/window/withmate-window-types.js";
 
@@ -78,11 +77,6 @@ export const SETTINGS_RESET_DATABASE_LABEL = "Reset database";
 /** アプリ設定を含み得る破壊的なリセット操作であることを警告する。 */
 export const SETTINGS_RESET_DATABASE_HELP =
   "Danger zone: reset selected database content, including app settings.";
-/** 最終活動日を基準に古いセッションを削除する設定の表示名。 */
-export const SETTINGS_DELETE_OLD_SESSIONS_LABEL = "Delete Old Sessions";
-/** 指定日より前が対象で、実行中のセッションは残ることを伝える。 */
-export const SETTINGS_DELETE_OLD_SESSIONS_HELP =
-  "Delete sessions last active before the selected date. Running sessions are kept.";
 /** ログやクラッシュダンプの参照操作をまとめる診断節の見出し。 */
 export const SETTINGS_DIAGNOSTICS_LABEL = "Diagnostics";
 /** アプリケーションログの保存先を開く操作の表示名。 */
@@ -147,36 +141,6 @@ export function buildResetDatabaseSuccessMessage(
   }
 
   return `Reset ${targetSummary}. Character file bodies were preserved.`;
-}
-
-/** 境界日、実行中セッションの保持、削除対象の補助会話も消えることを確認文に含める。 */
-export function buildDeleteOldSessionsConfirmMessage(
-  cutoffDate: string,
-): string {
-  return [
-    `Delete sessions last active before ${cutoffDate}.`,
-    "Running sessions will be kept.",
-    "Aux conversations of deleted sessions will also be deleted.",
-    "Continue?",
-  ].join("\n\n");
-}
-
-/** 削除件数と実行中のため保持した件数を区別する。どちらも 0 件なら対象なしと表示する。 */
-export function buildDeleteOldSessionsSuccessMessage(
-  result: DeleteSessionsResult,
-): string {
-  const deletedCount = result.deletedSessionIds.length;
-  const skippedCount = result.skippedRunningSessionIds.length;
-  if (deletedCount === 0 && skippedCount === 0) {
-    return "No sessions matched the cleanup date.";
-  }
-
-  const deletedLabel = `${deletedCount} old session${deletedCount === 1 ? "" : "s"} deleted.`;
-  const skippedSuffix =
-    skippedCount > 0
-      ? ` Kept ${skippedCount} running session${skippedCount === 1 ? "" : "s"}.`
-      : "";
-  return `${deletedLabel}${skippedSuffix}`.trim();
 }
 
 export { ALL_RESET_APP_DATABASE_TARGETS };

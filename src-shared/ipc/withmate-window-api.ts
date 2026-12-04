@@ -11,11 +11,6 @@ import type {
   RunSessionTurnRequest,
 } from "../session/runtime-state.js";
 import type { SessionTurnRecord } from "../session/session-turn-state.js";
-import type {
-  SessionFolderCleanupRequest,
-  SessionFolderCleanupScan,
-  SessionFolderCleanupResult,
-} from "../session/session-folder-cleanup.js";
 import type { AppSettings } from "../settings/provider-settings-state.js";
 import type { LiveSessionRunStatus } from "../session/live-session-run-status.js";
 import type {
@@ -90,8 +85,6 @@ import type {
   ImageFilePickerPurpose,
   OpenPathOptions,
   OpenPathResult,
-  DeleteSessionsLastActiveBeforeRequest,
-  DeleteSessionsResult,
   ResetAppDatabaseRequest,
   ResetAppDatabaseResult,
   SavePastedSessionFileRequest,
@@ -696,6 +689,12 @@ export type WithMateWindowObservabilityApi = {
 
 /** アプリ共通設定と、設定画面から行うデータ診断・保守操作の契約。 */
 export type WithMateWindowSettingsApi = {
+  /** 選択した保守操作を、指定日より前の Crew に適用する。 */
+  maintainSessionStorage(
+    request: import("../session/session-storage-maintenance.js").SessionStorageMaintenanceRequest,
+  ): Promise<
+    import("../session/session-storage-maintenance.js").SessionStorageMaintenanceResult
+  >;
   /** 設定画面の版表示に使う、現在実行しているアプリのバージョンを返す。 */
   getAppVersion(): Promise<string>;
   /** 設定画面や会話の初期表示に使う、現在有効なアプリ共通設定を読む。 */
@@ -706,22 +705,10 @@ export type WithMateWindowSettingsApi = {
   updateChatLayoutPreference(update: ChatLayoutPreferenceUpdate): Promise<void>;
   /** データベースの診断画面に必要な情報を読み取る。初期化や削除は行わない。 */
   getAppDatabaseDiagnostics(): Promise<AppDatabaseDiagnostics>;
-  /** 指定条件で SessionFolder の整理候補を調べ、確認用の結果と実行時に使う ID を返す。 */
-  scanSessionFolderCleanup(
-    request: SessionFolderCleanupRequest,
-  ): Promise<SessionFolderCleanupScan>;
-  /** 有効なスキャン ID の整理候補を再確認して処理する。期限切れならスキャンからやり直す。 */
-  runSessionFolderCleanup(request: {
-    scanId: string;
-  }): Promise<SessionFolderCleanupResult>;
   /** 設定画面で指定した対象を初期化し、処理の結果を返す。 */
   resetAppDatabase(
     request: ResetAppDatabaseRequest,
   ): Promise<ResetAppDatabaseResult>;
-  /** 設定画面から最終活動日時が指定期限より古い Session の一括削除を要求する。 */
-  deleteSessionsLastActiveBefore(
-    request: DeleteSessionsLastActiveBeforeRequest,
-  ): Promise<DeleteSessionsResult>;
 };
 
 /** 入力欄で再利用するプロンプトテンプレートの一覧、保存、更新通知を扱う契約。 */

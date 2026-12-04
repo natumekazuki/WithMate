@@ -160,6 +160,10 @@ export type SessionStorageWrite = AwaitableStorageMethods<
   | "clearSessions"
 > &
   SessionStorageRead & {
+    deleteSessionsForMaintenance?: AwaitableStorageMethods<
+      SessionStorageV6,
+      "deleteSessionsForMaintenance"
+    >["deleteSessionsForMaintenance"];
     listSessionFilePins?: SessionFilePinStorage["listSessionFilePins"];
     pinSessionFile?: SessionFilePinStorage["pinSessionFile"];
     unpinSessionFile?: SessionFilePinStorage["unpinSessionFile"];

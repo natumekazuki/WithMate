@@ -17,7 +17,6 @@ import {
   WITHMATE_CANCEL_SESSION_RUN_CHANNEL,
   WITHMATE_CREATE_SESSION_CHANNEL,
   WITHMATE_DELETE_SESSION_CHANNEL,
-  WITHMATE_DELETE_SESSIONS_LAST_ACTIVE_BEFORE_CHANNEL,
   WITHMATE_GET_LIVE_SESSION_RUN_CHANNEL,
   WITHMATE_GET_PROVIDER_QUOTA_TELEMETRY_CHANNEL,
   WITHMATE_GET_SESSION_CONTEXT_TELEMETRY_CHANNEL,
@@ -43,7 +42,6 @@ import {
   WITHMATE_SET_SESSION_MESSAGE_BOOKMARK_CHANNEL,
   WITHMATE_SET_SESSION_PINNED_CHANNEL,
 } from "../../src-shared/ipc/withmate-ipc-channels.js";
-import { type DeleteSessionsLastActiveBeforeRequest } from "../../src-shared/window/withmate-window-types.js";
 
 import type {
   IpcHandleRegistrar,
@@ -64,7 +62,6 @@ import {
   assertHomeWindowSender,
   assertOwningSessionWindowSender,
   assertSessionDeleteSender,
-  assertSettingsWindowSender,
   assertUsableWorkspaceDirectory,
   readCancelSessionRunRequest,
 } from "./shared.js";
@@ -445,16 +442,6 @@ export function registerSessionRuntimeHandlers(
     (event, sessionId: string) => {
       assertSessionDeleteSender(event, sessionId, deps);
       return deps.deleteSession(sessionId);
-    },
-  );
-  ipcMain.handle(
-    WITHMATE_DELETE_SESSIONS_LAST_ACTIVE_BEFORE_CHANNEL,
-    (
-      event,
-      request: DeleteSessionsLastActiveBeforeRequest | null | undefined,
-    ) => {
-      assertSettingsWindowSender(event, deps);
-      return deps.deleteSessionsLastActiveBefore(request);
     },
   );
   ipcMain.handle(

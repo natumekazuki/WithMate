@@ -3,7 +3,7 @@ import {
   type AgentRuntimeApiHandle,
 } from "./platform/agent-runtime/runtime-api.js";
 import { readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { SessionFolderCleanupService } from "./files/session-folder-cleanup-service.js";
+import { maintainSessionStorage } from "./session/session-storage-maintenance.js";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { promises as originalFs } from "node:original-fs";
@@ -2392,51 +2392,6 @@ const auxiliaryLiveRunParents = new AuxiliaryLiveRunParents({
   },
 });
 let databaseMaintenanceRequested = false;
-let sessionFolderCleanupLoadedSessions: readonly Session[] | null = null;
-const sessionFolderCleanupService = new SessionFolderCleanupService({
-  fs: originalFs,
-  writeLog: writeAppLog,
-  /** Session Folder を解決するため、Electron が現在使用しているデータルートを返す。 */
-  get userDataPath() {
-    return app.getPath("userData");
-  },
-  /** クリーンアップ候補の判定に使う保存済み概要と現行世代を取り、比較用のインメモリ一覧も保持する。 */
-  readState: async () => {
-    const owner = requireActivePersistentStoreOwnerForFactory(
-      "Session Folder cleanup",
-    );
-    sessionFolderCleanupLoadedSessions = mainStoreContext.sessions;
-    const sessions = await owner.sessionStorage.listSessionSummaries();
-    assertPersistentStoreOwnerIsActive(owner, "Session Folder cleanup");
-    return { identity: owner, sessions };
-  },
-  /** 走査時と同じ永続世代・Session 一覧かを確認し、メンテナンス中や終了中の削除を拒否する。 */
-  assertCurrent: (identity) => {
-    assertPersistentStoreOwnerIsActive(
-      identity as PersistentStoreBundle,
-      "Session Folder cleanup",
-    );
-    if (sessionFolderCleanupLoadedSessions !== mainStoreContext.sessions) {
-      throw new Error(
-        "Session state has changed. Scan again before deleting files.",
-      );
-    }
-    if (
-      databaseMaintenanceRequested ||
-      mainWindowRuntime.getSessionWindowBridge().isQuitPending()
-    ) {
-      throw new Error(
-        "Session Folder cleanup is unavailable during maintenance or shutdown.",
-      );
-    }
-  },
-  /** ランタイム側とインメモリ側のどちらから見ても実行中の Session を削除対象から外す。 */
-  isRunning: (sessionId) =>
-    isSessionRunInFlight(sessionId) ||
-    mainStoreContext.sessions.some(
-      (session) => session.id === sessionId && isRunningSession(session),
-    ),
-});
 /** 名前付きの処理に現在の永続世代を渡し、ストアを利用できなければ例外を返す。 */
 function requireActivePersistentStoreOwnerForFactory(
   ownerName: string,
@@ -3301,18 +3256,44 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 updateAppSettings: saveAppSettingsFromWindow,
                 updateChatLayoutPreference,
                 getAppDatabaseDiagnostics,
-                /** ターン受付などと競合しない排他区間で Session Folder の候補を走査する。 */
-                scanSessionFolderCleanup: (request) =>
-                  providerRuntimeOperationCoordinator.runExclusive(
-                    () => sessionFolderCleanupService.scan(request),
-                    "session-folder-cleanup-scan",
-                  ),
-                /** 排他区間で指定の走査結果に基づき Session Folder をクリーンアップする。 */
-                runSessionFolderCleanup: ({ scanId }) =>
-                  providerRuntimeOperationCoordinator.runExclusive(
-                    () => sessionFolderCleanupService.run(scanId),
-                    "session-folder-cleanup-run",
-                  ),
+                /** ターン受付と同じ排他区間で Crew を選定し、指定されたストレージ保守を実行する。 */
+                maintainSessionStorage: (request) =>
+                  providerRuntimeOperationCoordinator.runExclusive(async () => {
+                    const owner = requireActivePersistentStoreOwnerForFactory(
+                      "Storage Maintenance",
+                    );
+                    return maintainSessionStorage(request, {
+                      fs: originalFs,
+                      userDataPath: app.getPath("userData"),
+                      storage: owner.sessionStorage,
+                      auxiliaryStorage: owner.auxiliarySessionStorage,
+                      listOpenSessionIds: listOpenSessionWindowIds,
+                      /** ランタイムと Main の現行キャッシュから実行状態を読む。 */
+                      isRunning: (id) => {
+                        const session = getSession(id);
+                        return (
+                          isSessionRunInFlight(id) ||
+                          (session !== null && isRunningSession(session))
+                        );
+                      },
+                      /** 会話の削除を保存サービスへ委譲し、削除済み Session の通知を撤去する。 */
+                      deleteCrew: async (members, auxiliaries) => {
+                        const deleted =
+                          await requireSessionPersistenceService().deleteMaintenanceCrew(
+                            members,
+                            auxiliaries,
+                          );
+                        for (const id of [
+                          ...deleted.deletedSessionIds,
+                          ...(deleted.deletedAuxiliarySessionIds ?? []),
+                        ]) {
+                          requireSessionTurnNotificationService().dismissSessionNotification(
+                            id,
+                          );
+                        }
+                      },
+                    });
+                  }, "session-storage-maintenance"),
                 /** DB 初期化中の新規キュー処理を止めて保守操作を直列化し、終了要求がなければキューを再開する。 */
                 resetAppDatabase: async (request) => {
                   if (databaseMaintenanceRequested) {
@@ -4004,16 +3985,6 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     sessionId,
                   );
                   terminalService?.releaseSession(sessionId);
-                },
-                /** 最終活動時刻を基準に Session をまとめて削除し、実際に削除された分の端末を解放する。 */
-                deleteSessionsLastActiveBefore: async (request) => {
-                  const result =
-                    await requireMainSessionCommandFacade().deleteSessionsLastActiveBefore(
-                      request,
-                    );
-                  for (const sessionId of result.deletedSessionIds)
-                    terminalService?.releaseSession(sessionId);
-                  return result;
                 },
                 /** 現行 Session の incarnation を付けてターンをキュー登録し、同じ永続世代から表示用状態を読み直す。 */
                 runSessionTurn: (sessionId, request) =>

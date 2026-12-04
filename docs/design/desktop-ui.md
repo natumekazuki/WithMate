@@ -233,7 +233,7 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - OpenCodeの認証はOpenCode側で設定し、WithMate専用のGo key入力・OAuth接続・account切替UIは置かない。provider file設定は維持する
   - `Diagnostics`
   - `Repository Glossary` の自動追加上限
-  - `Storage Maintenance` の古いSession削除
+  - `Storage Maintenance` では、共通の基準日で[古い Crew のファイル掃除と削除](settings-ui.md#storage-maintenance)を行う
   - 縦が小さいときも overlay 内スクロールで末尾まで操作できる
 
 ## Character Editor Window

@@ -1,23 +1,16 @@
-import {
-  parseSessionFolderCleanupRequest,
-  parseSessionFolderCleanupRunRequest,
-} from "../../src-shared/session/session-folder-cleanup.js";
-import {
-  WITHMATE_SCAN_SESSION_FOLDER_CLEANUP_CHANNEL,
-  WITHMATE_RUN_SESSION_FOLDER_CLEANUP_CHANNEL,
-} from "../../src-shared/ipc/withmate-ipc-channels.js";
-
 import { isChatLayoutPreferenceUpdate } from "../../src-shared/settings/chat-layout-preference.js";
 
 import {
   WITHMATE_GET_APP_DATABASE_DIAGNOSTICS_CHANNEL,
   WITHMATE_GET_APP_VERSION_CHANNEL,
   WITHMATE_GET_APP_SETTINGS_CHANNEL,
+  WITHMATE_MAINTAIN_SESSION_STORAGE_CHANNEL,
   WITHMATE_RESET_APP_DATABASE_CHANNEL,
   WITHMATE_UPDATE_APP_SETTINGS_CHANNEL,
   WITHMATE_UPDATE_CHAT_LAYOUT_PREFERENCE_CHANNEL,
 } from "../../src-shared/ipc/withmate-ipc-channels.js";
 import { type ResetAppDatabaseRequest } from "../../src-shared/window/withmate-window-types.js";
+import type { SessionStorageMaintenanceRequest } from "../../src-shared/session/session-storage-maintenance.js";
 
 import type {
   IpcHandleRegistrar,
@@ -56,21 +49,19 @@ export function registerSettingsHandlers(
     return deps.getAppVersion();
   });
   ipcMain.handle(
-    WITHMATE_SCAN_SESSION_FOLDER_CLEANUP_CHANNEL,
-    (event, request: unknown) => {
+    WITHMATE_MAINTAIN_SESSION_STORAGE_CHANNEL,
+    (event, request: Partial<SessionStorageMaintenanceRequest> | null) => {
       assertSettingsWindowSender(event, deps);
-      return deps.scanSessionFolderCleanup(
-        parseSessionFolderCleanupRequest(request),
-      );
-    },
-  );
-  ipcMain.handle(
-    WITHMATE_RUN_SESSION_FOLDER_CLEANUP_CHANNEL,
-    (event, request: unknown) => {
-      assertSettingsWindowSender(event, deps);
-      return deps.runSessionFolderCleanup(
-        parseSessionFolderCleanupRunRequest(request),
-      );
+      if (
+        (request?.action !== "clean" && request?.action !== "delete") ||
+        typeof request.cutoffDate !== "string"
+      ) {
+        throw new TypeError("Invalid Session storage maintenance request.");
+      }
+      return deps.maintainSessionStorage({
+        action: request.action,
+        cutoffDate: request.cutoffDate,
+      });
     },
   );
   ipcMain.handle(WITHMATE_GET_APP_SETTINGS_CHANNEL, () =>

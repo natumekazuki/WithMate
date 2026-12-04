@@ -432,11 +432,6 @@ export type ResetAppDatabaseResult = {
   modelCatalog: ModelCatalogSnapshot;
 };
 
-/** 最終活動時刻でセッションを削除する際の、ローカル暦での基準日。 */
-export type DeleteSessionsLastActiveBeforeRequest = {
-  cutoffDate: string;
-};
-
 /** 削除基準日の現地時刻での開始を、比較用のミリ秒と伝達用の ISO 形式で保持する。 */
 export type DeleteSessionsLastActiveBeforeCutoff = {
   cutoffDate: string;
@@ -452,34 +447,3 @@ export type DeleteSessionsResult = {
   deletedAuxiliarySessionIds?: string[];
   skippedRunningSessionIds: string[];
 };
-
-/** YYYY-MM-DD で実在する日付だけを受け付け、現地時刻でその日が始まる時刻を返す。 */
-export function resolveDeleteSessionsLastActiveBeforeCutoff(
-  request: DeleteSessionsLastActiveBeforeRequest | null | undefined,
-): DeleteSessionsLastActiveBeforeCutoff {
-  const cutoffDate =
-    typeof request?.cutoffDate === "string" ? request.cutoffDate.trim() : "";
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(cutoffDate)) {
-    throw new Error("The deletion cutoff date must use YYYY-MM-DD format.");
-  }
-
-  const [yearText, monthText, dayText] = cutoffDate.split("-");
-  const year = Number(yearText);
-  const month = Number(monthText);
-  const day = Number(dayText);
-  const cutoff = new Date(year, month - 1, day);
-  if (
-    Number.isNaN(cutoff.getTime()) ||
-    cutoff.getFullYear() !== year ||
-    cutoff.getMonth() !== month - 1 ||
-    cutoff.getDate() !== day
-  ) {
-    throw new Error("The deletion cutoff date could not be parsed.");
-  }
-
-  return {
-    cutoffDate,
-    cutoffTimestampMs: cutoff.getTime(),
-    cutoffIso: cutoff.toISOString(),
-  };
-}

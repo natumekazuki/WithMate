@@ -3,6 +3,7 @@ import type { ModelCatalogSnapshot } from "../../src-shared/settings/model-catal
 import type { ModelAvailabilitySettings } from "../../src-shared/settings/model-availability.js";
 import { ProviderModelSettings } from "./provider-model-settings.js";
 import type { AppSettings } from "../../src-shared/settings/provider-settings-state.js";
+import type { SessionStorageMaintenanceRequest } from "../../src-shared/session/session-storage-maintenance.js";
 import {
   isWithMateReviewDraftIncomplete,
   WithMateAutoReviewSettings,
@@ -20,8 +21,6 @@ import {
   SETTINGS_ACTION_DOCK_AUTO_CLOSE_LABEL,
   SETTINGS_CHARACTER_DEFINITION_LABEL,
   SETTINGS_CURRENT_DATE_LABEL,
-  SETTINGS_DELETE_OLD_SESSIONS_HELP,
-  SETTINGS_DELETE_OLD_SESSIONS_LABEL,
   SETTINGS_DIAGNOSTICS_LABEL,
   SETTINGS_GLOSSARY_PROACTIVE_CREATE_LIMIT_HELP,
   SETTINGS_GLOSSARY_PROACTIVE_CREATE_LIMIT_LABEL,
@@ -46,7 +45,6 @@ import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { ButtonContent } from "../ui/button-content.js";
 import { LoadError } from "../ui/load-error.js";
 import { SettingsActionButton } from "./SettingsActionButton.js";
-import { SessionFolderCleanup } from "./SessionFolderCleanup.js";
 import { AppVersion } from "./AppVersion.js";
 import { LaunchDialogShell } from "../launch/launch-dialog-shell.js";
 import { useDialogA11y } from "../ui/a11y.js";
@@ -71,8 +69,6 @@ export type HomeSettingsContentProps = {
   settingsDirty: boolean;
   settingsFeedback: string;
   settingsErrors: ReadonlyMap<string, string>;
-  sessionCleanupCutoffDate: string;
-  deletingOldSessions: boolean;
   onChangeAutoCollapseActionDockOnSend: (enabled: boolean) => void;
   onChangeCharacterDefinitionEnabled: (enabled: boolean) => void;
   onChangeCurrentDateEnabled: (enabled: boolean) => void;
@@ -86,7 +82,6 @@ export type HomeSettingsContentProps = {
     enabled: boolean,
   ) => void;
   onChangeGlossaryProactiveCreateLimit: (value: string) => void;
-  onChangeSessionCleanupCutoffDate: (value: string) => void;
   onChangeProviderEnabled: (providerId: string, enabled: boolean) => void;
   onChangeProviderOrchestration: (providerId: string, allowed: boolean) => void;
   onChangeProviderSkillRootPath: (
@@ -110,7 +105,9 @@ export type HomeSettingsContentProps = {
   ) => void | Promise<void>;
   onOpenAppLogFolder: () => void | Promise<void>;
   onOpenCrashDumpFolder: () => void | Promise<void>;
-  onDeleteSessionsLastActiveBefore: () => void | Promise<void>;
+  onMaintainSessionStorage: (
+    request: SessionStorageMaintenanceRequest,
+  ) => void | Promise<void>;
   onSaveSettings: () => void | Promise<void>;
 };
 
@@ -122,6 +119,7 @@ type SettingsActionKey =
   | `browse-skill:${string}`
   | `browse-instruction:${string}`
   | "delete-sessions"
+  | "clean-session-files"
   | "save-settings";
 
 /** 同一操作の再入、保存とセッション削除の並行実行、ネイティブ選択画面の同時表示を拒む。 */
@@ -139,6 +137,8 @@ function settingsActionsConflict(
   return (
     action === pending ||
     (updatesSettingsOrSessions(action) && updatesSettingsOrSessions(pending)) ||
+    (action === "clean-session-files" && pending === "delete-sessions") ||
+    (action === "delete-sessions" && pending === "clean-session-files") ||
     (opensFileDialog(action) && opensFileDialog(pending))
   );
 }
@@ -191,8 +191,6 @@ export function HomeSettingsContent({
   settingsDirty,
   settingsFeedback,
   settingsErrors,
-  sessionCleanupCutoffDate,
-  deletingOldSessions,
   onChangeAutoCollapseActionDockOnSend,
   onChangeCharacterDefinitionEnabled,
   onChangeCurrentDateEnabled,
@@ -204,7 +202,6 @@ export function HomeSettingsContent({
   onChangeSessionApprovalNotificationEnabled,
   onChangeSessionTurnNotificationResponsePreviewEnabled,
   onChangeGlossaryProactiveCreateLimit,
-  onChangeSessionCleanupCutoffDate,
   onChangeProviderEnabled,
   onChangeProviderOrchestration,
   onChangeProviderSkillRootPath,
@@ -215,7 +212,7 @@ export function HomeSettingsContent({
   onBrowseProviderInstructionRelativePath,
   onOpenAppLogFolder,
   onOpenCrashDumpFolder,
-  onDeleteSessionsLastActiveBefore,
+  onMaintainSessionStorage,
   onSaveSettings,
 }: HomeSettingsContentProps) {
   const [busyActions, setBusyActions] = useState<
@@ -224,7 +221,7 @@ export function HomeSettingsContent({
   const busyActionsRef = useRef(new Set<SettingsActionKey>());
   const [invalidPreviewWheelZoomStep, setInvalidPreviewWheelZoomStep] =
     useState<string | null>(null);
-  const [cleaningSessionFiles, setCleaningSessionFiles] = useState(false);
+  const [sessionCleanupCutoffDate, setSessionCleanupCutoffDate] = useState("");
   const [modelProviderId, setModelProviderId] = useState<string | null>(null);
   const modelsTriggerRefs = useRef(new Map<string, HTMLButtonElement>());
   const restoreModelsFocusRef = useRef<string | null>(null);
@@ -988,71 +985,70 @@ export function HomeSettingsContent({
                   <details className="settings-section-card" open>
                     <summary>Storage Maintenance</summary>
                     <div className="settings-field">
-                      <details className="settings-subsection" open>
-                        <summary>{SETTINGS_DELETE_OLD_SESSIONS_LABEL}</summary>
-                        <div className="settings-subsection-body">
-                          <label className="settings-provider-input">
-                            <span>Last Active Before</span>
-                            <div className="settings-inline-input-row">
-                              <input
-                                type="date"
-                                aria-label="Delete Old Sessions Last Active Before"
-                                value={sessionCleanupCutoffDate}
-                                onChange={(event) =>
-                                  onChangeSessionCleanupCutoffDate(
-                                    event.target.value,
-                                  )
-                                }
-                                disabled={
-                                  cleaningSessionFiles ||
-                                  deletingOldSessions ||
-                                  actionIsBusy("delete-sessions")
-                                }
-                              />
-                              <SettingsActionButton
-                                failure={settingsErrors.get("delete-sessions")}
-                                actionLabel="Delete Old Sessions"
-                                className="launch-toggle"
-                                type="button"
-                                onClick={() =>
-                                  void runAction(
-                                    "delete-sessions",
-                                    onDeleteSessionsLastActiveBefore,
-                                  )
-                                }
-                                disabled={
-                                  cleaningSessionFiles ||
-                                  deletingOldSessions ||
-                                  actionIsBlocked("delete-sessions") ||
-                                  !sessionCleanupCutoffDate
-                                }
-                                aria-busy={actionIsBusy("delete-sessions")}
-                                aria-label={
-                                  actionIsBusy("delete-sessions")
-                                    ? "Deleting old sessions"
-                                    : "Delete"
-                                }
-                              >
-                                <ButtonContent
-                                  busy={actionIsBusy("delete-sessions")}
-                                  busyLabel="Deleting old sessions."
-                                >
-                                  Delete
-                                </ButtonContent>
-                              </SettingsActionButton>
-                            </div>
-                            <p className="settings-help">
-                              {SETTINGS_DELETE_OLD_SESSIONS_HELP}
-                            </p>
-                          </label>
-                        </div>
-                      </details>
-                      <SessionFolderCleanup
-                        disabled={
-                          deletingOldSessions || actionIsBusy("delete-sessions")
-                        }
-                        onBusyChange={setCleaningSessionFiles}
-                      />
+                      <label htmlFor="storage-maintenance-cutoff">
+                        Last Active Before
+                      </label>
+                      <div className="settings-storage-maintenance-row">
+                        <input
+                          id="storage-maintenance-cutoff"
+                          type="date"
+                          value={sessionCleanupCutoffDate}
+                          onInput={(event) =>
+                            setSessionCleanupCutoffDate(
+                              event.currentTarget.value,
+                            )
+                          }
+                          disabled={actionIsBlocked("clean-session-files")}
+                        />
+                        {(
+                          [
+                            [
+                              "clean",
+                              "clean-session-files",
+                              "Clean Session Files",
+                              "Cleaning session files",
+                            ],
+                            [
+                              "delete",
+                              "delete-sessions",
+                              "Delete Old Sessions",
+                              "Deleting old sessions",
+                            ],
+                          ] as const
+                        ).map(([action, key, label, busyLabel]) => (
+                          <SettingsActionButton
+                            key={key}
+                            failure={settingsErrors.get(key)}
+                            actionLabel={label}
+                            className={
+                              action === "delete"
+                                ? "launch-toggle danger-button"
+                                : "launch-toggle"
+                            }
+                            type="button"
+                            onClick={() =>
+                              void runAction(key, () =>
+                                onMaintainSessionStorage({
+                                  action,
+                                  cutoffDate: sessionCleanupCutoffDate,
+                                }),
+                              )
+                            }
+                            disabled={
+                              actionIsBlocked(key) || !sessionCleanupCutoffDate
+                            }
+                            aria-busy={actionIsBusy(key)}
+                            aria-label={actionIsBusy(key) ? busyLabel : label}
+                          >
+                            <ButtonContent
+                              busy={actionIsBusy(key)}
+                              busyLabel={busyLabel}
+                            >
+                              {label}
+                            </ButtonContent>
+                          </SettingsActionButton>
+                        ))}
+                      </div>
                     </div>
                   </details>
 

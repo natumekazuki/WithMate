@@ -2244,11 +2244,10 @@ export class SessionStorageV6 {
       : null;
   }
 
-  /** 配下の Main・Auxiliary・存在するドラフトのいずれにも基準時刻以降の活動がない Crew ルートを列挙する。 */
+  /** 配下の Main・Auxiliary のいずれにも基準時刻以降の活動がない Crew ルートを列挙する。 */
   listSessionIdsLastActiveBefore(
     cutoff: DeleteSessionsLastActiveBeforeCutoff,
   ): string[] {
-    const includeDrafts = this.auxiliaryDraftsTableExists();
     const rows = this.db
       .prepare(
         `
@@ -2258,20 +2257,10 @@ export class SessionStorageV6 {
           WHERE COALESCE(member.root_session_id, member.id) = root.id AND member.last_active_at >= ?)
         AND NOT EXISTS (SELECT 1 FROM auxiliary_sessions auxiliary JOIN sessions_v6 member ON member.id = auxiliary.parent_session_id
           WHERE COALESCE(member.root_session_id, member.id) = root.id AND auxiliary.updated_at >= ?)
-        ${
-          includeDrafts
-            ? `AND NOT EXISTS (SELECT 1 FROM auxiliary_session_drafts draft JOIN sessions_v6 member ON member.id = draft.parent_session_id
-          WHERE COALESCE(member.root_session_id, member.id) = root.id AND draft.updated_at >= ?)`
-            : ""
-        }
       ORDER BY root.last_active_at ASC, root.id ASC
     `,
       )
-      .all(
-        cutoff.cutoffIso,
-        cutoff.cutoffIso,
-        ...(includeDrafts ? [cutoff.cutoffIso] : []),
-      ) as SessionIdRow[];
+      .all(cutoff.cutoffIso, cutoff.cutoffIso) as SessionIdRow[];
     return rows.map((row) => row.id).filter((id) => id.trim().length > 0);
   }
 
@@ -2894,11 +2883,25 @@ export class SessionStorageV6 {
 
   /**
    * Crew 全体が指定され、実行や未解決の作業がないことを確かめて Main・Auxiliary・turn を一括削除する。
-   * 操作 ID が渡された場合は世代を照合し、基準時刻の指定があれば以降の活動がないことも再確認する。
+   * 操作 ID が渡された場合は対象の世代を照合する。
    * DB への削除適用は同じトランザクションで記録する。
    */
   deleteSessions(
     sessionIds: readonly string[],
+    lifecycleOperationId?: string,
+  ): void {
+    this.deleteSessionsNow(sessionIds, "individual", lifecycleOperationId);
+  }
+
+  /** 保守処理が選んだ Crew を、個別削除の作業保留条件を適用せず消す。 */
+  deleteSessionsForMaintenance(sessionIds: readonly string[]): void {
+    this.deleteSessionsNow(sessionIds, "maintenance");
+  }
+
+  /** 対象 Crew のレコードと履歴を同じトランザクションで削除する。 */
+  private deleteSessionsNow(
+    sessionIds: readonly string[],
+    source: "individual" | "maintenance",
     lifecycleOperationId?: string,
   ): void {
     const uniqueSessionIds = Array.from(
@@ -2942,41 +2945,22 @@ export class SessionStorageV6 {
         ) {
           throw new Error("The Crew deletion target identity changed.");
         }
-        const cutoffIso = (operation.input as { cutoffIso?: string }).cutoffIso;
-        if (cutoffIso) {
-          const includeDrafts = this.auxiliaryDraftsTableExists();
-          const changedActivity = this.db
-            .prepare(
-              `SELECT 1 FROM sessions_v6 WHERE id IN (${placeholders}) AND last_active_at >= ?
-            UNION ALL SELECT 1 FROM auxiliary_sessions WHERE parent_session_id IN (${placeholders}) AND updated_at >= ?
-            ${includeDrafts ? `UNION ALL SELECT 1 FROM auxiliary_session_drafts WHERE parent_session_id IN (${placeholders}) AND updated_at >= ?` : ""} LIMIT 1`,
-            )
-            .get(
-              ...uniqueSessionIds,
-              cutoffIso,
-              ...uniqueSessionIds,
-              cutoffIso,
-              ...(includeDrafts ? [...uniqueSessionIds, cutoffIso] : []),
-            );
-          if (changedActivity)
-            throw new SessionCrewDeletionBlockedError(
-              "The Crew no longer meets the activity cutoff.",
-            );
-        }
       }
       const requestedIds = new Set(uniqueSessionIds);
       if (members.some((member) => !requestedIds.has(member.id)))
         throw new Error("A Crew must be deleted as a whole.");
       const auxiliarySessionIds =
         this.listAuxiliarySessionIdsForParentsIfTableExists(uniqueSessionIds);
-      const blockers = this.readCrewDeletionBlockers(
-        uniqueSessionIds,
-        auxiliarySessionIds,
-      );
-      if (blockers.length > 0)
-        throw new SessionCrewDeletionBlockedError(
-          blockers.map((blocker) => blocker.message).join(" "),
+      if (source === "individual") {
+        const blockers = this.readCrewDeletionBlockers(
+          uniqueSessionIds,
+          auxiliarySessionIds,
         );
+        if (blockers.length > 0)
+          throw new SessionCrewDeletionBlockedError(
+            blockers.map((blocker) => blocker.message).join(" "),
+          );
+      }
       deleteSessionTurnsForTargets(this.db, {
         sessionIds: uniqueSessionIds,
         auxiliarySessionIds,
