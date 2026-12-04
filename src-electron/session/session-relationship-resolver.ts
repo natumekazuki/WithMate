@@ -35,7 +35,7 @@ export type RelatedSession = SessionRelationship & {
 export type RelatedSessionQuery = {
   rootSessionId?: string;
   allCrews?: boolean;
-  role?: RelatedSessionRole;
+  role?: Exclude<RelatedSessionRole, "subagent">;
   relationship?: "all" | "created" | "creator";
   searchText?: string;
   offset?: number;

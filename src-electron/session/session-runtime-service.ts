@@ -88,7 +88,10 @@ import {
   sessionReplySchema,
   type SessionReply,
 } from "../../src-shared/session/session-reply.js";
-import type { MainSessionTarget } from "../../src-shared/session/session-target.js";
+import type {
+  MainSessionTarget,
+  SessionTarget,
+} from "../../src-shared/session/session-target.js";
 import type { Awaitable } from "../storage/persistent-store-lifecycle-service.js";
 import type { SessionTurnTerminalNotification } from "./session-turn-notification-service.js";
 import type { ProviderAgentRuntimeBindingProjection } from "../providers/agent-runtime-binding.js";
@@ -291,6 +294,8 @@ export type SessionRuntimeServiceDeps = {
   ): Awaitable<void>;
   /** 再開に失敗しても、保存済み Auxiliary のスレッドを黙って置き換えない。 */
   isAuxiliarySession?(sessionId: string): Awaitable<boolean>;
+  /** バインディングを発行しない Turn でも使える、保存済みの呼出元を読む。 */
+  getManagedSubagentCaller?(sessionId: string): Awaitable<SessionTarget | null>;
   /** この Session と Provider に対応するエージェント実行環境の既存バインディングを取得する。 */
   getProviderAgentRuntimeBinding?(input: {
     session: Session;
@@ -2548,11 +2553,15 @@ export class SessionRuntimeService {
               String(runningTurn.id),
             )
           : undefined;
+      const managedCaller = isAuxiliary
+        ? await this.deps.getManagedSubagentCaller?.(sessionId)
+        : undefined;
       throwIfRunCanceled(runAbortController.signal);
       const providerPromise = providerAdapter.runSessionTurn(
         {
           session: effectiveTurnSession,
           runtimeOwner,
+          auxiliaryRole: managedCaller ? "subagent" : undefined,
           executionOptions,
           sessionFolderPath,
           crewFolderPath: capturedCrewFolderPath,

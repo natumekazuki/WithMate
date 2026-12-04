@@ -7431,6 +7431,10 @@ var relatedSessionSchema = object({
 	workspacePath: string(),
 	character: characterPublicProfileSchema.nullable()
 }).passthrough();
+var sessionWithRuntimeRoleSchema = union([relatedSessionSchema, relatedSessionSchema.extend({
+	kind: literal("auxiliary"),
+	role: literal("subagent")
+})]);
 var crewFolderSchema = object({
 	rootSessionId: id,
 	path: string().min(1)
@@ -7538,7 +7542,7 @@ var sessionOperationSuccessSchemas = {
 	}).strict(),
 	self: object({
 		ok: literal(true),
-		session: relatedSessionSchema,
+		session: sessionWithRuntimeRoleSchema,
 		currentTurn: object({
 			turnId: string().nullable(),
 			receipt: unknown().nullable(),
@@ -7554,7 +7558,7 @@ var sessionOperationSuccessSchemas = {
 	}).strict(),
 	get: object({
 		ok: literal(true),
-		session: relatedSessionSchema,
+		session: sessionWithRuntimeRoleSchema,
 		currentTurn: object({
 			turnId: string().nullable(),
 			receipt: unknown().nullable(),

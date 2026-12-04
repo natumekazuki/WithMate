@@ -813,7 +813,9 @@ export class SessionStorageV6 {
       this.db,
       reference.sessionId,
     );
-    return related && managedCaller ? { ...related, managedCaller } : related;
+    return related && managedCaller
+      ? { ...related, role: "subagent", managedCaller }
+      : related;
   }
 
   /** Crew・関係・検索で絞った件数を求め、Main を先、Auxiliary を後とする一続きのページを返す。 */

@@ -6040,6 +6040,11 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
           requireAuxiliarySessionService().getAuxiliaryRuntimeSession(
             sessionId,
           ),
+        /** 管理下の子に記録された実呼出元を読む。 */
+        getManagedSubagentCaller: (sessionId) =>
+          owner.storageWorker!.stores.auxiliary.getManagedSubagentCaller(
+            sessionId,
+          ),
         /** 有効なストア世代で Auxiliary のメタデータを読み、監視表示のために親との関係を保持する。 */
         getSession: async (sessionId) => {
           const auxiliary =

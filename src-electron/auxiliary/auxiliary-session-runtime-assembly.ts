@@ -17,6 +17,7 @@ import {
 } from "../session/session-runtime-service.js";
 import type { AgentRuntimeSourceRef } from "../../src-shared/agent-runtime/agent-runtime-source.js";
 import type { SessionInstructionsTarget } from "../../src-shared/session/session-instructions.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
 
 /** Auxiliary の実行依存が現在のストレージ世代に属するか検証する境界。 */
 type AuxiliaryRuntimeOwner = {
@@ -35,6 +36,8 @@ export type AuxiliarySessionRuntimeAssemblyDeps = {
     getRuntimeSession(sessionId: string): Promise<Session | null>;
     /** 親や所有者を解決するため、Auxiliary 自身の保存データを読み取る。 */
     getSession(sessionId: string): Promise<AuxiliarySession | null>;
+    /** Turn の入口やバインディングではなく保存済みの呼出元を読む。 */
+    getManagedSubagentCaller(sessionId: string): Promise<SessionTarget | null>;
     appendRunningInput: SessionRuntimeServiceDeps["appendRunningInput"];
     beginRunningInput?: SessionRuntimeServiceDeps["beginRunningInput"];
     settleRunningInput?: SessionRuntimeServiceDeps["settleRunningInput"];
@@ -353,6 +356,11 @@ export function createAuxiliarySessionRuntime(
     isAuxiliarySession: (sessionId) =>
       guarded("Auxiliary session check", () =>
         deps.auxiliary.isAuxiliarySession(sessionId),
+      ),
+    /** 現在の所有世代に保存された実呼出元を読む。 */
+    getManagedSubagentCaller: (sessionId) =>
+      guarded("Managed Subagent caller", () =>
+        deps.auxiliary.getManagedSubagentCaller(sessionId),
       ),
     /** Auxiliary 実行の Turn 開始記録を、現在の所有世代で作成する。 */
     createSessionTurn: (entry) =>

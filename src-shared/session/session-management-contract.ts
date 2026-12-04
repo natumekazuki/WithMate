@@ -237,6 +237,13 @@ const relatedSessionSchema = z
     character: characterPublicProfileSchema.nullable(),
   })
   .passthrough();
+const sessionWithRuntimeRoleSchema = z.union([
+  relatedSessionSchema,
+  relatedSessionSchema.extend({
+    kind: z.literal("auxiliary"),
+    role: z.literal("subagent"),
+  }),
+]);
 const crewFolderSchema = z
   .object({ rootSessionId: id, path: z.string().min(1) })
   .strict();
@@ -363,7 +370,7 @@ export const sessionOperationSuccessSchemas = {
   self: z
     .object({
       ok: z.literal(true),
-      session: relatedSessionSchema,
+      session: sessionWithRuntimeRoleSchema,
       currentTurn: z
         .object({
           turnId: z.string().nullable(),
@@ -385,7 +392,7 @@ export const sessionOperationSuccessSchemas = {
   get: z
     .object({
       ok: z.literal(true),
-      session: relatedSessionSchema,
+      session: sessionWithRuntimeRoleSchema,
       currentTurn: z
         .object({
           turnId: z.string().nullable(),
