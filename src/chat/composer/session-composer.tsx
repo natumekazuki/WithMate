@@ -125,7 +125,6 @@ export type SessionComposerExpandedProps = {
   showPromptTemplateButton?: boolean;
   showAdditionalDirectoryControls?: boolean;
   showExecutionModeControls?: boolean;
-  showRuntimeSettings?: boolean;
   forceTurnAutoRunAndFullAccess?: boolean;
   showMessageViewModeControls?: boolean;
   messageViewMode?: MessageViewMode;
@@ -239,7 +238,6 @@ export function SessionComposerExpanded({
   showPromptTemplateButton = false,
   showAdditionalDirectoryControls = true,
   showExecutionModeControls = true,
-  showRuntimeSettings = true,
   forceTurnAutoRunAndFullAccess,
   showMessageViewModeControls = false,
   messageViewMode = "preview",
@@ -919,7 +917,7 @@ export function SessionComposerExpanded({
 
       <div className="composer-control-row">
         <div className="composer-settings">
-          {showRuntimeSettings && showExecutionModeControls ? (
+          {showExecutionModeControls ? (
             <>
               <ComposerSettingSelect
                 className="composer-setting-approval"
@@ -956,24 +954,22 @@ export function SessionComposerExpanded({
             </>
           ) : null}
 
-          {showRuntimeSettings ? (
-            <ModelPicker
-              key={errorOwnerKey}
-              options={modelOptions}
-              modelAvailability={modelAvailability}
-              providerId={providerId}
-              discoveryStatus={modelDiscoveryStatus}
-              discoveryError={modelDiscoveryError}
-              discoveryHasCache={modelDiscoveryHasCache}
-              value={selectedModel}
-              fallbackLabel={selectedModelFallbackLabel}
-              onChange={onChangeModel}
-              onOpen={onModelPickerOpen}
-              disabled={executionControlsDisabled}
-            />
-          ) : null}
+          <ModelPicker
+            key={errorOwnerKey}
+            options={modelOptions}
+            modelAvailability={modelAvailability}
+            providerId={providerId}
+            discoveryStatus={modelDiscoveryStatus}
+            discoveryError={modelDiscoveryError}
+            discoveryHasCache={modelDiscoveryHasCache}
+            value={selectedModel}
+            fallbackLabel={selectedModelFallbackLabel}
+            onChange={onChangeModel}
+            onOpen={onModelPickerOpen}
+            disabled={executionControlsDisabled}
+          />
 
-          {showRuntimeSettings && reasoningOptions.length > 0 ? (
+          {reasoningOptions.length > 0 ? (
             <ComposerSettingSelect
               className="composer-setting-depth"
               label="Reasoning depth"
@@ -984,7 +980,7 @@ export function SessionComposerExpanded({
             />
           ) : null}
 
-          {showRuntimeSettings && speedOptions.length > 0 ? (
+          {speedOptions.length > 0 ? (
             <ComposerSettingSelect
               className="composer-setting-speed"
               label="Speed"
@@ -994,7 +990,7 @@ export function SessionComposerExpanded({
               disabled={executionControlsDisabled}
             />
           ) : null}
-          {showRuntimeSettings ? sessionInstructionsControl : null}
+          {sessionInstructionsControl}
         </div>
 
         <span
