@@ -2,8 +2,9 @@ import {
   startAgentRuntimeApi,
   type AgentRuntimeApiHandle,
 } from "./platform/agent-runtime/runtime-api.js";
-import { readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { SessionFolderCleanupService } from "./files/session-folder-cleanup-service.js";
+import { physicalFs } from "./files/physical-fs.js";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -781,8 +782,8 @@ const sessionFileExplorerRuntime = new SessionFileExplorerRuntime({
   /** 送信元を確認したうえで、解決済みのディレクトリを既定のファイルマネージャーで開く。 */
   openDirectory: (targetPath, assertSender) =>
     openResolvedDirectoryInFileManager(targetPath, {
-      statTarget: stat,
-      realpathTarget: realpath,
+      statTarget: physicalFs.stat,
+      realpathTarget: physicalFs.realpath,
       assertSender,
       /** 確認済みディレクトリを OS の既定アプリへ渡す。 */
       openWithDefaultApp: (directoryPath) => shell.openPath(directoryPath),
@@ -2393,6 +2394,7 @@ const auxiliaryLiveRunParents = new AuxiliaryLiveRunParents({
 let databaseMaintenanceRequested = false;
 let sessionFolderCleanupLoadedSessions: readonly Session[] | null = null;
 const sessionFolderCleanupService = new SessionFolderCleanupService({
+  fs: physicalFs,
   writeLog: writeAppLog,
   /** Session Folder を解決するため、Electron が現在使用しているデータルートを返す。 */
   get userDataPath() {
@@ -7431,7 +7433,7 @@ async function openSessionFilesTerminal(sessionId: string): Promise<void> {
 /** ローカルパスを検査する共通ルーチンを、Electron の既定アプリ起動へ接続する。 */
 async function openLocalPath(targetPath: string): Promise<OpenPathResult> {
   return openLocalPathWithDefaultApp(targetPath, {
-    statTarget: stat,
+    statTarget: physicalFs.stat,
     /** 存在を確認したローカルパスを OS の既定アプリで開く。 */
     openWithDefaultApp: (pathValue) => shell.openPath(pathValue),
   });
@@ -7455,7 +7457,7 @@ async function openPathTarget(
 
     if (options?.reveal) {
       return revealLocalPathInFileManager(resolved.targetPath, {
-        statTarget: stat,
+        statTarget: physicalFs.stat,
         /** 場所の表示処理に、OS の既定アプリへパスを渡す操作を提供する。 */
         openWithDefaultApp: (pathValue) => shell.openPath(pathValue),
         /** 対象項目をファイルマネージャーで表示する。 */

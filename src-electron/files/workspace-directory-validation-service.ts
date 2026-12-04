@@ -1,8 +1,8 @@
 import { constants } from "node:fs";
-import { access, stat } from "node:fs/promises";
 import path from "node:path";
 
 import type { WorkspaceDirectoryValidationResult } from "../../src-shared/window/workspace-directory-validation.js";
+import { physicalFs } from "./physical-fs.js";
 
 /** 絶対パス判定・項目種別・アクセス可否をOSから確認するための依存先。 */
 type WorkspaceDirectoryValidationServiceDeps = {
@@ -19,8 +19,8 @@ type WorkspaceDirectoryValidationServiceDeps = {
 
 const DEFAULT_DEPS: WorkspaceDirectoryValidationServiceDeps = {
   isAbsolute: path.isAbsolute,
-  stat,
-  access,
+  stat: physicalFs.stat,
+  access: physicalFs.access,
 };
 
 /** パスが見つからない失敗を、権限などによるアクセス不能と区別する。 */

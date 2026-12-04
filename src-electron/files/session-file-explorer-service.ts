@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import type { BigIntStats } from "node:fs";
-import { lstat, mkdir, open, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 import type {
@@ -47,7 +46,10 @@ import {
   resolveSessionFilesDirectory,
 } from "./session-files.js";
 import { resolveOpenPathTarget } from "./open-path.js";
+import { physicalFs } from "./physical-fs.js";
 import type { SessionFilePinStorage } from "../storage/persistent-store-lifecycle-service.js";
+
+const { lstat, mkdir, open, realpath, stat } = physicalFs;
 
 const MAX_CHUNK_BYTES = 1024 * 1024;
 const INSPECTION_BYTES = 8192;
