@@ -34,8 +34,15 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Test Windows PTY
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: node --import tsx --test tests/integration/terminal-activity-pty.test.ts
+
   test:
     name: Test shard ${{ matrix.shard }} / 3
+    needs: typecheck
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -59,7 +66,7 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
-        run: npm.cmd run test:shard -- --shard=${{ matrix.shard }}/3
+        run: npm.cmd run test:shard -- --shard=${{ matrix.shard }}/3 --exclude-file=tests/integration/terminal-activity-pty.test.ts
 
   ci:
     name: Typecheck and test
