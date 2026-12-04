@@ -62,11 +62,11 @@
   不明分はstate: unresolvedで読み、返されたmessageSeqがあれば本文取得に使う。
   補足のinputOriginは実親の来歴であり、GUIユーザー発話や追加の操作承認ではない。
 
-### 子として報告するとき
+### 通常子として報告するとき
 
 - 報告では親の次TurnのModel・Depth・Speedを通常は指定せず、親の保存設定を使う。
 - 作業を一区切りしたら、親へSession APIで明示的に報告する。
-  自分の最終応答が自動で親へ転送されると仮定しない。
+  通常子の最終応答は自動では親に返らない。
 - 自分のTurnの保存結果を親が参照する最終報告はafter_source_turnを選び、
   受付を確認したら親の処理を待たずTurnを終了する。
   途中相談や進捗共有はimmediate、または即時のCoordination経路を使う。
@@ -90,21 +90,21 @@
 ## 実行中に報告を取り込む
 
 1. `session.get_turn_context`（CLIは `withmate-session get-turn-context`）で、送信元のキャラクター名やセッションタイトルを確認します。一覧に本文はありません。
-2. 必要な報告や相談回答だけ、一覧の`turnId`と対象の`receiptId`を `session.collect_turn_input`（CLIは `withmate-session collect-turn-input`）に渡します。受付がない相談回答は `session.coordination_get` で個別に読みます。相談のResolveは別の操作です。
+2. 必要な通常子の報告や相談回答だけ、一覧の`turnId`と対象の`receiptId`を `session.collect_turn_input`（CLIは `withmate-session collect-turn-input`）に渡します。受付がない相談回答は `session.coordination_get` で個別に読みます。相談のResolveは別の操作です。
 
 ## 実行中の質問や承認を確認する
 
-`session.list_live_requests`（CLIは `withmate-session list-live-requests`）で、自分自身と直属の通常子の未解決の要求を確認できます。照会だけでは要求は解決しません。
+通常子の直属の親と、管理下の子を実際に呼び出したMainまたはAuxiliaryは、`session.list_live_requests`（CLIは `withmate-session list-live-requests`）でその子の未解決の要求を確認できます。自分自身の未解決の要求も照会できます。
 
-直属の親Agentは、通常の質問や秘密入力を含まないフォームに `session.answer_live_request`（CLIは `withmate-session answer-live-request`）で回答できます。手動承認、外部URLでの操作、秘密入力は、ユーザーにGUIで同じ要求を処理してもらいます。Agent間やユーザーへの相談を新しく起票する場合はCoordinationを使います。
+親または呼出元は、子からの通常の質問や秘密入力を含まないフォームに `session.answer_live_request`（CLIは `withmate-session answer-live-request`）で回答できます。手動承認、外部URLでの操作、明示的な秘密入力があるフォームは、ユーザーがGUIで同じ要求を処理します。新しく相談を起票する場合はCoordinationを使います。
 
-RPCの回答受付はProviderへの送達を保証しません。Codexの非同期質問は元のTurnへの追加入力の送達を確認しますが、Turnの再開や作業完了を示すものではありません。結果が不明な回答は再送しないでください。
+回答の受付を、Providerへの送達や作業の再開と同一視しないでください。送達が不明な回答は再送しません。
 
 ## サブエージェントへ依頼する
 
 呼出元が管理するサブエージェントを起動するには、`session.start_subagent`（CLIは `withmate-session start-subagent`）へ初回依頼を渡します。手動で開くAuxiliaryとは別の会話です。`session.list_subagents`（CLIは `withmate-session list-subagents`）で自分が呼び出した子を確認し、続きは同じ子へ `enqueue` します。
 
-結果は実際に呼び出したMainまたはAuxiliaryへ返ります。受信時点で揃っている結果はまとめて渡しますが、それぞれの子と元のTurnを区別できます。子の会話は、呼出元の会話ヘッダーから閲覧できます。
+管理下の子は明示的な報告を送る必要がなく、結果は実際に呼び出したMainまたはAuxiliaryへ自動で返ります。子の会話を読むには、呼出元の会話ヘッダー右側の分岐アイコンを押し、一覧から子を選びます。
 
 ## 保存結果を確認する入口
 
@@ -118,7 +118,7 @@ MCPは`session.<操作名>`、CLIは`withmate-session`から同じ操作を利�
 
 `immediate`の報告が届いても、子の最終結果が保存済みとは限りません。保存結果を参照してほしい報告には`after_source_turn`を使います。報告を受理できたことと、子が作業に成功したことは別です。
 
-子が報告前に失敗・中断した場合、この明示報告の経路だけでは親の自動再開を保証できません。また、操作記録に項目がないことだけで、その操作が行われなかったとは判断しないでください。
+通常子が報告前に失敗・中断した場合、親はその明示報告を受け取れません。また、操作記録に項目がないことだけで、その操作が行われなかったとは判断しないでください。
 
 ## 関連文書
 

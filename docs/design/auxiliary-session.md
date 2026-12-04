@@ -2,6 +2,8 @@
 
 ## Goal
 
+この文書は、ユーザーが手動で開くAuxiliaryを扱う。手動Auxiliaryの実行結果はMainへ自動返却しない。管理下の子の閲覧と自動返却は[サブエージェントへ依頼する](../features/parent-child-session-rules.md#サブエージェントへ依頼する)を参照。
+
 AuxiliaryはMainと同じWindowで利用する独立した会話である。Main 1件とAuxiliary複数件を保持し、画面にはMainと選択中のAuxiliaryを表示する。非表示のAuxiliaryも会話、draft、Character、実行状態を保持し、後から同じ会話を継続できる。
 
 Auxiliaryは監査専用ではなく、通常のprovider chat/coding sessionとして扱う。Main・兄弟Auxiliaryとのtranscript、provider contextを自動同期しない。
@@ -17,7 +19,7 @@ Auxiliaryは監査専用ではなく、通常のprovider chat/coding sessionと�
 ## Out Of Scope
 
 - Auxiliary専用Window、横並びの多数tab、常設AUX rail。
-- 監査preset、固定reviewer role、handoff、自動結果転送、shared source競合管理。
+- 監査preset、固定reviewer role、handoff、shared source競合管理。
 - AI要約、自動命名、preview用provider実行、AI backfill。
 - Auxiliary単独の削除／archive UI、手動Character picker、会話途中のCharacter owner変更。
 
@@ -37,7 +39,7 @@ Shared ActionDock ──┘
 
 取消済みの作成レコードは、作成処理が終了した時点（未作成要求は取消確定時点）で回収する。回収前に当該親の受付世代を更新し、同じ旧世代でまだ受け付けていない遅延要求を `expired` として拒否する。回収後の取消要求の再照会も `expired` となる。登録済みの別要求は継続し、`unknown` の保存結果照会は維持する。新しい作成操作は新しい context を取得する。
 
-保存された全会話を一覧・継続対象に含める。継続時は同じID、thread、messages、draft、Character identityを使い、勝手に新規turnを開始しない。Auxiliary自体に終了状態やClose操作は設けず、削除はCrew全体を対象にする。
+一覧・継続の対象は、手動で作成された保存済みのAuxiliaryすべてであり、管理下の子は含めない。継続時は同じID、thread、messages、draft、Character identityを使い、勝手に新規turnを開始しない。Auxiliary自体に終了状態やClose操作は設けず、削除はCrew全体を対象にする。
 
 ## Character identity
 
