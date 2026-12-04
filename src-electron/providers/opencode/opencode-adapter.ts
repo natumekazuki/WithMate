@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { access, realpath } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -591,7 +591,9 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
       for (const attachment of input.attachments)
         await physicalFs.access(attachment.absolutePath);
       const canonicalDirectories = await Promise.all(
-        prompt.additionalDirectories.map((directory) => realpath(directory)),
+        prompt.additionalDirectories.map((directory) =>
+          physicalFs.realpath(directory),
+        ),
       );
       const permissions = buildOpenCodePermissions([
         ...prompt.additionalDirectories,

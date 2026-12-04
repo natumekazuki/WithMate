@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 
 import { WorkspaceDirectoryValidationService } from "../../src-electron/files/workspace-directory-validation-service.js";
@@ -45,6 +50,73 @@ function createService({
 
 /** Workspace の候補を検証する際のパスの扱いと、利用できない理由の区分を確認する。 */
 describe("WorkspaceDirectoryValidationService", () => {
+  /** 実 Electron でフォルダー候補に ASAR を指定しても、検証後に別プロセスで削除できることを確かめる。 */
+  it(
+    "Windows Electron の Workspace 検証は ASAR をロックしない",
+    { skip: process.platform !== "win32" },
+    async (t) => {
+      const electron = path.join(
+        path.dirname(createRequire(import.meta.url).resolve("electron")),
+        "dist",
+        "electron.exe",
+      );
+      try {
+        await stat(electron);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        /** 検査のためだけに Electron 本体をダウンロードしない。 */
+        t.skip("Electron のバイナリが未取得（npx install-electron）");
+        return;
+      }
+      const root = await mkdtemp(path.join(os.tmpdir(), "withmate-asar-"));
+      try {
+        const archive = path.join(root, "workspace-candidate.asar");
+        await writeFile(
+          archive,
+          // Chromium Pickle で符号化した空のアーカイブのヘッダー。
+          Buffer.from(
+            "0400000014000000100000000c0000007b2266696c6573223a7b7d7d",
+            "hex",
+          ),
+        );
+        const source = new URL(
+          "../../src-electron/files/workspace-directory-validation-service.ts",
+          import.meta.url,
+        ).href;
+        const script = `
+          import assert from "node:assert/strict";
+          import { execFileSync } from "node:child_process";
+          const [moduleUrl, node, archive] = process.argv.slice(1);
+          const { WorkspaceDirectoryValidationService } = await import(moduleUrl);
+          const result = await new WorkspaceDirectoryValidationService().validate(archive);
+          execFileSync(node, ["-e", 'require("node:fs").unlinkSync(process.argv[1])', archive],
+            { windowsHide: true, stdio: "pipe", timeout: 5000 });
+          assert.deepEqual(result, { valid: false, reason: "not-directory" });
+        `;
+        execFileSync(
+          electron,
+          [
+            "--import",
+            "tsx",
+            "--input-type=module",
+            "-e",
+            script,
+            source,
+            process.execPath,
+            archive,
+          ],
+          {
+            env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+            windowsHide: true,
+            timeout: 10000,
+          },
+        );
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   /** 空白や末尾区切りを含む絶対パスを変更せず、種別とアクセスを順に確認して有効と判定することを確かめる。 */
   it("入力文字列を変更せず absolute directory の利用可能性を確認する", async () => {
     const { service, calls } = createService();

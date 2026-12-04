@@ -1,11 +1,13 @@
 import { execFile } from "node:child_process";
-import { realpath } from "node:fs/promises";
 import { isAbsolute, parse } from "node:path";
 import {
   localPrCommitSchema,
   type LocalPrFailure,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { getDefaultGitExecutablePath } from "../platform/git-executable.js";
+import { physicalFs } from "../files/physical-fs.js";
+
+const { realpath } = physicalFs;
 
 /** ワークスペースの worktree と、リンクされたすべての worktree が共有する識別情報。 */
 export type LocalPrRepository = {

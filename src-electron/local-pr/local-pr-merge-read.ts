@@ -1,7 +1,9 @@
 import { createHash } from "node:crypto";
-import { lstat, readFile, readlink, realpath } from "node:fs/promises";
 import path from "node:path";
+import { physicalFs } from "../files/physical-fs.js";
 import { gitUtf8, localPrGit, runLocalPrGit } from "./local-pr-git.js";
+
+const { lstat, readFile, readlink, realpath } = physicalFs;
 
 const indexEntry =
   /(?<mode>\d{6}) (?<oid>[a-f0-9]+) 0\t(?<name>[^\0]+)\0  ctime: (?<ctime>\d+:\d+)\n  mtime: (?<mtime>\d+:\d+)\n  dev: \d+\tino: \d+\n  uid: \d+\tgid: \d+\n  size: (?<size>\d+)\tflags: [a-f0-9]+\n/guy;
