@@ -50,4 +50,4 @@ pasteは保存先直下の同名fileが存在する場合にSHA-256で内容を�
 
 Crew の処理開始時と Delete の履歴削除の確定時に、使用日を読み直す。ファイル掃除に失敗した Crew は会話を残し、別の Crew の処理は続ける。
 
-`Delete Orphaned Folders` は、対応する Session がない Session Folder と、所属する Session がない Crew Folder をフォルダーごと削除する。保存済み・作成中の Session が所有するフォルダーは残す。管理ルート直下の実ディレクトリだけを対象とし、リンク先はたどらない。Session や会話は削除しない。
+`Delete Orphaned Folders` は、所有する Session のない管理フォルダーを手動で削除する。Session や会話は削除しない。
