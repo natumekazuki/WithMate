@@ -61,6 +61,8 @@ test("Crew の掃除と削除", { timeout: 20000 }, async (t) => {
     } = bundle.stores;
     const old = new Date(2026, 4, 20, 12).toISOString();
     const boundary = new Date(2026, 5, 1).toISOString();
+    const localBeforeBoundary = "2026/05/31 23:59";
+    const localBoundary = "2026/06/01 00:00";
     const external = path.join(userDataPath, "external");
     /** 履歴付きの Main を作り、子の場合はルートの Crew に所属させる。 */
     const main = async (id: string, parent?: Session, updatedAt = old) =>
@@ -107,33 +109,38 @@ test("Crew の掃除と削除", { timeout: 20000 }, async (t) => {
       undefined,
       new Date(2026, 4, 19, 12).toISOString(),
     );
-    const root = await main("old");
-    const child = await main("old-child", root);
-    const aux = await auxiliary(child);
+    const root = await main("old", undefined, "2026/05/20 12:00");
+    const child = await main("old-child", root, localBeforeBoundary);
+    const aux = await auxiliary(child, localBeforeBoundary);
     const open = await main("open");
     const openChild = await main("open-child", open);
     const running = await main("running");
     await auxiliary(running, old, "running");
     const recent = await main("recent");
-    await main("recent-child", recent, boundary);
+    await main("recent-child", recent, localBoundary);
     const recentAuxiliary = await main("recent-aux");
     const unrelatedAux = await auxiliary(recentAuxiliary, boundary);
     const recentDraft = await main("recent-draft");
     const draftAux = await auxiliary(recentDraft);
-    const draft = (await auxiliaryStorage.getAuxiliaryDraft(draftAux.id))!;
-    assert.equal(
-      (
-        await auxiliaryStorage.saveAuxiliaryDraft({
-          auxiliarySessionId: draftAux.id,
-          parentSessionId: recentDraft.id,
-          incarnation: draft.incarnation,
-          expectedDurableRevision: draft.durableRevision,
-          text: "newer draft",
-          updatedAt: boundary,
-        })
-      ).outcome,
-      "saved",
-    );
+    for (const [session, updatedAt] of [
+      [aux, localBeforeBoundary],
+      [draftAux, localBoundary],
+    ] as const) {
+      const draft = (await auxiliaryStorage.getAuxiliaryDraft(session.id))!;
+      assert.equal(
+        (
+          await auxiliaryStorage.saveAuxiliaryDraft({
+            auxiliarySessionId: session.id,
+            parentSessionId: session.parentSessionId,
+            incarnation: draft.incarnation,
+            expectedDurableRevision: draft.durableRevision,
+            text: "draft",
+            updatedAt,
+          })
+        ).outcome,
+        "saved",
+      );
+    }
     const sameIdMain = await main(aux.id, undefined, boundary);
     await storage.beginSessionLifecycleOperation({
       operationId: "incomplete",
@@ -307,14 +314,14 @@ test("Crew の掃除と削除", { timeout: 20000 }, async (t) => {
           },
         },
       );
+      for (const target of managedFiles)
+        await assert.rejects(fs.stat(target), { code: "ENOENT" });
       assert.equal(result.completedCrewCount, 1);
       assert.equal(result.skippedCrewCount, 3);
       assert.deepEqual(
         result.failures.map((failure) => failure.rootSessionId),
         [failed.id],
       );
-      for (const target of managedFiles)
-        await assert.rejects(fs.stat(target), { code: "ENOENT" });
       for (const id of members)
         assert.deepEqual(
           await fs.readdir(path.join(userDataPath, "session-files", id)),
@@ -367,7 +374,7 @@ test("Crew の掃除と削除", { timeout: 20000 }, async (t) => {
           if (args[0] === lateActivity.id)
             await storage.updateSession({
               ...lateActivity,
-              updatedAt: boundary,
+              updatedAt: localBoundary,
             });
           return deps.deleteCrew(...args);
         },
