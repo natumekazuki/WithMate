@@ -1,17 +1,9 @@
 import { constants, mkdirSync, type Dirent } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import {
-  copyFile,
-  lstat,
-  mkdir,
-  open,
-  readdir,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { SavePastedSessionFileResult } from "../../src-shared/window/withmate-window-types.js";
+import { physicalFs } from "./physical-fs.js";
 
 /** SessionFolder に保存する貼り付けデータと、名前の衝突時に使う上書き確認または別名保存の指定。 */
 export type SaveSessionFileInput = {
@@ -195,7 +187,7 @@ async function copyUniqueFile(
       index,
     );
     try {
-      await copyFile(sourcePath, candidate, constants.COPYFILE_EXCL);
+      await physicalFs.copyFile(sourcePath, candidate, constants.COPYFILE_EXCL);
       return candidate;
     } catch (error) {
       const code =
@@ -267,12 +259,12 @@ export async function saveSessionFile(
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
 
-  if (!(await lstat(destination)).isFile()) {
+  if (!(await physicalFs.lstat(destination)).isFile()) {
     throw new Error(
       `Cannot paste "${fileName}": the existing entry is not a regular file.`,
     );
   }
-  const existing = await open(destination, "r");
+  const existing = await physicalFs.open(destination, "r");
   let existingHash: string;
   try {
     const hash = createHash("sha256");
