@@ -19,9 +19,9 @@ import {
 
 // @test-value v2
 // kind = "contract"
-// claim = "Storage Maintenance は両操作で Crew の活動日・開閉・稼働状態を使い、管理内だけ掃除する。Delete だけが履歴を消し、失敗した Crew を完了扱いしない"
+// claim = "Storage Maintenance は管理内のリンクだけを消し、Delete は履歴削除直前まで Crew の開閉・稼働状態を考慮する"
 // oracle = { type = "contract", ref = "docs/design/session-local-files.md#storage-maintenance" }
-// fault = "Crew の一部を削除する、Workspace を理由に除外する、管理外を掃除する、Clean で履歴を消す、Delete で保留入力を理由に除外する、または別 Crew まで中断する"
+// fault = "リンクを残すかリンク先を消す、またはファイル掃除中に開いた・実行が始まった Crew の履歴を消す"
 // observable = "実 Worker の SQLite にある Main・Auxiliary の会話と Turn、実ファイル、操作結果の Crew 件数"
 // observation_boundary = "public-boundary"
 // scope = "Storage Maintenance の主処理、永続化サービス、V6 Worker、実 filesystem"
@@ -161,13 +161,8 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
       ),
     );
     const crewFolder = path.join(userDataPath, "crew-files", root.id);
-    await fs.mkdir(crewFolder);
     const link = path.join(crewFolder, "external-link");
-    await fs.symlink(
-      external,
-      link,
-      process.platform === "win32" ? "junction" : "dir",
-    );
+    const linkType = process.platform === "win32" ? "junction" : "dir";
 
     const persistence = createSessionPersistenceAssembly({
       owner: {
@@ -220,15 +215,17 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
       },
     });
 
+    const openIds = [openChild.id];
+    const liveRuns = new Set<string>();
     const deps: Parameters<typeof maintainSessionStorage>[1] = {
       userDataPath,
       fs,
       storage,
       auxiliaryStorage,
       /** Crew ルートではなく開いている子を返す。 */
-      listOpenSessionIds: () => [openChild.id],
-      /** ランタイムの代わりに実ストアで Auxiliary の実行中状態を再現する。 */
-      isRunning: () => false,
+      listOpenSessionIds: () => openIds,
+      /** ファイル掃除中に稼働状態へ変わった対象を返す。 */
+      isRunning: (id) => liveRuns.has(id),
       /** Main と同じ永続化サービスを通して実 Worker へ削除を依頼する。 */
       deleteCrew: async (mains, auxiliaries) => {
         await persistence.deleteMaintenanceCrew(mains, auxiliaries);
@@ -248,6 +245,7 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
         ),
         file("crew-files", root.id, "shared.txt"),
       ]);
+      await fs.symlink(external, link, linkType);
       const result = await maintainSessionStorage(
         { action, cutoffDate: "2026-06-01" },
         deps,
@@ -265,13 +263,13 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
           await fs.readdir(path.join(userDataPath, "session-files", id)),
           [],
         );
-      assert.deepEqual(await fs.readdir(crewFolder), ["external-link"]);
+      assert.deepEqual(await fs.readdir(crewFolder), []);
+      await assert.rejects(fs.lstat(link), { code: "ENOENT" });
       for (const target of [
         ...protectedFiles,
         orphan,
         externalFile,
         malformedFolder,
-        path.join(link, "keep.txt"),
       ])
         assert.equal(await fs.readFile(target, "utf8"), "fixture");
       assert.ok(await storage.getSession(failed.id));
@@ -296,6 +294,58 @@ test("Storage Maintenance は Crew 全体を選び、Delete だけが会話を�
         assert.equal(await turn.getLatestSessionTurn(child.id), null);
       }
     }
+
+    const lateOpen = await main("late-open");
+    const lateOpenChild = await main("late-open-child", lateOpen);
+    const lateRun = await main("late-run");
+    const lateOpenFile = await file("crew-files", lateOpen.id, "clean.txt");
+    const lateRunFile = await file("crew-files", lateRun.id, "clean.txt");
+    const lateResult = await maintainSessionStorage(
+      { action: "delete", cutoffDate: "2026-06-01" },
+      {
+        ...deps,
+        fs: {
+          ...fs,
+          /** 実ファイルを削除した時点で、別経路からの Window 作成と実行開始を再現する。 */
+          async unlink(target) {
+            await fs.unlink(target);
+            if (target === lateOpenFile) openIds.push(lateOpenChild.id);
+            if (target === lateRunFile) liveRuns.add(lateRun.id);
+          },
+        },
+      },
+    );
+    assert.equal(lateResult.completedCrewCount, 0);
+    assert.equal(lateResult.skippedCrewCount, 4);
+    assert.deepEqual(
+      lateResult.failures.map((failure) => failure.rootSessionId),
+      [failed.id],
+    );
+    for (const target of [lateOpenFile, lateRunFile]) {
+      await assert.rejects(fs.lstat(target), { code: "ENOENT" });
+    }
+    for (const { id } of [lateOpen, lateOpenChild, lateRun]) {
+      assert.equal(
+        (await storage.getSession(id))?.messages[0]?.text,
+        `Main history: ${id}`,
+      );
+    }
+
+    const linkedData = path.join(userDataPath, "linked-data");
+    await fs.mkdir(linkedData);
+    const linkedRoot = path.join(linkedData, "crew-files");
+    const externalCrewFile = await file("external", failed.id, "keep.txt");
+    await fs.symlink(external, linkedRoot, linkType);
+    const linkedResult = await maintainSessionStorage(
+      { action: "clean", cutoffDate: "2026-06-01" },
+      { ...deps, userDataPath: linkedData },
+    );
+    assert.deepEqual(
+      linkedResult.failures.map((failure) => failure.rootSessionId),
+      [failed.id],
+    );
+    assert.equal((await fs.lstat(linkedRoot)).isSymbolicLink(), true);
+    assert.equal(await fs.readFile(externalCrewFile, "utf8"), "fixture");
   } finally {
     await bundle.client.close();
   }

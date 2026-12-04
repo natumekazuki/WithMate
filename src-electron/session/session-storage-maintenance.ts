@@ -75,30 +75,38 @@ export async function maintainSessionStorage(
     const auxiliaries = members.flatMap(
       (member) => auxiliariesByParent.get(member.id) ?? [],
     );
-    const openIds = new Set(deps.listOpenSessionIds());
-    if (
-      [...members, ...auxiliaries].some(
+    const sessions = [...members, ...auxiliaries];
+    /** 判定のたびにその時点のウィンドウ一覧と稼働中の Session を参照する。 */
+    const isOpenOrRunning = () => {
+      const openIds = new Set(deps.listOpenSessionIds());
+      return sessions.some(
         (session) =>
           openIds.has(session.id) ||
           session.runState === "running" ||
           ("status" in session && session.status === "running") ||
           deps.isRunning(session.id),
-      )
-    ) {
+      );
+    };
+    if (isOpenOrRunning()) {
       result.skippedCrewCount++;
       continue;
     }
     try {
       for (const folder of [
-        ...[...members, ...auxiliaries].map((session) =>
+        ...sessions.map((session) =>
           resolveSessionFilesDirectory(deps.userDataPath, session.id),
         ),
         resolveCrewFilesDirectory(deps.userDataPath, rootId),
       ]) {
         await clearManagedFolder(folder, deps.fs);
       }
-      if (request.action === "delete")
+      if (request.action === "delete") {
+        if (isOpenOrRunning()) {
+          result.skippedCrewCount++;
+          continue;
+        }
         await deps.deleteCrew(members, auxiliaries);
+      }
       result.completedCrewCount++;
     } catch (error) {
       result.failures.push({
@@ -110,7 +118,7 @@ export async function maintainSessionStorage(
   return result;
 }
 
-/** 管理ルート配下の通常ファイルと空の下位フォルダーを消し、リンクとそのリンク先は残す。 */
+/** 管理フォルダーの中身を掃除し、リンクはリンク先をたどらず取り除く。 */
 async function clearManagedFolder(
   folder: string,
   fs: MaintenanceDeps["fs"],
@@ -139,8 +147,7 @@ async function clearManagedFolder(
     for (const name of await fs.readdir(directory)) {
       const child = path.join(directory, name);
       const stat = await fs.lstat(child);
-      if (stat.isSymbolicLink()) empty = false;
-      else if (stat.isFile()) await fs.unlink(child);
+      if (stat.isSymbolicLink() || stat.isFile()) await fs.unlink(child);
       else if (stat.isDirectory() && (await clear(child)))
         await fs.rmdir(child);
       else empty = false;

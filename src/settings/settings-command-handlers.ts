@@ -315,17 +315,12 @@ export function buildSettingsCommandHandlers({
           );
         }
       }),
-    /** 共通の日付で確認後に保守を実行し、見送った Crew と処理に失敗した Crew を区別する。 */
+    /** 指定日と操作で保守を実行し、見送った Crew と処理に失敗した Crew を区別する。 */
     onMaintainSessionStorage: (request) => {
       const deleting = request.action === "delete";
       return withApi(
         deleting ? "delete-sessions" : "clean-session-files",
         async (api, setSettingsFeedback) => {
-          const target = `Crew last active before ${request.cutoffDate}`;
-          const confirmation = deleting
-            ? `Permanently delete ${target}, including their sessions, conversation history, and managed files?`
-            : `Permanently delete the contents of Session Folders and Crew Folders for ${target}? Sessions and conversation history will be kept.`;
-          if (!window.confirm(confirmation)) return;
           try {
             const { completedCrewCount, skippedCrewCount, failures } =
               await api.maintainSessionStorage(request);
