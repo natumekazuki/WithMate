@@ -203,8 +203,10 @@ export async function deleteOrphanedSessionFolders(
     ...pending.map(({ id }) => id),
     ...saved.map(({ id }) => id),
   ];
-  const auxiliaries =
-    await deps.auxiliaryStorage.listAuxiliarySessionSummaries(mainIds);
+  const auxiliaries = await deps.auxiliaryStorage.listAuxiliarySessionSummaries(
+    mainIds,
+    true,
+  );
   const crewIds = [
     ...creating,
     ...pending.map(({ id, rootSessionId }) => rootSessionId ?? id),

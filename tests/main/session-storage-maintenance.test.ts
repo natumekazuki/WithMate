@@ -26,10 +26,10 @@ import {
 
 // @test-value v2
 // kind = "contract"
-// claim = "Storage Maintenance は管理内のリンクだけを消し、Delete は履歴削除直前まで Crew の開閉・稼働状態を考慮する"
-// oracle = { type = "contract", ref = "src-electron/session/session-storage-maintenance.ts: maintainSessionStorage" }
-// fault = "リンクを残すかリンク先を消す、またはファイル掃除中に開いた・実行が始まった Crew の履歴を消す"
-// observable = "実 Worker の SQLite にある Main・Auxiliary の会話と Turn、実ファイル、操作結果の Crew 件数"
+// claim = "Storage Maintenance は管理内のリンクだけを消し、Delete は履歴削除直前まで Crew の開閉・稼働状態を考慮し、孤立削除は管理下の子も所有者として扱う"
+// oracle = { type = "contract", ref = "src-electron/session/session-storage-maintenance.ts: maintainSessionStorage / deleteOrphanedSessionFolders" }
+// fault = "リンク先、稼働中の Crew の履歴、または管理下の子の添付を消す"
+// observable = "実 Worker の SQLite にある会話と Turn、通常一覧に載らない管理下の子を含む作業ファイル、操作結果の Crew 件数"
 // observation_boundary = "public-boundary"
 // scope = "Storage Maintenance の主処理、永続化サービス、V6 Worker、実 filesystem"
 // lifecycle = "permanent"
@@ -559,6 +559,54 @@ test("Crew の掃除と削除", { timeout: 20000 }, async (t) => {
       firstUse.resolve();
       await Promise.allSettled([deletion, ...first]);
     }
+
+    const { child: managed } = await auxiliaryStorage.startManagedSubagent(
+      {
+        kind: "main",
+        sessionId: recentAuxiliary.id,
+        incarnationId: getSessionIncarnationId(recentAuxiliary),
+      },
+      normalizeAuxiliarySession({
+        id: "managed",
+        title: "Managed",
+        parentSessionId: recentAuxiliary.id,
+        createdAt: boundary,
+        updatedAt: boundary,
+      })!,
+      {
+        provider: recentAuxiliary.provider,
+        workspacePath: recentAuxiliary.workspacePath,
+        attachments: [],
+        request: {
+          clientRequestId: randomUUID(),
+          userMessage: "First task",
+          executionOptions: captureSessionExecutionOptions(recentAuxiliary),
+        },
+      },
+    );
+    const normalList = await auxiliaryStorage.listAuxiliarySessionSummaries([
+      recentAuxiliary.id,
+    ]);
+    assert.deepEqual(
+      normalList.map(({ id }) => id),
+      [unrelatedAux.id],
+    );
+    const attachments = await Promise.all(
+      [recentAuxiliary, unrelatedAux, managed].map(({ id }) =>
+        file("session-files", id, "attachment.txt"),
+      ),
+    );
+    const orphanResult = await deleteOrphanedSessionFolders({
+      ...deps,
+      /** この試験ではメモリ上で作成中の Session はない。 */
+      listCreatingSessionIds: () => [],
+      listPendingOperations:
+        persistence.listPendingSessionLifecycleOperations.bind(persistence),
+    });
+    assert.deepEqual(orphanResult.failures, []);
+    for (const attachment of attachments)
+      assert.equal(await fs.readFile(attachment, "utf8"), "fixture");
+    await assert.rejects(fs.lstat(path.dirname(orphan)), { code: "ENOENT" });
   } finally {
     await bundle.client.close();
   }
