@@ -4522,7 +4522,7 @@ test("run-session-turn IPC拒否ログは本文を含めずclient request IDを�
 // @test-value v2
 // kind = "security"
 // claim = "Settings 以外の Window と不正な操作種別から Storage Maintenance を実行できない"
-// oracle = { type = "contract", ref = "docs/design/settings-ui.md#storage-maintenance" }
+// oracle = { type = "contract", ref = "src-electron/ipc/settings.ts: registerSettingsHandlers / WITHMATE_MAINTAIN_SESSION_STORAGE_CHANNEL" }
 // fault = "Settings の送信元照合を外す、または不明な操作を実行する"
 // observable = "実 preload と登録済み IPC 経由の要求に対する拒否と、サービスへの配送結果"
 // observation_boundary = "public-boundary"

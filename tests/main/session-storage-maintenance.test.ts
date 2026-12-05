@@ -24,7 +24,7 @@ import {
 // @test-value v2
 // kind = "contract"
 // claim = "Storage Maintenance は管理内のリンクだけを消し、Delete は履歴削除直前まで Crew の開閉・稼働状態を考慮する"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md#storage-maintenance" }
+// oracle = { type = "contract", ref = "src-electron/session/session-storage-maintenance.ts: maintainSessionStorage" }
 // fault = "リンクを残すかリンク先を消す、またはファイル掃除中に開いた・実行が始まった Crew の履歴を消す"
 // observable = "実 Worker の SQLite にある Main・Auxiliary の会話と Turn、実ファイル、操作結果の Crew 件数"
 // observation_boundary = "public-boundary"
@@ -564,7 +564,7 @@ test("Crew の掃除と削除", { timeout: 20000 }, async (t) => {
 // @test-value v2
 // kind = "contract"
 // claim = "孤立フォルダーの削除は、所有者のいない実ディレクトリだけを対象にする"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md#storage-maintenance" }
+// oracle = { type = "contract", ref = "src-electron/session/session-storage-maintenance.ts: deleteOrphanedSessionFolders" }
 // fault = "保存済み・作成中のフォルダーや管理外ファイルを消す、または孤立フォルダーの本体を残す"
 // observable = "実ファイルシステムに残った管理フォルダー、リンク先、操作結果の削除件数"
 // observation_boundary = "public-boundary"

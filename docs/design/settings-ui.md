@@ -110,8 +110,6 @@ Model一覧の先頭に`Enable All`／`Disable All`を置く。OpenCodeでは展
 
 ## Runtime Policy
 
-### Storage Maintenance
-
 ### Settings Runtime
 
 - Main Process側の`app settings`更新、rollback、関連session／telemetry invalidationは`SettingsCatalogService`が担当する

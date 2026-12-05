@@ -39,5 +39,3 @@ pasteは保存先直下の同名fileが存在する場合にSHA-256で内容を�
 ## 削除時の扱い
 
 外部Workspaceを使うSessionの個別削除では、そのSession IDの管理フォルダーを片付ける。管理フォルダー自体をWorkspaceとする場合は、削除後もフォルダーと内容を保持する。
-
-## Storage Maintenance
