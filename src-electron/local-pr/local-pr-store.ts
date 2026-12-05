@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { LocalPrCiRun } from "../../src-shared/local-pr/local-pr-ci-contract.js";
 import type {
   LocalPrChatAction,
   LocalPrChatLink,
@@ -76,6 +77,26 @@ export type LocalPrStore = {
   ): Promise<boolean>;
   /** 指定された会話の表示範囲に属する操作の結果だけを返す。 */
   readLocalPrChatLinks(request: LocalPrChatRead): Promise<LocalPrChatLink[]>;
+  /** リポジトリ単位のホスト実行許可を取得する。 */
+  readCiPermission(repositoryId: string): Promise<boolean>;
+  /** GUI から確定した実行許可だけを保存する。 */
+  setCiPermission(repositoryId: string, allowed: boolean): Promise<void>;
+  /** 提出された版に属する実行だけを取得する。 */
+  readCiRuns(
+    repositoryId: string,
+    prId: string,
+    version: number,
+    offset: number,
+    limit: number,
+    runId?: string,
+  ): Promise<LocalPrCiRun[]>;
+  /** 実行の受付または確定した結果を保存する。 */
+  saveCiRun(
+    repositoryId: string,
+    prId: string,
+    version: number,
+    run: LocalPrCiRun,
+  ): Promise<void>;
 };
 
 /** SQLite で別名を付けて取得する、概要・提出版・コメントなどの JSON 列。 */
@@ -100,6 +121,79 @@ export class LocalPrStorage {
   /** ストレージ世代の終了に合わせて接続を解放する。 */
   close(): void {
     this.db.close();
+  }
+
+  /** 記録がなければ未許可とする。 */
+  readCiPermission(repositoryId: string): boolean {
+    assertRuntimeTurnAdmission();
+    return !!this.db
+      .prepare("SELECT 1 FROM local_pr_ci_permissions WHERE repository_id=?")
+      .get(repositoryId);
+  }
+
+  /** リポジトリに対する許可を保存または解除する。 */
+  setCiPermission(repositoryId: string, allowed: boolean): void {
+    assertRuntimeTurnAdmission();
+    this.db
+      .prepare(
+        allowed
+          ? "INSERT OR IGNORE INTO local_pr_ci_permissions(repository_id) VALUES (?)"
+          : "DELETE FROM local_pr_ci_permissions WHERE repository_id=?",
+      )
+      .run(repositoryId);
+  }
+
+  /** 最新の実行からページングし、実行 ID を指定した場合は同じ版からのみ探す。 */
+  readCiRuns(
+    repositoryId: string,
+    prId: string,
+    version: number,
+    offset: number,
+    limit: number,
+    runId?: string,
+  ): LocalPrCiRun[] {
+    assertRuntimeTurnAdmission();
+    const rows = this.db
+      .prepare(
+        `SELECT run_json AS value FROM local_pr_ci_runs
+          WHERE repository_id=? AND pr_id=? AND version=? ${runId ? "AND id=?" : ""}
+          ORDER BY started_at DESC, id LIMIT ? OFFSET ?`,
+      )
+      .all(
+        ...[
+          repositoryId,
+          prId,
+          version,
+          ...(runId ? [runId] : []),
+          limit,
+          offset,
+        ],
+      ) as JsonRow[];
+    return rows.map((row) => JSON.parse(row.value) as LocalPrCiRun);
+  }
+
+  /** 版との紐づけを変えず、受付後の確定結果を記録する。 */
+  saveCiRun(
+    repositoryId: string,
+    prId: string,
+    version: number,
+    run: LocalPrCiRun,
+  ): void {
+    assertRuntimeTurnAdmission();
+    this.db
+      .prepare(
+        `INSERT INTO local_pr_ci_runs(repository_id, pr_id, version, id, started_at, run_json)
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(repository_id, pr_id, version, id) DO UPDATE SET run_json=excluded.run_json`,
+      )
+      .run(
+        repositoryId,
+        prId,
+        version,
+        run.id,
+        run.startedAt,
+        JSON.stringify(run),
+      );
   }
 
   /** レビューの会話や Git オブジェクトを読み込まずに、表示用の一ページを組み立てる。 */

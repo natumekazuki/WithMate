@@ -5931,6 +5931,41 @@ var sessionTargetSchema = discriminatedUnion("kind", [mainSessionTargetSchema, o
 	mainSessionId: id$3,
 	mainIncarnationId: id$3
 }).strict()]);
+// src-shared/local-pr/local-pr-ci-contract.ts
+/** 提出コミットの定義と、検証に失敗した場合の理由。 */
+var localPrCiDefinitionSchema = strictObject({
+	state: _enum([
+		"unconfigured",
+		"invalid",
+		"unavailable",
+		"valid"
+	]),
+	source: string().nullable(),
+	error: string().nullable()
+});
+/** 開始時に固定した定義と、Main が確認した実行結果。 */
+var localPrCiRunSchema = strictObject({
+	id: uuid(),
+	headCommit: string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u),
+	state: _enum([
+		"running",
+		"stopping",
+		"succeeded",
+		"failed",
+		"canceled",
+		"timed_out",
+		"interrupted"
+	]),
+	startedAt: string(),
+	endedAt: string().nullable(),
+	source: string(),
+	shell: _enum(["cmd", "sh"]),
+	timeoutSeconds: number().int().positive(),
+	exitCode: number().int().nullable(),
+	error: string().nullable()
+});
+/** 取得サイズの上限は GUI・CLI・MCP で共通。 */
+var localPrCiLogLimit = 16384;
 // src-shared/local-pr/local-pr-contract.ts
 var id$2 = uuid();
 /** PRの名前や本文に許容長を設定し、空白だけの入力を拒否する。 */
@@ -5947,6 +5982,10 @@ var localPrWindowTargetSchema = strictObject(prId);
 var prVersion = {
 	...prId,
 	version
+};
+var ciRun = {
+	...prVersion,
+	runId: id$2
 };
 /** Session を起動しない GUI 作成も含む、保存時の来歴。 */
 var localPrActorSchema = union([sessionTargetSchema, strictObject({ kind: literal("user") })]);
@@ -6112,7 +6151,18 @@ var localPrAgentInput = {
 		path: path$1.optional()
 	}),
 	pr_comment: commentInput,
-	pr_merge: strictObject(prVersion)
+	pr_merge: strictObject(prVersion),
+	pr_ci_status: strictObject({
+		...prVersion,
+		offset: number().int().nonnegative().optional()
+	}),
+	pr_ci_run: strictObject(prVersion),
+	pr_ci_cancel: strictObject(ciRun),
+	pr_ci_log: strictObject({
+		...ciRun,
+		offset: number().int().nonnegative(),
+		limit: number().int().min(4).max(localPrCiLogLimit).optional()
+	})
 };
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
 var localPrAgentData = {
@@ -6136,9 +6186,26 @@ var localPrAgentData = {
 	pr_close: localPrDetailSchema,
 	pr_diff: localPrDiffSchema.extend({ repositoryId: path$1 }),
 	pr_comment: localPrCommentSchema,
-	pr_merge: localPrDetailSchema
+	pr_merge: localPrDetailSchema,
+	pr_ci_status: strictObject({
+		allowed: boolean(),
+		headCommit: localPrCommitSchema,
+		definition: localPrCiDefinitionSchema,
+		runs: array(localPrCiRunSchema),
+		hasMore: boolean()
+	}),
+	pr_ci_run: localPrCiRunSchema,
+	pr_ci_cancel: localPrCiRunSchema,
+	pr_ci_log: strictObject({
+		text: string(),
+		nextOffset: number().int().nonnegative(),
+		hasMore: boolean()
+	})
 };
-({ ...localPrAgentInput }), commentInput.extend({ commentId: id$2.optional() }), strictObject({
+({ ...localPrAgentInput }), strictObject({
+	...prId,
+	allowed: boolean()
+}), commentInput.extend({ commentId: id$2.optional() }), strictObject({
 	...prId,
 	commentId: id$2
 }), strictObject({
@@ -6157,7 +6224,7 @@ var localPrAgentData = {
 	...prId,
 	commentId: id$2.optional()
 }), strictObject({}), strictObject({});
-({ ...localPrAgentData }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({}), strictObject({
+({ ...localPrAgentData }), strictObject({ allowed: boolean() }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({}), strictObject({
 	target: commentEditorTarget,
 	title: string(),
 	body: string()
@@ -6183,10 +6250,12 @@ var LOCAL_PR_AGENT_READS = [
 	"pr_list",
 	"pr_branches",
 	"pr_get",
-	"pr_diff"
+	"pr_diff",
+	"pr_ci_status",
+	"pr_ci_log"
 ];
 /** Agent 共通の手順。認証と既存 PR の対象解決を説明する。 */
-var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. Existing PR operations resolve the saved repository by PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. Only the WithMate GUI user can approve or revoke approval. Use normal Session send for discussion outside the PR. To merge work from a WithMate Session, submit a WithMate local PR, wait for GUI approval, and merge through that PR. Do not substitute direct Git merge.";
+var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. Existing PR operations resolve the saved repository by PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. Only the WithMate GUI user can allow host CI or approve or revoke approval. CI runs a submitted version with the user's OS permissions; it is not the provider shell. Use normal Session send for discussion outside the PR. To merge work from a WithMate Session, submit a WithMate local PR, wait for GUI approval, and merge through that PR. Do not substitute direct Git merge.";
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_list: "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result.",
@@ -6198,7 +6267,11 @@ var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_close: "Close an open PR at its expected version without merging it.",
 	pr_diff: "Read the fixed full or previous-version diff by PR ID and version. The result identifies the repository. Specify a path to read that file's patch.",
 	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. The comment stays in the PR.",
-	pr_merge: "Merge the saved Pull Request by prId and its expected version. WithMate checks the stored commits and requires a current user approval recorded in the GUI."
+	pr_merge: "Merge the saved Pull Request by prId and its expected version. WithMate checks the stored commits and requires a current user approval recorded in the GUI.",
+	pr_ci_status: "Read the repository's host CI permission, the submitted version's CI definition, and its run history (newest first, 20 per page).",
+	pr_ci_run: "Start a new host CI run of the submitted version, using its .withmate/ci.yml. Returns the accepted run without waiting for completion. Running again creates a new run.",
+	pr_ci_cancel: "Request a stop by PR ID, submitted version, and run ID. Stopping is not a confirmed stop.",
+	pr_ci_log: "Read a bounded UTF-8 log range by PR ID, version, run ID, and byte offset. Continue at nextOffset."
 };
 // src-shared/character/character-owner.ts
 /** 保存値から所有者を復元できない場合に割り当てる予約ID。 */

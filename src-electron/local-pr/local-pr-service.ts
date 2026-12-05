@@ -28,6 +28,10 @@ import {
   validateLocalPrAnchor,
 } from "./local-pr-diff.js";
 import {
+  LocalPrCiService,
+  type LocalPrCiRequest,
+} from "./local-pr-ci-service.js";
+import {
   gitLine,
   gitObjectId,
   gitUtf8,
@@ -73,7 +77,9 @@ type CoreRequest = {
 /** 一覧・ID 閲覧を処理した後に、実際の Git 操作へ渡す要求。 */
 type GitCoreRequest = Exclude<
   CoreRequest,
-  { operation: "pr_list" | "pr_get" | "pr_diff" }
+  {
+    operation: "pr_list" | "pr_get" | "pr_diff" | LocalPrCiRequest["operation"];
+  }
 >;
 /** 下書きや承認などの GUI 限定操作を区別するための要求元。 */
 type Origin = "agent" | "gui";
@@ -103,6 +109,10 @@ export type LocalPrChangeEvent =
 export type LocalPrServiceDeps = {
   /** 新しくマージ先をチェックアウトする場合に使う作業領域。 */
   mergeWorktreeDirectory: string;
+  /** 使い捨てのチェックアウトと実行ログを置くアプリ管理領域。 */
+  ciDirectory: string;
+  /** CI の更新では Home 一覧や PR のレビュー本文は変わらない。 */
+  onCiChanged?(): void;
   /** 現在のストレージ Worker の Local PR 操作を取得する。利用できなければ null。 */
   getStore(): LocalPrStore | null;
   /** 遅延処理中に Worker が置き換わったか照合するため、現在の所有者を取得する。 */
@@ -140,6 +150,11 @@ const operations = new Set<LocalPrCoreOperation>([
   "pr_comment",
   "post_comment",
   "pr_merge",
+  "pr_ci_status",
+  "pr_ci_run",
+  "pr_ci_cancel",
+  "pr_ci_log",
+  "pr_ci_set_permission",
   "approve",
   "revoke",
   "save_draft",
@@ -147,6 +162,7 @@ const operations = new Set<LocalPrCoreOperation>([
   "publish_drafts",
 ]);
 const guiOnly = new Set<LocalPrCoreOperation>([
+  "pr_ci_set_permission",
   "post_comment",
   "approve",
   "revoke",
@@ -267,9 +283,19 @@ function storeWriteError(error: unknown): LocalPrError {
 export class LocalPrService {
   private readonly queues = new Map<string, Promise<void>>();
   private readonly readDiff = createLocalPrDiffReader();
+  private readonly ci: LocalPrCiService;
 
   /** 要求ごとにストアの所有者を捕捉し、キューでの待機中に暗黙に切り替えない。 */
-  constructor(private readonly deps: LocalPrServiceDeps) {}
+  constructor(private readonly deps: LocalPrServiceDeps) {
+    this.ci = new LocalPrCiService(deps.ciDirectory, () =>
+      deps.onCiChanged?.(),
+    );
+  }
+
+  /** アプリ終了時に、Main が受け付けた CI を停止してから保存先を閉じる。 */
+  stopCiForQuit(): Promise<void> {
+    return this.ci.shutdown();
+  }
 
   /** 信頼できない入力を検証し、信頼された呼び出し元が解決したリポジトリと実行主体だけを使う。 */
   async execute<T extends LocalPrCoreOperation>(
@@ -279,6 +305,7 @@ export class LocalPrService {
     operation: T,
     input: unknown,
     sessionTurnId?: string,
+    assertCaller?: () => Promise<void> | void,
   ): Promise<LocalPrResult<T>> {
     try {
       if (!operations.has(operation))
@@ -325,6 +352,45 @@ export class LocalPrService {
       };
       const request = { operation, input: parsed.data } as CoreRequest;
       guard();
+      switch (request.operation) {
+        case "pr_ci_status":
+        case "pr_ci_run":
+        case "pr_ci_cancel":
+        case "pr_ci_log":
+        case "pr_ci_set_permission": {
+          const saved = await store.readLocalPr(
+            undefined,
+            request.input.prId,
+            false,
+          );
+          if (!saved)
+            throw new LocalPrError(
+              "PR_NOT_FOUND",
+              "The Local PR does not exist.",
+            );
+          /** 同じリポジトリの許可変更と実行受付を別の呼び出しで追い越させない。 */
+          const data = await this.serial(saved.repositoryId, async () => {
+            const current = await store.readLocalPr(
+              saved.repositoryId,
+              request.input.prId,
+              false,
+            );
+            if (!current)
+              throw new LocalPrError(
+                "PR_NOT_FOUND",
+                "The Local PR does not exist.",
+              );
+            /** IPC と Turn の有効性を、実行の受付前と読み取り確定前に照合する。 */
+            const check = async () => {
+              await assertCaller?.();
+              guard();
+            };
+            await check();
+            return this.ci.execute(request, store, current, check, assertOwner);
+          });
+          return { ok: true, data: data as LocalPrData<T> };
+        }
+      }
       if (request.operation === "pr_list") {
         const limit = request.input.limit ?? 50;
         const entries = await store.listLocalPrs(

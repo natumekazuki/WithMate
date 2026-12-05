@@ -386,6 +386,53 @@
   border-bottom: 1px solid var(--line);
 }
 
+.local-pr-ci {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 12px var(--local-pr-inset);
+}
+
+.local-pr-ci-actions,
+.local-pr-ci-actions > label,
+.local-pr-ci-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.local-pr-ci-actions {
+  justify-content: space-between;
+}
+
+.local-pr-ci-actions > label {
+  flex-direction: row;
+  align-items: center;
+}
+
+.local-pr-ci-meta {
+  gap: 6px 16px;
+  color: var(--muted);
+}
+
+.local-pr-ci-section {
+  padding-block: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.local-pr-ci-section h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.local-pr-ci pre {
+  padding: 10px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  background: var(--surface-deep);
+}
+
 .local-pr-list-feedback,
 .local-pr-main-feedback {
   display: grid;

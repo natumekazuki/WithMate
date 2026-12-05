@@ -31,11 +31,13 @@ export const LOCAL_PR_AGENT_READS = [
   "pr_branches",
   "pr_get",
   "pr_diff",
+  "pr_ci_status",
+  "pr_ci_log",
 ] as const satisfies readonly LocalPrAgentOperation[];
 
 /** Agent 共通の手順。認証と既存 PR の対象解決を説明する。 */
 export const LOCAL_PR_AGENT_WORKFLOW =
-  "Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. Existing PR operations resolve the saved repository by PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. Only the WithMate GUI user can approve or revoke approval. Use normal Session send for discussion outside the PR. To merge work from a WithMate Session, submit a WithMate local PR, wait for GUI approval, and merge through that PR. Do not substitute direct Git merge.";
+  "Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. Existing PR operations resolve the saved repository by PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. Only the WithMate GUI user can allow host CI or approve or revoke approval. CI runs a submitted version with the user's OS permissions; it is not the provider shell. Use normal Session send for discussion outside the PR. To merge work from a WithMate Session, submit a WithMate local PR, wait for GUI approval, and merge through that PR. Do not substitute direct Git merge.";
 
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 export const LOCAL_PR_AGENT_DESCRIPTIONS = {
@@ -58,4 +60,12 @@ export const LOCAL_PR_AGENT_DESCRIPTIONS = {
     "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. The comment stays in the PR.",
   pr_merge:
     "Merge the saved Pull Request by prId and its expected version. WithMate checks the stored commits and requires a current user approval recorded in the GUI.",
+  pr_ci_status:
+    "Read the repository's host CI permission, the submitted version's CI definition, and its run history (newest first, 20 per page).",
+  pr_ci_run:
+    "Start a new host CI run of the submitted version, using its .withmate/ci.yml. Returns the accepted run without waiting for completion. Running again creates a new run.",
+  pr_ci_cancel:
+    "Request a stop by PR ID, submitted version, and run ID. Stopping is not a confirmed stop.",
+  pr_ci_log:
+    "Read a bounded UTF-8 log range by PR ID, version, run ID, and byte offset. Continue at nextOffset.",
 } satisfies Record<LocalPrAgentOperation, string>;

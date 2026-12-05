@@ -243,6 +243,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   };
   const api: LocalPrWindowApi = {
     execute: execute as unknown as LocalPrWindowApi["execute"],
+    /** この fixture は CI 変更通知を送らない。 */
+    subscribeCiChanged: () => () => {},
     /** ファイル選択回数を記録し、画像とテキストの二種類を返す。 */
     pickAttachment: async () => {
       picked += 1;

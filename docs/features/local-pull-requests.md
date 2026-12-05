@@ -17,6 +17,23 @@ Windowsで提出の通知を受け取るには **Session Turn Notification** を
 
 PRの作成者とコメント・返信の投稿者には、キャラクターのアイコンとSession名が表示されます。Session名を押すと、元のMainまたはAuxiliaryの会話を開けます。GUIで自分が作成・投稿したものは **You** と表示されます。
 
+## CI
+
+リポジトリに `.withmate/ci.yml` を置いて、検証したいコミットを提出します。
+
+```yaml
+version: 1
+commands:
+  - npm ci
+  - npm test
+```
+
+**CI** タブで信頼できるリポジトリだけ **Run CI with Your OS Permissions** をオンにします。この許可はそのリポジトリの今後の提出版にも適用されます。CIはWithMateを起動したOSユーザーとして動き、Providerのサンドボックスには入りません。許可を解除すると新しい実行を止められます。実行中の処理には **Stop** を使います。
+
+コマンドは提出したheadの専用Git worktreeを起点に、WindowsではCMD、macOSとLinuxではshで非対話実行されます。実行全体の制限時間は既定で10分です。変更する場合は定義に `timeoutSeconds` を指定します。結果は提出版ごとに **Run History** で確認でき、merge後の結果やGUIでのmerge承認の代わりにはなりません。
+
+AgentからはMCPの `session.pr_ci_status`、`session.pr_ci_run`、`session.pr_ci_cancel`、`session.pr_ci_log`、または同梱CLIの `withmate-session pr-ci-*` を使えます。Agentは実行許可を変更できません。
+
 ## 承認とmerge
 
 mergeを実行すると、Gitが対象ファイルに選んだ外部merge driverやfilterはWithMateのOS権限で動作します。mergeが始まらずに拒否された場合でも、実行前の確認でfilterによる変更が起きていることがあります。

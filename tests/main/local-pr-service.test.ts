@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type {
   LocalPrInput,
   LocalPrOperation,
@@ -44,6 +45,241 @@ const actor = {
   incarnationId: "generation",
 } as const;
 const gitNullDevice = process.platform === "win32" ? "NUL" : "/dev/null";
+
+/** 許可の変更は GUI だけに開き、許可済みの実行を保存済み head と版から取り直せる。 */
+test("host CI only accepts GUI repository permission and runs the submitted tree", async (t) => {
+  const f = await fixture(t);
+  const pr = await f.create();
+  const config = path.join(f.source, ".withmate", "ci.yml");
+  await mkdir(path.dirname(config));
+  await writeFile(config, "version: 1\ncommands:\n  - node check.cjs\n");
+  const script = path.join(f.source, "check.cjs");
+  await writeFile(script, "console.log('pinned check');\n");
+  git(f.source, "add", ".");
+  git(f.source, "commit", "-qm", "checks");
+  const headCommit = git(f.source, "rev-parse", "HEAD");
+  value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit,
+    }),
+  );
+  await writeFile(script, "console.log('working copy');\n");
+  await writeFile(config, "uncommitted invalid yaml\n");
+  const target = { prId: pr.id, version: 2 };
+  const permission = { prId: pr.id, allowed: true };
+  rejected(await f.execute("pr_ci_run", target), "CI_NOT_ALLOWED");
+  rejected(await f.execute("pr_ci_set_permission", permission), "GUI_REQUIRED");
+  value<"pr_ci_set_permission">(
+    await f.execute("pr_ci_set_permission", permission, "gui"),
+  );
+  const accepted = value<"pr_ci_run">(
+    await f.service.execute(null, actor, "agent", "pr_ci_run", target),
+  );
+  assert.equal(accepted.state, "running");
+  assert.equal(accepted.headCommit, headCommit);
+  const run = await waitForCi(f, target);
+  assert.equal(
+    run.state,
+    "succeeded",
+    run.error ?? "Expected the submitted check to complete",
+  );
+  assert.equal(run.exitCode, 0);
+  assert.equal(
+    await readFile(script, "utf8"),
+    "console.log('working copy');\n",
+  );
+  assert.equal(await readFile(config, "utf8"), "uncommitted invalid yaml\n");
+  await f.restart();
+  assert.deepEqual(
+    value<"pr_ci_status">(await f.execute("pr_ci_status", target)).runs,
+    [run],
+  );
+  assert.deepEqual(
+    value<"pr_ci_status">(
+      await f.execute("pr_ci_status", { ...target, version: 1 }),
+    ).runs,
+    [],
+  );
+  const log = { ...target, runId: run.id };
+  const first = value<"pr_ci_log">(
+    await f.execute("pr_ci_log", { ...log, offset: 0, limit: 6 }),
+  );
+  const second = value<"pr_ci_log">(
+    await f.execute("pr_ci_log", { ...log, offset: first.nextOffset }),
+  );
+  assert.equal(first.hasMore, true);
+  assert.equal(second.hasMore, false);
+  assert.equal((first.text + second.text).trim(), "pinned check");
+  rejected(
+    await f.execute("pr_ci_log", { ...log, version: 1, offset: 0 }),
+    "CI_RUN_NOT_FOUND",
+  );
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).approval,
+    null,
+  );
+});
+
+/** 実際の停止要求が通常の子を止め、解除後は新しい実行だけを拒否する。 */
+test("host CI persists cancellation only after the job tree has stopped", async (t) => {
+  const f = await fixture(t);
+  const pr = await f.create();
+  const config = path.join(f.source, ".withmate", "ci.yml");
+  await mkdir(path.dirname(config));
+  await writeFile(config, "version: 1\ncommands:\n  - node wait.cjs\n");
+  await writeFile(
+    path.join(f.source, "wait.cjs"),
+    [
+      "const { spawn } = require('node:child_process');",
+      "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);",
+      "console.log('child=' + child.pid);",
+    ].join("\n"),
+  );
+  git(f.source, "add", ".");
+  git(f.source, "commit", "-qm", "long check");
+  const headCommit = git(f.source, "rev-parse", "HEAD");
+  value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit,
+    }),
+  );
+  const target = { prId: pr.id, version: 2 };
+  value<"pr_ci_set_permission">(
+    await f.execute(
+      "pr_ci_set_permission",
+      { prId: pr.id, allowed: true },
+      "gui",
+    ),
+  );
+  const accepted = value<"pr_ci_run">(await f.execute("pr_ci_run", target));
+  const log = { ...target, runId: accepted.id, offset: 0 };
+  let child: number | undefined;
+  for (let attempt = 0; attempt < 100 && !child; attempt++) {
+    const { text } = value<"pr_ci_log">(await f.execute("pr_ci_log", log));
+    child = Number(/child=(\d+)/u.exec(text)?.[1]);
+    if (!child) await delay(50);
+  }
+  assert.ok(child, "The CI shell did not start a child process");
+  value<"pr_ci_set_permission">(
+    await f.execute(
+      "pr_ci_set_permission",
+      { prId: pr.id, allowed: false },
+      "gui",
+    ),
+  );
+  rejected(await f.execute("pr_ci_run", target), "CI_NOT_ALLOWED");
+  assert.equal(
+    value<"pr_ci_cancel">(
+      await f.execute("pr_ci_cancel", { ...target, runId: accepted.id }),
+    ).state,
+    "stopping",
+  );
+  assert.equal((await waitForCi(f, target)).state, "canceled");
+  assert.throws(() => process.kill(child, 0), { code: "ESRCH" });
+  const saved = value<"pr_ci_log">(await f.execute("pr_ci_log", log));
+  assert.match(saved.text, /child=\d+/u);
+});
+
+/** コマンド失敗・時間切れ・ログ保存失敗を、成功や後続コマンドの実行にすり替えない。 */
+test("host CI records command failures, timeout, and unavailable log storage", async (t) => {
+  const f = await fixture(t);
+  const pr = await f.create();
+  const config = path.join(f.source, ".withmate", "ci.yml");
+  const script = path.join(f.source, "process.cjs");
+  const logs = path.join(path.dirname(f.root), "ci", "logs");
+  await mkdir(path.dirname(config));
+  await writeFile(
+    config,
+    [
+      "version: 1",
+      "commands:",
+      "  - node process.cjs",
+      '  - node -e "console.log(123456789)"',
+    ].join("\n"),
+  );
+  await writeFile(
+    script,
+    "console.error('failed check'); process.exitCode = 7;\n",
+  );
+  git(f.source, "add", ".");
+  git(f.source, "commit", "-qm", "failing check");
+  value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+    }),
+  );
+  const failedTarget = { prId: pr.id, version: 2 };
+  value<"pr_ci_set_permission">(
+    await f.execute(
+      "pr_ci_set_permission",
+      { prId: pr.id, allowed: true },
+      "gui",
+    ),
+  );
+  value<"pr_ci_run">(await f.execute("pr_ci_run", failedTarget));
+  const failed = await waitForCi(f, failedTarget);
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.exitCode, 7);
+  assert.equal(
+    value<"pr_ci_log">(
+      await f.execute("pr_ci_log", {
+        ...failedTarget,
+        runId: failed.id,
+        offset: 0,
+      }),
+    ).text.trim(),
+    "failed check",
+  );
+
+  await writeFile(
+    config,
+    "version: 1\ntimeoutSeconds: 2\ncommands:\n  - node process.cjs\n",
+  );
+  await writeFile(
+    script,
+    "console.log('still running'); setInterval(() => {}, 1000);\n",
+  );
+  git(f.source, "commit", "-qam", "timed check");
+  value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+    }),
+  );
+  const nextTarget = { prId: pr.id, version: 3 };
+  const first = value<"pr_ci_run">(await f.execute("pr_ci_run", nextTarget));
+  assert.equal((await waitForCi(f, nextTarget)).state, "timed_out");
+  await rename(logs, logs + "-saved");
+  await writeFile(logs, "occupied");
+  const retry = value<"pr_ci_run">(await f.execute("pr_ci_run", nextTarget));
+  assert.notEqual(retry.id, first.id);
+  const withoutLog = await waitForCi(f, nextTarget);
+  assert.equal(withoutLog.state, "failed");
+  assert.ok(withoutLog.error);
+});
+
+/** 保存された終端を観測するまで、実プロセスの結果を推測しない。 */
+async function waitForCi(
+  f: Awaited<ReturnType<typeof fixture>>,
+  target: LocalPrInput<"pr_ci_status">,
+) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const { runs } = value<"pr_ci_status">(
+      await f.execute("pr_ci_status", target),
+    );
+    if (runs[0] && !["running", "stopping"].includes(runs[0].state))
+      return runs[0];
+    await delay(50);
+  }
+  assert.fail("CI did not reach a terminal state");
+}
 
 /** 指定された fixture の内部だけで Git を実行し、ローカルの署名なしコミットを使う。 */
 function git(root: string, ...args: string[]): string {
@@ -94,8 +330,10 @@ async function fixture(
   const source = path.join(folder, "source");
   await mkdir(root);
   let worker: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
+  let activeService: LocalPrService | undefined;
   /** 一時リポジトリを削除する前に、実 SQLite を所有する Worker を閉じる。 */
   t.after(async () => {
+    await activeService?.stopCiForQuit();
     await worker?.client.close();
     await rm(folder, {
       recursive: true,
@@ -156,6 +394,7 @@ async function fixture(
       : null;
   };
   const service = new LocalPrService({
+    ciDirectory: path.join(folder, "ci"),
     mergeWorktreeDirectory: path.join(folder, "merge-worktrees"),
     /** 再起動後もその時点の Worker を現在の実行所有者として返す。 */
     getActiveOwner: () => worker ?? null,
@@ -169,6 +408,10 @@ async function fixture(
         readLocalPr: store.readLocalPr,
         createLocalPr: store.createLocalPr,
         readLocalPrChatLinks: store.readLocalPrChatLinks,
+        readCiPermission: store.readCiPermission,
+        setCiPermission: store.setCiPermission,
+        readCiRuns: store.readCiRuns,
+        saveCiRun: store.saveCiRun,
         saveLocalPr: overrideSave(store.saveLocalPr),
       };
     },
@@ -179,6 +422,7 @@ async function fixture(
       changeEvents.push(event);
     },
   });
+  activeService = service;
   /** 同じ一時 DB を新しい Worker で開き、永続化を再起動越しに確認できるようにする。 */
   const restart = async () => {
     await worker?.client.close();

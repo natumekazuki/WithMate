@@ -12,6 +12,7 @@ import {
   LOCAL_PR_APPROVAL_REVIEW,
   LOCAL_PR_APPROVAL_ACK,
   LOCAL_PR_CHANGED,
+  LOCAL_PR_CI_CHANGED,
   LOCAL_PR_OPEN,
   LOCAL_PR_EXECUTE,
   LOCAL_PR_INSPECT_IMAGE,
@@ -284,6 +285,16 @@ export class LocalPrWindowService {
 
   /** 開いている PR ウィンドウへ再取得が必要になったことを通知する。 */
   notify(prId?: string): void {
+    this.broadcast(LOCAL_PR_CHANGED, prId);
+  }
+
+  /** CI の許可や実行状態の変化を、開いているビューに反映する。 */
+  notifyCi(): void {
+    this.broadcast(LOCAL_PR_CI_CHANGED);
+  }
+
+  /** 通知中に renderer が閉じた窓は、次回の取得時に正本へ追いつく。 */
+  private broadcast(channel: string, prId?: string): void {
     for (const { window } of this.entries.values()) {
       if (
         window.isDestroyed() ||
@@ -292,7 +303,7 @@ export class LocalPrWindowService {
       )
         continue;
       try {
-        window.webContents.send(LOCAL_PR_CHANGED, prId);
+        window.webContents.send(channel, prId);
       } catch {
         /* 通知中に renderer が閉じても、正本から再読み込みできる。 */
       }

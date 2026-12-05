@@ -58,7 +58,9 @@ export async function executeLocalPrAgentOperation<
     operation === "pr_update_description" ||
     operation === "pr_close" ||
     operation === "pr_comment" ||
-    operation === "pr_merge"
+    operation === "pr_merge" ||
+    operation === "pr_ci_run" ||
+    operation === "pr_ci_cancel"
   ) {
     const { actor: saved } = await input.readSavedScope(binding.actor);
     binding.assertCurrent();

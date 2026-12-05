@@ -5,6 +5,11 @@ import type {
   SessionImageChunkRequest,
 } from "../file-explorer/file-explorer-contract.js";
 import { sessionTargetSchema } from "../session/session-target.js";
+import {
+  localPrCiDefinitionSchema,
+  localPrCiLogLimit,
+  localPrCiRunSchema,
+} from "./local-pr-ci-contract.js";
 
 const id = z.uuid();
 /** PRの名前や本文に許容長を設定し、空白だけの入力を拒否する。 */
@@ -35,6 +40,7 @@ export const localPrWindowTargetSchema = z.strictObject(prId);
 /** Home と通知から同じ画面を開くときの任意の選択対象。 */
 export type LocalPrWindowTarget = z.infer<typeof localPrWindowTargetSchema>;
 const prVersion = { ...prId, version };
+const ciRun = { ...prVersion, runId: id };
 /** Session を起動しない GUI 作成も含む、保存時の来歴。 */
 export const localPrActorSchema = z.union([
   sessionTargetSchema,
@@ -249,6 +255,17 @@ export const localPrAgentInput = {
   }),
   pr_comment: commentInput,
   pr_merge: z.strictObject(prVersion),
+  pr_ci_status: z.strictObject({
+    ...prVersion,
+    offset: z.number().int().nonnegative().optional(),
+  }),
+  pr_ci_run: z.strictObject(prVersion),
+  pr_ci_cancel: z.strictObject(ciRun),
+  pr_ci_log: z.strictObject({
+    ...ciRun,
+    offset: z.number().int().nonnegative(),
+    limit: z.number().int().min(4).max(localPrCiLogLimit).optional(),
+  }),
 } as const;
 
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
@@ -273,6 +290,20 @@ export const localPrAgentData = {
   pr_diff: localPrDiffSchema.extend({ repositoryId: path }),
   pr_comment: localPrCommentSchema,
   pr_merge: localPrDetailSchema,
+  pr_ci_status: z.strictObject({
+    allowed: z.boolean(),
+    headCommit: localPrCommitSchema,
+    definition: localPrCiDefinitionSchema,
+    runs: z.array(localPrCiRunSchema),
+    hasMore: z.boolean(),
+  }),
+  pr_ci_run: localPrCiRunSchema,
+  pr_ci_cancel: localPrCiRunSchema,
+  pr_ci_log: z.strictObject({
+    text: z.string(),
+    nextOffset: z.number().int().nonnegative(),
+    hasMore: z.boolean(),
+  }),
 } as const satisfies Record<keyof typeof localPrAgentInput, z.ZodType>;
 
 /** 信頼済みのメインフレーム IPC 専用。これらの操作を Agent ツールに展開しない。 */
@@ -280,6 +311,7 @@ export const localPrGuiInput = {
   ...localPrAgentInput,
   approve: localPrApprovalTargetSchema,
   revoke: localPrApprovalTargetSchema,
+  pr_ci_set_permission: z.strictObject({ ...prId, allowed: z.boolean() }),
   save_draft: commentInput.extend({ commentId: id.optional() }),
   discard_draft: z.strictObject({ ...prId, commentId: id }),
   publish_drafts: z.strictObject({
@@ -316,6 +348,7 @@ export const localPrGuiData = {
   pr_merge: guiLocalPrDetailSchema,
   approve: guiLocalPrDetailSchema,
   revoke: guiLocalPrDetailSchema,
+  pr_ci_set_permission: z.strictObject({ allowed: z.boolean() }),
   save_draft: localPrCommentSchema,
   discard_draft: z.strictObject({ commentId: id }),
   publish_drafts: z.strictObject({ comments: z.array(localPrCommentSchema) }),
@@ -398,6 +431,8 @@ export type LocalPrWindowApi = {
   ): Promise<SessionFileChunkResult>;
   /** 変更されたPRを購読する。影響がそのPRに限られない場合はIDを渡さない。 */
   subscribeChanged(listener: (prId?: string) => void): () => void;
+  /** 開いている CI の状態を読み直す。 */
+  subscribeCiChanged(listener: () => void): () => void;
   /** Home や通知が既存の Window に開く PR を購読する。 */
   subscribeOpen(listener: (prId: string) => void): () => void;
 };

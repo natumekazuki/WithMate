@@ -1251,6 +1251,9 @@ function getLocalPrStore() {
 }
 
 const localPrCore = new LocalPrService({
+  ciDirectory: path.join(app.getPath("userData"), "local-pr-ci"),
+  /** CI の許可はリポジトリの全PRに影響する。 */
+  onCiChanged: () => localPrWindowService.notifyCi(),
   mergeWorktreeDirectory: path.join(
     app.getPath("userData"),
     "local-pr-worktrees",
@@ -1294,7 +1297,15 @@ async function readLocalPrCommentAuthorTitle(
 const localPrApplication = new LocalPrApplication<LocalPrRepository>({
   readParticipant: readLocalPrSessionParticipant,
   /** 解決済みリポジトリと操作主体を Local PR の保存処理に渡す。 */
-  core: (repository, actor, origin, operation, input, sessionTurnId) =>
+  core: (
+    repository,
+    actor,
+    origin,
+    operation,
+    input,
+    sessionTurnId,
+    assertCurrent,
+  ) =>
     localPrCore.execute(
       repository,
       actor,
@@ -1302,6 +1313,7 @@ const localPrApplication = new LocalPrApplication<LocalPrRepository>({
       operation,
       input,
       sessionTurnId,
+      assertCurrent,
     ),
   /** 保存された PR の作成者・投稿者・配送先から既存の Session Window を開く。 */
   openDiscussionTarget: (target, assertCurrent) =>
@@ -6879,7 +6891,11 @@ function requireAppLifecycleService(): AppLifecycleService {
           }
         },
         stopAgentRuntime: stopAgentRuntimeApiBestEffort,
-        closePersistentStores,
+        /** 実行を中断として保存してから SQLite Worker を閉じる。 */
+        closePersistentStores: async () => {
+          await localPrCore.stopCiForQuit();
+          await closePersistentStores();
+        },
         invalidateAllProviderSessionThreads,
         /** アプリの終了処理でエージェントツールのバインディングをすべて失効させる。 */
         revokeAllAgentRuntimeBindings: () =>

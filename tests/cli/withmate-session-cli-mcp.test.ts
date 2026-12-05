@@ -808,6 +808,10 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_diff: { ...pr, mode: "full" },
       pr_comment: { ...pr, body: "Review" },
       pr_merge: pr,
+      pr_ci_status: pr,
+      pr_ci_run: pr,
+      pr_ci_cancel: { ...pr, runId: requestId },
+      pr_ci_log: { ...pr, runId: requestId, offset: 0 },
       get_selection_policy: {},
       set_selection_policy: { policy: null },
       get_provider_quota: {},
@@ -1031,6 +1035,18 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       approval: null,
       currentTargetCommit: targetCommit,
     };
+    const ciRun = {
+      id: requestId,
+      headCommit,
+      state: "running",
+      startedAt: "t",
+      endedAt: null,
+      source: "version: 1\ncommands: [npm test]",
+      shell: "cmd",
+      timeoutSeconds: 600,
+      exitCode: null,
+      error: null,
+    };
     const values: Record<SessionOperation, Record<string, unknown>> = {
       pr_list: { data: { entries: [submission], hasMore: false } },
       pr_branches: {
@@ -1059,6 +1075,18 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_merge: {
         data: { ...detail, state: "merged", mergedCommit: headCommit },
       },
+      pr_ci_status: {
+        data: {
+          allowed: true,
+          headCommit,
+          definition: { state: "valid", source: ciRun.source, error: null },
+          runs: [ciRun],
+          hasMore: false,
+        },
+      },
+      pr_ci_run: { data: ciRun },
+      pr_ci_cancel: { data: { ...ciRun, state: "stopping" } },
+      pr_ci_log: { data: { text: "passed", nextOffset: 6, hasMore: false } },
       get_selection_policy: { policy: null },
       set_selection_policy: { policy: null },
       get_provider_quota: { providers: [] },

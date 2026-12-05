@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { LocalPrWindowApi } from "../../src-shared/local-pr/local-pr-contract.js";
 import {
   LOCAL_PR_CHANGED,
+  LOCAL_PR_CI_CHANGED,
   LOCAL_PR_OPEN,
   LOCAL_PR_EXECUTE,
   LOCAL_PR_APPROVAL_REVIEW,
@@ -92,6 +93,13 @@ if (process.argv.includes(LOCAL_PR_APPROVAL_WINDOW_ARG)) {
       const onChanged = (_event: unknown, prId?: string) => listener(prId);
       ipcRenderer.on(LOCAL_PR_CHANGED, onChanged);
       return () => ipcRenderer.removeListener(LOCAL_PR_CHANGED, onChanged);
+    },
+    /** 生の IPC イベントを渡さず、CI の再取得だけを通知する。 */
+    subscribeCiChanged(listener) {
+      /** リスナーに IPC イベントを渡さない。 */
+      const onChanged = () => listener();
+      ipcRenderer.on(LOCAL_PR_CI_CHANGED, onChanged);
+      return () => ipcRenderer.removeListener(LOCAL_PR_CI_CHANGED, onChanged);
     },
     /** 読み込み直後の通知も一覧の購読が始まってから一度だけ渡す。 */
     subscribeOpen(listener) {
