@@ -557,7 +557,18 @@ it("deletes a whole idle Crew and resumes only its fixed owned Files cleanup", a
         models: [],
       }),
     );
-    await facade.recoverPendingSessionLifecycleOperations();
+    const db = new DatabaseSync(path.join(directory, "app.db"));
+    try {
+      const updateInput = db.prepare(
+        "UPDATE session_lifecycle_operations_v6 SET input_json = ? WHERE operation_id = ?",
+      );
+      // 削除レコードを復元した場合だけ失敗する入力で、起動が作成だけを読むことを確かめる。
+      updateInput.run("not json", operation.operationId);
+      await facade.recoverPendingSessionLifecycleOperations();
+      updateInput.run(JSON.stringify(operation.input), operation.operationId);
+    } finally {
+      db.close();
+    }
     assert.equal((await stat(owned)).isDirectory(), true);
     assert.equal(
       storage.getSessionLifecycleOperation(operation.operationId)?.phase,

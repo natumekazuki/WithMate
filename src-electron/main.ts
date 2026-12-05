@@ -3547,6 +3547,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     fs: physicalFs,
                     userDataPath: app.getPath("userData"),
                     storage: owner.sessionStorage,
+                    auxiliaryStorage: owner.auxiliarySessionStorage,
                   };
                   if (request.action === "delete-orphaned-folders") {
                     return deleteOrphanedSessionFolders({
@@ -3562,7 +3563,6 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   return maintainSessionStorage(request, {
                     ...deps,
                     coordinator: crewMaintenance,
-                    auxiliaryStorage: owner.auxiliarySessionStorage,
                     listOpenSessionIds: listOpenSessionWindowIds,
                     /** ランタイムと Main の現行キャッシュから実行状態を読む。 */
                     isRunning: ({ kind, id }) => {

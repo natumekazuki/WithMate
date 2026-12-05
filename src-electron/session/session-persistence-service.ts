@@ -250,9 +250,9 @@ export type SessionPersistenceServiceDeps = {
     operationId: string,
   ): Awaitable<SessionLifecycleOperation | null>;
   /** 再開処理の対象となる未完了のライフサイクル操作を列挙する。 */
-  listPendingSessionLifecycleOperations?(): Awaitable<
-    SessionLifecycleOperation[]
-  >;
+  listPendingSessionLifecycleOperations?(
+    kind?: SessionLifecycleOperation["kind"],
+  ): Awaitable<SessionLifecycleOperation[]>;
   /** 新しいライフサイクル操作を登録するか、同じ入力で開始済みの操作を返す。 */
   beginSessionLifecycleOperation?(
     input: Parameters<
@@ -539,12 +539,12 @@ export class SessionPersistenceService {
   }
 
   /** 保存層から、回復・再開の対象となる未完了の操作を取得する。 */
-  async listPendingSessionLifecycleOperations(): Promise<
-    SessionLifecycleOperation[]
-  > {
+  async listPendingSessionLifecycleOperations(
+    kind?: SessionLifecycleOperation["kind"],
+  ): Promise<SessionLifecycleOperation[]> {
     if (!this.deps.listPendingSessionLifecycleOperations)
       throw new Error("Session lifecycle storage is unavailable.");
-    return this.deps.listPendingSessionLifecycleOperations();
+    return this.deps.listPendingSessionLifecycleOperations(kind);
   }
 
   /** ライフサイクル操作の開始を保存層へ要求し、保存された対象と進行状態を受け取る。 */

@@ -971,10 +971,10 @@ export class MainSessionCommandFacade {
   /** 保留中の作成操作を再開し、復旧できなかった操作のエラーを集約する。 */
   async recoverPendingSessionLifecycleOperations(): Promise<void> {
     const persistence = this.deps.getSessionPersistenceService();
-    const pending = await persistence.listPendingSessionLifecycleOperations();
+    const pending =
+      await persistence.listPendingSessionLifecycleOperations("create");
     const failures: unknown[] = [];
     for (const operation of pending) {
-      if (operation.kind !== "create") continue;
       try {
         const session = await persistence.readSessionForLifecycle(
           operation.targets[0].id,

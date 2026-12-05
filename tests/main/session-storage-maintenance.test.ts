@@ -12,7 +12,10 @@ import {
 } from "../../src-electron/session/session-storage-maintenance.js";
 import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
-import { normalizeAuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
+import {
+  normalizeAuxiliarySession,
+  projectAuxiliarySessionSummary,
+} from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import { normalizeAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import {
@@ -594,9 +597,16 @@ test("孤立フォルダーだけを本体ごと削除する", async (t) => {
   });
   /** 検証用データ内のパスへ解決する。 */
   const inside = (name: string) => path.join(userDataPath, name);
-  const savedFolder = process.platform === "win32" ? "SAVED" : saved.id;
+  const auxiliary = projectAuxiliarySessionSummary(
+    normalizeAuxiliarySession({
+      id: "saved-auxiliary",
+      parentSessionId: saved.id,
+      updatedAt: saved.updatedAt,
+    })!,
+  );
   const owned = [
-    `session-files/${savedFolder}`,
+    "session-files/SAVED",
+    "session-files/saved-auxiliary",
     "session-files/pending",
     "session-files/.withmate-create-pending-abcdef",
     "session-files/creating",
@@ -604,7 +614,12 @@ test("孤立フォルダーだけを本体ごと削除する", async (t) => {
     "crew-files/pending-crew",
     "external",
   ];
-  for (const name of [...owned, "session-files/orphan", "crew-files/orphan"]) {
+  const orphans = [
+    "session-files/orphan",
+    "crew-files/orphan",
+    "crew-files/CREATING",
+  ];
+  for (const name of [...owned, ...orphans]) {
     await fs.mkdir(inside(name), { recursive: true });
     await fs.writeFile(inside(`${name}/content.txt`), name);
   }
@@ -623,10 +638,26 @@ test("孤立フォルダーだけを本体ごと削除する", async (t) => {
 
   const result = await deleteOrphanedSessionFolders({
     userDataPath,
-    fs,
+    fs: {
+      ...fs,
+      /** 同じ表記違いを、同じ実体へ解決する場合と別の実体へ解決する場合で再現する。 */
+      lstat: (target) =>
+        fs.lstat(
+          target === inside("session-files/saved")
+            ? inside("session-files/SAVED")
+            : target === inside("crew-files/creating")
+              ? inside("external")
+              : target,
+        ),
+    },
     storage: {
       /** 通常の一覧には公開済み Session だけが載る。 */
       listSessionSummaries: () => [saved],
+    },
+    auxiliaryStorage: {
+      /** 保存済みの親に属する Auxiliary の要約だけを返す。 */
+      listAuxiliarySessionSummaries: (parents) =>
+        parents.includes(saved.id) ? [auxiliary] : [],
     },
     /** ライフサイクル記録を持たない作成処理を再現する。 */
     listCreatingSessionIds: () => ["creating"],
@@ -644,13 +675,13 @@ test("孤立フォルダーだけを本体ごと削除する", async (t) => {
       },
     ],
   });
-  assert.deepEqual(result, { deletedFolderCount: 2, failures: [] });
+  assert.deepEqual(result, { deletedFolderCount: 3, failures: [] });
   for (const name of owned)
     assert.equal(
       await fs.readFile(inside(`${name}/content.txt`), "utf8"),
       name,
     );
-  for (const name of ["session-files/orphan", "crew-files/orphan"])
+  for (const name of orphans)
     await assert.rejects(fs.lstat(inside(name)), { code: "ENOENT" });
   assert.ok(
     (await fs.lstat(inside("crew-files/external-link"))).isSymbolicLink(),
