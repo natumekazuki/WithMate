@@ -511,9 +511,8 @@ details.settings-subsection {
   gap: 10px;
 }
 
-.settings-storage-maintenance-row > input {
-  flex: 1 0 10rem;
-  min-width: 0;
+#storage-maintenance-cutoff {
+  max-width: 10rem;
   color-scheme: dark;
 }
 

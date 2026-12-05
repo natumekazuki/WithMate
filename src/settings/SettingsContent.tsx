@@ -995,21 +995,19 @@ export function HomeSettingsContent({
                       <label htmlFor="storage-maintenance-cutoff">
                         Last Active Before
                       </label>
+                      <input
+                        id="storage-maintenance-cutoff"
+                        type="date"
+                        value={sessionCleanupCutoffDate}
+                        onInput={(event) =>
+                          setSessionCleanupCutoffDate(event.currentTarget.value)
+                        }
+                        disabled={
+                          actionIsBusy("clean-session-files") ||
+                          actionIsBusy("delete-sessions")
+                        }
+                      />
                       <div className="settings-storage-maintenance-row">
-                        <input
-                          id="storage-maintenance-cutoff"
-                          type="date"
-                          value={sessionCleanupCutoffDate}
-                          onInput={(event) =>
-                            setSessionCleanupCutoffDate(
-                              event.currentTarget.value,
-                            )
-                          }
-                          disabled={
-                            actionIsBusy("clean-session-files") ||
-                            actionIsBusy("delete-sessions")
-                          }
-                        />
                         {(
                           [
                             [
@@ -1058,8 +1056,6 @@ export function HomeSettingsContent({
                             </ButtonContent>
                           </SettingsActionButton>
                         ))}
-                      </div>
-                      <div className="settings-storage-maintenance-row">
                         <SettingsActionButton
                           failure={settingsErrors.get(
                             "delete-orphaned-folders",
