@@ -41,13 +41,3 @@ pasteは保存先直下の同名fileが存在する場合にSHA-256で内容を�
 外部Workspaceを使うSessionの個別削除では、そのSession IDの管理フォルダーを片付ける。管理フォルダー自体をWorkspaceとする場合は、削除後もフォルダーと内容を保持する。
 
 ## Storage Maintenance
-
-作成済みの Crew のうち、Main・Auxiliary・Auxiliary の下書きを含む最後の使用日が指定日より前で、実行中または開いている Session がない Crew を対象にする。`Clean Session Files` は Crew に属する Main の Session Folder と Crew Folder の中身を掃除し、`Delete Old Sessions` は同じ掃除に加えて Session 本体と会話履歴を削除する。
-
-管理フォルダーのルートは残す。ルート内にあるリンクは、リンク先をたどらずリンク自体を削除する。ルート自体がリンクなら、その先には入らない。
-
-保守より先に開く操作や Turn 開始が進んだ Crew は見送る。保守が先なら、同じ Crew への操作だけを終了まで待たせる。Delete で消えた Session に対しては、待っていた操作を実行しない。
-
-Crew の処理開始時と Delete の履歴削除の確定時に、使用日を読み直す。ファイル掃除に失敗した Crew は会話を残し、別の Crew の処理は続ける。
-
-`Delete Orphaned Folders` は、所有する Session のない管理フォルダーを手動で削除する。Session や会話は削除しない。
