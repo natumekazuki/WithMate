@@ -45,7 +45,7 @@ WithMateが提供するMCPまたはCLIの機能を追加・変更・廃止する
 ## 検証
 
 - 変更種別に合う最小のtargeted testを優先する。永続化、migration、IPC、provider adapterを変更した場合は、関連testに加えてTypeScript型検査を実行する。
-- UI変更では、可能ならstate、projection、componentのtestを追加または更新する。UI変更やbranch固有のsmoke・目視確認が有効なら、[分離したvisual check](#分離したvisual-check)をユーザーへ提案する。実行時は対象Worktreeのrootからscriptを呼び、検証用processの差し替えを明示する。
+- UI変更では、可能ならstate、projection、componentのtestを追加または更新する。依頼の範囲内でスクリーンショット撮影や動作確認を行うときは、[分離したvisual check](#分離したvisual-check)の手順に従う。
 - 起動・build・testのコマンドは[README](../../README.md#開発と検証)、実行定義は`package.json`と各scriptを参照する。
 - 開発時の変更範囲に必要な検証と、リリース後の利用確認を分ける。Issueの完了・preview利用後の受入・不具合発見後の追跡は[課題の対応予定と完了運用](#課題の対応予定とmilestone)に従い、全実機確認項目の消化を各IssueのClose条件にしない。
 
@@ -93,7 +93,9 @@ Windowsで作業branchのsmoke / 目視確認を行う場合は、対象Worktree
 
 このスクリプトは`%APPDATA%\WithMate-visual-check`を使用します。安全に識別できる既存のvisual check processがある場合は差し替えますが、インストール版WithMateは停止しません。
 
-検証専用データの退避や、置き換えのたびの確認は不要です。並行作業では同じ検証環境を同時に使わないでください。
+検証専用データの退避や、置き換えのたびの確認は不要です。エージェントは起動前に、並行する作業が同じ検証環境を使っていないことを確認してください。
+
+依頼に含まれるスクリーンショット撮影や動作確認では、このスクリプトを使った検証用WithMateの起動、画面表示、対象ウィンドウ内の操作と撮影について、エージェントがユーザーにその都度許可を求める必要はありません。この扱いはインストール版WithMateや他のアプリの操作には適用しません。sandboxやツールが求める承認は引き続き必要です。
 
 全モードで現在のWorktreeをbuildします。`-ValidateOnly`は選択モードの条件確認とbuildまでを行い、検証用プロセスの停止、データの準備、Electron起動は行いません。依存関係が不足する場合は準備します。`Get-Help .\scripts\start-withmate-visual-check.ps1 -Detailed`でも選択方法を確認できます。
 
@@ -101,7 +103,7 @@ Windowsで作業branchのsmoke / 目視確認を行う場合は、対象Worktree
 
 PR本文やユーザーの確認に使う画面のスクリーンショットは、対象のビルドで実際に起動したWithMateのElectron画面を撮影します。同じコンポーネントを使っていても、外部ブラウザーで開いたfixtureや再現画面の画像は使いません。実画面を撮影できない場合は、理由と未確認の画面を伝え、代替画像で提出や承認依頼をしません。
 
-debug接続で撮影する場合も、対象は実際に起動したElectronのrendererです。対象の画面・viewport・選択状態を記録します。共有前に保存したPNGを開いて、意図した画面であることと機密情報が含まれていないことを確認します。可視Windowやデスクトップ操作が必要な場合は、agentの操作許可を別途確認してください。
+debug接続で撮影する場合も、対象は実際に起動したElectronのrendererです。対象の画面・viewport・選択状態を記録します。共有前に保存したPNGを開いて、意図した画面であることと機密情報が含まれていないことを確認します。
 
 非表示のブラウザーでのfixture確認は開発中の補助検証に限ります。fixtureは作業SessionFolderに置き、実データや認証・認可の迂回に依存させません。APIを置き換えた箇所は実IPC／storageの確認と区別します。
 
