@@ -1128,20 +1128,23 @@ test("orchestration keeps the saved Coordination sender through GUI delivery but
 
 /** 制限付きの親から作った子にも、許可された宛先で指定した権限が初回依頼に届く。 */
 test("child creation uses explicit permissions, subject to Force at dispatch", async () => {
-  const f = await fixture();
-  try {
-    await f.bundle.stores.character.createCharacter({ name: "Child fixture" });
-    const parent = await f.endpoint(f.parent, {
-      ...captureSessionExecutionOptions(f.parent),
-      approvalMode: "untrusted",
-      codexSandboxMode: "read-only",
-      codexReviewer: "auto-review",
-    });
-    for (const [transport, provider] of [
-      ["mcp", "antigravity"],
-      ["cli", "antigravity"],
-      ["cli", "codex"],
-    ] as const) {
+  for (const [source, transport, provider] of [
+    ["codex", "mcp", "antigravity"],
+    ["codex", "cli", "antigravity"],
+    ["codex", "cli", "codex"],
+    ["antigravity", "cli", "codex"],
+  ] as const) {
+    const f = await fixture(source);
+    try {
+      await f.bundle.stores.character.createCharacter({
+        name: "Child fixture",
+      });
+      const parent = await f.endpoint(f.parent, {
+        ...captureSessionExecutionOptions(f.parent),
+        approvalMode: source === "codex" ? "untrusted" : "never",
+        codexSandboxMode: "read-only",
+        codexReviewer: "auto-review",
+      });
       const result = await parent(transport, "create_child", {
         requestId: randomUUID(),
         role: "executor",
@@ -1193,9 +1196,9 @@ test("child creation uses explicit permissions, subject to Force at dispatch", a
           force ? "danger-full-access" : savedSandbox,
         );
       }
+    } finally {
+      await f.close();
     }
-  } finally {
-    await f.close();
   }
 });
 
@@ -1353,6 +1356,9 @@ test("enqueue settings validate both directions and all Provider options through
         );
         assert.ok(
           native.approvalModes.some(({ value }) => value === "safety-focused"),
+        );
+        assert.ok(
+          native.approvalModes.every(({ value }) => value !== "untrusted"),
         );
         assert.deepEqual(
           native.sandboxModes.map(({ value }) => value),

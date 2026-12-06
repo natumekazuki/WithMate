@@ -238,7 +238,7 @@ adapter 実行に必要な保存済み session context:
 
 ## Approval Modes
 
-GUI・MCP・CLIでは `Auto Run / Auto Review / User / Safety Focused` の同じ4択を公開する。承認方針と確認時の判断担当は、内部で `approvalMode` と `codexReviewer` に分けて保存・捕捉する。通常のSession作成・送信APIに権限上書き引数は追加しない。Sandboxは対応Providerの独立設定であり、ApprovalによるOS隔離は保証しない。
+承認方針と確認時の判断担当は、内部で `approvalMode` と `codexReviewer` に分けて保存・捕捉する。Sandboxは対応Providerの独立設定であり、ApprovalによるOS隔離は保証しない。
 
 | Approval       | Codex                                             | Claude                                                                  | Copilot                                                                             | OpenCode                                                         |
 | -------------- | ------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------- |

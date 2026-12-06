@@ -1429,7 +1429,11 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       assert.equal(invalidTool.isError, true);
       assert.equal(calls.length, before);
     }
+    const bundle = (await import(
+      new URL("../../resources/cli/withmate-session.mjs", import.meta.url).href
+    )) as { runWithMateSessionCli: typeof runWithMateSessionCli };
     for (const [operation, input] of [
+      ["create_child", { ...inputs.create_child, codexSandboxMode: undefined }],
       ["start_subagent", { ...inputs.start_subagent, message: undefined }],
       [
         "start_subagent",
@@ -1442,6 +1446,8 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         operation.replaceAll("_", "-"),
         input,
         runtimeCall,
+        env,
+        bundle.runWithMateSessionCli,
       );
       const tool = await client.callTool({
         name: `session.${operation}`,

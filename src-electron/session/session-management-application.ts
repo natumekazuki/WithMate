@@ -560,7 +560,9 @@ export class SessionManagementApplication {
           },
           options: catalog.providers.map((provider) => ({
             provider: provider.id,
-            approvalModes: getApprovalOptionsForProvider(provider.id),
+            approvalModes: getApprovalOptionsForProvider(provider.id).filter(
+              ({ value }) => value !== "untrusted",
+            ),
             sandboxModes: getSandboxOptionsForProvider(
               provider.id,
               process.platform === "win32",
