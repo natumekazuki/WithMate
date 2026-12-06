@@ -108,7 +108,7 @@ test("host CI only accepts GUI repository permission and runs the submitted tree
   );
   const config = path.join(f.source, ".withmate", "ci.yml");
   await mkdir(path.dirname(config));
-  await writeFile(config, "version: 1\ncommands:\n  - node check.cjs\n");
+  await writeFile(config, "commands:\n  - node check.cjs\n");
   const script = path.join(f.source, "check.cjs");
   await writeFile(script, "console.log('pinned check');\n");
   git(f.source, "add", ".");
@@ -226,7 +226,7 @@ test("host CI persists cancellation only after the job tree has stopped", async 
   const pr = await f.create();
   const config = path.join(f.source, ".withmate", "ci.yml");
   await mkdir(path.dirname(config));
-  await writeFile(config, "version: 1\ncommands:\n  - node wait.cjs\n");
+  await writeFile(config, "commands:\n  - node wait.cjs\n");
   await writeFile(
     path.join(f.source, "wait.cjs"),
     [
@@ -295,7 +295,7 @@ test("host CI removes only the interrupted checkout's initializing worktree", as
   await mkdir(path.join(f.source, ".withmate"));
   await writeFile(
     path.join(f.source, ".withmate", "ci.yml"),
-    "version: 1\ncommands:\n  - echo ready\n",
+    "commands:\n  - echo ready\n",
   );
   await writeFile(
     path.join(f.source, ".gitattributes"),
@@ -361,7 +361,6 @@ test("host CI records command failures, timeout, and unavailable log storage", a
   await writeFile(
     config,
     [
-      "version: 1",
       "commands:",
       "  - node process.cjs",
       '  - node -e "console.log(123456789)"',
@@ -405,7 +404,7 @@ test("host CI records command failures, timeout, and unavailable log storage", a
 
   await writeFile(
     config,
-    "version: 1\ntimeoutSeconds: 2\ncommands:\n  - node process.cjs\n",
+    "timeoutSeconds: 2\ncommands:\n  - node process.cjs\n",
   );
   await writeFile(
     script,

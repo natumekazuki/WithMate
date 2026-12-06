@@ -290,6 +290,14 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     };
     const tools = (await client.listTools()).tools;
     const cliSchema = (await cli("schema", {})).value.operations;
+    const ciRunTool = tools.find(
+      ({ name }) => name === `${toolPrefix}pr_ci_run`,
+    );
+    assert.equal(ciRunTool?.description, cliSchema.pr_ci_run.description);
+    assert.match(
+      cliSchema.pr_ci_run.description,
+      /\.withmate\/ci\.yml[^\n]*:\ncommands:\n  - npm test/u,
+    );
     assert.deepEqual(
       tools
         .filter(({ name }) => name.startsWith(toolPrefix + "pr_"))
@@ -757,7 +765,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     await mkdir(join(repoB, ".withmate"));
     await writeFile(
       join(repoB, ".withmate", "ci.yml"),
-      `version: 1\ncommands:\n  - node -e "setTimeout(() => console.log('bound CI finished'), 3000)"\n`,
+      `commands:\n  - node -e "setTimeout(() => console.log('bound CI finished'), 3000)"\n`,
     );
     await gitB("add", "--", ".withmate/ci.yml");
     await writeFile(join(repoB, "example.txt"), "updated\n");

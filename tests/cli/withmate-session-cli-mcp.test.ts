@@ -1041,7 +1041,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       state: "running",
       startedAt: "t",
       endedAt: null,
-      source: "version: 1\ncommands: [npm test]",
+      source: "commands:\n  - npm test",
       shell: "cmd",
       timeoutSeconds: 600,
       exitCode: null,

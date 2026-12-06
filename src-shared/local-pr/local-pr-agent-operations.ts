@@ -63,7 +63,7 @@ export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_ci_status:
     "Read the repository's host CI permission, the submitted version's CI definition, and its run history (newest first, 20 per page).",
   pr_ci_run:
-    "Start a new host CI run of the submitted version, using its .withmate/ci.yml. Returns the accepted run without waiting for completion. Running again creates a new run.",
+    "Start a new host CI run of the submitted version. Returns the accepted run without waiting for completion. Running again creates a new run.\n\nMinimal .withmate/ci.yml at the submitted head:\ncommands:\n  - npm test",
   pr_ci_cancel:
     "Request a stop by PR ID, submitted version, and run ID. Stopping is not a confirmed stop.",
   pr_ci_log:

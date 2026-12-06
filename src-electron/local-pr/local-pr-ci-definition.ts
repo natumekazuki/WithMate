@@ -6,7 +6,6 @@ import { gitLine, localPrGit, verifyLocalPrCommit } from "./local-pr-git.js";
 const definitionPath = ".withmate/ci.yml";
 const maxBytes = 64 * 1024;
 const schema = z.strictObject({
-  version: z.literal(1),
   timeoutSeconds: z.number().int().min(1).max(3600).default(600),
   commands: z
     .array(

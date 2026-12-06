@@ -6273,7 +6273,7 @@ var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. The comment stays in the PR.",
 	pr_merge: "Merge the saved Pull Request by prId and its expected version. WithMate checks the stored commits and requires a current user approval recorded in the GUI.",
 	pr_ci_status: "Read the repository's host CI permission, the submitted version's CI definition, and its run history (newest first, 20 per page).",
-	pr_ci_run: "Start a new host CI run of the submitted version, using its .withmate/ci.yml. Returns the accepted run without waiting for completion. Running again creates a new run.",
+	pr_ci_run: "Start a new host CI run of the submitted version. Returns the accepted run without waiting for completion. Running again creates a new run.\n\nMinimal .withmate/ci.yml at the submitted head:\ncommands:\n  - npm test",
 	pr_ci_cancel: "Request a stop by PR ID, submitted version, and run ID. Stopping is not a confirmed stop.",
 	pr_ci_log: "Read a bounded UTF-8 log range by PR ID, version, run ID, and byte offset. Continue at nextOffset."
 };
