@@ -255,8 +255,6 @@ Copilot／OpenCodeのAuto Reviewでは、委譲可能な承認要求を設定し
 
 ### 子Sessionの承認設定
 
-通常子の `create_child` と管理下の子の `start_subagent` は、呼出元が宛先Providerの `approvalMode` を指定する。Codexには `codexSandboxMode` も必須で、`codexReviewer` を省略すると `user` になる。親Turnの実行設定は継承しない。通常子の最初の依頼は `enqueue` で送り、宛先に保存された設定を使う。Force Auto Run And Full Accessが有効なら、どちらの子もTurn開始時に既存の強制設定を適用する。
-
 子の作成は、OS権限やProvider側の事前許可・禁止、管理者ルール、別Workspaceの設定を複製する操作ではない。子の作業に必要な許可は宛先の環境で確認する。
 
 ## Speed
