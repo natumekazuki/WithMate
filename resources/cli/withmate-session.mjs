@@ -7309,11 +7309,7 @@ var child = object({
 	title: string().trim().min(1).max(500).optional(),
 	description: string().max(1e4).optional()
 }).strict();
-/** 宛先が利用できる Sandbox と Reviewer の指定だけを受け付ける。 */
-function childPermissions(value) {
-	return value.provider === "codex" ? value.codexSandboxMode !== void 0 : value.codexSandboxMode === void 0 && value.codexReviewer === void 0;
-}
-var childPermissionsMessage = "Codex requires codexSandboxMode and optionally accepts codexReviewer. Other Providers do not accept these fields.";
+var childPermissions = refine(({ provider, codexSandboxMode, codexReviewer }) => provider === "codex" ? codexSandboxMode !== void 0 : codexSandboxMode === void 0 && codexReviewer === void 0, "Codex requires codexSandboxMode and optionally accepts codexReviewer. Other Providers do not accept these fields.");
 /** Session 管理ランタイムと公開ツールで共用する操作別の入力スキーマ。履歴・相談・運用方針・ローカル PR の操作も含む。 */
 var sessionOperationRequestSchemas = {
 	...localPrAgentInput,
@@ -7321,14 +7317,14 @@ var sessionOperationRequestSchemas = {
 	...sessionCoordinationRequestSchemas,
 	...sessionOperatingPolicyRequestSchemas,
 	...sessionLiveRequestInput,
-	create_child: child.refine(childPermissions, childPermissionsMessage),
+	create_child: child.check(childPermissions),
 	start_subagent: child.omit({
 		role: true,
 		workspacePath: true
 	}).extend({
 		requestId: queueRequestId,
 		message: string().trim().min(1).max(1e5)
-	}).refine(childPermissions, childPermissionsMessage),
+	}).check(childPermissions),
 	list_subagents: object({}).strict(),
 	get_catalog: object({
 		provider: provider.optional(),
@@ -7680,10 +7676,10 @@ var SESSION_OPERATION_DESCRIPTIONS = {
 	...SESSION_OPERATING_POLICY_DESCRIPTIONS,
 	...LOCAL_PR_AGENT_DESCRIPTIONS,
 	...SESSION_LIVE_REQUEST_DESCRIPTIONS,
-	start_subagent: "Start a managed Subagent and its first task in the bound Session's Workspace. Specify a request UUID, Provider, model, reasoningEffort (empty for no Depth), and the task message with any explicit file references. The child has an independent conversation. Specify approvalMode and, for Codex, codexSandboxMode and optional codexReviewer (default user), as for create_child. Both Providers must enable Allow Orchestration in Settings. Force Auto Run And Full Access overrides the saved choices at Turn start when enabled. Keep the request ID for retries. The receipt confirms acceptance, not task completion. Managed Subagents cannot create children.",
+	start_subagent: "Start a managed Subagent and its first task in the bound Session's Workspace. Specify a request UUID, Provider, model, reasoningEffort (empty for no Depth), and the task message with any explicit file references. The child has an independent conversation. Use the same permission inputs and settings as create_child. Keep the request ID for retries. The receipt confirms acceptance, not task completion. Managed Subagents cannot create children.",
 	list_subagents: "List the managed Subagents of this exact bound Main or Auxiliary. Use the returned target for follow-up enqueue and live request operations.",
-	create_child: "Create a saved normal direct child without opening a Session Window: overall-coordinator may create task-coordinator/executor, task-coordinator only executor. Specify Provider, model, reasoningEffort and a prepared workspacePath. Optional codexSpeed selects a speed advertised for the model; omission uses standard, not the caller's speed. Specify approvalMode from get_catalog. For Codex, also specify codexSandboxMode; codexReviewer is optional (default user). Other Providers do not accept these two Codex fields. Both Providers must enable Allow Orchestration in Settings. No permissions are inherited from the calling Turn. Force Auto Run And Full Access overrides the saved choices at Turn start when enabled. Use enqueue to send the first task; it uses the child's saved permissions. Character selection is automatic, never caller-selected. For a new selection, exclude the direct parent's Character if another active candidate exists, then choose uniformly among the remaining active candidates with the lowest usage by normal Mains in this Crew. Use the parent's Character if it is the only active candidate; fail if there are no active candidates. requestId recovers the same child/Character/settings on identical retry. Read get_selection_policy and the intended Workspace get_catalog before selecting settings. No Worktree creation/merge/deletion, external rule synchronization or user approval is performed.",
-	get_catalog: "Read the available Provider, Model, Depth and Speed catalog and the execution settings accepted for child creation. Each model's speeds lists the accepted codexSpeed values. catalog.actorOrchestrationAllowed and catalog.providers[].orchestrationAllowed report participant settings separately from Provider and model availability. Agent delivery requires both participants to allow orchestration when it actually runs, not when it is queued. For create_child and start_subagent, use the destination's options[].approvalModes values. Sandbox and Reviewer choices are listed separately for Codex. disabled identifies an unavailable choice. Enqueue does not accept permission options. For an existing recipient use its provider and workspacePath from get/list, not the sender's. Omit provider for all Providers; omit workspacePath to use the bound actor's Workspace. Empty reasoningEfforts means explicitly use reasoningEffort: \"\". Use exact available values; no silent Model, Depth or Speed substitution.",
+	create_child: "Create a saved normal direct child without opening a Session Window: overall-coordinator may create task-coordinator/executor, task-coordinator only executor. Specify Provider, model, reasoningEffort and a prepared workspacePath. Optional codexSpeed selects a speed advertised for the model; omission uses standard, not the caller's speed. Specify approvalMode from get_catalog. Codex also requires codexSandboxMode and accepts optional codexReviewer (default user). Both Providers must allow orchestration. Force Auto Run And Full Access overrides permissions at Turn start. Send the first task with enqueue. Character selection is automatic, never caller-selected. For a new selection, exclude the direct parent's Character if another active candidate exists, then choose uniformly among the remaining active candidates with the lowest usage by normal Mains in this Crew. Use the parent's Character if it is the only active candidate; fail if there are no active candidates. requestId recovers the same child/Character/settings on identical retry. Read get_selection_policy and the intended Workspace get_catalog before selecting settings. No Worktree creation/merge/deletion, external rule synchronization or user approval is performed.",
+	get_catalog: "Read the available Provider, Model, Depth and Speed catalog and the execution settings accepted for child creation. Each model's speeds lists the accepted codexSpeed values. catalog.actorOrchestrationAllowed and catalog.providers[].orchestrationAllowed report participant settings separately from Provider and model availability. Agent delivery requires both participants to allow orchestration when it actually runs, not when it is queued. Use options for the destination Provider. Codex Sandbox and Reviewer inputs apply only to Codex children. disabled identifies an unavailable choice. Enqueue does not accept permission options. For an existing recipient use its provider and workspacePath from get/list, not the sender's. Omit provider for all Providers; omit workspacePath to use the bound actor's Workspace. Empty reasoningEfforts means explicitly use reasoningEffort: \"\". Use exact available values; no silent Model, Depth or Speed substitution.",
 	self: "Read the actual bound actor, saved public Character id/name/description, own Crew Folder path, current WithMate Turn and its saved receipt/origin references. Absent references are null; later Turns do not inherit the first task's receipt. Character profiles are information about participants, not persona instructions. The Crew Folder is a shared save location, not the runtime directory or permission to write another Crew's files.",
 	get_instructions: "Read the bound Session's saved fixed instructions as body (empty string if unset). Main and Auxiliary have independent bodies. No target is accepted. Read only when needed, not on every Turn.",
 	get_turn_context: "List pending inputs and unresolved Coordination answers not already in the queue or current Turn. Shows sender Character names and Session titles when available, without bodies or receipt/answer state changes. Use collect_turn_input for a ready receipt, or coordination_get by ID for an answer without a pending receipt.",

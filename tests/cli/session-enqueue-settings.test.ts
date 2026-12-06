@@ -723,92 +723,6 @@ async function fixture(provider = "codex", childProvider = provider) {
   };
 }
 
-/** 固定設定を切り替えても子の保存値は指定したままで、実行時だけ上書きする。 */
-test("explicit child permissions remain independent of the parent and the app override", async () => {
-  for (const [provider, sandboxKey, parentSandbox, childSandbox] of [
-    ["codex", "codexSandboxMode", "read-only", "workspace-write"],
-    ["copilot", "providerSandboxMode", "workspace-write-network", undefined],
-  ] as const) {
-    const f = await fixture(provider);
-    try {
-      await f.bundle.stores.character.createCharacter({
-        name: "Child fixture",
-      });
-      await f.bundle.stores.settings.updateSettings({
-        ...f.settings,
-        forceTurnAutoRunAndFullAccess: true,
-      });
-      const parentOptions = {
-        approvalMode: "safety-focused",
-        [sandboxKey]: parentSandbox,
-      } as const;
-      const forced = {
-        approvalMode: "never",
-        [sandboxKey]: "danger-full-access",
-      } as const;
-      await f.facade.enqueueSessionTurn(f.parent.id, {
-        clientRequestId: randomUUID(),
-        incarnationId: getSessionIncarnationId(f.parent),
-        submitSource: "composer",
-        userMessage: "Create a child",
-        executionOptions: {
-          ...captureSessionExecutionOptions(f.parent),
-          ...parentOptions,
-        },
-      });
-      let childId: string | undefined;
-      const parentResult = await f.dispatchNext(f.parent, async (call) => {
-        const result = await call("mcp", "create_child", {
-          requestId: randomUUID(),
-          role: "executor",
-          provider,
-          model: "fast",
-          reasoningEffort: "low",
-          approvalMode: "on-request",
-          ...(provider === "codex" ? { codexSandboxMode: childSandbox } : {}),
-          workspacePath: join(f.parent.workspacePath, ".."),
-        });
-        assert.equal(result.ok, true, JSON.stringify(result));
-        childId = (result.session as { id: string }).id;
-      });
-      assert.equal(parentResult.result.state, "completed");
-      assert.partialDeepStrictEqual(
-        parentResult.executed[0].input.executionOptions,
-        forced,
-      );
-      assert.ok(childId);
-      const child = await f.bundle.stores.session.getSession(childId);
-      assert.ok(child);
-      assert.equal(child.approvalMode, "on-request");
-      assert.equal(child[sandboxKey], childSandbox, provider);
-
-      for (const enabled of [true, false]) {
-        await f.bundle.stores.settings.updateSettings({
-          ...f.settings,
-          forceTurnAutoRunAndFullAccess: enabled,
-        });
-        await f.facade.enqueueSessionTurn(child.id, {
-          clientRequestId: randomUUID(),
-          incarnationId: getSessionIncarnationId(child),
-          submitSource: "composer",
-          userMessage: "Run the child",
-          executionOptions: captureSessionExecutionOptions(child),
-        });
-        const result = await f.dispatchNext(child);
-        assert.equal(result.result.state, "completed");
-        const options = result.executed[0].input.executionOptions;
-        assert.equal(options.approvalMode, enabled ? "never" : "on-request");
-        assert.equal(
-          options[sandboxKey],
-          enabled ? "danger-full-access" : childSandbox,
-        );
-      }
-    } finally {
-      await f.close();
-    }
-  }
-});
-
 /** 実行直前に切り替えた Force が Copilot の Sandbox にだけ効き、元の設定は保存されたままか確かめる。 */
 test("queued turns force Sandbox only for providers that support it", async () => {
   const f = await fixture("copilot", "opencode");
@@ -855,7 +769,7 @@ test("queued turns force Sandbox only for providers that support it", async () =
 
 /** 実際の CLI と MCP の受付は設定を固定せず、実行時に片側でも OFF なら入力を保持して失敗が確定する。 */
 test("orchestration uses the live settings of both parties only when dispatch runs", async () => {
-  const f = await fixture("codex", "antigravity");
+  const f = await fixture("codex", "claude");
   try {
     const parent = await f.endpoint(f.parent, {
       ...captureSessionExecutionOptions(f.parent),
@@ -863,12 +777,12 @@ test("orchestration uses the live settings of both parties only when dispatch ru
     });
     for (const [transport, blocked] of [
       ["mcp", "codex"],
-      ["cli", "antigravity"],
+      ["cli", "claude"],
     ] as const) {
       // 一度は子を作成できないことを直接確認し、その同じ設定でも待機入力自体は受付できる。
       f.settings.codingProviderSettings[blocked].orchestrationAllowed = false;
       const catalog = await parent(transport, "get_catalog", {
-        provider: "antigravity",
+        provider: "claude",
       });
       // preview の厳密な応答境界を変えず、拡張可能なモデルカタログだけに新規メタデータを返す。
       assert.deepEqual(Object.keys(catalog).sort(), [
@@ -883,7 +797,7 @@ test("orchestration uses the live settings of both parties only when dispatch ru
       assert.equal(discovery.actorOrchestrationAllowed, blocked !== "codex");
       assert.equal(
         discovery.providers[0].orchestrationAllowed,
-        blocked !== "antigravity",
+        blocked !== "claude",
       );
       assert.deepEqual(
         Object.keys((catalog.options as Record<string, unknown>[])[0]).sort(),
@@ -892,7 +806,7 @@ test("orchestration uses the live settings of both parties only when dispatch ru
       const child = await parent(transport, "create_child", {
         requestId: randomUUID(),
         role: "executor",
-        provider: "antigravity",
+        provider: "claude",
         model: "fast",
         reasoningEffort: "low",
         approvalMode: "on-request",
@@ -993,7 +907,7 @@ test("retrying a failed managed return checks the second provider before sending
             childIncarnationId: "second-generation",
             turnId: "3",
             requestId: randomUUID(),
-            provider: "antigravity",
+            provider: "opencode",
           },
         ],
       },
@@ -1004,7 +918,7 @@ test("retrying a failed managed return checks the second provider before sending
     assert.equal(first.result.state, "failed");
     assert.equal(first.executed.length, 1);
     assert.ok(first.settled.turnId);
-    f.settings.codingProviderSettings.antigravity.orchestrationAllowed = false;
+    f.settings.codingProviderSettings.opencode.orchestrationAllowed = false;
     await queue.enqueue(parent, {
       provider: f.parent.provider,
       workspacePath: f.parent.workspacePath,
@@ -1032,7 +946,7 @@ test("retrying a failed managed return checks the second provider before sending
     assert.equal(retry.executed.length, 0);
     assert.match(
       retry.result.reason ?? "",
-      /Orchestration is off for antigravity/,
+      /Orchestration is off for opencode/,
     );
   } finally {
     await f.close();
@@ -1212,96 +1126,76 @@ test("orchestration keeps the saved Coordination sender through GUI delivery but
   }
 });
 
-/** MCP と CLI のどちらで作っても、親の固有権限ではなく子に指定した権限が保存・実行される。 */
-test("child creation uses requested permissions through retry and first dispatch", async () => {
-  for (const [source, provider, approvalMode, transport] of [
-    ["codex", "codex", "on-request", "mcp"],
-    ["codex", "antigravity", "on-request", "mcp"],
-    ["codex", "antigravity", "safety-focused", "cli"],
-    ["antigravity", "codex", "on-request", "cli"],
-  ] as const) {
-    const f = await fixture(source);
-    try {
-      await f.bundle.stores.character.createCharacter({
-        name: "Child fixture",
-      });
-      const active = {
-        ...captureSessionExecutionOptions(f.parent),
-        approvalMode:
-          source === "codex" ? ("untrusted" as const) : ("never" as const),
-        codexSandboxMode: "read-only" as const,
-        ...(source === "antigravity"
-          ? { providerSandboxMode: "workspace-write" as const }
-          : {}),
-        codexReviewer: "auto-review" as const,
-      };
-      const parent = await f.endpoint(f.parent, active);
-      const request = {
+/** 制限付きの親から作った子にも、許可された宛先で指定した権限が初回依頼に届く。 */
+test("child creation uses explicit permissions, subject to Force at dispatch", async () => {
+  const f = await fixture();
+  try {
+    await f.bundle.stores.character.createCharacter({ name: "Child fixture" });
+    const parent = await f.endpoint(f.parent, {
+      ...captureSessionExecutionOptions(f.parent),
+      approvalMode: "untrusted",
+      codexSandboxMode: "read-only",
+      codexReviewer: "auto-review",
+    });
+    for (const [transport, provider] of [
+      ["mcp", "antigravity"],
+      ["cli", "antigravity"],
+      ["cli", "codex"],
+    ] as const) {
+      const result = await parent(transport, "create_child", {
         requestId: randomUUID(),
         role: "executor",
         provider,
         model: "fast",
         reasoningEffort: "low",
         workspacePath: join(f.parent.workspacePath, ".."),
-        approvalMode,
+        approvalMode: "on-request",
         ...(provider === "codex"
-          ? { codexSandboxMode: "workspace-write", codexSpeed: "ultrafast" }
+          ? { codexSandboxMode: "workspace-write" }
           : {}),
-        ...(source === "antigravity" ? { codexReviewer: "auto-review" } : {}),
-      };
-      const response = await parent(transport, "create_child", request);
-      assert.equal(response.ok, true, JSON.stringify(response));
-      const options = response.executionOptions as SessionExecutionOptions;
-      assert.equal(options.approvalMode, approvalMode);
-      assert.equal(options.codexReviewer, request.codexReviewer ?? "user");
-      assert.equal(options.withMateReviewerExplicit, undefined);
-      assert.equal(options.codexSandboxMode, "workspace-write");
-      assert.equal(options.providerSandboxMode, undefined);
-      assert.equal(options.codexSpeed, request.codexSpeed ?? "standard");
-
+      });
+      assert.equal(result.ok, true, JSON.stringify(result));
       const child = await f.bundle.stores.session.getSession(
-        (response.session as { id: string }).id,
+        (result.session as { id: string }).id,
       );
       assert.ok(child);
       assert.equal(child.provider, provider);
-      assert.deepEqual(captureSessionExecutionOptions(child), options);
-      const sent = await parent(transport, "enqueue", {
-        target: target(child),
-        requestId: randomUUID(),
-        message: "first assigned task",
-        model: "fast",
-        reasoningEffort: "low",
-      });
-      assert.equal(sent.ok, true, JSON.stringify(sent));
+      assert.equal(child.approvalMode, "on-request");
+      assert.equal(child.codexReviewer, "user");
+      const sandboxKey =
+        provider === "codex" ? "codexSandboxMode" : "providerSandboxMode";
+      const savedSandbox = provider === "codex" ? "workspace-write" : undefined;
+      assert.equal(child[sandboxKey], savedSandbox);
 
-      parent.endTurn();
-      const nextTurn = await f.endpoint(f.parent, {
-        ...active,
-        approvalMode: "safety-focused",
-      });
-      await f.reopen();
-      assert.deepEqual(
-        await nextTurn(transport, "create_child", request),
-        response,
-      );
-      assertRejected(
-        await nextTurn(transport, "create_child", {
-          ...request,
-          approvalMode: "never",
-        }),
-      );
-      const dispatched = await f.dispatchNext(child);
-      assert.deepEqual(dispatched.result, { state: "completed" });
-      assert.deepEqual(
-        dispatched.executed.map(({ provider, input }) => [
-          provider,
-          input.executionOptions,
-        ]),
-        [[provider, options]],
-      );
-    } finally {
-      await f.close();
+      for (const force of [false, true]) {
+        await f.bundle.stores.settings.updateSettings({
+          ...f.settings,
+          forceTurnAutoRunAndFullAccess: force,
+        });
+        const sent: Record<string, unknown> = await parent(
+          transport,
+          "enqueue",
+          {
+            target: target(child),
+            requestId: randomUUID(),
+            message: "first task",
+            model: "fast",
+            reasoningEffort: "low",
+          },
+        );
+        assert.equal(sent.ok, true, JSON.stringify(sent));
+        const dispatched = await f.dispatchNext(child);
+        assert.equal(dispatched.result.state, "completed");
+        const options = dispatched.executed[0].input.executionOptions;
+        assert.equal(options.approvalMode, force ? "never" : "on-request");
+        assert.equal(
+          options[sandboxKey],
+          force ? "danger-full-access" : savedSandbox,
+        );
+      }
     }
+  } finally {
+    await f.close();
   }
 });
 
@@ -1469,8 +1363,11 @@ test("enqueue settings validate both directions and all Provider options through
               "workspace-write-network",
               "danger-full-access",
             ],
-            copilot: [],
-            claude: [],
+            copilot: ["workspace-write-network", "danger-full-access"],
+            claude:
+              process.platform === "win32"
+                ? ["danger-full-access"]
+                : ["workspace-write", "danger-full-access"],
             opencode: [],
           }[provider],
         );

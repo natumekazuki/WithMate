@@ -723,7 +723,7 @@ it("reprepares a rejected Crew deletion for the current children and owned Files
 // scope = "common child Session application with real SQLite and Files"
 // lifecycle = "permanent"
 // @end-test-value
-/** Filesと初期Auxiliaryの失敗を越えて同じ子とCharacterを予約し続け、親Turnと受付時の実行設定を保持する。 */
+/** Filesと初期Auxiliaryの失敗を越えて、同じ子・Character・実行設定を保持する。 */
 it("retries child creation without redrawing its Character or replacing requested execution settings", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-create-child-"),

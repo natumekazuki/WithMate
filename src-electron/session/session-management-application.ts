@@ -32,10 +32,9 @@ import {
   type Session,
 } from "../../src-shared/session/session-state.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import { codexReviewerOptions } from "../../src-shared/settings/codex-reviewer.js";
 import {
   getApprovalOptionsForProvider,
-  getApprovalReviewerOptionsForProvider,
-  getDefaultApprovalModeForProvider,
   getSandboxOptionsForProvider,
 } from "../../src-shared/settings/provider-runtime-options.js";
 import type { ModelCatalogSnapshot } from "../../src-shared/settings/model-catalog.js";
@@ -562,17 +561,11 @@ export class SessionManagementApplication {
           options: catalog.providers.map((provider) => ({
             provider: provider.id,
             approvalModes: getApprovalOptionsForProvider(provider.id),
-            sandboxModes:
-              provider.id === "codex"
-                ? getSandboxOptionsForProvider(provider.id)
-                : [],
-            reviewers:
-              provider.id === "codex"
-                ? getApprovalReviewerOptionsForProvider(
-                    provider.id,
-                    getDefaultApprovalModeForProvider(provider.id),
-                  )
-                : [],
+            sandboxModes: getSandboxOptionsForProvider(
+              provider.id,
+              process.platform === "win32",
+            ),
+            reviewers: provider.id === "codex" ? [...codexReviewerOptions] : [],
           })),
         };
       }

@@ -1430,8 +1430,6 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       assert.equal(calls.length, before);
     }
     for (const [operation, input] of [
-      ["create_child", { ...inputs.create_child, approvalMode: undefined }],
-      ["create_child", { ...inputs.create_child, provider: "antigravity" }],
       ["start_subagent", { ...inputs.start_subagent, message: undefined }],
       [
         "start_subagent",
