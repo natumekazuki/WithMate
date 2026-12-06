@@ -255,11 +255,11 @@ export class MainSessionTurnQueueFacade {
           ) ||
           !isDeepStrictEqual(fixed.retrySource, original.retrySource) ||
           origin.operation !== "send" ||
-          !["gui", "session"].includes(origin.kind) ||
+          !["gui", "session", "local-pr-ci"].includes(origin.kind) ||
           origin.targetSessionId !== sessionId ||
           origin.targetIncarnationId !== owner.incarnationId ||
           instructionOrigin.operation !== "send" ||
-          !["gui", "session"].includes(instructionOrigin.kind) ||
+          !["gui", "session", "local-pr-ci"].includes(instructionOrigin.kind) ||
           instructionOrigin.targetSessionId !== sessionId ||
           instructionOrigin.targetIncarnationId !== owner.incarnationId ||
           (instructionOrigin.kind === "session" &&

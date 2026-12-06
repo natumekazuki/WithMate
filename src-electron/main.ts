@@ -1254,11 +1254,38 @@ function getLocalPrStore() {
 }
 
 const localPrCore = new LocalPrService({
+  ciDirectory: path.join(app.getPath("userData"), "local-pr-ci"),
+  /** CI の許可はリポジトリの全PRに影響する。 */
+  onCiChanged: () => localPrWindowService.notifyCi(),
+  /** 保存済みの作成元に、次の通常 Turn の入力として CI 結果を届ける。 */
+  notifyCiCompletion: async (target, completion) => {
+    const owner = requireActivePersistentStoreOwnerForFactory(
+      "Local PR CI completion",
+    );
+    const queue = owner.storageWorker?.stores.queue;
+    if (!queue) return;
+    const recipient = await getQueueRuntimeSession(target.sessionId);
+    if (
+      !recipient ||
+      getSessionIncarnationId(recipient) !== target.incarnationId
+    )
+      return;
+    assertPersistentStoreOwnerIsActive(owner, "Local PR CI completion");
+    const receipt = await queue.enqueueLocalPrCiCompletion(target, completion, {
+      provider: recipient.provider,
+      workspacePath: recipient.workspacePath,
+      executionOptions: captureSessionExecutionOptions(recipient),
+      targetSnapshot: captureSessionTurnQueueDisplay(recipient),
+    });
+    assertPersistentStoreOwnerIsActive(owner, "Local PR CI completion");
+    requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
+  },
   mergeWorktreeDirectory: path.join(
     app.getPath("userData"),
     "local-pr-worktrees",
   ),
-  getActiveOwner: getLocalPrStorageOwner,
+  /** 受付停止中でも、受理済みの実行は同じストア世代に結果を保存できる。 */
+  getActiveOwner: () => mainStoreContext.activePersistentStoreOwner,
   getStore: getLocalPrStore,
   /** 保存された投稿者だけを参照し、宛先やWorkspaceから名前を推定しない。 */
   readCommentAuthorTitle: readLocalPrCommentAuthorTitle,
@@ -1297,7 +1324,15 @@ async function readLocalPrCommentAuthorTitle(
 const localPrApplication = new LocalPrApplication<LocalPrRepository>({
   readParticipant: readLocalPrSessionParticipant,
   /** 解決済みリポジトリと操作主体を Local PR の保存処理に渡す。 */
-  core: (repository, actor, origin, operation, input, sessionTurnId) =>
+  core: (
+    repository,
+    actor,
+    origin,
+    operation,
+    input,
+    sessionTurnId,
+    assertCurrent,
+  ) =>
     localPrCore.execute(
       repository,
       actor,
@@ -1305,6 +1340,7 @@ const localPrApplication = new LocalPrApplication<LocalPrRepository>({
       operation,
       input,
       sessionTurnId,
+      assertCurrent,
     ),
   /** 保存された PR の作成者・投稿者・配送先から既存の Session Window を開く。 */
   openDiscussionTarget: (target, assertCurrent) =>
@@ -6896,7 +6932,11 @@ function requireAppLifecycleService(): AppLifecycleService {
           }
         },
         stopAgentRuntime: stopAgentRuntimeApiBestEffort,
-        closePersistentStores,
+        /** 実行を中断として保存してから SQLite Worker を閉じる。 */
+        closePersistentStores: async () => {
+          await localPrCore.stopCiForQuit();
+          await closePersistentStores();
+        },
         invalidateAllProviderSessionThreads,
         /** アプリの終了処理でエージェントツールのバインディングをすべて失効させる。 */
         revokeAllAgentRuntimeBindings: () =>

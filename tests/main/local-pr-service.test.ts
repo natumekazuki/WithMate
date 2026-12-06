@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import type {
   LocalPrInput,
   LocalPrOperation,
@@ -24,6 +25,11 @@ import {
   getSessionIncarnationId,
 } from "../../src-shared/session/session-state.js";
 import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
+import type { LocalPrCiCompletion } from "../../src-shared/local-pr/local-pr-ci-contract.js";
+import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
+import { composeProviderInput } from "../../src-electron/providers/provider-prompt.js";
+import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
 import {
   openLocalPrDiscussionWindow,
   readLocalPrParticipant,
@@ -44,6 +50,427 @@ const actor = {
   incarnationId: "generation",
 } as const;
 const gitNullDevice = process.platform === "win32" ? "NUL" : "/dev/null";
+
+/** 許可の変更は GUI だけに開き、許可済みの実行を保存済み head と版から取り直せる。 */
+test("host CI only accepts GUI repository permission and runs the submitted tree", async (t) => {
+  const f = await fixture(t, {
+    /** 本番と同じ保存キューから、PR 作成元の通常 Turn を起こす。 */
+    notifyCiCompletion: async (target, completion) => {
+      const receipt = await f.stores.queue.enqueueLocalPrCiCompletion(
+        target,
+        completion,
+        {
+          provider: session.provider,
+          workspacePath: session.workspacePath,
+          executionOptions: captureSessionExecutionOptions(session),
+          targetSnapshot: captureSessionTurnQueueDisplay(session),
+        },
+      );
+      queue.acceptCommittedReceipt(receipt);
+    },
+  });
+  const { target: creator, session } = await startChatTurn(f);
+  let creatorBusy = true;
+  const dispatched: string[] = [];
+  const queue = new SessionTurnQueueService({
+    store: f.stores.queue,
+    /** CI が完了した瞬間には、作成元の通常 Turn がまだ動作している。 */
+    isRunInFlight: () => creatorBusy,
+    /** 通常の開始だけが、宛先・入力・来歴を持って Provider の境界に進む。 */
+    dispatch: async (receipt, onStarted) => {
+      assert.equal(receipt.sessionId, creator.sessionId);
+      assert.equal(receipt.incarnationId, creator.incarnationId);
+      assert.equal(receipt.inputTurnId, null);
+      assert.ok(receipt.dispatched);
+      const { request, origin, attachments } = receipt.dispatched;
+      assert.deepEqual(attachments, []);
+      dispatched.push(
+        composeProviderInput(request.userMessage, {
+          origin: origin ?? null,
+          originalChanged: false,
+        }),
+      );
+      await onStarted({ turnId: "42", userMessageSeq: 1 });
+      return { state: "completed" };
+    },
+    /** 自動の追加入力経路へ流れた場合は検出する。 */
+    getCoordinationInputTurnId: async () => {
+      assert.fail("CI results must not use Steer");
+    },
+  });
+  const pr = value<"pr_create">(
+    await f.service.execute(f.repository, creator, "agent", "pr_create", {
+      title: "Review fixture",
+      targetBranch: "refs/heads/main",
+      headCommit: f.head,
+      notifyOnCiCompletion: true,
+    }),
+  );
+  const config = path.join(f.source, ".withmate", "ci.yml");
+  await mkdir(path.dirname(config));
+  await writeFile(config, "commands:\n  - node check.cjs\n");
+  const script = path.join(f.source, "check.cjs");
+  await writeFile(script, "console.log('pinned check\\n猫😀tail');\n");
+  git(f.source, "add", ".");
+  git(f.source, "commit", "-qm", "checks");
+  const headCommit = git(f.source, "rev-parse", "HEAD");
+  value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit,
+    }),
+  );
+  await writeFile(script, "console.log('working copy');\n");
+  await writeFile(config, "uncommitted invalid yaml\n");
+  git(f.root, "sparse-checkout", "set", "--no-cone", "/base.txt");
+  const target = { prId: pr.id, version: 2 };
+  const permission = { prId: pr.id, allowed: true };
+  rejected(await f.execute("pr_ci_run", target), "CI_NOT_ALLOWED");
+  rejected(await f.execute("pr_ci_set_permission", permission), "GUI_REQUIRED");
+  value<"pr_ci_set_permission">(
+    await f.execute("pr_ci_set_permission", permission, "gui"),
+  );
+  const accepted = value<"pr_ci_run">(
+    await f.service.execute(null, { kind: "user" }, "gui", "pr_ci_run", target),
+  );
+  assert.equal(accepted.state, "running");
+  assert.equal(accepted.headCommit, headCommit);
+  const otherPage = value<"pr_ci_status">(
+    await f.execute(
+      "pr_ci_status",
+      { ...target, offset: 20, runId: accepted.id },
+      "gui",
+    ),
+  );
+  assert.deepEqual(otherPage.runs, []);
+  assert.equal(otherPage.activeRun?.id, accepted.id);
+  assert.equal(otherPage.selectedRun?.id, accepted.id);
+  assert.equal(otherPage.latestRun?.id, accepted.id);
+  f.setMaintenance(true);
+  queue.beginShutdown();
+  rejected(await f.execute("pr_ci_run", target), "STORAGE_UNAVAILABLE");
+  const run = await waitForCi(f, target, true);
+  assert.equal(
+    run.state,
+    "succeeded",
+    run.error ?? "Expected the submitted check to complete",
+  );
+  assert.equal(run.exitCode, 0);
+  await f.service.stopCiForQuit();
+  assert.deepEqual(f.ciNotifications, [
+    {
+      target: creator,
+      completion: { ...target, runId: run.id, state: "succeeded" },
+      savedState: "succeeded",
+    },
+  ]);
+  await queue.waitForPending();
+  assert.equal(dispatched.length, 0);
+  const queued = await f.stores.queue.getReceipt(creator, run.id);
+  assert.equal(queued?.state, "queued");
+  assert.equal(queued?.captured.origin?.kind, "local-pr-ci");
+  creatorBusy = false;
+  f.setMaintenance(false);
+  queue.resume();
+  await queue.waitForPending();
+  const delivered = await f.stores.queue.getReceipt(creator, run.id);
+  assert.equal(delivered?.state, "completed");
+  assert.equal(delivered?.turnId, "42");
+  assert.equal(dispatched.length, 1);
+  assert.match(dispatched[0], /Sender: WithMate CI/u);
+  assert.equal(
+    dispatched[0].split("\n").at(-1),
+    `WithMate CI: ${JSON.stringify({ ...target, runId: run.id, state: "succeeded" })}`,
+  );
+  await queue.close();
+  assert.equal(
+    await readFile(script, "utf8"),
+    "console.log('working copy');\n",
+  );
+  assert.equal(await readFile(config, "utf8"), "uncommitted invalid yaml\n");
+  assert.equal(git(f.root, "sparse-checkout", "list"), "/base.txt");
+  await f.restart();
+  assert.deepEqual(
+    value<"pr_ci_status">(await f.execute("pr_ci_status", target)).runs,
+    [run],
+  );
+  assert.deepEqual(
+    value<"pr_ci_status">(
+      await f.execute("pr_ci_status", { ...target, version: 1 }),
+    ).runs,
+    [],
+  );
+  const log = { ...target, runId: run.id };
+  const first = value<"pr_ci_log">(
+    await f.execute("pr_ci_log", { ...log, offset: 0, limit: 6 }),
+  );
+  const second = value<"pr_ci_log">(
+    await f.execute("pr_ci_log", { ...log, offset: first.nextOffset }),
+  );
+  assert.equal(first.hasMore, true);
+  assert.equal(second.hasMore, false);
+  assert.equal((first.text + second.text).trim(), "pinned check\n猫😀tail");
+  const tail = value<"pr_ci_log">(
+    await f.execute(
+      "pr_ci_log",
+      { ...log, offset: 0, beforeOffset: null, limit: 7 },
+      "gui",
+    ),
+  );
+  assert.equal(tail.text, "tail\n");
+  assert.equal(tail.nextOffset, second.nextOffset);
+  const earlier = value<"pr_ci_log">(
+    await f.execute(
+      "pr_ci_log",
+      { ...log, offset: 0, beforeOffset: tail.startOffset! },
+      "gui",
+    ),
+  );
+  assert.equal(earlier.nextOffset, tail.startOffset);
+  assert.equal(earlier.text + tail.text, first.text + second.text);
+  rejected(
+    await f.execute("pr_ci_log", { ...log, version: 1, offset: 0 }),
+    "CI_RUN_NOT_FOUND",
+  );
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).approval,
+    null,
+  );
+});
+
+/** 実際の停止要求が通常の子を止め、解除後は新しい実行だけを拒否する。 */
+test("host CI persists cancellation only after the job tree has stopped", async (t) => {
+  const f = await fixture(t);
+  const pr = await f.create();
+  const config = path.join(f.source, ".withmate", "ci.yml");
+  await mkdir(path.dirname(config));
+  await writeFile(config, "commands:\n  - node wait.cjs\n");
+  await writeFile(
+    path.join(f.source, "wait.cjs"),
+    [
+      "const { spawn } = require('node:child_process');",
+      "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);",
+      "console.log('child=' + child.pid);",
+    ].join("\n"),
+  );
+  git(f.source, "add", ".");
+  git(f.source, "commit", "-qm", "long check");
+  const headCommit = git(f.source, "rev-parse", "HEAD");
+  value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit,
+    }),
+  );
+  const target = { prId: pr.id, version: 2 };
+  value<"pr_ci_set_permission">(
+    await f.execute(
+      "pr_ci_set_permission",
+      { prId: pr.id, allowed: true },
+      "gui",
+    ),
+  );
+  const accepted = value<"pr_ci_run">(await f.execute("pr_ci_run", target));
+  const log = { ...target, runId: accepted.id, offset: 0 };
+  let child: number | undefined;
+  for (let attempt = 0; attempt < 100 && !child; attempt++) {
+    const { text } = value<"pr_ci_log">(await f.execute("pr_ci_log", log));
+    child = Number(/child=(\d+)/u.exec(text)?.[1]);
+    if (!child) await delay(50);
+  }
+  assert.ok(child, "The CI shell did not start a child process");
+  value<"pr_ci_set_permission">(
+    await f.execute(
+      "pr_ci_set_permission",
+      { prId: pr.id, allowed: false },
+      "gui",
+    ),
+  );
+  rejected(await f.execute("pr_ci_run", target), "CI_NOT_ALLOWED");
+  assert.equal(
+    value<"pr_ci_cancel">(
+      await f.execute("pr_ci_cancel", { ...target, runId: accepted.id }),
+    ).state,
+    "stopping",
+  );
+  assert.equal((await waitForCi(f, target)).state, "canceled");
+  assert.throws(() => process.kill(child, 0), { code: "ESRCH" });
+  const saved = value<"pr_ci_log">(await f.execute("pr_ci_log", log));
+  assert.match(saved.text, /child=\d+/u);
+  await f.service.stopCiForQuit();
+  assert.deepEqual(f.ciNotifications, []);
+});
+
+/** チェックアウトを止めても、停止した CI の初期化ロックだけを Git で取り外す。 */
+test("host CI removes only the interrupted checkout's initializing worktree", async (t) => {
+  const f = await fixture(t);
+  const pr = await f.create();
+  const parent = path.dirname(f.root);
+  const other = path.join(parent, "unrelated");
+  git(f.root, "worktree", "add", "--lock", "--detach", other, "HEAD");
+  const marker = path.join(parent, "checkout-ready");
+  await mkdir(path.join(f.source, ".withmate"));
+  await writeFile(
+    path.join(f.source, ".withmate", "ci.yml"),
+    "commands:\n  - echo ready\n",
+  );
+  await writeFile(
+    path.join(f.source, ".gitattributes"),
+    "checkout.txt filter=ci-fixture\n",
+  );
+  await writeFile(path.join(f.source, "checkout.txt"), "check\n");
+  git(f.source, "add", ".");
+  git(f.source, "commit", "-qm", "gate during checkout");
+  git(
+    f.root,
+    "config",
+    "filter.ci-fixture.smudge",
+    `node -e "require('fs').writeFileSync(process.argv[1], 'ready'); setInterval(() => {}, 1000)" "${marker.replaceAll("\\", "/")}"`,
+  );
+  const target = { prId: pr.id, version: 2 };
+  value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+    }),
+  );
+  value<"pr_ci_set_permission">(
+    await f.execute(
+      "pr_ci_set_permission",
+      { prId: pr.id, allowed: true },
+      "gui",
+    ),
+  );
+  const run = value<"pr_ci_run">(await f.execute("pr_ci_run", target));
+  let ready = false;
+  for (let i = 0; i < 100 && !ready; i++) {
+    ready = (await readFile(marker, "utf8").catch(() => "")) === "ready";
+    if (!ready) await delay(50);
+  }
+  assert.ok(ready, "The checkout has not reached the smudge filter");
+  const entries = git(f.root, "worktree", "list", "--porcelain");
+  assert.match(entries, new RegExp(run.id, "u"));
+  assert.match(entries, /locked initializing/u);
+  value<"pr_ci_cancel">(
+    await f.execute("pr_ci_cancel", { ...target, runId: run.id }),
+  );
+  const canceled = await waitForCi(f, target);
+  assert.equal(
+    canceled.state,
+    "canceled",
+    canceled.error ?? "Expected cancellation during checkout",
+  );
+  assert.equal(canceled.error, null);
+  const remaining = git(f.root, "worktree", "list", "--porcelain");
+  assert.doesNotMatch(remaining, new RegExp(run.id, "u"));
+  assert.match(remaining, /unrelated[\s\S]+locked/u);
+});
+
+/** コマンド失敗・時間切れ・ログ保存失敗を、成功や後続コマンドの実行にすり替えない。 */
+test("host CI records command failures, timeout, and unavailable log storage", async (t) => {
+  const f = await fixture(t);
+  const pr = await f.create();
+  const config = path.join(f.source, ".withmate", "ci.yml");
+  const script = path.join(f.source, "process.cjs");
+  const logs = path.join(path.dirname(f.root), "ci", "logs");
+  await mkdir(path.dirname(config));
+  await writeFile(
+    config,
+    [
+      "commands:",
+      "  - node process.cjs",
+      '  - node -e "console.log(123456789)"',
+    ].join("\n"),
+  );
+  await writeFile(
+    script,
+    "console.error('failed check'); process.exitCode = 7;\n",
+  );
+  git(f.source, "add", ".");
+  git(f.source, "commit", "-qm", "failing check");
+  value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+    }),
+  );
+  const failedTarget = { prId: pr.id, version: 2 };
+  value<"pr_ci_set_permission">(
+    await f.execute(
+      "pr_ci_set_permission",
+      { prId: pr.id, allowed: true },
+      "gui",
+    ),
+  );
+  value<"pr_ci_run">(await f.execute("pr_ci_run", failedTarget));
+  const failed = await waitForCi(f, failedTarget);
+  assert.equal(failed.state, "failed");
+  assert.equal(failed.exitCode, 7);
+  assert.equal(
+    value<"pr_ci_log">(
+      await f.execute("pr_ci_log", {
+        ...failedTarget,
+        runId: failed.id,
+        offset: 0,
+      }),
+    ).text.trim(),
+    "failed check",
+  );
+
+  await writeFile(
+    config,
+    "timeoutSeconds: 2\ncommands:\n  - node process.cjs\n",
+  );
+  await writeFile(
+    script,
+    "console.log('still running'); setInterval(() => {}, 1000);\n",
+  );
+  git(f.source, "commit", "-qam", "timed check");
+  value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+    }),
+  );
+  const nextTarget = { prId: pr.id, version: 3 };
+  const first = value<"pr_ci_run">(await f.execute("pr_ci_run", nextTarget));
+  assert.equal((await waitForCi(f, nextTarget)).state, "timed_out");
+  await rename(logs, logs + "-saved");
+  await writeFile(logs, "occupied");
+  const retry = value<"pr_ci_run">(await f.execute("pr_ci_run", nextTarget));
+  assert.notEqual(retry.id, first.id);
+  const withoutLog = await waitForCi(f, nextTarget);
+  assert.equal(withoutLog.state, "failed");
+  assert.ok(withoutLog.error);
+});
+
+/** 保存された終端を観測するまで、実プロセスの結果を推測しない。 */
+async function waitForCi(
+  f: Awaited<ReturnType<typeof fixture>>,
+  target: LocalPrInput<"pr_ci_status">,
+  readDuringMaintenance = false,
+) {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const runs = readDuringMaintenance
+      ? await f.stores.localPr.readCiRuns(
+          f.repository.repositoryId,
+          target.prId,
+          target.version,
+          0,
+          1,
+        )
+      : value<"pr_ci_status">(await f.execute("pr_ci_status", target)).runs;
+    if (runs[0] && !["running", "stopping"].includes(runs[0].state))
+      return runs[0];
+    await delay(50);
+  }
+  assert.fail("CI did not reach a terminal state");
+}
 
 /** 指定された fixture の内部だけで Git を実行し、ローカルの署名なしコミットを使う。 */
 function git(root: string, ...args: string[]): string {
@@ -87,15 +514,24 @@ function rejected(
 /** 使い捨てのデータで Git、リンクされたソース worktree、実際のストレージ Worker を用意する。 */
 async function fixture(
   t: TestContext,
-  options: { conflict?: boolean; detachedTarget?: boolean } = {},
+  options: {
+    conflict?: boolean;
+    detachedTarget?: boolean;
+    notifyCiCompletion?: (
+      target: SessionTarget,
+      completion: LocalPrCiCompletion,
+    ) => Promise<void>;
+  } = {},
 ) {
   const folder = await mkdtemp(path.join(tmpdir(), "withmate-pr-"));
   const root = path.join(folder, "repo");
   const source = path.join(folder, "source");
   await mkdir(root);
   let worker: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
+  let activeService: LocalPrService | undefined;
   /** 一時リポジトリを削除する前に、実 SQLite を所有する Worker を閉じる。 */
   t.after(async () => {
+    await activeService?.stopCiForQuit();
     await worker?.client.close();
     await rm(folder, {
       recursive: true,
@@ -144,10 +580,16 @@ async function fixture(
   const repository = await resolveLocalPrRepository(source);
   const changed: string[] = [];
   const changeEvents: LocalPrChangeEvent[] = [];
+  const ciNotifications: Array<{
+    target: SessionTarget;
+    completion: LocalPrCiCompletion;
+    savedState: string | undefined;
+  }> = [];
   const dbPath = path.join(folder, APP_DATABASE_V6_FILENAME);
   let overrideSave:
     | ((save: LocalPrStore["saveLocalPr"]) => LocalPrStore["saveLocalPr"])
     | undefined;
+  let maintenance = false;
   /** 一時 DB で同じ世代の Session が見つかった場合だけ名前を返す。 */
   const readCommentAuthorTitle = async (author: SessionTarget) => {
     const session = await worker?.stores.session.getSession(author.sessionId);
@@ -156,11 +598,13 @@ async function fixture(
       : null;
   };
   const service = new LocalPrService({
+    ciDirectory: path.join(folder, "ci"),
     mergeWorktreeDirectory: path.join(folder, "merge-worktrees"),
     /** 再起動後もその時点の Worker を現在の実行所有者として返す。 */
     getActiveOwner: () => worker ?? null,
     /** 実ストアを既定とし、障害を再現するケースでは差し替えを許す。 */
     getStore: () => {
+      if (maintenance) return null;
       const store = worker?.stores.localPr;
       if (!store) return null;
       if (!overrideSave) return store;
@@ -169,16 +613,34 @@ async function fixture(
         readLocalPr: store.readLocalPr,
         createLocalPr: store.createLocalPr,
         readLocalPrChatLinks: store.readLocalPrChatLinks,
+        readCiPermission: store.readCiPermission,
+        setCiPermission: store.setCiPermission,
+        readCiRuns: store.readCiRuns,
+        saveCiRun: store.saveCiRun,
         saveLocalPr: overrideSave(store.saveLocalPr),
       };
     },
     readCommentAuthorTitle,
+    /** 通知時点に実ストアの終端を読み返し、配送に渡る値を記録する。 */
+    notifyCiCompletion: async (target, completion) => {
+      const saved = await worker!.stores.localPr.readCiRuns(
+        repository.repositoryId,
+        completion.prId,
+        completion.version,
+        0,
+        1,
+        completion.runId,
+      );
+      ciNotifications.push({ target, completion, savedState: saved[0]?.state });
+      await options.notifyCiCompletion?.(target, completion);
+    },
     /** 変更通知が届いたリポジトリの識別子を保存する。 */
     onChanged: (id, event) => {
       changed.push(id);
       changeEvents.push(event);
     },
   });
+  activeService = service;
   /** 同じ一時 DB を新しい Worker で開き、永続化を再起動越しに確認できるようにする。 */
   const restart = async () => {
     await worker?.client.close();
@@ -204,6 +666,11 @@ async function fixture(
       }),
     );
   return {
+    ciNotifications,
+    /** 同じ Worker を維持したまま、保守中の新規受付だけを止める。 */
+    setMaintenance: (value: boolean) => {
+      maintenance = value;
+    },
     root,
     source,
     base,
@@ -270,7 +737,7 @@ async function startChatTurn(f: Awaited<ReturnType<typeof fixture>>) {
     threadId: "",
     errorMessage: "",
   });
-  return { target, turn };
+  return { target, turn, session };
 }
 
 // @test-value v2

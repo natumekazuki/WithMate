@@ -117,6 +117,7 @@ function SessionTurnQueueControls({
   const editing = editor?.edits[receipt.sessionId];
   const editableInput =
     !receipt.captured.coordination &&
+    receipt.captured.origin?.kind !== "local-pr-ci" &&
     !isManagedSubagentDelivery(receipt.captured.origin);
   const statusRef = useRef<HTMLDivElement>(null);
   const moveFocus = useRef<HTMLButtonElement | null>(null);

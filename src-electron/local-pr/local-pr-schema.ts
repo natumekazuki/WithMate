@@ -46,4 +46,20 @@ export const CREATE_LOCAL_PR_SCHEMA_SQL = `
   ) STRICT;
   CREATE INDEX IF NOT EXISTS idx_local_pr_chat_links_v7_source
     ON local_pr_chat_links_v7(session_id, incarnation_id, turn_id);
+  CREATE TABLE IF NOT EXISTS local_pr_ci_permissions (
+    repository_id TEXT PRIMARY KEY
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS local_pr_ci_runs (
+    repository_id TEXT NOT NULL,
+    pr_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    id TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    run_json TEXT NOT NULL CHECK(json_valid(run_json)),
+    PRIMARY KEY (repository_id, pr_id, version, id),
+    FOREIGN KEY (repository_id, pr_id, version)
+      REFERENCES local_pr_versions_v7(repository_id, pr_id, version) ON DELETE CASCADE
+  ) STRICT;
+  CREATE INDEX IF NOT EXISTS idx_local_pr_ci_runs_history
+    ON local_pr_ci_runs(repository_id, pr_id, version, started_at DESC, id);
 `;
