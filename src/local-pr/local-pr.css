@@ -411,6 +411,10 @@
   align-items: center;
 }
 
+.local-pr-ci-run {
+  justify-self: end;
+}
+
 .local-pr-ci-meta {
   gap: 6px 16px;
   color: var(--muted);
@@ -545,7 +549,7 @@
 .local-pr-description-editor > button {
   margin-top: 6px;
 }
-.local-pr-description-dialog {
+.local-pr-dialog {
   width: min(42rem, calc(100% - 2rem));
   max-height: calc(100% - 2rem);
   padding: 16px;
@@ -554,15 +558,28 @@
   background: var(--surface-deep);
   color: var(--ink);
 }
-.local-pr-description-dialog::backdrop {
+.local-pr-dialog::backdrop {
   background: rgb(0 0 0 / 55%);
 }
-.local-pr-description-dialog h3 {
+.local-pr-dialog h3 {
   margin-block: 0 12px;
 }
-.local-pr-description-dialog .local-pr-actions {
+.local-pr-dialog .local-pr-actions {
   justify-content: flex-end;
   margin-top: 12px;
+}
+.local-pr-ci-permissions-dialog {
+  width: min(26rem, calc(100% - 2rem));
+  overflow-wrap: anywhere;
+}
+.local-pr-ci-permissions-dialog > p {
+  margin-block: 8px 12px;
+}
+.local-pr-ci-permissions-dialog > label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
 }
 .local-pr-draft {
   margin-top: 16px;

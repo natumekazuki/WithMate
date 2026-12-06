@@ -653,6 +653,11 @@ export default function LocalPrWindowApp({
                     run={run}
                     busy={busy || detail.loading || !!detail.error}
                     detailFailed={!!detail.error}
+                    repositoryName={
+                      repositoryLabels.get(pr.repositoryId) ??
+                      repositoryParts(pr.repositoryId).name
+                    }
+                    failure={failure}
                     onSelectVersion={(selectedVersion) => {
                       setAnchorComment(null);
                       setVersion(selectedVersion);
@@ -851,21 +856,7 @@ function CiPanel({
       <ReadState state={status} retry={refresh} loadingLabel="Loading CI" />
       {data && (
         <>
-          <div className="local-pr-ci-actions">
-            <label>
-              <input
-                type="checkbox"
-                checked={data.allowed}
-                disabled={disabled}
-                onChange={(event) =>
-                  void run("pr_ci_set_permission", {
-                    prId,
-                    allowed: event.currentTarget.checked,
-                  })
-                }
-              />
-              Run CI with Your OS Permissions
-            </label>
+          <div className="local-pr-ci-run">
             {active ? (
               <ActionButton
                 disabled={busy || active.state === "stopping"}
@@ -1786,6 +1777,8 @@ function ReviewControls({
   run,
   busy,
   detailFailed,
+  repositoryName,
+  failure,
   onSelectVersion,
   onResubmit,
 }: {
@@ -1798,11 +1791,14 @@ function ReviewControls({
   run: Run;
   busy: boolean;
   detailFailed: boolean;
+  repositoryName: string;
+  failure: Failure | null;
   onSelectVersion: (version: number) => void;
   onResubmit: (input: LocalPrInput<"pr_submit">) => void;
 }) {
   const open = pr.state === "open";
   const [confirmClose, setConfirmClose] = useState(false);
+  const [editingCiPermissions, setEditingCiPermissions] = useState(false);
   const confirmationButton = useRef<HTMLButtonElement>(null);
   const triggerButton = useRef<HTMLButtonElement | null>(null);
   const detailsToggle = useRef<HTMLElement>(null);
@@ -2025,33 +2021,45 @@ function ReviewControls({
         <summary
           ref={detailsToggle}
           className="local-pr-icon-control"
-          aria-label={open ? "More Actions" : "Submission Details"}
-          title={open ? "More Actions" : "Submission Details"}
+          aria-label="More Actions"
+          title="More Actions"
         >
           <LocalPrIcon name="more" />
         </summary>
         <div className="local-pr-review-details-content">
-          {open && (
-            <div className="local-pr-actions">
-              <ActionButton
-                disabled={busy || !isApproved || !approvalTarget}
-                onAction={() =>
-                  approvalTarget ? run("revoke", approvalTarget) : undefined
-                }
-              >
-                Revoke Approval
-              </ActionButton>
-              <button
-                disabled={busy}
-                onClick={(event) => {
-                  triggerButton.current = event.currentTarget;
-                  setConfirmClose(true);
-                }}
-              >
-                Close PR
-              </button>
-            </div>
-          )}
+          <div className="local-pr-actions">
+            {open && (
+              <>
+                <ActionButton
+                  disabled={busy || !isApproved || !approvalTarget}
+                  onAction={() =>
+                    approvalTarget ? run("revoke", approvalTarget) : undefined
+                  }
+                >
+                  Revoke Approval
+                </ActionButton>
+                <button
+                  disabled={busy}
+                  onClick={(event) => {
+                    triggerButton.current = event.currentTarget;
+                    setConfirmClose(true);
+                  }}
+                >
+                  Close PR
+                </button>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={(event) => {
+                const menu = event.currentTarget.closest("details");
+                if (menu) menu.open = false;
+                setEditingCiPermissions(true);
+              }}
+            >
+              Repository CI Permissions…
+            </button>
+          </div>
           {open && confirmClose && (
             <div
               className="local-pr-confirm"
@@ -2111,7 +2119,106 @@ function ReviewControls({
           </dl>
         </div>
       </details>
+      {editingCiPermissions && (
+        <CiPermissionsDialog
+          api={api}
+          prId={pr.id}
+          version={pr.latestVersion}
+          repositoryName={repositoryName}
+          run={run}
+          busy={busy}
+          failure={failure}
+          onClose={() => {
+            setEditingCiPermissions(false);
+            detailsToggle.current?.focus();
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/** リポジトリのCI許可を読み取り、既存の許可操作で切り替える。 */
+function CiPermissionsDialog({
+  api,
+  prId,
+  version,
+  repositoryName,
+  run,
+  busy,
+  failure,
+  onClose,
+}: {
+  api: LocalPrWindowApi;
+  prId: string;
+  version: number;
+  repositoryName: string;
+  run: Run;
+  busy: boolean;
+  failure: Failure | null;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [revision, setRevision] = useState(0);
+  const [attempted, setAttempted] = useState(false);
+  const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  useEffect(() => api.subscribeCiChanged(refresh), [api, refresh]);
+  const load = useCallback(
+    () => api.execute("pr_ci_status", { prId, version }),
+    [api, prId, version],
+  );
+  const status = useRead("ci-permissions", load, revision);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (element && !element.open) element.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={dialog}
+      className="local-pr-dialog local-pr-ci-permissions-dialog"
+      aria-labelledby="local-pr-ci-permissions-title"
+      aria-describedby="local-pr-ci-permissions-scope"
+      onClose={onClose}
+    >
+      <h3 id="local-pr-ci-permissions-title">Repository CI Permissions</h3>
+      <strong>{repositoryName}</strong>
+      <p id="local-pr-ci-permissions-scope">
+        This permission applies to all PRs in this repository and lets agents
+        run CI with your OS permissions until you turn it off.
+      </p>
+      <ReadState
+        state={status}
+        retry={refresh}
+        loadingLabel="Loading Repository CI Permissions"
+      />
+      {status.data && (
+        <label>
+          <input
+            type="checkbox"
+            checked={status.data.allowed}
+            disabled={busy || status.loading || !!status.error}
+            onChange={(event) => {
+              setAttempted(true);
+              void run("pr_ci_set_permission", {
+                prId,
+                allowed: event.currentTarget.checked,
+              });
+            }}
+          />
+          Run CI with Your OS Permissions
+        </label>
+      )}
+      {attempted && failure && (
+        <p className="local-pr-warning" role="alert">
+          {failure.message}
+        </p>
+      )}
+      <div className="local-pr-actions">
+        <button type="button" onClick={() => dialog.current?.close()}>
+          Close
+        </button>
+      </div>
+    </dialog>
   );
 }
 
@@ -2151,7 +2258,7 @@ function DescriptionDialog({
   return (
     <dialog
       ref={dialog}
-      className="local-pr-description-dialog"
+      className="local-pr-dialog"
       aria-labelledby="local-pr-description-dialog-title"
       onClose={onClose}
       onCancel={(event) => {
