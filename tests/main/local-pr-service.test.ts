@@ -110,7 +110,7 @@ test("host CI only accepts GUI repository permission and runs the submitted tree
   await mkdir(path.dirname(config));
   await writeFile(config, "commands:\n  - node check.cjs\n");
   const script = path.join(f.source, "check.cjs");
-  await writeFile(script, "console.log('pinned check');\n");
+  await writeFile(script, "console.log('pinned check\\n猫😀tail');\n");
   git(f.source, "add", ".");
   git(f.source, "commit", "-qm", "checks");
   const headCommit = git(f.source, "rev-parse", "HEAD");
@@ -146,6 +146,7 @@ test("host CI only accepts GUI repository permission and runs the submitted tree
   assert.deepEqual(otherPage.runs, []);
   assert.equal(otherPage.activeRun?.id, accepted.id);
   assert.equal(otherPage.selectedRun?.id, accepted.id);
+  assert.equal(otherPage.latestRun?.id, accepted.id);
   f.setMaintenance(true);
   queue.beginShutdown();
   rejected(await f.execute("pr_ci_run", target), "STORAGE_UNAVAILABLE");
@@ -209,7 +210,25 @@ test("host CI only accepts GUI repository permission and runs the submitted tree
   );
   assert.equal(first.hasMore, true);
   assert.equal(second.hasMore, false);
-  assert.equal((first.text + second.text).trim(), "pinned check");
+  assert.equal((first.text + second.text).trim(), "pinned check\n猫😀tail");
+  const tail = value<"pr_ci_log">(
+    await f.execute(
+      "pr_ci_log",
+      { ...log, offset: 0, beforeOffset: null, limit: 7 },
+      "gui",
+    ),
+  );
+  assert.equal(tail.text, "tail\n");
+  assert.equal(tail.nextOffset, second.nextOffset);
+  const earlier = value<"pr_ci_log">(
+    await f.execute(
+      "pr_ci_log",
+      { ...log, offset: 0, beforeOffset: tail.startOffset! },
+      "gui",
+    ),
+  );
+  assert.equal(earlier.nextOffset, tail.startOffset);
+  assert.equal(earlier.text + tail.text, first.text + second.text);
   rejected(
     await f.execute("pr_ci_log", { ...log, version: 1, offset: 0 }),
     "CI_RUN_NOT_FOUND",

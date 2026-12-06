@@ -311,6 +311,9 @@ export const localPrAgentData = {
 export const localPrGuiInput = {
   ...localPrAgentInput,
   pr_ci_status: localPrAgentInput.pr_ci_status.extend({ runId: id.optional() }),
+  pr_ci_log: localPrAgentInput.pr_ci_log.extend({
+    beforeOffset: z.number().int().nonnegative().nullable().optional(),
+  }),
   approve: localPrApprovalTargetSchema,
   revoke: localPrApprovalTargetSchema,
   pr_ci_set_permission: z.strictObject({ ...prId, allowed: z.boolean() }),
@@ -345,6 +348,13 @@ export const localPrGuiData = {
   pr_ci_status: localPrAgentData.pr_ci_status.extend({
     activeRun: localPrCiRunSchema.nullable().optional(),
     selectedRun: localPrCiRunSchema.nullable().optional(),
+    latestRun: localPrCiRunSchema
+      .pick({ id: true, state: true })
+      .nullable()
+      .optional(),
+  }),
+  pr_ci_log: localPrAgentData.pr_ci_log.extend({
+    startOffset: z.number().int().nonnegative().optional(),
   }),
   pr_get: guiLocalPrDetailSchema,
   pr_create: guiLocalPrDetailSchema,

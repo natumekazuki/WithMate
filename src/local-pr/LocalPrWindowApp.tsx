@@ -1,4 +1,5 @@
 import {
+  Fragment,
   lazy,
   Suspense,
   useCallback,
@@ -272,6 +273,10 @@ export default function LocalPrWindowApp({
   const [busy, setBusy] = useState(false);
   const [descriptionEdit, setDescriptionEdit] =
     useState<DescriptionEdit | null>(null);
+  const [ciPermissions, setCiPermissions] = useState<{
+    prId: string;
+    trigger: HTMLElement;
+  } | null>(null);
   const deferredOpen = useRef<string | null>(null);
   const [copyStatus, setCopyStatus] = useState("");
   const listLoad = useCallback(async () => {
@@ -387,6 +392,7 @@ export default function LocalPrWindowApp({
 
   /** PR を開いたときは最新版を選択し、一覧の表示状態は変えない。 */
   const selectPr = useCallback((id: string) => {
+    setCiPermissions(null);
     setCopyStatus("");
     setCreating(false);
     setSelected(id);
@@ -653,11 +659,9 @@ export default function LocalPrWindowApp({
                     run={run}
                     busy={busy || detail.loading || !!detail.error}
                     detailFailed={!!detail.error}
-                    repositoryName={
-                      repositoryLabels.get(pr.repositoryId) ??
-                      repositoryParts(pr.repositoryId).name
+                    onOpenCiPermissions={(trigger) =>
+                      setCiPermissions({ prId: pr.id, trigger })
                     }
-                    failure={failure}
                     onSelectVersion={(selectedVersion) => {
                       setAnchorComment(null);
                       setVersion(selectedVersion);
@@ -671,24 +675,43 @@ export default function LocalPrWindowApp({
                     }
                   />
                 </header>
-                <nav
-                  className="local-pr-tabs session-file-preview-segmented"
-                  aria-label="PR Sections"
-                >
-                  {(Object.keys(sectionLabels) as Tab[]).map((name) => (
-                    <button
-                      key={name}
-                      className={tab === name ? "is-active" : undefined}
-                      aria-current={tab === name ? "page" : undefined}
-                      onClick={() => {
-                        if (name !== tab) setAnchorComment(null);
-                        setTab(name);
-                      }}
-                    >
-                      {sectionLabels[name]}
-                    </button>
-                  ))}
-                </nav>
+                <PrSections
+                  key={`${pr.id}:${currentVersion.version}`}
+                  api={api}
+                  prId={pr.id}
+                  version={currentVersion.version}
+                  tab={tab}
+                  onTabChange={(name) => {
+                    if (name !== tab) setAnchorComment(null);
+                    setTab(name);
+                  }}
+                  reloadRevision={contentRevision}
+                  run={run}
+                  busy={busy}
+                  onOpenPermissions={(trigger) =>
+                    setCiPermissions({ prId: pr.id, trigger })
+                  }
+                />
+                {ciPermissions?.prId === pr.id && (
+                  <CiPermissionsDialog
+                    api={api}
+                    prId={pr.id}
+                    version={pr.latestVersion}
+                    repositoryName={
+                      repositoryLabels.get(pr.repositoryId) ??
+                      repositoryParts(pr.repositoryId).name
+                    }
+                    run={run}
+                    busy={busy}
+                    failure={failure}
+                    onClose={() => {
+                      setCiPermissions(null);
+                      if (ciPermissions.trigger.isConnected)
+                        ciPermissions.trigger.focus();
+                      else document.getElementById("local-pr-ci-tab")?.focus();
+                    }}
+                  />
+                )}
                 {tab === "overview" && (
                   <Overview
                     key={`overview:${pr.id}`}
@@ -770,17 +793,6 @@ export default function LocalPrWindowApp({
                     }
                   />
                 )}
-                {tab === "ci" && (
-                  <CiPanel
-                    key={`${pr.id}:${currentVersion.version}`}
-                    api={api}
-                    prId={pr.id}
-                    version={currentVersion.version}
-                    reloadRevision={contentRevision}
-                    run={run}
-                    busy={busy}
-                  />
-                )}
               </>
             )}
           </>
@@ -805,28 +817,96 @@ export default function LocalPrWindowApp({
   );
 }
 
-/** CI の表示は専用タブにまとめ、レビューや差分の表示面積は変更しない。 */
-function CiPanel({
+const ciTime = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+const ciClock = new Intl.DateTimeFormat("en", {
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+  hourCycle: "h23",
+});
+const byteFormat = new Intl.NumberFormat("en");
+const ciBlankStates = {
+  valid: "Not Run",
+  unconfigured: "Not Configured",
+  invalid: "Invalid Definition",
+  unavailable: "Definition Unavailable",
+} as const;
+
+/** 実行にかかった時間を比較しやすい長さで表示する。 */
+function ciDuration(run: LocalPrCiRun, end: number) {
+  const seconds = Math.max(
+    0,
+    Math.floor((end - Date.parse(run.startedAt)) / 1000),
+  );
+  const minutes = Math.floor(seconds / 60);
+  return minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
+}
+
+/** 表示中の実行だけ、実行中の経過時間を更新する。 */
+function CiRunStatus({ run }: { run: LocalPrCiRun }) {
+  const live = run.state === "running" || run.state === "stopping";
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!live) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [live]);
+  return (
+    <div className="local-pr-ci-group local-pr-ci-result">
+      <span className="local-pr-status" data-state={run.state}>
+        {ciStateLabels[run.state]}
+      </span>
+      {run.exitCode !== null && <span>Exit Code {run.exitCode}</span>}
+      {(run.endedAt || live) && (
+        <span>
+          {ciDuration(run, run.endedAt ? Date.parse(run.endedAt) : now)}
+        </span>
+      )}
+      {run.endedAt && (
+        <time
+          dateTime={run.endedAt}
+          title={ciTime.format(new Date(run.endedAt))}
+        >
+          Ended {ciClock.format(new Date(run.endedAt))}
+        </time>
+      )}
+    </div>
+  );
+}
+
+/** 選択した版のCI状態をタブとログ画面で共有する。 */
+function PrSections({
   api,
   prId,
   version,
+  tab,
+  onTabChange,
   reloadRevision,
   run,
   busy,
+  onOpenPermissions,
 }: {
   api: LocalPrWindowApi;
   prId: string;
   version: number;
+  tab: Tab;
+  onTabChange: (tab: Tab) => void;
   reloadRevision: number;
-  run: <T extends LocalPrOperation>(
-    operation: T,
-    input: LocalPrInput<T>,
-  ) => Promise<LocalPrData<T> | null>;
+  run: Run;
   busy: boolean;
+  onOpenPermissions: (trigger: HTMLElement) => void;
 }) {
   const [revision, setRevision] = useState(0);
   const [offset, setOffset] = useState(0);
-  const [selected, setSelected] = useState("");
+  const [selected, setSelected] = useState<LocalPrCiRun>();
+  const selectedId = useRef<string | undefined>(undefined);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => api.subscribeCiChanged(refresh), [api, refresh]);
   const load = useCallback(
@@ -835,153 +915,256 @@ function CiPanel({
         prId,
         version,
         offset,
-        ...(selected ? { runId: selected } : {}),
+        ...(selectedId.current ? { runId: selectedId.current } : {}),
       }),
-    [api, prId, version, offset, selected],
+    [api, prId, version, offset],
   );
   const status = useRead("ci", load, revision + reloadRevision);
   const data = status.data;
-  const current = selected
-    ? (data?.runs.find((item) => item.id === selected) ??
-      (data?.selectedRun?.id === selected ? data.selectedRun : undefined))
-    : data?.runs[0];
   const active = data?.activeRun;
-  const choices =
-    data && current && !data.runs.some(({ id }) => id === current.id)
-      ? [current, ...data.runs]
-      : data?.runs;
+  const latest = data?.latestRun ?? (offset === 0 ? data?.runs[0] : undefined);
+  const current = selected
+    ? (data?.runs.find((item) => item.id === selected.id) ??
+      (data?.selectedRun?.id === selected.id ? data.selectedRun : undefined) ??
+      (active?.id === selected.id ? active : undefined) ??
+      selected)
+    : data?.runs[0];
+  const choices = [...(data?.runs ?? [])];
+  for (const item of [current, active]) {
+    if (item && !choices.some(({ id }) => id === item.id))
+      choices.unshift(item);
+  }
+  const tabState = active?.state ?? latest?.state;
+  const otherActive = active && active.id !== current?.id ? active : undefined;
   const disabled = busy || status.loading || !!status.error;
+  /** 取得済みの実行を選択し、次回の履歴取得でも同じ実行を保持する。 */
+  const select = (item: LocalPrCiRun) => {
+    selectedId.current = item.id;
+    setSelected(item);
+  };
+  /** Stop は表示場所にかかわらず、渡された実行中のIDを対象にする。 */
+  const stop = (item: LocalPrCiRun) => (
+    <ActionButton
+      className="local-pr-primary"
+      disabled={busy || item.state === "stopping"}
+      onAction={() => run("pr_ci_cancel", { prId, version, runId: item.id })}
+    >
+      Stop
+    </ActionButton>
+  );
   return (
-    <div className="local-pr-scroll local-pr-ci">
-      <ReadState state={status} retry={refresh} loadingLabel="Loading CI" />
-      {data && (
-        <>
-          <div className="local-pr-ci-run">
-            {active ? (
-              <ActionButton
-                disabled={busy || active.state === "stopping"}
-                onAction={() =>
-                  run("pr_ci_cancel", { prId, version, runId: active.id })
-                }
-              >
-                Stop
-              </ActionButton>
-            ) : (
-              <ActionButton
-                disabled={
-                  disabled || !data.allowed || data.definition.state !== "valid"
-                }
-                onAction={async () => {
-                  const started = await run("pr_ci_run", { prId, version });
-                  if (started) {
-                    setOffset(0);
-                    setSelected(started.id);
-                  }
-                }}
-              >
-                {offset > 0 || data.runs.length ? "Run Again" : "Run CI"}
-              </ActionButton>
+    <>
+      <nav
+        className="local-pr-tabs session-file-preview-segmented"
+        aria-label="PR Sections"
+      >
+        {(Object.keys(sectionLabels) as Tab[]).map((name) => (
+          <button
+            key={name}
+            id={name === "ci" ? "local-pr-ci-tab" : undefined}
+            className={tab === name ? "is-active" : undefined}
+            aria-current={tab === name ? "page" : undefined}
+            aria-description={
+              name === "ci" && tabState ? ciStateLabels[tabState] : undefined
+            }
+            onClick={() => onTabChange(name)}
+          >
+            {sectionLabels[name]}
+            {name === "ci" && tabState && (
+              <span
+                aria-hidden="true"
+                className="local-pr-status"
+                data-state={tabState}
+                title={ciStateLabels[tabState]}
+              />
             )}
-          </div>
-          <div className="local-pr-ci-meta">
-            <span>
-              Submitted Head{" "}
-              <code title={data.headCommit}>
-                {data.headCommit.slice(0, 12)}
-              </code>
-            </span>
-            {!data.allowed && <span>Not Allowed</span>}
-            {data.definition.state === "unconfigured" && (
-              <span>Not Configured</span>
-            )}
-            {data.definition.state === "invalid" && (
-              <span>Invalid Definition</span>
-            )}
-            {data.definition.state === "unavailable" && (
-              <span>Definition Unavailable</span>
-            )}
-            {data.definition.state === "valid" &&
-              offset === 0 &&
-              data.runs.length === 0 && <span>Not Run</span>}
-          </div>
-          {data.definition.error && <p role="alert">{data.definition.error}</p>}
-          {(data.definition.source !== null || current) && (
-            <details className="local-pr-ci-section">
-              <summary>
-                {current ? "Run Definition" : "Submitted Definition"} ·{" "}
-                <code>.withmate/ci.yml</code>
-              </summary>
-              <pre>{current?.source ?? data.definition.source}</pre>
-            </details>
-          )}
-          {(offset > 0 || data.runs.length > 0) && (
-            <div className="local-pr-ci-actions">
-              <label>
-                Run History
-                <select
-                  value={current?.id ?? ""}
-                  onChange={(event) => setSelected(event.currentTarget.value)}
+          </button>
+        ))}
+      </nav>
+      {tab === "ci" && (
+        <div className="local-pr-ci">
+          <ReadState state={status} retry={refresh} loadingLabel="Loading CI" />
+          {data && (
+            <>
+              <div className="local-pr-ci-bar">
+                <div className="local-pr-ci-group">
+                  {current && <CiRunStatus key={current.id} run={current} />}
+                  {(!current || data.definition.state !== "valid") && (
+                    <span>{ciBlankStates[data.definition.state]}</span>
+                  )}
+                </div>
+                <div className="local-pr-ci-group local-pr-ci-controls">
+                  {choices.length > 0 && (
+                    <div className="local-pr-ci-group local-pr-ci-history">
+                      <select
+                        aria-label="Run History"
+                        value={current?.id ?? ""}
+                        onChange={(event) => {
+                          const item = choices.find(
+                            ({ id }) => id === event.currentTarget.value,
+                          );
+                          if (item) select(item);
+                        }}
+                      >
+                        {choices.map((item) => (
+                          <option value={item.id} key={item.id}>
+                            {item.id === latest?.id ? "Latest · " : ""}
+                            {ciTime.format(new Date(item.startedAt))} ·{" "}
+                            {ciStateLabels[item.state]}
+                            {item.endedAt
+                              ? ` · ${ciDuration(item, Date.parse(item.endedAt))}`
+                              : ""}
+                          </option>
+                        ))}
+                      </select>
+                      {(offset > 0 || data.hasMore) && (
+                        <>
+                          <button
+                            className="local-pr-icon-control"
+                            aria-label="Newer Runs"
+                            title="Newer Runs"
+                            disabled={status.loading || !offset}
+                            onClick={() => setOffset(offset - 20)}
+                          >
+                            ‹
+                          </button>
+                          <button
+                            className="local-pr-icon-control"
+                            aria-label="Older Runs"
+                            title="Older Runs"
+                            disabled={status.loading || !data.hasMore}
+                            onClick={() => setOffset(offset + 20)}
+                          >
+                            ›
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  )}
+                  {(current || data.definition.source !== null) && (
+                    <>
+                      <button
+                        type="button"
+                        popoverTarget="local-pr-ci-definition"
+                      >
+                        ci.yml
+                      </button>
+                      <div
+                        className="local-pr-ci-definition"
+                        id="local-pr-ci-definition"
+                        popover="auto"
+                        aria-label="CI Definition"
+                      >
+                        <strong>.withmate/ci.yml</strong>
+                        {current && (
+                          <span>
+                            {current.shell === "cmd" ? "CMD" : "sh"} ·{" "}
+                            {current.timeoutSeconds}s Timeout
+                          </span>
+                        )}
+                        <pre>{current?.source ?? data.definition.source}</pre>
+                      </div>
+                    </>
+                  )}
+                  {!data.allowed && (
+                    <div className="local-pr-ci-group">
+                      <span className="local-pr-warning">Not Allowed</span>
+                      <button
+                        type="button"
+                        onClick={(event) =>
+                          onOpenPermissions(event.currentTarget)
+                        }
+                      >
+                        Permissions…
+                      </button>
+                    </div>
+                  )}
+                  {active ? (
+                    !otherActive && stop(active)
+                  ) : (
+                    <ActionButton
+                      className="local-pr-primary"
+                      disabled={
+                        disabled ||
+                        !data.allowed ||
+                        data.definition.state !== "valid"
+                      }
+                      onAction={async () => {
+                        const started = await run("pr_ci_run", {
+                          prId,
+                          version,
+                        });
+                        if (started) {
+                          setOffset(0);
+                          select(started);
+                        }
+                      }}
+                    >
+                      {latest || current ? "Run Again" : "Run CI"}
+                    </ActionButton>
+                  )}
+                </div>
+              </div>
+              {otherActive && (
+                <div
+                  className="local-pr-ci-bar local-pr-ci-active"
+                  aria-label="Active CI Run"
                 >
-                  {choices?.map((item) => (
-                    <option value={item.id} key={item.id}>
-                      {formatDateTime(item.startedAt)} ·{" "}
-                      {ciStateLabels[item.state]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              {(offset > 0 || data.hasMore) && (
-                <div className="local-pr-ci-actions">
-                  <button
-                    disabled={status.loading || !offset}
-                    onClick={() => setOffset(offset - 20)}
-                  >
-                    Newer Runs
-                  </button>
-                  <button
-                    disabled={status.loading || !data.hasMore}
-                    onClick={() => setOffset(offset + 20)}
-                  >
-                    Older Runs
-                  </button>
+                  <div className="local-pr-ci-group">
+                    <CiRunStatus key={otherActive.id} run={otherActive} />
+                    <span>
+                      Started {ciTime.format(new Date(otherActive.startedAt))}
+                    </span>
+                  </div>
+                  <div className="local-pr-ci-group">
+                    <button type="button" onClick={() => select(otherActive)}>
+                      View Active
+                    </button>
+                    {stop(otherActive)}
+                  </div>
                 </div>
               )}
-            </div>
-          )}
-          {current && (
-            <>
-              <div className="local-pr-ci-meta" aria-live="polite">
-                <span className="local-pr-status" data-state={current.state}>
-                  {ciStateLabels[current.state]}
-                </span>
-                <span>
-                  {current.shell === "cmd" ? "CMD" : "sh"} ·{" "}
-                  {current.timeoutSeconds}s Timeout
-                </span>
-                {current.exitCode !== null && (
-                  <span>Exit Code {current.exitCode}</span>
-                )}
-                {current.endedAt && (
-                  <span>Ended {formatDateTime(current.endedAt)}</span>
-                )}
-              </div>
-              {current.error && <p role="alert">{current.error}</p>}
-              <CiLog
-                key={current.id}
-                api={api}
-                prId={prId}
-                version={version}
-                current={current}
-              />
+              {(data.definition.error || current?.error) && (
+                <div
+                  className="local-pr-warning local-pr-ci-errors"
+                  role="alert"
+                >
+                  {data.definition.error && <div>{data.definition.error}</div>}
+                  {current?.error && <div>{current.error}</div>}
+                </div>
+              )}
+              {current && (
+                <CiLog
+                  key={current.id}
+                  api={api}
+                  prId={prId}
+                  version={version}
+                  current={current}
+                />
+              )}
             </>
           )}
-        </>
+        </div>
       )}
-    </div>
+    </>
   );
 }
 
-/** ログは現在の範囲だけ表示し、進行中の最後のページを更新する。 */
+/** 取得済みログの内容と保存ファイル上の位置。 */
+type CiLogRange = LocalPrData<"pr_ci_log">;
+
+/** OSC・CSI等の端末制御を除き、ログの改行は表示用に揃える。 */
+function ciLogText(text: string) {
+  return text
+    .replace(
+      /(?:\u001b\]|\u009d)[^\u0007\u001b\u009c]*(?:\u0007|\u001b\\|\u009c|$)|(?:\u001b\[|\u009b)[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]|\u001b[ -/]*[@-_]/gu,
+      "",
+    )
+    .replace(/\r\n?/gu, "\n")
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/gu, "");
+}
+
+/** 末尾を追う場合は1ページだけ読み、遡るときは表示中の範囲に前のページを足す。 */
 function CiLog({
   api,
   prId,
@@ -993,52 +1176,256 @@ function CiLog({
   version: number;
   current: LocalPrCiRun;
 }) {
-  const [pages, setPages] = useState([0]);
   const [revision, setRevision] = useState(0);
-  const offset = pages[pages.length - 1];
-  const refresh = useCallback(() => setRevision((value) => value + 1), []);
-  const load = useCallback(
-    () =>
-      api.execute("pr_ci_log", { prId, version, runId: current.id, offset }),
-    [api, current.id, offset, prId, version],
+  const [paused, setPaused] = useState<CiLogRange | null>(null);
+  const [earlier, setEarlier] = useState<CiLogRange | null>(null);
+  const [readingEarlier, setReadingEarlier] = useState(false);
+  const [actionError, setActionError] = useState<string>();
+  const [wrap, setWrap] = useState(false);
+  const [search, setSearch] = useState("");
+  const [match, setMatch] = useState(0);
+  const [copied, setCopied] = useState(false);
+  const scroll = useRef<HTMLDivElement>(null);
+  const currentMatch = useRef<HTMLElement>(null);
+  const scrollBeforeRead = useRef<{ top: number; height: number } | undefined>(
+    undefined,
   );
-  const log = useRead(String(offset), load, revision);
-  useEffect(refresh, [refresh, current.state]);
+  const live = current.state === "running" || current.state === "stopping";
+  const wasLive = useRef(live);
+  const refresh = useCallback(() => setRevision((value) => value + 1), []);
+  const read = useCallback(
+    (beforeOffset: number | null) =>
+      api.execute("pr_ci_log", {
+        prId,
+        version,
+        runId: current.id,
+        offset: 0,
+        beforeOffset,
+      }),
+    [api, current.id, prId, version],
+  );
+  const load = useCallback(() => read(null), [read]);
+  const tail = useRead("tail", load, revision);
+  const displayed = paused ?? tail.data;
+  const start = earlier?.startOffset ?? displayed?.startOffset ?? 0;
+  const end = displayed?.nextOffset ?? 0;
+  const text = useMemo(
+    () => ciLogText((earlier?.text ?? "") + (displayed?.text ?? "")),
+    [earlier?.text, displayed?.text],
+  );
   useEffect(() => {
-    if (
-      log.data?.hasMore ||
-      (current.state !== "running" && current.state !== "stopping")
-    )
-      return;
+    if (!paused && wasLive.current && !live) refresh();
+    wasLive.current = live;
+    if (paused || !live) return;
     const timer = window.setInterval(refresh, 1000);
     return () => window.clearInterval(timer);
-  }, [current.state, log.data?.hasMore, refresh]);
+  }, [live, paused, refresh]);
+  useLayoutEffect(() => {
+    const pane = scroll.current;
+    if (!pane) return;
+    const before = scrollBeforeRead.current;
+    if (before) {
+      pane.scrollTop = before.top + pane.scrollHeight - before.height;
+      scrollBeforeRead.current = undefined;
+    } else if (!paused) pane.scrollTop = pane.scrollHeight;
+  }, [displayed, paused, earlier, wrap]);
+  const matches = useMemo(() => {
+    const hits: number[] = [];
+    if (search)
+      for (
+        let i = text.indexOf(search);
+        i !== -1;
+        i = text.indexOf(search, i + search.length)
+      )
+        hits.push(i);
+    return hits;
+  }, [search, text]);
+  const matchIndex = matches.length ? match % matches.length : 0;
+  useLayoutEffect(() => {
+    currentMatch.current?.scrollIntoView({
+      block: "nearest",
+      inline: "nearest",
+    });
+  }, [search, matchIndex]);
+  /** 画面の位置を保持したまま、現在の範囲の直前を読み足す。 */
+  const loadEarlier = async () => {
+    if (!displayed) return;
+    setPaused(displayed);
+    setReadingEarlier(true);
+    setActionError(undefined);
+    try {
+      const result = await read(start);
+      if (!result.ok) {
+        setActionError(result.message);
+        return;
+      }
+      const pane = scroll.current;
+      if (pane)
+        scrollBeforeRead.current = {
+          top: pane.scrollTop,
+          height: pane.scrollHeight,
+        };
+      setEarlier({
+        ...result.data,
+        text: result.data.text + (earlier?.text ?? ""),
+      });
+    } catch (error) {
+      setActionError(String(error));
+    } finally {
+      setReadingEarlier(false);
+    }
+  };
   return (
-    <section className="local-pr-ci-section" aria-label="CI Log">
-      <div className="local-pr-ci-actions">
-        <h3>Log</h3>
-        {(offset > 0 || log.data?.hasMore) && (
-          <div className="local-pr-ci-actions">
-            <button
-              disabled={!offset}
-              onClick={() => setPages(pages.slice(0, -1))}
-            >
-              Previous
-            </button>
-            <button
-              disabled={!log.data?.hasMore}
-              onClick={() => {
-                if (log.data?.hasMore)
-                  setPages([...pages, log.data.nextOffset]);
-              }}
-            >
-              Next
-            </button>
-          </div>
+    <section className="local-pr-ci-log" aria-label="CI Log">
+      <div className="local-pr-ci-bar local-pr-ci-log-toolbar">
+        <div className="local-pr-ci-group">
+          <ActionButton
+            disabled={!start || readingEarlier}
+            onAction={loadEarlier}
+          >
+            Load Earlier
+          </ActionButton>
+          {displayed && end > 0 && (
+            <span>
+              Bytes {byteFormat.format(start)}–{byteFormat.format(end)}
+            </span>
+          )}
+          {actionError && (
+            <ErrorDetailsButton
+              message={actionError}
+              label="Log Error Details"
+            />
+          )}
+        </div>
+        <div className="local-pr-ci-group local-pr-ci-controls">
+          <input
+            type="search"
+            aria-label="Search Loaded Log"
+            placeholder="Search loaded"
+            value={search}
+            onChange={(event) => {
+              const query = event.currentTarget.value;
+              if (query && displayed) setPaused(displayed);
+              setSearch(query);
+              setMatch(0);
+            }}
+          />
+          {search && (
+            <div className="local-pr-ci-group">
+              <span role="status">
+                {matches.length ? matchIndex + 1 : 0}/{matches.length}
+              </span>
+              <button
+                className="local-pr-icon-control"
+                aria-label="Previous Match"
+                title="Previous Match"
+                disabled={matches.length < 2}
+                onClick={() =>
+                  setMatch((matchIndex + matches.length - 1) % matches.length)
+                }
+              >
+                ‹
+              </button>
+              <button
+                className="local-pr-icon-control"
+                aria-label="Next Match"
+                title="Next Match"
+                disabled={matches.length < 2}
+                onClick={() => setMatch((matchIndex + 1) % matches.length)}
+              >
+                ›
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            aria-pressed={wrap}
+            onClick={() => setWrap(!wrap)}
+          >
+            Wrap
+          </button>
+          <button
+            type="button"
+            aria-label="Copy Loaded Log"
+            disabled={!text}
+            onClick={async () => {
+              setActionError(undefined);
+              setCopied(false);
+              try {
+                await navigator.clipboard.writeText(text);
+                setCopied(true);
+              } catch (error) {
+                setActionError(String(error));
+              }
+            }}
+          >
+            {copied ? "Copied" : "Copy"}
+          </button>
+          <button
+            type="button"
+            aria-pressed={!paused}
+            disabled={!displayed || readingEarlier}
+            onClick={() => {
+              if (!paused) setPaused(displayed);
+              else {
+                setEarlier(null);
+                setSearch("");
+                setMatch(0);
+                setPaused(null);
+                refresh();
+              }
+            }}
+          >
+            Follow
+          </button>
+        </div>
+      </div>
+      <ReadState state={tail} retry={refresh} loadingLabel="Loading CI Log" />
+      <div
+        className="local-pr-ci-log-scroll"
+        ref={scroll}
+        role="region"
+        aria-label="Log Output"
+        tabIndex={0}
+        onScroll={(event) => {
+          const pane = event.currentTarget;
+          if (
+            !paused &&
+            !tail.loading &&
+            displayed &&
+            pane.scrollHeight - pane.scrollTop - pane.clientHeight > 16
+          )
+            setPaused(displayed);
+        }}
+      >
+        {text ? (
+          <pre className={wrap ? "is-wrapped" : undefined}>
+            {matches.map((index, ordinal) => (
+              <Fragment key={index}>
+                {text.slice(
+                  ordinal ? matches[ordinal - 1] + search.length : 0,
+                  index,
+                )}
+                <mark
+                  ref={ordinal === matchIndex ? currentMatch : undefined}
+                  className={ordinal === matchIndex ? "is-current" : undefined}
+                >
+                  {text.slice(index, index + search.length)}
+                </mark>
+              </Fragment>
+            ))}
+            {text.slice(
+              matches.length ? matches[matches.length - 1] + search.length : 0,
+            )}
+          </pre>
+        ) : (
+          displayed && (
+            <span className="local-pr-ci-empty">
+              {live ? "Waiting for Output" : "No Output"}
+            </span>
+          )
         )}
       </div>
-      <ReadState state={log} retry={refresh} loadingLabel="Loading CI Log" />
-      {log.data && <pre>{log.data.text}</pre>}
     </section>
   );
 }
@@ -1777,8 +2164,7 @@ function ReviewControls({
   run,
   busy,
   detailFailed,
-  repositoryName,
-  failure,
+  onOpenCiPermissions,
   onSelectVersion,
   onResubmit,
 }: {
@@ -1791,14 +2177,12 @@ function ReviewControls({
   run: Run;
   busy: boolean;
   detailFailed: boolean;
-  repositoryName: string;
-  failure: Failure | null;
+  onOpenCiPermissions: (trigger: HTMLElement) => void;
   onSelectVersion: (version: number) => void;
   onResubmit: (input: LocalPrInput<"pr_submit">) => void;
 }) {
   const open = pr.state === "open";
   const [confirmClose, setConfirmClose] = useState(false);
-  const [editingCiPermissions, setEditingCiPermissions] = useState(false);
   const confirmationButton = useRef<HTMLButtonElement>(null);
   const triggerButton = useRef<HTMLButtonElement | null>(null);
   const detailsToggle = useRef<HTMLElement>(null);
@@ -2054,7 +2438,8 @@ function ReviewControls({
               onClick={(event) => {
                 const menu = event.currentTarget.closest("details");
                 if (menu) menu.open = false;
-                setEditingCiPermissions(true);
+                if (detailsToggle.current)
+                  onOpenCiPermissions(detailsToggle.current);
               }}
             >
               Repository CI Permissions…
@@ -2119,21 +2504,6 @@ function ReviewControls({
           </dl>
         </div>
       </details>
-      {editingCiPermissions && (
-        <CiPermissionsDialog
-          api={api}
-          prId={pr.id}
-          version={pr.latestVersion}
-          repositoryName={repositoryName}
-          run={run}
-          busy={busy}
-          failure={failure}
-          onClose={() => {
-            setEditingCiPermissions(false);
-            detailsToggle.current?.focus();
-          }}
-        />
-      )}
     </div>
   );
 }
@@ -2177,15 +2547,10 @@ function CiPermissionsDialog({
       ref={dialog}
       className="local-pr-dialog local-pr-ci-permissions-dialog"
       aria-labelledby="local-pr-ci-permissions-title"
-      aria-describedby="local-pr-ci-permissions-scope"
       onClose={onClose}
     >
       <h3 id="local-pr-ci-permissions-title">Repository CI Permissions</h3>
       <strong>{repositoryName}</strong>
-      <p id="local-pr-ci-permissions-scope">
-        This permission applies to all PRs in this repository and lets agents
-        run CI with your OS permissions until you turn it off.
-      </p>
       <ReadState
         state={status}
         retry={refresh}

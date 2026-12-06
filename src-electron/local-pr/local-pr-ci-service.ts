@@ -110,6 +110,7 @@ export class LocalPrCiService {
           stored.id,
           input.offset,
           input.limit ?? localPrCiLogLimit,
+          gui ? input.beforeOffset : undefined,
         );
         await guard();
         return result;
@@ -129,24 +130,29 @@ export class LocalPrCiService {
     if (operation === "pr_ci_status") {
       // 完了保存と並行する読み取りでは、取得を始めた時点の所有者を使う。
       const active = this.active;
-      const [runs, definition, activeRuns, selectedRuns] = await Promise.all([
-        store.readCiRuns(repositoryId, prId, version, input.offset ?? 0, 21),
-        resolveSavedLocalPrGitDirectory(repositoryId)
-          .then((root) => readLocalPrCiDefinition(root, headCommit))
-          .then((result) => result.definition)
-          .catch((error: unknown) => ({
-            state: "unavailable" as const,
-            source: null,
-            error: String(error),
-          })),
-        gui && active
-          ? store.readCiRuns(repositoryId, prId, version, 0, 1, active.id)
-          : [],
-        gui && input.runId
-          ? store.readCiRuns(repositoryId, prId, version, 0, 1, input.runId)
-          : [],
-      ]);
+      const [runs, definition, activeRuns, selectedRuns, newest] =
+        await Promise.all([
+          store.readCiRuns(repositoryId, prId, version, input.offset ?? 0, 21),
+          resolveSavedLocalPrGitDirectory(repositoryId)
+            .then((root) => readLocalPrCiDefinition(root, headCommit))
+            .then((result) => result.definition)
+            .catch((error: unknown) => ({
+              state: "unavailable" as const,
+              source: null,
+              error: String(error),
+            })),
+          gui && active
+            ? store.readCiRuns(repositoryId, prId, version, 0, 1, active.id)
+            : [],
+          gui && input.runId
+            ? store.readCiRuns(repositoryId, prId, version, 0, 1, input.runId)
+            : [],
+          gui && input.offset
+            ? store.readCiRuns(repositoryId, prId, version, 0, 1)
+            : [],
+        ]);
       await guard();
+      const latest = input.offset ? newest[0] : runs[0];
       return {
         allowed,
         headCommit,
@@ -161,6 +167,9 @@ export class LocalPrCiService {
                   : null,
               selectedRun: selectedRuns[0]
                 ? this.project(selectedRuns[0], active)
+                : null,
+              latestRun: latest
+                ? { id: latest.id, state: this.project(latest, active).state }
                 : null,
             }
           : {}),
@@ -393,6 +402,7 @@ export class LocalPrCiService {
     id: string,
     offset: number,
     limit: number,
+    beforeOffset: number | null | undefined,
   ): Promise<LocalPrData<"pr_ci_log">> {
     const file = await open(this.logPath(id), "r").catch(
       (error: NodeJS.ErrnoException) => {
@@ -400,15 +410,31 @@ export class LocalPrCiService {
         return null;
       },
     );
-    if (!file) return { text: "", nextOffset: offset, hasMore: false };
+    if (!file)
+      return beforeOffset !== undefined
+        ? { text: "", startOffset: 0, nextOffset: 0, hasMore: false }
+        : { text: "", nextOffset: offset, hasMore: false };
     try {
+      const backwards = beforeOffset !== undefined;
+      if (backwards) {
+        const size = (await file.stat()).size;
+        const end = Math.min(beforeOffset ?? size, size);
+        offset = Math.max(0, end - limit);
+        limit = end - offset;
+      }
       const buffer = Buffer.alloc(limit);
       const { bytesRead } = await file.read(buffer, 0, limit, offset);
       const more = offset + bytesRead < (await file.stat()).size;
+      let start = 0;
+      if (backwards && offset > 0)
+        while (start < bytesRead && (buffer[start] & 0xc0) === 0x80) start++;
       let end = bytesRead;
-      if ((more || this.active?.id === id) && end > 0) {
+      if ((more || this.active?.id === id) && end > start) {
         let lead = end - 1;
-        while (lead > Math.max(0, end - 4) && (buffer[lead] & 0xc0) === 0x80)
+        while (
+          lead > Math.max(start, end - 4) &&
+          (buffer[lead] & 0xc0) === 0x80
+        )
           lead--;
         const byte = buffer[lead];
         const width =
@@ -422,7 +448,8 @@ export class LocalPrCiService {
         if (end - lead < width) end = lead;
       }
       return {
-        text: buffer.toString("utf8", 0, end),
+        text: buffer.toString("utf8", start, end),
+        ...(backwards ? { startOffset: offset + start } : {}),
         nextOffset: offset + end,
         hasMore: more,
       };
