@@ -809,7 +809,6 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
-.local-pr-approval-repository,
 .local-pr-approval-details dt {
   color: var(--muted);
 }
