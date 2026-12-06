@@ -527,6 +527,8 @@ describe("database-schema-v6", () => {
           "local_pr_versions_v7",
           "local_pr_comments_v7",
           "local_pr_chat_links_v7",
+          "local_pr_ci_permissions",
+          "local_pr_ci_runs",
           "managed_subagent_callers",
           "managed_subagent_returns",
         ].sort(),

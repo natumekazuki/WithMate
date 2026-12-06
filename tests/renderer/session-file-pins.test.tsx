@@ -836,12 +836,12 @@ test("Pin directoryの取得失敗を表示して停止し再選択で回復す�
     await click("Pinned only");
     await click("Workspace: closed/deep");
     await until(() => !!document.querySelector("[role='alert']"));
-    await click("Files Error Details");
-    assert.equal(
-      document.querySelector("[role='dialog'] p")?.textContent,
-      "Directory read failed.",
-    );
-    await click("Close Error Details");
+    const error = document
+      .querySelector("[title='closed']")
+      ?.closest(".session-file-tree-virtual-row")
+      ?.nextElementSibling?.querySelector("[role='alert']");
+    assert.equal(error?.textContent, "Directory could not be loaded.");
+    assert.equal(error?.getAttribute("title"), "Directory read failed.");
     assert.deepEqual(reads, ["", "closed"]);
     assert.equal(document.querySelector("[title='closed/deep']"), null);
     fail = false;
