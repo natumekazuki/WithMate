@@ -4,7 +4,10 @@ import {
 } from "./platform/agent-runtime/runtime-api.js";
 import { readFile, rm, writeFile } from "node:fs/promises";
 import { physicalFs } from "./files/physical-fs.js";
-import { maintainSessionStorage } from "./session/session-storage-maintenance.js";
+import {
+  deleteOrphanedSessionFolders,
+  maintainSessionStorage,
+} from "./session/session-storage-maintenance.js";
 import { CrewMaintenanceCoordinator } from "./session/crew-maintenance-coordinator.js";
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
@@ -3535,17 +3538,31 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 updateAppSettings: saveAppSettingsFromWindow,
                 updateChatLayoutPreference,
                 getAppDatabaseDiagnostics,
-                /** 対象 Crew だけを Window 登録・ターン開始と調停して保守する。 */
+                /** 孤立フォルダーの削除と、対象 Crew を調停して行う日付指定の保守を分ける。 */
                 maintainSessionStorage: (request) => {
                   const owner = requireActivePersistentStoreOwnerForFactory(
                     "Storage Maintenance",
                   );
-                  return maintainSessionStorage(request, {
-                    coordinator: crewMaintenance,
+                  const deps = {
                     fs: physicalFs,
                     userDataPath: app.getPath("userData"),
                     storage: owner.sessionStorage,
                     auxiliaryStorage: owner.auxiliarySessionStorage,
+                  };
+                  if (request.action === "delete-orphaned-folders") {
+                    return deleteOrphanedSessionFolders({
+                      ...deps,
+                      /** DB に記録せずに準備している Session Folder の所有者を取得する。 */
+                      listCreatingSessionIds: () =>
+                        requireMainSessionCommandFacade().listCreatingSessionIds(),
+                      /** 保存済みの作成操作から、まだ公開されていない所有者を取得する。 */
+                      listPendingOperations: () =>
+                        requireSessionPersistenceService().listPendingSessionLifecycleOperations(),
+                    });
+                  }
+                  return maintainSessionStorage(request, {
+                    ...deps,
+                    coordinator: crewMaintenance,
                     listOpenSessionIds: listOpenSessionWindowIds,
                     /** ランタイムと Main の現行キャッシュから実行状態を読む。 */
                     isRunning: ({ kind, id }) => {

@@ -63,7 +63,6 @@
     - `Open Logs` / `Open Crash Dumps`
 - `Repository Glossary`
   - `Glossary Proactive Create Limit`
-- `Storage Maintenance`: 共通の `Last Active Before` と、`Clean Session Files`、`Delete Old Sessions` の2操作
 - `Save Settings`
 - 結果フィードバック
 - 本文の末尾に `App Version`（起動中のアプリのversion。設定として保存しない）
@@ -110,10 +109,6 @@ Model一覧の先頭に`Enable All`／`Disable All`を置く。OpenCodeでは展
 - Diagnostics の folder open
 
 ## Runtime Policy
-
-### Storage Maintenance
-
-`Last Active Before` はウィンドウ内の一時入力とする。指定日のローカル時刻 00:00 より前に最後に使われた Crew が対象になる。日付を指定してボタンを押すと実行し、操作のそばで完了・見送り・失敗を区別する。対象とファイルの範囲は[Session Local Files](session-local-files.md#storage-maintenance)に従う。
 
 ### Settings Runtime
 

@@ -367,11 +367,12 @@ export function createSessionPersistenceAssembly(
       return result;
     },
     /** 現行世代でまだ回復が必要なライフサイクル操作を調べる。 */
-    listPendingSessionLifecycleOperations: async () => {
+    listPendingSessionLifecycleOperations: async (kind) => {
       assertOwner("lifecycle list");
       if (!deps.storage.listPendingSessionLifecycleOperations)
         throw new Error("Session lifecycle storage is unavailable.");
-      const result = await deps.storage.listPendingSessionLifecycleOperations();
+      const result =
+        await deps.storage.listPendingSessionLifecycleOperations(kind);
       assertOwner("lifecycle list");
       return result;
     },

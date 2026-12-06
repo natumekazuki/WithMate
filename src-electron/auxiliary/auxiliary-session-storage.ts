@@ -602,6 +602,7 @@ export class AuxiliarySessionStorage {
   /** 指定された複数の親について、会話本文を読まず、親別・更新の古い順で概要を返す。 */
   listAuxiliarySessionSummaries(
     parentSessionIds: readonly string[],
+    includeManaged = false,
   ): AuxiliarySessionSummary[] {
     const normalizedParentSessionIds = Array.from(
       new Set(
@@ -623,11 +624,14 @@ export class AuxiliarySessionStorage {
         FROM auxiliary_sessions a
         LEFT JOIN auxiliary_session_drafts d ON d.auxiliary_session_id = a.id
         WHERE a.parent_session_id IN (${placeholders})
-          AND NOT EXISTS (SELECT 1 FROM managed_subagent_callers m WHERE m.child_session_id = a.id)
+          AND (? OR NOT EXISTS (SELECT 1 FROM managed_subagent_callers m WHERE m.child_session_id = a.id))
         ORDER BY a.parent_session_id ASC, MAX(d.updated_at, a.updated_at) ASC, a.id ASC
       `,
         )
-        .all(...normalizedParentSessionIds) as AuxiliarySessionSummaryRow[];
+        .all(
+          ...normalizedParentSessionIds,
+          includeManaged ? 1 : 0,
+        ) as AuxiliarySessionSummaryRow[];
       return rows.flatMap((row) => {
         const summary = parseAuxiliarySessionSummaryRow(row);
         if (!summary || summary.parentSessionId !== row.parent_session_id) {

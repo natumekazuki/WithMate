@@ -1917,12 +1917,16 @@ export class SessionStorageV6 {
   }
 
   /** 復旧対象となる未完了の作成・削除操作を、作成時刻順に取得する。 */
-  listPendingSessionLifecycleOperations(): SessionLifecycleOperation[] {
+  listPendingSessionLifecycleOperations(
+    kind?: SessionLifecycleOperation["kind"],
+  ): SessionLifecycleOperation[] {
     const rows = this.db
       .prepare(
-        "SELECT operation_id FROM session_lifecycle_operations_v6 WHERE phase <> 'complete' ORDER BY created_at, operation_id",
+        `SELECT operation_id FROM session_lifecycle_operations_v6
+         WHERE phase <> 'complete'${kind ? " AND kind = ?" : ""}
+         ORDER BY created_at, operation_id`,
       )
-      .all() as Array<{ operation_id: string }>;
+      .all(...(kind ? [kind] : [])) as Array<{ operation_id: string }>;
     return rows.map((row) =>
       readSessionLifecycleOperation(this.db, row.operation_id)!,
     );

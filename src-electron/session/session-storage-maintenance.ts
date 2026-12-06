@@ -5,15 +5,20 @@ import { normalizeSessionRelationship } from "../../src-shared/session/session-r
 import type { SessionSummary } from "../../src-shared/session/session-state.js";
 import {
   resolveStorageMaintenanceCutoff,
-  type SessionStorageMaintenanceRequest,
+  type DatedSessionStorageMaintenanceRequest,
+  type OrphanedFolderDeletionResult,
   type SessionStorageMaintenanceResult,
 } from "../../src-shared/session/session-storage-maintenance.js";
 import type { DeleteSessionsLastActiveBeforeCutoff } from "../../src-shared/window/withmate-window-types.js";
 import type { CrewMaintenanceCoordinator } from "./crew-maintenance-coordinator.js";
 import {
+  CREW_FILES_ROOT,
+  SESSION_FILES_ROOT,
   resolveCrewFilesDirectory,
   resolveSessionFilesDirectory,
 } from "../files/session-files.js";
+import { sessionCreationStagingPrefix } from "./session-lifecycle-files.js";
+import type { SessionLifecycleOperation } from "./session-lifecycle-operation.js";
 import type {
   AuxiliarySessionStorageAsyncAccess,
   SessionStorageRead,
@@ -56,7 +61,7 @@ type MaintenanceDeps = {
 
 /** 対象 Crew を同じ条件で選び、管理フォルダーの掃除後に必要なら会話を削除する。 */
 export async function maintainSessionStorage(
-  request: SessionStorageMaintenanceRequest,
+  request: DatedSessionStorageMaintenanceRequest,
   deps: MaintenanceDeps,
 ): Promise<SessionStorageMaintenanceResult> {
   const cutoff = resolveStorageMaintenanceCutoff(request.cutoffDate);
@@ -147,28 +152,154 @@ export async function maintainSessionStorage(
   return result;
 }
 
+/** 孤立した管理フォルダーを見つけるためのファイル操作と、所有 Session の取得経路。 */
+type OrphanedFolderDeletionDeps = Pick<
+  MaintenanceDeps,
+  "fs" | "userDataPath" | "auxiliaryStorage"
+> & {
+  storage: Pick<SessionStorageRead, "listSessionSummaries">;
+  /** 作成操作の記録を作らない Character 制作用 Session の作成中 ID を返す。 */
+  listCreatingSessionIds(): readonly string[];
+  /** 作成の予約 ID と所属 Crew が分かるライフサイクル記録を返す。 */
+  listPendingOperations(): Promise<SessionLifecycleOperation[]>;
+};
+
+/** 所有 Session のない管理ルート直下のフォルダーだけを削除する。 */
+export async function deleteOrphanedSessionFolders(
+  deps: OrphanedFolderDeletionDeps,
+): Promise<OrphanedFolderDeletionResult> {
+  const { fs, userDataPath } = deps;
+  const result: OrphanedFolderDeletionResult = {
+    deletedFolderCount: 0,
+    failures: [],
+  };
+  const candidates: string[] = [];
+  for (const name of [SESSION_FILES_ROOT, CREW_FILES_ROOT]) {
+    const root = path.join(userDataPath, name);
+    try {
+      const stat = await lstatIfPresent(fs, root);
+      if (!stat) continue;
+      if (!stat.isDirectory() || stat.isSymbolicLink())
+        throw new Error(`Not a managed directory: ${root}`);
+      for (const entry of await fs.readdir(root)) {
+        candidates.push(path.join(root, entry));
+      }
+    } catch (error) {
+      result.failures.push(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+  if (!candidates.length) return result;
+
+  // 作成予約を先に読み、その後に完了した Session は保存済み一覧で拾う。
+  const creating = deps.listCreatingSessionIds();
+  const pending = (await deps.listPendingOperations())
+    .filter((operation) => operation.kind === "create")
+    .flatMap((operation) => operation.targets);
+  const saved = await deps.storage.listSessionSummaries();
+  const mainIds = [
+    ...creating,
+    ...pending.map(({ id }) => id),
+    ...saved.map(({ id }) => id),
+  ];
+  const auxiliaries = await deps.auxiliaryStorage.listAuxiliarySessionSummaries(
+    mainIds,
+    true,
+  );
+  const crewIds = [
+    ...creating,
+    ...pending.map(({ id, rootSessionId }) => rootSessionId ?? id),
+    ...saved.map(
+      (session) => normalizeSessionRelationship(session).rootSessionId,
+    ),
+  ];
+  const owned = new Map<string, string[]>();
+  for (const folder of [
+    ...[...mainIds, ...auxiliaries.map(({ id }) => id)].map((id) =>
+      resolveSessionFilesDirectory(userDataPath, id),
+    ),
+    ...crewIds.map((id) => resolveCrewFilesDirectory(userDataPath, id)),
+  ]) {
+    const key = folder.toLowerCase();
+    const matches = owned.get(key);
+    if (matches) matches.push(folder);
+    else owned.set(key, [folder]);
+  }
+  const stagingPrefixes = pending.map(({ id }) =>
+    sessionCreationStagingPrefix(
+      resolveSessionFilesDirectory(userDataPath, id),
+    ),
+  );
+
+  for (const folder of candidates) {
+    const key = folder.toLowerCase();
+    const owners = owned.get(key) ?? [];
+    if (
+      owners.includes(folder) ||
+      stagingPrefixes.some((prefix) => folder.startsWith(prefix))
+    )
+      continue;
+    const aliases = [
+      ...owners,
+      ...stagingPrefixes
+        .filter((prefix) => key.startsWith(prefix.toLowerCase()))
+        .map((prefix) => prefix + folder.slice(prefix.length)),
+    ];
+    try {
+      if (await clearManagedFolder(folder, fs, true, aliases))
+        result.deletedFolderCount++;
+    } catch (error) {
+      result.failures.push(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+  return result;
+}
+
+/** 存在しないパスだけを未検出として扱い、リンクはたどらない。 */
+async function lstatIfPresent(fs: MaintenanceDeps["fs"], target: string) {
+  try {
+    return await fs.lstat(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+}
+
+/** リンクを所有フォルダーの実体とみなさず、ディレクトリの識別情報を比較する。 */
+function isSameDirectory(actual: Stats, expected: Stats): boolean {
+  return (
+    actual.isDirectory() &&
+    !actual.isSymbolicLink() &&
+    actual.dev === expected.dev &&
+    actual.ino === expected.ino &&
+    actual.birthtimeMs === expected.birthtimeMs
+  );
+}
+
 /** 管理フォルダーの中身を掃除し、リンクはリンク先をたどらず取り除く。 */
 async function clearManagedFolder(
   folder: string,
   fs: MaintenanceDeps["fs"],
-): Promise<void> {
+  removeFolder = false,
+  ownedAliases: readonly string[] = [],
+): Promise<boolean> {
   const managedRoot = path.dirname(folder);
-  /** 存在しない管理フォルダーは既に空として扱い、読み取りエラーはそのまま返す。 */
-  const statRoot = async (directory: string) => {
-    try {
-      return await fs.lstat(directory);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-    }
-  };
-  const managedStat = await statRoot(managedRoot);
-  if (!managedStat) return;
+  const managedStat = await lstatIfPresent(fs, managedRoot);
+  if (!managedStat) return false;
   if (!managedStat.isDirectory() || managedStat.isSymbolicLink())
     throw new Error(`Not a managed directory: ${managedRoot}`);
-  const folderStat = await statRoot(folder);
-  if (!folderStat || folderStat.isSymbolicLink()) return;
-  if (!folderStat.isDirectory())
+  const folderStat = await lstatIfPresent(fs, folder);
+  if (!folderStat || folderStat.isSymbolicLink()) return false;
+  if (!folderStat.isDirectory()) {
+    if (removeFolder) return false;
     throw new Error(`Not a managed directory: ${folder}`);
+  }
+  for (const alias of ownedAliases) {
+    const ownerStat = await lstatIfPresent(fs, alias);
+    if (ownerStat && isSameDirectory(ownerStat, folderStat)) return false;
+  }
 
   /** 巡回時点で確認した祖先ディレクトリの実体。 */
   type Directory = { path: string; stat: Stats };
@@ -178,13 +309,7 @@ async function clearManagedFolder(
   ): Promise<void> => {
     for (const { path: target, stat: expected } of ancestors) {
       const actual = await fs.lstat(target);
-      if (
-        !actual.isDirectory() ||
-        actual.isSymbolicLink() ||
-        actual.dev !== expected.dev ||
-        actual.ino !== expected.ino ||
-        actual.birthtimeMs !== expected.birthtimeMs
-      ) {
+      if (!isSameDirectory(actual, expected)) {
         throw new Error(`Managed directory changed during cleanup: ${target}`);
       }
     }
@@ -208,8 +333,14 @@ async function clearManagedFolder(
       }
     }
   };
-  await clear([
+  const ancestors = [
     { path: managedRoot, stat: managedStat },
     { path: folder, stat: folderStat },
-  ]);
+  ];
+  await clear(ancestors);
+  if (removeFolder) {
+    await assertAncestors(ancestors);
+    await fs.rmdir(folder);
+  }
+  return true;
 }

@@ -6,10 +6,16 @@ import path from "node:path";
 import { test } from "node:test";
 import { createSessionPersistenceAssembly } from "../../src-electron/session/session-persistence-assembly.js";
 import { CrewMaintenanceCoordinator } from "../../src-electron/session/crew-maintenance-coordinator.js";
-import { maintainSessionStorage } from "../../src-electron/session/session-storage-maintenance.js";
+import {
+  deleteOrphanedSessionFolders,
+  maintainSessionStorage,
+} from "../../src-electron/session/session-storage-maintenance.js";
 import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
-import { normalizeAuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
+import {
+  normalizeAuxiliarySession,
+  projectAuxiliarySessionSummary,
+} from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import { normalizeAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import {
@@ -20,10 +26,10 @@ import {
 
 // @test-value v2
 // kind = "contract"
-// claim = "Storage Maintenance は管理内のリンクだけを消し、Delete は履歴削除直前まで Crew の開閉・稼働状態を考慮する"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md#storage-maintenance" }
-// fault = "リンクを残すかリンク先を消す、またはファイル掃除中に開いた・実行が始まった Crew の履歴を消す"
-// observable = "実 Worker の SQLite にある Main・Auxiliary の会話と Turn、実ファイル、操作結果の Crew 件数"
+// claim = "Storage Maintenance は管理内のリンクだけを消し、Delete は履歴削除直前まで Crew の開閉・稼働状態を考慮し、孤立削除は管理下の子も所有者として扱う"
+// oracle = { type = "contract", ref = "src-electron/session/session-storage-maintenance.ts: maintainSessionStorage / deleteOrphanedSessionFolders" }
+// fault = "リンク先、稼働中の Crew の履歴、または管理下の子の添付を消す"
+// observable = "実 Worker の SQLite にある会話と Turn、通常一覧に載らない管理下の子を含む作業ファイル、操作結果の Crew 件数"
 // observation_boundary = "public-boundary"
 // scope = "Storage Maintenance の主処理、永続化サービス、V6 Worker、実 filesystem"
 // lifecycle = "permanent"
@@ -553,7 +559,183 @@ test("Crew の掃除と削除", { timeout: 20000 }, async (t) => {
       firstUse.resolve();
       await Promise.allSettled([deletion, ...first]);
     }
+
+    const { child: managed } = await auxiliaryStorage.startManagedSubagent(
+      {
+        kind: "main",
+        sessionId: recentAuxiliary.id,
+        incarnationId: getSessionIncarnationId(recentAuxiliary),
+      },
+      normalizeAuxiliarySession({
+        id: "managed",
+        title: "Managed",
+        parentSessionId: recentAuxiliary.id,
+        createdAt: boundary,
+        updatedAt: boundary,
+      })!,
+      {
+        provider: recentAuxiliary.provider,
+        workspacePath: recentAuxiliary.workspacePath,
+        attachments: [],
+        request: {
+          clientRequestId: randomUUID(),
+          userMessage: "First task",
+          executionOptions: captureSessionExecutionOptions(recentAuxiliary),
+        },
+      },
+    );
+    const normalList = await auxiliaryStorage.listAuxiliarySessionSummaries([
+      recentAuxiliary.id,
+    ]);
+    assert.deepEqual(
+      normalList.map(({ id }) => id),
+      [unrelatedAux.id],
+    );
+    const attachments = await Promise.all(
+      [recentAuxiliary, unrelatedAux, managed].map(({ id }) =>
+        file("session-files", id, "attachment.txt"),
+      ),
+    );
+    const orphanResult = await deleteOrphanedSessionFolders({
+      ...deps,
+      /** この試験ではメモリ上で作成中の Session はない。 */
+      listCreatingSessionIds: () => [],
+      listPendingOperations:
+        persistence.listPendingSessionLifecycleOperations.bind(persistence),
+    });
+    assert.deepEqual(orphanResult.failures, []);
+    for (const attachment of attachments)
+      assert.equal(await fs.readFile(attachment, "utf8"), "fixture");
+    await assert.rejects(fs.lstat(path.dirname(orphan)), { code: "ENOENT" });
   } finally {
     await bundle.client.close();
   }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "孤立フォルダーの削除は、所有者のいない実ディレクトリだけを対象にする"
+// oracle = { type = "contract", ref = "src-electron/session/session-storage-maintenance.ts: deleteOrphanedSessionFolders" }
+// fault = "保存済み・作成中のフォルダーや管理外ファイルを消す、または孤立フォルダーの本体を残す"
+// observable = "実ファイルシステムに残った管理フォルダー、リンク先、操作結果の削除件数"
+// observation_boundary = "public-boundary"
+// scope = "孤立フォルダーの所有判定と実ファイル操作"
+// lifecycle = "permanent"
+// impact = "Session の作業ファイルや管理外ファイルを誤って消す事故を防ぐ"
+// distinction = "同じ管理ルートに孤立・保存済み・作成中のフォルダーとリンクが混在する"
+// @end-test-value
+/** Session の保存と作成中の所有情報を照合し、孤立した実フォルダーだけを消す。 */
+test("孤立フォルダーだけを本体ごと削除する", async (t) => {
+  const userDataPath = await fs.mkdtemp(
+    path.join(os.tmpdir(), "withmate-orphan-folders-"),
+  );
+  /** この試験が使ったフォルダーだけを片付ける。 */
+  t.after(() => fs.rm(userDataPath, { recursive: true, force: true }));
+  const saved = buildNewSession({
+    id: "saved",
+    taskTitle: "Saved",
+    workspaceLabel: "External",
+    workspacePath: path.join(userDataPath, "external"),
+    branch: "",
+    characterId: "test",
+    character: "Test",
+    characterIconPath: "",
+    characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+    approvalMode: "on-request",
+  });
+  /** 検証用データ内のパスへ解決する。 */
+  const inside = (name: string) => path.join(userDataPath, name);
+  const auxiliary = projectAuxiliarySessionSummary(
+    normalizeAuxiliarySession({
+      id: "saved-auxiliary",
+      parentSessionId: saved.id,
+      updatedAt: saved.updatedAt,
+    })!,
+  );
+  const owned = [
+    "session-files/SAVED",
+    "session-files/saved-auxiliary",
+    "session-files/pending",
+    "session-files/.withmate-create-pending-abcdef",
+    "session-files/creating",
+    "crew-files/saved",
+    "crew-files/pending-crew",
+    "external",
+  ];
+  const orphans = [
+    "session-files/orphan",
+    "crew-files/orphan",
+    "crew-files/CREATING",
+  ];
+  for (const name of [...owned, ...orphans]) {
+    await fs.mkdir(inside(name), { recursive: true });
+    await fs.writeFile(inside(`${name}/content.txt`), name);
+  }
+  const linkType = process.platform === "win32" ? "junction" : "dir";
+  await fs.symlink(
+    inside("external"),
+    inside("session-files/orphan/external-link"),
+    linkType,
+  );
+  await fs.symlink(
+    inside("external"),
+    inside("crew-files/external-link"),
+    linkType,
+  );
+  await fs.writeFile(inside("session-files/root-file.txt"), "root");
+
+  const result = await deleteOrphanedSessionFolders({
+    userDataPath,
+    fs: {
+      ...fs,
+      /** 同じ表記違いを、同じ実体へ解決する場合と別の実体へ解決する場合で再現する。 */
+      lstat: (target) =>
+        fs.lstat(
+          target === inside("session-files/saved")
+            ? inside("session-files/SAVED")
+            : target === inside("crew-files/creating")
+              ? inside("external")
+              : target,
+        ),
+    },
+    storage: {
+      /** 通常の一覧には公開済み Session だけが載る。 */
+      listSessionSummaries: () => [saved],
+    },
+    auxiliaryStorage: {
+      /** 保存済みの親に属する Auxiliary の要約だけを返す。 */
+      listAuxiliarySessionSummaries: (parents) =>
+        parents.includes(saved.id) ? [auxiliary] : [],
+    },
+    /** ライフサイクル記録を持たない作成処理を再現する。 */
+    listCreatingSessionIds: () => ["creating"],
+    /** 別の Crew に所属する、まだ公開されていない Session の予約を返す。 */
+    listPendingOperations: async () => [
+      {
+        operationId: "create-pending",
+        kind: "create",
+        input: {},
+        targets: [{ id: "pending", rootSessionId: "pending-crew" }],
+        resources: [],
+        phase: "preparing",
+        createdAt: saved.updatedAt,
+        updatedAt: saved.updatedAt,
+      },
+    ],
+  });
+  assert.deepEqual(result, { deletedFolderCount: 3, failures: [] });
+  for (const name of owned)
+    assert.equal(
+      await fs.readFile(inside(`${name}/content.txt`), "utf8"),
+      name,
+    );
+  for (const name of orphans)
+    await assert.rejects(fs.lstat(inside(name)), { code: "ENOENT" });
+  assert.ok(
+    (await fs.lstat(inside("crew-files/external-link"))).isSymbolicLink(),
+  );
+  assert.equal(
+    await fs.readFile(inside("session-files/root-file.txt"), "utf8"),
+    "root",
+  );
 });

@@ -121,6 +121,7 @@ type SettingsActionKey =
   | `browse-instruction:${string}`
   | "delete-sessions"
   | "clean-session-files"
+  | "delete-orphaned-folders"
   | "save-settings";
 
 /** 同一操作の再入、保存とセッション削除の並行実行、ネイティブ選択画面の同時表示を拒む。 */
@@ -132,14 +133,18 @@ function settingsActionsConflict(
   /** アプリ設定の保存または古いセッションの削除に当たる操作を識別する。 */
   const updatesSettingsOrSessions = (key: SettingsActionKey) =>
     key === "save-settings" || key === "delete-sessions";
+  /** Storage Maintenance の別操作と同時に管理フォルダーを変更しない。 */
+  const maintainsStorage = (key: SettingsActionKey) =>
+    key === "clean-session-files" ||
+    key === "delete-sessions" ||
+    key === "delete-orphaned-folders";
   // Provider の下書き用の選択画面も含め、ネイティブのファイルダイアログは一度に一つだけ開く。
   /** 参照先の種類やプロバイダーによらず、ネイティブの選択画面を開く操作を識別する。 */
   const opensFileDialog = (key: SettingsActionKey) => key.startsWith("browse-");
   return (
     action === pending ||
     (updatesSettingsOrSessions(action) && updatesSettingsOrSessions(pending)) ||
-    (action === "clean-session-files" && pending === "delete-sessions") ||
-    (action === "delete-sessions" && pending === "clean-session-files") ||
+    (maintainsStorage(action) && maintainsStorage(pending)) ||
     (opensFileDialog(action) && opensFileDialog(pending))
   );
 }
@@ -990,18 +995,19 @@ export function HomeSettingsContent({
                       <label htmlFor="storage-maintenance-cutoff">
                         Last Active Before
                       </label>
+                      <input
+                        id="storage-maintenance-cutoff"
+                        type="date"
+                        value={sessionCleanupCutoffDate}
+                        onInput={(event) =>
+                          setSessionCleanupCutoffDate(event.currentTarget.value)
+                        }
+                        disabled={
+                          actionIsBusy("clean-session-files") ||
+                          actionIsBusy("delete-sessions")
+                        }
+                      />
                       <div className="settings-storage-maintenance-row">
-                        <input
-                          id="storage-maintenance-cutoff"
-                          type="date"
-                          value={sessionCleanupCutoffDate}
-                          onInput={(event) =>
-                            setSessionCleanupCutoffDate(
-                              event.currentTarget.value,
-                            )
-                          }
-                          disabled={actionIsBlocked("clean-session-files")}
-                        />
                         {(
                           [
                             [
@@ -1050,6 +1056,35 @@ export function HomeSettingsContent({
                             </ButtonContent>
                           </SettingsActionButton>
                         ))}
+                        <SettingsActionButton
+                          failure={settingsErrors.get(
+                            "delete-orphaned-folders",
+                          )}
+                          actionLabel="Delete Orphaned Folders"
+                          className="launch-toggle danger-button"
+                          type="button"
+                          onClick={() =>
+                            void runAction("delete-orphaned-folders", () =>
+                              onMaintainSessionStorage({
+                                action: "delete-orphaned-folders",
+                              }),
+                            )
+                          }
+                          disabled={actionIsBlocked("delete-orphaned-folders")}
+                          aria-busy={actionIsBusy("delete-orphaned-folders")}
+                          aria-label={
+                            actionIsBusy("delete-orphaned-folders")
+                              ? "Deleting orphaned folders"
+                              : "Delete Orphaned Folders"
+                          }
+                        >
+                          <ButtonContent
+                            busy={actionIsBusy("delete-orphaned-folders")}
+                            busyLabel="Deleting orphaned folders"
+                          >
+                            Delete Orphaned Folders
+                          </ButtonContent>
+                        </SettingsActionButton>
                       </div>
                       {storageMaintenanceFeedback ? (
                         <p

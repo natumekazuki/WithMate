@@ -1044,14 +1044,17 @@ describe("HomeSettingsContent", () => {
   it("操作の競合範囲だけをdisabledにし、実行したbuttonだけをbusyにする", async () => {
     const deleteLabel = "Delete Old Sessions";
     const cleanLabel = "Clean Session Files";
+    const orphanLabel = "Delete Orphaned Folders";
+    const maintenance = [deleteLabel, cleanLabel, orphanLabel];
     const dialogs = ["Browse"];
     const cases = [
       { label: "Save Settings", blocked: ["Save Settings", deleteLabel] },
       {
         label: deleteLabel,
-        blocked: ["Save Settings", deleteLabel, cleanLabel],
+        blocked: ["Save Settings", ...maintenance],
       },
-      { label: cleanLabel, blocked: [deleteLabel, cleanLabel] },
+      { label: cleanLabel, blocked: maintenance },
+      { label: orphanLabel, blocked: maintenance },
       { label: "Browse", blocked: dialogs },
     ];
     for (const scenario of cases) {
@@ -1070,16 +1073,22 @@ describe("HomeSettingsContent", () => {
             React.cloneElement(buildSettingsContent({}), {
               settingsDirty: true,
               onSaveSettings: pending,
-              /** 両操作の呼び出しに共有の日付が渡ったことを確認する。 */
+              /** 日付を使う操作だけに共有の日付が渡ることを確認する。 */
               onMaintainSessionStorage: (
                 request: Parameters<
                   HomeSettingsContentProps["onMaintainSessionStorage"]
                 >[0],
               ) => {
-                assert.deepEqual(request, {
-                  action: scenario.label === cleanLabel ? "clean" : "delete",
-                  cutoffDate: "2026-01-01",
-                });
+                assert.deepEqual(
+                  request,
+                  scenario.label === orphanLabel
+                    ? { action: "delete-orphaned-folders" }
+                    : {
+                        action:
+                          scenario.label === cleanLabel ? "clean" : "delete",
+                        cutoffDate: "2026-01-01",
+                      },
+                );
                 return pending();
               },
               onBrowseProviderSkillRootPath: pending,
@@ -1099,6 +1108,12 @@ describe("HomeSettingsContent", () => {
             true,
           );
         }
+        assert.equal(
+          container.querySelector<HTMLButtonElement>(
+            `button[aria-label="${orphanLabel}"]`,
+          )?.disabled,
+          false,
+        );
         await act(async () => {
           date.value = "2026-01-01";
           date.dispatchEvent(new view.Event("input", { bubbles: true }));

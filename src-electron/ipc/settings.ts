@@ -52,6 +52,9 @@ export function registerSettingsHandlers(
     WITHMATE_MAINTAIN_SESSION_STORAGE_CHANNEL,
     (event, request: Partial<SessionStorageMaintenanceRequest> | null) => {
       assertSettingsWindowSender(event, deps);
+      if (request?.action === "delete-orphaned-folders") {
+        return deps.maintainSessionStorage({ action: request.action });
+      }
       if (
         (request?.action !== "clean" && request?.action !== "delete") ||
         typeof request.cutoffDate !== "string"
