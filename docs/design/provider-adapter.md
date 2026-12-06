@@ -251,7 +251,7 @@ Safety Focusedは承認不要の読取・nativeで既に許可された操作を
 
 Copilot／OpenCodeのAuto Reviewでは、委譲可能な承認要求を設定した審査Providerへ渡す。有効な `ask_user` の先頭だけを共通UIに公開して本人に確認する。委譲できない、審査先が未構成または利用不能、審査結果が得られない場合は手動に切り替えず不許可にする。選択は書き換えない。Codex／Claudeのネイティブ審査と通常の手動モードはこの扱いの対象外。Copilot／OpenCodeの明示UserとAuto Reviewには `withMateReviewerExplicit` を添えて保存し、未指定の旧値を明示Userとみなさない。Speed・Sandbox・Reviewerの実効性は別々に検証する。
 
-既存の `untrusted` は従来の制限のまま（Codexのnative untrusted、Copilotのread-only分類）。新しい `safety-focused` に自動変換しない。Claudeの保存済み `accept-edits / dont-ask / plan` は対応する `acceptEdits / dontAsk / plan` を維持し、新規選択肢には出さない。旧 `allow-all / safety / provider-controlled` の読取時正規化と、保存履歴・捕捉済み受付、新規の初期値は変更しない。Claudeで使用中のnative permission modeが要求と異なる場合は失敗を通知する。
+既存の `untrusted` は従来の制限のまま（Codexのnative untrusted、Copilotのread-only分類）。新しい `safety-focused` に自動変換しない。旧 `allow-all / safety / provider-controlled` の読取時正規化と、保存履歴・捕捉済み受付、新規の初期値は変更しない。Claudeで使用中のnative permission modeが要求と異なる場合は失敗を通知する。
 
 子の作成は、OS権限やProvider側の事前許可・禁止、管理者ルール、別Workspaceの設定を複製する操作ではない。子の作業に必要な許可は宛先の環境で確認する。
 
