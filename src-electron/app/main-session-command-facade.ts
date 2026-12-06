@@ -30,8 +30,6 @@ import type {
   CreateChildSessionRequest,
   ResolvedChildSessionCreation,
 } from "../../src-shared/session/session-child-creation.js";
-import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
-import { resolveChildSessionPermissions } from "../../src-shared/settings/provider-runtime-options.js";
 import type {
   CharacterCatalogEntry,
   CharacterRuntimeSnapshot,
@@ -122,21 +120,6 @@ type MainSessionCommandFacadeDeps = {
 /** 呼び出し側が Session ID を指定せず、Main が採番する作成入力。 */
 type MainOwnedCreateSessionInput = Omit<CreateSessionInput, "id">;
 
-/** 確定済みの権限設定を取り除き、再送される作成要求と照合できる形に戻す。 */
-function childCreationRequest(
-  input: ResolvedChildSessionCreation,
-): CreateChildSessionRequest {
-  const {
-    approvalMode: _approval,
-    codexSandboxMode: _sandbox,
-    providerSandboxMode: _providerSandbox,
-    codexReviewer: _reviewer,
-    withMateReviewerExplicit: _explicit,
-    ...request
-  } = input;
-  return request;
-}
-
 /** Session の変更操作を Main 側の永続化、ファイル管理、Provider 実行につなぐ。 */
 export class MainSessionCommandFacade {
   private readonly creatingSessionIds = new Set<string>();
@@ -144,15 +127,12 @@ export class MainSessionCommandFacade {
   /** Session の正本や実行環境を操作する依存を受け取る。 */
   constructor(private readonly deps: MainSessionCommandFacadeDeps) {}
 
-  /** ウィンドウを開かずに子 Session を保存する。新規操作には受理時の Turn の権限を、再試行と復旧には受理済みのライフサイクル入力を使う。 */
+  /** ウィンドウを開かずに子 Session を保存する。再試行と復旧には受理済みのライフサイクル入力を使う。 */
   async createChildSession(
     actor: { id: string; incarnationId: string },
     request: CreateChildSessionRequest,
     assertCurrent: () => void,
-    actorExecution?: {
-      providerId: string;
-      executionOptions: SessionExecutionOptions;
-    },
+    actorProvider?: string,
   ): Promise<Session> {
     if (!request.requestId.trim())
       throw new ChildSessionCreationRejectedError(
@@ -191,28 +171,11 @@ export class MainSessionCommandFacade {
         let input: ResolvedChildSessionCreation;
         let inputValidated = false;
         if (!operation) {
-          if (
-            !actorExecution ||
-            actorExecution.providerId !== parent.provider
-          ) {
+          if (actorProvider !== parent.provider)
             throw new ChildSessionCreationRejectedError(
-              "The parent Turn's effective permissions are unavailable.",
+              "The calling Turn is unavailable.",
             );
-          }
-          try {
-            input = {
-              ...request,
-              ...resolveChildSessionPermissions(
-                actorExecution.providerId,
-                actorExecution.executionOptions,
-                request.provider,
-              ),
-            };
-          } catch (error) {
-            throw new ChildSessionCreationRejectedError(
-              error instanceof Error ? error.message : String(error),
-            );
-          }
+          input = request;
           const validation = await this.deps.validateWorkspaceDirectory(
             input.workspacePath,
           );
@@ -248,7 +211,7 @@ export class MainSessionCommandFacade {
         } else {
           input = operation.input as ResolvedChildSessionCreation;
           if (
-            canonicalSessionLifecycleInput(childCreationRequest(input)) !==
+            canonicalSessionLifecycleInput(input) !==
             canonicalSessionLifecycleInput(request)
           ) {
             throw new ChildSessionCreationRejectedError(
@@ -994,9 +957,7 @@ export class MainSessionCommandFacade {
                 id: target.parentSessionId,
                 incarnationId: target.parentIncarnationId,
               },
-              childCreationRequest(
-                operation.input as ResolvedChildSessionCreation,
-              ),
+              operation.input as ResolvedChildSessionCreation,
               () => {},
             );
           } else if (!target.parentSessionId) {

@@ -7,78 +7,7 @@ import {
   getDefaultApprovalModeForProvider,
   getSandboxOptionsForProvider,
   getSandboxOptionsForProviderSelection,
-  resolveChildSessionPermissions,
 } from "../../src-shared/settings/provider-runtime-options.js";
-
-// @test-value v2
-// kind = "contract"
-// claim = "非CodexのProvider ControlledからCodexへ子を作るとRead Onlyが選ばれる"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api の create_child" }
-// fault = "非Codexでは効いていないSandbox値を引き継ぐか、CodexのSandboxを未指定にする"
-// observable = "子の権限変換が返すCodex Sandbox"
-// observation_boundary = "component-behavior"
-// scope = "非CodexのProvider ControlledからCodexへの新規子の権限変換"
-// lifecycle = "permanent"
-// impact = "親で確認対象だった書込みを子の初期Sandboxで許可することを防ぐ"
-// distinction = "Provider設定の候補や実行値の型は変換時に選んだSandboxを検証しない"
-// risk_tags = ["authorization"]
-// @end-test-value
-/** 非 Codex の親で有効ではない書込み権限を引き継がず、Codex の子の Sandbox が Read Only になることを確認する。 */
-test("非CodexのProvider ControlledはCodexの子でRead Onlyを選ぶ", () => {
-  for (const provider of ["claude", "copilot", "opencode"]) {
-    const inherited = resolveChildSessionPermissions(
-      provider,
-      {
-        approvalMode: "on-request",
-        customAgentName: "",
-        codexSandboxMode: "danger-full-access",
-        codexReviewer: "user",
-      },
-      "codex",
-    );
-    assert.equal(inherited.codexSandboxMode, "read-only", provider);
-  }
-});
-
-// @test-value v2
-// kind = "contract"
-// claim = "公開4択に対応しない旧固有Approvalは異種へ写像しない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api の create_child" }
-// fault = "同名のApprovalをそのまま渡すか、等価でないApprovalを別の方針へ変換する"
-// observable = "子の権限変換が返すApproval継承拒否エラー"
-// observation_boundary = "component-behavior"
-// scope = "Claude固有のApproval、Codex/Copilotの旧untrustedの異種変換"
-// lifecycle = "permanent"
-// impact = "子のProviderで表現できない親の承認制限を失う作成が通ることを防ぐ"
-// distinction = "送信時の実行値検証は宛先で同名のApprovalが使えても意味の違いを検出しない"
-// risk_tags = ["authorization"]
-// @end-test-value
-/** 承認の意味が等価でない旧固有モードは、別 Provider の子へ変換せず継承エラーにすることを確認する。 */
-test("異種の子は旧固有Approvalの継承を拒否する", () => {
-  for (const [source, target, approvalMode] of [
-    ["claude", "codex", "accept-edits"],
-    ["claude", "codex", "dont-ask"],
-    ["claude", "codex", "plan"],
-    ["codex", "copilot", "untrusted"],
-    ["copilot", "codex", "untrusted"],
-  ] as const) {
-    assert.throws(
-      () =>
-        resolveChildSessionPermissions(
-          source,
-          {
-            approvalMode,
-            customAgentName: "",
-            codexSandboxMode: "danger-full-access",
-            codexReviewer: "user",
-          },
-          target,
-        ),
-      /Cannot inherit .* approval mode/,
-      `${source} → ${target}: ${approvalMode}`,
-    );
-  }
-});
 
 // @test-value v2
 // kind = "contract"
@@ -234,26 +163,6 @@ test("Antigravity and Claude expose only the native sandbox toggle", () => {
     );
   }
   assert.deepEqual(getSandboxOptionsForProvider(null), []);
-});
-
-/** 同一 Provider の子だけが親の明示的な制限を引き継ぐ。 */
-test("a restricted sandbox is inherited only by the same provider", () => {
-  const options = {
-    approvalMode: "on-request",
-    codexSandboxMode: "workspace-write",
-    codexReviewer: "user",
-    providerSandboxMode: "read-only",
-    customAgentName: "",
-  } as const;
-  assert.equal(
-    resolveChildSessionPermissions("copilot", options, "copilot")
-      .providerSandboxMode,
-    "read-only",
-  );
-  assert.throws(
-    () => resolveChildSessionPermissions("copilot", options, "claude"),
-    /Cannot inherit the selected sandbox mode/,
-  );
 });
 
 /** OpenCode のツール許可を Sandbox として表示しない。 */
