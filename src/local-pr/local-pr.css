@@ -809,17 +809,19 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
-.local-pr-approval-meta {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
+.local-pr-approval-repository,
+.local-pr-approval-details dt {
   color: var(--muted);
 }
-.local-pr-approval-branches {
+.local-pr-approval-details {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+.local-pr-approval-details dd {
+  min-width: 0;
+  margin: 0;
 }
 .local-pr-approval .local-pr-actions {
   flex: none;

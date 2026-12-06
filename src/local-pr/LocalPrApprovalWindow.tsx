@@ -36,15 +36,17 @@ export function LocalPrApprovalWindow({
           <h1 id="approval-title">{review?.title}</h1>
           {review ? (
             <>
-              <div className="local-pr-approval-meta">
-                <span>{repositoryParts(review.repositoryId).name}</span>
-                <span>v{review.version}</span>
-              </div>
-              <div className="local-pr-approval-branches">
-                <span>{branchName(review.sourceBranch)}</span>
-                <span>→</span>
-                <span>{branchName(review.targetBranch)}</span>
-              </div>
+              <p className="local-pr-approval-repository">
+                {repositoryParts(review.repositoryId).name}
+              </p>
+              <dl className="local-pr-approval-details">
+                <dt>Version</dt>
+                <dd>v{review.version}</dd>
+                <dt>From</dt>
+                <dd>{branchName(review.sourceBranch)}</dd>
+                <dt>To</dt>
+                <dd>{branchName(review.targetBranch)}</dd>
+              </dl>
             </>
           ) : !error ? (
             <LoadingIndicator label="Loading Submission" />
