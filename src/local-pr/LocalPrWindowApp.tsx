@@ -986,6 +986,26 @@ function PrSections({
           <ReadState state={status} retry={refresh} loadingLabel="Loading CI" />
           {data && (
             <>
+              {otherActive && (
+                <div
+                  className="local-pr-ci-bar local-pr-ci-active"
+                  role="group"
+                  aria-label="Active CI Run"
+                >
+                  <div className="local-pr-ci-group">
+                    <CiRunStatus key={otherActive.id} run={otherActive} />
+                    <span>
+                      Started {ciTime.format(new Date(otherActive.startedAt))}
+                    </span>
+                  </div>
+                  <div className="local-pr-ci-group">
+                    <button type="button" onClick={() => select(otherActive)}>
+                      View Active
+                    </button>
+                    {stop(otherActive)}
+                  </div>
+                </div>
+              )}
               <div className="local-pr-ci-bar">
                 <div className="local-pr-ci-group">
                   {current && <CiRunStatus key={current.id} run={current} />}
@@ -1105,25 +1125,6 @@ function PrSections({
                   )}
                 </div>
               </div>
-              {otherActive && (
-                <div
-                  className="local-pr-ci-bar local-pr-ci-active"
-                  aria-label="Active CI Run"
-                >
-                  <div className="local-pr-ci-group">
-                    <CiRunStatus key={otherActive.id} run={otherActive} />
-                    <span>
-                      Started {ciTime.format(new Date(otherActive.startedAt))}
-                    </span>
-                  </div>
-                  <div className="local-pr-ci-group">
-                    <button type="button" onClick={() => select(otherActive)}>
-                      View Active
-                    </button>
-                    {stop(otherActive)}
-                  </div>
-                </div>
-              )}
               {(data.definition.error || current?.error) && (
                 <div
                   className="local-pr-warning local-pr-ci-errors"
@@ -1177,7 +1178,9 @@ function CiLog({
   current: LocalPrCiRun;
 }) {
   const [revision, setRevision] = useState(0);
-  const [paused, setPaused] = useState<CiLogRange | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [held, setHeld] = useState<CiLogRange | null>(null);
+  const retained = useRef<CiLogRange | null>(null);
   const [earlier, setEarlier] = useState<CiLogRange | null>(null);
   const [readingEarlier, setReadingEarlier] = useState(false);
   const [actionError, setActionError] = useState<string>();
@@ -1204,9 +1207,39 @@ function CiLog({
       }),
     [api, current.id, prId, version],
   );
-  const load = useCallback(() => read(null), [read]);
+  const load = useCallback(async () => {
+    const previous = retained.current;
+    if (!previous) return read(null);
+    let { text, nextOffset } = previous;
+    for (;;) {
+      const result = await api.execute("pr_ci_log", {
+        prId,
+        version,
+        runId: current.id,
+        offset: nextOffset,
+      });
+      if (!result.ok) return result;
+      text += result.data.text;
+      if (!result.data.hasMore || result.data.nextOffset === nextOffset) {
+        return {
+          ok: true as const,
+          data: { ...result.data, startOffset: previous.startOffset, text },
+        };
+      }
+      nextOffset = result.data.nextOffset;
+    }
+  }, [api, current.id, prId, read, version]);
   const tail = useRead("tail", load, revision);
-  const displayed = paused ?? tail.data;
+  const displayed =
+    held && tail.data?.startOffset !== held.startOffset ? held : tail.data;
+  useLayoutEffect(() => {
+    retained.current = held ? displayed : null;
+  }, [displayed, held]);
+  /** 追従を止めた範囲は、再開や終了後も前から読めるよう保持する。 */
+  const pause = () => {
+    setHeld(held ?? displayed);
+    setPaused(true);
+  };
   const start = earlier?.startOffset ?? displayed?.startOffset ?? 0;
   const end = displayed?.nextOffset ?? 0;
   const text = useMemo(
@@ -1214,7 +1247,7 @@ function CiLog({
     [earlier?.text, displayed?.text],
   );
   useEffect(() => {
-    if (!paused && wasLive.current && !live) refresh();
+    if (wasLive.current && !live) refresh();
     wasLive.current = live;
     if (paused || !live) return;
     const timer = window.setInterval(refresh, 1000);
@@ -1230,15 +1263,11 @@ function CiLog({
     } else if (!paused) pane.scrollTop = pane.scrollHeight;
   }, [displayed, paused, earlier, wrap]);
   const matches = useMemo(() => {
-    const hits: number[] = [];
-    if (search)
-      for (
-        let i = text.indexOf(search);
-        i !== -1;
-        i = text.indexOf(search, i + search.length)
-      )
-        hits.push(i);
-    return hits;
+    if (!search) return [];
+    const literal = search.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+    return [...text.matchAll(new RegExp(literal, "giu"))].map(
+      (hit) => hit.index,
+    );
   }, [search, text]);
   const matchIndex = matches.length ? match % matches.length : 0;
   useLayoutEffect(() => {
@@ -1250,7 +1279,7 @@ function CiLog({
   /** 画面の位置を保持したまま、現在の範囲の直前を読み足す。 */
   const loadEarlier = async () => {
     if (!displayed) return;
-    setPaused(displayed);
+    pause();
     setReadingEarlier(true);
     setActionError(undefined);
     try {
@@ -1305,9 +1334,22 @@ function CiLog({
             value={search}
             onChange={(event) => {
               const query = event.currentTarget.value;
-              if (query && displayed) setPaused(displayed);
+              if (query && displayed) pause();
               setSearch(query);
               setMatch(0);
+            }}
+            onKeyDown={(event) => {
+              if (
+                event.key !== "Enter" ||
+                event.nativeEvent.isComposing ||
+                !matches.length
+              )
+                return;
+              event.preventDefault();
+              setMatch(
+                (matchIndex + (event.shiftKey ? -1 : 1) + matches.length) %
+                  matches.length,
+              );
             }}
           />
           {search && (
@@ -1363,20 +1405,21 @@ function CiLog({
           </button>
           <button
             type="button"
-            aria-pressed={!paused}
+            className="local-pr-ci-log-end"
+            aria-pressed={live ? !paused : undefined}
             disabled={!displayed || readingEarlier}
             onClick={() => {
-              if (!paused) setPaused(displayed);
+              if (!live) {
+                const pane = scroll.current;
+                if (pane) pane.scrollTop = pane.scrollHeight;
+              } else if (!paused) pause();
               else {
-                setEarlier(null);
-                setSearch("");
-                setMatch(0);
-                setPaused(null);
+                setPaused(false);
                 refresh();
               }
             }}
           >
-            Follow
+            {live ? "Follow" : "Jump to End"}
           </button>
         </div>
       </div>
@@ -1391,11 +1434,10 @@ function CiLog({
           const pane = event.currentTarget;
           if (
             !paused &&
-            !tail.loading &&
             displayed &&
             pane.scrollHeight - pane.scrollTop - pane.clientHeight > 16
           )
-            setPaused(displayed);
+            pause();
         }}
       >
         {text ? (
@@ -2550,7 +2592,6 @@ function CiPermissionsDialog({
       onClose={onClose}
     >
       <h3 id="local-pr-ci-permissions-title">Repository CI Permissions</h3>
-      <strong>{repositoryName}</strong>
       <ReadState
         state={status}
         retry={refresh}
@@ -2558,19 +2599,22 @@ function CiPermissionsDialog({
       />
       {status.data && (
         <label>
-          <input
-            type="checkbox"
-            checked={status.data.allowed}
-            disabled={busy || status.loading || !!status.error}
-            onChange={(event) => {
-              setAttempted(true);
-              void run("pr_ci_set_permission", {
-                prId,
-                allowed: event.currentTarget.checked,
-              });
-            }}
-          />
-          Run CI with Your OS Permissions
+          <strong>{repositoryName}</strong>
+          <span>
+            <input
+              type="checkbox"
+              checked={status.data.allowed}
+              disabled={busy || status.loading || !!status.error}
+              onChange={(event) => {
+                setAttempted(true);
+                void run("pr_ci_set_permission", {
+                  prId,
+                  allowed: event.currentTarget.checked,
+                });
+              }}
+            />
+            Allow CI with Your OS Permissions
+          </span>
         </label>
       )}
       {attempted && failure && (
