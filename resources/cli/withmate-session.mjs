@@ -6203,7 +6203,7 @@ var localPrAgentData = {
 		hasMore: boolean()
 	})
 };
-({ ...localPrAgentInput }), strictObject({
+({ ...localPrAgentInput }), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), strictObject({
 	...prId,
 	allowed: boolean()
 }), commentInput.extend({ commentId: id$2.optional() }), strictObject({
@@ -6225,7 +6225,10 @@ var localPrAgentData = {
 	...prId,
 	commentId: id$2.optional()
 }), strictObject({}), strictObject({});
-({ ...localPrAgentData }), strictObject({ allowed: boolean() }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({}), strictObject({
+({ ...localPrAgentData }), localPrAgentData.pr_ci_status.extend({
+	activeRun: localPrCiRunSchema.nullable().optional(),
+	selectedRun: localPrCiRunSchema.nullable().optional()
+}), strictObject({ allowed: boolean() }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({}), strictObject({
 	target: commentEditorTarget,
 	title: string(),
 	body: string()

@@ -306,6 +306,46 @@ test("managed Subagent creation and first input share a receipt and preserve the
       claimed?.dispatched?.request.userMessage,
       `WithMate CI: ${JSON.stringify(completion)}`,
     );
+    assert.ok(claimed?.dispatched?.origin);
+    await queueStore.markStarted(owner, notification.id, {
+      turnId: "91",
+      userMessageSeq: 5,
+    });
+    await queueStore.settle(owner, notification.id, "failed");
+    const retry = {
+      ...claimed.dispatched,
+      request: {
+        ...claimed.dispatched.request,
+        clientRequestId: randomUUID(),
+        submitSource: "retry" as const,
+      },
+      origin: {
+        kind: "gui" as const,
+        operation: "send" as const,
+        targetSessionId: owner.sessionId,
+        targetIncarnationId: owner.incarnationId,
+      },
+      retrySource: {
+        receiptId: notification.id,
+        turnId: "91",
+        origin: claimed.dispatched.origin,
+        changedSinceAcceptance: false,
+      },
+    };
+    const retried = await queueStore.enqueue(owner, retry);
+    assert.equal(retried.captured.origin?.kind, "gui");
+    assert.equal(retried.captured.retrySource?.origin.kind, "local-pr-ci");
+    await assert.rejects(
+      queueStore.enqueue(owner, {
+        ...retry,
+        request: {
+          ...retry.request,
+          clientRequestId: randomUUID(),
+          userMessage: "unrelated",
+        },
+      }),
+      /Only the saved caller/,
+    );
   } finally {
     await f.bundle.client.close();
     await rm(f.directory, { recursive: true, force: true });

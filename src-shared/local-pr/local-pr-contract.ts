@@ -310,6 +310,7 @@ export const localPrAgentData = {
 /** 信頼済みのメインフレーム IPC 専用。これらの操作を Agent ツールに展開しない。 */
 export const localPrGuiInput = {
   ...localPrAgentInput,
+  pr_ci_status: localPrAgentInput.pr_ci_status.extend({ runId: id.optional() }),
   approve: localPrApprovalTargetSchema,
   revoke: localPrApprovalTargetSchema,
   pr_ci_set_permission: z.strictObject({ ...prId, allowed: z.boolean() }),
@@ -341,6 +342,10 @@ export const localPrGuiInput = {
 /** Agentと共通の結果に、承認・下書き・相談などウィンドウ専用操作の結果を加える。 */
 export const localPrGuiData = {
   ...localPrAgentData,
+  pr_ci_status: localPrAgentData.pr_ci_status.extend({
+    activeRun: localPrCiRunSchema.nullable().optional(),
+    selectedRun: localPrCiRunSchema.nullable().optional(),
+  }),
   pr_get: guiLocalPrDetailSchema,
   pr_create: guiLocalPrDetailSchema,
   pr_submit: guiLocalPrDetailSchema,

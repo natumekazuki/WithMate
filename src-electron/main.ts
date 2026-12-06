@@ -1260,7 +1260,7 @@ const localPrCore = new LocalPrService({
       "Local PR CI completion",
     );
     const queue = owner.storageWorker?.stores.queue;
-    if (!queue || databaseMaintenanceRequested) return;
+    if (!queue) return;
     const recipient = await getQueueRuntimeSession(target.sessionId);
     if (
       !recipient ||
@@ -1281,7 +1281,8 @@ const localPrCore = new LocalPrService({
     app.getPath("userData"),
     "local-pr-worktrees",
   ),
-  getActiveOwner: getLocalPrStorageOwner,
+  /** 受付停止中でも、受理済みの実行は同じストア世代に結果を保存できる。 */
+  getActiveOwner: () => mainStoreContext.activePersistentStoreOwner,
   getStore: getLocalPrStore,
   /** 保存された投稿者だけを参照し、宛先やWorkspaceから名前を推定しない。 */
   readCommentAuthorTitle: readLocalPrCommentAuthorTitle,

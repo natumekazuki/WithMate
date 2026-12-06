@@ -356,6 +356,11 @@ export class LocalPrService {
       /** 保存先の置き換えを拒否し、Agent の要求では Turn の権限も再確認する。 */
       const guard = () => {
         assertOwner();
+        if (!this.deps.getStore())
+          throw new LocalPrError(
+            "STORAGE_UNAVAILABLE",
+            "The Local PR store is unavailable.",
+          );
         if (origin === "agent") assertRuntimeTurnAdmission();
       };
       const request = { operation, input: parsed.data } as CoreRequest;
@@ -394,7 +399,14 @@ export class LocalPrService {
               guard();
             };
             await check();
-            return this.ci.execute(request, store, current, check, assertOwner);
+            return this.ci.execute(
+              request,
+              store,
+              current,
+              check,
+              assertOwner,
+              origin === "gui",
+            );
           });
           return { ok: true, data: data as LocalPrData<T> };
         }

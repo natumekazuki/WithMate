@@ -771,6 +771,7 @@ export default function LocalPrWindowApp({
                     api={api}
                     prId={pr.id}
                     version={currentVersion.version}
+                    reloadRevision={contentRevision}
                     run={run}
                     busy={busy}
                   />
@@ -804,12 +805,14 @@ function CiPanel({
   api,
   prId,
   version,
+  reloadRevision,
   run,
   busy,
 }: {
   api: LocalPrWindowApi;
   prId: string;
   version: number;
+  reloadRevision: number;
   run: <T extends LocalPrOperation>(
     operation: T,
     input: LocalPrInput<T>,
@@ -822,16 +825,26 @@ function CiPanel({
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => api.subscribeCiChanged(refresh), [api, refresh]);
   const load = useCallback(
-    () => api.execute("pr_ci_status", { prId, version, offset }),
-    [api, prId, version, offset],
+    () =>
+      api.execute("pr_ci_status", {
+        prId,
+        version,
+        offset,
+        ...(selected ? { runId: selected } : {}),
+      }),
+    [api, prId, version, offset, selected],
   );
-  const status = useRead(String(offset), load, revision);
+  const status = useRead("ci", load, revision + reloadRevision);
   const data = status.data;
-  const current =
-    data?.runs.find((item) => item.id === selected) ?? data?.runs[0];
-  const active = data?.runs.find(
-    (item) => item.state === "running" || item.state === "stopping",
-  );
+  const current = selected
+    ? (data?.runs.find((item) => item.id === selected) ??
+      (data?.selectedRun?.id === selected ? data.selectedRun : undefined))
+    : data?.runs[0];
+  const active = data?.activeRun;
+  const choices =
+    data && current && !data.runs.some(({ id }) => id === current.id)
+      ? [current, ...data.runs]
+      : data?.runs;
   const disabled = busy || status.loading || !!status.error;
   return (
     <div className="local-pr-scroll local-pr-ci">
@@ -896,9 +909,9 @@ function CiPanel({
             {data.definition.state === "unavailable" && (
               <span>Definition Unavailable</span>
             )}
-            {data.definition.state === "valid" && data.runs.length === 0 && (
-              <span>Not Run</span>
-            )}
+            {data.definition.state === "valid" &&
+              offset === 0 &&
+              data.runs.length === 0 && <span>Not Run</span>}
           </div>
           {data.definition.error && <p role="alert">{data.definition.error}</p>}
           {(data.definition.source !== null || current) && (
@@ -918,7 +931,7 @@ function CiPanel({
                   value={current?.id ?? ""}
                   onChange={(event) => setSelected(event.currentTarget.value)}
                 >
-                  {data.runs.map((item) => (
+                  {choices?.map((item) => (
                     <option value={item.id} key={item.id}>
                       {formatDateTime(item.startedAt)} ·{" "}
                       {ciStateLabels[item.state]}
@@ -929,13 +942,13 @@ function CiPanel({
               {(offset > 0 || data.hasMore) && (
                 <div className="local-pr-ci-actions">
                   <button
-                    disabled={!offset}
+                    disabled={status.loading || !offset}
                     onClick={() => setOffset(offset - 20)}
                   >
                     Newer Runs
                   </button>
                   <button
-                    disabled={!data.hasMore}
+                    disabled={status.loading || !data.hasMore}
                     onClick={() => setOffset(offset + 20)}
                   >
                     Older Runs

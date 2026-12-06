@@ -550,14 +550,30 @@ export class SessionTurnQueueStorageV6 {
       const managedCaller =
         target && readManagedSubagentCaller(this.db, owner.sessionId);
       if (managedCaller && !userCoordinationAnswer && !ciTarget) {
-        const { origin } = acceptance;
+        const { origin, retrySource } = acceptance;
+        const prior =
+          origin?.kind === "gui" && retrySource?.origin.kind === "local-pr-ci"
+            ? this.getReceiptById(owner, retrySource.receiptId)
+            : null;
+        const priorOrigin =
+          prior?.dispatched?.retrySource?.origin ?? prior?.dispatched?.origin;
+        const ciRetry =
+          prior?.state === "failed" &&
+          prior.turnId === retrySource?.turnId &&
+          prior.inputTurnId === null &&
+          prior.userMessageSeq !== null &&
+          priorOrigin?.kind === "local-pr-ci" &&
+          prior.dispatched?.request.userMessage ===
+            acceptance.request.userMessage;
         if (
-          origin?.kind !== "session" ||
-          origin.actorKind !== managedCaller.kind ||
-          origin.actorSessionId !== managedCaller.sessionId ||
-          origin.actorIncarnationId !== managedCaller.incarnationId ||
-          (managedCaller.kind === "auxiliary" &&
-            origin.actorMainSessionId !== managedCaller.mainSessionId) ||
+          (!ciRetry &&
+            (origin?.kind !== "session" ||
+              origin.actorKind !== managedCaller.kind ||
+              origin.actorSessionId !== managedCaller.sessionId ||
+              origin.actorIncarnationId !== managedCaller.incarnationId ||
+              (managedCaller.kind === "auxiliary" &&
+                origin.actorMainSessionId !== managedCaller.mainSessionId))) ||
+          !origin ||
           origin.targetSessionId !== owner.sessionId ||
           origin.targetIncarnationId !== owner.incarnationId
         )

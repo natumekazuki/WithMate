@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createWriteStream } from "node:fs";
-import { lstat, mkdir, open, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, open, rm } from "node:fs/promises";
+import { join, relative } from "node:path";
 import { finished } from "node:stream/promises";
 import {
   localPrCiLogLimit,
@@ -74,6 +74,7 @@ export class LocalPrCiService {
     record: LocalPrRecord,
     guard: () => Promise<void>,
     assertOwner: () => void,
+    gui: boolean,
   ): Promise<LocalPrData<LocalPrCiRequest["operation"]>> {
     const { operation, input } = request;
     const { repositoryId } = record;
@@ -128,7 +129,7 @@ export class LocalPrCiService {
     if (operation === "pr_ci_status") {
       // 完了保存と並行する読み取りでは、取得を始めた時点の所有者を使う。
       const active = this.active;
-      const [runs, definition] = await Promise.all([
+      const [runs, definition, activeRuns, selectedRuns] = await Promise.all([
         store.readCiRuns(repositoryId, prId, version, input.offset ?? 0, 21),
         resolveSavedLocalPrGitDirectory(repositoryId)
           .then((root) => readLocalPrCiDefinition(root, headCommit))
@@ -138,6 +139,12 @@ export class LocalPrCiService {
             source: null,
             error: String(error),
           })),
+        gui && active
+          ? store.readCiRuns(repositoryId, prId, version, 0, 1, active.id)
+          : [],
+        gui && input.runId
+          ? store.readCiRuns(repositoryId, prId, version, 0, 1, input.runId)
+          : [],
       ]);
       await guard();
       return {
@@ -146,6 +153,17 @@ export class LocalPrCiService {
         definition,
         runs: runs.slice(0, 20).map((run) => this.project(run, active)),
         hasMore: runs.length > 20,
+        ...(gui
+          ? {
+              activeRun:
+                activeRuns[0]?.state === "running"
+                  ? this.project(activeRuns[0], active)
+                  : null,
+              selectedRun: selectedRuns[0]
+                ? this.project(selectedRuns[0], active)
+                : null,
+            }
+          : {}),
       };
     }
     const root = await resolveSavedLocalPrGitDirectory(repositoryId);
@@ -266,6 +284,7 @@ export class LocalPrCiService {
     let exitCode: number | null = null;
     let error: string | null = null;
     let stopped = true;
+    let checkoutAttempted = false;
     try {
       signal.throwIfAborted();
       await mkdir(join(this.directory, "logs"), { recursive: true });
@@ -281,6 +300,8 @@ export class LocalPrCiService {
         await mkdir(work, { recursive: true });
         signal.throwIfAborted();
         const prepare = await localPrGitLaunch(root, [
+          "-c",
+          "core.sparseCheckout=false",
           ...git,
           "add",
           "--quiet",
@@ -293,6 +314,7 @@ export class LocalPrCiService {
             ([key]) => !/^(withmate_|electron_run_as_node$)/iu.test(key),
           ),
         );
+        checkoutAttempted = true;
         ({ state, error, exitCode, stopped } = await runLocalPrCiProcess(
           { ...prepare, env },
           stop,
@@ -319,14 +341,32 @@ export class LocalPrCiService {
       clearTimeout(timer);
       if (stopped) {
         try {
-          const registered = await lstat(join(checkout, ".git")).catch(
-            (cause: NodeJS.ErrnoException) => {
-              if (cause.code !== "ENOENT") throw cause;
-              return null;
-            },
-          );
-          if (registered)
-            await localPrGit(root, [...git, "remove", "--force", checkout]);
+          if (checkoutAttempted) {
+            const registered = await localPrGit(root, [
+              ...git,
+              "list",
+              "--porcelain",
+              "-z",
+            ]);
+            if (
+              registered
+                .toString("utf8")
+                .split("\0")
+                .some(
+                  (field) =>
+                    field.startsWith("worktree ") &&
+                    !relative(checkout, field.slice(9)),
+                )
+            )
+              await localPrGit(root, [
+                ...git,
+                "remove",
+                "--force",
+                "--force",
+                "--",
+                checkout,
+              ]);
+          }
           await rm(work, { recursive: true, force: true });
         } catch (cause) {
           error ??= `Could not remove the CI worktree: ${String(cause)}`;

@@ -123,6 +123,7 @@ test("host CI only accepts GUI repository permission and runs the submitted tree
   );
   await writeFile(script, "console.log('working copy');\n");
   await writeFile(config, "uncommitted invalid yaml\n");
+  git(f.root, "sparse-checkout", "set", "--no-cone", "/base.txt");
   const target = { prId: pr.id, version: 2 };
   const permission = { prId: pr.id, allowed: true };
   rejected(await f.execute("pr_ci_run", target), "CI_NOT_ALLOWED");
@@ -135,7 +136,20 @@ test("host CI only accepts GUI repository permission and runs the submitted tree
   );
   assert.equal(accepted.state, "running");
   assert.equal(accepted.headCommit, headCommit);
-  const run = await waitForCi(f, target);
+  const otherPage = value<"pr_ci_status">(
+    await f.execute(
+      "pr_ci_status",
+      { ...target, offset: 20, runId: accepted.id },
+      "gui",
+    ),
+  );
+  assert.deepEqual(otherPage.runs, []);
+  assert.equal(otherPage.activeRun?.id, accepted.id);
+  assert.equal(otherPage.selectedRun?.id, accepted.id);
+  f.setMaintenance(true);
+  queue.beginShutdown();
+  rejected(await f.execute("pr_ci_run", target), "STORAGE_UNAVAILABLE");
+  const run = await waitForCi(f, target, true);
   assert.equal(
     run.state,
     "succeeded",
@@ -156,7 +170,8 @@ test("host CI only accepts GUI repository permission and runs the submitted tree
   assert.equal(queued?.state, "queued");
   assert.equal(queued?.captured.origin?.kind, "local-pr-ci");
   creatorBusy = false;
-  queue.wake(creator.sessionId);
+  f.setMaintenance(false);
+  queue.resume();
   await queue.waitForPending();
   const delivered = await f.stores.queue.getReceipt(creator, run.id);
   assert.equal(delivered?.state, "completed");
@@ -173,6 +188,7 @@ test("host CI only accepts GUI repository permission and runs the submitted tree
     "console.log('working copy');\n",
   );
   assert.equal(await readFile(config, "utf8"), "uncommitted invalid yaml\n");
+  assert.equal(git(f.root, "sparse-checkout", "list"), "/base.txt");
   await f.restart();
   assert.deepEqual(
     value<"pr_ci_status">(await f.execute("pr_ci_status", target)).runs,
@@ -268,6 +284,72 @@ test("host CI persists cancellation only after the job tree has stopped", async 
   assert.deepEqual(f.ciNotifications, []);
 });
 
+/** チェックアウトを止めても、停止した CI の初期化ロックだけを Git で取り外す。 */
+test("host CI removes only the interrupted checkout's initializing worktree", async (t) => {
+  const f = await fixture(t);
+  const pr = await f.create();
+  const parent = path.dirname(f.root);
+  const other = path.join(parent, "unrelated");
+  git(f.root, "worktree", "add", "--lock", "--detach", other, "HEAD");
+  const marker = path.join(parent, "checkout-ready");
+  await mkdir(path.join(f.source, ".withmate"));
+  await writeFile(
+    path.join(f.source, ".withmate", "ci.yml"),
+    "version: 1\ncommands:\n  - echo ready\n",
+  );
+  await writeFile(
+    path.join(f.source, ".gitattributes"),
+    "checkout.txt filter=ci-fixture\n",
+  );
+  await writeFile(path.join(f.source, "checkout.txt"), "check\n");
+  git(f.source, "add", ".");
+  git(f.source, "commit", "-qm", "gate during checkout");
+  git(
+    f.root,
+    "config",
+    "filter.ci-fixture.smudge",
+    `node -e "require('fs').writeFileSync(process.argv[1], 'ready'); setInterval(() => {}, 1000)" "${marker.replaceAll("\\", "/")}"`,
+  );
+  const target = { prId: pr.id, version: 2 };
+  value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+    }),
+  );
+  value<"pr_ci_set_permission">(
+    await f.execute(
+      "pr_ci_set_permission",
+      { prId: pr.id, allowed: true },
+      "gui",
+    ),
+  );
+  const run = value<"pr_ci_run">(await f.execute("pr_ci_run", target));
+  let ready = false;
+  for (let i = 0; i < 100 && !ready; i++) {
+    ready = (await readFile(marker, "utf8").catch(() => "")) === "ready";
+    if (!ready) await delay(50);
+  }
+  assert.ok(ready, "The checkout has not reached the smudge filter");
+  const entries = git(f.root, "worktree", "list", "--porcelain");
+  assert.match(entries, new RegExp(run.id, "u"));
+  assert.match(entries, /locked initializing/u);
+  value<"pr_ci_cancel">(
+    await f.execute("pr_ci_cancel", { ...target, runId: run.id }),
+  );
+  const canceled = await waitForCi(f, target);
+  assert.equal(
+    canceled.state,
+    "canceled",
+    canceled.error ?? "Expected cancellation during checkout",
+  );
+  assert.equal(canceled.error, null);
+  const remaining = git(f.root, "worktree", "list", "--porcelain");
+  assert.doesNotMatch(remaining, new RegExp(run.id, "u"));
+  assert.match(remaining, /unrelated[\s\S]+locked/u);
+});
+
 /** コマンド失敗・時間切れ・ログ保存失敗を、成功や後続コマンドの実行にすり替えない。 */
 test("host CI records command failures, timeout, and unavailable log storage", async (t) => {
   const f = await fixture(t);
@@ -353,11 +435,18 @@ test("host CI records command failures, timeout, and unavailable log storage", a
 async function waitForCi(
   f: Awaited<ReturnType<typeof fixture>>,
   target: LocalPrInput<"pr_ci_status">,
+  readDuringMaintenance = false,
 ) {
   for (let attempt = 0; attempt < 100; attempt++) {
-    const { runs } = value<"pr_ci_status">(
-      await f.execute("pr_ci_status", target),
-    );
+    const runs = readDuringMaintenance
+      ? await f.stores.localPr.readCiRuns(
+          f.repository.repositoryId,
+          target.prId,
+          target.version,
+          0,
+          1,
+        )
+      : value<"pr_ci_status">(await f.execute("pr_ci_status", target)).runs;
     if (runs[0] && !["running", "stopping"].includes(runs[0].state))
       return runs[0];
     await delay(50);
@@ -482,6 +571,7 @@ async function fixture(
   let overrideSave:
     | ((save: LocalPrStore["saveLocalPr"]) => LocalPrStore["saveLocalPr"])
     | undefined;
+  let maintenance = false;
   /** 一時 DB で同じ世代の Session が見つかった場合だけ名前を返す。 */
   const readCommentAuthorTitle = async (author: SessionTarget) => {
     const session = await worker?.stores.session.getSession(author.sessionId);
@@ -496,6 +586,7 @@ async function fixture(
     getActiveOwner: () => worker ?? null,
     /** 実ストアを既定とし、障害を再現するケースでは差し替えを許す。 */
     getStore: () => {
+      if (maintenance) return null;
       const store = worker?.stores.localPr;
       if (!store) return null;
       if (!overrideSave) return store;
@@ -558,6 +649,10 @@ async function fixture(
     );
   return {
     ciNotifications,
+    /** 同じ Worker を維持したまま、保守中の新規受付だけを止める。 */
+    setMaintenance: (value: boolean) => {
+      maintenance = value;
+    },
     root,
     source,
     base,
