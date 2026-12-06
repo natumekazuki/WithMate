@@ -235,6 +235,7 @@ export const localPrAgentInput = {
     sourceBranch: branch.optional(),
     title: text(200),
     description: z.string().max(20000).optional(),
+    notifyOnCiCompletion: z.boolean().optional(),
   }),
   pr_submit: z.strictObject({
     ...prId,

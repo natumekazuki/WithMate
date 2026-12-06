@@ -25,6 +25,11 @@ import {
   getSessionIncarnationId,
 } from "../../src-shared/session/session-state.js";
 import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
+import type { LocalPrCiCompletion } from "../../src-shared/local-pr/local-pr-ci-contract.js";
+import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
+import { composeProviderInput } from "../../src-electron/providers/provider-prompt.js";
+import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
 import {
   openLocalPrDiscussionWindow,
   readLocalPrParticipant,
@@ -48,8 +53,59 @@ const gitNullDevice = process.platform === "win32" ? "NUL" : "/dev/null";
 
 /** 許可の変更は GUI だけに開き、許可済みの実行を保存済み head と版から取り直せる。 */
 test("host CI only accepts GUI repository permission and runs the submitted tree", async (t) => {
-  const f = await fixture(t);
-  const pr = await f.create();
+  const f = await fixture(t, {
+    /** 本番と同じ保存キューから、PR 作成元の通常 Turn を起こす。 */
+    notifyCiCompletion: async (target, completion) => {
+      const receipt = await f.stores.queue.enqueueLocalPrCiCompletion(
+        target,
+        completion,
+        {
+          provider: session.provider,
+          workspacePath: session.workspacePath,
+          executionOptions: captureSessionExecutionOptions(session),
+          targetSnapshot: captureSessionTurnQueueDisplay(session),
+        },
+      );
+      queue.acceptCommittedReceipt(receipt);
+    },
+  });
+  const { target: creator, session } = await startChatTurn(f);
+  let creatorBusy = true;
+  const dispatched: string[] = [];
+  const queue = new SessionTurnQueueService({
+    store: f.stores.queue,
+    /** CI が完了した瞬間には、作成元の通常 Turn がまだ動作している。 */
+    isRunInFlight: () => creatorBusy,
+    /** 通常の開始だけが、宛先・入力・来歴を持って Provider の境界に進む。 */
+    dispatch: async (receipt, onStarted) => {
+      assert.equal(receipt.sessionId, creator.sessionId);
+      assert.equal(receipt.incarnationId, creator.incarnationId);
+      assert.equal(receipt.inputTurnId, null);
+      assert.ok(receipt.dispatched);
+      const { request, origin, attachments } = receipt.dispatched;
+      assert.deepEqual(attachments, []);
+      dispatched.push(
+        composeProviderInput(request.userMessage, {
+          origin: origin ?? null,
+          originalChanged: false,
+        }),
+      );
+      await onStarted({ turnId: "42", userMessageSeq: 1 });
+      return { state: "completed" };
+    },
+    /** 自動の追加入力経路へ流れた場合は検出する。 */
+    getCoordinationInputTurnId: async () => {
+      assert.fail("CI results must not use Steer");
+    },
+  });
+  const pr = value<"pr_create">(
+    await f.service.execute(f.repository, creator, "agent", "pr_create", {
+      title: "Review fixture",
+      targetBranch: "refs/heads/main",
+      headCommit: f.head,
+      notifyOnCiCompletion: true,
+    }),
+  );
   const config = path.join(f.source, ".withmate", "ci.yml");
   await mkdir(path.dirname(config));
   await writeFile(config, "version: 1\ncommands:\n  - node check.cjs\n");
@@ -75,7 +131,7 @@ test("host CI only accepts GUI repository permission and runs the submitted tree
     await f.execute("pr_ci_set_permission", permission, "gui"),
   );
   const accepted = value<"pr_ci_run">(
-    await f.service.execute(null, actor, "agent", "pr_ci_run", target),
+    await f.service.execute(null, { kind: "user" }, "gui", "pr_ci_run", target),
   );
   assert.equal(accepted.state, "running");
   assert.equal(accepted.headCommit, headCommit);
@@ -86,6 +142,32 @@ test("host CI only accepts GUI repository permission and runs the submitted tree
     run.error ?? "Expected the submitted check to complete",
   );
   assert.equal(run.exitCode, 0);
+  await f.service.stopCiForQuit();
+  assert.deepEqual(f.ciNotifications, [
+    {
+      target: creator,
+      completion: { ...target, runId: run.id, state: "succeeded" },
+      savedState: "succeeded",
+    },
+  ]);
+  await queue.waitForPending();
+  assert.equal(dispatched.length, 0);
+  const queued = await f.stores.queue.getReceipt(creator, run.id);
+  assert.equal(queued?.state, "queued");
+  assert.equal(queued?.captured.origin?.kind, "local-pr-ci");
+  creatorBusy = false;
+  queue.wake(creator.sessionId);
+  await queue.waitForPending();
+  const delivered = await f.stores.queue.getReceipt(creator, run.id);
+  assert.equal(delivered?.state, "completed");
+  assert.equal(delivered?.turnId, "42");
+  assert.equal(dispatched.length, 1);
+  assert.match(dispatched[0], /Sender: WithMate CI/u);
+  assert.equal(
+    dispatched[0].split("\n").at(-1),
+    `WithMate CI: ${JSON.stringify({ ...target, runId: run.id, state: "succeeded" })}`,
+  );
+  await queue.close();
   assert.equal(
     await readFile(script, "utf8"),
     "console.log('working copy');\n",
@@ -182,6 +264,8 @@ test("host CI persists cancellation only after the job tree has stopped", async 
   assert.throws(() => process.kill(child, 0), { code: "ESRCH" });
   const saved = value<"pr_ci_log">(await f.execute("pr_ci_log", log));
   assert.match(saved.text, /child=\d+/u);
+  await f.service.stopCiForQuit();
+  assert.deepEqual(f.ciNotifications, []);
 });
 
 /** コマンド失敗・時間切れ・ログ保存失敗を、成功や後続コマンドの実行にすり替えない。 */
@@ -323,7 +407,14 @@ function rejected(
 /** 使い捨てのデータで Git、リンクされたソース worktree、実際のストレージ Worker を用意する。 */
 async function fixture(
   t: TestContext,
-  options: { conflict?: boolean; detachedTarget?: boolean } = {},
+  options: {
+    conflict?: boolean;
+    detachedTarget?: boolean;
+    notifyCiCompletion?: (
+      target: SessionTarget,
+      completion: LocalPrCiCompletion,
+    ) => Promise<void>;
+  } = {},
 ) {
   const folder = await mkdtemp(path.join(tmpdir(), "withmate-pr-"));
   const root = path.join(folder, "repo");
@@ -382,6 +473,11 @@ async function fixture(
   const repository = await resolveLocalPrRepository(source);
   const changed: string[] = [];
   const changeEvents: LocalPrChangeEvent[] = [];
+  const ciNotifications: Array<{
+    target: SessionTarget;
+    completion: LocalPrCiCompletion;
+    savedState: string | undefined;
+  }> = [];
   const dbPath = path.join(folder, APP_DATABASE_V6_FILENAME);
   let overrideSave:
     | ((save: LocalPrStore["saveLocalPr"]) => LocalPrStore["saveLocalPr"])
@@ -416,6 +512,19 @@ async function fixture(
       };
     },
     readCommentAuthorTitle,
+    /** 通知時点に実ストアの終端を読み返し、配送に渡る値を記録する。 */
+    notifyCiCompletion: async (target, completion) => {
+      const saved = await worker!.stores.localPr.readCiRuns(
+        repository.repositoryId,
+        completion.prId,
+        completion.version,
+        0,
+        1,
+        completion.runId,
+      );
+      ciNotifications.push({ target, completion, savedState: saved[0]?.state });
+      await options.notifyCiCompletion?.(target, completion);
+    },
     /** 変更通知が届いたリポジトリの識別子を保存する。 */
     onChanged: (id, event) => {
       changed.push(id);
@@ -448,6 +557,7 @@ async function fixture(
       }),
     );
   return {
+    ciNotifications,
     root,
     source,
     base,
@@ -514,7 +624,7 @@ async function startChatTurn(f: Awaited<ReturnType<typeof fixture>>) {
     threadId: "",
     errorMessage: "",
   });
-  return { target, turn };
+  return { target, turn, session };
 }
 
 // @test-value v2

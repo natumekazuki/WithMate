@@ -6131,7 +6131,8 @@ var localPrAgentInput = {
 		targetBranch: branch,
 		sourceBranch: branch.optional(),
 		title: text$1(200),
-		description: string().max(2e4).optional()
+		description: string().max(2e4).optional(),
+		notifyOnCiCompletion: boolean().optional()
 	}),
 	pr_submit: strictObject({
 		...prId,
@@ -6261,7 +6262,7 @@ var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_list: "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result.",
 	pr_branches: "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree, when Git is available there.",
 	pr_get: "Read a PR by ID, including its repositoryId, submitted versions, published comments and recorded GUI approval.",
-	pr_create: "Create a local PR from an exact committed head against a local target branch. Pass its absolute repositoryPath to select a repo independently of the Session worktree.",
+	pr_create: "Create a local PR from an exact committed head against a local target branch. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
 	pr_submit: "Submit a new version of a PR from an exact committed head. Set description to replace the PR description with the new summary and evidence, or omit it to keep the existing description. Compare and review the new version separately.",
 	pr_update_description: "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval.",
 	pr_close: "Close an open PR at its expected version without merging it.",
@@ -6762,7 +6763,11 @@ var displaySnapshot = object({
 	})
 });
 var origin = object({
-	kind: _enum(["gui", "session"]),
+	kind: _enum([
+		"gui",
+		"session",
+		"local-pr-ci"
+	]),
 	actorKind: _enum(["main", "auxiliary"]).optional(),
 	actorSessionId: id$1.optional(),
 	actorIncarnationId: id$1.optional(),

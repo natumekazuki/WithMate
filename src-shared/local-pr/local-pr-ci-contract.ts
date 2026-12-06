@@ -36,3 +36,11 @@ export const localPrCiLogLimit = 16 * 1024;
 export type LocalPrCiDefinition = z.infer<typeof localPrCiDefinitionSchema>;
 /** ログは実行 ID で別に参照する。 */
 export type LocalPrCiRun = z.infer<typeof localPrCiRunSchema>;
+
+/** 作成元 Session への完了入力に含める、保存済み実行の参照と結果。 */
+export type LocalPrCiCompletion = {
+  prId: string;
+  version: number;
+  runId: string;
+  state: LocalPrCiRun["state"];
+};

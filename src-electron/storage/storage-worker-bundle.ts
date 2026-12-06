@@ -153,6 +153,7 @@ const STORE_METHODS = {
   queue: [
     "listManagedReturnCallers",
     "enqueueManagedReturns",
+    "enqueueLocalPrCiCompletion",
     "enqueue",
     "admit",
     "verifySourceDisplayPosition",

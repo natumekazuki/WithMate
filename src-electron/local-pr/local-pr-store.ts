@@ -24,6 +24,7 @@ export type LocalPrSummary = Omit<
 export type LocalPrRecord = {
   repositoryId: string;
   revision: number;
+  notifyOnCiCompletion: boolean;
   summary: LocalPrSummary;
   approval: LocalPrDetail["approval"];
   versions: LocalPrVersion[];
@@ -67,6 +68,7 @@ export type LocalPrStore = {
     summary: LocalPrSummary,
     version: LocalPrVersion,
     chatSource?: LocalPrChatSource,
+    notifyOnCiCompletion?: boolean,
   ): Promise<void>;
   /** 期待リビジョンと一致した PR にだけ変更を適用する。不一致は false を返す。 */
   saveLocalPr(
@@ -206,7 +208,7 @@ export class LocalPrStorage {
     const rows = this.db
       .prepare(
         `
-        SELECT repository_id AS repositoryId, summary_json AS value FROM local_prs_v7
+        SELECT repository_id AS repositoryId, json_remove(summary_json, '$.notifyOnCiCompletion') AS value FROM local_prs_v7
         WHERE (? IS NULL OR repository_id=?)
         ORDER BY updated_at DESC, id, repository_id LIMIT ? OFFSET ?
     `,
@@ -239,6 +241,9 @@ export class LocalPrStorage {
       if (rows.length > 1) throw new Error("The saved PR ID is ambiguous.");
       const row = rows[0];
       if (!row) return null;
+      const { notifyOnCiCompletion, ...summary } = JSON.parse(
+        row.summary_json,
+      ) as LocalPrSummary & { notifyOnCiCompletion?: boolean };
       const versions = this.db
         .prepare(
           `
@@ -257,7 +262,8 @@ export class LocalPrStorage {
       return {
         repositoryId: row.repositoryId,
         revision: row.revision,
-        summary: JSON.parse(row.summary_json) as LocalPrSummary,
+        summary,
+        notifyOnCiCompletion: notifyOnCiCompletion === true,
         approval:
           row.approval_json === null
             ? null
@@ -278,6 +284,7 @@ export class LocalPrStorage {
     summary: LocalPrSummary,
     version: LocalPrVersion,
     chatSource?: LocalPrChatSource,
+    notifyOnCiCompletion = false,
   ): void {
     this.transaction(() => {
       this.db
@@ -290,7 +297,7 @@ export class LocalPrStorage {
           repositoryId,
           summary.id,
           summary.updatedAt,
-          JSON.stringify(summary),
+          JSON.stringify({ ...summary, notifyOnCiCompletion }),
         );
       this.insertVersion(repositoryId, summary.id, version);
       if (chatSource) this.insertChatLink(repositoryId, summary, chatSource);
@@ -309,7 +316,9 @@ export class LocalPrStorage {
       const update = this.db
         .prepare(
           `
-        UPDATE local_prs_v7 SET revision=revision+1, updated_at=?, summary_json=?, approval_json=?
+        UPDATE local_prs_v7 SET revision=revision+1, updated_at=?,
+          summary_json=json_patch(?, json_object('notifyOnCiCompletion', summary_json -> '$.notifyOnCiCompletion')),
+          approval_json=?
         WHERE repository_id=? AND id=? AND revision=?
       `,
         )

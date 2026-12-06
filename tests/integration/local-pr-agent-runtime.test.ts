@@ -555,18 +555,32 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       ...create,
       repositoryPath: repoA,
       headCommit: headA,
+      notifyOnCiCompletion: true,
     });
     assert.equal(firstPr.exit, 0, JSON.stringify(firstPr.value));
     const secondPr = (
       await client.callTool({
         name: `${toolPrefix}pr_create`,
-        arguments: { ...create, repositoryPath: repoB, headCommit: headB },
+        arguments: {
+          ...create,
+          repositoryPath: repoB,
+          headCommit: headB,
+          notifyOnCiCompletion: true,
+        },
       })
     ).structuredContent as { ok: true; data: LocalPrData<"pr_create"> };
     assert.equal(secondPr.ok, true, JSON.stringify(secondPr));
     const idA: string = firstPr.value.data.id;
     const repositoryId: string = firstPr.value.data.repositoryId;
     assert.notEqual(repositoryId, secondPr.data.repositoryId);
+    for (const prId of [idA, secondPr.data.id]) {
+      const record = await worker.stores.localPr.readLocalPr(
+        undefined,
+        prId,
+        false,
+      );
+      assert.equal(record?.notifyOnCiCompletion, true);
+    }
     const firstPage = await cli("pr-list", { limit: 1 });
     const secondPage = await cli("pr-list", { offset: 1, limit: 1 });
     assert.equal(firstPage.value.data.hasMore, true);

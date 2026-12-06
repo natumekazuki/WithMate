@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { finished } from "node:stream/promises";
 import {
   localPrCiLogLimit,
+  type LocalPrCiCompletion,
   type LocalPrCiRun,
 } from "../../src-shared/local-pr/local-pr-ci-contract.js";
 import type {
@@ -27,6 +28,7 @@ import {
   resolveSavedLocalPrGitDirectory,
 } from "./local-pr-git.js";
 import type { LocalPrRecord, LocalPrStore } from "./local-pr-store.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
 
 /** 共通 PR の認可を通った実行・定義・ログ・許可の操作。 */
 export type LocalPrCiRequest = {
@@ -52,6 +54,10 @@ export class LocalPrCiService {
   constructor(
     private readonly directory: string,
     private readonly changed: () => void,
+    private readonly notifyCompletion?: (
+      target: SessionTarget,
+      completion: LocalPrCiCompletion,
+    ) => Promise<void>,
   ) {}
 
   /** 新規受付を止め、保存先を閉じる前に実行を中断させる。 */
@@ -180,6 +186,23 @@ export class LocalPrCiService {
           const result = await this.run(root, run, config.commands, controller);
           assertOwner();
           await store.saveCiRun(repositoryId, prId, version, result);
+          const target = record.summary.createdBy;
+          if (record.notifyOnCiCompletion && target.kind !== "user") {
+            try {
+              assertOwner();
+              await this.notifyCompletion?.(target, {
+                prId,
+                version,
+                runId: result.id,
+                state: result.state,
+              });
+            } catch (error) {
+              console.warn(
+                "Local PR CI could not notify the PR creator",
+                error,
+              );
+            }
+          }
         }),
       )
       .catch((error: unknown) => {

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { LocalPrCiCompletion } from "../../src-shared/local-pr/local-pr-ci-contract.js";
 import {
   localPrActorSchema,
   localPrGuiInput,
@@ -113,6 +114,11 @@ export type LocalPrServiceDeps = {
   ciDirectory: string;
   /** CI の更新では Home 一覧や PR のレビュー本文は変わらない。 */
   onCiChanged?(): void;
+  /** 保存が完了した実行の結果を、記録済みの作成元だけに通知する。 */
+  notifyCiCompletion?(
+    target: SessionTarget,
+    completion: LocalPrCiCompletion,
+  ): Promise<void>;
   /** 現在のストレージ Worker の Local PR 操作を取得する。利用できなければ null。 */
   getStore(): LocalPrStore | null;
   /** 遅延処理中に Worker が置き換わったか照合するため、現在の所有者を取得する。 */
@@ -287,8 +293,10 @@ export class LocalPrService {
 
   /** 要求ごとにストアの所有者を捕捉し、キューでの待機中に暗黙に切り替えない。 */
   constructor(private readonly deps: LocalPrServiceDeps) {
-    this.ci = new LocalPrCiService(deps.ciDirectory, () =>
-      deps.onCiChanged?.(),
+    this.ci = new LocalPrCiService(
+      deps.ciDirectory,
+      () => deps.onCiChanged?.(),
+      deps.notifyCiCompletion,
     );
   }
 
@@ -797,6 +805,7 @@ export class LocalPrService {
         summary,
         version,
         ctx.chatSource,
+        input.notifyOnCiCompletion,
       );
     } catch (error) {
       // 保存前にコミットを固定し、書き込み結果が不明でもそのコミットオブジェクトが孤立しないようにする。
@@ -809,6 +818,7 @@ export class LocalPrService {
       {
         repositoryId,
         revision: 1,
+        notifyOnCiCompletion: input.notifyOnCiCompletion === true,
         summary,
         approval: null,
         versions: [version],

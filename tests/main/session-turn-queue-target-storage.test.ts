@@ -245,6 +245,67 @@ test("managed Subagent creation and first input share a receipt and preserve the
       "Different task",
     );
     assert.equal(await store.getAuxiliarySession("failed"), null);
+
+    const queueStore = f.bundle.stores.queue;
+    const completion = {
+      prId: randomUUID(),
+      version: 1,
+      runId: randomUUID(),
+      state: "failed",
+    } as const;
+    const session = {
+      provider: initial.provider,
+      workspacePath: initial.workspacePath,
+      executionOptions: initial.request.executionOptions,
+      targetSnapshot: captureSessionTurnQueueDisplay({
+        ...f.session,
+        taskTitle: result.child.title,
+      }),
+    };
+    await assert.rejects(
+      queueStore.enqueueLocalPrCiCompletion(
+        { ...childTarget, mainIncarnationId: "replaced" },
+        completion,
+        session,
+      ),
+      /recorded CI recipient/,
+    );
+    const notification = await queueStore.enqueueLocalPrCiCompletion(
+      childTarget,
+      completion,
+      session,
+    );
+    await assert.rejects(
+      queueStore.enqueue(owner, notification.captured),
+      /internal completion path/,
+    );
+    await assert.rejects(
+      queueStore.claimForInput(owner, notification.id, "active-turn"),
+      /must start a new Turn/,
+    );
+    const displayedNotification =
+      executionWindowResultSchemas.read_turn_input_display.parse(
+        await f.bundle.stores.execution.execute({
+          operation: "read_turn_input_display",
+          target: childTarget,
+          request: { target: childTarget, receiptId: notification.id },
+        }),
+      );
+    assert.equal(displayedNotification.origin?.kind, "local-pr-ci");
+    assert.equal(
+      displayedNotification.origin?.targetSessionId,
+      childTarget.sessionId,
+    );
+    assert.equal(displayedNotification.origin?.actorSessionId, undefined);
+    await queueStore.cancelQueued(owner, result.receipt.id);
+    await queueStore.cancelQueued(owner, next.id);
+    const claimed = await queueStore.claimNext(owner);
+    assert.equal(claimed?.id, notification.id);
+    assert.equal(claimed?.inputTurnId, null);
+    assert.equal(
+      claimed?.dispatched?.request.userMessage,
+      `WithMate CI: ${JSON.stringify(completion)}`,
+    );
   } finally {
     await f.bundle.client.close();
     await rm(f.directory, { recursive: true, force: true });

@@ -1254,6 +1254,29 @@ const localPrCore = new LocalPrService({
   ciDirectory: path.join(app.getPath("userData"), "local-pr-ci"),
   /** CI の許可はリポジトリの全PRに影響する。 */
   onCiChanged: () => localPrWindowService.notifyCi(),
+  /** 保存済みの作成元に、次の通常 Turn の入力として CI 結果を届ける。 */
+  notifyCiCompletion: async (target, completion) => {
+    const owner = requireActivePersistentStoreOwnerForFactory(
+      "Local PR CI completion",
+    );
+    const queue = owner.storageWorker?.stores.queue;
+    if (!queue || databaseMaintenanceRequested) return;
+    const recipient = await getQueueRuntimeSession(target.sessionId);
+    if (
+      !recipient ||
+      getSessionIncarnationId(recipient) !== target.incarnationId
+    )
+      return;
+    assertPersistentStoreOwnerIsActive(owner, "Local PR CI completion");
+    const receipt = await queue.enqueueLocalPrCiCompletion(target, completion, {
+      provider: recipient.provider,
+      workspacePath: recipient.workspacePath,
+      executionOptions: captureSessionExecutionOptions(recipient),
+      targetSnapshot: captureSessionTurnQueueDisplay(recipient),
+    });
+    assertPersistentStoreOwnerIsActive(owner, "Local PR CI completion");
+    requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
+  },
   mergeWorktreeDirectory: path.join(
     app.getPath("userData"),
     "local-pr-worktrees",

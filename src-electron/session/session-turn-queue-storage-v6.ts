@@ -22,6 +22,7 @@ import { normalizeSessionTurnClientRequestId } from "../../src-shared/session/ru
 import { applyTurnPermissionOverride } from "../../src-shared/session/session-execution-options.js";
 import { readForceTurnAutoRunAndFullAccess } from "../app/app-settings-storage.js";
 import { isManagedSubagentDelivery } from "../../src-shared/session/session-turn-queue.js";
+import type { LocalPrCiCompletion } from "../../src-shared/local-pr/local-pr-ci-contract.js";
 import { MANAGED_SUBAGENT_RESULT_PREFIX } from "../../src-shared/session/managed-subagent-delivery.js";
 import type { ProviderOutput } from "../../src-shared/session/provider-output.js";
 import type {
@@ -269,6 +270,45 @@ export class SessionTurnQueueStorageV6 {
     return this.admitInput(owner, captured, undefined, true).receipt;
   }
 
+  /** アプリが生成した CI 結果を、記録された作成元の通常キューに積む。 */
+  enqueueLocalPrCiCompletion(
+    target: SessionTarget,
+    completion: LocalPrCiCompletion,
+    session: Pick<
+      SessionTurnQueueCapturedInput,
+      "provider" | "workspacePath"
+    > & {
+      executionOptions: SessionTurnQueueCapturedInput["request"]["executionOptions"];
+      targetSnapshot: SessionTurnQueueDisplaySnapshot;
+    },
+  ): SessionTurnQueueReceipt {
+    const { sessionId, incarnationId } = target;
+    return this.admitInput(
+      target,
+      {
+        provider: session.provider,
+        workspacePath: session.workspacePath,
+        attachments: [],
+        request: {
+          clientRequestId: completion.runId,
+          submitSource: "composer",
+          userMessage: `WithMate CI: ${JSON.stringify(completion)}`,
+          executionOptions: session.executionOptions,
+        },
+        origin: {
+          kind: "local-pr-ci",
+          operation: "send",
+          targetSessionId: sessionId,
+          targetIncarnationId: incarnationId,
+          targetSnapshot: session.targetSnapshot,
+        },
+      },
+      undefined,
+      false,
+      target,
+    ).receipt;
+  }
+
   /** アプリ再開時には、確定した子Turnにまだ受付が作られていない呼出元を拾う。 */
   listManagedReturnCallers(): SessionTarget[] {
     const rows = this.db
@@ -461,6 +501,7 @@ export class SessionTurnQueueStorageV6 {
     captured: SessionTurnQueueCapturedInput,
     claim?: { unreleasedSourceTurnIds: readonly string[] },
     userCoordinationAnswer = false,
+    ciTarget?: SessionTarget,
   ): SessionTurnQueueAdmission {
     const requestId = normalizeSessionTurnClientRequestId(
       captured.request.clientRequestId,
@@ -485,13 +526,30 @@ export class SessionTurnQueueStorageV6 {
         )
         .get(owner.sessionId, owner.incarnationId) as
         { parent_session_id: string } | undefined;
+      if (ciTarget) {
+        if (
+          ciTarget.kind === "main"
+            ? !!target
+            : target?.parent_session_id !== ciTarget.mainSessionId ||
+              !this.db
+                .prepare(
+                  "SELECT 1 FROM sessions_v6 WHERE id = ? AND incarnation_id = ?",
+                )
+                .get(ciTarget.mainSessionId, ciTarget.mainIncarnationId)
+        )
+          throw new Error(
+            "The recorded CI recipient no longer matches the queue owner.",
+          );
+      } else if (acceptance.origin?.kind === "local-pr-ci") {
+        throw new Error("CI results require the internal completion path.");
+      }
       assertSessionLifecycleReady(
         this.db,
         target?.parent_session_id ?? owner.sessionId,
       );
       const managedCaller =
         target && readManagedSubagentCaller(this.db, owner.sessionId);
-      if (managedCaller && !userCoordinationAnswer) {
+      if (managedCaller && !userCoordinationAnswer && !ciTarget) {
         const { origin } = acceptance;
         if (
           origin?.kind !== "session" ||
@@ -550,6 +608,7 @@ export class SessionTurnQueueStorageV6 {
       if (
         auxiliary &&
         !managedCaller &&
+        !ciTarget &&
         !isManagedSubagentDelivery(acceptance.origin)
       ) {
         const request = captured.request;
@@ -1166,6 +1225,8 @@ export class SessionTurnQueueStorageV6 {
         return receipt;
       if (collectionTurnId && receipt.captured.origin?.subagentResults)
         throw new Error("Managed Subagent results must start a new Turn.");
+      if (receipt.captured.origin?.kind === "local-pr-ci")
+        throw new Error("Local PR CI results must start a new Turn.");
       if (
         receipt.state !== "queued" ||
         (collectionTurnId && receipt.captured.retrySource)
@@ -1349,6 +1410,8 @@ export class SessionTurnQueueStorageV6 {
         );
       if (isManagedSubagentDelivery(receipt.captured.origin))
         throw new Error("Managed Subagent input requires automatic delivery.");
+      if (receipt.captured.origin?.kind === "local-pr-ci")
+        throw new Error("Local PR CI results cannot be edited.");
       const captured = {
         ...receipt.captured,
         request: {

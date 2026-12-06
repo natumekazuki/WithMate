@@ -48,7 +48,7 @@ export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_get:
     "Read a PR by ID, including its repositoryId, submitted versions, published comments and recorded GUI approval.",
   pr_create:
-    "Create a local PR from an exact committed head against a local target branch. Pass its absolute repositoryPath to select a repo independently of the Session worktree.",
+    "Create a local PR from an exact committed head against a local target branch. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
   pr_submit:
     "Submit a new version of a PR from an exact committed head. Set description to replace the PR description with the new summary and evidence, or omit it to keep the existing description. Compare and review the new version separately.",
   pr_update_description:
