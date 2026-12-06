@@ -791,31 +791,49 @@
 
 .page-shell.local-pr-approval-window {
   display: flex;
-  padding: 8px;
+  padding: 14px 16px;
 }
 .local-pr-approval {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
-  padding: 10px var(--local-pr-inset);
+  min-height: 0;
+}
+.local-pr-approval.is-measuring {
+  flex: none;
+  width: max-content;
+}
+.local-pr-approval.is-measuring :is(h1, dd) {
+  white-space: nowrap;
+}
+.local-pr-approval.is-measuring .local-pr-approval-content {
+  overflow: visible;
+}
+.local-pr-approval-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
   overflow: auto;
   overflow-wrap: anywhere;
 }
-.local-pr-approval header {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.local-pr-approval header h1 {
-  flex: 1;
-  min-width: 0;
-}
-.local-pr-approval-version {
+.local-pr-approval-details dt {
   color: var(--muted);
 }
+.local-pr-approval-details {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 0;
+}
+.local-pr-approval-details dd {
+  min-width: 0;
+  margin: 0;
+}
 .local-pr-approval .local-pr-actions {
+  flex: none;
   justify-content: flex-end;
   margin: auto 0 0;
 }

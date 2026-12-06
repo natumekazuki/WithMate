@@ -1374,8 +1374,8 @@ const localPrWindowService = new LocalPrWindowService({
   /** 承認を待つ間は親窓をモーダルで止め、確認本文はアプリの UI で描く。 */
   createApprovalWindow: (parent) => {
     const bounds = parent.getBounds();
-    const width = 480;
-    const height = 260;
+    const width = 360;
+    const height = 200;
     return mainWindowComposition.createBaseWindow({
       parent,
       modal: true,
@@ -1384,7 +1384,7 @@ const localPrWindowService = new LocalPrWindowService({
       width,
       height,
       minWidth: 360,
-      minHeight: 250,
+      minHeight: 200,
       minimizable: false,
       maximizable: false,
       title: "Approve Pull Request",
