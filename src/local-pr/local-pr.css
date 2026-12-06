@@ -791,31 +791,29 @@
 
 .page-shell.local-pr-approval-window {
   display: flex;
-  padding: 8px;
+  padding: 14px 16px;
 }
 .local-pr-approval {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
-  padding: 10px var(--local-pr-inset);
+  min-height: 0;
+}
+.local-pr-approval-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
   overflow: auto;
   overflow-wrap: anywhere;
-}
-.local-pr-approval header {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.local-pr-approval header h1 {
-  flex: 1;
-  min-width: 0;
 }
 .local-pr-approval-version {
   color: var(--muted);
 }
 .local-pr-approval .local-pr-actions {
+  flex: none;
   justify-content: flex-end;
   margin: auto 0 0;
 }

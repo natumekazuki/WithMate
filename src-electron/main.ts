@@ -1376,7 +1376,7 @@ const localPrWindowService = new LocalPrWindowService({
   createApprovalWindow: (parent) => {
     const bounds = parent.getBounds();
     const width = 480;
-    const height = 260;
+    const height = 200;
     return mainWindowComposition.createBaseWindow({
       parent,
       modal: true,
@@ -1385,7 +1385,7 @@ const localPrWindowService = new LocalPrWindowService({
       width,
       height,
       minWidth: 360,
-      minHeight: 250,
+      minHeight: 200,
       minimizable: false,
       maximizable: false,
       title: "Approve Pull Request",

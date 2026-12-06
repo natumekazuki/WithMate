@@ -20,6 +20,7 @@ declare global {
 const api = window.withmateLocalPr;
 const params = new URLSearchParams(window.location.search);
 const mode = params.get("mode");
+if (mode === "approval") document.title = "Approve Pull Request";
 const initialPrId = params.get("prId");
 const approvalApi = window.withmateLocalPrApproval;
 ReactDOM.createRoot(document.getElementById("root")!).render(
