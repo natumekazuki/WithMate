@@ -801,6 +801,16 @@
   min-width: 0;
   min-height: 0;
 }
+.local-pr-approval.is-measuring {
+  flex: none;
+  width: max-content;
+}
+.local-pr-approval.is-measuring :is(h1, dd) {
+  white-space: nowrap;
+}
+.local-pr-approval.is-measuring .local-pr-approval-content {
+  overflow: visible;
+}
 .local-pr-approval-content {
   display: flex;
   flex-direction: column;

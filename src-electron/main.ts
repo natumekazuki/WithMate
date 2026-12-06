@@ -1374,8 +1374,8 @@ const localPrWindowService = new LocalPrWindowService({
   /** 承認を待つ間は親窓をモーダルで止め、確認本文はアプリの UI で描く。 */
   createApprovalWindow: (parent) => {
     const bounds = parent.getBounds();
-    const width = 480;
-    const height = 280;
+    const width = 360;
+    const height = 200;
     return mainWindowComposition.createBaseWindow({
       parent,
       modal: true,

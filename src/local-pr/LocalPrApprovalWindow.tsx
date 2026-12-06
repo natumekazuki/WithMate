@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   LOCAL_PR_APPROVAL_BUTTON_ID,
   type LocalPrApprovalReview,
@@ -16,6 +16,8 @@ export function LocalPrApprovalWindow({
 }) {
   const [review, setReview] = useState<LocalPrApprovalReview>();
   const [error, setError] = useState("");
+  const main = useRef<HTMLElement>(null);
+  const sized = useRef(false);
 
   useEffect(() => {
     void api.read().then(setReview, (cause) => setError(String(cause)));
@@ -29,9 +31,58 @@ export function LocalPrApprovalWindow({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [api]);
 
+  useLayoutEffect(() => {
+    if ((!review && !error) || sized.current || !main.current) return;
+    sized.current = true;
+    const element = main.current;
+    void (async () => {
+      await document.fonts.ready;
+      const limits = await api.limits();
+      const shell = element.parentElement!;
+      const content = element.querySelector<HTMLElement>(
+        ".local-pr-approval-content",
+      )!;
+      const footer = element.querySelector<HTMLElement>("footer")!;
+      const shellStyle = getComputedStyle(shell);
+      const horizontalPadding =
+        parseFloat(shellStyle.paddingLeft) +
+        parseFloat(shellStyle.paddingRight);
+      const verticalPadding =
+        parseFloat(shellStyle.paddingTop) +
+        parseFloat(shellStyle.paddingBottom);
+      element.classList.add("is-measuring");
+      const width = Math.min(
+        limits.maxWidth,
+        Math.max(
+          limits.minWidth,
+          element.getBoundingClientRect().width + horizontalPadding,
+        ),
+      );
+      element.classList.remove("is-measuring");
+      element.style.flex = "none";
+      element.style.width = `${width - horizontalPadding}px`;
+      element.style.height = "max-content";
+      const height = Math.min(
+        limits.maxHeight,
+        content.scrollHeight +
+          footer.offsetHeight +
+          parseFloat(getComputedStyle(element).gap) +
+          verticalPadding,
+      );
+      element.style.removeProperty("flex");
+      element.style.removeProperty("width");
+      element.style.removeProperty("height");
+      await api.show({ width, height });
+    })().catch((cause) => api.layoutFailed(String(cause)));
+  }, [api, review, error]);
+
   return (
     <div className="page-shell session-page local-pr-app local-pr-approval-window">
-      <main className="local-pr-approval" aria-labelledby="approval-title">
+      <main
+        ref={main}
+        className="local-pr-approval"
+        aria-labelledby="approval-title"
+      >
         <div className="local-pr-approval-content" tabIndex={0}>
           <h1 id="approval-title">{review?.title}</h1>
           {review ? (
