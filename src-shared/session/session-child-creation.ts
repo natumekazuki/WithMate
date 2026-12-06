@@ -4,7 +4,7 @@ import type { CodexReviewer } from "../settings/codex-reviewer.js";
 import type { CodexSpeed } from "../settings/codex-speed.js";
 import type { ModelReasoningEffort } from "../settings/model-catalog.js";
 
-/** 通常子の作成に指定する受付ID、担当、実行先と作業領域。権限値は入力しない。 */
+/** 通常子の作成に指定する受付ID、担当、実行設定と作業領域。 */
 export type CreateChildSessionRequest = {
   requestId: string;
   role: "task-coordinator" | "executor";
@@ -12,16 +12,16 @@ export type CreateChildSessionRequest = {
   model: string;
   reasoningEffort: ModelReasoningEffort;
   codexSpeed?: CodexSpeed;
+  approvalMode: ApprovalMode;
+  codexSandboxMode?: CodexSandboxMode;
+  codexReviewer?: CodexReviewer;
   workspacePath: string;
   title?: string;
   description?: string;
 };
 
-/** 受付済みのライフサイクル入力。永続化前に解決した権限を含む。 */
+/** 復旧時に読み取る受付済みのライフサイクル入力。 */
 export type ResolvedChildSessionCreation = CreateChildSessionRequest & {
-  approvalMode: ApprovalMode;
-  codexSandboxMode?: CodexSandboxMode;
   providerSandboxMode?: CodexSandboxMode;
-  codexReviewer?: CodexReviewer;
   withMateReviewerExplicit?: true;
 };

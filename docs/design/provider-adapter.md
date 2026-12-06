@@ -253,7 +253,9 @@ Copilot／OpenCodeのAuto Reviewでは、委譲可能な承認要求を設定し
 
 既存の `untrusted` は従来の制限のまま（Codexのnative untrusted、Copilotのread-only分類）。新しい `safety-focused` に自動変換しない。Claudeの保存済み `accept-edits / dont-ask / plan` は対応する `acceptEdits / dontAsk / plan` を維持し、新規選択肢には出さない。旧 `allow-all / safety / provider-controlled` の読取時正規化と、保存履歴・捕捉済み受付、新規の初期値は変更しない。Claudeで使用中のnative permission modeが要求と異なる場合は失敗を通知する。
 
-### 子Sessionへの承認設定の継承
+### 子Sessionの承認設定
+
+通常子の `create_child` と管理下の子の `start_subagent` は、呼出元が宛先Providerの `approvalMode` を指定する。Codexには `codexSandboxMode` も必須で、`codexReviewer` を省略すると `user` になる。親Turnの実行設定は継承しない。通常子の最初の依頼は `enqueue` で送り、宛先に保存された設定を使う。Force Auto Run And Full Accessが有効なら、どちらの子もTurn開始時に既存の強制設定を適用する。
 
 子の作成は、OS権限やProvider側の事前許可・禁止、管理者ルール、別Workspaceの設定を複製する操作ではない。子の作業に必要な許可は宛先の環境で確認する。
 

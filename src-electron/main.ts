@@ -62,7 +62,6 @@ import {
 import { initiatingReply } from "./session/initiating-reply.js";
 import { currentTimestampLabel } from "../src-shared/time-state.js";
 import { captureSessionExecutionOptions } from "../src-shared/session/session-execution-options.js";
-import { resolveChildSessionPermissions } from "../src-shared/settings/provider-runtime-options.js";
 import { DEFAULT_CODEX_SANDBOX_MODE } from "../src-shared/settings/codex-sandbox-mode.js";
 import { DEFAULT_CODEX_SPEED } from "../src-shared/settings/codex-speed.js";
 import { DEFAULT_CODEX_REVIEWER } from "../src-shared/settings/codex-reviewer.js";
@@ -1487,13 +1486,11 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
       if (!input) throw new Error("Missing Subagent start input.");
       const sender = await getQueueRuntimeSession(actor.id);
       const actorTurnId = getLiveSessionRun(actor.id)?.sessionTurnId;
-      const actorExecution = context.actorExecution;
       if (
         !sender ||
         getSessionIncarnationId(sender) !== actor.incarnationId ||
         !actorTurnId ||
-        !actorExecution ||
-        actorExecution.providerId !== actor.provider
+        context.actorProvider !== actor.provider
       )
         throw new SessionManagementError(
           "SESSION_TURN_UNAVAILABLE",
@@ -1543,18 +1540,14 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
       let captured: SessionTurnQueueCapturedInput;
       try {
         const executionOptions = {
-          ...resolveChildSessionPermissions(
-            actorExecution.providerId,
-            actorExecution.executionOptions,
-            input.provider,
-          ),
+          approvalMode: input.approvalMode,
+          codexSandboxMode:
+            input.codexSandboxMode ?? DEFAULT_CODEX_SANDBOX_MODE,
+          codexReviewer: input.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
           model: input.model,
           reasoningEffort: input.reasoningEffort,
           codexSpeed: input.codexSpeed ?? DEFAULT_CODEX_SPEED,
-          customAgentName:
-            input.provider === actorExecution.providerId
-              ? actorExecution.executionOptions.customAgentName
-              : "",
+          customAgentName: "",
         };
         await assertSessionQueueWorkspaceAvailable(sender);
         await requireSessionPersistenceService().validateChildSessionCreation(
@@ -1576,13 +1569,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
             input.provider,
             title,
             description,
-            {
-              ...executionOptions,
-              codexSandboxMode:
-                executionOptions.codexSandboxMode ?? DEFAULT_CODEX_SANDBOX_MODE,
-              codexReviewer:
-                executionOptions.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
-            },
+            executionOptions,
           );
         const resolved = await resolveManagedProviderSession(
           prepared.runtime,
@@ -1631,13 +1618,13 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         getQuota: getProviderQuotaTelemetry,
       }).execute(operation, request, actor.workspacePath, assertCurrent),
     /** 主体と実行の識別情報を保って通常子を作り、業務上の作成拒否を管理 API のエラーへ変換する。 */
-    createChild: async (actor, request, assertCurrent, actorExecution) => {
+    createChild: async (actor, request, assertCurrent, actorProvider) => {
       try {
         return await requireMainSessionCommandFacade().createChildSession(
           { id: actor.id, incarnationId: actor.incarnationId },
           request,
           assertCurrent,
-          actorExecution,
+          actorProvider,
         );
       } catch (error) {
         if (error instanceof ChildSessionCreationRejectedError)

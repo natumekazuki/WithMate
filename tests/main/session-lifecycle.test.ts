@@ -13,7 +13,6 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
-import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import {
@@ -285,7 +284,7 @@ async function childCharacterFixture(
   );
   return {
     storage,
-    /** 作成元の親とその実行設定を使って同じ子作成操作を呼ぶ。 */
+    /** 同じ親と作成条件で子作成操作を呼ぶ。 */
     create: () =>
       facade.createChildSession(
         { id: parent.id, incarnationId: parent.incarnationId! },
@@ -295,13 +294,12 @@ async function childCharacterFixture(
           provider: "codex",
           model: "model",
           reasoningEffort: "high",
+          approvalMode: "on-request",
+          codexSandboxMode: "workspace-write",
           workspacePath: "C:/prepared-worktree",
         },
         () => {},
-        {
-          providerId: "codex",
-          executionOptions: captureSessionExecutionOptions(parent),
-        },
+        "codex",
       ),
   };
 }
@@ -717,7 +715,7 @@ it("reprepares a rejected Crew deletion for the current children and owned Files
 
 // @test-value v2
 // kind = "invariant"
-// claim = "同一子作成要求のFiles失敗・初期Aux失敗後の再試行はCharacterとidentityを再利用し、受付時のモデル・深度と親Turnの権限を保持して完成後だけ公開する"
+// claim = "同一子作成要求のFiles失敗・初期Aux失敗後の再試行はCharacterとidentityを再利用し、指定されたモデル・深度と権限を保持して完成後だけ公開する"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833; docs/features/parent-child-session-rules.md: 親として依頼するとき" }
 // fault = "途中失敗の再試行で再抽選・重複Sessionを作成するか、受付済みの実行設定をGUI defaultsで置換する"
 // observable = "実DBの子Session件数・Character・実行設定、初期Aux、公開一覧、抽選snapshot作成回数"
@@ -726,7 +724,7 @@ it("reprepares a rejected Crew deletion for the current children and owned Files
 // lifecycle = "permanent"
 // @end-test-value
 /** Filesと初期Auxiliaryの失敗を越えて同じ子とCharacterを予約し続け、親Turnと受付時の実行設定を保持する。 */
-it("retries child creation without redrawing its Character or replacing parent execution choices", async () => {
+it("retries child creation without redrawing its Character or replacing requested execution settings", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-create-child-"),
   );
@@ -915,21 +913,16 @@ it("retries child creation without redrawing its Character or replacing parent e
     provider: "codex",
     model: "model",
     reasoningEffort: "high" as const,
+    approvalMode: "on-request" as const,
+    codexSandboxMode: "read-only" as const,
+    codexReviewer: "auto-review" as const,
     workspacePath: "C:/prepared-worktree",
     title: "Child",
-  };
-  const actorExecution = {
-    providerId: "codex",
-    executionOptions: {
-      ...captureSessionExecutionOptions(root),
-      codexSandboxMode: "read-only" as const,
-      codexReviewer: "auto-review" as const,
-    },
   };
   try {
     const actor = { id: root.id, incarnationId: root.incarnationId! };
     await assert.rejects(
-      facade.createChildSession(actor, request, () => {}, actorExecution),
+      facade.createChildSession(actor, request, () => {}, "codex"),
       /Files failed/,
     );
     assert.equal(
@@ -1343,13 +1336,12 @@ it("revalidates pending child execution support without redrawing its prepared C
       provider: "codex",
       model: "model",
       reasoningEffort: "high" as const,
+      approvalMode: "on-request" as const,
+      codexSandboxMode: "workspace-write" as const,
       workspacePath: "C:/prepared-worktree",
     };
     await assert.rejects(
-      facade.createChildSession(actor, request, () => {}, {
-        providerId: "codex",
-        executionOptions: captureSessionExecutionOptions(parent),
-      }),
+      facade.createChildSession(actor, request, () => {}, "codex"),
       /Files failed/,
     );
     const prepared =
@@ -1548,6 +1540,8 @@ it("converges GUI and child creation across each staging publication crash bound
           provider: "codex",
           model: "model",
           reasoningEffort: "high" as const,
+          approvalMode: "on-request" as const,
+          codexSandboxMode: "workspace-write" as const,
           workspacePath: "C:/prepared-worktree",
         };
         /** 入口をGUIかAgentに切り替えつつ、再試行の要求と受付キーは変えない。 */
@@ -1558,10 +1552,7 @@ it("converges GUI and child creation across each staging publication crash bound
                 { id: parent!.id, incarnationId: parent!.incarnationId! },
                 childRequest,
                 () => {},
-                {
-                  providerId: "codex",
-                  executionOptions: captureSessionExecutionOptions(parent!),
-                },
+                "codex",
               );
         await assert.rejects(invoke(makeFacade()), /simulated crash/);
         const pending = storage.listPendingSessionLifecycleOperations()[0];

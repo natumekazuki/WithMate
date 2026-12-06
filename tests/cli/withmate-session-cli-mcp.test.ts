@@ -889,6 +889,9 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         model: "model",
         reasoningEffort: "medium",
         workspacePath: "workspace",
+        approvalMode: "on-request",
+        codexSandboxMode: "workspace-write",
+        codexReviewer: "auto-review",
       },
       start_subagent: {
         requestId: "de9df29d-0a99-43e6-8b33-c6e2d361f704",
@@ -896,6 +899,8 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         model: "model",
         reasoningEffort: "medium",
         message: "Read the example.",
+        approvalMode: "on-request",
+        codexSandboxMode: "read-only",
       },
       list_subagents: {},
       get_catalog: {},
@@ -1425,7 +1430,13 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       assert.equal(calls.length, before);
     }
     for (const [operation, input] of [
+      ["create_child", { ...inputs.create_child, approvalMode: undefined }],
+      ["create_child", { ...inputs.create_child, provider: "antigravity" }],
       ["start_subagent", { ...inputs.start_subagent, message: undefined }],
+      [
+        "start_subagent",
+        { ...inputs.start_subagent, codexSandboxMode: undefined },
+      ],
       ["list_subagents", { extra: true }],
     ] as const) {
       const before = calls.length;
