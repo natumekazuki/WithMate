@@ -467,19 +467,17 @@ test(
         provider: "codex",
         model: model.id,
         reasoningEffort: "high",
+        approvalMode: "on-request" as const,
+        codexSandboxMode: "workspace-write" as const,
         workspacePath: temporary,
       };
       const actor = {
         id: parent.id,
         incarnationId: getSessionIncarnationId(parent),
       };
-      const actorExecution = {
-        providerId: parent.provider,
-        executionOptions: captureSessionExecutionOptions(parent),
-      };
       /** 同じ親と実行設定で作成要求を呼び、冪等性と途中状態からの復旧を検証する。 */
       const create = (input: typeof request) =>
-        commands.createChildSession(actor, input, () => {}, actorExecution);
+        commands.createChildSession(actor, input, () => {}, parent.provider);
       /** Worker の保存概要と実行状態をつないで Monitor のページを読む。 */
       const readMonitor = () =>
         readSessionMonitorPage({

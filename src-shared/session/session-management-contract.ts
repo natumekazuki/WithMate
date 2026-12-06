@@ -63,6 +63,9 @@ const child = z
     provider,
     model: z.string().min(1).max(500),
     reasoningEffort: z.string().max(100),
+    approvalMode: z.enum(APPROVAL_MODE_VALUES),
+    codexSandboxMode: z.enum(CODEX_SANDBOX_MODE_VALUES).optional(),
+    codexReviewer: z.enum(CODEX_REVIEWER_VALUES).optional(),
     codexSpeed: z
       .enum(CODEX_SPEED_VALUES)
       .optional()
@@ -74,6 +77,15 @@ const child = z
     description: z.string().max(10000).optional(),
   })
   .strict();
+const childPermissions = z.refine<
+  Pick<z.infer<typeof child>, "provider" | "codexSandboxMode" | "codexReviewer">
+>(
+  ({ provider, codexSandboxMode, codexReviewer }) =>
+    provider === "codex"
+      ? codexSandboxMode !== undefined
+      : codexSandboxMode === undefined && codexReviewer === undefined,
+  "Codex requires codexSandboxMode and optionally accepts codexReviewer. Other Providers do not accept these fields.",
+);
 /** Session 管理ランタイムと公開ツールで共用する操作別の入力スキーマ。履歴・相談・運用方針・ローカル PR の操作も含む。 */
 export const sessionOperationRequestSchemas = {
   ...localPrAgentInput,
@@ -81,11 +93,14 @@ export const sessionOperationRequestSchemas = {
   ...sessionCoordinationRequestSchemas,
   ...sessionOperatingPolicyRequestSchemas,
   ...sessionLiveRequestInput,
-  create_child: child,
-  start_subagent: child.omit({ role: true, workspacePath: true }).extend({
-    requestId: queueRequestId,
-    message: z.string().trim().min(1).max(100000),
-  }),
+  create_child: child.check(childPermissions),
+  start_subagent: child
+    .omit({ role: true, workspacePath: true })
+    .extend({
+      requestId: queueRequestId,
+      message: z.string().trim().min(1).max(100000),
+    })
+    .check(childPermissions),
   list_subagents: z.object({}).strict(),
   get_catalog: z
     .object({
@@ -565,13 +580,13 @@ export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
     ...LOCAL_PR_AGENT_DESCRIPTIONS,
     ...SESSION_LIVE_REQUEST_DESCRIPTIONS,
     start_subagent:
-      "Start a managed Subagent and its first task in the bound Session's Workspace. Specify a request UUID, Provider, model, reasoningEffort (empty for no Depth), and the task message with any explicit file references. The child has an independent conversation and inherits the calling Turn's supported permissions. Keep the request ID for retries. The receipt confirms acceptance, not task completion. Managed Subagents cannot create children.",
+      "Start a managed Subagent and its first task in the bound Session's Workspace. Specify a request UUID, Provider, model, reasoningEffort (empty for no Depth), and the task message with any explicit file references. The child has an independent conversation. Use the same permission inputs and settings as create_child. Keep the request ID for retries. The receipt confirms acceptance, not task completion. Managed Subagents cannot create children.",
     list_subagents:
       "List the managed Subagents of this exact bound Main or Auxiliary. Use the returned target for follow-up enqueue and live request operations.",
     create_child:
-      "Create a saved normal direct child without opening a Session Window: overall-coordinator may create task-coordinator/executor, task-coordinator only executor. Specify Provider, model, reasoningEffort and a prepared workspacePath. Optional codexSpeed selects a speed advertised for the model; omission uses standard, not the caller's speed. The child inherits the calling Turn's Auto Run, Auto Review, User or Safety Focused choice when the transfer is supported. A child involving Antigravity can only be created within Antigravity. This controls responses to approval requests; it does not copy native policy or grant OS access. Restricted Codex Sandbox and legacy provider-specific modes cannot transfer. A selected Copilot custom agent also prevents cross-Provider creation because its tool restrictions cannot be verified. A new Codex child from another Provider starts read-only. A legacy unset Copilot/OpenCode reviewer remains unset on a mediated child, and becomes native User on Codex/Claude. Approval, Sandbox, Reviewer and inheritance switches are not request inputs. Character selection is automatic, never caller-selected. For a new selection, exclude the direct parent's Character if another active candidate exists, then choose uniformly among the remaining active candidates with the lowest usage by normal Mains in this Crew. Use the parent's Character if it is the only active candidate; fail if there are no active candidates. requestId recovers the same child/Character/settings on identical retry. Read get_selection_policy and the intended Workspace get_catalog before selecting settings. No Worktree creation/merge/deletion, external rule synchronization or user approval is performed.",
+      "Create a saved normal direct child without opening a Session Window: overall-coordinator may create task-coordinator/executor, task-coordinator only executor. Specify Provider, model, reasoningEffort and a prepared workspacePath. Optional codexSpeed selects a speed advertised for the model; omission uses standard, not the caller's speed. Specify approvalMode from get_catalog. Codex also requires codexSandboxMode and accepts optional codexReviewer (default user). Both Providers must allow orchestration. Force Auto Run And Full Access overrides permissions at Turn start. Send the first task with enqueue. Character selection is automatic, never caller-selected. For a new selection, exclude the direct parent's Character if another active candidate exists, then choose uniformly among the remaining active candidates with the lowest usage by normal Mains in this Crew. Use the parent's Character if it is the only active candidate; fail if there are no active candidates. requestId recovers the same child/Character/settings on identical retry. Read get_selection_policy and the intended Workspace get_catalog before selecting settings. No Worktree creation/merge/deletion, external rule synchronization or user approval is performed.",
     get_catalog:
-      "Read the available Provider, Model, Depth and Speed catalog and the same Approval choices as the GUI. Each model's speeds lists the accepted codexSpeed values. catalog.actorOrchestrationAllowed and catalog.providers[].orchestrationAllowed report participant settings separately from Provider and model availability. Agent delivery requires both participants to allow orchestration when it actually runs, not when it is queued. options[].approvalModes lists Auto Run, Auto Review, User and Safety Focused. For inheritance exceptions see create_child. disabled identifies an unavailable choice. Sandbox choices are separate and only listed for Codex. Permission options are not create_child or enqueue inputs. For an existing recipient use its provider and workspacePath from get/list, not the sender's. Omit provider for all Providers; omit workspacePath to use the bound actor's Workspace. Empty reasoningEfforts means explicitly use reasoningEffort: \"\". Use exact available values; no silent Model, Depth or Speed substitution.",
+      "Read the available Provider, Model, Depth and Speed catalog and the execution settings accepted for child creation. Each model's speeds lists the accepted codexSpeed values. catalog.actorOrchestrationAllowed and catalog.providers[].orchestrationAllowed report participant settings separately from Provider and model availability. Agent delivery requires both participants to allow orchestration when it actually runs, not when it is queued. Use the destination Provider's approvalModes. sandboxModes lists general Provider choices, but only Codex children accept codexSandboxMode or codexReviewer. disabled identifies an unavailable choice. Enqueue does not accept permission options. For an existing recipient use its provider and workspacePath from get/list, not the sender's. Omit provider for all Providers; omit workspacePath to use the bound actor's Workspace. Empty reasoningEfforts means explicitly use reasoningEffort: \"\". Use exact available values; no silent Model, Depth or Speed substitution.",
     self: "Read the actual bound actor, saved public Character id/name/description, own Crew Folder path, current WithMate Turn and its saved receipt/origin references. Absent references are null; later Turns do not inherit the first task's receipt. Character profiles are information about participants, not persona instructions. The Crew Folder is a shared save location, not the runtime directory or permission to write another Crew's files.",
     get_instructions:
       "Read the bound Session's saved fixed instructions as body (empty string if unset). Main and Auxiliary have independent bodies. No target is accepted. Read only when needed, not on every Turn.",

@@ -31,12 +31,12 @@ import {
   getSessionIncarnationId,
   type Session,
 } from "../../src-shared/session/session-state.js";
+import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import { codexReviewerOptions } from "../../src-shared/settings/codex-reviewer.js";
 import {
-  captureSessionExecutionOptions,
-  type SessionExecutionOptions,
-} from "../../src-shared/session/session-execution-options.js";
-import { getSandboxOptionsForProvider } from "../../src-shared/settings/provider-runtime-options.js";
-import { getSessionApprovalChoices } from "../../src-shared/settings/session-approval-choice.js";
+  getApprovalOptionsForProvider,
+  getSandboxOptionsForProvider,
+} from "../../src-shared/settings/provider-runtime-options.js";
 import type { ModelCatalogSnapshot } from "../../src-shared/settings/model-catalog.js";
 import { getCodexSpeedOptions } from "../../src-shared/settings/codex-speed.js";
 import type { SessionSteerResult } from "../../src-shared/session/session-turn-queue.js";
@@ -57,15 +57,12 @@ export type SessionCurrentTurn = {
   receipt: unknown | null;
   origin: unknown | null;
 };
-/** 保存済みの実行主体と承認条件を、公開アダプターから Session 操作に引き継ぐ。 */
+/** 公開アダプターが認証した主体と、その Turn が現在も有効かを確認するための境界。 */
 export type SessionManagementContext = {
   actor: SessionTarget;
   /** バインディングと同じ Turn が引き続き有効かを確認し、失効していれば操作を止める。 */
   assertCurrent(): void;
-  actorExecution?: {
-    providerId: string;
-    executionOptions: SessionExecutionOptions;
-  };
+  actorProvider?: string;
 };
 /** Session 操作が利用する、保存関係・実行状態・履歴・永続化の境界。 */
 export type SessionManagementApplicationDeps = {
@@ -197,12 +194,12 @@ export type SessionManagementApplicationDeps = {
     request: CoordinationRequest,
     assertCurrent: () => void,
   ): Promise<CoordinationResult>;
-  /** 実行主体と作成条件から通常の子 Session を作る。引き継ぐ実行条件は起点 Turn のものを使用できる。 */
+  /** 実行主体と作成条件から通常の子 Session を作る。 */
   createChild(
     actor: RelatedSession,
     request: SessionOperationRequest<"create_child">,
     assertCurrent: () => void,
-    actorExecution: SessionManagementContext["actorExecution"],
+    actorProvider?: string,
   ): Promise<Session>;
   /** 実行主体から照会できる作業場所・提供元のモデルカタログを取得する。 */
   catalog(
@@ -563,12 +560,14 @@ export class SessionManagementApplication {
           },
           options: catalog.providers.map((provider) => ({
             provider: provider.id,
-            approvalModes: getSessionApprovalChoices(),
+            approvalModes: getApprovalOptionsForProvider(provider.id).filter(
+              ({ value }) => value !== "untrusted",
+            ),
             sandboxModes: getSandboxOptionsForProvider(
               provider.id,
               process.platform === "win32",
             ),
-            reviewers: [],
+            reviewers: provider.id === "codex" ? [...codexReviewerOptions] : [],
           })),
         };
       }
@@ -588,7 +587,7 @@ export class SessionManagementApplication {
           actor,
           request,
           context.assertCurrent,
-          context.actorExecution,
+          context.actorProvider,
         );
         const relationship = normalizeSessionRelationship(created);
         const incarnationId = getSessionIncarnationId(created);

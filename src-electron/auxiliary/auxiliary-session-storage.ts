@@ -32,6 +32,7 @@ import {
 } from "../../src-shared/session/session-target.js";
 import type { SessionOperationRequest } from "../../src-shared/session/session-management-contract.js";
 import { DEFAULT_CODEX_SPEED } from "../../src-shared/settings/codex-speed.js";
+import { DEFAULT_CODEX_REVIEWER } from "../../src-shared/settings/codex-reviewer.js";
 import {
   CREATE_MANAGED_SUBAGENT_CALLERS_SQL,
   readManagedSubagentCaller,
@@ -400,6 +401,11 @@ export class AuxiliarySessionStorage {
         executionOptions.reasoningEffort !== request.reasoningEffort ||
         executionOptions.codexSpeed !==
           (request.codexSpeed ?? DEFAULT_CODEX_SPEED) ||
+        executionOptions.approvalMode !== request.approvalMode ||
+        (request.provider === "codex" &&
+          (executionOptions.codexSandboxMode !== request.codexSandboxMode ||
+            executionOptions.codexReviewer !==
+              (request.codexReviewer ?? DEFAULT_CODEX_REVIEWER))) ||
         userMessage !== request.message ||
         start.title !== (request.title ?? "Subagent") ||
         start.description !== (request.description ?? "")
@@ -453,6 +459,9 @@ export class AuxiliarySessionStorage {
           model: initial.request.executionOptions.model,
           reasoningEffort: initial.request.executionOptions.reasoningEffort,
           codexSpeed: initial.request.executionOptions.codexSpeed,
+          approvalMode: initial.request.executionOptions.approvalMode,
+          codexSandboxMode: initial.request.executionOptions.codexSandboxMode,
+          codexReviewer: initial.request.executionOptions.codexReviewer,
           message: initial.request.userMessage,
           title: session.title,
           description: session.description ?? "",

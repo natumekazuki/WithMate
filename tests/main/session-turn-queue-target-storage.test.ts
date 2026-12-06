@@ -177,6 +177,13 @@ test("managed Subagent creation and first input share a receipt and preserve the
     await assert.rejects(
       store.getManagedSubagentStart(caller, {
         ...firstRequest,
+        approvalMode: "safety-focused",
+      }),
+      /different input/,
+    );
+    await assert.rejects(
+      store.getManagedSubagentStart(caller, {
+        ...firstRequest,
         description: "Updated description",
       }),
       (error) =>

@@ -166,7 +166,7 @@ export class SessionManagementRuntimeService {
       if (requiresBoundAdmission && !bindingState)
         throw new RuntimeTurnInactiveError();
       const isLocalPr = isLocalPrAgentOperation(operation);
-      /** 認証した主体と実行設定を保ったまま、Local PR または通常の Session 操作へ振り分ける。 */
+      /** 認証した主体を保ったまま、Local PR または通常の Session 操作へ振り分ける。 */
       const execute = () =>
         // どちらの公開アダプターも、標準のバインディングと Turn の実行許可を確認してから PR アプリケーションに入る。
         isLocalPr
@@ -188,10 +188,7 @@ export class SessionManagementRuntimeService {
           : this.deps.application.execute(operation, request.body, {
               actor: actor.data,
               assertCurrent,
-              actorExecution: admission.handle.executionOptions && {
-                providerId: admission.handle.providerId,
-                executionOptions: admission.handle.executionOptions,
-              },
+              actorProvider: admission.handle.providerId,
             });
       // 読み取りと対象範囲を限定した書き込み（指示の置換を含む）では、Worker に実行許可を引き継ぐ。
       // Coordination はコミット後にキューを起こす処理を、この送信元のスコープから切り離す。
