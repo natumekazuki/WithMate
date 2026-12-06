@@ -3,11 +3,10 @@
 分離された WithMate の描画確認環境をビルドして起動します。
 .DESCRIPTION
 %APPDATA%\WithMate-visual-check を使います。Reuse は既存のディレクトリを維持し、
-通常のアプリ起動時に移行処理を適用します。Fresh はディレクトリが存在しないか空の場合だけ実行できます。
+通常のアプリ起動時に移行処理を適用します。Fresh は検証用ディレクトリを空にして起動します。
 Copy はそのディレクトリを %APPDATA%\WithMate のスナップショットで置き換えます。
 .PARAMETER DataMode
 Reuse（既定）、Fresh、Copy のいずれかを指定します。Reuse には既存のディレクトリが必要です。
-Fresh は既存データを削除せず、Copy は既存の描画確認用データを置き換えます。
 .PARAMETER ValidateOnly
 選択したモードの条件確認とビルドを行います。プロセスの停止、ユーザーデータの準備、
 Electron の起動は行いません。依存関係がインストールされる場合があります。
@@ -140,11 +139,6 @@ function Assert-VisualCheckUserData {
       Assert-NotReparsePoint -Path $SourcePath -Label "Source userData"
       if (-not (Test-Path -LiteralPath $SourcePath -PathType Container)) {
         throw "Source userData was not found: $SourcePath"
-      }
-    }
-    "Fresh" {
-      if ($destinationExists -and (Get-ChildItem -LiteralPath $DestinationPath -Force | Select-Object -First 1)) {
-        throw "Fresh requires an empty visual-check directory. Back up or move its contents before retrying, or use -DataMode Reuse: $DestinationPath"
       }
     }
     "Reuse" {
@@ -579,7 +573,10 @@ try {
         -DestinationPath $resolvedUserDataPath
     }
     "Fresh" {
-      New-Item -ItemType Directory -Path $resolvedUserDataPath -Force | Out-Null
+      if (Test-Path -LiteralPath $resolvedUserDataPath) {
+        Remove-Item -LiteralPath $resolvedUserDataPath -Recurse -Force
+      }
+      New-Item -ItemType Directory -Path $resolvedUserDataPath | Out-Null
     }
   }
 
