@@ -23,12 +23,19 @@ const mode = params.get("mode");
 if (mode === "approval") document.title = "Approve Pull Request";
 const initialPrId = params.get("prId");
 const approvalApi = window.withmateLocalPrApproval;
+/** 表示前の描画失敗を確認元に返す。 */
+class ApprovalErrorBoundary extends WindowErrorBoundary {
+  /** 非表示の確認窓で失敗した場合も、親窓で結果を受け取れるようにする。 */
+  override componentDidCatch(error: Error, info: React.ErrorInfo): void {
+    super.componentDidCatch(error, info);
+    approvalApi?.layoutFailed(error.message);
+  }
+}
+const ErrorBoundary =
+  mode === "approval" ? ApprovalErrorBoundary : WindowErrorBoundary;
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <WindowErrorBoundary
-      pageClassName="session-page"
-      windowLabel="Pull Requests"
-    >
+    <ErrorBoundary pageClassName="session-page" windowLabel="Pull Requests">
       {mode === "approval" && approvalApi ? (
         <LocalPrApprovalWindow api={approvalApi} />
       ) : api ? (
@@ -44,6 +51,6 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
           </section>
         </div>
       )}
-    </WindowErrorBoundary>
+    </ErrorBoundary>
   </React.StrictMode>,
 );
