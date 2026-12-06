@@ -32,17 +32,20 @@ export function LocalPrApprovalWindow({
   return (
     <div className="page-shell session-page local-pr-app local-pr-approval-window">
       <main className="local-pr-approval" aria-labelledby="approval-title">
-        <div className="local-pr-approval-content">
+        <div className="local-pr-approval-content" tabIndex={0}>
           <h1 id="approval-title">{review?.title}</h1>
           {review ? (
-            <p>
-              <span className="local-pr-approval-version">
-                v{review.version}
-              </span>{" "}
-              · {repositoryParts(review.repositoryId).name} ·{" "}
-              {branchName(review.sourceBranch)} →{" "}
-              {branchName(review.targetBranch)}
-            </p>
+            <>
+              <div className="local-pr-approval-meta">
+                <span>{repositoryParts(review.repositoryId).name}</span>
+                <span>v{review.version}</span>
+              </div>
+              <div className="local-pr-approval-branches">
+                <span>{branchName(review.sourceBranch)}</span>
+                <span>→</span>
+                <span>{branchName(review.targetBranch)}</span>
+              </div>
+            </>
           ) : !error ? (
             <LoadingIndicator label="Loading Submission" />
           ) : null}

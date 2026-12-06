@@ -1375,7 +1375,7 @@ const localPrWindowService = new LocalPrWindowService({
   createApprovalWindow: (parent) => {
     const bounds = parent.getBounds();
     const width = 480;
-    const height = 200;
+    const height = 240;
     return mainWindowComposition.createBaseWindow({
       parent,
       modal: true,

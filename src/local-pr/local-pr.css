@@ -809,8 +809,17 @@
   overflow: auto;
   overflow-wrap: anywhere;
 }
-.local-pr-approval-version {
+.local-pr-approval-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
   color: var(--muted);
+}
+.local-pr-approval-branches {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
 }
 .local-pr-approval .local-pr-actions {
   flex: none;
