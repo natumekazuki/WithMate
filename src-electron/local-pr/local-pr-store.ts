@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { LocalPrCiRun } from "../../src-shared/local-pr/local-pr-ci-contract.js";
 import type {
   LocalPrChatAction,
   LocalPrChatLink,
@@ -23,6 +24,7 @@ export type LocalPrSummary = Omit<
 export type LocalPrRecord = {
   repositoryId: string;
   revision: number;
+  notifyOnCiCompletion: boolean;
   summary: LocalPrSummary;
   approval: LocalPrDetail["approval"];
   versions: LocalPrVersion[];
@@ -66,6 +68,7 @@ export type LocalPrStore = {
     summary: LocalPrSummary,
     version: LocalPrVersion,
     chatSource?: LocalPrChatSource,
+    notifyOnCiCompletion?: boolean,
   ): Promise<void>;
   /** 期待リビジョンと一致した PR にだけ変更を適用する。不一致は false を返す。 */
   saveLocalPr(
@@ -76,6 +79,26 @@ export type LocalPrStore = {
   ): Promise<boolean>;
   /** 指定された会話の表示範囲に属する操作の結果だけを返す。 */
   readLocalPrChatLinks(request: LocalPrChatRead): Promise<LocalPrChatLink[]>;
+  /** リポジトリ単位のホスト実行許可を取得する。 */
+  readCiPermission(repositoryId: string): Promise<boolean>;
+  /** GUI から確定した実行許可だけを保存する。 */
+  setCiPermission(repositoryId: string, allowed: boolean): Promise<void>;
+  /** 提出された版に属する実行だけを取得する。 */
+  readCiRuns(
+    repositoryId: string,
+    prId: string,
+    version: number,
+    offset: number,
+    limit: number,
+    runId?: string,
+  ): Promise<LocalPrCiRun[]>;
+  /** 実行の受付または確定した結果を保存する。 */
+  saveCiRun(
+    repositoryId: string,
+    prId: string,
+    version: number,
+    run: LocalPrCiRun,
+  ): Promise<void>;
 };
 
 /** SQLite で別名を付けて取得する、概要・提出版・コメントなどの JSON 列。 */
@@ -102,6 +125,79 @@ export class LocalPrStorage {
     this.db.close();
   }
 
+  /** 記録がなければ未許可とする。 */
+  readCiPermission(repositoryId: string): boolean {
+    assertRuntimeTurnAdmission();
+    return !!this.db
+      .prepare("SELECT 1 FROM local_pr_ci_permissions WHERE repository_id=?")
+      .get(repositoryId);
+  }
+
+  /** リポジトリに対する許可を保存または解除する。 */
+  setCiPermission(repositoryId: string, allowed: boolean): void {
+    assertRuntimeTurnAdmission();
+    this.db
+      .prepare(
+        allowed
+          ? "INSERT OR IGNORE INTO local_pr_ci_permissions(repository_id) VALUES (?)"
+          : "DELETE FROM local_pr_ci_permissions WHERE repository_id=?",
+      )
+      .run(repositoryId);
+  }
+
+  /** 最新の実行からページングし、実行 ID を指定した場合は同じ版からのみ探す。 */
+  readCiRuns(
+    repositoryId: string,
+    prId: string,
+    version: number,
+    offset: number,
+    limit: number,
+    runId?: string,
+  ): LocalPrCiRun[] {
+    assertRuntimeTurnAdmission();
+    const rows = this.db
+      .prepare(
+        `SELECT run_json AS value FROM local_pr_ci_runs
+          WHERE repository_id=? AND pr_id=? AND version=? ${runId ? "AND id=?" : ""}
+          ORDER BY started_at DESC, id LIMIT ? OFFSET ?`,
+      )
+      .all(
+        ...[
+          repositoryId,
+          prId,
+          version,
+          ...(runId ? [runId] : []),
+          limit,
+          offset,
+        ],
+      ) as JsonRow[];
+    return rows.map((row) => JSON.parse(row.value) as LocalPrCiRun);
+  }
+
+  /** 版との紐づけを変えず、受付後の確定結果を記録する。 */
+  saveCiRun(
+    repositoryId: string,
+    prId: string,
+    version: number,
+    run: LocalPrCiRun,
+  ): void {
+    assertRuntimeTurnAdmission();
+    this.db
+      .prepare(
+        `INSERT INTO local_pr_ci_runs(repository_id, pr_id, version, id, started_at, run_json)
+          VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(repository_id, pr_id, version, id) DO UPDATE SET run_json=excluded.run_json`,
+      )
+      .run(
+        repositoryId,
+        prId,
+        version,
+        run.id,
+        run.startedAt,
+        JSON.stringify(run),
+      );
+  }
+
   /** レビューの会話や Git オブジェクトを読み込まずに、表示用の一ページを組み立てる。 */
   listLocalPrs(
     repositoryId: string | undefined,
@@ -112,7 +208,7 @@ export class LocalPrStorage {
     const rows = this.db
       .prepare(
         `
-        SELECT repository_id AS repositoryId, summary_json AS value FROM local_prs_v7
+        SELECT repository_id AS repositoryId, json_remove(summary_json, '$.notifyOnCiCompletion') AS value FROM local_prs_v7
         WHERE (? IS NULL OR repository_id=?)
         ORDER BY updated_at DESC, id, repository_id LIMIT ? OFFSET ?
     `,
@@ -145,6 +241,9 @@ export class LocalPrStorage {
       if (rows.length > 1) throw new Error("The saved PR ID is ambiguous.");
       const row = rows[0];
       if (!row) return null;
+      const { notifyOnCiCompletion, ...summary } = JSON.parse(
+        row.summary_json,
+      ) as LocalPrSummary & { notifyOnCiCompletion?: boolean };
       const versions = this.db
         .prepare(
           `
@@ -163,7 +262,8 @@ export class LocalPrStorage {
       return {
         repositoryId: row.repositoryId,
         revision: row.revision,
-        summary: JSON.parse(row.summary_json) as LocalPrSummary,
+        summary,
+        notifyOnCiCompletion: notifyOnCiCompletion === true,
         approval:
           row.approval_json === null
             ? null
@@ -184,6 +284,7 @@ export class LocalPrStorage {
     summary: LocalPrSummary,
     version: LocalPrVersion,
     chatSource?: LocalPrChatSource,
+    notifyOnCiCompletion = false,
   ): void {
     this.transaction(() => {
       this.db
@@ -196,7 +297,7 @@ export class LocalPrStorage {
           repositoryId,
           summary.id,
           summary.updatedAt,
-          JSON.stringify(summary),
+          JSON.stringify({ ...summary, notifyOnCiCompletion }),
         );
       this.insertVersion(repositoryId, summary.id, version);
       if (chatSource) this.insertChatLink(repositoryId, summary, chatSource);
@@ -215,7 +316,9 @@ export class LocalPrStorage {
       const update = this.db
         .prepare(
           `
-        UPDATE local_prs_v7 SET revision=revision+1, updated_at=?, summary_json=?, approval_json=?
+        UPDATE local_prs_v7 SET revision=revision+1, updated_at=?,
+          summary_json=json_patch(?, json_object('notifyOnCiCompletion', summary_json -> '$.notifyOnCiCompletion')),
+          approval_json=?
         WHERE repository_id=? AND id=? AND revision=?
       `,
         )

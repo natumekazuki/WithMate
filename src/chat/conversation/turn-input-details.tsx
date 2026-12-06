@@ -743,7 +743,9 @@ function TurnInputDetailsContent({
                 {execution.retrySource.origin.kind === "session"
                   ? (execution.retrySource.origin.actorSnapshot?.character
                       .name ?? "Unknown Session")
-                  : "You"}
+                  : execution.retrySource.origin.kind === "local-pr-ci"
+                    ? "WithMate CI"
+                    : "You"}
               </InputDetailRow>
             ) : null}
             {origin?.operation === "send" && origin.kind === "session" ? (

@@ -80,10 +80,12 @@ export function createWithMateSessionMcpServer(
             operation === "set_instructions" ||
             operation === "set_worktree_repository" ||
             operation === "pr_close" ||
+            operation === "pr_ci_run" ||
+            operation === "pr_ci_cancel" ||
             operation === "pr_merge",
           idempotentHint:
             read || operation === "enqueue" || operation === "coordination_get",
-          openWorldHint: false,
+          openWorldHint: operation === "pr_ci_run",
         },
       },
       async (input: Record<string, unknown>) => {

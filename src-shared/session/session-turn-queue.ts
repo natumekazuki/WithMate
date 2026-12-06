@@ -59,7 +59,7 @@ export function captureSessionTurnQueueDisplay(
 }
 /** キューに送った入力の来歴。GUI 操作と Session からの配送を区別し、送信先の世代と必要に応じて送信元を記録する。 */
 export type SessionTurnQueueOrigin = {
-  kind: "gui" | "session";
+  kind: "gui" | "session" | "local-pr-ci";
   actorSessionId?: string;
   actorKind?: "main" | "auxiliary";
   actorIncarnationId?: string;
@@ -175,7 +175,8 @@ export function projectSessionInputSender(
   session?: { id: string; incarnationId?: string; kind?: "main" | "auxiliary" };
   character?: { id: string; name: string; description?: string };
 } {
-  if (!origin) return { kind: "unknown", participant: null };
+  if (!origin || origin.kind === "local-pr-ci")
+    return { kind: "unknown", participant: null };
   if (origin.kind === "gui")
     return { kind: "user", participant: { type: "user", id: LOCAL_USER_ID } };
   const character = origin.actorSnapshot?.character;

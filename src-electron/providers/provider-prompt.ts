@@ -100,7 +100,9 @@ export function composeProviderInput(
           ? "GUI user (" + LOCAL_USER_ID + ")"
           : origin?.kind === "session"
             ? "Session"
-            : "unknown"),
+            : origin?.kind === "local-pr-ci"
+              ? "WithMate CI"
+              : "unknown"),
     ];
     if (origin?.kind === "session") {
       if (sender.character)
@@ -131,7 +133,9 @@ export function composeProviderInput(
         "Original sender: " +
           (source.origin.kind === "session"
             ? "Session"
-            : "GUI user (" + LOCAL_USER_ID + ")"),
+            : source.origin.kind === "local-pr-ci"
+              ? "WithMate CI"
+              : "GUI user (" + LOCAL_USER_ID + ")"),
       );
       if (source.origin.kind === "session") {
         if (sourceSender.character)

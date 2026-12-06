@@ -37,6 +37,7 @@ const requestId = "13d5a026-53b0-4d79-94bc-a63b7733ab10";
 test("失敗Turnの固定入力を元来歴付きGUI新規受付として一度だけ捕捉する", async () => {
   for (const [kind, edit] of [
     ["gui", "none"],
+    ["local-pr-ci", "none"],
     ["session", "none"],
     ["session", "message"],
     ["session", "attachment"],
@@ -204,7 +205,7 @@ test("不確定な失敗と来歴不一致や添付不能をmain側で拒否す�
 });
 
 /** 受付後に本文が変わって失敗したTurnと、GUIまたはSessionに由来する再試行元を組み立てる。 */
-function retryFixture(kind: "gui" | "session") {
+function retryFixture(kind: "gui" | "session" | "local-pr-ci") {
   const f = fixture();
   const origin = {
     kind,

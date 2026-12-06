@@ -75,22 +75,37 @@ function gitEnvironment(): NodeJS.ProcessEnv {
   };
 }
 
+/** 通常のPR処理と、CIが所有するチェックアウトで同じGitの設定を使う。 */
+export async function localPrGitLaunch(root: string, args: string[]) {
+  return {
+    executable: await gitExecutable(),
+    arguments: [...gitArgs, ...args],
+    cwd: root,
+    env: gitEnvironment(),
+  };
+}
+
 /** シェルを介さず、上限を設けて Git を実行し、出力を取得する。想定内の非ゼロ終了は呼び出し側で解釈する。 */
 export async function runLocalPrGit(
   root: string,
   args: string[],
   input?: Buffer | string,
 ) {
-  const file = await gitExecutable();
+  const {
+    executable,
+    arguments: gitArguments,
+    cwd,
+    env,
+  } = await localPrGitLaunch(root, args);
   return new Promise<{ code: number; stdout: Buffer; stderr: string }>(
     (resolve, reject) => {
       const child = execFile(
-        file,
-        [...gitArgs, ...args],
+        executable,
+        gitArguments,
         {
-          cwd: root,
+          cwd,
           windowsHide: true,
-          env: gitEnvironment(),
+          env,
           encoding: "buffer",
           timeout,
           maxBuffer: 16 * 1024 * 1024,

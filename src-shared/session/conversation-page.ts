@@ -8,7 +8,7 @@ import type {
 export type ConversationInputSpeaker =
   | { kind: "user" }
   | { kind: "unknown" }
-  | { kind: "agent"; name: string; iconPath: string };
+  | { kind: "agent" | "app"; name: string; iconPath: string };
 
 /** 保存された起点から発話者を取り出し、Agentの情報が欠けていれば既定表示を使う。 */
 export function conversationInputSpeaker(
@@ -16,6 +16,8 @@ export function conversationInputSpeaker(
 ): ConversationInputSpeaker {
   if (!origin) return { kind: "unknown" };
   if (origin.kind === "gui") return { kind: "user" };
+  if (origin.kind === "local-pr-ci")
+    return { kind: "app", name: "WithMate CI", iconPath: "" };
   const character = origin.actorSnapshot?.character;
   return {
     kind: "agent",

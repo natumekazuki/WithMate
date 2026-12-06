@@ -235,7 +235,7 @@ const displaySnapshot = z.object({
   }),
 });
 const origin = z.object({
-  kind: z.enum(["gui", "session"]),
+  kind: z.enum(["gui", "session", "local-pr-ci"]),
   actorKind: z.enum(["main", "auxiliary"]).optional(),
   actorSessionId: id.optional(),
   actorIncarnationId: id.optional(),

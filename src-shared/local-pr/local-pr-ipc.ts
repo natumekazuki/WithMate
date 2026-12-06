@@ -29,6 +29,8 @@ export type LocalPrApprovalWindowApi = {
 };
 /** 対象のリポジトリでPRが変わり、一覧や詳細の再取得が必要なことを伝える通知。 */
 export const LOCAL_PR_CHANGED = "withmate:local-pr:changed";
+/** CI の更新は差分やレビュー本文を再取得しない。 */
+export const LOCAL_PR_CI_CHANGED = "withmate:local-pr:ci-changed";
 /** 開いている PR 一覧に、別の入口で指定された PR を表示する。 */
 export const LOCAL_PR_OPEN = "withmate:local-pr:open";
 /** レビューコメントに添えるファイルをシステムの選択画面で指定するチャネル。 */

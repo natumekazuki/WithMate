@@ -82,6 +82,10 @@ const STORE_METHODS = {
     "createLocalPr",
     "saveLocalPr",
     "readLocalPrChatLinks",
+    "readCiPermission",
+    "setCiPermission",
+    "readCiRuns",
+    "saveCiRun",
   ],
   coordination: ["execute", "deliveryTarget", "readStatus"],
   execution: ["execute"],
@@ -149,6 +153,7 @@ const STORE_METHODS = {
   queue: [
     "listManagedReturnCallers",
     "enqueueManagedReturns",
+    "enqueueLocalPrCiCompletion",
     "enqueue",
     "admit",
     "verifySourceDisplayPosition",

@@ -11,6 +11,7 @@ import {
   type LocalPrWindowApi,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { installIntersectionObserver } from "../support/intersection-observer.js";
+import type { LocalPrCiRun } from "../../src-shared/local-pr/local-pr-ci-contract.js";
 
 /** 両 Window とも読み取りに失敗しても取得済みの内容を維持し、各 Window のラベルやローカル日付で元の内容を書き換えない。 */
 test("local PR labels, dates, and independent window refreshes retain their boundaries", async () => {
@@ -151,6 +152,28 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   let fail = false;
   let reads = 0;
   let listReads = 0;
+  let ciReads = 0;
+  const activeRun: LocalPrCiRun = {
+    id: "c89387f6-927f-4d97-936f-77fc2ae7f58c",
+    headCommit: sha,
+    state: "running",
+    startedAt: "2026-12-06T13:01:00Z",
+    endedAt: null,
+    source: "commands: [npm test]",
+    shell: "cmd",
+    timeoutSeconds: 600,
+    exitCode: null,
+    error: null,
+  };
+  const failedRun: LocalPrCiRun = {
+    ...activeRun,
+    id: "d1a151c8-787f-45e4-aef3-fac4fd3ca527",
+    state: "failed",
+    startedAt: "2026-12-06T13:00:00Z",
+    endedAt: "2026-12-06T13:00:03Z",
+    exitCode: 1,
+  };
+  const stopped: Array<LocalPrInput<"pr_ci_cancel">> = [];
   const merges: unknown[] = [];
   const submissions: Array<LocalPrInput<"pr_submit">> = [];
   let sourceCommit = sha;
@@ -215,6 +238,32 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           (item) => item.id === localPrGuiInput.pr_get.parse(input).prId,
         ),
       };
+    if (operation === "pr_ci_status") {
+      ciReads += 1;
+      return {
+        ok: true,
+        data: {
+          allowed: true,
+          headCommit: sha,
+          definition: { state: "valid", error: null, source: activeRun.source },
+          runs: [activeRun, failedRun],
+          activeRun,
+          hasMore: false,
+        },
+      };
+    }
+    if (operation === "pr_ci_log") {
+      const { runId } = localPrGuiInput.pr_ci_log.parse(input);
+      const text = runId === activeRun.id ? "Current output" : "Past output";
+      return {
+        ok: true,
+        data: { text, startOffset: 0, nextOffset: text.length, hasMore: false },
+      };
+    }
+    if (operation === "pr_ci_cancel") {
+      stopped.push(localPrGuiInput.pr_ci_cancel.parse(input));
+      return { ok: true, data: activeRun };
+    }
     if (operation === "pr_diff")
       return {
         ok: true,
@@ -243,6 +292,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   };
   const api: LocalPrWindowApi = {
     execute: execute as unknown as LocalPrWindowApi["execute"],
+    /** この fixture は CI 変更通知を送らない。 */
+    subscribeCiChanged: () => () => {},
     /** ファイル選択回数を記録し、画像とテキストの二種類を返す。 */
     pickAttachment: async () => {
       picked += 1;
@@ -374,6 +425,28 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       assert.ok(found, name);
       return found;
     };
+    assert.equal(button("CI").getAttribute("aria-description"), "Running");
+    await act(async () => button("CI").click());
+    const history = first.querySelector<HTMLSelectElement>(
+      "select[aria-label='Run History']",
+    );
+    assert.ok(history);
+    assert.equal(history.value, activeRun.id);
+    const ciReadsBeforeSelection = ciReads;
+    await act(async () => {
+      history.value = failedRun.id;
+      history.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(ciReads, ciReadsBeforeSelection);
+    assert.match(first.textContent ?? "", /Past output/);
+    assert.doesNotMatch(first.textContent ?? "", /Current output/);
+    const activeCi = first.querySelector("[aria-label='Active CI Run']");
+    assert.ok(activeCi?.contains(button("Stop")));
+    await act(async () => button("Stop").click());
+    assert.deepEqual(stopped, [
+      { prId: detail.id, version: 1, runId: activeRun.id },
+    ]);
+    assert.equal(history.value, failedRun.id);
     await act(async () => {
       button("Changes").click();
     });
