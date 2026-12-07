@@ -43,6 +43,7 @@ import {
   markdownComponents,
   renderMarkdownFrontmatter,
 } from "./markdown-components.js";
+import { MarkdownCodeBlock } from "./markdown-code.js";
 import {
   createFootnoteLabelIdPlugin,
   remarkHtmlLineBreaks as sharedRemarkHtmlLineBreaks,
@@ -392,8 +393,8 @@ function MessageMarkdownPreview({
                 img: ({ alt }) => (
                   <span>{alt ? `[Image: ${alt}]` : "[Image]"}</span>
                 ),
-                /** メディアを読み込まない表示で、Mermaidも通常の整形済みテキストとして残す。 */
-                pre: ({ children }) => <pre>{children}</pre>,
+                /** Mermaidの展開やコピー操作を付けず、コードブロックとして表示する。 */
+                pre: MarkdownCodeBlock,
               }
             : inlineMarkdownComponents
         }
