@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { focusRovingItemByKey } from "../ui/a11y.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LaunchDialogError } from "./launch-dialog-shell.js";
@@ -39,10 +40,11 @@ export function ProviderLaunchPicker({
   showFeedback = true,
   disabled = false,
 }: ProviderLaunchPickerProps) {
+  const pickerRef = useRef<HTMLDivElement>(null);
   const loading = loadStatus === "loading";
   const selectionDisabled = disabled || loadStatus !== "loaded";
   return (
-    <div className="launch-provider-picker">
+    <div className="launch-provider-picker" ref={pickerRef} tabIndex={-1}>
       <div
         className="launch-provider-options"
         data-loading={loading || undefined}
@@ -85,31 +87,34 @@ export function ProviderLaunchPicker({
         {loading ? (
           <LoadingIndicator label="Loading coding providers" inline />
         ) : null}
-        {showFeedback && loadStatus === "loaded" && providers.length === 0 ? (
-          <p className="launch-provider-empty">
+        {loadStatus === "loaded" && providers.length === 0 ? (
+          <span className="visually-hidden" role="status">
             {LAUNCH_EMPTY_PROVIDER_MESSAGE}
-          </p>
+          </span>
+        ) : null}
+        {showFeedback && loadStatus === "error" ? (
+          <div className="launch-provider-error">
+            <LaunchDialogError
+              message={loadError || "Could not load coding providers."}
+              label="Provider Load Error Details"
+              announcement="Could not load coding providers."
+            />
+            {onRetryLoad ? (
+              <button
+                className="drawer-toggle compact secondary"
+                type="button"
+                disabled={disabled}
+                onClick={() => {
+                  pickerRef.current?.focus();
+                  onRetryLoad();
+                }}
+              >
+                Retry
+              </button>
+            ) : null}
+          </div>
         ) : null}
       </div>
-      {showFeedback && loadStatus === "error" ? (
-        <div className="launch-provider-error">
-          <LaunchDialogError
-            message={loadError || "Could not load coding providers."}
-            label="Provider Load Error Details"
-            announcement="Could not load coding providers."
-          />
-          {onRetryLoad ? (
-            <button
-              className="drawer-toggle compact secondary"
-              type="button"
-              disabled={disabled}
-              onClick={onRetryLoad}
-            >
-              Retry
-            </button>
-          ) : null}
-        </div>
-      ) : null}
     </div>
   );
 }

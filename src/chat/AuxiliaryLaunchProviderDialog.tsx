@@ -11,10 +11,7 @@ import {
   ProviderLaunchPicker,
   type ProviderLaunchLoadStatus,
 } from "../launch/provider-launch-picker.js";
-import {
-  AUXILIARY_LAUNCH_NO_PROVIDER_FEEDBACK,
-  resolveAuxiliaryLaunchProviderId,
-} from "./auxiliary-launch-state.js";
+import { resolveAuxiliaryLaunchProviderId } from "./auxiliary-launch-state.js";
 
 /** 起動候補と選択、作成結果の確認・取消中の状態、および操作を受け取る。 */
 type AuxiliaryLaunchProviderDialogProps = {
@@ -93,17 +90,14 @@ export function AuxiliaryLaunchProviderDialog({
   );
   const providerLoadFailed = providerLoadStatus === "error";
   const cancelled = creationStatus === "cancelled";
-  const creationError =
-    !cancelled && feedback !== AUXILIARY_LAUNCH_NO_PROVIDER_FEEDBACK
-      ? feedback
-      : "";
+  const creationError = cancelled ? "" : feedback;
   const canStart =
     providerLoadStatus === "loaded" && !!resolvedSelectedProviderId;
   const retry = providerLoadFailed
     ? !!onRetryProviderLoad
     : canStart && !!creationError;
-  const startBusy = creationBusy && !cancelling;
   const unconfirmed = creationStatus === "unknown";
+  const startBusy = creationBusy && !cancelling && !unconfirmed;
 
   return (
     <LaunchDialogShell

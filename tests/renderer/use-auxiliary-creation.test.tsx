@@ -368,6 +368,9 @@ test("Auxiliary reopen recovers unknown commit once and stops polling", async (t
   );
   await fixture.poll();
   assert.equal(fixture.state.status, "unknown");
+  assert.equal(fixture.startButton.disabled, true);
+  assert.equal(fixture.startButton.hasAttribute("aria-busy"), false);
+  assert.equal(fixture.document.querySelector("[role=alert]"), null);
   assert.equal(
     fixture.document.querySelector("[role=status]")?.textContent,
     "Result Unconfirmed",

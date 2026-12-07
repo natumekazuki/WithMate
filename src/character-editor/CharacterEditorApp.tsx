@@ -25,6 +25,7 @@ import {
 } from "./character-editor-state.js";
 import { useDialogA11y } from "../ui/a11y.js";
 import {
+  LaunchDialogError,
   LaunchDialogFooter,
   LaunchDialogShell,
 } from "../launch/launch-dialog-shell.js";
@@ -180,13 +181,9 @@ export default function CharacterEditorApp() {
     authoringProviderSelectionReady &&
     enabledAuthoringProviders.length === 0;
   const authoringLaunchFeedback =
-    authoringProviderLoadStatus === "error"
-      ? ""
-      : !authoringProviderSelectionReady
-        ? ""
-        : authoringProviderBlocked
-          ? "Enable a coding agent provider in Settings."
-          : feedback;
+    authoringProviderSelectionReady && !authoringProviderBlocked
+      ? feedback
+      : "";
   const {
     dialogRef: authoringDialogRef,
     handleDialogKeyDown: handleAuthoringDialogKeyDown,
@@ -1099,7 +1096,12 @@ export default function CharacterEditorApp() {
               <LaunchDialogFooter
                 feedback={
                   authoringLaunchFeedback ? (
-                    <p className="launch-feedback">{authoringLaunchFeedback}</p>
+                    <LaunchDialogError
+                      key={authoringLaunchFeedback}
+                      label="Authoring Launch Error Details"
+                      message={authoringLaunchFeedback}
+                      announcement="Could not open the authoring session."
+                    />
                   ) : undefined
                 }
                 startButtonDisabled={

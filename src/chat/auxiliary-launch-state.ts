@@ -6,10 +6,7 @@ import type {
   CreateAuxiliarySessionInput,
 } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import { resolveSelectedLaunchProviderId } from "../launch/launch-provider-selection.js";
-import {
-  LAUNCH_EMPTY_PROVIDER_MESSAGE,
-  LAUNCH_NO_PROVIDER_SELECTED_MESSAGE,
-} from "../launch/launch-feedback.js";
+import { LAUNCH_NO_PROVIDER_SELECTED_MESSAGE } from "../launch/launch-feedback.js";
 
 /** 起動ダイアログの候補に表示するプロバイダーの識別子と名称。 */
 export type AuxiliaryLaunchProviderItem = {
@@ -17,9 +14,6 @@ export type AuxiliaryLaunchProviderItem = {
   label: string;
 };
 
-/** 利用できるプロバイダー候補がない場合の案内。 */
-export const AUXILIARY_LAUNCH_NO_PROVIDER_FEEDBACK =
-  LAUNCH_EMPTY_PROVIDER_MESSAGE;
 /** プロバイダーを選ばず作成を開始しようとした場合の案内。 */
 export const AUXILIARY_LAUNCH_NO_SELECTION_FEEDBACK =
   LAUNCH_NO_PROVIDER_SELECTED_MESSAGE;
@@ -376,7 +370,7 @@ export function resolveAuxiliaryLaunchStartErrorFeedback(
     : AUXILIARY_LAUNCH_START_FAILED_FEEDBACK;
 }
 
-/** 開く時点の候補から初期選択を解決し、選択できないときだけ候補なしの案内を設定する。 */
+/** 開く時点の候補から初期選択を解決する。 */
 export function resolveAuxiliaryLaunchInitialState(
   providers: readonly AuxiliaryLaunchProviderItem[],
   selectedProviderId: string | null | undefined,
@@ -387,6 +381,6 @@ export function resolveAuxiliaryLaunchInitialState(
   );
   return {
     providerId,
-    feedback: providerId ? "" : AUXILIARY_LAUNCH_NO_PROVIDER_FEEDBACK,
+    feedback: "",
   };
 }

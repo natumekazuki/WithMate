@@ -463,10 +463,11 @@ describe("home-launch-handlers", () => {
   // scope = "Home launch catalog refresh failure"
   // lifecycle = "permanent"
   // @end-test-value
-  /** 一覧取得の失敗で保存していた候補が無効になり、ほかの入力が有効でもランダム起動を拒むことを検査する。 */
-  it("Character catalog の再取得失敗時はstale一覧でrandom開始できない状態にする", async () => {
+  /** 候補取得の失敗と再取得がフォームや作成要求に影響しないことを確認する。 */
+  it("Character catalog の取得失敗後、同じダイアログの候補だけを再取得する", async () => {
     let draft = createClosedLaunchDraft();
     const feedback: string[] = [];
+    let loadFailed = true;
     const characterEntries = [
       createCharacterEntry({ id: "stale", name: "Stale" }),
     ];
@@ -508,15 +509,16 @@ describe("home-launch-handlers", () => {
       openSessionWindowIds: [],
       openSessionWindowIdsLoadStatus: "loaded",
       sessionCharacterUsageLoadStatus: "loaded",
-      /** 有効な一覧を保持している状態から、最新候補の読み込みだけを失敗させる。 */
+      /** 初回だけ失敗し、明示的な再取得で有効な候補を返す。 */
       refreshCharacterEntries: async () => {
-        throw new Error("Character catalog refresh failed");
+        if (loadFailed) throw new Error("Character catalog refresh failed");
+        return characterEntries;
       },
       /** 取得失敗により古い候補が消えたか、カタログを保持して検査する。 */
       setLaunchCharacterCatalog: (value) => {
         catalog = value;
       },
-      /** 古い通知のクリアと新しい取得エラーの順序を記録する。 */
+      /** 取得エラーが別の起動通知に混ざらないことを検査する。 */
       setLaunchFeedback: (message) => feedback.push(message),
       /** カタログの失敗では Session 作成に進まないため、開始フラグを追跡しない。 */
       setLaunchStarting: () => undefined,
@@ -542,8 +544,19 @@ describe("home-launch-handlers", () => {
 
     assert.equal(draft.open, true);
     assert.equal(draft.characterSelectionMode, "random");
-    assert.deepEqual(catalog, { entries: [], status: "error" });
+    assert.deepEqual(catalog, {
+      entries: [],
+      status: "error",
+      error: "Character catalog refresh failed",
+    });
     assert.equal(canStart(), false);
-    assert.deepEqual(feedback, ["", "Character catalog refresh failed"]);
+    assert.deepEqual(feedback, [""]);
+
+    const beforeRetry = draft;
+    loadFailed = false;
+    await handlers.onRetryLaunchCharacters();
+    assert.deepEqual(catalog, { entries: characterEntries, status: "loaded" });
+    assert.equal(draft, beforeRetry);
+    assert.equal(canStart(), true);
   });
 });

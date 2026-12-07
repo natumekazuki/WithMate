@@ -39,6 +39,7 @@ export type HomeLaunchDialogProps = {
   randomCharacterSelected: boolean;
   charactersLoaded: boolean;
   characterLoadStatus?: HomeCharacterLoadStatus;
+  characterLoadError?: string;
   canStartSession: boolean;
   launchFeedback: string;
   randomLaunchReadiness?: ReturnType<typeof resolveRandomHomeLaunchReadiness>;
@@ -53,6 +54,8 @@ export type HomeLaunchDialogProps = {
   onSelectProvider: (providerId: string) => void;
   onSelectCharacter: (characterId: string) => void;
   onSelectRandomCharacter: () => void;
+  onRetryLaunchCharacters?: () => void;
+  onRetryProviderLoad?: () => void;
   onStartSession: () => void;
 };
 
@@ -75,6 +78,7 @@ export function HomeLaunchDialog({
   randomCharacterSelected,
   charactersLoaded,
   characterLoadStatus,
+  characterLoadError,
   canStartSession,
   launchFeedback,
   randomLaunchReadiness,
@@ -89,9 +93,12 @@ export function HomeLaunchDialog({
   onSelectProvider,
   onSelectCharacter,
   onSelectRandomCharacter,
+  onRetryLaunchCharacters,
+  onRetryProviderLoad,
   onStartSession,
 }: HomeLaunchDialogProps) {
   const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const characterFieldRef = useRef<HTMLDivElement | null>(null);
   const { dialogRef, handleDialogKeyDown } = useDialogA11y<HTMLElement>({
     open,
     onClose,
@@ -132,18 +139,20 @@ export function HomeLaunchDialog({
               <LaunchDialogError
                 key={launchCreationError}
                 message={launchCreationError}
-                label="Session Creation Error Details"
+                label="Session Creation Details"
                 announcement="Check Recent Sessions before trying again."
-                showAnnouncement
+                unconfirmed
               />
             ) : launchFeedback ? (
               <p className="launch-feedback" role="status">
                 {launchFeedback}
               </p>
             ) : readiness?.kind === "error" ? (
-              <p className="launch-feedback" role="alert">
-                {readiness.message}
-              </p>
+              <LaunchDialogError
+                label="Random Selection Details"
+                message={readiness.message}
+                announcement={readiness.message}
+              />
             ) : readiness?.kind === "loading" ? (
               <LoadingIndicator label={readiness.message} inline />
             ) : null)
@@ -211,7 +220,6 @@ export function HomeLaunchDialog({
           validation={workspaceValidation}
           errorMessage={workspaceValidationMessage}
           checkingLabel="Checking workspace path…"
-          placeholder="C:\\path\\to\\workspace"
           onChange={onChangeWorkspacePath}
         />
         <div className="section-head compact-actions workspace-picker-actions">
@@ -240,24 +248,35 @@ export function HomeLaunchDialog({
         loadError={providerLoadError}
         selectedProviderId={selectedLaunchProviderId}
         onSelectProvider={onSelectProvider}
+        onRetryLoad={onRetryProviderLoad}
       />
 
       <section className="launch-section minimal home-launch-character-section">
-        <div className="launch-field">
+        <div className="launch-field" ref={characterFieldRef} tabIndex={-1}>
           <span className="launch-field-label">Character</span>
           {resolvedCharacterLoadStatus === "loading" ? (
             <div className="launch-character-neutral">
               <LoadingIndicator label="Loading characters" inline />
             </div>
           ) : resolvedCharacterLoadStatus === "error" ? (
-            <div className="launch-character-neutral" role="status">
-              <span className="character-avatar tiny" aria-hidden="true">
-                W
-              </span>
-              <div className="launch-character-copy">
-                <strong>Unavailable</strong>
-                <span>Could not load characters.</span>
-              </div>
+            <div className="launch-provider-error">
+              <LaunchDialogError
+                label="Character Load Error Details"
+                message={characterLoadError || "Could not load characters."}
+                announcement="Could not load characters."
+              />
+              {onRetryLaunchCharacters ? (
+                <button
+                  className="drawer-toggle compact secondary"
+                  type="button"
+                  onClick={() => {
+                    characterFieldRef.current?.focus();
+                    onRetryLaunchCharacters();
+                  }}
+                >
+                  Retry
+                </button>
+              ) : null}
             </div>
           ) : characterOptions.length === 0 ? (
             <div className="launch-character-neutral">
@@ -266,7 +285,6 @@ export function HomeLaunchDialog({
               </span>
               <div className="launch-character-copy">
                 <strong>WithMate</strong>
-                <span>Neutral</span>
               </div>
             </div>
           ) : (

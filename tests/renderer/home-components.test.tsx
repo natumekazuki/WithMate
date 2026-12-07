@@ -2161,12 +2161,12 @@ describe("HomeLaunchDialog", () => {
     );
   });
 
-  /** 取得済みの Character がゼロ件なら、WithMate の Neutral を起動候補として表示する。 */
+  /** 取得済みの Character がゼロ件なら、実際の起動対象の WithMate を表示する。 */
   it("Character 0 件なら neutral fallback を表示する", () => {
     const html = renderHomeLaunchDialog([]);
 
     assert.ok(html.includes("WithMate"));
-    assert.ok(html.includes("Neutral"));
+    assert.ok(!html.includes("Neutral"));
   });
 
   // @test-value v2
@@ -2195,18 +2195,18 @@ describe("HomeLaunchDialog", () => {
   // claim = "New sessionのCharacter領域はcatalog取得失敗を初期loadingや取得済み空一覧と区別して表示する"
   // oracle = { type = "contract", ref = "Issue #731 Home/New session data-state distinction" }
   // fault = "Character取得失敗をLoadingまたはNeutralへ投影し、開始可否と回復可能な失敗状態を隠す"
-  // observable = "Character領域のUnavailable、失敗文言、Loading/Neutral文言の有無"
+  // observable = "Character領域の取得失敗詳細、読み上げ用のalert、loadingの不在"
   // observation_boundary = "component-behavior"
   // scope = "HomeLaunchDialog character catalog state"
   // lifecycle = "permanent"
   // impact = "取得失敗時に利用者が空一覧と誤認せず、Session開始を継続できない理由を識別できる"
   // distinction = "単なるCharacter候補数ではなく、明示したload stateの最終表示を検証する"
   // @end-test-value
-  /** Character の取得失敗を Unavailable と理由で示し、読込中や取得済みゼロ件の表示で覆わない。 */
+  /** Character の取得失敗に詳細への入口を出し、読込中や取得済みゼロ件と区別する。 */
   it("Character catalog の読み込み失敗は loading と空一覧を区別する", () => {
     const html = renderHomeLaunchDialog([], false, false, "idle", "error");
 
-    assert.ok(html.includes("Unavailable"));
+    assert.ok(html.includes('aria-label="Character Load Error Details"'));
     assert.ok(html.includes("Could not load characters."));
     assert.ok(!html.includes('aria-label="Loading characters"'));
     assert.ok(!html.includes("Neutral"));
@@ -2254,7 +2254,8 @@ describe("HomeLaunchDialog", () => {
         ?.hasAttribute("disabled"),
       true,
     );
-    assert.ok(error.includes("Could not load model catalog."));
+    assert.ok(error.includes('aria-label="Provider Load Error Details"'));
+    assert.ok(!error.includes("Could not load model catalog."));
     assert.ok(!error.includes("No enabled coding providers."));
     assert.equal(
       new JSDOM(error).window.document

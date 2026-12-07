@@ -322,16 +322,17 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
         }
         if (nextState !== "editing") {
           assert.match(
-            dialog().querySelector('[role="alert"]')?.textContent ?? "",
+            dialog().querySelector('.launch-error [role="status"]')
+              ?.textContent ?? "",
             /Check Recent Sessions before trying again/,
           );
           const details = dialog().querySelector<HTMLButtonElement>(
-            '[aria-label="Session Creation Error Details"]',
+            '[aria-label="Session Creation Details"]',
           );
           assert.ok(details);
           await act(async () => details.click());
           const panel = dom.window.document.querySelector(
-            '[role="dialog"][aria-label="Session Creation Error Details"]',
+            '[role="dialog"][aria-label="Session Creation Details"]',
           );
           assert.ok(panel);
           assert.match(panel.textContent ?? "", /New attempt failed/);

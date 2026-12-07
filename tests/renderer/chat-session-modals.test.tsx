@@ -215,7 +215,7 @@ test("AuxiliaryLaunchProviderDialog は provider catalog の loading/error と r
         open={true}
         providers={[]}
         selectedProviderId={null}
-        feedback="No enabled coding providers."
+        feedback=""
         onClose={() => {}}
         onSelectProvider={() => {}}
         onStart={() => {}}
@@ -246,10 +246,11 @@ test("AuxiliaryLaunchProviderDialog は provider catalog の loading/error と r
   );
 
   const readyZeroHtml = renderDialog({ providerLoadStatus: "loaded" });
-  assert.doesNotMatch(
+  assert.match(
     readyZeroHtml,
-    /No enabled coding providers\.|error-details-trigger/,
+    /class="visually-hidden" role="status">No enabled coding providers\./,
   );
+  assert.doesNotMatch(readyZeroHtml, /error-details-trigger/);
   assert.match(readyZeroHtml, /class="start-session-button"[^>]*disabled/);
 
   const readyHtml = renderDialog({

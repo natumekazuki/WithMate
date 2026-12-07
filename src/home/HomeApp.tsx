@@ -1215,6 +1215,15 @@ export default function HomeApp() {
         randomLaunchReadiness,
         launchCreationError,
         launchStarting,
+        characterLoadError: launchCharacterCatalog.error,
+        onRetryLaunchCharacters: homeLaunchHandlers.onRetryLaunchCharacters,
+        /** Provider の候補を組み立てる読み取りのうち、失敗したものだけをやり直す。 */
+        onRetryProviderLoad: () => {
+          if (appSettingsLoadStatus === "error")
+            baseSettingsContentProps.onRetryAppSettings?.();
+          if (modelCatalogLoadStatus === "error")
+            baseSettingsContentProps.onRetryModelCatalog?.();
+        },
         onClose: homeLaunchHandlers.onCloseLaunchDialog,
         onChangeTitle: homeLaunchHandlers.onChangeTitle,
         onSelectRole: homeLaunchHandlers.onSelectLaunchRole,

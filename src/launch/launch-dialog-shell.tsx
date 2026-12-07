@@ -88,24 +88,28 @@ export function LaunchDialogFooter({
   );
 }
 
-/** 診断原文と、失敗時に読むべき短い案内を分ける。 */
+/** 診断原文を詳細に置く。結果未確定のときだけ、再作成前の案内を表に出す。 */
 export function LaunchDialogError({
   label,
   message,
   announcement,
-  showAnnouncement = false,
+  unconfirmed = false,
 }: {
   label: string;
   message: string;
   announcement: string;
-  showAnnouncement?: boolean;
+  unconfirmed?: boolean;
 }) {
   return (
     <div className="launch-error">
-      <ErrorDetailsButton label={label} message={message} />
+      <ErrorDetailsButton
+        label={label}
+        message={message}
+        neutral={unconfirmed}
+      />
       <span
-        role="alert"
-        className={showAnnouncement ? undefined : "visually-hidden"}
+        role={unconfirmed ? "status" : "alert"}
+        className={unconfirmed ? undefined : "visually-hidden"}
       >
         {announcement}
       </span>

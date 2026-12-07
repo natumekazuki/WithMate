@@ -180,6 +180,14 @@ export function useAuxiliaryCreation(input: {
             finish(request, "committed", session),
         });
         if (result.stale) latest.current.onDiagnostic?.(request, "stale-drop");
+        if (
+          !stopped &&
+          isCurrent(request) &&
+          result.status === "committed" &&
+          !result.applied
+        ) {
+          setStatus("unknown");
+        }
         if (!result.stale && isTerminal(result.status))
           finish(request, result.status);
       } catch {
