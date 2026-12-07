@@ -134,11 +134,6 @@ function ExecutionSettings({
       ["reviewer", settings.codexReviewer],
       ["speed", settings.codexSpeed],
     );
-  else if (settings.withMateReviewerExplicit)
-    rows.push([
-      "reviewer",
-      settings.codexReviewer === "auto-review" ? "Auto Review" : "User",
-    ]);
   if (
     settings.provider === "copilot" &&
     settings.model === "auto" &&

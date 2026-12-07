@@ -234,7 +234,6 @@ describe("database-schema-v6", () => {
         ALTER TABLE session_turn_queue_v6 DROP COLUMN accepted_json;
         ALTER TABLE session_turn_queue_v6 DROP COLUMN dispatched_json;
         ALTER TABLE auxiliary_sessions DROP COLUMN description;
-        ALTER TABLE auxiliary_sessions DROP COLUMN withmate_reviewer_explicit;
         ALTER TABLE auxiliary_sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'closed'));
         ALTER TABLE auxiliary_sessions ADD COLUMN closed_at TEXT NOT NULL DEFAULT '';
         INSERT INTO sessions_v6 (id, incarnation_id, title, state, provider_id, catalog_revision,
@@ -285,15 +284,7 @@ describe("database-schema-v6", () => {
         {
           ...previousAuxiliary,
           description: "",
-          withmate_reviewer_explicit: 0,
         },
-      );
-      assert.throws(
-        () =>
-          db.exec(
-            "UPDATE auxiliary_sessions SET withmate_reviewer_explicit = 2",
-          ),
-        /CHECK constraint failed/,
       );
       assert.deepEqual(
         { ...db.prepare("SELECT * FROM auxiliary_session_messages").get() },
@@ -771,7 +762,6 @@ describe("database-schema-v6", () => {
         "codex_sandbox_mode",
         "codex_speed",
         "codex_reviewer",
-        "withmate_reviewer_explicit",
         "custom_agent_name",
         "thread_id",
         "display_after_message_index",

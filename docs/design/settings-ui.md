@@ -69,9 +69,7 @@
 
 ## Model Management
 
-各 `Coding Agent Providers` の `Allow Orchestration` は、既存の `app_settings.coding_provider_settings_json` に `orchestrationAllowed` として保存する。`Enabled` およびモデルの有効状態とは独立し、新規・未設定のProviderではAntigravityを含めて既定でON。OFFでもProvider自体は無効にならず、本人のStandalone／Auxiliary会話に使える。OFFのProviderでは新しい統括Roleを選択できないが、審査役の選択は制限しない。既存のSession・Role・履歴・保存済み審査設定はそのまま残る。
-
-`WithMate Auto Review` はCoding Agent Providerの実行設定とは別に、共通の審査Provider・Modelと、対応するDepth・Speedを保存する。`Off` が既定。選択項目はラベルと幅を抑えた入力欄を同じ行に置く。対象、共有範囲、実行時の扱いは[WithMate Auto Review](withmate-auto-review.md)を参照する。
+各 `Coding Agent Providers` の `Allow Orchestration` は、既存の `app_settings.coding_provider_settings_json` に `orchestrationAllowed` として保存する。`Enabled` およびモデルの有効状態とは独立し、新規・未設定のProviderではAntigravityを含めて既定でON。OFFでもProvider自体は無効にならず、本人のStandalone／Auxiliary会話に使える。OFFのProviderでは新しい統括Roleを選択できないが。既存のSession・Role・履歴はそのまま残る。
 
 `Coding Agent Providers`の各providerに`Models`入口を置き、同じSettings Windowの本文を共通の管理画面へ切り替える。検索とModel単位のcheckboxは4 provider共通とし、OpenCodeだけnativeサービスごとのcheckboxと配下のModel一覧を持つ。サービスOFFは個別設定を上書きせず、サービスONで元の個別設定へ戻る。
 

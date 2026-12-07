@@ -25,10 +25,6 @@ import {
   type RunSessionTurnInput,
 } from "../../src-electron/providers/provider-runtime.js";
 import { SessionApprovalService } from "../../src-electron/session/session-approval-service.js";
-import {
-  ApprovalReviewInputFence,
-  WithMateApprovalReviewTurn,
-} from "../../src-electron/session/withmate-approval-review.js";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import type { LiveSessionRunState } from "../../src-shared/session/runtime-state.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
@@ -463,218 +459,6 @@ function fixture(
     release,
   };
 }
-
-// @test-value v2
-// kind = "contract"
-// claim = "OpenCodeの後着と別IDの解決は先頭審査を失効させず、実要求を仲介で別々に判定して同じnative IDへFIFOで返す。ask_userだけを手動公開する"
-// oracle = { type = "contract", ref = "docs/design/withmate-auto-review.md#一件の判定と手動承認; docs/design/provider-adapter.md#current-runtime (OpenCodeAdapterのnative承認)" }
-// fault = "別IDでAを失効させる、取消済みBを審査・応答する、別IDへ結果を適用する、または審査例外を手動へ回す"
-// observable = "審査役へ渡るnative ID・read対象列、公開・通知とsource、native replyのID・会話・decision列"
-// observation_boundary = "consumer"
-// scope = "OpenCodeAdapter、WithMate仲介と承認キューの接続（native通信と審査先を合成）"
-// lifecycle = "permanent"
-// distinction = "共通FIFOのtestを通っても、OpenCode独自の全要求共通revisionでAを誤って失効できる"
-// risk_tags = ["authorization"]
-// @end-test-value
-/** 要求が重なっても個別のread判定を同じネイティブIDに返し、手動承認は指定された一件だけ公開する。 */
-it(
-  "OpenCode read decisions from the broker reach only their native request",
-  { timeout: 3000 },
-  async () => {
-    const turn = input();
-    const started = Promise.withResolvers<void>();
-    const arrivals = Promise.withResolvers<void>();
-    const lastReply = Promise.withResolvers<void>();
-    const reviewed: Array<[string, string, string[]]> = [];
-    const replies: Array<[string, string, string]> = [];
-    const sources: Array<[string, ApprovalDecisionSource]> = [];
-    const published: string[] = [];
-    const notified: string[] = [];
-    const manual = Promise.withResolvers<string>();
-    const owner = new AbortController();
-    turn.signal = owner.signal;
-    let state: LiveSessionRunState = {
-      sessionId: turn.session.id,
-      threadId: "",
-      assistantText: "",
-      steps: [],
-      backgroundTasks: [],
-      usage: null,
-      errorMessage: "",
-      approvalRequest: null,
-      elicitationRequest: null,
-    };
-    const approval = new SessionApprovalService({
-      /** 有効な承認要求が切り替わったときだけ、公開された要約を記録する。 */
-      updateLiveSessionRun(_id, update) {
-        const next = update(state);
-        if (
-          next.approvalRequest &&
-          next.approvalRequest !== state.approvalRequest
-        )
-          published.push(next.approvalRequest.summary);
-        return (state = next);
-      },
-      /** 通知された要求を記録し、テスト側からその手動承認を解決できるようにする。 */
-      notifyApproval(_id, requestId) {
-        notified.push(state.approvalRequest!.summary);
-        manual.resolve(requestId);
-      },
-    });
-    const reviewer = new WithMateApprovalReviewTurn({
-      turnId: "source-turn",
-      source: {
-        kind: "main",
-        sessionId: turn.session.id,
-        incarnationId: "incarnation",
-      },
-      workspacePath: turn.session.workspacePath,
-      signal: owner.signal,
-      inputs: new ApprovalReviewInputFence(),
-      /** 審査側のポリシー自体は失効しない条件で、要求ごとの扱いを検証する。 */ policyCurrent:
-        () => true,
-      /** ネイティブ要求IDごとに結果を変える審査窓口を開く。 */
-      open: async () => ({
-        /** この審査スタブには終了時に解放すべき外部リソースがない。 */
-        close() {},
-        /** 受け取った操作ID・対象を記録し、先頭要求だけ後続到着までは審査を保留する。 */
-        async review(prompt) {
-          const { pendingOperation } = JSON.parse(prompt);
-          const { id, action, resources } = pendingOperation.operation;
-          reviewed.push([id, action, resources]);
-          if (id === "a") {
-            started.resolve();
-            await arrivals.promise;
-            return { decision: "allow_once", reason: "Authorized read." };
-          }
-          if (id === "c")
-            return { decision: "deny", reason: "Not authorized." };
-          if (id === "d")
-            return {
-              decision: "ask_user",
-              reason: "The user must choose this input.",
-            };
-          throw new Error("Synthetic reviewer failure");
-        },
-      }),
-    });
-    const run = fixture(turn, {
-      /** 先頭の審査中に別IDの到着と取消を差し込み、応答がすべて返るまで終端へ進ませない。 */
-      async *permissionBurst() {
-        yield event("permission.asked", {
-          id: "a",
-          sessionID: "child",
-          action: "read",
-          resources: ["a.txt"],
-        });
-        await started.promise;
-        yield event("permission.asked", {
-          id: "b",
-          sessionID: "child",
-          action: "read",
-          resources: ["b.txt"],
-        });
-        yield event("permission.asked", {
-          id: "c",
-          sessionID: "child",
-          action: "read",
-          resources: ["c.txt"],
-        });
-        yield event("permission.asked", {
-          id: "d",
-          sessionID: "child",
-          action: "read",
-          resources: ["d.txt"],
-        });
-        yield event("permission.asked", {
-          id: "e",
-          sessionID: "child",
-          action: "read",
-          resources: ["e.txt"],
-        });
-        yield {
-          id: crypto.randomUUID(),
-          created: 1,
-          type: "permission.replied",
-          data: { requestID: "b", sessionID: "child", reply: "reject" },
-        } satisfies Extract<OpenCodeEvent, { type: "permission.replied" }>;
-        arrivals.resolve();
-        await lastReply.promise;
-      },
-    });
-    run.client.permission.reply = async ({
-      sessionID,
-      requestID,
-      decision,
-    }) => {
-      replies.push([sessionID, requestID, decision]);
-      if (requestID === "e") lastReply.resolve();
-    };
-    turn.onApprovalRequest = (request, signal, native) => {
-      assert.ok(signal && native);
-      const { id } = native.operation as { id: string };
-      return approval.waitForLiveApprovalDecision(
-        turn.session.id,
-        request,
-        signal,
-        reviewer.pending(request, native),
-        (source) => {
-          sources.push([id, source]);
-        },
-      );
-    };
-    const result = run.adapter.runSessionTurn(turn, () => {});
-    try {
-      const requestId = await Promise.race([
-        manual.promise,
-        result.then(() =>
-          assert.fail("Turn ended without asking for the current read"),
-        ),
-      ]);
-      assert.deepEqual(reviewed, [
-        ["a", "read", ["a.txt"]],
-        ["c", "read", ["c.txt"]],
-        ["d", "read", ["d.txt"]],
-      ]);
-      assert.deepEqual(sources, [
-        ["a", "reviewer"],
-        ["c", "reviewer"],
-      ]);
-      assert.deepEqual([published, notified], [["d.txt"], ["d.txt"]]);
-      assert.deepEqual(replies, [
-        ["child", "a", "once"],
-        ["child", "c", "reject"],
-      ]);
-      approval.resolveLiveApproval(turn.session.id, requestId, "approve");
-      await result;
-      assert.deepEqual(reviewed, [
-        ["a", "read", ["a.txt"]],
-        ["c", "read", ["c.txt"]],
-        ["d", "read", ["d.txt"]],
-        ["e", "read", ["e.txt"]],
-      ]);
-      assert.deepEqual([published, notified], [["d.txt"], ["d.txt"]]);
-      assert.deepEqual(sources, [
-        ["a", "reviewer"],
-        ["c", "reviewer"],
-        ["d", "manual"],
-        ["e", "blocked"],
-      ]);
-      assert.deepEqual(replies, [
-        ["child", "a", "once"],
-        ["child", "c", "reject"],
-        ["child", "d", "once"],
-        ["child", "e", "reject"],
-      ]);
-    } finally {
-      owner.abort();
-      started.resolve();
-      arrivals.resolve();
-      lastReply.resolve();
-      await result.catch(() => undefined);
-    }
-  },
-);
 
 /** 旧DBと現行環境の別トランスポートを用意し、親子の移行と途中失敗を観測できるようにする。 */
 async function migrationFixture(turn: RunSessionTurnInput) {
@@ -1160,10 +944,10 @@ it("OpenCode retains its guard until actual process cleanup", async () => {
 
 // @test-value v2
 // kind = "security"
-// claim = "OpenCodeの子承認は対象を共通承認に渡し、Safety Focusedの実要求とSessionの強制denyは手動・自動承認に渡さずrejectする"
-// oracle = { type = "contract", ref = "docs/design/withmate-auto-review.md#審査会話と履歴の境界; docs/design/provider-adapter.md: OpenCodeAdapter" }
-// fault = "実要求の対象を失う、永続許可へ変換する、Safety Focusedで実要求を許可する、または強制deny対象をAuto Runや共通審査へ流す"
-// observable = "承認callbackの要求と審査入力、native replyのdecision、form answer"
+// claim = "OpenCodeの子承認は対象を共通承認に渡し、Safety Focusedの実要求とSessionの強制denyは手動承認に渡さずrejectする"
+// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: OpenCodeAdapter" }
+// fault = "実要求の対象を失う、永続許可へ変換する、Safety Focusedで実要求を許可する、または強制deny対象をAuto Runや手動承認へ流す"
+// observable = "承認callbackの要求、native replyのdecision、form answer"
 // observation_boundary = "public-boundary"
 // scope = "OpenCode child interaction routing"
 // lifecycle = "permanent"
@@ -1184,16 +968,11 @@ it("OpenCode routes child permissions and typed forms without permanent grants",
     const turn = input();
     turn.executionOptions = { ...turn.executionOptions, approvalMode: mode };
     let approvals = 0;
-    turn.onApprovalRequest = (request, _signal, review) => {
+    turn.onApprovalRequest = (request) => {
       approvals++;
       assert.equal(request.provider, "opencode");
-      assert.deepEqual(review?.operation, {
-        id: "permission",
-        sessionID: "child",
-        action: "bash",
-        resources: ["echo test"],
-      });
-      assert.equal(review?.isCurrent?.(), true);
+      assert.equal(request.kind, "bash");
+      assert.match(request.summary, /echo test/);
       return decision;
     };
     turn.onElicitationRequest = (request) => {

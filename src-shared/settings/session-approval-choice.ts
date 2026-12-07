@@ -1,7 +1,11 @@
 import { approvalModeLabel, type ApprovalMode } from "./approval-mode.js";
 import type { CodexReviewer } from "./codex-reviewer.js";
 import type { RuntimeSelectOption } from "./provider-runtime-options.js";
-import { supportsWithMateAutoReview } from "./withmate-auto-review.js";
+
+/** Provider がネイティブの自動審査を提供するかを返す。 */
+export function supportsNativeAutoReview(provider: string): boolean {
+  return provider === "codex" || provider === "claude";
+}
 
 const approvalChoices = [
   { value: "auto-run", label: "Auto Run" },
@@ -20,39 +24,36 @@ export function isSessionApprovalChoice(
   return approvalChoices.some((option) => option.value === value);
 }
 
-/** 表示方式の解決に使うProvider・承認設定と、判断役を明示したかどうか。 */
+/** 表示に使う Provider と承認設定。 */
 type ApprovalSelection = {
   provider: string;
   approvalMode: ApprovalMode;
   codexReviewer: CodexReviewer;
-  withMateReviewerExplicit?: true;
 };
 
 /** 表示順と固定ラベルを保ち、呼び出し側で並べ替えられる別の配列を返す。 */
-export function getSessionApprovalChoices(): RuntimeSelectOption<SessionApprovalChoice>[] {
-  return [...approvalChoices];
+export function getSessionApprovalChoices(
+  provider: string,
+): RuntimeSelectOption<SessionApprovalChoice>[] {
+  return approvalChoices.filter(
+    ({ value }) =>
+      value !== "auto-review" || supportsNativeAutoReview(provider),
+  );
 }
 
-/** 旧形式の Provider モードと Settings の Default reviewer は、明示的な公開設定として扱わない。 */
+/** 実行に使われる承認方式を共通の選択値に変換する。 */
 export function getSessionApprovalChoice({
   provider,
   approvalMode,
   codexReviewer,
-  withMateReviewerExplicit,
 }: ApprovalSelection): SessionApprovalChoice | null {
   if (approvalMode === "never") return "auto-run";
   if (approvalMode === "safety-focused") return "safety-focused";
-  if (
-    approvalMode !== "on-request" ||
-    (supportsWithMateAutoReview(provider) && !withMateReviewerExplicit)
-  )
-    return null;
-  return codexReviewer === "auto-review" || codexReviewer === "user"
-    ? codexReviewer
-    : null;
+  if (approvalMode !== "on-request") return null;
+  return supportsNativeAutoReview(provider) ? codexReviewer : "user";
 }
 
-/** 明示的な選択がない場合も、設定の既定値や旧方式を空の選択値と説明ラベルで表示する。 */
+/** 共通の候補に含めない承認モードも、現在値をラベルで表示する。 */
 export function getSessionApprovalDisplay(settings: ApprovalSelection): {
   value: SessionApprovalChoice | "";
   label: string;
@@ -63,15 +64,13 @@ export function getSessionApprovalDisplay(settings: ApprovalSelection): {
     value,
     label:
       approvalChoices.find((option) => option.value === value)?.label ??
-      (approvalMode === "on-request"
-        ? "Settings Default"
-        : approvalMode === "untrusted"
-          ? "Legacy Safety Focused"
-          : approvalModeLabel(approvalMode)),
+      (approvalMode === "untrusted"
+        ? "Legacy Safety Focused"
+        : approvalModeLabel(approvalMode)),
   };
 }
 
-/** 選択値を保存用の承認設定へ変換し、対応Providerでは判断役の明示も記録する。 */
+/** 選択値を保存用の承認設定へ変換する。 */
 export function resolveSessionApprovalChoice(
   provider: string,
   choice: string,
@@ -81,12 +80,12 @@ export function resolveSessionApprovalChoice(
   | null {
   if (choice === "auto-run") return { approvalMode: "never" };
   if (choice === "safety-focused") return { approvalMode: "safety-focused" };
-  if (choice !== "user" && choice !== "auto-review") return null;
-  return {
-    approvalMode: "on-request",
-    codexReviewer: choice,
-    ...(supportsWithMateAutoReview(provider)
-      ? { withMateReviewerExplicit: true }
-      : {}),
-  };
+  const native = supportsNativeAutoReview(provider);
+  if (choice === "user" || (choice === "auto-review" && native)) {
+    return {
+      approvalMode: "on-request",
+      ...(native ? { codexReviewer: choice } : {}),
+    };
+  }
+  return null;
 }

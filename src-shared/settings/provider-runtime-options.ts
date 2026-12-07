@@ -15,9 +15,9 @@ import {
   type CodexReviewer,
 } from "./codex-reviewer.js";
 import type { ConfirmedReviewerChange } from "../session/session-mutation-contract.js";
-import { supportsWithMateAutoReview } from "./withmate-auto-review.js";
 import {
   resolveSessionApprovalChoice,
+  supportsNativeAutoReview,
   type SessionApprovalChoice,
 } from "./session-approval-choice.js";
 
@@ -100,7 +100,7 @@ export function getApprovalReviewerOptionsForProvider(
   providerId: string | null | undefined,
   approvalMode: ApprovalMode,
 ): RuntimeSelectOption<CodexReviewer>[] {
-  if (providerId !== "codex" && providerId !== "claude") return [];
+  if (!providerId || !supportsNativeAutoReview(providerId)) return [];
   return codexReviewerOptions.map((option) => ({
     ...option,
     ...(providerId === "claude" &&
@@ -113,22 +113,20 @@ export function getApprovalReviewerOptionsForProvider(
   }));
 }
 
-/** 共有承認選択や確認済みの変更を現在値と照合し、条件に合う審査者だけを反映する。明示的な承認選択なしでは、仲介審査の現在値を保つ。 */
+/** 共有承認選択や確認済みの変更を現在値と照合し、条件に合う審査者だけを反映する。 */
 export function resolveExecutionOptionsReviewerUpdate(
   current: {
     provider: string;
     approvalMode: ApprovalMode;
     codexReviewer: CodexReviewer;
-    withMateReviewerExplicit?: true;
   },
   requested: {
     approvalMode: ApprovalMode;
     codexReviewer: CodexReviewer;
-    withMateReviewerExplicit?: true;
   },
   confirmedChange?: ConfirmedReviewerChange,
   approvalChoice?: SessionApprovalChoice,
-): { codexReviewer: CodexReviewer; withMateReviewerExplicit?: true } {
+): { codexReviewer: CodexReviewer } {
   if (approvalChoice !== undefined) {
     const patch = resolveSessionApprovalChoice(
       current.provider,
@@ -147,20 +145,9 @@ export function resolveExecutionOptionsReviewerUpdate(
     }
     return {
       codexReviewer: patch.codexReviewer ?? current.codexReviewer,
-      ...(patch.withMateReviewerExplicit || current.withMateReviewerExplicit
-        ? { withMateReviewerExplicit: true }
-        : {}),
     };
   }
   if (confirmedChange === undefined) {
-    if (supportsWithMateAutoReview(current.provider)) {
-      return {
-        codexReviewer: current.codexReviewer,
-        ...(current.withMateReviewerExplicit
-          ? { withMateReviewerExplicit: true }
-          : {}),
-      };
-    }
     return {
       codexReviewer: resolveCodexReviewerUpdate(
         current,

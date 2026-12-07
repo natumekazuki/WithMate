@@ -114,7 +114,6 @@ export type AuxiliarySession = {
   providerSandboxMode?: CodexSandboxMode;
   codexSpeed: CodexSpeed;
   codexReviewer: CodexReviewer;
-  withMateReviewerExplicit?: true;
   customAgentName: string;
   threadId: string;
   composerDraft: string;
@@ -180,7 +179,6 @@ export function applyAuxiliarySessionRuntimeOptionsPatch(
       | "providerSandboxMode"
       | "codexSpeed"
       | "codexReviewer"
-      | "withMateReviewerExplicit"
     >
   >,
   updatedAt: string,
@@ -564,9 +562,6 @@ export function normalizeAuxiliarySession(
       : {}),
     codexSpeed: normalizeCodexSpeed(candidate.codexSpeed),
     codexReviewer: normalizeCodexReviewer(candidate.codexReviewer),
-    ...(candidate.withMateReviewerExplicit === true
-      ? { withMateReviewerExplicit: true }
-      : {}),
     customAgentName:
       typeof candidate.customAgentName === "string"
         ? candidate.customAgentName

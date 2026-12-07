@@ -335,7 +335,6 @@ export class MainSessionCommandFacade {
                 codexSandboxMode: input.codexSandboxMode,
                 providerSandboxMode: input.providerSandboxMode,
                 codexReviewer: input.codexReviewer,
-                withMateReviewerExplicit: input.withMateReviewerExplicit,
                 workspacePath: input.workspacePath,
                 workspaceLabel: input.workspacePath,
                 branch: "",

@@ -13,10 +13,6 @@ import {
   type CodexReviewer,
 } from "../settings/codex-reviewer.js";
 import {
-  supportsWithMateAutoReview,
-  type WithMateAutoReviewSettings,
-} from "../settings/withmate-auto-review.js";
-import {
   CODEX_SANDBOX_MODE_VALUES,
   type CodexSandboxMode,
 } from "../settings/codex-sandbox-mode.js";
@@ -40,7 +36,6 @@ export type SessionExecutionOptions = Readonly<{
   providerSandboxMode?: CodexSandboxMode;
   codexSpeed: CodexSpeed;
   codexReviewer: CodexReviewer;
-  withMateReviewerExplicit?: true;
   customAgentName: string;
 }>;
 
@@ -62,21 +57,6 @@ export function applyTurnPermissionOverride(
   };
 }
 
-/** Turn の承認を WithMate の審査に回すかを、アダプターと承認仲介で同じように判定する。 */
-export function usesWithMateAutoReview(
-  providerId: string,
-  options: SessionExecutionOptions,
-  selection: WithMateAutoReviewSettings | null,
-): boolean {
-  return (
-    options.approvalMode === "on-request" &&
-    supportsWithMateAutoReview(providerId) &&
-    (options.withMateReviewerExplicit
-      ? options.codexReviewer === "auto-review"
-      : selection !== null)
-  );
-}
-
 /** メッセージごとに公開指定できる項目。保存済みの権限は宛先側から取得する。 */
 export type SessionMessageExecutionOptions = Partial<
   Pick<SessionExecutionOptions, "model" | "reasoningEffort" | "codexSpeed">
@@ -96,9 +76,6 @@ export function captureSessionExecutionOptions(
       : {}),
     codexSpeed: source.codexSpeed,
     codexReviewer: source.codexReviewer,
-    ...(source.withMateReviewerExplicit
-      ? { withMateReviewerExplicit: true }
-      : {}),
     customAgentName: source.customAgentName,
   });
 }
@@ -153,15 +130,6 @@ export function validateSessionExecutionOptions(
     throw new Error("The selected reviewer is invalid.");
   }
   if (
-    candidate.withMateReviewerExplicit !== undefined &&
-    (candidate.withMateReviewerExplicit !== true ||
-      !supportsWithMateAutoReview(providerCatalog.id))
-  ) {
-    throw new Error(
-      "The explicit WithMate reviewer setting is invalid for this provider.",
-    );
-  }
-  if (
     getApprovalReviewerOptionsForProvider(
       providerCatalog.id,
       candidate.approvalMode as ApprovalMode,
@@ -184,9 +152,6 @@ export function validateSessionExecutionOptions(
     ...(providerSandboxMode ? { providerSandboxMode } : {}),
     codexSpeed: candidate.codexSpeed as CodexSpeed,
     codexReviewer: candidate.codexReviewer as CodexReviewer,
-    ...(candidate.withMateReviewerExplicit
-      ? { withMateReviewerExplicit: true }
-      : {}),
     customAgentName: candidate.customAgentName,
   });
 }

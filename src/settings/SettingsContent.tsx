@@ -5,10 +5,6 @@ import { ProviderModelSettings } from "./provider-model-settings.js";
 import type { AppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import type { SessionStorageMaintenanceRequest } from "../../src-shared/session/session-storage-maintenance.js";
 import {
-  isWithMateReviewDraftIncomplete,
-  WithMateAutoReviewSettings,
-} from "./WithMateAutoReviewSettings.js";
-import {
   GLOSSARY_PROACTIVE_CREATE_LIMIT_MAX,
   GLOSSARY_PROACTIVE_CREATE_LIMIT_MIN,
   PREVIEW_WHEEL_ZOOM_STEP_MIN,
@@ -55,9 +51,6 @@ export type HomeSettingsContentProps = {
   providerSettingRows: HomeProviderSettingRow[];
   modelDiscovery?: ModelCatalogSnapshot["discovery"];
   onChangeModelAvailability: (availability: ModelAvailabilitySettings) => void;
-  onChangeWithMateAutoReview: (
-    selection: AppSettings["withMateAutoReview"],
-  ) => void;
   onChangeForceTurnAutoRunAndFullAccess: (enabled: boolean) => void;
   settingsDraftLoaded: boolean;
   appSettingsLoadStatus: "loading" | "loaded" | "error";
@@ -185,7 +178,6 @@ export function HomeSettingsContent({
   providerSettingRows,
   modelDiscovery,
   onChangeModelAvailability,
-  onChangeWithMateAutoReview,
   onChangeForceTurnAutoRunAndFullAccess,
   settingsDraftLoaded,
   appSettingsLoadStatus,
@@ -266,10 +258,6 @@ export function HomeSettingsContent({
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [hasUnsavedChanges]);
-  const autoReviewIncomplete = isWithMateReviewDraftIncomplete(
-    settingsDraft.withMateAutoReview,
-    providerSettingRows,
-  );
   /** 保留中の操作と競合しない場合だけ実行し、例外が起きてもその操作の実行中状態を解除する。 */
   const runAction = async (
     action: SettingsActionKey,
@@ -549,13 +537,6 @@ export function HomeSettingsContent({
                         />
                       </div>
                     </details>
-
-                    <WithMateAutoReviewSettings
-                      selection={settingsDraft.withMateAutoReview}
-                      rows={providerSettingRows}
-                      availability={settingsDraft.modelAvailability}
-                      onChange={onChangeWithMateAutoReview}
-                    />
 
                     <details className="settings-section-card" open>
                       <summary>Coding Agent Providers</summary>
@@ -1133,7 +1114,6 @@ export function HomeSettingsContent({
           disabled={
             !settingsDirty ||
             previewWheelZoomStepInvalid ||
-            autoReviewIncomplete ||
             actionIsBlocked("save-settings") ||
             appSettingsLoadStatus !== "loaded"
           }

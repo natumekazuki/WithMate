@@ -11,7 +11,6 @@ import type { CodexSandboxMode } from "../../../src-shared/settings/codex-sandbo
 import { getSandboxOptionsForProvider } from "../../../src-shared/settings/provider-runtime-options.js";
 import type { CodexSpeed } from "../../../src-shared/settings/codex-speed.js";
 import type { CodexReviewer } from "../../../src-shared/settings/codex-reviewer.js";
-import { supportsWithMateAutoReview } from "../../../src-shared/settings/withmate-auto-review.js";
 import {
   resolveSessionApprovalChoice,
   type SessionApprovalChoice,
@@ -155,20 +154,6 @@ export async function runMainRuntimeOptionOperation(input: {
     return next ? persist(next) : null;
   }
   if (option.kind === "codex-reviewer") {
-    if (supportsWithMateAutoReview(session.provider)) {
-      if (
-        session.approvalMode !== "on-request" ||
-        (session.withMateReviewerExplicit &&
-          session.codexReviewer === option.value)
-      )
-        return null;
-      return persist({
-        ...session,
-        codexReviewer: option.value,
-        withMateReviewerExplicit: true,
-        updatedAt: createTimestampLabel(),
-      });
-    }
     if (
       (session.provider !== "codex" && session.provider !== "claude") ||
       session.approvalMode === "never"

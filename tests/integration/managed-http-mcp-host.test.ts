@@ -21,10 +21,6 @@ import { getGlossaryAgentRuntimeOperations } from "../../src-shared/glossary/glo
 import { GLOSSARY_MCP_TOOL_DEFINITIONS } from "../../src-electron/platform/mcp/withmate-glossary-mcp.js";
 import { WITHMATE_MANAGED_MCP_TOKEN_HEADER } from "../../src-electron/providers/managed-http-mcp.js";
 import { startAgentRuntimeApi } from "../../src-electron/platform/agent-runtime/runtime-api.js";
-import {
-  APPROVAL_REVIEW_DECIDE_TOOL,
-  APPROVAL_REVIEW_HISTORY_OPERATIONS,
-} from "../../src-electron/providers/approval-reviewer.js";
 
 /** 一時 checkout と実 HTTP リスナーを立て、turn 発行から Glossary の保存までを同じ runtime に接続する。 */
 async function fixture() {
@@ -337,86 +333,6 @@ test("binding revocation and host shutdown revoke the captured shared state", as
     );
     assert.throws(() => f.host.issue(next.binding, next.handle), /unavailable/);
   } finally {
-    await f.close();
-  }
-});
-
-/** 審査専用資格は通常接続と分離し、失効しても元Turnを中断せず、GUI専用や書込みのtoolを公開しない。 */
-test("review MCP limits its credential to history and structured decisions", async () => {
-  const f = await fixture();
-  const client = new Client({ name: "approval-review-fixture", version: "1" });
-  try {
-    const origin = await f.begin();
-    const controller = new AbortController();
-    const requestId = "44444444-4444-4444-8444-444444444444";
-    const recorded: string[] = [];
-    const review = f.host.issueApprovalReviewer(
-      origin.handle,
-      {
-        /** この fixture の審査では履歴を読まず、判定入口の形だけを観測する。 */
-        captureUserEvidenceRead: () => undefined,
-        /** 現在の審査依頼と一致する構造化結果だけを記録する。 */
-        submit(id, decision) {
-          if (id !== requestId || recorded.length) return false;
-          recorded.push(decision.decision);
-          return true;
-        },
-      },
-      controller.signal,
-    );
-    assert.notEqual(review.token, origin.binding.managedMcp?.token);
-    const headers = { [WITHMATE_MANAGED_MCP_TOKEN_HEADER]: review.token };
-    const transport = new StreamableHTTPClientTransport(new URL(review.url), {
-      requestInit: { headers },
-    });
-    await client.connect(transport);
-    assert.deepEqual(
-      (await client.listTools()).tools.map(({ name }) => name).sort(),
-      [
-        ...APPROVAL_REVIEW_HISTORY_OPERATIONS.map(
-          (operation) => `session_${operation}`,
-        ),
-        APPROVAL_REVIEW_DECIDE_TOOL,
-      ].sort(),
-    );
-    assert.equal(
-      (
-        await fetch(origin.binding.managedMcp!.sessionUrl!, {
-          method: "POST",
-          headers,
-        })
-      ).status,
-      403,
-    );
-    const current = await client.callTool({
-      name: APPROVAL_REVIEW_DECIDE_TOOL,
-      arguments: { requestId, decision: "deny", reason: "No authority." },
-    });
-    assert.notEqual(current.isError, true);
-    const duplicate = await client.callTool({
-      name: APPROVAL_REVIEW_DECIDE_TOOL,
-      arguments: { requestId, decision: "allow_once", reason: "duplicate" },
-    });
-    assert.equal(duplicate.isError, true);
-    assert.deepEqual(recorded, ["deny"]);
-    controller.abort();
-    assert.equal((await fetch(review.url, { headers })).status, 401);
-    assert.equal(
-      Atomics.load(new Int32Array(origin.handle.revocationState), 0),
-      0,
-    );
-    const normal = await f.connect(origin.binding);
-    assert.notEqual(
-      (
-        await normal.client.callTool({
-          name: "glossary.list_targets",
-          arguments: {},
-        })
-      ).isError,
-      true,
-    );
-  } finally {
-    await client.close();
     await f.close();
   }
 });

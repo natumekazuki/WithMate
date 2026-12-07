@@ -2,7 +2,6 @@ import type { ApprovalMode } from "../../../src-shared/settings/approval-mode.js
 import type { CodexSandboxMode } from "../../../src-shared/settings/codex-sandbox-mode.js";
 import type { CodexSpeed } from "../../../src-shared/settings/codex-speed.js";
 import type { CodexReviewer } from "../../../src-shared/settings/codex-reviewer.js";
-import { supportsWithMateAutoReview } from "../../../src-shared/settings/withmate-auto-review.js";
 import {
   applyAuxiliarySessionApprovalModeChange,
   applyAuxiliarySessionRuntimeOptionsPatch,
@@ -198,14 +197,6 @@ export async function runAuxiliaryCodexReviewerChangeOperation(input: {
   createTimestampLabel: () => string;
 }): Promise<void> {
   await input.updateActiveAuxiliarySession((current) => {
-    if (supportsWithMateAutoReview(current.provider)) {
-      if (current.approvalMode !== "on-request") return current;
-      return applyAuxiliarySessionRuntimeOptionsPatch(
-        current,
-        { codexReviewer: input.codexReviewer, withMateReviewerExplicit: true },
-        input.createTimestampLabel(),
-      );
-    }
     return applyAuxiliarySessionCodexReviewerChange(
       current,
       input.codexReviewer,

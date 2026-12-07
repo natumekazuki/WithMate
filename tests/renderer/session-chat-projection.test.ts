@@ -1064,9 +1064,9 @@ test("session composer feature は Speed の値・route・running guard を維�
 // @test-value v2
 // kind = "contract"
 // claim = "共通ApprovalとSandboxの選択は対象のMainまたはAuxiliaryへ配送し、AuxiliaryではApprovalとReviewerを一括で変更する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: runtime settings; docs/design/withmate-auto-review.md#設定と適用範囲" }
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: runtime settings" }
 // fault = "Auto Review/Userを別の会話へ配送するか、旧Auto RunのままReviewerだけ変更する"
-// observable = "4 Providerの実featureが描画する候補／現在値／Sandbox、Main operationの選択値、Auxiliary updateの実効設定"
+// observable = "各Providerの実featureが描画する候補／現在値／Sandbox、Main operationの選択値、Auxiliary updateの実効設定"
 // observation_boundary = "component-behavior"
 // scope = "session composer Approval and target routing"
 // lifecycle = "permanent"
@@ -1097,6 +1097,7 @@ test("composer featureは共通Approvalの選択を対象会話へ配送する",
       "claude",
       "copilot",
       "opencode",
+      "antigravity",
     ] as const) {
       const bridge = createComposerBridge(log, "main", false, { provider });
       bridge.session = {
@@ -1123,20 +1124,21 @@ test("composer featureは共通Approvalの選択を対象会話へ配送する",
             .map(({ value, text }) => [value, text]),
           [
             ["auto-run", "Auto Run"],
-            ["auto-review", "Auto Review"],
+            ...(provider === "codex" || provider === "claude"
+              ? [["auto-review", "Auto Review"]]
+              : []),
             ["user", "User"],
             ["safety-focused", "Safety Focused"],
           ],
         );
         assert.equal(
           select.selectedOptions[0]?.text,
-          provider === "codex"
-            ? "User"
-            : provider === "claude"
-              ? "Plan"
-              : "Settings Default",
+          provider === "claude" ? "Plan" : "User",
         );
-        assert.equal(select.selectedOptions[0]?.disabled, provider !== "codex");
+        assert.equal(
+          select.selectedOptions[0]?.disabled,
+          provider === "claude",
+        );
         assert.equal(
           !!dom.window.document.querySelector('select[aria-label="Sandbox"]'),
           provider !== "opencode",
@@ -1195,7 +1197,6 @@ test("composer featureは共通Approvalの選択を対象会話へ配送する",
       auxiliaryCalls.push([
         next.approvalMode,
         next.codexReviewer,
-        next.withMateReviewerExplicit,
         confirmation,
         choice,
       ]);
@@ -1204,7 +1205,7 @@ test("composer featureは共通Approvalの選択を対象会話へ配送する",
     auxiliarySurface.onChangeApprovalMode("user");
     await act(async () => await Promise.resolve());
     assert.deepEqual(auxiliaryCalls, [
-      ["on-request", "user", true, undefined, "user"],
+      ["on-request", "auto-review", undefined, "user"],
     ]);
     assert.equal(mainCalls.length, 1);
 

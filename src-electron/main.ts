@@ -189,16 +189,6 @@ import { SettingsCatalogService } from "./settings/settings-catalog-service.js";
 import { SessionObservabilityService } from "./session/session-observability-service.js";
 import { SessionApprovalService } from "./session/session-approval-service.js";
 import {
-  ApprovalReviewInputFence,
-  saveApprovalReviewAppSettings,
-  WithMateApprovalReviewTurn,
-  type PendingApprovalReview,
-  type StartWithMateApprovalReview,
-} from "./session/withmate-approval-review.js";
-import type { OpenApprovalReviewer } from "./providers/approval-reviewer.js";
-import type { WithMateReviewProviderId } from "../src-shared/settings/withmate-auto-review.js";
-import { getCodexSpeedOptions } from "../src-shared/settings/codex-speed.js";
-import {
   SessionElicitationService,
   type LiveRequestTurn,
 } from "./session/session-elicitation-service.js";
@@ -303,7 +293,6 @@ import {
   markTurnContextOrchestrationAvailability,
   resolveSessionOrchestrationSource,
 } from "./session/session-orchestration-source.js";
-import { assertModelEnabled } from "../src-shared/settings/model-availability.js";
 import { resolveWorkspaceDirectoryValidationMessage } from "../src-shared/window/workspace-directory-validation.js";
 import type { ChatLayoutPreferenceUpdate } from "../src-shared/settings/chat-layout-preference.js";
 import { discoverSessionSkills } from "./skills/skill-discovery.js";
@@ -631,8 +620,6 @@ let managedSkillDistributionService: ManagedSkillDistributionService | null =
   null;
 let allowQuitWithInFlightRuns = false;
 let agentRuntimeApi: AgentRuntimeApiHandle | null = null;
-const approvalReviewInputs = new ApprovalReviewInputFence();
-let approvalReviewSettingsRevision = 0;
 const isBackgroundLaunch = shouldLaunchInBackground(process.argv);
 const mainWindowComposition = new MainWindowComposition(
   preloadPath,
@@ -2164,126 +2151,6 @@ function endManagedProviderTurn(handle: unknown): void {
   glossaryRuntimeService.endProviderTurn(turn);
 }
 
-const approvalReviewAdapters = {
-  /** Claude のアダプターで承認レビュー用の実行を開く。 */
-  claude: (input) => claudeAdapter.openApprovalReviewer(input),
-  /** Codex のアダプターで承認レビュー用の実行を開く。 */
-  codex: (input) => codexAdapter.openApprovalReviewer(input),
-} satisfies Record<
-  Exclude<WithMateReviewProviderId, "antigravity">,
-  OpenApprovalReviewer
->;
-
-/** 管理 MCP を利用できる現行ターンに限り、自動承認レビューの実行を組み立てる。 */
-const startWithMateApprovalReview: StartWithMateApprovalReview = ({
-  selection,
-  binding,
-  ...turn
-}) => {
-  if (!binding?.managedMcp?.sessionUrl || !binding.turnCapability)
-    return undefined;
-  const resolved = agentRuntimeBindingRegistry.resolveIdentity(
-    binding.bindingReference,
-  );
-  const source = resolved.ok ? resolved.binding.actorSource : undefined;
-  if (!source) return undefined;
-  /** 元の Session、プロバイダー、ターン権限から、現在許可されている実行を取得する。 */
-  const admit = () =>
-    providerAgentRuntimeTurns.admit({
-      actorSessionId: source.sessionId,
-      providerId: binding.providerId,
-      turnCapability: binding.turnCapability,
-    });
-  const active = admit();
-  if (!active.ok) return undefined;
-  const settingsRevision = approvalReviewSettingsRevision;
-  /** 承認レビュー開始時と同じ実行ハンドル、バインディング、設定世代が有効なことを確認する。 */
-  const policyCurrent = () => {
-    const current = admit();
-    return (
-      approvalReviewSettingsRevision === settingsRevision &&
-      current.ok &&
-      current.handle === active.handle &&
-      agentRuntimeBindingRegistry.resolveIdentity(binding.bindingReference).ok
-    );
-  };
-  return new WithMateApprovalReviewTurn({
-    ...turn,
-    inputs: approvalReviewInputs,
-    source:
-      source.kind === "main"
-        ? source
-        : {
-            kind: "auxiliary",
-            sessionId: source.sessionId,
-            incarnationId: source.incarnationId,
-            mainSessionId: source.parent.sessionId,
-            mainIncarnationId: source.parent.incarnationId,
-          },
-    policyCurrent,
-    /** レビュアーの現行設定を照合し、選択モデルで使える速度だけをアダプターに渡す。 */
-    open: async (signal) => {
-      const settings = await requireAppSettingsStorage().getSettings();
-      const current = settings.withMateAutoReview;
-      if (
-        !policyCurrent() ||
-        !getProviderAppSettings(settings, selection.providerId).enabled ||
-        current?.providerId !== selection.providerId ||
-        current.model !== selection.model ||
-        current.reasoningEffort !== selection.reasoningEffort ||
-        current.codexSpeed !== selection.codexSpeed
-      ) {
-        throw new Error("Approval reviewer settings are not current.");
-      }
-      assertModelEnabled(
-        settings.modelAvailability,
-        selection.providerId,
-        selection.model,
-      );
-      const { provider } = await resolveProviderCatalog(
-        selection.providerId,
-        turn.workspacePath,
-      );
-      const model = provider.models.find(({ id }) => id === selection.model);
-      if (
-        provider.id !== selection.providerId ||
-        !model ||
-        (model.reasoningEfforts.length
-          ? !selection.reasoningEffort ||
-            !model.reasoningEfforts.includes(selection.reasoningEffort)
-          : selection.reasoningEffort !== "")
-      )
-        throw new Error("Review model or depth is unavailable.");
-      signal.throwIfAborted();
-      if (!policyCurrent())
-        throw new Error("Approval reviewer settings are not current.");
-      const speedOptions = getCodexSpeedOptions(selection.providerId, model);
-      const input: Parameters<OpenApprovalReviewer>[0] = {
-        selection: {
-          ...selection,
-          codexSpeed:
-            speedOptions.length > 1 &&
-            speedOptions.some(({ value }) => value === selection.codexSpeed)
-              ? selection.codexSpeed
-              : undefined,
-        },
-        binding,
-        workspacePath: turn.workspacePath,
-        appSettings: settings,
-        signal,
-      };
-      if (selection.providerId === "antigravity") {
-        const host = agentRuntimeApi?.managedMcp;
-        if (!host) throw new Error("Managed MCP runtime is unavailable.");
-        return antigravityAdapter.openApprovalReviewer(input, (scope) =>
-          host.issueApprovalReviewer(active.handle, scope, signal),
-        );
-      }
-      return approvalReviewAdapters[selection.providerId](input);
-    },
-  });
-};
-
 /** 実行中の Main または Auxiliary の保存済み識別情報に限り、ツールの権限を発行する。 */
 async function issueProviderAgentRuntimeBinding(
   session: Pick<
@@ -3558,7 +3425,9 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 /** 設定画面に現在のアプリ設定を返す。 */
                 getAppSettings: () =>
                   requireSettingsCatalogService().getAppSettings(),
-                updateAppSettings: saveAppSettingsFromWindow,
+                /** 設定保存とプロバイダー更新を同じ窓口で処理する。 */
+                updateAppSettings: (settings) =>
+                  requireSettingsCatalogService().updateAppSettings(settings),
                 updateChatLayoutPreference,
                 getAppDatabaseDiagnostics,
                 /** 孤立フォルダーの削除と、対象 Crew を調停して行う日付指定の保守を分ける。 */
@@ -4032,7 +3901,6 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 runAuxiliarySessionTurn: (auxiliarySessionId, request) =>
                   requireAuxiliarySessionService().trackPendingDraftSend(
                     async () => {
-                      approvalReviewInputs.invalidate();
                       const owner = requireActivePersistentStoreOwnerForFactory(
                         "Auxiliary run admission",
                       );
@@ -4199,34 +4067,29 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     requireAuxiliarySessionRuntimeService(),
                     requireMainSessionTurnQueueService(),
                     assertAuthorized,
-                    () => approvalReviewInputs.invalidate(),
                   ),
               },
               sessionRuntime: {
                 queue: {
-                  /** キュー項目を指定した実行中ターンへの追加入力として送り、承認レビュー入力との整合を保つ。 */
+                  /** キュー項目を指定した実行中ターンへの追加入力として送る。 */
                   sendQueuedSessionInput: (sessionId, id, expectedTurnId) =>
                     requireMainSessionTurnQueueFacade().sendQueuedSessionInput(
                       sessionId,
                       id,
                       expectedTurnId,
                     ),
-                  /** GUI のターン要求を承認レビュー入力と調整してキューへ登録する。 */
+                  /** GUI のターン要求をキューへ登録する。 */
                   enqueueSessionTurn: (sessionId, request) =>
-                    approvalReviewInputs.during(() =>
-                      requireMainSessionTurnQueueFacade().enqueueSessionTurn(
-                        sessionId,
-                        request,
-                      ),
+                    requireMainSessionTurnQueueFacade().enqueueSessionTurn(
+                      sessionId,
+                      request,
                     ),
                   /** 送信元の現行性を確認する経路で、失敗したターンを再登録する。 */
                   retryFailedSessionTurn: (sessionId, request, assertCurrent) =>
-                    approvalReviewInputs.during(() =>
-                      requireMainSessionTurnQueueFacade().retryFailedSessionTurn(
-                        sessionId,
-                        request,
-                        assertCurrent,
-                      ),
+                    requireMainSessionTurnQueueFacade().retryFailedSessionTurn(
+                      sessionId,
+                      request,
+                      assertCurrent,
                     ),
                   /** Session とクライアント要求 ID に対応するキュー受領を読む。 */
                   getSessionTurnQueueReceipt: (sessionId, requestId) =>
@@ -4245,13 +4108,11 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                       sessionId,
                       options,
                     ),
-                  /** 指定したキュー項目を取り消し、承認レビューの入力との整合を保つ。 */
+                  /** 指定したキュー項目を取り消す。 */
                   cancelQueuedSessionTurn: (sessionId, id) =>
-                    approvalReviewInputs.during(() =>
-                      requireMainSessionTurnQueueFacade().cancelQueuedSessionTurn(
-                        sessionId,
-                        id,
-                      ),
+                    requireMainSessionTurnQueueFacade().cancelQueuedSessionTurn(
+                      sessionId,
+                      id,
                     ),
                   /** キュー項目の編集を開始して編集に必要な状態を取得する。 */
                   beginQueuedSessionTurnEdit: (sessionId, request) =>
@@ -4259,13 +4120,11 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                       sessionId,
                       request,
                     ),
-                  /** 編集中のキュー入力を承認レビューと調整しながら更新する。 */
+                  /** 編集中のキュー入力を更新する。 */
                   updateQueuedSessionTurn: (sessionId, request) =>
-                    approvalReviewInputs.during(() =>
-                      requireMainSessionTurnQueueFacade().updateQueuedSessionTurn(
-                        sessionId,
-                        request,
-                      ),
+                    requireMainSessionTurnQueueFacade().updateQueuedSessionTurn(
+                      sessionId,
+                      request,
                     ),
                   /** 指定した編集要求を取り消してキュー項目への編集操作を終了する。 */
                   cancelQueuedSessionTurnEdit: (sessionId, request) =>
@@ -4298,11 +4157,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 getSessionContextTelemetry: (sessionId) =>
                   getSessionContextTelemetry(sessionId),
                 resolveLiveApproval,
-                /** 承認レビュー入力と調整しながら、実行中のプロバイダーからの質問に回答する。 */
-                resolveLiveElicitation: (...args) =>
-                  approvalReviewInputs.during(() =>
-                    resolveLiveElicitation(...args),
-                  ),
+                resolveLiveElicitation,
                 /** GUI で選んだ起動条件から通常 Session を作成する。 */
                 createSession: (input) =>
                   requireMainSessionCommandFacade().createSessionFromRequest(
@@ -4356,38 +4211,37 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   terminalService?.releaseSession(sessionId);
                 },
                 /** 現行 Session の incarnation を付けてターンをキュー登録し、同じ永続世代から表示用状態を読み直す。 */
-                runSessionTurn: (sessionId, request) =>
-                  approvalReviewInputs.during(async () => {
-                    const owner = requireActivePersistentStoreOwnerForFactory(
-                      "Turn result projection",
-                    );
-                    const current = await getRuntimeSession(sessionId);
-                    assertPersistentStoreOwnerIsActive(
-                      owner,
-                      "Turn result projection",
-                    );
-                    if (!current)
-                      throw new Error("The Session could not be found.");
-                    await requireMainSessionTurnQueueFacade().enqueueSessionTurn(
-                      sessionId,
-                      {
-                        ...request,
-                        incarnationId: getSessionIncarnationId(current),
-                      },
-                    );
-                    assertPersistentStoreOwnerIsActive(
-                      owner,
-                      "Turn result projection",
-                    );
-                    const session = await getDisplaySession(sessionId);
-                    assertPersistentStoreOwnerIsActive(
-                      owner,
-                      "Turn result projection",
-                    );
-                    if (!session)
-                      throw new Error("The saved Session could not be loaded.");
-                    return session;
-                  }),
+                runSessionTurn: async (sessionId, request) => {
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "Turn result projection",
+                  );
+                  const current = await getRuntimeSession(sessionId);
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Turn result projection",
+                  );
+                  if (!current)
+                    throw new Error("The Session could not be found.");
+                  await requireMainSessionTurnQueueFacade().enqueueSessionTurn(
+                    sessionId,
+                    {
+                      ...request,
+                      incarnationId: getSessionIncarnationId(current),
+                    },
+                  );
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Turn result projection",
+                  );
+                  const session = await getDisplaySession(sessionId);
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Turn result projection",
+                  );
+                  if (!session)
+                    throw new Error("The saved Session could not be loaded.");
+                  return session;
+                },
                 /** 終了中でないことを確かめて実行中ターンに追加入力を送り、Session を再配信する。 */
                 steerSessionTurn: async (sessionId, request) => {
                   if (
@@ -4411,7 +4265,6 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     requireSessionRuntimeService(),
                     requireMainSessionTurnQueueService(),
                     assertAuthorized,
-                    () => approvalReviewInputs.invalidate(),
                   ),
               },
               mate: {
@@ -5135,22 +4988,6 @@ async function updateAppSettings(settings: AppSettings): Promise<AppSettings> {
   return savedSettings;
 }
 
-/** 参加可否だけの編集は既存のレビューを失効させず、次のレビュー委任から適用する。 */
-function saveAppSettingsFromWindow(
-  settings: AppSettings,
-): Promise<AppSettings> {
-  const service = requireSettingsCatalogService();
-  return saveApprovalReviewAppSettings(
-    approvalReviewInputs,
-    settings,
-    () => service.getAppSettings(),
-    (next) => service.updateAppSettings(next),
-    () => {
-      approvalReviewSettingsRevision++;
-    },
-  );
-}
-
 /** チャットのレイアウト差分だけを反映して保存を予約し、アプリ設定全体は再配信しない。 */
 async function updateChatLayoutPreference(
   update: ChatLayoutPreferenceUpdate,
@@ -5158,10 +4995,8 @@ async function updateChatLayoutPreference(
   requireSettingsCatalogService().updateChatLayoutPreference(update);
 }
 
-/** 設定を既定値に戻し、旧設定に基づく承認レビューと監視・ログイン起動設定を更新する。 */
+/** 設定を既定値に戻し、監視・ログイン起動設定を更新する。 */
 async function resetAppSettings(): Promise<AppSettings> {
-  approvalReviewSettingsRevision++;
-  approvalReviewInputs.invalidate();
   const settings = await requireAppSettingsStorage().resetSettings();
   requireMainObservabilityFacade().configureProviderQuotaPolling(settings);
   applyLaunchAtLoginSetting(app, settings.launchAtLoginEnabled, app.isPackaged);
@@ -5481,7 +5316,6 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
       );
     sessionTurnQueueService = new SessionTurnQueueService({
       store,
-      approvalReviewInputs,
       managedReturns: {
         /** 再起動前に確定した結果を持つ呼出元を読む。 */
         owners: () => store.listManagedReturnCallers(),
@@ -5857,23 +5691,19 @@ function requireSessionRuntimeService(): SessionRuntimeService {
             session,
             expected,
           ),
-        /** 承認レビュー入力と調整し、メッセージ数を照合して通常 Session のターン開始を保存する。 */
+        /** メッセージ数を照合して通常 Session のターン開始を保存する。 */
         persistRunningTurnStart: (session, expectedMessageCount) =>
-          approvalReviewInputs.during(() =>
-            requireMainSessionPersistenceFacade().persistRunningTurnStart(
-              session,
-              expectedMessageCount,
-            ),
+          requireMainSessionPersistenceFacade().persistRunningTurnStart(
+            session,
+            expectedMessageCount,
           ),
-        /** 承認レビュー入力と調整し、キュー ID とターン情報を指定して通常 Session の開始を保存する。 */
+        /** キュー ID とターン情報を指定して通常 Session の開始を保存する。 */
         persistQueuedTurnStart: (session, count, queueId, turn) =>
-          approvalReviewInputs.during(() =>
-            requireMainSessionPersistenceFacade().persistQueuedTurnStart(
-              session,
-              count,
-              queueId,
-              turn,
-            ),
+          requireMainSessionPersistenceFacade().persistQueuedTurnStart(
+            session,
+            count,
+            queueId,
+            turn,
           ),
         /** Character 制作 Session に残ったランタイム状態を保存窓口でクリアする。 */
         clearCharacterAuthoringRuntimeState: (session) =>
@@ -6002,8 +5832,6 @@ function requireSessionRuntimeService(): SessionRuntimeService {
       },
       interaction: {
         waitForApprovalDecision: waitForLiveApprovalDecision,
-        startWithMateApprovalReview,
-        approvalReviewInputs,
         waitForElicitationResponse: waitForLiveElicitationResponse,
         /** 対象の通常 Session で保留中の承認を取り消す。 */
         resolvePendingApprovalRequest: (sessionId) =>
@@ -6190,23 +6018,19 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
           if (auxiliary) auxiliaryLiveRunParents.remember(auxiliary, owner);
           return auxiliary;
         },
-        /** 承認レビュー入力と調整し、期待メッセージ数で照合した Auxiliary の開始を保存する。 */
+        /** 期待メッセージ数で照合した Auxiliary の開始を保存する。 */
         persistRunningTurnStart: (session, expectedMessageCount) =>
-          approvalReviewInputs.during(() =>
-            requireAuxiliarySessionService().persistRunningTurnStart(
-              session,
-              expectedMessageCount,
-            ),
+          requireAuxiliarySessionService().persistRunningTurnStart(
+            session,
+            expectedMessageCount,
           ),
-        /** 承認レビュー入力と調整し、キューに紐づく Auxiliary ターンの開始を保存する。 */
+        /** キューに紐づく Auxiliary ターンの開始を保存する。 */
         persistQueuedTurnStart: (session, count, queueId, turn) =>
-          approvalReviewInputs.during(() =>
-            requireAuxiliarySessionService().persistQueuedTurnStart(
-              session,
-              count,
-              queueId,
-              turn,
-            ),
+          requireAuxiliarySessionService().persistQueuedTurnStart(
+            session,
+            count,
+            queueId,
+            turn,
           ),
         /** 実行中に受理した追加入力を Auxiliary の会話に保存する。 */
         appendRunningInput: (...args) =>
@@ -6339,8 +6163,6 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
       },
       interaction: {
         waitForApprovalDecision: waitForLiveApprovalDecision,
-        startWithMateApprovalReview,
-        approvalReviewInputs,
         waitForElicitationResponse: waitForLiveElicitationResponse,
         /** 対象 Auxiliary が待っている承認を取り消す。 */
         cancelApprovals: (sessionId) =>
@@ -7543,12 +7365,11 @@ function resolveLiveApproval(
   );
 }
 
-/** 実行中の承認判断を待ち、取消シグナルと任意の自動レビュー・判断元通知も承認サービスに渡す。 */
+/** 実行中の承認判断を待ち、取消シグナルと判断元通知も承認サービスに渡す。 */
 function waitForLiveApprovalDecision(
   sessionId: string,
   request: LiveApprovalRequest,
   signal: AbortSignal,
-  review?: PendingApprovalReview | null,
   onDecisionSource?: ApprovalDecisionSourceObserver,
   turn?: LiveRequestTurn,
 ): Promise<LiveApprovalDecision> {
@@ -7556,7 +7377,6 @@ function waitForLiveApprovalDecision(
     sessionId,
     request,
     signal,
-    review,
     onDecisionSource,
     turn,
   );

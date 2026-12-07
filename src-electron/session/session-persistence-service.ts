@@ -498,7 +498,6 @@ export class SessionPersistenceService {
         providerSandboxMode: input.providerSandboxMode,
         codexSpeed: input.codexSpeed ?? DEFAULT_CODEX_SPEED,
         codexReviewer: input.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
-        withMateReviewerExplicit: input.withMateReviewerExplicit,
         customAgentName: "",
       },
       provider,
@@ -987,8 +986,7 @@ export class SessionPersistenceService {
     );
     if (!provider)
       throw new Error("The Session provider is not in the model catalog.");
-    const { withMateReviewerExplicit: _explicit, ...requested } =
-      validateSessionExecutionOptions(options, provider);
+    const requested = validateSessionExecutionOptions(options, provider);
     const validated = {
       ...requested,
       ...resolveExecutionOptionsReviewerUpdate(

@@ -26,65 +26,64 @@
 
 ## 現在の利用・運用
 
-| 文書 | 内容 |
-| --- | --- |
-| [README](../../README.md) | 製品概要、主要機能、起動・検証・buildの基本手順と文書への入口 |
-| [Feature Guides](../features/README.md) | 利用者向けの機能別ガイド |
-| [Repository Glossary Runbook](../runbooks/repository-glossary.md) | 用語集の運用・診断 |
+| 文書                                                              | 内容                                                          |
+| ----------------------------------------------------------------- | ------------------------------------------------------------- |
+| [README](../../README.md)                                         | 製品概要、主要機能、起動・検証・buildの基本手順と文書への入口 |
+| [Feature Guides](../features/README.md)                           | 利用者向けの機能別ガイド                                      |
+| [Repository Glossary Runbook](../runbooks/repository-glossary.md) | 用語集の運用・診断                                            |
 
 ## 設計・実装の入口
 
 ### 製品・Window・UI
 
-| 文書 | 内容 |
-| --- | --- |
-| [Product Direction](product-direction.md) | 製品の目的と判断基準 |
-| [UI Design Guidelines](ui-design-guidelines.md) | 画面横断のデザイン原則と共通パターン |
-| [Window Architecture](window-architecture.md) | Windowの責務とmode |
-| [Desktop UI](desktop-ui.md) | 画面構成と操作 |
-| [Settings UI](settings-ui.md) | Settings Windowと設定の責務 |
-| [Session UI Copy](session-character-copy.md) | UI copyの所有とTitle Case規則、会話・定義等の原文との分離 |
-| [Electron Window Runtime](electron-window-runtime.md) | BrowserWindow、preload、runtime |
-| [Message Rich Text](message-rich-text.md) | メッセージの表示とresourceの扱い |
+| 文書                                                  | 内容                                                      |
+| ----------------------------------------------------- | --------------------------------------------------------- |
+| [Product Direction](product-direction.md)             | 製品の目的と判断基準                                      |
+| [UI Design Guidelines](ui-design-guidelines.md)       | 画面横断のデザイン原則と共通パターン                      |
+| [Window Architecture](window-architecture.md)         | Windowの責務とmode                                        |
+| [Desktop UI](desktop-ui.md)                           | 画面構成と操作                                            |
+| [Settings UI](settings-ui.md)                         | Settings Windowと設定の責務                               |
+| [Session UI Copy](session-character-copy.md)          | UI copyの所有とTitle Case規則、会話・定義等の原文との分離 |
+| [Electron Window Runtime](electron-window-runtime.md) | BrowserWindow、preload、runtime                           |
+| [Message Rich Text](message-rich-text.md)             | メッセージの表示とresourceの扱い                          |
 
 ### Session・provider
 
-| 文書 | 内容 |
-| --- | --- |
-| [Session Run Lifecycle](session-run-lifecycle.md) | 実行・取消・終了と永続化の境界 |
-| [Auxiliary Session](auxiliary-session.md) | 複数Auxiliary、一覧、共通Composer、draftの保存・consume・flush |
-| [Electron Session Store](electron-session-store.md) | Session・turn・設定・catalogの読書きと保存owner |
-| [Session History](session-history.md) | 通常Session APIによる保存済み会話・実行・操作記録の読取 |
-| [WithMate Auto Review](withmate-auto-review.md) | 審査設定、Turn単位の履歴読取と判定、手動承認への復帰 |
-| [Provider Adapter](provider-adapter.md) | provider連携とadapterの境界 |
-| [Coding Agent Capability Matrix](coding-agent-capability-matrix.md) | providerごとの対応機能 |
-| [Provider Usage Telemetry](provider-usage-telemetry.md) | usage、quota、context情報 |
-| [Provider Model Discovery](model-catalog.md) | SDK model一覧の取得、cache、選択と実行の境界 |
-| [Prompt Composition](prompt-composition.md) | providerへ渡すpromptの構成 |
+| 文書                                                                | 内容                                                           |
+| ------------------------------------------------------------------- | -------------------------------------------------------------- |
+| [Session Run Lifecycle](session-run-lifecycle.md)                   | 実行・取消・終了と永続化の境界                                 |
+| [Auxiliary Session](auxiliary-session.md)                           | 複数Auxiliary、一覧、共通Composer、draftの保存・consume・flush |
+| [Electron Session Store](electron-session-store.md)                 | Session・turn・設定・catalogの読書きと保存owner                |
+| [Session History](session-history.md)                               | 通常Session APIによる保存済み会話・実行・操作記録の読取        |
+| [Provider Adapter](provider-adapter.md)                             | provider連携とadapterの境界                                    |
+| [Coding Agent Capability Matrix](coding-agent-capability-matrix.md) | providerごとの対応機能                                         |
+| [Provider Usage Telemetry](provider-usage-telemetry.md)             | usage、quota、context情報                                      |
+| [Provider Model Discovery](model-catalog.md)                        | SDK model一覧の取得、cache、選択と実行の境界                   |
+| [Prompt Composition](prompt-composition.md)                         | providerへ渡すpromptの構成                                     |
 
 ### Character・永続化
 
-| 文書 | 内容 |
-| --- | --- |
-| [Character Definition Format](character-definition-format.md) | Character定義・補助メモの形式 |
-| [Character Storage](character-storage.md) | catalog、storage、snapshotの境界 |
+| 文書                                                                 | 内容                                 |
+| -------------------------------------------------------------------- | ------------------------------------ |
+| [Character Definition Format](character-definition-format.md)        | Character定義・補助メモの形式        |
+| [Character Storage](character-storage.md)                            | catalog、storage、snapshotの境界     |
 | [Character Authoring And Improvement](character-authoring-growth.md) | 通常Sessionを使うCharacter作成・改善 |
-| [Database Schema](database-schema.md) | SQLiteとfile storageの保存構造 |
-| [V6 Database Foundation](v6-database-foundation.md) | DBの責務と移行・データ境界 |
-| [Session Local Files](session-local-files.md) | Session Folderと添付ファイル |
+| [Database Schema](database-schema.md)                                | SQLiteとfile storageの保存構造       |
+| [V6 Database Foundation](v6-database-foundation.md)                  | DBの責務と移行・データ境界           |
+| [Session Local Files](session-local-files.md)                        | Session Folderと添付ファイル         |
 
 ### 開発・検証・配布
 
-| 文書 | 内容 |
-| --- | --- |
-| [Agent Guide](../../AGENTS.md) | 作業内容に応じた参照先と、課題管理・互換性の入口 |
+| 文書                                                        | 内容                                                               |
+| ----------------------------------------------------------- | ------------------------------------------------------------------ |
+| [Agent Guide](../../AGENTS.md)                              | 作業内容に応じた参照先と、課題管理・互換性の入口                   |
 | [Development Workflow](../runbooks/development-workflow.md) | 回答・実装境界・検証手順・課題とMilestoneの完了運用・Git操作の規則 |
-| [App Log Base](app-log-base.md) | クラッシュ・フリーズ調査用の診断ログとcrash dump |
-| [Distribution Packaging](distribution-packaging.md) | installer、app bundle、配布build |
+| [App Log Base](app-log-base.md)                             | クラッシュ・フリーズ調査用の診断ログとcrash dump                   |
+| [Distribution Packaging](distribution-packaging.md)         | installer、app bundle、配布build                                   |
 
 ## 設計判断とリリースの履歴
 
-| 文書 | 役割 |
-| --- | --- |
-| [ADR](../adr/) | 設計判断の背景、代替案、採否、結果、置換関係。各ADRの適用状態を確認し、判断の採用と実装済みの状態を区別する |
-| [Release Notes](../releases/README.md) | versionごとの変更内容と利用者への影響を恒久保存する |
+| 文書                                   | 役割                                                                                                        |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| [ADR](../adr/)                         | 設計判断の背景、代替案、採否、結果、置換関係。各ADRの適用状態を確認し、判断の採用と実装済みの状態を区別する |
+| [Release Notes](../releases/README.md) | versionごとの変更内容と利用者への影響を恒久保存する                                                         |
