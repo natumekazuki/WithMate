@@ -1270,9 +1270,9 @@
 }
 .session-message-address {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px 24px;
+  gap: 8px 12px;
   min-width: 0;
 }
 .session-message-mention {

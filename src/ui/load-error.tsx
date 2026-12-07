@@ -6,6 +6,7 @@ export function LoadError({
   message,
   detailsLabel,
   onRetry,
+  retryIconOnly = false,
   retryDisabled = false,
   retryBusy = false,
   className = "",
@@ -14,6 +15,7 @@ export function LoadError({
   message: string;
   detailsLabel?: string;
   onRetry?: () => void;
+  retryIconOnly?: boolean;
   retryDisabled?: boolean;
   retryBusy?: boolean;
   className?: string;
@@ -39,10 +41,12 @@ export function LoadError({
           type="button"
           disabled={retryDisabled || retryBusy}
           aria-busy={retryBusy || undefined}
+          aria-label={retryIconOnly ? "Retry" : undefined}
+          title={retryIconOnly ? "Retry" : undefined}
           onClick={onRetry}
         >
           <ButtonContent busy={retryBusy} busyLabel="Retrying">
-            Retry
+            {retryIconOnly ? <span aria-hidden="true">↻</span> : "Retry"}
           </ButtonContent>
         </button>
       ) : null}

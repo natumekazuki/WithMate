@@ -138,10 +138,8 @@ test("managed Subagent list keeps its candidates and focus through error details
     const recoveredList = find('[role="listbox"]');
     const retained = find('[role="option"]');
     assert.equal(retained.textContent, option.textContent);
-    const retry = [
-      ...recoveredList.querySelectorAll<HTMLButtonElement>("button"),
-    ].find((button) => button.textContent?.trim() === "Retry");
-    assert.ok(retry);
+    const retry = find<HTMLButtonElement>('button[aria-label="Retry"]');
+    assert.equal(retry.textContent, "↻");
     await act(async () => {
       retry.focus();
       failing = false;
@@ -591,6 +589,11 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
       `[aria-label="Open Recipient: ${mainChild.title}"]`,
     );
     assert.equal(link.getAttribute("aria-description"), "Subagent Delivery");
+    assert.equal(
+      link.querySelectorAll(".session-delivery-symbol circle").length,
+      3,
+    );
+    assert.equal(link.textContent, `→${mainChild.title}`);
     await click(link);
     assert.equal(
       find(".managed-subagent-controls .session-switcher-label").textContent,
@@ -614,7 +617,7 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
         route.getAttribute("aria-description"),
         `Subagent Delivery; ${label}`,
       );
-      assert.doesNotMatch(route.textContent!, new RegExp(label));
+      assert.equal(route.textContent, `←${mainChild.title}`);
     }
     await click(links[2]!);
     assert.match(

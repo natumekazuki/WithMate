@@ -34,6 +34,7 @@ import { getSandboxOptionsForProvider } from "../../../src-shared/settings/provi
 import { codexSandboxModeOptions } from "../../../src-shared/settings/codex-sandbox-mode.js";
 import { getQueuedSourceWaitState } from "./queued-source-wait.js";
 import { ManagedSubagentIcon } from "../managed-subagent-icon.js";
+import { SessionHeaderIcon } from "../shell/session-header-icon.js";
 import { ComposerIcon } from "../composer/composer-icon.js";
 import { MonitorStatusIcon } from "../../home/HomeSessionCard.js";
 import { HOME_SESSION_FAILURE_STATE } from "../../home/home-session-projection.js";
@@ -664,13 +665,15 @@ export function SessionOriginRoute({
         : null;
   const routeLabel = (
     <>
-      <span className="session-delivery-kind">
-        {managed ? <ManagedSubagentIcon size={12} /> : null}
-        {routeKind}
-        <span aria-hidden="true">·</span>
+      <span className="session-delivery-symbol" aria-hidden="true">
+        {managed ? (
+          <ManagedSubagentIcon size={20} />
+        ) : (
+          <SessionHeaderIcon name="external-window" />
+        )}
       </span>
-      <span className="related-session-direction">
-        {outbound ? "To" : "From"}
+      <span className="related-session-direction" aria-hidden="true">
+        {outbound ? "→" : "←"}
       </span>
       <span className="related-session-title">{sessionTitle}</span>
       {managedResult?.status === "failed" ? (
@@ -723,6 +726,9 @@ export function SessionOriginRoute({
           className="related-session-route session-delivery-route"
           title={routeTitle}
         >
+          <span className="visually-hidden">
+            {routeKind} Delivery {outbound ? "To" : "From"}{" "}
+          </span>
           {routeLabel}
         </span>
       ) : (

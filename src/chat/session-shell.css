@@ -665,6 +665,20 @@
   flex-direction: column;
 }
 
+.managed-subagent-controls .load-error > .drawer-toggle {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  font-size: 1rem;
+  line-height: 1;
+}
+
 .managed-subagent-controls .session-switcher-option {
   flex: none;
   grid-template-columns: auto minmax(0, 1fr) auto;

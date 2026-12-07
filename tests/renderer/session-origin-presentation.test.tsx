@@ -269,7 +269,7 @@ test("incoming rows use saved sender identity and retain unknown legacy identity
   );
   assert.equal(
     document.querySelector(".related-session-direction")?.textContent,
-    "From",
+    "←",
   );
   assert.match(
     document.querySelector(".message-card")!.textContent!,
@@ -305,7 +305,7 @@ test("incoming rows use saved sender identity and retain unknown legacy identity
 // claim = "送受信とも@は保存宛先Characterを示し、独立したSessionリンクは送信側で宛先Auxiliary、受信側で送信元Auxiliaryを正確に開く"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details; user: @キャラ名とSession名を分け、両セッションを揃える" }
 // fault = "@に発言者や現在Characterを使う、From/Toと実際の移動先を取り違える、または省略されたSession名の全文を失う"
-// observable = "@文字列、方向label、Session buttonのtitleとaccessible name、click時のopenSession引数"
+// observable = "@文字列、方向記号、Session buttonのtitleとaccessible name、click時のopenSession引数"
 // observation_boundary = "consumer"
 // scope = "SessionOriginRouteの保存snapshotから送受信ヘッダーとSession移動への接続"
 // lifecycle = "permanent"
@@ -366,14 +366,12 @@ test("session address separates the shared recipient mention from directional Se
         false,
       );
       const title = outbound ? "Saved Target Title" : "Saved Sender Title";
+      assert.equal(link.textContent, `${outbound ? "→" : "←"}${title}`);
       assert.equal(
-        link.querySelector(".session-delivery-kind")?.textContent,
-        "Session·",
+        link.querySelectorAll(".session-delivery-symbol path").length,
+        2,
       );
-      assert.equal(
-        link.querySelector(".related-session-direction")?.textContent,
-        outbound ? "To" : "From",
-      );
+      assert.equal(link.getAttribute("aria-description"), "Session Delivery");
       assert.equal(link.title, title);
       assert.equal(
         link.getAttribute("aria-label"),
@@ -497,7 +495,7 @@ test("sent messages show full content while refreshing exact delivery state", as
     assert.equal(
       dom.window.document.querySelector(".related-session-direction")
         ?.textContent,
-      "To",
+      "→",
     );
     await click("Show Delivery Details");
     /** 配送詳細から指定ラベルに対応する現在の表示値を読む。 */

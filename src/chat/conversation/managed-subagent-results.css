@@ -9,14 +9,29 @@ span.related-session-route:hover .related-session-title {
 .related-session-route.session-delivery-route {
   align-items: center;
   gap: 6px;
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
 }
 
-.session-delivery-kind {
+.related-session-route.session-delivery-route:where(span, :disabled) {
+  border-color: transparent;
+}
+
+.session-delivery-symbol {
   display: inline-flex;
-  gap: 4px;
-  align-items: center;
   flex: none;
-  font-weight: 600;
+  color: var(--ink);
+}
+
+.session-delivery-route:where(span, :disabled) .session-delivery-symbol {
+  color: inherit;
+}
+
+.session-delivery-route .related-session-direction {
+  font-size: 1rem;
+  line-height: 1;
 }
 
 .managed-subagent-stop-status {

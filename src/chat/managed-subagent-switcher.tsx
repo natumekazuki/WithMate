@@ -115,6 +115,7 @@ export function ManagedSubagentSwitcher({
       <LoadError
         message={error}
         detailsLabel="Subagent List Error"
+        retryIconOnly
         onRetry={() => {
           root.current?.querySelector<HTMLElement>('[role="listbox"]')?.focus();
           retry((value) => value + 1);
