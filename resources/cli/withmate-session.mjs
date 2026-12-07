@@ -7083,7 +7083,10 @@ var executionOperationResultSchemas = {
 var sentInstructionCard = union([executionOperationResultSchemas.list_sent_deliveries.shape.items.element.omit({
 	text: true,
 	coordination: true
-}).extend({ coordination: coordinationDisplay.pick({ id: true }).optional() }), executionOperationResultSchemas.list_sent_steers.shape.items.element.omit({ text: true })]);
+}).extend({
+	coordination: coordinationDisplay.pick({ id: true }).optional(),
+	managedStart: literal(true).optional()
+}), executionOperationResultSchemas.list_sent_steers.shape.items.element.omit({ text: true })]);
 var sentInstructionBody = object({
 	sequence: sentCardCursor.shape.sequence,
 	kind: _enum(["receipt", "steer"]),
@@ -7093,6 +7096,7 @@ var sentInstructionBody = object({
 ({ ...executionOperationResultSchemas }), object({
 	...ok,
 	origin: union([origin, steerOrigin]).nullable(),
+	managedStart: literal(true).optional(),
 	retrySource: description.shape.retrySource,
 	retryInputUnchanged: boolean().nullable(),
 	senderTheme: object({

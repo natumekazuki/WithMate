@@ -165,7 +165,8 @@ export function SentDeliveryRow({
             origin={item.origin}
             target={item.target}
             onError={setError}
-            openManagedRecipient={context.openManagedRecipient}
+            context={context}
+            managedStart={"managedStart" in item && item.managedStart}
             onOpenRecipientThread={
               location && navigation
                 ? () => navigation.open(location)
@@ -203,6 +204,8 @@ export function SentDeliveryRow({
                   {...messageContext}
                   results={results}
                   origin={item.origin}
+                  context={context}
+                  onError={setError}
                 />
               ) : (
                 <MessageRichText {...messageContext} text={text} />

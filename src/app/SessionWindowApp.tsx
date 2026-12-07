@@ -610,7 +610,7 @@ export default function AgentSessionWindowApp() {
   const isAuxiliaryMode = activeAuxiliarySession !== null;
   const selectedSessionId = selectedSession?.id ?? null;
   const [managedView, setManagedView] = useState<{
-    callerId: string;
+    callerKey: string;
     child: AuxiliarySessionSummary;
   } | null>(null);
   const mainCaller = useMemo<SessionTarget | null>(
@@ -642,9 +642,11 @@ export default function AgentSessionWindowApp() {
   ]);
   const managedChild =
     managedView &&
-    ((managedView.callerId === mainCaller?.sessionId &&
+    ((mainCaller &&
+      managedView.callerKey === conversationPeerKey(mainCaller) &&
       auxiliaryWorkspace.widthRatio < 1) ||
-      (managedView.callerId === auxiliaryCaller?.sessionId &&
+      (auxiliaryCaller &&
+        managedView.callerKey === conversationPeerKey(auxiliaryCaller) &&
         auxiliaryWorkspace.widthRatio > 0))
       ? managedView.child
       : null;
@@ -3849,8 +3851,8 @@ export default function AgentSessionWindowApp() {
                       api: withmateApi,
                       mainCaller,
                       auxiliaryCaller,
-                      callerId: managedChild
-                        ? managedView?.callerId
+                      callerKey: managedChild
+                        ? managedView?.callerKey
                         : undefined,
                       child: managedChild,
                       /** 送信先を変えず、指定した列の閲覧先だけを変える。 */
@@ -3863,7 +3865,9 @@ export default function AgentSessionWindowApp() {
                           );
                         }
                         setManagedView(
-                          child ? { callerId: caller.sessionId, child } : null,
+                          child
+                            ? { callerKey: conversationPeerKey(caller), child }
+                            : null,
                         );
                       },
                     }

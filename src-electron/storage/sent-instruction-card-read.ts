@@ -180,12 +180,14 @@ export function listSentInstructionCards(
         origin: string;
         reply_to: string | null;
         coordination_id: string | null;
+        managed_start: number;
       }
   >(
     db,
     receiptRead,
     `json_extract(q.accepted_json, '$.origin') AS origin, json_extract(q.accepted_json, '$.request.replyTo') AS reply_to,
-    json_extract(q.accepted_json, '$.coordination.id') AS coordination_id`,
+    json_extract(q.accepted_json, '$.coordination.id') AS coordination_id,
+    json_type(q.accepted_json, '$.managedSubagentStart') = 'object' AS managed_start`,
     source,
     turns,
     scope.cursors?.receipts,
@@ -220,6 +222,7 @@ export function listSentInstructionCards(
           target: receiptTarget(row),
           state: row.state,
           origin: JSON.parse(row.origin) as SessionTurnQueueOrigin,
+          ...(row.managed_start ? { managedStart: true as const } : {}),
           ...(row.reply_to ? { replyTo: JSON.parse(row.reply_to) } : {}),
           ...(row.coordination_id
             ? { coordination: { id: row.coordination_id } }

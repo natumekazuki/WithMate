@@ -5,6 +5,7 @@ import type { SentDelivery } from "../../src/chat/conversation/use-sent-deliveri
 import { createPendingLiveSessionRunState } from "../../src/chat/runtime/session-live-run-state.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import { getSessionIncarnationId } from "../../src-shared/session/session-state.js";
+import { MANAGED_SUBAGENT_RESULT_PREFIX } from "../../src-shared/session/managed-subagent-delivery.js";
 import { sentInstructionReaderFixture } from "../renderer/sent-instruction-reader-fixture.js";
 import {
   createSessionWindowDom,
@@ -42,13 +43,14 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
   const get = api.getAuxiliarySession;
   const [manual] = await list("benchmark-main");
   const mainChild = { ...manual, id: "managed-main", title: "Main's child" };
+  const sameTitleChild = { ...mainChild, id: "same-name" };
   const auxChild = {
     ...manual,
     id: "managed-aux",
     title: "Auxiliary's child",
     runState: "running" as const,
   };
-  const delivery: SentDelivery = {
+  const delivery: SentDelivery & { managedStart: true } = {
     receiptId: "main-child-initial",
     sequence: 1,
     sourceTurnId: "main-turn",
@@ -62,6 +64,7 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     },
     text: "A task sent to the child.",
     state: "completed",
+    managedStart: true,
     origin: {
       kind: "session",
       actorKind: "main",
@@ -80,6 +83,35 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
       },
     },
   };
+  const resultRows = [
+    mainChild,
+    sameTitleChild,
+    { ...mainChild, createdAt: "replaced-generation" },
+  ].map((child, index) => ({
+    childSessionId: child.id,
+    childIncarnationId: child.createdAt,
+    turnId: String(index + 10),
+    requestId: null,
+    provider: child.provider,
+    title: child.title,
+    status: "completed",
+    response: `Result from managed child ${index + 1}.`,
+  }));
+  const resultText =
+    MANAGED_SUBAGENT_RESULT_PREFIX + JSON.stringify(resultRows);
+  main.messages.push({ role: "user", text: resultText, historyIndex: 2 });
+  main.messageCount = main.messages.length;
+  const childMessages = [
+    { role: "user" as const, text: delivery.text, historyIndex: 0 },
+    { role: "assistant" as const, text: "Done.", historyIndex: 1 },
+  ];
+  const secondMessages = [
+    {
+      role: "assistant" as const,
+      text: "Other managed child.",
+      historyIndex: 0,
+    },
+  ];
   let mainChildCreated = false;
   let failAuxiliaryChildRead = true;
   const invalidationListeners = new Set<
@@ -103,33 +135,60 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     request: unknown,
   ) =>
     operation === "read_conversation_threads"
-      ? { ok: true, initialMessageIndexes: [0, 1], children: [] }
+      ? { ok: true, initialMessageIndexes: [0, 1, 2], children: [] }
       : operation === "read_turn_input_display" &&
-          owner === main.id &&
           JSON.stringify(request) ===
-            JSON.stringify({ target: delivery.target, messageSeq: 0 })
-        ? { ok: true, origin: delivery.origin, text: delivery.text }
-        : (sentInstructionReaderFixture([delivery], operation, request) ?? {
-            ok: false,
-            message: "No saved execution",
-          })) as WithMateWindowApi["readSessionExecution"];
-  const childMessages = [
-    { role: "user" as const, text: delivery.text, historyIndex: 0 },
-    { role: "assistant" as const, text: "Done.", historyIndex: 1 },
-  ];
+            JSON.stringify({
+              target: {
+                kind: "main",
+                sessionId: main.id,
+                incarnationId: main.incarnationId,
+              },
+              messageSeq: 2,
+            })
+        ? {
+            ok: true,
+            origin: {
+              kind: "session",
+              operation: "send",
+              actorKind: "auxiliary",
+              actorSessionId: mainChild.id,
+              actorIncarnationId: mainChild.createdAt,
+              targetSessionId: main.id,
+              targetIncarnationId: main.incarnationId,
+              subagentResults: resultRows,
+            },
+          }
+        : operation === "read_turn_input_display" &&
+            owner === main.id &&
+            JSON.stringify(request) ===
+              JSON.stringify({ target: delivery.target, messageSeq: 0 })
+          ? {
+              ok: true,
+              origin: delivery.origin,
+              text: delivery.text,
+              managedStart: true,
+            }
+          : (sentInstructionReaderFixture([delivery], operation, request) ?? {
+              ok: false,
+              message: "No saved execution",
+            })) as WithMateWindowApi["readSessionExecution"];
+  /** 同じタイトルの子も、保存 ID に対応する本文で判別する。 */
+  const messagesFor = (id: string) =>
+    id === main.id
+      ? main.messages
+      : id === mainChild.id
+        ? childMessages
+        : id === sameTitleChild.id
+          ? secondMessages
+          : [];
   api.getConversationPage = async (id) => ({
     sessionId: id,
     incarnationId:
       id === main.id ? getSessionIncarnationId(main) : manual.createdAt,
-    messages:
-      id === main.id ? main.messages : id === mainChild.id ? childMessages : [],
+    messages: messagesFor(id),
     startIndex: 0,
-    totalCount:
-      id === main.id
-        ? main.messages.length
-        : id === mainChild.id
-          ? childMessages.length
-          : 0,
+    totalCount: messagesFor(id).length,
   });
   const windowsOpened: Parameters<WithMateWindowApi["openSession"]>[] = [];
   api.openSession = async (...args) => {
@@ -146,8 +205,7 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
                 initialRequestExcerpt: "A task sent to the child.",
               },
               {
-                ...mainChild,
-                id: "same-name",
+                ...sameTitleChild,
                 initialRequestExcerpt: "Another task.",
               },
             ]
@@ -158,14 +216,16 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
       failAuxiliaryChildRead = false;
       throw new Error("Child history read failed");
     }
-    const child = [mainChild, auxChild].find((entry) => entry.id === id);
+    const child = [mainChild, sameTitleChild, auxChild].find(
+      (entry) => entry.id === id,
+    );
     const original = await get(child ? manual.id : id);
     return child && original
       ? {
           ...original,
           ...child,
-          messages: child === mainChild ? childMessages : [],
-          messageCount: child === mainChild ? childMessages.length : 0,
+          messages: messagesFor(id),
+          messageCount: messagesFor(id).length,
         }
       : original;
   };
@@ -264,10 +324,7 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
       const callerControls = composerControls();
       await click(find<HTMLButtonElement>('[aria-label="Subagents"]', header));
       if (caller === "Main") {
-        assert.match(
-          find(".managed-subagent-list", header).textContent!,
-          /No Subagents/,
-        );
+        assert.equal(find('[role="listbox"]', header).textContent, "");
         await act(async () => {
           mainChildCreated = true;
           for (const listener of invalidationListeners) {
@@ -275,12 +332,14 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
           }
         });
         assert.match(
-          find(".managed-subagent-list").textContent!,
+          find('[role="listbox"]', header).textContent!,
           /Another task/,
         );
       } else {
         assert.equal(
-          find(".managed-subagent-list small", header).textContent,
+          find('[role="option"] [role="img"]', header).getAttribute(
+            "aria-label",
+          ),
           "Running",
         );
         await act(async () => {
@@ -289,26 +348,27 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
           }
         });
         assert.equal(
-          find(".managed-subagent-list small", header).textContent,
-          "Needs Input",
+          find('[role="option"] [role="img"]', header).getAttribute(
+            "aria-label",
+          ),
+          "Attention",
         );
       }
-      await click(
-        find<HTMLButtonElement>(".managed-subagent-list > button", header),
-      );
+      await click(find<HTMLButtonElement>('[role="option"]', header));
       assert.equal(header.querySelector(selector), null);
-      assert.equal(
-        header.querySelector('[aria-label="Previous"], [aria-label="Next"]'),
-        null,
-      );
       assert.equal(find(otherSelector), opposite);
       const back = find<HTMLButtonElement>(
         '[aria-label="Back to Caller"]',
         header,
       );
-      const heading = find("h2", header);
-      assert.equal(back.nextElementSibling, heading);
-      assert.equal(heading.textContent, child.title);
+      const childTitle = find<HTMLButtonElement>(
+        ".session-switcher-current",
+        header,
+      );
+      assert.equal(back.nextElementSibling, childTitle.parentElement);
+      assert.ok(childTitle.textContent?.includes(child.title));
+      const next = find<HTMLButtonElement>('[aria-label="Next"]', header);
+      assert.equal(next.disabled, caller === "Auxiliary");
       assert.equal(document.activeElement, back);
       assert.equal(
         find<HTMLTextAreaElement>('textarea[aria-label="Message"]').disabled,
@@ -324,6 +384,11 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
       );
       if (caller === "Main") {
         assert.match(document.body.textContent!, /Parent Agent/);
+        await click(next);
+        assert.match(document.body.textContent!, /Other managed child/);
+        await click(childTitle);
+        await click(find<HTMLButtonElement>('[role="option"]', header));
+        assert.match(document.body.textContent!, /A task sent to the child/);
         await click(
           find<HTMLButtonElement>(
             '[aria-label="Collapse all completed messages"]',
@@ -333,12 +398,9 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
           find(".message-card.is-collapsed").textContent!,
           /A task sent to the child|Done\./,
         );
-        await act(async () =>
-          back.dispatchEvent(
-            new dom.window.KeyboardEvent("keydown", {
-              key: "Escape",
-              bubbles: true,
-            }),
+        await click(
+          find<HTMLButtonElement>(
+            `[aria-label="Open Sender: ${main.taskTitle}"]`,
           ),
         );
       } else {
@@ -387,13 +449,28 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     );
     await click(link);
     assert.equal(
-      find("h2.managed-subagent-title").textContent,
+      find(".managed-subagent-controls .session-switcher-label").textContent,
       mainChild.title,
     );
     assert.equal(find('[aria-label="Auxiliary conversation"]'), opposite);
     assert.deepEqual(windowsOpened, []);
     await click(find<HTMLButtonElement>('[aria-label="Back to Caller"]'));
     assert.equal(find('[aria-label="Auxiliary conversation"]'), opposite);
+    const links = [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        `.managed-subagent-results [aria-label="Open Sender: ${mainChild.title}"]`,
+      ),
+    ];
+    assert.equal(links.length, 3);
+    await click(links[2]!);
+    assert.match(
+      document.body.textContent!,
+      /The Managed Subagent is unavailable/,
+    );
+    assert.equal(document.querySelector('[aria-label="Back to Caller"]'), null);
+    await click(links[1]!);
+    assert.match(document.body.textContent!, /Other managed child/);
+    assert.deepEqual(windowsOpened, []);
   } finally {
     await act(async () => root.unmount());
     closeDom();

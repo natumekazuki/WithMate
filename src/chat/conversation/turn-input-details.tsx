@@ -32,6 +32,7 @@ import { reasoningEffortLabel } from "../../../src-shared/settings/model-catalog
 import { getSandboxOptionsForProvider } from "../../../src-shared/settings/provider-runtime-options.js";
 import { codexSandboxModeOptions } from "../../../src-shared/settings/codex-sandbox-mode.js";
 import { getQueuedSourceWaitState } from "./queued-source-wait.js";
+import { ManagedSubagentIcon } from "../managed-subagent-icon.js";
 
 /** 保存済み入力を読むための呼び出し元と、表示している会話の対象。 */
 export type TurnInputReadContext = {
@@ -39,8 +40,9 @@ export type TurnInputReadContext = {
   target: SessionTarget;
   /** 入力の出所は読めるが、その入力を再送できない会話。 */
   readOnly?: boolean;
-  /** 現在の列が管理下の子を開いた場合だけ、通常の Session 移動を置き換える。 */
-  openManagedRecipient?: (target: SessionTarget) => Promise<boolean>;
+  openManagedChild?: (id: string, incarnationId: string) => Promise<void>;
+  managedCaller?: SessionTarget;
+  returnToManagedCaller?: () => void;
 };
 /** 詳細欄で実行設定や入力の受付状態を確認するための取得結果。 */
 type Execution = Extract<
@@ -439,6 +441,9 @@ export function useTurnInputRead(
     input,
     text,
     managedResults,
+    managedStart:
+      captured?.managedSubagentStart !== undefined ||
+      observed?.managedStart === true,
     coordination,
     execution,
     observed,
@@ -553,17 +558,21 @@ export function SessionOriginRoute({
   target,
   onError,
   onOpenRecipientThread,
-  openManagedRecipient,
+  context,
+  managedStart,
   managedResult,
 }: {
   origin: SessionTurnQueueOrigin | SessionSteerOrigin;
   target?: SessionTarget;
   onError?: (message: string) => void;
   onOpenRecipientThread?: () => void;
-  openManagedRecipient?: TurnInputReadContext["openManagedRecipient"];
+  context?: TurnInputReadContext;
+  managedStart?: boolean;
   managedResult?: {
     title: string;
     status: "completed" | "failed" | "canceled";
+    childSessionId: string;
+    childIncarnationId: string;
   };
 }) {
   const outbound = target !== undefined;
@@ -572,10 +581,67 @@ export function SessionOriginRoute({
     origin.targetSnapshot?.character.name ?? "Unknown Recipient";
   const sessionTitle =
     managedResult?.title ?? snapshot?.sessionTitle ?? "Unknown Session";
-  const managedSource =
+  const managedDelivery =
+    origin.operation === "send" && isManagedSubagentDelivery(origin);
+  const managed = managedStart || managedDelivery || !!managedResult;
+  const caller = context?.managedCaller;
+  const senderIsCaller =
+    caller &&
+    origin.actorKind === caller.kind &&
+    origin.actorSessionId === caller.sessionId &&
+    origin.actorIncarnationId === caller.incarnationId &&
+    (caller.kind === "main" ||
+      origin.actorMainSessionId === caller.mainSessionId);
+  const targetIsCaller =
+    caller &&
+    target &&
+    target.kind === caller.kind &&
+    target.sessionId === caller.sessionId &&
+    target.incarnationId === caller.incarnationId;
+  const addressedToColumn =
+    context &&
+    origin.targetSessionId === context.target.sessionId &&
+    origin.targetIncarnationId === context.target.incarnationId;
+  let openManaged: (() => void | Promise<void>) | undefined;
+  if (managedStart) {
+    if (
+      target?.kind === "auxiliary" &&
+      context?.openManagedChild &&
+      target.mainSessionId ===
+        (context.target.kind === "main"
+          ? context.target.sessionId
+          : context.target.mainSessionId) &&
+      target.mainIncarnationId ===
+        (context.target.kind === "main"
+          ? context.target.incarnationId
+          : context.target.mainIncarnationId)
+    ) {
+      openManaged = () =>
+        context.openManagedChild!(target.sessionId, target.incarnationId);
+    } else if (!outbound && senderIsCaller && addressedToColumn) {
+      openManaged = context?.returnToManagedCaller;
+    }
+  } else if (managedDelivery && outbound && targetIsCaller && !managedResult) {
+    openManaged = context?.returnToManagedCaller;
+  } else if (addressedToColumn && context.openManagedChild && managedResult) {
+    openManaged = () =>
+      context.openManagedChild!(
+        managedResult.childSessionId,
+        managedResult.childIncarnationId,
+      );
+  } else if (
     !outbound &&
+    addressedToColumn &&
+    context.openManagedChild &&
     origin.operation === "send" &&
-    isManagedSubagentDelivery(origin);
+    origin.subagentRequest &&
+    origin.actorSessionId &&
+    origin.actorIncarnationId
+  ) {
+    const { actorSessionId, actorIncarnationId } = origin;
+    openManaged = () =>
+      context.openManagedChild!(actorSessionId, actorIncarnationId);
+  }
   const route = target
     ? target.kind === "auxiliary"
       ? ([target.mainSessionId, target.sessionId] as const)
@@ -590,6 +656,7 @@ export function SessionOriginRoute({
   const routeLabel = (
     <>
       <span className="related-session-direction">
+        {managed ? <ManagedSubagentIcon size={12} /> : null}
         {outbound ? "To" : "From"}
       </span>
       <span className="related-session-title">{sessionTitle}</span>
@@ -617,22 +684,27 @@ export function SessionOriginRoute({
           @{recipient}
         </span>
       )}
-      {managedSource ? (
-        <span className="related-session-route" title={sessionTitle}>
+      {managed && !openManaged ? (
+        <span
+          className="related-session-route is-managed"
+          title={sessionTitle}
+          aria-label={`Managed Subagent ${outbound ? "To" : "From"}: ${sessionTitle}`}
+        >
           {routeLabel}
         </span>
       ) : (
         <button
           type="button"
-          className="related-session-route"
-          disabled={!route || !getWithMateApi()?.openSession}
+          className={`related-session-route${managed ? " is-managed" : ""}`}
+          disabled={!openManaged && (!route || !getWithMateApi()?.openSession)}
           title={sessionTitle}
           aria-label={`${outbound ? "Open Recipient" : "Open Sender"}: ${sessionTitle}`}
+          aria-description={managed ? "Managed Subagent" : undefined}
           onClick={async () => {
-            if (!route) return;
             try {
-              if (target && (await openManagedRecipient?.(target))) return;
-              await getWithMateApi()!.openSession(route[0], route[1]);
+              if (openManaged) await openManaged();
+              else if (route)
+                await getWithMateApi()!.openSession(route[0], route[1]);
             } catch (failure) {
               onError?.(
                 failure instanceof Error
@@ -653,16 +725,25 @@ export function SessionOriginRoute({
 export function ManagedSubagentResultContent({
   results,
   origin,
+  context,
+  onError,
   ...messageContext
 }: Omit<ComponentProps<typeof MessageRichText>, "text"> & {
   results: NonNullable<ReturnType<typeof readManagedSubagentResults>>;
   origin: SessionTurnQueueOrigin | SessionSteerOrigin;
+  context?: TurnInputReadContext;
+  onError?: (message: string) => void;
 }) {
   return (
     <div className="managed-subagent-results">
       {results.map((result) => (
         <div key={result.turnId ?? result.requestId}>
-          <SessionOriginRoute origin={origin} managedResult={result} />
+          <SessionOriginRoute
+            origin={origin}
+            managedResult={result}
+            context={context}
+            onError={onError}
+          />
           {result.response ? (
             <MessageRichText {...messageContext} text={result.response} />
           ) : null}

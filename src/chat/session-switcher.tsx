@@ -14,9 +14,12 @@ export type SessionSwitcherOption = {
   label: string;
   icon?: ReactNode;
   preview?: string;
+  optionPreview?: string;
   searchText?: string;
   isProcessing?: boolean;
   hasUnreadResult?: boolean;
+  trailing?: ReactNode;
+  status?: string;
 };
 
 /** 現在の候補と、一覧からの選択または前後への移動を呼び出し側と接続する。 */
@@ -30,6 +33,9 @@ export type SessionSwitcherProps = {
   className?: string;
   currentAction?: ReactNode;
   emptyLabel?: string;
+  iconTrigger?: ReactNode;
+  listFeedback?: ReactNode;
+  onListOpen?: () => void;
 };
 
 /** 描画済みの候補のうち、一覧内の指定位置にあるボタンへフォーカスを移す。 */
@@ -57,6 +63,7 @@ function SwitcherVisuals({
 function switcherStatus(
   option: SessionSwitcherOption | undefined,
 ): string | undefined {
+  if (option?.status) return option.status;
   if (option?.isProcessing)
     return option.hasUnreadResult ? "Processing; Unread Result" : "Processing";
   return option?.hasUnreadResult ? "Unread Result" : undefined;
@@ -73,6 +80,9 @@ export function SessionSwitcher({
   className = "",
   currentAction,
   emptyLabel,
+  iconTrigger,
+  listFeedback,
+  onListOpen,
 }: SessionSwitcherProps) {
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -84,13 +94,16 @@ export function SessionSwitcher({
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
   const filteredOptions = normalizedQuery
     ? options.filter((option) =>
-        (option.searchText ?? `${option.label}\n${option.preview ?? ""}`)
+        (
+          option.searchText ??
+          `${option.label}\n${option.optionPreview ?? option.preview ?? ""}`
+        )
           .toLocaleLowerCase()
           .includes(normalizedQuery),
       )
     : options;
   const canMove = options.length > 1;
-  const canOpen = options.length > 0;
+  const canOpen = Boolean(iconTrigger) || options.length > 0;
 
   const close = useCallback((restoreFocus = true) => {
     setIsOpen(false);
@@ -112,7 +125,11 @@ export function SessionSwitcher({
       return;
     }
     if (!searchable) {
-      requestAnimationFrame(() => focusOption(listRef.current, 0));
+      requestAnimationFrame(() => {
+        if (listRef.current?.querySelector('[role="option"]'))
+          focusOption(listRef.current, 0);
+        else listRef.current?.focus();
+      });
     }
     /** 一覧とトリガーの外を操作したときは、移動先のフォーカスを奪わず閉じる。 */
     const handlePointerDown = (event: PointerEvent) => {
@@ -193,6 +210,7 @@ export function SessionSwitcher({
       aria-description={switcherStatus(selectedOption)}
       onClick={() => {
         if (canOpen) {
+          if (!isOpen) onListOpen?.();
           setIsOpen((current) => !current);
         }
       }}
@@ -227,40 +245,73 @@ export function SessionSwitcher({
   return (
     <div
       className={`session-switcher${className ? ` ${className}` : ""}`}
-      aria-label={ariaLabel}
+      aria-label={iconTrigger ? undefined : ariaLabel}
+      onKeyDown={(event) => {
+        if (!isOpen || event.key !== "Escape" || event.nativeEvent.isComposing)
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+      }}
     >
-      <button
-        type="button"
-        className="session-switcher-button"
-        onClick={() => onMove(-1)}
-        disabled={!canMove}
-        aria-label="Previous"
-      >
-        ‹
-      </button>
-      {currentAction ? (
-        <div className="session-switcher-current-group">
-          {currentButton}
-          <div className="session-switcher-current-action">{currentAction}</div>
-        </div>
+      {iconTrigger ? (
+        <button
+          ref={triggerRef}
+          type="button"
+          className="session-switcher-button"
+          aria-label={ariaLabel}
+          title={ariaLabel}
+          aria-expanded={isOpen}
+          aria-controls={isOpen ? listId : undefined}
+          onClick={() => {
+            if (isOpen) close();
+            else {
+              onListOpen?.();
+              setIsOpen(true);
+            }
+          }}
+        >
+          {iconTrigger}
+        </button>
       ) : (
-        currentButton
+        <>
+          <button
+            type="button"
+            className="session-switcher-button"
+            onClick={() => onMove(-1)}
+            disabled={!canMove}
+            aria-label="Previous"
+          >
+            ‹
+          </button>
+          {currentAction ? (
+            <div className="session-switcher-current-group">
+              {currentButton}
+              <div className="session-switcher-current-action">
+                {currentAction}
+              </div>
+            </div>
+          ) : (
+            currentButton
+          )}
+          <button
+            type="button"
+            className="session-switcher-button"
+            onClick={() => onMove(1)}
+            disabled={!canMove}
+            aria-label="Next"
+          >
+            ›
+          </button>
+        </>
       )}
-      <button
-        type="button"
-        className="session-switcher-button"
-        onClick={() => onMove(1)}
-        disabled={!canMove}
-        aria-label="Next"
-      >
-        ›
-      </button>
       {canOpen && isOpen ? (
         <div
           ref={listRef}
           id={listId}
           className="session-switcher-popover"
           role="listbox"
+          tabIndex={-1}
           aria-label={`${ariaLabel} list`}
           onKeyDown={handleListKeyDown}
         >
@@ -284,6 +335,7 @@ export function SessionSwitcher({
               aria-label="Search list"
             />
           ) : null}
+          {listFeedback}
           <div className="session-switcher-options">
             {filteredOptions.length > 0
               ? filteredOptions.map((option) => (
@@ -294,7 +346,8 @@ export function SessionSwitcher({
                     aria-selected={option.id === selectedId}
                     className="session-switcher-option"
                     aria-label={
-                      option.label.trim() || option.preview?.trim()
+                      option.label.trim() ||
+                      (option.optionPreview ?? option.preview)?.trim()
                         ? undefined
                         : ariaLabel
                     }
@@ -302,7 +355,7 @@ export function SessionSwitcher({
                     title={option.isProcessing ? "Processing" : undefined}
                     onClick={() => {
                       onSelect(option.id);
-                      close();
+                      close(!iconTrigger);
                     }}
                   >
                     <SwitcherVisuals
@@ -315,14 +368,15 @@ export function SessionSwitcher({
                       >
                         {option.label}
                       </span>
-                      {option.preview ? (
+                      {(option.optionPreview ?? option.preview) ? (
                         <span
                           className={`session-switcher-option-preview${option.hasUnreadResult && !option.label.trim() ? " has-unread-result" : ""}`}
                         >
-                          {option.preview}
+                          {option.optionPreview ?? option.preview}
                         </span>
                       ) : null}
                     </span>
+                    {option.trailing}
                   </button>
                 ))
               : null}

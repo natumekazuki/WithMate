@@ -116,6 +116,7 @@ test("managed Subagent creation and first input share a receipt and preserve the
         }),
       );
     assert.equal(displayedInput.origin?.actorSessionId, caller.sessionId);
+    assert.equal(displayedInput.managedStart, true);
     const readChild = executionOperationResultSchemas.get_execution.parse(
       await f.bundle.stores.execution.execute({
         operation: "get_execution",
@@ -299,6 +300,7 @@ test("managed Subagent creation and first input share a receipt and preserve the
         }),
       );
     assert.equal(displayedNotification.origin?.kind, "local-pr-ci");
+    assert.equal(displayedNotification.managedStart, undefined);
     assert.equal(
       displayedNotification.origin?.targetSessionId,
       childTarget.sessionId,
