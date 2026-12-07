@@ -8,25 +8,11 @@ span.related-session-route:hover .related-session-title {
 
 .related-session-route.session-delivery-route {
   align-items: center;
-  gap: 6px;
-  min-height: 28px;
-  padding: 2px 6px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-}
-
-.related-session-route.session-delivery-route:where(span, :disabled) {
-  border-color: transparent;
 }
 
 .session-delivery-symbol {
   display: inline-flex;
   flex: none;
-  color: var(--ink);
-}
-
-.session-delivery-route:where(span, :disabled) .session-delivery-symbol {
-  color: inherit;
 }
 
 .session-delivery-route .related-session-direction {
