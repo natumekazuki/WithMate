@@ -1,0 +1,11 @@
+.launch-dialog.auxiliary-create-dialog {
+  width: min(22rem, 100%);
+}
+
+.auxiliary-create-dialog > .launch-panel {
+  padding-block-start: 20px;
+}
+
+.auxiliary-create-dialog > .launch-dialog-foot {
+  padding-block-start: 12px;
+}

@@ -128,11 +128,20 @@ export async function startHomeLaunch(
 
   let createdSessionId: string | null = null;
   /** 試行が現行なら起動欄に表示し、画面を離れていた場合は元のタイトル付きで別に通知する。 */
-  const reportFailure = (message: string) => {
+  const reportFailure = (detail: string) => {
     if (input.isCurrentAttempt()) {
-      input.setLaunchFeedback(message, "creation-error");
+      input.setLaunchFeedback(
+        detail || "Could not confirm session creation.",
+        "creation-error",
+      );
     } else {
-      input.onDetachedResult({ title: input.draft.title, message });
+      const recovery = createdSessionId
+        ? "Session created, but its window could not be opened. Open it from Recent Sessions."
+        : "Could not confirm session creation. Check Recent Sessions before trying again.";
+      input.onDetachedResult({
+        title: input.draft.title,
+        message: detail ? `${recovery} ${detail}` : recovery,
+      });
     }
   };
 
@@ -163,9 +172,7 @@ export async function startHomeLaunch(
 
     const createdSession = await input.createSession(sessionInput);
     if (!createdSession) {
-      reportFailure(
-        "Could not confirm session creation. Check Recent Sessions before trying again.",
-      );
+      reportFailure("");
       return;
     }
 
@@ -183,11 +190,7 @@ export async function startHomeLaunch(
   } catch (error) {
     const detail =
       error instanceof Error ? error.message : "Could not start session.";
-    reportFailure(
-      createdSessionId
-        ? `Session created, but its window could not be opened. Open it from Recent Sessions. ${detail}`
-        : `Could not confirm session creation. Check Recent Sessions before trying again. ${detail}`,
-    );
+    reportFailure(detail);
   } finally {
     if (input.isCurrentAttempt()) {
       input.setLaunchStarting(false);

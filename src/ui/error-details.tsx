@@ -13,9 +13,11 @@ import { CloseButton } from "./close-button.js";
 export function ErrorDetailsButton({
   message,
   label,
+  neutral = false,
 }: {
   message: string;
   label: string;
+  neutral?: boolean;
 }) {
   const id = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -90,6 +92,7 @@ export function ErrorDetailsButton({
       <button
         ref={triggerRef}
         className="error-details-trigger"
+        data-neutral={neutral || undefined}
         type="button"
         aria-label={label}
         title={label}
@@ -107,8 +110,17 @@ export function ErrorDetailsButton({
           strokeWidth="1.8"
           aria-hidden="true"
         >
-          <path d="M12 3 2 21h20L12 3Z" />
-          <path d="M12 9v5m0 3v1" />
+          {neutral ? (
+            <>
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 11v6m0-10v1" />
+            </>
+          ) : (
+            <>
+              <path d="M12 3 2 21h20L12 3Z" />
+              <path d="M12 9v5m0 3v1" />
+            </>
+          )}
         </svg>
       </button>
       {open &&
@@ -136,7 +148,7 @@ export function ErrorDetailsButton({
             }}
           >
             <CloseButton
-              ariaLabel="Close Error Details"
+              ariaLabel={neutral ? "Close Details" : "Close Error Details"}
               onClose={() => close(true)}
             />
             <p>{message}</p>

@@ -11,6 +11,7 @@ import {
   canCancelAuxiliaryLaunchCreation,
   matchesAuxiliaryLaunchCreationRequest,
   resolveAuxiliaryLaunchCreationFeedback,
+  resolveAuxiliaryLaunchStartErrorFeedback,
 } from "./auxiliary-launch-state.js";
 import { reconcileAuxiliaryLaunchCreation } from "./auxiliary-launch-reconciliation.js";
 
@@ -82,6 +83,10 @@ export function useAuxiliaryCreation(input: {
   const mounted = useRef(false);
   const requestRef = useRef<AuxiliaryCreationRequest | null>(null);
   const attemptRef = useRef<object | null>(null);
+  const rejectedRequestRef = useRef<{
+    request: AuxiliaryCreationRequest;
+    error: unknown;
+  } | null>(null);
   const parentRef = useRef(input.parentSessionId);
   if (parentRef.current !== input.parentSessionId) {
     parentRef.current = input.parentSessionId;
@@ -106,12 +111,18 @@ export function useAuxiliaryCreation(input: {
     session?: AuxiliarySession,
   ) => {
     if (!isCurrent(candidate)) return;
+    const rejection = rejectedRequestRef.current;
+    const rejected = rejection?.request === candidate;
+    // 準備段階で失敗した要求は、開始の拒否が届いた後の照会では記録が残っていない。
+    const outcome =
+      nextStatus === "not-found" && rejected ? "failed" : nextStatus;
     clearRequestHint(candidate);
     requestRef.current = null;
     attemptRef.current = null;
+    rejectedRequestRef.current = null;
     cancellingRef.current = null;
     setRequest(null);
-    setStatus(nextStatus);
+    setStatus(outcome);
     setStarting(false);
     setCancelling(false);
     if (session) {
@@ -119,7 +130,9 @@ export function useAuxiliaryCreation(input: {
       latest.current.onCommitted(session);
     } else {
       latest.current.onFeedback(
-        resolveAuxiliaryLaunchCreationFeedback({ status: nextStatus }),
+        outcome === "failed" && rejected
+          ? resolveAuxiliaryLaunchStartErrorFeedback(rejection.error)
+          : resolveAuxiliaryLaunchCreationFeedback({ status: outcome }),
       );
     }
   };
@@ -127,13 +140,14 @@ export function useAuxiliaryCreation(input: {
   useEffect(() => {
     mounted.current = true;
     attemptRef.current = null;
+    rejectedRequestRef.current = null;
     cancellingRef.current = null;
     const restored = input.parentSessionId
       ? readRequest(input.parentSessionId)
       : null;
     requestRef.current = restored;
     setRequest(restored);
-    setStatus(restored ? "unknown" : null);
+    setStatus(null);
     setStarting(false);
     setCancelling(false);
     return () => {
@@ -166,14 +180,19 @@ export function useAuxiliaryCreation(input: {
             finish(request, "committed", session),
         });
         if (result.stale) latest.current.onDiagnostic?.(request, "stale-drop");
+        if (
+          !stopped &&
+          isCurrent(request) &&
+          result.status === "committed" &&
+          !result.applied
+        ) {
+          setStatus("unknown");
+        }
         if (!result.stale && isTerminal(result.status))
           finish(request, result.status);
       } catch {
         if (!stopped && isCurrent(request)) {
           setStatus("unknown");
-          latest.current.onFeedback(
-            resolveAuxiliaryLaunchCreationFeedback({ status: "unknown" }),
-          );
         }
       }
       // 問い合わせは一度に一件。結果不明・確定処理中のリクエストは回復可能なまま維持し、
@@ -259,10 +278,8 @@ export function useAuxiliaryCreation(input: {
       if (ownRequest) {
         // 作成の呼び出しが拒否されても、作成自体は既に確定している場合がある。同じ ID を問い合わせ、
         // 自動的に別の作成リクエストに置き換えない。
-        setStatus("unknown");
-        latest.current.onFeedback(
-          resolveAuxiliaryLaunchCreationFeedback({ status: "unknown" }),
-        );
+        rejectedRequestRef.current = { request: ownRequest, error };
+        setStatus((current) => (current === "unknown" ? current : null));
       } else {
         setStatus("failed");
         latest.current.onFeedback(
@@ -292,6 +309,7 @@ export function useAuxiliaryCreation(input: {
       return;
     cancellingRef.current = candidate;
     setCancelling(true);
+    latest.current.onFeedback("");
     try {
       const result = await reconcileAuxiliaryLaunchCreation({
         request: candidate,

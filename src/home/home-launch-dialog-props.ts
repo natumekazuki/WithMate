@@ -11,6 +11,9 @@ type HomeLaunchDialogPropsInput = {
   randomLaunchReadiness: HomeLaunchDialogProps["randomLaunchReadiness"];
   launchCreationError?: string;
   launchStarting: boolean;
+  characterLoadError?: string;
+  onRetryLaunchCharacters?: () => void;
+  onRetryProviderLoad?: () => void;
   onClose: () => void;
   onChangeTitle: (value: string) => void;
   onSelectRole: (role: HomeLaunchDraft["sessionRole"]) => void;
@@ -32,6 +35,9 @@ export function buildHomeLaunchDialogProps({
   randomLaunchReadiness,
   launchCreationError,
   launchStarting,
+  characterLoadError,
+  onRetryLaunchCharacters,
+  onRetryProviderLoad,
   onClose,
   onChangeTitle,
   onSelectRole,
@@ -61,6 +67,9 @@ export function buildHomeLaunchDialogProps({
     randomCharacterSelected: projection.randomCharacterSelected,
     charactersLoaded: projection.charactersLoaded,
     characterLoadStatus: projection.characterLoadStatus,
+    characterLoadError,
+    onRetryLaunchCharacters,
+    onRetryProviderLoad,
     canStartSession: projection.canStartSession && canUsePrimaryFeatures,
     launchFeedback,
     randomLaunchReadiness,
