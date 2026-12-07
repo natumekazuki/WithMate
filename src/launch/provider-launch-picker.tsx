@@ -1,6 +1,6 @@
 import { focusRovingItemByKey } from "../ui/a11y.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
-import { ErrorDetailsButton } from "../ui/error-details.js";
+import { LaunchDialogError } from "./launch-dialog-shell.js";
 import { LAUNCH_EMPTY_PROVIDER_MESSAGE } from "./launch-feedback.js";
 
 /** 起動時の選択肢を識別する Provider ID と画面上の表示名。 */
@@ -90,15 +90,15 @@ export function ProviderLaunchPicker({
             {LAUNCH_EMPTY_PROVIDER_MESSAGE}
           </p>
         ) : null}
-        {showFeedback && loadStatus === "error" && onRetryLoad ? (
-          <div className="launch-provider-error">
-            <span className="visually-hidden" role="alert">
-              Could not load coding providers.
-            </span>
-            <ErrorDetailsButton
-              message={loadError || "Could not load coding providers."}
-              label="Provider Load Error Details"
-            />
+      </div>
+      {showFeedback && loadStatus === "error" ? (
+        <div className="launch-provider-error">
+          <LaunchDialogError
+            message={loadError || "Could not load coding providers."}
+            label="Provider Load Error Details"
+            announcement="Could not load coding providers."
+          />
+          {onRetryLoad ? (
             <button
               className="drawer-toggle compact secondary"
               type="button"
@@ -107,13 +107,8 @@ export function ProviderLaunchPicker({
             >
               Retry
             </button>
-          </div>
-        ) : null}
-      </div>
-      {showFeedback && loadStatus === "error" && !onRetryLoad ? (
-        <p className="launch-provider-error" role="alert" aria-live="assertive">
-          {loadError || "Could not load coding providers."}
-        </p>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

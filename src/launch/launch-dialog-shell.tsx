@@ -1,5 +1,11 @@
-import type { KeyboardEventHandler, ReactNode, RefObject } from "react";
+import {
+  useState,
+  type KeyboardEventHandler,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { ButtonContent } from "../ui/button-content.js";
+import { ErrorDetailsButton } from "../ui/error-details.js";
 
 /** 起動ダイアログの内容とフッター、アクセス可能な名前、閉じ方を呼び出し側から受け取る。 */
 type LaunchDialogShellProps = {
@@ -18,102 +24,92 @@ type LaunchDialogShellProps = {
   footer?: ReactNode;
 };
 
-/** 開始操作と任意の戻る・取消操作に加え、無効や実行中の表示を指定する。 */
-export type LaunchDialogFooterProps = {
-  feedback: string;
-  startButtonLabel: string;
+/** 起動の状態と、開始・取消の操作を受け取る。 */
+type LaunchDialogFooterProps = {
+  feedback?: ReactNode;
+  retry?: boolean;
   startButtonDisabled: boolean;
-  startButtonAriaDisabled?: boolean;
   startButtonBusy?: boolean;
-  startButtonLoadingText?: string;
   onStart: () => void;
   startButtonRef?: RefObject<HTMLButtonElement | null>;
-  backButtonLabel?: string;
-  onBack?: () => void;
-  backButtonDisabled?: boolean;
-  cancelButtonLabel?: string;
   onCancel?: () => void;
-  cancelButtonDisabled?: boolean;
+  cancelButtonHidden?: boolean;
   cancelButtonBusy?: boolean;
-  cancelButtonLoadingText?: string;
-  reserveFeedbackSpace?: boolean;
 };
 
-/** フィードバックと操作をまとめ、ラベルと実行先が揃った場合だけ戻る・取消ボタンを表示する。 */
+/** 状態と操作を同じ列に置き、押したボタンの操作名を応答まで保つ。 */
 export function LaunchDialogFooter({
   feedback,
-  startButtonLabel,
+  retry = false,
   startButtonDisabled,
-  startButtonAriaDisabled,
   startButtonBusy = false,
-  startButtonLoadingText,
   onStart,
   startButtonRef,
-  backButtonLabel,
-  onBack,
-  backButtonDisabled = false,
-  cancelButtonLabel,
   onCancel,
-  cancelButtonDisabled = false,
+  cancelButtonHidden = false,
   cancelButtonBusy = false,
-  cancelButtonLoadingText,
-  reserveFeedbackSpace = false,
 }: LaunchDialogFooterProps) {
+  const [startedWithRetry, setStartedWithRetry] = useState(false);
+  const startLabel = (startButtonBusy ? startedWithRetry : retry)
+    ? "Retry"
+    : "Start";
   return (
-    <>
-      {feedback || reserveFeedbackSpace ? (
-        <p
-          className="launch-feedback"
-          role={reserveFeedbackSpace ? "status" : undefined}
-        >
-          {feedback}
-        </p>
-      ) : null}
-      {backButtonLabel && onBack ? (
+    <div className="launch-footer">
+      <div className="launch-footer-feedback">{feedback}</div>
+      <div className="launch-footer-actions">
+        {onCancel ? (
+          <button
+            className="drawer-toggle compact secondary launch-cancel-button"
+            type="button"
+            disabled={cancelButtonHidden || cancelButtonBusy}
+            hidden={cancelButtonHidden}
+            aria-busy={cancelButtonBusy || undefined}
+            onClick={onCancel}
+          >
+            <ButtonContent busy={cancelButtonBusy}>Cancel</ButtonContent>
+          </button>
+        ) : null}
         <button
-          className="drawer-toggle compact secondary"
+          ref={startButtonRef}
+          className="start-session-button"
           type="button"
-          disabled={backButtonDisabled}
-          onClick={onBack}
+          disabled={startButtonDisabled || startButtonBusy}
+          aria-busy={startButtonBusy || undefined}
+          aria-label={startLabel}
+          onClick={() => {
+            setStartedWithRetry(retry);
+            onStart();
+          }}
         >
-          {backButtonLabel}
+          <ButtonContent busy={startButtonBusy}>{startLabel}</ButtonContent>
         </button>
-      ) : null}
-      {cancelButtonLabel && onCancel ? (
-        <button
-          className="drawer-toggle compact secondary launch-cancel-button"
-          type="button"
-          disabled={cancelButtonDisabled || cancelButtonBusy}
-          aria-busy={cancelButtonBusy || undefined}
-          aria-label={
-            cancelButtonBusy
-              ? cancelButtonLoadingText || cancelButtonLabel
-              : undefined
-          }
-          onClick={onCancel}
-        >
-          <ButtonContent busy={cancelButtonBusy}>
-            {cancelButtonLabel}
-          </ButtonContent>
-        </button>
-      ) : null}
-      <button
-        ref={startButtonRef}
-        className="start-session-button"
-        type="button"
-        disabled={startButtonDisabled}
-        aria-disabled={startButtonAriaDisabled}
-        aria-busy={startButtonBusy || undefined}
-        aria-label={
-          startButtonBusy
-            ? startButtonLoadingText || startButtonLabel
-            : undefined
-        }
-        onClick={onStart}
+      </div>
+    </div>
+  );
+}
+
+/** 診断原文と、失敗時に読むべき短い案内を分ける。 */
+export function LaunchDialogError({
+  label,
+  message,
+  announcement,
+  showAnnouncement = false,
+}: {
+  label: string;
+  message: string;
+  announcement: string;
+  showAnnouncement?: boolean;
+}) {
+  return (
+    <div className="launch-error">
+      <ErrorDetailsButton label={label} message={message} />
+      <span
+        role="alert"
+        className={showAnnouncement ? undefined : "visually-hidden"}
       >
-        <ButtonContent busy={startButtonBusy}>{startButtonLabel}</ButtonContent>
-      </button>
-    </>
+        {announcement}
+      </span>
+    </div>
   );
 }
 

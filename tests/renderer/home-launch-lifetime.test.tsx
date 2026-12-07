@@ -28,13 +28,12 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-/** ボタンを表示名から探し、処理中にアクセシブル名だけになった Start も同じ操作として扱う。 */
+/** 処理中も維持されるアクセシブル名か表示名でボタンを探す。 */
 function button(container: Element, label: string) {
   const result = Array.from(container.querySelectorAll("button")).find(
     (entry) =>
-      entry.textContent?.trim() === label ||
-      (label === "Start" &&
-        entry.getAttribute("aria-label") === "Starting session"),
+      entry.getAttribute("aria-label") === label ||
+      entry.textContent?.trim() === label,
   );
   assert.ok(result, `${label} button`);
   return result;

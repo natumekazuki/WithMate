@@ -1097,8 +1097,11 @@ export default function CharacterEditorApp() {
             dialogClassName="auxiliary-provider-dialog"
             footer={
               <LaunchDialogFooter
-                feedback={authoringLaunchFeedback}
-                startButtonLabel="Start"
+                feedback={
+                  authoringLaunchFeedback ? (
+                    <p className="launch-feedback">{authoringLaunchFeedback}</p>
+                  ) : undefined
+                }
                 startButtonDisabled={
                   authoringStarting ||
                   !selectedAuthoringProvider ||
@@ -1106,7 +1109,6 @@ export default function CharacterEditorApp() {
                   authoringProviderBlocked
                 }
                 startButtonBusy={authoringStarting}
-                startButtonLoadingText="Starting authoring session"
                 onStart={startAuthoringSession}
                 startButtonRef={authoringStartButtonRef}
               />

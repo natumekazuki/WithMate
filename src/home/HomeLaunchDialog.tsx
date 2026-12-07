@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useRef } from "react";
 
 import { focusRovingItemByKey, useDialogA11y } from "../ui/a11y.js";
 import {
+  LaunchDialogError,
   LaunchDialogFooter,
   LaunchDialogShell,
 } from "../launch/launch-dialog-shell.js";
@@ -17,7 +18,6 @@ import { LoadingIndicator } from "../ui/loading-indicator.js";
 import type { CharacterCatalogEntry } from "../../src-shared/character/character-catalog.js";
 import { DEFAULT_CHARACTER_THEME_COLORS } from "../../src-shared/character/character-state.js";
 import type { HomeCharacterLoadStatus } from "./home-launch-state.js";
-import { ErrorDetailsButton } from "../ui/error-details.js";
 import type { resolveRandomHomeLaunchReadiness } from "./home-launch-actions.js";
 
 /** 起動の下書きと候補の取得状態、結果確認用の通知、および所有元で実行する入力・開始操作。 */
@@ -92,10 +92,6 @@ export function HomeLaunchDialog({
   onStartSession,
 }: HomeLaunchDialogProps) {
   const titleInputRef = useRef<HTMLInputElement | null>(null);
-  const [startLabel, setStartLabel] = useState("Start");
-  useLayoutEffect(() => {
-    if (!launchStarting) setStartLabel(launchCreationError ? "Retry" : "Start");
-  }, [launchCreationError, launchStarting]);
   const { dialogRef, handleDialogKeyDown } = useDialogA11y<HTMLElement>({
     open,
     onClose,
@@ -129,50 +125,35 @@ export function HomeLaunchDialog({
       closeOnBackdropClick={false}
       dialogClassName="home-launch-dialog"
       footer={
-        <>
-          <div
-            className="home-launch-feedback"
-            aria-busy={readiness?.kind === "loading" || undefined}
-          >
-            {!launchStarting &&
-              (launchCreationError ? (
-                <div className="home-launch-error" key={launchCreationError}>
-                  <ErrorDetailsButton
-                    message={launchCreationError}
-                    label="Session Creation Error Details"
-                  />
-                  <span role="alert">
-                    Check Recent Sessions before trying again.
-                  </span>
-                </div>
-              ) : launchFeedback ? (
-                <p className="launch-feedback" role="status">
-                  {launchFeedback}
-                </p>
-              ) : readiness?.kind === "error" ? (
-                <p className="launch-feedback" role="alert">
-                  {readiness.message}
-                </p>
-              ) : readiness?.kind === "loading" ? (
-                <LoadingIndicator label={readiness.message} inline />
-              ) : null)}
-          </div>
-          <LaunchDialogFooter
-            feedback=""
-            startButtonLabel={startLabel}
-            startButtonDisabled={
-              !canStartSession || !providerLoadReady || launchStarting
-            }
-            startButtonAriaDisabled={
-              !canStartSession || !providerLoadReady || launchStarting
-            }
-            startButtonBusy={launchStarting}
-            startButtonLoadingText="Starting session"
-            cancelButtonLabel="Cancel"
-            onCancel={onClose}
-            onStart={onStartSession}
-          />
-        </>
+        <LaunchDialogFooter
+          feedback={
+            !launchStarting &&
+            (launchCreationError ? (
+              <LaunchDialogError
+                key={launchCreationError}
+                message={launchCreationError}
+                label="Session Creation Error Details"
+                announcement="Check Recent Sessions before trying again."
+                showAnnouncement
+              />
+            ) : launchFeedback ? (
+              <p className="launch-feedback" role="status">
+                {launchFeedback}
+              </p>
+            ) : readiness?.kind === "error" ? (
+              <p className="launch-feedback" role="alert">
+                {readiness.message}
+              </p>
+            ) : readiness?.kind === "loading" ? (
+              <LoadingIndicator label={readiness.message} inline />
+            ) : null)
+          }
+          retry={!!launchCreationError}
+          startButtonDisabled={!canStartSession || !providerLoadReady}
+          startButtonBusy={launchStarting}
+          onCancel={onClose}
+          onStart={onStartSession}
+        />
       }
     >
       <section className="launch-section minimal">
