@@ -29,7 +29,7 @@ export function ManagedSubagentSwitcher({
 }) {
   const [requested, setRequested] = useState(false);
   const [items, setItems] = useState<AuxiliarySessionSummary[] | null>(null);
-  const [error, setError] = useState("");
+  const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [revision, retry] = useState(0);
   const root = useRef<HTMLDivElement>(null);
@@ -67,7 +67,7 @@ export function ManagedSubagentSwitcher({
         (rows) => {
           if (!active || read !== readRevision) return;
           setItems(rows.map(applyStatus));
-          setError("");
+          setError(null);
           setLoading(false);
         },
         (reason: unknown) => {
@@ -110,15 +110,20 @@ export function ManagedSubagentSwitcher({
     child && !items?.some((item) => item.id === child.id)
       ? [child, ...(items ?? [])]
       : (items ?? []);
-  const feedback = error ? (
-    <LoadError
-      message={error}
-      onRetry={() => retry((value) => value + 1)}
-      retryBusy={loading}
-    />
-  ) : items === null ? (
-    <LoadingIndicator label="Loading Subagents" />
-  ) : null;
+  const feedback =
+    error !== null ? (
+      <LoadError
+        message={error}
+        detailsLabel="Subagent List Error"
+        onRetry={() => {
+          root.current?.querySelector<HTMLElement>('[role="listbox"]')?.focus();
+          retry((value) => value + 1);
+        }}
+        retryBusy={loading}
+      />
+    ) : items === null ? (
+      <LoadingIndicator label="Loading Subagents" />
+    ) : null;
   return (
     <div
       ref={root}

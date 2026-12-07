@@ -161,12 +161,24 @@ export function SessionSwitcher({
     }
     /** 一覧とトリガーの外を操作したときは、移動先のフォーカスを奪わず閉じる。 */
     const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node;
+      const list = listRef.current;
+      if (list?.contains(target) || triggerRef.current?.contains(target))
+        return;
+      // 一覧が開いた詳細ダイアログは、portal でも一覧内の操作として扱う。
+      const details = list?.querySelectorAll<HTMLButtonElement>(
+        '[aria-haspopup="dialog"][aria-expanded="true"][aria-controls]',
+      );
       if (
-        !listRef.current?.contains(event.target as Node) &&
-        !triggerRef.current?.contains(event.target as Node)
-      ) {
-        close(false);
-      }
+        details &&
+        Array.from(details).some((entry) =>
+          document
+            .getElementById(entry.getAttribute("aria-controls")!)
+            ?.contains(target),
+        )
+      )
+        return;
+      close(false);
     };
     /** IME 変換中の Escape は奪わず、通常の Escape で一覧を閉じる。 */
     const handleKeyDown = (event: KeyboardEvent) => {

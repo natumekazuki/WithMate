@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import React, { act } from "react";
+import { ManagedSubagentSwitcher } from "../../src/chat/managed-subagent-switcher.js";
 import type { SentDelivery } from "../../src/chat/conversation/use-sent-deliveries.js";
 import { createPendingLiveSessionRunState } from "../../src/chat/runtime/session-live-run-state.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
@@ -12,6 +13,154 @@ import {
   loadBenchmarkWindowApi,
   loadSessionWindowApp,
 } from "../support/session-window-fixture.js";
+
+/** 取得に失敗しても候補を保持し、別 portal の診断を閉じてから一覧へ戻れる。 */
+test("managed Subagent list keeps its candidates and focus through error details and retry", async () => {
+  const { dom, closeDom } = createSessionWindowDom("http");
+  const { document } = dom.window;
+  const api = loadBenchmarkWindowApi(["--benchmark-auxiliary-count=2"]);
+  const [child] = await api.listAuxiliarySessions("benchmark-main");
+  assert.ok(child);
+  const diagnostic = "Managed list fixture was unavailable.";
+  const invalidations = new Set<
+    Parameters<WithMateWindowApi["subscribeSessionInvalidation"]>[0]
+  >();
+  let failing = false;
+  /** 保存済み候補は変えず、取得要求だけを失敗と回復に切り替える。 */
+  api.listAuxiliarySessions = async () => {
+    if (failing) throw new Error(diagnostic);
+    return [child];
+  };
+  /** 本番と同じ一覧の再取得入口を押すため、購読先を保持する。 */
+  api.subscribeSessionInvalidation = (listener) => {
+    invalidations.add(listener);
+    return () => invalidations.delete(listener);
+  };
+  /** 子の実行状態は変えず、一覧の取得結果だけを切り替える。 */
+  api.subscribeLiveSessionRunStatus = () => () => {};
+  const { createRoot } = await import("react-dom/client");
+  const root = createRoot(document.getElementById("root")!);
+  /** 操作名や役割で実際に描画したコントロールを探す。 */
+  const find = <T extends HTMLElement>(selector: string): T => {
+    const item = document.querySelector<T>(selector);
+    assert.ok(item, selector);
+    return item;
+  };
+  /** Escape をフォーカス中の領域から伝播させる。 */
+  async function escape(element: HTMLElement) {
+    await act(async () => {
+      element.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+        }),
+      );
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
+  }
+  try {
+    await act(async () =>
+      root.render(
+        <ManagedSubagentSwitcher
+          api={api}
+          caller={{
+            kind: "main",
+            sessionId: "benchmark-main",
+            incarnationId: "benchmark-incarnation",
+          }}
+          child={child}
+          onSelect={() => assert.fail("list actions must not switch the child")}
+        />,
+      ),
+    );
+    const title = find<HTMLButtonElement>(".session-switcher-current");
+    await act(async () => {
+      title.click();
+      failing = true;
+      for (const invalidate of invalidations) {
+        invalidate({ scope: "ids", sessionIds: ["benchmark-main"] });
+      }
+    });
+    const list = find('[role="listbox"]');
+    const option = find('[role="option"]');
+    const details = find<HTMLButtonElement>(
+      'button[aria-label="Subagent List Error"]',
+    );
+    assert.match(find('[role="alert"]').textContent!, /Subagent List Error/);
+    assert.doesNotMatch(list.textContent!, new RegExp(diagnostic));
+    await act(async () => details.click());
+    const dialog = find('[role="dialog"]');
+    const paragraph = find('[role="dialog"] p');
+    assert.equal(paragraph.textContent, diagnostic);
+    await act(async () =>
+      paragraph.dispatchEvent(
+        new dom.window.MouseEvent("pointerdown", { bubbles: true }),
+      ),
+    );
+    assert.ok(list.isConnected);
+    const close = find<HTMLButtonElement>(
+      'button[aria-label="Close Error Details"]',
+    );
+    await act(async () => {
+      close.dispatchEvent(
+        new dom.window.MouseEvent("pointerdown", { bubbles: true }),
+      );
+      close.click();
+    });
+    assert.equal(dialog.isConnected, false);
+    assert.ok(
+      document.activeElement === details,
+      "Close restores the details trigger",
+    );
+    await act(async () => details.click());
+    await escape(find('[role="dialog"]'));
+    assert.equal(document.querySelector('[role="dialog"]'), null);
+    assert.ok(list.isConnected);
+    assert.ok(
+      document.activeElement === details,
+      "Escape restores the details trigger",
+    );
+    await escape(details);
+    assert.equal(list.isConnected, false);
+    assert.ok(
+      document.activeElement === title,
+      "The second Escape restores the list trigger",
+    );
+
+    await act(async () => title.click());
+    await act(async () => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => resolve()),
+      );
+    });
+    const recoveredList = find('[role="listbox"]');
+    const retained = find('[role="option"]');
+    assert.equal(retained.textContent, option.textContent);
+    const retry = [
+      ...recoveredList.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Retry");
+    assert.ok(retry);
+    await act(async () => {
+      retry.focus();
+      failing = false;
+      retry.click();
+    });
+    assert.equal(recoveredList.querySelector('[role="alert"]'), null);
+    assert.ok(
+      find('[role="option"]') === retained,
+      "The existing candidate stays mounted",
+    );
+    assert.ok(
+      document.activeElement === recoveredList,
+      "Retry keeps focus in the list",
+    );
+  } finally {
+    await act(async () => root.unmount());
+    closeDom();
+  }
+});
 
 /** Main と Auxiliary の各列で、子を開いた列だけを切り替え、戻っても履歴選択と草稿を失わない。 */
 test("managed Subagent headers preserve the caller's conversation and draft", async () => {
