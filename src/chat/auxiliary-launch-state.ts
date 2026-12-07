@@ -82,7 +82,7 @@ export function matchesAuxiliaryLaunchCreationRequest(
   );
 }
 
-/** 取消・期限切れ・結果不明・失敗を、それぞれ起動ダイアログの案内に変換する。 */
+/** 作成の終了理由を起動ダイアログの案内に変換する。 */
 export function resolveAuxiliaryLaunchCreationFeedback(
   result: AuxiliaryCreationResult,
 ): string {
@@ -91,8 +91,6 @@ export function resolveAuxiliaryLaunchCreationFeedback(
       return "Auxiliary session creation was canceled.";
     case "expired":
       return "Creation ended because the parent session changed.";
-    case "unknown":
-      return "Could not confirm the Auxiliary session creation result.";
     case "failed":
       return AUXILIARY_LAUNCH_START_FAILED_FEEDBACK;
     default:

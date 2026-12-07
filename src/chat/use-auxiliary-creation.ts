@@ -82,6 +82,7 @@ export function useAuxiliaryCreation(input: {
   const mounted = useRef(false);
   const requestRef = useRef<AuxiliaryCreationRequest | null>(null);
   const attemptRef = useRef<object | null>(null);
+  const rejectedRequestRef = useRef<AuxiliaryCreationRequest | null>(null);
   const parentRef = useRef(input.parentSessionId);
   if (parentRef.current !== input.parentSessionId) {
     parentRef.current = input.parentSessionId;
@@ -106,12 +107,18 @@ export function useAuxiliaryCreation(input: {
     session?: AuxiliarySession,
   ) => {
     if (!isCurrent(candidate)) return;
+    // 準備段階で失敗した要求は、開始の拒否が届いた後の照会では記録が残っていない。
+    const outcome =
+      nextStatus === "not-found" && rejectedRequestRef.current === candidate
+        ? "failed"
+        : nextStatus;
     clearRequestHint(candidate);
     requestRef.current = null;
     attemptRef.current = null;
+    rejectedRequestRef.current = null;
     cancellingRef.current = null;
     setRequest(null);
-    setStatus(nextStatus);
+    setStatus(outcome);
     setStarting(false);
     setCancelling(false);
     if (session) {
@@ -119,7 +126,7 @@ export function useAuxiliaryCreation(input: {
       latest.current.onCommitted(session);
     } else {
       latest.current.onFeedback(
-        resolveAuxiliaryLaunchCreationFeedback({ status: nextStatus }),
+        resolveAuxiliaryLaunchCreationFeedback({ status: outcome }),
       );
     }
   };
@@ -127,13 +134,14 @@ export function useAuxiliaryCreation(input: {
   useEffect(() => {
     mounted.current = true;
     attemptRef.current = null;
+    rejectedRequestRef.current = null;
     cancellingRef.current = null;
     const restored = input.parentSessionId
       ? readRequest(input.parentSessionId)
       : null;
     requestRef.current = restored;
     setRequest(restored);
-    setStatus(restored ? "unknown" : null);
+    setStatus(null);
     setStarting(false);
     setCancelling(false);
     return () => {
@@ -171,9 +179,6 @@ export function useAuxiliaryCreation(input: {
       } catch {
         if (!stopped && isCurrent(request)) {
           setStatus("unknown");
-          latest.current.onFeedback(
-            resolveAuxiliaryLaunchCreationFeedback({ status: "unknown" }),
-          );
         }
       }
       // 問い合わせは一度に一件。結果不明・確定処理中のリクエストは回復可能なまま維持し、
@@ -259,10 +264,8 @@ export function useAuxiliaryCreation(input: {
       if (ownRequest) {
         // 作成の呼び出しが拒否されても、作成自体は既に確定している場合がある。同じ ID を問い合わせ、
         // 自動的に別の作成リクエストに置き換えない。
-        setStatus("unknown");
-        latest.current.onFeedback(
-          resolveAuxiliaryLaunchCreationFeedback({ status: "unknown" }),
-        );
+        rejectedRequestRef.current = ownRequest;
+        setStatus((current) => (current === "unknown" ? current : null));
       } else {
         setStatus("failed");
         latest.current.onFeedback(

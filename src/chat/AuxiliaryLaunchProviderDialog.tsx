@@ -24,7 +24,7 @@ type AuxiliaryLaunchProviderDialogProps = {
   feedback: string;
   starting: boolean;
   creationInFlight?: boolean;
-  checkingCreationResult?: boolean;
+  creationResultUnconfirmed?: boolean;
   cancelling?: boolean;
   canCancelCreation?: boolean;
   onClose: () => void;
@@ -43,7 +43,7 @@ export function AuxiliaryLaunchProviderDialog({
   feedback,
   starting,
   creationInFlight = false,
-  checkingCreationResult = false,
+  creationResultUnconfirmed = false,
   cancelling = false,
   canCancelCreation = false,
   onClose,
@@ -91,7 +91,10 @@ export function AuxiliaryLaunchProviderDialog({
   const providerLoadReady = providerLoadStatus === "loaded";
   const visibleFeedback =
     providerLoadReady && feedback !== AUXILIARY_LAUNCH_NO_PROVIDER_FEEDBACK
-      ? feedback
+      ? feedback ||
+        (creationResultUnconfirmed
+          ? "Could not confirm the Auxiliary session creation result."
+          : "")
       : "";
 
   return (
@@ -115,18 +118,12 @@ export function AuxiliaryLaunchProviderDialog({
             !resolvedSelectedProviderId || !providerLoadReady || creationBusy
           }
           startButtonBusy={creationBusy && !cancelling}
-          startButtonLoadingText={
-            checkingCreationResult
-              ? "Checking Auxiliary Creation Result"
-              : "Starting Auxiliary"
-          }
           onStart={onStart}
           startButtonRef={startButtonRef}
           cancelButtonLabel={showCancelCreation ? "Cancel Creation" : undefined}
           onCancel={showCancelCreation ? onCancelCreation : undefined}
           cancelButtonDisabled={cancelling}
           cancelButtonBusy={cancelling}
-          cancelButtonLoadingText="Canceling Auxiliary Creation"
         />
       }
     >
