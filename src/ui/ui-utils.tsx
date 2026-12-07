@@ -200,7 +200,7 @@ export function CharacterAvatar({
   const src = character.iconPath ? toAssetPath(character.iconPath) : null;
 
   return (
-    <div
+    <span
       className={`character-avatar ${size} ${className}`.trim()}
       aria-hidden="true"
     >
@@ -210,6 +210,6 @@ export function CharacterAvatar({
       {imageFailed || !src ? null : (
         <img src={src} alt="" onError={() => setImageFailed(true)} />
       )}
-    </div>
+    </span>
   );
 }

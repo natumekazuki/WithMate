@@ -563,8 +563,8 @@ export function SessionOriginRoute({
 }) {
   const outbound = target !== undefined;
   const snapshot = outbound ? origin.targetSnapshot : origin.actorSnapshot;
-  const recipient =
-    origin.targetSnapshot?.character.name ?? "Unknown Recipient";
+  const recipientCharacter = origin.targetSnapshot?.character;
+  const recipient = recipientCharacter?.name ?? "Unknown Recipient";
   const sessionTitle =
     managedResult?.title ?? snapshot?.sessionTitle ?? "Unknown Session";
   const managedSource =
@@ -592,6 +592,14 @@ export function SessionOriginRoute({
       {managedResult?.status === "canceled" ? <span>Stopped</span> : null}
     </>
   );
+  const mention = (
+    <>
+      {recipientCharacter ? (
+        <CharacterAvatar character={recipientCharacter} size="tiny" />
+      ) : null}
+      <span className="session-message-mention-label">@{recipient}</span>
+    </>
+  );
   return (
     <div className="session-message-address">
       {outbound && onOpenRecipientThread ? (
@@ -602,14 +610,14 @@ export function SessionOriginRoute({
           aria-label={`@${recipient}: Go to this instruction in ${sessionTitle}`}
           onClick={onOpenRecipientThread}
         >
-          @{recipient}
+          {mention}
         </button>
       ) : (
         <span
           className="session-message-mention"
           title={`Recipient: ${recipient}`}
         >
-          @{recipient}
+          {mention}
         </span>
       )}
       {managedSource ? (

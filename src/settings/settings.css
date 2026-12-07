@@ -512,7 +512,8 @@ details.settings-subsection {
 }
 
 #storage-maintenance-cutoff {
-  max-width: 10rem;
+  width: max-content;
+  max-width: 100%;
   color-scheme: dark;
 }
 

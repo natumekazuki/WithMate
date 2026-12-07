@@ -80,6 +80,7 @@ export type HomeLaunchHandlers = {
   onBrowseWorkspace: () => void;
   onSelectSessionFolder: () => void;
   onOpenLaunchDialog: () => Promise<void>;
+  onRetryLaunchCharacters: () => Promise<void>;
   onCloseLaunchDialog: () => void;
   onSelectLaunchProvider: (providerId: string) => void;
   onSelectLaunchRole: (role: HomeLaunchDraft["sessionRole"]) => void;
@@ -130,22 +131,9 @@ export function buildHomeLaunchHandlers({
     scheduleWorkspaceValidation(selectedPath);
   };
 
-  /** 一度だけ新しい起動欄を初期化し、その開閉世代が現行である間にだけ候補一覧を反映する。 */
-  const onOpenLaunchDialog = async () => {
-    if (launchDialogAttemptRef.current !== null) {
-      return;
-    }
-    const attempt = {};
-    launchDialogAttemptRef.current = attempt;
-    const lifetime: HomeLaunchLifetime = { starting: false };
-    launchLifetimeRef.current = lifetime;
-    cancelWorkspaceValidation();
-    setLaunchStarting(false);
-    setLaunchFeedback("");
+  /** Character の再取得でフォームや作成要求を作り直さない。 */
+  const loadCharacters = async (attempt: object) => {
     setLaunchCharacterCatalog({ entries: [], status: "loading" });
-    setLaunchDraft((current) =>
-      openLaunchDraft(current, enabledLaunchProviders[0]?.id ?? ""),
-    );
     try {
       const entries = await refreshCharacterEntries();
       if (launchDialogAttemptRef.current !== attempt) {
@@ -156,13 +144,30 @@ export function buildHomeLaunchHandlers({
       if (launchDialogAttemptRef.current !== attempt) {
         return;
       }
-      setLaunchCharacterCatalog({ entries: [], status: "error" });
-      setLaunchFeedback(
-        error instanceof Error
-          ? error.message
-          : "Could not refresh characters.",
-      );
+      setLaunchCharacterCatalog({
+        entries: [],
+        status: "error",
+        error:
+          error instanceof Error
+            ? error.message
+            : "Could not refresh characters.",
+      });
     }
+  };
+
+  /** 起動欄を初期化し、同じ欄が開いている間だけ候補の応答を反映する。 */
+  const onOpenLaunchDialog = async () => {
+    if (launchDialogAttemptRef.current !== null) return;
+    const attempt = {};
+    launchDialogAttemptRef.current = attempt;
+    launchLifetimeRef.current = { starting: false };
+    cancelWorkspaceValidation();
+    setLaunchStarting(false);
+    setLaunchFeedback("");
+    setLaunchDraft((current) =>
+      openLaunchDraft(current, enabledLaunchProviders[0]?.id ?? ""),
+    );
+    await loadCharacters(attempt);
   };
 
   /** 起動欄を閉じて検証と参照を無効化する。すでに送った作成要求そのものは取り消さない。 */
@@ -234,6 +239,11 @@ export function buildHomeLaunchHandlers({
       setLaunchDraft((current) => setLaunchWorkspaceToSessionFolder(current));
     },
     onOpenLaunchDialog,
+    /** 開いている同じ起動欄の候補だけを再取得する。 */
+    onRetryLaunchCharacters: async () => {
+      const attempt = launchDialogAttemptRef.current;
+      if (attempt) await loadCharacters(attempt);
+    },
     onCloseLaunchDialog,
     onSelectLaunchProvider,
     /** 新規 Session の役割を変更し、以前の入力に対する通知を消す。 */

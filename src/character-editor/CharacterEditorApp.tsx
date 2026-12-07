@@ -25,11 +25,12 @@ import {
 } from "./character-editor-state.js";
 import { useDialogA11y } from "../ui/a11y.js";
 import {
+  LaunchDialogError,
   LaunchDialogFooter,
   LaunchDialogShell,
 } from "../launch/launch-dialog-shell.js";
 import {
-  ProviderLaunchField,
+  ProviderLaunchPicker,
   type ProviderLaunchLoadStatus,
 } from "../launch/provider-launch-picker.js";
 import {
@@ -180,13 +181,9 @@ export default function CharacterEditorApp() {
     authoringProviderSelectionReady &&
     enabledAuthoringProviders.length === 0;
   const authoringLaunchFeedback =
-    authoringProviderLoadStatus === "error"
-      ? ""
-      : !authoringProviderSelectionReady
-        ? ""
-        : authoringProviderBlocked
-          ? "Enable a coding agent provider in Settings."
-          : feedback;
+    authoringProviderSelectionReady && !authoringProviderBlocked
+      ? feedback
+      : "";
   const {
     dialogRef: authoringDialogRef,
     handleDialogKeyDown: handleAuthoringDialogKeyDown,
@@ -1097,8 +1094,16 @@ export default function CharacterEditorApp() {
             dialogClassName="auxiliary-provider-dialog"
             footer={
               <LaunchDialogFooter
-                feedback={authoringLaunchFeedback}
-                startButtonLabel="Start"
+                feedback={
+                  authoringLaunchFeedback ? (
+                    <LaunchDialogError
+                      key={authoringLaunchFeedback}
+                      label="Authoring Launch Error Details"
+                      message={authoringLaunchFeedback}
+                      announcement="Could not open the authoring session."
+                    />
+                  ) : undefined
+                }
                 startButtonDisabled={
                   authoringStarting ||
                   !selectedAuthoringProvider ||
@@ -1106,14 +1111,12 @@ export default function CharacterEditorApp() {
                   authoringProviderBlocked
                 }
                 startButtonBusy={authoringStarting}
-                startButtonLoadingText="Starting authoring session"
                 onStart={startAuthoringSession}
                 startButtonRef={authoringStartButtonRef}
               />
             }
           >
-            <ProviderLaunchField
-              fieldId="character-authoring-provider-picker"
+            <ProviderLaunchPicker
               providers={enabledAuthoringProviders}
               loadStatus={authoringProviderLoadStatus}
               loadError={authoringProviderLoadError}

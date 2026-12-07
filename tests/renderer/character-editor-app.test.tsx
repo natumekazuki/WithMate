@@ -1429,6 +1429,15 @@ test("CharacterEditorApp は Improve with Agent 押下で authoring session を�
       );
     });
 
+    const providerDialog = rootElement.querySelector(
+      '[role="dialog"][aria-label="Character authoring provider"]',
+    );
+    assert.ok(
+      providerDialog?.querySelector(
+        '[role="listbox"][aria-label="Coding Provider"]',
+      ),
+    );
+    assert.doesNotMatch(providerDialog?.textContent ?? "", /Coding Provider/);
     const codexProviderButton = findButtonByText(rootElement, "Codex");
     assert.equal(codexProviderButton.getAttribute("aria-selected"), "true");
     const copilotProviderButton = findButtonByText(rootElement, "Copilot");

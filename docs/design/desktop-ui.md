@@ -12,8 +12,6 @@ Session WindowはMain左と選択中Auxiliary右を同じchat shellで表示で�
 
 折りたたみ時はAuxiliary面・内部境界・タイトル枠内の操作を隠し、splitterだけを再展開導線として残す。折りたたみでActionDock対象や選択中Sessionを変更しない。
 
-Auxiliary追加のprovider pickerはHome `New Session`、Character authoringと同じloading / error / ready 0件の状態境界を使い、開始処理中のbusyをalertへ変換しない。
-
 保存済みmessageのBookmarkは送信先Main / Auxiliaryの選択や実行中かどうかに依存せず、表示中の両会話で操作できる。read-only Sessionと未確定のlive / pending messageは変更対象にしない。本文付近の既存button、accessible nameとpressed stateを維持する。保存・競合の境界は[Message Bookmark](../features/message-bookmark-filter.md)を参照する。
 
 ## Goal
