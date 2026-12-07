@@ -22,6 +22,7 @@ export type ProviderLaunchPickerProps = {
   loadStatus?: ProviderLaunchLoadStatus;
   loadError?: string;
   onRetryLoad?: () => void;
+  showFeedback?: boolean;
   disabled?: boolean;
 };
 
@@ -35,6 +36,7 @@ export function ProviderLaunchPicker({
   loadStatus = "loaded",
   loadError = "",
   onRetryLoad,
+  showFeedback = true,
   disabled = false,
 }: ProviderLaunchPickerProps) {
   const loading = loadStatus === "loading";
@@ -83,12 +85,12 @@ export function ProviderLaunchPicker({
         {loading ? (
           <LoadingIndicator label="Loading coding providers" inline />
         ) : null}
-        {loadStatus === "loaded" && providers.length === 0 ? (
+        {showFeedback && loadStatus === "loaded" && providers.length === 0 ? (
           <p className="launch-provider-empty">
             {LAUNCH_EMPTY_PROVIDER_MESSAGE}
           </p>
         ) : null}
-        {loadStatus === "error" && onRetryLoad ? (
+        {showFeedback && loadStatus === "error" && onRetryLoad ? (
           <div className="launch-provider-error">
             <span className="visually-hidden" role="alert">
               Could not load coding providers.
@@ -108,7 +110,7 @@ export function ProviderLaunchPicker({
           </div>
         ) : null}
       </div>
-      {loadStatus === "error" && !onRetryLoad ? (
+      {showFeedback && loadStatus === "error" && !onRetryLoad ? (
         <p className="launch-provider-error" role="alert" aria-live="assertive">
           {loadError || "Could not load coding providers."}
         </p>
@@ -118,7 +120,10 @@ export function ProviderLaunchPicker({
 }
 
 /** 共通の Provider 選択欄の入力に、見出しと関連付けるフィールド識別子を加える。 */
-export type ProviderLaunchFieldProps = Omit<ProviderLaunchPickerProps, "id"> & {
+export type ProviderLaunchFieldProps = Omit<
+  ProviderLaunchPickerProps,
+  "id" | "showFeedback"
+> & {
   fieldId: string;
 };
 

@@ -1,10 +1,10 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import type { AuxiliaryCreationResult } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import { useDialogA11y } from "../ui/a11y.js";
-import {
-  LaunchDialogFooter,
-  LaunchDialogShell,
-} from "../launch/launch-dialog-shell.js";
+import { ButtonContent } from "../ui/button-content.js";
+import { ErrorDetailsButton } from "../ui/error-details.js";
+import { LaunchDialogShell } from "../launch/launch-dialog-shell.js";
 import {
   ProviderLaunchPicker,
   type ProviderLaunchLoadStatus,
@@ -22,13 +22,13 @@ type AuxiliaryLaunchProviderDialogProps = {
   providerLoadStatus?: ProviderLaunchLoadStatus;
   providerLoadError?: string;
   feedback: string;
-  starting: boolean;
   creationInFlight?: boolean;
-  creationResultUnconfirmed?: boolean;
+  creationStatus?: AuxiliaryCreationResult["status"] | null;
   cancelling?: boolean;
   canCancelCreation?: boolean;
   onClose: () => void;
   onCancelCreation?: () => void;
+  onRetryProviderLoad?: () => void;
   onSelectProvider: (providerId: string) => void;
   onStart: () => void;
 };
@@ -41,24 +41,26 @@ export function AuxiliaryLaunchProviderDialog({
   providerLoadStatus = "loaded",
   providerLoadError = "",
   feedback,
-  starting,
   creationInFlight = false,
-  creationResultUnconfirmed = false,
+  creationStatus,
   cancelling = false,
   canCancelCreation = false,
   onClose,
   onCancelCreation,
+  onRetryProviderLoad,
   onSelectProvider,
   onStart,
 }: AuxiliaryLaunchProviderDialogProps) {
   const startButtonRef = useRef<HTMLButtonElement | null>(null);
+  const [startedWithRetry, setStartedWithRetry] = useState(false);
   const { dialogRef, handleDialogKeyDown } = useDialogA11y<HTMLElement>({
     open,
     onClose,
     initialFocusRef: startButtonRef,
   });
-  const creationBusy = starting || creationInFlight || cancelling;
-  const showCancelCreation = canCancelCreation || cancelling;
+  const creationBusy = creationInFlight || cancelling;
+  const showCancelCreation =
+    !!onCancelCreation && (canCancelCreation || cancelling);
 
   useEffect(() => {
     if (!open) return;
@@ -88,14 +90,22 @@ export function AuxiliaryLaunchProviderDialog({
     providers,
     selectedProviderId,
   );
-  const providerLoadReady = providerLoadStatus === "loaded";
-  const visibleFeedback =
-    providerLoadReady && feedback !== AUXILIARY_LAUNCH_NO_PROVIDER_FEEDBACK
-      ? feedback ||
-        (creationResultUnconfirmed
-          ? "Could not confirm the Auxiliary session creation result."
-          : "")
+  const providerLoadFailed = providerLoadStatus === "error";
+  const cancelled = creationStatus === "cancelled";
+  const creationError =
+    !cancelled && feedback !== AUXILIARY_LAUNCH_NO_PROVIDER_FEEDBACK
+      ? feedback
       : "";
+  const canStart =
+    providerLoadStatus === "loaded" && !!resolvedSelectedProviderId;
+  const retry = providerLoadFailed
+    ? !!onRetryProviderLoad
+    : canStart && !!creationError;
+  const startLabel = (creationBusy ? startedWithRetry : retry)
+    ? "Retry"
+    : "Start";
+  const startBusy = creationBusy && !cancelling;
+  const unconfirmed = creationStatus === "unknown";
 
   return (
     <LaunchDialogShell
@@ -103,47 +113,100 @@ export function AuxiliaryLaunchProviderDialog({
       dialogRef={dialogRef}
       onKeyDown={handleDialogKeyDown}
       ariaLabel="Start Auxiliary"
-      dialogClassName="auxiliary-provider-dialog auxiliary-launch-dialog"
+      dialogClassName="auxiliary-create-dialog"
       dialogTabIndex={-1}
       showDismissControl={false}
       footer={
-        <LaunchDialogFooter
-          feedback={visibleFeedback}
-          reserveFeedbackSpace
-          startButtonLabel="Start Auxiliary"
-          startButtonDisabled={
-            !resolvedSelectedProviderId || !providerLoadReady || creationBusy
-          }
-          startButtonAriaDisabled={
-            !resolvedSelectedProviderId || !providerLoadReady || creationBusy
-          }
-          startButtonBusy={creationBusy && !cancelling}
-          onStart={onStart}
-          startButtonRef={startButtonRef}
-          cancelButtonLabel={showCancelCreation ? "Cancel Creation" : undefined}
-          onCancel={showCancelCreation ? onCancelCreation : undefined}
-          cancelButtonDisabled={cancelling}
-          cancelButtonBusy={cancelling}
-        />
+        <>
+          <div className="auxiliary-create-feedback">
+            {providerLoadFailed ? (
+              <ErrorDetailsButton
+                label="Provider Load Error Details"
+                message={
+                  providerLoadError || "Could not load coding providers."
+                }
+              />
+            ) : null}
+            {creationError ? (
+              <ErrorDetailsButton
+                key={creationError}
+                label={
+                  creationBusy
+                    ? "Cancellation Error Details"
+                    : "Creation Error Details"
+                }
+                message={creationError}
+              />
+            ) : null}
+            <span className="visually-hidden" role="alert">
+              {providerLoadFailed ? "Could not load coding providers." : ""}
+            </span>
+            <span className="visually-hidden" role="alert">
+              {creationError
+                ? creationBusy
+                  ? "Could not cancel Auxiliary session creation."
+                  : "Could not start the Auxiliary session."
+                : ""}
+            </span>
+            <span className="auxiliary-create-status" role="status">
+              {unconfirmed ? "Result Unconfirmed" : ""}
+            </span>
+            <span className="visually-hidden" role="status">
+              {cancelled ? feedback : ""}
+            </span>
+          </div>
+          <div className="auxiliary-create-actions">
+            <button
+              className="drawer-toggle compact secondary launch-cancel-button"
+              type="button"
+              disabled={!showCancelCreation || cancelling}
+              hidden={!showCancelCreation}
+              aria-busy={cancelling || undefined}
+              onClick={onCancelCreation}
+            >
+              <ButtonContent busy={cancelling}>Cancel</ButtonContent>
+            </button>
+            <button
+              ref={startButtonRef}
+              className="start-session-button"
+              type="button"
+              disabled={
+                creationBusy ||
+                !(providerLoadFailed ? onRetryProviderLoad : canStart)
+              }
+              aria-busy={startBusy || undefined}
+              aria-label={startLabel}
+              onClick={
+                providerLoadFailed
+                  ? onRetryProviderLoad
+                  : () => {
+                      setStartedWithRetry(retry);
+                      onStart();
+                    }
+              }
+            >
+              <ButtonContent busy={startBusy}>
+                <span className="auxiliary-create-primary-label">
+                  <span>{startLabel}</span>
+                  <span aria-hidden="true">
+                    {startLabel === "Start" ? "Retry" : "Start"}
+                  </span>
+                </span>
+              </ButtonContent>
+            </button>
+          </div>
+        </>
       }
     >
-      <div className="launch-field">
-        <label
-          className="launch-field-label"
-          htmlFor="auxiliary-provider-picker"
-        >
-          Coding Provider
-        </label>
-        <ProviderLaunchPicker
-          id="auxiliary-provider-picker"
-          providers={providers}
-          selectedProviderId={resolvedSelectedProviderId}
-          onSelectProvider={onSelectProvider}
-          loadStatus={providerLoadStatus}
-          loadError={providerLoadError}
-          disabled={creationBusy}
-        />
-      </div>
+      <ProviderLaunchPicker
+        id="auxiliary-provider-picker"
+        providers={providers}
+        selectedProviderId={resolvedSelectedProviderId}
+        onSelectProvider={onSelectProvider}
+        loadStatus={providerLoadStatus}
+        showFeedback={false}
+        disabled={creationBusy}
+      />
     </LaunchDialogShell>
   );
 }

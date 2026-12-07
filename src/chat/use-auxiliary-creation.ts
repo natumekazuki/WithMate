@@ -11,6 +11,7 @@ import {
   canCancelAuxiliaryLaunchCreation,
   matchesAuxiliaryLaunchCreationRequest,
   resolveAuxiliaryLaunchCreationFeedback,
+  resolveAuxiliaryLaunchStartErrorFeedback,
 } from "./auxiliary-launch-state.js";
 import { reconcileAuxiliaryLaunchCreation } from "./auxiliary-launch-reconciliation.js";
 
@@ -82,7 +83,10 @@ export function useAuxiliaryCreation(input: {
   const mounted = useRef(false);
   const requestRef = useRef<AuxiliaryCreationRequest | null>(null);
   const attemptRef = useRef<object | null>(null);
-  const rejectedRequestRef = useRef<AuxiliaryCreationRequest | null>(null);
+  const rejectedRequestRef = useRef<{
+    request: AuxiliaryCreationRequest;
+    error: unknown;
+  } | null>(null);
   const parentRef = useRef(input.parentSessionId);
   if (parentRef.current !== input.parentSessionId) {
     parentRef.current = input.parentSessionId;
@@ -107,11 +111,11 @@ export function useAuxiliaryCreation(input: {
     session?: AuxiliarySession,
   ) => {
     if (!isCurrent(candidate)) return;
+    const rejection = rejectedRequestRef.current;
+    const rejected = rejection?.request === candidate;
     // 準備段階で失敗した要求は、開始の拒否が届いた後の照会では記録が残っていない。
     const outcome =
-      nextStatus === "not-found" && rejectedRequestRef.current === candidate
-        ? "failed"
-        : nextStatus;
+      nextStatus === "not-found" && rejected ? "failed" : nextStatus;
     clearRequestHint(candidate);
     requestRef.current = null;
     attemptRef.current = null;
@@ -126,7 +130,9 @@ export function useAuxiliaryCreation(input: {
       latest.current.onCommitted(session);
     } else {
       latest.current.onFeedback(
-        resolveAuxiliaryLaunchCreationFeedback({ status: outcome }),
+        outcome === "failed" && rejected
+          ? resolveAuxiliaryLaunchStartErrorFeedback(rejection.error)
+          : resolveAuxiliaryLaunchCreationFeedback({ status: outcome }),
       );
     }
   };
@@ -264,7 +270,7 @@ export function useAuxiliaryCreation(input: {
       if (ownRequest) {
         // 作成の呼び出しが拒否されても、作成自体は既に確定している場合がある。同じ ID を問い合わせ、
         // 自動的に別の作成リクエストに置き換えない。
-        rejectedRequestRef.current = ownRequest;
+        rejectedRequestRef.current = { request: ownRequest, error };
         setStatus((current) => (current === "unknown" ? current : null));
       } else {
         setStatus("failed");
@@ -295,6 +301,7 @@ export function useAuxiliaryCreation(input: {
       return;
     cancellingRef.current = candidate;
     setCancelling(true);
+    latest.current.onFeedback("");
     try {
       const result = await reconcileAuxiliaryLaunchCreation({
         request: candidate,
