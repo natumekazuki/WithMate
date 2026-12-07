@@ -41,6 +41,8 @@ import { readSandboxSelection } from "./provider-sandbox-selection.js";
 import { ensureV6Schema } from "./database-schema-v6.js";
 import { openAppDatabase } from "./sqlite-connection.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
+import { readManagedSubagentCaller } from "../auxiliary/managed-subagent-caller.js";
+import { isManagedSubagentCallFrom } from "../../src-shared/session/managed-subagent-delivery.js";
 import { conversationPeerKey } from "../../src-shared/session/conversation-threads.js";
 import {
   listSentInstructionCards,
@@ -280,7 +282,6 @@ type DisplayReceipt = Pick<
   theme_origin_json: string | null;
   retry_source_json: string | null;
   coordination_input_json: string | null;
-  managed_start: number;
 };
 /** 入力と応答の正確な結び付きを照合するために読む Turn の情報。 */
 type DisplayTurn = Pick<
@@ -353,7 +354,6 @@ function readTurnInputDisplay(
       COALESCE(json_extract(dispatched_json, '$.origin'), json_extract(accepted_json, '$.origin')) AS origin_json,
       json_extract(COALESCE(dispatched_json, accepted_json, captured_json), '$.origin') AS theme_origin_json,
       COALESCE(json_extract(dispatched_json, '$.retrySource'), json_extract(accepted_json, '$.retrySource')) AS retry_source_json,
-      json_type(accepted_json, '$.managedSubagentStart') = 'object' AS managed_start,
       CASE WHEN json_type(${receiptInput}, '$.coordination') = 'object' THEN ${receiptInput} END AS coordination_input_json
     FROM session_turn_queue_v6 WHERE ${where} AND incarnation_id = ? AND ${column} = ? LIMIT 2`,
       )
@@ -517,7 +517,16 @@ function readTurnInputDisplay(
   return {
     ok: true,
     origin,
-    ...(receipt?.managed_start ? { managedStart: true as const } : {}),
+    ...(!mainTarget &&
+    !coordinationInput &&
+    origin?.targetSessionId === target.sessionId &&
+    origin.targetIncarnationId === target.incarnationId &&
+    isManagedSubagentCallFrom(
+      origin,
+      readManagedSubagentCaller(db, target.sessionId),
+    )
+      ? { managedCall: true as const }
+      : {}),
     senderTheme: senderTheme(
       db,
       projectRetryInputAuthor(themeOrigin, retrySource, retryInputUnchanged),

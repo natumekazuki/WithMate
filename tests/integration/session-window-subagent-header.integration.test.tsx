@@ -50,7 +50,7 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     title: "Auxiliary's child",
     runState: "running" as const,
   };
-  const delivery: SentDelivery & { managedStart: true } = {
+  const delivery: SentDelivery & { managedCall: true } = {
     receiptId: "main-child-initial",
     sequence: 1,
     sourceTurnId: "main-turn",
@@ -64,7 +64,7 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     },
     text: "A task sent to the child.",
     state: "completed",
-    managedStart: true,
+    managedCall: true,
     origin: {
       kind: "session",
       actorKind: "main",
@@ -94,7 +94,7 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     requestId: null,
     provider: child.provider,
     title: child.title,
-    status: "completed",
+    status: ["failed", "canceled", "completed"][index],
     response: `Result from managed child ${index + 1}.`,
   }));
   const resultText =
@@ -167,7 +167,7 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
               ok: true,
               origin: delivery.origin,
               text: delivery.text,
-              managedStart: true,
+              managedCall: true,
             }
           : (sentInstructionReaderFixture([delivery], operation, request) ?? {
               ok: false,
@@ -199,16 +199,7 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
       ? caller.kind === "auxiliary"
         ? [auxChild]
         : mainChildCreated
-          ? [
-              {
-                ...mainChild,
-                initialRequestExcerpt: "A task sent to the child.",
-              },
-              {
-                ...sameTitleChild,
-                initialRequestExcerpt: "Another task.",
-              },
-            ]
+          ? [mainChild, sameTitleChild]
           : []
       : (await list(id)).map((entry) => ({ ...entry, preview: entry.title }));
   api.getAuxiliarySession = async (id) => {
@@ -331,9 +322,11 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
             listener({ scope: "ids", sessionIds: [main.id] });
           }
         });
-        assert.match(
-          find('[role="listbox"]', header).textContent!,
-          /Another task/,
+        assert.deepEqual(
+          [...header.querySelectorAll(".session-switcher-option-label")].map(
+            (option) => option.textContent,
+          ),
+          [mainChild.title, sameTitleChild.title],
         );
       } else {
         assert.equal(
@@ -361,6 +354,7 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
         '[aria-label="Back to Caller"]',
         header,
       );
+      assert.equal(back.textContent, "‹");
       const childTitle = find<HTMLButtonElement>(
         ".session-switcher-current",
         header,
@@ -447,6 +441,7 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     const link = find<HTMLButtonElement>(
       `[aria-label="Open Recipient: ${mainChild.title}"]`,
     );
+    assert.equal(link.getAttribute("aria-description"), "Subagent Delivery");
     await click(link);
     assert.equal(
       find(".managed-subagent-controls .session-switcher-label").textContent,
@@ -462,6 +457,16 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
       ),
     ];
     assert.equal(links.length, 3);
+    for (const [index, label] of ["Failed", "Stopped"].entries()) {
+      const route = links[index]!;
+      const status = find(`[role="img"][aria-label="${label}"]`, route);
+      assert.equal(status.getAttribute("title"), label);
+      assert.equal(
+        route.getAttribute("aria-description"),
+        `Subagent Delivery; ${label}`,
+      );
+      assert.doesNotMatch(route.textContent!, new RegExp(label));
+    }
     await click(links[2]!);
     assert.match(
       document.body.textContent!,

@@ -6,10 +6,27 @@ span.related-session-route:hover .related-session-title {
   text-decoration: none;
 }
 
-.related-session-route.is-managed .related-session-direction {
+.related-session-route.session-delivery-route {
+  align-items: center;
+  gap: 6px;
+}
+
+.session-delivery-kind {
   display: inline-flex;
   gap: 4px;
   align-items: center;
+  flex: none;
+  font-weight: 600;
+}
+
+.managed-subagent-stop-status {
+  display: inline-flex;
+  flex: none;
+}
+
+.managed-subagent-stop-status .composer-icon {
+  width: 16px;
+  height: 16px;
 }
 
 .managed-subagent-results {

@@ -978,7 +978,8 @@
   }
 }
 
-:is(.home-page, .managed-subagent-switcher) .home-monitor-status-icon {
+:is(.home-page, .managed-subagent-switcher, .managed-subagent-results)
+  .home-monitor-status-icon {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -986,7 +987,8 @@
   color: #cbd5e1;
 }
 
-:is(.home-page, .managed-subagent-switcher) .home-monitor-status-icon-mark {
+:is(.home-page, .managed-subagent-switcher, .managed-subagent-results)
+  .home-monitor-status-icon-mark {
   display: inline-block;
   width: 10px;
   height: 10px;
@@ -1034,11 +1036,12 @@
   }
 }
 
-:is(.home-page, .managed-subagent-switcher) .home-monitor-status-icon.error {
+:is(.home-page, .managed-subagent-switcher, .managed-subagent-results)
+  .home-monitor-status-icon.error {
   color: #ff9b8e;
 }
 
-:is(.home-page, .managed-subagent-switcher)
+:is(.home-page, .managed-subagent-switcher, .managed-subagent-results)
   .home-monitor-status-icon.error
   .home-monitor-status-icon-mark {
   background: currentColor;

@@ -3106,7 +3106,7 @@ export function SessionMessageColumn({
                                     origin={displayOrigin}
                                     onError={read.setReadError}
                                     context={inputReadContext}
-                                    managedStart={read.managedStart}
+                                    managedCall={read.managedCall}
                                   />
                                 ) : null}
                                 {artifact && !isAssistant ? (

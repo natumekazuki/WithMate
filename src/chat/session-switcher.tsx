@@ -6,6 +6,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
+  type Ref,
 } from "react";
 
 /** 切り替え候補の識別子と、表示・検索・処理中や未読の状態に使う情報。 */
@@ -14,7 +15,6 @@ export type SessionSwitcherOption = {
   label: string;
   icon?: ReactNode;
   preview?: string;
-  optionPreview?: string;
   searchText?: string;
   isProcessing?: boolean;
   hasUnreadResult?: boolean;
@@ -37,6 +37,37 @@ export type SessionSwitcherProps = {
   listFeedback?: ReactNode;
   onListOpen?: () => void;
 };
+
+/** 会話切替と呼出元への復帰で同じ矢印コントロールを使う。 */
+export function SessionSwitcherArrowButton({
+  ref,
+  direction,
+  label,
+  title,
+  disabled,
+  onClick,
+}: {
+  ref?: Ref<HTMLButtonElement>;
+  direction: -1 | 1;
+  label: string;
+  title?: string;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      ref={ref}
+      type="button"
+      className="session-switcher-button"
+      aria-label={label}
+      title={title}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {direction === -1 ? "‹" : "›"}
+    </button>
+  );
+}
 
 /** 描画済みの候補のうち、一覧内の指定位置にあるボタンへフォーカスを移す。 */
 function focusOption(list: HTMLElement | null, index: number) {
@@ -94,10 +125,7 @@ export function SessionSwitcher({
   const normalizedQuery = searchQuery.trim().toLocaleLowerCase();
   const filteredOptions = normalizedQuery
     ? options.filter((option) =>
-        (
-          option.searchText ??
-          `${option.label}\n${option.optionPreview ?? option.preview ?? ""}`
-        )
+        (option.searchText ?? `${option.label}\n${option.preview ?? ""}`)
           .toLocaleLowerCase()
           .includes(normalizedQuery),
       )
@@ -275,15 +303,12 @@ export function SessionSwitcher({
         </button>
       ) : (
         <>
-          <button
-            type="button"
-            className="session-switcher-button"
+          <SessionSwitcherArrowButton
+            direction={-1}
             onClick={() => onMove(-1)}
             disabled={!canMove}
-            aria-label="Previous"
-          >
-            ‹
-          </button>
+            label="Previous"
+          />
           {currentAction ? (
             <div className="session-switcher-current-group">
               {currentButton}
@@ -294,15 +319,12 @@ export function SessionSwitcher({
           ) : (
             currentButton
           )}
-          <button
-            type="button"
-            className="session-switcher-button"
+          <SessionSwitcherArrowButton
+            direction={1}
             onClick={() => onMove(1)}
             disabled={!canMove}
-            aria-label="Next"
-          >
-            ›
-          </button>
+            label="Next"
+          />
         </>
       )}
       {canOpen && isOpen ? (
@@ -346,8 +368,7 @@ export function SessionSwitcher({
                     aria-selected={option.id === selectedId}
                     className="session-switcher-option"
                     aria-label={
-                      option.label.trim() ||
-                      (option.optionPreview ?? option.preview)?.trim()
+                      option.label.trim() || option.preview?.trim()
                         ? undefined
                         : ariaLabel
                     }
@@ -368,11 +389,11 @@ export function SessionSwitcher({
                       >
                         {option.label}
                       </span>
-                      {(option.optionPreview ?? option.preview) ? (
+                      {option.preview ? (
                         <span
                           className={`session-switcher-option-preview${option.hasUnreadResult && !option.label.trim() ? " has-unread-result" : ""}`}
                         >
-                          {option.optionPreview ?? option.preview}
+                          {option.preview}
                         </span>
                       ) : null}
                     </span>

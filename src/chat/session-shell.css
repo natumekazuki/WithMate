@@ -852,7 +852,8 @@
   cursor: pointer;
 }
 
-.concurrent-chat-session-switcher .session-switcher-button {
+.concurrent-chat-session-switcher .session-switcher-button,
+.managed-subagent-switcher > .session-switcher-button {
   width: 38px;
   height: 38px;
   border-color: rgba(203, 213, 225, 0.18);
@@ -1089,6 +1090,11 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
+}
+
+.managed-subagent-controls .session-switcher-option-label {
+  display: block;
+  white-space: nowrap;
 }
 .session-switcher-current > .session-switcher-label {
   flex: 1;

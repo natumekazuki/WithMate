@@ -5,12 +5,14 @@ import type { LiveSessionRunStatus } from "../../src-shared/session/live-session
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import { getHomeAuxiliarySessionState } from "../home/home-session-projection.js";
 import { MonitorStatusIcon } from "../home/HomeSessionCard.js";
-import { BackNavigationButton } from "../ui/back-navigation-button.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
 import { ManagedSubagentIcon } from "./managed-subagent-icon.js";
-import { SessionSwitcher } from "./session-switcher.js";
+import {
+  SessionSwitcher,
+  SessionSwitcherArrowButton,
+} from "./session-switcher.js";
 
 /** 呼出元の列で、同じ一覧から管理下の子を開く・切り替える。 */
 export function ManagedSubagentSwitcher({
@@ -129,10 +131,12 @@ export function ManagedSubagentSwitcher({
       }}
     >
       {child ? (
-        <BackNavigationButton
+        <SessionSwitcherArrowButton
           ref={back}
+          direction={-1}
           label="Back to Caller"
-          onBack={() => onSelect(null)}
+          title="Back to Caller"
+          onClick={() => onSelect(null)}
         />
       ) : null}
       <SessionSwitcher
@@ -145,7 +149,6 @@ export function ManagedSubagentSwitcher({
           return {
             id: item.id,
             label: item.title,
-            optionPreview: item.initialRequestExcerpt,
             icon: (
               <CharacterAvatar
                 character={{

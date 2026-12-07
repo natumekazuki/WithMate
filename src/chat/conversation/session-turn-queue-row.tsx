@@ -326,7 +326,7 @@ export function SessionTurnQueueRow(
                 origin={origin}
                 onError={read.setReadError}
                 context={props.inputReadContext}
-                managedStart={read.managedStart}
+                managedCall={read.managedCall}
               />
             ) : null}
             {props.receipt.captured.request.replyTo &&

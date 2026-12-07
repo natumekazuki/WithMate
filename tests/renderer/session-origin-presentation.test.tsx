@@ -339,6 +339,10 @@ test("session address separates the shared recipient mention from directional Se
       );
       const title = outbound ? "Saved Target Title" : "Saved Sender Title";
       assert.equal(
+        link.querySelector(".session-delivery-kind")?.textContent,
+        "Session·",
+      );
+      assert.equal(
         link.querySelector(".related-session-direction")?.textContent,
         outbound ? "To" : "From",
       );
