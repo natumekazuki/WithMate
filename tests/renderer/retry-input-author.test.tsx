@@ -461,7 +461,7 @@ test("Retry cards preserve the original sender route and theme only for an exact
         "Original Agent",
       );
       assert.equal(
-        senderCard.querySelector(".session-message-mention")?.textContent,
+        senderCard.querySelector(".session-message-mention-label")?.textContent,
         "@Owner",
       );
       assert.ok(
@@ -743,7 +743,8 @@ test("Retry cards preserve the original sender route and theme only for an exact
           [true, false, false, false, true],
         );
         assert.equal(
-          cards.at(-1)?.querySelector(".session-message-mention")?.textContent,
+          cards.at(-1)?.querySelector(".session-message-mention-label")
+            ?.textContent,
           "@Owner",
         );
         assertOriginalAppearance();
