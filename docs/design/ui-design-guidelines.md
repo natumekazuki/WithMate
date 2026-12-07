@@ -81,6 +81,6 @@ WithMateのUI設計・変更・reviewに適用する、画面横断のデザイ�
 
 ## 変更時の確認
 
-変更した部品とその影響範囲について、通常・処理中・成功・失敗の必要な状態遷移、keyboard操作、accessible name・busy stateを確認する。表示幅、長いlabel、文字拡大、reduced motionは、変更の影響を受け、実際の利用場面に根拠がある条件を選ぶ。
+変更した部品とその影響範囲について、通常・処理中・成功・失敗の必要な状態遷移、keyboard操作、accessible name・busy stateを確認する。実機で既定のWindowと普段の利用形態を先に確かめ、UIの設計・撮影・受入の基準とする。追加条件は、実際の利用場面と、その条件で変更の影響を確かめる理由が明確な場合に限る。実用外の条件は対象にしない。
 
 実質的なUI変更では、実描画と操作で外寸、周囲の配置、読む位置、focusと操作可能性を確認する。motionの変更は静止画だけで判断せず、操作前から遷移中・終了後までの流れと、影響する取消・再操作・reduced motionを確認する。test/buildの成功だけで視覚品質を確認済みとせず、結果は[Development Workflowの報告方針](../runbooks/development-workflow.md#報告)に従って記載する。
