@@ -8,7 +8,6 @@ import {
   blocksAuxiliaryLaunchRetry,
   isAuxiliaryLaunchCreationActive,
   matchesAuxiliaryLaunchCreationRequest,
-  AUXILIARY_LAUNCH_NO_PROVIDER_FEEDBACK,
   AUXILIARY_LAUNCH_NO_SELECTION_FEEDBACK,
   AUXILIARY_LAUNCH_START_FAILED_FEEDBACK,
   buildCreateAuxiliarySessionInput,
@@ -584,13 +583,13 @@ describe("auxiliary-launch-state", () => {
     assert.equal(resolveAuxiliaryLaunchProviderId(emptyItems, "codex"), null);
   });
 
-  /** 起動可能な Provider がない初期状態では、未選択とともに候補がない旨を通知する。 */
-  it("provider が空のときは初期 state の feedback が空 provider 用になる", () => {
+  /** 候補なしは開始操作の失敗ではないので、起動の通知には載せない。 */
+  it("provider が空でも起動の feedback は追加しない", () => {
     const emptyItems: Array<{ id: string; label: string }> = [];
 
     assert.deepEqual(resolveAuxiliaryLaunchInitialState(emptyItems, "codex"), {
       providerId: null,
-      feedback: AUXILIARY_LAUNCH_NO_PROVIDER_FEEDBACK,
+      feedback: "",
     });
   });
 });

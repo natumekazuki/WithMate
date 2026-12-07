@@ -558,7 +558,6 @@ export default function AgentSessionWindowApp() {
     },
   });
   const {
-    starting: auxiliaryCreationStarting,
     cancelling: auxiliaryCreationCancelling,
     status: auxiliaryCreationStatus,
   } = auxiliaryCreation;
@@ -3652,18 +3651,25 @@ export default function AgentSessionWindowApp() {
     runtime: chatRuntimeFeature,
   });
   const settingsReadErrors: ChatErrorNotice[] = [];
+  /** Provider の有効設定を、モデルカタログから独立して読み直す。 */
+  const retryAppSettingsRead = () => {
+    setAppSettingsLoadStatus("loading");
+    setAppSettingsLoadError("");
+    setAppSettingsReadRevision((revision) => revision + 1);
+  };
+  /** モデルカタログを、Provider の有効設定から独立して読み直す。 */
+  const retryModelCatalogRead = () => {
+    setModelCatalogLoadStatus("loading");
+    setModelCatalogLoadError("");
+    setModelCatalogReadRevision((revision) => revision + 1);
+  };
   if (appSettingsLoadStatus === "error") {
     settingsReadErrors.push({
       id: "app-settings-read",
       message: `App settings could not be loaded: ${appSettingsLoadError}`,
       relatedControl: "composer",
       actionLabel: "Retry App Settings",
-      /** 会話やモデルカタログを読み直さず、アプリ設定の初回取得だけをやり直す。 */
-      onAction: () => {
-        setAppSettingsLoadStatus("loading");
-        setAppSettingsLoadError("");
-        setAppSettingsReadRevision((revision) => revision + 1);
-      },
+      onAction: retryAppSettingsRead,
     });
   }
   if (modelCatalogLoadStatus === "error") {
@@ -3672,12 +3678,7 @@ export default function AgentSessionWindowApp() {
       message: `Model catalog could not be loaded: ${modelCatalogLoadError}`,
       relatedControl: "composer",
       actionLabel: "Retry Model Catalog",
-      /** 会話やアプリ設定を読み直さず、モデルカタログの初回取得だけをやり直す。 */
-      onAction: () => {
-        setModelCatalogLoadStatus("loading");
-        setModelCatalogLoadError("");
-        setModelCatalogReadRevision((revision) => revision + 1);
-      },
+      onAction: retryModelCatalogRead,
     });
   }
   const concurrentChats = auxiliaryWorkspace.buildConcurrentChats({
@@ -4045,15 +4046,18 @@ export default function AgentSessionWindowApp() {
             providerLoadStatus={auxiliaryProviderLoadStatus}
             providerLoadError={auxiliaryProviderLoadError}
             feedback={auxiliaryLaunchFeedback}
-            starting={auxiliaryCreationStarting}
             creationInFlight={auxiliaryCreation.inFlight}
-            checkingCreationResult={auxiliaryCreationStatus === "unknown"}
+            creationStatus={auxiliaryCreationStatus}
             cancelling={auxiliaryCreationCancelling}
             canCancelCreation={canCancelAuxiliaryLaunchCreation(
               auxiliaryCreationStatus,
             )}
             onClose={handleCloseAuxiliaryLaunchDialog}
             onCancelCreation={() => void handleCancelAuxiliaryCreation()}
+            onRetryProviderLoad={() => {
+              if (appSettingsLoadStatus === "error") retryAppSettingsRead();
+              if (modelCatalogLoadStatus === "error") retryModelCatalogRead();
+            }}
             onSelectProvider={handleSelectAuxiliaryLaunchProvider}
             onStart={() => void handleStartAuxiliarySession()}
           />
