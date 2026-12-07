@@ -4,6 +4,7 @@ import ReactDOM from "react-dom/client";
 import ChatWindowAppRouter from "../../chat/ChatWindowAppRouter.js";
 import { WindowErrorBoundary } from "../../ui/error-boundary.js";
 import "../../styles.css";
+import "../../chat/auxiliary-launch-dialog.css";
 
 window.addEventListener("error", (event) => {
   console.error("[session-main] window error", event.error ?? event.message);

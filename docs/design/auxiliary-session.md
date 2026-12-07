@@ -63,10 +63,6 @@ archivedでのsnapshot欠落、catalog欠落、active定義の読取り・valida
 
 作成中でも既存Auxiliaryの会話、draft、実行状態を変更しない。同じclientRequestIdの再送は同じ保存行を返し、明示的に別IDを発行した追加は別会話になる。
 
-Auxiliary起動dialogのprovider pickerはHome `New Session`とCharacter authoringと同じ表示枠・loading / error / readyの状態境界を使う。provider取得中はpicker内のspinnerとbusy / accessible statusを示し、取得済み候補があれば配置を保持する。取得完了まで選択・開始はdisabledにし、取得失敗はprovider errorをalertで示す。取得成功後にproviderが0件の場合だけ`No enabled coding providers.`を表示して開始不可にする。
-
-作成開始後はprovider選択と重複開始を無効にし、開始button内のspinnerとbusyへ待機表示を集約する。結果不明では作成失敗と断定せず、同じ要求の結果確認中として通知する。取消可能な状態では`Cancel Creation`を提供し、取消応答待ちは取消button内のspinnerとbusyへ集約する。取消中に作成状態が進んでも取消応答待ちの表示を保ち、開始と再取消を無効にする。作成成功が先に確定した場合は既存の成功処理に従う。通常labelで確保したbutton寸法をbusy中も維持し、通知文と操作は別行に配置する。dialogを閉じる操作と作成の取消は区別する。
-
 Auxiliary中央には、キャラiconと内容previewを持つ前後切替を置く。中央表示名のクリック、Enter、Spaceで一覧を開き、確定選択時だけ切り替える。iconと実行表示の配置、一覧のスクロールは[Desktop UI](desktop-ui.md#main-conversation-switcher)の共通の会話切替に従う。Character名、番号、provider、日時、status badgeを情報列として追加しない。preview検索は保存済みpreview文字列だけを対象にする。
 
 MainとAuxiliaryの最小幅は各UI領域のCSSで360pxと定義する。レイアウトは領域の最小幅を読み、内部splitterを除いた実際の利用可能幅で比率を補正する。両方の最小幅とsplitterを確保できない場合は送信対象側だけを表示する。

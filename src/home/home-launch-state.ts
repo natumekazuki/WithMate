@@ -49,6 +49,7 @@ export type HomeCharacterLoadStatus = "loading" | "loaded" | "error";
 export type HomeLaunchCharacterCatalog = {
   entries: readonly CharacterCatalogEntry[];
   status: HomeCharacterLoadStatus;
+  error?: string;
 };
 
 /** 起動前の入力。入力中のパスと、検証に成功して選定済みのワークスペースを分けて保持する。 */

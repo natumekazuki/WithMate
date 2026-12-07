@@ -80,9 +80,8 @@ async function mount(t: TestContext, api: Api) {
         ]}
         selectedProviderId={provider}
         feedback={feedback}
-        starting={state.starting}
         creationInFlight={state.inFlight}
-        checkingCreationResult={state.status === "unknown"}
+        creationStatus={state.status}
         cancelling={state.cancelling}
         canCancelCreation={canCancelAuxiliaryLaunchCreation(state.status)}
         onCancelCreation={() => {
@@ -217,7 +216,7 @@ test("Auxiliary dialog keeps Tab and Escape inside while creation controls chang
     await press("Tab", shiftKey);
     assert.ok(
       fixture.document.activeElement === cancel,
-      "dialog Tab moves to Cancel Creation",
+      "dialog Tab moves to Cancel",
     );
     await press("Tab", shiftKey);
     assert.ok(
@@ -245,6 +244,18 @@ test("Auxiliary dialog keeps Tab and Escape inside while creation controls chang
     fixture.document.activeElement === cancel,
     "cancel recovery restores keyboard access",
   );
+  const details = dialog.querySelector<HTMLButtonElement>(
+    '[aria-label="Cancellation Error Details"]',
+  )!;
+  assert.doesNotMatch(dialog.textContent!, /Cancel unavailable/);
+  await act(async () => details.click());
+  assert.match(
+    fixture.document.activeElement!.textContent!,
+    /Cancel unavailable/,
+  );
+  await press("Escape");
+  assert.equal(fixture.closes, 1);
+  assert.equal(fixture.document.activeElement, details);
   await press("Escape");
   assert.equal(fixture.closes, 2);
 });
@@ -351,8 +362,19 @@ test("Auxiliary reopen recovers unknown commit once and stops polling", async (t
     JSON.stringify(request),
   );
   await fixture.render("parent-1");
+  assert.equal(
+    fixture.document.querySelector("[role=status]")?.textContent,
+    "",
+  );
   await fixture.poll();
   assert.equal(fixture.state.status, "unknown");
+  assert.equal(fixture.startButton.disabled, true);
+  assert.equal(fixture.startButton.hasAttribute("aria-busy"), false);
+  assert.equal(fixture.document.querySelector("[role=alert]"), null);
+  assert.equal(
+    fixture.document.querySelector("[role=status]")?.textContent,
+    "Result Unconfirmed",
+  );
   await act(async () => {
     await fixture.state.start("codex");
   });
@@ -453,7 +475,7 @@ test("Auxiliary dialog keeps cancellation busy through polling and recovers cont
   const pendingCreate = deferred<AuxiliarySession>();
   const pendingCancel =
     deferred<Awaited<ReturnType<Api["cancelAuxiliaryCreation"]>>>();
-  let polledStatus: "preparing" | "committing" | "failed" = "preparing";
+  let polledStatus: "preparing" | "committing" | "not-found" = "preparing";
   const providers: string[] = [];
   let cancels = 0;
   const fixture = await mount(
@@ -486,10 +508,7 @@ test("Auxiliary dialog keeps cancellation busy through polling and recovers cont
   });
   assert.deepEqual(providers, ["copilot"]);
   assert.equal(fixture.startButton.getAttribute("aria-busy"), "true");
-  assert.equal(
-    fixture.startButton.getAttribute("aria-label"),
-    "Starting Auxiliary",
-  );
+  assert.equal(fixture.startButton.getAttribute("aria-label"), "Start");
   assert.ok(
     options.every((option) => option.disabled && option.tabIndex === -1),
   );
@@ -510,8 +529,8 @@ test("Auxiliary dialog keeps cancellation busy through polling and recovers cont
   assert.equal(cancel.disabled, true);
   assert.equal(cancel.getAttribute("aria-busy"), "true");
   assert.equal(
-    cancel.getAttribute("aria-label"),
-    "Canceling Auxiliary Creation",
+    cancel.querySelector(".button-content-label")?.textContent,
+    "Cancel",
   );
   assert.equal(fixture.startButton.disabled, true);
   assert.equal(fixture.startButton.hasAttribute("aria-busy"), false);
@@ -529,30 +548,38 @@ test("Auxiliary dialog keeps cancellation busy through polling and recovers cont
   });
   assert.equal(fixture.state.cancelling, false);
   assert.equal(
-    fixture.document.querySelector("[role=status]")?.textContent,
-    "Cancel request failed.",
+    fixture.document
+      .querySelector('[aria-label="Cancellation Error Details"]')
+      ?.getAttribute("aria-expanded"),
+    "false",
   );
   assert.equal(fixture.startButton.getAttribute("aria-busy"), "true");
   await act(async () => {
     pendingCreate.reject(new Error("Create response lost."));
   });
-  assert.equal(fixture.state.status, "unknown");
   assert.equal(
-    fixture.startButton.getAttribute("aria-label"),
-    "Checking Auxiliary Creation Result",
+    fixture.document
+      .querySelector('[aria-label="Cancellation Error Details"]')
+      ?.getAttribute("aria-expanded"),
+    "false",
   );
+  assert.equal(fixture.startButton.getAttribute("aria-label"), "Start");
   await act(async () => {
     fixture.startButton.click();
   });
   assert.deepEqual(providers, ["copilot"]);
 
-  polledStatus = "failed";
+  polledStatus = "not-found";
   await fixture.poll();
+  assert.equal(fixture.state.status, "failed");
   assert.equal(fixture.startButton.disabled, false);
   assert.equal(fixture.startButton.hasAttribute("aria-busy"), false);
   assert.ok(options.every((option) => !option.disabled));
-  assert.equal(
-    fixture.document.querySelector("[role=status]")?.textContent,
-    "Could not start the Auxiliary session.",
+  assert.equal(fixture.startButton.getAttribute("aria-label"), "Retry");
+  assert.ok(
+    fixture.document.querySelector('[aria-label="Creation Error Details"]'),
   );
+  await act(async () => fixture.startButton.click());
+  assert.equal(fixture.startButton.getAttribute("aria-label"), "Retry");
+  assert.equal(fixture.startButton.getAttribute("aria-busy"), "true");
 });
