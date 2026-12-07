@@ -5,6 +5,7 @@ import {
   type RefObject,
 } from "react";
 import { ButtonContent } from "../ui/button-content.js";
+import { CloseButton } from "../ui/close-button.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
 
 /** 起動ダイアログの内容とフッター、アクセス可能な名前、閉じ方を呼び出し側から受け取る。 */
@@ -124,7 +125,7 @@ export function LaunchDialogShell({
   onKeyDown,
   ariaLabel,
   ariaLabelledBy,
-  showDismissControl = true,
+  showDismissControl = false,
   closeOnBackdropClick = true,
   className = "launch-modal",
   dialogClassName,
@@ -136,7 +137,7 @@ export function LaunchDialogShell({
     "launch-dialog",
     "panel",
     dialogClassName ?? "",
-    showDismissControl ? "" : "launch-dialog-no-dismiss",
+    showDismissControl ? "launch-dialog-dismissible" : "",
   ]
     .filter(Boolean)
     .join(" ");
@@ -157,23 +158,13 @@ export function LaunchDialogShell({
         onClick={(event) => event.stopPropagation()}
         onKeyDown={onKeyDown}
       >
-        {showDismissControl ? (
-          <div className="launch-dialog-head minimal">
-            <button
-              className="diff-close"
-              type="button"
-              aria-label="Close"
-              title="Close"
-              onClick={onClose}
-            >
-              <span aria-hidden="true">×</span>
-            </button>
-          </div>
-        ) : null}
-
         <div className="launch-panel minimal">{children}</div>
 
         <div className="launch-dialog-foot minimal">{footer}</div>
+
+        {showDismissControl ? (
+          <CloseButton ariaLabel="Close" onClose={onClose} />
+        ) : null}
       </section>
     </div>
   );

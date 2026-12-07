@@ -700,16 +700,43 @@ test("CharacterEditorApp は後続操作失敗後も再取得と入力保護を�
       await act(async () =>
         operationRequest.reject(new Error(`${operation} failed`)),
       );
-      assert.match(
-        container.querySelector('footer [role="status"]')?.textContent ?? "",
-        new RegExp(`${operation} failed`),
-      );
       if (operation === "authoring") {
+        assert.doesNotMatch(
+          container.querySelector('footer [role="status"]')?.textContent ?? "",
+          /authoring failed/,
+        );
+        const errorDetailsButton = container.querySelector<HTMLButtonElement>(
+          '[aria-label="Authoring Launch Error Details"]',
+        );
+        assert.ok(errorDetailsButton);
+        await act(async () => errorDetailsButton.click());
+        assert.match(
+          dom.window.document.querySelector(
+            '[role="dialog"][aria-label="Authoring Launch Error Details"]',
+          )?.textContent ?? "",
+          /authoring failed/,
+        );
+        await act(async () =>
+          dom.window.document
+            .querySelector<HTMLButtonElement>(
+              '[aria-label="Close Error Details"]',
+            )!
+            .click(),
+        );
         const close = container.querySelector<HTMLButtonElement>(
           '[aria-label="Close"]',
         );
         assert.ok(close);
         await act(async () => close.click());
+        assert.doesNotMatch(
+          container.querySelector('footer [role="status"]')?.textContent ?? "",
+          /authoring failed/,
+        );
+      } else {
+        assert.match(
+          container.querySelector('footer [role="status"]')?.textContent ?? "",
+          new RegExp(`${operation} failed`),
+        );
       }
       if (localEdits) {
         await editor.click("Profile");
@@ -1854,5 +1881,204 @@ test("CharacterEditorApp は新規作成中のnative closeで破棄確認を表�
     if (previousWindow) {
       previousWindow.withmate = previousWithMate;
     }
+  }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "Character Editor の作成支援起動ダイアログは閉じる専用行を持たず、起動失敗の診断原文を詳細ポップオーバーへ一本化し、開始中に閉じた後の失敗も本体で詳細・再試行へ到達でき、無関係な本体通知と混同しない"
+// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#情報の優先順位; docs/design/ui-design-guidelines.md#読込・空・失敗" }
+// fault = "閉じる専用行が残る、起動失敗原文が本体ステータス行へ重複または閉鎖後に残留する、無関係な保存通知を起動失敗と誤認する、または開始中に閉じた後の失敗を黙殺・再露出する"
+// observable = "dialog構造、無関係なSaved通知の非誤認、起動失敗の詳細popoverとRetry、閉鎖後の本体非露出、開始中Escape閉鎖後の本体エラー詳細・Retry回復"
+// observation_boundary = "component-behavior"
+// scope = "CharacterEditorApp authoring launch dialog layout and error isolation"
+// lifecycle = "permanent"
+// impact = "起動失敗の診断重複と誤認を防ぎ、開始中にダイアログを閉じた経路でも失敗を見落とさず回復できる"
+// distinction = "再取得保護テストでは扱わない、本体通知との分離・閉鎖後非残留・開始中Escape閉鎖からの失敗回復を実コンポーネントで検証する"
+// @end-test-value
+/** 起動ダイアログの構造・無関係な通知との分離・開始中に閉じた後の失敗回復を確認する。 */
+test("CharacterEditorApp は起動失敗の診断を起動ダイアログ詳細へ一本化し開始中閉鎖時の失敗も回復可能に保つ", async () => {
+  const original = createCharacterDetail();
+  let current = original;
+  let pendingStart: ReturnType<
+    typeof createDeferred<{
+      session: ReturnType<typeof buildNewSession>;
+      workspacePath: string;
+      runId: string;
+    }>
+  > | null = null;
+  let startCalls = 0;
+  const editor = await mountEditor({
+    /** 既存キャラクターを返す。 */
+    async getCharacter() {
+      return current;
+    },
+    /** 定義保存を反映し、直後の保存完了通知を作れるようにする。 */
+    async updateCharacterDefinition(input) {
+      current = {
+        ...current,
+        definitionMarkdown: input.definitionMarkdown,
+        notesMarkdown: input.notesMarkdown ?? "",
+      };
+      return current;
+    },
+    /** メタデータ保存を反映する。 */
+    async updateCharacterMetadata(input) {
+      current = {
+        ...current,
+        name: input.name ?? current.name,
+        description: input.description ?? current.description,
+      };
+      return current;
+    },
+    /** 起動応答をテストから制御し、開いたままの失敗・閉鎖後の失敗・再試行成功を順に再現する。 */
+    startCharacterAuthoringSession() {
+      startCalls += 1;
+      pendingStart = createDeferred();
+      return pendingStart.promise;
+    },
+  });
+  const { container, dom } = editor;
+  try {
+    await editor.fill("input", "Muse Edited");
+    await editor.click("Save");
+    assert.equal(
+      container.querySelector('footer [role="status"]')?.textContent,
+      "Saved",
+    );
+
+    await editor.click("Improve With Agent");
+    const launchDialog = container.querySelector<HTMLElement>(
+      ".provider-launch-dialog",
+    );
+    assert.ok(launchDialog);
+    assert.equal(launchDialog.querySelector(".launch-dialog-head"), null);
+    assert.ok(
+      launchDialog.querySelector('.surface-close-button[aria-label="Close"]'),
+    );
+    assert.equal(
+      launchDialog.querySelector(
+        '[aria-label="Authoring Launch Error Details"]',
+      ),
+      null,
+      "Unrelated Saved feedback must not appear as a launch error",
+    );
+    assert.equal(
+      container.querySelector('footer [role="status"]')?.textContent,
+      "Saved",
+    );
+
+    await editor.click("Start");
+    await act(async () =>
+      pendingStart!.reject(new Error("codex stderr: ECONNREFUSED")),
+    );
+    assert.doesNotMatch(
+      container.querySelector('footer [role="status"]')?.textContent ?? "",
+      /ECONNREFUSED/,
+    );
+    assert.ok(findButtonByText(launchDialog, "Retry"));
+    const detailsTrigger = launchDialog.querySelector<HTMLButtonElement>(
+      '[aria-label="Authoring Launch Error Details"]',
+    )!;
+    assert.ok(detailsTrigger);
+    await act(async () => detailsTrigger.click());
+    assert.match(
+      dom.window.document.querySelector(
+        '[role="dialog"][aria-label="Authoring Launch Error Details"]',
+      )?.textContent ?? "",
+      /ECONNREFUSED/,
+    );
+    await act(async () =>
+      dom.window.document
+        .querySelector<HTMLButtonElement>('[aria-label="Close Error Details"]')!
+        .click(),
+    );
+
+    await act(async () =>
+      launchDialog
+        .querySelector<HTMLButtonElement>('[aria-label="Close"]')!
+        .click(),
+    );
+    assert.equal(container.querySelector(".provider-launch-dialog"), null);
+    assert.doesNotMatch(
+      container.querySelector("footer")?.textContent ?? "",
+      /ECONNREFUSED/,
+    );
+
+    await editor.click("Improve With Agent");
+    const inflightDialog = container.querySelector<HTMLElement>(
+      ".provider-launch-dialog",
+    )!;
+    await editor.click("Start");
+    assert.equal(
+      inflightDialog.querySelector<HTMLButtonElement>(".start-session-button")
+        ?.disabled,
+      true,
+    );
+    await act(async () => {
+      dom.window.document.activeElement!.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+        }),
+      );
+    });
+    assert.equal(
+      container.querySelector(".provider-launch-dialog"),
+      null,
+      "Escape must still close the dialog while launch is in flight",
+    );
+
+    await act(async () =>
+      pendingStart!.reject(new Error("background launch timeout")),
+    );
+    const footer = container.querySelector("footer")!;
+    assert.equal(footer.querySelector('[role="status"]'), null);
+    const footerErrorButton = footer.querySelector<HTMLButtonElement>(
+      '[aria-label="Show Authoring Launch Error Details"]',
+    );
+    assert.ok(footerErrorButton);
+    assert.match(
+      footer.querySelector(".character-editor-error-popover pre")
+        ?.textContent ?? "",
+      /background launch timeout/,
+    );
+    assert.equal(
+      footer.querySelector('[role="alert"]')?.textContent,
+      "Could not open the authoring session.",
+    );
+
+    await act(async () => findButtonByText(footer, "Retry").click());
+    assert.equal(startCalls, 3);
+    await act(async () =>
+      pendingStart!.resolve({
+        session: buildNewSession({
+          taskTitle: "Improve Muse Edited",
+          workspaceLabel: "Authoring",
+          workspacePath: "C:/tmp/authoring",
+          branch: "main",
+          characterId: "char-1",
+          character: "Muse Edited",
+          characterIconPath: "",
+          characterThemeColors: DEFAULT_CHARACTER_THEME,
+          approvalMode: "on-request",
+        }),
+        workspacePath: "C:/tmp/authoring",
+        runId: "authoring-run-3",
+      }),
+    );
+    assert.equal(
+      footer.querySelector(
+        '[aria-label="Show Authoring Launch Error Details"]',
+      ),
+      null,
+    );
+    assert.equal(footer.querySelector('[role="alert"]'), null);
+    assert.equal(
+      footer.querySelector('[role="status"]')?.textContent,
+      "Authoring session started: Improve Muse Edited",
+    );
+  } finally {
+    await editor.cleanup();
   }
 });

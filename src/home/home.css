@@ -2107,10 +2107,11 @@
 }
 
 .launch-dialog {
+  position: relative;
   width: min(1080px, 100%);
   max-height: min(86vh, 980px);
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto;
   overflow: hidden;
   border-color: rgba(203, 213, 225, 0.12);
   background: rgba(21, 26, 35, 0.98);
@@ -2118,12 +2119,36 @@
   box-shadow: 0 24px 54px rgba(0, 0, 0, 0.36);
 }
 
-.launch-dialog.launch-dialog-no-dismiss {
-  grid-template-rows: minmax(0, 1fr) auto;
-}
-
 .launch-dialog.home-launch-dialog {
   width: min(46rem, 100%);
+}
+
+.launch-dialog.provider-launch-dialog {
+  width: min(24rem, 100%);
+}
+
+.launch-dialog.provider-launch-dialog > .launch-panel {
+  padding-block-start: 20px;
+}
+
+.launch-dialog.provider-launch-dialog > .launch-dialog-foot {
+  padding-block-start: 12px;
+}
+
+.launch-dialog.launch-dialog-dismissible > .launch-panel {
+  padding-inline-end: 58px;
+}
+
+.launch-dialog.launch-dialog-dismissible > .surface-close-button {
+  position: absolute;
+  inset-block-start: 14px;
+  inset-inline-end: 14px;
+}
+
+.launch-dialog.provider-launch-dialog.launch-dialog-dismissible
+  > .surface-close-button {
+  inset-block-start: 27px;
+  inset-inline-end: 18px;
 }
 
 .launch-footer {
@@ -2185,23 +2210,6 @@
 
 .launch-footer-actions button[aria-busy="true"] {
   opacity: 1;
-}
-
-.auxiliary-provider-dialog {
-  width: min(560px, 100%);
-}
-
-.launch-dialog .diff-close {
-  width: 34px;
-  min-height: 34px;
-  padding: 0;
-  border: 1px solid rgba(203, 213, 225, 0.12);
-  background: rgba(255, 255, 255, 0.06);
-  color: #e5edf8;
-}
-
-.launch-dialog .diff-close:hover {
-  background: rgba(255, 255, 255, 0.1);
 }
 
 .settings-dialog {

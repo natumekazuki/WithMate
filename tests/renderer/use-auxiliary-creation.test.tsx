@@ -194,6 +194,10 @@ test("Auxiliary dialog keeps Tab and Escape inside while creation controls chang
   const cancel = fixture.document.querySelector<HTMLButtonElement>(
     ".launch-cancel-button",
   )!;
+  const close = fixture.document.querySelector<HTMLButtonElement>(
+    '.surface-close-button[aria-label="Close"]',
+  )!;
+  assert.ok(close, "dialog provides a pressable close control");
   assert.ok(
     fixture.document.activeElement === dialog,
     "disabled start moves focus to the dialog",
@@ -211,20 +215,32 @@ test("Auxiliary dialog keeps Tab and Escape inside while creation controls chang
     });
     assert.equal(event.defaultPrevented, true);
   };
-  for (const shiftKey of [true, false]) {
-    dialog.focus();
-    await press("Tab", shiftKey);
-    assert.ok(
-      fixture.document.activeElement === cancel,
-      "dialog Tab moves to Cancel",
-    );
-    await press("Tab", shiftKey);
-    assert.ok(
-      fixture.document.activeElement === cancel,
-      "Tab wraps within the dialog",
-    );
-  }
-  await act(async () => cancel.click());
+  dialog.focus();
+  await press("Tab", false);
+  assert.ok(
+    fixture.document.activeElement === cancel,
+    "dialog Tab moves to Cancel",
+  );
+  await press("Tab", true);
+  assert.ok(
+    fixture.document.activeElement === close,
+    "Shift+Tab wraps from Cancel to Close",
+  );
+  await press("Tab", false);
+  assert.ok(
+    fixture.document.activeElement === cancel,
+    "Tab wraps from Close back to Cancel",
+  );
+  dialog.focus();
+  await press("Tab", true);
+  assert.ok(
+    fixture.document.activeElement === close,
+    "dialog Shift+Tab moves to Close",
+  );
+  await act(async () => {
+    cancel.focus();
+    cancel.click();
+  });
   assert.equal(cancel.disabled, true);
   assert.ok(
     fixture.document.activeElement === dialog,
@@ -232,21 +248,22 @@ test("Auxiliary dialog keeps Tab and Escape inside while creation controls chang
   );
   await press("Tab", true);
   assert.ok(
-    fixture.document.activeElement === dialog,
-    "Tab keeps focus in the dialog when every control is disabled",
+    fixture.document.activeElement === close,
+    "Tab keeps focus on Close when creation controls are disabled",
   );
   await press("Escape");
   assert.equal(fixture.closes, 1);
   await act(async () => pendingCancel.reject(new Error("Cancel unavailable")));
   assert.equal(cancel.disabled, false);
-  await press("Tab", true);
-  assert.ok(
-    fixture.document.activeElement === cancel,
-    "cancel recovery restores keyboard access",
-  );
+  dialog.focus();
+  await press("Tab", false);
   const details = dialog.querySelector<HTMLButtonElement>(
     '[aria-label="Cancellation Error Details"]',
   )!;
+  assert.ok(
+    fixture.document.activeElement === details,
+    "cancel recovery restores keyboard access to error details",
+  );
   assert.doesNotMatch(dialog.textContent!, /Cancel unavailable/);
   await act(async () => details.click());
   assert.match(

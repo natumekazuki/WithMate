@@ -105,9 +105,9 @@ export function AuxiliaryLaunchProviderDialog({
       dialogRef={dialogRef}
       onKeyDown={handleDialogKeyDown}
       ariaLabel="Start Auxiliary"
-      dialogClassName="auxiliary-create-dialog"
+      dialogClassName="provider-launch-dialog auxiliary-create-dialog"
       dialogTabIndex={-1}
-      showDismissControl={false}
+      showDismissControl
       footer={
         <LaunchDialogFooter
           feedback={
