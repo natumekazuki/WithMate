@@ -9,7 +9,7 @@ import {
 import { DirectoryPathField } from "../launch/directory-path-field.js";
 import type { DirectoryPathValidationState } from "../launch/directory-path-validation.js";
 import {
-  ProviderLaunchField,
+  ProviderLaunchPicker,
   type ProviderLaunchLoadStatus,
 } from "../launch/provider-launch-picker.js";
 import { buildCharacterThemeStyle } from "../ui/theme-utils.js";
@@ -241,8 +241,7 @@ export function HomeLaunchDialog({
         </div>
       </section>
 
-      <ProviderLaunchField
-        fieldId="launch-provider-picker"
+      <ProviderLaunchPicker
         providers={enabledLaunchProviders}
         loadStatus={providerLoadStatus}
         loadError={providerLoadError}

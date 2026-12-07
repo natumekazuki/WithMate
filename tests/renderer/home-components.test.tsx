@@ -1999,7 +1999,7 @@ describe("HomeLaunchDialog", () => {
   // claim = "Homeの新規Sessionダイアログは開始操作とSession Folder選択を識別可能に表示する"
   // oracle = { type = "contract", ref = "docs/design/desktop-ui.md" }
   // fault = "開始ボタンのaccessible nameまたはworkspace選択肢を失いSessionを作成できない"
-  // observable = "開始label、New Session accessible name、Coding Provider label、Session Folder表示"
+  // observable = "開始label、New SessionとProvider選択のaccessible name、Session Folder表示"
   // observation_boundary = "component-behavior"
   // scope = "Home launch dialog entry"
   // lifecycle = "permanent"
@@ -2015,7 +2015,8 @@ describe("HomeLaunchDialog", () => {
       "Start",
     );
     assert.ok(html.includes('aria-label="New Session"'));
-    assert.ok(html.includes("Coding Provider"));
+    assert.match(html, /role="listbox" aria-label="Coding Provider"/);
+    assert.doesNotMatch(html, />Coding Provider</);
     assert.ok(!html.includes("Agent Mode"));
     assert.ok(html.includes("Session Folder"));
   });

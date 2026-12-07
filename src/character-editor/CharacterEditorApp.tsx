@@ -30,7 +30,7 @@ import {
   LaunchDialogShell,
 } from "../launch/launch-dialog-shell.js";
 import {
-  ProviderLaunchField,
+  ProviderLaunchPicker,
   type ProviderLaunchLoadStatus,
 } from "../launch/provider-launch-picker.js";
 import {
@@ -1116,8 +1116,7 @@ export default function CharacterEditorApp() {
               />
             }
           >
-            <ProviderLaunchField
-              fieldId="character-authoring-provider-picker"
+            <ProviderLaunchPicker
               providers={enabledAuthoringProviders}
               loadStatus={authoringProviderLoadStatus}
               loadError={authoringProviderLoadError}

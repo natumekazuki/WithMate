@@ -162,7 +162,6 @@ export function AuxiliaryLaunchProviderDialog({
       }
     >
       <ProviderLaunchPicker
-        id="auxiliary-provider-picker"
         providers={providers}
         selectedProviderId={resolvedSelectedProviderId}
         onSelectProvider={onSelectProvider}
