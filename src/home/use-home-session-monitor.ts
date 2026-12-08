@@ -4,12 +4,14 @@ import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api
 import type { LiveSessionRunStatus } from "../../src-shared/session/live-session-run-status.js";
 import type { HomeSessionSummary } from "../../src-shared/session/session-state.js";
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
+import type { SessionMonitorManagedSubagent } from "../../src-shared/window/withmate-window-types.js";
 import { getWithMateApi } from "../app/renderer-withmate-api.js";
 
 /** Monitor 用に同じ取得で集めた Main の要約と、対応する Auxiliary の要約。 */
 type HomeSessionMonitorSnapshot = {
   entries: HomeSessionSummary[];
   auxiliarySessions: AuxiliarySessionSummary[];
+  managedSubagents: SessionMonitorManagedSubagent[];
 };
 
 /** 現行の間だけページを進め、同じ ID の要約を統合する。カーソルが進まなければ失敗にする。 */
@@ -19,6 +21,7 @@ export async function fetchHomeSessionMonitorSnapshot(
 ): Promise<HomeSessionMonitorSnapshot> {
   const entries = new Map<string, HomeSessionSummary>();
   const auxiliarySessions = new Map<string, AuxiliarySessionSummary>();
+  const managedSubagents = new Map<string, SessionMonitorManagedSubagent>();
   let cursor: string | null = null;
   do {
     const page = await api.listSessionMonitorPage({ cursor, limit: 100 });
@@ -26,6 +29,8 @@ export async function fetchHomeSessionMonitorSnapshot(
     for (const entry of page.entries) entries.set(entry.id, entry);
     for (const entry of page.auxiliarySessions)
       auxiliarySessions.set(entry.id, entry);
+    for (const entry of page.managedSubagents ?? [])
+      managedSubagents.set(entry.summary.id, entry);
     if (!page.hasMore) break;
     if (!page.nextCursor || (cursor !== null && page.nextCursor <= cursor)) {
       throw new Error("Could not advance the Session Monitor page.");
@@ -35,6 +40,7 @@ export async function fetchHomeSessionMonitorSnapshot(
   return {
     entries: [...entries.values()],
     auxiliarySessions: [...auxiliarySessions.values()],
+    managedSubagents: [...managedSubagents.values()],
   };
 }
 
@@ -46,6 +52,7 @@ export function useHomeSessionMonitor(
   const [snapshot, setSnapshot] = useState<HomeSessionMonitorSnapshot>({
     entries: [],
     auxiliarySessions: [],
+    managedSubagents: [],
   });
   const [status, setStatus] = useState<"loading" | "loaded" | "error">(
     "loading",

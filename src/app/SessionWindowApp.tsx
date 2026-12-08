@@ -18,6 +18,7 @@ import type {
 import { supportsSessionSteer } from "../../src-shared/session/runtime-state.js";
 import {
   getAuxiliarySessionIdFromLocation,
+  getManagedSubagentNavigationFromLocation,
   getSessionIdFromLocation,
 } from "./session-location.js";
 import {
@@ -83,6 +84,7 @@ import {
   type MainConversationView,
 } from "../chat/conversation/use-main-conversation-threads.js";
 import { ChatSessionModals } from "../chat/chat-session-modals.js";
+import { readManagedSubagentForView } from "../chat/managed-subagent-switcher.js";
 import { usePastedFileReplacement } from "../chat/use-pasted-file-replacement.js";
 import { useResourceDiscovery } from "../chat/use-resource-discovery.js";
 import {
@@ -495,6 +497,9 @@ export default function AgentSessionWindowApp() {
     api: withmateApi,
     initialSelectedId: initialAuxiliarySessionId,
   });
+  const [managedNavigation, setManagedNavigation] = useState(
+    getManagedSubagentNavigationFromLocation,
+  );
   useEffect(() => {
     if (!withmateApi || !selectedId) {
       return;
@@ -503,6 +508,11 @@ export default function AgentSessionWindowApp() {
       if (payload.parentSessionId !== selectedId) {
         return;
       }
+      if (payload.managedSubagent) {
+        setManagedNavigation(payload);
+        return;
+      }
+      setManagedNavigation(null);
       auxiliaryWorkspace.selectSession(payload.auxiliarySessionId);
     });
   }, [auxiliaryWorkspace.selectSession, selectedId, withmateApi]);
@@ -649,6 +659,54 @@ export default function AgentSessionWindowApp() {
         auxiliaryWorkspace.widthRatio > 0))
       ? managedView.child
       : null;
+  useEffect(() => {
+    const selection = managedNavigation?.managedSubagent;
+    if (!withmateApi || !mainCaller || !selection || !managedNavigation) return;
+    const { caller, childIncarnationId } = selection;
+    const ownerId =
+      caller.kind === "main" ? caller.sessionId : caller.mainSessionId;
+    const ownerIncarnation =
+      caller.kind === "main" ? caller.incarnationId : caller.mainIncarnationId;
+    if (
+      ownerId !== mainCaller.sessionId ||
+      ownerIncarnation !== mainCaller.incarnationId
+    )
+      return;
+    let active = true;
+    void readManagedSubagentForView(
+      withmateApi,
+      caller,
+      managedNavigation.auxiliarySessionId,
+      childIncarnationId,
+    ).then(
+      (child) => {
+        if (!active) return;
+        setManagedNavigation(null);
+        if (!child) return;
+        if (caller.kind === "auxiliary")
+          auxiliaryWorkspace.selectSession(caller.sessionId);
+        if (
+          auxiliaryWorkspace.widthRatio ===
+          (caller.kind === "auxiliary" ? 0 : 1)
+        )
+          auxiliaryWorkspace.setWidthRatio(0.5);
+        setManagedView({ callerKey: conversationPeerKey(caller), child });
+      },
+      () => {
+        if (active) setManagedNavigation(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [
+    withmateApi,
+    mainCaller,
+    managedNavigation,
+    auxiliaryWorkspace.selectSession,
+    auxiliaryWorkspace.widthRatio,
+    auxiliaryWorkspace.setWidthRatio,
+  ]);
   const handleSidePaneChange = useCallback(
     (sidePane: SessionSidePane) => {
       void persistChatLayoutPreference(withmateApi, {

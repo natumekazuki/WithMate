@@ -140,6 +140,18 @@ test("managed Subagent creation and first input share a receipt and preserve the
       (await store.listAuxiliarySessions(main.sessionId)).map(({ id }) => id),
       [auxiliary.id],
     );
+    const monitorChildren = await store.listMonitorManagedSubagents([
+      main.sessionId,
+    ]);
+    assert.deepEqual(
+      new Map(
+        monitorChildren.map(({ summary, caller }) => [summary.id, caller]),
+      ),
+      new Map<string, typeof main | typeof caller>([
+        [result.child.id, caller],
+        [mainChild.child.id, main],
+      ]),
+    );
     assert.deepEqual(
       await store.getManagedSubagentStart(caller, firstRequest),
       result,

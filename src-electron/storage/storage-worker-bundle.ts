@@ -180,6 +180,7 @@ const STORE_METHODS = {
     "startManagedSubagent",
     "getManagedSubagentStart",
     "listManagedSubagents",
+    "listMonitorManagedSubagents",
     "getManagedSubagentCaller",
     "getAuxiliarySessionView",
     "getConversationPage",

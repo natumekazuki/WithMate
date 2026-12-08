@@ -3,10 +3,12 @@ import test from "node:test";
 import { readSessionMonitorPage } from "../../src-electron/session/session-monitor-query.js";
 import {
   buildNewSession,
+  getSessionIncarnationId,
   projectHomeSessionSummary,
 } from "../../src-shared/session/session-state.js";
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import type { LiveSessionRunState } from "../../src-shared/session/runtime-state.js";
+import { buildHomeSessionProjection } from "../../src/home/home-session-projection.js";
 
 const base = buildNewSession({
   taskTitle: "Monitor",
@@ -18,6 +20,102 @@ const base = buildNewSession({
   characterIconPath: "",
   characterThemeColors: { main: "#ffffff", sub: "#222222" },
   approvalMode: "untrusted",
+});
+
+/** Child のライブ状態は親カードの分類を変えるが、親自身の表示状態は変えない。 */
+test("managed children classify their monitored owner without replacing Main or manual Auxiliary state", async () => {
+  const parent = projectHomeSessionSummary({ ...base, id: "retained" });
+  const owner = {
+    kind: "main",
+    sessionId: parent.id,
+    incarnationId: getSessionIncarnationId(parent),
+  } as const;
+  const manual: AuxiliarySessionSummary = {
+    ...base,
+    id: "manual",
+    parentSessionId: parent.id,
+    title: "Manual caller",
+    createdAt: "manual-generation",
+    runState: "idle",
+    displayAfterMessageIndex: null,
+  };
+  const auxiliaryCaller = {
+    kind: "auxiliary",
+    sessionId: manual.id,
+    incarnationId: manual.createdAt,
+    mainSessionId: owner.sessionId,
+    mainIncarnationId: owner.incarnationId,
+  } as const;
+  let pending = false;
+  const deps = {
+    /** 親 Window が閉じても監視対象に残っている状態を再現する。 */
+    listMonitorSessionIds: () => [parent.id],
+    /** 保存上は Idle の Main を返す。 */
+    readSummaries: async () => [parent],
+    /** 手動の呼出元を管理子とは別の一覧に置く。 */
+    readAuxiliarySummaries: async () => [manual],
+    /** 親ページの一括取得と、移動先に使えない古い呼出元の除外を確かめる。 */
+    readManagedSubagents: async (ids: string[]) => {
+      assert.deepEqual(ids, [parent.id]);
+      return [
+        { summary: { ...manual, id: "running" }, caller: owner },
+        { summary: { ...manual, id: "waiting" }, caller: auxiliaryCaller },
+        { summary: { ...manual, id: "done" }, caller: owner },
+        {
+          summary: { ...manual, id: "stale", runState: "running" as const },
+          caller: { ...auxiliaryCaller, incarnationId: "previous-generation" },
+        },
+      ];
+    },
+    /** 停止待ちから入力待ちに置き換え、既存分類の優先順位を比較する。 */
+    getLiveSessionRun: (id: string) =>
+      id === "running" || id === "waiting"
+        ? ({
+            sessionId: id,
+            threadId: "",
+            assistantText: "",
+            steps: [],
+            backgroundTasks: [],
+            usage: null,
+            errorMessage: "",
+            runState: id === "running" ? "running" : "idle",
+            approvalRequest: null,
+            elicitationRequest: null,
+            ...(id === "waiting"
+              ? pending
+                ? { elicitationRequests: [{ id: "request" } as never] }
+                : { cancellationState: "terminating" as const }
+              : {}),
+          } satisfies LiveSessionRunState)
+        : null,
+    /** 未読結果は今回比較する承認・停止待ちとは別の表示。 */
+    hasUnreadResult: () => false,
+  };
+  for (const attention of [false, true]) {
+    pending = attention;
+    const page = await readSessionMonitorPage(deps);
+    assert.deepEqual(
+      page.managedSubagents?.map(({ summary }) => summary.id),
+      ["running", "waiting"],
+    );
+    assert.deepEqual(
+      page.auxiliarySessions.map(({ id }) => id),
+      [manual.id],
+    );
+    const projection = buildHomeSessionProjection(
+      page.entries,
+      [owner.sessionId],
+      "",
+      page.auxiliarySessions,
+      undefined,
+      page.managedSubagents,
+    );
+    assert.equal(projection.monitorEntries.length, 1);
+    assert.equal(projection.runningMonitorEntries.length, attention ? 0 : 1);
+    assert.equal(projection.approvalMonitorEntries.length, attention ? 1 : 0);
+    assert.equal(projection.monitorEntries[0]?.mainState.label, "Idle");
+    assert.equal(projection.nonRunningMonitorEntries.length, 0);
+  }
 });
 
 // @test-value v2

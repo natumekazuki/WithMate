@@ -13,7 +13,10 @@ import {
 } from "react";
 
 import { clampAuxiliaryWidthRatio } from "./use-auxiliary-workspace.js";
-import { ManagedSubagentSwitcher } from "./managed-subagent-switcher.js";
+import {
+  ManagedSubagentSwitcher,
+  readManagedSubagentForView,
+} from "./managed-subagent-switcher.js";
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
@@ -1060,12 +1063,11 @@ export function ChatWindow({
           ...context,
           /** 呼出元と子の世代を照合してから閲覧する列を切り替える。 */
           openManagedChild: async (id: string, incarnationId: string) => {
-            const children = await managedSubagents.api.listAuxiliarySessions(
-              managedSubagents.mainCaller.sessionId,
+            const child = await readManagedSubagentForView(
+              managedSubagents.api,
               context.target,
-            );
-            const child = children.find(
-              (item) => item.id === id && item.createdAt === incarnationId,
+              id,
+              incarnationId,
             );
             if (!child) throw new Error("The Managed Subagent is unavailable.");
             managedSubagents.onSelect(context.target, child);

@@ -94,6 +94,7 @@ import { runSessionMonitorContextMenu } from "./home-session-monitor-feedback.js
 import type {
   SessionMonitorContextMenuPoint,
   SessionMonitorEntryKind,
+  ManagedSubagentWindowSelection,
 } from "../../src-shared/window/withmate-window-types.js";
 import { useHomeSessionMonitor } from "./use-home-session-monitor.js";
 import {
@@ -772,10 +773,13 @@ export default function HomeApp() {
         monitorSnapshot.entries.map(({ id }) => id),
         sessionSearchText,
         monitorSnapshot.auxiliarySessions,
+        undefined,
+        monitorSnapshot.managedSubagents,
       ),
     [
       monitorSnapshot.entries,
       monitorSnapshot.auxiliarySessions,
+      monitorSnapshot.managedSubagents,
       sessionSearchText,
     ],
   );
@@ -1044,10 +1048,17 @@ export default function HomeApp() {
   const openMonitorSession = async (
     sessionId: string,
     auxiliarySessionId?: string,
+    managedSubagent?: ManagedSubagentWindowSelection,
   ) => {
     setSessionMonitorFeedback("");
     try {
-      await openSessionWindow(sessionId, auxiliarySessionId);
+      if (managedSubagent)
+        await getWithMateApi()?.openSession(
+          sessionId,
+          auxiliarySessionId,
+          managedSubagent,
+        );
+      else await openSessionWindow(sessionId, auxiliarySessionId);
     } catch (error) {
       setSessionMonitorFeedback(
         error instanceof Error

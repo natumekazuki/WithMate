@@ -866,6 +866,23 @@
   height: 16px;
 }
 
+.home-page .home-monitor-related-disclosures {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.home-page .home-monitor-related-disclosures .home-monitor-disclosure {
+  grid-template-columns: 16px auto 8px;
+  width: auto;
+}
+
+.home-page .home-monitor-managed-caller {
+  padding: 4px 8px;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
 .home-page .home-monitor-disclosure .home-monitor-status-cluster {
   padding: 0;
 }
@@ -975,6 +992,10 @@
     width: 100%;
     border-left: 0;
     border-top: 1px solid rgba(203, 213, 225, 0.1);
+  }
+
+  .home-page .home-monitor-related-disclosures {
+    justify-content: flex-start;
   }
 }
 

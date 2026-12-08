@@ -265,6 +265,7 @@ export type MainIpcWindowDeps = MainIpcEventWindowDeps &
     openSessionWindow(
       sessionId: string,
       auxiliarySessionId?: string,
+      managedSubagent?: import("../../src-shared/window/withmate-window-types.js").ManagedSubagentWindowSelection,
     ): Promise<void>;
     /** HomeまたはSession Monitorからの要求で、Sessionのメニューを表示する。 */
     showSessionMonitorContextMenu(

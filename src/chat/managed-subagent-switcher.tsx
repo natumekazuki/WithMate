@@ -14,6 +14,21 @@ import {
   SessionSwitcherArrowButton,
 } from "./session-switcher.js";
 
+/** 呼出元の一覧に属する、指定世代の子だけを既存の会話列へ開く。 */
+export async function readManagedSubagentForView(
+  api: WithMateWindowApi,
+  caller: SessionTarget,
+  childId: string,
+  childIncarnationId: string,
+) {
+  const parentId =
+    caller.kind === "main" ? caller.sessionId : caller.mainSessionId;
+  const children = await api.listAuxiliarySessions(parentId, caller);
+  return children.find(
+    (child) => child.id === childId && child.createdAt === childIncarnationId,
+  );
+}
+
 /** 呼出元の列で、同じ一覧から管理下の子を開く・切り替える。 */
 export function ManagedSubagentSwitcher({
   api,

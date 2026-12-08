@@ -341,6 +341,14 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
   api.openSession = async (...args) => {
     windowsOpened.push(args);
   };
+  let openInOwner:
+    | Parameters<WithMateWindowApi["subscribeAuxiliarySessionNavigation"]>[0]
+    | undefined;
+  /** 既存の親 Window が Monitor から受け取る操作を再現する。 */
+  api.subscribeAuxiliarySessionNavigation = (listener) => {
+    openInOwner = listener;
+    return () => {};
+  };
   api.listAuxiliarySessions = async (id, caller) =>
     caller
       ? caller.kind === "auxiliary"
@@ -367,12 +375,30 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
         }
       : original;
   };
+  let pendingApproval = false;
+  const approvals: Parameters<WithMateWindowApi["resolveLiveApproval"]>[] = [];
+  /** 実承認をせず、閲覧先のどの要求へ判断が届いたか記録する。 */
+  api.resolveLiveApproval = async (...args) => {
+    approvals.push(args);
+  };
   api.getLiveSessionRun = async (id) =>
     id === auxChild.id
       ? {
           ...createPendingLiveSessionRunState({ id, threadId: "" }),
           runState: "running",
           sessionTurnId: "42",
+          approvalRequest: pendingApproval
+            ? {
+                requestId: "child-approval",
+                provider: "codex",
+                kind: "shell",
+                title: "Review the command",
+                summary: "Read a fixture",
+                details: "",
+                warning: "",
+                decisionMode: "direct-decision",
+              }
+            : null,
         }
       : null;
   const stops: Parameters<WithMateWindowApi["cancelAuxiliarySessionRun"]>[0][] =
@@ -627,6 +653,56 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     assert.equal(document.querySelector('[aria-label="Back to Caller"]'), null);
     await click(links[1]!);
     assert.match(document.body.textContent!, /Other managed child/);
+    assert.deepEqual(windowsOpened, []);
+    await click(find<HTMLButtonElement>('[aria-label="Back to Caller"]'));
+
+    const caller = {
+      kind: "auxiliary",
+      sessionId: manual.id,
+      incarnationId: manual.createdAt,
+      mainSessionId: main.id,
+      mainIncarnationId: getSessionIncarnationId(main),
+    } as const;
+    /** 同じ保存 ID でも別世代を開かない条件を、IPC 通知を受ける側で確かめる。 */
+    const openFromMonitor = (childIncarnationId: string) =>
+      act(async () => {
+        assert.ok(openInOwner);
+        openInOwner({
+          parentSessionId: main.id,
+          auxiliarySessionId: auxChild.id,
+          managedSubagent: { caller, childIncarnationId },
+        });
+      });
+    await openFromMonitor("old-child-incarnation");
+    assert.equal(document.querySelector('[aria-label="Back to Caller"]'), null);
+    const auxiliary = find(
+      '[aria-label="Auxiliary conversation"]',
+    ).parentElement!;
+    const mainConversation = find('[aria-label="Main conversation"]');
+    pendingApproval = true;
+    await openFromMonitor(auxChild.createdAt);
+    assert.equal(find('[aria-label="Main conversation"]'), mainConversation);
+    assert.equal(
+      find(".managed-subagent-controls .session-switcher-label", auxiliary)
+        .textContent,
+      auxChild.title,
+    );
+    const allow = [
+      ...document.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Allow Once");
+    assert.ok(allow);
+    await click(allow);
+    assert.deepEqual(
+      approvals.map(([sessionId, requestId]) => [sessionId, requestId]),
+      [[auxChild.id, "child-approval"]],
+    );
+    await click(
+      find<HTMLButtonElement>(".session-action-dock-cancel-slot button"),
+    );
+    assert.equal(stops.at(-1)?.sessionId, auxChild.id);
+    await click(
+      find<HTMLButtonElement>('[aria-label="Back to Caller"]', auxiliary),
+    );
     assert.deepEqual(windowsOpened, []);
   } finally {
     await act(async () => root.unmount());
