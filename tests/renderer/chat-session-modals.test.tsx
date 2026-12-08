@@ -106,9 +106,14 @@ test("Auxiliary dialog focuses inside on open and restores its trigger across pr
       `${scenario}: no dedicated close-only header row`,
     );
     const closeButton = dialog.querySelector<HTMLButtonElement>(
-      '.launch-footer-actions .launch-close-button[aria-label="Close"]',
+      '.launch-footer-feedback .launch-close-button[aria-label="Close"]',
     )!;
     assert.ok(closeButton, `${scenario}: pressable footer close icon exists`);
+    assert.equal(
+      dialog.querySelector(".launch-footer-actions .launch-close-button"),
+      null,
+      `${scenario}: close button stays separated from Start/Cancel`,
+    );
     assert.equal(
       closeButton.textContent?.trim(),
       "",
@@ -119,9 +124,7 @@ test("Auxiliary dialog focuses inside on open and restores its trigger across pr
         ? dialog.querySelector(".start-session-button")
         : scenario === "preparing"
           ? dialog.querySelector(".launch-cancel-button")
-          : scenario === "error"
-            ? dialog.querySelector(".error-details-trigger")
-            : closeButton;
+          : closeButton;
     assert.ok(
       document.activeElement === expectedFocus,
       `${scenario}: initial focus stays inside`,
@@ -130,15 +133,15 @@ test("Auxiliary dialog focuses inside on open and restores its trigger across pr
     const firstFocusable =
       scenario === "ready"
         ? dialog.querySelector<HTMLElement>("[role=option]")!
-        : scenario === "error"
-          ? dialog.querySelector<HTMLElement>(".error-details-trigger")!
-          : closeButton;
+        : closeButton;
     const lastFocusable =
       scenario === "ready"
         ? dialog.querySelector<HTMLElement>(".start-session-button")!
         : scenario === "preparing"
           ? dialog.querySelector<HTMLElement>(".launch-cancel-button")!
-          : closeButton;
+          : scenario === "error"
+            ? dialog.querySelector<HTMLElement>(".error-details-trigger")!
+            : closeButton;
     lastFocusable.focus();
     const forwardTab = new dom.window.KeyboardEvent("keydown", {
       key: "Tab",

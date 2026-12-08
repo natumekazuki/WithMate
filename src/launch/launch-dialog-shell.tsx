@@ -58,8 +58,7 @@ export function LaunchDialogFooter({
     : "Start";
   return (
     <div className="launch-footer">
-      <div className="launch-footer-feedback">{feedback}</div>
-      <div className="launch-footer-actions">
+      <div className="launch-footer-feedback">
         {onClose ? (
           <button
             className="drawer-toggle compact secondary launch-close-button"
@@ -82,6 +81,9 @@ export function LaunchDialogFooter({
             </svg>
           </button>
         ) : null}
+        {feedback}
+      </div>
+      <div className="launch-footer-actions">
         {onCancel ? (
           <button
             ref={cancelButtonRef}

@@ -1954,10 +1954,15 @@ test("CharacterEditorApp は起動失敗の診断を起動ダイアログ詳細�
     assert.ok(launchDialog);
     assert.equal(launchDialog.querySelector(".launch-dialog-head"), null);
     const closeButton = launchDialog.querySelector<HTMLButtonElement>(
-      '.launch-footer-actions .launch-close-button[aria-label="Close"]',
+      '.launch-footer-feedback .launch-close-button[aria-label="Close"]',
     );
     assert.ok(closeButton);
     assert.equal(closeButton.textContent?.trim(), "");
+    assert.equal(
+      launchDialog.querySelector(".launch-footer-actions .launch-close-button"),
+      null,
+      "Close button must stay separated from Start in the footer",
+    );
     assert.equal(
       launchDialog.querySelector(
         '[aria-label="Authoring Launch Error Details"]',

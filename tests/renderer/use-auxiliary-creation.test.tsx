@@ -195,7 +195,7 @@ test("Auxiliary dialog keeps Tab and Escape inside while creation controls chang
     ".launch-cancel-button",
   )!;
   const close = fixture.document.querySelector<HTMLButtonElement>(
-    '.launch-footer-actions .launch-close-button[aria-label="Close"]',
+    '.launch-footer-feedback .launch-close-button[aria-label="Close"]',
   )!;
   assert.ok(close, "dialog provides a pressable footer close icon");
   assert.ok(
@@ -256,14 +256,14 @@ test("Auxiliary dialog keeps Tab and Escape inside while creation controls chang
   await act(async () => pendingCancel.reject(new Error("Cancel unavailable")));
   assert.equal(cancel.disabled, false);
   dialog.focus();
-  await press("Tab", false);
+  await press("Tab", true);
+  assert.ok(
+    fixture.document.activeElement === cancel,
+    "cancel recovery restores keyboard access",
+  );
   const details = dialog.querySelector<HTMLButtonElement>(
     '[aria-label="Cancellation Error Details"]',
   )!;
-  assert.ok(
-    fixture.document.activeElement === details,
-    "cancel recovery restores keyboard access to error details",
-  );
   assert.doesNotMatch(dialog.textContent!, /Cancel unavailable/);
   await act(async () => details.click());
   assert.match(

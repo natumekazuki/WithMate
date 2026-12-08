@@ -2180,7 +2180,7 @@
   min-block-size: 44px;
 }
 
-.launch-dialog .launch-footer-actions .launch-close-button {
+.launch-dialog .launch-footer .launch-close-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2195,9 +2195,7 @@
   box-shadow: none;
 }
 
-.launch-dialog
-  .launch-footer-actions
-  .launch-close-button:hover:not(:disabled) {
+.launch-dialog .launch-footer .launch-close-button:hover:not(:disabled) {
   background: rgba(255, 255, 255, 0.12);
 }
 
