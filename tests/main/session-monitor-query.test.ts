@@ -96,6 +96,7 @@ test("managed children classify their monitored owner without replacing Main or 
                     summary: "Read notes",
                     details: "",
                     warning: "",
+                    decisionMode: "direct-decision",
                   }
                 : null,
             elicitationRequest: null,
