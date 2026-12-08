@@ -150,7 +150,6 @@ export type AuxiliarySessionSummary = Omit<
   cancellationState?: "requested" | "terminating";
   approvalPending?: boolean;
   hasUnreadResult?: boolean;
-  initialRequestExcerpt?: string;
 };
 
 /** 識別情報と作成時刻を維持する型の部分更新を適用し、更新時刻を設定する。 */

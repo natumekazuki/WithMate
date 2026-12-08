@@ -3782,13 +3782,16 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     owner,
                     "Managed Subagent list",
                   );
-                  return children.map((child) => ({
-                    ...child,
-                    approvalPending:
-                      projectLiveSessionRunStatus(
-                        getLiveSessionRun(child.id) ?? null,
-                      )?.approvalPending ?? false,
-                  }));
+                  return children.map((child) => {
+                    const status = projectLiveSessionRunStatus(
+                      getLiveSessionRun(child.id) ?? null,
+                    );
+                    return {
+                      ...child,
+                      cancellationState: status?.cancellationState,
+                      approvalPending: status?.approvalPending ?? false,
+                    };
+                  });
                 },
                 /** 複数の親 Session を指定して Auxiliary の表示用概要をまとめて取得する。 */
                 listAuxiliarySessionSummaries: (parentSessionIds) =>

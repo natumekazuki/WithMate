@@ -978,7 +978,8 @@
   }
 }
 
-.home-page .home-monitor-status-icon {
+:is(.home-page, .managed-subagent-switcher, .managed-subagent-results)
+  .home-monitor-status-icon {
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -986,22 +987,25 @@
   color: #cbd5e1;
 }
 
-.home-page .home-monitor-status-icon-mark {
+:is(.home-page, .managed-subagent-switcher, .managed-subagent-results)
+  .home-monitor-status-icon-mark {
   display: inline-block;
   width: 10px;
   height: 10px;
   flex: 0 0 auto;
 }
 
-.home-page .home-monitor-status-icon.running {
+:is(.home-page, .managed-subagent-switcher) .home-monitor-status-icon.running {
   color: #79d4df;
 }
 
-.home-page .home-monitor-status-icon.approval {
+:is(.home-page, .managed-subagent-switcher) .home-monitor-status-icon.approval {
   color: #f5cf75;
 }
 
-.home-page .home-monitor-status-icon.approval .home-monitor-status-icon-mark {
+:is(.home-page, .managed-subagent-switcher)
+  .home-monitor-status-icon.approval
+  .home-monitor-status-icon-mark {
   display: inline-grid;
   place-items: center;
   border: 1.5px solid currentColor;
@@ -1011,37 +1015,46 @@
   line-height: 1;
 }
 
-.home-page
+:is(.home-page, .managed-subagent-switcher)
   .home-monitor-status-icon.approval
   .home-monitor-status-icon-mark::before {
   content: "!";
 }
 
-.home-page .home-monitor-status-icon.running .home-monitor-status-icon-mark {
+:is(.home-page, .managed-subagent-switcher)
+  .home-monitor-status-icon.running
+  .home-monitor-status-icon-mark {
   background: currentColor;
   clip-path: polygon(18% 0, 94% 50%, 18% 100%);
 }
 
 @media (forced-colors: active) {
-  .home-page .home-monitor-status-icon.running .home-monitor-status-icon-mark {
+  :is(.home-page, .managed-subagent-switcher)
+    .home-monitor-status-icon.running
+    .home-monitor-status-icon-mark {
     background: CanvasText;
   }
 }
 
-.home-page .home-monitor-status-icon.error {
+:is(.home-page, .managed-subagent-switcher, .managed-subagent-results)
+  .home-monitor-status-icon.error {
   color: #ff9b8e;
 }
 
-.home-page .home-monitor-status-icon.error .home-monitor-status-icon-mark {
+:is(.home-page, .managed-subagent-switcher, .managed-subagent-results)
+  .home-monitor-status-icon.error
+  .home-monitor-status-icon-mark {
   background: currentColor;
   clip-path: polygon(50% 0, 100% 100%, 0 100%);
 }
 
-.home-page .home-monitor-status-icon.neutral {
+:is(.home-page, .managed-subagent-switcher) .home-monitor-status-icon.neutral {
   color: #aab6c8;
 }
 
-.home-page .home-monitor-status-icon.neutral .home-monitor-status-icon-mark {
+:is(.home-page, .managed-subagent-switcher)
+  .home-monitor-status-icon.neutral
+  .home-monitor-status-icon-mark {
   border: 1.5px solid currentColor;
   border-radius: 50%;
 }

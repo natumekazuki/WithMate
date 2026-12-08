@@ -3,10 +3,28 @@ import type {
   SessionSteerOrigin,
   SessionTurnQueueOrigin,
 } from "./session-turn-queue.js";
+import type { SessionTarget } from "./session-target.js";
 
 /** 保存入力と Provider 向け本文に共通する返却の先頭行。 */
 export const MANAGED_SUBAGENT_RESULT_PREFIX =
   "WithMate managed Subagent results (not a user request):\n";
+
+/** 保存済み呼出元による送信を、初回依頼と追加指示の両方で識別する。 */
+export function isManagedSubagentCallFrom(
+  origin: SessionTurnQueueOrigin | SessionSteerOrigin | null | undefined,
+  caller: SessionTarget | null | undefined,
+): boolean {
+  return (
+    !!caller &&
+    origin?.kind === "session" &&
+    origin.operation === "send" &&
+    origin.actorKind === caller.kind &&
+    origin.actorSessionId === caller.sessionId &&
+    origin.actorIncarnationId === caller.incarnationId &&
+    (caller.kind === "main" ||
+      origin.actorMainSessionId === caller.mainSessionId)
+  );
+}
 
 const result = z.object({
   childSessionId: z.string(),
