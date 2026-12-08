@@ -45,22 +45,39 @@ test("subagent return displays the source and result for each child without link
     <ManagedSubagentResultContent origin={origin} results={results} />,
   );
   const { document } = new JSDOM(html).window;
-  assert.deepEqual(
-    Array.from(
-      document.querySelectorAll(".managed-subagent-results > div"),
-      (row) => [
-        row.querySelector(".related-session-route")?.textContent,
-        row.querySelector("p")?.textContent ?? null,
-      ],
-    ),
-    [
-      ["FromLemon", "Finished the check."],
-      ["FromMintFailed", "Partial result."],
-      ["FromBasilStopped", null],
-    ],
-  );
+  const rows = document.querySelectorAll(".managed-subagent-results > div");
+  const expected = [
+    ["Lemon", "Finished the check.", []],
+    ["Mint", "Partial result.", ["Failed"]],
+    ["Basil", null, ["Stopped"]],
+  ] as const;
+  assert.equal(rows.length, expected.length);
+  for (const [index, [title, response, statusNames]] of expected.entries()) {
+    const row = rows[index]!;
+    const route = row.querySelector(".related-session-route");
+    assert.ok(route);
+    assert.equal(
+      route.querySelector(".related-session-title")?.textContent,
+      title,
+    );
+    assert.equal(
+      route.querySelector(".related-session-direction")?.textContent,
+      "←",
+    );
+    assert.equal(
+      route.querySelector(".visually-hidden")?.textContent?.trim(),
+      "Subagent Delivery From",
+    );
+    assert.deepEqual(
+      Array.from(route.querySelectorAll('[role="img"]'), (icon) =>
+        icon.getAttribute("aria-label"),
+      ),
+      statusNames,
+    );
+    assert.equal(row.querySelector("p")?.textContent ?? null, response);
+  }
   assert.equal(document.querySelector("button, a"), null);
-  assert.doesNotMatch(document.body.textContent ?? "", /internal-|antigravity/);
+  assert.doesNotMatch(html, /internal-|antigravity/);
   assert.equal(readManagedSubagentResults(text, undefined), null);
 });
 
