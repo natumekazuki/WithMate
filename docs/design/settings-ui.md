@@ -69,8 +69,6 @@
 
 ## Model Management
 
-各 `Coding Agent Providers` の `Allow Orchestration` は、既存の `app_settings.coding_provider_settings_json` に `orchestrationAllowed` として保存する。`Enabled` およびモデルの有効状態とは独立し、新規・未設定のProviderではAntigravityを含めて既定でON。OFFでもProvider自体は無効にならず、本人のStandalone／Auxiliary会話に使える。OFFのProviderでは新しい統括Roleを選択できないが。既存のSession・Role・履歴はそのまま残る。
-
 `Coding Agent Providers`の各providerに`Models`入口を置き、同じSettings Windowの本文を共通の管理画面へ切り替える。検索とModel単位のcheckboxは4 provider共通とし、OpenCodeだけnativeサービスごとのcheckboxと配下のModel一覧を持つ。サービスOFFは個別設定を上書きせず、サービスONで元の個別設定へ戻る。
 
 OpenCodeの接続先は、名前とModel件数を示す開閉buttonで配下一覧を折りたたむ。初期状態は閉とし、有効化checkboxは別の操作として配置する。開閉だけでは有効設定、draftのdirty状態、保存値を変更しない。検索中は一致する接続先を展開し、手動で閉じることもできる。検索語を変えると一致結果を再展開し、検索を解除すると通常時の開閉状態へ戻す。開閉状態は画面内だけで保持し、永続化しない。
