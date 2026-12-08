@@ -486,7 +486,15 @@ export class MainSessionTurnQueueFacade {
           "The original queue acceptance input is unavailable; query its receipt instead.",
         );
       if (
-        !isDeepStrictEqual(previous.accepted.request, request) ||
+        !isDeepStrictEqual(
+          {
+            ...previous.accepted.request,
+            executionOptions: captureSessionExecutionOptions(
+              previous.accepted.request.executionOptions,
+            ),
+          },
+          request,
+        ) ||
         !isDeepStrictEqual(previous.accepted.origin, acceptedOrigin)
       )
         throw new SessionTurnQueuePreflightRejectedError(

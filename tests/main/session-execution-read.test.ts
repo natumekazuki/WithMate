@@ -2440,11 +2440,12 @@ test("execution settings retain the captured selection through queued and saved 
       },
       target = { kind: "main" as const, ...owner };
     const options = captureSessionExecutionOptions(saved);
+    const capturedOptions = { ...options, withMateReviewerExplicit: true };
     const receipt = queue.enqueue(owner, {
       request: {
         userMessage: "instruction",
         clientRequestId: randomUUID(),
-        executionOptions: options,
+        executionOptions: capturedOptions,
       },
       attachments: [],
       provider: saved.provider,
@@ -2469,7 +2470,11 @@ test("execution settings retain the captured selection through queued and saved 
           request: { target, ...reference },
         }),
       );
-    const expected = { source: "input", provider: saved.provider, ...options };
+    const expected = {
+      source: "input",
+      provider: saved.provider,
+      ...capturedOptions,
+    };
     assert.deepEqual(
       get({ receiptId: receipt.id }).executionSettings,
       expected,

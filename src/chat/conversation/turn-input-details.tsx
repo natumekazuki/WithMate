@@ -29,6 +29,7 @@ import { LoadingIndicator } from "../../ui/loading-indicator.js";
 import { CharacterAvatar } from "../../ui/ui-utils.js";
 import { MessageRichText } from "../../ui/markdown/MessageRichText.js";
 import { approvalModeLabel } from "../../../src-shared/settings/approval-mode.js";
+import { codexReviewerOptions } from "../../../src-shared/settings/codex-reviewer.js";
 import { reasoningEffortLabel } from "../../../src-shared/settings/model-catalog.js";
 import { getSandboxOptionsForProvider } from "../../../src-shared/settings/provider-runtime-options.js";
 import { codexSandboxModeOptions } from "../../../src-shared/settings/codex-sandbox-mode.js";
@@ -141,6 +142,12 @@ function ExecutionSettings({
       ["reviewer", settings.codexReviewer],
       ["speed", settings.codexSpeed],
     );
+  else if (settings.withMateReviewerExplicit)
+    rows.push([
+      "reviewer",
+      codexReviewerOptions.find(({ value }) => value === settings.codexReviewer)
+        ?.label ?? settings.codexReviewer,
+    ]);
   if (
     settings.provider === "copilot" &&
     settings.model === "auto" &&

@@ -4540,7 +4540,7 @@ describe("SessionRuntimeService", () => {
   // impact = "入力が別作業へ適用されるか受理済み会話を失う"
   // distinction = "adapter単体testではruntime排他とterminal保存の競合を検出しない"
   // @end-test-value
-  /** Steer の送達待ちでも審査根拠を取得でき、確定した追加入力を同じ Turn の終端保存に残す。 */
+  /** Steer 配送後に元の Turn が終了しても、確定した追加入力を履歴に残す。 */
   it("Antigravity Steer retains delivered input through turn completion", async () => {
     let stored = createSession({
       threadId: "thread-existing",

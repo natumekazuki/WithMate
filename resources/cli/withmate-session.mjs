@@ -6881,7 +6881,8 @@ var executionSettings = object({
 	providerSandboxMode: _enum(CODEX_SANDBOX_MODE_VALUES).optional(),
 	codexReviewer: string().nullable(),
 	codexSpeed: string().nullable(),
-	customAgentName: string().nullable()
+	customAgentName: string().nullable(),
+	withMateReviewerExplicit: literal(true).optional()
 });
 /** 公開の実行読取の成功応答を操作別に検証する。受付・実行の状態と保存済みの入力、出力、操作詳細を区別する。 */
 var executionOperationResultSchemas = {

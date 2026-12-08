@@ -346,6 +346,7 @@ const executionSettings = z.object({
   codexReviewer: z.string().nullable(),
   codexSpeed: z.string().nullable(),
   customAgentName: z.string().nullable(),
+  withMateReviewerExplicit: z.literal(true).optional(),
 });
 /** 公開の実行読取の成功応答を操作別に検証する。受付・実行の状態と保存済みの入力、出力、操作詳細を区別する。 */
 export const executionOperationResultSchemas = {

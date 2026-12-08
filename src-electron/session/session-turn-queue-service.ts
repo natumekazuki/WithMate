@@ -19,7 +19,6 @@ export type SessionTurnQueueDispatchResult = {
   reason?: string;
 };
 
-/** 停止が対象実行に適用される際に処理を引き継ぐコールバック。 */
 /** 送出後の実行を止め、適用できたか返す。適用した場合にだけ指定処理を呼べる。 */
 type CancelDispatchedRun = () => boolean;
 /** 先に予約したキュー受付と、あとから開始するランタイムの停止処理を関連付ける。 */
@@ -40,7 +39,6 @@ type NormalTurnClaim = {
 /** キューの正本と、通常実行・追加入力、それぞれの受付や回復を投影するための依存。 */
 export type SessionTurnQueueServiceDeps = {
   store: SessionTurnQueueStore;
-  /** キューから送る追加入力の保存状態が変わる間だけ、審査根拠を失効させる。 */
   /** Session に実行中または終了待ちの処理が残っているかを確かめる。 */
   isRunInFlight(sessionId: string): boolean | Promise<boolean>;
   /** 処理終了の保存後も、実行側で解放されていない起点 Turn の ID を取得する。 */

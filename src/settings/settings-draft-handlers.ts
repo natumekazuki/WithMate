@@ -65,7 +65,6 @@ export function buildSettingsDraftHandlers({
   };
 
   return {
-    /** モデルと深度の選択を置き換える。null は自動レビューの無効化を表す。 */
     /** 新しく開始する Turn の全体固定設定を切り替える。 */
     onChangeForceTurnAutoRunAndFullAccess: (forceTurnAutoRunAndFullAccess) => {
       updateSettingsDraft((current) => ({

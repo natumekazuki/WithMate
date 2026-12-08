@@ -416,9 +416,20 @@ test("Coordination配送準備はexact宛先へ共通preflightだけを実施す
 /** GUIで受付内容を編集した後も元の入力と実actorで照合でき、失効しても既存受付を失わないことを確かめる。 */
 test("Session送信は編集後も受付原文と実actorで同じreceiptへ収束する", async () => {
   const f = fixture();
+  const input = {
+    target: {
+      kind: "main" as const,
+      sessionId: f.session.id,
+      incarnationId: f.session.incarnationId,
+    },
+    requestId,
+    message: f.input.userMessage,
+    model: f.session.model,
+  };
   const origin = {
     kind: "session" as const,
     operation: "send" as const,
+    actorKind: "main" as const,
     actorSessionId: "parent",
     actorIncarnationId: "parent-incarnation",
     actorTurnId: "10",
@@ -431,37 +442,57 @@ test("Session送信は編集後も受付原文と実actorで同じreceiptへ収�
     if (!valid) throw new Error("Actor binding expired");
   };
   try {
-    const accepted = await f.facade.enqueueSessionTurn(
-      f.session.id,
-      f.input,
+    const accepted = await f.facade.enqueueSessionMessage(
+      input,
       origin,
       assertActor,
     );
     accepted.captured.request.userMessage = "GUI edited";
-    const retried = await f.facade.enqueueSessionTurn(
-      f.session.id,
-      f.input,
+    assert.ok(accepted.accepted);
+    const savedOptions = {
+      ...accepted.accepted.request.executionOptions,
+      withMateReviewerExplicit: true,
+    };
+    accepted.accepted.request.executionOptions = savedOptions;
+    const retried = await f.facade.enqueueSessionMessage(
+      input,
       origin,
       assertActor,
     );
     assert.equal(retried.id, accepted.id);
+    assert.deepEqual(retried.accepted?.request.executionOptions, savedOptions);
     assert.equal(retried.captured.request.userMessage, "GUI edited");
     assert.equal(
       retried.accepted?.request.userMessage,
       f.input.userMessage.trim(),
     );
     await assert.rejects(
-      f.facade.enqueueSessionTurn(
-        f.session.id,
-        f.input,
+      f.facade.enqueueSessionMessage(
+        input,
         { ...origin, actorSessionId: "another" },
+        assertActor,
+      ),
+      /different input or actor/,
+    );
+    await assert.rejects(
+      f.facade.enqueueSessionMessage(
+        { ...input, message: "Different" },
+        origin,
+        assertActor,
+      ),
+      /different input or actor/,
+    );
+    await assert.rejects(
+      f.facade.enqueueSessionMessage(
+        { ...input, model: "different-model" },
+        origin,
         assertActor,
       ),
       /different input or actor/,
     );
     valid = false;
     await assert.rejects(
-      f.facade.enqueueSessionTurn(f.session.id, f.input, origin, assertActor),
+      f.facade.enqueueSessionMessage(input, origin, assertActor),
       /binding expired/,
     );
     assert.equal(f.rows.length, 1);

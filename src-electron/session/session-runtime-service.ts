@@ -253,7 +253,7 @@ export type SessionRuntimeServiceDeps = {
   setLiveSessionRun(sessionId: string, state: LiveSessionRunState | null): void;
   /** 途中応答・承認などを含む、Session の最新ライブ投影を取得する。 */
   getLiveSessionRun(sessionId: string): LiveSessionRunState | null;
-  /** Provider の承認要求に対し、取消や仲介レビューを含む経路で判断を待つ。 */
+  /** 実行中の Turn に承認要求をひも付け、判断を待つ間も取消を受け付ける。 */
   waitForApprovalDecision(
     sessionId: string,
     request: LiveApprovalRequest,
@@ -261,7 +261,6 @@ export type SessionRuntimeServiceDeps = {
     onDecisionSource?: ApprovalDecisionSourceObserver,
     turn?: LiveRequestTurn,
   ): Promise<LiveApprovalDecision> | LiveApprovalDecision;
-  /** 追加入力の保存と、Provider 承認要求の根拠の取得に同じ境界を使う。 */
   /** Provider が求めた追加入力への回答を、要求の取消シグナルとともに待つ。 */
   waitForElicitationResponse(
     sessionId: string,
@@ -1361,18 +1360,15 @@ export class SessionRuntimeService {
         );
       this.dispatchedSessionInputs.add(sessionId);
       const notice = readCoordinationNotification(captured);
-      /** 保存中だけ審査根拠を失効させ、配送条件の確認や保存後の再照会は含めない。 */
-      const save = () =>
-        append(
-          notice
-            ? coordinationNotificationText(notice)
-            : captured.request.userMessage,
-          receipt,
-          collectedInputQueueId(turnId),
-          captured.request.replyTo,
-          { unreleasedSourceTurnIds },
-        );
-      await save();
+      await append(
+        notice
+          ? coordinationNotificationText(notice)
+          : captured.request.userMessage,
+        receipt,
+        collectedInputQueueId(turnId),
+        captured.request.replyTo,
+        { unreleasedSourceTurnIds },
+      );
     });
     this.pendingSessionInputs.set(sessionId, operation);
     /** 保存処理が終わった時点で、追加入力・停止の待機状態を解除する。 */
@@ -1575,19 +1571,15 @@ export class SessionRuntimeService {
           throw new Error("Durable Session input storage is unavailable.");
         this.dispatchedSessionInputs.add(sessionId);
         let inputSeq: number | undefined;
-        /** 保存中だけ審査の根拠を無効にし、プロバイダーの応答は境界の外で待つ。 */
-        const persistInput = <T>(save: () => Promise<T>) => save();
         try {
           if (direct)
-            inputSeq = await persistInput(() =>
-              direct.begin(
-                request.userMessage.trim(),
-                request.expectedTurnId,
-                preview.attachments,
-                parent?.origin,
-                questionRequestId,
-                replyTo,
-              ),
+            inputSeq = await direct.begin(
+              request.userMessage.trim(),
+              request.expectedTurnId,
+              preview.attachments,
+              parent?.origin,
+              questionRequestId,
+              replyTo,
             );
           if (parent) parent.messageSeq = inputSeq ?? null;
           if (parent) {
@@ -1647,15 +1639,13 @@ export class SessionRuntimeService {
               "The selected turn ended before input could be saved.",
             );
           if (direct && inputSeq !== undefined)
-            await persistInput(() => direct.settle(inputSeq!, "confirmed"));
+            await direct.settle(inputSeq, "confirmed");
           else
-            await persistInput(() =>
-              appendInput(
-                queued ? request.userMessage : request.userMessage.trim(),
-                queued,
-                request.expectedTurnId,
-                replyTo,
-              ),
+            await appendInput(
+              queued ? request.userMessage : request.userMessage.trim(),
+              queued,
+              request.expectedTurnId,
+              replyTo,
             );
           return result;
         } catch (error) {
@@ -1666,9 +1656,7 @@ export class SessionRuntimeService {
           // キューから明示的に Steer した入力は別 Turn に振り替えない。
           if (parent && notSent) parent.dispatched = false;
           if (direct && inputSeq !== undefined)
-            await persistInput(() =>
-              direct.settle(inputSeq!, notSent ? "not-sent" : "unknown"),
-            );
+            await direct.settle(inputSeq, notSent ? "not-sent" : "unknown");
           if (automaticCoordination && notSent)
             throw preflightError(
               error instanceof Error

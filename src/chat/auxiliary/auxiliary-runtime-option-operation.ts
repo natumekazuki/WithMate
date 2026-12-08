@@ -190,7 +190,7 @@ export async function runAuxiliaryCodexSpeedChangeOperation(input: {
   );
 }
 
-/** レビュー担当を変更する。WithMate 自動レビュー対応プロバイダーでは要求時承認の場合だけ明示選択として反映する。 */
+/** Auxiliary に保存するネイティブの承認判断者を更新する。 */
 export async function runAuxiliaryCodexReviewerChangeOperation(input: {
   codexReviewer: CodexReviewer;
   updateActiveAuxiliarySession: UpdateActiveAuxiliarySession;
