@@ -577,6 +577,7 @@ const sentInstructionCard = z.union([
     .omit({ text: true, coordination: true })
     .extend({
       coordination: coordinationDisplay.pick({ id: true }).optional(),
+      managedCall: z.literal(true).optional(),
     }),
   executionOperationResultSchemas.list_sent_steers.shape.items.element.omit({
     text: true,
@@ -599,6 +600,7 @@ export const executionWindowResultSchemas = {
   read_turn_input_display: z.object({
     ...ok,
     origin: z.union([origin, steerOrigin]).nullable(),
+    managedCall: z.literal(true).optional(),
     retrySource: description.shape.retrySource,
     retryInputUnchanged: z.boolean().nullable(),
     senderTheme: z.object({ main: z.string(), sub: z.string() }).nullable(),

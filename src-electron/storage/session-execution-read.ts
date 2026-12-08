@@ -41,6 +41,8 @@ import { readSandboxSelection } from "./provider-sandbox-selection.js";
 import { ensureV6Schema } from "./database-schema-v6.js";
 import { openAppDatabase } from "./sqlite-connection.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
+import { readManagedSubagentCaller } from "../auxiliary/managed-subagent-caller.js";
+import { isManagedSubagentCallFrom } from "../../src-shared/session/managed-subagent-delivery.js";
 import { conversationPeerKey } from "../../src-shared/session/conversation-threads.js";
 import {
   listSentInstructionCards,
@@ -515,6 +517,16 @@ function readTurnInputDisplay(
   return {
     ok: true,
     origin,
+    ...(!mainTarget &&
+    !coordinationInput &&
+    origin?.targetSessionId === target.sessionId &&
+    origin.targetIncarnationId === target.incarnationId &&
+    isManagedSubagentCallFrom(
+      origin,
+      readManagedSubagentCaller(db, target.sessionId),
+    )
+      ? { managedCall: true as const }
+      : {}),
     senderTheme: senderTheme(
       db,
       projectRetryInputAuthor(themeOrigin, retrySource, retryInputUnchanged),

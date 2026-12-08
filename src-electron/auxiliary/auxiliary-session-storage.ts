@@ -520,37 +520,17 @@ export class AuxiliarySessionStorage {
     return this.withDb((db) => {
       const rows = db
         .prepare(
-          `SELECT ${AUXILIARY_SUMMARY_COLUMNS},
-            (SELECT json_extract(q.accepted_json, '$.request.userMessage')
-             FROM session_turn_queue_v6 q
-             WHERE q.auxiliary_session_id = a.id AND q.incarnation_id = a.created_at
-               AND q.request_id = m.request_id) AS initial_request
+          `SELECT ${AUXILIARY_SUMMARY_COLUMNS}
           FROM managed_subagent_callers m JOIN auxiliary_sessions a ON a.id = m.child_session_id
           WHERE m.caller_json = ?
           ORDER BY a.updated_at DESC, a.id DESC`,
         )
         .all(
           JSON.stringify(sessionTargetSchema.parse(caller)),
-        ) as (AuxiliarySessionSummaryRow & {
-        initial_request: string | null;
-      })[];
-      const children = rows.flatMap((row) => {
-        const child = parseAuxiliarySessionSummaryRow(row);
-        return child ? [{ child, initialRequest: row.initial_request }] : [];
-      });
-      const counts = new Map<string, number>();
-      for (const { child } of children)
-        counts.set(child.title, (counts.get(child.title) ?? 0) + 1);
-      return children.map(({ child, initialRequest }) => {
-        if ((counts.get(child.title) ?? 0) < 2 || !initialRequest) return child;
-        const text = initialRequest.trim().replace(/\s+/g, " ");
-        const chars = Array.from(text);
-        return {
-          ...child,
-          initialRequestExcerpt:
-            chars.length > 80 ? `${chars.slice(0, 80).join("")}…` : text,
-        };
-      });
+        ) as AuxiliarySessionSummaryRow[];
+      return rows
+        .map(parseAuxiliarySessionSummaryRow)
+        .filter((child): child is AuxiliarySessionSummary => child !== null);
     });
   }
 

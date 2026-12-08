@@ -322,7 +322,12 @@ export function SessionTurnQueueRow(
         >
           <div className="message-card-content">
             {isSessionOrigin && !read.managedResults ? (
-              <SessionOriginRoute origin={origin} onError={read.setReadError} />
+              <SessionOriginRoute
+                origin={origin}
+                onError={read.setReadError}
+                context={props.inputReadContext}
+                managedCall={read.managedCall}
+              />
             ) : null}
             {props.receipt.captured.request.replyTo &&
             props.inputReadContext ? (
@@ -336,6 +341,8 @@ export function SessionTurnQueueRow(
                 <ManagedSubagentResultContent
                   origin={origin}
                   results={read.managedResults}
+                  context={props.inputReadContext}
+                  onError={read.setReadError}
                   resolveImageSource={props.resolveImageSource}
                   markdownImageContext={props.markdownImageContext}
                   markdownLinkFileContext={props.markdownImageContext}

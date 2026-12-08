@@ -180,7 +180,7 @@ export type ChatWindowProps = Omit<
     api: WithMateWindowApi;
     mainCaller: SessionTarget;
     auxiliaryCaller: SessionTarget | null;
-    callerId?: string;
+    callerKey?: string;
     child: AuxiliarySessionSummary | null;
     /** 子を選択するか呼出元へ戻る。 */
     onSelect(
@@ -1028,12 +1028,21 @@ export function ChatWindow({
   ) : null;
   const viewingMainChild = Boolean(
     managedChild &&
-    managedSubagents?.callerId === managedSubagents?.mainCaller.sessionId,
+    managedSubagents &&
+    managedSubagents.callerKey ===
+      conversationPeerKey(managedSubagents.mainCaller),
   );
   const viewingAuxiliaryChild = Boolean(
     managedChild &&
-    managedSubagents?.callerId === managedSubagents?.auxiliaryCaller?.sessionId,
+    managedSubagents?.auxiliaryCaller &&
+    managedSubagents.callerKey ===
+      conversationPeerKey(managedSubagents.auxiliaryCaller),
   );
+  const managedCaller = viewingMainChild
+    ? managedSubagents?.mainCaller
+    : viewingAuxiliaryChild
+      ? managedSubagents?.auxiliaryCaller
+      : null;
   const [childDetails, setChildDetails] = useState<
     | import("../../src-shared/auxiliary/auxiliary-session-state.js").AuxiliarySession
     | null
@@ -1044,36 +1053,27 @@ export function ChatWindow({
   } | null>(null);
   const [childReadRevision, retryChildRead] = useState(0);
   const managedApi = managedSubagents?.api;
-  /** 自列の管理下の子だけを、その列の詳細として開く。 */
+  /** 保存された呼出元の一覧に属する子だけを、同じ列の詳細として開く。 */
   const withManagedRecipient = (context?: TurnInputReadContext) =>
     context && managedSubagents
       ? {
           ...context,
-          /** 通常の送信先は従来の Session への遷移に任せる。 */
-          openManagedRecipient: async (target: SessionTarget) => {
-            if (
-              target.kind !== "auxiliary" ||
-              target.mainSessionId !== managedSubagents.mainCaller.sessionId ||
-              target.mainIncarnationId !==
-                managedSubagents.mainCaller.incarnationId
-            )
-              return false;
+          /** 呼出元と子の世代を照合してから閲覧する列を切り替える。 */
+          openManagedChild: async (id: string, incarnationId: string) => {
             const children = await managedSubagents.api.listAuxiliarySessions(
-              target.mainSessionId,
+              managedSubagents.mainCaller.sessionId,
               context.target,
             );
             const child = children.find(
-              (item) =>
-                item.id === target.sessionId &&
-                item.createdAt === target.incarnationId,
+              (item) => item.id === id && item.createdAt === incarnationId,
             );
-            if (!child) return false;
+            if (!child) throw new Error("The Managed Subagent is unavailable.");
             managedSubagents.onSelect(context.target, child);
-            return true;
           },
         }
       : context;
   const childId = managedChild?.id;
+  const childIncarnation = managedChild?.createdAt;
   useEffect(() => {
     if (!managedApi || !childId) return;
     let active = true;
@@ -1086,7 +1086,8 @@ export function ChatWindow({
         .getAuxiliarySession(childId)
         .then((session) => {
           if (active && revision === read) {
-            if (session) setChildDetails(session);
+            if (session?.createdAt === childIncarnation)
+              setChildDetails(session);
             else
               setChildReadError({
                 id: childId,
@@ -1108,7 +1109,7 @@ export function ChatWindow({
       active = false;
       unsubscribe();
     };
-  }, [managedApi, childId, childReadRevision]);
+  }, [managedApi, childId, childIncarnation, childReadRevision]);
   const managedColumnApi = useMemo(
     () =>
       managedApi && {
@@ -1133,9 +1134,9 @@ export function ChatWindow({
     childReadError?.id === childId ? (childReadError?.message ?? "") : "";
   const managedChildColumn = useMemo(
     () =>
-      managedChild && managedSubagents ? (
+      managedChild && managedSubagents && managedCaller ? (
         <ConversationMessageColumn
-          key={managedChild.id}
+          key={JSON.stringify([managedChild.id, managedChild.createdAt])}
           session={{
             id: managedChild.id,
             incarnationId: managedChild.createdAt,
@@ -1184,6 +1185,10 @@ export function ChatWindow({
                 mainIncarnationId: managedSubagents.mainCaller.incarnationId,
               },
               readOnly: true,
+              managedCaller,
+              /** 送信先は保ったまま、この子を開いた列だけ元へ戻す。 */
+              returnToManagedCaller: () =>
+                managedSubagents.onSelect(managedCaller, null),
             },
             turnSubmissions: undefined,
             conversationPaging:
@@ -1201,6 +1206,8 @@ export function ChatWindow({
     [
       managedChild,
       managedSubagents?.mainCaller,
+      managedSubagents?.onSelect,
+      managedCaller,
       detail,
       detailError,
       isConversationVisible,
@@ -1526,7 +1533,7 @@ export function ChatWindow({
                   ) : null}
                   {managedSubagents ? (
                     <ManagedSubagentSwitcher
-                      key={managedSubagents.mainCaller.sessionId}
+                      key={conversationPeerKey(managedSubagents.mainCaller)}
                       api={managedSubagents.api}
                       caller={managedSubagents.mainCaller}
                       child={viewingMainChild ? managedSubagents.child : null}
@@ -1674,7 +1681,7 @@ export function ChatWindow({
               ) : null}
               {managedSubagents?.auxiliaryCaller ? (
                 <ManagedSubagentSwitcher
-                  key={managedSubagents.auxiliaryCaller.sessionId}
+                  key={conversationPeerKey(managedSubagents.auxiliaryCaller)}
                   api={managedSubagents.api}
                   caller={managedSubagents.auxiliaryCaller}
                   child={viewingAuxiliaryChild ? managedSubagents.child : null}
