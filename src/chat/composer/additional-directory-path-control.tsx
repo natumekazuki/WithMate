@@ -139,7 +139,6 @@ export function AdditionalDirectoryPathControl({
           ariaLabel="Add Directory By Path"
           className="launch-modal additional-directory-path-modal"
           dialogClassName="additional-directory-path-dialog"
-          showDismissControl={false}
           footer={
             <>
               <button

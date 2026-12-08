@@ -128,7 +128,6 @@ export function HomeLaunchDialog({
       dialogRef={dialogRef}
       onKeyDown={handleDialogKeyDown}
       ariaLabel="New Session"
-      showDismissControl={false}
       closeOnBackdropClick={false}
       dialogClassName="home-launch-dialog"
       footer={

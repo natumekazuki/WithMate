@@ -1157,7 +1157,6 @@ export function HomeSettingsContent({
           dialogRef={dialogRef}
           onKeyDown={handleDialogKeyDown}
           onClose={cancelClose}
-          showDismissControl={false}
           closeOnBackdropClick={false}
           footer={
             <>

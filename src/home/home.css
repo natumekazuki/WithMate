@@ -1965,6 +1965,7 @@
 .choice-card:focus-visible,
 .composer-path-match:focus-visible,
 .diff-close:focus-visible,
+.launch-close-button:focus-visible,
 .launch-cancel-button:focus-visible,
 .start-session-button:focus-visible,
 .restore-session-windows-button:focus-visible,
@@ -2107,7 +2108,6 @@
 }
 
 .launch-dialog {
-  position: relative;
   width: min(1080px, 100%);
   max-height: min(86vh, 980px);
   display: grid;
@@ -2124,7 +2124,7 @@
 }
 
 .launch-dialog.provider-launch-dialog {
-  width: min(24rem, 100%);
+  width: min(22rem, 100%);
 }
 
 .launch-dialog.provider-launch-dialog > .launch-panel {
@@ -2133,22 +2133,6 @@
 
 .launch-dialog.provider-launch-dialog > .launch-dialog-foot {
   padding-block-start: 12px;
-}
-
-.launch-dialog.launch-dialog-dismissible > .launch-panel {
-  padding-inline-end: 58px;
-}
-
-.launch-dialog.launch-dialog-dismissible > .surface-close-button {
-  position: absolute;
-  inset-block-start: 14px;
-  inset-inline-end: 14px;
-}
-
-.launch-dialog.provider-launch-dialog.launch-dialog-dismissible
-  > .surface-close-button {
-  inset-block-start: 27px;
-  inset-inline-end: 18px;
 }
 
 .launch-footer {
@@ -2194,6 +2178,27 @@
 .launch-footer-actions .start-session-button {
   min-inline-size: 6.5rem;
   min-block-size: 44px;
+}
+
+.launch-dialog .launch-footer-actions .launch-close-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 44px;
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  padding: 0;
+  border: 1px solid rgba(203, 213, 225, 0.14);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: inherit;
+  box-shadow: none;
+}
+
+.launch-dialog
+  .launch-footer-actions
+  .launch-close-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .launch-footer-actions .launch-cancel-button {

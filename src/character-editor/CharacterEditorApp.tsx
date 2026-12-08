@@ -1137,7 +1137,6 @@ export default function CharacterEditorApp() {
                 ? "Confirm discard of new character"
                 : "Confirm discard of unsaved changes"
             }
-            showDismissControl={false}
             dialogClassName="character-editor-close-dialog"
             footer={
               <div className="character-editor-close-dialog-actions">
@@ -1177,7 +1176,6 @@ export default function CharacterEditorApp() {
             ariaLabel="Character authoring provider"
             dialogClassName="provider-launch-dialog"
             dialogTabIndex={-1}
-            showDismissControl
             footer={
               <LaunchDialogFooter
                 feedback={
@@ -1203,6 +1201,7 @@ export default function CharacterEditorApp() {
                   authoringProviderBlocked
                 }
                 startButtonBusy={authoringStarting}
+                onClose={closeAuthoringLauncher}
                 onStart={startAuthoringSession}
                 startButtonRef={authoringStartButtonRef}
               />

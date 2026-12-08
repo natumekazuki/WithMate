@@ -51,14 +51,15 @@ export function AuxiliaryLaunchProviderDialog({
   onStart,
 }: AuxiliaryLaunchProviderDialogProps) {
   const startButtonRef = useRef<HTMLButtonElement | null>(null);
-  const { dialogRef, handleDialogKeyDown } = useDialogA11y<HTMLElement>({
-    open,
-    onClose,
-    initialFocusRef: startButtonRef,
-  });
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
   const creationBusy = creationInFlight || cancelling;
   const showCancelCreation =
     !!onCancelCreation && (canCancelCreation || cancelling);
+  const { dialogRef, handleDialogKeyDown } = useDialogA11y<HTMLElement>({
+    open,
+    onClose,
+    initialFocusRef: showCancelCreation ? cancelButtonRef : startButtonRef,
+  });
 
   useEffect(() => {
     if (!open) return;
@@ -107,7 +108,6 @@ export function AuxiliaryLaunchProviderDialog({
       ariaLabel="Start Auxiliary"
       dialogClassName="provider-launch-dialog auxiliary-create-dialog"
       dialogTabIndex={-1}
-      showDismissControl
       footer={
         <LaunchDialogFooter
           feedback={
@@ -155,7 +155,9 @@ export function AuxiliaryLaunchProviderDialog({
           onStart={
             providerLoadFailed ? (onRetryProviderLoad ?? onStart) : onStart
           }
+          onClose={onClose}
           onCancel={onCancelCreation}
+          cancelButtonRef={cancelButtonRef}
           cancelButtonHidden={!showCancelCreation}
           cancelButtonBusy={cancelling}
         />

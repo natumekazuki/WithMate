@@ -1953,9 +1953,11 @@ test("CharacterEditorApp は起動失敗の診断を起動ダイアログ詳細�
     );
     assert.ok(launchDialog);
     assert.equal(launchDialog.querySelector(".launch-dialog-head"), null);
-    assert.ok(
-      launchDialog.querySelector('.surface-close-button[aria-label="Close"]'),
+    const closeButton = launchDialog.querySelector<HTMLButtonElement>(
+      '.launch-footer-actions .launch-close-button[aria-label="Close"]',
     );
+    assert.ok(closeButton);
+    assert.equal(closeButton.textContent?.trim(), "");
     assert.equal(
       launchDialog.querySelector(
         '[aria-label="Authoring Launch Error Details"]',

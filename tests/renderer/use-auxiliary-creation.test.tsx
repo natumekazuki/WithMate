@@ -195,9 +195,9 @@ test("Auxiliary dialog keeps Tab and Escape inside while creation controls chang
     ".launch-cancel-button",
   )!;
   const close = fixture.document.querySelector<HTMLButtonElement>(
-    '.surface-close-button[aria-label="Close"]',
+    '.launch-footer-actions .launch-close-button[aria-label="Close"]',
   )!;
-  assert.ok(close, "dialog provides a pressable close control");
+  assert.ok(close, "dialog provides a pressable footer close icon");
   assert.ok(
     fixture.document.activeElement === dialog,
     "disabled start moves focus to the dialog",
@@ -216,26 +216,26 @@ test("Auxiliary dialog keeps Tab and Escape inside while creation controls chang
     assert.equal(event.defaultPrevented, true);
   };
   dialog.focus();
-  await press("Tab", false);
+  await press("Tab", true);
   assert.ok(
     fixture.document.activeElement === cancel,
-    "dialog Tab moves to Cancel",
+    "dialog Shift+Tab moves to Cancel",
+  );
+  await press("Tab", false);
+  assert.ok(
+    fixture.document.activeElement === close,
+    "Tab wraps from Cancel to Close",
   );
   await press("Tab", true);
   assert.ok(
-    fixture.document.activeElement === close,
-    "Shift+Tab wraps from Cancel to Close",
-  );
-  await press("Tab", false);
-  assert.ok(
     fixture.document.activeElement === cancel,
-    "Tab wraps from Close back to Cancel",
+    "Shift+Tab wraps from Close back to Cancel",
   );
   dialog.focus();
-  await press("Tab", true);
+  await press("Tab", false);
   assert.ok(
     fixture.document.activeElement === close,
-    "dialog Shift+Tab moves to Close",
+    "dialog Tab moves to Close",
   );
   await act(async () => {
     cancel.focus();
