@@ -154,7 +154,6 @@ export function KeyboardShortcutsDialog({
       dialogRef={dialogRef}
       onKeyDown={handleDialogKeyDown}
       ariaLabel="Keyboard shortcuts"
-      showDismissControl={false}
       dialogClassName="settings-keyboard-shortcuts-dialog"
     >
       <div className="settings-keyboard-shortcuts-content">

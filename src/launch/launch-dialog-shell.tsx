@@ -15,7 +15,6 @@ type LaunchDialogShellProps = {
   ariaLabel?: string;
   /** ダイアログ名に使う、画面上の見出しの ID。 */
   ariaLabelledBy?: string;
-  showDismissControl?: boolean;
   closeOnBackdropClick?: boolean;
   className?: string;
   dialogClassName?: string;
@@ -24,7 +23,7 @@ type LaunchDialogShellProps = {
   footer?: ReactNode;
 };
 
-/** 起動の状態と、開始・取消の操作を受け取る。 */
+/** 起動の状態と、閉じる・開始・取消の操作を受け取る。 */
 type LaunchDialogFooterProps = {
   feedback?: ReactNode;
   retry?: boolean;
@@ -32,7 +31,9 @@ type LaunchDialogFooterProps = {
   startButtonBusy?: boolean;
   onStart: () => void;
   startButtonRef?: RefObject<HTMLButtonElement | null>;
+  onClose?: () => void;
   onCancel?: () => void;
+  cancelButtonRef?: RefObject<HTMLButtonElement | null>;
   cancelButtonHidden?: boolean;
   cancelButtonBusy?: boolean;
 };
@@ -45,7 +46,9 @@ export function LaunchDialogFooter({
   startButtonBusy = false,
   onStart,
   startButtonRef,
+  onClose,
   onCancel,
+  cancelButtonRef,
   cancelButtonHidden = false,
   cancelButtonBusy = false,
 }: LaunchDialogFooterProps) {
@@ -55,10 +58,35 @@ export function LaunchDialogFooter({
     : "Start";
   return (
     <div className="launch-footer">
-      <div className="launch-footer-feedback">{feedback}</div>
+      <div className="launch-footer-feedback">
+        {onClose ? (
+          <button
+            className="drawer-toggle compact secondary launch-close-button"
+            type="button"
+            aria-label="Close"
+            title="Close"
+            onClick={onClose}
+          >
+            <svg
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M6 6 18 18M18 6 6 18" />
+            </svg>
+          </button>
+        ) : null}
+        {feedback}
+      </div>
       <div className="launch-footer-actions">
         {onCancel ? (
           <button
+            ref={cancelButtonRef}
             className="drawer-toggle compact secondary launch-cancel-button"
             type="button"
             disabled={cancelButtonHidden || cancelButtonBusy}
@@ -124,7 +152,6 @@ export function LaunchDialogShell({
   onKeyDown,
   ariaLabel,
   ariaLabelledBy,
-  showDismissControl = true,
   closeOnBackdropClick = true,
   className = "launch-modal",
   dialogClassName,
@@ -132,12 +159,7 @@ export function LaunchDialogShell({
   children,
   footer,
 }: LaunchDialogShellProps) {
-  const dialogClassNameValue = [
-    "launch-dialog",
-    "panel",
-    dialogClassName ?? "",
-    showDismissControl ? "" : "launch-dialog-no-dismiss",
-  ]
+  const dialogClassNameValue = ["launch-dialog", "panel", dialogClassName ?? ""]
     .filter(Boolean)
     .join(" ");
 
@@ -157,20 +179,6 @@ export function LaunchDialogShell({
         onClick={(event) => event.stopPropagation()}
         onKeyDown={onKeyDown}
       >
-        {showDismissControl ? (
-          <div className="launch-dialog-head minimal">
-            <button
-              className="diff-close"
-              type="button"
-              aria-label="Close"
-              title="Close"
-              onClick={onClose}
-            >
-              <span aria-hidden="true">×</span>
-            </button>
-          </div>
-        ) : null}
-
         <div className="launch-panel minimal">{children}</div>
 
         <div className="launch-dialog-foot minimal">{footer}</div>

@@ -28,7 +28,6 @@ function PastedFileReplacementDialog({
       dialogRef={dialogRef}
       onKeyDown={handleDialogKeyDown}
       onClose={() => onResolve("cancel")}
-      showDismissControl={false}
       footer={
         <>
           <button
