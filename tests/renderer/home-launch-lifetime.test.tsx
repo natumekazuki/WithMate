@@ -143,6 +143,7 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
     listSessionMonitorPage: async () => ({
       entries: [],
       auxiliarySessions: [],
+      managedSubagents: [],
       hasMore: false,
       nextCursor: null,
     }),

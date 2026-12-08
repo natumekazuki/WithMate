@@ -531,8 +531,11 @@ export class AuxiliarySessionStorage {
     });
   }
 
-  /** Monitor の親ページを単位に、現世代の親に属する管理子を一括取得する。 */
-  listMonitorManagedSubagents(parentSessionIds: readonly string[]) {
+  /** 保存がライブ状態より遅れても、Monitor の候補に管理子を残す。 */
+  listMonitorManagedSubagents(
+    parentSessionIds: readonly string[],
+    liveRunIds: readonly string[],
+  ) {
     if (!parentSessionIds.length) return [];
     return this.withDb((db) => {
       const placeholders = parentSessionIds.map(() => "?").join(", ");
@@ -546,9 +549,13 @@ export class AuxiliarySessionStorage {
             WHEN 'auxiliary' THEN json_extract(m.caller_json, '$.mainIncarnationId')
           END
         WHERE a.parent_session_id IN (${placeholders})
+          AND (a.run_state = 'running' OR a.id IN (SELECT value FROM json_each(?)))
         ORDER BY a.updated_at DESC, a.id DESC`,
         )
-        .all(...parentSessionIds) as (AuxiliarySessionSummaryRow & {
+        .all(
+          ...parentSessionIds,
+          JSON.stringify(liveRunIds),
+        ) as (AuxiliarySessionSummaryRow & {
         caller_json: string;
       })[];
       return rows.flatMap((row) => {

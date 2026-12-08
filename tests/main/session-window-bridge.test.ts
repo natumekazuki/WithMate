@@ -111,13 +111,12 @@ it("queue準備中のAuxiliary取消はquit中止後のcloseでも親を監視�
       /** 実行中・取消中・承認待ちの通知から、監視すべき親を保持する。 */
       broadcastLiveSessionRun: (id, state) => {
         const status = projectLiveSessionRunStatus(state);
-        if (
+        bridge.updateSessionMonitorRun(
+          id,
+          parents.get(id) ?? id,
           status?.runState === "running" ||
-          status?.cancellationState ||
-          status?.approvalPending
-        ) {
-          bridge.retainSessionForMonitor(parents.get(id) ?? id);
-        }
+            Boolean(status?.cancellationState || status?.approvalPending),
+        );
       },
     });
     const observability = new SessionObservabilityService({
@@ -232,6 +231,8 @@ it("queue準備中のAuxiliary取消はquit中止後のcloseでも親を監視�
         /** 親が監視対象に含まれる場合だけ所属 Auxiliary のサマリーを返す。 */
         readAuxiliarySummaries: async (ids) =>
           ids.includes(parent.id) ? [auxiliary] : [],
+        /** 手動 Auxiliary だけで親の保持を調べる。 */
+        readManagedSubagents: async () => [],
         /** Monitor に重ねる実際の実行状態を観測サービスから取得する。 */
         getLiveSessionRun: (id) => observability.getLiveSessionRun(id),
       });
@@ -253,6 +254,7 @@ it("queue準備中のAuxiliary取消はquit中止後のcloseでも親を監視�
       assert.equal(confirmations, 1);
       assert.deepEqual(bridge.listOpenSessionWindowIds(), []);
       assert.deepEqual(bridge.listMonitorSessionIds(), [parent.id]);
+      assert.deepEqual(bridge.listActiveMonitorRunIds(), [auxiliary.id]);
       assert.equal(runtime.isRunInFlight(auxiliary.id), true);
       const canceling = await readMonitor();
       assert.deepEqual(
@@ -268,6 +270,7 @@ it("queue準備中のAuxiliary取消はquit中止後のcloseでも親を監視�
       await canceled;
       await runtime.waitForPendingRuns();
       assert.equal(runtime.isRunInFlight(auxiliary.id), false);
+      assert.deepEqual(bridge.listActiveMonitorRunIds(), []);
       assert.equal(parents.size, 0);
       const stopped = await readMonitor();
       assert.deepEqual(

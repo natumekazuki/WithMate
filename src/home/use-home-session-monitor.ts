@@ -29,7 +29,7 @@ export async function fetchHomeSessionMonitorSnapshot(
     for (const entry of page.entries) entries.set(entry.id, entry);
     for (const entry of page.auxiliarySessions)
       auxiliarySessions.set(entry.id, entry);
-    for (const entry of page.managedSubagents ?? [])
+    for (const entry of page.managedSubagents)
       managedSubagents.set(entry.summary.id, entry);
     if (!page.hasMore) break;
     if (!page.nextCursor || (cursor !== null && page.nextCursor <= cursor)) {

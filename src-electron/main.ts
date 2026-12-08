@@ -3574,6 +3574,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                           "Monitor managed Subagents",
                         ).storageWorker!.stores.auxiliary.listMonitorManagedSubagents(
                           sessionIds,
+                          requireSessionWindowBridge().listActiveMonitorRunIds(),
                         ),
                       getLiveSessionRun,
                       hasUnreadResult,

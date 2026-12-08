@@ -203,6 +203,8 @@ test("Main thread projection and Monitor share terminal unread state while recen
         readSummaries: async () => [a, b, c].map(projectHomeSessionSummary),
         /** Main の候補だけを比較するため Auxiliary の概要は返さない。 */ readAuxiliarySummaries:
           async () => [],
+        /** この比較には管理子を含めない。 */
+        readManagedSubagents: async () => [],
         /** 実行中の状態ではなく保存済み結果だけを検証する。 */ getLiveSessionRun:
           () => null,
       });

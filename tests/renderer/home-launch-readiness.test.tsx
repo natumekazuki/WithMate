@@ -147,6 +147,7 @@ test("Startは取得状態と選択に追従し、取得状態更新は設定済
     listSessionMonitorPage: async () => ({
       entries: [],
       auxiliarySessions: [],
+      managedSubagents: [],
       hasMore: false,
       nextCursor: null,
     }),

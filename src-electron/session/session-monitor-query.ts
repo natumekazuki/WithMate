@@ -20,8 +20,8 @@ export async function readSessionMonitorPage(
     readAuxiliarySummaries(
       sessionIds: string[],
     ): Promise<AuxiliarySessionSummary[]>;
-    /** 現世代の親に属する管理子と、その保存済み呼出元を取得する。 */
-    readManagedSubagents?(
+    /** 現世代の親に属する候補と、その保存済み呼出元を取得する。 */
+    readManagedSubagents(
       sessionIds: string[],
     ): Promise<SessionMonitorManagedSubagent[]>;
     /** 指定 Session の実行状態を取得し、ライブ表示に使えるものがなければ null を返す。 */
@@ -38,7 +38,7 @@ export async function readSessionMonitorPage(
   const [summaries, auxiliaries, managed] = await Promise.all([
     deps.readSummaries(page.sessionIds),
     deps.readAuxiliarySummaries(page.sessionIds),
-    deps.readManagedSubagents?.(page.sessionIds) ?? [],
+    deps.readManagedSubagents(page.sessionIds),
   ]);
   /** 保存済み要約を変えず、停止状態・承認待ち・未読の表示情報を追加する。 */
   const withLiveStatus = <T extends { id: string }>(
@@ -83,7 +83,7 @@ export async function readSessionMonitorPage(
   return {
     entries: summaries.map((summary) => withLiveStatus(summary)),
     auxiliarySessions: auxiliaries.map((summary) => withLiveStatus(summary)),
-    ...(deps.readManagedSubagents ? { managedSubagents } : {}),
+    managedSubagents,
     nextCursor: page.nextCursor,
     hasMore: page.hasMore,
   };

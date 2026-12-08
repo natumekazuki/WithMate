@@ -33,7 +33,7 @@ export type SessionMonitorPageRequest = OpenSessionWindowIdsPageRequest;
 export type SessionMonitorPageResult = {
   entries: HomeSessionSummary[];
   auxiliarySessions: AuxiliarySessionSummary[];
-  managedSubagents?: SessionMonitorManagedSubagent[];
+  managedSubagents: SessionMonitorManagedSubagent[];
   nextCursor: string | null;
   hasMore: boolean;
 };

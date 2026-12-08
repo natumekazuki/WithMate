@@ -210,6 +210,11 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     ];
   }
 
+  /** 現在の実行・承認／入力待ち・取消を保持する Session の識別子だけ返す。 */
+  listActiveMonitorRunIds(): string[] {
+    return [...this.activeMonitorRunIds];
+  }
+
   /** Session を監視に残し、閉鎖手続き中に開始した実行も見失わないようにする。 */
   retainSessionForMonitor(sessionId: string): void {
     this.retainedMonitorSessionIds.add(sessionId);

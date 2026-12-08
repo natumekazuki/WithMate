@@ -60,16 +60,23 @@ test("managed children classify their monitored owner without replacing Main or 
       return [
         { summary: { ...manual, id: "running" }, caller: owner },
         { summary: { ...manual, id: "waiting" }, caller: auxiliaryCaller },
-        { summary: { ...manual, id: "done" }, caller: owner },
+        {
+          summary: {
+            ...manual,
+            id: "finished-during-query",
+            runState: "running" as const,
+          },
+          caller: owner,
+        },
         {
           summary: { ...manual, id: "stale", runState: "running" as const },
           caller: { ...auxiliaryCaller, incarnationId: "previous-generation" },
         },
       ];
     },
-    /** 停止待ちから入力待ちに置き換え、既存分類の優先順位を比較する。 */
+    /** 停止待ちから承認待ちに置き換え、既存分類の優先順位を比較する。 */
     getLiveSessionRun: (id: string) =>
-      id === "running" || id === "waiting"
+      id === "running" || id === "waiting" || id === "finished-during-query"
         ? ({
             sessionId: id,
             threadId: "",
@@ -79,12 +86,21 @@ test("managed children classify their monitored owner without replacing Main or 
             usage: null,
             errorMessage: "",
             runState: id === "running" ? "running" : "idle",
-            approvalRequest: null,
+            approvalRequest:
+              id === "waiting" && pending
+                ? {
+                    requestId: "approval",
+                    provider: "codex",
+                    kind: "shell",
+                    title: "Review a command",
+                    summary: "Read notes",
+                    details: "",
+                    warning: "",
+                  }
+                : null,
             elicitationRequest: null,
-            ...(id === "waiting"
-              ? pending
-                ? { elicitationRequests: [{ id: "request" } as never] }
-                : { cancellationState: "terminating" as const }
+            ...(id === "waiting" && !pending
+              ? { cancellationState: "terminating" as const }
               : {}),
           } satisfies LiveSessionRunState)
         : null,
@@ -95,8 +111,13 @@ test("managed children classify their monitored owner without replacing Main or 
     pending = attention;
     const page = await readSessionMonitorPage(deps);
     assert.deepEqual(
-      page.managedSubagents?.map(({ summary }) => summary.id),
+      page.managedSubagents.map(({ summary }) => summary.id),
       ["running", "waiting"],
+    );
+    assert.equal(page.managedSubagents[1]?.summary.approvalPending, attention);
+    assert.equal(
+      page.managedSubagents[1]?.summary.cancellationState,
+      attention ? undefined : "terminating",
     );
     assert.deepEqual(
       page.auxiliarySessions.map(({ id }) => id),
@@ -161,6 +182,8 @@ test("監視対象をbounded pageで取得し閉じた親のMain/Auxiliary状態
     /** 保持Sessionのページにだけ、その子Auxiliaryを含める。 */
     readAuxiliarySummaries: async (sessionIds: string[]) =>
       sessionIds.includes("retained") ? [auxiliary] : [],
+    /** このページ境界の検証には管理子を含めない。 */
+    readManagedSubagents: async () => [],
     /** 親の質問待ちと子の終了処理を別々に表し、終了処理の消滅も再照会で観測できるようにする。 */
     getLiveSessionRun: (id: string): LiveSessionRunState | null => ({
       sessionId: id,
