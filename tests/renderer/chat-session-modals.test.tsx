@@ -58,6 +58,7 @@ test("Auxiliary dialog focuses inside on open and restores its trigger across pr
     "ready",
     "preparing",
   ] as const) {
+    let cancelCalls = 0;
     /** 指定シナリオの Provider 状態で実ダイアログを開き、閉じたら非表示に戻る起動元のボタンを用意する。 */
     function Harness() {
       const [open, setOpen] = React.useState(false);
@@ -78,7 +79,9 @@ test("Auxiliary dialog focuses inside on open and restores its trigger across pr
             feedback=""
             creationInFlight={scenario === "preparing"}
             canCancelCreation={scenario === "preparing"}
-            onCancelCreation={() => {}}
+            onCancelCreation={() => {
+              cancelCalls += 1;
+            }}
             onClose={() => setOpen(false)}
             onSelectProvider={() => {}}
             onStart={() => {}}
@@ -97,38 +100,82 @@ test("Auxiliary dialog focuses inside on open and restores its trigger across pr
     const dialog = document.querySelector<HTMLElement>(
       ".auxiliary-create-dialog",
     )!;
+    assert.equal(
+      dialog.querySelector(".launch-dialog-head"),
+      null,
+      `${scenario}: no dedicated close-only header row`,
+    );
+    const closeButton = dialog.querySelector<HTMLButtonElement>(
+      '.launch-footer-feedback .launch-close-button[aria-label="Close"]',
+    )!;
+    assert.ok(closeButton, `${scenario}: pressable footer close icon exists`);
+    assert.equal(
+      dialog.querySelector(".launch-footer-actions .launch-close-button"),
+      null,
+      `${scenario}: close button stays separated from Start/Cancel`,
+    );
+    assert.equal(
+      closeButton.textContent?.trim(),
+      "",
+      `${scenario}: close button is icon-only`,
+    );
     const expectedFocus =
       scenario === "ready"
         ? dialog.querySelector(".start-session-button")
         : scenario === "preparing"
           ? dialog.querySelector(".launch-cancel-button")
-          : scenario === "error"
-            ? dialog.querySelector(".error-details-trigger")
-            : dialog;
+          : closeButton;
     assert.ok(
       document.activeElement === expectedFocus,
       `${scenario}: initial focus stays inside`,
     );
-    for (const shiftKey of [false, true]) {
-      const event = new dom.window.KeyboardEvent("keydown", {
-        key: "Tab",
-        shiftKey,
-        bubbles: true,
-        cancelable: true,
-      });
-      await act(async () => {
-        document.activeElement!.dispatchEvent(event);
-      });
-      assert.equal(event.defaultPrevented, true, `${scenario}: Tab is trapped`);
-      const expectedTabFocus =
-        scenario === "ready" && !shiftKey
-          ? dialog.querySelector("[role=option]")
-          : expectedFocus;
-      assert.ok(
-        document.activeElement === expectedTabFocus,
-        `${scenario}: Tab stays on an available dialog target`,
-      );
-    }
+
+    const firstFocusable =
+      scenario === "ready"
+        ? dialog.querySelector<HTMLElement>("[role=option]")!
+        : closeButton;
+    const lastFocusable =
+      scenario === "ready"
+        ? dialog.querySelector<HTMLElement>(".start-session-button")!
+        : scenario === "preparing"
+          ? dialog.querySelector<HTMLElement>(".launch-cancel-button")!
+          : scenario === "error"
+            ? dialog.querySelector<HTMLElement>(".error-details-trigger")!
+            : closeButton;
+    lastFocusable.focus();
+    const forwardTab = new dom.window.KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: false,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      lastFocusable.dispatchEvent(forwardTab);
+    });
+    assert.equal(forwardTab.defaultPrevented, true, `${scenario}: Tab wraps`);
+    assert.ok(
+      document.activeElement === firstFocusable,
+      `${scenario}: Tab wraps from last target to first target`,
+    );
+
+    const backwardTab = new dom.window.KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      firstFocusable.dispatchEvent(backwardTab);
+    });
+    assert.equal(
+      backwardTab.defaultPrevented,
+      true,
+      `${scenario}: Shift+Tab wraps`,
+    );
+    assert.ok(
+      document.activeElement === lastFocusable,
+      `${scenario}: Shift+Tab wraps from first target to last target`,
+    );
 
     await act(async () => {
       document.activeElement!.dispatchEvent(
@@ -146,6 +193,30 @@ test("Auxiliary dialog focuses inside on open and restores its trigger across pr
     assert.ok(
       document.activeElement === trigger,
       `${scenario}: closing restores the trigger`,
+    );
+
+    await act(async () => trigger.click());
+    await act(async () => {
+      t.mock.timers.tick(0);
+    });
+    await act(async () => {
+      document
+        .querySelector<HTMLButtonElement>('[aria-label="Close"]')!
+        .click();
+    });
+    assert.equal(
+      document.querySelector("[role=dialog]"),
+      null,
+      `${scenario}: Close button closes the dialog`,
+    );
+    assert.ok(
+      document.activeElement === trigger,
+      `${scenario}: Close button restores the trigger`,
+    );
+    assert.equal(
+      cancelCalls,
+      0,
+      `${scenario}: Close does not trigger creation cancellation`,
     );
   }
 });
@@ -186,6 +257,8 @@ test("AuxiliaryLaunchProviderDialog は Provider だけを選択対象として�
   assert.match(html, /Codex/);
   assert.match(html, /Copilot/);
   assert.match(html, /aria-label="Start"/);
+  assert.match(html, /launch-close-button"[^>]*aria-label="Close"/);
+  assert.doesNotMatch(html, /launch-dialog-head/);
   assert.doesNotMatch(html, /Reasoning/);
   assert.doesNotMatch(html, /Sandbox/);
 });

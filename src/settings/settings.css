@@ -15,21 +15,6 @@
   color: var(--muted);
 }
 
-.launch-dialog-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 18px 22px;
-  border-bottom: 1px solid rgba(32, 36, 55, 0.08);
-}
-
-.launch-dialog-head.minimal {
-  justify-content: flex-end;
-  padding: 14px 18px 0;
-  border-bottom: 0;
-}
-
 .launch-panel {
   overflow: auto;
 }

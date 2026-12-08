@@ -139,7 +139,6 @@ function SessionInstructionsDialog({
       className="launch-modal session-instructions-modal"
       dialogClassName="session-instructions-dialog"
       ariaLabelledBy={headingId}
-      showDismissControl={false}
       closeOnBackdropClick={false}
       onClose={closeUnlessSaving}
       onKeyDown={(event) => {

@@ -140,7 +140,6 @@ export function CrewDeletionDialog({
       className="launch-modal crew-deletion-modal"
       dialogClassName="crew-deletion-dialog"
       closeOnBackdropClick={false}
-      showDismissControl={false}
       footer={
         <>
           <button
