@@ -61,7 +61,8 @@ const receiptRead = {
     "q.id AS receipt_id, q.sequence, q.state, q.session_id, q.auxiliary_session_id, q.incarnation_id, parent.incarnation_id AS main_incarnation_id, q.source_display_position, q.source_display_verified",
   from: `session_turn_queue_v6 q
     JOIN sessions_v6 parent ON parent.id=q.session_id
-    LEFT JOIN auxiliary_sessions auxiliary ON auxiliary.id=q.auxiliary_session_id AND auxiliary.parent_session_id=parent.id`,
+    LEFT JOIN auxiliary_sessions auxiliary ON auxiliary.id=q.auxiliary_session_id AND auxiliary.parent_session_id=parent.id
+    LEFT JOIN managed_subagent_callers managed ON managed.child_session_id=auxiliary.id`,
   where: `json_extract(q.accepted_json, '$.origin.actorKind')=?
       AND json_extract(q.accepted_json, '$.origin.actorSessionId')=?
       AND json_extract(q.accepted_json, '$.origin.actorIncarnationId')=?
@@ -180,12 +181,14 @@ export function listSentInstructionCards(
         origin: string;
         reply_to: string | null;
         coordination_id: string | null;
+        managed_caller: string | null;
       }
   >(
     db,
     receiptRead,
     `json_extract(q.accepted_json, '$.origin') AS origin, json_extract(q.accepted_json, '$.request.replyTo') AS reply_to,
-    json_extract(q.accepted_json, '$.coordination.id') AS coordination_id`,
+    json_extract(q.accepted_json, '$.coordination.id') AS coordination_id,
+    managed.caller_json AS managed_caller`,
     source,
     turns,
     scope.cursors?.receipts,
@@ -220,6 +223,13 @@ export function listSentInstructionCards(
           target: receiptTarget(row),
           state: row.state,
           origin: JSON.parse(row.origin) as SessionTurnQueueOrigin,
+          ...(!row.coordination_id &&
+          row.managed_caller &&
+          conversationPeerKey(
+            JSON.parse(row.managed_caller) as SessionTarget,
+          ) === conversationPeerKey(source)
+            ? { managedCall: true as const }
+            : {}),
           ...(row.reply_to ? { replyTo: JSON.parse(row.reply_to) } : {}),
           ...(row.coordination_id
             ? { coordination: { id: row.coordination_id } }

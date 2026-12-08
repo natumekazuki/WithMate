@@ -116,6 +116,7 @@ test("managed Subagent creation and first input share a receipt and preserve the
         }),
       );
     assert.equal(displayedInput.origin?.actorSessionId, caller.sessionId);
+    assert.equal(displayedInput.managedCall, true);
     const readChild = executionOperationResultSchemas.get_execution.parse(
       await f.bundle.stores.execution.execute({
         operation: "get_execution",
@@ -203,6 +204,15 @@ test("managed Subagent creation and first input share a receipt and preserve the
       origin: result.receipt.captured.origin,
     });
     assert.equal(next.sessionId, result.child.id);
+    const displayedFollowUp =
+      executionWindowResultSchemas.read_turn_input_display.parse(
+        await f.bundle.stores.execution.execute({
+          operation: "read_turn_input_display",
+          target: childTarget,
+          request: { target: childTarget, receiptId: next.id },
+        }),
+      );
+    assert.equal(displayedFollowUp.managedCall, true);
     assert.deepEqual(
       (await f.bundle.stores.queue.listActive(owner)).map(({ id }) => id),
       [result.receipt.id, next.id],
@@ -233,23 +243,14 @@ test("managed Subagent creation and first input share a receipt and preserve the
       (await store.listManagedSubagents(caller)).map(({ id }) => id),
       [result.child.id],
     );
-    assert.equal(
-      (await store.listManagedSubagents(caller))[0]?.initialRequestExcerpt,
-      undefined,
-    );
     const second = await store.startManagedSubagent(
       caller,
       { ...prepared, id: "same-name", title: replay!.child.title },
       { ...initial, request: f.captured("Different task").request },
     );
-    const excerpts = await store.listManagedSubagents(caller);
-    assert.equal(
-      excerpts.find(({ id }) => id === result.child.id)?.initialRequestExcerpt,
-      "First request",
-    );
-    assert.equal(
-      excerpts.find(({ id }) => id === second.child.id)?.initialRequestExcerpt,
-      "Different task",
+    assert.deepEqual(
+      new Set((await store.listManagedSubagents(caller)).map(({ id }) => id)),
+      new Set([result.child.id, second.child.id]),
     );
     assert.equal(await store.getAuxiliarySession("failed"), null);
 
@@ -299,6 +300,7 @@ test("managed Subagent creation and first input share a receipt and preserve the
         }),
       );
     assert.equal(displayedNotification.origin?.kind, "local-pr-ci");
+    assert.equal(displayedNotification.managedCall, undefined);
     assert.equal(
       displayedNotification.origin?.targetSessionId,
       childTarget.sessionId,

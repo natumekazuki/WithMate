@@ -272,7 +272,7 @@ test("direct Steer attribution survives remount and stays separate from the Turn
       );
       assert.equal(
         parent.querySelector(".related-session-direction")?.textContent,
-        "From",
+        "←",
       );
       await act(async () =>
         (

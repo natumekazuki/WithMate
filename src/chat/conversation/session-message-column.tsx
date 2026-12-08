@@ -3105,6 +3105,8 @@ export function SessionMessageColumn({
                                   <SessionOriginRoute
                                     origin={displayOrigin}
                                     onError={read.setReadError}
+                                    context={inputReadContext}
+                                    managedCall={read.managedCall}
                                   />
                                 ) : null}
                                 {artifact && !isAssistant ? (
@@ -3256,6 +3258,8 @@ export function SessionMessageColumn({
                                         <ManagedSubagentResultContent
                                           results={read.managedResults}
                                           origin={displayOrigin}
+                                          context={inputReadContext}
+                                          onError={read.setReadError}
                                           displayMode={messageViewMode}
                                           onOpenPath={onOpenPath}
                                           resolveImageSource={
