@@ -493,6 +493,12 @@ test(
             ).entries,
           readAuxiliarySummaries:
             bundle.stores.auxiliary.listAuxiliarySessionSummaries,
+          /** 本番と同じ候補の取得で Monitor を組み立てる。 */
+          readManagedSubagents: (ids) =>
+            bundle.stores.auxiliary.listMonitorManagedSubagents(
+              ids,
+              bridge.listActiveMonitorRunIds(),
+            ),
           getLiveSessionRun: live.getLiveSessionRun.bind(live),
           /** この検証では未読結果ではなく実行と承認の状態を比較する。 */ hasUnreadResult:
             () => false,

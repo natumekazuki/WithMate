@@ -531,6 +531,47 @@ export class AuxiliarySessionStorage {
     });
   }
 
+  /** 保存がライブ状態より遅れても、Monitor の候補に管理子を残す。 */
+  listMonitorManagedSubagents(
+    parentSessionIds: readonly string[],
+    liveRunIds: readonly string[],
+  ) {
+    if (!parentSessionIds.length) return [];
+    return this.withDb((db) => {
+      const placeholders = parentSessionIds.map(() => "?").join(", ");
+      const rows = db
+        .prepare(
+          `SELECT ${AUXILIARY_SUMMARY_COLUMNS}, m.caller_json
+        FROM auxiliary_sessions a JOIN managed_subagent_callers m ON m.child_session_id = a.id
+        JOIN sessions_v6 AS owner ON owner.id = a.parent_session_id
+          AND owner.incarnation_id = CASE json_extract(m.caller_json, '$.kind')
+            WHEN 'main' THEN json_extract(m.caller_json, '$.incarnationId')
+            WHEN 'auxiliary' THEN json_extract(m.caller_json, '$.mainIncarnationId')
+          END
+        WHERE a.parent_session_id IN (${placeholders})
+          AND (a.run_state = 'running' OR a.id IN (SELECT value FROM json_each(?)))
+        ORDER BY a.updated_at DESC, a.id DESC`,
+        )
+        .all(
+          ...parentSessionIds,
+          JSON.stringify(liveRunIds),
+        ) as (AuxiliarySessionSummaryRow & {
+        caller_json: string;
+      })[];
+      return rows.flatMap((row) => {
+        const summary = parseAuxiliarySessionSummaryRow(row);
+        return summary
+          ? [
+              {
+                summary,
+                caller: sessionTargetSchema.parse(JSON.parse(row.caller_json)),
+              },
+            ]
+          : [];
+      });
+    });
+  }
+
   /** 子の作成時に保存した実呼出元を読む。 */
   getManagedSubagentCaller(childId: string): SessionTarget | null {
     return this.withDb((db) => readManagedSubagentCaller(db, childId));

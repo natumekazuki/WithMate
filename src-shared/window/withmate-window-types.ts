@@ -2,6 +2,11 @@ import type { AppSettings } from "../settings/provider-settings-state.js";
 import type { ModelCatalogSnapshot } from "../settings/model-catalog.js";
 import type { HomeSessionSummary, Session } from "../session/session-state.js";
 import type { AuxiliarySessionSummary } from "../auxiliary/auxiliary-session-state.js";
+import { z } from "zod";
+import {
+  sessionTargetSchema,
+  type SessionTarget,
+} from "../session/session-target.js";
 
 /** 開いている Window の変更通知に個別のセッション ID を含める件数上限。 */
 export const OPEN_SESSION_WINDOW_IDS_BROADCAST_MAX = 100;
@@ -28,9 +33,28 @@ export type SessionMonitorPageRequest = OpenSessionWindowIdsPageRequest;
 export type SessionMonitorPageResult = {
   entries: HomeSessionSummary[];
   auxiliarySessions: AuxiliarySessionSummary[];
+  managedSubagents: SessionMonitorManagedSubagent[];
   nextCursor: string | null;
   hasMore: boolean;
 };
+
+/** 管理子の表示用要約と、同じ所有 Window 内で開く列の識別子。 */
+export type SessionMonitorManagedSubagent = {
+  summary: AuxiliarySessionSummary;
+  caller: SessionTarget;
+};
+
+/** 列と子を再作成された別の Session と取り違えないよう、双方の世代を要求する。 */
+const managedSubagentWindowSelectionSchema = z
+  .object({
+    caller: sessionTargetSchema,
+    childIncarnationId: z.string().trim().min(1).max(256),
+  })
+  .strict();
+/** 既存の所有 Window を開く経路へ渡す管理子の選択。 */
+export type ManagedSubagentWindowSelection = z.infer<
+  typeof managedSubagentWindowSelectionSchema
+>;
 
 /** セッションモニターの操作対象として IPC で受け付けるエントリー種別。 */
 export type SessionMonitorEntryKind = "agent";
@@ -244,9 +268,10 @@ export type OpenSessionWindowIdsChangedPayload =
 export type AuxiliarySessionNavigationPayload = {
   parentSessionId: string;
   auxiliarySessionId: string;
+  managedSubagent?: ManagedSubagentWindowSelection;
 };
 
-/** 移動要求に両 ID だけがあることを確認し、空白を除いて返す。不正なら null。 */
+/** 移動要求の ID と管理子の選択情報を正規化する。不正なら null。 */
 export function normalizeAuxiliarySessionNavigationPayload(
   value: unknown,
 ): AuxiliarySessionNavigationPayload | null {
@@ -256,7 +281,9 @@ export function normalizeAuxiliarySessionNavigationPayload(
   const candidate = value as Record<string, unknown>;
   if (
     !Object.keys(candidate).every((key) =>
-      ["parentSessionId", "auxiliarySessionId"].includes(key),
+      ["parentSessionId", "auxiliarySessionId", "managedSubagent"].includes(
+        key,
+      ),
     )
   ) {
     return null;
@@ -269,9 +296,19 @@ export function normalizeAuxiliarySessionNavigationPayload(
   ) {
     return null;
   }
+  const managed =
+    candidate.managedSubagent === undefined
+      ? null
+      : managedSubagentWindowSelectionSchema.safeParse(
+          candidate.managedSubagent,
+          // Electron の preload と renderer では文字列からコードを生成できない。
+          { jitless: true },
+        );
+  if (managed && !managed.success) return null;
   return {
     parentSessionId: candidate.parentSessionId.trim(),
     auxiliarySessionId: candidate.auxiliarySessionId.trim(),
+    ...(managed?.success ? { managedSubagent: managed.data } : {}),
   };
 }
 

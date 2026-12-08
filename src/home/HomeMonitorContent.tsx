@@ -10,6 +10,7 @@ import {
 import type {
   SessionMonitorContextMenuPoint,
   SessionMonitorEntryKind,
+  ManagedSubagentWindowSelection,
 } from "../../src-shared/window/withmate-window-types.js";
 import type {
   HomeMonitorAuxiliaryDataState,
@@ -35,7 +36,11 @@ export type HomeMonitorContentProps = {
   nonRunningEmptyMessage?: string;
   feedback?: string;
   onRetry?: () => void;
-  onOpenSession: (sessionId: string, auxiliarySessionId?: string) => void;
+  onOpenSession: (
+    sessionId: string,
+    auxiliarySessionId?: string,
+    managedSubagent?: ManagedSubagentWindowSelection,
+  ) => void;
   onShowContextMenu: (
     kind: SessionMonitorEntryKind,
     sessionId: string,
@@ -397,8 +402,7 @@ export function HomeMonitorContent({
   };
 
   /** 指定した項目の Auxiliary だけを展開または折りたたむ。 */
-  const toggleEntry = (entry: HomeMonitorEntry) => {
-    const key = getEntryKey(entry);
+  const toggleEntry = (key: string) => {
     setExpandedEntryKeys((current) => {
       const next = new Set(current);
       if (next.has(key)) {
@@ -433,8 +437,17 @@ export function HomeMonitorContent({
           mainState={entry.mainState}
           auxiliarySessions={entry.auxiliarySessions}
           auxiliaryExpanded={expandedEntryKeys.has(entryKey)}
+          managedSubagents={entry.managedSubagents}
+          managedExpanded={expandedEntryKeys.has(`${entryKey}:managed`)}
+          onToggleManaged={() => toggleEntry(`${entryKey}:managed`)}
+          onOpenManaged={({ summary, caller }) =>
+            onOpenSession(entry.session.id, summary.id, {
+              caller,
+              childIncarnationId: summary.createdAt,
+            })
+          }
           coordinationPrimary={Boolean(coordinationPrimary)}
-          onToggleAuxiliary={() => toggleEntry(entry)}
+          onToggleAuxiliary={() => toggleEntry(entryKey)}
           onOpenMain={openParent}
           onOpenAuxiliary={(auxiliarySessionId) =>
             onOpenSession(entry.session.id, auxiliarySessionId)

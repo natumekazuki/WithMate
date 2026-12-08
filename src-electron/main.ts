@@ -635,7 +635,7 @@ const mainWindowRuntime = new MainWindowRuntime({
   userDataPath: fixedUserDataPath,
   getSession,
   /** すべての Window 登録を同じ Crew の保守と調停する。 */
-  runWindowOpen: (sessionId, auxiliarySessionId, open) => {
+  runWindowOpen: (sessionId, auxiliarySessionId, open, managedSubagent) => {
     const owner = requireActivePersistentStoreOwnerForFactory(
       "Session Window open",
     );
@@ -650,7 +650,25 @@ const mainWindowRuntime = new MainWindowRuntime({
         const session =
           await owner.sessionStorage.getSessionSummary?.(sessionId);
         if (!session) throw new Error("The session could not be found.");
-        if (auxiliarySessionId) {
+        if (managedSubagent) {
+          const stores = owner.storageWorker!.stores;
+          const { caller, childIncarnationId } = managedSubagent;
+          const { actor } = await stores.session.readSessionManagementScope(
+            caller,
+            null,
+          );
+          if (
+            !actor ||
+            actor.managedCaller ||
+            !(await stores.auxiliary.listManagedSubagents(caller)).some(
+              (child) =>
+                child.id === auxiliarySessionId &&
+                child.createdAt === childIncarnationId &&
+                child.parentSessionId === sessionId,
+            )
+          )
+            throw new Error("The managed Subagent is unavailable.");
+        } else if (auxiliarySessionId) {
           const auxiliary =
             await owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(
               auxiliarySessionId,
@@ -3549,6 +3567,14 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                       readAuxiliarySummaries: (sessionIds) =>
                         requireAuxiliarySessionService().listAuxiliarySessionSummaries(
                           sessionIds,
+                        ),
+                      /** 手動 Auxiliary の一覧とは分け、呼出元を含む管理子の要約を取得する。 */
+                      readManagedSubagents: (sessionIds) =>
+                        requireActivePersistentStoreOwnerForFactory(
+                          "Monitor managed Subagents",
+                        ).storageWorker!.stores.auxiliary.listMonitorManagedSubagents(
+                          sessionIds,
+                          requireSessionWindowBridge().listActiveMonitorRunIds(),
                         ),
                       getLiveSessionRun,
                       hasUnreadResult,
@@ -7920,10 +7946,12 @@ async function openCharacterEditorWindow(
 async function openSessionWindow(
   sessionId: string,
   auxiliarySessionId?: string,
+  managedSubagent?: import("../src-shared/window/withmate-window-types.js").ManagedSubagentWindowSelection,
 ): Promise<BrowserWindow> {
   return requireMainWindowFacade().openSessionWindow(
     sessionId,
     auxiliarySessionId,
+    managedSubagent,
   );
 }
 

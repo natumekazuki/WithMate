@@ -42,6 +42,7 @@ function page(id: string): SessionMonitorPageResult {
   return {
     entries: [entry(id)],
     auxiliarySessions: [],
+    managedSubagents: [],
     nextCursor: null,
     hasMore: false,
   };

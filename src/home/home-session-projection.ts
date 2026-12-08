@@ -1,6 +1,7 @@
 import type { HomeSessionSummary } from "../../src-shared/session/session-state.js";
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import { sessionStatusLabel } from "../ui/ui-utils.js";
+import type { SessionMonitorManagedSubagent } from "../../src-shared/window/withmate-window-types.js";
 
 /** Monitor の分類に使う種別と、個別の状態を表示するラベル。 */
 export type HomeSessionState = {
@@ -21,6 +22,7 @@ export type HomeAgentMonitorEntry = {
   state: HomeSessionState;
   mainState: HomeSessionState;
   auxiliarySessions: AuxiliarySessionSummary[];
+  managedSubagents?: SessionMonitorManagedSubagent[];
 };
 /** Monitor の各一覧に載せる Agent Session の表示行。 */
 export type HomeMonitorEntry = HomeAgentMonitorEntry;
@@ -119,6 +121,7 @@ export function buildHomeSessionProjection(
   sessionSearchText: string,
   auxiliarySessionSummaries: readonly AuxiliarySessionSummary[] = [],
   pageSessionIds?: ReadonlySet<string>,
+  managedSubagents: readonly SessionMonitorManagedSubagent[] = [],
 ): HomeSessionProjection {
   const normalizedSessionSearch = sessionSearchText.trim().toLocaleLowerCase();
   const byParent = new Map<string, AuxiliarySessionSummary[]>();
@@ -129,6 +132,13 @@ export function buildHomeSessionProjection(
     ]);
   for (const [id, auxiliaries] of byParent)
     byParent.set(id, sortAuxiliarySessions(auxiliaries));
+  const managedByParent = new Map<string, SessionMonitorManagedSubagent[]>();
+  for (const child of managedSubagents) {
+    const id = child.summary.parentSessionId;
+    const children = managedByParent.get(id) ?? [];
+    children.push(child);
+    managedByParent.set(id, children);
+  }
   /** タイトル・ワークスペース・Character・種別のどれかに検索語が含まれるかを見る。 */
   const matchesSearch = (session: HomeSessionSummary) => {
     if (!normalizedSessionSearch) return true;
@@ -149,12 +159,19 @@ export function buildHomeSessionProjection(
     )
     .map((session) => {
       const auxiliarySessions = [...(byParent.get(session.id) ?? [])];
+      const children = managedByParent.get(session.id);
       return {
         kind: "agent" as const,
         session,
-        state: getHomeSessionState(session, auxiliarySessions),
+        state: getHomeSessionState(
+          session,
+          children
+            ? [...auxiliarySessions, ...children.map(({ summary }) => summary)]
+            : auxiliarySessions,
+        ),
         mainState: getHomeSessionState(session),
         auxiliarySessions,
+        ...(children ? { managedSubagents: children } : {}),
       };
     });
   const monitorIds = new Set(monitorSessionIds);

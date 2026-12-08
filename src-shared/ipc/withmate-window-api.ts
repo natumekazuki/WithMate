@@ -95,6 +95,7 @@ import type {
   SessionMonitorPageResult,
   AuxiliarySessionSelectionPayload,
   AuxiliarySessionNavigationPayload,
+  ManagedSubagentWindowSelection,
 } from "../window/withmate-window-types.js";
 import type {
   CreateMateInput,
@@ -208,7 +209,11 @@ export type WithMateWindowNavigationApi = HomeLocalPrApi & {
   /** Home から指定 Session が所有する独立プレビューをまとめて閉じる。 */
   closeSessionFilePreviewWindows(ownerSessionId: string): Promise<void>;
   /** Main Session の会話ウィンドウを表示し、所属する Auxiliary を指定したときは同じウィンドウ内で選ぶ。 */
-  openSession(sessionId: string, auxiliarySessionId?: string): Promise<void>;
+  openSession(
+    sessionId: string,
+    auxiliarySessionId?: string,
+    managedSubagent?: ManagedSubagentWindowSelection,
+  ): Promise<void>;
   /** Session Monitor の項目とクリック位置を渡し、Main が提示したネイティブメニューの結果を受け取る。 */
   showSessionMonitorContextMenu(
     request: SessionMonitorContextMenuRequest,

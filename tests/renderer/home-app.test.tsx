@@ -155,6 +155,7 @@ test("HomeのCharacter再取得中もNew Sessionの一覧を維持し、再表�
     listSessionMonitorPage: async () => ({
       entries: [],
       auxiliarySessions: [],
+      managedSubagents: [],
       hasMore: false,
       nextCursor: null,
     }),
@@ -614,6 +615,7 @@ test("Homeのmate status read中も既存Sessionを開ける", async () => {
     listSessionMonitorPage: async () => ({
       entries: [],
       auxiliarySessions: [],
+      managedSubagents: [],
       hasMore: false,
       nextCursor: null,
     }),
@@ -819,6 +821,7 @@ test("Homeと独立MonitorはMainとAuxiliaryの実行状態をlive通知から�
         return {
           entries: [summary],
           auxiliarySessions: [auxiliary],
+          managedSubagents: [],
           hasMore: false,
           nextCursor: null,
         };

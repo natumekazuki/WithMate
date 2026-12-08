@@ -272,7 +272,13 @@ async function mountHome(initial?: {
         monitorEntries(),
         auxiliaryQuery(),
       ]);
-      return { entries, auxiliarySessions, hasMore: false, nextCursor: null };
+      return {
+        entries,
+        auxiliarySessions,
+        managedSubagents: [],
+        hasMore: false,
+        nextCursor: null,
+      };
     },
     /** 相談がない状態でMonitorの表示だけを検証する。 */
     executeCoordination: async () => ({

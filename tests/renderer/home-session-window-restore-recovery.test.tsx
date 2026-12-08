@@ -73,6 +73,7 @@ async function mountHome(
     listSessionMonitorPage: async () => ({
       entries: [],
       auxiliarySessions: [],
+      managedSubagents: [],
       hasMore: false,
       nextCursor: null,
     }),

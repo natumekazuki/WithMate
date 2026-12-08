@@ -60,10 +60,11 @@ export class MainWindowFacade {
   async openSessionWindow(
     sessionId: string,
     auxiliarySessionId?: string,
+    managedSubagent?: import("../../src-shared/window/withmate-window-types.js").ManagedSubagentWindowSelection,
   ): Promise<BrowserWindow> {
     return this.deps
       .getSessionWindowBridge()
-      .openSessionWindow(sessionId, { auxiliarySessionId });
+      .openSessionWindow(sessionId, { auxiliarySessionId, managedSubagent });
   }
 
   /** Session ウィンドウを閉じるようブリッジに依頼する。処理の完了は返さない。 */

@@ -103,6 +103,7 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
     listSessionMonitorPage: async () => ({
       entries: [],
       auxiliarySessions: [],
+      managedSubagents: [],
       hasMore: false,
       nextCursor: null,
     }),

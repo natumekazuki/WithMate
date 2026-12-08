@@ -128,7 +128,7 @@ test("managed Subagent creation and first input share a receipt and preserve the
     assert.deepEqual(await store.listManagedSubagents(main), []);
     const mainChild = await store.startManagedSubagent(
       main,
-      { ...prepared, id: "main-managed" },
+      { ...prepared, id: "main-managed", runState: "running" },
       initial,
     );
     assert.equal(mainChild.receipt.captured.origin?.actorKind, "main");
@@ -139,6 +139,33 @@ test("managed Subagent creation and first input share a receipt and preserve the
     assert.deepEqual(
       (await store.listAuxiliarySessions(main.sessionId)).map(({ id }) => id),
       [auxiliary.id],
+    );
+    for (let index = 0; index < 24; index++) {
+      const archived = { ...prepared, id: `completed-${index}` };
+      await store.startManagedSubagent(main, archived, {
+        ...f.captured("Archived request"),
+        origin: { ...initial.origin!, targetSessionId: archived.id },
+      });
+    }
+    assert.equal(result.child.runState, "idle");
+    assert.deepEqual(
+      (await store.listMonitorManagedSubagents([main.sessionId], [])).map(
+        ({ summary }) => summary.id,
+      ),
+      [mainChild.child.id],
+    );
+    const monitorChildren = await store.listMonitorManagedSubagents(
+      [main.sessionId],
+      [result.child.id, mainChild.child.id, auxiliary.id],
+    );
+    assert.deepEqual(
+      new Map(
+        monitorChildren.map(({ summary, caller }) => [summary.id, caller]),
+      ),
+      new Map<string, typeof main | typeof caller>([
+        [result.child.id, caller],
+        [mainChild.child.id, main],
+      ]),
     );
     assert.deepEqual(
       await store.getManagedSubagentStart(caller, firstRequest),

@@ -1944,6 +1944,7 @@ test("Monitor page IPCは100親上限で検証し正規化requestを渡す", asy
   const result = {
     entries: [],
     auxiliarySessions: [],
+    managedSubagents: [],
     nextCursor: null,
     hasMore: false,
   };
