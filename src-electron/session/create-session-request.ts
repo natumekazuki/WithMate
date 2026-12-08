@@ -23,7 +23,6 @@ type CreateSessionMetadataInput = Omit<
   | "providerSandboxMode"
   | "codexSpeed"
   | "codexReviewer"
-  | "withMateReviewerExplicit"
   | "model"
   | "reasoningEffort"
   | "customAgentName"

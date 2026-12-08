@@ -98,8 +98,6 @@ export type MainSessionRuntimeAssemblyDeps = {
   interaction: Pick<
     SessionRuntimeServiceDeps,
     | "waitForApprovalDecision"
-    | "startWithMateApprovalReview"
-    | "approvalReviewInputs"
     | "waitForElicitationResponse"
     | "resolvePendingApprovalRequest"
     | "resolvePendingElicitationRequest"
@@ -279,8 +277,6 @@ export function createMainSessionRuntime(
       return deps.live.getLiveSessionRun(id);
     },
     waitForApprovalDecision: deps.interaction.waitForApprovalDecision,
-    startWithMateApprovalReview: deps.interaction.startWithMateApprovalReview,
-    approvalReviewInputs: deps.interaction.approvalReviewInputs,
     waitForElicitationResponse: deps.interaction.waitForElicitationResponse,
     /** 現行の所有者に Provider の利用枠を反映する。 */
     setProviderQuotaTelemetry: (telemetry) => {

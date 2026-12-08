@@ -1560,7 +1560,6 @@ test("Session WindowはForceを保存値とは別にMainとAuxiliaryのComposer�
   const api = loadBenchmarkWindowApi();
   const savedMainApproval = {
     approvalMode: "on-request",
-    withMateReviewerExplicit: true,
   } as const;
   const getSession = api.getSession;
   api.getSession = async (id) => {

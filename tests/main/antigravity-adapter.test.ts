@@ -497,29 +497,6 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
               { cancellationSignal: signal, stopWaitingOnCancel: true },
             );
           }
-          if (
-            params.prompt.some(
-              (item) =>
-                item.type === "text" && item.text.endsWith("permission-queue"),
-            )
-          ) {
-            // 先頭の承認を待つ間に次の要求も送る。双方の ACP 受付時刻は GUI 表示より前になる。
-            const requests = ["first", "second"].map((toolCallId) =>
-              client.request("session/request_permission", {
-                sessionId: params.sessionId,
-                toolCall: {
-                  toolCallId,
-                  kind: "edit",
-                  rawInput: { path: toolCallId },
-                },
-                options: [
-                  { optionId: "yes", name: "Allow once", kind: "allow_once" },
-                  { optionId: "no", name: "Reject once", kind: "reject_once" },
-                ],
-              }),
-            );
-            await Promise.all(requests);
-          }
           return { stopReason: "end_turn" };
         })
         .onNotification("session/cancel", ({ params }) => {
@@ -901,15 +878,10 @@ test(
       ...turnInput("first", "", "pause"),
       signal: controller.signal,
       /** GUI に見せた承認を保留し、当該 Turn の終了で同じ signal が失効することを観測する。 */
-      onApprovalRequest: (request, signal, review) => {
+      onApprovalRequest: (request, signal) => {
         assert.ok(signal);
         assert.equal(request.summary, "Mock command");
         assert.equal(request.details, '{"command":"fixture"}');
-        assert.deepEqual(
-          (review?.operation as { toolCall: { rawInput: unknown } }).toolCall
-            .rawInput,
-          { command: "fixture" },
-        );
         approval.resolve(signal);
         return new Promise((resolve) =>
           signal.addEventListener("abort", () => resolve("deny"), {
@@ -935,39 +907,6 @@ test(
     assert.equal(calls.canceled.length, 1);
     assert.notEqual(calls.canceled[0], result.threadId);
     assert.equal(calls.closed.length, 2);
-  },
-);
-
-/** 待機中に入力世代が変わっても、ACP 受付済みの後続承認が新しい根拠で判定されたことにしない。 */
-test(
-  "Antigravity captures permission evidence before waiting for the GUI",
-  { timeout: 5_000 },
-  async () => {
-    const { adapter } = fixture();
-    const secondCaptured = Promise.withResolvers<void>();
-    const releaseFirst = Promise.withResolvers<"deny">();
-    let revision = 0;
-    let captured = 0;
-    const current: boolean[] = [];
-    const result = adapter.runSessionTurn({
-      ...turnInput("queued-permissions", "", "permission-queue"),
-      /** 受信時点の世代を控え、2件目到着後の入力変更を試験側へ通知する。 */
-      captureApprovalInput: () => {
-        const requestRevision = revision;
-        if (++captured === 2) secondCaptured.resolve();
-        return () => requestRevision === revision;
-      },
-      /** 表示順を維持して1件目を待たせ、各要求が持つ根拠の有効性を記録する。 */
-      onApprovalRequest: (_request, _signal, review) => {
-        current.push(review?.isCurrent?.() === true);
-        return current.length === 1 ? releaseFirst.promise : "deny";
-      },
-    });
-    await secondCaptured.promise;
-    revision++;
-    releaseFirst.resolve("deny");
-    assert.equal((await result).assistantText, "active output");
-    assert.deepEqual(current, [true, false]);
   },
 );
 

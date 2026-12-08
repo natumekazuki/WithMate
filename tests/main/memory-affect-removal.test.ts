@@ -194,11 +194,9 @@ test("released data retirement preserves shared storage across repeated bootstra
         const actual = db.prepare(`SELECT * FROM ${table}`).all();
         // 従来と同じく既存の値をすべて比較し、追加された各列の既定値も厳密に比較する。
         const additions =
-          table === "auxiliary_sessions"
-            ? { withmate_reviewer_explicit: 0, instructions_json: '""' }
-            : table === "sessions_v6"
-              ? { instructions_json: '""' }
-              : {};
+          table === "auxiliary_sessions" || table === "sessions_v6"
+            ? { instructions_json: '""' }
+            : {};
         assert.deepEqual(
           actual,
           rows.map((row) => Object.assign(Object.create(null), row, additions)),

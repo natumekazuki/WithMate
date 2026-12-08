@@ -31,7 +31,6 @@ import {
 import { placeElicitationRecords } from "../../src-shared/session/question-placement.js";
 import {
   applyTurnPermissionOverride,
-  usesWithMateAutoReview,
   validateSessionExecutionOptions,
   type SessionExecutionOptions,
 } from "../../src-shared/session/session-execution-options.js";
@@ -112,12 +111,6 @@ import {
   ProviderOrchestrationDeniedError,
 } from "../settings/provider-orchestration.js";
 import type { SessionOrchestrationSource } from "./session-orchestration-source.js";
-import type {
-  ApprovalReviewInputFence,
-  PendingApprovalReview,
-  StartWithMateApprovalReview,
-  WithMateApprovalReviewTurn,
-} from "./withmate-approval-review.js";
 
 const SESSION_RUN_STUCK_INVESTIGATION_LOG = "[investigate:session-run-stuck]";
 
@@ -260,18 +253,14 @@ export type SessionRuntimeServiceDeps = {
   setLiveSessionRun(sessionId: string, state: LiveSessionRunState | null): void;
   /** 途中応答・承認などを含む、Session の最新ライブ投影を取得する。 */
   getLiveSessionRun(sessionId: string): LiveSessionRunState | null;
-  /** Provider の承認要求に対し、取消や仲介レビューを含む経路で判断を待つ。 */
+  /** 実行中の Turn に承認要求をひも付け、判断を待つ間も取消を受け付ける。 */
   waitForApprovalDecision(
     sessionId: string,
     request: LiveApprovalRequest,
     signal: AbortSignal,
-    review?: PendingApprovalReview | null,
     onDecisionSource?: ApprovalDecisionSourceObserver,
     turn?: LiveRequestTurn,
   ): Promise<LiveApprovalDecision> | LiveApprovalDecision;
-  startWithMateApprovalReview?: StartWithMateApprovalReview;
-  /** 追加入力の保存と、Provider 承認要求の根拠の取得に同じ境界を使う。 */
-  approvalReviewInputs?: ApprovalReviewInputFence;
   /** Provider が求めた追加入力への回答を、要求の取消シグナルとともに待つ。 */
   waitForElicitationResponse(
     sessionId: string,
@@ -792,19 +781,17 @@ export async function stopWindowSessionRun(
   runtime: Pick<SessionRuntimeService, "stopSessionTurn">,
   queue: Pick<SessionTurnQueueService, "stopClaim">,
   assertAuthorized: () => void,
-  onApply: () => void,
 ): Promise<void> {
   const { sessionId, incarnationId, execution } = request;
   if (execution.kind === "receipt") {
     assertAuthorized();
-    await queue.stopClaim({ sessionId, incarnationId }, execution.id, onApply);
+    await queue.stopClaim({ sessionId, incarnationId }, execution.id);
   } else {
     await runtime.stopSessionTurn(
       sessionId,
       incarnationId,
       execution.id,
       assertAuthorized,
-      onApply,
     );
   }
 }
@@ -1081,7 +1068,6 @@ export class SessionRuntimeService {
   private stopRunController(
     sessionId: string,
     controller: AbortController,
-    onApply?: () => void,
   ): boolean {
     if (
       this.sessionRunControllers.get(sessionId) !== controller ||
@@ -1089,7 +1075,6 @@ export class SessionRuntimeService {
     )
       return false;
     if (!controller.signal.aborted) {
-      onApply?.();
       this.requestRunCancel(sessionId, controller);
     }
     return true;
@@ -1101,7 +1086,6 @@ export class SessionRuntimeService {
     incarnationId: string,
     expectedTurnId: string,
     assertAuthorized?: () => void | Promise<void>,
-    onApply?: () => void,
   ): Promise<{ outcome: "applied" | "not-applied"; turnId: string }> {
     const controller = this.sessionRunControllers.get(sessionId);
     const session = await this.deps.getSession(sessionId);
@@ -1115,7 +1099,7 @@ export class SessionRuntimeService {
       live?.sessionTurnId !== expectedTurnId ||
       !this.inFlightSessionRuns.has(sessionId) ||
       !controller ||
-      !this.stopRunController(sessionId, controller, onApply)
+      !this.stopRunController(sessionId, controller)
     )
       return { outcome: "not-applied", turnId: expectedTurnId };
     return { outcome: "applied", turnId: expectedTurnId };
@@ -1376,18 +1360,15 @@ export class SessionRuntimeService {
         );
       this.dispatchedSessionInputs.add(sessionId);
       const notice = readCoordinationNotification(captured);
-      /** 保存中だけ審査根拠を失効させ、配送条件の確認や保存後の再照会は含めない。 */
-      const save = () =>
-        append(
-          notice
-            ? coordinationNotificationText(notice)
-            : captured.request.userMessage,
-          receipt,
-          collectedInputQueueId(turnId),
-          captured.request.replyTo,
-          { unreleasedSourceTurnIds },
-        );
-      await (this.deps.approvalReviewInputs?.during(save) ?? save());
+      await append(
+        notice
+          ? coordinationNotificationText(notice)
+          : captured.request.userMessage,
+        receipt,
+        collectedInputQueueId(turnId),
+        captured.request.replyTo,
+        { unreleasedSourceTurnIds },
+      );
     });
     this.pendingSessionInputs.set(sessionId, operation);
     /** 保存処理が終わった時点で、追加入力・停止の待機状態を解除する。 */
@@ -1590,20 +1571,15 @@ export class SessionRuntimeService {
           throw new Error("Durable Session input storage is unavailable.");
         this.dispatchedSessionInputs.add(sessionId);
         let inputSeq: number | undefined;
-        /** 保存中だけ審査の根拠を無効にし、プロバイダーの応答は境界の外で待つ。 */
-        const persistInput = <T>(save: () => Promise<T>) =>
-          this.deps.approvalReviewInputs?.during(save) ?? save();
         try {
           if (direct)
-            inputSeq = await persistInput(() =>
-              direct.begin(
-                request.userMessage.trim(),
-                request.expectedTurnId,
-                preview.attachments,
-                parent?.origin,
-                questionRequestId,
-                replyTo,
-              ),
+            inputSeq = await direct.begin(
+              request.userMessage.trim(),
+              request.expectedTurnId,
+              preview.attachments,
+              parent?.origin,
+              questionRequestId,
+              replyTo,
             );
           if (parent) parent.messageSeq = inputSeq ?? null;
           if (parent) {
@@ -1663,15 +1639,13 @@ export class SessionRuntimeService {
               "The selected turn ended before input could be saved.",
             );
           if (direct && inputSeq !== undefined)
-            await persistInput(() => direct.settle(inputSeq!, "confirmed"));
+            await direct.settle(inputSeq, "confirmed");
           else
-            await persistInput(() =>
-              appendInput(
-                queued ? request.userMessage : request.userMessage.trim(),
-                queued,
-                request.expectedTurnId,
-                replyTo,
-              ),
+            await appendInput(
+              queued ? request.userMessage : request.userMessage.trim(),
+              queued,
+              request.expectedTurnId,
+              replyTo,
             );
           return result;
         } catch (error) {
@@ -1682,9 +1656,7 @@ export class SessionRuntimeService {
           // キューから明示的に Steer した入力は別 Turn に振り替えない。
           if (parent && notSent) parent.dispatched = false;
           if (direct && inputSeq !== undefined)
-            await persistInput(() =>
-              direct.settle(inputSeq!, notSent ? "not-sent" : "unknown"),
-            );
+            await direct.settle(inputSeq, notSent ? "not-sent" : "unknown");
           if (automaticCoordination && notSent)
             throw preflightError(
               error instanceof Error
@@ -1781,8 +1753,8 @@ export class SessionRuntimeService {
     const controller = new AbortController();
     if (
       control &&
-      !control.bindCancel((onApply) =>
-        this.stopRunController(receipt.sessionId, controller, onApply),
+      !control.bindCancel(() =>
+        this.stopRunController(receipt.sessionId, controller),
       )
     ) {
       return { state: "canceled", reason: "Session setup was canceled" };
@@ -2347,7 +2319,6 @@ export class SessionRuntimeService {
       throw error;
     }
     let terminalSettled = false;
-    let approvalReview: WithMateApprovalReviewTurn | undefined;
     let providerAgentRuntimeTurnHandle: unknown;
     let releaseSourceDisplays: (() => void) | undefined;
     let terminalPersistenceStarted = false;
@@ -2504,7 +2475,6 @@ export class SessionRuntimeService {
     /** 固定した実行条件を Provider に渡し、終端へ進む前に送出済みの入力と対象の回答を回収する。 */
     const runProviderTurn = async (turnSession: Session) => {
       throwIfRunCanceled(runAbortController.signal);
-      const approvalReviewInputs = this.deps.approvalReviewInputs;
       const elicitationResponses: Promise<LiveElicitationResponse>[] = [];
       const pendingQuestionAnswers = new Map<
         string,
@@ -2624,14 +2594,10 @@ export class SessionRuntimeService {
           /** Provider の応答後も後片付けが続く場合は、実行枠をその完了まで保持する。 */
           onCleanupPending: (completion) =>
             this.trackTerminatingSessionRun(sessionId, completion),
-          captureApprovalInput: approvalReviewInputs
-            ? () => approvalReviewInputs.capture()
-            : undefined,
-          /** 承認位置を固定し、拒否・通常待機・仲介レビューを実行時の承認設定に基づいて振り分ける。 */
+          /** 承認要求を受けた時点の本文位置を固定する。 */
           onApprovalRequest: (
             approvalRequest,
             requestSignal,
-            nativeReview,
             onDecisionSource,
           ) => {
             if (
@@ -2655,49 +2621,10 @@ export class SessionRuntimeService {
               incarnationId: getSessionIncarnationId(effectiveTurnSession),
               turnId: String(runningTurn.id),
             };
-            const selection = appSettings.withMateAutoReview;
-            if (
-              !usesWithMateAutoReview(
-                effectiveTurnSession.provider,
-                executionOptions,
-                selection,
-              )
-            )
-              return this.deps.waitForApprovalDecision(
-                sessionId,
-                request,
-                signal,
-                undefined,
-                onDecisionSource,
-                turn,
-              );
-
-            let review: PendingApprovalReview | null = null;
-            if (
-              !signal.aborted &&
-              selection &&
-              approvalRequest.provider === effectiveTurnSession.provider &&
-              approvalRequest.decisionMode === "direct-decision" &&
-              nativeReview
-            ) {
-              try {
-                approvalReview ??= this.deps.startWithMateApprovalReview?.({
-                  selection,
-                  turnId: String(runningTurn.id),
-                  workspacePath: effectiveTurnSession.workspacePath,
-                  binding: agentRuntimeBinding,
-                  signal: runAbortController.signal,
-                });
-                review = approvalReview?.pending(request, nativeReview) ?? null;
-              } catch {
-                // レビュー経路を構築できなくても、手動経路としては扱わない。
-              }
-            }
             return this.deps.waitForApprovalDecision(
               sessionId,
               request,
               signal,
-              review,
               onDecisionSource,
               turn,
             );
@@ -2790,7 +2717,6 @@ export class SessionRuntimeService {
           (promise) => this.trackTerminatingSessionRun(sessionId, promise),
         );
       } finally {
-        approvalReview?.close();
         this.finishingSessionTurns.add(sessionId);
         const live = this.deps.getLiveSessionRun(sessionId);
         if (live?.inputAvailable) {
@@ -3055,7 +2981,6 @@ export class SessionRuntimeService {
       return storedFailedSession;
     } finally {
       releaseSourceDisplays?.();
-      approvalReview?.close();
       this.appendSessionInput.delete(sessionId);
       this.directSessionInput.delete(sessionId);
       if (providerAgentRuntimeTurnHandle !== undefined) {

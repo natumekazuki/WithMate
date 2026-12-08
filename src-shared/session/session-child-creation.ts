@@ -23,5 +23,4 @@ export type CreateChildSessionRequest = {
 /** 復旧時に読み取る受付済みのライフサイクル入力。 */
 export type ResolvedChildSessionCreation = CreateChildSessionRequest & {
   providerSandboxMode?: CodexSandboxMode;
-  withMateReviewerExplicit?: true;
 };

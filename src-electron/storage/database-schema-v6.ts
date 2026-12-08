@@ -377,7 +377,6 @@ function hasRequiredColumns(db: DatabaseSync): boolean {
     "codex_sandbox_mode",
     "codex_speed",
     "codex_reviewer",
-    "withmate_reviewer_explicit",
     "custom_agent_name",
     "thread_id",
     "display_after_message_index",
@@ -765,7 +764,6 @@ export const CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL = `
     codex_sandbox_mode TEXT NOT NULL DEFAULT '',
     codex_speed TEXT NOT NULL DEFAULT '',
     codex_reviewer TEXT NOT NULL DEFAULT '',
-    withmate_reviewer_explicit INTEGER NOT NULL DEFAULT 0 CHECK (withmate_reviewer_explicit IN (0, 1)),
     custom_agent_name TEXT NOT NULL DEFAULT '',
     thread_id TEXT NOT NULL DEFAULT '',
     display_after_message_index INTEGER,
@@ -1119,14 +1117,6 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
   if (!auxiliaryColumns.has("instructions_json")) {
     db.exec(
       `ALTER TABLE auxiliary_sessions ADD COLUMN instructions_json TEXT NOT NULL DEFAULT '""'`,
-    );
-  }
-  if (
-    !auxiliaryColumns.has("payload_json") &&
-    !auxiliaryColumns.has("withmate_reviewer_explicit")
-  ) {
-    db.exec(
-      "ALTER TABLE auxiliary_sessions ADD COLUMN withmate_reviewer_explicit INTEGER NOT NULL DEFAULT 0 CHECK (withmate_reviewer_explicit IN (0, 1))",
     );
   }
 

@@ -11,10 +11,6 @@ import {
 } from "@github/copilot-sdk";
 import { CopilotAdapter } from "../../src-electron/providers/copilot/copilot-adapter.js";
 import { SessionApprovalService } from "../../src-electron/session/session-approval-service.js";
-import {
-  ApprovalReviewInputFence,
-  WithMateApprovalReviewTurn,
-} from "../../src-electron/session/withmate-approval-review.js";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import type { LiveSessionRunState } from "../../src-shared/session/runtime-state.js";
@@ -26,22 +22,8 @@ import { SessionRuntimeFixture } from "./session-runtime-fixture.js";
 type PermissionWire = Parameters<
   CopilotSession["rpc"]["permissions"]["handlePendingPermissionRequest"]
 >[0] & { sessionId: string };
-/** 審査役の単発結果と、審査役が利用できない技術失敗を区別する。 */
-type Review = "allow_once" | "deny" | "ask_user" | "technical-failure";
-
-/** 実SDKの通知経路にテスト用RPCと審査役を接続し、通知・手動判断・SDK応答を個別に待てるようにする。 */
-function createCopilotReadRuntime(options: {
-  workspacePath: string;
-  review: Review;
-  reviewerMode?: "user" | "auto-review";
-  reviewerOff?: boolean;
-}) {
-  const { workspacePath } = options;
-  const selection = {
-    providerId: "codex",
-    model: "fixture-reviewer",
-    reasoningEffort: "high",
-  } as const;
+/** 実SDKに合成RPCを接続し、承認の表示・判断・SDK応答を観測する。 */
+function createCopilotReadRuntime(workspacePath: string) {
   const catalog: ModelCatalogProvider = {
     id: "copilot",
     label: "Copilot",
@@ -63,24 +45,15 @@ function createCopilotReadRuntime(options: {
     characterIconPath: "",
     characterThemeColors: { main: "#000000", sub: "#ffffff" },
   });
-  if (options.reviewerMode)
-    stored = {
-      ...stored,
-      codexReviewer: options.reviewerMode,
-      withMateReviewerExplicit: true,
-    };
   let live: LiveSessionRunState | null = null;
   let turn = 0;
   let eventId = 0;
-  let opened = 0;
   let session: CopilotSession;
   const published = Promise.withResolvers<string>();
   const publishedIds: string[] = [];
   const notifications: string[] = [];
   const outbound = Promise.withResolvers<PermissionWire>();
   const sent = Promise.withResolvers<void>();
-  const reviewing = Promise.withResolvers<string>();
-  const reviewerDone = Promise.withResolvers<void>();
   /** 連番IDを割り振った合成通知を、実SDK Sessionのイベントディスパッチャーへ渡す。 */
   const emit = <E extends SessionEvent["type"]>(
     type: E,
@@ -167,10 +140,9 @@ function createCopilotReadRuntime(options: {
     createSessionTurn: (data) => ({ id: ++turn, ...data }),
     /** 承認経路の検証ではターン更新を外部へ永続化しない。 */
     updateSessionTurn() {},
-    /** Copilotを有効化し、ケースに応じて審査設定を選択先または未設定として渡す。 */
+    /** Copilotを有効化する。 */
     getAppSettings: () =>
       normalizeAppSettings({
-        withMateAutoReview: options.reviewerOff ? null : selection,
         codingProviderSettings: { copilot: { enabled: true } },
       }),
     /** 合成通知を受ける実Copilotアダプターをランタイムへ渡す。 */
@@ -194,40 +166,6 @@ function createCopilotReadRuntime(options: {
         expiresAt: null,
       },
     }),
-    /** 指定された審査先を検査してから、固定ポリシーの合成審査ターンを作る。 */
-    startWithMateApprovalReview: (input) => {
-      assert.deepEqual(input.selection, selection);
-      return new WithMateApprovalReviewTurn({
-        ...input,
-        source: {
-          kind: "main",
-          sessionId: stored.id,
-          incarnationId: "synthetic-incarnation",
-        },
-        inputs: new ApprovalReviewInputFence(),
-        /** このフィクスチャでは審査開始後にポリシーを変更しない。 */
-        policyCurrent: () => true,
-        /** 審査が開かれた回数を記録し、テストで結果を制御できる審査役を返す。 */
-        open: async () => {
-          opened++;
-          return {
-            /** 合成審査役には閉じるべき通信やプロセスがない。 */
-            close() {},
-            /** 審査本文を公開して検査を待ち、ケース指定の判断または技術失敗を返す。 */
-            review: async (prompt) => {
-              reviewing.resolve(prompt);
-              await reviewerDone.promise;
-              if (options.review === "technical-failure")
-                throw new Error("Synthetic reviewer unavailable");
-              return {
-                decision: options.review,
-                reason: "Synthetic reviewer result",
-              };
-            },
-          };
-        },
-      });
-    },
     /** ランタイムから通知された進行状態をFixtureへ反映する。 */
     setLiveSessionRun: (_id, next) => {
       live = next;
@@ -239,7 +177,7 @@ function createCopilotReadRuntime(options: {
       approvals.waitForLiveApprovalDecision(...args),
     /** 承認経路と無関係な追加質問にはキャンセルを返す。 */
     waitForElicitationResponse: () => ({ action: "cancel" }),
-    /** 審査の発行を検証するフィクスチャでは利用枠の測定値を保存しない。 */
+    /** このフィクスチャでは利用枠の測定値を保存しない。 */
     setProviderQuotaTelemetry() {},
     /** コンテキストの測定値は合成権限通知の結果に使わないため保存しない。 */
     setSessionContextTelemetry() {},
@@ -261,10 +199,6 @@ function createCopilotReadRuntime(options: {
     live: () => live,
     publishedIds,
     notifications,
-    /** ケースごとに審査役が開かれた回数を返す。 */
-    opened: () => opened,
-    reviewing: reviewing.promise,
-    reviewerDone,
     pending: published.promise,
     outbound: outbound.promise,
     /** 公開された要求IDを使い、同じSessionの保留承認を手動で確定する。 */
@@ -283,9 +217,8 @@ function createCopilotReadRuntime(options: {
     },
     /** SDK Sessionをidleにし、ランタイムのターンを完了させる。 */
     finish: () => emit("session.idle", {}),
-    /** 審査の待機と承認を解消し、SDK Sessionとキャッシュ済みスレッドを片付ける。 */
+    /** 承認待ちを解消し、SDK Sessionとキャッシュ済みスレッドを片付ける。 */
     async cleanup() {
-      reviewerDone.resolve();
       approvals.reset();
       if (session) emit("session.idle", {});
       await adapter.invalidateAllSessionThreads();
@@ -295,16 +228,16 @@ function createCopilotReadRuntime(options: {
 
 // @test-value v2
 // kind = "contract"
-// claim = "Copilotの単発の明示判断Readは設定した審査先へ渡り、ask_userだけが公開され、人と審査と技術失敗の結果は別のSDK応答になる"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: CopilotAdapterのon-requestとSDK応答; docs/design/withmate-auto-review.md#一件の判定と手動承認" }
-// fault = "明示判断を人間専用と誤る、pendingを先に公開する、または審査結果・失敗を人間の決定に変換する"
-// observable = "審査役への実要求、live承認欄と公開通知hook、SDKのpending permission RPC本文"
+// claim = "Copilotの通常ReadとGUIでの確認を区別し、実際のユーザー判断だけを人の応答としてSDKへ返す"
+// oracle = { type = "contract", ref = "docs/design/provider-adapter.md: CopilotAdapterのon-requestとSDK応答" }
+// fault = "通常ReadまでGUI確認に回す、またはユーザー判断をSDKの人の応答に写さない"
+// observable = "live承認欄と公開通知hook、SDKのpending permission RPC本文"
 // observation_boundary = "consumer"
-// scope = "合成native通知から固定SDK、CopilotAdapter、SessionRuntime、実承認キュー、審査Turnを経由してSDK応答まで"
+// scope = "合成native通知から固定SDK、CopilotAdapter、SessionRuntime、実承認キューを経由してSDK応答まで"
 // lifecycle = "permanent"
-// distinction = "callback単体ではSDKによる出所転送や、実Turnでの選択審査先と手動公開を観測できない"
+// distinction = "callback単体ではSDKによる出所転送や、実Turnでの手動公開を観測できない"
 // @end-test-value
-/** SDKの合成Read要求が審査または手動判断に渡る順序と、SDK応答に残る判断主体をケース別に確認する。 */
+/** 確認が必要なReadだけをGUIへ公開し、手動判断をSDKへ返す。 */
 it(
   "Copilotの合成Readは実SDKと共通runtimeを通り決着主体を維持する",
   { timeout: 10_000 },
@@ -323,66 +256,26 @@ it(
     for (const scenario of [
       {
         label: "ordinary classification",
-        review: "allow_once",
         native: { permissionRequest: read },
         expected: "approve-once",
       },
       {
-        label: "review allow",
-        review: "allow_once",
-        expected: "approve-once",
-        source: "host_policy",
-      },
-      {
-        label: "review deny",
-        review: "deny",
-        expected: "user-not-available",
-        source: "host_policy",
-      },
-      {
-        label: "review ask_user",
-        review: "ask_user",
+        label: "explicit SDK approval",
         manual: "approve",
         expected: "approve-once",
         source: "human_response",
       },
       {
-        label: "review failure",
-        review: "technical-failure",
-        expected: "user-not-available",
-        source: "unattended_fallback",
-      },
-      {
-        label: "managed Auto Review",
-        review: "allow_once",
-        native: {
-          permissionRequest: { ...read, managedApprovalRequired: true },
-        },
-        expected: "user-not-available",
-        source: "unattended_fallback",
-      },
-      {
         label: "managed User",
-        review: "allow_once",
-        reviewerMode: "user",
         native: { promptRequest: { ...read, managedApprovalRequired: true } },
         manual: "deny",
         expected: "reject",
         source: "human_response",
       },
-      {
-        label: "explicit Auto Review Off",
-        review: "allow_once",
-        reviewerMode: "auto-review",
-        reviewerOff: true,
-        expected: "user-not-available",
-        source: "unattended_fallback",
-      },
     ] as const) {
-      const f = createCopilotReadRuntime({ workspacePath: root, ...scenario });
+      const f = createCopilotReadRuntime(root);
       const run = f.start();
       try {
-        const eligible = scenario.label.startsWith("review ");
         const data: PermissionRequestedData = {
           requestId: "synthetic-read-request",
           permissionRequest: read,
@@ -392,27 +285,6 @@ it(
           ...("native" in scenario ? scenario.native : {}),
         };
         await f.request(data);
-        if (eligible) {
-          const first = await Promise.race([
-            f.reviewing.then((prompt) => ({ boundary: "review", prompt })),
-            f.pending.then(() => ({ boundary: "manual", prompt: "" })),
-            f.outbound.then(() => ({
-              boundary: "native response",
-              prompt: "",
-            })),
-          ]);
-          assert.equal(first.boundary, "review", scenario.label);
-          const prompt = JSON.parse(first.prompt);
-          assert.deepEqual(prompt.pendingOperation.operation, {
-            request: read,
-            workspacePath: root,
-            promptRequest: read,
-            assistedApprovalAssessment: explicit,
-          });
-          assert.deepEqual(f.notifications, []);
-          assert.equal(f.live()?.approvalRequest, null);
-          f.reviewerDone.resolve();
-        }
         const manualDecision =
           "manual" in scenario ? scenario.manual : undefined;
         const expectedPublications: string[] = [];
@@ -439,7 +311,6 @@ it(
           "source" in scenario ? scenario.source : undefined,
           scenario.label,
         );
-        assert.equal(f.opened(), Number(eligible), scenario.label);
         assert.deepEqual(f.publishedIds, expectedPublications, scenario.label);
         assert.deepEqual(f.notifications, expectedPublications, scenario.label);
         assert.equal(f.live()?.approvalRequest, null);

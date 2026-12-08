@@ -852,7 +852,6 @@ export function assertAuxiliaryCreateModeForOwner(
     Object.hasOwn(input, "providerSandboxMode") ||
     Object.hasOwn(input, "codexSpeed") ||
     Object.hasOwn(input, "codexReviewer") ||
-    Object.hasOwn(input, "withMateReviewerExplicit") ||
     Object.hasOwn(input, "customAgentName")
   ) {
     throw new Error(

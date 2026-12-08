@@ -113,7 +113,6 @@ type AuxiliarySessionRow = {
   codex_sandbox_mode: string;
   codex_speed: string;
   codex_reviewer: string;
-  withmate_reviewer_explicit: number;
   custom_agent_name: string;
   thread_id: string;
   display_after_message_index: number | null;
@@ -230,7 +229,6 @@ export type AuxiliaryExecutionOptions = Pick<
   | "providerSandboxMode"
   | "codexSpeed"
   | "codexReviewer"
-  | "withMateReviewerExplicit"
   | "customAgentName"
 >;
 
@@ -280,7 +278,6 @@ const CREATE_AUXILIARY_SESSIONS_TABLE_SQL = `
     codex_sandbox_mode TEXT NOT NULL DEFAULT '',
     codex_speed TEXT NOT NULL DEFAULT '',
     codex_reviewer TEXT NOT NULL DEFAULT '',
-    withmate_reviewer_explicit INTEGER NOT NULL DEFAULT 0 CHECK (withmate_reviewer_explicit IN (0, 1)),
     custom_agent_name TEXT NOT NULL DEFAULT '',
     thread_id TEXT NOT NULL DEFAULT '',
     display_after_message_index INTEGER,
@@ -317,7 +314,7 @@ export const AUXILIARY_PUBLIC_CHARACTER_NAME = `CASE WHEN json_valid(a.character
 export const AUXILIARY_SUMMARY_COLUMNS = `a.id, a.parent_session_id, a.created_at, a.updated_at,
   a.title, a.description, a.run_state, a.preview, a.provider_id, a.catalog_revision, a.model_id,
   a.reasoning_effort, a.approval_mode, a.codex_sandbox_mode, a.codex_speed,
-  a.codex_reviewer, a.withmate_reviewer_explicit, a.custom_agent_name,
+  a.codex_reviewer, a.custom_agent_name,
   a.thread_id, a.display_after_message_index, a.character_id,
   NULL AS character_snapshot_json, 0 AS character_snapshot_invalid, a.character_icon_path,
   ${AUXILIARY_PUBLIC_CHARACTER_DESCRIPTION} AS character_description,
@@ -1992,7 +1989,7 @@ export class AuxiliarySessionStorage {
     return this.updateScalarIfMatches(
       input,
       `provider_id = ?, model_id = ?, reasoning_effort = ?, approval_mode = ?,
-        codex_sandbox_mode = ?, codex_speed = ?, codex_reviewer = ?, withmate_reviewer_explicit = ?, custom_agent_name = ?`,
+        codex_sandbox_mode = ?, codex_speed = ?, codex_reviewer = ?, custom_agent_name = ?`,
       [
         options.provider,
         options.model,
@@ -2001,7 +1998,6 @@ export class AuxiliarySessionStorage {
         writeSandboxSelection(options),
         storedAuxiliarySpeed(options.provider, options.codexSpeed),
         options.codexReviewer,
-        options.withMateReviewerExplicit ? 1 : 0,
         options.customAgentName,
       ],
     );
@@ -2183,8 +2179,6 @@ function parseAuxiliarySessionRow(
             : "standard"
           : row.codex_speed,
       codexReviewer: row.codex_reviewer,
-      withMateReviewerExplicit:
-        row.withmate_reviewer_explicit === 1 ? true : undefined,
       customAgentName: row.custom_agent_name,
       threadId: row.thread_id,
       displayAfterMessageIndex: row.display_after_message_index,
@@ -2292,7 +2286,7 @@ function writeAuxiliaryMetadata(
     `UPDATE auxiliary_sessions SET parent_session_id = ?, created_at = ?, updated_at = ?,
     title = CASE WHEN ? THEN ? ELSE title END, description = CASE WHEN ? THEN ? ELSE description END,
     run_state = ?, preview = ?, provider_id = ?, catalog_revision = ?, model_id = ?, reasoning_effort = ?,
-    approval_mode = ?, codex_sandbox_mode = ?, codex_speed = ?, codex_reviewer = ?, withmate_reviewer_explicit = ?, custom_agent_name = ?,
+    approval_mode = ?, codex_sandbox_mode = ?, codex_speed = ?, codex_reviewer = ?, custom_agent_name = ?,
     thread_id = ?, display_after_message_index = ?,
     character_id = ?, character_snapshot_json = ?, character_snapshot_invalid = ?, character_icon_path = ?,
     client_request_id = ?, creation_context_json = ?, creation_request_json = ? WHERE id = ?`,
@@ -2314,7 +2308,6 @@ function writeAuxiliaryMetadata(
     writeSandboxSelection(session),
     storedAuxiliarySpeed(session.provider, session.codexSpeed),
     session.codexReviewer,
-    session.withMateReviewerExplicit ? 1 : 0,
     session.customAgentName,
     session.threadId,
     session.displayAfterMessageIndex,
@@ -2517,10 +2510,6 @@ function migrateAuxiliaryStorage(db: DatabaseSync): void {
   if (!columns.has("description"))
     db.exec(
       "ALTER TABLE auxiliary_sessions ADD COLUMN description TEXT NOT NULL DEFAULT ''",
-    );
-  if (!columns.has("withmate_reviewer_explicit"))
-    db.exec(
-      "ALTER TABLE auxiliary_sessions ADD COLUMN withmate_reviewer_explicit INTEGER NOT NULL DEFAULT 0 CHECK (withmate_reviewer_explicit IN (0, 1))",
     );
   db.exec("BEGIN IMMEDIATE TRANSACTION");
   try {

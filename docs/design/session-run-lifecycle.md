@@ -145,7 +145,7 @@ MCPは共有HTTP hostの通常Turn専用`/mcp/session`から Codex、Claude、Co
 
 ### SessionApprovalService
 
-承認待ちは実行中のTurnだけに属し、再起動で復元しない。GUIとAgentの一覧に公開するのは、ユーザーの判断を待っている要求だけである。[WithMate Auto Review](withmate-auto-review.md)の判定は同じ要求に返すが、審査の失敗や取消をユーザーへの承認依頼に置き換えない。
+承認待ちは実行中のTurnだけに属し、再起動で復元しない。
 
 ### SessionObservabilityService
 
@@ -183,7 +183,7 @@ MCPは共有HTTP hostの通常Turn専用`/mcp/session`から Codex、Claude、Co
 
 ### Session Run Cancel
 
-- `Session Window` の `Cancel` は、押した時点の対象会話・incarnationと、表示していた WithMate Turn ID または開始claimのreceipt IDを指定する。Main／Auxiliaryの所有Windowを確認し、停止直前まで同じ実行を照合する。終了・交代済みの対象は、後続の実行・質問・承認・承認レビューに作用しない
+- 終了・交代済みの実行への取消要求は、後続の実行・質問・承認に作用しない
 - 開始claimの取消は、runtimeへ渡る前ならそのclaimを開始せず、引き渡し後なら同じreceiptの `AbortController` だけを止める。開始保存が確定した場合はそのTurnの取消を保存し、保存結果が不明な場合は取消確定として扱わない
 - キャンセル後の session は `runState = idle` に戻る
 - admission の開始予約後の Worker 読込み・最終排他取得、setup または provider が cancel grace 後も生存する場合、turn 呼出しは収束させるが、元処理の実終了までは terminating guard として in-flight admission を維持し、同一 session の再送を拒否する

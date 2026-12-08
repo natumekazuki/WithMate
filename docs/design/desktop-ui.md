@@ -46,7 +46,6 @@ Electronデスクトップアプリとして、各Windowの現行UIと操作の�
 - `Session Approval Notification`は承認待ち専用の設定で、既定は有効。Codex／Copilot／Claude／OpenCodeの共通承認要求を対象とし、要求の公開に伴う通知判定で対応するSession Windowが実在し非focusの場合に通知する。閉じたWindowや、親Agentが作成しまだWindowを開いていない通常子は対象外。WindowがなくてもHomeと独立Monitorの`Attention`からSessionを明示openし、承認要求へ進める。Auxiliaryでは所属MainのWindowの有無とfocusを使う。
 - 承認要求をlive stateへ公開した時に`<Session名>: approval required.`を通知する。Session名以外の本文、command、path、details、warningは表示せず、通知から直接approve／denyしない。クリックで対象Main／Auxiliaryへ戻り、対象が失われていた場合はHomeへ戻る。
 - 同一会話・同一requestの重複callbackは通知を増やさず、解決・abort・cancel・resetで通知を撤去する。設定取得中に解決した古い通知は表示しない。通知の識別・後続通知への置換・削除時の撤去は既存の会話単位の基盤を使い、古い要求の解決で後続通知を消さない。通知失敗は承認decisionやproviderの結果を変更しない。
-- 同一会話の承認要求はFIFOで先頭1件だけを既存の承認cardへ表示し、表示した要求だけ通知する。判断後に次へ進み、Monitorは未解決要求がある間も会話単位で数える。要求の識別と取消の契約は[Session Run Lifecycle](session-run-lifecycle.md#sessionapprovalservice)を参照する。
 
 ## Approval Requests
 
@@ -300,7 +299,6 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
 - Agent は同じ chat screen / header / message list / composer / pane shell を使い、service adapter で差分を切り替える
 - 新しい会話機能を追加する場合も、chat layout 実装を増やさず、Session UI の mode を追加する
 - session title の rename / delete
-- approval表示はprovider別候補のdisplay labelを使い、native値との対応は[Provider Adapter](provider-adapter.md#approval-modes)を正本にする
 - `Work Chat`
 - 空 session では初期 assistant メッセージを置かない
 - assistant / user message の markdown-like rich text 表示
@@ -537,10 +535,8 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
 - 添付 picker は初回だけ workspace を開き、以後は最後に選んだディレクトリを開く
 - composer toolbar の `Add Directory` はフォルダーピッカーを開き、隣の `Add Directory By Path` は絶対パス入力dialogを開く。dialogの通常表示は操作名の見出し、可視label・placeholderのない入力欄、`Cancel`／`Add`のみとし、compactな角丸と余白を使い、背景をblurしない。dialogと入力欄は左右の余白を残してAction Dockの利用可能な横幅に追従し、狭幅ではみ出さない。入力幅を超える長いpathも値を省略・変形せず、選択・横スクロールで全体へ到達できる。入力欄のaccessible nameは維持する。パス入力はHomeのWorkspaceと共通部品・検証controllerを使い、入力停止から300ms後に検証する。検証待ち・確認中は入力内のspinnerとaccessible statusで示し、空欄・検証中・無効pathでは`Add`を無効にする。入力変更・閉鎖・対象切替後に古い検証結果を反映しない。Main／Auxiliaryとも、実在するアクセス可能なdirectoryを検証して既存の許可リストへ追加する。Windowsのパス入力はdrive付きまたはUNCの完全修飾pathを必要とする。drive未指定rooted path、相対path、不存在、file、利用不可、保存失敗では入力を保持してalertを表示し、再入力できる。追加時もパスを再検証し、追加処理中は `Add` を無効にして、dialog内のfocus移動、Enterで追加、Escape／Cancelで閉じた後のfocus復帰を維持する。追加処理中はdialogを閉じず、重複送信を防ぐ。横の `Dirs` toggle から `Additional Directories` 一覧を既定 closed で開閉できるようにする
 - `Additional Directories`一覧からの登録解除はProviderによらず利用できる。MainとAuxiliaryは同じMainの一覧を共有し、登録解除はファイルを削除しない。read-only、blocked、入力凍結の操作制限は維持する。
-  - composer下のruntime settingsはshared chat composerを正本とする。`Approval`に`Auto Run / Auto Review / User / Safety Focused`を同列で表示し、Main／Auxiliaryの次のTurnの選択として保持する。`Sandbox`は独立した選択欄で、対応 Provider の選択肢だけを表示する。保存済みの旧制限や未指定は現在値を表示し、新規選択肢にしない。実行・書込制約は[Provider Adapter](provider-adapter.md#approval-modes)を正本とする
-  - Claudeの保存済み`Accept Edits / Preapproved Only / Plan`は、明示的に別のApprovalを選ぶまで保持する。これらは新規の候補に含めない
+  - composer下のruntime settingsはshared chat composerを正本とする。`Sandbox`は`Approval`とは独立した選択欄とする。実行・書込制約は[Provider Adapter](provider-adapter.md#approval-modes)を参照する
   - runtime設定は、Main／Auxiliaryの次送信用の現在選択を表示する。runningや取消終了待ちでも選べるが、実行中Turnと受付済み予約の捕捉値は変えない。対象切替では各会話の選択値・provider能力・read-only／blocked／freeze条件に対応する
-  - Copilot／OpenCodeの`Settings Default`は共通エンジン設定に従う未指定状態で、選択肢ではない。`User / Auto Review`の明示選択と手動への復帰条件は[WithMate Auto Review](withmate-auto-review.md)を参照する
   - OpenCodeはSandbox／Speedを提供しない。OpenCodeのform質問は共通Question Formsで回答し、実行中の`Steer`とCopilot専用`Tasks`は表示しない
   - OpenCodeのquotaはMonitor／Action Dockともに`OpenCode Go`と明示し、取得した5時間・週間・月間の残率を表示する。正常取得でGo枠がなければ行・詳細入口を非表示にする。未取得・loading・失敗は枠なしと混同せず、失敗時は前回値と失敗状態を区別する。Go以外のmodel選択だけでは枠を消さず、他接続先の契約残量やturnのtoken／costとは区別する
   - ModelはSessionの固定providerのSDK候補を検索するpopoverとする。通常は表示名の自然順昇順、同名は配信元・ID順とし、検索結果は名前／IDの完全一致、前方一致、部分一致、配信元だけの一致を優先する。選択中modelにcheckを付け、識別用の配信元とIDを併記する。大量候補はvirtualizeし、開いている候補はsnapshotとして保持する。矢印／Page移動、Enterで選択、Escapeで取消とfocus復帰、IME変換中のEnter抑止を提供する。providerやsortの追加UIは置かない

@@ -111,7 +111,7 @@ test("runtime設定は選択値の正式名に追従し、Model名と供給さ�
     return React.createElement(
       SessionComposerExpanded,
       createComposerTestProps({
-        approvalOptions: getSessionApprovalChoices(),
+        approvalOptions: getSessionApprovalChoices("codex"),
         sandboxOptions: [
           option("workspace-write", "Workspace Write"),
           option("read-only", "Read Only"),
@@ -427,9 +427,9 @@ function createComposerTestProps(
 
 // @test-value v2
 // kind = "contract"
-// claim = "4 ProviderでApprovalは同じフラットな候補を表示し、旧設定を選択扱いせず明示User/Auto Reviewへ切り替えられる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Approvalの選択; docs/design/withmate-auto-review.md#設定と適用範囲" }
-// fault = "Providerごとに名称やReviewer階層が違う、未指定や旧制限を勝手に置き換える、User/Auto Reviewの明示選択を捕捉しない"
+// claim = "ApprovalはProviderに対応する候補を同じ位置に表示し、利用者が選択した値を反映する"
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Approvalの選択" }
+// fault = "非対応ProviderにAuto Reviewを表示する、旧制限を勝手に置き換える、または変更通知を落とす"
 // observable = "実selectの選択可能値と表示・変更イベントで更新された次Turn設定"
 // observation_boundary = "component-behavior"
 // scope = "Session composerの共通Approval候補と旧設定からの変更"
@@ -437,8 +437,8 @@ function createComposerTestProps(
 // impact = "次Turnが手動と自動のどちらか利用者が判断・変更できなくなる"
 // distinction = "helpers単体ではnative selectのプレースホルダーと変更通知を確認できない"
 // @end-test-value
-/** 四つのproviderで共通のApproval候補を出し、UserまたはAuto Reviewの明示選択まで旧設定を保つ。 */
-test("Approval is flat across providers and keeps legacy settings until a choice is made", async () => {
+/** 各ProviderのApproval候補と、選択イベントによる更新を確認する。 */
+test("Approval exposes supported choices and keeps legacy settings until a choice is made", async () => {
   const previousWindow = globalThis.window;
   const previousDocument = globalThis.document;
   const dom = new JSDOM('<!doctype html><div id="root"></div>');
@@ -461,7 +461,7 @@ test("Approval is flat across providers and keeps legacy settings until a choice
       codexReviewer: "user" as const,
     } as Parameters<typeof getSessionApprovalDisplay>[0]);
     const selected = getSessionApprovalDisplay(settings);
-    const options = getSessionApprovalChoices();
+    const options = getSessionApprovalChoices(provider);
     return React.createElement(
       SessionComposerExpanded,
       createComposerTestProps({
@@ -481,8 +481,15 @@ test("Approval is flat across providers and keeps legacy settings until a choice
     );
   }
   try {
-    for (const provider of ["codex", "claude", "copilot", "opencode"]) {
+    for (const provider of [
+      "codex",
+      "claude",
+      "copilot",
+      "opencode",
+      "antigravity",
+    ]) {
       const count = changes.length;
+      const nativeAutoReview = provider === "codex" || provider === "claude";
       await act(async () =>
         root.render(React.createElement(Fixture, { key: provider, provider })),
       );
@@ -495,22 +502,22 @@ test("Approval is flat across providers and keeps legacy settings until a choice
           .map((option) => [option.value, option.textContent]),
         [
           ["auto-run", "Auto Run"],
-          ["auto-review", "Auto Review"],
+          ...(nativeAutoReview ? [["auto-review", "Auto Review"]] : []),
           ["user", "User"],
           ["safety-focused", "Safety Focused"],
         ],
       );
       assert.equal(
         select.selectedOptions[0]?.textContent,
-        provider === "codex"
-          ? "User"
-          : provider === "claude"
-            ? "Plan"
-            : "Settings Default",
+        provider === "claude" ? "Plan" : "User",
       );
-      assert.equal(select.selectedOptions[0]?.disabled, provider !== "codex");
+      assert.equal(select.selectedOptions[0]?.disabled, provider === "claude");
       assert.equal(changes.length, count);
-      for (const value of ["auto-review", "user"]) {
+      const selections = [
+        nativeAutoReview ? "auto-review" : "safety-focused",
+        "user",
+      ];
+      for (const value of selections) {
         await act(async () => {
           select.value = value;
           select.dispatchEvent(
@@ -519,7 +526,7 @@ test("Approval is flat across providers and keeps legacy settings until a choice
         });
         assert.equal(select.value, value);
       }
-      assert.deepEqual(changes.slice(count), ["auto-review", "user"]);
+      assert.deepEqual(changes.slice(count), selections);
     }
   } finally {
     await act(async () => root.unmount());

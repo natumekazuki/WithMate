@@ -4,6 +4,7 @@ import {
   type SessionMetadataPatch,
 } from "../../src-shared/session/session-metadata.js";
 import { isDeepStrictEqual } from "node:util";
+import { supportsNativeAutoReview } from "../../src-shared/settings/session-approval-choice.js";
 import { resolveCodexReviewerUpdate } from "../../src-shared/settings/codex-reviewer.js";
 
 import { currentTimestampLabel } from "../../src-shared/time-state.js";
@@ -17,7 +18,6 @@ import {
   getDefaultApprovalModeForProvider,
   resolveExecutionOptionsReviewerUpdate,
 } from "../../src-shared/settings/provider-runtime-options.js";
-import { supportsWithMateAutoReview } from "../../src-shared/settings/withmate-auto-review.js";
 import type {
   AuxiliaryRuntimeSelectionMode,
   AuxiliarySession,
@@ -715,8 +715,10 @@ export class AuxiliarySessionService {
         "The Auxiliary Session provider is not in the model catalog.",
       );
     }
-    const { withMateReviewerExplicit: _explicit, ...requested } =
-      validateSessionExecutionOptions(request.executionOptions, provider);
+    const requested = validateSessionExecutionOptions(
+      request.executionOptions,
+      provider,
+    );
     const options = {
       ...requested,
       ...resolveExecutionOptionsReviewerUpdate(
@@ -1278,13 +1280,16 @@ export class AuxiliarySessionService {
     ) {
       return null;
     }
+    const codexReviewer =
+      supportsNativeAutoReview(launchSelection.provider) &&
+      supportsNativeAutoReview(parent.provider)
+        ? parent.codexReviewer
+        : launchSelection.codexReviewer;
     if (
       getApprovalReviewerOptionsForProvider(
         launchSelection.provider,
         launchSelection.approvalMode,
-      ).some(
-        (option) => option.value === parent.codexReviewer && option.disabled,
-      )
+      ).some((option) => option.value === codexReviewer && option.disabled)
     ) {
       throw new Error(
         "The selected reviewer is not supported with this approval mode.",
@@ -1315,14 +1320,7 @@ export class AuxiliarySessionService {
         launchSelection.provider === "copilot" || parent.provider === "copilot"
           ? launchSelection.codexSpeed
           : parent.codexSpeed,
-      codexReviewer: parent.codexReviewer,
-      withMateReviewerExplicit:
-        supportsWithMateAutoReview(launchSelection.provider) &&
-        (parent.withMateReviewerExplicit ||
-          parent.provider === "codex" ||
-          parent.provider === "claude")
-          ? true
-          : undefined,
+      codexReviewer,
       customAgentName: launchSelection.customAgentName,
       threadId: "",
       composerDraft: "",
@@ -2163,7 +2161,6 @@ export class AuxiliarySessionService {
       providerSandboxMode: runtimeSession.providerSandboxMode,
       codexSpeed: runtimeSession.codexSpeed,
       codexReviewer: runtimeSession.codexReviewer,
-      withMateReviewerExplicit: runtimeSession.withMateReviewerExplicit,
       customAgentName: runtimeSession.customAgentName,
       threadId: runtimeSession.threadId,
       composerDraft: "",
@@ -2307,7 +2304,6 @@ export class AuxiliarySessionService {
       providerSandboxMode: auxiliary.providerSandboxMode,
       codexSpeed: auxiliary.codexSpeed,
       codexReviewer: auxiliary.codexReviewer,
-      withMateReviewerExplicit: auxiliary.withMateReviewerExplicit,
       model: auxiliary.model,
       reasoningEffort: auxiliary.reasoningEffort,
       customAgentName: auxiliary.customAgentName,
