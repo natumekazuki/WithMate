@@ -78,11 +78,12 @@ it("Cronの取り逃しを境界ちょうどで最新一回へまとめる", () 
 it("単発予約を指定時刻ちょうどと遅れた復帰で一回だけ返す", () => {
   const trigger: SessionScheduleTrigger = {
     kind: "once",
-    at: at("2026-12-10T00:00:00.000Z"),
+    at: "2026-12-10T00:00:00.000Z",
   };
+  const fireAt = at(trigger.at);
   const created = at("2026-12-09T12:00:00.000Z");
 
-  assert.deepEqual(nextSessionScheduleOccurrence(trigger, created), trigger.at);
+  assert.deepEqual(nextSessionScheduleOccurrence(trigger, created), fireAt);
   assert.equal(
     latestDueSessionScheduleOccurrence(
       trigger,
@@ -92,8 +93,8 @@ it("単発予約を指定時刻ちょうどと遅れた復帰で一回だけ返�
     null,
   );
   assert.deepEqual(
-    latestDueSessionScheduleOccurrence(trigger, created, trigger.at),
-    trigger.at,
+    latestDueSessionScheduleOccurrence(trigger, created, fireAt),
+    fireAt,
   );
   assert.deepEqual(
     latestDueSessionScheduleOccurrence(
@@ -101,13 +102,13 @@ it("単発予約を指定時刻ちょうどと遅れた復帰で一回だけ返�
       created,
       at("2026-12-13T08:00:00.000Z"),
     ),
-    trigger.at,
+    fireAt,
   );
-  assert.equal(nextSessionScheduleOccurrence(trigger, trigger.at), null);
+  assert.equal(nextSessionScheduleOccurrence(trigger, fireAt), null);
   assert.equal(
     latestDueSessionScheduleOccurrence(
       trigger,
-      trigger.at,
+      fireAt,
       at("2026-12-13T08:00:00.000Z"),
     ),
     null,

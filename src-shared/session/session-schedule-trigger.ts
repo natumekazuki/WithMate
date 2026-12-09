@@ -1,8 +1,8 @@
 import { CronExpressionParser, type CronExpression } from "cron-parser";
 
-/** 予約の起動条件。単発はUTCの瞬間、繰り返しはUTCで評価する5-field Cronで表す。 */
+/** 予約の起動条件。単発はUTCのISO日時、繰り返しはUTCで評価する5-field Cronで表す。 */
 export type SessionScheduleTrigger =
-  { kind: "once"; at: Date } | { kind: "cron"; expression: string };
+  { kind: "once"; at: string } | { kind: "cron"; expression: string };
 
 /** 5-field Cronを、指定した瞬間から前後へたどれる形で解釈する。 */
 function parseCron(expression: string, currentDate: Date): CronExpression {
@@ -26,7 +26,10 @@ export function nextSessionScheduleOccurrence(
   trigger: SessionScheduleTrigger,
   after: Date,
 ): Date | null {
-  if (trigger.kind === "once") return trigger.at > after ? trigger.at : null;
+  if (trigger.kind === "once") {
+    const at = new Date(trigger.at);
+    return at > after ? at : null;
+  }
   return parseCron(trigger.expression, after).next().toDate();
 }
 
@@ -37,7 +40,8 @@ export function latestDueSessionScheduleOccurrence(
   now: Date,
 ): Date | null {
   if (trigger.kind === "once") {
-    return trigger.at > after && trigger.at <= now ? trigger.at : null;
+    const at = new Date(trigger.at);
+    return at > after && at <= now ? at : null;
   }
   // prev() は起点ちょうどの発火を含まないため、`now` ちょうどを含めるよう1ms後から戻る。
   const latest = parseCron(trigger.expression, new Date(now.getTime() + 1))
