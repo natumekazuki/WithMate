@@ -5,13 +5,13 @@
 
 ## 適用状態
 
-model catalogのimport・revision検証・一覧に合わせた選択の正規化に関する判断は、SDK model探索への置換により適用対象外とする。現在選択と保存済みの直近値の継承、入力形式・権限・ownerの検証は維持する。SDK一覧はcontext別の選択肢cacheであり、一覧更新でSessionやturnの捕捉値を変更しない。後継判断と現行契約は[Provider Model Discovery](../design/model-catalog.md)を参照する。以下の判断本文は履歴として保持する。
+model catalogのimportとrevision検証の判断は、SDK model探索への置換により適用対象外とする。現在選択と保存済みの直近値の継承、入力形式・権限・ownerの検証は維持する。後継実装は[Provider Model Discovery Service](../../src-electron/settings/provider-model-discovery-service.ts)を参照する。以下の判断本文は履歴として保持する。
 
-Auxiliaryの準備済みCharacterを再抽選しない判断は、Issue #749の同一親Session内での未使用Character優先に関する競合には適用しない。commit時に使用済みCharacterとの衝突と未使用候補を確認した場合は保存せず、広域coordinatorの外で選択・snapshot準備をやり直す。取消、親identity、storage、runtime selection、active状態の再検証は維持する。現行契約は[Auxiliary SessionのCharacter identity](../design/auxiliary-session.md#character-identity)を参照する。
+Auxiliaryの準備済みCharacterを再抽選しない判断は、Issue #749の同一親Session内での未使用Character優先に関する競合には適用しない。後継実装は[Auxiliary Session Service](../../src-electron/auxiliary/auxiliary-session-service.ts)を参照する。
 
-作成時の設定検証と ownership 境界は引き続き適用する。DB の直近 Session だけを実行設定の継承元とする判断は、Issue #738 の現在選択と保存 checkpoint の分離により適用対象外とする。新規会話は Main Process が保持する provider ごとの現在選択を優先し、存在しない場合に保存済みの直近値を参照する。各 Send は送信時に捕捉した設定を検証して使用する。後継判断と現行契約は [Electron Session Store の実行設定と Send](../design/electron-session-store.md#実行設定と-send) に記載する。以下の判断本文は履歴として保持する。
+作成時の設定検証とownership境界は引き続き適用する。DBの直近Sessionだけを実行設定の継承元とする判断は、Issue #738の現在選択と保存checkpointの分離により適用対象外とする。後継実装は[Current Execution Selections](../../src-electron/session/current-execution-selections.ts)を参照する。以下の判断本文は履歴として保持する。
 
-Auxiliaryの追加Directoryを作成commit時に親から取得して個別保存する判断は適用対象外とする。Additional Directoryは親Mainだけに保存し、全AuxiliaryのFiles認可と次turnの実行contextは現在の親一覧を参照する。実行中turnの捕捉済み認可は維持する。他の実行設定の継承とownership境界の適用状態は変更しない。後継判断と現行契約は[Auxiliary SessionのContext boundary](../design/auxiliary-session.md#context-boundary)と[Database SchemaのAdditional Directory](https://github.com/natumekazuki/WithMate/blob/e60cee1cc31a805be29bfa42c98bddce6a6f113e/docs/design/database-schema.md#additional-directory)を参照する。
+Auxiliaryの追加Directoryを作成commit時に親から取得して個別保存する判断は適用対象外とする。親Mainを管理元とする扱いは、[Additional Directory](../../src-electron/files/additional-directories.ts)と[Auxiliary Session Runtime Assembly](../../src-electron/auxiliary/auxiliary-session-runtime-assembly.ts)を参照する。
 
 directory workspace の New Session で設定解決から保存までを coordinator 内で処理する判断は、次の現行契約には適用しない。Main Session 作成時は、workspace 種別にかかわらず SessionFolder を作成する。folder 準備を coordinator 外で行い、保存時に再検証する後継の扱いは [Session Local Files](../design/session-local-files.md) に記載する。
 

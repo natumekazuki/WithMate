@@ -730,7 +730,7 @@ test("部分履歴のBookmarkは会話全体indexで正しいmessageへ適用す
 // @test-value v2
 // kind = "contract"
 // claim = "送信対象と実行状態に関係なくMain/Auxiliaryの両列へ同じBookmark操作を渡す"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md" }
+// oracle = { type = "contract", ref = "src/chat/auxiliary/auxiliary-session-message-projection.ts" }
 // fault = "選択中の送信先またはrunning列だけにBookmark操作を渡す"
 // observable = "buildConcurrentChatsの両列のonToggleMessageBookmark"
 // observation_boundary = "component-behavior"
@@ -782,7 +782,7 @@ test("実行中の両会話へ同じBookmark操作を渡す", async () => {
 // @test-value v2
 // kind = "contract"
 // claim = "terminal詳細取得中のBookmark付与・解除は確定本文を落とさず両状態を保持する"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md" }
+// oracle = { type = "contract", ref = "src/chat/auxiliary/auxiliary-session-message-projection.ts" }
 // fault = "Bookmark局所更新がterminal取得を無効化する、または古い取得結果がBookmarkを巻き戻す"
 // observable = "選択Auxiliaryの最終assistant本文と先行messageのBookmark"
 // observation_boundary = "component-behavior"
@@ -858,7 +858,7 @@ test("terminal詳細取得中のBookmark変更は本文を落とさず保持す�
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliaryの状態ownerで反映したBookmarkの付与・解除は、再取得なしで選択会話と会話surfaceへ通知され、会話切替後も保持される"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md: rendererのBookmark保持" }
+// oracle = { type = "contract", ref = "src/chat/auxiliary/auxiliary-session-message-projection.ts: rendererのBookmark保持" }
 // fault = "Bookmark更新がrefだけに適用され、選択会話と詳細cacheへの反映が省略される"
 // observable = "selectedSessionとbuildConcurrentChatsのAuxiliary messageのBookmark、切替後のBookmark、詳細取得回数"
 // observation_boundary = "component-behavior"
@@ -2489,7 +2489,7 @@ test("同順位のrecencyとno-opは一覧を通知せず、本当の順位とpr
 // @test-value v2
 // kind = "contract"
 // claim = "terminal詳細取得中に保持liveや次runが通知されても完了履歴を取り込み、確認済みの次run状態を古い詳細でidleへ戻さない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#送信受付の共通反映" }
+// oracle = { type = "contract", ref = "src/chat/runtime/session-turn-acceptance.ts" }
 // fault = "次runの開始で詳細読取りを破棄して直前の完了応答を失う、または新runを古いterminalでidleへ戻す"
 // observable = "実hookのselectedSession.messagesとrunState、詳細API呼出数"
 // observation_boundary = "component-behavior"

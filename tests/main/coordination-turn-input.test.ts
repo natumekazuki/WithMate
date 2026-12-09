@@ -770,7 +770,7 @@ test("Coordination input follows the original exact Turn", async () => {
 // @test-value v2
 // kind = "contract"
 // claim = "Main/AuxのSteerは入力・回答受領・receipt完了を同時保存し、rollbackやrestart後の不明配送を受領/未送信と誤認しない"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#coordination" }
+// oracle = { type = "contract", ref = "src-electron/coordination/coordination-dispatch.ts" }
 // fault = "append失敗後にacquiredAtだけ残す、成功後に回答変更できる、またはinterrupted回答を再送する"
 // observable = "message件数、acquiredAt、consumedByOperationId、record state、receipt state、修正/再claim拒否"
 // observation_boundary = "public-boundary"

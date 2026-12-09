@@ -27,7 +27,7 @@ function createSession() {
 // @test-value v2
 // kind = "contract"
 // claim = "同一アプリの現在選択は保存応答を重ねても維持され、ownerの再作成とstorage generation終了で破棄される"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#実行設定と-send" }
+// oracle = { type = "contract", ref = "src-electron/session/current-execution-selections.ts" }
 // fault = "古い保存結果を再表示するか、削除前の選択を別incarnationへ適用する"
 // observable = "MainStoreContextのSession選択投影とprovider初期選択"
 // observation_boundary = "component-behavior"
@@ -69,7 +69,7 @@ it("現在選択と保存snapshotを分けてownerとgenerationの寿命を守�
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliary選択は親ownerに従い、別会話と混ざらず親の再作成で消える"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#実行設定と-send" }
+// oracle = { type = "contract", ref = "src-electron/session/current-execution-selections.ts" }
 // fault = "親の同ID再作成にAuxiliaryの旧選択を持ち越す"
 // observable = "Auxiliaryに適用したmodelと親再作成後のprovider初期選択"
 // observation_boundary = "component-behavior"

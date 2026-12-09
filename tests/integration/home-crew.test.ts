@@ -234,7 +234,7 @@ function connectIpc(
 // @test-value v2
 // kind = "contract"
 // claim = "Home Crewは現incarnationの実WindowがあるCrewの保存済み全階層をページ取得し、古い一覧世代の続きを拒否する"
-// oracle = { type = "contract", ref = "docs/design/window-architecture.md#home-crewのデータとwindow操作" }
+// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
 // fault = "Monitor保持IDや旧incarnationのWindowを掲載する、閉じた枝を落とす、別世代の続きcursorを受け付ける"
 // observable = "Home preloadへのMainとAuxiliaryのsummary、Window開閉・live・未読、無効化後の続きの拒否"
 // observation_boundary = "public-boundary"
@@ -452,7 +452,7 @@ test("Home Crew pages join real Window IDs to the saved hierarchy through preloa
 // @test-value v2
 // kind = "contract"
 // claim = "Home Crewの取得とメニューはHome main frameからだけ呼べ、メニューへの対象配列やガード指示を拒否する"
-// oracle = { type = "contract", ref = "docs/design/window-architecture.md#home-crewのデータとwindow操作" }
+// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
 // fault = "iframeや別Windowを認可する、rendererの追加指示をMain操作へ渡す、preload channelの結線を欠く"
 // observable = "両公開APIの許可応答・拒否例外と許可されたdelegate呼出しだけの記録"
 // observation_boundary = "public-boundary"
@@ -824,7 +824,7 @@ function menuFixture() {
 // @test-value v2
 // kind = "contract"
 // claim = "選択した閉じた親の子孫だけが、閉じた中間親を挟んでも確認なしの通常Closeを通る（実行・端末保護なし）"
-// oracle = { type = "contract", ref = "docs/design/window-architecture.md#home-crewのデータとwindow操作" }
+// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
 // fault = "子孫を同じrootの全Windowまたは直下だけで代用する、閉じた親を不可とする、idle端末を理由に確認する、draft flushを省く"
 // observable = "メニューの有効状態、残るWindow、確認件数、通常のflushと端末停止"
 // observation_boundary = "public-boundary"
@@ -857,7 +857,7 @@ test("Batch from a closed parent skips confirmation for idle terminals and close
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliaryだけが複数実行中でも一Windowと数え、端末停止の全数だけを表示し、取消では閉じず了承後もrunを止めない"
-// oracle = { type = "contract", ref = "docs/design/window-architecture.md#home-crewのデータとwindow操作" }
+// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
 // fault = "Auxiliaryごとに数える、保護端末の数を止まる全数に使う、取消前に処理する、単体確認を重ねる"
 // observable = "dialogの対象名・影響・buttons、取消時のWindowとdraft、了承後のWindow・PTY・実runtime admission状態"
 // observation_boundary = "public-boundary"
@@ -927,7 +927,7 @@ test("Batch uses one facts-only confirmation for Aux-only runs and all stopped t
 // @test-value v2
 // kind = "contract"
 // claim = "メニュー選択時は閉じたメンバーもincarnationを照合し、同世代なら最新titleをCopyし、単体Closeは通常確認を維持する"
-// oracle = { type = "contract", ref = "docs/design/window-architecture.md#home-crewのデータとwindow操作" }
+// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
 // fault = "popup時のtitleをCopyする、他世代IDをCopyする、一括の個別確認省略を単体Closeにも適用する"
 // observable = "Copy結果とclipboard、単体確認とWindow・flushの状態"
 // observation_boundary = "public-boundary"
@@ -961,7 +961,7 @@ test("Crew Copy uses the current saved incarnation and title, and single Close s
 // @test-value v2
 // kind = "contract"
 // claim = "メニュー選択から最初のCloseまでにWindow追加・実体差替え、同数のrun・端末差替え、端末保護の拡大があれば新規closeを行わない"
-// oracle = { type = "contract", ref = "docs/design/window-architecture.md#home-crewのデータとwindow操作" }
+// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
 // fault = "選択後の保存読取完了や了承時まで対象確定を遅らせる、承認済み影響を件数で比較する、端末の状態変化を見落とす"
 // observable = "操作失敗と0件close、未試行数、対象と追加先のWindowが残ること"
 // observation_boundary = "public-boundary"
@@ -1036,7 +1036,7 @@ test("Batch refuses new and recreated Windows or increased activity even when im
 // @test-value v2
 // kind = "contract"
 // claim = "最終draft flushの間に未承認の端末が増えればACK成功・不成功のどちらでもWindowを閉じず、既に閉じた件と残り・未試行を分ける"
-// oracle = { type = "contract", ref = "docs/design/window-architecture.md#home-crewのデータとwindow操作" }
+// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
 // fault = "確認直後しか照合しない、flush失敗のdestroy経路が照合を迂回する、部分成功を全件成功と報告する"
 // observable = "result内の件数・理由、Windowの生存、TTYが解放されないこと、draft freezeの失敗release"
 // observation_boundary = "public-boundary"
@@ -1078,7 +1078,7 @@ test("Batch stops in the final draft-flush interval before close or destroy and 
 // @test-value v2
 // kind = "contract"
 // claim = "一括Close途中に対象が独立に閉じたら数を区別し、実Window Closeが失敗したら後続を閉じない"
-// oracle = { type = "contract", ref = "docs/design/window-architecture.md#home-crewのデータとwindow操作" }
+// oracle = { type = "contract", ref = "src-electron/session/home-crew-query.ts" }
 // fault = "既に閉じたWindowを自分が閉じたと報告する、Close例外後も続ける、事実どおりの部分結果を返さない"
 // observable = "閉じた数・残り・未試行と既に閉じた数、残ったWindow、draft flushの記録"
 // observation_boundary = "public-boundary"

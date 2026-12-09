@@ -411,7 +411,7 @@ it("ClaudeのReviewer保持後も組合せを検証して選択とcheckpointを�
 // @test-value v2
 // kind = "invariant"
 // claim = "待機Mainは複数Auxiliary実行中でも権限等の選択を受理し次turnへ渡すが、親削除を拒否し別会話の現在選択を保持する"
-// oracle = { type = "contract", ref = "Issue #800; docs/design/electron-session-store.md#実行設定と-send" }
+// oracle = { type = "contract", ref = "Issue #800; src-electron/session/current-execution-selections.ts#CurrentExecutionSelections" }
 // fault = "子を含むguardでMain選択を拒否する、子を含む削除guardを弱める、または次turnへ古い選択を渡す"
 // observable = "assemblyの選択受理結果、checkpoint、削除拒否、会話別CurrentExecutionSelectionsとProvider/turnの実行設定"
 // observation_boundary = "component-behavior"
@@ -720,7 +720,7 @@ it("空modelを保存とProvider起動前に拒否する", async () => {
 // @test-value v2
 // kind = "contract"
 // claim = "保存済み現在選択でも無効Modelの新規turnを拒否し、再有効化後は同Modelを実行できる"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md#model-availability" }
+// oracle = { type = "contract", ref = "src-shared/settings/model-availability.ts" }
 // fault = "保存済み選択を理由に無効化を迂回するか、別Modelに置換して実行する"
 // observable = "runSessionTurnの拒否、開始保存とProvider呼出し件数、再有効化後のModel"
 // observation_boundary = "public-boundary"

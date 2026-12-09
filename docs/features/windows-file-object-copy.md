@@ -46,4 +46,4 @@ File Previewの`Copy File`成功・失敗は、headerの操作群の直下に重
 ## 関連文書
 
 - [ADR 013: Explicit Local Path Open Policy](../adr/013-explicit-local-path-open-policy.md)
-- [メッセージ画像のlightbox](message-image-lightbox.md)
+- [メッセージ画像のlightbox](../design/message-rich-text.md#image-handling)

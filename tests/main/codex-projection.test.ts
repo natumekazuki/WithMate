@@ -39,7 +39,7 @@ function input(name: string): CodexProjectionStart {
 // @test-value v2
 // kind = "contract"
 // claim = "専用分岐のないscope内通知のmethodとparamsをWorker境界で秘匿化・制限して返し、既存通知とscope外を未対応へ混同しない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#codex-projection-owner; docs/design/app-log-base.md#provider-diagnostic-log-policy" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-projection-owner.ts; docs/design/app-log-base.md#provider-diagnostic-log-policy" }
 // fault = "未対応通知を落とす、既知secretや切詰め境界にかかるsecretの断片を残す、app log上限を超える、JSON escapeでparams抜粋を失う、または無変更の扱い済み通知を未対応にする"
 // observable = "実Workerのevent結果のunhandledNotification、changed、後続finishのterminalと本文"
 // observation_boundary = "public-boundary"
@@ -161,7 +161,7 @@ test("Worker returns bounded redacted diagnostics only for unhandled in-scope no
 // @test-value v2
 // kind = "contract"
 // claim = "Codexの画像確認・待機・圧縮・子Agent活動はitem lifecycleに沿うlive操作と確定itemへ投影され、未知itemだけ未対応診断を残す"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime; https://github.com/natumekazuki/WithMate/issues/931" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-projection-owner.ts; https://github.com/natumekazuki/WithMate/issues/931" }
 // fault = "startを完了扱いする、同ID完了や終端snapshotを落とす、または既知活動と未知itemを同じ未対応扱いにする"
 // observable = "実projection Workerのlive変更step、finishのitem/metadataとassistant本文"
 // observation_boundary = "public-boundary"
@@ -291,7 +291,7 @@ test("Worker projects native activities through started, completed and terminal 
 // @test-value v2
 // kind = "contract"
 // claim = "非同期質問は秘匿化後の本文範囲へ対応し、tool質問の挿入位置と確定範囲はpreview上限によらず全文を基準にする"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-projection-owner.ts" }
 // fault = "同じ質問文を誤って対応づける、秘匿化による長さ変更で位置がずれる、またはlive上限で確定位置を失う"
 // observable = "実Workerが返すlive/finalのitem ID・start/end、質問受信時の挿入位置と対応本文"
 // observation_boundary = "public-boundary"

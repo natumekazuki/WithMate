@@ -82,7 +82,7 @@ describe("auxiliary-launch-state", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "作成結果を同一parent内でもrequestIdとcreation contextで照合する"
-  // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+  // oracle = { type = "contract", ref = "src/chat/auxiliary-launch-state.ts" }
   // fault = "遅延した旧requestの作成結果を新しいAuxiliary作成へ混入する"
   // observable = "matchesAuxiliaryLaunchCreationRequestの照合結果"
   // observation_boundary = "public-boundary"

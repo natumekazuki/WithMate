@@ -20,7 +20,7 @@ import { normalizeAppSettings } from "../../src-shared/settings/provider-setting
 // @test-value v2
 // kind = "contract"
 // claim = "latest-sessionのAuxiliary作成では、指定Providerと親Workspaceに合うモデルが選ばれる"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md#cacheと更新; docs/design/auxiliary-session.md#context-boundary" }
+// oracle = { type = "contract", ref = "src-electron/settings/provider-model-discovery-service.ts; src-electron/auxiliary/auxiliary-session-runtime-assembly.ts" }
 // fault = "親Workspaceまたは指定Providerを落とし、別のモデルでAuxiliaryを作成する"
 // observable = "公開の作成操作が返すAuxiliaryのProviderとモデル"
 // observation_boundary = "public-boundary"

@@ -7,7 +7,7 @@ import type { SessionFilePreviewWindowSummary } from "../../src-shared/file-expl
 // @test-value v2
 // kind = "contract"
 // claim = "MainWindowFacadeのWindow操作は対象serviceへ渡され、reset時はSessionと補助Windowの両方を閉じる"
-// oracle = { type = "contract", ref = "docs/design/window-architecture.md#windowの再利用と配置" }
+// oracle = { type = "contract", ref = "src-electron/app/main-window-facade.ts" }
 // fault = "Window操作を別serviceや誤った対象へ渡す、Window種別判定を誤る、reset時に一方のWindow群を残す"
 // observable = "各公開操作のdelegate引数と呼出し記録、Window種別判定、open Session IDs"
 // observation_boundary = "public-boundary"
@@ -105,7 +105,7 @@ test("MainWindowFacade は aux/session window service を束ねる", async () =>
 // @test-value v2
 // kind = "contract"
 // claim = "Previews投影は開いているSessionを0件でもWindow順で残し、閉じたSessionの残存Previewも重複なく含める"
-// oracle = { type = "contract", ref = "docs/design/window-architecture.md#windowの再利用と配置" }
+// oracle = { type = "contract", ref = "src-electron/app/main-window-facade.ts" }
 // fault = "Preview Close Allで開いている親を除去または並べ替える、親を重複する、閉じた親の残存Previewを隠す"
 // observable = "WindowとPreviewの開閉前後の公開group一覧、owner順と各Preview token"
 // observation_boundary = "public-boundary"

@@ -2082,7 +2082,7 @@ describe("CopilotAdapter env", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "Copilotのplatformとarchから対応するSDK native package名を返す"
-  // oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts" }
   // fault = "別OS用packageを選ぶか非対応archを許可する"
   // observable = "resolveNativeCopilotPackageNameの返却値"
   // observation_boundary = "public-boundary"
@@ -2111,7 +2111,7 @@ describe("CopilotAdapter env", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "Electron開発時はSDK native packageのruntime wrapperを使う"
-  // oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts" }
   // fault = "package内prebuilds階層を落とすかPATH版を優先する"
   // observable = "resolveCopilotCliPathのpackage照会と返却値"
   // observation_boundary = "public-boundary"
@@ -2146,7 +2146,7 @@ describe("CopilotAdapter env", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "package.json非公開時はnative root exportをlocal commandより優先する"
-  // oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts" }
   // fault = "subpath解決失敗で利用可能なnative実行物を無視する"
   // observable = "root export照会とlocal commandでない返却path"
   // observation_boundary = "public-boundary"
@@ -2194,7 +2194,7 @@ describe("CopilotAdapter env", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "配布時はASAR外のstaged Copilot SDK runtime wrapperを最優先する"
-  // oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts" }
   // fault = "配布済みwrapperより開発環境packageを参照する"
   // observable = "開発package未照会とstaged pathの返却"
   // observation_boundary = "public-boundary"

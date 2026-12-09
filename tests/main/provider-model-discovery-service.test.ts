@@ -122,7 +122,7 @@ function models(snapshot: ModelCatalogSnapshot, id = "codex") {
 // @test-value v2
 // kind = "contract"
 // claim = "有効providerだけを初期探索し、cacheはservice再生成後もSDK待ちなしで返し、10分超の同一context探索を共有する"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md" }
+// oracle = { type = "contract", ref = "src-electron/settings/provider-model-discovery-service.ts" }
 // fault = "無効providerを探索する、cacheを再利用しない、またはstale読取ごとにSDKを重複起動する"
 // observable = "getのsnapshot、onChanged、adapter呼出し件数と保存された候補"
 // observation_boundary = "public-boundary"
@@ -179,7 +179,7 @@ it(
 // @test-value v2
 // kind = "contract"
 // claim = "再探索失敗は既存候補を保持したerrorであり、成功した0件はreadyとして区別する"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md" }
+// oracle = { type = "contract", ref = "src-electron/settings/provider-model-discovery-service.ts" }
 // fault = "取得失敗でcacheを空にするか成功として扱う、または成功0件をerrorにする"
 // observable = "失敗と成功後のonChanged候補、status、error、保存候補"
 // observation_boundary = "public-boundary"
@@ -222,7 +222,7 @@ it("retains cached candidates on failure and distinguishes a successful empty re
 // @test-value v2
 // kind = "contract"
 // claim = "初期選択は背景取得失敗後も同contextの既定model cacheを利用でき、cacheなし失敗と正常0件を区別する"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md#cacheと更新" }
+// oracle = { type = "contract", ref = "src-electron/settings/provider-model-discovery-service.ts" }
 // fault = "保持cacheをerror状態だけで拒否する、別workspaceのcacheへfallbackする、または正常0件を失敗へ変換する"
 // observable = "ensureの既定modelとdiscovery状態、SDK呼出し数、cacheなし時の拒否と正常0件snapshot"
 // observation_boundary = "public-boundary"
@@ -272,7 +272,7 @@ it("uses the same-context cached default after refresh failure without masking u
 // @test-value v2
 // kind = "contract"
 // claim = "候補cacheはprovider、workspace、provider設定と認証環境が一致した場合だけ再利用する"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md" }
+// oracle = { type = "contract", ref = "src-electron/settings/provider-model-discovery-service.ts" }
 // fault = "別workspace、providerまたは認証contextの候補を流用する"
 // observable = "context変更直後のget候補と元contextへ戻した際の保存候補"
 // observation_boundary = "public-boundary"
@@ -332,7 +332,7 @@ it("isolates provider, workspace, settings and credential environment caches", a
 // @test-value v2
 // kind = "contract"
 // claim = "認証context変更前に開始した探索の遅延結果は新しいcontextの候補へ適用しない"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md" }
+// oracle = { type = "contract", ref = "src-electron/settings/provider-model-discovery-service.ts" }
 // fault = "古い認証で取得した候補を現contextへ保存または公開する"
 // observable = "旧探索完了後の保存候補と新contextのget候補"
 // observation_boundary = "public-boundary"
@@ -374,7 +374,7 @@ it("discards a late result after authentication changes", async (t) => {
 // @test-value v2
 // kind = "contract"
 // claim = "storage世代のcloseは探索を取消しadapter cleanup完了を待ち、その後の保存と通知を行わない"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md" }
+// oracle = { type = "contract", ref = "src-electron/settings/provider-model-discovery-service.ts" }
 // fault = "SDK cleanup前にcloseを解決するかclose後に候補を書き込む"
 // observable = "AbortSignal、close完了順、cache書込とonChanged件数"
 // observation_boundary = "public-boundary"

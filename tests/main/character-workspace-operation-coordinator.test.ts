@@ -23,7 +23,7 @@ describe("CharacterWorkspaceOperationCoordinator", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "送信snapshotのrefreshは同一Characterの定義編集とarchiveに対して直列化される"
-  // oracle = { type = "contract", ref = "docs/design/character-storage.md#runtime-snapshot" }
+  // oracle = { type = "contract", ref = "src-electron/character/character-workspace-operation-coordinator.ts" }
   // fault = "serviceがrefreshをworkspace admission外で実行して編集またはarchiveを追い越す"
   // observable = "refresh中と解放後に取得したcanonical本文・catalog stateとrefreshの結果"
   // observation_boundary = "public-boundary"

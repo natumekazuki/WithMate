@@ -16,12 +16,8 @@ Codex の streaming event では、transport の再接続を試みている途�
 
 ## Decision
 
-- Codex turn の terminal event は `turn.completed` と `turn.failed` に限定する
-- `error` event は retry を含む stream diagnostic として保持し、単独では iterator を閉じない
-- 後続の assistant delta または item event を受け取った場合、古い diagnostic は live error projection から消す
-- `turn.failed` を受け取った場合、その `error.message` を canonical failure とする
-- `error` の後に terminal event がないまま EOF へ到達した場合、最後に保持した diagnostic を failure として返す
-- terminal event も diagnostic もないまま EOF へ到達した場合は protocol failure とする
+再接続の途中経過をTurnの結果とみなさず、終端と分けて扱うことにした。旧SDKのイベント処理と判定条件は[当時のCodex adapter](https://github.com/natumekazuki/WithMate/blob/4a9cf84d85fe49df2a3005d8a252593f4883ab46/src-electron/codex-adapter.ts)を参照する。
+
 - SDK 更新時は、retry diagnostic 後の成功と、retry diagnostic 後の `turn.failed` の両方を executable contract で確認する
 
 ## Alternatives
@@ -32,12 +28,6 @@ Codex の streaming event では、transport の再接続を試みている途�
 - `error` をすべて破棄する: terminal event が欠落した stream で利用可能な failure diagnostic を失うため採用しない
 
 ## Consequences
-
-### Positive
-
-- retry が成功した turn は途中の接続エラーで失敗扱いにならない
-- retry が尽きて `turn.failed` へ到達した場合、途中経過ではなく最終エラーを保存できる
-- terminal event が欠落した異常 stream でも最後の diagnostic を利用できる
 
 ### Negative
 

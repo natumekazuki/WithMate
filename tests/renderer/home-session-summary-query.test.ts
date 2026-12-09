@@ -219,7 +219,7 @@ test("Homeはpage順序を保持したまま成功open summaryの内容をMonito
 // @test-value v2
 // kind = "invariant"
 // claim = "generation失効後はRecent/Pinnedの次pageとopenの次100件chunkを発行せず、open chunkの同時取得は1件に制限する"
-// oracle = { type = "contract", ref = "docs/features/home-session-pagination.md queryの分離" }
+// oracle = { type = "contract", ref = "src/home/home-session-summary-query.ts queryの分離" }
 // fault = "失効pageを最後まで読み続けるか、open chunkを一括並列発行する"
 // observable = "listSessionSummaryPageのscope・cursor・ID列と同時発行数"
 // observation_boundary = "public-boundary"

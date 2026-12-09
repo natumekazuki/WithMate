@@ -175,7 +175,7 @@ test("AppLifecycleService は before-quit で実行中 session があり confirm
 // @test-value v2
 // kind = "invariant"
 // claim = "終了時はprovider thread cleanupとbinding失効後に共有runtimeを停止し、その後persistent storeを閉じてquitする"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence; ADR-021 binding authority; ADR-023 runtime discovery" }
+// oracle = { type = "contract", ref = "src-electron/app/app-lifecycle-service.ts; ADR-021 binding authority; ADR-023 runtime discovery" }
 // fault = "provider/binding/runtime cleanup前にpersistent storeを閉じるかquitする"
 // observable = "provider thread cleanup・binding失効・stopAgentRuntime・persistent store close・quitのcallback呼出し順"
 // observation_boundary = "public-boundary"

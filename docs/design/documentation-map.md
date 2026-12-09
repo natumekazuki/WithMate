@@ -36,40 +36,35 @@
 
 ### 製品・Window・UI
 
-| 文書                                                  | 内容                                                      |
-| ----------------------------------------------------- | --------------------------------------------------------- |
-| [Product Direction](product-direction.md)             | 製品の目的と判断基準                                      |
-| [UI Design Guidelines](ui-design-guidelines.md)       | 画面横断のデザイン原則と共通パターン                      |
-| [Window Architecture](window-architecture.md)         | Windowの責務とmode                                        |
-| [Desktop UI](desktop-ui.md)                           | 画面構成と操作                                            |
-| [Settings UI](settings-ui.md)                         | Settings Windowと設定の責務                               |
-| [Session UI Copy](session-character-copy.md)          | UI copyの所有とTitle Case規則、会話・定義等の原文との分離 |
-| [Electron Window Runtime](electron-window-runtime.md) | BrowserWindow、preload、runtime                           |
-| [Message Rich Text](message-rich-text.md)             | メッセージの表示とresourceの扱い                          |
+| 文書                                                  | 内容                                 |
+| ----------------------------------------------------- | ------------------------------------ |
+| [Product Direction](product-direction.md)             | 製品の目的と判断基準                 |
+| [UI Design Guidelines](ui-design-guidelines.md)       | 画面横断のデザイン原則と共通パターン |
+| [Window Architecture](window-architecture.md)         | Windowの責務とmode                   |
+| [Desktop UI](desktop-ui.md)                           | 画面構成と操作                       |
+| [Settings UI](settings-ui.md)                         | Settings Windowと設定の責務          |
+| [Electron Window Runtime](electron-window-runtime.md) | BrowserWindow、preload、runtime      |
+| [Message Rich Text](message-rich-text.md)             | メッセージの表示とresourceの扱い     |
 
 ### Session・provider
 
-| 文書                                                                | 内容                                                           |
-| ------------------------------------------------------------------- | -------------------------------------------------------------- |
-| [Session Run Lifecycle](session-run-lifecycle.md)                   | 実行・取消・終了と永続化の境界                                 |
-| [Auxiliary Session](auxiliary-session.md)                           | 複数Auxiliary、一覧、共通Composer、draftの保存・consume・flush |
-| [Electron Session Store](electron-session-store.md)                 | Session・turn・設定・catalogの読書きと保存owner                |
-| [Session History](session-history.md)                               | 通常Session APIによる保存済み会話・実行・操作記録の読取        |
-| [Provider Adapter](provider-adapter.md)                             | provider連携とadapterの境界                                    |
-| [Coding Agent Capability Matrix](coding-agent-capability-matrix.md) | providerごとの対応機能                                         |
-| [Provider Usage Telemetry](provider-usage-telemetry.md)             | usage、quota、context情報                                      |
-| [Provider Model Discovery](model-catalog.md)                        | SDK model一覧の取得、cache、選択と実行の境界                   |
-| [Prompt Composition](prompt-composition.md)                         | providerへ渡すpromptの構成                                     |
+| 文書                                                    | 内容                                                           |
+| ------------------------------------------------------- | -------------------------------------------------------------- |
+| [Session Run Lifecycle](session-run-lifecycle.md)       | 実行・取消・終了と永続化の境界                                 |
+| [Auxiliary Session](auxiliary-session.md)               | 複数Auxiliary、一覧、共通Composer、draftの保存・consume・flush |
+| [Electron Session Store](electron-session-store.md)     | Session・turn・設定・catalogの読書きと保存owner                |
+| [Session History](session-history.md)                   | 通常Session APIによる保存済み会話・実行・操作記録の読取        |
+| [Provider Adapter](provider-adapter.md)                 | provider連携とadapterの境界                                    |
+| [Provider Usage Telemetry](provider-usage-telemetry.md) | usage、quota、context情報                                      |
+| [Prompt Composition](prompt-composition.md)             | providerへ渡すpromptの構成                                     |
 
 ### Character・永続化
 
 | 文書                                                                 | 内容                                 |
 | -------------------------------------------------------------------- | ------------------------------------ |
-| [Character Definition Format](character-definition-format.md)        | Character定義・補助メモの形式        |
 | [Character Storage](character-storage.md)                            | catalog、storage、snapshotの境界     |
 | [Character Authoring And Improvement](character-authoring-growth.md) | 通常Sessionを使うCharacter作成・改善 |
-| [Database Schema](database-schema.md)                                | SQLiteとfile storageの保存構造       |
-| [V6 Database Foundation](v6-database-foundation.md)                  | DBの責務と移行・データ境界           |
+| [Database Schema](database-schema.md)                                | 起動時の移行とデータ保護             |
 | [Session Local Files](session-local-files.md)                        | Session Folderと添付ファイル         |
 
 ### 開発・検証・配布

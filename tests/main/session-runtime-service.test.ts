@@ -1973,7 +1973,7 @@ it("queue runtimeは固定入力と実送信元をProviderへ渡し受付原文�
 // @test-value v2
 // kind = "contract"
 // claim = "runtimeの取消・reset・turn終端はProviderが発行した全承認callbackをdenyで完了し後続を公開しない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#sessionapprovalservice" }
+// oracle = { type = "contract", ref = "src-electron/session/session-approval-service.ts#SessionApprovalService" }
 // fault = "runtime cleanupが先頭だけを解決してProvider callbackを残すか終了時に後続を通知する"
 // observable = "Provider callback全件のdecision、通知要求列、turn完了とlive承認解除"
 // observation_boundary = "consumer"
@@ -2059,7 +2059,7 @@ it("runtimeは取消・reset・終端で全approval callbackを回収する", as
 // @test-value v2
 // kind = "contract"
 // claim = "承認は受信時の本文位置を保持し、後続progress・重複要求・FIFOの先頭交代で挿入位置を取り直さない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#approval-requests" }
+// oracle = { type = "contract", ref = "src-electron/session/session-approval-service.ts#SessionApprovalService" }
 // fault = "表示時の本文長で位置を上書きし、待機中または重複した承認が後続本文の末尾へ移動する"
 // observable = "実runtimeから承認serviceを通って取得したlive snapshotのrequest IDとtextPosition、および各callbackのdecision"
 // observation_boundary = "consumer"
@@ -2495,7 +2495,7 @@ it("実行中の次設定とdirs変更は現在Turnの失敗後も次queueへ適
 // @test-value v2
 // kind = "contract"
 // claim = "queued実行は保存済みTurn・入力seqとprovider native IDを区別し、MainのProviderに正本の入力seqと最終回答目印を渡す。明示返信の参照は開始保存とProviderへ同じ値を渡す"
-// oracle = { type = "contract", ref = "docs/design/prompt-composition.md#通常sessionの入力; docs/design/desktop-ui.md: Main／Auxiliaryの通常応答はrequest／turnの表示identityを保つ" }
+// oracle = { type = "contract", ref = "src-electron/providers/provider-prompt.ts#composeProviderPrompt; docs/design/desktop-ui.md: Main／Auxiliaryの通常応答はrequest／turnの表示identityを保つ" }
 // fault = "保存Turn/receiptの対応をlive stateで失う、Providerに渡す開始入力seqや最終回答目印を取り違える、または保存・実行の一方で返信参照を失う"
 // observable = "開始通知のTurn ID、Provider境界のmessageIdentity（Mainのみ）、Main/Auxiliaryのlive state、開始保存とProviderのreplyTo"
 // observation_boundary = "public-boundary"
@@ -2848,7 +2848,7 @@ it("子の要求が解決されたら通知の親Turnを開始しない", async 
 // @test-value v2
 // kind = "contract"
 // claim = "queue待ち後や開始準備の待機中にModelまたは接続先が無効なら捕捉IDを保持したまま開始前に失敗する"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md#model-availability" }
+// oracle = { type = "contract", ref = "src-shared/settings/model-availability.ts" }
 // fault = "受付時の設定だけで実行し、後から無効化された接続先やModelを起動する"
 // observable = "queued実行のfailed理由、開始保存とProvider呼出し件数0、捕捉Model不変"
 // observation_boundary = "public-boundary"
@@ -5895,7 +5895,7 @@ describe("SessionRuntimeService", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "保存済みSessionのProviderが未対応なら、Codexでも有効なmodelでも実行開始・保存・binding発行前に拒否する"
-  // oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-runtime-service.ts#SessionRuntimeService" }
   // fault = "保存ProviderをcatalogまたはAdapterでCodexへ置き換えてturnを開始する"
   // observable = "runSessionTurnのreject、adapter呼出し回数、保存とbinding発行回数"
   // observation_boundary = "public-boundary"

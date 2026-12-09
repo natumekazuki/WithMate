@@ -12,7 +12,7 @@ import {
 // @test-value v2
 // kind = "contract"
 // claim = "SessionのModel再openは同workspaceの取得中状態を反映し、候補・現在選択・draftを保持し、先着通知やworkspace切替を遅い応答や失敗で巻き戻さない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Modelはcacheを先に表示し、古い一覧はbackground更新する; docs/design/model-catalog.md" }
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Modelはcacheを先に表示し、古い一覧はbackground更新する; src-electron/settings/provider-model-discovery-service.ts" }
 // fault = "同workspaceのloading応答を捨てる、更新で開いている候補やdraftを置換する、または旧requestのloading/errorで現在の状態を上書きする"
 // observable = "実AppのModel busy/status・選択label、開いている候補列、composer draft、getModelCatalogの対象workspace"
 // observation_boundary = "component-behavior"

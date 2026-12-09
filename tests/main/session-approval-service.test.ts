@@ -230,7 +230,7 @@ test("承認公開から解決までを通知の有効期間とし通知失敗�
 // @test-value v2
 // kind = "contract"
 // claim = "従来nativeの未公開要求は通知せず、observerの有無・障害で戻り値を変えない。公開済み本人応答だけmanualと報告する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#windows-session-notifications; docs/design/session-run-lifecycle.md#sessionapprovalservice" }
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#windows-session-notifications; src-electron/session/session-approval-service.ts#SessionApprovalService" }
 // fault = "未公開を通知・manual扱いするか、observerの有無・通知や観測hookの例外で従来の承認を失う"
 // observable = "通知callback回数、live要求、approveの返却値とmanual／blocked報告"
 // observation_boundary = "public-boundary"
@@ -288,7 +288,7 @@ test("未公開の承認を通知せずhook例外でも公開済みの判断を�
 // @test-value v2
 // kind = "contract"
 // claim = "会話ごとのFIFO先頭だけを公開・通知し、重複要求は同じdecisionとsourceを共有し別会話は独立に解決する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#sessionapprovalservice" }
+// oracle = { type = "contract", ref = "src-electron/session/session-approval-service.ts#SessionApprovalService" }
 // fault = "後続が先頭を上書きする、同じobserverへのsourceが重複する／別observerが結果を得られない、または別会話の判断を混ぜる"
 // observable = "live request ID、公開・通知列、共有Promise、全callbackのdecision、各observerのsource、stale応答拒否"
 // observation_boundary = "public-boundary"
@@ -402,7 +402,7 @@ test("承認FIFOは重複callbackの判断を共有しMainとAuxを独立に進�
 // @test-value v2
 // kind = "contract"
 // claim = "個別abortは対象要求だけを失効させ、待機中要求を表示せず先頭取消後は次の有効要求へ進む"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#sessionapprovalservice" }
+// oracle = { type = "contract", ref = "src-electron/session/session-approval-service.ts#SessionApprovalService" }
 // fault = "待機中の取消が先頭を消すか、取消済み要求を通知するか、古いsignalが後続要求を失効させる"
 // observable = "各要求のdecision、live request、通知された要求列と通知signal"
 // observation_boundary = "public-boundary"
@@ -469,7 +469,7 @@ test("個別abortはqueued要求と重複先頭だけを取消し後続通知へ
 // @test-value v2
 // kind = "contract"
 // claim = "会話取消・共有signal abort・全体resetは全待機をdenyで回収し後続を公開・通知しない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#sessionapprovalservice" }
+// oracle = { type = "contract", ref = "src-electron/session/session-approval-service.ts#SessionApprovalService" }
 // fault = "終了処理が先頭だけを解決して待機Promiseを残すか終了途中の後続要求を公開する"
 // observable = "全callbackのdecision、会話別live request、公開と通知の要求列"
 // observation_boundary = "public-boundary"
@@ -551,7 +551,7 @@ test("会話取消とresetは全承認を通知せず回収し次の会話利用
 // @test-value v2
 // kind = "contract"
 // claim = "既にabortされた同一identityの重複callbackも元の待機と判断を共有し該当要求だけをdenyで失効させる"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#sessionapprovalservice" }
+// oracle = { type = "contract", ref = "src-electron/session/session-approval-service.ts#SessionApprovalService" }
 // fault = "重複だけdenyを返して元の要求を後からapproveできるか、queued取消が別の先頭を消す"
 // observable = "重複Promise同一性、全callbackのdecision、live request、通知要求列"
 // observation_boundary = "public-boundary"

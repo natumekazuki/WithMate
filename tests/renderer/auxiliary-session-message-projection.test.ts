@@ -185,7 +185,7 @@ test("buildMessageListProjection は Auxiliary transcript を message 単位で�
 // @test-value v2
 // kind = "contract"
 // claim = "複数Auxiliaryのmessage投影は会話ごとのstable IDを描画keyとgroupへ保持する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#メッセージの投影とwindow内live受信" }
+// oracle = { type = "contract", ref = "src/chat/auxiliary/auxiliary-session-message-projection.ts" }
 // fault = "別Auxiliaryのmessageを同じ描画keyやgroupへ結合する"
 // observable = "2会話を投影したkeysとgroupsの会話ID・label"
 // observation_boundary = "component-behavior"

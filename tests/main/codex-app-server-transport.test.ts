@@ -366,7 +366,7 @@ function cleanupFaultTransport(
 // @test-value v2
 // kind = "contract"
 // claim = "小さい通知burstを順序どおり保持し、後続の承認・質問・terminalとRPC応答を失わない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#streaming-policy" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/app-server-transport.ts" }
 // fault = "正常burstを件数だけで拒否する、通知を間引く、またはRPC応答をevent consumer待ちにする"
 // observable = "未消費burst後のRPC結果、全deltaの順序、server requestのIDと一回応答、terminal通知"
 // observation_boundary = "public-boundary"
@@ -448,7 +448,7 @@ test("notification bursts preserve order, control events and RPC responses", asy
 // @test-value v2
 // kind = "invariant"
 // claim = "大きい正常frameと合計32 MiBを超える通知をFIFOで処理し、後続RPCとterminalも受け取れる"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#streaming-policy" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/app-server-transport.ts" }
 // fault = "正常な大きいframeや滞留を容量だけで拒否する、または消費時に通知を欠落させる"
 // observable = "RPC結果、全通知の本文と到着順、dequeue後の新通知、terminal"
 // observation_boundary = "public-boundary"
@@ -564,7 +564,7 @@ test("received events drain in order before EOF or exit rejects event consumers"
 // @test-value v2
 // kind = "invariant"
 // claim = "terminate失敗後もreleaseとstream解放を試しcloseは失敗を返しwhenClosedは終了確認を成功としない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/app-server-transport.ts" }
 // fault = "terminate例外でcleanupを中断してresourceを残す、またはterminate失敗中にwhenClosedを成功解決する"
 // observable = "closeのAggregateError、release呼出回数、各streamのdestroyedとfailed状態、whenClosedの未解決"
 // observation_boundary = "public-boundary"
@@ -601,7 +601,7 @@ test("terminate failure still releases ownership and streams while reporting fai
 // @test-value v2
 // kind = "invariant"
 // claim = "exit待ちtimeoutは有界に失敗を返しwhenClosedは遅延closeによる所有process終了確認後にだけ解決する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/app-server-transport.ts" }
 // fault = "child closeが来ない場合にresourceを残す、またはclose確認前にwhenClosedを解決し遅延closeでも未解決にする"
 // observable = "closeのtimeoutを含むAggregateError、release回数、stream destroyedとfailed状態、遅延close前後のwhenClosed解決"
 // observation_boundary = "public-boundary"
@@ -637,7 +637,7 @@ test("exit timeout releases ownership and streams and remains a cleanup failure"
 // @test-value v2
 // kind = "invariant"
 // claim = "release失敗を通知してwhenClosedを未解決にし保持したhandleの明示再close成功後に終了を確認できる"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/app-server-transport.ts" }
 // fault = "未解放handleの再closeを拒否する、またはrelease失敗中にwhenClosedを解決し再close成功を通知しない"
 // observable = "初回closeのrelease failure、全stream destroyed、再closeのrelease回数とclosed状態、whenClosedの解決"
 // observation_boundary = "public-boundary"

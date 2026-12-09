@@ -36,7 +36,7 @@ function createCharacterProfile(): CharacterProfile {
 // @test-value v2
 // kind = "contract"
 // claim = "Messages navigator はbookmark filterの切替とnative rowのaccessible name、jump keyboard操作を提供する"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md: Messages navigator filter" }
+// oracle = { type = "contract", ref = "src/chat/shell/session-context-pane.tsx: Messages navigator filter" }
 // fault = "filter buttonが状態を公開しない、bookmark rowを絞り込めない、または既存のrow keyboard jumpを失う"
 // observable = "Messages filter buttonのaria-pressed、表示row数/label、Arrow操作後のfocus、Enterで受け取ったjump key"
 // observation_boundary = "component-behavior"

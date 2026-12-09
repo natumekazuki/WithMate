@@ -175,7 +175,7 @@ describe("SessionStorageV3", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "V3 session upsert/get はblob-backed messageとbookmark stateを同時に保持する"
-  // oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md: 永続化" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts: 永続化" }
   // fault = "V3 message insert/selectまたはrow mappingがis_bookmarkedを落とす"
   // observable = "SessionStorageV3.getSessionが返すmessageのisBookmarked"
   // observation_boundary = "public-boundary"

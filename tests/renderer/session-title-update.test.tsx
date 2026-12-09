@@ -222,7 +222,7 @@ test("title consumerは正常保存と保存前失敗を区別する", async () 
 // @test-value v2
 // kind = "invariant"
 // claim = "commit後投影失敗では正本summaryのtitleだけを復旧し、復旧read失敗でもcommit済みtitleを保持して保存済みと伝える"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#実行設定と-send; Issue #738 STORAGE-1" }
+// oracle = { type = "contract", ref = "src/chat/runtime/main-session-mutation-operations.ts; Issue #738 STORAGE-1" }
 // fault = "通知失敗を通常保存失敗として扱う、復旧に保存を再送する、またはsummary全体で会話/現在選択を上書きする"
 // observable = "title consumerのSession title/messages/model/pin、保存とsummary取得の回数、header編集状態とalert"
 // observation_boundary = "consumer"
@@ -298,7 +298,7 @@ test("commit後失敗はtitleだけを復旧し復旧失敗でも保存済みを
 // @test-value v2
 // kind = "invariant"
 // claim = "遅延title保存/復旧readは後続保存と会話/ incarnation切替後にtitleやalertを上書きしない"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#実行設定と-send" }
+// oracle = { type = "contract", ref = "src/chat/runtime/main-session-mutation-operations.ts" }
 // fault = "旧保存の応答や復旧readが最新title/別ownerの表示へ流入する"
 // observable = "遅延応答後のSession title、header編集状態、alert数、保存回数"
 // observation_boundary = "consumer"
@@ -401,7 +401,7 @@ test("遅延title結果は後続保存と会話owner切替へ流入しない", a
 // @test-value v2
 // kind = "invariant"
 // claim = "後続title保存がrejectした場合も先行のcommit済みtitleを正本から表示し、後続の入力と失敗表示を保持する"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#実行設定と-send; Issue #738 STORAGE-1" }
+// oracle = { type = "contract", ref = "src/chat/runtime/main-session-mutation-operations.ts; Issue #738 STORAGE-1" }
 // fault = "後続の保存失敗と先行応答失効の組合せでcommit済みtitleが表示から失われる"
 // observable = "先行応答前後のSession title、後続のtitleDraft/編集状態/alert、保存と正本readの回数"
 // observation_boundary = "consumer"

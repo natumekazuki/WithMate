@@ -86,7 +86,7 @@ describe("Character editor state", () => {
   // @test-value v1
   // kind = "contract"
   // claim = "name以外が未編集の新規draftだけを新しい名前のdefault Kernelへ再生成し、編集済み本文は上書きしない"
-  // oracle = { type = "contract", ref = "docs/design/character-definition-format.md#update-policy" }
+  // oracle = { type = "contract", ref = "src/character-editor/character-editor-state.ts" }
   // failure_mode = "name変更でdefault本文がstaleになる、またはユーザーが編集したcharacter.mdをdefault Kernelで上書きする"
   // scope = "character-editor-draft-name-update"
   // lifecycle = "permanent"

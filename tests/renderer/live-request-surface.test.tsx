@@ -2545,7 +2545,7 @@ test("resolved question selection and multiple sent cards coexist in preview and
 // @test-value v2
 // kind = "contract"
 // claim = "同じ承認の操作位置は送信カードと質問の追加・削除を通して維持される"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#approval-requests; docs/design/ui-design-guidelines.md#操作とアクセシビリティ" }
+// oracle = { type = "contract", ref = "src/chat/runtime/live-request-surface.tsx; docs/design/ui-design-guidelines.md#操作とアクセシビリティ" }
 // fault = "別のinline内容や本文分割が変わった時に承認を再mountしてfocusを失う"
 // observable = "PreviewとSourceでの承認ボタンのDOM同一性とactiveElement"
 // observation_boundary = "component-behavior"

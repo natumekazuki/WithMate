@@ -83,7 +83,7 @@ describe("auxiliary-launch-reconciliation", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "unknown要求を再照会して後発committedのSessionを適用する"
-  // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+  // oracle = { type = "contract", ref = "src/chat/auxiliary-launch-reconciliation.ts" }
   // fault = "unknownを確定した失敗として扱い、後発のcommit結果を適用できない"
   // observable = "後発committedのsession適用callbackとstatus履歴"
   // observation_boundary = "public-boundary"
