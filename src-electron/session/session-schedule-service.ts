@@ -31,6 +31,7 @@ export type SessionScheduleStore = {
       | "list"
       | "listRuns"
       | "nextWakeAt"
+      | "captureMissed"
       | "listDue"
       | "findRunReceipt"
       | "fire"
@@ -84,6 +85,7 @@ export class SessionScheduleService {
   private cancelTimer: (() => void) | null = null;
   private running: Promise<void> | null = null;
   private rerun = false;
+  private rerunRecover = false;
   private closed = false;
 
   /** 保存と受付の境界を受け取る。 */
@@ -97,26 +99,41 @@ export class SessionScheduleService {
     };
   }
 
+  /** 起動時のキュー回復直後に、停止期間中の最新 Cron 回だけを先に確保する。 */
+  captureMissed(): Promise<void> {
+    return runWithoutRuntimeTurnAdmission(() =>
+      this.closed
+        ? Promise.resolve()
+        : this.deps.store.captureMissed(this.now().toISOString()),
+    );
+  }
+
   /** 起動・復帰直後の評価を始める。保存済みの予約から取り逃した最新の回を受け付ける。 */
   start(): void {
-    void this.wake();
+    void this.wake({ recover: true });
   }
 
   /**
    * 予約や受付の状態が変わったときに、期限の評価とタイマーの再設定を行う。
    * 評価は登録や通知を起こした Turn の権限から切り離し、発火時点の対象と権限で受け付ける。
    */
-  wake(): Promise<void> {
+  wake(options?: { recover?: boolean }): Promise<void> {
+    const recover = options?.recover === true;
     return runWithoutRuntimeTurnAdmission(() => {
       if (this.closed) return Promise.resolve();
       if (this.running) {
         this.rerun = true;
+        if (recover) this.rerunRecover = true;
         return this.running;
       }
+      let nextRecover = recover;
       this.running = (async () => {
         do {
+          const shouldRecover = nextRecover;
           this.rerun = false;
-          await this.evaluate();
+          this.rerunRecover = false;
+          await this.evaluate(shouldRecover);
+          nextRecover = this.rerunRecover;
         } while (this.rerun && !this.closed);
       })().finally(() => {
         this.running = null;
@@ -212,11 +229,14 @@ export class SessionScheduleService {
   }
 
   /** 期限が来た回を受け付け、次に評価する時刻でタイマーを設定する。 */
-  private async evaluate(): Promise<void> {
+  private async evaluate(recover = false): Promise<void> {
     this.clearTimer();
     try {
       const evaluatedAt = this.now().toISOString();
-      const { due, skipped } = await this.deps.store.listDue(evaluatedAt);
+      const { due, skipped } = await this.deps.store.listDue(
+        evaluatedAt,
+        recover,
+      );
       for (const item of skipped) {
         this.notifyChanged({
           scheduleId: item.scheduleId,

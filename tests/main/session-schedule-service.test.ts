@@ -100,7 +100,8 @@ async function fixture(t: TestContext, start: string) {
   };
   let now = Date.parse(start);
   let providerUnavailableError: Error | null = null;
-  let onValidateProvider: ((provider: string) => void) | null = null;
+  let onValidateProvider: ((provider: string) => void | Promise<void>) | null =
+    null;
   let activeTimer: { delayMs: number; callback: () => void } | null = null;
   const dispatched: SessionTurnQueueReceipt[] = [];
   const errors: unknown[] = [];
@@ -161,7 +162,7 @@ async function fixture(t: TestContext, start: string) {
     validateWorkspace: async () => {},
     /** 一時的なカタログ障害を注入できる Provider カタログ検証。 */
     validateProvider: async (session) => {
-      onValidateProvider?.(session.provider);
+      await onValidateProvider?.(session.provider);
       if (providerUnavailableError) throw providerUnavailableError;
       return {
         provider: {
@@ -241,7 +242,9 @@ async function fixture(t: TestContext, start: string) {
       providerUnavailableError = error;
     },
     /** Provider ごとのカタログ検証時フックを設定する。 */
-    setValidateProviderHook: (hook: ((provider: string) => void) | null) => {
+    setValidateProviderHook: (
+      hook: ((provider: string) => void | Promise<void>) | null,
+    ) => {
       onValidateProvider = hook;
     },
     /** 期限の評価と、受け付けた通常 Turn の確定まで待つ。 */
@@ -1550,6 +1553,307 @@ test("未受付の回が残っても正の間隔で再評価し、別予約と�
     1,
   );
   assert.equal(f.getActiveTimer()?.delayMs, 20_000);
+});
+
+// @test-value v2
+// kind = "regression"
+// claim = "未受付の単発予約に対する本文のみの更新は予定回を失わず、更新前の旧revisionが確定直前に競合しても旧入力では送出しない"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
+// fault = "本文のみ更新で単発のnextAtとpending_occurrence_atが消えてactiveのまま永遠に発火しなくなる、競合した旧入力が送出される"
+// observable = "更新後のnextAt・revision・受付履歴と実送出本文"
+// observation_boundary = "public-boundary"
+// scope = "SessionScheduleStorage.update と SessionScheduleService.fire の競合制御"
+// lifecycle = "permanent"
+// @end-test-value
+/** 未受付の単発予約を期限後に本文だけ更新しても予定回を保持し、事前検証中の再更新でも旧入力を送らないことを検証する。 */
+test("本文のみの更新は未受付の単発回を保持し、競合した旧revisionの入力を送出しない", async (t) => {
+  const f = await fixture(t, "2030-05-01T06:59:00.000Z");
+  const onceAt = "2030-05-01T07:00:00.000Z";
+  const created = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "once", at: onceAt },
+      input: { userMessage: "Original once message." },
+    }),
+  );
+
+  // 07:00 に一時障害で未受付となった後、07:01 に本文だけを更新しても active かつ次回/未受付回を失わない。
+  f.setProviderUnavailable(new Error("Catalog temporarily unavailable"));
+  f.setNow(onceAt);
+  await f.evaluate();
+  f.setNow("2030-05-01T07:01:00.000Z");
+  const edited = schedule(
+    await f.schedules.execute(user, "update", {
+      id: created.id,
+      input: { userMessage: "Intermediate once message." },
+    }),
+  );
+  assert.equal(edited.state, "active");
+  assert.equal(edited.revision, 2);
+  assert.equal(edited.nextAt, onceAt);
+
+  // 事前検証の途中でさらに本文を更新すると、旧 revision の fire は stale となり、最新入力だけが 1 回送出される。
+  f.setProviderUnavailable(null);
+  let releaseFirstPreflight!: () => void;
+  let enteredFirstPreflight!: () => void;
+  const firstPreflightStarted = new Promise<void>(
+    (resolve) => (enteredFirstPreflight = resolve),
+  );
+  const firstPreflightGate = new Promise<void>(
+    (resolve) => (releaseFirstPreflight = resolve),
+  );
+  let preflightCalls = 0;
+  f.setValidateProviderHook(async () => {
+    preflightCalls += 1;
+    if (preflightCalls === 1) {
+      enteredFirstPreflight();
+      await firstPreflightGate;
+    }
+  });
+  const pendingEval = f.schedules.wake();
+  await firstPreflightStarted;
+  const finalEdited = schedule(
+    await f.schedules.execute(user, "update", {
+      id: created.id,
+      input: { userMessage: "Final once message." },
+    }),
+  );
+  assert.equal(finalEdited.revision, 3);
+  assert.equal(finalEdited.nextAt, onceAt);
+  releaseFirstPreflight();
+  await pendingEval;
+  await f.queue.waitForPending();
+
+  assert.equal(f.dispatched.length, 1);
+  assert.equal(
+    f.dispatched[0]!.dispatched?.request.userMessage,
+    "Final once message.",
+  );
+  assert.equal(
+    f.dispatched[0]!.dispatched?.origin?.schedule?.occurrenceAt,
+    onceAt,
+  );
+  const completed = schedule(
+    await f.schedules.execute(user, "get", { id: created.id }),
+  );
+  assert.equal(completed.nextAt, null);
+  assert.equal(completed.latestRun?.status, "completed");
+});
+
+// @test-value v2
+// kind = "regression"
+// claim = "10:00分がキューに残ったまま終了し11:05に起動復帰した場合、10:00分を二重投入せず完了後に停止期間の最新11:00分を1回だけ回収し、稼働中重なり・結果不明・pause/cancel後は動かさない"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
+// fault = "起動時の未完了判定で停止期間の11:00分を捨ててしまう、キュー先回復で11:00分が消える、結果不明やpause/cancel後に11:00分が発火する、稼働中の11:10分を後追いする"
+// observable = "実Workerの起動回復順・送出されたoccurrenceAt列・次回予定"
+// observation_boundary = "public-boundary"
+// scope = "SessionTurnQueueService.start と SessionScheduleService の起動・復帰回復"
+// lifecycle = "permanent"
+// @end-test-value
+/** キュー残留で停止した10分Cronの11:05復帰を、通常キュー先回復・稼働中重なり・結果不明・pause/cancelと合わせて検証する。 */
+test("停止期間にキューが残った10分Cronは復帰後の前回確定後に最新1回だけ回収し、稼働中重なり・結果不明・pause/cancelと区別する", async (t) => {
+  const f = await fixture(t, "2030-06-01T09:55:00.000Z");
+  /** 10:00分の受付だけをキューに残した停止直前の状態を作る。 */
+  const seedQueuedTenOClock = async (
+    target: typeof f.mainTarget,
+    label: string,
+  ) => {
+    f.setNow("2030-06-01T09:55:00.000Z");
+    const created = schedule(
+      await f.schedules.execute(user, "create", {
+        id: randomUUID(),
+        target,
+        trigger: { kind: "cron", expression: "*/10 * * * *" },
+        input: { userMessage: label },
+      }),
+    );
+    const dueBatch = await f.bundle.stores.schedule.listDue(
+      "2030-06-01T10:00:00.000Z",
+    );
+    const due = dueBatch.due.find((item) => item.scheduleId === created.id)!;
+    const fired = await f.bundle.stores.schedule.fire(
+      due,
+      {
+        provider: "codex",
+        workspacePath: f.directory,
+        attachments: [],
+        request: {
+          clientRequestId: randomUUID(),
+          submitSource: "composer",
+          userMessage: label,
+          executionOptions: captureSessionExecutionOptions(f.main),
+        },
+        origin: {
+          kind: "schedule",
+          operation: "send",
+          targetSessionId: target.sessionId,
+          targetIncarnationId: target.incarnationId,
+        },
+      },
+      "2030-06-01T10:00:00.000Z",
+    );
+    assert.equal(fired.outcome, "accepted");
+    return created;
+  };
+
+  // ケース1: 10:00分がキューに残ったまま停止し 11:05 に通常キューを先に起動。
+  // 10:00分が 11:12 まで実行されて稼働中の 11:10分をまたいでも、完了後に停止期間の 11:00分だけ 1 回回収し 11:10分は後追いしない。
+  const mainCron = await seedQueuedTenOClock(
+    f.mainTarget,
+    "Main queued restart check.",
+  );
+  let finishTenOClock!: () => void;
+  let tenOClockStarted!: () => void;
+  const tenOClockRunning = new Promise<void>(
+    (resolve) => (tenOClockStarted = resolve),
+  );
+  f.setDispatch(async (receipt, onStarted) => {
+    const occ = receipt.dispatched?.origin?.schedule?.occurrenceAt;
+    if (occ === "2030-06-01T10:00:00.000Z") {
+      return f.runRealTerminal(receipt, onStarted, {
+        phase: "completed",
+        completedAt: "2030-06-01T11:12:00.000Z",
+        /** 10:00 分が実行中に 11:05 起動・11:10 稼働中重なりを通過するまで待機する。 */
+        beforeTerminal: async () => {
+          tenOClockStarted();
+          await new Promise<void>((resolve) => (finishTenOClock = resolve));
+        },
+      });
+    }
+    return f.runRealTerminal(receipt, onStarted, {
+      phase: "completed",
+      completedAt: "2030-06-01T11:13:00.000Z",
+    });
+  });
+
+  f.setNow("2030-06-01T11:05:00.000Z");
+  await f.queue.start(async () => {
+    await f.schedules.captureMissed();
+  });
+  await tenOClockRunning;
+  await f.schedules.wake({ recover: true });
+  // 10:00 分の実行中は二重投入も 11:00 分の先走りもしない。
+  assert.equal(f.dispatched.length, 1);
+  assert.equal(
+    f.dispatched[0]!.dispatched?.origin?.schedule?.occurrenceAt,
+    "2030-06-01T10:00:00.000Z",
+  );
+
+  // 稼働中の 11:10 分はスキップされ、未回収の 11:00 分は保持したまま次回予定が 11:20 へ進む。
+  f.setNow("2030-06-01T11:10:00.000Z");
+  await f.schedules.wake();
+  assert.equal(f.dispatched.length, 1);
+
+  f.setNow("2030-06-01T11:12:00.000Z");
+  finishTenOClock();
+  await f.queue.waitForPending();
+  await f.evaluate();
+  assert.equal(f.dispatched.length, 2);
+  assert.deepEqual(
+    f.dispatched.map((r) => r.dispatched?.origin?.schedule?.occurrenceAt),
+    ["2030-06-01T10:00:00.000Z", "2030-06-01T11:00:00.000Z"],
+  );
+  const afterRecovery = schedule(
+    await f.schedules.execute(user, "get", { id: mainCron.id }),
+  );
+  assert.equal(afterRecovery.nextAt, "2030-06-01T11:20:00.000Z");
+  await f.schedules.execute(user, "cancel", { id: mainCron.id });
+
+  // ケース2: 結果不明が続く間は 11:00 分を動かさない。また明示 pause 後は完了しても 11:00 分を回収しない。
+  const unknownSession = await f.bundle.stores.session.insertSession(
+    buildNewSession({
+      id: "restart-unknown-session",
+      taskTitle: "Unknown Restart",
+      workspaceLabel: "Workspace",
+      workspacePath: f.directory,
+      branch: "main",
+      characterId: "unknown",
+      character: "Unknown",
+      characterIconPath: "",
+      characterThemeColors: { main: "#123456", sub: "#abcdef" },
+      provider: "codex",
+      model: "deep",
+      reasoningEffort: "high",
+      approvalMode: "never",
+    }),
+  );
+  const unknownTarget = {
+    kind: "main" as const,
+    sessionId: unknownSession.id,
+    incarnationId: getSessionIncarnationId(unknownSession),
+  };
+  const pausedSession = await f.bundle.stores.session.insertSession(
+    buildNewSession({
+      id: "restart-paused-session",
+      taskTitle: "Paused Restart",
+      workspaceLabel: "Workspace",
+      workspacePath: f.directory,
+      branch: "main",
+      characterId: "unknown",
+      character: "Unknown",
+      characterIconPath: "",
+      characterThemeColors: { main: "#123456", sub: "#abcdef" },
+      provider: "codex",
+      model: "deep",
+      reasoningEffort: "high",
+      approvalMode: "never",
+    }),
+  );
+  const pausedTarget = {
+    kind: "main" as const,
+    sessionId: pausedSession.id,
+    incarnationId: getSessionIncarnationId(pausedSession),
+  };
+  await seedQueuedTenOClock(unknownTarget, "Unknown outcome on restart.");
+  const pausedCron = await seedQueuedTenOClock(
+    pausedTarget,
+    "Paused before completion.",
+  );
+
+  let finishPausedRun!: () => void;
+  let pausedRunStarted!: () => void;
+  const pausedRunning = new Promise<void>(
+    (resolve) => (pausedRunStarted = resolve),
+  );
+  f.setDispatch(async (receipt, onStarted) => {
+    if (receipt.sessionId === unknownTarget.sessionId) {
+      throw new Error("Execution outcome could not be confirmed.");
+    }
+    return f.runRealTerminal(receipt, onStarted, {
+      phase: "completed",
+      completedAt: "2030-06-01T11:06:00.000Z",
+      /** pause 完了まで 10:00 分の終了を待つ。 */
+      beforeTerminal: async () => {
+        pausedRunStarted();
+        await new Promise<void>((resolve) => (finishPausedRun = resolve));
+      },
+    });
+  });
+
+  f.setNow("2030-06-01T11:05:00.000Z");
+  await f.queue.start(async () => {
+    await f.schedules.captureMissed();
+  });
+  await pausedRunning;
+  await f.schedules.execute(user, "pause", { id: pausedCron.id });
+  f.setNow("2030-06-01T11:06:00.000Z");
+  finishPausedRun();
+  await f.queue.waitForPending();
+  await f.evaluate();
+
+  assert.deepEqual(
+    (await f.bundle.stores.queue.listReceipts(unknownTarget)).receipts.map(
+      (r) => r.accepted?.origin?.schedule?.occurrenceAt,
+    ),
+    ["2030-06-01T10:00:00.000Z"],
+  );
+  assert.deepEqual(
+    (await f.bundle.stores.queue.listReceipts(pausedTarget)).receipts.map(
+      (r) => r.accepted?.origin?.schedule?.occurrenceAt,
+    ),
+    ["2030-06-01T10:00:00.000Z"],
+  );
 });
 
 /** 予約操作が確定拒否として失敗したことを確かめ、その例外を返す。 */

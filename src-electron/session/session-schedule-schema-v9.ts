@@ -130,7 +130,7 @@ export function recordSessionScheduleSettlement(
         nextSessionScheduleOccurrence(trigger, new Date(now))?.toISOString() ??
         null;
       db.prepare(
-        "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ?, pending_occurrence_at = NULL WHERE id = ?",
+        "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ? WHERE id = ?",
       ).run(now, nextAt, run.schedule_id);
     }
   }

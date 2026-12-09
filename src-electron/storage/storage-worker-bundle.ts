@@ -99,6 +99,7 @@ const STORE_METHODS = {
     "list",
     "listRuns",
     "nextWakeAt",
+    "captureMissed",
     "listDue",
     "findRunReceipt",
     "fire",

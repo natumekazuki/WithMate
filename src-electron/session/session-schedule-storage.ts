@@ -222,10 +222,11 @@ export class SessionScheduleStorage {
         throw new SessionScheduleRejectedError(
           "A canceled schedule cannot be updated.",
         );
+      const triggerChanged = request.trigger !== undefined;
       const trigger = request.trigger ?? definition.trigger;
       if (
         trigger.kind === "once" &&
-        request.trigger &&
+        triggerChanged &&
         Date.parse(trigger.at) <= Date.parse(now)
       )
         throw new SessionScheduleRejectedError(
@@ -242,8 +243,13 @@ export class SessionScheduleStorage {
           trigger,
           input: request.input ?? definition.input,
         },
-        evaluatedThrough: now,
-        nextAt: row.state === "active" ? this.next(trigger, now) : null,
+        evaluatedThrough: triggerChanged ? now : row.evaluated_through,
+        nextAt: triggerChanged
+          ? row.state === "active"
+            ? this.next(trigger, now)
+            : null
+          : row.next_at,
+        pendingOccurrenceAt: triggerChanged ? null : row.pending_occurrence_at,
       };
     });
   }
@@ -270,6 +276,7 @@ export class SessionScheduleStorage {
         definition: { ...definition, pauseReason: null },
         evaluatedThrough: row.evaluated_through,
         nextAt: null,
+        pendingOccurrenceAt: null,
       };
     });
   }
@@ -291,6 +298,7 @@ export class SessionScheduleStorage {
         definition: { ...definition, pauseReason: null },
         evaluatedThrough: now,
         nextAt: this.next(definition.trigger, now),
+        pendingOccurrenceAt: null,
       };
     });
   }
@@ -313,6 +321,7 @@ export class SessionScheduleStorage {
         definition,
         evaluatedThrough: row.evaluated_through,
         nextAt: null,
+        pendingOccurrenceAt: null,
       };
     });
   }
@@ -423,9 +432,17 @@ export class SessionScheduleStorage {
     return row.at;
   }
 
+  /** 起動・復帰時に、アプリ停止や休止中に未評価だった Cron の最新1回を保存し、前回分確定後に1回だけ回収できるようにする。 */
+  captureMissed(now: string): void {
+    this.transaction(() => {
+      this.captureMissedInTransaction(now);
+    });
+  }
+
   /** 期限が来た回と再試行を返す。未受付のまま残っている回は同じ時刻を保ち、未選択なら最新の1回を選んで固定する。 */
-  listDue(now: string): SessionScheduleDueBatch {
+  listDue(now: string, recover = false): SessionScheduleDueBatch {
     return this.transaction(() => {
+      if (recover) this.captureMissedInTransaction(now);
       const due: SessionScheduleDueRun[] = [];
       const skipped: SessionScheduleDueBatch["skipped"] = [];
       const schedules = this.db
@@ -437,12 +454,23 @@ export class SessionScheduleStorage {
         .all(now) as ScheduleRow[];
       for (const row of schedules) {
         const definition = this.definition(row);
+        if (this.hasUnfinishedRun(row.id)) {
+          if (row.next_at !== null && row.next_at <= now) {
+            const overlapped = this.latestDue(row, definition, now);
+            this.db
+              .prepare(
+                "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ? WHERE id = ?",
+              )
+              .run(now, this.next(definition.trigger, now), row.id);
+            if (overlapped)
+              skipped.push({ scheduleId: row.id, target: definition.target });
+          }
+          continue;
+        }
         const occurrence =
           row.pending_occurrence_at ?? this.latestDue(row, definition, now);
-        if (!occurrence || this.hasUnfinishedRun(row.id)) {
+        if (!occurrence) {
           this.advance(row.id, definition.trigger, now);
-          if (occurrence)
-            skipped.push({ scheduleId: row.id, target: definition.target });
           continue;
         }
         if (row.pending_occurrence_at === null) {
@@ -699,6 +727,33 @@ export class SessionScheduleStorage {
       .run(now, this.next(trigger, now), id);
   }
 
+  /** 停止・休止中に期限を過ぎた Cron の最新1回を保存し、次回予定だけ現在時刻の後へ進める。 */
+  private captureMissedInTransaction(now: string): void {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM session_schedules_v9
+        WHERE state = 'active' AND next_at IS NOT NULL AND next_at <= ?`,
+      )
+      .all(now) as ScheduleRow[];
+    for (const row of rows) {
+      const definition = this.definition(row);
+      if (definition.trigger.kind !== "cron") continue;
+      // 前回分が完了していて一時障害で未受付の回を保持中なら、その回を別の時刻へすり替えない。
+      if (row.pending_occurrence_at !== null && !this.hasUnfinishedRun(row.id))
+        continue;
+      const occurrence = this.latestDue(row, definition, now);
+      if (!occurrence) {
+        this.advance(row.id, definition.trigger, now);
+        continue;
+      }
+      this.db
+        .prepare(
+          "UPDATE session_schedules_v9 SET pending_occurrence_at = ?, evaluated_through = ?, next_at = ? WHERE id = ?",
+        )
+        .run(occurrence, now, this.next(definition.trigger, now), row.id);
+    }
+  }
+
   /** 定義の変更を保存する。版が指定された場合だけ楽観ロックを照合する。 */
   private change(
     actor: SessionScheduleActor,
@@ -712,6 +767,7 @@ export class SessionScheduleStorage {
       definition: Definition;
       evaluatedThrough: string;
       nextAt: string | null;
+      pendingOccurrenceAt: string | null;
     },
   ): SessionSchedule {
     return this.mutate(actor, () => {
@@ -726,12 +782,13 @@ export class SessionScheduleStorage {
       this.db
         .prepare(
           `UPDATE session_schedules_v9 SET state = ?, revision = revision + 1, evaluated_through = ?, next_at = ?,
-            pending_occurrence_at = NULL, definition_json = ?, updated_at = ? WHERE id = ?`,
+            pending_occurrence_at = ?, definition_json = ?, updated_at = ? WHERE id = ?`,
         )
         .run(
           next.state,
           next.evaluatedThrough,
           next.nextAt,
+          next.pendingOccurrenceAt,
           JSON.stringify(next.definition),
           now,
           row.id,

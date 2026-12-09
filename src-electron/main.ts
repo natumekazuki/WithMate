@@ -7502,6 +7502,7 @@ async function recoverInterruptedSessions(
       "Refresh recovered Session summaries",
     );
     mainStoreContext.setSessions(sessionSummariesToSessions(summaries));
+    await requireSessionScheduleService().captureMissed();
     await beforeDispatch?.();
   });
   requireSessionScheduleService().start();
@@ -8105,7 +8106,9 @@ if (!hasSingleInstanceLock) {
 
   app.whenReady().then(async () => {
     // 休止中はタイマーが進まないため、復帰時に取り逃した予約を評価し直す。
-    powerMonitor.on("resume", () => sessionScheduleService?.wake());
+    powerMonitor.on("resume", () => {
+      void sessionScheduleService?.wake({ recover: true });
+    });
     registerPdfReaderProtocol(path.join(rendererDistPath, "pdf-reader"));
     if (!isBackgroundLaunch) {
       await openBootWindow();
