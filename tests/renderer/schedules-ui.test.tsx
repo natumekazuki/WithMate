@@ -6,6 +6,7 @@ import React, { act } from "react";
 import type { Root } from "react-dom/client";
 import type {
   SessionSchedule,
+  SessionScheduleChangeEvent,
   SessionScheduleOperation,
   SessionScheduleRun,
 } from "../../src-shared/session/session-schedule.js";
@@ -13,12 +14,14 @@ import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { SessionScheduleWindowApi } from "../../src-shared/session/session-schedule-window-contract.js";
 import { HomeSchedulesPanel } from "../../src/home/HomeSchedulesPanel.js";
 import { ScheduleDetailDialog } from "../../src/schedules/ScheduleDetailDialog.js";
+import { useHomeSchedules } from "../../src/schedules/use-home-schedules.js";
 import { SessionSchedulesControl } from "../../src/chat/composer/session-schedules-control.js";
 import {
   compareSchedulesByNextRun,
   formatScheduleRunStatus,
   getActiveRetryAt,
   toScheduleListStateFilter,
+  type ScheduleStatusFilter,
 } from "../../src/schedules/schedule-projection.js";
 import {
   formatUtcDateTime,
@@ -565,6 +568,485 @@ test("ScheduleDetailDialog omits trigger on edit unless trigger input changed", 
       kind: "once",
       at: parseLocalDateTimeInputValue(alteredOnceDisplay),
     });
+  } finally {
+    await act(async () => {
+      root?.unmount();
+    });
+    cleanup();
+  }
+});
+
+/** 遅延解決できる Promise の組を作る。 */
+function createDeferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** テスト用の予約データを連番で作る。 */
+function makeScheduleFixture(
+  index: number,
+  target: SessionTarget,
+  state: SessionSchedule["state"] = "active",
+  labelPrefix = "item",
+): SessionSchedule {
+  const id = `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`;
+  const at = new Date(
+    Date.UTC(2027, 0, 1, 0, 0, 0) + index * 60_000,
+  ).toISOString();
+  return {
+    id,
+    target,
+    trigger: { kind: "once", at },
+    input: { userMessage: `${labelPrefix}-${index}` },
+    registrar: { kind: "user" },
+    state,
+    revision: 1,
+    nextAt: state === "active" ? at : null,
+    pauseReason: null,
+    createdAt: "2026-12-09T00:00:00.000Z",
+    updatedAt: "2026-12-09T00:00:00.000Z",
+    latestRun: null,
+  };
+}
+
+/** テスト用の実行履歴データを連番（新しい順）で作る。 */
+function makeRunFixture(
+  scheduleId: string,
+  index: number,
+  status: SessionScheduleRun["status"] = "completed",
+  turnPrefix = 1000,
+): SessionScheduleRun {
+  const occurrenceAt = new Date(
+    Date.UTC(2026, 11, 9, 12, 0, 0) - index * 60_000,
+  ).toISOString();
+  return {
+    scheduleId,
+    occurrenceAt,
+    attempt: 1,
+    firedAt: occurrenceAt,
+    receiptId: `rcpt-${scheduleId.slice(-4)}-${index}`,
+    receiptState: status === "running" ? "running" : "completed",
+    turnId: String(turnPrefix + index),
+    status,
+    reason: null,
+    retryAt: null,
+  };
+}
+
+/** useHomeSchedules が 150 件展開後の通知で 100 件に戻らず、遅い応答やフィルター切替で結果を混ぜないことを確かめる。 */
+test("useHomeSchedules preserves expanded pages on queue notification and rejects stale loadMore or filter responses", async () => {
+  const { dom, cleanup } = setupDom();
+  const mainTarget: SessionTarget = {
+    kind: "main",
+    sessionId: "main-pages",
+    incarnationId: "inc-pages",
+  };
+  const allActive = Array.from({ length: 151 }, (_, i) =>
+    makeScheduleFixture(i, mainTarget, "active", "active"),
+  );
+  const allPaused = Array.from({ length: 3 }, (_, i) =>
+    makeScheduleFixture(200 + i, mainTarget, "paused", "paused"),
+  );
+  const requestedLimits: number[] = [];
+  let changeListener: ((event?: SessionScheduleChangeEvent) => void) | null =
+    null;
+  let holdLoadMoreOffset: number | null = null;
+  let heldLoadMore: ReturnType<
+    typeof createDeferred<{
+      items: SessionSchedule[];
+      total: number;
+      nextOffset: number | null;
+    }>
+  > | null = null;
+  let holdActiveRequest = false;
+  let heldActivePage: ReturnType<
+    typeof createDeferred<{
+      items: SessionSchedule[];
+      total: number;
+      nextOffset: number | null;
+    }>
+  > | null = null;
+
+  const api: SessionScheduleWindowApi = {
+    /** ページ上限内の list 応答を返し、指定条件では遅延 Promise を返して競合を再現する。 */
+    executeSessionSchedule: (async (
+      operation: SessionScheduleOperation,
+      request: unknown,
+    ) => {
+      if (operation === "list") {
+        const req = (request ?? {}) as {
+          state?: SessionSchedule["state"];
+          offset?: number;
+          limit?: number;
+        };
+        const offset = req.offset ?? 0;
+        const limit = req.limit ?? 50;
+        requestedLimits.push(limit);
+        const source = req.state === "paused" ? allPaused : allActive;
+        const slice = source.slice(offset, offset + limit);
+        const result = {
+          items: slice,
+          total: source.length,
+          nextOffset:
+            offset + slice.length < source.length
+              ? offset + slice.length
+              : null,
+        };
+        if (holdLoadMoreOffset !== null && offset === holdLoadMoreOffset) {
+          holdLoadMoreOffset = null;
+          heldLoadMore = createDeferred();
+          return heldLoadMore.promise;
+        }
+        if (holdActiveRequest && req.state !== "paused" && offset === 0) {
+          holdActiveRequest = false;
+          heldActivePage = createDeferred();
+          return heldActivePage.promise;
+        }
+        return result;
+      }
+      throw new Error(`Unexpected operation: ${operation}`);
+    }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 空の一覧を返す。 */
+    listSessionScheduleTargets: async () => [],
+    /** 対象の表示情報を返す。 */
+    resolveSessionScheduleTargets: async (targets) =>
+      targets.map((target) => ({
+        target,
+        title: "Paged Session",
+        parentTitle: null,
+        characterName: "Aoi",
+        characterIconPath: "",
+        exists: true,
+        currentIncarnation: true,
+      })),
+    /** 変更通知リスナーを保持する。 */
+    subscribeSessionSchedulesChanged: (listener) => {
+      changeListener = listener;
+      return () => {
+        if (changeListener === listener) changeListener = null;
+      };
+    },
+    /** 未使用。 */
+    openHomeSchedules: async () => {},
+    /** 未使用。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 未使用。 */
+    openScheduleRunConversation: async () => {},
+    /** 未使用。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+  };
+
+  let latestHook: ReturnType<typeof useHomeSchedules> | null = null;
+  /** useHomeSchedules の最新スナップショットを外部へ公開するテスト用ハーネス。 */
+  function HookHarness({
+    statusFilter,
+  }: {
+    statusFilter: ScheduleStatusFilter;
+  }) {
+    latestHook = useHomeSchedules(api, null, statusFilter, true);
+    return null;
+  }
+
+  let root: Root | undefined;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(dom.window.document.getElementById("root")!);
+    await act(async () => {
+      root!.render(<HookHarness statusFilter="all" />);
+    });
+    assert.equal(latestHook!.schedules?.length, 50);
+    assert.equal(latestHook!.nextOffset, 50);
+
+    // 150件（3ページ）まで展開
+    await act(async () => {
+      latestHook!.loadMore();
+    });
+    assert.equal(latestHook!.schedules?.length, 100);
+    await act(async () => {
+      latestHook!.loadMore();
+    });
+    assert.equal(latestHook!.schedules?.length, 150);
+    assert.equal(latestHook!.nextOffset, 150);
+
+    // queue 通知 1 回: 100 件に戻らず 150 件を保ち、全リクエストの limit も API 上限 100 以下
+    allActive[0] = {
+      ...allActive[0]!,
+      input: { userMessage: "active-0-updated" },
+    };
+    await act(async () => {
+      changeListener?.({ scheduleId: allActive[0]!.id, reason: "queue" });
+    });
+    assert.equal(latestHook!.schedules?.length, 150);
+    assert.equal(latestHook!.nextOffset, 150);
+    assert.equal(
+      latestHook!.schedules?.[0]?.input.userMessage,
+      "active-0-updated",
+    );
+    assert.equal(new Set(latestHook!.schedules?.map((s) => s.id)).size, 150);
+    assert.ok(requestedLimits.every((limit) => limit <= 100));
+
+    // 遅い loadMore(offset: 150) 実行中に queue 通知が先に完了し、後から古い loadMore が返っても混ざらない
+    holdLoadMoreOffset = 150;
+    await act(async () => {
+      latestHook!.loadMore();
+    });
+    assert.ok(heldLoadMore);
+    await act(async () => {
+      changeListener?.({ scheduleId: allActive[1]!.id, reason: "queue" });
+    });
+    assert.equal(latestHook!.schedules?.length, 150);
+    assert.equal(latestHook!.loadingMore, false);
+    await act(async () => {
+      heldLoadMore!.resolve({
+        items: [makeScheduleFixture(999, mainTarget, "active", "stale-extra")],
+        total: 151,
+        nextOffset: null,
+      });
+    });
+    assert.equal(latestHook!.schedules?.length, 150);
+    assert.equal(
+      latestHook!.schedules?.some((s) => s.input.userMessage === "stale-extra"),
+      false,
+    );
+
+    // all の遅い更新中に paused へ切り替えたとき、all の応答が後から返っても paused に混ざらない
+    holdActiveRequest = true;
+    await act(async () => {
+      changeListener?.({ scheduleId: allActive[0]!.id, reason: "definition" });
+    });
+    assert.ok(heldActivePage);
+    await act(async () => {
+      root!.render(<HookHarness statusFilter="paused" />);
+    });
+    assert.equal(latestHook!.schedules?.length, 3);
+    assert.ok(latestHook!.schedules?.every((s) => s.state === "paused"));
+    await act(async () => {
+      heldActivePage!.resolve({
+        items: allActive.slice(0, 50),
+        total: allActive.length,
+        nextOffset: 50,
+      });
+    });
+    assert.equal(latestHook!.schedules?.length, 3);
+    assert.ok(latestHook!.schedules?.every((s) => s.state === "paused"));
+  } finally {
+    await act(async () => {
+      root?.unmount();
+    });
+    cleanup();
+  }
+});
+
+/** ScheduleDetailDialog の履歴が別予約通知を無視し、同予約通知で展開済みページを保ち、遅い追加ページや対象切替で混入しないことを確かめる。 */
+test("ScheduleDetailDialog filters notifications by scheduleId, keeps expanded history pages, and discards stale responses", async () => {
+  const { dom, cleanup } = setupDom();
+  const mainTarget: SessionTarget = {
+    kind: "main",
+    sessionId: "main-hist",
+    incarnationId: "inc-hist",
+  };
+  let scheduleA = makeScheduleFixture(1, mainTarget, "active", "schedule-a");
+  const scheduleB = makeScheduleFixture(2, mainTarget, "active", "schedule-b");
+  let runsA = Array.from({ length: 45 }, (_, i) =>
+    makeRunFixture(scheduleA.id, i, "completed", 100),
+  );
+  const runsB = Array.from({ length: 3 }, (_, i) =>
+    makeRunFixture(scheduleB.id, i, "completed", 500),
+  );
+  const listRunCalls: Array<{ id: string; offset: number; limit: number }> = [];
+  let changeListener: ((event?: SessionScheduleChangeEvent) => void) | null =
+    null;
+  let holdNextRunPage: ReturnType<
+    typeof createDeferred<{
+      items: SessionScheduleRun[];
+      total: number;
+      nextOffset: number | null;
+    }>
+  > | null = null;
+  let shouldHoldOffset: number | null = null;
+  const modeChanges: SessionSchedule[] = [];
+
+  const api: SessionScheduleWindowApi = {
+    /** 予約定義と実行履歴のページを返し、指定 offset では遅延 Promise で競合を再現する。 */
+    executeSessionSchedule: (async (
+      operation: SessionScheduleOperation,
+      request: unknown,
+    ) => {
+      if (operation === "get") {
+        const req = request as { id: string };
+        return req.id === scheduleB.id ? scheduleB : scheduleA;
+      }
+      if (operation === "list_runs") {
+        const req = request as { id: string; offset?: number; limit?: number };
+        const offset = req.offset ?? 0;
+        const limit = req.limit ?? 20;
+        listRunCalls.push({ id: req.id, offset, limit });
+        if (shouldHoldOffset !== null && offset === shouldHoldOffset) {
+          shouldHoldOffset = null;
+          holdNextRunPage = createDeferred();
+          return holdNextRunPage.promise;
+        }
+        const source = req.id === scheduleB.id ? runsB : runsA;
+        const slice = source.slice(offset, offset + limit);
+        return {
+          items: slice,
+          total: source.length,
+          nextOffset:
+            offset + slice.length < source.length
+              ? offset + slice.length
+              : null,
+        };
+      }
+      throw new Error(`Unexpected operation: ${operation}`);
+    }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 未使用。 */
+    listSessionScheduleTargets: async () => [],
+    /** 未使用。 */
+    resolveSessionScheduleTargets: async () => [],
+    /** 変更通知リスナーを保持する。 */
+    subscribeSessionSchedulesChanged: (listener) => {
+      changeListener = listener;
+      return () => {
+        if (changeListener === listener) changeListener = null;
+      };
+    },
+    /** 未使用。 */
+    openHomeSchedules: async () => {},
+    /** 未使用。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 未使用。 */
+    openScheduleRunConversation: async () => {},
+    /** 未使用。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+  };
+
+  let root: Root | undefined;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(dom.window.document.getElementById("root")!);
+    /** 指定予約の詳細ダイアログを描画する。 */
+    const renderDetail = async (schedule: SessionSchedule) => {
+      await act(async () => {
+        root!.render(
+          <ScheduleDetailDialog
+            api={api}
+            mode={{ kind: "detail", schedule }}
+            targetOptions={[]}
+            targetDisplayMap={new Map()}
+            targetsPending={false}
+            targetsError=""
+            onRetryTargets={() => {}}
+            onChangeMode={(next) => {
+              if (next.kind === "detail") modeChanges.push(next.schedule);
+            }}
+            onMutated={() => {}}
+            onOpenRunConversation={async () => {}}
+            onClose={() => {}}
+          />,
+        );
+      });
+    };
+
+    /** 表示中の履歴項目数を返す。 */
+    const getRunCount = () =>
+      dom.window.document.querySelectorAll(".schedule-run-item").length;
+    /** 表示中の履歴項目から Turn 番号一覧を順に取得する。 */
+    const getRunTurnLabels = () =>
+      Array.from(
+        dom.window.document.querySelectorAll(".schedule-run-item"),
+      ).map((item) => item.textContent?.match(/Turn \d+/)?.[0] ?? "");
+
+    // 初回 20 件 -> Load More で 40 件（2 ページ）展開
+    await renderDetail(scheduleA);
+    assert.equal(getRunCount(), 20);
+    /** 履歴の Load More ボタンを取得する。 */
+    const loadMoreBtn = () =>
+      Array.from(dom.window.document.querySelectorAll("button")).find(
+        (btn) => btn.textContent?.trim() === "Load More",
+      );
+    assert.ok(loadMoreBtn());
+    await act(async () => {
+      loadMoreBtn()!.click();
+    });
+    assert.equal(getRunCount(), 40);
+
+    // 1. 無関係な別予約（scheduleB）からの通知では再取得されず 40 件のまま
+    const callsBeforeOther = listRunCalls.length;
+    await act(async () => {
+      changeListener?.({ scheduleId: scheduleB.id, reason: "queue" });
+    });
+    assert.equal(listRunCalls.length, callsBeforeOther);
+    assert.equal(getRunCount(), 40);
+
+    // 2. この予約（scheduleA）の queue 通知では最新定義と 40 件（2 ページ）を保って更新される（重複・欠落なし）
+    const newLatestRun = makeRunFixture(scheduleA.id, -1, "running", 900);
+    runsA = [newLatestRun, ...runsA];
+    scheduleA = {
+      ...scheduleA,
+      updatedAt: "2026-12-09T12:05:00.000Z",
+      latestRun: newLatestRun,
+    };
+    await act(async () => {
+      changeListener?.({ scheduleId: scheduleA.id, reason: "queue" });
+    });
+    assert.equal(getRunCount(), 40);
+    assert.equal(modeChanges.at(-1)?.latestRun?.status, "running");
+    const refreshedTurns = getRunTurnLabels();
+    assert.equal(new Set(refreshedTurns).size, 40);
+    assert.equal(refreshedTurns[0], "Turn 899");
+    assert.equal(refreshedTurns[1], "Turn 100");
+    assert.equal(refreshedTurns[39], "Turn 138");
+
+    // 3. 3ページ目（offset: 40）の Load More が遅延している間に同予約の通知が先に完了し、
+    //    後から古い offset: 40 応答が返っても破棄されて混入・重複しない
+    shouldHoldOffset = 40;
+    await act(async () => {
+      loadMoreBtn()!.click();
+    });
+    assert.ok(holdNextRunPage);
+    await act(async () => {
+      changeListener?.({ scheduleId: scheduleA.id, reason: "fire" });
+    });
+    assert.equal(getRunCount(), 40);
+    await act(async () => {
+      holdNextRunPage!.resolve({
+        items: [makeRunFixture(scheduleA.id, 999, "failed", 7777)],
+        total: runsA.length,
+        nextOffset: null,
+      });
+    });
+    assert.equal(getRunCount(), 40);
+    assert.equal(
+      dom.window.document.body.textContent?.includes("Turn 8776"),
+      false,
+    );
+
+    // 4. scheduleA の遅い履歴取得中に scheduleB へ切り替えたとき、scheduleA の応答が混入しない
+    shouldHoldOffset = 0;
+    await act(async () => {
+      changeListener?.({ scheduleId: scheduleA.id, reason: "queue" });
+    });
+    assert.ok(holdNextRunPage);
+    await renderDetail(scheduleB);
+    assert.equal(getRunCount(), 3);
+    assert.ok(dom.window.document.body.textContent?.includes("Turn 500"));
+    await act(async () => {
+      holdNextRunPage!.resolve({
+        items: [makeRunFixture(scheduleA.id, 888, "failed", 8888)],
+        total: 1,
+        nextOffset: null,
+      });
+    });
+    assert.equal(getRunCount(), 3);
+    assert.equal(
+      dom.window.document.body.textContent?.includes("Turn 9776"),
+      false,
+    );
   } finally {
     await act(async () => {
       root?.unmount();

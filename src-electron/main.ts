@@ -3327,9 +3327,10 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   );
                 },
               });
-              subscribeSessionScheduleChanges(() => {
+              subscribeSessionScheduleChanges((event) => {
                 notifyHomeSchedulesChanged(
                   requireAuxWindowService().getHomeWindow(),
+                  event,
                 );
               });
               if (!terminalService)

@@ -16,6 +16,91 @@ import {
 const SCHEDULE_PAGE_LIMIT = 50;
 const TARGET_RESOLVE_CHUNK_SIZE = 200;
 
+/** ページ取得 API の最小結果形。 */
+export type SchedulePaginatedPage<T> = {
+  items: T[];
+  total: number;
+  nextOffset: number | null;
+};
+
+/** 複数ページ再取得の結合結果。 */
+export type LoadedSchedulePages<T> = {
+  items: T[];
+  total: number;
+  nextOffset: number | null;
+  pageCount: number;
+};
+
+/** 既存の項目列へ後続ページをキー重複なく追記する。 */
+export function mergeSchedulePageItems<T>(
+  existing: readonly T[],
+  incoming: readonly T[],
+  getItemKey: (item: T) => string,
+): T[] {
+  const seen = new Set(existing.map(getItemKey));
+  const merged = [...existing];
+  for (const item of incoming) {
+    const key = getItemKey(item);
+    if (!seen.has(key)) {
+      seen.add(key);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
+/** 先頭から取得済みのページ数を上限に順次取得し、末尾到達または世代変更で停止する。 */
+export async function fetchSchedulePages<T>(options: {
+  pageLimit: number;
+  loadedPageCount: number;
+  getItemKey: (item: T) => string;
+  fetchPage: (
+    offset: number,
+    limit: number,
+  ) => Promise<SchedulePaginatedPage<T>>;
+  isCurrent: () => boolean;
+}): Promise<LoadedSchedulePages<T> | null> {
+  const maxPages = Math.max(
+    1,
+    Math.floor(
+      Number.isFinite(options.loadedPageCount) ? options.loadedPageCount : 1,
+    ),
+  );
+  const items: T[] = [];
+  const seen = new Set<string>();
+  let offset = 0;
+  let total = 0;
+  let nextOffset: number | null = null;
+  let fetchedPages = 0;
+
+  for (let index = 0; index < maxPages; index += 1) {
+    if (!options.isCurrent()) return null;
+    const page = await options.fetchPage(offset, options.pageLimit);
+    if (!options.isCurrent()) return null;
+    fetchedPages += 1;
+    total = page.total;
+    nextOffset = page.nextOffset;
+    for (const item of page.items) {
+      const key = options.getItemKey(item);
+      if (!seen.has(key)) {
+        seen.add(key);
+        items.push(item);
+      }
+    }
+    if (page.nextOffset === null || page.items.length === 0) {
+      break;
+    }
+    offset = page.nextOffset;
+  }
+
+  return {
+    items,
+    total,
+    nextOffset,
+    pageCount: Math.max(1, fetchedPages),
+  };
+}
+
 /** 予約管理 API が返す一覧ページ・候補・表示メタデータの取得状態。 */
 export type HomeSchedulesSnapshot = {
   schedules: SessionSchedule[] | null;
@@ -36,6 +121,7 @@ async function resolvePageTargetDisplays(
   api: Pick<SessionScheduleWindowApi, "resolveSessionScheduleTargets">,
   schedules: readonly SessionSchedule[],
   selectedTarget: SessionTarget | null,
+  isCurrent: () => boolean,
 ): Promise<Map<string, SessionScheduleTargetDisplay>> {
   const unique = new Map<string, SessionTarget>();
   if (selectedTarget) {
@@ -51,8 +137,10 @@ async function resolvePageTargetDisplays(
   const allTargets = [...unique.values()];
   const map = new Map<string, SessionScheduleTargetDisplay>();
   for (let i = 0; i < allTargets.length; i += TARGET_RESOLVE_CHUNK_SIZE) {
+    if (!isCurrent()) return map;
     const chunk = allTargets.slice(i, i + TARGET_RESOLVE_CHUNK_SIZE);
     const resolved = await api.resolveSessionScheduleTargets(chunk);
+    if (!isCurrent()) return map;
     for (const item of resolved) {
       map.set(sessionTargetKey(item.target), item);
     }
@@ -89,16 +177,15 @@ export function useHomeSchedules(
   const selectedTargetKey = selectedTarget
     ? sessionTargetKey(selectedTarget)
     : "";
+  const queryKey = `${selectedTargetKey}\0${statusFilter}`;
   const selectedTargetRef = useRef<SessionTarget | null>(selectedTarget);
   selectedTargetRef.current = selectedTarget;
   const statusFilterRef = useRef<ScheduleStatusFilter>(statusFilter);
   statusFilterRef.current = statusFilter;
   const generationRef = useRef(0);
-  const loadedCountRef = useRef(SCHEDULE_PAGE_LIMIT);
-
-  useEffect(() => {
-    loadedCountRef.current = SCHEDULE_PAGE_LIMIT;
-  }, [selectedTargetKey, statusFilter]);
+  const loadedPagesRef = useRef(1);
+  const loadingMoreRef = useRef(false);
+  const prevQueryKeyRef = useRef(queryKey);
 
   useEffect(() => {
     if (!active) return;
@@ -111,44 +198,69 @@ export function useHomeSchedules(
       return;
     }
 
-    /** 共通 list の先頭ページ（または現在展開済みの件数上限）と対応する表示情報だけを取得する。 */
-    const load = () => {
+    const queryChanged = prevQueryKeyRef.current !== queryKey;
+    if (queryChanged) {
+      prevQueryKeyRef.current = queryKey;
+      loadedPagesRef.current = 1;
+    }
+
+    /** 共通 list の展開済みページ数を上限に先頭から再取得し、対応する表示情報だけを解決する。 */
+    const load = (replaceList: boolean) => {
       const own = ++generationRef.current;
+      loadingMoreRef.current = false;
       const target = selectedTargetRef.current;
       const state = toScheduleListStateFilter(statusFilterRef.current);
-      const limit = Math.min(
-        Math.max(loadedCountRef.current, SCHEDULE_PAGE_LIMIT),
-        100,
-      );
+      const targetPageCount = replaceList ? 1 : loadedPagesRef.current;
       setSnapshot((current) => ({
         ...current,
+        ...(replaceList
+          ? {
+              schedules: null,
+              total: 0,
+              nextOffset: null,
+            }
+          : {}),
         pending: true,
         error: "",
         loadingMore: false,
         loadMoreError: "",
       }));
-      void api
-        .executeSessionSchedule("list", {
-          ...(target ? { target } : {}),
-          ...(state ? { state } : {}),
-          offset: 0,
-          limit,
-        })
-        .then(async (page) => {
+      void fetchSchedulePages<SessionSchedule>({
+        pageLimit: SCHEDULE_PAGE_LIMIT,
+        loadedPageCount: targetPageCount,
+        /** 予約 ID を重複排除キーとして返す。 */
+        getItemKey: (item) => item.id,
+        /** 現在の対象・状態フィルターで指定範囲の 1 ページを取得する。 */
+        fetchPage: (offset, limit) =>
+          api.executeSessionSchedule("list", {
+            ...(target ? { target } : {}),
+            ...(state ? { state } : {}),
+            offset,
+            limit,
+          }),
+        /** この再取得が最新世代のままか判定する。 */
+        isCurrent: () => generationRef.current === own,
+      })
+        .then(async (loaded) => {
+          if (!loaded || generationRef.current !== own) return;
           const displayMap = await resolvePageTargetDisplays(
             api,
-            page.items,
+            loaded.items,
             target,
+            () => generationRef.current === own,
           ).catch(() => new Map<string, SessionScheduleTargetDisplay>());
           if (generationRef.current !== own) return;
+          loadedPagesRef.current = loaded.pageCount;
           setSnapshot((current) => ({
             ...current,
-            schedules: page.items,
-            total: page.total,
-            nextOffset: page.nextOffset,
+            schedules: loaded.items,
+            total: loaded.total,
+            nextOffset: loaded.nextOffset,
             targetDisplayMap: displayMap,
             pending: false,
             error: "",
+            loadingMore: false,
+            loadMoreError: "",
           }));
         })
         .catch((error) => {
@@ -164,13 +276,16 @@ export function useHomeSchedules(
         });
     };
 
-    const unsubscribe = api.subscribeSessionSchedulesChanged(load);
-    load();
+    const unsubscribe = api.subscribeSessionSchedulesChanged(() => {
+      load(false);
+    });
+    load(queryChanged);
     return () => {
       generationRef.current += 1;
+      loadingMoreRef.current = false;
       unsubscribe();
     };
-  }, [api, active, selectedTargetKey, statusFilter, scheduleReloadTick]);
+  }, [api, active, queryKey, scheduleReloadTick]);
 
   useEffect(() => {
     if (!active) return;
@@ -223,8 +338,17 @@ export function useHomeSchedules(
   }, [api, active, targetReloadTick, scheduleReloadTick]);
 
   const loadMore = useCallback(() => {
-    if (!api || snapshot.loadingMore || snapshot.nextOffset === null) return;
-    const own = generationRef.current;
+    if (
+      !api ||
+      snapshot.pending ||
+      snapshot.loadingMore ||
+      loadingMoreRef.current ||
+      snapshot.nextOffset === null
+    ) {
+      return;
+    }
+    const own = ++generationRef.current;
+    loadingMoreRef.current = true;
     const offset = snapshot.nextOffset;
     const target = selectedTargetRef.current;
     const state = toScheduleListStateFilter(statusFilterRef.current);
@@ -241,20 +365,25 @@ export function useHomeSchedules(
         limit: SCHEDULE_PAGE_LIMIT,
       })
       .then(async (page) => {
+        if (generationRef.current !== own) return;
         const displayMap = await resolvePageTargetDisplays(
           api,
           page.items,
           target,
+          () => generationRef.current === own,
         ).catch(() => new Map<string, SessionScheduleTargetDisplay>());
         if (generationRef.current !== own) return;
+        loadingMoreRef.current = false;
         setSnapshot((current) => {
-          const existing = current.schedules ?? [];
-          const seen = new Set(existing.map((item) => item.id));
-          const merged = [
-            ...existing,
-            ...page.items.filter((item) => !seen.has(item.id)),
-          ];
-          loadedCountRef.current = merged.length;
+          const merged = mergeSchedulePageItems(
+            current.schedules ?? [],
+            page.items,
+            (item) => item.id,
+          );
+          loadedPagesRef.current = Math.max(
+            loadedPagesRef.current + 1,
+            Math.ceil(merged.length / SCHEDULE_PAGE_LIMIT),
+          );
           const nextMap = new Map(current.targetDisplayMap);
           for (const [key, value] of displayMap) {
             nextMap.set(key, value);
@@ -272,6 +401,7 @@ export function useHomeSchedules(
       })
       .catch((error) => {
         if (generationRef.current !== own) return;
+        loadingMoreRef.current = false;
         setSnapshot((current) => ({
           ...current,
           loadingMore: false,
@@ -281,7 +411,7 @@ export function useHomeSchedules(
               : "Could not load more schedules.",
         }));
       });
-  }, [api, snapshot.loadingMore, snapshot.nextOffset]);
+  }, [api, snapshot.pending, snapshot.loadingMore, snapshot.nextOffset]);
 
   const refresh = useCallback(() => {
     setScheduleReloadTick((tick) => tick + 1);

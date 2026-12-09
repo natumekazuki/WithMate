@@ -181,8 +181,10 @@ test("Session Schedule IPC enforces Home main-frame boundary and attaches user a
   assert.deepEqual(executed[0]?.actor, { kind: "user" });
   assert.equal(executed[0]?.operation, "list");
 
-  notifyHomeSchedulesChanged(home.window);
+  const changeEvent = { scheduleId: "sched-1", reason: "queue" as const };
+  notifyHomeSchedulesChanged(home.window, changeEvent);
   assert.equal(home.sent.at(-1)?.channel, SESSION_SCHEDULE_CHANGED_EVENT);
+  assert.deepEqual(home.sent.at(-1)?.args, [changeEvent]);
 });
 
 /** Session 側から Home Schedules を開く要求は所有ウィンドウ・世代を検証し、Home と Session の両方向遷移を配送することを確かめる。 */

@@ -3,6 +3,7 @@ import {
   sessionScheduleRequestSchemas,
   sessionScheduleResponseSchemas,
   type SessionScheduleActor,
+  type SessionScheduleChangeEvent,
   type SessionScheduleOperation,
   type SessionScheduleRequest,
   type SessionScheduleResponse,
@@ -68,10 +69,17 @@ export type MainIpcSessionScheduleDeps = MainIpcEventWindowDeps & {
 };
 
 /** Home に予約一覧・詳細の再取得を促す。ウィンドウが破棄済みなら何もしない。 */
-export function notifyHomeSchedulesChanged(window: BrowserWindow | null): void {
+export function notifyHomeSchedulesChanged(
+  window: BrowserWindow | null,
+  event?: SessionScheduleChangeEvent,
+): void {
   if (!window || window.isDestroyed()) return;
   try {
-    window.webContents.send(SESSION_SCHEDULE_CHANGED_EVENT);
+    if (event) {
+      window.webContents.send(SESSION_SCHEDULE_CHANGED_EVENT, event);
+    } else {
+      window.webContents.send(SESSION_SCHEDULE_CHANGED_EVENT);
+    }
   } catch {
     // 次回表示時の再取得へ委ねる。
   }

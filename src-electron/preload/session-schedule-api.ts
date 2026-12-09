@@ -1,3 +1,4 @@
+import type { SessionScheduleChangeEvent } from "../../src-shared/session/session-schedule.js";
 import {
   SESSION_SCHEDULE_ACK_HOME_NAVIGATION_CHANNEL,
   SESSION_SCHEDULE_ACK_RUN_NAVIGATION_CHANNEL,
@@ -33,7 +34,11 @@ export function createSessionScheduleApi(
       ipc.invoke(SESSION_SCHEDULE_RESOLVE_TARGETS_CHANNEL, targets),
     /** 予約定義・試行状態の変化通知を購読する。 */
     subscribeSessionSchedulesChanged: (listener) =>
-      subscribe(ipc, SESSION_SCHEDULE_CHANGED_EVENT, listener),
+      subscribe<[SessionScheduleChangeEvent | undefined]>(
+        ipc,
+        SESSION_SCHEDULE_CHANGED_EVENT,
+        (event) => listener(event),
+      ),
     /** Home の Schedules 画面を開く。対象個体を渡すと世代込みで絞り込む。 */
     openHomeSchedules: (request) =>
       ipc.invoke(SESSION_SCHEDULE_OPEN_HOME_CHANNEL, request ?? {}),

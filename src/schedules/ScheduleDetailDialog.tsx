@@ -36,8 +36,17 @@ import {
   previewScheduleTrigger,
   toLocalDateTimeInputValue,
 } from "./schedule-time.js";
+import {
+  fetchSchedulePages,
+  mergeSchedulePageItems,
+} from "./use-home-schedules.js";
 
 const RUN_HISTORY_PAGE_LIMIT = 20;
+
+/** 実行履歴の一試行を一意に識別するキーを返す。 */
+function scheduleRunKey(run: SessionScheduleRun): string {
+  return `${run.occurrenceAt}#${run.attempt}`;
+}
 
 /** 予約モーダルの表示モード。 */
 export type ScheduleDialogMode =
@@ -116,8 +125,15 @@ export function ScheduleDetailDialog({
 
   const activeSchedule = mode.kind === "new" ? null : mode.schedule;
   const activeScheduleId = activeSchedule?.id ?? null;
-  const activeScheduleUpdatedAt = activeSchedule?.updatedAt ?? null;
-  const activeScheduleRevision = activeSchedule?.revision ?? null;
+  const latestDetailScheduleRef = useRef<SessionSchedule | null>(null);
+  latestDetailScheduleRef.current =
+    mode.kind === "detail" ? mode.schedule : null;
+  const onChangeModeRef = useRef(onChangeMode);
+  onChangeModeRef.current = onChangeMode;
+  const runsGenerationRef = useRef(0);
+  const runsLoadedPagesRef = useRef(1);
+  const runsLoadingMoreRef = useRef(false);
+  const prevDetailIdRef = useRef<string | null>(null);
 
   // 新規／編集モードへ入った時に下書きを初期化する。
   useEffect(() => {
@@ -161,48 +177,78 @@ export function ScheduleDetailDialog({
       : mode.schedule.id,
   ]);
 
-  // 詳細モード時に実行履歴の先頭ページを取得し、外部変更通知でも最新化する。
+  // 詳細モード時に実行履歴を取得し、同じ予約に関する変更通知では開いているページ数を保って最新化する。
   useEffect(() => {
-    if (mode.kind !== "detail" || !activeScheduleId) return;
-    let active = true;
-    let requestSeq = 0;
-    /** 現在の予約定義と実行履歴の先頭ページを再取得する。 */
+    if (mode.kind !== "detail" || !activeScheduleId) {
+      prevDetailIdRef.current = null;
+      runsGenerationRef.current += 1;
+      runsLoadingMoreRef.current = false;
+      return;
+    }
+
+    const detailChanged = prevDetailIdRef.current !== activeScheduleId;
+    if (detailChanged) {
+      prevDetailIdRef.current = activeScheduleId;
+      runsLoadedPagesRef.current = 1;
+      setRuns([]);
+      setRunsTotal(0);
+      setRunsNextOffset(null);
+      setRunsError("");
+    }
+
+    /** 現在の予約定義と展開済みページ数分の実行履歴を先頭から再取得する。 */
     const loadDetailRuns = (refreshDefinition: boolean) => {
-      const own = ++requestSeq;
+      const own = ++runsGenerationRef.current;
+      runsLoadingMoreRef.current = false;
       setRunsPending(true);
       setRunsError("");
       void Promise.all([
         refreshDefinition
           ? api.executeSessionSchedule("get", { id: activeScheduleId })
           : Promise.resolve(null),
-        api.executeSessionSchedule("list_runs", {
-          id: activeScheduleId,
-          offset: 0,
-          limit: RUN_HISTORY_PAGE_LIMIT,
+        fetchSchedulePages<SessionScheduleRun>({
+          pageLimit: RUN_HISTORY_PAGE_LIMIT,
+          loadedPageCount: runsLoadedPagesRef.current,
+          getItemKey: scheduleRunKey,
+          /** 対象予約の実行履歴を指定範囲で 1 ページ取得する。 */
+          fetchPage: (offset, limit) =>
+            api.executeSessionSchedule("list_runs", {
+              id: activeScheduleId,
+              offset,
+              limit,
+            }),
+          /** この詳細再取得が最新世代のままか判定する。 */
+          isCurrent: () => runsGenerationRef.current === own,
         }),
       ])
-        .then(([latestSchedule, page]) => {
-          if (!active || requestSeq !== own) return;
+        .then(([latestSchedule, loaded]) => {
+          if (!loaded || runsGenerationRef.current !== own) return;
+          runsLoadedPagesRef.current = loaded.pageCount;
+          const currentSchedule = latestDetailScheduleRef.current;
           if (
             latestSchedule &&
-            (latestSchedule.revision !== mode.schedule.revision ||
-              latestSchedule.updatedAt !== mode.schedule.updatedAt ||
-              latestSchedule.state !== mode.schedule.state ||
-              latestSchedule.nextAt !== mode.schedule.nextAt ||
+            currentSchedule &&
+            (latestSchedule.revision !== currentSchedule.revision ||
+              latestSchedule.updatedAt !== currentSchedule.updatedAt ||
+              latestSchedule.state !== currentSchedule.state ||
+              latestSchedule.nextAt !== currentSchedule.nextAt ||
               latestSchedule.latestRun?.status !==
-                mode.schedule.latestRun?.status ||
+                currentSchedule.latestRun?.status ||
               latestSchedule.latestRun?.retryAt !==
-                mode.schedule.latestRun?.retryAt)
+                currentSchedule.latestRun?.retryAt)
           ) {
-            onChangeMode({ kind: "detail", schedule: latestSchedule });
+            onChangeModeRef.current({
+              kind: "detail",
+              schedule: latestSchedule,
+            });
           }
-          setRuns(page.items);
-          setRunsTotal(page.total);
-          setRunsNextOffset(page.nextOffset);
+          setRuns(loaded.items);
+          setRunsTotal(loaded.total);
+          setRunsNextOffset(loaded.nextOffset);
           setRunsPending(false);
         })
         .catch((error) => {
-          if (!active || requestSeq !== own) return;
+          if (runsGenerationRef.current !== own) return;
           setRunsPending(false);
           setRunsError(
             error instanceof Error
@@ -211,27 +257,33 @@ export function ScheduleDetailDialog({
           );
         });
     };
-    const unsubscribe = api.subscribeSessionSchedulesChanged(() => {
+
+    const unsubscribe = api.subscribeSessionSchedulesChanged((event) => {
+      if (event?.scheduleId && event.scheduleId !== activeScheduleId) {
+        return;
+      }
       loadDetailRuns(true);
     });
     loadDetailRuns(false);
     return () => {
-      active = false;
-      requestSeq += 1;
+      runsGenerationRef.current += 1;
+      runsLoadingMoreRef.current = false;
       unsubscribe();
     };
-  }, [
-    api,
-    mode.kind,
-    activeScheduleId,
-    activeScheduleUpdatedAt,
-    activeScheduleRevision,
-    runsReloadTick,
-  ]);
+  }, [api, mode.kind, activeScheduleId, runsReloadTick]);
 
-  /** 実行履歴の次ページを追加で読み込む。 */
+  /** 実行履歴の次ページを追加で読み込む。更新や別予約への切替後に遅れた応答は破棄する。 */
   const loadMoreRuns = async () => {
-    if (!activeScheduleId || runsNextOffset === null || runsPending) return;
+    if (
+      !activeScheduleId ||
+      runsNextOffset === null ||
+      runsPending ||
+      runsLoadingMoreRef.current
+    ) {
+      return;
+    }
+    const own = ++runsGenerationRef.current;
+    runsLoadingMoreRef.current = true;
     setRunsPending(true);
     setRunsError("");
     try {
@@ -240,17 +292,33 @@ export function ScheduleDetailDialog({
         offset: runsNextOffset,
         limit: RUN_HISTORY_PAGE_LIMIT,
       });
-      setRuns((current) => [...current, ...page.items]);
+      if (runsGenerationRef.current !== own) return;
+      setRuns((current) => {
+        const merged = mergeSchedulePageItems(
+          current,
+          page.items,
+          scheduleRunKey,
+        );
+        runsLoadedPagesRef.current = Math.max(
+          runsLoadedPagesRef.current + 1,
+          Math.ceil(merged.length / RUN_HISTORY_PAGE_LIMIT),
+        );
+        return merged;
+      });
       setRunsTotal(page.total);
       setRunsNextOffset(page.nextOffset);
     } catch (error) {
+      if (runsGenerationRef.current !== own) return;
       setRunsError(
         error instanceof Error
           ? error.message
           : "Could not load more run history.",
       );
     } finally {
-      setRunsPending(false);
+      if (runsGenerationRef.current === own) {
+        runsLoadingMoreRef.current = false;
+        setRunsPending(false);
+      }
     }
   };
 

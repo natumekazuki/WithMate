@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   sessionScheduleRequestSchemas,
+  type SessionScheduleChangeEvent,
   type SessionScheduleOperation,
   type SessionScheduleRequest,
   type SessionScheduleResponse,
@@ -124,7 +125,9 @@ export type SessionScheduleWindowApi = {
     targets: SessionTarget[],
   ): Promise<SessionScheduleTargetDisplay[]>;
   /** 予約定義や実行状態が変化した再取得契機を購読する。 */
-  subscribeSessionSchedulesChanged(listener: () => void): () => void;
+  subscribeSessionSchedulesChanged(
+    listener: (event?: SessionScheduleChangeEvent) => void,
+  ): () => void;
   /** Session ウィンドウから Home の Schedules 画面を対象個体で絞って開く。 */
   openHomeSchedules(request?: OpenHomeSchedulesRequest): Promise<void>;
   /** Home が他ウィンドウからの Schedules 画面遷移要求を受け取る。 */

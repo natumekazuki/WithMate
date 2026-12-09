@@ -1731,12 +1731,15 @@ test("createWithMateWindowApi は予約管理 IPC と画面遷移の購読・解
     },
   );
 
-  let changedCount = 0;
-  const disposeChanged = api.subscribeSessionSchedulesChanged(() => {
-    changedCount += 1;
+  const changedEvents: unknown[] = [];
+  const disposeChanged = api.subscribeSessionSchedulesChanged((event) => {
+    changedEvents.push(event);
   });
-  listeners.get("withmate:session-schedule:changed")?.({});
-  assert.equal(changedCount, 1);
+  listeners.get("withmate:session-schedule:changed")?.(
+    {},
+    { scheduleId: "sched-1", reason: "queue" },
+  );
+  assert.deepEqual(changedEvents, [{ scheduleId: "sched-1", reason: "queue" }]);
   disposeChanged();
   assert.equal(listeners.has("withmate:session-schedule:changed"), false);
 
