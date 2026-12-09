@@ -23,6 +23,7 @@ import {
   Menu,
   nativeImage,
   Notification,
+  powerMonitor,
   shell,
   Tray,
   type NativeImage,
@@ -172,6 +173,11 @@ import {
   QueuedInputPreDispatchError,
   SessionTurnQueueService,
 } from "./session/session-turn-queue-service.js";
+import {
+  SessionScheduleDeferredError,
+  SessionScheduleService,
+} from "./session/session-schedule-service.js";
+import type { SessionScheduleChangeEvent } from "../src-shared/session/session-schedule.js";
 import { createAuxiliarySessionRuntime } from "./auxiliary/auxiliary-session-runtime-assembly.js";
 import {
   SessionTurnNotificationService,
@@ -851,6 +857,10 @@ ipcMain.handle(WITHMATE_GET_APP_BOOT_STATUS_CHANNEL, () => appBootStatus);
 const PROVIDER_QUOTA_STALE_TTL_MS = 5 * 60 * 1000;
 let sessionRuntimeService: SessionRuntimeService | null = null;
 let sessionTurnQueueService: SessionTurnQueueService | null = null;
+let sessionScheduleService: SessionScheduleService | null = null;
+const sessionScheduleChangeListeners = new Set<
+  (event: SessionScheduleChangeEvent) => void
+>();
 let mainSessionTurnQueueFacade: MainSessionTurnQueueFacade | null = null;
 let sessionTurnNotificationService: SessionTurnNotificationService<NativeImage> | null =
   null;
@@ -3537,8 +3547,10 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   } finally {
                     databaseMaintenanceRequested = false;
                     invalidateHomeLocalPr();
-                    if (!requireSessionWindowBridge().isQuitPending())
+                    if (!requireSessionWindowBridge().isQuitPending()) {
                       sessionTurnQueueService?.resume();
+                      void sessionScheduleService?.wake();
+                    }
                   }
                 },
               },
@@ -5442,6 +5454,12 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
             owner,
             "Recovered Turn publication",
           );
+          const recoveredOrigin = (receipt.accepted ?? receipt.captured).origin;
+          if (recoveredOrigin?.kind === "schedule") {
+            sessionScheduleService?.notifyQueueChanged(
+              recoveredOrigin.schedule?.id,
+            );
+          }
           if (receipt.state !== "interrupted" && receipt.turnId)
             await sessionTurnQueueService?.wakeSourceTurnDependents(
               receipt.sessionId,
@@ -5489,6 +5507,9 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
       /** 現行世代の更新に限り、送信元の一覧と対象 Session を所有する Window のキュー表示へ通知する。 */
       onChanged: ({ sessionId }, origin) => {
         if (mainStoreContext.activePersistentStoreOwner === owner) {
+          if (origin?.kind === "schedule") {
+            sessionScheduleService?.notifyQueueChanged(origin.schedule?.id);
+          }
           publishSentInputChanged(origin);
           void requireAuxiliarySessionService()
             .getAuxiliarySessionStatus(sessionId)
@@ -6766,7 +6787,10 @@ function requireAppLifecycleService(): AppLifecycleService {
               await requireSessionWindowBridge().flushSessionWindowDrafts();
             return flushed;
           } finally {
-            if (!flushed) sessionTurnQueueService?.resume();
+            if (!flushed) {
+              sessionTurnQueueService?.resume();
+              void sessionScheduleService?.wake();
+            }
           }
         },
         stopAgentRuntime: stopAgentRuntimeApiBestEffort,
@@ -6853,6 +6877,8 @@ async function initializePersistentStores(): Promise<ModelCatalogSnapshot> {
 async function closePersistentStores(): Promise<void> {
   await providerModelDiscoveryService?.close();
   providerModelDiscoveryService = null;
+  await sessionScheduleService?.close();
+  sessionScheduleService = null;
   await sessionTurnQueueService?.close();
   await Promise.all([
     sessionRuntimeService?.waitForPendingRuns(),
@@ -6897,6 +6923,8 @@ async function recreateDatabaseFile(): Promise<ModelCatalogSnapshot> {
     throw new Error("Saved data is not initialized.");
   }
 
+  await sessionScheduleService?.close();
+  sessionScheduleService = null;
   await sessionTurnQueueService?.close();
   await Promise.all([
     sessionRuntimeService?.waitForPendingRuns(),
@@ -7476,6 +7504,88 @@ async function recoverInterruptedSessions(
     mainStoreContext.setSessions(sessionSummariesToSessions(summaries));
     await beforeDispatch?.();
   });
+  requireSessionScheduleService().start();
+}
+
+/** DB 世代の切替をまたいで、予約の定義・発火・受付状態の変化を購読する。 */
+function subscribeSessionScheduleChanges(
+  listener: (event: SessionScheduleChangeEvent) => void,
+): () => void {
+  sessionScheduleChangeListeners.add(listener);
+  return () => {
+    sessionScheduleChangeListeners.delete(listener);
+  };
+}
+
+/** 現行 Worker の予約ストアを、通常キューの受付前検証と受付通知へつなぐ。 */
+function requireSessionScheduleService(): SessionScheduleService {
+  if (!sessionScheduleService) {
+    const owner =
+      requireActivePersistentStoreOwnerForFactory("Session schedule");
+    const store = owner.storageWorker?.stores.schedule;
+    if (!store)
+      throw new Error("Session schedules are unavailable for this database.");
+    /** 予約通知の例外を保存や評価へ戻さず警告として記録する。 */
+    const logNotificationError = (error: unknown) =>
+      writeAppLog({
+        level: "warn",
+        kind: "session-schedule.notification-failed",
+        process: "main",
+        message: "A saved schedule change notification failed.",
+        error: appLogService.errorToLogError(error),
+      });
+    sessionScheduleService = new SessionScheduleService({
+      store,
+      /** 保守・終了中は拒否として記録せず、受付を再開した後に評価し直す。 */
+      prepare: async (run, requestId) => {
+        assertPersistentStoreOwnerIsActive(owner, "Session schedule");
+        if (
+          databaseMaintenanceRequested ||
+          requireSessionWindowBridge().isQuitPending()
+        )
+          throw new SessionScheduleDeferredError(
+            "New Turns are not accepted while the app is quitting or maintaining its database.",
+          );
+        return requireMainSessionTurnQueueFacade().prepareScheduledDelivery(
+          run.target,
+          requestId,
+          {
+            userMessage: run.userMessage,
+            ...(run.executionOptions
+              ? { executionOptions: run.executionOptions }
+              : {}),
+          },
+        );
+      },
+      /** 予約の試行と同時に保存した受付を、現行世代の通常キューへ反映する。 */
+      accept: (receipt) => {
+        assertPersistentStoreOwnerIsActive(owner, "Session schedule");
+        requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
+      },
+      /** 現行世代の確定した変化だけを購読先へ配り、個別の通知失敗は他へ伝播させない。 */
+      onChanged: (event) => {
+        if (mainStoreContext.activePersistentStoreOwner !== owner) return;
+        for (const listener of sessionScheduleChangeListeners) {
+          try {
+            listener(event);
+          } catch (error) {
+            logNotificationError(error);
+          }
+        }
+      },
+      onNotificationError: logNotificationError,
+      /** 保存結果を確かめられなかった評価を記録し、予約そのものは変えない。 */
+      onError: (error) =>
+        writeAppLog({
+          level: "warn",
+          kind: "session-schedule.evaluate-failed",
+          process: "main",
+          message: "Scheduled Turns could not be evaluated.",
+          error: appLogService.errorToLogError(error),
+        }),
+    });
+  }
+  return sessionScheduleService;
 }
 
 /** 終端を保存した子の実呼出元だけに配送を再確認させる。 */
@@ -7994,6 +8104,8 @@ if (!hasSingleInstanceLock) {
   });
 
   app.whenReady().then(async () => {
+    // 休止中はタイマーが進まないため、復帰時に取り逃した予約を評価し直す。
+    powerMonitor.on("resume", () => sessionScheduleService?.wake());
     registerPdfReaderProtocol(path.join(rendererDistPath, "pdf-reader"));
     if (!isBackgroundLaunch) {
       await openBootWindow();

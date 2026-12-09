@@ -1,0 +1,362 @@
+import { randomUUID } from "node:crypto";
+import type {
+  SessionSchedule,
+  SessionScheduleActor,
+  SessionScheduleChangeEvent,
+  SessionScheduleOperation,
+  SessionScheduleRequest,
+  SessionScheduleResponse,
+} from "../../src-shared/session/session-schedule.js";
+import type {
+  SessionTurnQueueCapturedInput,
+  SessionTurnQueueReceipt,
+} from "../../src-shared/session/session-turn-queue.js";
+import { runWithoutRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
+import { SessionScheduleRejectedError } from "./session-schedule-errors.js";
+import type {
+  SessionScheduleDueRun,
+  SessionScheduleStorage,
+} from "./session-schedule-storage.js";
+
+/** Storage Worker 越しに呼ぶ予約ストア。 */
+export type SessionScheduleStore = {
+  [
+    K in
+      | "create"
+      | "update"
+      | "pause"
+      | "resume"
+      | "cancel"
+      | "get"
+      | "list"
+      | "listRuns"
+      | "nextWakeAt"
+      | "listDue"
+      | "findRunReceipt"
+      | "fire"
+      | "reject"
+  ]: (
+    ...args: Parameters<SessionScheduleStorage[K]>
+  ) => Promise<ReturnType<SessionScheduleStorage[K]>>;
+};
+
+/** 予約の発火を通常キューの受付前検証と受付通知へつなぐ依存。 */
+export type SessionScheduleServiceDeps = {
+  store: SessionScheduleStore;
+  /** 予約の一回分について、通常送信と同じ受付前検証を行った入力を返す。 */
+  prepare(
+    run: SessionScheduleDueRun,
+    requestId: string,
+  ): Promise<SessionTurnQueueCapturedInput>;
+  /** 予約の試行と同時に保存された受付を通常キューへ反映する。 */
+  accept(receipt: SessionTurnQueueReceipt): void;
+  /** 評価基準の現在時刻を返す。省略時は実時計を使う。 */
+  now?(): Date;
+  /** 定義・発火・受付状態の変化をコミット後に通知する。 */
+  onChanged?(event: SessionScheduleChangeEvent): void;
+  /** 通知先の例外を記録する。保存や評価の成否には影響させない。 */
+  onNotificationError?(error: unknown): void;
+  /** 保存結果を確かめられなかった評価を記録する。 */
+  onError?(error: unknown): void;
+};
+
+/** 受付を一時的に止めているため、予約の回を拒否せず後で評価し直すことを表す。 */
+export class SessionScheduleDeferredError extends Error {}
+
+/** 予約ごとの保存結果を確かめられなかったときに、次に評価し直すまでの待ち時間。 */
+const UNCONFIRMED_RETRY_MS = 60_000;
+/** setTimeout が扱える最大の待ち時間。これより先の予定は途中で一度起きて評価し直す。 */
+const MAX_TIMER_MS = 2_147_483_647;
+
+/** 予約定義の管理と、期限が来た回の受付をアプリ側のタイマーで行う。 */
+export class SessionScheduleService {
+  private readonly listeners = new Set<
+    (event: SessionScheduleChangeEvent) => void
+  >();
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private running: Promise<void> | null = null;
+  private rerun = false;
+  private closed = false;
+
+  /** 保存と受付の境界を受け取る。 */
+  constructor(private readonly deps: SessionScheduleServiceDeps) {}
+
+  /** 定義変更・発火結果・受付状態の変化を購読し、解除関数を返す。 */
+  subscribe(listener: (event: SessionScheduleChangeEvent) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  /** 起動・復帰直後の評価を始める。保存済みの予約から取り逃した最新の回を受け付ける。 */
+  start(): void {
+    void this.wake();
+  }
+
+  /**
+   * 予約や受付の状態が変わったときに、期限の評価とタイマーの再設定を行う。
+   * 評価は登録や通知を起こした Turn の権限から切り離し、発火時点の対象と権限で受け付ける。
+   */
+  wake(): Promise<void> {
+    return runWithoutRuntimeTurnAdmission(() => {
+      if (this.closed) return Promise.resolve();
+      if (this.running) {
+        this.rerun = true;
+        return this.running;
+      }
+      this.running = (async () => {
+        do {
+          this.rerun = false;
+          await this.evaluate();
+        } while (this.rerun && !this.closed);
+      })().finally(() => {
+        this.running = null;
+      });
+      return this.running;
+    });
+  }
+
+  /** 通常キュー側の状態変化を購読側へ伝え、再試行予定や次回タイマーを再評価する。 */
+  notifyQueueChanged(scheduleId?: string): void {
+    runWithoutRuntimeTurnAdmission(() => {
+      if (scheduleId) {
+        this.notifyChanged({ scheduleId, reason: "queue" });
+      }
+      void this.wake();
+    });
+  }
+
+  /** タイマーを止め、評価中の処理の確定を待つ。 */
+  async close(): Promise<void> {
+    this.closed = true;
+    this.clearTimer();
+    await this.running;
+  }
+
+  /** 予約の管理操作を呼出元の Turn の権限のまま保存し、変更が確定したら購読側へ伝えて次回予定を評価し直す。 */
+  async execute<K extends SessionScheduleOperation>(
+    actor: SessionScheduleActor,
+    operation: K,
+    request: SessionScheduleRequest<K>,
+  ): Promise<SessionScheduleResponse<K>> {
+    const { store } = this.deps;
+    const now = this.now().toISOString();
+    let schedule: SessionSchedule;
+    switch (operation) {
+      case "get":
+        return store.get(
+          actor,
+          request as SessionScheduleRequest<"get">,
+        ) as Promise<SessionScheduleResponse<K>>;
+      case "list":
+        return store.list(
+          actor,
+          request as SessionScheduleRequest<"list">,
+        ) as Promise<SessionScheduleResponse<K>>;
+      case "list_runs":
+        return store.listRuns(
+          actor,
+          request as SessionScheduleRequest<"list_runs">,
+        ) as Promise<SessionScheduleResponse<K>>;
+      case "create":
+        schedule = await store.create(
+          actor,
+          request as SessionScheduleRequest<"create">,
+          now,
+        );
+        break;
+      case "update":
+        schedule = await store.update(
+          actor,
+          request as SessionScheduleRequest<"update">,
+          now,
+        );
+        break;
+      case "pause":
+        schedule = await store.pause(
+          actor,
+          request as SessionScheduleRequest<"pause">,
+          now,
+        );
+        break;
+      case "resume":
+        schedule = await store.resume(
+          actor,
+          request as SessionScheduleRequest<"resume">,
+          now,
+        );
+        break;
+      default:
+        schedule = await store.cancel(
+          actor,
+          request as SessionScheduleRequest<"cancel">,
+          now,
+        );
+    }
+    this.notifyChanged({
+      scheduleId: schedule.id,
+      target: schedule.target,
+      reason: "definition",
+    });
+    void this.wake();
+    return schedule as SessionScheduleResponse<K>;
+  }
+
+  /** 期限が来た回を受け付け、次に評価する時刻でタイマーを設定する。 */
+  private async evaluate(): Promise<void> {
+    this.clearTimer();
+    try {
+      const now = this.now().toISOString();
+      const { due, skipped } = await this.deps.store.listDue(now);
+      for (const item of skipped) {
+        this.notifyChanged({
+          scheduleId: item.scheduleId,
+          target: item.target,
+          reason: "fire",
+        });
+      }
+      let deferred = false;
+      for (const run of due) {
+        if (this.closed) return;
+        if ((await this.fire(run)) === "deferred") deferred = true;
+      }
+      const nextAt = await this.deps.store.nextWakeAt();
+      const nextDelay =
+        nextAt === null ? null : Date.parse(nextAt) - this.now().getTime();
+      if (deferred) {
+        this.arm(
+          nextDelay === null
+            ? UNCONFIRMED_RETRY_MS
+            : Math.min(Math.max(nextDelay, 0), UNCONFIRMED_RETRY_MS),
+        );
+      } else if (nextDelay !== null) {
+        this.arm(nextDelay);
+      }
+    } catch (error) {
+      this.deps.onError?.(error);
+      this.arm(UNCONFIRMED_RETRY_MS);
+    }
+  }
+
+  /**
+   * 受付前検証に通った入力だけを予約の試行とともに保存する。
+   * 既知の無効条件は理由付きで拒否し、一時的に未受付と確認できる失敗や結果不明は次回評価で回復・照合する。
+   */
+  private async fire(run: SessionScheduleDueRun): Promise<"done" | "deferred"> {
+    let captured: SessionTurnQueueCapturedInput;
+    try {
+      captured = await this.deps.prepare(run, randomUUID());
+    } catch (error) {
+      if (this.closed) return "done";
+      if (error instanceof SessionScheduleRejectedError) {
+        const rejected = await this.deps.store.reject(
+          run,
+          error.message,
+          this.now().toISOString(),
+        );
+        if (rejected.outcome === "rejected") {
+          this.notifyChanged({
+            scheduleId: run.scheduleId,
+            target: run.target,
+            reason: "fire",
+          });
+        }
+        return "done";
+      }
+      if (!(error instanceof SessionScheduleDeferredError))
+        this.deps.onError?.(error);
+      return "deferred";
+    }
+    try {
+      const result = await this.deps.store.fire(
+        run,
+        captured,
+        this.now().toISOString(),
+      );
+      if (result.outcome === "accepted") {
+        this.deps.accept(result.receipt);
+        this.notifyChanged({
+          scheduleId: run.scheduleId,
+          target: run.target,
+          reason: "fire",
+        });
+      } else if (
+        result.outcome === "rejected" ||
+        result.outcome === "skipped"
+      ) {
+        this.notifyChanged({
+          scheduleId: run.scheduleId,
+          target: run.target,
+          reason: "fire",
+        });
+      }
+      return "done";
+    } catch (error) {
+      this.deps.onError?.(error);
+      try {
+        const existing = await this.deps.store.findRunReceipt(
+          run.scheduleId,
+          run.occurrenceAt,
+          run.attempt,
+        );
+        if (existing) {
+          this.deps.accept(existing);
+          this.notifyChanged({
+            scheduleId: run.scheduleId,
+            target: run.target,
+            reason: "fire",
+          });
+          return "done";
+        }
+      } catch {
+        /* 照合自体も使えない場合は次の評価で再確認する。 */
+      }
+      return "deferred";
+    }
+  }
+
+  /** コミット済みの変化を購読側へ知らせる。通知先の例外は保存や評価へ伝播させない。 */
+  private notifyChanged(event: SessionScheduleChangeEvent): void {
+    runWithoutRuntimeTurnAdmission(() => {
+      if (this.deps.onChanged) {
+        try {
+          this.deps.onChanged(event);
+        } catch (error) {
+          this.deps.onNotificationError?.(error);
+        }
+      }
+      for (const listener of this.listeners) {
+        try {
+          listener(event);
+        } catch (error) {
+          this.deps.onNotificationError?.(error);
+        }
+      }
+    });
+  }
+
+  /** 指定時間後に評価する。過去の予定はすぐに評価する。 */
+  private arm(delay: number): void {
+    if (this.closed) return;
+    this.clearTimer();
+    this.timer = setTimeout(
+      () => {
+        this.timer = null;
+        void this.wake();
+      },
+      Math.min(Math.max(delay, 0), MAX_TIMER_MS),
+    );
+  }
+
+  /** 設定済みのタイマーを解除する。 */
+  private clearTimer(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+
+  /** 現在時刻。 */
+  private now(): Date {
+    return this.deps.now?.() ?? new Date();
+  }
+}

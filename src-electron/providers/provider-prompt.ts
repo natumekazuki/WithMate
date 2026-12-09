@@ -102,8 +102,33 @@ export function composeProviderInput(
             ? "Session"
             : origin?.kind === "local-pr-ci"
               ? "WithMate CI"
-              : "unknown"),
+              : origin?.kind === "schedule"
+                ? "WithMate Schedule"
+                : "unknown"),
     ];
+    if (origin?.kind === "schedule" && origin.schedule) {
+      const { registrar } = origin.schedule;
+      lines.push(
+        "Schedule: " + value(origin.schedule.id),
+        "Occurrence (UTC): " + value(origin.schedule.occurrenceAt),
+        "Attempt: " + origin.schedule.attempt,
+        "Registered by: " +
+          (registrar.kind === "user"
+            ? "GUI user (" + LOCAL_USER_ID + ")"
+            : "Session " +
+              value(registrar.sessionId) +
+              " / Incarnation " +
+              value(registrar.incarnationId) +
+              " / Kind " +
+              value(registrar.kind) +
+              " / Turn " +
+              value(registrar.turnId)),
+      );
+      if (origin.schedule.previousReceiptId)
+        lines.push(
+          "Retry of receipt: " + value(origin.schedule.previousReceiptId),
+        );
+    }
     if (origin?.kind === "session") {
       if (sender.character)
         lines.push(
@@ -135,7 +160,9 @@ export function composeProviderInput(
             ? "Session"
             : source.origin.kind === "local-pr-ci"
               ? "WithMate CI"
-              : "GUI user (" + LOCAL_USER_ID + ")"),
+              : source.origin.kind === "schedule"
+                ? "WithMate Schedule"
+                : "GUI user (" + LOCAL_USER_ID + ")"),
       );
       if (source.origin.kind === "session") {
         if (sourceSender.character)
@@ -185,9 +212,11 @@ export function composeProviderInput(
         : "Retried User Input"
       : provenance?.origin?.kind === "session"
         ? "Session Input"
-        : provenance && !provenance.origin
-          ? "Queued Input"
-          : "User Input";
+        : provenance?.origin?.kind === "schedule"
+          ? "Scheduled Input"
+          : provenance && !provenance.origin
+            ? "Queued Input"
+            : "User Input";
   sections.push(
     "# " +
       heading +

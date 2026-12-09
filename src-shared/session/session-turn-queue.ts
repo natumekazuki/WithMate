@@ -59,7 +59,7 @@ export function captureSessionTurnQueueDisplay(
 }
 /** キューに送った入力の来歴。GUI 操作と Session からの配送を区別し、送信先の世代と必要に応じて送信元を記録する。 */
 export type SessionTurnQueueOrigin = {
-  kind: "gui" | "session" | "local-pr-ci";
+  kind: "gui" | "session" | "local-pr-ci" | "schedule";
   actorSessionId?: string;
   actorKind?: "main" | "auxiliary";
   actorIncarnationId?: string;
@@ -82,6 +82,14 @@ export type SessionTurnQueueOrigin = {
   }>;
   /** 子の質問や承認への通知は、回答そのものとは別の関連入力。 */
   subagentRequest?: { requestId: string };
+  /** アプリが予約から起動した一回分の試行。登録した主体は来歴であり、この入力の送信者ではない。 */
+  schedule?: {
+    id: string;
+    occurrenceAt: string;
+    attempt: number;
+    registrar: import("./session-schedule.js").SessionScheduleActor;
+    previousReceiptId?: string;
+  };
   actorSnapshot?: SessionTurnQueueDisplaySnapshot;
   operation: "send";
   targetSessionId: string;
@@ -175,7 +183,7 @@ export function projectSessionInputSender(
   session?: { id: string; incarnationId?: string; kind?: "main" | "auxiliary" };
   character?: { id: string; name: string; description?: string };
 } {
-  if (!origin || origin.kind === "local-pr-ci")
+  if (!origin || origin.kind === "local-pr-ci" || origin.kind === "schedule")
     return { kind: "unknown", participant: null };
   if (origin.kind === "gui")
     return { kind: "user", participant: { type: "user", id: LOCAL_USER_ID } };

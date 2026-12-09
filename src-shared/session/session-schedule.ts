@@ -30,7 +30,6 @@ export const sessionScheduleTriggerSchema = z.discriminatedUnion("kind", [
         .string()
         .trim()
         .min(1)
-        .max(256)
         .superRefine((expression, context) => {
           try {
             validateSessionScheduleCron(expression);
@@ -92,6 +91,13 @@ const page = {
   limit: z.number().int().min(1).max(100).optional(),
 };
 
+/** 予約定義の状態。取消は将来分だけを止め、受付済みの回は通常操作で扱う。 */
+export const sessionScheduleStateSchema = z.enum([
+  "active",
+  "paused",
+  "canceled",
+]);
+
 /** 予約管理の保存操作。Agentの操作対象は保存層でも呼出元の個体に限る。 */
 export const sessionScheduleRequestSchemas = {
   create: z
@@ -105,7 +111,7 @@ export const sessionScheduleRequestSchemas = {
   update: z
     .object({
       id: uuid,
-      expectedRevision: revision,
+      expectedRevision: revision.optional(),
       trigger: sessionScheduleTriggerSchema.optional(),
       input: sessionScheduleInputSchema.optional(),
     })
@@ -114,11 +120,21 @@ export const sessionScheduleRequestSchemas = {
       (value) => value.trigger !== undefined || value.input !== undefined,
       "Trigger or input is required.",
     ),
-  pause: z.object({ id: uuid, expectedRevision: revision }).strict(),
-  resume: z.object({ id: uuid, expectedRevision: revision }).strict(),
-  cancel: z.object({ id: uuid, expectedRevision: revision }).strict(),
+  pause: z.object({ id: uuid, expectedRevision: revision.optional() }).strict(),
+  resume: z
+    .object({ id: uuid, expectedRevision: revision.optional() })
+    .strict(),
+  cancel: z
+    .object({ id: uuid, expectedRevision: revision.optional() })
+    .strict(),
   get: z.object({ id: uuid }).strict(),
-  list: z.object({ target: sessionTargetSchema.optional(), ...page }).strict(),
+  list: z
+    .object({
+      target: sessionTargetSchema.optional(),
+      state: sessionScheduleStateSchema.optional(),
+      ...page,
+    })
+    .strict(),
   list_runs: z.object({ id: uuid, ...page }).strict(),
 } as const;
 
@@ -175,7 +191,7 @@ export const sessionScheduleSchema = z
     ]),
     input: sessionScheduleInputSchema,
     registrar: sessionScheduleActorSchema,
-    state: z.enum(["active", "paused", "canceled"]),
+    state: sessionScheduleStateSchema,
     /** WithMate が無効な入力・設定を理由に止めた場合の説明。ユーザーの一時停止では null。 */
     pauseReason: z.string().nullable(),
     revision,
@@ -255,3 +271,10 @@ export const SESSION_SCHEDULE_RETRY_DELAYS_MS = [
   5 * 60_000,
   15 * 60_000,
 ] as const;
+
+/** 予約の定義変更・発火・受付状態の変化を購読側へ知らせる通知。 */
+export type SessionScheduleChangeEvent = {
+  scheduleId: string;
+  target?: z.infer<typeof sessionTargetSchema>;
+  reason: "definition" | "fire" | "queue";
+};

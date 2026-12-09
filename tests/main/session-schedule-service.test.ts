@@ -1,0 +1,1076 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test, type TestContext } from "node:test";
+import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
+import {
+  RuntimeTurnInactiveError,
+  runWithRuntimeTurnAdmission,
+  type RuntimeTurnAdmission,
+} from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
+import { composeProviderInput } from "../../src-electron/providers/provider-prompt.js";
+import {
+  isSessionScheduleRejection,
+  SESSION_SCHEDULE_NOT_FOUND_CODE,
+  SESSION_SCHEDULE_REJECTED_CODE,
+} from "../../src-electron/session/session-schedule-errors.js";
+import { SessionScheduleService } from "../../src-electron/session/session-schedule-service.js";
+import {
+  SessionTurnQueueService,
+  type SessionTurnQueueServiceDeps,
+} from "../../src-electron/session/session-turn-queue-service.js";
+import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
+import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import {
+  StorageWorkerRemoteError,
+  StorageWorkerUnknownOutcomeError,
+} from "../../src-electron/storage/storage-worker-client.js";
+import {
+  sessionSchedulePageSchema,
+  sessionScheduleRunPageSchema,
+  sessionScheduleSchema,
+  type SessionSchedule,
+  type SessionScheduleActor,
+  type SessionScheduleChangeEvent,
+} from "../../src-shared/session/session-schedule.js";
+import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import {
+  buildNewSession,
+  getSessionIncarnationId,
+} from "../../src-shared/session/session-state.js";
+import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
+import {
+  createDefaultAppSettings,
+  DEFAULT_PROVIDER_APP_SETTINGS,
+} from "../../src-shared/settings/provider-settings-state.js";
+
+const user = { kind: "user" } as const;
+
+/** 実 SQLite Worker、通常キュー、受付前検証、予約サービスを、時刻と障害を操作できる形で組み立てる。 */
+async function fixture(t: TestContext, start: string) {
+  const directory = await mkdtemp(join(tmpdir(), "withmate-schedule-"));
+  const dbPath = join(directory, APP_DATABASE_V6_FILENAME);
+  const bundle = createV6StorageWorkerBundle({
+    dbPath,
+    userDataPath: directory,
+    workerUrl: new URL(
+      "../../src-electron/storage/storage-worker-entry.ts",
+      import.meta.url,
+    ),
+    handlerModule: new URL(
+      "../../src-electron/storage/storage-worker-bundle.ts",
+      import.meta.url,
+    ),
+    workerOptions: { execArgv: ["--import", "tsx"] },
+  });
+  await bundle.initialize();
+  const main = await bundle.stores.session.insertSession(
+    buildNewSession({
+      id: "scheduled-main",
+      taskTitle: "Scheduled",
+      workspaceLabel: "Workspace",
+      workspacePath: directory,
+      branch: "main",
+      characterId: "unknown",
+      character: "Unknown",
+      characterIconPath: "",
+      characterThemeColors: { main: "#123456", sub: "#abcdef" },
+      provider: "codex",
+      model: "deep",
+      reasoningEffort: "high",
+      approvalMode: "never",
+    }),
+  );
+  const mainTarget = {
+    kind: "main" as const,
+    sessionId: main.id,
+    incarnationId: getSessionIncarnationId(main),
+  };
+  const settings = createDefaultAppSettings();
+  settings.codingProviderSettings.codex = {
+    ...DEFAULT_PROVIDER_APP_SETTINGS,
+    enabled: true,
+  };
+  let now = Date.parse(start);
+  let providerUnavailableError: Error | null = null;
+  const dispatched: SessionTurnQueueReceipt[] = [];
+  const errors: unknown[] = [];
+  const notificationErrors: unknown[] = [];
+  const events: SessionScheduleChangeEvent[] = [];
+  /** 既定の送出先として、即座に開始と完了を返す。 */
+  let dispatch: SessionTurnQueueServiceDeps["dispatch"] = async (
+    _receipt,
+    onStarted,
+  ) => {
+    await onStarted({ turnId: String(dispatched.length), userMessageSeq: 0 });
+    return { state: "completed" };
+  };
+  let schedules!: SessionScheduleService;
+  const queue = new SessionTurnQueueService({
+    store: bundle.stores.queue,
+    /** テスト中は対象 Session に別の実行中処理がない前提で開始する。 */
+    isRunInFlight: () => false,
+    /** Provider の代わりに、通常 Turn として送出された受付を記録する。 */
+    dispatch: (receipt, onStarted, control) => {
+      dispatched.push(receipt);
+      return dispatch(receipt, onStarted, control);
+    },
+    /** 予約入力が実行中 Turn への追加入力へ流れた場合は検出する。 */
+    getCoordinationInputTurnId: async () =>
+      assert.fail("Scheduled input must start a new Turn."),
+    /** 通常キューの状態変化を予約サービスの通知・再評価へつなぐ。 */
+    onChanged: (_owner, origin) => {
+      if (origin?.kind === "schedule") {
+        schedules.notifyQueueChanged(origin.schedule?.id);
+      }
+    },
+  });
+  const facade = new MainSessionTurnQueueFacade({
+    /** テスト中の永続ストア世代は常に有効として扱う。 */
+    assertActive() {},
+    /** テスト中は新規キュー受付を止めない。 */
+    assertAccepting() {},
+    /** 対象 Main Session を実 Worker から読み直す。 */
+    getSession: (id) => bundle.stores.session.getSession(id),
+    /** Main は保存済みの現在値、Auxiliary は保存行の ID と世代を持つ実行先として返す。 */
+    getSessionForCoordination: async (target) => {
+      if (target.kind === "main")
+        return bundle.stores.session.getSession(target.sessionId);
+      const auxiliary = await bundle.stores.auxiliary.getAuxiliarySession(
+        target.sessionId,
+      );
+      const parent = await bundle.stores.session.getSession(
+        auxiliary?.parentSessionId ?? main.id,
+      );
+      return auxiliary && parent
+        ? { ...parent, id: auxiliary.id, incarnationId: auxiliary.createdAt }
+        : null;
+    },
+    /** テスト内で切り替えるアプリ設定の現在値を返す。 */
+    getAppSettings: async () => settings,
+    /** テスト用のワークスペース検証を通す。 */
+    validateWorkspace: async () => {},
+    /** 一時的なカタログ障害を注入できる Provider カタログ検証。 */
+    validateProvider: async () => {
+      if (providerUnavailableError) throw providerUnavailableError;
+      return {
+        provider: {
+          id: "codex",
+          label: "Codex",
+          defaultModelId: "deep",
+          defaultReasoningEffort: "high",
+          models: [{ id: "deep", label: "Deep", reasoningEfforts: ["high"] }],
+        },
+      };
+    },
+    /** 添付エラーのない送信プレビューを返す。 */
+    preview: async () => ({ errors: [], attachments: [] }),
+    store: bundle.stores.queue,
+    service: queue,
+  });
+  schedules = new SessionScheduleService({
+    store: bundle.stores.schedule,
+    /** テストで進めた仮想時刻を現在時刻として返す。 */
+    now: () => new Date(now),
+    /** 予約一回分の入力を本番と同じ受付前検証へ渡す。 */
+    prepare: (run, requestId) =>
+      facade.prepareScheduledDelivery(run.target, requestId, {
+        userMessage: run.userMessage,
+        ...(run.executionOptions
+          ? { executionOptions: run.executionOptions }
+          : {}),
+      }),
+    /** 予約試行と同時に保存された受付を実キューへ反映する。 */
+    accept: (receipt) => queue.acceptCommittedReceipt(receipt),
+    /** 評価エラーを検証用に記録する。 */
+    onError: (error) => errors.push(error),
+    /** 購読先で起きた例外を検証用に記録する。 */
+    onNotificationError: (error) => notificationErrors.push(error),
+  });
+  schedules.subscribe((event) => events.push(event));
+  /** Worker を閉じてから一時データを消す。 */
+  t.after(async () => {
+    await schedules.close();
+    await queue.close();
+    await bundle.client.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+  });
+  return {
+    bundle,
+    dbPath,
+    directory,
+    main,
+    mainTarget,
+    settings,
+    queue,
+    schedules,
+    dispatched,
+    errors,
+    notificationErrors,
+    events,
+    /** 予約サービスが参照する現在時刻を移す。 */
+    setNow: (iso: string) => {
+      now = Date.parse(iso);
+    },
+    /** 次に送出される通常 Turn の結果を差し替える。 */
+    setDispatch: (next: SessionTurnQueueServiceDeps["dispatch"]) => {
+      dispatch = next;
+    },
+    /** カタログ取得の一時障害を設定または解除する。 */
+    setProviderUnavailable: (error: Error | null) => {
+      providerUnavailableError = error;
+    },
+    /** 期限の評価と、受け付けた通常 Turn の確定まで待つ。 */
+    evaluate: async () => {
+      await schedules.wake();
+      await queue.waitForPending();
+    },
+  };
+}
+
+/** 予約管理の応答を共有 schema で検証して返す。 */
+const schedule = (value: unknown): SessionSchedule =>
+  sessionScheduleSchema.parse(value);
+
+// @test-value v2
+// kind = "contract"
+// claim = "登録元Turnの終了とbinding失効後も予約が通常キューの新規Turnとして実行され、稼働中の重複Cron回は飛ばし、休止明けは最新一回だけを回収しpause中は回収しない"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
+// fault = "登録元のTurnやbinding失効で発火が止まる、重なったCron回を完了直後に後追いする、休止中の全回を再生する、pause中の分を回収する、同じ回を二重受付する"
+// observable = "実Workerの予約試行・通常キュー受付・追加入力判定・Provider入力来歴"
+// observation_boundary = "public-boundary"
+// scope = "SessionScheduleService → Storage Worker → SessionTurnQueueService"
+// lifecycle = "permanent"
+// @end-test-value
+/** Agent が登録した10分毎の予約を、登録 Turn の終了と admission 失効後に UTC 周期どおり起動し、重複スキップ・休止復帰・pause非回収を通す。 */
+test("予約は登録元Turn終了・失効後も発火し、稼働中の重複Cronを飛ばして休止明けは最新一回だけ回収する", async (t) => {
+  const f = await fixture(t, "2030-01-01T10:01:00.000Z");
+  const turn = await f.bundle.stores.turn.createSessionTurn({
+    sessionId: f.main.id,
+    createdAt: "2030-01-01T10:00:00.000Z",
+    phase: "running",
+    provider: "codex",
+    model: "deep",
+    reasoningEffort: "high",
+    approvalMode: "never",
+    threadId: "",
+    errorMessage: "",
+  });
+  const agent: SessionScheduleActor = {
+    ...f.mainTarget,
+    turnId: String(turn.id),
+  };
+  const admission: RuntimeTurnAdmission = {
+    state: new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT),
+  };
+  const created = schedule(
+    await runWithRuntimeTurnAdmission(admission, () =>
+      f.schedules.execute(agent, "create", {
+        id: randomUUID(),
+        target: f.mainTarget,
+        trigger: { kind: "cron", expression: "*/10 * * * *" },
+        input: { userMessage: "Check the delegated work." },
+      }),
+    ),
+  );
+  assert.equal(created.nextAt, "2030-01-01T10:10:00.000Z");
+
+  // 登録元 Turn を終了し admission を失効させると Agent からの操作は拒否されるが、登録済み予約の発火は独立して動く。
+  Atomics.store(new Int32Array(admission.state), 0, 1);
+  const { id: _id, ...turnInput } = turn;
+  await f.bundle.stores.turn.updateSessionTurn(turn.id, {
+    ...turnInput,
+    phase: "completed",
+    completedAt: "2030-01-01T10:02:00.000Z",
+  });
+  await assert.rejects(
+    async () =>
+      runWithRuntimeTurnAdmission(admission, () =>
+        f.schedules.execute(agent, "pause", { id: created.id }),
+      ),
+    RuntimeTurnInactiveError,
+  );
+
+  let finish!: () => void;
+  f.setDispatch(async (_receipt, onStarted) => {
+    await onStarted({ turnId: "101", userMessageSeq: 0 });
+    await new Promise<void>((resolve) => (finish = resolve));
+    return { state: "completed" };
+  });
+  f.setNow("2030-01-01T10:10:30.000Z");
+  await f.schedules.wake();
+  await waitFor(() => f.dispatched.length === 1);
+  const input = f.dispatched[0]!.dispatched!;
+  assert.equal(input.origin?.kind, "schedule");
+  assert.deepEqual(input.origin?.schedule, {
+    id: created.id,
+    occurrenceAt: "2030-01-01T10:10:00.000Z",
+    attempt: 1,
+    registrar: agent,
+  });
+  const prompt = composeProviderInput(input.request.userMessage, {
+    origin: input.origin ?? null,
+    originalChanged: false,
+  });
+  assert.match(prompt, /Sender: WithMate Schedule/);
+  assert.match(prompt, /# Scheduled Input\n\nCheck the delegated work\./);
+
+  // 10:10 分が実行中のまま 10:20 を通過し 10:25 に完了しても、10:20 は飛ばして次は 10:30。
+  f.setNow("2030-01-01T10:20:30.000Z");
+  await f.schedules.wake();
+  finish();
+  await f.queue.waitForPending();
+  f.setNow("2030-01-01T10:25:00.000Z");
+  await f.evaluate();
+  const skipped = schedule(
+    await f.schedules.execute(user, "get", { id: created.id }),
+  );
+  assert.equal(f.dispatched.length, 1);
+  assert.equal(skipped.nextAt, "2030-01-01T10:30:00.000Z");
+  assert.equal(skipped.latestRun?.status, "completed");
+
+  // 10:30 分の完了後、アプリ停止・休止で 10:40/10:50/11:00 をまたいで 11:05 に復帰すると最新一回 (11:00) だけ発火する。
+  f.setDispatch(async (_receipt, onStarted) => {
+    await onStarted({
+      turnId: String(100 + f.dispatched.length),
+      userMessageSeq: f.dispatched.length,
+    });
+    return { state: "completed" };
+  });
+  f.setNow("2030-01-01T10:30:00.000Z");
+  await f.evaluate();
+  await f.evaluate();
+  f.setNow("2030-01-01T11:05:00.000Z");
+  await f.evaluate();
+  assert.equal(f.dispatched.length, 3);
+
+  // 意図的な pause 中の 11:10/11:20 は回収せず、11:25 の resume 後の次回は 11:30。
+  f.setNow("2030-01-01T11:06:00.000Z");
+  await f.schedules.execute(user, "pause", { id: created.id });
+  f.setNow("2030-01-01T11:25:00.000Z");
+  const resumed = schedule(
+    await f.schedules.execute(user, "resume", { id: created.id }),
+  );
+  assert.equal(resumed.nextAt, "2030-01-01T11:30:00.000Z");
+  await f.evaluate();
+  assert.equal(f.dispatched.length, 3);
+
+  const receipts = await f.bundle.stores.queue.listReceipts(f.mainTarget);
+  assert.deepEqual(
+    receipts.receipts.map(
+      (receipt) => receipt.accepted?.origin?.schedule?.occurrenceAt,
+    ),
+    [
+      "2030-01-01T10:10:00.000Z",
+      "2030-01-01T10:30:00.000Z",
+      "2030-01-01T11:00:00.000Z",
+    ],
+  );
+  assert.deepEqual(f.errors, []);
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "実行境界で確定した失敗だけを5分→15分の最大2回まで再試行し、合成failed・結果不明・取消後・無効設定は再試行せず、一時的未受付失敗は同じ回の受理を回復する"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
+// fault = "上限を超えて再試行する、再起動回復の合成failedや結果不明を再試行する、取消後もretryAtが残る、一時的未受付失敗でCronを停止する"
+// observable = "実Workerの試行履歴・再試行予定・通常キュー受付・自動停止理由"
+// observation_boundary = "public-boundary"
+// scope = "通常キューの終端保存・再起動回復と予約の再試行／受付回復"
+// lifecycle = "permanent"
+// @end-test-value
+/** 確定失敗の2回上限・結果不明・再起動合成failed・再試行取消・一時障害からの受理回復・無効設定による自動停止を実Workerで検証する。 */
+test("確定失敗だけを有限再試行し、合成failed・結果不明・無効設定・一時的未受付失敗を区別する", async (t) => {
+  const base = Date.now();
+  /** 基準時刻から指定ミリ秒後の ISO 日時を組み立てる。 */
+  const plusMs = (ms: number) => new Date(base + ms).toISOString();
+  const f = await fixture(t, plusMs(0));
+  const onceAt = plusMs(60_000);
+  const retryTarget = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "once", at: onceAt },
+      input: { userMessage: "Run the nightly check." },
+    }),
+  );
+
+  // 確定失敗 → 5分後に attempt 2 → 確定失敗 → 15分後に attempt 3 → 確定失敗で上限到達。
+  f.setDispatch(async (_receipt, onStarted) => {
+    await onStarted({
+      turnId: String(200 + f.dispatched.length),
+      userMessageSeq: f.dispatched.length,
+    });
+    return { state: "failed", reason: "Provider error" };
+  });
+  f.setNow(onceAt);
+  await f.evaluate();
+  const afterAttempt1 = schedule(
+    await f.schedules.execute(user, "get", { id: retryTarget.id }),
+  );
+  assert.equal(afterAttempt1.latestRun?.status, "failed");
+  assert.ok(afterAttempt1.latestRun?.retryAt);
+
+  f.setNow(
+    new Date(Date.parse(afterAttempt1.latestRun.retryAt) + 1000).toISOString(),
+  );
+  await f.evaluate();
+  const afterAttempt2 = schedule(
+    await f.schedules.execute(user, "get", { id: retryTarget.id }),
+  );
+  assert.equal(afterAttempt2.latestRun?.attempt, 2);
+  assert.ok(afterAttempt2.latestRun?.retryAt);
+  assert.equal(
+    f.dispatched[1]!.dispatched?.origin?.schedule?.previousReceiptId,
+    afterAttempt1.latestRun.receiptId,
+  );
+
+  f.setNow(
+    new Date(Date.parse(afterAttempt2.latestRun.retryAt) + 1000).toISOString(),
+  );
+  await f.evaluate();
+  const afterAttempt3 = schedule(
+    await f.schedules.execute(user, "get", { id: retryTarget.id }),
+  );
+  assert.equal(afterAttempt3.latestRun?.attempt, 3);
+  assert.equal(afterAttempt3.latestRun?.status, "failed");
+  assert.equal(afterAttempt3.latestRun?.retryAt, null);
+
+  // 再試行待ちの予約を取り消すと retryAt が消え、期限が来ても再投入しない。
+  f.setNow(plusMs(0));
+  const cancelAt = plusMs(120_000);
+  const cancelable = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "once", at: cancelAt },
+      input: { userMessage: "Cancel while retry pending." },
+    }),
+  );
+  f.setNow(cancelAt);
+  await f.evaluate();
+  const waitingRetry = schedule(
+    await f.schedules.execute(user, "get", { id: cancelable.id }),
+  );
+  assert.ok(waitingRetry.latestRun?.retryAt);
+  const canceled = schedule(
+    await f.schedules.execute(user, "cancel", { id: cancelable.id }),
+  );
+  assert.equal(canceled.state, "canceled");
+  assert.equal(canceled.latestRun?.retryAt, null);
+  const dispatchedBeforeCancel = f.dispatched.length;
+  f.setNow(plusMs(2 * 3_600_000));
+  await f.evaluate();
+  assert.equal(f.dispatched.length, dispatchedBeforeCancel);
+
+  // 結果不明 (dispatch 例外) と再起動回復の合成 failed はどちらも自動再試行しない。
+  f.setNow(plusMs(0));
+  const unknownAt = plusMs(180_000);
+  const unknownSchedule = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "once", at: unknownAt },
+      input: { userMessage: "Outcome lost." },
+    }),
+  );
+  f.setDispatch(async () => {
+    throw new Error("The execution outcome was lost.");
+  });
+  f.setNow(unknownAt);
+  await f.evaluate();
+  const unknownAfter = schedule(
+    await f.schedules.execute(user, "get", { id: unknownSchedule.id }),
+  );
+  assert.equal(unknownAfter.latestRun?.status, "unknown");
+  assert.equal(unknownAfter.latestRun?.retryAt, null);
+
+  // 実キューの recoverInterrupted が合成する failed を確認するため、実行中 Turn を残して再起動回復を実行する。
+  f.setNow(plusMs(0));
+  const syntheticAt = plusMs(240_000);
+  const syntheticSchedule = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "once", at: syntheticAt },
+      input: { userMessage: "Crash mid-turn." },
+    }),
+  );
+  const runningTurn = await f.bundle.stores.turn.createSessionTurn({
+    sessionId: f.main.id,
+    createdAt: syntheticAt,
+    phase: "running",
+    provider: "codex",
+    model: "deep",
+    reasoningEffort: "high",
+    approvalMode: "never",
+    userMessageSeq: 0,
+    threadId: "",
+    errorMessage: "",
+  });
+  const db = new DatabaseSync(f.dbPath);
+  try {
+    db.prepare(
+      "INSERT OR REPLACE INTO session_messages_v6(session_id, seq, role, body, created_at) VALUES(?, 0, 'user', ?, ?)",
+    ).run(
+      f.main.id,
+      JSON.stringify({ role: "user", text: "Crash mid-turn." }),
+      syntheticAt,
+    );
+  } finally {
+    db.close();
+  }
+  const dueBatch = await f.bundle.stores.schedule.listDue(syntheticAt);
+  const syntheticDue = dueBatch.due.find(
+    ({ scheduleId }) => scheduleId === syntheticSchedule.id,
+  )!;
+  const firedSynthetic = await f.bundle.stores.schedule.fire(
+    syntheticDue,
+    {
+      provider: "codex",
+      workspacePath: f.directory,
+      attachments: [],
+      request: {
+        clientRequestId: randomUUID(),
+        submitSource: "composer",
+        userMessage: "Crash mid-turn.",
+        executionOptions: captureSessionExecutionOptions(f.main),
+      },
+      origin: {
+        kind: "schedule",
+        operation: "send",
+        targetSessionId: f.mainTarget.sessionId,
+        targetIncarnationId: f.mainTarget.incarnationId,
+      },
+    },
+    syntheticAt,
+  );
+  assert.equal(firedSynthetic.outcome, "accepted");
+  // 予約受付は実行中 Turn への追加入力へ流せず、常に新しい Turn として扱う。
+  await assert.rejects(
+    f.bundle.stores.queue.claimForInput(
+      f.mainTarget,
+      firedSynthetic.receipt.id,
+      String(runningTurn.id),
+    ),
+    /must start a new Turn/,
+  );
+  await f.bundle.stores.queue.claimNext(f.mainTarget);
+  await f.bundle.stores.queue.markStarted(
+    f.mainTarget,
+    firedSynthetic.receipt.id,
+    {
+      turnId: String(runningTurn.id),
+      userMessageSeq: 0,
+    },
+  );
+  await f.bundle.stores.queue.recoverInterrupted();
+  const afterRecovery = schedule(
+    await f.schedules.execute(user, "get", { id: syntheticSchedule.id }),
+  );
+  assert.equal(afterRecovery.latestRun?.receiptState, "failed");
+  assert.equal(afterRecovery.latestRun?.status, "interrupted");
+  assert.equal(afterRecovery.latestRun?.retryAt, null);
+
+  // 一時的な未受付失敗は Cron を止めず、回復後に同じ回を受け付ける。既知の無効設定は理由付きで止める。
+  const cronBase = new Date(base + 3_600_000);
+  cronBase.setUTCMinutes(50, 0, 0);
+  const cronStart = cronBase.toISOString();
+  const firstHour = new Date(cronBase.getTime() + 10 * 60_000).toISOString();
+  const afterFirstHour = new Date(
+    cronBase.getTime() + 11 * 60_000,
+  ).toISOString();
+  const secondHour = new Date(cronBase.getTime() + 70 * 60_000).toISOString();
+  f.setNow(cronStart);
+  const transientCron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Hourly check." },
+    }),
+  );
+  f.setDispatch(async (_receipt, onStarted) => {
+    await onStarted({
+      turnId: String(400 + f.dispatched.length),
+      userMessageSeq: f.dispatched.length + 10,
+    });
+    return { state: "completed" };
+  });
+  f.setProviderUnavailable(new Error("Catalog temporarily unavailable"));
+  f.setNow(firstHour);
+  await f.evaluate();
+  const deferred = schedule(
+    await f.schedules.execute(user, "get", { id: transientCron.id }),
+  );
+  assert.equal(deferred.state, "active");
+  assert.equal(deferred.latestRun, null);
+
+  f.setProviderUnavailable(null);
+  f.setNow(afterFirstHour);
+  await f.evaluate();
+  const recovered = schedule(
+    await f.schedules.execute(user, "get", { id: transientCron.id }),
+  );
+  assert.equal(recovered.state, "active");
+  assert.equal(recovered.latestRun?.occurrenceAt, firstHour);
+  assert.equal(recovered.latestRun?.attempt, 1);
+  assert.equal(recovered.latestRun?.status, "completed");
+
+  f.settings.codingProviderSettings.codex = {
+    ...DEFAULT_PROVIDER_APP_SETTINGS,
+    enabled: false,
+  };
+  f.setNow(secondHour);
+  await f.evaluate();
+  const invalidStopped = schedule(
+    await f.schedules.execute(user, "get", { id: transientCron.id }),
+  );
+  assert.equal(invalidStopped.state, "paused");
+  assert.match(invalidStopped.pauseReason ?? "", /disabled/i);
+  assert.equal(invalidStopped.latestRun?.status, "rejected");
+  assert.equal(invalidStopped.latestRun?.receiptId, null);
+  const runsPage = sessionScheduleRunPageSchema.parse(
+    await f.schedules.execute(user, "list_runs", { id: transientCron.id }),
+  );
+  assert.equal(runsPage.total, 2);
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "Agentは所属Mainの世代まで一致する自分の通常Sessionの予約だけを扱え、他個体と不存在は同じ確定拒否、未確定エラーは拒否と区別される"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
+// fault = "現在の親で過去の予約を付け替える、他個体の予約の有無や既存ID競合を漏らす、特殊SessionやManaged Subagentを予約できる、結果不明を変更なしと誤認する"
+// observable = "実Workerの応答・例外のcode/outcome・試行と受付"
+// observation_boundary = "public-boundary"
+// scope = "Storage Worker の予約操作・確定拒否判定・発火時の対象照合"
+// lifecycle = "permanent"
+// @end-test-value
+/** 親の世代だけが変わった Auxiliary の予約、他個体／不存在の同一拒否、特殊 Session・Managed Subagent 拒否、確定拒否と結果不明の分離を検証する。 */
+test("予約は所属Mainの世代まで照合し、拒否と結果不明・特殊Sessionを区別する", async (t) => {
+  const f = await fixture(t, "2030-01-01T10:01:00.000Z");
+  const auxiliary = await f.bundle.stores.auxiliary.upsertAuxiliarySession({
+    ...f.main,
+    id: "scheduled-aux",
+    parentSessionId: f.main.id,
+    title: "Aux",
+    runState: "idle",
+    createdAt: "aux-generation",
+    composerDraft: "",
+    displayAfterMessageIndex: null,
+    creationContext: {
+      generationId: "test",
+      parentIncarnationId: f.mainTarget.incarnationId,
+    },
+  });
+  const auxTarget = {
+    kind: "auxiliary" as const,
+    sessionId: auxiliary.id,
+    incarnationId: auxiliary.createdAt,
+    mainSessionId: f.main.id,
+    mainIncarnationId: f.mainTarget.incarnationId,
+  };
+  const special = await f.bundle.stores.session.insertSession(
+    buildNewSession({
+      id: "authoring-session",
+      sessionKind: "character-authoring",
+      taskTitle: "Authoring",
+      workspaceLabel: "Workspace",
+      workspacePath: f.directory,
+      branch: "main",
+      characterId: "unknown",
+      character: "Unknown",
+      characterIconPath: "",
+      characterThemeColors: { main: "#123456", sub: "#abcdef" },
+      provider: "codex",
+      model: "deep",
+      reasoningEffort: "high",
+      approvalMode: "never",
+    }),
+  );
+  const { child: managedSubagent } =
+    await f.bundle.stores.auxiliary.startManagedSubagent(
+      f.mainTarget,
+      {
+        ...f.main,
+        id: "managed-child",
+        parentSessionId: f.main.id,
+        title: "Subagent",
+        runState: "idle",
+        composerDraft: "",
+        messages: [],
+        displayAfterMessageIndex: null,
+        characterId: undefined,
+        characterRuntimeSnapshot: undefined,
+        createdAt: "sub-generation",
+        updatedAt: "sub-generation",
+      },
+      {
+        request: {
+          clientRequestId: randomUUID(),
+          userMessage: "Subagent work",
+          executionOptions: captureSessionExecutionOptions(f.main),
+        },
+        attachments: [],
+        provider: f.main.provider,
+        workspacePath: f.main.workspacePath,
+      },
+    );
+
+  // 特殊 Session と Managed Subagent は予約対象にできない。
+  assert.equal(
+    (
+      await rejection(
+        f.schedules.execute(user, "create", {
+          id: randomUUID(),
+          target: {
+            kind: "main",
+            sessionId: special.id,
+            incarnationId: getSessionIncarnationId(special),
+          },
+          trigger: { kind: "cron", expression: "0 * * * *" },
+          input: { userMessage: "Should not schedule special session." },
+        }),
+      )
+    ).code,
+    SESSION_SCHEDULE_REJECTED_CODE,
+  );
+  assert.equal(
+    (
+      await rejection(
+        f.schedules.execute(user, "create", {
+          id: randomUUID(),
+          target: {
+            kind: "auxiliary",
+            sessionId: managedSubagent.id,
+            incarnationId: managedSubagent.createdAt,
+            mainSessionId: f.main.id,
+            mainIncarnationId: f.mainTarget.incarnationId,
+          },
+          trigger: { kind: "cron", expression: "0 * * * *" },
+          input: { userMessage: "Should not schedule subagent." },
+        }),
+      )
+    ).code,
+    SESSION_SCHEDULE_REJECTED_CODE,
+  );
+
+  const db = new DatabaseSync(f.dbPath);
+  try {
+    db.prepare(
+      "INSERT INTO session_turns_v6(id,auxiliary_session_id,phase,started_at,updated_at) VALUES(901,?,'completed','now','now')",
+    ).run(auxiliary.id);
+  } finally {
+    db.close();
+  }
+  const auxAgent: SessionScheduleActor = { ...auxTarget, turnId: "901" };
+  const auxSchedule = schedule(
+    await f.schedules.execute(auxAgent, "create", {
+      id: randomUUID(),
+      target: auxTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Aux follow-up." },
+    }),
+  );
+  const mainSchedule = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Main follow-up." },
+    }),
+  );
+
+  // 他個体の予約と不存在の予約は同じコード・同じ文言。create の既存 ID 衝突も所有者を漏らさない。
+  const hidden = await rejection(
+    f.bundle.stores.schedule.get(auxAgent, { id: mainSchedule.id }),
+  );
+  const missing = await rejection(
+    f.bundle.stores.schedule.get(auxAgent, { id: randomUUID() }),
+  );
+  assert.deepEqual(
+    [hidden.code, hidden.message],
+    [missing.code, missing.message],
+  );
+  assert.equal(hidden.code, SESSION_SCHEDULE_NOT_FOUND_CODE);
+
+  const foreignIdCreate = await rejection(
+    f.schedules.execute(auxAgent, "create", {
+      id: mainSchedule.id,
+      target: auxTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Probe foreign id." },
+    }),
+  );
+  const ownIdReuse = await rejection(
+    f.schedules.execute(auxAgent, "create", {
+      id: auxSchedule.id,
+      target: auxTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Different body." },
+    }),
+  );
+  assert.deepEqual(
+    [foreignIdCreate.code, foreignIdCreate.message],
+    [ownIdReuse.code, ownIdReuse.message],
+  );
+  assert.equal(foreignIdCreate.code, SESSION_SCHEDULE_REJECTED_CODE);
+
+  // 同じコードでも outcome !== "rejected" や StorageWorkerUnknownOutcomeError は確定拒否にしない。
+  assert.equal(
+    isSessionScheduleRejection(
+      new StorageWorkerRemoteError(
+        "Unknown",
+        SESSION_SCHEDULE_REJECTED_CODE,
+        "unknown",
+      ),
+    ),
+    false,
+  );
+  assert.equal(
+    isSessionScheduleRejection(
+      new StorageWorkerRemoteError(
+        "Not executed",
+        SESSION_SCHEDULE_NOT_FOUND_CODE,
+        "not-executed",
+      ),
+    ),
+    false,
+  );
+
+  const run = (
+    await f.bundle.stores.schedule.listDue("2030-01-01T11:00:00.000Z")
+  ).due.find(({ scheduleId }) => scheduleId === mainSchedule.id)!;
+  const unknown = await f.bundle.stores.schedule
+    .fire(
+      run,
+      {
+        provider: "codex",
+        workspacePath: f.main.workspacePath,
+        attachments: [],
+        request: {
+          clientRequestId: randomUUID(),
+          submitSource: "composer",
+          userMessage: "Different input",
+          executionOptions: captureSessionExecutionOptions(f.main),
+        },
+        origin: {
+          kind: "schedule",
+          operation: "send",
+          targetSessionId: f.mainTarget.sessionId,
+          targetIncarnationId: f.mainTarget.incarnationId,
+        },
+      },
+      "2030-01-01T11:00:00.000Z",
+    )
+    .then(
+      () => assert.fail("A mismatched delivery must not be accepted."),
+      (error: unknown) => error,
+    );
+  assert.equal(isSessionScheduleRejection(unknown), false);
+  assert.ok(unknown instanceof StorageWorkerUnknownOutcomeError);
+  assert.equal(
+    (await f.bundle.stores.schedule.listRuns(user, { id: mainSchedule.id }))
+      .total,
+    0,
+  );
+
+  // 親 Main の世代だけ置換し、Aux の id・created_at は同じままにする。
+  const replaceDb = new DatabaseSync(f.dbPath);
+  try {
+    replaceDb
+      .prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?")
+      .run("replaced-generation", f.main.id);
+  } finally {
+    replaceDb.close();
+  }
+  const replacedActor = await rejection(
+    f.bundle.stores.schedule.list(auxAgent, {}),
+  );
+  assert.equal(replacedActor.code, SESSION_SCHEDULE_REJECTED_CODE);
+  const currentAgent: SessionScheduleActor = {
+    ...auxAgent,
+    mainIncarnationId: "replaced-generation",
+  };
+  assert.deepEqual(
+    (await f.bundle.stores.schedule.list(currentAgent, {})).items,
+    [],
+  );
+  assert.equal(
+    (
+      await rejection(
+        f.bundle.stores.schedule.get(currentAgent, { id: auxSchedule.id }),
+      )
+    ).code,
+    SESSION_SCHEDULE_NOT_FOUND_CODE,
+  );
+
+  f.setNow("2030-01-01T11:00:00.000Z");
+  await f.evaluate();
+  const stopped = schedule(
+    await f.schedules.execute(user, "get", { id: auxSchedule.id }),
+  );
+  assert.equal(stopped.state, "paused");
+  assert.equal(stopped.latestRun?.status, "rejected");
+  assert.equal(stopped.latestRun?.receiptId, null);
+  assert.deepEqual(stopped.target, auxTarget);
+  assert.equal(
+    f.dispatched.some(({ sessionId }) => sessionId === auxiliary.id),
+    false,
+  );
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "一覧の対象・状態絞り込みと次回順がページング前に効き、変更通知の例外で保存が失敗せず、expectedRevision省略でも更新できる"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
+// fault = "2ページ目以降で絞り込みや次回順が崩れる、expectedRevision必須で操作を拒否する、購読者の例外で保存が失敗する"
+// observable = "実Workerの一覧ページ・更新結果・subscribe通知"
+// observation_boundary = "public-boundary"
+// scope = "SessionScheduleService の一覧契約・任意revision更新・変更購読"
+// lifecycle = "permanent"
+// @end-test-value
+/** 一覧のページング前絞り込み・次回順、expectedRevision の任意指定と競合保護、変更購読と通知失敗隔離を検証する。 */
+test("一覧の絞り込みと次回順がページをまたいで効き、変更購読の失敗で保存を壊さない", async (t) => {
+  const f = await fixture(t, "2030-03-01T00:00:00.000Z");
+  const second = await f.bundle.stores.session.insertSession(
+    buildNewSession({
+      id: "scheduled-second",
+      taskTitle: "Second",
+      workspaceLabel: "Workspace",
+      workspacePath: f.directory,
+      branch: "main",
+      characterId: "unknown",
+      character: "Unknown",
+      characterIconPath: "",
+      characterThemeColors: { main: "#123456", sub: "#abcdef" },
+      provider: "codex",
+      model: "deep",
+      reasoningEffort: "high",
+      approvalMode: "never",
+    }),
+  );
+  const secondTarget = {
+    kind: "main" as const,
+    sessionId: second.id,
+    incarnationId: getSessionIncarnationId(second),
+  };
+
+  // 例外を投げる購読者がいても、保存や他の購読者への通知は継続する。
+  f.schedules.subscribe(() => {
+    throw new Error("Renderer window closed");
+  });
+
+  const late = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "once", at: "2030-03-01T03:00:00.000Z" },
+      input: { userMessage: "Third" },
+    }),
+  );
+  const early = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: secondTarget,
+      trigger: { kind: "once", at: "2030-03-01T01:00:00.000Z" },
+      input: { userMessage: "First" },
+    }),
+  );
+  const middle = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "once", at: "2030-03-01T02:00:00.000Z" },
+      input: { userMessage: "Second" },
+    }),
+  );
+  const pausedCron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Paused" },
+    }),
+  );
+  await f.schedules.execute(user, "pause", { id: pausedCron.id });
+
+  // expectedRevision を省略して更新でき、古い expectedRevision を明示すれば競合拒否になる。
+  const updated = schedule(
+    await f.schedules.execute(user, "update", {
+      id: late.id,
+      input: { userMessage: "Third updated" },
+    }),
+  );
+  assert.equal(updated.revision, 2);
+  assert.equal(updated.input.userMessage, "Third updated");
+  const conflict = await rejection(
+    f.schedules.execute(user, "update", {
+      id: late.id,
+      expectedRevision: 1,
+      input: { userMessage: "Stale update" },
+    }),
+  );
+  assert.equal(conflict.code, SESSION_SCHEDULE_REJECTED_CODE);
+
+  const page1 = sessionSchedulePageSchema.parse(
+    await f.schedules.execute(user, "list", {
+      state: "active",
+      limit: 2,
+      offset: 0,
+    }),
+  );
+  const page2 = sessionSchedulePageSchema.parse(
+    await f.schedules.execute(user, "list", {
+      state: "active",
+      limit: 2,
+      offset: 2,
+    }),
+  );
+  assert.equal(page1.total, 3);
+  assert.equal(page1.nextOffset, 2);
+  assert.equal(page2.total, 3);
+  assert.equal(page2.nextOffset, null);
+  assert.deepEqual(
+    [...page1.items, ...page2.items].map(({ id }) => id),
+    [early.id, middle.id, late.id],
+  );
+
+  const pausedOnly = sessionSchedulePageSchema.parse(
+    await f.schedules.execute(user, "list", {
+      target: f.mainTarget,
+      state: "paused",
+    }),
+  );
+  assert.deepEqual(
+    pausedOnly.items.map(({ id }) => id),
+    [pausedCron.id],
+  );
+  assert.ok(f.notificationErrors.length >= 4);
+  assert.ok(
+    f.events.some(
+      (event) =>
+        event.scheduleId === pausedCron.id && event.reason === "definition",
+    ),
+  );
+});
+
+/** 予約操作が確定拒否として失敗したことを確かめ、その例外を返す。 */
+async function rejection(promise: Promise<unknown>) {
+  const error = await promise.then(
+    () => assert.fail("Expected a schedule rejection."),
+    (reason: unknown) => reason,
+  );
+  assert.equal(isSessionScheduleRejection(error), true, String(error));
+  return error as Error & { code: string };
+}
+
+/** 非同期の送出が条件を満たすまで待つ。 */
+async function waitFor(condition: () => boolean) {
+  for (let index = 0; index < 200 && !condition(); index += 1)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.ok(condition());
+}

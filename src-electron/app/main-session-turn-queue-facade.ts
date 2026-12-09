@@ -3,7 +3,10 @@ import {
   sessionReplySchema,
   type SessionReply,
 } from "../../src-shared/session/session-reply.js";
-import { mainSessionTargetSchema } from "../../src-shared/session/session-target.js";
+import {
+  mainSessionTargetSchema,
+  type SessionTarget,
+} from "../../src-shared/session/session-target.js";
 import {
   normalizeSessionTurnClientRequestId,
   normalizeSessionTurnSubmitSource,
@@ -23,7 +26,10 @@ import {
   type Session,
 } from "../../src-shared/session/session-state.js";
 import type { ModelCatalogProvider } from "../../src-shared/settings/model-catalog.js";
-import type { AppSettings } from "../../src-shared/settings/provider-settings-state.js";
+import {
+  getProviderAppSettings,
+  type AppSettings,
+} from "../../src-shared/settings/provider-settings-state.js";
 import { assertModelEnabled } from "../../src-shared/settings/model-availability.js";
 import type {
   QueuedSessionTurnEditRequest,
@@ -37,7 +43,9 @@ import type {
   SessionTurnQueueReceipt,
 } from "../../src-shared/session/session-turn-queue.js";
 import type { SessionExecutionReadResult } from "../../src-shared/session/session-execution-window-contract.js";
+import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
 import type { SessionTurnQueueService } from "../session/session-turn-queue-service.js";
+import { SessionScheduleRejectedError } from "../session/session-schedule-errors.js";
 
 /** 現行ストア、受付前検証、キューの永続化と表示を組み立てる依存。 */
 export type MainSessionTurnQueueFacadeDeps = {
@@ -255,11 +263,15 @@ export class MainSessionTurnQueueFacade {
           ) ||
           !isDeepStrictEqual(fixed.retrySource, original.retrySource) ||
           origin.operation !== "send" ||
-          !["gui", "session", "local-pr-ci"].includes(origin.kind) ||
+          !["gui", "session", "local-pr-ci", "schedule"].includes(
+            origin.kind,
+          ) ||
           origin.targetSessionId !== sessionId ||
           origin.targetIncarnationId !== owner.incarnationId ||
           instructionOrigin.operation !== "send" ||
-          !["gui", "session", "local-pr-ci"].includes(instructionOrigin.kind) ||
+          !["gui", "session", "local-pr-ci", "schedule"].includes(
+            instructionOrigin.kind,
+          ) ||
           instructionOrigin.targetSessionId !== sessionId ||
           instructionOrigin.targetIncarnationId !== owner.incarnationId ||
           (instructionOrigin.kind === "session" &&
@@ -627,6 +639,127 @@ export class MainSessionTurnQueueFacade {
     );
   }
 
+  /** 予約の一回分について通常の受付前検証を行い、既知の無効条件だけを確定拒否として分離する。 */
+  async prepareScheduledDelivery(
+    target: SessionTarget,
+    requestId: string,
+    input: {
+      userMessage: string;
+      executionOptions?: SessionMessageExecutionOptions;
+    },
+  ): Promise<SessionTurnQueueCapturedInput> {
+    this.deps.assertAccepting();
+    const normalizedId = normalizeSessionTurnClientRequestId(requestId);
+    if (!normalizedId || !this.deps.getSessionForCoordination)
+      throw new Error("Scheduled delivery preparation is unavailable.");
+    /** 予約の宛先を親 Main の世代まで含めて読み直し、編集できる通常の個体であることを確認する。 */
+    const read = async () => {
+      if (target.kind === "auxiliary") {
+        const parent = await this.deps.getSession(target.mainSessionId);
+        this.deps.assertActive();
+        if (
+          !parent ||
+          parent.sessionKind !== "default" ||
+          parent.accessMode !== "active" ||
+          getSessionIncarnationId(parent) !== target.mainIncarnationId
+        )
+          throw new SessionScheduleRejectedError(
+            "The schedule target changed or is unavailable.",
+          );
+      }
+      const session = await this.deps.getSessionForCoordination!(target);
+      this.deps.assertActive();
+      if (
+        !session ||
+        session.id !== target.sessionId ||
+        getSessionIncarnationId(session) !== target.incarnationId ||
+        session.accessMode !== "active" ||
+        (target.kind === "main" && session.sessionKind !== "default")
+      )
+        throw new SessionScheduleRejectedError(
+          "The schedule target changed or is unavailable.",
+        );
+      return session;
+    };
+    const session = await read();
+    const requested = input.executionOptions ?? {};
+    const userMessage = input.userMessage.trim();
+    if (!userMessage)
+      throw new SessionScheduleRejectedError(
+        "A scheduled message is required.",
+      );
+    const settings = await this.deps.getAppSettings();
+    if (!getProviderAppSettings(settings, session.provider).enabled)
+      throw new SessionScheduleRejectedError(
+        "This provider is disabled in Settings.",
+      );
+    try {
+      await this.deps.validateWorkspace(session);
+    } catch (error) {
+      throw new SessionScheduleRejectedError(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    const catalog = await this.deps.validateProvider(session);
+    let executionOptions: SessionExecutionOptions;
+    try {
+      executionOptions = this.validateCatalogExecutionOptions(
+        { ...captureSessionExecutionOptions(session), ...requested },
+        catalog.provider,
+        requested,
+      );
+    } catch (error) {
+      throw new SessionScheduleRejectedError(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    const preview = await this.deps.preview(session, userMessage);
+    if (preview.errors.length)
+      throw new SessionScheduleRejectedError(preview.errors[0]!);
+    const latestSettings = await this.deps.getAppSettings();
+    try {
+      if (!getProviderAppSettings(latestSettings, session.provider).enabled)
+        throw new Error("This provider is disabled in Settings.");
+      assertModelEnabled(
+        latestSettings.modelAvailability,
+        session.provider,
+        executionOptions.model,
+      );
+    } catch (error) {
+      throw new SessionScheduleRejectedError(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    const current = await read();
+    if (
+      current.provider !== session.provider ||
+      current.workspacePath !== session.workspacePath
+    )
+      throw new SessionScheduleRejectedError(
+        "The Session identity changed during queue acceptance.",
+      );
+    this.deps.assertAccepting();
+    return {
+      request: {
+        clientRequestId: normalizedId,
+        userMessage,
+        submitSource: "composer",
+        executionOptions,
+      },
+      attachments: preview.attachments,
+      provider: session.provider,
+      workspacePath: session.workspacePath,
+      origin: {
+        kind: "schedule",
+        operation: "send",
+        targetSessionId: target.sessionId,
+        targetIncarnationId: target.incarnationId,
+        targetSnapshot: captureSessionTurnQueueDisplay(session),
+        requestedExecutionOptions: requested,
+      },
+    };
+  }
+
   /** ワークスペース、Provider、実行設定、必要な添付を検証し、再照合した実行先とともに捕捉する。 */
   private async prepareExecution(
     session: Session,
@@ -638,38 +771,11 @@ export class MainSessionTurnQueueFacade {
     this.deps.assertAccepting();
     await this.deps.validateWorkspace(session);
     const catalog = await this.deps.validateProvider(session);
-    const executionOptions = validateSessionExecutionOptions(
+    const executionOptions = this.validateCatalogExecutionOptions(
       request.executionOptions,
       catalog.provider,
+      requested,
     );
-    const model = catalog.provider.models.find(
-      (entry) => entry.id === executionOptions.model,
-    );
-    const speed =
-      requested?.codexSpeed ??
-      (executionOptions.codexSpeed === "ultrafast" ? "ultrafast" : undefined);
-    if (
-      speed !== undefined &&
-      !getCodexSpeedOptions(catalog.provider.id, model).some(
-        (option) => option.value === speed,
-      )
-    ) {
-      throw new Error("The selected speed is not supported by this model.");
-    }
-    if (requested) {
-      if (!model)
-        throw new Error(
-          "The selected message model is not in the recipient's discovered model list.",
-        );
-      if (
-        executionOptions.reasoningEffort !== "" &&
-        !model.reasoningEfforts.includes(executionOptions.reasoningEffort)
-      ) {
-        throw new Error(
-          "The selected message depth is not supported by this model.",
-        );
-      }
-    }
     const preview = resolveAttachments
       ? await this.deps.preview(session, request.userMessage)
       : { attachments: [], errors: [] };
@@ -693,6 +799,47 @@ export class MainSessionTurnQueueFacade {
       provider: session.provider,
       workspacePath: session.workspacePath,
     };
+  }
+
+  /** 現在のカタログに対して、実行設定の整合を検証する。 */
+  private validateCatalogExecutionOptions(
+    rawOptions: SessionExecutionOptions,
+    provider: ModelCatalogProvider,
+    requested?: SessionMessageExecutionOptions,
+  ): SessionExecutionOptions {
+    const executionOptions = validateSessionExecutionOptions(
+      rawOptions,
+      provider,
+    );
+    const model = provider.models.find(
+      (entry) => entry.id === executionOptions.model,
+    );
+    const speed =
+      requested?.codexSpeed ??
+      (executionOptions.codexSpeed === "ultrafast" ? "ultrafast" : undefined);
+    if (
+      speed !== undefined &&
+      !getCodexSpeedOptions(provider.id, model).some(
+        (option) => option.value === speed,
+      )
+    ) {
+      throw new Error("The selected speed is not supported by this model.");
+    }
+    if (requested) {
+      if (!model)
+        throw new Error(
+          "The selected message model is not in the recipient's discovered model list.",
+        );
+      if (
+        executionOptions.reasoningEffort !== "" &&
+        !model.reasoningEfforts.includes(executionOptions.reasoningEffort)
+      ) {
+        throw new Error(
+          "The selected message depth is not supported by this model.",
+        );
+      }
+    }
+    return executionOptions;
   }
 
   /** クライアント要求 ID から受付記録を引き、既知の結果を実行サービスと照合する。 */
