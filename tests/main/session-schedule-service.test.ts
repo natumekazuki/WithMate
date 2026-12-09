@@ -102,7 +102,6 @@ async function fixture(t: TestContext, start: string) {
   let providerUnavailableError: Error | null = null;
   let onValidateProvider: ((provider: string) => void) | null = null;
   let activeTimer: { delayMs: number; callback: () => void } | null = null;
-  const armedDelays: number[] = [];
   const dispatched: SessionTurnQueueReceipt[] = [];
   const errors: unknown[] = [];
   const notificationErrors: unknown[] = [];
@@ -187,7 +186,6 @@ async function fixture(t: TestContext, start: string) {
     setTimer: (callback, delayMs) => {
       const entry = { delayMs, callback };
       activeTimer = entry;
-      armedDelays.push(delayMs);
       return () => {
         if (activeTimer === entry) activeTimer = null;
       };
@@ -228,7 +226,6 @@ async function fixture(t: TestContext, start: string) {
     errors,
     notificationErrors,
     events,
-    armedDelays,
     /** 現在設定されている再評価タイマーの待ち時間と発火口を返す。 */
     getActiveTimer: () => activeTimer,
     /** 予約サービスが参照する現在時刻を移す。 */
@@ -1093,17 +1090,17 @@ test("一覧の絞り込みと次回順がページをまたいで効き、変�
 
 // @test-value v2
 // kind = "regression"
-// claim = "一時障害で未受付の回が残ってもdelay=0で連打せず正の間隔で再評価し、別予約や処理中に到来した予約を遅らせず復旧後に同じ回を一回だけ受け付ける"
+// claim = "毎分Cronの一時障害や周期をまたぐ事前検証でも最初の回を同じidentityで1回だけ受理し、正の再評価間隔を保ちつつ別予約と処理中到来を遅らせない"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "未受付の過去のnext_atを再選択してdelay=0の無限再評価に入る、別予約の期限を60秒先まで遅らせる、処理中に到来した別予約を取りこぼす、復旧後に二重受付する"
-// observable = "固定時計で設定された次のタイマー待ち時間・事前検証回数・別予約の発火・復旧後の受付回数"
+// fault = "未受付のまま次周期にすり替わる、遅い事前検証でstaleになる、delay=0の無限再評価に入る、別予約を遅らせる・取りこぼす"
+// observable = "固定時計での待ち時間・受理されたoccurrenceAt・受付回数・次回予定"
 // observation_boundary = "public-boundary"
-// scope = "SessionScheduleService と Storage Worker の deferred タイマー再評価"
+// scope = "SessionScheduleService と Storage Worker の未受付保持・タイマー再評価"
 // lifecycle = "permanent"
 // @end-test-value
-/** 固定時計と記録タイマーで、一時障害中の正の再評価間隔・先行する別予約・処理中に期限到来した別予約・復旧後の1回受付を検証する。 */
-test("未受付の回が残っても正の間隔で再評価し、別予約と処理中到来を遅らせず復旧後に一回だけ受け付ける", async (t) => {
-  const f = await fixture(t, "2030-04-01T06:50:00.000Z");
+/** 毎分Cronの一時障害と周期をまたぐ遅い事前検証を通して、同じ07:00の1回受理・正の再評価間隔・別予約の非遅延を検証する。 */
+test("未受付の回が残っても正の間隔で再評価し、別予約と処理中到来を遅らせず最初の回を一回だけ受け付ける", async (t) => {
+  const f = await fixture(t, "2030-04-01T06:59:15.000Z");
   const claudeSession = await f.bundle.stores.session.insertSession(
     buildNewSession({
       id: "scheduled-claude",
@@ -1131,21 +1128,18 @@ test("未受付の回が残っても正の間隔で再評価し、別予約と�
     await f.schedules.execute(user, "create", {
       id: randomUUID(),
       target: f.mainTarget,
-      trigger: { kind: "cron", expression: "0 * * * *" },
-      input: { userMessage: "Codex hourly check." },
+      trigger: { kind: "cron", expression: "* * * * *" },
+      input: { userMessage: "Codex minutely check." },
     }),
   );
-  const farOther = schedule(
-    await f.schedules.execute(user, "create", {
-      id: randomUUID(),
-      target: claudeTarget,
-      trigger: { kind: "once", at: "2030-04-01T07:05:00.000Z" },
-      input: { userMessage: "Far Claude check." },
-    }),
-  );
+  await f.schedules.execute(user, "create", {
+    id: randomUUID(),
+    target: claudeTarget,
+    trigger: { kind: "once", at: "2030-04-01T07:05:00.000Z" },
+    input: { userMessage: "Far Claude check." },
+  });
   await f.evaluate();
 
-  // 1. 07:00:00 で codex だけが一時障害。60秒より先の別予約しかないので delay=0 にならず 60,000ms 待ちになる。
   let codexFailed = true;
   let codexChecks = 0;
   let advanceOnNextCodexCheck: string | null = null;
@@ -1159,6 +1153,7 @@ test("未受付の回が残っても正の間隔で再評価し、別予約と�
     if (codexFailed) throw new Error("Codex catalog temporarily unavailable");
   });
 
+  // 07:00 の一時障害は未受付の 07:00 を保持したまま 60,000ms 待ちになり、0ms 連打しない。
   f.setNow("2030-04-01T07:00:00.000Z");
   await f.evaluate();
   assert.equal(codexChecks, 1);
@@ -1169,7 +1164,7 @@ test("未受付の回が残っても正の間隔で再評価し、別予約と�
     null,
   );
 
-  // 2. 60秒より前に期限が来る別予約 (07:00:20) があると、待ち時間は 20,000ms に縮み別予約を遅らせない。
+  // 60秒より前の別予約 (07:00:20) は遅らせずに発火し、完了後は再び 60,000ms 待ちに戻る。
   const soonerOther = schedule(
     await f.schedules.execute(user, "create", {
       id: randomUUID(),
@@ -1179,8 +1174,6 @@ test("未受付の回が残っても正の間隔で再評価し、別予約と�
     }),
   );
   await waitFor(() => f.getActiveTimer()?.delayMs === 20_000);
-  assert.equal(f.getActiveTimer()?.delayMs, 20_000);
-
   f.setNow("2030-04-01T07:00:20.000Z");
   await f.fireActiveTimer();
   assert.equal(
@@ -1190,7 +1183,7 @@ test("未受付の回が残っても正の間隔で再評価し、別予約と�
   );
   assert.equal(f.getActiveTimer()?.delayMs, 60_000);
 
-  // 3. 07:01:20 の再評価処理中に時計が 07:01:26 まで進み、07:01:25 の別予約が期限到来しても取りこぼさない。
+  // 再評価処理中に時計が進んで到来した別予約 (07:01:25) を delay=0 で取りこぼさず、回収後は 60,000ms に戻る。
   const midFlightOther = schedule(
     await f.schedules.execute(user, "create", {
       id: randomUUID(),
@@ -1204,7 +1197,6 @@ test("未受付の回が残っても正の間隔で再評価し、別予約と�
   f.setNow("2030-04-01T07:01:20.000Z");
   advanceOnNextCodexCheck = "2030-04-01T07:01:26.000Z";
   await f.fireActiveTimer();
-  // 処理中に到来した 07:01:25 の予約を即座に拾うため delay=0 が張られる。
   assert.equal(f.getActiveTimer()?.delayMs, 0);
   assert.equal(
     schedule(await f.schedules.execute(user, "get", { id: midFlightOther.id }))
@@ -1218,12 +1210,12 @@ test("未受付の回が残っても正の間隔で再評価し、別予約と�
       .latestRun?.status,
     "completed",
   );
-  // 07:01:25 を処理し終えたら、残るのは障害中の 07:00:00 と 07:05:00 だけなので再び正の 60,000ms 待ちへ戻る。
   assert.equal(f.getActiveTimer()?.delayMs, 60_000);
 
-  // 4. codex の障害が復旧し 60 秒後のタイマーが 1 回動くと、未受付の 07:00:00 の回が 1 回だけ受け付けられる。
+  // 復旧後の事前検証自体が 1 周期をまたいで 07:03:40 に終わっても、最初の 07:00 が 1 回だけ受理され次は 07:04 になる。
   codexFailed = false;
   f.setNow("2030-04-01T07:02:26.000Z");
+  advanceOnNextCodexCheck = "2030-04-01T07:03:40.000Z";
   await f.fireActiveTimer();
   const recovered = schedule(
     await f.schedules.execute(user, "get", { id: deferredCron.id }),
@@ -1231,18 +1223,12 @@ test("未受付の回が残っても正の間隔で再評価し、別予約と�
   assert.equal(recovered.latestRun?.occurrenceAt, "2030-04-01T07:00:00.000Z");
   assert.equal(recovered.latestRun?.attempt, 1);
   assert.equal(recovered.latestRun?.status, "completed");
-  assert.equal(recovered.nextAt, "2030-04-01T08:00:00.000Z");
+  assert.equal(recovered.nextAt, "2030-04-01T07:04:00.000Z");
   assert.equal(
     (await f.bundle.stores.queue.listReceipts(f.mainTarget)).receipts.length,
     1,
   );
-  // 次のタイマーは farOther (07:05:00) までの正確な待ち時間 (154,000ms) に揃う。
-  assert.equal(farOther.nextAt, "2030-04-01T07:05:00.000Z");
-  assert.equal(
-    f.getActiveTimer()?.delayMs,
-    Date.parse("2030-04-01T07:05:00.000Z") -
-      Date.parse("2030-04-01T07:02:26.000Z"),
-  );
+  assert.equal(f.getActiveTimer()?.delayMs, 20_000);
 });
 
 /** 予約操作が確定拒否として失敗したことを確かめ、その例外を返す。 */

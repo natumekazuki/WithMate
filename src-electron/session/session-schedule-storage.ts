@@ -50,6 +50,7 @@ type ScheduleRow = {
   revision: number;
   evaluated_through: string;
   next_at: string | null;
+  pending_occurrence_at: string | null;
   definition_json: string;
   created_at: string;
   updated_at: string;
@@ -422,24 +423,34 @@ export class SessionScheduleStorage {
     return row.at;
   }
 
-  /** 期限が来た回と再試行を返す。前回分が終わっていない Cron の回は、ここで受け付けずに評価済みにする。 */
+  /** 期限が来た回と再試行を返す。未受付のまま残っている回は同じ時刻を保ち、未選択なら最新の1回を選んで固定する。 */
   listDue(now: string): SessionScheduleDueBatch {
     return this.transaction(() => {
       const due: SessionScheduleDueRun[] = [];
       const skipped: SessionScheduleDueBatch["skipped"] = [];
       const schedules = this.db
         .prepare(
-          "SELECT * FROM session_schedules_v9 WHERE state = 'active' AND next_at IS NOT NULL AND next_at <= ? ORDER BY next_at, id",
+          `SELECT * FROM session_schedules_v9
+          WHERE state = 'active' AND (pending_occurrence_at IS NOT NULL OR (next_at IS NOT NULL AND next_at <= ?))
+          ORDER BY COALESCE(pending_occurrence_at, next_at), id`,
         )
         .all(now) as ScheduleRow[];
       for (const row of schedules) {
         const definition = this.definition(row);
-        const occurrence = this.latestDue(row, definition, now);
+        const occurrence =
+          row.pending_occurrence_at ?? this.latestDue(row, definition, now);
         if (!occurrence || this.hasUnfinishedRun(row.id)) {
           this.advance(row.id, definition.trigger, now);
           if (occurrence)
             skipped.push({ scheduleId: row.id, target: definition.target });
           continue;
+        }
+        if (row.pending_occurrence_at === null) {
+          this.db
+            .prepare(
+              "UPDATE session_schedules_v9 SET pending_occurrence_at = ? WHERE id = ?",
+            )
+            .run(occurrence, row.id);
         }
         due.push({
           scheduleId: row.id,
@@ -527,8 +538,6 @@ export class SessionScheduleStorage {
     let result: SessionScheduleFireResult;
     try {
       result = this.transaction(() => {
-        const row = this.claimable(run, now);
-        if (!row) return { outcome: "stale" as const };
         const existing = this.db
           .prepare(
             "SELECT receipt_id FROM session_schedule_runs_v9 WHERE schedule_id = ? AND occurrence_at = ? AND attempt = ?",
@@ -545,6 +554,8 @@ export class SessionScheduleStorage {
                 )!,
               }
             : { outcome: "stale" as const };
+        const row = this.claimable(run, now);
+        if (!row) return { outcome: "stale" as const };
         const definition = this.definition(row);
         this.assertCurrentTarget(definition.target);
         if (run.attempt === 1 && this.hasUnfinishedRun(run.scheduleId)) {
@@ -619,8 +630,7 @@ export class SessionScheduleStorage {
     if (!row || row.revision !== run.revision || row.state !== "active")
       return null;
     if (run.attempt === 1) {
-      const occurrence = this.latestDue(row, this.definition(row), now);
-      return occurrence === run.occurrenceAt ? row : null;
+      return row.pending_occurrence_at === run.occurrenceAt ? row : null;
     }
     const previous = this.db
       .prepare(
@@ -676,7 +686,7 @@ export class SessionScheduleStorage {
       .run(run.scheduleId, run.occurrenceAt, run.attempt - 1);
   }
 
-  /** 指定時刻までを評価済みとし、次回予定を元の周期で求め直す。 */
+  /** 指定時刻までを評価済みとし、未受付の選択を解除して次回予定を元の周期で求め直す。 */
   private advance(
     id: string,
     trigger: SessionScheduleTrigger,
@@ -684,7 +694,7 @@ export class SessionScheduleStorage {
   ): void {
     this.db
       .prepare(
-        "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ? WHERE id = ?",
+        "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ?, pending_occurrence_at = NULL WHERE id = ?",
       )
       .run(now, this.next(trigger, now), id);
   }
@@ -716,7 +726,7 @@ export class SessionScheduleStorage {
       this.db
         .prepare(
           `UPDATE session_schedules_v9 SET state = ?, revision = revision + 1, evaluated_through = ?, next_at = ?,
-            definition_json = ?, updated_at = ? WHERE id = ?`,
+            pending_occurrence_at = NULL, definition_json = ?, updated_at = ? WHERE id = ?`,
         )
         .run(
           next.state,
