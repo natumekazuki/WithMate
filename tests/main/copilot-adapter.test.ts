@@ -3180,7 +3180,7 @@ it("Copilot bootstrap失敗診断はbinding referenceを除去する", async () 
 // @test-value v2
 // kind = "invariant"
 // claim = "Copilot tool errorのmessage/codeはpreview境界の前後でも全文秘匿され、liveと正常・失敗・取消のartifactへ有限な取得結果として渡る"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#Session Flow; src-electron/session/provider-payload-limits.ts#PROVIDER_TEXT_PREVIEW_LIMIT" }
+// oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts: applyCopilotTurnEvent; src-electron/session/provider-payload-limits.ts#PROVIDER_TEXT_PREVIEW_LIMIT" }
 // fault = "tool errorを秘匿前に切り詰めてbinding referenceの末尾欠け断片をliveまたはartifactに漏らす、または通常errorを消す"
 // observable = "runSessionTurnのprogress stepsと返却artifact/ProviderTurnError.partialResult.artifactのerror.message/code・details・status"
 // observation_boundary = "public-boundary"

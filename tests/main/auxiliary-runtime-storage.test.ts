@@ -11,7 +11,7 @@ import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-st
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliaryの開始・追加入力・終端は親とincarnationと件数とturn ownerを照合し、既存履歴とdraftを保持して終端messageとturnを原子的に確定する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#Persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts: appendAuxiliaryRunningTurnStart, appendAuxiliarySteer, appendAuxiliaryTerminal" }
 // fault = "古いownerや件数で追加する、別turnを確定する、終端失敗でmessageだけ保存する、既存Bookmark/artifact/draftを書き換える"
 // observable = "metadata ACK件数、保存messageとartifactとdraft、失敗後の件数、turn phase"
 // observation_boundary = "public-boundary"
@@ -214,7 +214,7 @@ test("Auxiliary runtime commandは履歴を保持しowner CASとterminal transac
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliaryのfailed/canceled終端は継続用の保存threadと実行turnの異なるthreadを各正本へ保存し取得済assistantとともにACKを返す"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#Error Handling" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts: appendAuxiliaryTerminal" }
 // fault = "Session threadとturn threadの差を拒否してassistantと終端phaseを保存しない、または片方のthreadをもう片方へ上書きする"
 // observable = "terminal ACKのthreadId/messageCount/runState、保存assistant、最小turnのphase/threadId/assistantMessageSeq"
 // observation_boundary = "public-boundary"

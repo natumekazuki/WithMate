@@ -281,7 +281,7 @@ test("auxiliary conditional save reports an unknown write outcome after worker e
 // @test-value v2
 // kind = "invariant"
 // claim = "Storage workerの読み取り結果不明はunknown writeと区別される"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#Decision; src-electron/storage/storage-worker-client.ts: fail" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts: fail" }
 // fault = "読み取りの未完了をmutationと同じunknown outcomeへ誤分類する"
 // observable = "Worker exit後のread拒否エラー名と終了メッセージ"
 // observation_boundary = "public-boundary"

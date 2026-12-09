@@ -186,7 +186,7 @@ it("4Providerで新規/継続の共通prompt境界を保つ", () => {
 // @test-value v2
 // kind = "contract"
 // claim = "snapshotとownerから人格/Roleを選び、定義内backtickを保つfenceとauthoring・設定OFF・neutralの作業先/原依頼を保つ"
-// oracle = { type = "contract", ref = "docs/design/prompt-composition.md#設定とSession種別" }
+// oracle = { type = "contract", ref = "src-electron/providers/provider-prompt.ts: composeProviderPrompt" }
 // fault = "AuxへMainのRoleを渡すか設定切替で別のcontextや原依頼を失う"
 // observable = "composerのRole・人格・日時・folder"
 // observation_boundary = "public-boundary"

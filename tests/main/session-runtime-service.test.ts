@@ -1141,7 +1141,7 @@ function assembleBackgroundEventRuntime(
 // @test-value v2
 // kind = "contract"
 // claim = "Antigravity の resume 失敗後も Main と Auxiliary は保存済み ID を保持し、次の入力も同じ native Session の resume に限定する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#Error Handling" }
+// oracle = { type = "contract", ref = "src-electron/providers/antigravity/antigravity-adapter.ts: session/resume; src-electron/session/session-runtime-service.ts" }
 // fault = "再開できなかった既存会話を暗黙に新規化して後続入力を別会話へ送る"
 // observable = "失敗 Turn の返却と保存、次の Turn を含む実 adapter の ACP request"
 // observation_boundary = "public-boundary"

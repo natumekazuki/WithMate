@@ -5412,7 +5412,7 @@ test("SessionMessageColumn は pending response text も response action 対象�
 // @test-value v2
 // kind = "contract"
 // claim = "選択範囲がassistant本文内にあるときresponse action toolbarを表示し、対象外本文では除去する。Source切替時は既存toolbarを除去し、Source本文を新たに選択した場合は再表示する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#rendering-policy: Source選択 / assistant responseの選択action" }
+// oracle = { type = "contract", ref = "src/chat/conversation/session-message-column.tsx: updateSelectionToolbar" }
 // fault = "user message選択でtoolbarが残る、Source切替後の既存toolbarが残る、Source本文の新規選択でtoolbarが再表示されない、copy/quote actionが選択本文を受け取れない"
 // observable = "mounted SessionMessageColumn DOMとselectionchange・resize・scrollによるtoolbarの表示・除去、Source本文の再選択後のtoolbar、copy/quote callback"
 // observation_boundary = "component-behavior"

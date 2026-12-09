@@ -734,7 +734,7 @@ it(
 // @test-value v2
 // kind = "contract"
 // claim = "取消の停止失敗は診断ログを維持し、取得済みpartial本文と操作を通常履歴へ保存する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#Error-Handling; Issue #782" }
+// oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts: stopCanceledTurn; Issue #782" }
 // fault = "停止errorをcatchで消すか取得済みpartialを取消通知だけへ置換する"
 // observable = "保存messagesとartifact、canceled最小turn、adapter log"
 // observation_boundary = "public-boundary"
@@ -1067,7 +1067,7 @@ it(
 // @test-value v2
 // kind = "contract"
 // claim = "cached Copilotは取得済み本文・表示/非表示toolのterminal結果・非空partialを持つstale失敗を自動再送せず通常artifactへ保存する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#Error Handling" }
+// oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts: runSessionTurn; src-electron/session/session-runtime-service.ts" }
 // fault = "terminalまたは途中結果を持つ操作を未確定と扱って重複実行する、またはretry抑止時のpartialを捨てる"
 // observable = "prime後のruntime経由SDK send/client件数、live step ID、保存assistant本文・artifact操作ID/type/status/details/error/exitCode"
 // observation_boundary = "public-boundary"
