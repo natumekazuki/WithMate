@@ -51,6 +51,10 @@ import {
 import type { ListProviderModelsInput } from "../provider-runtime.js";
 import type { ModelCatalogProvider } from "../../../src-shared/settings/model-catalog.js";
 import type { ProviderQuotaTelemetry } from "../../../src-shared/session/runtime-state.js";
+import {
+  buildRateLimitObservationResult,
+  type ProviderQuotaObservationResult,
+} from "../../provider-usage/provider-quota-observation.js";
 
 const require = createRequire(import.meta.url);
 /** 一つのプロバイダー接続に必要な起動・停止・終了確認。表示から除くべき秘密値も取得できる。 */
@@ -287,7 +291,7 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
   /** ネイティブ認証環境で Go 枠だけを照会する。Go 枠なしは null、異常値・中断・後片付け失敗は例外で区別する。 */
   async getProviderQuotaTelemetry(
     input: GetProviderQuotaTelemetryInput,
-  ): Promise<ProviderQuotaTelemetry | null> {
+  ): Promise<ProviderQuotaObservationResult | null> {
     const workspace = process.cwd();
     const signal = input.signal
       ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)])
@@ -339,13 +343,16 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
           };
         },
       );
-      return {
+      const telemetry: ProviderQuotaTelemetry = {
         provider: "opencode",
         updatedAt: new Date().toISOString(),
         snapshots: [],
         rateLimits,
         status: "ready",
       };
+      return buildRateLimitObservationResult(telemetry, {
+        providerId: "opencode",
+      });
     } catch {
       throw new Error(
         signal.aborted

@@ -8,6 +8,7 @@ export const CREATE_PROVIDER_QUOTA_HISTORY_SCHEMA_SQL = `
     quota_key TEXT NOT NULL CHECK (quota_key <> ''),
     quota_label TEXT CHECK (quota_label IS NULL OR quota_label <> ''),
     metric_kind TEXT NOT NULL CHECK (metric_kind IN ('rate_limit', 'request_snapshot')),
+    unit TEXT CHECK (unit IS NULL OR unit <> ''),
     plan_type TEXT CHECK (plan_type IS NULL OR plan_type <> ''),
     used_percentage REAL CHECK (used_percentage IS NULL OR (used_percentage >= 0 AND used_percentage <= 100)),
     window_duration_minutes INTEGER CHECK (window_duration_minutes IS NULL OR window_duration_minutes > 0),
@@ -23,6 +24,7 @@ export const CREATE_PROVIDER_QUOTA_HISTORY_SCHEMA_SQL = `
     CHECK (
       (
         metric_kind = 'rate_limit'
+        AND unit IS NULL
         AND used_percentage IS NOT NULL
         AND entitlement_requests IS NULL
         AND used_requests IS NULL
@@ -34,10 +36,12 @@ export const CREATE_PROVIDER_QUOTA_HISTORY_SCHEMA_SQL = `
         metric_kind = 'request_snapshot'
         AND used_percentage IS NULL
         AND window_duration_minutes IS NULL
-        AND entitlement_requests IS NOT NULL
-        AND used_requests IS NOT NULL
-        AND overage IS NOT NULL
-        AND overage_allowed_with_exhausted_quota IS NOT NULL
+        AND (
+          entitlement_requests IS NOT NULL
+          OR used_requests IS NOT NULL
+          OR remaining_percentage IS NOT NULL
+          OR overage IS NOT NULL
+        )
       )
     )
   ) STRICT;

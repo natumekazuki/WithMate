@@ -23,7 +23,7 @@ import type { SessionExecutionOptions } from "../../src-shared/session/session-e
 import type { ProviderOutput } from "../../src-shared/session/provider-output.js";
 import type { SessionTurnQueueOrigin } from "../../src-shared/session/session-turn-queue.js";
 import type { AuxiliarySessionRole } from "../../src-shared/session/session-role.js";
-import type { ProviderQuotaObservationResult } from "../provider-usage/provider-quota-history-store.js";
+import type { ProviderQuotaObservationResult } from "../provider-usage/provider-quota-observation.js";
 
 /** システム指示と Turn 入力を分け、プロバイダー別の送信に使う結合版・画像・追加作業パスも保持する。 */
 export type ProviderPromptComposition = {
@@ -147,9 +147,9 @@ export type RunSessionTurnElicitationRequestHandler = (
   signal?: AbortSignal,
 ) => Promise<LiveElicitationResponse> | LiveElicitationResponse;
 
-/** プロバイダー全体の利用枠の観測結果を受け取る。 */
+/** プロバイダー全体の利用枠の成功観測結果（公開投影と履歴観測）を受け取る。 */
 export type RunSessionTurnProviderQuotaTelemetryHandler = (
-  telemetry: ProviderQuotaTelemetry,
+  result: ProviderQuotaObservationResult,
 ) => Promise<void> | void;
 
 /** 対象 Session のコンテキスト使用量の観測結果を受け取る。 */
@@ -226,12 +226,8 @@ export type ProviderCodingAdapter = {
   listModels?(input: ListProviderModelsInput): Promise<ModelCatalogProvider>;
   /** プロバイダーへ渡すプロンプトの構成を、Turn を開始せず組み立てる。 */
   composePrompt(input: RunSessionTurnInput): ProviderPromptComposition;
-  /** 指定プロバイダーの利用枠を取得する。利用できる結果がなければ null を返す。 */
+  /** 指定プロバイダーの利用枠を取得し、公開投影と履歴用観測データの組を返す。利用できる結果がなければ null。 */
   getProviderQuotaTelemetry(
-    input: GetProviderQuotaTelemetryInput,
-  ): Promise<ProviderQuotaTelemetry | null>;
-  /** 公開投影に加えて同一取得経路のプラン情報など履歴用観測データを返す。未実装なら getProviderQuotaTelemetry に委ねる。 */
-  getProviderQuotaObservation?(
     input: GetProviderQuotaTelemetryInput,
   ): Promise<ProviderQuotaObservationResult | null>;
   /** 指定 Session のキャッシュされたプロバイダー側スレッドを無効にする。 */

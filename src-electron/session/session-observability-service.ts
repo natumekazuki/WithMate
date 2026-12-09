@@ -3,21 +3,19 @@ import type {
   ProviderQuotaTelemetry,
   SessionContextTelemetry,
 } from "../../src-shared/session/runtime-state.js";
-import {
-  buildProviderQuotaObservation,
-  isProviderQuotaObservationResult,
-  type ProviderQuotaObservation,
-  type ProviderQuotaObservationResult,
-} from "../provider-usage/provider-quota-history-store.js";
+import type {
+  ProviderQuotaObservation,
+  ProviderQuotaObservationResult,
+} from "../provider-usage/provider-quota-observation.js";
 
 /** 利用枠の定期取得と、失敗後の再取得を抑える基準間隔（ミリ秒）。 */
 export const PROVIDER_QUOTA_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 const PROVIDER_QUOTA_MIN_REFRESH_INTERVAL_MS = 60 * 1000;
 
-/** 利用枠の取得処理が返す公開投影、または履歴用観測データ付きの取得結果。 */
+/** 利用枠の取得処理が返す単一の成功観測結果。未対応や枠なしは null。 */
 export type ProviderQuotaRefreshCallback = (
   signal: AbortSignal,
-) => Promise<ProviderQuotaTelemetry | ProviderQuotaObservationResult | null>;
+) => Promise<ProviderQuotaObservationResult | null>;
 
 /** 利用枠、コンテキスト使用量、ライブ実行の変化をそれぞれ配信するための通知先。 */
 type SessionObservabilityServiceOptions = {
@@ -129,20 +127,25 @@ export class SessionObservabilityService {
   /** 成功した実測の現在値を反映し、有効な枠があれば履歴向けの成功観測を一度だけ通知する。 */
   private recordObservedProviderQuota(
     providerId: string,
-    telemetry: ProviderQuotaTelemetry,
-    observation?: ProviderQuotaObservation | null,
+    result: ProviderQuotaObservationResult,
   ): void {
     if (this.disposed) return;
-    this.setProviderQuotaTelemetryState(providerId, telemetry);
+    if (result.telemetry) {
+      this.setProviderQuotaTelemetryState(providerId, result.telemetry);
+    }
+    const status = result.telemetry?.status;
+    if (
+      status === "loading" ||
+      status === "error" ||
+      status === "unsupported"
+    ) {
+      return;
+    }
     const listener = this.options.onProviderQuotaObserved;
-    if (!listener) return;
-    const resolved =
-      observation === undefined
-        ? buildProviderQuotaObservation(telemetry, { providerId })
-        : observation;
-    if (!resolved || resolved.entries.length === 0) return;
+    const observation = result.observation;
+    if (!listener || !observation || observation.entries.length === 0) return;
     const write = Promise.resolve()
-      .then(() => listener(resolved))
+      .then(() => listener(observation))
       .catch(() => undefined)
       .finally(() => {
         this.providerQuotaObservationWrites.delete(write);
@@ -150,23 +153,17 @@ export class SessionObservabilityService {
     this.providerQuotaObservationWrites.add(write);
   }
 
-  /** 有効なサービスで利用枠を差し替える。実測の成功値は成功観測へも流し、clear や状態値はキャッシュ通知だけ行う。 */
+  /** 有効なサービスで利用枠を差し替える。null はキャッシュ消去のみ行い、成功観測は現在値と履歴の両方へ流す。 */
   public setProviderQuotaTelemetry(
     providerId: string,
-    telemetry: ProviderQuotaTelemetry | null,
-    observation?: ProviderQuotaObservation | null,
+    result: ProviderQuotaObservationResult | null,
   ): void {
     if (this.disposed) return;
-    if (
-      !telemetry ||
-      telemetry.status === "loading" ||
-      telemetry.status === "error" ||
-      telemetry.status === "unsupported"
-    ) {
-      this.setProviderQuotaTelemetryState(providerId, telemetry);
+    if (!result) {
+      this.setProviderQuotaTelemetryState(providerId, null);
       return;
     }
-    this.recordObservedProviderQuota(providerId, telemetry, observation);
+    this.recordObservedProviderQuota(providerId, result);
   }
 
   /** 指定プロバイダーの取得を中断し、再試行制限・予約・定期監視・キャッシュをまとめて取り除く。 */
@@ -263,42 +260,27 @@ export class SessionObservabilityService {
         (result) => {
           if (this.providerQuotaRefreshPromises.get(providerId) !== operation)
             return null;
-          const telemetry = isProviderQuotaObservationResult(result)
-            ? result.telemetry
-            : result;
-          const observation = isProviderQuotaObservationResult(result)
-            ? result.observation
-            : undefined;
-          const next =
-            telemetry ??
-            (tracksStatus
-              ? {
-                  provider: providerId,
-                  updatedAt: null,
-                  snapshots: [],
-                  status: "unsupported" as const,
-                }
-              : null);
           this.providerQuotaRetryNotBefore.delete(providerId);
           if (tracksStatus)
             this.providerQuotaSuccessNotBefore.set(
               providerId,
               Date.now() + PROVIDER_QUOTA_MIN_REFRESH_INTERVAL_MS,
             );
-          if (
-            telemetry &&
-            telemetry.status !== "loading" &&
-            telemetry.status !== "error" &&
-            telemetry.status !== "unsupported"
-          ) {
-            this.recordObservedProviderQuota(
-              providerId,
-              telemetry,
-              observation,
+          if (result) {
+            this.recordObservedProviderQuota(providerId, result);
+            return (
+              result.telemetry ?? this.getProviderQuotaTelemetry(providerId)
             );
-          } else {
-            this.setProviderQuotaTelemetryState(providerId, next);
           }
+          const next = tracksStatus
+            ? {
+                provider: providerId,
+                updatedAt: null,
+                snapshots: [],
+                status: "unsupported" as const,
+              }
+            : null;
+          this.setProviderQuotaTelemetryState(providerId, next);
           return next;
         },
         (error: unknown) => {

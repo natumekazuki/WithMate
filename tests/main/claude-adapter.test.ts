@@ -416,7 +416,7 @@ it("retrieves Claude quota without a prompt and waits for child close", async ()
     providerId: "claude",
     appSettings: createDefaultAppSettings(),
   });
-  assert.equal(result?.rateLimits?.[0].usedPercentage, 42);
+  assert.equal(result?.telemetry?.rateLimits?.[0].usedPercentage, 42);
   assert.equal(closed, true);
   assert.deepEqual(await promptResult, { done: true, value: undefined });
 });

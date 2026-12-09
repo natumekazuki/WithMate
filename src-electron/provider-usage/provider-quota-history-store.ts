@@ -1,49 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import type { ProviderQuotaTelemetry } from "../../src-shared/session/runtime-state.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
-
-/** 時間枠ベースの利用率として履歴保存する1枠分の観測値。 */
-export type ProviderQuotaHistoryRateLimitEntry = {
-  metricKind: "rate_limit";
-  quotaKey: string;
-  quotaLabel: string | null;
-  planType: string | null;
-  usedPercentage: number;
-  windowDurationMinutes: number | null;
-  resetAt: string | null;
-};
-
-/** リクエスト件数と残率として履歴保存する1枠分の観測値。 */
-export type ProviderQuotaHistoryRequestSnapshotEntry = {
-  metricKind: "request_snapshot";
-  quotaKey: string;
-  quotaLabel: string | null;
-  planType: string | null;
-  entitlementRequests: number;
-  usedRequests: number;
-  remainingPercentage: number | null;
-  overage: number;
-  overageAllowedWithExhaustedQuota: boolean;
-  resetAt: string | null;
-};
-
-/** 履歴テーブルへ保存する1枠分の成功観測値。 */
-export type ProviderQuotaHistoryEntry =
-  ProviderQuotaHistoryRateLimitEntry | ProviderQuotaHistoryRequestSnapshotEntry;
-
-/** 1回の成功取得または push 受信で得られた契約枠の観測データ。 */
-export type ProviderQuotaObservation = {
-  providerId: string;
-  observedAt: string;
-  entries: ProviderQuotaHistoryEntry[];
-};
-
-/** 公開キャッシュ用の投影と、履歴保存用の内部観測データを対にした取得結果。 */
-export type ProviderQuotaObservationResult = {
-  telemetry: ProviderQuotaTelemetry;
-  observation: ProviderQuotaObservation | null;
-};
+import {
+  normalizeOptionalText,
+  normalizeUtcTimestamp,
+  type ProviderQuotaObservation,
+} from "./provider-quota-observation.js";
 
 /** Storage Worker 越しに利用枠履歴を永続化するストア契約。 */
 export type ProviderQuotaHistoryStore = {
@@ -51,129 +13,7 @@ export type ProviderQuotaHistoryStore = {
   recordObservation(observation: ProviderQuotaObservation): Promise<void>;
 };
 
-/** 日時文字列を UTC の ISO-8601 文字列へ揃える。欠損または解釈できない値は null とする。 */
-export function normalizeUtcTimestamp(
-  value: string | null | undefined,
-): string | null {
-  if (typeof value !== "string" || value.trim().length === 0) return null;
-  const parsed = Date.parse(value);
-  if (!Number.isFinite(parsed)) return null;
-  return new Date(parsed).toISOString();
-}
-
-/** 空白を除いて空になる文字列を null に正規化する。 */
-function normalizeOptionalText(
-  value: string | null | undefined,
-): string | null {
-  if (typeof value !== "string") return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-/** 公開用の成功テレメトリーから履歴保存用の観測データを組み立てる。loading・error・unsupported や枠なしは null。 */
-export function buildProviderQuotaObservation(
-  telemetry: ProviderQuotaTelemetry,
-  options?: {
-    providerId?: string;
-    planType?: string | null;
-    planTypesByQuotaKey?: ReadonlyMap<string, string | null>;
-  },
-): ProviderQuotaObservation | null {
-  if (
-    telemetry.status === "loading" ||
-    telemetry.status === "error" ||
-    telemetry.status === "unsupported"
-  ) {
-    return null;
-  }
-  const providerId = normalizeOptionalText(
-    options?.providerId ?? telemetry.provider,
-  );
-  const observedAt = normalizeUtcTimestamp(telemetry.updatedAt);
-  if (!providerId || !observedAt) return null;
-
-  const fallbackPlanType = normalizeOptionalText(options?.planType);
-  /** 枠キー個別のプラン指定があれば優先し、なければ観測共通のプラン指定を使う。 */
-  const resolvePlanType = (quotaKey: string): string | null => {
-    if (options?.planTypesByQuotaKey?.has(quotaKey)) {
-      return normalizeOptionalText(options.planTypesByQuotaKey.get(quotaKey));
-    }
-    return fallbackPlanType;
-  };
-
-  const entries: ProviderQuotaHistoryEntry[] = [];
-  for (const window of telemetry.rateLimits ?? []) {
-    const quotaKey = normalizeOptionalText(window.quotaKey);
-    if (
-      !quotaKey ||
-      !Number.isFinite(window.usedPercentage) ||
-      window.usedPercentage < 0 ||
-      window.usedPercentage > 100
-    ) {
-      continue;
-    }
-    const windowDurationMinutes =
-      typeof window.windowDurationMinutes === "number" &&
-      Number.isInteger(window.windowDurationMinutes) &&
-      window.windowDurationMinutes > 0
-        ? window.windowDurationMinutes
-        : null;
-    entries.push({
-      metricKind: "rate_limit",
-      quotaKey,
-      quotaLabel: normalizeOptionalText(window.label),
-      planType: resolvePlanType(quotaKey),
-      usedPercentage: window.usedPercentage,
-      windowDurationMinutes,
-      resetAt: normalizeUtcTimestamp(window.resetDate),
-    });
-  }
-
-  for (const snapshot of telemetry.snapshots) {
-    const quotaKey = normalizeOptionalText(snapshot.quotaKey);
-    if (
-      !quotaKey ||
-      !Number.isFinite(snapshot.entitlementRequests) ||
-      !Number.isFinite(snapshot.usedRequests) ||
-      !Number.isFinite(snapshot.overage)
-    ) {
-      continue;
-    }
-    entries.push({
-      metricKind: "request_snapshot",
-      quotaKey,
-      quotaLabel: null,
-      planType: resolvePlanType(quotaKey),
-      entitlementRequests: snapshot.entitlementRequests,
-      usedRequests: snapshot.usedRequests,
-      // 非有限の残率を 0% に化けさせず NULL として記録する。
-      remainingPercentage: Number.isFinite(snapshot.remainingPercentage)
-        ? snapshot.remainingPercentage
-        : null,
-      overage: snapshot.overage,
-      overageAllowedWithExhaustedQuota:
-        snapshot.overageAllowedWithExhaustedQuota,
-      resetAt: normalizeUtcTimestamp(snapshot.resetDate),
-    });
-  }
-
-  if (entries.length === 0) return null;
-  return { providerId, observedAt, entries };
-}
-
-/** 値が公開投影と内部観測の対かを判定する。 */
-export function isProviderQuotaObservationResult(
-  value: unknown,
-): value is ProviderQuotaObservationResult {
-  return Boolean(
-    value &&
-    typeof value === "object" &&
-    "telemetry" in value &&
-    "observation" in value,
-  );
-}
-
-/** 永続ストア Worker 内で利用枠履歴テーブルへの書き込みを担う。 */
+/** 永続ストア Worker 内で利用枠履歴テーブルへの原子的書き込みだけを担う。 */
 export class ProviderQuotaHistoryStorage {
   private readonly db: DatabaseSync;
 
@@ -199,6 +39,7 @@ export class ProviderQuotaHistoryStorage {
         quota_key,
         quota_label,
         metric_kind,
+        unit,
         plan_type,
         used_percentage,
         window_duration_minutes,
@@ -208,7 +49,7 @@ export class ProviderQuotaHistoryStorage {
         overage,
         overage_allowed_with_exhausted_quota,
         reset_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     this.db.exec("BEGIN IMMEDIATE TRANSACTION;");
@@ -230,6 +71,7 @@ export class ProviderQuotaHistoryStorage {
             quotaKey,
             quotaLabel,
             "rate_limit",
+            null,
             planType,
             entry.usedPercentage,
             entry.windowDurationMinutes,
@@ -248,6 +90,7 @@ export class ProviderQuotaHistoryStorage {
             quotaKey,
             quotaLabel,
             "request_snapshot",
+            normalizeOptionalText(entry.unit),
             planType,
             null,
             null,
@@ -255,7 +98,11 @@ export class ProviderQuotaHistoryStorage {
             entry.usedRequests,
             entry.remainingPercentage,
             entry.overage,
-            entry.overageAllowedWithExhaustedQuota ? 1 : 0,
+            entry.overageAllowedWithExhaustedQuota === null
+              ? null
+              : entry.overageAllowedWithExhaustedQuota
+                ? 1
+                : 0,
             resetAt,
           );
         }

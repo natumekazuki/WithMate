@@ -38,6 +38,10 @@ import {
 } from "./antigravity-turn.js";
 import { AntigravitySteer } from "./antigravity-steer.js";
 import { readAntigravityQuota } from "./antigravity-quota.js";
+import {
+  buildRateLimitObservationResult,
+  type ProviderQuotaObservationResult,
+} from "../../provider-usage/provider-quota-observation.js";
 
 const antigravityCapabilities = z.object({
   systemPrompt: z.object({ append: z.literal(true) }),
@@ -144,13 +148,16 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
   async getProviderQuotaTelemetry({
     appSettings,
     signal,
-  }: GetProviderQuotaTelemetryInput) {
+  }: GetProviderQuotaTelemetryInput): Promise<ProviderQuotaObservationResult | null> {
     if (!getProviderAppSettings(appSettings, "antigravity").enabled)
       return null;
     const exe = await (
       this.options.resolveExecutable ?? resolveAntigravityExecutable
     )();
-    return readAntigravityQuota(exe, signal);
+    return buildRateLimitObservationResult(
+      await readAntigravityQuota(exe, signal),
+      { providerId: "antigravity" },
+    );
   }
 
   /** 同じ WithMate Session が native Turn／cleanup の間に再入しないようにする。 */

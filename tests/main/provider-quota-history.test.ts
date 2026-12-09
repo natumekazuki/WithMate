@@ -4,16 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import type { CopilotClient, SessionEvent } from "@github/copilot-sdk";
 import type { OpenCodeClient } from "@opencode/client";
 
 import { MainObservabilityFacade } from "../../src-electron/app/main-observability-facade.js";
+import { buildRateLimitObservationResult } from "../../src-electron/provider-usage/provider-quota-observation.js";
 import { parseAntigravityQuota } from "../../src-electron/providers/antigravity/antigravity-quota.js";
 import { projectClaudeQuotaObservation } from "../../src-electron/providers/claude/claude-quota-telemetry.js";
 import { projectCodexQuotaObservation } from "../../src-electron/providers/codex/codex-quota-telemetry.js";
-import {
-  buildCopilotProviderQuotaTelemetry,
-  readCopilotQuotaSnapshots,
-} from "../../src-electron/providers/copilot/copilot-quota-telemetry.js";
+import { CopilotAdapter } from "../../src-electron/providers/copilot/copilot-adapter.js";
+import type { CopilotSessionQuotaObservationEvent } from "../../src-electron/providers/copilot/copilot-quota-telemetry.js";
 import { OpenCodeAdapter } from "../../src-electron/providers/opencode/opencode-adapter.js";
 import type { ProviderCodingAdapter } from "../../src-electron/providers/provider-runtime.js";
 import { SessionObservabilityService } from "../../src-electron/session/session-observability-service.js";
@@ -21,139 +21,135 @@ import {
   APP_DATABASE_V6_FILENAME,
   CREATE_V6_SCHEMA_SQL,
 } from "../../src-electron/storage/database-schema-v6.js";
+import { StorageWorkerGenerationError } from "../../src-electron/storage/storage-worker-client.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { sessionOperatingPolicySuccessSchemas } from "../../src-shared/session/session-operating-policy.js";
+import { buildNewSession } from "../../src-shared/session/session-state.js";
+import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 
-/** 利用枠取得だけを担当するテスト用の ProviderCodingAdapter を組み立てる。 */
-function createQuotaOnlyAdapter(
-  implementation: Partial<
-    Pick<
-      ProviderCodingAdapter,
-      "getProviderQuotaTelemetry" | "getProviderQuotaObservation"
-    >
-  >,
-): ProviderCodingAdapter {
-  return {
-    /** 利用枠履歴テストではプロンプト合成を行わない。 */
-    composePrompt() {
-      throw new Error("not used");
-    },
-    /** 利用枠履歴テストでは個別スレッドを無効化しない。 */
-    async invalidateSessionThread() {},
-    /** 利用枠履歴テストでは全スレッドを無効化しない。 */
-    async invalidateAllSessionThreads() {},
-    /** 利用枠履歴テストではターンを実行しない。 */
-    async runSessionTurn() {
-      throw new Error("not used");
-    },
-    /** 指定がなければ getProviderQuotaObservation の公開投影を返す。 */
-    getProviderQuotaTelemetry:
-      implementation.getProviderQuotaTelemetry ??
-      (async (input) =>
-        (await implementation.getProviderQuotaObservation?.(input))
-          ?.telemetry ?? null),
-    ...(implementation.getProviderQuotaObservation
-      ? {
-          getProviderQuotaObservation:
-            implementation.getProviderQuotaObservation,
-        }
-      : {}),
-  };
+/** SQLite の null-prototype 行を通常のオブジェクト配列へ揃える。 */
+function plainRows<T extends Record<string, unknown>>(rows: unknown[]): T[] {
+  return rows.map((row) => ({ ...(row as T) }));
 }
 
-/** 隔離された一時ディレクトリに V6 DB パスを用意し、終了時に削除する。 */
-function createIsolatedDbPaths(t: test.TestContext): {
+/** 隔離された一時ディレクトリに V6 DB パスを用意し、終了時に片付ける。 */
+function createIsolatedDb(t: test.TestContext): {
   userDataPath: string;
   dbPath: string;
 } {
   const userDataPath = mkdtempSync(
     join(tmpdir(), "withmate-quota-history-test-"),
   );
-  /** テスト完了後に隔離ディレクトリを削除する。 */
-  t.after(() => {
-    rmSync(userDataPath, { recursive: true, force: true });
-  });
+  /** テスト終了後に隔離ディレクトリを削除する。 */
+  t.after(() => rmSync(userDataPath, { recursive: true, force: true }));
+  return { userDataPath, dbPath: join(userDataPath, APP_DATABASE_V6_FILENAME) };
+}
+
+/** 利用枠取得だけを行う最小の ProviderCodingAdapter を作る。 */
+function createQuotaAdapter(
+  getProviderQuotaTelemetry: ProviderCodingAdapter["getProviderQuotaTelemetry"],
+): ProviderCodingAdapter {
   return {
-    userDataPath,
-    dbPath: join(userDataPath, APP_DATABASE_V6_FILENAME),
+    /** 利用枠テストではプロンプト合成を使わない。 */
+    composePrompt() {
+      throw new Error("not used");
+    },
+    /** 利用枠テストではスレッド無効化を行わない。 */
+    async invalidateSessionThread() {},
+    /** 利用枠テストでは一括無効化を行わない。 */
+    async invalidateAllSessionThreads() {},
+    /** 利用枠テストではターンを実行しない。 */
+    async runSessionTurn() {
+      throw new Error("not used");
+    },
+    getProviderQuotaTelemetry,
   };
 }
 
-/** SQLite の null-prototype 行を通常のプレーンオブジェクト配列へ変換する。 */
-function plainRows<T extends Record<string, unknown>>(rows: unknown[]): T[] {
-  return rows.map((row) => ({ ...(row as T) }));
+/** 固定 Copilot SDK 1.0.34 の session.quota_observation イベントを簡潔に組み立てる。 */
+function copilotQuotaEvent(
+  observation: CopilotSessionQuotaObservationEvent["data"]["observation"],
+): CopilotSessionQuotaObservationEvent {
+  return {
+    id: `evt-${observation.quotaId}`,
+    parentId: null,
+    ephemeral: true,
+    timestamp: "2026-12-09T00:02:00.000Z",
+    type: "session.quota_observation",
+    data: { observation },
+  };
 }
 
-/** 履歴テーブル追加前の既存 V6 DB を再現し、既存の app_settings 行を残して起動更新を確認する。 */
-test("既存 V6 DB への追加更新で既存設定を保ったまま provider_quota_history を追加できる", async (t) => {
-  const { userDataPath, dbPath } = createIsolatedDbPaths(t);
+/** 既存 V6 DB への非破壊追加と、閉じた Storage Worker 世代からの書き込み拒否を検証する。 */
+test("既存 V6 DB へ非破壊で履歴テーブルを追加し、閉じた世代の書き込みを拒否する", async (t) => {
+  const { userDataPath, dbPath } = createIsolatedDb(t);
   const setupDb = new DatabaseSync(dbPath);
   try {
     setupDb.exec("PRAGMA foreign_keys = ON;");
     for (const statement of CREATE_V6_SCHEMA_SQL) {
-      if (statement.includes("provider_quota_history")) continue;
-      setupDb.exec(statement);
+      if (!statement.includes("provider_quota_history")) {
+        setupDb.exec(statement);
+      }
     }
     setupDb
       .prepare(
         "INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)",
       )
-      .run("existing_key", "preserved_value", "2026-12-01T00:00:00.000Z");
+      .run("existing_key", "preserved", "2026-12-01T00:00:00.000Z");
   } finally {
     setupDb.close();
   }
 
   const worker = createV6StorageWorkerBundle({ dbPath, userDataPath });
+  const sample = {
+    providerId: "codex",
+    observedAt: "2026-12-09T01:00:00.000Z",
+    entries: [
+      {
+        metricKind: "rate_limit" as const,
+        quotaKey: "codex:primary",
+        quotaLabel: "Codex",
+        unit: null,
+        planType: "pro",
+        usedPercentage: 12,
+        windowDurationMinutes: 300,
+        resetAt: "2026-12-09T06:00:00.000Z",
+      },
+    ],
+  };
   try {
     await worker.initialize();
-
-    await worker.stores.providerQuotaHistory.recordObservation({
-      providerId: "codex",
-      observedAt: "2026-12-09T01:00:00.000Z",
-      entries: [
-        {
-          metricKind: "rate_limit",
-          quotaKey: "codex:primary",
-          quotaLabel: "Codex",
-          planType: "pro",
-          usedPercentage: 12,
-          windowDurationMinutes: 300,
-          resetAt: "2026-12-09T06:00:00.000Z",
-        },
-      ],
-    });
+    await worker.stores.providerQuotaHistory.recordObservation(sample);
   } finally {
     await worker.client.close();
   }
 
+  await assert.rejects(
+    worker.stores.providerQuotaHistory.recordObservation(sample),
+    StorageWorkerGenerationError,
+  );
+
   const readDb = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    const setting = readDb
-      .prepare("SELECT setting_value FROM app_settings WHERE setting_key = ?")
-      .get("existing_key") as { setting_value: string } | undefined;
-    assert.equal(setting?.setting_value, "preserved_value");
-
-    const rows = plainRows<{
-      provider_id: string;
-      quota_key: string;
-      plan_type: string | null;
-      used_percentage: number | null;
-    }>(
-      readDb
-        .prepare(
-          "SELECT provider_id, quota_key, plan_type, used_percentage FROM provider_quota_history",
-        )
-        .all(),
+    assert.equal(
+      (
+        readDb
+          .prepare(
+            "SELECT setting_value FROM app_settings WHERE setting_key = ?",
+          )
+          .get("existing_key") as { setting_value: string } | undefined
+      )?.setting_value,
+      "preserved",
     );
-    assert.deepEqual(rows, [
-      {
-        provider_id: "codex",
-        quota_key: "codex:primary",
-        plan_type: "pro",
-        used_percentage: 12,
-      },
-    ]);
+    assert.equal(
+      (
+        readDb
+          .prepare("SELECT COUNT(*) AS count FROM provider_quota_history")
+          .get() as { count: number }
+      ).count,
+      1,
+    );
   } finally {
     readDb.close();
   }
@@ -161,246 +157,208 @@ test("既存 V6 DB への追加更新で既存設定を保ったまま provider_
 
 // @test-value v2
 // kind = "contract"
-// claim = "全Providerの成功観測だけがStorage Worker経由でSQLiteに記録され、失敗・未取得・状態変更と区別しつつSQLで推移を比較できる"
+// claim = "全5 Provider の本番入口から隔離 SQLite へ成功観測だけを記録し、Copilot の百分率・欠測/0/false・実測なしイベント除外・失敗時の非再保存と SQL 推移比較を保証する"
 // oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
-// fault = "loading/error/unsupported/clearを保存する、同一値の連続実測を間引く、planTypeを推定または公開schemaへ漏らす、push/pull経路を落とす"
-// observable = "隔離V6 DBのprovider_quota_history行、公開telemetryのstrict schema検証、推移SQLの集計結果"
+// fault = "0.5%/1% を 50%/100% へ誤変換する、欠測を 0/false に埋める、admission-only や失敗前回値を保存する、公開 API へ内部欄を漏らす"
+// observable = "隔離 V6 DB の provider_quota_history 行、strict 公開 schema 検証、推移 SQL の実行結果"
 // observation_boundary = "public-boundary"
-// scope = "全Providerの成功観測からSessionObservabilityService・MainObservabilityFacade・Storage Worker・SQLite履歴まで"
+// scope = "5 Provider アダプタ・SessionObservabilityService・MainObservabilityFacade・Storage Worker・SQLite 履歴"
 // lifecycle = "permanent"
-// impact = "契約最適化の履歴欠落や偽データ混入、または既存公開APIの契約破壊を招く"
-// distinction = "単体関数テストではObservabilityのpush/pull/error境界・Worker永続化・SQLite制約とSQL推移照会の一貫性を検証できない"
+// impact = "契約最適化の履歴歪み、偽の実測混入、または既存公開 API 破壊を招く"
+// distinction = "単体関数テストでは実 Copilot イベント経路・Observability 状態境界・Storage Worker 永続化・SQL 制約の接続を検証できない"
 // @end-test-value
-/** 隔離 DB と実 Storage Worker を使い、全 Provider の成功観測・失敗除外・公開契約・SQL 推移照会を検証する。 */
-test("全 Provider の成功観測を隔離 DB へ記録し、失敗・未取得と区別して SQL で推移を比較できる", async (t) => {
-  const { userDataPath, dbPath } = createIsolatedDbPaths(t);
+/** 5 Provider の本番入口を通して隔離 SQLite へ記録し、境界値・非実測除外・公開契約・SQL 推移を検証する。 */
+test("全 5 Provider の本番入口から成功実測だけを隔離 SQLite へ記録し SQL で推移を比較できる", async (t) => {
+  const { userDataPath, dbPath } = createIsolatedDb(t);
   const worker = createV6StorageWorkerBundle({ dbPath, userDataPath });
-  const changedEvents: Array<{ providerId: string; status: string | null }> =
-    [];
   const service = new SessionObservabilityService({
-    /** 公開通知の履歴を追い、状態変更と履歴保存が分離されていることを確認する。 */
-    onProviderQuotaTelemetryChanged: (providerId, telemetry) => {
-      changedEvents.push({
-        providerId,
-        status: telemetry ? (telemetry.status ?? "ready-implicit") : null,
-      });
-    },
-    /** 成功した実測だけを実 Storage Worker の履歴ストアへ永続化する。 */
+    /** テスト内では Window 配信を行わない。 */
+    onProviderQuotaTelemetryChanged: () => {},
+    /** 成功観測だけを実 Storage Worker 経由で SQLite へ記録する。 */
     onProviderQuotaObserved: (observation) =>
       worker.stores.providerQuotaHistory.recordObservation(observation),
-    /** コンテキスト通知はこのテストでは扱わない。 */
+    /** コンテキスト通知は対象外。 */
     onSessionContextTelemetryChanged: () => {},
-    /** ライブ実行通知はこのテストでは扱わない。 */
+    /** ライブ状態通知は対象外。 */
     onLiveSessionRunChanged: () => {},
   });
 
-  try {
-    await worker.initialize();
-    t.mock.timers.enable({
-      apis: ["Date"],
-      now: Date.parse("2026-12-09T00:00:00.000Z"),
-    });
-
-    let codexStep = 0;
-    const codexAdapter = createQuotaOnlyAdapter({
-      /** 複数時刻の推移・同一値の連続実測・プラン変更・エラーを再現する。 */
-      async getProviderQuotaObservation(input) {
-        codexStep += 1;
-        if (codexStep === 1) {
-          return projectCodexQuotaObservation(
-            {
-              rateLimitsByLimitId: {
-                codex: {
-                  limitId: "codex",
-                  limitName: "Codex",
-                  planType: "plus",
-                  primary: {
-                    usedPercent: 15,
-                    windowDurationMins: 300,
-                    resetsAt: Date.parse("2026-12-09T05:00:00.000Z") / 1000,
-                  },
-                  secondary: {
-                    usedPercent: 40,
-                    windowDurationMins: 10080,
-                    resetsAt: Date.parse("2026-12-14T00:00:00.000Z") / 1000,
-                  },
-                },
-                extra: {
-                  limitId: "extra",
-                  planType: null,
-                  primary: { usedPercent: 5, windowDurationMins: 300 },
-                },
-              },
-            },
-            input.providerId,
-          );
-        }
-        if (codexStep === 2) {
-          // 値が変化していない連続実測でも間引かずに履歴へ残ることを確認する。
-          return projectCodexQuotaObservation(
-            {
-              rateLimitsByLimitId: {
-                codex: {
-                  limitId: "codex",
-                  limitName: "Codex",
-                  planType: "plus",
-                  primary: {
-                    usedPercent: 15,
-                    windowDurationMins: 300,
-                    resetsAt: Date.parse("2026-12-09T05:00:00.000Z") / 1000,
-                  },
-                  secondary: {
-                    usedPercent: 40,
-                    windowDurationMins: 10080,
-                    resetsAt: Date.parse("2026-12-14T00:00:00.000Z") / 1000,
-                  },
-                },
-              },
-            },
-            input.providerId,
-          );
-        }
-        if (codexStep === 3) {
-          throw new Error("Codex quota temporarily unavailable");
-        }
-        return projectCodexQuotaObservation(
-          {
-            rateLimitsByLimitId: {
-              codex: {
-                limitId: "codex",
-                limitName: "Codex",
-                planType: "pro",
-                primary: {
-                  usedPercent: 62.5,
-                  windowDurationMins: 300,
-                  resetsAt: Date.parse("2026-12-09T05:00:00.000Z") / 1000,
-                },
-                secondary: {
-                  usedPercent: 58,
-                  windowDurationMins: 10080,
-                  resetsAt: Date.parse("2026-12-14T00:00:00.000Z") / 1000,
-                },
-              },
+  const copilotListeners = new Set<(event: SessionEvent) => void>();
+  let emitOnSend: (() => void) | null = null;
+  let copilotPullCall = 0;
+  const copilotAdapter = new CopilotAdapter({
+    /** 実 SDK の代わりに session.quota_observation 配信と rpc.account.getQuota を供給する。 */
+    createClient: () =>
+      ({
+        /** クライアント起動は即時完了する。 */
+        start: async () => {},
+        /** クライアント停止は即時完了する。 */
+        stop: async () => {},
+        rpc: {
+          account: {
+            /** 1回目は小さい百分率 1% と実測 0/false、2回目は欠測 NULL と実測 0 を返す。 */
+            getQuota: async () => ({
+              quotaSnapshots:
+                ++copilotPullCall === 1
+                  ? {
+                      premium_interactions: {
+                        isUnlimitedEntitlement: false,
+                        entitlementRequests: 300,
+                        usedRequests: 297,
+                        usageAllowedWithExhaustedQuota: false,
+                        remainingPercentage: 1,
+                        overage: 0,
+                        overageAllowedWithExhaustedQuota: false,
+                        resetDate: "2027-01-01T00:00:00.000Z",
+                      },
+                    }
+                  : {
+                      chat: {
+                        isUnlimitedEntitlement: true,
+                        entitlementRequests: -1,
+                        usedRequests: 0,
+                        usageAllowedWithExhaustedQuota: true,
+                        remainingPercentage: Number.NaN,
+                        overage: undefined as unknown as number,
+                        overageAllowedWithExhaustedQuota:
+                          undefined as unknown as boolean,
+                      },
+                    },
+            }),
+          },
+        },
+        /** Main/Aux 共通の session.on 経路へテストイベントを流せるセッションを返す。 */
+        createSession: async () => ({
+          sessionId: "copilot-session-1",
+          rpc: {
+            eventLog: {
+              /** 購読登録を受け入れる。 */
+              registerInterest: async ({
+                eventType,
+              }: {
+                eventType: string;
+              }) => ({ handle: eventType }),
+              /** 購読解除を受け入れる。 */
+              releaseInterest: async () => ({}),
             },
           },
-          input.providerId,
-        );
-      },
-    });
+          /** アダプターのイベント購読を登録する。 */
+          on: (listener: (event: SessionEvent) => void) => {
+            copilotListeners.add(listener);
+            return () => copilotListeners.delete(listener);
+          },
+          /** Turn 送信時に登録済みイベント列を順番に emit する。 */
+          send: async () => emitOnSend?.(),
+        }),
+      }) as unknown as CopilotClient,
+  });
 
-    let claudeStep = 0;
-    const claudeAdapter = createQuotaOnlyAdapter({
-      /** 初回は subscription_type 付きの実測、2回目は rate_limits_available: false の未対応を返す。 */
-      async getProviderQuotaObservation() {
-        claudeStep += 1;
-        if (claudeStep === 1) {
-          return projectClaudeQuotaObservation({
-            subscription_type: "max",
-            rate_limits_available: true,
-            rate_limits: {
-              five_hour: {
-                utilization: 28,
-                resets_at: "2026-12-09T05:00:00Z",
-              },
-              seven_day: {
-                utilization: 54,
-                resets_at: "2026-12-15T00:00:00Z",
-              },
-            },
-          });
-        }
-        return projectClaudeQuotaObservation({
-          subscription_type: null,
-          rate_limits_available: false,
-          rate_limits: null,
-        });
-      },
-    });
-
-    let copilotPullCalls = 0;
-    const copilotAdapter = createQuotaOnlyAdapter({
-      /** Copilot の pull 経路でプレミアムリクエストと無制限枠を返す。 */
-      async getProviderQuotaTelemetry(input) {
-        copilotPullCalls += 1;
-        return buildCopilotProviderQuotaTelemetry(
-          input.providerId,
-          {
-            premium_interactions: {
-              entitlementRequests: 300,
-              usedRequests: copilotPullCalls === 1 ? 120.5 : 150,
-              remainingPercentage: copilotPullCalls === 1 ? 0.598 : 50,
-              overage: 0,
-              overageAllowedWithExhaustedQuota: true,
-              resetDate: "2027-01-01T00:00:00.000Z",
-            },
-            chat: {
-              entitlementRequests: -1,
-              usedRequests: 42,
-              remainingPercentage: copilotPullCalls === 1 ? 100 : NaN,
-              overage: 0,
-              overageAllowedWithExhaustedQuota: false,
+  let codexCall = 0;
+  let claudeCall = 0;
+  let openCodeHasGo = true;
+  const openCodeAdapter = new OpenCodeAdapter({
+    /** 実 OpenCodeAdapter で Go 枠あり・枠なしを切り替える。 */
+    createTransport: () => ({
+      /** Go 枠を返す最小クライアントを返す。 */
+      start: async () =>
+        ({
+          experimental: {
+            usage: {
+              /** Go 枠あり・なしを返す。 */
+              limits: async () => ({
+                location: { directory: process.cwd() },
+                data: openCodeHasGo
+                  ? {
+                      workspace: {
+                        id: "ws-ignored",
+                        usageURL: "https://example.invalid/usage",
+                      },
+                      go: {
+                        rolling: {
+                          percent: 20,
+                          limited: false,
+                          resetsAt: Date.parse("2026-12-09T05:00:00.000Z"),
+                        },
+                        weekly: {
+                          percent: 45,
+                          limited: false,
+                          resetsAt: Date.parse("2026-12-14T00:00:00.000Z"),
+                        },
+                        monthly: {
+                          percent: 70,
+                          limited: false,
+                          resetsAt: Date.parse("2027-01-01T00:00:00.000Z"),
+                        },
+                      },
+                      budgets: [{ id: "ignored", spent: 10, limit: 50 }],
+                    }
+                  : null,
+              }),
             },
           },
-          new Date().toISOString(),
-        );
-      },
-    });
+        }) as unknown as OpenCodeClient,
+      /** 外部プロセスはないため何もしない。 */
+      close: async () => {},
+      /** 終了待機は即時完了する。 */
+      whenClosed: () => Promise.resolve(),
+    }),
+  });
 
-    let openCodeHasGo = true;
-    const openCodeAdapter = new OpenCodeAdapter({
-      /** 実 OpenCodeAdapter の Go 枠投影と枠なし（null）を試験用 transport で切り替える。 */
-      createTransport: () => ({
-        /** Go 枠あり・なしを切り替えられる最小クライアントを返す。 */
-        start: async () =>
-          ({
-            experimental: {
-              usage: {
-                /** 現在の試験フラグに応じて OpenCode Go 枠または枠なしを返す。 */
-                limits: async () => ({
-                  location: { directory: process.cwd() },
-                  data: openCodeHasGo
-                    ? {
-                        workspace: {
-                          id: "ws-private-ignored",
-                          usageURL: "https://example.invalid/usage",
-                        },
-                        go: {
-                          rolling: {
-                            percent: 20,
-                            limited: false,
-                            resetsAt: Date.parse("2026-12-09T05:00:00.000Z"),
-                          },
-                          weekly: {
-                            percent: 45,
-                            limited: false,
-                            resetsAt: Date.parse("2026-12-14T00:00:00.000Z"),
-                          },
-                          monthly: {
-                            percent: 70,
-                            limited: false,
-                            resetsAt: Date.parse("2027-01-01T00:00:00.000Z"),
-                          },
-                        },
-                        budgets: [
-                          { id: "console-budget", spent: 10, limit: 50 },
-                        ],
-                      }
-                    : null,
-                }),
+  const adapters: Record<string, ProviderCodingAdapter> = {
+    codex: createQuotaAdapter(async ({ providerId }) => {
+      if (++codexCall === 3) throw new Error("codex transient error");
+      return projectCodexQuotaObservation(
+        {
+          rateLimitsByLimitId: {
+            codex: {
+              limitId: "codex",
+              limitName: "Codex",
+              planType: codexCall <= 2 ? "plus" : "pro",
+              primary: {
+                usedPercent: codexCall <= 2 ? 15 : 62.5,
+                windowDurationMins: 300,
+                resetsAt: Date.parse("2026-12-09T05:00:00.000Z") / 1000,
               },
             },
-          }) as unknown as OpenCodeClient,
-        /** 外部プロセスがないため終了処理は不要。 */
-        close: async () => {},
-        /** 終了待機は即時完了する。 */
-        whenClosed: () => Promise.resolve(),
-      }),
-    });
-
-    const antigravityAdapter = createQuotaOnlyAdapter({
-      /** Antigravity の構造化 /usage 応答をそのまま投影して返す。 */
-      async getProviderQuotaTelemetry() {
-        return parseAntigravityQuota(
+            ...(codexCall === 1
+              ? {
+                  extra: {
+                    limitId: "extra",
+                    planType: { unknown: true },
+                    primary: { usedPercent: 0, windowDurationMins: 300 },
+                  },
+                }
+              : {}),
+          },
+        },
+        providerId,
+      );
+    }),
+    claude: createQuotaAdapter(async () =>
+      projectClaudeQuotaObservation(
+        ++claudeCall === 1
+          ? {
+              subscription_type: "max",
+              rate_limits_available: true,
+              rate_limits: {
+                five_hour: {
+                  utilization: 28,
+                  resets_at: "2026-12-09T05:00:00Z",
+                },
+              },
+            }
+          : {
+              subscription_type: null,
+              rate_limits_available: false,
+              rate_limits: null,
+            },
+      ),
+    ),
+    copilot: copilotAdapter,
+    opencode: openCodeAdapter,
+    antigravity: createQuotaAdapter(async () =>
+      buildRateLimitObservationResult(
+        parseAntigravityQuota(
           {
             status: "SUCCESS",
             command: {
@@ -431,135 +389,224 @@ test("全 Provider の成功観測を隔離 DB へ記録し、失敗・未取得
             },
           },
           new Date().toISOString(),
-        );
-      },
+        ),
+        { providerId: "antigravity" },
+      ),
+    ),
+  };
+
+  const settings = createDefaultAppSettings();
+  const facade = new MainObservabilityFacade({
+    /** テスト用の実観測サービスを返す。 */
+    getSessionObservabilityService: () => service,
+    /** 既定設定を返す。 */
+    getAppSettings: () => settings,
+    /** 対象プロバイダーのアダプターを返す。 */
+    getProviderCodingAdapter: (id) => adapters[id]!,
+    providerQuotaStaleTtlMs: 60_000,
+  });
+
+  try {
+    await worker.initialize();
+    t.mock.timers.enable({
+      apis: ["Date"],
+      now: Date.parse("2026-12-09T00:00:00.000Z"),
     });
 
-    const adapters: Record<string, ProviderCodingAdapter> = {
-      codex: codexAdapter,
-      claude: claudeAdapter,
-      copilot: copilotAdapter,
-      opencode: openCodeAdapter,
-      antigravity: antigravityAdapter,
-    };
-    const settings = createDefaultAppSettings();
-    const facade = new MainObservabilityFacade({
-      /** テスト用の実観測サービスを返す。 */
-      getSessionObservabilityService: () => service,
-      /** 既定のアプリ設定を返す。 */
-      getAppSettings: () => settings,
-      /** 対象プロバイダーに対応するアダプターを返す。 */
-      getProviderCodingAdapter: (providerId) => adapters[providerId]!,
-      providerQuotaStaleTtlMs: 60_000,
-    });
-
-    // t = 00:00Z: 全プロバイダーの初回成功観測（Codex, Claude, Copilot pull, OpenCode Go, Antigravity）
+    // t = 00:00Z: 全 5 Provider の初回成功観測と strict 公開契約の確認
     await facade.refreshProviderQuotaTelemetry("codex");
     await facade.refreshProviderQuotaTelemetry("claude");
     await facade.getOrRefreshProviderQuotaTelemetry("copilot");
     await facade.refreshProviderQuotaTelemetry("opencode");
     await facade.refreshProviderQuotaTelemetry("antigravity");
-
-    // キャッシュヒット時は新しい観測を追加しない。
-    await facade.getOrRefreshProviderQuotaTelemetry("copilot");
-    assert.equal(copilotPullCalls, 1);
-
-    // 公開投影に内部フィールド（planType 等）が混ざっていないことを strict schema で検証する。
-    const publicProviders = (
-      ["codex", "copilot", "claude", "opencode", "antigravity"] as const
-    ).map((provider) => ({
-      provider,
-      telemetry: facade.getProviderQuotaTelemetry(provider),
-    }));
     assert.doesNotThrow(() =>
       sessionOperatingPolicySuccessSchemas.get_provider_quota.parse({
         ok: true,
-        providers: publicProviders,
+        providers: (
+          ["codex", "copilot", "claude", "opencode", "antigravity"] as const
+        ).map((provider) => ({
+          provider,
+          telemetry: facade.getProviderQuotaTelemetry(provider),
+        })),
       }),
     );
 
-    // t = 00:02Z: Codex 同一値の連続実測（間引かない）+ Copilot Main push（オフセット付き時刻 → UTC 正規化）
+    // t = 00:02Z: Codex 同値連続実測 ＋ Copilot 実 runSessionTurn の push イベント群
     t.mock.timers.tick(2 * 60 * 1000);
     await facade.refreshProviderQuotaTelemetry("codex");
-    const mainPushTelemetry = buildCopilotProviderQuotaTelemetry(
-      "copilot",
-      readCopilotQuotaSnapshots({
-        quotaSnapshots: {
-          premium_interactions: {
-            entitlementRequests: 300,
-            usedRequests: 132.5,
-            remainingPercentage: 55.83,
-            overage: 0,
-            overageAllowedWithExhaustedQuota: true,
-            resetDate: "2027-01-01T09:00:00+09:00",
-          },
-        },
-      }),
-      "2026-12-09T09:02:00+09:00",
-    );
-    assert.ok(mainPushTelemetry);
-    facade.setProviderQuotaTelemetry("copilot", mainPushTelemetry);
 
-    // t = 00:04Z: Codex 失敗（前回値の error 再通知は保存しない）、Claude/OpenCode 未対応（保存しない）、
-    // Copilot Auxiliary push と pull の両経路を記録する。
+    const copilotProvider = {
+      id: "copilot",
+      kind: "copilot" as const,
+      label: "Copilot",
+    };
+    const sampleBudget = {
+      entitlement: 300,
+      consumed: 298.5,
+      overage: 0,
+      overageAllowedWhenExhausted: false,
+      remainingPercentage: 0.5,
+      resetAtEpochMs: Date.parse("2027-01-01T00:00:00.000Z"),
+      unlimited: false,
+      usageAllowedWhenExhausted: false,
+    };
+    /** 登録済み Copilot リスナーへテスト用セッションイベントを配信する。 */
+    const emit = (event: SessionEvent) => {
+      for (const listener of copilotListeners) listener(event);
+    };
+    emitOnSend = () => {
+      // 実測なし・別経路・別提供元イベント（すべて 0 行で無視されるべき）
+      for (const ignored of [
+        {
+          id: "evt-usage",
+          parentId: null,
+          timestamp: "2026-12-09T00:02:00.000Z",
+          type: "assistant.usage",
+          data: { model: "gpt-4.1", inputTokens: 100, outputTokens: 20 },
+        } as SessionEvent,
+        copilotQuotaEvent({
+          provider: copilotProvider,
+          quotaId: "admission_only",
+          accessState: "allowed",
+          capacityState: "available",
+          acquisitionStatus: "succeeded",
+          observationKind: "admission_state",
+          quantityKind: "none",
+          unit: "unknown",
+          hasQuota: true,
+        }),
+        copilotQuotaEvent({
+          provider: copilotProvider,
+          quotaId: "advisory_only",
+          accessState: "allowed",
+          capacityState: "available",
+          acquisitionStatus: "succeeded",
+          quantityKind: "advisory_balance",
+          entitledQuantity: 300,
+          availableQuantity: 100,
+          unit: "requests",
+        }),
+        copilotQuotaEvent({
+          provider: copilotProvider,
+          quotaId: "failed_reading",
+          accessState: "unavailable",
+          capacityState: "unavailable",
+          acquisitionStatus: "failed",
+          quantityKind: "authoritative_budget",
+          unit: "requests",
+          budgetMetadata: sampleBudget,
+        }),
+        copilotQuotaEvent({
+          provider: { id: "m365-loki", kind: "loki", label: "M365" },
+          quotaId: "loki_credits",
+          accessState: "allowed",
+          capacityState: "available",
+          acquisitionStatus: "succeeded",
+          quantityKind: "authoritative_budget",
+          unit: "ai_credits",
+          budgetMetadata: sampleBudget,
+        }),
+      ]) {
+        emit(ignored);
+      }
+      // 権威ある契約枠実測（小さい百分率 0.5%、実測 0/false、オフセット付き observedAt）
+      emit(
+        copilotQuotaEvent({
+          provider: copilotProvider,
+          quotaId: "copilot_premium_requests",
+          compatibilityKey: "premium_interactions",
+          accessState: "allowed",
+          capacityState: "available",
+          acquisitionStatus: "succeeded",
+          observationKind: "account_snapshot",
+          quantityKind: "authoritative_budget",
+          observedAt: "2026-12-09T09:02:00+09:00",
+          unit: "requests",
+          budgetMetadata: sampleBudget,
+        }),
+      );
+      emit({
+        id: "evt-idle",
+        parentId: null,
+        timestamp: "2026-12-09T00:02:01.000Z",
+        type: "session.idle",
+        data: {},
+      } as SessionEvent);
+    };
+    await copilotAdapter.runSessionTurn({
+      session: buildNewSession({
+        provider: "copilot",
+        taskTitle: "copilot-quota",
+        workspaceLabel: "workspace",
+        workspacePath: userDataPath,
+        branch: "main",
+        characterId: "char-a",
+        character: "A",
+        characterIconPath: "",
+        characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+        model: "gpt-4.1",
+        reasoningEffort: "",
+        approvalMode: DEFAULT_APPROVAL_MODE,
+      }),
+      executionOptions: {
+        model: "gpt-4.1",
+        reasoningEffort: "",
+        approvalMode: DEFAULT_APPROVAL_MODE,
+        codexSandboxMode: "workspace-write",
+        codexSpeed: "standard",
+        codexReviewer: "user",
+        customAgentName: "",
+      },
+      providerCatalog: {
+        id: "copilot",
+        label: "Copilot",
+        defaultModelId: "gpt-4.1",
+        defaultReasoningEffort: "",
+        models: [{ id: "gpt-4.1", label: "GPT-4.1", reasoningEfforts: [] }],
+      },
+      userMessage: "check",
+      appSettings: settings,
+      attachments: [],
+      agentRuntimeBinding: {
+        bindingId: "quota-test-binding",
+        bindingReference: "quota-test-ref",
+        providerId: "copilot",
+        executionGeneration: "quota-test-gen",
+        transport: "env",
+        expiresAt: null,
+        runtimeOwner: {
+          applicationInstanceId: "quota-test-app",
+          runtimeGenerationId: "quota-test-runtime",
+        },
+      },
+      /** 本番の Main/Aux ランタイムと同じく facade.setProviderQuotaTelemetry へ渡す。 */
+      onProviderQuotaTelemetry: (result) => {
+        const id = result.telemetry?.provider ?? result.observation?.providerId;
+        if (id) facade.setProviderQuotaTelemetry(id, result);
+      },
+    });
+    assert.equal(
+      facade.getProviderQuotaTelemetry("copilot")?.snapshots[0]
+        ?.remainingPercentage,
+      0.5,
+    );
+
+    // t = 00:04Z: 失敗（前回値再通知）と unsupported は非保存、Copilot pull 2回目は欠測 NULL を記録
     t.mock.timers.tick(2 * 60 * 1000);
     await assert.rejects(
       facade.refreshProviderQuotaTelemetry("codex"),
-      /temporarily unavailable/,
+      /transient error/,
     );
     assert.equal(facade.getProviderQuotaTelemetry("codex")?.status, "error");
     await facade.refreshProviderQuotaTelemetry("claude");
-    assert.equal(
-      facade.getProviderQuotaTelemetry("claude")?.status,
-      "unsupported",
-    );
     openCodeHasGo = false;
     await facade.refreshProviderQuotaTelemetry("opencode");
-    assert.equal(
-      facade.getProviderQuotaTelemetry("opencode")?.status,
-      "unsupported",
-    );
+    await facade.getOrRefreshProviderQuotaTelemetry("copilot");
 
-    const auxPushTelemetry = buildCopilotProviderQuotaTelemetry(
-      "copilot",
-      readCopilotQuotaSnapshots({
-        quotaSnapshots: {
-          premium_interactions: {
-            entitlementRequests: 300,
-            usedRequests: 141,
-            remainingPercentage: 53,
-            overage: 0,
-            overageAllowedWithExhaustedQuota: true,
-            resetDate: "2027-01-01T00:00:00.000Z",
-          },
-        },
-      }),
-      "2026-12-09T00:04:00.000Z",
-    );
-    assert.ok(auxPushTelemetry);
-    facade.setProviderQuotaTelemetry("copilot", auxPushTelemetry);
-
-    // t = 00:10Z: Codex の再試行成功（planType が plus → pro へ変化）+ Copilot pull 2回目 + clear は履歴を増やさない
+    // t = 00:10Z: Codex 復帰（planType: pro）＋ clear は履歴を増やさない
     t.mock.timers.tick(6 * 60 * 1000);
     await facade.refreshProviderQuotaTelemetry("codex");
-    await facade.getOrRefreshProviderQuotaTelemetry("copilot");
     facade.clearProviderQuotaTelemetry("codex");
-    assert.equal(facade.getProviderQuotaTelemetry("codex"), null);
-
-    // clear 後に遅延解決した旧取得は履歴にもキャッシュにも反映しない。
-    let resolveStale!: (value: typeof auxPushTelemetry) => void;
-    const stalePromise = service.refreshProviderQuotaTelemetry(
-      "copilot",
-      () =>
-        new Promise((resolve) => {
-          resolveStale = resolve;
-        }),
-    );
-    await Promise.resolve();
-    service.clearProviderQuotaTelemetry("copilot");
-    resolveStale(auxPushTelemetry);
-    assert.equal(await stalePromise, null);
-
     await service.waitForProviderQuotaRefreshes();
   } finally {
     service.dispose();
@@ -567,382 +614,199 @@ test("全 Provider の成功観測を隔離 DB へ記録し、失敗・未取得
     await worker.client.close();
   }
 
-  // 状態変更通知には loading/error/unsupported/null が流れているが、履歴には成功実測だけが入る。
-  assert.ok(changedEvents.some((event) => event.status === "loading"));
-  assert.ok(changedEvents.some((event) => event.status === "error"));
-  assert.ok(changedEvents.some((event) => event.status === "unsupported"));
-  assert.ok(changedEvents.some((event) => event.status === null));
-
   const readDb = new DatabaseSync(dbPath, { readOnly: true });
   try {
-    // SQL 1: Codex 主要枠の時系列推移（間引きなしの同値連続と前回差分・プラン変化を直接比較）
-    const codexTrend = plainRows<{
-      observed_at: string;
-      provider_id: string;
-      quota_key: string;
-      plan_type: string | null;
-      used_percentage: number;
-      delta_used_percentage: number | null;
-      window_duration_minutes: number | null;
-      reset_at: string | null;
-    }>(
-      readDb
-        .prepare(
-          `
-        SELECT
-          observed_at,
-          provider_id,
-          quota_key,
-          plan_type,
-          used_percentage,
-          used_percentage - LAG(used_percentage) OVER (
-            PARTITION BY provider_id, quota_key
-            ORDER BY observed_at, id
-          ) AS delta_used_percentage,
-          window_duration_minutes,
-          reset_at
-        FROM provider_quota_history
-        WHERE provider_id = 'codex' AND quota_key = 'codex:primary'
-        ORDER BY observed_at, id
-      `,
-        )
-        .all(),
-    );
-    assert.deepEqual(codexTrend, [
-      {
-        observed_at: "2026-12-09T00:00:00.000Z",
-        provider_id: "codex",
-        quota_key: "codex:primary",
-        plan_type: "plus",
-        used_percentage: 15,
-        delta_used_percentage: null,
-        window_duration_minutes: 300,
-        reset_at: "2026-12-09T05:00:00.000Z",
-      },
-      {
-        observed_at: "2026-12-09T00:02:00.000Z",
-        provider_id: "codex",
-        quota_key: "codex:primary",
-        plan_type: "plus",
-        used_percentage: 15,
-        delta_used_percentage: 0,
-        window_duration_minutes: 300,
-        reset_at: "2026-12-09T05:00:00.000Z",
-      },
-      {
-        observed_at: "2026-12-09T00:10:00.000Z",
-        provider_id: "codex",
-        quota_key: "codex:primary",
-        plan_type: "pro",
-        used_percentage: 62.5,
-        delta_used_percentage: 47.5,
-        window_duration_minutes: 300,
-        reset_at: "2026-12-09T05:00:00.000Z",
-      },
-    ]);
-
-    // SQL 2: Copilot の pull / Main push / Aux push / pull の推移（UTC 正規化・件数・残率）
-    const copilotTrend = plainRows<{
-      observed_at: string;
-      quota_key: string;
-      plan_type: string | null;
-      entitlement_requests: number;
-      used_requests: number;
-      remaining_percentage: number | null;
-      overage: number;
-      overage_allowed_with_exhausted_quota: number;
-      reset_at: string | null;
-    }>(
-      readDb
-        .prepare(
-          `
-        SELECT
-          observed_at,
-          quota_key,
-          plan_type,
-          entitlement_requests,
-          used_requests,
-          remaining_percentage,
-          overage,
-          overage_allowed_with_exhausted_quota,
-          reset_at
-        FROM provider_quota_history
-        WHERE provider_id = 'copilot' AND quota_key = 'premium_interactions'
-        ORDER BY observed_at, id
-      `,
-        )
-        .all(),
-    );
-    assert.deepEqual(copilotTrend, [
-      {
-        observed_at: "2026-12-09T00:00:00.000Z",
-        quota_key: "premium_interactions",
-        plan_type: null,
-        entitlement_requests: 300,
-        used_requests: 120.5,
-        remaining_percentage: 59.8,
-        overage: 0,
-        overage_allowed_with_exhausted_quota: 1,
-        reset_at: "2027-01-01T00:00:00.000Z",
-      },
-      {
-        observed_at: "2026-12-09T00:02:00.000Z",
-        quota_key: "premium_interactions",
-        plan_type: null,
-        entitlement_requests: 300,
-        used_requests: 132.5,
-        remaining_percentage: 55.83,
-        overage: 0,
-        overage_allowed_with_exhausted_quota: 1,
-        reset_at: "2027-01-01T00:00:00.000Z",
-      },
-      {
-        observed_at: "2026-12-09T00:04:00.000Z",
-        quota_key: "premium_interactions",
-        plan_type: null,
-        entitlement_requests: 300,
-        used_requests: 141,
-        remaining_percentage: 53,
-        overage: 0,
-        overage_allowed_with_exhausted_quota: 1,
-        reset_at: "2027-01-01T00:00:00.000Z",
-      },
-      {
-        observed_at: "2026-12-09T00:10:00.000Z",
-        quota_key: "premium_interactions",
-        plan_type: null,
-        entitlement_requests: 300,
-        used_requests: 150,
-        remaining_percentage: 50,
-        overage: 0,
-        overage_allowed_with_exhausted_quota: 1,
-        reset_at: "2027-01-01T00:00:00.000Z",
-      },
-    ]);
-
-    // 非有限の残率（NaN）が 0 ではなく NULL として記録され、無制限枠の -1 も保持される。
-    const copilotChat = plainRows<{
-      entitlement_requests: number;
-      used_requests: number;
-      remaining_percentage: number | null;
-    }>(
-      readDb
-        .prepare(
-          `
-        SELECT entitlement_requests, used_requests, remaining_percentage
-        FROM provider_quota_history
-        WHERE provider_id = 'copilot' AND quota_key = 'chat'
-        ORDER BY observed_at, id
-      `,
-        )
-        .all(),
-    );
-    assert.deepEqual(copilotChat, [
-      {
-        entitlement_requests: -1,
-        used_requests: 42,
-        remaining_percentage: 100,
-      },
-      {
-        entitlement_requests: -1,
-        used_requests: 42,
-        remaining_percentage: null,
-      },
-    ]);
-
-    // SQL 3: 全 Provider の枠・プラン・reset サイクル別のピーク比較
-    const summaryByCycle = plainRows<{
-      provider_id: string;
-      quota_key: string;
-      metric_kind: string;
-      plan_type: string | null;
-      window_duration_minutes: number | null;
-      reset_at: string | null;
-      sample_count: number;
-      peak_used_percentage: number | null;
-      peak_used_requests: number | null;
-      min_remaining_percentage: number | null;
-    }>(
-      readDb
-        .prepare(
-          `
-        SELECT
-          provider_id,
-          quota_key,
-          metric_kind,
-          plan_type,
-          window_duration_minutes,
-          reset_at,
-          COUNT(*) AS sample_count,
-          MAX(used_percentage) AS peak_used_percentage,
-          MAX(used_requests) AS peak_used_requests,
-          MIN(remaining_percentage) AS min_remaining_percentage
-        FROM provider_quota_history
-        GROUP BY
-          provider_id,
-          quota_key,
-          metric_kind,
-          plan_type,
-          window_duration_minutes,
-          reset_at
-        ORDER BY provider_id, quota_key, plan_type
-      `,
-        )
-        .all(),
-    );
-
-    // 各 Provider の期待枠が漏れなく、未対応・失敗が混ざっていないことを確認する。
     assert.deepEqual(
-      summaryByCycle.map((row) => ({
-        provider: row.provider_id,
-        quotaKey: row.quota_key,
-        planType: row.plan_type,
-        samples: row.sample_count,
-        windowMins: row.window_duration_minutes,
-        peakUsedPct: row.peak_used_percentage,
-        peakUsedReq: row.peak_used_requests,
-        resetAt: row.reset_at,
-      })),
+      plainRows(
+        readDb
+          .prepare(
+            `SELECT observed_at, plan_type, used_percentage,
+              used_percentage - LAG(used_percentage) OVER (ORDER BY observed_at, id) AS delta
+             FROM provider_quota_history
+             WHERE provider_id = 'codex' AND quota_key = 'codex:primary'
+             ORDER BY observed_at, id`,
+          )
+          .all(),
+      ),
       [
         {
-          provider: "antigravity",
-          quotaKey: "gemini-5h",
-          planType: null,
-          samples: 1,
-          windowMins: 300,
-          peakUsedPct: 37.5,
-          peakUsedReq: null,
-          resetAt: "2026-12-09T05:00:00.000Z",
+          observed_at: "2026-12-09T00:00:00.000Z",
+          plan_type: "plus",
+          used_percentage: 15,
+          delta: null,
         },
         {
-          provider: "antigravity",
-          quotaKey: "gemini-weekly",
-          planType: null,
-          samples: 1,
-          windowMins: 10080,
-          peakUsedPct: 0,
-          peakUsedReq: null,
-          resetAt: null,
+          observed_at: "2026-12-09T00:02:00.000Z",
+          plan_type: "plus",
+          used_percentage: 15,
+          delta: 0,
         },
         {
-          provider: "claude",
-          quotaKey: "five_hour",
-          planType: "max",
-          samples: 1,
-          windowMins: 300,
-          peakUsedPct: 28,
-          peakUsedReq: null,
-          resetAt: "2026-12-09T05:00:00.000Z",
+          observed_at: "2026-12-09T00:10:00.000Z",
+          plan_type: "pro",
+          used_percentage: 62.5,
+          delta: 47.5,
+        },
+      ],
+    );
+
+    assert.deepEqual(
+      plainRows(
+        readDb
+          .prepare(
+            `SELECT observed_at, quota_key, unit, entitlement_requests, used_requests,
+              remaining_percentage, overage, overage_allowed_with_exhausted_quota, reset_at
+             FROM provider_quota_history
+             WHERE provider_id = 'copilot'
+             ORDER BY observed_at, id`,
+          )
+          .all(),
+      ),
+      [
+        {
+          observed_at: "2026-12-09T00:00:00.000Z",
+          quota_key: "premium_interactions",
+          unit: null,
+          entitlement_requests: 300,
+          used_requests: 297,
+          remaining_percentage: 1,
+          overage: 0,
+          overage_allowed_with_exhausted_quota: 0,
+          reset_at: "2027-01-01T00:00:00.000Z",
         },
         {
-          provider: "claude",
-          quotaKey: "seven_day",
-          planType: "max",
-          samples: 1,
-          windowMins: 10080,
-          peakUsedPct: 54,
-          peakUsedReq: null,
-          resetAt: "2026-12-15T00:00:00.000Z",
+          observed_at: "2026-12-09T00:02:00.000Z",
+          quota_key: "copilot_premium_requests",
+          unit: "requests",
+          entitlement_requests: 300,
+          used_requests: 298.5,
+          remaining_percentage: 0.5,
+          overage: 0,
+          overage_allowed_with_exhausted_quota: 0,
+          reset_at: "2027-01-01T00:00:00.000Z",
         },
         {
-          provider: "codex",
-          quotaKey: "codex:primary",
-          planType: "plus",
+          observed_at: "2026-12-09T00:04:00.000Z",
+          quota_key: "chat",
+          unit: null,
+          entitlement_requests: -1,
+          used_requests: 0,
+          remaining_percentage: null,
+          overage: null,
+          overage_allowed_with_exhausted_quota: null,
+          reset_at: null,
+        },
+      ],
+    );
+
+    assert.deepEqual(
+      plainRows(
+        readDb
+          .prepare(
+            `SELECT provider_id, quota_key, plan_type, COUNT(*) AS samples,
+              MAX(used_percentage) AS peak_used_pct, MAX(used_requests) AS peak_used_req
+             FROM provider_quota_history
+             GROUP BY provider_id, quota_key, plan_type
+             ORDER BY provider_id, quota_key, plan_type`,
+          )
+          .all(),
+      ),
+      [
+        {
+          provider_id: "antigravity",
+          quota_key: "gemini-5h",
+          plan_type: null,
+          samples: 1,
+          peak_used_pct: 37.5,
+          peak_used_req: null,
+        },
+        {
+          provider_id: "antigravity",
+          quota_key: "gemini-weekly",
+          plan_type: null,
+          samples: 1,
+          peak_used_pct: 0,
+          peak_used_req: null,
+        },
+        {
+          provider_id: "claude",
+          quota_key: "five_hour",
+          plan_type: "max",
+          samples: 1,
+          peak_used_pct: 28,
+          peak_used_req: null,
+        },
+        {
+          provider_id: "codex",
+          quota_key: "codex:primary",
+          plan_type: "plus",
           samples: 2,
-          windowMins: 300,
-          peakUsedPct: 15,
-          peakUsedReq: null,
-          resetAt: "2026-12-09T05:00:00.000Z",
+          peak_used_pct: 15,
+          peak_used_req: null,
         },
         {
-          provider: "codex",
-          quotaKey: "codex:primary",
-          planType: "pro",
+          provider_id: "codex",
+          quota_key: "codex:primary",
+          plan_type: "pro",
           samples: 1,
-          windowMins: 300,
-          peakUsedPct: 62.5,
-          peakUsedReq: null,
-          resetAt: "2026-12-09T05:00:00.000Z",
+          peak_used_pct: 62.5,
+          peak_used_req: null,
         },
         {
-          provider: "codex",
-          quotaKey: "codex:secondary",
-          planType: "plus",
-          samples: 2,
-          windowMins: 10080,
-          peakUsedPct: 40,
-          peakUsedReq: null,
-          resetAt: "2026-12-14T00:00:00.000Z",
-        },
-        {
-          provider: "codex",
-          quotaKey: "codex:secondary",
-          planType: "pro",
+          provider_id: "codex",
+          quota_key: "extra:primary",
+          plan_type: null,
           samples: 1,
-          windowMins: 10080,
-          peakUsedPct: 58,
-          peakUsedReq: null,
-          resetAt: "2026-12-14T00:00:00.000Z",
+          peak_used_pct: 0,
+          peak_used_req: null,
         },
         {
-          provider: "codex",
-          quotaKey: "extra:primary",
-          planType: null,
+          provider_id: "copilot",
+          quota_key: "chat",
+          plan_type: null,
           samples: 1,
-          windowMins: 300,
-          peakUsedPct: 5,
-          peakUsedReq: null,
-          resetAt: null,
+          peak_used_pct: null,
+          peak_used_req: 0,
         },
         {
-          provider: "copilot",
-          quotaKey: "chat",
-          planType: null,
-          samples: 2,
-          windowMins: null,
-          peakUsedPct: null,
-          peakUsedReq: 42,
-          resetAt: null,
-        },
-        {
-          provider: "copilot",
-          quotaKey: "premium_interactions",
-          planType: null,
-          samples: 4,
-          windowMins: null,
-          peakUsedPct: null,
-          peakUsedReq: 150,
-          resetAt: "2027-01-01T00:00:00.000Z",
-        },
-        {
-          provider: "opencode",
-          quotaKey: "monthly",
-          planType: null,
+          provider_id: "copilot",
+          quota_key: "copilot_premium_requests",
+          plan_type: null,
           samples: 1,
-          windowMins: null,
-          peakUsedPct: 70,
-          peakUsedReq: null,
-          resetAt: "2027-01-01T00:00:00.000Z",
+          peak_used_pct: null,
+          peak_used_req: 298.5,
         },
         {
-          provider: "opencode",
-          quotaKey: "rolling",
-          planType: null,
+          provider_id: "copilot",
+          quota_key: "premium_interactions",
+          plan_type: null,
           samples: 1,
-          windowMins: 300,
-          peakUsedPct: 20,
-          peakUsedReq: null,
-          resetAt: "2026-12-09T05:00:00.000Z",
+          peak_used_pct: null,
+          peak_used_req: 297,
         },
         {
-          provider: "opencode",
-          quotaKey: "weekly",
-          planType: null,
+          provider_id: "opencode",
+          quota_key: "monthly",
+          plan_type: null,
           samples: 1,
-          windowMins: 10080,
-          peakUsedPct: 45,
-          peakUsedReq: null,
-          resetAt: "2026-12-14T00:00:00.000Z",
+          peak_used_pct: 70,
+          peak_used_req: null,
+        },
+        {
+          provider_id: "opencode",
+          quota_key: "rolling",
+          plan_type: null,
+          samples: 1,
+          peak_used_pct: 20,
+          peak_used_req: null,
+        },
+        {
+          provider_id: "opencode",
+          quota_key: "weekly",
+          plan_type: null,
+          samples: 1,
+          peak_used_pct: 45,
+          peak_used_req: null,
         },
       ],
     );

@@ -63,7 +63,7 @@ import {
   ProviderProgressMap,
 } from "../provider-progress.js";
 import { projectClaudeQuotaObservation } from "./claude-quota-telemetry.js";
-import type { ProviderQuotaObservationResult } from "../../provider-usage/provider-quota-history-store.js";
+import type { ProviderQuotaObservationResult } from "../../provider-usage/provider-quota-observation.js";
 import type { ListProviderModelsInput } from "../provider-runtime.js";
 import type { ModelCatalogProvider } from "../../../src-shared/settings/model-catalog.js";
 
@@ -557,7 +557,7 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
   }
 
   /** プロンプトを送らず Claude の利用枠と subscription_type を取得し、成功・中断・エラーのいずれでも起動した子の終了を確認する。 */
-  async getProviderQuotaObservation(
+  async getProviderQuotaTelemetry(
     input: GetProviderQuotaTelemetryInput,
   ): Promise<ProviderQuotaObservationResult | null> {
     const controller = new AbortController();
@@ -642,11 +642,6 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
         if (childExited) await childExited;
       }
     }
-  }
-
-  /** プロンプトを送らず Claude の利用枠を取得し、公開投影だけを返す。 */
-  async getProviderQuotaTelemetry(input: GetProviderQuotaTelemetryInput) {
-    return (await this.getProviderQuotaObservation(input))?.telemetry ?? null;
   }
   /** 再利用するプロセスを保持していないため、特定 Session の無効化では追加の停止処理を行わない。 */
   async invalidateSessionThread(): Promise<void> {

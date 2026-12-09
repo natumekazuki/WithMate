@@ -9,8 +9,8 @@ import {
   type ProviderAppSettings,
 } from "../../src-shared/settings/provider-settings-state.js";
 import type { ProviderCodingAdapter } from "../providers/provider-runtime.js";
-import { fetchProviderQuotaObservation } from "../providers/provider-support.js";
-import type { ProviderQuotaObservationResult } from "../provider-usage/provider-quota-history-store.js";
+import { fetchProviderQuotaTelemetry } from "../providers/provider-support.js";
+import type { ProviderQuotaObservationResult } from "../provider-usage/provider-quota-observation.js";
 import {
   SessionObservabilityService,
   PROVIDER_QUOTA_REFRESH_INTERVAL_MS,
@@ -65,7 +65,7 @@ export class MainObservabilityFacade {
     providerId: string,
     signal: AbortSignal,
   ): Promise<ProviderQuotaObservationResult | null> {
-    return fetchProviderQuotaObservation({
+    return fetchProviderQuotaTelemetry({
       providerId,
       signal,
       /** 要求時点のアプリ設定を取得処理に渡す。 */
@@ -86,12 +86,12 @@ export class MainObservabilityFacade {
   /** 無効と分かっている Provider への書き込みを無視し、それ以外の利用枠を更新する。 */
   setProviderQuotaTelemetry(
     providerId: string,
-    telemetry: ProviderQuotaTelemetry | null,
+    result: ProviderQuotaObservationResult | null,
   ): void {
     if (this.quotaSettings.get(providerId)?.enabled === false) return;
     this.deps
       .getSessionObservabilityService()
-      .setProviderQuotaTelemetry(providerId, telemetry);
+      .setProviderQuotaTelemetry(providerId, result);
   }
 
   /** 指定された Provider の利用枠を観測サービスから消去する。 */

@@ -3,9 +3,10 @@ import type {
   ProviderRateLimitWindow,
 } from "../../../src-shared/session/runtime-state.js";
 import {
-  buildProviderQuotaObservation,
+  buildRateLimitObservationResult,
+  normalizeOptionalText,
   type ProviderQuotaObservationResult,
-} from "../../provider-usage/provider-quota-history-store.js";
+} from "../../provider-usage/provider-quota-observation.js";
 
 /** Codex の利用枠フィールドを参照する前に、応答や入れ子の値が配列ではないオブジェクトか確認する。 */
 function record(value: unknown): Record<string, unknown> {
@@ -36,15 +37,12 @@ export function projectCodexQuotaObservation(
       typeof id !== "string" ||
       !id.trim() ||
       (bucket.limitId != null && bucket.limitId !== id) ||
-      (bucket.limitName != null && typeof bucket.limitName !== "string") ||
-      (bucket.planType != null && typeof bucket.planType !== "string")
+      (bucket.limitName != null && typeof bucket.limitName !== "string")
     ) {
       throw new Error("Invalid Codex rate limits response");
     }
-    const planType =
-      typeof bucket.planType === "string" && bucket.planType.trim().length > 0
-        ? bucket.planType.trim()
-        : null;
+    // 履歴専用の planType は不明な型や空文字でも実測 quota 自体を落とさず null にする。
+    const planType = normalizeOptionalText(bucket.planType);
     for (const name of ["primary", "secondary"] as const) {
       if (bucket[name] == null) continue;
       const window = record(bucket[name]);
@@ -89,13 +87,10 @@ export function projectCodexQuotaObservation(
     rateLimits,
     status: "ready",
   };
-  return {
-    telemetry,
-    observation: buildProviderQuotaObservation(telemetry, {
-      providerId: provider,
-      planTypesByQuotaKey,
-    }),
-  };
+  return buildRateLimitObservationResult(telemetry, {
+    providerId: provider,
+    planTypesByQuotaKey,
+  });
 }
 
 /** ID 別の利用枠を優先し、なければ単一枠を使う。期間・リセット日時が欠けた場合は推定せず、異常な値は拒否する。 */
@@ -103,5 +98,5 @@ export function projectCodexQuotaTelemetry(
   value: unknown,
   provider: string,
 ): ProviderQuotaTelemetry {
-  return projectCodexQuotaObservation(value, provider).telemetry;
+  return projectCodexQuotaObservation(value, provider).telemetry!;
 }

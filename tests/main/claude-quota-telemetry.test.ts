@@ -107,17 +107,10 @@ it("distinguishes unsupported Claude accounts from malformed available limits", 
       projectClaudeQuotaTelemetry({ rate_limits_available: true, rate_limits }),
     );
   }
-  assert.throws(() =>
-    projectClaudeQuotaObservation({
-      rate_limits_available: true,
-      subscription_type: 123,
-      rate_limits: { five_hour: { utilization: 10, resets_at: null } },
-    }),
-  );
 });
 
-/** Claude の usage 応答に含まれる subscription_type を履歴観測へ保ちつつ、公開投影へ漏らさないことを確かめる。 */
-it("preserves Claude subscription_type in history observation without changing public telemetry", () => {
+/** Claude の subscription_type を履歴観測へ抽出し、不明な型でも実測 quota を落とさず null にする。 */
+it("preserves Claude subscription_type in history observation without dropping quota on unknown plan types", () => {
   const withPlan = projectClaudeQuotaObservation({
     subscription_type: "max",
     rate_limits_available: true,
@@ -144,12 +137,13 @@ it("preserves Claude subscription_type in history observation without changing p
     ],
   );
 
-  const withoutPlan = projectClaudeQuotaObservation({
-    subscription_type: null,
+  const unknownPlan = projectClaudeQuotaObservation({
+    subscription_type: { tier: "unknown" },
     rate_limits_available: true,
     rate_limits: {
       five_hour: { utilization: 5, resets_at: null },
     },
   });
-  assert.equal(withoutPlan?.observation?.entries[0]?.planType, null);
+  assert.equal(unknownPlan?.telemetry?.rateLimits?.[0]?.usedPercentage, 5);
+  assert.equal(unknownPlan?.observation?.entries[0]?.planType, null);
 });

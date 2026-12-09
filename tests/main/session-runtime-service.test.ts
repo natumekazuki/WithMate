@@ -6804,7 +6804,7 @@ describe("SessionRuntimeService", () => {
         return { action: "cancel" } as const;
       },
       /** アダプターが返した利用枠を外部ストアへは書かない。 */
-      setProviderQuotaTelemetry(_telemetry: ProviderQuotaTelemetry) {},
+      setProviderQuotaTelemetry() {},
       /** 正常経路の主なアサーションはコンテキスト計測を必要としない。 */
       setSessionContextTelemetry(_telemetry: SessionContextTelemetry) {},
       /** 正常完了を実プロバイダーのスレッド破棄へ波及させない。 */

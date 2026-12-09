@@ -3,9 +3,10 @@ import type {
   ProviderRateLimitWindow,
 } from "../../../src-shared/session/runtime-state.js";
 import {
-  buildProviderQuotaObservation,
+  buildRateLimitObservationResult,
+  normalizeOptionalText,
   type ProviderQuotaObservationResult,
-} from "../../provider-usage/provider-quota-history-store.js";
+} from "../../provider-usage/provider-quota-observation.js";
 
 const WINDOWS = [
   ["five_hour", "5 hours", 300],
@@ -30,17 +31,8 @@ export function projectClaudeQuotaObservation(
   if (response.rate_limits_available === false) return null;
   if (response.rate_limits_available !== true)
     throw new Error("Invalid Claude quota availability");
-  if (
-    response.subscription_type != null &&
-    typeof response.subscription_type !== "string"
-  ) {
-    throw new Error("Invalid Claude subscription type");
-  }
-  const planType =
-    typeof response.subscription_type === "string" &&
-    response.subscription_type.trim().length > 0
-      ? response.subscription_type.trim()
-      : null;
+  // 履歴専用の subscription_type は不明な型や空文字でも実測 quota 自体を落とさず null にする。
+  const planType = normalizeOptionalText(response.subscription_type);
   const limits = record(response.rate_limits);
   const rateLimits: ProviderRateLimitWindow[] = [];
   /** 欠測の枠は省き、有効な使用率と任意のリセット日時を重複のないキーで登録する。 */
@@ -106,13 +98,10 @@ export function projectClaudeQuotaObservation(
     rateLimits,
     status: "ready",
   };
-  return {
-    telemetry,
-    observation: buildProviderQuotaObservation(telemetry, {
-      providerId: "claude",
-      planType,
-    }),
-  };
+  return buildRateLimitObservationResult(telemetry, {
+    providerId: "claude",
+    planType,
+  });
 }
 
 /** プランとモデルの利用枠を投影する。利用不可と明示された場合だけ null を返し、取得可能とされた応答の不備は例外にする。 */

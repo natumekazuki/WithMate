@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { SessionObservabilityService } from "../../src-electron/session/session-observability-service.js";
+import type { ProviderQuotaObservationResult } from "../../src-electron/provider-usage/provider-quota-observation.js";
 import type {
   LiveSessionRunState,
   ProviderQuotaTelemetry,
@@ -26,6 +27,13 @@ function quota(provider = "codex", usedPercentage = 0): ProviderQuotaTelemetry {
   };
 }
 
+/** テスト用の公開テレメトリーを単一の成功観測結果へ包む。 */
+function quotaResult(
+  telemetry: ProviderQuotaTelemetry,
+): ProviderQuotaObservationResult {
+  return { telemetry, observation: null };
+}
+
 // @test-value v2
 // kind = "contract"
 // claim = "clear後の旧account応答は再通知されず、新しい取得の重複抑止を解除しない"
@@ -41,8 +49,8 @@ function quota(provider = "codex", usedPercentage = 0): ProviderQuotaTelemetry {
 /** clearで進行中の取得を中断し、遅れて届く旧応答が通知や新世代の重複排除を乱さないことを確認する。 */
 test("quota clearは旧応答を破棄し新世代のdedupeを守る", async () => {
   const { service, events } = createService();
-  let finishOld!: (value: ProviderQuotaTelemetry) => void;
-  let finishNew!: (value: ProviderQuotaTelemetry) => void;
+  let finishOld!: (value: ProviderQuotaObservationResult) => void;
+  let finishNew!: (value: ProviderQuotaObservationResult) => void;
   let oldSignal: AbortSignal | undefined;
   const old = service.refreshProviderQuotaTelemetry("codex", (signal) => {
     oldSignal = signal;
@@ -64,17 +72,17 @@ test("quota clearは旧応答を破棄し新世代のdedupeを守る", async () 
   await flushQuotaTasks();
   const newLoading = service.getProviderQuotaTelemetry("codex");
   const eventCount = events.length;
-  finishOld(quota("codex", 90));
+  finishOld(quotaResult(quota("codex", 90)));
   assert.equal(await old, null);
   assert.equal(events.length, eventCount);
   assert.equal(service.getProviderQuotaTelemetry("codex"), newLoading);
   let extraCalls = 0;
   const duplicate = service.refreshProviderQuotaTelemetry("codex", async () => {
     extraCalls++;
-    return quota();
+    return quotaResult(quota());
   });
   const expected = quota("codex", 10);
-  finishNew(expected);
+  finishNew(quotaResult(expected));
   assert.deepEqual(await Promise.all([next, duplicate]), [expected, expected]);
   assert.equal(extraCalls, 0);
   assert.deepEqual(service.getProviderQuotaTelemetry("codex"), expected);
@@ -99,9 +107,8 @@ test("quotaは失敗時も最終成功値を保持し再取得を抑制する", 
   const { service } = createService();
   assert.equal(service.getProviderQuotaTelemetry("codex"), null);
   const expected = quota();
-  const ready = service.refreshProviderQuotaTelemetry(
-    "codex",
-    async () => expected,
+  const ready = service.refreshProviderQuotaTelemetry("codex", async () =>
+    quotaResult(expected),
   );
   assert.equal(service.getProviderQuotaTelemetry("codex")?.status, "loading");
   await ready;
@@ -123,7 +130,7 @@ test("quotaは失敗時も最終成功値を保持し再取得を抑制する", 
   /** 抑制期間を越えたときだけ増える取得回数と、新しい使用率を用意する。 */
   const retry = async () => {
     retries++;
-    return quota("codex", 12);
+    return quotaResult(quota("codex", 12));
   };
   await service.refreshProviderQuotaTelemetry("codex", retry);
   assert.equal(retries, 0);
@@ -164,7 +171,7 @@ test("quota pollingとturn後の予約はclearAllとdisposeで停止する", asy
   /** タイマーから実際に取得が起きた回数を記録する。 */
   const refresh = async () => {
     calls++;
-    return quota();
+    return quotaResult(quota());
   };
   service.startProviderQuotaPolling("codex", 300000, refresh);
   assert.equal(calls, 0);
@@ -193,7 +200,7 @@ test("quota pollingとturn後の予約はclearAllとdisposeで停止する", asy
   await flushQuotaTasks();
   assert.equal(calls, 3);
   let signal: AbortSignal | undefined;
-  let finish!: (value: ProviderQuotaTelemetry) => void;
+  let finish!: (value: ProviderQuotaObservationResult) => void;
   const pending = service.refreshProviderQuotaTelemetry("codex", (input) => {
     signal = input;
     return new Promise((resolve) => {
@@ -206,7 +213,7 @@ test("quota pollingとturn後の予約はclearAllとdisposeで停止する", asy
   service.dispose();
   assert.equal(signal?.aborted, true);
   const count = events.length;
-  finish(quota());
+  finish(quotaResult(quota()));
   assert.equal(await pending, null);
   await service.waitForProviderQuotaRefreshes();
   t.mock.timers.tick(600000);
@@ -241,7 +248,7 @@ test("quota成功後の取得はprovider別の固定期限に集約する", asyn
   /** 実際に取得したproviderと相対時刻を記録し、Claudeだけは未対応応答を返す。 */
   const refresh = (provider: string) => async () => {
     calls.push([provider, Date.now() - 1000]);
-    return provider === "claude" ? null : quota(provider);
+    return provider === "claude" ? null : quotaResult(quota(provider));
   };
   const codexRefresh = refresh("codex");
   const claudeRefresh = refresh("claude");
@@ -348,7 +355,7 @@ test("quota clearは成功後の抑制と予約を破棄する", async (t) => {
   /** 呼び出し回数の変化を取得結果の使用率からも読み取れるようにする。 */
   const refresh = async () => {
     calls++;
-    return quota("codex", calls);
+    return quotaResult(quota("codex", calls));
   };
   await service.refreshProviderQuotaTelemetry("codex", refresh);
   service.scheduleProviderQuotaTelemetryRefresh("codex", [3000], refresh);
@@ -427,7 +434,7 @@ test("SessionObservabilityService は live run / telemetry を保持して通知
   };
 
   service.setLiveSessionRun("s-1", liveRun);
-  service.setProviderQuotaTelemetry("copilot", quota);
+  service.setProviderQuotaTelemetry("copilot", quotaResult(quota));
   service.setSessionContextTelemetry("s-1", context);
 
   const otherLiveRun = { ...liveRun, sessionId: "s-2", threadId: "thread-2" };
@@ -439,7 +446,7 @@ test("SessionObservabilityService は live run / telemetry を保持して通知
     currentTokens: 240,
   };
   service.setLiveSessionRun("s-2", otherLiveRun);
-  service.setProviderQuotaTelemetry("codex", otherQuota);
+  service.setProviderQuotaTelemetry("codex", quotaResult(otherQuota));
   service.setSessionContextTelemetry("s-2", otherContext);
 
   assert.equal(service.getLiveSessionRun("s-1")?.threadId, "thread-1");
@@ -471,14 +478,14 @@ test("SessionObservabilityService は provider quota refresh を dedupe して c
   let refreshCount = 0;
 
   /** 並行要求が合流できる非同期の取得を用意し、実行回数を記録する。 */
-  const refresh = async (): Promise<ProviderQuotaTelemetry> => {
+  const refresh = async (): Promise<ProviderQuotaObservationResult> => {
     refreshCount += 1;
     await Promise.resolve();
-    return {
+    return quotaResult({
       provider: "copilot",
       updatedAt: new Date().toISOString(),
       snapshots: [],
-    };
+    });
   };
 
   const [first, second] = await Promise.all([

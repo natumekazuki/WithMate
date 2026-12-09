@@ -94,7 +94,6 @@ it("Codex quotaの不正な応答と数値を拒否する", () => {
     { rateLimits: { primary: { usedPercent: 20, windowDurationMins: 0 } } },
     { rateLimits: { primary: { usedPercent: 20, resetsAt: Infinity } } },
     { rateLimitsByLimitId: { codex: { limitId: "other", primary: null } } },
-    { rateLimits: { primary: { usedPercent: 20 }, planType: 123 } },
   ])
     assert.throws(
       () => projectCodexQuotaTelemetry(response, "codex"),
@@ -102,8 +101,8 @@ it("Codex quotaの不正な応答と数値を拒否する", () => {
     );
 });
 
-/** Codex の bucket 単位の planType を履歴観測へ抽出しつつ、既存の公開スキーマを壊さないことを確かめる。 */
-it("Codex quota は bucket ごとの planType を履歴観測へ保ち公開投影へ漏らさない", () => {
+/** Codex の bucket 単位の planType を履歴観測へ抽出し、未知の型でも実測 quota を落とさず null にする。 */
+it("Codex quota は bucket ごとの planType を履歴観測へ保ち、不明な型でも実測を落とさず公開投影へ漏らさない", () => {
   const result = projectCodexQuotaObservation(
     {
       rateLimitsByLimitId: {
@@ -123,7 +122,7 @@ it("Codex quota は bucket ごとの planType を履歴観測へ保ち公開投�
         },
         extra: {
           limitId: "extra",
-          planType: null,
+          planType: { unexpected: true },
           primary: { usedPercent: 10, windowDurationMins: 300 },
         },
       },
