@@ -1,7 +1,9 @@
 import { useEffect, useRef } from "react";
 
+import type { AuxiliaryCreationResult } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import { useDialogA11y } from "../ui/a11y.js";
 import {
+  LaunchDialogError,
   LaunchDialogFooter,
   LaunchDialogShell,
 } from "../launch/launch-dialog-shell.js";
@@ -9,10 +11,7 @@ import {
   ProviderLaunchPicker,
   type ProviderLaunchLoadStatus,
 } from "../launch/provider-launch-picker.js";
-import {
-  AUXILIARY_LAUNCH_NO_PROVIDER_FEEDBACK,
-  resolveAuxiliaryLaunchProviderId,
-} from "./auxiliary-launch-state.js";
+import { resolveAuxiliaryLaunchProviderId } from "./auxiliary-launch-state.js";
 
 /** 起動候補と選択、作成結果の確認・取消中の状態、および操作を受け取る。 */
 type AuxiliaryLaunchProviderDialogProps = {
@@ -22,13 +21,13 @@ type AuxiliaryLaunchProviderDialogProps = {
   providerLoadStatus?: ProviderLaunchLoadStatus;
   providerLoadError?: string;
   feedback: string;
-  starting: boolean;
   creationInFlight?: boolean;
-  checkingCreationResult?: boolean;
+  creationStatus?: AuxiliaryCreationResult["status"] | null;
   cancelling?: boolean;
   canCancelCreation?: boolean;
   onClose: () => void;
   onCancelCreation?: () => void;
+  onRetryProviderLoad?: () => void;
   onSelectProvider: (providerId: string) => void;
   onStart: () => void;
 };
@@ -41,24 +40,26 @@ export function AuxiliaryLaunchProviderDialog({
   providerLoadStatus = "loaded",
   providerLoadError = "",
   feedback,
-  starting,
   creationInFlight = false,
-  checkingCreationResult = false,
+  creationStatus,
   cancelling = false,
   canCancelCreation = false,
   onClose,
   onCancelCreation,
+  onRetryProviderLoad,
   onSelectProvider,
   onStart,
 }: AuxiliaryLaunchProviderDialogProps) {
   const startButtonRef = useRef<HTMLButtonElement | null>(null);
+  const cancelButtonRef = useRef<HTMLButtonElement | null>(null);
+  const creationBusy = creationInFlight || cancelling;
+  const showCancelCreation =
+    !!onCancelCreation && (canCancelCreation || cancelling);
   const { dialogRef, handleDialogKeyDown } = useDialogA11y<HTMLElement>({
     open,
     onClose,
-    initialFocusRef: startButtonRef,
+    initialFocusRef: showCancelCreation ? cancelButtonRef : startButtonRef,
   });
-  const creationBusy = starting || creationInFlight || cancelling;
-  const showCancelCreation = canCancelCreation || cancelling;
 
   useEffect(() => {
     if (!open) return;
@@ -88,11 +89,16 @@ export function AuxiliaryLaunchProviderDialog({
     providers,
     selectedProviderId,
   );
-  const providerLoadReady = providerLoadStatus === "loaded";
-  const visibleFeedback =
-    providerLoadReady && feedback !== AUXILIARY_LAUNCH_NO_PROVIDER_FEEDBACK
-      ? feedback
-      : "";
+  const providerLoadFailed = providerLoadStatus === "error";
+  const cancelled = creationStatus === "cancelled";
+  const creationError = cancelled ? "" : feedback;
+  const canStart =
+    providerLoadStatus === "loaded" && !!resolvedSelectedProviderId;
+  const retry = providerLoadFailed
+    ? !!onRetryProviderLoad
+    : canStart && !!creationError;
+  const unconfirmed = creationStatus === "unknown";
+  const startBusy = creationBusy && !cancelling && !unconfirmed;
 
   return (
     <LaunchDialogShell
@@ -100,53 +106,71 @@ export function AuxiliaryLaunchProviderDialog({
       dialogRef={dialogRef}
       onKeyDown={handleDialogKeyDown}
       ariaLabel="Start Auxiliary"
-      dialogClassName="auxiliary-provider-dialog auxiliary-launch-dialog"
+      dialogClassName="provider-launch-dialog auxiliary-create-dialog"
       dialogTabIndex={-1}
-      showDismissControl={false}
       footer={
         <LaunchDialogFooter
-          feedback={visibleFeedback}
-          reserveFeedbackSpace
-          startButtonLabel="Start Auxiliary"
-          startButtonDisabled={
-            !resolvedSelectedProviderId || !providerLoadReady || creationBusy
+          feedback={
+            <>
+              {providerLoadFailed ? (
+                <LaunchDialogError
+                  label="Provider Load Error Details"
+                  message={
+                    providerLoadError || "Could not load coding providers."
+                  }
+                  announcement="Could not load coding providers."
+                />
+              ) : null}
+              {creationError ? (
+                <LaunchDialogError
+                  key={creationError}
+                  label={
+                    creationBusy
+                      ? "Cancellation Error Details"
+                      : "Creation Error Details"
+                  }
+                  message={creationError}
+                  announcement={
+                    creationBusy
+                      ? "Could not cancel Auxiliary session creation."
+                      : "Could not start the Auxiliary session."
+                  }
+                />
+              ) : null}
+              <span className="launch-feedback" role="status">
+                {unconfirmed ? "Result Unconfirmed" : ""}
+              </span>
+              <span className="visually-hidden" role="status">
+                {cancelled ? feedback : ""}
+              </span>
+            </>
           }
-          startButtonAriaDisabled={
-            !resolvedSelectedProviderId || !providerLoadReady || creationBusy
-          }
-          startButtonBusy={creationBusy && !cancelling}
-          startButtonLoadingText={
-            checkingCreationResult
-              ? "Checking Auxiliary Creation Result"
-              : "Starting Auxiliary"
-          }
-          onStart={onStart}
+          retry={!creationBusy && retry}
           startButtonRef={startButtonRef}
-          cancelButtonLabel={showCancelCreation ? "Cancel Creation" : undefined}
-          onCancel={showCancelCreation ? onCancelCreation : undefined}
-          cancelButtonDisabled={cancelling}
+          startButtonDisabled={
+            creationBusy ||
+            !(providerLoadFailed ? onRetryProviderLoad : canStart)
+          }
+          startButtonBusy={startBusy}
+          onStart={
+            providerLoadFailed ? (onRetryProviderLoad ?? onStart) : onStart
+          }
+          onClose={onClose}
+          onCancel={onCancelCreation}
+          cancelButtonRef={cancelButtonRef}
+          cancelButtonHidden={!showCancelCreation}
           cancelButtonBusy={cancelling}
-          cancelButtonLoadingText="Canceling Auxiliary Creation"
         />
       }
     >
-      <div className="launch-field">
-        <label
-          className="launch-field-label"
-          htmlFor="auxiliary-provider-picker"
-        >
-          Coding Provider
-        </label>
-        <ProviderLaunchPicker
-          id="auxiliary-provider-picker"
-          providers={providers}
-          selectedProviderId={resolvedSelectedProviderId}
-          onSelectProvider={onSelectProvider}
-          loadStatus={providerLoadStatus}
-          loadError={providerLoadError}
-          disabled={creationBusy}
-        />
-      </div>
+      <ProviderLaunchPicker
+        providers={providers}
+        selectedProviderId={resolvedSelectedProviderId}
+        onSelectProvider={onSelectProvider}
+        loadStatus={providerLoadStatus}
+        showFeedback={false}
+        disabled={creationBusy}
+      />
     </LaunchDialogShell>
   );
 }

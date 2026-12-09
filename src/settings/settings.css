@@ -15,21 +15,6 @@
   color: var(--muted);
 }
 
-.launch-dialog-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 18px 22px;
-  border-bottom: 1px solid rgba(32, 36, 55, 0.08);
-}
-
-.launch-dialog-head.minimal {
-  justify-content: flex-end;
-  padding: 14px 18px 0;
-  border-bottom: 0;
-}
-
 .launch-panel {
   overflow: auto;
 }
@@ -504,174 +489,17 @@ details.settings-subsection {
   gap: 8px;
 }
 
-.session-folder-cleanup {
-  display: grid;
-  gap: 12px;
-  margin-top: 10px;
-  padding-top: 20px;
-  border-top: 1px solid var(--line);
-}
-
-.session-folder-cleanup-fields {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.session-folder-cleanup-fields legend {
-  padding: 0 0 8px;
-  color: var(--muted);
-  font-size: 0.82rem;
-}
-
-.session-folder-cleanup-dates {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 12px;
-}
-
-.session-folder-cleanup-all-dates {
-  display: inline-flex;
+.settings-storage-maintenance-row {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  align-self: center;
-  gap: 7px;
-  padding-top: 20px;
-  white-space: nowrap;
-  font-size: 0.82rem;
-}
-
-.session-folder-cleanup .launch-toggle,
-.session-folder-cleanup-confirm .launch-toggle {
-  font-size: 0.82rem;
-}
-
-.session-folder-cleanup input[type="date"] {
-  color-scheme: dark;
-}
-
-.session-folder-cleanup-size-row {
-  display: flex;
-  align-items: end;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-.session-folder-cleanup-size-row > label {
-  width: 180px;
-  max-width: 100%;
-}
-
-.session-folder-cleanup-feedback {
-  min-height: 5.2rem;
-  color: var(--ink);
-  font-size: 0.88rem;
-  overflow-wrap: anywhere;
-}
-
-.session-folder-cleanup-feedback p {
-  margin: 6px 0;
-}
-
-.session-folder-cleanup-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 14px 28px;
-  margin: 0 0 8px;
-}
-
-.session-folder-cleanup-summary dt,
-.session-folder-cleanup-secondary {
-  color: var(--muted);
-  font-size: 0.82rem;
-}
-
-.session-folder-cleanup-summary dd {
-  margin: 5px 0 0;
-  color: var(--ink);
-  font-size: 1rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.session-folder-cleanup-target dd {
-  font-weight: 650;
-}
-
-.session-folder-cleanup-summary dd small {
-  color: var(--muted);
-  font-size: 0.82rem;
-  font-weight: 400;
-}
-
-.session-folder-cleanup-error {
-  color: #ffb6b6;
-}
-
-.home-page .session-folder-cleanup-delete,
-.session-folder-cleanup-confirm .session-folder-cleanup-delete {
-  border-color: rgba(255, 150, 150, 0.45);
-  color: #ffc1c1;
-  background: rgba(207, 72, 72, 0.14);
-}
-
-.home-page .session-folder-cleanup-delete:not(:disabled):hover,
-.session-folder-cleanup-confirm
-  .session-folder-cleanup-delete:not(:disabled):hover {
-  background: rgba(207, 72, 72, 0.25);
-}
-
-.session-folder-cleanup-confirm {
-  width: min(480px, calc(100vw - 32px));
-  max-height: calc(100vh - 32px);
-  overflow: auto;
-  padding: 24px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface-strong);
-  color: var(--ink);
-  box-shadow: var(--shadow);
-}
-
-.session-folder-cleanup-confirm::backdrop {
-  background: rgba(0, 0, 0, 0.58);
-}
-
-.session-folder-cleanup-confirm .launch-toggle.secondary {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px rgba(203, 213, 225, 0.08);
-}
-
-.session-folder-cleanup-confirm h2 {
-  margin: 0 0 18px;
-  font-size: 1.05rem;
-}
-
-.session-folder-cleanup-confirm-count {
-  margin: 0 0 8px;
-  font-size: 1.15rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.session-folder-cleanup-confirm footer {
-  display: flex;
-  justify-content: flex-end;
-  flex-wrap: wrap;
   gap: 10px;
-  margin-top: 24px;
 }
 
-@media (max-width: 560px) {
-  .session-folder-cleanup-dates {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .session-folder-cleanup-all-dates {
-    grid-column: 1 / -1;
-    padding-top: 0;
-  }
+#storage-maintenance-cutoff {
+  width: max-content;
+  max-width: 100%;
+  color-scheme: dark;
 }
 
 .settings-inline-input-row {
@@ -679,17 +507,6 @@ details.settings-subsection {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
-}
-
-.settings-review-select-row {
-  grid-template-columns: minmax(0, 1fr) min(50%, 16rem);
-}
-
-.settings-review-select-row select {
-  min-width: 0;
-  border-radius: 8px;
-  padding: 6px 8px;
-  text-overflow: ellipsis;
 }
 
 .settings-inline-unit {

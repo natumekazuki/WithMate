@@ -40,7 +40,7 @@ function findButton(container: Element, text: string): HTMLButtonElement {
 // claim = "New SessionのStartと取得待ちのaccessible statusはRandom/固定選択と未取得・失敗・回復を区別する。Randomの設定済みfocusとtitle入力を保ち、Cancelで起点へ戻す"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md: New Session dialog; docs/design/ui-design-guidelines.md#読込・空・失敗" }
 // fault = "待っている対象が状態に追従しないか取得待ちと実際の開始busyを混同するか、固定選択を妨げるか、取得状態更新・Cancelで設定済みfocusを失う"
-// observable = "HomeAppのStart disabled/aria-disabled/busy、取得対象のrole=status名と領域のaria-busyと失敗alert、title値、document.activeElement、作成要求回数"
+// observable = "HomeAppのStart disabled/busy、取得対象のrole=status名とaria-busyと失敗alert、title値、document.activeElement、作成要求回数"
 // observation_boundary = "component-behavior"
 // scope = "HomeApp New Session prerequisite transitions"
 // lifecycle = "permanent"
@@ -147,6 +147,7 @@ test("Startは取得状態と選択に追従し、取得状態更新は設定済
     listSessionMonitorPage: async () => ({
       entries: [],
       auxiliarySessions: [],
+      managedSubagents: [],
       hasMore: false,
       nextCursor: null,
     }),
@@ -235,7 +236,6 @@ test("Startは取得状態と選択に追従し、取得状態更新は設定済
     /** 取得可否をStart属性で検査し、取得待ちを作成中と混同せずタイトルとCancelを維持することも確認する。 */
     const assertReady = (ready: boolean) => {
       assert.equal(start.disabled, !ready);
-      assert.equal(start.getAttribute("aria-disabled"), String(!ready));
       assert.equal(start.hasAttribute("aria-busy"), false);
       assert.equal(title.value, "Task");
       assert.equal(cancel.disabled, false);
@@ -245,7 +245,7 @@ test("Startは取得状態と選択に追従し、取得状態更新は設定済
       await act(async () => specific.click());
       assertReady(true);
       assert.equal(
-        dialog.querySelector('.home-launch-feedback [role="status"]'),
+        dialog.querySelector('.launch-footer-feedback [role="status"]'),
         null,
       );
       await act(async () => random.click());
@@ -255,18 +255,18 @@ test("Startは取得状態と選択に追従し、取得状態更新は設定済
     };
 
     assertReady(false);
-    const readiness = dialog.querySelector(".home-launch-feedback")!;
+    const readiness = dialog.querySelector(".launch-footer-feedback")!;
     /** 待っている取得を読み上げ用statusのラベルで識別し、余計な可視文言がないことを確認する。 */
     const pending = (label: string) => {
-      assert.equal(readiness.getAttribute("aria-busy"), "true");
       assert.ok(
-        readiness.querySelector(`[role="status"][aria-label="${label}"]`),
+        readiness.querySelector(
+          `[role="status"][aria-label="${label}"][aria-busy="true"]`,
+        ),
       );
       assert.equal(readiness.textContent, "");
     };
     /** 取得が終わると待機statusが消え、エラー時だけ対応するalertが表示されることを検査する。 */
     const settled = (error?: string) => {
-      assert.equal(readiness.hasAttribute("aria-busy"), false);
       assert.equal(readiness.querySelector('[role="status"]'), null);
       assert.equal(
         readiness.querySelector('[role="alert"]')?.textContent,
@@ -308,7 +308,7 @@ test("Startは取得状態と選択に追従し、取得状態更新は設定済
     assert.equal(createCount, 1);
     assert.equal(start.disabled, true);
     assert.equal(start.getAttribute("aria-busy"), "true");
-    assert.equal(start.getAttribute("aria-label"), "Starting session");
+    assert.equal(start.getAttribute("aria-label"), "Start");
     await act(async () =>
       creation.reject(new Error("Creation stopped for test")),
     );

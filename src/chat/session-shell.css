@@ -608,6 +608,83 @@
   min-width: 0;
 }
 
+.managed-subagent-header {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-inline-end: 16px;
+}
+
+.managed-subagent-header > .concurrent-chat-session-switcher {
+  flex: 1;
+}
+
+.managed-subagent-header:has(.session-switcher-popover) {
+  z-index: 21;
+}
+
+.managed-subagent-header:has(.is-viewing-child) {
+  padding-inline-end: 0;
+}
+
+.managed-subagent-switcher {
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.managed-subagent-switcher.is-viewing-child,
+.is-viewing-child .managed-subagent-controls {
+  flex: 1;
+}
+
+.managed-subagent-switcher:not(.is-viewing-child) .managed-subagent-controls {
+  position: static;
+  display: flex;
+  padding: 0;
+}
+
+.managed-subagent-switcher
+  .managed-subagent-controls
+  .session-switcher-popover {
+  max-height: min(26rem, max(0px, calc(100cqh - 100% - 14px)));
+  display: flex;
+  flex-direction: column;
+}
+
+.managed-subagent-switcher:not(.is-viewing-child) .session-switcher-popover {
+  left: auto;
+  right: 16px;
+  width: min(28rem, calc(100% - 32px));
+}
+
+.managed-subagent-controls .session-switcher-options {
+  display: flex;
+  flex-direction: column;
+}
+
+.managed-subagent-controls .load-error > .drawer-toggle {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: transparent;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.managed-subagent-controls .session-switcher-option {
+  flex: none;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  line-height: 1.25;
+}
+
 .main-thread-feedback {
   display: flex;
   flex-wrap: wrap;
@@ -789,7 +866,8 @@
   cursor: pointer;
 }
 
-.concurrent-chat-session-switcher .session-switcher-button {
+.concurrent-chat-session-switcher .session-switcher-button,
+.managed-subagent-switcher > .session-switcher-button {
   width: 38px;
   height: 38px;
   border-color: rgba(203, 213, 225, 0.18);
@@ -1026,6 +1104,11 @@
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   overflow-wrap: anywhere;
+}
+
+.managed-subagent-controls .session-switcher-option-label {
+  display: block;
+  white-space: nowrap;
 }
 .session-switcher-current > .session-switcher-label {
   flex: 1;
@@ -1715,6 +1798,12 @@
 
 .session-file-tree-error {
   color: var(--danger, #fca5a5);
+}
+
+.session-file-tree-status.session-file-tree-error {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .session-file-preview {

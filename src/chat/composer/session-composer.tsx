@@ -655,7 +655,11 @@ export function SessionComposerExpanded({
                   }
                   onToggleAdditionalDirectoryList();
                 }}
-                disabled={additionalDirectoryCount === 0 || composerFrozen}
+                disabled={
+                  additionalDirectoryCount === 0 ||
+                  composerBlocked ||
+                  composerFrozen
+                }
                 aria-expanded={isAdditionalDirectoryListOpen}
               >
                 <ComposerIcon name="folders" />
@@ -944,9 +948,7 @@ export function SessionComposerExpanded({
                     onChangeCodexSandboxMode(value as CodexSandboxMode)
                   }
                   disabled={executionControlsDisabled}
-                  locked={
-                    forceTurnAutoRunAndFullAccess && providerId === "codex"
-                  }
+                  locked={forceTurnAutoRunAndFullAccess}
                 />
               ) : null}
             </>

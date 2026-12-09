@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
-import { realpath } from "node:fs/promises";
+import { physicalFs } from "../files/physical-fs.js";
 import type {
   ProviderQuotaTelemetry,
   RunSessionTurnRequest,
@@ -13,12 +13,7 @@ import {
   type SessionSummary,
   type SetSessionPinnedRequest,
 } from "../../src-shared/session/session-state.js";
-import {
-  resolveDeleteSessionsLastActiveBeforeCutoff,
-  type DeleteSessionsLastActiveBeforeCutoff,
-  type DeleteSessionsLastActiveBeforeRequest,
-  type DeleteSessionsResult,
-} from "../../src-shared/window/withmate-window-types.js";
+import { type DeleteSessionsResult } from "../../src-shared/window/withmate-window-types.js";
 import type { SessionPersistenceService } from "../session/session-persistence-service.js";
 import type { SessionRuntimeService } from "../session/session-runtime-service.js";
 import { parseCreateSessionRequest } from "../session/create-session-request.js";
@@ -35,8 +30,6 @@ import type {
   CreateChildSessionRequest,
   ResolvedChildSessionCreation,
 } from "../../src-shared/session/session-child-creation.js";
-import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
-import { resolveChildSessionPermissions } from "../../src-shared/settings/provider-runtime-options.js";
 import type {
   CharacterCatalogEntry,
   CharacterRuntimeSnapshot,
@@ -127,35 +120,19 @@ type MainSessionCommandFacadeDeps = {
 /** 呼び出し側が Session ID を指定せず、Main が採番する作成入力。 */
 type MainOwnedCreateSessionInput = Omit<CreateSessionInput, "id">;
 
-/** 確定済みの権限設定を取り除き、再送される作成要求と照合できる形に戻す。 */
-function childCreationRequest(
-  input: ResolvedChildSessionCreation,
-): CreateChildSessionRequest {
-  const {
-    approvalMode: _approval,
-    codexSandboxMode: _sandbox,
-    providerSandboxMode: _providerSandbox,
-    codexReviewer: _reviewer,
-    withMateReviewerExplicit: _explicit,
-    ...request
-  } = input;
-  return request;
-}
-
 /** Session の変更操作を Main 側の永続化、ファイル管理、Provider 実行につなぐ。 */
 export class MainSessionCommandFacade {
+  private readonly creatingSessionIds = new Set<string>();
+
   /** Session の正本や実行環境を操作する依存を受け取る。 */
   constructor(private readonly deps: MainSessionCommandFacadeDeps) {}
 
-  /** ウィンドウを開かずに子 Session を保存する。新規操作には受理時の Turn の権限を、再試行と復旧には受理済みのライフサイクル入力を使う。 */
+  /** ウィンドウを開かずに子 Session を保存する。再試行と復旧には受理済みのライフサイクル入力を使う。 */
   async createChildSession(
     actor: { id: string; incarnationId: string },
     request: CreateChildSessionRequest,
     assertCurrent: () => void,
-    actorExecution?: {
-      providerId: string;
-      executionOptions: SessionExecutionOptions;
-    },
+    actorProvider?: string,
   ): Promise<Session> {
     if (!request.requestId.trim())
       throw new ChildSessionCreationRejectedError(
@@ -194,28 +171,11 @@ export class MainSessionCommandFacade {
         let input: ResolvedChildSessionCreation;
         let inputValidated = false;
         if (!operation) {
-          if (
-            !actorExecution ||
-            actorExecution.providerId !== parent.provider
-          ) {
+          if (actorProvider !== parent.provider)
             throw new ChildSessionCreationRejectedError(
-              "The parent Turn's effective permissions are unavailable.",
+              "The calling Turn is unavailable.",
             );
-          }
-          try {
-            input = {
-              ...request,
-              ...resolveChildSessionPermissions(
-                actorExecution.providerId,
-                actorExecution.executionOptions,
-                request.provider,
-              ),
-            };
-          } catch (error) {
-            throw new ChildSessionCreationRejectedError(
-              error instanceof Error ? error.message : String(error),
-            );
-          }
+          input = request;
           const validation = await this.deps.validateWorkspaceDirectory(
             input.workspacePath,
           );
@@ -251,7 +211,7 @@ export class MainSessionCommandFacade {
         } else {
           input = operation.input as ResolvedChildSessionCreation;
           if (
-            canonicalSessionLifecycleInput(childCreationRequest(input)) !==
+            canonicalSessionLifecycleInput(input) !==
             canonicalSessionLifecycleInput(request)
           ) {
             throw new ChildSessionCreationRejectedError(
@@ -375,7 +335,6 @@ export class MainSessionCommandFacade {
                 codexSandboxMode: input.codexSandboxMode,
                 providerSandboxMode: input.providerSandboxMode,
                 codexReviewer: input.codexReviewer,
-                withMateReviewerExplicit: input.withMateReviewerExplicit,
                 workspacePath: input.workspacePath,
                 workspaceLabel: input.workspacePath,
                 branch: "",
@@ -412,11 +371,23 @@ export class MainSessionCommandFacade {
 
   /** 既に解決済みの作成入力に Main 発行の ID を割り当て、SessionFolder とともに保存する。 */
   async createSession(input: MainOwnedCreateSessionInput): Promise<Session> {
-    return this.createSessionWithFilesDirectory(
-      input.provider,
-      (sessionId) => ({ ...input, id: sessionId }),
-      input.workspacePath,
-    );
+    const sessionId = this.issueSessionId();
+    this.creatingSessionIds.add(sessionId);
+    try {
+      return await this.createSessionWithFilesDirectory(
+        sessionId,
+        input.provider,
+        (id) => ({ ...input, id }),
+        input.workspacePath,
+      );
+    } finally {
+      this.creatingSessionIds.delete(sessionId);
+    }
+  }
+
+  /** ライフサイクル記録を作らずに現在準備している Session の ID を返す。 */
+  listCreatingSessionIds(): string[] {
+    return [...this.creatingSessionIds];
   }
 
   /** GUI の作成要求を解釈し、同じ操作 ID の保存状態を再利用して初期化後に公開する。 */
@@ -478,6 +449,7 @@ export class MainSessionCommandFacade {
     const session =
       existing ??
       (await this.createSessionWithFilesDirectory(
+        operation.targets[0].id,
         sessionInput.provider,
         (sessionId, sessionFilesPath, launchSelection) => ({
           ...sessionInput,
@@ -514,6 +486,7 @@ export class MainSessionCommandFacade {
 
   /** SessionFolder を先に準備し、Provider 排他内で保存先と起動設定が変わっていなければ作成する。 */
   private async createSessionWithFilesDirectory(
+    sessionId: string,
     providerId: string | undefined,
     buildInput: (
       sessionId: string,
@@ -524,7 +497,6 @@ export class MainSessionCommandFacade {
     lifecycle?: SessionLifecycleOperation,
   ): Promise<Session> {
     const storageIdentity = this.deps.getSessionStorageIdentity();
-    const sessionId = lifecycle?.targets[0].id ?? this.issueSessionId();
     const sessionFilesPath = lifecycle
       ? await this.prepareCreationFiles(lifecycle)
       : await this.deps.createSessionFilesDirectory(sessionId);
@@ -714,11 +686,7 @@ export class MainSessionCommandFacade {
   }
 
   /** Crew ルートから削除を開始または再開し、永続化結果と管理ファイルの後片付けを扱う。 */
-  async deleteSession(
-    sessionId: string,
-    onDeleted?: (result: DeleteSessionsResult) => void,
-    cutoff?: DeleteSessionsLastActiveBeforeCutoff,
-  ): Promise<void> {
+  async deleteSession(sessionId: string): Promise<void> {
     if (this.deps.resolveSessionFilesDirectory) {
       const persistence = this.deps.getSessionPersistenceService();
       let operation = (
@@ -756,13 +724,12 @@ export class MainSessionCommandFacade {
             "delete",
             root.id,
             getSessionIncarnationId(root),
-            cutoff?.cutoffIso ?? null,
+            null,
           ]),
           kind: "delete",
           input: {
             sessionId: root.id,
             incarnationId: getSessionIncarnationId(root),
-            ...(cutoff ? { cutoffIso: cutoff.cutoffIso } : {}),
           },
           targets: [
             root,
@@ -786,7 +753,6 @@ export class MainSessionCommandFacade {
           ...(result.deletedAuxiliarySessionIds ?? []),
         ])
           this.deps.dismissSessionTurnNotification(id);
-        onDeleted?.(result);
         operation = (await persistence.getSessionLifecycleOperation(
           operation.operationId,
         ))!;
@@ -926,7 +892,7 @@ export class MainSessionCommandFacade {
     const resolvePath = async (value: string): Promise<string> => {
       const absolute = path.resolve(value);
       try {
-        return await realpath(absolute);
+        return await physicalFs.realpath(absolute);
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
         return absolute;
@@ -964,57 +930,52 @@ export class MainSessionCommandFacade {
     return resources;
   }
 
-  /** 作成または適用済み削除の保留操作を再開し、復旧できなかった操作のエラーを集約する。 */
+  /** 保留中の作成操作を再開し、復旧できなかった操作のエラーを集約する。 */
   async recoverPendingSessionLifecycleOperations(): Promise<void> {
     const persistence = this.deps.getSessionPersistenceService();
-    const pending = await persistence.listPendingSessionLifecycleOperations();
+    const pending =
+      await persistence.listPendingSessionLifecycleOperations("create");
     const failures: unknown[] = [];
     for (const operation of pending) {
       try {
-        if (operation.kind === "delete" && operation.phase === "applied")
-          await this.finishLifecycleResourceCleanup(operation);
-        else if (operation.kind === "create") {
-          const session = await persistence.readSessionForLifecycle(
-            operation.targets[0].id,
-          );
-          if (
-            session &&
-            operation.targets[0].incarnationId &&
-            getSessionIncarnationId(session) !==
-              operation.targets[0].incarnationId
-          )
-            throw new Error("The pending creation target identity changed.");
-          if (!session) {
-            const target = operation.targets[0];
-            if (target.parentSessionId && target.parentIncarnationId) {
-              await this.createChildSession(
-                {
-                  id: target.parentSessionId,
-                  incarnationId: target.parentIncarnationId,
-                },
-                childCreationRequest(
-                  operation.input as ResolvedChildSessionCreation,
-                ),
-                () => {},
-              );
-            } else if (!target.parentSessionId) {
-              await this.createSessionFromRequest(
-                operation.input as CreateSessionRequest,
-                operation,
-              );
-            } else
-              throw new Error(
-                "The pending child creation has no saved parent incarnation.",
-              );
-            continue;
-          }
-          await this.deps.initializeCreatedSession(session);
-          await persistence.advanceSessionLifecycleOperation(
-            operation.operationId,
-            "complete",
-          );
-          await persistence.publishCreatedSession(session.id);
+        const session = await persistence.readSessionForLifecycle(
+          operation.targets[0].id,
+        );
+        if (
+          session &&
+          operation.targets[0].incarnationId &&
+          getSessionIncarnationId(session) !==
+            operation.targets[0].incarnationId
+        )
+          throw new Error("The pending creation target identity changed.");
+        if (!session) {
+          const target = operation.targets[0];
+          if (target.parentSessionId && target.parentIncarnationId) {
+            await this.createChildSession(
+              {
+                id: target.parentSessionId,
+                incarnationId: target.parentIncarnationId,
+              },
+              operation.input as ResolvedChildSessionCreation,
+              () => {},
+            );
+          } else if (!target.parentSessionId) {
+            await this.createSessionFromRequest(
+              operation.input as CreateSessionRequest,
+              operation,
+            );
+          } else
+            throw new Error(
+              "The pending child creation has no saved parent incarnation.",
+            );
+          continue;
         }
+        await this.deps.initializeCreatedSession(session);
+        await persistence.advanceSessionLifecycleOperation(
+          operation.operationId,
+          "complete",
+        );
+        await persistence.publishCreatedSession(session.id);
       } catch (error) {
         failures.push(error);
       }
@@ -1024,72 +985,6 @@ export class MainSessionCommandFacade {
         failures,
         "Some Session lifecycle operations still require recovery.",
       );
-  }
-
-  /** 指定日より前の対象を削除し、成功と実行中で見送った Session を別々に集計する。 */
-  async deleteSessionsLastActiveBefore(
-    request: DeleteSessionsLastActiveBeforeRequest | null | undefined,
-  ): Promise<DeleteSessionsResult> {
-    const cutoff = resolveDeleteSessionsLastActiveBeforeCutoff(request);
-    if (this.deps.resolveSessionFilesDirectory) {
-      const persistence = this.deps.getSessionPersistenceService();
-      const roots = await persistence.listCrewRootsLastActiveBefore(cutoff);
-      const result: DeleteSessionsResult = {
-        cutoffDate: cutoff.cutoffDate,
-        cutoffTimestampMs: cutoff.cutoffTimestampMs,
-        deletedSessionIds: [],
-        deletedAuxiliarySessionIds: [],
-        skippedRunningSessionIds: [],
-      };
-      const saved = await this.deps.getStoredSessionSummaries();
-      const failures: unknown[] = [];
-      for (const rootId of roots) {
-        try {
-          await this.deleteSession(
-            rootId,
-            (deleted) => {
-              result.deletedSessionIds.push(...deleted.deletedSessionIds);
-              result.deletedAuxiliarySessionIds!.push(
-                ...(deleted.deletedAuxiliarySessionIds ?? []),
-              );
-            },
-            cutoff,
-          );
-        } catch (error) {
-          if (
-            error instanceof Error &&
-            error.name === "SessionCrewDeletionBlockedError"
-          ) {
-            result.skippedRunningSessionIds.push(
-              ...saved
-                .filter(
-                  (member) =>
-                    normalizeSessionRelationship(member).rootSessionId ===
-                    rootId,
-                )
-                .map((member) => member.id),
-            );
-          } else failures.push(error);
-        }
-      }
-      if (failures.length > 0)
-        throw new AggregateError(
-          failures,
-          "Some Crew deletions or owned Files cleanup did not complete.",
-        );
-      return result;
-    }
-    const sessionsById = new Map(
-      [
-        ...(await this.deps.getStoredSessionSummaries()),
-        ...this.deps.getSessions(),
-      ].map((session) => [session.id, session] as const),
-    );
-    const result = await this.deps
-      .getSessionPersistenceService()
-      .deleteSessionsLastActiveBefore(cutoff);
-    await this.cleanupDeletedSessions(result, sessionsById);
-    return result;
   }
 
   /** 対象 Session とワークスペースを確認してから、進行中 Turn への入力を委譲する。 */

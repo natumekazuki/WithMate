@@ -234,7 +234,6 @@ describe("database-schema-v6", () => {
         ALTER TABLE session_turn_queue_v6 DROP COLUMN accepted_json;
         ALTER TABLE session_turn_queue_v6 DROP COLUMN dispatched_json;
         ALTER TABLE auxiliary_sessions DROP COLUMN description;
-        ALTER TABLE auxiliary_sessions DROP COLUMN withmate_reviewer_explicit;
         ALTER TABLE auxiliary_sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'closed'));
         ALTER TABLE auxiliary_sessions ADD COLUMN closed_at TEXT NOT NULL DEFAULT '';
         INSERT INTO sessions_v6 (id, incarnation_id, title, state, provider_id, catalog_revision,
@@ -285,15 +284,7 @@ describe("database-schema-v6", () => {
         {
           ...previousAuxiliary,
           description: "",
-          withmate_reviewer_explicit: 0,
         },
-      );
-      assert.throws(
-        () =>
-          db.exec(
-            "UPDATE auxiliary_sessions SET withmate_reviewer_explicit = 2",
-          ),
-        /CHECK constraint failed/,
       );
       assert.deepEqual(
         { ...db.prepare("SELECT * FROM auxiliary_session_messages").get() },
@@ -506,7 +497,7 @@ describe("database-schema-v6", () => {
     }
   });
 
-  /** 新規 DB には Local PR テーブルを作成するが、旧 V6 DB での欠落は移行の条件にしない。 */
+  /** 新規 DB に作成するテーブルと、既存 V6 DB の検証に必要なテーブルは区別する。 */
   it("withmate-v6.db 用の schema constants、fresh path、required tables を固定する", () => {
     assert.equal(APP_DATABASE_V6_FILENAME, "withmate-v6.db");
     assert.equal(APP_DATABASE_V6_SCHEMA_VERSION, 6);
@@ -527,6 +518,10 @@ describe("database-schema-v6", () => {
           "local_pr_versions_v7",
           "local_pr_comments_v7",
           "local_pr_chat_links_v7",
+          "local_pr_ci_permissions",
+          "local_pr_ci_runs",
+          "managed_subagent_callers",
+          "managed_subagent_returns",
         ].sort(),
       );
       const userVersion = db.prepare("PRAGMA user_version").get() as {
@@ -767,7 +762,6 @@ describe("database-schema-v6", () => {
         "codex_sandbox_mode",
         "codex_speed",
         "codex_reviewer",
-        "withmate_reviewer_explicit",
         "custom_agent_name",
         "thread_id",
         "display_after_message_index",

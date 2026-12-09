@@ -15,7 +15,6 @@ import {
   SessionTurnQueueService,
 } from "../../src-electron/session/session-turn-queue-service.js";
 import { SessionRuntimeService } from "../../src-electron/session/session-runtime-service.js";
-import { ApprovalReviewInputFence } from "../../src-electron/session/withmate-approval-review.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
 import { readConversationThreads } from "../../src-electron/storage/conversation-threads.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
@@ -1061,10 +1060,8 @@ test("GUI Coordination replies retain original thread and accepted text through 
         ],
       };
       const settings = createDefaultAppSettings();
-      const approvalReviewInputs = new ApprovalReviewInputFence();
       const runtime = new SessionRuntimeService({
         getSession: metadata,
-        approvalReviewInputs,
         /** Provider の開始プロンプトには保存済み入力の件数だけを渡す。 */
         readTurnContextSummary: async (target, turnId) =>
           f.queue.readTurnContextSummary(target, turnId),
@@ -1214,6 +1211,7 @@ test("GUI Coordination replies retain original thread and accepted text through 
         targetIncarnationId: owner.incarnationId,
       };
       const first = f.queue.enqueue(owner, firstInput);
+      const claimedFirst = f.queue.claimNext(owner)!;
       const [collectable, retained] =
         outcome === "collect"
           ? ["Collect without Steer", "Keep for the next Turn"].map((text) =>
@@ -1227,16 +1225,16 @@ test("GUI Coordination replies retain original thread and accepted text through 
                   actorIncarnationId: peer.incarnationId,
                   targetSessionId: owner.sessionId,
                   targetIncarnationId: owner.incarnationId,
+                  ...(text === "Collect without Steer" && {
+                    subagentRequest: { requestId: "child-request" },
+                  }),
                 },
               }),
             )
           : [];
-      execution = runtime.runQueuedSessionTurn(
-        f.queue.claimNext(owner)!,
-        async (value) => {
-          f.queue.markStarted(owner, first.id, value);
-        },
-      );
+      execution = runtime.runQueuedSessionTurn(claimedFirst, async (value) => {
+        f.queue.markStarted(owner, first.id, value);
+      });
       await entered.wait;
       if (collectable && retained) {
         assert.match(startSystem, /WithMate Turn Context/);
@@ -1306,6 +1304,7 @@ test("GUI Coordination replies retain original thread and accepted text through 
           );
           settings.codingProviderSettings[provider] = original;
         }
+        let requestPending = false;
         /** キューの実回収を、本文を追記する実行中ランタイムにつなぐ。 */
         const collectInput = () =>
           service!.collectQueuedInput(
@@ -1318,8 +1317,15 @@ test("GUI Coordination replies retain original thread and accepted text through 
                 turnId,
                 unreleased,
                 () => {},
+                () => requestPending,
               ),
           );
+        await assert.rejects(collectInput(), /input request no longer exists/);
+        assert.equal(
+          f.queue.readCollectedTurnInput(owner, turnId, collectable.id),
+          null,
+        );
+        requestPending = true;
         await service.beginQueuedEdit(owner, retained.id, async () => {});
         assert.equal(
           f.queue.readTurnContext(owner, turnId).queuedMessages.length,
@@ -1330,14 +1336,9 @@ test("GUI Coordination replies retain original thread and accepted text through 
           message: "The queue is held for editing.",
         });
         await service.cancelQueuedEdit(owner, retained.id);
-        const reviewBeforeCollection = approvalReviewInputs.capture();
-        assert.equal(reviewBeforeCollection(), true);
         assert.equal(await collectInput(), "collected");
-        assert.equal(reviewBeforeCollection(), false);
         await service.beginQueuedEdit(owner, retained.id, async () => {});
-        const reviewAfterCollection = approvalReviewInputs.capture();
         assert.equal(await collectInput(), "already-collected");
-        assert.equal(reviewAfterCollection(), true);
         await service.cancelQueuedEdit(owner, retained.id);
         assert.deepEqual(sent, []);
         assert.equal(

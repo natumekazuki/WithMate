@@ -41,6 +41,8 @@ import { readSandboxSelection } from "./provider-sandbox-selection.js";
 import { ensureV6Schema } from "./database-schema-v6.js";
 import { openAppDatabase } from "./sqlite-connection.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
+import { readManagedSubagentCaller } from "../auxiliary/managed-subagent-caller.js";
+import { isManagedSubagentCallFrom } from "../../src-shared/session/managed-subagent-delivery.js";
 import { conversationPeerKey } from "../../src-shared/session/conversation-threads.js";
 import {
   listSentInstructionCards,
@@ -302,7 +304,7 @@ function readTurnInputDisplay(
     mainTarget
       ? db.prepare("SELECT incarnation_id FROM sessions_v6 WHERE id = ?")
       : db.prepare(`SELECT a.created_at AS incarnation_id, a.parent_session_id, p.incarnation_id AS parent_incarnation
-        FROM auxiliary_sessions a JOIN auxiliary_session_drafts d ON d.auxiliary_session_id = a.id
+        FROM auxiliary_sessions a
         JOIN sessions_v6 p ON p.id = a.parent_session_id WHERE a.id = ?`)
   ).get(target.sessionId) as
     | {
@@ -515,6 +517,16 @@ function readTurnInputDisplay(
   return {
     ok: true,
     origin,
+    ...(!mainTarget &&
+    !coordinationInput &&
+    origin?.targetSessionId === target.sessionId &&
+    origin.targetIncarnationId === target.incarnationId &&
+    isManagedSubagentCallFrom(
+      origin,
+      readManagedSubagentCaller(db, target.sessionId),
+    )
+      ? { managedCall: true as const }
+      : {}),
     senderTheme: senderTheme(
       db,
       projectRetryInputAuthor(themeOrigin, retrySource, retryInputUnchanged),

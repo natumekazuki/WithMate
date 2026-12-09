@@ -28,13 +28,12 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
-/** ボタンを表示名から探し、処理中にアクセシブル名だけになった Start も同じ操作として扱う。 */
+/** 処理中も維持されるアクセシブル名か表示名でボタンを探す。 */
 function button(container: Element, label: string) {
   const result = Array.from(container.querySelectorAll("button")).find(
     (entry) =>
-      entry.textContent?.trim() === label ||
-      (label === "Start" &&
-        entry.getAttribute("aria-label") === "Starting session"),
+      entry.getAttribute("aria-label") === label ||
+      entry.textContent?.trim() === label,
   );
   assert.ok(result, `${label} button`);
   return result;
@@ -144,6 +143,7 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
     listSessionMonitorPage: async () => ({
       entries: [],
       auxiliarySessions: [],
+      managedSubagents: [],
       hasMore: false,
       nextCursor: null,
     }),
@@ -323,16 +323,17 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
         }
         if (nextState !== "editing") {
           assert.match(
-            dialog().querySelector('[role="alert"]')?.textContent ?? "",
+            dialog().querySelector('.launch-error [role="status"]')
+              ?.textContent ?? "",
             /Check Recent Sessions before trying again/,
           );
           const details = dialog().querySelector<HTMLButtonElement>(
-            '[aria-label="Session Creation Error Details"]',
+            '[aria-label="Session Creation Details"]',
           );
           assert.ok(details);
           await act(async () => details.click());
           const panel = dom.window.document.querySelector(
-            '[role="dialog"][aria-label="Session Creation Error Details"]',
+            '[role="dialog"][aria-label="Session Creation Details"]',
           );
           assert.ok(panel);
           assert.match(panel.textContent ?? "", /New attempt failed/);

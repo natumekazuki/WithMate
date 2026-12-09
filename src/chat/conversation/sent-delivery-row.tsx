@@ -1,5 +1,6 @@
 import { useContext, useEffect, useState, type ComponentProps } from "react";
 import type { SessionExecutionReadResult } from "../../../src-shared/session/session-execution-window-contract.js";
+import { readManagedSubagentResults } from "../../../src-shared/session/managed-subagent-delivery.js";
 import { getWithMateApi } from "../../app/renderer-withmate-api.js";
 import { CharacterAvatar } from "../../ui/ui-utils.js";
 import { MessageRichText } from "../../ui/markdown/MessageRichText.js";
@@ -8,6 +9,7 @@ import {
   InputDetailRow,
   inputDetailStateLabel,
   SessionOriginRoute,
+  ManagedSubagentResultContent,
   AdditionalInputStatus,
   type TurnInputReadContext,
 } from "./turn-input-details.js";
@@ -163,6 +165,8 @@ export function SentDeliveryRow({
             origin={item.origin}
             target={item.target}
             onError={setError}
+            context={context}
+            managedCall={"managedCall" in item && item.managedCall}
             onOpenRecipientThread={
               location && navigation
                 ? () => navigation.open(location)
@@ -193,9 +197,20 @@ export function SentDeliveryRow({
                 ) : null}
               </>
             ))
-          : renderBody(({ text }) => (
-              <MessageRichText {...messageContext} text={text} />
-            ))}
+          : renderBody(({ text }) => {
+              const results = readManagedSubagentResults(text, item.origin);
+              return results ? (
+                <ManagedSubagentResultContent
+                  {...messageContext}
+                  results={results}
+                  origin={item.origin}
+                  context={context}
+                  onError={setError}
+                />
+              ) : (
+                <MessageRichText {...messageContext} text={text} />
+              );
+            })}
         {steer ? <AdditionalInputStatus state={steer.state} /> : null}
         {error ? <p role="alert">{error}</p> : null}
         {open ? (

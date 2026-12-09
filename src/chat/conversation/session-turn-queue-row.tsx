@@ -1,6 +1,9 @@
 import { useLayoutEffect, useRef } from "react";
 import type { CSSProperties } from "react";
-import type { SessionTurnQueueReceipt } from "../../../src-shared/session/session-turn-queue.js";
+import {
+  isManagedSubagentDelivery,
+  type SessionTurnQueueReceipt,
+} from "../../../src-shared/session/session-turn-queue.js";
 import { MessageRichText } from "../../ui/markdown/MessageRichText.js";
 import type {
   MarkdownImageContext,
@@ -20,6 +23,7 @@ import {
   useTurnInputRead,
   TurnInputOriginAvatar,
   SessionOriginRoute,
+  ManagedSubagentResultContent,
   type TurnInputReadContext,
 } from "./turn-input-details.js";
 import { ReplyQuote } from "./reply-quote.js";
@@ -111,7 +115,10 @@ function SessionTurnQueueControls({
 }: Parameters<typeof SessionTurnQueueStatus>[0]) {
   const editor = useQueuedTurnEditContext();
   const editing = editor?.edits[receipt.sessionId];
-  const editableInput = !receipt.captured.coordination;
+  const editableInput =
+    !receipt.captured.coordination &&
+    receipt.captured.origin?.kind !== "local-pr-ci" &&
+    !isManagedSubagentDelivery(receipt.captured.origin);
   const statusRef = useRef<HTMLDivElement>(null);
   const moveFocus = useRef<HTMLButtonElement | null>(null);
   const steerFocus = useRef(false);
@@ -314,8 +321,13 @@ export function SessionTurnQueueRow(
           }
         >
           <div className="message-card-content">
-            {isSessionOrigin ? (
-              <SessionOriginRoute origin={origin} onError={read.setReadError} />
+            {isSessionOrigin && !read.managedResults ? (
+              <SessionOriginRoute
+                origin={origin}
+                onError={read.setReadError}
+                context={props.inputReadContext}
+                managedCall={read.managedCall}
+              />
             ) : null}
             {props.receipt.captured.request.replyTo &&
             props.inputReadContext ? (
@@ -324,7 +336,19 @@ export function SessionTurnQueueRow(
                 reference={props.receipt.captured.request.replyTo}
               />
             ) : null}
-            {read.coordination && props.inputReadContext ? (
+            {read.managedResults ? (
+              isSessionOrigin && (
+                <ManagedSubagentResultContent
+                  origin={origin}
+                  results={read.managedResults}
+                  context={props.inputReadContext}
+                  onError={read.setReadError}
+                  resolveImageSource={props.resolveImageSource}
+                  markdownImageContext={props.markdownImageContext}
+                  markdownLinkFileContext={props.markdownImageContext}
+                />
+              )
+            ) : read.coordination && props.inputReadContext ? (
               <>
                 <CoordinationNotice
                   id={read.coordination.id}

@@ -273,8 +273,8 @@ test("Crewは閉じた階層と検索解除後の展開を保ち、対象別にM
     /** ターン更新は送らず、ページの状態とユーザー操作に限定する。 */
     onSessionTurnUpdated: () => () => {},
     /** MainとAuxiliaryで異なる引数の組を記録する。 */
-    openSession: async (...args) => {
-      opens.push(args);
+    openSession: async (id, auxiliaryId) => {
+      opens.push(auxiliaryId === undefined ? [id] : [id, auxiliaryId]);
     },
     /** メニューの対象を控え、部分成功を含む応答を返す。 */
     showHomeCrewContextMenu: async (request) => {

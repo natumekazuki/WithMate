@@ -38,6 +38,7 @@ import {
 import {
   parseImageFilePickerPurpose,
   parseSessionMonitorContextMenuRequest,
+  normalizeAuxiliarySessionNavigationPayload,
   type OpenPathOptions,
   type SavePastedSessionFileRequest,
 } from "../../src-shared/window/withmate-window-types.js";
@@ -78,8 +79,7 @@ export type MainIpcWindowServiceDeps = MainIpcHomeCrewDeps & {
   closeSessionFilePreviewWindows: MainIpcWindowDeps["closeSessionFilePreviewWindows"];
   /** Session ウィンドウを開き、Auxiliary ID があればその会話へ移動する。 */
   openSessionWindow(
-    sessionId: string,
-    auxiliarySessionId?: string,
+    ...args: Parameters<MainIpcWindowDeps["openSessionWindow"]>
   ): Promise<BrowserWindow>;
   showSessionMonitorContextMenu: MainIpcWindowDeps["showSessionMonitorContextMenu"];
   getSessionWindowRestoreSet: MainIpcWindowDeps["getSessionWindowRestoreSet"];
@@ -123,8 +123,8 @@ export function createWindowIpcDeps(
     ...context,
     ...services,
     /** Session ウィンドウを開く処理の完了を待つ。必要に応じて Auxiliary を指定する。 */
-    openSessionWindow: async (sessionId, auxiliarySessionId) => {
-      await services.openSessionWindow(sessionId, auxiliarySessionId);
+    openSessionWindow: async (...args) => {
+      await services.openSessionWindow(...args);
     },
     /** Home を開く処理の完了を待つ。 */
     openHomeWindow: async () => {
@@ -195,7 +195,28 @@ export function registerWindowHandlers(
   }
   ipcMain.handle(
     WITHMATE_OPEN_SESSION_CHANNEL,
-    async (_event, sessionId: string, auxiliarySessionId?: string | null) => {
+    async (
+      event,
+      sessionId: string,
+      auxiliarySessionId?: string | null,
+      managedSubagent?: unknown,
+    ) => {
+      if (managedSubagent !== undefined) {
+        assertSessionMonitorContextMenuSender(event, deps);
+        const selection = normalizeAuxiliarySessionNavigationPayload({
+          parentSessionId: sessionId,
+          auxiliarySessionId,
+          managedSubagent,
+        });
+        if (!selection?.managedSubagent)
+          throw new Error("Invalid managed Subagent selection.");
+        await deps.openSessionWindow(
+          selection.parentSessionId,
+          selection.auxiliarySessionId,
+          selection.managedSubagent,
+        );
+        return;
+      }
       if (!sessionId) {
         return;
       }

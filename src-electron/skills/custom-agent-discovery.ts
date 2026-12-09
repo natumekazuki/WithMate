@@ -1,4 +1,4 @@
-import fs from "node:fs";
+import type { Stats } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -8,6 +8,7 @@ import type {
   DiscoveredCustomAgent,
   DiscoveredCustomAgentSource,
 } from "../../src-shared/session/runtime-state.js";
+import { physicalFs, physicalFsSync } from "../files/physical-fs.js";
 
 /** エージェントの探索ディレクトリと、結果を区別する出所情報。 */
 type CustomAgentRoot = {
@@ -72,23 +73,6 @@ function parseFrontmatterValue(frontmatter: string, key: string): string {
   return match[1].trim().replace(/^['"]|['"]$/g, "");
 }
 
-/** 先頭メタデータの真偽値を読み取り、真偽を表す値でなければ null を返す。 */
-function parseFrontmatterBoolean(
-  frontmatter: string,
-  key: string,
-): boolean | null {
-  const rawValue = parseFrontmatterValue(frontmatter, key).toLowerCase();
-  if (rawValue === "true") {
-    return true;
-  }
-
-  if (rawValue === "false") {
-    return false;
-  }
-
-  return null;
-}
-
 /** tools の指定を読み取る。全ツールを表す all と null は null に、指定が読み取れなければ undefined にする。 */
 function parseFrontmatterTools(
   frontmatter: string,
@@ -144,8 +128,8 @@ function parseFrontmatterTools(
   return tools.length > 0 ? tools : undefined;
 }
 
-/** エージェント定義を同期で読み取り、先頭メタデータとプロンプト本文に分ける。明示的な true の場合だけユーザーから呼び出せる。 */
-function parseCustomAgentMarkdown(agentFilePath: string): {
+/** 選択候補に出さない定義も Copilot が実行に使えるよう、表示可否を定義の有効性と分ける。 */
+function parseCustomAgentMarkdown(markdown: string): {
   name: string;
   displayName: string;
   description: string;
@@ -153,7 +137,6 @@ function parseCustomAgentMarkdown(agentFilePath: string): {
   tools?: string[] | null;
   userInvocable: boolean;
 } {
-  const markdown = fs.readFileSync(agentFilePath, "utf8");
   const frontmatterMatch = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(markdown);
   const frontmatter = frontmatterMatch?.[1] ?? "";
   const prompt = (
@@ -169,36 +152,9 @@ function parseCustomAgentMarkdown(agentFilePath: string): {
     prompt,
     tools: parseFrontmatterTools(frontmatter),
     userInvocable:
-      parseFrontmatterBoolean(frontmatter, "user-invocable") === true,
-  };
-}
-
-/** エージェント定義を非同期で読み取り、先頭メタデータとプロンプト本文に分ける。明示的な true の場合だけユーザーから呼び出せる。 */
-async function parseCustomAgentMarkdownAsync(agentFilePath: string): Promise<{
-  name: string;
-  displayName: string;
-  description: string;
-  prompt: string;
-  tools?: string[] | null;
-  userInvocable: boolean;
-}> {
-  const markdown = await fs.promises.readFile(agentFilePath, "utf8");
-  const frontmatterMatch = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(markdown);
-  const frontmatter = frontmatterMatch?.[1] ?? "";
-  const prompt = (
-    frontmatterMatch ? markdown.slice(frontmatterMatch[0].length) : markdown
-  ).trim();
-
-  return {
-    name: parseFrontmatterValue(frontmatter, "name"),
-    displayName:
-      parseFrontmatterValue(frontmatter, "displayName") ||
-      parseFrontmatterValue(frontmatter, "display_name"),
-    description: parseFrontmatterValue(frontmatter, "description"),
-    prompt,
-    tools: parseFrontmatterTools(frontmatter),
-    userInvocable:
-      parseFrontmatterBoolean(frontmatter, "user-invocable") === true,
+      !/^user-invocable:\s*(?:false|"false"|'false')(?:[ \t]+#.*)?[ \t]*$/im.test(
+        frontmatter,
+      ),
   };
 }
 
@@ -241,20 +197,18 @@ function getCustomAgentDiscoveryCacheKey(
 }
 
 /** ファイル情報を同期取得し、取得に失敗した場合は null を返す。 */
-function statFileIfExists(filePath: string): fs.Stats | null {
+function statFileIfExists(filePath: string): Stats | null {
   try {
-    return fs.statSync(filePath);
+    return physicalFsSync.statSync(filePath);
   } catch {
     return null;
   }
 }
 
 /** ファイル情報を非同期取得し、取得に失敗した場合は null を返す。 */
-async function statFileIfExistsAsync(
-  filePath: string,
-): Promise<fs.Stats | null> {
+async function statFileIfExistsAsync(filePath: string): Promise<Stats | null> {
   try {
-    return await fs.promises.stat(filePath);
+    return await physicalFs.stat(filePath);
   } catch {
     return null;
   }
@@ -267,7 +221,7 @@ function buildCustomAgentRootFingerprint(rootPath: string): string {
     return "missing";
   }
 
-  const entries = fs.readdirSync(rootPath, { withFileTypes: true });
+  const entries = physicalFsSync.readdirSync(rootPath, { withFileTypes: true });
   const entryFingerprints = entries
     .filter(
       (entry) =>
@@ -294,7 +248,7 @@ async function buildCustomAgentRootFingerprintAsync(
     return "missing";
   }
 
-  const entries = await fs.promises.readdir(rootPath, { withFileTypes: true });
+  const entries = await physicalFs.readdir(rootPath, { withFileTypes: true });
   const entryFingerprints = await Promise.all(
     entries
       .filter(
@@ -332,13 +286,15 @@ function discoverCustomAgentsInRoot(
 ): ResolvedCustomAgent[] {
   if (
     !root.rootPath ||
-    !fs.existsSync(root.rootPath) ||
-    !fs.statSync(root.rootPath).isDirectory()
+    !physicalFsSync.existsSync(root.rootPath) ||
+    !physicalFsSync.statSync(root.rootPath).isDirectory()
   ) {
     return [];
   }
 
-  const entries = fs.readdirSync(root.rootPath, { withFileTypes: true });
+  const entries = physicalFsSync.readdirSync(root.rootPath, {
+    withFileTypes: true,
+  });
   const discovered: ResolvedCustomAgent[] = [];
 
   for (const entry of entries) {
@@ -347,7 +303,9 @@ function discoverCustomAgentsInRoot(
     }
 
     const agentFilePath = path.join(root.rootPath, entry.name);
-    const parsed = parseCustomAgentMarkdown(agentFilePath);
+    const parsed = parseCustomAgentMarkdown(
+      physicalFsSync.readFileSync(agentFilePath, "utf8"),
+    );
     const fallbackName = entry.name.replace(/\.agent\.md$/i, "");
     const name = (parsed.name || fallbackName).trim();
     const prompt = parsed.prompt.trim();
@@ -384,7 +342,7 @@ async function discoverCustomAgentsInRootAsync(
     return [];
   }
 
-  const entries = await fs.promises.readdir(root.rootPath, {
+  const entries = await physicalFs.readdir(root.rootPath, {
     withFileTypes: true,
   });
   const discovered: ResolvedCustomAgent[] = [];
@@ -395,7 +353,9 @@ async function discoverCustomAgentsInRootAsync(
     }
 
     const agentFilePath = path.join(root.rootPath, entry.name);
-    const parsed = await parseCustomAgentMarkdownAsync(agentFilePath);
+    const parsed = parseCustomAgentMarkdown(
+      await physicalFs.readFile(agentFilePath, "utf8"),
+    );
     const fallbackName = entry.name.replace(/\.agent\.md$/i, "");
     const name = (parsed.name || fallbackName).trim();
     const prompt = parsed.prompt.trim();

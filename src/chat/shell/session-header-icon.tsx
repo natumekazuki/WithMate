@@ -2,7 +2,7 @@
 export function SessionHeaderIcon({
   name,
 }: {
-  name: "folder" | "terminal" | "external-terminal";
+  name: "folder" | "terminal" | "external-terminal" | "external-window";
 }) {
   return (
     <svg
@@ -29,7 +29,7 @@ export function SessionHeaderIcon({
               <path d="M16 2h6v6m0-6-7 7" />
             </>
           )}
-          <path d="m6 9 3 3-3 3m7 0h5" />
+          {name !== "external-window" ? <path d="m6 9 3 3-3 3m7 0h5" /> : null}
         </>
       )}
     </svg>

@@ -2,7 +2,10 @@ import {
   getSessionIncarnationId,
   type Session,
 } from "../../src-shared/session/session-state.js";
-import type { AuxiliarySessionNavigationPayload } from "../../src-shared/window/withmate-window-types.js";
+import type {
+  AuxiliarySessionNavigationPayload,
+  ManagedSubagentWindowSelection,
+} from "../../src-shared/window/withmate-window-types.js";
 import type { ChatEntryMode } from "./window-entry-loader.js";
 import {
   DEFAULT_QUIT_DRAFT_FLUSH_TIMEOUT_MS,
@@ -46,6 +49,13 @@ export type SessionWindowLike = {
 
 /** ウィンドウの生成・読込、永続化、実行状況と終了前の調停をつなぐ操作。 */
 export type SessionWindowBridgeDeps<TWindow extends SessionWindowLike> = {
+  /** Crew の保守中なら終了を待ち、現行の対象だけを Window 登録へ渡す。 */
+  runWindowOpen?(
+    sessionId: string,
+    auxiliarySessionId: string | null,
+    open: () => Promise<TWindow>,
+    managedSubagent?: ManagedSubagentWindowSelection,
+  ): Promise<TWindow>;
   /** 指定 Session の会話を表示する新しいウィンドウを作る。 */
   createWindow(sessionId: string): TWindow;
   /** 下書き保存を継続できるか判断するため、renderer の応答状態の変化を受け取る。 */
@@ -200,6 +210,11 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     ];
   }
 
+  /** 現在の実行・承認／入力待ち・取消を保持する Session の識別子だけ返す。 */
+  listActiveMonitorRunIds(): string[] {
+    return [...this.activeMonitorRunIds];
+  }
+
   /** Session を監視に残し、閉鎖手続き中に開始した実行も見失わないようにする。 */
   retainSessionForMonitor(sessionId: string): void {
     this.retainedMonitorSessionIds.add(sessionId);
@@ -326,12 +341,40 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     sessionId: string,
     options: SessionWindowOpenOptions = {},
   ): Promise<TWindow> {
+    const auxiliarySessionId = options.auxiliarySessionId?.trim() || null;
+    const navigation = auxiliarySessionId
+      ? {
+          parentSessionId: sessionId,
+          auxiliarySessionId,
+          ...(options.managedSubagent
+            ? { managedSubagent: options.managedSubagent }
+            : {}),
+        }
+      : null;
+    /** Crew の利用可否が確定してから通常の登録に進む。 */
+    const open = () =>
+      this.openSessionWindowNow(sessionId, navigation, options);
+    return this.deps.runWindowOpen
+      ? this.deps.runWindowOpen(
+          sessionId,
+          auxiliarySessionId,
+          open,
+          options.managedSubagent,
+        )
+      : open();
+  }
+
+  /** 開くことが許可された要求を既存ウィンドウへ合流させるか、新しく登録する。 */
+  private async openSessionWindowNow(
+    sessionId: string,
+    navigation: AuxiliarySessionNavigationPayload | null,
+    options: SessionWindowOpenOptions,
+  ): Promise<TWindow> {
     if (this.draftFlushGateActive) {
       throw new Error(
         "Session Window open is suspended while drafts are flushing.",
       );
     }
-    const auxiliarySessionId = options.auxiliarySessionId?.trim() || null;
     const foreground = options.presentation !== "minimized";
     const openingWindow = this.openingSessionWindows.get(sessionId);
     if (openingWindow) {
@@ -347,13 +390,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
         }
       }
       const window = await openingWindow;
-      if (auxiliarySessionId) {
-        this.sendAuxiliarySessionNavigation(
-          sessionId,
-          auxiliarySessionId,
-          window,
-        );
-      }
+      if (navigation) this.sendAuxiliarySessionNavigation(navigation, window);
       return window;
     }
 
@@ -370,13 +407,8 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
         }
         this.activateWindow(existingWindow);
       }
-      if (auxiliarySessionId) {
-        this.sendAuxiliarySessionNavigation(
-          sessionId,
-          auxiliarySessionId,
-          existingWindow,
-        );
-      }
+      if (navigation)
+        this.sendAuxiliarySessionNavigation(navigation, existingWindow);
       return existingWindow;
     }
 
@@ -389,10 +421,10 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
       ? this.reopenSessionWindow(
           sessionId,
           existingWindow,
-          auxiliarySessionId,
+          navigation,
           presentation,
         )
-      : this.createSessionWindow(sessionId, auxiliarySessionId, presentation);
+      : this.createSessionWindow(sessionId, navigation, presentation);
     this.openingSessionWindows.set(sessionId, openingPromise);
 
     try {
@@ -413,7 +445,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
   /** Session の識別情報を捕捉してウィンドウを登録し、初回読み込みに成功したものだけを復元保存の対象にする。 */
   private async createSessionWindow(
     sessionId: string,
-    auxiliarySessionId: string | null,
+    navigation: AuxiliarySessionNavigationPayload | null,
     presentation: SessionWindowPresentation<TWindow>,
   ): Promise<TWindow> {
     const window = this.deps.createWindow(sessionId);
@@ -446,7 +478,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     const openedWindow = await this.loadSessionWindow(
       sessionId,
       window,
-      auxiliarySessionId,
+      navigation,
     );
     if (
       this.sessionWindows.get(sessionId) === window &&
@@ -462,7 +494,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
   private async reopenSessionWindow(
     sessionId: string,
     window: TWindow,
-    auxiliarySessionId: string | null,
+    navigation: AuxiliarySessionNavigationPayload | null,
     presentation: SessionWindowPresentation<TWindow>,
   ): Promise<TWindow> {
     if (this.rendererState(window) === "gone") {
@@ -480,11 +512,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
       );
     if (!this.deps.getSession(sessionId))
       throw new Error("The session is no longer available.");
-    return this.createSessionWindow(
-      sessionId,
-      auxiliarySessionId,
-      presentation,
-    );
+    return this.createSessionWindow(sessionId, navigation, presentation);
   }
 
   /** 最小化を解除し、会話ウィンドウを表示してフォーカスを移す。 */
@@ -666,13 +694,18 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
   private async loadSessionWindow(
     sessionId: string,
     window: TWindow,
-    auxiliarySessionId: string | null,
+    navigation: AuxiliarySessionNavigationPayload | null,
   ): Promise<TWindow> {
     try {
       await this.deps.loadChatEntry(window, {
         kind: "agent",
         sessionId,
-        ...(auxiliarySessionId ? { auxiliarySessionId } : {}),
+        ...(navigation
+          ? { auxiliarySessionId: navigation.auxiliarySessionId }
+          : {}),
+        ...(navigation?.managedSubagent
+          ? { managedSubagent: navigation.managedSubagent }
+          : {}),
       });
       return window;
     } catch (error) {
@@ -1010,22 +1043,19 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
 
   /** 既存の親ウィンドウに Auxiliary の選択を通知する。配送経路が未設定ならエラーとする。 */
   private sendAuxiliarySessionNavigation(
-    parentSessionId: string,
-    auxiliarySessionId: string,
+    navigation: AuxiliarySessionNavigationPayload,
     window: TWindow,
   ): void {
     if (!this.deps.sendAuxiliarySessionNavigation) {
       throw new Error("Auxiliary Session navigation is not wired.");
     }
-    this.deps.sendAuxiliarySessionNavigation(window, {
-      parentSessionId,
-      auxiliarySessionId,
-    });
+    this.deps.sendAuxiliarySessionNavigation(window, navigation);
   }
 }
 
 /** 開く Session の表示先となる Auxiliary と、復元時の最小化指定。 */
 export type SessionWindowOpenOptions = {
   auxiliarySessionId?: string | null;
+  managedSubagent?: ManagedSubagentWindowSelection;
   presentation?: "minimized";
 };

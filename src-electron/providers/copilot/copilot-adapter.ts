@@ -1194,11 +1194,6 @@ function isReadOnlyPermissionRequest(request: PermissionRequest): boolean {
   }
 }
 
-/** 権限の対象や操作根拠が、空白だけではない文字列かを確かめる。 */
-function hasCopilotPermissionTarget(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
 /** サンドボックスの迂回・緩和・パス許可の要求を、通常の操作承認から区別する。 */
 function isCopilotSandboxEscalation(
   request: PermissionRequest | PermissionPromptRequest,
@@ -1212,103 +1207,12 @@ function isCopilotSandboxEscalation(
   );
 }
 
-/** 操作種別ごとに対象や内容が特定でき、添付された確認プロンプトと矛盾しない場合だけレビューの根拠とする。 */
-function hasCopilotReviewEvidence(
-  request: PermissionRequest,
-  prompt: PermissionPromptRequest | undefined,
-): boolean {
-  if (prompt !== undefined && !isRecord(prompt)) return false;
-  if (
-    prompt?.toolCallId &&
-    request.toolCallId &&
-    prompt.toolCallId !== request.toolCallId
-  )
-    return false;
-  if (prompt?.kind === "path") {
-    if (
-      prompt.accessKind !== request.kind ||
-      !Array.isArray(prompt.paths) ||
-      !prompt.paths.length ||
-      !prompt.paths.every(hasCopilotPermissionTarget)
-    )
-      return false;
-  }
-  const operationPrompt = prompt?.kind === "path" ? undefined : prompt;
-  switch (request.kind) {
-    case "read":
-      return (
-        prompt !== undefined &&
-        hasCopilotPermissionTarget(request.path) &&
-        (!operationPrompt ||
-          (operationPrompt.kind === "read" &&
-            operationPrompt.path === request.path))
-      );
-    case "shell":
-      return (
-        hasCopilotPermissionTarget(request.fullCommandText) &&
-        (!operationPrompt ||
-          (operationPrompt.kind === "commands" &&
-            operationPrompt.fullCommandText === request.fullCommandText))
-      );
-    case "write":
-      return (
-        hasCopilotPermissionTarget(request.fileName) &&
-        (hasCopilotPermissionTarget(request.diff) ||
-          typeof request.newFileContents === "string" ||
-          (Array.isArray(request.fileEdits) &&
-            request.fileEdits.length > 0 &&
-            request.fileEdits.every(
-              (edit) =>
-                isRecord(edit) &&
-                (edit.before !== undefined || edit.after !== undefined) &&
-                [edit.before, edit.after].every(
-                  (side) =>
-                    side === undefined ||
-                    (isRecord(side) &&
-                      hasCopilotPermissionTarget(side.path) &&
-                      typeof side.content === "string"),
-                ),
-            ))) &&
-        (!operationPrompt ||
-          (operationPrompt.kind === "write" &&
-            operationPrompt.fileName === request.fileName))
-      );
-    case "url":
-      return (
-        hasCopilotPermissionTarget(request.url) &&
-        (!operationPrompt ||
-          (operationPrompt.kind === "url" &&
-            operationPrompt.url === request.url))
-      );
-    case "mcp":
-      return (
-        hasCopilotPermissionTarget(request.serverName) &&
-        hasCopilotPermissionTarget(request.toolName) &&
-        (!operationPrompt ||
-          (operationPrompt.kind === "mcp" &&
-            operationPrompt.serverName === request.serverName &&
-            operationPrompt.toolName === request.toolName))
-      );
-    case "custom-tool":
-      return (
-        hasCopilotPermissionTarget(request.toolName) &&
-        hasCopilotPermissionTarget(request.toolDescription) &&
-        (!operationPrompt ||
-          (operationPrompt.kind === "custom-tool" &&
-            operationPrompt.toolName === request.toolName))
-      );
-    default:
-      // 専用の同意プロンプトや未知の操作があるだけでは、
-      // ホストにユーザーの代わりに承認するだけの根拠や権限があるとはいえない。
-      return false;
-  }
-}
-
 /** ターンの承認モードと SDK の確認要件を適用し、対話による決着とホスト側の判断を区別して返す。 */
 function buildPermissionHandler(input: RunSessionTurnInput): PermissionHandler {
   const redactor = createProviderAgentRuntimeBindingRedactor(
     input.agentRuntimeBinding,
   );
+  // SDK は要求 ID を渡さない。同じ操作に見えても別の要求なら承認を共有しない。
   const requestIds = new WeakMap<PermissionRequest, string>();
   const approvalMode = normalizeApprovalMode(
     input.executionOptions.approvalMode,
@@ -1374,26 +1278,6 @@ function buildPermissionHandler(input: RunSessionTurnInput): PermissionHandler {
       requestIds.set(request, requestId);
     }
     const workspacePath = resolveRunWorkspacePath(input);
-    const review =
-      !providerRequiresHuman &&
-      (unassessed ||
-        (requiresExplicitDecision && promptRequest !== undefined)) &&
-      (!promptAssessment ||
-        promptAssessment.recommendation === "requireApproval") &&
-      hasCopilotPermissionTarget(workspacePath) &&
-      hasCopilotReviewEvidence(request, promptRequest)
-        ? {
-            operation: redactor.sanitize({
-              request,
-              workspacePath,
-              ...(promptRequest ? { promptRequest } : {}),
-              ...(assessment ? { assistedApprovalAssessment: assessment } : {}),
-              ...(invocation?.programToolCallId
-                ? { programToolCallId: invocation.programToolCallId }
-                : {}),
-            }),
-          }
-        : undefined;
     let source: ApprovalDecisionSource | undefined;
     const decision = await input.onApprovalRequest(
       redactor.sanitize(
@@ -1405,7 +1289,6 @@ function buildPermissionHandler(input: RunSessionTurnInput): PermissionHandler {
         ),
       ),
       input.signal,
-      review,
       (settledBy) => {
         source = settledBy;
       },
@@ -1419,22 +1302,6 @@ function buildPermissionHandler(input: RunSessionTurnInput): PermissionHandler {
           responseCapability: "interactive",
           surface: "sdk",
           outcome: "prompted_user",
-        },
-      );
-    }
-    if (source === "reviewer" && review) {
-      // 従来の CLI プロトコルの判定値を維持する。この経路で `reject` はユーザーによる拒否を表す。
-      // ユーザーの回答がない場合は、対話なしの拒否を返す。
-      // WithMate は SDK のホストであり、Copilot 自身の Assisted Permissions の判定主体ではない。
-      return createAttributedPermissionResult(
-        {
-          kind: decision === "approve" ? "approve-once" : "user-not-available",
-        },
-        {
-          source: "host_policy",
-          surface: "sdk",
-          outcome:
-            decision === "approve" ? "auto_approved" : "autopilot_denied",
         },
       );
     }

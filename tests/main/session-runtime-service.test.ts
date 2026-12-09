@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -75,10 +76,6 @@ import type { SessionRuntimeService as ProductionSessionRuntimeService } from ".
 import { AgentRuntimeBindingRegistry } from "../../src-electron/providers/agent-runtime-binding.js";
 import { ProviderAgentRuntimeTurnCoordinator } from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
 import { composeProviderPrompt } from "../../src-electron/providers/provider-prompt.js";
-import {
-  ApprovalReviewInputFence,
-  WithMateApprovalReviewTurn,
-} from "../../src-electron/session/withmate-approval-review.js";
 import type { ApprovalDecisionSource } from "../../src-electron/providers/provider-runtime.js";
 import { registerSessionRuntimeHandlers } from "../../src-electron/ipc/session-runtime.js";
 import { registerAuxiliaryHandlers } from "../../src-electron/ipc/auxiliary.js";
@@ -412,7 +409,6 @@ function createWindowCancelFixture(
   options: {
     authorize: () => boolean;
     lookup?: () => Promise<void>;
-    onApply: () => void;
   },
 ) {
   const handlers = new Map<
@@ -444,7 +440,7 @@ function createWindowCancelFixture(
   };
   /** IPC が渡した認可検査を保ったまま、元の停止要求を本番の停止処理へ渡す。 */
   const stop = (request: CancelSessionRunRequest, authorize: () => void) =>
-    stopWindowSessionRun(request, runtime, queue, authorize, options.onApply);
+    stopWindowSessionRun(request, runtime, queue, authorize);
   if (kind === "main") {
     // 登録処理は無関係なハンドラーも取得するが、それらの依存先は呼び出さない。
     registerSessionRuntimeHandlers(ipc, {
@@ -493,7 +489,7 @@ function createWindowCancelFixture(
 // claim = "Aに対する古いGUI Cancelは、同じSessionで後から開始したBの実行・承認・質問を取り消さない"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/975 — 項目4と受入条件" }
 // fault = "Main runtimeのSession読取待ち、またはAuxの所有Window照合待ちの後で対象TurnをSession内の最新実行へ付け替える"
-// observable = "BのAbortSignal、live Turn IDと取消状態、承認・質問の要求ID、Providerが受け取る個別決定、Bの保存本文と承認reviewの入力fence"
+// observable = "BのAbortSignal、live Turn IDと取消状態、承認・質問の要求ID、Providerが受け取る個別決定、Bの保存本文"
 // observation_boundary = "consumer"
 // scope = "Main/Aux GUI Cancel IPCから本番Session runtimeとProvider callbackまで"
 // lifecycle = "permanent"
@@ -582,7 +578,6 @@ it("GUI Cancel IPC leaves the next Main and Auxiliary turns and their requests i
         resolvePendingElicitationRequest: (id) => questions.cancelSession(id),
       },
     );
-    const fence = new ApprovalReviewInputFence();
     const stop = createWindowCancelFixture(
       kind,
       session,
@@ -596,8 +591,6 @@ it("GUI Cancel IPC leaves the next Main and Auxiliary turns and their requests i
         authorize: () => true,
         /** Auxiliary 経路で所有 Window 確認を保留する。 */ lookup: () =>
           ownerGate,
-        /** 停止が実際に適用された場合にレビュー入力を失効させる。 */ onApply:
-          () => fence.invalidate(),
       },
     );
     const request = {
@@ -630,7 +623,6 @@ it("GUI Cancel IPC leaves the next Main and Auxiliary turns and their requests i
           !!currentLive()?.elicitationRequest,
         "B awaits both decisions",
       );
-      const reviewCurrent = fence.capture();
       resumeOwnerCheck();
       await stale;
       const preserved = [
@@ -639,7 +631,6 @@ it("GUI Cancel IPC leaves the next Main and Auxiliary turns and their requests i
         currentLive()?.cancellationState,
         currentLive()?.approvalRequest?.requestId,
         currentLive()?.elicitationRequest?.requestId,
-        reviewCurrent(),
       ];
       if (!bSignal?.aborted) {
         approvals.resolveLiveApproval(session.id, "approval-B", "approve");
@@ -665,7 +656,7 @@ it("GUI Cancel IPC leaves the next Main and Auxiliary turns and their requests i
     results,
     ["main", "auxiliary"].map((kind) => ({
       kind,
-      preserved: [false, "2", undefined, "approval-B", "question-B", true],
+      preserved: [false, "2", undefined, "approval-B", "question-B"],
       decisions: ["approve", { action: "decline" }],
       text: "B completed",
     })),
@@ -674,242 +665,9 @@ it("GUI Cancel IPC leaves the next Main and Auxiliary turns and their requests i
 
 // @test-value v2
 // kind = "contract"
-// claim = "Copilot/OpenCode/Antigravityの明示Userと既定Off、ネイティブは従来の手動要求を維持し、仲介選択時は適格な実要求だけを設定先へ渡し、経路不成立は公開せず不許可とする"
-// oracle = { type = "contract", ref = "docs/design/withmate-auto-review.md#設定と適用範囲" }
-// fault = "旧Userを明示Userと誤る、明示Auto ReviewのOff・設定先不成立を手動に落とす、または実際の判断元をProviderへ渡さない"
-// observable = "Provider callbackに返った決定とsource、公開・通知、設定先に渡すbinding、審査会話の開閉と元Turn・実引数"
-// observation_boundary = "consumer"
-// scope = "SessionRuntimeServiceから審査Turnと既存承認キューを経由するProvider callbackの戻り値"
-// lifecycle = "permanent"
-// risk_tags = ["authorization", "privacy"]
-// distinction = "アダプター単体と審査単体では実効設定によるSession runtimeの振り分けを観測しない"
-// @end-test-value
-/** 手動・共通自動審査の設定をプロバイダー横断で比較し、指定レビューが失敗または未提供でも手動承認へ切り替えないことを確認する。 */
-it(
-  "routes configured broker reviews without falling back to manual on an unavailable route",
-  { timeout: 4000 },
-  async () => {
-    const selection = {
-      providerId: "codex",
-      model: "reviewer",
-      reasoningEffort: "high",
-      codexSpeed: "fast",
-    } as const;
-    const cases = (["copilot", "opencode", "antigravity"] as const).flatMap(
-      (provider) =>
-        [
-          [provider, "legacy", true, true, "pass", "reviewer"],
-          [provider, "legacy", false, true, "pass", "manual"],
-          [provider, "user", true, true, "pass", "manual"],
-          [provider, "auto-review", true, true, "pass", "reviewer"],
-          [provider, "auto-review", false, true, "pass", "blocked"],
-          [provider, "auto-review", true, false, "pass", "blocked"],
-          [provider, "auto-review", true, true, "fail", "blocked"],
-          [provider, "auto-review", true, true, "absent", "blocked"],
-          [provider, "auto-review", true, true, "throws", "blocked"],
-        ] as const,
-    );
-    for (const [provider, preference, enabled, hasEvidence, route, source] of [
-      ...cases,
-      ["codex", "legacy", true, true, "pass", "manual"],
-      ["claude", "legacy", true, true, "pass", "manual"],
-    ] as const) {
-      const session = createSession({
-        provider,
-        reasoningEffort: "medium",
-        codexSpeed: "standard",
-        approvalMode: "on-request",
-        codexReviewer: preference === "legacy" ? "user" : preference,
-        withMateReviewerExplicit: preference === "legacy" ? undefined : true,
-      });
-      const catalog = createProviderCatalog(provider);
-      const sources: ApprovalDecisionSource[] = [];
-      const decisions: Array<LiveApprovalDecision | undefined> = [];
-      const publications: string[] = [];
-      const notifications: string[] = [];
-      let opened = 0;
-      let closed = 0;
-      const binding = {
-        bindingId: "source",
-        bindingReference: "source-reference",
-        providerId: provider,
-        executionGeneration: "source-generation",
-        transport: "env",
-        expiresAt: null,
-        turnCapability: "source-turn",
-        managedMcp: {
-          sessionUrl: "http://127.0.0.1/session",
-          glossaryUrl: "",
-          token: "source-token",
-        },
-      } as const;
-      let live = createLiveRunState({ sessionId: session.id });
-      const approvals = new SessionApprovalService({
-        /** 承認状態が新規発行された場合だけ要求 ID を記録し、最新のライブ状態に置き換える。 */
-        updateLiveSessionRun: (_id, update) => {
-          const next = update(live);
-          if (
-            next.approvalRequest &&
-            next.approvalRequest !== live.approvalRequest
-          )
-            publications.push(next.approvalRequest.requestId);
-          return (live = next);
-        },
-        /** 手動通知の要求 ID を記録し、同じ要求をマイクロタスクで承認する。 */
-        notifyApproval: (id, requestId) => {
-          notifications.push(requestId);
-          queueMicrotask(() =>
-            approvals.resolveLiveApproval(id, requestId, "approve"),
-          );
-        },
-      });
-      const runtime = createProgressRuntime(
-        session,
-        async (input) => {
-          if (source === "reviewer") {
-            assert.equal(input.executionOptions.model, session.model);
-            assert.equal(input.executionOptions.reasoningEffort, "medium");
-            assert.equal(input.executionOptions.codexSpeed, "standard");
-          }
-          const request: LiveApprovalRequest = {
-            requestId: "request",
-            provider,
-            kind: "read",
-            title: "Operation",
-            summary: "Read fixture",
-            decisionMode: "direct-decision",
-          };
-          decisions.push(
-            await input.onApprovalRequest?.(
-              request,
-              undefined,
-              hasEvidence
-                ? {
-                    operation: {
-                      file: "fixture.txt",
-                      cwd: session.workspacePath,
-                    },
-                  }
-                : undefined,
-              (decisionSource) => {
-                sources.push(decisionSource);
-              },
-            ),
-          );
-          assert.deepEqual(
-            sources,
-            [source],
-            `${provider}/${preference}/${enabled}/${hasEvidence}/${route}`,
-          );
-          return createPartialResult({ assistantText: "done" });
-        },
-        {
-          /** ケースが有効にしたプロバイダーと、指定時だけ共通レビュー設定を返す。 */
-          getAppSettings: () =>
-            normalizeAppSettings({
-              codingProviderSettings: { [provider]: { enabled: true } },
-              withMateAutoReview: enabled ? selection : null,
-            }),
-          /** ケース対象のプロバイダーを既定でも解決できるカタログとして渡す。 */
-          resolveProviderCatalog: () => ({
-            snapshot: { providers: [catalog] },
-            provider: catalog,
-          }),
-          /** レビュー開始時に照合する発信元ターンハンドルとバインディングを固定する。 */
-          beginProviderAgentRuntimeTurn: () => ({
-            handle: "source-handle",
-            binding,
-          }),
-          /** 受け取った設定と発信元を照合し、レビュー経路の未提供・起動例外・実レビューを切り替える。 */
-          startWithMateApprovalReview: (args) => {
-            assert.equal(args.binding, binding);
-            assert.deepEqual(args.selection, selection);
-            if (route === "absent") return undefined;
-            if (route === "throws")
-              throw new Error("Review route failed to initialize");
-            return new WithMateApprovalReviewTurn({
-              ...args,
-              /** レビュー中の設定差替えは発生しない前提にする。 */ policyCurrent:
-                () => true,
-              inputs: new ApprovalReviewInputFence(),
-              source: {
-                kind: "main",
-                sessionId: session.id,
-                incarnationId: getSessionIncarnationId(session),
-              },
-              /** レビュー通信の開始回数を記録し、指定ケースでは Reviewer 不可を返す。 */
-              open: async () => {
-                opened++;
-                if (route === "fail") throw new Error("Reviewer unavailable");
-                return {
-                  /** レビュー終了で開いた通信が閉じられた回数を数える。 */ close() {
-                    closed++;
-                  },
-                  /** レビュー入力に対象操作と Turn が含まれ、発信元の資格情報が除かれることを確かめて承認を返す。 */ review:
-                    async (prompt) => {
-                      const evidence = JSON.parse(prompt);
-                      assert.equal(evidence.turnId, "1");
-                      assert.equal(
-                        evidence.pendingOperation.operation.file,
-                        "fixture.txt",
-                      );
-                      assert.doesNotMatch(
-                        prompt,
-                        /source-token|source-reference|source-turn/,
-                      );
-                      return {
-                        decision: "allow_once",
-                        reason: "Explicitly authorized.",
-                      };
-                    },
-                };
-              },
-            });
-          },
-          /** レビュー経路と決定監視を落とさず、実承認サービスの待機処理に渡す。 */
-          waitForApprovalDecision: (
-            sessionId,
-            request,
-            signal,
-            review,
-            observer,
-          ) =>
-            approvals.waitForLiveApprovalDecision(
-              sessionId,
-              request,
-              signal,
-              review,
-              observer,
-            ),
-        },
-      );
-      const result = await runtime.runSessionTurn(session.id, {
-        userMessage: "Read fixture.txt",
-        executionOptions: captureSessionExecutionOptions(session),
-      });
-      assert.equal(result.runState, "idle");
-      assert.deepEqual(decisions, [source === "blocked" ? "deny" : "approve"]);
-      assert.deepEqual(
-        [opened, closed],
-        source === "reviewer" ? [1, 1] : route === "fail" ? [1, 0] : [0, 0],
-      );
-      assert.deepEqual(
-        [publications, notifications],
-        source === "manual" ? [["request"], ["request"]] : [[], []],
-      );
-      assert.deepEqual(
-        [result.codexReviewer, result.withMateReviewerExplicit],
-        [session.codexReviewer, session.withMateReviewerExplicit],
-      );
-    }
-  },
-);
-
-// @test-value v2
-// kind = "contract"
-// claim = "新しいSafety FocusedではProviderから届いた実承認をread/write問わず拒否し、手動UIや審査役を起動しない"
+// claim = "新しいSafety FocusedではProviderから届いた実承認をread/write問わず拒否し、手動UIを開かない"
 // oracle = { type = "contract", ref = "docs/design/provider-adapter.md#approval-modes" }
-// fault = "実承認を許可するかUserまたはAuto Reviewへ流してSafety Focusedを変質させる"
+// fault = "実承認を許可するか手動UIへ流す"
 // observable = "Providerの実承認callbackに返るread/writeの判断とsource、会話結果"
 // observation_boundary = "consumer"
 // scope = "4 Providerの実承認callbackから共通SessionRuntimeServiceへの判断境界（Provider fixture）"
@@ -918,8 +676,8 @@ it(
 // impact = "承認を拒否する設定で操作が実行されたり、判断待ちで実行が停止したりする"
 // distinction = "Adapterごとの設定testでは実承認と手動・審査への分岐を観測できない"
 // @end-test-value
-/** Safety Focused では共通レビューが設定済みでも、全プロバイダーの実承認要求を UI や Reviewer へ送らず拒否する。 */
-it("Safety Focused rejects real approval callbacks without manual or automatic review", async () => {
+/** Safety Focused はプロバイダーの実承認要求を UI へ送らず拒否する。 */
+it("Safety Focused rejects real approval callbacks without opening the GUI", async () => {
   for (const provider of ["codex", "claude", "copilot", "opencode"]) {
     const session = createSession({
       provider,
@@ -944,7 +702,6 @@ it("Safety Focused rejects real approval callbacks without manual or automatic r
                 decisionMode: "direct-decision",
               },
               undefined,
-              { operation: { kind } },
               (source) => {
                 sources.push(source);
               },
@@ -954,15 +711,10 @@ it("Safety Focused rejects real approval callbacks without manual or automatic r
         return createPartialResult({ assistantText: "done" });
       },
       {
-        /** レビューが抑止されたのは未設定だからではないと確認できるよう、共通 Reviewer の選択を返す。 */
+        /** 実承認を要求するプロバイダーを有効にする。 */
         getAppSettings: () =>
           normalizeAppSettings({
             codingProviderSettings: { [provider]: { enabled: true } },
-            withMateAutoReview: {
-              providerId: "codex",
-              model: "review",
-              reasoningEffort: "",
-            },
           }),
         /** 承認コールバックを起動する対象プロバイダーのカタログを返す。 */
         resolveProviderCatalog: () => ({
@@ -972,9 +724,6 @@ it("Safety Focused rejects real approval callbacks without manual or automatic r
         /** Safety Focused から手動質問が発行された時点で失敗させる。 */
         waitForApprovalDecision: () =>
           assert.fail("Safety Focused must not open manual approval"),
-        /** Safety Focused が共通 Reviewer の作成に進んだ時点で失敗させる。 */
-        startWithMateApprovalReview: () =>
-          assert.fail("Safety Focused must not start review"),
       },
     );
     const result = await runtime.runSessionTurn(session.id, {
@@ -1343,6 +1092,9 @@ function assembleBackgroundEventRuntime(
         writes.persistRunningTurnStart(session, count),
       /** この組み立て経路では対象が Auxiliary であると報告する。 */ isAuxiliarySession:
         async () => true,
+      /** 保存関係を使う試験だけ実ストレージへ接続する。 */
+      getManagedSubagentCaller: async (id) =>
+        (await deps.getManagedSubagentCaller?.(id)) ?? null,
     },
     parent: {
       /** 固定した親 ID だけを親 Session として返す。 */ getSession: async (
@@ -1595,6 +1347,98 @@ it("orchestration off preserves direct Standalone and Auxiliary Turns without ch
   }
 });
 
+/** プロバイダーの binding や入力の来歴に依存せず、保存した呼出関係を後続 Turn のプロンプトにも使う。 */
+it("keeps the saved managed Subagent role across Turns without a provider binding", async () => {
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "withmate-runtime-role-"),
+  );
+  const dbPath = path.join(directory, "app.db");
+  const mains = new SessionStorageV6(dbPath);
+  const auxiliaries = new AuxiliarySessionStorage(dbPath);
+  try {
+    const parent = mains.insertSession(
+      createSession({ sessionRole: "overall-coordinator" }),
+    );
+    const manual = {
+      ...parent,
+      id: "manual-auxiliary",
+      parentSessionId: parent.id,
+      characterId: undefined,
+      characterRuntimeSnapshot: undefined,
+      runState: "idle" as const,
+      title: "Manual",
+      composerDraft: "",
+      displayAfterMessageIndex: null,
+      createdAt: "created",
+    };
+    auxiliaries.upsertAuxiliarySession(manual);
+    const managed = { ...manual, id: "managed-subagent", title: "Managed" };
+    auxiliaries.startManagedSubagent(
+      {
+        kind: "auxiliary",
+        sessionId: manual.id,
+        incarnationId: manual.createdAt,
+        mainSessionId: parent.id,
+        mainIncarnationId: getSessionIncarnationId(parent),
+      },
+      managed,
+      {
+        provider: parent.provider,
+        workspacePath: parent.workspacePath,
+        attachments: [],
+        request: {
+          clientRequestId: randomUUID(),
+          userMessage: "First task",
+          executionOptions: captureSessionExecutionOptions(parent),
+        },
+      },
+    );
+    for (const [saved, role] of [
+      [manual, "auxiliary"],
+      [managed, "subagent"],
+    ] as const) {
+      const session = createSession({
+        id: saved.id,
+        incarnationId: saved.createdAt,
+        sessionRole: parent.sessionRole,
+      });
+      const prompts: string[] = [];
+      const runtime = createProgressRuntime(
+        session,
+        async (input) => {
+          assert.equal(input.agentRuntimeBinding, null);
+          assert.equal(input.runtimeOwner?.kind, "auxiliary");
+          prompts.push(composeProviderPrompt(input).systemBodyText);
+          return createPartialResult({ assistantText: "Done" });
+        },
+        {
+          /** 実行基盤の種別は両方とも Auxiliary のまま。 */
+          isAuxiliarySession: () => true,
+          /** 役割は実際に保存した呼出関係に従う。 */
+          getManagedSubagentCaller: (id) =>
+            auxiliaries.getManagedSubagentCaller(id),
+        },
+      );
+      for (const userMessage of ["First task", "Follow-up"]) {
+        await runtime.runSessionTurn(session.id, {
+          userMessage,
+          executionOptions: captureSessionExecutionOptions(session),
+        });
+      }
+      assert.equal(prompts.length, 2);
+      for (const prompt of prompts)
+        assert.equal(
+          prompt.split("# Session Role\n\n")[1]?.split("\n\n")[0],
+          role,
+        );
+    }
+  } finally {
+    auxiliaries.close();
+    mains.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 /** アダプターの実行中に書き込んでも取得済みの本文は変わらず、次の Turn は自身の所有者に対応する本文を読み直す。 */
 it("snapshots the exact Main or Auxiliary instructions for each new Turn", async () => {
   const parent = createSession({
@@ -1727,7 +1571,7 @@ function queueGate() {
 
 // @test-value v2
 // kind = "contract"
-// claim = "同じ世代のMain/Aux Cancelは開始claimから確定Turnまで同じ実行を取り消し、別Window・別世代・別receiptでは実行も審査も変更しない"
+// claim = "同じ世代のMain/Aux Cancelは開始claimから確定Turnまで同じ実行を取り消し、別Window・別世代・別receiptでは実行を変更しない"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/975 — 項目4と受入条件; docs/design/session-run-lifecycle.md#session-run-cancel" }
 // fault = "Turn IDのないclaimを止められない、実行へpromoteした同じreceiptを見失う、または別Windowや別世代の要求を適用する"
 // observable = "受付時のstartingとnull Turn ID、所有違反、入力fence、live取消待ち、Providerの呼出し・AbortSignal、receipt/Turnの終端"
@@ -1857,8 +1701,6 @@ it("GUI Cancel IPC accepts only the owned starting receipt or current Turn", asy
           return runtime.runQueuedSessionTurn(claimed, onStarted, control);
         },
       });
-      const review = new ApprovalReviewInputFence();
-      const reviewCurrent = review.capture();
       const stop = createWindowCancelFixture(kind, session, runtime, queue, {
         /** 所有 Window の認可状態を返し、指定ケースでは最初の確認後に失効させる。 */
         authorize: () => {
@@ -1868,8 +1710,6 @@ it("GUI Cancel IPC accepts only the owned starting receipt or current Turn", asy
         },
         /** 受付の昇格待ちと重ねるケースだけ所有者読取を止める。 */
         lookup: () => (waitForPromotion ? lookup.promise : Promise.resolve()),
-        /** 正しい取消を受理した時点でレビュー入力を失効させる。 */
-        onApply: () => review.invalidate(),
       });
       try {
         const accepted = await queue.enqueue(receipt, receipt.captured);
@@ -1885,7 +1725,6 @@ it("GUI Cancel IPC accepts only the owned starting receipt or current Turn", asy
           ...request,
           execution: { kind: "receipt", id: "other-receipt" },
         });
-        assert.equal(reviewCurrent(), true);
         assert.equal(state, "starting");
         if (phase === "claim") {
           const ack = stop(request);
@@ -1940,7 +1779,6 @@ it("GUI Cancel IPC accepts only the owned starting receipt or current Turn", asy
               authorized = true;
               await stop({ ...running, incarnationId: "other-generation" });
               assert.equal(signal?.aborted, false);
-              assert.equal(reviewCurrent(), true);
               await stop(running);
             } else {
               lookup.resolve();
@@ -1951,11 +1789,6 @@ it("GUI Cancel IPC accepts only the owned starting receipt or current Turn", asy
         }
         await queue.waitForPending();
         assert.equal(state, "canceled", `${kind} ${phase}`);
-        assert.equal(
-          reviewCurrent(),
-          phase === "claim",
-          "only an exact runtime stop invalidates review",
-        );
         assert.equal(
           atomicStarts,
           phase === "claim" || phase === "admission" ? 0 : 1,
@@ -2651,8 +2484,11 @@ it("実行中の次設定とdirs変更は現在Turnの失敗後も次queueへ適
   );
   assert.equal(attempts, 2);
   assert.deepEqual(runtimeOptions, [
-    oldOptions,
-    captureSessionExecutionOptions(current),
+    { ...oldOptions, providerSandboxMode: undefined },
+    {
+      ...captureSessionExecutionOptions(current),
+      providerSandboxMode: undefined,
+    },
   ]);
 });
 
@@ -2967,6 +2803,46 @@ it("queued runtimeは無効になった捕捉入力を開始前にfailedで返�
     assert.equal(providers, 0);
     assert.equal(runtime.isRunInFlight(session.id), false);
   }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "開始準備中に解決された子のライブ要求通知は親Turnを開始しない"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/716" }
+// fault = "待機通知を受付時だけ検査し、解決された後も通常Turnに渡す"
+// observable = "通常実行の取消結果と開始保存・Provider呼び出しなし"
+// observation_boundary = "public-boundary"
+// scope = "通常キューから送る管理下の子のライブ要求通知"
+// lifecycle = "permanent"
+// impact = "解決済みの要求について親がユーザーに判断を求め直す"
+// distinction = "受付時の検査では開始準備中の解決を検知できない"
+// @end-test-value
+/** 開始準備中にユーザーが子の要求を解決したら、親側に通知の Turn を保存しない。 */
+it("子の要求が解決されたら通知の親Turnを開始しない", async () => {
+  const session = createSession({ incarnationId: "caller" });
+  const receipt = queuedReceipt(session);
+  let pending = true;
+  const runtime = createProgressRuntime(
+    session,
+    async () => assert.fail("Resolved request cannot reach the Provider"),
+    {
+      /** 受付後、Turn を保存する前に元の要求が解決された状態を再現する。 */
+      assertCapturedComposerAttachmentsAvailable: async () => {
+        pending = false;
+      },
+      /** 通知が不要なら、開始の書き込みは発行されない。 */
+      persistQueuedTurnStart: () =>
+        assert.fail("Resolved request cannot start a Turn"),
+    },
+  );
+  const result = await runtime.runQueuedSessionTurn(
+    receipt,
+    async () => assert.fail("Resolved request cannot be marked as started"),
+    undefined,
+    () => pending,
+  );
+  assert.equal(result.state, "canceled");
+  assert.equal(runtime.isRunInFlight(session.id), false);
 });
 
 // @test-value v2
@@ -4654,9 +4530,9 @@ describe("SessionRuntimeService", () => {
 
   // @test-value v2
   // kind = "contract"
-  // claim = "Antigravityの追加入力を同じ実行中Turnへ一度だけ送り、送達を待つ間は承認要求を審査でき、確定した本文を終端保存に残す"
+  // claim = "Antigravityの追加入力を同じ実行中Turnへ一度だけ送り、確定した本文を終端保存に残す"
   // oracle = { type = "contract", ref = "Issue #987; docs/design/session-run-lifecycle.md" }
-  // fault = "追加入力を重複送信する、プロバイダーの応答を待つ間も審査を止める、または終端保存が受理済み本文を上書きする"
+  // fault = "追加入力を重複送信する、または終端保存が受理済み本文を上書きする"
   // observable = "adapter steer要求と回数、公開API結果、保存済みmessage列、重複要求のreject"
   // observation_boundary = "public-boundary"
   // scope = "SessionRuntimeService Antigravity steer admission and terminal persistence"
@@ -4664,11 +4540,8 @@ describe("SessionRuntimeService", () => {
   // impact = "入力が別作業へ適用されるか受理済み会話を失う"
   // distinction = "adapter単体testではruntime排他とterminal保存の競合を検出しない"
   // @end-test-value
-  /** Steer の送達待ちでも審査根拠を取得でき、確定した追加入力を同じ Turn の終端保存に残す。 */
-  it("Antigravity Steer keeps approval available while awaiting the provider", async () => {
-    const approvalReviewInputs = new ApprovalReviewInputFence();
-    let captureApprovalInput: (() => () => boolean) | undefined;
-    let reviewIsCurrent: (() => boolean) | undefined;
+  /** Steer 配送後に元の Turn が終了しても、確定した追加入力を履歴に残す。 */
+  it("Antigravity Steer retains delivered input through turn completion", async () => {
     let stored = createSession({
       threadId: "thread-existing",
       provider: "antigravity",
@@ -4707,7 +4580,6 @@ describe("SessionRuntimeService", () => {
       invalidateAllSessionThreads: async () => {},
       /** 入力可能なネイティブ Turn をライブ値に公開し、Steer の ACK と競合できるよう終端を待機する。 */
       runSessionTurn: async (input, progress) => {
-        captureApprovalInput = input.captureApprovalInput;
         await emitTestProgress(progress, {
           ...createLiveRunState(),
           sessionId: input.session.id,
@@ -4723,14 +4595,12 @@ describe("SessionRuntimeService", () => {
       },
       /** 実送信した追加入力を記録し、ACK を後から解放して同じネイティブ Turn を返す。 */
       steerSessionTurn: async (input) => {
-        reviewIsCurrent = captureApprovalInput?.();
         sent.push(input);
         await inputEnd;
         return { turnId: input.expectedTurnId };
       },
     };
     const service = createTestRuntime({
-      approvalReviewInputs,
       /** 未確認と確認済みの追加入力を比較するため、最新の保存 Session を返す。 */
       getSession: () => stored,
       /** pending・confirmed の追加入力および終端保存をメモリに保持する。 */
@@ -4740,7 +4610,7 @@ describe("SessionRuntimeService", () => {
       },
       /** 通常送信と Steer の双方で、添付検査の失敗を追加しない。 */
       resolveComposerPreview: async () => ({ attachments: [], errors: [] }),
-      /** Antigravity を有効にして、特別なレビューや添付条件は設定しない。 */
+      /** Antigravity を有効にして、特別な添付条件は設定しない。 */
       getAppSettings: () =>
         normalizeAppSettings({
           codingProviderSettings: { antigravity: { enabled: true } },
@@ -4795,14 +4665,11 @@ describe("SessionRuntimeService", () => {
       }),
       /no longer accepts input/,
     );
-    const priorReviewIsCurrent = captureApprovalInput?.();
     const steer = service.steerSessionTurn(stored.id, {
       expectedTurnId: "turn-one",
       userMessage: "additional",
     });
     await waitForCondition(() => sent.length === 1, "input dispatched");
-    assert.equal(priorReviewIsCurrent?.(), false);
-    assert.equal(reviewIsCurrent?.(), true);
     await assert.rejects(
       service.steerSessionTurn(stored.id, {
         expectedTurnId: "turn-one",
@@ -4813,7 +4680,6 @@ describe("SessionRuntimeService", () => {
     finishTurn();
     finishInput();
     assert.deepEqual(await steer, { turnId: "turn-one" });
-    assert.equal(reviewIsCurrent?.(), false);
     const completed = await turn;
     assert.deepEqual(
       completed.messages.map((message) => message.text),

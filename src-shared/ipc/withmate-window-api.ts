@@ -11,11 +11,6 @@ import type {
   RunSessionTurnRequest,
 } from "../session/runtime-state.js";
 import type { SessionTurnRecord } from "../session/session-turn-state.js";
-import type {
-  SessionFolderCleanupRequest,
-  SessionFolderCleanupScan,
-  SessionFolderCleanupResult,
-} from "../session/session-folder-cleanup.js";
 import type { AppSettings } from "../settings/provider-settings-state.js";
 import type { LiveSessionRunStatus } from "../session/live-session-run-status.js";
 import type {
@@ -90,8 +85,6 @@ import type {
   ImageFilePickerPurpose,
   OpenPathOptions,
   OpenPathResult,
-  DeleteSessionsLastActiveBeforeRequest,
-  DeleteSessionsResult,
   ResetAppDatabaseRequest,
   ResetAppDatabaseResult,
   SavePastedSessionFileRequest,
@@ -102,6 +95,7 @@ import type {
   SessionMonitorPageResult,
   AuxiliarySessionSelectionPayload,
   AuxiliarySessionNavigationPayload,
+  ManagedSubagentWindowSelection,
 } from "../window/withmate-window-types.js";
 import type {
   CreateMateInput,
@@ -215,7 +209,11 @@ export type WithMateWindowNavigationApi = HomeLocalPrApi & {
   /** Home から指定 Session が所有する独立プレビューをまとめて閉じる。 */
   closeSessionFilePreviewWindows(ownerSessionId: string): Promise<void>;
   /** Main Session の会話ウィンドウを表示し、所属する Auxiliary を指定したときは同じウィンドウ内で選ぶ。 */
-  openSession(sessionId: string, auxiliarySessionId?: string): Promise<void>;
+  openSession(
+    sessionId: string,
+    auxiliarySessionId?: string,
+    managedSubagent?: ManagedSubagentWindowSelection,
+  ): Promise<void>;
   /** Session Monitor の項目とクリック位置を渡し、Main が提示したネイティブメニューの結果を受け取る。 */
   showSessionMonitorContextMenu(
     request: SessionMonitorContextMenuRequest,
@@ -606,6 +604,7 @@ export type WithMateWindowAuxiliaryApi = {
   /** 親の会話ウィンドウで切り替えられる Auxiliary を、概要の一覧として返す。 */
   listAuxiliarySessions(
     parentSessionId: string,
+    managedCaller?: import("../session/session-target.js").SessionTarget,
   ): Promise<AuxiliarySessionSummary[]>;
   /** 現在開いている Main Session ウィンドウを対象に、その配下の Auxiliary の概要を取得する。 */
   listOpenAuxiliarySessionSummaries(): Promise<AuxiliarySessionSummary[]>;
@@ -696,6 +695,13 @@ export type WithMateWindowObservabilityApi = {
 
 /** アプリ共通設定と、設定画面から行うデータ診断・保守操作の契約。 */
 export type WithMateWindowSettingsApi = {
+  /** 設定画面から選択したストレージ保守操作を実行する。 */
+  maintainSessionStorage(
+    request: import("../session/session-storage-maintenance.js").SessionStorageMaintenanceRequest,
+  ): Promise<
+    | import("../session/session-storage-maintenance.js").SessionStorageMaintenanceResult
+    | import("../session/session-storage-maintenance.js").OrphanedFolderDeletionResult
+  >;
   /** 設定画面の版表示に使う、現在実行しているアプリのバージョンを返す。 */
   getAppVersion(): Promise<string>;
   /** 設定画面や会話の初期表示に使う、現在有効なアプリ共通設定を読む。 */
@@ -706,22 +712,10 @@ export type WithMateWindowSettingsApi = {
   updateChatLayoutPreference(update: ChatLayoutPreferenceUpdate): Promise<void>;
   /** データベースの診断画面に必要な情報を読み取る。初期化や削除は行わない。 */
   getAppDatabaseDiagnostics(): Promise<AppDatabaseDiagnostics>;
-  /** 指定条件で SessionFolder の整理候補を調べ、確認用の結果と実行時に使う ID を返す。 */
-  scanSessionFolderCleanup(
-    request: SessionFolderCleanupRequest,
-  ): Promise<SessionFolderCleanupScan>;
-  /** 有効なスキャン ID の整理候補を再確認して処理する。期限切れならスキャンからやり直す。 */
-  runSessionFolderCleanup(request: {
-    scanId: string;
-  }): Promise<SessionFolderCleanupResult>;
   /** 設定画面で指定した対象を初期化し、処理の結果を返す。 */
   resetAppDatabase(
     request: ResetAppDatabaseRequest,
   ): Promise<ResetAppDatabaseResult>;
-  /** 設定画面から最終活動日時が指定期限より古い Session の一括削除を要求する。 */
-  deleteSessionsLastActiveBefore(
-    request: DeleteSessionsLastActiveBeforeRequest,
-  ): Promise<DeleteSessionsResult>;
 };
 
 /** 入力欄で再利用するプロンプトテンプレートの一覧、保存、更新通知を扱う契約。 */

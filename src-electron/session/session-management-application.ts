@@ -31,12 +31,12 @@ import {
   getSessionIncarnationId,
   type Session,
 } from "../../src-shared/session/session-state.js";
+import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import { codexReviewerOptions } from "../../src-shared/settings/codex-reviewer.js";
 import {
-  captureSessionExecutionOptions,
-  type SessionExecutionOptions,
-} from "../../src-shared/session/session-execution-options.js";
-import { getSandboxOptionsForProvider } from "../../src-shared/settings/provider-runtime-options.js";
-import { getSessionApprovalChoices } from "../../src-shared/settings/session-approval-choice.js";
+  getApprovalOptionsForProvider,
+  getSandboxOptionsForProvider,
+} from "../../src-shared/settings/provider-runtime-options.js";
 import type { ModelCatalogSnapshot } from "../../src-shared/settings/model-catalog.js";
 import { getCodexSpeedOptions } from "../../src-shared/settings/codex-speed.js";
 import type { SessionSteerResult } from "../../src-shared/session/session-turn-queue.js";
@@ -49,6 +49,7 @@ import type { LocalPrAgentOperation } from "../../src-shared/local-pr/local-pr-c
 import type { Awaitable } from "../storage/persistent-store-lifecycle-service.js";
 import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
 import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
+import type { SessionLiveRequestManagement } from "./session-live-request-management.js";
 
 /** 現在の WithMate Turn の ID と、それに対応する受付・保存された起点。該当情報がなければ null。 */
 export type SessionCurrentTurn = {
@@ -56,18 +57,22 @@ export type SessionCurrentTurn = {
   receipt: unknown | null;
   origin: unknown | null;
 };
-/** 保存済みの実行主体と承認条件を、公開アダプターから Session 操作に引き継ぐ。 */
+/** 公開アダプターが認証した主体と、その Turn が現在も有効かを確認するための境界。 */
 export type SessionManagementContext = {
   actor: SessionTarget;
   /** バインディングと同じ Turn が引き続き有効かを確認し、失効していれば操作を止める。 */
   assertCurrent(): void;
-  actorExecution?: {
-    providerId: string;
-    executionOptions: SessionExecutionOptions;
-  };
+  actorProvider?: string;
 };
 /** Session 操作が利用する、保存関係・実行状態・履歴・永続化の境界。 */
 export type SessionManagementApplicationDeps = {
+  /** 管理下の子の開始と、実呼出元ごとの一覧。 */
+  managedSubagents?(
+    actor: RelatedSession,
+    context: SessionManagementContext,
+    operation: "start_subagent" | "list_subagents",
+    input?: SessionOperationRequest<"start_subagent">,
+  ): Promise<SessionOperationResult>;
   /** 実行主体の作業場所を基準に、選定方針・利用枠・Worktree の照会や設定を扱う。 */
   operatingPolicy(
     actor: RelatedSession,
@@ -82,6 +87,8 @@ export type SessionManagementApplicationDeps = {
   ): Promise<SessionManagementScope>;
   /** 指定の実行主体に対応する現在の Turn と、利用できる受付・起点を読み出す。 */
   currentTurn(actor: RelatedSession): Promise<SessionCurrentTurn>;
+  /** Agent のライブ要求操作を、実行中の要求を所有するサービスへ渡す。 */
+  liveRequests?: Pick<SessionLiveRequestManagement, "list" | "answer">;
   /** 実行中の主体へ、固定指示を含まない Turn Context を取得する。 */
   getTurnContext?(
     actor: RelatedSession,
@@ -187,12 +194,12 @@ export type SessionManagementApplicationDeps = {
     request: CoordinationRequest,
     assertCurrent: () => void,
   ): Promise<CoordinationResult>;
-  /** 実行主体と作成条件から通常の子 Session を作る。引き継ぐ実行条件は起点 Turn のものを使用できる。 */
+  /** 実行主体と作成条件から通常の子 Session を作る。 */
   createChild(
     actor: RelatedSession,
     request: SessionOperationRequest<"create_child">,
     assertCurrent: () => void,
-    actorExecution: SessionManagementContext["actorExecution"],
+    actorProvider?: string,
   ): Promise<Session>;
   /** 実行主体から照会できる作業場所・提供元のモデルカタログを取得する。 */
   catalog(
@@ -294,7 +301,12 @@ export class SessionManagementApplication {
     assertCurrent: () => void,
   ): Promise<string> {
     try {
-      assertDirectSessionSend(actor, destination);
+      if (destination.managedCaller) {
+        if (!matchesRelatedSession(actor, destination.managedCaller))
+          throw new Error();
+      } else {
+        assertDirectSessionSend(actor, destination);
+      }
     } catch {
       throw new SessionManagementError(
         "SESSION_FORBIDDEN",
@@ -302,7 +314,7 @@ export class SessionManagementApplication {
       );
     }
     if (
-      destination.parentSessionId === actor.id &&
+      (destination.parentSessionId === actor.id || destination.managedCaller) &&
       (input.model === undefined || input.reasoningEffort === undefined)
     ) {
       throw new SessionManagementError(
@@ -375,6 +387,82 @@ export class SessionManagementApplication {
       return found;
     };
     switch (operation) {
+      case "start_subagent":
+      case "list_subagents": {
+        if (!this.deps.managedSubagents)
+          throw new SessionManagementError(
+            "SESSION_REJECTED",
+            "Managed Subagents are unavailable.",
+          );
+        if (operation === "start_subagent" && actor.managedCaller)
+          throw new SessionManagementError(
+            "SESSION_FORBIDDEN",
+            "A managed Subagent cannot create another Subagent.",
+          );
+        return this.deps.managedSubagents(
+          actor,
+          context,
+          operation,
+          operation === "start_subagent"
+            ? (parsed.data as SessionOperationRequest<"start_subagent">)
+            : undefined,
+        );
+      }
+      case "list_live_requests":
+      case "answer_live_request": {
+        const input = parsed.data as SessionOperationRequest<typeof operation>;
+        const destination = target(input.target);
+        const own = matchesRelatedSession(actor, input.target);
+        if (operation === "answer_live_request" || !own) {
+          try {
+            if (destination.managedCaller) {
+              if (!matchesRelatedSession(actor, destination.managedCaller))
+                throw new Error();
+            } else {
+              assertDirectChildSessionControl(actor, destination);
+            }
+          } catch {
+            throw new SessionManagementError(
+              "SESSION_FORBIDDEN",
+              "Live requests can be answered only by the saved direct parent. Listing is also available for your own Session.",
+            );
+          }
+        }
+        const management = this.deps.liveRequests;
+        if (!management)
+          throw new SessionManagementError(
+            "SESSION_REJECTED",
+            "Live requests are unavailable.",
+          );
+        if (operation === "list_live_requests")
+          return {
+            ok: true,
+            target: input.target,
+            ...(await management.list(
+              destination,
+              own ? null : actor,
+              context.assertCurrent,
+            )),
+          };
+
+        const { turnId } = await this.deps.currentTurn(actor);
+        context.assertCurrent();
+        if (!turnId)
+          throw new SessionManagementError(
+            "SESSION_TURN_UNAVAILABLE",
+            "The actor has no current saved WithMate Turn.",
+          );
+        return {
+          ok: true,
+          ...(await management.answer(
+            destination,
+            actor,
+            turnId,
+            input as SessionOperationRequest<"answer_live_request">,
+            context.assertCurrent,
+          )),
+        };
+      }
       case "get_turn_context":
       case "collect_turn_input": {
         const { turnId } = await this.deps.currentTurn(actor);
@@ -472,12 +560,14 @@ export class SessionManagementApplication {
           },
           options: catalog.providers.map((provider) => ({
             provider: provider.id,
-            approvalModes: getSessionApprovalChoices(),
+            approvalModes: getApprovalOptionsForProvider(provider.id).filter(
+              ({ value }) => value !== "untrusted",
+            ),
             sandboxModes: getSandboxOptionsForProvider(
               provider.id,
               process.platform === "win32",
             ),
-            reviewers: [],
+            reviewers: provider.id === "codex" ? [...codexReviewerOptions] : [],
           })),
         };
       }
@@ -497,7 +587,7 @@ export class SessionManagementApplication {
           actor,
           request,
           context.assertCurrent,
-          context.actorExecution,
+          context.actorProvider,
         );
         const relationship = normalizeSessionRelationship(created);
         const incarnationId = getSessionIncarnationId(created);
@@ -781,7 +871,12 @@ export class SessionManagementApplication {
           | SessionOperationRequest<"stop_turn">;
         const destination = target(input.target);
         try {
-          assertDirectChildSessionControl(actor, destination);
+          if (destination.managedCaller) {
+            if (!matchesRelatedSession(actor, destination.managedCaller))
+              throw new Error();
+          } else {
+            assertDirectChildSessionControl(actor, destination);
+          }
         } catch {
           throw new SessionManagementError(
             "SESSION_FORBIDDEN",

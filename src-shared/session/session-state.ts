@@ -146,7 +146,6 @@ export type Session = Partial<SessionRelationship> & {
   providerSandboxMode?: CodexSandboxMode;
   codexSpeed: CodexSpeed;
   codexReviewer: CodexReviewer;
-  withMateReviewerExplicit?: true;
   model: string;
   reasoningEffort: ModelReasoningEffort;
   customAgentName: string;
@@ -262,7 +261,6 @@ export type CreateSessionInput = {
   providerSandboxMode?: CodexSandboxMode;
   codexSpeed?: CodexSpeed;
   codexReviewer?: CodexReviewer;
-  withMateReviewerExplicit?: true;
   model?: string;
   reasoningEffort?: ModelReasoningEffort;
   customAgentName?: string;
@@ -293,7 +291,6 @@ export type CreateSessionRequest = Omit<
   | "providerSandboxMode"
   | "codexSpeed"
   | "codexReviewer"
-  | "withMateReviewerExplicit"
   | "model"
   | "reasoningEffort"
   | "customAgentName"
@@ -628,7 +625,10 @@ export function normalizeMessage(value: unknown): Message | null {
     inputOrigin !== undefined &&
     (!inputOrigin ||
       inputOrigin.kind !== "session" ||
-      inputOrigin.actorKind !== "main" ||
+      (inputOrigin.actorKind !== "main" &&
+        (inputOrigin.actorKind !== "auxiliary" ||
+          typeof inputOrigin.actorMainSessionId !== "string" ||
+          !inputOrigin.actorMainSessionId.trim())) ||
       inputOrigin.operation !== "steer" ||
       [
         inputOrigin.actorSessionId,
@@ -813,9 +813,6 @@ function normalizeSessionSummaryShape(value: unknown): SessionSummary | null {
     codexReviewer: normalizeCodexReviewer(
       (candidate as { codexReviewer?: unknown }).codexReviewer,
     ),
-    ...(candidate.withMateReviewerExplicit === true
-      ? { withMateReviewerExplicit: true }
-      : {}),
     model:
       typeof candidate.model === "string" && candidate.model.trim()
         ? candidate.model.trim()
@@ -1121,9 +1118,6 @@ export function buildNewSession(input: CreateSessionInput): Session {
     codexReviewer: normalizeCodexReviewer(
       input.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
     ),
-    ...(input.withMateReviewerExplicit
-      ? { withMateReviewerExplicit: true }
-      : {}),
     model: input.model?.trim() || DEFAULT_MODEL_ID,
     reasoningEffort: input.reasoningEffort ?? DEFAULT_REASONING_EFFORT,
     customAgentName: input.customAgentName?.trim() || "",
@@ -1215,7 +1209,6 @@ export function buildSessionSummarySignature(summary: SessionSummary): string {
     summary.providerSandboxMode,
     summary.codexSpeed,
     summary.codexReviewer,
-    summary.withMateReviewerExplicit,
     summary.workspacePath,
     summary.branch,
     summary.sessionKind,

@@ -97,9 +97,9 @@ function createService(
     replaceStoredSessions: () => undefined,
     /** DBの生存行を実ストレージの一覧から返す。 */
     listStoredSessions: () => storage.listSessions(),
-    /** 期間削除の候補IDの判定を実ストレージへ任せる。 */
-    listStoredSessionIdsLastActiveBefore: (cutoff) =>
-      storage.listSessionIdsLastActiveBefore(cutoff),
+    /** 保守操作で選定した Crew の削除も実 SQLite へ渡す。 */
+    deleteStoredSessionsForMaintenance: (...args) =>
+      storage.deleteSessionsForMaintenance(...args),
     /** 永続化の競合に無関係なアプリ設定は既定値で揃える。 */
     getAppSettings: () => normalizeAppSettings({}),
     /** Session更新で参照する固定のCodexモデル設定を提供する。 */
@@ -195,7 +195,7 @@ describe("Session update-only persistence", () => {
   /** 更新待ち中に個別・期間削除が確定したら、更新再開時にDBやキャッシュを復活させず、失敗の配信も追加しない。 */
   it("does not resurrect after deferred update and deletion", async () => {
     await withStorage(async (storage) => {
-      for (const deletion of ["single", "cutoff"] as const) {
+      for (const deletion of ["single", "maintenance"] as const) {
         const session = createSession(`race-${deletion}`);
         const commands = createSessionStorageCommandAdapter(() => storage);
         const storedSession = commands.upsertStoredSession(
@@ -234,12 +234,17 @@ describe("Session update-only persistence", () => {
         const deleteResult =
           deletion === "single"
             ? await service.deleteSession(session.id)
-            : await service.deleteSessionsLastActiveBefore({
-                cutoffDate: "2026-09-20",
-                cutoffIso: "2026-09-20T00:00:00.000Z",
-                cutoffTimestampMs: Date.parse("2026-09-20T00:00:00.000Z"),
-              });
-        assert.deepEqual(deleteResult.deletedSessionIds, [session.id]);
+            : await service.deleteMaintenanceCrew(
+                session.id,
+                [storedSession],
+                [],
+                {
+                  cutoffDate: "2026-10-01",
+                  cutoffIso: "2026-10-01T00:00:00.000Z",
+                  cutoffTimestampMs: Date.parse("2026-10-01T00:00:00.000Z"),
+                },
+              );
+        assert.deepEqual(deleteResult?.deletedSessionIds, [session.id]);
         assert.deepEqual(getCached(), []);
         assert.deepEqual(sharedState.revoked, [session.id]);
         assert.deepEqual(sharedState.broadcasts, [[session.id]]);

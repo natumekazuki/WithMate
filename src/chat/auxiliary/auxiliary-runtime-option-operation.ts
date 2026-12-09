@@ -2,7 +2,6 @@ import type { ApprovalMode } from "../../../src-shared/settings/approval-mode.js
 import type { CodexSandboxMode } from "../../../src-shared/settings/codex-sandbox-mode.js";
 import type { CodexSpeed } from "../../../src-shared/settings/codex-speed.js";
 import type { CodexReviewer } from "../../../src-shared/settings/codex-reviewer.js";
-import { supportsWithMateAutoReview } from "../../../src-shared/settings/withmate-auto-review.js";
 import {
   applyAuxiliarySessionApprovalModeChange,
   applyAuxiliarySessionRuntimeOptionsPatch,
@@ -191,21 +190,13 @@ export async function runAuxiliaryCodexSpeedChangeOperation(input: {
   );
 }
 
-/** レビュー担当を変更する。WithMate 自動レビュー対応プロバイダーでは要求時承認の場合だけ明示選択として反映する。 */
+/** Auxiliary に保存するネイティブの承認判断者を更新する。 */
 export async function runAuxiliaryCodexReviewerChangeOperation(input: {
   codexReviewer: CodexReviewer;
   updateActiveAuxiliarySession: UpdateActiveAuxiliarySession;
   createTimestampLabel: () => string;
 }): Promise<void> {
   await input.updateActiveAuxiliarySession((current) => {
-    if (supportsWithMateAutoReview(current.provider)) {
-      if (current.approvalMode !== "on-request") return current;
-      return applyAuxiliarySessionRuntimeOptionsPatch(
-        current,
-        { codexReviewer: input.codexReviewer, withMateReviewerExplicit: true },
-        input.createTimestampLabel(),
-      );
-    }
     return applyAuxiliarySessionCodexReviewerChange(
       current,
       input.codexReviewer,

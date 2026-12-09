@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { readManagedSubagentCaller } from "../auxiliary/managed-subagent-caller.js";
 import {
   AUXILIARY_PUBLIC_CHARACTER_DESCRIPTION,
   AUXILIARY_PUBLIC_CHARACTER_NAME,
@@ -661,6 +662,20 @@ export class SessionStorageV6 {
     this.db = openAppDatabase(dbPath);
     registerSessionProviderIdNormalizer(this.db);
     registerRelatedSessionSearch(this.db);
+    this.db.function(
+      "session_activity_ms",
+      { deterministic: true },
+      (value) => {
+        // 保存時のローカル時刻はオフセットを付けず、ISO のオフセットはそのまま解釈する。
+        const timestamp = Date.parse(
+          textValue(value).replace(
+            /^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}:\d{2})$/,
+            "$1-$2-$3T$4",
+          ),
+        );
+        return Number.isFinite(timestamp) ? timestamp : null;
+      },
+    );
     ensureV6Schema(this.db);
     this.ensureSchema();
   }
@@ -806,7 +821,15 @@ export class SessionStorageV6 {
       WHERE a.id = ? AND ${readySessionClause("s.id")}`,
       )
       .get(reference.sessionId) as RelatedAuxiliaryRow | undefined;
-    return row ? relatedAuxiliaryFromRow(row) : null;
+    if (!row) return null;
+    const related = relatedAuxiliaryFromRow(row);
+    const managedCaller = readManagedSubagentCaller(
+      this.db,
+      reference.sessionId,
+    );
+    return related && managedCaller
+      ? { ...related, role: "subagent", managedCaller }
+      : related;
   }
 
   /** Crew・関係・検索で絞った件数を求め、Main を先、Auxiliary を後とする一続きのページを返す。 */
@@ -879,6 +902,7 @@ export class SessionStorageV6 {
         "trim(a.id) <> ''",
         "trim(a.parent_session_id) = a.parent_session_id",
         "a.parent_session_id <> ''",
+        "NOT EXISTS (SELECT 1 FROM managed_subagent_callers m WHERE m.child_session_id = a.id)",
       ];
       const args = [...params];
       if (query.relationship === "creator") {
@@ -1181,7 +1205,7 @@ export class SessionStorageV6 {
   readConversationQueryBatch(
     sessionId: string,
     afterSeq: number,
-    includeSpeakers = true,
+    includeInputOrigins = true,
     messageIndexes?: readonly number[],
   ) {
     return readConversationQueryBatch(
@@ -1189,7 +1213,7 @@ export class SessionStorageV6 {
       "session_messages_v6",
       sessionId,
       afterSeq,
-      includeSpeakers,
+      includeInputOrigins,
       messageIndexes,
     );
   }
@@ -1893,12 +1917,16 @@ export class SessionStorageV6 {
   }
 
   /** 復旧対象となる未完了の作成・削除操作を、作成時刻順に取得する。 */
-  listPendingSessionLifecycleOperations(): SessionLifecycleOperation[] {
+  listPendingSessionLifecycleOperations(
+    kind?: SessionLifecycleOperation["kind"],
+  ): SessionLifecycleOperation[] {
     const rows = this.db
       .prepare(
-        "SELECT operation_id FROM session_lifecycle_operations_v6 WHERE phase <> 'complete' ORDER BY created_at, operation_id",
+        `SELECT operation_id FROM session_lifecycle_operations_v6
+         WHERE phase <> 'complete'${kind ? " AND kind = ?" : ""}
+         ORDER BY created_at, operation_id`,
       )
-      .all() as Array<{ operation_id: string }>;
+      .all(...(kind ? [kind] : [])) as Array<{ operation_id: string }>;
     return rows.map((row) =>
       readSessionLifecycleOperation(this.db, row.operation_id)!,
     );
@@ -2189,7 +2217,7 @@ export class SessionStorageV6 {
           codex_sandbox_mode = ?, custom_agent_name = ?,
           runtime_policy_json = json_set(
             CASE WHEN json_valid(runtime_policy_json) THEN runtime_policy_json ELSE '{}' END,
-            '$.codexSpeed', ?, '$.codexReviewer', ?, '$.withMateReviewerExplicit', json(?)
+            '$.codexSpeed', ?, '$.codexReviewer', ?
           )
       WHERE id = ? AND incarnation_id = ?
     `,
@@ -2202,7 +2230,6 @@ export class SessionStorageV6 {
         options.customAgentName,
         options.codexSpeed,
         options.codexReviewer,
-        options.withMateReviewerExplicit ? "true" : "null",
         sessionId,
         incarnationId,
       );
@@ -2244,9 +2271,10 @@ export class SessionStorageV6 {
       : null;
   }
 
-  /** 配下の Main・Auxiliary・存在するドラフトのいずれにも基準時刻以降の活動がない Crew ルートを列挙する。 */
+  /** 作成が完了し、Main・Auxiliary・下書きが基準時刻より古い Crew ルートを返す。 */
   listSessionIdsLastActiveBefore(
     cutoff: DeleteSessionsLastActiveBeforeCutoff,
+    rootSessionId?: string,
   ): string[] {
     const includeDrafts = this.auxiliaryDraftsTableExists();
     const rows = this.db
@@ -2255,22 +2283,28 @@ export class SessionStorageV6 {
       SELECT root.id FROM sessions_v6 root
       WHERE root.parent_session_id IS NULL
         AND NOT EXISTS (SELECT 1 FROM sessions_v6 member
-          WHERE COALESCE(member.root_session_id, member.id) = root.id AND member.last_active_at >= ?)
+          WHERE COALESCE(member.root_session_id, member.id) = root.id
+            AND ((session_activity_ms(member.last_active_at) < ?) IS NOT TRUE
+              OR NOT (${readySessionClause("member.id")})))
         AND NOT EXISTS (SELECT 1 FROM auxiliary_sessions auxiliary JOIN sessions_v6 member ON member.id = auxiliary.parent_session_id
-          WHERE COALESCE(member.root_session_id, member.id) = root.id AND auxiliary.updated_at >= ?)
+          WHERE COALESCE(member.root_session_id, member.id) = root.id
+            AND (session_activity_ms(auxiliary.updated_at) < ?) IS NOT TRUE)
         ${
           includeDrafts
             ? `AND NOT EXISTS (SELECT 1 FROM auxiliary_session_drafts draft JOIN sessions_v6 member ON member.id = draft.parent_session_id
-          WHERE COALESCE(member.root_session_id, member.id) = root.id AND draft.updated_at >= ?)`
+          WHERE COALESCE(member.root_session_id, member.id) = root.id
+            AND (session_activity_ms(draft.updated_at) < ?) IS NOT TRUE)`
             : ""
         }
-      ORDER BY root.last_active_at ASC, root.id ASC
+        ${rootSessionId === undefined ? "" : "AND root.id = ?"}
+      ORDER BY session_activity_ms(root.last_active_at) ASC, root.id ASC
     `,
       )
       .all(
-        cutoff.cutoffIso,
-        cutoff.cutoffIso,
-        ...(includeDrafts ? [cutoff.cutoffIso] : []),
+        cutoff.cutoffTimestampMs,
+        cutoff.cutoffTimestampMs,
+        ...(includeDrafts ? [cutoff.cutoffTimestampMs] : []),
+        ...(rootSessionId === undefined ? [] : [rootSessionId]),
       ) as SessionIdRow[];
     return rows.map((row) => row.id).filter((id) => id.trim().length > 0);
   }
@@ -2894,18 +2928,37 @@ export class SessionStorageV6 {
 
   /**
    * Crew 全体が指定され、実行や未解決の作業がないことを確かめて Main・Auxiliary・turn を一括削除する。
-   * 操作 ID が渡された場合は世代を照合し、基準時刻の指定があれば以降の活動がないことも再確認する。
+   * 操作 ID が渡された場合は対象の世代を照合する。
    * DB への削除適用は同じトランザクションで記録する。
    */
   deleteSessions(
     sessionIds: readonly string[],
     lifecycleOperationId?: string,
   ): void {
+    this.deleteSessionsNow(sessionIds, { lifecycleOperationId });
+  }
+
+  /** 保守処理が選んだ Crew は、確定時も削除期限を満たす場合だけ消す。 */
+  deleteSessionsForMaintenance(
+    rootSessionId: string,
+    sessionIds: readonly string[],
+    cutoff: DeleteSessionsLastActiveBeforeCutoff,
+  ): boolean {
+    return this.deleteSessionsNow(sessionIds, { rootSessionId, cutoff });
+  }
+
+  /** 対象 Crew のレコードと履歴を同じトランザクションで削除する。 */
+  private deleteSessionsNow(
+    sessionIds: readonly string[],
+    options:
+      | { lifecycleOperationId?: string }
+      | { rootSessionId: string; cutoff: DeleteSessionsLastActiveBeforeCutoff },
+  ): boolean {
     const uniqueSessionIds = Array.from(
       new Set(sessionIds.map((sessionId) => sessionId.trim()).filter(Boolean)),
     );
     if (uniqueSessionIds.length === 0) {
-      return;
+      return false;
     }
 
     const placeholders = uniqueSessionIds.map(() => "?").join(", ");
@@ -2923,6 +2976,10 @@ export class SessionStorageV6 {
         parent_session_id: string | null;
         state: string;
       }>;
+      const lifecycleOperationId =
+        "lifecycleOperationId" in options
+          ? options.lifecycleOperationId
+          : undefined;
       if (lifecycleOperationId) {
         const operation = readSessionLifecycleOperation(
           this.db,
@@ -2942,41 +2999,39 @@ export class SessionStorageV6 {
         ) {
           throw new Error("The Crew deletion target identity changed.");
         }
-        const cutoffIso = (operation.input as { cutoffIso?: string }).cutoffIso;
-        if (cutoffIso) {
-          const includeDrafts = this.auxiliaryDraftsTableExists();
-          const changedActivity = this.db
-            .prepare(
-              `SELECT 1 FROM sessions_v6 WHERE id IN (${placeholders}) AND last_active_at >= ?
-            UNION ALL SELECT 1 FROM auxiliary_sessions WHERE parent_session_id IN (${placeholders}) AND updated_at >= ?
-            ${includeDrafts ? `UNION ALL SELECT 1 FROM auxiliary_session_drafts WHERE parent_session_id IN (${placeholders}) AND updated_at >= ?` : ""} LIMIT 1`,
-            )
-            .get(
-              ...uniqueSessionIds,
-              cutoffIso,
-              ...uniqueSessionIds,
-              cutoffIso,
-              ...(includeDrafts ? [...uniqueSessionIds, cutoffIso] : []),
-            );
-          if (changedActivity)
-            throw new SessionCrewDeletionBlockedError(
-              "The Crew no longer meets the activity cutoff.",
-            );
-        }
       }
       const requestedIds = new Set(uniqueSessionIds);
+      if (
+        "cutoff" in options &&
+        (!requestedIds.has(options.rootSessionId) ||
+          !this.listSessionIdsLastActiveBefore(
+            options.cutoff,
+            options.rootSessionId,
+          ).length ||
+          members.length !== requestedIds.size ||
+          members.some(
+            (member) =>
+              member.root_session_id !== options.rootSessionId ||
+              !requestedIds.has(member.id),
+          ))
+      ) {
+        this.db.exec("ROLLBACK");
+        return false;
+      }
       if (members.some((member) => !requestedIds.has(member.id)))
         throw new Error("A Crew must be deleted as a whole.");
       const auxiliarySessionIds =
         this.listAuxiliarySessionIdsForParentsIfTableExists(uniqueSessionIds);
-      const blockers = this.readCrewDeletionBlockers(
-        uniqueSessionIds,
-        auxiliarySessionIds,
-      );
-      if (blockers.length > 0)
-        throw new SessionCrewDeletionBlockedError(
-          blockers.map((blocker) => blocker.message).join(" "),
+      if (!("cutoff" in options)) {
+        const blockers = this.readCrewDeletionBlockers(
+          uniqueSessionIds,
+          auxiliarySessionIds,
         );
+        if (blockers.length > 0)
+          throw new SessionCrewDeletionBlockedError(
+            blockers.map((blocker) => blocker.message).join(" "),
+          );
+      }
       deleteSessionTurnsForTargets(this.db, {
         sessionIds: uniqueSessionIds,
         auxiliarySessionIds,
@@ -2998,6 +3053,7 @@ export class SessionStorageV6 {
       auxiliarySessionIds.forEach((id) =>
         this.onConversationChanged("auxiliary_session_messages", id),
       );
+      return true;
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
@@ -3051,7 +3107,6 @@ export class SessionStorageV6 {
       characterThemeColors: session.characterThemeColors,
       codexSpeed: session.codexSpeed,
       codexReviewer: session.codexReviewer,
-      withMateReviewerExplicit: session.withMateReviewerExplicit,
     };
     const conflictClause =
       operation === "create"
@@ -3297,7 +3352,6 @@ export class SessionStorageV6 {
       ...readSandboxSelection(row.codex_sandbox_mode),
       codexSpeed: runtimePolicy.codexSpeed,
       codexReviewer: runtimePolicy.codexReviewer,
-      withMateReviewerExplicit: runtimePolicy.withMateReviewerExplicit,
       model: row.model_id,
       reasoningEffort: row.reasoning_effort,
       customAgentName: row.custom_agent_name,

@@ -14,7 +14,7 @@ Main Sessionの新規作成では、`New Session`のworkspace選択やCharacter 
 
 入力準備時に自Crewのdirectoryを確保し、composer preview、Queue、追加指示、Provider入力の許可rootへ接続する。Folder ContextとSession APIの参照、Filesの`Crew Folder` rootは同じpathを使う。Codex・Copilot・Claude・OpenCodeの追加directory設定を利用し、各実行のApproval／Sandboxは変更しない。全Crewの公開情報読取とfilesystemの許可は別であり、別Crewのfolderを自動接続しない。
 
-Crew Folderの内容はWindowやTurnの寿命では削除しない。Crew削除の共通lifecycleで所有resourceとして扱い、Workspaceと重なるfolderを保護する。子作成失敗のcleanupで既存Crewのfolderを削除せず、Settingsの`Clean Session Files`の対象にも含めない。FilesのPinと表示状態は従来のMain／Window所有を維持する。
+Crew FolderはWindowやTurnの終了では削除しない。個別のCrew削除では所有リソースとして扱い、Workspaceと重なる場合は保持する。FilesのPinと表示状態は従来のMain／Window所有を維持する。
 
 Session Local Filesはcomposerの`@path` preview、Markdown local image、providerのattachment／additional directory解決で許可対象に含める。ユーザーが明示追加する`allowedAdditionalDirectories`とは別のmanaged directoryであり、DBのその一覧やUIの`Dirs {N}`に数えない。`Session Folder`自体をworkspaceにした場合は同じdirectoryを二重に追加しない。promptへfile本文を常設inline展開せず、参照とprovider固有の画像入力に分ける。
 
@@ -38,14 +38,4 @@ pasteは保存先直下の同名fileが存在する場合にSHA-256で内容を�
 
 ## 削除時の扱い
 
-外部workspaceを使うSessionの削除では、そのSession IDのmanaged directoryをbest-effortで片付ける。managed directory自身をworkspaceとするSessionは、recordを削除してもdirectoryと内容を保持する。期間指定の一括削除でも、未読込Sessionのworkspace種別をstorage summaryで判定する。実装上のAPIとcleanupは`src-electron/files/session-files.ts`を正本とする。
-
-## Sessionを残すファイル掃除
-
-Settingsの`Clean Session Files`は保存済みSessionのmanaged folder内だけを対象とし、Session本体・会話履歴・Pinを更新しない。Sessionの最終利用日とファイルサイズで容量を計算し、最終確認後に対象ファイルを完全削除する。容量は通常ファイルの論理サイズの合計であり、ボリュームの空き容量増加量とは区別する。
-
-実行中のMain／Auxiliaryを持つSession、いずれかのSessionのWorkspaceと重なるfolder、孤立folder、シンボリックリンク・junctionとそのリンク先は掃除対象にしない。Mainが解決したmanaged pathだけを使い、rendererから削除pathや全ファイル一覧を受け取らない。
-
-計算時の対象はMainの最新一件の一時snapshotに保持する。実行ではSession incarnation、最終利用日時、storage owner、実行状態、Workspace、directoryとfileのmetadataを再確認する。計算後に増えたfileを追加せず、変更・消失したfileは除外する。新しい計算と実行で前のsnapshotを失効させる。永続的な削除台帳やhashは持たない。
-
-削除はfileごとに成功・失敗・除外を返す。SessionFolderルートは必ず残し、計算した下位directoryは空の場合だけ削除する。非同期filesystem I/Oを使い、通常fileが残るdirectoryや計算後に追加されたdirectoryを再帰削除しない。実装は`src-electron/files/session-folder-cleanup-service.ts`、UIは[Settings UI](settings-ui.md#session-folder-cleanup)を正本とする。
+外部Workspaceを使うSessionの個別削除では、そのSession IDの管理フォルダーを片付ける。管理フォルダー自体をWorkspaceとする場合は、削除後もフォルダーと内容を保持する。

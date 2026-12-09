@@ -110,6 +110,13 @@ export function createSettingsApi(
   ipcRenderer: IpcRendererLike,
 ): WithMateWindowSettingsApi {
   return {
+    /** Crew 単位のストレージ保守操作を Main に渡す。 */
+    maintainSessionStorage(request) {
+      return ipcRenderer.invoke(
+        channels.WITHMATE_MAINTAIN_SESSION_STORAGE_CHANNEL,
+        request,
+      );
+    },
     /** 実行中のアプリのバージョンを取得する。 */
     getAppVersion() {
       return ipcRenderer.invoke(channels.WITHMATE_GET_APP_VERSION_CHANNEL);
@@ -138,31 +145,10 @@ export function createSettingsApi(
         channels.WITHMATE_GET_APP_DATABASE_DIAGNOSTICS_CHANNEL,
       );
     },
-    /** 指定条件の SessionFolder 整理候補を調べる。整理の実行とは別に呼ぶ。 */
-    scanSessionFolderCleanup(request) {
-      return ipcRenderer.invoke(
-        channels.WITHMATE_SCAN_SESSION_FOLDER_CLEANUP_CHANNEL,
-        request,
-      );
-    },
-    /** 指定条件で SessionFolder の整理を実行し、その結果を取得する。 */
-    runSessionFolderCleanup(request) {
-      return ipcRenderer.invoke(
-        channels.WITHMATE_RUN_SESSION_FOLDER_CLEANUP_CHANNEL,
-        request,
-      );
-    },
     /** 選択された範囲のアプリデータのリセットを Main に要求する。 */
     resetAppDatabase(request) {
       return ipcRenderer.invoke(
         channels.WITHMATE_RESET_APP_DATABASE_CHANNEL,
-        request,
-      );
-    },
-    /** 最終活動日時の条件を指定して Session の削除を要求する。 */
-    deleteSessionsLastActiveBefore(request) {
-      return ipcRenderer.invoke(
-        channels.WITHMATE_DELETE_SESSIONS_LAST_ACTIVE_BEFORE_CHANNEL,
         request,
       );
     },

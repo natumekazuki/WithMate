@@ -15,7 +15,6 @@ import {
   type SessionSidePane,
 } from "../../src-shared/settings/session-side-pane.js";
 import { normalizeModelAvailability } from "../../src-shared/settings/model-availability.js";
-import { normalizeWithMateAutoReview } from "../../src-shared/settings/withmate-auto-review.js";
 import { CREATE_APP_SETTINGS_TABLE_SQL } from "../storage/database-schema-v1.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 import {
@@ -52,7 +51,6 @@ const GLOSSARY_PROACTIVE_CREATE_LIMIT_INITIALIZED_KEY =
   "glossary_proactive_create_limit_initialized";
 const CODING_PROVIDER_SETTINGS_KEY = "coding_provider_settings_json";
 const MODEL_AVAILABILITY_KEY = "model_availability_json";
-const WITHMATE_AUTO_REVIEW_KEY = "withmate_auto_review_json";
 const FORCE_TURN_AUTO_RUN_AND_FULL_ACCESS_KEY =
   "force_turn_auto_run_and_full_access";
 const SELECTION_POLICY_KEY = "session_selection_policy_json";
@@ -460,19 +458,6 @@ export class AppSettingsStorage {
       );
     }
 
-    const autoReviewJson = rows.find(
-      (row) => row.setting_key === WITHMATE_AUTO_REVIEW_KEY,
-    )?.setting_value;
-    if (autoReviewJson !== undefined) {
-      try {
-        settings.withMateAutoReview = normalizeWithMateAutoReview(
-          JSON.parse(autoReviewJson),
-        );
-      } catch {
-        settings.withMateAutoReview = null;
-      }
-    }
-
     const providerSettingsJson = rows.find(
       (row) => row.setting_key === CODING_PROVIDER_SETTINGS_KEY,
     )?.setting_value;
@@ -528,18 +513,6 @@ export class AppSettingsStorage {
         .run(
           MODEL_AVAILABILITY_KEY,
           JSON.stringify(normalized.modelAvailability),
-          updatedAt,
-        );
-      this.db
-        .prepare(
-          `
-        INSERT INTO app_settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?)
-        ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at
-      `,
-        )
-        .run(
-          WITHMATE_AUTO_REVIEW_KEY,
-          JSON.stringify(normalized.withMateAutoReview),
           updatedAt,
         );
       this.db

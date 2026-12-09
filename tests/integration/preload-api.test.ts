@@ -2,11 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createWithMateWindowApi } from "../../src-electron/preload/preload-api.js";
-import type {
-  WithMateWindowApi,
-  WithMateWindowSessionApi,
-  WithMateWindowSettingsApi,
-} from "../../src-shared/ipc/withmate-window-api.js";
+import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 
 /** Electron のイベントとチャネル固有の引数を受け取る検証用リスナーの型。 */
 type Listener = (...args: unknown[]) => void;
@@ -342,13 +338,6 @@ test("createWithMateWindowApi は invoke 系 API を domain ごとに束ねる",
     channel: "withmate:reset-app-database",
     args: [{ targets: ["appSettings"] }],
   });
-  assert.deepEqual(
-    await api.deleteSessionsLastActiveBefore({ cutoffDate: "2026-07-01" }),
-    {
-      channel: "withmate:delete-sessions-last-active-before",
-      args: [{ cutoffDate: "2026-07-01" }],
-    },
-  );
   assert.deepEqual(await api.getSessionGlossaryProjection("session-1"), {
     channel: "withmate:get-session-glossary-projection",
     args: ["session-1"],
@@ -1044,6 +1033,7 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
     "reorderQueuedSessionTurns",
     "sendQueuedSessionInput",
     "onSessionTurnQueueChanged",
+    "onSessionLocalPrChanged",
     "onSessionSentDeliveriesChanged",
     "acknowledgeSessionDraftFlush",
     "acknowledgeTerminalOutput",
@@ -1063,7 +1053,7 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
     "createTerminal",
     "deleteSession",
     "deletePromptTemplate",
-    "deleteSessionsLastActiveBefore",
+    "maintainSessionStorage",
     "getLatestAuxiliarySession",
     "getAppDatabaseDiagnostics",
     "getAppBootStatus",
@@ -1122,13 +1112,12 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
     "openCrashDumpFolder",
     "openPath",
     "openSession",
-    "openSessionLocalPr",
-    "onSessionLocalPrChanged",
     "showSessionMonitorContextMenu",
     "openSessionFile",
     "getSessionFilePreviewWindowPayload",
     "openSessionFilesDirectory",
     "openSessionFilesTerminal",
+    "openSessionLocalPr",
     "openSessionMonitorWindow",
     "openSessionTerminal",
     "openSettingsWindow",
@@ -1163,8 +1152,6 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
     "releaseTerminal",
     "resizeTerminal",
     "resetAppDatabase",
-    "scanSessionFolderCleanup",
-    "runSessionFolderCleanup",
     "restoreSessionWindows",
     "resolveLiveApproval",
     "resolveLiveElicitation",
@@ -1335,26 +1322,6 @@ test("queue preloadは専用引数を伝達しchanged購読を解除する", asy
     channel: "withmate:session-sent-deliveries-changed",
     listener: sentListener,
   });
-});
-
-/** ストレージの一括メンテナンス操作を Settings API 側のキーとして型検査し、Session API の代表的な操作一覧とは区別する。 */
-test("preload type surface は destructive storage maintenance API を Settings domain に置く", () => {
-  const settingsKeys = [
-    "resetAppDatabase",
-    "deleteSessionsLastActiveBefore",
-  ] satisfies Array<keyof WithMateWindowSettingsApi>;
-  const sessionKeys = [
-    "createSession",
-    "deleteSession",
-    "listSessionCharacterUsage",
-    "listSessionSummaryPage",
-  ] satisfies Array<keyof WithMateWindowSessionApi>;
-
-  assert.equal(settingsKeys.includes("deleteSessionsLastActiveBefore"), true);
-  assert.equal(
-    (sessionKeys as string[]).includes("deleteSessionsLastActiveBefore"),
-    false,
-  );
 });
 
 // @test-value v2

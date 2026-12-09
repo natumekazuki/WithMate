@@ -980,7 +980,6 @@ import {
   WITHMATE_CREATE_PROMPT_TEMPLATE_CHANNEL,
   WITHMATE_DELETE_SESSION_CHANNEL,
   WITHMATE_DELETE_PROMPT_TEMPLATE_CHANNEL,
-  WITHMATE_DELETE_SESSIONS_LAST_ACTIVE_BEFORE_CHANNEL,
   WITHMATE_GET_LATEST_AUXILIARY_SESSION_CHANNEL,
   WITHMATE_GET_CONVERSATION_PAGE_CHANNEL,
   WITHMATE_GET_LATEST_SESSION_TURN_CHANNEL,
@@ -1764,7 +1763,6 @@ test("registerMainIpcHandlers は保持する public IPC だけを登録する",
   assert.ok(handlers.has(WITHMATE_RESOLVE_LAUNCH_CHARACTER_CHANNEL));
   assert.ok(handlers.has(WITHMATE_CREATE_SESSION_CHANNEL));
   assert.ok(handlers.has(WITHMATE_DELETE_SESSION_CHANNEL));
-  assert.ok(handlers.has(WITHMATE_DELETE_SESSIONS_LAST_ACTIVE_BEFORE_CHANNEL));
   assert.ok(handlers.has(WITHMATE_RUN_SESSION_TURN_CHANNEL));
 
   const removedChannels = [
@@ -1946,6 +1944,7 @@ test("Monitor page IPCは100親上限で検証し正規化requestを渡す", asy
   const result = {
     entries: [],
     auxiliarySessions: [],
+    managedSubagents: [],
     nextCursor: null,
     hasMore: false,
   };
@@ -4523,140 +4522,62 @@ test("run-session-turn IPC拒否ログは本文を含めずclient request IDを�
 
 // @test-value v2
 // kind = "security"
-// claim = "Session Folder cleanupのscan/runはSettings以外と不正入力をservice前に拒否し、正常なrenderer要求と結果を保持する"
-// oracle = { type = "contract", ref = "docs/design/session-local-files.md" }
-// fault = "非Settings senderや不正条件でcleanup serviceを呼ぶか、preloadからscan条件とscan IDを欠落・取り違えする"
-// observable = "renderer APIの返却値、serviceに渡ったrequest、拒否Errorとservice呼出件数"
+// claim = "Settings 以外の Window と不正な操作種別から Storage Maintenance を実行できない"
+// oracle = { type = "contract", ref = "src-electron/ipc/settings.ts: registerSettingsHandlers / WITHMATE_MAINTAIN_SESSION_STORAGE_CHANNEL" }
+// fault = "Settings の送信元照合を外す、または不明な操作を実行する"
+// observable = "実 preload と登録済み IPC 経由の要求に対する拒否と、サービスへの配送結果"
 // observation_boundary = "public-boundary"
-// scope = "registered Session Folder cleanup IPC and preload authorization/validation"
+// scope = "Storage Maintenance IPC の送信元と入力の検証"
 // lifecycle = "permanent"
 // risk_tags = ["authorization", "irreversible-data-loss"]
-// impact = "許可されていないWindowや不正入力によるfile完全削除を防ぐ"
-// distinction = "serviceのfilesystem testや型checkではrendererから登録済みIPCまでのsender認可、runtime parseとpayload伝達を検証できない"
+// impact = "許可のない Window からはファイルや会話を削除できない"
+// distinction = "実ファイルのサービス試験では通らない Electron IPC の送信元境界を確認する"
 // @end-test-value
-/** Session Folder のスキャンと整理要求を Settings と正しい入力に限定し、正常な要求と応答を preload 経由で保持することを確認する。 */
-test("Session Folder cleanup IPCはSettings認可とparseを通してrenderer要求を保持する", async () => {
+/** Storage Maintenance を Settings だけに公開し、判別できない操作は Main で拒否する。 */
+test("Storage Maintenance IPC は Settings と有効な操作名に限る", async () => {
   const { ipcMain, handlers } = createIpcMainStub();
   const settings = createWindowStub("file:///settings.html");
   let sender: unknown = settings;
-  const requests: Array<{ method: string; request: unknown }> = [];
-  const scanResult = {
-    scanId: "confirmed-scan",
-    matchedFileCount: 2,
-    matchedBytes: 2048,
-  };
-  const runResult = {
-    deletedFileCount: 2,
-    deletedBytes: 2048,
-    skippedFileCount: 0,
-    failedFileCount: 0,
-    issues: [],
-  };
+  const requests: unknown[] = [];
+  const result = { completedCrewCount: 1, skippedCrewCount: 2, failures: [] };
   const { deps } = createDeps({
-    /** 同じ整理操作の送信元を Settings とその他の Window で切り替える。 */
+    /** 対象の Settings Window と、許可のない送信元を切り替える。 */
     resolveEventWindow: () => sender,
-    /** Session Folder 整理を使える Window を Settings に限定する。 */
+    /** Settings を開いた Window のみ認可する。 */
     isSettingsWindow: (window: unknown) => window === settings,
-    /** スキャンの入力を記録し、整理実行の参照に使う結果を返す。 */
-    scanSessionFolderCleanup: async (request: unknown) => {
-      requests.push({ method: "scan", request });
-      return scanResult;
-    },
-    /** 整理実行に届くスキャン ID を記録し、実ファイルを削除せず実行結果を返す。 */
-    runSessionFolderCleanup: async (request: unknown) => {
-      requests.push({ method: "run", request });
-      return runResult;
+    /** Main の認可を通過した操作を記録し、ファイルは操作しない。 */
+    maintainSessionStorage: async (request: unknown) => {
+      requests.push(request);
+      return result;
     },
   });
   registerMainIpcHandlers(ipcMain, deps);
   const api = createWithMateWindowApi({
-    /** preload が選んだ整理チャネルの登録を確認して Main のハンドラーに渡す。 */
+    /** 実 preload が指定したチャネルの登録済みハンドラーを呼ぶ。 */
     async invoke(channel: string, ...args: unknown[]) {
-      const handler = handlers.get(channel);
-      assert.ok(handler, `Unregistered IPC: ${channel}`);
-      return handler({}, ...args);
+      return handlers.get(channel)!({}, ...args);
     },
-    /** 整理操作ではイベントを配信しないため、購読登録を受け付けるだけにする。 */
+    /** 保守処理にはイベント通知がない。 */
     on() {},
-    /** 登録を保持しないため、購読解除の副作用はない。 */ removeListener() {},
-    /** 整理は invoke で検証し、片方向通信は処理しない。 */ send() {},
+    /** この試験は通知の購読を保持しない。 */
+    removeListener() {},
+    /** 保守処理の入出力は invoke で検証する。 */
+    send() {},
   } as never);
-  const request = {
-    fromDate: "2026-05-01",
-    toDate: "2026-05-31",
-    minimumFileSizeMiB: 0.1,
-  };
-  assert.deepEqual(await api.scanSessionFolderCleanup(request), scanResult);
-  assert.deepEqual(
-    await api.runSessionFolderCleanup({ scanId: scanResult.scanId }),
-    runResult,
+  const request = { action: "delete", cutoffDate: "2026-06-01" } as const;
+  const orphanRequest = { action: "delete-orphaned-folders" } as const;
+  assert.deepEqual(await api.maintainSessionStorage(request), result);
+  await api.maintainSessionStorage(orphanRequest);
+  await assert.rejects(
+    api.maintainSessionStorage({ ...request, action: "unknown" } as never),
+    TypeError,
   );
-  assert.deepEqual(requests, [
-    { method: "scan", request },
-    { method: "run", request: { scanId: scanResult.scanId } },
-  ]);
-  for (const input of [
-    null,
-    { ...request, fromDate: "2026-02-30" },
-    { ...request, minimumFileSizeMiB: -1 },
-  ]) {
-    await assert.rejects(
-      api.scanSessionFolderCleanup(input as never),
-      TypeError,
-    );
-  }
-  for (const input of [null, {}, { scanId: "" }]) {
-    await assert.rejects(
-      api.runSessionFolderCleanup(input as never),
-      TypeError,
-    );
-  }
-  for (const window of [
-    createWindowStub("file:///home.html"),
-    createWindowStub("file:///session.html?sessionId=main"),
-    null,
-  ]) {
-    sender = window;
-    await assert.rejects(
-      api.scanSessionFolderCleanup(request),
-      /Settings IPC is only available/,
-    );
-    await assert.rejects(
-      api.runSessionFolderCleanup({ scanId: scanResult.scanId }),
-      /Settings IPC is only available/,
-    );
-  }
-  assert.equal(requests.length, 2);
-});
-
-/** Settings から活動時刻を条件にした一括削除へ到達し、削除結果を受け取れることを確認する。 */
-test("Storage Maintenance の bulk session delete IPC は Settings window からだけ呼び出せる", async () => {
-  const { ipcMain, handlers } = createIpcMainStub();
-  const settingsWindow = createWindowStub(
-    "http://localhost:5173/?mode=settings",
+  sender = createWindowStub("file:///home.html");
+  await assert.rejects(
+    api.maintainSessionStorage(orphanRequest),
+    /Settings IPC is only available/,
   );
-  const { deps, calls } = createDeps({
-    /** 一括削除の送信元を Settings として解決する。 */
-    resolveEventWindow: () => settingsWindow,
-    /** 認可対象を一括削除用の Settings Window と一致させる。 */
-    isSettingsWindow: (window: unknown) => window === settingsWindow,
-    /** 一括削除への委譲を記録し、既知の Session が削除された想定の応答を返す。 */
-    deleteSessionsLastActiveBefore: async () => {
-      calls.push("deleteSessionsLastActiveBefore");
-      return { deletedSessionIds: ["session-1"], skippedRunningSessionIds: [] };
-    },
-  });
-
-  registerMainIpcHandlers(ipcMain, deps);
-
-  assert.deepEqual(
-    await handlers.get(WITHMATE_DELETE_SESSIONS_LAST_ACTIVE_BEFORE_CHANNEL)?.(
-      {},
-      { cutoffDate: "2026-07-01" },
-    ),
-    { deletedSessionIds: ["session-1"], skippedRunningSessionIds: [] },
-  );
-  assert.deepEqual(calls, ["deleteSessionsLastActiveBefore"]);
+  assert.deepEqual(requests, [request, orphanRequest]);
 });
 
 /** Home、Settings、削除対象自身の Session Window の三つから、同じ ID の単体削除を要求できることを確認する。 */
@@ -4751,35 +4672,6 @@ test("single session delete IPC は許可されていない window からの呼�
     /Session delete IPC is only available/,
   );
   assert.equal(calls.includes("deleteSession:session-1"), false);
-});
-
-/** Home からの一括削除を拒否し、単体削除で認める Home 権限が一括削除へ波及しないことを確認する。 */
-test("Storage Maintenance の bulk session delete IPC は Settings window 以外からの呼び出しを拒否する", async () => {
-  const { ipcMain, handlers } = createIpcMainStub();
-  const homeWindow = createWindowStub("http://localhost:5173/");
-  const { deps, calls } = createDeps({
-    /** 一括削除を要求した送信元を Home として解決する。 */
-    resolveEventWindow: () => homeWindow,
-    /** この送信元に一括削除を許可する Settings 権限を付けない。 */
-    isSettingsWindow: () => false,
-    /** 認可漏れで一括削除が呼ばれた場合に観測できるよう、履歴に記録する。 */
-    deleteSessionsLastActiveBefore: async () => {
-      calls.push("deleteSessionsLastActiveBefore");
-      return { deletedSessionIds: ["session-1"], skippedRunningSessionIds: [] };
-    },
-  });
-
-  registerMainIpcHandlers(ipcMain, deps);
-
-  await assert.rejects(
-    () =>
-      handlers.get(WITHMATE_DELETE_SESSIONS_LAST_ACTIVE_BEFORE_CHANNEL)?.(
-        {},
-        { cutoffDate: "2026-07-01" },
-      ) as Promise<unknown>,
-    /Settings IPC is only available/,
-  );
-  assert.equal(calls.includes("deleteSessionsLastActiveBefore"), false);
 });
 
 /** Settings から DB リセットを実行するための専用ハンドラーが、依存先の結果を返すことを確認する。 */

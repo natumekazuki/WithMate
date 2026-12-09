@@ -2,6 +2,7 @@ import { parentPort } from "node:worker_threads";
 import { normalizeMessage } from "../../src-shared/session/session-state.js";
 import { withMessageRunFailure } from "../../src-shared/session/message-run-failure.js";
 import { projectMessagePlainText } from "../../src-shared/session/message-search.js";
+import { readManagedSubagentResults } from "../../src-shared/session/managed-subagent-delivery.js";
 import {
   createMessageSearchProjection,
   getMessageSearchMatchSourceRange,
@@ -62,6 +63,10 @@ function projection<T extends string | MessageSearchProjection>(
     (typeof value === "string"
       ? 2 * value.length
       : 2 * (value.sourceText.length + value.renderedText.length) +
+        (value.managedResultBodies?.reduce(
+          (size, body) => size + 2 * body.length,
+          0,
+        ) ?? 0) +
         value.sourceRuns.length * 64);
   if (bytes <= MAX_CACHE_BYTES) {
     while (cacheBytes + bytes > MAX_CACHE_BYTES) {
@@ -104,6 +109,12 @@ export function projectConversationBatch(
     const message = withMessageRunFailure(normalized, row.runFailure);
     const responseProvider =
       message.role === "assistant" ? input.provider : undefined;
+    const origin =
+      row.inputOriginJson === undefined
+        ? message.turnInput?.origin
+        : row.inputOriginJson
+          ? (JSON.parse(row.inputOriginJson) as SessionTurnQueueOrigin)
+          : null;
     if (input.query.kind === "search") {
       const search =
         input.query.mode === "source"
@@ -115,7 +126,12 @@ export function projectConversationBatch(
           : projection(
               `${input.cacheScope}:${input.provider}:${row.seq}:search`,
               () =>
-                createMessageSearchProjection(message.text, responseProvider),
+                createMessageSearchProjection(
+                  message.text,
+                  responseProvider,
+                  "preview",
+                  origin,
+                ),
             );
       let occurrenceIndex = 0;
       for (const match of iterateMessageSearchMatches(
@@ -132,7 +148,13 @@ export function projectConversationBatch(
             anchorOrdinal = input.countBefore + count;
         }
         const occurrence = occurrenceIndex++;
-        retain(() => ({ messageIndex: row.seq, occurrenceIndex: occurrence }));
+        retain(() => ({
+          messageIndex: row.seq,
+          occurrenceIndex: occurrence,
+          ...(search.managedResultBodies
+            ? { managedResultBody: true as const }
+            : {}),
+        }));
       }
     } else {
       if (message.role !== "user" && message.role !== "assistant") continue;
@@ -143,22 +165,30 @@ export function projectConversationBatch(
         role: message.role,
         preview: projection(
           `${input.cacheScope}:${input.provider}:${row.seq}:plain`,
-          () => projectMessagePlainText(message.text, responseProvider),
+          () => {
+            const results = readManagedSubagentResults(message.text, origin);
+            const text = results
+              ? results
+                  .map(({ title, response, status }) => {
+                    const state =
+                      status === "failed"
+                        ? "Failed"
+                        : status === "canceled"
+                          ? "Stopped"
+                          : "";
+                    return [title + (state ? ` (${state})` : ""), response]
+                      .filter(Boolean)
+                      .join(": ");
+                  })
+                  .join("\n")
+              : message.text;
+            return projectMessagePlainText(text, responseProvider);
+          },
         ),
         accent: message.accent === true,
         isBookmarked: message.isBookmarked === true,
         ...(message.role === "user"
-          ? {
-              speaker: conversationInputSpeaker(
-                row.inputOriginJson === undefined
-                  ? message.turnInput?.origin
-                  : row.inputOriginJson
-                    ? (JSON.parse(
-                        row.inputOriginJson,
-                      ) as SessionTurnQueueOrigin)
-                    : null,
-              ),
-            }
+          ? { speaker: conversationInputSpeaker(origin) }
           : {}),
       }));
     }

@@ -34,7 +34,7 @@ function writeCustomAgent(
     name?: string;
     displayName?: string;
     description?: string;
-    userInvocable?: boolean;
+    userInvocable?: boolean | string;
     prompt: string;
   },
 ): void {
@@ -44,8 +44,8 @@ function writeCustomAgent(
     ...(name ? [`name: ${name}`] : []),
     ...(displayName ? [`displayName: ${displayName}`] : []),
     ...(description ? [`description: ${description}`] : []),
-    ...(typeof userInvocable === "boolean"
-      ? [`user-invocable: ${userInvocable ? "true" : "false"}`]
+    ...(userInvocable !== undefined
+      ? [`user-invocable: ${userInvocable}`]
       : []),
     "---",
     "",
@@ -154,8 +154,8 @@ describe("discoverSessionCustomAgents", () => {
     assert.equal(resolved.customAgents[0]?.prompt, "workspace prompt");
   });
 
-  /** 一覧から非公開の候補を除いても、実行用の設定解決には残す。 */
-  it("picker には user-invocable: true の agent だけを出す", async () => {
+  /** 省略指定は表示し、行末コメントの有無によらず false の定義は実行用の設定だけに残す。 */
+  it("picker は user-invocable が未指定または true の agent を表示する", async () => {
     const workspacePath = createTempDir();
     const homeDirectory = createTempDir();
     writeCustomAgent(
@@ -173,11 +173,25 @@ describe("discoverSessionCustomAgents", () => {
       prompt: "hidden prompt",
     });
     writeCustomAgent(
-      path.join(homeDirectory, ".copilot", "agents"),
-      "implicit-hidden",
+      path.join(workspacePath, ".github", "agents"),
+      "hidden-with-comment",
       {
-        displayName: "Implicit Hidden",
-        prompt: "implicit hidden prompt",
+        displayName: "Hidden Agent With Comment",
+        userInvocable: "false # pickerには出さない",
+        prompt: "hidden prompt with comment",
+      },
+    );
+    writeCustomAgent(
+      path.join(workspacePath, ".github", "agents"),
+      "workspace-helper",
+      { displayName: "Workspace Helper", prompt: "workspace helper prompt" },
+    );
+    writeCustomAgent(
+      path.join(homeDirectory, ".copilot", "agents"),
+      "global-helper",
+      {
+        displayName: "Global Helper",
+        prompt: "global helper prompt",
       },
     );
 
@@ -193,9 +207,18 @@ describe("discoverSessionCustomAgents", () => {
 
     assert.deepEqual(
       agents.map((agent) => agent.displayName),
-      ["Reviewer"],
+      ["Reviewer", "Workspace Helper", "Global Helper"],
     );
-    assert.equal(resolved.customAgents.length, 3);
+    assert.deepEqual(
+      resolved.customAgents.map((agent) => agent.name),
+      [
+        "hidden",
+        "hidden-with-comment",
+        "reviewer",
+        "workspace-helper",
+        "global-helper",
+      ],
+    );
     assert.equal(resolved.selectedAgentName, "hidden");
   });
 

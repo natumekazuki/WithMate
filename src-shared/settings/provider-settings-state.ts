@@ -13,10 +13,6 @@ import {
   normalizeModelAvailability,
   type ModelAvailabilitySettings,
 } from "./model-availability.js";
-import {
-  normalizeWithMateAutoReview,
-  type WithMateAutoReviewSettings,
-} from "./withmate-auto-review.js";
 
 /** アプリ全体に保存する通知・表示・操作の設定と、Provider やモデル利用の設定。 */
 export type AppSettings = {
@@ -33,7 +29,6 @@ export type AppSettings = {
   keyboardShortcuts: KeyboardShortcutSettings;
   glossaryProactiveCreateLimit: number | null;
   modelAvailability: ModelAvailabilitySettings;
-  withMateAutoReview: WithMateAutoReviewSettings | null;
   forceTurnAutoRunAndFullAccess: boolean;
   codingProviderSettings: Record<string, ProviderAppSettings>;
 };
@@ -103,7 +98,6 @@ export function createDefaultAppSettings(): AppSettings {
     keyboardShortcuts: createDefaultKeyboardShortcutSettings(),
     glossaryProactiveCreateLimit: DEFAULT_GLOSSARY_PROACTIVE_CREATE_LIMIT,
     modelAvailability: {},
-    withMateAutoReview: null,
     forceTurnAutoRunAndFullAccess: false,
     codingProviderSettings: {
       [DEFAULT_PROVIDER_ID]: {
@@ -267,9 +261,6 @@ export function normalizeAppSettings(value: unknown): AppSettings {
       candidate.glossaryProactiveCreateLimit,
     ),
     modelAvailability: normalizeModelAvailability(candidate.modelAvailability),
-    withMateAutoReview: normalizeWithMateAutoReview(
-      candidate.withMateAutoReview,
-    ),
     forceTurnAutoRunAndFullAccess:
       candidate.forceTurnAutoRunAndFullAccess === true,
     codingProviderSettings,

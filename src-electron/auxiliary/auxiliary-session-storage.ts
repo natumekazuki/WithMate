@@ -22,12 +22,29 @@ import {
 import { randomUUID } from "node:crypto";
 import { validateSessionMetadataPatch } from "../../src-shared/session/session-metadata.js";
 import { acquireCoordinationAnswer } from "../coordination/coordination-dispatch.js";
-import { claimCollectedQueueInput } from "../session/session-turn-queue-storage-v6.js";
+import {
+  claimCollectedQueueInput,
+  SessionTurnQueueStorageV6,
+} from "../session/session-turn-queue-storage-v6.js";
+import {
+  sessionTargetSchema,
+  type SessionTarget,
+} from "../../src-shared/session/session-target.js";
+import type { SessionOperationRequest } from "../../src-shared/session/session-management-contract.js";
+import { DEFAULT_CODEX_SPEED } from "../../src-shared/settings/codex-speed.js";
+import { DEFAULT_CODEX_REVIEWER } from "../../src-shared/settings/codex-reviewer.js";
+import {
+  CREATE_MANAGED_SUBAGENT_CALLERS_SQL,
+  readManagedSubagentCaller,
+} from "./managed-subagent-caller.js";
 import {
   QueuedInputPreDispatchError,
   type QueuedRunningInput,
 } from "../session/session-runtime-storage-contract.js";
-import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
+import {
+  assertRuntimeTurnAdmission,
+  RuntimeTurnInactiveError,
+} from "../platform/agent-runtime/runtime-turn-admission.js";
 
 import {
   normalizeAuxiliarySession,
@@ -96,7 +113,6 @@ type AuxiliarySessionRow = {
   codex_sandbox_mode: string;
   codex_speed: string;
   codex_reviewer: string;
-  withmate_reviewer_explicit: number;
   custom_agent_name: string;
   thread_id: string;
   display_after_message_index: number | null;
@@ -213,7 +229,6 @@ export type AuxiliaryExecutionOptions = Pick<
   | "providerSandboxMode"
   | "codexSpeed"
   | "codexReviewer"
-  | "withMateReviewerExplicit"
   | "customAgentName"
 >;
 
@@ -263,7 +278,6 @@ const CREATE_AUXILIARY_SESSIONS_TABLE_SQL = `
     codex_sandbox_mode TEXT NOT NULL DEFAULT '',
     codex_speed TEXT NOT NULL DEFAULT '',
     codex_reviewer TEXT NOT NULL DEFAULT '',
-    withmate_reviewer_explicit INTEGER NOT NULL DEFAULT 0 CHECK (withmate_reviewer_explicit IN (0, 1)),
     custom_agent_name TEXT NOT NULL DEFAULT '',
     thread_id TEXT NOT NULL DEFAULT '',
     display_after_message_index INTEGER,
@@ -300,7 +314,7 @@ export const AUXILIARY_PUBLIC_CHARACTER_NAME = `CASE WHEN json_valid(a.character
 export const AUXILIARY_SUMMARY_COLUMNS = `a.id, a.parent_session_id, a.created_at, a.updated_at,
   a.title, a.description, a.run_state, a.preview, a.provider_id, a.catalog_revision, a.model_id,
   a.reasoning_effort, a.approval_mode, a.codex_sandbox_mode, a.codex_speed,
-  a.codex_reviewer, a.withmate_reviewer_explicit, a.custom_agent_name,
+  a.codex_reviewer, a.custom_agent_name,
   a.thread_id, a.display_after_message_index, a.character_id,
   NULL AS character_snapshot_json, 0 AS character_snapshot_invalid, a.character_icon_path,
   ${AUXILIARY_PUBLIC_CHARACTER_DESCRIPTION} AS character_description,
@@ -348,6 +362,221 @@ export class AuxiliarySessionStorage {
     this.db = null;
   }
 
+  /** 実呼出元と作成要求の UUID から、入力が一致する確定済みの子と受付を読む。 */
+  getManagedSubagentStart(
+    caller: SessionTarget,
+    request: Omit<SessionOperationRequest<"start_subagent">, "provider"> & {
+      provider: string;
+    },
+  ) {
+    return this.withDb((db) => {
+      const existing = db
+        .prepare(
+          "SELECT child_session_id FROM managed_subagent_callers WHERE caller_json = ? AND request_id = ?",
+        )
+        .get(
+          JSON.stringify(sessionTargetSchema.parse(caller)),
+          request.requestId,
+        ) as { child_session_id: string } | undefined;
+      if (!existing) return null;
+      const child = this.getAuxiliarySessionSummary(existing.child_session_id);
+      if (!child) throw new Error("Managed Subagent is unavailable.");
+      const receipt = new SessionTurnQueueStorageV6(db).readStoredReceipt(
+        { sessionId: child.id, incarnationId: child.createdAt },
+        request.requestId,
+      );
+      const accepted = receipt?.accepted;
+      const start = accepted?.managedSubagentStart;
+      if (!receipt || !accepted || !start)
+        throw new QueuedInputPreDispatchError(
+          "The original managed Subagent acceptance is unavailable.",
+        );
+      const { executionOptions, userMessage } = accepted.request;
+      if (
+        accepted.provider !== request.provider ||
+        executionOptions.model !== request.model ||
+        executionOptions.reasoningEffort !== request.reasoningEffort ||
+        executionOptions.codexSpeed !==
+          (request.codexSpeed ?? DEFAULT_CODEX_SPEED) ||
+        executionOptions.approvalMode !== request.approvalMode ||
+        (request.provider === "codex" &&
+          (executionOptions.codexSandboxMode !== request.codexSandboxMode ||
+            executionOptions.codexReviewer !==
+              (request.codexReviewer ?? DEFAULT_CODEX_REVIEWER))) ||
+        userMessage !== request.message ||
+        start.title !== (request.title ?? "Subagent") ||
+        start.description !== (request.description ?? "")
+      )
+        throw new QueuedInputPreDispatchError(
+          "Managed Subagent request ID was reused with different input.",
+        );
+      return { child, receipt };
+    });
+  }
+
+  /** 作成と初回受付を一緒に保存し、再送時は同じ子へ戻る。 */
+  startManagedSubagent(
+    caller: SessionTarget,
+    session: AuxiliarySession,
+    initial: SessionTurnQueueCapturedInput,
+  ) {
+    return this.withDb((db) => {
+      db.exec("BEGIN IMMEDIATE TRANSACTION");
+      try {
+        const mainId =
+          caller.kind === "main" ? caller.sessionId : caller.mainSessionId;
+        const mainIncarnation =
+          caller.kind === "main"
+            ? caller.incarnationId
+            : caller.mainIncarnationId;
+        const main = db
+          .prepare(
+            "SELECT 1 FROM sessions_v6 WHERE id = ? AND incarnation_id = ?",
+          )
+          .get(mainId, mainIncarnation);
+        const auxiliary =
+          caller.kind === "main" ||
+          db
+            .prepare(
+              "SELECT 1 FROM auxiliary_sessions WHERE id = ? AND created_at = ? AND parent_session_id = ?",
+            )
+            .get(caller.sessionId, caller.incarnationId, mainId);
+        if (
+          !main ||
+          !auxiliary ||
+          session.parentSessionId !== mainId ||
+          (caller.kind === "auxiliary" &&
+            readManagedSubagentCaller(db, caller.sessionId))
+        )
+          throw new Error("Managed Subagent caller is unavailable.");
+        const requestId = initial.request.clientRequestId;
+        const existing = this.getManagedSubagentStart(caller, {
+          requestId,
+          provider: initial.provider,
+          model: initial.request.executionOptions.model,
+          reasoningEffort: initial.request.executionOptions.reasoningEffort,
+          codexSpeed: initial.request.executionOptions.codexSpeed,
+          approvalMode: initial.request.executionOptions.approvalMode,
+          codexSandboxMode: initial.request.executionOptions.codexSandboxMode,
+          codexReviewer: initial.request.executionOptions.codexReviewer,
+          message: initial.request.userMessage,
+          title: session.title,
+          description: session.description ?? "",
+        });
+        if (existing) {
+          assertRuntimeTurnAdmission();
+          db.exec("COMMIT");
+          return existing;
+        }
+        db.prepare(
+          "INSERT INTO auxiliary_sessions (id, parent_session_id, created_at, updated_at) VALUES (?, ?, ?, ?)",
+        ).run(session.id, mainId, session.createdAt, session.updatedAt);
+        writeAuxiliaryMetadata(db, session, true);
+        db.prepare(
+          "INSERT INTO managed_subagent_callers (child_session_id, caller_json, request_id) VALUES (?, ?, ?)",
+        ).run(
+          session.id,
+          JSON.stringify(sessionTargetSchema.parse(caller)),
+          requestId,
+        );
+        const child = this.getAuxiliarySessionSummary(session.id);
+        if (!child) throw new Error("Managed Subagent is unavailable.");
+        const receipt = new SessionTurnQueueStorageV6(db).enqueue(
+          { sessionId: child.id, incarnationId: child.createdAt },
+          {
+            ...initial,
+            managedSubagentStart: {
+              title: session.title,
+              description: session.description ?? "",
+            },
+            origin: {
+              ...initial.origin,
+              kind: "session",
+              operation: "send",
+              actorKind: caller.kind,
+              actorSessionId: caller.sessionId,
+              actorIncarnationId: caller.incarnationId,
+              actorMainSessionId: mainId,
+              targetSessionId: child.id,
+              targetIncarnationId: child.createdAt,
+            },
+          },
+        );
+        assertRuntimeTurnAdmission();
+        db.exec("COMMIT");
+        return { child, receipt };
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    });
+  }
+
+  /** 呼出元の Main と Auxiliary を混ぜず、子の一覧だけを読む。 */
+  listManagedSubagents(caller: SessionTarget): AuxiliarySessionSummary[] {
+    return this.withDb((db) => {
+      const rows = db
+        .prepare(
+          `SELECT ${AUXILIARY_SUMMARY_COLUMNS}
+          FROM managed_subagent_callers m JOIN auxiliary_sessions a ON a.id = m.child_session_id
+          WHERE m.caller_json = ?
+          ORDER BY a.updated_at DESC, a.id DESC`,
+        )
+        .all(
+          JSON.stringify(sessionTargetSchema.parse(caller)),
+        ) as AuxiliarySessionSummaryRow[];
+      return rows
+        .map(parseAuxiliarySessionSummaryRow)
+        .filter((child): child is AuxiliarySessionSummary => child !== null);
+    });
+  }
+
+  /** 保存がライブ状態より遅れても、Monitor の候補に管理子を残す。 */
+  listMonitorManagedSubagents(
+    parentSessionIds: readonly string[],
+    liveRunIds: readonly string[],
+  ) {
+    if (!parentSessionIds.length) return [];
+    return this.withDb((db) => {
+      const placeholders = parentSessionIds.map(() => "?").join(", ");
+      const rows = db
+        .prepare(
+          `SELECT ${AUXILIARY_SUMMARY_COLUMNS}, m.caller_json
+        FROM auxiliary_sessions a JOIN managed_subagent_callers m ON m.child_session_id = a.id
+        JOIN sessions_v6 AS owner ON owner.id = a.parent_session_id
+          AND owner.incarnation_id = CASE json_extract(m.caller_json, '$.kind')
+            WHEN 'main' THEN json_extract(m.caller_json, '$.incarnationId')
+            WHEN 'auxiliary' THEN json_extract(m.caller_json, '$.mainIncarnationId')
+          END
+        WHERE a.parent_session_id IN (${placeholders})
+          AND (a.run_state = 'running' OR a.id IN (SELECT value FROM json_each(?)))
+        ORDER BY a.updated_at DESC, a.id DESC`,
+        )
+        .all(
+          ...parentSessionIds,
+          JSON.stringify(liveRunIds),
+        ) as (AuxiliarySessionSummaryRow & {
+        caller_json: string;
+      })[];
+      return rows.flatMap((row) => {
+        const summary = parseAuxiliarySessionSummaryRow(row);
+        return summary
+          ? [
+              {
+                summary,
+                caller: sessionTargetSchema.parse(JSON.parse(row.caller_json)),
+              },
+            ]
+          : [];
+      });
+    });
+  }
+
+  /** 子の作成時に保存した実呼出元を読む。 */
+  getManagedSubagentCaller(childId: string): SessionTarget | null {
+    return this.withDb((db) => readManagedSubagentCaller(db, childId));
+  }
+
   /** 全 Auxiliary の履歴と最近保存した下書きを合成し、更新時刻の新しい順に返す。 */
   listAllAuxiliarySessions(): AuxiliarySession[] {
     return this.withDb((db) => {
@@ -369,7 +598,10 @@ export class AuxiliarySessionStorage {
   }
 
   /** 指定した親だけの軽量な概要を、下書きも考慮した更新時刻順で返す。 */
-  listAuxiliarySessions(parentSessionId: string): AuxiliarySessionSummary[] {
+  listAuxiliarySessions(
+    parentSessionId: string,
+    includeManaged = false,
+  ): AuxiliarySessionSummary[] {
     return this.withDb((db) => {
       const rows = db
         .prepare(
@@ -378,10 +610,14 @@ export class AuxiliarySessionStorage {
         FROM auxiliary_sessions a
         LEFT JOIN auxiliary_session_drafts d ON d.auxiliary_session_id = a.id
         WHERE a.parent_session_id = ?
+          AND (? OR NOT EXISTS (SELECT 1 FROM managed_subagent_callers m WHERE m.child_session_id = a.id))
         ORDER BY MAX(d.updated_at, a.updated_at) DESC, a.id DESC
       `,
         )
-        .all(parentSessionId) as AuxiliarySessionSummaryRow[];
+        .all(
+          parentSessionId,
+          includeManaged ? 1 : 0,
+        ) as AuxiliarySessionSummaryRow[];
       return rows
         .map(parseAuxiliarySessionSummaryRow)
         .filter(
@@ -393,6 +629,7 @@ export class AuxiliarySessionStorage {
   /** 指定された複数の親について、会話本文を読まず、親別・更新の古い順で概要を返す。 */
   listAuxiliarySessionSummaries(
     parentSessionIds: readonly string[],
+    includeManaged = false,
   ): AuxiliarySessionSummary[] {
     const normalizedParentSessionIds = Array.from(
       new Set(
@@ -414,10 +651,14 @@ export class AuxiliarySessionStorage {
         FROM auxiliary_sessions a
         LEFT JOIN auxiliary_session_drafts d ON d.auxiliary_session_id = a.id
         WHERE a.parent_session_id IN (${placeholders})
+          AND (? OR NOT EXISTS (SELECT 1 FROM managed_subagent_callers m WHERE m.child_session_id = a.id))
         ORDER BY a.parent_session_id ASC, MAX(d.updated_at, a.updated_at) ASC, a.id ASC
       `,
         )
-        .all(...normalizedParentSessionIds) as AuxiliarySessionSummaryRow[];
+        .all(
+          ...normalizedParentSessionIds,
+          includeManaged ? 1 : 0,
+        ) as AuxiliarySessionSummaryRow[];
       return rows.flatMap((row) => {
         const summary = parseAuxiliarySessionSummaryRow(row);
         if (!summary || summary.parentSessionId !== row.parent_session_id) {
@@ -460,6 +701,7 @@ export class AuxiliarySessionStorage {
         FROM auxiliary_sessions a
         LEFT JOIN auxiliary_session_drafts d ON d.auxiliary_session_id = a.id
         WHERE a.parent_session_id = ?
+          AND NOT EXISTS (SELECT 1 FROM managed_subagent_callers m WHERE m.child_session_id = a.id)
         ORDER BY MAX(d.updated_at, a.updated_at) DESC, a.id DESC
         LIMIT 1
       `,
@@ -992,6 +1234,7 @@ export class AuxiliarySessionStorage {
           `SELECT a.id FROM auxiliary_sessions a
         LEFT JOIN auxiliary_session_drafts d ON d.auxiliary_session_id = a.id
         WHERE a.parent_session_id = ? AND trim(a.id) <> ''
+          AND NOT EXISTS (SELECT 1 FROM managed_subagent_callers m WHERE m.child_session_id = a.id)
         ORDER BY MAX(d.updated_at, a.updated_at) DESC, a.id DESC LIMIT 1`,
         )
         .get(id) as { id: string } | undefined;
@@ -1014,7 +1257,7 @@ export class AuxiliarySessionStorage {
   readConversationQueryBatch(
     sessionId: string,
     afterSeq: number,
-    includeSpeakers = true,
+    includeInputOrigins = true,
     messageIndexes?: readonly number[],
   ) {
     return this.withDb((db) =>
@@ -1023,7 +1266,7 @@ export class AuxiliarySessionStorage {
         "auxiliary_session_messages",
         sessionId,
         afterSeq,
-        includeSpeakers,
+        includeInputOrigins,
         messageIndexes,
       ),
     );
@@ -1657,6 +1900,7 @@ export class AuxiliarySessionStorage {
       db.exec(CREATE_AUXILIARY_SESSION_PARENT_UPDATED_INDEX_SQL);
       db.exec(CREATE_AUXILIARY_SESSION_DRAFTS_TABLE_SQL);
       migrateAuxiliaryStorage(db);
+      db.exec(CREATE_MANAGED_SUBAGENT_CALLERS_SQL);
       db.exec("DROP INDEX IF EXISTS idx_auxiliary_sessions_parent_created");
     });
   }
@@ -1786,7 +2030,7 @@ export class AuxiliarySessionStorage {
     return this.updateScalarIfMatches(
       input,
       `provider_id = ?, model_id = ?, reasoning_effort = ?, approval_mode = ?,
-        codex_sandbox_mode = ?, codex_speed = ?, codex_reviewer = ?, withmate_reviewer_explicit = ?, custom_agent_name = ?`,
+        codex_sandbox_mode = ?, codex_speed = ?, codex_reviewer = ?, custom_agent_name = ?`,
       [
         options.provider,
         options.model,
@@ -1795,7 +2039,6 @@ export class AuxiliarySessionStorage {
         writeSandboxSelection(options),
         storedAuxiliarySpeed(options.provider, options.codexSpeed),
         options.codexReviewer,
-        options.withMateReviewerExplicit ? 1 : 0,
         options.customAgentName,
       ],
     );
@@ -1977,8 +2220,6 @@ function parseAuxiliarySessionRow(
             : "standard"
           : row.codex_speed,
       codexReviewer: row.codex_reviewer,
-      withMateReviewerExplicit:
-        row.withmate_reviewer_explicit === 1 ? true : undefined,
       customAgentName: row.custom_agent_name,
       threadId: row.thread_id,
       displayAfterMessageIndex: row.display_after_message_index,
@@ -2086,7 +2327,7 @@ function writeAuxiliaryMetadata(
     `UPDATE auxiliary_sessions SET parent_session_id = ?, created_at = ?, updated_at = ?,
     title = CASE WHEN ? THEN ? ELSE title END, description = CASE WHEN ? THEN ? ELSE description END,
     run_state = ?, preview = ?, provider_id = ?, catalog_revision = ?, model_id = ?, reasoning_effort = ?,
-    approval_mode = ?, codex_sandbox_mode = ?, codex_speed = ?, codex_reviewer = ?, withmate_reviewer_explicit = ?, custom_agent_name = ?,
+    approval_mode = ?, codex_sandbox_mode = ?, codex_speed = ?, codex_reviewer = ?, custom_agent_name = ?,
     thread_id = ?, display_after_message_index = ?,
     character_id = ?, character_snapshot_json = ?, character_snapshot_invalid = ?, character_icon_path = ?,
     client_request_id = ?, creation_context_json = ?, creation_request_json = ? WHERE id = ?`,
@@ -2108,7 +2349,6 @@ function writeAuxiliaryMetadata(
     writeSandboxSelection(session),
     storedAuxiliarySpeed(session.provider, session.codexSpeed),
     session.codexReviewer,
-    session.withMateReviewerExplicit ? 1 : 0,
     session.customAgentName,
     session.threadId,
     session.displayAfterMessageIndex,
@@ -2311,10 +2551,6 @@ function migrateAuxiliaryStorage(db: DatabaseSync): void {
   if (!columns.has("description"))
     db.exec(
       "ALTER TABLE auxiliary_sessions ADD COLUMN description TEXT NOT NULL DEFAULT ''",
-    );
-  if (!columns.has("withmate_reviewer_explicit"))
-    db.exec(
-      "ALTER TABLE auxiliary_sessions ADD COLUMN withmate_reviewer_explicit INTEGER NOT NULL DEFAULT 0 CHECK (withmate_reviewer_explicit IN (0, 1))",
     );
   db.exec("BEGIN IMMEDIATE TRANSACTION");
   try {

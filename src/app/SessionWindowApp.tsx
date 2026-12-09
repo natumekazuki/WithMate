@@ -18,6 +18,7 @@ import type {
 import { supportsSessionSteer } from "../../src-shared/session/runtime-state.js";
 import {
   getAuxiliarySessionIdFromLocation,
+  getManagedSubagentNavigationFromLocation,
   getSessionIdFromLocation,
 } from "./session-location.js";
 import {
@@ -83,6 +84,7 @@ import {
   type MainConversationView,
 } from "../chat/conversation/use-main-conversation-threads.js";
 import { ChatSessionModals } from "../chat/chat-session-modals.js";
+import { readManagedSubagentForView } from "../chat/managed-subagent-switcher.js";
 import { usePastedFileReplacement } from "../chat/use-pasted-file-replacement.js";
 import { useResourceDiscovery } from "../chat/use-resource-discovery.js";
 import {
@@ -199,7 +201,11 @@ import { useSessionWorkspaceAvailability } from "../chat/runtime/session-window-
 import { useSessionRunControls } from "../chat/runtime/session-window-live-run-hooks.js";
 import { useSessionRunActions } from "../chat/runtime/session-run-actions.js";
 import { useLatestSessionTurn } from "../chat/runtime/use-latest-session-turn.js";
-import { type AuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
+import {
+  type AuxiliarySession,
+  type AuxiliarySessionSummary,
+} from "../../src-shared/auxiliary/auxiliary-session-state.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import { createPastedSessionAttachmentHandler } from "../chat/composer-paste-handlers.js";
 import { createCopyMessageTextHandler } from "../chat/message-text-actions.js";
 import {
@@ -491,6 +497,9 @@ export default function AgentSessionWindowApp() {
     api: withmateApi,
     initialSelectedId: initialAuxiliarySessionId,
   });
+  const [managedNavigation, setManagedNavigation] = useState(
+    getManagedSubagentNavigationFromLocation,
+  );
   useEffect(() => {
     if (!withmateApi || !selectedId) {
       return;
@@ -499,6 +508,11 @@ export default function AgentSessionWindowApp() {
       if (payload.parentSessionId !== selectedId) {
         return;
       }
+      if (payload.managedSubagent) {
+        setManagedNavigation(payload);
+        return;
+      }
+      setManagedNavigation(null);
       auxiliaryWorkspace.selectSession(payload.auxiliarySessionId);
     });
   }, [auxiliaryWorkspace.selectSession, selectedId, withmateApi]);
@@ -554,7 +568,6 @@ export default function AgentSessionWindowApp() {
     },
   });
   const {
-    starting: auxiliaryCreationStarting,
     cancelling: auxiliaryCreationCancelling,
     status: auxiliaryCreationStatus,
   } = auxiliaryCreation;
@@ -605,6 +618,95 @@ export default function AgentSessionWindowApp() {
   );
   const isAuxiliaryMode = activeAuxiliarySession !== null;
   const selectedSessionId = selectedSession?.id ?? null;
+  const [managedView, setManagedView] = useState<{
+    callerKey: string;
+    child: AuxiliarySessionSummary;
+  } | null>(null);
+  const mainCaller = useMemo<SessionTarget | null>(
+    () =>
+      selectedSession
+        ? {
+            kind: "main",
+            sessionId: selectedSession.id,
+            incarnationId: getSessionIncarnationId(selectedSession),
+          }
+        : null,
+    [selectedSession?.id, selectedSession?.incarnationId],
+  );
+  const auxiliaryCaller = useMemo<SessionTarget | null>(() => {
+    const auxiliary = auxiliaryWorkspace.selectedSession;
+    return auxiliary && mainCaller
+      ? {
+          kind: "auxiliary",
+          sessionId: auxiliary.id,
+          incarnationId: auxiliary.createdAt,
+          mainSessionId: mainCaller.sessionId,
+          mainIncarnationId: mainCaller.incarnationId,
+        }
+      : null;
+  }, [
+    mainCaller,
+    auxiliaryWorkspace.selectedSession?.id,
+    auxiliaryWorkspace.selectedSession?.createdAt,
+  ]);
+  const managedChild =
+    managedView &&
+    ((mainCaller &&
+      managedView.callerKey === conversationPeerKey(mainCaller) &&
+      auxiliaryWorkspace.widthRatio < 1) ||
+      (auxiliaryCaller &&
+        managedView.callerKey === conversationPeerKey(auxiliaryCaller) &&
+        auxiliaryWorkspace.widthRatio > 0))
+      ? managedView.child
+      : null;
+  useEffect(() => {
+    const selection = managedNavigation?.managedSubagent;
+    if (!withmateApi || !mainCaller || !selection || !managedNavigation) return;
+    const { caller, childIncarnationId } = selection;
+    const ownerId =
+      caller.kind === "main" ? caller.sessionId : caller.mainSessionId;
+    const ownerIncarnation =
+      caller.kind === "main" ? caller.incarnationId : caller.mainIncarnationId;
+    if (
+      ownerId !== mainCaller.sessionId ||
+      ownerIncarnation !== mainCaller.incarnationId
+    )
+      return;
+    let active = true;
+    void readManagedSubagentForView(
+      withmateApi,
+      caller,
+      managedNavigation.auxiliarySessionId,
+      childIncarnationId,
+    ).then(
+      (child) => {
+        if (!active) return;
+        setManagedNavigation(null);
+        if (!child) return;
+        if (caller.kind === "auxiliary")
+          auxiliaryWorkspace.selectSession(caller.sessionId);
+        if (
+          auxiliaryWorkspace.widthRatio ===
+          (caller.kind === "auxiliary" ? 0 : 1)
+        )
+          auxiliaryWorkspace.setWidthRatio(0.5);
+        setManagedView({ callerKey: conversationPeerKey(caller), child });
+      },
+      () => {
+        if (active) setManagedNavigation(null);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [
+    withmateApi,
+    mainCaller,
+    managedNavigation,
+    auxiliaryWorkspace.selectSession,
+    auxiliaryWorkspace.widthRatio,
+    auxiliaryWorkspace.setWidthRatio,
+  ]);
   const handleSidePaneChange = useCallback(
     (sidePane: SessionSidePane) => {
       void persistChatLayoutPreference(withmateApi, {
@@ -751,6 +853,22 @@ export default function AgentSessionWindowApp() {
       stopClaims.auxiliary,
     ],
   );
+  const managedRun = useSessionRunControls(
+    withmateApi,
+    selectedSession,
+    managedChild?.id ?? null,
+  );
+  const managedStopTarget = buildSessionStopTarget(
+    managedChild
+      ? { sessionId: managedChild.id, incarnationId: managedChild.createdAt }
+      : null,
+    {
+      turnId: managedRun.stopTurnId,
+      receiptId: managedRun.stopReceiptId,
+      incarnationId: managedRun.stopIncarnationId,
+    },
+    undefined,
+  );
   const {
     approvalActionRequestId,
     elicitationActionRequestId,
@@ -761,7 +879,10 @@ export default function AgentSessionWindowApp() {
   } = useSessionRunActions({
     api: withmateApi,
     activeRunSessionId,
-    stopTargets: [mainStopTarget, auxiliaryStopTarget],
+    stopTargets: [
+      mainStopTarget,
+      managedChild ? managedStopTarget : auxiliaryStopTarget,
+    ],
     setLiveRunState,
     /** 承認・入力要求・停止の操作で返ったエラーをダイアログに出す。 */
     onError: (message) => window.alert(message),
@@ -1530,7 +1651,7 @@ export default function AgentSessionWindowApp() {
       draft: getComposerDraft(),
     });
   const isComposerDisabled =
-    !!composerBlockedReason || isSelectedSessionReadOnly;
+    !!managedChild || !!composerBlockedReason || isSelectedSessionReadOnly;
   const composerSendability = useMemo(
     () =>
       resolveComposerSendabilityState({
@@ -1663,6 +1784,7 @@ export default function AgentSessionWindowApp() {
   /** 返信先を切り替えて引用情報を取得し、取得中に選び直した対象を古い応答で上書きしない。 */
   const selectReply = (key: string, reference: SessionReply) => {
     if (
+      managedChild ||
       !loadedSession ||
       loadedSession.sessionKind !== "default" ||
       isSelectedSessionReadOnly ||
@@ -1816,7 +1938,7 @@ export default function AgentSessionWindowApp() {
 
   /** 入力欄の確定を予約編集・Auxiliary送信・Main送信に振り分け、送信条件を満たさなければ理由を表示する。 */
   const handleSend = async () => {
-    if (composerRegistry.isFrozen) return;
+    if (managedChild || composerRegistry.isFrozen) return;
     if (activeQueuedTurnEdit) {
       const id = activeQueuedTurnEdit.receipt.sessionId;
       if (await queueEditor.submit(id))
@@ -1914,7 +2036,11 @@ export default function AgentSessionWindowApp() {
 
   /** 通常送信や予約更新とは分けて実行中のターンへ入力し、受付時に対象と下書きの所有者を照合できるようにする。 */
   const handleSendInput = async () => {
-    if (activeQueuedTurnEdit || (selectedReply && !selectedReply.reference))
+    if (
+      managedChild ||
+      activeQueuedTurnEdit ||
+      (selectedReply && !selectedReply.reference)
+    )
       return;
     const selectionContext = dockContextRef.current;
     if (
@@ -1964,6 +2090,7 @@ export default function AgentSessionWindowApp() {
 
   /** 取消待ちなら重ねて要求せず、Mainの停止対象だけを取り消す。 */
   const handleCancelRun = async () => {
+    if (managedChild) return cancelRun(managedStopTarget, "auxiliary");
     if (selectedSessionCancellationState) return;
     await cancelRun(mainStopTarget, "main");
   };
@@ -2360,6 +2487,7 @@ export default function AgentSessionWindowApp() {
 
   /** 取消待ちでなければ、選択中のAuxiliaryの停止対象だけを取り消す。 */
   const handleCancelAuxiliaryRun = async () => {
+    if (managedChild) return cancelRun(managedStopTarget, "auxiliary");
     if (activeCancellationState) return;
     await cancelRun(auxiliaryStopTarget, "auxiliary");
   };
@@ -2537,6 +2665,7 @@ export default function AgentSessionWindowApp() {
   const handleQuoteMessageText = createQuoteMessageTextHandler({
     /** 凍結と対象セッションの入力制限から、引用の挿入が許されるかを確かめる。 */
     isBlocked: () =>
+      !!managedChild ||
       composerRegistry.isFrozen ||
       (activeAuxiliarySession ? !!composerBlockedReason : isComposerDisabled),
     notifyBlocked: triggerComposerBlockedFeedback,
@@ -2569,7 +2698,12 @@ export default function AgentSessionWindowApp() {
 
   /** 選んだパスをワークスペース基準の参照として、現在の入力欄の選択位置に挿入する。 */
   const insertReferencePaths = (selectedPaths: string[]) => {
-    if (composerRegistry.isFrozen || isAuxiliaryTargetUnavailable) return;
+    if (
+      managedChild ||
+      composerRegistry.isFrozen ||
+      isAuxiliaryTargetUnavailable
+    )
+      return;
     const textarea =
       currentComposerOwner.current === composerOwner
         ? composerTextareaRef.current
@@ -3102,9 +3236,9 @@ export default function AgentSessionWindowApp() {
     );
   }
 
-  const canInsertFileTreePathReference = activeAuxiliarySession
-    ? !composerBlockedReason
-    : !isComposerDisabled;
+  const canInsertFileTreePathReference =
+    !managedChild &&
+    (activeAuxiliarySession ? !composerBlockedReason : !isComposerDisabled);
   const fileExplorerPane = (
     <div ref={setFilesPaneHost} className="session-feature-host" />
   );
@@ -3135,6 +3269,7 @@ export default function AgentSessionWindowApp() {
       <PromptTemplateWorkspace
         api={withmateApi}
         canInsert={
+          !managedChild &&
           !isComposerFrozen &&
           (activeAuxiliarySession
             ? !composerBlockedReason
@@ -3574,18 +3709,25 @@ export default function AgentSessionWindowApp() {
     runtime: chatRuntimeFeature,
   });
   const settingsReadErrors: ChatErrorNotice[] = [];
+  /** Provider の有効設定を、モデルカタログから独立して読み直す。 */
+  const retryAppSettingsRead = () => {
+    setAppSettingsLoadStatus("loading");
+    setAppSettingsLoadError("");
+    setAppSettingsReadRevision((revision) => revision + 1);
+  };
+  /** モデルカタログを、Provider の有効設定から独立して読み直す。 */
+  const retryModelCatalogRead = () => {
+    setModelCatalogLoadStatus("loading");
+    setModelCatalogLoadError("");
+    setModelCatalogReadRevision((revision) => revision + 1);
+  };
   if (appSettingsLoadStatus === "error") {
     settingsReadErrors.push({
       id: "app-settings-read",
       message: `App settings could not be loaded: ${appSettingsLoadError}`,
       relatedControl: "composer",
       actionLabel: "Retry App Settings",
-      /** 会話やモデルカタログを読み直さず、アプリ設定の初回取得だけをやり直す。 */
-      onAction: () => {
-        setAppSettingsLoadStatus("loading");
-        setAppSettingsLoadError("");
-        setAppSettingsReadRevision((revision) => revision + 1);
-      },
+      onAction: retryAppSettingsRead,
     });
   }
   if (modelCatalogLoadStatus === "error") {
@@ -3594,12 +3736,7 @@ export default function AgentSessionWindowApp() {
       message: `Model catalog could not be loaded: ${modelCatalogLoadError}`,
       relatedControl: "composer",
       actionLabel: "Retry Model Catalog",
-      /** 会話やアプリ設定を読み直さず、モデルカタログの初回取得だけをやり直す。 */
-      onAction: () => {
-        setModelCatalogLoadStatus("loading");
-        setModelCatalogLoadError("");
-        setModelCatalogReadRevision((revision) => revision + 1);
-      },
+      onAction: retryModelCatalogRead,
     });
   }
   const concurrentChats = auxiliaryWorkspace.buildConcurrentChats({
@@ -3615,6 +3752,7 @@ export default function AgentSessionWindowApp() {
       selectedReplyKey: selectedReply?.key,
       onSelectReply:
         withmateApi?.readSessionExecution &&
+        !managedChild &&
         selectedSession.sessionKind === "default" &&
         !activeQueuedTurnEdit &&
         !isSelectedSessionReadOnly
@@ -3766,6 +3904,53 @@ export default function AgentSessionWindowApp() {
           >
             <ChatWindow
               {...chatWindowProps}
+              managedSubagents={
+                withmateApi && mainCaller
+                  ? {
+                      api: withmateApi,
+                      mainCaller,
+                      auxiliaryCaller,
+                      callerKey: managedChild
+                        ? managedView?.callerKey
+                        : undefined,
+                      child: managedChild,
+                      /** 送信先を変えず、指定した列の閲覧先だけを変える。 */
+                      onSelect: (caller, child) => {
+                        if (child) {
+                          setIsAgentPickerOpen(false);
+                          setIsSkillPickerOpen(false);
+                          composerFeature.setIsAdditionalDirectoryListOpen(
+                            false,
+                          );
+                        }
+                        setManagedView(
+                          child
+                            ? { callerKey: conversationPeerKey(caller), child }
+                            : null,
+                        );
+                      },
+                    }
+                  : undefined
+              }
+              recoveryActions={
+                managedChild ? undefined : chatWindowProps.recoveryActions
+              }
+              compactActionDockProps={
+                managedChild
+                  ? {
+                      ...chatWindowProps.compactActionDockProps,
+                      isRunning: Boolean(managedStopTarget),
+                      isCanceling: Boolean(
+                        managedRun.cancellationState ||
+                        pendingCancelSessionIds.has(managedChild.id),
+                      ),
+                      /** 閲覧中の子に停止を送る。 */
+                      onCancel: () => {
+                        void handleCancelRun();
+                      },
+                    }
+                  : chatWindowProps.compactActionDockProps
+              }
               errorNotices={[
                 ...(chatWindowProps.errorNotices ?? []),
                 ...settingsReadErrors,
@@ -3785,12 +3970,37 @@ export default function AgentSessionWindowApp() {
               ]}
               composerProps={{
                 ...chatWindowProps.composerProps,
+                ...(managedChild
+                  ? {
+                      isComposerDisabled: true,
+                      composerBlocked: true,
+                      isSendDisabled: true,
+                      isRunning: Boolean(managedStopTarget),
+                      isCanceling: Boolean(
+                        managedRun.cancellationState ||
+                        pendingCancelSessionIds.has(managedChild.id),
+                      ),
+                      /** 子の表示中は同じ操作を停止専用にする。 */
+                      onSendOrCancel: () => {
+                        void handleCancelRun();
+                      },
+                      canSendInput: false,
+                      onSendInput: undefined,
+                      onQueueTurn: undefined,
+                      onDraftPaste: undefined,
+                      queuedTurnEdit: undefined,
+                      onCheckTurnReceipt: undefined,
+                      onRetryOriginalTurn: undefined,
+                      onRetryComposerSave: undefined,
+                    }
+                  : {}),
                 sessionInstructionsControl:
                   withmateApi && instructionTarget ? (
                     <SessionInstructionsControl
-                      key={JSON.stringify(instructionTarget)}
+                      key={JSON.stringify([instructionTarget, !!managedChild])}
                       api={withmateApi}
                       target={instructionTarget}
+                      disabled={!!managedChild}
                       title={
                         instructionTarget.kind === "main"
                           ? selectedSession.taskTitle
@@ -3882,7 +4092,7 @@ export default function AgentSessionWindowApp() {
             previewBindings={{
               onBack: closeCentralPreview,
               onCopyText: handleCopyMessageText,
-              onQuoteText: handleQuoteMessageText,
+              onQuoteText: managedChild ? undefined : handleQuoteMessageText,
             }}
             previewEnabled={!isPromptTemplateWorkspaceOpen}
             onPreviewActiveChange={setIsFilePreviewActive}
@@ -3894,15 +4104,18 @@ export default function AgentSessionWindowApp() {
             providerLoadStatus={auxiliaryProviderLoadStatus}
             providerLoadError={auxiliaryProviderLoadError}
             feedback={auxiliaryLaunchFeedback}
-            starting={auxiliaryCreationStarting}
             creationInFlight={auxiliaryCreation.inFlight}
-            checkingCreationResult={auxiliaryCreationStatus === "unknown"}
+            creationStatus={auxiliaryCreationStatus}
             cancelling={auxiliaryCreationCancelling}
             canCancelCreation={canCancelAuxiliaryLaunchCreation(
               auxiliaryCreationStatus,
             )}
             onClose={handleCloseAuxiliaryLaunchDialog}
             onCancelCreation={() => void handleCancelAuxiliaryCreation()}
+            onRetryProviderLoad={() => {
+              if (appSettingsLoadStatus === "error") retryAppSettingsRead();
+              if (modelCatalogLoadStatus === "error") retryModelCatalogRead();
+            }}
             onSelectProvider={handleSelectAuxiliaryLaunchProvider}
             onStart={() => void handleStartAuxiliarySession()}
           />

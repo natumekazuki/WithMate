@@ -39,7 +39,6 @@ export function SessionRoleChangeDialog({
       dialogTabIndex={-1}
       onKeyDown={handleDialogKeyDown}
       onClose={close}
-      showDismissControl={false}
       closeOnBackdropClick={false}
       footer={
         <>

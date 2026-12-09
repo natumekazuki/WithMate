@@ -2845,7 +2845,8 @@ export function useConversationMessageColumn({
     onMessageListLayout: scheduleAnchorCapture,
     onJumpToBottom: followLatest,
     conversationPaging:
-      session.messageCount !== undefined && api?.getConversationPage
+      baseProps.conversationPaging ??
+      (session.messageCount !== undefined && api?.getConversationPage
         ? {
             loading:
               pageLoading ||
@@ -2863,7 +2864,7 @@ export function useConversationMessageColumn({
               );
             },
           }
-        : undefined,
+        : undefined),
     searchConversation:
       api?.searchConversation && session.messageCount !== undefined
         ? async (request) => {

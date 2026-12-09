@@ -141,7 +141,13 @@ async function fixture(provider = "codex", childProvider = provider) {
     { id: "deep", label: "Deep", reasoningEfforts: ["high"] },
     { id: "plain", label: "Plain", reasoningEfforts: [] },
   ];
-  const catalogs = ["codex", "copilot", "claude", "opencode"].map((id) => ({
+  const catalogs = [
+    "codex",
+    "copilot",
+    "claude",
+    "opencode",
+    "antigravity",
+  ].map((id) => ({
     id,
     label: id,
     defaultModelId: "deep",
@@ -427,13 +433,13 @@ async function fixture(provider = "codex", childProvider = provider) {
         recipient.incarnationId,
       ),
     /** 呼出元 Turn の検証と実行設定を子作成へ渡し、業務上の拒否を公開エラーに変換する。 */
-    createChild: async (actor, input, assertCurrent, actorExecution) => {
+    createChild: async (actor, input, assertCurrent, actorProvider) => {
       try {
         return await commands.createChildSession(
           actor,
           input,
           assertCurrent,
-          actorExecution,
+          actorProvider,
         );
       } catch (error) {
         if (error instanceof ChildSessionCreationRejectedError)
@@ -717,74 +723,43 @@ async function fixture(provider = "codex", childProvider = provider) {
   };
 }
 
-/** 固定設定がオンの親から作成した子は、実行時だけ固定値を使い、オフに戻すと親の元の権限で開始する。 */
-test("children inherit the active parent Turn's permissions before the app override", async () => {
-  const f = await fixture();
+/** 実行直前に切り替えた Force が Copilot の Sandbox にだけ効き、元の設定は保存されたままか確かめる。 */
+test("queued turns force Sandbox only for providers that support it", async () => {
+  const f = await fixture("copilot", "opencode");
   try {
-    await f.bundle.stores.character.createCharacter({ name: "Child fixture" });
-    await f.bundle.stores.settings.updateSettings({
-      ...f.settings,
-      forceTurnAutoRunAndFullAccess: true,
-    });
-    const inherited = {
-      approvalMode: "safety-focused",
-      codexSandboxMode: "read-only",
+    const savedSandbox = "workspace-write-network";
+    const copilot = {
+      ...f.parent,
+      providerSandboxMode: savedSandbox,
     } as const;
-    const forced = {
-      approvalMode: "never",
-      codexSandboxMode: "danger-full-access",
-    } as const;
-    await f.facade.enqueueSessionTurn(f.parent.id, {
-      clientRequestId: randomUUID(),
-      incarnationId: getSessionIncarnationId(f.parent),
-      submitSource: "composer",
-      userMessage: "Create a child",
-      executionOptions: {
-        ...captureSessionExecutionOptions(f.parent),
-        ...inherited,
-      },
-    });
-    let childId: string | undefined;
-    const parentResult = await f.dispatchNext(f.parent, async (call) => {
-      const result = await call("mcp", "create_child", {
-        requestId: randomUUID(),
-        role: "executor",
-        provider: "codex",
-        model: "fast",
-        reasoningEffort: "low",
-        workspacePath: join(f.parent.workspacePath, ".."),
-      });
-      assert.equal(result.ok, true, JSON.stringify(result));
-      childId = (result.session as { id: string }).id;
-    });
-    assert.equal(parentResult.result.state, "completed");
-    assert.partialDeepStrictEqual(
-      parentResult.executed[0].input.executionOptions,
-      forced,
-    );
-    assert.ok(childId);
-    const child = await f.bundle.stores.session.getSession(childId);
-    assert.ok(child);
-    assert.equal(child.approvalMode, inherited.approvalMode);
-    assert.equal(child.codexSandboxMode, inherited.codexSandboxMode);
+    await f.bundle.stores.session.updateSession(copilot);
 
-    for (const enabled of [true, false]) {
+    for (const [session, enabled, expectedSandbox] of [
+      [copilot, true, "danger-full-access"],
+      [f.child, true, undefined],
+      [copilot, false, savedSandbox],
+    ] as const) {
+      await f.facade.enqueueSessionTurn(session.id, {
+        clientRequestId: randomUUID(),
+        incarnationId: getSessionIncarnationId(session),
+        submitSource: "composer",
+        userMessage: "Run a queued turn",
+        executionOptions: captureSessionExecutionOptions(session),
+      });
       await f.bundle.stores.settings.updateSettings({
         ...f.settings,
         forceTurnAutoRunAndFullAccess: enabled,
       });
-      await f.facade.enqueueSessionTurn(child.id, {
-        clientRequestId: randomUUID(),
-        incarnationId: getSessionIncarnationId(child),
-        submitSource: "composer",
-        userMessage: "Run the child",
-        executionOptions: captureSessionExecutionOptions(child),
-      });
-      const result = await f.dispatchNext(child);
-      assert.equal(result.result.state, "completed");
-      assert.partialDeepStrictEqual(
-        result.executed[0].input.executionOptions,
-        enabled ? forced : inherited,
+      const dispatched = await f.dispatchNext(session);
+      assert.equal(dispatched.result.state, "completed");
+      assert.equal(
+        dispatched.executed[0].input.executionOptions.providerSandboxMode,
+        expectedSandbox,
+      );
+      assert.equal(
+        (await f.bundle.stores.session.getSession(session.id))
+          ?.providerSandboxMode,
+        session.providerSandboxMode,
       );
     }
   } finally {
@@ -834,6 +809,7 @@ test("orchestration uses the live settings of both parties only when dispatch ru
         provider: "claude",
         model: "fast",
         reasoningEffort: "low",
+        approvalMode: "on-request",
         workspacePath: join(f.parent.workspacePath, ".."),
       });
       assert.equal(child.ok, false);
@@ -883,6 +859,95 @@ test("orchestration uses the live settings of both parties only when dispatch ru
     const dispatched = await f.dispatchNext(f.child);
     assert.equal(dispatched.result.state, "completed");
     assert.equal(dispatched.executed.length, 1);
+  } finally {
+    await f.close();
+  }
+});
+
+/** GUI から再送する場合も、元のバッチを保存から読み直して 2 件目の参加設定を判定する。 */
+test("retrying a failed managed return checks the second provider before sending", async () => {
+  const f = await fixture("codex", "claude");
+  try {
+    const parent = target(f.parent);
+    const child = target(f.child);
+    const queue = f.bundle.stores.queue;
+    const childTurn = f.sourceTurns.get(child.sessionId)!;
+    const request = {
+      userMessage: "Two managed results",
+      executionOptions: captureSessionExecutionOptions(f.parent),
+    };
+    const original = await queue.enqueue(parent, {
+      provider: f.parent.provider,
+      workspacePath: f.parent.workspacePath,
+      attachments: [],
+      request: {
+        ...request,
+        clientRequestId: randomUUID(),
+        submitSource: "composer",
+      },
+      origin: {
+        kind: "session",
+        operation: "send",
+        actorKind: child.kind,
+        actorSessionId: child.sessionId,
+        actorIncarnationId: child.incarnationId,
+        actorTurnId: childTurn,
+        targetSessionId: parent.sessionId,
+        targetIncarnationId: parent.incarnationId,
+        subagentResults: [
+          {
+            childSessionId: child.sessionId,
+            childIncarnationId: child.incarnationId,
+            turnId: childTurn,
+            requestId: randomUUID(),
+            provider: "claude",
+          },
+          {
+            childSessionId: "second-child",
+            childIncarnationId: "second-generation",
+            turnId: "3",
+            requestId: randomUUID(),
+            provider: "opencode",
+          },
+        ],
+      },
+    });
+    const first = await f.dispatchNext(f.parent, async () => {
+      throw new Error("Provider execution failed");
+    });
+    assert.equal(first.result.state, "failed");
+    assert.equal(first.executed.length, 1);
+    assert.ok(first.settled.turnId);
+    f.settings.codingProviderSettings.opencode.orchestrationAllowed = false;
+    await queue.enqueue(parent, {
+      provider: f.parent.provider,
+      workspacePath: f.parent.workspacePath,
+      attachments: [],
+      request: {
+        ...request,
+        clientRequestId: randomUUID(),
+        submitSource: "retry",
+      },
+      origin: {
+        kind: "gui",
+        operation: "send",
+        targetSessionId: parent.sessionId,
+        targetIncarnationId: parent.incarnationId,
+      },
+      retrySource: {
+        receiptId: original.id,
+        turnId: first.settled.turnId,
+        origin: original.captured.origin!,
+        changedSinceAcceptance: false,
+      },
+    });
+    const retry = await f.dispatchNext(f.parent);
+    assert.equal(retry.result.state, "failed");
+    assert.equal(retry.executed.length, 0);
+    assert.match(
+      retry.result.reason ?? "",
+      /Orchestration is off for opencode/,
+    );
   } finally {
     await f.close();
   }
@@ -1061,483 +1126,74 @@ test("orchestration keeps the saved Coordination sender through GUI delivery but
   }
 });
 
-// @test-value v2
-// kind = "contract"
-// claim = "通常子作成は実行中の親権限と明示Reviewerを継承し、異種で制限を再現できなければ作成しない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md: Bound Session API; docs/design/provider-adapter.md#approval-modes" }
-// fault = "親の保存設定を実行中設定と誤認する、実行中の権限が取れないのに作成する、異種で制限を失う、再試行で作成済み条件を再解決する"
-// observable = "両入口の作成結果、拒否理由と保存子・lifecycle不存在、再試行、adapter境界に渡る初回受付設定"
-// observation_boundary = "public-boundary"
-// scope = "SDK MCP/bound CLI→admitted Turn→作成・queue・runtime→実Storage Workerとadapter境界。catalog/Workspace検証/HTTP/Provider実行はfixture"
-// lifecycle = "permanent"
-// impact = "権限を広げた新規子の作成、または依頼時に継承した権限を失う"
-// distinction = "設定候補やmapper単体では実行中と保存値の区別、永続化および初回通常依頼への伝達を検証できない"
-// @end-test-value
-/** 子の権限は親の保存値ではなく実行中 Turn から継承し、再送や初回 dispatch でも変わらない。継承できない場合は子も途中の作成記録も残さない。 */
-test("child creation uses the active parent permissions through retry and first dispatch", async () => {
-  const f = await fixture();
-  try {
-    await f.bundle.stores.character.createCharacter({ name: "Child fixture" });
-    const active = {
-      ...captureSessionExecutionOptions(f.parent),
-      codexSandboxMode: "danger-full-access" as const,
-      codexReviewer: "auto-review" as const,
-      codexSpeed: "fast" as const,
-    };
-    await f.bundle.stores.session.updateSession({
-      ...f.parent,
-      approvalMode: "never",
-      codexSandboxMode: "read-only",
-      codexReviewer: "user",
-    });
-    const parent = await f.endpoint(f.parent, active);
-    const base = {
-      role: "executor",
-      provider: "codex",
-      model: "fast",
-      reasoningEffort: "low",
-      workspacePath: join(f.parent.workspacePath, ".."),
-    };
-    const created: {
-      session: Session;
-      request: typeof base & { requestId: string };
-      requestId: string;
-      reviewer: string;
-      explicit: true | undefined;
-      sandbox: string;
-      response: Record<string, unknown>;
-    }[] = [];
-    for (const transport of ["mcp", "cli"] as const) {
-      for (const [provider, reviewer, sandbox, explicit] of [
-        ["codex", "auto-review", "danger-full-access", undefined],
-        ["claude", "auto-review", "workspace-write", undefined],
-        ["copilot", "auto-review", "workspace-write", true],
-        ["opencode", "auto-review", "workspace-write", true],
-      ] as const) {
-        const codexSpeed =
-          transport === "cli" && provider === "codex" ? "ultrafast" : undefined;
-        const request = {
-          ...base,
-          provider,
-          requestId: randomUUID(),
-          ...(codexSpeed ? { codexSpeed } : {}),
-        };
-        const response = await parent(transport, "create_child", request);
-        assert.equal(response.ok, true, JSON.stringify(response));
-        const options = response.executionOptions as SessionExecutionOptions;
-        assert.equal(options.approvalMode, "on-request");
-        assert.equal(options.codexReviewer, reviewer);
-        assert.equal(options.withMateReviewerExplicit, explicit);
-        assert.equal(options.codexSandboxMode, sandbox);
-        assert.equal(options.model, "fast");
-        assert.equal(options.reasoningEffort, "low");
-        assert.equal(options.codexSpeed, codexSpeed ?? "standard");
-        const session = (await f.bundle.stores.session.getSession(
-          (response.session as { id: string }).id,
-        ))!;
-        assert.equal(session.provider, provider);
-        assert.deepEqual(captureSessionExecutionOptions(session), options);
-        const requestId = randomUUID();
-        const sent = await parent(transport, "enqueue", {
-          target: target(session),
-          requestId,
-          message: "first assigned task",
-          model: "fast",
-          reasoningEffort: "low",
-        });
-        assert.equal(sent.ok, true, JSON.stringify(sent));
-        assert.deepEqual(
-          (sent.receipt as SessionTurnQueueReceipt).accepted!.request
-            .executionOptions,
-          options,
-        );
-        created.push({
-          session,
-          request,
-          requestId,
-          reviewer,
-          sandbox,
-          explicit,
-          response,
-        });
-      }
-    }
-
-    parent.endTurn();
-    const restricted = await f.endpoint(f.parent, {
-      ...active,
-      codexSandboxMode: "workspace-write-network",
-    });
-    await f.reopen();
-    for (const {
-      session,
-      request,
-      requestId,
-      reviewer,
-      sandbox,
-      explicit,
-      response,
-    } of created) {
-      assert.deepEqual(
-        await restricted("cli", "create_child", request),
-        response,
-      );
-      assertRejected(
-        await restricted("cli", "create_child", {
-          ...request,
-          title: "different request",
-        }),
-      );
-      const dispatched = await f.dispatchNext(session);
-      assert.deepEqual(dispatched.result, { state: "completed" });
-      assert.equal(dispatched.executed.length, 1);
-      assert.equal(dispatched.executed[0].provider, session.provider);
-      assert.equal(
-        dispatched.executed[0].input.executionOptions.approvalMode,
-        "on-request",
-      );
-      assert.equal(
-        dispatched.executed[0].input.executionOptions.codexReviewer,
-        reviewer,
-      );
-      assert.equal(
-        dispatched.executed[0].input.executionOptions.withMateReviewerExplicit,
-        explicit,
-      );
-      assert.equal(
-        dispatched.executed[0].input.executionOptions.codexSandboxMode,
-        sandbox,
-      );
-      assert.equal(
-        (await f.bundle.stores.queue.getReceipt(target(session), requestId))!
-          .state,
-        "completed",
-      );
-    }
-    const sameProvider = await restricted("mcp", "create_child", {
-      ...base,
-      requestId: randomUUID(),
-    });
-    assert.equal(sameProvider.ok, true, JSON.stringify(sameProvider));
-    assert.equal(
-      (sameProvider.executionOptions as SessionExecutionOptions)
-        .codexSandboxMode,
-      "workspace-write-network",
-    );
-    const before = (await f.bundle.stores.session.listSessionSummaries())
-      .length;
-    for (const transport of ["mcp", "cli"] as const) {
-      const rejected = await restricted(transport, "create_child", {
-        ...base,
-        provider: "claude",
-        requestId: randomUUID(),
-      });
-      assertRejected(rejected);
-      assert.match(
-        String(rejected.message),
-        /sandbox mode "workspace-write-network" in claude/,
-      );
-    }
-    assert.equal(
-      (await f.bundle.stores.session.listSessionSummaries()).length,
-      before,
-    );
-    assert.equal(
-      (await f.bundle.stores.session.listPendingSessionLifecycleOperations())
-        .length,
-      0,
-    );
-    restricted.endTurn();
-    const unavailable = await f.endpoint(f.parent, null);
-    for (const transport of ["mcp", "cli"] as const) {
-      const rejected = await unavailable(transport, "create_child", {
-        ...base,
-        requestId: randomUUID(),
-      });
-      assertRejected(rejected);
-      assert.match(
-        String(rejected.message),
-        /effective permissions are unavailable/,
-      );
-    }
-    assert.equal(
-      (await f.bundle.stores.session.listSessionSummaries()).length,
-      before,
-    );
-  } finally {
-    await f.close();
-  }
-});
-
-// @test-value v2
-// kind = "contract"
-// claim = "通常子の明示4方針が全12方向で保存・初回実行され、制限付きCodex Sandboxや選択済みCopilot Agentでは新規異種作成しない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#子sessionへの承認設定の継承; docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "公開モードを拒否する、手動を仲介に置換する、初回Turnで既定に戻す、または制限付きSandbox・選択済みCopilot Agentを捨てて異種の子を作る"
-// observable = "両入口の子・受付・初回adapter入力にあるApprovalとReviewer・Sandbox、拒否時のeffectとlifecycle不在"
-// observation_boundary = "public-boundary"
-// scope = "MCP SDK・bound CLIからTurn binding・実SQLite・queue dispatch・宛先adapter境界まで。native実行・catalog・HTTP交換はfixture"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// distinction = "共通変換関数のtest単体では公開入口での親Turn設定の使用と、拒否時に登録や作成が残らないことを検証できない"
-// @end-test-value
-/** 四つの承認方針を両公開入口で子の保存から初回実行まで照合し、移せない Sandbox や選択 Agent の制限があるときは新規作成しない。 */
-test("child creation distinguishes per-Provider approval choices from cross-Provider inheritance", async () => {
-  const providers = ["codex", "claude", "copilot", "opencode"] as const;
-  for (const source of providers) {
+/** 制限付きの親から作った子にも、許可された宛先で指定した権限が初回依頼に届く。 */
+test("child creation uses explicit permissions, subject to Force at dispatch", async () => {
+  for (const [source, transport, provider] of [
+    ["codex", "mcp", "antigravity"],
+    ["codex", "cli", "antigravity"],
+    ["codex", "cli", "codex"],
+    ["antigravity", "cli", "codex"],
+  ] as const) {
     const f = await fixture(source);
     try {
       await f.bundle.stores.character.createCharacter({
         name: "Child fixture",
       });
-      for (const [approvalMode, reviewer] of [
-        ["never", "user"],
-        ["on-request", "auto-review"],
-        ["on-request", "user"],
-        ["safety-focused", "user"],
-      ] as const) {
-        const scenarios = [
+      const parent = await f.endpoint(f.parent, {
+        ...captureSessionExecutionOptions(f.parent),
+        approvalMode: source === "codex" ? "untrusted" : "never",
+        codexSandboxMode: "read-only",
+        codexReviewer: "auto-review",
+      });
+      const result = await parent(transport, "create_child", {
+        requestId: randomUUID(),
+        role: "executor",
+        provider,
+        model: "fast",
+        reasoningEffort: "low",
+        workspacePath: join(f.parent.workspacePath, ".."),
+        approvalMode: "on-request",
+        ...(provider === "codex"
+          ? { codexSandboxMode: "workspace-write" }
+          : {}),
+      });
+      assert.equal(result.ok, true, JSON.stringify(result));
+      const child = await f.bundle.stores.session.getSession(
+        (result.session as { id: string }).id,
+      );
+      assert.ok(child);
+      assert.equal(child.provider, provider);
+      assert.equal(child.approvalMode, "on-request");
+      assert.equal(child.codexReviewer, "user");
+      const sandboxKey =
+        provider === "codex" ? "codexSandboxMode" : "providerSandboxMode";
+      const savedSandbox = provider === "codex" ? "workspace-write" : undefined;
+      assert.equal(child[sandboxKey], savedSandbox);
+
+      for (const force of [false, true]) {
+        await f.bundle.stores.settings.updateSettings({
+          ...f.settings,
+          forceTurnAutoRunAndFullAccess: force,
+        });
+        const sent: Record<string, unknown> = await parent(
+          transport,
+          "enqueue",
           {
-            codexSandboxMode: "danger-full-access",
-            customAgentName: source === "copilot" ? " " : "unused-agent",
+            target: target(child),
+            requestId: randomUUID(),
+            message: "first task",
+            model: "fast",
+            reasoningEffort: "low",
           },
-          ...(source === "codex"
-            ? [{ codexSandboxMode: "read-only", customAgentName: "" } as const]
-            : []),
-          ...(source === "copilot"
-            ? [
-                {
-                  codexSandboxMode: "danger-full-access",
-                  customAgentName: " selected-agent ",
-                } as const,
-              ]
-            : []),
-        ] as const;
-        let retry:
-          | {
-              request: Record<string, unknown>;
-              result: Record<string, unknown>;
-            }
-          | undefined;
-        for (const { codexSandboxMode, customAgentName } of scenarios) {
-          const origin = await f.endpoint(f.parent, {
-            ...captureSessionExecutionOptions(f.parent),
-            approvalMode,
-            codexSandboxMode,
-            customAgentName,
-            codexReviewer: reviewer,
-            ...(source === "copilot" || source === "opencode"
-              ? { withMateReviewerExplicit: true }
-              : {}),
-          });
-          try {
-            const initialCount = (
-              await f.bundle.stores.session.listSessionSummaries()
-            ).length;
-            let created = 0;
-            for (const provider of providers) {
-              const sandboxBlocked =
-                source === "codex" &&
-                provider !== source &&
-                codexSandboxMode === "read-only";
-              const agentBlocked =
-                source === "copilot" &&
-                provider !== source &&
-                customAgentName.trim() !== "";
-              for (const transport of ["mcp", "cli"] as const) {
-                const requestId = randomUUID();
-                const context = `${transport} ${source} → ${provider}: ${approvalMode}, ${reviewer}, ${codexSandboxMode}`;
-                const request = {
-                  role: "executor",
-                  provider,
-                  model: "fast",
-                  reasoningEffort: "low",
-                  workspacePath: f.parent.workspacePath,
-                  requestId,
-                };
-                const result = await origin(transport, "create_child", request);
-                if (sandboxBlocked || agentBlocked) {
-                  assert.equal(result.ok, false, context);
-                  assert.equal(result.effect, "none", context);
-                  assert.match(
-                    String(result.message),
-                    sandboxBlocked
-                      ? /Cannot inherit the Codex sandbox mode/
-                      : /selected Copilot agent's tool restrictions/,
-                    context,
-                  );
-                  const lifecycleId = JSON.stringify([
-                    "create",
-                    "agent",
-                    f.parent.id,
-                    getSessionIncarnationId(f.parent),
-                    requestId,
-                  ]);
-                  assert.equal(
-                    await f.bundle.stores.session.getSessionLifecycleOperation(
-                      lifecycleId,
-                    ),
-                    null,
-                    context,
-                  );
-                  continue;
-                }
-                assert.equal(
-                  result.ok,
-                  true,
-                  `${context}: ${JSON.stringify(result)}`,
-                );
-                if (source === "copilot" && provider === "claude" && !retry)
-                  retry = { request, result };
-                const child = await f.bundle.stores.session.getSession(
-                  (result.session as { id: string }).id,
-                );
-                assert.ok(child, context);
-                assert.equal(child.provider, provider, context);
-                /** 子の保存値・初回受付・adapter 入力の承認と審査設定を揃え、Codex の Sandbox が継承元に応じて選ばれることを照合する。 */
-                const assertInherited = (options: SessionExecutionOptions) => {
-                  assert.equal(options.approvalMode, approvalMode, context);
-                  assert.equal(options.codexReviewer, reviewer, context);
-                  assert.equal(
-                    options.withMateReviewerExplicit,
-                    provider === "copilot" || provider === "opencode"
-                      ? true
-                      : undefined,
-                    context,
-                  );
-                  if (provider === "codex")
-                    assert.equal(
-                      options.codexSandboxMode,
-                      source === provider ? codexSandboxMode : "read-only",
-                      context,
-                    );
-                };
-                assertInherited(child);
-                const sent = await origin(transport, "enqueue", {
-                  target: target(child),
-                  requestId: randomUUID(),
-                  message: "first task",
-                  model: "fast",
-                  reasoningEffort: "low",
-                });
-                assert.equal(
-                  sent.ok,
-                  true,
-                  `${context}: ${JSON.stringify(sent)}`,
-                );
-                assertInherited(
-                  (sent.receipt as SessionTurnQueueReceipt).accepted!.request
-                    .executionOptions,
-                );
-                const first = await f.dispatchNext(child);
-                assert.deepEqual(first.result, { state: "completed" }, context);
-                assert.deepEqual(
-                  first.executed.map((run) => run.provider),
-                  [provider],
-                  context,
-                );
-                assertInherited(first.executed[0].input.executionOptions);
-                created++;
-              }
-            }
-            assert.equal(
-              (await f.bundle.stores.session.listSessionSummaries()).length,
-              initialCount + created,
-            );
-            if (retry && source === "copilot" && customAgentName.trim()) {
-              assert.deepEqual(
-                await origin("mcp", "create_child", retry.request),
-                retry.result,
-              );
-            }
-          } finally {
-            origin.endTurn();
-          }
-        }
-      }
-    } finally {
-      await f.close();
-    }
-  }
-});
-
-// @test-value v2
-// kind = "compatibility"
-// claim = "旧未指定の仲介親からは共通Settings On/Offともにnative子が手動、仲介子は未指定のまま作成される"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#子sessionへの承認設定の継承" }
-// fault = "親の共通Onをnative Auto Reviewや明示Userに変換して保存する、または旧未指定のために作成を拒否する"
-// observable = "公開作成後に再読込した子と親の承認方針・審査先・明示marker、native子の初回実行設定"
-// observation_boundary = "public-boundary"
-// scope = "Copilot/OpenCodeの旧保存値、共通Settings On/Off、bound MCP・CLI→隔離SQLiteと初回adapter入力"
-// lifecycle = "permanent"
-// distinction = "明示4択の継承試験は選択前の旧値と当時の共通設定を区別できない"
-// @end-test-value
-/** 旧データの審査先未指定は共通 Auto Review 設定に連動せず、native の子の初回実行は User、仲介型の子には明示マーカーを付けない。 */
-test("legacy unset reviewers use native User or remain unset on mediated children", async () => {
-  for (const source of ["copilot", "opencode"]) {
-    const f = await fixture(source);
-    try {
-      await f.bundle.stores.character.createCharacter({
-        name: "Child fixture",
-      });
-      const origin = await f.endpoint(f.parent);
-      for (const configured of [false, true]) {
-        f.settings.withMateAutoReview = configured
-          ? { providerId: "codex", model: "review", reasoningEffort: "" }
-          : null;
-        for (const provider of [
-          "codex",
-          "claude",
-          source === "copilot" ? "opencode" : "copilot",
-        ]) {
-          for (const transport of ["mcp", "cli"] as const) {
-            const response = await origin(transport, "create_child", {
-              requestId: randomUUID(),
-              provider,
-              model: "fast",
-              role: "executor",
-              reasoningEffort: "low",
-              workspacePath: f.parent.workspacePath,
-            });
-            assert.equal(response.ok, true, JSON.stringify(response));
-            const child = await f.bundle.stores.session.getSession(
-              (response.session as { id: string }).id,
-            );
-            assert.ok(child);
-            assert.deepEqual(
-              [
-                child.provider,
-                child.approvalMode,
-                child.codexReviewer,
-                child.withMateReviewerExplicit,
-              ],
-              [provider, "on-request", "user", undefined],
-            );
-            if (provider === "codex" || provider === "claude") {
-              const sent = await origin(transport, "enqueue", {
-                target: target(child),
-                requestId: randomUUID(),
-                message: "first task",
-                model: "fast",
-                reasoningEffort: "low",
-              });
-              assert.equal(sent.ok, true, JSON.stringify(sent));
-              const first = await f.dispatchNext(child);
-              assert.deepEqual(
-                first.executed.map(({ provider, input }) => [
-                  provider,
-                  input.executionOptions.approvalMode,
-                  input.executionOptions.codexReviewer,
-                ]),
-                [[provider, "on-request", "user"]],
-              );
-            }
-          }
-        }
-        const parent = await f.bundle.stores.session.getSession(f.parent.id);
-        assert.deepEqual(
-          captureSessionExecutionOptions(parent!),
-          captureSessionExecutionOptions(f.parent),
+        );
+        assert.equal(sent.ok, true, JSON.stringify(sent));
+        const dispatched = await f.dispatchNext(child);
+        assert.equal(dispatched.result.state, "completed");
+        const options = dispatched.executed[0].input.executionOptions;
+        assert.equal(options.approvalMode, force ? "never" : "on-request");
+        assert.equal(
+          options[sandboxKey],
+          force ? "danger-full-access" : savedSandbox,
         );
       }
     } finally {
@@ -1695,12 +1351,15 @@ test("enqueue settings validate both directions and all Provider options through
           }[]
         )[0];
         assert.equal(native.provider, provider);
-        assert.deepEqual(native.approvalModes, [
-          { value: "auto-run", label: "Auto Run" },
-          { value: "auto-review", label: "Auto Review" },
-          { value: "user", label: "User" },
-          { value: "safety-focused", label: "Safety Focused" },
-        ]);
+        assert.ok(
+          native.approvalModes.some(({ value }) => value === "on-request"),
+        );
+        assert.ok(
+          native.approvalModes.some(({ value }) => value === "safety-focused"),
+        );
+        assert.ok(
+          native.approvalModes.every(({ value }) => value !== "untrusted"),
+        );
         assert.deepEqual(
           native.sandboxModes.map(({ value }) => value),
           {
@@ -1718,7 +1377,10 @@ test("enqueue settings validate both directions and all Provider options through
             opencode: [],
           }[provider],
         );
-        assert.deepEqual(native.reviewers, []);
+        assert.deepEqual(
+          native.reviewers.map(({ value }) => value),
+          provider === "codex" ? ["user", "auto-review"] : [],
+        );
         const request = {
           target: target(f.child),
           requestId: randomUUID(),
@@ -2058,100 +1720,6 @@ test("enqueue freezes per-Turn settings across retries, delayed dispatch and res
         "completed",
       );
     }
-  } finally {
-    await f.close();
-  }
-});
-
-// @test-value v2
-// kind = "contract"
-// claim = "明示User/Auto ReviewはMainとAuxiliaryで再読込でき、変更前の未指定受付を上書きしない"
-// oracle = { type = "contract", ref = "docs/design/withmate-auto-review.md#設定と適用範囲; docs/design/session-run-lifecycle.md#bound-session-api" }
-// fault = "旧Userを明示設定と解釈する、新しい明示User/Auto Reviewをチェックポイントで失う、または受付済み設定に現在値を反映する"
-// observable = "実Storage Worker再接続後のMain/AuxiliaryのReviewer選択と、変更前/後の公開受付の捕捉値"
-// observation_boundary = "public-boundary"
-// scope = "CopilotのSession選択チェックポイント、Auxiliary保存、MCP/CLIの通常送信"
-// lifecycle = "permanent"
-// risk_tags = ["authorization"]
-// impact = "手動と仲介Auto Reviewが再起動やキュー待機で利用者の選択に反して切り替わる"
-// distinction = "runtimeの審査テストはSQLiteや過去受付を通さず、型検査は選択の保存と復元を保証しない"
-// @end-test-value
-/** 明示 User の Main と明示 Auto Review の補助 Session を再接続後も復元し、審査先未指定だった過去受付を上書きしない。 */
-test("explicit WithMate reviewer survives reopening without changing an earlier receipt", async () => {
-  const f = await fixture("copilot");
-  try {
-    const child = await f.endpoint(f.child);
-    const original = captureSessionExecutionOptions(f.parent);
-    const input = {
-      target: target(f.parent),
-      message: "review checkpoint",
-      requestId: randomUUID(),
-      deliveryTiming: "after_source_turn",
-    };
-    const legacy = await child("mcp", "enqueue", input);
-    assert.equal(legacy.ok, true, JSON.stringify(legacy));
-    assert.equal(
-      (legacy.receipt as SessionTurnQueueReceipt).accepted!.request
-        .executionOptions.withMateReviewerExplicit,
-      undefined,
-    );
-    const auxiliary = {
-      ...f.parent,
-      id: "review-aux",
-      parentSessionId: f.parent.id,
-      title: "Reviewer",
-      createdAt: f.parent.updatedAt,
-      runState: "idle" as const,
-      composerDraft: "",
-      displayAfterMessageIndex: null,
-    };
-    await f.bundle.stores.auxiliary.upsertAuxiliarySession(auxiliary);
-    const manual = {
-      ...original,
-      codexReviewer: "user" as const,
-      withMateReviewerExplicit: true as const,
-    };
-    const auto = { ...manual, codexReviewer: "auto-review" as const };
-    await f.bundle.stores.session.setSessionExecutionOptions(
-      f.parent.id,
-      getSessionIncarnationId(f.parent),
-      manual,
-    );
-    assert.equal(
-      await f.bundle.stores.auxiliary.updateAuxiliaryExecutionOptionsIfMatches({
-        auxiliarySessionId: auxiliary.id,
-        parentSessionId: f.parent.id,
-        createdAt: auxiliary.createdAt,
-        updatedAt: auxiliary.updatedAt,
-        options: { ...auto, provider: "copilot" },
-      }),
-      true,
-    );
-    await f.reopen();
-    const parentStored = await f.bundle.stores.session.getSession(f.parent.id);
-    const auxStored = await f.bundle.stores.auxiliary.getAuxiliarySession(
-      auxiliary.id,
-    );
-    assert.deepEqual(captureSessionExecutionOptions(parentStored!), manual);
-    assert.deepEqual(captureSessionExecutionOptions(auxStored!), auto);
-    const prior = await child("cli", "get_receipt", {
-      target: target(f.parent),
-      requestId: input.requestId,
-    });
-    assert.deepEqual(
-      (prior.receipt as SessionTurnQueueReceipt).accepted,
-      (legacy.receipt as SessionTurnQueueReceipt).accepted,
-    );
-    const current = await child("cli", "enqueue", {
-      ...input,
-      requestId: randomUUID(),
-    });
-    assert.equal(current.ok, true, JSON.stringify(current));
-    assert.deepEqual(
-      (current.receipt as SessionTurnQueueReceipt).accepted!.request
-        .executionOptions,
-      manual,
-    );
   } finally {
     await f.close();
   }

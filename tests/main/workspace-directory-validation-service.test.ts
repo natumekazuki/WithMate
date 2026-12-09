@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
 import { describe, it } from "node:test";
 
 import { WorkspaceDirectoryValidationService } from "../../src-electron/files/workspace-directory-validation-service.js";
@@ -45,6 +50,90 @@ function createService({
 
 /** Workspace の候補を検証する際のパスの扱いと、利用できない理由の区分を確認する。 */
 describe("WorkspaceDirectoryValidationService", () => {
+  /** 実 Electron で Workspace 候補として検証した ASAR を、Crew のファイル掃除で削除できることを確かめる。 */
+  it(
+    "Windows Electron では Workspace 検証後の ASAR を掃除できる",
+    { skip: process.platform !== "win32" },
+    async (t) => {
+      const electron = path.join(
+        path.dirname(createRequire(import.meta.url).resolve("electron")),
+        "dist",
+        "electron.exe",
+      );
+      try {
+        await stat(electron);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        /** 検査のためだけに Electron 本体をダウンロードしない。 */
+        t.skip("Electron のバイナリが未取得（npx install-electron）");
+        return;
+      }
+      const root = await mkdtemp(path.join(os.tmpdir(), "withmate-asar-"));
+      try {
+        const folder = path.join(root, "session-files", "saved");
+        await mkdir(folder, { recursive: true });
+        const archive = path.join(folder, "workspace-candidate.asar");
+        await writeFile(
+          archive,
+          // Chromium Pickle で符号化した空のアーカイブのヘッダー。
+          Buffer.from(
+            "0400000014000000100000000c0000007b2266696c6573223a7b7d7d",
+            "hex",
+          ),
+        );
+        const main = new URL("../../src-electron/", import.meta.url).href;
+        const script = `
+          import assert from "node:assert/strict";
+          import { execFileSync } from "node:child_process";
+          const [main, node, root, archive] = process.argv.slice(1);
+          const { WorkspaceDirectoryValidationService } = await import(main + "files/workspace-directory-validation-service.ts");
+          assert.deepEqual(await new WorkspaceDirectoryValidationService().validate(archive),
+            { valid: false, reason: "not-directory" });
+          const { maintainSessionStorage } = await import(main + "session/session-storage-maintenance.ts");
+          const { CrewMaintenanceCoordinator } = await import(main + "session/crew-maintenance-coordinator.ts");
+          const { physicalFs } = await import(main + "files/physical-fs.ts");
+          const result = await maintainSessionStorage({ action: "clean", cutoffDate: "2026-06-01" }, {
+            coordinator: new CrewMaintenanceCoordinator(),
+            fs: physicalFs, userDataPath: root,
+            storage: {
+              listSessionIdsLastActiveBefore: () => ["saved"],
+              listSessionSummaries: () => [{ id: "saved", status: "idle", runState: "idle" }],
+            },
+            auxiliaryStorage: { listAuxiliarySessionSummaries: () => [] },
+            listOpenSessionIds: () => [],
+            isRunning: () => false,
+            deleteCrew: () => assert.fail("Clean must keep the Crew"),
+          });
+          assert.deepEqual(result, { completedCrewCount: 1, skippedCrewCount: 0, failures: [] });
+          execFileSync(node, ["-e",
+            'require("node:assert/strict").throws(() => require("node:fs").statSync(process.argv[1]), { code: "ENOENT" })',
+            archive], { windowsHide: true, stdio: "pipe", timeout: 10000 });
+        `;
+        execFileSync(
+          electron,
+          [
+            "--import",
+            "tsx",
+            "--input-type=module",
+            "-e",
+            script,
+            main,
+            process.execPath,
+            root,
+            archive,
+          ],
+          {
+            env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+            windowsHide: true,
+            timeout: 30000,
+          },
+        );
+      } finally {
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
+
   /** 空白や末尾区切りを含む絶対パスを変更せず、種別とアクセスを順に確認して有効と判定することを確かめる。 */
   it("入力文字列を変更せず absolute directory の利用可能性を確認する", async () => {
     const { service, calls } = createService();

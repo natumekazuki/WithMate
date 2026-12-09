@@ -45,11 +45,12 @@ export function projectQueuedTurnContext(
     },
     replyTo: request.replyTo ?? null,
     mainConversationFrame: request.mainConversationFrame ?? null,
-    availability: retrySource
-      ? "new-turn-required"
-      : sourcePending
-        ? "source-turn-pending"
-        : "ready",
+    availability:
+      retrySource || origin?.subagentResults || origin?.kind === "local-pr-ci"
+        ? "new-turn-required"
+        : sourcePending
+          ? "source-turn-pending"
+          : "ready",
     coordinationId: input.coordination?.id ?? null,
   };
 }

@@ -1,10 +1,5 @@
 import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from "electron";
 import type {
-  SessionFolderCleanupRequest,
-  SessionFolderCleanupScan,
-  SessionFolderCleanupResult,
-} from "../../src-shared/session/session-folder-cleanup.js";
-import type {
   SessionHtmlPreviewRequest,
   SessionHtmlPreviewResult,
 } from "../../src-shared/file-explorer/session-html-preview-contract.js";
@@ -153,8 +148,6 @@ import {
   type ImageFilePickerPurpose,
   type OpenPathOptions,
   type OpenPathResult,
-  type DeleteSessionsLastActiveBeforeRequest,
-  type DeleteSessionsResult,
   type OpenSessionWindowIdsPageRequest,
   type OpenSessionWindowIdsPageResult,
   type SessionMonitorPageResult,
@@ -272,6 +265,7 @@ export type MainIpcWindowDeps = MainIpcEventWindowDeps &
     openSessionWindow(
       sessionId: string,
       auxiliarySessionId?: string,
+      managedSubagent?: import("../../src-shared/window/withmate-window-types.js").ManagedSubagentWindowSelection,
     ): Promise<void>;
     /** HomeまたはSession Monitorからの要求で、Sessionのメニューを表示する。 */
     showSessionMonitorContextMenu(
@@ -394,14 +388,13 @@ export type MainIpcSettingsDeps = MainIpcEventWindowDeps &
     ): Awaitable<void>;
     /** ストレージ診断画面に表示するデータベースの状態を取得する。 */
     getAppDatabaseDiagnostics(): Awaitable<AppDatabaseDiagnostics>;
-    /** 削除を実行せず、条件に合うSessionFolderと実行用の走査IDを返す。 */
-    scanSessionFolderCleanup(
-      request: SessionFolderCleanupRequest,
-    ): Promise<SessionFolderCleanupScan>;
-    /** 指定された走査IDに基づいてSessionFolderの整理を実行する。 */
-    runSessionFolderCleanup(request: {
-      scanId: string;
-    }): Promise<SessionFolderCleanupResult>;
+    /** 設定画面から指定されたストレージ保守操作を実行する。 */
+    maintainSessionStorage(
+      request: import("../../src-shared/session/session-storage-maintenance.js").SessionStorageMaintenanceRequest,
+    ): Promise<
+      | import("../../src-shared/session/session-storage-maintenance.js").SessionStorageMaintenanceResult
+      | import("../../src-shared/session/session-storage-maintenance.js").OrphanedFolderDeletionResult
+    >;
     /** Settingsから認可されたリセット要求をDB保守処理へ渡す。 */
     resetAppDatabase(
       request: ResetAppDatabaseRequest | null | undefined,
@@ -414,6 +407,7 @@ export type MainIpcAuxiliaryDeps = MainIpcEventWindowDeps &
     /** 親IDに属するAuxiliaryを本文なしの要約で列挙する。 */
     listAuxiliarySessions?(
       parentSessionId: string,
+      managedCaller?: import("../../src-shared/session/session-target.js").SessionTarget,
     ): Awaitable<AuxiliarySessionSummary[]>;
     /** Mainが開いている親を確定し、その配下の要約だけをHome向けに返す。 */
     listOpenAuxiliarySessionSummaries?(): Awaitable<AuxiliarySessionSummary[]>;
@@ -504,6 +498,7 @@ export type MainIpcAuxiliaryDeps = MainIpcEventWindowDeps &
 export type MainIpcAuxiliaryDepsRequired = {
   listAuxiliarySessions: (
     parentSessionId: string,
+    managedCaller?: import("../../src-shared/session/session-target.js").SessionTarget,
   ) => Awaitable<AuxiliarySessionSummary[]>;
   listOpenAuxiliarySessionSummaries: () => Awaitable<AuxiliarySessionSummary[]>;
   getLatestAuxiliarySession: (
@@ -843,10 +838,6 @@ export type MainIpcSessionRuntimeDeps = MainIpcEventWindowDeps &
     ): Awaitable<SessionSummary>;
     /** 指定Sessionを削除し、削除の成功後に紐づく端末を解放する。 */
     deleteSession(sessionId: string): Awaitable<void>;
-    /** 最終活動時刻を基準に削除し、実際に削除したSessionの端末を解放する。 */
-    deleteSessionsLastActiveBefore(
-      request: DeleteSessionsLastActiveBeforeRequest | null | undefined,
-    ): Awaitable<DeleteSessionsResult>;
     /** 現行のSession個体でターンをキューに登録し、その時点の表示用Sessionを返す。 */
     runSessionTurn(
       sessionId: string,

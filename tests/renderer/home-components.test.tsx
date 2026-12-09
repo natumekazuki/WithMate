@@ -95,6 +95,7 @@ describe("HomeSettingsContent", () => {
     settingsDraft?: typeof settingsDraft;
     providerSettingRows?: typeof providerSettingRows;
     settingsFeedback?: string;
+    storageMaintenanceFeedback?: string;
     settingsErrors?: ReadonlyMap<string, string>;
   };
 
@@ -112,9 +113,8 @@ describe("HomeSettingsContent", () => {
       onRetryModelCatalog={noOp}
       settingsDirty={false}
       settingsFeedback={params?.settingsFeedback ?? ""}
+      storageMaintenanceFeedback={params?.storageMaintenanceFeedback ?? ""}
       settingsErrors={params?.settingsErrors ?? new Map()}
-      sessionCleanupCutoffDate=""
-      deletingOldSessions={false}
       onChangeAutoCollapseActionDockOnSend={noOp}
       onChangeCharacterDefinitionEnabled={noOp}
       onChangeCurrentDateEnabled={noOp}
@@ -126,11 +126,9 @@ describe("HomeSettingsContent", () => {
       onChangeSessionTurnNotificationResponsePreviewEnabled={noOp}
       onChangeKeyboardShortcuts={noOp}
       onChangeGlossaryProactiveCreateLimit={noOp}
-      onChangeSessionCleanupCutoffDate={noOp}
       onChangeProviderEnabled={noOp}
       onChangeProviderOrchestration={noOp}
       onChangeModelAvailability={noOp}
-      onChangeWithMateAutoReview={noOp}
       onChangeForceTurnAutoRunAndFullAccess={noOp}
       onChangeProviderSkillRootPath={noOp}
       onChangeProviderSkillRelativePath={noOp}
@@ -140,7 +138,7 @@ describe("HomeSettingsContent", () => {
       onBrowseProviderInstructionRelativePath={noOp}
       onOpenAppLogFolder={noOp}
       onOpenCrashDumpFolder={noOp}
-      onDeleteSessionsLastActiveBefore={noOp}
+      onMaintainSessionStorage={noOp}
       onSaveSettings={noOp}
     />
   );
@@ -268,190 +266,6 @@ describe("HomeSettingsContent", () => {
       dom.window.close();
     }
   }
-
-  // @test-value v2
-  // kind = "contract"
-  // claim = "承認審査は既定Off。参加OFFでも、利用可能な審査役・Model・Depthの選択を既存操作で保存・復元できる"
-  // oracle = { type = "contract", ref = "docs/design/withmate-auto-review.md#設定と適用範囲" }
-  // fault = "初期状態で審査が選択済みになる、不完全な設定で保存できる、または明示した選択がSaveに渡らない"
-  // observable = "Provider初期値、各選択後のSaveボタン、Save callbackが捕捉した設定"
-  // observation_boundary = "component-behavior"
-  // scope = "SettingsのWithMate Auto Review設定と既存Save"
-  // lifecycle = "permanent"
-  // distinction = "永続化testでは選択途中のSave抑止と明示した選択の受け渡しを扱えない"
-  // @end-test-value
-  /** 参加OFFの審査役でも完全な選択を保存でき、保存値の操作を再表示できる。 */
-  it("keeps approval review off until a complete selection is saved", async () => {
-    await withSettingsDom(async (container, root) => {
-      const initial = createDefaultAppSettings();
-      initial.codingProviderSettings.codex = {
-        enabled: true,
-        orchestrationAllowed: false,
-        apiKey: "",
-        skillRootPath: "",
-      };
-      initial.codingProviderSettings.claude = {
-        enabled: true,
-        apiKey: "",
-        skillRootPath: "",
-      };
-      initial.codingProviderSettings.antigravity = {
-        enabled: true,
-        apiKey: "",
-        skillRootPath: "",
-      };
-      const catalog: ModelCatalogSnapshot = {
-        providers: [
-          {
-            id: "codex",
-            label: "Codex",
-            defaultModelId: "other",
-            defaultReasoningEffort: "low",
-            models: [
-              {
-                id: "gpt-6.2-sol",
-                label: "GPT-6.2 Sol",
-                reasoningEfforts: ["low", "high"],
-                supportsUltraFastMode: true,
-              },
-              {
-                id: "gpt-6-luna",
-                label: "GPT-6 Luna",
-                reasoningEfforts: ["low", "high"],
-              },
-            ],
-          },
-          {
-            id: "claude",
-            label: "Claude",
-            defaultModelId: "sonnet",
-            defaultReasoningEffort: "",
-            models: [{ id: "sonnet", label: "Sonnet", reasoningEfforts: [] }],
-          },
-          {
-            id: "antigravity",
-            label: "Antigravity",
-            defaultModelId: "gemini-3.1-pro",
-            defaultReasoningEffort: "",
-            models: [
-              {
-                id: "gemini-3.1-pro",
-                label: "Gemini 3.1 Pro",
-                reasoningEfforts: [],
-              },
-            ],
-          },
-        ],
-      };
-      let saved: typeof initial.withMateAutoReview | undefined;
-      /** 承認審査の選択を制御された下書きで保持し、保存操作で初めて確定値を記録する。 */
-      function View() {
-        const [draft, setDraft] = useState(() =>
-          saved ? { ...initial, withMateAutoReview: saved } : initial,
-        );
-        return React.cloneElement(buildSettingsContent(), {
-          settingsDraft: draft,
-          providerSettingRows: buildHomeProviderSettingRows(catalog, draft),
-          settingsDirty: draft !== initial,
-          /** 審査設定の更新を、他の設定を変えず draft へ反映する。 */
-          onChangeWithMateAutoReview: (
-            withMateAutoReview: typeof initial.withMateAutoReview,
-          ) => setDraft((current) => ({ ...current, withMateAutoReview })),
-          /** Save を押した時点の審査設定を検査用に保存する。 */
-          onSaveSettings: () => {
-            saved = draft.withMateAutoReview;
-          },
-        });
-      }
-      await act(async () => root.render(<View />));
-      /** 審査設定の各選択欄を現在の DOM から取り出す。 */
-      const controls = () =>
-        [...container.querySelectorAll("details")]
-          .find(
-            (element) =>
-              element.querySelector("summary")?.textContent ===
-              "WithMate Auto Review",
-          )!
-          .querySelectorAll("select");
-      /** 選択に応じて操作可否が変わる Save Settings を取得する。 */
-      const save = () =>
-        container.querySelector<HTMLButtonElement>(
-          '[aria-label="Save Settings"]',
-        )!;
-      /** 指定の選択欄へ値を入れて変更イベントを送り、設定画面を更新する。 */
-      const choose = async (index: number, value: string) => {
-        const control = controls()[index];
-        await act(async () => {
-          control.value = value;
-          control.dispatchEvent(new window.Event("change", { bubbles: true }));
-        });
-      };
-      assert.equal(controls()[0].value, "");
-      assert.ok(
-        controls()[0].querySelector('option[value="claude"]:not(:disabled)'),
-      );
-      assert.ok(
-        controls()[0].querySelector('option[value="codex"]:not(:disabled)'),
-      );
-      await choose(0, "codex");
-      assert.equal(save().disabled, true);
-      await choose(1, "gpt-6.2-sol");
-      assert.equal(save().disabled, true);
-      await choose(2, "high");
-      assert.equal(save().disabled, false);
-      assert.deepEqual(
-        [...controls()[3].options].map(({ value }) => value),
-        ["", "standard", "fast", "ultrafast"],
-      );
-      await choose(3, "ultrafast");
-      assert.equal(saved, undefined);
-      await act(async () => save().click());
-      assert.deepEqual(saved, {
-        providerId: "codex",
-        model: "gpt-6.2-sol",
-        reasoningEffort: "high",
-        codexSpeed: "ultrafast",
-      });
-      await act(async () => root.render(<View key="restored" />));
-      const restored = [...container.querySelectorAll("details")].find(
-        (element) =>
-          element.querySelector("summary")?.textContent ===
-          "WithMate Auto Review",
-      )!;
-      assert.deepEqual(
-        [...restored.querySelectorAll("select")].map(({ value, disabled }) => [
-          value,
-          disabled,
-        ]),
-        [
-          ["codex", false],
-          ["gpt-6.2-sol", false],
-          ["high", false],
-          ["ultrafast", false],
-        ],
-      );
-      assert.doesNotMatch(
-        restored.textContent ?? "",
-        /Orchestration Off|saved reviewer is unavailable/,
-      );
-      await choose(1, "gpt-6-luna");
-      assert.deepEqual(
-        [...controls()[3].options].map(({ value }) => value),
-        ["", "standard", "fast"],
-      );
-      assert.equal(controls()[3].value, "");
-      await choose(0, "antigravity");
-      await choose(1, "gemini-3.1-pro");
-      assert.equal(controls().length, 2);
-      assert.equal(save().disabled, false);
-      await act(async () => save().click());
-      assert.deepEqual(saved, {
-        providerId: "antigravity",
-        model: "gemini-3.1-pro",
-        reasoningEffort: "",
-      });
-    });
-  });
 
   // @test-value v2
   // kind = "contract"
@@ -1043,11 +857,19 @@ describe("HomeSettingsContent", () => {
   // @end-test-value
   /** 保存と削除、または picker の競合だけを排他し、実行した操作に限って進行中を公開する。削除時だけ対象日も編集不可とする。 */
   it("操作の競合範囲だけをdisabledにし、実行したbuttonだけをbusyにする", async () => {
-    const updates = ["Save Settings", "Delete"];
+    const deleteLabel = "Delete Old Sessions";
+    const cleanLabel = "Clean Session Files";
+    const orphanLabel = "Delete Orphaned Folders";
+    const maintenance = [deleteLabel, cleanLabel, orphanLabel];
     const dialogs = ["Browse"];
     const cases = [
-      { label: "Save Settings", blocked: updates },
-      { label: "Delete", blocked: updates },
+      { label: "Save Settings", blocked: ["Save Settings", deleteLabel] },
+      {
+        label: deleteLabel,
+        blocked: ["Save Settings", ...maintenance],
+      },
+      { label: cleanLabel, blocked: maintenance },
+      { label: orphanLabel, blocked: maintenance },
       { label: "Browse", blocked: dialogs },
     ];
     for (const scenario of cases) {
@@ -1065,15 +887,52 @@ describe("HomeSettingsContent", () => {
           root.render(
             React.cloneElement(buildSettingsContent({}), {
               settingsDirty: true,
-              sessionCleanupCutoffDate: "2026-01-01",
               onSaveSettings: pending,
-              onDeleteSessionsLastActiveBefore: pending,
+              /** 日付を使う操作だけに共有の日付が渡ることを確認する。 */
+              onMaintainSessionStorage: (
+                request: Parameters<
+                  HomeSettingsContentProps["onMaintainSessionStorage"]
+                >[0],
+              ) => {
+                assert.deepEqual(
+                  request,
+                  scenario.label === orphanLabel
+                    ? { action: "delete-orphaned-folders" }
+                    : {
+                        action:
+                          scenario.label === cleanLabel ? "clean" : "delete",
+                        cutoffDate: "2026-01-01",
+                      },
+                );
+                return pending();
+              },
               onBrowseProviderSkillRootPath: pending,
               onBrowseProviderSkillRelativePath: pending,
               onBrowseProviderInstructionRelativePath: pending,
             }),
           ),
         );
+        const date =
+          container.querySelector<HTMLInputElement>('input[type="date"]')!;
+        const view = date.ownerDocument.defaultView!;
+        for (const label of [cleanLabel, deleteLabel]) {
+          assert.equal(
+            container.querySelector<HTMLButtonElement>(
+              `button[aria-label="${label}"]`,
+            )?.disabled,
+            true,
+          );
+        }
+        assert.equal(
+          container.querySelector<HTMLButtonElement>(
+            `button[aria-label="${orphanLabel}"]`,
+          )?.disabled,
+          false,
+        );
+        await act(async () => {
+          date.value = "2026-01-01";
+          date.dispatchEvent(new view.Event("input", { bubbles: true }));
+        });
         const buttons = [
           ...container.querySelectorAll<HTMLButtonElement>(
             "button[aria-busy][aria-label]",
@@ -1113,7 +972,7 @@ describe("HomeSettingsContent", () => {
         assert.equal(
           container.querySelector<HTMLInputElement>('input[type="date"]')!
             .disabled,
-          scenario.label === "Delete",
+          scenario.label === deleteLabel || scenario.label === cleanLabel,
         );
         await act(async () => release());
         for (const button of buttons) {
@@ -1146,12 +1005,19 @@ describe("HomeSettingsContent", () => {
         },
         /** 別操作の成功が入力修正の案内を消さないか調べるため、ダンプを開く操作だけ成功させる。 */
         openCrashDumpFolder: async (): Promise<void> => undefined,
-      } as WithMateWindowApi;
+        /** 見送りも含む保守結果を返し、設定エラーから独立した表示を確認する。 */
+        maintainSessionStorage: async () => ({
+          completedCrewCount: 1,
+          skippedCrewCount: 2,
+          failures: [],
+        }),
+      } as Partial<WithMateWindowApi> as WithMateWindowApi;
       /** 実際の設定通知状態と、設定操作・入力変更の本番ハンドラーを描画へ接続する。 */
       function Harness() {
         const [draft, setDraft] = useState(settingsDraft);
         const {
           settingsFeedback,
+          storageMaintenanceFeedback,
           settingsErrors,
           setSettingsFeedback,
           clearSettingsFeedback,
@@ -1160,6 +1026,7 @@ describe("HomeSettingsContent", () => {
           buildSettingsContent({
             settingsDraft: draft,
             settingsFeedback,
+            storageMaintenanceFeedback,
             settingsErrors,
           }),
           {
@@ -1197,7 +1064,8 @@ describe("HomeSettingsContent", () => {
       );
       /** 診断ポップアップとは別に、直接表示された修正案内の本文を読む。 */
       const guidance = () =>
-        container.querySelector(".settings-feedback")?.textContent;
+        container.querySelector(".settings-footer-status .settings-feedback")
+          ?.textContent;
       assert.equal(
         guidance(),
         "Set a root directory before choosing a skill folder.",
@@ -1212,6 +1080,29 @@ describe("HomeSettingsContent", () => {
         guidance(),
         "Set a root directory before choosing a skill folder.",
       );
+      const date = container.querySelector<HTMLInputElement>(
+        "#storage-maintenance-cutoff",
+      )!;
+      await act(async () => {
+        date.value = "2026-06-01";
+        date.dispatchEvent(
+          new date.ownerDocument.defaultView!.Event("input", { bubbles: true }),
+        );
+      });
+      await act(async () => button("Clean Session Files").click());
+      assert.equal(
+        date.closest("details")?.querySelector('[role="status"]')?.textContent,
+        "Crew completed: 1. Skipped: 2.",
+      );
+      assert.equal(
+        guidance(),
+        "Set a root directory before choosing a skill folder.",
+      );
+      assert.equal(
+        container.querySelector('[aria-label="Open Logs error details"] p')
+          ?.textContent,
+        "Log folder diagnostic",
+      );
       const launch = container.querySelector<HTMLInputElement>(
         '.settings-section-toggle input[type="checkbox"]',
       )!;
@@ -1220,25 +1111,6 @@ describe("HomeSettingsContent", () => {
       assert.equal(guidance(), undefined);
       assert.equal(container.querySelector("[popover]"), null);
     });
-  });
-
-  // @test-value v2
-  // kind = "security"
-  // claim = "Storage maintenanceはDelete Old Sessionsと選択日より前を対象にし実行中Sessionを保持するhelpを表示する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#current-scope" }
-  // fault = "削除対象の日付境界を説明せず、任意のSessionまたは実行中Sessionを削除する操作と誤認させる"
-  // observable = "delete labelとcleanup date・Running sessions are keptのhelp"
-  // observation_boundary = "component-behavior"
-  // scope = "home-settings-session-cleanup"
-  // lifecycle = "permanent"
-  // @end-test-value
-  /** 指定日より前に最終利用した Session を対象にする削除操作と、実行中 Session は保持する旨を表示する。 */
-  it("古い Session の削除操作を Settings に表示する", () => {
-    const html = renderSettings();
-
-    assert.match(html, /Delete Old Sessions/);
-    assert.match(html, /Delete sessions last active before the selected date/);
-    assert.match(html, /Running sessions are kept\./);
   });
 
   // @test-value v2
@@ -1942,7 +1814,7 @@ describe("HomeLaunchDialog", () => {
   // claim = "Homeの新規Sessionダイアログは開始操作とSession Folder選択を識別可能に表示する"
   // oracle = { type = "contract", ref = "docs/design/desktop-ui.md" }
   // fault = "開始ボタンのaccessible nameまたはworkspace選択肢を失いSessionを作成できない"
-  // observable = "開始label、New Session accessible name、Coding Provider label、Session Folder表示"
+  // observable = "開始label、New SessionとProvider選択のaccessible name、Session Folder表示"
   // observation_boundary = "component-behavior"
   // scope = "Home launch dialog entry"
   // lifecycle = "permanent"
@@ -1958,7 +1830,8 @@ describe("HomeLaunchDialog", () => {
       "Start",
     );
     assert.ok(html.includes('aria-label="New Session"'));
-    assert.ok(html.includes("Coding Provider"));
+    assert.match(html, /role="listbox" aria-label="Coding Provider"/);
+    assert.doesNotMatch(html, />Coding Provider</);
     assert.ok(!html.includes("Agent Mode"));
     assert.ok(html.includes("Session Folder"));
   });
@@ -2104,12 +1977,12 @@ describe("HomeLaunchDialog", () => {
     );
   });
 
-  /** 取得済みの Character がゼロ件なら、WithMate の Neutral を起動候補として表示する。 */
+  /** 取得済みの Character がゼロ件なら、実際の起動対象の WithMate を表示する。 */
   it("Character 0 件なら neutral fallback を表示する", () => {
     const html = renderHomeLaunchDialog([]);
 
     assert.ok(html.includes("WithMate"));
-    assert.ok(html.includes("Neutral"));
+    assert.ok(!html.includes("Neutral"));
   });
 
   // @test-value v2
@@ -2138,18 +2011,18 @@ describe("HomeLaunchDialog", () => {
   // claim = "New sessionのCharacter領域はcatalog取得失敗を初期loadingや取得済み空一覧と区別して表示する"
   // oracle = { type = "contract", ref = "Issue #731 Home/New session data-state distinction" }
   // fault = "Character取得失敗をLoadingまたはNeutralへ投影し、開始可否と回復可能な失敗状態を隠す"
-  // observable = "Character領域のUnavailable、失敗文言、Loading/Neutral文言の有無"
+  // observable = "Character領域の取得失敗詳細、読み上げ用のalert、loadingの不在"
   // observation_boundary = "component-behavior"
   // scope = "HomeLaunchDialog character catalog state"
   // lifecycle = "permanent"
   // impact = "取得失敗時に利用者が空一覧と誤認せず、Session開始を継続できない理由を識別できる"
   // distinction = "単なるCharacter候補数ではなく、明示したload stateの最終表示を検証する"
   // @end-test-value
-  /** Character の取得失敗を Unavailable と理由で示し、読込中や取得済みゼロ件の表示で覆わない。 */
+  /** Character の取得失敗に詳細への入口を出し、読込中や取得済みゼロ件と区別する。 */
   it("Character catalog の読み込み失敗は loading と空一覧を区別する", () => {
     const html = renderHomeLaunchDialog([], false, false, "idle", "error");
 
-    assert.ok(html.includes("Unavailable"));
+    assert.ok(html.includes('aria-label="Character Load Error Details"'));
     assert.ok(html.includes("Could not load characters."));
     assert.ok(!html.includes('aria-label="Loading characters"'));
     assert.ok(!html.includes("Neutral"));
@@ -2197,7 +2070,8 @@ describe("HomeLaunchDialog", () => {
         ?.hasAttribute("disabled"),
       true,
     );
-    assert.ok(error.includes("Could not load model catalog."));
+    assert.ok(error.includes('aria-label="Provider Load Error Details"'));
+    assert.ok(!error.includes("Could not load model catalog."));
     assert.ok(!error.includes("No enabled coding providers."));
     assert.equal(
       new JSDOM(error).window.document

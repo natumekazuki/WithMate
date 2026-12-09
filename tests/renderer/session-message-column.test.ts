@@ -46,6 +46,7 @@ import type {
   Message,
   MessageArtifact,
 } from "../../src-shared/session/session-state.js";
+import { MANAGED_SUBAGENT_RESULT_PREFIX } from "../../src-shared/session/managed-subagent-delivery.js";
 import { resolveSelectionActionOverlayPosition } from "../../src/chat/selection-action-overlay.js";
 import { createGlossaryAnnotationMatcher } from "../../src/glossary/glossary-annotation-projection.js";
 import { ComposerControllerRegistry } from "../../src/chat/composer-controller.js";
@@ -110,7 +111,7 @@ test("runtime設定は選択値の正式名に追従し、Model名と供給さ�
     return React.createElement(
       SessionComposerExpanded,
       createComposerTestProps({
-        approvalOptions: getSessionApprovalChoices(),
+        approvalOptions: getSessionApprovalChoices("codex"),
         sandboxOptions: [
           option("workspace-write", "Workspace Write"),
           option("read-only", "Read Only"),
@@ -426,9 +427,9 @@ function createComposerTestProps(
 
 // @test-value v2
 // kind = "contract"
-// claim = "4 ProviderでApprovalは同じフラットな候補を表示し、旧設定を選択扱いせず明示User/Auto Reviewへ切り替えられる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Approvalの選択; docs/design/withmate-auto-review.md#設定と適用範囲" }
-// fault = "Providerごとに名称やReviewer階層が違う、未指定や旧制限を勝手に置き換える、User/Auto Reviewの明示選択を捕捉しない"
+// claim = "ApprovalはProviderに対応する候補を同じ位置に表示し、利用者が選択した値を反映する"
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Approvalの選択" }
+// fault = "非対応ProviderにAuto Reviewを表示する、旧制限を勝手に置き換える、または変更通知を落とす"
 // observable = "実selectの選択可能値と表示・変更イベントで更新された次Turn設定"
 // observation_boundary = "component-behavior"
 // scope = "Session composerの共通Approval候補と旧設定からの変更"
@@ -436,8 +437,8 @@ function createComposerTestProps(
 // impact = "次Turnが手動と自動のどちらか利用者が判断・変更できなくなる"
 // distinction = "helpers単体ではnative selectのプレースホルダーと変更通知を確認できない"
 // @end-test-value
-/** 四つのproviderで共通のApproval候補を出し、UserまたはAuto Reviewの明示選択まで旧設定を保つ。 */
-test("Approval is flat across providers and keeps legacy settings until a choice is made", async () => {
+/** 各ProviderのApproval候補と、選択イベントによる更新を確認する。 */
+test("Approval exposes supported choices and keeps legacy settings until a choice is made", async () => {
   const previousWindow = globalThis.window;
   const previousDocument = globalThis.document;
   const dom = new JSDOM('<!doctype html><div id="root"></div>');
@@ -460,7 +461,7 @@ test("Approval is flat across providers and keeps legacy settings until a choice
       codexReviewer: "user" as const,
     } as Parameters<typeof getSessionApprovalDisplay>[0]);
     const selected = getSessionApprovalDisplay(settings);
-    const options = getSessionApprovalChoices();
+    const options = getSessionApprovalChoices(provider);
     return React.createElement(
       SessionComposerExpanded,
       createComposerTestProps({
@@ -480,8 +481,15 @@ test("Approval is flat across providers and keeps legacy settings until a choice
     );
   }
   try {
-    for (const provider of ["codex", "claude", "copilot", "opencode"]) {
+    for (const provider of [
+      "codex",
+      "claude",
+      "copilot",
+      "opencode",
+      "antigravity",
+    ]) {
       const count = changes.length;
+      const nativeAutoReview = provider === "codex" || provider === "claude";
       await act(async () =>
         root.render(React.createElement(Fixture, { key: provider, provider })),
       );
@@ -494,22 +502,22 @@ test("Approval is flat across providers and keeps legacy settings until a choice
           .map((option) => [option.value, option.textContent]),
         [
           ["auto-run", "Auto Run"],
-          ["auto-review", "Auto Review"],
+          ...(nativeAutoReview ? [["auto-review", "Auto Review"]] : []),
           ["user", "User"],
           ["safety-focused", "Safety Focused"],
         ],
       );
       assert.equal(
         select.selectedOptions[0]?.textContent,
-        provider === "codex"
-          ? "User"
-          : provider === "claude"
-            ? "Plan"
-            : "Settings Default",
+        provider === "claude" ? "Plan" : "User",
       );
-      assert.equal(select.selectedOptions[0]?.disabled, provider !== "codex");
+      assert.equal(select.selectedOptions[0]?.disabled, provider === "claude");
       assert.equal(changes.length, count);
-      for (const value of ["auto-review", "user"]) {
+      const selections = [
+        nativeAutoReview ? "auto-review" : "safety-focused",
+        "user",
+      ];
+      for (const value of selections) {
         await act(async () => {
           select.value = value;
           select.dispatchEvent(
@@ -518,7 +526,7 @@ test("Approval is flat across providers and keeps legacy settings until a choice
         });
         assert.equal(select.value, value);
       }
-      assert.deepEqual(changes.slice(count), ["auto-review", "user"]);
+      assert.deepEqual(changes.slice(count), selections);
     }
   } finally {
     await act(async () => root.unmount());
@@ -2528,6 +2536,124 @@ function installMessageFindHighlights(mounted: MountedSessionMessageColumn) {
   });
   return highlights;
 }
+
+// @test-value v2
+// kind = "contract"
+// claim = "Findで選んだ子の結果が折りたたまれていれば展開し、複数の結果本文をまたいで選択した一致だけを現在位置にする"
+// oracle = { type = "contract", ref = "#716 第5版レビュー指摘6" }
+// fault = "一致件数だけ増えて結果内に移動できない、または同じパスがある先頭の結果を選び続ける"
+// observable = "Findの次候補操作後に現在のCSS Highlightが指す本文"
+// observation_boundary = "component-behavior"
+// scope = "保存された管理下の子の結果をSessionMessageColumnで検索"
+// lifecycle = "permanent"
+// distinction = "Storage Workerの一致テストではネストしたMarkdown本文の展開と選択を検出できない"
+// @end-test-value
+/** 同じパスが2件の結果にあっても、次候補では2件目の本文を強調する。 */
+test("paged Find expands and highlights the selected managed result body", async () => {
+  const path = "C:\\task\\file.ts";
+  const results = ["First", "Second"].map((title, i) => ({
+    childSessionId: `child-${i}`,
+    childIncarnationId: "created",
+    turnId: String(i + 1),
+    requestId: null,
+    provider: "codex",
+    title,
+    status: "completed",
+    response: `${title}: \`${path}\``,
+  }));
+  const messages: Message[] = [
+    {
+      role: "user",
+      historyIndex: 0,
+      text: MANAGED_SUBAGENT_RESULT_PREFIX + JSON.stringify(results),
+    },
+  ];
+  const messageKeys = ["result"];
+  /** 保存履歴の検索結果を受け取る実会話列。 */
+  function Column(props: SessionMessageColumnProps) {
+    return React.createElement(SessionMessageColumn, {
+      ...props,
+      conversationQueryOwner: "main",
+      /** 同じ保存行にある2件の子の結果を表示順で返す。 */
+      searchConversation: async (request) => ({
+        status: "complete",
+        stamp: {
+          generationId: "generation",
+          ownerIdentity: "main",
+          contentRevision: 1,
+          requestId: request.requestId,
+        },
+        incarnationId: "inc",
+        messageCount: 1,
+        totalCount: 2,
+        offset: 0,
+        items: results.map((_, occurrenceIndex) => ({
+          messageIndex: 0,
+          occurrenceIndex,
+          managedResultBody: true,
+        })),
+      }),
+    });
+  }
+  const mounted = await mountSessionMessageColumn({
+    messages,
+    messageKeys,
+    messageCollapseTargets: buildMessageCollapseTargets(
+      messages,
+      [{ kind: "session", messageIndex: 0 }],
+      messageKeys,
+    ),
+    collapsedMessageKeys: new Set(messageKeys),
+    component: Column,
+  });
+  Object.defineProperty(mounted.dom.window, "withmate", {
+    configurable: true,
+    value: {
+      /** 保存本文と別の受付にある出所を返す。 */
+      readSessionExecution: async () => ({
+        ok: true,
+        origin: {
+          kind: "session",
+          operation: "send",
+          subagentResults: results,
+        },
+      }),
+    },
+  });
+  const highlights = installMessageFindHighlights(mounted);
+  try {
+    await mounted.rerender({
+      inputReadContext: {
+        ownerSessionId: "main",
+        target: { kind: "main", sessionId: "main", incarnationId: "inc" },
+      },
+    });
+    assert.equal(
+      mounted.container.querySelector(".managed-subagent-results"),
+      null,
+    );
+    await setMessageFindQuery(mounted, path);
+    const first = highlights.get("withmate-find-current")?.ranges[0];
+    assert.equal(first?.toString(), path);
+    assert.equal(
+      first?.startContainer.parentElement?.closest("p")?.textContent,
+      `First: ${path}`,
+    );
+    await act(async () =>
+      mounted.container
+        .querySelector<HTMLButtonElement>("button[aria-label='Next match']")!
+        .click(),
+    );
+    const second = highlights.get("withmate-find-current")?.ranges[0];
+    assert.equal(second?.toString(), path);
+    assert.equal(
+      second?.startContainer.parentElement?.closest("p")?.textContent,
+      `Second: ${path}`,
+    );
+  } finally {
+    await mounted.cleanup();
+  }
+});
 
 // @test-value v2
 // kind = "contract"

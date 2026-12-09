@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { access, realpath } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { physicalFs } from "../../files/physical-fs.js";
 import type {
   OpenCodeClient,
   OpenCodeEvent,
@@ -588,9 +589,11 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
         signal,
       );
       for (const attachment of input.attachments)
-        await access(attachment.absolutePath);
+        await physicalFs.access(attachment.absolutePath);
       const canonicalDirectories = await Promise.all(
-        prompt.additionalDirectories.map((directory) => realpath(directory)),
+        prompt.additionalDirectories.map((directory) =>
+          physicalFs.realpath(directory),
+        ),
       );
       const permissions = buildOpenCodePermissions([
         ...prompt.additionalDirectories,
@@ -823,8 +826,7 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
             throw new Error("OpenCode permission request ownership is unknown");
           }
           enqueue(key, async (pendingSignal) => {
-            // 対話キューでネイティブ側への応答順を揃える。ただし、このレビューを無効にできるのは、
-            // このリクエストへの応答か、対話の有効期間の終了だけ。
+            // 対話キューでネイティブ側への応答順を揃える。
             /** その権限要求が同じ待機処理のままで、未解決かつ対話期間内にあることを確認する。 */
             const isPending = () =>
               interactionControllers.get(key)?.signal === pendingSignal &&
@@ -850,10 +852,6 @@ export class OpenCodeAdapter implements ProviderTurnAdapter {
                             decisionMode: "direct-decision",
                           }),
                           pendingSignal,
-                          {
-                            operation: redactor.sanitize(request),
-                            isCurrent: isPending,
-                          },
                         ) ?? "deny",
                       ),
                       pendingSignal,

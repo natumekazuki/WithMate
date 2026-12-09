@@ -686,7 +686,12 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
       string,
       { input: (typeof tools)[number]["inputSchema"] }
     >;
-    for (const operation of ["create_child", "enqueue"]) {
+    for (const operation of [
+      "create_child",
+      "enqueue",
+      "start_subagent",
+      "list_subagents",
+    ]) {
       const published = tools.find(
         (tool) => tool.name === `session.${operation}`,
       );
@@ -694,12 +699,13 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
       const cliInput = cliOperations[operation].input;
       const mcpInput = published.inputSchema;
       const fields = Object.keys(cliInput.properties ?? {}).sort();
-      assert.ok(
-        fields.includes("model") &&
-          fields.includes("reasoningEffort") &&
-          fields.includes("codexSpeed"),
-        operation,
-      );
+      if (operation !== "list_subagents")
+        assert.ok(
+          fields.includes("model") &&
+            fields.includes("reasoningEffort") &&
+            fields.includes("codexSpeed"),
+          operation,
+        );
       assert.deepEqual(
         Object.keys(mcpInput.properties ?? {}).sort(),
         fields,
@@ -802,6 +808,10 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_diff: { ...pr, mode: "full" },
       pr_comment: { ...pr, body: "Review" },
       pr_merge: pr,
+      pr_ci_status: pr,
+      pr_ci_run: pr,
+      pr_ci_cancel: { ...pr, runId: requestId },
+      pr_ci_log: { ...pr, runId: requestId, offset: 0 },
       get_selection_policy: {},
       set_selection_policy: { policy: null },
       get_provider_quota: {},
@@ -812,6 +822,13 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       self: {},
       get_instructions: {},
       get_turn_context: {},
+      list_live_requests: { target },
+      answer_live_request: {
+        target,
+        turnId: "21",
+        requestId: "question",
+        response: { action: "cancel" },
+      },
       collect_turn_input: { turnId: "1", receiptId: requestId },
       set_instructions: { body: " Fixed instructions.\n" },
       list: { allCrews: true, limit: 2 },
@@ -876,7 +893,20 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         model: "model",
         reasoningEffort: "medium",
         workspacePath: "workspace",
+        approvalMode: "on-request",
+        codexSandboxMode: "workspace-write",
+        codexReviewer: "auto-review",
       },
+      start_subagent: {
+        requestId: "de9df29d-0a99-43e6-8b33-c6e2d361f704",
+        provider: "codex",
+        model: "model",
+        reasoningEffort: "medium",
+        message: "Read the example.",
+        approvalMode: "on-request",
+        codexSandboxMode: "read-only",
+      },
+      list_subagents: {},
       get_catalog: {},
       list_messages: { target },
       get_message: { target, seq: 1 },
@@ -1010,6 +1040,18 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       approval: null,
       currentTargetCommit: targetCommit,
     };
+    const ciRun = {
+      id: requestId,
+      headCommit,
+      state: "running",
+      startedAt: "t",
+      endedAt: null,
+      source: "commands:\n  - npm test",
+      shell: "cmd",
+      timeoutSeconds: 600,
+      exitCode: null,
+      error: null,
+    };
     const values: Record<SessionOperation, Record<string, unknown>> = {
       pr_list: { data: { entries: [submission], hasMore: false } },
       pr_branches: {
@@ -1038,6 +1080,18 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_merge: {
         data: { ...detail, state: "merged", mergedCommit: headCommit },
       },
+      pr_ci_status: {
+        data: {
+          allowed: true,
+          headCommit,
+          definition: { state: "valid", source: ciRun.source, error: null },
+          runs: [ciRun],
+          hasMore: false,
+        },
+      },
+      pr_ci_run: { data: ciRun },
+      pr_ci_cancel: { data: { ...ciRun, state: "stopping" } },
+      pr_ci_log: { data: { text: "passed", nextOffset: 6, hasMore: false } },
       get_selection_policy: { policy: null },
       set_selection_policy: { policy: null },
       get_provider_quota: { providers: [] },
@@ -1096,6 +1150,13 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         },
       },
       get_instructions: { body: " Fixed instructions.\n" },
+      list_live_requests: { target, turnId: "21", requests: [] },
+      answer_live_request: {
+        turnId: "21",
+        requestId: "question",
+        accepted: true,
+        delivery: "unconfirmed",
+      },
       get_turn_context: {
         turnId: "1",
         context: { queuedMessages: [], unresolvedCoordination: [] },
@@ -1264,6 +1325,23 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
           codexReviewer: "auto-review",
         },
       },
+      start_subagent: {
+        child: {
+          target,
+          title: "Example",
+          provider: "codex",
+          runState: "idle",
+        },
+        receipt: {
+          id: "receipt",
+          requestId: "request",
+          sessionId: "child",
+          incarnationId: "child-v1",
+          state: "queued",
+          turnId: null,
+        },
+      },
+      list_subagents: { children: [] },
       get_catalog: {
         catalog: {
           providers: [
@@ -1377,6 +1455,37 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         arguments: input,
       });
       assert.equal(invalidTool.isError, true);
+      assert.equal(calls.length, before);
+    }
+    const bundle = (await import(
+      new URL("../../resources/cli/withmate-session.mjs", import.meta.url).href
+    )) as { runWithMateSessionCli: typeof runWithMateSessionCli };
+    for (const [operation, input] of [
+      ["create_child", { ...inputs.create_child, codexSandboxMode: undefined }],
+      ["start_subagent", { ...inputs.start_subagent, message: undefined }],
+      [
+        "start_subagent",
+        { ...inputs.start_subagent, codexSandboxMode: undefined },
+      ],
+      ["list_subagents", { extra: true }],
+    ] as const) {
+      const before = calls.length;
+      const command = await cli(
+        operation.replaceAll("_", "-"),
+        input,
+        runtimeCall,
+        env,
+        bundle.runWithMateSessionCli,
+      );
+      const tool = await client.callTool({
+        name: `session.${operation}`,
+        arguments: input,
+      });
+      assert.equal(command.exit, 2);
+      assert.equal(command.value.code, "SESSION_INVALID_REQUEST");
+      assert.equal(command.value.effect, "none");
+      assert.equal(tool.isError, true);
+      assert.deepEqual(tool.structuredContent, command.value);
       assert.equal(calls.length, before);
     }
     lose = true;

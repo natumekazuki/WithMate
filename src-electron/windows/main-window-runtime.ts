@@ -25,6 +25,9 @@ import {
 
 /** Electron のウィンドウを、Main の実行状態・永続データ・閉鎖確認に接続する入力。 */
 export type MainWindowRuntimeDeps = {
+  runWindowOpen: NonNullable<
+    import("./session-window-bridge.js").SessionWindowBridgeDeps<BrowserWindow>["runWindowOpen"]
+  >;
   composition: MainWindowComposition;
   devServerUrl?: string;
   rendererDistPath: string;
@@ -170,6 +173,7 @@ export class MainWindowRuntime {
       },
     });
     this.sessionWindowBridge = new SessionWindowBridge({
+      runWindowOpen: deps.runWindowOpen,
       /** 保存中の件名を使って会話ウィンドウを生成する。件名が空なら既定のタイトルを使う。 */
       createWindow: (sessionId) =>
         deps.composition.createCursorPlacedWindow({

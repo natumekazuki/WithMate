@@ -2,10 +2,13 @@ import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { LocalPrWindowApi } from "../../src-shared/local-pr/local-pr-contract.js";
 import {
   LOCAL_PR_CHANGED,
+  LOCAL_PR_CI_CHANGED,
   LOCAL_PR_OPEN,
   LOCAL_PR_EXECUTE,
   LOCAL_PR_APPROVAL_REVIEW,
   LOCAL_PR_APPROVAL_ACK,
+  LOCAL_PR_APPROVAL_LAYOUT,
+  LOCAL_PR_APPROVAL_LAYOUT_FAILED,
   LOCAL_PR_APPROVAL_WINDOW_ARG,
   LOCAL_PR_APPROVAL_BUTTON_ID,
   LOCAL_PR_INSPECT_IMAGE,
@@ -55,6 +58,13 @@ if (process.argv.includes(LOCAL_PR_APPROVAL_WINDOW_ARG)) {
   contextBridge.exposeInMainWorld("withmateLocalPrApproval", {
     /** Main が固定した表示対象を取得する。 */
     read: () => ipcRenderer.invoke(LOCAL_PR_APPROVAL_REVIEW),
+    /** 表示前の確認窓の大きさを決める。 */
+    limits: () => ipcRenderer.invoke(LOCAL_PR_APPROVAL_LAYOUT),
+    /** 内容に合わせた寸法で確認窓を表示する。 */
+    show: (size) => ipcRenderer.invoke(LOCAL_PR_APPROVAL_LAYOUT, size),
+    /** 表示準備の失敗を親窓へ伝える。 */
+    layoutFailed: (message) =>
+      ipcRenderer.send(LOCAL_PR_APPROVAL_LAYOUT_FAILED, message),
     /** ページからはキャンセルだけを要求できる。 */
     cancel: () => sendDecision(false),
   } satisfies LocalPrApprovalWindowApi);
@@ -92,6 +102,13 @@ if (process.argv.includes(LOCAL_PR_APPROVAL_WINDOW_ARG)) {
       const onChanged = (_event: unknown, prId?: string) => listener(prId);
       ipcRenderer.on(LOCAL_PR_CHANGED, onChanged);
       return () => ipcRenderer.removeListener(LOCAL_PR_CHANGED, onChanged);
+    },
+    /** 生の IPC イベントを渡さず、CI の再取得だけを通知する。 */
+    subscribeCiChanged(listener) {
+      /** リスナーに IPC イベントを渡さない。 */
+      const onChanged = () => listener();
+      ipcRenderer.on(LOCAL_PR_CI_CHANGED, onChanged);
+      return () => ipcRenderer.removeListener(LOCAL_PR_CI_CHANGED, onChanged);
     },
     /** 読み込み直後の通知も一覧の購読が始まってから一度だけ渡す。 */
     subscribeOpen(listener) {

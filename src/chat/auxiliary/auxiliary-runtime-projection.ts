@@ -15,7 +15,6 @@ export type AuxiliaryRuntimeProjectionInput = Pick<
   | "providerSandboxMode"
   | "codexSpeed"
   | "codexReviewer"
-  | "withMateReviewerExplicit"
   | "customAgentName"
   | "threadId"
   | "messages"
@@ -49,7 +48,6 @@ export function buildMainAuxiliaryRuntimeSession(
     providerSandboxMode: auxiliary.providerSandboxMode,
     codexSpeed: auxiliary.codexSpeed,
     codexReviewer: auxiliary.codexReviewer,
-    withMateReviewerExplicit: auxiliary.withMateReviewerExplicit,
     model: auxiliary.model,
     reasoningEffort: auxiliary.reasoningEffort,
     customAgentName: auxiliary.customAgentName,

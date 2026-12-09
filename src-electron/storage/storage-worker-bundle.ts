@@ -82,6 +82,10 @@ const STORE_METHODS = {
     "createLocalPr",
     "saveLocalPr",
     "readLocalPrChatLinks",
+    "readCiPermission",
+    "setCiPermission",
+    "readCiRuns",
+    "saveCiRun",
   ],
   coordination: ["execute", "deliveryTarget", "readStatus"],
   execution: ["execute"],
@@ -142,10 +146,14 @@ const STORE_METHODS = {
     "replaceSessions",
     "deleteSession",
     "deleteSessions",
+    "deleteSessionsForMaintenance",
     "clearSessions",
   ],
   turn: ["createSessionTurn", "updateSessionTurn", "getLatestSessionTurn"],
   queue: [
+    "listManagedReturnCallers",
+    "enqueueManagedReturns",
+    "enqueueLocalPrCiCompletion",
     "enqueue",
     "admit",
     "verifySourceDisplayPosition",
@@ -169,6 +177,11 @@ const STORE_METHODS = {
     "recoverInterrupted",
   ],
   auxiliary: [
+    "startManagedSubagent",
+    "getManagedSubagentStart",
+    "listManagedSubagents",
+    "listMonitorManagedSubagents",
+    "getManagedSubagentCaller",
     "getAuxiliarySessionView",
     "getConversationPage",
     "readSessionHistory",
@@ -309,6 +322,7 @@ const MUTATIONS = new Set([
   "replaceSessions",
   "deleteSession",
   "deleteSessions",
+  "deleteSessionsForMaintenance",
   "clearSessions",
   "createSessionTurn",
   "updateSessionTurn",
@@ -317,6 +331,7 @@ const MUTATIONS = new Set([
   "updateAuxiliarySessionIfMatches",
   "updateTerminalAuxiliarySessionIfMatches",
   "upsertAuxiliarySession",
+  "startManagedSubagent",
   "deleteAuxiliarySessionsForParent",
   "deleteAuxiliarySessionsExceptParents",
   "saveAuxiliaryDraft",
@@ -522,6 +537,8 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
           input.store === "execution" ||
           input.store === "instructions" ||
           input.store === "localPr" ||
+          (input.store === "auxiliary" &&
+            input.method === "startManagedSubagent") ||
           input.method === "readTurnContext" ||
           input.method === "readCollectedTurnInput" ||
           input.method === "appendSessionSteer" ||
@@ -646,6 +663,8 @@ export function createV6StorageWorkerBundle(options: {
                 store === "execution" ||
                 store === "instructions" ||
                 store === "localPr" ||
+                (store === "auxiliary" &&
+                  property === "startManagedSubagent") ||
                 property === "readTurnContext" ||
                 property === "readCollectedTurnInput" ||
                 ((property === "appendSessionSteer" ||

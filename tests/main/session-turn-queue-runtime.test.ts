@@ -467,19 +467,17 @@ test(
         provider: "codex",
         model: model.id,
         reasoningEffort: "high",
+        approvalMode: "on-request" as const,
+        codexSandboxMode: "workspace-write" as const,
         workspacePath: temporary,
       };
       const actor = {
         id: parent.id,
         incarnationId: getSessionIncarnationId(parent),
       };
-      const actorExecution = {
-        providerId: parent.provider,
-        executionOptions: captureSessionExecutionOptions(parent),
-      };
       /** 同じ親と実行設定で作成要求を呼び、冪等性と途中状態からの復旧を検証する。 */
       const create = (input: typeof request) =>
-        commands.createChildSession(actor, input, () => {}, actorExecution);
+        commands.createChildSession(actor, input, () => {}, parent.provider);
       /** Worker の保存概要と実行状態をつないで Monitor のページを読む。 */
       const readMonitor = () =>
         readSessionMonitorPage({
@@ -495,6 +493,12 @@ test(
             ).entries,
           readAuxiliarySummaries:
             bundle.stores.auxiliary.listAuxiliarySessionSummaries,
+          /** 本番と同じ候補の取得で Monitor を組み立てる。 */
+          readManagedSubagents: (ids) =>
+            bundle.stores.auxiliary.listMonitorManagedSubagents(
+              ids,
+              bridge.listActiveMonitorRunIds(),
+            ),
           getLiveSessionRun: live.getLiveSessionRun.bind(live),
           /** この検証では未読結果ではなく実行と承認の状態を比較する。 */ hasUnreadResult:
             () => false,

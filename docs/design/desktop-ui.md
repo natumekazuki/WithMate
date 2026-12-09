@@ -12,8 +12,6 @@ Session WindowはMain左と選択中Auxiliary右を同じchat shellで表示で�
 
 折りたたみ時はAuxiliary面・内部境界・タイトル枠内の操作を隠し、splitterだけを再展開導線として残す。折りたたみでActionDock対象や選択中Sessionを変更しない。
 
-Auxiliary追加のprovider pickerはHome `New Session`、Character authoringと同じloading / error / ready 0件の状態境界を使い、開始処理中のbusyをalertへ変換しない。
-
 保存済みmessageのBookmarkは送信先Main / Auxiliaryの選択や実行中かどうかに依存せず、表示中の両会話で操作できる。read-only Sessionと未確定のlive / pending messageは変更対象にしない。本文付近の既存button、accessible nameとpressed stateを維持する。保存・競合の境界は[Message Bookmark](../features/message-bookmark-filter.md)を参照する。
 
 ## Goal
@@ -48,7 +46,6 @@ Electronデスクトップアプリとして、各Windowの現行UIと操作の�
 - `Session Approval Notification`は承認待ち専用の設定で、既定は有効。Codex／Copilot／Claude／OpenCodeの共通承認要求を対象とし、要求の公開に伴う通知判定で対応するSession Windowが実在し非focusの場合に通知する。閉じたWindowや、親Agentが作成しまだWindowを開いていない通常子は対象外。WindowがなくてもHomeと独立Monitorの`Attention`からSessionを明示openし、承認要求へ進める。Auxiliaryでは所属MainのWindowの有無とfocusを使う。
 - 承認要求をlive stateへ公開した時に`<Session名>: approval required.`を通知する。Session名以外の本文、command、path、details、warningは表示せず、通知から直接approve／denyしない。クリックで対象Main／Auxiliaryへ戻り、対象が失われていた場合はHomeへ戻る。
 - 同一会話・同一requestの重複callbackは通知を増やさず、解決・abort・cancel・resetで通知を撤去する。設定取得中に解決した古い通知は表示しない。通知の識別・後続通知への置換・削除時の撤去は既存の会話単位の基盤を使い、古い要求の解決で後続通知を消さない。通知失敗は承認decisionやproviderの結果を変更しない。
-- 同一会話の承認要求はFIFOで先頭1件だけを既存の承認cardへ表示し、表示した要求だけ通知する。判断後に次へ進み、Monitorは未解決要求がある間も会話単位で数える。要求の識別と取消の契約は[Session Run Lifecycle](session-run-lifecycle.md#sessionapprovalservice)を参照する。
 
 ## Approval Requests
 
@@ -59,20 +56,11 @@ Electronデスクトップアプリとして、各Windowの現行UIと操作の�
 
 ## Question Forms
 
-- Main／Auxiliaryとも、有効な構造化入力要求を会話内で操作する。Codexの非同期質問はsource item IDに対応する本文範囲をformへ置き換え、通常本文から質問を推測しない。本文を持たない要求は受信時点の応答本文の後ろへ挿入し、後続本文より前の位置を保持する。
-- 通常の質問は質問文、選択肢、自由入力欄を直接表示し、受付状態の見出しや`Custom Answer`の可視labelは置かない。自由入力のaccessible nameは維持し、単一選択の自由回答radioは入力欄に隣接させる。選択肢がない場合は自由入力だけにする。Codexの非同期質問は最初の候補を選択するが、自動送信はしない。nativeの回答制約とMCPの厳密schema・secret fieldは維持する。
-- 自由入力を許す選択の既定値は全値を確認・変更できる状態で表示する。単一選択の候補外既定値は自由回答欄へ入れ、そのradioを選択する。複数選択の候補外既定値は個別の選択済みcheckboxとして示し、既存の選択解除と自由入力で削除・置換できる。複数の値を単一文字列へ結合せず、未編集送信では元の文字列配列を保持する。
-- 書式指定・secretではないtextと、単一／複数選択の`Custom Answer`は複数行入力にする。`Enter`は改行し、Settingsで設定したComposer送信shortcutはfocus中の質問だけを送信する。IME変換中とkey repeatでは送信しない。
-- 自由回答の`Attach`は`Close / Submit`と同じ操作行の左端に置き、確定操作は右端へ寄せる。添付先は初期状態では先頭の自由回答欄とし、以降は最後にfocusした回答欄にする。自由回答欄が複数ある場合だけ、Attachの横とaccessible name・tooltipに対象欄名を示す。選択・保存中にfocusが移っても、結果は開始時の欄へ挿入する。
-- `Attach`はActionDockと同じ`File / Folder / Image`、`Session Files`の`Copy / File / Folder / Image`を提供する。既存ファイルは参照し、clipboardから貼り付けた画像・ファイルは質問を所有するSession Filesへ保存して本文へ参照を挿入する。本文とパスを元の質問への回答として渡し、内容の読取・活用はエージェント側の権限と機能に委ねる。添付専用の回答型や通常チャットへの別送は設けず、非同期質問の既存の画像解決は維持する。
-- 非同期質問の`Submit`は`【質問】`、質問原文、`【回答】`、回答をそれぞれ改行で区切って現在turnへ通常追加入力として送る。複数質問は質問・回答の組を空行で連結する。UI事情の説明は加えない。追加入力の記録は維持し、対応する質問内に回答を表示できる場合は回答だけのuser messageを重複表示しない。入力を受け付けないturnでは送信できず、次turnへ自動振替しない。RPC質問の回答は元のrequestへの構造化応答とする。
-- 同じturnの複数質問は個別formとし、他の質問の受信、通常チャット割り込み、履歴スクロールで未送信回答を消さない。過去pageへ移動した間は質問を別の位置へ移さず、元のpageへ戻った時にdraftを復元する。
-- 送信中は重複操作を止め、受付失敗時は有効なformと入力値を保持してerrorを示す。通常チャットの本文からform回答を推測せず、通常割り込みだけでは回答済みにしない。
-- Codex MCP formは送信値を書き換えずに同じ書式・制約を送信前と受付時に検証する。不正な値では元のrequestを終了せず、同じformで訂正できる。終了したrequestへの遅延応答は新しいrequestの操作状態を解消せず、質問への回答は次turnの予約を消費・変更しない。
-- 添付の選択・保存中は対象入力と`Submit`を無効化する。単一選択では同じfieldの通常・自由回答radioも無効化し、添付完了による回答選択の上書きを防ぐ。他fieldと`Close`は維持し、成功・失敗後に対象fieldの再選択を許可する。添付失敗時は入力を保持してerrorを表示し、要求の終了・切替後に完了した選択・保存結果を別のSession・質問・fieldへ挿入しない。
-- 回答・拒否・Close・要求失効・turn終了後はformを閉じ、元の質問文と選択肢を通常の会話として残す。通常質問で送信した選択肢を強調し、自由回答を質問に続けて表示する。色だけに依存せず選択を識別できるようにする。通常チャットで回答したかどうかは判定しない。
-- 通常質問の操作は`Close / Submit`とし、×と通常送信と共通の紙飛行機iconを使う。操作名はtooltipとaccessible nameへ残し、busy中もbuttonの寸法を維持する。Closeは質問だけを終了する。Codex nativeでは空の`answers`、Copilotでは空の`answer`を返し、Claudeでは質問toolを拒否してturn自体は中断しない。turn停止は既存のCancelから行う。MCP formは`Reject / Close / Submit`、URL要求は`Reject / Close / Complete`の可視labelを維持する。
-- 終端時の記録は通常assistant messageへ保存し、次turnや会話再表示でも操作を復元しない。通常質問は送信された選択と秘密でない自由回答を記録し、秘密入力・一般formの値と未送信の既定値は保存しない。非同期回答を受け付けた本文は通常user messageとしても保存する。強制終了前のlive formや未送信回答の復元は行わない。
+Providerからの質問には、MainまたはAuxiliaryの会話内に出るフォームで回答します。通常のチャット送信はフォームの回答になりません。フォームを閉じても会話の実行は止まりません。
+
+自由回答の添付は[Session Filesの添付と同じ扱い](session-local-files.md#composerと保存)です。フォームから送るのはファイルへの参照で、エージェントが内容を読めるかはエージェントの権限と機能によります。
+
+会話履歴では質問と通常の回答を読み返せます。秘密入力や一般フォームの入力値は履歴に残らず、アプリを再起動してもフォームや未送信の回答は復元されません。
 
 ## UI Implementation Boundary
 
@@ -242,7 +230,6 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - OpenCodeの認証はOpenCode側で設定し、WithMate専用のGo key入力・OAuth接続・account切替UIは置かない。provider file設定は維持する
   - `Diagnostics`
   - `Repository Glossary` の自動追加上限
-  - `Storage Maintenance` の古いSession削除
   - 縦が小さいときも overlay 内スクロールで末尾まで操作できる
 
 ## Character Editor Window
@@ -273,10 +260,7 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - authoring notes / evidence / revision notes 用である説明
   - `character-notes.md`はruntime promptに常設注入せず、editor内で同じ説明を常設表示しない
   - raw markdown editor。file名はaccessible labelとして保持するが、visible headingとnotes説明を重複表示しない
-- `Preview`
-  - Home card preview
-  - launch selector row preview
-  - runtime snapshot boundary の説明
+- `Preview` では編集中の定義を送信せずに確認できる。実行時のプロンプトに何が含まれるかは[Prompt Composition](prompt-composition.md)を参照する
 - footer
   - destructive な `Archive` は左へ離して置き、confirm を挟む
   - `Reload` / `Cancel` / `Save`
@@ -315,7 +299,6 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
 - Agent は同じ chat screen / header / message list / composer / pane shell を使い、service adapter で差分を切り替える
 - 新しい会話機能を追加する場合も、chat layout 実装を増やさず、Session UI の mode を追加する
 - session title の rename / delete
-- approval表示はprovider別候補のdisplay labelを使い、native値との対応は[Provider Adapter](provider-adapter.md#approval-modes)を正本にする
 - `Work Chat`
 - 空 session では初期 assistant メッセージを置かない
 - assistant / user message の markdown-like rich text 表示
@@ -393,7 +376,8 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - 未作成の `Session Folder`／`Crew Folder` は root の初回展開時に空ディレクトリとして作成する
   - tree row は仮想化し、file 本文は選択時に 1 件だけ chunk read する
   - 表示中のtabは初回表示・tab／pane／Windowの復帰、関連するMain／Auxiliaryのturn終端（成功・失敗・取消）で再取得する。非表示tab・折りたたんだpane・非表示Windowでは新しい取得を開始せず、復帰時に一度最新化する。短時間の通知を集約し、取得中の追加要求は最後の1回へまとめる。定期polling・再帰watcherは持たず、見続けている間の外部編集やTerminal実行途中の即時反映は保証しない。必要な時は`Refresh`で更新できる
-  - Filesの更新はroot一覧、展開中directoryの直下、Pin状態に限定する。同一owner／rootでは取得済み内容・展開・選択・focus・scroll位置を保持し、削除されたpathは一覧から除く。Changesは許可済みGit rootを再確認してstatusを取得し、並列数を2に制限する。更新失敗は取得済み内容を保持してerrorと再試行を示し、空の正常状態へ置き換えない。owner／root変更前の遅延応答は適用しない
+  - 個別フォルダーが読み込めなかった場合はその直下を、ルートの読み込みに失敗した場合はパネル上部を確認する。`Refresh`で再取得する間も、同じルートの一覧、展開状態、閲覧位置は保たれる
+  - Changesの更新では許可済みGit rootを再確認し、並列数を2に制限してstatusを取得する。失敗時は取得済み内容と再試行手段を残し、owner／root変更前の遅延応答は適用しない
   - Historyの同一repository更新では選択中branch、commit詳細、Compareと中央Diffを保持する。詳細／Compare閲覧中のcommit一覧更新は一覧へ戻るまで延期し、一覧の更新では新しい先頭pageと古いoffset cursorを混在させない。file preview本文と開いているDiffはFile Explorerの自動・手動更新では再取得せず、各previewの再読込操作で更新する
   - Filesのregular file／directoryは行末の`Pin`／`Unpin`で目印を付与・解除する。Pin状態は塗りつぶしiconとpressed stateで示し、hoverや色だけに依存しない。TabとEnter／Spaceで操作でき、通常treeはroot順序と階層を保ったまま、同じ親直下でPinを第一条件、同条件で既存のdirectory優先・名前順とする
   - `Pinned Only`はroot名と相対pathを併記するPinだけの一覧へ切り替える。未展開の祖先配下も表示し、Pin directoryの未Pin子孫は含めない。fileは既存previewへ開き、directoryは通常treeへ戻して対象まで展開・移動する。解除後は次のPin、末尾なら直前のPinへfocusを移し、最後の解除後はfilterへ戻す。Pinが0件なら本文はblankとし、filterのON/OFFと通常表示へ戻る操作は残す
@@ -404,7 +388,7 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
   - Historyのbranch selectorは現在選択中のbranchを`Current`で示し、branch名自体はraw valueのまま表示する
   - History Compareは4つ目のtabや独自のdiff surfaceを増やさず、Historyのfile tree、filter、Open All Changesを再利用する。比較時に解決したcommit object IDを保持し、branchの移動でpatchを暗黙に差し替えない。patchはcentral surfaceまたはdetached File Preview Windowで開け、before / after previewはcentral diffのactionからcommit-scoped File Preview Windowで開ける
   - Changes は user configuration から外部 command を実行しない。root の認可と表示 scope は ADR 015、Git executable、directory identity、config / index の隔離境界は ADR 014 を正本とする。有効な clean / process filter が必要な repository では、他の操作 feedback がある場合も理由を表示して利用不可にする
-  - Git rootがない正常状態はblankで表現する。Changesは変更が0件でも対象Git rootの見出し・path・0件表示を残し、ファイル一覧の本文だけをblankにする。変更ありから0件への更新後や、変更あり・なしの混在でも同じ表示を維持する。Git repositoryのdiscovery・availability・rejectと、Changes / Historyの取得・diff操作の失敗は理由を持つ実エラーとして扱い、正常blankへ潰さない。File Explorerのroot読込失敗は`role="alert"`で示し、読込中はspinner/statusと区別する
+  - Git rootがない正常状態はblankで表現する。Changesは変更が0件でも対象Git rootの見出し・path・0件表示を残し、ファイル一覧の本文だけをblankにする。変更ありから0件への更新後や、変更あり・なしの混在でも同じ表示を維持する。Git repositoryのdiscovery・availability・rejectと、Changes / Historyの取得・diff操作の失敗は理由を持つ実エラーとして扱い、正常blankへ潰さない
 - 中央 file preview
   - message list だけを置き換え、Action Dock は表示したまま入力、添付、送信を受け付ける
   - 通常File Previewの読込・Reload・Open・Show In Explorer・Copy Fileと相対linkの基準は、Mainが解決した実fileのcanonical absolute pathを使う。Workspace／Additional Directoryの登録・解除は開いたPreviewの利用条件にせず、エージェントの作業範囲も変更しない。Git Changes／History／DiffはSession作業rootの対象範囲を維持する
@@ -551,10 +535,8 @@ Mainの`Rename`は保存前失敗時に入力を保持してalertで失敗を示
 - 添付 picker は初回だけ workspace を開き、以後は最後に選んだディレクトリを開く
 - composer toolbar の `Add Directory` はフォルダーピッカーを開き、隣の `Add Directory By Path` は絶対パス入力dialogを開く。dialogの通常表示は操作名の見出し、可視label・placeholderのない入力欄、`Cancel`／`Add`のみとし、compactな角丸と余白を使い、背景をblurしない。dialogと入力欄は左右の余白を残してAction Dockの利用可能な横幅に追従し、狭幅ではみ出さない。入力幅を超える長いpathも値を省略・変形せず、選択・横スクロールで全体へ到達できる。入力欄のaccessible nameは維持する。パス入力はHomeのWorkspaceと共通部品・検証controllerを使い、入力停止から300ms後に検証する。検証待ち・確認中は入力内のspinnerとaccessible statusで示し、空欄・検証中・無効pathでは`Add`を無効にする。入力変更・閉鎖・対象切替後に古い検証結果を反映しない。Main／Auxiliaryとも、実在するアクセス可能なdirectoryを検証して既存の許可リストへ追加する。Windowsのパス入力はdrive付きまたはUNCの完全修飾pathを必要とする。drive未指定rooted path、相対path、不存在、file、利用不可、保存失敗では入力を保持してalertを表示し、再入力できる。追加時もパスを再検証し、追加処理中は `Add` を無効にして、dialog内のfocus移動、Enterで追加、Escape／Cancelで閉じた後のfocus復帰を維持する。追加処理中はdialogを閉じず、重複送信を防ぐ。横の `Dirs` toggle から `Additional Directories` 一覧を既定 closed で開閉できるようにする
 - `Additional Directories`一覧からの登録解除はProviderによらず利用できる。MainとAuxiliaryは同じMainの一覧を共有し、登録解除はファイルを削除しない。read-only、blocked、入力凍結の操作制限は維持する。
-  - composer下のruntime settingsはshared chat composerを正本とする。`Approval`に`Auto Run / Auto Review / User / Safety Focused`を同列で表示し、Main／Auxiliaryの次のTurnの選択として保持する。`Sandbox`は独立した選択欄で、対応 Provider の選択肢だけを表示する。保存済みの旧制限や未指定は現在値を表示し、新規選択肢にしない。実行・書込制約は[Provider Adapter](provider-adapter.md#approval-modes)を正本とする
-  - Claudeの保存済み`Accept Edits / Preapproved Only / Plan`は、明示的に別のApprovalを選ぶまで保持する。これらは新規の候補に含めない
+  - composer下のruntime settingsはshared chat composerを正本とする。`Sandbox`は`Approval`とは独立した選択欄とする。実行・書込制約は[Provider Adapter](provider-adapter.md#approval-modes)を参照する
   - runtime設定は、Main／Auxiliaryの次送信用の現在選択を表示する。runningや取消終了待ちでも選べるが、実行中Turnと受付済み予約の捕捉値は変えない。対象切替では各会話の選択値・provider能力・read-only／blocked／freeze条件に対応する
-  - Copilot／OpenCodeの`Settings Default`は共通エンジン設定に従う未指定状態で、選択肢ではない。`User / Auto Review`の明示選択と手動への復帰条件は[WithMate Auto Review](withmate-auto-review.md)を参照する
   - OpenCodeはSandbox／Speedを提供しない。OpenCodeのform質問は共通Question Formsで回答し、実行中の`Steer`とCopilot専用`Tasks`は表示しない
   - OpenCodeのquotaはMonitor／Action Dockともに`OpenCode Go`と明示し、取得した5時間・週間・月間の残率を表示する。正常取得でGo枠がなければ行・詳細入口を非表示にする。未取得・loading・失敗は枠なしと混同せず、失敗時は前回値と失敗状態を区別する。Go以外のmodel選択だけでは枠を消さず、他接続先の契約残量やturnのtoken／costとは区別する
   - ModelはSessionの固定providerのSDK候補を検索するpopoverとする。通常は表示名の自然順昇順、同名は配信元・ID順とし、検索結果は名前／IDの完全一致、前方一致、部分一致、配信元だけの一致を優先する。選択中modelにcheckを付け、識別用の配信元とIDを併記する。大量候補はvirtualizeし、開いている候補はsnapshotとして保持する。矢印／Page移動、Enterで選択、Escapeで取消とfocus復帰、IME変換中のEnter抑止を提供する。providerやsortの追加UIは置かない

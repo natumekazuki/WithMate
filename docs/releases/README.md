@@ -10,8 +10,9 @@ WithMateのrepository内リリースノートです。各リリースで利用�
 
 ## 公開元と順序
 
-- previewは版別の開発ブランチから公開できます。正式版は開発ブランチでversion、リリースノート、必要な検証を整え、`master`宛てのPRでCIの成功を確認してから統合します。
-- 正式版のタグ`vX.Y.Z`は、`master`上の公開対象commitへ付与します。配布物はそのcommitから作成し、ソース・タグとともに公開対象を揃えます。GitHub Releasesへの配布物アップロードは、公開方法として指定された場合に行います。
+- 公開対象commitに版とリリースノートを揃え、そのcommitに必要な正式検証を完了します。previewは版別の開発ブランチを`origin`へpushして公開元とします。正式版は従来どおり開発ブランチから`master`宛てのGitHub PRとCIを経て統合します。
+- タグを付ける前に、リモートの公開元ブランチ（previewは版別の開発ブランチ、正式版は`master`）と公開対象commitが一致することを確認します。公開元ブランチを残し、タグだけが見える状態にしません。
+- 注釈付きタグを公開対象commitに付けてpushします。GitHub Releaseを公開する場合は、同じcommitから作成した成果物を公開します。
 - 正式公開と対象Issueの完了・正当な延期を確認した後にMilestoneをCloseします。公開方法に関係なく、merge、push、タグ付与、公開等には操作範囲の承認が必要です。
 
 ## 保存と参照
@@ -30,6 +31,11 @@ WithMateのrepository内リリースノートです。各リリースで利用�
 
 | Version            | Release Notes                                              |
 | ------------------ | ---------------------------------------------------------- |
+| v8.0.0             | [WithMate v8.0.0](v8.0.0.md)                               |
+| v8.0.0-preview.3   | [WithMate v8.0.0-preview.3](v8.0.0-preview.3.md)           |
+| v8.0.0-preview.2   | [WithMate v8.0.0-preview.2](v8.0.0-preview.2.md)           |
+| v8.0.0-preview.1   | [WithMate v8.0.0-preview.1](v8.0.0-preview.1.md)           |
+| v8.0.0-preview.0   | [WithMate v8.0.0-preview.0](v8.0.0-preview.0.md)           |
 | v7.1.0             | [WithMate v7.1.0](v7.1.0.md)                               |
 | v7.1.0-preview.9   | [WithMate v7.1.0-preview.9](v7.1.0-preview.9.md)           |
 | v7.1.0-preview.8   | [WithMate v7.1.0-preview.8](v7.1.0-preview.8.md)           |

@@ -53,7 +53,7 @@ function createModelCatalogSnapshot(): ModelCatalogSnapshot {
   };
 }
 
-/** 保存済みCopilot選択に速度・審査役・エージェント名を揃え、ケースごとの属性上書きを許す。 */
+/** 保存済みCopilot選択に速度・旧Reviewer値・エージェント名を揃え、ケースごとの属性上書きを許す。 */
 function createLatestSessionSummary(
   overrides: Partial<SessionSummary> = {},
 ): SessionSummary {
@@ -305,15 +305,15 @@ describe("SessionLaunchSelectionService", () => {
 
   // @test-value v2
   // kind = "contract"
-  // claim = "同じproviderの新規Sessionは直近SessionのFastとAuto-reviewをCodex speedとReviewerとして継承する"
+  // claim = "新規Copilot Sessionは直近SessionのFastを継承するが、自動審査は引き継がない"
   // oracle = { type = "contract", ref = "accepted behavior: new Session runtime selection inheritance" }
-  // fault = "Session launch selection serviceが直近SessionのcodexSpeedまたはcodexReviewerを破棄して既定値を返す"
+  // fault = "直近SessionのFastを破棄するか、非対応のProviderへ自動審査を引き継ぐ"
   // observable = "resolve()が返すSessionLaunchSelectionのcodexSpeedとcodexReviewer"
   // observation_boundary = "public-boundary"
   // scope = "session-launch-selection"
   // lifecycle = "permanent"
   // @end-test-value
-  /** 指定したCopilotに対してだけ履歴を問い合わせ、モデル・承認・速度・審査役などをまとめて継承する。 */
+  /** 指定したCopilotに対してだけ履歴を問い合わせ、対応する実行設定を継承する。 */
   it("選択した provider の直近 Session から実行設定をまとめて解決する", async () => {
     const queriedProviderIds: string[] = [];
     const service = new SessionLaunchSelectionService({
@@ -343,7 +343,7 @@ describe("SessionLaunchSelectionService", () => {
       approvalMode: "never",
       codexSandboxMode: "danger-full-access",
       codexSpeed: "fast",
-      codexReviewer: "auto-review",
+      codexReviewer: "user",
       customAgentName: "reviewer",
     });
   });

@@ -172,7 +172,7 @@ test("direct Steer cards show the recorded input state and read the exact messag
       const row = dom.window.document.querySelector("article")!;
       assert.ok(row.textContent?.includes(item.text));
       assert.equal(
-        row.querySelector(".session-message-mention")?.textContent,
+        row.querySelector(".session-message-mention-label")?.textContent,
         "@Saved Target",
       );
       assert.equal(
@@ -209,7 +209,7 @@ test("direct Steer cards show the recorded input state and read the exact messag
 // claim = "受信指示は保存送信者・送信元Session・@宛先を区別して本文に結び付け、snapshotのない既存入力へ現在Characterを代用しない"
 // oracle = { type = "contract", ref = "docs/design/database-schema.md#現行DBと正本; docs/design/desktop-ui.md#turn-input-details" }
 // fault = "受信rowの発言者と@宛先を取り違える、保存送信者名を失う、またはsnapshot欠落を現在identityで埋める"
-// observable = "受信rowの発言者名、@宛先、送信元Sessionリンク、本文、Unknown SenderとUnknown Recipient表示"
+// observable = "受信rowの発言者名、@宛先と保存画像、送信元Sessionリンク、本文、Unknown SenderとUnknown Recipient表示"
 // observation_boundary = "component-behavior"
 // scope = "SessionTurnQueueRowの送信者snapshot投影"
 // lifecycle = "permanent"
@@ -224,13 +224,31 @@ test("incoming rows use saved sender identity and retain unknown legacy identity
       renderToStaticMarkup(
         <SessionTurnQueueRow
           receipt={value}
-          character={{ name: "Current Recipient", iconPath: "" }}
+          character={{
+            name: "Saved Target",
+            iconPath: "C:/fixture/current-recipient.png",
+          }}
           busy={false}
           onCancel={() => {}}
         />,
       ),
     ).window.document;
-  const document = render(receipt);
+  const document = render({
+    ...receipt,
+    captured: {
+      ...receipt.captured,
+      origin: {
+        ...origin,
+        targetSnapshot: {
+          ...origin.targetSnapshot,
+          character: {
+            ...origin.targetSnapshot.character,
+            iconPath: "C:/fixture/saved-recipient.png",
+          },
+        },
+      },
+    },
+  });
   assert.equal(
     document.querySelector(".message-character-name")?.textContent,
     "Saved Sender",
@@ -240,12 +258,18 @@ test("incoming rows use saved sender identity and retain unknown legacy identity
     "Saved Sender Title",
   );
   assert.equal(
-    document.querySelector(".session-message-mention")?.textContent,
+    document.querySelector(".session-message-mention-label")?.textContent,
     "@Saved Target",
   );
   assert.equal(
+    document
+      .querySelector(".session-message-mention [aria-hidden=true] img")
+      ?.getAttribute("src"),
+    "file:///C:/fixture/saved-recipient.png",
+  );
+  assert.equal(
     document.querySelector(".related-session-direction")?.textContent,
-    "From",
+    "←",
   );
   assert.match(
     document.querySelector(".message-card")!.textContent!,
@@ -267,8 +291,12 @@ test("incoming rows use saved sender identity and retain unknown legacy identity
     "Unknown Sender",
   );
   assert.equal(
-    legacy.querySelector(".session-message-mention")?.textContent,
+    legacy.querySelector(".session-message-mention-label")?.textContent,
     "@Unknown Recipient",
+  );
+  assert.equal(
+    legacy.querySelector(".session-message-mention .character-avatar"),
+    null,
   );
 });
 
@@ -277,7 +305,7 @@ test("incoming rows use saved sender identity and retain unknown legacy identity
 // claim = "送受信とも@は保存宛先Characterを示し、独立したSessionリンクは送信側で宛先Auxiliary、受信側で送信元Auxiliaryを正確に開く"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details; user: @キャラ名とSession名を分け、両セッションを揃える" }
 // fault = "@に発言者や現在Characterを使う、From/Toと実際の移動先を取り違える、または省略されたSession名の全文を失う"
-// observable = "@文字列、方向label、Session buttonのtitleとaccessible name、click時のopenSession引数"
+// observable = "@文字列、方向記号、Session buttonのtitleとaccessible name、click時のopenSession引数"
 // observation_boundary = "consumer"
 // scope = "SessionOriginRouteの保存snapshotから送受信ヘッダーとSession移動への接続"
 // lifecycle = "permanent"
@@ -326,7 +354,7 @@ test("session address separates the shared recipient mention from directional Se
         ),
       );
       assert.equal(
-        dom.window.document.querySelector(".session-message-mention")
+        dom.window.document.querySelector(".session-message-mention-label")
           ?.textContent,
         "@Saved Target",
       );
@@ -338,10 +366,12 @@ test("session address separates the shared recipient mention from directional Se
         false,
       );
       const title = outbound ? "Saved Target Title" : "Saved Sender Title";
+      assert.equal(link.textContent, `${outbound ? "→" : "←"}${title}`);
       assert.equal(
-        link.querySelector(".related-session-direction")?.textContent,
-        outbound ? "To" : "From",
+        link.querySelectorAll(".session-delivery-symbol path").length,
+        2,
       );
+      assert.equal(link.getAttribute("aria-description"), "Session Delivery");
       assert.equal(link.title, title);
       assert.equal(
         link.getAttribute("aria-label"),
@@ -458,14 +488,14 @@ test("sent messages show full content while refreshing exact delivery state", as
       /Saved Target.*Saved Target Title/,
     );
     assert.equal(
-      dom.window.document.querySelector(".session-message-mention")
+      dom.window.document.querySelector(".session-message-mention-label")
         ?.textContent,
       "@Saved Target",
     );
     assert.equal(
       dom.window.document.querySelector(".related-session-direction")
         ?.textContent,
-      "To",
+      "→",
     );
     await click("Show Delivery Details");
     /** 配送詳細から指定ラベルに対応する現在の表示値を読む。 */

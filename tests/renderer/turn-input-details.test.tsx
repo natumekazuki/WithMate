@@ -7,7 +7,79 @@ import { JSDOM } from "jsdom";
 import {
   TurnExecutionDetails,
   TurnInputStatus,
+  ManagedSubagentResultContent,
 } from "../../src/chat/conversation/turn-input-details.js";
+import {
+  MANAGED_SUBAGENT_RESULT_PREFIX,
+  readManagedSubagentResults,
+} from "../../src-shared/session/managed-subagent-delivery.js";
+import type { SessionTurnQueueOrigin } from "../../src-shared/session/session-turn-queue.js";
+
+/** 結果を一つの吹き出しにまとめても子ごとの本文と状態を取り違えず、内部の配送情報を表示しない。 */
+test("subagent return displays the source and result for each child without links", () => {
+  const batch = [
+    ["Lemon", "completed", "Finished the check."],
+    ["Mint", "failed", "Partial result."],
+    ["Basil", "canceled", null],
+  ].map(([title, status, response], i) => ({
+    title,
+    status,
+    response,
+    childSessionId: `internal-child-${i}`,
+    childIncarnationId: `internal-incarnation-${i}`,
+    turnId: `internal-turn-${i}`,
+    requestId: `internal-request-${i}`,
+    provider: "antigravity",
+  }));
+  const text = MANAGED_SUBAGENT_RESULT_PREFIX + JSON.stringify(batch);
+  const origin: SessionTurnQueueOrigin = {
+    kind: "session",
+    operation: "send",
+    targetSessionId: "caller",
+    targetIncarnationId: "caller-incarnation",
+    subagentResults: batch,
+  };
+  const results = readManagedSubagentResults(text, origin);
+  assert.ok(results);
+  const html = renderToStaticMarkup(
+    <ManagedSubagentResultContent origin={origin} results={results} />,
+  );
+  const { document } = new JSDOM(html).window;
+  const rows = document.querySelectorAll(".managed-subagent-results > div");
+  const expected = [
+    ["Lemon", "Finished the check.", []],
+    ["Mint", "Partial result.", ["Failed"]],
+    ["Basil", null, ["Stopped"]],
+  ] as const;
+  assert.equal(rows.length, expected.length);
+  for (const [index, [title, response, statusNames]] of expected.entries()) {
+    const row = rows[index]!;
+    const route = row.querySelector(".related-session-route");
+    assert.ok(route);
+    assert.equal(
+      route.querySelector(".related-session-title")?.textContent,
+      title,
+    );
+    assert.equal(
+      route.querySelector(".related-session-direction")?.textContent,
+      "←",
+    );
+    assert.equal(
+      route.querySelector(".visually-hidden")?.textContent?.trim(),
+      "Subagent Delivery From",
+    );
+    assert.deepEqual(
+      Array.from(route.querySelectorAll('[role="img"]'), (icon) =>
+        icon.getAttribute("aria-label"),
+      ),
+      statusNames,
+    );
+    assert.equal(row.querySelector("p")?.textContent ?? null, response);
+  }
+  assert.equal(document.querySelector("button, a"), null);
+  assert.doesNotMatch(html, /internal-|antigravity/);
+  assert.equal(readManagedSubagentResults(text, undefined), null);
+});
 
 // @test-value v2
 // kind = "contract"

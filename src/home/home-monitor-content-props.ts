@@ -22,7 +22,7 @@ export type HomeMonitorContentInput = {
   nonRunningEmptyMessage?: string;
   feedback?: string;
   onRetry?: () => void;
-  onOpenSession: (sessionId: string, auxiliarySessionId?: string) => void;
+  onOpenSession: HomeMonitorContentProps["onOpenSession"];
   onShowContextMenu: (
     kind: SessionMonitorEntryKind,
     sessionId: string,

@@ -11,13 +11,6 @@ import {
   isInitializeRequest,
   type RequestId,
 } from "@modelcontextprotocol/sdk/types.js";
-import { z } from "zod";
-import {
-  APPROVAL_REVIEW_DECIDE_TOOL,
-  APPROVAL_REVIEW_HISTORY_OPERATIONS,
-  approvalReviewDecisionSchema,
-  type ApprovalReviewMcpScope,
-} from "../../providers/approval-reviewer.js";
 import type {
   AgentRuntimeBindingRegistry,
   ProviderAgentRuntimeBindingProjection,
@@ -53,7 +46,6 @@ type TurnConnection = {
   activeRequests: number;
   initializing: Set<string>;
   removeAbortListener?: () => void;
-  review?: ApprovalReviewMcpScope;
 };
 
 /** 管理 MCP を開くランタイム接続と、束縛・ターンの有効性を確認するための依存。 */
@@ -182,7 +174,7 @@ export class ManagedHttpMcpHost {
       throw new Error("Managed MCP runtime is unavailable.");
     signal?.throwIfAborted();
     const existing = [...this.#connections.values()].find(
-      (context) => context.handle === handle && !context.review,
+      (context) => context.handle === handle,
     );
     const candidate: TurnConnection = {
       token: randomBytes(32).toString("base64url"),
@@ -216,41 +208,6 @@ export class ManagedHttpMcpHost {
       glossaryUrl: `${baseUrl}/mcp/glossary`,
       sessionUrl: `${baseUrl}/mcp/session`,
       token: context.token,
-    };
-  }
-
-  /** 審査側へ元の通常 tool の資格情報を渡さず、同じ有効な Turn に read と判定だけを発行する。 */
-  issueApprovalReviewer(
-    handle: ProviderAgentRuntimeTurnHandle,
-    review: ApprovalReviewMcpScope,
-    signal: AbortSignal,
-  ) {
-    signal.throwIfAborted();
-    const origin = [...this.#connections.values()].find(
-      (context) => context.handle === handle && !context.review,
-    );
-    if (!this.#address || !origin || !this.#isCurrent(origin))
-      throw new Error("Approval review needs an active bound turn.");
-    const context: TurnConnection = {
-      token: randomBytes(32).toString("base64url"),
-      binding: origin.binding,
-      handle,
-      abort: new AbortController(),
-      endpoints: new Map(),
-      initializing: new Set(),
-      activeRequests: 0,
-      review,
-    };
-    this.#connections.set(context.token, context);
-    /** 審査側の停止やタイムアウトでは、元の通常実行を終了しない。 */
-    const close = () => this.#closeContext(context);
-    context.removeAbortListener = () =>
-      signal.removeEventListener("abort", close);
-    signal.addEventListener("abort", close, { once: true });
-    return {
-      token: context.token,
-      url: `http://127.0.0.1:${this.#address.port}/mcp/review`,
-      close,
     };
   }
 
@@ -347,42 +304,10 @@ export class ManagedHttpMcpHost {
     // agy はドットを含む tool 名をモデルへ宣言しない。命名だけを投影し、権限と操作は共通経路を通す。
     const nameSeparator =
       context.handle.providerId === "antigravity" ? "_" : ".";
-    const server = context.review
-      ? createWithMateSessionMcpServer(deps, "_", {
-          operations: APPROVAL_REVIEW_HISTORY_OPERATIONS,
-          captureUserEvidenceRead: context.review.captureUserEvidenceRead,
-        })
-      : pathname === "/mcp/glossary"
+    const server =
+      pathname === "/mcp/glossary"
         ? createWithMateGlossaryMcpServer(deps, false, nameSeparator)
         : createWithMateSessionMcpServer(deps, nameSeparator);
-    if (context.review) {
-      const review = context.review;
-      server.registerTool(
-        APPROVAL_REVIEW_DECIDE_TOOL,
-        {
-          description:
-            "Return the structured decision for the currently requested WithMate approval review only.",
-          inputSchema: approvalReviewDecisionSchema.extend({
-            requestId: z.uuid(),
-          }),
-        },
-        ({ requestId, ...decision }) => {
-          const accepted =
-            this.#isCurrent(context) && review.submit(requestId, decision);
-          return {
-            content: [
-              {
-                type: "text",
-                text: accepted
-                  ? "Decision accepted for this review."
-                  : "No pending review accepts this decision.",
-              },
-            ],
-            ...(accepted ? {} : { isError: true }),
-          };
-        },
-      );
-    }
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: randomUUID,
       enableJsonResponse: true,
@@ -402,11 +327,7 @@ export class ManagedHttpMcpHost {
     response: ServerResponse,
   ): Promise<void> {
     const pathname = request.url;
-    if (
-      pathname !== "/mcp/glossary" &&
-      pathname !== "/mcp/session" &&
-      pathname !== "/mcp/review"
-    ) {
+    if (pathname !== "/mcp/glossary" && pathname !== "/mcp/session") {
       reply(response, 404, "Unknown MCP endpoint.");
       return;
     }
@@ -422,13 +343,8 @@ export class ManagedHttpMcpHost {
     const context =
       typeof token === "string" ? this.#connections.get(token) : undefined;
     if (!context || !this.#isCurrent(context)) {
-      if (context?.review) this.#closeContext(context);
-      else if (context) this.release(context.handle);
+      if (context) this.release(context.handle);
       reply(response, 401, "MCP turn credential is inactive.");
-      return;
-    }
-    if (Boolean(context.review) !== (pathname === "/mcp/review")) {
-      reply(response, 403, "MCP credential does not authorize this endpoint.");
       return;
     }
     if (request.method !== "POST" && request.method !== "DELETE") {

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 
-import type {
-  CharacterDetail,
-  CharacterRuntimeSnapshot,
-} from "../../src-shared/character/character-catalog.js";
-import { parseCharacterDefinitionMarkdown } from "../../src-shared/character/character-definition.js";
-import { buildCharacterRuntimePromptSection } from "../../src-shared/character/character-runtime-snapshot.js";
+import type { CharacterDetail } from "../../src-shared/character/character-catalog.js";
+import {
+  parseCharacterDefinitionMarkdown,
+  stripCharacterDefinitionFrontmatter,
+} from "../../src-shared/character/character-definition.js";
 import {
   buildCharacterEditorValidationSummary,
   buildCreateCharacterInputFromDraft,
@@ -24,11 +25,12 @@ import {
 } from "./character-editor-state.js";
 import { useDialogA11y } from "../ui/a11y.js";
 import {
+  LaunchDialogError,
   LaunchDialogFooter,
   LaunchDialogShell,
 } from "../launch/launch-dialog-shell.js";
 import {
-  ProviderLaunchField,
+  ProviderLaunchPicker,
   type ProviderLaunchLoadStatus,
 } from "../launch/provider-launch-picker.js";
 import {
@@ -49,6 +51,7 @@ import { CharacterAvatar } from "../ui/ui-utils.js";
 import { LoadingIndicator, type ReadStatus } from "../ui/loading-indicator.js";
 import { CharacterEditorReadError } from "./character-editor-read-error.js";
 import { ButtonContent } from "../ui/button-content.js";
+import { markdownComponents } from "../ui/markdown/markdown-components.js";
 
 /** ウィンドウの URL で指定された編集先を返し、ID が空またはウィンドウがなければ新規扱いにする。 */
 function getCharacterEditorCharacterIdFromLocation(): string | null {
@@ -60,24 +63,6 @@ function getCharacterEditorCharacterIdFromLocation(): string | null {
     new URLSearchParams(window.location.search).get("characterId")?.trim() ??
     "";
   return characterId || null;
-}
-
-/** 保存済みのスナップショットを要求せず、現在の下書きから実行時プロンプトのプレビュー用入力を作る。 */
-function buildPreviewRuntimeSnapshot(
-  draft: CharacterEditorDraft,
-): CharacterRuntimeSnapshot {
-  return {
-    characterId: draft.characterId ?? "preview-character",
-    name: draft.name,
-    description: draft.description,
-    iconFilePath: draft.iconFilePath,
-    theme: draft.theme,
-    definitionMarkdown: draft.definitionMarkdown,
-    definitionSha256: "",
-    definitionByteSize: new TextEncoder().encode(draft.definitionMarkdown)
-      .byteLength,
-    snapshotAt: new Date().toISOString(),
-  };
 }
 
 /** カタログと設定の両方が揃った時点で、設定上有効な作成支援用 Provider に絞る。 */
@@ -147,11 +132,25 @@ export default function CharacterEditorApp() {
   const saving = savingAction !== null;
   const [authoringStarting, setAuthoringStarting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [{ message: feedback, details: feedbackDetails }, setFeedbackState] =
-    useState({ message: "", details: "" });
+  const [
+    {
+      message: feedback,
+      details: feedbackDetails,
+      errorKind: feedbackErrorKind,
+    },
+    setFeedbackState,
+  ] = useState<{
+    message: string;
+    details: string;
+    errorKind: "reload" | "authoring-launch" | null;
+  }>({ message: "", details: "", errorKind: null });
   /** 利用者への通知と診断の詳細を一緒に更新し、詳細の指定がなければ前の詳細を消す。 */
-  const setFeedback = (message: string, details = "") =>
-    setFeedbackState({ message, details });
+  const setFeedback = (
+    message: string,
+    details = "",
+    errorKind: "reload" | "authoring-launch" | null = null,
+  ) => setFeedbackState({ message, details, errorKind });
+  const [authoringLaunchError, setAuthoringLaunchError] = useState("");
   const draftRef = useRef(draft);
   const definitionImportInputRef = useRef<HTMLInputElement | null>(null);
   const notesImportInputRef = useRef<HTMLInputElement | null>(null);
@@ -159,11 +158,22 @@ export default function CharacterEditorApp() {
   const closeConfirmationCancelButtonRef = useRef<HTMLButtonElement | null>(
     null,
   );
+  const authoringLaunchOpenRef = useRef(authoringLaunchOpen);
+  const authoringStartingRef = useRef(false);
+  const mountedRef = useRef(true);
   const authoringRefreshPendingRef = useRef(false);
   const retryCharacterReadRef = useRef<(() => void) | null>(null);
   const confirmedCloseRef = useRef(false);
 
   draftRef.current = draft;
+  authoringLaunchOpenRef.current = authoringLaunchOpen;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const validation = useMemo(
     () => buildCharacterEditorValidationSummary(draft),
@@ -196,22 +206,40 @@ export default function CharacterEditorApp() {
     authoringProviderSelectionReady &&
     enabledAuthoringProviders.length === 0;
   const authoringLaunchFeedback =
-    authoringProviderLoadStatus === "error"
-      ? ""
-      : !authoringProviderSelectionReady
-        ? ""
-        : authoringProviderBlocked
-          ? "Enable a coding agent provider in Settings."
-          : feedback;
+    authoringProviderSelectionReady && !authoringProviderBlocked
+      ? authoringLaunchError
+      : "";
+  /** 起動ダイアログだけを閉じ、起動失敗の診断を本体へ残さない。 */
+  const closeAuthoringLauncher = () => {
+    setAuthoringLaunchOpen(false);
+    setAuthoringLaunchError("");
+  };
   const {
     dialogRef: authoringDialogRef,
     handleDialogKeyDown: handleAuthoringDialogKeyDown,
   } = useDialogA11y<HTMLElement>({
     open: authoringLaunchOpen,
-    /** 起動ダイアログだけを閉じ、Character の下書きはそのままにする。 */
-    onClose: () => setAuthoringLaunchOpen(false),
+    onClose: closeAuthoringLauncher,
     initialFocusRef: authoringStartButtonRef,
   });
+
+  useEffect(() => {
+    if (!authoringLaunchOpen) return;
+    const dialog = authoringDialogRef.current;
+    const active = document.activeElement;
+    if (
+      dialog &&
+      (active === document.body ||
+        (active && dialog.contains(active) && active.matches(":disabled")))
+    ) {
+      dialog.focus();
+    }
+  }, [
+    authoringLaunchOpen,
+    authoringStarting,
+    authoringProviderLoadStatus,
+    authoringDialogRef,
+  ]);
   const {
     dialogRef: closeConfirmationDialogRef,
     handleDialogKeyDown: handleCloseConfirmationDialogKeyDown,
@@ -234,9 +262,8 @@ export default function CharacterEditorApp() {
     [draft.theme.main, draft.theme.sub],
   );
   const runtimePromptPreview = useMemo(
-    () =>
-      buildCharacterRuntimePromptSection(buildPreviewRuntimeSnapshot(draft)),
-    [draft],
+    () => stripCharacterDefinitionFrontmatter(draft.definitionMarkdown),
+    [draft.definitionMarkdown],
   );
 
   useEffect(() => {
@@ -393,6 +420,7 @@ export default function CharacterEditorApp() {
             setFeedback(
               "Character files could not be reloaded.",
               "The character could not be found while reloading its files.",
+              "reload",
             );
             return;
           }
@@ -427,6 +455,7 @@ export default function CharacterEditorApp() {
               error,
               "Could not reload character files.",
             ),
+            "reload",
           );
         })
         .finally(() => {
@@ -603,53 +632,83 @@ export default function CharacterEditorApp() {
 
   /** 保存済みの利用可能な対象と有効な Provider で作成支援を起動し、復帰後の再読み込みを予約する。 */
   const startAuthoringSession = async () => {
+    if (authoringStartingRef.current) {
+      return;
+    }
     const api = getWithMateApi();
     if (!api) {
-      setFeedback("Open Character Editor in Electron.");
+      if (authoringLaunchOpenRef.current) {
+        setAuthoringLaunchError("Open Character Editor in Electron.");
+      } else {
+        setFeedback("Open Character Editor in Electron.");
+      }
       return;
     }
     if (archived) {
       setFeedback("Archived characters cannot start authoring sessions.");
+      closeAuthoringLauncher();
       return;
     }
     if (!draft.name.trim()) {
       setFeedback("Enter a name before starting an authoring session.");
       setSelectedTab("profile");
+      closeAuthoringLauncher();
       return;
     }
     if (!draft.characterId) {
       setFeedback("Save the character before starting an authoring session.");
+      closeAuthoringLauncher();
       return;
     }
     if (dirty) {
       setFeedback("Save your changes before starting an authoring session.");
+      closeAuthoringLauncher();
       return;
     }
     if (!selectedAuthoringProvider) {
-      setFeedback(
-        "Enable a provider in Settings before starting an authoring session.",
-      );
+      setAuthoringLaunchError("");
       setAuthoringLaunchOpen(true);
       return;
     }
 
+    authoringStartingRef.current = true;
     setAuthoringStarting(true);
-    setFeedback("");
+    setAuthoringLaunchError("");
     try {
       const result = await api.startCharacterAuthoringSession({
         mode: "improve",
         characterId: draft.characterId,
         provider: selectedAuthoringProvider.id,
       });
+      if (!mountedRef.current) {
+        return;
+      }
       authoringRefreshPendingRef.current = true;
+      setAuthoringLaunchError("");
       setFeedback(`Authoring session started: ${result.session.taskTitle}`);
       setAuthoringLaunchOpen(false);
     } catch (error) {
-      setFeedback(
-        formatCharacterEditorError(error, "Could not start authoring session."),
+      if (!mountedRef.current) {
+        return;
+      }
+      const message = formatCharacterEditorError(
+        error,
+        "Could not start authoring session.",
       );
+      if (authoringLaunchOpenRef.current) {
+        setAuthoringLaunchError(message);
+      } else {
+        setFeedback(
+          "Could not open the authoring session.",
+          message,
+          "authoring-launch",
+        );
+      }
     } finally {
-      setAuthoringStarting(false);
+      authoringStartingRef.current = false;
+      if (mountedRef.current) {
+        setAuthoringStarting(false);
+      }
     }
   };
 
@@ -673,7 +732,12 @@ export default function CharacterEditorApp() {
       return;
     }
 
-    setFeedback("");
+    setAuthoringLaunchError("");
+    setFeedbackState((current) =>
+      current.errorKind === "authoring-launch"
+        ? { message: "", details: "", errorKind: null }
+        : current,
+    );
     setAuthoringLaunchOpen(true);
   };
 
@@ -693,7 +757,7 @@ export default function CharacterEditorApp() {
     }
 
     setAuthoringProviderId(provider.id);
-    setFeedback("");
+    setAuthoringLaunchError("");
   };
 
   /** 選んだ画像をプロフィールの下書きに設定する。ダイアログを閉じただけなら変更しない。 */
@@ -1017,15 +1081,48 @@ export default function CharacterEditorApp() {
                 <strong>{draft.name || "New Character"}</strong>
                 {draft.description ? <p>{draft.description}</p> : null}
               </div>
-              <label className="settings-provider-input character-editor-runtime-preview">
-                <span>Runtime Prompt Preview</span>
-                <textarea
-                  value={runtimePromptPreview}
-                  readOnly
-                  rows={14}
-                  spellCheck={false}
-                />
-              </label>
+              <section
+                aria-labelledby="character-runtime-preview-label"
+                className="settings-provider-input character-editor-runtime-preview"
+              >
+                <span id="character-runtime-preview-label">
+                  Runtime Prompt Preview
+                </span>
+                <div className="message-body rich-text character-editor-runtime-preview-body">
+                  {runtimePromptPreview ? (
+                    <>
+                      <h2 className="message-heading level-1">
+                        Character Definition Snapshot
+                      </h2>
+                      <p className="message-paragraph">
+                        Character: {draft.name.trim() || "Unnamed Character"}
+                        {draft.description.trim() ? (
+                          <>
+                            <br />
+                            Description: {draft.description.trim()}
+                          </>
+                        ) : null}
+                      </p>
+                      <ReactMarkdown
+                        remarkPlugins={[remarkGfm]}
+                        components={{
+                          ...markdownComponents,
+                          /** リンクは操作を追加せず、ラベルを本文として表示する。 */
+                          a: ({ children }) => <span>{children}</span>,
+                          /** 画像の読み込みはせず、定義にある代替テキストを表示する。 */
+                          img: ({ alt }) => alt,
+                          /** コード例をコピー操作なしで整形する。 */
+                          pre: ({ children }) => (
+                            <pre className="message-code-block">{children}</pre>
+                          ),
+                        }}
+                      >
+                        {runtimePromptPreview}
+                      </ReactMarkdown>
+                    </>
+                  ) : null}
+                </div>
+              </section>
             </section>
           ) : null}
         </main>
@@ -1040,7 +1137,6 @@ export default function CharacterEditorApp() {
                 ? "Confirm discard of new character"
                 : "Confirm discard of unsaved changes"
             }
-            showDismissControl={false}
             dialogClassName="character-editor-close-dialog"
             footer={
               <div className="character-editor-close-dialog-actions">
@@ -1074,15 +1170,30 @@ export default function CharacterEditorApp() {
 
         {authoringLaunchOpen ? (
           <LaunchDialogShell
-            onClose={() => setAuthoringLaunchOpen(false)}
+            onClose={closeAuthoringLauncher}
             dialogRef={authoringDialogRef}
             onKeyDown={handleAuthoringDialogKeyDown}
             ariaLabel="Character authoring provider"
-            dialogClassName="auxiliary-provider-dialog"
+            dialogClassName="provider-launch-dialog"
+            dialogTabIndex={-1}
             footer={
               <LaunchDialogFooter
-                feedback={authoringLaunchFeedback}
-                startButtonLabel="Start"
+                feedback={
+                  authoringLaunchFeedback ? (
+                    <LaunchDialogError
+                      key={authoringLaunchFeedback}
+                      label="Authoring Launch Error Details"
+                      message={authoringLaunchFeedback}
+                      announcement="Could not open the authoring session."
+                    />
+                  ) : undefined
+                }
+                retry={
+                  !!authoringLaunchFeedback &&
+                  !!selectedAuthoringProvider &&
+                  authoringProviderSelectionReady &&
+                  !authoringProviderBlocked
+                }
                 startButtonDisabled={
                   authoringStarting ||
                   !selectedAuthoringProvider ||
@@ -1090,14 +1201,13 @@ export default function CharacterEditorApp() {
                   authoringProviderBlocked
                 }
                 startButtonBusy={authoringStarting}
-                startButtonLoadingText="Starting authoring session"
+                onClose={closeAuthoringLauncher}
                 onStart={startAuthoringSession}
                 startButtonRef={authoringStartButtonRef}
               />
             }
           >
-            <ProviderLaunchField
-              fieldId="character-authoring-provider-picker"
+            <ProviderLaunchPicker
               providers={enabledAuthoringProviders}
               loadStatus={authoringProviderLoadStatus}
               loadError={authoringProviderLoadError}
@@ -1106,6 +1216,7 @@ export default function CharacterEditorApp() {
               }
               selectedProviderId={selectedAuthoringProvider?.id ?? null}
               onSelectProvider={changeAuthoringProvider}
+              disabled={authoringStarting}
             />
           </LaunchDialogShell>
         ) : null}
@@ -1133,12 +1244,26 @@ export default function CharacterEditorApp() {
           </button>
           {feedbackDetails ? (
             <CharacterEditorReadError
-              key={feedbackDetails}
-              subject="Character Reload"
+              key={`${feedbackErrorKind ?? "error"}:${feedbackDetails}`}
+              subject={
+                feedbackErrorKind === "authoring-launch"
+                  ? "Authoring Launch"
+                  : "Character Reload"
+              }
               summary={feedback}
               details={feedbackDetails}
-              retryBusy={refreshing}
-              onRetry={() => retryCharacterReadRef.current?.()}
+              retryBusy={
+                feedbackErrorKind === "authoring-launch"
+                  ? authoringStarting
+                  : refreshing
+              }
+              onRetry={() => {
+                if (feedbackErrorKind === "authoring-launch") {
+                  void startAuthoringSession();
+                  return;
+                }
+                retryCharacterReadRef.current?.();
+              }}
             />
           ) : (
             <span role="status">{feedback}</span>
@@ -1154,12 +1279,21 @@ export default function CharacterEditorApp() {
               archived ||
               !draft.characterId
             }
-            aria-busy={authoringStarting || undefined}
+            aria-busy={
+              (authoringStarting && feedbackErrorKind !== "authoring-launch") ||
+              undefined
+            }
             aria-label={
-              authoringStarting ? "Starting authoring session" : undefined
+              authoringStarting && feedbackErrorKind !== "authoring-launch"
+                ? "Starting authoring session"
+                : undefined
             }
           >
-            <ButtonContent busy={authoringStarting}>
+            <ButtonContent
+              busy={
+                authoringStarting && feedbackErrorKind !== "authoring-launch"
+              }
+            >
               {initialCharacterId || draft.mode === "edit"
                 ? "Improve With Agent"
                 : "Author With Agent"}

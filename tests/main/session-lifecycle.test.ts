@@ -13,7 +13,6 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
-import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import {
@@ -285,7 +284,7 @@ async function childCharacterFixture(
   );
   return {
     storage,
-    /** 作成元の親とその実行設定を使って同じ子作成操作を呼ぶ。 */
+    /** 同じ親と作成条件で子作成操作を呼ぶ。 */
     create: () =>
       facade.createChildSession(
         { id: parent.id, incarnationId: parent.incarnationId! },
@@ -295,13 +294,12 @@ async function childCharacterFixture(
           provider: "codex",
           model: "model",
           reasoningEffort: "high",
+          approvalMode: "on-request",
+          codexSandboxMode: "workspace-write",
           workspacePath: "C:/prepared-worktree",
         },
         () => {},
-        {
-          providerId: "codex",
-          executionOptions: captureSessionExecutionOptions(parent),
-        },
+        "codex",
       ),
   };
 }
@@ -479,15 +477,15 @@ it("recovers the same prepared creation and publishes only the complete pair", a
 
 // @test-value v2
 // kind = "invariant"
-// claim = "Crew削除は全Mainを一括適用し、実行中の子を保護し、DB適用後のFiles cleanupを同じ操作から再開できる"
+// claim = "Crew削除は全Mainを一括適用し、実行中の子を保護し、DB適用後のFiles cleanupは起動時ではなく明示削除で再開できる"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833" }
 // fault = "起点だけ削除する、実行中の子を巻き込む、またはDB削除後にcleanup対象を失う"
-// observable = "削除拒否後のMain件数、保存されたapplied状態、元folderの存在とcleanup完了状態"
+// observable = "削除拒否後のMain件数、起動復旧後のapplied状態と元folder、明示削除後のcleanup完了状態"
 // observation_boundary = "component-behavior"
 // scope = "Crew atomic deletion and owned Files recovery"
 // lifecycle = "permanent"
 // @end-test-value
-/** CrewのMainを原子的に削除し、実行中の子がいれば保護し、DB適用後は記録されたFilesだけを再開処理する。 */
+/** CrewのDB適用後に残ったFilesは、起動復旧で保持し、明示削除で片付ける。 */
 it("deletes a whole idle Crew and resumes only its fixed owned Files cleanup", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-delete-lifecycle-"),
@@ -546,12 +544,36 @@ it("deletes a whole idle Crew and resumes only its fixed owned Files cleanup", a
       /identity changed/,
     );
     assert.equal((await stat(owned)).isDirectory(), true);
-    const cleaned = await cleanupSessionLifecycleResource(resource);
-    storage.advanceSessionLifecycleOperation(
-      operation.operationId,
-      "complete",
-      [cleaned],
+    const facade = lifecycleFacade(
+      storage,
+      directory,
+      lifecyclePersistence(storage, {
+        id: "codex",
+        label: "Codex",
+        defaultModelId: "",
+        defaultReasoningEffort: "high",
+        models: [],
+      }),
     );
+    const db = new DatabaseSync(path.join(directory, "app.db"));
+    try {
+      const updateInput = db.prepare(
+        "UPDATE session_lifecycle_operations_v6 SET input_json = ? WHERE operation_id = ?",
+      );
+      // 削除レコードを復元した場合だけ失敗する入力で、起動が作成だけを読むことを確かめる。
+      updateInput.run("not json", operation.operationId);
+      await facade.recoverPendingSessionLifecycleOperations();
+      updateInput.run(JSON.stringify(operation.input), operation.operationId);
+    } finally {
+      db.close();
+    }
+    assert.equal((await stat(owned)).isDirectory(), true);
+    assert.equal(
+      storage.getSessionLifecycleOperation(operation.operationId)?.phase,
+      "applied",
+    );
+    await facade.deleteSession(root.id);
+    await assert.rejects(stat(owned), { code: "ENOENT" });
     assert.equal(
       storage.getSessionLifecycleOperation(operation.operationId)?.phase,
       "complete",
@@ -693,7 +715,7 @@ it("reprepares a rejected Crew deletion for the current children and owned Files
 
 // @test-value v2
 // kind = "invariant"
-// claim = "同一子作成要求のFiles失敗・初期Aux失敗後の再試行はCharacterとidentityを再利用し、受付時のモデル・深度と親Turnの権限を保持して完成後だけ公開する"
+// claim = "同一子作成要求のFiles失敗・初期Aux失敗後の再試行はCharacterとidentityを再利用し、指定されたモデル・深度と権限を保持して完成後だけ公開する"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/833; docs/features/parent-child-session-rules.md: 親として依頼するとき" }
 // fault = "途中失敗の再試行で再抽選・重複Sessionを作成するか、受付済みの実行設定をGUI defaultsで置換する"
 // observable = "実DBの子Session件数・Character・実行設定、初期Aux、公開一覧、抽選snapshot作成回数"
@@ -701,8 +723,8 @@ it("reprepares a rejected Crew deletion for the current children and owned Files
 // scope = "common child Session application with real SQLite and Files"
 // lifecycle = "permanent"
 // @end-test-value
-/** Filesと初期Auxiliaryの失敗を越えて同じ子とCharacterを予約し続け、親Turnと受付時の実行設定を保持する。 */
-it("retries child creation without redrawing its Character or replacing parent execution choices", async () => {
+/** Filesと初期Auxiliaryの失敗を越えて、同じ子・Character・実行設定を保持する。 */
+it("retries child creation without redrawing its Character or replacing requested execution settings", async () => {
   const directory = await mkdtemp(
     path.join(os.tmpdir(), "withmate-create-child-"),
   );
@@ -891,21 +913,16 @@ it("retries child creation without redrawing its Character or replacing parent e
     provider: "codex",
     model: "model",
     reasoningEffort: "high" as const,
+    approvalMode: "on-request" as const,
+    codexSandboxMode: "read-only" as const,
+    codexReviewer: "auto-review" as const,
     workspacePath: "C:/prepared-worktree",
     title: "Child",
-  };
-  const actorExecution = {
-    providerId: "codex",
-    executionOptions: {
-      ...captureSessionExecutionOptions(root),
-      codexSandboxMode: "read-only" as const,
-      codexReviewer: "auto-review" as const,
-    },
   };
   try {
     const actor = { id: root.id, incarnationId: root.incarnationId! };
     await assert.rejects(
-      facade.createChildSession(actor, request, () => {}, actorExecution),
+      facade.createChildSession(actor, request, () => {}, "codex"),
       /Files failed/,
     );
     assert.equal(
@@ -1082,19 +1099,14 @@ it("guards expiry and unresolved Coordination by the actual Crew conversation id
       storage.getCrewDeletionStatus(root.id, root.incarnationId!).allowed,
       true,
     );
-    storage.beginSessionLifecycleOperation({
-      operationId: "expired-root",
-      kind: "delete",
-      input: { cutoffIso: cutoff.cutoffIso },
-      targets: [root, child].map((item) => ({
-        id: item.id,
-        incarnationId: item.incarnationId,
-      })),
-    });
     storage.updateSession({ ...child, updatedAt: recent });
-    assert.throws(
-      () => storage.deleteSessionCrewForLifecycle("expired-root"),
-      /activity cutoff/,
+    assert.equal(
+      storage.deleteSessionsForMaintenance(
+        root.id,
+        [root.id, child.id],
+        cutoff,
+      ),
+      false,
     );
     assert.notEqual(storage.getSession(root.id), null);
     assert.notEqual(storage.getSession(child.id), null);
@@ -1324,13 +1336,12 @@ it("revalidates pending child execution support without redrawing its prepared C
       provider: "codex",
       model: "model",
       reasoningEffort: "high" as const,
+      approvalMode: "on-request" as const,
+      codexSandboxMode: "workspace-write" as const,
       workspacePath: "C:/prepared-worktree",
     };
     await assert.rejects(
-      facade.createChildSession(actor, request, () => {}, {
-        providerId: "codex",
-        executionOptions: captureSessionExecutionOptions(parent),
-      }),
+      facade.createChildSession(actor, request, () => {}, "codex"),
       /Files failed/,
     );
     const prepared =
@@ -1529,6 +1540,8 @@ it("converges GUI and child creation across each staging publication crash bound
           provider: "codex",
           model: "model",
           reasoningEffort: "high" as const,
+          approvalMode: "on-request" as const,
+          codexSandboxMode: "workspace-write" as const,
           workspacePath: "C:/prepared-worktree",
         };
         /** 入口をGUIかAgentに切り替えつつ、再試行の要求と受付キーは変えない。 */
@@ -1539,10 +1552,7 @@ it("converges GUI and child creation across each staging publication crash bound
                 { id: parent!.id, incarnationId: parent!.incarnationId! },
                 childRequest,
                 () => {},
-                {
-                  providerId: "codex",
-                  executionOptions: captureSessionExecutionOptions(parent!),
-                },
+                "codex",
               );
         await assert.rejects(invoke(makeFacade()), /simulated crash/);
         const pending = storage.listPendingSessionLifecycleOperations()[0];

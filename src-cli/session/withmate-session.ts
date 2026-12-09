@@ -7,6 +7,7 @@ import {
   sessionOperationRequestSchemas,
   sessionOperationSuccessSchemas,
   sessionOperationResultSchema,
+  SESSION_ENQUEUE_PERMISSION_HELP,
   SESSION_OPERATION_DESCRIPTIONS,
   type SessionOperation,
 } from "../../src-shared/session/session-management-contract.js";
@@ -46,12 +47,16 @@ Session self/list/get/create-child return saved public Character id/name/descrip
 Directory operations target your own Session or its direct child. Main and Auxiliary share their list; changes affect subsequent Turns, not the running Turn. Removal unregisters a path and never deletes files.
 get-instructions: ${SESSION_OPERATION_DESCRIPTIONS.get_instructions}
 set-instructions (JSON input: {"body":"..."}): ${SESSION_OPERATION_DESCRIPTIONS.set_instructions}
+list-live-requests: ${SESSION_OPERATION_DESCRIPTIONS.list_live_requests}
+answer-live-request: ${SESSION_OPERATION_DESCRIPTIONS.answer_live_request}
 Normal messages enqueue only between actual direct parents and children, including mixed Providers. A receipt is not a completed Turn.
-get-catalog reports participant settings. Agent delivery, Steer and child creation require both Providers to allow orchestration when they execute; enqueue acceptance does not grant permission to deliver.
-Enqueue captures the recipient's saved Approval, Sandbox and Reviewer in both directions. Permission overrides and inheritance switches are not accepted. Parent-to-child requests also require model and reasoningEffort; use "" for models without Depth. Child-to-parent may omit model/depth to capture the parent's saved choices at acceptance. For either direction, codexSpeed can select a speed from the recipient model's get-catalog entry; omitting it captures the recipient's saved speed. These choices affect only this receipt's normal Turn, never saved settings or a running Turn; Reviewer is retained and incompatible Approval is rejected. Retries must preserve explicit choices, including omissions; inspect receipt.accepted.request.executionOptions for the acceptance snapshot. The app's Turn permission setting may override Approval and Codex Sandbox at start; inspect receipt.dispatched.request.executionOptions for the settings used by a new Turn.
+get-catalog: ${SESSION_OPERATION_DESCRIPTIONS.get_catalog}
+Enqueue captures the recipient's saved Approval, Sandbox and Reviewer in both directions. Permission overrides and inheritance switches are not accepted. Parent-to-child requests also require model and reasoningEffort; use "" for models without Depth. Child-to-parent may omit model/depth to capture the parent's saved choices at acceptance. For either direction, codexSpeed can select a speed from the recipient model's get-catalog entry; omitting it captures the recipient's saved speed. These choices affect only this receipt's normal Turn, never saved settings or a running Turn; Reviewer is retained and incompatible Approval is rejected. Retries must preserve explicit choices, including omissions. ${SESSION_ENQUEUE_PERMISSION_HELP}
 Enqueue deliveryTiming is immediate by default, or explicitly after_source_turn to wait for the exact sending Turn's saved completed/failed/canceled state before starting a normal recipient Turn. Both return a durable receipt immediately; unknown source state does not release delivery. Delayed messages never auto-Steer or block immediate consultation or GUI input. Coordination remains immediate.
 Only direct parents cancel pending child receipts, stop a specified child Turn, or explicitly steer a running child Turn. Steer requires target and get.currentTurn.turnId (WithMate, not native Provider ID) and message; only Codex currently supports it. It uses the running settings and never starts a Turn or automatically falls back to enqueue. applied/not-applied and SESSION_STEER_UNKNOWN (effect unknown) are distinct; inspect list-execution-inputs/get-execution-input and inputOrigin, including unresolved records, before deciding what to do. Never automatically resend unknown delivery. Queue editing, Role promotion, user answering or approval is not exposed.
 create-child: ${SESSION_OPERATION_DESCRIPTIONS.create_child}
+start-subagent: ${SESSION_OPERATION_DESCRIPTIONS.start_subagent}
+list-subagents: ${SESSION_OPERATION_DESCRIPTIONS.list_subagents}
 ${SESSION_OPERATING_POLICY_READ_NOTICE} CLI operation names use hyphens instead of underscores.
 For consultation, create then deliver to the saved actual caller; the authorized respondent may escalate the same record to the user. Agent answers return directly to the immutable initiator. Save+queue delivery is atomic; reading does not consume answers. Withdrawal retains valid answers and accepted deliveries; only trusted GUI creates real user answers.
 Enqueue and get-receipt require a UUID requestId. On unknown enqueue outcome recover using get-receipt with the original requestId; never automatically create a new request.

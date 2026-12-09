@@ -272,7 +272,13 @@ async function mountHome(initial?: {
         monitorEntries(),
         auxiliaryQuery(),
       ]);
-      return { entries, auxiliarySessions, hasMore: false, nextCursor: null };
+      return {
+        entries,
+        auxiliarySessions,
+        managedSubagents: [],
+        hasMore: false,
+        nextCursor: null,
+      };
     },
     /** 相談がない状態でMonitorの表示だけを検証する。 */
     executeCoordination: async () => ({
@@ -952,16 +958,16 @@ test("履歴未準備時のStart無効化と回復後の開始、作成失敗fee
     assert.equal(home.requests.length, 2);
     assert.equal(home.requests[1]?.characterId, "used");
     assert.match(
-      dialog.querySelector('[role="alert"]')?.textContent ?? "",
+      dialog.querySelector('.launch-error [role="status"]')?.textContent ?? "",
       /Check Recent Sessions before trying again/,
     );
     const details = dialog.querySelector<HTMLButtonElement>(
-      '[aria-label="Session Creation Error Details"]',
+      '[aria-label="Session Creation Details"]',
     );
     assert.ok(details);
     await act(async () => details.click());
     const errorPanel = home.element.ownerDocument.querySelector(
-      '[role="dialog"][aria-label="Session Creation Error Details"]',
+      '[role="dialog"][aria-label="Session Creation Details"]',
     );
     assert.ok(errorPanel);
     assert.match(errorPanel.textContent ?? "", /Create failed/);

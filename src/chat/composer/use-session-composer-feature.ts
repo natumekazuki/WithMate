@@ -432,7 +432,7 @@ export function useSessionComposerFeature(input: {
       selectedCodexSpeed: bridge.session.codexSpeed,
     });
     const approval = getSessionApprovalDisplay(displayedPermissions);
-    const approvalOptions = getSessionApprovalChoices();
+    const approvalOptions = getSessionApprovalChoices(bridge.session.provider);
     const composerSendability =
       bridge.target === "auxiliary"
         ? buildComposerSendabilityState({

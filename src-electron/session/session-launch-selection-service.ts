@@ -1,5 +1,6 @@
 import type { ApprovalMode } from "../../src-shared/settings/approval-mode.js";
 import { getDefaultApprovalModeForProvider } from "../../src-shared/settings/provider-runtime-options.js";
+import { supportsNativeAutoReview } from "../../src-shared/settings/session-approval-choice.js";
 import {
   DEFAULT_CODEX_SANDBOX_MODE,
   type CodexSandboxMode,
@@ -39,7 +40,6 @@ export type SessionLaunchSelection = {
   providerSandboxMode?: CodexSandboxMode;
   codexSpeed: CodexSpeed;
   codexReviewer: CodexReviewer;
-  withMateReviewerExplicit?: true;
   customAgentName: string;
 };
 
@@ -137,10 +137,9 @@ export class SessionLaunchSelectionService {
         ? { providerSandboxMode: latestSession.providerSandboxMode }
         : {}),
       codexSpeed: latestSession?.codexSpeed ?? DEFAULT_CODEX_SPEED,
-      codexReviewer: latestSession?.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
-      ...(latestSession?.withMateReviewerExplicit
-        ? { withMateReviewerExplicit: true }
-        : {}),
+      codexReviewer: supportsNativeAutoReview(provider.id)
+        ? (latestSession?.codexReviewer ?? DEFAULT_CODEX_REVIEWER)
+        : DEFAULT_CODEX_REVIEWER,
       customAgentName: latestSession?.customAgentName ?? "",
     };
   }

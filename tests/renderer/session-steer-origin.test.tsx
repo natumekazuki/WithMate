@@ -267,12 +267,12 @@ test("direct Steer attribution survives remount and stays separate from the Turn
         /parent\.png/,
       );
       assert.equal(
-        parent.querySelector(".session-message-mention")?.textContent,
+        parent.querySelector(".session-message-mention-label")?.textContent,
         "@Saved Child",
       );
       assert.equal(
         parent.querySelector(".related-session-direction")?.textContent,
-        "From",
+        "←",
       );
       await act(async () =>
         (

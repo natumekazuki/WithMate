@@ -238,9 +238,6 @@ export const WITHMATE_SET_SESSION_PINNED_CHANNEL =
   "withmate:set-session-pinned";
 /** 許可されたウィンドウから対象 Session の削除を依頼する。単にウィンドウを閉じる操作とは異なる。 */
 export const WITHMATE_DELETE_SESSION_CHANNEL = "withmate:delete-session";
-/** 設定画面から最終活動日の期限で Crew を整理し、削除した対象と稼働中で見送った対象を区別して返す。 */
-export const WITHMATE_DELETE_SESSIONS_LAST_ACTIVE_BEFORE_CHANNEL =
-  "withmate:delete-sessions-last-active-before";
 /** Mate の作成済み・未作成・取得不能などを画面で判定できるよう、保存状態を取得する。 */
 export const WITHMATE_GET_MATE_STATE_CHANNEL = "withmate:get-mate-state";
 /** Mate の管理画面で使う表示情報・アバター・プロフィール各節の保存情報を取得する。 */
@@ -527,12 +524,9 @@ export const WITHMATE_CLOSE_SESSION_FILE_PREVIEW_WINDOWS_CHANNEL =
 /** プレビューの一覧が変わったことだけを主 Home に伝え、改めて一覧を読めるようにする。 */
 export const WITHMATE_SESSION_FILE_PREVIEW_WINDOWS_CHANGED_EVENT =
   "withmate:session-file-preview-windows-changed";
-/** 設定画面で削除内容を確認できるよう、Session Folder の候補を走査して確認用 ID を発行する。走査では削除しない。 */
-export const WITHMATE_SCAN_SESSION_FOLDER_CLEANUP_CHANNEL =
-  "withmate:scan-session-folder-cleanup";
-/** 設定画面が確認した走査 ID を受け取り、候補を再検証して Session Folder のクリーンアップを実行する。 */
-export const WITHMATE_RUN_SESSION_FOLDER_CLEANUP_CHANNEL =
-  "withmate:run-session-folder-cleanup";
+/** 設定画面から、指定日より前の Crew のファイル掃除または削除を行う。 */
+export const WITHMATE_MAINTAIN_SESSION_STORAGE_CHANNEL =
+  "withmate:maintain-session-storage";
 /** 主 Home に Crew 一覧の一ページを返す。Main の親子関係と開閉状態、および関連 Auxiliary の概要を含む。 */
 export const WITHMATE_LIST_HOME_CREW_PAGE_CHANNEL =
   "withmate:list-home-crew-page";

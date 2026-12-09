@@ -154,6 +154,9 @@ export class SessionManagementRuntimeService {
       operation === "get_instructions" ||
       operation === "set_instructions" ||
       operation === "get_turn_context" ||
+      operation === "list_live_requests" ||
+      operation === "answer_live_request" ||
+      operation === "start_subagent" ||
       operation === "collect_turn_input";
     try {
       // 指示と Turn Context の操作では Worker でもバインディングと Turn の両方を確認する。
@@ -163,7 +166,7 @@ export class SessionManagementRuntimeService {
       if (requiresBoundAdmission && !bindingState)
         throw new RuntimeTurnInactiveError();
       const isLocalPr = isLocalPrAgentOperation(operation);
-      /** 認証した主体と実行設定を保ったまま、Local PR または通常の Session 操作へ振り分ける。 */
+      /** 認証した主体を保ったまま、Local PR または通常の Session 操作へ振り分ける。 */
       const execute = () =>
         // どちらの公開アダプターも、標準のバインディングと Turn の実行許可を確認してから PR アプリケーションに入る。
         isLocalPr
@@ -185,10 +188,7 @@ export class SessionManagementRuntimeService {
           : this.deps.application.execute(operation, request.body, {
               actor: actor.data,
               assertCurrent,
-              actorExecution: admission.handle.executionOptions && {
-                providerId: admission.handle.providerId,
-                executionOptions: admission.handle.executionOptions,
-              },
+              actorProvider: admission.handle.providerId,
             });
       // 読み取りと対象範囲を限定した書き込み（指示の置換を含む）では、Worker に実行許可を引き継ぐ。
       // Coordination はコミット後にキューを起こす処理を、この送信元のスコープから切り離す。
@@ -197,6 +197,8 @@ export class SessionManagementRuntimeService {
       isSessionOperatingPolicyOperation(operation) ||
       operation.startsWith("coordination_") ||
       operation === "collect_turn_input" ||
+      operation === "answer_live_request" ||
+      operation === "start_subagent" ||
       operation === "add_directory" ||
       operation === "remove_directory" ||
       operation === "set_instructions"

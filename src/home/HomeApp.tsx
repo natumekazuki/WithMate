@@ -94,6 +94,7 @@ import { runSessionMonitorContextMenu } from "./home-session-monitor-feedback.js
 import type {
   SessionMonitorContextMenuPoint,
   SessionMonitorEntryKind,
+  ManagedSubagentWindowSelection,
 } from "../../src-shared/window/withmate-window-types.js";
 import { useHomeSessionMonitor } from "./use-home-session-monitor.js";
 import {
@@ -159,12 +160,11 @@ export default function HomeApp() {
     useState<HomeRightPaneView>("monitor");
   const {
     settingsFeedback,
+    storageMaintenanceFeedback,
     settingsErrors,
     setSettingsFeedback,
     clearSettingsFeedback,
   } = useSettingsFeedback();
-  const [sessionCleanupCutoffDate, setSessionCleanupCutoffDate] = useState("");
-  const [deletingOldSessions, setDeletingOldSessions] = useState(false);
   const [appSettings, setAppSettings] = useState<AppSettings>(
     createDefaultAppSettings(),
   );
@@ -773,10 +773,13 @@ export default function HomeApp() {
         monitorSnapshot.entries.map(({ id }) => id),
         sessionSearchText,
         monitorSnapshot.auxiliarySessions,
+        undefined,
+        monitorSnapshot.managedSubagents,
       ),
     [
       monitorSnapshot.entries,
       monitorSnapshot.auxiliarySessions,
+      monitorSnapshot.managedSubagents,
       sessionSearchText,
     ],
   );
@@ -987,8 +990,6 @@ export default function HomeApp() {
     getPersistedSettingsDraft: () => settingsDraftRef.current ?? settingsDraft,
     setSettingsFeedback,
     /** 削除操作の対象を決めるため、設定画面で入力された基準日を渡す。 */
-    getSessionCleanupCutoffDate: () => sessionCleanupCutoffDate,
-    setDeletingOldSessions,
     /** 設定画面の操作で一覧が変わった後、表示中のページ範囲を保って再取得する。 */
     refreshSessionSummaries: async () => {
       await refreshSessionSummaries("preserve");
@@ -1020,10 +1021,8 @@ export default function HomeApp() {
     },
     settingsDirty,
     settingsFeedback,
+    storageMaintenanceFeedback,
     settingsErrors,
-    sessionCleanupCutoffDate,
-    deletingOldSessions,
-    onChangeSessionCleanupCutoffDate: setSessionCleanupCutoffDate,
     ...settingsDraftHandlers,
     ...settingsCommandHandlers,
   };
@@ -1049,10 +1048,17 @@ export default function HomeApp() {
   const openMonitorSession = async (
     sessionId: string,
     auxiliarySessionId?: string,
+    managedSubagent?: ManagedSubagentWindowSelection,
   ) => {
     setSessionMonitorFeedback("");
     try {
-      await openSessionWindow(sessionId, auxiliarySessionId);
+      if (managedSubagent)
+        await getWithMateApi()?.openSession(
+          sessionId,
+          auxiliarySessionId,
+          managedSubagent,
+        );
+      else await openSessionWindow(sessionId, auxiliarySessionId);
     } catch (error) {
       setSessionMonitorFeedback(
         error instanceof Error
@@ -1220,6 +1226,15 @@ export default function HomeApp() {
         randomLaunchReadiness,
         launchCreationError,
         launchStarting,
+        characterLoadError: launchCharacterCatalog.error,
+        onRetryLaunchCharacters: homeLaunchHandlers.onRetryLaunchCharacters,
+        /** Provider の候補を組み立てる読み取りのうち、失敗したものだけをやり直す。 */
+        onRetryProviderLoad: () => {
+          if (appSettingsLoadStatus === "error")
+            baseSettingsContentProps.onRetryAppSettings?.();
+          if (modelCatalogLoadStatus === "error")
+            baseSettingsContentProps.onRetryModelCatalog?.();
+        },
         onClose: homeLaunchHandlers.onCloseLaunchDialog,
         onChangeTitle: homeLaunchHandlers.onChangeTitle,
         onSelectRole: homeLaunchHandlers.onSelectLaunchRole,

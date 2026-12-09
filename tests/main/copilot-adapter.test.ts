@@ -3768,9 +3768,9 @@ describe("CopilotAdapter session settings", () => {
     const input = createRunSessionInput();
     input.session.approvalMode = "never";
     input.executionOptions = captureSessionExecutionOptions(input.session);
-    const manual: unknown[] = [];
-    input.onApprovalRequest = (_request, _signal, review, onDecisionSource) => {
-      manual.push(review);
+    const manual: LiveApprovalRequest[] = [];
+    input.onApprovalRequest = (request, _signal, onDecisionSource) => {
+      manual.push(request);
       onDecisionSource?.("manual");
       return "approve";
     };
@@ -3803,7 +3803,10 @@ describe("CopilotAdapter session settings", () => {
         manualCopilotDecision("approve-once"),
       );
     }
-    assert.deepEqual(manual, [undefined, undefined]);
+    assert.deepEqual(
+      manual.map(({ kind }) => kind),
+      ["read", "write"],
+    );
     const unavailable = buildCopilotSessionSettings(
       { ...input, onApprovalRequest: undefined },
       EMPTY_PROMPT,
@@ -3862,7 +3865,7 @@ describe("CopilotAdapter session settings", () => {
   // claim = "Copilot Safety Focusedは通常のSDK分類readを通し、実際の要承認read/writeとMCPの自己申告を承認しない"
   // oracle = { type = "contract", ref = "docs/design/provider-adapter.md#approval-modes" }
   // fault = "すべてのcallbackを拒否して通常readを失うか、実askやMCP readOnlyヒントを承認不要と誤認する"
-  // observable = "通常read・要承認read/write・MCP callbackのSDK返却値と手動／審査bridgeの呼出"
+  // observable = "通常read・要承認read/write・MCP callbackのSDK返却値と手動承認の呼出"
   // observation_boundary = "component-behavior"
   // scope = "Copilot SDK permission callback、新しいSafety Focused"
   // lifecycle = "permanent"
@@ -3870,7 +3873,7 @@ describe("CopilotAdapter session settings", () => {
   // impact = "要承認操作が無断で実行されるか、通常読取まで使えなくなる"
   // distinction = "runtime共通の実ask testはSDKの通常分類・promptRequestの差を通らない"
   // @end-test-value
-  /** Safety Focused は通常の SDK 分類 read を通しても、明示確認が必要な read・write や MCP の readOnly 自己申告は許可せず、審査も開かない。 */
+  /** Safety Focused は通常の SDK 分類 read を通しても、明示確認が必要な read・write や MCP の readOnly 自己申告は許可しない。 */
   it("Copilot Safety Focused distinguishes read classification from a real approval prompt", async () => {
     const input = createRunSessionInput();
     input.executionOptions = {
@@ -3878,7 +3881,7 @@ describe("CopilotAdapter session settings", () => {
       approvalMode: "safety-focused",
     };
     input.onApprovalRequest = () =>
-      assert.fail("Safety Focused must not open an approval or a review");
+      assert.fail("Safety Focused must not open an approval");
     const handler = buildCopilotSessionSettings(
       input,
       EMPTY_PROMPT,
@@ -3922,16 +3925,16 @@ describe("CopilotAdapter session settings", () => {
 
   // @test-value v2
   // kind = "contract"
-  // claim = "Copilotは資格を伏せた実要求を渡し、明示判断要求と本人必須・除外を分け、実回答だけを人間として返す"
+  // claim = "Copilotは資格を伏せた実要求を渡し、実回答だけを人間として返す"
   // oracle = { type = "contract", ref = "docs/design/provider-adapter.md: CopilotAdapterのon-requestとSDK応答" }
-  // fault = "明示判断を本人必須と誤る、managedやSDK除外を審査に出す、実要求の引数を落とす、資格を渡す、または出所不明な承認を採用する"
-  // observable = "approval callbackの審査入力・出所別のSDK応答"
+  // fault = "SDKの確認要求を見落とす、資格を渡す、または出所不明な承認を採用する"
+  // observable = "GUI承認の内容と出所別のSDK応答"
   // observation_boundary = "public-boundary"
   // scope = "copilot-provider-permission"
   // lifecycle = "permanent"
   // distinction = "通常turnの成功では検出できないprovider-controlled permission境界を検証する"
   // @end-test-value
-  /** 確認で使う実要求は資格情報を伏せ、審査できる要求と本人確認が必要な要求を区別し、人の承認・拒否だけにその来歴を付けて返す。 */
+  /** 確認で使う実要求は資格情報を伏せ、人の承認・拒否だけにその来歴を付けて返す。 */
   it("provider-controlled permission handler は approval callback 経由の approve / deny と handler 不在を legacy kind へ橋渡しする", async () => {
     const approvedInput = createRunSessionInput();
     const bindingReference =
@@ -3940,17 +3943,9 @@ describe("CopilotAdapter session settings", () => {
     approvedInput.executionOptions = captureSessionExecutionOptions(
       approvedInput.session,
     );
-    const approvalRequests: Array<{
-      request: LiveApprovalRequest;
-      review: unknown;
-    }> = [];
-    approvedInput.onApprovalRequest = (
-      request,
-      _signal,
-      review,
-      onDecisionSource,
-    ) => {
-      approvalRequests.push({ request, review });
+    const approvalRequests: LiveApprovalRequest[] = [];
+    approvedInput.onApprovalRequest = (request, _signal, onDecisionSource) => {
+      approvalRequests.push(request);
       onDecisionSource?.("manual");
       return "approve";
     };
@@ -3989,23 +3984,6 @@ describe("CopilotAdapter session settings", () => {
       JSON.stringify(approvalRequests),
       new RegExp(PROVIDER_AGENT_RUNTIME_BINDING_REDACTED_MARKER),
     );
-    const cleanWrite = {
-      ...createWritePermissionRequest(),
-      fileName: "F:/repo/review-target.txt",
-      intention: "Create draft",
-    } as PermissionRequest;
-    await approvedSettings.config.onPermissionRequest?.(cleanWrite, {
-      sessionId: "session-1",
-    });
-    assert.deepEqual(approvalRequests[1].review, {
-      operation: { request: cleanWrite, workspacePath: "F:/repo" },
-    });
-    await approvedSettings.config.onPermissionRequest?.(
-      { ...createWritePermissionRequest(), managedApprovalRequired: true },
-      { sessionId: "session-1" },
-    );
-    assert.equal(approvalRequests.length, 3);
-    assert.equal(approvalRequests[2].review, undefined);
     const request = createReadPermissionRequest();
     const promptRequest = {
       ...request,
@@ -4024,106 +4002,14 @@ describe("CopilotAdapter session settings", () => {
       await approvedSettings.config.onPermissionRequest(request, invocation),
       manualCopilotDecision("approve-once"),
     );
-    assert.deepEqual(approvalRequests[3].review, {
-      operation: {
-        request,
-        workspacePath: "F:/repo",
-        promptRequest,
-        assistedApprovalAssessment,
-      },
-    });
-    const confidentialPrompt = {
-      ...promptRequest,
-      intention: `Review ${bindingReference}`,
-    };
-    const confidentialAssessment = {
-      ...assistedApprovalAssessment,
-      rationale: `Rationale ${bindingReference}`,
-    };
-    await approvedSettings.config.onPermissionRequest(request, {
-      sessionId: "session-1",
-      promptRequest: confidentialPrompt,
-      assistedApprovalAssessment: confidentialAssessment,
-    });
-    assert.deepEqual(approvalRequests[4].review, {
-      operation: {
-        request,
-        workspacePath: "F:/repo",
-        promptRequest: {
-          ...confidentialPrompt,
-          intention: `Review ${PROVIDER_AGENT_RUNTIME_BINDING_REDACTED_MARKER}`,
-        },
-        assistedApprovalAssessment: {
-          ...confidentialAssessment,
-          rationale: `Rationale ${PROVIDER_AGENT_RUNTIME_BINDING_REDACTED_MARKER}`,
-        },
-      },
-    });
-    const ineligibleReviews: unknown[] = [];
-    const ineligibleHandler = buildCopilotSessionSettings(
-      {
-        ...approvedInput,
-        /** 審査対象外の要求には承認らしい戻り値があっても適用しないことを確かめるため、渡された審査入力を記録する。 */
-        onApprovalRequest: (_request, _signal, review, onDecisionSource) => {
-          ineligibleReviews.push(review);
-          onDecisionSource?.("reviewer");
-          return "approve";
-        },
-      },
-      EMPTY_PROMPT,
-      "client-key",
-      resolveCustomAgents,
-    ).config.onPermissionRequest;
-    for (const [blockedRequest, blockedInvocation] of [
-      [
-        request,
-        {
-          ...invocation,
-          promptRequest: { ...promptRequest, managedApprovalRequired: true },
-        },
-      ],
-      [
-        request,
-        {
-          ...invocation,
-          assistedApprovalAssessment: {
-            status: "excluded",
-            reason: "content-excluded",
-          },
-        },
-      ],
-      [
-        request,
-        {
-          ...invocation,
-          assistedApprovalAssessment: {
-            status: "failed",
-            reason: "model_error",
-          },
-        },
-      ],
-      [request, { ...invocation, promptRequest: undefined }],
-      [{ ...request, path: "" }, invocation],
-      [{ ...request, requestSandboxBypass: true }, invocation],
-    ] as const) {
-      assert.deepEqual(
-        await ineligibleHandler(blockedRequest, blockedInvocation),
-        blockedCopilotDecision,
-      );
-      assert.deepEqual(ineligibleReviews.splice(0), [undefined]);
-    }
+    assert.equal(approvalRequests[1]?.kind, "read");
 
     const deniedInput = createRunSessionInput();
     deniedInput.session.approvalMode = "on-request";
     deniedInput.executionOptions = captureSessionExecutionOptions(
       deniedInput.session,
     );
-    deniedInput.onApprovalRequest = (
-      _request,
-      _signal,
-      _review,
-      onDecisionSource,
-    ) => {
+    deniedInput.onApprovalRequest = (_request, _signal, onDecisionSource) => {
       onDecisionSource?.("manual");
       return "deny";
     };
@@ -4144,7 +4030,7 @@ describe("CopilotAdapter session settings", () => {
         {
           ...deniedInput,
           /** 出所が未記録または blocked の承認結果を作り、SDK が許可扱いしないことを確認する。 */
-          onApprovalRequest: (_request, _signal, _review, onDecisionSource) => {
+          onApprovalRequest: (_request, _signal, onDecisionSource) => {
             if (source) onDecisionSource?.(source);
             return "approve";
           },
@@ -4160,21 +4046,16 @@ describe("CopilotAdapter session settings", () => {
     }
 
     const controller = new AbortController();
-    const reviewer = Promise.withResolvers<"approve">();
+    const userDecision = Promise.withResolvers<"approve">();
     const canceled = buildCopilotSessionSettings(
       {
         ...deniedInput,
         signal: controller.signal,
-        /** 取消 signal を受け取り、解除されるまで審査結果を保留して、取消後に届く承認を再現する。 */
-        onApprovalRequest: async (
-          _request,
-          signal,
-          _review,
-          onDecisionSource,
-        ) => {
+        /** 取消 signal を受け取り、解除されるまで手動判断を保留して、取消後に届く承認を再現する。 */
+        onApprovalRequest: async (_request, signal, onDecisionSource) => {
           assert.equal(signal, controller.signal);
-          const decision = await reviewer.promise;
-          onDecisionSource?.("reviewer");
+          const decision = await userDecision.promise;
+          onDecisionSource?.("manual");
           return decision;
         },
       },
@@ -4187,7 +4068,7 @@ describe("CopilotAdapter session settings", () => {
       invocation,
     );
     controller.abort();
-    reviewer.resolve("approve");
+    userDecision.resolve("approve");
     assert.deepEqual(await canceledResponse, blockedCopilotDecision);
 
     const missingHandlerInput = createRunSessionInput();
@@ -4252,13 +4133,12 @@ describe("CopilotAdapter session settings", () => {
         notifications.push(requestId);
       },
     });
-    input.onApprovalRequest = (request, _signal, _review, onDecisionSource) => {
+    input.onApprovalRequest = (request, _signal, onDecisionSource) => {
       requests.push(request);
       return service.waitForLiveApprovalDecision(
         input.session.id,
         request,
         controller.signal,
-        undefined,
         onDecisionSource,
       );
     };

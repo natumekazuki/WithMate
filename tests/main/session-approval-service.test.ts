@@ -270,7 +270,6 @@ test("未公開の承認を通知せずhook例外でも公開済みの判断を�
         decisionMode: "direct-decision",
       },
       new AbortController().signal,
-      undefined,
       observe
         ? (source) => {
             sources.push(source);
@@ -332,14 +331,12 @@ test("承認FIFOは重複callbackの判断を共有しMainとAuxを独立に進�
     "main",
     approval("first"),
     new AbortController().signal,
-    undefined,
     firstObserver,
   );
   const second = service.waitForLiveApprovalDecision(
     "main",
     approval("second"),
     new AbortController().signal,
-    undefined,
     (source) => {
       sources.push(`second:${source}`);
     },
@@ -348,7 +345,6 @@ test("承認FIFOは重複callbackの判断を共有しMainとAuxを独立に進�
     "main",
     approval("second"),
     new AbortController().signal,
-    undefined,
     (source) => {
       sources.push(`queued-duplicate:${source}`);
     },
@@ -357,7 +353,6 @@ test("承認FIFOは重複callbackの判断を共有しMainとAuxを独立に進�
     "main",
     approval("first"),
     new AbortController().signal,
-    undefined,
     firstObserver,
   );
   const auxiliary = service.waitForLiveApprovalDecision(

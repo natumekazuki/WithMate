@@ -14,7 +14,7 @@
 - current 実装では `App`、`Prompt Context`、`Coding Agent Providers`、`Diagnostics`、`Repository Glossary`、`Storage Maintenance` を置く。microcopy catalogの編集面や保存設定は提供せず、残存するmicrocopy設定キーは起動時に削除してcurrent `AppSettings`へ読み戻さない
 - Settings のsectionとprovider rowは意味上のgroupを保つが、入れ子の装飾card、重複するsection見出し、説明だけの空行は置かない
 - Settings本文のApp、Prompt Context、Coding Agent Providers、Diagnostics、Repository Glossary、Storage Maintenance、Helpは、native disclosureで個別に開閉する。初期状態は開き、複数sectionを同時に開ける。閉じても子の編集面をunmountせず、draft・入力途中の値・既存の失敗情報を保持する。開閉だけでは設定を保存せず、開閉状態の永続化は行わない。Save Settingsと保存結果はsectionの外へ置く
-- section内部も、AppのNotifications、Providerごとの設定とProvider File Settings、DiagnosticsのApplication Logs、Storage MaintenanceのDelete Old Sessions / Clean Session Filesを独立したnative disclosureとする。単一fieldごとの開閉は増やさず、Prompt Context / Repository Glossary / Help等の単純なgroupは追加分割しない。親を閉じても子の開閉・入力途中・処理結果を保持する。Clean Session Filesの確認dialogはすべてのdisclosureの外（document.body）へ表示し、取消後は表示可能な操作元または閉じた親のsummaryへfocusを戻す
+- section内部では、AppのNotifications、Providerごとの設定とProvider File Settings、DiagnosticsのApplication Logsを独立したnative disclosureにする。親を閉じても子の開閉・入力途中・処理結果は維持する。
 - `Settings Window` はfieldsetの内外でsection間の余白を24pxに揃え、直前の入力欄やfocus枠と区切り線を離す。内容が増えた場合は window 内スクロールで末尾まで操作できるようにする
 - `Session Turn Notification`はturn完了・失敗、Codexの構造化質問、ローカルPRの作成・新版の通知に共通で適用する。`Notification Response Preview`は成功したturnの完了通知だけを対象とし、質問文や入力値は表示しない。通知の条件と復帰先は[Desktop UI](desktop-ui.md#windows-session-notifications)を参照する
 - `Session Approval Notification`はMain／AuxiliaryのCodex・Copilot・Claude・OpenCodeの承認待ち通知を独立して切り替える。既定値は有効で、通知内容はSession名と承認待ちだけとし、承認内容やwarning、pathは表示しない
@@ -63,20 +63,11 @@
     - `Open Logs` / `Open Crash Dumps`
 - `Repository Glossary`
   - `Glossary Proactive Create Limit`
-- `Storage Maintenance`
-  - `Delete Old Sessions`
-  - 指定日より前に最後に使われた Session の削除
-  - 実行中の Session は削除せず、結果フィードバックで skip 件数を返す
-  - `Clean Session Files`: Sessionと会話を残したファイル整理。操作条件は[Session Folder Cleanup](#session-folder-cleanup)を参照
 - `Save Settings`
 - 結果フィードバック
 - 本文の末尾に `App Version`（起動中のアプリのversion。設定として保存しない）
 
 ## Model Management
-
-各 `Coding Agent Providers` の `Allow Orchestration` は、既存の `app_settings.coding_provider_settings_json` に `orchestrationAllowed` として保存する。`Enabled` およびモデルの有効状態とは独立し、新規・未設定のProviderではAntigravityを含めて既定でON。OFFでもProvider自体は無効にならず、本人のStandalone／Auxiliary会話に使える。OFFのProviderでは新しい統括Roleを選択できないが、審査役の選択は制限しない。既存のSession・Role・履歴・保存済み審査設定はそのまま残る。
-
-`WithMate Auto Review` はCoding Agent Providerの実行設定とは別に、共通の審査Provider・Modelと、対応するDepth・Speedを保存する。`Off` が既定。選択項目はラベルと幅を抑えた入力欄を同じ行に置く。対象、共有範囲、実行時の扱いは[WithMate Auto Review](withmate-auto-review.md)を参照する。
 
 `Coding Agent Providers`の各providerに`Models`入口を置き、同じSettings Windowの本文を共通の管理画面へ切り替える。検索とModel単位のcheckboxは4 provider共通とし、OpenCodeだけnativeサービスごとのcheckboxと配下のModel一覧を持つ。サービスOFFは個別設定を上書きせず、サービスONで元の個別設定へ戻る。
 
@@ -93,7 +84,6 @@ Model一覧の先頭に`Enable All`／`Disable All`を置く。OpenCodeでは展
 ## Current Scope
 
 - `App` の `Close Action Dock After Send` を含む表示設定の保存
-- `Force Auto Run And Full Access` は既定でオフ。オンにすると、新しい Turn の開始時に全 Provider の Approval を `Auto Run` に固定し、Codex の Sandbox を `Danger Full Access` に固定する。待機中の Turn も開始時の設定を使う。実行中の Turn と Session ごとの保存値は変更しない。
 - `Preview Wheel Zoom Step`は画像／SVG／Mermaidの共通previewと画像lightboxのCtrl＋wheelの加算刻みを設定する。labelと3桁用の短い入力欄を横並びにし、通常時の説明文・単位表示は置かない。単位はpercentage points、既定値5、範囲は整数1〜100とする。空入力・小数・範囲外は入力欄にエラーを示して保存を止め、保存境界でも不正値を拒否する。設定項目がない既存データは5で初期化し、明示された不正な保存値を既定値へ置き換えない
 - 刻みはapp共通の`AppSettings.previewWheelZoomStep`として永続化し、保存後は開いているSession／独立File Previewへ通知する。次のCtrl＋wheelから新しい刻みを使い、現在倍率・Fit状態・pan位置、Zoom In／Outの10ポイント刻みは変えない。独立File Previewは初期取得と変更通知を購読し、設定取得中・失敗時はCtrl＋wheelの倍率変更だけを止める。preview本体と他の倍率操作は維持し、読込中表示と失敗時のRetryを提供する
 - `Prompt Context` の2項目を個別に保存し、既定値はすべて有効とする。表示labelは `Character Definition Snapshot` / `Current Date` とし、補足説明やHelp iconは表示しない。`Output Boundary`、`Workspace`、`User Input`、添付 reference などの作業境界は切り替えない
@@ -113,24 +103,8 @@ Model一覧の先頭に`Enable All`／`Disable All`を置く。OpenCodeでは展
   - Claude Agentで設定したskill folderも既存のWithMate探索へ使うが、SDKのnative Skill探索元として自動登録しない。選択したskillだけをpathのdirectiveでturnへ渡す。Claude CLIの本人ログイン・native設定・repositoryの`CLAUDE.md`と`.claude/skills`はSDKが読み込み、Settingsはcredentialや独自OAuthを提供しない
   - OpenCodeではnative config rootの`AGENTS.md`と`skills/<name>/SKILL.md`を読込先として案内する。任意の同期先をOpenCode設定へ自動登録せず、foregroundのnative設定読込を維持する
 - Diagnostics の folder open
-- `Storage Maintenance` の古い Session 削除
-  - cutoff date は Settings Window 内の一時入力として扱い、app settings には保存しない
-  - cutoff date のローカル日付 00:00 より前に最後に使われた Session を対象にする
-  - 実行中の Session は削除しない
 
 ## Runtime Policy
-
-### Session Folder Cleanup
-
-`Storage Maintenance`の`Clean Session Files`は、Sessionを削除せずmanaged folderのファイルを完全削除する独立操作である。期間・サイズはWindow内の一時入力とし、app settingsへ保存しない。
-
-- `Last Active`の`From`／`Through`はSessionの最終利用日時をローカル日付で絞り、両日を含む。片端を省略するとその側の制限を設けず、全期間は`All Dates`で明示する。
-- `Min File Size (MiB)`以上を対象とし、同値を含む。`0`は期間内の全ファイルを対象とする。
-- `Calculate`は対象Session Folder数、合計容量、削除対象ファイルの件数・容量だけを表示する。全ファイル一覧やリンク切れの説明、内部ID、保護規則の常設解説は表示しない。
-- `Delete Files…`は条件と削除概要だけの確認を開く。`Cancel`またはEscapeでは何も削除せず、`Permanently Delete`で実行する。正常0件と計算失敗を区別し、未計算・0件・処理中は削除へ進めない。
-- 実行結果は削除件数・容量を表示する。除外・失敗は発生時だけ件数を表示し、失敗原因は操作横の詳細入口から確認する。計算中・削除中は操作button内のspinnerとaccessible busy stateを使う。
-- 条件編集と実行後は計算結果を失効させ、再計算を必要とする。Settingsの古いSession削除とは同時実行しない。実際の対象保護と削除境界は[Session Local Files](session-local-files.md#sessionを残すファイル掃除)に従う。
-- 削除失敗・部分失敗後は同じ`Delete Files…`から再操作できる。再計算した対象の概要を確認し、再び`Permanently Delete`を選ぶまで削除しない。再計算失敗も同じbutton横の詳細入口に表示し、対象が0件なら確認を開かない。
 
 ### Settings Runtime
 
@@ -143,7 +117,6 @@ Model一覧の先頭に`Enable All`／`Disable All`を置く。OpenCodeでは展
 - Settings Windowはapp settingsを取得し、失敗は対象領域で再試行する。無関係な取得の完了や再試行で編集中draftを初期化しない。表示は共通spinnerとaccessible status/busyへ集約し、正常な読込中にLoading文字列を重ねない
 - App Versionは起動中のMain Processから取得し、設定の読込・保存とは独立して表示する。取得失敗時は表示箇所で再試行できる。
 - Settings Windowのsaveの文言組み立てと戻り値解釈は`settings-actions`が担当する
-- Settings Window の古い Session 削除の確認文言と戻り値解釈は `home-settings-actions` が担当し、削除 orchestration は Main Process 側の session command API に委譲する
 - Settings 保存成功時は renderer 側で戻り値の `appSettings` を draft に同期し、dirty 状態を解消する。完了後に常設の成功説明を残さない
 - Settings の save が成功しても、その待機中に加えられた変更は上書きせず、`Unsaved Changes` として draft に残す
 - 未保存の変更がある Settings ウィンドウを閉じると、破棄の確認を表示する。`Cancel` では変更を保持し、`Discard And Close` で破棄して閉じる。未編集、または保存後に変更していなければ確認なしで閉じる。

@@ -22,6 +22,7 @@ import type { ProviderAgentRuntimeBindingProjection } from "./agent-runtime-bind
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import type { ProviderOutput } from "../../src-shared/session/provider-output.js";
 import type { SessionTurnQueueOrigin } from "../../src-shared/session/session-turn-queue.js";
+import type { AuxiliarySessionRole } from "../../src-shared/session/session-role.js";
 
 /** システム指示と Turn 入力を分け、プロバイダー別の送信に使う結合版・画像・追加作業パスも保持する。 */
 export type ProviderPromptComposition = {
@@ -35,6 +36,7 @@ export type ProviderPromptComposition = {
 /** Turn 開始時の Session と実行条件、入力の履歴情報、実行中の承認・質問・診断の接続先をまとめる。 */
 export type RunSessionTurnInput = {
   session: Session;
+  auxiliaryRole?: AuxiliarySessionRole;
   runtimeOwner?: {
     kind: "main" | "auxiliary";
     id: string;
@@ -78,8 +80,6 @@ export type RunSessionTurnInput = {
   signal?: AbortSignal;
   /** Turn の成否とは独立に、管理下のプロセスの後片付けを確認してから、渡す Promise が解決する。 */
   onCleanupPending?: (completion: Promise<void>) => void;
-  /** ネイティブ要求が届いた時点の入力世代を、その要求が待機しても変えない。 */
-  captureApprovalInput?: () => () => boolean;
   onApprovalRequest?: RunSessionTurnApprovalRequestHandler;
   onElicitationRequest?: RunSessionTurnElicitationRequestHandler;
   onElicitationDelivered?: (requestId: string) => void;
@@ -112,8 +112,8 @@ export type RunSessionTurnProgressHandler = (
   changes: RunSessionTurnProgressChanges,
 ) => void | Promise<void>;
 
-/** 承認が利用者の判断、委任レビュー、または実行を許可しない制約のどれに由来するかを表す。 */
-export type ApprovalDecisionSource = "manual" | "reviewer" | "blocked";
+/** 承認が利用者の判断か、実行を許可しない制約に由来するかを表す。 */
+export type ApprovalDecisionSource = "manual" | "blocked";
 /** 承認結果と別に、その判定元を表示や記録へ通知する受け手。 */
 export type ApprovalDecisionSourceObserver = (
   source: ApprovalDecisionSource,
@@ -132,12 +132,10 @@ export function reportApprovalDecisionSource(
   }
 }
 
-/** 実行中の操作について承認結果を返す。レビューに必要な根拠と判定元の通知先を追加で渡せる。 */
+/** 実行中の操作について承認結果を返す。判定元の通知先を追加で渡せる。 */
 export type RunSessionTurnApprovalRequestHandler = (
   request: LiveApprovalRequest,
   signal?: AbortSignal,
-  /** 秘匿化済みのネイティブ操作全体と、ネイティブ側で操作が引き続き有効かを確認する処理。表示用プレビューは使わない。 */
-  review?: { operation: unknown; isCurrent?: () => boolean },
   /** 戻り値が利用される前に、この判定の出所を引数として一度だけ呼ばれる。 */
   onDecisionSource?: ApprovalDecisionSourceObserver,
 ) => Promise<LiveApprovalDecision> | LiveApprovalDecision;

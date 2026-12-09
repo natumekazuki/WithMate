@@ -82,11 +82,12 @@ export function createWindowApi(
       );
     },
     /** Main Session を開き、Auxiliary を指定した場合は同じ会話ウィンドウで選択する。 */
-    openSession(sessionId, auxiliarySessionId) {
+    openSession(sessionId, auxiliarySessionId, managedSubagent) {
       return ipcRenderer.invoke(
         channels.WITHMATE_OPEN_SESSION_CHANNEL,
         sessionId,
         auxiliarySessionId ?? null,
+        ...(managedSubagent ? [managedSubagent] : []),
       );
     },
     /** 対象 Session の所有ウィンドウから、Local PR の専用画面を開くよう要求する。 */

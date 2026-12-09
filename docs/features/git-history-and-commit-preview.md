@@ -6,13 +6,8 @@ Session WindowのFile Explorerから、認可済みGit rootのcommit履歴とcom
 
 ## Historyタブ
 
-`History`タブでは、File Explorerに含まれるGit rootごとに次の情報を表示します。
+`History`タブでcommitを選ぶと、変更ファイルと差分を確認できます。ログなどの別の記録と時刻を照合するときは、一覧の経過時間ではなくcommit詳細の作成日時を参照してください。
 
-- commitのhash、subject、author、日時
-- commitが指すHEAD、branch、tag。共通のbadgeで表示し、文字markerとlabelによって色だけに依存せず種類を区別します。
-- 選択したcommitに含まれるfile
-- commit全体または一つのfileに限定した差分
-- commit時点のfile preview
 - 同じcanonical Git repositoryを複数rootから参照する場合は、History repositoryを一つにまとめます。
 - repository discoveryでは存在するGit repositoryだけを公開し、non-Gitまたはmissing rootはrepository一覧へ追加しません。履歴出力が上限を超えた場合は成功結果として表示しません。
 - branch selectorは`refs/heads`にあるlocal branchだけを対象とし、remote-tracking branchは表示しません。detached HEADまたはbranchがないrepositoryでは、branchを選択するまでcommit listを表示しません。

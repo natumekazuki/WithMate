@@ -11,6 +11,7 @@ export type SettingsFeedbackSource = {
 export function useSettingsFeedback() {
   const [feedback, setFeedback] = useState(() => ({
     message: "",
+    storageMaintenanceFeedback: "",
     errors: new Map<string, { message: string; requiresInput: boolean }>(),
   }));
 
@@ -20,6 +21,10 @@ export function useSettingsFeedback() {
     source: SettingsFeedbackSource,
   ) => {
     setFeedback((current) => {
+      const maintenance =
+        source.action === "clean-session-files" ||
+        source.action === "delete-sessions" ||
+        source.action === "delete-orphaned-folders";
       const errors = new Map(current.errors);
       if (source.error) {
         errors.set(source.action, {
@@ -29,16 +34,29 @@ export function useSettingsFeedback() {
       } else {
         errors.delete(source.action);
       }
-      return { message, errors };
+      return {
+        message: maintenance ? current.message : message,
+        storageMaintenanceFeedback: maintenance
+          ? source.error
+            ? ""
+            : message
+          : current.storageMaintenanceFeedback,
+        errors,
+      };
     });
   };
 
   /** 共通の通知も操作別の失敗もまとめて初期化する。 */
   const clearSettingsFeedback = () => {
-    setFeedback({ message: "", errors: new Map() });
+    setFeedback({
+      message: "",
+      storageMaintenanceFeedback: "",
+      errors: new Map(),
+    });
   };
 
   return {
+    storageMaintenanceFeedback: feedback.storageMaintenanceFeedback,
     settingsFeedback:
       [...feedback.errors.values()]
         .filter((error) => error.requiresInput)

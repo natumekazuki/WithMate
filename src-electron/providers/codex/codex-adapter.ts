@@ -13,12 +13,6 @@ import {
 import { CodexProjectionClient } from "./codex-projection-client.js";
 import { projectCodexQuotaTelemetry } from "./codex-quota-telemetry.js";
 import { parseCodexModelPage } from "./codex-model-catalog.js";
-import { z } from "zod";
-import {
-  APPROVAL_REVIEW_INSTRUCTIONS,
-  approvalReviewDecisionSchema,
-  type OpenApprovalReviewer,
-} from "../approval-reviewer.js";
 import type { ListProviderModelsInput } from "../provider-runtime.js";
 import {
   CODEX_LIVE_PROGRESS_INTERVAL_MS,
@@ -165,7 +159,6 @@ type CodexTransport = Pick<
   CodexAppServerTransport,
   "start" | "request" | "nextEvent" | "close" | "whenClosed"
 >;
-const approvalReviewOutputSchema = z.toJSONSchema(approvalReviewDecisionSchema);
 
 /** 管理 MCP があるときだけ有効設定を読み、旧エントリーの無効化と新しい HTTP 接続の設定を組み合わせる。 */
 async function codexManagedMcpConfig(
@@ -504,184 +497,6 @@ export class CodexAdapter implements ProviderTurnAdapter {
     return composeProviderPrompt(input);
   }
 
-  /** 指定したモデル・推論設定のネイティブ Auto Review を、永続化しない読み取り専用の会話として開始・確認する。 */
-  async openApprovalReviewer({
-    selection,
-    workspacePath,
-    appSettings,
-    binding,
-    signal,
-  }: Parameters<OpenApprovalReviewer>[0]) {
-    signal.throwIfAborted();
-    this.assertCleanupComplete(workspacePath);
-    const { transport, apiKey } = this.createTransport(
-      "codex",
-      appSettings,
-      workspacePath,
-      binding,
-    );
-    let closing: Promise<void> | undefined;
-    let threadId: string | null = null;
-    /** レビュー接続の停止を一度だけ始める。通常の停止試行が失敗しても実際の終了まで使用領域を保持する。 */
-    const close = () => {
-      signal.removeEventListener("abort", onAbort);
-      return (closing ??= transport.close().catch(async () => {
-        this.pendingCleanups.set(transport, {
-          workspace: workspaceKey(workspacePath),
-          threadId,
-        });
-        await transport.whenClosed();
-        this.pendingCleanups.delete(transport);
-      }));
-    };
-    /** 起点のシグナルが中断されたらレビュー接続を閉じる。 */
-    const onAbort = () => {
-      void close();
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    const approvalsReviewer =
-      mapCodexReviewerToApprovalsReviewer("auto-review");
-    const approvalPolicy = "on-request";
-    const { model, reasoningEffort, codexSpeed } = selection;
-    const serviceTier = codexSpeed && mapCodexSpeedToServiceTier(codexSpeed);
-    const threadTier =
-      serviceTier && serviceTier !== "ultrafast" ? serviceTier : undefined;
-    try {
-      await transport.start(signal);
-      if (apiKey) {
-        const login = await transport.request<{ type: string }>(
-          "account/login/start",
-          { type: "apiKey", apiKey },
-          { signal },
-        );
-        if (login.type !== "apiKey")
-          throw new Error("Codex authentication failed");
-      }
-      const mcpServers = await codexManagedMcpConfig(
-        transport,
-        workspacePath,
-        binding,
-        signal,
-      );
-      const thread = await transport.request<{
-        thread: { id: string };
-        model: string;
-        approvalPolicy: string;
-        approvalsReviewer: string;
-        reasoningEffort: string | null;
-      }>(
-        "thread/start",
-        {
-          cwd: workspacePath,
-          model,
-          approvalPolicy,
-          approvalsReviewer,
-          sandbox: "read-only",
-          ephemeral: true,
-          ...(threadTier ? { serviceTier: threadTier } : {}),
-          allowProviderModelFallback: false,
-          developerInstructions: APPROVAL_REVIEW_INSTRUCTIONS,
-          config: {
-            mcp_servers: mcpServers,
-            approvals_reviewer: approvalsReviewer,
-            ...(threadTier ? { service_tier: threadTier } : {}),
-            ...(reasoningEffort
-              ? { model_reasoning_effort: reasoningEffort }
-              : {}),
-          },
-        },
-        { signal },
-      );
-      if (
-        typeof thread.thread?.id !== "string" ||
-        !thread.thread.id ||
-        thread.model !== model ||
-        thread.approvalPolicy !== approvalPolicy ||
-        thread.approvalsReviewer !== approvalsReviewer ||
-        (reasoningEffort && thread.reasoningEffort !== reasoningEffort)
-      ) {
-        throw new Error(
-          "Codex did not start the selected native Auto Review conversation.",
-        );
-      }
-      signal.throwIfAborted();
-      threadId = thread.thread.id;
-      return {
-        close,
-        /** 対象レビュースレッドと Turn で一件の最終項目を確認し、正常終了後に構造化判定を読み出す。 */
-        review: async (prompt: string) => {
-          signal.throwIfAborted();
-          const { turn } = await transport.request<{ turn: { id: string } }>(
-            "turn/start",
-            {
-              threadId,
-              model,
-              approvalPolicy,
-              approvalsReviewer,
-              input: userInput(prompt, []),
-              ...(reasoningEffort ? { effort: reasoningEffort } : {}),
-              ...(serviceTier === "ultrafast"
-                ? { serviceTierForTurn: serviceTier }
-                : threadTier
-                  ? { serviceTier: threadTier }
-                  : {}),
-              outputSchema: approvalReviewOutputSchema,
-            },
-            { signal },
-          );
-          if (typeof turn?.id !== "string" || !turn.id)
-            throw new Error("Codex reviewer has no active turn.");
-          let final: string | undefined;
-          let burst = 0;
-          for (;;) {
-            if (++burst >= 32) {
-              burst = 0;
-              await new Promise<void>((resolve) => setImmediate(resolve));
-            }
-            const event = await transport.nextEvent();
-            signal.throwIfAborted();
-            // クライアントに対応が委ねられたリクエストは、ネイティブの承認結果ではない。
-            if (event.kind === "serverRequest")
-              throw new Error("Codex reviewer requires user interaction.");
-            const params = asRecord(event.params);
-            if (params.threadId !== threadId) continue;
-            if (
-              event.method === "model/rerouted" &&
-              params.turnId === turn.id
-            ) {
-              throw new Error("Codex reviewer model changed.");
-            }
-            if (
-              event.method === "item/completed" &&
-              params.turnId === turn.id
-            ) {
-              const item = asRecord(params.item);
-              if (
-                item.type === "agentMessage" &&
-                item.phase === "final_answer" &&
-                typeof item.text === "string"
-              ) {
-                if (final !== undefined)
-                  throw new Error(
-                    "Codex reviewer returned multiple final items.",
-                  );
-                final = item.text;
-              }
-            } else if (event.method === "turn/completed") {
-              const completed = asRecord(params.turn);
-              if (completed.id !== turn.id) continue;
-              if (completed.status !== "completed" || final === undefined)
-                throw new Error("Codex reviewer did not complete.");
-              return JSON.parse(final) as unknown;
-            }
-          }
-        },
-      };
-    } catch (error) {
-      await close();
-      throw error;
-    }
-  }
   /** 非表示を除いたモデルを全ページ取得する。既定モデルが一覧になければ先頭を選び、接続の後片付け失敗を別に伝える。 */
   async listModels(
     input: ListProviderModelsInput,

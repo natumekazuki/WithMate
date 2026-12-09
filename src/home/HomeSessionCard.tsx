@@ -7,7 +7,11 @@ import {
 
 import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import type { HomeSessionSummary } from "../../src-shared/session/session-state.js";
-import type { SessionMonitorContextMenuPoint } from "../../src-shared/window/withmate-window-types.js";
+import type {
+  SessionMonitorContextMenuPoint,
+  SessionMonitorManagedSubagent,
+} from "../../src-shared/window/withmate-window-types.js";
+import { ManagedSubagentIcon } from "../chat/managed-subagent-icon.js";
 import { ComposerIcon } from "../chat/composer/composer-icon.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
 import {
@@ -55,6 +59,10 @@ type HomeSessionCardProps = {
   onOpenMain: () => void;
   onOpenAuxiliary: (auxiliarySessionId: string) => void;
   onShowContextMenu: (point: SessionMonitorContextMenuPoint) => void;
+  managedSubagents?: readonly SessionMonitorManagedSubagent[];
+  managedExpanded?: boolean;
+  onToggleManaged?: () => void;
+  onOpenManaged?: (child: SessionMonitorManagedSubagent) => void;
   coordinationPrimary?: boolean;
   isWindowOpen?: boolean;
   mainDisclosure?: ReactNode;
@@ -70,11 +78,16 @@ export function HomeSessionCard({
   onOpenMain,
   onOpenAuxiliary,
   onShowContextMenu,
+  managedSubagents = [],
+  managedExpanded = false,
+  onToggleManaged,
+  onOpenManaged,
   coordinationPrimary,
   isWindowOpen,
   mainDisclosure,
 }: HomeSessionCardProps) {
   const auxiliaryId = useId();
+  const managedId = useId();
   const title = session.taskTitle || session.id;
   const mainUnread = session.hasUnreadResult === true;
   const auxiliaryUnread = auxiliarySessions.some(
@@ -90,25 +103,68 @@ export function HomeSessionCard({
     : `${isWindowOpen ? "Focus Session" : isWindowOpen === false ? "Open Session" : "Open session"}: ${title}` +
       (windowState ? `; ${windowState}; Main ${mainState.label}` : "") +
       (mainUnread ? "; Unread Result" : "");
-  const auxCounts = [
-    { kind: "approval" as const, label: "Attention" },
-    { kind: "running" as const, label: "Running" },
-    { kind: "running" as const, label: "Canceling" },
-    { kind: "running" as const, label: "Waiting For Stop" },
-    HOME_SESSION_FAILURE_STATE,
-    { kind: "neutral" as const, label: "Idle" },
-  ]
-    .map((group) => ({
-      ...group,
-      count: auxiliarySessions.filter(
-        (summary) =>
-          getHomeAuxiliarySessionState(summary).label === group.label,
-      ).length,
-    }))
-    .filter((group) => group.count > 0);
-  const auxDetails = windowState
-    ? `; ${auxCounts.map(({ label, count }) => `${label}: ${count}`).join(", ")}`
-    : "";
+  /** 手動 Auxiliary と管理子は別に数えるが、状態の並びとアイコンは共通にする。 */
+  const statusCounts = (sessions: readonly AuxiliarySessionSummary[]) =>
+    [
+      { kind: "approval" as const, label: "Attention" },
+      { kind: "running" as const, label: "Running" },
+      { kind: "running" as const, label: "Canceling" },
+      { kind: "running" as const, label: "Waiting For Stop" },
+      HOME_SESSION_FAILURE_STATE,
+      { kind: "neutral" as const, label: "Idle" },
+    ]
+      .map((group) => ({
+        ...group,
+        count: sessions.filter(
+          (summary) =>
+            getHomeAuxiliarySessionState(summary).label === group.label,
+        ).length,
+      }))
+      .filter((group) => group.count > 0);
+  /** 状態の読み上げを持たなかった既存の手動 Auxiliary 入口の操作名を保つ。 */
+  const renderDisclosure = (
+    id: string,
+    disclosure: string,
+    label: string,
+    sessions: readonly AuxiliarySessionSummary[],
+    expanded: boolean,
+    icon: ReactNode,
+    toggle: (() => void) | undefined,
+    showCounts: boolean,
+    unread = false,
+  ) => {
+    const counts = statusCounts(sessions);
+    const details = showCounts
+      ? `; ${counts.map(({ label, count }) => `${label}: ${count}`).join(", ")}`
+      : "";
+    return (
+      <button
+        className={`home-monitor-disclosure${unread ? " has-unread-result" : ""}`}
+        type="button"
+        aria-label={`${disclosure}${details}${unread ? "; Unread Result" : ""}`}
+        title={disclosure + details}
+        aria-expanded={expanded}
+        aria-controls={expanded ? id : undefined}
+        onClick={toggle}
+      >
+        {icon}
+        <span
+          className="home-monitor-status-cluster home-monitor-auxiliary-status"
+          aria-label={`${label} status`}
+        >
+          {counts.map((group) => (
+            <MonitorStatusIcon
+              key={group.label}
+              kind={group.kind}
+              label={`${label} ${group.label}`}
+              count={group.count}
+            />
+          ))}
+        </span>
+        <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
+      </button>
+    );
+  };
 
   /** 受け付けたメニュー操作を、ポインター座標またはキー操作元の行の位置とともに通知する。 */
   const showMenu = (
@@ -135,33 +191,39 @@ export function HomeSessionCard({
     });
   };
 
-  const auxiliaryDisclosure = auxiliarySessions.length ? (
-    <button
-      className={`home-monitor-disclosure${auxiliaryUnread ? " has-unread-result" : ""}`}
-      type="button"
-      aria-label={`${discloseAuxiliary}${auxDetails}${auxiliaryUnread ? "; Unread Result" : ""}`}
-      title={discloseAuxiliary + auxDetails}
-      aria-expanded={auxiliaryExpanded}
-      aria-controls={auxiliaryExpanded ? auxiliaryId : undefined}
-      onClick={onToggleAuxiliary}
-    >
-      <ComposerIcon name="auxiliary" />
-      <span
-        className="home-monitor-status-cluster home-monitor-auxiliary-status"
-        aria-label="Auxiliary status"
-      >
-        {auxCounts.map((group) => (
-          <MonitorStatusIcon
-            key={group.label}
-            kind={group.kind}
-            label={`Auxiliary ${group.label}`}
-            count={group.count}
-          />
-        ))}
-      </span>
-      <span aria-hidden="true">{auxiliaryExpanded ? "▾" : "▸"}</span>
-    </button>
-  ) : null;
+  const auxiliaryDisclosure = auxiliarySessions.length
+    ? renderDisclosure(
+        auxiliaryId,
+        discloseAuxiliary,
+        "Auxiliary",
+        auxiliarySessions,
+        auxiliaryExpanded,
+        <ComposerIcon name="auxiliary" />,
+        onToggleAuxiliary,
+        !!windowState,
+        auxiliaryUnread,
+      )
+    : null;
+  const managedDisclosure = managedSubagents.length
+    ? renderDisclosure(
+        managedId,
+        `${managedExpanded ? "Hide" : "Show"} managed Subagents for ${title}`,
+        "Subagent",
+        managedSubagents.map(({ summary }) => summary),
+        managedExpanded,
+        <ManagedSubagentIcon />,
+        onToggleManaged,
+        true,
+      )
+    : null;
+  const groups = new Map<string, SessionMonitorManagedSubagent[]>();
+  if (managedExpanded)
+    for (const child of managedSubagents) {
+      const id = child.caller.sessionId;
+      const children = groups.get(id) ?? [];
+      children.push(child);
+      groups.set(id, children);
+    }
 
   return (
     <div className="home-monitor-card">
@@ -203,7 +265,12 @@ export function HomeSessionCard({
             <strong className="home-monitor-parent-title">{title}</strong>
           </button>
         </div>
-        {mainDisclosure && auxiliaryDisclosure ? (
+        {managedDisclosure ? (
+          <div className="home-monitor-related-disclosures">
+            {auxiliaryDisclosure}
+            {managedDisclosure}
+          </div>
+        ) : mainDisclosure && auxiliaryDisclosure ? (
           <div className="home-crew-disclosures">
             {mainDisclosure}
             {auxiliaryDisclosure}
@@ -245,6 +312,52 @@ export function HomeSessionCard({
                   label={`Auxiliary ${status.label}`}
                 />
               </button>
+            );
+          })}
+        </div>
+      ) : null}
+      {managedExpanded && managedDisclosure ? (
+        <div
+          className="home-monitor-auxiliary-list"
+          id={managedId}
+          aria-label={`Managed Subagents for ${title}`}
+        >
+          {[...groups].map(([id, children]) => {
+            const caller = children[0]!.caller;
+            const callerLabel =
+              caller.kind === "main"
+                ? "Main"
+                : `Auxiliary · ${auxiliarySessions.find((entry) => entry.id === id)?.title || "Auxiliary"}`;
+            return (
+              <div key={id} role="group" aria-label={callerLabel}>
+                <div className="home-monitor-managed-caller">{callerLabel}</div>
+                {children.map((child) => {
+                  const { summary } = child;
+                  const status = getHomeAuxiliarySessionState(summary);
+                  return (
+                    <button
+                      key={summary.id}
+                      className="home-monitor-auxiliary-row"
+                      type="button"
+                      onClick={() => onOpenManaged?.(child)}
+                      aria-label={`Open Subagent: ${summary.title}; ${status.label}`}
+                    >
+                      <CharacterAvatar
+                        character={{
+                          name: summary.character ?? "",
+                          iconPath: summary.characterIconPath ?? "",
+                        }}
+                        size="tiny"
+                        className="home-monitor-auxiliary-avatar"
+                      />
+                      <span className="home-monitor-auxiliary-preview">
+                        {summary.title}
+                      </span>
+                      <MonitorStatusIcon {...status} />
+                    </button>
+                  );
+                })}
+              </div>
             );
           })}
         </div>

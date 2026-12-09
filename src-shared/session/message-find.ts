@@ -4,10 +4,15 @@ import {
   iterateTextMatches,
   type TextSearchMatch,
 } from "../text/find-text-matches.js";
+import { readManagedSubagentResults } from "./managed-subagent-delivery.js";
 import {
   projectMessageRenderedSearchText,
   type MessageRenderedSearchPart,
 } from "./message-search.js";
+import type {
+  SessionSteerOrigin,
+  SessionTurnQueueOrigin,
+} from "./session-turn-queue.js";
 
 /** 描画後の連続範囲を、同じ文字を供給した原文範囲に対応させる。 */
 type SourceRun = {
@@ -21,6 +26,7 @@ export type MessageSearchProjection = {
   sourceText: string;
   renderedText: string;
   sourceRuns: SourceRun[];
+  managedResultBodies?: string[];
 };
 /** 原文または描画結果の一致範囲。描画結果には表示内の一致順を持てる。 */
 export type MessageSearchMatch = TextSearchMatch & {
@@ -403,9 +409,20 @@ export function createMessageSearchProjection(
   sourceText: string,
   responseProvider?: string,
   mode: "preview" | "source" = "preview",
+  inputOrigin?: SessionTurnQueueOrigin | SessionSteerOrigin | null,
 ): MessageSearchProjection {
   if (mode === "source")
     return { sourceText, renderedText: "", sourceRuns: [] };
+  const results = readManagedSubagentResults(sourceText, inputOrigin);
+  if (results)
+    return {
+      sourceText,
+      renderedText: "",
+      sourceRuns: [],
+      managedResultBodies: results.map(({ response }) =>
+        projectMessageRenderedSearchText(response ?? ""),
+      ),
+    };
   const parts: MessageRenderedSearchPart[] = [];
   const renderedText = projectMessageRenderedSearchText(
     sourceText,
@@ -481,6 +498,17 @@ export function* iterateMessageSearchMatches(
   if (mode === "source") {
     for (const match of iterateTextMatches(projection.sourceText, query))
       yield { ...match, kind: "source" };
+    return;
+  }
+  if (projection.managedResultBodies) {
+    let renderedOccurrenceIndex = 0;
+    for (const body of projection.managedResultBodies)
+      for (const match of iterateTextMatches(body, query))
+        yield {
+          ...match,
+          kind: "rendered",
+          renderedOccurrenceIndex: renderedOccurrenceIndex++,
+        };
     return;
   }
   // ソースのコード単位ごとに 1 ビットを使い、一致が数百万件あっても除外情報の記憶量を抑える。

@@ -334,17 +334,32 @@ export const MermaidDiagram = memo(function MermaidDiagram({
         !isStreaming ? (
           <p className="message-mermaid-error">{renderState.message}</p>
         ) : null}
-        <pre className="message-code-block">
+        <MarkdownCodeBlock>
           <code className="message-inline-code language-mermaid">{source}</code>
-        </pre>
+        </MarkdownCodeBlock>
       </div>
     </div>
   );
 });
 /** 標準の `pre` 属性と、フェンス判定に用いる構文木ノードを受け取る。 */
-export type MarkdownPreComponentProps = ComponentPropsWithoutRef<"pre"> & {
+type MarkdownPreComponentProps = ComponentPropsWithoutRef<"pre"> & {
   node?: unknown;
 };
+
+/** コピー操作や図の展開を行わない画面にも、同じコードブロックのレイアウトを使う。 */
+export function MarkdownCodeBlock({
+  className,
+  node,
+  ...props
+}: MarkdownPreComponentProps) {
+  return (
+    <pre
+      {...props}
+      className={mergeClassName("message-code-block", className)}
+    />
+  );
+}
+
 /** 通常のフェンスにだけコピー操作を付け、Mermaidの場合は操作を持たない図用シェルに置き換える。 */
 export function MarkdownPre({
   children,
@@ -354,14 +369,7 @@ export function MarkdownPre({
   const { markdown, onCodeBlockCopyResult } = useContext(MarkdownRenderContext);
   const isFenced = isFencedCodeBlock(node as HastNode | undefined, markdown);
   const child = Children.toArray(children)[0];
-  const content = (
-    <pre
-      {...props}
-      className={mergeClassName("message-code-block", props.className)}
-    >
-      {children}
-    </pre>
-  );
+  const content = <MarkdownCodeBlock {...props}>{children}</MarkdownCodeBlock>;
   const codeBlock =
     isFenced && onCodeBlockCopyResult ? (
       <CodeBlockShell

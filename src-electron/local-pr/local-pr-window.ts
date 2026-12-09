@@ -1,4 +1,4 @@
-import { BrowserWindow, type IpcMainInvokeEvent } from "electron";
+import { BrowserWindow, screen, type IpcMainInvokeEvent } from "electron";
 import { isDeepStrictEqual } from "node:util";
 import {
   localPrGuiInput,
@@ -11,7 +11,11 @@ import {
 import {
   LOCAL_PR_APPROVAL_REVIEW,
   LOCAL_PR_APPROVAL_ACK,
+  LOCAL_PR_APPROVAL_LAYOUT,
+  LOCAL_PR_APPROVAL_LAYOUT_FAILED,
+  localPrApprovalSize,
   LOCAL_PR_CHANGED,
+  LOCAL_PR_CI_CHANGED,
   LOCAL_PR_OPEN,
   LOCAL_PR_EXECUTE,
   LOCAL_PR_INSPECT_IMAGE,
@@ -284,6 +288,16 @@ export class LocalPrWindowService {
 
   /** 開いている PR ウィンドウへ再取得が必要になったことを通知する。 */
   notify(prId?: string): void {
+    this.broadcast(LOCAL_PR_CHANGED, prId);
+  }
+
+  /** CI の許可や実行状態の変化を、開いているビューに反映する。 */
+  notifyCi(): void {
+    this.broadcast(LOCAL_PR_CI_CHANGED);
+  }
+
+  /** 通知中に renderer が閉じた窓は、次回の取得時に正本へ追いつく。 */
+  private broadcast(channel: string, prId?: string): void {
     for (const { window } of this.entries.values()) {
       if (
         window.isDestroyed() ||
@@ -292,7 +306,7 @@ export class LocalPrWindowService {
       )
         continue;
       try {
-        window.webContents.send(LOCAL_PR_CHANGED, prId);
+        window.webContents.send(channel, prId);
       } catch {
         /* 通知中に renderer が閉じても、正本から再読み込みできる。 */
       }
@@ -557,6 +571,7 @@ export class LocalPrWindowService {
       return await new Promise<boolean>((resolve, reject) => {
         const contents = window.webContents;
         let decision: boolean | undefined;
+        let layoutDone = false;
         window.once("closed", () => resolve(false));
         contents.once("render-process-gone", () =>
           reject(
@@ -566,6 +581,85 @@ export class LocalPrWindowService {
         contents.on("will-navigate", (event) => event.preventDefault());
         contents.on("will-redirect", (event) => event.preventDefault());
         contents.setWindowOpenHandler(() => ({ action: "deny" }));
+        contents.ipc.handle(
+          LOCAL_PR_APPROVAL_LAYOUT,
+          (event, size?: unknown) => {
+            if (
+              this.mainFrameWindow(event) !== window ||
+              !this.isPrDocument(event.senderFrame?.url ?? "", "approval")
+            )
+              throw new Error("Use the approval confirmation window.");
+            if (layoutDone)
+              throw new Error("The confirmation window is already displayed.");
+            const area = screen.getDisplayMatching(parent.getBounds()).workArea;
+            const [minWidth, minHeight] = window.getMinimumSize();
+            window.setMinimumSize(
+              Math.min(minWidth, area.width),
+              Math.min(minHeight, area.height),
+            );
+            const bounds = window.getBounds();
+            const content = window.getContentBounds();
+            const frameWidth = bounds.width - content.width;
+            const frameHeight = bounds.height - content.height;
+            const zoom = contents.getZoomFactor();
+            const maxWidth = (area.width - frameWidth) / zoom;
+            const maxHeight = (area.height - frameHeight) / zoom;
+            if (size === undefined) {
+              const [minimumWidth] = window.getMinimumSize();
+              return {
+                minWidth: Math.min(
+                  (minimumWidth - frameWidth) / zoom,
+                  maxWidth,
+                ),
+                maxWidth,
+                maxHeight,
+              };
+            }
+            const parsed = localPrApprovalSize.parse(size);
+            window.setContentSize(
+              Math.min(area.width - frameWidth, Math.ceil(parsed.width * zoom)),
+              Math.min(
+                area.height - frameHeight,
+                Math.ceil(parsed.height * zoom),
+              ),
+            );
+            const next = window.getBounds();
+            const parentBounds = parent.getBounds();
+            window.setPosition(
+              Math.max(
+                area.x,
+                Math.min(
+                  area.x + area.width - next.width,
+                  parentBounds.x +
+                    Math.round((parentBounds.width - next.width) / 2),
+                ),
+              ),
+              Math.max(
+                area.y,
+                Math.min(
+                  area.y + area.height - next.height,
+                  parentBounds.y +
+                    Math.round((parentBounds.height - next.height) / 2),
+                ),
+              ),
+            );
+            window.show();
+            layoutDone = true;
+          },
+        );
+        contents.ipc.on(
+          LOCAL_PR_APPROVAL_LAYOUT_FAILED,
+          (event, message: string) => {
+            if (
+              event.sender === contents &&
+              !layoutDone &&
+              event.senderFrame &&
+              event.senderFrame === contents.mainFrame &&
+              this.isPrDocument(event.senderFrame.url, "approval")
+            )
+              reject(new Error(message));
+          },
+        );
         contents.ipc.handle(
           LOCAL_PR_APPROVAL_REVIEW,
           (event, confirmed: unknown) => {
@@ -592,12 +686,7 @@ export class LocalPrWindowService {
           )
             resolve(decision);
         });
-        void this.deps
-          .loadWindow(window, "approval")
-          .then(() => {
-            if (!window.isDestroyed()) window.show();
-          })
-          .catch(reject);
+        void this.deps.loadWindow(window, "approval").catch(reject);
       });
     } finally {
       if (!window.isDestroyed()) window.destroy();

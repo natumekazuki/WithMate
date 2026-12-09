@@ -103,6 +103,7 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
     listSessionMonitorPage: async () => ({
       entries: [],
       auxiliarySessions: [],
+      managedSubagents: [],
       hasMore: false,
       nextCursor: null,
     }),
@@ -197,23 +198,20 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
       "true",
     );
     assert.match(
-      dialog.querySelector('[role="alert"]')?.textContent ?? "",
+      dialog.querySelector('.launch-error [role="status"]')?.textContent ?? "",
       /Check Recent Sessions before trying again/,
     );
     assert.equal(dialog.textContent?.includes(detail), false);
     assert.equal(button(dialog, "Retry").disabled, false);
     const trigger = dialog.querySelector<HTMLButtonElement>(
-      '[aria-label="Session Creation Error Details"]',
+      '[aria-label="Session Creation Details"]',
     )!;
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
     await act(async () => trigger.click());
     const panel = dom.window.document.querySelector<HTMLElement>(
-      '[role="dialog"][aria-label="Session Creation Error Details"]',
+      '[role="dialog"][aria-label="Session Creation Details"]',
     )!;
-    assert.equal(
-      panel.querySelector("p")?.textContent,
-      `Could not confirm session creation. Check Recent Sessions before trying again. ${detail}`,
-    );
+    assert.equal(panel.querySelector("p")?.textContent, detail);
     assert.equal(dom.window.document.activeElement, panel);
     await act(async () =>
       panel.dispatchEvent(
@@ -228,7 +226,7 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
     await act(async () => trigger.click());
     await act(async () =>
       dom.window.document
-        .querySelector<HTMLButtonElement>('[aria-label="Close Error Details"]')!
+        .querySelector<HTMLButtonElement>('[aria-label="Close Details"]')!
         .click(),
     );
     assert.equal(dom.window.document.activeElement, trigger);
@@ -246,7 +244,7 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
     assert.deepEqual(requests[1], requests[0]);
     assert.equal(button(dialog, "Retry").disabled, true);
     assert.equal(
-      dialog.querySelector('[aria-label="Session Creation Error Details"]'),
+      dialog.querySelector('[aria-label="Session Creation Details"]'),
       null,
     );
     assert.equal(title.value, "Keep My Task");

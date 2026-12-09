@@ -316,11 +316,20 @@
   height: 100%;
 }
 
-.character-editor-runtime-preview textarea {
-  min-height: 0;
-  height: 100%;
-  resize: none;
+.character-editor-runtime-preview-body {
+  align-content: start;
   overflow: auto;
+  padding: 14px 16px;
+  border: 1px solid var(--control-border);
+  border-radius: 14px;
+  background: var(--control-bg);
+  overflow-wrap: anywhere;
+}
+
+.character-editor-runtime-preview-body blockquote {
+  margin: 0;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid var(--control-border);
 }
 
 .character-editor-preview-profile {

@@ -194,23 +194,26 @@ test(
 
 // @test-value v2
 // kind = "contract"
-// claim = "Freshはコピー元がなくても不存在または空の検証先を用意し通常起動へ渡す"
-// oracle = { type = "contract", ref = "README.md#分離したvisual-check" }
-// fault = "Freshがコピー元を要求する、初期化用directoryを用意しない、または起動先を誤る"
+// claim = "Freshはコピー元なしで既存の検証データを破棄し、空の検証先で起動する"
+// oracle = { type = "contract", ref = "docs/runbooks/development-workflow.md#分離したvisual-check" }
+// fault = "Freshが非空の検証先を拒む、古いデータを残す、コピー元を要求する、または起動先を誤る"
 // observable = "作成されたdirectoryの内容とlaunch userData・結果mode"
 // observation_boundary = "public-boundary"
 // scope = "visual-check launcher Fresh"
 // lifecycle = "permanent"
 // @end-test-value
-/** 保存先が未作成または空なら、コピー元なしで検証用ディレクトリから起動する。 */
+/** 保存先にデータが残っていても、コピー元なしで初期状態から起動する。 */
 test(
-  "Fresh launches with a missing or empty target and no source",
+  "Fresh launches with a clean target and no source even if data exists",
   windowsOnly,
   async () => {
     for (const existing of [false, true]) {
       const fixture = await createFixture();
       try {
-        if (existing) await mkdir(fixture.target);
+        if (existing) {
+          await mkdir(fixture.target);
+          await writeFile(path.join(fixture.target, "obsolete.txt"), "old");
+        }
         const report = await fixture.run("Fresh");
         assert.equal(report.error, null);
         assert.equal(report.result?.DataMode, "Fresh");
@@ -228,7 +231,7 @@ test(
 
 // @test-value v2
 // kind = "invariant"
-// claim = "不正mode・不存在Reuse・コピー元なしCopy・非空Fresh・非directory対象はbuildやprocess操作前に拒否されデータを保持する"
+// claim = "不正mode・不存在Reuse・コピー元なしCopy・非directory対象はbuildやprocess操作前に拒否する"
 // oracle = { type = "contract", ref = "README.md#分離したvisual-check" }
 // fault = "危険なデータ状態を受理するか、拒否より先にbuild・process操作・データ破棄する"
 // observable = "エラー、外部操作eventが空、拒否後の既存file内容"
@@ -236,9 +239,9 @@ test(
 // scope = "visual-check launcher preflight"
 // lifecycle = "permanent"
 // impact = "操作誤りによる既存データの消失や稼働中の検証processの不要な停止を防ぐ"
-// distinction = "PowerShellのmode別制御と隠しfile判定は型検査・DB testでは担保できない。小規模fixtureで各拒否境界を実行する"
+// distinction = "PowerShellのmode別制御は型検査・DB testでは担保できない。小規模fixtureで各拒否境界を実行する"
 // @end-test-value
-/** 不正なモードと危険な保存先を事前に拒み、隠しファイルも空判定から漏らさない。 */
+/** 不正なモードや、指定モードで使えない保存先を事前に拒む。 */
 test(
   "invalid mode and unsafe data states fail before build or process control",
   windowsOnly,
@@ -258,68 +261,22 @@ test(
       { mode: "Fresh", state: "file", error: /must be a directory/ },
       { mode: "Reuse", state: "file", error: /must be a directory/ },
       { mode: "Copy", state: "file", error: /must be a directory/ },
-      { mode: "Fresh", state: "hidden", error: /requires an empty/ },
-      { mode: "Fresh", state: "contents", error: /requires an empty/ },
     ];
     for (const entry of cases) {
       const fixture = await createFixture();
       try {
-        let preservedPath: string | undefined;
         if (entry.state === "file") {
-          preservedPath = fixture.target;
-        } else if (entry.state !== "missing") {
-          await mkdir(fixture.target);
-          preservedPath = path.join(fixture.target, "keep.txt");
-        }
-        if (preservedPath) {
-          await writeFile(preservedPath, "keep");
-          if (entry.state === "hidden") {
-            await execute("attrib.exe", ["+H", preservedPath], {
-              windowsHide: true,
-            });
-          }
+          await writeFile(fixture.target, "keep");
         }
         const report = await fixture.run(entry.mode);
         assert.match(report.error ?? "", entry.error);
         assert.deepEqual(report.events, []);
-        if (preservedPath)
-          assert.equal(await readFile(preservedPath, "utf8"), "keep");
+        if (entry.state === "file") {
+          assert.equal(await readFile(fixture.target, "utf8"), "keep");
+        }
       } finally {
         await fixture.dispose();
       }
-    }
-  },
-);
-
-// @test-value v2
-// kind = "invariant"
-// claim = "Freshはbuild中に対象へ追加されたデータもprocess停止・起動前に検出して保持する"
-// oracle = { type = "contract", ref = "README.md#分離したvisual-check" }
-// fault = "build前の空判定だけで初期状態起動を継続する"
-// observable = "非空エラー、buildのみのevent、build中に作成したfileの保持"
-// observation_boundary = "public-boundary"
-// scope = "visual-check Fresh post-build preflight"
-// lifecycle = "permanent"
-// @end-test-value
-/** ビルド中に保存先へ追加されたファイルを検知し、プロセスへ触れる前に停止する。 */
-test(
-  "Fresh rechecks data after the build before process control",
-  windowsOnly,
-  async () => {
-    const fixture = await createFixture();
-    try {
-      const report = await fixture.run("Fresh", "-SeedDuringBuild");
-      assert.match(report.error ?? "", /requires an empty/);
-      assert.deepEqual(report.events, ["npm run build"]);
-      assert.equal(
-        await readFile(
-          path.join(fixture.target, "arrived-during-build.txt"),
-          "utf8",
-        ),
-        "keep",
-      );
-    } finally {
-      await fixture.dispose();
     }
   },
 );
@@ -411,10 +368,15 @@ test(
   "ValidateOnly builds without preparing data or controlling processes in all modes",
   windowsOnly,
   async () => {
-    for (const mode of ["Fresh", "Reuse", "Copy"]) {
+    for (const [mode, existing] of [
+      ["Fresh", false],
+      ["Fresh", true],
+      ["Reuse", true],
+      ["Copy", true],
+    ] as const) {
       const fixture = await createFixture();
       try {
-        if (mode !== "Fresh") {
+        if (existing) {
           await mkdir(fixture.target);
           await writeFile(path.join(fixture.target, "keep.txt"), "keep");
         }
@@ -425,14 +387,14 @@ test(
         assert.equal(report.result?.DataMode, mode);
         assert.deepEqual(report.events, ["npm run build"]);
         assert.equal(report.launch, null);
-        if (mode === "Fresh") {
-          assert.equal(existsSync(fixture.target), false);
-        } else {
+        if (existing) {
           assert.deepEqual(await readdir(fixture.target), ["keep.txt"]);
           assert.equal(
             await readFile(path.join(fixture.target, "keep.txt"), "utf8"),
             "keep",
           );
+        } else {
+          assert.equal(existsSync(fixture.target), false);
         }
       } finally {
         await fixture.dispose();
@@ -478,40 +440,42 @@ test(
 
 // @test-value v2
 // kind = "invariant"
-// claim = "Reuseは安全に停止できるprocessがなくlockfileが残る場合、lockと既存データを保持して起動を拒否する"
-// oracle = { type = "contract", ref = "README.md#分離したvisual-check" }
-// fault = "再利用modeでlock確認を省略するかlockを削除して二重起動する"
+// claim = "FreshとReuseは安全に停止できるprocessがなくlockfileが残る場合、既存データを変更せず起動を拒否する"
+// oracle = { type = "contract", ref = "docs/runbooks/development-workflow.md#分離したvisual-check" }
+// fault = "lock確認を省略するか、Freshの初期化をlock確認より先に行う"
 // observable = "lockエラー、launchなし、lockfileと保存fileの内容"
 // observation_boundary = "public-boundary"
-// scope = "visual-check Reuse lock protection"
+// scope = "visual-check Fresh and Reuse lock protection"
 // lifecycle = "permanent"
 // impact = "使用中の検証データへの多重起動と破損を防ぐ"
-// distinction = "reparse拒否やDB単体testとは独立した、既存directory再利用時のOS lock保護を実行する。既存10秒の待機上限を含む"
+// distinction = "reparse拒否やDB単体testとは別に、実際のlauncherでlockfileが残る場合の停止を確かめる"
 // @end-test-value
 /** 所有プロセスを特定できないロックは残し、同じ保存先への起動を見送る。 */
 test(
-  "Reuse refuses an unidentified userData lock without deleting it",
+  "Fresh and Reuse refuse an unidentified userData lock without deleting data",
   windowsOnly,
   async () => {
-    const fixture = await createFixture();
-    try {
-      await mkdir(fixture.target);
-      await writeFile(path.join(fixture.target, "lockfile"), "in use");
-      await writeFile(path.join(fixture.target, "keep.txt"), "keep");
-      const report = await fixture.run("Reuse");
-      assert.match(report.error ?? "", /remains locked/);
-      assert.deepEqual(report.events, ["npm run build", "process-scan"]);
-      assert.equal(report.launch, null);
-      assert.equal(
-        await readFile(path.join(fixture.target, "lockfile"), "utf8"),
-        "in use",
-      );
-      assert.equal(
-        await readFile(path.join(fixture.target, "keep.txt"), "utf8"),
-        "keep",
-      );
-    } finally {
-      await fixture.dispose();
+    for (const mode of ["Fresh", "Reuse"]) {
+      const fixture = await createFixture();
+      try {
+        await mkdir(fixture.target);
+        await writeFile(path.join(fixture.target, "lockfile"), "in use");
+        await writeFile(path.join(fixture.target, "keep.txt"), "keep");
+        const report = await fixture.run(mode);
+        assert.match(report.error ?? "", /remains locked/);
+        assert.deepEqual(report.events, ["npm run build", "process-scan"]);
+        assert.equal(report.launch, null);
+        assert.equal(
+          await readFile(path.join(fixture.target, "lockfile"), "utf8"),
+          "in use",
+        );
+        assert.equal(
+          await readFile(path.join(fixture.target, "keep.txt"), "utf8"),
+          "keep",
+        );
+      } finally {
+        await fixture.dispose();
+      }
     }
   },
 );

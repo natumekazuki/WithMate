@@ -79,10 +79,10 @@ export async function antigravityPromptBlocks(
   return blocks;
 }
 
-/** ACP の部分更新を承認に引き継ぐため、表示と判定に使う既知の操作だけを保持する。 */
+/** ACP の部分更新を承認に引き継ぐため、手動承認の表示に使うフィールドだけを保持する。 */
 type ApprovalToolMetadata = Pick<
   RequestPermissionRequest["toolCall"],
-  "title" | "kind" | "rawInput" | "name" | "locations"
+  "title" | "kind" | "rawInput"
 >;
 
 /** 1 Turn の受信内容と未処理の承認を所有し、別 Session や再開時のイベントを混ぜない。 */
@@ -243,7 +243,7 @@ export class AntigravityTurn {
           params.sessionId !== this.sessionId
         )
           return { outcome: { outcome: "cancelled" } };
-        // 質問などの先行処理を待つ前に操作・本文位置・入力世代を固定する。
+        // 質問などの先行処理を待つ前に操作内容と本文位置を固定する。
         const toolCall = {
           ...params.toolCall,
           ...this.mergeApprovalTool(params.toolCall),
@@ -251,14 +251,8 @@ export class AntigravityTurn {
         const textPosition = this.redactor.sanitizeText(
           this.assistantText,
         ).length;
-        const inputsCurrent = this.input.captureApprovalInput?.();
         return this.enqueueInteraction(() =>
-          this.permission(
-            { ...params, toolCall },
-            signal,
-            textPosition,
-            inputsCurrent,
-          ),
+          this.permission({ ...params, toolCall }, signal, textPosition),
         );
       })
       .onRequest("elicitation/create", ({ params, signal }) =>
@@ -330,7 +324,6 @@ export class AntigravityTurn {
     params: RequestPermissionRequest,
     nativeSignal: AbortSignal,
     textPosition: number,
-    inputsCurrent?: () => boolean,
   ): Promise<RequestPermissionResponse> {
     const signal = AbortSignal.any([
       this.signal,
@@ -354,7 +347,6 @@ export class AntigravityTurn {
       // Auto Run でも永続許可を登録せず、この native 要求にだけ答える。
       decision = "approve";
     } else if (approval && mode === "on-request") {
-      // User / WithMate Auto Review は Main／Auxiliary の既存の仲介へ渡す。
       decision = await (this.input.onApprovalRequest?.(
         this.redactor.sanitize({
           requestId: randomUUID(),
@@ -370,14 +362,6 @@ export class AntigravityTurn {
           textPosition,
         }),
         signal,
-        toolCall.rawInput == null
-          ? undefined
-          : {
-              operation: this.redactor.sanitize(params),
-              /** Native 要求またはこの Turn が終わった後には判定を受理しない。 */
-              isCurrent: () =>
-                this.running && !signal.aborted && (inputsCurrent?.() ?? true),
-            },
       ) ?? "deny");
     }
     const selected = decision === "approve" ? approval : reject;
@@ -397,9 +381,7 @@ export class AntigravityTurn {
     return {
       title: toolCall.title ?? previous?.title,
       kind: toolCall.kind ?? previous?.kind,
-      name: toolCall.name ?? previous?.name,
       rawInput: toolCall.rawInput ?? previous?.rawInput,
-      locations: toolCall.locations ?? previous?.locations,
     };
   }
 

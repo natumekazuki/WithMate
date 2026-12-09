@@ -235,12 +235,24 @@ const displaySnapshot = z.object({
   }),
 });
 const origin = z.object({
-  kind: z.enum(["gui", "session"]),
+  kind: z.enum(["gui", "session", "local-pr-ci"]),
   actorKind: z.enum(["main", "auxiliary"]).optional(),
   actorSessionId: id.optional(),
   actorIncarnationId: id.optional(),
   actorTurnId: id.optional(),
   actorMainSessionId: id.optional(),
+  subagentResults: z
+    .array(
+      z.object({
+        childSessionId: id,
+        childIncarnationId: id,
+        turnId: id.nullable(),
+        requestId: id.nullable(),
+        provider: id,
+      }),
+    )
+    .optional(),
+  subagentRequest: z.object({ requestId: id }).optional(),
   actorSnapshot: displaySnapshot.optional(),
   deliveryTiming: z.enum(["immediate", "after_source_turn"]).optional(),
   sourceTurnPhase: z.enum(["completed", "failed", "canceled"]).optional(),
@@ -280,12 +292,13 @@ const steerOrigin = origin
   .omit({
     deliveryTiming: true,
     sourceTurnPhase: true,
-    actorMainSessionId: true,
+    subagentResults: true,
+    subagentRequest: true,
   })
   .extend({
     kind: z.literal("session"),
     operation: z.literal("steer"),
-    actorKind: z.literal("main"),
+    actorKind: z.enum(["main", "auxiliary"]),
     actorSessionId: id,
     actorIncarnationId: id,
     actorTurnId: id,
@@ -564,6 +577,7 @@ const sentInstructionCard = z.union([
     .omit({ text: true, coordination: true })
     .extend({
       coordination: coordinationDisplay.pick({ id: true }).optional(),
+      managedCall: z.literal(true).optional(),
     }),
   executionOperationResultSchemas.list_sent_steers.shape.items.element.omit({
     text: true,
@@ -586,6 +600,7 @@ export const executionWindowResultSchemas = {
   read_turn_input_display: z.object({
     ...ok,
     origin: z.union([origin, steerOrigin]).nullable(),
+    managedCall: z.literal(true).optional(),
     retrySource: description.shape.retrySource,
     retryInputUnchanged: z.boolean().nullable(),
     senderTheme: z.object({ main: z.string(), sub: z.string() }).nullable(),

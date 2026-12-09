@@ -307,7 +307,7 @@ test("delayed delivery waits for exact saved source Turn without blocking immedi
       (await f.bundle.stores.session.getSession(source.id))?.messages[1]?.text,
       "saved completed",
     );
-    await queue.wakeSourceTurnDependents(source.id);
+    await queue.wakeSourceTurnDependents(source.id, String(turn.id));
     await queue.waitForPending();
     assert.deepEqual(
       dispatched.map((receipt) => receipt.id),
@@ -507,7 +507,7 @@ test("source failure and cancellation release delivery but unknown identities do
       );
       await queue.waitForPending();
       await f.finish(source, turn.id, phase);
-      await queue.wakeSourceTurnDependents(source.id);
+      await queue.wakeSourceTurnDependents(source.id, String(turn.id));
       await queue.waitForPending();
       assert.equal(dispatched.at(-1)?.id, receipt.id);
       assert.equal(
@@ -549,7 +549,7 @@ test("source failure and cancellation release delivery but unknown identities do
     assert.ok(canceled);
     await f.bundle.stores.queue.cancelQueued(f.owner(recipient), canceled.id);
     await f.finish(source, turn.id, "completed");
-    await queue.wakeSourceTurnDependents(source.id);
+    await queue.wakeSourceTurnDependents(source.id, String(turn.id));
     await queue.waitForPending();
     assert.equal(dispatched.length, 2);
     assert.equal(
@@ -715,7 +715,7 @@ test("saved cancellation still waits for exact source execution release", async 
     unreleased = [];
     const next = await f.start(source);
     unreleased = [String(next.id)];
-    await queue.wakeSourceTurnDependents(source.id);
+    await queue.wakeSourceTurnDependents(source.id, String(turn.id));
     await queue.waitForPending();
     assert.deepEqual(
       dispatched.map((entry) => entry.id),

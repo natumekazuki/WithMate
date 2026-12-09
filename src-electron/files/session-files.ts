@@ -1,17 +1,9 @@
 import { constants, mkdirSync, type Dirent } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
-import {
-  copyFile,
-  lstat,
-  mkdir,
-  open,
-  readdir,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { SavePastedSessionFileResult } from "../../src-shared/window/withmate-window-types.js";
+import { physicalFs } from "./physical-fs.js";
 
 /** SessionFolder に保存する貼り付けデータと、名前の衝突時に使う上書き確認または別名保存の指定。 */
 export type SaveSessionFileInput = {
@@ -22,7 +14,10 @@ export type SaveSessionFileInput = {
   saveAsCopy?: boolean;
 };
 
-const SESSION_FILES_ROOT = "session-files";
+/** userData にある Session Folder の管理ルート名。 */
+export const SESSION_FILES_ROOT = "session-files";
+/** userData にある Crew Folder の管理ルート名。 */
+export const CREW_FILES_ROOT = "crew-files";
 const MATE_TALK_SESSION_FILES_PREFIX = "mate-talk-";
 
 /** Session の識別子を単一のパス要素に整え、空または相対移動を表す要素を拒否する。 */
@@ -66,7 +61,11 @@ export function resolveCrewFilesDirectory(
   userDataPath: string,
   rootSessionId: string,
 ): string {
-  return path.join(userDataPath, "crew-files", safePathSegment(rootSessionId));
+  return path.join(
+    userDataPath,
+    CREW_FILES_ROOT,
+    safePathSegment(rootSessionId),
+  );
 }
 
 /** Crew のファイル置き場を必要な親ごと作成し、既にある場合はそのまま使う。 */
@@ -195,7 +194,7 @@ async function copyUniqueFile(
       index,
     );
     try {
-      await copyFile(sourcePath, candidate, constants.COPYFILE_EXCL);
+      await physicalFs.copyFile(sourcePath, candidate, constants.COPYFILE_EXCL);
       return candidate;
     } catch (error) {
       const code =
@@ -267,12 +266,12 @@ export async function saveSessionFile(
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
   }
 
-  if (!(await lstat(destination)).isFile()) {
+  if (!(await physicalFs.lstat(destination)).isFile()) {
     throw new Error(
       `Cannot paste "${fileName}": the existing entry is not a regular file.`,
     );
   }
-  const existing = await open(destination, "r");
+  const existing = await physicalFs.open(destination, "r");
   let existingHash: string;
   try {
     const hash = createHash("sha256");

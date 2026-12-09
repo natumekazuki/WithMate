@@ -8,6 +8,7 @@ import {
 } from "./migrations/memory-affect-removal.js";
 import { CREATE_V7_COORDINATION_RECORDS_SQL } from "../coordination/coordination-schema-v7.js";
 import { CREATE_LOCAL_PR_SCHEMA_SQL } from "../local-pr/local-pr-schema.js";
+import { CREATE_MANAGED_SUBAGENT_CALLERS_SQL } from "../auxiliary/managed-subagent-caller.js";
 
 /** 通常起動で使用するV6 DBのファイル名。 */
 export const APP_DATABASE_V6_FILENAME = "withmate-v6.db";
@@ -376,7 +377,6 @@ function hasRequiredColumns(db: DatabaseSync): boolean {
     "codex_sandbox_mode",
     "codex_speed",
     "codex_reviewer",
-    "withmate_reviewer_explicit",
     "custom_agent_name",
     "thread_id",
     "display_after_message_index",
@@ -764,7 +764,6 @@ export const CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL = `
     codex_sandbox_mode TEXT NOT NULL DEFAULT '',
     codex_speed TEXT NOT NULL DEFAULT '',
     codex_reviewer TEXT NOT NULL DEFAULT '',
-    withmate_reviewer_explicit INTEGER NOT NULL DEFAULT 0 CHECK (withmate_reviewer_explicit IN (0, 1)),
     custom_agent_name TEXT NOT NULL DEFAULT '',
     thread_id TEXT NOT NULL DEFAULT '',
     display_after_message_index INTEGER,
@@ -893,6 +892,7 @@ export const CREATE_V6_SCHEMA_SQL = [
   CREATE_V6_SESSION_MESSAGES_TABLE_SQL,
   CREATE_V6_AUXILIARY_SESSIONS_TABLE_SQL,
   CREATE_V6_SESSION_TURNS_TABLE_SQL,
+  CREATE_MANAGED_SUBAGENT_CALLERS_SQL,
   CREATE_V6_SESSION_TURN_QUEUE_TABLE_SQL,
   `PRAGMA user_version = ${APP_DATABASE_V6_SCHEMA_VERSION};`,
 ] as const;
@@ -1119,14 +1119,6 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
       `ALTER TABLE auxiliary_sessions ADD COLUMN instructions_json TEXT NOT NULL DEFAULT '""'`,
     );
   }
-  if (
-    !auxiliaryColumns.has("payload_json") &&
-    !auxiliaryColumns.has("withmate_reviewer_explicit")
-  ) {
-    db.exec(
-      "ALTER TABLE auxiliary_sessions ADD COLUMN withmate_reviewer_explicit INTEGER NOT NULL DEFAULT 0 CHECK (withmate_reviewer_explicit IN (0, 1))",
-    );
-  }
 
   db.exec("DROP INDEX IF EXISTS idx_auxiliary_sessions_parent_created");
 
@@ -1170,6 +1162,7 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
     }
   }
   db.exec(CREATE_V6_SESSION_TURN_QUEUE_TABLE_SQL);
+  db.exec(CREATE_MANAGED_SUBAGENT_CALLERS_SQL);
   if (!tableColumnNames(db, "session_turn_queue_v6").has("queue_position")) {
     db.exec(
       "ALTER TABLE session_turn_queue_v6 ADD COLUMN queue_position INTEGER NOT NULL DEFAULT 0 CHECK (queue_position >= 0)",

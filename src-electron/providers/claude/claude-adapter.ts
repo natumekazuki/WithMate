@@ -27,8 +27,6 @@ import type {
 import type { MessageArtifact } from "../../../src-shared/session/session-state.js";
 import { resolveModelSelection } from "../../../src-shared/settings/model-catalog.js";
 import { mapApprovalModeToClaudePermissionMode } from "../../../src-shared/settings/provider-runtime-options.js";
-import type { OpenApprovalReviewer } from "../approval-reviewer.js";
-import { createClaudeApprovalReviewer } from "./claude-approval-reviewer.js";
 import {
   composeProviderPrompt,
   isCanceledProviderMessage,
@@ -434,7 +432,7 @@ export function resolveClaudeBinaryPath(): string {
   throw new Error("Claude native executable is unavailable for this platform");
 }
 
-/** Claude のメタデータ照会・Auto Review・Turn 実行を提供し、プロバイダー固有の通知を共通結果へ写す。 */
+/** Claude のメタデータ照会・Turn 実行を提供し、プロバイダー固有の通知を共通結果へ写す。 */
 export class ClaudeAdapter implements ProviderTurnAdapter {
   private readonly runQuery: ClaudeQuery;
   private readonly spawnProcess: typeof spawn;
@@ -452,15 +450,6 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
   /** Claude へ渡すシステム指示、入力と添付の構成を、SDK を起動せずに決める。 */
   composePrompt(input: RunSessionTurnInput): ProviderPromptComposition {
     return composeProviderPrompt(input);
-  }
-
-  /** 設定された Claude のネイティブ Auto Review を、実行とは別の会話として開く。 */
-  openApprovalReviewer(input: Parameters<OpenApprovalReviewer>[0]) {
-    return createClaudeApprovalReviewer({
-      query: this.runQuery,
-      spawn: this.spawnProcess,
-      resolveBinary: resolveClaudeBinaryPath,
-    })(input);
   }
 
   /** ツール・フック・プロンプトを使わず SDK のモデル情報を問い合わせる。管理ポリシーで分離できない場合は開始しない。 */

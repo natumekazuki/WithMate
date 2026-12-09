@@ -15,10 +15,9 @@ import {
   type CodexReviewer,
 } from "./codex-reviewer.js";
 import type { ConfirmedReviewerChange } from "../session/session-mutation-contract.js";
-import { supportsWithMateAutoReview } from "./withmate-auto-review.js";
 import {
-  getSessionApprovalChoice,
   resolveSessionApprovalChoice,
+  supportsNativeAutoReview,
   type SessionApprovalChoice,
 } from "./session-approval-choice.js";
 
@@ -101,7 +100,7 @@ export function getApprovalReviewerOptionsForProvider(
   providerId: string | null | undefined,
   approvalMode: ApprovalMode,
 ): RuntimeSelectOption<CodexReviewer>[] {
-  if (providerId !== "codex" && providerId !== "claude") return [];
+  if (!providerId || !supportsNativeAutoReview(providerId)) return [];
   return codexReviewerOptions.map((option) => ({
     ...option,
     ...(providerId === "claude" &&
@@ -114,140 +113,20 @@ export function getApprovalReviewerOptionsForProvider(
   }));
 }
 
-/** 子 Session へ渡す承認設定。Codex 用のサンドボックスと WithMate 審査者の明示指定は必要な場合だけ付く。 */
-type ChildSessionPermissions = {
-  approvalMode: ApprovalMode;
-  codexReviewer: CodexReviewer;
-  codexSandboxMode?: CodexSandboxMode;
-  providerSandboxMode?: CodexSandboxMode;
-  withMateReviewerExplicit?: true;
-};
-
-const CHILD_PERMISSION_PROVIDERS = new Set([
-  "codex",
-  "claude",
-  "copilot",
-  "opencode",
-]);
-
-/**
- * 受付済み Turn の公開承認設定を引き継ぐ。Provider 固有の権限環境は引き継がない。
- * 取得済みの制限を引き継ぎ先で表現できなければ、子 Session の作成前に失敗する。
- */
-export function resolveChildSessionPermissions(
-  sourceProviderId: string,
-  source: Readonly<
-    ChildSessionPermissions & {
-      codexSandboxMode: CodexSandboxMode;
-      customAgentName: string;
-    }
-  >,
-  targetProviderId: string,
-): ChildSessionPermissions {
-  const {
-    approvalMode,
-    codexSandboxMode,
-    codexReviewer,
-    withMateReviewerExplicit,
-  } = source;
-  if (sourceProviderId === targetProviderId) {
-    return {
-      approvalMode,
-      codexSandboxMode,
-      ...(source.providerSandboxMode
-        ? { providerSandboxMode: source.providerSandboxMode }
-        : {}),
-      codexReviewer,
-      ...(withMateReviewerExplicit ? { withMateReviewerExplicit } : {}),
-    };
-  }
-
-  if (
-    !CHILD_PERMISSION_PROVIDERS.has(sourceProviderId) ||
-    !CHILD_PERMISSION_PROVIDERS.has(targetProviderId)
-  ) {
-    throw new Error(
-      `Child permission inheritance is not supported from ${sourceProviderId} to ${targetProviderId}.`,
-    );
-  }
-  if (
-    sourceProviderId === "codex" &&
-    codexSandboxMode !== "danger-full-access"
-  ) {
-    throw new Error(
-      `Cannot inherit the Codex sandbox mode "${codexSandboxMode}" in ${targetProviderId}.`,
-    );
-  }
-  if (
-    source.providerSandboxMode &&
-    source.providerSandboxMode !== "danger-full-access"
-  ) {
-    throw new Error(
-      `Cannot inherit the selected sandbox mode in ${targetProviderId}.`,
-    );
-  }
-  if (sourceProviderId === "copilot" && source.customAgentName.trim()) {
-    throw new Error(
-      `Cannot verify that the selected Copilot agent's tool restrictions can be preserved in ${targetProviderId}.`,
-    );
-  }
-  const choice = getSessionApprovalChoice({
-    ...source,
-    provider: sourceProviderId,
-  });
-  const sandbox =
-    targetProviderId === "codex"
-      ? { codexSandboxMode: "read-only" as const }
-      : {};
-  // 仲介型のレビュー担当を未指定の場合、従来どおり仲介型の子は Settings に従い、
-  // それ以外ではネイティブの User を使う。グローバル設定からネイティブの Auto Review を推定しない。
-  if (
-    choice === null &&
-    approvalMode === "on-request" &&
-    supportsWithMateAutoReview(sourceProviderId) &&
-    !withMateReviewerExplicit
-  ) {
-    return { approvalMode, codexReviewer: "user", ...sandbox };
-  }
-  const mapped =
-    choice === null
-      ? null
-      : resolveSessionApprovalChoice(targetProviderId, choice);
-  if (!mapped) {
-    throw new Error(
-      `Cannot inherit the ${sourceProviderId} approval mode "${approvalMode}" in ${targetProviderId}. It is a provider-specific setting, not a shared Approval choice.`,
-    );
-  }
-  const hasReviewer =
-    !supportsWithMateAutoReview(sourceProviderId) ||
-    withMateReviewerExplicit === true;
-  return {
-    approvalMode: mapped.approvalMode,
-    codexReviewer:
-      mapped.codexReviewer ?? (hasReviewer ? codexReviewer : "user"),
-    ...(hasReviewer && supportsWithMateAutoReview(targetProviderId)
-      ? { withMateReviewerExplicit: true }
-      : {}),
-    ...sandbox,
-  };
-}
-
-/** 共有承認選択や確認済みの変更を現在値と照合し、条件に合う審査者だけを反映する。明示的な承認選択なしでは、仲介審査の現在値を保つ。 */
+/** 共有承認選択や確認済みの変更を現在値と照合し、条件に合う審査者だけを反映する。 */
 export function resolveExecutionOptionsReviewerUpdate(
   current: {
     provider: string;
     approvalMode: ApprovalMode;
     codexReviewer: CodexReviewer;
-    withMateReviewerExplicit?: true;
   },
   requested: {
     approvalMode: ApprovalMode;
     codexReviewer: CodexReviewer;
-    withMateReviewerExplicit?: true;
   },
   confirmedChange?: ConfirmedReviewerChange,
   approvalChoice?: SessionApprovalChoice,
-): { codexReviewer: CodexReviewer; withMateReviewerExplicit?: true } {
+): { codexReviewer: CodexReviewer } {
   if (approvalChoice !== undefined) {
     const patch = resolveSessionApprovalChoice(
       current.provider,
@@ -266,20 +145,9 @@ export function resolveExecutionOptionsReviewerUpdate(
     }
     return {
       codexReviewer: patch.codexReviewer ?? current.codexReviewer,
-      ...(patch.withMateReviewerExplicit || current.withMateReviewerExplicit
-        ? { withMateReviewerExplicit: true }
-        : {}),
     };
   }
   if (confirmedChange === undefined) {
-    if (supportsWithMateAutoReview(current.provider)) {
-      return {
-        codexReviewer: current.codexReviewer,
-        ...(current.withMateReviewerExplicit
-          ? { withMateReviewerExplicit: true }
-          : {}),
-      };
-    }
     return {
       codexReviewer: resolveCodexReviewerUpdate(
         current,

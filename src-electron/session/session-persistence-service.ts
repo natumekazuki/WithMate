@@ -250,9 +250,9 @@ export type SessionPersistenceServiceDeps = {
     operationId: string,
   ): Awaitable<SessionLifecycleOperation | null>;
   /** 再開処理の対象となる未完了のライフサイクル操作を列挙する。 */
-  listPendingSessionLifecycleOperations?(): Awaitable<
-    SessionLifecycleOperation[]
-  >;
+  listPendingSessionLifecycleOperations?(
+    kind?: SessionLifecycleOperation["kind"],
+  ): Awaitable<SessionLifecycleOperation[]>;
   /** 新しいライフサイクル操作を登録するか、同じ入力で開始済みの操作を返す。 */
   beginSessionLifecycleOperation?(
     input: Parameters<
@@ -279,14 +279,16 @@ export type SessionPersistenceServiceDeps = {
     sessionId: string,
     incarnationId: string,
   ): Awaitable<CrewDeletionStatus>;
-  /** 最終活動が基準時刻より前のCrewのルートIDを列挙する。 */
-  listStoredSessionIdsLastActiveBefore?(
-    cutoff: DeleteSessionsLastActiveBeforeCutoff,
-  ): Awaitable<string[]>;
   /** 指定したSessionを保存層から除く単件削除経路。 */
   deleteStoredSession?(sessionId: string): Awaitable<void>;
   /** 削除対象として確定した複数のSessionを保存層からまとめて除く。 */
   deleteStoredSessions?(sessionIds: readonly string[]): Awaitable<void>;
+  /** 保守操作が選定した Crew のレコードと履歴を消す。 */
+  deleteStoredSessionsForMaintenance?(
+    rootSessionId: string,
+    sessionIds: readonly string[],
+    cutoff: DeleteSessionsLastActiveBeforeCutoff,
+  ): Awaitable<boolean>;
   getAppSettings: () => Awaitable<AppSettings>;
   /** 必要に応じて作業場所やProviderを指定し、モデル探索の結果を取得する。 */
   getModelCatalogSnapshot(
@@ -446,7 +448,7 @@ export class SessionPersistenceService {
 
   /** 解決済みの子Session作成条件を現在のモデル探索結果・設定と照合し、保存せずに検証する。 */
   async validateChildSessionCreation(
-    input: ResolvedChildSessionCreation,
+    input: Omit<ResolvedChildSessionCreation, "role" | "requestId">,
     sourceProvider: string,
   ): Promise<void> {
     const catalog = await this.deps.getModelCatalogSnapshot(
@@ -496,7 +498,6 @@ export class SessionPersistenceService {
         providerSandboxMode: input.providerSandboxMode,
         codexSpeed: input.codexSpeed ?? DEFAULT_CODEX_SPEED,
         codexReviewer: input.codexReviewer ?? DEFAULT_CODEX_REVIEWER,
-        withMateReviewerExplicit: input.withMateReviewerExplicit,
         customAgentName: "",
       },
       provider,
@@ -537,12 +538,12 @@ export class SessionPersistenceService {
   }
 
   /** 保存層から、回復・再開の対象となる未完了の操作を取得する。 */
-  async listPendingSessionLifecycleOperations(): Promise<
-    SessionLifecycleOperation[]
-  > {
+  async listPendingSessionLifecycleOperations(
+    kind?: SessionLifecycleOperation["kind"],
+  ): Promise<SessionLifecycleOperation[]> {
     if (!this.deps.listPendingSessionLifecycleOperations)
       throw new Error("Session lifecycle storage is unavailable.");
-    return this.deps.listPendingSessionLifecycleOperations();
+    return this.deps.listPendingSessionLifecycleOperations(kind);
   }
 
   /** ライフサイクル操作の開始を保存層へ要求し、保存された対象と進行状態を受け取る。 */
@@ -985,8 +986,7 @@ export class SessionPersistenceService {
     );
     if (!provider)
       throw new Error("The Session provider is not in the model catalog.");
-    const { withMateReviewerExplicit: _explicit, ...requested } =
-      validateSessionExecutionOptions(options, provider);
+    const requested = validateSessionExecutionOptions(options, provider);
     const validated = {
       ...requested,
       ...resolveExecutionOptionsReviewerUpdate(
@@ -1073,50 +1073,38 @@ export class SessionPersistenceService {
   ): Promise<DeleteSessionsResult> {
     /** 実行管理側の排他制御に渡せるよう、実行中のCrewを拒否する削除処理をまとめる。 */
     const commit = () =>
-      this.deleteSessionsByIds([sessionId], {
-        runningPolicy: "throw",
-        allowUncachedDeletion: false,
-        lifecycleOperationId,
-      });
+      this.deleteSessionsByIds([sessionId], lifecycleOperationId);
     const committed = await (this.deps.runProviderRuntimeOperationExclusive?.(
       commit,
     ) ?? commit());
     return this.finishSessionDeletion(committed);
   }
 
-  /** 基準時刻より前の候補をまとめて削除し、実行中のCrewはスキップ結果に分ける。 */
-  async deleteSessionsLastActiveBefore(
+  /** 保守操作で選定した Crew を削除し、ウィンドウには触れず保存結果を反映する。 */
+  async deleteMaintenanceCrew(
+    rootSessionId: string,
+    members: readonly Pick<SessionSummary, "id" | "provider">[],
+    auxiliaries: readonly { id: string; provider: string }[],
     cutoff: DeleteSessionsLastActiveBeforeCutoff,
-  ): Promise<DeleteSessionsResult> {
-    /** 候補の検索と削除をまとめ、キャッシュ未読込のCrewも対象にできるようにする。 */
-    const commit = async () => {
-      const sessionIds = this.deps.listStoredSessionIdsLastActiveBefore
-        ? await this.deps.listStoredSessionIdsLastActiveBefore(cutoff)
-        : (await this.deps.listStoredSessions())
-            .filter(
-              (session) =>
-                Date.parse(session.updatedAt) < cutoff.cutoffTimestampMs,
-            )
-            .map((session) => session.id);
-      return this.deleteSessionsByIds(sessionIds, {
-        runningPolicy: "skip",
-        cutoff,
-        allowUncachedDeletion: true,
-      });
+  ): Promise<DeleteSessionsResult | null> {
+    if (!this.deps.deleteStoredSessionsForMaintenance)
+      throw new Error("Crew maintenance deletion storage is unavailable.");
+    const result: DeleteSessionsResult = {
+      deletedSessionIds: members.map((member) => member.id),
+      deletedAuxiliarySessionIds: auxiliaries.map((auxiliary) => auxiliary.id),
+      skippedRunningSessionIds: [],
     };
-    const committed = await (this.deps.runProviderRuntimeOperationExclusive?.(
-      commit,
-    ) ?? commit());
-    return this.finishSessionDeletion(committed);
-  }
-
-  /** 削除は行わず、活動期限を過ぎたCrewのルートSession IDだけを保存層から取得する。 */
-  async listCrewRootsLastActiveBefore(
-    cutoff: DeleteSessionsLastActiveBeforeCutoff,
-  ): Promise<string[]> {
-    if (!this.deps.listStoredSessionIdsLastActiveBefore)
-      throw new Error("Crew cutoff storage is unavailable.");
-    return this.deps.listStoredSessionIdsLastActiveBefore(cutoff);
+    if (
+      !(await this.deps.deleteStoredSessionsForMaintenance(
+        rootSessionId,
+        result.deletedSessionIds,
+        cutoff,
+      ))
+    )
+      return null;
+    return this.finishSessionDeletion(
+      this.projectSessionDeletion(result, [...members, ...auxiliaries], false),
+    );
   }
 
   /** 保存層の削除阻害要因に、同じCrewで処理中のSessionを重複なく加えて可否を返す。 */
@@ -1262,12 +1250,7 @@ export class SessionPersistenceService {
   /** ルートごとにCrewと実行状態を確定し、保存層の削除後にキャッシュ・ランタイムを整理する。 */
   private async deleteSessionsByIds(
     sessionIds: readonly string[],
-    options: {
-      runningPolicy: "throw" | "skip";
-      cutoff?: DeleteSessionsLastActiveBeforeCutoff;
-      allowUncachedDeletion: boolean;
-      lifecycleOperationId?: string;
-    },
+    lifecycleOperationId?: string,
   ): Promise<CommittedSessionDeletion> {
     const requestedSessionIds = Array.from(
       new Set(sessionIds.map((sessionId) => sessionId.trim()).filter(Boolean)),
@@ -1294,7 +1277,6 @@ export class SessionPersistenceService {
         .map((member) => member.id);
     });
     const uniqueSessionIds = Array.from(new Set(crews.flat()));
-    const skippedRunningSessionIds: string[] = [];
     const deletableSessionIds: string[] = [];
     const currentSessionsById = allSessionsById;
     const runningActiveAuxiliaryParentIds =
@@ -1319,13 +1301,9 @@ export class SessionPersistenceService {
           );
         })
       ) {
-        if (options.runningPolicy === "throw") {
-          throw new SessionCrewDeletionBlockedError(
-            "A running Crew cannot be deleted.",
-          );
-        }
-        skippedRunningSessionIds.push(...crew);
-        continue;
+        throw new SessionCrewDeletionBlockedError(
+          "A running Crew cannot be deleted.",
+        );
       }
       deletableSessionIds.push(...crew);
     }
@@ -1333,23 +1311,21 @@ export class SessionPersistenceService {
     if (deletableSessionIds.length === 0) {
       return {
         result: {
-          cutoffDate: options.cutoff?.cutoffDate,
-          cutoffTimestampMs: options.cutoff?.cutoffTimestampMs,
+          cutoffDate: undefined,
+          cutoffTimestampMs: undefined,
           deletedSessionIds: [],
           deletedAuxiliarySessionIds: [],
-          skippedRunningSessionIds,
+          skippedRunningSessionIds: [],
         },
         providerCleanup: [],
         projectionFailures: [],
       };
     }
 
-    if (options.lifecycleOperationId) {
+    if (lifecycleOperationId) {
       if (!this.deps.deleteSessionCrewForLifecycle)
         throw new Error("Crew lifecycle deletion storage is unavailable.");
-      await this.deps.deleteSessionCrewForLifecycle(
-        options.lifecycleOperationId,
-      );
+      await this.deps.deleteSessionCrewForLifecycle(lifecycleOperationId);
     } else if (this.deps.deleteStoredSessions) {
       await this.deps.deleteStoredSessions(deletableSessionIds);
     } else if (this.deps.deleteStoredSession) {
@@ -1359,7 +1335,38 @@ export class SessionPersistenceService {
     } else {
       throw new Error("session delete storage dependency is not configured.");
     }
-    const deletableSessionIdSet = new Set(deletableSessionIds);
+    const deletableParentIds = new Set(deletableSessionIds);
+    const deletedAuxiliaries = auxiliaryRuntimeIdentities.filter((auxiliary) =>
+      deletableParentIds.has(auxiliary.parentSessionId),
+    );
+    return this.projectSessionDeletion(
+      {
+        cutoffDate: undefined,
+        cutoffTimestampMs: undefined,
+        deletedSessionIds: deletableSessionIds,
+        deletedAuxiliarySessionIds: deletedAuxiliaries.map(
+          (auxiliary) => auxiliary.id,
+        ),
+        skippedRunningSessionIds: [],
+      },
+      [
+        ...deletableSessionIds.map((id) => ({
+          id,
+          provider: currentSessionsById.get(id)?.provider ?? null,
+        })),
+        ...deletedAuxiliaries,
+      ],
+      true,
+    );
+  }
+
+  /** 保存済みの削除をキャッシュとランタイムに反映する。ウィンドウを閉じるのは個別削除の経路だけ。 */
+  private projectSessionDeletion(
+    result: DeleteSessionsResult,
+    runtimeIdentities: readonly { id: string; provider: string | null }[],
+    closeWindows: boolean,
+  ): CommittedSessionDeletion {
+    const deletableSessionIdSet = new Set(result.deletedSessionIds);
     const projectionFailures: unknown[] = [];
     /** 保存後の個別処理に失敗しても残りの整理を続けられるよう、例外を控える。 */
     const projectDeletion = (operation: () => void): void => {
@@ -1376,50 +1383,19 @@ export class SessionPersistenceService {
           .filter((entry) => !deletableSessionIdSet.has(entry.id)),
       ),
     );
-    const runtimeIdentities: { id: string; provider: string | null }[] = [];
-
-    for (const sessionId of deletableSessionIds) {
-      const deletedSession = currentSessionsById.get(sessionId);
-      projectDeletion(() =>
-        this.deps.revokeSessionAgentRuntimeBindings?.(sessionId),
-      );
-      runtimeIdentities.push({
-        id: sessionId,
-        provider: deletedSession?.provider ?? null,
-      });
-      projectDeletion(() => this.deps.clearSessionContextTelemetry(sessionId));
-      projectDeletion(() =>
-        (this.deps.discardSessionWindow ?? this.deps.closeSessionWindow)(
-          sessionId,
-        ),
-      );
-    }
-    const deletableParentIds = new Set(deletableSessionIds);
-    const deletedAuxiliarySessionIds = auxiliaryRuntimeIdentities
-      .filter((auxiliary) => deletableParentIds.has(auxiliary.parentSessionId))
-      .map((auxiliary) => auxiliary.id);
-    for (const auxiliary of auxiliaryRuntimeIdentities) {
-      if (!deletableParentIds.has(auxiliary.parentSessionId)) {
-        continue;
+    for (const { id } of runtimeIdentities) {
+      projectDeletion(() => this.deps.revokeSessionAgentRuntimeBindings?.(id));
+      projectDeletion(() => this.deps.clearSessionContextTelemetry(id));
+      if (closeWindows) {
+        projectDeletion(() =>
+          (this.deps.discardSessionWindow ?? this.deps.closeSessionWindow)(id),
+        );
       }
-      projectDeletion(() =>
-        this.deps.revokeSessionAgentRuntimeBindings?.(auxiliary.id),
-      );
-      runtimeIdentities.push({
-        id: auxiliary.id,
-        provider: auxiliary.provider,
-      });
-      projectDeletion(() =>
-        this.deps.clearSessionContextTelemetry(auxiliary.id),
-      );
-      projectDeletion(() =>
-        (this.deps.discardSessionWindow ?? this.deps.closeSessionWindow)(
-          auxiliary.id,
-        ),
-      );
     }
 
-    projectDeletion(() => this.deps.broadcastSessions(deletableSessionIds));
+    projectDeletion(() =>
+      this.deps.broadcastSessions(result.deletedSessionIds),
+    );
 
     // 新しい所有者が入れるようになる前に、古いランタイムをすべて同期的に切り離す。
     // プロバイダーアダプターは、最初の非同期待機に入る前に古いリソースを取得する。
@@ -1442,13 +1418,7 @@ export class SessionPersistenceService {
     );
 
     return {
-      result: {
-        cutoffDate: options.cutoff?.cutoffDate,
-        cutoffTimestampMs: options.cutoff?.cutoffTimestampMs,
-        deletedSessionIds: deletableSessionIds,
-        deletedAuxiliarySessionIds,
-        skippedRunningSessionIds,
-      },
+      result,
       providerCleanup,
       projectionFailures,
     };

@@ -58,6 +58,7 @@ test("Auxiliary dialog focuses inside on open and restores its trigger across pr
     "ready",
     "preparing",
   ] as const) {
+    let cancelCalls = 0;
     /** 指定シナリオの Provider 状態で実ダイアログを開き、閉じたら非表示に戻る起動元のボタンを用意する。 */
     function Harness() {
       const [open, setOpen] = React.useState(false);
@@ -76,9 +77,11 @@ test("Auxiliary dialog focuses inside on open and restores its trigger across pr
                 : "loaded"
             }
             feedback=""
-            starting={scenario === "preparing"}
+            creationInFlight={scenario === "preparing"}
             canCancelCreation={scenario === "preparing"}
-            onCancelCreation={() => {}}
+            onCancelCreation={() => {
+              cancelCalls += 1;
+            }}
             onClose={() => setOpen(false)}
             onSelectProvider={() => {}}
             onStart={() => {}}
@@ -95,38 +98,84 @@ test("Auxiliary dialog focuses inside on open and restores its trigger across pr
     });
 
     const dialog = document.querySelector<HTMLElement>(
-      ".auxiliary-launch-dialog",
+      ".auxiliary-create-dialog",
     )!;
+    assert.equal(
+      dialog.querySelector(".launch-dialog-head"),
+      null,
+      `${scenario}: no dedicated close-only header row`,
+    );
+    const closeButton = dialog.querySelector<HTMLButtonElement>(
+      '.launch-footer-feedback .launch-close-button[aria-label="Close"]',
+    )!;
+    assert.ok(closeButton, `${scenario}: pressable footer close icon exists`);
+    assert.equal(
+      dialog.querySelector(".launch-footer-actions .launch-close-button"),
+      null,
+      `${scenario}: close button stays separated from Start/Cancel`,
+    );
+    assert.equal(
+      closeButton.textContent?.trim(),
+      "",
+      `${scenario}: close button is icon-only`,
+    );
     const expectedFocus =
       scenario === "ready"
         ? dialog.querySelector(".start-session-button")
         : scenario === "preparing"
           ? dialog.querySelector(".launch-cancel-button")
-          : dialog;
+          : closeButton;
     assert.ok(
       document.activeElement === expectedFocus,
       `${scenario}: initial focus stays inside`,
     );
-    for (const shiftKey of [false, true]) {
-      const event = new dom.window.KeyboardEvent("keydown", {
-        key: "Tab",
-        shiftKey,
-        bubbles: true,
-        cancelable: true,
-      });
-      await act(async () => {
-        document.activeElement!.dispatchEvent(event);
-      });
-      assert.equal(event.defaultPrevented, true, `${scenario}: Tab is trapped`);
-      const expectedTabFocus =
-        scenario === "ready" && !shiftKey
-          ? dialog.querySelector("[role=option]")
-          : expectedFocus;
-      assert.ok(
-        document.activeElement === expectedTabFocus,
-        `${scenario}: Tab stays on an available dialog target`,
-      );
-    }
+
+    const firstFocusable =
+      scenario === "ready"
+        ? dialog.querySelector<HTMLElement>("[role=option]")!
+        : closeButton;
+    const lastFocusable =
+      scenario === "ready"
+        ? dialog.querySelector<HTMLElement>(".start-session-button")!
+        : scenario === "preparing"
+          ? dialog.querySelector<HTMLElement>(".launch-cancel-button")!
+          : scenario === "error"
+            ? dialog.querySelector<HTMLElement>(".error-details-trigger")!
+            : closeButton;
+    lastFocusable.focus();
+    const forwardTab = new dom.window.KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: false,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      lastFocusable.dispatchEvent(forwardTab);
+    });
+    assert.equal(forwardTab.defaultPrevented, true, `${scenario}: Tab wraps`);
+    assert.ok(
+      document.activeElement === firstFocusable,
+      `${scenario}: Tab wraps from last target to first target`,
+    );
+
+    const backwardTab = new dom.window.KeyboardEvent("keydown", {
+      key: "Tab",
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      firstFocusable.dispatchEvent(backwardTab);
+    });
+    assert.equal(
+      backwardTab.defaultPrevented,
+      true,
+      `${scenario}: Shift+Tab wraps`,
+    );
+    assert.ok(
+      document.activeElement === lastFocusable,
+      `${scenario}: Shift+Tab wraps from first target to last target`,
+    );
 
     await act(async () => {
       document.activeElement!.dispatchEvent(
@@ -145,6 +194,30 @@ test("Auxiliary dialog focuses inside on open and restores its trigger across pr
       document.activeElement === trigger,
       `${scenario}: closing restores the trigger`,
     );
+
+    await act(async () => trigger.click());
+    await act(async () => {
+      t.mock.timers.tick(0);
+    });
+    await act(async () => {
+      document
+        .querySelector<HTMLButtonElement>('[aria-label="Close"]')!
+        .click();
+    });
+    assert.equal(
+      document.querySelector("[role=dialog]"),
+      null,
+      `${scenario}: Close button closes the dialog`,
+    );
+    assert.ok(
+      document.activeElement === trigger,
+      `${scenario}: Close button restores the trigger`,
+    );
+    assert.equal(
+      cancelCalls,
+      0,
+      `${scenario}: Close does not trigger creation cancellation`,
+    );
   }
 });
 
@@ -153,7 +226,7 @@ test("Auxiliary dialog focuses inside on open and restores its trigger across pr
 // claim = "Auxiliary起動dialogは利用可能なcoding providerと起動操作を表示し、dialogのaccessible nameを提供する"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#auxiliary-session-issue-710" }
 // fault = "起動可能なprovider・起動操作・dialogのaccessible nameのいずれかが表示結果から欠落する"
-// observable = "dialog role/aria-label、Coding Providerの項目名、Codex/Copilot候補、Start Auxiliary操作"
+// observable = "dialogとpickerのaccessible name、Codex/Copilot候補、Start操作"
 // observation_boundary = "component-behavior"
 // scope = "auxiliary-launch-dialog"
 // lifecycle = "permanent"
@@ -169,7 +242,6 @@ test("AuxiliaryLaunchProviderDialog は Provider だけを選択対象として�
       ]}
       selectedProviderId="copilot"
       feedback=""
-      starting={false}
       onClose={() => {}}
       onSelectProvider={() => {}}
       onStart={() => {}}
@@ -180,10 +252,13 @@ test("AuxiliaryLaunchProviderDialog は Provider だけを選択対象として�
     html,
     /<div class="launch-modal" role="dialog" aria-modal="true" aria-label="Start Auxiliary">/,
   );
-  assert.match(html, /Coding Provider/);
+  assert.match(html, /role="listbox" aria-label="Coding Provider"/);
+  assert.doesNotMatch(html, />Coding Provider</);
   assert.match(html, /Codex/);
   assert.match(html, /Copilot/);
-  assert.match(html, /Start Auxiliary/);
+  assert.match(html, /aria-label="Start"/);
+  assert.match(html, /launch-close-button"[^>]*aria-label="Close"/);
+  assert.doesNotMatch(html, /launch-dialog-head/);
   assert.doesNotMatch(html, /Reasoning/);
   assert.doesNotMatch(html, /Sandbox/);
 });
@@ -193,7 +268,7 @@ test("AuxiliaryLaunchProviderDialog は Provider だけを選択対象として�
 // claim = "Auxiliary起動dialogはprovider catalogのloading/errorを空一覧へ誤変換せず、ready後は有効な先頭候補を選択可能にする"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#auxiliary-session-issue-710" }
 // fault = "ロード中・失敗時に通常の空一覧または古いfeedbackを表示するか、ready後のprovider全件がtabIndex -1になって開始できない"
-// observable = "loading status、error alert、開始buttonのdisabled、ready-emptyの単一empty説明、ready後の先頭providerのaria-selected/tabIndex"
+// observable = "loading status、error detailsの入口とRetry、正常0件での開始不可、ready後の先頭providerのaria-selected/tabIndex"
 // observation_boundary = "component-behavior"
 // scope = "auxiliary-launch-provider-load-state"
 // lifecycle = "permanent"
@@ -213,8 +288,7 @@ test("AuxiliaryLaunchProviderDialog は provider catalog の loading/error と r
         open={true}
         providers={[]}
         selectedProviderId={null}
-        feedback="No enabled coding providers."
-        starting={false}
+        feedback=""
         onClose={() => {}}
         onSelectProvider={() => {}}
         onStart={() => {}}
@@ -230,29 +304,32 @@ test("AuxiliaryLaunchProviderDialog は provider catalog の loading/error と r
   const errorHtml = renderDialog({
     providerLoadStatus: "error",
     providerLoadError: "Catalog unavailable.",
+    /** 取得失敗時に再取得先がある場合だけ Retry を有効にする。 */
+    onRetryProviderLoad: () => {},
   });
-  assert.match(errorHtml, /role="alert"[^>]*>Catalog unavailable\.<\/p>/);
-  assert.match(errorHtml, /class="start-session-button"[^>]*disabled/);
-  assert.doesNotMatch(errorHtml, /No enabled coding providers\./);
+  assert.match(errorHtml, /aria-label="Provider Load Error Details"/);
+  assert.match(
+    errorHtml,
+    /class="start-session-button"[^>]*aria-label="Retry"/,
+  );
+  assert.doesNotMatch(errorHtml, /class="start-session-button"[^>]*disabled/);
+  assert.doesNotMatch(
+    errorHtml,
+    /Catalog unavailable\.|No enabled coding providers\./,
+  );
 
   const readyZeroHtml = renderDialog({ providerLoadStatus: "loaded" });
-  assert.equal(
-    (readyZeroHtml.match(/No enabled coding providers\./g) ?? []).length,
-    1,
+  assert.match(
+    readyZeroHtml,
+    /class="visually-hidden" role="status">No enabled coding providers\./,
   );
-  assert.match(readyZeroHtml, /class="launch-feedback" role="status"><\/p>/);
+  assert.doesNotMatch(readyZeroHtml, /error-details-trigger/);
+  assert.match(readyZeroHtml, /class="start-session-button"[^>]*disabled/);
 
   const readyHtml = renderDialog({
     providers: [{ id: "codex", label: "Codex" }],
     providerLoadStatus: "loaded",
   });
   assert.match(readyHtml, /aria-selected="true"[^>]*tabindex="0"/);
-  assert.match(
-    readyHtml,
-    /class="start-session-button"[^>]*aria-disabled="false"/,
-  );
-  assert.doesNotMatch(
-    readyHtml,
-    /launch-feedback[^>]*>No enabled coding providers\./,
-  );
+  assert.doesNotMatch(readyHtml, /class="start-session-button"[^>]*disabled/);
 });

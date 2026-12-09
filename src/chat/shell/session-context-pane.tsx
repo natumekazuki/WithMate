@@ -583,7 +583,7 @@ export function SessionContextPane({
     entry: MessageNavigatorEntry,
   ): string => {
     if (entry.role === "user") {
-      return entry.speaker?.kind === "agent"
+      return entry.speaker?.kind === "agent" || entry.speaker?.kind === "app"
         ? entry.speaker.name
         : entry.speaker?.kind === "unknown"
           ? "Unknown sender"
@@ -597,7 +597,7 @@ export function SessionContextPane({
   /** 話者をアバターで示せる場合はそれを使い、残りは送信元に対応する記号で示す。 */
   const renderMessageNavigatorSpeaker = (entry: MessageNavigatorEntry) => {
     if (entry.role === "user") {
-      if (entry.speaker?.kind === "agent")
+      if (entry.speaker?.kind === "agent" || entry.speaker?.kind === "app")
         return <CharacterAvatar character={entry.speaker} size="tiny" />;
       if (entry.speaker?.kind === "unknown")
         return (

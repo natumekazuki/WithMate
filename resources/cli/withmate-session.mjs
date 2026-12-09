@@ -5931,6 +5931,41 @@ var sessionTargetSchema = discriminatedUnion("kind", [mainSessionTargetSchema, o
 	mainSessionId: id$3,
 	mainIncarnationId: id$3
 }).strict()]);
+// src-shared/local-pr/local-pr-ci-contract.ts
+/** 提出コミットの定義と、検証に失敗した場合の理由。 */
+var localPrCiDefinitionSchema = strictObject({
+	state: _enum([
+		"unconfigured",
+		"invalid",
+		"unavailable",
+		"valid"
+	]),
+	source: string().nullable(),
+	error: string().nullable()
+});
+/** 開始時に固定した定義と、Main が確認した実行結果。 */
+var localPrCiRunSchema = strictObject({
+	id: uuid(),
+	headCommit: string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u),
+	state: _enum([
+		"running",
+		"stopping",
+		"succeeded",
+		"failed",
+		"canceled",
+		"timed_out",
+		"interrupted"
+	]),
+	startedAt: string(),
+	endedAt: string().nullable(),
+	source: string(),
+	shell: _enum(["cmd", "sh"]),
+	timeoutSeconds: number().int().positive(),
+	exitCode: number().int().nullable(),
+	error: string().nullable()
+});
+/** 取得サイズの上限は GUI・CLI・MCP で共通。 */
+var localPrCiLogLimit = 16384;
 // src-shared/local-pr/local-pr-contract.ts
 var id$2 = uuid();
 /** PRの名前や本文に許容長を設定し、空白だけの入力を拒否する。 */
@@ -5947,6 +5982,10 @@ var localPrWindowTargetSchema = strictObject(prId);
 var prVersion = {
 	...prId,
 	version
+};
+var ciRun = {
+	...prVersion,
+	runId: id$2
 };
 /** Session を起動しない GUI 作成も含む、保存時の来歴。 */
 var localPrActorSchema = union([sessionTargetSchema, strictObject({ kind: literal("user") })]);
@@ -6092,7 +6131,8 @@ var localPrAgentInput = {
 		targetBranch: branch,
 		sourceBranch: branch.optional(),
 		title: text$1(200),
-		description: string().max(2e4).optional()
+		description: string().max(2e4).optional(),
+		notifyOnCiCompletion: boolean().optional()
 	}),
 	pr_submit: strictObject({
 		...prId,
@@ -6112,7 +6152,18 @@ var localPrAgentInput = {
 		path: path$1.optional()
 	}),
 	pr_comment: commentInput,
-	pr_merge: strictObject(prVersion)
+	pr_merge: strictObject(prVersion),
+	pr_ci_status: strictObject({
+		...prVersion,
+		offset: number().int().nonnegative().optional()
+	}),
+	pr_ci_run: strictObject(prVersion),
+	pr_ci_cancel: strictObject(ciRun),
+	pr_ci_log: strictObject({
+		...ciRun,
+		offset: number().int().nonnegative(),
+		limit: number().int().min(4).max(localPrCiLogLimit).optional()
+	})
 };
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
 var localPrAgentData = {
@@ -6136,9 +6187,26 @@ var localPrAgentData = {
 	pr_close: localPrDetailSchema,
 	pr_diff: localPrDiffSchema.extend({ repositoryId: path$1 }),
 	pr_comment: localPrCommentSchema,
-	pr_merge: localPrDetailSchema
+	pr_merge: localPrDetailSchema,
+	pr_ci_status: strictObject({
+		allowed: boolean(),
+		headCommit: localPrCommitSchema,
+		definition: localPrCiDefinitionSchema,
+		runs: array(localPrCiRunSchema),
+		hasMore: boolean()
+	}),
+	pr_ci_run: localPrCiRunSchema,
+	pr_ci_cancel: localPrCiRunSchema,
+	pr_ci_log: strictObject({
+		text: string(),
+		nextOffset: number().int().nonnegative(),
+		hasMore: boolean()
+	})
 };
-({ ...localPrAgentInput }), commentInput.extend({ commentId: id$2.optional() }), strictObject({
+({ ...localPrAgentInput }), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrAgentInput.pr_ci_log.extend({ beforeOffset: number().int().nonnegative().nullable().optional() }), strictObject({
+	...prId,
+	allowed: boolean()
+}), commentInput.extend({ commentId: id$2.optional() }), strictObject({
 	...prId,
 	commentId: id$2
 }), strictObject({
@@ -6157,7 +6225,14 @@ var localPrAgentData = {
 	...prId,
 	commentId: id$2.optional()
 }), strictObject({}), strictObject({});
-({ ...localPrAgentData }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({}), strictObject({
+({ ...localPrAgentData }), localPrAgentData.pr_ci_status.extend({
+	activeRun: localPrCiRunSchema.nullable().optional(),
+	selectedRun: localPrCiRunSchema.nullable().optional(),
+	latestRun: localPrCiRunSchema.pick({
+		id: true,
+		state: true
+	}).nullable().optional()
+}), localPrAgentData.pr_ci_log.extend({ startOffset: number().int().nonnegative().optional() }), strictObject({ allowed: boolean() }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({}), strictObject({
 	target: commentEditorTarget,
 	title: string(),
 	body: string()
@@ -6183,22 +6258,28 @@ var LOCAL_PR_AGENT_READS = [
 	"pr_list",
 	"pr_branches",
 	"pr_get",
-	"pr_diff"
+	"pr_diff",
+	"pr_ci_status",
+	"pr_ci_log"
 ];
 /** Agent 共通の手順。認証と既存 PR の対象解決を説明する。 */
-var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. Existing PR operations resolve the saved repository by PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. Only the WithMate GUI user can approve or revoke approval. Use normal Session send for discussion outside the PR. To merge work from a WithMate Session, submit a WithMate local PR, wait for GUI approval, and merge through that PR. Do not substitute direct Git merge.";
+var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. Existing PR operations resolve the saved repository by PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. Only the WithMate GUI user can allow host CI or approve or revoke approval. CI runs a submitted version with the user's OS permissions; it is not the provider shell. Use normal Session send for discussion outside the PR. To merge work from a WithMate Session, submit a WithMate local PR, wait for GUI approval, and merge through that PR. Do not substitute direct Git merge.";
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_list: "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result.",
 	pr_branches: "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree, when Git is available there.",
 	pr_get: "Read a PR by ID, including its repositoryId, submitted versions, published comments and recorded GUI approval.",
-	pr_create: "Create a local PR from an exact committed head against a local target branch. Pass its absolute repositoryPath to select a repo independently of the Session worktree.",
+	pr_create: "Create a local PR from an exact committed head against a local target branch. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
 	pr_submit: "Submit a new version of a PR from an exact committed head. Set description to replace the PR description with the new summary and evidence, or omit it to keep the existing description. Compare and review the new version separately.",
 	pr_update_description: "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval.",
 	pr_close: "Close an open PR at its expected version without merging it.",
 	pr_diff: "Read the fixed full or previous-version diff by PR ID and version. The result identifies the repository. Specify a path to read that file's patch.",
 	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. The comment stays in the PR.",
-	pr_merge: "Merge the saved Pull Request by prId and its expected version. WithMate checks the stored commits and requires a current user approval recorded in the GUI."
+	pr_merge: "Merge the saved Pull Request by prId and its expected version. WithMate checks the stored commits and requires a current user approval recorded in the GUI.",
+	pr_ci_status: "Read the repository's host CI permission, the submitted version's CI definition, and its run history (newest first, 20 per page).",
+	pr_ci_run: "Start a new host CI run of the submitted version. Returns the accepted run without waiting for completion. Running again creates a new run.\n\nMinimal .withmate/ci.yml at the submitted head:\ncommands:\n  - npm test",
+	pr_ci_cancel: "Request a stop by PR ID, submitted version, and run ID. Stopping is not a confirmed stop.",
+	pr_ci_log: "Read a bounded UTF-8 log range by PR ID, version, run ID, and byte offset. Continue at nextOffset."
 };
 // src-shared/character/character-owner.ts
 /** 保存値から所有者を復元できない場合に割り当てる予約ID。 */
@@ -6320,12 +6401,12 @@ var coordinationRequestSchema = discriminatedUnion("operation", [
 	}).strict()
 ]);
 // src-shared/session/session-reply.ts
-var turnId$1 = string().regex(/^[1-9]\d*$/);
+var turnId$2 = string().regex(/^[1-9]\d*$/);
 /** 返信先を、保存メッセージの連番、または配送の受付UUIDのいずれかで指定する。 */
 var sessionReplySchema = union([object({
 	target: sessionTargetSchema,
 	seq: number().int().nonnegative(),
-	finalAnswerTurnId: turnId$1.optional()
+	finalAnswerTurnId: turnId$2.optional()
 }).strict(), object({
 	target: sessionTargetSchema,
 	receiptId: string().uuid()
@@ -6535,7 +6616,7 @@ var CODEX_SANDBOX_MODE_VALUES = [
 ];
 // src-shared/session/session-execution-read.ts
 var id$1 = string().min(1).max(256);
-var turnId = string().regex(/^[1-9]\d*$/);
+var turnId$1 = string().regex(/^[1-9]\d*$/);
 var page$1 = {
 	offset: number().int().nonnegative().optional(),
 	limit: number().int().min(1).max(100).optional()
@@ -6549,7 +6630,7 @@ var reference = {
 var sentScope = {
 	target: sessionTargetSchema,
 	messageSeqs: array(number().int().nonnegative()).max(180),
-	liveTurnIds: array(turnId).max(1).optional()
+	liveTurnIds: array(turnId$1).max(1).optional()
 };
 var sentRequest = object({
 	...sentScope,
@@ -6617,7 +6698,7 @@ var executionOperationRequestSchemas = {
 	get_execution_operation_detail: exactReference(sessionHistoryOperationRequestSchemas.get_operation_detail.omit({ seq: true }).shape)
 };
 var sentCardCursor = object({
-	sourceTurnId: turnId,
+	sourceTurnId: turnId$1,
 	sequence: number().int().nonnegative()
 }).strict();
 var sentCardCursors = object({
@@ -6689,12 +6770,24 @@ var displaySnapshot = object({
 	})
 });
 var origin = object({
-	kind: _enum(["gui", "session"]),
+	kind: _enum([
+		"gui",
+		"session",
+		"local-pr-ci"
+	]),
 	actorKind: _enum(["main", "auxiliary"]).optional(),
 	actorSessionId: id$1.optional(),
 	actorIncarnationId: id$1.optional(),
 	actorTurnId: id$1.optional(),
 	actorMainSessionId: id$1.optional(),
+	subagentResults: array(object({
+		childSessionId: id$1,
+		childIncarnationId: id$1,
+		turnId: id$1.nullable(),
+		requestId: id$1.nullable(),
+		provider: id$1
+	})).optional(),
+	subagentRequest: object({ requestId: id$1 }).optional(),
 	actorSnapshot: displaySnapshot.optional(),
 	deliveryTiming: _enum(["immediate", "after_source_turn"]).optional(),
 	sourceTurnPhase: _enum([
@@ -6734,11 +6827,12 @@ var description = object({
 var steerOrigin = origin.omit({
 	deliveryTiming: true,
 	sourceTurnPhase: true,
-	actorMainSessionId: true
+	subagentResults: true,
+	subagentRequest: true
 }).extend({
 	kind: literal("session"),
 	operation: literal("steer"),
-	actorKind: literal("main"),
+	actorKind: _enum(["main", "auxiliary"]),
 	actorSessionId: id$1,
 	actorIncarnationId: id$1,
 	actorTurnId: id$1
@@ -6989,7 +7083,10 @@ var executionOperationResultSchemas = {
 var sentInstructionCard = union([executionOperationResultSchemas.list_sent_deliveries.shape.items.element.omit({
 	text: true,
 	coordination: true
-}).extend({ coordination: coordinationDisplay.pick({ id: true }).optional() }), executionOperationResultSchemas.list_sent_steers.shape.items.element.omit({ text: true })]);
+}).extend({
+	coordination: coordinationDisplay.pick({ id: true }).optional(),
+	managedCall: literal(true).optional()
+}), executionOperationResultSchemas.list_sent_steers.shape.items.element.omit({ text: true })]);
 var sentInstructionBody = object({
 	sequence: sentCardCursor.shape.sequence,
 	kind: _enum(["receipt", "steer"]),
@@ -6999,6 +7096,7 @@ var sentInstructionBody = object({
 ({ ...executionOperationResultSchemas }), object({
 	...ok,
 	origin: union([origin, steerOrigin]).nullable(),
+	managedCall: literal(true).optional(),
 	retrySource: description.shape.retrySource,
 	retryInputUnchanged: boolean().nullable(),
 	senderTheme: object({
@@ -7131,6 +7229,147 @@ var CODEX_SPEED_VALUES = [
 	"fast",
 	"ultrafast"
 ];
+// src-shared/session/session-live-request-contract.ts
+var fieldBase = object({
+	name: string(),
+	title: string(),
+	description: string().optional(),
+	required: boolean()
+});
+var textConstraints = {
+	minLength: number().optional(),
+	maxLength: number().optional(),
+	format: _enum([
+		"email",
+		"uri",
+		"date",
+		"date-time"
+	]).optional()
+};
+var options = array(object({
+	value: string(),
+	label: string()
+}).strict());
+var field = discriminatedUnion("type", [
+	fieldBase.extend({
+		type: literal("text"),
+		secret: boolean().optional(),
+		defaultValue: string().optional(),
+		...textConstraints
+	}).strict(),
+	fieldBase.extend({
+		type: literal("select"),
+		options,
+		allowFreeText: boolean().optional(),
+		defaultValue: string().optional(),
+		...textConstraints
+	}).strict(),
+	fieldBase.extend({
+		type: literal("multi-select"),
+		options,
+		allowFreeText: boolean().optional(),
+		defaultValue: array(string()).optional(),
+		minItems: number().optional(),
+		maxItems: number().optional()
+	}).strict(),
+	fieldBase.extend({
+		type: literal("number"),
+		numberKind: _enum(["number", "integer"]),
+		defaultValue: number().optional(),
+		minimum: number().optional(),
+		maximum: number().optional()
+	}).strict(),
+	fieldBase.extend({
+		type: literal("boolean"),
+		defaultValue: boolean().optional()
+	}).strict()
+]);
+var action = _enum([
+	"accept",
+	"decline",
+	"cancel"
+]);
+var requestId = string().min(1);
+var turnId = string().regex(/^[1-9]\d*$/);
+var answerContent = record$1(string(), union([
+	string(),
+	number(),
+	boolean(),
+	array(string())
+]));
+var entry = discriminatedUnion("kind", [object({
+	kind: literal("approval"),
+	requestId,
+	provider: string(),
+	state: literal("pending"),
+	responder: literal("user"),
+	agentActions: array(action).length(0),
+	approval: object({
+		kind: string(),
+		title: string(),
+		summary: string(),
+		details: string().optional(),
+		warning: string().optional(),
+		decisionMode: _enum(["direct-decision", "retry-with-policy-change"])
+	}).strict()
+}).strict(), object({
+	kind: _enum([
+		"question",
+		"form",
+		"url"
+	]),
+	requestId,
+	provider: string(),
+	state: _enum(["pending", "sending"]),
+	responder: _enum(["user", "agent-or-user"]),
+	agentActions: array(action),
+	delivery: _enum([
+		"rpc",
+		"turn-input",
+		"url-completion"
+	]),
+	message: string(),
+	source: string().optional(),
+	fields: array(field)
+}).strict()]);
+/** 未解決の要求を取得する操作と、元の要求に Agent の回答を一度受け付ける操作。 */
+var sessionLiveRequestInput = {
+	list_live_requests: object({ target: sessionTargetSchema }).strict(),
+	answer_live_request: object({
+		target: mainSessionTargetSchema,
+		turnId,
+		requestId,
+		response: discriminatedUnion("action", [object({
+			action: literal("accept"),
+			content: answerContent.optional()
+		}).strict(), object({ action: _enum(["decline", "cancel"]) }).strict()])
+	}).strict()
+};
+/** 共通サービスで観測できた受付・送達の違いを、Turn の再開や完了とは分けて返す。 */
+var sessionLiveRequestSuccess = {
+	list_live_requests: object({
+		ok: literal(true),
+		target: sessionTargetSchema,
+		turnId: turnId.nullable(),
+		requests: array(entry)
+	}).strict(),
+	answer_live_request: object({
+		ok: literal(true),
+		requestId,
+		turnId,
+		accepted: literal(true),
+		delivery: _enum([
+			"confirmed",
+			"unconfirmed",
+			"not-required"
+		])
+	}).strict()
+};
+/** MCP と CLI が公開する、対象・許可される回答・結果の意味の説明。 */
+var SESSION_LIVE_REQUEST_DESCRIPTIONS = {
+	list_live_requests: "Read pending GUI interaction requests without consuming them. You can list requests for your exact bound Session, its saved direct normal child, or a managed Subagent called by that exact bound Main or Auxiliary. The result includes the WithMate Turn ID, request IDs, form fields, and available Agent actions. If responder is user, direct the user to the same request in the GUI. Message and source text are returned as shown; the dedicated URL field and secret defaults are omitted. Use the existing Coordination tools for consultations.",
+	answer_live_request: "Answer the exact pending request of your saved direct normal child or a managed Subagent called by your exact bound Main or Auxiliary. Pass target, WithMate turnId, requestId and an action from list_live_requests. Manual approvals, URL completion and secret forms require the GUI user. accepted confirms local acceptance; delivery is unconfirmed for a Provider RPC and confirmed only for an acknowledged input on the original Turn. Cancellation of a nonblocking question needs no Provider input. No result confirms Turn resumption or completion. Do not resend an unknown result."
+};
 // src-shared/session/session-management-contract.ts
 var id = string().trim().min(1).max(256);
 var queueRequestId = string().trim().regex(SESSION_TURN_CLIENT_REQUEST_ID_PATTERN, "requestId must be a UUID.");
@@ -7151,18 +7390,31 @@ var child = object({
 	provider,
 	model: string().min(1).max(500),
 	reasoningEffort: string().max(100),
+	approvalMode: _enum(APPROVAL_MODE_VALUES),
+	codexSandboxMode: _enum(CODEX_SANDBOX_MODE_VALUES).optional(),
+	codexReviewer: _enum(CODEX_REVIEWER_VALUES).optional(),
 	codexSpeed: _enum(CODEX_SPEED_VALUES).optional().describe("Choose from the model's catalog speeds; omit to create the child with standard speed."),
 	workspacePath: string().min(1).max(32768),
 	title: string().trim().min(1).max(500).optional(),
 	description: string().max(1e4).optional()
 }).strict();
+var childPermissions = refine(({ provider, codexSandboxMode, codexReviewer }) => provider === "codex" ? codexSandboxMode !== void 0 : codexSandboxMode === void 0 && codexReviewer === void 0, "Codex requires codexSandboxMode and optionally accepts codexReviewer. Other Providers do not accept these fields.");
 /** Session 管理ランタイムと公開ツールで共用する操作別の入力スキーマ。履歴・相談・運用方針・ローカル PR の操作も含む。 */
 var sessionOperationRequestSchemas = {
 	...localPrAgentInput,
 	...executionOperationRequestSchemas,
 	...sessionCoordinationRequestSchemas,
 	...sessionOperatingPolicyRequestSchemas,
-	create_child: child,
+	...sessionLiveRequestInput,
+	create_child: child.check(childPermissions),
+	start_subagent: child.omit({
+		role: true,
+		workspacePath: true
+	}).extend({
+		requestId: queueRequestId,
+		message: string().trim().min(1).max(1e5)
+	}).check(childPermissions),
+	list_subagents: object({}).strict(),
 	get_catalog: object({
 		provider: provider.optional(),
 		workspacePath: string().min(1).max(32768).optional()
@@ -7272,6 +7524,10 @@ var relatedSessionSchema = object({
 	workspacePath: string(),
 	character: characterPublicProfileSchema.nullable()
 }).passthrough();
+var sessionWithRuntimeRoleSchema = union([relatedSessionSchema, relatedSessionSchema.extend({
+	kind: literal("auxiliary"),
+	role: literal("subagent")
+})]);
 var crewFolderSchema = object({
 	rootSessionId: id,
 	path: string().min(1)
@@ -7306,12 +7562,31 @@ var receiptSchema = object({
 	]).optional(),
 	sourceTurnPendingRelease: boolean().optional()
 }).passthrough();
+var subagentSchema = object({
+	target: sessionTargetSchema,
+	title: string(),
+	provider: string(),
+	runState: _enum([
+		"idle",
+		"running",
+		"error"
+	])
+});
 /** 管理操作の成功データを検証するスキーマ。子の作成、設定変更、送信などの操作固有の結果を保持する。 */
 var sessionOperationSuccessSchemas = {
 	...localPrAgentSuccessSchemas,
 	...executionOperationResultSchemas,
 	...sessionCoordinationSuccessSchemas,
 	...sessionOperatingPolicySuccessSchemas,
+	start_subagent: object({
+		ok: literal(true),
+		child: subagentSchema,
+		receipt: receiptSchema
+	}).strict(),
+	list_subagents: object({
+		ok: literal(true),
+		children: array(subagentSchema)
+	}).strict(),
 	create_child: object({
 		ok: literal(true),
 		session: relatedSessionSchema,
@@ -7360,7 +7635,7 @@ var sessionOperationSuccessSchemas = {
 	}).strict(),
 	self: object({
 		ok: literal(true),
-		session: relatedSessionSchema,
+		session: sessionWithRuntimeRoleSchema,
 		currentTurn: object({
 			turnId: string().nullable(),
 			receipt: unknown().nullable(),
@@ -7376,7 +7651,7 @@ var sessionOperationSuccessSchemas = {
 	}).strict(),
 	get: object({
 		ok: literal(true),
-		session: relatedSessionSchema,
+		session: sessionWithRuntimeRoleSchema,
 		currentTurn: object({
 			turnId: string().nullable(),
 			receipt: unknown().nullable(),
@@ -7420,6 +7695,7 @@ var sessionOperationSuccessSchemas = {
 		ok: literal(true),
 		receipt: receiptSchema
 	}).strict(),
+	...sessionLiveRequestSuccess,
 	get_turn_context: object({
 		ok: literal(true),
 		turnId: id,
@@ -7474,18 +7750,25 @@ var SESSION_READ_OPERATIONS = [
 	"list_directories",
 	"get_receipt",
 	"get_turn_context",
+	"list_live_requests",
+	"list_subagents",
 	"get_catalog",
 	"coordination_list",
 	...Object.keys(executionOperationRequestSchemas)
 ];
+/** 受付時に捕捉した設定と、実行時に適用された設定の確認方法を案内する。 */
+var SESSION_ENQUEUE_PERMISSION_HELP = "The app's Force Auto Run And Full Access setting can override Approval and, for Providers that support it, Sandbox when a new Turn starts. Inspect receipt.accepted.request.executionOptions for the acceptance snapshot and receipt.dispatched.request.executionOptions for the settings used at dispatch.";
 /** Session MCP に表示する操作別の説明。対象の指定方法、受理と完了の違い、応答不明時の回復手順などを示す。 */
 var SESSION_OPERATION_DESCRIPTIONS = {
 	...Object.fromEntries(Object.entries(EXECUTION_OPERATION_DESCRIPTIONS).map(([operation, description]) => [operation, `${description} ${SESSION_HISTORY_USAGE_NOTICE}`])),
 	...SESSION_COORDINATION_DESCRIPTIONS,
 	...SESSION_OPERATING_POLICY_DESCRIPTIONS,
 	...LOCAL_PR_AGENT_DESCRIPTIONS,
-	create_child: "Create a saved normal direct child without opening a Session Window: overall-coordinator may create task-coordinator/executor, task-coordinator only executor. Specify Provider, model, reasoningEffort and a prepared workspacePath. Optional codexSpeed selects a speed advertised for the model; omission uses standard, not the caller's speed. The child inherits the calling Turn's Auto Run, Auto Review, User or Safety Focused choice when the transfer is supported. A child involving Antigravity can only be created within Antigravity. This controls responses to approval requests; it does not copy native policy or grant OS access. Restricted Codex Sandbox and legacy provider-specific modes cannot transfer. A selected Copilot custom agent also prevents cross-Provider creation because its tool restrictions cannot be verified. A new Codex child from another Provider starts read-only. A legacy unset Copilot/OpenCode reviewer remains unset on a mediated child, and becomes native User on Codex/Claude. Approval, Sandbox, Reviewer and inheritance switches are not request inputs. Character selection is automatic, never caller-selected. For a new selection, exclude the direct parent's Character if another active candidate exists, then choose uniformly among the remaining active candidates with the lowest usage by normal Mains in this Crew. Use the parent's Character if it is the only active candidate; fail if there are no active candidates. requestId recovers the same child/Character/settings on identical retry. Read get_selection_policy and the intended Workspace get_catalog before selecting settings. No Worktree creation/merge/deletion, external rule synchronization or user approval is performed.",
-	get_catalog: "Read the available Provider, Model, Depth and Speed catalog and the same Approval choices as the GUI. Each model's speeds lists the accepted codexSpeed values. catalog.actorOrchestrationAllowed and catalog.providers[].orchestrationAllowed report participant settings separately from Provider and model availability. Agent delivery requires both participants to allow orchestration when it actually runs, not when it is queued. options[].approvalModes lists Auto Run, Auto Review, User and Safety Focused. For inheritance exceptions see create_child. disabled identifies an unavailable choice. Sandbox choices are separate and only listed for Codex. Permission options are not create_child or enqueue inputs. For an existing recipient use its provider and workspacePath from get/list, not the sender's. Omit provider for all Providers; omit workspacePath to use the bound actor's Workspace. Empty reasoningEfforts means explicitly use reasoningEffort: \"\". Use exact available values; no silent Model, Depth or Speed substitution.",
+	...SESSION_LIVE_REQUEST_DESCRIPTIONS,
+	start_subagent: "Start a managed Subagent and its first task in the bound Session's Workspace. Specify a request UUID, Provider, model, reasoningEffort (empty for no Depth), and the task message with any explicit file references. The child has an independent conversation. Use the same permission inputs and settings as create_child. Keep the request ID for retries. The receipt confirms acceptance, not task completion. Managed Subagents cannot create children.",
+	list_subagents: "List the managed Subagents of this exact bound Main or Auxiliary. Use the returned target for follow-up enqueue and live request operations.",
+	create_child: "Create a saved normal direct child without opening a Session Window: overall-coordinator may create task-coordinator/executor, task-coordinator only executor. Specify Provider, model, reasoningEffort and a prepared workspacePath. Optional codexSpeed selects a speed advertised for the model; omission uses standard, not the caller's speed. Specify approvalMode from get_catalog. Codex also requires codexSandboxMode and accepts optional codexReviewer (default user). Both Providers must allow orchestration. Force Auto Run And Full Access overrides permissions at Turn start. Send the first task with enqueue. Character selection is automatic, never caller-selected. For a new selection, exclude the direct parent's Character if another active candidate exists, then choose uniformly among the remaining active candidates with the lowest usage by normal Mains in this Crew. Use the parent's Character if it is the only active candidate; fail if there are no active candidates. requestId recovers the same child/Character/settings on identical retry. Read get_selection_policy and the intended Workspace get_catalog before selecting settings. No Worktree creation/merge/deletion, external rule synchronization or user approval is performed.",
+	get_catalog: "Read the available Provider, Model, Depth and Speed catalog and the execution settings accepted for child creation. Each model's speeds lists the accepted codexSpeed values. catalog.actorOrchestrationAllowed and catalog.providers[].orchestrationAllowed report participant settings separately from Provider and model availability. Agent delivery requires both participants to allow orchestration when it actually runs, not when it is queued. Use the destination Provider's approvalModes. sandboxModes lists general Provider choices, but only Codex children accept codexSandboxMode or codexReviewer. disabled identifies an unavailable choice. Enqueue does not accept permission options. For an existing recipient use its provider and workspacePath from get/list, not the sender's. Omit provider for all Providers; omit workspacePath to use the bound actor's Workspace. Empty reasoningEfforts means explicitly use reasoningEffort: \"\". Use exact available values; no silent Model, Depth or Speed substitution.",
 	self: "Read the actual bound actor, saved public Character id/name/description, own Crew Folder path, current WithMate Turn and its saved receipt/origin references. Absent references are null; later Turns do not inherit the first task's receipt. Character profiles are information about participants, not persona instructions. The Crew Folder is a shared save location, not the runtime directory or permission to write another Crew's files.",
 	get_instructions: "Read the bound Session's saved fixed instructions as body (empty string if unset). Main and Auxiliary have independent bodies. No target is accepted. Read only when needed, not on every Turn.",
 	get_turn_context: "List pending inputs and unresolved Coordination answers not already in the queue or current Turn. Shows sender Character names and Session titles when available, without bodies or receipt/answer state changes. Use collect_turn_input for a ready receipt, or coordination_get by ID for an answer without a pending receipt.",
@@ -7498,7 +7781,7 @@ var SESSION_OPERATION_DESCRIPTIONS = {
 	add_directory: "Register an existing absolute directory for your own Session or an exact direct child. Main and its Auxiliary Sessions share the list. Changes apply to Turns started after the update, not the running Turn; Provider and OS permissions still apply.",
 	remove_directory: "Unregister an additional directory for your own Session or an exact direct child. This never deletes files or removes managed Workspace, Session or Crew Folders. Changes apply to Turns started after the update, not the running Turn.",
 	update_metadata: "Update only this actor's title and/or description. Title is a short purpose/subject/target name: keep it for progress alone, but update it when the purpose or target materially changes. Description is a few sentences of scope and current situation; replace it rather than appending history, and retain the handled subject after completion. Omit fields that remain accurate. This does not change Role, execution settings or another Session's metadata.",
-	enqueue: "Enqueue a normal message to an actual direct parent or child, never self, siblings or other branches. WithMate captures the recipient's saved Approval, Sandbox and Reviewer at acceptance in both directions. Permission overrides and inheritance switches are not request inputs. Parent-to-child requires model and reasoningEffort (\"\" explicitly means no Depth); child-to-parent may omit either to capture the parent's saved value at acceptance. Optional codexSpeed selects a speed advertised for the recipient model; omission captures the recipient's saved speed. Validate the effective Model, Depth and Speed against the recipient's Provider/Workspace get_catalog. Retain Reviewer; incompatible Approval is rejected, not silently downgraded. Settings affect only this receipt's normal Turn, not saved defaults or a running Turn, and do not grant user approval. deliveryTiming defaults to immediate; after_source_turn waits for this exact source Session/incarnation/Turn's saved completed/failed/canceled state. Both return a durable receipt immediately; unknown source state does not release it. No auto-Steer or blocking immediate/GUI inputs. requestId must be a UUID; identical retries preserve explicit choices (including omissions) and timing. Inspect receipt.accepted.request.executionOptions for the acceptance snapshot. The app's Turn permission setting may override Approval and Codex Sandbox at start; inspect receipt.dispatched.request.executionOptions for the settings used by a new Turn. A receipt is acceptance, not completion. On unknown outcome query get_receipt with the same requestId; do not create a new request automatically.",
+	enqueue: `Enqueue a normal message to an actual direct parent or child, never self, siblings or other branches. WithMate captures the recipient's saved Approval, Sandbox and Reviewer at acceptance in both directions. Permission overrides and inheritance switches are not request inputs. Parent-to-child requires model and reasoningEffort ("" explicitly means no Depth); child-to-parent may omit either to capture the parent's saved value at acceptance. Optional codexSpeed selects a speed advertised for the recipient model; omission captures the recipient's saved speed. Validate the effective Model, Depth and Speed against the recipient's Provider/Workspace get_catalog. Retain Reviewer; incompatible Approval is rejected, not silently downgraded. Settings affect only this receipt's normal Turn, not saved defaults or a running Turn, and do not grant user approval. deliveryTiming defaults to immediate; after_source_turn waits for this exact source Session/incarnation/Turn's saved completed/failed/canceled state. Both return a durable receipt immediately; unknown source state does not release it. No auto-Steer or blocking immediate/GUI inputs. requestId must be a UUID; identical retries preserve explicit choices (including omissions) and timing. ${SESSION_ENQUEUE_PERMISSION_HELP} A receipt is acceptance, not completion. On unknown outcome query get_receipt with the same requestId; do not create a new request automatically.`,
 	get_receipt: "Recover this sender's receipt by its original UUID requestId and exact target. Delayed receipts expose sourceTurnPhase (running, completed, failed, canceled or unknown); sourceTurnPendingRelease marks execution still releasing even when a terminal phase is saved. Source failure or cancellation is not successful work. Later active Turns of this sender may recover it. A requestId is not authority to read another sender's receipt.",
 	cancel_receipt: "Cancel one exact pending receipt of a direct child. Parent authority does not depend on who sent the receipt. If started, report its actual state without stopping its Turn.",
 	stop_turn: "Stop one specified WithMate Turn of a direct child, including all committed additional inputs. Never stop the latest Turn instead. A terminal Turn reports not-applied; this does not withdraw one instruction."
@@ -9509,7 +9792,7 @@ function createSessionTransportError(operation, body) {
 	return {
 		ok: false,
 		code: "SESSION_TRANSPORT_ERROR",
-		message: operation && isLocalPrAgentOperation(operation) ? "The local PR response was not confirmed. Read the PR or CI state before deciding whether to retry. Do not automatically resend a mutation." : operation === "set_instructions" ? "The Session instructions update was not confirmed. Read the saved body with get_instructions before deciding whether to retry. Do not automatically resend the replacement." : "The Session response was not confirmed. Recover enqueue with get_receipt and its original requestId. Child creation and Coordination retries must keep the identical request and original requestId/operationId. A coordination_get can be repeated to recover its current state. Do not automatically resend mutations or invent new keys.",
+		message: operation && isLocalPrAgentOperation(operation) ? "The local PR response was not confirmed. Read the PR or CI state before deciding whether to retry. Do not automatically resend a mutation." : operation === "set_instructions" ? "The Session instructions update was not confirmed. Read the saved body with get_instructions before deciding whether to retry. Do not automatically resend the replacement." : operation === "answer_live_request" ? "The answer was not confirmed. Do not resend it. Check list_live_requests and, for a Turn input, list_execution_inputs for the original Turn." : "The Session response was not confirmed. Recover enqueue with get_receipt and its original requestId. Child creation and Coordination retries must keep the identical request and original requestId/operationId. A coordination_get can be repeated to recover its current state. Do not automatically resend mutations or invent new keys.",
 		effect: operation && !SESSION_READ_OPERATIONS.includes(operation) ? "unknown" : "none",
 		...request?.success ? { recovery: {
 			operation: "get_receipt",
@@ -9606,12 +9889,16 @@ Session self/list/get/create-child return saved public Character id/name/descrip
 Directory operations target your own Session or its direct child. Main and Auxiliary share their list; changes affect subsequent Turns, not the running Turn. Removal unregisters a path and never deletes files.
 get-instructions: ${SESSION_OPERATION_DESCRIPTIONS.get_instructions}
 set-instructions (JSON input: {"body":"..."}): ${SESSION_OPERATION_DESCRIPTIONS.set_instructions}
+list-live-requests: ${SESSION_OPERATION_DESCRIPTIONS.list_live_requests}
+answer-live-request: ${SESSION_OPERATION_DESCRIPTIONS.answer_live_request}
 Normal messages enqueue only between actual direct parents and children, including mixed Providers. A receipt is not a completed Turn.
-get-catalog reports participant settings. Agent delivery, Steer and child creation require both Providers to allow orchestration when they execute; enqueue acceptance does not grant permission to deliver.
-Enqueue captures the recipient's saved Approval, Sandbox and Reviewer in both directions. Permission overrides and inheritance switches are not accepted. Parent-to-child requests also require model and reasoningEffort; use "" for models without Depth. Child-to-parent may omit model/depth to capture the parent's saved choices at acceptance. For either direction, codexSpeed can select a speed from the recipient model's get-catalog entry; omitting it captures the recipient's saved speed. These choices affect only this receipt's normal Turn, never saved settings or a running Turn; Reviewer is retained and incompatible Approval is rejected. Retries must preserve explicit choices, including omissions; inspect receipt.accepted.request.executionOptions for the acceptance snapshot. The app's Turn permission setting may override Approval and Codex Sandbox at start; inspect receipt.dispatched.request.executionOptions for the settings used by a new Turn.
+get-catalog: ${SESSION_OPERATION_DESCRIPTIONS.get_catalog}
+Enqueue captures the recipient's saved Approval, Sandbox and Reviewer in both directions. Permission overrides and inheritance switches are not accepted. Parent-to-child requests also require model and reasoningEffort; use "" for models without Depth. Child-to-parent may omit model/depth to capture the parent's saved choices at acceptance. For either direction, codexSpeed can select a speed from the recipient model's get-catalog entry; omitting it captures the recipient's saved speed. These choices affect only this receipt's normal Turn, never saved settings or a running Turn; Reviewer is retained and incompatible Approval is rejected. Retries must preserve explicit choices, including omissions. ${SESSION_ENQUEUE_PERMISSION_HELP}
 Enqueue deliveryTiming is immediate by default, or explicitly after_source_turn to wait for the exact sending Turn's saved completed/failed/canceled state before starting a normal recipient Turn. Both return a durable receipt immediately; unknown source state does not release delivery. Delayed messages never auto-Steer or block immediate consultation or GUI input. Coordination remains immediate.
 Only direct parents cancel pending child receipts, stop a specified child Turn, or explicitly steer a running child Turn. Steer requires target and get.currentTurn.turnId (WithMate, not native Provider ID) and message; only Codex currently supports it. It uses the running settings and never starts a Turn or automatically falls back to enqueue. applied/not-applied and SESSION_STEER_UNKNOWN (effect unknown) are distinct; inspect list-execution-inputs/get-execution-input and inputOrigin, including unresolved records, before deciding what to do. Never automatically resend unknown delivery. Queue editing, Role promotion, user answering or approval is not exposed.
 create-child: ${SESSION_OPERATION_DESCRIPTIONS.create_child}
+start-subagent: ${SESSION_OPERATION_DESCRIPTIONS.start_subagent}
+list-subagents: ${SESSION_OPERATION_DESCRIPTIONS.list_subagents}
 ${SESSION_OPERATING_POLICY_READ_NOTICE} CLI operation names use hyphens instead of underscores.
 For consultation, create then deliver to the saved actual caller; the authorized respondent may escalate the same record to the user. Agent answers return directly to the immutable initiator. Save+queue delivery is atomic; reading does not consume answers. Withdrawal retains valid answers and accepted deliveries; only trusted GUI creates real user answers.
 Enqueue and get-receipt require a UUID requestId. On unknown enqueue outcome recover using get-receipt with the original requestId; never automatically create a new request.

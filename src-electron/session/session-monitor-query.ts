@@ -6,6 +6,7 @@ import {
   buildOpenSessionWindowIdsPage,
   type SessionMonitorPageRequest,
   type SessionMonitorPageResult,
+  type SessionMonitorManagedSubagent,
 } from "../../src-shared/window/withmate-window-types.js";
 
 /** モニター対象をページ化し、Main と Auxiliary の保存済み要約に現在の注意状態を加えて返す。 */
@@ -19,6 +20,10 @@ export async function readSessionMonitorPage(
     readAuxiliarySummaries(
       sessionIds: string[],
     ): Promise<AuxiliarySessionSummary[]>;
+    /** 現世代の親に属する候補と、その保存済み呼出元を取得する。 */
+    readManagedSubagents(
+      sessionIds: string[],
+    ): Promise<SessionMonitorManagedSubagent[]>;
     /** 指定 Session の実行状態を取得し、ライブ表示に使えるものがなければ null を返す。 */
     getLiveSessionRun(sessionId: string): LiveSessionRunState | null;
     /** 指定 Session について、まだ読まれていない結果があるか確認する。 */
@@ -30,25 +35,55 @@ export async function readSessionMonitorPage(
     deps.listMonitorSessionIds(),
     request,
   );
-  const [summaries, auxiliaries] = await Promise.all([
+  const [summaries, auxiliaries, managed] = await Promise.all([
     deps.readSummaries(page.sessionIds),
     deps.readAuxiliarySummaries(page.sessionIds),
+    deps.readManagedSubagents(page.sessionIds),
   ]);
   /** 保存済み要約を変えず、停止状態・承認待ち・未読の表示情報を追加する。 */
-  const withLiveStatus = <T extends { id: string }>(summary: T) => {
+  const withLiveStatus = <T extends { id: string }>(
+    summary: T,
+    status = projectLiveSessionRunStatus(deps.getLiveSessionRun(summary.id)),
+  ) => ({
+    ...summary,
+    cancellationState: status?.cancellationState,
+    approvalPending: status?.approvalPending ?? false,
+    hasUnreadResult: deps.hasUnreadResult(summary.id),
+  });
+  const parents = new Set(summaries.map((entry) => entry.id));
+  const callers = new Map(auxiliaries.map((entry) => [entry.id, entry]));
+  const managedSubagents = managed.flatMap(({ summary, caller }) => {
+    const mainId =
+      caller.kind === "main" ? caller.sessionId : caller.mainSessionId;
+    if (summary.parentSessionId !== mainId || !parents.has(mainId)) return [];
+    if (caller.kind === "auxiliary") {
+      const auxiliary = callers.get(caller.sessionId);
+      if (
+        auxiliary?.parentSessionId !== mainId ||
+        auxiliary.createdAt !== caller.incarnationId
+      )
+        return [];
+    }
     const status = projectLiveSessionRunStatus(
       deps.getLiveSessionRun(summary.id),
     );
-    return {
-      ...summary,
-      cancellationState: status?.cancellationState,
-      approvalPending: status?.approvalPending ?? false,
-      hasUnreadResult: deps.hasUnreadResult(summary.id),
-    };
-  };
+    const live = withLiveStatus(summary, status);
+    if (
+      status?.runState === "running" ||
+      status?.runState === "idle" ||
+      status?.runState === "error"
+    )
+      live.runState = status.runState;
+    return live.runState === "running" ||
+      live.approvalPending ||
+      live.cancellationState
+      ? [{ summary: live, caller }]
+      : [];
+  });
   return {
-    entries: summaries.map(withLiveStatus),
-    auxiliarySessions: auxiliaries.map(withLiveStatus),
+    entries: summaries.map((summary) => withLiveStatus(summary)),
+    auxiliarySessions: auxiliaries.map((summary) => withLiveStatus(summary)),
+    managedSubagents,
     nextCursor: page.nextCursor,
     hasMore: page.hasMore,
   };
