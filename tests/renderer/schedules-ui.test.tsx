@@ -20,11 +20,14 @@ import {
   compareSchedulesByNextRun,
   formatScheduleRunStatus,
   getActiveRetryAt,
+  resolveEffectiveNextAt,
   toScheduleListStateFilter,
   type ScheduleStatusFilter,
 } from "../../src/schedules/schedule-projection.js";
 import {
+  formatLocalTimeZoneForDate,
   formatUtcDateTime,
+  getLocalTimeZoneName,
   parseLocalDateTimeInputValue,
   previewScheduleTrigger,
   toLocalDateTimeInputValue,
@@ -201,19 +204,25 @@ test("HomeSchedulesPanel lists schedules, clears session filter with All Session
       if (operation === "list") {
         listCalls.push(request as Record<string, unknown>);
         return {
-          items: [schedule],
-          total: 1,
-          nextOffset: null,
+          ok: true,
+          data: {
+            items: [schedule],
+            total: 1,
+            nextOffset: null,
+          },
         } as never;
       }
       if (operation === "get") {
-        return schedule as never;
+        return { ok: true, data: schedule } as never;
       }
       if (operation === "list_runs") {
         return {
-          items: [run],
-          total: 1,
-          nextOffset: null,
+          ok: true,
+          data: {
+            items: [run],
+            total: 1,
+            nextOffset: null,
+          },
         } as never;
       }
       throw new Error(`Unexpected op: ${operation}`);
@@ -446,10 +455,13 @@ test("ScheduleDetailDialog omits trigger on edit unless trigger input changed", 
               : currentSchedule.nextAt,
           input: payload.input ?? currentSchedule.input,
         };
-        return currentSchedule;
+        return { ok: true, data: currentSchedule };
       }
       if (operation === "list_runs") {
-        return { items: [], total: 0, offset: 0, limit: 20, nextOffset: null };
+        return {
+          ok: true,
+          data: { items: [], total: 0, nextOffset: null },
+        };
       }
       throw new Error(`Unexpected operation: ${operation}`);
     }) as SessionScheduleWindowApi["executeSessionSchedule"],
@@ -690,22 +702,31 @@ test("useHomeSchedules preserves expanded pages on queue notification and reject
         const source = req.state === "paused" ? allPaused : allActive;
         const slice = source.slice(offset, offset + limit);
         const result = {
-          items: slice,
-          total: source.length,
-          nextOffset:
-            offset + slice.length < source.length
-              ? offset + slice.length
-              : null,
+          ok: true as const,
+          data: {
+            items: slice,
+            total: source.length,
+            nextOffset:
+              offset + slice.length < source.length
+                ? offset + slice.length
+                : null,
+          },
         };
         if (holdLoadMoreOffset !== null && offset === holdLoadMoreOffset) {
           holdLoadMoreOffset = null;
           heldLoadMore = createDeferred();
-          return heldLoadMore.promise;
+          return heldLoadMore.promise.then((data) => ({
+            ok: true as const,
+            data,
+          }));
         }
         if (holdActiveRequest && req.state !== "paused" && offset === 0) {
           holdActiveRequest = false;
           heldActivePage = createDeferred();
-          return heldActivePage.promise;
+          return heldActivePage.promise.then((data) => ({
+            ok: true as const,
+            data,
+          }));
         }
         return result;
       }
@@ -879,7 +900,10 @@ test("ScheduleDetailDialog filters notifications by scheduleId, keeps expanded h
     ) => {
       if (operation === "get") {
         const req = request as { id: string };
-        return req.id === scheduleB.id ? scheduleB : scheduleA;
+        return {
+          ok: true,
+          data: req.id === scheduleB.id ? scheduleB : scheduleA,
+        };
       }
       if (operation === "list_runs") {
         const req = request as { id: string; offset?: number; limit?: number };
@@ -889,17 +913,23 @@ test("ScheduleDetailDialog filters notifications by scheduleId, keeps expanded h
         if (shouldHoldOffset !== null && offset === shouldHoldOffset) {
           shouldHoldOffset = null;
           holdNextRunPage = createDeferred();
-          return holdNextRunPage.promise;
+          return holdNextRunPage.promise.then((data) => ({
+            ok: true as const,
+            data,
+          }));
         }
         const source = req.id === scheduleB.id ? runsB : runsA;
         const slice = source.slice(offset, offset + limit);
         return {
-          items: slice,
-          total: source.length,
-          nextOffset:
-            offset + slice.length < source.length
-              ? offset + slice.length
-              : null,
+          ok: true,
+          data: {
+            items: slice,
+            total: source.length,
+            nextOffset:
+              offset + slice.length < source.length
+                ? offset + slice.length
+                : null,
+          },
         };
       }
       throw new Error(`Unexpected operation: ${operation}`);
@@ -1047,6 +1077,524 @@ test("ScheduleDetailDialog filters notifications by scheduleId, keeps expanded h
       dom.window.document.body.textContent?.includes("Turn 9776"),
       false,
     );
+  } finally {
+    await act(async () => {
+      root?.unmount();
+    });
+    cleanup();
+  }
+});
+
+/** Active 絞り込み中に Pause した詳細が、遅れた旧一覧や対象が消えた新一覧で巻き戻らず Resume を維持することを確かめる。 */
+test("HomeSchedulesPanel keeps paused detail state when stale Active list arrives after Pause", async () => {
+  const { dom, cleanup } = setupDom();
+  const mainTarget: SessionTarget = {
+    kind: "main",
+    sessionId: "main-pause",
+    incarnationId: "inc-pause",
+  };
+  const activeCron: SessionSchedule = {
+    ...makeScheduleFixture(1, mainTarget, "active", "pause-target"),
+    trigger: { kind: "cron", expression: "* * * * *" },
+    nextAt: "2027-01-01T16:01:00.000Z",
+    latestRun: {
+      scheduleId: "00000000-0000-4000-8000-000000000002",
+      occurrenceAt: "2027-01-01T16:00:00.000Z",
+      attempt: 1,
+      firedAt: "2027-01-01T16:00:00.000Z",
+      receiptId: "rcpt-retry-1",
+      receiptState: "failed",
+      turnId: "9",
+      status: "failed",
+      reason: "Provider error",
+      retryAt: "2027-01-01T16:05:00.000Z",
+    },
+  };
+  // 項目4: 毎分Cronで16:00失敗→16:05再試行のとき、16:01ではなく16:05が有効な次回予定になる
+  assert.equal(resolveEffectiveNextAt(activeCron), "2027-01-01T16:05:00.000Z");
+
+  const pausedCron: SessionSchedule = {
+    ...activeCron,
+    state: "paused",
+    revision: 2,
+    nextAt: null,
+    updatedAt: "2027-01-01T16:00:10.000Z",
+    latestRun: { ...activeCron.latestRun!, retryAt: null },
+  };
+  let stored = activeCron;
+  let heldStaleList: ReturnType<
+    typeof createDeferred<{
+      items: SessionSchedule[];
+      total: number;
+      nextOffset: number | null;
+    }>
+  > | null = null;
+  let holdNextActiveList = false;
+
+  const api: SessionScheduleWindowApi = {
+    /** Pause 後の遅い旧 Active 一覧と空の新一覧を再現する。 */
+    executeSessionSchedule: (async (
+      operation: SessionScheduleOperation,
+      request: unknown,
+    ) => {
+      if (operation === "list") {
+        const req = (request ?? {}) as { state?: SessionSchedule["state"] };
+        if (holdNextActiveList && req.state === "active") {
+          holdNextActiveList = false;
+          heldStaleList = createDeferred();
+          return heldStaleList.promise.then((data) => ({
+            ok: true as const,
+            data,
+          }));
+        }
+        const visible =
+          !req.state || stored.state === req.state ? [stored] : [];
+        return {
+          ok: true,
+          data: { items: visible, total: visible.length, nextOffset: null },
+        };
+      }
+      if (operation === "get") {
+        return { ok: true, data: stored };
+      }
+      if (operation === "list_runs") {
+        return { ok: true, data: { items: [], total: 0, nextOffset: null } };
+      }
+      if (operation === "pause") {
+        stored = pausedCron;
+        return { ok: true, data: pausedCron };
+      }
+      throw new Error(`Unexpected op: ${operation}`);
+    }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 空の候補一覧を返す。 */
+    listSessionScheduleTargets: async () => [],
+    /** 対象の表示情報を返す。 */
+    resolveSessionScheduleTargets: async (targets) =>
+      targets.map((target) => ({
+        target,
+        title: "Cron Session",
+        parentTitle: null,
+        characterName: "Aoi",
+        characterIconPath: "",
+        exists: true,
+        currentIncarnation: true,
+      })),
+    /** 未使用。 */
+    subscribeSessionSchedulesChanged: () => () => {},
+    /** 未使用。 */
+    openHomeSchedules: async () => {},
+    /** 未使用。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 未使用。 */
+    openScheduleRunConversation: async () => {},
+    /** 未使用。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+  };
+
+  let root: Root | undefined;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(dom.window.document.getElementById("root")!);
+    await act(async () => {
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText=""
+          selectedTarget={null}
+          onChangeSelectedTarget={() => {}}
+          onOpenSession={() => {}}
+        />,
+      );
+    });
+    // 項目6: 複数季節を含む一覧ヘッダーは固定オフセットではなく IANA ゾーン名のみを表示する
+    const tzLabel = dom.window.document.querySelector(
+      ".home-schedules-timezone",
+    )?.textContent;
+    assert.equal(tzLabel?.trim(), `Times In ${getLocalTimeZoneName()}`);
+    assert.equal(tzLabel?.includes("UTC"), false);
+    assert.ok(
+      formatLocalTimeZoneForDate("2027-07-15T16:00:00.000Z").includes("UTC"),
+    );
+
+    // Status を Active へ絞り込み、詳細を開く
+    const statusSelect = dom.window.document.querySelector<HTMLSelectElement>(
+      'select[aria-label="Filter By Status"]',
+    );
+    assert.ok(statusSelect);
+    await act(async () => {
+      statusSelect.value = "active";
+      statusSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    const promptBtn = dom.window.document.querySelector<HTMLButtonElement>(
+      ".home-schedule-prompt-button",
+    );
+    assert.ok(promptBtn);
+    await act(async () => {
+      promptBtn.click();
+    });
+
+    // Pause 成功後の再取得に遅い旧 Active 一覧が返っても詳細は Paused + Resume を維持する
+    holdNextActiveList = true;
+    const pauseBtn = Array.from(
+      dom.window.document.querySelectorAll<HTMLButtonElement>(
+        '[role="dialog"] button',
+      ),
+    ).find((btn) => btn.textContent?.trim() === "Pause");
+    assert.ok(pauseBtn);
+    await act(async () => {
+      pauseBtn.click();
+    });
+    assert.ok(heldStaleList);
+    assert.ok(
+      Array.from(
+        dom.window.document.querySelectorAll('[role="dialog"] button'),
+      ).some((btn) => btn.textContent?.trim() === "Resume"),
+    );
+
+    await act(async () => {
+      heldStaleList!.resolve({
+        items: [activeCron],
+        total: 1,
+        nextOffset: null,
+      });
+    });
+    assert.ok(
+      Array.from(
+        dom.window.document.querySelectorAll('[role="dialog"] button'),
+      ).some((btn) => btn.textContent?.trim() === "Resume"),
+    );
+  } finally {
+    await act(async () => {
+      root?.unmount();
+    });
+    cleanup();
+  }
+});
+
+/** 結果不明時に同じ ID で照合し、下書き編集で作成 ID を変えず二重作成を防ぎ、競合別編集を自分の成功としないことを確かめる。 */
+test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicating creation or accepting concurrent edits", async () => {
+  const { dom, cleanup } = setupDom();
+  const mainTarget: SessionTarget = {
+    kind: "main",
+    sessionId: "main-unconfirmed",
+    incarnationId: "inc-unconfirmed",
+  };
+  const createdCalls: Array<{ id: string; userMessage: string }> = [];
+  let getBehavior:
+    "unknown" | "saved_created" | "conflict_edit" | "matched_edit" = "unknown";
+  let lastCreatedSchedule: SessionSchedule | null = null;
+  let editSchedule: SessionSchedule = makeScheduleFixture(
+    10,
+    mainTarget,
+    "active",
+    "before-edit",
+  );
+  const mutated: SessionSchedule[] = [];
+
+  const api: SessionScheduleWindowApi = {
+    /** 書込結果不明とその後の get 照合をシナリオ別に返す。 */
+    executeSessionSchedule: (async (
+      operation: SessionScheduleOperation,
+      request: unknown,
+    ) => {
+      if (operation === "create") {
+        const req = request as {
+          id: string;
+          target: SessionTarget;
+          trigger: SessionSchedule["trigger"];
+          input: SessionSchedule["input"];
+        };
+        createdCalls.push({ id: req.id, userMessage: req.input.userMessage });
+        lastCreatedSchedule = {
+          id: req.id,
+          target: req.target,
+          trigger: req.trigger,
+          input: req.input,
+          registrar: { kind: "user" },
+          state: "active",
+          revision: 1,
+          nextAt: req.trigger.kind === "once" ? req.trigger.at : null,
+          pauseReason: null,
+          createdAt: "2026-12-09T00:00:00.000Z",
+          updatedAt: "2026-12-09T00:00:00.000Z",
+          latestRun: null,
+        };
+        return {
+          ok: false,
+          effect: "unknown",
+          message: "Lost response after commit.",
+        };
+      }
+      if (operation === "update") {
+        return {
+          ok: false,
+          effect: "unknown",
+          message: "Lost response after update commit.",
+        };
+      }
+      if (operation === "get") {
+        if (getBehavior === "unknown") {
+          return {
+            ok: false,
+            effect: "unknown",
+            message: "Storage temporarily unavailable.",
+          };
+        }
+        if (getBehavior === "saved_created" && lastCreatedSchedule) {
+          return { ok: true, data: lastCreatedSchedule };
+        }
+        if (getBehavior === "conflict_edit") {
+          return {
+            ok: true,
+            data: {
+              ...editSchedule,
+              revision: editSchedule.revision + 1,
+              input: { userMessage: "Concurrent edit by another actor" },
+            },
+          };
+        }
+        if (getBehavior === "matched_edit") {
+          return {
+            ok: true,
+            data: {
+              ...editSchedule,
+              revision: editSchedule.revision + 1,
+              input: { userMessage: "My edited prompt" },
+            },
+          };
+        }
+      }
+      if (operation === "list_runs") {
+        return { ok: true, data: { items: [], total: 0, nextOffset: null } };
+      }
+      throw new Error(`Unexpected op: ${operation}`);
+    }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 未使用。 */
+    listSessionScheduleTargets: async () => [],
+    /** 未使用。 */
+    resolveSessionScheduleTargets: async () => [],
+    /** 未使用。 */
+    subscribeSessionSchedulesChanged: () => () => {},
+    /** 未使用。 */
+    openHomeSchedules: async () => {},
+    /** 未使用。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 未使用。 */
+    openScheduleRunConversation: async () => {},
+    /** 未使用。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+  };
+
+  /** テキストエリアへ値を入力して input イベントを発火する。 */
+  const setPromptValue = async (value: string) => {
+    const el = dom.window.document.querySelector<HTMLTextAreaElement>(
+      "#schedule-form-prompt",
+    );
+    assert.ok(el);
+    const setter = Object.getOwnPropertyDescriptor(
+      dom.window.HTMLTextAreaElement.prototype,
+      "value",
+    )?.set;
+    assert.ok(setter);
+    await act(async () => {
+      setter.call(el, value);
+      el.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+  };
+  /** フォームを送信する。 */
+  const submitForm = async () => {
+    const form = dom.window.document.querySelector<HTMLFormElement>(
+      "#schedule-editor-form",
+    );
+    assert.ok(form);
+    await act(async () => {
+      form.dispatchEvent(
+        new dom.window.Event("submit", { bubbles: true, cancelable: true }),
+      );
+    });
+  };
+
+  let root: Root | undefined;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(dom.window.document.getElementById("root")!);
+
+    // 1. 新規作成が結果不明 & 照合不能 -> 下書き編集後に再押下しても別 ID で二重作成せず同 ID 照合で確定する
+    await act(async () => {
+      root!.render(
+        <ScheduleDetailDialog
+          api={api}
+          mode={{ kind: "new", initialTarget: mainTarget }}
+          targetOptions={[]}
+          targetDisplayMap={new Map()}
+          targetsPending={false}
+          targetsError=""
+          onRetryTargets={() => {}}
+          onChangeMode={() => {}}
+          onMutated={(saved) => mutated.push(saved)}
+          onOpenRunConversation={async () => {}}
+          onClose={() => {}}
+        />,
+      );
+    });
+    await setPromptValue("First attempt prompt");
+    await submitForm();
+    assert.equal(createdCalls.length, 1);
+    assert.ok(
+      dom.window.document.body.textContent?.includes("Result Unconfirmed"),
+    );
+
+    // 結果不明のまま下書きを変えても ID を差し替えず、同 ID 照合で既存コミットを確定する（2回目の create は呼ばれない）
+    await setPromptValue("Edited draft while unconfirmed");
+    getBehavior = "saved_created";
+    await submitForm();
+    assert.equal(createdCalls.length, 1);
+    assert.equal(mutated.length, 1);
+    assert.equal(mutated[0]?.id, createdCalls[0]?.id);
+    assert.equal(mutated[0]?.input.userMessage, "First attempt prompt");
+
+    // 2. 編集の結果不明時に競合した別編集を自分の成功とせず、編集途中の下書きも巻き戻さない
+    mutated.length = 0;
+    getBehavior = "conflict_edit";
+    await act(async () => {
+      root!.render(
+        <ScheduleDetailDialog
+          api={api}
+          mode={{ kind: "edit", schedule: editSchedule }}
+          targetOptions={[]}
+          targetDisplayMap={new Map()}
+          targetsPending={false}
+          targetsError=""
+          onRetryTargets={() => {}}
+          onChangeMode={() => {}}
+          onMutated={(saved) => mutated.push(saved)}
+          onOpenRunConversation={async () => {}}
+          onClose={() => {}}
+        />,
+      );
+    });
+    await setPromptValue("My edited prompt");
+    await submitForm();
+    assert.equal(mutated.length, 0);
+    assert.ok(
+      dom.window.document.body.textContent?.includes("Result Unconfirmed"),
+    );
+    assert.equal(
+      dom.window.document.querySelector<HTMLTextAreaElement>(
+        "#schedule-form-prompt",
+      )?.value,
+      "My edited prompt",
+    );
+
+    // 3. 自分の編集と一致する保存結果が照合できたときだけ成功確定する
+    getBehavior = "matched_edit";
+    await submitForm();
+    assert.equal(mutated.length, 1);
+    assert.equal(mutated[0]?.input.userMessage, "My edited prompt");
+  } finally {
+    await act(async () => {
+      root?.unmount();
+    });
+    cleanup();
+  }
+});
+
+/** 検索語があるときは 51 件目の一致（Session 名を含む）も 1 件として表示し、無検索時は先頭 1 ページしか読まないことを確かめる。 */
+test("useHomeSchedules searches beyond the first page by session name while keeping unfiltered reads paginated", async () => {
+  const { dom, cleanup } = setupDom();
+  const targets = Array.from({ length: 55 }, (_, i): SessionTarget => ({
+    kind: "main",
+    sessionId: `sess-${i}`,
+    incarnationId: `inc-${i}`,
+  }));
+  const allSchedules = targets.map((target, i) =>
+    makeScheduleFixture(i, target, "active", "routine"),
+  );
+  const listOffsets: number[] = [];
+
+  const api: SessionScheduleWindowApi = {
+    /** ページ単位で 55 件を返す。 */
+    executeSessionSchedule: (async (
+      operation: SessionScheduleOperation,
+      request: unknown,
+    ) => {
+      if (operation === "list") {
+        const req = (request ?? {}) as { offset?: number; limit?: number };
+        const offset = req.offset ?? 0;
+        const limit = req.limit ?? 50;
+        listOffsets.push(offset);
+        const items = allSchedules.slice(offset, offset + limit);
+        return {
+          ok: true,
+          data: {
+            items,
+            total: allSchedules.length,
+            nextOffset:
+              offset + items.length < allSchedules.length
+                ? offset + items.length
+                : null,
+          },
+        };
+      }
+      throw new Error(`Unexpected op: ${operation}`);
+    }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 空の候補一覧を返す。 */
+    listSessionScheduleTargets: async () => [],
+    /** 51 件目（index 50）の Session 名だけを検索語に一致させる。 */
+    resolveSessionScheduleTargets: async (reqTargets) =>
+      reqTargets.map((target) => ({
+        target,
+        title:
+          target.sessionId === "sess-50"
+            ? "NeedleSession Release Check"
+            : `Regular Session ${target.sessionId}`,
+        parentTitle: null,
+        characterName: "Aoi",
+        characterIconPath: "",
+        exists: true,
+        currentIncarnation: true,
+      })),
+    /** 未使用。 */
+    subscribeSessionSchedulesChanged: () => () => {},
+    /** 未使用。 */
+    openHomeSchedules: async () => {},
+    /** 未使用。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 未使用。 */
+    openScheduleRunConversation: async () => {},
+    /** 未使用。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+  };
+
+  let latestHook: ReturnType<typeof useHomeSchedules> | null = null;
+  /** 検索語付きの useHomeSchedules を描画するテストハーネス。 */
+  function SearchHarness({ searchText }: { searchText: string }) {
+    latestHook = useHomeSchedules(api, null, "all", true, searchText);
+    return null;
+  }
+
+  let root: Root | undefined;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(dom.window.document.getElementById("root")!);
+
+    // 無検索時: 先頭 1 ページ（offset 0, 50件）だけ取得し全件走査しない
+    await act(async () => {
+      root!.render(<SearchHarness searchText="" />);
+    });
+    assert.deepEqual(listOffsets, [0]);
+    assert.equal(latestHook!.schedules?.length, 50);
+    assert.equal(latestHook!.total, 55);
+
+    // 検索時: 51 件目の Session 名だけが一致しても 1 件と表示する
+    await act(async () => {
+      root!.render(<SearchHarness searchText="NeedleSession" />);
+    });
+    assert.equal(latestHook!.total, 1);
+    assert.equal(latestHook!.schedules?.length, 1);
+    assert.equal(latestHook!.schedules?.[0]?.target.sessionId, "sess-50");
   } finally {
     await act(async () => {
       root?.unmount();

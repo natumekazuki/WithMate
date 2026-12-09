@@ -1,12 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { SessionSchedule } from "../../src-shared/session/session-schedule.js";
+import type {
+  SessionSchedule,
+  SessionScheduleOperation,
+  SessionScheduleRequest,
+} from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type {
   SessionScheduleTargetDisplay,
   SessionScheduleTargetOption,
   SessionScheduleWindowApi,
+  SessionScheduleWindowExecuteResult,
 } from "../../src-shared/session/session-schedule-window-contract.js";
 import {
+  matchesScheduleSearch,
   scheduleActorToTarget,
   sessionTargetKey,
   toScheduleListStateFilter,
@@ -14,7 +20,30 @@ import {
 } from "./schedule-projection.js";
 
 const SCHEDULE_PAGE_LIMIT = 50;
+const SCHEDULE_SEARCH_SCAN_LIMIT = 100;
 const TARGET_RESOLVE_CHUNK_SIZE = 200;
+
+/** 予約操作を実行し、IPC 断線などの予期せぬ例外も結果不明として統一的に返す。 */
+export async function invokeScheduleOperation<
+  K extends SessionScheduleOperation,
+>(
+  api: Pick<SessionScheduleWindowApi, "executeSessionSchedule">,
+  operation: K,
+  request: SessionScheduleRequest<K>,
+): Promise<SessionScheduleWindowExecuteResult<K>> {
+  try {
+    return await api.executeSessionSchedule(operation, request);
+  } catch (error) {
+    return {
+      ok: false,
+      effect: "unknown",
+      message:
+        error instanceof Error
+          ? error.message
+          : "The schedule operation result could not be confirmed.",
+    };
+  }
+}
 
 /** ページ取得 API の最小結果形。 */
 export type SchedulePaginatedPage<T> = {
@@ -122,20 +151,24 @@ async function resolvePageTargetDisplays(
   schedules: readonly SessionSchedule[],
   selectedTarget: SessionTarget | null,
   isCurrent: () => boolean,
+  existingMap?: ReadonlyMap<string, SessionScheduleTargetDisplay>,
 ): Promise<Map<string, SessionScheduleTargetDisplay>> {
+  const map = new Map<string, SessionScheduleTargetDisplay>(existingMap ?? []);
   const unique = new Map<string, SessionTarget>();
   if (selectedTarget) {
-    unique.set(sessionTargetKey(selectedTarget), selectedTarget);
+    const key = sessionTargetKey(selectedTarget);
+    if (!map.has(key)) unique.set(key, selectedTarget);
   }
   for (const schedule of schedules) {
-    unique.set(sessionTargetKey(schedule.target), schedule.target);
+    const targetKey = sessionTargetKey(schedule.target);
+    if (!map.has(targetKey)) unique.set(targetKey, schedule.target);
     const actorTarget = scheduleActorToTarget(schedule.registrar);
     if (actorTarget) {
-      unique.set(sessionTargetKey(actorTarget), actorTarget);
+      const actorKey = sessionTargetKey(actorTarget);
+      if (!map.has(actorKey)) unique.set(actorKey, actorTarget);
     }
   }
   const allTargets = [...unique.values()];
-  const map = new Map<string, SessionScheduleTargetDisplay>();
   for (let i = 0; i < allTargets.length; i += TARGET_RESOLVE_CHUNK_SIZE) {
     if (!isCurrent()) return map;
     const chunk = allTargets.slice(i, i + TARGET_RESOLVE_CHUNK_SIZE);
@@ -148,12 +181,94 @@ async function resolvePageTargetDisplays(
   return map;
 }
 
-/** Home の Schedules パネルのページ取得・購読・再試行を所有する。古い応答で最新の一覧を上書きしない。 */
+/** 検索語があるとき、既存のページ取得と表示メタデータ解決を順に辿って全一致を抽出しページ化する。 */
+async function fetchSearchedSchedules(options: {
+  api: Pick<
+    SessionScheduleWindowApi,
+    "executeSessionSchedule" | "resolveSessionScheduleTargets"
+  >;
+  target: SessionTarget | null;
+  state: ReturnType<typeof toScheduleListStateFilter>;
+  searchText: string;
+  loadedPageCount: number;
+  isCurrent: () => boolean;
+}): Promise<{
+  allMatched: SessionSchedule[];
+  visible: SessionSchedule[];
+  total: number;
+  nextOffset: number | null;
+  pageCount: number;
+  displayMap: Map<string, SessionScheduleTargetDisplay>;
+} | null> {
+  const seen = new Set<string>();
+  const allMatched: SessionSchedule[] = [];
+  let displayMap = new Map<string, SessionScheduleTargetDisplay>();
+  let offset = 0;
+
+  while (true) {
+    if (!options.isCurrent()) return null;
+    const result = await invokeScheduleOperation(options.api, "list", {
+      ...(options.target ? { target: options.target } : {}),
+      ...(options.state ? { state: options.state } : {}),
+      offset,
+      limit: SCHEDULE_SEARCH_SCAN_LIMIT,
+    });
+    if (!options.isCurrent()) return null;
+    if (!result.ok) {
+      throw new Error(result.message);
+    }
+    const page = result.data;
+    displayMap = await resolvePageTargetDisplays(
+      options.api,
+      page.items,
+      options.target,
+      options.isCurrent,
+      displayMap,
+    ).catch(() => displayMap);
+    if (!options.isCurrent()) return null;
+    for (const item of page.items) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      const display = displayMap.get(sessionTargetKey(item.target));
+      if (matchesScheduleSearch(item, options.searchText, display)) {
+        allMatched.push(item);
+      }
+    }
+    if (page.nextOffset === null || page.items.length === 0) {
+      break;
+    }
+    offset = page.nextOffset;
+  }
+
+  const maxPages = Math.max(
+    1,
+    Math.floor(
+      Number.isFinite(options.loadedPageCount) ? options.loadedPageCount : 1,
+    ),
+  );
+  const visibleLimit = maxPages * SCHEDULE_PAGE_LIMIT;
+  const visible = allMatched.slice(0, visibleLimit);
+  const actualPages = Math.max(
+    1,
+    Math.ceil(visible.length / SCHEDULE_PAGE_LIMIT),
+  );
+  return {
+    allMatched,
+    visible,
+    total: allMatched.length,
+    nextOffset: visible.length < allMatched.length ? visible.length : null,
+    pageCount: actualPages,
+    displayMap,
+  };
+}
+
+/** Home の Schedules パネルのページ取得・検索・購読・再試行を所有する。古い応答で最新の一覧を上書きしない。 */
 export function useHomeSchedules(
   api: SessionScheduleWindowApi | null,
   selectedTarget: SessionTarget | null,
   statusFilter: ScheduleStatusFilter,
   active: boolean,
+  searchText = "",
 ): HomeSchedulesSnapshot & {
   refresh: () => void;
   loadMore: () => void;
@@ -177,15 +292,19 @@ export function useHomeSchedules(
   const selectedTargetKey = selectedTarget
     ? sessionTargetKey(selectedTarget)
     : "";
-  const queryKey = `${selectedTargetKey}\0${statusFilter}`;
+  const normalizedSearch = searchText.trim();
+  const queryKey = `${selectedTargetKey}\0${statusFilter}\0${normalizedSearch}`;
   const selectedTargetRef = useRef<SessionTarget | null>(selectedTarget);
   selectedTargetRef.current = selectedTarget;
   const statusFilterRef = useRef<ScheduleStatusFilter>(statusFilter);
   statusFilterRef.current = statusFilter;
+  const searchTextRef = useRef(normalizedSearch);
+  searchTextRef.current = normalizedSearch;
   const generationRef = useRef(0);
   const loadedPagesRef = useRef(1);
   const loadingMoreRef = useRef(false);
   const prevQueryKeyRef = useRef(queryKey);
+  const searchMatchedRef = useRef<SessionSchedule[] | null>(null);
 
   useEffect(() => {
     if (!active) return;
@@ -202,14 +321,16 @@ export function useHomeSchedules(
     if (queryChanged) {
       prevQueryKeyRef.current = queryKey;
       loadedPagesRef.current = 1;
+      searchMatchedRef.current = null;
     }
 
-    /** 共通 list の展開済みページ数を上限に先頭から再取得し、対応する表示情報だけを解決する。 */
+    /** 検索なしの通常ページ取得または検索一致の全件ページングを実行する。 */
     const load = (replaceList: boolean) => {
       const own = ++generationRef.current;
       loadingMoreRef.current = false;
       const target = selectedTargetRef.current;
       const state = toScheduleListStateFilter(statusFilterRef.current);
+      const search = searchTextRef.current;
       const targetPageCount = replaceList ? 1 : loadedPagesRef.current;
       setSnapshot((current) => ({
         ...current,
@@ -225,19 +346,66 @@ export function useHomeSchedules(
         loadingMore: false,
         loadMoreError: "",
       }));
+
+      if (search) {
+        void fetchSearchedSchedules({
+          api,
+          target,
+          state,
+          searchText: search,
+          loadedPageCount: targetPageCount,
+          /** この検索取得が最新世代のままか判定する。 */
+          isCurrent: () => generationRef.current === own,
+        })
+          .then((loaded) => {
+            if (!loaded || generationRef.current !== own) return;
+            searchMatchedRef.current = loaded.allMatched;
+            loadedPagesRef.current = loaded.pageCount;
+            setSnapshot((current) => ({
+              ...current,
+              schedules: loaded.visible,
+              total: loaded.total,
+              nextOffset: loaded.nextOffset,
+              targetDisplayMap: loaded.displayMap,
+              pending: false,
+              error: "",
+              loadingMore: false,
+              loadMoreError: "",
+            }));
+          })
+          .catch((error) => {
+            if (generationRef.current !== own) return;
+            setSnapshot((current) => ({
+              ...current,
+              pending: false,
+              error:
+                error instanceof Error
+                  ? error.message
+                  : "Could not load schedules.",
+            }));
+          });
+        return;
+      }
+
+      searchMatchedRef.current = null;
       void fetchSchedulePages<SessionSchedule>({
         pageLimit: SCHEDULE_PAGE_LIMIT,
         loadedPageCount: targetPageCount,
         /** 予約 ID を重複排除キーとして返す。 */
         getItemKey: (item) => item.id,
         /** 現在の対象・状態フィルターで指定範囲の 1 ページを取得する。 */
-        fetchPage: (offset, limit) =>
-          api.executeSessionSchedule("list", {
+        fetchPage: async (offset, limit) => {
+          const result = await invokeScheduleOperation(api, "list", {
             ...(target ? { target } : {}),
             ...(state ? { state } : {}),
             offset,
             limit,
-          }),
+          });
+          if (!result.ok) {
+            throw new Error(result.message);
+          }
+          return result.data;
+        },
         /** この再取得が最新世代のままか判定する。 */
         isCurrent: () => generationRef.current === own,
       })
@@ -347,6 +515,24 @@ export function useHomeSchedules(
     ) {
       return;
     }
+    if (searchTextRef.current && searchMatchedRef.current) {
+      const allMatched = searchMatchedRef.current;
+      const nextPages = loadedPagesRef.current + 1;
+      const visible = allMatched.slice(0, nextPages * SCHEDULE_PAGE_LIMIT);
+      loadedPagesRef.current = Math.max(
+        nextPages,
+        Math.ceil(visible.length / SCHEDULE_PAGE_LIMIT),
+      );
+      setSnapshot((current) => ({
+        ...current,
+        schedules: visible,
+        total: allMatched.length,
+        nextOffset: visible.length < allMatched.length ? visible.length : null,
+        loadingMore: false,
+        loadMoreError: "",
+      }));
+      return;
+    }
     const own = ++generationRef.current;
     loadingMoreRef.current = true;
     const offset = snapshot.nextOffset;
@@ -357,15 +543,18 @@ export function useHomeSchedules(
       loadingMore: true,
       loadMoreError: "",
     }));
-    void api
-      .executeSessionSchedule("list", {
-        ...(target ? { target } : {}),
-        ...(state ? { state } : {}),
-        offset,
-        limit: SCHEDULE_PAGE_LIMIT,
-      })
-      .then(async (page) => {
+    void invokeScheduleOperation(api, "list", {
+      ...(target ? { target } : {}),
+      ...(state ? { state } : {}),
+      offset,
+      limit: SCHEDULE_PAGE_LIMIT,
+    })
+      .then(async (result) => {
         if (generationRef.current !== own) return;
+        if (!result.ok) {
+          throw new Error(result.message);
+        }
+        const page = result.data;
         const displayMap = await resolvePageTargetDisplays(
           api,
           page.items,

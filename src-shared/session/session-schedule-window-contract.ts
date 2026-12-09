@@ -111,13 +111,25 @@ export type SessionScheduleTargetDisplay = {
   currentIncarnation: boolean;
 };
 
+/** GUI IPC 越しに予約操作の確定結果・確定未変更・結果不明を型付きで返す。 */
+export type SessionScheduleWindowExecuteResult<
+  K extends SessionScheduleOperation,
+> =
+  | { ok: true; data: SessionScheduleResponse<K> }
+  | {
+      ok: false;
+      effect: "none" | "unknown";
+      message: string;
+      code?: string;
+    };
+
 /** Home と Session ウィンドウが予約管理・画面遷移に使う preload API 契約。 */
 export type SessionScheduleWindowApi = {
   /** Home のメインフレームから、共有契約の予約管理操作を user 権限で実行する。 */
   executeSessionSchedule<K extends SessionScheduleOperation>(
     operation: K,
     request: SessionScheduleRequest<K>,
-  ): Promise<SessionScheduleResponse<K>>;
+  ): Promise<SessionScheduleWindowExecuteResult<K>>;
   /** 閉じた Session を含め、予約対象にできる現在の通常 Main / Auxiliary 一覧を取得する。 */
   listSessionScheduleTargets(): Promise<SessionScheduleTargetOption[]>;
   /** 予約一覧・詳細の target や registrar を現在の表示名・存在状態へ解決する。 */

@@ -4,6 +4,12 @@ import test from "node:test";
 import type { BrowserWindow } from "electron";
 import type { IpcHandleRegistrar } from "../../src-electron/ipc/contracts.js";
 import {
+  SESSION_SCHEDULE_NOT_FOUND_CODE,
+  SESSION_SCHEDULE_REJECTED_CODE,
+  SessionScheduleNotFoundError,
+  SessionScheduleRejectedError,
+} from "../../src-electron/session/session-schedule-errors.js";
+import {
   notifyHomeSchedulesChanged,
   registerSessionScheduleHandlers,
 } from "../../src-electron/ipc/session-schedule.js";
@@ -117,6 +123,7 @@ test("Session Schedule IPC enforces Home main-frame boundary and attaches user a
     request: unknown;
   }> = [];
 
+  let nextExecuteError: unknown = null;
   registerSessionScheduleHandlers(ipc, {
     /** 現在の Home ウィンドウを返す。 */
     homeWindow: () => home.window,
@@ -140,6 +147,11 @@ test("Session Schedule IPC enforces Home main-frame boundary and attaches user a
     /** 委譲された actor と要求を記録して共有契約に沿うページを返す。 */
     execute: async (actor, operation, request) => {
       executed.push({ actor, operation, request });
+      if (nextExecuteError) {
+        const error = nextExecuteError;
+        nextExecuteError = null;
+        throw error;
+      }
       return {
         items: [createSampleSchedule(mainTarget)],
         total: 1,
@@ -172,14 +184,49 @@ test("Session Schedule IPC enforces Home main-frame boundary and attaches user a
     /Home main frame/,
   );
 
-  const page = await executeHandler(
+  const page = (await executeHandler(
     { sender: home.webContents, senderFrame: home.mainFrame },
     "list",
     { target: mainTarget },
-  );
-  assert.equal((page as { total: number }).total, 1);
+  )) as { ok: boolean; data: { total: number } };
+  assert.equal(page.ok, true);
+  assert.equal(page.data.total, 1);
   assert.deepEqual(executed[0]?.actor, { kind: "user" });
   assert.equal(executed[0]?.operation, "list");
+
+  // 確定拒否は effect: "none"、Worker の outcome 不明や一般例外は effect: "unknown" として搬送する
+  nextExecuteError = new SessionScheduleRejectedError("Revision mismatch.");
+  const rejected = (await executeHandler(
+    { sender: home.webContents, senderFrame: home.mainFrame },
+    "list",
+    {},
+  )) as { ok: false; effect: string; code?: string };
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.effect, "none");
+  assert.equal(rejected.code, SESSION_SCHEDULE_REJECTED_CODE);
+
+  nextExecuteError = new SessionScheduleNotFoundError();
+  const notFound = (await executeHandler(
+    { sender: home.webContents, senderFrame: home.mainFrame },
+    "list",
+    {},
+  )) as { ok: false; effect: string; code?: string };
+  assert.equal(notFound.ok, false);
+  assert.equal(notFound.effect, "none");
+  assert.equal(notFound.code, SESSION_SCHEDULE_NOT_FOUND_CODE);
+
+  const workerUnknown = Object.assign(new Error("Lost reply after commit."), {
+    code: SESSION_SCHEDULE_REJECTED_CODE,
+    outcome: "unknown",
+  });
+  nextExecuteError = workerUnknown;
+  const unknownOutcome = (await executeHandler(
+    { sender: home.webContents, senderFrame: home.mainFrame },
+    "list",
+    {},
+  )) as { ok: false; effect: string };
+  assert.equal(unknownOutcome.ok, false);
+  assert.equal(unknownOutcome.effect, "unknown");
 
   const changeEvent = { scheduleId: "sched-1", reason: "queue" as const };
   notifyHomeSchedulesChanged(home.window, changeEvent);

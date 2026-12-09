@@ -2,9 +2,13 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type {
   SessionSchedule,
+  SessionScheduleInput,
   SessionScheduleRun,
 } from "../../src-shared/session/session-schedule.js";
-import { nextSessionScheduleOccurrence } from "../../src-shared/session/session-schedule-trigger.js";
+import {
+  nextSessionScheduleOccurrence,
+  type SessionScheduleTrigger,
+} from "../../src-shared/session/session-schedule-trigger.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type {
   SessionScheduleTargetDisplay,
@@ -31,21 +35,66 @@ import {
 import {
   defaultOnceLocalDateTimeInput,
   formatLocalDateTime,
+  formatLocalTimeZoneForDate,
   formatUtcDateTime,
-  getLocalTimeZoneInfo,
+  getLocalTimeZoneName,
   previewScheduleTrigger,
   toLocalDateTimeInputValue,
 } from "./schedule-time.js";
 import {
   fetchSchedulePages,
+  invokeScheduleOperation,
   mergeSchedulePageItems,
 } from "./use-home-schedules.js";
 
 const RUN_HISTORY_PAGE_LIMIT = 20;
 
+/** 操作の失敗内容と、未変更が確定しているか結果不明かを保持する。 */
+type ScheduleActionFailure = {
+  message: string;
+  effect: "none" | "unknown";
+};
+
+/** 結果不明となった新規作成の入力と ID を保持し、再送時の照合に使う。 */
+type PendingCreateAttempt = {
+  id: string;
+  target: SessionTarget;
+  trigger: SessionScheduleTrigger;
+  input: SessionScheduleInput;
+};
+
 /** 実行履歴の一試行を一意に識別するキーを返す。 */
 function scheduleRunKey(run: SessionScheduleRun): string {
   return `${run.occurrenceAt}#${run.attempt}`;
+}
+
+/** 読み返した予約が、自分が送出した新規作成の入力と一致するか判定する。 */
+function matchesCreatedSchedule(
+  saved: SessionSchedule,
+  attempt: PendingCreateAttempt,
+): boolean {
+  return (
+    saved.id === attempt.id &&
+    sessionTargetKey(saved.target) === sessionTargetKey(attempt.target) &&
+    JSON.stringify(saved.trigger) === JSON.stringify(attempt.trigger) &&
+    saved.input.userMessage === attempt.input.userMessage
+  );
+}
+
+/** 読み返した予約が、自分の編集操作ちょうど 1 件の適用結果か判定する。 */
+function matchesUpdatedSchedule(
+  saved: SessionSchedule,
+  base: SessionSchedule,
+  sentTrigger: SessionScheduleTrigger | undefined,
+  sentInput: SessionScheduleInput,
+): boolean {
+  return (
+    saved.revision === base.revision + 1 &&
+    saved.state === base.state &&
+    saved.input.userMessage === sentInput.userMessage &&
+    JSON.stringify(saved.trigger) ===
+      JSON.stringify(sentTrigger ?? base.trigger)
+  );
 }
 
 /** 予約モーダルの表示モード。 */
@@ -91,14 +140,12 @@ export function ScheduleDetailDialog({
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
   const sessionSelectRef = useRef<HTMLSelectElement>(null);
   const closeFocusRef = useRef<HTMLButtonElement>(null);
-  const tzInfo = useMemo(() => getLocalTimeZoneInfo(), []);
+  const localTimeZoneName = useMemo(() => getLocalTimeZoneName(), []);
 
   // フォーム編集用の下書き状態
   const [createId, setCreateId] = useState<string>(() => crypto.randomUUID());
-  /** 新規作成の下書きが変更されたら別試行として新しい予約 ID を発行する。 */
-  const markNewDraftChanged = () => {
-    if (mode.kind === "new") setCreateId(crypto.randomUUID());
-  };
+  const [pendingCreateAttempt, setPendingCreateAttempt] =
+    useState<PendingCreateAttempt | null>(null);
   const [selectedTargetKey, setSelectedTargetKey] = useState<string>("");
   const [prompt, setPrompt] = useState("");
   const [triggerKind, setTriggerKind] = useState<"once" | "cron">("once");
@@ -111,7 +158,8 @@ export function ScheduleDetailDialog({
     value: string;
   } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [actionError, setActionError] = useState<string>("");
+  const [actionFailure, setActionFailure] =
+    useState<ScheduleActionFailure | null>(null);
 
   // 実行履歴（list_runs）の取得状態
   const [runs, setRuns] = useState<SessionScheduleRun[]>([]);
@@ -137,10 +185,11 @@ export function ScheduleDetailDialog({
 
   // 新規／編集モードへ入った時に下書きを初期化する。
   useEffect(() => {
-    setActionError("");
+    setActionFailure(null);
     setOpenRunError("");
     if (mode.kind === "new") {
       setCreateId(crypto.randomUUID());
+      setPendingCreateAttempt(null);
       setSelectedTargetKey(
         mode.initialTarget ? sessionTargetKey(mode.initialTarget) : "",
       );
@@ -150,6 +199,7 @@ export function ScheduleDetailDialog({
       setCronInput("0 * * * *");
       setInitialEditTrigger(null);
     } else if (mode.kind === "edit") {
+      setPendingCreateAttempt(null);
       const s = mode.schedule;
       setSelectedTargetKey(sessionTargetKey(s.target));
       setPrompt(s.input.userMessage);
@@ -166,6 +216,7 @@ export function ScheduleDetailDialog({
         setInitialEditTrigger({ kind: "once", value: initialOnce });
       }
     } else {
+      setPendingCreateAttempt(null);
       setInitialEditTrigger(null);
     }
   }, [
@@ -204,26 +255,32 @@ export function ScheduleDetailDialog({
       setRunsError("");
       void Promise.all([
         refreshDefinition
-          ? api.executeSessionSchedule("get", { id: activeScheduleId })
+          ? invokeScheduleOperation(api, "get", { id: activeScheduleId })
           : Promise.resolve(null),
         fetchSchedulePages<SessionScheduleRun>({
           pageLimit: RUN_HISTORY_PAGE_LIMIT,
           loadedPageCount: runsLoadedPagesRef.current,
           getItemKey: scheduleRunKey,
           /** 対象予約の実行履歴を指定範囲で 1 ページ取得する。 */
-          fetchPage: (offset, limit) =>
-            api.executeSessionSchedule("list_runs", {
+          fetchPage: async (offset, limit) => {
+            const result = await invokeScheduleOperation(api, "list_runs", {
               id: activeScheduleId,
               offset,
               limit,
-            }),
+            });
+            if (!result.ok) {
+              throw new Error(result.message);
+            }
+            return result.data;
+          },
           /** この詳細再取得が最新世代のままか判定する。 */
           isCurrent: () => runsGenerationRef.current === own,
         }),
       ])
-        .then(([latestSchedule, loaded]) => {
+        .then(([latestResult, loaded]) => {
           if (!loaded || runsGenerationRef.current !== own) return;
           runsLoadedPagesRef.current = loaded.pageCount;
+          const latestSchedule = latestResult?.ok ? latestResult.data : null;
           const currentSchedule = latestDetailScheduleRef.current;
           if (
             latestSchedule &&
@@ -264,7 +321,7 @@ export function ScheduleDetailDialog({
       }
       loadDetailRuns(true);
     });
-    loadDetailRuns(false);
+    loadDetailRuns(true);
     return () => {
       runsGenerationRef.current += 1;
       runsLoadingMoreRef.current = false;
@@ -287,12 +344,16 @@ export function ScheduleDetailDialog({
     setRunsPending(true);
     setRunsError("");
     try {
-      const page = await api.executeSessionSchedule("list_runs", {
+      const result = await invokeScheduleOperation(api, "list_runs", {
         id: activeScheduleId,
         offset: runsNextOffset,
         limit: RUN_HISTORY_PAGE_LIMIT,
       });
       if (runsGenerationRef.current !== own) return;
+      if (!result.ok) {
+        throw new Error(result.message);
+      }
+      const page = result.data;
       setRuns((current) => {
         const merged = mergeSchedulePageItems(
           current,
@@ -380,30 +441,114 @@ export function ScheduleDetailDialog({
     [targetOptions, selectedTargetKey],
   );
 
+  /** 確定した保存結果を詳細画面と親へ反映し、操作前に走っていた古い取得を無効化する。 */
+  const applyConfirmedMutation = (
+    saved: SessionSchedule,
+    announcement: string,
+  ) => {
+    runsGenerationRef.current += 1;
+    setActionFailure(null);
+    setPendingCreateAttempt(null);
+    onMutated(saved, announcement);
+    onChangeMode({ kind: "detail", schedule: saved });
+  };
+
+  /** 新規作成の結果不明時に同じ ID を読み返して保存状態を照合する。 */
+  const reconcilePendingCreate = async (
+    attempt: PendingCreateAttempt,
+    fallbackMessage: string,
+  ): Promise<"confirmed" | "not_saved" | "unknown"> => {
+    const check = await invokeScheduleOperation(api, "get", { id: attempt.id });
+    if (check.ok) {
+      if (matchesCreatedSchedule(check.data, attempt)) {
+        applyConfirmedMutation(check.data, "Schedule Created");
+        return "confirmed";
+      }
+      setActionFailure({
+        effect: "unknown",
+        message:
+          "A different schedule exists for this creation ID. Check the schedule list before trying again.",
+      });
+      return "unknown";
+    }
+    if (check.effect === "none") {
+      setPendingCreateAttempt(null);
+      return "not_saved";
+    }
+    setActionFailure({
+      effect: "unknown",
+      message: fallbackMessage || check.message,
+    });
+    return "unknown";
+  };
+
+  /** 既存予約の変更が結果不明となったとき、同じ ID を読み返して自分の変更か未変更か競合かを照合する。 */
+  const reconcileExistingMutation = async (
+    base: SessionSchedule,
+    matches: (saved: SessionSchedule) => boolean,
+    announcement: string,
+    fallbackMessage: string,
+    syncDetailOnConflict: boolean,
+  ) => {
+    const check = await invokeScheduleOperation(api, "get", { id: base.id });
+    if (check.ok) {
+      if (matches(check.data)) {
+        applyConfirmedMutation(check.data, announcement);
+        return;
+      }
+      if (check.data.revision === base.revision) {
+        setActionFailure({ effect: "none", message: fallbackMessage });
+        return;
+      }
+      if (syncDetailOnConflict) {
+        runsGenerationRef.current += 1;
+        onChangeMode({ kind: "detail", schedule: check.data });
+      }
+      setActionFailure({
+        effect: "unknown",
+        message:
+          "The schedule changed concurrently, so this operation could not be confirmed.",
+      });
+      return;
+    }
+    setActionFailure({
+      effect: "unknown",
+      message: fallbackMessage || check.message,
+    });
+  };
+
   /** 新規作成または編集フォームを共有契約の create / update へ送信する。 */
   const handleSave = async () => {
     if (busyAction !== null) return;
-    setActionError("");
+    setActionFailure(null);
     const trimmedPrompt = prompt.trim();
     if (!trimmedPrompt) {
-      setActionError("Enter the prompt to run.");
+      setActionFailure({
+        effect: "none",
+        message: "Enter the prompt to run.",
+      });
       return;
     }
     if (
       !isEditTriggerUnchanged &&
       (!triggerPreview || triggerPreview.status === "invalid")
     ) {
-      setActionError(
-        triggerPreview?.status === "invalid"
-          ? triggerPreview.message
-          : "Enter a valid schedule trigger.",
-      );
+      setActionFailure({
+        effect: "none",
+        message:
+          triggerPreview?.status === "invalid"
+            ? triggerPreview.message
+            : "Enter a valid schedule trigger.",
+      });
       return;
     }
 
     if (mode.kind === "new") {
       if (!triggerPreview || triggerPreview.status !== "ok") {
-        setActionError("Enter a valid schedule trigger.");
+        setActionFailure({
+          effect: "none",
+          message: "Enter a valid schedule trigger.",
+        });
         return;
       }
       const target =
@@ -413,23 +558,45 @@ export function ScheduleDetailDialog({
           ? mode.initialTarget
           : null);
       if (!target) {
-        setActionError("Select the Session that will run this schedule.");
+        setActionFailure({
+          effect: "none",
+          message: "Select the Session that will run this schedule.",
+        });
         return;
       }
       setBusyAction("save");
       try {
-        const saved = await api.executeSessionSchedule("create", {
+        if (pendingCreateAttempt) {
+          const status = await reconcilePendingCreate(
+            pendingCreateAttempt,
+            "Could not confirm whether the previous schedule creation was saved.",
+          );
+          if (status !== "not_saved") return;
+        }
+        const attempt: PendingCreateAttempt = {
           id: createId,
           target,
           trigger: triggerPreview.trigger,
           input: { userMessage: trimmedPrompt },
-        });
-        onMutated(saved, "Schedule Created");
-        onChangeMode({ kind: "detail", schedule: saved });
-      } catch (error) {
-        setActionError(
-          error instanceof Error ? error.message : "Could not create schedule.",
+        };
+        setPendingCreateAttempt(attempt);
+        const result = await invokeScheduleOperation(api, "create", attempt);
+        if (result.ok) {
+          applyConfirmedMutation(result.data, "Schedule Created");
+          return;
+        }
+        if (result.effect === "none") {
+          setPendingCreateAttempt(null);
+          setActionFailure({ effect: "none", message: result.message });
+          return;
+        }
+        const reconciled = await reconcilePendingCreate(
+          attempt,
+          result.message,
         );
+        if (reconciled === "not_saved") {
+          setActionFailure({ effect: "none", message: result.message });
+        }
       } finally {
         setBusyAction(null);
       }
@@ -439,22 +606,40 @@ export function ScheduleDetailDialog({
     if (mode.kind === "edit") {
       setBusyAction("save");
       try {
-        const saved = await api.executeSessionSchedule("update", {
+        const sentTrigger =
+          !isEditTriggerUnchanged && triggerPreview?.status === "ok"
+            ? triggerPreview.trigger
+            : undefined;
+        const sentInput: SessionScheduleInput = {
+          ...mode.schedule.input,
+          userMessage: trimmedPrompt,
+        };
+        const result = await invokeScheduleOperation(api, "update", {
           id: mode.schedule.id,
           expectedRevision: mode.schedule.revision,
-          ...(!isEditTriggerUnchanged && triggerPreview?.status === "ok"
-            ? { trigger: triggerPreview.trigger }
-            : {}),
-          input: {
-            ...mode.schedule.input,
-            userMessage: trimmedPrompt,
-          },
+          ...(sentTrigger ? { trigger: sentTrigger } : {}),
+          input: sentInput,
         });
-        onMutated(saved, "Schedule Updated");
-        onChangeMode({ kind: "detail", schedule: saved });
-      } catch (error) {
-        setActionError(
-          error instanceof Error ? error.message : "Could not update schedule.",
+        if (result.ok) {
+          applyConfirmedMutation(result.data, "Schedule Updated");
+          return;
+        }
+        if (result.effect === "none") {
+          setActionFailure({ effect: "none", message: result.message });
+          return;
+        }
+        await reconcileExistingMutation(
+          mode.schedule,
+          (saved) =>
+            matchesUpdatedSchedule(
+              saved,
+              mode.schedule,
+              sentTrigger,
+              sentInput,
+            ),
+          "Schedule Updated",
+          result.message,
+          false,
         );
       } finally {
         setBusyAction(null);
@@ -466,27 +651,34 @@ export function ScheduleDetailDialog({
   const handleTogglePause = async (schedule: SessionSchedule) => {
     if (busyAction !== null) return;
     const operation = schedule.state === "paused" ? "resume" : "pause";
+    const announcement =
+      operation === "pause"
+        ? "Schedule Paused · Accepted Turns Unchanged"
+        : "Schedule Resumed";
+    const expectedState = operation === "pause" ? "paused" : "active";
     setBusyAction(operation);
-    setActionError("");
+    setActionFailure(null);
     try {
-      const saved = await api.executeSessionSchedule(operation, {
+      const result = await invokeScheduleOperation(api, operation, {
         id: schedule.id,
         expectedRevision: schedule.revision,
       });
-      onMutated(
-        saved,
-        operation === "pause"
-          ? "Schedule Paused · Accepted Turns Unchanged"
-          : "Schedule Resumed",
-      );
-      onChangeMode({ kind: "detail", schedule: saved });
-    } catch (error) {
-      setActionError(
-        error instanceof Error
-          ? error.message
-          : operation === "pause"
-            ? "Could not pause schedule."
-            : "Could not resume schedule.",
+      if (result.ok) {
+        applyConfirmedMutation(result.data, announcement);
+        return;
+      }
+      if (result.effect === "none") {
+        setActionFailure({ effect: "none", message: result.message });
+        return;
+      }
+      await reconcileExistingMutation(
+        schedule,
+        (saved) =>
+          saved.revision === schedule.revision + 1 &&
+          saved.state === expectedState,
+        announcement,
+        result.message,
+        true,
       );
     } finally {
       setBusyAction(null);
@@ -496,18 +688,30 @@ export function ScheduleDetailDialog({
   /** 予約の取消を確定する。受付済み Turn 自体は取り消さない。 */
   const handleConfirmCancel = async (schedule: SessionSchedule) => {
     if (busyAction !== null) return;
+    const announcement = "Schedule Canceled · Accepted Turns Unchanged";
     setBusyAction("cancel");
-    setActionError("");
+    setActionFailure(null);
     try {
-      const saved = await api.executeSessionSchedule("cancel", {
+      const result = await invokeScheduleOperation(api, "cancel", {
         id: schedule.id,
         expectedRevision: schedule.revision,
       });
-      onMutated(saved, "Schedule Canceled · Accepted Turns Unchanged");
-      onChangeMode({ kind: "detail", schedule: saved });
-    } catch (error) {
-      setActionError(
-        error instanceof Error ? error.message : "Could not cancel schedule.",
+      if (result.ok) {
+        applyConfirmedMutation(result.data, announcement);
+        return;
+      }
+      if (result.effect === "none") {
+        setActionFailure({ effect: "none", message: result.message });
+        return;
+      }
+      await reconcileExistingMutation(
+        schedule,
+        (saved) =>
+          saved.revision === schedule.revision + 1 &&
+          saved.state === "canceled",
+        announcement,
+        result.message,
+        false,
       );
     } finally {
       setBusyAction(null);
@@ -597,7 +801,8 @@ export function ScheduleDetailDialog({
                   <p className="schedule-sub schedule-mono">
                     {formatUtcDateTime(activeRetryAt)}
                   </p>
-                  {schedule.nextAt && schedule.nextAt !== activeRetryAt ? (
+                  {schedule.nextAt &&
+                  Date.parse(schedule.nextAt) > Date.parse(activeRetryAt) ? (
                     <p className="schedule-sub">
                       Regular Schedule: {formatLocalDateTime(schedule.nextAt)}
                     </p>
@@ -774,19 +979,23 @@ export function ScheduleDetailDialog({
                 className="drawer-toggle compact danger"
                 disabled={busyAction !== null}
                 onClick={() => {
-                  setActionError("");
+                  setActionFailure(null);
                   onChangeMode({ kind: "cancel", schedule });
                 }}
               >
                 Cancel Schedule
               </button>
             ) : null}
-            {actionError ? (
+            {actionFailure ? (
               <div className="schedule-inline-error" role="alert">
-                <span>Action Failed</span>
+                <span>
+                  {actionFailure.effect === "unknown"
+                    ? "Result Unconfirmed"
+                    : "Action Failed"}
+                </span>
                 <ErrorDetailsButton
                   label="Schedule Action Error Details"
-                  message={actionError}
+                  message={actionFailure.message}
                 />
               </div>
             ) : null}
@@ -815,7 +1024,7 @@ export function ScheduleDetailDialog({
                 className="start-session-button"
                 disabled={busyAction !== null}
                 onClick={() => {
-                  setActionError("");
+                  setActionFailure(null);
                   onChangeMode({ kind: "edit", schedule });
                 }}
               >
@@ -860,11 +1069,17 @@ export function ScheduleDetailDialog({
         ? targetDisplayMap.get(sessionTargetKey(mode.initialTarget))
         : undefined;
 
+    const onceTimeZoneLabel = formatLocalTimeZoneForDate(
+      triggerPreview?.status === "ok" && triggerPreview.trigger.kind === "once"
+        ? triggerPreview.scheduledAt
+        : null,
+    );
+
     return {
       title: editing ? "Edit Schedule" : "New Schedule",
       subtitle: editing
         ? editTargetLabel
-        : `Times Shown In ${tzInfo.displayLabel}`,
+        : `Times Shown In ${localTimeZoneName}`,
       body: (
         <form
           id="schedule-editor-form"
@@ -893,9 +1108,10 @@ export function ScheduleDetailDialog({
                   value={selectedTargetKey}
                   disabled={busyAction !== null}
                   onChange={(event) => {
-                    markNewDraftChanged();
                     setSelectedTargetKey(event.target.value);
-                    setActionError("");
+                    if (actionFailure?.effect === "none") {
+                      setActionFailure(null);
+                    }
                   }}
                 >
                   <option value="">Select Session</option>
@@ -956,9 +1172,10 @@ export function ScheduleDetailDialog({
               value={prompt}
               disabled={busyAction !== null}
               onChange={(event) => {
-                markNewDraftChanged();
                 setPrompt(event.target.value);
-                setActionError("");
+                if (actionFailure?.effect === "none") {
+                  setActionFailure(null);
+                }
               }}
             />
           </div>
@@ -975,9 +1192,10 @@ export function ScheduleDetailDialog({
                 aria-pressed={triggerKind === "once"}
                 disabled={busyAction !== null}
                 onClick={() => {
-                  markNewDraftChanged();
                   setTriggerKind("once");
-                  setActionError("");
+                  if (actionFailure?.effect === "none") {
+                    setActionFailure(null);
+                  }
                 }}
               >
                 Once
@@ -987,9 +1205,10 @@ export function ScheduleDetailDialog({
                 aria-pressed={triggerKind === "cron"}
                 disabled={busyAction !== null}
                 onClick={() => {
-                  markNewDraftChanged();
                   setTriggerKind("cron");
-                  setActionError("");
+                  if (actionFailure?.effect === "none") {
+                    setActionFailure(null);
+                  }
                 }}
               >
                 Cron (UTC)
@@ -1003,19 +1222,20 @@ export function ScheduleDetailDialog({
                 className="schedule-field-label"
                 htmlFor="schedule-form-once"
               >
-                Run At · {tzInfo.displayLabel}
+                Run At · {onceTimeZoneLabel}
               </label>
               <input
                 id="schedule-form-once"
                 type="datetime-local"
                 className="launch-field-input"
-                aria-label={`Run At In ${tzInfo.timeZone}`}
+                aria-label={`Run At In ${localTimeZoneName}`}
                 value={onceInput}
                 disabled={busyAction !== null}
                 onChange={(event) => {
-                  markNewDraftChanged();
                   setOnceInput(event.target.value);
-                  setActionError("");
+                  if (actionFailure?.effect === "none") {
+                    setActionFailure(null);
+                  }
                 }}
               />
             </div>
@@ -1036,9 +1256,10 @@ export function ScheduleDetailDialog({
                 value={cronInput}
                 disabled={busyAction !== null}
                 onChange={(event) => {
-                  markNewDraftChanged();
                   setCronInput(event.target.value);
-                  setActionError("");
+                  if (actionFailure?.effect === "none") {
+                    setActionFailure(null);
+                  }
                 }}
               />
               <span className="schedule-sub">
@@ -1100,12 +1321,16 @@ export function ScheduleDetailDialog({
             >
               Cancel
             </button>
-            {actionError ? (
+            {actionFailure ? (
               <div className="schedule-inline-error" role="alert">
-                <span>Save Failed</span>
+                <span>
+                  {actionFailure.effect === "unknown"
+                    ? "Result Unconfirmed"
+                    : "Save Failed"}
+                </span>
                 <ErrorDetailsButton
                   label="Schedule Save Error Details"
-                  message={actionError}
+                  message={actionFailure.message}
                 />
               </div>
             ) : null}
@@ -1161,12 +1386,16 @@ export function ScheduleDetailDialog({
             >
               Keep Schedule
             </button>
-            {actionError ? (
+            {actionFailure ? (
               <div className="schedule-inline-error" role="alert">
-                <span>Cancel Failed</span>
+                <span>
+                  {actionFailure.effect === "unknown"
+                    ? "Result Unconfirmed"
+                    : "Cancel Failed"}
+                </span>
                 <ErrorDetailsButton
                   label="Schedule Cancel Error Details"
-                  message={actionError}
+                  message={actionFailure.message}
                 />
               </div>
             ) : null}

@@ -523,62 +523,12 @@ export default function AgentSessionWindowApp() {
     seq: number;
     token: number;
   } | null>(null);
+  const [scheduleRunJumpFeedback, setScheduleRunJumpFeedback] = useState<
+    string | null
+  >(null);
   const scheduleRunJumpSeqRef = useRef(0);
-  useEffect(() => {
-    if (!withmateApi?.subscribeOpenScheduleRunConversation || !selectedId) {
-      return;
-    }
-    let active = true;
-    const unsubscribe = withmateApi.subscribeOpenScheduleRunConversation(
-      (request) => {
-        const ownerId =
-          request.target.kind === "main"
-            ? request.target.sessionId
-            : request.target.mainSessionId;
-        if (ownerId !== selectedId) {
-          return;
-        }
-        setManagedNavigation(null);
-        if (request.target.kind === "auxiliary") {
-          auxiliaryWorkspace.selectSession(request.target.sessionId);
-        }
-        if (!request.turnId) {
-          return;
-        }
-        const token = ++scheduleRunJumpSeqRef.current;
-        void withmateApi
-          .readSessionExecution(selectedId, "get_execution", {
-            target: request.target,
-            turnId: request.turnId,
-          })
-          .then((result) => {
-            if (
-              !active ||
-              scheduleRunJumpSeqRef.current !== token ||
-              !result.ok
-            ) {
-              return;
-            }
-            const seq = result.assistantMessageSeq ?? result.userMessageSeq;
-            if (seq === null) return;
-            setScheduleRunJump({
-              column:
-                request.target.kind === "auxiliary" ? "auxiliary" : "main",
-              sessionId: request.target.sessionId,
-              seq,
-              token,
-            });
-          })
-          .catch(() => {
-            // 履歴読取に失敗しても対象会話自体は表示したままにする。
-          });
-      },
-    );
-    return () => {
-      active = false;
-      unsubscribe();
-    };
-  }, [auxiliaryWorkspace.selectSession, selectedId, withmateApi]);
+  const auxiliaryWidthRatioRef = useRef(auxiliaryWorkspace.widthRatio);
+  auxiliaryWidthRatioRef.current = auxiliaryWorkspace.widthRatio;
   const activeAuxiliarySession =
     auxiliaryWorkspace.target === "auxiliary"
       ? auxiliaryWorkspace.selectedSession
@@ -769,6 +719,88 @@ export default function AgentSessionWindowApp() {
     auxiliaryWorkspace.selectSession,
     auxiliaryWorkspace.widthRatio,
     auxiliaryWorkspace.setWidthRatio,
+  ]);
+  useEffect(() => {
+    if (!withmateApi?.subscribeOpenScheduleRunConversation || !selectedId) {
+      return;
+    }
+    let active = true;
+    const unsubscribe = withmateApi.subscribeOpenScheduleRunConversation(
+      (request) => {
+        const ownerId =
+          request.target.kind === "main"
+            ? request.target.sessionId
+            : request.target.mainSessionId;
+        if (ownerId !== selectedId) {
+          return;
+        }
+        setScheduleRunJumpFeedback(null);
+        setManagedNavigation(null);
+        setManagedView(null);
+        if (request.target.kind === "auxiliary") {
+          auxiliaryWorkspace.selectSession(request.target.sessionId);
+          if (auxiliaryWidthRatioRef.current <= 0) {
+            auxiliaryWorkspace.setWidthRatio(0.5);
+          }
+        } else if (auxiliaryWidthRatioRef.current >= 1) {
+          auxiliaryWorkspace.setWidthRatio(0.5);
+        }
+        if (!request.turnId) {
+          return;
+        }
+        const turnId = request.turnId;
+        const token = ++scheduleRunJumpSeqRef.current;
+        void withmateApi
+          .readSessionExecution(selectedId, "get_execution", {
+            target: request.target,
+            turnId,
+          })
+          .then((result) => {
+            if (!active || scheduleRunJumpSeqRef.current !== token) {
+              return;
+            }
+            if (!result.ok) {
+              setScheduleRunJumpFeedback(
+                result.message || `Could not locate Turn ${turnId}.`,
+              );
+              return;
+            }
+            const seq = result.assistantMessageSeq ?? result.userMessageSeq;
+            if (seq === null) {
+              setScheduleRunJumpFeedback(
+                `Turn ${turnId} has no saved message to display.`,
+              );
+              return;
+            }
+            setScheduleRunJump({
+              column:
+                request.target.kind === "auxiliary" ? "auxiliary" : "main",
+              sessionId: request.target.sessionId,
+              seq,
+              token,
+            });
+          })
+          .catch((error) => {
+            if (!active || scheduleRunJumpSeqRef.current !== token) {
+              return;
+            }
+            setScheduleRunJumpFeedback(
+              error instanceof Error
+                ? error.message
+                : `Could not locate Turn ${turnId}.`,
+            );
+          });
+      },
+    );
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [
+    auxiliaryWorkspace.selectSession,
+    auxiliaryWorkspace.setWidthRatio,
+    selectedId,
+    withmateApi,
   ]);
   const handleSidePaneChange = useCallback(
     (sidePane: SessionSidePane) => {
@@ -4027,6 +4059,17 @@ export default function AgentSessionWindowApp() {
                         dismissLabel: "Dismiss resend error",
                         /** 現在の依頼に対応する再送失敗の通知を閉じる。 */
                         onDismiss: () => setFailedRetryFeedback(null),
+                      },
+                    ]
+                  : []),
+                ...(scheduleRunJumpFeedback
+                  ? [
+                      {
+                        id: "schedule-run-jump",
+                        message: scheduleRunJumpFeedback,
+                        dismissLabel: "Dismiss turn navigation error",
+                        /** 予約履歴からの Turn 移動エラー通知を閉じる。 */
+                        onDismiss: () => setScheduleRunJumpFeedback(null),
                       },
                     ]
                   : []),

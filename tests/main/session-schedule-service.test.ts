@@ -2110,6 +2110,63 @@ test("自動再試行は送出済み添付をvalidateRetryAttachmentsで引き�
   assert.equal(afterMissingWs.latestRun?.status, "rejected");
 });
 
+// @test-value v2
+// kind = "contract"
+// claim = "再試行待ち中の毎分Cronはスキップされる定期回ではなく実際の再試行予定時刻でページ境界をまたいで並ぶ"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
+// fault = "16:00失敗→16:05再試行の毎分Cronが16:01の定期回で16:03単発より先に並ぶ"
+// observable = "実Workerのlistページ順とnextAt/retryAt"
+// observation_boundary = "public-boundary"
+// scope = "SessionScheduleStorage.list のページング前ソート"
+// lifecycle = "permanent"
+// @end-test-value
+/** 毎分 Cron の確定失敗後、スキップされる定期回(16:01)ではなく再試行予定(16:05)で 16:03 単発より後ろに並ぶことを検証する。 */
+test("一覧の次回順は再試行待ち中のスキップ定期回ではなく実際の再試行予定時刻でページをまたいで並ぶ", async (t) => {
+  const f = await fixture(t, "2030-08-01T15:59:00.000Z");
+  const cronSchedule = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "* * * * *" },
+      input: { userMessage: "Every minute cron" },
+    }),
+  );
+  const onceAt1603 = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "once", at: "2030-08-01T16:03:00.000Z" },
+      input: { userMessage: "Once at 16:03" },
+    }),
+  );
+
+  f.setDispatch(async (receipt, onStarted) =>
+    f.runRealTerminal(receipt, onStarted, {
+      phase: "failed",
+      completedAt: "2030-08-01T16:00:00.000Z",
+      reason: "Provider error",
+    }),
+  );
+  f.setNow("2030-08-01T16:00:00.000Z");
+  await f.evaluate();
+
+  const page1 = (await f.schedules.execute(user, "list", {
+    offset: 0,
+    limit: 1,
+  })) as { items: SessionSchedule[]; total: number; nextOffset: number | null };
+  const page2 = (await f.schedules.execute(user, "list", {
+    offset: 1,
+    limit: 1,
+  })) as { items: SessionSchedule[]; total: number; nextOffset: number | null };
+
+  assert.equal(page1.total, 2);
+  assert.equal(page1.nextOffset, 1);
+  assert.equal(page1.items[0]?.id, onceAt1603.id);
+  assert.equal(page2.items[0]?.id, cronSchedule.id);
+  assert.equal(page2.items[0]?.nextAt, "2030-08-01T16:01:00.000Z");
+  assert.equal(page2.items[0]?.latestRun?.retryAt, "2030-08-01T16:05:00.000Z");
+});
+
 /** 予約操作が確定拒否として失敗したことを確かめ、その例外を返す。 */
 async function rejection(promise: Promise<unknown>) {
   const error = await promise.then(

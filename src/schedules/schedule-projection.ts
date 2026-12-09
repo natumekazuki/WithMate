@@ -99,18 +99,12 @@ export function scheduleNeedsAttention(schedule: SessionSchedule): boolean {
   );
 }
 
-/** 一覧での次回実行時刻を返す。取消・一時停止中は次回実行なし。 */
+/** 一覧での次回実行予定時刻を返す。取消・一時停止中はなし、再試行待ち中はスキップされる定期回ではなく再試行予定を返す。 */
 export function resolveEffectiveNextAt(
   schedule: SessionSchedule,
 ): string | null {
   if (schedule.state !== "active") return null;
-  const retryAt = getActiveRetryAt(schedule);
-  if (retryAt && schedule.nextAt) {
-    return Date.parse(retryAt) <= Date.parse(schedule.nextAt)
-      ? retryAt
-      : schedule.nextAt;
-  }
-  return retryAt ?? schedule.nextAt;
+  return getActiveRetryAt(schedule) ?? schedule.nextAt;
 }
 
 /** 共有 list 契約へ渡す state フィルター値を返す。all のときは省略する。 */

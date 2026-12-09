@@ -26,12 +26,27 @@ export function formatLocalUtcOffset(date: Date = new Date()): string {
   return `UTC${sign}${pad2(hours)}:${pad2(minutes)}`;
 }
 
-/** 実行環境の現在のタイムゾーン名とオフセットを英語表記で返す。 */
+/** 実行環境の IANA タイムゾーン名を返す。取得できない場合は汎用表記を返す。 */
+export function getLocalTimeZoneName(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "Local Time";
+}
+
+/** 単一日時のローカル IANA タイムゾーン名とその日時時点の UTC オフセットを返す。 */
+export function formatLocalTimeZoneForDate(
+  date: Date | string | null | undefined,
+): string {
+  const timeZone = getLocalTimeZoneName();
+  if (!date) return timeZone;
+  const parsed = typeof date === "string" ? new Date(date) : date;
+  if (!Number.isFinite(parsed.getTime())) return timeZone;
+  return `${timeZone} (${formatLocalUtcOffset(parsed)})`;
+}
+
+/** 実行環境の指定時刻時点のタイムゾーン名とオフセットを英語表記で返す。 */
 export function getLocalTimeZoneInfo(
   date: Date = new Date(),
 ): LocalTimeZoneInfo {
-  const timeZone =
-    Intl.DateTimeFormat().resolvedOptions().timeZone || "Local Time";
+  const timeZone = getLocalTimeZoneName();
   const offsetLabel = formatLocalUtcOffset(date);
   return {
     timeZone,

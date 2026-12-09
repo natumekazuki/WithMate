@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { SessionSchedule } from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { SessionScheduleWindowApi } from "../../src-shared/session/session-schedule-window-contract.js";
@@ -15,7 +15,6 @@ import {
   formatTargetDisplayName,
   getActiveRetryAt,
   isSameSessionTarget,
-  matchesScheduleSearch,
   resolveEffectiveNextAt,
   schedulePromptSummary,
   sessionTargetKey,
@@ -26,7 +25,7 @@ import {
   formatLocalDateTime,
   formatLocalTime,
   formatUtcDateTime,
-  getLocalTimeZoneInfo,
+  getLocalTimeZoneName,
 } from "../schedules/schedule-time.js";
 import {
   ScheduleDetailDialog,
@@ -54,7 +53,7 @@ export function HomeSchedulesPanel({
   const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>("all");
   const [dialogMode, setDialogMode] = useState<ScheduleDialogMode | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
-  const tzInfo = useMemo(() => getLocalTimeZoneInfo(), []);
+  const localTimeZoneName = useMemo(() => getLocalTimeZoneName(), []);
 
   const {
     schedules,
@@ -71,26 +70,7 @@ export function HomeSchedulesPanel({
     refresh,
     loadMore,
     retryTargets,
-  } = useHomeSchedules(api, selectedTarget, statusFilter, true);
-
-  // 詳細モーダル表示中に一覧が再取得されたら、表示中の予約最新スナップショットへ追従する。
-  useEffect(() => {
-    if (!schedules || !dialogMode || dialogMode.kind !== "detail") return;
-    const updated = schedules.find(
-      (item) => item.id === dialogMode.schedule.id,
-    );
-    if (
-      updated &&
-      (updated.revision !== dialogMode.schedule.revision ||
-        updated.updatedAt !== dialogMode.schedule.updatedAt ||
-        updated.state !== dialogMode.schedule.state ||
-        updated.nextAt !== dialogMode.schedule.nextAt ||
-        updated.latestRun?.status !== dialogMode.schedule.latestRun?.status ||
-        updated.latestRun?.retryAt !== dialogMode.schedule.latestRun?.retryAt)
-    ) {
-      setDialogMode({ kind: "detail", schedule: updated });
-    }
-  }, [schedules, dialogMode]);
+  } = useHomeSchedules(api, selectedTarget, statusFilter, true, searchText);
 
   /** フィルター候補へ現在の通常 Session と予約参照中の過去世代・削除済み個体を集約する。 */
   const filterTargetEntries = useMemo(() => {
@@ -148,15 +128,8 @@ export function HomeSchedulesPanel({
     ? sessionTargetKey(selectedTarget)
     : "all";
 
-  const visibleSchedules = useMemo(() => {
-    const source = schedules ?? [];
-    if (!searchText.trim()) return source;
-    return source.filter((schedule) => {
-      const display = targetDisplayMap.get(sessionTargetKey(schedule.target));
-      return matchesScheduleSearch(schedule, searchText, display);
-    });
-  }, [schedules, searchText, targetDisplayMap]);
-  const displayedTotal = searchText.trim() ? visibleSchedules.length : total;
+  const visibleSchedules = schedules ?? [];
+  const displayedTotal = total;
 
   /** 対象 Session ウィンドウ（Auxiliary の場合は所属 Main 内の該当会話）を開く。 */
   const handleOpenTargetSession = (target: SessionTarget) => {
@@ -280,7 +253,7 @@ export function HomeSchedulesPanel({
         ) : null}
 
         <span className="home-schedules-timezone">
-          Times In {tzInfo.displayLabel}
+          Times In {localTimeZoneName}
         </span>
       </div>
 

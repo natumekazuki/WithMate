@@ -30,6 +30,10 @@ import {
   type SessionScheduleTargetDisplay,
   type SessionScheduleTargetOption,
 } from "../../src-shared/session/session-schedule-window-contract.js";
+import {
+  SESSION_SCHEDULE_REJECTED_CODE,
+  isSessionScheduleRejection,
+} from "../session/session-schedule-errors.js";
 import type {
   IpcHandleRegistrar,
   MainIpcEventWindowDeps,
@@ -165,17 +169,50 @@ export function registerSessionScheduleHandlers(
         typeof operation !== "string" ||
         !Object.hasOwn(sessionScheduleRequestSchemas, operation)
       ) {
-        throw new TypeError("Invalid schedule operation.");
+        return {
+          ok: false,
+          effect: "none",
+          code: SESSION_SCHEDULE_REJECTED_CODE,
+          message: "Invalid schedule operation.",
+        };
       }
       const op = operation as SessionScheduleOperation;
-      const parsed = sessionScheduleRequestSchemas[op].parse(rawRequest);
-      const result = await deps.execute(
-        GUI_USER_ACTOR,
-        op,
-        parsed as SessionScheduleRequest<typeof op>,
-      );
-      requireHome(event);
-      return sessionScheduleResponseSchemas[op].parse(result);
+      const parsed = sessionScheduleRequestSchemas[op].safeParse(rawRequest);
+      if (!parsed.success) {
+        return {
+          ok: false,
+          effect: "none",
+          code: SESSION_SCHEDULE_REJECTED_CODE,
+          message: parsed.error.issues.map((issue) => issue.message).join(" "),
+        };
+      }
+      try {
+        const result = await deps.execute(
+          GUI_USER_ACTOR,
+          op,
+          parsed.data as SessionScheduleRequest<typeof op>,
+        );
+        requireHome(event);
+        const data = sessionScheduleResponseSchemas[op].parse(result);
+        return { ok: true, data };
+      } catch (error) {
+        if (isSessionScheduleRejection(error)) {
+          return {
+            ok: false,
+            effect: "none",
+            code: error.code,
+            message: error.message,
+          };
+        }
+        return {
+          ok: false,
+          effect: "unknown",
+          message:
+            error instanceof Error
+              ? error.message
+              : "The schedule operation result could not be confirmed.",
+        };
+      }
     },
   );
 
