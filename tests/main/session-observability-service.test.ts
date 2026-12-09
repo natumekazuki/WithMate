@@ -692,6 +692,54 @@ test("Copilot の単発枠 push は他枠と完全 pull TTL を保ち、履歴�
     ["chat", 100],
     ["premium_interactions", 0.5],
   ]);
+  assert.equal(
+    service.getProviderQuotaTelemetry("copilot")?.updatedAt,
+    "2026-12-09T00:00:30.000Z",
+  );
+
+  // 2b) 同じ枠の遅着 push（00:00:15, 5%）は現在値と updatedAt を巻き戻さず、履歴のみ元時刻で記録する。
+  service.setProviderQuotaTelemetry(
+    "copilot",
+    buildPush({
+      quotaId: "copilot_premium_requests",
+      compatibilityKey: "premium_interactions",
+      unit: "requests",
+      observedAt: "2026-12-09T00:00:15.000Z",
+      entitlement: 300,
+      consumed: 285,
+      remainingPercentage: 5,
+    }),
+  );
+  assert.deepEqual(readPublicSnapshots(), [
+    ["chat", 100],
+    ["premium_interactions", 0.5],
+  ]);
+  assert.equal(
+    service.getProviderQuotaTelemetry("copilot")?.updatedAt,
+    "2026-12-09T00:00:30.000Z",
+  );
+
+  // 2c) 別枠 chat の正当な更新（00:00:20 >= 完全 pull 00:00:00）は反映しつつ、全体の updatedAt（00:00:30）は巻き戻さない。
+  service.setProviderQuotaTelemetry(
+    "copilot",
+    buildPush({
+      quotaId: "copilot_chat_requests",
+      compatibilityKey: "chat",
+      unit: "requests",
+      observedAt: "2026-12-09T00:00:20.000Z",
+      entitlement: -1,
+      consumed: 15,
+      remainingPercentage: 90,
+    }),
+  );
+  assert.deepEqual(readPublicSnapshots(), [
+    ["chat", 90],
+    ["premium_interactions", 0.5],
+  ]);
+  assert.equal(
+    service.getProviderQuotaTelemetry("copilot")?.updatedAt,
+    "2026-12-09T00:00:30.000Z",
+  );
 
   // 3) 45秒後に公開投影不可の単発 push（tokens / compatibilityKey なし）: 公開キャッシュ不変、履歴のみ +1行。
   t.mock.timers.tick(15_000);
@@ -706,7 +754,7 @@ test("Copilot の単発枠 push は他枠と完全 pull TTL を保ち、履歴�
   assert.equal(historyOnlyPush.telemetry, null);
   service.setProviderQuotaTelemetry("copilot", historyOnlyPush);
   assert.deepEqual(readPublicSnapshots(), [
-    ["chat", 100],
+    ["chat", 90],
     ["premium_interactions", 0.5],
   ]);
 
@@ -717,55 +765,101 @@ test("Copilot の単発枠 push は他枠と完全 pull TTL を保ち、履歴�
   assert.equal(pullCalls, 2);
   assert.deepEqual(readPublicSnapshots(), [["premium_interactions", 0.3]]);
 
+  // 4b) 直近完全 pull（00:01:00）より古い消滅枠 chat の遅着 push（00:00:50）は公開キャッシュへ復活させず、履歴のみ残す。
+  service.setProviderQuotaTelemetry(
+    "copilot",
+    buildPush({
+      quotaId: "copilot_chat_requests",
+      compatibilityKey: "chat",
+      unit: "requests",
+      observedAt: "2026-12-09T00:00:50.000Z",
+      entitlement: -1,
+      consumed: 20,
+      remainingPercentage: 80,
+    }),
+  );
+  assert.deepEqual(readPublicSnapshots(), [["premium_interactions", 0.3]]);
+  assert.equal(
+    service.getProviderQuotaTelemetry("copilot")?.updatedAt,
+    "2026-12-09T00:01:00.000Z",
+  );
+
   await service.waitForProviderQuotaRefreshes();
 
-  // 履歴は earlyPush(1) + pull1(2) + partialPush(1) + historyOnlyPush(1) + pull2(1) = 6行で、
-  // push のたびに他枠 chat の過去値を再書込していないことを確認する。
+  // 履歴には各実測（遅着含む）が元時刻で記録され、互換キーあり push は共通 quota_key＋元 source_quota_id で並ぶ。
+  // push のたびに他枠の過去値を再書込していないことも合わせて確認する。
   const readDb = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const rows = (
       readDb
         .prepare(
-          "SELECT observed_at, quota_key, unit, remaining_percentage FROM provider_quota_history ORDER BY id",
+          "SELECT observed_at, quota_key, source_quota_id, unit, remaining_percentage FROM provider_quota_history ORDER BY id",
         )
         .all() as Array<Record<string, unknown>>
     ).map((row) => ({ ...row }));
     assert.deepEqual(rows, [
       {
         observed_at: "2026-12-09T00:00:00.000Z",
-        quota_key: "copilot_premium_requests",
+        quota_key: "premium_interactions",
+        source_quota_id: "copilot_premium_requests",
         unit: "requests",
         remaining_percentage: 1,
       },
       {
         observed_at: "2026-12-09T00:00:00.000Z",
         quota_key: "chat",
+        source_quota_id: null,
         unit: null,
         remaining_percentage: 100,
       },
       {
         observed_at: "2026-12-09T00:00:00.000Z",
         quota_key: "premium_interactions",
+        source_quota_id: null,
         unit: null,
         remaining_percentage: 1,
       },
       {
         observed_at: "2026-12-09T00:00:30.000Z",
-        quota_key: "copilot_premium_requests",
+        quota_key: "premium_interactions",
+        source_quota_id: "copilot_premium_requests",
         unit: "requests",
         remaining_percentage: 0.5,
       },
       {
+        observed_at: "2026-12-09T00:00:15.000Z",
+        quota_key: "premium_interactions",
+        source_quota_id: "copilot_premium_requests",
+        unit: "requests",
+        remaining_percentage: 5,
+      },
+      {
+        observed_at: "2026-12-09T00:00:20.000Z",
+        quota_key: "chat",
+        source_quota_id: "copilot_chat_requests",
+        unit: "requests",
+        remaining_percentage: 90,
+      },
+      {
         observed_at: "2026-12-09T00:00:45.000Z",
         quota_key: "copilot_tokens_budget",
+        source_quota_id: "copilot_tokens_budget",
         unit: "tokens",
         remaining_percentage: 75,
       },
       {
         observed_at: "2026-12-09T00:01:00.000Z",
         quota_key: "premium_interactions",
+        source_quota_id: null,
         unit: null,
         remaining_percentage: 0.3,
+      },
+      {
+        observed_at: "2026-12-09T00:00:50.000Z",
+        quota_key: "chat",
+        source_quota_id: "copilot_chat_requests",
+        unit: "requests",
+        remaining_percentage: 80,
       },
     ]);
   } finally {

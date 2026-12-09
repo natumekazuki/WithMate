@@ -16,6 +16,8 @@ export type ProviderQuotaHistoryRateLimitEntry = {
 export type ProviderQuotaHistoryRequestSnapshotEntry = {
   metricKind: "request_snapshot";
   quotaKey: string;
+  /** SDK が共通の互換キーと別に固有の quotaId を明示した場合の元識別子。 */
+  sourceQuotaId: string | null;
   quotaLabel: string | null;
   unit: string | null;
   planType: string | null;

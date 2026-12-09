@@ -127,6 +127,7 @@ export function projectCopilotRpcQuotaObservation(
     entries.push({
       metricKind: "request_snapshot",
       quotaKey,
+      sourceQuotaId: null,
       quotaLabel: null,
       // RPC AccountQuotaSnapshot は単位フィールドを持たないため推定しない。
       unit: null,
@@ -184,8 +185,8 @@ export function projectCopilotSessionQuotaObservation(
   const observedAt =
     normalizeUtcTimestamp(state.observedAt) ??
     normalizeUtcTimestamp(event.timestamp);
-  const quotaKey = normalizeOptionalText(state.quotaId);
-  if (!normalizedProviderId || !observedAt || !quotaKey) {
+  const sourceQuotaId = normalizeOptionalText(state.quotaId);
+  if (!normalizedProviderId || !observedAt || !sourceQuotaId) {
     return null;
   }
 
@@ -217,11 +218,13 @@ export function projectCopilotSessionQuotaObservation(
   const unit =
     state.unit === "unknown" ? null : normalizeOptionalText(state.unit);
   const compatibilityKey = normalizeOptionalText(state.compatibilityKey);
+  // 公開スキーマは有限な残率を必須とするため、残率が欠測した push は履歴だけに残し公開キャッシュへ NaN を入れない。
   const telemetry: ProviderQuotaTelemetry | null =
     compatibilityKey &&
     (unit === "requests" || unit === "ai_credits") &&
     entitlementRequests !== null &&
-    usedRequests !== null
+    usedRequests !== null &&
+    remainingPercentage !== null
       ? {
           provider: normalizedProviderId,
           updatedAt: observedAt,
@@ -230,7 +233,7 @@ export function projectCopilotSessionQuotaObservation(
               quotaKey: compatibilityKey,
               entitlementRequests,
               usedRequests,
-              remainingPercentage: remainingPercentage ?? Number.NaN,
+              remainingPercentage,
               overage: overage ?? 0,
               overageAllowedWithExhaustedQuota:
                 overageAllowedWithExhaustedQuota ?? false,
@@ -249,7 +252,9 @@ export function projectCopilotSessionQuotaObservation(
       entries: [
         {
           metricKind: "request_snapshot",
-          quotaKey,
+          // SDK が compatibilityKey を明示した場合のみ RPC 枠と共通の系列キーで揃え、元の quotaId も併記する。
+          quotaKey: compatibilityKey ?? sourceQuotaId,
+          sourceQuotaId,
           quotaLabel: null,
           unit,
           planType: null,

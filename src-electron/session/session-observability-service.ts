@@ -69,6 +69,10 @@ export class SessionObservabilityService {
     string,
     number
   >();
+  private readonly providerQuotaSnapshotUpdatedAt = new Map<
+    string,
+    Map<string, number>
+  >();
   private readonly providerQuotaTrailingTimers = new Map<
     string,
     NodeJS.Timeout
@@ -90,6 +94,7 @@ export class SessionObservabilityService {
     this.clearAllProviderQuotaTelemetry();
     this.providerQuotaTelemetryByProvider.clear();
     this.providerQuotaFullSnapshotUpdatedAt.clear();
+    this.providerQuotaSnapshotUpdatedAt.clear();
     this.sessionContextTelemetryBySessionId.clear();
     this.liveSessionRuns.clear();
   }
@@ -129,22 +134,79 @@ export class SessionObservabilityService {
     this.options.onProviderQuotaTelemetryChanged(providerId, telemetry);
   }
 
-  /** 単発枠 push の snapshot だけを既存キャッシュへ反映し、別枠を消さず重複も防ぐ。 */
+  /** ISO 時刻文字列をエポックミリ秒へ変換し、欠損・不正値は null とする。 */
+  private parseTimestampMs(value: string | null | undefined): number | null {
+    if (!value) return null;
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  /** 単発枠 push の snapshot だけを既存キャッシュへ反映し、遅着による巻き戻し・別枠消失・重複を防ぐ。 */
   private mergeProviderQuotaTelemetry(
+    providerId: string,
     current: ProviderQuotaTelemetry | null,
     incoming: ProviderQuotaTelemetry,
-  ): ProviderQuotaTelemetry {
-    if (!current) return incoming;
+  ): ProviderQuotaTelemetry | null {
+    const incomingUpdatedAtMs = this.parseTimestampMs(incoming.updatedAt);
+    const fullUpdatedAtMs =
+      this.providerQuotaFullSnapshotUpdatedAt.get(providerId) ?? null;
+    const existingKeyTimestamps =
+      this.providerQuotaSnapshotUpdatedAt.get(providerId);
+    const nextKeyTimestamps = new Map(existingKeyTimestamps);
     const snapshotsByKey = new Map(
-      current.snapshots.map((snapshot) => [snapshot.quotaKey, snapshot]),
+      (current?.snapshots ?? []).map((snapshot) => [
+        snapshot.quotaKey,
+        snapshot,
+      ]),
     );
+
+    let applied = false;
     for (const snapshot of incoming.snapshots) {
+      const existingKeyMs = existingKeyTimestamps?.get(snapshot.quotaKey);
+      let baselineMs: number | null = fullUpdatedAtMs;
+      if (
+        existingKeyMs !== undefined &&
+        (baselineMs === null || existingKeyMs > baselineMs)
+      ) {
+        baselineMs = existingKeyMs;
+      }
+      if (
+        baselineMs !== null &&
+        (incomingUpdatedAtMs === null || incomingUpdatedAtMs < baselineMs)
+      ) {
+        continue;
+      }
       snapshotsByKey.set(snapshot.quotaKey, snapshot);
+      if (incomingUpdatedAtMs !== null) {
+        nextKeyTimestamps.set(snapshot.quotaKey, incomingUpdatedAtMs);
+      }
+      applied = true;
     }
+
+    if (!applied) return null;
+    this.providerQuotaSnapshotUpdatedAt.set(providerId, nextKeyTimestamps);
+
+    const currentUpdatedAtMs = this.parseTimestampMs(current?.updatedAt);
+    const updatedAt =
+      incomingUpdatedAtMs !== null &&
+      (currentUpdatedAtMs === null || incomingUpdatedAtMs >= currentUpdatedAtMs)
+        ? incoming.updatedAt
+        : (current?.updatedAt ?? incoming.updatedAt);
+
+    if (!current) {
+      return {
+        ...incoming,
+        updatedAt,
+        snapshots: [...snapshotsByKey.values()].sort((left, right) =>
+          left.quotaKey.localeCompare(right.quotaKey),
+        ),
+      };
+    }
+
     return {
       ...current,
       provider: incoming.provider,
-      updatedAt: incoming.updatedAt ?? current.updatedAt,
+      updatedAt,
       snapshots: [...snapshotsByKey.values()].sort((left, right) =>
         left.quotaKey.localeCompare(right.quotaKey),
       ),
@@ -161,22 +223,35 @@ export class SessionObservabilityService {
       if (result.telemetryUpdateMode === "merge") {
         // 部分 push は対象キーだけを反映し、完全 pull の更新時刻は進めない。
         const merged = this.mergeProviderQuotaTelemetry(
+          providerId,
           this.getProviderQuotaTelemetry(providerId),
           result.telemetry,
         );
-        this.setProviderQuotaTelemetryState(providerId, merged);
+        if (merged) {
+          this.setProviderQuotaTelemetryState(providerId, merged);
+        }
       } else {
         this.setProviderQuotaTelemetryState(providerId, result.telemetry);
-        const parsedUpdatedAt = result.telemetry.updatedAt
-          ? Date.parse(result.telemetry.updatedAt)
-          : Number.NaN;
-        if (!Number.isNaN(parsedUpdatedAt)) {
+        const parsedUpdatedAt = this.parseTimestampMs(
+          result.telemetry.updatedAt,
+        );
+        if (parsedUpdatedAt !== null) {
           this.providerQuotaFullSnapshotUpdatedAt.set(
             providerId,
             parsedUpdatedAt,
           );
+          this.providerQuotaSnapshotUpdatedAt.set(
+            providerId,
+            new Map(
+              result.telemetry.snapshots.map((snapshot) => [
+                snapshot.quotaKey,
+                parsedUpdatedAt,
+              ]),
+            ),
+          );
         } else {
           this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
+          this.providerQuotaSnapshotUpdatedAt.delete(providerId);
         }
       }
     }
@@ -208,6 +283,7 @@ export class SessionObservabilityService {
     if (this.disposed) return;
     if (!result) {
       this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
+      this.providerQuotaSnapshotUpdatedAt.delete(providerId);
       this.setProviderQuotaTelemetryState(providerId, null);
       return;
     }
@@ -221,6 +297,7 @@ export class SessionObservabilityService {
     this.providerQuotaRetryNotBefore.delete(providerId);
     this.providerQuotaSuccessNotBefore.delete(providerId);
     this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
+    this.providerQuotaSnapshotUpdatedAt.delete(providerId);
     clearTimeout(this.providerQuotaTrailingTimers.get(providerId));
     this.providerQuotaTrailingTimers.delete(providerId);
     clearInterval(this.providerQuotaPollingTimers.get(providerId));
@@ -244,6 +321,7 @@ export class SessionObservabilityService {
       ...this.providerQuotaRetryNotBefore.keys(),
       ...this.providerQuotaSuccessNotBefore.keys(),
       ...this.providerQuotaFullSnapshotUpdatedAt.keys(),
+      ...this.providerQuotaSnapshotUpdatedAt.keys(),
       ...this.providerQuotaTrailingTimers.keys(),
     ]);
     for (const providerId of providerIds) {
@@ -330,6 +408,7 @@ export class SessionObservabilityService {
               }
             : null;
           this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
+          this.providerQuotaSnapshotUpdatedAt.delete(providerId);
           this.setProviderQuotaTelemetryState(providerId, next);
           return next;
         },

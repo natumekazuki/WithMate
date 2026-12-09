@@ -149,7 +149,7 @@ async function fixture() {
     return {
       ok: response.status >= 200 && response.status < 300,
       status: response.status,
-      value: response.value,
+      value: JSON.parse(JSON.stringify(response.value)),
     };
   };
   const cleanups: (() => Promise<void>)[] = [];
@@ -462,6 +462,59 @@ test("quota reads retain unknown, stale, unsupported and observed data", async (
         policy,
       );
       f.quotas.delete("codex");
+    }
+    // 非有限の残率欠測 snapshot は GUI 用キャッシュに残しつつ、JSON 往復する MCP/CLI 公開応答では 0% へ変換せず除外して他枠・他 Provider を保つ。
+    f.quotas.set("copilot", {
+      provider: "copilot",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      snapshots: [
+        {
+          quotaKey: "chat",
+          entitlementRequests: -1,
+          usedRequests: 0,
+          remainingPercentage: Number.NaN,
+          overage: 0,
+          overageAllowedWithExhaustedQuota: false,
+        },
+        {
+          quotaKey: "premium",
+          entitlementRequests: 100,
+          usedRequests: 70,
+          remainingPercentage: 30,
+          overage: 0,
+          overageAllowedWithExhaustedQuota: false,
+        },
+      ],
+    });
+    for (const transport of ["mcp", "cli"] as const) {
+      const response = await endpoint.call(transport, "get_provider_quota");
+      const providers = response.providers as Array<{
+        provider: string;
+        telemetry: {
+          snapshots: Array<{ quotaKey: string; remainingPercentage: number }>;
+        } | null;
+      }>;
+      assert.deepEqual(
+        providers.find((entry) => entry.provider === "copilot")?.telemetry
+          ?.snapshots,
+        [
+          {
+            quotaKey: "premium",
+            entitlementRequests: 100,
+            usedRequests: 70,
+            remainingPercentage: 30,
+            overage: 0,
+            overageAllowedWithExhaustedQuota: false,
+          },
+        ],
+      );
+      assert.equal(providers.length, OPERATING_POLICY_PROVIDERS.length);
+      assert.equal(
+        Number.isNaN(
+          f.quotas.get("copilot")?.snapshots[0]?.remainingPercentage,
+        ),
+        true,
+      );
     }
   } finally {
     await f.close();

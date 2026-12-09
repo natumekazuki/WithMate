@@ -56,10 +56,11 @@ type AntigravityConnectionHandle = Pick<
   "acp" | "ready" | "close"
 >;
 
-/** ACP クライアントの表示名と、接続境界だけを差し替える。 */
+/** ACP クライアントの表示名と、接続・残量取得の境界だけを差し替える。 */
 type AntigravityAdapterOptions = {
   appVersion?: string;
   resolveExecutable?: typeof resolveAntigravityExecutable;
+  readQuota?: typeof readAntigravityQuota;
   connect?: (
     ...args: ConstructorParameters<typeof AntigravityConnection>
   ) => AntigravityConnectionHandle;
@@ -155,7 +156,7 @@ export class AntigravityAdapter implements ProviderTurnAdapter {
       this.options.resolveExecutable ?? resolveAntigravityExecutable
     )();
     return buildRateLimitObservationResult(
-      await readAntigravityQuota(exe, signal),
+      await (this.options.readQuota ?? readAntigravityQuota)(exe, signal),
       { providerId: "antigravity" },
     );
   }

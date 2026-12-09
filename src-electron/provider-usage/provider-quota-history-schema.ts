@@ -6,6 +6,7 @@ export const CREATE_PROVIDER_QUOTA_HISTORY_SCHEMA_SQL = `
     observed_at TEXT NOT NULL CHECK (observed_at <> ''),
     provider_id TEXT NOT NULL CHECK (provider_id <> ''),
     quota_key TEXT NOT NULL CHECK (quota_key <> ''),
+    source_quota_id TEXT CHECK (source_quota_id IS NULL OR source_quota_id <> ''),
     quota_label TEXT CHECK (quota_label IS NULL OR quota_label <> ''),
     metric_kind TEXT NOT NULL CHECK (metric_kind IN ('rate_limit', 'request_snapshot')),
     unit TEXT CHECK (unit IS NULL OR unit <> ''),
@@ -24,6 +25,7 @@ export const CREATE_PROVIDER_QUOTA_HISTORY_SCHEMA_SQL = `
     CHECK (
       (
         metric_kind = 'rate_limit'
+        AND source_quota_id IS NULL
         AND unit IS NULL
         AND used_percentage IS NOT NULL
         AND entitlement_requests IS NULL

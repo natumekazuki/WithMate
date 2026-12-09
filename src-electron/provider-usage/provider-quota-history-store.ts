@@ -37,6 +37,7 @@ export class ProviderQuotaHistoryStorage {
         observed_at,
         provider_id,
         quota_key,
+        source_quota_id,
         quota_label,
         metric_kind,
         unit,
@@ -49,7 +50,7 @@ export class ProviderQuotaHistoryStorage {
         overage,
         overage_allowed_with_exhausted_quota,
         reset_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     this.db.exec("BEGIN IMMEDIATE TRANSACTION;");
@@ -69,6 +70,7 @@ export class ProviderQuotaHistoryStorage {
             observedAt,
             providerId,
             quotaKey,
+            null,
             quotaLabel,
             "rate_limit",
             null,
@@ -88,6 +90,7 @@ export class ProviderQuotaHistoryStorage {
             observedAt,
             providerId,
             quotaKey,
+            normalizeOptionalText(entry.sourceQuotaId),
             quotaLabel,
             "request_snapshot",
             normalizeOptionalText(entry.unit),
