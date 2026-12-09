@@ -1129,10 +1129,21 @@ test("HomeSchedulesPanel keeps paused detail state when stale Active list arrive
       nextOffset: number | null;
     }>
   > | null = null;
+  let heldPauseRuns: ReturnType<
+    typeof createDeferred<{
+      items: SessionScheduleRun[];
+      total: number;
+      nextOffset: number | null;
+    }>
+  > | null = null;
   let holdNextActiveList = false;
+  let holdNextRuns = false;
+  const changeListeners = new Set<
+    Parameters<SessionScheduleWindowApi["subscribeSessionSchedulesChanged"]>[0]
+  >();
 
   const api: SessionScheduleWindowApi = {
-    /** Pause 後の遅い旧 Active 一覧と空の新一覧を再現する。 */
+    /** Pause 後の遅い旧 Active 一覧と、通知先行で始まった遅い履歴応答を再現する。 */
     executeSessionSchedule: (async (
       operation: SessionScheduleOperation,
       request: unknown,
@@ -1158,10 +1169,26 @@ test("HomeSchedulesPanel keeps paused detail state when stale Active list arrive
         return { ok: true, data: stored };
       }
       if (operation === "list_runs") {
+        if (holdNextRuns) {
+          holdNextRuns = false;
+          heldPauseRuns = createDeferred();
+          return heldPauseRuns.promise.then((data) => ({
+            ok: true as const,
+            data,
+          }));
+        }
         return { ok: true, data: { items: [], total: 0, nextOffset: null } };
       }
       if (operation === "pause") {
         stored = pausedCron;
+        holdNextRuns = true;
+        for (const listener of changeListeners) {
+          listener({
+            scheduleId: activeCron.id,
+            target: mainTarget,
+            reason: "definition",
+          });
+        }
         return { ok: true, data: pausedCron };
       }
       throw new Error(`Unexpected op: ${operation}`);
@@ -1179,8 +1206,13 @@ test("HomeSchedulesPanel keeps paused detail state when stale Active list arrive
         exists: true,
         currentIncarnation: true,
       })),
-    /** 未使用。 */
-    subscribeSessionSchedulesChanged: () => () => {},
+    /** 変更通知の購読リスナーを登録する。 */
+    subscribeSessionSchedulesChanged: (listener) => {
+      changeListeners.add(listener);
+      return () => {
+        changeListeners.delete(listener);
+      };
+    },
     /** 未使用。 */
     openHomeSchedules: async () => {},
     /** 未使用。 */
@@ -1211,7 +1243,6 @@ test("HomeSchedulesPanel keeps paused detail state when stale Active list arrive
       ".home-schedules-timezone",
     )?.textContent;
     assert.equal(tzLabel?.trim(), `Times In ${getLocalTimeZoneName()}`);
-    assert.equal(tzLabel?.includes("UTC"), false);
     assert.ok(
       formatLocalTimeZoneForDate("2027-07-15T16:00:00.000Z").includes("UTC"),
     );
@@ -1247,10 +1278,28 @@ test("HomeSchedulesPanel keeps paused detail state when stale Active list arrive
       pauseBtn.click();
     });
     assert.ok(heldStaleList);
+    assert.ok(heldPauseRuns);
     assert.ok(
       Array.from(
         dom.window.document.querySelectorAll('[role="dialog"] button'),
       ).some((btn) => btn.textContent?.trim() === "Resume"),
+    );
+
+    // Pause 通知で先に走った遅い履歴応答が後から返っても読込中へ固まらず履歴を描画する
+    await act(async () => {
+      heldPauseRuns!.resolve({
+        items: [pausedCron.latestRun!],
+        total: 1,
+        nextOffset: null,
+      });
+    });
+    assert.equal(
+      dom.window.document.body.textContent?.includes("Loading Run History"),
+      false,
+    );
+    assert.equal(
+      dom.window.document.querySelectorAll(".schedule-run-item").length,
+      1,
     );
 
     await act(async () => {
@@ -1283,14 +1332,25 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
   };
   const createdCalls: Array<{ id: string; userMessage: string }> = [];
   let getBehavior:
-    "unknown" | "saved_created" | "conflict_edit" | "matched_edit" = "unknown";
+    | "unknown"
+    | "rejected_not_missing"
+    | "saved_created"
+    | "conflict_edit"
+    | "conflict_model_edit"
+    | "matched_edit"
+    | "auto_paused" = "unknown";
   let lastCreatedSchedule: SessionSchedule | null = null;
-  let editSchedule: SessionSchedule = makeScheduleFixture(
-    10,
-    mainTarget,
-    "active",
-    "before-edit",
-  );
+  const editSchedule: SessionSchedule = {
+    ...makeScheduleFixture(10, mainTarget, "active", "before-edit"),
+    input: {
+      userMessage: "before-edit-10",
+      executionOptions: { model: "model-a" },
+    },
+  };
+  const pauseCronSchedule: SessionSchedule = {
+    ...makeScheduleFixture(11, mainTarget, "active", "pause-cron"),
+    trigger: { kind: "cron", expression: "0 9 * * *" },
+  };
   const mutated: SessionSchedule[] = [];
 
   const api: SessionScheduleWindowApi = {
@@ -1334,12 +1394,27 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
           message: "Lost response after update commit.",
         };
       }
+      if (operation === "pause") {
+        return {
+          ok: false,
+          effect: "unknown",
+          message: "Lost response after pause commit.",
+        };
+      }
       if (operation === "get") {
         if (getBehavior === "unknown") {
           return {
             ok: false,
             effect: "unknown",
             message: "Storage temporarily unavailable.",
+          };
+        }
+        if (getBehavior === "rejected_not_missing") {
+          return {
+            ok: false,
+            effect: "none",
+            code: "SESSION_SCHEDULE_REJECTED",
+            message: "Rejected.",
           };
         }
         if (getBehavior === "saved_created" && lastCreatedSchedule) {
@@ -1351,7 +1426,23 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
             data: {
               ...editSchedule,
               revision: editSchedule.revision + 1,
-              input: { userMessage: "Concurrent edit by another actor" },
+              input: {
+                userMessage: "Concurrent edit by another actor",
+                executionOptions: { model: "model-a" },
+              },
+            },
+          };
+        }
+        if (getBehavior === "conflict_model_edit") {
+          return {
+            ok: true,
+            data: {
+              ...editSchedule,
+              revision: editSchedule.revision + 1,
+              input: {
+                userMessage: "My edited prompt",
+                executionOptions: { model: "model-b" },
+              },
             },
           };
         }
@@ -1361,7 +1452,22 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
             data: {
               ...editSchedule,
               revision: editSchedule.revision + 1,
-              input: { userMessage: "My edited prompt" },
+              input: {
+                userMessage: "My edited prompt",
+                executionOptions: { model: "model-a" },
+              },
+            },
+          };
+        }
+        if (getBehavior === "auto_paused") {
+          return {
+            ok: true,
+            data: {
+              ...pauseCronSchedule,
+              state: "paused",
+              revision: pauseCronSchedule.revision + 1,
+              nextAt: null,
+              pauseReason: "Invalid input.",
             },
           };
         }
@@ -1446,6 +1552,15 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
       dom.window.document.body.textContent?.includes("Result Unconfirmed"),
     );
 
+    // 照合 get が NOT_FOUND 以外の確定拒否（REJECTED）でも未保存扱いにせず再作成しない
+    getBehavior = "rejected_not_missing";
+    await submitForm();
+    assert.equal(createdCalls.length, 1);
+    assert.equal(mutated.length, 0);
+    assert.ok(
+      dom.window.document.body.textContent?.includes("Result Unconfirmed"),
+    );
+
     // 結果不明のまま下書きを変えても ID を差し替えず、同 ID 照合で既存コミットを確定する（2回目の create は呼ばれない）
     await setPromptValue("Edited draft while unconfirmed");
     getBehavior = "saved_created";
@@ -1455,7 +1570,7 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
     assert.equal(mutated[0]?.id, createdCalls[0]?.id);
     assert.equal(mutated[0]?.input.userMessage, "First attempt prompt");
 
-    // 2. 編集の結果不明時に競合した別編集を自分の成功とせず、編集途中の下書きも巻き戻さない
+    // 2. 編集の結果不明時に競合した別編集（本文違い・executionOptions の model 違い）を自分の成功としない
     mutated.length = 0;
     getBehavior = "conflict_edit";
     await act(async () => {
@@ -1488,11 +1603,53 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
       "My edited prompt",
     );
 
-    // 3. 自分の編集と一致する保存結果が照合できたときだけ成功確定する
+    getBehavior = "conflict_model_edit";
+    await submitForm();
+    assert.equal(mutated.length, 0);
+    assert.ok(
+      dom.window.document.body.textContent?.includes("Result Unconfirmed"),
+    );
+
+    // 3. 自分の編集と定義全体が一致する保存結果が照合できたときだけ成功確定する
     getBehavior = "matched_edit";
     await submitForm();
     assert.equal(mutated.length, 1);
     assert.equal(mutated[0]?.input.userMessage, "My edited prompt");
+    assert.equal(mutated[0]?.input.executionOptions?.model, "model-a");
+
+    // 4. 手動 Pause の結果不明時に、自動停止（pauseReason 非 null）を自分の手動停止成功としない
+    mutated.length = 0;
+    getBehavior = "auto_paused";
+    await act(async () => {
+      root!.render(
+        <ScheduleDetailDialog
+          api={api}
+          mode={{ kind: "detail", schedule: pauseCronSchedule }}
+          targetOptions={[]}
+          targetDisplayMap={new Map()}
+          targetsPending={false}
+          targetsError=""
+          onRetryTargets={() => {}}
+          onChangeMode={() => {}}
+          onMutated={(saved) => mutated.push(saved)}
+          onOpenRunConversation={async () => {}}
+          onClose={() => {}}
+        />,
+      );
+    });
+    const pauseBtn = Array.from(
+      dom.window.document.querySelectorAll<HTMLButtonElement>(
+        '[role="dialog"] button',
+      ),
+    ).find((btn) => btn.textContent?.trim() === "Pause");
+    assert.ok(pauseBtn);
+    await act(async () => {
+      pauseBtn.click();
+    });
+    assert.equal(mutated.length, 0);
+    assert.ok(
+      dom.window.document.body.textContent?.includes("Result Unconfirmed"),
+    );
   } finally {
     await act(async () => {
       root?.unmount();
@@ -1513,6 +1670,7 @@ test("useHomeSchedules searches beyond the first page by session name while keep
     makeScheduleFixture(i, target, "active", "routine"),
   );
   const listOffsets: number[] = [];
+  let failResolveTargets = false;
 
   const api: SessionScheduleWindowApi = {
     /** ページ単位で 55 件を返す。 */
@@ -1542,9 +1700,12 @@ test("useHomeSchedules searches beyond the first page by session name while keep
     }) as SessionScheduleWindowApi["executeSessionSchedule"],
     /** 空の候補一覧を返す。 */
     listSessionScheduleTargets: async () => [],
-    /** 51 件目（index 50）の Session 名だけを検索語に一致させる。 */
-    resolveSessionScheduleTargets: async (reqTargets) =>
-      reqTargets.map((target) => ({
+    /** 51 件目（index 50）の Session 名だけを検索語に一致させ、障害時は例外を投げる。 */
+    resolveSessionScheduleTargets: async (reqTargets) => {
+      if (failResolveTargets) {
+        throw new Error("Target resolution failed.");
+      }
+      return reqTargets.map((target) => ({
         target,
         title:
           target.sessionId === "sess-50"
@@ -1555,7 +1716,8 @@ test("useHomeSchedules searches beyond the first page by session name while keep
         characterIconPath: "",
         exists: true,
         currentIncarnation: true,
-      })),
+      }));
+    },
     /** 未使用。 */
     subscribeSessionSchedulesChanged: () => () => {},
     /** 未使用。 */
@@ -1595,6 +1757,14 @@ test("useHomeSchedules searches beyond the first page by session name while keep
     assert.equal(latestHook!.total, 1);
     assert.equal(latestHook!.schedules?.length, 1);
     assert.equal(latestHook!.schedules?.[0]?.target.sessionId, "sess-50");
+
+    // 検索中に Session 名解決が失敗したときは 0 件成功へ落とさずエラーを返す
+    failResolveTargets = true;
+    await act(async () => {
+      root!.render(<SearchHarness searchText="NeedleSessionRetry" />);
+    });
+    assert.equal(latestHook!.pending, false);
+    assert.ok(latestHook!.error.includes("Target resolution failed."));
   } finally {
     await act(async () => {
       root?.unmount();

@@ -111,6 +111,10 @@ export type SessionScheduleTargetDisplay = {
   currentIncarnation: boolean;
 };
 
+/** 対象予約が存在しない確定拒否コード。GUI 側で不存在とその他拒否を区別する。 */
+export const SESSION_SCHEDULE_WINDOW_NOT_FOUND_CODE =
+  "SESSION_SCHEDULE_NOT_FOUND";
+
 /** GUI IPC 越しに予約操作の確定結果・確定未変更・結果不明を型付きで返す。 */
 export type SessionScheduleWindowExecuteResult<
   K extends SessionScheduleOperation,

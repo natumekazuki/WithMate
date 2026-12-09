@@ -10,10 +10,11 @@ import {
   type SessionScheduleTrigger,
 } from "../../src-shared/session/session-schedule-trigger.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
-import type {
-  SessionScheduleTargetDisplay,
-  SessionScheduleTargetOption,
-  SessionScheduleWindowApi,
+import {
+  SESSION_SCHEDULE_WINDOW_NOT_FOUND_CODE,
+  type SessionScheduleTargetDisplay,
+  type SessionScheduleTargetOption,
+  type SessionScheduleWindowApi,
 } from "../../src-shared/session/session-schedule-window-contract.js";
 import { LaunchDialogShell } from "../launch/launch-dialog-shell.js";
 import { useDialogA11y } from "../ui/a11y.js";
@@ -68,16 +69,48 @@ function scheduleRunKey(run: SessionScheduleRun): string {
   return `${run.occurrenceAt}#${run.attempt}`;
 }
 
-/** 読み返した予約が、自分が送出した新規作成の入力と一致するか判定する。 */
+/** 2つの起動条件が種別・値ともに一致するか判定する。 */
+function isSameScheduleTrigger(
+  left: SessionScheduleTrigger,
+  right: SessionScheduleTrigger,
+): boolean {
+  if (left.kind !== right.kind) return false;
+  return left.kind === "cron"
+    ? right.kind === "cron" && left.expression === right.expression
+    : right.kind === "once" && left.at === right.at;
+}
+
+/** 2つの送信入力が本文と実行設定の全項目まで一致するか判定する。 */
+function isSameScheduleInput(
+  left: SessionScheduleInput,
+  right: SessionScheduleInput,
+): boolean {
+  if (left.userMessage !== right.userMessage) return false;
+  const leftOpt = left.executionOptions ?? {};
+  const rightOpt = right.executionOptions ?? {};
+  const keys = new Set([...Object.keys(leftOpt), ...Object.keys(rightOpt)]);
+  for (const key of keys) {
+    if (
+      (leftOpt as Record<string, unknown>)[key] !==
+      (rightOpt as Record<string, unknown>)[key]
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/** 読み返した予約が、自分が送出した新規作成の定義全体と一致するか判定する。 */
 function matchesCreatedSchedule(
   saved: SessionSchedule,
   attempt: PendingCreateAttempt,
 ): boolean {
   return (
     saved.id === attempt.id &&
+    saved.registrar.kind === "user" &&
     sessionTargetKey(saved.target) === sessionTargetKey(attempt.target) &&
-    JSON.stringify(saved.trigger) === JSON.stringify(attempt.trigger) &&
-    saved.input.userMessage === attempt.input.userMessage
+    isSameScheduleTrigger(saved.trigger, attempt.trigger) &&
+    isSameScheduleInput(saved.input, attempt.input)
   );
 }
 
@@ -91,9 +124,9 @@ function matchesUpdatedSchedule(
   return (
     saved.revision === base.revision + 1 &&
     saved.state === base.state &&
-    saved.input.userMessage === sentInput.userMessage &&
-    JSON.stringify(saved.trigger) ===
-      JSON.stringify(sentTrigger ?? base.trigger)
+    saved.pauseReason === base.pauseReason &&
+    isSameScheduleTrigger(saved.trigger, sentTrigger ?? base.trigger) &&
+    isSameScheduleInput(saved.input, sentInput)
   );
 }
 
@@ -178,6 +211,7 @@ export function ScheduleDetailDialog({
     mode.kind === "detail" ? mode.schedule : null;
   const onChangeModeRef = useRef(onChangeMode);
   onChangeModeRef.current = onChangeMode;
+  const definitionGenerationRef = useRef(0);
   const runsGenerationRef = useRef(0);
   const runsLoadedPagesRef = useRef(1);
   const runsLoadingMoreRef = useRef(false);
@@ -232,6 +266,7 @@ export function ScheduleDetailDialog({
   useEffect(() => {
     if (mode.kind !== "detail" || !activeScheduleId) {
       prevDetailIdRef.current = null;
+      definitionGenerationRef.current += 1;
       runsGenerationRef.current += 1;
       runsLoadingMoreRef.current = false;
       return;
@@ -249,7 +284,8 @@ export function ScheduleDetailDialog({
 
     /** 現在の予約定義と展開済みページ数分の実行履歴を先頭から再取得する。 */
     const loadDetailRuns = (refreshDefinition: boolean) => {
-      const own = ++runsGenerationRef.current;
+      const ownDef = ++definitionGenerationRef.current;
+      const ownRuns = ++runsGenerationRef.current;
       runsLoadingMoreRef.current = false;
       setRunsPending(true);
       setRunsError("");
@@ -274,15 +310,14 @@ export function ScheduleDetailDialog({
             return result.data;
           },
           /** この詳細再取得が最新世代のままか判定する。 */
-          isCurrent: () => runsGenerationRef.current === own,
+          isCurrent: () => runsGenerationRef.current === ownRuns,
         }),
       ])
         .then(([latestResult, loaded]) => {
-          if (!loaded || runsGenerationRef.current !== own) return;
-          runsLoadedPagesRef.current = loaded.pageCount;
           const latestSchedule = latestResult?.ok ? latestResult.data : null;
           const currentSchedule = latestDetailScheduleRef.current;
           if (
+            definitionGenerationRef.current === ownDef &&
             latestSchedule &&
             currentSchedule &&
             (latestSchedule.revision !== currentSchedule.revision ||
@@ -299,13 +334,15 @@ export function ScheduleDetailDialog({
               schedule: latestSchedule,
             });
           }
+          if (!loaded || runsGenerationRef.current !== ownRuns) return;
+          runsLoadedPagesRef.current = loaded.pageCount;
           setRuns(loaded.items);
           setRunsTotal(loaded.total);
           setRunsNextOffset(loaded.nextOffset);
           setRunsPending(false);
         })
         .catch((error) => {
-          if (runsGenerationRef.current !== own) return;
+          if (runsGenerationRef.current !== ownRuns) return;
           setRunsPending(false);
           setRunsError(
             error instanceof Error
@@ -323,6 +360,7 @@ export function ScheduleDetailDialog({
     });
     loadDetailRuns(true);
     return () => {
+      definitionGenerationRef.current += 1;
       runsGenerationRef.current += 1;
       runsLoadingMoreRef.current = false;
       unsubscribe();
@@ -441,12 +479,12 @@ export function ScheduleDetailDialog({
     [targetOptions, selectedTargetKey],
   );
 
-  /** 確定した保存結果を詳細画面と親へ反映し、操作前に走っていた古い取得を無効化する。 */
+  /** 確定した保存結果を詳細画面と親へ反映し、操作前の古い定義取得だけを上書き対象から外す。 */
   const applyConfirmedMutation = (
     saved: SessionSchedule,
     announcement: string,
   ) => {
-    runsGenerationRef.current += 1;
+    definitionGenerationRef.current += 1;
     setActionFailure(null);
     setPendingCreateAttempt(null);
     onMutated(saved, announcement);
@@ -471,7 +509,10 @@ export function ScheduleDetailDialog({
       });
       return "unknown";
     }
-    if (check.effect === "none") {
+    if (
+      check.effect === "none" &&
+      check.code === SESSION_SCHEDULE_WINDOW_NOT_FOUND_CODE
+    ) {
       setPendingCreateAttempt(null);
       return "not_saved";
     }
@@ -501,7 +542,7 @@ export function ScheduleDetailDialog({
         return;
       }
       if (syncDetailOnConflict) {
-        runsGenerationRef.current += 1;
+        definitionGenerationRef.current += 1;
         onChangeMode({ kind: "detail", schedule: check.data });
       }
       setActionFailure({
@@ -675,7 +716,10 @@ export function ScheduleDetailDialog({
         schedule,
         (saved) =>
           saved.revision === schedule.revision + 1 &&
-          saved.state === expectedState,
+          saved.state === expectedState &&
+          saved.pauseReason === null &&
+          isSameScheduleTrigger(saved.trigger, schedule.trigger) &&
+          isSameScheduleInput(saved.input, schedule.input),
         announcement,
         result.message,
         true,
@@ -708,7 +752,10 @@ export function ScheduleDetailDialog({
         schedule,
         (saved) =>
           saved.revision === schedule.revision + 1 &&
-          saved.state === "canceled",
+          saved.state === "canceled" &&
+          saved.pauseReason === schedule.pauseReason &&
+          isSameScheduleTrigger(saved.trigger, schedule.trigger) &&
+          isSameScheduleInput(saved.input, schedule.input),
         announcement,
         result.message,
         false,

@@ -224,7 +224,7 @@ async function fetchSearchedSchedules(options: {
       options.target,
       options.isCurrent,
       displayMap,
-    ).catch(() => displayMap);
+    );
     if (!options.isCurrent()) return null;
     for (const item of page.items) {
       if (seen.has(item.id)) continue;
