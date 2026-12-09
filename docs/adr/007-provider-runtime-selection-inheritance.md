@@ -13,7 +13,7 @@ Auxiliaryの準備済みCharacterを再抽選しない判断は、Issue #749の�
 
 Auxiliaryの追加Directoryを作成commit時に親から取得して個別保存する判断は適用対象外とする。親Mainを管理元とする扱いは、[Additional Directory](../../src-electron/files/additional-directories.ts)と[Auxiliary Session Runtime Assembly](../../src-electron/auxiliary/auxiliary-session-runtime-assembly.ts)を参照する。
 
-directory workspace の New Session で設定解決から保存までを coordinator 内で処理する判断は、次の現行契約には適用しない。Main Session 作成時は、workspace 種別にかかわらず SessionFolder を作成する。folder 準備を coordinator 外で行い、保存時に再検証する後継の扱いは [Session Local Files](../design/session-local-files.md) に記載する。
+directory workspace の New Session で設定解決から保存までを coordinator 内で処理する判断は、現行のMain Session作成には適用しない。フォルダー準備と保存の境界は[作成コマンドの実装](../../src-electron/app/main-session-command-facade.ts)を参照する。
 
 本文中の Companion 作成・閲覧・merge・discard に関する記述は当時の設計判断として保持するが、Companion の撤去を行った `38a99bf3cf4247421b5ca7c4dd9f7f2737f1443f` 以後は現行契約ではない。現行の Main / Auxiliary / Character / SessionFolder 契約を失効させず、撤去済み Companion service の再公開も行わない。
 

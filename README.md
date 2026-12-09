@@ -21,7 +21,7 @@ OpenCodeは、PCのPATH上にある公式CLI `2.2.5`と同梱client `2.2.5`を�
 - WithMate専用のGo key設定・認証UIはありません。WithMateにだけGo keyを登録していた場合は、利用者自身でOpenCode側へ登録してください。
 - `opencode-go/...`、`opencode/...`、`openai/...`等のnative modelを同じOpenCode Sessionで扱います。ただし、一覧取得は認証成功の確認ではありません。利用前に自身の契約・設定・課金経路を確認してください。
 
-起動元から `opencode --version` を実行できることを確認し、OpenCode側で認証を設定したあと、WithMateのSettingsでOpenCodeを有効にしてください。既存会話の移行は[Thread Management](docs/design/provider-adapter.md#thread-management)を参照してください。
+起動元から `opencode --version` を実行できることを確認し、`opencode auth login --standalone` で認証を登録してから、WithMateのSettingsでOpenCodeを有効にしてください。既存会話の移行と認証を切り替える場合の注意は[Thread Management](docs/design/provider-adapter.md#thread-management)を参照してください。
 
 ### Claude Agent
 
@@ -29,7 +29,7 @@ Claude Agentは、公式Claude Agent SDKに付属する未改変の実行物を�
 
 SDKが参照する環境変数・設定によって、認証先や課金経路が変わり得るため、利用前に自身の契約・設定・課金経路を確認してください。認証失敗や利用枠不足を、別の認証・モデル・providerへ自動切替しません。
 
-ClaudeのSDK transcriptはWithMateの会話履歴とは別にClaude側へ保存されます。WithMateはそれを管理・削除しません。認証・実行の詳細は[Provider Adapter](docs/design/provider-adapter.md)を参照してください。
+ClaudeのSDK transcriptはWithMateの会話履歴とは別にClaude側へ保存されます。WithMateはそれを管理・削除しません。
 
 ### HTML
 

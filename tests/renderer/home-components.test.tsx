@@ -480,7 +480,7 @@ describe("HomeSettingsContent", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "Settings はPrompt ContextのTitle Case labelを個別 checkbox として表示し、既定値を checked にする"
-  // oracle = { type = "contract", ref = "src/settings/SettingsContent.tsx and #current-scope" }
+  // oracle = { type = "contract", ref = "src/settings/SettingsContent.tsx; src-shared/settings/provider-settings-state.ts: createDefaultAppSettings" }
   // fault = "Prompt Context labelの表示、checkbox、または既定状態が契約と一致しない"
   // observable = "HomeSettingsContent の static markup にあるTitle Case label と checkbox state"
   // observation_boundary = "component-behavior"

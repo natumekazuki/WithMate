@@ -16,4 +16,6 @@ Crew Folderは共通資料・成果物・引き継ぎ用であり、置かれた
 
 ## 削除時の扱い
 
-管理フォルダー自体をWorkspaceに使っている場合、Crewを削除してもWorkspaceのフォルダーと内容は残ります。
+Crewを個別に削除するときは、Workspaceとして使っていた管理フォルダーとその内容は残ります。
+
+Settingsの `Clean Session Files` と `Delete Old Sessions` は、対象CrewのSession FolderとCrew Folderを空にします。管理フォルダーをWorkspaceにしていても対象です。残したいファイルは、実行前に管理フォルダーの外へ移してください。

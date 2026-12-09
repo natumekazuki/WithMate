@@ -6,7 +6,7 @@
 
 ## 現在の適用範囲
 
-本文のCodex SDK event名とiterator契約は現行Codexには適用しない。App Serverではnative `turn/completed`のstatusをterminal outcomeとし、`error`通知はdiagnosticとして保持する。terminal前の切断を成功としない判断は維持する。置換後の現行契約は[Provider Adapter](../design/provider-adapter.md)を参照し、以下の本文は当時の判断として保持する。
+本文のCodex SDK event名とiterator契約は現行Codexには適用しない。terminal前の切断を成功としない判断は維持する。置換後の終端判定は[Codex App ServerのAdapter実装](../../src-electron/providers/codex/codex-adapter.ts)を参照し、以下の本文は当時の判断として保持する。
 
 ## Context
 

@@ -9,6 +9,8 @@ ELECTRON_RUN_AS_NODE=1 /Applications/WithMate.app/Contents/MacOS/WithMate \
   /Applications/WithMate.app/Contents/Resources/resources/cli/withmate-session.mjs help
 ```
 
+Glossaryの場合は、`/Applications/WithMate.app/Contents/Resources/resources/skills/withmate-glossary/bin/withmate-glossary.mjs` を渡します。
+
 ## Signing Policy
 
 - Windows code signingとmacOS signing／notarizationは未導入とする

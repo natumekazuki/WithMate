@@ -162,7 +162,7 @@ describe("home-settings-draft", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "providerのdraft更新はapp設定の変更を累積して保持する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#settings-runtime" }
+  // oracle = { type = "contract", ref = "src/settings/settings-draft-handlers.ts" }
   // fault = "更新wrapperが以前のdraftへ戻して他の変更を失う"
   // observable = "更新後のappとprovider設定の値"
   // observation_boundary = "component-behavior"
@@ -300,7 +300,7 @@ describe("home-settings-draft", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "Settingsのaction dock、turn通知、response preview、承認通知の4handlerを順に操作しても先行変更と対象外draftを保持する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#runtime-policy" }
+  // oracle = { type = "contract", ref = "src/settings/settings-draft-handlers.ts" }
   // fault = "画面handlerが別設定のupdaterを呼ぶか、後続操作で先行変更や対象外fieldを巻き戻す"
   // observable = "buildSettingsDraftHandlers経由の4操作後のAppSettings draft全体"
   // observation_boundary = "component-behavior"

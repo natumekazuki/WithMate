@@ -8,7 +8,9 @@ Custom Agentを使う場合は、Copilotが読むリポジトリまたは利用�
 
 ## Thread Management
 
-公開済みのOpenCode SessionでWithMate専用DBにあった会話は、旧DBと履歴を維持して移行します。移行できなかった場合は新規会話で続けるのではなく、エラーを確認してください。古い会話の文脈を別のアカウントへ送らないため、通常のモデル・Depth変更と認証先の切り替えは区別します。
+公開済みのOpenCode SessionでWithMate専用DBにあった会話は、旧DBと履歴を維持して移行します。移行できなかった場合は新規会話で続けるのではなく、エラーを確認してください。
+
+OpenCode側で認証先を変えても、同じnative DBの保存済み会話は自動で分かれません。以前の会話の文脈を引き継がせたくない場合は、切り替え後にWithMateで別のSessionを作成してください。
 
 ClaudeのSDK transcriptはClaude側の保存です。WithMateの会話履歴を削除しても、Claude側の履歴は別に確認してください。
 

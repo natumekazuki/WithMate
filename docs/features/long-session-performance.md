@@ -15,7 +15,3 @@ npx --no-install electron scripts/benchmarks/benchmark-conversation-loading.cjs 
 ```
 
 JSON応答bytesはIPC framingを含まない見積りです。メモリは強制GCを行わない観測値で、Workerは別processではなくthreadです。単回の時間・メモリ値を実利用環境の改善保証として扱いません。保存境界の計測とrenderer fixtureの操作確認を分けて評価します。
-
-## 関連文書
-
-- [Electron Session Store](../design/electron-session-store.md)

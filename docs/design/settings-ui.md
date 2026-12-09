@@ -19,7 +19,6 @@
 - `Session Turn Notification`はturn完了・失敗、Codexの構造化質問、ローカルPRの作成・新版の通知に共通で適用する。`Notification Response Preview`は成功したturnの完了通知だけを対象とし、質問文や入力値は表示しない。通知の条件と復帰先は[Desktop UI](desktop-ui.md#windows-session-notifications)を参照する
 - `Session Approval Notification`はMain／AuxiliaryのCodex・Copilot・Claude・OpenCodeの承認待ち通知を独立して切り替える。既定値は有効で、通知内容はSession名と承認待ちだけとし、承認内容やwarning、pathは表示しない
 - file picker / save dialog は Main Process 側で開く
-- Main Process側のsettings更新は`src-electron/settings/settings-catalog-service.ts`、SDK model取得は`src-electron/settings/provider-model-discovery-service.ts`が担当する。renderer側のprovider row組み立ては`src/settings/settings-view-model.ts`に寄せる
 
 ## Interaction
 
@@ -34,7 +33,7 @@
 
 ## Model Management
 
-各 `Coding Agent Providers` の `Allow Orchestration` は、既存の `app_settings.coding_provider_settings_json` に `orchestrationAllowed` として保存する。`Enabled` およびモデルの有効状態とは独立し、新規・未設定のProviderではAntigravityを含めて既定でON。OFFでもProvider自体は無効にならず、本人のStandalone／Auxiliary会話に使える。OFFのProviderでは新しい統括Roleを選択できないが、審査役の選択は制限しない。既存のSession・Role・履歴・保存済み審査設定はそのまま残る。
+Providerを本人との会話には使い、Agent間操作に参加させたくない場合は、`Enabled` を維持したまま `Allow Orchestration` をOFFにします。[Agent間操作の適用範囲](provider-adapter.md#orchestration)も参照してください。
 
 `Coding Agent Providers`の各providerに`Models`入口を置き、同じSettings Windowの本文を共通の管理画面へ切り替える。検索とModel単位のcheckboxは4 provider共通とし、OpenCodeだけnativeサービスごとのcheckboxと配下のModel一覧を持つ。サービスOFFは個別設定を上書きせず、サービスONで元の個別設定へ戻る。
 
@@ -46,26 +45,15 @@ Model一覧の先頭に`Enable All`／`Disable All`を置く。OpenCodeでは展
 
 現在のSDK cacheから一覧を作り、cacheから消えた保存済みの無効IDも再有効化できる形で表示する。検索・自然順は通常のModel pickerと共有し、管理画面のcheckbox操作とは分離する。cache更新で編集中draftや検索文字列、操作中の行のfocusを失わない。取得中・失敗は対象領域で表示する。
 
-`Back`はproviderの`Models`入口へfocusを戻し、編集内容を単一の`AppSettings draft`へ保持する。既存の`Save Settings` footerとdirty判定を共用し、独立した保存、Window、設定storeは追加しない。
-
 ## Runtime Policy
 
 ### Settings Runtime
 
-- Main Process側の`app settings`更新、rollback、関連session／telemetry invalidationは`SettingsCatalogService`が担当する
-- renderer 側では `HomeApp.tsx` が storage 正規化を直接持たず、`home-settings-view-model` の derived data を使って provider row を描画する
-- renderer 側の provider settings draft 更新は `home-settings-draft` の pure function を経由する
-- provider file settings の directory / file picker は、`Root Directory` 配下で選ばれた path だけを相対 path として draft へ反映する
-- `HomeApp.tsx` は provider settings を別 state で持たず、単一の `AppSettings draft` を編集する
-- save時のpayloadは`settings-view-model`が設定draftから組み立てる。SDK model一覧の取得を待たず、設定保存でSessionのmodel／Depthを変更しない
+- Provider File Settingsで選ぶファイルやフォルダーは、`Root Directory` の配下に置いてください。
 - Settings Windowはapp settingsを取得し、失敗は対象領域で再試行する。無関係な取得の完了や再試行で編集中draftを初期化しない。表示は共通spinnerとaccessible status/busyへ集約し、正常な読込中にLoading文字列を重ねない
 - App Versionは起動中のMain Processから取得し、設定の読込・保存とは独立して表示する。取得失敗時は表示箇所で再試行できる。
-- Settings Windowのsaveの文言組み立てと戻り値解釈は`settings-actions`が担当する
-- Settings 保存成功時は renderer 側で戻り値の `appSettings` を draft に同期し、dirty 状態を解消する。完了後に常設の成功説明を残さない
-- Settings の save が成功しても、その待機中に加えられた変更は上書きせず、`Unsaved Changes` として draft に残す
 - 未保存の変更がある Settings ウィンドウを閉じると、破棄の確認を表示する。`Cancel` では変更を保持し、`Discard And Close` で破棄して閉じる。未編集、または保存後に変更していなければ確認なしで閉じる。
 - Keyboard Shortcuts の登録待ちでは、修飾キーなしの `Escape` で割当を変えず一覧へ戻る。
 - Session Windowから変更するHeader・Action Dock・Side Paneの復元設定は即時適用する。Mainは変更項目の現在値を保持して設定再取得へ反映し、DBへの任意checkpointは別ラインで行う。保存失敗は診断ログへ残し、表示や操作は巻き戻さない。Settings Windowの明示的なSaveとは保存保証を分ける
-- Settings Window の Diagnostics 表示は`SettingsContent.tsx`が担当し、操作導線はfolder openとSettings saveに限定する
 - Character editor は Settings Window から分離し、Home の `Characters` panel から開く独立 `Character Editor Window` で扱う。
 - `character.md` の validation error は `Character Editor Window` の raw editor 操作結果として表示する。
