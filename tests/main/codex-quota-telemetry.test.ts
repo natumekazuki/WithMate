@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import {
-  projectCodexQuotaObservation,
-  projectCodexQuotaTelemetry,
-} from "../../src-electron/providers/codex/codex-quota-telemetry.js";
+import { projectCodexQuotaObservation } from "../../src-electron/providers/codex/codex-quota-telemetry.js";
 import { projectQuotaRemaining } from "../../src/provider-usage/provider-quota-projection.js";
 import { sessionOperatingPolicySuccessSchemas } from "../../src-shared/session/session-operating-policy.js";
 
@@ -21,7 +18,7 @@ import { sessionOperatingPolicySuccessSchemas } from "../../src-shared/session/s
 // @end-test-value
 /** ID 別の複数枠を旧単一枠より優先し、使用率ゼロや実リセット時刻は維持しつつ未提供の情報を補わない。 */
 it("Codex quotaは複数bucketを優先して未知の値を生成しない", () => {
-  const result = projectCodexQuotaTelemetry(
+  const result = projectCodexQuotaObservation(
     {
       rateLimits: { primary: { usedPercent: 99 } },
       rateLimitsByLimitId: {
@@ -42,7 +39,8 @@ it("Codex quotaは複数bucketを優先して未知の値を生成しない", ()
       },
     },
     "codex",
-  );
+  ).telemetry;
+  assert.ok(result);
   assert.deepEqual(result.rateLimits, [
     {
       quotaKey: "codex:primary",
@@ -61,10 +59,10 @@ it("Codex quotaは複数bucketを優先して未知の値を生成しない", ()
   assert.deepEqual(result.snapshots, []);
   assert.equal(result.status, "ready");
   assert.deepEqual(
-    projectCodexQuotaTelemetry(
+    projectCodexQuotaObservation(
       { rateLimits: { primary: null, secondary: null } },
       "codex",
-    ).rateLimits,
+    ).telemetry?.rateLimits,
     [],
   );
 });
@@ -96,7 +94,7 @@ it("Codex quotaの不正な応答と数値を拒否する", () => {
     { rateLimitsByLimitId: { codex: { limitId: "other", primary: null } } },
   ])
     assert.throws(
-      () => projectCodexQuotaTelemetry(response, "codex"),
+      () => projectCodexQuotaObservation(response, "codex"),
       /Invalid Codex rate limits/,
     );
 });
@@ -164,7 +162,7 @@ it("Codex quota は bucket ごとの planType を履歴観測へ保ち、不明�
 it("Codex追加枠の名前・期間・未知期間の窓IDを詳細に残す", () => {
   for (const limitName of ["Extra Model", undefined]) {
     for (const knownPeriod of [true, false]) {
-      const telemetry = projectCodexQuotaTelemetry(
+      const telemetry = projectCodexQuotaObservation(
         {
           rateLimitsByLimitId: {
             model_extra: {
@@ -181,7 +179,8 @@ it("Codex追加枠の名前・期間・未知期間の窓IDを詳細に残す", 
           },
         },
         "codex",
-      );
+      ).telemetry;
+      assert.ok(telemetry);
       assert.deepEqual(projectQuotaRemaining(telemetry), [
         {
           key: "model_extra:primary",

@@ -219,8 +219,8 @@ export class SessionObservabilityService {
     result: ProviderQuotaObservationResult,
   ): void {
     if (this.disposed) return;
-    if (result.telemetry) {
-      if (result.telemetryUpdateMode === "merge") {
+    if (result.telemetryUpdateMode === "merge") {
+      if (result.telemetry) {
         // 部分 push は対象キーだけを反映し、完全 pull の更新時刻は進めない。
         const merged = this.mergeProviderQuotaTelemetry(
           providerId,
@@ -230,29 +230,44 @@ export class SessionObservabilityService {
         if (merged) {
           this.setProviderQuotaTelemetryState(providerId, merged);
         }
-      } else {
-        this.setProviderQuotaTelemetryState(providerId, result.telemetry);
-        const parsedUpdatedAt = this.parseTimestampMs(
-          result.telemetry.updatedAt,
+      }
+    } else if (result.telemetry) {
+      this.setProviderQuotaTelemetryState(providerId, result.telemetry);
+      const parsedUpdatedAt = this.parseTimestampMs(
+        result.telemetry.updatedAt ?? result.telemetryObservedAt,
+      );
+      if (parsedUpdatedAt !== null) {
+        this.providerQuotaFullSnapshotUpdatedAt.set(
+          providerId,
+          parsedUpdatedAt,
         );
-        if (parsedUpdatedAt !== null) {
-          this.providerQuotaFullSnapshotUpdatedAt.set(
-            providerId,
-            parsedUpdatedAt,
-          );
-          this.providerQuotaSnapshotUpdatedAt.set(
-            providerId,
-            new Map(
-              result.telemetry.snapshots.map((snapshot) => [
-                snapshot.quotaKey,
-                parsedUpdatedAt,
-              ]),
-            ),
-          );
-        } else {
-          this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
-          this.providerQuotaSnapshotUpdatedAt.delete(providerId);
-        }
+        this.providerQuotaSnapshotUpdatedAt.set(
+          providerId,
+          new Map(
+            result.telemetry.snapshots.map((snapshot) => [
+              snapshot.quotaKey,
+              parsedUpdatedAt,
+            ]),
+          ),
+        );
+      } else {
+        this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
+        this.providerQuotaSnapshotUpdatedAt.delete(providerId);
+      }
+    } else {
+      // 成功した完全取得で表示可能な枠が 0 件になった場合、現在値は空にしつつ完全取得時刻を保持して遅着 push の復活を防ぐ。
+      this.setProviderQuotaTelemetryState(providerId, null);
+      this.providerQuotaSnapshotUpdatedAt.delete(providerId);
+      const parsedObservedAt = this.parseTimestampMs(
+        result.telemetryObservedAt ?? result.observation?.observedAt,
+      );
+      if (parsedObservedAt !== null) {
+        this.providerQuotaFullSnapshotUpdatedAt.set(
+          providerId,
+          parsedObservedAt,
+        );
+      } else {
+        this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
       }
     }
     const status = result.telemetry?.status;

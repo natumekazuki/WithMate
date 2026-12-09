@@ -49,6 +49,8 @@ export type ProviderQuotaObservationResult = {
   observation: ProviderQuotaObservation | null;
   /** 省略時は全枠の置換。単発枠 push は "merge" で該当キーだけを更新する。 */
   telemetryUpdateMode?: ProviderQuotaTelemetryUpdateMode;
+  /** 完全取得で表示可能な枠が 0 件でも最終取得時刻を保持し、それ以前の遅着 push の復活を防ぐ。 */
+  telemetryObservedAt?: string | null;
 };
 
 /** 日時文字列を UTC の ISO-8601 文字列へ揃える。欠損または解釈できない値は null とする。 */

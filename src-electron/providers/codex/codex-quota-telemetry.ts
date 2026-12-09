@@ -92,11 +92,3 @@ export function projectCodexQuotaObservation(
     planTypesByQuotaKey,
   });
 }
-
-/** ID 別の利用枠を優先し、なければ単一枠を使う。期間・リセット日時が欠けた場合は推定せず、異常な値は拒否する。 */
-export function projectCodexQuotaTelemetry(
-  value: unknown,
-  provider: string,
-): ProviderQuotaTelemetry {
-  return projectCodexQuotaObservation(value, provider).telemetry!;
-}

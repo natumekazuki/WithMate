@@ -199,18 +199,17 @@ test("全 5 Provider の本番入口から成功実測だけを隔離 SQLite へ
                         resetDate: "2027-01-01T00:00:00.000Z",
                       },
                     }
-                  : {
-                      chat: {
-                        isUnlimitedEntitlement: true,
-                        entitlementRequests: -1,
-                        usedRequests: 0,
-                        usageAllowedWithExhaustedQuota: true,
-                        remainingPercentage: Number.NaN,
-                        overage: undefined as unknown as number,
-                        overageAllowedWithExhaustedQuota:
-                          undefined as unknown as boolean,
-                      },
-                    },
+                  : (JSON.parse(
+                      JSON.stringify({
+                        chat: {
+                          isUnlimitedEntitlement: true,
+                          entitlementRequests: -1,
+                          usedRequests: 0,
+                          usageAllowedWithExhaustedQuota: true,
+                          remainingPercentage: null,
+                        },
+                      }),
+                    ) as Record<string, never>),
             }),
           },
         },
@@ -681,20 +680,14 @@ test("全 5 Provider の本番入口から成功実測だけを隔離 SQLite へ
     openCodeHasGo = false;
     await facade.refreshProviderQuotaTelemetry("opencode");
     await facade.getOrRefreshProviderQuotaTelemetry("copilot");
-    // GUI 用キャッシュには非有限残率（不明表示）を残しつつ、MCP/CLI の JSON 応答全体は壊さない
-    assert.equal(
-      Number.isNaN(
-        facade.getProviderQuotaTelemetry("copilot")?.snapshots[0]
-          ?.remainingPercentage,
-      ),
-      true,
-    );
+    // JSON-RPC で残率欠測（null）の枠だけのときは公開キャッシュが null になり、他 Provider の JSON 応答も壊さず履歴には件数を残す
+    assert.equal(facade.getProviderQuotaTelemetry("copilot"), null);
     const afterMissingPullPublicQuota = await readPublicQuotaViaJson();
-    assert.deepEqual(
+    assert.equal(
       afterMissingPullPublicQuota.providers.find(
         (p) => p.provider === "copilot",
-      )?.telemetry?.snapshots,
-      [],
+      )?.telemetry,
+      null,
     );
     assert.equal(
       afterMissingPullPublicQuota.providers.find(

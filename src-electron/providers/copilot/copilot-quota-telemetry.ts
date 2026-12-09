@@ -27,6 +27,16 @@ export type CopilotQuotaSnapshotLike = {
   resetDate?: string;
 };
 
+/** JSON-RPC 応答で一部項目が null または欠落し得る利用枠の入力形。 */
+export type CopilotQuotaSnapshotInput = {
+  entitlementRequests?: unknown;
+  usedRequests?: unknown;
+  remainingPercentage?: unknown;
+  overage?: unknown;
+  overageAllowedWithExhaustedQuota?: unknown;
+  resetDate?: unknown;
+};
+
 /** 利用枠に必要な 3 項目が数値型かを確認する。任意項目や数値の範囲は検査しない。 */
 export function isCopilotQuotaSnapshotLike(
   value: unknown,
@@ -48,7 +58,9 @@ function finiteNumberOrNull(value: unknown): number | null {
 /** 有効な枠だけを公開表示用の共通形式へ写す。remainingPercentage は SDK 仕様どおり百分率のまま保持する。 */
 export function toProviderQuotaSnapshots(
   snapshots:
-    Record<string, CopilotQuotaSnapshotLike | undefined> | null | undefined,
+    | Record<string, CopilotQuotaSnapshotInput | null | undefined>
+    | null
+    | undefined,
 ): ProviderQuotaSnapshot[] {
   if (!snapshots) return [];
   return Object.entries(snapshots)
@@ -72,7 +84,9 @@ export function toProviderQuotaSnapshots(
 export function buildCopilotProviderQuotaTelemetry(
   providerId: string,
   snapshots:
-    Record<string, CopilotQuotaSnapshotLike | undefined> | null | undefined,
+    | Record<string, CopilotQuotaSnapshotInput | null | undefined>
+    | null
+    | undefined,
   updatedAt: string,
 ): ProviderQuotaTelemetry | null {
   const normalizedSnapshots = toProviderQuotaSnapshots(snapshots);
@@ -81,41 +95,47 @@ export function buildCopilotProviderQuotaTelemetry(
     : { provider: providerId, updatedAt, snapshots: normalizedSnapshots };
 }
 
-/** RPC getQuota の応答から公開投影と履歴観測を組み立てる。履歴では欠測を null、実測 0 と false をそのまま保持する。 */
+/**
+ * RPC getQuota の応答から公開投影と履歴観測を組み立てる。
+ * 履歴は表示可否と独立に各実測項目を読み、欠測した列（JSON null や欠落）だけを null として記録する。
+ * 成功した空応答（0枠）も完全取得時刻を返し、未対応や設定クリアと区別する。
+ */
 export function projectCopilotRpcQuotaObservation(
   providerId: string,
   snapshots:
-    Record<string, CopilotQuotaSnapshotLike | undefined> | null | undefined,
+    | Record<string, CopilotQuotaSnapshotInput | null | undefined>
+    | null
+    | undefined,
   updatedAt: string,
 ): ProviderQuotaObservationResult | null {
+  if (!snapshots || typeof snapshots !== "object") return null;
+
   const telemetry = buildCopilotProviderQuotaTelemetry(
     providerId,
     snapshots,
     updatedAt,
   );
-  if (!telemetry || !snapshots) return null;
-
   const observedAt = normalizeUtcTimestamp(updatedAt);
   const normalizedProviderId = normalizeOptionalText(providerId);
   if (!observedAt || !normalizedProviderId) {
-    return { telemetry, observation: null };
+    return telemetry ? { telemetry, observation: null } : null;
   }
 
   const entries: ProviderQuotaHistoryRequestSnapshotEntry[] = [];
-  for (const [rawKey, snapshot] of Object.entries(snapshots).sort(([a], [b]) =>
-    a.localeCompare(b),
+  for (const [rawKey, rawSnapshot] of Object.entries(snapshots).sort(
+    ([a], [b]) => a.localeCompare(b),
   )) {
-    if (!isCopilotQuotaSnapshotLike(snapshot)) continue;
+    if (!rawSnapshot || typeof rawSnapshot !== "object") continue;
     const quotaKey = normalizeOptionalText(rawKey);
     if (!quotaKey) continue;
     const entitlementRequests = finiteNumberOrNull(
-      snapshot.entitlementRequests,
+      rawSnapshot.entitlementRequests,
     );
-    const usedRequests = finiteNumberOrNull(snapshot.usedRequests);
+    const usedRequests = finiteNumberOrNull(rawSnapshot.usedRequests);
     const remainingPercentage = finiteNumberOrNull(
-      snapshot.remainingPercentage,
+      rawSnapshot.remainingPercentage,
     );
-    const overage = finiteNumberOrNull(snapshot.overage);
+    const overage = finiteNumberOrNull(rawSnapshot.overage);
     if (
       entitlementRequests === null &&
       usedRequests === null &&
@@ -137,15 +157,20 @@ export function projectCopilotRpcQuotaObservation(
       remainingPercentage,
       overage,
       overageAllowedWithExhaustedQuota:
-        typeof snapshot.overageAllowedWithExhaustedQuota === "boolean"
-          ? snapshot.overageAllowedWithExhaustedQuota
+        typeof rawSnapshot.overageAllowedWithExhaustedQuota === "boolean"
+          ? rawSnapshot.overageAllowedWithExhaustedQuota
           : null,
-      resetAt: normalizeUtcTimestamp(snapshot.resetDate),
+      resetAt:
+        typeof rawSnapshot.resetDate === "string"
+          ? normalizeUtcTimestamp(rawSnapshot.resetDate)
+          : null,
     });
   }
 
   return {
     telemetry,
+    telemetryUpdateMode: "replace",
+    telemetryObservedAt: observedAt,
     observation:
       entries.length > 0
         ? { providerId: normalizedProviderId, observedAt, entries }

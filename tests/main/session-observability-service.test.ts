@@ -629,7 +629,7 @@ test("Copilot の単発枠 push は他枠と完全 pull TTL を保ち、履歴�
 
   // 1) 完全 pull 1回目: [chat, premium_interactions] の2枠を取得（TTL 内で fresh になる）。
   let pullCalls = 0;
-  /** 1回目は chat + premium_interactions、2回目は chat 消滅後の premium_interactions のみを返す。 */
+  /** 1回目は 2枠、2回目は chat 消滅後の 1枠、3回目は全枠消滅後の 0枠を返す。 */
   const pull = async () => {
     pullCalls += 1;
     const now = new Date().toISOString();
@@ -653,16 +653,18 @@ test("Copilot の単発枠 push は他枠と完全 pull TTL を保ち、履歴�
               resetDate: "2027-01-01T00:00:00.000Z",
             },
           }
-        : {
-            premium_interactions: {
-              entitlementRequests: 300,
-              usedRequests: 299,
-              remainingPercentage: 0.3,
-              overage: 0,
-              overageAllowedWithExhaustedQuota: false,
-              resetDate: "2027-01-01T00:00:00.000Z",
-            },
-          },
+        : pullCalls === 2
+          ? {
+              premium_interactions: {
+                entitlementRequests: 300,
+                usedRequests: 299,
+                remainingPercentage: 0.3,
+                overage: 0,
+                overageAllowedWithExhaustedQuota: false,
+                resetDate: "2027-01-01T00:00:00.000Z",
+              },
+            }
+          : {},
       now,
     );
   };
@@ -784,6 +786,45 @@ test("Copilot の単発枠 push は他枠と完全 pull TTL を保ち、履歴�
     "2026-12-09T00:01:00.000Z",
   );
 
+  // 5) 完全 pull 3回目（00:02:00）で 0 枠になった後、より古い遅着 push（00:01:30）は現在値へ復活させず履歴のみ残し、
+  //    より新しい push（00:02:30）だけを正当に現在値へ反映する。
+  t.mock.timers.tick(60_000);
+  await service.getOrRefreshProviderQuotaTelemetry("copilot", 60_000, pull);
+  assert.equal(pullCalls, 3);
+  assert.equal(service.getProviderQuotaTelemetry("copilot"), null);
+
+  service.setProviderQuotaTelemetry(
+    "copilot",
+    buildPush({
+      quotaId: "copilot_chat_requests",
+      compatibilityKey: "chat",
+      unit: "requests",
+      observedAt: "2026-12-09T00:01:30.000Z",
+      entitlement: -1,
+      consumed: 25,
+      remainingPercentage: 1,
+    }),
+  );
+  assert.equal(service.getProviderQuotaTelemetry("copilot"), null);
+
+  service.setProviderQuotaTelemetry(
+    "copilot",
+    buildPush({
+      quotaId: "copilot_chat_requests",
+      compatibilityKey: "chat",
+      unit: "requests",
+      observedAt: "2026-12-09T00:02:30.000Z",
+      entitlement: -1,
+      consumed: 30,
+      remainingPercentage: 85,
+    }),
+  );
+  assert.deepEqual(readPublicSnapshots(), [["chat", 85]]);
+  assert.equal(
+    service.getProviderQuotaTelemetry("copilot")?.updatedAt,
+    "2026-12-09T00:02:30.000Z",
+  );
+
   await service.waitForProviderQuotaRefreshes();
 
   // 履歴には各実測（遅着含む）が元時刻で記録され、互換キーあり push は共通 quota_key＋元 source_quota_id で並ぶ。
@@ -860,6 +901,20 @@ test("Copilot の単発枠 push は他枠と完全 pull TTL を保ち、履歴�
         source_quota_id: "copilot_chat_requests",
         unit: "requests",
         remaining_percentage: 80,
+      },
+      {
+        observed_at: "2026-12-09T00:01:30.000Z",
+        quota_key: "chat",
+        source_quota_id: "copilot_chat_requests",
+        unit: "requests",
+        remaining_percentage: 1,
+      },
+      {
+        observed_at: "2026-12-09T00:02:30.000Z",
+        quota_key: "chat",
+        source_quota_id: "copilot_chat_requests",
+        unit: "requests",
+        remaining_percentage: 85,
       },
     ]);
   } finally {

@@ -103,10 +103,3 @@ export function projectClaudeQuotaObservation(
     planType,
   });
 }
-
-/** プランとモデルの利用枠を投影する。利用不可と明示された場合だけ null を返し、取得可能とされた応答の不備は例外にする。 */
-export function projectClaudeQuotaTelemetry(
-  value: unknown,
-): ProviderQuotaTelemetry | null {
-  return projectClaudeQuotaObservation(value)?.telemetry ?? null;
-}

@@ -1,9 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import {
-  projectClaudeQuotaObservation,
-  projectClaudeQuotaTelemetry,
-} from "../../src-electron/providers/claude/claude-quota-telemetry.js";
+import { projectClaudeQuotaObservation } from "../../src-electron/providers/claude/claude-quota-telemetry.js";
 import { sessionOperatingPolicySuccessSchemas } from "../../src-shared/session/session-operating-policy.js";
 
 // @test-value v2
@@ -11,7 +8,7 @@ import { sessionOperatingPolicySuccessSchemas } from "../../src-shared/session/s
 // claim = "Claudeの既知利用窓とモデル窓を0..100の使用率として投影し、null resetを捏造しない"
 // oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
 // fault = "窓を落とす、使用率を逆転する、または不明resetを補完する"
-// observable = "projectClaudeQuotaTelemetryのrateLimitsとstatus"
+// observable = "projectClaudeQuotaObservationのtelemetry.rateLimitsとstatus"
 // observation_boundary = "component-behavior"
 // scope = "Claude control usage projection"
 // lifecycle = "permanent"
@@ -26,7 +23,7 @@ it("projects Claude plan and model windows without invented reset dates", () => 
     "seven_day_opus",
     "seven_day_sonnet",
   ];
-  const telemetry = projectClaudeQuotaTelemetry({
+  const telemetry = projectClaudeQuotaObservation({
     rate_limits_available: true,
     rate_limits: {
       ...Object.fromEntries(
@@ -44,7 +41,7 @@ it("projects Claude plan and model windows without invented reset dates", () => 
       ],
       extra_usage: { utilization: 50, used_credits: 12, monthly_limit: 20 },
     },
-  });
+  })?.telemetry;
   assert.equal(telemetry?.status, "ready");
   assert.deepEqual(telemetry?.snapshots, []);
   assert.deepEqual(
@@ -87,7 +84,7 @@ it("projects Claude plan and model windows without invented reset dates", () => 
 /** 利用枠が非対応なら null を返し、利用可能とされた枠で欠損・範囲外・形式不正の値があれば拒否する。 */
 it("distinguishes unsupported Claude accounts from malformed available limits", () => {
   assert.equal(
-    projectClaudeQuotaTelemetry({
+    projectClaudeQuotaObservation({
       rate_limits_available: false,
       rate_limits: null,
     }),
@@ -104,7 +101,10 @@ it("distinguishes unsupported Claude accounts from malformed available limits", 
     { model_scoped: {} },
   ]) {
     assert.throws(() =>
-      projectClaudeQuotaTelemetry({ rate_limits_available: true, rate_limits }),
+      projectClaudeQuotaObservation({
+        rate_limits_available: true,
+        rate_limits,
+      }),
     );
   }
 });
