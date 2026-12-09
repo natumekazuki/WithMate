@@ -4,6 +4,7 @@ import type {
   SessionSchedule,
   SessionScheduleRun,
 } from "../../src-shared/session/session-schedule.js";
+import { nextSessionScheduleOccurrence } from "../../src-shared/session/session-schedule-trigger.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type {
   SessionScheduleTargetDisplay,
@@ -96,6 +97,10 @@ export function ScheduleDetailDialog({
     defaultOnceLocalDateTimeInput(),
   );
   const [cronInput, setCronInput] = useState("0 * * * *");
+  const [initialEditTrigger, setInitialEditTrigger] = useState<{
+    kind: "once" | "cron";
+    value: string;
+  } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string>("");
 
@@ -127,6 +132,7 @@ export function ScheduleDetailDialog({
       setTriggerKind("once");
       setOnceInput(defaultOnceLocalDateTimeInput());
       setCronInput("0 * * * *");
+      setInitialEditTrigger(null);
     } else if (mode.kind === "edit") {
       const s = mode.schedule;
       setSelectedTargetKey(sessionTargetKey(s.target));
@@ -135,11 +141,16 @@ export function ScheduleDetailDialog({
         setTriggerKind("cron");
         setCronInput(s.trigger.expression);
         setOnceInput(defaultOnceLocalDateTimeInput());
+        setInitialEditTrigger({ kind: "cron", value: s.trigger.expression });
       } else {
+        const initialOnce = toLocalDateTimeInputValue(s.trigger.at);
         setTriggerKind("once");
-        setOnceInput(toLocalDateTimeInputValue(s.trigger.at));
+        setOnceInput(initialOnce);
         setCronInput("0 * * * *");
+        setInitialEditTrigger({ kind: "once", value: initialOnce });
       }
+    } else {
+      setInitialEditTrigger(null);
     }
   }, [
     mode.kind,
@@ -260,13 +271,38 @@ export function ScheduleDetailDialog({
       canDismiss && (mode.kind === "detail" || mode.kind === "cancel"),
   });
 
-  const triggerPreview = useMemo(
-    () =>
-      mode.kind === "new" || mode.kind === "edit"
-        ? previewScheduleTrigger(triggerKind, onceInput, cronInput)
-        : null,
-    [mode.kind, triggerKind, onceInput, cronInput],
-  );
+  const isEditTriggerUnchanged =
+    mode.kind === "edit" &&
+    initialEditTrigger !== null &&
+    triggerKind === initialEditTrigger.kind &&
+    (triggerKind === "cron"
+      ? cronInput.trim() === initialEditTrigger.value.trim()
+      : onceInput === initialEditTrigger.value);
+
+  const triggerPreview = useMemo(() => {
+    if (mode.kind !== "new" && mode.kind !== "edit") return null;
+    if (mode.kind === "edit" && isEditTriggerUnchanged) {
+      const originalTrigger = mode.schedule.trigger;
+      const next = nextSessionScheduleOccurrence(originalTrigger, new Date());
+      const nextAt = next ? next.toISOString() : null;
+      return {
+        status: "ok" as const,
+        trigger: originalTrigger,
+        nextAt,
+        scheduledAt:
+          originalTrigger.kind === "once" ? originalTrigger.at : (nextAt ?? ""),
+        isPastOnce: originalTrigger.kind === "once" && nextAt === null,
+      };
+    }
+    return previewScheduleTrigger(triggerKind, onceInput, cronInput);
+  }, [
+    mode.kind,
+    mode.kind === "edit" ? mode.schedule.trigger : null,
+    isEditTriggerUnchanged,
+    triggerKind,
+    onceInput,
+    cronInput,
+  ]);
 
   const selectedOption = useMemo(
     () =>
@@ -285,7 +321,10 @@ export function ScheduleDetailDialog({
       setActionError("Enter the prompt to run.");
       return;
     }
-    if (!triggerPreview || triggerPreview.status === "invalid") {
+    if (
+      !isEditTriggerUnchanged &&
+      (!triggerPreview || triggerPreview.status === "invalid")
+    ) {
       setActionError(
         triggerPreview?.status === "invalid"
           ? triggerPreview.message
@@ -295,6 +334,10 @@ export function ScheduleDetailDialog({
     }
 
     if (mode.kind === "new") {
+      if (!triggerPreview || triggerPreview.status !== "ok") {
+        setActionError("Enter a valid schedule trigger.");
+        return;
+      }
       const target =
         selectedOption?.target ??
         (mode.initialTarget &&
@@ -331,7 +374,9 @@ export function ScheduleDetailDialog({
         const saved = await api.executeSessionSchedule("update", {
           id: mode.schedule.id,
           expectedRevision: mode.schedule.revision,
-          trigger: triggerPreview.trigger,
+          ...(!isEditTriggerUnchanged && triggerPreview?.status === "ok"
+            ? { trigger: triggerPreview.trigger }
+            : {}),
           input: {
             ...mode.schedule.input,
             userMessage: trimmedPrompt,

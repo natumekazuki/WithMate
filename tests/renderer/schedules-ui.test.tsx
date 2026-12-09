@@ -12,6 +12,7 @@ import type {
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { SessionScheduleWindowApi } from "../../src-shared/session/session-schedule-window-contract.js";
 import { HomeSchedulesPanel } from "../../src/home/HomeSchedulesPanel.js";
+import { ScheduleDetailDialog } from "../../src/schedules/ScheduleDetailDialog.js";
 import { SessionSchedulesControl } from "../../src/chat/composer/session-schedules-control.js";
 import {
   compareSchedulesByNextRun,
@@ -388,6 +389,182 @@ test("SessionSchedulesControl opens Home Schedules with exact SessionTarget and 
       );
     });
     assert.equal(btn.disabled, true);
+  } finally {
+    await act(async () => {
+      root?.unmount();
+    });
+    cleanup();
+  }
+});
+
+/** 編集時に日時欄を変更していない（または元に戻した）場合は trigger を送らず精密な単発日時を保ち、実際に変更した場合だけ送ることを確かめる。 */
+test("ScheduleDetailDialog omits trigger on edit unless trigger input changed", async () => {
+  const { dom, cleanup } = setupDom();
+  const mainTarget: SessionTarget = {
+    kind: "main",
+    sessionId: "main-precise",
+    incarnationId: "inc-precise",
+  };
+  const preciseAt = "2027-01-15T10:00:37.125Z";
+  let currentSchedule: SessionSchedule = {
+    id: randomUUID(),
+    target: mainTarget,
+    trigger: { kind: "once", at: preciseAt },
+    input: { userMessage: "Original prompt" },
+    registrar: { kind: "user" },
+    state: "active",
+    revision: 1,
+    nextAt: preciseAt,
+    pauseReason: null,
+    createdAt: "2026-12-09T00:00:00.000Z",
+    updatedAt: "2026-12-09T00:00:00.000Z",
+    latestRun: null,
+  };
+  const updateRequests: Array<Record<string, unknown>> = [];
+  const api: SessionScheduleWindowApi = {
+    /** update 要求を記録し、渡された項目だけ反映した予約を返す。 */
+    executeSessionSchedule: (async (
+      operation: SessionScheduleOperation,
+      request: unknown,
+    ) => {
+      if (operation === "update") {
+        const payload = request as {
+          trigger?: SessionSchedule["trigger"];
+          input?: SessionSchedule["input"];
+        };
+        updateRequests.push(request as Record<string, unknown>);
+        currentSchedule = {
+          ...currentSchedule,
+          revision: currentSchedule.revision + 1,
+          trigger: payload.trigger ?? currentSchedule.trigger,
+          nextAt:
+            payload.trigger?.kind === "once"
+              ? payload.trigger.at
+              : currentSchedule.nextAt,
+          input: payload.input ?? currentSchedule.input,
+        };
+        return currentSchedule;
+      }
+      if (operation === "list_runs") {
+        return { items: [], total: 0, offset: 0, limit: 20, nextOffset: null };
+      }
+      throw new Error(`Unexpected operation: ${operation}`);
+    }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 未使用。 */
+    listSessionScheduleTargets: async () => [],
+    /** 未使用。 */
+    resolveSessionScheduleTargets: async () => [],
+    /** 未使用。 */
+    subscribeSessionSchedulesChanged: () => () => {},
+    /** 未使用。 */
+    openHomeSchedules: async () => {},
+    /** 未使用。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 未使用。 */
+    openScheduleRunConversation: async () => {},
+    /** 未使用。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+  };
+
+  /** React 制御下の input / textarea 値を更新して input イベントを発火する。 */
+  const setControlValue = async (
+    el: HTMLInputElement | HTMLTextAreaElement,
+    value: string,
+  ) => {
+    const proto =
+      el.tagName === "TEXTAREA"
+        ? dom.window.HTMLTextAreaElement.prototype
+        : dom.window.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+    assert.ok(setter);
+    await act(async () => {
+      setter.call(el, value);
+      el.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+  };
+
+  let root: Root | undefined;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(dom.window.document.getElementById("root")!);
+    /** 編集モードのダイアログを描画する。 */
+    const renderEdit = async () => {
+      await act(async () => {
+        root!.render(
+          <ScheduleDetailDialog
+            api={api}
+            mode={{ kind: "edit", schedule: currentSchedule }}
+            targetOptions={[]}
+            targetDisplayMap={new Map()}
+            targetsPending={false}
+            targetsError=""
+            onRetryTargets={() => {}}
+            onChangeMode={() => {}}
+            onMutated={() => {}}
+            onOpenRunConversation={async () => {}}
+            onClose={() => {}}
+          />,
+        );
+      });
+    };
+
+    /** 編集フォームを送信して保存処理を実行する。 */
+    const submitEdit = async () => {
+      const form = dom.window.document.querySelector<HTMLFormElement>(
+        "#schedule-editor-form",
+      );
+      assert.ok(form);
+      await act(async () => {
+        form.dispatchEvent(
+          new dom.window.Event("submit", { bubbles: true, cancelable: true }),
+        );
+      });
+    };
+
+    // 1. 日時欄を触らず本文だけ更新した場合: trigger は送らず元の秒・ミリ秒を保つ
+    await renderEdit();
+    const promptEl = dom.window.document.querySelector<HTMLTextAreaElement>(
+      "#schedule-form-prompt",
+    );
+    const onceEl = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-once",
+    );
+    assert.ok(promptEl && onceEl);
+    const initialOnceDisplay = onceEl.value;
+    assert.equal(initialOnceDisplay, toLocalDateTimeInputValue(preciseAt));
+    await setControlValue(promptEl, "Prompt updated without touching date");
+    await submitEdit();
+
+    assert.equal(updateRequests.length, 1);
+    assert.equal("trigger" in updateRequests[0]!, false);
+    assert.deepEqual(updateRequests[0]!.input, {
+      userMessage: "Prompt updated without touching date",
+    });
+    assert.deepEqual(currentSchedule.trigger, { kind: "once", at: preciseAt });
+
+    // 2. 日時欄を一度変えてから元の表示値へ戻して保存した場合も trigger を送らない
+    const alteredOnceDisplay = toLocalDateTimeInputValue(
+      "2027-01-15T10:15:00.000Z",
+    );
+    await setControlValue(onceEl, alteredOnceDisplay);
+    await setControlValue(onceEl, initialOnceDisplay);
+    await setControlValue(promptEl, "Prompt updated after restoring date");
+    await submitEdit();
+
+    assert.equal(updateRequests.length, 2);
+    assert.equal("trigger" in updateRequests[1]!, false);
+    assert.deepEqual(currentSchedule.trigger, { kind: "once", at: preciseAt });
+
+    // 3. 日時欄を実際に別の値へ変更した場合のみ変換した trigger を送る
+    await setControlValue(onceEl, alteredOnceDisplay);
+    await setControlValue(promptEl, "Prompt updated with new date");
+    await submitEdit();
+
+    assert.equal(updateRequests.length, 3);
+    assert.deepEqual(updateRequests[2]!.trigger, {
+      kind: "once",
+      at: parseLocalDateTimeInputValue(alteredOnceDisplay),
+    });
   } finally {
     await act(async () => {
       root?.unmount();
