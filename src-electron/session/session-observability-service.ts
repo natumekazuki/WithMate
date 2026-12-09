@@ -3,10 +3,19 @@ import type {
   ProviderQuotaTelemetry,
   SessionContextTelemetry,
 } from "../../src-shared/session/runtime-state.js";
+import type {
+  ProviderQuotaObservation,
+  ProviderQuotaObservationResult,
+} from "../provider-usage/provider-quota-observation.js";
 
 /** 利用枠の定期取得と、失敗後の再取得を抑える基準間隔（ミリ秒）。 */
 export const PROVIDER_QUOTA_REFRESH_INTERVAL_MS = 5 * 60 * 1000;
 const PROVIDER_QUOTA_MIN_REFRESH_INTERVAL_MS = 60 * 1000;
+
+/** 利用枠の取得処理が返す単一の成功観測結果。未対応や枠なしは null。 */
+export type ProviderQuotaRefreshCallback = (
+  signal: AbortSignal,
+) => Promise<ProviderQuotaObservationResult | null>;
 
 /** 利用枠、コンテキスト使用量、ライブ実行の変化をそれぞれ配信するための通知先。 */
 type SessionObservabilityServiceOptions = {
@@ -14,6 +23,10 @@ type SessionObservabilityServiceOptions = {
     providerId: string,
     telemetry: ProviderQuotaTelemetry | null,
   ) => void;
+  /** 実測として成功した利用枠観測だけを通知する。loading・error・unsupported・clear では呼ばれない。 */
+  onProviderQuotaObserved?: (
+    observation: ProviderQuotaObservation,
+  ) => void | Promise<void>;
   onSessionContextTelemetryChanged: (
     sessionId: string,
     telemetry: SessionContextTelemetry | null,
@@ -52,6 +65,14 @@ export class SessionObservabilityService {
   >();
   private readonly providerQuotaRetryNotBefore = new Map<string, number>();
   private readonly providerQuotaSuccessNotBefore = new Map<string, number>();
+  private readonly providerQuotaFullSnapshotUpdatedAt = new Map<
+    string,
+    number
+  >();
+  private readonly providerQuotaSnapshotUpdatedAt = new Map<
+    string,
+    Map<string, number>
+  >();
   private readonly providerQuotaTrailingTimers = new Map<
     string,
     NodeJS.Timeout
@@ -59,6 +80,7 @@ export class SessionObservabilityService {
   private readonly providerQuotaOperations = new Set<
     Promise<ProviderQuotaTelemetry | null>
   >();
+  private readonly providerQuotaObservationWrites = new Set<Promise<void>>();
   private disposed = false;
 
   /** 取得した状態を表示側へ伝える各通知先を設定する。 */
@@ -71,6 +93,8 @@ export class SessionObservabilityService {
     this.disposed = true;
     this.clearAllProviderQuotaTelemetry();
     this.providerQuotaTelemetryByProvider.clear();
+    this.providerQuotaFullSnapshotUpdatedAt.clear();
+    this.providerQuotaSnapshotUpdatedAt.clear();
     this.sessionContextTelemetryBySessionId.clear();
     this.liveSessionRuns.clear();
   }
@@ -82,13 +106,21 @@ export class SessionObservabilityService {
     return this.providerQuotaTelemetryByProvider.get(providerId) ?? null;
   }
 
-  /** 現在追跡する利用枠取得が成功か失敗かにかかわらず、すべて確定するまで待つ。 */
+  /** 現在追跡する利用枠取得と、その成功観測の永続化がすべて確定するまで待つ。 */
   public async waitForProviderQuotaRefreshes(): Promise<void> {
-    await Promise.allSettled([...this.providerQuotaOperations]);
+    while (
+      this.providerQuotaOperations.size > 0 ||
+      this.providerQuotaObservationWrites.size > 0
+    ) {
+      await Promise.allSettled([
+        ...this.providerQuotaOperations,
+        ...this.providerQuotaObservationWrites,
+      ]);
+    }
   }
 
-  /** 有効なサービスで利用枠を差し替える。null はキャッシュから削除し、どちらも変更を通知する。 */
-  public setProviderQuotaTelemetry(
+  /** キャッシュと表示向けの現在値通知だけを更新し、履歴向けの成功観測は発行しない。 */
+  private setProviderQuotaTelemetryState(
     providerId: string,
     telemetry: ProviderQuotaTelemetry | null,
   ): void {
@@ -102,12 +134,185 @@ export class SessionObservabilityService {
     this.options.onProviderQuotaTelemetryChanged(providerId, telemetry);
   }
 
+  /** ISO 時刻文字列をエポックミリ秒へ変換し、欠損・不正値は null とする。 */
+  private parseTimestampMs(value: string | null | undefined): number | null {
+    if (!value) return null;
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+
+  /** 単発枠 push の snapshot だけを既存キャッシュへ反映し、遅着による巻き戻し・別枠消失・重複を防ぐ。 */
+  private mergeProviderQuotaTelemetry(
+    providerId: string,
+    current: ProviderQuotaTelemetry | null,
+    incoming: ProviderQuotaTelemetry,
+  ): ProviderQuotaTelemetry | null {
+    const incomingUpdatedAtMs = this.parseTimestampMs(incoming.updatedAt);
+    const fullUpdatedAtMs =
+      this.providerQuotaFullSnapshotUpdatedAt.get(providerId) ?? null;
+    const existingKeyTimestamps =
+      this.providerQuotaSnapshotUpdatedAt.get(providerId);
+    const nextKeyTimestamps = new Map(existingKeyTimestamps);
+    const snapshotsByKey = new Map(
+      (current?.snapshots ?? []).map((snapshot) => [
+        snapshot.quotaKey,
+        snapshot,
+      ]),
+    );
+
+    let applied = false;
+    for (const snapshot of incoming.snapshots) {
+      const existingKeyMs = existingKeyTimestamps?.get(snapshot.quotaKey);
+      let baselineMs: number | null = fullUpdatedAtMs;
+      if (
+        existingKeyMs !== undefined &&
+        (baselineMs === null || existingKeyMs > baselineMs)
+      ) {
+        baselineMs = existingKeyMs;
+      }
+      if (
+        baselineMs !== null &&
+        (incomingUpdatedAtMs === null || incomingUpdatedAtMs < baselineMs)
+      ) {
+        continue;
+      }
+      snapshotsByKey.set(snapshot.quotaKey, snapshot);
+      if (incomingUpdatedAtMs !== null) {
+        nextKeyTimestamps.set(snapshot.quotaKey, incomingUpdatedAtMs);
+      }
+      applied = true;
+    }
+
+    if (!applied) return null;
+    this.providerQuotaSnapshotUpdatedAt.set(providerId, nextKeyTimestamps);
+
+    const currentUpdatedAtMs = this.parseTimestampMs(current?.updatedAt);
+    const updatedAt =
+      incomingUpdatedAtMs !== null &&
+      (currentUpdatedAtMs === null || incomingUpdatedAtMs >= currentUpdatedAtMs)
+        ? incoming.updatedAt
+        : (current?.updatedAt ?? incoming.updatedAt);
+
+    if (!current) {
+      return {
+        ...incoming,
+        updatedAt,
+        snapshots: [...snapshotsByKey.values()].sort((left, right) =>
+          left.quotaKey.localeCompare(right.quotaKey),
+        ),
+      };
+    }
+
+    return {
+      ...current,
+      provider: incoming.provider,
+      updatedAt,
+      snapshots: [...snapshotsByKey.values()].sort((left, right) =>
+        left.quotaKey.localeCompare(right.quotaKey),
+      ),
+    };
+  }
+
+  /** 成功した実測の現在値を反映し、有効な枠があれば履歴向けの成功観測を一度だけ通知する。 */
+  private recordObservedProviderQuota(
+    providerId: string,
+    result: ProviderQuotaObservationResult,
+  ): void {
+    if (this.disposed) return;
+    if (result.telemetryUpdateMode === "merge") {
+      if (result.telemetry) {
+        // 部分 push は対象キーだけを反映し、完全 pull の更新時刻は進めない。
+        const merged = this.mergeProviderQuotaTelemetry(
+          providerId,
+          this.getProviderQuotaTelemetry(providerId),
+          result.telemetry,
+        );
+        if (merged) {
+          this.setProviderQuotaTelemetryState(providerId, merged);
+        }
+      }
+    } else if (result.telemetry) {
+      this.setProviderQuotaTelemetryState(providerId, result.telemetry);
+      const parsedUpdatedAt = this.parseTimestampMs(
+        result.telemetry.updatedAt ?? result.telemetryObservedAt,
+      );
+      if (parsedUpdatedAt !== null) {
+        this.providerQuotaFullSnapshotUpdatedAt.set(
+          providerId,
+          parsedUpdatedAt,
+        );
+        this.providerQuotaSnapshotUpdatedAt.set(
+          providerId,
+          new Map(
+            result.telemetry.snapshots.map((snapshot) => [
+              snapshot.quotaKey,
+              parsedUpdatedAt,
+            ]),
+          ),
+        );
+      } else {
+        this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
+        this.providerQuotaSnapshotUpdatedAt.delete(providerId);
+      }
+    } else {
+      // 成功した完全取得で表示可能な枠が 0 件になった場合、現在値は空にしつつ完全取得時刻を保持して遅着 push の復活を防ぐ。
+      this.setProviderQuotaTelemetryState(providerId, null);
+      this.providerQuotaSnapshotUpdatedAt.delete(providerId);
+      const parsedObservedAt = this.parseTimestampMs(
+        result.telemetryObservedAt ?? result.observation?.observedAt,
+      );
+      if (parsedObservedAt !== null) {
+        this.providerQuotaFullSnapshotUpdatedAt.set(
+          providerId,
+          parsedObservedAt,
+        );
+      } else {
+        this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
+      }
+    }
+    const status = result.telemetry?.status;
+    if (
+      status === "loading" ||
+      status === "error" ||
+      status === "unsupported"
+    ) {
+      return;
+    }
+    const listener = this.options.onProviderQuotaObserved;
+    const observation = result.observation;
+    if (!listener || !observation || observation.entries.length === 0) return;
+    const write = Promise.resolve()
+      .then(() => listener(observation))
+      .catch(() => undefined)
+      .finally(() => {
+        this.providerQuotaObservationWrites.delete(write);
+      });
+    this.providerQuotaObservationWrites.add(write);
+  }
+
+  /** 有効なサービスで利用枠を差し替える。null はキャッシュ消去のみ行い、成功観測は現在値と履歴の両方へ流す。 */
+  public setProviderQuotaTelemetry(
+    providerId: string,
+    result: ProviderQuotaObservationResult | null,
+  ): void {
+    if (this.disposed) return;
+    if (!result) {
+      this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
+      this.providerQuotaSnapshotUpdatedAt.delete(providerId);
+      this.setProviderQuotaTelemetryState(providerId, null);
+      return;
+    }
+    this.recordObservedProviderQuota(providerId, result);
+  }
+
   /** 指定プロバイダーの取得を中断し、再試行制限・予約・定期監視・キャッシュをまとめて取り除く。 */
   public clearProviderQuotaTelemetry(providerId: string): void {
     this.providerQuotaRefreshPromises.get(providerId)?.controller.abort();
     this.providerQuotaRefreshPromises.delete(providerId);
     this.providerQuotaRetryNotBefore.delete(providerId);
     this.providerQuotaSuccessNotBefore.delete(providerId);
+    this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
+    this.providerQuotaSnapshotUpdatedAt.delete(providerId);
     clearTimeout(this.providerQuotaTrailingTimers.get(providerId));
     this.providerQuotaTrailingTimers.delete(providerId);
     clearInterval(this.providerQuotaPollingTimers.get(providerId));
@@ -118,7 +323,7 @@ export class SessionObservabilityService {
       clearTimeout(timer);
     }
     this.providerQuotaRefreshTimers.delete(providerId);
-    this.setProviderQuotaTelemetry(providerId, null);
+    this.setProviderQuotaTelemetryState(providerId, null);
   }
 
   /** 値だけでなく取得中・予約中のプロバイダーも含め、利用枠の追跡を全件消去する。 */
@@ -130,6 +335,8 @@ export class SessionObservabilityService {
       ...this.providerQuotaPollingTimers.keys(),
       ...this.providerQuotaRetryNotBefore.keys(),
       ...this.providerQuotaSuccessNotBefore.keys(),
+      ...this.providerQuotaFullSnapshotUpdatedAt.keys(),
+      ...this.providerQuotaSnapshotUpdatedAt.keys(),
       ...this.providerQuotaTrailingTimers.keys(),
     ]);
     for (const providerId of providerIds) {
@@ -137,7 +344,7 @@ export class SessionObservabilityService {
     }
   }
 
-  /** 取得時刻が欠けるか不正なら古いと見なし、時刻があれば指定の有効期間と照合する。 */
+  /** 完全な利用枠取得の時刻が欠けるか有効期間を過ぎていれば古いとみなす。単発枠 push だけでは fresh 扱いにしない。 */
   public isProviderQuotaTelemetryStale(
     providerId: string,
     staleTtlMs: number,
@@ -147,18 +354,19 @@ export class SessionObservabilityService {
       return true;
     }
 
-    const updatedAt = Date.parse(telemetry.updatedAt);
-    if (Number.isNaN(updatedAt)) {
+    const fullUpdatedAt =
+      this.providerQuotaFullSnapshotUpdatedAt.get(providerId);
+    if (fullUpdatedAt === undefined) {
       return true;
     }
 
-    return Date.now() - updatedAt >= staleTtlMs;
+    return Date.now() - fullUpdatedAt >= staleTtlMs;
   }
 
   /** 同じプロバイダーの取得を共有し、再取得間隔を守る。追跡対象では取得状態を更新し、古い試行からの結果を採用しない。 */
   public async refreshProviderQuotaTelemetry(
     providerId: string,
-    refresh: (signal: AbortSignal) => Promise<ProviderQuotaTelemetry | null>,
+    refresh: ProviderQuotaRefreshCallback,
   ): Promise<ProviderQuotaTelemetry | null> {
     if (this.disposed) return null;
     if (Date.now() < (this.providerQuotaRetryNotBefore.get(providerId) ?? 0)) {
@@ -193,26 +401,30 @@ export class SessionObservabilityService {
         controller.signal.aborted ? null : refresh(controller.signal),
       )
       .then(
-        (telemetry) => {
+        (result) => {
           if (this.providerQuotaRefreshPromises.get(providerId) !== operation)
             return null;
-          const next =
-            telemetry ??
-            (tracksStatus
-              ? {
-                  provider: providerId,
-                  updatedAt: null,
-                  snapshots: [],
-                  status: "unsupported" as const,
-                }
-              : null);
           this.providerQuotaRetryNotBefore.delete(providerId);
           if (tracksStatus)
             this.providerQuotaSuccessNotBefore.set(
               providerId,
               Date.now() + PROVIDER_QUOTA_MIN_REFRESH_INTERVAL_MS,
             );
-          this.setProviderQuotaTelemetry(providerId, next);
+          if (result) {
+            this.recordObservedProviderQuota(providerId, result);
+            return this.getProviderQuotaTelemetry(providerId);
+          }
+          const next = tracksStatus
+            ? {
+                provider: providerId,
+                updatedAt: null,
+                snapshots: [],
+                status: "unsupported" as const,
+              }
+            : null;
+          this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
+          this.providerQuotaSnapshotUpdatedAt.delete(providerId);
+          this.setProviderQuotaTelemetryState(providerId, next);
           return next;
         },
         (error: unknown) => {
@@ -224,7 +436,7 @@ export class SessionObservabilityService {
               attemptStartedAt + PROVIDER_QUOTA_REFRESH_INTERVAL_MS,
             );
             const latest = this.getProviderQuotaTelemetry(providerId);
-            this.setProviderQuotaTelemetry(providerId, {
+            this.setProviderQuotaTelemetryState(providerId, {
               ...latest,
               provider: providerId,
               updatedAt: latest?.updatedAt ?? null,
@@ -238,7 +450,7 @@ export class SessionObservabilityService {
     this.providerQuotaRefreshPromises.set(providerId, operation);
     this.providerQuotaOperations.add(operation.promise);
     if (tracksStatus)
-      this.setProviderQuotaTelemetry(providerId, {
+      this.setProviderQuotaTelemetryState(providerId, {
         ...current,
         provider: providerId,
         updatedAt: current?.updatedAt ?? null,
@@ -258,7 +470,7 @@ export class SessionObservabilityService {
   public async getOrRefreshProviderQuotaTelemetry(
     providerId: string,
     staleTtlMs: number,
-    refresh: (signal: AbortSignal) => Promise<ProviderQuotaTelemetry | null>,
+    refresh: ProviderQuotaRefreshCallback,
   ): Promise<ProviderQuotaTelemetry | null> {
     const current = this.getProviderQuotaTelemetry(providerId);
     if (
@@ -275,7 +487,7 @@ export class SessionObservabilityService {
   public scheduleProviderQuotaTelemetryRefresh(
     providerId: string,
     delaysMs: number[],
-    refresh: (signal: AbortSignal) => Promise<ProviderQuotaTelemetry | null>,
+    refresh: ProviderQuotaRefreshCallback,
   ): void {
     if (this.disposed) return;
     if (
@@ -303,7 +515,7 @@ export class SessionObservabilityService {
   /** 成功後の最短間隔が経過した時点に、一件だけ再取得を予約する。 */
   private scheduleProviderQuotaTrailingRefresh(
     providerId: string,
-    refresh: (signal: AbortSignal) => Promise<ProviderQuotaTelemetry | null>,
+    refresh: ProviderQuotaRefreshCallback,
   ): void {
     if (this.providerQuotaTrailingTimers.has(providerId)) return;
     const timer = setTimeout(
@@ -331,7 +543,7 @@ export class SessionObservabilityService {
   public startProviderQuotaPolling(
     providerId: string,
     intervalMs: number,
-    refresh: (signal: AbortSignal) => Promise<ProviderQuotaTelemetry | null>,
+    refresh: ProviderQuotaRefreshCallback,
   ): void {
     if (this.disposed || this.hasProviderQuotaPolling(providerId)) return;
     this.scheduleProviderQuotaTelemetryRefresh(providerId, [0], refresh);

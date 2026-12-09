@@ -259,6 +259,7 @@ import { createMainBootstrapDeps } from "./app/main-bootstrap-deps.js";
 import { MainInfrastructureRegistry } from "./app/main-infrastructure-registry.js";
 import { MainBootstrapService } from "./app/main-bootstrap-service.js";
 import { MainBroadcastFacade } from "./app/main-broadcast-facade.js";
+import type { ProviderQuotaObservationResult } from "./provider-usage/provider-quota-observation.js";
 import { MainObservabilityFacade } from "./app/main-observability-facade.js";
 import { MainProviderFacade } from "./app/main-provider-facade.js";
 import { ProviderModelDiscoveryService } from "./settings/provider-model-discovery-service.js";
@@ -5850,9 +5851,12 @@ function requireSessionRuntimeService(): SessionRuntimeService {
       live: {
         setLiveSessionRun,
         getLiveSessionRun,
-        /** 通常実行で受け取った利用枠情報をプロバイダーごとに更新する。 */
-        setProviderQuotaTelemetry: (telemetry) =>
-          setProviderQuotaTelemetry(telemetry.provider, telemetry),
+        /** 通常実行で受け取った利用枠の成功観測をプロバイダーごとに更新する。 */
+        setProviderQuotaTelemetry: (result) => {
+          const providerId =
+            result.telemetry?.provider ?? result.observation?.providerId;
+          if (providerId) setProviderQuotaTelemetry(providerId, result);
+        },
         /** 通常実行中に観測したコンテキスト使用量を対象 Session に反映する。 */
         setSessionContextTelemetry: (telemetry) =>
           setSessionContextTelemetry(telemetry.sessionId, telemetry),
@@ -6181,9 +6185,12 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
         setLiveSessionRun: (sessionId, state) =>
           setLiveSessionRun(sessionId, state),
         getLiveSessionRun,
-        /** Auxiliary 実行が受け取った利用枠情報をプロバイダー単位で更新する。 */
-        setProviderQuotaTelemetry: (telemetry) =>
-          setProviderQuotaTelemetry(telemetry.provider, telemetry),
+        /** Auxiliary 実行が受け取った利用枠の成功観測をプロバイダー単位で更新する。 */
+        setProviderQuotaTelemetry: (result) => {
+          const providerId =
+            result.telemetry?.provider ?? result.observation?.providerId;
+          if (providerId) setProviderQuotaTelemetry(providerId, result);
+        },
         /** Auxiliary 実行で観測したコンテキスト使用量を Session 単位で更新する。 */
         setSessionContextTelemetry: (telemetry) =>
           setSessionContextTelemetry(telemetry.sessionId, telemetry),
@@ -6478,6 +6485,37 @@ function requireSessionObservabilityService(): SessionObservabilityService {
           providerId,
           telemetry,
         );
+      },
+      /** 成功した利用枠の実測だけを現行永続世代の履歴テーブルへ記録する。 */
+      onProviderQuotaObserved: (observation) => {
+        if (!owner || mainStoreContext.activePersistentStoreOwner !== owner) {
+          return;
+        }
+        const historyStore = owner.storageWorker?.stores.providerQuotaHistory;
+        if (!historyStore) return;
+        return historyStore.recordObservation(observation).catch((error) => {
+          const errorName =
+            error instanceof Error ? error.name : "UnknownError";
+          const errorCode =
+            error &&
+            typeof error === "object" &&
+            "code" in error &&
+            typeof (error as { code?: unknown }).code === "string"
+              ? (error as { code: string }).code
+              : undefined;
+          writeAppLog({
+            level: "warn",
+            kind: "provider_quota_history.write_failed",
+            process: "main",
+            message: "Provider quota history write failed",
+            data: {
+              providerId: observation.providerId,
+              entryCount: observation.entries.length,
+              errorName,
+              ...(errorCode ? { errorCode } : {}),
+            },
+          });
+        });
       },
       /** コンテキストの更新を該当 Session のテレメトリーとして配信する。 */
       onSessionContextTelemetryChanged: (sessionId, telemetry) => {
@@ -7231,14 +7269,14 @@ function getProviderQuotaTelemetry(
   return requireMainObservabilityFacade().getProviderQuotaTelemetry(providerId);
 }
 
-/** 指定プロバイダーの最新利用枠テレメトリーを監視サービスへ反映する。 */
+/** 指定プロバイダーの最新利用枠観測を監視サービスへ反映する。 */
 function setProviderQuotaTelemetry(
   providerId: string,
-  telemetry: ProviderQuotaTelemetry | null,
+  result: ProviderQuotaObservationResult | null,
 ): void {
   requireMainObservabilityFacade().setProviderQuotaTelemetry(
     providerId,
-    telemetry,
+    result,
   );
 }
 
