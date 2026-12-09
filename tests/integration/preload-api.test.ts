@@ -1008,6 +1008,14 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
     "subscribeCoordinationChanged",
     "openCoordination",
     "subscribeOpenCoordination",
+    "executeSessionSchedule",
+    "listSessionScheduleTargets",
+    "resolveSessionScheduleTargets",
+    "subscribeSessionSchedulesChanged",
+    "openHomeSchedules",
+    "subscribeOpenHomeSchedules",
+    "openScheduleRunConversation",
+    "subscribeOpenScheduleRunConversation",
     "readSessionExecution",
     "promoteSessionToOverallCoordinator",
     "getCrewDeletionStatus",
@@ -1688,4 +1696,56 @@ test("createWithMateWindowApi は telemetry / glossary の payload も unwrap �
     },
   ]);
   assert.equal(listeners.has("withmate:session-glossary-changed"), false);
+});
+
+/** 予約管理の preload API が操作名・引数・購読・遷移確認を専用チャネルへ正しく渡すことを確かめる。 */
+test("createWithMateWindowApi は予約管理 IPC と画面遷移の購読・解除を接続する", async () => {
+  const { ipcRenderer, listeners } = createIpcRendererStub();
+  const api = createWithMateWindowApi(ipcRenderer as never);
+  const target = {
+    kind: "main" as const,
+    sessionId: "main-1",
+    incarnationId: "inc-1",
+  };
+  assert.deepEqual(await api.executeSessionSchedule("list", { target }), {
+    channel: "withmate:session-schedule:execute",
+    args: ["list", { target }],
+  });
+  assert.deepEqual(await api.listSessionScheduleTargets(), {
+    channel: "withmate:session-schedule:list-targets",
+    args: [],
+  });
+  assert.deepEqual(await api.resolveSessionScheduleTargets([target]), {
+    channel: "withmate:session-schedule:resolve-targets",
+    args: [[target]],
+  });
+  assert.deepEqual(await api.openHomeSchedules({ target }), {
+    channel: "withmate:session-schedule:open-home",
+    args: [{ target }],
+  });
+  assert.deepEqual(
+    await api.openScheduleRunConversation({ target, turnId: "12" }),
+    {
+      channel: "withmate:session-schedule:open-run-conversation",
+      args: [{ target, turnId: "12" }],
+    },
+  );
+
+  let changedCount = 0;
+  const disposeChanged = api.subscribeSessionSchedulesChanged(() => {
+    changedCount += 1;
+  });
+  listeners.get("withmate:session-schedule:changed")?.({});
+  assert.equal(changedCount, 1);
+  disposeChanged();
+  assert.equal(listeners.has("withmate:session-schedule:changed"), false);
+
+  const navigatedHome: unknown[] = [];
+  const disposeHome = api.subscribeOpenHomeSchedules((req) => {
+    navigatedHome.push(req);
+  });
+  listeners.get("withmate:session-schedule:navigate-home")?.({}, { target });
+  assert.deepEqual(navigatedHome, [{ target }]);
+  disposeHome();
+  assert.equal(listeners.has("withmate:session-schedule:navigate-home"), false);
 });

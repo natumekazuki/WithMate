@@ -103,6 +103,7 @@ import {
 } from "../chat/auxiliary-launch-state.js";
 import { AuxiliaryLaunchProviderDialog } from "../chat/AuxiliaryLaunchProviderDialog.js";
 import { SessionInstructionsControl } from "../chat/composer/session-instructions-control.js";
+import { SessionSchedulesControl } from "../chat/composer/session-schedules-control.js";
 import type { SessionInstructionsTarget } from "../../src-shared/session/session-instructions.js";
 import { useAuxiliaryCreation } from "../chat/use-auxiliary-creation.js";
 import { useAuxiliaryLaunchDialogState } from "../chat/use-auxiliary-launch-dialog-state.js";
@@ -515,6 +516,68 @@ export default function AgentSessionWindowApp() {
       setManagedNavigation(null);
       auxiliaryWorkspace.selectSession(payload.auxiliarySessionId);
     });
+  }, [auxiliaryWorkspace.selectSession, selectedId, withmateApi]);
+  const [scheduleRunJump, setScheduleRunJump] = useState<{
+    column: "main" | "auxiliary";
+    sessionId: string;
+    seq: number;
+    token: number;
+  } | null>(null);
+  const scheduleRunJumpSeqRef = useRef(0);
+  useEffect(() => {
+    if (!withmateApi?.subscribeOpenScheduleRunConversation || !selectedId) {
+      return;
+    }
+    let active = true;
+    const unsubscribe = withmateApi.subscribeOpenScheduleRunConversation(
+      (request) => {
+        const ownerId =
+          request.target.kind === "main"
+            ? request.target.sessionId
+            : request.target.mainSessionId;
+        if (ownerId !== selectedId) {
+          return;
+        }
+        setManagedNavigation(null);
+        if (request.target.kind === "auxiliary") {
+          auxiliaryWorkspace.selectSession(request.target.sessionId);
+        }
+        if (!request.turnId) {
+          return;
+        }
+        const token = ++scheduleRunJumpSeqRef.current;
+        void withmateApi
+          .readSessionExecution(selectedId, "get_execution", {
+            target: request.target,
+            turnId: request.turnId,
+          })
+          .then((result) => {
+            if (
+              !active ||
+              scheduleRunJumpSeqRef.current !== token ||
+              !result.ok
+            ) {
+              return;
+            }
+            const seq = result.assistantMessageSeq ?? result.userMessageSeq;
+            if (seq === null) return;
+            setScheduleRunJump({
+              column:
+                request.target.kind === "auxiliary" ? "auxiliary" : "main",
+              sessionId: request.target.sessionId,
+              seq,
+              token,
+            });
+          })
+          .catch(() => {
+            // 履歴読取に失敗しても対象会話自体は表示したままにする。
+          });
+      },
+    );
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [auxiliaryWorkspace.selectSession, selectedId, withmateApi]);
   const activeAuxiliarySession =
     auxiliaryWorkspace.target === "auxiliary"
@@ -4008,6 +4071,17 @@ export default function AgentSessionWindowApp() {
                       }
                     />
                   ) : null,
+                sessionSchedulesControl:
+                  withmateApi &&
+                  instructionTarget &&
+                  selectedSession.sessionKind !== "character-authoring" ? (
+                    <SessionSchedulesControl
+                      key={JSON.stringify([instructionTarget, !!managedChild])}
+                      api={withmateApi}
+                      target={instructionTarget}
+                      disabled={!!managedChild}
+                    />
+                  ) : null,
                 replyUnavailableReason:
                   selectedReply && !selectedReply.reference
                     ? (selectedReply.error ?? "Loading the reply target.")
@@ -4054,6 +4128,7 @@ export default function AgentSessionWindowApp() {
               }}
               concurrentChats={concurrentChats}
               conversationAttention={conversationAttention}
+              scheduleRunJump={scheduleRunJump}
               providerQuota={
                 isAuxiliaryTargetUnavailable ? null : (
                   <ProviderQuota

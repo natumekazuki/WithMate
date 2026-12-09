@@ -21,12 +21,17 @@
   --teal-soft: rgba(111, 184, 199, 0.14);
   --shadow: 0 24px 48px rgba(0, 0, 0, 0.34);
   background:
-    radial-gradient(circle at top left, rgba(111, 140, 255, 0.12), transparent 28%),
+    radial-gradient(
+      circle at top left,
+      rgba(111, 140, 255, 0.12),
+      transparent 28%
+    ),
     linear-gradient(180deg, #0f131a 0%, #151a22 100%);
 }
 
 .session-page,
 .session-instructions-modal,
+.schedule-dialog-modal,
 .message-image-lightbox,
 .message-copy-toast {
   --surface: rgba(25, 29, 38, 0.94);
@@ -47,7 +52,11 @@
   padding: 4px 12px;
   color: var(--ink);
   background:
-    radial-gradient(circle at top left, rgba(111, 140, 255, 0.12), transparent 28%),
+    radial-gradient(
+      circle at top left,
+      rgba(111, 140, 255, 0.12),
+      transparent 28%
+    ),
     linear-gradient(180deg, #0f131a 0%, #151a22 100%);
 }
 
@@ -58,7 +67,11 @@
 .character-editor-page {
   --scrollbar-track: color-mix(in srgb, var(--surface-deep) 88%, transparent);
   --scrollbar-thumb: color-mix(in srgb, var(--muted) 68%, transparent);
-  --scrollbar-thumb-hover: color-mix(in srgb, var(--character-sub) 52%, var(--muted) 48%);
+  --scrollbar-thumb-hover: color-mix(
+    in srgb,
+    var(--character-sub) 52%,
+    var(--muted) 48%
+  );
 }
 
 .session-header-dock-slot,
@@ -82,7 +95,10 @@
   --session-dock-motion-easing: cubic-bezier(0.333333, 1, 0.666667, 1);
   --session-dock-splitter-size: 20px;
   --session-header-dock-row-height: 0px;
-  --session-action-dock-row-height: var(--session-action-dock-compact-height, 48px);
+  --session-action-dock-row-height: var(
+    --session-action-dock-compact-height,
+    48px
+  );
   --session-central-min-height: 160px;
   --session-left-pane-track-width: 0px;
   --session-right-pane-track-width: 0px;
@@ -93,7 +109,8 @@
     minmax(0, 1fr)
     var(--session-dock-splitter-size)
     var(--session-action-dock-row-height);
-  transition: grid-template-rows var(--session-dock-motion-duration) var(--session-dock-motion-easing);
+  transition: grid-template-rows var(--session-dock-motion-duration)
+    var(--session-dock-motion-easing);
 }
 
 .session-selection-action-overlay {
@@ -182,10 +199,8 @@
     min(
       var(--session-action-dock-height, 296px),
       calc(
-        100%
-        - var(--session-header-dock-row-height)
-        - var(--session-dock-splitter-size)
-        - var(--session-dock-splitter-size)
+        100% - var(--session-header-dock-row-height) -
+          var(--session-dock-splitter-size) - var(--session-dock-splitter-size)
       )
     )
   );
@@ -197,8 +212,10 @@
   transform: translateY(0);
   visibility: visible;
   transition:
-    opacity var(--session-dock-motion-duration) var(--session-dock-motion-easing),
-    transform var(--session-dock-motion-duration) var(--session-dock-motion-easing),
+    opacity var(--session-dock-motion-duration)
+      var(--session-dock-motion-easing),
+    transform var(--session-dock-motion-duration)
+      var(--session-dock-motion-easing),
     visibility 0s linear 0s;
 }
 
@@ -220,7 +237,8 @@
 }
 
 .session-chat-layout:has(> .session-dock-splitter.edge-bottom.is-active),
-.session-chat-layout:has(> .session-dock-splitter.edge-bottom.is-active) .session-action-dock-content {
+.session-chat-layout:has(> .session-dock-splitter.edge-bottom.is-active)
+  .session-action-dock-content {
   transition-duration: 0ms;
 }
 
@@ -243,7 +261,8 @@
   overflow: clip;
 }
 
-.session-action-dock:has(.session-action-dock-terminal-content) .session-action-dock-content {
+.session-action-dock:has(.session-action-dock-terminal-content)
+  .session-action-dock-content {
   transition: none;
 }
 
@@ -254,7 +273,9 @@
   align-content: normal;
 }
 
-.session-chat-layout.is-action-dock-transitioning .session-action-dock-slot.is-expanded .composer {
+.session-chat-layout.is-action-dock-transitioning
+  .session-action-dock-slot.is-expanded
+  .composer {
   overflow-y: hidden;
 }
 
@@ -262,9 +283,9 @@
   flex: 0 0 auto;
 }
 
-.session-action-dock-slot.is-expanded .composer > :is(
-  .composer-path-match-list
-) {
+.session-action-dock-slot.is-expanded
+  .composer
+  > :is(.composer-path-match-list) {
   flex-shrink: 0;
   min-height: 0;
   overflow-y: auto;
@@ -582,7 +603,11 @@
 
 .session-header-more > summary:hover,
 .session-header-more[open] > summary {
-  border-color: color-mix(in srgb, var(--character-sub) 36%, rgba(203, 213, 225, 0.16));
+  border-color: color-mix(
+    in srgb,
+    var(--character-sub) 36%,
+    rgba(203, 213, 225, 0.16)
+  );
   background: rgba(255, 255, 255, 0.08);
 }
 

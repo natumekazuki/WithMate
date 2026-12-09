@@ -8,6 +8,7 @@
 @import "./ui/error-details.css";
 @import "./home/home.css";
 @import "./home/home-local-pr.css";
+@import "./home/home-schedules.css";
 @import "./coordination/coordination.css";
 @import "./settings/settings.css";
 @import "./chat/session-shell.css";

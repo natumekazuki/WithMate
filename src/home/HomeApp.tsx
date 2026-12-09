@@ -104,6 +104,7 @@ import {
 } from "./home-launch-actions.js";
 
 import { homeRightPaneLabels, type HomeRightPaneView } from "./HomeHeader.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
 
 /** 表示モードに応じて Home、Monitor、設定に必要な購読と操作を各画面へ接続する。 */
 export default function HomeApp() {
@@ -158,6 +159,19 @@ export default function HomeApp() {
   );
   const [rightPaneView, setRightPaneView] =
     useState<HomeRightPaneView>("monitor");
+  const [scheduleTargetFilter, setScheduleTargetFilter] =
+    useState<SessionTarget | null>(null);
+  const [revealRightPaneToken, setRevealRightPaneToken] = useState(0);
+  useEffect(() => {
+    if (isSettingsWindowMode || isMonitorWindowMode) return;
+    const api = getWithMateApi();
+    if (!api?.subscribeOpenHomeSchedules) return;
+    return api.subscribeOpenHomeSchedules((request) => {
+      setScheduleTargetFilter(request.target ?? null);
+      setRightPaneView("schedules");
+      setRevealRightPaneToken((current) => current + 1);
+    });
+  }, [isMonitorWindowMode, isSettingsWindowMode]);
   const {
     settingsFeedback,
     storageMaintenanceFeedback,
@@ -1169,6 +1183,7 @@ export default function HomeApp() {
         canCreateSession: canUsePrimaryFeatures,
         providerQuota: <ProviderQuotaOverview api={getWithMateApi()} />,
         rightPaneView,
+        scheduleTargetFilter,
         approvalMonitorEntries,
         runningMonitorEntries,
         nonRunningMonitorEntries,
@@ -1206,6 +1221,7 @@ export default function HomeApp() {
           onEditCharacter: (characterId) =>
             void openCharacterEditorWindow(characterId),
           onOpenSession: openMonitorSession,
+          onChangeScheduleTargetFilter: setScheduleTargetFilter,
           onShowSessionMonitorContextMenu: showSessionMonitorContextMenu,
         },
         sessionWindowRestoreIds: pendingSessionWindowRestoreIds,
@@ -1266,6 +1282,7 @@ export default function HomeApp() {
       recentSessionsPanel={recentSessionsPanel}
       rightPane={rightPane}
       launchDialog={launchDialog}
+      revealRightPaneToken={revealRightPaneToken}
     />
   );
 }

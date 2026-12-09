@@ -192,6 +192,12 @@ export type ChatWindowProps = Omit<
     ): void;
   };
   conversationAttention?: ConversationAttention;
+  scheduleRunJump?: {
+    column: "main" | "auxiliary";
+    sessionId: string;
+    seq: number;
+    token: number;
+  } | null;
 };
 
 /** Main と Auxiliary の表示・操作対象・幅を個別に扱うための併設チャット入力。 */
@@ -683,6 +689,7 @@ export function ChatWindow({
   managedSubagents,
   renderRightPane,
   conversationAttention,
+  scheduleRunJump,
   ...screenProps
 }: ChatWindowProps) {
   const isConversationVisible = !screenProps.mainContent;
@@ -887,6 +894,38 @@ export function ChatWindow({
   }, [
     replyJumpRevision,
     replyScope,
+    mainThreads.selectedId,
+    mainColumnControlsRef.current,
+    auxiliaryColumnControlsRef.current,
+  ]);
+  const handledScheduleRunJumpTokenRef = useRef<number>(0);
+  useEffect(() => {
+    if (
+      !scheduleRunJump ||
+      handledScheduleRunJumpTokenRef.current === scheduleRunJump.token
+    ) {
+      return;
+    }
+    if (scheduleRunJump.column === "main" && mainThreads.selectedId !== "") {
+      mainThreads.select("");
+      return;
+    }
+    const controls =
+      scheduleRunJump.column === "main"
+        ? mainColumnControlsRef.current
+        : auxiliaryColumnControlsRef.current;
+    if (!controls || controls.sessionId !== scheduleRunJump.sessionId) {
+      return;
+    }
+    const targetToken = scheduleRunJump.token;
+    handledScheduleRunJumpTokenRef.current = targetToken;
+    controls.onJumpToReply(
+      scheduleRunJump.seq,
+      undefined,
+      () => handledScheduleRunJumpTokenRef.current === targetToken,
+    );
+  }, [
+    scheduleRunJump,
     mainThreads.selectedId,
     mainColumnControlsRef.current,
     auxiliaryColumnControlsRef.current,

@@ -115,6 +115,7 @@ export type SessionComposerExpandedProps = {
   recoveryActions?: ReactNode;
   dockModeSwitch?: ReactNode;
   sessionInstructionsControl?: ReactNode;
+  sessionSchedulesControl?: ReactNode;
   providerQuota?: ReactNode;
   attentionControl?: ReactNode;
   composerBlocked: boolean;
@@ -228,6 +229,7 @@ export function SessionComposerExpanded({
   recoveryActions = null,
   dockModeSwitch = null,
   sessionInstructionsControl,
+  sessionSchedulesControl,
   providerQuota = null,
   attentionControl = null,
   composerBlocked,
@@ -991,6 +993,7 @@ export function SessionComposerExpanded({
             />
           ) : null}
           {sessionInstructionsControl}
+          {sessionSchedulesControl}
         </div>
 
         <span

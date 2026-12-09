@@ -9,6 +9,7 @@ import { renderHomePlusIcon, renderHomeSearchIcon } from "./home-icons.js";
 export const homeRightPaneLabels = {
   monitor: "Monitor",
   crew: "Crew",
+  schedules: "Schedules",
   characters: "Characters",
   previews: "Previews",
   localPr: "Pull Requests",
