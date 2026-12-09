@@ -406,17 +406,19 @@ export class SessionScheduleStorage {
     });
   }
 
-  /** 次に予約を評価すべき時刻。発火予定と再試行予定の早い方を返す。 */
-  nextWakeAt(): string | null {
+  /** 次に予約を評価すべき時刻。after を指定した場合は、その時刻より後の発火予定と再試行予定の早い方を返す。 */
+  nextWakeAt(after?: string): string | null {
+    const boundary = after ?? null;
     const row = this.db
       .prepare(
         `SELECT min(at) AS at FROM (
-          SELECT next_at AS at FROM session_schedules_v9 WHERE state = 'active' AND next_at IS NOT NULL
+          SELECT next_at AS at FROM session_schedules_v9
+          WHERE state = 'active' AND next_at IS NOT NULL AND (? IS NULL OR next_at > ?)
           UNION ALL
           SELECT r.retry_at FROM session_schedule_runs_v9 r JOIN session_schedules_v9 s ON s.id = r.schedule_id
-          WHERE r.retry_at IS NOT NULL AND s.state = 'active')`,
+          WHERE r.retry_at IS NOT NULL AND s.state = 'active' AND (? IS NULL OR r.retry_at > ?))`,
       )
-      .get() as { at: string | null };
+      .get(boundary, boundary, boundary, boundary) as { at: string | null };
     return row.at;
   }
 
