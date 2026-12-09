@@ -139,6 +139,74 @@ it("Session指示の再実行はGUI操作と元送信者を分ける", () => {
 });
 
 // @test-value v2
+// kind = "regression"
+// claim = "予約発火の失敗TurnをGUIから手動再送するとき、未編集本文はRetried Scheduled Inputとして扱い、再送操作のGUIユーザーと元の予約登録主体・回を区別する"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
+// fault = "未編集の予約本文をRetried User Inputと誤記する、元の予約ID・回・登録主体を落とす、編集済み再送のGUI編集表記を壊す"
+// observable = "composeProviderInputの来歴行と末尾見出し"
+// observation_boundary = "public-boundary"
+// scope = "予約由来失敗Turnの手動再送来歴"
+// lifecycle = "permanent"
+// @end-test-value
+/** 予約由来の失敗 Turn を GUI から再送したとき、未編集は予約本文のまま区別し編集時は既存の GUI 編集来歴を保つ。 */
+it("予約発火の手動再送はGUI操作と予約本文・元登録主体を区別する", () => {
+  const target = {
+    targetSessionId: "recipient",
+    targetIncarnationId: "recipient-inc",
+  };
+  const provenance: NonNullable<RunSessionTurnInput["inputProvenance"]> = {
+    origin: { kind: "gui", operation: "send", ...target },
+    originalChanged: false,
+    retrySource: {
+      receiptId: "sched-receipt-1",
+      turnId: "44",
+      changedSinceAcceptance: false,
+      origin: {
+        kind: "schedule",
+        operation: "send",
+        ...target,
+        schedule: {
+          id: "sched-1",
+          occurrenceAt: "2030-06-01T10:00:00.000Z",
+          attempt: 1,
+          registrar: {
+            kind: "main",
+            sessionId: "recipient",
+            incarnationId: "recipient-inc",
+            turnId: "9",
+          },
+        },
+      },
+    },
+  };
+  const exact = composeProviderInput("予約本文", provenance);
+  const edited = composeProviderInput("GUI編集本文", {
+    ...provenance,
+    originalChanged: true,
+  });
+  for (const text of [exact, edited]) {
+    assert.match(text, /Retry requested by: GUI user/);
+    assert.match(text, /Original sender: WithMate Schedule/);
+    assert.match(text, /Original schedule: "sched-1"/);
+    assert.match(
+      text,
+      /Original occurrence \(UTC\): "2030-06-01T10:00:00\.000Z"/,
+    );
+    assert.match(text, /Original attempt: 1/);
+    assert.match(
+      text,
+      /Original registered by: Session "recipient" \/ Incarnation "recipient-inc" \/ Kind "main" \/ Turn "9"/,
+    );
+  }
+  assert.match(exact, /# Retried Scheduled Input\n\n予約本文$/);
+  assert.doesNotMatch(exact, /# Retried User Input/);
+  assert.doesNotMatch(exact, /Starting input edited by/);
+  assert.match(edited, /Starting input edited by: GUI user/);
+  assert.match(edited, /# User Input\n\nGUI編集本文$/);
+  assert.doesNotMatch(edited, /# Retried Scheduled Input/);
+});
+
+// @test-value v2
 // kind = "contract"
 // claim = "4Providerの新規/継続入力は同じ人格・Role・現在日時・元依頼をsystem/inputの所定境界へ渡す"
 // oracle = { type = "contract", ref = "docs/design/prompt-composition.md" }

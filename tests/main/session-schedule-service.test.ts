@@ -1,11 +1,22 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
+import {
+  assertCapturedComposerAttachmentsAvailable,
+  resolveComposerAttachmentsForDelivery,
+  type ComposerAttachmentFsOps,
+} from "../../src-electron/files/composer-attachments.js";
+import { physicalFs } from "../../src-electron/files/physical-fs.js";
+import {
+  WorkspaceDirectoryValidationError,
+  WorkspaceDirectoryValidationService,
+} from "../../src-electron/files/workspace-directory-validation-service.js";
+import { resolveWorkspaceDirectoryValidationMessage } from "../../src-shared/window/workspace-directory-validation.js";
 import {
   RuntimeTurnInactiveError,
   runWithRuntimeTurnAdmission,
@@ -94,8 +105,19 @@ async function fixture(t: TestContext, start: string) {
     ...DEFAULT_PROVIDER_APP_SETTINGS,
     enabled: true,
   };
+  settings.codingProviderSettings.claude = {
+    ...DEFAULT_PROVIDER_APP_SETTINGS,
+    enabled: true,
+  };
   let now = Date.parse(start);
   let providerUnavailableError: Error | null = null;
+  let onValidateProvider: ((provider: string) => void | Promise<void>) | null =
+    null;
+  let workspaceValidator = new WorkspaceDirectoryValidationService();
+  let attachmentFsOps: ComposerAttachmentFsOps = physicalFs;
+  let initialAttachmentResolutions = 0;
+  let retryAttachmentValidations = 0;
+  let activeTimer: { delayMs: number; callback: () => void } | null = null;
   const dispatched: SessionTurnQueueReceipt[] = [];
   const errors: unknown[] = [];
   const notificationErrors: unknown[] = [];
@@ -151,15 +173,26 @@ async function fixture(t: TestContext, start: string) {
     },
     /** テスト内で切り替えるアプリ設定の現在値を返す。 */
     getAppSettings: async () => settings,
-    /** テスト用のワークスペース検証を通す。 */
-    validateWorkspace: async () => {},
+    /** 本番と同じ WorkspaceDirectoryValidationService で作業ディレクトリを検証する。 */
+    validateWorkspace: async (session) => {
+      const validation = await workspaceValidator.validate(
+        session.workspacePath,
+      );
+      if (!validation.valid) {
+        throw new WorkspaceDirectoryValidationError(
+          validation.reason,
+          `Workspace is unavailable. ${resolveWorkspaceDirectoryValidationMessage(validation)}`,
+        );
+      }
+    },
     /** 一時的なカタログ障害を注入できる Provider カタログ検証。 */
-    validateProvider: async () => {
+    validateProvider: async (session) => {
+      await onValidateProvider?.(session.provider);
       if (providerUnavailableError) throw providerUnavailableError;
       return {
         provider: {
-          id: "codex",
-          label: "Codex",
+          id: session.provider,
+          label: session.provider,
           defaultModelId: "deep",
           defaultReasoningEffort: "high",
           models: [{ id: "deep", label: "Deep", reasoningEfforts: ["high"] }],
@@ -168,6 +201,24 @@ async function fixture(t: TestContext, start: string) {
     },
     /** 添付エラーのない送信プレビューを返す。 */
     preview: async () => ({ errors: [], attachments: [] }),
+    /** 予約初回発火の添付参照を本番と同じ境界で解決する。 */
+    resolveScheduledAttachments: async (session, userMessage) => {
+      initialAttachmentResolutions += 1;
+      return resolveComposerAttachmentsForDelivery(
+        session,
+        userMessage,
+        attachmentFsOps,
+      );
+    },
+    /** 予約自動再試行の添付参照を本番の手動再送と同じ境界で再検証する。 */
+    validateRetryAttachments: async (session, attachments) => {
+      retryAttachmentValidations += 1;
+      await assertCapturedComposerAttachmentsAvailable(
+        session,
+        attachments,
+        attachmentFsOps,
+      );
+    },
     store: bundle.stores.queue,
     service: queue,
   });
@@ -175,10 +226,21 @@ async function fixture(t: TestContext, start: string) {
     store: bundle.stores.schedule,
     /** テストで進めた仮想時刻を現在時刻として返す。 */
     now: () => new Date(now),
+    /** 実タイマーを動かさず、設定された待ち時間とコールバックを記録して任意に発火させる。 */
+    setTimer: (callback, delayMs) => {
+      const entry = { delayMs, callback };
+      activeTimer = entry;
+      return () => {
+        if (activeTimer === entry) activeTimer = null;
+      };
+    },
     /** 予約一回分の入力を本番と同じ受付前検証へ渡す。 */
     prepare: (run, requestId) =>
       facade.prepareScheduledDelivery(run.target, requestId, {
         userMessage: run.userMessage,
+        ...(run.attachments !== undefined
+          ? { attachments: run.attachments }
+          : {}),
         ...(run.executionOptions
           ? { executionOptions: run.executionOptions }
           : {}),
@@ -211,6 +273,8 @@ async function fixture(t: TestContext, start: string) {
     errors,
     notificationErrors,
     events,
+    /** 現在設定されている再評価タイマーの待ち時間と発火口を返す。 */
+    getActiveTimer: () => activeTimer,
     /** 予約サービスが参照する現在時刻を移す。 */
     setNow: (iso: string) => {
       now = Date.parse(iso);
@@ -223,9 +287,194 @@ async function fixture(t: TestContext, start: string) {
     setProviderUnavailable: (error: Error | null) => {
       providerUnavailableError = error;
     },
+    /** Provider ごとのカタログ検証時フックを設定する。 */
+    setValidateProviderHook: (
+      hook: ((provider: string) => void | Promise<void>) | null,
+    ) => {
+      onValidateProvider = hook;
+    },
+    /** Workspace 検証サービスを差し替える。 */
+    setWorkspaceValidator: (next: WorkspaceDirectoryValidationService) => {
+      workspaceValidator = next;
+    },
+    /** 添付検証が使うファイルシステム操作を差し替える。 */
+    setAttachmentFsOps: (next: ComposerAttachmentFsOps) => {
+      attachmentFsOps = next;
+    },
+    /** 初回添付解決と再試行添付再検証の呼出回数を返す。 */
+    getAttachmentCheckCounts: () => ({
+      initial: initialAttachmentResolutions,
+      retry: retryAttachmentValidations,
+    }),
     /** 期限の評価と、受け付けた通常 Turn の確定まで待つ。 */
     evaluate: async () => {
       await schedules.wake();
+      await queue.waitForPending();
+    },
+    /** 本番と同じ appendRunningTurnStart → append*Terminal → 通常 queue.settle の順で 1 Turn を確定させる。 */
+    runRealTerminal: async (
+      receipt: SessionTurnQueueReceipt,
+      onStarted: (input: {
+        turnId: string;
+        userMessageSeq: number;
+      }) => Promise<void>,
+      options: {
+        phase: "completed" | "failed" | "canceled";
+        completedAt: string;
+        reason?: string;
+        beforeTerminal?: () => Promise<void>;
+      },
+    ) => {
+      const aux = await bundle.stores.auxiliary.getAuxiliarySession(
+        receipt.sessionId,
+      );
+      const userText =
+        receipt.dispatched?.request.userMessage ??
+        receipt.captured.request.userMessage;
+      const execOptions =
+        receipt.dispatched?.request.executionOptions ??
+        receipt.captured.request.executionOptions;
+      const turnSeed = {
+        createdAt: options.completedAt,
+        phase: "running" as const,
+        provider: receipt.captured.provider,
+        model: execOptions.model,
+        reasoningEffort: execOptions.reasoningEffort,
+        approvalMode: execOptions.approvalMode,
+        sandboxMode: execOptions.codexSandboxMode,
+        providerSandboxMode: execOptions.providerSandboxMode,
+        threadId: "",
+        errorMessage: "",
+      };
+      if (aux) {
+        const expectedMessageCount = aux.messages.length;
+        const started =
+          await bundle.stores.auxiliary.appendAuxiliaryRunningTurnStart({
+            auxiliarySessionId: aux.id,
+            parentSessionId: aux.parentSessionId,
+            createdAt: aux.createdAt,
+            expectedMessageCount,
+            updatedAt: options.completedAt,
+            userMessage: { role: "user", text: userText },
+            queuedTurn: {
+              queueId: receipt.id,
+              turn: {
+                ...turnSeed,
+                sessionId: aux.id,
+                userMessageSeq: expectedMessageCount,
+              },
+            },
+          });
+        assert.ok(started?.queuedTurn, "Expected Auxiliary queued turn start.");
+        await onStarted({
+          turnId: String(started.queuedTurn.id),
+          userMessageSeq: expectedMessageCount,
+        });
+        await options.beforeTerminal?.();
+        const committed = await bundle.stores.auxiliary.appendAuxiliaryTerminal(
+          {
+            auxiliarySessionId: aux.id,
+            parentSessionId: aux.parentSessionId,
+            createdAt: aux.createdAt,
+            expectedMessageCount: expectedMessageCount + 1,
+            updatedAt: options.completedAt,
+            assistantMessage:
+              options.phase === "failed"
+                ? {
+                    role: "assistant",
+                    text: "",
+                    runFailure: options.reason ?? "Provider error",
+                  }
+                : {
+                    role: "assistant",
+                    text: options.phase === "completed" ? "done" : "canceled",
+                  },
+            runState: options.phase === "failed" ? "error" : "idle",
+            threadId: "thread-aux",
+            preview: options.phase === "completed" ? "done" : "",
+            terminalCommit: {
+              turnId: started.queuedTurn.id,
+              sessionId: aux.id,
+              phase: options.phase,
+              assistantMessageSeq: expectedMessageCount + 1,
+              threadId: "thread-aux",
+              errorMessage: options.reason ?? "",
+              completedAt: options.completedAt,
+            },
+          },
+        );
+        assert.ok(committed, "Expected Auxiliary terminal commit.");
+      } else {
+        const current = await bundle.stores.session.getSession(
+          receipt.sessionId,
+        );
+        assert.ok(current, "Expected Main session for real terminal commit.");
+        const expectedMessageCount = current.messages.length;
+        const started = await bundle.stores.session.appendRunningTurnStart({
+          sessionId: current.id,
+          incarnationId: getSessionIncarnationId(current),
+          expectedMessageCount,
+          updatedAt: options.completedAt,
+          userMessage: { role: "user", text: userText },
+          queuedTurn: {
+            queueId: receipt.id,
+            turn: {
+              ...turnSeed,
+              sessionId: current.id,
+              userMessageSeq: expectedMessageCount,
+            },
+          },
+        });
+        assert.ok(started.queuedTurn, "Expected Main queued turn start.");
+        await onStarted({
+          turnId: String(started.queuedTurn.id),
+          userMessageSeq: expectedMessageCount,
+        });
+        await options.beforeTerminal?.();
+        await bundle.stores.session.appendSessionTerminal({
+          sessionId: current.id,
+          incarnationId: getSessionIncarnationId(current),
+          expectedMessageCount: expectedMessageCount + 1,
+          assistantMessage:
+            options.phase === "failed"
+              ? {
+                  role: "assistant",
+                  text: "",
+                  runFailure: options.reason ?? "Provider error",
+                }
+              : {
+                  role: "assistant",
+                  text: options.phase === "completed" ? "done" : "canceled",
+                },
+          metadata: {
+            status: "idle",
+            runState: options.phase === "failed" ? "error" : "idle",
+            threadId: "thread-main",
+            updatedAt: options.completedAt,
+          },
+          terminalCommit: {
+            turnId: started.queuedTurn.id,
+            sessionId: current.id,
+            phase: options.phase,
+            assistantMessageSeq: expectedMessageCount + 1,
+            threadId: "thread-main",
+            errorMessage: options.reason ?? "",
+            completedAt: options.completedAt,
+          },
+        });
+      }
+      return {
+        state: options.phase,
+        ...(options.reason ? { reason: options.reason } : {}),
+      };
+    },
+    /** 現在張られているタイマーを一回発火させ、次のタイマー再設定とキュー確定まで待つ。 */
+    fireActiveTimer: async () => {
+      const timer = activeTimer;
+      assert.ok(timer, "Expected an armed schedule timer.");
+      activeTimer = null;
+      timer.callback();
+      await waitFor(() => activeTimer !== null);
       await queue.waitForPending();
     },
   };
@@ -398,13 +647,21 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
     }),
   );
 
-  // 確定失敗 → 5分後に attempt 2 → 確定失敗 → 15分後に attempt 3 → 確定失敗で上限到達。
-  f.setDispatch(async (_receipt, onStarted) => {
-    await onStarted({
-      turnId: String(200 + f.dispatched.length),
-      userMessageSeq: f.dispatched.length,
+  // Main 本番の appendSessionTerminal(failed) → 通常 settle() を通し、
+  // 実際の completedAt 基準で 5分→15分 の最大2回まで再試行され、2度目の settle で時刻が上書きされないことを確かめる。
+  const mainFailCompletedAt = [
+    plusMs(65_000),
+    plusMs(65_000 + 5 * 60_000 + 2_000),
+    plusMs(65_000 + 20 * 60_000 + 4_000),
+  ];
+  let mainFailIndex = 0;
+  f.setDispatch(async (receipt, onStarted) => {
+    const completedAt = mainFailCompletedAt[mainFailIndex++] ?? plusMs(65_000);
+    return f.runRealTerminal(receipt, onStarted, {
+      phase: "failed",
+      completedAt,
+      reason: "Provider error",
     });
-    return { state: "failed", reason: "Provider error" };
   });
   f.setNow(onceAt);
   await f.evaluate();
@@ -412,24 +669,34 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
     await f.schedules.execute(user, "get", { id: retryTarget.id }),
   );
   assert.equal(afterAttempt1.latestRun?.status, "failed");
-  assert.ok(afterAttempt1.latestRun?.retryAt);
+  assert.equal(
+    afterAttempt1.latestRun?.retryAt,
+    new Date(Date.parse(mainFailCompletedAt[0]!) + 5 * 60_000).toISOString(),
+  );
 
   f.setNow(
-    new Date(Date.parse(afterAttempt1.latestRun.retryAt) + 1000).toISOString(),
+    new Date(
+      Date.parse(afterAttempt1.latestRun!.retryAt!) + 1000,
+    ).toISOString(),
   );
   await f.evaluate();
   const afterAttempt2 = schedule(
     await f.schedules.execute(user, "get", { id: retryTarget.id }),
   );
   assert.equal(afterAttempt2.latestRun?.attempt, 2);
-  assert.ok(afterAttempt2.latestRun?.retryAt);
+  assert.equal(
+    afterAttempt2.latestRun?.retryAt,
+    new Date(Date.parse(mainFailCompletedAt[1]!) + 15 * 60_000).toISOString(),
+  );
   assert.equal(
     f.dispatched[1]!.dispatched?.origin?.schedule?.previousReceiptId,
-    afterAttempt1.latestRun.receiptId,
+    afterAttempt1.latestRun!.receiptId,
   );
 
   f.setNow(
-    new Date(Date.parse(afterAttempt2.latestRun.retryAt) + 1000).toISOString(),
+    new Date(
+      Date.parse(afterAttempt2.latestRun!.retryAt!) + 1000,
+    ).toISOString(),
   );
   await f.evaluate();
   const afterAttempt3 = schedule(
@@ -439,7 +706,149 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
   assert.equal(afterAttempt3.latestRun?.status, "failed");
   assert.equal(afterAttempt3.latestRun?.retryAt, null);
 
+  // Auxiliary 本番の appendAuxiliaryTerminal(failed → completed) でも再試行が実 completedAt 基準で動き、
+  // 実終端 canceled は再試行されないことを確かめる。
+  const aux = await f.bundle.stores.auxiliary.upsertAuxiliarySession({
+    ...f.main,
+    id: "aux-real-terminal",
+    parentSessionId: f.main.id,
+    title: "Aux Terminal",
+    runState: "idle",
+    preview: "",
+    createdAt: plusMs(0),
+    updatedAt: plusMs(0),
+    characterId: undefined,
+    characterRuntimeSnapshot: undefined,
+    composerDraft: "",
+    displayAfterMessageIndex: null,
+    creationContext: {
+      generationId: "aux-terminal-test",
+      parentIncarnationId: f.mainTarget.incarnationId,
+    },
+    messages: [],
+  });
+  const auxTarget = {
+    kind: "auxiliary" as const,
+    sessionId: aux.id,
+    incarnationId: aux.createdAt,
+    mainSessionId: f.main.id,
+    mainIncarnationId: f.mainTarget.incarnationId,
+  };
+  const auxOnceAt = plusMs(90_000);
+  const auxFailedAt = plusMs(95_000);
+  const auxSucceededAt = plusMs(95_000 + 5 * 60_000 + 5_000);
+  let auxAttempts = 0;
+  f.setNow(plusMs(0));
+  const auxRetry = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: auxTarget,
+      trigger: { kind: "once", at: auxOnceAt },
+      input: { userMessage: "Aux real terminal retry." },
+    }),
+  );
+  f.setDispatch(async (receipt, onStarted) => {
+    auxAttempts += 1;
+    return f.runRealTerminal(receipt, onStarted, {
+      phase: auxAttempts === 1 ? "failed" : "completed",
+      completedAt: auxAttempts === 1 ? auxFailedAt : auxSucceededAt,
+      ...(auxAttempts === 1 ? { reason: "Aux provider error" } : {}),
+    });
+  });
+  f.setNow(auxOnceAt);
+  await f.evaluate();
+  const auxAfter1 = schedule(
+    await f.schedules.execute(user, "get", { id: auxRetry.id }),
+  );
+  assert.equal(auxAfter1.latestRun?.status, "failed");
+  assert.equal(
+    auxAfter1.latestRun?.retryAt,
+    new Date(Date.parse(auxFailedAt) + 5 * 60_000).toISOString(),
+  );
+  f.setNow(auxAfter1.latestRun!.retryAt!);
+  await f.evaluate();
+  const auxAfter2 = schedule(
+    await f.schedules.execute(user, "get", { id: auxRetry.id }),
+  );
+  assert.equal(auxAfter2.latestRun?.attempt, 2);
+  assert.equal(auxAfter2.latestRun?.status, "completed");
+  assert.equal(auxAfter2.latestRun?.retryAt, null);
+
+  // 実終端の canceled は再試行せず、稼働中に重なった Cron 回も appendSessionTerminal 内で消化されて後追いしない。
+  const canceledOnceAt = plusMs(100_000);
+  f.setNow(plusMs(0));
+  const canceledRunSchedule = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "once", at: canceledOnceAt },
+      input: { userMessage: "Cancel during turn." },
+    }),
+  );
+  f.setDispatch(async (receipt, onStarted) =>
+    f.runRealTerminal(receipt, onStarted, {
+      phase: "canceled",
+      completedAt: plusMs(102_000),
+      reason: "User stopped",
+    }),
+  );
+  f.setNow(canceledOnceAt);
+  await f.evaluate();
+  const afterCanceledRun = schedule(
+    await f.schedules.execute(user, "get", { id: canceledRunSchedule.id }),
+  );
+  assert.equal(afterCanceledRun.latestRun?.status, "canceled");
+  assert.equal(afterCanceledRun.latestRun?.retryAt, null);
+
+  const overlapAnchor = new Date(base + 7_200_000);
+  overlapAnchor.setUTCMinutes(0, 0, 0);
+  const overlapStart = new Date(overlapAnchor.getTime() - 60_000).toISOString();
+  const overlapFirst = overlapAnchor.toISOString();
+  const overlapCompletedAt = new Date(
+    overlapAnchor.getTime() + 15 * 60_000,
+  ).toISOString();
+  const overlapNextExpected = new Date(
+    overlapAnchor.getTime() + 20 * 60_000,
+  ).toISOString();
+  f.setNow(overlapStart);
+  const overlapCron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "*/10 * * * *" },
+      input: { userMessage: "Real terminal overlap digest." },
+    }),
+  );
+  // 10:10 の wake を挟まず 10:15 に appendSessionTerminal で直接完了しても、10:10 を後追いせず次は 10:20 になる。
+  const dispatchedBeforeOverlap = f.dispatched.length;
+  f.setDispatch(async (receipt, onStarted) =>
+    f.runRealTerminal(receipt, onStarted, {
+      phase: "completed",
+      completedAt: overlapCompletedAt,
+      /** 終端保存時の仮想時計を完了時刻へ進める。 */
+      beforeTerminal: async () => {
+        f.setNow(overlapCompletedAt);
+      },
+    }),
+  );
+  f.setNow(overlapFirst);
+  await f.evaluate();
+  const afterOverlap = schedule(
+    await f.schedules.execute(user, "get", { id: overlapCron.id }),
+  );
+  assert.equal(f.dispatched.length, dispatchedBeforeOverlap + 1);
+  assert.equal(afterOverlap.nextAt, overlapNextExpected);
+  assert.equal(afterOverlap.latestRun?.status, "completed");
+  await f.schedules.execute(user, "cancel", { id: overlapCron.id });
+
   // 再試行待ちの予約を取り消すと retryAt が消え、期限が来ても再投入しない。
+  f.setDispatch(async (receipt, onStarted) =>
+    f.runRealTerminal(receipt, onStarted, {
+      phase: "failed",
+      completedAt: plusMs(125_000),
+      reason: "Provider error",
+    }),
+  );
   f.setNow(plusMs(0));
   const cancelAt = plusMs(120_000);
   const cancelable = schedule(
@@ -499,6 +908,8 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
       input: { userMessage: "Crash mid-turn." },
     }),
   );
+  const currentMain = await f.bundle.stores.session.getSession(f.main.id);
+  const syntheticUserSeq = currentMain?.messages.length ?? 0;
   const runningTurn = await f.bundle.stores.turn.createSessionTurn({
     sessionId: f.main.id,
     createdAt: syntheticAt,
@@ -507,16 +918,17 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
     model: "deep",
     reasoningEffort: "high",
     approvalMode: "never",
-    userMessageSeq: 0,
+    userMessageSeq: syntheticUserSeq,
     threadId: "",
     errorMessage: "",
   });
   const db = new DatabaseSync(f.dbPath);
   try {
     db.prepare(
-      "INSERT OR REPLACE INTO session_messages_v6(session_id, seq, role, body, created_at) VALUES(?, 0, 'user', ?, ?)",
+      "INSERT INTO session_messages_v6(session_id, seq, role, body, created_at) VALUES(?, ?, 'user', ?, ?)",
     ).run(
       f.main.id,
+      syntheticUserSeq,
       JSON.stringify({ role: "user", text: "Crash mid-turn." }),
       syntheticAt,
     );
@@ -564,7 +976,7 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
     firedSynthetic.receipt.id,
     {
       turnId: String(runningTurn.id),
-      userMessageSeq: 0,
+      userMessageSeq: syntheticUserSeq,
     },
   );
   await f.bundle.stores.queue.recoverInterrupted();
@@ -1056,6 +1468,709 @@ test("一覧の絞り込みと次回順がページをまたいで効き、変�
         event.scheduleId === pausedCron.id && event.reason === "definition",
     ),
   );
+});
+
+// @test-value v2
+// kind = "regression"
+// claim = "毎分Cronの一時障害や周期をまたぐ事前検証でも最初の回を同じidentityで1回だけ受理し、正の再評価間隔を保ちつつ別予約と処理中到来を遅らせない"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
+// fault = "未受付のまま次周期にすり替わる、遅い事前検証でstaleになる、delay=0の無限再評価に入る、別予約を遅らせる・取りこぼす"
+// observable = "固定時計での待ち時間・受理されたoccurrenceAt・受付回数・次回予定"
+// observation_boundary = "public-boundary"
+// scope = "SessionScheduleService と Storage Worker の未受付保持・タイマー再評価"
+// lifecycle = "permanent"
+// @end-test-value
+/** 毎分Cronの一時障害と周期をまたぐ遅い事前検証を通して、同じ07:00の1回受理・正の再評価間隔・別予約の非遅延を検証する。 */
+test("未受付の回が残っても正の間隔で再評価し、別予約と処理中到来を遅らせず最初の回を一回だけ受け付ける", async (t) => {
+  const f = await fixture(t, "2030-04-01T06:59:15.000Z");
+  const claudeSession = await f.bundle.stores.session.insertSession(
+    buildNewSession({
+      id: "scheduled-claude",
+      taskTitle: "Claude",
+      workspaceLabel: "Workspace",
+      workspacePath: f.directory,
+      branch: "main",
+      characterId: "unknown",
+      character: "Unknown",
+      characterIconPath: "",
+      characterThemeColors: { main: "#123456", sub: "#abcdef" },
+      provider: "claude",
+      model: "deep",
+      reasoningEffort: "high",
+      approvalMode: "never",
+    }),
+  );
+  const claudeTarget = {
+    kind: "main" as const,
+    sessionId: claudeSession.id,
+    incarnationId: getSessionIncarnationId(claudeSession),
+  };
+
+  const deferredCron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "* * * * *" },
+      input: { userMessage: "Codex minutely check." },
+    }),
+  );
+  await f.schedules.execute(user, "create", {
+    id: randomUUID(),
+    target: claudeTarget,
+    trigger: { kind: "once", at: "2030-04-01T07:05:00.000Z" },
+    input: { userMessage: "Far Claude check." },
+  });
+  await f.evaluate();
+
+  let codexFailed = true;
+  let codexChecks = 0;
+  let advanceOnNextCodexCheck: string | null = null;
+  f.setValidateProviderHook((provider) => {
+    if (provider !== "codex") return;
+    codexChecks += 1;
+    if (advanceOnNextCodexCheck) {
+      f.setNow(advanceOnNextCodexCheck);
+      advanceOnNextCodexCheck = null;
+    }
+    if (codexFailed) throw new Error("Codex catalog temporarily unavailable");
+  });
+
+  // 07:00 の一時障害は未受付の 07:00 を保持したまま 60,000ms 待ちになり、0ms 連打しない。
+  f.setNow("2030-04-01T07:00:00.000Z");
+  await f.evaluate();
+  assert.equal(codexChecks, 1);
+  assert.equal(f.getActiveTimer()?.delayMs, 60_000);
+  assert.equal(
+    schedule(await f.schedules.execute(user, "get", { id: deferredCron.id }))
+      .latestRun,
+    null,
+  );
+
+  // 60秒より前の別予約 (07:00:20) は遅らせずに発火し、完了後は再び 60,000ms 待ちに戻る。
+  const soonerOther = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: claudeTarget,
+      trigger: { kind: "once", at: "2030-04-01T07:00:20.000Z" },
+      input: { userMessage: "Soon Claude check." },
+    }),
+  );
+  await waitFor(() => f.getActiveTimer()?.delayMs === 20_000);
+  f.setNow("2030-04-01T07:00:20.000Z");
+  await f.fireActiveTimer();
+  assert.equal(
+    schedule(await f.schedules.execute(user, "get", { id: soonerOther.id }))
+      .latestRun?.status,
+    "completed",
+  );
+  assert.equal(f.getActiveTimer()?.delayMs, 60_000);
+
+  // 再評価処理中に時計が進んで到来した別予約 (07:01:25) を delay=0 で取りこぼさず、回収後は 60,000ms に戻る。
+  const midFlightOther = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: claudeTarget,
+      trigger: { kind: "once", at: "2030-04-01T07:01:25.000Z" },
+      input: { userMessage: "Mid-flight Claude check." },
+    }),
+  );
+  await waitFor(() => f.getActiveTimer()?.delayMs === 60_000);
+
+  f.setNow("2030-04-01T07:01:20.000Z");
+  advanceOnNextCodexCheck = "2030-04-01T07:01:26.000Z";
+  await f.fireActiveTimer();
+  assert.equal(f.getActiveTimer()?.delayMs, 0);
+  assert.equal(
+    schedule(await f.schedules.execute(user, "get", { id: midFlightOther.id }))
+      .latestRun,
+    null,
+  );
+
+  await f.fireActiveTimer();
+  assert.equal(
+    schedule(await f.schedules.execute(user, "get", { id: midFlightOther.id }))
+      .latestRun?.status,
+    "completed",
+  );
+  assert.equal(f.getActiveTimer()?.delayMs, 60_000);
+
+  // 復旧後の事前検証自体が 1 周期をまたいで 07:03:40 に終わっても、最初の 07:00 が 1 回だけ受理され次は 07:04 になる。
+  codexFailed = false;
+  f.setNow("2030-04-01T07:02:26.000Z");
+  advanceOnNextCodexCheck = "2030-04-01T07:03:40.000Z";
+  await f.fireActiveTimer();
+  const recovered = schedule(
+    await f.schedules.execute(user, "get", { id: deferredCron.id }),
+  );
+  assert.equal(recovered.latestRun?.occurrenceAt, "2030-04-01T07:00:00.000Z");
+  assert.equal(recovered.latestRun?.attempt, 1);
+  assert.equal(recovered.latestRun?.status, "completed");
+  assert.equal(recovered.nextAt, "2030-04-01T07:04:00.000Z");
+  assert.equal(
+    (await f.bundle.stores.queue.listReceipts(f.mainTarget)).receipts.length,
+    1,
+  );
+  assert.equal(f.getActiveTimer()?.delayMs, 20_000);
+});
+
+// @test-value v2
+// kind = "regression"
+// claim = "本文のみの更新や同値triggerを再掲した更新は未受付の単発・Cron回を失わず、更新前の旧revisionが確定直前に競合しても旧入力では送出しない"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
+// fault = "本文のみ更新や同値trigger再掲で未受付回が消える・単発が過去拒否される、競合した旧入力が送出される"
+// observable = "更新後のnextAt・revision・受付履歴と実送出本文"
+// observation_boundary = "public-boundary"
+// scope = "SessionScheduleStorage.update と SessionScheduleService.fire の競合制御"
+// lifecycle = "permanent"
+// @end-test-value
+/** 未受付の単発・Cron予約に対する本文のみ更新および同値trigger再掲更新で予定回を保持し、事前検証中の再更新でも旧入力を送らないことを検証する。 */
+test("本文のみまたは同値trigger再掲の更新は未受付回を保持し、競合した旧revisionの入力を送出しない", async (t) => {
+  const f = await fixture(t, "2030-05-01T06:59:00.000Z");
+  const onceAt = "2030-05-01T07:00:00.000Z";
+  const created = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "once", at: onceAt },
+      input: { userMessage: "Original once message." },
+    }),
+  );
+
+  // 07:00 に一時障害で未受付となった後、07:01 に本文だけを更新しても active かつ次回/未受付回を失わない。
+  f.setProviderUnavailable(new Error("Catalog temporarily unavailable"));
+  f.setNow(onceAt);
+  await f.evaluate();
+  f.setNow("2030-05-01T07:01:00.000Z");
+  const edited = schedule(
+    await f.schedules.execute(user, "update", {
+      id: created.id,
+      input: { userMessage: "Intermediate once message." },
+    }),
+  );
+  assert.equal(edited.state, "active");
+  assert.equal(edited.revision, 2);
+  assert.equal(edited.nextAt, onceAt);
+
+  // 到来後に元と同値（UTC正規化一致）の単発 trigger を再掲して本文を更新しても過去指定として拒否せず未受付回を保つ。
+  const sameOnceTriggerEdited = schedule(
+    await f.schedules.execute(user, "update", {
+      id: created.id,
+      trigger: { kind: "once", at: "2030-05-01T07:00:00Z" },
+      input: { userMessage: "Same-trigger once message." },
+    }),
+  );
+  assert.equal(sameOnceTriggerEdited.state, "active");
+  assert.equal(sameOnceTriggerEdited.revision, 3);
+  assert.equal(sameOnceTriggerEdited.nextAt, onceAt);
+
+  // 実際に別の過去時刻へ変える更新は従来どおり拒否する。
+  await rejection(
+    f.schedules.execute(user, "update", {
+      id: created.id,
+      trigger: { kind: "once", at: "2030-05-01T06:59:30.000Z" },
+      input: { userMessage: "Different past trigger." },
+    }),
+  );
+
+  // 事前検証の途中でさらに本文を更新すると、旧 revision の fire は stale となり、最新入力だけが 1 回送出される。
+  f.setProviderUnavailable(null);
+  let releaseFirstPreflight!: () => void;
+  let enteredFirstPreflight!: () => void;
+  const firstPreflightStarted = new Promise<void>(
+    (resolve) => (enteredFirstPreflight = resolve),
+  );
+  const firstPreflightGate = new Promise<void>(
+    (resolve) => (releaseFirstPreflight = resolve),
+  );
+  let preflightCalls = 0;
+  f.setValidateProviderHook(async () => {
+    preflightCalls += 1;
+    if (preflightCalls === 1) {
+      enteredFirstPreflight();
+      await firstPreflightGate;
+    }
+  });
+  const pendingEval = f.schedules.wake();
+  await firstPreflightStarted;
+  const finalEdited = schedule(
+    await f.schedules.execute(user, "update", {
+      id: created.id,
+      input: { userMessage: "Final once message." },
+    }),
+  );
+  assert.equal(finalEdited.revision, 4);
+  assert.equal(finalEdited.nextAt, onceAt);
+  releaseFirstPreflight();
+  await pendingEval;
+  await f.queue.waitForPending();
+
+  assert.equal(f.dispatched.length, 1);
+  assert.equal(
+    f.dispatched[0]!.dispatched?.request.userMessage,
+    "Final once message.",
+  );
+  assert.equal(
+    f.dispatched[0]!.dispatched?.origin?.schedule?.occurrenceAt,
+    onceAt,
+  );
+  const completed = schedule(
+    await f.schedules.execute(user, "get", { id: created.id }),
+  );
+  assert.equal(completed.nextAt, null);
+  assert.equal(completed.latestRun?.status, "completed");
+
+  // 10分Cronでも 09:59 作成 → 10:01 に 10:00 分が未受付選択された後、同値Cronと新本文を update しても 10:00 分を保ち 1 回だけ送る。
+  f.setValidateProviderHook(null);
+  f.setNow("2030-05-01T09:59:00.000Z");
+  const cron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "*/10 * * * *" },
+      input: { userMessage: "Original cron message." },
+    }),
+  );
+  f.setProviderUnavailable(new Error("Catalog temporarily unavailable"));
+  f.setNow("2030-05-01T10:01:00.000Z");
+  await f.evaluate();
+  const sameCronUpdated = schedule(
+    await f.schedules.execute(user, "update", {
+      id: cron.id,
+      trigger: { kind: "cron", expression: " */10 * * * * " },
+      input: { userMessage: "Updated cron message." },
+    }),
+  );
+  assert.equal(sameCronUpdated.revision, 2);
+  assert.equal(sameCronUpdated.nextAt, "2030-05-01T10:00:00.000Z");
+
+  f.setProviderUnavailable(null);
+  f.setNow("2030-05-01T10:02:00.000Z");
+  await f.evaluate();
+  assert.equal(f.dispatched.length, 2);
+  assert.equal(
+    f.dispatched[1]!.dispatched?.request.userMessage,
+    "Updated cron message.",
+  );
+  assert.equal(
+    f.dispatched[1]!.dispatched?.origin?.schedule?.occurrenceAt,
+    "2030-05-01T10:00:00.000Z",
+  );
+  const cronAfterFire = schedule(
+    await f.schedules.execute(user, "get", { id: cron.id }),
+  );
+  assert.equal(cronAfterFire.nextAt, "2030-05-01T10:10:00.000Z");
+  assert.equal(cronAfterFire.latestRun?.status, "completed");
+});
+
+// @test-value v2
+// kind = "regression"
+// claim = "10:00分がキューに残ったまま終了し11:05に起動復帰した場合、10:00分を二重投入せず完了後に停止期間の最新11:00分を1回だけ回収し、稼働中重なり・結果不明・pause/cancel後は動かさない"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
+// fault = "起動時の未完了判定で停止期間の11:00分を捨ててしまう、キュー先回復で11:00分が消える、結果不明やpause/cancel後に11:00分が発火する、稼働中の11:10分を後追いする"
+// observable = "実Workerの起動回復順・送出されたoccurrenceAt列・次回予定"
+// observation_boundary = "public-boundary"
+// scope = "SessionTurnQueueService.start と SessionScheduleService の起動・復帰回復"
+// lifecycle = "permanent"
+// @end-test-value
+/** キュー残留で停止した10分Cronの11:05復帰を、通常キュー先回復・稼働中重なり・結果不明・pause/cancelと合わせて検証する。 */
+test("停止期間にキューが残った10分Cronは復帰後の前回確定後に最新1回だけ回収し、稼働中重なり・結果不明・pause/cancelと区別する", async (t) => {
+  const f = await fixture(t, "2030-06-01T09:55:00.000Z");
+  /** 10:00分の受付だけをキューに残した停止直前の状態を作る。 */
+  const seedQueuedTenOClock = async (
+    target: typeof f.mainTarget,
+    label: string,
+  ) => {
+    f.setNow("2030-06-01T09:55:00.000Z");
+    const created = schedule(
+      await f.schedules.execute(user, "create", {
+        id: randomUUID(),
+        target,
+        trigger: { kind: "cron", expression: "*/10 * * * *" },
+        input: { userMessage: label },
+      }),
+    );
+    const dueBatch = await f.bundle.stores.schedule.listDue(
+      "2030-06-01T10:00:00.000Z",
+    );
+    const due = dueBatch.due.find((item) => item.scheduleId === created.id)!;
+    const fired = await f.bundle.stores.schedule.fire(
+      due,
+      {
+        provider: "codex",
+        workspacePath: f.directory,
+        attachments: [],
+        request: {
+          clientRequestId: randomUUID(),
+          submitSource: "composer",
+          userMessage: label,
+          executionOptions: captureSessionExecutionOptions(f.main),
+        },
+        origin: {
+          kind: "schedule",
+          operation: "send",
+          targetSessionId: target.sessionId,
+          targetIncarnationId: target.incarnationId,
+        },
+      },
+      "2030-06-01T10:00:00.000Z",
+    );
+    assert.equal(fired.outcome, "accepted");
+    return created;
+  };
+
+  // ケース1: 10:00分がキューに残ったまま停止し 11:05 に通常キューを先に起動。
+  // 10:00分が 11:12 まで実行されて稼働中の 11:10分をまたいでも、完了後に停止期間の 11:00分だけ 1 回回収し 11:10分は後追いしない。
+  const mainCron = await seedQueuedTenOClock(
+    f.mainTarget,
+    "Main queued restart check.",
+  );
+  let finishTenOClock!: () => void;
+  let tenOClockStarted!: () => void;
+  const tenOClockRunning = new Promise<void>(
+    (resolve) => (tenOClockStarted = resolve),
+  );
+  f.setDispatch(async (receipt, onStarted) => {
+    const occ = receipt.dispatched?.origin?.schedule?.occurrenceAt;
+    if (occ === "2030-06-01T10:00:00.000Z") {
+      return f.runRealTerminal(receipt, onStarted, {
+        phase: "completed",
+        completedAt: "2030-06-01T11:12:00.000Z",
+        /** 10:00 分が実行中に 11:05 起動・11:10 稼働中重なりを通過するまで待機する。 */
+        beforeTerminal: async () => {
+          tenOClockStarted();
+          await new Promise<void>((resolve) => (finishTenOClock = resolve));
+        },
+      });
+    }
+    return f.runRealTerminal(receipt, onStarted, {
+      phase: "completed",
+      completedAt: "2030-06-01T11:13:00.000Z",
+    });
+  });
+
+  f.setNow("2030-06-01T11:05:00.000Z");
+  await f.queue.start(async () => {
+    await f.schedules.captureMissed();
+  });
+  await tenOClockRunning;
+  await f.schedules.wake({ recover: true });
+  // 10:00 分の実行中は二重投入も 11:00 分の先走りもしない。
+  assert.equal(f.dispatched.length, 1);
+  assert.equal(
+    f.dispatched[0]!.dispatched?.origin?.schedule?.occurrenceAt,
+    "2030-06-01T10:00:00.000Z",
+  );
+
+  // 稼働中の 11:10 分はスキップされ、未回収の 11:00 分は保持したまま次回予定が 11:20 へ進む。
+  f.setNow("2030-06-01T11:10:00.000Z");
+  await f.schedules.wake();
+  assert.equal(f.dispatched.length, 1);
+
+  f.setNow("2030-06-01T11:12:00.000Z");
+  finishTenOClock();
+  await f.queue.waitForPending();
+  await f.evaluate();
+  assert.equal(f.dispatched.length, 2);
+  assert.deepEqual(
+    f.dispatched.map((r) => r.dispatched?.origin?.schedule?.occurrenceAt),
+    ["2030-06-01T10:00:00.000Z", "2030-06-01T11:00:00.000Z"],
+  );
+  const afterRecovery = schedule(
+    await f.schedules.execute(user, "get", { id: mainCron.id }),
+  );
+  assert.equal(afterRecovery.nextAt, "2030-06-01T11:20:00.000Z");
+  await f.schedules.execute(user, "cancel", { id: mainCron.id });
+
+  // ケース2: 結果不明が続く間は 11:00 分を動かさない。また明示 pause 後は完了しても 11:00 分を回収しない。
+  const unknownSession = await f.bundle.stores.session.insertSession(
+    buildNewSession({
+      id: "restart-unknown-session",
+      taskTitle: "Unknown Restart",
+      workspaceLabel: "Workspace",
+      workspacePath: f.directory,
+      branch: "main",
+      characterId: "unknown",
+      character: "Unknown",
+      characterIconPath: "",
+      characterThemeColors: { main: "#123456", sub: "#abcdef" },
+      provider: "codex",
+      model: "deep",
+      reasoningEffort: "high",
+      approvalMode: "never",
+    }),
+  );
+  const unknownTarget = {
+    kind: "main" as const,
+    sessionId: unknownSession.id,
+    incarnationId: getSessionIncarnationId(unknownSession),
+  };
+  const pausedSession = await f.bundle.stores.session.insertSession(
+    buildNewSession({
+      id: "restart-paused-session",
+      taskTitle: "Paused Restart",
+      workspaceLabel: "Workspace",
+      workspacePath: f.directory,
+      branch: "main",
+      characterId: "unknown",
+      character: "Unknown",
+      characterIconPath: "",
+      characterThemeColors: { main: "#123456", sub: "#abcdef" },
+      provider: "codex",
+      model: "deep",
+      reasoningEffort: "high",
+      approvalMode: "never",
+    }),
+  );
+  const pausedTarget = {
+    kind: "main" as const,
+    sessionId: pausedSession.id,
+    incarnationId: getSessionIncarnationId(pausedSession),
+  };
+  await seedQueuedTenOClock(unknownTarget, "Unknown outcome on restart.");
+  const pausedCron = await seedQueuedTenOClock(
+    pausedTarget,
+    "Paused before completion.",
+  );
+
+  let finishPausedRun!: () => void;
+  let pausedRunStarted!: () => void;
+  const pausedRunning = new Promise<void>(
+    (resolve) => (pausedRunStarted = resolve),
+  );
+  f.setDispatch(async (receipt, onStarted) => {
+    if (receipt.sessionId === unknownTarget.sessionId) {
+      throw new Error("Execution outcome could not be confirmed.");
+    }
+    return f.runRealTerminal(receipt, onStarted, {
+      phase: "completed",
+      completedAt: "2030-06-01T11:06:00.000Z",
+      /** pause 完了まで 10:00 分の終了を待つ。 */
+      beforeTerminal: async () => {
+        pausedRunStarted();
+        await new Promise<void>((resolve) => (finishPausedRun = resolve));
+      },
+    });
+  });
+
+  f.setNow("2030-06-01T11:05:00.000Z");
+  await f.queue.start(async () => {
+    await f.schedules.captureMissed();
+  });
+  await pausedRunning;
+  await f.schedules.execute(user, "pause", { id: pausedCron.id });
+  f.setNow("2030-06-01T11:06:00.000Z");
+  finishPausedRun();
+  await f.queue.waitForPending();
+  await f.evaluate();
+
+  assert.deepEqual(
+    (await f.bundle.stores.queue.listReceipts(unknownTarget)).receipts.map(
+      (r) => r.accepted?.origin?.schedule?.occurrenceAt,
+    ),
+    ["2030-06-01T10:00:00.000Z"],
+  );
+  assert.deepEqual(
+    (await f.bundle.stores.queue.listReceipts(pausedTarget)).receipts.map(
+      (r) => r.accepted?.origin?.schedule?.occurrenceAt,
+    ),
+    ["2030-06-01T10:00:00.000Z"],
+  );
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "自動再試行は実送出時点の添付参照をvalidateRetryAttachments境界で引き継ぎ、Workspaceと添付の一時I/O障害は未受付延期、既知の不正入力だけ理由付き停止にする"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
+// fault = "再試行で本文から新規添付を再探索する、失効済み添付権限を無視する、Workspaceや添付の一時I/O障害でCronを永久停止する"
+// observable = "再試行の添付一覧・検証呼出回数・一時障害後の同一回受理・既知不正でのpauseReason"
+// observation_boundary = "public-boundary"
+// scope = "MainSessionTurnQueueFacade.prepareScheduledDelivery と composer-attachments / WorkspaceDirectoryValidationService"
+// lifecycle = "permanent"
+// @end-test-value
+/** 自動再試行での添付参照引き継ぎ・再検証と、Workspace／添付における一時的I/O障害と既知の不正入力の区別を検証する。 */
+test("自動再試行は送出済み添付をvalidateRetryAttachmentsで引き継ぎ、Workspaceと添付の一時I/O障害を確定拒否と区別する", async (t) => {
+  const f = await fixture(t, "2030-07-01T09:55:00.000Z");
+  const reportPath = join(f.directory, "report.txt");
+  await writeFile(reportPath, "report content", "utf8");
+  const transientIo = Object.assign(new Error("Temporary I/O failure"), {
+    code: "EIO",
+  });
+  const missingErr = Object.assign(new Error("Missing path"), {
+    code: "ENOENT",
+  });
+
+  // 1. Workspace の一時 I/O 障害 (unavailable) は Cron を止めずに延期し、復旧後に同じ 10:00 を 1 回受け付ける。
+  const cron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Inspect @report.txt please." },
+    }),
+  );
+  f.setWorkspaceValidator(
+    new WorkspaceDirectoryValidationService({
+      /** 絶対パスとして扱う。 */
+      isAbsolute: () => true,
+      /** 一時的な I/O 障害を返す。 */
+      stat: async () => {
+        throw transientIo;
+      },
+      /** アクセス検査は素通しする。 */
+      access: async () => {},
+    }),
+  );
+  f.setNow("2030-07-01T10:00:00.000Z");
+  await f.evaluate();
+  const afterWsIo = schedule(
+    await f.schedules.execute(user, "get", { id: cron.id }),
+  );
+  assert.equal(afterWsIo.state, "active");
+  assert.equal(afterWsIo.latestRun, null);
+
+  // 2. 初回添付の一時 I/O 障害 (EIO) も Cron を止めずに同じ 10:00 を保持し、復旧後に 1 回だけ受理される。
+  f.setWorkspaceValidator(new WorkspaceDirectoryValidationService());
+  f.setAttachmentFsOps({
+    /** 添付 stat の一時 I/O 障害を再現する。 */
+    stat: async () => {
+      throw transientIo;
+    },
+    realpath: physicalFs.realpath,
+  });
+  f.setNow("2030-07-01T10:01:00.000Z");
+  await f.evaluate();
+  const afterAttachIo = schedule(
+    await f.schedules.execute(user, "get", { id: cron.id }),
+  );
+  assert.equal(afterAttachIo.state, "active");
+  assert.equal(afterAttachIo.latestRun, null);
+
+  // 3. 復旧して 10:00 の attempt 1 が @report.txt 付きで送出され本番終端で失敗する。
+  f.setAttachmentFsOps(physicalFs);
+  let attemptCount = 0;
+  f.setDispatch(async (receipt, onStarted) => {
+    attemptCount += 1;
+    return f.runRealTerminal(receipt, onStarted, {
+      phase: "failed",
+      completedAt:
+        attemptCount === 1
+          ? "2030-07-01T10:02:00.000Z"
+          : "2030-07-01T10:08:00.000Z",
+      reason: "Transient provider error",
+    });
+  });
+  f.setNow("2030-07-01T10:02:00.000Z");
+  await f.evaluate();
+  const afterAttempt1 = schedule(
+    await f.schedules.execute(user, "get", { id: cron.id }),
+  );
+  assert.equal(
+    afterAttempt1.latestRun?.occurrenceAt,
+    "2030-07-01T10:00:00.000Z",
+  );
+  assert.equal(afterAttempt1.latestRun?.attempt, 1);
+  assert.equal(afterAttempt1.latestRun?.status, "failed");
+  assert.equal(f.dispatched[0]!.dispatched?.attachments.length, 1);
+  assert.equal(
+    f.dispatched[0]!.dispatched?.attachments[0]?.absolutePath,
+    reportPath,
+  );
+  const countsAfterAttempt1 = f.getAttachmentCheckCounts();
+  assert.equal(countsAfterAttempt1.retry, 0);
+
+  // 4. 再試行 attempt 2 のタイミングで一時 I/O 障害 (EIO) が起きても Cron を止めず、
+  // 復旧後に本文からの再探索ではなく validateRetryAttachments 経由で元の添付を引き継ぐ。
+  f.setAttachmentFsOps({
+    /** 再試行時の添付 stat 一時 I/O 障害を再現する。 */
+    stat: async () => {
+      throw transientIo;
+    },
+    realpath: physicalFs.realpath,
+  });
+  f.setNow("2030-07-01T10:07:00.000Z");
+  await f.evaluate();
+  const afterRetryIo = schedule(
+    await f.schedules.execute(user, "get", { id: cron.id }),
+  );
+  assert.equal(afterRetryIo.state, "active");
+  assert.equal(afterRetryIo.latestRun?.attempt, 1);
+  assert.ok(afterRetryIo.latestRun?.retryAt);
+
+  f.setAttachmentFsOps(physicalFs);
+  f.setNow("2030-07-01T10:08:00.000Z");
+  await f.evaluate();
+  const afterAttempt2 = schedule(
+    await f.schedules.execute(user, "get", { id: cron.id }),
+  );
+  assert.equal(afterAttempt2.latestRun?.attempt, 2);
+  assert.equal(afterAttempt2.latestRun?.status, "failed");
+  assert.equal(f.dispatched[1]!.dispatched?.attachments.length, 1);
+  assert.equal(
+    f.dispatched[1]!.dispatched?.attachments[0]?.absolutePath,
+    reportPath,
+  );
+  const countsAfterAttempt2 = f.getAttachmentCheckCounts();
+  assert.equal(countsAfterAttempt2.initial, countsAfterAttempt1.initial);
+  assert.ok(countsAfterAttempt2.retry > countsAfterAttempt1.retry);
+
+  // 5. attempt 3 の前に添付ファイルが削除 (ENOENT = 既知の不正) されたら、再試行は拒否され Cron が理由付きで止まる。
+  await rm(reportPath);
+  f.setNow("2030-07-01T10:23:00.000Z");
+  await f.evaluate();
+  const afterDeletedAttachment = schedule(
+    await f.schedules.execute(user, "get", { id: cron.id }),
+  );
+  assert.equal(afterDeletedAttachment.state, "paused");
+  assert.ok(afterDeletedAttachment.pauseReason);
+  assert.equal(afterDeletedAttachment.latestRun?.attempt, 3);
+  assert.equal(afterDeletedAttachment.latestRun?.status, "rejected");
+
+  // 6. 初回添付が不在 (ENOENT) の Cron と、Workspace が不在 (ENOENT = missing) の Cron はどちらも確定拒否で理由付き停止になる。
+  const missingAttachCron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Inspect @nonexistent.txt please." },
+    }),
+  );
+  f.setNow("2030-07-01T11:00:00.000Z");
+  await f.evaluate();
+  const afterMissingAttach = schedule(
+    await f.schedules.execute(user, "get", { id: missingAttachCron.id }),
+  );
+  assert.equal(afterMissingAttach.state, "paused");
+  assert.ok(afterMissingAttach.pauseReason);
+  assert.equal(afterMissingAttach.latestRun?.status, "rejected");
+
+  const missingWsCron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Check workspace." },
+    }),
+  );
+  f.setWorkspaceValidator(
+    new WorkspaceDirectoryValidationService({
+      /** 絶対パスとして扱う。 */
+      isAbsolute: () => true,
+      /** ディレクトリ不在を返す。 */
+      stat: async () => {
+        throw missingErr;
+      },
+      /** アクセス検査は素通しする。 */
+      access: async () => {},
+    }),
+  );
+  f.setNow("2030-07-01T12:00:00.000Z");
+  await f.evaluate();
+  const afterMissingWs = schedule(
+    await f.schedules.execute(user, "get", { id: missingWsCron.id }),
+  );
+  assert.equal(afterMissingWs.state, "paused");
+  assert.ok(afterMissingWs.pauseReason);
+  assert.equal(afterMissingWs.latestRun?.status, "rejected");
 });
 
 /** 予約操作が確定拒否として失敗したことを確かめ、その例外を返す。 */

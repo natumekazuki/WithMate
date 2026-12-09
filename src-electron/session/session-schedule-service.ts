@@ -31,6 +31,7 @@ export type SessionScheduleStore = {
       | "list"
       | "listRuns"
       | "nextWakeAt"
+      | "captureMissed"
       | "listDue"
       | "findRunReceipt"
       | "fire"
@@ -52,6 +53,8 @@ export type SessionScheduleServiceDeps = {
   accept(receipt: SessionTurnQueueReceipt): void;
   /** 評価基準の現在時刻を返す。省略時は実時計を使う。 */
   now?(): Date;
+  /** 指定ミリ秒後に再評価を予約し、解除関数を返す。省略時は標準タイマーを使う。 */
+  setTimer?(callback: () => void, delayMs: number): () => void;
   /** 定義・発火・受付状態の変化をコミット後に通知する。 */
   onChanged?(event: SessionScheduleChangeEvent): void;
   /** 通知先の例外を記録する。保存や評価の成否には影響させない。 */
@@ -68,14 +71,21 @@ const UNCONFIRMED_RETRY_MS = 60_000;
 /** setTimeout が扱える最大の待ち時間。これより先の予定は途中で一度起きて評価し直す。 */
 const MAX_TIMER_MS = 2_147_483_647;
 
+/** 既定のタイマー登録。解除関数で待機中の発火を取り消せる。 */
+function defaultSetTimer(callback: () => void, delayMs: number): () => void {
+  const handle = setTimeout(callback, delayMs);
+  return () => clearTimeout(handle);
+}
+
 /** 予約定義の管理と、期限が来た回の受付をアプリ側のタイマーで行う。 */
 export class SessionScheduleService {
   private readonly listeners = new Set<
     (event: SessionScheduleChangeEvent) => void
   >();
-  private timer: ReturnType<typeof setTimeout> | null = null;
+  private cancelTimer: (() => void) | null = null;
   private running: Promise<void> | null = null;
   private rerun = false;
+  private rerunRecover = false;
   private closed = false;
 
   /** 保存と受付の境界を受け取る。 */
@@ -89,26 +99,41 @@ export class SessionScheduleService {
     };
   }
 
+  /** 起動時のキュー回復直後に、停止期間中の最新 Cron 回だけを先に確保する。 */
+  captureMissed(): Promise<void> {
+    return runWithoutRuntimeTurnAdmission(() =>
+      this.closed
+        ? Promise.resolve()
+        : this.deps.store.captureMissed(this.now().toISOString()),
+    );
+  }
+
   /** 起動・復帰直後の評価を始める。保存済みの予約から取り逃した最新の回を受け付ける。 */
   start(): void {
-    void this.wake();
+    void this.wake({ recover: true });
   }
 
   /**
    * 予約や受付の状態が変わったときに、期限の評価とタイマーの再設定を行う。
    * 評価は登録や通知を起こした Turn の権限から切り離し、発火時点の対象と権限で受け付ける。
    */
-  wake(): Promise<void> {
+  wake(options?: { recover?: boolean }): Promise<void> {
+    const recover = options?.recover === true;
     return runWithoutRuntimeTurnAdmission(() => {
       if (this.closed) return Promise.resolve();
       if (this.running) {
         this.rerun = true;
+        if (recover) this.rerunRecover = true;
         return this.running;
       }
+      let nextRecover = recover;
       this.running = (async () => {
         do {
+          const shouldRecover = nextRecover;
           this.rerun = false;
-          await this.evaluate();
+          this.rerunRecover = false;
+          await this.evaluate(shouldRecover);
+          nextRecover = this.rerunRecover;
         } while (this.rerun && !this.closed);
       })().finally(() => {
         this.running = null;
@@ -204,11 +229,14 @@ export class SessionScheduleService {
   }
 
   /** 期限が来た回を受け付け、次に評価する時刻でタイマーを設定する。 */
-  private async evaluate(): Promise<void> {
+  private async evaluate(recover = false): Promise<void> {
     this.clearTimer();
     try {
-      const now = this.now().toISOString();
-      const { due, skipped } = await this.deps.store.listDue(now);
+      const evaluatedAt = this.now().toISOString();
+      const { due, skipped } = await this.deps.store.listDue(
+        evaluatedAt,
+        recover,
+      );
       for (const item of skipped) {
         this.notifyChanged({
           scheduleId: item.scheduleId,
@@ -221,14 +249,20 @@ export class SessionScheduleService {
         if (this.closed) return;
         if ((await this.fire(run)) === "deferred") deferred = true;
       }
-      const nextAt = await this.deps.store.nextWakeAt();
+      // 未受付のまま残った回（<= evaluatedAt）で delay=0 の連打にならないよう、
+      // 延期時は evaluatedAt より後の予定だけを参照し、処理中に期限を迎えた別予約は取りこぼさない。
+      const nextAt = await this.deps.store.nextWakeAt(
+        deferred ? evaluatedAt : undefined,
+      );
       const nextDelay =
-        nextAt === null ? null : Date.parse(nextAt) - this.now().getTime();
+        nextAt === null
+          ? null
+          : Math.max(Date.parse(nextAt) - this.now().getTime(), 0);
       if (deferred) {
         this.arm(
           nextDelay === null
             ? UNCONFIRMED_RETRY_MS
-            : Math.min(Math.max(nextDelay, 0), UNCONFIRMED_RETRY_MS),
+            : Math.min(nextDelay, UNCONFIRMED_RETRY_MS),
         );
       } else if (nextDelay !== null) {
         this.arm(nextDelay);
@@ -340,19 +374,20 @@ export class SessionScheduleService {
   private arm(delay: number): void {
     if (this.closed) return;
     this.clearTimer();
-    this.timer = setTimeout(
-      () => {
-        this.timer = null;
-        void this.wake();
-      },
-      Math.min(Math.max(delay, 0), MAX_TIMER_MS),
-    );
+    const clamped = Math.min(Math.max(delay, 0), MAX_TIMER_MS);
+    const register = this.deps.setTimer ?? defaultSetTimer;
+    let cancel!: () => void;
+    cancel = register(() => {
+      if (this.cancelTimer === cancel) this.cancelTimer = null;
+      void this.wake();
+    }, clamped);
+    this.cancelTimer = cancel;
   }
 
   /** 設定済みのタイマーを解除する。 */
   private clearTimer(): void {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
+    this.cancelTimer?.();
+    this.cancelTimer = null;
   }
 
   /** 現在時刻。 */

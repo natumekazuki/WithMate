@@ -1418,12 +1418,16 @@ export class SessionTurnQueueStorageV6 {
       const receipt = this.required(owner, id);
       // キャンセルの対象はこの受付レコードだけ。送出と競合しても、Turn の停止には切り替えない。
       if (receipt.state !== "queued") return receipt;
+      const now = new Date().toISOString();
       this.db
         .prepare(
           "UPDATE session_turn_queue_v6 SET state = 'canceled', updated_at = ? WHERE id = ?",
         )
-        .run(new Date().toISOString(), id);
-      return this.required(owner, id);
+        .run(now, id);
+      const canceled = this.required(owner, id);
+      if (canceled.accepted?.origin?.kind === "schedule")
+        recordSessionScheduleSettlement(this.db, canceled, now);
+      return canceled;
     });
   }
 

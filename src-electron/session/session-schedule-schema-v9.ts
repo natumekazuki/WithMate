@@ -20,6 +20,7 @@ export const CREATE_SESSION_SCHEDULE_SCHEMA_SQL = `
     revision INTEGER NOT NULL CHECK(revision >= 1),
     evaluated_through TEXT NOT NULL,
     next_at TEXT,
+    pending_occurrence_at TEXT,
     definition_json TEXT NOT NULL CHECK(json_valid(definition_json)),
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -51,7 +52,7 @@ export function pauseSessionScheduleForInvalidInput(
   now: string,
 ): void {
   db.prepare(
-    `UPDATE session_schedules_v9 SET state = 'paused', next_at = NULL, revision = revision + 1, updated_at = ?,
+    `UPDATE session_schedules_v9 SET state = 'paused', next_at = NULL, pending_occurrence_at = NULL, revision = revision + 1, updated_at = ?,
       definition_json = json_set(definition_json, '$.pauseReason', ?)
     WHERE id = ? AND state = 'active' AND json_extract(definition_json, '$.trigger.kind') = 'cron'`,
   ).run(now, reason, scheduleId);

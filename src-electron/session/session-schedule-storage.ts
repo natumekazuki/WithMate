@@ -50,6 +50,7 @@ type ScheduleRow = {
   revision: number;
   evaluated_through: string;
   next_at: string | null;
+  pending_occurrence_at: string | null;
   definition_json: string;
   created_at: string;
   updated_at: string;
@@ -77,6 +78,7 @@ export type SessionScheduleDueRun = {
   occurrenceAt: string;
   attempt: number;
   userMessage: string;
+  attachments?: SessionTurnQueueCapturedInput["attachments"];
   executionOptions?: SessionScheduleInput["executionOptions"];
   previousReceiptId?: string;
 };
@@ -100,6 +102,19 @@ const unfinishedRunSql = `SELECT 1 FROM session_schedule_runs_v9 r
   LEFT JOIN session_turn_queue_v6 q ON q.id = r.receipt_id
   WHERE r.schedule_id = ? AND (r.retry_at IS NOT NULL OR q.state IN ('queued','starting','running','interrupted'))
   LIMIT 1`;
+
+/** 共有 schema で正規化済みのトリガーが同じ種別・同じ値かを判定する。 */
+function isSameTrigger(
+  left: SessionScheduleTrigger,
+  right: SessionScheduleTrigger,
+): boolean {
+  if (left.kind !== right.kind) return false;
+  return left.kind === "once" && right.kind === "once"
+    ? left.at === right.at
+    : left.kind === "cron" &&
+        right.kind === "cron" &&
+        left.expression === right.expression;
+}
 
 /** 保存操作の入力を検証し、不正な入力は未変更の拒否として返す。 */
 function parseRequest<K extends keyof typeof sessionScheduleRequestSchemas>(
@@ -222,9 +237,10 @@ export class SessionScheduleStorage {
           "A canceled schedule cannot be updated.",
         );
       const trigger = request.trigger ?? definition.trigger;
+      const triggerChanged = !isSameTrigger(trigger, definition.trigger);
       if (
         trigger.kind === "once" &&
-        request.trigger &&
+        triggerChanged &&
         Date.parse(trigger.at) <= Date.parse(now)
       )
         throw new SessionScheduleRejectedError(
@@ -241,8 +257,13 @@ export class SessionScheduleStorage {
           trigger,
           input: request.input ?? definition.input,
         },
-        evaluatedThrough: now,
-        nextAt: row.state === "active" ? this.next(trigger, now) : null,
+        evaluatedThrough: triggerChanged ? now : row.evaluated_through,
+        nextAt: triggerChanged
+          ? row.state === "active"
+            ? this.next(trigger, now)
+            : null
+          : row.next_at,
+        pendingOccurrenceAt: triggerChanged ? null : row.pending_occurrence_at,
       };
     });
   }
@@ -269,6 +290,7 @@ export class SessionScheduleStorage {
         definition: { ...definition, pauseReason: null },
         evaluatedThrough: row.evaluated_through,
         nextAt: null,
+        pendingOccurrenceAt: null,
       };
     });
   }
@@ -290,6 +312,7 @@ export class SessionScheduleStorage {
         definition: { ...definition, pauseReason: null },
         evaluatedThrough: now,
         nextAt: this.next(definition.trigger, now),
+        pendingOccurrenceAt: null,
       };
     });
   }
@@ -312,6 +335,7 @@ export class SessionScheduleStorage {
         definition,
         evaluatedThrough: row.evaluated_through,
         nextAt: null,
+        pendingOccurrenceAt: null,
       };
     });
   }
@@ -406,38 +430,69 @@ export class SessionScheduleStorage {
     });
   }
 
-  /** 次に予約を評価すべき時刻。発火予定と再試行予定の早い方を返す。 */
-  nextWakeAt(): string | null {
+  /** 次に予約を評価すべき時刻。after を指定した場合は、その時刻より後の発火予定と再試行予定の早い方を返す。 */
+  nextWakeAt(after?: string): string | null {
+    const boundary = after ?? null;
     const row = this.db
       .prepare(
         `SELECT min(at) AS at FROM (
-          SELECT next_at AS at FROM session_schedules_v9 WHERE state = 'active' AND next_at IS NOT NULL
+          SELECT next_at AS at FROM session_schedules_v9
+          WHERE state = 'active' AND next_at IS NOT NULL AND (? IS NULL OR next_at > ?)
           UNION ALL
           SELECT r.retry_at FROM session_schedule_runs_v9 r JOIN session_schedules_v9 s ON s.id = r.schedule_id
-          WHERE r.retry_at IS NOT NULL AND s.state = 'active')`,
+          WHERE r.retry_at IS NOT NULL AND s.state = 'active' AND (? IS NULL OR r.retry_at > ?))`,
       )
-      .get() as { at: string | null };
+      .get(boundary, boundary, boundary, boundary) as { at: string | null };
     return row.at;
   }
 
-  /** 期限が来た回と再試行を返す。前回分が終わっていない Cron の回は、ここで受け付けずに評価済みにする。 */
-  listDue(now: string): SessionScheduleDueBatch {
+  /** 起動・復帰時に、アプリ停止や休止中に未評価だった Cron の最新1回を保存し、前回分確定後に1回だけ回収できるようにする。 */
+  captureMissed(now: string): void {
+    this.transaction(() => {
+      this.captureMissedInTransaction(now);
+    });
+  }
+
+  /** 期限が来た回と再試行を返す。未受付のまま残っている回は同じ時刻を保ち、未選択なら最新の1回を選んで固定する。 */
+  listDue(now: string, recover = false): SessionScheduleDueBatch {
     return this.transaction(() => {
+      if (recover) this.captureMissedInTransaction(now);
       const due: SessionScheduleDueRun[] = [];
       const skipped: SessionScheduleDueBatch["skipped"] = [];
       const schedules = this.db
         .prepare(
-          "SELECT * FROM session_schedules_v9 WHERE state = 'active' AND next_at IS NOT NULL AND next_at <= ? ORDER BY next_at, id",
+          `SELECT * FROM session_schedules_v9
+          WHERE state = 'active' AND (pending_occurrence_at IS NOT NULL OR (next_at IS NOT NULL AND next_at <= ?))
+          ORDER BY COALESCE(pending_occurrence_at, next_at), id`,
         )
         .all(now) as ScheduleRow[];
       for (const row of schedules) {
         const definition = this.definition(row);
-        const occurrence = this.latestDue(row, definition, now);
-        if (!occurrence || this.hasUnfinishedRun(row.id)) {
-          this.advance(row.id, definition.trigger, now);
-          if (occurrence)
-            skipped.push({ scheduleId: row.id, target: definition.target });
+        if (this.hasUnfinishedRun(row.id)) {
+          if (row.next_at !== null && row.next_at <= now) {
+            const overlapped = this.latestDue(row, definition, now);
+            this.db
+              .prepare(
+                "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ? WHERE id = ?",
+              )
+              .run(now, this.next(definition.trigger, now), row.id);
+            if (overlapped)
+              skipped.push({ scheduleId: row.id, target: definition.target });
+          }
           continue;
+        }
+        const occurrence =
+          row.pending_occurrence_at ?? this.latestDue(row, definition, now);
+        if (!occurrence) {
+          this.advance(row.id, definition.trigger, now);
+          continue;
+        }
+        if (row.pending_occurrence_at === null) {
+          this.db
+            .prepare(
+              "UPDATE session_schedules_v9 SET pending_occurrence_at = ? WHERE id = ?",
+            )
+            .run(occurrence, row.id);
         }
         due.push({
           scheduleId: row.id,
@@ -455,6 +510,7 @@ export class SessionScheduleStorage {
         .prepare(
           `SELECT r.schedule_id, r.occurrence_at, r.attempt, r.receipt_id, s.revision, s.definition_json,
             json_extract(COALESCE(q.dispatched_json, q.captured_json), '$.request.userMessage') AS user_message,
+            json_extract(COALESCE(q.dispatched_json, q.captured_json), '$.attachments') AS attachments_json,
             json_extract(q.accepted_json, '$.origin.requestedExecutionOptions') AS requested
           FROM session_schedule_runs_v9 r
           JOIN session_schedules_v9 s ON s.id = r.schedule_id
@@ -470,6 +526,7 @@ export class SessionScheduleStorage {
         revision: number;
         definition_json: string;
         user_message: string;
+        attachments_json: string | null;
         requested: string | null;
       }>;
       for (const retry of retries) {
@@ -478,6 +535,11 @@ export class SessionScheduleStorage {
               retry.requested,
             ) as SessionScheduleInput["executionOptions"])
           : undefined;
+        const attachments = retry.attachments_json
+          ? (JSON.parse(
+              retry.attachments_json,
+            ) as SessionTurnQueueCapturedInput["attachments"])
+          : [];
         due.push({
           scheduleId: retry.schedule_id,
           revision: retry.revision,
@@ -485,6 +547,7 @@ export class SessionScheduleStorage {
           occurrenceAt: retry.occurrence_at,
           attempt: retry.attempt + 1,
           userMessage: retry.user_message,
+          attachments,
           ...(executionOptions && Object.keys(executionOptions).length
             ? { executionOptions }
             : {}),
@@ -525,8 +588,6 @@ export class SessionScheduleStorage {
     let result: SessionScheduleFireResult;
     try {
       result = this.transaction(() => {
-        const row = this.claimable(run, now);
-        if (!row) return { outcome: "stale" as const };
         const existing = this.db
           .prepare(
             "SELECT receipt_id FROM session_schedule_runs_v9 WHERE schedule_id = ? AND occurrence_at = ? AND attempt = ?",
@@ -543,6 +604,8 @@ export class SessionScheduleStorage {
                 )!,
               }
             : { outcome: "stale" as const };
+        const row = this.claimable(run, now);
+        if (!row) return { outcome: "stale" as const };
         const definition = this.definition(row);
         this.assertCurrentTarget(definition.target);
         if (run.attempt === 1 && this.hasUnfinishedRun(run.scheduleId)) {
@@ -550,11 +613,20 @@ export class SessionScheduleStorage {
           return { outcome: "skipped" as const };
         }
         const origin = captured.origin;
+        const attachmentsMatch =
+          run.attachments === undefined ||
+          (captured.attachments.length === run.attachments.length &&
+            captured.attachments.every(
+              (item, index) =>
+                item.absolutePath === run.attachments![index]?.absolutePath &&
+                item.kind === run.attachments![index]?.kind,
+            ));
         if (
           origin?.kind !== "schedule" ||
           origin.targetSessionId !== run.target.sessionId ||
           origin.targetIncarnationId !== run.target.incarnationId ||
-          captured.request.userMessage !== run.userMessage.trim()
+          captured.request.userMessage !== run.userMessage.trim() ||
+          !attachmentsMatch
         )
           throw new Error("The scheduled delivery input does not match.");
         const receipt = this.queue.enqueueScheduledRun(run.target, {
@@ -617,8 +689,7 @@ export class SessionScheduleStorage {
     if (!row || row.revision !== run.revision || row.state !== "active")
       return null;
     if (run.attempt === 1) {
-      const occurrence = this.latestDue(row, this.definition(row), now);
-      return occurrence === run.occurrenceAt ? row : null;
+      return row.pending_occurrence_at === run.occurrenceAt ? row : null;
     }
     const previous = this.db
       .prepare(
@@ -674,7 +745,7 @@ export class SessionScheduleStorage {
       .run(run.scheduleId, run.occurrenceAt, run.attempt - 1);
   }
 
-  /** 指定時刻までを評価済みとし、次回予定を元の周期で求め直す。 */
+  /** 指定時刻までを評価済みとし、未受付の選択を解除して次回予定を元の周期で求め直す。 */
   private advance(
     id: string,
     trigger: SessionScheduleTrigger,
@@ -682,9 +753,36 @@ export class SessionScheduleStorage {
   ): void {
     this.db
       .prepare(
-        "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ? WHERE id = ?",
+        "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ?, pending_occurrence_at = NULL WHERE id = ?",
       )
       .run(now, this.next(trigger, now), id);
+  }
+
+  /** 停止・休止中に期限を過ぎた Cron の最新1回を保存し、次回予定だけ現在時刻の後へ進める。 */
+  private captureMissedInTransaction(now: string): void {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM session_schedules_v9
+        WHERE state = 'active' AND next_at IS NOT NULL AND next_at <= ?`,
+      )
+      .all(now) as ScheduleRow[];
+    for (const row of rows) {
+      const definition = this.definition(row);
+      if (definition.trigger.kind !== "cron") continue;
+      // 前回分が完了していて一時障害で未受付の回を保持中なら、その回を別の時刻へすり替えない。
+      if (row.pending_occurrence_at !== null && !this.hasUnfinishedRun(row.id))
+        continue;
+      const occurrence = this.latestDue(row, definition, now);
+      if (!occurrence) {
+        this.advance(row.id, definition.trigger, now);
+        continue;
+      }
+      this.db
+        .prepare(
+          "UPDATE session_schedules_v9 SET pending_occurrence_at = ?, evaluated_through = ?, next_at = ? WHERE id = ?",
+        )
+        .run(occurrence, now, this.next(definition.trigger, now), row.id);
+    }
   }
 
   /** 定義の変更を保存する。版が指定された場合だけ楽観ロックを照合する。 */
@@ -700,6 +798,7 @@ export class SessionScheduleStorage {
       definition: Definition;
       evaluatedThrough: string;
       nextAt: string | null;
+      pendingOccurrenceAt: string | null;
     },
   ): SessionSchedule {
     return this.mutate(actor, () => {
@@ -714,12 +813,13 @@ export class SessionScheduleStorage {
       this.db
         .prepare(
           `UPDATE session_schedules_v9 SET state = ?, revision = revision + 1, evaluated_through = ?, next_at = ?,
-            definition_json = ?, updated_at = ? WHERE id = ?`,
+            pending_occurrence_at = ?, definition_json = ?, updated_at = ? WHERE id = ?`,
         )
         .run(
           next.state,
           next.evaluatedThrough,
           next.nextAt,
+          next.pendingOccurrenceAt,
           JSON.stringify(next.definition),
           now,
           row.id,
