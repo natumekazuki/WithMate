@@ -11,6 +11,10 @@ import type {
 } from "./provider-runtime.js";
 import { getProviderAgentRuntimeBindingCapability } from "./provider-agent-runtime-binding.js";
 import type { Awaitable } from "../storage/persistent-store-lifecycle-service.js";
+import {
+  buildProviderQuotaObservation,
+  type ProviderQuotaObservationResult,
+} from "../provider-usage/provider-quota-history-store.js";
 
 /** プロバイダーと、実行時に使う最新のモデル一覧を取得するための入力。 */
 type ResolveProviderCatalogArgs = {
@@ -110,17 +114,34 @@ export function resolveProviderCodingAdapter(
   return resolveProviderAdapter(args);
 }
 
+/** 現在の設定と任意の中断シグナルを指定先に渡し、公開投影と履歴用観測データを取得する。結果がなければ null。 */
+export async function fetchProviderQuotaObservation(
+  args: FetchProviderQuotaTelemetryArgs,
+): Promise<ProviderQuotaObservationResult | null> {
+  const adapter = args.getProviderCodingAdapter(args.providerId);
+  const input = {
+    providerId: args.providerId,
+    appSettings: await args.getAppSettings(),
+    ...(args.signal ? { signal: args.signal } : {}),
+  };
+  if (adapter.getProviderQuotaObservation) {
+    return adapter.getProviderQuotaObservation(input);
+  }
+  const telemetry = await adapter.getProviderQuotaTelemetry(input);
+  if (!telemetry) return null;
+  return {
+    telemetry,
+    observation: buildProviderQuotaObservation(telemetry, {
+      providerId: args.providerId,
+    }),
+  };
+}
+
 /** 現在の設定と任意の中断シグナルを指定先に渡し、利用枠を取得する。取得結果がなければ null のまま返す。 */
 export async function fetchProviderQuotaTelemetry(
   args: FetchProviderQuotaTelemetryArgs,
 ): Promise<ProviderQuotaTelemetry | null> {
-  return args
-    .getProviderCodingAdapter(args.providerId)
-    .getProviderQuotaTelemetry({
-      providerId: args.providerId,
-      appSettings: await args.getAppSettings(),
-      ...(args.signal ? { signal: args.signal } : {}),
-    });
+  return (await fetchProviderQuotaObservation(args))?.telemetry ?? null;
 }
 
 /** 登録の有無から実行・指示同期・使用量への対応を判定し、バインディングの対応と転送方式は専用の機能表から取得する。 */

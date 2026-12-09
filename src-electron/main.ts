@@ -6479,6 +6479,17 @@ function requireSessionObservabilityService(): SessionObservabilityService {
           telemetry,
         );
       },
+      /** 成功した利用枠の実測だけを現行永続世代の履歴テーブルへ記録する。 */
+      onProviderQuotaObserved: (observation) => {
+        if (!owner || mainStoreContext.activePersistentStoreOwner !== owner) {
+          return;
+        }
+        const historyStore = owner.storageWorker?.stores.providerQuotaHistory;
+        if (!historyStore) return;
+        return historyStore.recordObservation(observation).catch((error) => {
+          console.warn("Provider quota history write failed", error);
+        });
+      },
       /** コンテキストの更新を該当 Session のテレメトリーとして配信する。 */
       onSessionContextTelemetryChanged: (sessionId, telemetry) => {
         requireWindowBroadcastService().broadcastSessionContextTelemetry(

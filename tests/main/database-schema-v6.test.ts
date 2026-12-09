@@ -522,6 +522,7 @@ describe("database-schema-v6", () => {
           "local_pr_ci_runs",
           "managed_subagent_callers",
           "managed_subagent_returns",
+          "provider_quota_history",
         ].sort(),
       );
       const userVersion = db.prepare("PRAGMA user_version").get() as {

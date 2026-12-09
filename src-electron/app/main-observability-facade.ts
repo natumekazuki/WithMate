@@ -9,7 +9,8 @@ import {
   type ProviderAppSettings,
 } from "../../src-shared/settings/provider-settings-state.js";
 import type { ProviderCodingAdapter } from "../providers/provider-runtime.js";
-import { fetchProviderQuotaTelemetry } from "../providers/provider-support.js";
+import { fetchProviderQuotaObservation } from "../providers/provider-support.js";
+import type { ProviderQuotaObservationResult } from "../provider-usage/provider-quota-history-store.js";
 import {
   SessionObservabilityService,
   PROVIDER_QUOTA_REFRESH_INTERVAL_MS,
@@ -59,12 +60,12 @@ export class MainObservabilityFacade {
     }
   }
 
-  /** 現在のアプリ設定とアダプターを使い、中止可能な利用枠取得を行う。 */
+  /** 現在のアプリ設定とアダプターを使い、中止可能な利用枠の公開投影と履歴用観測データを取得する。 */
   private fetchQuota(
     providerId: string,
     signal: AbortSignal,
-  ): Promise<ProviderQuotaTelemetry | null> {
-    return fetchProviderQuotaTelemetry({
+  ): Promise<ProviderQuotaObservationResult | null> {
+    return fetchProviderQuotaObservation({
       providerId,
       signal,
       /** 要求時点のアプリ設定を取得処理に渡す。 */

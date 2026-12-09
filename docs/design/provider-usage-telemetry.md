@@ -1,6 +1,6 @@
 # Provider Usage Telemetry
 
-providerのquotaはapp全体、context usageはSessionごとの一時的な観測値として扱う。型の正本は`src-shared/session/runtime-state.ts`、Mainのcacheと通知は`src-electron/session/session-observability-service.ts`に置く。telemetry自体はSession DBへ保存しない。確定turnのtoken usageは通常履歴のartifactに保存する。
+providerのquota現在値はapp全体、context usageはSessionごとのメモリキャッシュとして扱う。型の正本は`src-shared/session/runtime-state.ts`、Mainのcacheと通知は`src-electron/session/session-observability-service.ts`に置く。成功した契約枠観測（Copilotのpush／pullと他providerの取得）だけはStorage Worker経由でV6 DBの`provider_quota_history`へ保存し、`loading`・`error`・`unsupported`・`clear`は履歴へ書かない。同一取得経路で確認できるプラン情報（Codexの`planType`、Claudeの`subscription_type`）は履歴へ記録するが、既存の公開`ProviderQuotaTelemetry`投影には混ぜない。確定turnのtoken usageは通常履歴のartifactに保存する。
 
 ## Codex・Claude・OpenCode・Antigravityの取得と更新
 

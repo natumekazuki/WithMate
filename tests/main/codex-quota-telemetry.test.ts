@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { projectCodexQuotaTelemetry } from "../../src-electron/providers/codex/codex-quota-telemetry.js";
+import {
+  projectCodexQuotaObservation,
+  projectCodexQuotaTelemetry,
+} from "../../src-electron/providers/codex/codex-quota-telemetry.js";
 import { projectQuotaRemaining } from "../../src/provider-usage/provider-quota-projection.js";
+import { sessionOperatingPolicySuccessSchemas } from "../../src-shared/session/session-operating-policy.js";
 
 // @test-value v2
 // kind = "contract"
@@ -90,11 +94,59 @@ it("Codex quotaの不正な応答と数値を拒否する", () => {
     { rateLimits: { primary: { usedPercent: 20, windowDurationMins: 0 } } },
     { rateLimits: { primary: { usedPercent: 20, resetsAt: Infinity } } },
     { rateLimitsByLimitId: { codex: { limitId: "other", primary: null } } },
+    { rateLimits: { primary: { usedPercent: 20 }, planType: 123 } },
   ])
     assert.throws(
       () => projectCodexQuotaTelemetry(response, "codex"),
       /Invalid Codex rate limits/,
     );
+});
+
+/** Codex の bucket 単位の planType を履歴観測へ抽出しつつ、既存の公開スキーマを壊さないことを確かめる。 */
+it("Codex quota は bucket ごとの planType を履歴観測へ保ち公開投影へ漏らさない", () => {
+  const result = projectCodexQuotaObservation(
+    {
+      rateLimitsByLimitId: {
+        codex: {
+          limitId: "codex",
+          limitName: "Codex",
+          planType: "pro",
+          primary: {
+            usedPercent: 18,
+            windowDurationMins: 300,
+            resetsAt: 1730947200,
+          },
+          secondary: {
+            usedPercent: 45,
+            windowDurationMins: 10080,
+          },
+        },
+        extra: {
+          limitId: "extra",
+          planType: null,
+          primary: { usedPercent: 10, windowDurationMins: 300 },
+        },
+      },
+    },
+    "codex",
+  );
+  assert.doesNotThrow(() =>
+    sessionOperatingPolicySuccessSchemas.get_provider_quota.parse({
+      ok: true,
+      providers: [{ provider: "codex", telemetry: result.telemetry }],
+    }),
+  );
+  assert.deepEqual(
+    result.observation?.entries.map((entry) => ({
+      quotaKey: entry.quotaKey,
+      planType: entry.planType,
+    })),
+    [
+      { quotaKey: "codex:primary", planType: "pro" },
+      { quotaKey: "codex:secondary", planType: "pro" },
+      { quotaKey: "extra:primary", planType: null },
+    ],
+  );
 });
 
 // @test-value v2

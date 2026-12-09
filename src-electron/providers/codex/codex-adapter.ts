@@ -11,7 +11,8 @@ import {
   CodexTurnInteractions,
 } from "./codex-app-server-interactions.js";
 import { CodexProjectionClient } from "./codex-projection-client.js";
-import { projectCodexQuotaTelemetry } from "./codex-quota-telemetry.js";
+import { projectCodexQuotaObservation } from "./codex-quota-telemetry.js";
+import type { ProviderQuotaObservationResult } from "../../provider-usage/provider-quota-history-store.js";
 import { parseCodexModelPage } from "./codex-model-catalog.js";
 import type { ListProviderModelsInput } from "../provider-runtime.js";
 import {
@@ -571,10 +572,10 @@ export class CodexAdapter implements ProviderTurnAdapter {
       }
     }
   }
-  /** API キー利用時は別認証に切り替えず null とし、アカウント利用時に限って利用枠を照会する。 */
-  async getProviderQuotaTelemetry(
+  /** API キー利用時は別認証に切り替えず null とし、アカウント利用時に限って利用枠と bucket 別の planType を照会する。 */
+  async getProviderQuotaObservation(
     input: GetProviderQuotaTelemetryInput,
-  ): Promise<ProviderQuotaTelemetry | null> {
+  ): Promise<ProviderQuotaObservationResult | null> {
     if (resolveCodexApiKey(input.providerId, input.appSettings)) return null;
     const workspace = process.cwd();
     this.assertCleanupComplete(workspace);
@@ -594,7 +595,7 @@ export class CodexAdapter implements ProviderTurnAdapter {
         undefined,
         { signal, timeoutMs: 30_000 },
       );
-      return projectCodexQuotaTelemetry(response, input.providerId);
+      return projectCodexQuotaObservation(response, input.providerId);
     } catch {
       throw new Error("Codex quota could not be retrieved");
     } finally {
@@ -611,6 +612,12 @@ export class CodexAdapter implements ProviderTurnAdapter {
         throw new Error("Codex quota process cleanup failed");
       }
     }
+  }
+  /** API キー利用時は別認証に切り替えず null とし、アカウント利用時に限って利用枠を照会する。 */
+  async getProviderQuotaTelemetry(
+    input: GetProviderQuotaTelemetryInput,
+  ): Promise<ProviderQuotaTelemetry | null> {
+    return (await this.getProviderQuotaObservation(input))?.telemetry ?? null;
   }
   /** 指定 Session の追加入力を閉じ、管理下の接続と該当する終了待ちを片付ける。 */
   async invalidateSessionThread(sessionId: string): Promise<void> {

@@ -23,6 +23,7 @@ import type { SessionExecutionOptions } from "../../src-shared/session/session-e
 import type { ProviderOutput } from "../../src-shared/session/provider-output.js";
 import type { SessionTurnQueueOrigin } from "../../src-shared/session/session-turn-queue.js";
 import type { AuxiliarySessionRole } from "../../src-shared/session/session-role.js";
+import type { ProviderQuotaObservationResult } from "../provider-usage/provider-quota-history-store.js";
 
 /** システム指示と Turn 入力を分け、プロバイダー別の送信に使う結合版・画像・追加作業パスも保持する。 */
 export type ProviderPromptComposition = {
@@ -229,6 +230,10 @@ export type ProviderCodingAdapter = {
   getProviderQuotaTelemetry(
     input: GetProviderQuotaTelemetryInput,
   ): Promise<ProviderQuotaTelemetry | null>;
+  /** 公開投影に加えて同一取得経路のプラン情報など履歴用観測データを返す。未実装なら getProviderQuotaTelemetry に委ねる。 */
+  getProviderQuotaObservation?(
+    input: GetProviderQuotaTelemetryInput,
+  ): Promise<ProviderQuotaObservationResult | null>;
   /** 指定 Session のキャッシュされたプロバイダー側スレッドを無効にする。 */
   invalidateSessionThread(sessionId: string): Promise<void>;
   /** 管理している全 Session のプロバイダー側スレッドを無効にする。 */

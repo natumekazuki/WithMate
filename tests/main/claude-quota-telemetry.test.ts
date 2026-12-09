@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { projectClaudeQuotaTelemetry } from "../../src-electron/providers/claude/claude-quota-telemetry.js";
+import {
+  projectClaudeQuotaObservation,
+  projectClaudeQuotaTelemetry,
+} from "../../src-electron/providers/claude/claude-quota-telemetry.js";
+import { sessionOperatingPolicySuccessSchemas } from "../../src-shared/session/session-operating-policy.js";
 
 // @test-value v2
 // kind = "contract"
@@ -103,4 +107,49 @@ it("distinguishes unsupported Claude accounts from malformed available limits", 
       projectClaudeQuotaTelemetry({ rate_limits_available: true, rate_limits }),
     );
   }
+  assert.throws(() =>
+    projectClaudeQuotaObservation({
+      rate_limits_available: true,
+      subscription_type: 123,
+      rate_limits: { five_hour: { utilization: 10, resets_at: null } },
+    }),
+  );
+});
+
+/** Claude の usage 応答に含まれる subscription_type を履歴観測へ保ちつつ、公開投影へ漏らさないことを確かめる。 */
+it("preserves Claude subscription_type in history observation without changing public telemetry", () => {
+  const withPlan = projectClaudeQuotaObservation({
+    subscription_type: "max",
+    rate_limits_available: true,
+    rate_limits: {
+      five_hour: { utilization: 22, resets_at: "2026-12-09T15:00:00Z" },
+      seven_day: { utilization: 61, resets_at: null },
+    },
+  });
+  assert.ok(withPlan);
+  assert.doesNotThrow(() =>
+    sessionOperatingPolicySuccessSchemas.get_provider_quota.parse({
+      ok: true,
+      providers: [{ provider: "claude", telemetry: withPlan.telemetry }],
+    }),
+  );
+  assert.deepEqual(
+    withPlan.observation?.entries.map((entry) => ({
+      quotaKey: entry.quotaKey,
+      planType: entry.planType,
+    })),
+    [
+      { quotaKey: "five_hour", planType: "max" },
+      { quotaKey: "seven_day", planType: "max" },
+    ],
+  );
+
+  const withoutPlan = projectClaudeQuotaObservation({
+    subscription_type: null,
+    rate_limits_available: true,
+    rate_limits: {
+      five_hour: { utilization: 5, resets_at: null },
+    },
+  });
+  assert.equal(withoutPlan?.observation?.entries[0]?.planType, null);
 });
