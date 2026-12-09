@@ -1733,7 +1733,7 @@ function deliveryTimingOther(timing: string) {
 // @test-value v2
 // kind = "contract"
 // claim = "Depth候補のある親のDefaultを子の報告がそのまま継承し、MCP/CLIの保存受付と次Turnへのdispatchで空文字を保つ"
-// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/941; docs/design/model-catalog.md" }
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/941; src-shared/session/session-execution-options.ts" }
 // fault = "Defaultを不正Depthとして拒否するか具体的Depthへ置換する、または不正Depthを許可する"
 // observable = "公開両入口のreceipt設定、再起動後dispatch requestの空Depth、理由付き拒否と未作成receipt"
 // observation_boundary = "public-boundary"

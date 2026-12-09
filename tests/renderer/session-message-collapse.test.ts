@@ -63,7 +63,7 @@ function buildBookmarkProjectionTargets() {
 // @test-value v2
 // kind = "invariant"
 // claim = "折りたたみpreviewはMarkdownと空白を正規化して160 code pointsへ収め、派生する本文がなければ空を返す"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#rendering-policy; src/chat/conversation/session-message-collapse.ts のpreview投影" }
+// oracle = { type = "contract", ref = "src/ui/markdown/MessageRichText.tsx; src/chat/conversation/session-message-collapse.ts のpreview投影" }
 // fault = "空本文に代替文を生成する、本来の本文を代替文と誤認して除く、または上限を超える"
 // observable = "通常本文、summaryが空のMarkdown、本文が実際にNo contentである場合、長文のprojected textとcode point長"
 // observation_boundary = "public-boundary"
@@ -138,7 +138,7 @@ test("collapse target は persisted session/auxiliary の user/assistantだけ�
 // @test-value v2
 // kind = "contract"
 // claim = "message projection は persisted source の bookmark state を navigator entry へ引き継ぎ、source identityを保持する"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md: projection と identity" }
+// oracle = { type = "contract", ref = "src/chat/conversation/session-message-bookmark-operation.ts: projection と identity" }
 // fault = "projectionがbookmark stateを落とすか、Auxiliary messageをMain sourceとして扱う"
 // observable = "buildMessageCollapseTargetsとbuildMessageNavigatorEntriesのsource/isBookmarked"
 // observation_boundary = "implementation"

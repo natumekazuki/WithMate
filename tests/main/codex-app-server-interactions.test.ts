@@ -133,7 +133,7 @@ test("Codex MCP keeps its response port open after an invalid answer at admissio
 // @test-value v2
 // kind = "contract"
 // claim = "native質問を閉じると正規の空回答を返し、blockingの有無によらず受信位置を保持した後続要求を処理できる"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-adapter.ts" }
 // fault = "Closeをprotocol errorへ変換してturnを終了させるか、後続要求を処理しない"
 // observable = "元RPCへの空answers応答、後続RPCへの回答と表示位置、fatal error callback"
 // observation_boundary = "consumer"
@@ -190,7 +190,7 @@ test("native Close returns empty answers and continues serving requests", async 
 // @test-value v2
 // kind = "contract"
 // claim = "native Codex質問だけがquestion種別を持ち、blocking/nonblocking両方で回答送信を通知する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-adapter.ts" }
 // fault = "native質問の種別を落とすかMCP入力要求もquestionとして投影する"
 // observable = "onElicitationRequestへ渡すkindとblocking、元RPCの応答と回答送信通知"
 // observation_boundary = "consumer"

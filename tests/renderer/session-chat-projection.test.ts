@@ -67,7 +67,7 @@ function createSession(): Session {
 // @test-value v2
 // kind = "contract"
 // claim = "session runtime featureはcomposerのblocked feedbackとworkspace/path noticeを共通error surfaceへ投影する"
-// oracle = { type = "contract", ref = "docs/features/session-interface-refinements.md#blocked状態と送信エラー; docs/design/desktop-ui.md: sendability" }
+// oracle = { type = "contract", ref = "src/chat/composer/session-composer-feedback.ts; docs/design/desktop-ui.md: sendability" }
 // fault = "workspaceまたはpathの失敗がerror surfaceから欠落する、またはcomposerのblocked feedbackが表示されない"
 // observable = "buildSessionChatRuntimeFeatureのerrorNoticesに含まれるnoticeの内容とcallback identity"
 // observation_boundary = "public-boundary"

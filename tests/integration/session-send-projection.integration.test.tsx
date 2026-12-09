@@ -288,7 +288,7 @@ async function setup() {
 // @test-value v2
 // kind = "contract"
 // claim = "MainとAuxiliaryのdurable受付はACK前のdraftを保持し、starting receiptを独立投影してcanonical到着後も本文・Bookmark・後続実行設定を維持する"
-// oracle = { type = "contract", ref = "Issue #801: common durable admission and canonical queue projection; docs/features/message-bookmark-filter.md" }
+// oracle = { type = "contract", ref = "Issue #801: common durable admission and canonical queue projection; src/chat/runtime/session-turn-acceptance.ts" }
 // fault = "未ACK本文を送信済みにする、owner間でqueueを混ぜる、canonical更新で本文を重複させる、または後続Bookmark/実行設定を旧snapshotで戻す"
 // observable = "両columnのmessages、ACK前後draft、canonical本文件数とBookmark、Auxiliaryのmodel選択"
 // observation_boundary = "consumer"
@@ -722,7 +722,7 @@ test("Main runtimeの旧rejectは同じComposer ownerの新入力を上書きし
 // @test-value v2
 // kind = "contract"
 // claim = "同じ会話の直接Steerと通常Sendは同じ草稿を二重送信しない。Main/Auxiliary共通durable受付は旧rejectで新入力を上書きせず、未確定とcanonical失敗を区別する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 受付応答・自動照会・回復; docs/design/auxiliary-session.md#送信受付の共通反映" }
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 受付応答・自動照会・回復; src/chat/runtime/session-turn-acceptance.ts" }
 // fault = "直前のSteerのbusy描画前に同じ草稿を通常queueへ送る、旧受付rejectで新入力を上書きする、受付待機中に送信済み本文や受付不明を示す、またはcanonical失敗を未受付と混同する"
 // observable = "実SessionWindowAppのtextarea値、送信APIの対象IDと本文、同じ描画間隔で直接Steerと通常Sendを操作したときの各IPC呼出、要求待機中とsettle後の対象会話の本文数、応答側の理由、不明時の診断、modal alertの不在"
 // observation_boundary = "component-behavior"

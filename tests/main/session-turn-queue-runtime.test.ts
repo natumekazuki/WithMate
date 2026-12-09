@@ -57,7 +57,7 @@ function gate() {
 // @test-value v2
 // kind = "contract"
 // claim = "親が作成または復旧した子はWindowなしで保存・実行でき、両Monitorは実行・承認待ちとWindowなしで終了した子を表示する。明示openは一つのWindowを作り、続くopenは同じWindowを再利用する"
-// oracle = { type = "contract", ref = "docs/design/window-architecture.md#sessionの起動と継続; docs/design/session-run-lifecycle.md#session-window-close" }
+// oracle = { type = "contract", ref = "src-electron/windows/session-window-bridge.ts; docs/design/session-run-lifecycle.md#session-window-close" }
 // fault = "子の公開やqueue実行でSession Windowを生成する、作成復旧を完了しない、実Windowのない子を実行中・実行後にMonitorから落とす、明示openでWindowを二重生成する"
 // observable = "Window factoryの呼出数とopen identity、復旧直後の公開summary、保存receiptの状態、両Monitor送信先のlive状態通知、MonitorのRunning・Attention・Stopped対象、公開済み承認要求、Stopped close後のMonitor query"
 // observation_boundary = "component-behavior"
@@ -741,7 +741,7 @@ test(
 // @test-value v2
 // kind = "contract"
 // claim = "初回受付で実行枠を同時確保し、後続の固定入力・Provider thread・会話枠を保持する。Turnの権限固定は開始時の設定を使う。終端返信喪失は正本を保持し、開始保存の返信不明は稼働中に実guard解放後だけ照合して後続を進める"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#gui-turn-queue; docs/design/electron-session-store.md#turn-queue; docs/design/prompt-composition.md#metadataと必要時取得" }
+// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#gui-turn-queue; src-electron/session/session-turn-queue-storage-v6.ts#SessionTurnQueueStorageV6; docs/design/prompt-composition.md#metadataと必要時取得" }
 // fault = "即時開始の受付を先にqueuedでcommitまたは通知する、同時送信も開始する、受付後に入力や表示所属が変わる、権限固定が待機中のTurnに反映されない、または不明実行を自動再送する"
 // observable = "Worker commit直後と受付通知からの一覧、ACK、保存receipt、Provider入力に含む会話枠と呼出順、公開履歴seq、実guard解除前後の実WorkerのTurn状態・thread・終端"
 // observation_boundary = "public-boundary"

@@ -1377,7 +1377,7 @@ function createDeps(overrides: Record<string, unknown> = {}) {
 // @test-value v2
 // kind = "contract"
 // claim = "Settingsはpreload経由でMainの実行中versionを読み、他Windowは同じIPCを呼べない"
-// oracle = { type = "contract", ref = "docs/design/settings-ui.md#layout; src-electron/ipc/settings.ts" }
+// oracle = { type = "contract", ref = "src-electron/ipc/settings.ts" }
 // fault = "異なる値やchannelを使うかSettings以外へversion取得を許す"
 // observable = "preload経由で返るversionと別Windowからの拒否"
 // observation_boundary = "public-boundary"
@@ -4736,7 +4736,7 @@ test("DB reset IPC は Settings window 以外からの呼び出しを拒否す�
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliary owner windowの作成とruntime selectionを対象Sessionへ限定する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#context-boundary" }
+// oracle = { type = "contract", ref = "src-electron/files/additional-directories.ts" }
 // fault = "別windowがAuxiliaryを作成し、親Sessionのruntime selectionを越えて処理する"
 // observable = "owner windowからの作成委譲と不正selectionの拒否"
 // observation_boundary = "public-boundary"
@@ -4902,7 +4902,7 @@ test("Auxiliary create IPC は送信元 window と runtime selection mode を結
 // @test-value v2
 // kind = "invariant"
 // claim = "Auxiliary creationのcontext取得・cancel・query IPCはSession owner windowへ限定される"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#context-boundary" }
+// oracle = { type = "contract", ref = "src-electron/files/additional-directories.ts" }
 // fault = "別windowが作成取消または結果照会を実行し、親scopeを越えてMain dependencyへ到達する"
 // observable = "ownerからの委譲と非ownerからの拒否"
 // observation_boundary = "public-boundary"
@@ -5332,7 +5332,7 @@ test("Auxiliary detail IPC は対象外 window の要求を本文取得前に拒
 // @test-value v2
 // kind = "contract"
 // claim = "Home用Auxiliary一覧IPCはMainが確定したopen parent範囲の軽量summaryをそのまま返す"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#live-run-delivery" }
+// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
 // fault = "renderer指定scopeや別のdetail取得経路を用いて対象外会話やtranscriptをHomeへ渡す"
 // observable = "登録済IPC handlerの返却summary、Main側一覧の呼出記録、summaryのmessages/composerDraft不在"
 // observation_boundary = "public-boundary"

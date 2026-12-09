@@ -217,7 +217,7 @@ test("query cancellation fences stale responses and retries invalidation", async
 // @test-value v2
 // kind = "invariant"
 // claim = "高速なordinal変更でも未完了のpage readは最大3件で、旧page完了後に最新位置を取得できる"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md: producerの最大3page job" }
+// oracle = { type = "contract", ref = "src/chat/conversation/use-conversation-query-pages.ts: producerの最大3page job" }
 // fault = "旧pageが未完了のまま新位置のreadを増やしてbackend admissionでqueryを取消す、または最新位置を取得しない"
 // observable = "deferred readの同時件数、旧read解放後のitemAtとerror、保持items件数"
 // observation_boundary = "component-behavior"

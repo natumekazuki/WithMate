@@ -154,7 +154,7 @@ describe("database-schema-v6", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "公開済みV6のPinを保持したままCrewFolder Pinを追加でき、いずれも親削除で除去される"
-  // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/928; docs/design/database-schema.md#files-pin" }
+  // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/928; src-electron/storage/database-schema-v6.ts" }
   // fault = "root_kind CHECK更新で既存Pinを失うかCrewFolderを保存できない、または親削除後にPinが孤立する"
   // observable = "旧Pinの保存行、CrewFolder PinのINSERT結果、再ensure後と親削除後のPin行"
   // observation_boundary = "component-behavior"
@@ -536,7 +536,7 @@ describe("database-schema-v6", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "V6検証は正しい名前/version/必須schemaだけを認め欠落・旧世代混在を拒否する"
-  // oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#検証" }
+  // oracle = { type = "contract", ref = "src-electron/storage/app-database-v6-bootstrap.ts" }
   // fault = "不完全なDBをvalidと判定して保存先に選ぶ"
   // observable = "synthetic各DBへのisValidV6DatabaseとreadV6DatabaseUserVersionの結果"
   // observation_boundary = "public-boundary"

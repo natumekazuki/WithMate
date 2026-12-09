@@ -93,7 +93,7 @@ test("DraftFlushCoordinatorはsender不一致のackを無視する", async () =>
 // @test-value v2
 // kind = "invariant"
 // claim = "quitのflushはcancel猶予後の保存時間を確保し、closeもquitも応答欠落は有限時間で失敗する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/platform/draft-flush-coordinator.ts" }
 // fault = "cancel猶予の満了時点でquitを中止するか、応答欠落で終了処理が永遠にpendingする"
 // observable = "close期限後のquit未完了、猶予後のACK成功、各timeout後のrequest Promiseのfalse"
 // observation_boundary = "public-boundary"

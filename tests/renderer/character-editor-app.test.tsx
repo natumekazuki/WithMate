@@ -984,7 +984,7 @@ test("CharacterEditorApp は操作別busyと編集状態を成功・失敗後も
 // @test-value v2
 // kind = "invariant"
 // claim = "Character Editorはproviderのloading/errorを正常emptyと区別し、catalog/settings読取失敗の診断と明示Retryを提供して同じCharacter内容のままStart可能へ復帰する"
-// oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md#launch-boundary; docs/design/ui-design-guidelines.md#読込・空・失敗" }
+// oracle = { type = "contract", ref = "src/character-editor/CharacterEditorApp.tsx; docs/design/ui-design-guidelines.md#読込・空・失敗" }
 // fault = "読取失敗をempty扱いする、診断やRetryを失う、RetryでCharacterを再読込し内容を置換する、またはStart disabledのまま復帰しない"
 // observable = "editor/providerのbusy status、error詳細の原文、Retry後のStart disabledとprovider option、Character入力値とgetCharacter回数"
 // observation_boundary = "component-behavior"
@@ -1222,7 +1222,7 @@ test("CharacterEditorApp はauthoring providerのloading/errorを空一覧と区
 // @test-value v2
 // kind = "contract"
 // claim = "Character Editorは不正iconのfeedbackで保存を止め、workspace外の定義path errorを表示し、未保存変更の保存後に選択providerとCharacterでauthoringを開始する"
-// oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md#product-flow; docs/design/character-definition-format.md#executable-format-contract" }
+// oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md#product-flow; src-shared/character/character-definition.ts" }
 // fault = "validation errorを表示せず保存する、未保存変更のままauthoringを開始する、または選択provider・Characterを取り違える"
 // observable = "validation/feedback text、definition/metadata更新回数、startCharacterAuthoringSession input、icon picker calls"
 // observation_boundary = "component-behavior"
@@ -1600,7 +1600,7 @@ test("CharacterEditorApp は Improve with Agent 押下で authoring session を�
 // @test-value v2
 // kind = "contract"
 // claim = "未保存のCharacterではauthoring開始操作を無効にする"
-// oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md#launch-boundary" }
+// oracle = { type = "contract", ref = "src/character-editor/CharacterEditorApp.tsx" }
 // fault = "未保存draftでauthoring開始操作が可能になる"
 // observable = "Author With Agent buttonのdisabled state"
 // observation_boundary = "component-behavior"

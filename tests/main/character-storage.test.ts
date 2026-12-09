@@ -65,7 +65,7 @@ describe("CharacterStorage", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "active定義の本文変更だけをsnapshotへ反映し、本文一致時は保存済みsnapshotを維持する"
-  // oracle = { type = "contract", ref = "docs/design/character-storage.md#runtime-snapshot" }
+  // oracle = { type = "contract", ref = "src-electron/character/character-storage.ts" }
   // fault = "catalog metadata変更がsession identityへ混入するか本文一致時にhashとtimestampを再生成する"
   // observable = "refreshRuntimeSnapshotの全fieldと変更本文のSHA256およびbyte数"
   // observation_boundary = "public-boundary"
@@ -131,7 +131,7 @@ describe("CharacterStorage", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "archive済みCharacterは再起動後もcanonical欠落に依存せず保存済みsnapshotを使い、未保存なら失敗する"
-  // oracle = { type = "contract", ref = "docs/design/character-storage.md#runtime-snapshot" }
+  // oracle = { type = "contract", ref = "src-electron/character/character-storage.ts" }
   // fault = "archive済みの送信時にcanonicalを再読込するかsnapshot未保存でも代替定義を生成する"
   // observable = "再open後refreshRuntimeSnapshotの戻り値と未保存snapshotのreject"
   // observation_boundary = "public-boundary"
@@ -170,7 +170,7 @@ describe("CharacterStorage", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "active定義の無効化・読込失敗とowner不一致・metadata欠落ではrefreshを拒否し保存済みsnapshotを変更しない"
-  // oracle = { type = "contract", ref = "docs/design/character-storage.md#runtime-snapshot" }
+  // oracle = { type = "contract", ref = "src-electron/character/character-storage.ts" }
   // fault = "不正定義や未知ownerを保存済みsnapshotで救済するか失敗時に渡されたsnapshotを書き換える"
   // observable = "refreshRuntimeSnapshotのrejectと入力snapshotの全field一致"
   // observation_boundary = "public-boundary"
@@ -634,7 +634,7 @@ describe("CharacterStorage", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "Character icon入力の形式・実体・容量制約を検証し、拒否後に保存行やmanaged directoryを残さない"
-  // oracle = { type = "contract", ref = "docs/design/character-storage.md#directory-layout" }
+  // oracle = { type = "contract", ref = "src-electron/character/character-storage.ts" }
   // fault = "不正なiconを非同期準備またはSQL登録まで通して中途データを残す"
   // observable = "拒否Error、includeArchived一覧、characters directoryのentry一覧"
   // observation_boundary = "public-boundary"

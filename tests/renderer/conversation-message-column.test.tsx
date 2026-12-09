@@ -7277,7 +7277,7 @@ test("completed receipt reads converge even when queue notifications arrive befo
 // @test-value v2
 // kind = "contract"
 // claim = "Main/AuxのSendは受付を確認してからcanonical到着まで同じ応答DOMを保持し、集約した本文を終端で最新rawへ接続する。先行Turnの保存を待つ予約も先頭への昇格で同じ入力行を保ち、待機中は個別に取消せる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 受付応答・自動照会・回復; docs/design/auxiliary-session.md#送信受付の共通反映" }
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 受付応答・自動照会・回復; src/chat/auxiliary/auxiliary-session-message-projection.ts" }
 // fault = "受付前に仮行が出る、ACK/保存到着でpromptや枠を消す・二重化する、旧失敗に解除を要求する、後続順と取消対象を誤る、または失敗をspinnerに隠す"
 // observable = "実Columnのprompt件数・応答と予約入力のDOM identity・制御clockごとの本文・Failed件数、後続の順とCancel対象、isRunning/responsePendingと所有request"
 // observation_boundary = "component-behavior"
@@ -7915,7 +7915,7 @@ test("conversation column shows accepted sends and preserves the canonical respo
 // @test-value v2
 // kind = "invariant"
 // claim = "質問応答は次Turn予約を変更しない。遅い再取得は次の要求を消さず、古い質問応答が終了しても次の質問の送信中表示を解除しない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms; docs/design/desktop-ui.md#approval-requests" }
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#question-forms; src/chat/conversation/session-message-column.tsx" }
 // fault = "質問回答を予約操作へ送る、古いlive snapshotで後着要求を上書きする、古い応答で次の質問のbusyを解除する、または正しく解決した要求を残す"
 // observable = "各会話列の承認・入力要求、質問APIの宛先と回答、質問の送信中ID、予約IDと予約操作の呼出、実行中状態"
 // observation_boundary = "component-behavior"

@@ -4,33 +4,13 @@ WithMateは、Codex、GitHub Copilot、Claude Agent、OpenCode、Antigravityのc
 
 対応runtimeはElectronです。ブラウザー単体での利用はサポートしていません。
 
-## 主な機能
-
-- 対応するcoding agentを選んでセッションを作成・再開
-- セッションごとのCharacter選択と、Character定義・icon・themeの編集
-- approval、sandbox、model、depthなど、providerが対応する実行オプションの変更
-- Markdown、添付ファイル、`@path`参照を使ったチャットと、コマンド・応答Detailsの確認
-- Workspace、Session Folder、Additional Directoryのファイル参照と、HTML・PDFなどのプレビュー
-- 対応するProviderが指定したローカルHTML／PDFのチャット内表示（Codexの`visualize`を含む）
-- Gitの作業差分・commit履歴の確認と、Repository Glossaryの表示・検索
-- GitHubに送信せず、ローカルの[Pull Requests](docs/features/local-pull-requests.md)で提出・レビュー・CI・承認・merge
-- セッション、Character、SDKから取得したmodel候補などのローカル保存
-
-Codexが既定のproviderです。Claude Agent、OpenCode、AntigravityはSettingsで有効化した場合に利用できます。providerごとの対応状況は[対応機能一覧](docs/design/coding-agent-capability-matrix.md)を参照してください。
-
-Model候補とDepthは各providerのSDK／native一覧から取得します。SessionのModelを開くと検索でき、候補更新は現在の選択や実行中の設定を変更しません。詳細は[Provider Model Discovery](docs/design/model-catalog.md)を参照してください。
-
-Settingsの各providerの`Models`でModelを無効化できます。OpenCodeはnativeサービス単位でも設定できます。無効なModelは候補から除外し、保存済みの選択でも新規要求の受付・実行開始前に拒否します。実行中turnと現在の選択値は変更しません。
-
-Homeからセッションの作成・再開やCharacterの管理を行い、Session Windowで作業します。画面構成と操作は[Desktop UI](docs/design/desktop-ui.md)、機能別の使い方は[Feature Guides](docs/features/README.md)を参照してください。
-
 ## 利用上の注意
 
 ### Antigravity
 
 公式の[Antigravity CLI](https://antigravity.google/docs/cli/acp/)を別途導入し、`agy acp --login`で利用者本人のGoogleアカウントへサインインしてください。WithMateはPATH上の`agy`、またはWindowsの既定のユーザー導入先を探します。アプリにはCLIを同梱しません。
 
-Settingsの`Coding Agent Providers`でAntigravityを有効にし、`Models`で取得状況を確認してください。WithMateは公式`agy acp`に接続し、個人Google AI契約を確認できない場合は実行を止めます。API keyや他のProviderへ切り替えません。Google AIクレジットの使用可否はAntigravity側の設定です。対応機能と制限は[対応機能一覧](docs/design/coding-agent-capability-matrix.md)を参照してください。
+Settingsの`Coding Agent Providers`でAntigravityを有効にし、`Models`で取得状況を確認してください。WithMateは公式`agy acp`に接続し、個人Google AI契約を確認できない場合は実行を止めます。API keyや他のProviderへ切り替えません。Google AIクレジットの使用可否はAntigravity側の設定です。
 
 ### OpenCode
 
@@ -41,7 +21,7 @@ OpenCodeは、PCのPATH上にある公式CLI `2.2.5`と同梱client `2.2.5`を�
 - WithMate専用のGo key設定・認証UIはありません。WithMateにだけGo keyを登録していた場合は、利用者自身でOpenCode側へ登録してください。
 - `opencode-go/...`、`opencode/...`、`openai/...`等のnative modelを同じOpenCode Sessionで扱います。ただし、一覧取得は認証成功の確認ではありません。利用前に自身の契約・設定・課金経路を確認してください。
 
-詳細と既存会話の継続条件は[modelと認証](docs/design/model-catalog.md#opencodeのmodelと認証)を参照してください。
+起動元から `opencode --version` を実行できることを確認し、`opencode auth login --standalone` で認証を登録してから、WithMateのSettingsでOpenCodeを有効にしてください。既存会話の移行と認証を切り替える場合の注意は[Thread Management](docs/design/provider-adapter.md#thread-management)を参照してください。
 
 ### Claude Agent
 
@@ -49,7 +29,7 @@ Claude Agentは、公式Claude Agent SDKに付属する未改変の実行物を�
 
 SDKが参照する環境変数・設定によって、認証先や課金経路が変わり得るため、利用前に自身の契約・設定・課金経路を確認してください。認証失敗や利用枠不足を、別の認証・モデル・providerへ自動切替しません。
 
-ClaudeのSDK transcriptはWithMateの会話履歴とは別にClaude側へ保存されます。WithMateはそれを管理・削除しません。認証・実行の詳細は[Provider Adapter](docs/design/provider-adapter.md)を参照してください。
+ClaudeのSDK transcriptはWithMateの会話履歴とは別にClaude側へ保存されます。WithMateはそれを管理・削除しません。
 
 ### HTML
 
@@ -75,33 +55,13 @@ Viteが`http://localhost:4173`で起動したら、別のターミナルでElect
 npm run electron:dev
 ```
 
-`electron:dev`はElectron main、Glossary／Session CLI、PDF readerをbuildしてから、開発用Electronを起動します。PDF readerの変更には専用buildが必要です。[開発時の更新方法](docs/design/window-architecture.md#pdf-readerの隔離境界)を参照してください。
+PDF readerの変更には専用buildが必要です。[開発時の更新方法](docs/design/window-architecture.md#pdf-readerの隔離境界)を参照してください。
 
 ## 開発と検証
-
-| コマンド                         | 内容                                                               |
-| -------------------------------- | ------------------------------------------------------------------ |
-| `npm run lint`                   | 作業ツリーのJS/TSをESLintで検査（JSDocの有無・本文・表記）         |
-| `npm run format -- <パス>`       | 指定した作業ファイルをPrettierで整形                               |
-| `npm run format:check -- <パス>` | 指定した作業ファイルの書式を検査                                   |
-| `npm run check:staged`           | コミット前の検査を手動実行（ステージ済みの書式・lint・対象テスト） |
-| `npm run typecheck`              | production・開発script・testの型検査と依存境界のcheck              |
-| `npm test`                       | test全体の実行                                                     |
-| `npm run build`                  | renderer、PDF reader、Electron main、Glossary／Session CLIのbuild  |
-| `npm run electron:start`         | 本番向けbuildとローカル起動                                        |
 
 Windowsで作業branchのsmoke・目視確認を行う場合は、インストール版とデータを分離する[visual check手順](docs/runbooks/development-workflow.md#分離したvisual-check)を使用してください。testの絞り込み、shard、PowerShellの引数指定などは[Development Workflowの検証手順](docs/runbooks/development-workflow.md#検証)を参照してください。
 
 ## 配布物をbuildする
-
-`electron-builder`で配布物を作成します。
-
-| コマンド           | 配布物                       |
-| ------------------ | ---------------------------- |
-| `npm run dist`     | current platformの既定target |
-| `npm run dist:win` | Windows NSIS installer       |
-| `npm run dist:mac` | macOS DMG                    |
-| `npm run dist:dir` | unpacked directory           |
 
 macOS向けの実buildにはmacOS環境またはmacOS CI runnerが必要です。packagingの詳細は[Distribution Packaging](docs/design/distribution-packaging.md)を参照してください。
 

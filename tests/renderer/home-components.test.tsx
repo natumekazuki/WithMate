@@ -270,7 +270,7 @@ describe("HomeSettingsContent", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "Settingsは設定読込失敗時にもversion取得失敗を再試行し取得値を本文末尾に表示する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#layout; docs/design/settings-ui.md#settings-runtime" }
+  // oracle = { type = "contract", ref = "src/settings/SettingsContent.tsx; docs/design/settings-ui.md#settings-runtime" }
   // fault = "設定読込失敗がversion表示や再試行を隠すか取得値を表示しない"
   // observable = "本文末尾の取得失敗、Retry後のversionとSave Settingsのdisabled状態"
   // observation_boundary = "component-behavior"
@@ -460,7 +460,7 @@ describe("HomeSettingsContent", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "App SettingsはWindows通知、response preview、action dock、latest messageの4つの表示設定名をTitle Caseで表示する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#layout" }
+  // oracle = { type = "contract", ref = "src/settings/SettingsContent.tsx" }
   // fault = "4つの表示設定のいずれかを欠落させるか、別の設定面やTitle Caseでないlabelを表示する"
   // observable = "HomeSettingsContentのstatic markupにある4つのlabel"
   // observation_boundary = "component-behavior"
@@ -480,7 +480,7 @@ describe("HomeSettingsContent", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "Settings はPrompt ContextのTitle Case labelを個別 checkbox として表示し、既定値を checked にする"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#layout and #current-scope" }
+  // oracle = { type = "contract", ref = "src/settings/SettingsContent.tsx; src-shared/settings/provider-settings-state.ts: createDefaultAppSettings" }
   // fault = "Prompt Context labelの表示、checkbox、または既定状態が契約と一致しない"
   // observable = "HomeSettingsContent の static markup にあるTitle Case label と checkbox state"
   // observation_boundary = "component-behavior"
@@ -550,7 +550,7 @@ describe("HomeSettingsContent", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "Repository glossaryのproactive create limitは0から100のnumber inputとexplicit requestには影響しないhelpを表示する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#layout" }
+  // oracle = { type = "contract", ref = "src/settings/SettingsContent.tsx" }
   // fault = "limitの入力範囲または0の意味を表示せず、明示依頼まで無効になると誤認させる"
   // observable = "input type/min/max/valueとhelp text"
   // observation_boundary = "component-behavior"
@@ -576,7 +576,7 @@ describe("HomeSettingsContent", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "response previewはturn通知無効時だけdisabledで値を保持し、承認通知checkboxはturn通知と独立して有効な状態で値を表示する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#layout" }
+  // oracle = { type = "contract", ref = "src/settings/SettingsContent.tsx" }
   // fault = "turn通知無効でもpreviewを編集できるかpreviewの値を失うか承認通知がturn通知へ従属する"
   // observable = "turn通知enabled/disabled両条件でのpreviewと承認通知inputのdisabledとchecked"
   // observation_boundary = "component-behavior"
@@ -640,7 +640,7 @@ describe("HomeSettingsContent", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "各coding providerはTitle CaseのProvider File Settingsとしてroot、skill relative、instruction relativeの3項目を表示する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#layout" }
+  // oracle = { type = "contract", ref = "src/settings/SettingsContent.tsx" }
   // fault = "provider fileの基準rootまたはrelative path設定を欠落させ、pickerの対象境界を利用者に示さない"
   // observable = "provider settings sectionと3つのTitle Case label"
   // observation_boundary = "component-behavior"
@@ -660,7 +660,7 @@ describe("HomeSettingsContent", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "OpenCodeのprovider rowはOpenCode側の認証設定とnative file設定先を案内する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#current-scope" }
+  // oracle = { type = "contract", ref = "src/settings/SettingsContent.tsx" }
   // fault = "WithMateが管理しない認証やnative file設定の場所を案内しない"
   // observable = "OpenCode rowの認証設定先とnative path案内"
   // observation_boundary = "component-behavior"
@@ -1116,7 +1116,7 @@ describe("HomeSettingsContent", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "model catalogにcoding providerがない場合もCoding Agent Providers sectionを残し、正常な空本文は表示しない"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#layout" }
+  // oracle = { type = "contract", ref = "src/settings/SettingsContent.tsx" }
   // fault = "provider row 0件をsectionごと隠すか、正常な空状態へ失敗文言を表示する"
   // observable = "Coding Agent Providers headingとprovider row 0件時の本文不在"
   // observation_boundary = "component-behavior"
@@ -1136,7 +1136,7 @@ describe("HomeSettingsContent", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "model catalog取得失敗はCoding Agent Providers section内へ重複表示せず、Settings footerのfeedbackへ1箇所で表示する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#layout" }
+  // oracle = { type = "contract", ref = "src/settings/SettingsContent.tsx" }
   // fault = "catalog取得失敗をprovider sectionとfooterへ重複表示するか、Settingsから失敗理由を隠す"
   // observable = "Coding Agent Providers heading、provider section内のerror不在、Settings footerのCould not load the model catalog."
   // observation_boundary = "component-behavior"

@@ -89,7 +89,7 @@ describe("provider-binary-paths", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "Claudeの公式native packageを配布対象OSで解決し、開発時のpackage配置とASAR外の配布pathを返し、配布先に実行物がなければnullを返す"
-  // oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/providers/provider-binary-paths.ts" }
   // fault = "Claudeを別Providerのpackageへ写す、配布先をASAR内にする、または配布先の不足した実行物を存在する扱いで返す"
   // observable = "native package spec、stage対象一覧、開発時・配布時の実行pathと配布先不足時のnull"
   // observation_boundary = "public-boundary"
@@ -168,7 +168,7 @@ describe("provider-binary-paths", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "providerとplatformに対応する公式native package名と相対実行pathを返す"
-  // oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/providers/provider-binary-paths.ts" }
   // fault = "誤ったnative packageまたは実行pathを選択する"
   // observable = "resolveProviderBinarySpecの返却値と非対応archのnull"
   // observation_boundary = "public-boundary"
@@ -223,7 +223,7 @@ describe("provider-binary-paths", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "開発時はCopilot SDK native packageのpackage.json基準でruntime wrapperを解決する"
-  // oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/providers/provider-binary-paths.ts" }
   // fault = "package内のprebuilds階層を落とすか別packageを参照する"
   // observable = "package resolverの引数と解決された実行path"
   // observation_boundary = "public-boundary"
@@ -267,7 +267,7 @@ describe("provider-binary-paths", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "package.jsonが非公開の場合もnative実行物のroot exportを解決できる"
-  // oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/providers/provider-binary-paths.ts" }
   // fault = "非公開subpathで解決を止めるか実行pathを重複付加する"
   // observable = "root exportの照会と返却path"
   // observation_boundary = "public-boundary"
@@ -314,7 +314,7 @@ describe("provider-binary-paths", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "stage対象にCodexとCopilot SDKの公式native packageを含める"
-  // oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/providers/provider-binary-paths.ts" }
   // fault = "実行時解決対象packageをstage一覧から除外する"
   // observable = "listSupportedProviderBinaryPackageSpecifiersの包含"
   // observation_boundary = "public-boundary"

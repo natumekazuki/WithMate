@@ -1304,7 +1304,7 @@ test("LiveRequestSurface は共有Attachの対象を示し選択開始時の回�
 // @test-value v2
 // kind = "contract"
 // claim = "Live approvalは実行したdecisionのbuttonだけにspinnerとbusyを示し、単一のstatusと要求本文・警告・折りたたみ詳細・操作識別を維持する"
-// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#ボタン と docs/design/desktop-ui.md#Approval Requests" }
+// oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#ボタン; src/chat/runtime/live-request-surface.tsx: LiveApprovalCard" }
 // fault = "非実行buttonもspinnerまたはbusyになるか、busy announcementまたは要求本文・操作labelを失う"
 // observable = "request領域と各buttonのaria-busy、spinnerの所属、status数、要求本文、warning/details、操作label"
 // observation_boundary = "component-behavior"
@@ -1391,7 +1391,7 @@ test("LiveRequestSurface はapproval解決中のbusy announcementと要求内容
 // @test-value v2
 // kind = "contract"
 // claim = "承認詳細は名前付きbuttonで開閉でき、同じ要求の更新と送信中は開閉状態を保ち、新しい要求では閉じる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#Approval Requests" }
+// oracle = { type = "contract", ref = "src/chat/runtime/live-request-surface.tsx: LiveApprovalCard" }
 // fault = "詳細buttonが開閉しない、aria-expandedと表示が食い違う、同じ要求の更新で閉じる、または次の要求へ開状態を持ち越す"
 // observable = "詳細buttonのaccessible name・aria-expanded・aria-controls、対応する本文のhiddenと内容、更新前後のbutton同一性とfocus"
 // observation_boundary = "component-behavior"
@@ -2545,7 +2545,7 @@ test("resolved question selection and multiple sent cards coexist in preview and
 // @test-value v2
 // kind = "contract"
 // claim = "同じ承認の操作位置は送信カードと質問の追加・削除を通して維持される"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#approval-requests; docs/design/ui-design-guidelines.md#操作とアクセシビリティ" }
+// oracle = { type = "contract", ref = "src/chat/runtime/live-request-surface.tsx; docs/design/ui-design-guidelines.md#操作とアクセシビリティ" }
 // fault = "別のinline内容や本文分割が変わった時に承認を再mountしてfocusを失う"
 // observable = "PreviewとSourceでの承認ボタンのDOM同一性とactiveElement"
 // observation_boundary = "component-behavior"

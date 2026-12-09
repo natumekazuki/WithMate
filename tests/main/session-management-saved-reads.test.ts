@@ -470,7 +470,7 @@ test("self and exact get distinguish the saved Auxiliary and its parent incarnat
 // @test-value v2
 // kind = "contract"
 // claim = "最新Auxiliaryの読取は親内のdraft込み最終使用順を維持し、現在のstoreで選んだ会話Viewに実行設定を重ねる"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md: Auxiliaryの一覧の最終使用順; docs/design/auxiliary-session.md#persistence; docs/design/electron-session-store.md#読取と通知" }
+// oracle = { type = "contract", ref = "docs/design/database-schema.md: Auxiliaryの一覧の最終使用順; src-electron/auxiliary/auxiliary-session-storage.ts; src-electron/storage/session-execution-read.ts" }
 // fault = "会話だけの時刻や他の親を採用する、Viewのdraftや実行設定を落とす、store交代後に旧Viewを返す"
 // observable = "親別の選択ID、messageCount、会話、draft、modelとstore交代時の拒否"
 // observation_boundary = "component-behavior"

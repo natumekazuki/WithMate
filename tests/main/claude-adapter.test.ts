@@ -1134,7 +1134,7 @@ it("Claude invalidates stale result evidence only after a real same-message chan
 // @test-value v2
 // kind = "contract"
 // claim = "Claudeのblock単位通知は同じnative message内の同文textも別blockとして保持し、後続tool通知でも本文を失わない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#streaming-policy" }
+// oracle = { type = "contract", ref = "src-electron/providers/claude/claude-adapter.ts" }
 // fault = "native message IDだけで前blockを置換するか、通知内indexをnative indexとして誤って公開する"
 // observable = "runSessionTurn結果またはpartialResultのassistantTextとoutput unitのidentity・blockIndex・本文範囲"
 // observation_boundary = "public-boundary"
@@ -1206,7 +1206,7 @@ it("Claude retains separate same-message block notifications through a tool and 
 // @test-value v2
 // kind = "contract"
 // claim = "Claude resultは終端native messageと照合し、同文の古い回答をfinalにせず、終端がtoolならresult独立unitで根拠を保持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#streaming-policy" }
+// oracle = { type = "contract", ref = "src-electron/providers/claude/claude-adapter.ts" }
 // fault = "全messageから最初の本文一致をfinalにするか、tool後に古いmessageを最終回答と認定する"
 // observable = "runSessionTurn結果の本文順序、final unitのmessageIdとevidence・本文範囲"
 // observation_boundary = "public-boundary"
@@ -1809,7 +1809,7 @@ it("Claude codingは通知後の失敗・取消・EOFと起動失敗を保持す
 // @test-value v2
 // kind = "invariant"
 // claim = "Claudeの長い本文はprogressへ全量配送して成功結果にも保持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#streaming-policy" }
+// oracle = { type = "contract", ref = "src-electron/providers/claude/claude-adapter.ts" }
 // fault = "必要な本文をprogress容量だけで拒否するか最終結果を切り捨てる"
 // observable = "callbackの本文とrunSessionTurnの成功結果本文"
 // observation_boundary = "public-boundary"

@@ -72,7 +72,7 @@ function createFixtureWorkerUrl(): URL {
 // @test-value v2
 // kind = "contract"
 // claim = "最小turnの保存・読取は実Workerを通り、閉じたgenerationの更新は再openしたDBへ反映しない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#decision" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
 // fault = "turn commandをallowlistへ組み込まないか、旧clientから新DBへ保存する"
 // observable = "保存turn、旧generationの拒否とreopen後のphase"
 // observation_boundary = "public-boundary"
@@ -213,7 +213,7 @@ test("storage worker client rejects a stale generation response", async () => {
 // @test-value v2
 // kind = "regression"
 // claim = "Storage worker の異常終了で送信済みmutationを成功扱いせず、後続要求を閉じる"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
 // fault = "送信済み書込みの結果を失った後も成功扱いするか、停止済みWorkerへ後続要求を送り未解決Promiseを残す"
 // observable = "送信済みmutationの拒否エラーと異常終了後の新規callの拒否"
 // observation_boundary = "public-boundary"
@@ -248,7 +248,7 @@ test("storage worker client rejects sent mutations after worker exit", async () 
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliaryの条件付き保存proxyはWorker切断時に書込み結果不明を返す"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
 // fault = "条件付き保存がmutation登録から漏れ、commit結果不明をread失敗として扱う"
 // observable = "実際のbundle proxy経由のcallがStorageWorkerUnknownOutcomeErrorで拒否される"
 // observation_boundary = "public-boundary"
@@ -281,7 +281,7 @@ test("auxiliary conditional save reports an unknown write outcome after worker e
 // @test-value v2
 // kind = "invariant"
 // claim = "Storage workerの読み取り結果不明はunknown writeと区別される"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#Decision; src-electron/storage/storage-worker-client.ts: fail" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts: fail" }
 // fault = "読み取りの未完了をmutationと同じunknown outcomeへ誤分類する"
 // observable = "Worker exit後のread拒否エラー名と終了メッセージ"
 // observation_boundary = "public-boundary"
@@ -313,7 +313,7 @@ test("storage worker client keeps interrupted reads distinct from unknown writes
 // @test-value v2
 // kind = "invariant"
 // claim = "Storage worker diagnosticは単一requestのstageとrequestIdを一貫して通知する"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
 // fault = "diagnosticのstageを欠落させるか、異なるrequestIdのイベントを混ぜる"
 // observable = "単一requestのqueued/started/completedとrequestId"
 // observation_boundary = "public-boundary"
@@ -355,7 +355,7 @@ test("storage worker diagnostics report request correlation and worker timings",
 // @test-value v2
 // kind = "invariant"
 // claim = "Storage worker client の close 後は旧 generation への新規要求を拒否する"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
 // fault = "close 後の caller が停止済み Worker へ要求を送り、未解決 Promise または旧 DB への書込みを残す"
 // observable = "close 後の call が返すエラー"
 // observation_boundary = "public-boundary"
@@ -379,7 +379,7 @@ test("storage worker client rejects calls after generation close", async () => {
 // @test-value v2
 // kind = "regression"
 // claim = "Storage worker へのstructured clone失敗を未送信DataCloneErrorとして解決し、Workerを継続利用できる"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
 // fault = "postMessageのclone例外後にPromiseが残るか、Worker全体を不要に停止する"
 // observable = "clone失敗したmutationのDataCloneErrorと後続echoの成功"
 // observation_boundary = "public-boundary"
@@ -411,7 +411,7 @@ test("storage worker client settles structured clone failures without leaking pe
 // @test-value v2
 // kind = "contract"
 // claim = "fixture Workerが返す非mutation commandのerrorはnot-executedとして復元し、unknown outcomeを付けない"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
 // fault = "全てのWorker例外をunknown扱いして非mutation callerへ誤った再実行禁止を伝える"
 // observable = "fixtureのcommand errorから復元したStorageWorkerRemoteErrorとoutcome"
 // observation_boundary = "public-boundary"
@@ -440,7 +440,7 @@ test("storage worker client classifies fixture non-mutation errors as not-execut
 // @test-value v2
 // kind = "regression"
 // claim = "不正なWorker frameはpendingを残さずWorker generationをfaultにする"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
 // fault = "requestId欠落のresultを受理して要求を未解決のまま残す"
 // observable = "不正frame要求の拒否と後続要求のgeneration拒否"
 // observation_boundary = "public-boundary"
@@ -468,7 +468,7 @@ test("storage worker faults on malformed response frames", async () => {
 // @test-value v2
 // kind = "invariant"
 // claim = "Character/MateのFS相当commandはresource laneで直列化し、Settings相当commandを待たせない"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
 // fault = "resource commandを全Worker tailへ置いて無関係な短いDB処理を待たせるか、同一laneを並列実行する"
 // observable = "lane待機中のshort commandの完了と同一Mate laneの開始順"
 // observation_boundary = "public-boundary"
@@ -544,7 +544,7 @@ test("storage worker resource lanes isolate unrelated work and serialize each re
 // @test-value v2
 // kind = "invariant"
 // claim = "shutdownはresource laneをdrainするまで完了せず、shutdown中の後続requestは明示的に拒否する"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
 // fault = "shutdown-completeをlane処理より先に送るか、shutdown中のrequestをpendingのまま残す"
 // observable = "shutdown中のlate call error、lane result、shutdown-complete、worker exit"
 // observation_boundary = "public-boundary"
@@ -663,7 +663,7 @@ test(
 // @test-value v2
 // kind = "contract"
 // claim = "V6 storage worker は実DBを所有し、typed store commandを通して初期catalogとSessionを返す"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
 // fault = "V6 storageをMainで同期生成するか、Worker初期化後にcatalog/session取得ができずbundleが不完全になる"
 // observable = "bundle.initializeのactiveModelCatalogとstores.session.listSessionsの戻り値"
 // observation_boundary = "public-boundary"
@@ -738,7 +738,7 @@ test("V6 storage worker bundle initializes against a temporary database", async 
 // @test-value v2
 // kind = "contract"
 // claim = "実V6 Storage Worker経由のAuxiliary draftは独立read/save/consumeとfull read合成を維持する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
 // fault = "V6実DBでdraft tableが初期化されない、旧revisionが上書きする、consume後のfull readが独立draftを反映しない"
 // observable = "Worker bundleのdraft結果、revision、full Auxiliary readのcomposerDraft"
 // observation_boundary = "public-boundary"
@@ -867,7 +867,7 @@ test("V6 storage worker bundle は実V6 parentでAuxiliary draftを保存・cons
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliary Composer送信はclone可能なdraft consume入力だけを実Storage Workerへ渡し、consume成功後だけturnを実行し、失敗時はdraftを復元する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
 // fault = "Main専用run callbackをWorkerへ転送してDataCloneErrorで送信不能になるか、stale draftを実行・失敗したdraftを喪失する"
 // observable = "Worker転送のDataCloneError、run callback回数、durable draft本文とrevision"
 // observation_boundary = "public-boundary"
@@ -1078,7 +1078,7 @@ test("Auxiliary Composer送信は実Storage Worker越しにdraftをconsume・復
 // @test-value v2
 // kind = "contract"
 // claim = "PersistentStoreLifecycleService のV6 initialize/close/reopenは実Worker bundleを所有する"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
 // fault = "V6 lifecycleがMain同期storageを生成するか、close後にWorkerを閉じず再open時にDB接続が競合する"
 // observable = "bundle.storageWorkerの存在、Worker経由のSession読み取り、close後の旧store拒否と再initialize"
 // observation_boundary = "public-boundary"

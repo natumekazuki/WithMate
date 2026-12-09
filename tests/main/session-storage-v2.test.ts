@@ -259,7 +259,7 @@ describe("SessionStorageV2", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "V2 session message はseq/artifactの復元とbookmark stateを同時に保持する"
-  // oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md: 永続化" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts: 永続化" }
   // fault = "V2 rowのis_bookmarkedを読み落とし、再構成したMessageからbookmark stateが消える"
   // observable = "SessionStorageV2.getSessionが返すmessageのisBookmarked"
   // observation_boundary = "public-boundary"

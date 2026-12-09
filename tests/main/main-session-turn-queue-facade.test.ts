@@ -750,7 +750,7 @@ function fixture() {
 // @test-value v2
 // kind = "contract"
 // claim = "新規受付は現在のModel無効化設定で拒否し、既知要求の再確認は元receiptを返す"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md#model-availability" }
+// oracle = { type = "contract", ref = "src-shared/settings/model-availability.ts" }
 // fault = "preview中に無効化されたModelを受付するか、設定変更で既知要求の再確認を拒否する"
 // observable = "preflight拒否、永続受付件数、再確認時のreceipt identity"
 // observation_boundary = "public-boundary"

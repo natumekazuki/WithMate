@@ -376,7 +376,7 @@ test("issued chat notices align with their source response and preserve exact re
 // @test-value v2
 // kind = "contract"
 // claim = "表示済みの起票入口はlive終了と正本取得の間も同じ応答に一度だけ残り、別Turnへ移らない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details: receiptなし起票の実行中/保存の配置; docs/design/session-run-lifecycle.md#入力から読み返しまでの所有境界" }
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#turn-input-details: receiptなし起票の実行中/保存の配置; src-electron/coordination/coordination-dispatch.ts" }
 // fault = "目録のscope変更・空の中間snapshot・追加ページが残った時点で起票入口を落とすか、次のlive応答へ付け替える"
 // observable = "対話列の同一応答内にある起票buttonの件数・DOM・focus、保存済み本文、後続ページ取得後に更新される起票本文、openCoordinationの既存IDとtarget"
 // observation_boundary = "consumer"

@@ -57,7 +57,7 @@ it("変更配送とsecret集合変更の再projectionを分離する", () => {
 // @test-value v2
 // kind = "contract"
 // claim = "集中するprogressを件数だけで拒否せず全callbackの実完了を返す"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#streaming-policy" }
+// oracle = { type = "contract", ref = "src-electron/providers/provider-progress.ts" }
 // fault = "未完了callback件数を理由に必要な更新を拒否するかhandlerより先に完了する"
 // observable = "callback実行件数、gate前後の完了件数とfailure通知"
 // observation_boundary = "component-behavior"
@@ -105,7 +105,7 @@ it("event-emitter burstは全callbackの実完了を返す", async () => {
 // @test-value v2
 // kind = "contract"
 // claim = "大きいprogressもhandlerへ全量配送し、同期throwと非同期rejectは元の失敗として通知する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#streaming-policy" }
+// oracle = { type = "contract", ref = "src-electron/providers/provider-progress.ts" }
 // fault = "payload量だけでhandler前に拒否するか、handlerの失敗を握りつぶす"
 // observable = "consumerが受け取るdetail、deliverのreject、failure通知"
 // observation_boundary = "component-behavior"

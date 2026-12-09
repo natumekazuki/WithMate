@@ -8,7 +8,7 @@ import BootApp from "../../src/app/BootApp.js";
 // @test-value v2
 // kind = "contract"
 // claim = "起動待機画面は表示名と詳細なaccessible statusを一つの領域で提供する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window-startup" }
+// oracle = { type = "contract", ref = "src/app/BootApp.tsx" }
 // fault = "待機中の表示名または処理名とbusy状態が欠落し、長い初期化を停止と区別できない"
 // observable = "初期描画のstatus内の表示名、非視覚的処理名、領域のaria-busy"
 // observation_boundary = "component-behavior"

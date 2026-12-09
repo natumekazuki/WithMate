@@ -3543,7 +3543,7 @@ test("ChatWindow はAuxiliaryを幅0で完全に閉じsplitterの再展開導線
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliaryの読込エラー中もsummary switcherが使え、取得済み本文は同じ会話の再取得中・失敗後も保持される"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#scope; docs/design/ui-design-guidelines.md#読込・空・失敗" }
+// oracle = { type = "contract", ref = "src/chat/chat-window.tsx; docs/design/ui-design-guidelines.md#読込・空・失敗" }
 // fault = "Auxiliaryの読込エラーでswitcherを失うか、取得済み本文を待機表示・エラーと差し替えて閲覧位置を失う"
 // observable = "switcherと別Auxiliary選択、対象ボタン、各状態のerror region、取得済み本文DOMの同一性"
 // observation_boundary = "component-behavior"

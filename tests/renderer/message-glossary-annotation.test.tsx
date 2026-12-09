@@ -99,7 +99,7 @@ const matcher = createGlossaryAnnotationMatcher(
 // @test-value v2
 // kind = "contract"
 // claim = "focusとactivation callbackの更新だけでは本文投影を再実行せず、内容revisionとscope変更では注釈を更新する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#repository-glossary-annotation" }
+// oracle = { type = "contract", ref = "src/glossary/MessageGlossaryAnnotations.tsx" }
 // fault = "操作stateがUnicode全文処理を起動する、または再利用がrevisionやscopeの変更を隠す"
 // observable = "Segmenterの呼出数、DOM本文とtooltipのdefinition、現在callbackのactivation"
 // observation_boundary = "component-behavior"

@@ -1963,7 +1963,7 @@ test("directory management crosses persisted Session runtime, MCP and CLI", asyn
 // @test-value v2
 // kind = "contract"
 // claim = "実保存のCoordination詳細はMCPとbound CLIで同じtargetと回答を返し、起票元だけの取得で回答を確定する"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#coordination; docs/runbooks/development-workflow.md MCPとCLIの機能・操作契約" }
+// oracle = { type = "contract", ref = "src-electron/coordination/coordination-dispatch.ts; docs/runbooks/development-workflow.md MCPとCLIの機能・操作契約" }
 // fault = "片方の入口で取得を確定しない、他Sessionの取得で確定する、またはAuxiliary所属Main identityを失う"
 // observable = "両入口の成功結果・record ID・initiatorTarget・取得済み状態、MCPの操作属性"
 // observation_boundary = "public-boundary"

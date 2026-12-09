@@ -242,7 +242,7 @@ test("複数質問を独立に解決しフォーム入力値を履歴へ保存�
 // @test-value v2
 // kind = "contract"
 // claim = "非同期フォーム回答は対象turnの通常入力受付成功後だけ送信済みになり、失敗時は同じフォームから再試行できる"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime" }
+// oracle = { type = "contract", ref = "src-electron/session/session-elicitation-service.ts" }
 // fault = "送信失敗を成功扱いしてフォームを閉じる、重複送信を許す、または回答を別turnへ振り替える"
 // observable = "送信先turnと本文、通知signal、live質問と履歴status、resolve公開APIの成否"
 // observation_boundary = "consumer"
@@ -344,7 +344,7 @@ test("非同期回答は受付後に確定し失敗時はフォームを維持�
 // @test-value v2
 // kind = "contract"
 // claim = "turn終了と送信中の回答受付が競合しても操作を失効し、受付結果を待って履歴状態を確定する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime" }
+// oracle = { type = "contract", ref = "src-electron/session/session-elicitation-service.ts" }
 // fault = "終端で早期に待機を解放して受付成功を未回答として保存するか、失効後に再送する"
 // observable = "live操作の除去、待機Promiseのsettlement、受付結果ごとの最終record status"
 // observation_boundary = "consumer"

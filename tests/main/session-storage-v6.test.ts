@@ -212,7 +212,7 @@ describe("SessionStorageV6", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "ClaudeのApproval・Reviewer・Speedと明示SandboxはV6 checkpointから再読込しても失われない"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#実行設定と-send; docs/design/provider-adapter.md#approval-modes" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts; docs/design/provider-adapter.md#approval-modes" }
   // fault = "新しいClaude modeやFast選択が保存後に既定値へ戻り次turnの権限が変わる"
   // observable = "setSessionExecutionOptions後のgetSessionが返すapprovalMode・codexReviewer・codexSpeed"
   // observation_boundary = "public-boundary"
@@ -293,7 +293,7 @@ describe("SessionStorageV6", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "Session summary のID指定読取は会話テーブルを参照せず、対象行の表示・実行metadataだけを返す"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#読取と通知" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts" }
   // fault = "summary読取がgetSessionを経由してmessage履歴まで走査する"
   // observable = "会話テーブルが利用不能でも取得できる対象summaryと、存在しないIDのnull"
   // observation_boundary = "public-boundary"
@@ -499,7 +499,7 @@ describe("SessionStorageV6", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "V6 Main Session message は bookmark state を JSON projection と再起動後の読込で保持する"
-  // oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md: 永続化" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts: 永続化" }
   // fault = "V6 message JSON projectionからbookmark stateを落とし、再起動後に解除する"
   // observable = "SessionStorageV6のgetSessionが返すmessagesのisBookmarked"
   // observation_boundary = "public-boundary"
@@ -2009,7 +2009,7 @@ describe("SessionStorageV6", () => {
   // observable = "再読込した artifact_body の更新済み詳細と差分"
   // observation_boundary = "component-behavior"
   // scope = "session-artifact-summary-deduplication"
-  // oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts" }
   // lifecycle = "permanent"
   // impact = "大きな artifact 本文の破損または不要な再書込みが発生する"
   // distinction = "metadata-only updateではなく、summaryが同じfull artifactの内容更新を実DBで確認する"
@@ -2203,7 +2203,7 @@ describe("SessionStorageV6", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "実行中の確定Main messageのBookmark追加と解除は古いruntime snapshotの実行中・終端保存後も保持される"
-  // oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md: 実行結果保存時の最新Bookmark保持" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts: 実行結果保存時の最新Bookmark保持" }
   // fault = "runtimeの古いmessage配列を再保存してbookmarkの追加または解除を巻き戻す"
   // observable = "upsertSessionとupsertTerminalSessionの返却値および実DB再読込のmessage bookmark値"
   // observation_boundary = "public-boundary"

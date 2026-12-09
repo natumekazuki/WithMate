@@ -35,7 +35,7 @@ function parentSession(
 // @test-value v2
 // kind = "contract"
 // claim = "DirectoryはMainだけに保存され、Aux行を変更せず全Auxの実行contextが現在の親一覧を使用し、古いAux保存と再起動でも親の変更を維持する"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#Additional Directory; docs/design/auxiliary-session.md#Context boundary" }
+// oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts; src-electron/auxiliary/auxiliary-session-service.ts: allowedAdditionalDirectories" }
 // fault = "AuxへDirectoryを重複保存する、古い実行snapshotの保存で親設定を戻す、別親の許可を混入する、または次turnが古い一覧を使用する"
 // observable = "実DBのDirectory列配置、Aux保存行、Service実行context、CAS結果、再起動後の親設定と本文/draft/thread"
 // observation_boundary = "public-boundary"

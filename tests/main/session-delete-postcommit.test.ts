@@ -24,7 +24,7 @@ function deferred() {
 // @test-value v2
 // kind = "invariant"
 // claim = "単体・期間削除の同期的な削除後処理が失敗しても別Session削除が完了し、親子bindingを失効する。後処理は同じIDで再作成されたDB・cache・runtimeを壊さず、失敗を呼出元へ返す"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-delete" }
+// oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
 // fault = "provider待機またはcloseSessionWindow／broadcastSessionsの同期例外が別削除を止める、binding失効や子の後処理を省く、後処理が新ownerのruntimeを無効化する、または失敗を隠す"
 // observable = "barrier解放前の別削除結果と未settled状態、SQLite行・cache・binding失効・window close・broadcast、runtime detach先、再作成行の不変、削除結果または全失敗を含むAggregateError"
 // observation_boundary = "public-boundary"
@@ -245,7 +245,7 @@ it(
 // @test-value v2
 // kind = "invariant"
 // claim = "単体・期間削除はAuxiliary作成commitと順序づけられ、親読取後に保留したchildも親とともに削除される"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-delete" }
+// oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
 // fault = "Auxiliary commitの親読取後await中に親削除が完了し、削除済み親のchildが後から保存される"
 // observable = "commit保留中の削除判定未開始、解放後の削除結果のchild ID、SQLiteの親子行不在"
 // observation_boundary = "public-boundary"

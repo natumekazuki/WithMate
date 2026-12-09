@@ -207,7 +207,7 @@ test("direct Steer cards show the recorded input state and read the exact messag
 // @test-value v2
 // kind = "contract"
 // claim = "受信指示は保存送信者・送信元Session・@宛先を区別して本文に結び付け、snapshotのない既存入力へ現在Characterを代用しない"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#現行DBと正本; docs/design/desktop-ui.md#turn-input-details" }
+// oracle = { type = "contract", ref = "src/chat/conversation/session-turn-queue-row.tsx: SessionTurnQueueRow; docs/design/desktop-ui.md#turn-input-details" }
 // fault = "受信rowの発言者と@宛先を取り違える、保存送信者名を失う、またはsnapshot欠落を現在identityで埋める"
 // observable = "受信rowの発言者名、@宛先と保存画像、送信元Sessionリンク、本文、Unknown SenderとUnknown Recipient表示"
 // observation_boundary = "component-behavior"

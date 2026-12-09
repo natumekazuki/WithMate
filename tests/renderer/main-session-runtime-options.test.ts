@@ -14,7 +14,7 @@ import type { ConfirmedReviewerChange } from "../../src-shared/session/session-m
 // @test-value v2
 // kind = "contract"
 // claim = "実行中Mainの設定変更は次送信用に渡り、Claudeの確認済みApproval／Reviewer変更は一括送信し、read-onlyとnever時の通常Reviewer変更を拒否する"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#実行設定と-send" }
+// oracle = { type = "contract", ref = "src/chat/runtime/main-session-mutation-operations.ts" }
 // fault = "runningを理由に次設定を拒否するか元Sessionを編集するかread-only/Reviewer禁止を迂回する"
 // observable = "persist結果の設定fieldと確認情報、元capture、禁止操作の戻り値とpersist件数"
 // observation_boundary = "public-boundary"

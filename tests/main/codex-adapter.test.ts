@@ -1480,7 +1480,7 @@ function completed(items: unknown[] = [], status = "completed") {
 // @test-value v2
 // kind = "contract"
 // claim = "未対応通知はprogress callbackの有無やterminal成否にかかわらず受信ごとに既存loggerへ出し、取得済み本文とnative terminal結果を維持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#codex-projection-owner; docs/design/app-log-base.md#provider-diagnostic-log-policy" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-projection-owner.ts; docs/design/app-log-base.md#provider-diagnostic-log-policy" }
 // fault = "progressなしや失敗時に診断を失う、通知をまとめて消す、scope外・Main処理済み通知も記録する、または診断でterminalを変える"
 // observable = "Adapter loggerの種別・相関ID・method/params列、返却本文またはProviderTurnErrorのpartial本文"
 // observation_boundary = "public-boundary"
@@ -2304,7 +2304,7 @@ it("native通知のthreadとturn scopeを保持する", () => {
 // @test-value v2
 // kind = "invariant"
 // claim = "retry error後の同scope有効item activityでlive diagnosticを解除し別scopeや未知deltaでは解除せずterminal failureを保持する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#streaming-policy" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-adapter.ts" }
 // fault = "復帰したassistant生成中も古い再接続errorをlive alertへ出す、または別scope activityでerrorを隠す"
 // observable = "terminal前のassistantText streamErrorMessage turnCompletedとfailed terminal後のerror"
 // observation_boundary = "component-behavior"
@@ -2934,7 +2934,7 @@ it("native fileChangeとcollaborationをartifactへ投影する", async () =>
 // @test-value v2
 // kind = "contract"
 // claim = "Codex活動は識別可能なOperationsとして保存・復元され、画像の本文挿入をせず未知itemの診断だけを残す"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime; https://github.com/natumekazuki/WithMate/issues/931" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-adapter.ts; https://github.com/natumekazuki/WithMate/issues/931" }
 // fault = "activityをunknownへ落とす、artifact保存でID/pathを失う、画像を本文へ追加する、または未知itemのwarningを抑制する"
 // observable = "Adapter結果・SessionStorage再open後のoperationTimeline・本文・providerMetadataとwarning log"
 // observation_boundary = "public-boundary"
@@ -3261,7 +3261,7 @@ setInterval(() => {}, 1000);
 // @test-value v2
 // kind = "contract"
 // claim = "実stdioのACK前burstは全本文・ツール結果・承認を保持し、別thread通知を破棄してWorker配送をbatch化する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#streaming-policy" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-adapter.ts" }
 // fault = "正常burstを拒否する、本文/承認を失う、別thread通知をWorkerへ転送する、またはevent毎にWorkerへ往復する"
 // observable = "全assistantTextとtool出力、承認回数、transport close、実Worker境界の配送回数とevent数/scope"
 // observation_boundary = "public-boundary"
@@ -3628,7 +3628,7 @@ it("final progress失敗のkey echoをapp logから除去する", async () =>
 // @test-value v2
 // kind = "contract"
 // claim = "terminal control成功後の最終本文またはstep consumer拒否をpartial付き失敗で返し、cleanupを完遂して既存provider失敗を上書きしない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#streaming-policy" }
+// oracle = { type = "contract", ref = "src-electron/providers/codex/codex-adapter.ts" }
 // fault = "最終consumer拒否を警告だけにして成功を返す、partialを捨てる、Workerを解放しない、またはcleanup例外で元の失敗を上書きする"
 // observable = "成功したterminal control callback、ProviderTurnErrorのmessageとpartial本文・操作、transport.closeと実Worker terminateの完了"
 // observation_boundary = "public-boundary"

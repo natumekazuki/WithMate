@@ -170,7 +170,7 @@ test("MainとAuxiliaryは失敗理由を本文と分離して再読する", asyn
 // @test-value v2
 // kind = "invariant"
 // claim = "旧通知付き失敗履歴の全文読取後に変更されたMain/AuxiliaryのBookmarkは、古いsnapshotの全文保存後も付与・解除の両方向で保持される"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md: 実行結果保存時の最新Bookmark保持" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts: 実行結果保存時の最新Bookmark保持" }
 // fault = "保存側が旧通知付きDB本文と通知分離後のsnapshotを異なるmessageと判定し、古いBookmarkを採用する"
 // observable = "MainのupsertSessionとAuxiliaryのupdateAuxiliarySessionIfMatchesの返却値・再読込のBookmark、本文、失敗理由"
 // observation_boundary = "public-boundary"
@@ -643,7 +643,7 @@ test("Auxiliary draft storage はCAS保存と送信consumeを分離する", asyn
 // @test-value v2
 // kind = "invariant"
 // claim = "Auxiliary draft の最終transactionは親のread-only境界とdraft rowのowner不一致を拒否する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "read-only親または不整合なdraft ownerをwritableとして扱い、本文やownerを更新する"
 // observable = "save/consume outcome and persisted draft record"
 // observation_boundary = "public-boundary"
@@ -741,7 +741,7 @@ test("Auxiliary draft はread-only親と不整合ownerを更新しない", async
 // @test-value v2
 // kind = "contract"
 // claim = "draftの最終使用時刻は旧full session保存後も一覧summaryと最新会話選択のrecencyへ投影される"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "SQLの並び順だけdraft時刻を使い、rendererへ古いsummary.updatedAtを返して再ソートを逆転させる"
 // observable = "list summary updatedAt/order and latest full session id"
 // observation_boundary = "public-boundary"
@@ -817,7 +817,7 @@ test("Auxiliary draft recency は旧full保存後も一覧と最新会話選択�
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliary turn draft operation はconsume後の失敗だけをCAS復元し、後続saveを古い復元で上書きしない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "consume後のadmission失敗でdraftを失う、または後続saveを古い復元で上書きする"
 // observable = "runtime callback count, quit barrier result, and durable draft text/revision"
 // observation_boundary = "public-boundary"
@@ -933,7 +933,7 @@ test("Auxiliary turn draft operation は失敗時復元と後続save保全を行
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliaryの開始・追加入力・終端の確定本文は保存後に親Sessionへ一度通知され、通知失敗でも保存済み結果を返す"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#送信受付の共通反映" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "本文保存を通知せず履歴再取得が起きない、別ownerへ通知する、保存前に通知する、または通知例外を保存失敗として返す"
 // observable = "通知時に再取得した親IDと保存本文、通知回数、serviceの成功結果と失敗保存後の通知回数"
 // observation_boundary = "public-boundary"
@@ -1059,7 +1059,7 @@ test("Auxiliaryの確定本文は保存後に親へ通知し通知失敗でも�
 // @test-value v2
 // kind = "invariant"
 // claim = "Auxiliary terminal markerのSQLite更新失敗では本文とartifactもrollbackされ、送信draftは復元される。成功時は同じownerのmarkerと本文を確定しdraftをconsumeする"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "本文だけをcommitした後marker更新が失敗し、保存済み応答と復元draftが併存する"
 // observable = "service送信結果、storageから再取得した本文・artifact詳細・draft、turn storageのphaseとassistant位置"
 // observation_boundary = "public-boundary"
@@ -1222,7 +1222,7 @@ test("Auxiliary terminal保存はmarker故障で本文をrollbackし送信draft�
 // @test-value v2
 // kind = "contract"
 // claim = "実行中Auxiliaryのdraft保存は受付状態から独立し、consumeはMainの許可を検証してsteer失敗時の本文をCAS復元する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "受付停止中のdraft保存を拒否する、rendererフラグで実行中consumeを許可する、またはsteer失敗時に本文を失う"
 // observable = "service save結果、steer callback回数、永続draft本文/revision"
 // observation_boundary = "public-boundary"
@@ -1328,7 +1328,7 @@ test("Auxiliary実行中inputはMainの許可とdurable revisionを検証し失�
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliary入力のACK待ち中の編集は受付停止後も成功・拒否後のdurable revisionへ通常CAS保存される"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "terminalまたはcancel後のrunning行を理由にqueued編集の保存や失敗復元を拒否する"
 // observable = "owner flush完了、hasPending、永続draft本文/revision、stale保存結果"
 // observation_boundary = "public-boundary"
@@ -1468,7 +1468,7 @@ test("Auxiliary ACK待ち中の編集は受付停止後も成功・拒否の現�
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliary送信の終了待ちは先にsettleした復元失敗も再保存まで保持し、永続済の編集・削除・再作成を上書きせず解消する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "DB closeが送信runまたは失敗時復元より先に進み、再起動後にconsume済みdraftが空になる"
 // observable = "pending barrier settlement, repeated quit failure after send settlement, restored SQLite draft after reopening, and unchanged later durable state"
 // observation_boundary = "public-boundary"
@@ -1914,7 +1914,7 @@ test("AuxiliarySessionStorage は軽量summaryを保存して再読込する", a
 // @test-value v2
 // kind = "invariant"
 // claim = "Auxiliary session message は payload JSON と再起動後の読込で bookmark state を保持する"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md: 永続化" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts: 永続化" }
 // fault = "Auxiliary本文のbookmark stateをpayloadへ保存しない、または再読込時に落とす"
 // observable = "upsertAuxiliarySessionとgetAuxiliarySessionが返すmessagesのisBookmarked"
 // observation_boundary = "public-boundary"
@@ -2032,7 +2032,7 @@ test("AuxiliarySessionStorage は最終使用順で一覧を返す", async () =>
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliaryの新規作成はtitleとpreviewを空にし、不正optionの再送を拒否する。作成・更新・再読込は各会話のruntime option、draft、thread、preview、親境界を保つ"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "既存clientRequestIdの再送で入力検証を迂回する、複数Auxiliaryやstale保存で別会話の状態を上書きする、初期titleやpreviewを誤表示する、または親境界を越えて残す"
 // observable = "既存clientRequestId付き不正optionのreject、作成時のtitleとpreview、再読込・runtime upsert・stale update・parent filteringの公開結果、実行設定更新後の保存専用catalogRevision保持"
 // observation_boundary = "public-boundary"
@@ -2486,7 +2486,7 @@ test("AuxiliarySessionService は親の作業 context と未指定 runtime optio
 // @test-value v2
 // kind = "invariant"
 // claim = "Auxiliary Character選択はMainを除外し、snapshot生成失敗時に既存draft/threadを壊さない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#character-identity" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
 // fault = "Main Characterを再利用する、または新規作成失敗で既存Auxiliaryの会話状態を失う"
 // observable = "作成結果のcharacterIdと既存Auxiliaryのdraft/thread/messages"
 // observation_boundary = "public-boundary"
@@ -2740,7 +2740,7 @@ test("Auxiliary作成と親削除は同じcoordinatorでorphanを作らない", 
 // @test-value v2
 // kind = "invariant"
 // claim = "Auxiliary Sessionは作成時に親のReviewerを引き継ぎ、その後の変更を自身だけへ永続化する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#context-boundary" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "Auxiliaryが親のAuto-reviewを継承しない、再読込で消える、またはAuxiliary変更が親へ漏れる"
 // observable = "作成直後と再読込後のReviewer、Auxiliary更新後も変化しない親Reviewer"
 // observation_boundary = "public-boundary"
@@ -3507,7 +3507,7 @@ test("Auxiliary runtime session は parent の session files directory を追加
 // @test-value v2
 // kind = "contract"
 // claim = "既存リリースのAuxiliary payloadは不正行がある間atomicに留まり、修復後に会話とdraftを別保存単位へ移行する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "移行途中で一部の行やdraftを確定し、または旧会話・thread・request identityを失う"
 // observable = "失敗時の旧payloadと行数、再試行後のsession/draft/messageとschema列"
 // observation_boundary = "public-boundary"
@@ -3724,7 +3724,7 @@ test("Auxiliary draft migration はactive/closedを移行しmalformed payloadを
 // @test-value v2
 // kind = "contract"
 // claim = "実行中Auxiliaryの次送信用設定は旧captureを変更せずcheckpoint失敗でも保持され、metadata保存は本文・threadを維持しread-only親の選択を拒否する"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#実行設定と-send" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "running選択を拒否するか旧captureを変えるかcheckpoint失敗で選択を戻すかmetadata保存でthread/本文を変えるかread-only親を受理する"
 // observable = "旧capture、checkpoint失敗とmetadata保存後の選択/本文/runState、保存済みmodel/threadとread-only親の拒否"
 // observation_boundary = "public-boundary"
@@ -3863,7 +3863,7 @@ test("AuxiliarySessionService はcheckpoint失敗後のmetadata保存でthread�
 // @test-value v2
 // kind = "invariant"
 // claim = "実行中の確定Auxiliary messageに対するbookmark追加と解除は、古いruntime snapshotの実行中・終端保存後も維持される"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md: 実行結果保存時の最新Bookmark保持" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts: 実行結果保存時の最新Bookmark保持" }
 // fault = "runtimeの全文CASがbookmark操作を並行変更として拒否するか、古いsnapshotのbookmark値で保存済み状態を戻す"
 // observable = "updateAuxiliarySessionIfMatchesの結果と実DB再読込のmessage bookmark値"
 // observation_boundary = "public-boundary"
@@ -3981,7 +3981,7 @@ test("Auxiliary実行中Bookmarkは古いruntime snapshotの保存で巻き戻�
 // @test-value v2
 // kind = "invariant"
 // claim = "Auxiliary runtime metadata CAS は payload の本文と draft を保持し stale patch を拒否する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "catalog migration が auxiliary payload 全体を書き戻し、本文またはdraftを失う"
 // observable = "listAllAuxiliarySessions の metadata、messages、composerDraft、CAS結果"
 // observation_boundary = "public-boundary"
@@ -4071,7 +4071,7 @@ test("Auxiliary runtime metadata CAS は payload の本文と draft を保持し
 // @test-value v2
 // kind = "invariant"
 // claim = "親Sessionのdeleteはlegacy/V6どちらの正規storage経路でもAuxiliaryと独立draftを同時に除去する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "親削除でAuxiliary本文だけを消し、独立draft rowを孤児として残す"
 // observable = "親削除後のAuxiliary readとdraft read"
 // observation_boundary = "public-boundary"
@@ -4128,7 +4128,7 @@ test("legacy/V6親削除はAuxiliary draft rowも除去する", async () => {
 // @test-value v2
 // kind = "invariant"
 // claim = "Auxiliaryの非同期読取後更新は削除済み行を再作成せず、現存行のmetadata更新だけを成功させる"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "親削除後に保持済みpayloadを汎用UPSERTし、削除済みAuxiliaryを孤立行として復活させる"
 // observable = "CAS更新結果、削除後のrow不在、現存rowの本文とmetadata"
 // observation_boundary = "public-boundary"
@@ -4300,7 +4300,7 @@ test("Auxiliaryの削除後更新は行を復活させず現存行のmetadata更
 // @test-value v2
 // kind = "invariant"
 // claim = "Auxiliary serviceはcaptured storage ownerへ更新し、親削除後はそのownerで更新を拒否する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "await中のstorage交換で更新を新storageへretargetする、または親削除後に旧rowを更新する"
 // observable = "captured old storageの更新成功、新storageのsentinel不変、親削除後の更新拒否と旧row不在"
 // observation_boundary = "public-boundary"
@@ -4461,7 +4461,7 @@ test("Auxiliary serviceはcaptured ownerへ更新し親削除後の更新を拒�
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliaryのmessage一覧はartifact詳細を展開せず、対象messageの詳細・正常未記録・破損を別取得で区別する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "artifact詳細を軽量messageへ混入させる、詳細を失う、または不正JSON/nonobjectを正常な空artifactやnullへ変換する"
 // observable = "再読込したmessage投影と対象indexのartifact detail・null・破損例外"
 // observation_boundary = "public-boundary"
@@ -4560,7 +4560,7 @@ test("Auxiliary artifact詳細はmessage投影と分離して再読込できる"
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliary metadataだけの保存では既存message行とartifact詳細を再作成しない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-storage.ts" }
 // fault = "titleやruntime更新のたびに会話message行を削除して再挿入する"
 // observable = "同じmessageのSQLite rowid・created_at・body"
 // observation_boundary = "implementation"

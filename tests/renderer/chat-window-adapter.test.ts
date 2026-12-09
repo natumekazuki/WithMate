@@ -478,7 +478,7 @@ test("createStaticChatHeaderProps は操作を隠す header 既定値を補う",
 // @test-value v2
 // kind = "invariant"
 // claim = "live session message column projection が bookmark toggle callback を共通propsへ保持する"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md: UI仕様" }
+// oracle = { type = "contract", ref = "src/chat/chat-window-adapter.ts: UI仕様" }
 // fault = "buildLiveSessionMessageColumnProps が入力された onToggleMessageBookmark を返却propsから落とす"
 // observable = "返却された message column props の onToggleMessageBookmark"
 // observation_boundary = "component-behavior"

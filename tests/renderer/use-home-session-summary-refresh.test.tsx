@@ -178,7 +178,7 @@ async function mount(t: TestContext) {
 // @test-value v2
 // kind = "contract"
 // claim = "適用済み検索には追加待機せずRecent/Pinnedを置換し、初回待機中なら全scopeを初期化する。以降の検索はopenと利用履歴を保持し、focus・open ID変更・再有効化は全scopeを更新する"
-// oracle = { type = "contract", ref = "docs/features/home-session-pagination.md 再取得時の状態維持" }
+// oracle = { type = "contract", ref = "src/home/use-home-session-summary-refresh.ts 再取得時の状態維持" }
 // fault = "適用済み検索に二重待機を加える、初回全scope要求を検索で取消す、検索ごとに検索非依存のreadを発行する、またはfull更新契機を検索専用へ縮小する"
 // observable = "hook経由のAPI要求scope・検索語・回数とopen/利用履歴の取得status・保持値"
 // observation_boundary = "component-behavior"
@@ -239,7 +239,7 @@ test("検索は一覧pageだけを置換し、初回とfull更新契機は独立
 // @test-value v2
 // kind = "invariant"
 // claim = "検索変更前後に届いた通知は失効中のread完了後に最新検索へ反映し、検索変更で独立情報の更新を落とさず重複取得もしない"
-// oracle = { type = "contract", ref = "docs/features/home-session-pagination.md 再取得時の状態維持" }
+// oracle = { type = "contract", ref = "src/home/use-home-session-summary-refresh.ts 再取得時の状態維持" }
 // fault = "query変更時に実行中またはpendingの通知IDを失うか、後続検索要求が独立情報のstatusをloadingのまま残す"
 // observable = "open APIへ渡す通知ID集合、利用履歴取得数、最新検索pageと各scopeのloaded状態"
 // observation_boundary = "component-behavior"

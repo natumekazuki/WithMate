@@ -107,7 +107,7 @@ describe("provider artifact", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "artifactはoperationsとrun checksを保持する"
-  // oracle = { type = "contract", ref = "docs/design/provider-adapter.md#Artifact-Summary-Policy" }
+  // oracle = { type = "contract", ref = "src-electron/providers/provider-artifact.ts: buildArtifactFromOperations" }
   // fault = "操作や実行条件をartifactから落とす"
   // observable = "artifact operationTimeline、runChecks"
   // observation_boundary = "component-behavior"

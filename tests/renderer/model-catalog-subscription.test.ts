@@ -230,7 +230,7 @@ test("startModelCatalogSubscription は初回取得と購読更新を反映す�
 // @test-value v2
 // kind = "invariant"
 // claim = "購読したsnapshotは状態遷移を反映し、遅い初回取得で上書きしない"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md#cacheと更新" }
+// oracle = { type = "contract", ref = "src/settings/model-catalog-subscription.ts" }
 // fault = "遅い初回取得が購読済snapshotを上書きする"
 // observable = "applied snapshot sequence"
 // observation_boundary = "public-boundary"

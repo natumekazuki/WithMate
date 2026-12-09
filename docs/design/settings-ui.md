@@ -19,7 +19,6 @@
 - `Session Turn Notification`はturn完了・失敗、Codexの構造化質問、ローカルPRの作成・新版の通知に共通で適用する。`Notification Response Preview`は成功したturnの完了通知だけを対象とし、質問文や入力値は表示しない。通知の条件と復帰先は[Desktop UI](desktop-ui.md#windows-session-notifications)を参照する
 - `Session Approval Notification`はMain／AuxiliaryのCodex・Copilot・Claude・OpenCodeの承認待ち通知を独立して切り替える。既定値は有効で、通知内容はSession名と承認待ちだけとし、承認内容やwarning、pathは表示しない
 - file picker / save dialog は Main Process 側で開く
-- Main Process側のsettings更新は`src-electron/settings/settings-catalog-service.ts`、SDK model取得は`src-electron/settings/provider-model-discovery-service.ts`が担当する。renderer側のprovider row組み立ては`src/settings/settings-view-model.ts`に寄せる
 
 ## Interaction
 
@@ -32,42 +31,9 @@
 
 操作結果は操作ごとに扱い、並行した別操作の成功で未解消の失敗理由を消さない。再操作の結果はその操作の失敗理由だけを更新・解消する。失敗は元の操作buttonの横のiconで示し、そのbuttonから再操作できる。診断原文はiconから非modal popoverで開き、元の操作を覆わずに画面内へ配置する。長文は内部scroll・選択でき、Escape・閉じるbuttonでは入口へfocusを戻し、入口の再操作・外側clickでも閉じる。入力修正が必要な案内はフィードバック領域へ直接表示する。未解消の失敗がある間は通常の結果通知を出さない。ユーザーによるdraft編集では結果通知をクリアする。
 
-## Layout
-
-- Home toolbar
-  - `Settings`
-  - `Add Character`
-  - `New Session`
-- Settings Window
-  - `App`
-    - `Launch At Login`
-    - `Session Turn Notification`
-    - `Notification Response Preview`
-    - `Session Approval Notification`
-    - `Close Action Dock After Send`
-    - `Scroll To Latest On Send`
-    - `Preview Wheel Zoom Step`
-    - `Force Auto Run And Full Access`
-  - `Prompt Context`
-    - `Character Definition Snapshot`
-    - `Current Date`
-  - `Coding Agent Providers`
-    - providerごとの開閉見出しに名前とEnabled / Disabledを表示し、展開内のEnabled checkboxで有効化を編集する
-    - providerごとの`Models`からModel管理を開く
-    - OpenCodeの認証はOpenCode側で設定する
-    - provider ごとの `Provider File Settings`
-      - `Root Directory`
-      - `Skill Relative Path`
-      - `Instruction Relative Path`
-  - `Diagnostics`
-    - `Open Logs` / `Open Crash Dumps`
-- `Repository Glossary`
-  - `Glossary Proactive Create Limit`
-- `Save Settings`
-- 結果フィードバック
-- 本文の末尾に `App Version`（起動中のアプリのversion。設定として保存しない）
-
 ## Model Management
+
+Providerを本人との会話には使い、Agent間操作に参加させたくない場合は、`Enabled` を維持したまま `Allow Orchestration` をOFFにします。[Agent間操作の適用範囲](provider-adapter.md#orchestration)も参照してください。
 
 `Coding Agent Providers`の各providerに`Models`入口を置き、同じSettings Windowの本文を共通の管理画面へ切り替える。検索とModel単位のcheckboxは4 provider共通とし、OpenCodeだけnativeサービスごとのcheckboxと配下のModel一覧を持つ。サービスOFFは個別設定を上書きせず、サービスONで元の個別設定へ戻る。
 
@@ -79,53 +45,15 @@ Model一覧の先頭に`Enable All`／`Disable All`を置く。OpenCodeでは展
 
 現在のSDK cacheから一覧を作り、cacheから消えた保存済みの無効IDも再有効化できる形で表示する。検索・自然順は通常のModel pickerと共有し、管理画面のcheckbox操作とは分離する。cache更新で編集中draftや検索文字列、操作中の行のfocusを失わない。取得中・失敗は対象領域で表示する。
 
-`Back`はproviderの`Models`入口へfocusを戻し、編集内容を単一の`AppSettings draft`へ保持する。既存の`Save Settings` footerとdirty判定を共用し、独立した保存、Window、設定storeは追加しない。候補の除外と実行時の検査は[Model Availability](model-catalog.md#model-availability)に従う。
-
-## Current Scope
-
-- `App` の `Close Action Dock After Send` を含む表示設定の保存
-- `Preview Wheel Zoom Step`は画像／SVG／Mermaidの共通previewと画像lightboxのCtrl＋wheelの加算刻みを設定する。labelと3桁用の短い入力欄を横並びにし、通常時の説明文・単位表示は置かない。単位はpercentage points、既定値5、範囲は整数1〜100とする。空入力・小数・範囲外は入力欄にエラーを示して保存を止め、保存境界でも不正値を拒否する。設定項目がない既存データは5で初期化し、明示された不正な保存値を既定値へ置き換えない
-- 刻みはapp共通の`AppSettings.previewWheelZoomStep`として永続化し、保存後は開いているSession／独立File Previewへ通知する。次のCtrl＋wheelから新しい刻みを使い、現在倍率・Fit状態・pan位置、Zoom In／Outの10ポイント刻みは変えない。独立File Previewは初期取得と変更通知を購読し、設定取得中・失敗時はCtrl＋wheelの倍率変更だけを止める。preview本体と他の倍率操作は維持し、読込中表示と失敗時のRetryを提供する
-- `Prompt Context` の2項目を個別に保存し、既定値はすべて有効とする。表示labelは `Character Definition Snapshot` / `Current Date` とし、補足説明やHelp iconは表示しない。`Output Boundary`、`Workspace`、`User Input`、添付 reference などの作業境界は切り替えない
-  - `Character Definition Snapshot` は Character の名前・説明・`character.md` 本文を切り替える。OFFでも通常 session の Character snapshot に対する `Output Boundary` は残す
-  - `Current Date` は通常SessionのinputへUTC offset付き現在日時を渡すか切り替える。保存済みの日時ON/OFFは維持し、履歴・作業時間の集計は行わない
-- `Current Date` は Copilot の system session cache を変えず、Character定義の切替はsystem messageの変更として扱う
-- `Launch At Login` の保存。保存後は Electron login item 設定へ反映し、起動時は `--background` で Boot / Home window を表示しない
-- coding provider ごとの enable / disable
-- Claude AgentとOpenCodeは初期状態で無効とし、有効化した場合だけ新規Sessionのprovider候補に出す。Codexは既定のproviderとして維持する
-- OpenCodeの認証設定はOpenCode側で行い、WithMateではkeyを編集・保持しない。保存済みのOpenCode用keyはstorage ownerの起動時に対象fieldだけを除去し、他providerのkey、provider設定、会話、threadを保持する。このcleanupでは通常の設定更新によるthread invalidationを行わない。読込・保存境界でもOpenCode用keyは空へ正規化し、OpenCodeへ自動コピーしない
-- Model候補はSDKから自動取得し、Settingsに手管理のimport／exportやrefresh操作は置かない。provider設定変更時は有効なproviderをbackground取得し、context別cacheを使う。現在選択やdraftは書き換えない。詳細は[Provider Model Discovery](model-catalog.md)を参照する
-- coding provider ごとの `Provider File Settings`
-  - `Root Directory` は provider ごとの file 設定の基準 directory として保持される
-  - `Skill Relative Path` がある場合は root 配下の相対 path として解決される
-  - `Instruction Relative Path` は root 配下の instruction file 設定として保持される
-  - runtimeのskill探索にはskill folderを使い、instruction fileは設定値として保持する
-  - Claude Agentで設定したskill folderも既存のWithMate探索へ使うが、SDKのnative Skill探索元として自動登録しない。選択したskillだけをpathのdirectiveでturnへ渡す。Claude CLIの本人ログイン・native設定・repositoryの`CLAUDE.md`と`.claude/skills`はSDKが読み込み、Settingsはcredentialや独自OAuthを提供しない
-  - OpenCodeではnative config rootの`AGENTS.md`と`skills/<name>/SKILL.md`を読込先として案内する。任意の同期先をOpenCode設定へ自動登録せず、foregroundのnative設定読込を維持する
-- Diagnostics の folder open
-
 ## Runtime Policy
 
 ### Settings Runtime
 
-- Main Process側の`app settings`更新、rollback、関連session／telemetry invalidationは`SettingsCatalogService`が担当する
-- renderer 側では `HomeApp.tsx` が storage 正規化を直接持たず、`home-settings-view-model` の derived data を使って provider row を描画する
-- renderer 側の provider settings draft 更新は `home-settings-draft` の pure function を経由する
-- provider file settings の directory / file picker は、`Root Directory` 配下で選ばれた path だけを相対 path として draft へ反映する
-- `HomeApp.tsx` は provider settings を別 state で持たず、単一の `AppSettings draft` を編集する
-- save時のpayloadは`settings-view-model`が設定draftから組み立てる。SDK model一覧の取得を待たず、設定保存でSessionのmodel／Depthを変更しない
+- Provider File Settingsで選ぶファイルやフォルダーは、`Root Directory` の配下に置いてください。
 - Settings Windowはapp settingsを取得し、失敗は対象領域で再試行する。無関係な取得の完了や再試行で編集中draftを初期化しない。表示は共通spinnerとaccessible status/busyへ集約し、正常な読込中にLoading文字列を重ねない
 - App Versionは起動中のMain Processから取得し、設定の読込・保存とは独立して表示する。取得失敗時は表示箇所で再試行できる。
-- Settings Windowのsaveの文言組み立てと戻り値解釈は`settings-actions`が担当する
-- Settings 保存成功時は renderer 側で戻り値の `appSettings` を draft に同期し、dirty 状態を解消する。完了後に常設の成功説明を残さない
-- Settings の save が成功しても、その待機中に加えられた変更は上書きせず、`Unsaved Changes` として draft に残す
 - 未保存の変更がある Settings ウィンドウを閉じると、破棄の確認を表示する。`Cancel` では変更を保持し、`Discard And Close` で破棄して閉じる。未編集、または保存後に変更していなければ確認なしで閉じる。
 - Keyboard Shortcuts の登録待ちでは、修飾キーなしの `Escape` で割当を変えず一覧へ戻る。
 - Session Windowから変更するHeader・Action Dock・Side Paneの復元設定は即時適用する。Mainは変更項目の現在値を保持して設定再取得へ反映し、DBへの任意checkpointは別ラインで行う。保存失敗は診断ログへ残し、表示や操作は巻き戻さない。Settings Windowの明示的なSaveとは保存保証を分ける
-- Settings Window の Diagnostics 表示は`SettingsContent.tsx`が担当し、操作導線はfolder openとSettings saveに限定する
 - Character editor は Settings Window から分離し、Home の `Characters` panel から開く独立 `Character Editor Window` で扱う。
 - `character.md` の validation error は `Character Editor Window` の raw editor 操作結果として表示する。
-
-## Non Goals
-
-- Home に設定項目を常設すること

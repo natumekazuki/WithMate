@@ -220,7 +220,7 @@ test("Glossary検索は別queryの結果と旧revisionの遅延応答を混ぜ�
 // @test-value v2
 // kind = "contract"
 // claim = "内容不変通知はmatcherとactivation identityを維持し、revision変更・invalid化・scope/Session切替は現在値で再投影とactivationを判定する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#repository-glossary-annotation" }
+// oracle = { type = "contract", ref = "src-electron/glossary/glossary-application-service.ts" }
 // fault = "sequenceや表示通知でmatcherを再compileする、または旧scopeのcallbackで現在の用語を開く"
 // observable = "hookのmatcher/callback identity、range definitionと選択用語"
 // observation_boundary = "component-behavior"

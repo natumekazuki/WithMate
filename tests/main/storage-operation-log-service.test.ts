@@ -303,7 +303,7 @@ test("disposeは最終集計を一度flushしてtimerを停止する", (t) => {
 // @test-value v2
 // kind = "invariant"
 // claim = "診断write失敗はconsole.warnで明示し、実coordinatorの成功値と元の失敗例外を変えない"
-// oracle = { type = "contract", ref = "docs/design/app-log-base.md#failure-handling" }
+// oracle = { type = "contract", ref = "src-electron/app/storage-operation-log-service.ts" }
 // fault = "診断write失敗がstorage結果を置換するか、timerの未捕捉例外になるか、黙って失われる"
 // observable = "coordinatorの戻り値とreject例外、console.warn回数、write再試行回数"
 // observation_boundary = "public-boundary"

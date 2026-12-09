@@ -25,7 +25,7 @@ function createLegacyTable(db: DatabaseSync): void {
 // @test-value v2
 // kind = "contract"
 // claim = "旧V6の最小turn owner・結果・本文位置・時刻は再起動後も通常会話を変更せず利用できる"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema、docs/design/database-schema.md#storage-overview" }
+// oracle = { type = "contract", ref = "src-electron/session/session-turn-storage-v6.ts" }
 // fault = "移行でturn linkageや結果を破棄する、または通常artifactを旧Audit詳細で置換する"
 // observable = "移行直後のMain応答本文・artifactの保存値、turnのowner・phaseと外部キー整合性、再open後のturnの本文位置・thread・終端時刻・エラー"
 // observation_boundary = "public-boundary"

@@ -35,7 +35,7 @@ describe("persistent store owner guard", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "永続storeのowner切替後に、旧Session mutation queueの遅延応答が新storageまたは新cacheへ反映されない"
-  // oracle = { type = "contract", ref = "docs/design/database-schema.md#storage-overview" }
+  // oracle = { type = "contract", ref = "src-electron/storage/storage-worker-client.ts" }
   // fault = "旧ownerのstorage応答後に新ownerのcacheへSessionを投影する"
   // observable = "旧storageのwrite数、新storageのwrite数、cacheのSession一覧、mutation promiseの拒否"
   // observation_boundary = "public-boundary"
