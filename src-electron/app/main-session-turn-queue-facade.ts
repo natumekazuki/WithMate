@@ -45,6 +45,8 @@ import type {
 import type { SessionExecutionReadResult } from "../../src-shared/session/session-execution-window-contract.js";
 import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
 import type { SessionTurnQueueService } from "../session/session-turn-queue-service.js";
+import { ComposerAttachmentValidationError } from "../files/composer-attachments.js";
+import { WorkspaceDirectoryValidationError } from "../files/workspace-directory-validation-service.js";
 import { SessionScheduleRejectedError } from "../session/session-schedule-errors.js";
 
 /** 現行ストア、受付前検証、キューの永続化と表示を組み立てる依存。 */
@@ -71,6 +73,11 @@ export type MainSessionTurnQueueFacadeDeps = {
   ): Promise<{ provider: ModelCatalogProvider }>;
   /** 送信本文の添付参照を Session のルートから解決する。 */
   preview(session: Session, userMessage: string): Promise<ComposerPreview>;
+  /** 予約の初回発火で本文の添付参照を解決し、既知の不正入力と一時的 I/O 障害を構造化エラーで区別する。 */
+  resolveScheduledAttachments?(
+    session: Session,
+    userMessage: string,
+  ): Promise<SessionTurnQueueCapturedInput["attachments"]>;
   /** 再試行元の Turn と確定入力の保存状態を確認する。 */
   readRetryExecution?(
     input: RetryFailedSessionTurnRequest,
@@ -645,6 +652,7 @@ export class MainSessionTurnQueueFacade {
     requestId: string,
     input: {
       userMessage: string;
+      attachments?: SessionTurnQueueCapturedInput["attachments"];
       executionOptions?: SessionMessageExecutionOptions;
     },
   ): Promise<SessionTurnQueueCapturedInput> {
@@ -696,9 +704,12 @@ export class MainSessionTurnQueueFacade {
     try {
       await this.deps.validateWorkspace(session);
     } catch (error) {
-      throw new SessionScheduleRejectedError(
-        error instanceof Error ? error.message : String(error),
-      );
+      if (
+        error instanceof WorkspaceDirectoryValidationError &&
+        error.reason !== "unavailable"
+      )
+        throw new SessionScheduleRejectedError(error.message);
+      throw error;
     }
     const catalog = await this.deps.validateProvider(session);
     let executionOptions: SessionExecutionOptions;
@@ -713,9 +724,42 @@ export class MainSessionTurnQueueFacade {
         error instanceof Error ? error.message : String(error),
       );
     }
-    const preview = await this.deps.preview(session, userMessage);
-    if (preview.errors.length)
-      throw new SessionScheduleRejectedError(preview.errors[0]!);
+    /** 既知の不正な添付理由だけを確定拒否へ変換し、一時的な I/O 障害は未受付の延期としてそのまま返す。 */
+    function rethrowAttachmentError(error: unknown): never {
+      if (
+        error instanceof ComposerAttachmentValidationError &&
+        error.reason !== "unavailable"
+      )
+        throw new SessionScheduleRejectedError(error.message);
+      throw error;
+    }
+    let attachments: SessionTurnQueueCapturedInput["attachments"];
+    if (input.attachments !== undefined) {
+      if (!this.deps.validateRetryAttachments)
+        throw new Error(
+          "Scheduled retry attachment validation is unavailable.",
+        );
+      try {
+        await this.deps.validateRetryAttachments(session, input.attachments);
+      } catch (error) {
+        rethrowAttachmentError(error);
+      }
+      attachments = structuredClone(input.attachments);
+    } else if (this.deps.resolveScheduledAttachments) {
+      try {
+        attachments = await this.deps.resolveScheduledAttachments(
+          session,
+          userMessage,
+        );
+      } catch (error) {
+        rethrowAttachmentError(error);
+      }
+    } else {
+      const preview = await this.deps.preview(session, userMessage);
+      if (preview.errors.length)
+        throw new SessionScheduleRejectedError(preview.errors[0]!);
+      attachments = preview.attachments;
+    }
     const latestSettings = await this.deps.getAppSettings();
     try {
       if (!getProviderAppSettings(latestSettings, session.provider).enabled)
@@ -746,7 +790,7 @@ export class MainSessionTurnQueueFacade {
         submitSource: "composer",
         executionOptions,
       },
-      attachments: preview.attachments,
+      attachments,
       provider: session.provider,
       workspacePath: session.workspacePath,
       origin: {

@@ -1,11 +1,22 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
+import {
+  assertCapturedComposerAttachmentsAvailable,
+  resolveComposerAttachmentsForDelivery,
+  type ComposerAttachmentFsOps,
+} from "../../src-electron/files/composer-attachments.js";
+import { physicalFs } from "../../src-electron/files/physical-fs.js";
+import {
+  WorkspaceDirectoryValidationError,
+  WorkspaceDirectoryValidationService,
+} from "../../src-electron/files/workspace-directory-validation-service.js";
+import { resolveWorkspaceDirectoryValidationMessage } from "../../src-shared/window/workspace-directory-validation.js";
 import {
   RuntimeTurnInactiveError,
   runWithRuntimeTurnAdmission,
@@ -102,6 +113,10 @@ async function fixture(t: TestContext, start: string) {
   let providerUnavailableError: Error | null = null;
   let onValidateProvider: ((provider: string) => void | Promise<void>) | null =
     null;
+  let workspaceValidator = new WorkspaceDirectoryValidationService();
+  let attachmentFsOps: ComposerAttachmentFsOps = physicalFs;
+  let initialAttachmentResolutions = 0;
+  let retryAttachmentValidations = 0;
   let activeTimer: { delayMs: number; callback: () => void } | null = null;
   const dispatched: SessionTurnQueueReceipt[] = [];
   const errors: unknown[] = [];
@@ -158,8 +173,18 @@ async function fixture(t: TestContext, start: string) {
     },
     /** テスト内で切り替えるアプリ設定の現在値を返す。 */
     getAppSettings: async () => settings,
-    /** テスト用のワークスペース検証を通す。 */
-    validateWorkspace: async () => {},
+    /** 本番と同じ WorkspaceDirectoryValidationService で作業ディレクトリを検証する。 */
+    validateWorkspace: async (session) => {
+      const validation = await workspaceValidator.validate(
+        session.workspacePath,
+      );
+      if (!validation.valid) {
+        throw new WorkspaceDirectoryValidationError(
+          validation.reason,
+          `Workspace is unavailable. ${resolveWorkspaceDirectoryValidationMessage(validation)}`,
+        );
+      }
+    },
     /** 一時的なカタログ障害を注入できる Provider カタログ検証。 */
     validateProvider: async (session) => {
       await onValidateProvider?.(session.provider);
@@ -176,6 +201,24 @@ async function fixture(t: TestContext, start: string) {
     },
     /** 添付エラーのない送信プレビューを返す。 */
     preview: async () => ({ errors: [], attachments: [] }),
+    /** 予約初回発火の添付参照を本番と同じ境界で解決する。 */
+    resolveScheduledAttachments: async (session, userMessage) => {
+      initialAttachmentResolutions += 1;
+      return resolveComposerAttachmentsForDelivery(
+        session,
+        userMessage,
+        attachmentFsOps,
+      );
+    },
+    /** 予約自動再試行の添付参照を本番の手動再送と同じ境界で再検証する。 */
+    validateRetryAttachments: async (session, attachments) => {
+      retryAttachmentValidations += 1;
+      await assertCapturedComposerAttachmentsAvailable(
+        session,
+        attachments,
+        attachmentFsOps,
+      );
+    },
     store: bundle.stores.queue,
     service: queue,
   });
@@ -195,6 +238,9 @@ async function fixture(t: TestContext, start: string) {
     prepare: (run, requestId) =>
       facade.prepareScheduledDelivery(run.target, requestId, {
         userMessage: run.userMessage,
+        ...(run.attachments !== undefined
+          ? { attachments: run.attachments }
+          : {}),
         ...(run.executionOptions
           ? { executionOptions: run.executionOptions }
           : {}),
@@ -247,6 +293,19 @@ async function fixture(t: TestContext, start: string) {
     ) => {
       onValidateProvider = hook;
     },
+    /** Workspace 検証サービスを差し替える。 */
+    setWorkspaceValidator: (next: WorkspaceDirectoryValidationService) => {
+      workspaceValidator = next;
+    },
+    /** 添付検証が使うファイルシステム操作を差し替える。 */
+    setAttachmentFsOps: (next: ComposerAttachmentFsOps) => {
+      attachmentFsOps = next;
+    },
+    /** 初回添付解決と再試行添付再検証の呼出回数を返す。 */
+    getAttachmentCheckCounts: () => ({
+      initial: initialAttachmentResolutions,
+      retry: retryAttachmentValidations,
+    }),
     /** 期限の評価と、受け付けた通常 Turn の確定まで待つ。 */
     evaluate: async () => {
       await schedules.wake();
@@ -597,8 +656,7 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
   ];
   let mainFailIndex = 0;
   f.setDispatch(async (receipt, onStarted) => {
-    const completedAt =
-      mainFailCompletedAt[mainFailIndex++] ?? new Date(now).toISOString();
+    const completedAt = mainFailCompletedAt[mainFailIndex++] ?? plusMs(65_000);
     return f.runRealTerminal(receipt, onStarted, {
       phase: "failed",
       completedAt,
@@ -1854,6 +1912,202 @@ test("停止期間にキューが残った10分Cronは復帰後の前回確定�
     ),
     ["2030-06-01T10:00:00.000Z"],
   );
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "自動再試行は実送出時点の添付参照をvalidateRetryAttachments境界で引き継ぎ、Workspaceと添付の一時I/O障害は未受付延期、既知の不正入力だけ理由付き停止にする"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
+// fault = "再試行で本文から新規添付を再探索する、失効済み添付権限を無視する、Workspaceや添付の一時I/O障害でCronを永久停止する"
+// observable = "再試行の添付一覧・検証呼出回数・一時障害後の同一回受理・既知不正でのpauseReason"
+// observation_boundary = "public-boundary"
+// scope = "MainSessionTurnQueueFacade.prepareScheduledDelivery と composer-attachments / WorkspaceDirectoryValidationService"
+// lifecycle = "permanent"
+// @end-test-value
+/** 自動再試行での添付参照引き継ぎ・再検証と、Workspace／添付における一時的I/O障害と既知の不正入力の区別を検証する。 */
+test("自動再試行は送出済み添付をvalidateRetryAttachmentsで引き継ぎ、Workspaceと添付の一時I/O障害を確定拒否と区別する", async (t) => {
+  const f = await fixture(t, "2030-07-01T09:55:00.000Z");
+  const reportPath = join(f.directory, "report.txt");
+  await writeFile(reportPath, "report content", "utf8");
+  const transientIo = Object.assign(new Error("Temporary I/O failure"), {
+    code: "EIO",
+  });
+  const missingErr = Object.assign(new Error("Missing path"), {
+    code: "ENOENT",
+  });
+
+  // 1. Workspace の一時 I/O 障害 (unavailable) は Cron を止めずに延期し、復旧後に同じ 10:00 を 1 回受け付ける。
+  const cron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Inspect @report.txt please." },
+    }),
+  );
+  f.setWorkspaceValidator(
+    new WorkspaceDirectoryValidationService({
+      /** 絶対パスとして扱う。 */
+      isAbsolute: () => true,
+      /** 一時的な I/O 障害を返す。 */
+      stat: async () => {
+        throw transientIo;
+      },
+      /** アクセス検査は素通しする。 */
+      access: async () => {},
+    }),
+  );
+  f.setNow("2030-07-01T10:00:00.000Z");
+  await f.evaluate();
+  const afterWsIo = schedule(
+    await f.schedules.execute(user, "get", { id: cron.id }),
+  );
+  assert.equal(afterWsIo.state, "active");
+  assert.equal(afterWsIo.latestRun, null);
+
+  // 2. 初回添付の一時 I/O 障害 (EIO) も Cron を止めずに同じ 10:00 を保持し、復旧後に 1 回だけ受理される。
+  f.setWorkspaceValidator(new WorkspaceDirectoryValidationService());
+  f.setAttachmentFsOps({
+    /** 添付 stat の一時 I/O 障害を再現する。 */
+    stat: async () => {
+      throw transientIo;
+    },
+    realpath: physicalFs.realpath,
+  });
+  f.setNow("2030-07-01T10:01:00.000Z");
+  await f.evaluate();
+  const afterAttachIo = schedule(
+    await f.schedules.execute(user, "get", { id: cron.id }),
+  );
+  assert.equal(afterAttachIo.state, "active");
+  assert.equal(afterAttachIo.latestRun, null);
+
+  // 3. 復旧して 10:00 の attempt 1 が @report.txt 付きで送出され本番終端で失敗する。
+  f.setAttachmentFsOps(physicalFs);
+  let attemptCount = 0;
+  f.setDispatch(async (receipt, onStarted) => {
+    attemptCount += 1;
+    return f.runRealTerminal(receipt, onStarted, {
+      phase: "failed",
+      completedAt:
+        attemptCount === 1
+          ? "2030-07-01T10:02:00.000Z"
+          : "2030-07-01T10:08:00.000Z",
+      reason: "Transient provider error",
+    });
+  });
+  f.setNow("2030-07-01T10:02:00.000Z");
+  await f.evaluate();
+  const afterAttempt1 = schedule(
+    await f.schedules.execute(user, "get", { id: cron.id }),
+  );
+  assert.equal(
+    afterAttempt1.latestRun?.occurrenceAt,
+    "2030-07-01T10:00:00.000Z",
+  );
+  assert.equal(afterAttempt1.latestRun?.attempt, 1);
+  assert.equal(afterAttempt1.latestRun?.status, "failed");
+  assert.equal(f.dispatched[0]!.dispatched?.attachments.length, 1);
+  assert.equal(
+    f.dispatched[0]!.dispatched?.attachments[0]?.absolutePath,
+    reportPath,
+  );
+  const countsAfterAttempt1 = f.getAttachmentCheckCounts();
+  assert.equal(countsAfterAttempt1.retry, 0);
+
+  // 4. 再試行 attempt 2 のタイミングで一時 I/O 障害 (EIO) が起きても Cron を止めず、
+  // 復旧後に本文からの再探索ではなく validateRetryAttachments 経由で元の添付を引き継ぐ。
+  f.setAttachmentFsOps({
+    /** 再試行時の添付 stat 一時 I/O 障害を再現する。 */
+    stat: async () => {
+      throw transientIo;
+    },
+    realpath: physicalFs.realpath,
+  });
+  f.setNow("2030-07-01T10:07:00.000Z");
+  await f.evaluate();
+  const afterRetryIo = schedule(
+    await f.schedules.execute(user, "get", { id: cron.id }),
+  );
+  assert.equal(afterRetryIo.state, "active");
+  assert.equal(afterRetryIo.latestRun?.attempt, 1);
+  assert.ok(afterRetryIo.latestRun?.retryAt);
+
+  f.setAttachmentFsOps(physicalFs);
+  f.setNow("2030-07-01T10:08:00.000Z");
+  await f.evaluate();
+  const afterAttempt2 = schedule(
+    await f.schedules.execute(user, "get", { id: cron.id }),
+  );
+  assert.equal(afterAttempt2.latestRun?.attempt, 2);
+  assert.equal(afterAttempt2.latestRun?.status, "failed");
+  assert.equal(f.dispatched[1]!.dispatched?.attachments.length, 1);
+  assert.equal(
+    f.dispatched[1]!.dispatched?.attachments[0]?.absolutePath,
+    reportPath,
+  );
+  const countsAfterAttempt2 = f.getAttachmentCheckCounts();
+  assert.equal(countsAfterAttempt2.initial, countsAfterAttempt1.initial);
+  assert.ok(countsAfterAttempt2.retry > countsAfterAttempt1.retry);
+
+  // 5. attempt 3 の前に添付ファイルが削除 (ENOENT = 既知の不正) されたら、再試行は拒否され Cron が理由付きで止まる。
+  await rm(reportPath);
+  f.setNow("2030-07-01T10:23:00.000Z");
+  await f.evaluate();
+  const afterDeletedAttachment = schedule(
+    await f.schedules.execute(user, "get", { id: cron.id }),
+  );
+  assert.equal(afterDeletedAttachment.state, "paused");
+  assert.ok(afterDeletedAttachment.pauseReason);
+  assert.equal(afterDeletedAttachment.latestRun?.attempt, 3);
+  assert.equal(afterDeletedAttachment.latestRun?.status, "rejected");
+
+  // 6. 初回添付が不在 (ENOENT) の Cron と、Workspace が不在 (ENOENT = missing) の Cron はどちらも確定拒否で理由付き停止になる。
+  const missingAttachCron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Inspect @nonexistent.txt please." },
+    }),
+  );
+  f.setNow("2030-07-01T11:00:00.000Z");
+  await f.evaluate();
+  const afterMissingAttach = schedule(
+    await f.schedules.execute(user, "get", { id: missingAttachCron.id }),
+  );
+  assert.equal(afterMissingAttach.state, "paused");
+  assert.ok(afterMissingAttach.pauseReason);
+  assert.equal(afterMissingAttach.latestRun?.status, "rejected");
+
+  const missingWsCron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Check workspace." },
+    }),
+  );
+  f.setWorkspaceValidator(
+    new WorkspaceDirectoryValidationService({
+      /** 絶対パスとして扱う。 */
+      isAbsolute: () => true,
+      /** ディレクトリ不在を返す。 */
+      stat: async () => {
+        throw missingErr;
+      },
+      /** アクセス検査は素通しする。 */
+      access: async () => {},
+    }),
+  );
+  f.setNow("2030-07-01T12:00:00.000Z");
+  await f.evaluate();
+  const afterMissingWs = schedule(
+    await f.schedules.execute(user, "get", { id: missingWsCron.id }),
+  );
+  assert.equal(afterMissingWs.state, "paused");
+  assert.ok(afterMissingWs.pauseReason);
+  assert.equal(afterMissingWs.latestRun?.status, "rejected");
 });
 
 /** 予約操作が確定拒否として失敗したことを確かめ、その例外を返す。 */

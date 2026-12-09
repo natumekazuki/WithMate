@@ -78,6 +78,7 @@ export type SessionScheduleDueRun = {
   occurrenceAt: string;
   attempt: number;
   userMessage: string;
+  attachments?: SessionTurnQueueCapturedInput["attachments"];
   executionOptions?: SessionScheduleInput["executionOptions"];
   previousReceiptId?: string;
 };
@@ -496,6 +497,7 @@ export class SessionScheduleStorage {
         .prepare(
           `SELECT r.schedule_id, r.occurrence_at, r.attempt, r.receipt_id, s.revision, s.definition_json,
             json_extract(COALESCE(q.dispatched_json, q.captured_json), '$.request.userMessage') AS user_message,
+            json_extract(COALESCE(q.dispatched_json, q.captured_json), '$.attachments') AS attachments_json,
             json_extract(q.accepted_json, '$.origin.requestedExecutionOptions') AS requested
           FROM session_schedule_runs_v9 r
           JOIN session_schedules_v9 s ON s.id = r.schedule_id
@@ -511,6 +513,7 @@ export class SessionScheduleStorage {
         revision: number;
         definition_json: string;
         user_message: string;
+        attachments_json: string | null;
         requested: string | null;
       }>;
       for (const retry of retries) {
@@ -519,6 +522,11 @@ export class SessionScheduleStorage {
               retry.requested,
             ) as SessionScheduleInput["executionOptions"])
           : undefined;
+        const attachments = retry.attachments_json
+          ? (JSON.parse(
+              retry.attachments_json,
+            ) as SessionTurnQueueCapturedInput["attachments"])
+          : [];
         due.push({
           scheduleId: retry.schedule_id,
           revision: retry.revision,
@@ -526,6 +534,7 @@ export class SessionScheduleStorage {
           occurrenceAt: retry.occurrence_at,
           attempt: retry.attempt + 1,
           userMessage: retry.user_message,
+          attachments,
           ...(executionOptions && Object.keys(executionOptions).length
             ? { executionOptions }
             : {}),
@@ -591,11 +600,20 @@ export class SessionScheduleStorage {
           return { outcome: "skipped" as const };
         }
         const origin = captured.origin;
+        const attachmentsMatch =
+          run.attachments === undefined ||
+          (captured.attachments.length === run.attachments.length &&
+            captured.attachments.every(
+              (item, index) =>
+                item.absolutePath === run.attachments![index]?.absolutePath &&
+                item.kind === run.attachments![index]?.kind,
+            ));
         if (
           origin?.kind !== "schedule" ||
           origin.targetSessionId !== run.target.sessionId ||
           origin.targetIncarnationId !== run.target.incarnationId ||
-          captured.request.userMessage !== run.userMessage.trim()
+          captured.request.userMessage !== run.userMessage.trim() ||
+          !attachmentsMatch
         )
           throw new Error("The scheduled delivery input does not match.");
         const receipt = this.queue.enqueueScheduledRun(run.target, {

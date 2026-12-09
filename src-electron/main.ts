@@ -147,6 +147,7 @@ import { OpenCodeAdapter } from "./providers/opencode/opencode-adapter.js";
 import { AntigravityAdapter } from "./providers/antigravity/antigravity-adapter.js";
 import {
   assertCapturedComposerAttachmentsAvailable,
+  resolveComposerAttachmentsForDelivery,
   resolveComposerPreview,
 } from "./files/composer-attachments.js";
 import { areDirectoryPathsEquivalent } from "./files/additional-directories.js";
@@ -201,7 +202,10 @@ import {
 import { SessionLiveRequestManagement } from "./session/session-live-request-management.js";
 import { WindowBroadcastService } from "./windows/window-broadcast-service.js";
 import { WindowDialogService } from "./windows/window-dialog-service.js";
-import { WorkspaceDirectoryValidationService } from "./files/workspace-directory-validation-service.js";
+import {
+  WorkspaceDirectoryValidationError,
+  WorkspaceDirectoryValidationService,
+} from "./files/workspace-directory-validation-service.js";
 import {
   SessionFileExplorerService,
   type SessionFileExplorerContext,
@@ -5207,7 +5211,8 @@ async function assertSessionQueueWorkspaceAvailable(
     session.workspacePath,
   );
   if (!validation.valid)
-    throw new Error(
+    throw new WorkspaceDirectoryValidationError(
+      validation.reason,
       `Workspace is unavailable. ${resolveWorkspaceDirectoryValidationMessage(validation)}`,
     );
 }
@@ -5661,6 +5666,18 @@ function requireMainSessionTurnQueueFacade(): MainSessionTurnQueueFacade {
           auxiliary?.parentSessionId,
         );
         return resolveComposerPreview(providerSession, message);
+      },
+      /** 予約の初回発火で本文の添付参照を解決し、既知の不正入力と一時的 I/O 障害を構造化して返す。 */
+      resolveScheduledAttachments: async (session, message) => {
+        const auxiliary =
+          await requireAuxiliarySessionService().getAuxiliarySessionStatus(
+            session.id,
+          );
+        const providerSession = await resolveManagedProviderSession(
+          session,
+          auxiliary?.parentSessionId,
+        );
+        return resolveComposerAttachmentsForDelivery(providerSession, message);
       },
       /** 再試行元の保存済み実行を指定受領 ID で読み、成功応答を実行結果スキーマで検証する。 */
       readRetryExecution: async (input) => {
@@ -7552,6 +7569,9 @@ function requireSessionScheduleService(): SessionScheduleService {
           requestId,
           {
             userMessage: run.userMessage,
+            ...(run.attachments !== undefined
+              ? { attachments: run.attachments }
+              : {}),
             ...(run.executionOptions
               ? { executionOptions: run.executionOptions }
               : {}),
