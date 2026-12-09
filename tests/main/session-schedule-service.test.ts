@@ -249,6 +249,163 @@ async function fixture(t: TestContext, start: string) {
       await schedules.wake();
       await queue.waitForPending();
     },
+    /** 本番と同じ appendRunningTurnStart → append*Terminal → 通常 queue.settle の順で 1 Turn を確定させる。 */
+    runRealTerminal: async (
+      receipt: SessionTurnQueueReceipt,
+      onStarted: (input: {
+        turnId: string;
+        userMessageSeq: number;
+      }) => Promise<void>,
+      options: {
+        phase: "completed" | "failed" | "canceled";
+        completedAt: string;
+        reason?: string;
+        beforeTerminal?: () => Promise<void>;
+      },
+    ) => {
+      const aux = await bundle.stores.auxiliary.getAuxiliarySession(
+        receipt.sessionId,
+      );
+      const userText =
+        receipt.dispatched?.request.userMessage ??
+        receipt.captured.request.userMessage;
+      const execOptions =
+        receipt.dispatched?.request.executionOptions ??
+        receipt.captured.request.executionOptions;
+      const turnSeed = {
+        createdAt: options.completedAt,
+        phase: "running" as const,
+        provider: receipt.captured.provider,
+        model: execOptions.model,
+        reasoningEffort: execOptions.reasoningEffort,
+        approvalMode: execOptions.approvalMode,
+        sandboxMode: execOptions.codexSandboxMode,
+        providerSandboxMode: execOptions.providerSandboxMode,
+        threadId: "",
+        errorMessage: "",
+      };
+      if (aux) {
+        const expectedMessageCount = aux.messages.length;
+        const started =
+          await bundle.stores.auxiliary.appendAuxiliaryRunningTurnStart({
+            auxiliarySessionId: aux.id,
+            parentSessionId: aux.parentSessionId,
+            createdAt: aux.createdAt,
+            expectedMessageCount,
+            updatedAt: options.completedAt,
+            userMessage: { role: "user", text: userText },
+            queuedTurn: {
+              queueId: receipt.id,
+              turn: {
+                ...turnSeed,
+                sessionId: aux.id,
+                userMessageSeq: expectedMessageCount,
+              },
+            },
+          });
+        assert.ok(started?.queuedTurn, "Expected Auxiliary queued turn start.");
+        await onStarted({
+          turnId: String(started.queuedTurn.id),
+          userMessageSeq: expectedMessageCount,
+        });
+        await options.beforeTerminal?.();
+        const committed = await bundle.stores.auxiliary.appendAuxiliaryTerminal(
+          {
+            auxiliarySessionId: aux.id,
+            parentSessionId: aux.parentSessionId,
+            createdAt: aux.createdAt,
+            expectedMessageCount: expectedMessageCount + 1,
+            updatedAt: options.completedAt,
+            assistantMessage:
+              options.phase === "failed"
+                ? {
+                    role: "assistant",
+                    text: "",
+                    runFailure: options.reason ?? "Provider error",
+                  }
+                : {
+                    role: "assistant",
+                    text: options.phase === "completed" ? "done" : "canceled",
+                  },
+            runState: options.phase === "failed" ? "error" : "idle",
+            threadId: "thread-aux",
+            preview: options.phase === "completed" ? "done" : "",
+            terminalCommit: {
+              turnId: started.queuedTurn.id,
+              sessionId: aux.id,
+              phase: options.phase,
+              assistantMessageSeq: expectedMessageCount + 1,
+              threadId: "thread-aux",
+              errorMessage: options.reason ?? "",
+              completedAt: options.completedAt,
+            },
+          },
+        );
+        assert.ok(committed, "Expected Auxiliary terminal commit.");
+      } else {
+        const current = await bundle.stores.session.getSession(
+          receipt.sessionId,
+        );
+        assert.ok(current, "Expected Main session for real terminal commit.");
+        const expectedMessageCount = current.messages.length;
+        const started = await bundle.stores.session.appendRunningTurnStart({
+          sessionId: current.id,
+          incarnationId: getSessionIncarnationId(current),
+          expectedMessageCount,
+          updatedAt: options.completedAt,
+          userMessage: { role: "user", text: userText },
+          queuedTurn: {
+            queueId: receipt.id,
+            turn: {
+              ...turnSeed,
+              sessionId: current.id,
+              userMessageSeq: expectedMessageCount,
+            },
+          },
+        });
+        assert.ok(started.queuedTurn, "Expected Main queued turn start.");
+        await onStarted({
+          turnId: String(started.queuedTurn.id),
+          userMessageSeq: expectedMessageCount,
+        });
+        await options.beforeTerminal?.();
+        await bundle.stores.session.appendSessionTerminal({
+          sessionId: current.id,
+          incarnationId: getSessionIncarnationId(current),
+          expectedMessageCount: expectedMessageCount + 1,
+          assistantMessage:
+            options.phase === "failed"
+              ? {
+                  role: "assistant",
+                  text: "",
+                  runFailure: options.reason ?? "Provider error",
+                }
+              : {
+                  role: "assistant",
+                  text: options.phase === "completed" ? "done" : "canceled",
+                },
+          metadata: {
+            status: "idle",
+            runState: options.phase === "failed" ? "error" : "idle",
+            threadId: "thread-main",
+            updatedAt: options.completedAt,
+          },
+          terminalCommit: {
+            turnId: started.queuedTurn.id,
+            sessionId: current.id,
+            phase: options.phase,
+            assistantMessageSeq: expectedMessageCount + 1,
+            threadId: "thread-main",
+            errorMessage: options.reason ?? "",
+            completedAt: options.completedAt,
+          },
+        });
+      }
+      return {
+        state: options.phase,
+        ...(options.reason ? { reason: options.reason } : {}),
+      };
+    },
     /** 現在張られているタイマーを一回発火させ、次のタイマー再設定とキュー確定まで待つ。 */
     fireActiveTimer: async () => {
       const timer = activeTimer;
@@ -428,13 +585,22 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
     }),
   );
 
-  // 確定失敗 → 5分後に attempt 2 → 確定失敗 → 15分後に attempt 3 → 確定失敗で上限到達。
-  f.setDispatch(async (_receipt, onStarted) => {
-    await onStarted({
-      turnId: String(200 + f.dispatched.length),
-      userMessageSeq: f.dispatched.length,
+  // Main 本番の appendSessionTerminal(failed) → 通常 settle() を通し、
+  // 実際の completedAt 基準で 5分→15分 の最大2回まで再試行され、2度目の settle で時刻が上書きされないことを確かめる。
+  const mainFailCompletedAt = [
+    plusMs(65_000),
+    plusMs(65_000 + 5 * 60_000 + 2_000),
+    plusMs(65_000 + 20 * 60_000 + 4_000),
+  ];
+  let mainFailIndex = 0;
+  f.setDispatch(async (receipt, onStarted) => {
+    const completedAt =
+      mainFailCompletedAt[mainFailIndex++] ?? new Date(now).toISOString();
+    return f.runRealTerminal(receipt, onStarted, {
+      phase: "failed",
+      completedAt,
+      reason: "Provider error",
     });
-    return { state: "failed", reason: "Provider error" };
   });
   f.setNow(onceAt);
   await f.evaluate();
@@ -442,24 +608,34 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
     await f.schedules.execute(user, "get", { id: retryTarget.id }),
   );
   assert.equal(afterAttempt1.latestRun?.status, "failed");
-  assert.ok(afterAttempt1.latestRun?.retryAt);
+  assert.equal(
+    afterAttempt1.latestRun?.retryAt,
+    new Date(Date.parse(mainFailCompletedAt[0]!) + 5 * 60_000).toISOString(),
+  );
 
   f.setNow(
-    new Date(Date.parse(afterAttempt1.latestRun.retryAt) + 1000).toISOString(),
+    new Date(
+      Date.parse(afterAttempt1.latestRun!.retryAt!) + 1000,
+    ).toISOString(),
   );
   await f.evaluate();
   const afterAttempt2 = schedule(
     await f.schedules.execute(user, "get", { id: retryTarget.id }),
   );
   assert.equal(afterAttempt2.latestRun?.attempt, 2);
-  assert.ok(afterAttempt2.latestRun?.retryAt);
+  assert.equal(
+    afterAttempt2.latestRun?.retryAt,
+    new Date(Date.parse(mainFailCompletedAt[1]!) + 15 * 60_000).toISOString(),
+  );
   assert.equal(
     f.dispatched[1]!.dispatched?.origin?.schedule?.previousReceiptId,
-    afterAttempt1.latestRun.receiptId,
+    afterAttempt1.latestRun!.receiptId,
   );
 
   f.setNow(
-    new Date(Date.parse(afterAttempt2.latestRun.retryAt) + 1000).toISOString(),
+    new Date(
+      Date.parse(afterAttempt2.latestRun!.retryAt!) + 1000,
+    ).toISOString(),
   );
   await f.evaluate();
   const afterAttempt3 = schedule(
@@ -469,7 +645,149 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
   assert.equal(afterAttempt3.latestRun?.status, "failed");
   assert.equal(afterAttempt3.latestRun?.retryAt, null);
 
+  // Auxiliary 本番の appendAuxiliaryTerminal(failed → completed) でも再試行が実 completedAt 基準で動き、
+  // 実終端 canceled は再試行されないことを確かめる。
+  const aux = await f.bundle.stores.auxiliary.upsertAuxiliarySession({
+    ...f.main,
+    id: "aux-real-terminal",
+    parentSessionId: f.main.id,
+    title: "Aux Terminal",
+    runState: "idle",
+    preview: "",
+    createdAt: plusMs(0),
+    updatedAt: plusMs(0),
+    characterId: undefined,
+    characterRuntimeSnapshot: undefined,
+    composerDraft: "",
+    displayAfterMessageIndex: null,
+    creationContext: {
+      generationId: "aux-terminal-test",
+      parentIncarnationId: f.mainTarget.incarnationId,
+    },
+    messages: [],
+  });
+  const auxTarget = {
+    kind: "auxiliary" as const,
+    sessionId: aux.id,
+    incarnationId: aux.createdAt,
+    mainSessionId: f.main.id,
+    mainIncarnationId: f.mainTarget.incarnationId,
+  };
+  const auxOnceAt = plusMs(90_000);
+  const auxFailedAt = plusMs(95_000);
+  const auxSucceededAt = plusMs(95_000 + 5 * 60_000 + 5_000);
+  let auxAttempts = 0;
+  f.setNow(plusMs(0));
+  const auxRetry = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: auxTarget,
+      trigger: { kind: "once", at: auxOnceAt },
+      input: { userMessage: "Aux real terminal retry." },
+    }),
+  );
+  f.setDispatch(async (receipt, onStarted) => {
+    auxAttempts += 1;
+    return f.runRealTerminal(receipt, onStarted, {
+      phase: auxAttempts === 1 ? "failed" : "completed",
+      completedAt: auxAttempts === 1 ? auxFailedAt : auxSucceededAt,
+      ...(auxAttempts === 1 ? { reason: "Aux provider error" } : {}),
+    });
+  });
+  f.setNow(auxOnceAt);
+  await f.evaluate();
+  const auxAfter1 = schedule(
+    await f.schedules.execute(user, "get", { id: auxRetry.id }),
+  );
+  assert.equal(auxAfter1.latestRun?.status, "failed");
+  assert.equal(
+    auxAfter1.latestRun?.retryAt,
+    new Date(Date.parse(auxFailedAt) + 5 * 60_000).toISOString(),
+  );
+  f.setNow(auxAfter1.latestRun!.retryAt!);
+  await f.evaluate();
+  const auxAfter2 = schedule(
+    await f.schedules.execute(user, "get", { id: auxRetry.id }),
+  );
+  assert.equal(auxAfter2.latestRun?.attempt, 2);
+  assert.equal(auxAfter2.latestRun?.status, "completed");
+  assert.equal(auxAfter2.latestRun?.retryAt, null);
+
+  // 実終端の canceled は再試行せず、稼働中に重なった Cron 回も appendSessionTerminal 内で消化されて後追いしない。
+  const canceledOnceAt = plusMs(100_000);
+  f.setNow(plusMs(0));
+  const canceledRunSchedule = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "once", at: canceledOnceAt },
+      input: { userMessage: "Cancel during turn." },
+    }),
+  );
+  f.setDispatch(async (receipt, onStarted) =>
+    f.runRealTerminal(receipt, onStarted, {
+      phase: "canceled",
+      completedAt: plusMs(102_000),
+      reason: "User stopped",
+    }),
+  );
+  f.setNow(canceledOnceAt);
+  await f.evaluate();
+  const afterCanceledRun = schedule(
+    await f.schedules.execute(user, "get", { id: canceledRunSchedule.id }),
+  );
+  assert.equal(afterCanceledRun.latestRun?.status, "canceled");
+  assert.equal(afterCanceledRun.latestRun?.retryAt, null);
+
+  const overlapAnchor = new Date(base + 7_200_000);
+  overlapAnchor.setUTCMinutes(0, 0, 0);
+  const overlapStart = new Date(overlapAnchor.getTime() - 60_000).toISOString();
+  const overlapFirst = overlapAnchor.toISOString();
+  const overlapCompletedAt = new Date(
+    overlapAnchor.getTime() + 15 * 60_000,
+  ).toISOString();
+  const overlapNextExpected = new Date(
+    overlapAnchor.getTime() + 20 * 60_000,
+  ).toISOString();
+  f.setNow(overlapStart);
+  const overlapCron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "*/10 * * * *" },
+      input: { userMessage: "Real terminal overlap digest." },
+    }),
+  );
+  // 10:10 の wake を挟まず 10:15 に appendSessionTerminal で直接完了しても、10:10 を後追いせず次は 10:20 になる。
+  const dispatchedBeforeOverlap = f.dispatched.length;
+  f.setDispatch(async (receipt, onStarted) =>
+    f.runRealTerminal(receipt, onStarted, {
+      phase: "completed",
+      completedAt: overlapCompletedAt,
+      /** 終端保存時の仮想時計を完了時刻へ進める。 */
+      beforeTerminal: async () => {
+        f.setNow(overlapCompletedAt);
+      },
+    }),
+  );
+  f.setNow(overlapFirst);
+  await f.evaluate();
+  const afterOverlap = schedule(
+    await f.schedules.execute(user, "get", { id: overlapCron.id }),
+  );
+  assert.equal(f.dispatched.length, dispatchedBeforeOverlap + 1);
+  assert.equal(afterOverlap.nextAt, overlapNextExpected);
+  assert.equal(afterOverlap.latestRun?.status, "completed");
+  await f.schedules.execute(user, "cancel", { id: overlapCron.id });
+
   // 再試行待ちの予約を取り消すと retryAt が消え、期限が来ても再投入しない。
+  f.setDispatch(async (receipt, onStarted) =>
+    f.runRealTerminal(receipt, onStarted, {
+      phase: "failed",
+      completedAt: plusMs(125_000),
+      reason: "Provider error",
+    }),
+  );
   f.setNow(plusMs(0));
   const cancelAt = plusMs(120_000);
   const cancelable = schedule(
@@ -529,6 +847,8 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
       input: { userMessage: "Crash mid-turn." },
     }),
   );
+  const currentMain = await f.bundle.stores.session.getSession(f.main.id);
+  const syntheticUserSeq = currentMain?.messages.length ?? 0;
   const runningTurn = await f.bundle.stores.turn.createSessionTurn({
     sessionId: f.main.id,
     createdAt: syntheticAt,
@@ -537,16 +857,17 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
     model: "deep",
     reasoningEffort: "high",
     approvalMode: "never",
-    userMessageSeq: 0,
+    userMessageSeq: syntheticUserSeq,
     threadId: "",
     errorMessage: "",
   });
   const db = new DatabaseSync(f.dbPath);
   try {
     db.prepare(
-      "INSERT OR REPLACE INTO session_messages_v6(session_id, seq, role, body, created_at) VALUES(?, 0, 'user', ?, ?)",
+      "INSERT INTO session_messages_v6(session_id, seq, role, body, created_at) VALUES(?, ?, 'user', ?, ?)",
     ).run(
       f.main.id,
+      syntheticUserSeq,
       JSON.stringify({ role: "user", text: "Crash mid-turn." }),
       syntheticAt,
     );
@@ -594,7 +915,7 @@ test("確定失敗だけを有限再試行し、合成failed・結果不明・�
     firedSynthetic.receipt.id,
     {
       turnId: String(runningTurn.id),
-      userMessageSeq: 0,
+      userMessageSeq: syntheticUserSeq,
     },
   );
   await f.bundle.stores.queue.recoverInterrupted();
