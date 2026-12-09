@@ -21,6 +21,7 @@ import {
 } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { capturePersistentStoreOwner } from "../storage/persistent-store-owner-guard.js";
 import { isSessionOperatingPolicyOperation } from "../../src-shared/session/session-operating-policy.js";
+import { isSessionScheduleAgentOperation } from "../../src-shared/session/session-schedule-agent-operations.js";
 import { isLocalPrAgentOperation } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import {
   executeLocalPrAgentOperation,
@@ -110,6 +111,7 @@ export class SessionManagementRuntimeService {
         "An active normal Session binding is required.",
       );
     const binding = resolved.binding;
+    const isSchedule = isSessionScheduleAgentOperation(operation);
     const actor = sessionTargetSchema.safeParse(
       binding.authoritySnapshot.sessionIdentity,
     );
@@ -129,6 +131,12 @@ export class SessionManagementRuntimeService {
         401,
         "SESSION_BINDING_INVALID",
         "The captured provider Turn is inactive.",
+      );
+    if (isSchedule && binding.authoritySnapshot.sessionKind !== "default")
+      return failure(
+        403,
+        "SESSION_FORBIDDEN",
+        "Schedules require a normal Main or Auxiliary Session.",
       );
     /** 最初と同じバインディング世代・Turn ハンドルが有効かを確認し、異なれば操作の続行を拒否する。 */
     const assertCurrent = () => {
@@ -151,6 +159,7 @@ export class SessionManagementRuntimeService {
         );
     };
     const requiresBoundAdmission =
+      isSchedule ||
       operation === "get_instructions" ||
       operation === "set_instructions" ||
       operation === "get_turn_context" ||
@@ -159,7 +168,7 @@ export class SessionManagementRuntimeService {
       operation === "start_subagent" ||
       operation === "collect_turn_input";
     try {
-      // 指示と Turn Context の操作では Worker でもバインディングと Turn の両方を確認する。
+      // 失効確認が必要な操作では、Worker でもバインディングと Turn の両方を確認する。
       const bindingState = requiresBoundAdmission
         ? this.deps.bindingRegistry.getBindingRevocationState(binding)
         : null;
@@ -189,19 +198,17 @@ export class SessionManagementRuntimeService {
               actor: actor.data,
               assertCurrent,
               actorProvider: admission.handle.providerId,
+              sessionTurnId: admission.handle.sessionTurnId,
             });
       // 読み取りと対象範囲を限定した書き込み（指示の置換を含む）では、Worker に実行許可を引き継ぐ。
       // Coordination はコミット後にキューを起こす処理を、この送信元のスコープから切り離す。
       const result = await (isLocalPr ||
+      requiresBoundAdmission ||
       SESSION_READ_OPERATIONS.includes(operation) ||
       isSessionOperatingPolicyOperation(operation) ||
       operation.startsWith("coordination_") ||
-      operation === "collect_turn_input" ||
-      operation === "answer_live_request" ||
-      operation === "start_subagent" ||
       operation === "add_directory" ||
-      operation === "remove_directory" ||
-      operation === "set_instructions"
+      operation === "remove_directory"
         ? runWithRuntimeTurnAdmission(
             {
               state: admission.handle.revocationState,
