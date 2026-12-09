@@ -38,10 +38,15 @@ export type ProviderQuotaObservation = {
   entries: ProviderQuotaHistoryEntry[];
 };
 
+/** 公開キャッシュの更新粒度。全枠の置換と、既知キーだけの部分更新を区別する。 */
+export type ProviderQuotaTelemetryUpdateMode = "replace" | "merge";
+
 /** 全プロバイダー共通の成功観測結果。公開キャッシュ用投影と履歴用観測データを組で保持する。 */
 export type ProviderQuotaObservationResult = {
   telemetry: ProviderQuotaTelemetry | null;
   observation: ProviderQuotaObservation | null;
+  /** 省略時は全枠の置換。単発枠 push は "merge" で該当キーだけを更新する。 */
+  telemetryUpdateMode?: ProviderQuotaTelemetryUpdateMode;
 };
 
 /** 日時文字列を UTC の ISO-8601 文字列へ揃える。欠損または解釈できない値は null とする。 */

@@ -65,6 +65,10 @@ export class SessionObservabilityService {
   >();
   private readonly providerQuotaRetryNotBefore = new Map<string, number>();
   private readonly providerQuotaSuccessNotBefore = new Map<string, number>();
+  private readonly providerQuotaFullSnapshotUpdatedAt = new Map<
+    string,
+    number
+  >();
   private readonly providerQuotaTrailingTimers = new Map<
     string,
     NodeJS.Timeout
@@ -85,6 +89,7 @@ export class SessionObservabilityService {
     this.disposed = true;
     this.clearAllProviderQuotaTelemetry();
     this.providerQuotaTelemetryByProvider.clear();
+    this.providerQuotaFullSnapshotUpdatedAt.clear();
     this.sessionContextTelemetryBySessionId.clear();
     this.liveSessionRuns.clear();
   }
@@ -124,6 +129,28 @@ export class SessionObservabilityService {
     this.options.onProviderQuotaTelemetryChanged(providerId, telemetry);
   }
 
+  /** 単発枠 push の snapshot だけを既存キャッシュへ反映し、別枠を消さず重複も防ぐ。 */
+  private mergeProviderQuotaTelemetry(
+    current: ProviderQuotaTelemetry | null,
+    incoming: ProviderQuotaTelemetry,
+  ): ProviderQuotaTelemetry {
+    if (!current) return incoming;
+    const snapshotsByKey = new Map(
+      current.snapshots.map((snapshot) => [snapshot.quotaKey, snapshot]),
+    );
+    for (const snapshot of incoming.snapshots) {
+      snapshotsByKey.set(snapshot.quotaKey, snapshot);
+    }
+    return {
+      ...current,
+      provider: incoming.provider,
+      updatedAt: incoming.updatedAt ?? current.updatedAt,
+      snapshots: [...snapshotsByKey.values()].sort((left, right) =>
+        left.quotaKey.localeCompare(right.quotaKey),
+      ),
+    };
+  }
+
   /** 成功した実測の現在値を反映し、有効な枠があれば履歴向けの成功観測を一度だけ通知する。 */
   private recordObservedProviderQuota(
     providerId: string,
@@ -131,7 +158,27 @@ export class SessionObservabilityService {
   ): void {
     if (this.disposed) return;
     if (result.telemetry) {
-      this.setProviderQuotaTelemetryState(providerId, result.telemetry);
+      if (result.telemetryUpdateMode === "merge") {
+        // 部分 push は対象キーだけを反映し、完全 pull の更新時刻は進めない。
+        const merged = this.mergeProviderQuotaTelemetry(
+          this.getProviderQuotaTelemetry(providerId),
+          result.telemetry,
+        );
+        this.setProviderQuotaTelemetryState(providerId, merged);
+      } else {
+        this.setProviderQuotaTelemetryState(providerId, result.telemetry);
+        const parsedUpdatedAt = result.telemetry.updatedAt
+          ? Date.parse(result.telemetry.updatedAt)
+          : Number.NaN;
+        if (!Number.isNaN(parsedUpdatedAt)) {
+          this.providerQuotaFullSnapshotUpdatedAt.set(
+            providerId,
+            parsedUpdatedAt,
+          );
+        } else {
+          this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
+        }
+      }
     }
     const status = result.telemetry?.status;
     if (
@@ -160,6 +207,7 @@ export class SessionObservabilityService {
   ): void {
     if (this.disposed) return;
     if (!result) {
+      this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
       this.setProviderQuotaTelemetryState(providerId, null);
       return;
     }
@@ -172,6 +220,7 @@ export class SessionObservabilityService {
     this.providerQuotaRefreshPromises.delete(providerId);
     this.providerQuotaRetryNotBefore.delete(providerId);
     this.providerQuotaSuccessNotBefore.delete(providerId);
+    this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
     clearTimeout(this.providerQuotaTrailingTimers.get(providerId));
     this.providerQuotaTrailingTimers.delete(providerId);
     clearInterval(this.providerQuotaPollingTimers.get(providerId));
@@ -194,6 +243,7 @@ export class SessionObservabilityService {
       ...this.providerQuotaPollingTimers.keys(),
       ...this.providerQuotaRetryNotBefore.keys(),
       ...this.providerQuotaSuccessNotBefore.keys(),
+      ...this.providerQuotaFullSnapshotUpdatedAt.keys(),
       ...this.providerQuotaTrailingTimers.keys(),
     ]);
     for (const providerId of providerIds) {
@@ -201,7 +251,7 @@ export class SessionObservabilityService {
     }
   }
 
-  /** 取得時刻が欠けるか不正なら古いと見なし、時刻があれば指定の有効期間と照合する。 */
+  /** 完全な利用枠取得の時刻が欠けるか有効期間を過ぎていれば古いとみなす。単発枠 push だけでは fresh 扱いにしない。 */
   public isProviderQuotaTelemetryStale(
     providerId: string,
     staleTtlMs: number,
@@ -211,12 +261,13 @@ export class SessionObservabilityService {
       return true;
     }
 
-    const updatedAt = Date.parse(telemetry.updatedAt);
-    if (Number.isNaN(updatedAt)) {
+    const fullUpdatedAt =
+      this.providerQuotaFullSnapshotUpdatedAt.get(providerId);
+    if (fullUpdatedAt === undefined) {
       return true;
     }
 
-    return Date.now() - updatedAt >= staleTtlMs;
+    return Date.now() - fullUpdatedAt >= staleTtlMs;
   }
 
   /** 同じプロバイダーの取得を共有し、再取得間隔を守る。追跡対象では取得状態を更新し、古い試行からの結果を採用しない。 */
@@ -268,9 +319,7 @@ export class SessionObservabilityService {
             );
           if (result) {
             this.recordObservedProviderQuota(providerId, result);
-            return (
-              result.telemetry ?? this.getProviderQuotaTelemetry(providerId)
-            );
+            return this.getProviderQuotaTelemetry(providerId);
           }
           const next = tracksStatus
             ? {
@@ -280,6 +329,7 @@ export class SessionObservabilityService {
                 status: "unsupported" as const,
               }
             : null;
+          this.providerQuotaFullSnapshotUpdatedAt.delete(providerId);
           this.setProviderQuotaTelemetryState(providerId, next);
           return next;
         },

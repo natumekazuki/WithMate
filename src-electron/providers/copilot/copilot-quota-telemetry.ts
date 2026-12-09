@@ -242,6 +242,7 @@ export function projectCopilotSessionQuotaObservation(
 
   return {
     telemetry,
+    telemetryUpdateMode: "merge",
     observation: {
       providerId: normalizedProviderId,
       observedAt,

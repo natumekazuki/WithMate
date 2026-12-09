@@ -1,8 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 import { SessionObservabilityService } from "../../src-electron/session/session-observability-service.js";
 import type { ProviderQuotaObservationResult } from "../../src-electron/provider-usage/provider-quota-observation.js";
+import { CREATE_PROVIDER_QUOTA_HISTORY_SCHEMA_SQL } from "../../src-electron/provider-usage/provider-quota-history-schema.js";
+import { ProviderQuotaHistoryStorage } from "../../src-electron/provider-usage/provider-quota-history-store.js";
+import {
+  projectCopilotRpcQuotaObservation,
+  projectCopilotSessionQuotaObservation,
+} from "../../src-electron/providers/copilot/copilot-quota-telemetry.js";
 import type {
   LiveSessionRunState,
   ProviderQuotaTelemetry,
@@ -503,4 +513,262 @@ test("SessionObservabilityService は provider quota refresh を dedupe して c
     type: "quota",
     payload: { providerId: "copilot", telemetry: null },
   });
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "Copilotの単発枠pushは公開キャッシュの該当キーだけを更新して別枠を消さず、TTLの完全pull判定も進めない一方、履歴には当該1枠だけを記録し後続の完全pullで消滅枠を除去できる"
+// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
+// fault = "1枠pushで公開キャッシュ全体を置換してchat枠を消す、他枠の過去値を履歴へ再書込する、または単発pushで完全pull済みと誤認する"
+// observable = "各段階のgetProviderQuotaTelemetryのsnapshots・isProviderQuotaTelemetryStale・隔離SQLiteのprovider_quota_history行"
+// observation_boundary = "public-boundary"
+// scope = "Copilot RPC全枠pullとsession.quota_observation単発pushの公開キャッシュ・TTL・履歴粒度分離"
+// lifecycle = "permanent"
+// impact = "GUIやget_provider_quotaから他枠が消える、履歴に重複過去値が混ざる、未取得枠の完全pullが抑止される"
+// distinction = "単体投影テストではキャッシュマージ・TTL判定・履歴書込粒度の相互作用を検証できない"
+// @end-test-value
+/** 前→単発 push（互換あり／投影不可）→次の完全 pull で公開キャッシュ・TTL・履歴の粒度差を検証する。 */
+test("Copilot の単発枠 push は他枠と完全 pull TTL を保ち、履歴は実測1枠のみ記録して次の pull で消滅枠を除去する", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.parse("2026-12-09T00:00:00.000Z"),
+  });
+  const dir = mkdtempSync(join(tmpdir(), "withmate-obs-copilot-merge-"));
+  const dbPath = join(dir, "quota-merge.db");
+  const initDb = new DatabaseSync(dbPath);
+  initDb.exec(CREATE_PROVIDER_QUOTA_HISTORY_SCHEMA_SQL);
+  initDb.close();
+  const historyStore = new ProviderQuotaHistoryStorage(dbPath);
+  /** テスト終了時に DB 接続と一時ディレクトリを片付ける。 */
+  t.after(() => {
+    historyStore.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const service = new SessionObservabilityService({
+    /** Window 配信はこのテストでは行わない。 */
+    onProviderQuotaTelemetryChanged() {},
+    /** 隔離 SQLite へ実測観測を書き込む。 */
+    onProviderQuotaObserved: (observation) =>
+      historyStore.recordObservation(observation),
+    /** コンテキスト通知は対象外。 */
+    onSessionContextTelemetryChanged() {},
+    /** ライブ状態通知は対象外。 */
+    onLiveSessionRunChanged() {},
+  });
+  /** テスト終了時に観測サービスを破棄する。 */
+  t.after(() => service.dispose());
+
+  /** 固定 SDK の authoritative_budget push 観測を組み立てる。 */
+  const buildPush = (input: {
+    quotaId: string;
+    compatibilityKey?: string;
+    unit: "requests" | "tokens";
+    observedAt: string;
+    entitlement: number;
+    consumed: number;
+    remainingPercentage: number;
+  }) => {
+    const result = projectCopilotSessionQuotaObservation(
+      {
+        id: `evt-${input.quotaId}`,
+        parentId: null,
+        ephemeral: true,
+        timestamp: input.observedAt,
+        type: "session.quota_observation",
+        data: {
+          observation: {
+            provider: { id: "copilot", kind: "copilot", label: "Copilot" },
+            quotaId: input.quotaId,
+            ...(input.compatibilityKey
+              ? { compatibilityKey: input.compatibilityKey }
+              : {}),
+            accessState: "allowed",
+            capacityState: "available",
+            acquisitionStatus: "succeeded",
+            quantityKind: "authoritative_budget",
+            observedAt: input.observedAt,
+            unit: input.unit,
+            budgetMetadata: {
+              entitlement: input.entitlement,
+              consumed: input.consumed,
+              overage: 0,
+              overageAllowedWhenExhausted: false,
+              remainingPercentage: input.remainingPercentage,
+              unlimited: false,
+              usageAllowedWhenExhausted: false,
+            },
+          },
+        },
+      },
+      "copilot",
+    );
+    assert.ok(result);
+    return result;
+  };
+  /** 公開キャッシュの [quotaKey, remainingPercentage] 一覧を取り出す。 */
+  const readPublicSnapshots = () =>
+    service
+      .getProviderQuotaTelemetry("copilot")
+      ?.snapshots.map((s) => [s.quotaKey, s.remainingPercentage]);
+
+  // 0) 完全 pull 前の単発 push だけでは完全 pull 済みとみなさない。
+  service.setProviderQuotaTelemetry(
+    "copilot",
+    buildPush({
+      quotaId: "copilot_premium_requests",
+      compatibilityKey: "premium_interactions",
+      unit: "requests",
+      observedAt: "2026-12-09T00:00:00.000Z",
+      entitlement: 300,
+      consumed: 297,
+      remainingPercentage: 1,
+    }),
+  );
+  assert.equal(service.isProviderQuotaTelemetryStale("copilot", 60_000), true);
+
+  // 1) 完全 pull 1回目: [chat, premium_interactions] の2枠を取得（TTL 内で fresh になる）。
+  let pullCalls = 0;
+  /** 1回目は chat + premium_interactions、2回目は chat 消滅後の premium_interactions のみを返す。 */
+  const pull = async () => {
+    pullCalls += 1;
+    const now = new Date().toISOString();
+    return projectCopilotRpcQuotaObservation(
+      "copilot",
+      pullCalls === 1
+        ? {
+            chat: {
+              entitlementRequests: -1,
+              usedRequests: 10,
+              remainingPercentage: 100,
+              overage: 0,
+              overageAllowedWithExhaustedQuota: false,
+            },
+            premium_interactions: {
+              entitlementRequests: 300,
+              usedRequests: 297,
+              remainingPercentage: 1,
+              overage: 0,
+              overageAllowedWithExhaustedQuota: false,
+              resetDate: "2027-01-01T00:00:00.000Z",
+            },
+          }
+        : {
+            premium_interactions: {
+              entitlementRequests: 300,
+              usedRequests: 299,
+              remainingPercentage: 0.3,
+              overage: 0,
+              overageAllowedWithExhaustedQuota: false,
+              resetDate: "2027-01-01T00:00:00.000Z",
+            },
+          },
+      now,
+    );
+  };
+  await service.getOrRefreshProviderQuotaTelemetry("copilot", 60_000, pull);
+  assert.equal(pullCalls, 1);
+  assert.equal(service.isProviderQuotaTelemetryStale("copilot", 60_000), false);
+  assert.deepEqual(readPublicSnapshots(), [
+    ["chat", 100],
+    ["premium_interactions", 1],
+  ]);
+
+  // 2) 30秒後に互換キー付き単発 push（0.5%）: chat を消さず premium_interactions だけ更新し、重複させない。
+  t.mock.timers.tick(30_000);
+  service.setProviderQuotaTelemetry(
+    "copilot",
+    buildPush({
+      quotaId: "copilot_premium_requests",
+      compatibilityKey: "premium_interactions",
+      unit: "requests",
+      observedAt: "2026-12-09T00:00:30.000Z",
+      entitlement: 300,
+      consumed: 298.5,
+      remainingPercentage: 0.5,
+    }),
+  );
+  assert.deepEqual(readPublicSnapshots(), [
+    ["chat", 100],
+    ["premium_interactions", 0.5],
+  ]);
+
+  // 3) 45秒後に公開投影不可の単発 push（tokens / compatibilityKey なし）: 公開キャッシュ不変、履歴のみ +1行。
+  t.mock.timers.tick(15_000);
+  const historyOnlyPush = buildPush({
+    quotaId: "copilot_tokens_budget",
+    unit: "tokens",
+    observedAt: "2026-12-09T00:00:45.000Z",
+    entitlement: 100_000,
+    consumed: 25_000,
+    remainingPercentage: 75,
+  });
+  assert.equal(historyOnlyPush.telemetry, null);
+  service.setProviderQuotaTelemetry("copilot", historyOnlyPush);
+  assert.deepEqual(readPublicSnapshots(), [
+    ["chat", 100],
+    ["premium_interactions", 0.5],
+  ]);
+
+  // 4) 初回完全 pull から 60秒経過（直近 push からは 15秒）でも完全 pull が走り、消滅した chat を除去する。
+  t.mock.timers.tick(15_000);
+  assert.equal(service.isProviderQuotaTelemetryStale("copilot", 60_000), true);
+  await service.getOrRefreshProviderQuotaTelemetry("copilot", 60_000, pull);
+  assert.equal(pullCalls, 2);
+  assert.deepEqual(readPublicSnapshots(), [["premium_interactions", 0.3]]);
+
+  await service.waitForProviderQuotaRefreshes();
+
+  // 履歴は earlyPush(1) + pull1(2) + partialPush(1) + historyOnlyPush(1) + pull2(1) = 6行で、
+  // push のたびに他枠 chat の過去値を再書込していないことを確認する。
+  const readDb = new DatabaseSync(dbPath, { readOnly: true });
+  try {
+    const rows = (
+      readDb
+        .prepare(
+          "SELECT observed_at, quota_key, unit, remaining_percentage FROM provider_quota_history ORDER BY id",
+        )
+        .all() as Array<Record<string, unknown>>
+    ).map((row) => ({ ...row }));
+    assert.deepEqual(rows, [
+      {
+        observed_at: "2026-12-09T00:00:00.000Z",
+        quota_key: "copilot_premium_requests",
+        unit: "requests",
+        remaining_percentage: 1,
+      },
+      {
+        observed_at: "2026-12-09T00:00:00.000Z",
+        quota_key: "chat",
+        unit: null,
+        remaining_percentage: 100,
+      },
+      {
+        observed_at: "2026-12-09T00:00:00.000Z",
+        quota_key: "premium_interactions",
+        unit: null,
+        remaining_percentage: 1,
+      },
+      {
+        observed_at: "2026-12-09T00:00:30.000Z",
+        quota_key: "copilot_premium_requests",
+        unit: "requests",
+        remaining_percentage: 0.5,
+      },
+      {
+        observed_at: "2026-12-09T00:00:45.000Z",
+        quota_key: "copilot_tokens_budget",
+        unit: "tokens",
+        remaining_percentage: 75,
+      },
+      {
+        observed_at: "2026-12-09T00:01:00.000Z",
+        quota_key: "premium_interactions",
+        unit: null,
+        remaining_percentage: 0.3,
+      },
+    ]);
+  } finally {
+    readDb.close();
+  }
 });
