@@ -233,7 +233,7 @@ export function useSessionComposerFeature(input: {
   api: WithMateWindowApi | null;
   composerRegistry: ComposerControllerRegistry;
   composerOwner: ComposerOwner;
-  composerDraft: string;
+  composerDraft?: string;
   canChangeDraft?: () => boolean;
   activeRunSessionId: string | null;
   selectedSessionId?: string | null;
@@ -265,10 +265,11 @@ export function useSessionComposerFeature(input: {
     input.composerDraft,
   );
   useLayoutEffect(() => {
-    input.composerRegistry.hydrateIfUnedited(
-      input.composerOwner,
-      input.composerDraft,
-    );
+    if (input.composerDraft !== undefined)
+      input.composerRegistry.hydrateInitialDraft(
+        input.composerOwner,
+        input.composerDraft,
+      );
   }, [input.composerDraft, input.composerOwner, input.composerRegistry]);
 
   const composerState = {
