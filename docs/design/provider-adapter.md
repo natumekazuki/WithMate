@@ -55,7 +55,7 @@ providerごとの差は次。
   - `session/prompt`の終端と別に本文・思考・tool・plan更新を投影する。本文のACP chunkを最終回答だと推定しない。Cancelは現在の接続に送り、受信済み本文を保持する。`usage_update`のcontext情報、prompt応答のusage、公式`/usage`による契約枠は[それぞれ独立して扱う](provider-usage-telemetry.md)
   - 完了したnative toolが返したファイル差分は、WorkspaceまたはAdditional Directoriesにあるものを共通artifactへ投影する。再読取や全ファイルのsnapshotは行わないため、shell等の操作で通知されなかった変更はここに含まれない
   - `elicitation/create`のうち実行中のSessionを指定する表現可能なブロッキングform／URLを、承認と同じ待機列から共通UIへ渡す。別Session・取消済み要求には回答せず、未知のformは拒否する
-  - `Steer`は通常`session/prompt`を重ねず、公式`PreInvocation`／`PostInvocation` hookから同じ実行へ`userMessage`を注入する。ユーザーのworkspaceやglobal設定は変更せず、Turnごとの一時rootのhookだけを追加する。hookの到達で入力受付を表示し、同じnative Sessionの`user_message_chunk`が固有の入力を通知した場合だけ本文の受付を確認する。画像付きでは、画像入力対応のnative Sessionに限り、添付したPNG／JPEG／GIF／WebP（1件10 MiB以下）だけをTurn専用rootへ複製し、元prompt内のnative `view_file`に渡す。本文通知に加え、全画像について専用pathのread開始と画像結果を照合して受付を確定する。未対応形式や準備失敗では入力全体を送らず、終端・取消前にhookが取得した後の通知欠落や画像未読は結果不明とする。別Turnへの振替・自動再送は行わない
+  - `Steer`は通常`session/prompt`を重ねず、同じnative Session／Turnの公式`PreInvocation`／`PostInvocation` hookへの応答で`injectSteps`を一度渡した時点で受理する。hookはTurn専用rootに追加し、ユーザーのworkspaceやglobal設定は変更しない。初回hookで受付可能になるが、本文のecho・モデルの返答・画像の読取結果は待たない。画像入力に対応する場合だけ、検証済みのPNG／JPEG／GIF／WebP（1件10 MiB以下）をTurn専用rootへ複製し、native `view_file`への参照を渡す。引き渡し前の終端は未送信、応答途中の切断は結果不明とし、別Turnへの振替・自動再送は行わない
 
 - `CodexAdapter`
   - turnごとに公式Codex CLIの`app-server --listen stdio://`を起動し、`initialize` / `initialized`後に`thread/start`または保存済みIDの`thread/resume`、`turn/start`を実行する。native item / delta / usage通知からlive stateとartifactを組み立てる
