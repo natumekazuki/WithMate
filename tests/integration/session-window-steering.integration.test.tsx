@@ -15,7 +15,7 @@ import {
 
 // @test-value v2
 // kind = "invariant"
-// claim = "受付可能な現在turnだけにMain/Auxiliary composerから追加入力し、確認後に送った本文だけを消す。受付待ちの末尾追記は残し、本文の置換や受付不明では現在のdraftを保つ。Auxiliaryは消費後のdurable revisionへ保存する。対象切替ではdraftを保持し、nonblocking質問でも生成を継続表示する"
+// claim = "受付可能な現在turnだけにMain/Auxiliary composerから追加入力し、確認後に送った本文だけを消す。受付待ちには、復元した下書きと末尾追記を保つ。本文の置換や受付不明では現在のdraftを保つ。Auxiliaryは消費後のdurable revisionへ保存する。対象切替ではdraftを保持し、nonblocking質問でも生成を継続表示する"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 独立した追加入力shortcutとdraft revision" }
 // fault = "追加入力の結果を送信失敗や親応答の失敗と混同する、受付不明の表示を重複する、入力を新turnへ振り替える、二重送信する、拒否や編集後のdraftを消す、会話切替後に送る、Auxiliaryの古いdurable revisionで保存・再送する、またはnonblocking質問を承認待ちと表示する"
 // observable = "実SessionWindowの追加入力shortcut/Cancel、textarea、受付状態とエラーの件数、preload steer/queue呼出とrequest、CAS付きdraft record"
@@ -91,6 +91,15 @@ test(
         listeners.delete(listener);
       };
     };
+    const invalidationListeners = new Set<
+      Parameters<WithMateWindowApi["subscribeSessionInvalidation"]>[0]
+    >();
+    api.subscribeSessionInvalidation = (listener) => {
+      invalidationListeners.add(listener);
+      return () => {
+        invalidationListeners.delete(listener);
+      };
+    };
     api.getLiveSessionRun = async () => null;
     api.listSessionFileRoots = async () => [];
     const getSession = api.getSession;
@@ -103,7 +112,13 @@ test(
     api.getAuxiliarySession = async (id) => {
       auxiliaryId = id;
       const session = await getAuxiliary(id);
-      return session ? { ...session, runState: "running" } : null;
+      if (!session) return null;
+      const draft = await api.getAuxiliaryDraft(id);
+      return {
+        ...session,
+        runState: "running",
+        composerDraft: draft?.text ?? "",
+      };
     };
     const getAuxiliaryStatus = api.getAuxiliarySessionStatus;
     api.getAuxiliarySessionStatus = async (id) => {
@@ -113,9 +128,13 @@ test(
     const records = new Map<string, AuxiliaryDraftRecord>();
     const getDraft = api.getAuxiliaryDraft;
     api.getAuxiliaryDraft = async (id) => {
-      const record = records.get(id) ?? (await getDraft(id));
-      if (record) records.set(id, record);
-      return record ? { ...record } : null;
+      const saved = records.get(id);
+      if (saved) return { ...saved };
+      const initial = await getDraft(id);
+      if (!initial) return null;
+      const record = { ...initial, text: "auxiliary input" };
+      records.set(id, record);
+      return { ...record };
     };
     api.saveAuxiliaryDraft = async (request) => {
       const record = await api.getAuxiliaryDraft(request.auxiliarySessionId);
@@ -415,9 +434,16 @@ test(
       });
       await emit(auxiliaryId, true);
       assert.equal(textarea().disabled, false);
-      await draft("auxiliary input");
+      assert.equal(textarea().value, "auxiliary input");
       await sendInput();
       assert.equal(calls.at(-1)!.id, auxiliaryId);
+      assert.equal(records.get(auxiliaryId)!.text, "");
+      await act(async () => {
+        invalidationListeners.forEach((listener) =>
+          listener({ scope: "ids", sessionIds: ["benchmark-main"] }),
+        );
+      });
+      assert.equal(textarea().value, "auxiliary input");
       assert.equal(
         calls.at(-1)!.request.auxiliaryDraftIncarnation,
         "benchmark-incarnation",
@@ -540,6 +566,41 @@ test(
           .click();
       });
       assert.equal(textarea().value, "preserved after switch");
+      for (const editAfterReopen of [false, true]) {
+        await draft("restored after reopening");
+        await sendInput();
+        assert.equal(records.get(auxiliaryId)!.text, "");
+        await act(async () => {
+          root.render(null);
+        });
+        await act(async () => {
+          root.render(<App />);
+        });
+        await act(async () => {
+          dom.window.document
+            .querySelector<HTMLButtonElement>(
+              ".concurrent-chat-target-dock button:last-child",
+            )!
+            .click();
+        });
+        assert.equal(textarea().value, "");
+        if (editAfterReopen) await draft("new draft after reopening");
+        await act(async () => {
+          reject(new Error("Turn ended before the hook received input"));
+        });
+        await act(async () => {
+          invalidationListeners.forEach((listener) =>
+            listener({ scope: "ids", sessionIds: ["benchmark-main"] }),
+          );
+        });
+        assert.equal(
+          textarea().value,
+          editAfterReopen
+            ? "new draft after reopening"
+            : "restored after reopening",
+        );
+        await emit(auxiliaryId, true);
+      }
       assert.equal(runCalls, 0);
       assert.equal(
         queueCalls,

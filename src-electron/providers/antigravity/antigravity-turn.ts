@@ -388,11 +388,6 @@ export class AntigravityTurn {
   /** ストリームの本文・思考・tool 状態を共通進捗へ写す。未取得の終端状態は推定しない。 */
   private update(update: SessionUpdate): void {
     switch (update.sessionUpdate) {
-      case "user_message_chunk":
-        // Hook の返却ではなく、同じ native prompt からの受付通知を使う。
-        if (update.content.type === "text")
-          this.steer?.observe(update.content.text);
-        return;
       case "agent_message_chunk":
         // 受信順の本文だけを連結する。tool の本文は回答に足さない。
         if (update.content.type !== "text") return;
@@ -405,7 +400,6 @@ export class AntigravityTurn {
         break;
       case "tool_call":
       case "tool_call_update": {
-        this.steer?.observeImageRead(update);
         // update は部分フィールドなので、前回の項目を保持しながら更新する。
         const id = `agy-tool:${update.toolCallId}`;
         const previous = this.steps.get(id);

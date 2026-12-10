@@ -8,10 +8,6 @@ import {
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type {
-  ToolCall,
-  ToolCallUpdate,
-} from "@agentclientprotocol/sdk/unstable";
 import { z } from "zod";
 import { detectSessionFileResourceKind } from "../../../src-shared/file-explorer/file-content-detection.js";
 import type { ComposerAttachment } from "../../../src-shared/session/runtime-state.js";
@@ -21,7 +17,6 @@ const hookEvents = z.object({
   sessionId: z.string().min(1),
   event: z.enum(["PreInvocation", "PostInvocation"]),
 });
-const nativeImageRead = z.object({ Path: z.string() });
 const imageExtensions = new Map([
   ["image/png", ".png"],
   ["image/jpeg", ".jpg"],
@@ -53,13 +48,16 @@ process.stdin.on("end", async () => {
 type PendingSteer = {
   text: string;
   claimed: boolean;
-  echo: string;
-  echoed: boolean;
-  unreadImages: Map<string, string>;
-  imageToolCalls: Map<string, string>;
   resolve: (value: { turnId: string }) => void;
   reject: (error: Error) => void;
 };
+
+/** 応答を書き始めた入力は、切断しても未送信と断定できない。 */
+function hookDeliveryUnknown(): Error {
+  return new Error(
+    "The Antigravity hook response could not be confirmed. Do not automatically resend it.",
+  );
+}
 
 /** 実行中の native セッション内の公式 hook と、WithMate が公開した一回限りの入力宛先を関連付ける。 */
 export class AntigravitySteer {
@@ -180,7 +178,7 @@ export class AntigravitySteer {
         "The selected Antigravity turn no longer accepts input.",
       );
     }
-    const images = new Map<string, string>();
+    const images: string[] = [];
     const refs: string[] = [];
     if (attachments.some((attachment) => attachment.kind === "image")) {
       if (!this.supportsImages)
@@ -191,8 +189,7 @@ export class AntigravitySteer {
       try {
         for (const attachment of attachments) {
           if (attachment.kind !== "image") continue;
-          const { filename, mimeType } = await this.prepareImage(attachment);
-          images.set(filename, mimeType);
+          images.push(await this.prepareImage(attachment));
         }
       } catch {
         throw new ProviderSteerNotSentError(
@@ -210,14 +207,13 @@ export class AntigravitySteer {
       if (attachment.kind !== "image") refs.push(attachment.absolutePath);
     }
     const text = [
-      `# WithMate Follow-up ${randomUUID()}`,
       message,
       refs.length ? `# File References\n${JSON.stringify(refs)}` : "",
-      images.size
+      images.length
         ? [
             "# Images attached by the user to this follow-up",
             "Use the native view_file tool to view each of these image files as images before answering this follow-up. Do not infer their contents from their paths or use other tools to open them.",
-            JSON.stringify([...images.keys()]),
+            JSON.stringify(images),
           ].join("\n")
         : "",
     ]
@@ -229,74 +225,8 @@ export class AntigravitySteer {
         resolve,
         reject,
         claimed: false,
-        echo: "",
-        echoed: false,
-        unreadImages: images,
-        imageToolCalls: new Map(),
       };
     });
-  }
-
-  /** Native の user_message_chunk が当該入力そのものを通知したときだけ受付を確定する。 */
-  observe(text: string): void {
-    const pending = this.pending;
-    if (!this.available || !pending?.claimed || pending.echoed) return;
-    // 別の履歴や途中までの echo を同じ送信として確定しない。
-    const expected = pending.text;
-    pending.echo = (pending.echo + text).slice(-expected.length);
-    if (pending.echo !== expected) return;
-    pending.echoed = true;
-    this.confirmIfComplete(pending);
-  }
-
-  /** 同じ prompt で開始した native read の画像結果だけを受理する。本文の echo やモデルの自称では確定しない。 */
-  observeImageRead(update: ToolCall | ToolCallUpdate): void {
-    const pending = this.pending;
-    if (!this.available || !pending?.echoed || !pending.unreadImages.size)
-      return;
-    const raw = nativeImageRead.safeParse(update.rawInput);
-    if (
-      update.status === "in_progress" &&
-      update.kind === "read" &&
-      raw.success
-    ) {
-      if (pending.unreadImages.has(raw.data.Path))
-        pending.imageToolCalls.set(update.toolCallId, raw.data.Path);
-      return;
-    }
-    if (update.status !== "completed" && update.status !== "failed") return;
-    const filename = pending.imageToolCalls.get(update.toolCallId);
-    pending.imageToolCalls.delete(update.toolCallId);
-    if (
-      !filename ||
-      update.status !== "completed" ||
-      (update.rawInput !== undefined &&
-        (!raw.success || raw.data.Path !== filename))
-    )
-      return;
-    const mimeType = pending.unreadImages.get(filename);
-    if (
-      !mimeType ||
-      !update.content?.some(
-        (item) =>
-          item.type === "content" &&
-          (item.content.type === "image"
-            ? item.content.mimeType === mimeType
-            : item.content.type === "text" &&
-              item.content.text === `Showing binary file of type ${mimeType}`),
-      )
-    )
-      return;
-    pending.unreadImages.delete(filename);
-    this.confirmIfComplete(pending);
-  }
-
-  /** 照合済みの本文に加え、添付画像がすべて native の画像結果になった場合だけ受付を返す。 */
-  private confirmIfComplete(pending: PendingSteer): void {
-    if (pending.echoed && !pending.unreadImages.size) {
-      this.pending = undefined;
-      pending.resolve({ turnId: this.turnId });
-    }
   }
 
   /** ユーザーが選んだ画像だけを、既存の Turn 専用領域へ固定した形式と名前で置く。 */
@@ -323,7 +253,7 @@ export class AntigravitySteer {
         `image-${randomUUID()}${extension}`,
       );
       await writeFile(filename, payload, { flag: "wx", signal: this.signal });
-      return { filename, mimeType };
+      return filename;
     } finally {
       await source.close();
     }
@@ -338,9 +268,7 @@ export class AntigravitySteer {
     if (!pending) return;
     pending.reject(
       pending.claimed
-        ? new Error(
-            "Antigravity did not confirm the additional input. Do not automatically resend it.",
-          )
+        ? hookDeliveryUnknown()
         : new ProviderSteerNotSentError(
             "The selected Antigravity turn ended before the input was sent.",
           ),
@@ -414,6 +342,16 @@ export class AntigravitySteer {
       return;
     }
     pending.claimed = true;
+    /** 終端・取消や、応答を完了できなかった接続からの遅延通知では確定し直さない。 */
+    const settle = (error?: Error) => {
+      if (this.pending !== pending) return;
+      this.pending = undefined;
+      if (error) pending.reject(error);
+      else pending.resolve({ turnId: this.turnId });
+    };
+    response.once("close", () => {
+      if (!response.writableFinished) settle(hookDeliveryUnknown());
+    });
     response.end(
       JSON.stringify({
         injectSteps: [{ userMessage: pending.text }],
@@ -421,6 +359,7 @@ export class AntigravitySteer {
           ? { terminationBehavior: "force_continue" }
           : {}),
       }),
+      () => settle(),
     );
   }
 }

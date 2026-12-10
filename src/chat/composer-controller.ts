@@ -51,6 +51,7 @@ export type ComposerDraftCapture = Pick<
 type Listener = (editStart?: number) => void;
 /** 編集状態と、その編集対象を監視する購読者の集合。 */
 type Entry = ComposerControllerState & {
+  initialDraftApplied: boolean;
   listeners: Set<Listener>;
 };
 
@@ -117,24 +118,24 @@ export class ComposerControllerRegistry {
       preview: createEmptyComposerPreview(),
       saveState: "idle",
       saveError: null,
+      initialDraftApplied: false,
       listeners: new Set(),
     };
     this.entries.set(key, entry);
     return entry;
   }
 
-  /** 一度も編集されていない下書きだけを読み込み値で補い、適用した場合に通知する。 */
-  hydrateIfUnedited(owner: ComposerOwner, draft: string): boolean {
-    const current = this.get(owner);
-    if (current.revision !== 0 || current.draft === draft) return false;
-    const currentEntry = this.entries.get(ownerKey(owner)) as Entry;
-    const entry: Entry = { ...currentEntry, listeners: currentEntry.listeners };
-    entry.draft = draft;
-    entry.selection = { start: draft.length, end: draft.length };
-    entry.preview = createEmptyComposerPreview();
-    this.entries.set(ownerKey(owner), entry);
-    entry.listeners.forEach((listener) => listener());
-    return true;
+  /** 消費中の空値では初期化を確定せず、未編集なら後から復元された本文を取り込む。 */
+  hydrateInitialDraft(owner: ComposerOwner, draft: string): void {
+    const entry = this.get(owner) as Entry;
+    if (entry.initialDraftApplied || entry.revision !== 0 || !draft) return;
+    entry.initialDraftApplied = true;
+    if (entry.draft === draft) return;
+    this.update(owner, (next) => {
+      next.draft = draft;
+      next.selection = { start: draft.length, end: draft.length };
+      next.preview = createEmptyComposerPreview();
+    });
   }
 
   /** 指定対象の更新を購読し、同じ購読を解除する関数を返す。 */

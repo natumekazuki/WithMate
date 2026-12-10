@@ -1094,7 +1094,7 @@ export default function AgentSessionWindowApp() {
   const composerDraft =
     activeQueuedTurnEdit?.receipt.captured.request.userMessage ??
     (auxiliaryWorkspace.target === "auxiliary"
-      ? (activeAuxiliarySession?.composerDraft ?? "")
+      ? activeAuxiliarySession?.composerDraft
       : "");
   const isAuxiliaryTargetUnavailable =
     auxiliaryWorkspace.target === "auxiliary" && !activeAuxiliarySession;
