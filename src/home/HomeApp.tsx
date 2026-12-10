@@ -1208,7 +1208,11 @@ export default function HomeApp() {
           onSearchCompositionStart: onCompositionStart,
           onSearchCompositionEnd: onCompositionEnd,
           onOpenLaunchDialog: homeLaunchHandlers.onOpenLaunchDialog,
-          onChangeRightPaneView: setRightPaneView,
+          /** タブ切替時に折りたたまれた右ペインも同時に開く。 */
+          onChangeRightPaneView: (view) => {
+            setRightPaneView(view);
+            setRevealRightPaneToken((current) => current + 1);
+          },
           /** Home 内の表示タブは変えず、独立した Monitor ウィンドウを開く。 */
           onOpenSessionMonitorWindow: () => void openSessionMonitorWindow(),
           /** Home 右ペインから独立したアプリ設定ウィンドウを開く。 */

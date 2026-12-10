@@ -28,12 +28,18 @@
 }
 
 .home-schedules-session-filter {
-  flex: 1 1 160px;
-  max-width: 280px;
+  flex: 1 1 180px;
+  max-width: 320px;
   min-width: 0;
 }
 
-.home-schedules-filter-select:focus-visible {
+.home-schedules-session-filter .schedule-session-picker-tag {
+  display: none;
+}
+
+.home-schedules-filter-select:focus-visible,
+.schedule-session-picker-trigger:focus-visible,
+.schedule-session-picker-popover :focus-visible {
   outline: 2px solid var(--character-main);
   outline-offset: 1px;
 }
@@ -260,6 +266,142 @@
   color: var(--muted);
 }
 
+/* 共通 Session 選択ピッカー */
+.schedule-session-picker-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-deep);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.84rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.schedule-session-picker-trigger:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.schedule-session-picker-value {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.schedule-session-picker-avatar {
+  flex: 0 0 auto;
+}
+
+.schedule-session-picker-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.schedule-session-picker-label.is-placeholder {
+  color: var(--muted);
+}
+
+.schedule-session-picker-tag {
+  flex: 0 0 auto;
+  font-size: 0.72rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.schedule-session-picker-chevron {
+  flex: 0 0 auto;
+  display: inline-flex;
+  color: var(--muted);
+}
+
+.schedule-session-picker-popover {
+  position: fixed;
+  z-index: 1200;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-strong);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.schedule-session-picker-search input {
+  width: 100%;
+  height: 32px;
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color-scheme: dark;
+  background: var(--surface-deep);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.82rem;
+}
+
+.schedule-session-picker-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.schedule-session-picker-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.schedule-session-picker-option:hover,
+.schedule-session-picker-option.is-active {
+  background: color-mix(
+    in srgb,
+    var(--character-main) 20%,
+    var(--surface-deep)
+  );
+}
+
+.schedule-session-picker-check {
+  flex: 0 0 14px;
+  font-size: 0.78rem;
+  color: var(--session-unread-result-ink);
+  text-align: center;
+}
+
+.schedule-session-picker-option-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 予約詳細・作成・編集・取消モーダル */
 .schedule-dialog {
   width: min(600px, 100%);
@@ -307,15 +449,18 @@
   overflow: auto;
 }
 
-.schedule-field {
+.schedule-field,
+.schedule-prop-block {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
 }
 
-.schedule-field-label {
-  font-size: 0.76rem;
+.schedule-field-label,
+.schedule-prop-key {
+  margin: 0;
+  font-size: 0.74rem;
   font-weight: 600;
   color: var(--muted);
 }
@@ -326,61 +471,62 @@
 
 .schedule-prompt-full {
   margin: 0;
-  max-height: 15rem;
+  padding: 10px 12px;
+  max-height: 14rem;
   overflow: auto;
-  font-size: 0.9rem;
-  line-height: 1.6;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-deep);
+  font-size: 0.88rem;
+  line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-.schedule-detail-meta {
+.schedule-props {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 7px;
+  margin: 0;
   font-size: 0.82rem;
-  color: var(--ink);
 }
 
-.schedule-detail-meta-row {
+.schedule-prop-row {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  column-gap: 12px;
+  align-items: baseline;
+}
+
+.schedule-prop-row dt {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.schedule-prop-row dd {
+  margin: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 12px;
+  gap: 4px 10px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
 }
 
-.schedule-detail-meta-time {
-  font-variant-numeric: tabular-nums;
+.schedule-prop-warning {
+  color: #fde68a;
+  overflow-wrap: anywhere;
+}
+
+.schedule-prop-info {
+  color: #bfdbfe;
 }
 
 .schedule-sub-inline {
   font-size: 0.76rem;
   color: var(--muted);
-}
-
-.schedule-note {
-  margin: 0;
-  font-size: 0.8rem;
-  line-height: 1.5;
-  color: var(--muted);
-}
-
-.schedule-notice {
-  padding: 8px 10px;
-  border-radius: 8px;
-  font-size: 0.8rem;
-  line-height: 1.45;
-  overflow-wrap: anywhere;
-}
-
-.schedule-notice.tone-warning {
-  background: rgba(252, 211, 77, 0.1);
-  color: #fde68a;
-}
-
-.schedule-notice.tone-info {
-  background: rgba(147, 197, 253, 0.1);
-  color: #bfdbfe;
 }
 
 .schedule-history-section {
@@ -389,13 +535,6 @@
   gap: 6px;
   padding-top: 12px;
   border-top: 1px solid var(--line);
-}
-
-.schedule-history-title {
-  margin: 0;
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--muted);
 }
 
 .schedule-run-list {
@@ -486,7 +625,6 @@
   padding-top: 4px;
 }
 
-.schedule-select,
 .schedule-dialog input[type="datetime-local"] {
   color-scheme: dark;
 }
@@ -588,5 +726,10 @@
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
+  }
+
+  .schedule-prop-row {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 2px;
   }
 }

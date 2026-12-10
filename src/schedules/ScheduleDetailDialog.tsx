@@ -34,6 +34,10 @@ import {
   sessionTargetKey,
 } from "./schedule-projection.js";
 import {
+  ScheduleSessionPicker,
+  type ScheduleSessionPickerItem,
+} from "./ScheduleSessionPicker.js";
+import {
   defaultOnceLocalDateTimeInput,
   formatLocalDateTime,
   formatLocalTimeZoneForDate,
@@ -171,7 +175,7 @@ export function ScheduleDetailDialog({
 }: ScheduleDetailDialogProps) {
   const headingId = useId();
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
-  const sessionSelectRef = useRef<HTMLSelectElement>(null);
+  const sessionSelectRef = useRef<HTMLButtonElement>(null);
   const closeFocusRef = useRef<HTMLButtonElement>(null);
   const localTimeZoneName = useMemo(() => getLocalTimeZoneName(), []);
 
@@ -819,80 +823,103 @@ export function ScheduleDetailDialog({
       subtitle: targetSubtitleParts.join(" · "),
       body: (
         <div className="schedule-dialog-body">
-          <p className="schedule-prompt-full">{schedule.input.userMessage}</p>
+          <div className="schedule-prop-block">
+            <span className="schedule-prop-key">Prompt</span>
+            <p className="schedule-prompt-full">{schedule.input.userMessage}</p>
+          </div>
 
-          <div className="schedule-detail-meta">
-            {schedule.trigger.kind === "cron" ? (
-              <div className="schedule-detail-meta-row">
-                <span className="schedule-mono">
-                  {schedule.trigger.expression} UTC
-                </span>
-                {activeRetryAt ? (
-                  <span className="schedule-detail-meta-time">
-                    Retry {formatLocalDateTime(activeRetryAt)}{" "}
-                    <span className="schedule-sub-inline schedule-mono">
-                      ({formatUtcDateTime(activeRetryAt)})
-                    </span>
+          <dl className="schedule-props">
+            <div className="schedule-prop-row">
+              <dt>Trigger</dt>
+              <dd>
+                {schedule.trigger.kind === "cron" ? (
+                  <span className="schedule-mono">
+                    {schedule.trigger.expression} UTC
                   </span>
-                ) : schedule.state === "active" && schedule.nextAt ? (
-                  <span className="schedule-detail-meta-time">
-                    Next {formatLocalDateTime(schedule.nextAt)}{" "}
+                ) : (
+                  <>
+                    <span>{formatLocalDateTime(schedule.trigger.at)}</span>
                     <span className="schedule-sub-inline schedule-mono">
-                      ({formatUtcDateTime(schedule.nextAt)})
+                      {formatUtcDateTime(schedule.trigger.at)}
                     </span>
-                  </span>
-                ) : null}
-              </div>
-            ) : (
-              <div className="schedule-detail-meta-row">
-                <span>
-                  {formatLocalDateTime(activeRetryAt ?? schedule.trigger.at)}{" "}
+                  </>
+                )}
+              </dd>
+            </div>
+
+            {activeRetryAt ? (
+              <div className="schedule-prop-row">
+                <dt>Next Retry</dt>
+                <dd>
+                  <span>{formatLocalDateTime(activeRetryAt)}</span>
                   <span className="schedule-sub-inline schedule-mono">
-                    ({formatUtcDateTime(activeRetryAt ?? schedule.trigger.at)})
+                    {formatUtcDateTime(activeRetryAt)}
                   </span>
-                  {activeRetryAt ? " · Retry" : ""}
-                </span>
+                </dd>
               </div>
-            )}
+            ) : schedule.trigger.kind === "cron" &&
+              schedule.state === "active" &&
+              schedule.nextAt ? (
+              <div className="schedule-prop-row">
+                <dt>Next Run</dt>
+                <dd>
+                  <span>{formatLocalDateTime(schedule.nextAt)}</span>
+                  <span className="schedule-sub-inline schedule-mono">
+                    {formatUtcDateTime(schedule.nextAt)}
+                  </span>
+                </dd>
+              </div>
+            ) : null}
 
             {activeRetryAt &&
             schedule.trigger.kind === "cron" &&
             schedule.nextAt &&
             Date.parse(schedule.nextAt) > Date.parse(activeRetryAt) ? (
-              <div className="schedule-detail-meta-row schedule-sub-inline">
-                Regular {formatLocalDateTime(schedule.nextAt)} (
-                <span className="schedule-mono">
-                  {formatUtcDateTime(schedule.nextAt)}
-                </span>
-                )
+              <div className="schedule-prop-row">
+                <dt>Regular</dt>
+                <dd>
+                  <span>{formatLocalDateTime(schedule.nextAt)}</span>
+                  <span className="schedule-sub-inline schedule-mono">
+                    {formatUtcDateTime(schedule.nextAt)}
+                  </span>
+                </dd>
               </div>
             ) : null}
 
             {schedule.registrar.kind !== "user" ? (
-              <div className="schedule-detail-meta-row schedule-sub-inline schedule-wrap-text">
-                By {formatRegistrarLabel(schedule.registrar, targetDisplayMap)}
+              <div className="schedule-prop-row">
+                <dt>Registrar</dt>
+                <dd className="schedule-wrap-text">
+                  {formatRegistrarLabel(schedule.registrar, targetDisplayMap)}
+                </dd>
               </div>
             ) : null}
-          </div>
 
-          {schedule.pauseReason ? (
-            <div className="schedule-notice tone-warning" role="status">
-              {schedule.pauseReason}
-            </div>
-          ) : null}
+            {schedule.pauseReason ? (
+              <div className="schedule-prop-row">
+                <dt>Pause Reason</dt>
+                <dd className="schedule-prop-warning" role="status">
+                  {schedule.pauseReason}
+                </dd>
+              </div>
+            ) : null}
 
-          {schedule.state !== "active" && latestRunActive ? (
-            <div className="schedule-notice tone-info" role="status">
-              {schedule.latestRun?.turnId
-                ? `Turn ${schedule.latestRun.turnId}`
-                : "Queued turn"}{" "}
-              is still {schedule.latestRun?.status}.
-            </div>
-          ) : null}
+            {schedule.state !== "active" && latestRunActive ? (
+              <div className="schedule-prop-row">
+                <dt>Active Turn</dt>
+                <dd className="schedule-prop-info" role="status">
+                  {schedule.latestRun?.turnId
+                    ? `Turn ${schedule.latestRun.turnId}`
+                    : "Queued"}{" "}
+                  · {schedule.latestRun?.status}
+                </dd>
+              </div>
+            ) : null}
+          </dl>
 
           {showHistorySection ? (
             <section className="schedule-history-section">
-              <h3 className="schedule-history-title">Run History</h3>
+              <h3 className="schedule-prop-key">History</h3>
               {runsPending && runs.length === 0 ? (
                 <LoadingIndicator label="Loading Run History" inline />
               ) : null}
@@ -1108,6 +1135,39 @@ export function ScheduleDetailDialog({
         : null,
     );
 
+    const formSessionItems: ScheduleSessionPickerItem[] = [];
+    if (mode.kind === "new" && mode.initialTarget && !initialTargetInOptions) {
+      const fallbackLabel = formatTargetDisplayName(
+        mode.initialTarget,
+        initialTargetFallbackDisplay,
+      );
+      formSessionItems.push({
+        key: sessionTargetKey(mode.initialTarget),
+        label: fallbackLabel,
+        characterName:
+          initialTargetFallbackDisplay?.characterName || fallbackLabel,
+        characterIconPath:
+          initialTargetFallbackDisplay?.characterIconPath || "",
+        tags:
+          mode.initialTarget.kind === "auxiliary" &&
+          !fallbackLabel.startsWith("Auxiliary (")
+            ? ["Auxiliary"]
+            : [],
+      });
+    }
+    for (const option of targetOptions) {
+      formSessionItems.push({
+        key: sessionTargetKey(option.target),
+        label: formatTargetDisplayName(option.target, option),
+        characterName: option.characterName,
+        characterIconPath: option.characterIconPath,
+        tags: [
+          option.target.kind === "auxiliary" ? "Auxiliary" : null,
+          option.isOpen ? null : "Closed",
+        ].filter((tag): tag is string => Boolean(tag)),
+      });
+    }
+
     return {
       title: editing ? "Edit Schedule" : "New Schedule",
       statusBadge: null,
@@ -1129,50 +1189,21 @@ export function ScheduleDetailDialog({
               >
                 Session
               </label>
-              <select
+              <ScheduleSessionPicker
                 id="schedule-form-session"
-                ref={sessionSelectRef}
-                className="launch-field-input schedule-select"
-                aria-label="Schedule Session"
+                triggerRef={sessionSelectRef}
+                ariaLabel="Schedule Session"
+                items={formSessionItems}
                 value={selectedTargetKey}
+                emptyLabel="Select Session"
                 disabled={busyAction !== null}
-                onChange={(event) => {
-                  setSelectedTargetKey(event.target.value);
+                onChange={(nextKey) => {
+                  setSelectedTargetKey(nextKey);
                   if (actionFailure?.effect === "none") {
                     setActionFailure(null);
                   }
                 }}
-              >
-                <option value="">Select Session</option>
-                {mode.kind === "new" &&
-                mode.initialTarget &&
-                !initialTargetInOptions ? (
-                  <option value={sessionTargetKey(mode.initialTarget)}>
-                    {formatTargetDisplayName(
-                      mode.initialTarget,
-                      initialTargetFallbackDisplay,
-                    )}
-                    {mode.initialTarget.kind === "auxiliary"
-                      ? " · Auxiliary"
-                      : ""}
-                  </option>
-                ) : null}
-                {targetOptions.map((option) => {
-                  const key = sessionTargetKey(option.target);
-                  const label = formatTargetDisplayName(option.target, option);
-                  const suffixParts = [
-                    option.target.kind === "auxiliary" ? "Auxiliary" : null,
-                    option.isOpen ? null : "Closed",
-                  ].filter(Boolean);
-                  return (
-                    <option key={key} value={key}>
-                      {suffixParts.length > 0
-                        ? `${label} · ${suffixParts.join(" · ")}`
-                        : label}
-                    </option>
-                  );
-                })}
-              </select>
+              />
               {targetsPending && targetOptions.length === 0 ? (
                 <LoadingIndicator label="Loading Sessions" inline />
               ) : null}
@@ -1382,16 +1413,24 @@ export function ScheduleDetailDialog({
       subtitle: targetName,
       body: (
         <div className="schedule-dialog-body">
-          <p className="schedule-prompt-full">
-            {schedulePromptSummary(schedule.input.userMessage)}
-          </p>
-          {latestRunActive ? (
-            <p className="schedule-note">
-              {schedule.latestRun?.turnId
-                ? `Turn ${schedule.latestRun.turnId}`
-                : "Queued turn"}{" "}
-              continues running and can be managed in the Session window.
+          <div className="schedule-prop-block">
+            <span className="schedule-prop-key">Prompt</span>
+            <p className="schedule-prompt-full">
+              {schedulePromptSummary(schedule.input.userMessage)}
             </p>
+          </div>
+          {latestRunActive ? (
+            <dl className="schedule-props">
+              <div className="schedule-prop-row">
+                <dt>Active Turn</dt>
+                <dd className="schedule-prop-info">
+                  {schedule.latestRun?.turnId
+                    ? `Turn ${schedule.latestRun.turnId}`
+                    : "Queued"}{" "}
+                  · {schedule.latestRun?.status}
+                </dd>
+              </div>
+            </dl>
           ) : null}
         </div>
       ),

@@ -29,6 +29,10 @@ import {
   ScheduleDetailDialog,
   type ScheduleDialogMode,
 } from "../schedules/ScheduleDetailDialog.js";
+import {
+  ScheduleSessionPicker,
+  type ScheduleSessionPickerItem,
+} from "../schedules/ScheduleSessionPicker.js";
 import { useHomeSchedules } from "../schedules/use-home-schedules.js";
 
 /** Home の Schedules パネルが受け取る検索語、対象絞り込み、および Session 起動操作。 */
@@ -77,25 +81,22 @@ export function HomeSchedulesPanel({
   const filterTargetEntries = useMemo(() => {
     const map = new Map<
       string,
-      {
-        key: string;
-        target: SessionTarget;
-        label: string;
-      }
+      ScheduleSessionPickerItem & { target: SessionTarget }
     >();
     for (const option of targetOptions) {
       const key = sessionTargetKey(option.target);
       const base = formatTargetDisplayName(option.target, option);
-      const suffix = [
+      const tags = [
         option.target.kind === "auxiliary" ? "Auxiliary" : null,
         option.isOpen ? null : "Closed",
-      ]
-        .filter(Boolean)
-        .join(" · ");
+      ].filter((tag): tag is string => Boolean(tag));
       map.set(key, {
         key,
         target: option.target,
-        label: suffix ? `${base} · ${suffix}` : base,
+        label: base,
+        characterName: option.characterName,
+        characterIconPath: option.characterIconPath,
+        tags,
       });
     }
     /** 選択中または予約参照中の個体が候補一覧になければ、解除可能な項目として補う。 */
@@ -110,16 +111,19 @@ export function HomeSchedulesPanel({
           : display && !display.currentIncarnation
             ? "Previous Incarnation"
             : null;
-      const suffix = [
-        target.kind === "auxiliary" ? "Auxiliary" : null,
+      const tags = [
+        target.kind === "auxiliary" && !base.startsWith("Auxiliary (")
+          ? "Auxiliary"
+          : null,
         stateTag,
-      ]
-        .filter(Boolean)
-        .join(" · ");
+      ].filter((tag): tag is string => Boolean(tag));
       map.set(key, {
         key,
         target,
-        label: suffix ? `${base} · ${suffix}` : base,
+        label: base,
+        characterName: display?.characterName || base,
+        characterIconPath: display?.characterIconPath || "",
+        tags,
       });
     };
     if (selectedTarget) ensureTarget(selectedTarget);
@@ -176,12 +180,14 @@ export function HomeSchedulesPanel({
       aria-busy={pending}
     >
       <div className="home-schedules-toolbar">
-        <select
-          className="home-schedules-filter-select home-schedules-session-filter"
-          aria-label="Filter By Session"
+        <ScheduleSessionPicker
+          className="home-schedules-session-filter"
+          ariaLabel="Filter By Session"
+          items={filterTargetEntries}
           value={selectedTargetKey}
-          onChange={(event) => {
-            const value = event.target.value;
+          allOptionLabel="All Sessions"
+          emptyLabel="All Sessions"
+          onChange={(value) => {
             setLiveAnnouncement("");
             if (value === "all") {
               onChangeSelectedTarget(null);
@@ -192,14 +198,7 @@ export function HomeSchedulesPanel({
             );
             onChangeSelectedTarget(entry?.target ?? null);
           }}
-        >
-          <option value="all">All Sessions</option>
-          {filterTargetEntries.map((entry) => (
-            <option key={entry.key} value={entry.key}>
-              {entry.label}
-            </option>
-          ))}
-        </select>
+        />
 
         <select
           className="home-schedules-filter-select"

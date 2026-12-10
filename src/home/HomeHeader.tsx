@@ -3,7 +3,18 @@ import { useRef, type ReactNode } from "react";
 import { ButtonContent } from "../ui/button-content.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
-import { renderHomePlusIcon, renderHomeSearchIcon } from "./home-icons.js";
+import {
+  renderHomeCharactersTabIcon,
+  renderHomeCrewTabIcon,
+  renderHomeMonitorTabIcon,
+  renderHomePlusIcon,
+  renderHomePreviewsTabIcon,
+  renderHomePullRequestsTabIcon,
+  renderHomeRestoreIcon,
+  renderHomeSchedulesTabIcon,
+  renderHomeSearchIcon,
+  renderHomeSettingsIcon,
+} from "./home-icons.js";
 
 /** タブの表示順を兼ねる、右ペイン種別ごとの名称。 */
 export const homeRightPaneLabels = {
@@ -19,6 +30,24 @@ export type HomeRightPaneView = keyof typeof homeRightPaneLabels;
 const homeRightPaneViews = Object.keys(
   homeRightPaneLabels,
 ) as HomeRightPaneView[];
+
+/** 各右ペインタブに対応するナビゲーションアイコンを返す。 */
+function renderHomeRightPaneIcon(view: HomeRightPaneView): ReactNode {
+  switch (view) {
+    case "monitor":
+      return renderHomeMonitorTabIcon();
+    case "crew":
+      return renderHomeCrewTabIcon();
+    case "schedules":
+      return renderHomeSchedulesTabIcon();
+    case "characters":
+      return renderHomeCharactersTabIcon();
+    case "previews":
+      return renderHomePreviewsTabIcon();
+    case "localPr":
+      return renderHomePullRequestsTabIcon();
+  }
+}
 
 /** 検索入力とタブ、起動・ウィンドウ操作、復元や準備状態のフィードバックを受け取る。 */
 export type HomeHeaderProps = {
@@ -42,7 +71,7 @@ export type HomeHeaderProps = {
   onRetryMateStatus?: () => void;
 };
 
-/** Home 全体に効く検索・作成・タブ切替と、独立ウィンドウの操作を一か所に配置する。 */
+/** 左の縦アイコンナビレールと上部の検索・作成・復元操作を構成する。 */
 export function HomeHeader({
   searchInputText,
   onChangeSearchText,
@@ -65,151 +94,181 @@ export function HomeHeader({
 }: HomeHeaderProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
   return (
-    <header className="home-settings-rail">
-      <div className="home-header-search">
-        <div className="toolbar-search-field home-header-search-field">
-          <span className="toolbar-search-icon" aria-hidden="true">
-            {renderHomeSearchIcon()}
-          </span>
-          <input
-            ref={searchInputRef}
-            className="toolbar-search-input"
-            type="search"
-            aria-label="Search Sessions And Characters"
-            value={searchInputText}
-            onChange={(event) => onChangeSearchText(event.target.value)}
-            onCompositionStart={onSearchCompositionStart}
-            onCompositionEnd={(event) =>
-              onSearchCompositionEnd?.(event.currentTarget.value)
-            }
-          />
-          {searchInputText ? (
-            <button
-              className="home-search-clear"
-              type="button"
-              aria-label="Clear Search"
-              title="Clear Search"
-              onClick={() => {
-                onChangeSearchText("");
-                searchInputRef.current?.focus();
-              }}
-            >
-              <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
-                <path
-                  d="m5 5 10 10M15 5 5 15"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </button>
-          ) : null}
-        </div>
-        <button
-          className="start-session-button"
-          type="button"
-          onClick={onOpenLaunchDialog}
-          disabled={!canCreateSession}
-          aria-label="New session"
-          title="New Session"
+    <>
+      <aside className="home-nav-rail" aria-label="Home Navigation">
+        <div
+          className="home-pane-toggle"
+          role="tablist"
+          aria-label="Home right pane"
+          aria-orientation="vertical"
         >
-          <span className="home-create-icon">{renderHomePlusIcon()}</span>
-        </button>
-      </div>
-      <div
-        className="home-pane-toggle"
-        role="tablist"
-        aria-label="Home right pane"
-      >
-        {homeRightPaneViews.map((view, index) => (
+          {homeRightPaneViews.map((view, index) => {
+            const label = homeRightPaneLabels[view];
+            return (
+              <button
+                key={view}
+                className={`home-pane-toggle-button${rightPaneView === view ? " active" : ""}`}
+                type="button"
+                role="tab"
+                aria-label={label}
+                title={label}
+                aria-controls={
+                  rightPaneView === view ? `home-panel-${view}` : undefined
+                }
+                aria-selected={rightPaneView === view}
+                tabIndex={rightPaneView === view ? 0 : -1}
+                onClick={() => onChangeRightPaneView(view)}
+                onKeyDown={(event) => {
+                  const count = homeRightPaneViews.length;
+                  const next =
+                    event.key === "ArrowUp" || event.key === "ArrowLeft"
+                      ? (index - 1 + count) % count
+                      : event.key === "ArrowDown" || event.key === "ArrowRight"
+                        ? (index + 1) % count
+                        : event.key === "Home"
+                          ? 0
+                          : event.key === "End"
+                            ? count - 1
+                            : null;
+                  if (next === null) return;
+                  event.preventDefault();
+                  onChangeRightPaneView(homeRightPaneViews[next]!);
+                  event.currentTarget.parentElement
+                    ?.querySelectorAll("button")
+                    [next]?.focus();
+                }}
+              >
+                <span className="home-nav-icon" aria-hidden="true">
+                  {renderHomeRightPaneIcon(view)}
+                </span>
+                <span className="sr-only">{label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="home-nav-rail-actions">
           <button
-            key={view}
-            className={`home-pane-toggle-button${rightPaneView === view ? " active" : ""}`}
+            className="launch-toggle home-nav-icon-button home-monitor-window-button"
             type="button"
-            role="tab"
-            aria-controls={
-              rightPaneView === view ? `home-panel-${view}` : undefined
-            }
-            aria-selected={rightPaneView === view}
-            tabIndex={rightPaneView === view ? 0 : -1}
-            onClick={() => onChangeRightPaneView(view)}
-            onKeyDown={(event) => {
-              const count = homeRightPaneViews.length;
-              const next =
-                event.key === "ArrowLeft"
-                  ? (index - 1 + count) % count
-                  : event.key === "ArrowRight"
-                    ? (index + 1) % count
-                    : event.key === "Home"
-                      ? 0
-                      : event.key === "End"
-                        ? count - 1
-                        : null;
-              if (next === null) return;
-              event.preventDefault();
-              onChangeRightPaneView(homeRightPaneViews[next]!);
-              event.currentTarget.parentElement
-                ?.querySelectorAll("button")
-                [next]?.focus();
-            }}
+            aria-label="Open session monitor window"
+            title="Open Session Monitor Window"
+            onClick={onOpenSessionMonitorWindow}
           >
-            {homeRightPaneLabels[view]}
+            {monitorWindowIcon}
           </button>
-        ))}
-      </div>
-      <div className="home-settings-actions">
-        <button
-          className="restore-session-windows-button"
-          type="button"
-          onClick={onRestoreSessionWindows}
-          disabled={
-            sessionWindowRestorePending || sessionWindowRestoreIds.length === 0
-          }
-          aria-busy={sessionWindowRestorePending}
-        >
-          <ButtonContent busy={sessionWindowRestorePending}>
-            Restore Sessions
-          </ButtonContent>
-        </button>
-        <button
-          className="launch-toggle home-monitor-window-button"
-          type="button"
-          aria-label="Open session monitor window"
-          title="Open session monitor window"
-          onClick={onOpenSessionMonitorWindow}
-        >
-          {monitorWindowIcon}
-        </button>
-        <button
-          className="launch-toggle home-settings-button"
-          type="button"
-          onClick={onOpenSettingsWindow}
-        >
-          Settings
-        </button>
-      </div>
-      {mateLoadStatus !== "loaded" ? (
-        <div className="home-header-feedback">
-          {mateLoadStatus === "loading" ? (
-            <LoadingIndicator label="Loading app state" inline />
-          ) : (
-            <LoadError
-              message={mateLoadError || "Could not load app state."}
-              onRetry={onRetryMateStatus}
-            />
-          )}
+          <button
+            className="launch-toggle home-nav-icon-button home-settings-button"
+            type="button"
+            aria-label="Settings"
+            title="Settings"
+            onClick={onOpenSettingsWindow}
+          >
+            <span className="home-nav-icon" aria-hidden="true">
+              {renderHomeSettingsIcon()}
+            </span>
+            <span className="sr-only">Settings</span>
+          </button>
         </div>
-      ) : null}
-      {sessionWindowRestoreFeedback ? (
-        <p
-          className="session-window-restore-feedback home-header-feedback"
-          role="status"
-          aria-live="polite"
-        >
-          {sessionWindowRestoreFeedback}
-        </p>
-      ) : null}
-    </header>
+      </aside>
+
+      <header className="home-settings-rail">
+        <div className="home-header-search">
+          <div className="toolbar-search-field home-header-search-field">
+            <span className="toolbar-search-icon" aria-hidden="true">
+              {renderHomeSearchIcon()}
+            </span>
+            <input
+              ref={searchInputRef}
+              className="toolbar-search-input"
+              type="search"
+              aria-label="Search Sessions And Characters"
+              value={searchInputText}
+              onChange={(event) => onChangeSearchText(event.target.value)}
+              onCompositionStart={onSearchCompositionStart}
+              onCompositionEnd={(event) =>
+                onSearchCompositionEnd?.(event.currentTarget.value)
+              }
+            />
+            {searchInputText ? (
+              <button
+                className="home-search-clear"
+                type="button"
+                aria-label="Clear Search"
+                title="Clear Search"
+                onClick={() => {
+                  onChangeSearchText("");
+                  searchInputRef.current?.focus();
+                }}
+              >
+                <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+                  <path
+                    d="m5 5 10 10M15 5 5 15"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </button>
+            ) : null}
+          </div>
+          <button
+            className="start-session-button"
+            type="button"
+            onClick={onOpenLaunchDialog}
+            disabled={!canCreateSession}
+            aria-label="New session"
+            title="New Session"
+          >
+            <span className="home-create-icon">{renderHomePlusIcon()}</span>
+          </button>
+        </div>
+
+        <div className="home-settings-actions">
+          <button
+            className="restore-session-windows-button"
+            type="button"
+            aria-label="Restore Sessions"
+            title="Restore Sessions"
+            onClick={onRestoreSessionWindows}
+            disabled={
+              sessionWindowRestorePending ||
+              sessionWindowRestoreIds.length === 0
+            }
+            aria-busy={sessionWindowRestorePending}
+          >
+            <ButtonContent busy={sessionWindowRestorePending}>
+              <span className="home-nav-icon" aria-hidden="true">
+                {renderHomeRestoreIcon()}
+              </span>
+              <span className="sr-only">Restore Sessions</span>
+            </ButtonContent>
+          </button>
+        </div>
+
+        {mateLoadStatus !== "loaded" ? (
+          <div className="home-header-feedback">
+            {mateLoadStatus === "loading" ? (
+              <LoadingIndicator label="Loading app state" inline />
+            ) : (
+              <LoadError
+                message={mateLoadError || "Could not load app state."}
+                onRetry={onRetryMateStatus}
+              />
+            )}
+          </div>
+        ) : null}
+        {sessionWindowRestoreFeedback ? (
+          <div
+            className="home-header-feedback settings-feedback"
+            role="status"
+            aria-live="polite"
+          >
+            {sessionWindowRestoreFeedback}
+          </div>
+        ) : null}
+      </header>
+    </>
   );
 }
