@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import {
   agent,
@@ -66,7 +66,9 @@ function config(model = "fast", mode = "default"): SessionConfigOption[] {
 }
 
 /** SDK を両端に使い、独自の wire 模倣なしで production の request/notification を検査する。 */
-function fixture(options: { nonPersonal?: boolean } = {}) {
+function fixture(
+  options: { nonPersonal?: boolean; testContext?: TestContext } = {},
+) {
   const calls = {
     sessions: [] as Array<NewSessionRequest | ResumeSessionRequest>,
     prompts: [] as unknown[],
@@ -408,6 +410,11 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
       };
     },
   });
+  /** 受付待ちでテストが取消されても、fixtureの終端と接続の破棄を実行する。 */
+  options.testContext?.after(async () => {
+    finishSteer.resolve();
+    await adapter.invalidateAllSessionThreads();
+  });
   return {
     adapter,
     calls,
@@ -585,8 +592,10 @@ test("Antigravity rejects stale model selections and non-personal routes before 
 test(
   "Antigravity accepts Main and Auxiliary Steer once from the matching hook without an ACP echo",
   { timeout: 5_000 },
-  async () => {
-    const { adapter, calls, deliveries, finishSteer } = fixture();
+  async (t) => {
+    const { adapter, calls, deliveries, finishSteer } = fixture({
+      testContext: t,
+    });
     try {
       await Promise.all(
         (["main", "auxiliary"] as const).map(async (kind) => {
@@ -600,6 +609,7 @@ test(
                 kind === "main" ? "steer-pre" : "steer-post",
               ),
               runtimeOwner: { kind, id: kind, incarnationId: "fixture" },
+              signal: t.signal,
             },
             (state) => {
               if (state.inputAvailable) ready.resolve(state.turnId!);
@@ -673,11 +683,13 @@ test(
       },
     );
     for (const mode of ["late", "interrupted"]) {
-      const { adapter, calls, deliveries, finishSteer } = fixture();
+      const { adapter, calls, deliveries, finishSteer } = fixture({
+        testContext: t,
+      });
       const sending = Promise.withResolvers<{ outcome: Promise<unknown> }>();
       let started = false;
       const prompt = adapter.runSessionTurn(
-        turnInput(mode, "", `steer-${mode}`),
+        { ...turnInput(mode, "", `steer-${mode}`), signal: t.signal },
         (state) => {
           if (started || !state.inputAvailable) return;
           started = true;
@@ -721,7 +733,7 @@ test(
 test(
   "Antigravity passes an image and file reference at hook acceptance without waiting for a tool result",
   { timeout: 5_000 },
-  async () => {
+  async (t) => {
     const directory = await mkdtemp(path.join(tmpdir(), "withmate-ix-"));
     try {
       const filename = path.join(directory, "picture.png");
@@ -734,7 +746,7 @@ test(
       await writeFile(invalidName, "not a picture");
       for (const mode of ["image", "image-invalid"]) {
         const { adapter, calls, deliveries, firstDelivery, finishSteer } =
-          fixture();
+          fixture({ testContext: t });
         const attachment: ComposerAttachment = {
           id: "picture",
           source: "markdown-image",
@@ -746,7 +758,7 @@ test(
         };
         const ready = Promise.withResolvers<string>();
         const prompt = adapter.runSessionTurn(
-          turnInput(mode, "", `steer-${mode}`),
+          { ...turnInput(mode, "", `steer-${mode}`), signal: t.signal },
           (state) => {
             if (state.inputAvailable) ready.resolve(state.turnId!);
           },
