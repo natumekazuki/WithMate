@@ -356,7 +356,10 @@ it("Codex quotaはread専用RPCとcleanupを守りAPI keyを別認証へfallback
         signal: controller.signal,
       });
       if (mode === "success")
-        assert.equal((await operation)?.rateLimits?.[0].usedPercentage, 25);
+        assert.equal(
+          (await operation)?.telemetry?.rateLimits?.[0].usedPercentage,
+          25,
+        );
       else
         await assert.rejects(
           operation,

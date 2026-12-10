@@ -17,6 +17,7 @@ V6 SQLiteの起動、schema更新、WAL maintenance、診断、通常の保存�
 | 領域                | 主な正本                                                                       |
 | ------------------- | ------------------------------------------------------------------------------ |
 | 設定・catalog       | `app_settings`、`prompt_templates`、`provider_model_cache`、`characters`       |
+| 利用枠履歴          | `provider_quota_history`                                                       |
 | Project             | `project_scopes_v6`                                                            |
 | Main Session        | `sessions_v6`、`session_messages_v6`                                           |
 | Turn Queue          | `session_turn_queue_v6`                                                        |

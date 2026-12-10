@@ -76,10 +76,11 @@ import {
 import type { ProviderAgentRuntimeBindingProjection } from "../agent-runtime-binding.js";
 import { buildManagedHttpMcpServers } from "../managed-http-mcp.js";
 import {
-  buildCopilotProviderQuotaTelemetry as buildProviderQuotaTelemetryProjection,
   buildCopilotSessionContextTelemetry as buildSessionContextTelemetryProjection,
-  readCopilotQuotaSnapshots,
+  projectCopilotRpcQuotaObservation,
+  projectCopilotSessionQuotaObservation,
 } from "./copilot-quota-telemetry.js";
+import type { ProviderQuotaObservationResult } from "../../provider-usage/provider-quota-observation.js";
 import {
   buildLiveElicitationRequestFromCopilotEvent as buildElicitationRequestProjection,
   buildLiveElicitationRequestFromCopilotUserInput,
@@ -468,15 +469,12 @@ function applyCopilotTurnEvent(args: {
     }
     case "assistant.usage":
       state.usage = normalizeCopilotTokenUsage(event.data);
+      break;
+    case "session.quota_observation":
       if (args.onProviderQuotaTelemetry) {
-        const quotaSnapshots = readCopilotQuotaSnapshots(event.data);
-        const telemetry = buildProviderQuotaTelemetryProjection(
-          providerId,
-          quotaSnapshots,
-          event.timestamp,
-        );
-        if (telemetry) {
-          void args.onProviderQuotaTelemetry(telemetry);
+        const result = projectCopilotSessionQuotaObservation(event, providerId);
+        if (result) {
+          void args.onProviderQuotaTelemetry(result);
         }
       }
       break;
@@ -1056,6 +1054,7 @@ const SUPPORTED_COPILOT_EVENT_TYPES = new Set<string>([
   "assistant.message",
   "assistant.message_start",
   "assistant.usage",
+  "session.quota_observation",
   "session.error",
   "session.auto_tier_switch_failed",
   "session.idle",
@@ -2089,7 +2088,7 @@ export class CopilotAdapter implements ProviderTurnAdapter {
   }: {
     providerId: string;
     appSettings: RunSessionTurnInput["appSettings"];
-  }): Promise<ProviderQuotaTelemetry | null> {
+  }): Promise<ProviderQuotaObservationResult | null> {
     return this.fetchProviderQuotaTelemetry(providerId, appSettings);
   }
 
@@ -3000,15 +2999,15 @@ export class CopilotAdapter implements ProviderTurnAdapter {
     }
   }
 
-  /** 照会用クライアントを起動し、SDK のアカウント利用枠を取得時刻付きの共通形式に投影する。 */
+  /** 照会用クライアントを起動し、SDK のアカウント利用枠を公開投影と履歴観測へ変換する。 */
   private async fetchProviderQuotaTelemetry(
     providerId: string,
     appSettings: RunSessionTurnInput["appSettings"],
-  ): Promise<ProviderQuotaTelemetry | null> {
+  ): Promise<ProviderQuotaObservationResult | null> {
     const client = this.getOrCreateClientByAppSettings(providerId, appSettings);
     await client.start();
     const quota = await client.rpc.account.getQuota({});
-    return buildProviderQuotaTelemetryProjection(
+    return projectCopilotRpcQuotaObservation(
       providerId,
       quota.quotaSnapshots,
       new Date().toISOString(),

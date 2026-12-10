@@ -14,6 +14,10 @@ import {
   type LocalPrStore,
 } from "../local-pr/local-pr-store.js";
 import {
+  ProviderQuotaHistoryStorage,
+  type ProviderQuotaHistoryStore,
+} from "../provider-usage/provider-quota-history-store.js";
+import {
   assertRuntimeTurnAdmission,
   currentWorkerRuntimeTurnAdmission,
   runWithRuntimeTurnAdmission,
@@ -88,6 +92,7 @@ const STORE_METHODS = {
     "readCiRuns",
     "saveCiRun",
   ],
+  providerQuotaHistory: ["recordObservation"],
   coordination: ["execute", "deliveryTarget", "readStatus"],
   schedule: [
     "create",
@@ -291,6 +296,7 @@ const STORE_METHODS = {
 } as const;
 
 const MUTATIONS = new Set([
+  "recordObservation",
   "createLocalPr",
   "saveLocalPr",
   "reorderQueued",
@@ -439,6 +445,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
   const coordination = new CoordinationStorageV7(data.dbPath);
   const schedule = new SessionScheduleStorage(data.dbPath);
   const localPr = new LocalPrStorage(data.dbPath);
+  const providerQuotaHistory = new ProviderQuotaHistoryStorage(data.dbPath);
   const auxiliary = new AuxiliarySessionStorage(data.dbPath, changed);
   conversationQueries = new ConversationQueryCoordinator(data.generationId, {
     session_messages_v6: session,
@@ -459,6 +466,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
     coordination,
     schedule,
     localPr,
+    providerQuotaHistory,
     auxiliary,
     character,
     settings,
@@ -768,6 +776,7 @@ export type V6StorageWorkerBundle = {
   truncateWal(): Promise<boolean>;
   stores: {
     localPr: LocalPrStore;
+    providerQuotaHistory: ProviderQuotaHistoryStore;
     coordination: AsyncStore<CoordinationStorageV7>;
     schedule: AsyncStore<SessionScheduleStorage>;
     execution: AsyncStore<SessionExecutionReadStorage>;

@@ -87,7 +87,7 @@ providerごとの差は次。
   - Electron main process では `src-electron/providers/provider-binary-paths.ts` を正本にして staged native Copilot CLI binary を明示して起動する
   - `LatestCommand` と artifact `operationTimeline` には、`shell / powershell / bash` に加えて `create / edit / replace / move / delete` のような mutating tool も `command_execution` として正規化して返す
   - `artifact` はSDKの操作通知と実行条件から `operationTimeline / runChecks` を組み立てる
-  - `Premium Requests` は `client.rpc.account.getQuota()` と `assistant.usage.quotaSnapshots` から app-wide telemetry として更新する
+  - provider quota の取得・更新・履歴保存は[Provider Usage Telemetry](provider-usage-telemetry.md#copilotの取得と更新)に従う
   - `Context Usage` は `session.usage_info` を session local telemetry として Main Process memory に保持する
   - background task は `session.idle.backgroundTasks` と `system.notification` を `LiveSessionRunState.backgroundTasks` へ正規化し、Session 右ペインの Copilot 専用 `Tasks` tab へ流す
   - current sliceはCopilot-onlyで、taskのcreate/list/control RPCまでは吸収しない。Codex adapterは同等のTasks UIへ接続していない

@@ -158,7 +158,7 @@ test("quota cacheOnlyはCopilotのremote更新を増やさず通常readを維持
         /** 外部取得相当の呼び出しだけを数え、新しいキャッシュ候補を返す。 */
         getProviderQuotaTelemetry: async () => {
           calls++;
-          return fresh;
+          return { telemetry: fresh, observation: null };
         },
       }) satisfies ProviderCodingAdapter,
     providerQuotaStaleTtlMs: 0,
@@ -170,7 +170,10 @@ test("quota cacheOnlyはCopilotのremote更新を増やさず通常readを維持
     null,
   );
   const stale = { ...fresh, updatedAt: "2000-01-01T00:00:00Z" };
-  facade.setProviderQuotaTelemetry("copilot", stale);
+  facade.setProviderQuotaTelemetry("copilot", {
+    telemetry: stale,
+    observation: null,
+  });
   assert.deepEqual(
     await facade.getOrRefreshProviderQuotaTelemetry("copilot", {
       cacheOnly: true,
@@ -239,10 +242,13 @@ test("Main quotaは有効化と認証変更を反映しWindowから再取得し�
             input.appSettings.codingProviderSettings[input.providerId].apiKey,
           ]);
           return {
-            provider: input.providerId,
-            updatedAt: new Date().toISOString(),
-            snapshots: [],
-            status: "ready",
+            telemetry: {
+              provider: input.providerId,
+              updatedAt: new Date().toISOString(),
+              snapshots: [],
+              status: "ready",
+            },
+            observation: null,
           };
         },
       }) satisfies ProviderCodingAdapter,
@@ -324,9 +330,12 @@ test("MainObservabilityFacade は observability service を透過し quota refre
     async getProviderQuotaTelemetry(input) {
       calls.push(input);
       return {
-        provider: input.providerId,
-        updatedAt: new Date().toISOString(),
-        snapshots: [],
+        telemetry: {
+          provider: input.providerId,
+          updatedAt: new Date().toISOString(),
+          snapshots: [],
+        },
+        observation: null,
       };
     },
     /** 更新経路では使用しない個別無効化を空の処理にする。 */

@@ -1,6 +1,6 @@
 # Provider Usage Telemetry
 
-providerのquotaはapp全体、context usageはSessionごとの一時的な観測値として扱う。型の正本は`src-shared/session/runtime-state.ts`、Mainのcacheと通知は`src-electron/session/session-observability-service.ts`に置く。telemetry自体はSession DBへ保存しない。確定turnのtoken usageは通常履歴のartifactに保存する。
+providerのquota現在値はapp全体、context usageはSessionごとのメモリキャッシュとして扱う。型の正本は`src-shared/session/runtime-state.ts`、Mainのcacheと通知は`src-electron/session/session-observability-service.ts`に置く。成功した契約枠観測（Copilotのpush／pullと他providerの取得）だけはStorage Worker経由でV6 DBの`provider_quota_history`へ保存し、`loading`・`error`・`unsupported`・`clear`は履歴へ書かない。同一取得経路で確認できるプラン情報（Codexの`planType`、Claudeの`subscription_type`）は履歴へ記録するが、既存の公開`ProviderQuotaTelemetry`投影には混ぜない。確定turnのtoken usageは通常履歴のartifactに保存する。
 
 ## Codex・Claude・OpenCode・Antigravityの取得と更新
 
@@ -49,7 +49,7 @@ Go以外のmodel選択だけで枠を消さず、Main／Auxiliaryで同じapp-wi
 
 ## Copilotの取得と更新
 
-`CopilotAdapter`は`client.rpc.account.getQuota()`による初期取得と、実行中の`assistant.usage`に含まれるquota snapshotからprovider quotaを更新する。`session.usage_info`は対象Sessionのcontext telemetryとして受け取る。Mainはprovider単位のquota cacheとSession単位のcontext cacheを持ち、snapshot取得と購読をrendererへ公開する。quotaの更新をSessionごとのDB保存やartifact結果の更新と混同しない。
+`CopilotAdapter`は`client.rpc.account.getQuota()`による取得と、実行中の`session.quota_observation`に含まれる権威ある契約枠測定（`quantityKind: "authoritative_budget"`かつ`provider.kind: "copilot"`）からprovider quotaを更新・履歴保存する。admissionのみ（`quantityKind: "none"`）や参考残高（`advisory_balance`）、`assistant.usage`のトークン通知からは残量を捏造しない。`session.usage_info`は対象Sessionのcontext telemetryとして受け取る。Mainはprovider単位のquota cacheとSession単位のcontext cacheを持ち、snapshot取得と購読をrendererへ公開する。quotaの更新をSessionごとのDB保存やartifact結果の更新と混同しない。
 
 Session WindowはCopilotの`Premium Requests`残量をcompactに示し、詳細でused／entitlement／resetを読めるようにする。`Context`は必要時に開き、token limit、current tokens、message数を確認する。まだ値がないときは利用不可として表示し、値を推測しない。表示の配置は[Desktop UI](desktop-ui.md)に従う。
 

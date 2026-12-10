@@ -2,6 +2,11 @@ import type {
   ProviderQuotaTelemetry,
   ProviderRateLimitWindow,
 } from "../../../src-shared/session/runtime-state.js";
+import {
+  buildRateLimitObservationResult,
+  normalizeOptionalText,
+  type ProviderQuotaObservationResult,
+} from "../../provider-usage/provider-quota-observation.js";
 
 /** Codex の利用枠フィールドを参照する前に、応答や入れ子の値が配列ではないオブジェクトか確認する。 */
 function record(value: unknown): Record<string, unknown> {
@@ -11,11 +16,11 @@ function record(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-/** ID 別の利用枠を優先し、なければ単一枠を使う。期間・リセット日時が欠けた場合は推定せず、異常な値は拒否する。 */
-export function projectCodexQuotaTelemetry(
+/** ID 別の利用枠を優先し、なければ単一枠を使う。公開投影と、各 bucket の planType を含む履歴用観測データを分けて返す。 */
+export function projectCodexQuotaObservation(
   value: unknown,
   provider: string,
-): ProviderQuotaTelemetry {
+): ProviderQuotaObservationResult {
   const response = record(value);
   const buckets =
     response.rateLimitsByLimitId == null
@@ -24,6 +29,7 @@ export function projectCodexQuotaTelemetry(
           ([id, bucket]) => [id, record(bucket)] as const,
         );
   const rateLimits: ProviderRateLimitWindow[] = [];
+  const planTypesByQuotaKey = new Map<string, string | null>();
   for (const [key, bucket] of buckets) {
     const id = key ?? bucket.limitId ?? "codex";
     if (
@@ -35,6 +41,8 @@ export function projectCodexQuotaTelemetry(
     ) {
       throw new Error("Invalid Codex rate limits response");
     }
+    // 履歴専用の planType は不明な型や空文字でも実測 quota 自体を落とさず null にする。
+    const planType = normalizeOptionalText(bucket.planType);
     for (const name of ["primary", "secondary"] as const) {
       if (bucket[name] == null) continue;
       const window = record(bucket[name]);
@@ -55,8 +63,10 @@ export function projectCodexQuotaTelemetry(
       ) {
         throw new Error("Invalid Codex rate limits response");
       }
+      const quotaKey = `${id}:${name}`;
+      planTypesByQuotaKey.set(quotaKey, planType);
       rateLimits.push({
-        quotaKey: `${id}:${name}`,
+        quotaKey,
         ...(typeof bucket.limitName === "string"
           ? { label: bucket.limitName }
           : {}),
@@ -70,11 +80,15 @@ export function projectCodexQuotaTelemetry(
       });
     }
   }
-  return {
+  const telemetry: ProviderQuotaTelemetry = {
     provider,
     updatedAt: new Date().toISOString(),
     snapshots: [],
     rateLimits,
     status: "ready",
   };
+  return buildRateLimitObservationResult(telemetry, {
+    providerId: provider,
+    planTypesByQuotaKey,
+  });
 }
