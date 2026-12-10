@@ -566,6 +566,41 @@ test(
           .click();
       });
       assert.equal(textarea().value, "preserved after switch");
+      for (const editAfterReopen of [false, true]) {
+        await draft("restored after reopening");
+        await sendInput();
+        assert.equal(records.get(auxiliaryId)!.text, "");
+        await act(async () => {
+          root.render(null);
+        });
+        await act(async () => {
+          root.render(<App />);
+        });
+        await act(async () => {
+          dom.window.document
+            .querySelector<HTMLButtonElement>(
+              ".concurrent-chat-target-dock button:last-child",
+            )!
+            .click();
+        });
+        assert.equal(textarea().value, "");
+        if (editAfterReopen) await draft("new draft after reopening");
+        await act(async () => {
+          reject(new Error("Turn ended before the hook received input"));
+        });
+        await act(async () => {
+          invalidationListeners.forEach((listener) =>
+            listener({ scope: "ids", sessionIds: ["benchmark-main"] }),
+          );
+        });
+        assert.equal(
+          textarea().value,
+          editAfterReopen
+            ? "new draft after reopening"
+            : "restored after reopening",
+        );
+        await emit(auxiliaryId, true);
+      }
       assert.equal(runCalls, 0);
       assert.equal(
         queueCalls,

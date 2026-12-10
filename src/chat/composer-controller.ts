@@ -125,10 +125,10 @@ export class ComposerControllerRegistry {
     return entry;
   }
 
-  /** 会話の詳細は初回だけ表示下書きの初期値に使う。以後の消費・復元は送信側が処理する。 */
+  /** 消費中の空値では初期化を確定せず、未編集なら後から復元された本文を取り込む。 */
   hydrateInitialDraft(owner: ComposerOwner, draft: string): void {
     const entry = this.get(owner) as Entry;
-    if (entry.initialDraftApplied || entry.revision !== 0) return;
+    if (entry.initialDraftApplied || entry.revision !== 0 || !draft) return;
     entry.initialDraftApplied = true;
     if (entry.draft === draft) return;
     this.update(owner, (next) => {
