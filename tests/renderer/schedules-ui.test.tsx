@@ -3418,7 +3418,7 @@ test("HomeSchedulesPanel surfaces Pause/Cancel failures that complete after the 
       false,
     );
 
-    // 2. Cancel が結果不明・照合不能のまま遷移後に返ると、Result Unconfirmed として親パネルに示す。
+    // 2. Cancel が結果不明・照合不能のまま遷移後に返ると、汎用エラーでも取消の未確認として親パネルに示す。
     await clickDialogButton("Cancel");
     await clickDialogButton("Cancel Schedule");
     assert.ok(pendingWrite);
@@ -3432,7 +3432,7 @@ test("HomeSchedulesPanel surfaces Pause/Cancel failures that complete after the 
       pendingWrite!.resolve({
         ok: false,
         effect: "unknown",
-        message: "Lost response after cancel.",
+        message: "Storage worker connection lost.",
       });
       await pendingWrite!.promise;
     });
@@ -3443,7 +3443,8 @@ test("HomeSchedulesPanel surfaces Pause/Cancel failures that complete after the 
     assert.ok(
       panelAlerts().some(
         (text) =>
-          text.includes("Result Unconfirmed") &&
+          text.includes("Cancel Unconfirmed") &&
+          !text.includes("Cancel Failed") &&
           text.includes("Session A failing cron"),
       ),
       `Expected panel alert for unconfirmed Cancel, got: ${panelAlerts().join(" | ")}`,

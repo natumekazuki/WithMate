@@ -55,15 +55,25 @@ function formatCompactScheduleMoment(iso: string): string {
   return `${formatLocalDate(iso)} ${formatLocalTime(iso)}`;
 }
 
-const BACKGROUND_FAILURE_LABELS: Record<
+const BACKGROUND_OPERATION_LABELS: Record<
   ScheduleBackgroundFailure["operation"],
   string
 > = {
-  update: "Save Failed",
-  pause: "Pause Failed",
-  resume: "Resume Failed",
-  cancel: "Cancel Failed",
+  update: "Save",
+  pause: "Pause",
+  resume: "Resume",
+  cancel: "Cancel",
 };
+
+/** 閉じたダイアログの操作結果から、操作種別と確定失敗・未確認を区別した短いラベルを作る。 */
+function formatBackgroundFailureLabel(
+  failure: Pick<ScheduleBackgroundFailure, "operation" | "effect">,
+): string {
+  const action = BACKGROUND_OPERATION_LABELS[failure.operation];
+  return failure.effect === "unknown"
+    ? `${action} Unconfirmed`
+    : `${action} Failed`;
+}
 
 /** 全 Session の予約を次回実行順で一覧管理し、対象・状態絞り込みと詳細/編集モーダルを提供する。 */
 export function HomeSchedulesPanel({
@@ -342,11 +352,7 @@ export function HomeSchedulesPanel({
       {backgroundFailure ? (
         <div className="home-schedules-feedback">
           <div className="schedule-inline-error" role="alert">
-            <span>
-              {backgroundFailure.effect === "unknown"
-                ? "Result Unconfirmed"
-                : BACKGROUND_FAILURE_LABELS[backgroundFailure.operation]}
-            </span>
+            <span>{formatBackgroundFailureLabel(backgroundFailure)}</span>
             <button
               type="button"
               className="home-schedule-session-link"
