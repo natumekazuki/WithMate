@@ -24,6 +24,10 @@ import {
   type SessionOperation,
 } from "../../src-shared/session/session-management-contract.js";
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import {
+  sessionScheduleAgentRequestSchemas,
+  type SessionScheduleAgentOperation,
+} from "../../src-shared/session/session-schedule-agent-operations.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
 import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
 import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
@@ -793,7 +797,12 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
     const headCommit = "a".repeat(40),
       targetCommit = "b".repeat(40);
     const targetBranch = "refs/heads/main";
-    const inputs: Record<SessionOperation, Record<string, unknown>> = {
+    /** 予約操作の入出力は実 Worker を使う結合テストで検証する。 */
+    type FixtureOperation = Exclude<
+      SessionOperation,
+      SessionScheduleAgentOperation
+    >;
+    const inputs: Record<FixtureOperation, Record<string, unknown>> = {
       pr_list: {},
       pr_branches: {},
       pr_get: { prId },
@@ -1052,7 +1061,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       exitCode: null,
       error: null,
     };
-    const values: Record<SessionOperation, Record<string, unknown>> = {
+    const values: Record<FixtureOperation, Record<string, unknown>> = {
       pr_list: { data: { entries: [submission], hasMore: false } },
       pr_branches: {
         data: {
@@ -1391,7 +1400,10 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
     );
     assert.deepEqual(
       (await client.listTools()).tools.map((tool) => tool.name).sort(),
-      Object.keys(inputs)
+      [
+        ...Object.keys(inputs),
+        ...Object.keys(sessionScheduleAgentRequestSchemas),
+      ]
         .map((operation) => `session.${operation}`)
         .sort(),
     );
@@ -1543,6 +1555,42 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       assert.equal(command.exit, 3);
       assert.equal(command.value.effect, effect);
       assert.match(String(command.value.message), /Read the PR or CI state/);
+      assert.deepEqual(tool.structuredContent, command.value);
+    }
+    for (const [operation, input, effect, guidance] of [
+      [
+        "schedule_list",
+        { offset: 1 },
+        "none",
+        /Retry schedule_list with the same arguments/,
+      ],
+      [
+        "schedule_list_runs",
+        { id: requestId, offset: 1 },
+        "none",
+        /Retry schedule_list_runs with the same arguments/,
+      ],
+      [
+        "schedule_cancel",
+        { id: requestId },
+        "unknown",
+        /Use schedule_get with the same ID/,
+      ],
+    ] as const) {
+      const command = await cli(
+        operation.replaceAll("_", "-"),
+        input,
+        runtimeCall,
+        env,
+        bundle.runWithMateSessionCli,
+      );
+      const tool = await client.callTool({
+        name: `session.${operation}`,
+        arguments: input,
+      });
+      assert.equal(command.exit, 3);
+      assert.equal(command.value.effect, effect);
+      assert.match(String(command.value.message), guidance);
       assert.deepEqual(tool.structuredContent, command.value);
     }
   } finally {

@@ -44,12 +44,23 @@ import {
   isSessionOperatingPolicyOperation,
   type SessionOperatingPolicyOperation,
 } from "../../src-shared/session/session-operating-policy.js";
+import {
+  isSessionScheduleAgentOperation,
+  sessionScheduleOperation,
+} from "../../src-shared/session/session-schedule-agent-operations.js";
+import type {
+  SessionScheduleActor,
+  SessionScheduleOperation,
+  SessionScheduleRequest,
+  SessionScheduleResponse,
+} from "../../src-shared/session/session-schedule.js";
 import { validateSessionInstructions } from "../../src-shared/session/session-instructions.js";
 import type { LocalPrAgentOperation } from "../../src-shared/local-pr/local-pr-contract.js";
 import type { Awaitable } from "../storage/persistent-store-lifecycle-service.js";
 import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
 import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
 import type { SessionLiveRequestManagement } from "./session-live-request-management.js";
+import { isSessionScheduleRejection } from "./session-schedule-errors.js";
 
 /** 現在の WithMate Turn の ID と、それに対応する受付・保存された起点。該当情報がなければ null。 */
 export type SessionCurrentTurn = {
@@ -63,9 +74,16 @@ export type SessionManagementContext = {
   /** バインディングと同じ Turn が引き続き有効かを確認し、失効していれば操作を止める。 */
   assertCurrent(): void;
   actorProvider?: string;
+  sessionTurnId?: string;
 };
 /** Session 操作が利用する、保存関係・実行状態・履歴・永続化の境界。 */
 export type SessionManagementApplicationDeps = {
+  /** 認証した自己個体の予約を、GUI と同じサービスへ渡す。 */
+  schedule?<K extends SessionScheduleOperation>(
+    actor: Exclude<SessionScheduleActor, { kind: "user" }>,
+    operation: K,
+    request: SessionScheduleRequest<K>,
+  ): Promise<SessionScheduleResponse<K>>;
   /** 管理下の子の開始と、実呼出元ごとの一覧。 */
   managedSubagents?(
     actor: RelatedSession,
@@ -363,6 +381,42 @@ export class SessionManagementApplication {
         "SESSION_ACTOR_UNAVAILABLE",
         "The bound actor no longer exists.",
       );
+    if (isSessionScheduleAgentOperation(operation)) {
+      if (actor.managedCaller)
+        throw new SessionManagementError(
+          "SESSION_FORBIDDEN",
+          "Managed Subagents cannot use schedules.",
+        );
+      if (!context.sessionTurnId)
+        throw new SessionManagementError(
+          "SESSION_TURN_UNAVAILABLE",
+          "The bound actor has no current saved WithMate Turn.",
+        );
+      if (!this.deps.schedule)
+        throw new SessionManagementError(
+          "SESSION_REJECTED",
+          "Session schedules are unavailable.",
+        );
+      const request = (
+        operation === "schedule_create"
+          ? { ...parsed.data, target: context.actor }
+          : parsed.data
+      ) as SessionScheduleRequest<SessionScheduleOperation>;
+      try {
+        return {
+          ok: true,
+          result: await this.deps.schedule(
+            { ...context.actor, turnId: context.sessionTurnId },
+            sessionScheduleOperation(operation),
+            request,
+          ),
+        };
+      } catch (error) {
+        if (isSessionScheduleRejection(error))
+          throw new SessionManagementError(error.code, error.message);
+        throw error;
+      }
+    }
     if (isSessionOperatingPolicyOperation(operation)) {
       return this.deps.operatingPolicy(
         actor,

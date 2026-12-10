@@ -1513,6 +1513,9 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
     },
   },
   application: new SessionManagementApplication({
+    /** 現在のストア世代が所有する予約サービスへ渡す。 */
+    schedule: (actor, operation, request) =>
+      requireSessionScheduleService().execute(actor, operation, request),
     /** 管理下の子を実呼出元と同じ Workspace に作り、保存済みの受付を通常キューへ渡す。 */
     managedSubagents: async (actor, context, operation, input) => {
       const owner =
