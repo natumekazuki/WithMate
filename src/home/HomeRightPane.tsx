@@ -122,7 +122,6 @@ export function HomeRightPane({
           selectedTarget={scheduleTargetFilter}
           navigationToken={scheduleNavigationToken}
           onChangeSelectedTarget={onChangeScheduleTargetFilter ?? (() => {})}
-          onOpenSession={onOpenSession}
         />
       ) : rightPaneView === "localPr" ? (
         <HomeLocalPrPanel />

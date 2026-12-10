@@ -51,6 +51,7 @@ import {
 } from "./use-home-schedules.js";
 
 const RUN_HISTORY_PAGE_LIMIT = 20;
+const DEFAULT_CRON_INPUT = "0 * * * *";
 
 /** 操作の失敗内容と、未変更が確定しているか結果不明かを保持する。 */
 type ScheduleActionFailure = {
@@ -165,7 +166,11 @@ export type ScheduleDetailDialogProps = {
   onRetryTargets: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   onChangeMode: (next: ScheduleDialogMode) => void;
-  onMutated: (schedule: SessionSchedule, announcement: string) => void;
+  onMutated: (
+    schedule: SessionSchedule,
+    announcement: string,
+    dialogOpen: boolean,
+  ) => void;
   onOpenRunConversation: (
     target: SessionTarget,
     turnId: string | null,
@@ -204,11 +209,15 @@ export function ScheduleDetailDialog({
   const [onceInput, setOnceInput] = useState(() =>
     defaultOnceLocalDateTimeInput(),
   );
-  const [cronInput, setCronInput] = useState("0 * * * *");
+  const [cronInput, setCronInput] = useState(DEFAULT_CRON_INPUT);
   const [clearExecutionOptions, setClearExecutionOptions] = useState(false);
   const [initialEditTrigger, setInitialEditTrigger] = useState<{
     kind: "once" | "cron";
     value: string;
+  } | null>(null);
+  const [initialNewDraft, setInitialNewDraft] = useState<{
+    targetKey: string;
+    onceInput: string;
   } | null>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionFailure, setActionFailure] =
@@ -237,6 +246,15 @@ export function ScheduleDetailDialog({
   const runsLoadedPagesRef = useRef(1);
   const runsLoadingMoreRef = useRef(false);
   const prevDetailIdRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+
+  // 外部遷移で閉じられた後に完了した書き込みが、別の画面へ遷移を持ち込まないよう表示中かを保持する。
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // 新規／編集モードへ入った時に下書きを初期化する。
   useEffect(() => {
@@ -244,15 +262,21 @@ export function ScheduleDetailDialog({
     setOpenRunError("");
     setClearExecutionOptions(false);
     if (mode.kind === "new") {
+      const initialTargetKey = mode.initialTarget
+        ? sessionTargetKey(mode.initialTarget)
+        : "";
+      const initialOnce = defaultOnceLocalDateTimeInput();
       setCreateId(crypto.randomUUID());
       setPendingCreateAttempt(null);
-      setSelectedTargetKey(
-        mode.initialTarget ? sessionTargetKey(mode.initialTarget) : "",
-      );
+      setSelectedTargetKey(initialTargetKey);
       setPrompt("");
       setTriggerKind("once");
-      setOnceInput(defaultOnceLocalDateTimeInput());
-      setCronInput("0 * * * *");
+      setOnceInput(initialOnce);
+      setCronInput(DEFAULT_CRON_INPUT);
+      setInitialNewDraft({
+        targetKey: initialTargetKey,
+        onceInput: initialOnce,
+      });
       setInitialEditTrigger(null);
     } else if (mode.kind === "edit") {
       setPendingCreateAttempt(null);
@@ -268,12 +292,14 @@ export function ScheduleDetailDialog({
         const initialOnce = toLocalDateTimeInputValue(s.trigger.at);
         setTriggerKind("once");
         setOnceInput(initialOnce);
-        setCronInput("0 * * * *");
+        setCronInput(DEFAULT_CRON_INPUT);
         setInitialEditTrigger({ kind: "once", value: initialOnce });
       }
+      setInitialNewDraft(null);
     } else {
       setPendingCreateAttempt(null);
       setInitialEditTrigger(null);
+      setInitialNewDraft(null);
     }
   }, [
     mode.kind,
@@ -494,7 +520,14 @@ export function ScheduleDetailDialog({
   useEffect(() => {
     const dirty =
       busyAction !== null ||
-      (mode.kind === "new" && prompt.trim().length > 0) ||
+      (mode.kind === "new" &&
+        (pendingCreateAttempt !== null ||
+          initialNewDraft === null ||
+          prompt !== "" ||
+          selectedTargetKey !== initialNewDraft.targetKey ||
+          triggerKind !== "once" ||
+          onceInput !== initialNewDraft.onceInput ||
+          cronInput !== DEFAULT_CRON_INPUT)) ||
       (mode.kind === "edit" &&
         (prompt !== mode.schedule.input.userMessage ||
           !isEditTriggerUnchanged ||
@@ -506,10 +539,16 @@ export function ScheduleDetailDialog({
   }, [
     busyAction,
     clearExecutionOptions,
+    cronInput,
+    initialNewDraft,
     isEditTriggerUnchanged,
     mode,
+    onceInput,
     onDirtyChange,
+    pendingCreateAttempt,
     prompt,
+    selectedTargetKey,
+    triggerKind,
   ]);
 
   const triggerPreview = useMemo(() => {
@@ -545,15 +584,17 @@ export function ScheduleDetailDialog({
     [targetOptions, selectedTargetKey],
   );
 
-  /** 確定した保存結果を詳細画面と親へ反映し、操作前の古い定義取得だけを上書き対象から外す。 */
+  /** 確定した保存結果を親の一覧へ反映し、このダイアログが表示中のときだけ詳細画面へ遷移する。 */
   const applyConfirmedMutation = (
     saved: SessionSchedule,
     announcement: string,
   ) => {
+    const dialogOpen = mountedRef.current;
+    onMutated(saved, announcement, dialogOpen);
+    if (!dialogOpen) return;
     definitionGenerationRef.current += 1;
     setActionFailure(null);
     setPendingCreateAttempt(null);
-    onMutated(saved, announcement);
     onChangeMode({ kind: "detail", schedule: saved });
   };
 
@@ -607,7 +648,7 @@ export function ScheduleDetailDialog({
         setActionFailure({ effect: "none", message: fallbackMessage });
         return;
       }
-      if (syncDetailOnConflict) {
+      if (syncDetailOnConflict && mountedRef.current) {
         definitionGenerationRef.current += 1;
         onChangeMode({ kind: "detail", schedule: check.data });
       }

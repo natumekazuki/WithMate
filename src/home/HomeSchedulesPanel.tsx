@@ -40,14 +40,13 @@ import {
   type HomeSchedulesApi,
 } from "../schedules/use-home-schedules.js";
 
-/** Home の Schedules パネルが受け取る検索語、対象絞り込み、および Session 起動操作。 */
+/** Home の Schedules パネルが受け取る検索語、対象絞り込み、および外部遷移の通知。 */
 export type HomeSchedulesPanelProps = {
   api?: HomeSchedulesApi | null;
   searchText: string;
   selectedTarget: SessionTarget | null;
   navigationToken?: number;
   onChangeSelectedTarget: (target: SessionTarget | null) => void;
-  onOpenSession?: (sessionId: string, auxiliarySessionId?: string) => void;
 };
 
 /** 一覧行で使うローカル日時を1行の短い表記に整える。 */
@@ -191,12 +190,17 @@ export function HomeSchedulesPanel({
     await api.openScheduleRunConversation({ target, turnId });
   };
 
-  /** 作成・編集・状態変更の確定後に通知を表示して一覧を再取得する。 */
-  const handleMutated = (saved: SessionSchedule, announcement: string) => {
+  /** 作成・編集・状態変更の確定後に通知を表示して一覧を再取得する。閉じたダイアログの結果では絞り込みを切り替えない。 */
+  const handleMutated = (
+    saved: SessionSchedule,
+    announcement: string,
+    dialogOpen: boolean,
+  ) => {
     setLiveAnnouncement(announcement);
     refresh();
     // 新規作成時、別 Session で絞っていたら作成した対象へ切り替えて結果を見失わないようにする。
     if (
+      dialogOpen &&
       dialogMode?.kind === "new" &&
       selectedTarget &&
       !isSameSessionTarget(selectedTarget, saved.target)
