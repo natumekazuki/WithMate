@@ -29,7 +29,6 @@ import {
   formatScheduleRunStatus,
   formatTargetDisplayName,
   getActiveRetryAt,
-  isScheduleFinished,
   sessionTargetKey,
 } from "./schedule-projection.js";
 import {
@@ -70,6 +69,21 @@ type PendingCreateAttempt = {
 /** 実行履歴の一試行を一意に識別するキーを返す。 */
 function scheduleRunKey(run: SessionScheduleRun): string {
   return `${run.occurrenceAt}#${run.attempt}`;
+}
+
+/** 予約に保存された実行設定オーバーライドを要約文字列へ整形する。未指定なら空文字を返す。 */
+function formatScheduleExecutionOptions(
+  options: SessionScheduleInput["executionOptions"],
+): string {
+  if (!options) return "";
+  const parts = [
+    options.model ? `model: ${options.model}` : null,
+    options.reasoningEffort !== undefined
+      ? `depth: ${options.reasoningEffort || "default"}`
+      : null,
+    options.codexSpeed ? `speed: ${options.codexSpeed}` : null,
+  ].filter((part): part is string => Boolean(part));
+  return parts.join(" · ");
 }
 
 /** 2つの起動条件が種別・値ともに一致するか判定する。 */
@@ -149,6 +163,7 @@ export type ScheduleDetailDialogProps = {
   targetsPending: boolean;
   targetsError: string;
   onRetryTargets: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
   onChangeMode: (next: ScheduleDialogMode) => void;
   onMutated: (schedule: SessionSchedule, announcement: string) => void;
   onOpenRunConversation: (
@@ -167,6 +182,7 @@ export function ScheduleDetailDialog({
   targetsPending,
   targetsError,
   onRetryTargets,
+  onDirtyChange,
   onChangeMode,
   onMutated,
   onOpenRunConversation,
@@ -189,6 +205,7 @@ export function ScheduleDetailDialog({
     defaultOnceLocalDateTimeInput(),
   );
   const [cronInput, setCronInput] = useState("0 * * * *");
+  const [clearExecutionOptions, setClearExecutionOptions] = useState(false);
   const [initialEditTrigger, setInitialEditTrigger] = useState<{
     kind: "once" | "cron";
     value: string;
@@ -197,7 +214,9 @@ export function ScheduleDetailDialog({
   const [actionFailure, setActionFailure] =
     useState<ScheduleActionFailure | null>(null);
 
-  // 実行履歴（list_runs）の取得状態
+  // 詳細モード時の予約定義再取得と実行履歴（list_runs）取得を独立して管理する。
+  const [definitionError, setDefinitionError] = useState("");
+  const [definitionReloadTick, setDefinitionReloadTick] = useState(0);
   const [runs, setRuns] = useState<SessionScheduleRun[]>([]);
   const [runsNextOffset, setRunsNextOffset] = useState<number | null>(null);
   const [runsPending, setRunsPending] = useState(false);
@@ -223,6 +242,7 @@ export function ScheduleDetailDialog({
   useEffect(() => {
     setActionFailure(null);
     setOpenRunError("");
+    setClearExecutionOptions(false);
     if (mode.kind === "new") {
       setCreateId(crypto.randomUUID());
       setPendingCreateAttempt(null);
@@ -264,106 +284,131 @@ export function ScheduleDetailDialog({
       : mode.schedule.id,
   ]);
 
-  // 詳細モード時に実行履歴を取得し、同じ予約に関する変更通知では開いているページ数を保って最新化する。
+  // 詳細モードの対象予約が変わったら、定義エラーと履歴ページ状態を初期化する。
   useEffect(() => {
     if (mode.kind !== "detail" || !activeScheduleId) {
       prevDetailIdRef.current = null;
-      definitionGenerationRef.current += 1;
-      runsGenerationRef.current += 1;
-      runsLoadingMoreRef.current = false;
+      setDefinitionError("");
       return;
     }
-
-    const detailChanged = prevDetailIdRef.current !== activeScheduleId;
-    if (detailChanged) {
+    if (prevDetailIdRef.current !== activeScheduleId) {
       prevDetailIdRef.current = activeScheduleId;
       runsLoadedPagesRef.current = 1;
+      setDefinitionError("");
       setRuns([]);
       setRunsNextOffset(null);
       setRunsError("");
     }
+  }, [mode.kind, activeScheduleId]);
 
-    /** 現在の予約定義と展開済みページ数分の実行履歴を先頭から再取得する。 */
-    const loadDetailRuns = (refreshDefinition: boolean) => {
-      const ownDef = ++definitionGenerationRef.current;
-      const ownRuns = ++runsGenerationRef.current;
-      runsLoadingMoreRef.current = false;
-      setRunsPending(true);
-      setRunsError("");
-      void Promise.all([
-        refreshDefinition
-          ? invokeScheduleOperation(api, "get", { id: activeScheduleId })
-          : Promise.resolve(null),
-        fetchSchedulePages<SessionScheduleRun>({
-          pageLimit: RUN_HISTORY_PAGE_LIMIT,
-          loadedPageCount: runsLoadedPagesRef.current,
-          getItemKey: scheduleRunKey,
-          /** 対象予約の実行履歴を指定範囲で 1 ページ取得する。 */
-          fetchPage: async (offset, limit) => {
-            const result = await invokeScheduleOperation(api, "list_runs", {
-              id: activeScheduleId,
-              offset,
-              limit,
-            });
-            if (!result.ok) {
-              throw new Error(result.message);
-            }
-            return result.data;
-          },
-          /** この詳細再取得が最新世代のままか判定する。 */
-          isCurrent: () => runsGenerationRef.current === ownRuns,
-        }),
-      ])
-        .then(([latestResult, loaded]) => {
-          const latestSchedule = latestResult?.ok ? latestResult.data : null;
-          const currentSchedule = latestDetailScheduleRef.current;
-          if (
-            definitionGenerationRef.current === ownDef &&
-            latestSchedule &&
-            currentSchedule &&
-            (latestSchedule.revision !== currentSchedule.revision ||
-              latestSchedule.updatedAt !== currentSchedule.updatedAt ||
-              latestSchedule.state !== currentSchedule.state ||
-              latestSchedule.nextAt !== currentSchedule.nextAt ||
-              latestSchedule.latestRun?.status !==
-                currentSchedule.latestRun?.status ||
-              latestSchedule.latestRun?.retryAt !==
-                currentSchedule.latestRun?.retryAt)
-          ) {
-            onChangeModeRef.current({
-              kind: "detail",
-              schedule: latestSchedule,
-            });
-          }
-          if (!loaded || runsGenerationRef.current !== ownRuns) return;
-          runsLoadedPagesRef.current = loaded.pageCount;
-          setRuns(loaded.items);
-          setRunsNextOffset(loaded.nextOffset);
-          setRunsPending(false);
-        })
-        .catch((error) => {
-          if (runsGenerationRef.current !== ownRuns) return;
-          setRunsPending(false);
-          setRunsError(
-            error instanceof Error
-              ? error.message
-              : "Could not load run history.",
-          );
-        });
-    };
-
-    const unsubscribe = api.subscribeSessionSchedulesChanged((event) => {
+  // 詳細モード時の変更通知を受け取ったら、定義再取得と実行履歴再取得を個別に起動する。
+  useEffect(() => {
+    if (mode.kind !== "detail" || !activeScheduleId) return;
+    return api.subscribeSessionSchedulesChanged((event) => {
       if (event?.scheduleId && event.scheduleId !== activeScheduleId) {
         return;
       }
-      loadDetailRuns(true);
+      setDefinitionReloadTick((tick) => tick + 1);
+      setRunsReloadTick((tick) => tick + 1);
     });
-    loadDetailRuns(true);
+  }, [api, mode.kind, activeScheduleId]);
+
+  // 詳細モード時に予約定義だけを独立して最新化し、失敗時も既存の履歴表示を巻き込まない。
+  useEffect(() => {
+    if (mode.kind !== "detail" || !activeScheduleId) {
+      definitionGenerationRef.current += 1;
+      return;
+    }
+    const ownDef = ++definitionGenerationRef.current;
+    setDefinitionError("");
+    void invokeScheduleOperation(api, "get", { id: activeScheduleId })
+      .then((latestResult) => {
+        if (definitionGenerationRef.current !== ownDef) return;
+        if (!latestResult.ok) {
+          setDefinitionError(latestResult.message);
+          return;
+        }
+        const latestSchedule = latestResult.data;
+        const currentSchedule = latestDetailScheduleRef.current;
+        if (
+          currentSchedule &&
+          (latestSchedule.revision !== currentSchedule.revision ||
+            latestSchedule.updatedAt !== currentSchedule.updatedAt ||
+            latestSchedule.state !== currentSchedule.state ||
+            latestSchedule.nextAt !== currentSchedule.nextAt ||
+            latestSchedule.latestRun?.status !==
+              currentSchedule.latestRun?.status ||
+            latestSchedule.latestRun?.retryAt !==
+              currentSchedule.latestRun?.retryAt)
+        ) {
+          onChangeModeRef.current({
+            kind: "detail",
+            schedule: latestSchedule,
+          });
+        }
+      })
+      .catch((error) => {
+        if (definitionGenerationRef.current !== ownDef) return;
+        setDefinitionError(
+          error instanceof Error
+            ? error.message
+            : "Could not refresh schedule details.",
+        );
+      });
     return () => {
       definitionGenerationRef.current += 1;
+    };
+  }, [api, mode.kind, activeScheduleId, definitionReloadTick]);
+
+  // 詳細モード時に展開済みページ数分の実行履歴を独立して最新化する。
+  useEffect(() => {
+    if (mode.kind !== "detail" || !activeScheduleId) {
       runsGenerationRef.current += 1;
       runsLoadingMoreRef.current = false;
-      unsubscribe();
+      return;
+    }
+    const ownRuns = ++runsGenerationRef.current;
+    runsLoadingMoreRef.current = false;
+    setRunsPending(true);
+    setRunsError("");
+    void fetchSchedulePages<SessionScheduleRun>({
+      pageLimit: RUN_HISTORY_PAGE_LIMIT,
+      loadedPageCount: runsLoadedPagesRef.current,
+      getItemKey: scheduleRunKey,
+      /** 対象予約の実行履歴を指定範囲で 1 ページ取得する。 */
+      fetchPage: async (offset, limit) => {
+        const result = await invokeScheduleOperation(api, "list_runs", {
+          id: activeScheduleId,
+          offset,
+          limit,
+        });
+        if (!result.ok) {
+          throw new Error(result.message);
+        }
+        return result.data;
+      },
+      /** この履歴取得が最新世代のままか判定する。 */
+      isCurrent: () => runsGenerationRef.current === ownRuns,
+    })
+      .then((loaded) => {
+        if (!loaded || runsGenerationRef.current !== ownRuns) return;
+        runsLoadedPagesRef.current = loaded.pageCount;
+        setRuns(loaded.items);
+        setRunsNextOffset(loaded.nextOffset);
+        setRunsPending(false);
+      })
+      .catch((error) => {
+        if (runsGenerationRef.current !== ownRuns) return;
+        setRunsPending(false);
+        setRunsError(
+          error instanceof Error
+            ? error.message
+            : "Could not load run history.",
+        );
+      });
+    return () => {
+      runsGenerationRef.current += 1;
+      runsLoadingMoreRef.current = false;
     };
   }, [api, mode.kind, activeScheduleId, runsReloadTick]);
 
@@ -444,6 +489,28 @@ export function ScheduleDetailDialog({
     (triggerKind === "cron"
       ? cronInput.trim() === initialEditTrigger.value.trim()
       : onceInput === initialEditTrigger.value);
+
+  // 未保存の下書きや送信中操作があるかを親へ通知し、外部 Session 遷移時の保護に使う。
+  useEffect(() => {
+    const dirty =
+      busyAction !== null ||
+      (mode.kind === "new" && prompt.trim().length > 0) ||
+      (mode.kind === "edit" &&
+        (prompt !== mode.schedule.input.userMessage ||
+          !isEditTriggerUnchanged ||
+          clearExecutionOptions));
+    onDirtyChange?.(dirty);
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [
+    busyAction,
+    clearExecutionOptions,
+    isEditTriggerUnchanged,
+    mode,
+    onDirtyChange,
+    prompt,
+  ]);
 
   const triggerPreview = useMemo(() => {
     if (mode.kind !== "new" && mode.kind !== "edit") return null;
@@ -650,10 +717,12 @@ export function ScheduleDetailDialog({
           !isEditTriggerUnchanged && triggerPreview?.status === "ok"
             ? triggerPreview.trigger
             : undefined;
-        const sentInput: SessionScheduleInput = {
-          ...mode.schedule.input,
-          userMessage: trimmedPrompt,
-        };
+        const sentInput: SessionScheduleInput = clearExecutionOptions
+          ? { userMessage: trimmedPrompt }
+          : {
+              ...mode.schedule.input,
+              userMessage: trimmedPrompt,
+            };
         const result = await invokeScheduleOperation(api, "update", {
           id: mode.schedule.id,
           expectedRevision: mode.schedule.revision,
@@ -802,8 +871,10 @@ export function ScheduleDetailDialog({
     ].filter(Boolean);
     const defState = formatScheduleDefinitionState(schedule);
     const activeRetryAt = getActiveRetryAt(schedule);
-    const finished = isScheduleFinished(schedule);
-    const canManage = schedule.state !== "canceled" && !finished;
+    const canManage = schedule.state !== "canceled";
+    const executionSummary = formatScheduleExecutionOptions(
+      schedule.input.executionOptions,
+    );
     const canPauseOrResume =
       schedule.trigger.kind === "cron" && schedule.state !== "canceled";
     const latestRunActive =
@@ -822,6 +893,12 @@ export function ScheduleDetailDialog({
       subtitle: targetSubtitleParts.join(" · "),
       body: (
         <div className="schedule-dialog-body">
+          {definitionError ? (
+            <LoadError
+              message={definitionError}
+              onRetry={() => setDefinitionReloadTick((tick) => tick + 1)}
+            />
+          ) : null}
           <div className="schedule-prop-block">
             <span className="schedule-prop-key">Prompt</span>
             <div className="schedule-prompt-full">
@@ -883,6 +960,15 @@ export function ScheduleDetailDialog({
                   <span className="schedule-sub-inline schedule-mono">
                     {formatUtcDateTime(schedule.nextAt)}
                   </span>
+                </dd>
+              </div>
+            ) : null}
+
+            {executionSummary ? (
+              <div className="schedule-prop-row">
+                <dt>Execution</dt>
+                <dd className="schedule-mono schedule-wrap-text">
+                  {executionSummary}
                 </dd>
               </div>
             ) : null}
@@ -1117,6 +1203,10 @@ export function ScheduleDetailDialog({
       editing && activeSchedule
         ? `${formatTargetDisplayName(activeSchedule.target, editTargetDisplay)}${activeSchedule.target.kind === "auxiliary" ? " · Auxiliary" : ""}`
         : "";
+    const editExecutionSummary =
+      editing && activeSchedule
+        ? formatScheduleExecutionOptions(activeSchedule.input.executionOptions)
+        : "";
     const initialTargetInOptions =
       mode.kind === "new" &&
       mode.initialTarget &&
@@ -1198,6 +1288,7 @@ export function ScheduleDetailDialog({
                 value={selectedTargetKey}
                 emptyLabel="Select Session"
                 disabled={busyAction !== null}
+                onOpen={onRetryTargets}
                 onChange={(nextKey) => {
                   setSelectedTargetKey(nextKey);
                   if (actionFailure?.effect === "none") {
@@ -1347,6 +1438,29 @@ export function ScheduleDetailDialog({
               ) : null}
             </div>
           </div>
+
+          {editing && editExecutionSummary ? (
+            <div className="schedule-field">
+              <span className="schedule-field-label">Execution Override</span>
+              <span className="schedule-sub-inline schedule-mono schedule-wrap-text">
+                {editExecutionSummary}
+              </span>
+              <label className="schedule-checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={clearExecutionOptions}
+                  disabled={busyAction !== null}
+                  onChange={(event) => {
+                    setClearExecutionOptions(event.target.checked);
+                    if (actionFailure?.effect === "none") {
+                      setActionFailure(null);
+                    }
+                  }}
+                />
+                <span>Use Session Default Settings</span>
+              </label>
+            </div>
+          ) : null}
         </form>
       ),
       footer: (

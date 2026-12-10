@@ -19,6 +19,7 @@ import {
 } from "../../src-electron/session/session-schedule-ui-targets.js";
 import {
   SESSION_SCHEDULE_ACK_HOME_NAVIGATION_CHANNEL,
+  SESSION_SCHEDULE_ACK_RUN_NAVIGATION_CHANNEL,
   SESSION_SCHEDULE_CHANGED_EVENT,
   SESSION_SCHEDULE_EXECUTE_CHANNEL,
   SESSION_SCHEDULE_NAVIGATE_HOME_EVENT,
@@ -37,7 +38,6 @@ import { DEFAULT_CHARACTER_THEME_COLORS } from "../../src-shared/character/chara
 import {
   buildNewSession,
   getSessionIncarnationId,
-  projectHomeSessionSummary,
   projectSessionSummary,
 } from "../../src-shared/session/session-state.js";
 
@@ -73,6 +73,8 @@ function createFakeWindow(id: number) {
     mainFrame,
     webContents,
     sent,
+    /** 指定イベントへ登録されたリスナー件数を返す。 */
+    listenerCount: (event: string) => (listeners.get(event) ?? []).length,
     /** 検証用にウィンドウを破棄状態へ移す。 */
     destroy: () => {
       destroyed = true;
@@ -297,6 +299,7 @@ test("Session Schedule navigation IPC verifies owning Session incarnation and de
   const pendingRun = handlers.get(
     SESSION_SCHEDULE_PENDING_RUN_NAVIGATION_CHANNEL,
   )!;
+  const ackRun = handlers.get(SESSION_SCHEDULE_ACK_RUN_NAVIGATION_CHANNEL)!;
 
   await assert.rejects(
     async () =>
@@ -315,6 +318,21 @@ test("Session Schedule navigation IPC verifies owning Session incarnation and de
     channel: SESSION_SCHEDULE_NAVIGATE_HOME_EVENT,
     args: [{ target: auxTarget }],
   });
+  // pending 取得だけでは保留遷移を消さず、再購読でも同じ要求を取得でき、ACK で初めてクリアされる。
+  assert.deepEqual(
+    await pendingHome({
+      sender: home.webContents,
+      senderFrame: home.mainFrame,
+    }),
+    { target: auxTarget },
+  );
+  assert.deepEqual(
+    await pendingHome({
+      sender: home.webContents,
+      senderFrame: home.mainFrame,
+    }),
+    { target: auxTarget },
+  );
   await ackHome(
     { sender: home.webContents, senderFrame: home.mainFrame },
     { target: auxTarget },
@@ -342,6 +360,38 @@ test("Session Schedule navigation IPC verifies owning Session incarnation and de
     }),
     { target: auxTarget, turnId: "42" },
   );
+  assert.deepEqual(
+    await pendingRun({
+      sender: sessionWin.webContents,
+      senderFrame: sessionWin.mainFrame,
+    }),
+    { target: auxTarget, turnId: "42" },
+  );
+  await ackRun(
+    { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
+    { target: auxTarget, turnId: "42" },
+  );
+  assert.equal(
+    await pendingRun({
+      sender: sessionWin.webContents,
+      senderFrame: sessionWin.mainFrame,
+    }),
+    null,
+  );
+
+  // 同一 webContents への反復ナビゲーションで destroyed リスナーが重複蓄積しない。
+  for (let i = 0; i < 12; i += 1) {
+    await openHome(
+      { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
+      { target: auxTarget },
+    );
+    await openRun(
+      { sender: home.webContents, senderFrame: home.mainFrame },
+      { target: auxTarget, turnId: String(100 + i) },
+    );
+  }
+  assert.equal(home.listenerCount("destroyed"), 1);
+  assert.equal(sessionWin.listenerCount("destroyed"), 1);
 });
 
 /** 閉じた通常 Main/Aux を候補に含めつつ Character 作成用や読取専用を除外し、削除済み・旧世代を区別して解決できることを確かめる。 */
@@ -377,26 +427,15 @@ test("Target option listing includes closed normal sessions and target resolutio
   const authoringSummary = projectSessionSummary(authoringMain);
 
   const deps = {
-    /** pinned は空、recent に閉じた通常 Session と Character 作成 Session を返す。 */
-    listSessionSummaryPage: async (request?: { scope?: string } | null) => ({
-      scope: (request?.scope ?? "recent") as "recent" | "pinned",
-      entries:
-        request?.scope === "pinned"
-          ? []
-          : [
-              projectHomeSessionSummary(closedMainSummary),
-              projectHomeSessionSummary(authoringSummary),
-            ],
-      hasMore: false,
-      nextCursor: null,
-    }),
-    /** 保存済みメタデータを返す。 */
-    getSessionMetadata: async (sessionId: string) => {
+    /** 閉じた通常 Session と Character 作成 Session の要約を一覧で返す。 */
+    listSessionSummaries: async () => [closedMainSummary, authoringSummary],
+    /** 指定 ID の保存済み要約を返す。 */
+    getSessionSummary: async (sessionId: string) => {
       if (sessionId === "main-closed") {
-        return { summary: closedMainSummary, characterRuntimeSnapshot: null };
+        return closedMainSummary;
       }
       if (sessionId === "main-authoring") {
-        return { summary: authoringSummary, characterRuntimeSnapshot: null };
+        return authoringSummary;
       }
       return null;
     },

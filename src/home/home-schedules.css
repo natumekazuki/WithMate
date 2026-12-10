@@ -49,8 +49,15 @@
   font-size: 0.8rem;
 }
 
-.home-schedules-new-button {
+.home-schedules-tz {
   margin-left: auto;
+  flex: 0 0 auto;
+  font-size: 0.74rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.home-schedules-new-button {
   flex: 0 0 auto;
 }
 
@@ -725,6 +732,15 @@
 .schedule-preview-error {
   font-size: 0.78rem;
   color: #fca5a5;
+}
+
+.schedule-checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+  color: var(--ink);
+  cursor: pointer;
 }
 
 .schedule-dialog-footer {

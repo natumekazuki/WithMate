@@ -3243,31 +3243,29 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   const owner = requireActivePersistentStoreOwnerForFactory(
                     "Session schedule targets",
                   );
-                  if (!owner.sessionStorage.getSessionMetadata) {
-                    throw new Error("Session metadata reads are unavailable.");
+                  if (!owner.sessionStorage.getSessionSummary) {
+                    throw new Error("Session summary reads are unavailable.");
                   }
-                  const getSessionMetadata =
-                    owner.sessionStorage.getSessionMetadata.bind(
+                  const getSessionSummary =
+                    owner.sessionStorage.getSessionSummary.bind(
                       owner.sessionStorage,
                     );
                   return listSessionScheduleTargetOptions({
-                    /** 現行ストアから Main 要約ページを読む。 */
-                    listSessionSummaryPage: async (req) => {
+                    /** 現行ストアから全 Main 要約を軽量に読む。 */
+                    listSessionSummaries: async () => {
                       assertPersistentStoreOwnerIsActive(
                         owner,
                         "Session schedule targets",
                       );
-                      return requireMainQueryService().listSessionSummaryPage(
-                        req,
-                      );
+                      return owner.sessionStorage.listSessionSummaries();
                     },
-                    /** 現行ストアから Main メタデータを読む。 */
-                    getSessionMetadata: async (sessionId) => {
+                    /** 現行ストアから指定 Main 要約を軽量に読む。 */
+                    getSessionSummary: async (sessionId) => {
                       assertPersistentStoreOwnerIsActive(
                         owner,
                         "Session schedule targets",
                       );
-                      return getSessionMetadata(sessionId);
+                      return getSessionSummary(sessionId);
                     },
                     /** 現行ストアから通常 Auxiliary 要約を読む。 */
                     listAuxiliarySessionSummaries: async (parentSessionIds) => {
@@ -3297,22 +3295,22 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   const owner = requireActivePersistentStoreOwnerForFactory(
                     "Session schedule display targets",
                   );
-                  if (!owner.sessionStorage.getSessionMetadata) {
-                    throw new Error("Session metadata reads are unavailable.");
+                  if (!owner.sessionStorage.getSessionSummary) {
+                    throw new Error("Session summary reads are unavailable.");
                   }
-                  const getSessionMetadata =
-                    owner.sessionStorage.getSessionMetadata.bind(
+                  const getSessionSummary =
+                    owner.sessionStorage.getSessionSummary.bind(
                       owner.sessionStorage,
                     );
                   return resolveSessionScheduleTargetDisplays(
                     {
-                      /** 現行ストアから Main メタデータを読む。 */
-                      getSessionMetadata: async (sessionId) => {
+                      /** 現行ストアから指定 Main 要約を軽量に読む。 */
+                      getSessionSummary: async (sessionId) => {
                         assertPersistentStoreOwnerIsActive(
                           owner,
                           "Session schedule display targets",
                         );
-                        return getSessionMetadata(sessionId);
+                        return getSessionSummary(sessionId);
                       },
                       /** 現行ストアから Auxiliary メタデータを読む。 */
                       getAuxiliarySessionMetadata: async (

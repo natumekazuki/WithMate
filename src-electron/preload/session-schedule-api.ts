@@ -62,6 +62,9 @@ export function createSessionScheduleApi(
         .then((request) => {
           if (live && !receivedEvent && request) {
             listener(request as OpenHomeSchedulesRequest);
+            void ipc
+              .invoke(SESSION_SCHEDULE_ACK_HOME_NAVIGATION_CHANNEL, request)
+              .catch(() => {});
           }
         })
         .catch(() => {
@@ -95,6 +98,9 @@ export function createSessionScheduleApi(
         .then((request) => {
           if (live && !receivedEvent && request) {
             listener(request as OpenScheduleRunConversationRequest);
+            void ipc
+              .invoke(SESSION_SCHEDULE_ACK_RUN_NAVIGATION_CHANNEL, request)
+              .catch(() => {});
           }
         })
         .catch(() => {

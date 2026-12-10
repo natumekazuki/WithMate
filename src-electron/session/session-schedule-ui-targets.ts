@@ -5,29 +5,20 @@ import type {
 import {
   getSessionIncarnationId,
   isReadOnlySession,
-  type HomeSessionSummary,
-  type HomeSessionSummaryPageResult,
   type SessionSummary,
-  type SessionSummaryPageRequest,
 } from "../../src-shared/session/session-state.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type {
   SessionScheduleTargetDisplay,
   SessionScheduleTargetOption,
 } from "../../src-shared/session/session-schedule-window-contract.js";
-import type { CharacterRuntimeSnapshot } from "../../src-shared/character/character-catalog.js";
 
 /** 予約 UI の対象候補・表示解決に必要な Main 側ストレージ照会ポート。 */
 export type SessionScheduleUiTargetDeps = {
-  /** Home 用の Main Session 要約ページを取得する。 */
-  listSessionSummaryPage(
-    request?: SessionSummaryPageRequest | null,
-  ): Promise<HomeSessionSummaryPageResult>;
-  /** 指定 Main Session のメタデータ（世代と Character snapshot を含む）を読む。 */
-  getSessionMetadata(sessionId: string): Promise<{
-    summary: SessionSummary;
-    characterRuntimeSnapshot: CharacterRuntimeSnapshot | null;
-  } | null>;
+  /** 作成済みの全 Main Session 要約を会話件数クエリなしで取得する。 */
+  listSessionSummaries(): Promise<SessionSummary[]>;
+  /** 指定 Main Session の要約を会話件数クエリなしで取得する。 */
+  getSessionSummary(sessionId: string): Promise<SessionSummary | null>;
   /** 指定親 Session 群に属する通常の Auxiliary（Managed Subagent を除く）を列挙する。 */
   listAuxiliarySessionSummaries(
     parentSessionIds: readonly string[],
@@ -40,103 +31,51 @@ export type SessionScheduleUiTargetDeps = {
   listOpenSessionWindowIds(): readonly string[];
 };
 
-const SUMMARY_PAGE_LIMIT = 50;
 const AUXILIARY_PARENT_CHUNK_SIZE = 100;
-
-/** 指定 scope（recent / pinned）の全 Main 要約を重複排除しながら収集する。 */
-async function collectMainSummaries(
-  deps: Pick<SessionScheduleUiTargetDeps, "listSessionSummaryPage">,
-  scope: "recent" | "pinned",
-  into: Map<string, HomeSessionSummary>,
-): Promise<void> {
-  let cursor: string | null = null;
-  for (;;) {
-    const page = await deps.listSessionSummaryPage({
-      scope,
-      cursor,
-      limit: SUMMARY_PAGE_LIMIT,
-    });
-    for (const entry of page.entries) {
-      if (!into.has(entry.id)) {
-        into.set(entry.id, entry);
-      }
-    }
-    if (!page.hasMore || !page.nextCursor || page.nextCursor === cursor) {
-      break;
-    }
-    cursor = page.nextCursor;
-  }
-}
 
 /** 閉じた Session を含め、予約対象にできる通常の Main / Auxiliary 候補一覧を組み立てる。 */
 export async function listSessionScheduleTargetOptions(
   deps: SessionScheduleUiTargetDeps,
 ): Promise<SessionScheduleTargetOption[]> {
-  const summaries = new Map<string, HomeSessionSummary>();
-  await collectMainSummaries(deps, "pinned", summaries);
-  await collectMainSummaries(deps, "recent", summaries);
-
+  const summaries = await deps.listSessionSummaries();
   const openIds = new Set(deps.listOpenSessionWindowIds());
-  const eligibleMainIds: string[] = [];
-  for (const summary of summaries.values()) {
-    if (summary.sessionKind !== "default") continue;
-    eligibleMainIds.push(summary.id);
-  }
 
-  const mainMetaById = new Map<
+  const mainById = new Map<
     string,
     {
       summary: SessionSummary;
       incarnationId: string;
-      characterName: string;
-      characterIconPath: string;
     }
   >();
   const options: SessionScheduleTargetOption[] = [];
 
-  await Promise.all(
-    eligibleMainIds.map(async (sessionId) => {
-      const metadata = await deps.getSessionMetadata(sessionId);
-      if (!metadata) return;
-      if (
-        metadata.summary.sessionKind !== "default" ||
-        isReadOnlySession(metadata.summary)
-      ) {
-        return;
-      }
-      const incarnationId = getSessionIncarnationId(metadata.summary);
-      const snapshot = metadata.characterRuntimeSnapshot;
-      const characterName = snapshot?.name ?? metadata.summary.character;
-      const characterIconPath =
-        snapshot?.iconFilePath ?? metadata.summary.characterIconPath;
-      mainMetaById.set(sessionId, {
-        summary: metadata.summary,
+  for (const summary of summaries) {
+    if (summary.sessionKind !== "default" || isReadOnlySession(summary)) {
+      continue;
+    }
+    const incarnationId = getSessionIncarnationId(summary);
+    mainById.set(summary.id, { summary, incarnationId });
+    options.push({
+      target: {
+        kind: "main",
+        sessionId: summary.id,
         incarnationId,
-        characterName,
-        characterIconPath,
-      });
-      options.push({
-        target: {
-          kind: "main",
-          sessionId: metadata.summary.id,
-          incarnationId,
-        },
-        title: metadata.summary.taskTitle,
-        parentTitle: null,
-        characterName,
-        characterIconPath,
-        isOpen: openIds.has(metadata.summary.id),
-        updatedAt: metadata.summary.updatedAt,
-      });
-    }),
-  );
+      },
+      title: summary.taskTitle,
+      parentTitle: null,
+      characterName: summary.character,
+      characterIconPath: summary.characterIconPath,
+      isOpen: openIds.has(summary.id),
+      updatedAt: summary.updatedAt,
+    });
+  }
 
-  const validParentIds = [...mainMetaById.keys()];
+  const validParentIds = [...mainById.keys()];
   for (let i = 0; i < validParentIds.length; i += AUXILIARY_PARENT_CHUNK_SIZE) {
     const chunk = validParentIds.slice(i, i + AUXILIARY_PARENT_CHUNK_SIZE);
     const auxSummaries = await deps.listAuxiliarySessionSummaries(chunk);
     for (const aux of auxSummaries) {
-      const parent = mainMetaById.get(aux.parentSessionId);
+      const parent = mainById.get(aux.parentSessionId);
       if (!parent) continue;
       options.push({
         target: {
@@ -148,8 +87,9 @@ export async function listSessionScheduleTargetOptions(
         },
         title: aux.title.trim() || "Auxiliary",
         parentTitle: parent.summary.taskTitle,
-        characterName: aux.character?.trim() || parent.characterName,
-        characterIconPath: aux.characterIconPath || parent.characterIconPath,
+        characterName: aux.character?.trim() || parent.summary.character,
+        characterIconPath:
+          aux.characterIconPath || parent.summary.characterIconPath,
         isOpen: openIds.has(parent.summary.id),
         updatedAt: aux.updatedAt,
       });
@@ -168,18 +108,15 @@ export async function listSessionScheduleTargetOptions(
 export async function resolveSessionScheduleTargetDisplays(
   deps: Pick<
     SessionScheduleUiTargetDeps,
-    "getSessionMetadata" | "getAuxiliarySessionMetadata"
+    "getSessionSummary" | "getAuxiliarySessionMetadata"
   >,
   targets: readonly SessionTarget[],
 ): Promise<SessionScheduleTargetDisplay[]> {
-  const mainCache = new Map<
-    string,
-    Awaited<ReturnType<SessionScheduleUiTargetDeps["getSessionMetadata"]>>
-  >();
-  /** 同一 Main Session のメタデータ読取を 1 回の解決内で再利用する。 */
+  const mainCache = new Map<string, SessionSummary | null>();
+  /** 同一 Main Session の要約読取を 1 回の解決内で再利用する。 */
   const readMain = async (sessionId: string) => {
     if (!mainCache.has(sessionId)) {
-      mainCache.set(sessionId, await deps.getSessionMetadata(sessionId));
+      mainCache.set(sessionId, await deps.getSessionSummary(sessionId));
     }
     return mainCache.get(sessionId) ?? null;
   };
@@ -187,8 +124,8 @@ export async function resolveSessionScheduleTargetDisplays(
   return Promise.all(
     targets.map(async (target): Promise<SessionScheduleTargetDisplay> => {
       if (target.kind === "main") {
-        const metadata = await readMain(target.sessionId);
-        if (!metadata) {
+        const summary = await readMain(target.sessionId);
+        if (!summary) {
           return {
             target,
             title: target.sessionId,
@@ -200,15 +137,13 @@ export async function resolveSessionScheduleTargetDisplays(
           };
         }
         const currentIncarnation =
-          getSessionIncarnationId(metadata.summary) === target.incarnationId;
-        const snapshot = metadata.characterRuntimeSnapshot;
+          getSessionIncarnationId(summary) === target.incarnationId;
         return {
           target,
-          title: metadata.summary.taskTitle,
+          title: summary.taskTitle,
           parentTitle: null,
-          characterName: snapshot?.name ?? metadata.summary.character,
-          characterIconPath:
-            snapshot?.iconFilePath ?? metadata.summary.characterIconPath,
+          characterName: summary.character,
+          characterIconPath: summary.characterIconPath,
           exists: true,
           currentIncarnation,
         };
@@ -222,17 +157,15 @@ export async function resolveSessionScheduleTargetDisplays(
         return {
           target,
           title: auxiliary?.title?.trim() || target.sessionId,
-          parentTitle: parent?.summary.taskTitle ?? null,
+          parentTitle: parent?.taskTitle ?? null,
           characterName:
             auxiliary?.characterRuntimeSnapshot?.name ??
-            parent?.characterRuntimeSnapshot?.name ??
-            parent?.summary.character ??
+            parent?.character ??
             "",
           characterIconPath:
             auxiliary?.characterIconPath ??
             auxiliary?.characterRuntimeSnapshot?.iconFilePath ??
-            parent?.characterRuntimeSnapshot?.iconFilePath ??
-            parent?.summary.characterIconPath ??
+            parent?.characterIconPath ??
             "",
           exists: false,
           currentIncarnation: false,
@@ -241,18 +174,17 @@ export async function resolveSessionScheduleTargetDisplays(
       const currentIncarnation =
         auxiliary.createdAt === target.incarnationId &&
         auxiliary.parentSessionId === target.mainSessionId &&
-        getSessionIncarnationId(parent.summary) === target.mainIncarnationId;
-      const snapshot =
-        auxiliary.characterRuntimeSnapshot ?? parent.characterRuntimeSnapshot;
+        getSessionIncarnationId(parent) === target.mainIncarnationId;
       return {
         target,
         title: auxiliary.title.trim() || "Auxiliary",
-        parentTitle: parent.summary.taskTitle,
-        characterName: snapshot?.name ?? parent.summary.character,
+        parentTitle: parent.taskTitle,
+        characterName:
+          auxiliary.characterRuntimeSnapshot?.name ?? parent.character,
         characterIconPath:
           auxiliary.characterIconPath ??
-          snapshot?.iconFilePath ??
-          parent.summary.characterIconPath,
+          auxiliary.characterRuntimeSnapshot?.iconFilePath ??
+          parent.characterIconPath,
         exists: true,
         currentIncarnation,
       };

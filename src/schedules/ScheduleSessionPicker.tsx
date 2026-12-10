@@ -32,6 +32,7 @@ export type ScheduleSessionPickerProps = {
   emptyLabel: string;
   disabled?: boolean;
   triggerRef?: RefObject<HTMLButtonElement | null>;
+  onOpen?: () => void;
   onChange: (key: string) => void;
 };
 
@@ -54,6 +55,7 @@ export function ScheduleSessionPicker({
   emptyLabel,
   disabled = false,
   triggerRef,
+  onOpen,
   onChange,
 }: ScheduleSessionPickerProps) {
   const [open, setOpen] = useState(false);
@@ -64,6 +66,8 @@ export function ScheduleSessionPicker({
   const buttonRef = triggerRef ?? internalTriggerRef;
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const composingRef = useRef(false);
   const listboxId = useId();
 
   const normalizedQuery = query.trim().toLocaleLowerCase();
@@ -198,6 +202,11 @@ export function ScheduleSessionPicker({
 
   /** ポップオーバー内の矢印・Enter・Escape キー操作を処理する。 */
   const handlePopoverKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    const isComposing =
+      composingRef.current ||
+      event.nativeEvent.isComposing ||
+      event.keyCode === 229;
+    if (isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -207,20 +216,27 @@ export function ScheduleSessionPicker({
     if (event.key === "ArrowDown") {
       event.preventDefault();
       if (filteredOptions.length > 0) {
-        setActiveIndex((idx) => (idx + 1) % filteredOptions.length);
+        const nextIndex = (activeIndex + 1) % filteredOptions.length;
+        setActiveIndex(nextIndex);
+        if (event.target !== searchRef.current) {
+          optionRefs.current[nextIndex]?.focus();
+        }
       }
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
       if (filteredOptions.length > 0) {
-        setActiveIndex(
-          (idx) => (idx - 1 + filteredOptions.length) % filteredOptions.length,
-        );
+        const nextIndex =
+          (activeIndex - 1 + filteredOptions.length) % filteredOptions.length;
+        setActiveIndex(nextIndex);
+        if (event.target !== searchRef.current) {
+          optionRefs.current[nextIndex]?.focus();
+        }
       }
       return;
     }
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && event.target === searchRef.current) {
       const active = filteredOptions[activeIndex];
       if (active) {
         event.preventDefault();
@@ -251,6 +267,7 @@ export function ScheduleSessionPicker({
           if (open) {
             closePopover(false);
           } else {
+            onOpen?.();
             setOpen(true);
           }
         }}
@@ -318,6 +335,12 @@ export function ScheduleSessionPicker({
                   type="search"
                   aria-label="Filter Sessions"
                   value={query}
+                  onCompositionStart={() => {
+                    composingRef.current = true;
+                  }}
+                  onCompositionEnd={() => {
+                    composingRef.current = false;
+                  }}
                   onChange={(event) => {
                     setQuery(event.target.value);
                     setActiveIndex(0);
@@ -336,10 +359,14 @@ export function ScheduleSessionPicker({
                   return (
                     <button
                       key={option.key}
+                      ref={(node) => {
+                        optionRefs.current[index] = node;
+                      }}
                       type="button"
                       role="option"
                       aria-selected={selected}
                       className={`schedule-session-picker-option${active ? " is-active" : ""}${selected ? " is-selected" : ""}`}
+                      onFocus={() => setActiveIndex(index)}
                       onMouseEnter={() => setActiveIndex(index)}
                       onClick={() => selectKey(option.key)}
                     >

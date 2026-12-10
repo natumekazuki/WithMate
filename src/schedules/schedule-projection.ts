@@ -62,23 +62,6 @@ export function scheduleActorToTarget(
   };
 }
 
-/** 単発予約が完了または実行終了し、今後の次回予定を持たないか判定する。 */
-export function isScheduleFinished(schedule: SessionSchedule): boolean {
-  if (schedule.state === "canceled") return true;
-  if (
-    schedule.trigger.kind === "once" &&
-    schedule.state === "active" &&
-    schedule.nextAt === null &&
-    schedule.latestRun !== null &&
-    schedule.latestRun.retryAt === null &&
-    (schedule.latestRun.status === "completed" ||
-      schedule.latestRun.status === "canceled")
-  ) {
-    return true;
-  }
-  return false;
-}
-
 /** 予約が有効な自動再試行待ちを持つか判定する。取消・一時停止後は再試行予定として扱わない。 */
 export function getActiveRetryAt(schedule: SessionSchedule): string | null {
   if (schedule.state !== "active") return null;
@@ -114,21 +97,6 @@ export function toScheduleListStateFilter(
   return filter === "all" ? undefined : filter;
 }
 
-/** 次回実行の早い順を基本に並べる。次回なしは後ろへ寄せ、同値は更新日時の新しい順にする。 */
-export function compareSchedulesByNextRun(
-  left: SessionSchedule,
-  right: SessionSchedule,
-): number {
-  const leftNext = resolveEffectiveNextAt(left);
-  const rightNext = resolveEffectiveNextAt(right);
-  const leftTs = leftNext ? Date.parse(leftNext) : Number.POSITIVE_INFINITY;
-  const rightTs = rightNext ? Date.parse(rightNext) : Number.POSITIVE_INFINITY;
-  if (leftTs !== rightTs) return leftTs - rightTs;
-  const updatedDiff = Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
-  if (Number.isFinite(updatedDiff) && updatedDiff !== 0) return updatedDiff;
-  return left.id.localeCompare(right.id);
-}
-
 /** 予約定義の状態表示ラベルを返す。受付済み Turn の状態とは分けて表示する。 */
 export function formatScheduleDefinitionState(schedule: SessionSchedule): {
   label: string;
@@ -141,9 +109,6 @@ export function formatScheduleDefinitionState(schedule: SessionSchedule): {
     return schedule.pauseReason
       ? { label: "Paused (Attention Required)", tone: "warning" }
       : { label: "Paused", tone: "paused" };
-  }
-  if (isScheduleFinished(schedule)) {
-    return { label: "Completed", tone: "muted" };
   }
   if (getActiveRetryAt(schedule) !== null) {
     return { label: "Scheduled (Retrying)", tone: "warning" };

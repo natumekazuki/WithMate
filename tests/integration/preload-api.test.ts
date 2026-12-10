@@ -1752,3 +1752,65 @@ test("createWithMateWindowApi は予約管理 IPC と画面遷移の購読・解
   disposeHome();
   assert.equal(listeners.has("withmate:session-schedule:navigate-home"), false);
 });
+
+/** 保留中の予約遷移は pending 応答前に購読解除されても ACK せず、次の購読者へ届いてから ACK することを確かめる。 */
+test("createWithMateWindowApi は pending 応答前の購読切替で予約遷移を失わず実受信時のみ ACK する", async () => {
+  const target = {
+    kind: "main" as const,
+    sessionId: "main-pending",
+    incarnationId: "inc-pending",
+  };
+  let pendingRun: { target: typeof target; turnId: string } | null = {
+    target,
+    turnId: "55",
+  };
+  const ackedRuns: unknown[] = [];
+  const pendingResolvers: Array<(value: typeof pendingRun) => void> = [];
+  const ipcRenderer = {
+    /** pending 読取を遅延解決させ、ACK 受信時だけ保留遷移を消去する。 */
+    invoke: (channel: string, ...args: unknown[]) => {
+      if (channel === "withmate:session-schedule:pending-run-navigation") {
+        return new Promise((resolve) => {
+          pendingResolvers.push(resolve);
+        });
+      }
+      if (channel === "withmate:session-schedule:ack-run-navigation") {
+        ackedRuns.push(args[0]);
+        pendingRun = null;
+        return Promise.resolve();
+      }
+      return Promise.resolve(null);
+    },
+    /** 購読登録を受け付ける。 */
+    on: () => {},
+    /** 購読解除を受け付ける。 */
+    removeListener: () => {},
+  };
+
+  const api = createWithMateWindowApi(ipcRenderer as never);
+  const firstReceived: unknown[] = [];
+  const disposeFirst = api.subscribeOpenScheduleRunConversation((req) => {
+    firstReceived.push(req);
+  });
+  // pending 応答が返る前に購読解除されても ACK されず保留が残る
+  disposeFirst();
+  pendingResolvers.shift()?.(pendingRun);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(firstReceived, []);
+  assert.deepEqual(ackedRuns, []);
+  assert.notEqual(pendingRun, null);
+
+  // 次の購読者が保留遷移を受け取り、この時点で初めて ACK される
+  const secondReceived: unknown[] = [];
+  const disposeSecond = api.subscribeOpenScheduleRunConversation((req) => {
+    secondReceived.push(req);
+  });
+  pendingResolvers.shift()?.(pendingRun);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(secondReceived, [{ target, turnId: "55" }]);
+  assert.deepEqual(ackedRuns, [{ target, turnId: "55" }]);
+  assert.equal(pendingRun, null);
+  disposeSecond();
+});

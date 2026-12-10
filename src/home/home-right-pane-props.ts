@@ -43,6 +43,7 @@ export type HomeRightPanePropsInput = {
   providerQuota?: ReactNode;
   rightPaneView: HomeRightPaneProps["rightPaneView"];
   scheduleTargetFilter?: SessionTarget | null;
+  scheduleNavigationToken?: number;
   approvalMonitorEntries: HomeMonitorEntry[];
   runningMonitorEntries: HomeMonitorEntry[];
   nonRunningMonitorEntries: HomeMonitorEntry[];
@@ -75,6 +76,7 @@ export function buildHomeRightPaneProps({
   providerQuota,
   rightPaneView,
   scheduleTargetFilter,
+  scheduleNavigationToken,
   approvalMonitorEntries,
   runningMonitorEntries,
   nonRunningMonitorEntries,
@@ -109,6 +111,7 @@ export function buildHomeRightPaneProps({
     providerQuota,
     rightPaneView,
     scheduleTargetFilter,
+    scheduleNavigationToken,
     approvalMonitorEntries,
     runningMonitorEntries,
     nonRunningMonitorEntries,

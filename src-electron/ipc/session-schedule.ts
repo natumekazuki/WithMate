@@ -96,6 +96,8 @@ export function registerSessionScheduleHandlers(
 ): void {
   const homeNavigation = new Map<number, OpenHomeSchedulesRequest>();
   const runNavigation = new Map<number, OpenScheduleRunConversationRequest>();
+  const homeCleanup = new WeakSet<BrowserWindow["webContents"]>();
+  const runCleanup = new WeakSet<BrowserWindow["webContents"]>();
 
   /** 現在の Home ウィンドウのメインフレームからの呼び出しだけを受け付ける。 */
   const requireHome = (event: IpcMainInvokeEvent): BrowserWindow => {
@@ -262,7 +264,8 @@ export function registerSessionScheduleHandlers(
         throw new Error("The Home window is no longer available.");
       }
       const id = home.webContents.id;
-      if (!homeNavigation.has(id)) {
+      if (!homeCleanup.has(home.webContents)) {
+        homeCleanup.add(home.webContents);
         home.webContents.once("destroyed", () => homeNavigation.delete(id));
       }
       homeNavigation.set(id, request);
@@ -272,9 +275,7 @@ export function registerSessionScheduleHandlers(
 
   ipc.handle(SESSION_SCHEDULE_PENDING_HOME_NAVIGATION_CHANNEL, (event) => {
     const id = requireHome(event).webContents.id;
-    const request = homeNavigation.get(id) ?? null;
-    homeNavigation.delete(id);
-    return request;
+    return homeNavigation.get(id) ?? null;
   });
 
   ipc.handle(
@@ -299,7 +300,8 @@ export function registerSessionScheduleHandlers(
         throw new Error("The target Session window is no longer available.");
       }
       const id = sessionWindow.webContents.id;
-      if (!runNavigation.has(id)) {
+      if (!runCleanup.has(sessionWindow.webContents)) {
+        runCleanup.add(sessionWindow.webContents);
         sessionWindow.webContents.once("destroyed", () =>
           runNavigation.delete(id),
         );
@@ -314,9 +316,7 @@ export function registerSessionScheduleHandlers(
 
   ipc.handle(SESSION_SCHEDULE_PENDING_RUN_NAVIGATION_CHANNEL, (event) => {
     const id = requireSessionWindow(event).webContents.id;
-    const request = runNavigation.get(id) ?? null;
-    runNavigation.delete(id);
-    return request;
+    return runNavigation.get(id) ?? null;
   });
 
   ipc.handle(

@@ -5,12 +5,22 @@ import type {
   SessionScheduleRequest,
 } from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import type {
   SessionScheduleTargetDisplay,
   SessionScheduleTargetOption,
   SessionScheduleWindowApi,
   SessionScheduleWindowExecuteResult,
 } from "../../src-shared/session/session-schedule-window-contract.js";
+
+/** Home の Schedules 画面が使う予約操作と任意の Session 更新購読 API。 */
+export type HomeSchedulesApi = SessionScheduleWindowApi &
+  Partial<
+    Pick<
+      WithMateWindowApi,
+      "subscribeSessionInvalidation" | "subscribeOpenSessionWindowIds"
+    >
+  >;
 import {
   matchesScheduleSearch,
   scheduleActorToTarget,
@@ -264,7 +274,7 @@ async function fetchSearchedSchedules(options: {
 
 /** Home の Schedules パネルのページ取得・検索・購読・再試行を所有する。古い応答で最新の一覧を上書きしない。 */
 export function useHomeSchedules(
-  api: SessionScheduleWindowApi | null,
+  api: HomeSchedulesApi | null,
   selectedTarget: SessionTarget | null,
   statusFilter: ScheduleStatusFilter,
   active: boolean,
@@ -499,11 +509,19 @@ export function useHomeSchedules(
         });
     };
 
+    const unsubscribeSession = api.subscribeSessionInvalidation?.(() => {
+      loadTargets();
+    });
+    const unsubscribeWindows = api.subscribeOpenSessionWindowIds?.(() => {
+      loadTargets();
+    });
     loadTargets();
     return () => {
       requestId += 1;
+      unsubscribeSession?.();
+      unsubscribeWindows?.();
     };
-  }, [api, active, targetReloadTick, scheduleReloadTick]);
+  }, [api, active, targetReloadTick]);
 
   const loadMore = useCallback(() => {
     if (

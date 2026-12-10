@@ -734,6 +734,9 @@ export default function AgentSessionWindowApp() {
         if (ownerId !== selectedId) {
           return;
         }
+        if (!requestCentralSurfaceCloseRef.current()) {
+          return;
+        }
         setScheduleRunJumpFeedback(null);
         setManagedNavigation(null);
         setManagedView(null);
@@ -1151,6 +1154,7 @@ export default function AgentSessionWindowApp() {
       activeAuxiliarySession.messages.length)
     : (selectedSession?.messageCount ?? selectedSession?.messages.length ?? 0);
   const prepareCentralSurfaceOpenRef = useRef<() => boolean>(() => false);
+  const requestCentralSurfaceCloseRef = useRef<() => boolean>(() => true);
   const filesFeatureRef = useRef<SessionFilesFeatureHandle>(null);
   const [filesPaneHost, setFilesPaneHost] = useState<HTMLDivElement | null>(
     null,
@@ -1217,6 +1221,7 @@ export default function AgentSessionWindowApp() {
       isPromptTemplateWorkspaceOpen,
     ],
   );
+  requestCentralSurfaceCloseRef.current = requestCentralSurfaceClose;
   useEffect(() => {
     if (!isConversationHidden || !activeRunSessionId) {
       setPreviewChatActivity((current) =>

@@ -161,6 +161,7 @@ export default function HomeApp() {
     useState<HomeRightPaneView>("monitor");
   const [scheduleTargetFilter, setScheduleTargetFilter] =
     useState<SessionTarget | null>(null);
+  const [scheduleNavigationToken, setScheduleNavigationToken] = useState(0);
   const [revealRightPaneToken, setRevealRightPaneToken] = useState(0);
   useEffect(() => {
     if (isSettingsWindowMode || isMonitorWindowMode) return;
@@ -168,6 +169,7 @@ export default function HomeApp() {
     if (!api?.subscribeOpenHomeSchedules) return;
     return api.subscribeOpenHomeSchedules((request) => {
       setScheduleTargetFilter(request.target ?? null);
+      setScheduleNavigationToken((current) => current + 1);
       setRightPaneView("schedules");
       setRevealRightPaneToken((current) => current + 1);
     });
@@ -1184,6 +1186,7 @@ export default function HomeApp() {
         providerQuota: <ProviderQuotaOverview api={getWithMateApi()} />,
         rightPaneView,
         scheduleTargetFilter,
+        scheduleNavigationToken,
         approvalMonitorEntries,
         runningMonitorEntries,
         nonRunningMonitorEntries,

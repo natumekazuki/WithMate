@@ -42,6 +42,7 @@ export type HomeRightPaneProps = {
   onEditCharacter: (characterId: string) => void;
   onOpenSession: (sessionId: string, auxiliarySessionId?: string) => void;
   scheduleTargetFilter?: SessionTarget | null;
+  scheduleNavigationToken?: number;
   onChangeScheduleTargetFilter?: (target: SessionTarget | null) => void;
   onShowSessionMonitorContextMenu: (
     kind: SessionMonitorEntryKind,
@@ -73,6 +74,7 @@ export function HomeRightPane({
   onEditCharacter,
   onOpenSession,
   scheduleTargetFilter = null,
+  scheduleNavigationToken = 0,
   onChangeScheduleTargetFilter,
   onShowSessionMonitorContextMenu,
 }: HomeRightPaneProps) {
@@ -118,6 +120,7 @@ export function HomeRightPane({
         <HomeSchedulesPanel
           searchText={searchText}
           selectedTarget={scheduleTargetFilter}
+          navigationToken={scheduleNavigationToken}
           onChangeSelectedTarget={onChangeScheduleTargetFilter ?? (() => {})}
           onOpenSession={onOpenSession}
         />

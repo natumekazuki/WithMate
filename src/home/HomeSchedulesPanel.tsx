@@ -1,8 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { SessionSchedule } from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
-import type { SessionScheduleWindowApi } from "../../src-shared/session/session-schedule-window-contract.js";
 import { getWithMateApi } from "../app/renderer-withmate-api.js";
+import { ErrorDetailsButton } from "../ui/error-details.js";
 import { LoadError } from "../ui/load-error.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { ButtonContent } from "../ui/button-content.js";
@@ -22,8 +22,10 @@ import {
 } from "../schedules/schedule-projection.js";
 import {
   formatLocalDate,
+  formatLocalDateTime,
   formatLocalTime,
   formatUtcDateTime,
+  getLocalTimeZoneName,
 } from "../schedules/schedule-time.js";
 import {
   ScheduleDetailDialog,
@@ -33,15 +35,19 @@ import {
   ScheduleSessionPicker,
   type ScheduleSessionPickerItem,
 } from "../schedules/ScheduleSessionPicker.js";
-import { useHomeSchedules } from "../schedules/use-home-schedules.js";
+import {
+  useHomeSchedules,
+  type HomeSchedulesApi,
+} from "../schedules/use-home-schedules.js";
 
 /** Home の Schedules パネルが受け取る検索語、対象絞り込み、および Session 起動操作。 */
 export type HomeSchedulesPanelProps = {
-  api?: SessionScheduleWindowApi | null;
+  api?: HomeSchedulesApi | null;
   searchText: string;
   selectedTarget: SessionTarget | null;
+  navigationToken?: number;
   onChangeSelectedTarget: (target: SessionTarget | null) => void;
-  onOpenSession: (sessionId: string, auxiliarySessionId?: string) => void;
+  onOpenSession?: (sessionId: string, auxiliarySessionId?: string) => void;
 };
 
 /** 一覧行で使うローカル日時を1行の短い表記に整える。 */
@@ -54,12 +60,34 @@ export function HomeSchedulesPanel({
   api = getWithMateApi(),
   searchText,
   selectedTarget,
+  navigationToken = 0,
   onChangeSelectedTarget,
-  onOpenSession,
 }: HomeSchedulesPanelProps) {
   const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>("all");
   const [dialogMode, setDialogMode] = useState<ScheduleDialogMode | null>(null);
+  const [openTargetError, setOpenTargetError] = useState("");
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
+  const localTimeZoneName = useMemo(() => getLocalTimeZoneName(), []);
+  const dialogDirtyRef = useRef(false);
+  const lastNavigationTokenRef = useRef(navigationToken);
+
+  // 外部 Session からの遷移時は詳細・取消・未編集フォームを閉じて指定先一覧を前面へ揃え、
+  // 編集中の下書きがある場合は別 Session へ引き継いだり黙って破棄したりせず維持する。
+  useEffect(() => {
+    if (navigationToken === lastNavigationTokenRef.current) return;
+    lastNavigationTokenRef.current = navigationToken;
+    setOpenTargetError("");
+    setDialogMode((current) => {
+      if (!current) return null;
+      if (
+        (current.kind === "new" || current.kind === "edit") &&
+        dialogDirtyRef.current
+      ) {
+        return current;
+      }
+      return null;
+    });
+  }, [navigationToken]);
 
   const {
     schedules,
@@ -139,12 +167,18 @@ export function HomeSchedulesPanel({
 
   const visibleSchedules = schedules ?? [];
 
-  /** 対象 Session ウィンドウ（Auxiliary の場合は所属 Main 内の該当会話）を開く。 */
-  const handleOpenTargetSession = (target: SessionTarget) => {
-    if (target.kind === "auxiliary") {
-      onOpenSession(target.mainSessionId, target.sessionId);
-    } else {
-      onOpenSession(target.sessionId);
+  /** 対象 Session ウィンドウ（Auxiliary の場合は所属 Main 内の該当会話）を世代照合付きで開く。 */
+  const handleOpenTargetSession = async (target: SessionTarget) => {
+    if (!api) return;
+    setOpenTargetError("");
+    try {
+      await api.openScheduleRunConversation({ target, turnId: null });
+    } catch (error) {
+      setOpenTargetError(
+        error instanceof Error
+          ? error.message
+          : "Could not open the target Session.",
+      );
     }
   };
 
@@ -187,6 +221,7 @@ export function HomeSchedulesPanel({
           value={selectedTargetKey}
           allOptionLabel="All Sessions"
           emptyLabel="All Sessions"
+          onOpen={retryTargets}
           onChange={(value) => {
             setLiveAnnouncement("");
             if (value === "all") {
@@ -229,6 +264,13 @@ export function HomeSchedulesPanel({
           </button>
         ) : null}
 
+        <span
+          className="home-schedules-tz"
+          title={`Displayed in ${localTimeZoneName} · Stored and evaluated in UTC`}
+        >
+          {localTimeZoneName}
+        </span>
+
         <button
           type="button"
           className="launch-toggle compact home-create-button home-schedules-new-button"
@@ -262,6 +304,18 @@ export function HomeSchedulesPanel({
             }
             onRetry={refresh}
           />
+        </div>
+      ) : null}
+
+      {openTargetError ? (
+        <div className="home-schedules-feedback">
+          <div className="schedule-inline-error" role="alert">
+            <span>Could not open Session.</span>
+            <ErrorDetailsButton
+              label="Session Open Error Details"
+              message={openTargetError}
+            />
+          </div>
         </div>
       ) : null}
 
@@ -341,7 +395,7 @@ export function HomeSchedulesPanel({
                           className="home-schedule-session-link"
                           title={targetTitle}
                           onClick={() =>
-                            handleOpenTargetSession(schedule.target)
+                            void handleOpenTargetSession(schedule.target)
                           }
                         >
                           {targetTitle}
@@ -375,7 +429,7 @@ export function HomeSchedulesPanel({
                       className="home-schedule-next"
                       title={
                         effectiveNextAt
-                          ? formatUtcDateTime(effectiveNextAt)
+                          ? `${formatLocalDateTime(effectiveNextAt)} ${localTimeZoneName} (${formatUtcDateTime(effectiveNextAt)})`
                           : undefined
                       }
                     >
@@ -404,7 +458,7 @@ export function HomeSchedulesPanel({
                         type="button"
                         className="home-schedule-run-button"
                         aria-label={`View Run Details: ${promptLead}`}
-                        title={formatUtcDateTime(schedule.latestRun.firedAt)}
+                        title={`${formatLocalDateTime(schedule.latestRun.firedAt)} ${localTimeZoneName} (${formatUtcDateTime(schedule.latestRun.firedAt)})`}
                         onClick={() =>
                           setDialogMode({ kind: "detail", schedule })
                         }
@@ -460,10 +514,16 @@ export function HomeSchedulesPanel({
           targetsPending={targetsPending}
           targetsError={targetsError}
           onRetryTargets={retryTargets}
+          onDirtyChange={(dirty) => {
+            dialogDirtyRef.current = dirty;
+          }}
           onChangeMode={setDialogMode}
           onMutated={handleMutated}
           onOpenRunConversation={handleOpenRunConversation}
-          onClose={() => setDialogMode(null)}
+          onClose={() => {
+            dialogDirtyRef.current = false;
+            setDialogMode(null);
+          }}
         />
       ) : null}
     </section>
