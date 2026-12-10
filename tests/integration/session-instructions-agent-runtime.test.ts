@@ -1,42 +1,24 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import {
-  startAgentRuntimeApi,
-  type AgentRuntimeApiHandle,
-} from "../../src-electron/platform/agent-runtime/runtime-api.js";
-import { resolveAgentRuntimeApi } from "../../src-electron/platform/agent-runtime/runtime-client.js";
-import { AgentRuntimeBindingRegistry } from "../../src-electron/providers/agent-runtime-binding.js";
-import { WITHMATE_MANAGED_MCP_TOKEN_HEADER } from "../../src-electron/providers/managed-http-mcp.js";
-import { ProviderAgentRuntimeTurnCoordinator } from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
+import type { AgentRuntimeApiHandle } from "../../src-electron/platform/agent-runtime/runtime-api.js";
 import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
-import { SessionManagementRuntimeService } from "../../src-electron/session/session-management-runtime-service.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
-import { getSessionAgentRuntimeOperations } from "../../src-shared/session/session-management-contract.js";
-import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import {
   buildNewSession,
   getSessionIncarnationId,
 } from "../../src-shared/session/session-state.js";
 
-const bundledCli = fileURLToPath(
-  new URL("../../resources/cli/withmate-session.mjs", import.meta.url),
-);
+import { startSessionAgentRuntimeFixture } from "./session-agent-runtime-fixture.js";
 
 /** 配布 CLI と実際の管理対象 HTTP MCP が Worker の管理する同じ本文を使い、不正・失効済み・所有者をまたぐ要求を本文の変更なしに拒否することを確認する。 */
 test("bundled CLI and managed HTTP MCP only read and replace their bound Session instructions", async (t) => {
   const directory = await mkdtemp(
     join(tmpdir(), "withmate-instructions-transport-"),
   );
-  const registryDirectoryPath = join(directory, "runtime-registry");
   const bundle = createV6StorageWorkerBundle({
     dbPath: join(directory, APP_DATABASE_V6_FILENAME),
     userDataPath: directory,
@@ -86,8 +68,6 @@ test("bundled CLI and managed HTTP MCP only read and replace their bound Session
     createdAt: auxTarget.incarnationId,
     displayAfterMessageIndex: null,
   });
-  const bindings = new AgentRuntimeBindingRegistry();
-  const turns = new ProviderAgentRuntimeTurnCoordinator();
   const instructions = bundle.stores.instructions;
   let beforeWrite: (() => Promise<void>) | undefined;
   let afterQueuedWrite: (() => void) | undefined;
@@ -142,108 +122,9 @@ test("bundled CLI and managed HTTP MCP only read and replace their bound Session
       return saved;
     },
   });
-  const service = new SessionManagementRuntimeService({
-    application,
-    bindingRegistry: bindings,
-    providerAgentRuntimeTurns: turns,
-  });
-  const runtime = await startAgentRuntimeApi({
-    applicationInstanceId: "33333333-3333-4333-8333-333333333333",
-    buildChannel: "development",
-    registryDirectoryPath,
-    /** 隔離レジストリの OS 権限を変更せず、実通信の認証と保存境界を確認する。 */
-    runtimePathSecurity: async () => {},
-    agentRuntimeBindingRegistry: bindings,
-    providerAgentRuntimeTurns: turns,
-    /** 指示取得と置換の要求を、binding を検証する共通ランタイムのルーターへ渡す。 */
-    routeAgentRuntimeExtension: (request) => service.route(request),
-  });
+  const { runtime, bindings, turns, bind } =
+    await startSessionAgentRuntimeFixture(directory, application);
   runningApi = runtime;
-  const owner = {
-    applicationInstanceId: runtime.applicationInstanceId,
-    runtimeGenerationId: runtime.runtimeGenerationId,
-  };
-  const connection = await resolveAgentRuntimeApi({
-    adapter: "mcp",
-    env: {},
-    registryRootDirectoryPath: registryDirectoryPath,
-    ...owner,
-  });
-  assert.equal(connection.kind, "selected");
-  if (connection.kind !== "selected") {
-    // 接続先の検出失敗は fixture のエラーであり、検証対象の認証による拒否ではない。
-    throw new Error("Fixture runtime discovery failed.");
-  }
-
-  /** 保存済みの一つの actor に実際の binding と管理対象 MCP の資格情報を発行し、同じ権限で同梱 CLI を呼び出す。 */
-  const bind = async (target: SessionTarget) => {
-    const binding = bindings.issueOrReuse({
-      actorSessionId: target.sessionId,
-      providerId: "codex",
-      authoritySnapshot: {
-        sessionIdentity: target,
-        sessionWorkspacePath: directory,
-      },
-      operationGrants: getSessionAgentRuntimeOperations(),
-    });
-    const turn = turns.begin({
-      actorSessionId: target.sessionId,
-      providerId: "codex",
-    });
-    const mcp = runtime.managedMcp.issue(
-      { ...binding, runtimeOwner: owner, turnCapability: turn.capability },
-      turn,
-    );
-    assert.ok(mcp.sessionUrl);
-    const client = new Client({ name: "instructions-runtime", version: "1" });
-    await client.connect(
-      new StreamableHTTPClientTransport(new URL(mcp.sessionUrl), {
-        requestInit: {
-          headers: { [WITHMATE_MANAGED_MCP_TOKEN_HEADER]: mcp.token },
-        },
-      }),
-    );
-    return {
-      turn,
-      client,
-      sessionUrl: mcp.sessionUrl,
-      /** actor と Turn の接続情報を同梱 CLI へ渡し、成功時も拒否時も終了コードと標準出力を返す。 */
-      cli: async (args: string[], override: NodeJS.ProcessEnv = {}) => {
-        try {
-          const result = await promisify(execFile)(
-            process.execPath,
-            [bundledCli, ...args],
-            {
-              cwd: directory,
-              windowsHide: true,
-              env: {
-                ...process.env,
-                WITHMATE_AGENT_RUNTIME_BINDING_REQUIRED: "1",
-                WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE:
-                  binding.bindingReference,
-                WITHMATE_AGENT_RUNTIME_TURN_CAPABILITY: turn.capability,
-                WITHMATE_AGENT_RUNTIME_APPLICATION_INSTANCE_ID:
-                  owner.applicationInstanceId,
-                WITHMATE_AGENT_RUNTIME_GENERATION_ID: owner.runtimeGenerationId,
-                WITHMATE_AGENT_RUNTIME_API_URL:
-                  connection.connection.api.baseUrl,
-                WITHMATE_AGENT_RUNTIME_API_SECRET:
-                  connection.connection.api.apiSecret,
-                WITHMATE_AGENT_RUNTIME_MCP_API_SECRET:
-                  connection.connection.credential.adapterSecret,
-                ...override,
-              },
-            },
-          );
-          return { exit: 0, stdout: result.stdout };
-        } catch (error) {
-          // CLI の非ゼロ終了は、公開エラー契約の一部である。
-          const failure = error as { code: number; stdout: string };
-          return { exit: failure.code, stdout: failure.stdout };
-        }
-      },
-    };
-  };
   const mainRuntime = await bind(mainTarget),
     auxRuntime = await bind(auxTarget);
   try {

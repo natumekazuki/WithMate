@@ -103,6 +103,19 @@ const unfinishedRunSql = `SELECT 1 FROM session_schedule_runs_v9 r
   WHERE r.schedule_id = ? AND (r.retry_at IS NOT NULL OR q.state IN ('queued','starting','running','interrupted'))
   LIMIT 1`;
 
+/** 共有 schema で正規化済みのトリガーが同じ種別・同じ値かを判定する。 */
+function isSameTrigger(
+  left: SessionScheduleTrigger,
+  right: SessionScheduleTrigger,
+): boolean {
+  if (left.kind !== right.kind) return false;
+  return left.kind === "once" && right.kind === "once"
+    ? left.at === right.at
+    : left.kind === "cron" &&
+        right.kind === "cron" &&
+        left.expression === right.expression;
+}
+
 /** 保存操作の入力を検証し、不正な入力は未変更の拒否として返す。 */
 function parseRequest<K extends keyof typeof sessionScheduleRequestSchemas>(
   operation: K,
@@ -223,8 +236,8 @@ export class SessionScheduleStorage {
         throw new SessionScheduleRejectedError(
           "A canceled schedule cannot be updated.",
         );
-      const triggerChanged = request.trigger !== undefined;
       const trigger = request.trigger ?? definition.trigger;
+      const triggerChanged = !isSameTrigger(trigger, definition.trigger);
       if (
         trigger.kind === "once" &&
         triggerChanged &&

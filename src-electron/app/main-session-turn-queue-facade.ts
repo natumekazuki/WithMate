@@ -745,7 +745,9 @@ export class MainSessionTurnQueueFacade {
         rethrowAttachmentError(error);
       }
       attachments = structuredClone(input.attachments);
-    } else if (this.deps.resolveScheduledAttachments) {
+    } else {
+      if (!this.deps.resolveScheduledAttachments)
+        throw new Error("Scheduled attachment resolution is unavailable.");
       try {
         attachments = await this.deps.resolveScheduledAttachments(
           session,
@@ -754,11 +756,6 @@ export class MainSessionTurnQueueFacade {
       } catch (error) {
         rethrowAttachmentError(error);
       }
-    } else {
-      const preview = await this.deps.preview(session, userMessage);
-      if (preview.errors.length)
-        throw new SessionScheduleRejectedError(preview.errors[0]!);
-      attachments = preview.attachments;
     }
     const latestSettings = await this.deps.getAppSettings();
     try {

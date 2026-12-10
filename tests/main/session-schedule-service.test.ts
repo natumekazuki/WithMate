@@ -1615,16 +1615,16 @@ test("未受付の回が残っても正の間隔で再評価し、別予約と�
 
 // @test-value v2
 // kind = "regression"
-// claim = "未受付の単発予約に対する本文のみの更新は予定回を失わず、更新前の旧revisionが確定直前に競合しても旧入力では送出しない"
+// claim = "本文のみの更新や同値triggerを再掲した更新は未受付の単発・Cron回を失わず、更新前の旧revisionが確定直前に競合しても旧入力では送出しない"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
-// fault = "本文のみ更新で単発のnextAtとpending_occurrence_atが消えてactiveのまま永遠に発火しなくなる、競合した旧入力が送出される"
+// fault = "本文のみ更新や同値trigger再掲で未受付回が消える・単発が過去拒否される、競合した旧入力が送出される"
 // observable = "更新後のnextAt・revision・受付履歴と実送出本文"
 // observation_boundary = "public-boundary"
 // scope = "SessionScheduleStorage.update と SessionScheduleService.fire の競合制御"
 // lifecycle = "permanent"
 // @end-test-value
-/** 未受付の単発予約を期限後に本文だけ更新しても予定回を保持し、事前検証中の再更新でも旧入力を送らないことを検証する。 */
-test("本文のみの更新は未受付の単発回を保持し、競合した旧revisionの入力を送出しない", async (t) => {
+/** 未受付の単発・Cron予約に対する本文のみ更新および同値trigger再掲更新で予定回を保持し、事前検証中の再更新でも旧入力を送らないことを検証する。 */
+test("本文のみまたは同値trigger再掲の更新は未受付回を保持し、競合した旧revisionの入力を送出しない", async (t) => {
   const f = await fixture(t, "2030-05-01T06:59:00.000Z");
   const onceAt = "2030-05-01T07:00:00.000Z";
   const created = schedule(
@@ -1650,6 +1650,27 @@ test("本文のみの更新は未受付の単発回を保持し、競合した�
   assert.equal(edited.state, "active");
   assert.equal(edited.revision, 2);
   assert.equal(edited.nextAt, onceAt);
+
+  // 到来後に元と同値（UTC正規化一致）の単発 trigger を再掲して本文を更新しても過去指定として拒否せず未受付回を保つ。
+  const sameOnceTriggerEdited = schedule(
+    await f.schedules.execute(user, "update", {
+      id: created.id,
+      trigger: { kind: "once", at: "2030-05-01T07:00:00Z" },
+      input: { userMessage: "Same-trigger once message." },
+    }),
+  );
+  assert.equal(sameOnceTriggerEdited.state, "active");
+  assert.equal(sameOnceTriggerEdited.revision, 3);
+  assert.equal(sameOnceTriggerEdited.nextAt, onceAt);
+
+  // 実際に別の過去時刻へ変える更新は従来どおり拒否する。
+  await rejection(
+    f.schedules.execute(user, "update", {
+      id: created.id,
+      trigger: { kind: "once", at: "2030-05-01T06:59:30.000Z" },
+      input: { userMessage: "Different past trigger." },
+    }),
+  );
 
   // 事前検証の途中でさらに本文を更新すると、旧 revision の fire は stale となり、最新入力だけが 1 回送出される。
   f.setProviderUnavailable(null);
@@ -1677,7 +1698,7 @@ test("本文のみの更新は未受付の単発回を保持し、競合した�
       input: { userMessage: "Final once message." },
     }),
   );
-  assert.equal(finalEdited.revision, 3);
+  assert.equal(finalEdited.revision, 4);
   assert.equal(finalEdited.nextAt, onceAt);
   releaseFirstPreflight();
   await pendingEval;
@@ -1697,6 +1718,48 @@ test("本文のみの更新は未受付の単発回を保持し、競合した�
   );
   assert.equal(completed.nextAt, null);
   assert.equal(completed.latestRun?.status, "completed");
+
+  // 10分Cronでも 09:59 作成 → 10:01 に 10:00 分が未受付選択された後、同値Cronと新本文を update しても 10:00 分を保ち 1 回だけ送る。
+  f.setValidateProviderHook(null);
+  f.setNow("2030-05-01T09:59:00.000Z");
+  const cron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "*/10 * * * *" },
+      input: { userMessage: "Original cron message." },
+    }),
+  );
+  f.setProviderUnavailable(new Error("Catalog temporarily unavailable"));
+  f.setNow("2030-05-01T10:01:00.000Z");
+  await f.evaluate();
+  const sameCronUpdated = schedule(
+    await f.schedules.execute(user, "update", {
+      id: cron.id,
+      trigger: { kind: "cron", expression: " */10 * * * * " },
+      input: { userMessage: "Updated cron message." },
+    }),
+  );
+  assert.equal(sameCronUpdated.revision, 2);
+  assert.equal(sameCronUpdated.nextAt, "2030-05-01T10:00:00.000Z");
+
+  f.setProviderUnavailable(null);
+  f.setNow("2030-05-01T10:02:00.000Z");
+  await f.evaluate();
+  assert.equal(f.dispatched.length, 2);
+  assert.equal(
+    f.dispatched[1]!.dispatched?.request.userMessage,
+    "Updated cron message.",
+  );
+  assert.equal(
+    f.dispatched[1]!.dispatched?.origin?.schedule?.occurrenceAt,
+    "2030-05-01T10:00:00.000Z",
+  );
+  const cronAfterFire = schedule(
+    await f.schedules.execute(user, "get", { id: cron.id }),
+  );
+  assert.equal(cronAfterFire.nextAt, "2030-05-01T10:10:00.000Z");
+  assert.equal(cronAfterFire.latestRun?.status, "completed");
 });
 
 // @test-value v2
