@@ -253,11 +253,16 @@ export function matchesScheduleSearch(
   return haystack.includes(query);
 }
 
-/** プロンプトの1行目の要点を抽出する。 */
-export function schedulePromptSummary(userMessage: string): string {
-  const firstNonEmpty = userMessage
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .find((line) => line.length > 0);
-  return firstNonEmpty ?? userMessage.trim();
+const SCHEDULE_PROMPT_SUMMARY_MAX_CHARS = 200;
+
+/** 一覧・ツールチップ向けにプロンプトの改行と連続空白を1行へ畳み、長文を適度な長さへ収める。 */
+export function schedulePromptSummary(
+  userMessage: string,
+  maxLength = SCHEDULE_PROMPT_SUMMARY_MAX_CHARS,
+): string {
+  const normalized = userMessage.replace(/\s+/g, " ").trim();
+  if (normalized.length <= maxLength) {
+    return normalized;
+  }
+  return `${normalized.slice(0, Math.max(1, maxLength - 1)).trimEnd()}…`;
 }

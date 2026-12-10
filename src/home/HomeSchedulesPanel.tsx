@@ -360,7 +360,10 @@ export function HomeSchedulesPanel({
                         </span>
                       ) : null}
                       {schedule.trigger.kind === "cron" ? (
-                        <span className="home-schedule-meta-sep schedule-mono">
+                        <span
+                          className="home-schedule-meta-sep home-schedule-cron schedule-mono"
+                          title={`${schedule.trigger.expression} UTC`}
+                        >
                           · {schedule.trigger.expression} UTC
                         </span>
                       ) : null}

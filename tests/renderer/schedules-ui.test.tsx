@@ -21,6 +21,7 @@ import {
   formatScheduleRunStatus,
   getActiveRetryAt,
   resolveEffectiveNextAt,
+  schedulePromptSummary,
   toScheduleListStateFilter,
   type ScheduleStatusFilter,
 } from "../../src/schedules/schedule-projection.js";
@@ -1772,4 +1773,19 @@ test("useHomeSchedules searches beyond the first page by session name while keep
     });
     cleanup();
   }
+});
+
+/** 長文・複数段落の Agent プロンプトを一覧要約で安全に畳みつつ上限内に収めることを確かめる。 */
+test("schedulePromptSummary collapses multi-line prompts and caps long agent prompts", () => {
+  const multiLine =
+    "咲季、\nUbuntuの推論機構はNeonに一本化して。\n\n【確定要件】実機のVRAMとRAM計測を残すこと。";
+  assert.equal(
+    schedulePromptSummary(multiLine),
+    "咲季、 Ubuntuの推論機構はNeonに一本化して。 【確定要件】実機のVRAMとRAM計測を残すこと。",
+  );
+
+  const longSingleLine = "検証手順を確認する。".repeat(300);
+  const capped = schedulePromptSummary(longSingleLine);
+  assert.equal(capped.length, 200);
+  assert.ok(capped.endsWith("…"));
 });

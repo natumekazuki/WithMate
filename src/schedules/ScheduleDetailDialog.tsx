@@ -30,7 +30,6 @@ import {
   formatTargetDisplayName,
   getActiveRetryAt,
   isScheduleFinished,
-  schedulePromptSummary,
   sessionTargetKey,
 } from "./schedule-projection.js";
 import {
@@ -825,7 +824,9 @@ export function ScheduleDetailDialog({
         <div className="schedule-dialog-body">
           <div className="schedule-prop-block">
             <span className="schedule-prop-key">Prompt</span>
-            <p className="schedule-prompt-full">{schedule.input.userMessage}</p>
+            <div className="schedule-prompt-full">
+              {schedule.input.userMessage}
+            </div>
           </div>
 
           <dl className="schedule-props">
@@ -1225,7 +1226,7 @@ export function ScheduleDetailDialog({
               ref={promptInputRef}
               className="launch-field-input schedule-textarea"
               aria-label="Schedule Prompt"
-              rows={4}
+              rows={10}
               value={prompt}
               disabled={busyAction !== null}
               onChange={(event) => {
@@ -1415,9 +1416,9 @@ export function ScheduleDetailDialog({
         <div className="schedule-dialog-body">
           <div className="schedule-prop-block">
             <span className="schedule-prop-key">Prompt</span>
-            <p className="schedule-prompt-full">
-              {schedulePromptSummary(schedule.input.userMessage)}
-            </p>
+            <div className="schedule-prompt-full is-compact">
+              {schedule.input.userMessage}
+            </div>
           </div>
           {latestRunActive ? (
             <dl className="schedule-props">
@@ -1508,7 +1509,9 @@ export function ScheduleDetailDialog({
       <header className="schedule-dialog-head">
         <div className="schedule-dialog-head-copy">
           <div className="schedule-dialog-title-row">
-            <h2 id={headingId}>{view.title}</h2>
+            <h2 id={headingId} title={view.title}>
+              {view.title}
+            </h2>
             {view.statusBadge ? (
               <span
                 className={`schedule-status-badge tone-${view.statusBadge.tone}`}
