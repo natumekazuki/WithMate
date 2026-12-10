@@ -27,7 +27,6 @@ import {
 import {
   formatLocalTimeZoneForDate,
   formatUtcDateTime,
-  getLocalTimeZoneName,
   parseLocalDateTimeInputValue,
   previewScheduleTrigger,
   toLocalDateTimeInputValue,
@@ -321,7 +320,7 @@ test("HomeSchedulesPanel lists schedules, clears session filter with All Session
     });
     assert.equal(clearedFilter, true);
 
-    // プロンプト行をクリックして詳細モーダルを開き、Run History から View Turn を押す
+    // プロンプト行をクリックして詳細モーダルを開き、Run History から Turn 77 ボタンを押す
     const promptBtn = body.querySelector<HTMLButtonElement>(
       ".home-schedule-prompt-button",
     );
@@ -329,11 +328,13 @@ test("HomeSchedulesPanel lists schedules, clears session filter with All Session
     await act(async () => {
       promptBtn.click();
     });
-    assert.ok(body.textContent?.includes("Schedule Details"));
-    assert.ok(body.textContent?.includes("Turn 77"));
+    const dialog = body.querySelector('[role="dialog"]');
+    assert.ok(dialog);
+    assert.ok(dialog.textContent?.includes("Long Running Release Session"));
+    assert.ok(dialog.textContent?.includes("Turn 77"));
 
-    const viewTurnBtn = Array.from(body.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "View Turn",
+    const viewTurnBtn = Array.from(dialog.querySelectorAll("button")).find(
+      (btn) => btn.getAttribute("aria-label") === "View Turn 77",
     );
     assert.ok(viewTurnBtn);
     await act(async () => {
@@ -1238,11 +1239,11 @@ test("HomeSchedulesPanel keeps paused detail state when stale Active list arrive
         />,
       );
     });
-    // 項目6: 複数季節を含む一覧ヘッダーは固定オフセットではなく IANA ゾーン名のみを表示する
-    const tzLabel = dom.window.document.querySelector(
-      ".home-schedules-timezone",
-    )?.textContent;
-    assert.equal(tzLabel?.trim(), `Times In ${getLocalTimeZoneName()}`);
+    // 一覧ヘッダーへ冗長な固定TZ行は置かず、単一日時の入力ラベル用の日付別TZオフセット計算は維持する
+    assert.equal(
+      dom.window.document.querySelector(".home-schedules-timezone"),
+      null,
+    );
     assert.ok(
       formatLocalTimeZoneForDate("2027-07-15T16:00:00.000Z").includes("UTC"),
     );

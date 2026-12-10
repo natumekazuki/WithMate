@@ -3284,7 +3284,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                         owner,
                         "Session schedule targets",
                       );
-                      return requireAuxiliarySessionService().getAuxiliarySessionMetadata(
+                      return owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(
                         auxiliarySessionId,
                       );
                     },
@@ -3321,7 +3321,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                           owner,
                           "Session schedule display targets",
                         );
-                        return requireAuxiliarySessionService().getAuxiliarySessionMetadata(
+                        return owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(
                           auxiliarySessionId,
                         );
                       },

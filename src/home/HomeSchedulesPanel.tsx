@@ -22,10 +22,8 @@ import {
 } from "../schedules/schedule-projection.js";
 import {
   formatLocalDate,
-  formatLocalDateTime,
   formatLocalTime,
   formatUtcDateTime,
-  getLocalTimeZoneName,
 } from "../schedules/schedule-time.js";
 import {
   ScheduleDetailDialog,
@@ -42,6 +40,11 @@ export type HomeSchedulesPanelProps = {
   onOpenSession: (sessionId: string, auxiliarySessionId?: string) => void;
 };
 
+/** 一覧行で使うローカル日時を1行の短い表記に整える。 */
+function formatCompactScheduleMoment(iso: string): string {
+  return `${formatLocalDate(iso)} ${formatLocalTime(iso)}`;
+}
+
 /** 全 Session の予約を次回実行順で一覧管理し、対象・状態絞り込みと詳細/編集モーダルを提供する。 */
 export function HomeSchedulesPanel({
   api = getWithMateApi(),
@@ -53,11 +56,9 @@ export function HomeSchedulesPanel({
   const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>("all");
   const [dialogMode, setDialogMode] = useState<ScheduleDialogMode | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
-  const localTimeZoneName = useMemo(() => getLocalTimeZoneName(), []);
 
   const {
     schedules,
-    total,
     nextOffset,
     loadingMore,
     loadMoreError,
@@ -86,7 +87,7 @@ export function HomeSchedulesPanel({
       const key = sessionTargetKey(option.target);
       const base = formatTargetDisplayName(option.target, option);
       const suffix = [
-        option.target.kind === "auxiliary" ? "Auxiliary" : "Main",
+        option.target.kind === "auxiliary" ? "Auxiliary" : null,
         option.isOpen ? null : "Closed",
       ]
         .filter(Boolean)
@@ -94,7 +95,7 @@ export function HomeSchedulesPanel({
       map.set(key, {
         key,
         target: option.target,
-        label: `${base} · ${suffix}`,
+        label: suffix ? `${base} · ${suffix}` : base,
       });
     }
     /** 選択中または予約参照中の個体が候補一覧になければ、解除可能な項目として補う。 */
@@ -110,12 +111,16 @@ export function HomeSchedulesPanel({
             ? "Previous Incarnation"
             : null;
       const suffix = [
-        target.kind === "auxiliary" ? "Auxiliary" : "Main",
+        target.kind === "auxiliary" ? "Auxiliary" : null,
         stateTag,
       ]
         .filter(Boolean)
         .join(" · ");
-      map.set(key, { key, target, label: `${base} · ${suffix}` });
+      map.set(key, {
+        key,
+        target,
+        label: suffix ? `${base} · ${suffix}` : base,
+      });
     };
     if (selectedTarget) ensureTarget(selectedTarget);
     for (const schedule of schedules ?? []) {
@@ -129,7 +134,6 @@ export function HomeSchedulesPanel({
     : "all";
 
   const visibleSchedules = schedules ?? [];
-  const displayedTotal = total;
 
   /** 対象 Session ウィンドウ（Auxiliary の場合は所属 Main 内の該当会話）を開く。 */
   const handleOpenTargetSession = (target: SessionTarget) => {
@@ -172,72 +176,46 @@ export function HomeSchedulesPanel({
       aria-busy={pending}
     >
       <div className="home-schedules-toolbar">
-        <div className="home-schedules-heading">
-          <h2>Schedules</h2>
-          <span className="home-schedules-count">
-            {displayedTotal.toLocaleString("en-US")}
-          </span>
-        </div>
-        <button
-          type="button"
-          className="start-session-button home-schedules-new-button"
-          disabled={!api}
-          onClick={() =>
-            setDialogMode({ kind: "new", initialTarget: selectedTarget })
-          }
+        <select
+          className="home-schedules-filter-select home-schedules-session-filter"
+          aria-label="Filter By Session"
+          value={selectedTargetKey}
+          onChange={(event) => {
+            const value = event.target.value;
+            setLiveAnnouncement("");
+            if (value === "all") {
+              onChangeSelectedTarget(null);
+              return;
+            }
+            const entry = filterTargetEntries.find(
+              (item) => item.key === value,
+            );
+            onChangeSelectedTarget(entry?.target ?? null);
+          }}
         >
-          <span className="home-schedules-new-icon" aria-hidden="true">
-            {renderHomePlusIcon()}
-          </span>
-          <span>New Schedule</span>
-        </button>
-      </div>
+          <option value="all">All Sessions</option>
+          {filterTargetEntries.map((entry) => (
+            <option key={entry.key} value={entry.key}>
+              {entry.label}
+            </option>
+          ))}
+        </select>
 
-      <div className="home-schedules-filters">
-        <label className="home-schedules-filter-field home-schedules-session-filter">
-          <span>Session</span>
-          <select
-            aria-label="Filter By Session"
-            value={selectedTargetKey}
-            onChange={(event) => {
-              const value = event.target.value;
-              setLiveAnnouncement("");
-              if (value === "all") {
-                onChangeSelectedTarget(null);
-                return;
-              }
-              const entry = filterTargetEntries.find(
-                (item) => item.key === value,
-              );
-              onChangeSelectedTarget(entry?.target ?? null);
-            }}
-          >
-            <option value="all">All Sessions</option>
-            {filterTargetEntries.map((entry) => (
-              <option key={entry.key} value={entry.key}>
-                {entry.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="home-schedules-filter-field">
-          <span>Status</span>
-          <select
-            aria-label="Filter By Status"
-            value={statusFilter}
-            onChange={(event) => {
-              setLiveAnnouncement("");
-              setStatusFilter(event.target.value as ScheduleStatusFilter);
-            }}
-          >
-            {SCHEDULE_STATUS_FILTER_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        <select
+          className="home-schedules-filter-select"
+          aria-label="Filter By Status"
+          value={statusFilter}
+          onChange={(event) => {
+            setLiveAnnouncement("");
+            setStatusFilter(event.target.value as ScheduleStatusFilter);
+          }}
+        >
+          {SCHEDULE_STATUS_FILTER_OPTIONS.map((opt) => (
+            <option key={opt.value} value={opt.value}>
+              {opt.label}
+            </option>
+          ))}
+        </select>
 
         {selectedTarget ? (
           <button
@@ -252,9 +230,21 @@ export function HomeSchedulesPanel({
           </button>
         ) : null}
 
-        <span className="home-schedules-timezone">
-          Times In {localTimeZoneName}
-        </span>
+        <button
+          type="button"
+          className="launch-toggle compact home-create-button home-schedules-new-button"
+          aria-label="New Schedule"
+          title="New Schedule"
+          disabled={!api}
+          onClick={() =>
+            setDialogMode({ kind: "new", initialTarget: selectedTarget })
+          }
+        >
+          <span className="home-create-icon" aria-hidden="true">
+            {renderHomePlusIcon()}
+          </span>
+          <span className="sr-only">New Schedule</span>
+        </button>
       </div>
 
       {pending && schedules === null ? (
@@ -276,13 +266,6 @@ export function HomeSchedulesPanel({
         </div>
       ) : null}
 
-      <div className="home-schedules-list-head" aria-hidden="true">
-        <span>Session</span>
-        <span>Prompt</span>
-        <span>Next Run</span>
-        <span>Last Run</span>
-      </div>
-
       <div className="home-schedules-results">
         {visibleSchedules.length > 0 ? (
           <div
@@ -299,15 +282,18 @@ export function HomeSchedulesPanel({
               );
               const canOpenTarget =
                 !display || (display.exists && display.currentIncarnation);
-              const targetSubParts = [
-                schedule.target.kind === "auxiliary"
-                  ? "Auxiliary"
-                  : display?.characterName || "Main",
+              const targetStateTag =
                 display && !display.exists
                   ? "Removed"
                   : display && !display.currentIncarnation
                     ? "Previous Incarnation"
-                    : null,
+                    : null;
+              const targetMetaParts = [
+                schedule.target.kind === "auxiliary" &&
+                !targetTitle.startsWith("Auxiliary (")
+                  ? "Auxiliary"
+                  : null,
+                targetStateTag,
               ].filter(Boolean);
               const effectiveNextAt = resolveEffectiveNextAt(schedule);
               const retrying = getActiveRetryAt(schedule) !== null;
@@ -327,16 +313,29 @@ export function HomeSchedulesPanel({
                   className="home-schedule-row"
                   role="listitem"
                 >
-                  <div className="home-schedule-session-cell">
-                    <CharacterAvatar
-                      character={{
-                        name: display?.characterName || targetTitle || "W",
-                        iconPath: display?.characterIconPath || "",
-                      }}
-                      size="tiny"
-                      className="home-schedule-avatar"
-                    />
-                    <div className="home-schedule-session-copy">
+                  <div className="home-schedule-main">
+                    <button
+                      type="button"
+                      className="home-schedule-prompt-button"
+                      title={promptLead}
+                      onClick={() =>
+                        setDialogMode({ kind: "detail", schedule })
+                      }
+                    >
+                      <span className="home-schedule-prompt-text">
+                        {promptLead}
+                      </span>
+                    </button>
+
+                    <div className="home-schedule-meta">
+                      <CharacterAvatar
+                        character={{
+                          name: display?.characterName || targetTitle || "W",
+                          iconPath: display?.characterIconPath || "",
+                        }}
+                        size="tiny"
+                        className="home-schedule-avatar"
+                      />
                       {canOpenTarget ? (
                         <button
                           type="button"
@@ -356,59 +355,48 @@ export function HomeSchedulesPanel({
                           {targetTitle}
                         </span>
                       )}
-                      <span className="home-schedule-sub">
-                        {targetSubParts.join(" · ")}
-                      </span>
+                      {targetMetaParts.length > 0 ? (
+                        <span className="home-schedule-meta-sep">
+                          · {targetMetaParts.join(" · ")}
+                        </span>
+                      ) : null}
+                      {schedule.trigger.kind === "cron" ? (
+                        <span className="home-schedule-meta-sep schedule-mono">
+                          · {schedule.trigger.expression} UTC
+                        </span>
+                      ) : null}
                     </div>
                   </div>
 
-                  <div className="home-schedule-prompt-cell">
-                    <button
-                      type="button"
-                      className="home-schedule-prompt-button"
-                      onClick={() =>
-                        setDialogMode({ kind: "detail", schedule })
+                  <div className="home-schedule-aside">
+                    <div
+                      className="home-schedule-next"
+                      title={
+                        effectiveNextAt
+                          ? formatUtcDateTime(effectiveNextAt)
+                          : undefined
                       }
                     >
-                      <span className="home-schedule-prompt-text">
-                        {promptLead}
-                      </span>
-                      <span className="home-schedule-sub schedule-mono">
-                        {schedule.trigger.kind === "cron"
-                          ? `${schedule.trigger.expression} · UTC`
-                          : "Once"}
-                      </span>
-                    </button>
-                  </div>
-
-                  <div
-                    className="home-schedule-next-cell"
-                    title={
-                      effectiveNextAt
-                        ? formatUtcDateTime(effectiveNextAt)
-                        : undefined
-                    }
-                  >
-                    {effectiveNextAt ? (
-                      <>
-                        <span className="home-schedule-next-time">
-                          {formatLocalTime(effectiveNextAt)}
+                      {effectiveNextAt ? (
+                        <>
+                          <span className="home-schedule-next-time">
+                            {formatCompactScheduleMoment(effectiveNextAt)}
+                          </span>
+                          {retrying ? (
+                            <span className="home-schedule-retry-tag">
+                              Retry
+                            </span>
+                          ) : null}
+                        </>
+                      ) : (
+                        <span
+                          className={`schedule-status-badge tone-${defState.tone}`}
+                        >
+                          {defState.label}
                         </span>
-                        <span className="home-schedule-sub">
-                          {formatLocalDate(effectiveNextAt)}
-                          {retrying ? " · Retry" : ""}
-                        </span>
-                      </>
-                    ) : (
-                      <span
-                        className={`schedule-status-badge tone-${defState.tone}`}
-                      >
-                        {defState.label}
-                      </span>
-                    )}
-                  </div>
+                      )}
+                    </div>
 
-                  <div className="home-schedule-last-cell">
                     {schedule.latestRun && lastRunStatus ? (
                       <button
                         type="button"
@@ -424,13 +412,13 @@ export function HomeSchedulesPanel({
                         >
                           {lastRunStatus.label}
                         </span>
-                        <span className="home-schedule-sub">
-                          {formatLocalDateTime(schedule.latestRun.firedAt)}
+                        <span className="home-schedule-run-time">
+                          {formatCompactScheduleMoment(
+                            schedule.latestRun.firedAt,
+                          )}
                         </span>
                       </button>
-                    ) : (
-                      <span className="home-schedule-sub">—</span>
-                    )}
+                    ) : null}
                   </div>
                 </article>
               );
@@ -457,14 +445,9 @@ export function HomeSchedulesPanel({
         ) : null}
       </div>
 
-      <footer className="home-schedules-footer">
-        <span>
-          {displayedTotal.toLocaleString("en-US")} Schedules · Next Run Order
-        </span>
-        <span className="home-schedules-live" role="status" aria-live="polite">
-          {liveAnnouncement}
-        </span>
-      </footer>
+      <span className="sr-only" role="status" aria-live="polite">
+        {liveAnnouncement}
+      </span>
 
       {api && dialogMode ? (
         <ScheduleDetailDialog
