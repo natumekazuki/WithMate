@@ -9,6 +9,7 @@ import {
 } from "./conversation-threads.js";
 import { sessionReplySchema } from "./session-reply.js";
 import { CODEX_SANDBOX_MODE_VALUES } from "../settings/codex-sandbox-mode.js";
+import { sessionScheduleActorSchema } from "./session-schedule.js";
 
 const id = z.string().min(1).max(256);
 const turnId = z.string().regex(/^[1-9]\d*$/);
@@ -235,7 +236,7 @@ const displaySnapshot = z.object({
   }),
 });
 const origin = z.object({
-  kind: z.enum(["gui", "session", "local-pr-ci"]),
+  kind: z.enum(["gui", "session", "local-pr-ci", "schedule"]),
   actorKind: z.enum(["main", "auxiliary"]).optional(),
   actorSessionId: id.optional(),
   actorIncarnationId: id.optional(),
@@ -253,6 +254,15 @@ const origin = z.object({
     )
     .optional(),
   subagentRequest: z.object({ requestId: id }).optional(),
+  schedule: z
+    .object({
+      id,
+      occurrenceAt: z.string(),
+      attempt: z.number().int().min(1),
+      registrar: sessionScheduleActorSchema,
+      previousReceiptId: id.optional(),
+    })
+    .optional(),
   actorSnapshot: displaySnapshot.optional(),
   deliveryTiming: z.enum(["immediate", "after_source_turn"]).optional(),
   sourceTurnPhase: z.enum(["completed", "failed", "canceled"]).optional(),

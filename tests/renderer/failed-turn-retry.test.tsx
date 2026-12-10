@@ -79,6 +79,13 @@ test("failed message resends its saved Turn once and reports edited input", asyn
     targetSessionId: target.sessionId,
     targetIncarnationId: target.incarnationId,
   };
+  const scheduleOrigin = {
+    kind: "schedule" as const,
+    operation: "send" as const,
+    targetSessionId: target.sessionId,
+    targetIncarnationId: target.incarnationId,
+  };
+  let retrySourceOrigin: typeof origin | typeof scheduleOrigin = origin;
   /** 再送後は GUI 送信と元の Session 送信を区別できる実行詳細を組み立てる。 */
   const execution = () =>
     executionOperationResultSchemas.get_execution.parse({
@@ -88,7 +95,7 @@ test("failed message resends its saved Turn once and reports edited input", asyn
         ? {
             receiptId: "original",
             turnId: "40",
-            origin,
+            origin: retrySourceOrigin,
             changedSinceAcceptance: true,
           }
         : null,
@@ -236,6 +243,22 @@ test("failed message resends its saved Turn once and reports edited input", asyn
       dom.window.document.body.textContent!,
       /Retry requested by you|Previous input from/,
     );
+    // 予約由来の失敗 Turn を再送した場合も、元の送信者は会話表示と同じ WithMate Schedule として示す。
+    retrySourceOrigin = scheduleOrigin;
+    await act(async () => root.render(<></>));
+    await act(async () =>
+      root.render(
+        <TurnExecutionDetails message={message} context={readContext} />,
+      ),
+    );
+    const scheduleSender = [...dom.window.document.querySelectorAll("dt")].find(
+      (label) => label.textContent === "Original Sender",
+    );
+    assert.equal(
+      scheduleSender?.nextElementSibling?.textContent,
+      "WithMate Schedule",
+    );
+    retrySourceOrigin = origin;
     retried = false;
     await act(async () => root.render(<></>));
     let failHistoryRead = true;

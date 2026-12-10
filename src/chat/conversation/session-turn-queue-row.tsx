@@ -228,6 +228,7 @@ function SessionTurnQueueControls({
       ) : null}
       {receipt.state === "queued" &&
       editableInput &&
+      receipt.captured.origin?.kind !== "schedule" &&
       !receipt.captured.retrySource &&
       onSendInput ? (
         <button

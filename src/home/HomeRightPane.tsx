@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import type { CharacterCatalogEntry } from "../../src-shared/character/character-catalog.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type {
   SessionMonitorContextMenuPoint,
   SessionMonitorEntryKind,
@@ -16,6 +17,7 @@ import type { HomeRightPaneView } from "./HomeHeader.js";
 import { HomeMonitorContent } from "./HomeMonitorContent.js";
 import { HomePreviewsPanel } from "./HomePreviewsPanel.js";
 import { HomeLocalPrPanel } from "./HomeLocalPrPanel.js";
+import { HomeSchedulesPanel } from "./HomeSchedulesPanel.js";
 
 /** 現在の右ペインに表示する検索・監視・Character の状態と、各操作の実行先。 */
 export type HomeRightPaneProps = {
@@ -39,6 +41,9 @@ export type HomeRightPaneProps = {
   onCreateCharacter: () => void;
   onEditCharacter: (characterId: string) => void;
   onOpenSession: (sessionId: string, auxiliarySessionId?: string) => void;
+  scheduleTargetFilter?: SessionTarget | null;
+  scheduleNavigationToken?: number;
+  onChangeScheduleTargetFilter?: (target: SessionTarget | null) => void;
   onShowSessionMonitorContextMenu: (
     kind: SessionMonitorEntryKind,
     sessionId: string,
@@ -68,6 +73,9 @@ export function HomeRightPane({
   onCreateCharacter,
   onEditCharacter,
   onOpenSession,
+  scheduleTargetFilter = null,
+  scheduleNavigationToken = 0,
+  onChangeScheduleTargetFilter,
   onShowSessionMonitorContextMenu,
 }: HomeRightPaneProps) {
   return (
@@ -108,6 +116,13 @@ export function HomeRightPane({
         >
           <HomePreviewsPanel />
         </section>
+      ) : rightPaneView === "schedules" ? (
+        <HomeSchedulesPanel
+          searchText={searchText}
+          selectedTarget={scheduleTargetFilter}
+          navigationToken={scheduleNavigationToken}
+          onChangeSelectedTarget={onChangeScheduleTargetFilter ?? (() => {})}
+        />
       ) : rightPaneView === "localPr" ? (
         <HomeLocalPrPanel />
       ) : rightPaneView === "characters" ? (

@@ -1,0 +1,448 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
+import { createSessionManagementScopeReader } from "../../src-electron/session/session-management-runtime-service.js";
+import {
+  SESSION_SCHEDULE_NOT_FOUND_CODE,
+  SESSION_SCHEDULE_REJECTED_CODE,
+} from "../../src-electron/session/session-schedule-errors.js";
+import { SessionScheduleService } from "../../src-electron/session/session-schedule-service.js";
+import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
+import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { StorageWorkerRemoteError } from "../../src-electron/storage/storage-worker-client.js";
+import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import {
+  sessionScheduleAgentSuccessSchemas,
+  type SessionScheduleAgentOperation,
+} from "../../src-shared/session/session-schedule-agent-operations.js";
+import {
+  buildNewSession,
+  getSessionIncarnationId,
+} from "../../src-shared/session/session-state.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
+import { startSessionAgentRuntimeFixture } from "./session-agent-runtime-fixture.js";
+
+/** 実 HTTP MCP と配布 CLI を、それぞれの認証から Worker の予約と受付まで通す。 */
+test(
+  "schedule management through managed HTTP MCP and the bundled CLI is scoped to the exact bound Session",
+  { timeout: 20_000 },
+  async (t) => {
+    const directory = await mkdtemp(join(tmpdir(), "withmate-schedule-agent-"));
+    const bundle = createV6StorageWorkerBundle({
+      dbPath: join(directory, APP_DATABASE_V6_FILENAME),
+      userDataPath: directory,
+    });
+    const { stores } = bundle;
+    const scopeOwner = { storageWorker: bundle };
+    let fixture:
+      Awaited<ReturnType<typeof startSessionAgentRuntimeFixture>> | undefined;
+    let service: SessionScheduleService | undefined;
+    /** 保存と待受を止めてから隔離 DB を片付ける。 */
+    t.after(async () => {
+      await fixture?.runtime.stop();
+      await service?.close();
+      await bundle.client.close();
+      await rm(directory, { recursive: true, force: true });
+    });
+    await bundle.initialize();
+
+    const main = await stores.session.upsertSession(
+      buildNewSession({
+        id: "main",
+        taskTitle: "Main",
+        workspacePath: directory,
+        workspaceLabel: "Workspace",
+        branch: "",
+        characterId: "mate",
+        character: "Mate",
+        characterIconPath: "",
+        characterThemeColors: { main: "#fff", sub: "#000" },
+        approvalMode: "on-request",
+      }),
+    );
+    const mainTarget = {
+      kind: "main",
+      sessionId: main.id,
+      incarnationId: getSessionIncarnationId(main),
+    } as const;
+    const auxTarget = {
+      kind: "auxiliary",
+      sessionId: "aux",
+      incarnationId: "2026-11-28T06:00:00.000Z",
+      mainSessionId: main.id,
+      mainIncarnationId: mainTarget.incarnationId,
+    } as const;
+    const auxiliary = {
+      ...main,
+      id: auxTarget.sessionId,
+      parentSessionId: main.id,
+      title: "Auxiliary",
+      runState: "idle" as const,
+      composerDraft: "",
+      createdAt: auxTarget.incarnationId,
+      displayAfterMessageIndex: null,
+    };
+    await stores.auxiliary.upsertAuxiliarySession(auxiliary);
+    /** Provider を起動せず、予約から通常キューに保存される入力を作る。 */
+    const request = (userMessage: string, clientRequestId: string) => ({
+      clientRequestId,
+      userMessage,
+      submitSource: "composer" as const,
+      executionOptions: captureSessionExecutionOptions(main),
+    });
+    const captured = {
+      provider: main.provider,
+      workspacePath: directory,
+      attachments: [],
+    };
+    const managed = await stores.auxiliary.startManagedSubagent(
+      mainTarget,
+      { ...auxiliary, id: "managed", title: "Managed" },
+      { ...captured, request: request("Initial task", randomUUID()) },
+    );
+    const managedTarget = { ...auxTarget, sessionId: managed.child.id };
+    let now = new Date("2030-09-09T10:00:00Z");
+    const accepted = Promise.withResolvers<SessionTurnQueueReceipt>();
+    void accepted.promise.catch(() => undefined);
+    const schedules = new SessionScheduleService({
+      store: stores.schedule,
+      /** 発火時刻は実時間を待たず、テストの進行に合わせる。 */
+      now: () => now,
+      /** 通常受付の前処理だけを差し替え、実際に予約の発火と受付を保存する。 */
+      prepare: async ({ target, userMessage }, requestId) => ({
+        ...captured,
+        request: request(userMessage, requestId),
+        origin: {
+          kind: "schedule",
+          operation: "send",
+          targetSessionId: target.sessionId,
+          targetIncarnationId: target.incarnationId,
+        },
+      }),
+      accept: accepted.resolve,
+      onError: accepted.reject,
+    });
+    service = schedules;
+    /** 予約処理が既存の直接 enqueue や現在 Turn の引き直しを使うと失敗する。 */
+    const unused = () => {
+      throw new Error("Unexpected operation");
+    };
+    let loseUpdateResponse = false;
+    const app = new SessionManagementApplication({
+      readSessionScope: createSessionManagementScopeReader(() => scopeOwner),
+      /** 実 Worker の保存結果を使い、結果不明時だけ保存後の応答障害を再現する。 */
+      schedule: async (actor, operation, input) => {
+        const saved = await schedules.execute(actor, operation, input);
+        if (operation === "update" && loseUpdateResponse)
+          throw new StorageWorkerRemoteError(
+            "Result unavailable",
+            SESSION_SCHEDULE_REJECTED_CODE,
+            "unknown",
+          );
+        return saved;
+      },
+      operatingPolicy: unused,
+      currentTurn: unused,
+      crewFolder: unused,
+      directories: unused,
+      updateMetadata: unused,
+      enqueue: unused,
+      getReceipt: unused,
+      cancelReceipt: unused,
+      stopTurn: unused,
+      steer: unused,
+      readExecution: unused,
+      coordinate: unused,
+      createChild: unused,
+      catalog: unused,
+      getInstructions: unused,
+      setInstructions: unused,
+    });
+    const { bind, turns } = (fixture = await startSessionAgentRuntimeFixture(
+      directory,
+      app,
+    ));
+    /** 実 Worker が個体の管理操作を受け付けられる保存済み Turn を始める。 */
+    const begin = async (
+      target: SessionTarget,
+      binding?: Parameters<typeof bind>[2],
+    ) => {
+      const row = await stores.turn.createSessionTurn({
+        sessionId: target.sessionId,
+        createdAt: now.toISOString(),
+        phase: "running",
+        provider: main.provider,
+        model: main.model,
+        reasoningEffort: main.reasoningEffort,
+        approvalMode: main.approvalMode,
+        threadId: "",
+        errorMessage: "",
+      });
+      const turnId = String(row.id);
+      const bound = await bind(target, turnId, binding);
+      /** 問題が起きた場合もクライアントを切断する。 */
+      t.after(() => bound.client.close());
+      return {
+        ...bound,
+        row,
+        turnId,
+        /** MCP が成功・拒否とも Session の構造化結果を返すことを確かめる。 */
+        tool: async (
+          operation: SessionScheduleAgentOperation,
+          input: Record<string, unknown> = {},
+        ) => {
+          const result = await bound.client.callTool({
+            name: `session.${operation}`,
+            arguments: input,
+          });
+          assert.ok(result.structuredContent, JSON.stringify(result.content));
+          return result.structuredContent as Record<string, unknown>;
+        },
+        /** CLI の終了コードと JSON 本文を検査し、MCP の結果と照合できる形にする。 */
+        command: async (
+          operation: SessionScheduleAgentOperation,
+          input: Record<string, unknown> = {},
+          exit = 0,
+        ) => {
+          const result = await bound.cli([
+            operation.replaceAll("_", "-"),
+            "--json",
+            JSON.stringify(input),
+          ]);
+          assert.equal(result.exit, exit, result.stdout);
+          return JSON.parse(result.stdout);
+        },
+      };
+    };
+    const mainTurn = await begin(mainTarget);
+    const expiresAt = new Date(Date.now() + 120_000).toISOString();
+    const auxTurn = await begin(auxTarget, { expiresAt });
+    const cliSchema = JSON.parse(
+      (await mainTurn.cli(["schema"])).stdout,
+    ).operations;
+    const mcpTools = (await mainTurn.client.listTools()).tools;
+    const createTool = mcpTools.find(
+      ({ name }) => name === "session.schedule_create",
+    );
+    assert.deepEqual(createTool?.inputSchema, cliSchema.schedule_create.input);
+    assert.equal(
+      cliSchema.schedule_create.input.properties.trigger.oneOf[0].properties.at
+        .format,
+      "date-time",
+    );
+    assert.equal(cliSchema.schedule_create.input.properties.target, undefined);
+    assert.equal(cliSchema.schedule_create.input.additionalProperties, false);
+
+    const cron = {
+      id: randomUUID(),
+      trigger: { kind: "cron", expression: "*/10 * * * *" },
+      input: { userMessage: "Periodic work" },
+    };
+    const once = {
+      id: randomUUID(),
+      trigger: { kind: "once", at: "2030-09-09T10:00:01Z" },
+      input: { userMessage: "Later work" },
+    };
+    const madeCron = sessionScheduleAgentSuccessSchemas.schedule_create.parse(
+      await mainTurn.tool("schedule_create", cron),
+    );
+    assert.deepEqual(madeCron.result.registrar, {
+      ...mainTarget,
+      turnId: mainTurn.turnId,
+    });
+    assert.deepEqual(
+      madeCron,
+      await mainTurn.command("schedule_get", { id: cron.id }),
+    );
+    const madeOnce = sessionScheduleAgentSuccessSchemas.schedule_create.parse(
+      await auxTurn.command("schedule_create", once),
+    );
+    assert.equal(madeOnce.result.trigger.kind, "once");
+    assert.equal(madeOnce.result.trigger.at, "2030-09-09T10:00:01.000Z");
+    assert.deepEqual(madeOnce.result.registrar, {
+      ...auxTarget,
+      turnId: auxTurn.turnId,
+    });
+    assert.deepEqual(
+      madeOnce,
+      await auxTurn.tool("schedule_get", { id: once.id }),
+    );
+    const wrongTurn = await auxTurn.cli(
+      ["schedule-cancel", "--json", JSON.stringify({ id: once.id })],
+      { WITHMATE_AGENT_RUNTIME_TURN_CAPABILITY: mainTurn.turn.capability },
+    );
+    assert.equal(wrongTurn.exit, 1, wrongTurn.stdout);
+    assert.equal(JSON.parse(wrongTurn.stdout).code, "SESSION_BINDING_INVALID");
+    const ownList = await mainTurn.command("schedule_list");
+    assert.deepEqual(ownList.result.items, [madeCron.result]);
+    assert.deepEqual(ownList, await mainTurn.tool("schedule_list"));
+
+    for (const operation of [
+      "schedule_get",
+      "schedule_list_runs",
+      "schedule_cancel",
+    ] as const) {
+      const other = { id: once.id };
+      const missing = { ...other, id: randomUUID() };
+      const denied = await mainTurn.command(operation, other, 1);
+      assert.equal(denied.ok, false);
+      assert.equal(denied.code, SESSION_SCHEDULE_NOT_FOUND_CODE);
+      assert.equal(denied.effect, "none");
+      assert.deepEqual(await mainTurn.tool(operation, other), denied);
+      assert.deepEqual(await mainTurn.tool(operation, missing), denied);
+    }
+    const forged = {
+      ...once,
+      target: mainTarget,
+      actor: { kind: "user" },
+      input: { ...once.input, executionOptions: { approvalMode: "never" } },
+    };
+    const invalid = await auxTurn.command("schedule_create", forged, 2);
+    assert.equal(invalid.code, "SESSION_INVALID_REQUEST");
+    assert.deepEqual(await auxTurn.tool("schedule_create", forged), invalid);
+    const managedTurn = await begin(managedTarget);
+    const deniedManaged = await managedTurn.command("schedule_list", {}, 1);
+    assert.equal(deniedManaged.code, "SESSION_FORBIDDEN");
+    assert.deepEqual(
+      await managedTurn.tool("schedule_create", cron),
+      deniedManaged,
+    );
+
+    const paused = await mainTurn.command("schedule_pause", {
+      id: cron.id,
+    });
+    assert.equal(paused.result.state, "paused");
+    assert.equal(paused.result.nextAt, null);
+    const knownRejection = await mainTurn.command(
+      "schedule_pause",
+      { id: cron.id, expectedRevision: paused.result.revision },
+      1,
+    );
+    assert.equal(knownRejection.code, SESSION_SCHEDULE_REJECTED_CODE);
+    assert.equal(knownRejection.effect, "none");
+    const pausedPage = await mainTurn.command("schedule_list", {
+      state: "paused",
+      limit: 1,
+    });
+    assert.deepEqual(pausedPage.result, {
+      items: [paused.result],
+      total: 1,
+      nextOffset: null,
+    });
+    assert.deepEqual(
+      await mainTurn.tool("schedule_list", { state: "paused", limit: 1 }),
+      pausedPage,
+    );
+    const updated = sessionScheduleAgentSuccessSchemas.schedule_update.parse(
+      await mainTurn.tool("schedule_update", {
+        id: cron.id,
+        input: { userMessage: "Changed before resuming" },
+      }),
+    );
+    assert.equal(updated.result.input.userMessage, "Changed before resuming");
+    loseUpdateResponse = true;
+    const unconfirmed = await mainTurn.tool("schedule_update", {
+      id: cron.id,
+      expectedRevision: updated.result.revision,
+      input: { userMessage: "Updated work" },
+    });
+    assert.equal(unconfirmed.ok, false);
+    assert.equal(unconfirmed.effect, "unknown");
+    const changed = await mainTurn.command("schedule_get", { id: cron.id });
+    assert.equal(changed.result.input.userMessage, "Updated work");
+    const resumed = await mainTurn.command("schedule_resume", {
+      id: cron.id,
+      expectedRevision: changed.result.revision,
+    });
+    assert.equal(resumed.result.nextAt, "2030-09-09T10:10:00.000Z");
+
+    t.mock.timers.enable({ apis: ["Date"], now: Date.parse(expiresAt) + 1 });
+    try {
+      const expired = await auxTurn.command(
+        "schedule_cancel",
+        { id: once.id, expectedRevision: 1 },
+        1,
+      );
+      assert.equal(expired.code, "SESSION_BINDING_INVALID");
+      await assert.rejects(auxTurn.tool("schedule_get", { id: once.id }));
+    } finally {
+      t.mock.timers.reset();
+    }
+    turns.end(auxTurn.turn);
+    await stores.turn.updateSessionTurn(auxTurn.row.id, {
+      ...auxTurn.row,
+      phase: "completed",
+    });
+    turns.end(mainTurn.turn);
+    now = new Date(once.trigger.at);
+    const receipt = await accepted.promise;
+    assert.equal(receipt.sessionId, auxTarget.sessionId);
+    assert.equal(receipt.captured.request.userMessage, once.input.userMessage);
+    const later = await begin(auxTarget);
+    const runs = sessionScheduleAgentSuccessSchemas.schedule_list_runs.parse(
+      await later.command("schedule_list_runs", { id: once.id }),
+    );
+    assert.deepEqual(
+      runs,
+      await later.tool("schedule_list_runs", { id: once.id }),
+    );
+    assert.deepEqual(
+      runs.result.items.map(({ receiptId, status, turnId }) => ({
+        receiptId,
+        status,
+        turnId,
+      })),
+      [{ receiptId: receipt.id, status: "queued", turnId: null }],
+    );
+    const canceled = await later.tool("schedule_cancel", {
+      id: once.id,
+    });
+    assert.deepEqual(
+      canceled,
+      await later.command("schedule_get", { id: once.id }),
+    );
+    const saved =
+      sessionScheduleAgentSuccessSchemas.schedule_get.parse(canceled);
+    assert.equal(saved.result.state, "canceled");
+    assert.deepEqual(saved.result.registrar, madeOnce.result.registrar);
+    assert.deepEqual(saved.result.latestRun, runs.result.items[0]);
+
+    turns.end(later.turn);
+    const staleParent = await begin({
+      ...auxTarget,
+      mainIncarnationId: randomUUID(),
+    });
+    const deniedStaleParent = await staleParent.command(
+      "schedule_get",
+      { id: once.id },
+      1,
+    );
+    assert.equal(deniedStaleParent.code, "SESSION_ACTOR_UNAVAILABLE");
+    assert.deepEqual(
+      await staleParent.tool("schedule_get", { id: once.id }),
+      deniedStaleParent,
+    );
+
+    const special = await begin(mainTarget, {
+      sessionKind: "character-authoring",
+    });
+    const deniedSpecial = await special.command("schedule_list", {}, 1);
+    assert.equal(deniedSpecial.code, "SESSION_FORBIDDEN");
+    assert.deepEqual(await special.tool("schedule_list"), deniedSpecial);
+
+    turns.end(special.turn);
+    const active = await begin(mainTarget);
+    await schedules.close();
+    await bundle.client.close();
+    const cancel = { id: cron.id };
+    const unavailable = await active.command("schedule_cancel", cancel, 1);
+    assert.equal(unavailable.code, "SESSION_OPERATION_FAILED");
+    assert.equal(unavailable.effect, "none");
+    assert.deepEqual(await active.tool("schedule_cancel", cancel), unavailable);
+  },
+);

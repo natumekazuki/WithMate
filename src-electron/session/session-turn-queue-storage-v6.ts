@@ -69,6 +69,7 @@ import {
   readMainRetryFrame,
 } from "../storage/conversation-threads.js";
 import { MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS } from "./session-storage-v6.js";
+import { recordSessionScheduleSettlement } from "./session-schedule-schema-v9.js";
 
 /** キュー受付の DB 行。元の受付、編集後の入力、送出時の内容と、実行状態・メッセージ位置を別々に持つ。 */
 type QueueRow = {
@@ -495,6 +496,17 @@ export class SessionTurnQueueStorageV6 {
     return this.admitInput(owner, captured, claim);
   }
 
+  /** 予約の一回分を、予約側の試行記録と同じトランザクションで通常キューに積む。 */
+  enqueueScheduledRun(
+    owner: SessionTurnQueueOwner,
+    captured: SessionTurnQueueCapturedInput,
+  ): SessionTurnQueueReceipt {
+    if (captured.origin?.kind !== "schedule")
+      throw new Error("A scheduled run requires a schedule origin.");
+    return this.admitInput(owner, captured, undefined, false, undefined, true)
+      .receipt;
+  }
+
   /** 一般の受付と正規のユーザー相談回答を、同じ保存処理へ渡す。 */
   private admitInput(
     owner: SessionTurnQueueOwner,
@@ -502,6 +514,7 @@ export class SessionTurnQueueStorageV6 {
     claim?: { unreleasedSourceTurnIds: readonly string[] },
     userCoordinationAnswer = false,
     ciTarget?: SessionTarget,
+    scheduled = false,
   ): SessionTurnQueueAdmission {
     const requestId = normalizeSessionTurnClientRequestId(
       captured.request.clientRequestId,
@@ -543,6 +556,8 @@ export class SessionTurnQueueStorageV6 {
       } else if (acceptance.origin?.kind === "local-pr-ci") {
         throw new Error("CI results require the internal completion path.");
       }
+      if (acceptance.origin?.kind === "schedule" && !scheduled)
+        throw new Error("Scheduled input requires the internal schedule path.");
       assertSessionLifecycleReady(
         this.db,
         target?.parent_session_id ?? owner.sessionId,
@@ -625,6 +640,7 @@ export class SessionTurnQueueStorageV6 {
         auxiliary &&
         !managedCaller &&
         !ciTarget &&
+        !scheduled &&
         !isManagedSubagentDelivery(acceptance.origin)
       ) {
         const request = captured.request;
@@ -1243,6 +1259,8 @@ export class SessionTurnQueueStorageV6 {
         throw new Error("Managed Subagent results must start a new Turn.");
       if (receipt.captured.origin?.kind === "local-pr-ci")
         throw new Error("Local PR CI results must start a new Turn.");
+      if (receipt.captured.origin?.kind === "schedule")
+        throw new Error("Scheduled input must start a new Turn.");
       if (
         receipt.state !== "queued" ||
         (collectionTurnId && receipt.captured.retrySource)
@@ -1378,12 +1396,16 @@ export class SessionTurnQueueStorageV6 {
         return receipt;
       if (receipt.state !== "starting" && receipt.state !== "running")
         throw new Error("Queue receipt is not executing.");
+      const now = new Date().toISOString();
       this.db
         .prepare(
           "UPDATE session_turn_queue_v6 SET state = ?, reason = ?, updated_at = ? WHERE id = ?",
         )
-        .run(state, reason ?? null, new Date().toISOString(), id);
-      return this.required(owner, id);
+        .run(state, reason ?? null, now, id);
+      const settled = this.required(owner, id);
+      if (settled.accepted?.origin?.kind === "schedule")
+        recordSessionScheduleSettlement(this.db, settled, now);
+      return settled;
     });
   }
 
@@ -1396,12 +1418,16 @@ export class SessionTurnQueueStorageV6 {
       const receipt = this.required(owner, id);
       // キャンセルの対象はこの受付レコードだけ。送出と競合しても、Turn の停止には切り替えない。
       if (receipt.state !== "queued") return receipt;
+      const now = new Date().toISOString();
       this.db
         .prepare(
           "UPDATE session_turn_queue_v6 SET state = 'canceled', updated_at = ? WHERE id = ?",
         )
-        .run(new Date().toISOString(), id);
-      return this.required(owner, id);
+        .run(now, id);
+      const canceled = this.required(owner, id);
+      if (canceled.accepted?.origin?.kind === "schedule")
+        recordSessionScheduleSettlement(this.db, canceled, now);
+      return canceled;
     });
   }
 

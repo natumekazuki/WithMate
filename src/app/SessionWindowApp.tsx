@@ -103,6 +103,7 @@ import {
 } from "../chat/auxiliary-launch-state.js";
 import { AuxiliaryLaunchProviderDialog } from "../chat/AuxiliaryLaunchProviderDialog.js";
 import { SessionInstructionsControl } from "../chat/composer/session-instructions-control.js";
+import { SessionSchedulesControl } from "../chat/composer/session-schedules-control.js";
 import type { SessionInstructionsTarget } from "../../src-shared/session/session-instructions.js";
 import { useAuxiliaryCreation } from "../chat/use-auxiliary-creation.js";
 import { useAuxiliaryLaunchDialogState } from "../chat/use-auxiliary-launch-dialog-state.js";
@@ -516,6 +517,18 @@ export default function AgentSessionWindowApp() {
       auxiliaryWorkspace.selectSession(payload.auxiliarySessionId);
     });
   }, [auxiliaryWorkspace.selectSession, selectedId, withmateApi]);
+  const [scheduleRunJump, setScheduleRunJump] = useState<{
+    column: "main" | "auxiliary";
+    sessionId: string;
+    seq: number;
+    token: number;
+  } | null>(null);
+  const [scheduleRunJumpFeedback, setScheduleRunJumpFeedback] = useState<
+    string | null
+  >(null);
+  const scheduleRunJumpSeqRef = useRef(0);
+  const auxiliaryWidthRatioRef = useRef(auxiliaryWorkspace.widthRatio);
+  auxiliaryWidthRatioRef.current = auxiliaryWorkspace.widthRatio;
   const activeAuxiliarySession =
     auxiliaryWorkspace.target === "auxiliary"
       ? auxiliaryWorkspace.selectedSession
@@ -706,6 +719,93 @@ export default function AgentSessionWindowApp() {
     auxiliaryWorkspace.selectSession,
     auxiliaryWorkspace.widthRatio,
     auxiliaryWorkspace.setWidthRatio,
+  ]);
+  useEffect(() => {
+    /** 表示対象の Session が変わるか閉じられたら、待機中の予約 Turn 照会を失効させる。 */
+    return () => {
+      scheduleRunJumpSeqRef.current += 1;
+    };
+  }, [selectedId]);
+  useEffect(() => {
+    if (!withmateApi?.subscribeOpenScheduleRunConversation || !selectedId) {
+      return;
+    }
+    return withmateApi.subscribeOpenScheduleRunConversation((request) => {
+      const ownerId =
+        request.target.kind === "main"
+          ? request.target.sessionId
+          : request.target.mainSessionId;
+      if (ownerId !== selectedId) {
+        return;
+      }
+      if (!requestCentralSurfaceCloseRef.current()) {
+        return;
+      }
+      // 受理した遷移ごとに Window 内の世代を進め、Turn を指定しない遷移でも前の照会を失効させる。
+      // 結果は購読の寿命ではなくこの世代で照合し、購読を張り替えても最新要求を完了する。
+      const token = ++scheduleRunJumpSeqRef.current;
+      /** この遷移が Window で最後に受理したものか判定する。 */
+      const isLatest = () => scheduleRunJumpSeqRef.current === token;
+      setScheduleRunJumpFeedback(null);
+      setManagedNavigation(null);
+      setManagedView(null);
+      if (request.target.kind === "auxiliary") {
+        auxiliaryWorkspace.selectSession(request.target.sessionId);
+        if (auxiliaryWidthRatioRef.current <= 0) {
+          auxiliaryWorkspace.setWidthRatio(0.5);
+        }
+      } else if (auxiliaryWidthRatioRef.current >= 1) {
+        auxiliaryWorkspace.setWidthRatio(0.5);
+      }
+      if (!request.turnId) {
+        return;
+      }
+      const turnId = request.turnId;
+      void withmateApi
+        .readSessionExecution(ownerId, "get_execution", {
+          target: request.target,
+          turnId,
+        })
+        .then((result) => {
+          if (!isLatest()) {
+            return;
+          }
+          if (!result.ok) {
+            setScheduleRunJumpFeedback(
+              result.message || `Could not locate Turn ${turnId}.`,
+            );
+            return;
+          }
+          const seq = result.assistantMessageSeq ?? result.userMessageSeq;
+          if (seq === null) {
+            setScheduleRunJumpFeedback(
+              `Turn ${turnId} has no saved message to display.`,
+            );
+            return;
+          }
+          setScheduleRunJump({
+            column: request.target.kind === "auxiliary" ? "auxiliary" : "main",
+            sessionId: request.target.sessionId,
+            seq,
+            token,
+          });
+        })
+        .catch((error) => {
+          if (!isLatest()) {
+            return;
+          }
+          setScheduleRunJumpFeedback(
+            error instanceof Error
+              ? error.message
+              : `Could not locate Turn ${turnId}.`,
+          );
+        });
+    });
+  }, [
+    auxiliaryWorkspace.selectSession,
+    auxiliaryWorkspace.setWidthRatio,
+    selectedId,
+    withmateApi,
   ]);
   const handleSidePaneChange = useCallback(
     (sidePane: SessionSidePane) => {
@@ -1056,6 +1156,7 @@ export default function AgentSessionWindowApp() {
       activeAuxiliarySession.messages.length)
     : (selectedSession?.messageCount ?? selectedSession?.messages.length ?? 0);
   const prepareCentralSurfaceOpenRef = useRef<() => boolean>(() => false);
+  const requestCentralSurfaceCloseRef = useRef<() => boolean>(() => true);
   const filesFeatureRef = useRef<SessionFilesFeatureHandle>(null);
   const [filesPaneHost, setFilesPaneHost] = useState<HTMLDivElement | null>(
     null,
@@ -1122,6 +1223,7 @@ export default function AgentSessionWindowApp() {
       isPromptTemplateWorkspaceOpen,
     ],
   );
+  requestCentralSurfaceCloseRef.current = requestCentralSurfaceClose;
   useEffect(() => {
     if (!isConversationHidden || !activeRunSessionId) {
       setPreviewChatActivity((current) =>
@@ -3967,6 +4069,17 @@ export default function AgentSessionWindowApp() {
                       },
                     ]
                   : []),
+                ...(scheduleRunJumpFeedback
+                  ? [
+                      {
+                        id: "schedule-run-jump",
+                        message: scheduleRunJumpFeedback,
+                        dismissLabel: "Dismiss turn navigation error",
+                        /** 予約履歴からの Turn 移動エラー通知を閉じる。 */
+                        onDismiss: () => setScheduleRunJumpFeedback(null),
+                      },
+                    ]
+                  : []),
               ]}
               composerProps={{
                 ...chatWindowProps.composerProps,
@@ -4006,6 +4119,17 @@ export default function AgentSessionWindowApp() {
                           ? selectedSession.taskTitle
                           : activeAuxiliarySession?.title.trim() || "Auxiliary"
                       }
+                    />
+                  ) : null,
+                sessionSchedulesControl:
+                  withmateApi &&
+                  instructionTarget &&
+                  selectedSession.sessionKind !== "character-authoring" ? (
+                    <SessionSchedulesControl
+                      key={`schedules:${JSON.stringify([instructionTarget, !!managedChild])}`}
+                      api={withmateApi}
+                      target={instructionTarget}
+                      disabled={!!managedChild}
                     />
                   ) : null,
                 replyUnavailableReason:
@@ -4054,6 +4178,7 @@ export default function AgentSessionWindowApp() {
               }}
               concurrentChats={concurrentChats}
               conversationAttention={conversationAttention}
+              scheduleRunJump={scheduleRunJump}
               providerQuota={
                 isAuxiliaryTargetUnavailable ? null : (
                   <ProviderQuota

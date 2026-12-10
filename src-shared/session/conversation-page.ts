@@ -18,6 +18,8 @@ export function conversationInputSpeaker(
   if (origin.kind === "gui") return { kind: "user" };
   if (origin.kind === "local-pr-ci")
     return { kind: "app", name: "WithMate CI", iconPath: "" };
+  if (origin.kind === "schedule")
+    return { kind: "app", name: "WithMate Schedule", iconPath: "" };
   const character = origin.actorSnapshot?.character;
   return {
     kind: "agent",

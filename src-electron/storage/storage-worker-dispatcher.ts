@@ -9,6 +9,10 @@ import {
   CoordinationDeletedError,
   CoordinationRejectedError,
 } from "../coordination/coordination-errors.js";
+import {
+  SessionScheduleNotFoundError,
+  SessionScheduleRejectedError,
+} from "../session/session-schedule-errors.js";
 
 /** 要求の識別子と、進捗通知・DB アクセスの順序制御をコマンドに渡す。 */
 export type StorageWorkerHandlerContext = StorageWorkerRequestContext & {
@@ -84,7 +88,9 @@ export function serializeStorageWorkerError(
     code = "QUEUED_INPUT_REJECTED";
   } else if (
     normalized instanceof CoordinationRejectedError ||
-    normalized instanceof CoordinationDeletedError
+    normalized instanceof CoordinationDeletedError ||
+    normalized instanceof SessionScheduleRejectedError ||
+    normalized instanceof SessionScheduleNotFoundError
   ) {
     code = normalized.code;
   } else if (normalized instanceof StorageWorkerCommandNotAllowedError) {

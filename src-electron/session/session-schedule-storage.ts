@@ -1,0 +1,1092 @@
+import type { DatabaseSync } from "node:sqlite";
+import {
+  sessionScheduleRequestSchemas,
+  type SessionSchedule,
+  type SessionScheduleActor,
+  type SessionScheduleInput,
+  type SessionSchedulePage,
+  type SessionScheduleRequest,
+  type SessionScheduleRun,
+  type SessionScheduleRunPage,
+  type SessionScheduleRunStatus,
+  type SessionScheduleState,
+} from "../../src-shared/session/session-schedule.js";
+import {
+  latestDueSessionScheduleOccurrence,
+  nextSessionScheduleOccurrence,
+  type SessionScheduleTrigger,
+} from "../../src-shared/session/session-schedule-trigger.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import type {
+  SessionTurnQueueCapturedInput,
+  SessionTurnQueueReceipt,
+  SessionTurnQueueState,
+} from "../../src-shared/session/session-turn-queue.js";
+import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
+import { openAppDatabase } from "../storage/sqlite-connection.js";
+import { ensureV6Schema } from "../storage/database-schema-v6.js";
+import { readManagedSubagentCaller } from "../auxiliary/managed-subagent-caller.js";
+import { hasWritableAuxiliaryParent } from "../auxiliary/auxiliary-session-storage.js";
+import { assertSessionLifecycleReady } from "./session-lifecycle-operation.js";
+import {
+  isCurrentSessionScheduleInput,
+  pauseSessionScheduleForInvalidInput,
+} from "./session-schedule-schema-v9.js";
+import {
+  SessionScheduleNotFoundError,
+  SessionScheduleRejectedError,
+} from "./session-schedule-errors.js";
+import { SessionTurnQueueStorageV6 } from "./session-turn-queue-storage-v6.js";
+
+/** 保存行の定義JSON。対象・条件・入力・登録主体と、WithMate が止めた理由を持つ。 */
+type Definition = {
+  target: SessionTarget;
+  trigger: SessionScheduleTrigger;
+  input: SessionScheduleInput;
+  registrar: SessionScheduleActor;
+  pauseReason: string | null;
+};
+/** 予約定義の保存行。 */
+type ScheduleRow = {
+  id: string;
+  state: SessionScheduleState;
+  revision: number;
+  evaluated_through: string;
+  next_at: string | null;
+  pending_occurrence_at: string | null;
+  definition_json: string;
+  created_at: string;
+  updated_at: string;
+};
+/** 試行の保存行に、指している受付の状態を加えたもの。 */
+type RunRow = {
+  schedule_id: string;
+  occurrence_at: string;
+  attempt: number;
+  fired_at: string;
+  receipt_id: string | null;
+  confirmed_state: string | null;
+  reason: string | null;
+  retry_at: string | null;
+  receipt_state: SessionTurnQueueState | null;
+  receipt_turn_id: string | null;
+  receipt_reason: string | null;
+};
+
+/** Main が受付前検証へ回す、期限が来た一回分の試行。 */
+export type SessionScheduleDueRun = {
+  scheduleId: string;
+  revision: number;
+  target: SessionTarget;
+  occurrenceAt: string;
+  attempt: number;
+  userMessage: string;
+  attachments?: SessionTurnQueueCapturedInput["attachments"];
+  executionOptions?: SessionScheduleInput["executionOptions"];
+  previousReceiptId?: string;
+};
+
+/** 期限評価で見つかった発火候補と、前回分未完了のため今回スキップして次回へ進めた予約。 */
+export type SessionScheduleDueBatch = {
+  due: SessionScheduleDueRun[];
+  skipped: Array<{ scheduleId: string; target: SessionTarget }>;
+};
+
+/** 発火の保存結果。stale は期限判定後に定義や状態が変わり、この試行を作らなかったことを表す。 */
+export type SessionScheduleFireResult =
+  | { outcome: "accepted"; receipt: SessionTurnQueueReceipt }
+  | { outcome: "rejected"; reason: string }
+  | { outcome: "skipped" | "stale" };
+
+const runColumns = `r.*, q.state AS receipt_state, q.turn_id AS receipt_turn_id, q.reason AS receipt_reason
+  FROM session_schedule_runs_v9 r LEFT JOIN session_turn_queue_v6 q ON q.id = r.receipt_id`;
+// 前回分が受付待ち・実行中・再試行待ち・結果照合待ちなら、重なった回を積み増さない。
+const unfinishedRunSql = `SELECT 1 FROM session_schedule_runs_v9 r
+  LEFT JOIN session_turn_queue_v6 q ON q.id = r.receipt_id
+  WHERE r.schedule_id = ? AND (r.retry_at IS NOT NULL OR q.state IN ('queued','starting','running','interrupted'))
+  LIMIT 1`;
+
+/** 共有 schema で正規化済みのトリガーが同じ種別・同じ値かを判定する。 */
+function isSameTrigger(
+  left: SessionScheduleTrigger,
+  right: SessionScheduleTrigger,
+): boolean {
+  if (left.kind !== right.kind) return false;
+  return left.kind === "once" && right.kind === "once"
+    ? left.at === right.at
+    : left.kind === "cron" &&
+        right.kind === "cron" &&
+        left.expression === right.expression;
+}
+
+/** 保存操作の入力を検証し、不正な入力は未変更の拒否として返す。 */
+function parseRequest<K extends keyof typeof sessionScheduleRequestSchemas>(
+  operation: K,
+  input: unknown,
+): SessionScheduleRequest<K> {
+  const parsed = sessionScheduleRequestSchemas[operation].safeParse(input);
+  if (!parsed.success)
+    throw new SessionScheduleRejectedError(
+      parsed.error.issues.map((issue) => issue.message).join(" "),
+    );
+  return parsed.data as SessionScheduleRequest<K>;
+}
+
+/** 保存済みの受付状態から、試行の表示状態を導く。 */
+function runStatus(row: RunRow): SessionScheduleRunStatus {
+  switch (row.receipt_state) {
+    case null:
+      return "rejected";
+    case "queued":
+      return "queued";
+    case "starting":
+    case "running":
+      return "running";
+    case "interrupted":
+      return "unknown";
+    case "completed":
+    case "canceled":
+      return row.receipt_state;
+    case "failed":
+      if (row.confirmed_state !== "failed") return "interrupted";
+      return row.receipt_turn_id === null ? "rejected" : "failed";
+  }
+}
+
+/** 予約定義と試行を保存し、発火した回を通常キューの受付と同じトランザクションで結ぶ。 */
+export class SessionScheduleStorage {
+  private readonly db: DatabaseSync;
+  private readonly queue: SessionTurnQueueStorageV6;
+
+  /** 予約テーブルを含むスキーマを準備し、受付と同じ接続を使う。 */
+  constructor(dbPath: string) {
+    this.db = openAppDatabase(dbPath);
+    ensureV6Schema(this.db);
+    this.queue = new SessionTurnQueueStorageV6(this.db);
+  }
+
+  /** 予約と受付の保存に使っていた接続を閉じる。 */
+  close(): void {
+    this.db.close();
+  }
+
+  /** 予約を登録する。同じ ID の再送は同じ内容の場合だけ保存済みの予約を返す。 */
+  create(
+    actor: SessionScheduleActor,
+    input: SessionScheduleRequest<"create">,
+    now: string,
+  ): SessionSchedule {
+    const request = parseRequest("create", input);
+    return this.mutate(actor, () => {
+      this.assertActorTarget(actor, request.target);
+      const definition: Definition = {
+        target: request.target,
+        trigger: request.trigger,
+        input: request.input,
+        registrar: actor,
+        pauseReason: null,
+      };
+      const existing = this.row(request.id);
+      if (existing) {
+        // 他の個体の予約と自分の別内容の再送を同じ拒否にし、保存済みの定義や所有者を示さない。
+        const saved = JSON.parse(existing.definition_json) as Definition;
+        if (
+          JSON.stringify({ ...saved, pauseReason: null }) !==
+          JSON.stringify(definition)
+        )
+          throw new SessionScheduleRejectedError(
+            "The schedule ID cannot be used for this request.",
+          );
+        return this.project(existing);
+      }
+      this.assertCurrentTarget(request.target);
+      if (
+        request.trigger.kind === "once" &&
+        Date.parse(request.trigger.at) <= Date.parse(now)
+      )
+        throw new SessionScheduleRejectedError(
+          "A one-time schedule must be in the future.",
+        );
+      const { target } = request;
+      this.db
+        .prepare(
+          `INSERT INTO session_schedules_v9
+          (id, session_id, auxiliary_session_id, incarnation_id, main_incarnation_id, state, revision, evaluated_through, next_at, definition_json, created_at, updated_at)
+          VALUES (?, ?, ?, ?, ?, 'active', 1, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          request.id,
+          ...this.targetColumns(target),
+          now,
+          this.next(request.trigger, now),
+          JSON.stringify(definition),
+          now,
+          now,
+        );
+      return this.project(this.required(request.id));
+    });
+  }
+
+  /** 条件または入力を今後の分へ適用する。受付済みの回と実行中の Turn は変更しない。 */
+  update(
+    actor: SessionScheduleActor,
+    input: SessionScheduleRequest<"update">,
+    now: string,
+  ): SessionSchedule {
+    const request = parseRequest("update", input);
+    return this.change(actor, request, now, (row, definition) => {
+      if (row.state === "canceled")
+        throw new SessionScheduleRejectedError(
+          "A canceled schedule cannot be updated.",
+        );
+      const trigger = request.trigger ?? definition.trigger;
+      const triggerChanged = !isSameTrigger(trigger, definition.trigger);
+      if (
+        trigger.kind === "once" &&
+        triggerChanged &&
+        Date.parse(trigger.at) <= Date.parse(now)
+      )
+        throw new SessionScheduleRejectedError(
+          "A one-time schedule must be in the future.",
+        );
+      if (trigger.kind === "once" && row.state === "paused")
+        throw new SessionScheduleRejectedError(
+          "A one-time schedule cannot remain paused.",
+        );
+      return {
+        state: row.state,
+        definition: {
+          ...definition,
+          trigger,
+          input: request.input ?? definition.input,
+        },
+        evaluatedThrough: triggerChanged ? now : row.evaluated_through,
+        nextAt: triggerChanged
+          ? row.state === "active"
+            ? this.next(trigger, now)
+            : null
+          : row.next_at,
+        pendingOccurrenceAt: triggerChanged ? null : row.pending_occurrence_at,
+      };
+    });
+  }
+
+  /** Cron の今後の発火と、まだ受け付けていない自動再試行を止める。 */
+  pause(
+    actor: SessionScheduleActor,
+    input: SessionScheduleRequest<"pause">,
+    now: string,
+  ): SessionSchedule {
+    const request = parseRequest("pause", input);
+    return this.change(actor, request, now, (row, definition) => {
+      if (definition.trigger.kind !== "cron")
+        throw new SessionScheduleRejectedError(
+          "Only a Cron schedule can be paused.",
+        );
+      if (row.state !== "active")
+        throw new SessionScheduleRejectedError(
+          "Only an active schedule can be paused.",
+        );
+      this.clearRetries(row.id);
+      return {
+        state: "paused",
+        definition: { ...definition, pauseReason: null },
+        evaluatedThrough: row.evaluated_through,
+        nextAt: null,
+        pendingOccurrenceAt: null,
+      };
+    });
+  }
+
+  /** 一時停止中の分は回収せず、再開時点より後の回から実行する。 */
+  resume(
+    actor: SessionScheduleActor,
+    input: SessionScheduleRequest<"resume">,
+    now: string,
+  ): SessionSchedule {
+    const request = parseRequest("resume", input);
+    return this.change(actor, request, now, (row, definition) => {
+      if (row.state !== "paused")
+        throw new SessionScheduleRejectedError(
+          "Only a paused schedule can be resumed.",
+        );
+      return {
+        state: "active",
+        definition: { ...definition, pauseReason: null },
+        evaluatedThrough: now,
+        nextAt: this.next(definition.trigger, now),
+        pendingOccurrenceAt: null,
+      };
+    });
+  }
+
+  /** 今後の発火とまだ受け付けていない自動再試行を止める。受付済みの回は通常の操作で扱う。 */
+  cancel(
+    actor: SessionScheduleActor,
+    input: SessionScheduleRequest<"cancel">,
+    now: string,
+  ): SessionSchedule {
+    const request = parseRequest("cancel", input);
+    return this.change(actor, request, now, (row, definition) => {
+      if (row.state === "canceled")
+        throw new SessionScheduleRejectedError(
+          "The schedule is already canceled.",
+        );
+      this.clearRetries(row.id);
+      return {
+        state: "canceled",
+        definition,
+        evaluatedThrough: row.evaluated_through,
+        nextAt: null,
+        pendingOccurrenceAt: null,
+      };
+    });
+  }
+
+  /** 予約を一件読む。Agent は自分の個体の予約だけを読める。 */
+  get(
+    actor: SessionScheduleActor,
+    input: SessionScheduleRequest<"get">,
+  ): SessionSchedule {
+    const request = parseRequest("get", input);
+    return this.transaction(() => {
+      this.assertActor(actor);
+      const row = this.ownSchedule(actor, request.id);
+      return this.project(row);
+    });
+  }
+
+  /** 予約を次回予定順に並べる。Agent は自分の個体だけ、GUI は対象を省略すると全体を読む。 */
+  list(
+    actor: SessionScheduleActor,
+    input: SessionScheduleRequest<"list">,
+  ): SessionSchedulePage {
+    const request = parseRequest("list", input);
+    return this.transaction(() => {
+      this.assertActor(actor);
+      if (request.target) this.assertActorTarget(actor, request.target);
+      const target =
+        actor.kind === "user" ? request.target : this.actorTarget(actor);
+      const clauses: string[] = [];
+      const args: Array<string | null> = [];
+      if (target) {
+        clauses.push(
+          "session_id = ? AND auxiliary_session_id IS ? AND incarnation_id = ? AND main_incarnation_id = ?",
+        );
+        args.push(...this.targetColumns(target));
+      }
+      if (request.state) {
+        clauses.push("state = ?");
+        args.push(request.state);
+      }
+      const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+      const offset = request.offset ?? 0;
+      const limit = request.limit ?? 50;
+      const total = (
+        this.db
+          .prepare(`SELECT count(*) AS n FROM session_schedules_v9 ${where}`)
+          .get(...args) as { n: number }
+      ).n;
+      const rows = this.db
+        .prepare(
+          `SELECT s.* FROM session_schedules_v9 s ${where}
+          ORDER BY
+            CASE
+              WHEN s.state = 'active' THEN COALESCE(
+                (SELECT MIN(r.retry_at) FROM session_schedule_runs_v9 r
+                 WHERE r.schedule_id = s.id AND r.retry_at IS NOT NULL),
+                s.next_at
+              )
+              ELSE NULL
+            END IS NULL,
+            CASE
+              WHEN s.state = 'active' THEN COALESCE(
+                (SELECT MIN(r.retry_at) FROM session_schedule_runs_v9 r
+                 WHERE r.schedule_id = s.id AND r.retry_at IS NOT NULL),
+                s.next_at
+              )
+              ELSE NULL
+            END,
+            s.created_at,
+            s.id
+          LIMIT ? OFFSET ?`,
+        )
+        .all(...args, limit, offset) as ScheduleRow[];
+      return {
+        items: rows.map((row) => this.project(row)),
+        total,
+        nextOffset: offset + rows.length < total ? offset + rows.length : null,
+      };
+    });
+  }
+
+  /** 予約の試行を新しい順に返す。 */
+  listRuns(
+    actor: SessionScheduleActor,
+    input: SessionScheduleRequest<"list_runs">,
+  ): SessionScheduleRunPage {
+    const request = parseRequest("list_runs", input);
+    return this.transaction(() => {
+      this.assertActor(actor);
+      const row = this.ownSchedule(actor, request.id);
+      const offset = request.offset ?? 0;
+      const limit = request.limit ?? 50;
+      const total = (
+        this.db
+          .prepare(
+            "SELECT count(*) AS n FROM session_schedule_runs_v9 WHERE schedule_id = ?",
+          )
+          .get(request.id) as { n: number }
+      ).n;
+      const runs = this.db
+        .prepare(
+          `SELECT ${runColumns} WHERE r.schedule_id = ?
+          ORDER BY r.occurrence_at DESC, r.attempt DESC LIMIT ? OFFSET ?`,
+        )
+        .all(request.id, limit, offset) as RunRow[];
+      return {
+        items: runs.map((run) => this.projectRun(run)),
+        total,
+        nextOffset: offset + runs.length < total ? offset + runs.length : null,
+      };
+    });
+  }
+
+  /** 次に予約を評価すべき時刻。after を指定した場合は、その時刻より後の発火予定と再試行予定の早い方を返す。 */
+  nextWakeAt(after?: string): string | null {
+    const boundary = after ?? null;
+    const row = this.db
+      .prepare(
+        `SELECT min(at) AS at FROM (
+          SELECT next_at AS at FROM session_schedules_v9
+          WHERE state = 'active' AND next_at IS NOT NULL AND (? IS NULL OR next_at > ?)
+          UNION ALL
+          SELECT r.retry_at FROM session_schedule_runs_v9 r JOIN session_schedules_v9 s ON s.id = r.schedule_id
+          WHERE r.retry_at IS NOT NULL AND s.state = 'active' AND (? IS NULL OR r.retry_at > ?))`,
+      )
+      .get(boundary, boundary, boundary, boundary) as { at: string | null };
+    return row.at;
+  }
+
+  /** 起動・復帰時に、アプリ停止や休止中に未評価だった Cron の最新1回を保存し、前回分確定後に1回だけ回収できるようにする。 */
+  captureMissed(now: string): void {
+    this.transaction(() => {
+      this.captureMissedInTransaction(now);
+    });
+  }
+
+  /** 期限が来た回と再試行を返す。未受付のまま残っている回は同じ時刻を保ち、未選択なら最新の1回を選んで固定する。 */
+  listDue(now: string, recover = false): SessionScheduleDueBatch {
+    return this.transaction(() => {
+      if (recover) this.captureMissedInTransaction(now);
+      const due: SessionScheduleDueRun[] = [];
+      const skipped: SessionScheduleDueBatch["skipped"] = [];
+      const schedules = this.db
+        .prepare(
+          `SELECT * FROM session_schedules_v9
+          WHERE state = 'active' AND (pending_occurrence_at IS NOT NULL OR (next_at IS NOT NULL AND next_at <= ?))
+          ORDER BY COALESCE(pending_occurrence_at, next_at), id`,
+        )
+        .all(now) as ScheduleRow[];
+      for (const row of schedules) {
+        const definition = this.definition(row);
+        if (this.hasUnfinishedRun(row.id)) {
+          if (row.next_at !== null && row.next_at <= now) {
+            const overlapped = this.latestDue(row, definition, now);
+            this.db
+              .prepare(
+                "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ? WHERE id = ?",
+              )
+              .run(now, this.next(definition.trigger, now), row.id);
+            if (overlapped)
+              skipped.push({ scheduleId: row.id, target: definition.target });
+          }
+          continue;
+        }
+        const occurrence =
+          row.pending_occurrence_at ?? this.latestDue(row, definition, now);
+        if (!occurrence) {
+          this.advance(row.id, definition.trigger, now);
+          continue;
+        }
+        if (row.pending_occurrence_at === null) {
+          this.db
+            .prepare(
+              "UPDATE session_schedules_v9 SET pending_occurrence_at = ? WHERE id = ?",
+            )
+            .run(occurrence, row.id);
+        }
+        due.push({
+          scheduleId: row.id,
+          revision: row.revision,
+          target: definition.target,
+          occurrenceAt: occurrence,
+          attempt: 1,
+          userMessage: definition.input.userMessage,
+          ...(definition.input.executionOptions
+            ? { executionOptions: definition.input.executionOptions }
+            : {}),
+        });
+      }
+      const retries = this.db
+        .prepare(
+          `SELECT r.schedule_id, r.occurrence_at, r.attempt, r.receipt_id, s.revision, s.definition_json,
+            json_extract(COALESCE(q.dispatched_json, q.captured_json), '$.request.userMessage') AS user_message,
+            json_extract(COALESCE(q.dispatched_json, q.captured_json), '$.attachments') AS attachments_json,
+            json_extract(q.accepted_json, '$.origin.requestedExecutionOptions') AS requested
+          FROM session_schedule_runs_v9 r
+          JOIN session_schedules_v9 s ON s.id = r.schedule_id
+          JOIN session_turn_queue_v6 q ON q.id = r.receipt_id
+          WHERE r.retry_at IS NOT NULL AND r.retry_at <= ? AND s.state = 'active'
+          ORDER BY r.retry_at, r.schedule_id`,
+        )
+        .all(now) as Array<{
+        schedule_id: string;
+        occurrence_at: string;
+        attempt: number;
+        receipt_id: string;
+        revision: number;
+        definition_json: string;
+        user_message: string;
+        attachments_json: string | null;
+        requested: string | null;
+      }>;
+      for (const retry of retries) {
+        const executionOptions = retry.requested
+          ? (JSON.parse(
+              retry.requested,
+            ) as SessionScheduleInput["executionOptions"])
+          : undefined;
+        const attachments = retry.attachments_json
+          ? (JSON.parse(
+              retry.attachments_json,
+            ) as SessionTurnQueueCapturedInput["attachments"])
+          : [];
+        due.push({
+          scheduleId: retry.schedule_id,
+          revision: retry.revision,
+          target: (JSON.parse(retry.definition_json) as Definition).target,
+          occurrenceAt: retry.occurrence_at,
+          attempt: retry.attempt + 1,
+          userMessage: retry.user_message,
+          attachments,
+          ...(executionOptions && Object.keys(executionOptions).length
+            ? { executionOptions }
+            : {}),
+          previousReceiptId: retry.receipt_id,
+        });
+      }
+      return { due, skipped };
+    });
+  }
+
+  /** 保存結果が不明な発火の後で、指定した試行の受付が既に保存されているか照合する。 */
+  findRunReceipt(
+    scheduleId: string,
+    occurrenceAt: string,
+    attempt: number,
+  ): SessionTurnQueueReceipt | null {
+    return this.transaction(() => {
+      const row = this.db
+        .prepare(
+          `SELECT r.receipt_id, s.definition_json FROM session_schedule_runs_v9 r
+          JOIN session_schedules_v9 s ON s.id = r.schedule_id
+          WHERE r.schedule_id = ? AND r.occurrence_at = ? AND r.attempt = ?`,
+        )
+        .get(scheduleId, occurrenceAt, attempt) as
+        { receipt_id: string | null; definition_json: string } | undefined;
+      if (!row?.receipt_id) return null;
+      const target = (JSON.parse(row.definition_json) as Definition).target;
+      return this.queue.getReceiptById(target, row.receipt_id);
+    });
+  }
+
+  /** 検証済みの入力で一回分の試行と通常キューの受付を同時に保存する。同じ試行の再送は元の受付を返す。 */
+  fire(
+    run: SessionScheduleDueRun,
+    captured: SessionTurnQueueCapturedInput,
+    now: string,
+  ): SessionScheduleFireResult {
+    let result: SessionScheduleFireResult;
+    try {
+      result = this.transaction(() => {
+        const existing = this.db
+          .prepare(
+            "SELECT receipt_id FROM session_schedule_runs_v9 WHERE schedule_id = ? AND occurrence_at = ? AND attempt = ?",
+          )
+          .get(run.scheduleId, run.occurrenceAt, run.attempt) as
+          { receipt_id: string | null } | undefined;
+        if (existing)
+          return existing.receipt_id
+            ? {
+                outcome: "accepted" as const,
+                receipt: this.queue.getReceiptById(
+                  run.target,
+                  existing.receipt_id,
+                )!,
+              }
+            : { outcome: "stale" as const };
+        const row = this.claimable(run, now);
+        if (!row) return { outcome: "stale" as const };
+        const definition = this.definition(row);
+        this.assertCurrentTarget(definition.target);
+        if (run.attempt === 1 && this.hasUnfinishedRun(run.scheduleId)) {
+          this.advance(run.scheduleId, definition.trigger, now);
+          return { outcome: "skipped" as const };
+        }
+        const origin = captured.origin;
+        const attachmentsMatch =
+          run.attachments === undefined ||
+          (captured.attachments.length === run.attachments.length &&
+            captured.attachments.every(
+              (item, index) =>
+                item.absolutePath === run.attachments![index]?.absolutePath &&
+                item.kind === run.attachments![index]?.kind,
+            ));
+        if (
+          origin?.kind !== "schedule" ||
+          origin.targetSessionId !== run.target.sessionId ||
+          origin.targetIncarnationId !== run.target.incarnationId ||
+          captured.request.userMessage !== run.userMessage.trim() ||
+          !attachmentsMatch
+        )
+          throw new Error("The scheduled delivery input does not match.");
+        const receipt = this.queue.enqueueScheduledRun(run.target, {
+          ...captured,
+          origin: {
+            ...origin,
+            schedule: {
+              id: run.scheduleId,
+              occurrenceAt: run.occurrenceAt,
+              attempt: run.attempt,
+              registrar: definition.registrar,
+              ...(run.previousReceiptId
+                ? { previousReceiptId: run.previousReceiptId }
+                : {}),
+            },
+          },
+        });
+        this.insertRun(run, now, receipt.id, null);
+        this.settleTrigger(run, definition, now);
+        return { outcome: "accepted" as const, receipt };
+      });
+    } catch (error) {
+      // 保存済みの個体が置き換わった試行は、未受付のまま同じ入力を繰り返さないよう止める。
+      if (!(error instanceof SessionScheduleRejectedError)) throw error;
+      return this.reject(run, error.message, now);
+    }
+    return result;
+  }
+
+  /** 受付前検証で拒否された試行を記録し、拒否した入力を現行定義も送る場合だけ Cron を理由付きで止める。 */
+  reject(
+    run: SessionScheduleDueRun,
+    reason: string,
+    now: string,
+  ): SessionScheduleFireResult {
+    return this.transaction(() => {
+      const row = this.claimable(run, now);
+      if (
+        !row ||
+        this.db
+          .prepare(
+            "SELECT 1 FROM session_schedule_runs_v9 WHERE schedule_id = ? AND occurrence_at = ? AND attempt = ?",
+          )
+          .get(run.scheduleId, run.occurrenceAt, run.attempt)
+      )
+        return { outcome: "stale" as const };
+      this.insertRun(run, now, null, reason);
+      const definition = this.definition(row);
+      this.settleTrigger(run, definition, now);
+      if (
+        isCurrentSessionScheduleInput(
+          definition.input,
+          run.userMessage,
+          run.executionOptions,
+        )
+      )
+        pauseSessionScheduleForInvalidInput(
+          this.db,
+          run.scheduleId,
+          reason,
+          now,
+        );
+      return { outcome: "rejected" as const, reason };
+    });
+  }
+
+  /** 期限判定時と同じ版・状態で、まだその試行を作れる予約を返す。 */
+  private claimable(
+    run: SessionScheduleDueRun,
+    now: string,
+  ): ScheduleRow | null {
+    const row = this.row(run.scheduleId);
+    if (!row || row.revision !== run.revision || row.state !== "active")
+      return null;
+    if (run.attempt === 1) {
+      return row.pending_occurrence_at === run.occurrenceAt ? row : null;
+    }
+    const previous = this.db
+      .prepare(
+        `SELECT 1 FROM session_schedule_runs_v9 WHERE schedule_id = ? AND occurrence_at = ? AND attempt = ?
+        AND receipt_id = ? AND retry_at IS NOT NULL AND retry_at <= ?`,
+      )
+      .get(
+        run.scheduleId,
+        run.occurrenceAt,
+        run.attempt - 1,
+        run.previousReceiptId ?? null,
+        now,
+      );
+    return previous ? row : null;
+  }
+
+  /** 試行を保存する。受付を作らなかった試行は理由だけを持つ。 */
+  private insertRun(
+    run: SessionScheduleDueRun,
+    now: string,
+    receiptId: string | null,
+    reason: string | null,
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO session_schedule_runs_v9 (schedule_id, occurrence_at, attempt, fired_at, receipt_id, reason)
+        VALUES (?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        run.scheduleId,
+        run.occurrenceAt,
+        run.attempt,
+        now,
+        receiptId,
+        reason,
+      );
+  }
+
+  /** 初回は評価済みの時刻を進め、再試行は元の試行の待機を解く。 */
+  private settleTrigger(
+    run: SessionScheduleDueRun,
+    definition: Definition,
+    now: string,
+  ): void {
+    if (run.attempt === 1) {
+      this.advance(run.scheduleId, definition.trigger, now);
+      return;
+    }
+    this.db
+      .prepare(
+        "UPDATE session_schedule_runs_v9 SET retry_at = NULL WHERE schedule_id = ? AND occurrence_at = ? AND attempt = ?",
+      )
+      .run(run.scheduleId, run.occurrenceAt, run.attempt - 1);
+  }
+
+  /** 指定時刻までを評価済みとし、未受付の選択を解除して次回予定を元の周期で求め直す。 */
+  private advance(
+    id: string,
+    trigger: SessionScheduleTrigger,
+    now: string,
+  ): void {
+    this.db
+      .prepare(
+        "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ?, pending_occurrence_at = NULL WHERE id = ?",
+      )
+      .run(now, this.next(trigger, now), id);
+  }
+
+  /** 停止・休止中に期限を過ぎた Cron の最新1回を保存し、次回予定だけ現在時刻の後へ進める。 */
+  private captureMissedInTransaction(now: string): void {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM session_schedules_v9
+        WHERE state = 'active' AND next_at IS NOT NULL AND next_at <= ?`,
+      )
+      .all(now) as ScheduleRow[];
+    for (const row of rows) {
+      const definition = this.definition(row);
+      if (definition.trigger.kind !== "cron") continue;
+      // 前回分が完了していて一時障害で未受付の回を保持中なら、その回を別の時刻へすり替えない。
+      if (row.pending_occurrence_at !== null && !this.hasUnfinishedRun(row.id))
+        continue;
+      const occurrence = this.latestDue(row, definition, now);
+      if (!occurrence) {
+        this.advance(row.id, definition.trigger, now);
+        continue;
+      }
+      this.db
+        .prepare(
+          "UPDATE session_schedules_v9 SET pending_occurrence_at = ?, evaluated_through = ?, next_at = ? WHERE id = ?",
+        )
+        .run(occurrence, now, this.next(definition.trigger, now), row.id);
+    }
+  }
+
+  /** 定義の変更を保存する。版が指定された場合だけ楽観ロックを照合する。 */
+  private change(
+    actor: SessionScheduleActor,
+    request: { id: string; expectedRevision?: number },
+    now: string,
+    apply: (
+      row: ScheduleRow,
+      definition: Definition,
+    ) => {
+      state: SessionScheduleState;
+      definition: Definition;
+      evaluatedThrough: string;
+      nextAt: string | null;
+      pendingOccurrenceAt: string | null;
+    },
+  ): SessionSchedule {
+    return this.mutate(actor, () => {
+      const row = this.ownSchedule(actor, request.id);
+      const definition = this.definition(row);
+      if (
+        request.expectedRevision !== undefined &&
+        row.revision !== request.expectedRevision
+      )
+        throw new SessionScheduleRejectedError("Schedule revision conflict.");
+      const next = apply(row, definition);
+      this.db
+        .prepare(
+          `UPDATE session_schedules_v9 SET state = ?, revision = revision + 1, evaluated_through = ?, next_at = ?,
+            pending_occurrence_at = ?, definition_json = ?, updated_at = ? WHERE id = ?`,
+        )
+        .run(
+          next.state,
+          next.evaluatedThrough,
+          next.nextAt,
+          next.pendingOccurrenceAt,
+          JSON.stringify(next.definition),
+          now,
+          row.id,
+        );
+      return this.project(this.required(row.id));
+    });
+  }
+
+  /** 未受付の自動再試行を止める。 */
+  private clearRetries(id: string): void {
+    this.db
+      .prepare(
+        "UPDATE session_schedule_runs_v9 SET retry_at = NULL WHERE schedule_id = ? AND retry_at IS NOT NULL",
+      )
+      .run(id);
+  }
+
+  /** Agent の操作は実行中 Turn の権限が有効な間だけ、保存済みの個体と Turn を照合して書き込む。 */
+  private mutate<T>(actor: SessionScheduleActor, run: () => T): T {
+    return this.transaction(() => {
+      this.assertActor(actor);
+      const result = run();
+      if (actor.kind !== "user") assertRuntimeTurnAdmission();
+      return result;
+    });
+  }
+
+  /** Agent は権限が有効な間だけ、認証された個体が現在もそのままで、操作した Turn がその個体に属する場合だけ操作できる。 */
+  private assertActor(actor: SessionScheduleActor): void {
+    if (actor.kind === "user") return;
+    assertRuntimeTurnAdmission();
+    this.assertCurrentTarget(this.actorTarget(actor));
+    if (
+      !this.db
+        .prepare(
+          `SELECT 1 FROM session_turns_v6 WHERE id = ? AND ${actor.kind === "main" ? "session_id = ? AND auxiliary_session_id IS NULL" : "auxiliary_session_id = ? AND session_id IS NULL"}`,
+        )
+        .get(Number(actor.turnId), actor.sessionId)
+    )
+      throw new SessionScheduleRejectedError(
+        "The schedule actor Turn does not belong to this Session.",
+      );
+  }
+
+  /** Agent が扱えない個体の予約は、存在しない予約と同じ結果にする。 */
+  private ownSchedule(actor: SessionScheduleActor, id: string): ScheduleRow {
+    const row = this.required(id);
+    if (
+      actor.kind !== "user" &&
+      JSON.stringify(this.targetColumns(this.actorTarget(actor))) !==
+        JSON.stringify(this.targetColumns(this.definition(row).target))
+    )
+      throw new SessionScheduleNotFoundError();
+    return row;
+  }
+
+  /** Agent の操作対象を、所属 Main の個体まで含めて呼出元と一致する予約だけに限る。 */
+  private assertActorTarget(
+    actor: SessionScheduleActor,
+    target: SessionTarget,
+  ): void {
+    if (actor.kind === "user") return;
+    const self = this.actorTarget(actor);
+    if (
+      JSON.stringify(this.targetColumns(self)) !==
+      JSON.stringify(this.targetColumns(target))
+    )
+      throw new SessionScheduleRejectedError(
+        "An Agent can manage only its own schedules.",
+      );
+  }
+
+  /** Agent の呼出元を、認証時の個体のまま宛先の形にする。現在の親から補わない。 */
+  private actorTarget(
+    actor: Exclude<SessionScheduleActor, { kind: "user" }>,
+  ): SessionTarget {
+    const { turnId: _turnId, ...target } = actor;
+    return target;
+  }
+
+  /** 保存列と同じ順の、所属 Main の個体まで含む宛先の識別子。 */
+  private targetColumns(
+    target: SessionTarget,
+  ): [string, string | null, string, string] {
+    return target.kind === "main"
+      ? [target.sessionId, null, target.incarnationId, target.incarnationId]
+      : [
+          target.mainSessionId,
+          target.sessionId,
+          target.incarnationId,
+          target.mainIncarnationId,
+        ];
+  }
+
+  /** 宛先が、所属 Main の個体と通常 Session の条件まで含めて現在の保存状態と一致することを確かめる。 */
+  private assertCurrentTarget(target: SessionTarget): void {
+    const [mainId, auxiliaryId, incarnationId, mainIncarnationId] =
+      this.targetColumns(target);
+    const current = this.db
+      .prepare(
+        auxiliaryId === null
+          ? "SELECT session_kind AS sessionKind FROM sessions_v6 WHERE id = ? AND incarnation_id = ?"
+          : `SELECT s.session_kind AS sessionKind FROM auxiliary_sessions a JOIN sessions_v6 s ON s.id = a.parent_session_id
+            WHERE a.id = ? AND a.created_at = ? AND s.id = ? AND s.incarnation_id = ?`,
+      )
+      .get(
+        ...(auxiliaryId === null
+          ? [mainId, incarnationId]
+          : [auxiliaryId, incarnationId, mainId, mainIncarnationId]),
+      ) as { sessionKind: string } | undefined;
+    if (!current)
+      throw new SessionScheduleRejectedError(
+        "The schedule target Session was replaced or deleted.",
+      );
+    if (current.sessionKind !== "default")
+      throw new SessionScheduleRejectedError(
+        "Only standard Main or Auxiliary sessions can be scheduled.",
+      );
+    if (auxiliaryId !== null && readManagedSubagentCaller(this.db, auxiliaryId))
+      throw new SessionScheduleRejectedError(
+        "A managed Subagent cannot be scheduled.",
+      );
+    if (!hasWritableAuxiliaryParent(this.db, mainId))
+      throw new SessionScheduleRejectedError(
+        "Read-only sessions cannot be scheduled.",
+      );
+    try {
+      assertSessionLifecycleReady(this.db, mainId);
+    } catch (error) {
+      throw new SessionScheduleRejectedError(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  }
+
+  /** 評価済みの時刻より後で、現在までに来た最新の回。 */
+  private latestDue(
+    row: ScheduleRow,
+    definition: Definition,
+    now: string,
+  ): string | null {
+    return (
+      latestDueSessionScheduleOccurrence(
+        definition.trigger,
+        new Date(row.evaluated_through),
+        new Date(now),
+      )?.toISOString() ?? null
+    );
+  }
+
+  /** 指定時刻より後の次回予定。 */
+  private next(trigger: SessionScheduleTrigger, after: string): string | null {
+    return (
+      nextSessionScheduleOccurrence(trigger, new Date(after))?.toISOString() ??
+      null
+    );
+  }
+
+  /** 前回分が終わっていない予約かを確かめる。 */
+  private hasUnfinishedRun(id: string): boolean {
+    return Boolean(this.db.prepare(unfinishedRunSql).get(id));
+  }
+
+  /** 保存行の定義JSONを読む。 */
+  private definition(row: ScheduleRow): Definition {
+    return JSON.parse(row.definition_json) as Definition;
+  }
+
+  /** 予約の保存行を読む。 */
+  private row(id: string): ScheduleRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM session_schedules_v9 WHERE id = ?")
+      .get(id) as ScheduleRow | undefined;
+  }
+
+  /** 予約の保存行を読み、なければ不存在エラーにする。 */
+  private required(id: string): ScheduleRow {
+    const row = this.row(id);
+    if (!row) throw new SessionScheduleNotFoundError();
+    return row;
+  }
+
+  /** 保存行を公開用の予約に変換し、直近の試行を添える。 */
+  private project(row: ScheduleRow): SessionSchedule {
+    const definition = this.definition(row);
+    const latest = this.db
+      .prepare(
+        `SELECT ${runColumns} WHERE r.schedule_id = ? ORDER BY r.occurrence_at DESC, r.attempt DESC LIMIT 1`,
+      )
+      .get(row.id) as RunRow | undefined;
+    return {
+      id: row.id,
+      target: definition.target,
+      trigger: definition.trigger,
+      input: definition.input,
+      registrar: definition.registrar,
+      state: row.state,
+      pauseReason: definition.pauseReason,
+      revision: row.revision,
+      nextAt: row.next_at,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+      latestRun: latest ? this.projectRun(latest) : null,
+    };
+  }
+
+  /** 試行の保存行と受付状態を公開用の試行に変換する。 */
+  private projectRun(run: RunRow): SessionScheduleRun {
+    return {
+      scheduleId: run.schedule_id,
+      occurrenceAt: run.occurrence_at,
+      attempt: run.attempt,
+      firedAt: run.fired_at,
+      receiptId: run.receipt_id,
+      receiptState: run.receipt_state,
+      turnId: run.receipt_turn_id,
+      status: runStatus(run),
+      reason: run.reason ?? run.receipt_reason,
+      retryAt: run.retry_at,
+    };
+  }
+
+  /** 予約と受付の変更を一つのトランザクションで確定する。 */
+  private transaction<T>(run: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = run();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+}

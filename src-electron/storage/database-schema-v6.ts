@@ -9,6 +9,7 @@ import {
 import { CREATE_V7_COORDINATION_RECORDS_SQL } from "../coordination/coordination-schema-v7.js";
 import { CREATE_LOCAL_PR_SCHEMA_SQL } from "../local-pr/local-pr-schema.js";
 import { CREATE_MANAGED_SUBAGENT_CALLERS_SQL } from "../auxiliary/managed-subagent-caller.js";
+import { CREATE_SESSION_SCHEDULE_SCHEMA_SQL } from "../session/session-schedule-schema-v9.js";
 import { CREATE_PROVIDER_QUOTA_HISTORY_SCHEMA_SQL } from "../provider-usage/provider-quota-history-schema.js";
 
 /** 通常起動で使用するV6 DBのファイル名。 */
@@ -896,6 +897,7 @@ export const CREATE_V6_SCHEMA_SQL = [
   CREATE_V6_SESSION_TURNS_TABLE_SQL,
   CREATE_MANAGED_SUBAGENT_CALLERS_SQL,
   CREATE_V6_SESSION_TURN_QUEUE_TABLE_SQL,
+  CREATE_SESSION_SCHEDULE_SCHEMA_SQL,
   `PRAGMA user_version = ${APP_DATABASE_V6_SCHEMA_VERSION};`,
 ] as const;
 

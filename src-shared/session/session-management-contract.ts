@@ -38,6 +38,12 @@ import {
   sessionLiveRequestSuccess,
   SESSION_LIVE_REQUEST_DESCRIPTIONS,
 } from "./session-live-request-contract.js";
+import {
+  SESSION_SCHEDULE_AGENT_DESCRIPTIONS,
+  SESSION_SCHEDULE_AGENT_READS,
+  sessionScheduleAgentRequestSchemas,
+  sessionScheduleAgentSuccessSchemas,
+} from "./session-schedule-agent-operations.js";
 export { sessionTargetSchema, type SessionTarget } from "./session-target.js";
 
 const id = z.string().trim().min(1).max(256);
@@ -88,6 +94,7 @@ const childPermissions = z.refine<
 );
 /** Session 管理ランタイムと公開ツールで共用する操作別の入力スキーマ。履歴・相談・運用方針・ローカル PR の操作も含む。 */
 export const sessionOperationRequestSchemas = {
+  ...sessionScheduleAgentRequestSchemas,
   ...localPrAgentInput,
   ...executionOperationRequestSchemas,
   ...sessionCoordinationRequestSchemas,
@@ -300,6 +307,7 @@ const subagentSchema = z.object({
 });
 /** 管理操作の成功データを検証するスキーマ。子の作成、設定変更、送信などの操作固有の結果を保持する。 */
 export const sessionOperationSuccessSchemas = {
+  ...sessionScheduleAgentSuccessSchemas,
   ...localPrAgentSuccessSchemas,
   ...executionOperationResultSchemas,
   ...sessionCoordinationSuccessSchemas,
@@ -497,6 +505,14 @@ export const sessionOperationSuccessSchemas = {
     })
     .strict(),
 } as const;
+/** 公開引数の JSON Schema は、変換後の値ではなく呼出側が送る入力を表す。 */
+export function sessionOperationInputJsonSchema(operation: SessionOperation) {
+  return z.toJSONSchema(sessionOperationRequestSchemas[operation], {
+    io: "input",
+    unrepresentable: "any",
+  });
+}
+
 /** MCP ではルートがオブジェクトでなければならない。成功時とエラー時の構造化コンテンツはいずれも公開結果となる。 */
 export function sessionOperationOutputSchema(operation: SessionOperation) {
   return z
@@ -543,6 +559,7 @@ export const SESSION_TOOL_OPERATIONS = Object.fromEntries(
 );
 /** 状態を変更しない管理操作の一覧。MCP の読取ヒントと応答未確認時の副作用判定で共用する。 */
 export const SESSION_READ_OPERATIONS: readonly SessionOperation[] = [
+  ...SESSION_SCHEDULE_AGENT_READS,
   ...LOCAL_PR_AGENT_READS,
   ...SESSION_OPERATING_POLICY_READS,
   "self",
@@ -567,6 +584,7 @@ export const SESSION_ENQUEUE_PERMISSION_HELP =
 /** Session MCP に表示する操作別の説明。対象の指定方法、受理と完了の違い、応答不明時の回復手順などを示す。 */
 export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
   {
+    ...SESSION_SCHEDULE_AGENT_DESCRIPTIONS,
     ...(Object.fromEntries(
       Object.entries(EXECUTION_OPERATION_DESCRIPTIONS).map(
         ([operation, description]) => [
