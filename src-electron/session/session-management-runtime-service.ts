@@ -37,24 +37,37 @@ type ScopeReaderOwner = {
   };
 };
 
+/** 保存済みの関係を読めず、担当の操作に一度も渡していない失敗。 */
+class SessionScopeReadError extends Error {}
+
 /** 操作範囲の取得は、保存済みの関係を取得したストアの世代にひも付ける。 */
 export function createSessionManagementScopeReader(
   getActiveOwner: () => ScopeReaderOwner | null,
 ): ScopeReader {
   return async (actor, selection) => {
-    const { owner, assertActive } = capturePersistentStoreOwner(
-      getActiveOwner,
-      "Session relationships",
-    );
-    if (!owner.storageWorker)
-      throw new Error("Saved Session management requires V6 storage.");
-    const scope =
-      await owner.storageWorker.stores.session.readSessionManagementScope(
-        actor,
-        selection,
+    try {
+      const { owner, assertActive } = capturePersistentStoreOwner(
+        getActiveOwner,
+        "Session relationships",
       );
-    assertActive("Session relationships");
-    return scope;
+      if (!owner.storageWorker)
+        throw new Error("Saved Session management requires V6 storage.");
+      const scope =
+        await owner.storageWorker.stores.session.readSessionManagementScope(
+          actor,
+          selection,
+        );
+      assertActive("Session relationships");
+      return scope;
+    } catch (error) {
+      if (error instanceof RuntimeTurnInactiveError) throw error;
+      throw new SessionScopeReadError(
+        "The saved Session scope could not be read.",
+        {
+          cause: error,
+        },
+      );
+    }
   };
 }
 
@@ -272,11 +285,16 @@ export class SessionManagementRuntimeService {
           error.message,
           error.effect,
         );
+      const scopeReadFailed = error instanceof SessionScopeReadError;
       return failure(
         500,
         "SESSION_OPERATION_FAILED",
-        "Session operation could not be confirmed.",
-        SESSION_READ_OPERATIONS.includes(operation) ? "none" : "unknown",
+        scopeReadFailed
+          ? error.message
+          : "Session operation could not be confirmed.",
+        scopeReadFailed || SESSION_READ_OPERATIONS.includes(operation)
+          ? "none"
+          : "unknown",
       );
     }
   }

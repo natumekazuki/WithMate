@@ -1557,6 +1557,42 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       assert.match(String(command.value.message), /Read the PR or CI state/);
       assert.deepEqual(tool.structuredContent, command.value);
     }
+    for (const [operation, input, effect, guidance] of [
+      [
+        "schedule_list",
+        { offset: 1 },
+        "none",
+        /Retry schedule_list with the same arguments/,
+      ],
+      [
+        "schedule_list_runs",
+        { id: requestId, offset: 1 },
+        "none",
+        /Retry schedule_list_runs with the same arguments/,
+      ],
+      [
+        "schedule_cancel",
+        { id: requestId },
+        "unknown",
+        /Use schedule_get with the same ID/,
+      ],
+    ] as const) {
+      const command = await cli(
+        operation.replaceAll("_", "-"),
+        input,
+        runtimeCall,
+        env,
+        bundle.runWithMateSessionCli,
+      );
+      const tool = await client.callTool({
+        name: `session.${operation}`,
+        arguments: input,
+      });
+      assert.equal(command.exit, 3);
+      assert.equal(command.value.effect, effect);
+      assert.match(String(command.value.message), guidance);
+      assert.deepEqual(tool.structuredContent, command.value);
+    }
   } finally {
     await client.close();
     await server.close();

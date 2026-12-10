@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
+import { createSessionManagementScopeReader } from "../../src-electron/session/session-management-runtime-service.js";
 import {
   SESSION_SCHEDULE_NOT_FOUND_CODE,
   SESSION_SCHEDULE_REJECTED_CODE,
@@ -37,6 +38,7 @@ test(
       userDataPath: directory,
     });
     const { stores } = bundle;
+    const scopeOwner = { storageWorker: bundle };
     let fixture:
       Awaited<ReturnType<typeof startSessionAgentRuntimeFixture>> | undefined;
     let service: SessionScheduleService | undefined;
@@ -132,7 +134,7 @@ test(
     };
     let loseUpdateResponse = false;
     const app = new SessionManagementApplication({
-      readSessionScope: stores.session.readSessionManagementScope,
+      readSessionScope: createSessionManagementScopeReader(() => scopeOwner),
       /** 実 Worker の保存結果を使い、結果不明時だけ保存後の応答障害を再現する。 */
       schedule: async (actor, operation, input) => {
         const saved = await schedules.execute(actor, operation, input);
@@ -432,5 +434,15 @@ test(
     const deniedSpecial = await special.command("schedule_list", {}, 1);
     assert.equal(deniedSpecial.code, "SESSION_FORBIDDEN");
     assert.deepEqual(await special.tool("schedule_list"), deniedSpecial);
+
+    turns.end(special.turn);
+    const active = await begin(mainTarget);
+    await schedules.close();
+    await bundle.client.close();
+    const cancel = { id: cron.id };
+    const unavailable = await active.command("schedule_cancel", cancel, 1);
+    assert.equal(unavailable.code, "SESSION_OPERATION_FAILED");
+    assert.equal(unavailable.effect, "none");
+    assert.deepEqual(await active.tool("schedule_cancel", cancel), unavailable);
   },
 );
