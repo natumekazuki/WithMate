@@ -112,13 +112,15 @@ export async function resolveSessionScheduleTargetDisplays(
   >,
   targets: readonly SessionTarget[],
 ): Promise<SessionScheduleTargetDisplay[]> {
-  const mainCache = new Map<string, SessionSummary | null>();
-  /** 同一 Main Session の要約読取を 1 回の解決内で再利用する。 */
-  const readMain = async (sessionId: string) => {
-    if (!mainCache.has(sessionId)) {
-      mainCache.set(sessionId, await deps.getSessionSummary(sessionId));
+  const mainCache = new Map<string, Promise<SessionSummary | null>>();
+  /** 同一 Main Session の要約読取を 1 回の解決内で共有し、同時に始まった読取も 1 回にまとめる。 */
+  const readMain = (sessionId: string) => {
+    let pending = mainCache.get(sessionId);
+    if (!pending) {
+      pending = deps.getSessionSummary(sessionId);
+      mainCache.set(sessionId, pending);
     }
-    return mainCache.get(sessionId) ?? null;
+    return pending;
   };
 
   return Promise.all(

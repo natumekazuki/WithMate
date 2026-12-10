@@ -530,4 +530,27 @@ test("Target option listing includes closed normal sessions and target resolutio
   assert.equal(displays[1]?.currentIncarnation, false);
   assert.equal(displays[2]?.exists, false);
   assert.equal(displays[2]?.currentIncarnation, false);
+
+  // 同じ親を持つ Auxiliary を同時に解決しても、親の要約は 1 回だけ読む。
+  let parentReads = 0;
+  const auxDisplays = await resolveSessionScheduleTargetDisplays(
+    {
+      ...deps,
+      /** 親要約の読取回数を数える。 */
+      getSessionSummary: async (sessionId: string) => {
+        parentReads += 1;
+        return deps.getSessionSummary(sessionId);
+      },
+    },
+    Array.from({ length: 50 }, () => ({
+      kind: "auxiliary" as const,
+      sessionId: "aux-closed",
+      incarnationId: "2026-12-09T10:00:00.000Z",
+      mainSessionId: "main-closed",
+      mainIncarnationId: closedIncarnationId,
+    })),
+  );
+  assert.equal(parentReads, 1);
+  assert.equal(auxDisplays.length, 50);
+  assert.ok(auxDisplays.every((display) => display.currentIncarnation));
 });

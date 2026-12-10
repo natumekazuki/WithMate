@@ -115,9 +115,6 @@ export function formatScheduleDefinitionState(schedule: SessionSchedule): {
   }
   if (schedule.nextAt === null) {
     const latestStatus = schedule.latestRun?.status;
-    if (latestStatus === "queued" || latestStatus === "running") {
-      return { label: "Running", tone: "active" };
-    }
     if (
       latestStatus === "failed" ||
       latestStatus === "rejected" ||

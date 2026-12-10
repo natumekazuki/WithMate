@@ -59,6 +59,12 @@ type ScheduleActionFailure = {
   effect: "none" | "unknown";
 };
 
+/** 操作元ダイアログが閉じた後に失敗・結果不明となった既存予約への操作。 */
+export type ScheduleBackgroundFailure = ScheduleActionFailure & {
+  schedule: SessionSchedule;
+  operation: "update" | "pause" | "resume" | "cancel";
+};
+
 /** 結果不明となった新規作成の入力と ID を保持し、再送時の照合に使う。 */
 type PendingCreateAttempt = {
   id: string;
@@ -171,6 +177,7 @@ export type ScheduleDetailDialogProps = {
     announcement: string,
     dialogOpen: boolean,
   ) => void;
+  onBackgroundFailure?: (failure: ScheduleBackgroundFailure) => void;
   onOpenRunConversation: (
     target: SessionTarget,
     turnId: string | null,
@@ -190,6 +197,7 @@ export function ScheduleDetailDialog({
   onDirtyChange,
   onChangeMode,
   onMutated,
+  onBackgroundFailure,
   onOpenRunConversation,
   onClose,
 }: ScheduleDetailDialogProps) {
@@ -598,6 +606,19 @@ export function ScheduleDetailDialog({
     onChangeMode({ kind: "detail", schedule: saved });
   };
 
+  /** 既存予約への操作の失敗を、表示中ならこのダイアログ、閉じた後なら親パネルへ伝える。 */
+  const reportFailure = (
+    failure: ScheduleActionFailure,
+    schedule: SessionSchedule,
+    operation: ScheduleBackgroundFailure["operation"],
+  ) => {
+    if (mountedRef.current) {
+      setActionFailure(failure);
+      return;
+    }
+    onBackgroundFailure?.({ ...failure, schedule, operation });
+  };
+
   /** 新規作成の結果不明時に同じ ID を読み返して保存状態を照合する。 */
   const reconcilePendingCreate = async (
     attempt: PendingCreateAttempt,
@@ -633,6 +654,7 @@ export function ScheduleDetailDialog({
   /** 既存予約の変更が結果不明となったとき、同じ ID を読み返して自分の変更か未変更か競合かを照合する。 */
   const reconcileExistingMutation = async (
     base: SessionSchedule,
+    operation: ScheduleBackgroundFailure["operation"],
     matches: (saved: SessionSchedule) => boolean,
     announcement: string,
     fallbackMessage: string,
@@ -645,24 +667,33 @@ export function ScheduleDetailDialog({
         return;
       }
       if (check.data.revision === base.revision) {
-        setActionFailure({ effect: "none", message: fallbackMessage });
+        reportFailure(
+          { effect: "none", message: fallbackMessage },
+          base,
+          operation,
+        );
         return;
       }
       if (syncDetailOnConflict && mountedRef.current) {
         definitionGenerationRef.current += 1;
         onChangeMode({ kind: "detail", schedule: check.data });
       }
-      setActionFailure({
-        effect: "unknown",
-        message:
-          "The schedule changed concurrently, so this operation could not be confirmed.",
-      });
+      reportFailure(
+        {
+          effect: "unknown",
+          message:
+            "The schedule changed concurrently, so this operation could not be confirmed.",
+        },
+        check.data,
+        operation,
+      );
       return;
     }
-    setActionFailure({
-      effect: "unknown",
-      message: fallbackMessage || check.message,
-    });
+    reportFailure(
+      { effect: "unknown", message: fallbackMessage || check.message },
+      base,
+      operation,
+    );
   };
 
   /** 新規作成または編集フォームを共有契約の create / update へ送信する。 */
@@ -775,11 +806,16 @@ export function ScheduleDetailDialog({
           return;
         }
         if (result.effect === "none") {
-          setActionFailure({ effect: "none", message: result.message });
+          reportFailure(
+            { effect: "none", message: result.message },
+            mode.schedule,
+            "update",
+          );
           return;
         }
         await reconcileExistingMutation(
           mode.schedule,
+          "update",
           (saved) =>
             matchesUpdatedSchedule(
               saved,
@@ -818,11 +854,16 @@ export function ScheduleDetailDialog({
         return;
       }
       if (result.effect === "none") {
-        setActionFailure({ effect: "none", message: result.message });
+        reportFailure(
+          { effect: "none", message: result.message },
+          schedule,
+          operation,
+        );
         return;
       }
       await reconcileExistingMutation(
         schedule,
+        operation,
         (saved) =>
           saved.revision === schedule.revision + 1 &&
           saved.state === expectedState &&
@@ -854,11 +895,16 @@ export function ScheduleDetailDialog({
         return;
       }
       if (result.effect === "none") {
-        setActionFailure({ effect: "none", message: result.message });
+        reportFailure(
+          { effect: "none", message: result.message },
+          schedule,
+          "cancel",
+        );
         return;
       }
       await reconcileExistingMutation(
         schedule,
+        "cancel",
         (saved) =>
           saved.revision === schedule.revision + 1 &&
           saved.state === "canceled" &&

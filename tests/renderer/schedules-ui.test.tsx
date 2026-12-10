@@ -11,6 +11,7 @@ import type {
   SessionScheduleRun,
 } from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import type { SessionSummaryInvalidation } from "../../src-shared/session/session-state.js";
 import type { SessionScheduleWindowApi } from "../../src-shared/session/session-schedule-window-contract.js";
 import { HomeSchedulesPanel } from "../../src/home/HomeSchedulesPanel.js";
 import { ScheduleDetailDialog } from "../../src/schedules/ScheduleDetailDialog.js";
@@ -168,6 +169,23 @@ test("schedule-projection distinguishes canceled schedules from pending retries 
     label: "No Upcoming Run",
     tone: "muted",
   });
+  // 別 Turn の後ろで受付待ち・実行中の単発予約も、定義側は今後の予定の有無だけを示し Running と表示しない。
+  for (const status of ["queued", "running"] as const) {
+    assert.deepEqual(
+      formatScheduleDefinitionState({
+        ...activeOnceCanceledTurn,
+        latestRun: {
+          ...retryingRun,
+          status,
+          receiptState: status,
+          turnId: status === "queued" ? null : "12",
+          reason: null,
+          retryAt: null,
+        },
+      }),
+      { label: "No Upcoming Run", tone: "muted" },
+    );
+  }
 });
 
 /** HomeSchedulesPanel で一覧表示・All Sessions 解除・詳細表示・履歴の View Turn が実契約どおり動作することを確かめる。 */
@@ -3201,6 +3219,347 @@ test("HomeSchedulesPanel refreshes list on late Pause/Resume/Cancel completion w
     assert.ok(
       listCalls > listCallsBeforeCancelResolve,
       "List must refresh after late Cancel completes",
+    );
+  } finally {
+    await act(async () => {
+      root?.unmount();
+    });
+    cleanup();
+  }
+});
+
+/** 外部遷移で閉じたダイアログの Pause 失敗・Cancel 結果不明を親パネルに示し、対象予約の詳細を開き直せることを確かめる。 */
+test("HomeSchedulesPanel surfaces Pause/Cancel failures that complete after the dialog closed", async () => {
+  const { dom, cleanup } = setupDom();
+  const targetA: SessionTarget = {
+    kind: "main",
+    sessionId: "main-fail-a",
+    incarnationId: "inc-fail-a",
+  };
+  const targetB: SessionTarget = {
+    kind: "main",
+    sessionId: "main-fail-b",
+    incarnationId: "inc-fail-b",
+  };
+  const schedA: SessionSchedule = {
+    id: randomUUID(),
+    target: targetA,
+    trigger: { kind: "cron", expression: "*/15 * * * *" },
+    input: { userMessage: "Session A failing cron" },
+    registrar: { kind: "user" },
+    state: "active",
+    pauseReason: null,
+    revision: 1,
+    nextAt: "2027-01-01T00:15:00.000Z",
+    createdAt: "2026-12-09T00:00:00.000Z",
+    updatedAt: "2026-12-09T00:00:00.000Z",
+    latestRun: null,
+  };
+  const schedB = makeScheduleFixture(1, targetB, "active", "Session B Task");
+  let pendingWrite: ReturnType<
+    typeof createDeferred<{
+      ok: false;
+      effect: "none" | "unknown";
+      code?: string;
+      message: string;
+    }>
+  > | null = null;
+  let failReconcileGet = false;
+
+  const api: HomeSchedulesApi = {
+    /** list / get / list_runs と保留可能な pause / cancel を返す。 */
+    executeSessionSchedule: (async (
+      operation: SessionScheduleOperation,
+      request: unknown,
+    ) => {
+      if (operation === "list") {
+        const req = (request ?? {}) as { target?: SessionTarget };
+        const items =
+          req.target?.sessionId === "main-fail-b" ? [schedB] : [schedA];
+        return {
+          ok: true,
+          data: { items, total: items.length, nextOffset: null },
+        };
+      }
+      if (operation === "get") {
+        if (failReconcileGet) {
+          return { ok: false, effect: "unknown", message: "Read failed." };
+        }
+        return { ok: true, data: schedA };
+      }
+      if (operation === "list_runs") {
+        return { ok: true, data: { items: [], total: 0, nextOffset: null } };
+      }
+      if (operation === "pause" || operation === "cancel") {
+        pendingWrite = createDeferred();
+        return pendingWrite.promise;
+      }
+      throw new Error(`Unexpected op: ${operation}`);
+    }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 候補一覧は空で返す。 */
+    listSessionScheduleTargets: async () => [],
+    /** 表示メタデータを返す。 */
+    resolveSessionScheduleTargets: async (targets) =>
+      targets.map((target) => ({
+        target,
+        title: target.sessionId === "main-fail-b" ? "Session B" : "Session A",
+        parentTitle: null,
+        characterName: "Aoi",
+        characterIconPath: "",
+        exists: true,
+        currentIncarnation: true,
+      })),
+    /** 未使用。 */
+    subscribeSessionSchedulesChanged: () => () => {},
+    /** 未使用。 */
+    openHomeSchedules: async () => {},
+    /** 未使用。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 未使用。 */
+    openScheduleRunConversation: async () => {},
+    /** 未使用。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+  };
+
+  let root: Root | undefined;
+  let navToken = 0;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(dom.window.document.getElementById("root")!);
+    /** パネルを指定の target と遷移トークンで描画する。 */
+    const renderPanel = async (
+      selectedTarget: SessionTarget,
+      token: number,
+    ) => {
+      await act(async () => {
+        root!.render(
+          <HomeSchedulesPanel
+            api={api}
+            searchText=""
+            selectedTarget={selectedTarget}
+            navigationToken={token}
+            onChangeSelectedTarget={() => {}}
+          />,
+        );
+      });
+    };
+    /** 開いているダイアログ内のボタンを表示名で押す。 */
+    const clickDialogButton = async (name: string) => {
+      const button = Array.from(
+        dom.window.document.querySelectorAll<HTMLButtonElement>(
+          '[role="dialog"] button',
+        ),
+      ).find((b) => b.textContent?.trim() === name);
+      assert.ok(button, `Missing dialog button ${name}`);
+      await act(async () => {
+        button.click();
+      });
+    };
+    /** パネルに表示された alert 文言を返す。 */
+    const panelAlerts = () =>
+      Array.from(
+        dom.window.document.querySelectorAll<HTMLElement>(
+          '#home-panel-schedules [role="alert"]',
+        ),
+      ).map((el) => el.textContent ?? "");
+
+    // 1. Pause の版競合が遷移後に返ると、詳細は開き直さずに親パネルへ失敗と対象予約を示す。
+    await renderPanel(targetA, navToken);
+    await act(async () => {
+      dom.window.document
+        .querySelector<HTMLButtonElement>(".home-schedule-prompt-button")!
+        .click();
+    });
+    await clickDialogButton("Pause");
+    assert.ok(pendingWrite);
+    await renderPanel(targetB, ++navToken);
+    assert.equal(
+      Boolean(dom.window.document.querySelector('[role="dialog"]')),
+      false,
+    );
+    await act(async () => {
+      pendingWrite!.resolve({
+        ok: false,
+        effect: "none",
+        code: "SESSION_SCHEDULE_REJECTED",
+        message: "Revision mismatch.",
+      });
+      await pendingWrite!.promise;
+    });
+    assert.equal(
+      Boolean(dom.window.document.querySelector('[role="dialog"]')),
+      false,
+    );
+    assert.ok(
+      panelAlerts().some(
+        (text) =>
+          text.includes("Pause Failed") &&
+          text.includes("Session A failing cron"),
+      ),
+      `Expected panel alert for late Pause failure, got: ${panelAlerts().join(" | ")}`,
+    );
+    // 失敗通知の対象予約から詳細を開き直せる。
+    const reopen = Array.from(
+      dom.window.document.querySelectorAll<HTMLButtonElement>(
+        '#home-panel-schedules [role="alert"] button',
+      ),
+    ).find((b) => b.textContent?.includes("Session A failing cron"));
+    assert.ok(reopen);
+    await act(async () => {
+      reopen.click();
+    });
+    assert.ok(
+      dom.window.document
+        .querySelector('[role="dialog"]')
+        ?.textContent?.includes("Session A failing cron"),
+    );
+    assert.equal(
+      panelAlerts().some((text) => text.includes("Pause Failed")),
+      false,
+    );
+
+    // 2. Cancel が結果不明・照合不能のまま遷移後に返ると、Result Unconfirmed として親パネルに示す。
+    await clickDialogButton("Cancel");
+    await clickDialogButton("Cancel Schedule");
+    assert.ok(pendingWrite);
+    await renderPanel(targetA, ++navToken);
+    assert.equal(
+      Boolean(dom.window.document.querySelector('[role="dialog"]')),
+      false,
+    );
+    failReconcileGet = true;
+    await act(async () => {
+      pendingWrite!.resolve({
+        ok: false,
+        effect: "unknown",
+        message: "Lost response after cancel.",
+      });
+      await pendingWrite!.promise;
+    });
+    assert.equal(
+      Boolean(dom.window.document.querySelector('[role="dialog"]')),
+      false,
+    );
+    assert.ok(
+      panelAlerts().some(
+        (text) =>
+          text.includes("Result Unconfirmed") &&
+          text.includes("Session A failing cron"),
+      ),
+      `Expected panel alert for unconfirmed Cancel, got: ${panelAlerts().join(" | ")}`,
+    );
+  } finally {
+    await act(async () => {
+      root?.unmount();
+    });
+    cleanup();
+  }
+});
+
+/** Session の改名・削除による無効化通知で、影響する予約行と表示名を取り直し、無関係な Session の通知では一覧を読み直さないことを確かめる。 */
+test("useHomeSchedules refreshes rows and display names on matching Session invalidation", async () => {
+  const { dom, cleanup } = setupDom();
+  const target: SessionTarget = {
+    kind: "main",
+    sessionId: "main-rename",
+    incarnationId: "inc-rename",
+  };
+  let title = "Original Title";
+  let items = [makeScheduleFixture(0, target, "active", "rename-check")];
+  let listCalls = 0;
+  const invalidationListeners = new Set<
+    Parameters<NonNullable<HomeSchedulesApi["subscribeSessionInvalidation"]>>[0]
+  >();
+  /** 登録済みの全リスナーへ Session 無効化通知を配る。 */
+  const invalidate = (payload: SessionSummaryInvalidation) => {
+    for (const listener of invalidationListeners) listener(payload);
+  };
+  const api: HomeSchedulesApi = {
+    /** 現在の予約一覧を返す。 */
+    executeSessionSchedule: (async (operation: SessionScheduleOperation) => {
+      if (operation === "list") {
+        listCalls += 1;
+        return {
+          ok: true,
+          data: { items, total: items.length, nextOffset: null },
+        };
+      }
+      throw new Error(`Unexpected op: ${operation}`);
+    }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 候補一覧は空で返す。 */
+    listSessionScheduleTargets: async () => [],
+    /** 現在の Session 名で表示メタデータを返す。 */
+    resolveSessionScheduleTargets: async (targets) =>
+      targets.map((value) => ({
+        target: value,
+        title,
+        parentTitle: null,
+        characterName: "Aoi",
+        characterIconPath: "",
+        exists: true,
+        currentIncarnation: true,
+      })),
+    /** 未使用。 */
+    subscribeSessionSchedulesChanged: () => () => {},
+    /** 未使用。 */
+    openHomeSchedules: async () => {},
+    /** 未使用。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 未使用。 */
+    openScheduleRunConversation: async () => {},
+    /** 未使用。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+    /** Session 無効化通知のリスナーを保持する。 */
+    subscribeSessionInvalidation: (listener) => {
+      invalidationListeners.add(listener);
+      return () => {
+        invalidationListeners.delete(listener);
+      };
+    },
+  };
+
+  let root: Root | undefined;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(dom.window.document.getElementById("root")!);
+    await act(async () => {
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText=""
+          selectedTarget={null}
+          onChangeSelectedTarget={() => {}}
+        />,
+      );
+    });
+    /** 一覧の Session 名リンクの表示を返す。 */
+    const linkText = () =>
+      dom.window.document.querySelector(".home-schedule-session-link")
+        ?.textContent ?? null;
+    assert.equal(linkText(), "Original Title");
+
+    // 無関係な Session の無効化では一覧を読み直さない。
+    const callsBefore = listCalls;
+    await act(async () => {
+      invalidate({ scope: "ids", sessionIds: ["unrelated"] });
+    });
+    assert.equal(listCalls, callsBefore);
+
+    // 対象 Session の改名は一覧の表示名へ反映する。
+    title = "Renamed Title";
+    await act(async () => {
+      invalidate({ scope: "ids", sessionIds: ["main-rename"] });
+    });
+    assert.equal(linkText(), "Renamed Title");
+
+    // 対象 Session の削除で予約が消えた場合は行を取り除く。
+    items = [];
+    await act(async () => {
+      invalidate({ scope: "ids", sessionIds: ["main-rename"] });
+    });
+    assert.equal(
+      dom.window.document.querySelectorAll(".home-schedule-row").length,
+      0,
     );
   } finally {
     await act(async () => {

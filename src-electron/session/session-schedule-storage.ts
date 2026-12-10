@@ -28,7 +28,10 @@ import { ensureV6Schema } from "../storage/database-schema-v6.js";
 import { readManagedSubagentCaller } from "../auxiliary/managed-subagent-caller.js";
 import { hasWritableAuxiliaryParent } from "../auxiliary/auxiliary-session-storage.js";
 import { assertSessionLifecycleReady } from "./session-lifecycle-operation.js";
-import { pauseSessionScheduleForInvalidInput } from "./session-schedule-schema-v9.js";
+import {
+  isCurrentSessionScheduleInput,
+  pauseSessionScheduleForInvalidInput,
+} from "./session-schedule-schema-v9.js";
 import {
   SessionScheduleNotFoundError,
   SessionScheduleRejectedError,
@@ -675,7 +678,7 @@ export class SessionScheduleStorage {
     return result;
   }
 
-  /** 受付前検証で拒否された試行を記録し、Cron は理由を付けて止める。 */
+  /** 受付前検証で拒否された試行を記録し、拒否した入力を現行定義も送る場合だけ Cron を理由付きで止める。 */
   reject(
     run: SessionScheduleDueRun,
     reason: string,
@@ -693,8 +696,21 @@ export class SessionScheduleStorage {
       )
         return { outcome: "stale" as const };
       this.insertRun(run, now, null, reason);
-      this.settleTrigger(run, this.definition(row), now);
-      pauseSessionScheduleForInvalidInput(this.db, run.scheduleId, reason, now);
+      const definition = this.definition(row);
+      this.settleTrigger(run, definition, now);
+      if (
+        isCurrentSessionScheduleInput(
+          definition.input,
+          run.userMessage,
+          run.executionOptions,
+        )
+      )
+        pauseSessionScheduleForInvalidInput(
+          this.db,
+          run.scheduleId,
+          reason,
+          now,
+        );
       return { outcome: "rejected" as const, reason };
     });
   }

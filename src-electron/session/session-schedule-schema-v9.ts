@@ -1,5 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
-import { SESSION_SCHEDULE_RETRY_DELAYS_MS } from "../../src-shared/session/session-schedule.js";
+import {
+  SESSION_SCHEDULE_RETRY_DELAYS_MS,
+  type SessionScheduleInput,
+} from "../../src-shared/session/session-schedule.js";
 import {
   nextSessionScheduleOccurrence,
   type SessionScheduleTrigger,
@@ -58,9 +61,33 @@ export function pauseSessionScheduleForInvalidInput(
   ).run(now, reason, scheduleId);
 }
 
+/** 実行設定の未指定項目を除き、キー順に依存しない比較用の文字列へそろえる。 */
+function executionOptionsKey(
+  options: SessionScheduleInput["executionOptions"] | null | undefined,
+): string {
+  return JSON.stringify(
+    Object.entries(options ?? {})
+      .filter(([, value]) => value !== undefined)
+      .sort(([left], [right]) => left.localeCompare(right)),
+  );
+}
+
+/** 拒否された試行の入力が、現在の定義が次回送る入力と同じか判定する。異なれば拒否理由は現行定義に当てはまらない。 */
+export function isCurrentSessionScheduleInput(
+  current: SessionScheduleInput,
+  userMessage: string | null,
+  executionOptions: SessionScheduleInput["executionOptions"] | null | undefined,
+): boolean {
+  return (
+    userMessage?.trim() === current.userMessage.trim() &&
+    executionOptionsKey(executionOptions) ===
+      executionOptionsKey(current.executionOptions)
+  );
+}
+
 /**
  * 実行境界で確定した終端を、その受付を起動した試行へ記録する。
- * Turn 開始後の失敗だけを固定方針で再試行し、開始前の拒否は同じ入力を繰り返さないよう Cron を止める。
+ * Turn 開始後の失敗だけを固定方針で再試行し、開始前の拒否は現行定義が同じ入力を送る場合だけ Cron を止める。
  * 稼働中に前回分が終わる前に通り過ぎた Cron 回はここで評価済みに進め、完了直後の後追いを防ぐ。
  */
 export function recordSessionScheduleSettlement(
@@ -81,9 +108,12 @@ export function recordSessionScheduleSettlement(
     return;
   const run = db
     .prepare(
-      `SELECT r.schedule_id, r.attempt, s.state, s.next_at, s.definition_json
+      `SELECT r.schedule_id, r.attempt, s.state, s.next_at, s.definition_json,
+        json_extract(COALESCE(q.dispatched_json, q.captured_json), '$.request.userMessage') AS user_message,
+        json_extract(q.accepted_json, '$.origin.requestedExecutionOptions') AS requested
       FROM session_schedule_runs_v9 r
       JOIN session_schedules_v9 s ON s.id = r.schedule_id
+      LEFT JOIN session_turn_queue_v6 q ON q.id = r.receipt_id
       WHERE r.receipt_id = ? AND r.confirmed_state IS NULL`,
     )
     .get(receipt.id) as
@@ -93,6 +123,8 @@ export function recordSessionScheduleSettlement(
         state: string;
         next_at: string | null;
         definition_json: string;
+        user_message: string | null;
+        requested: string | null;
       }
     | undefined;
   if (!run) return;
@@ -111,20 +143,34 @@ export function recordSessionScheduleSettlement(
       : new Date(Date.parse(now) + delay).toISOString(),
     receipt.id,
   );
+  const definition = JSON.parse(run.definition_json) as {
+    trigger: SessionScheduleTrigger;
+    input: SessionScheduleInput;
+  };
   if (receipt.state === "failed" && receipt.turnId === null) {
-    pauseSessionScheduleForInvalidInput(
-      db,
-      run.schedule_id,
-      receipt.reason ??
-        "The scheduled input was rejected before its Turn started.",
-      now,
-    );
-    return;
+    if (
+      isCurrentSessionScheduleInput(
+        definition.input,
+        run.user_message,
+        run.requested
+          ? (JSON.parse(
+              run.requested,
+            ) as SessionScheduleInput["executionOptions"])
+          : undefined,
+      )
+    ) {
+      pauseSessionScheduleForInvalidInput(
+        db,
+        run.schedule_id,
+        receipt.reason ??
+          "The scheduled input was rejected before its Turn started.",
+        now,
+      );
+      return;
+    }
   }
   if (run.state === "active" && run.next_at !== null && run.next_at <= now) {
-    const trigger = (
-      JSON.parse(run.definition_json) as { trigger: SessionScheduleTrigger }
-    ).trigger;
+    const trigger = definition.trigger;
     if (trigger.kind === "cron") {
       const nextAt =
         nextSessionScheduleOccurrence(trigger, new Date(now))?.toISOString() ??

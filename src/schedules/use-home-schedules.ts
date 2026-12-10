@@ -5,6 +5,7 @@ import type {
   SessionScheduleRequest,
 } from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import type { SessionSummaryInvalidation } from "../../src-shared/session/session-state.js";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
 import type {
   SessionScheduleTargetDisplay,
@@ -272,6 +273,38 @@ async function fetchSearchedSchedules(options: {
   };
 }
 
+/** 予約の対象・登録元として一覧に現れる Session ID を、Auxiliary の所属 Main も含めて集める。 */
+function collectScheduleSessionIds(
+  schedules: readonly SessionSchedule[],
+  selectedTarget: SessionTarget | null,
+): Set<string> {
+  const ids = new Set<string>();
+  /** 対象個体と所属 Main の ID を追加する。 */
+  const add = (target: SessionTarget | null) => {
+    if (!target) return;
+    ids.add(target.sessionId);
+    if (target.kind === "auxiliary") ids.add(target.mainSessionId);
+  };
+  add(selectedTarget);
+  for (const schedule of schedules) {
+    add(schedule.target);
+    add(scheduleActorToTarget(schedule.registrar));
+  }
+  return ids;
+}
+
+/** Session 概要の無効化が、表示中の予約行・表示名・検索結果に影響するか判定する。 */
+function affectsVisibleSchedules(
+  payload: SessionSummaryInvalidation,
+  schedules: readonly SessionSchedule[],
+  selectedTarget: SessionTarget | null,
+  searching: boolean,
+): boolean {
+  if (payload.scope === "all" || searching) return true;
+  const visible = collectScheduleSessionIds(schedules, selectedTarget);
+  return payload.sessionIds.some((id) => visible.has(id));
+}
+
 /** Home の Schedules パネルのページ取得・検索・購読・再試行を所有する。古い応答で最新の一覧を上書きしない。 */
 export function useHomeSchedules(
   api: HomeSchedulesApi | null,
@@ -315,6 +348,8 @@ export function useHomeSchedules(
   const loadingMoreRef = useRef(false);
   const prevQueryKeyRef = useRef(queryKey);
   const searchMatchedRef = useRef<SessionSchedule[] | null>(null);
+  const visibleSchedulesRef = useRef<SessionSchedule[]>([]);
+  visibleSchedulesRef.current = snapshot.schedules ?? [];
 
   useEffect(() => {
     if (!active) return;
@@ -457,11 +492,27 @@ export function useHomeSchedules(
     const unsubscribe = api.subscribeSessionSchedulesChanged(() => {
       load(false);
     });
+    // Session の改名・削除は予約の変更通知を出さないため、影響する範囲なら行と表示名を取り直す。
+    const unsubscribeSessions = api.subscribeSessionInvalidation?.(
+      (payload) => {
+        if (
+          affectsVisibleSchedules(
+            payload,
+            visibleSchedulesRef.current,
+            selectedTargetRef.current,
+            Boolean(searchTextRef.current),
+          )
+        ) {
+          load(false);
+        }
+      },
+    );
     load(queryChanged);
     return () => {
       generationRef.current += 1;
       loadingMoreRef.current = false;
       unsubscribe();
+      unsubscribeSessions?.();
     };
   }, [api, active, queryKey, scheduleReloadTick]);
 

@@ -29,6 +29,7 @@ import {
 } from "../schedules/schedule-time.js";
 import {
   ScheduleDetailDialog,
+  type ScheduleBackgroundFailure,
   type ScheduleDialogMode,
 } from "../schedules/ScheduleDetailDialog.js";
 import {
@@ -54,6 +55,16 @@ function formatCompactScheduleMoment(iso: string): string {
   return `${formatLocalDate(iso)} ${formatLocalTime(iso)}`;
 }
 
+const BACKGROUND_FAILURE_LABELS: Record<
+  ScheduleBackgroundFailure["operation"],
+  string
+> = {
+  update: "Save Failed",
+  pause: "Pause Failed",
+  resume: "Resume Failed",
+  cancel: "Cancel Failed",
+};
+
 /** 全 Session の予約を次回実行順で一覧管理し、対象・状態絞り込みと詳細/編集モーダルを提供する。 */
 export function HomeSchedulesPanel({
   api = getWithMateApi(),
@@ -65,6 +76,8 @@ export function HomeSchedulesPanel({
   const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>("all");
   const [dialogMode, setDialogMode] = useState<ScheduleDialogMode | null>(null);
   const [openTargetError, setOpenTargetError] = useState("");
+  const [backgroundFailure, setBackgroundFailure] =
+    useState<ScheduleBackgroundFailure | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const localTimeZoneName = useMemo(() => getLocalTimeZoneName(), []);
   const dialogDirtyRef = useRef(false);
@@ -196,6 +209,9 @@ export function HomeSchedulesPanel({
     announcement: string,
     dialogOpen: boolean,
   ) => {
+    setBackgroundFailure((current) =>
+      current?.schedule.id === saved.id ? null : current,
+    );
     setLiveAnnouncement(announcement);
     refresh();
     // 新規作成時、別 Session で絞っていたら作成した対象へ切り替えて結果を見失わないようにする。
@@ -318,6 +334,43 @@ export function HomeSchedulesPanel({
             <ErrorDetailsButton
               label="Session Open Error Details"
               message={openTargetError}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {backgroundFailure ? (
+        <div className="home-schedules-feedback">
+          <div className="schedule-inline-error" role="alert">
+            <span>
+              {backgroundFailure.effect === "unknown"
+                ? "Result Unconfirmed"
+                : BACKGROUND_FAILURE_LABELS[backgroundFailure.operation]}
+            </span>
+            <button
+              type="button"
+              className="home-schedule-session-link"
+              disabled={dialogMode !== null}
+              onClick={() => {
+                const latest =
+                  schedules?.find(
+                    (item) => item.id === backgroundFailure.schedule.id,
+                  ) ?? backgroundFailure.schedule;
+                setDialogMode({
+                  kind: "detail",
+                  schedule: latest,
+                });
+                setBackgroundFailure(null);
+              }}
+            >
+              {schedulePromptSummary(
+                backgroundFailure.schedule.input.userMessage,
+                80,
+              )}
+            </button>
+            <ErrorDetailsButton
+              label="Schedule Action Error Details"
+              message={backgroundFailure.message}
             />
           </div>
         </div>
@@ -523,6 +576,10 @@ export function HomeSchedulesPanel({
           }}
           onChangeMode={setDialogMode}
           onMutated={handleMutated}
+          onBackgroundFailure={(failure) => {
+            setBackgroundFailure(failure);
+            refresh();
+          }}
           onOpenRunConversation={handleOpenRunConversation}
           onClose={() => {
             dialogDirtyRef.current = false;

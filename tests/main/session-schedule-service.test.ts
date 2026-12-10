@@ -2175,6 +2175,138 @@ test("自動再試行は送出済み添付をvalidateRetryAttachmentsで引き�
 
 // @test-value v2
 // kind = "contract"
+// claim = "開始前に拒否された旧受付・旧入力の再試行は、その回の履歴に残すだけで、入力を直した現行Cronは止めない。同じ入力のままなら理由付きで止める"
+// oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
+// fault = "旧受付の開始前失敗や旧入力の再試行拒否を予約IDだけで判定し、修正済みの定義まで paused / nextAt null にする"
+// observable = "実Workerの予約状態・nextAt・pauseReason・直近試行"
+// observation_boundary = "public-boundary"
+// scope = "recordSessionScheduleSettlement と SessionScheduleStorage.reject"
+// lifecycle = "permanent"
+// @end-test-value
+/** 旧受付の開始前失敗と旧入力の再試行拒否が、入力を修正した現行 Cron を止めず、同じ入力の Cron だけを止めることを確かめる。 */
+test("旧受付・旧入力の拒否は入力を直した現行Cronを止めず、同じ入力のCronだけを止める", async (t) => {
+  const f = await fixture(t, "2030-08-01T09:55:00.000Z");
+
+  // 1. 受付後・開始前に定義から旧 model 指定を外してから、旧受付が開始前失敗で確定しても Cron は止まらない。
+  const edited = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: {
+        userMessage: "Hourly with model.",
+        executionOptions: { model: "deep" },
+      },
+    }),
+  );
+  f.setDispatch(async () => {
+    const current = schedule(
+      await f.schedules.execute(user, "get", { id: edited.id }),
+    );
+    await f.schedules.execute(user, "update", {
+      id: edited.id,
+      expectedRevision: current.revision,
+      input: { userMessage: "Hourly with model." },
+    });
+    return { state: "failed", reason: "Model is no longer available." };
+  });
+  f.setNow("2030-08-01T10:00:00.000Z");
+  await f.evaluate();
+  const afterEdited = schedule(
+    await f.schedules.execute(user, "get", { id: edited.id }),
+  );
+  assert.equal(afterEdited.state, "active");
+  assert.equal(afterEdited.pauseReason, null);
+  assert.equal(afterEdited.nextAt, "2030-08-01T11:00:00.000Z");
+  assert.equal(afterEdited.input.executionOptions, undefined);
+  assert.equal(afterEdited.latestRun?.receiptState, "failed");
+  assert.equal(afterEdited.latestRun?.turnId, null);
+
+  // 2. 同じ入力のまま開始前失敗した Cron は、従来どおり理由付きで止まる。
+  const unchanged = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: {
+        userMessage: "Hourly unchanged.",
+        executionOptions: { model: "deep" },
+      },
+    }),
+  );
+  f.setDispatch(async (receipt, onStarted) => {
+    if (receipt.captured.request.userMessage === "Hourly unchanged.") {
+      return { state: "failed", reason: "Model is no longer available." };
+    }
+    await onStarted({
+      turnId: String(700 + f.dispatched.length),
+      userMessageSeq: f.dispatched.length + 20,
+    });
+    return { state: "completed" };
+  });
+  f.setNow("2030-08-01T11:00:00.000Z");
+  await f.evaluate();
+  const afterUnchanged = schedule(
+    await f.schedules.execute(user, "get", { id: unchanged.id }),
+  );
+  assert.equal(afterUnchanged.state, "paused");
+  assert.match(afterUnchanged.pauseReason ?? "", /no longer available/);
+  assert.equal(afterUnchanged.nextAt, null);
+  const editedStillActive = schedule(
+    await f.schedules.execute(user, "get", { id: edited.id }),
+  );
+  assert.equal(editedStillActive.state, "active");
+
+  // 3. 開始後に失敗した回の再試行は旧入力を固定する。本文を直した後で旧入力の添付が消えて再試行が拒否されても、現行 Cron は止まらない。
+  await f.schedules.execute(user, "cancel", {
+    id: edited.id,
+    expectedRevision: editedStillActive.revision,
+  });
+  const reportPath = join(f.directory, "retry-report.txt");
+  await writeFile(reportPath, "report", "utf8");
+  f.setNow("2030-08-01T11:30:00.000Z");
+  const retried = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Inspect @retry-report.txt please." },
+    }),
+  );
+  f.setDispatch(async (receipt, onStarted) =>
+    f.runRealTerminal(receipt, onStarted, {
+      phase: "failed",
+      completedAt: "2030-08-01T12:00:00.000Z",
+      reason: "Transient provider error",
+    }),
+  );
+  f.setNow("2030-08-01T12:00:00.000Z");
+  await f.evaluate();
+  const afterFirstAttempt = schedule(
+    await f.schedules.execute(user, "get", { id: retried.id }),
+  );
+  assert.equal(afterFirstAttempt.latestRun?.status, "failed");
+  assert.ok(afterFirstAttempt.latestRun?.retryAt);
+  await f.schedules.execute(user, "update", {
+    id: retried.id,
+    expectedRevision: afterFirstAttempt.revision,
+    input: { userMessage: "Inspect the workspace please." },
+  });
+  await rm(reportPath);
+  f.setNow("2030-08-01T12:05:00.000Z");
+  await f.evaluate();
+  const afterRetryRejected = schedule(
+    await f.schedules.execute(user, "get", { id: retried.id }),
+  );
+  assert.equal(afterRetryRejected.state, "active");
+  assert.equal(afterRetryRejected.pauseReason, null);
+  assert.equal(afterRetryRejected.nextAt, "2030-08-01T13:00:00.000Z");
+  assert.equal(afterRetryRejected.latestRun?.attempt, 2);
+  assert.equal(afterRetryRejected.latestRun?.status, "rejected");
+});
+
+// @test-value v2
+// kind = "contract"
 // claim = "再試行待ち中の毎分Cronはスキップされる定期回ではなく実際の再試行予定時刻でページ境界をまたいで並ぶ"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/932" }
 // fault = "16:00失敗→16:05再試行の毎分Cronが16:01の定期回で16:03単発より先に並ぶ"
