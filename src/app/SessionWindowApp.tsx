@@ -4119,7 +4119,7 @@ export default function AgentSessionWindowApp() {
                   instructionTarget &&
                   selectedSession.sessionKind !== "character-authoring" ? (
                     <SessionSchedulesControl
-                      key={JSON.stringify([instructionTarget, !!managedChild])}
+                      key={`schedules:${JSON.stringify([instructionTarget, !!managedChild])}`}
                       api={withmateApi}
                       target={instructionTarget}
                       disabled={!!managedChild}
