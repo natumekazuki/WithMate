@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 
 import type { CharacterCatalogEntry } from "../../src-shared/character/character-catalog.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { HomeRightPaneProps } from "./HomeRightPane.js";
 import type { HomeHeaderProps } from "./HomeHeader.js";
 import type {
@@ -26,6 +27,7 @@ type HomeRightPaneHandlers = {
   onCreateCharacter: () => void;
   onEditCharacter: (characterId: string) => void;
   onOpenSession: (sessionId: string, auxiliarySessionId?: string) => void;
+  onChangeScheduleTargetFilter?: (target: SessionTarget | null) => void;
   onShowSessionMonitorContextMenu: (
     kind: SessionMonitorEntryKind,
     sessionId: string,
@@ -40,6 +42,7 @@ export type HomeRightPanePropsInput = {
   canCreateSession: boolean;
   providerQuota?: ReactNode;
   rightPaneView: HomeRightPaneProps["rightPaneView"];
+  scheduleTargetFilter?: SessionTarget | null;
   approvalMonitorEntries: HomeMonitorEntry[];
   runningMonitorEntries: HomeMonitorEntry[];
   nonRunningMonitorEntries: HomeMonitorEntry[];
@@ -71,6 +74,7 @@ export function buildHomeRightPaneProps({
   canCreateSession,
   providerQuota,
   rightPaneView,
+  scheduleTargetFilter,
   approvalMonitorEntries,
   runningMonitorEntries,
   nonRunningMonitorEntries,
@@ -104,6 +108,7 @@ export function buildHomeRightPaneProps({
     onOpenLaunchDialog: handlers.onOpenLaunchDialog,
     providerQuota,
     rightPaneView,
+    scheduleTargetFilter,
     approvalMonitorEntries,
     runningMonitorEntries,
     nonRunningMonitorEntries,
@@ -126,6 +131,7 @@ export function buildHomeRightPaneProps({
     onCreateCharacter: handlers.onCreateCharacter,
     onEditCharacter: handlers.onEditCharacter,
     onOpenSession: handlers.onOpenSession,
+    onChangeScheduleTargetFilter: handlers.onChangeScheduleTargetFilter,
     onShowSessionMonitorContextMenu: handlers.onShowSessionMonitorContextMenu,
     sessionWindowRestoreIds,
     sessionWindowRestorePending,

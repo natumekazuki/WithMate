@@ -192,6 +192,12 @@ export type ChatWindowProps = Omit<
     ): void;
   };
   conversationAttention?: ConversationAttention;
+  scheduleRunJump?: {
+    column: "main" | "auxiliary";
+    sessionId: string;
+    seq: number;
+    token: number;
+  } | null;
 };
 
 /** Main と Auxiliary の表示・操作対象・幅を個別に扱うための併設チャット入力。 */
@@ -683,6 +689,7 @@ export function ChatWindow({
   managedSubagents,
   renderRightPane,
   conversationAttention,
+  scheduleRunJump,
   ...screenProps
 }: ChatWindowProps) {
   const isConversationVisible = !screenProps.mainContent;
@@ -782,7 +789,7 @@ export function ChatWindow({
   const managedColumnControlsRef = useRef<ConversationColumnControls | null>(
     null,
   );
-  const [, setColumnControlsRevision] = useState(0);
+  const [columnControlsRevision, setColumnControlsRevision] = useState(0);
   const handleMainColumnControls = useCallback(
     (controls: ConversationColumnControls) => {
       mainColumnControlsRef.current = controls;
@@ -1041,6 +1048,51 @@ export function ChatWindow({
     managedSubagents.callerKey ===
       conversationPeerKey(managedSubagents.auxiliaryCaller),
   );
+  const auxiliaryVisible = Boolean(
+    concurrentChats && isConversationVisible && concurrentChats.widthRatio > 0,
+  );
+  const handledScheduleRunJumpTokenRef = useRef<number>(0);
+  useEffect(() => {
+    if (
+      !scheduleRunJump ||
+      handledScheduleRunJumpTokenRef.current === scheduleRunJump.token
+    ) {
+      return;
+    }
+    if (scheduleRunJump.column === "main") {
+      if (!mainVisible || viewingMainChild) {
+        return;
+      }
+      if (mainThreads.selectedId !== "") {
+        mainThreads.select("");
+        return;
+      }
+    } else if (!auxiliaryVisible || viewingAuxiliaryChild) {
+      return;
+    }
+    const controls =
+      scheduleRunJump.column === "main"
+        ? mainColumnControlsRef.current
+        : auxiliaryColumnControlsRef.current;
+    if (!controls || controls.sessionId !== scheduleRunJump.sessionId) {
+      return;
+    }
+    const targetToken = scheduleRunJump.token;
+    handledScheduleRunJumpTokenRef.current = targetToken;
+    controls.onJumpToReply(
+      scheduleRunJump.seq,
+      undefined,
+      () => handledScheduleRunJumpTokenRef.current === targetToken,
+    );
+  }, [
+    scheduleRunJump,
+    mainThreads.selectedId,
+    mainVisible,
+    auxiliaryVisible,
+    viewingMainChild,
+    viewingAuxiliaryChild,
+    columnControlsRevision,
+  ]);
   const managedCaller = viewingMainChild
     ? managedSubagents?.mainCaller
     : viewingAuxiliaryChild

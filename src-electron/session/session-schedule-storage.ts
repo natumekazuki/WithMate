@@ -386,8 +386,27 @@ export class SessionScheduleStorage {
       ).n;
       const rows = this.db
         .prepare(
-          `SELECT * FROM session_schedules_v9 ${where}
-          ORDER BY next_at IS NULL, next_at, created_at, id LIMIT ? OFFSET ?`,
+          `SELECT s.* FROM session_schedules_v9 s ${where}
+          ORDER BY
+            CASE
+              WHEN s.state = 'active' THEN COALESCE(
+                (SELECT MIN(r.retry_at) FROM session_schedule_runs_v9 r
+                 WHERE r.schedule_id = s.id AND r.retry_at IS NOT NULL),
+                s.next_at
+              )
+              ELSE NULL
+            END IS NULL,
+            CASE
+              WHEN s.state = 'active' THEN COALESCE(
+                (SELECT MIN(r.retry_at) FROM session_schedule_runs_v9 r
+                 WHERE r.schedule_id = s.id AND r.retry_at IS NOT NULL),
+                s.next_at
+              )
+              ELSE NULL
+            END,
+            s.created_at,
+            s.id
+          LIMIT ? OFFSET ?`,
         )
         .all(...args, limit, offset) as ScheduleRow[];
       return {

@@ -367,6 +367,14 @@ import {
   notifyHomeLocalPrChanged,
 } from "./ipc/home-local-pr.js";
 import {
+  registerSessionScheduleHandlers,
+  notifyHomeSchedulesChanged,
+} from "./ipc/session-schedule.js";
+import {
+  listSessionScheduleTargetOptions,
+  resolveSessionScheduleTargetDisplays,
+} from "./session/session-schedule-ui-targets.js";
+import {
   openLocalPrDiscussionWindow,
   readLocalPrParticipant,
 } from "./local-pr/local-pr-session-bridge.js";
@@ -3143,6 +3151,190 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     );
                   return openSessionWindow(parent.id, auxiliary.id);
                 },
+              });
+              registerSessionScheduleHandlers(ipc, {
+                /** 現在の Home ウィンドウを取得する。 */
+                homeWindow: () => requireAuxWindowService().getHomeWindow(),
+                /** IPC の送信元に対応するウィンドウを解決する。 */
+                resolveEventWindow: (event) =>
+                  BrowserWindow.fromWebContents(event.sender),
+                /** 対象 Main の世代と現在のストレージ世代が一致する所有ウィンドウだけを返す。 */
+                resolveOwningSessionWindow: (sessionId, incarnationId) => {
+                  const bridge = requireSessionWindowBridge();
+                  const window = bridge.getWindow(sessionId);
+                  return window &&
+                    bridge.getWindowIncarnation(window) === incarnationId &&
+                    bridge.getWindowStorageGeneration(window) ===
+                      mainStoreContext.storageWorker
+                    ? window
+                    : null;
+                },
+                /** 登録済みの Session ウィンドウかを判定する。 */
+                isSessionWindow: (window) =>
+                  listOpenSessionWindowIds().some(
+                    (id) =>
+                      requireSessionWindowBridge().getWindow(id) === window,
+                  ),
+                /** Home ウィンドウを開いて前面化する。 */
+                openHomeWindow: createHomeWindow,
+                /** 対象個体の存在と世代が現在も一致する場合だけ Session ウィンドウを開く。 */
+                openRunConversation: async (request) => {
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "Session schedule navigation",
+                  );
+                  if (request.target.kind === "main") {
+                    const summary =
+                      await owner.sessionStorage.getSessionSummary?.(
+                        request.target.sessionId,
+                      );
+                    assertPersistentStoreOwnerIsActive(
+                      owner,
+                      "Session schedule navigation",
+                    );
+                    if (
+                      !summary ||
+                      getSessionIncarnationId(summary) !==
+                        request.target.incarnationId
+                    ) {
+                      throw new Error(
+                        "The scheduled Main Session was replaced or deleted.",
+                      );
+                    }
+                    return openSessionWindow(summary.id);
+                  }
+                  const auxiliary =
+                    await requireAuxiliarySessionService().getAuxiliarySessionMetadata(
+                      request.target.sessionId,
+                    );
+                  const parent = auxiliary
+                    ? await owner.sessionStorage.getSessionSummary?.(
+                        auxiliary.parentSessionId,
+                      )
+                    : null;
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Session schedule navigation",
+                  );
+                  if (
+                    !auxiliary ||
+                    auxiliary.createdAt !== request.target.incarnationId ||
+                    auxiliary.parentSessionId !==
+                      request.target.mainSessionId ||
+                    !parent ||
+                    getSessionIncarnationId(parent) !==
+                      request.target.mainIncarnationId
+                  ) {
+                    throw new Error(
+                      "The scheduled Auxiliary Session was replaced or deleted.",
+                    );
+                  }
+                  return openSessionWindow(parent.id, auxiliary.id);
+                },
+                /** 呼出時に現行の予約サービスへ user 主体で委譲する。 */
+                execute: (actor, operation, request) =>
+                  requireSessionScheduleService().execute(
+                    actor,
+                    operation,
+                    request,
+                  ),
+                /** 閉じた Session を含め、予約対象にできる通常の Main / Auxiliary 候補を列挙する。 */
+                listTargets: async () => {
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "Session schedule targets",
+                  );
+                  if (!owner.sessionStorage.getSessionMetadata) {
+                    throw new Error("Session metadata reads are unavailable.");
+                  }
+                  const getSessionMetadata =
+                    owner.sessionStorage.getSessionMetadata.bind(
+                      owner.sessionStorage,
+                    );
+                  return listSessionScheduleTargetOptions({
+                    /** 現行ストアから Main 要約ページを読む。 */
+                    listSessionSummaryPage: async (req) => {
+                      assertPersistentStoreOwnerIsActive(
+                        owner,
+                        "Session schedule targets",
+                      );
+                      return requireMainQueryService().listSessionSummaryPage(
+                        req,
+                      );
+                    },
+                    /** 現行ストアから Main メタデータを読む。 */
+                    getSessionMetadata: async (sessionId) => {
+                      assertPersistentStoreOwnerIsActive(
+                        owner,
+                        "Session schedule targets",
+                      );
+                      return getSessionMetadata(sessionId);
+                    },
+                    /** 現行ストアから通常 Auxiliary 要約を読む。 */
+                    listAuxiliarySessionSummaries: async (parentSessionIds) => {
+                      assertPersistentStoreOwnerIsActive(
+                        owner,
+                        "Session schedule targets",
+                      );
+                      return requireAuxiliarySessionService().listAuxiliarySessionSummaries(
+                        parentSessionIds,
+                      );
+                    },
+                    /** 現行ストアから Auxiliary メタデータを読む。 */
+                    getAuxiliarySessionMetadata: async (auxiliarySessionId) => {
+                      assertPersistentStoreOwnerIsActive(
+                        owner,
+                        "Session schedule targets",
+                      );
+                      return owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(
+                        auxiliarySessionId,
+                      );
+                    },
+                    listOpenSessionWindowIds,
+                  });
+                },
+                /** 予約が参照する対象・登録元の表示メタデータと世代状態を解決する。 */
+                resolveTargets: async (targets) => {
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "Session schedule display targets",
+                  );
+                  if (!owner.sessionStorage.getSessionMetadata) {
+                    throw new Error("Session metadata reads are unavailable.");
+                  }
+                  const getSessionMetadata =
+                    owner.sessionStorage.getSessionMetadata.bind(
+                      owner.sessionStorage,
+                    );
+                  return resolveSessionScheduleTargetDisplays(
+                    {
+                      /** 現行ストアから Main メタデータを読む。 */
+                      getSessionMetadata: async (sessionId) => {
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "Session schedule display targets",
+                        );
+                        return getSessionMetadata(sessionId);
+                      },
+                      /** 現行ストアから Auxiliary メタデータを読む。 */
+                      getAuxiliarySessionMetadata: async (
+                        auxiliarySessionId,
+                      ) => {
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "Session schedule display targets",
+                        );
+                        return owner.auxiliarySessionStorage.getAuxiliarySessionMetadata(
+                          auxiliarySessionId,
+                        );
+                      },
+                    },
+                    targets,
+                  );
+                },
+              });
+              subscribeSessionScheduleChanges((event) => {
+                notifyHomeSchedulesChanged(
+                  requireAuxWindowService().getHomeWindow(),
+                  event,
+                );
               });
               if (!terminalService)
                 throw new Error("Terminal service is unavailable.");

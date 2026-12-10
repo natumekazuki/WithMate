@@ -1,0 +1,494 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import test from "node:test";
+import type { BrowserWindow } from "electron";
+import type { IpcHandleRegistrar } from "../../src-electron/ipc/contracts.js";
+import {
+  SESSION_SCHEDULE_NOT_FOUND_CODE,
+  SESSION_SCHEDULE_REJECTED_CODE,
+  SessionScheduleNotFoundError,
+  SessionScheduleRejectedError,
+} from "../../src-electron/session/session-schedule-errors.js";
+import {
+  notifyHomeSchedulesChanged,
+  registerSessionScheduleHandlers,
+} from "../../src-electron/ipc/session-schedule.js";
+import {
+  listSessionScheduleTargetOptions,
+  resolveSessionScheduleTargetDisplays,
+} from "../../src-electron/session/session-schedule-ui-targets.js";
+import {
+  SESSION_SCHEDULE_ACK_HOME_NAVIGATION_CHANNEL,
+  SESSION_SCHEDULE_CHANGED_EVENT,
+  SESSION_SCHEDULE_EXECUTE_CHANNEL,
+  SESSION_SCHEDULE_NAVIGATE_HOME_EVENT,
+  SESSION_SCHEDULE_NAVIGATE_RUN_CONVERSATION_EVENT,
+  SESSION_SCHEDULE_OPEN_HOME_CHANNEL,
+  SESSION_SCHEDULE_OPEN_RUN_CONVERSATION_CHANNEL,
+  SESSION_SCHEDULE_PENDING_HOME_NAVIGATION_CHANNEL,
+  SESSION_SCHEDULE_PENDING_RUN_NAVIGATION_CHANNEL,
+} from "../../src-shared/session/session-schedule-window-contract.js";
+import type {
+  SessionSchedule,
+  SessionScheduleActor,
+} from "../../src-shared/session/session-schedule.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import { DEFAULT_CHARACTER_THEME_COLORS } from "../../src-shared/character/character-state.js";
+import {
+  buildNewSession,
+  getSessionIncarnationId,
+  projectHomeSessionSummary,
+  projectSessionSummary,
+} from "../../src-shared/session/session-state.js";
+
+/** 検証用の擬似 BrowserWindow を組み立てる。送信イベントと破壊状態を追跡できる。 */
+function createFakeWindow(id: number) {
+  const mainFrame = {};
+  const sent: Array<{ channel: string; args: unknown[] }> = [];
+  const listeners = new Map<string, Array<() => void>>();
+  let destroyed = false;
+  const webContents = {
+    id,
+    mainFrame,
+    /** WebContents が破棄済みかを返す。 */
+    isDestroyed: () => destroyed,
+    /** renderer へ送られた通知を記録する。 */
+    send: (channel: string, ...args: unknown[]) => {
+      sent.push({ channel, args });
+    },
+    /** 破棄イベントの購読を登録する。 */
+    once: (event: string, listener: () => void) => {
+      const list = listeners.get(event) ?? [];
+      list.push(listener);
+      listeners.set(event, list);
+    },
+  };
+  const window = {
+    webContents,
+    /** ウィンドウが破棄済みかを返す。 */
+    isDestroyed: () => destroyed,
+  } as unknown as BrowserWindow;
+  return {
+    window,
+    mainFrame,
+    webContents,
+    sent,
+    /** 検証用にウィンドウを破棄状態へ移す。 */
+    destroy: () => {
+      destroyed = true;
+      for (const listener of listeners.get("destroyed") ?? []) listener();
+    },
+  };
+}
+
+/** テスト用の予約スナップショットを作成する。 */
+function createSampleSchedule(target: SessionTarget): SessionSchedule {
+  return {
+    id: randomUUID(),
+    target,
+    trigger: { kind: "cron", expression: "*/30 * * * *" },
+    input: { userMessage: "Check status" },
+    registrar: { kind: "user" },
+    state: "active",
+    pauseReason: null,
+    revision: 1,
+    nextAt: "2026-12-09T13:00:00.000Z",
+    createdAt: "2026-12-09T12:00:00.000Z",
+    updatedAt: "2026-12-09T12:00:00.000Z",
+    latestRun: null,
+  };
+}
+
+/** Home メインフレームだけが予約操作を実行でき、actor は trusted IPC が常に user として付与することを確かめる。 */
+test("Session Schedule IPC enforces Home main-frame boundary and attaches user actor", async () => {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>();
+  const ipc = {
+    /** 登録された IPC ハンドラーをチャネルごとに保持する。 */
+    handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
+      handlers.set(channel, handler);
+    },
+  } as IpcHandleRegistrar;
+
+  const home = createFakeWindow(1);
+  const sessionWin = createFakeWindow(2);
+  const subFrame = {};
+  const mainTarget: SessionTarget = {
+    kind: "main",
+    sessionId: "main-1",
+    incarnationId: "inc-1",
+  };
+  const executed: Array<{
+    actor: SessionScheduleActor;
+    operation: string;
+    request: unknown;
+  }> = [];
+
+  let nextExecuteError: unknown = null;
+  registerSessionScheduleHandlers(ipc, {
+    /** 現在の Home ウィンドウを返す。 */
+    homeWindow: () => home.window,
+    /** イベント送信元に対応するウィンドウを解決する。 */
+    resolveEventWindow: (event) => {
+      if (event.sender === home.webContents) return home.window;
+      if (event.sender === sessionWin.webContents) return sessionWin.window;
+      return null;
+    },
+    /** 指定 Main 個体の所有ウィンドウだけを返す。 */
+    resolveOwningSessionWindow: (sessionId, incarnationId) =>
+      sessionId === "main-1" && incarnationId === "inc-1"
+        ? sessionWin.window
+        : null,
+    /** 登録済みの Session ウィンドウかを判定する。 */
+    isSessionWindow: (win) => win === sessionWin.window,
+    /** Home ウィンドウを前面化して返す。 */
+    openHomeWindow: async () => home.window,
+    /** 対象の Session ウィンドウを開いて返す。 */
+    openRunConversation: async () => sessionWin.window,
+    /** 委譲された actor と要求を記録して共有契約に沿うページを返す。 */
+    execute: async (actor, operation, request) => {
+      executed.push({ actor, operation, request });
+      if (nextExecuteError) {
+        const error = nextExecuteError;
+        nextExecuteError = null;
+        throw error;
+      }
+      return {
+        items: [createSampleSchedule(mainTarget)],
+        total: 1,
+        nextOffset: null,
+      } as never;
+    },
+    /** 対象候補は空配列で返す。 */
+    listTargets: async () => [],
+    /** 対象解決は空配列で返す。 */
+    resolveTargets: async () => [],
+  });
+
+  const executeHandler = handlers.get(SESSION_SCHEDULE_EXECUTE_CHANNEL)!;
+  await assert.rejects(
+    async () =>
+      executeHandler(
+        { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
+        "list",
+        {},
+      ),
+    /Home main frame/,
+  );
+  await assert.rejects(
+    async () =>
+      executeHandler(
+        { sender: home.webContents, senderFrame: subFrame },
+        "list",
+        {},
+      ),
+    /Home main frame/,
+  );
+
+  const page = (await executeHandler(
+    { sender: home.webContents, senderFrame: home.mainFrame },
+    "list",
+    { target: mainTarget },
+  )) as { ok: boolean; data: { total: number } };
+  assert.equal(page.ok, true);
+  assert.equal(page.data.total, 1);
+  assert.deepEqual(executed[0]?.actor, { kind: "user" });
+  assert.equal(executed[0]?.operation, "list");
+
+  // 確定拒否は effect: "none"、Worker の outcome 不明や一般例外は effect: "unknown" として搬送する
+  nextExecuteError = new SessionScheduleRejectedError("Revision mismatch.");
+  const rejected = (await executeHandler(
+    { sender: home.webContents, senderFrame: home.mainFrame },
+    "list",
+    {},
+  )) as { ok: false; effect: string; code?: string };
+  assert.equal(rejected.ok, false);
+  assert.equal(rejected.effect, "none");
+  assert.equal(rejected.code, SESSION_SCHEDULE_REJECTED_CODE);
+
+  nextExecuteError = new SessionScheduleNotFoundError();
+  const notFound = (await executeHandler(
+    { sender: home.webContents, senderFrame: home.mainFrame },
+    "list",
+    {},
+  )) as { ok: false; effect: string; code?: string };
+  assert.equal(notFound.ok, false);
+  assert.equal(notFound.effect, "none");
+  assert.equal(notFound.code, SESSION_SCHEDULE_NOT_FOUND_CODE);
+
+  const workerUnknown = Object.assign(new Error("Lost reply after commit."), {
+    code: SESSION_SCHEDULE_REJECTED_CODE,
+    outcome: "unknown",
+  });
+  nextExecuteError = workerUnknown;
+  const unknownOutcome = (await executeHandler(
+    { sender: home.webContents, senderFrame: home.mainFrame },
+    "list",
+    {},
+  )) as { ok: false; effect: string };
+  assert.equal(unknownOutcome.ok, false);
+  assert.equal(unknownOutcome.effect, "unknown");
+
+  const changeEvent = { scheduleId: "sched-1", reason: "queue" as const };
+  notifyHomeSchedulesChanged(home.window, changeEvent);
+  assert.equal(home.sent.at(-1)?.channel, SESSION_SCHEDULE_CHANGED_EVENT);
+  assert.deepEqual(home.sent.at(-1)?.args, [changeEvent]);
+});
+
+/** Session 側から Home Schedules を開く要求は所有ウィンドウ・世代を検証し、Home と Session の両方向遷移を配送することを確かめる。 */
+test("Session Schedule navigation IPC verifies owning Session incarnation and delivers pending navigation", async () => {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>();
+  const ipc = {
+    /** 登録された IPC ハンドラーを保持する。 */
+    handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
+      handlers.set(channel, handler);
+    },
+  } as IpcHandleRegistrar;
+
+  const home = createFakeWindow(10);
+  const sessionWin = createFakeWindow(20);
+  const auxTarget: SessionTarget = {
+    kind: "auxiliary",
+    sessionId: "aux-1",
+    incarnationId: "aux-inc-1",
+    mainSessionId: "main-1",
+    mainIncarnationId: "main-inc-1",
+  };
+  const wrongIncarnationTarget: SessionTarget = {
+    ...auxTarget,
+    mainIncarnationId: "main-inc-stale",
+  };
+
+  registerSessionScheduleHandlers(ipc, {
+    /** 現在の Home ウィンドウを返す。 */
+    homeWindow: () => home.window,
+    /** イベント送信元に対応するウィンドウを解決する。 */
+    resolveEventWindow: (event) => {
+      if (event.sender === home.webContents) return home.window;
+      if (event.sender === sessionWin.webContents) return sessionWin.window;
+      return null;
+    },
+    /** 正確な世代の Main Session ウィンドウだけを返す。 */
+    resolveOwningSessionWindow: (sessionId, incarnationId) =>
+      sessionId === "main-1" && incarnationId === "main-inc-1"
+        ? sessionWin.window
+        : null,
+    /** 登録済みの Session ウィンドウかを判定する。 */
+    isSessionWindow: (win) => win === sessionWin.window,
+    /** Home ウィンドウを前面化して返す。 */
+    openHomeWindow: async () => home.window,
+    /** 対象の Session ウィンドウを開いて返す。 */
+    openRunConversation: async () => sessionWin.window,
+    /** 未使用の実行ポート。 */
+    execute: async () => {
+      throw new Error("unused");
+    },
+    /** 未使用の候補一覧ポート。 */
+    listTargets: async () => [],
+    /** 未使用の解決ポート。 */
+    resolveTargets: async () => [],
+  });
+
+  const openHome = handlers.get(SESSION_SCHEDULE_OPEN_HOME_CHANNEL)!;
+  const pendingHome = handlers.get(
+    SESSION_SCHEDULE_PENDING_HOME_NAVIGATION_CHANNEL,
+  )!;
+  const ackHome = handlers.get(SESSION_SCHEDULE_ACK_HOME_NAVIGATION_CHANNEL)!;
+  const openRun = handlers.get(SESSION_SCHEDULE_OPEN_RUN_CONVERSATION_CHANNEL)!;
+  const pendingRun = handlers.get(
+    SESSION_SCHEDULE_PENDING_RUN_NAVIGATION_CHANNEL,
+  )!;
+
+  await assert.rejects(
+    async () =>
+      openHome(
+        { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
+        { target: wrongIncarnationTarget },
+      ),
+    /owning Session Window/,
+  );
+
+  await openHome(
+    { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
+    { target: auxTarget },
+  );
+  assert.deepEqual(home.sent.at(-1), {
+    channel: SESSION_SCHEDULE_NAVIGATE_HOME_EVENT,
+    args: [{ target: auxTarget }],
+  });
+  await ackHome(
+    { sender: home.webContents, senderFrame: home.mainFrame },
+    { target: auxTarget },
+  );
+  assert.equal(
+    await pendingHome({
+      sender: home.webContents,
+      senderFrame: home.mainFrame,
+    }),
+    null,
+  );
+
+  await openRun(
+    { sender: home.webContents, senderFrame: home.mainFrame },
+    { target: auxTarget, turnId: "42" },
+  );
+  assert.deepEqual(sessionWin.sent.at(-1), {
+    channel: SESSION_SCHEDULE_NAVIGATE_RUN_CONVERSATION_EVENT,
+    args: [{ target: auxTarget, turnId: "42" }],
+  });
+  assert.deepEqual(
+    await pendingRun({
+      sender: sessionWin.webContents,
+      senderFrame: sessionWin.mainFrame,
+    }),
+    { target: auxTarget, turnId: "42" },
+  );
+});
+
+/** 閉じた通常 Main/Aux を候補に含めつつ Character 作成用や読取専用を除外し、削除済み・旧世代を区別して解決できることを確かめる。 */
+test("Target option listing includes closed normal sessions and target resolution distinguishes stale incarnations", async () => {
+  const closedMain = buildNewSession({
+    id: "main-closed",
+    taskTitle: "Closed Main Session",
+    workspacePath: "/work",
+    workspaceLabel: "work",
+    branch: "main",
+    provider: "codex",
+    characterId: "char-aoi",
+    character: "Aoi",
+    characterIconPath: "",
+    characterThemeColors: DEFAULT_CHARACTER_THEME_COLORS,
+    approvalMode: "on-request",
+  });
+  const authoringMain = buildNewSession({
+    id: "main-authoring",
+    taskTitle: "Character Authoring",
+    workspacePath: "/work",
+    workspaceLabel: "work",
+    branch: "main",
+    provider: "codex",
+    sessionKind: "character-authoring",
+    characterId: "char-rin",
+    character: "Rin",
+    characterIconPath: "",
+    characterThemeColors: DEFAULT_CHARACTER_THEME_COLORS,
+    approvalMode: "on-request",
+  });
+  const closedMainSummary = projectSessionSummary(closedMain);
+  const authoringSummary = projectSessionSummary(authoringMain);
+
+  const deps = {
+    /** pinned は空、recent に閉じた通常 Session と Character 作成 Session を返す。 */
+    listSessionSummaryPage: async (request?: { scope?: string } | null) => ({
+      scope: (request?.scope ?? "recent") as "recent" | "pinned",
+      entries:
+        request?.scope === "pinned"
+          ? []
+          : [
+              projectHomeSessionSummary(closedMainSummary),
+              projectHomeSessionSummary(authoringSummary),
+            ],
+      hasMore: false,
+      nextCursor: null,
+    }),
+    /** 保存済みメタデータを返す。 */
+    getSessionMetadata: async (sessionId: string) => {
+      if (sessionId === "main-closed") {
+        return { summary: closedMainSummary, characterRuntimeSnapshot: null };
+      }
+      if (sessionId === "main-authoring") {
+        return { summary: authoringSummary, characterRuntimeSnapshot: null };
+      }
+      return null;
+    },
+    /** 閉じた Main 配下の通常 Auxiliary を返す。 */
+    listAuxiliarySessionSummaries: async (parentIds: readonly string[]) =>
+      parentIds.includes("main-closed")
+        ? [
+            {
+              id: "aux-closed",
+              parentSessionId: "main-closed",
+              runState: "idle" as const,
+              title: "Closed Aux",
+              provider: "codex",
+              catalogRevision: 1,
+              model: "gpt-5",
+              reasoningEffort: "medium" as const,
+              approvalMode: "on-request" as const,
+              codexSandboxMode: "workspace-write" as const,
+              codexSpeed: "standard" as const,
+              codexReviewer: "user" as const,
+              customAgentName: "",
+              threadId: "",
+              displayAfterMessageIndex: null,
+              createdAt: "2026-12-09T10:00:00.000Z",
+              updatedAt: "2026-12-09T11:00:00.000Z",
+              character: "Rin",
+            },
+          ]
+        : [],
+    /** 対象 Auxiliary のメタデータを返す。 */
+    getAuxiliarySessionMetadata: async (id: string) =>
+      id === "aux-closed"
+        ? {
+            id: "aux-closed",
+            parentSessionId: "main-closed",
+            runState: "idle" as const,
+            title: "Closed Aux",
+            provider: "codex",
+            catalogRevision: 1,
+            model: "gpt-5",
+            reasoningEffort: "medium" as const,
+            approvalMode: "on-request" as const,
+            codexSandboxMode: "workspace-write" as const,
+            codexSpeed: "standard" as const,
+            codexReviewer: "user" as const,
+            customAgentName: "",
+            threadId: "",
+            composerDraft: "",
+            messages: [],
+            displayAfterMessageIndex: null,
+            createdAt: "2026-12-09T10:00:00.000Z",
+            updatedAt: "2026-12-09T11:00:00.000Z",
+          }
+        : null,
+    /** 開いているウィンドウは 0 件とする。 */
+    listOpenSessionWindowIds: () => [],
+  };
+
+  const options = await listSessionScheduleTargetOptions(deps);
+  assert.equal(options.length, 2);
+  assert.ok(
+    options.some(
+      (opt) =>
+        opt.target.kind === "main" &&
+        opt.target.sessionId === "main-closed" &&
+        opt.isOpen === false,
+    ),
+  );
+  assert.ok(
+    options.some(
+      (opt) =>
+        opt.target.kind === "auxiliary" &&
+        opt.target.sessionId === "aux-closed" &&
+        opt.parentTitle === "Closed Main Session" &&
+        opt.isOpen === false,
+    ),
+  );
+
+  const closedIncarnationId = getSessionIncarnationId(closedMainSummary);
+  const displays = await resolveSessionScheduleTargetDisplays(deps, [
+    {
+      kind: "main",
+      sessionId: "main-closed",
+      incarnationId: closedIncarnationId,
+    },
+    { kind: "main", sessionId: "main-closed", incarnationId: "inc-old" },
+    { kind: "main", sessionId: "missing", incarnationId: "inc-missing" },
+  ]);
+  assert.equal(displays[0]?.exists, true);
+  assert.equal(displays[0]?.currentIncarnation, true);
+  assert.equal(displays[1]?.exists, true);
+  assert.equal(displays[1]?.currentIncarnation, false);
+  assert.equal(displays[2]?.exists, false);
+  assert.equal(displays[2]?.currentIncarnation, false);
+});

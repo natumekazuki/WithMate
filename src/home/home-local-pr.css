@@ -1,14 +1,3 @@
-.home-page .home-settings-rail .home-pane-toggle {
-  display: inline-flex;
-  flex-wrap: wrap;
-}
-
-@media (min-width: 961px) {
-  .home-page .home-settings-rail .home-header-search {
-    flex-basis: 205px;
-  }
-}
-
 .home-local-pr-panel {
   display: flex;
   flex: 1;
