@@ -626,6 +626,7 @@
 }
 
 .local-pr-description {
+  overflow-x: auto;
   overflow-wrap: anywhere;
 }
 .local-pr-app .local-pr-description .message-image-trigger {
@@ -640,10 +641,6 @@
   height: auto;
   max-width: 100%;
   max-height: min(50dvh, 32rem);
-}
-.local-pr-description :is(pre, table) {
-  max-width: 100%;
-  overflow: auto;
 }
 .local-pr-description-editor > :is(textarea, div[aria-label]) {
   min-height: 10rem;
@@ -990,6 +987,7 @@
 }
 
 .local-pr-diff-threads {
+  display: flow-root;
   padding: 0 8px 6px;
 }
 .local-pr-diff-threads .local-pr-thread {
