@@ -82,7 +82,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         draft: false,
         replyTo: "29860628-46e6-47a7-99b5-d90906e755fd",
         anchor: null,
-        body: "Historical reply without a recorded recipient.",
+        body: "**Reply** with ![remote](https://example.test/review.png)\n\n`![example](C:/fixture/code.png)`",
         senderTitle: "Historical Author",
       },
       {
@@ -100,7 +100,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           startLine: 4,
           endLine: 4,
         },
-        body: "Check the boundary.",
+        body: "### Review\n\n- **Check** ![local](C:/fixture/review.png)\n- `code`",
         recipient: {
           target: { ...author, sessionId: "before-review" },
           title: "Before Review",
@@ -133,6 +133,17 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         body: "User-facing result.",
         senderTitle: "Review Agent",
         recipient: { kind: "user" },
+      },
+      {
+        id: "8154d640-0ee0-4d09-9b50-93ca03d544ca",
+        version: 1,
+        author: { kind: "user" },
+        createdAt: "",
+        updatedAt: "",
+        draft: true,
+        replyTo: null,
+        anchor: null,
+        body: "**Draft** ![local](C:/fixture/draft.png)",
       },
     ],
     versions: [
@@ -178,6 +189,11 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const submissions: Array<LocalPrInput<"pr_submit">> = [];
   let sourceCommit = sha;
   const editors: Array<LocalPrInput<"open_comment_editor">> = [];
+  const inspected: Array<{
+    target: string;
+    prId?: string;
+    commentId?: string;
+  }> = [];
   const links: Array<LocalPrInput<"open_comment_session">> = [];
   let picked = 0;
   let pasted = 0;
@@ -312,7 +328,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       return { status: "opened", targetType: "local-path", target };
     },
     /** この fixture では画像の内容検査を利用できないことを返す。 */
-    inspectImage: async () => {
+    inspectImage: async (target, prId, commentId) => {
+      inspected.push({ target, prId, commentId });
       throw new Error("No image in this fixture.");
     },
     /** 画像の読み込み経路への意図しない進入を検出する。 */
@@ -505,6 +522,51 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     assert.ok(historicalReply);
     assert.equal(historicalReply.textContent, "Historical Author");
+    const rootComment = first.querySelector(
+      "#local-pr-comment-29860628-46e6-47a7-99b5-d90906e755fd",
+    );
+    assert.equal(rootComment?.querySelector("h3")?.textContent, "Review");
+    assert.equal(rootComment?.querySelector("li strong")?.textContent, "Check");
+    assert.equal(rootComment?.querySelector("li code")?.textContent, "code");
+    const reply = first.querySelector(
+      "#local-pr-comment-b223353a-63a0-4d68-802b-a57d12044f6e",
+    );
+    assert.equal(
+      reply?.querySelector(".local-pr-description strong")?.textContent,
+      "Reply",
+    );
+    assert.equal(
+      reply?.querySelector("img")?.getAttribute("src"),
+      "https://example.test/review.png",
+    );
+    assert.match(
+      reply?.querySelector("code")?.textContent ?? "",
+      /!\[example\]/,
+    );
+    assert.ok(
+      inspected.some(
+        (item) =>
+          item.prId === detail.id &&
+          item.commentId === "29860628-46e6-47a7-99b5-d90906e755fd" &&
+          item.target.includes("review.png"),
+      ),
+    );
+    assert.ok(!inspected.some((item) => item.target.includes("code.png")));
+    const draft = first.querySelector(
+      "#local-pr-comment-8154d640-0ee0-4d09-9b50-93ca03d544ca",
+    );
+    assert.equal(
+      draft?.querySelector(".local-pr-description strong")?.textContent,
+      "Draft",
+    );
+    assert.ok(
+      inspected.some(
+        (item) =>
+          item.prId === detail.id &&
+          item.commentId === "8154d640-0ee0-4d09-9b50-93ca03d544ca" &&
+          item.target.includes("draft.png"),
+      ),
+    );
     fail = true;
     await act(async () => {
       listeners.forEach((listener) => listener());
