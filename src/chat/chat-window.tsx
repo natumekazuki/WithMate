@@ -77,7 +77,6 @@ import {
 } from "./session-switcher.js";
 import {
   ALL_MAIN_THREADS_ID,
-  threadPageIndexes,
   useMainConversationThreads,
 } from "./conversation/use-main-conversation-threads.js";
 import { getWithMateApi } from "../app/renderer-withmate-api.js";
@@ -1275,63 +1274,6 @@ export function ChatWindow({
       renderedMessageViewMode,
     ],
   );
-  const mainSessionId =
-    concurrentChats?.mainSession?.id ?? concurrentChats?.main.sessionId;
-  const auxiliarySessionId =
-    concurrentChats?.auxiliarySession?.id ??
-    concurrentChats?.auxiliary?.sessionId;
-  const expectedMainFrameId = mainThreads.showAllThreads
-    ? ALL_MAIN_THREADS_ID
-    : mainThreads.frame?.child
-      ? conversationPeerKey(mainThreads.frame.child.target)
-      : undefined;
-  const currentMainColumnControls =
-    mainColumnControlsRef.current?.sessionId === mainSessionId &&
-    mainColumnControlsRef.current?.frameId === expectedMainFrameId
-      ? mainColumnControlsRef.current
-      : null;
-  const currentAuxiliaryColumnControls =
-    auxiliaryColumnControlsRef.current?.sessionId === auxiliarySessionId
-      ? auxiliaryColumnControlsRef.current
-      : null;
-  const mainHasConversationContent = Boolean(
-    concurrentChats &&
-    concurrentChats.mainContentReady !== false &&
-    mainThreads.ready &&
-    (currentMainColumnControls
-      ? currentMainColumnControls.hasConversationContent
-      : mainThreads.frame
-        ? threadPageIndexes(mainThreads.frame).length > 0
-        : (concurrentChats.mainSession?.messages?.length ??
-            resolvedMessageColumnProps.messages.length) > 0 ||
-          concurrentChats.mainSession?.runState === "running" ||
-          (concurrentChats.mainLiveRun?.runState !== undefined
-            ? concurrentChats.mainLiveRun.runState === "running"
-            : Boolean(concurrentChats.mainLiveRun)) ||
-          Boolean(concurrentChats.mainLiveRun?.assistantText) ||
-          Boolean(concurrentChats.mainLiveRun?.errorMessage) ||
-          (!concurrentChats.api &&
-            (resolvedMessageColumnProps.isRunning ||
-              resolvedMessageColumnProps.hasLiveRunAssistantText ||
-              Boolean(resolvedMessageColumnProps.liveRunErrorMessage)))),
-  );
-  const auxiliaryHasConversationContent = Boolean(
-    concurrentChats?.auxiliary &&
-    (currentAuxiliaryColumnControls
-      ? currentAuxiliaryColumnControls.hasConversationContent
-      : (concurrentChats.auxiliarySession?.messages?.length ??
-          concurrentChats.auxiliary.messages.length) > 0 ||
-        concurrentChats.auxiliarySession?.runState === "running" ||
-        (concurrentChats.auxiliaryLiveRun?.runState !== undefined
-          ? concurrentChats.auxiliaryLiveRun.runState === "running"
-          : Boolean(concurrentChats.auxiliaryLiveRun)) ||
-        Boolean(concurrentChats.auxiliaryLiveRun?.assistantText) ||
-        Boolean(concurrentChats.auxiliaryLiveRun?.errorMessage) ||
-        (!concurrentChats.api &&
-          (concurrentChats.auxiliary.isRunning ||
-            concurrentChats.auxiliary.hasLiveRunAssistantText ||
-            Boolean(concurrentChats.auxiliary.liveRunErrorMessage)))),
-  );
   const activeConcurrentPane: "main" | "auxiliary" | null = concurrentChats
     ? viewingMainChild
       ? "main"
@@ -1339,18 +1281,15 @@ export function ChatWindow({
         ? "auxiliary"
         : concurrentChats.target
     : null;
-  const showMainInactiveOverlay =
-    activeConcurrentPane === "auxiliary" && mainHasConversationContent;
-  const showAuxiliaryInactiveOverlay =
-    activeConcurrentPane === "main" && auxiliaryHasConversationContent;
   const rawTargetColumnControls =
     concurrentChats?.target === "auxiliary"
       ? auxiliaryColumnControlsRef.current
       : mainColumnControlsRef.current;
   const targetSessionId =
     concurrentChats?.target === "auxiliary"
-      ? auxiliarySessionId
-      : mainSessionId;
+      ? (concurrentChats.auxiliarySession?.id ??
+        concurrentChats.auxiliary?.sessionId)
+      : (concurrentChats?.mainSession?.id ?? concurrentChats?.main?.sessionId);
   const targetColumnControls =
     rawTargetColumnControls?.sessionId === targetSessionId
       ? rawTargetColumnControls
@@ -1671,81 +1610,74 @@ export function ChatWindow({
           ) : null
         }
         messageColumn={
-          <>
-            <div
-              ref={mainColumnElementRef}
-              id="session-main-chat-pane"
-              className="concurrent-chat-column-content"
-            >
-              {!viewingMainChild &&
-              (!mainThreads.canRead ||
-                concurrentChats?.mainContentReady === false)
-                ? concurrentChats?.mainReadFeedback
-                : null}
-              {!viewingMainChild &&
-              mainVisible &&
-              mainThreads.loading &&
-              !mainThreads.ready ? (
-                <LoadingIndicator
-                  className="concurrent-chat-state"
-                  label="Loading conversations"
-                />
-              ) : null}
-              {viewingMainChild ? (
-                managedChildColumn
-              ) : concurrentChats &&
-                (concurrentChats.mainContentReady === false ||
-                  !mainThreads.ready) ? null : concurrentChats ? (
-                <ConversationMessageColumn
-                  session={
-                    concurrentChats.mainSession ?? {
-                      id: resolvedMessageColumnProps.sessionId,
-                    }
-                  }
-                  messageSourceKind="session"
-                  composerRegistry={composerProps.composerController?.registry}
-                  baseProps={{
-                    ...resolvedMessageColumnProps,
-                    inputReadContext: withManagedRecipient(
-                      concurrentChats.main.inputReadContext,
-                    ),
-                    onQuoteMessageText: managedChild
-                      ? undefined
-                      : resolvedMessageColumnProps.onQuoteMessageText,
-                    isContentActive:
-                      !managedChild &&
-                      (resolvedMessageColumnProps.isContentActive ?? true) &&
-                      concurrentChats.target === "main",
-                    messageViewMode: renderedMessageViewMode,
-                  }}
-                  enabled={mainVisible}
-                  api={concurrentChats.api}
-                  liveRun={concurrentChats.mainLiveRun}
-                  stateCache={conversationStateCacheRef.current}
-                  frame={mainThreads.frame}
-                  mainThreads={mainThreads.projection}
-                  showAllThreads={mainThreads.showAllThreads}
-                  onColumnControls={handleMainColumnControls}
-                  navigatorActive={
-                    messageNavigatorActive &&
-                    screenProps.isRightPaneVisible !== false &&
-                    concurrentChats.target === "main"
-                  }
-                />
-              ) : (
-                <StableSessionMessageColumn
-                  {...resolvedMessageColumnProps}
-                  messageViewMode={renderedMessageViewMode}
-                />
-              )}
-            </div>
-            {showMainInactiveOverlay ? (
-              <div
-                className="concurrent-chat-target-overlay"
-                aria-hidden="true"
+          <div
+            ref={mainColumnElementRef}
+            id="session-main-chat-pane"
+            className="concurrent-chat-column-content"
+          >
+            {!viewingMainChild &&
+            (!mainThreads.canRead ||
+              concurrentChats?.mainContentReady === false)
+              ? concurrentChats?.mainReadFeedback
+              : null}
+            {!viewingMainChild &&
+            mainVisible &&
+            mainThreads.loading &&
+            !mainThreads.ready ? (
+              <LoadingIndicator
+                className="concurrent-chat-state"
+                label="Loading conversations"
               />
             ) : null}
-          </>
+            {viewingMainChild ? (
+              managedChildColumn
+            ) : concurrentChats &&
+              (concurrentChats.mainContentReady === false ||
+                !mainThreads.ready) ? null : concurrentChats ? (
+              <ConversationMessageColumn
+                session={
+                  concurrentChats.mainSession ?? {
+                    id: resolvedMessageColumnProps.sessionId,
+                  }
+                }
+                messageSourceKind="session"
+                composerRegistry={composerProps.composerController?.registry}
+                baseProps={{
+                  ...resolvedMessageColumnProps,
+                  inputReadContext: withManagedRecipient(
+                    concurrentChats.main.inputReadContext,
+                  ),
+                  onQuoteMessageText: managedChild
+                    ? undefined
+                    : resolvedMessageColumnProps.onQuoteMessageText,
+                  isContentActive:
+                    !managedChild &&
+                    (resolvedMessageColumnProps.isContentActive ?? true) &&
+                    concurrentChats.target === "main",
+                  isInactivePane: activeConcurrentPane === "auxiliary",
+                  messageViewMode: renderedMessageViewMode,
+                }}
+                enabled={mainVisible}
+                api={concurrentChats.api}
+                liveRun={concurrentChats.mainLiveRun}
+                stateCache={conversationStateCacheRef.current}
+                frame={mainThreads.frame}
+                mainThreads={mainThreads.projection}
+                showAllThreads={mainThreads.showAllThreads}
+                onColumnControls={handleMainColumnControls}
+                navigatorActive={
+                  messageNavigatorActive &&
+                  screenProps.isRightPaneVisible !== false &&
+                  concurrentChats.target === "main"
+                }
+              />
+            ) : (
+              <StableSessionMessageColumn
+                {...resolvedMessageColumnProps}
+                messageViewMode={renderedMessageViewMode}
+              />
+            )}
+          </div>
         }
         auxiliaryHeader={
           concurrentChats &&
@@ -1808,80 +1740,70 @@ export function ChatWindow({
         }
         auxiliaryMessageColumn={
           concurrentChats ? (
-            <>
-              <div
-                ref={auxiliaryColumnElementRef}
-                id="session-auxiliary-chat-pane"
-                className="concurrent-chat-column-content"
-              >
-                {viewingAuxiliaryChild ? (
-                  managedChildColumn
-                ) : concurrentChats.auxiliary ? (
-                  <>
-                    <ConversationMessageColumn
-                      session={
-                        concurrentChats.auxiliarySession ?? {
-                          id: concurrentChats.auxiliary.sessionId,
-                        }
+            <div
+              ref={auxiliaryColumnElementRef}
+              id="session-auxiliary-chat-pane"
+              className="concurrent-chat-column-content"
+            >
+              {viewingAuxiliaryChild ? (
+                managedChildColumn
+              ) : concurrentChats.auxiliary ? (
+                <>
+                  <ConversationMessageColumn
+                    session={
+                      concurrentChats.auxiliarySession ?? {
+                        id: concurrentChats.auxiliary.sessionId,
                       }
-                      messageSourceKind="auxiliary"
-                      composerRegistry={
-                        composerProps.composerController?.registry
-                      }
-                      baseProps={{
-                        ...concurrentChats.auxiliary,
-                        inputReadContext: withManagedRecipient(
-                          concurrentChats.auxiliary.inputReadContext,
-                        ),
-                        onQuoteMessageText: managedChild
-                          ? undefined
-                          : concurrentChats.auxiliary.onQuoteMessageText,
-                        isContentActive:
-                          !managedChild &&
-                          (concurrentChats.auxiliary.isContentActive ?? true) &&
-                          concurrentChats.target === "auxiliary",
-                        messageViewMode: renderedMessageViewMode,
-                      }}
-                      enabled={
-                        isConversationVisible && concurrentChats.widthRatio > 0
-                      }
-                      api={concurrentChats.api}
-                      liveRun={concurrentChats.auxiliaryLiveRun}
-                      stateCache={conversationStateCacheRef.current}
-                      onColumnControls={handleAuxiliaryColumnControls}
-                      navigatorActive={
-                        messageNavigatorActive &&
-                        screenProps.isRightPaneVisible !== false &&
-                        concurrentChats.target === "auxiliary"
-                      }
-                    />
-                    {concurrentChats.error ? (
-                      <div
-                        className="auxiliary-chat-refresh-error"
-                        role="alert"
-                      >
-                        {concurrentChats.error}
-                      </div>
-                    ) : null}
-                  </>
-                ) : concurrentChats.loading ? (
-                  <LoadingIndicator
-                    label="Loading Auxiliary"
-                    className="concurrent-chat-state"
+                    }
+                    messageSourceKind="auxiliary"
+                    composerRegistry={
+                      composerProps.composerController?.registry
+                    }
+                    baseProps={{
+                      ...concurrentChats.auxiliary,
+                      inputReadContext: withManagedRecipient(
+                        concurrentChats.auxiliary.inputReadContext,
+                      ),
+                      onQuoteMessageText: managedChild
+                        ? undefined
+                        : concurrentChats.auxiliary.onQuoteMessageText,
+                      isContentActive:
+                        !managedChild &&
+                        (concurrentChats.auxiliary.isContentActive ?? true) &&
+                        concurrentChats.target === "auxiliary",
+                      isInactivePane: activeConcurrentPane === "main",
+                      messageViewMode: renderedMessageViewMode,
+                    }}
+                    enabled={
+                      isConversationVisible && concurrentChats.widthRatio > 0
+                    }
+                    api={concurrentChats.api}
+                    liveRun={concurrentChats.auxiliaryLiveRun}
+                    stateCache={conversationStateCacheRef.current}
+                    onColumnControls={handleAuxiliaryColumnControls}
+                    navigatorActive={
+                      messageNavigatorActive &&
+                      screenProps.isRightPaneVisible !== false &&
+                      concurrentChats.target === "auxiliary"
+                    }
                   />
-                ) : concurrentChats.error ? (
-                  <div className="concurrent-chat-state" role="alert">
-                    {concurrentChats.error}
-                  </div>
-                ) : null}
-              </div>
-              {showAuxiliaryInactiveOverlay ? (
-                <div
-                  className="concurrent-chat-target-overlay"
-                  aria-hidden="true"
+                  {concurrentChats.error ? (
+                    <div className="auxiliary-chat-refresh-error" role="alert">
+                      {concurrentChats.error}
+                    </div>
+                  ) : null}
+                </>
+              ) : concurrentChats.loading ? (
+                <LoadingIndicator
+                  label="Loading Auxiliary"
+                  className="concurrent-chat-state"
                 />
+              ) : concurrentChats.error ? (
+                <div className="concurrent-chat-state" role="alert">
+                  {concurrentChats.error}
+                </div>
               ) : null}
-            </>
+            </div>
           ) : null
         }
         auxiliarySplitter={

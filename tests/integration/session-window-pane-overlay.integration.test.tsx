@@ -24,6 +24,7 @@ type PaneOverlayScenario = {
   mainRunning: boolean;
   auxRunning: boolean;
   withChildThreads: boolean;
+  failSentDeliveries?: boolean;
 };
 
 /** 隔離 fixture 上で SessionWindowApp を描画し、操作対象と状態に応じたオーバーレイ有無を検証する。 */
@@ -139,8 +140,13 @@ async function withMountedSessionWindow(
   api.subscribeLiveSessionRun = () => () => {};
   /** 軽量ライブ状態購読の解除関数を返す。 */
   api.subscribeLiveSessionRunStatus = () => () => {};
-  /** Main のスレッド投影（Coordinator では子スレッドを含む）を返す。 */
+  /** Main のスレッド投影（Coordinator では子スレッドを含む）と送信履歴の読取結果を返す。 */
   api.readSessionExecution = (async (_owner: string, operation: string) => {
+    if (operation === "list_sent_instruction_cards") {
+      return scenario.failSentDeliveries
+        ? { ok: false, message: "Could not load sent messages." }
+        : { ok: true, cursors: { receipts: null, steers: null }, items: [] };
+    }
     if (operation !== "read_conversation_threads") {
       return { ok: false, message: "unsupported" };
     }
@@ -221,18 +227,18 @@ async function withMountedSessionWindow(
       });
     }
   };
-  /** Main 本文枠直下のオーバーレイ有無を返す。 */
+  /** Main 本文枠内のオーバーレイ有無を返す。 */
   const hasMainOverlay = () =>
     Boolean(
       document.querySelector(
-        ".session-concurrent-chat-main > .session-concurrent-chat-message-content > .concurrent-chat-target-overlay",
+        ".session-concurrent-chat-main .session-concurrent-chat-message-content .concurrent-chat-target-overlay",
       ),
     );
-  /** Auxiliary 本文枠直下のオーバーレイ有無を返す。 */
+  /** Auxiliary 本文枠内のオーバーレイ有無を返す。 */
   const hasAuxOverlay = () =>
     Boolean(
       document.querySelector(
-        ".session-concurrent-chat-auxiliary > .session-concurrent-chat-message-content > .concurrent-chat-target-overlay",
+        ".session-concurrent-chat-auxiliary .session-concurrent-chat-message-content .concurrent-chat-target-overlay",
       ),
     );
   /** ActionDock の対象切替ボタンで Main または Auxiliary を選択する。 */
@@ -438,6 +444,39 @@ test("SessionWindowApp はロール・実行状態・スレッド切替によら
       await selectTarget("Auxiliary");
       assert.equal(hasMainOverlay(), false);
       assert.equal(hasAuxOverlay(), false);
+    },
+  );
+
+  // 5. 空の子スレッドで送信履歴の読取だけ失敗した Main 列を Aux から見ると、
+  //    本文領域に Retry Sent Messages のエラーが出ているため Main も非選択オーバーレイの対象になる。
+  await withMountedSessionWindow(
+    {
+      sessionRole: "overall-coordinator",
+      mainMessages: populatedMainMessages,
+      auxMessages: populatedAuxMessages,
+      mainRunning: true,
+      auxRunning: false,
+      withChildThreads: true,
+      failSentDeliveries: true,
+    },
+    async ({
+      document,
+      hasMainOverlay,
+      hasAuxOverlay,
+      selectTarget,
+      selectMainThread,
+    }) => {
+      await selectTarget("Auxiliary");
+      await selectMainThread("Worker Empty");
+      assert.match(
+        document.querySelector("#session-main-chat-pane")?.textContent ?? "",
+        /Retry Sent Messages/,
+      );
+      assert.equal(hasMainOverlay(), true);
+      assert.equal(hasAuxOverlay(), false);
+      await selectTarget("Main");
+      assert.equal(hasMainOverlay(), false);
+      assert.equal(hasAuxOverlay(), true);
     },
   );
 });

@@ -258,7 +258,6 @@ export type ConversationColumnControls = {
   frameId?: string;
   liveFrameId?: string;
   runningFrameId?: string;
-  hasConversationContent: boolean;
 };
 
 /** 保存履歴、予約入力、ライブ応答を同じ列へ投影し、会話ごとの閲覧・移動状態を保つ。対象がなければ列を返さない。 */
@@ -2384,33 +2383,6 @@ export function useConversationMessageColumn({
         ? conversationPeerKey(liveChild.target)
         : ""
       : undefined;
-  const responsePending =
-    !isBrowsing &&
-    (isResponseBindingPending ||
-      (!hasActiveRun &&
-        (!!queuedProjection.activeReceipt ||
-          (!!queuedProjection.pendingSubmission &&
-            !queuedProjection.pendingSubmission.error))));
-  const submissionError = queuedProjection.pendingSubmission?.error ?? "";
-  const liveRunErrorMessage =
-    conversation.error ||
-    (api ? (liveRun?.errorMessage ?? "") : baseProps.liveRunErrorMessage);
-  const hasQueueTail =
-    !isBrowsing &&
-    (queuedProjection.tail.length > 0 ||
-      queuedProjection.localTail.length > 0 ||
-      Boolean(liveState.liveReadError) ||
-      Boolean(queue.error) ||
-      Boolean(queue.announcement) ||
-      (queue.loading && queue.receipts.length > 0));
-  const hasConversationContent =
-    projection.messages.length > 0 ||
-    (!isBrowsing && hasActiveRun) ||
-    responsePending ||
-    Boolean(submissionError) ||
-    hasQueueTail ||
-    assistantText.length > 0 ||
-    Boolean(liveRunErrorMessage);
   useEffect(() => {
     onColumnControls?.({
       sessionId,
@@ -2431,7 +2403,6 @@ export function useConversationMessageColumn({
       frameId,
       liveFrameId,
       runningFrameId,
-      hasConversationContent,
     });
   }, [
     allMessagesCollapsed,
@@ -2456,7 +2427,6 @@ export function useConversationMessageColumn({
     frameId,
     liveFrameId,
     runningFrameId,
-    hasConversationContent,
   ]);
   /** 回答後に最新状態を読み、会話の切替や新着イベントがあれば遅れて届いた結果で上書きしない。 */
   const reloadLiveRun = async (
@@ -2657,7 +2627,13 @@ export function useConversationMessageColumn({
     (session?.accessMode !== undefined && session.accessMode !== "active");
   const renderQueueTail = useMemo(
     () =>
-      hasQueueTail
+      !isBrowsing &&
+      (queuedProjection.tail.length > 0 ||
+        queuedProjection.localTail.length > 0 ||
+        liveState.liveReadError ||
+        queue.error ||
+        queue.announcement ||
+        (queue.loading && queue.receipts.length > 0))
         ? (
             resolveImageSource: MarkdownImageResolver,
             markdownImageContext: MarkdownImageContext,
@@ -2730,7 +2706,7 @@ export function useConversationMessageColumn({
           )
         : undefined,
     [
-      hasQueueTail,
+      isBrowsing,
       api,
       columnCharacter,
       baseProps.inputReadContext,
@@ -2805,8 +2781,14 @@ export function useConversationMessageColumn({
     messageJumpRequest: conversation.messageJumpRequest,
     savedReplySourceIndexes,
     isRunning: !isBrowsing && hasActiveRun,
-    responsePending,
-    submissionError,
+    responsePending:
+      !isBrowsing &&
+      (isResponseBindingPending ||
+        (!hasActiveRun &&
+          (!!queuedProjection.activeReceipt ||
+            (!!queuedProjection.pendingSubmission &&
+              !queuedProjection.pendingSubmission.error)))),
+    submissionError: queuedProjection.pendingSubmission?.error ?? "",
     submissionUncertain: queuedProjection.pendingSubmission?.uncertain ?? false,
     pendingRunIndicatorAnnouncement: liveRun?.cancellationState
       ? liveRun.cancellationState === "terminating"
@@ -2852,7 +2834,9 @@ export function useConversationMessageColumn({
     elicitationAction: activeAnsweringRequestId
       ? liveState.elicitationAction
       : null,
-    liveRunErrorMessage,
+    liveRunErrorMessage:
+      conversation.error ||
+      (api ? (liveRun?.errorMessage ?? "") : baseProps.liveRunErrorMessage),
     pendingMessageGroupId: null,
     messageListRef: following.messageListRef,
     isMessageListFollowing: !isBrowsing && following.isMessageListFollowing,

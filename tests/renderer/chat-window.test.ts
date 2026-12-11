@@ -5851,18 +5851,18 @@ test("ChatWindow は管理サブエージェント閲覧中に反対側の非ア
       },
     });
   const container = dom.window.document.getElementById("root") as HTMLElement;
-  /** Main 本文枠直下のオーバーレイ有無を返す。 */
+  /** Main 本文枠内のオーバーレイ有無を返す。 */
   const hasMainOverlay = () =>
     Boolean(
       container.querySelector(
-        ".session-concurrent-chat-main > .session-concurrent-chat-message-content > .concurrent-chat-target-overlay",
+        ".session-concurrent-chat-main .session-concurrent-chat-message-content .concurrent-chat-target-overlay",
       ),
     );
-  /** Auxiliary 本文枠直下のオーバーレイ有無を返す。 */
+  /** Auxiliary 本文枠内のオーバーレイ有無を返す。 */
   const hasAuxOverlay = () =>
     Boolean(
       container.querySelector(
-        ".session-concurrent-chat-auxiliary > .session-concurrent-chat-message-content > .concurrent-chat-target-overlay",
+        ".session-concurrent-chat-auxiliary .session-concurrent-chat-message-content .concurrent-chat-target-overlay",
       ),
     );
 
