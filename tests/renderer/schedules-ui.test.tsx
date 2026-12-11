@@ -32,6 +32,7 @@ import {
 import {
   formatLocalTimeZoneForDate,
   formatUtcDateTime,
+  getLocalDateTimeInputStep,
   getLocalTimeZoneName,
   parseLocalDateTimeInputValue,
   previewScheduleTrigger,
@@ -79,6 +80,21 @@ test("schedule-time converts local datetime inputs without hardcoded timezone an
   const localInput = toLocalDateTimeInputValue(iso);
   assert.equal(parseLocalDateTimeInputValue(localInput), iso);
   assert.equal(formatUtcDateTime(iso), "2026-12-10 09:30 UTC");
+  assert.equal(getLocalDateTimeInputStep(localInput), undefined);
+
+  const isoWithSeconds = "2026-12-10T09:30:45.000Z";
+  const localWithSeconds = toLocalDateTimeInputValue(isoWithSeconds);
+  assert.ok(localWithSeconds.endsWith(":45"));
+  assert.equal(parseLocalDateTimeInputValue(localWithSeconds), isoWithSeconds);
+  assert.equal(formatUtcDateTime(isoWithSeconds), "2026-12-10 09:30:45 UTC");
+  assert.equal(getLocalDateTimeInputStep(localWithSeconds), "1");
+
+  const isoWithMillis = "2026-12-10T09:30:37.125Z";
+  const localWithMillis = toLocalDateTimeInputValue(isoWithMillis);
+  assert.ok(localWithMillis.endsWith(":37.125"));
+  assert.equal(parseLocalDateTimeInputValue(localWithMillis), isoWithMillis);
+  assert.equal(formatUtcDateTime(isoWithMillis), "2026-12-10 09:30:37.125 UTC");
+  assert.equal(getLocalDateTimeInputStep(localWithMillis), "0.001");
 
   const cronPreview = previewScheduleTrigger(
     "cron",
@@ -3753,7 +3769,7 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     );
     assert.ok(windowMeta?.textContent?.includes("–"));
     assert.ok(
-      windowMeta?.getAttribute("title")?.includes("2030-08-01 10:00 UTC"),
+      windowMeta?.getAttribute("title")?.includes("2030-08-01 10:00:45 UTC"),
     );
     assert.ok(
       windowMeta?.getAttribute("title")?.includes("2030-08-01 12:00 UTC"),
@@ -3769,11 +3785,11 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     const detailText = dom.window.document.body.textContent ?? "";
     assert.ok(detailText.includes("Start At"));
     assert.ok(detailText.includes("End At"));
-    assert.ok(detailText.includes("2030-08-01 10:00 UTC"));
+    assert.ok(detailText.includes("2030-08-01 10:00:45 UTC"));
     assert.ok(detailText.includes("2030-08-01 12:00 UTC"));
 
-    // 2. 編集で無効な期間（開始＞終了）にすると次回候補を隠し、終了を Clear で解除すると
-    // 終了未指定の正常プレビューへ戻り、startsAt は省略（秒精度維持）され endsAt: null が送られる。
+    // 2. 編集で秒ありの開始日時を保持しつつ、無効な期間（開始＞終了）にすると次回候補を隠し、
+    // 終了を Clear で解除すると終了未指定の正常プレビューへ戻り、未変更の startsAt は省略され endsAt: null が送られる。
     const editButton = [
       ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
     ].find((button) => button.textContent?.trim() === "Edit");
@@ -3781,9 +3797,15 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     await act(async () => {
       editButton.click();
     });
+    const editStartInput = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-starts-at",
+    )!;
     const editEndInput = dom.window.document.querySelector<HTMLInputElement>(
       "#schedule-form-ends-at",
     )!;
+    assert.equal(editStartInput.value, toLocalDateTimeInputValue(preciseStart));
+    assert.equal(editStartInput.step, "1");
+    assert.equal(editEndInput.step, "");
     /** トリガー直下の次回プレビュー欄の文字列を返す。 */
     const triggerPreviewText = () =>
       dom.window.document.querySelector(".schedule-next-preview")
@@ -3821,6 +3843,33 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     assert.equal(sentUpdates.length, 1);
     assert.equal("startsAt" in sentUpdates[0]!, false);
     assert.equal(sentUpdates[0]?.endsAt, null);
+
+    // 2b. 秒ありの開始日時(10:00:45Z)を同じ分の00秒(10:00:00Z)へ直すと変更扱いになり、次回プレビューと保存値が一致する。
+    const editAgainButton = [
+      ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Edit");
+    assert.ok(editAgainButton);
+    await act(async () => {
+      editAgainButton.click();
+    });
+    const editStartAgain = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-starts-at",
+    )!;
+    assert.equal(editStartAgain.value, toLocalDateTimeInputValue(preciseStart));
+    await setControlValue(
+      editStartAgain,
+      `${toLocalDateTimeInputValue("2030-08-01T10:00:00.000Z")}:00`,
+    );
+    assert.ok(triggerPreviewText().includes("2030-08-01 10:00 UTC"));
+    const saveAgainButton = [
+      ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Save");
+    assert.ok(saveAgainButton);
+    await act(async () => {
+      saveAgainButton.click();
+    });
+    assert.equal(sentUpdates.length, 2);
+    assert.equal(sentUpdates[1]?.startsAt, "2030-08-01T10:00:00.000Z");
 
     // 3. 新規作成で逆転範囲は保存を止め、開始=終了に直すと UTC ISO で送信される。
     await act(async () => {

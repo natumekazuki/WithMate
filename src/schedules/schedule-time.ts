@@ -19,6 +19,11 @@ function pad2(value: number): string {
   return String(value).padStart(2, "0");
 }
 
+/** 3桁ゼロ埋め文字列を返す。 */
+function pad3(value: number): string {
+  return String(value).padStart(3, "0");
+}
+
 /** 指定時刻のローカル UTC オフセットを `UTC+09:00` 形式で返す。 */
 export function formatLocalUtcOffset(date: Date = new Date()): string {
   const offsetMinutes = -date.getTimezoneOffset();
@@ -58,15 +63,20 @@ export function getLocalTimeZoneInfo(
   };
 }
 
-/** ISO 日時を表示用ローカル TZ の短い時刻 (`HH:mm`, 24時間表記) に整形する。 */
+/** ISO 日時を表示用ローカル TZ の時刻に整形する。秒・ミリ秒が 0 なら `HH:mm`、非 0 の桁は保持する。 */
 export function formatLocalTime(iso: string): string {
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return iso;
-  return new Intl.DateTimeFormat("en-GB", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date);
+  const seconds = date.getSeconds();
+  const milliseconds = date.getMilliseconds();
+  const base = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  if (milliseconds !== 0) {
+    return `${base}:${pad2(seconds)}.${pad3(milliseconds)}`;
+  }
+  if (seconds !== 0) {
+    return `${base}:${pad2(seconds)}`;
+  }
+  return base;
 }
 
 /** ISO 日時を表示用ローカル TZ の日付 (`Dec 9` または年違いで `Dec 9, 2027`) に整形する。 */
@@ -93,25 +103,56 @@ export function formatLocalDateTime(iso: string): string {
   return `${datePart}, ${formatLocalTime(iso)}`;
 }
 
-/** ISO 日時を保存・評価基準である UTC (`YYYY-MM-DD HH:mm UTC`) に整形する。 */
+/** ISO 日時を保存・評価基準である UTC に整形する。秒・ミリ秒が 0 なら `YYYY-MM-DD HH:mm UTC`、非 0 の桁は保持する。 */
 export function formatUtcDateTime(iso: string): string {
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return iso;
-  return `${date.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  const normalized = date.toISOString();
+  if (date.getUTCMilliseconds() !== 0) {
+    return `${normalized.slice(0, 23).replace("T", " ")} UTC`;
+  }
+  if (date.getUTCSeconds() !== 0) {
+    return `${normalized.slice(0, 19).replace("T", " ")} UTC`;
+  }
+  return `${normalized.slice(0, 16).replace("T", " ")} UTC`;
 }
 
-/** UTC の ISO 日時を `<input type="datetime-local">` 用のローカル時刻文字列に変換する。 */
+/** UTC の ISO 日時を `<input type="datetime-local">` 用のローカル時刻文字列に変換する。秒・ミリ秒が非 0 なら桁を保持する。 */
 export function toLocalDateTimeInputValue(iso: string): string {
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return "";
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  const base = `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  const seconds = date.getSeconds();
+  const milliseconds = date.getMilliseconds();
+  if (milliseconds !== 0) {
+    return `${base}:${pad2(seconds)}.${pad3(milliseconds)}`;
+  }
+  if (seconds !== 0) {
+    return `${base}:${pad2(seconds)}`;
+  }
+  return base;
 }
 
-/** `<input type="datetime-local">` のローカル時刻文字列を UTC の ISO 文字列へ変換する。 */
+/** `<input type="datetime-local">` の入力値（必要時のみ秒・ミリ秒）に合わせた step 属性を返す。 */
+export function getLocalDateTimeInputStep(
+  ...values: ReadonlyArray<string | null | undefined>
+): "1" | "0.001" | undefined {
+  let hasSeconds = false;
+  for (const value of values) {
+    if (!value) continue;
+    const trimmed = value.trim();
+    if (/T\d{2}:\d{2}:\d{2}\.\d{1,3}$/.test(trimmed)) return "0.001";
+    if (/T\d{2}:\d{2}:\d{2}$/.test(trimmed)) hasSeconds = true;
+  }
+  return hasSeconds ? "1" : undefined;
+}
+
+/** `<input type="datetime-local">` のローカル時刻文字列（分・秒・ミリ秒）を UTC の ISO 文字列へ変換する。 */
 export function parseLocalDateTimeInputValue(value: string): string | null {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(
-    value.trim(),
-  );
+  const match =
+    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(
+      value.trim(),
+    );
   if (!match) return null;
   const year = Number(match[1]);
   const month = Number(match[2]);
@@ -119,7 +160,16 @@ export function parseLocalDateTimeInputValue(value: string): string | null {
   const hour = Number(match[4]);
   const minute = Number(match[5]);
   const second = match[6] ? Number(match[6]) : 0;
-  const date = new Date(year, month - 1, day, hour, minute, second, 0);
+  const millisecond = match[7] ? Number(match[7].padEnd(3, "0")) : 0;
+  const date = new Date(
+    year,
+    month - 1,
+    day,
+    hour,
+    minute,
+    second,
+    millisecond,
+  );
   // 存在しない日付（例: 2月30日）の繰り上がりを検出して拒否する。
   if (
     !Number.isFinite(date.getTime()) ||
@@ -127,7 +177,9 @@ export function parseLocalDateTimeInputValue(value: string): string | null {
     date.getMonth() !== month - 1 ||
     date.getDate() !== day ||
     date.getHours() !== hour ||
-    date.getMinutes() !== minute
+    date.getMinutes() !== minute ||
+    date.getSeconds() !== second ||
+    date.getMilliseconds() !== millisecond
   ) {
     return null;
   }
@@ -218,14 +270,38 @@ export type ScheduleTriggerPreview =
       message: string;
     };
 
+/** トリガープレビューへ渡せる有効期間。プレビューの無効状態もそのまま受け取り次回計算を抑止する。 */
+export type ScheduleTriggerWindowInput =
+  SessionScheduleWindow | ScheduleWindowPreview | null | undefined;
+
+/** トリガープレビュー用の有効期間を妥当性と境界へ解決する。 */
+function resolveTriggerWindow(window: ScheduleTriggerWindowInput): {
+  valid: boolean;
+  bounds: SessionScheduleWindow | undefined;
+} {
+  if (!window) return { valid: true, bounds: undefined };
+  if ("status" in window) {
+    return window.status === "ok"
+      ? {
+          valid: true,
+          bounds: { startsAt: window.startsAt, endsAt: window.endsAt },
+        }
+      : { valid: false, bounds: undefined };
+  }
+  return isValidSessionScheduleWindow(window)
+    ? { valid: true, bounds: window }
+    : { valid: false, bounds: undefined };
+}
+
 /** フォームの単発／Cron 入力を共有の trigger 評価で検証し、次回日時と UTC 対応を返す。 */
 export function previewScheduleTrigger(
   kind: "once" | "cron",
   onceLocalInput: string,
   cronExpression: string,
   now: Date = new Date(),
-  window?: SessionScheduleWindow | null,
+  window?: ScheduleTriggerWindowInput,
 ): ScheduleTriggerPreview {
+  const { valid: validWindow, bounds } = resolveTriggerWindow(window);
   if (kind === "once") {
     const iso = parseLocalDateTimeInputValue(onceLocalInput);
     if (!iso) {
@@ -236,9 +312,8 @@ export function previewScheduleTrigger(
     }
     const trigger: SessionScheduleTrigger = { kind: "once", at: iso };
     const isPastOnce = Date.parse(iso) <= now.getTime();
-    const validWindow = isValidSessionScheduleWindow(window);
     const next = validWindow
-      ? nextSessionScheduleOccurrence(trigger, now, window)
+      ? nextSessionScheduleOccurrence(trigger, now, bounds)
       : null;
     return {
       status: "ok",
@@ -263,9 +338,8 @@ export function previewScheduleTrigger(
       kind: "cron",
       expression: trimmed,
     };
-    const validWindow = isValidSessionScheduleWindow(window);
     const next = validWindow
-      ? nextSessionScheduleOccurrence(trigger, now, window)
+      ? nextSessionScheduleOccurrence(trigger, now, bounds)
       : null;
     return {
       status: "ok",

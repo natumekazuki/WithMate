@@ -38,6 +38,20 @@ export function isValidSessionScheduleWindow(
   return true;
 }
 
+/** 指定時刻が有効期間内（境界時刻を含む）にあるか判定する。 */
+export function isWithinSessionScheduleWindow(
+  at: Date | string,
+  window?: SessionScheduleWindow | null,
+): boolean {
+  if (!isValidSessionScheduleWindow(window)) return false;
+  const atMs = typeof at === "string" ? Date.parse(at) : at.getTime();
+  if (!Number.isFinite(atMs)) return false;
+  const { startsAtMs, endsAtMs } = parseWindowBounds(window);
+  if (startsAtMs !== null && atMs < startsAtMs) return false;
+  if (endsAtMs !== null && atMs > endsAtMs) return false;
+  return true;
+}
+
 /** 5-field Cronを、指定した瞬間から前後へたどれる形で解釈する。 */
 function parseCron(expression: string, currentDate: Date): CronExpression {
   if (expression.trim().split(/\s+/).length !== 5) {

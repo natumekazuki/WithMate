@@ -2649,6 +2649,112 @@ test("予約の有効期間はCronと単発の発火・settlement・再起動cat
   );
   assert.equal(legacyBounded.endsAt, "2030-08-01T17:00:00.000Z");
   assert.equal(legacyBounded.nextAt, "2030-08-01T17:00:00.000Z");
+  await f.schedules.execute(user, "cancel", { id: legacyId });
+
+  // 保留中・未受付の単発/Cron は、有効期間だけの編集で新期間に含まれる回を保持し、外れた回だけ除外する。
+  f.setDispatch(async (receipt, onStarted) =>
+    f.runRealTerminal(receipt, onStarted, {
+      phase: "completed",
+      completedAt: "2030-08-02T09:05:00.000Z",
+    }),
+  );
+  f.setNow("2030-08-02T08:00:00.000Z");
+  const pendingOnceKept = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "once", at: "2030-08-02T09:00:00.000Z" },
+      endsAt: "2030-08-02T10:00:00.000Z",
+      input: { userMessage: "Pending once kept on extend" },
+    }),
+  );
+  const pendingCronDropped = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      endsAt: "2030-08-02T10:00:00.000Z",
+      input: { userMessage: "Pending cron dropped on shrink" },
+    }),
+  );
+  f.setProviderUnavailable(new Error("Temporary provider outage"));
+  f.setNow("2030-08-02T09:00:00.000Z");
+  await f.evaluate();
+  const dispatchedBeforePendingEdit = f.dispatched.length;
+  // 09:01 に終了延長した単発は保留 09:00 を保持、終了短縮で外れた Cron は保留 09:00 を除外。
+  f.setNow("2030-08-02T09:01:00.000Z");
+  await f.schedules.execute(user, "update", {
+    id: pendingOnceKept.id,
+    expectedRevision: pendingOnceKept.revision,
+    endsAt: "2030-08-02T11:00:00.000Z",
+  });
+  await f.schedules.execute(user, "update", {
+    id: pendingCronDropped.id,
+    expectedRevision: pendingCronDropped.revision,
+    endsAt: "2030-08-02T08:30:00.000Z",
+  });
+  f.setProviderUnavailable(null);
+  f.setNow("2030-08-02T09:02:00.000Z");
+  await f.evaluate();
+  assert.equal(f.dispatched.length, dispatchedBeforePendingEdit + 1);
+  assert.equal(
+    f.dispatched.at(-1)?.captured.origin?.schedule?.id,
+    pendingOnceKept.id,
+  );
+  assert.equal(
+    f.dispatched.at(-1)?.captured.origin?.schedule?.occurrenceAt,
+    "2030-08-02T09:00:00.000Z",
+  );
+  // 再評価しても同じ回は二度発火しない。
+  await f.evaluate();
+  assert.equal(f.dispatched.length, dispatchedBeforePendingEdit + 1);
+
+  // 未選択だが旧期間で既に期限到来済みの回は延長で保持され、旧期間外だった過去回は解除でも生み直さない。
+  f.setNow("2030-08-02T10:00:00.000Z");
+  const unselectedDueOnce = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "once", at: "2030-08-02T11:00:00.000Z" },
+      endsAt: "2030-08-02T12:00:00.000Z",
+      input: { userMessage: "Unselected due once" },
+    }),
+  );
+  const futureStartCron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      startsAt: "2030-08-02T14:00:00.000Z",
+      input: { userMessage: "Never create past cron on start clear" },
+    }),
+  );
+  const dispatchedBeforeUnselectedEdit = f.dispatched.length;
+  f.setNow("2030-08-02T11:05:00.000Z");
+  await f.schedules.execute(user, "update", {
+    id: unselectedDueOnce.id,
+    expectedRevision: unselectedDueOnce.revision,
+    endsAt: "2030-08-02T13:00:00.000Z",
+  });
+  const clearedFutureStart = schedule(
+    await f.schedules.execute(user, "update", {
+      id: futureStartCron.id,
+      expectedRevision: futureStartCron.revision,
+      startsAt: null,
+    }),
+  );
+  assert.equal(clearedFutureStart.nextAt, "2030-08-02T12:00:00.000Z");
+  await f.evaluate();
+  // 未選択到来済みの 11:00 単発は 1 回だけ発火し、旧期間外だった 11:00 Cron は生まれない。
+  assert.equal(f.dispatched.length, dispatchedBeforeUnselectedEdit + 1);
+  assert.equal(
+    f.dispatched.at(-1)?.captured.origin?.schedule?.id,
+    unselectedDueOnce.id,
+  );
+  assert.equal(
+    f.dispatched.at(-1)?.captured.origin?.schedule?.occurrenceAt,
+    "2030-08-02T11:00:00.000Z",
+  );
 });
 
 /** 予約操作が確定拒否として失敗したことを確かめ、その例外を返す。 */

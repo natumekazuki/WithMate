@@ -40,6 +40,7 @@ import {
   formatLocalDateTime,
   formatLocalTimeZoneForDate,
   formatUtcDateTime,
+  getLocalDateTimeInputStep,
   getLocalTimeZoneName,
   previewScheduleTrigger,
   previewScheduleWindow,
@@ -633,18 +634,18 @@ export function ScheduleDetailDialog({
 
   const triggerPreview = useMemo(() => {
     if (mode.kind !== "new" && mode.kind !== "edit") return null;
-    const windowValid = windowPreview?.status === "ok";
-    const effectiveWindow = windowValid
-      ? { startsAt: windowPreview.startsAt, endsAt: windowPreview.endsAt }
-      : undefined;
     if (mode.kind === "edit" && isEditTriggerUnchanged) {
       const originalTrigger = mode.schedule.trigger;
       const now = new Date();
       const isPastOnce =
         originalTrigger.kind === "once" &&
         Date.parse(originalTrigger.at) <= now.getTime();
+      const windowValid = windowPreview?.status === "ok";
       const next = windowValid
-        ? nextSessionScheduleOccurrence(originalTrigger, now, effectiveWindow)
+        ? nextSessionScheduleOccurrence(originalTrigger, now, {
+            startsAt: windowPreview.startsAt,
+            endsAt: windowPreview.endsAt,
+          })
         : null;
       const nextAt = next ? next.toISOString() : null;
       return {
@@ -657,22 +658,13 @@ export function ScheduleDetailDialog({
         isOutsideWindow: windowValid && !isPastOnce && nextAt === null,
       };
     }
-    const preview = previewScheduleTrigger(
+    return previewScheduleTrigger(
       triggerKind,
       onceInput,
       cronInput,
       new Date(),
-      effectiveWindow,
+      windowPreview,
     );
-    if (preview.status === "ok" && !windowValid) {
-      return {
-        ...preview,
-        nextAt: null,
-        scheduledAt: preview.trigger.kind === "once" ? preview.scheduledAt : "",
-        isOutsideWindow: false,
-      };
-    }
-    return preview;
   }, [
     mode.kind,
     mode.kind === "edit" ? mode.schedule.trigger : null,
@@ -1468,12 +1460,24 @@ export function ScheduleDetailDialog({
         ? triggerPreview.scheduledAt
         : null,
     );
+    const onceInputStep = getLocalDateTimeInputStep(
+      onceInput,
+      initialEditTrigger?.kind === "once" ? initialEditTrigger.value : null,
+    );
     const effectiveStartsAt =
       windowPreview?.status === "ok" ? windowPreview.startsAt : null;
     const effectiveEndsAt =
       windowPreview?.status === "ok" ? windowPreview.endsAt : null;
     const startTimeZoneLabel = formatLocalTimeZoneForDate(effectiveStartsAt);
     const endTimeZoneLabel = formatLocalTimeZoneForDate(effectiveEndsAt);
+    const startsAtInputStep = getLocalDateTimeInputStep(
+      startsAtInput,
+      initialEditWindow?.startsAt,
+    );
+    const endsAtInputStep = getLocalDateTimeInputStep(
+      endsAtInput,
+      initialEditWindow?.endsAt,
+    );
 
     const formSessionItems: ScheduleSessionPickerItem[] = [];
     if (mode.kind === "new" && mode.initialTarget && !initialTargetInOptions) {
@@ -1630,6 +1634,7 @@ export function ScheduleDetailDialog({
               <input
                 id="schedule-form-once"
                 type="datetime-local"
+                step={onceInputStep}
                 className="launch-field-input"
                 aria-label={`Run At In ${localTimeZoneName}`}
                 value={onceInput}
@@ -1670,22 +1675,20 @@ export function ScheduleDetailDialog({
                       <span className="schedule-preview-error">
                         Time is in the past.
                       </span>
-                    ) : windowPreview?.status === "ok" &&
-                      triggerPreview.isOutsideWindow ? (
+                    ) : triggerPreview.isOutsideWindow ? (
                       <span className="schedule-sub-inline">
                         No upcoming run in this window.
                       </span>
                     ) : null}
                   </>
-                ) : windowPreview?.status === "ok" && triggerPreview.nextAt ? (
+                ) : triggerPreview.nextAt ? (
                   <span className="schedule-sub-inline">
                     Next {formatLocalDateTime(triggerPreview.nextAt)}{" "}
                     <span className="schedule-mono">
                       ({formatUtcDateTime(triggerPreview.nextAt)})
                     </span>
                   </span>
-                ) : windowPreview?.status === "ok" &&
-                  triggerPreview.isOutsideWindow ? (
+                ) : triggerPreview.isOutsideWindow ? (
                   <span className="schedule-sub-inline">
                     No upcoming run in this window.
                   </span>
@@ -1711,6 +1714,7 @@ export function ScheduleDetailDialog({
                   <input
                     id="schedule-form-starts-at"
                     type="datetime-local"
+                    step={startsAtInputStep}
                     className="launch-field-input"
                     aria-label={`Start At In ${localTimeZoneName}`}
                     value={startsAtInput}
@@ -1755,6 +1759,7 @@ export function ScheduleDetailDialog({
                   <input
                     id="schedule-form-ends-at"
                     type="datetime-local"
+                    step={endsAtInputStep}
                     className="launch-field-input"
                     aria-label={`End At In ${localTimeZoneName}`}
                     value={endsAtInput}

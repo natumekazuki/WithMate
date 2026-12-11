@@ -13,6 +13,7 @@ import {
 } from "../../src-shared/session/session-schedule.js";
 import {
   isValidSessionScheduleWindow,
+  isWithinSessionScheduleWindow,
   latestDueSessionScheduleOccurrence,
   nextSessionScheduleOccurrence,
   SESSION_SCHEDULE_WINDOW_ORDER_ERROR,
@@ -266,7 +267,6 @@ export class SessionScheduleStorage {
         );
       const windowChanged =
         startsAt !== definition.startsAt || endsAt !== definition.endsAt;
-      const scheduleChanged = triggerChanged || windowChanged;
       if (
         trigger.kind === "once" &&
         triggerChanged &&
@@ -279,6 +279,38 @@ export class SessionScheduleStorage {
         throw new SessionScheduleRejectedError(
           "A one-time schedule cannot remain paused.",
         );
+
+      let evaluatedThrough = row.evaluated_through;
+      let nextAt = row.next_at;
+      let pendingOccurrenceAt = row.pending_occurrence_at;
+      if (triggerChanged) {
+        evaluatedThrough = now;
+        nextAt =
+          row.state === "active" ? this.next(trigger, now, nextWindow) : null;
+        pendingOccurrenceAt = null;
+      } else if (windowChanged) {
+        if (row.state === "active") {
+          // 既に保留中の回、または旧期間で期限到来済みの未選択回（稼働中重複を除く）は
+          // 新しい有効期間に含まれる場合だけ保持し、新しい範囲で過去の回は生み直さない。
+          const candidatePending =
+            row.pending_occurrence_at !== null
+              ? row.pending_occurrence_at
+              : !this.hasUnfinishedRun(row.id)
+                ? this.latestDue(row, definition, now)
+                : null;
+          pendingOccurrenceAt =
+            candidatePending !== null &&
+            isWithinSessionScheduleWindow(candidatePending, nextWindow)
+              ? candidatePending
+              : null;
+          nextAt = this.next(trigger, now, nextWindow);
+        } else {
+          pendingOccurrenceAt = null;
+          nextAt = null;
+        }
+        evaluatedThrough = now;
+      }
+
       return {
         state: row.state,
         definition: {
@@ -288,13 +320,9 @@ export class SessionScheduleStorage {
           endsAt,
           input: request.input ?? definition.input,
         },
-        evaluatedThrough: scheduleChanged ? now : row.evaluated_through,
-        nextAt: scheduleChanged
-          ? row.state === "active"
-            ? this.next(trigger, now, nextWindow)
-            : null
-          : row.next_at,
-        pendingOccurrenceAt: scheduleChanged ? null : row.pending_occurrence_at,
+        evaluatedThrough,
+        nextAt,
+        pendingOccurrenceAt,
       };
     });
   }
