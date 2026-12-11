@@ -298,6 +298,49 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       cliSchema.pr_ci_run.description,
       /\.withmate\/ci\.yml[^\n]*:\ncommands:\n  - npm test/u,
     );
+    for (const operation of [
+      "pr_create",
+      "pr_submit",
+      "pr_update_description",
+      "pr_diff",
+    ] as const) {
+      const tool = tools.find(
+        ({ name }) => name === `${toolPrefix}${operation}`,
+      );
+      assert.equal(tool?.description, cliSchema[operation].description);
+    }
+    assert.match(
+      cliSchema.pr_create.description,
+      /summary and evidence of the full diff.*merge base.*submitted head/u,
+    );
+    assert.match(
+      cliSchema.pr_submit.description,
+      /expectedVersion.*GUI approval.*full diff.*merge base.*latest submitted head.*pr_comment.*omit it to keep the existing description/u,
+    );
+    assert.match(
+      cliSchema.pr_update_description.description,
+      /expectedVersion.*without changing the submitted commits or approval.*full diff.*merge base.*latest submitted head.*pr_comment/u,
+    );
+    assert.match(
+      cliSchema.pr_diff.description,
+      /mode:"full".*primary.*mode:"previous".*supplement/u,
+    );
+    const helpResult = await promisify(execFile)(
+      process.execPath,
+      [bundledCli, "help"],
+      { env, cwd: directory, windowsHide: true },
+    );
+    const mcpInstructions = client.getInstructions() ?? "";
+    for (const guidance of [helpResult.stdout, mcpInstructions]) {
+      assert.match(
+        guidance,
+        /full diff from the target merge base to the latest submitted head.*pr_comment/u,
+      );
+      assert.match(
+        guidance,
+        /pr_diff with mode:"full".*"previous" only as a supplement/u,
+      );
+    }
     assert.deepEqual(
       tools
         .filter(({ name }) => name.startsWith(toolPrefix + "pr_"))
