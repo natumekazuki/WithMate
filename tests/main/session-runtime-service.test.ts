@@ -7,6 +7,18 @@ import { describe, it, mock } from "node:test";
 import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
+import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
+import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
+import {
+  assertCapturedComposerAttachmentsAvailable,
+  resolveComposerPreview,
+} from "../../src-electron/files/composer-attachments.js";
+import {
+  assertRuntimeTurnAdmission,
+  runWithRuntimeTurnAdmission,
+  RuntimeTurnInactiveError,
+} from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
 import {
   agent,
   ndJsonStream,
@@ -74,7 +86,10 @@ import { createMainSessionRuntime } from "../../src-electron/app/main-session-ru
 import { createAuxiliarySessionRuntime } from "../../src-electron/auxiliary/auxiliary-session-runtime-assembly.js";
 import type { SessionRuntimeService as ProductionSessionRuntimeService } from "../../src-electron/session/session-runtime-service.js";
 import { AgentRuntimeBindingRegistry } from "../../src-electron/providers/agent-runtime-binding.js";
-import { ProviderAgentRuntimeTurnCoordinator } from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
+import {
+  ProviderAgentRuntimeTurnCoordinator,
+  type ProviderAgentRuntimeTurnHandle,
+} from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
 import { composeProviderPrompt } from "../../src-electron/providers/provider-prompt.js";
 import type { ApprovalDecisionSource } from "../../src-electron/providers/provider-runtime.js";
 import { registerSessionRuntimeHandlers } from "../../src-electron/ipc/session-runtime.js";
@@ -1568,6 +1583,265 @@ function queueGate() {
   });
   return { promise, resolve };
 }
+
+/** 親から開始した子が、親の終了後に受け付けた報告だけを、子の終了を機に元の受付から届ける。 */
+it("親子双方の送信Turnが終了しても保存済みの報告を一度だけ配送する", async () => {
+  const directory = await mkdtemp(
+    path.join(tmpdir(), "withmate-parent-report-"),
+  );
+  const bundle = createV6StorageWorkerBundle({
+    dbPath: path.join(directory, "withmate-v6.db"),
+    userDataPath: directory,
+  });
+  const {
+    session: store,
+    instructions,
+    turn,
+    queue: queueStore,
+  } = bundle.stores;
+  const turns = new ProviderAgentRuntimeTurnCoordinator();
+  const handles = new Map<string, ProviderAgentRuntimeTurnHandle>();
+  const live = new Map<string, LiveSessionRunState | null>();
+  const parentStarted = queueGate(),
+    childStarted = queueGate();
+  const finishParent = queueGate(),
+    finishChild = queueGate();
+  let queue: SessionTurnQueueService | undefined;
+  let first: Promise<Session> | undefined;
+  try {
+    await bundle.initialize();
+    const parent = await store.insertSession(
+      createSession({
+        id: "parent",
+        rootSessionId: "parent",
+        sessionRole: "overall-coordinator",
+        workspacePath: directory,
+      }),
+    );
+    const child = await store.insertSession(
+      createSession({
+        id: "child",
+        parentSessionId: parent.id,
+        createdBySessionId: parent.id,
+        rootSessionId: parent.id,
+        sessionRole: "executor",
+        workspacePath: directory,
+      }),
+    );
+    /** 保存済みの世代を含む通常Session宛先。 */
+    const target = (session: Session) => ({
+      kind: "main" as const,
+      sessionId: session.id,
+      incarnationId: getSessionIncarnationId(session),
+    });
+    /** 受付と保存には同じ検証用のアプリ設定を使う。 */
+    const getAppSettings = async () => normalizeAppSettings({});
+    const provider = createProviderCatalog();
+    let sessions = [parent, child];
+    /** 画面や外部プロバイダーを持たない検証用の通知先。 */
+    const ignoreNotification = () => {};
+    const persistence = new SessionPersistenceService({
+      /** 親子の直近の保存結果をキャッシュとして提供する。 */
+      getSessions: () => sessions,
+      /** 終端までの更新を次の書き込みに反映する。 */
+      setSessions: (next) => {
+        sessions = next;
+      },
+      /** 開始時の書き込み可否を現行のキャッシュで判定する。 */
+      getSession: (id) => sessions.find((s) => s.id === id) ?? null,
+      /** 実行中の判定には配送先のランタイムを使う。 */
+      isSessionRunInFlight: (id) => runtime.isRunInFlight(id),
+      upsertStoredSession: store.updateSession,
+      listStoredSessions: store.listSessions,
+      /** 保存先は一時DBだけに限定する。 */
+      replaceStoredSessions: async (next) => {
+        await store.replaceSessions(next);
+      },
+      appendStoredRunningTurnStart: store.appendRunningTurnStart,
+      appendStoredSessionTerminal: store.appendSessionTerminal,
+      checkpointStoredSessionRunMetadata: store.checkpointSessionRunMetadata,
+      getAppSettings,
+      /** 外部照会を行わない固定のモデルカタログ。 */
+      getModelCatalogSnapshot: () => ({ providers: [provider] }),
+      clearSessionContextTelemetry: ignoreNotification,
+      invalidateProviderSessionThread: ignoreNotification,
+      closeSessionWindow: ignoreNotification,
+      broadcastSessions: ignoreNotification,
+    });
+    const runtime = createProgressRuntime(
+      parent,
+      async (input) => {
+        if (input.userMessage === "delegate") {
+          parentStarted.resolve();
+          await finishParent.promise;
+        } else if (input.userMessage === "work") {
+          childStarted.resolve();
+          await finishChild.promise;
+        }
+        return createPartialResult({ assistantText: "done" });
+      },
+      {
+        getSession: store.getSession,
+        setLiveSessionRun: live.set.bind(live),
+        /** 並行中の親と子の実行状態を分ける。 */
+        getLiveSessionRun: (id) => live.get(id) ?? null,
+        persistRunningTurnStart:
+          persistence.persistRunningTurnStart.bind(persistence),
+        persistQueuedTurnStart:
+          persistence.persistQueuedTurnStart.bind(persistence),
+        assertCapturedComposerAttachmentsAvailable,
+        appendTerminalSession:
+          persistence.appendTerminalSession.bind(persistence),
+        checkpointRuntimeMetadata:
+          persistence.checkpointRuntimeMetadata.bind(persistence),
+        createSessionTurn: turn.createSessionTurn,
+        updateSessionTurn: turn.updateSessionTurn,
+        /** Turn開始前の実Worker読取にも、呼出元の失効判定が働く。 */
+        readSessionInstructions: async (s) => {
+          const body = await instructions.get(target(s));
+          assert.ok(body !== null);
+          return body;
+        },
+        /** 親子間の送信はどちらも同じ検証用Providerに属する。 */
+        readOrchestrationSource: async () => ({
+          kind: "agent",
+          provider: "codex",
+        }),
+        /** 送信操作で捕捉するのはランタイムが開始したTurnの権限。 */
+        beginProviderAgentRuntimeTurn: ({
+          session,
+          sessionTurnId,
+          binding,
+        }) => {
+          const handle = turns.begin({
+            actorSessionId: session.id,
+            providerId: session.provider,
+            sessionTurnId,
+          });
+          handles.set(session.id, handle);
+          return { handle, binding };
+        },
+        endProviderAgentRuntimeTurn: turns.end.bind(turns),
+        /** 終端保存後の実行枠解放から、依存する既存の受付を再評価する。 */
+        onSessionRunReleased: (id, turnId) => {
+          queue!.wake(id);
+          if (turnId) void queue!.wakeSourceTurnDependents(id, turnId);
+        },
+      },
+    );
+    queue = new SessionTurnQueueService({
+      store: queueStore,
+      isRunInFlight: runtime.isRunInFlight.bind(runtime),
+      getUnreleasedSourceTurnIds: runtime.getUnreleasedTurnIds.bind(runtime),
+      dispatch: runtime.runQueuedSessionTurn.bind(runtime),
+    });
+    await queue.start();
+    const facade = new MainSessionTurnQueueFacade({
+      service: queue,
+      store: queueStore,
+      getSession: store.getSession,
+      /** 稼働中の一時ストアを使う。 */
+      assertActive() {},
+      /** 検証中はアプリの終了処理を開始しない。 */
+      assertAccepting() {},
+      getAppSettings,
+      /** 親子は作成済みの一時作業領域だけを使う。 */
+      validateWorkspace: async () => {},
+      /** 親子に共通の固定カタログを返す。 */
+      validateProvider: async () => ({ provider }),
+      preview: resolveComposerPreview,
+    });
+    /** 捕捉したTurnの権限を受付まで再確認する通常送信。 */
+    const send = (
+      from: Session,
+      to: Session,
+      message: string,
+      requestId: string,
+      deliveryTiming: "immediate" | "after_source_turn",
+    ) =>
+      facade.enqueueSessionMessage(
+        { requestId, target: target(to), message, deliveryTiming },
+        {
+          kind: "session",
+          operation: "send",
+          actorKind: "main",
+          actorSessionId: from.id,
+          actorIncarnationId: target(from).incarnationId,
+          actorTurnId: handles.get(from.id)!.sessionTurnId,
+          targetSessionId: to.id,
+          targetIncarnationId: target(to).incarnationId,
+        },
+        assertRuntimeTurnAdmission,
+      );
+    first = runtime.runSessionTurn(parent.id, {
+      userMessage: "delegate",
+      executionOptions: captureSessionExecutionOptions(parent),
+    });
+    await Promise.race([
+      parentStarted.promise,
+      first.then(() => assert.fail("Parent did not start")),
+    ]);
+    const work = await runWithRuntimeTurnAdmission(
+      { state: handles.get(parent.id)!.revocationState },
+      () => send(parent, child, "work", randomUUID(), "immediate"),
+    );
+    await Promise.race([
+      childStarted.promise,
+      queue.waitForPending().then(() => assert.fail("Child did not start")),
+    ]);
+    finishParent.resolve();
+    await first;
+    const admission = { state: handles.get(child.id)!.revocationState };
+    const report = await runWithRuntimeTurnAdmission(admission, () =>
+      send(child, parent, "report", randomUUID(), "after_source_turn"),
+    );
+    assert.equal(report.state, "queued");
+    assert.equal(report.turnId, null);
+    const lateId = randomUUID();
+    const late = queueGate();
+    const stale = runWithRuntimeTurnAdmission(admission, () =>
+      late.promise.then(() =>
+        send(child, parent, "late", lateId, "after_source_turn"),
+      ),
+    );
+    finishChild.resolve();
+    await queue.waitForPending();
+    const delivered = await queueStore.getReceipt(
+      target(parent),
+      report.requestId,
+    );
+    assert.ok(delivered);
+    assert.equal(
+      delivered.state,
+      "completed",
+      delivered.reason ?? "The report was not delivered.",
+    );
+    assert.equal(delivered.id, report.id);
+    assert.equal(delivered.sourceTurnPhase, "completed");
+    assert.equal(
+      delivered.turnId,
+      String((await turn.getLatestSessionTurn(parent.id))?.id),
+    );
+    assert.equal(delivered.userMessageSeq, 2);
+    assert.deepEqual(
+      (await store.getSession(parent.id))?.messages.map((m) => m.text),
+      ["delegate", "done", "report", "done"],
+    );
+    assert.equal(
+      (await queueStore.getReceipt(target(child), work.requestId))?.state,
+      "completed",
+    );
+    late.resolve();
+    await assert.rejects(stale, RuntimeTurnInactiveError);
+    assert.equal(await queueStore.getReceipt(target(parent), lateId), null);
+  } finally {
+    finishParent.resolve();
+    finishChild.resolve();
+    await Promise.allSettled([first, queue?.close()]);
+    await bundle.client.close();
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
 // @test-value v2
 // kind = "contract"
