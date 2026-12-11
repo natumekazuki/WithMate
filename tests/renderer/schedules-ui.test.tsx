@@ -3772,7 +3772,8 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     assert.ok(detailText.includes("2030-08-01 10:00 UTC"));
     assert.ok(detailText.includes("2030-08-01 12:00 UTC"));
 
-    // 2. 編集で startsAt を触らずに End At だけ Clear で解除すると、startsAt は省略（秒精度維持）され endsAt: null が送られる。
+    // 2. 編集で無効な期間（開始＞終了）にすると次回候補を隠し、終了を Clear で解除すると
+    // 終了未指定の正常プレビューへ戻り、startsAt は省略（秒精度維持）され endsAt: null が送られる。
     const editButton = [
       ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
     ].find((button) => button.textContent?.trim() === "Edit");
@@ -3780,6 +3781,24 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     await act(async () => {
       editButton.click();
     });
+    const editEndInput = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-ends-at",
+    )!;
+    /** トリガー直下の次回プレビュー欄の文字列を返す。 */
+    const triggerPreviewText = () =>
+      dom.window.document.querySelector(".schedule-next-preview")
+        ?.textContent ?? "";
+    assert.ok(triggerPreviewText().includes("2030-08-01 11:00 UTC"));
+    await setControlValue(
+      editEndInput,
+      toLocalDateTimeInputValue("2030-08-01T09:00:00.000Z"),
+    );
+    assert.equal(triggerPreviewText().includes("Next"), false);
+    assert.ok(
+      dom.window.document.body.textContent?.includes(
+        "Schedule end time must be on or after the start time.",
+      ),
+    );
     const clearEndButton = dom.window.document.querySelector<HTMLButtonElement>(
       'button[aria-label="Clear End At"]',
     );
@@ -3789,6 +3808,8 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
       clearEndButton.click();
     });
     assert.equal(clearEndButton.disabled, true);
+    assert.ok(triggerPreviewText().includes("Next"));
+    assert.ok(triggerPreviewText().includes("2030-08-01 11:00 UTC"));
 
     const saveButton = [
       ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
@@ -3852,6 +3873,7 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     const localEarlier = toLocalDateTimeInputValue("2030-09-01T11:00:00.000Z");
     await setControlValue(startInput, localStart);
     await setControlValue(endInput, localEarlier);
+    assert.equal(triggerPreviewText().includes("Next"), false);
     assert.ok(
       dom.window.document.body.textContent?.includes(
         "Schedule end time must be on or after the start time.",
@@ -3865,8 +3887,10 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     });
     assert.equal(sentCreates.length, 0);
 
-    // 開始＝終了に揃えると送信できる。
+    // 開始＝終了に揃えると正しい次回が出て送信できる。
     await setControlValue(endInput, localStart);
+    assert.ok(triggerPreviewText().includes("Next"));
+    assert.ok(triggerPreviewText().includes("2030-09-01 12:00 UTC"));
     await act(async () => {
       createButton.click();
     });

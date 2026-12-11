@@ -236,14 +236,17 @@ export function previewScheduleTrigger(
     }
     const trigger: SessionScheduleTrigger = { kind: "once", at: iso };
     const isPastOnce = Date.parse(iso) <= now.getTime();
-    const next = nextSessionScheduleOccurrence(trigger, now, window);
+    const validWindow = isValidSessionScheduleWindow(window);
+    const next = validWindow
+      ? nextSessionScheduleOccurrence(trigger, now, window)
+      : null;
     return {
       status: "ok",
       trigger,
       nextAt: next ? next.toISOString() : null,
       scheduledAt: iso,
       isPastOnce,
-      isOutsideWindow: !isPastOnce && next === null,
+      isOutsideWindow: validWindow && !isPastOnce && next === null,
     };
   }
 
@@ -260,14 +263,17 @@ export function previewScheduleTrigger(
       kind: "cron",
       expression: trimmed,
     };
-    const next = nextSessionScheduleOccurrence(trigger, now, window);
+    const validWindow = isValidSessionScheduleWindow(window);
+    const next = validWindow
+      ? nextSessionScheduleOccurrence(trigger, now, window)
+      : null;
     return {
       status: "ok",
       trigger,
       nextAt: next ? next.toISOString() : null,
       scheduledAt: next ? next.toISOString() : "",
       isPastOnce: false,
-      isOutsideWindow: next === null,
+      isOutsideWindow: validWindow && next === null,
     };
   } catch (error) {
     return {

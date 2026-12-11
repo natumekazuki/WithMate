@@ -633,21 +633,19 @@ export function ScheduleDetailDialog({
 
   const triggerPreview = useMemo(() => {
     if (mode.kind !== "new" && mode.kind !== "edit") return null;
-    const effectiveWindow =
-      windowPreview?.status === "ok"
-        ? { startsAt: windowPreview.startsAt, endsAt: windowPreview.endsAt }
-        : undefined;
+    const windowValid = windowPreview?.status === "ok";
+    const effectiveWindow = windowValid
+      ? { startsAt: windowPreview.startsAt, endsAt: windowPreview.endsAt }
+      : undefined;
     if (mode.kind === "edit" && isEditTriggerUnchanged) {
       const originalTrigger = mode.schedule.trigger;
       const now = new Date();
       const isPastOnce =
         originalTrigger.kind === "once" &&
         Date.parse(originalTrigger.at) <= now.getTime();
-      const next = nextSessionScheduleOccurrence(
-        originalTrigger,
-        now,
-        effectiveWindow,
-      );
+      const next = windowValid
+        ? nextSessionScheduleOccurrence(originalTrigger, now, effectiveWindow)
+        : null;
       const nextAt = next ? next.toISOString() : null;
       return {
         status: "ok" as const,
@@ -656,16 +654,25 @@ export function ScheduleDetailDialog({
         scheduledAt:
           originalTrigger.kind === "once" ? originalTrigger.at : (nextAt ?? ""),
         isPastOnce,
-        isOutsideWindow: !isPastOnce && nextAt === null,
+        isOutsideWindow: windowValid && !isPastOnce && nextAt === null,
       };
     }
-    return previewScheduleTrigger(
+    const preview = previewScheduleTrigger(
       triggerKind,
       onceInput,
       cronInput,
       new Date(),
       effectiveWindow,
     );
+    if (preview.status === "ok" && !windowValid) {
+      return {
+        ...preview,
+        nextAt: null,
+        scheduledAt: preview.trigger.kind === "once" ? preview.scheduledAt : "",
+        isOutsideWindow: false,
+      };
+    }
+    return preview;
   }, [
     mode.kind,
     mode.kind === "edit" ? mode.schedule.trigger : null,
@@ -1670,7 +1677,7 @@ export function ScheduleDetailDialog({
                       </span>
                     ) : null}
                   </>
-                ) : triggerPreview.nextAt ? (
+                ) : windowPreview?.status === "ok" && triggerPreview.nextAt ? (
                   <span className="schedule-sub-inline">
                     Next {formatLocalDateTime(triggerPreview.nextAt)}{" "}
                     <span className="schedule-mono">
