@@ -82,7 +82,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         draft: false,
         replyTo: "29860628-46e6-47a7-99b5-d90906e755fd",
         anchor: null,
-        body: "**Reply** with ![remote](https://example.test/review.png)\n\n`![example](C:/fixture/code.png)`",
+        body: "**Reply** with [![remote](https://example.test/review.png)](https://example.test/details) and [guide](https://example.test/docs)\n\n`![example](C:/fixture/code.png)`",
         senderTitle: "Historical Author",
       },
       {
@@ -100,7 +100,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           startLine: 4,
           endLine: 4,
         },
-        body: "### Review\n\n- **Check** ![local](C:/fixture/review.png)\n- `code`",
+        body: "### Review\n\n- **Check** ![local](C:/fixture/review.png)\n- `code` and [notes](C:/fixture/comment.txt)",
         recipient: {
           target: { ...author, sessionId: "before-review" },
           title: "Before Review",
@@ -198,6 +198,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   let picked = 0;
   let pasted = 0;
   const opened: string[] = [];
+  const alerts: string[] = [];
+  dom.window.alert = (message) => alerts.push(String(message));
   let finishMerge: (() => void) | undefined;
   let approvalFailure = "PR_APPROVAL_CANCELED";
   /** 両ウィンドウの PR 操作に決定的な応答を返し、読取障害とマージ・ログの応答待ちを制御する。 */
@@ -325,6 +327,13 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     /** 添付リンクの操作で委譲されたローカルパスを記録する。 */
     openAttachment: async (target) => {
       opened.push(target);
+      if (target === "https://example.test/docs")
+        return {
+          status: "failed",
+          targetType: "external-url",
+          target,
+          message: "Cannot open guide",
+        };
       return { status: "opened", targetType: "local-path", target };
     },
     /** この fixture では画像の内容検査を利用できないことを返す。 */
@@ -543,6 +552,41 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       reply?.querySelector("code")?.textContent ?? "",
       /!\[example\]/,
     );
+    assert.deepEqual(opened, []);
+    const notes = rootComment?.querySelector<HTMLAnchorElement>(
+      "a[href='C:/fixture/comment.txt']",
+    );
+    const guide = reply?.querySelector<HTMLAnchorElement>(
+      "a[href='https://example.test/docs']",
+    );
+    const image = reply?.querySelector<HTMLImageElement>("img");
+    assert.ok(notes && guide && image);
+    await act(async () => notes.click());
+    await act(async () => guide.click());
+    assert.deepEqual(opened, [
+      "C:/fixture/comment.txt",
+      "https://example.test/docs",
+    ]);
+    assert.deepEqual(alerts, ["Cannot open guide"]);
+    await act(async () => image.dispatchEvent(new dom.window.Event("load")));
+    await act(async () => image.closest("button")?.click());
+    assert.ok(
+      dom.window.document.querySelector(
+        "[role='dialog'][aria-label='Image preview: remote']",
+      ),
+    );
+    assert.equal(opened.length, 2);
+    await act(async () =>
+      dom.window.document
+        .querySelector("[role='dialog'][aria-label='Image preview: remote']")
+        ?.dispatchEvent(
+          new dom.window.KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+          }),
+        ),
+    );
+    opened.length = 0;
     assert.ok(
       inspected.some(
         (item) =>

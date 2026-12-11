@@ -58,19 +58,21 @@ export function LocalPrDescription({
   text,
   revision,
   prId,
+  commentId,
   draft,
 }: {
   api: LocalPrWindowApi;
   text: string;
   revision: string | number;
   prId?: string;
+  commentId?: string;
   draft?: boolean;
 }) {
   const resolveImageSource = useLocalPrImageResolver(
     api,
     revision,
     prId,
-    undefined,
+    commentId,
     draft,
   );
   /** 添付リンクは共通のパス操作の結果として表示する。 */
@@ -107,17 +109,13 @@ export function LocalPrCommentBody({
   prId: string;
   commentId: string;
 }) {
-  const resolveImageSource = useLocalPrImageResolver(
-    api,
-    revision,
-    prId,
-    commentId,
-  );
   return (
-    <MessageRichText
-      className="local-pr-description"
+    <LocalPrDescription
+      api={api}
       text={text}
-      resolveImageSource={resolveImageSource}
+      revision={revision}
+      prId={prId}
+      commentId={commentId}
     />
   );
 }
