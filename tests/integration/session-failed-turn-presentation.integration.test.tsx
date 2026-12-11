@@ -41,6 +41,27 @@ test(
     const f = await installFailedTurnRetryFixture(api);
     for (const session of [f.main, f.aux]) {
       session.runState = "error";
+      const earlier = f.rows.get(`${session.id}:A`)!;
+      const captured = {
+        ...earlier.captured,
+        request: {
+          ...earlier.captured.request,
+          clientRequestId: `${session.id}:B`,
+          userMessage: "B: Active instruction",
+        },
+      };
+      f.rows.set(`${session.id}:B`, {
+        ...earlier,
+        id: `${session.id}:B`,
+        requestId: `${session.id}:B`,
+        captured,
+        accepted: captured,
+        dispatched: captured,
+        sequence: 2,
+        queuePosition: 2,
+        turnId: "70",
+        userMessageSeq: 4,
+      });
       session.messages.push({
         role: "assistant",
         text: "B: Latest failed response",

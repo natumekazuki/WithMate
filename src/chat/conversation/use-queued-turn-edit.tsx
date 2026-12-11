@@ -6,7 +6,14 @@ import {
   useState,
 } from "react";
 import type { WithMateWindowApi } from "../../../src-shared/ipc/withmate-window-api.js";
-import type { SessionTurnQueueReceipt } from "../../../src-shared/session/session-turn-queue.js";
+import {
+  failedTurnRetryInput,
+  type RetryFailedSessionTurnRequest,
+  type SessionTurnQueueReceipt,
+} from "../../../src-shared/session/session-turn-queue.js";
+import { captureRetryExecutionOptions } from "../../../src-shared/session/session-execution-options.js";
+import type { SessionTarget } from "../../../src-shared/session/session-target.js";
+import { createSessionTurnClientRequestId } from "../runtime/session-submit-coordinator.js";
 import {
   ComposerControllerRegistry,
   type ComposerOwner,
@@ -21,6 +28,11 @@ export type QueuedTurnEdit = {
   phase: EditPhase;
   error: string;
   mainFrameId?: string;
+  retry?: {
+    target: SessionTarget;
+    executionOptions: ReturnType<typeof captureRetryExecutionOptions>;
+    requestId?: string;
+  };
 };
 /** 通常の下書きと混ざらないよう、予約編集専用の Composer 所有者を作る。 */
 export const queuedTurnEditOwner = (sessionId: string): ComposerOwner => ({
@@ -60,13 +72,22 @@ export function useQueuedTurnEdit(
     setEdits(next);
   }, []);
   const begin = useCallback(
-    async (receipt: SessionTurnQueueReceipt, mainFrameId?: string) => {
+    async (
+      receipt: SessionTurnQueueReceipt,
+      mainFrameId?: string,
+      retryTarget?: SessionTarget,
+    ) => {
       if (!api || registry.isFrozen || current.current[receipt.sessionId])
         return;
+      const input = retryTarget
+        ? failedTurnRetryInput(receipt)
+        : receipt.captured;
+      if (!input) return;
       const owner = queuedTurnEditOwner(receipt.sessionId);
-      registry.replaceDraft(owner, receipt.captured.request.userMessage, {
-        start: receipt.captured.request.userMessage.length,
-        end: receipt.captured.request.userMessage.length,
+      const text = input.request.userMessage;
+      registry.replaceDraft(owner, text, {
+        start: text.length,
+        end: text.length,
       });
       const pending: QueuedTurnEdit = {
         receipt,
@@ -74,6 +95,19 @@ export function useQueuedTurnEdit(
         error: "",
         mainFrameId,
       };
+      if (retryTarget) {
+        put(receipt.sessionId, {
+          ...pending,
+          phase: "editing",
+          retry: {
+            target: retryTarget,
+            executionOptions: captureRetryExecutionOptions(
+              input.request.executionOptions,
+            ),
+          },
+        });
+        return;
+      }
       put(receipt.sessionId, pending);
       try {
         const accepted = await api.beginQueuedSessionTurnEdit(
@@ -101,8 +135,35 @@ export function useQueuedTurnEdit(
     },
     [api, registry, put],
   );
+  const endEdit = useCallback(
+    (sessionId: string) => {
+      registry.discardOwner(queuedTurnEditOwner(sessionId));
+      put(sessionId, null);
+    },
+    [registry, put],
+  );
+  const completeRetry = useCallback(
+    (receipt: SessionTurnQueueReceipt) => {
+      const retry = current.current[receipt.sessionId]?.retry;
+      if (
+        retry?.requestId === receipt.requestId &&
+        retry.target.incarnationId === receipt.incarnationId
+      ) {
+        endEdit(receipt.sessionId);
+        return true;
+      }
+      return false;
+    },
+    [endEdit],
+  );
   const finish = useCallback(
-    async (sessionId: string, submit: boolean) => {
+    async (
+      sessionId: string,
+      submit: boolean,
+      submitRetry?: (
+        request: RetryFailedSessionTurnRequest,
+      ) => Promise<SessionTurnQueueReceipt>,
+    ) => {
       const edit = current.current[sessionId];
       if (
         !api ||
@@ -116,6 +177,42 @@ export function useQueuedTurnEdit(
       const text = registry.get(owner).draft;
       if (submit && (!text.trim() || registry.get(owner).preview.errors.length))
         return;
+      if (edit.retry) {
+        if (!submit) {
+          endEdit(sessionId);
+          return true;
+        }
+        if (!submitRetry) return;
+        const requestId = createSessionTurnClientRequestId();
+        const pending: QueuedTurnEdit = {
+          ...edit,
+          phase: "saving",
+          error: "",
+          retry: { ...edit.retry, requestId },
+        };
+        put(sessionId, pending);
+        try {
+          const accepted = await submitRetry({
+            target: edit.retry.target,
+            receiptId: edit.receipt.id,
+            turnId: edit.receipt.turnId,
+            clientRequestId: requestId,
+            edit: {
+              userMessage: text,
+              executionOptions: edit.retry.executionOptions,
+            },
+          });
+          return completeRetry(accepted);
+        } catch (error) {
+          if (current.current[sessionId] === pending)
+            put(sessionId, {
+              ...pending,
+              phase: "editing",
+              error: error instanceof Error ? error.message : String(error),
+            });
+          return false;
+        }
+      }
       const pending: QueuedTurnEdit = {
         ...edit,
         phase: submit ? "saving" : "canceling",
@@ -134,8 +231,7 @@ export function useQueuedTurnEdit(
           });
         else await api.cancelQueuedSessionTurnEdit(sessionId, request);
         if (current.current[sessionId] !== pending) return;
-        registry.discardOwner(owner);
-        put(sessionId, null);
+        endEdit(sessionId);
         return true;
       } catch (error) {
         if (current.current[sessionId] === pending)
@@ -145,7 +241,7 @@ export function useQueuedTurnEdit(
           });
       }
     },
-    [api, registry, put],
+    [api, registry, put, endEdit, completeRetry],
   );
   return {
     edits,
@@ -155,7 +251,22 @@ export function useQueuedTurnEdit(
       current.current[sessionId]?.phase === "editing" ||
       current.current[sessionId]?.phase === "unavailable",
     /** 予約入力の下書きを検証し、保存が確定した場合にだけ編集を終了する。 */
-    submit: (sessionId: string) => finish(sessionId, true),
+    submit: (sessionId: string, submitRetry?: Parameters<typeof finish>[2]) =>
+      finish(sessionId, true, submitRetry),
+    completeRetry,
+    /** 再送で使う設定だけを編集し、会話の既定値は変更しない。 */
+    setRetryOptions: (
+      sessionId: string,
+      executionOptions: ReturnType<typeof captureRetryExecutionOptions>,
+    ) => {
+      const edit = current.current[sessionId];
+      if (edit?.retry && edit.phase === "editing")
+        put(sessionId, {
+          ...edit,
+          error: "",
+          retry: { ...edit.retry, executionOptions },
+        });
+    },
     /** 中止が確定した場合にだけ予約編集用の下書きを破棄する。 */
     cancel: (sessionId: string) => finish(sessionId, false),
   };

@@ -1,4 +1,7 @@
-import type { SessionTurnQueueReceipt } from "../../../src-shared/session/session-turn-queue.js";
+import {
+  isPreStartTurnFailure,
+  type SessionTurnQueueReceipt,
+} from "../../../src-shared/session/session-turn-queue.js";
 import { getMessageHistoryIndex } from "../../../src-shared/session/conversation-page.js";
 import type { Message } from "../../../src-shared/session/session-state.js";
 import { coordinationDeliveryText } from "../../../src-shared/coordination/coordination-delivery.js";
@@ -183,10 +186,12 @@ export function projectSessionTurnQueue(
       waiting.push(receipt);
       continue;
     }
-    if (
-      (receipt.state === "queued" && receipt !== activeReceipt) ||
-      (isFailedTurnReceipt(receipt) && receipt.userMessageSeq === null)
-    ) {
+    if (receipt.state === "queued" && receipt !== activeReceipt) {
+      tail.push(receipt);
+      continue;
+    }
+    if (isPreStartTurnFailure(receipt)) continue;
+    if (isFailedTurnReceipt(receipt) && receipt.userMessageSeq === null) {
       tail.push(receipt);
       continue;
     }
@@ -226,30 +231,33 @@ export function projectSessionTurnQueue(
       followingIndex < 0 ? projection.messages.length : followingIndex,
     );
   }
-  // 先行する失敗済みの予約行は、保存済みのユーザー行が作られなかった場合でも次の応答より前に残す。
-  const activeUserIndex = activeReceipt
-    ? projection.keys.indexOf(
-        `turn-submission-${activeReceipt.incarnationId}-${activeReceipt.requestId}`,
-      )
-    : -1;
-  if (activeUserIndex >= 0 && activeReceipt) {
-    let index = activeUserIndex;
-    for (let tailIndex = 0; tailIndex < tail.length;) {
-      const receipt = tail[tailIndex];
+  for (const receipt of owned
+    .filter(isPreStartTurnFailure)
+    .sort((a, b) => a.sequence - b.sequence)) {
+    const anchor = receipt.displayBeforeMessageSeq;
+    const following = projection.sources.findIndex((source) => {
       if (
-        !isFailedTurnReceipt(receipt) ||
-        receipt.queuePosition >= activeReceipt.queuePosition
-      ) {
-        tailIndex++;
-        continue;
-      }
-      addInput(receipt, index);
-      tail.splice(tailIndex, 1);
-      index++;
-    }
+        source.kind === "session" ||
+        (source.kind === "auxiliary" && source.sessionId === owner.sessionId)
+      )
+        return anchor != null && source.messageIndex >= anchor;
+      if (
+        source.kind === "turn-queue" &&
+        !isPreStartTurnFailure(source.receipt)
+      )
+        return anchor != null && source.receipt.userMessageSeq != null
+          ? source.receipt.userMessageSeq >= anchor
+          : source.receipt.sequence > receipt.sequence;
+      return (
+        source.kind === "live-assistant" &&
+        !!activeReceipt &&
+        activeReceipt.sequence > receipt.sequence
+      );
+    });
+    addInput(receipt, following < 0 ? projection.messages.length : following);
   }
   // 正本の応答を読み取っている間は、終了通知を表示したままにする。
-  for (const [key, receipt] of metadata) {
+  for (const [key, receipt] of [...metadata]) {
     if (!isFailedTurnReceipt(receipt)) continue;
     const userIndex = projection.keys.indexOf(key);
     if (
@@ -270,6 +278,7 @@ export function projectSessionTurnQueue(
       index > userIndex &&
       (nextPrompt < 0 || index < nextPrompt);
     if (
+      !isPreStartTurnFailure(receipt) &&
       projection.sources.some(
         (source, index) =>
           belongsToResponse(index) &&
@@ -317,6 +326,8 @@ export function projectSessionTurnQueue(
       receipt,
     });
     projection.groups.splice(responseIndex, 0, projection.groups[userIndex]);
+    if (isPreStartTurnFailure(receipt) || !receipt.inputTurnId)
+      metadata.set(responseKey ?? `${key}-failure`, receipt);
   }
   // 終了した Turn の正本の本文を取得中に、後続の Turn が始まっている場合がある。
   for (const receipt of owned) {

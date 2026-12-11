@@ -7,7 +7,10 @@ import {
 } from "../../src-electron/app/main-session-turn-queue-facade.js";
 import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
-import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import {
+  captureRetryExecutionOptions,
+  captureSessionExecutionOptions,
+} from "../../src-shared/session/session-execution-options.js";
 import type {
   ComposerPreview,
   RunSessionTurnRequest,
@@ -15,6 +18,7 @@ import type {
 import type {
   SessionTurnQueueReceipt,
   SessionTurnQueueStore,
+  RetryFailedSessionTurnRequest,
 } from "../../src-shared/session/session-turn-queue.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import { executionOperationResultSchemas } from "../../src-shared/session/session-execution-read.js";
@@ -63,10 +67,12 @@ test("失敗Turnの固定入力を元来歴付きGUI新規受付として一度�
       assert.equal(first.captured.retrySource?.receiptId, f.source.id);
       assert.equal(first.captured.retrySource?.turnId, "42");
       assert.equal(first.captured.retrySource?.changedSinceAcceptance, true);
-      assert.deepEqual(
-        first.captured.request.executionOptions,
-        captureSessionExecutionOptions(f.session),
-      );
+      assert.deepEqual(first.captured.request.executionOptions, {
+        ...captureSessionExecutionOptions(f.session),
+        ...captureRetryExecutionOptions(
+          f.source.dispatched!.request.executionOptions,
+        ),
+      });
       assert.notDeepEqual(
         first.captured.request.executionOptions,
         f.source.dispatched?.request.executionOptions,
@@ -158,7 +164,7 @@ test("不確定な失敗と来歴不一致や添付不能をmain側で拒否す�
     "additional",
     "attachment",
     "turn-mismatch",
-    "settings-pending",
+    "unavailable-model",
     "actor-expired",
   ] as const) {
     const f = retryFixture("session");
@@ -182,10 +188,10 @@ test("不確定な失敗と来歴不一致や添付不能をmain側で拒否す�
           return result.ok ? { ...result, turnState: "running" } : result;
         };
       }
-      if (condition === "settings-pending")
-        f.retry.executionOptions = {
-          ...f.retry.executionOptions,
-          model: "new-selection",
+      if (condition === "unavailable-model")
+        f.source.dispatched!.request.executionOptions = {
+          ...f.source.dispatched!.request.executionOptions,
+          model: "unavailable-model",
         };
       let actorValid = true;
       if (condition === "actor-expired")
@@ -207,6 +213,23 @@ test("不確定な失敗と来歴不一致や添付不能をmain側で拒否す�
 /** 受付後に本文が変わって失敗したTurnと、GUIまたはSessionに由来する再試行元を組み立てる。 */
 function retryFixture(kind: "gui" | "session" | "local-pr-ci") {
   const f = fixture();
+  const validate = f.deps.validateProvider;
+  f.deps.validateProvider = async (session) => {
+    const { provider } = await validate(session);
+    return {
+      provider: {
+        ...provider,
+        models: [
+          ...provider.models,
+          {
+            id: "old-model",
+            label: "Old model",
+            reasoningEfforts: [session.reasoningEffort],
+          },
+        ],
+      },
+    };
+  };
   const origin = {
     kind,
     operation: "send" as const,
@@ -305,7 +328,7 @@ function retryFixture(kind: "gui" | "session" | "local-pr-ci") {
   f.deps.validateRetryAttachments = async (_session, attachments) => {
     assert.deepEqual(attachments, f.preview.attachments);
   };
-  const retry = {
+  const retry: RetryFailedSessionTurnRequest = {
     target: {
       kind: "main" as const,
       sessionId: f.session.id,
@@ -314,7 +337,6 @@ function retryFixture(kind: "gui" | "session" | "local-pr-ci") {
     receiptId: source.id,
     turnId: "42",
     clientRequestId: "2ab10148-99c6-4f0c-a6c2-05ae0d24dc55",
-    executionOptions: captureSessionExecutionOptions(f.session),
   };
   return { ...f, source, retry };
 }

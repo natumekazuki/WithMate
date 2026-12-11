@@ -232,6 +232,10 @@ export type SessionMessageColumnProps = {
     string,
     import("../../../src-shared/session/session-turn-queue.js").SessionTurnQueueReceipt
   >;
+  turnQueueReceipts?: ReadonlyMap<
+    string,
+    import("../../../src-shared/session/session-turn-queue.js").SessionTurnQueueReceipt
+  >;
   onCancelQueuedTurn?: (
     receipt: import("../../../src-shared/session/session-turn-queue.js").SessionTurnQueueReceipt,
   ) => void;
@@ -699,6 +703,7 @@ export function SessionMessageColumn({
   liveWithMateTurnId,
   sentReadLiveTurnId,
   turnQueueMetadata,
+  turnQueueReceipts,
   onCancelQueuedTurn,
   onSendQueuedTurnInput,
   onMoveQueuedTurn,
@@ -2943,7 +2948,7 @@ export function SessionMessageColumn({
                 const canRetryFailedTurn =
                   isAssistant &&
                   message.runFailure !== undefined &&
-                  savedSeq !== undefined &&
+                  (savedSeq !== undefined || !!queueReceipt) &&
                   !!inputReadContext &&
                   !inputReadContext.readOnly;
                 const replyTarget =
@@ -3001,6 +3006,12 @@ export function SessionMessageColumn({
                       context={inputReadContext}
                     >
                       {(read) => {
+                        const failedReceipt =
+                          queueReceipt ??
+                          (read.observed?.receiptId &&
+                          read.observed.turnState === "failed"
+                            ? turnQueueReceipts?.get(read.observed.receiptId)
+                            : undefined);
                         const author =
                           message.role === "user"
                             ? read.displayOrigin
@@ -3156,11 +3167,11 @@ export function SessionMessageColumn({
                                   {hasMessageActions ? (
                                     <div className="message-collapse-control">
                                       {canRetryFailedTurn &&
-                                      inputReadContext ? (
+                                      inputReadContext &&
+                                      failedReceipt ? (
                                         <FailedTurnRetry
-                                          message={message}
-                                          context={inputReadContext}
-                                          read={read}
+                                          receipt={failedReceipt}
+                                          target={inputReadContext.target}
                                         />
                                       ) : null}
                                       {replyTarget && replyKey ? (

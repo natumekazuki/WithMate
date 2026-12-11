@@ -198,9 +198,12 @@ export class SessionTurnAcceptance {
     if (submission?.phase !== "unknown") return null;
     let result: SessionTurnQueueAcceptanceResult;
     try {
+      if (submission.observedReceipt) return submission.observedReceipt;
+      const known = await this.lookup(api, sessionId, submission);
+      if (known)
+        return this.settle(sessionId, submission, known, registry, true);
       if (submission.kind === "send")
         await submission.capture.auxiliaryDraftOwner?.flush();
-      if (submission.observedReceipt) return submission.observedReceipt;
       result = await this.enqueue(api, sessionId, submission);
       if (result.state === "rejected") {
         // 同じ ID での再試行の事前検査は受付ロック内で行うが、識別情報の競合によっても拒否される。
@@ -263,9 +266,20 @@ export class SessionTurnAcceptance {
       return false;
     if (submission.kind === "resend") {
       const source = receipt.accepted?.retrySource;
+      const edit = submission.request.edit;
+      const accepted = receipt.accepted?.request;
       return (
         source?.receiptId === submission.request.receiptId &&
-        source.turnId === submission.request.turnId
+        source.turnId === submission.request.turnId &&
+        (!edit ||
+          (accepted?.userMessage === edit.userMessage.trim() &&
+            accepted.executionOptions.model === edit.executionOptions.model &&
+            accepted.executionOptions.reasoningEffort ===
+              edit.executionOptions.reasoningEffort &&
+            accepted.executionOptions.codexSpeed ===
+              edit.executionOptions.codexSpeed &&
+            accepted.executionOptions.customAgentName ===
+              edit.executionOptions.customAgentName))
       );
     }
     if (!receipt.accepted) return true;

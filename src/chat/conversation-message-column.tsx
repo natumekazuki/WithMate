@@ -51,6 +51,7 @@ import { subscribeSessionLiveSelection } from "./runtime/session-window-live-ing
 import { useConversationQueryPages } from "./conversation/use-conversation-query-pages.js";
 import type { MessageNavigatorPage } from "./shell/session-context-pane.js";
 import { useSessionTurnQueue } from "./conversation/use-session-turn-queue.js";
+import { isPreStartTurnFailure } from "../../src-shared/session/session-turn-queue.js";
 import {
   projectSessionTurnQueue,
   savedQueuedInputSeqs,
@@ -628,6 +629,10 @@ export function useConversationMessageColumn({
     ],
   );
   const queue = frame ? { ...allQueue, receipts: threadReceipts } : allQueue;
+  const turnQueueReceipts = useMemo(
+    () => new Map(queue.receipts.map((receipt) => [receipt.id, receipt])),
+    [queue.receipts],
+  );
   const presentedHistory = useRef<{
     owner: string;
     messages: typeof incomingTailMessages;
@@ -1513,11 +1518,32 @@ export function useConversationMessageColumn({
   const bindingRequestId = isResponseBindingPending
     ? previousResponse?.requestId
     : undefined;
+  const displayedReceipts = useMemo(() => {
+    const saved = liveProjection.sources.flatMap((source) =>
+      source.kind === "session" || source.kind === "auxiliary"
+        ? [source.messageIndex]
+        : [],
+    );
+    return queue.receipts.filter((receipt) => {
+      if (!isPreStartTurnFailure(receipt)) return !isBrowsing;
+      const anchor = receipt.displayBeforeMessageSeq;
+      const index =
+        anchor == null
+          ? undefined
+          : frame
+            ? frame.messageIndexes.find((index) => index >= anchor)
+            : anchor;
+      if (index === undefined || !saved.length) return !isBrowsing;
+      return (
+        index >= saved[0] && (!isBrowsing || index <= saved[saved.length - 1])
+      );
+    });
+  }, [liveProjection.sources, queue.receipts, isBrowsing, frame]);
   const queuedProjection = useMemo(
     () =>
       projectSessionTurnQueue(
         liveProjection,
-        isBrowsing ? [] : queue.receipts,
+        displayedReceipts,
         {
           sessionId,
           incarnationId: queueIncarnationId,
@@ -1535,7 +1561,7 @@ export function useConversationMessageColumn({
       ),
     [
       liveProjection,
-      queue.receipts,
+      displayedReceipts,
       isBrowsing,
       sessionId,
       queueIncarnationId,
@@ -2746,6 +2772,7 @@ export function useConversationMessageColumn({
     messages: projection.messages,
     messageKeys: projection.keys,
     turnQueueMetadata: queuedProjection.metadata,
+    turnQueueReceipts,
     onCancelQueuedTurn: queue.cancel,
     onSendQueuedTurnInput: inputAction,
     onMoveQueuedTurn: moveAction,

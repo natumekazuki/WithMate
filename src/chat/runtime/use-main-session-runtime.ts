@@ -425,6 +425,7 @@ export function useMainSessionRuntime({
         throw new Error(
           "No receipt is available yet. Retry Original Turn uses the same request identity and captured input.",
         );
+      return receipt;
     } finally {
       lease.release();
       submitStateChanged();

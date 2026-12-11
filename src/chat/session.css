@@ -1606,12 +1606,10 @@ button.session-message-mention:focus-visible {
 }
 
 .message-text-wrapper:is(:hover, :focus-within) > .message-collapse-control,
-.message-collapse-control:has(> .reply-toggle[aria-pressed="true"]),
-/* 保存済みの失敗では、ホバーできる本文行も返信ボタンもない場合がある。 */
-.message-card:is(:hover, :focus-within) .message-text-wrapper:has(
-  > [data-message-body]:empty,
-  > [data-message-body] > .rich-text:only-child:empty
-) > .message-collapse-control:has(> .failed-turn-resend) {
+.message-collapse-control:has(
+  > .reply-toggle[aria-pressed="true"],
+  > .failed-turn-resend
+) {
   opacity: 1;
 
   > button {

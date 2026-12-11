@@ -107,6 +107,7 @@ export type SessionComposerFeatureBridge = {
     canSendInput?: boolean;
     queueTurnBusy?: boolean;
     hasUncertainTurn?: boolean;
+    editCapturedSelection?: boolean;
     inputError?: string;
     inputAcceptanceError?: string;
     selectedRunState: Session["runState"] | null;
@@ -153,6 +154,9 @@ export type SessionComposerFeatureBridge = {
           recipe: (current: AuxiliarySession) => AuxiliarySession,
           confirmedReviewerChange?: ConfirmedReviewerChange,
           approvalChoice?: SessionApprovalChoice,
+        ) => Promise<void>;
+        updateSelection?: (
+          recipe: (current: AuxiliarySession) => AuxiliarySession,
         ) => Promise<void>;
         timestamp: () => string;
       };
@@ -431,6 +435,7 @@ export function useSessionComposerFeature(input: {
       reasoningEfforts: bridge.runtime.reasoningEfforts,
       selectedCodexSandboxMode: sandboxSelection,
       selectedCodexSpeed: bridge.session.codexSpeed,
+      editCapturedSelection: bridge.runtime.editCapturedSelection,
     });
     const approval = getSessionApprovalDisplay(displayedPermissions);
     const approvalOptions = getSessionApprovalChoices(bridge.session.provider);
@@ -468,6 +473,8 @@ export function useSessionComposerFeature(input: {
       onSendSelectedSession: bridge.operations.send.main,
     });
     const auxiliaryRuntime = bridge.operations.runtimeOptions.auxiliary;
+    const updateAuxiliarySelection =
+      auxiliaryRuntime.updateSelection ?? auxiliaryRuntime.update;
     /** 補助セッションのSandbox設定を、対象の更新操作へ渡す。 */
     const onAuxiliarySandbox = (
       codexSandboxMode: Session["codexSandboxMode"],
@@ -481,14 +488,14 @@ export function useSessionComposerFeature(input: {
     const onAuxiliarySpeed = (codexSpeed: Session["codexSpeed"]) =>
       runAuxiliaryCodexSpeedChangeOperation({
         codexSpeed,
-        updateActiveAuxiliarySession: auxiliaryRuntime.update,
+        updateActiveAuxiliarySession: updateAuxiliarySelection,
         createTimestampLabel: auxiliaryRuntime.timestamp,
       });
     /** 選択したモデルの定義を使って、補助セッションの実行設定を変更する。 */
     const onAuxiliaryModel = (model: ModelCatalogItem) => {
       return runAuxiliaryModelChangeOperation({
         model,
-        updateActiveAuxiliarySession: auxiliaryRuntime.update,
+        updateActiveAuxiliarySession: updateAuxiliarySelection,
         createTimestampLabel: auxiliaryRuntime.timestamp,
       });
     };
@@ -500,7 +507,7 @@ export function useSessionComposerFeature(input: {
       return runAuxiliaryReasoningEffortChangeOperation({
         reasoningEffort: reasoningEffort as Session["reasoningEffort"],
         providerCatalog: bridge.runtime.providerCatalog,
-        updateActiveAuxiliarySession: auxiliaryRuntime.update,
+        updateActiveAuxiliarySession: updateAuxiliarySelection,
         createTimestampLabel: auxiliaryRuntime.timestamp,
       });
     };

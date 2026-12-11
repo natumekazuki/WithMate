@@ -276,7 +276,7 @@ const description = z.object({
   retrySource: z
     .object({
       receiptId: id,
-      turnId: id,
+      turnId: nullableId,
       origin,
       changedSinceAcceptance: z.boolean(),
     })

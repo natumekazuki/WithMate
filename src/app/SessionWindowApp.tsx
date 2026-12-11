@@ -9,7 +9,10 @@ import {
 import { flushSync } from "react-dom";
 
 import { currentTimestampLabel } from "../../src-shared/time-state.js";
-import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import {
+  captureRetryExecutionOptions,
+  captureSessionExecutionOptions,
+} from "../../src-shared/session/session-execution-options.js";
 import type {
   DiscoveredCustomAgent,
   DiscoveredSkill,
@@ -392,12 +395,6 @@ export default function AgentSessionWindowApp() {
   const sessionSummaryRead = useSessionSummaryRead(withmateApi, selectedId);
   const [executionOptionsFeedback, setExecutionOptionsFeedback] = useState<{
     ownerId: string;
-    message: string;
-  } | null>(null);
-  const [failedRetryFeedback, setFailedRetryFeedback] = useState<{
-    ownerId: string;
-    incarnationId: string;
-    lastUserSeq: number | null;
     message: string;
   } | null>(null);
   const mainSessionRuntime = useMainSessionRuntime({
@@ -870,6 +867,7 @@ export default function AgentSessionWindowApp() {
       },
     ) => {
       mainSessionRuntime.observeTurnReceipts(receipts);
+      for (const item of receipts) queueEditor.completeRetry(item);
       const receipt = receipts.find(
         (item) =>
           item.sessionId === owner.sessionId &&
@@ -899,7 +897,7 @@ export default function AgentSessionWindowApp() {
         };
       });
     },
-    [mainSessionRuntime.observeTurnReceipts],
+    [mainSessionRuntime.observeTurnReceipts, queueEditor.completeRetry],
   );
   const stopMainIncarnation = selectedSession
     ? getSessionIncarnationId(selectedSession)
@@ -1065,6 +1063,7 @@ export default function AgentSessionWindowApp() {
             mainView?.missingEditFrameId === editFrame))))
       ? queuedEditForTarget
       : undefined;
+  const retryEdit = activeQueuedTurnEdit?.retry;
   const composerOwner = useMemo<ComposerOwner>(
     () =>
       activeQueuedTurnEdit
@@ -1307,7 +1306,7 @@ export default function AgentSessionWindowApp() {
   const retryState = useMemo(() => {
     if (
       !retrySource ||
-      retrySource.kind === "failed" ||
+      retrySource.kind !== "canceled" ||
       !shouldShowRetryActions({
         hasLastUserMessage: true,
         isReadOnly: isSelectedSessionReadOnly,
@@ -1712,10 +1711,14 @@ export default function AgentSessionWindowApp() {
       selectedProviderCatalog && displayedSession
         ? getReasoningEffortOptionsForModel(
             selectedProviderCatalog,
-            displayedSession.model,
+            retryEdit?.executionOptions.model ?? displayedSession.model,
           )
         : [],
-    [displayedSession, selectedProviderCatalog],
+    [
+      displayedSession,
+      selectedProviderCatalog,
+      retryEdit?.executionOptions.model,
+    ],
   );
   const modelOptions = useMemo(() => {
     if (!selectedProviderCatalog) {
@@ -1789,11 +1792,15 @@ export default function AgentSessionWindowApp() {
   const isRetryEditDisabled = isRetryActionDisabled || isComposerDisabled;
   const { handleExpandActionDock, handleToggleActionDock } = chatShellFeature;
   /** 予約の編集を開始し、予約元のMain枠またはAuxiliaryを表示して入力欄を開く。 */
-  const handleBeginQueuedTurnEdit = (receipt: SessionTurnQueueReceipt) => {
+  const handleBeginQueuedTurnEdit = (
+    receipt: SessionTurnQueueReceipt,
+    retryTarget?: import("../../src-shared/session/session-target.js").SessionTarget,
+  ) => {
     if (composerRegistry.isFrozen || isSelectedSessionReadOnly) return;
     void queueEditor.begin(
       receipt,
       receipt.sessionId === selectedId ? mainFrameId : undefined,
+      retryTarget,
     );
     if (receipt.sessionId === selectedId) auxiliaryWorkspace.setTarget("main");
     else {
@@ -2043,7 +2050,8 @@ export default function AgentSessionWindowApp() {
     if (managedChild || composerRegistry.isFrozen) return;
     if (activeQueuedTurnEdit) {
       const id = activeQueuedTurnEdit.receipt.sessionId;
-      if (await queueEditor.submit(id))
+      if (retryEdit && hasUncertainTurnFor(id)) return;
+      if (await queueEditor.submit(id, mainSessionRuntime.submitFailedRetry))
         requestAnimationFrame(() => {
           if (
             currentComposerOwner.current === normalComposerOwner ||
@@ -2330,13 +2338,42 @@ export default function AgentSessionWindowApp() {
   /** Mainの実行設定変更を、最新のセッション・カタログと読み取り専用状態に基づいて処理する。 */
   const runMainRuntimeOption = async (option: MainRuntimeOption) => {
     if (!withmateApi) return;
+    const current = getCurrentMainSession();
+    const local =
+      retryEdit &&
+      (option.kind === "model" ||
+        option.kind === "reasoning-effort" ||
+        option.kind === "codex-speed" ||
+        option.kind === "custom-agent");
+    if (
+      current &&
+      retryEdit &&
+      option.kind === "codex-speed" &&
+      current.provider !== "codex"
+    ) {
+      queueEditor.setRetryOptions(current.id, {
+        ...retryEdit.executionOptions,
+        codexSpeed: option.value,
+      });
+      return;
+    }
     await runMainRuntimeOptionOperation({
-      session: getCurrentMainSession(),
+      session:
+        current && local
+          ? { ...current, ...retryEdit.executionOptions }
+          : current,
       isReadOnly: isSelectedSessionReadOnly,
       providerCatalog: selectedProviderCatalog,
       option,
       /** 以前の失敗表示を消し、確認済みのレビュアー変更や承認の選択を添えて保存する。 */
       persist: (nextSession, confirmedReviewerChange, approvalChoice) => {
+        if (local) {
+          queueEditor.setRetryOptions(
+            nextSession.id,
+            captureRetryExecutionOptions(nextSession),
+          );
+          return Promise.resolve(nextSession);
+        }
         setExecutionOptionsFeedback(null);
         return Promise.resolve(
           selectMainExecutionOptions(
@@ -3410,11 +3447,21 @@ export default function AgentSessionWindowApp() {
     /** ファイルの保存領域と区別して、Mainのワークスペースをエクスプローラーで開く。 */
     onOpenSessionExplorer: () => void handleOpenSessionExplorer(),
   });
+  /** 再送の編集では、会話の既定値を変更せずにカスタムエージェントを選ぶ。 */
+  const selectRetryCustomAgent = (agent: DiscoveredCustomAgent | null) => {
+    if (!retryEdit) return;
+    queueEditor.setRetryOptions(renderedSession.id, {
+      ...retryEdit.executionOptions,
+      customAgentName: agent?.name ?? "",
+    });
+    setIsAgentPickerOpen(false);
+  };
   const chatComposerFeature = composerFeature.buildSurface({
     session: activeQueuedTurnEdit
       ? {
           ...renderedSession,
-          ...activeQueuedTurnEdit.receipt.captured.request.executionOptions,
+          ...(retryEdit?.executionOptions ??
+            activeQueuedTurnEdit.receipt.captured.request.executionOptions),
         }
       : renderedSession,
     canRemoveAdditionalDirectories: true,
@@ -3431,6 +3478,7 @@ export default function AgentSessionWindowApp() {
           activeQueuedTurnEdit.phase === "saving"
         : isInputSubmissionPending || hasPendingSubmitFor(renderedSession.id),
       hasUncertainTurn: hasUncertainTurnFor(renderedSession.id),
+      editCapturedSelection: !!retryEdit,
       inputAcceptanceError: !activeQueuedTurnEdit ? steeringError : undefined,
       inputError:
         activeQueuedTurnEdit?.error ||
@@ -3550,17 +3598,21 @@ export default function AgentSessionWindowApp() {
         input: handleSendInput,
         queue: handleSend,
         /** 今の表示先・世代に対する不明な送信の受付を、入力を再送せずに確認する。 */
-        checkReceipt: () =>
-          mainSessionRuntime.checkTurnReceipt(
+        checkReceipt: async () => {
+          const receipt = await mainSessionRuntime.checkTurnReceipt(
             renderedSession.id,
             getSessionIncarnationId(renderedSession),
-          ),
+          );
+          if (receipt) queueEditor.completeRetry(receipt);
+        },
         /** 現在の表示先・世代で不明になった元の送信要求を再試行する。 */
-        retryOriginal: () =>
-          mainSessionRuntime.retryOriginalTurn(
+        retryOriginal: async () => {
+          const receipt = await mainSessionRuntime.retryOriginalTurn(
             renderedSession.id,
             getSessionIncarnationId(renderedSession),
-          ),
+          );
+          if (receipt) queueEditor.completeRetry(receipt);
+        },
       },
       runtimeOptions: {
         /** 入力欄で選んだMainの実行設定を、保存が終わるまで待つ操作として渡す。 */
@@ -3568,14 +3620,32 @@ export default function AgentSessionWindowApp() {
           await runMainRuntimeOption(option);
         },
         auxiliary: {
-          session: activeAuxiliarySession,
+          session:
+            activeAuxiliarySession && retryEdit
+              ? { ...activeAuxiliarySession, ...retryEdit.executionOptions }
+              : activeAuxiliarySession,
           update: updateAuxiliaryExecutionOptions,
+          updateSelection:
+            activeAuxiliarySession && retryEdit
+              ? async (recipe) => {
+                  const next = recipe({
+                    ...activeAuxiliarySession,
+                    ...retryEdit.executionOptions,
+                  });
+                  queueEditor.setRetryOptions(
+                    next.id,
+                    captureRetryExecutionOptions(next),
+                  );
+                }
+              : undefined,
           timestamp: currentTimestampLabel,
         },
       },
       customAgent: {
-        main: handleSelectCustomAgent,
-        auxiliary: handleSelectAuxiliaryCustomAgent,
+        main: retryEdit ? selectRetryCustomAgent : handleSelectCustomAgent,
+        auxiliary: retryEdit
+          ? selectRetryCustomAgent
+          : handleSelectAuxiliaryCustomAgent,
       },
       skill: {
         main: handleSelectSkill,
@@ -3628,6 +3698,7 @@ export default function AgentSessionWindowApp() {
       busy,
       canceling: activeQueuedTurnEdit.phase === "canceling",
       unavailable: activeQueuedTurnEdit.phase === "unavailable",
+      retry: !!retryEdit,
       /** 予約編集の確定を、現在の予約を更新する経路に渡す。 */
       onSubmit: () => void handleSend(),
       /** 予約編集を終了し、まだ同じ入力先であれば下書きの入力欄へフォーカスを戻す。 */
@@ -3702,19 +3773,6 @@ export default function AgentSessionWindowApp() {
     glossaryAnnotationMatcher,
     onActivateGlossaryEntry: handleActivateGlossaryEntry,
   });
-  const feedbackLastUserSeq =
-    resolveRetrySource({
-      sessionId: renderedSession.id,
-      messages: renderedSession.messages,
-      latestUserMessage: activeAuxiliarySession
-        ? null
-        : selectedSession.latestUserMessage,
-      latestTurn: null,
-      runState: "error",
-    })?.userMessageSeq ?? null;
-  const feedbackIncarnation =
-    activeAuxiliarySession?.createdAt ??
-    getSessionIncarnationId(selectedSession);
   const chatRuntimeFeature = buildSessionChatRuntimeFeature({
     recovery: {
       retryState,
@@ -3947,61 +4005,18 @@ export default function AgentSessionWindowApp() {
         >
           <FailedTurnRetryContext.Provider
             value={{
-              /** 表示中の対象を再確認し、確定失敗したターンの再送に現在の実行設定を添える。 */
-              submit: (request) => {
-                setFailedRetryFeedback((current) =>
-                  current?.ownerId === request.target.sessionId
-                    ? null
-                    : current,
-                );
-                const target =
-                  request.target.sessionId === selectedSession.id
-                    ? getCurrentMainSession()
-                    : activeAuxiliarySession;
-                if (!target || target.id !== request.target.sessionId)
-                  return Promise.reject(
-                    new Error("The selected conversation changed."),
-                  );
-                return mainSessionRuntime.submitFailedRetry({
-                  ...request,
-                  executionOptions: captureSessionExecutionOptions(target),
-                });
-              },
-              // 保存済みの開始失敗は通常キューで受け付ける。実行中の Turn が止めるのは配送だけ。
-              /** 受付不明・送信中・読み取り専用、または画面で扱っていないセッションへの再送を止める。 */
+              submit: mainSessionRuntime.submitFailedRetry,
+              /** 元の受付から専用の編集用下書きを開く。 */
+              edit: (target, receipt) =>
+                handleBeginQueuedTurnEdit(receipt, target),
+              /** 照会・編集中は、新しい受付を重ねない。 */
               blocked: (id) =>
                 hasUncertainTurnFor(id) ||
                 hasPendingSubmitFor(id) ||
+                !!queueEditor.edits[id] ||
                 isSelectedSessionReadOnly ||
                 (id !== selectedSession.id &&
                   id !== activeAuxiliarySession?.id),
-              /** 受付確認を促すエラーと重複させず、再送失敗を対象のセッション・世代・依頼に紐付ける。 */
-              onError: (ownerId, message, target) => {
-                const owner =
-                  ownerId === selectedSession.id
-                    ? selectedSession
-                    : activeAuxiliarySession;
-                if (owner?.id === ownerId && !message.includes("Check Receipt"))
-                  setFailedRetryFeedback({
-                    ownerId,
-                    incarnationId:
-                      ownerId === selectedSession.id
-                        ? getSessionIncarnationId(selectedSession)
-                        : activeAuxiliarySession!.createdAt,
-                    lastUserSeq:
-                      resolveRetrySource({
-                        sessionId: ownerId,
-                        messages: owner.messages,
-                        latestUserMessage:
-                          ownerId === selectedSession.id
-                            ? selectedSession.latestUserMessage
-                            : null,
-                        latestTurn: null,
-                        runState: "error",
-                      })?.userMessageSeq ?? null,
-                    message: `Resend failed (${target}): ${message}`,
-                  });
-              },
             }}
           >
             <ChatWindow
@@ -4056,19 +4071,6 @@ export default function AgentSessionWindowApp() {
               errorNotices={[
                 ...(chatWindowProps.errorNotices ?? []),
                 ...settingsReadErrors,
-                ...(failedRetryFeedback?.ownerId === renderedSession.id &&
-                failedRetryFeedback.incarnationId === feedbackIncarnation &&
-                failedRetryFeedback.lastUserSeq === feedbackLastUserSeq
-                  ? [
-                      {
-                        id: "failed-turn-retry",
-                        message: failedRetryFeedback.message,
-                        dismissLabel: "Dismiss resend error",
-                        /** 現在の依頼に対応する再送失敗の通知を閉じる。 */
-                        onDismiss: () => setFailedRetryFeedback(null),
-                      },
-                    ]
-                  : []),
                 ...(scheduleRunJumpFeedback
                   ? [
                       {

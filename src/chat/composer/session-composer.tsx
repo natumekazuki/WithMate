@@ -86,6 +86,7 @@ export type SessionComposerExpandedProps = {
     busy: boolean;
     canceling: boolean;
     unavailable: boolean;
+    retry?: boolean;
     /** 待機中メッセージの編集を確定する。 */
     onSubmit(): void;
     /** 待機中メッセージの編集を取り消す。 */
@@ -346,7 +347,12 @@ export function SessionComposerExpanded({
     !!queuedTurnEdit?.busy ||
     (isRunning && !canQueueTurn);
   const executionControlsDisabled =
-    composerControlsDisabled || !!queuedTurnEdit;
+    composerControlsDisabled || (!!queuedTurnEdit && !queuedTurnEdit.retry);
+  const sendLabel = queuedTurnEdit?.retry
+    ? "Resend"
+    : queuedTurnEdit
+      ? "Submit"
+      : "Send";
   const turnRecoveryBusyReason =
     turnRecoveryAction === "check"
       ? "Checking turn acceptance."
@@ -428,8 +434,8 @@ export function SessionComposerExpanded({
     sendDisabled
       ? sendDisabledReason
       : queuedTurnEdit
-        ? "Submit"
-        : displayedSendButtonTitle || "Send",
+        ? sendLabel
+        : displayedSendButtonTitle || sendLabel,
     SHORTCUT_COMMAND_IDS.composerSubmit,
     undefined,
     keyboardShortcuts,
@@ -871,16 +877,20 @@ export function SessionComposerExpanded({
               <span role="status">
                 {inputAcceptanceUnconfirmed
                   ? "Input acceptance could not be confirmed. Your draft is preserved."
-                  : queuedTurnEdit
-                    ? "Queued message edit could not be completed."
-                    : "Message could not be sent."}
+                  : queuedTurnEdit?.retry
+                    ? submissionError
+                    : queuedTurnEdit
+                      ? "Queued message edit could not be completed."
+                      : "Message could not be sent."}
               </span>
-              <ComposerErrorDetails
-                key={`${errorOwnerKey}:submission:${submissionError}`}
-                isActive={isActive}
-                label="Message Submission Error Details"
-                message={submissionError}
-              />
+              {!queuedTurnEdit?.retry || inputAcceptanceUnconfirmed ? (
+                <ComposerErrorDetails
+                  key={`${errorOwnerKey}:submission:${submissionError}`}
+                  isActive={isActive}
+                  label="Message Submission Error Details"
+                  message={submissionError}
+                />
+              ) : null}
             </div>
           ) : null}
           {displayedComposerSendability.isBusy &&
@@ -1054,10 +1064,16 @@ export function SessionComposerExpanded({
             title={sendTitle}
           >
             <ButtonContent busy={showBusySendState}>
-              <ComposerIcon name={queuedTurnEdit ? "submit" : "send"} />
-              <span className="visually-hidden">
-                {queuedTurnEdit ? "Submit" : "Send"}
-              </span>
+              <ComposerIcon
+                name={
+                  queuedTurnEdit?.retry
+                    ? "resend"
+                    : queuedTurnEdit
+                      ? "submit"
+                      : "send"
+                }
+              />
+              <span className="visually-hidden">{sendLabel}</span>
             </ButtonContent>
           </button>
           {sendDisabled ? (

@@ -15750,7 +15750,7 @@ var description = object({
 	origin: origin.nullable(),
 	retrySource: object({
 		receiptId: id$1,
-		turnId: id$1,
+		turnId: nullableId,
 		origin,
 		changedSinceAcceptance: boolean()
 	}).nullable().optional(),

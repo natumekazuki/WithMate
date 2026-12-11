@@ -5899,6 +5899,16 @@ function requireMainSessionTurnQueueFacade(): MainSessionTurnQueueFacade {
           attachments,
         );
       },
+      /** 実行時に既定のエージェントへ置き換わらないよう、現在の候補を照合する。 */
+      validateRetryCustomAgent: async (session, name) => {
+        const agents =
+          await requireMainQueryService().listWorkspaceCustomAgents(
+            session.provider,
+            session.workspacePath,
+          );
+        if (!agents.some((agent) => agent.name === name))
+          throw new Error(`Custom Agent: ${name} is unavailable.`);
+      },
       store,
       service: requireMainSessionTurnQueueService(),
     });

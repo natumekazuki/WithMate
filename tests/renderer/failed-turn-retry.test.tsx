@@ -188,17 +188,51 @@ test("failed message resends its saved Turn once and reports edited input", asyn
     historyIndex: 5,
   };
   const readContext = { ownerSessionId: "recipient", target };
+  const captured = {
+    request: {
+      clientRequestId: "source",
+      userMessage: "Prompt",
+      executionOptions: {
+        model: "fixture",
+        reasoningEffort: "medium",
+        codexSpeed: "standard",
+        approvalMode: "on-request",
+        codexSandboxMode: "workspace-write",
+        codexReviewer: "user",
+        customAgentName: "",
+      } as const,
+    },
+    attachments: [],
+    provider: "codex",
+    workspacePath: "",
+    origin,
+  };
+  const receipt: SessionTurnQueueReceipt = {
+    ...target,
+    id: "source",
+    requestId: "source",
+    sequence: 1,
+    queuePosition: 1,
+    state: "failed",
+    userMessageSeq: 4,
+    turnId: "42",
+    accepted: captured,
+    captured,
+    dispatched: captured,
+    reason: "failed",
+    releasedAt: null,
+    createdAt: "",
+    updatedAt: "",
+  };
   /** 同じ失敗メッセージの取得境界と再送ボタンを試験用受付に接続する。 */
   const render = () => (
     <FailedTurnRetryContext.Provider value={context}>
       <TurnInputReadBoundary message={message} context={readContext}>
-        {(read) => (
-          <FailedTurnRetry
-            message={message}
-            context={readContext}
-            read={read}
-          />
-        )}
+        {(read) =>
+          read.observed?.turnState === "failed" ? (
+            <FailedTurnRetry receipt={receipt} target={target} />
+          ) : null
+        }
       </TurnInputReadBoundary>
     </FailedTurnRetryContext.Provider>
   );
@@ -281,11 +315,9 @@ test("failed message resends its saved Turn once and reports edited input", asyn
           <TurnInputReadBoundary message={message} context={readContext}>
             {(read) => (
               <>
-                <FailedTurnRetry
-                  message={message}
-                  context={readContext}
-                  read={read}
-                />
+                {read.observed?.turnState === "failed" ? (
+                  <FailedTurnRetry receipt={receipt} target={target} />
+                ) : null}
                 <TurnExecutionDetails
                   message={message}
                   context={readContext}

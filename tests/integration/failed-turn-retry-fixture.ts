@@ -5,11 +5,12 @@ import type {
   SessionTurnQueueReceipt,
 } from "../../src-shared/session/session-turn-queue.js";
 import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-read.js";
+import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 
 /** 失敗済み・結果不明・実行中の Turn を持つ Main と Auxiliary を用意し、保存済み入力の再試行と受付照会を観測できるようにする。 */
 export async function installFailedTurnRetryFixture(
   api: WithMateWindowApi,
-  options: { loseFirstAuxReply?: boolean } = {},
+  options: { loseFirstAuxReply?: boolean; preStartAux?: boolean } = {},
 ) {
   const main = (await api.getSession("benchmark-main"))!;
   const aux = (await api.getAuxiliarySession("benchmark-aux-1"))!;
@@ -119,7 +120,7 @@ export async function installFailedTurnRetryFixture(
       messageSeq?: number;
     };
     const id = target.sessionId;
-    const failed = messageSeq === 1;
+    const failed = messageSeq === 1 && (!options.preStartAux || id === main.id);
     const interrupted = messageSeq === 3;
     return executionWindowResultSchemas.read_turn_input_display.parse({
       ok: true,
@@ -150,6 +151,45 @@ export async function installFailedTurnRetryFixture(
   api.cancelSessionRun = rejectUnexpected("Main Stop");
   api.cancelAuxiliarySessionRun = rejectUnexpected("Auxiliary Stop");
   const rows = new Map<string, SessionTurnQueueReceipt>();
+  for (const session of [main, aux]) {
+    const { id } = session;
+    const preStart = options.preStartAux && id === aux.id;
+    const captured = {
+      request: {
+        clientRequestId: `${id}:A`,
+        userMessage: preStart
+          ? "A: Auxiliary input stopped before start"
+          : "A: Saved failed instruction",
+        submitSource: "composer" as const,
+        executionOptions: captureSessionExecutionOptions(session),
+      },
+      attachments: [],
+      origin: origin(id),
+      provider: session.provider,
+      workspacePath: main.workspacePath,
+    };
+    rows.set(`${id}:A`, {
+      id: `${id}:A`,
+      requestId: `${id}:A`,
+      sessionId: id,
+      incarnationId: targets[id]!.incarnationId,
+      sequence: 1,
+      queuePosition: 1,
+      state: preStart ? "interrupted" : "failed",
+      captured,
+      accepted: captured,
+      dispatched: captured,
+      turnId: preStart ? null : "42",
+      userMessageSeq: preStart ? null : 0,
+      ...(preStart ? { displayBeforeMessageSeq: 4 } : {}),
+      reason: preStart
+        ? "The captured runtime turn is no longer active."
+        : "failed",
+      releasedAt: null,
+      createdAt: main.updatedAt,
+      updatedAt: main.updatedAt,
+    });
+  }
   const listeners = new Set<
     Parameters<WithMateWindowApi["onSessionTurnQueueChanged"]>[0]
   >();
@@ -177,9 +217,12 @@ export async function installFailedTurnRetryFixture(
     const captured = {
       request: {
         clientRequestId: request.clientRequestId,
-        userMessage: "A: Saved failed instruction",
+        userMessage: request.edit?.userMessage ?? "A: Saved failed instruction",
         submitSource: "retry" as const,
-        executionOptions: request.executionOptions,
+        executionOptions: {
+          ...captureSessionExecutionOptions(id === main.id ? main : aux),
+          ...request.edit?.executionOptions,
+        },
       },
       attachments: [],
       origin: origin(id),
@@ -214,5 +257,5 @@ export async function installFailedTurnRetryFixture(
     listeners.forEach((listener) => listener(id));
     return receipt;
   };
-  return { main, aux, targets, requests, receiptLookups, unexpected };
+  return { main, aux, targets, requests, receiptLookups, unexpected, rows };
 }

@@ -48,6 +48,7 @@ test(
     const api = loadBenchmarkWindowApi();
     const f = await installFailedTurnRetryFixture(api, {
       loseFirstAuxReply: true,
+      preStartAux: true,
     });
     Object.defineProperty(dom.window, "withmate", { value: api });
     const { createRoot } = await import("react-dom/client");
@@ -97,6 +98,18 @@ test(
       act(async () => {
         button.click();
       });
+    /** 対象ペインの元の失敗行から編集を開く。 */
+    const edit = (label: string) =>
+      pane(label).querySelector<HTMLButtonElement>(
+        'button[aria-label="Edit and Resend"]',
+      )!;
+    /** 入力欄の再送・取消操作を表示名で取得する。 */
+    const button = (label: string) =>
+      [...container.querySelectorAll("button")].find(
+        (item) =>
+          item.getAttribute("aria-label") === label ||
+          item.textContent?.trim() === label,
+      )!;
     try {
       await act(async () => root.render(<App />));
       const mainB = await waitForDisplayedB("Main");
@@ -109,6 +122,10 @@ test(
           new dom.window.Event("input", { bubbles: true }),
         );
       });
+      await click(edit("Main"));
+      assert.equal(composer().value, "A: Saved failed instruction");
+      await click(button("Cancel Edit"));
+      assert.equal(composer().value, "Keep Main draft");
       const mainResend = resend("Main");
       assert.equal(
         mainResend.disabled,
@@ -144,8 +161,27 @@ test(
       );
       assert.equal(composer().value, "Keep Auxiliary draft");
       const auxB = await waitForDisplayedB("Auxiliary");
+      const auxConversation = pane("Auxiliary").querySelector(
+        ".session-message-list",
+      )!.textContent!;
+      assert.ok(
+        auxConversation.indexOf(
+          "The captured runtime turn is no longer active.",
+        ) < auxConversation.indexOf("B: Active instruction"),
+      );
       assert.equal(resend("Auxiliary").disabled, false);
-      await click(resend("Auxiliary"));
+      await click(edit("Auxiliary"));
+      assert.equal(composer().value, "A: Auxiliary input stopped before start");
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          dom.window.HTMLTextAreaElement.prototype,
+          "value",
+        )!.set!.call(composer(), "Edited Auxiliary input");
+        composer().dispatchEvent(
+          new dom.window.Event("input", { bubbles: true }),
+        );
+      });
+      await click(button("Resend"));
       assert.equal(displayedB("Auxiliary"), auxB);
       assert.equal(
         resend("Auxiliary").disabled,
@@ -156,8 +192,10 @@ test(
       const aux = f.requests[1]!;
       assert.deepEqual(
         [aux.id, aux.request.target, aux.request.receiptId, aux.request.turnId],
-        [f.aux.id, f.targets[f.aux.id], `${f.aux.id}:A`, "42"],
+        [f.aux.id, f.targets[f.aux.id], `${f.aux.id}:A`, null],
       );
+      assert.equal(aux.request.edit?.userMessage, "Edited Auxiliary input");
+      assert.equal(aux.request.edit?.executionOptions.model, f.aux.model);
       assert.deepEqual(f.receiptLookups, [
         { id: f.aux.id, requestId: aux.request.clientRequestId },
       ]);
