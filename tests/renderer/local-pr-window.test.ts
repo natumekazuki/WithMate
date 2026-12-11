@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
@@ -6,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { createServer } from "vite";
 import {
   localPrGuiInput,
+  type LocalPrComment,
   type LocalPrDetail,
   type LocalPrInput,
   type LocalPrWindowApi,
@@ -13,14 +15,19 @@ import {
 import { installIntersectionObserver } from "../support/intersection-observer.js";
 import type { LocalPrCiRun } from "../../src-shared/local-pr/local-pr-ci-contract.js";
 
-/** 両 Window とも読み取りに失敗しても取得済みの内容を維持し、各 Window のラベルやローカル日付で元の内容を書き換えない。 */
-test("local PR labels, dates, and independent window refreshes retain their boundaries", async () => {
-  const vite = await createServer({
+/** Local PR の renderer と、その遅延読み込みを実際に起動する。 */
+function createLocalPrTestServer() {
+  return createServer({
     configFile: false,
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true },
     appType: "custom",
   });
+}
+
+/** 両 Window とも読み取りに失敗しても取得済みの内容を維持し、各 Window のラベルやローカル日付で元の内容を書き換えない。 */
+test("local PR labels, dates, and independent window refreshes retain their boundaries", async () => {
+  const vite = await createLocalPrTestServer();
   const dom = new JSDOM(
     "<!doctype html><div id='first'></div><div id='second'></div>",
     {
@@ -911,6 +918,345 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
   } finally {
     await act(async () => roots.forEach((root) => root.unmount()));
+    await vite.close();
+    intersection.restore();
+    dom.window.close();
+    Object.assign(globalThis, previous);
+  }
+});
+
+/** 実パッチ上の元スレッドへ返信を残し、版・比較・ファイル・左右をまたいで表示しない。 */
+test("local PR Changes keeps comment threads on their reviewed rows", async () => {
+  const vite = await createLocalPrTestServer();
+  const dom = new JSDOM("<!doctype html><div id='root'></div>", {
+    url: "http://localhost",
+    pretendToBeVisual: true,
+  });
+  const globals = {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const previous = Object.fromEntries(
+    Object.keys(globals).map((key) => [key, Reflect.get(globalThis, key)]),
+  );
+  Object.assign(globalThis, globals);
+  const observers = new Map<Element, ResizeObserverCallback>();
+  Object.defineProperty(dom.window, "ResizeObserver", {
+    value: class {
+      /** 仮想リストのサイズ変更コールバックを保持する。 */
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      /** jsdom では寸法が変わらないため、テストから実測通知を送る。 */
+      observe(target: Element) {
+        observers.set(target, this.callback);
+      }
+      /** アンマウントされた行への通知を除く。 */
+      unobserve(target: Element) {
+        observers.delete(target);
+      }
+      /** 監視していた要素への通知を破棄する。 */
+      disconnect() {
+        for (const [target, callback] of observers) {
+          if (callback === this.callback) observers.delete(target);
+        }
+      }
+    },
+  });
+  Object.defineProperties(dom.window.HTMLElement.prototype, {
+    clientHeight: {
+      /** 仮想スクロールの表示領域を設定する。 */
+      get(this: HTMLElement) {
+        return this.matches(".local-pr-code") ? 420 : 0;
+      },
+    },
+    offsetHeight: {
+      /** 初回測定用のコード行の高さを返す。 */
+      get() {
+        return 19;
+      },
+    },
+  });
+  dom.window.HTMLElement.prototype.scrollTo = function (
+    this: HTMLElement,
+    options?: ScrollToOptions | number,
+  ) {
+    if (typeof options === "object") this.scrollTop = options.top ?? 0;
+  };
+
+  const path = "src/review.ts";
+  const otherPath = "src/other.ts";
+  const patch = `diff --git a/${path} b/${path}
+--- a/${path}
++++ b/${path}
+@@ -1,5 +1,5 @@
+ const head = 0;
+-const count = 1;
++const count = 2;
+ const next = count + 1;
+ const end = next;
+ export { end };
+`;
+  const author = { kind: "user" } as const;
+  const sha = "a".repeat(40);
+  const stamp = "2026-12-12T00:00:00.000Z";
+  const anchor = {
+    mode: "full",
+    path,
+    side: "after",
+    startLine: 2,
+    endLine: 3,
+  } as const;
+  /** 保存コメントと同じ形で、ケースごとに位置・版・返信元を設定する。 */
+  const note = (body: string, values?: Partial<LocalPrComment>) => ({
+    id: randomUUID(),
+    version: 2,
+    author,
+    createdAt: stamp,
+    updatedAt: stamp,
+    draft: false,
+    replyTo: null,
+    anchor,
+    body,
+    ...values,
+  });
+  const range = note(
+    "**After range**\n\n![Result](https://example.test/result.png)",
+  );
+  const reply = note("Anchorless reply", { replyTo: range.id, anchor: null });
+  const before = note("Before change", {
+    anchor: { ...anchor, side: "before", endLine: 2 },
+  });
+  const neighbor = note("Next line", { anchor: { ...anchor, startLine: 3 } });
+  const file = note("File thread", {
+    anchor: { ...anchor, startLine: null, endLine: null },
+  });
+  const general = note("PR discussion", { anchor: null });
+  const otherFile = note("Other file", {
+    anchor: { ...anchor, path: otherPath },
+  });
+  const previousDiff = note("Previous comparison", {
+    anchor: { ...anchor, mode: "previous" },
+  });
+  const previousVersion = note("Earlier review", { version: 1 });
+  const detail: LocalPrDetail = {
+    id: randomUUID(),
+    repositoryId: "C:/fixture/repo/.git",
+    title: "Review diff",
+    description: "",
+    targetBranch: "refs/heads/main",
+    sourceBranch: "refs/heads/feature",
+    createdBy: author,
+    createdAt: stamp,
+    updatedAt: stamp,
+    state: "open",
+    latestVersion: 2,
+    mergedCommit: null,
+    currentTargetCommit: sha,
+    mergeAvailability: { state: "ready" },
+    approval: null,
+    comments: [
+      range,
+      reply,
+      before,
+      neighbor,
+      file,
+      general,
+      otherFile,
+      previousDiff,
+      previousVersion,
+    ],
+    versions: [1, 2].map((version) => ({
+      version,
+      headCommit: sha,
+      targetCommit: sha,
+      mergeBaseCommit: sha,
+      submittedAt: stamp,
+      submittedBy: author,
+    })),
+  };
+  const editors: LocalPrInput<"open_comment_editor">[] = [];
+  /** Git の差分と保存済み PR を返し、エディタへ渡した宛先を記録する。 */
+  const execute = async (operation: string, input: unknown) => {
+    switch (operation) {
+      case "pr_list":
+        return { ok: true, data: { entries: [detail], hasMore: false } };
+      case "pr_get":
+        return { ok: true, data: detail };
+      case "pr_branches":
+        return {
+          ok: true,
+          data: { branches: [], head: sha, headBranch: detail.sourceBranch },
+        };
+      case "pr_ci_status":
+        return {
+          ok: true,
+          data: { allowed: false, runs: [], activeRun: null },
+        };
+      case "pr_diff": {
+        const request = localPrGuiInput.pr_diff.parse(input);
+        return {
+          ok: true,
+          data: {
+            beforeCommit: sha,
+            afterCommit: sha,
+            patch: request.path ? patch.replaceAll(path, request.path) : null,
+            files: [path, otherPath].map((path) => ({
+              path,
+              previousPath: null,
+              kind: "modified",
+            })),
+          },
+        };
+      }
+      case "open_comment_editor":
+        editors.push(localPrGuiInput.open_comment_editor.parse(input));
+        return { ok: true, data: {} };
+      default:
+        assert.fail(`Unexpected Local PR renderer operation: ${operation}`);
+    }
+  };
+  /** この確認では Window 間の通知は送らない。 */
+  const subscribe = () => () => {};
+  const api = {
+    execute,
+    subscribeCiChanged: subscribe,
+    subscribeChanged: subscribe,
+    subscribeOpen: subscribe,
+  } as unknown as LocalPrWindowApi;
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  const intersection = installIntersectionObserver();
+  /** 読み込まれた実 UI のボタンを名前で操作する。 */
+  const click = async (name: string, scope: Element = container) => {
+    const button = [...scope.querySelectorAll("button")].find(
+      (item) =>
+        (item.getAttribute("aria-label") ?? item.textContent?.trim()) ===
+          name || item.title === name,
+    );
+    assert.ok(button, name);
+    await act(async () => button.click());
+  };
+  /** 同じ保存コメントを表示しているカードを取り出す。 */
+  const card = (comment: LocalPrComment) =>
+    container.querySelector(`#local-pr-comment-${comment.id}`);
+  /** 行番号が指すコードとコメントを含む、同じ測定単位を特定する。 */
+  const row = (label: string) =>
+    container
+      .querySelector(`[aria-label="${label}"]`)
+      ?.closest<HTMLElement>("[data-index]");
+  try {
+    const { default: App } = await vite.ssrLoadModule(
+      "/src/local-pr/LocalPrWindowApp.tsx",
+    );
+    await act(async () =>
+      root.render(React.createElement(App, { api, initialPrId: detail.id })),
+    );
+    assert.ok(card(general));
+    await click("Changes");
+    const rangeRow = row("Select after line 2");
+    const nextRow = row("Select after line 3");
+    assert.ok(rangeRow && nextRow);
+    assert.ok(rangeRow.contains(card(range)));
+    assert.ok(rangeRow.contains(card(reply)));
+    assert.ok(nextRow.contains(card(neighbor)));
+    assert.ok(!nextRow.contains(card(range)));
+    assert.ok(row("Select before line 2")?.contains(card(before)));
+    assert.ok(!row("Select before line 2")?.contains(card(range)));
+    assert.ok(
+      card(file)?.compareDocumentPosition(rangeRow) ===
+        dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+    assert.equal(
+      card(file)
+        ?.closest("[data-index]")
+        ?.querySelector(".local-pr-line-number"),
+      null,
+    );
+    for (const comment of [general, otherFile, previousVersion, previousDiff])
+      assert.equal(card(comment), null);
+    for (
+      let attempt = 0;
+      attempt < 100 && !card(range)?.querySelector("img");
+      attempt += 1
+    ) {
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    assert.equal(
+      card(range)?.querySelector(".local-pr-description strong")?.textContent,
+      "After range",
+    );
+    assert.equal(
+      card(range)?.querySelector("img")?.getAttribute("alt"),
+      "Result",
+    );
+    assert.match(card(range)?.textContent ?? "", /After · Lines 2–3/);
+
+    const box = container.querySelector<HTMLElement>(".local-pr-code-body")!;
+    const originalHeight = Number.parseInt(box.style.height, 10);
+    const resize = observers.get(rangeRow);
+    assert.ok(resize);
+    await act(async () => {
+      resize(
+        [
+          {
+            target: rangeRow,
+            borderBoxSize: [{ blockSize: 262, inlineSize: 640 }],
+            contentBoxSize: [],
+            devicePixelContentBoxSize: [],
+            contentRect: rangeRow.getBoundingClientRect(),
+          },
+        ],
+        {} as ResizeObserver,
+      );
+      await new Promise<void>((resolve) =>
+        dom.window.requestAnimationFrame(() => resolve()),
+      );
+    });
+    assert.equal(
+      Number.parseInt(box.style.height, 10) - originalHeight,
+      262 - 19,
+    );
+
+    await click("Split");
+    const splitRow = row("Select before line 2");
+    assert.equal(splitRow, row("Select after line 2"));
+    assert.ok(
+      splitRow?.querySelector(".local-pr-diff-before")?.contains(card(before)),
+    );
+    assert.ok(
+      splitRow?.querySelector(".local-pr-diff-after")?.contains(card(range)),
+    );
+    await click("Reply", card(reply)!);
+    assert.deepEqual(editors.at(-1), {
+      prId: detail.id,
+      version: 2,
+      replyTo: reply.id,
+    });
+    await click(otherPath);
+    assert.ok(row("Select after line 2")?.contains(card(otherFile)));
+    assert.equal(card(range), null);
+    await click("Since Previous");
+    assert.ok(row("Select after line 2")?.contains(card(previousDiff)));
+    assert.equal(card(range), null);
+
+    await click("Overview");
+    await click(`${path} · After · Lines 2–3`, card(previousVersion)!);
+    assert.ok(row("Select after line 2")?.contains(card(previousVersion)));
+    assert.ok(
+      row("Select after line 2")
+        ?.querySelector("[data-anchor-start='true'] pre")
+        ?.textContent?.includes("const count = 2;"),
+    );
+    assert.equal(card(range), null);
+    await click("Reply", card(previousVersion)!);
+    assert.deepEqual(editors.at(-1), {
+      prId: detail.id,
+      version: 1,
+      replyTo: previousVersion.id,
+    });
+  } finally {
+    await act(async () => root.unmount());
     await vite.close();
     intersection.restore();
     dom.window.close();

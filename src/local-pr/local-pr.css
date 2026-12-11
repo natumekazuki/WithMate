@@ -972,11 +972,6 @@
 .local-pr-reader-content > h3 {
   margin-bottom: 8px;
 }
-.local-pr-code {
-  font-family: "Cascadia Code", "Consolas", monospace;
-  line-height: 19px;
-}
-
 .local-pr-code-body {
   position: relative;
   overflow: clip;
@@ -990,6 +985,27 @@
 .local-pr-code-row {
   display: grid;
   grid-template-columns: 3rem 3rem minmax(0, 1fr);
+  font-family: "Cascadia Code", "Consolas", monospace;
+  line-height: 19px;
+}
+
+.local-pr-diff-threads {
+  padding: 0 8px 6px;
+}
+.local-pr-diff-threads .local-pr-thread {
+  margin-top: 6px;
+  background: var(--surface-deep);
+}
+.local-pr-diff-threads.local-pr-split-row {
+  display: grid;
+  gap: 8px;
+  padding-inline: 4px;
+}
+.local-pr-split-row > .local-pr-diff-before {
+  grid-column: 1;
+}
+.local-pr-split-row > .local-pr-diff-after {
+  grid-column: 2;
 }
 
 .local-pr-app .local-pr-line-number {
