@@ -10,17 +10,17 @@ import {
 
 // @test-value v2
 // kind = "contract"
-// claim = "MainとAuxiliaryでBの実行中に履歴の確定失敗Aを明示受付でき、結果不明の旧失敗を再送せず、現draftと表示済みのBの応答本文・行を保持する。今回の受付結果が不明なら新IDを発行せず同じ要求で回復する"
+// claim = "MainとAuxiliaryでBの実行と下書きを保ったまま確定失敗Aを再送できる。編集再送の受付が不明なら同じ要求で回復し、確定拒否ではその編集だけに理由を表示する"
 // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#failed-turn-retry; docs/design/desktop-ui.md: Action Dock・回復操作、pending 中の live activity / streaming response" }
-// fault = "実行中に確定失敗の操作を止める、旧結果不明を確定失敗に読み替える、選択した履歴やownerを取り違える、現在Turnの本文・応答行やdraftを失う、現在Turnを停止またはSteerする、不明受付を新IDで作り直す"
-// observable = "実SessionWindowの履歴ボタン・既に表示した本文と応答行の操作直後の継続・draft、preloadに渡る保存receipt/Turn/owner、受付と照会のID、Stop/Steer/通常送信の呼出有無"
+// fault = "実行中に再送を止める、旧結果不明を確定失敗として再送する、履歴やownerを取り違える、応答や下書きを失う、不明受付を新IDで作り直す、確定拒否後も照会を促す、拒否理由を別編集へ持ち越す"
+// observable = "SessionWindowの応答行・下書き・再送と照会の操作・確定拒否の理由、preloadに渡る元入力と編集済み要求、Stop/Steer/通常送信の呼出有無"
 // observation_boundary = "component-behavior"
 // scope = "SessionWindowAppの実行中の履歴Resend。読み取り・受付IPCのみ合成"
 // lifecycle = "permanent"
 // impact = "必要な再試行を予約できない、別依頼を並行実行する、または下書き・現在実行を失う"
 // distinction = "Facadeの成功だけでは実画面が実行中に操作を無効化する不具合を検出できない"
 // @end-test-value
-/** 生成中の B を表示したまま確定失敗 A の再送を受け付け、受付結果が不明な Auxiliary では同じ要求 ID で回復することを確認する。 */
+/** 実行中の別入力を保護し、Main/Aux の再送を同じ要求 ID で確定する。 */
 test(
   "実行中でもMain/Auxの確定失敗Resendを受け付け、未知の受付は同じIDで回復する",
   { timeout: 10_000 },
@@ -49,6 +49,7 @@ test(
     const f = await installFailedTurnRetryFixture(api, {
       loseFirstAuxReply: true,
       preStartAux: true,
+      retiredMainAgent: "Retired Agent",
     });
     Object.defineProperty(dom.window, "withmate", { value: api });
     const { createRoot } = await import("react-dom/client");
@@ -110,18 +111,21 @@ test(
           item.getAttribute("aria-label") === label ||
           item.textContent?.trim() === label,
       )!;
-    try {
-      await act(async () => root.render(<App />));
-      const mainB = await waitForDisplayedB("Main");
-      await act(async () => {
+    /** テストは実際の入力イベントを通して Composer の下書きを変える。 */
+    const changeDraft = async (text: string) =>
+      act(async () => {
         Object.getOwnPropertyDescriptor(
           dom.window.HTMLTextAreaElement.prototype,
           "value",
-        )!.set!.call(composer(), "Keep Main draft");
+        )!.set!.call(composer(), text);
         composer().dispatchEvent(
           new dom.window.Event("input", { bubbles: true }),
         );
       });
+    try {
+      await act(async () => root.render(<App />));
+      const mainB = await waitForDisplayedB("Main");
+      await changeDraft("Keep Main draft");
       await click(edit("Main"));
       assert.equal(composer().value, "A: Saved failed instruction");
       await click(button("Cancel Edit"));
@@ -172,15 +176,7 @@ test(
       assert.equal(resend("Auxiliary").disabled, false);
       await click(edit("Auxiliary"));
       assert.equal(composer().value, "A: Auxiliary input stopped before start");
-      await act(async () => {
-        Object.getOwnPropertyDescriptor(
-          dom.window.HTMLTextAreaElement.prototype,
-          "value",
-        )!.set!.call(composer(), "Edited Auxiliary input");
-        composer().dispatchEvent(
-          new dom.window.Event("input", { bubbles: true }),
-        );
-      });
+      await changeDraft("Edited Auxiliary input");
       await click(button("Resend"));
       assert.equal(displayedB("Auxiliary"), auxB);
       assert.equal(
@@ -215,6 +211,75 @@ test(
         )!,
       );
       assert.equal(composer().value, "Keep Main draft");
+
+      for (const [label, session] of [
+        ["Main", f.main],
+        ["Auxiliary", f.aux],
+      ] as const) {
+        await click(
+          container.querySelector<HTMLButtonElement>(
+            `.concurrent-chat-target-dock button[title="${label}"]`,
+          )!,
+        );
+        const draft = `Keep ${label} draft`;
+        assert.equal(composer().value, draft);
+        const rejection = `Path not found: ${label}.txt`;
+        f.retryRejections.set(session.id, rejection);
+        await click(edit(label));
+        if (label === "Main") {
+          const retiredAgent = button("Custom Agent: Retired Agent");
+          assert.equal(retiredAgent?.disabled, false);
+          await click(retiredAgent);
+          const defaultAgent =
+            dom.window.document.querySelector<HTMLButtonElement>(
+              '.composer-agent-list button[title="Do not use a custom agent"]',
+            );
+          assert.ok(defaultAgent);
+          await click(defaultAgent);
+          assert.ok(button("Custom Agent: Default Agent"));
+        }
+        const sourceText = composer().value;
+        const editedText = `${sourceText} @${label}.txt`;
+        await changeDraft(editedText);
+        const before: number = f.requests.length;
+        assert.ok(
+          button("Resend"),
+          `${label}: an edited retry can be submitted`,
+        );
+        await click(button("Resend"));
+        assert.ok(button("Check Receipt"));
+        await click(button("Retry Original Turn"));
+        const [initial, retried] = f.requests.slice(before);
+        assert.ok(initial && retried);
+        assert.equal(f.requests.length, before + 2);
+        assert.deepEqual(retried, initial);
+        assert.equal(initial.id, session.id);
+        assert.equal(initial.request.edit?.userMessage, editedText);
+        assert.equal(
+          initial.request.edit?.executionOptions.customAgentName,
+          "",
+        );
+        assert.equal(composer().value, editedText);
+        assert.equal(button("Check Receipt"), undefined);
+        assert.equal(button("Retry Original Turn"), undefined);
+        /** 受付確定後に入力欄へ表示される理由を取得する。 */
+        const feedback = () =>
+          container.querySelector(".composer .composer-save-feedback")
+            ?.textContent ?? "";
+        assert.ok(feedback().includes(rejection), feedback());
+        assert.doesNotMatch(
+          feedback(),
+          /Check Receipt|acceptance could not be confirmed/i,
+        );
+        await click(button("Cancel Edit"));
+        assert.equal(composer().value, draft);
+        assert.doesNotMatch(feedback(), /Path not found/);
+        await click(edit(label));
+        assert.equal(composer().value, sourceText);
+        assert.doesNotMatch(feedback(), /Path not found/);
+        await click(button("Cancel Edit"));
+      }
+      assert.deepEqual(f.unexpected, []);
     } finally {
       await act(async () => root.unmount());
       closeDom();

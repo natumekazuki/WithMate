@@ -106,7 +106,7 @@ export type SessionComposerFeatureBridge = {
     isAwaitingRunStop?: boolean;
     canSendInput?: boolean;
     queueTurnBusy?: boolean;
-    hasUncertainTurn?: boolean;
+    uncertainRequestId?: string;
     editCapturedSelection?: boolean;
     inputError?: string;
     inputAcceptanceError?: string;
@@ -256,11 +256,8 @@ export function useSessionComposerFeature(input: {
   const [isSkillPickerOpen, setIsSkillPickerOpen] = useState(false);
   const [isAdditionalDirectoryListOpen, setIsAdditionalDirectoryListOpen] =
     useState(false);
-  const [turnRecoveryActions, setTurnRecoveryActions] = useState<
-    Record<string, "check" | "retry">
-  >({});
-  const [turnRecoveryErrors, setTurnRecoveryErrors] = useState<
-    Record<string, string>
+  const [turnRecoveries, setTurnRecoveries] = useState<
+    Record<string, { key: string; action?: "check" | "retry"; error?: string }>
   >({});
 
   composerOwnerRef.current = input.activeRunSessionId;
@@ -338,33 +335,40 @@ export function useSessionComposerFeature(input: {
     bridge: SessionComposerFeatureBridge,
   ): SessionComposerFeatureSurface => {
     const isAuxiliaryTarget = bridge.target === "auxiliary";
-    /** 受付結果が不明な送信を照会または再試行し、処理中と失敗の表示を対象セッション別に管理する。 */
+    const ownerId = bridge.session.id;
+    const recoveryKey =
+      bridge.runtime.uncertainRequestId &&
+      JSON.stringify([
+        getSessionIncarnationId(bridge.session),
+        bridge.runtime.uncertainRequestId,
+      ]);
+    const recovery =
+      turnRecoveries[ownerId]?.key === recoveryKey
+        ? turnRecoveries[ownerId]
+        : undefined;
+    /** 受付結果が不明な間だけ、同じ要求の照会・再試行のエラーを表示する。 */
     const recoverTurn = async (action: "check" | "retry") => {
-      const ownerId = bridge.session.id;
-      if (turnRecoveryActions[ownerId]) return;
-      setTurnRecoveryActions((current) => ({ ...current, [ownerId]: action }));
-      setTurnRecoveryErrors((current) => ({ ...current, [ownerId]: "" }));
+      if (!recoveryKey || recovery?.action) return;
+      const pending = { key: recoveryKey, action };
+      setTurnRecoveries((current) => ({ ...current, [ownerId]: pending }));
+      let message: string | undefined;
       try {
         await (action === "check"
           ? bridge.operations.send.checkReceipt?.()
           : bridge.operations.send.retryOriginal?.());
       } catch (error) {
-        const message = resolveSessionRunErrorMessage(
+        message = resolveSessionRunErrorMessage(
           error,
           action === "check"
             ? "Could not check the receipt."
             : "Could not retry the original turn.",
         );
-        setTurnRecoveryErrors((current) => ({
-          ...current,
-          [ownerId]: message,
-        }));
       } finally {
-        setTurnRecoveryActions((current) => {
-          const next = { ...current };
-          delete next[ownerId];
-          return next;
-        });
+        setTurnRecoveries((current) =>
+          current[ownerId] === pending
+            ? { ...current, [ownerId]: { key: recoveryKey, error: message } }
+            : current,
+        );
       }
     };
     const selectedAgentName = bridge.session.customAgentName
@@ -703,12 +707,12 @@ export function useSessionComposerFeature(input: {
         ? () => void bridge.operations.send.queue?.()
         : undefined,
       queueTurnBusy: bridge.runtime.queueTurnBusy,
-      turnRecoveryAction: turnRecoveryActions[bridge.session.id],
-      turnRecoveryError: turnRecoveryErrors[bridge.session.id],
-      onCheckTurnReceipt: bridge.runtime.hasUncertainTurn
+      turnRecoveryAction: recovery?.action,
+      turnRecoveryError: recovery?.error,
+      onCheckTurnReceipt: recoveryKey
         ? () => void recoverTurn("check")
         : undefined,
-      onRetryOriginalTurn: bridge.runtime.hasUncertainTurn
+      onRetryOriginalTurn: recoveryKey
         ? () => void recoverTurn("retry")
         : undefined,
       composerBlocked:

@@ -8,6 +8,7 @@ import { LoadError } from "../../ui/load-error.js";
 import { ComposerIcon } from "../composer/composer-icon.js";
 import { createSessionTurnClientRequestId } from "../runtime/session-submit-coordinator.js";
 import { useFailedTurnRetry } from "../runtime/failed-turn-retry-context.js";
+import { TurnAcceptanceUnknownError } from "../runtime/session-turn-acceptance.js";
 
 /** 開始前・開始後の失敗行から同じ受付と編集操作を使う。 */
 export function FailedTurnRetry({
@@ -37,9 +38,8 @@ export function FailedTurnRetry({
         clientRequestId: createSessionTurnClientRequestId(),
       });
     } catch (failure) {
-      const reason =
-        failure instanceof Error ? failure.message : String(failure);
-      if (!reason.includes("Check Receipt")) setError(reason);
+      if (!(failure instanceof TurnAcceptanceUnknownError))
+        setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
       pending.current = false;
       setBusy(false);

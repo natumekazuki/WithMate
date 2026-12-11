@@ -3456,6 +3456,15 @@ export default function AgentSessionWindowApp() {
     });
     setIsAgentPickerOpen(false);
   };
+  const composerIncarnationId = getSessionIncarnationId(renderedSession);
+  const resendRejection =
+    !activeQueuedTurnEdit || retryEdit?.requestId
+      ? mainSessionRuntime.resendRecoveryError(
+          renderedSession.id,
+          composerIncarnationId,
+          retryEdit?.requestId,
+        )
+      : "";
   const chatComposerFeature = composerFeature.buildSurface({
     session: activeQueuedTurnEdit
       ? {
@@ -3477,17 +3486,13 @@ export default function AgentSessionWindowApp() {
         ? activeQueuedTurnEdit.phase === "beginning" ||
           activeQueuedTurnEdit.phase === "saving"
         : isInputSubmissionPending || hasPendingSubmitFor(renderedSession.id),
-      hasUncertainTurn: hasUncertainTurnFor(renderedSession.id),
+      uncertainRequestId: mainSessionRuntime.uncertainRequestId(
+        renderedSession.id,
+        composerIncarnationId,
+      ),
       editCapturedSelection: !!retryEdit,
       inputAcceptanceError: !activeQueuedTurnEdit ? steeringError : undefined,
-      inputError:
-        activeQueuedTurnEdit?.error ||
-        (!activeQueuedTurnEdit
-          ? mainSessionRuntime.resendRecoveryError(
-              renderedSession.id,
-              getSessionIncarnationId(renderedSession),
-            )
-          : ""),
+      inputError: resendRejection || activeQueuedTurnEdit?.error,
       isCanceling: !!activeCancellationState || isActiveCancelRequested,
       isAwaitingRunStop: !!activeCancellationState,
       selectedRunState: mainStopTarget ? "running" : selectedSessionRunState,

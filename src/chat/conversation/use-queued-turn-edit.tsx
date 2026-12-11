@@ -14,6 +14,7 @@ import {
 import { captureRetryExecutionOptions } from "../../../src-shared/session/session-execution-options.js";
 import type { SessionTarget } from "../../../src-shared/session/session-target.js";
 import { createSessionTurnClientRequestId } from "../runtime/session-submit-coordinator.js";
+import { TurnAcceptanceUnknownError } from "../runtime/session-turn-acceptance.js";
 import {
   ComposerControllerRegistry,
   type ComposerOwner,
@@ -208,7 +209,12 @@ export function useQueuedTurnEdit(
             put(sessionId, {
               ...pending,
               phase: "editing",
-              error: error instanceof Error ? error.message : String(error),
+              error:
+                error instanceof TurnAcceptanceUnknownError
+                  ? ""
+                  : error instanceof Error
+                    ? error.message
+                    : String(error),
             });
           return false;
         }

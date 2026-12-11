@@ -6,17 +6,39 @@ import type {
 } from "../../src-shared/session/session-turn-queue.js";
 import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-read.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import { getProviderAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 
 /** 失敗済み・結果不明・実行中の Turn を持つ Main と Auxiliary を用意し、保存済み入力の再試行と受付照会を観測できるようにする。 */
 export async function installFailedTurnRetryFixture(
   api: WithMateWindowApi,
-  options: { loseFirstAuxReply?: boolean; preStartAux?: boolean } = {},
+  options: {
+    loseFirstAuxReply?: boolean;
+    preStartAux?: boolean;
+    retiredMainAgent?: string;
+  } = {},
 ) {
   const main = (await api.getSession("benchmark-main"))!;
   const aux = (await api.getAuxiliarySession("benchmark-aux-1"))!;
   main.incarnationId = "fixture-main";
   main.taskTitle = "Retry while another Turn is running";
   aux.title = "Retry fixture";
+  if (options.retiredMainAgent) {
+    main.provider = "copilot";
+    const readSettings = api.getAppSettings;
+    api.getAppSettings = async () => {
+      const settings = await readSettings();
+      return {
+        ...settings,
+        codingProviderSettings: {
+          ...settings.codingProviderSettings,
+          copilot: {
+            ...getProviderAppSettings(settings, "copilot"),
+            enabled: true,
+          },
+        },
+      };
+    };
+  }
   for (const session of [main, aux]) {
     session.runState = "running";
     const messages: Message[] = [
@@ -135,6 +157,7 @@ export async function installFailedTurnRetryFixture(
     }) as never;
   };
   const requests: { id: string; request: RetryFailedSessionTurnRequest }[] = [];
+  const retryRejections = new Map<string, string>();
   const receiptLookups: { id: string; requestId: string }[] = [];
   const unexpected: string[] = [];
   /** 新規送信や Steer など再試行以外の API が呼ばれた場合を記録し、その場で失敗させる。 */
@@ -150,6 +173,9 @@ export async function installFailedTurnRetryFixture(
   api.sendQueuedSessionInput = rejectUnexpected("queued Steer");
   api.cancelSessionRun = rejectUnexpected("Main Stop");
   api.cancelAuxiliarySessionRun = rejectUnexpected("Auxiliary Stop");
+  api.setSessionExecutionOptions = rejectUnexpected(
+    "persistent execution options",
+  );
   const rows = new Map<string, SessionTurnQueueReceipt>();
   for (const session of [main, aux]) {
     const { id } = session;
@@ -161,7 +187,12 @@ export async function installFailedTurnRetryFixture(
           ? "A: Auxiliary input stopped before start"
           : "A: Saved failed instruction",
         submitSource: "composer" as const,
-        executionOptions: captureSessionExecutionOptions(session),
+        executionOptions: {
+          ...captureSessionExecutionOptions(session),
+          ...(id === main.id && options.retiredMainAgent
+            ? { customAgentName: options.retiredMainAgent }
+            : {}),
+        },
       },
       attachments: [],
       origin: origin(id),
@@ -205,15 +236,22 @@ export async function installFailedTurnRetryFixture(
   };
   api.retryFailedSessionTurn = async (id, request) => {
     requests.push({ id, request });
+    const rejection = request.edit && retryRejections.get(id);
     if (
-      id === aux.id &&
-      options.loseFirstAuxReply &&
-      requests.filter((entry) => entry.id === id).length === 1
+      (rejection &&
+        requests.filter(
+          ({ request: entry }) =>
+            entry.clientRequestId === request.clientRequestId,
+        ).length === 1) ||
+      (id === aux.id &&
+        options.loseFirstAuxReply &&
+        requests.filter((entry) => entry.id === id).length === 1)
     ) {
       throw new Error(
         "Simulated disconnect before the receipt could be confirmed",
       );
     }
+    if (rejection) return { state: "rejected", reason: rejection };
     const captured = {
       request: {
         clientRequestId: request.clientRequestId,
@@ -257,5 +295,14 @@ export async function installFailedTurnRetryFixture(
     listeners.forEach((listener) => listener(id));
     return receipt;
   };
-  return { main, aux, targets, requests, receiptLookups, unexpected, rows };
+  return {
+    main,
+    aux,
+    targets,
+    requests,
+    receiptLookups,
+    unexpected,
+    rows,
+    retryRejections,
+  };
 }
