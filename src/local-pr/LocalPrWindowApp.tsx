@@ -1570,7 +1570,7 @@ function Changes({
   }, [pr.comments, version, path, mode]);
   const fileRowCount = fileThreads.length > 0 ? 1 : 0;
   const codeRef = useRef<HTMLDivElement>(null);
-  const anchorMoved = useRef(false);
+  const anchoredView = useRef<typeof view | null>(null);
   const [scrolledScope, setScrolledScope] = useState<string | null>(null);
   const rowScope = JSON.stringify([pr.id, version, mode, path, view]);
   const getItemKey = useCallback(
@@ -1641,7 +1641,7 @@ function Changes({
   }, [path, virtualRows]);
   useEffect(() => {
     if (
-      anchorMoved.current ||
+      anchoredView.current === view ||
       !patch.data ||
       !initialComment?.anchor ||
       initialComment.anchor.path !== path ||
@@ -1659,9 +1659,19 @@ function Changes({
       if (index >= 0)
         virtualRows.scrollToIndex(index + fileRowCount, { align: "start" });
     }
-    codeRef.current?.focus({ preventScroll: true });
-    anchorMoved.current = true;
-  }, [rows, fileRowCount, initialComment, mode, path, patch.data, virtualRows]);
+    if (anchoredView.current === null)
+      codeRef.current?.focus({ preventScroll: true });
+    anchoredView.current = view;
+  }, [
+    rows,
+    fileRowCount,
+    initialComment,
+    mode,
+    path,
+    patch.data,
+    view,
+    virtualRows,
+  ]);
 
   /** 同じ比較側の連続して表示された行だけを範囲にし、省略行をまたぐ選択は拒否する。 */
   function selectLine(side: "before" | "after", line: number, extend: boolean) {

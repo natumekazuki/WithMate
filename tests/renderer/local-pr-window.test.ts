@@ -1255,6 +1255,13 @@ test("local PR Changes keeps comment threads on their reviewed rows", async () =
       version: 1,
       replyTo: previousVersion.id,
     });
+    await click("Split");
+    const highlighted = row("Select after line 2")?.querySelector(
+      "[data-anchor-start='true'] .local-pr-row-anchor",
+    );
+    assert.ok(highlighted);
+    assert.ok(highlighted.querySelector('[aria-label="Select after line 2"]'));
+    assert.match(highlighted.textContent ?? "", /const count = 2;/);
   } finally {
     await act(async () => root.unmount());
     await vite.close();
