@@ -5678,16 +5678,16 @@ test("SessionChatScreen は中央160px境界で非表示と復帰を切り替え
 
 // @test-value v2
 // kind = "contract"
-// claim = "管理サブエージェント閲覧中は target の向きに関係なく閲覧していない側のペイン本文だけを暗くし、閉じると target 基準へ戻る"
+// claim = "管理サブエージェント閲覧中は target の向きに関係なく閲覧していない側のペイン本文だけを暗くし、幅不足の単列表示でも閲覧中の子と Back to Caller を可視・操作可能に保ち、閉じると元の送信先の列へ戻る"
 // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: UI flow" }
-// fault = "管理サブエージェント閲覧時に反対側の非アクティブ列が暗くならない、または閲覧側が誤って暗くなる"
-// observable = "Main/Auxiliary 各本文領域直下の .concurrent-chat-target-overlay 有無"
+// fault = "管理サブエージェント閲覧時に反対側の非アクティブ列が暗くならない、閲覧側が誤って暗くなる、または幅不足の単列表示で閲覧中の管理子と Back to Caller が inert/aria-hidden・非表示になって戻れなくなる"
+// observable = "Main/Auxiliary 各本文領域直下の .concurrent-chat-target-overlay 有無、.session-central-surface の concurrent-target-* クラス、単列表示時の各列 inert/aria-hidden、および Back to Caller 操作後の復帰列"
 // observation_boundary = "component-behavior"
 // scope = "managed-subagent-pane-selection-overlay"
 // lifecycle = "permanent"
 // @end-test-value
-/** 管理サブエージェント閲覧時に反対側の非アクティブ列だけが暗くなり、閉じると通常の対象基準へ戻ることを検証する。 */
-test("ChatWindow は管理サブエージェント閲覧中に反対側の非アクティブ列だけを暗くする", async () => {
+/** 管理サブエージェント閲覧時に反対側の非アクティブ列だけが暗くなり、単列表示でも閲覧中の子と戻る操作を維持したまま元の送信先列へ復帰することを検証する。 */
+test("ChatWindow は管理サブエージェント閲覧中に反対側の非アクティブ列だけを暗くし単列表示でも閲覧列から戻れる", async () => {
   const props = createChatWindowProps();
   const previousActEnvironment = (
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -5702,12 +5702,22 @@ test("ChatWindow は管理サブエージェント閲覧中に反対側の非ア
     '<!doctype html><html><body><div id="root"></div></body></html>',
     { pretendToBeVisual: true },
   );
-  /** テスト中の列幅計測で外部レイアウト通知を出さない。 */
+  const resizeCallbacks = new Map<Element, () => void>();
+  /** テスト中の列幅計測を任意の幅で再評価できるようにする。 */
   class TestResizeObserver {
-    /** 監視登録を無操作で受け取る。 */
-    observe() {}
-    /** 監視解除を無操作で受け取る。 */
-    unobserve() {}
+    private readonly callback: () => void;
+    /** 変更通知コールバックを保持する。 */
+    constructor(callback: () => void) {
+      this.callback = callback;
+    }
+    /** 監視対象要素と再計測コールバックを対応付ける。 */
+    observe(element: Element) {
+      resizeCallbacks.set(element, this.callback);
+    }
+    /** 監視解除時に対応付けを削除する。 */
+    unobserve(element: Element) {
+      resizeCallbacks.delete(element);
+    }
     /** 終了処理を無操作で受け取る。 */
     disconnect() {}
   }
@@ -5715,6 +5725,22 @@ test("ChatWindow は管理サブエージェント閲覧中に反対側の非ア
     configurable: true,
     /** 仮想行スクロールを DOM テストで無操作にする。 */
     value() {},
+  });
+  Object.defineProperties(dom.window.HTMLElement.prototype, {
+    offsetHeight: {
+      configurable: true,
+      /** 仮想リストの行描画に必要な高さを固定する。 */
+      get() {
+        return 720;
+      },
+    },
+    clientHeight: {
+      configurable: true,
+      /** 仮想リストの表示領域高さを固定する。 */
+      get() {
+        return 720;
+      },
+    },
   });
   Object.defineProperty(globalThis, "window", {
     configurable: true,
@@ -5735,6 +5761,10 @@ test("ChatWindow は管理サブエージェント閲覧中に反対側の非ア
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
     value: dom.window.navigator,
+  });
+  Object.defineProperty(dom.window, "ResizeObserver", {
+    configurable: true,
+    value: TestResizeObserver,
   });
   Object.defineProperty(globalThis, "ResizeObserver", {
     configurable: true,
@@ -5800,9 +5830,28 @@ test("ChatWindow は管理サブエージェント閲覧中に反対側の非ア
       ],
     }),
   };
+  Object.defineProperty(dom.window, "withmate", {
+    configurable: true,
+    value: {
+      /** Main ヘッダーで管理サブエージェント操作を表示するためのスレッド読取を返す。 */
+      readSessionExecution: async (_owner: string, operation: string) =>
+        operation === "read_conversation_threads"
+          ? { ok: true, initialMessageIndexes: [0], children: [] }
+          : { ok: true, items: [], cursors: { receipts: null, steers: null } },
+      /** Main スレッド切替の読取可能条件を満たすための会話ページを返す。 */
+      getConversationPage: async () => ({
+        sessionId: mainTarget.sessionId,
+        incarnationId: mainTarget.incarnationId,
+        startIndex: 0,
+        totalCount: props.messageColumnProps.messages.length,
+        messages: props.messageColumnProps.messages,
+      }),
+    },
+  });
 
   let root: Root | null = null;
   let target: "main" | "auxiliary" = "main";
+  let targetChangeCount = 0;
   let managedCallerKey: string | undefined;
   let managedChild: AuxiliarySessionSummary | null = null;
   /** 指定した対象と管理サブエージェント状態で ChatWindow を描画する。 */
@@ -5810,7 +5859,14 @@ test("ChatWindow は管理サブエージェント閲覧中に反対側の非ア
     React.createElement(ChatWindow, {
       ...props,
       concurrentChats: {
-        main: props.messageColumnProps,
+        main: {
+          ...props.messageColumnProps,
+          sessionId: mainTarget.sessionId,
+          inputReadContext: {
+            ownerSessionId: mainTarget.sessionId,
+            target: mainTarget,
+          },
+        },
         auxiliary: {
           ...props.messageColumnProps,
           sessionId: auxTarget.sessionId,
@@ -5833,8 +5889,10 @@ test("ChatWindow は管理サブエージェント閲覧中に反対側の非ア
         widthRatio: 0.5,
         /** Auxiliary の選択変更は無視する。 */
         onSelectAuxiliary() {},
-        /** 操作対象の変更は無視する。 */
-        onTargetChange() {},
+        /** 管理サブエージェント閲覧で送信対象が変わらないことを計測する。 */
+        onTargetChange() {
+          targetChangeCount += 1;
+        },
         /** 幅比の変更は無視する。 */
         onWidthRatioChange() {},
       },
@@ -5846,8 +5904,12 @@ test("ChatWindow は管理サブエージェント閲覧中に反対側の非ア
         auxiliaryCaller: auxTarget,
         callerKey: managedCallerKey,
         child: managedChild,
-        /** 選択通知は無視する。 */
-        onSelect() {},
+        /** 管理サブエージェント選択と Back to Caller で閲覧状態だけを更新する。 */
+        onSelect(caller, child) {
+          managedChild = child;
+          managedCallerKey = child ? conversationPeerKey(caller) : undefined;
+          root?.render(renderWindow());
+        },
       },
     });
   const container = dom.window.document.getElementById("root") as HTMLElement;
@@ -5865,33 +5927,139 @@ test("ChatWindow は管理サブエージェント閲覧中に反対側の非ア
         ".session-concurrent-chat-auxiliary .session-concurrent-chat-message-content .concurrent-chat-target-overlay",
       ),
     );
+  /** 非同期の初期読込が落ち着くまで描画を進める。 */
+  const settle = async () => {
+    for (let step = 0; step < 3; step += 1) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    }
+  };
 
   try {
     await act(async () => {
       root = createRoot(container);
       root.render(renderWindow());
     });
+    await settle();
 
-    // target=main のまま Auxiliary 側で管理サブエージェントを閲覧: 非アクティブになった Main が暗くなる。
+    const centralSurface = container.querySelector<HTMLElement>(
+      ".session-central-surface.has-concurrent-chats",
+    )!;
+    const columns = container.querySelector<HTMLElement>(
+      ".session-concurrent-chat-columns",
+    )!;
+    const mainColumn = columns.querySelector<HTMLElement>(
+      ".session-concurrent-chat-main",
+    )!;
+    const auxiliaryColumn = columns.querySelector<HTMLElement>(
+      ".session-concurrent-chat-auxiliary",
+    )!;
+    mainColumn.style.setProperty("--session-region-min-width", "360px");
+    auxiliaryColumn.style.setProperty("--session-region-min-width", "360px");
+    columns.style.setProperty("--session-dock-splitter-size", "8px");
+    let columnWidth = 800;
+    Object.defineProperty(columns, "getBoundingClientRect", {
+      configurable: true,
+      /** 総幅を可変にして 2 列表示と幅不足の単列表示を行き来できるようにする。 */
+      value: () => ({
+        width: columnWidth,
+        height: 300,
+        top: 0,
+        left: 0,
+        right: columnWidth,
+        bottom: 300,
+      }),
+    });
+    await act(async () => resizeCallbacks.get(columns)?.());
+    assert.equal(columns.classList.contains("is-single-chat"), false);
+
+    // 1. target=main のまま Auxiliary 側で管理サブエージェントを閲覧: 2 列では Main だけが暗くなり、幅不足で単列になると Aux 閲覧列と Back to Caller が可視・操作可能になり、戻ると元の Main 列へ復帰する。
     managedChild = managedChildSummary;
     managedCallerKey = conversationPeerKey(auxTarget);
     await act(async () => root!.render(renderWindow()));
+    await settle();
     assert.equal(hasMainOverlay(), true);
     assert.equal(hasAuxOverlay(), false);
 
-    // target=auxiliary で Main 側が管理サブエージェントを閲覧: 非アクティブになった Auxiliary が暗くなる。
-    target = "auxiliary";
-    managedCallerKey = conversationPeerKey(mainTarget);
-    await act(async () => root!.render(renderWindow()));
+    columnWidth = 700;
+    await act(async () => resizeCallbacks.get(columns)?.());
+    assert.equal(columns.classList.contains("is-single-chat"), true);
+    assert.equal(
+      centralSurface.classList.contains("concurrent-target-auxiliary"),
+      true,
+    );
+    assert.equal(auxiliaryColumn.hasAttribute("inert"), false);
+    assert.equal(auxiliaryColumn.getAttribute("aria-hidden"), "false");
+    assert.equal(mainColumn.hasAttribute("inert"), true);
+    assert.equal(mainColumn.getAttribute("aria-hidden"), "true");
+    assert.equal(hasAuxOverlay(), false);
+    const auxBackButton = auxiliaryColumn.querySelector<HTMLButtonElement>(
+      '[aria-label="Back to Caller"]',
+    );
+    assert.ok(auxBackButton);
+    assert.match(auxiliaryColumn.textContent ?? "", /Managed reply/);
+
+    await act(async () => {
+      auxBackButton.click();
+    });
+    assert.equal(
+      centralSurface.classList.contains("concurrent-target-main"),
+      true,
+    );
+    assert.equal(mainColumn.hasAttribute("inert"), false);
+    assert.equal(mainColumn.getAttribute("aria-hidden"), "false");
+    assert.equal(auxiliaryColumn.hasAttribute("inert"), true);
+    assert.equal(auxiliaryColumn.getAttribute("aria-hidden"), "true");
     assert.equal(hasMainOverlay(), false);
     assert.equal(hasAuxOverlay(), true);
 
-    // 管理サブエージェント閲覧を閉じると target=auxiliary の通常ルールへ戻る。
-    managedChild = null;
-    managedCallerKey = undefined;
-    await act(async () => root!.render(renderWindow()));
+    // 2. target=auxiliary で Main 側が管理サブエージェントを閲覧: 2 列では Aux だけが暗くなり、幅不足の単列では Main 閲覧列と Back to Caller が可視・操作可能になり、戻ると元の Aux 列へ復帰する。
+    columnWidth = 800;
+    target = "auxiliary";
+    managedChild = managedChildSummary;
+    managedCallerKey = conversationPeerKey(mainTarget);
+    await act(async () => {
+      root!.render(renderWindow());
+      resizeCallbacks.get(columns)?.();
+    });
+    await settle();
+    assert.equal(columns.classList.contains("is-single-chat"), false);
+    assert.equal(hasMainOverlay(), false);
+    assert.equal(hasAuxOverlay(), true);
+
+    columnWidth = 700;
+    await act(async () => resizeCallbacks.get(columns)?.());
+    assert.equal(columns.classList.contains("is-single-chat"), true);
+    assert.equal(
+      centralSurface.classList.contains("concurrent-target-main"),
+      true,
+    );
+    assert.equal(mainColumn.hasAttribute("inert"), false);
+    assert.equal(mainColumn.getAttribute("aria-hidden"), "false");
+    assert.equal(auxiliaryColumn.hasAttribute("inert"), true);
+    assert.equal(auxiliaryColumn.getAttribute("aria-hidden"), "true");
+    assert.equal(hasMainOverlay(), false);
+    const mainBackButton = mainColumn.querySelector<HTMLButtonElement>(
+      '[aria-label="Back to Caller"]',
+    );
+    assert.ok(mainBackButton);
+    assert.match(mainColumn.textContent ?? "", /Managed reply/);
+
+    await act(async () => {
+      mainBackButton.click();
+    });
+    assert.equal(
+      centralSurface.classList.contains("concurrent-target-auxiliary"),
+      true,
+    );
+    assert.equal(auxiliaryColumn.hasAttribute("inert"), false);
+    assert.equal(auxiliaryColumn.getAttribute("aria-hidden"), "false");
+    assert.equal(mainColumn.hasAttribute("inert"), true);
+    assert.equal(mainColumn.getAttribute("aria-hidden"), "true");
     assert.equal(hasMainOverlay(), true);
     assert.equal(hasAuxOverlay(), false);
+    assert.equal(targetChangeCount, 0);
   } finally {
     if (root) {
       await act(async () => root?.unmount());

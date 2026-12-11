@@ -1819,7 +1819,7 @@ export function ChatWindow({
         auxiliaryWidthRatio={
           concurrentChats ? concurrentChats.widthRatio : undefined
         }
-        concurrentTarget={concurrentChats?.target}
+        concurrentTarget={activeConcurrentPane ?? undefined}
         actionDock={
           <div
             className={`session-action-dock${isActionDockExpanded ? "" : " compact"}`}

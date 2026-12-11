@@ -25,6 +25,7 @@ type PaneOverlayScenario = {
   auxRunning: boolean;
   withChildThreads: boolean;
   failSentDeliveries?: boolean;
+  emptyChildRunning?: boolean;
 };
 
 /** 隔離 fixture 上で SessionWindowApp を描画し、操作対象と状態に応じたオーバーレイ有無を検証する。 */
@@ -35,6 +36,7 @@ async function withMountedSessionWindow(
     mainTitle: string;
     hasMainOverlay: () => boolean;
     hasAuxOverlay: () => boolean;
+    waitUntil: (predicate: () => boolean, label: string) => Promise<void>;
     selectTarget: (target: "Main" | "Auxiliary") => Promise<void>;
     selectMainThread: (label: string) => Promise<void>;
   }) => Promise<void>,
@@ -186,7 +188,7 @@ async function withMountedSessionWindow(
           },
           title: "Worker Empty",
           messageIndexes: [],
-          inboundTurnIds: [],
+          inboundTurnIds: scenario.emptyChildRunning ? ["main-turn-1"] : [],
           sentMessageIndexes: [],
         },
       ],
@@ -226,6 +228,16 @@ async function withMountedSessionWindow(
         await new Promise((resolve) => setTimeout(resolve, 10));
       });
     }
+  };
+  /** 非同期のページ読込やライブ投影が DOM に反映されるまで待機する。 */
+  const waitUntil = async (predicate: () => boolean, label: string) => {
+    for (let step = 0; step < 50; step += 1) {
+      if (predicate()) return;
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    }
+    assert.ok(predicate(), `timed out waiting for ${label}`);
   };
   /** Main 本文枠内のオーバーレイ有無を返す。 */
   const hasMainOverlay = () =>
@@ -284,6 +296,7 @@ async function withMountedSessionWindow(
       mainTitle: main.taskTitle,
       hasMainOverlay,
       hasAuxOverlay,
+      waitUntil,
       selectTarget,
       selectMainThread,
     });
@@ -477,6 +490,55 @@ test("SessionWindowApp はロール・実行状態・スレッド切替によら
       await selectTarget("Main");
       assert.equal(hasMainOverlay(), false);
       assert.equal(hasAuxOverlay(), true);
+    },
+  );
+
+  // 6. 保存済み本文がない個別枠にその枠の実行中応答だけある場合:
+  //    - Aux 選択時にその枠を開くとライブ応答があるため Main が暗くなる。
+  //    - 同じ状態で保存済み本文も実行中応答もない初期枠へ切り替えると Main は暗くならない。
+  await withMountedSessionWindow(
+    {
+      sessionRole: "overall-coordinator",
+      mainMessages: [],
+      auxMessages: [],
+      mainRunning: true,
+      auxRunning: false,
+      withChildThreads: true,
+      emptyChildRunning: true,
+    },
+    async ({
+      document,
+      mainTitle,
+      hasMainOverlay,
+      hasAuxOverlay,
+      waitUntil,
+      selectTarget,
+      selectMainThread,
+    }) => {
+      await selectTarget("Auxiliary");
+      await selectMainThread("Worker Empty");
+      assert.equal(
+        document
+          .querySelector(
+            ".main-thread-header .session-switcher-current .session-switcher-label",
+          )
+          ?.textContent?.trim(),
+        "Worker Empty",
+      );
+      await waitUntil(
+        () =>
+          /Main streaming output/.test(
+            document.querySelector("#session-main-chat-pane")?.textContent ??
+              "",
+          ),
+        "Worker Empty live streaming output",
+      );
+      assert.equal(hasMainOverlay(), true);
+      assert.equal(hasAuxOverlay(), false);
+
+      await selectMainThread(mainTitle);
+      assert.equal(hasMainOverlay(), false);
+      assert.equal(hasAuxOverlay(), false);
     },
   );
 });
