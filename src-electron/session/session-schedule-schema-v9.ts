@@ -145,6 +145,8 @@ export function recordSessionScheduleSettlement(
   );
   const definition = JSON.parse(run.definition_json) as {
     trigger: SessionScheduleTrigger;
+    startsAt?: string | null;
+    endsAt?: string | null;
     input: SessionScheduleInput;
   };
   if (receipt.state === "failed" && receipt.turnId === null) {
@@ -173,8 +175,10 @@ export function recordSessionScheduleSettlement(
     const trigger = definition.trigger;
     if (trigger.kind === "cron") {
       const nextAt =
-        nextSessionScheduleOccurrence(trigger, new Date(now))?.toISOString() ??
-        null;
+        nextSessionScheduleOccurrence(trigger, new Date(now), {
+          startsAt: definition.startsAt ?? null,
+          endsAt: definition.endsAt ?? null,
+        })?.toISOString() ?? null;
       db.prepare(
         "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ? WHERE id = ?",
       ).run(now, nextAt, run.schedule_id);

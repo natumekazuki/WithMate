@@ -168,11 +168,16 @@
   white-space: nowrap;
 }
 
-.home-schedule-cron {
+.home-schedule-cron,
+.home-schedule-window {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.home-schedule-window {
+  font-variant-numeric: tabular-nums;
 }
 
 .home-schedule-aside {
@@ -729,6 +734,35 @@
   min-height: 1.2em;
 }
 
+.schedule-window-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.schedule-window-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.schedule-datetime-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.schedule-datetime-row input[type="datetime-local"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.schedule-datetime-clear {
+  flex: 0 0 auto;
+  min-height: 36px;
+}
+
 .schedule-preview-error {
   font-size: 0.78rem;
   color: #fca5a5;
@@ -793,5 +827,9 @@
   .schedule-prop-row {
     grid-template-columns: minmax(0, 1fr);
     row-gap: 2px;
+  }
+
+  .schedule-window-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }

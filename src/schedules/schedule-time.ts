@@ -1,7 +1,10 @@
 import {
+  isValidSessionScheduleWindow,
   nextSessionScheduleOccurrence,
+  SESSION_SCHEDULE_WINDOW_ORDER_ERROR,
   validateSessionScheduleCron,
   type SessionScheduleTrigger,
+  type SessionScheduleWindow,
 } from "../../src-shared/session/session-schedule-trigger.js";
 
 /** 表示・入力に使う現在のローカルタイムゾーン情報。固定 TZ は使わない。 */
@@ -138,6 +141,68 @@ export function defaultOnceLocalDateTimeInput(now: Date = new Date()): string {
   return toLocalDateTimeInputValue(nextHour.toISOString());
 }
 
+/** フォームの有効期間入力（開始日時・終了日時）の検証結果。 */
+export type ScheduleWindowPreview =
+  | {
+      status: "ok";
+      startsAt: string | null;
+      endsAt: string | null;
+    }
+  | {
+      status: "invalid";
+      message: string;
+    };
+
+/** ローカル日時入力の開始・終了を UTC へ変換し、終了が開始以上であることを検証する。 */
+export function previewScheduleWindow(
+  startsAtLocalInput: string,
+  endsAtLocalInput: string,
+  preserved?: {
+    startsAt?: string | null;
+    endsAt?: string | null;
+  },
+): ScheduleWindowPreview {
+  let startsAt: string | null;
+  if (preserved && preserved.startsAt !== undefined) {
+    startsAt = preserved.startsAt;
+  } else if (!startsAtLocalInput.trim()) {
+    startsAt = null;
+  } else {
+    const parsed = parseLocalDateTimeInputValue(startsAtLocalInput);
+    if (!parsed) {
+      return {
+        status: "invalid",
+        message: "Enter a valid start date and time.",
+      };
+    }
+    startsAt = parsed;
+  }
+
+  let endsAt: string | null;
+  if (preserved && preserved.endsAt !== undefined) {
+    endsAt = preserved.endsAt;
+  } else if (!endsAtLocalInput.trim()) {
+    endsAt = null;
+  } else {
+    const parsed = parseLocalDateTimeInputValue(endsAtLocalInput);
+    if (!parsed) {
+      return {
+        status: "invalid",
+        message: "Enter a valid end date and time.",
+      };
+    }
+    endsAt = parsed;
+  }
+
+  if (!isValidSessionScheduleWindow({ startsAt, endsAt })) {
+    return {
+      status: "invalid",
+      message: SESSION_SCHEDULE_WINDOW_ORDER_ERROR,
+    };
+  }
+  return { status: "ok", startsAt, endsAt };
+}
+
 /** フォーム入力の次回実行プレビュー結果。共有 trigger 評価だけを使う。 */
 export type ScheduleTriggerPreview =
   | {
@@ -146,6 +211,7 @@ export type ScheduleTriggerPreview =
       nextAt: string | null;
       scheduledAt: string;
       isPastOnce: boolean;
+      isOutsideWindow: boolean;
     }
   | {
       status: "invalid";
@@ -158,6 +224,7 @@ export function previewScheduleTrigger(
   onceLocalInput: string,
   cronExpression: string,
   now: Date = new Date(),
+  window?: SessionScheduleWindow | null,
 ): ScheduleTriggerPreview {
   if (kind === "once") {
     const iso = parseLocalDateTimeInputValue(onceLocalInput);
@@ -168,13 +235,15 @@ export function previewScheduleTrigger(
       };
     }
     const trigger: SessionScheduleTrigger = { kind: "once", at: iso };
-    const next = nextSessionScheduleOccurrence(trigger, now);
+    const isPastOnce = Date.parse(iso) <= now.getTime();
+    const next = nextSessionScheduleOccurrence(trigger, now, window);
     return {
       status: "ok",
       trigger,
       nextAt: next ? next.toISOString() : null,
       scheduledAt: iso,
-      isPastOnce: next === null,
+      isPastOnce,
+      isOutsideWindow: !isPastOnce && next === null,
     };
   }
 
@@ -191,13 +260,14 @@ export function previewScheduleTrigger(
       kind: "cron",
       expression: trimmed,
     };
-    const next = nextSessionScheduleOccurrence(trigger, now);
+    const next = nextSessionScheduleOccurrence(trigger, now, window);
     return {
       status: "ok",
       trigger,
       nextAt: next ? next.toISOString() : null,
       scheduledAt: next ? next.toISOString() : "",
       isPastOnce: false,
+      isOutsideWindow: next === null,
     };
   } catch (error) {
     return {

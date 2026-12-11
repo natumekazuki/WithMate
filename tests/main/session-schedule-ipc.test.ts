@@ -89,6 +89,8 @@ function createSampleSchedule(target: SessionTarget): SessionSchedule {
     id: randomUUID(),
     target,
     trigger: { kind: "cron", expression: "*/30 * * * *" },
+    startsAt: null,
+    endsAt: null,
     input: { userMessage: "Check status" },
     registrar: { kind: "user" },
     state: "active",

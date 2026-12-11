@@ -4,6 +4,40 @@ import { CronExpressionParser, type CronExpression } from "cron-parser";
 export type SessionScheduleTrigger =
   { kind: "once"; at: string } | { kind: "cron"; expression: string };
 
+/** 予約の発火を有効にするUTC期間。両端とも任意で、境界時刻ちょうどの元の発火を含む。 */
+export type SessionScheduleWindow = {
+  startsAt?: string | null;
+  endsAt?: string | null;
+};
+
+/** 終了日時が開始日時より前のときの共通拒否メッセージ。 */
+export const SESSION_SCHEDULE_WINDOW_ORDER_ERROR =
+  "Schedule end time must be on or after the start time.";
+
+/** 有効期間の境界時刻をミリ秒へ解釈する。片側未指定は null、不正値は NaN を返す。 */
+function parseWindowBounds(window?: SessionScheduleWindow | null): {
+  startsAtMs: number | null;
+  endsAtMs: number | null;
+} {
+  const startsAtMs =
+    window?.startsAt != null ? Date.parse(window.startsAt) : null;
+  const endsAtMs = window?.endsAt != null ? Date.parse(window.endsAt) : null;
+  return { startsAtMs, endsAtMs };
+}
+
+/** 有効期間の開始日時・終了日時が妥当か判定する。未指定・片側指定・開始＝終了は有効。 */
+export function isValidSessionScheduleWindow(
+  window?: SessionScheduleWindow | null,
+): boolean {
+  const { startsAtMs, endsAtMs } = parseWindowBounds(window);
+  if (startsAtMs !== null && !Number.isFinite(startsAtMs)) return false;
+  if (endsAtMs !== null && !Number.isFinite(endsAtMs)) return false;
+  if (startsAtMs !== null && endsAtMs !== null && startsAtMs > endsAtMs) {
+    return false;
+  }
+  return true;
+}
+
 /** 5-field Cronを、指定した瞬間から前後へたどれる形で解釈する。 */
 function parseCron(expression: string, currentDate: Date): CronExpression {
   if (expression.trim().split(/\s+/).length !== 5) {
@@ -21,31 +55,89 @@ export function validateSessionScheduleCron(expression: string): void {
   parseCron(expression, new Date(0));
 }
 
-/** `after` より後の最初の発火時刻。単発の時刻が `after` 以前なら次回はない。 */
+/** `after` より後かつ有効期間内の最初の発火時刻。該当がなければ null。 */
 export function nextSessionScheduleOccurrence(
   trigger: SessionScheduleTrigger,
   after: Date,
+  window?: SessionScheduleWindow | null,
 ): Date | null {
+  const afterMs = after.getTime();
+  if (!Number.isFinite(afterMs) || !isValidSessionScheduleWindow(window)) {
+    return null;
+  }
+  const { startsAtMs, endsAtMs } = parseWindowBounds(window);
+  if (endsAtMs !== null && afterMs >= endsAtMs) return null;
+
   if (trigger.kind === "once") {
     const at = new Date(trigger.at);
-    return at > after ? at : null;
+    const atMs = at.getTime();
+    if (!Number.isFinite(atMs) || atMs <= afterMs) return null;
+    if (startsAtMs !== null && atMs < startsAtMs) return null;
+    if (endsAtMs !== null && atMs > endsAtMs) return null;
+    return at;
   }
-  return parseCron(trigger.expression, after).next().toDate();
+
+  // startsAt ちょうどを含めるため、startsAt 指定時は 1ms 前と after の遅い方から次を探す。
+  const searchAfterMs =
+    startsAtMs !== null ? Math.max(afterMs, startsAtMs - 1) : afterMs;
+  const parsed = parseCron(trigger.expression, new Date(searchAfterMs));
+  let candidate = parsed.next().toDate();
+  while (
+    candidate.getTime() <= afterMs ||
+    (startsAtMs !== null && candidate.getTime() < startsAtMs)
+  ) {
+    candidate = parsed.next().toDate();
+  }
+  if (endsAtMs !== null && candidate.getTime() > endsAtMs) return null;
+  return candidate;
 }
 
-/** `after` より後かつ `now` 以前の発火時刻のうち最新の一回。休止中の取り逃しはこの一回にまとめる。 */
+/** `after` より後、`now` 以前かつ有効期間内の発火時刻のうち最新の一回。休止中の取り逃しはこの一回にまとめる。 */
 export function latestDueSessionScheduleOccurrence(
   trigger: SessionScheduleTrigger,
   after: Date,
   now: Date,
+  window?: SessionScheduleWindow | null,
 ): Date | null {
+  const afterMs = after.getTime();
+  const nowMs = now.getTime();
+  if (
+    !Number.isFinite(afterMs) ||
+    !Number.isFinite(nowMs) ||
+    !isValidSessionScheduleWindow(window)
+  ) {
+    return null;
+  }
+  const { startsAtMs, endsAtMs } = parseWindowBounds(window);
+  const upperMs = endsAtMs !== null ? Math.min(nowMs, endsAtMs) : nowMs;
+  if (upperMs <= afterMs) return null;
+  if (startsAtMs !== null && upperMs < startsAtMs) return null;
+
   if (trigger.kind === "once") {
     const at = new Date(trigger.at);
-    return at > after && at <= now ? at : null;
+    const atMs = at.getTime();
+    if (
+      !Number.isFinite(atMs) ||
+      atMs <= afterMs ||
+      atMs > upperMs ||
+      (startsAtMs !== null && atMs < startsAtMs)
+    ) {
+      return null;
+    }
+    return at;
   }
-  // prev() は起点ちょうどの発火を含まないため、`now` ちょうどを含めるよう1ms後から戻る。
-  const latest = parseCron(trigger.expression, new Date(now.getTime() + 1))
-    .prev()
-    .toDate();
-  return latest > after ? latest : null;
+
+  // prev() は起点ちょうどの発火を含まないため、上限ちょうどを含めるよう1ms後から戻る。
+  const parsed = parseCron(trigger.expression, new Date(upperMs + 1));
+  let latest = parsed.prev().toDate();
+  while (latest.getTime() > upperMs) {
+    latest = parsed.prev().toDate();
+  }
+  if (
+    latest.getTime() <= afterMs ||
+    (startsAtMs !== null && latest.getTime() < startsAtMs)
+  ) {
+    return null;
+  }
+  return latest;
 }

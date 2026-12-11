@@ -12,9 +12,12 @@ import {
   type SessionScheduleState,
 } from "../../src-shared/session/session-schedule.js";
 import {
+  isValidSessionScheduleWindow,
   latestDueSessionScheduleOccurrence,
   nextSessionScheduleOccurrence,
+  SESSION_SCHEDULE_WINDOW_ORDER_ERROR,
   type SessionScheduleTrigger,
+  type SessionScheduleWindow,
 } from "../../src-shared/session/session-schedule-trigger.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type {
@@ -38,10 +41,12 @@ import {
 } from "./session-schedule-errors.js";
 import { SessionTurnQueueStorageV6 } from "./session-turn-queue-storage-v6.js";
 
-/** 保存行の定義JSON。対象・条件・入力・登録主体と、WithMate が止めた理由を持つ。 */
+/** 保存行の定義JSON。対象・条件・有効期間・入力・登録主体と、WithMate が止めた理由を持つ。 */
 type Definition = {
   target: SessionTarget;
   trigger: SessionScheduleTrigger;
+  startsAt: string | null;
+  endsAt: string | null;
   input: SessionScheduleInput;
   registrar: SessionScheduleActor;
   pauseReason: string | null;
@@ -179,9 +184,18 @@ export class SessionScheduleStorage {
     const request = parseRequest("create", input);
     return this.mutate(actor, () => {
       this.assertActorTarget(actor, request.target);
+      const startsAt = request.startsAt ?? null;
+      const endsAt = request.endsAt ?? null;
+      const window: SessionScheduleWindow = { startsAt, endsAt };
+      if (!isValidSessionScheduleWindow(window))
+        throw new SessionScheduleRejectedError(
+          SESSION_SCHEDULE_WINDOW_ORDER_ERROR,
+        );
       const definition: Definition = {
         target: request.target,
         trigger: request.trigger,
+        startsAt,
+        endsAt,
         input: request.input,
         registrar: actor,
         pauseReason: null,
@@ -189,7 +203,7 @@ export class SessionScheduleStorage {
       const existing = this.row(request.id);
       if (existing) {
         // 他の個体の予約と自分の別内容の再送を同じ拒否にし、保存済みの定義や所有者を示さない。
-        const saved = JSON.parse(existing.definition_json) as Definition;
+        const saved = this.definition(existing);
         if (
           JSON.stringify({ ...saved, pauseReason: null }) !==
           JSON.stringify(definition)
@@ -218,7 +232,7 @@ export class SessionScheduleStorage {
           request.id,
           ...this.targetColumns(target),
           now,
-          this.next(request.trigger, now),
+          this.next(request.trigger, now, window),
           JSON.stringify(definition),
           now,
           now,
@@ -241,6 +255,18 @@ export class SessionScheduleStorage {
         );
       const trigger = request.trigger ?? definition.trigger;
       const triggerChanged = !isSameTrigger(trigger, definition.trigger);
+      const startsAt =
+        request.startsAt !== undefined ? request.startsAt : definition.startsAt;
+      const endsAt =
+        request.endsAt !== undefined ? request.endsAt : definition.endsAt;
+      const nextWindow: SessionScheduleWindow = { startsAt, endsAt };
+      if (!isValidSessionScheduleWindow(nextWindow))
+        throw new SessionScheduleRejectedError(
+          SESSION_SCHEDULE_WINDOW_ORDER_ERROR,
+        );
+      const windowChanged =
+        startsAt !== definition.startsAt || endsAt !== definition.endsAt;
+      const scheduleChanged = triggerChanged || windowChanged;
       if (
         trigger.kind === "once" &&
         triggerChanged &&
@@ -258,15 +284,17 @@ export class SessionScheduleStorage {
         definition: {
           ...definition,
           trigger,
+          startsAt,
+          endsAt,
           input: request.input ?? definition.input,
         },
-        evaluatedThrough: triggerChanged ? now : row.evaluated_through,
-        nextAt: triggerChanged
+        evaluatedThrough: scheduleChanged ? now : row.evaluated_through,
+        nextAt: scheduleChanged
           ? row.state === "active"
-            ? this.next(trigger, now)
+            ? this.next(trigger, now, nextWindow)
             : null
           : row.next_at,
-        pendingOccurrenceAt: triggerChanged ? null : row.pending_occurrence_at,
+        pendingOccurrenceAt: scheduleChanged ? null : row.pending_occurrence_at,
       };
     });
   }
@@ -314,7 +342,7 @@ export class SessionScheduleStorage {
         state: "active",
         definition: { ...definition, pauseReason: null },
         evaluatedThrough: now,
-        nextAt: this.next(definition.trigger, now),
+        nextAt: this.next(definition.trigger, now, this.windowOf(definition)),
         pendingOccurrenceAt: null,
       };
     });
@@ -497,7 +525,11 @@ export class SessionScheduleStorage {
               .prepare(
                 "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ? WHERE id = ?",
               )
-              .run(now, this.next(definition.trigger, now), row.id);
+              .run(
+                now,
+                this.next(definition.trigger, now, this.windowOf(definition)),
+                row.id,
+              );
             if (overlapped)
               skipped.push({ scheduleId: row.id, target: definition.target });
           }
@@ -506,7 +538,7 @@ export class SessionScheduleStorage {
         const occurrence =
           row.pending_occurrence_at ?? this.latestDue(row, definition, now);
         if (!occurrence) {
-          this.advance(row.id, definition.trigger, now);
+          this.advance(row.id, definition, now);
           continue;
         }
         if (row.pending_occurrence_at === null) {
@@ -631,7 +663,7 @@ export class SessionScheduleStorage {
         const definition = this.definition(row);
         this.assertCurrentTarget(definition.target);
         if (run.attempt === 1 && this.hasUnfinishedRun(run.scheduleId)) {
-          this.advance(run.scheduleId, definition.trigger, now);
+          this.advance(run.scheduleId, definition, now);
           return { outcome: "skipped" as const };
         }
         const origin = captured.origin;
@@ -770,7 +802,7 @@ export class SessionScheduleStorage {
     now: string,
   ): void {
     if (run.attempt === 1) {
-      this.advance(run.scheduleId, definition.trigger, now);
+      this.advance(run.scheduleId, definition, now);
       return;
     }
     this.db
@@ -780,17 +812,17 @@ export class SessionScheduleStorage {
       .run(run.scheduleId, run.occurrenceAt, run.attempt - 1);
   }
 
-  /** 指定時刻までを評価済みとし、未受付の選択を解除して次回予定を元の周期で求め直す。 */
-  private advance(
-    id: string,
-    trigger: SessionScheduleTrigger,
-    now: string,
-  ): void {
+  /** 指定時刻までを評価済みとし、未受付の選択を解除して次回予定を元の周期と有効期間で求め直す。 */
+  private advance(id: string, definition: Definition, now: string): void {
     this.db
       .prepare(
         "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ?, pending_occurrence_at = NULL WHERE id = ?",
       )
-      .run(now, this.next(trigger, now), id);
+      .run(
+        now,
+        this.next(definition.trigger, now, this.windowOf(definition)),
+        id,
+      );
   }
 
   /** 停止・休止中に期限を過ぎた Cron の最新1回を保存し、次回予定だけ現在時刻の後へ進める。 */
@@ -809,14 +841,19 @@ export class SessionScheduleStorage {
         continue;
       const occurrence = this.latestDue(row, definition, now);
       if (!occurrence) {
-        this.advance(row.id, definition.trigger, now);
+        this.advance(row.id, definition, now);
         continue;
       }
       this.db
         .prepare(
           "UPDATE session_schedules_v9 SET pending_occurrence_at = ?, evaluated_through = ?, next_at = ? WHERE id = ?",
         )
-        .run(occurrence, now, this.next(definition.trigger, now), row.id);
+        .run(
+          occurrence,
+          now,
+          this.next(definition.trigger, now, this.windowOf(definition)),
+          row.id,
+        );
     }
   }
 
@@ -990,7 +1027,12 @@ export class SessionScheduleStorage {
     }
   }
 
-  /** 評価済みの時刻より後で、現在までに来た最新の回。 */
+  /** 定義から有効期間の境界を取り出す。 */
+  private windowOf(definition: Definition): SessionScheduleWindow {
+    return { startsAt: definition.startsAt, endsAt: definition.endsAt };
+  }
+
+  /** 評価済みの時刻より後で、現在までに来た有効期間内の最新の回。 */
   private latestDue(
     row: ScheduleRow,
     definition: Definition,
@@ -1001,15 +1043,23 @@ export class SessionScheduleStorage {
         definition.trigger,
         new Date(row.evaluated_through),
         new Date(now),
+        this.windowOf(definition),
       )?.toISOString() ?? null
     );
   }
 
-  /** 指定時刻より後の次回予定。 */
-  private next(trigger: SessionScheduleTrigger, after: string): string | null {
+  /** 指定時刻より後の有効期間内の次回予定。 */
+  private next(
+    trigger: SessionScheduleTrigger,
+    after: string,
+    window: SessionScheduleWindow,
+  ): string | null {
     return (
-      nextSessionScheduleOccurrence(trigger, new Date(after))?.toISOString() ??
-      null
+      nextSessionScheduleOccurrence(
+        trigger,
+        new Date(after),
+        window,
+      )?.toISOString() ?? null
     );
   }
 
@@ -1018,9 +1068,24 @@ export class SessionScheduleStorage {
     return Boolean(this.db.prepare(unfinishedRunSql).get(id));
   }
 
-  /** 保存行の定義JSONを読む。 */
+  /** 保存行の定義JSONを読み、有効期間を持たない既存定義は無期限へそろえる。 */
   private definition(row: ScheduleRow): Definition {
-    return JSON.parse(row.definition_json) as Definition;
+    const parsed = JSON.parse(row.definition_json) as Omit<
+      Definition,
+      "startsAt" | "endsAt"
+    > & {
+      startsAt?: string | null;
+      endsAt?: string | null;
+    };
+    return {
+      target: parsed.target,
+      trigger: parsed.trigger,
+      startsAt: parsed.startsAt ?? null,
+      endsAt: parsed.endsAt ?? null,
+      input: parsed.input,
+      registrar: parsed.registrar,
+      pauseReason: parsed.pauseReason ?? null,
+    };
   }
 
   /** 予約の保存行を読む。 */
@@ -1049,6 +1114,8 @@ export class SessionScheduleStorage {
       id: row.id,
       target: definition.target,
       trigger: definition.trigger,
+      startsAt: definition.startsAt,
+      endsAt: definition.endsAt,
       input: definition.input,
       registrar: definition.registrar,
       state: row.state,

@@ -55,6 +55,31 @@ function formatCompactScheduleMoment(iso: string): string {
   return `${formatLocalDate(iso)} ${formatLocalTime(iso)}`;
 }
 
+/** 有効期間が設定された予約の一覧表示用ラベルとフル表記ツールチップを組み立てる。 */
+function formatCompactScheduleWindow(
+  startsAt: string | null,
+  endsAt: string | null,
+  localTimeZoneName: string,
+): { label: string; title: string } | null {
+  if (!startsAt && !endsAt) return null;
+  if (startsAt && endsAt) {
+    return {
+      label: `${formatCompactScheduleMoment(startsAt)} – ${formatCompactScheduleMoment(endsAt)}`,
+      title: `Start ${formatLocalDateTime(startsAt)} ${localTimeZoneName} (${formatUtcDateTime(startsAt)}) · End ${formatLocalDateTime(endsAt)} ${localTimeZoneName} (${formatUtcDateTime(endsAt)})`,
+    };
+  }
+  if (startsAt) {
+    return {
+      label: `From ${formatCompactScheduleMoment(startsAt)}`,
+      title: `Start ${formatLocalDateTime(startsAt)} ${localTimeZoneName} (${formatUtcDateTime(startsAt)})`,
+    };
+  }
+  return {
+    label: `Until ${formatCompactScheduleMoment(endsAt!)}`,
+    title: `End ${formatLocalDateTime(endsAt!)} ${localTimeZoneName} (${formatUtcDateTime(endsAt!)})`,
+  };
+}
+
 const BACKGROUND_OPERATION_LABELS: Record<
   ScheduleBackgroundFailure["operation"],
   string
@@ -422,6 +447,11 @@ export function HomeSchedulesPanel({
               const promptLead = schedulePromptSummary(
                 schedule.input.userMessage,
               );
+              const windowMeta = formatCompactScheduleWindow(
+                schedule.startsAt,
+                schedule.endsAt,
+                localTimeZoneName,
+              );
 
               return (
                 <article
@@ -482,6 +512,14 @@ export function HomeSchedulesPanel({
                           title={`${schedule.trigger.expression} UTC`}
                         >
                           · {schedule.trigger.expression} UTC
+                        </span>
+                      ) : null}
+                      {windowMeta ? (
+                        <span
+                          className="home-schedule-meta-sep home-schedule-window"
+                          title={windowMeta.title}
+                        >
+                          · {windowMeta.label}
                         </span>
                       ) : null}
                     </div>
