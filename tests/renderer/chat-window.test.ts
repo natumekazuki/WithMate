@@ -25,7 +25,9 @@ import { SessionChatScreen } from "../../src/chat/shell/session-header.js";
 import { SessionSwitcher } from "../../src/chat/session-switcher.js";
 import { ComposerControllerRegistry } from "../../src/chat/composer-controller.js";
 import type { LiveSessionRunState } from "../../src-shared/session/runtime-state.js";
+import type { AuxiliarySessionSummary } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
+import { conversationPeerKey } from "../../src-shared/session/conversation-threads.js";
 import {
   DEFAULT_KEYBOARD_SHORTCUT_SETTINGS,
   getShortcutDispatcher,
@@ -3133,6 +3135,10 @@ test("ChatWindow は concurrent chat shell の操作対象と切り替え導線�
 
     const emptyChats = {
       ...concurrentChats,
+      mainSession: { id: "main", runState: "idle" as const },
+      auxiliarySession: { id: "aux-b", runState: "idle" as const },
+      mainLiveRun: null,
+      auxiliaryLiveRun: null,
       main: {
         ...concurrentChats.main,
         messages: [],
@@ -5665,6 +5671,257 @@ test("SessionChatScreen は中央160px境界で非表示と復帰を切り替え
     Object.defineProperty(globalThis, "navigator", {
       configurable: true,
       value: previousNavigator,
+    });
+    dom.window.close();
+  }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "管理サブエージェント閲覧中は target の向きに関係なく閲覧していない側のペイン本文だけを暗くし、閉じると target 基準へ戻る"
+// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: UI flow" }
+// fault = "管理サブエージェント閲覧時に反対側の非アクティブ列が暗くならない、または閲覧側が誤って暗くなる"
+// observable = "Main/Auxiliary 各本文領域直下の .concurrent-chat-target-overlay 有無"
+// observation_boundary = "component-behavior"
+// scope = "managed-subagent-pane-selection-overlay"
+// lifecycle = "permanent"
+// @end-test-value
+/** 管理サブエージェント閲覧時に反対側の非アクティブ列だけが暗くなり、閉じると通常の対象基準へ戻ることを検証する。 */
+test("ChatWindow は管理サブエージェント閲覧中に反対側の非アクティブ列だけを暗くする", async () => {
+  const props = createChatWindowProps();
+  const previousActEnvironment = (
+    globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  ).IS_REACT_ACT_ENVIRONMENT;
+  const previousWindow = globalThis.window;
+  const previousDocument = globalThis.document;
+  const previousHTMLElement = globalThis.HTMLElement;
+  const previousNode = globalThis.Node;
+  const previousNavigator = globalThis.navigator;
+  const previousResizeObserver = globalThis.ResizeObserver;
+  const dom = createChatDom(
+    '<!doctype html><html><body><div id="root"></div></body></html>',
+    { pretendToBeVisual: true },
+  );
+  /** テスト中の列幅計測で外部レイアウト通知を出さない。 */
+  class TestResizeObserver {
+    /** 監視登録を無操作で受け取る。 */
+    observe() {}
+    /** 監視解除を無操作で受け取る。 */
+    unobserve() {}
+    /** 終了処理を無操作で受け取る。 */
+    disconnect() {}
+  }
+  Object.defineProperty(dom.window.HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    /** 仮想行スクロールを DOM テストで無操作にする。 */
+    value() {},
+  });
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    value: dom.window,
+  });
+  Object.defineProperty(globalThis, "document", {
+    configurable: true,
+    value: dom.window.document,
+  });
+  Object.defineProperty(globalThis, "HTMLElement", {
+    configurable: true,
+    value: dom.window.HTMLElement,
+  });
+  Object.defineProperty(globalThis, "Node", {
+    configurable: true,
+    value: dom.window.Node,
+  });
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: dom.window.navigator,
+  });
+  Object.defineProperty(globalThis, "ResizeObserver", {
+    configurable: true,
+    value: TestResizeObserver,
+  });
+  (
+    globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
+
+  const mainTarget = {
+    kind: "main" as const,
+    sessionId: "main-session",
+    incarnationId: "inc-main",
+  };
+  const auxTarget = {
+    kind: "auxiliary" as const,
+    sessionId: "aux-1",
+    incarnationId: "2026-12-11T00:00:00.000Z",
+    mainSessionId: mainTarget.sessionId,
+    mainIncarnationId: mainTarget.incarnationId,
+  };
+  const managedChildSummary: AuxiliarySessionSummary = {
+    id: "managed-child-1",
+    parentSessionId: mainTarget.sessionId,
+    title: "Managed Explorer",
+    preview: "Managed reply",
+    provider: "codex",
+    catalogRevision: 1,
+    model: "gpt-5.4",
+    reasoningEffort: "medium",
+    approvalMode: "on-request",
+    codexSandboxMode: "workspace-write",
+    codexSpeed: "standard",
+    codexReviewer: "user",
+    customAgentName: "",
+    threadId: "",
+    displayAfterMessageIndex: null,
+    runState: "idle",
+    createdAt: "2026-12-11T01:00:00.000Z",
+    updatedAt: "2026-12-11T01:01:00.000Z",
+    characterId: "char-1",
+    character: "Airi",
+    characterIconPath: "",
+    messageCount: 1,
+  };
+  const managedApi = {
+    /** ライブ実行は待機状態として返す。 */
+    getLiveSessionRun: async () => null,
+    /** ライブ購読の解除関数を返す。 */
+    subscribeLiveSessionRun: () => () => {},
+    /** ライブ状態の軽量購読の解除関数を返す。 */
+    subscribeLiveSessionRunStatus: () => () => {},
+    /** 無効化通知の解除関数を返す。 */
+    subscribeSessionInvalidation: () => () => {},
+    /** 管理サブエージェント一覧を返す。 */
+    listAuxiliarySessions: async () => [managedChildSummary],
+    /** 管理サブエージェント詳細を返す。 */
+    getAuxiliarySession: async () => ({
+      ...managedChildSummary,
+      composerDraft: "",
+      messages: [
+        { role: "assistant" as const, text: "Managed reply", historyIndex: 0 },
+      ],
+    }),
+  };
+
+  let root: Root | null = null;
+  let target: "main" | "auxiliary" = "main";
+  let managedCallerKey: string | undefined;
+  let managedChild: AuxiliarySessionSummary | null = null;
+  /** 指定した対象と管理サブエージェント状態で ChatWindow を描画する。 */
+  const renderWindow = () =>
+    React.createElement(ChatWindow, {
+      ...props,
+      concurrentChats: {
+        main: props.messageColumnProps,
+        auxiliary: {
+          ...props.messageColumnProps,
+          sessionId: auxTarget.sessionId,
+        },
+        mainSession: {
+          id: mainTarget.sessionId,
+          incarnationId: mainTarget.incarnationId,
+          runState: "idle",
+          messages: props.messageColumnProps.messages,
+        },
+        auxiliarySession: {
+          id: auxTarget.sessionId,
+          incarnationId: auxTarget.incarnationId,
+          runState: "idle",
+          messages: props.messageColumnProps.messages,
+        },
+        selectedAuxiliaryId: auxTarget.sessionId,
+        auxiliaryItems: [{ id: auxTarget.sessionId, label: "Aux reply" }],
+        target,
+        widthRatio: 0.5,
+        /** Auxiliary の選択変更は無視する。 */
+        onSelectAuxiliary() {},
+        /** 操作対象の変更は無視する。 */
+        onTargetChange() {},
+        /** 幅比の変更は無視する。 */
+        onWidthRatioChange() {},
+      },
+      managedSubagents: {
+        api: managedApi as unknown as NonNullable<
+          ChatWindowProps["managedSubagents"]
+        >["api"],
+        mainCaller: mainTarget,
+        auxiliaryCaller: auxTarget,
+        callerKey: managedCallerKey,
+        child: managedChild,
+        /** 選択通知は無視する。 */
+        onSelect() {},
+      },
+    });
+  const container = dom.window.document.getElementById("root") as HTMLElement;
+  /** Main 本文枠直下のオーバーレイ有無を返す。 */
+  const hasMainOverlay = () =>
+    Boolean(
+      container.querySelector(
+        ".session-concurrent-chat-main > .session-concurrent-chat-message-content > .concurrent-chat-target-overlay",
+      ),
+    );
+  /** Auxiliary 本文枠直下のオーバーレイ有無を返す。 */
+  const hasAuxOverlay = () =>
+    Boolean(
+      container.querySelector(
+        ".session-concurrent-chat-auxiliary > .session-concurrent-chat-message-content > .concurrent-chat-target-overlay",
+      ),
+    );
+
+  try {
+    await act(async () => {
+      root = createRoot(container);
+      root.render(renderWindow());
+    });
+
+    // target=main のまま Auxiliary 側で管理サブエージェントを閲覧: 非アクティブになった Main が暗くなる。
+    managedChild = managedChildSummary;
+    managedCallerKey = conversationPeerKey(auxTarget);
+    await act(async () => root!.render(renderWindow()));
+    assert.equal(hasMainOverlay(), true);
+    assert.equal(hasAuxOverlay(), false);
+
+    // target=auxiliary で Main 側が管理サブエージェントを閲覧: 非アクティブになった Auxiliary が暗くなる。
+    target = "auxiliary";
+    managedCallerKey = conversationPeerKey(mainTarget);
+    await act(async () => root!.render(renderWindow()));
+    assert.equal(hasMainOverlay(), false);
+    assert.equal(hasAuxOverlay(), true);
+
+    // 管理サブエージェント閲覧を閉じると target=auxiliary の通常ルールへ戻る。
+    managedChild = null;
+    managedCallerKey = undefined;
+    await act(async () => root!.render(renderWindow()));
+    assert.equal(hasMainOverlay(), true);
+    assert.equal(hasAuxOverlay(), false);
+  } finally {
+    if (root) {
+      await act(async () => root?.unmount());
+    }
+    (
+      globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
+    ).IS_REACT_ACT_ENVIRONMENT = previousActEnvironment;
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: previousWindow,
+    });
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: previousDocument,
+    });
+    Object.defineProperty(globalThis, "HTMLElement", {
+      configurable: true,
+      value: previousHTMLElement,
+    });
+    Object.defineProperty(globalThis, "Node", {
+      configurable: true,
+      value: previousNode,
+    });
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: previousNavigator,
+    });
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      configurable: true,
+      value: previousResizeObserver,
     });
     dom.window.close();
   }
