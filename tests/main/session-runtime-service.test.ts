@@ -1584,8 +1584,8 @@ function queueGate() {
   return { promise, resolve };
 }
 
-/** 親から開始した子が、親の終了後に受け付けた報告だけを、子の終了を機に元の受付から届ける。 */
-it("親子双方の送信Turnが終了しても保存済みの報告を一度だけ配送する", async () => {
+/** 同じ親子・実Workerで、受付直後の配送と、後からの受付照会で再開する配送を検証する。 */
+async function verifyParentChildDelivery(start: "immediate" | "receipt") {
   const directory = await mkdtemp(
     path.join(tmpdir(), "withmate-parent-report-"),
   );
@@ -1729,11 +1729,18 @@ it("親子双方の送信Turnが終了しても保存済みの報告を一度だ
         },
       },
     );
+    let childBusy = start === "receipt";
     queue = new SessionTurnQueueService({
       store: queueStore,
-      isRunInFlight: runtime.isRunInFlight.bind(runtime),
+      /** 照会のケースでは、最初の受付とキュー再評価が済むまで宛先を空けない。 */
+      isRunInFlight: (id) =>
+        (childBusy && id === child.id) || runtime.isRunInFlight(id),
       getUnreleasedSourceTurnIds: runtime.getUnreleasedTurnIds.bind(runtime),
-      dispatch: runtime.runQueuedSessionTurn.bind(runtime),
+      /** 照会で再開した配送は、照会元のTurnが終了してから宛先の指示を読み取る。 */
+      dispatch: async (...args) => {
+        if (start === "receipt") await first;
+        return runtime.runQueuedSessionTurn(...args);
+      },
     });
     await queue.start();
     const facade = new MainSessionTurnQueueFacade({
@@ -1781,10 +1788,44 @@ it("親子双方の送信Turnが終了しても保存済みの報告を一度だ
       parentStarted.promise,
       first.then(() => assert.fail("Parent did not start")),
     ]);
-    const work = await runWithRuntimeTurnAdmission(
-      { state: handles.get(parent.id)!.revocationState },
-      () => send(parent, child, "work", randomUUID(), "immediate"),
+    const parentAdmission = { state: handles.get(parent.id)!.revocationState };
+    const work = await runWithRuntimeTurnAdmission(parentAdmission, () =>
+      send(parent, child, "work", randomUUID(), "immediate"),
     );
+    if (start === "receipt") {
+      assert.equal(work.state, "queued");
+      await queue.waitForPending();
+      childBusy = false;
+      const found = await runWithRuntimeTurnAdmission(parentAdmission, () =>
+        facade.getSessionTurnQueueReceipt(
+          child.id,
+          work.requestId,
+          target(child).incarnationId,
+        ),
+      );
+      assert.equal(found?.id, work.id);
+      assert.equal(found.state, "queued");
+      finishParent.resolve();
+      finishChild.resolve();
+      await queue.waitForPending();
+      const delivered = await queueStore.getReceipt(
+        target(child),
+        work.requestId,
+      );
+      assert.ok(delivered);
+      assert.equal(delivered.state, "completed", delivered.reason ?? "");
+      assert.equal(delivered.id, work.id);
+      assert.equal(
+        delivered.turnId,
+        String((await turn.getLatestSessionTurn(child.id))?.id),
+      );
+      assert.equal(delivered.userMessageSeq, 0);
+      assert.deepEqual(
+        (await store.getSession(child.id))?.messages.map((m) => m.text),
+        ["work", "done"],
+      );
+      return;
+    }
     await Promise.race([
       childStarted.promise,
       queue.waitForPending().then(() => assert.fail("Child did not start")),
@@ -1841,7 +1882,15 @@ it("親子双方の送信Turnが終了しても保存済みの報告を一度だ
     await bundle.client.close();
     await rm(directory, { recursive: true, force: true });
   }
-});
+}
+
+/** 子の終了を機に、親宛ての報告を再送なしで届ける。 */
+it("親子双方の送信Turnが終了しても保存済みの報告を一度だけ配送する", () =>
+  verifyParentChildDelivery("immediate"));
+
+/** 待機受付の照会は配送を再開するが、照会元のTurnにその後の配送を所有させない。 */
+it("受付照会で再開した子のTurnは照会元の終了後も同じ受付で一度だけ完了する", () =>
+  verifyParentChildDelivery("receipt"));
 
 // @test-value v2
 // kind = "contract"
