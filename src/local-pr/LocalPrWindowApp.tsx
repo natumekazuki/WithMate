@@ -2519,6 +2519,9 @@ function ReviewStatus({
         label={`Review Status: ${labels.join(", ")}`}
         message={[
           ...labels,
+          ...(review?.state === "parent-ambiguous" && review.parent
+            ? ["Resubmit this PR to use the replacement parent."]
+            : []),
           ...(showMergeIssue && worktree ? [worktree] : []),
         ].join("\n")}
         neutral={neutral}
@@ -2594,6 +2597,7 @@ function ReviewControls({
     (submitBase.expectedTargetCommit !== latest.targetCommit ||
       (currentSource &&
         currentSource !== (latest.sourceCommit ?? latest.headCommit)) ||
+      (review?.state === "parent-ambiguous" && review.parent) ||
       (review?.state === "history-changed" &&
         pr.approval &&
         pr.approval.targetCommit !== latest.targetCommit))
@@ -2601,7 +2605,11 @@ function ReviewControls({
       : null;
   const newSubmit =
     submitBase && latest && currentSource && currentSource !== latest.headCommit
-      ? { ...submitBase, headCommit: currentSource }
+      ? {
+          ...submitBase,
+          headCommit: currentSource,
+          expectedSourceCommit: currentSource,
+        }
       : null;
   const retargetInput =
     latest &&

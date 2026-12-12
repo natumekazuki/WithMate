@@ -600,6 +600,8 @@ async function fixture(
     | ((save: LocalPrStore["saveLocalPr"]) => LocalPrStore["saveLocalPr"])
     | undefined;
   let afterList: (() => Promise<void>) | undefined;
+  let reviewReadUnavailable = false;
+  let observationWriteUnavailable = false;
   let maintenance = false;
   /** 一時 DB で同じ世代の Session が見つかった場合だけ名前を返す。 */
   const readCommentAuthorTitle = async (author: SessionTarget) => {
@@ -618,7 +620,13 @@ async function fixture(
       if (maintenance) return null;
       const store = worker?.stores.localPr;
       if (!store) return null;
-      if (!overrideSave && !afterList) return store;
+      if (
+        !overrideSave &&
+        !afterList &&
+        !reviewReadUnavailable &&
+        !observationWriteUnavailable
+      )
+        return store;
       return {
         /** 一覧のスナップショットと Git 照合の間に次の提出を確定させる。 */
         listLocalPrs: async (...args) => {
@@ -626,8 +634,17 @@ async function fixture(
           await afterList?.();
           return rows;
         },
-        listLocalPrStack: store.listLocalPrStack,
-        saveLocalPrObservation: store.saveLocalPrObservation,
+        /** 同じ要求の途中で保存が確定してから読み取りだけ失敗させられるようにする。 */
+        listLocalPrStack: async (...args) => {
+          if (reviewReadUnavailable)
+            throw new Error("Review fixture is offline");
+          return store.listLocalPrStack(...args);
+        },
+        /** 一時 DB の他の書き込みに影響させず、観測の保存拒否を再現する。 */
+        saveLocalPrObservation: async (...args) =>
+          observationWriteUnavailable
+            ? false
+            : store.saveLocalPrObservation(...args),
         readLocalPrSubmitter: store.readLocalPrSubmitter,
         readLocalPr: store.readLocalPr,
         createLocalPr: store.createLocalPr,
@@ -716,6 +733,14 @@ async function fixture(
     /** 一回の一覧取得の直後から、以降の照合までの順番を変える。 */
     afterList: (fn: typeof afterList) => {
       afterList = fn;
+    },
+    /** 更新の確定後に行う次の読み取りまで、同じサービスのまま障害を持続させる。 */
+    setReviewReadUnavailable: (value: boolean) => {
+      reviewReadUnavailable = value;
+    },
+    /** 再試行で観測を保存できるように、同じ一時 DB のまま障害を解除する。 */
+    setObservationWriteUnavailable: (value: boolean) => {
+      observationWriteUnavailable = value;
     },
   };
 }
@@ -1423,6 +1448,181 @@ test("Local PR rejects a predicted conflict before changing the checkout or repo
   assert.equal(git(f.root, "show-ref"), refs);
   assert.equal(git(f.root, "worktree", "list", "--porcelain"), worktrees);
   assert.equal(git(f.root, "count-objects", "-v"), objects);
+});
+
+/** 既に開いている子には、子自身を再取得する操作なしで親候補の変化を届ける。 */
+test("Local PR refreshes children when a parent closes or a replacement opens, without rebinding old versions", async (t) => {
+  const f = await fixture(t);
+  const parent = await f.create("Parent");
+  git(f.source, "switch", "-qc", "child");
+  await writeFile(path.join(f.source, "child.txt"), "child change\n");
+  git(f.source, "add", "child.txt");
+  git(f.source, "commit", "-qm", "child change");
+  const child = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Child",
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+      sourceBranch: "refs/heads/child",
+      targetBranch: "refs/heads/topic",
+    }),
+  );
+  assert.equal(child.review?.state, "parent-pending");
+  /** 親自身の変更イベントではなく、子に届けられた観測だけを検証する。 */
+  const childReviews = () =>
+    f.changeEvents
+      .flatMap((event) => (event.kind === "reviewed" ? event.entries : []))
+      .filter((entry) => entry.prId === child.id)
+      .map(({ review }) => review);
+  /** 子は開いたまま、親候補だけを別の操作で閉じる。 */
+  const close = async (prId: string) =>
+    value(await f.execute("pr_close", { prId, version: 1 }));
+  await close(parent.id);
+  assert.equal(childReviews().at(-1)?.state, "reviewable");
+  const replacement = await f.create("Replacement parent");
+  assert.equal(childReviews().at(-1)?.state, "parent-ambiguous");
+  assert.equal(childReviews().at(-1)?.parent?.prId, replacement.id);
+  rejected(
+    await f.execute("approve", tuple(child.id, child.versions[0]), "gui"),
+    "STACK_TARGET_REQUIRED",
+  );
+  const duplicate = await f.create("Other replacement");
+  assert.equal(childReviews().at(-1)?.parent, undefined);
+  const request = {
+    prId: child.id,
+    expectedVersion: 1,
+    headCommit: child.versions[0].headCommit,
+  };
+  rejected(await f.execute("pr_submit", request), "STACK_TARGET_REQUIRED");
+  await close(duplicate.id);
+  assert.equal(childReviews().at(-1)?.parent?.prId, replacement.id);
+  const submitted = value<"pr_submit">(await f.execute("pr_submit", request));
+  assert.equal(submitted.review?.state, "parent-pending");
+  assert.deepEqual(
+    submitted.versions.map(({ parentPrId }) => parentPrId),
+    [parent.id, replacement.id],
+  );
+});
+
+/** 最新先端としての選択と、同じ画面から行う固定 head の明示提出を区別する。 */
+test("Local PR does not submit a stale GUI selection as the new source head", async (t) => {
+  const f = await fixture(t);
+  const pr = await f.create();
+  git(f.source, "commit", "--allow-empty", "-qm", "Selected source");
+  const selected = git(f.source, "rev-parse", "HEAD");
+  git(f.source, "commit", "--allow-empty", "-qm", "New source");
+  const current = git(f.source, "rev-parse", "HEAD");
+  const request = {
+    prId: pr.id,
+    expectedVersion: 1,
+    expectedTargetCommit: f.base,
+  };
+  rejected(
+    await f.execute(
+      "pr_submit",
+      { ...request, headCommit: selected, expectedSourceCommit: selected },
+      "gui",
+    ),
+    "SOURCE_CHANGED",
+  );
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).latestVersion,
+    1,
+  );
+  const fixed = value<"pr_submit">(
+    await f.execute("pr_submit", { ...request, headCommit: f.head }, "gui"),
+  );
+  assert.equal(fixed.versions[1].headCommit, f.head);
+  assert.equal(fixed.versions[1].sourceCommit, current);
+  const refreshed = value<"pr_submit">(
+    await f.execute(
+      "pr_submit",
+      {
+        ...request,
+        expectedVersion: 2,
+        headCommit: current,
+        expectedSourceCommit: current,
+      },
+      "gui",
+    ),
+  );
+  assert.equal(refreshed.versions[2].headCommit, current);
+});
+
+/** 表示が照合不能でも、保存が確定した版・対象への通知は失わない。 */
+test("Local PR delivers a saved approval once when the post-write review read is unavailable", async (t) => {
+  const notices: LocalPrReviewNotice[] = [];
+  const f = await fixture(t, {
+    /** 再閲覧と同一対象への承認で再配送されないことを確認する。 */
+    notifyReview: async (_, notice) => {
+      notices.push(notice);
+    },
+  });
+  const pr = await f.create();
+  const approval = tuple(pr.id, pr.versions[0]);
+  f.overrideSave((save) => async (...args) => {
+    const saved = await save(...args);
+    if (saved && args[2].approval) f.setReviewReadUnavailable(true);
+    return saved;
+  });
+  const result = value<"approve">(await f.execute("approve", approval, "gui"));
+  assert.equal(result.approval?.targetCommit, approval.targetCommit);
+  assert.equal(result.review?.state, "unavailable");
+  f.setReviewReadUnavailable(false);
+  f.overrideSave(undefined);
+  value(
+    await f.execute("pr_get", { prId: pr.id, reviewMode: "display" }, "gui"),
+  );
+  value(await f.execute("approve", approval, "gui"));
+  assert.deepEqual(
+    notices.map(({ version, targetCommit, changes }) => ({
+      version,
+      targetCommit,
+      changes,
+    })),
+    [
+      {
+        version: 1,
+        targetCommit: approval.targetCommit,
+        changes: ["approved"],
+      },
+    ],
+  );
+});
+
+/** 購読側が観測を受け取れない保存失敗を、明示更新の失敗として伝える。 */
+test("Local PR explicit list refresh reports an unsaved observation and publishes it on retry", async (t) => {
+  const f = await fixture(t);
+  const pr = await f.create();
+  const scope = {
+    entries: [{ prId: pr.id, repositoryId: f.repository.repositoryId }],
+  };
+  git(f.root, "commit", "--allow-empty", "-qm", "Advance target");
+  const target = git(f.root, "rev-parse", "HEAD");
+  f.changeEvents.length = 0;
+  f.setObservationWriteUnavailable(true);
+  rejected(
+    await f.execute("review_prs", scope, "gui"),
+    "REVIEW_REFRESH_FAILED",
+  );
+  assert.equal(f.changeEvents.length, 0);
+  const agentRead = value<"pr_get">(await f.execute("pr_get", { prId: pr.id }));
+  assert.equal(agentRead.review?.approvalTarget?.targetCommit, target);
+  f.setObservationWriteUnavailable(false);
+  const result = value<"review_prs">(
+    await f.execute("review_prs", scope, "gui"),
+  );
+  assert.equal(result.entries[0].review.approvalTarget?.targetCommit, target);
+  assert.ok(
+    f.changeEvents.some(
+      (event) =>
+        event.kind === "reviewed" &&
+        event.entries.some(
+          (entry) =>
+            entry.prId === pr.id &&
+            entry.review.approvalTarget?.targetCommit === target,
+        ),
+    ),
+  );
 });
 
 /** 親のブランチが消えても、子の記録上の親と本文・提出履歴・会話は変えない。 */

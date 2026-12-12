@@ -977,6 +977,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         prId: detail.id,
         expectedVersion: 1,
         headCommit: sourceCommit,
+        expectedSourceCommit: sourceCommit,
         expectedTargetCommit: detail.currentTargetCommit,
       },
     ]);
@@ -1207,6 +1208,9 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         prId: detail.id,
         expectedVersion: 2,
         headCommit,
+        ...(headCommit === currentSource
+          ? { expectedSourceCommit: currentSource }
+          : {}),
         expectedTargetCommit: currentTarget,
       });
       await selectOldVersion();

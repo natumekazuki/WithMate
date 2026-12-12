@@ -15314,7 +15314,7 @@ var localPrAgentData = {
 		hasMore: boolean()
 	})
 };
-({ ...localPrAgentInput }), localPrAgentInput.pr_get.extend({ reviewMode: _enum(["history", "display"]).optional() }), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrAgentInput.pr_ci_log.extend({ beforeOffset: number().int().nonnegative().nullable().optional() }), strictObject({
+({ ...localPrAgentInput }), localPrAgentInput.pr_submit.extend({ expectedSourceCommit: localPrCommitSchema.optional() }), localPrAgentInput.pr_get.extend({ reviewMode: _enum(["history", "display"]).optional() }), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrAgentInput.pr_ci_log.extend({ beforeOffset: number().int().nonnegative().nullable().optional() }), strictObject({
 	...prId,
 	allowed: boolean()
 }), commentInput.extend({ commentId: id$2.optional() }), strictObject({

@@ -408,6 +408,9 @@ export const localPrAgentData = {
 /** 信頼済みのメインフレーム IPC 専用。これらの操作を Agent ツールに展開しない。 */
 export const localPrGuiInput = {
   ...localPrAgentInput,
+  pr_submit: localPrAgentInput.pr_submit.extend({
+    expectedSourceCommit: localPrCommitSchema.optional(),
+  }),
   pr_get: localPrAgentInput.pr_get.extend({
     reviewMode: z.enum(["history", "display"]).optional(),
   }),

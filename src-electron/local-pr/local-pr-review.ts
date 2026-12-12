@@ -28,11 +28,14 @@ type StackSubject = Pick<LocalPrSummary, "id" | "targetBranch"> & {
   latest: LocalPrVersion;
 };
 
+/** 後継は承認対象の親ではなく、子の再提出で選べる候補。 */
+type StackParent = LocalPrStackEntry & { requiresResubmit?: true };
+
 /** ブランチ名だけでは親にしない。子がレビュー対象にしたコミットを提出した PR に絞る。 */
 export function localPrStackParent(
   child: StackSubject,
   entries: LocalPrStackEntry[],
-): LocalPrStackEntry | null | "ambiguous" {
+): StackParent | null | "ambiguous" {
   return createLocalPrStackIndex(entries)(child);
 }
 
@@ -50,22 +53,29 @@ export function createLocalPrStackIndex(entries: LocalPrStackEntry[]) {
       candidates.push(entry);
     }
   }
-  /** 記録済みの親が見つからなくても、別の PR に付け替えない。 */
-  const directParent = (subject: StackSubject) => {
+  /** 閉じた親の後継候補は明示的な再提出で選び直すまで、承認対象にしない。 */
+  const directParent = (
+    subject: StackSubject,
+  ): StackParent | null | "ambiguous" => {
     const id = subject.latest.parentPrId;
     if (id !== undefined) {
       const bound = byId.get(id);
-      return bound?.sourceBranch === subject.targetBranch
-        ? bound
-        : ("ambiguous" as const);
+      if (!bound || bound.sourceBranch !== subject.targetBranch)
+        return "ambiguous";
+      if (bound.state !== "closed") return bound;
     }
     const candidates =
       byBranch
         .get(subject.targetBranch)
         ?.get(subject.latest.targetCommit)
         ?.filter((entry) => entry.id !== subject.id) ?? [];
-    if (candidates.length === 1) return candidates[0];
-    return candidates.length > 1 ? ("ambiguous" as const) : null;
+    if (candidates.length === 1) {
+      const [candidate] = candidates;
+      return id === undefined
+        ? candidate
+        : { ...candidate, requiresResubmit: true };
+    }
+    return candidates.length > 1 ? "ambiguous" : null;
   };
   return (child: StackSubject) => {
     const parent = directParent(child);
@@ -145,7 +155,12 @@ export async function observeLocalPr(
   try {
     const branches = [summary.targetBranch];
     if (summary.sourceBranch) branches.push(summary.sourceBranch);
-    if (parent && parent !== "ambiguous" && parent.state === "merged")
+    if (
+      parent &&
+      parent !== "ambiguous" &&
+      !parent.requiresResubmit &&
+      parent.state === "merged"
+    )
       branches.push(parent.targetBranch);
     const refs = await (readBranches?.(branches) ??
       readLocalPrBranches(root, branches));
@@ -153,7 +168,8 @@ export async function observeLocalPr(
     sourceCommit = summary.sourceBranch
       ? (refs.get(summary.sourceBranch) ?? null)
       : null;
-    if (parent === "ambiguous") return answer("parent-ambiguous");
+    if (parent === "ambiguous" || parent?.requiresResubmit)
+      return answer("parent-ambiguous");
     if (parent?.state === "merged") {
       const targetCommit = refs.get(parent.targetBranch);
       if (

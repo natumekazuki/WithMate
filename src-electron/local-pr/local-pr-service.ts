@@ -119,6 +119,7 @@ type ReconcileReview = {
   submitted?: boolean;
   actor?: LocalPrActor;
   changes?: LocalPrReviewNotice["changes"];
+  approvedTargetCommit?: string;
   batch?: LocalPrReviewEntry[];
 };
 /** リポジトリ単位で直列化された要求に使う、捕捉済みの保存先・主体と再検証の手続き。 */
@@ -809,6 +810,7 @@ export class LocalPrService {
       ids.add(prId);
     }
     const entries: LocalPrData<"review_prs">["entries"] = [];
+    let observationSaveFailed = false;
     for (const [repositoryId, ids] of groups) {
       /** Agent の読み取りと違い、観測の保存は同じ repo の変更と直列化する。 */
       const read = async () => {
@@ -827,20 +829,28 @@ export class LocalPrService {
           subjects,
         )) {
           entries.push(projectReviewEntry(repositoryId, subject, observed));
-          if (reconcile)
-            await this.recordObservation(
+          if (
+            reconcile &&
+            !(await this.recordObservation(
               store,
               repositoryId,
               subject,
               observed,
               { assertOwner, batch },
-            );
+            ))
+          )
+            observationSaveFailed = true;
         }
         if (reconcile) this.publishReviews(repositoryId, batch, assertOwner);
       };
       if (reconcile) await this.serial(repositoryId, read);
       else await read();
     }
+    if (observationSaveFailed)
+      throw new LocalPrError(
+        "REVIEW_REFRESH_FAILED",
+        "The updated review status could not be saved. Retry the refresh.",
+      );
     return { entries };
   }
 
@@ -858,7 +868,10 @@ export class LocalPrService {
       return [
         subject.sourceBranch,
         subject.targetBranch,
-        parent && parent !== "ambiguous" && parent.state === "merged"
+        parent &&
+        parent !== "ambiguous" &&
+        !parent.requiresResubmit &&
+        parent.state === "merged"
           ? parent.targetBranch
           : null,
       ].filter((ref) => ref !== null);
@@ -897,6 +910,22 @@ export class LocalPrService {
     observed: LocalPrObservation,
     options: ReconcileReview,
   ) {
+    let approvedTargetCommit = options.approvedTargetCommit;
+    /** 配送の例外を照合・保存の失敗と区別する。 */
+    const deliver = (
+      target: string | null,
+      changes: LocalPrReviewNotice["changes"],
+    ) =>
+      this.deliverReviewNotice(
+        store,
+        repositoryId,
+        subject,
+        target,
+        changes,
+        options,
+      ).catch((error) =>
+        console.warn("Local PR review delivery failed", error),
+      );
     try {
       options.assertOwner();
       const before = lastAvailableObservation(subject.observation);
@@ -915,7 +944,7 @@ export class LocalPrService {
             next,
           ))
         )
-          return;
+          return false;
         options.assertOwner();
         const entry = projectReviewEntry(repositoryId, subject, observed);
         if (options.batch) options.batch.push(entry);
@@ -923,7 +952,13 @@ export class LocalPrService {
       }
 
       const changes = new Set(options.changes);
-      if (!next.review.approved) changes.delete("approved");
+      if (
+        approvedTargetCommit &&
+        approvedTargetCommit === observed.currentTargetCommit
+      ) {
+        changes.add("approved");
+        approvedTargetCommit = undefined;
+      }
       // 新版の明示提出で選んだ比較対象は、新版が出た後の先端移動ではない。
       const previousTarget =
         before?.version === next.version
@@ -953,17 +988,52 @@ export class LocalPrService {
       )
         changes.add("merge-conflict");
       if (changes.size)
-        await this.deliverReviewNotice(
-          store,
-          repositoryId,
-          subject,
-          observed.currentTargetCommit,
-          [...changes],
-          options,
-        );
+        await deliver(observed.currentTargetCommit, [...changes]);
+      return true;
     } catch (error) {
       console.warn("Local PR review observation failed", error);
+      return false;
+    } finally {
+      // 表示の再照合・保存に失敗しても、確定した承認は保存した組で通知する。
+      if (approvedTargetCommit)
+        await deliver(approvedTargetCommit, ["approved"]);
     }
+  }
+
+  /** 親の作成・Close が確定したら、その PR が親判定に関わる Open の子だけを更新する。 */
+  private async reconcileStackChildren(ctx: Execution, parentId: string) {
+    await runWithoutRuntimeTurnAdmission(async () => {
+      try {
+        ctx.assertOwner();
+        const { repository, store } = ctx;
+        const { repositoryId } = repository;
+        const entries = await store.listLocalPrStack(repositoryId);
+        const parent = entries.find(({ id }) => id === parentId);
+        if (!parent?.sourceBranch) return;
+        const children = entries.filter(
+          (entry) =>
+            entry.id !== parentId &&
+            entry.state === "open" &&
+            entry.targetBranch === parent.sourceBranch &&
+            (entry.latest.parentPrId === parentId ||
+              parent.submittedHeads.includes(entry.latest.targetCommit)),
+        );
+        const batch: LocalPrReviewEntry[] = [];
+        for (const { subject, observed } of await this.observeEntries(
+          repository,
+          entries,
+          children,
+        ))
+          await this.recordObservation(store, repositoryId, subject, observed, {
+            assertOwner: ctx.assertOwner,
+            actor: ctx.actor,
+            batch,
+          });
+        this.publishReviews(repositoryId, batch, ctx.assertOwner);
+      } catch (error) {
+        console.warn("Local PR stack review update failed", error);
+      }
+    });
   }
 
   /** 先端の再照合では一覧の並びを変えず、影響した行を一つのイベントで更新する。 */
@@ -1132,6 +1202,8 @@ export class LocalPrService {
           updatedAt: new Date().toISOString(),
         } as const;
         await this.save(ctx, record, { summary, approval: null });
+        if (summary.sourceBranch)
+          await this.reconcileStackChildren(ctx, summary.id);
         return detail(
           { ...record, summary, approval: null },
           current,
@@ -1289,6 +1361,8 @@ export class LocalPrService {
       throw failure;
     }
     this.changed(ctx, summary.id, { kind: "created", pr: summary });
+    if (summary.sourceBranch)
+      await this.reconcileStackChildren(ctx, summary.id);
     return this.readDetail(
       ctx.store,
       ctx.repository,
@@ -1331,6 +1405,7 @@ export class LocalPrService {
       if (
         !previousParent ||
         previousParent === "ambiguous" ||
+        previousParent.requiresResubmit ||
         previousParent.state !== "merged" ||
         !previousParent.mergedCommit ||
         previousParent.targetBranch !== targetBranch
@@ -1360,10 +1435,29 @@ export class LocalPrService {
         "TARGET_CHANGED",
         "The target no longer contains the parent PR merge.",
       );
+    const closedParent =
+      !retargeting &&
+      latest.parentPrId &&
+      stack.some(
+        (entry) => entry.id === latest.parentPrId && entry.state === "closed",
+      );
+    if (!retargeting && latest.parentPrId && !closedParent)
+      version.parentPrId = latest.parentPrId;
+    const parent = localPrStackParent(
+      { ...record.summary, targetBranch, latest: version },
+      stack,
+    );
+    if (closedParent && parent === "ambiguous")
+      throw new LocalPrError(
+        "STACK_TARGET_REQUIRED",
+        "Check the parent PR and target branch.",
+      );
+    if (parent && parent !== "ambiguous") version.parentPrId = parent.id;
     if (
       !retargeting &&
       version.headCommit === latest.headCommit &&
       version.targetCommit === latest.targetCommit &&
+      version.parentPrId === latest.parentPrId &&
       (!record.approval ||
         record.approval.targetCommit === latest.targetCommit) &&
       (version.sourceCommit ?? null) ===
@@ -1382,10 +1476,6 @@ export class LocalPrService {
       latestVersion: version.version,
       updatedAt: version.submittedAt,
     };
-    if (!retargeting && latest.parentPrId)
-      version.parentPrId = latest.parentPrId;
-    const parent = localPrStackParent({ ...summary, latest: version }, stack);
-    if (parent && parent !== "ambiguous") version.parentPrId = parent.id;
     await this.pin(ctx, record.summary.id, version);
     await this.save(ctx, record, {
       summary,
@@ -1422,7 +1512,11 @@ export class LocalPrService {
     branch: string,
     sourceBranch: string | null,
     version: number,
-    input: { headCommit: string; expectedTargetCommit?: string },
+    input: {
+      headCommit: string;
+      expectedTargetCommit?: string;
+      expectedSourceCommit?: string;
+    },
   ): Promise<LocalPrVersion> {
     const { root } = ctx.repository;
     const { targetCommit, sourceCommit } = await readReviewBranches(root, {
@@ -1448,6 +1542,14 @@ export class LocalPrService {
         "The target branch moved. Refresh the target and resubmit.",
       );
     }
+    if (
+      input.expectedSourceCommit &&
+      input.expectedSourceCommit !== sourceCommit
+    )
+      throw new LocalPrError(
+        "SOURCE_CHANGED",
+        "The source branch moved. Refresh and select the changes again.",
+      );
     await verifyLocalPrCommit(root, input.headCommit);
     const base = await runLocalPrGit(root, [
       "merge-base",
@@ -1556,14 +1658,11 @@ export class LocalPrService {
       ctx.origin,
       {
         assertOwner: ctx.assertOwner,
+        ...(approval && !sameLocalPrApproval(record.approval, approval)
+          ? { approvedTargetCommit: approval.targetCommit }
+          : {}),
         changes:
-          operation === "approve"
-            ? sameLocalPrApproval(record.approval, input)
-              ? []
-              : ["approved"]
-            : record.approval
-              ? ["approval-revoked"]
-              : [],
+          operation === "revoke" && record.approval ? ["approval-revoked"] : [],
       },
     );
   }
