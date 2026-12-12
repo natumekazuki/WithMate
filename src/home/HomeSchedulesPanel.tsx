@@ -6,7 +6,10 @@ import { CommandRuns } from "../schedules/CommandRuns.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
 import { LoadError } from "../ui/load-error.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
-import { ButtonContent } from "../ui/button-content.js";
+import {
+  ScheduleActionButton,
+  ScheduleSelect,
+} from "../schedules/ScheduleControls.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
 import { renderHomePlusIcon } from "./home-icons.js";
 import {
@@ -262,11 +265,11 @@ export function HomeSchedulesPanel({
       className="home-schedules-panel"
       role="tabpanel"
       aria-label="Schedules"
-      aria-busy={pending}
+      aria-busy={!showCommands && pending}
     >
       <div className="home-schedules-toolbar">
         {api?.executeScheduledCommand ? (
-          <select
+          <ScheduleSelect
             className="home-schedules-filter-select"
             aria-label="Schedules View"
             value={showCommands ? "runs" : "schedules"}
@@ -274,7 +277,7 @@ export function HomeSchedulesPanel({
           >
             <option value="schedules">Schedules</option>
             <option value="runs">Command Runs</option>
-          </select>
+          </ScheduleSelect>
         ) : null}
         <ScheduleSessionPicker
           className="home-schedules-session-filter"
@@ -297,42 +300,25 @@ export function HomeSchedulesPanel({
           }}
         />
 
-        <select
-          className="home-schedules-filter-select"
-          aria-label="Filter By Status"
-          value={statusFilter}
-          disabled={showCommands}
-          onChange={(event) => {
-            setLiveAnnouncement("");
-            setStatusFilter(event.target.value as ScheduleStatusFilter);
-          }}
-        >
-          {SCHEDULE_STATUS_FILTER_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-
-        {selectedTarget ? (
-          <button
-            type="button"
-            className="drawer-toggle compact secondary home-schedules-all-sessions-button"
-            onClick={() => {
+        {!showCommands ? (
+          <ScheduleSelect
+            className="home-schedules-filter-select"
+            aria-label="Filter By Status"
+            value={statusFilter}
+            onChange={(event) => {
               setLiveAnnouncement("");
-              onChangeSelectedTarget(null);
+              setStatusFilter(event.target.value as ScheduleStatusFilter);
             }}
           >
-            All Sessions
-          </button>
+            {SCHEDULE_STATUS_FILTER_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </ScheduleSelect>
         ) : null}
 
-        <span
-          className="home-schedules-tz"
-          title={`Displayed in ${localTimeZoneName} · Stored and evaluated in UTC`}
-        >
-          {localTimeZoneName}
-        </span>
+        <span className="home-schedules-tz">{localTimeZoneName}</span>
 
         <button
           type="button"
@@ -370,7 +356,7 @@ export function HomeSchedulesPanel({
         </div>
       ) : null}
 
-      {openTargetError ? (
+      {!showCommands && openTargetError ? (
         <div className="home-schedules-feedback">
           <div className="schedule-inline-error" role="alert">
             <span>Could not open Session.</span>
@@ -584,15 +570,7 @@ export function HomeSchedulesPanel({
                       </div>
 
                       {schedule.latestRun && lastRunStatus ? (
-                        <button
-                          type="button"
-                          className="home-schedule-run-button"
-                          aria-label={`View Run Details: ${promptLead}`}
-                          title={`${formatLocalDateTime(schedule.latestRun.firedAt)} ${localTimeZoneName}`}
-                          onClick={() =>
-                            setDialogMode({ kind: "detail", schedule })
-                          }
-                        >
+                        <div className="home-schedule-last-run">
                           <span
                             className={`schedule-status-badge tone-${lastRunStatus.tone}`}
                           >
@@ -601,7 +579,7 @@ export function HomeSchedulesPanel({
                           <span className="home-schedule-run-time">
                             {formatLocalDateTime(schedule.latestRun.firedAt)}
                           </span>
-                        </button>
+                        </div>
                       ) : null}
                     </div>
                   </article>
@@ -616,15 +594,12 @@ export function HomeSchedulesPanel({
           ) : null}
           {nextOffset !== null ? (
             <div className="home-schedules-load-more">
-              <button
-                type="button"
-                className="drawer-toggle compact secondary"
-                disabled={loadingMore}
-                aria-busy={loadingMore || undefined}
+              <ScheduleActionButton
+                label="Load More Schedules"
+                icon="more"
+                busy={loadingMore}
                 onClick={loadMore}
-              >
-                <ButtonContent busy={loadingMore}>Load More</ButtonContent>
-              </button>
+              />
             </div>
           ) : null}
         </div>

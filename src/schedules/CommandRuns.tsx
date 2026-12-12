@@ -9,7 +9,11 @@ import { ErrorDetailsButton } from "../ui/error-details.js";
 import { LoadError } from "../ui/load-error.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { formatLocalDateTime } from "./schedule-time.js";
-import { formatCommandRunStatus } from "./schedule-projection.js";
+import {
+  formatCommandRunStatus,
+  schedulePromptSummary,
+} from "./schedule-projection.js";
+import { ScheduleActionButton } from "./ScheduleControls.js";
 
 /** 即時分と予約分を同じ順序で表示する。Session 絞り込みでも待機順位は全体のまま。 */
 export function CommandRuns({
@@ -27,9 +31,14 @@ export function CommandRuns({
   const [offset, setOffset] = useState(0);
   const [tick, setTick] = useState(0);
   const [loadError, setLoadError] = useState("");
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<{
+    id: string;
+    operation: "stop" | "cancel" | "reveal";
+  } | null>(null);
+  const [paging, setPaging] = useState<"back" | "next" | null>(null);
   const [actionError, setActionError] = useState<{
     id: string;
+    operation: "stop" | "cancel" | "reveal";
     message: string;
   } | null>(null);
   const targetKey = JSON.stringify(target);
@@ -61,6 +70,9 @@ export function CommandRuns({
               ? error.message
               : "Could not load command runs.",
           );
+      })
+      .finally(() => {
+        if (active) setPaging(null);
       });
     return () => {
       active = false;
@@ -78,7 +90,7 @@ export function CommandRuns({
     operation: "stop" | "cancel" | "reveal",
   ) => {
     if (busy) return;
-    setBusy(result.executionId);
+    setBusy({ id: result.executionId, operation });
     setActionError(null);
     try {
       const response = await api.executeScheduledCommand?.({
@@ -90,6 +102,7 @@ export function CommandRuns({
     } catch (error) {
       setActionError({
         id: result.executionId,
+        operation,
         message:
           error instanceof Error ? error.message : "The command action failed.",
       });
@@ -100,7 +113,7 @@ export function CommandRuns({
   };
 
   return (
-    <div className="home-schedules-results">
+    <div className="home-schedules-results" aria-busy={paging !== null}>
       {loadError ? (
         <LoadError message={loadError} onRetry={() => setTick((n) => n + 1)} />
       ) : null}
@@ -117,6 +130,12 @@ export function CommandRuns({
       >
         {page?.items.map(({ result, waitingPosition }) => {
           const state = formatCommandRunStatus(result);
+          const context = `${targetLabel(result.target)} · ${formatLocalDateTime(result.acceptedAt)}`;
+          const actionTarget = `${schedulePromptSummary(result.command)} · ${context}`;
+          const runningOrStopping =
+            result.state === "running" || result.state === "stopping";
+          const busyOperation =
+            busy?.id === result.executionId ? busy.operation : null;
           return (
             <article
               className="home-schedule-row"
@@ -130,10 +149,7 @@ export function CommandRuns({
                 >
                   {result.command}
                 </div>
-                <div className="home-schedule-meta">
-                  {targetLabel(result.target)} ·{" "}
-                  {formatLocalDateTime(result.acceptedAt)}
-                </div>
+                <div className="home-schedule-meta">{context}</div>
                 {result.error ? (
                   <ErrorDetailsButton
                     label="Command Error Details"
@@ -143,7 +159,13 @@ export function CommandRuns({
                 {actionError?.id === result.executionId ? (
                   <span className="schedule-inline-error" role="alert">
                     <ErrorDetailsButton
-                      label="Command Action Error Details"
+                      label={
+                        actionError.operation === "reveal"
+                          ? "Result Reveal Error Details"
+                          : actionError.operation === "stop"
+                            ? "Command Stop Error Details"
+                            : "Queued Command Cancel Error Details"
+                      }
                       message={actionError.message}
                     />
                   </span>
@@ -156,28 +178,29 @@ export function CommandRuns({
                     : state.label}
                 </span>
                 <div className="schedule-dialog-footer-right">
-                  <button
-                    type="button"
-                    className="drawer-toggle compact secondary"
+                  <ScheduleActionButton
+                    label={`Reveal Result in Folder: ${actionTarget}`}
+                    icon="folders"
                     disabled={busy !== null}
+                    busy={busyOperation === "reveal"}
                     onClick={() => void act(result, "reveal")}
-                  >
-                    Show Result
-                  </button>
-                  {result.state === "waiting" || result.state === "running" ? (
-                    <button
-                      type="button"
-                      className="drawer-toggle compact danger"
-                      disabled={busy !== null}
+                  />
+                  {result.state === "waiting" || runningOrStopping ? (
+                    <ScheduleActionButton
+                      label={`${result.state === "waiting" ? "Cancel Queued Command" : "Stop Command"}: ${actionTarget}`}
+                      icon={result.state === "waiting" ? "close" : "stop"}
+                      danger
+                      disabled={busy !== null || result.state === "stopping"}
+                      busy={
+                        busyOperation === "stop" || busyOperation === "cancel"
+                      }
                       onClick={() =>
                         void act(
                           result,
                           result.state === "waiting" ? "cancel" : "stop",
                         )
                       }
-                    >
-                      {result.state === "waiting" ? "Cancel" : "Stop"}
-                    </button>
+                    />
                   ) : null}
                 </div>
               </div>
@@ -185,24 +208,28 @@ export function CommandRuns({
           );
         })}
       </div>
-      {offset || page?.nextOffset != null ? (
+      {offset > 0 || page?.nextOffset != null ? (
         <div className="home-schedules-load-more">
-          <button
-            type="button"
-            className="drawer-toggle compact secondary"
-            disabled={!offset}
-            onClick={() => setOffset((value) => Math.max(0, value - 50))}
-          >
-            Previous
-          </button>
-          <button
-            type="button"
-            className="drawer-toggle compact secondary"
-            disabled={page?.nextOffset == null}
-            onClick={() => setOffset(page?.nextOffset ?? 0)}
-          >
-            Next
-          </button>
+          <ScheduleActionButton
+            label="Previous Command Runs"
+            icon="back"
+            disabled={!offset || paging !== null}
+            busy={paging === "back"}
+            onClick={() => {
+              setPaging("back");
+              setOffset((value) => Math.max(0, value - 50));
+            }}
+          />
+          <ScheduleActionButton
+            label="Next Command Runs"
+            icon="next"
+            disabled={page?.nextOffset == null || paging !== null}
+            busy={paging === "next"}
+            onClick={() => {
+              setPaging("next");
+              setOffset(page?.nextOffset ?? 0);
+            }}
+          />
         </div>
       ) : null}
     </div>

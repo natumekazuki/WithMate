@@ -15,7 +15,7 @@
 }
 
 .home-schedules-filter-select {
-  min-height: 34px;
+  min-height: 36px;
   max-width: 100%;
   padding: 5px 10px;
   border: 1px solid var(--line);
@@ -42,11 +42,6 @@
 .schedule-session-picker-popover :focus-visible {
   outline: 2px solid var(--character-main);
   outline-offset: 1px;
-}
-
-.home-schedules-all-sessions-button {
-  min-height: 34px;
-  font-size: 0.8rem;
 }
 
 .home-schedules-tz {
@@ -213,7 +208,7 @@
   color: #fcd34d;
 }
 
-.home-schedule-run-button {
+.home-schedule-last-run {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -223,14 +218,7 @@
   color: var(--muted);
   font: inherit;
   font-size: 0.74rem;
-  cursor: pointer;
   white-space: nowrap;
-}
-
-.home-schedule-run-button:hover {
-  color: var(--ink);
-  text-decoration: underline;
-  text-underline-offset: 2px;
 }
 
 .home-schedule-run-time {
@@ -239,8 +227,6 @@
 
 .home-schedule-session-link:focus-visible,
 .home-schedule-prompt-button:focus-visible,
-.home-schedule-run-button:focus-visible,
-.schedule-run-open-button:focus-visible,
 .schedule-trigger-toggle button:focus-visible {
   outline: 2px solid var(--character-main);
   outline-offset: 2px;
@@ -346,10 +332,69 @@
   white-space: nowrap;
 }
 
-.schedule-session-picker-chevron {
+.schedule-chevron {
   flex: 0 0 auto;
-  display: inline-flex;
   color: var(--muted);
+}
+
+.schedule-chevron[data-direction="left"] {
+  rotate: 90deg;
+}
+.schedule-chevron[data-direction="right"] {
+  rotate: -90deg;
+}
+
+.schedule-native-select {
+  position: relative;
+  display: inline-grid;
+  min-width: 0;
+}
+
+.schedule-native-select > select {
+  appearance: none;
+  padding-inline-end: 32px;
+}
+
+.schedule-native-select > .schedule-chevron {
+  position: absolute;
+  inset-inline-end: 10px;
+  inset-block-start: 50%;
+  translate: 0 -50%;
+  pointer-events: none;
+}
+
+.schedule-native-select > select:disabled + .schedule-chevron {
+  opacity: 0.5;
+}
+
+@media (forced-colors: active) {
+  .schedule-chevron {
+    color: ButtonText;
+  }
+  .schedule-native-select > select:disabled + .schedule-chevron,
+  .schedule-session-picker-trigger:disabled > .schedule-chevron {
+    color: GrayText;
+    opacity: 1;
+  }
+}
+
+.schedule-action-button.drawer-toggle {
+  display: inline-grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  padding: 0;
+  flex: 0 0 auto;
+}
+
+.schedule-action-button svg {
+  width: 17px;
+  height: 17px;
+}
+
+.schedule-action-button:focus-visible {
+  outline: 2px solid var(--character-main);
+  outline-offset: 1px;
 }
 
 .schedule-session-picker-popover {
@@ -452,6 +497,7 @@
 
 .schedule-dialog-head-copy {
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .schedule-dialog-title-row {
@@ -651,29 +697,6 @@
   color: #fcd34d;
 }
 
-.schedule-run-open-button {
-  flex: 0 0 auto;
-  padding: 2px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--session-unread-result-ink);
-  font: inherit;
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.schedule-run-open-button:hover:not(:disabled) {
-  background: rgba(111, 140, 255, 0.14);
-}
-
-.schedule-run-open-button:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
 .schedule-run-more {
   display: flex;
   justify-content: flex-start;
@@ -756,6 +779,10 @@
   min-height: 1.2em;
 }
 
+.schedule-next-preview:empty {
+  display: none;
+}
+
 .schedule-window-block {
   display: flex;
   flex-direction: column;
@@ -778,11 +805,6 @@
 .schedule-datetime-row input[type="datetime-local"] {
   flex: 1 1 auto;
   min-width: 0;
-}
-
-.schedule-datetime-clear {
-  flex: 0 0 auto;
-  min-height: 36px;
 }
 
 .schedule-preview-error {
