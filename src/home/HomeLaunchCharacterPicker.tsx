@@ -23,7 +23,7 @@ type CharacterPickerItem =
   | { kind: "random"; key: "random" }
   | { kind: "character"; key: string; character: CharacterCatalogEntry };
 
-/** ポップオーバーの描画位置・幅・最大高さと継承テーマ。 */
+/** ポップオーバーの描画位置・幅・最大高さ。 */
 type PopoverStyleState = CSSProperties;
 
 /** Home の New Session で使う Character 選択 UI の引数。 */
@@ -128,6 +128,7 @@ export function HomeLaunchCharacterPicker({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const composingRef = useRef(false);
   const [open, setOpen] = useState(false);
@@ -230,28 +231,8 @@ export function HomeLaunchCharacterPicker({
     const placeAbove = spaceBelow < 240 && spaceAbove > spaceBelow;
     const availableHeight = placeAbove ? spaceAbove : spaceBelow;
     const maxHeight = Math.min(340, Math.max(120, availableHeight));
-    const computed = view.getComputedStyle(trigger);
-    const inheritedTheme = Object.fromEntries(
-      [
-        "--ink",
-        "--muted",
-        "--surface-strong",
-        "--surface-deep",
-        "--line",
-        "--character-main",
-        "--character-main-soft",
-        "--shadow",
-        "--session-unread-result-ink",
-        "--scrollbar-track",
-        "--scrollbar-thumb",
-        "--scrollbar-thumb-hover",
-      ]
-        .map((property) => [property, computed.getPropertyValue(property)])
-        .filter(([, value]) => Boolean(value)),
-    );
 
     setPopoverStyle({
-      ...inheritedTheme,
       left: `${left}px`,
       width: `${width}px`,
       maxHeight: `${maxHeight}px`,
@@ -301,8 +282,19 @@ export function HomeLaunchCharacterPicker({
       }
       closePopover(false);
     };
-    /** リサイズやスクロールに合わせて位置と収まりを更新する。 */
-    const handleReposition = () => updatePosition();
+    /** ウィンドウのリサイズや外側コンテナのスクロールに合わせて位置を更新する。 */
+    const handleReposition = (event: Event) => {
+      const nodeCtor = view?.Node;
+      if (
+        event.type === "scroll" &&
+        nodeCtor &&
+        event.target instanceof nodeCtor &&
+        popoverRef.current?.contains(event.target)
+      ) {
+        return;
+      }
+      updatePosition();
+    };
     doc.addEventListener("pointerdown", handlePointerDown, true);
     view?.addEventListener("resize", handleReposition);
     view?.addEventListener("scroll", handleReposition, true);
@@ -537,6 +529,9 @@ export function HomeLaunchCharacterPicker({
                         onChange={(event) => {
                           setQuery(event.target.value);
                           setActiveIndex(0);
+                          if (listRef.current) {
+                            listRef.current.scrollTop = 0;
+                          }
                         }}
                       />
                       {query ? (
@@ -548,6 +543,9 @@ export function HomeLaunchCharacterPicker({
                           onClick={() => {
                             setQuery("");
                             setActiveIndex(0);
+                            if (listRef.current) {
+                              listRef.current.scrollTop = 0;
+                            }
                             searchRef.current?.focus();
                           }}
                         >
@@ -557,6 +555,7 @@ export function HomeLaunchCharacterPicker({
                     </div>
                     <div
                       id={listboxId}
+                      ref={listRef}
                       className="home-launch-character-popover-list"
                       role="listbox"
                       aria-label="Character"

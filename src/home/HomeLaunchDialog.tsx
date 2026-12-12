@@ -126,10 +126,6 @@ export function HomeLaunchDialog({
     orchestrationAllowed || !selectedLaunchProviderId
       ? "Overall Coordinator"
       : "Overall Coordinator (Orchestration Off)";
-  const coordinatorDisabledReason =
-    !orchestrationAllowed && selectedLaunchProviderId
-      ? "Orchestration is turned off for the selected provider."
-      : undefined;
   const standaloneTabIndex =
     !launchStarting && (sessionRole === "standalone" || coordinatorDisabled)
       ? 0
@@ -281,7 +277,6 @@ export function HomeLaunchDialog({
               aria-checked={sessionRole === "overall-coordinator"}
               tabIndex={coordinatorTabIndex}
               disabled={coordinatorDisabled}
-              title={coordinatorDisabledReason}
               onClick={() => onSelectRole("overall-coordinator")}
             >
               {coordinatorLabel}

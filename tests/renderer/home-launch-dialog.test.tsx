@@ -226,6 +226,7 @@ test("New Sessionは5項目順・Role 2択・Character検索popoverとEscape分�
       coordinatorBtn.textContent?.trim(),
       "Overall Coordinator (Orchestration Off)",
     );
+    assert.equal(coordinatorBtn.hasAttribute("title"), false);
     assert.equal(standaloneBtn.tabIndex, 0);
 
     // 3. Character トリガーと検索付き Popover
@@ -261,11 +262,36 @@ test("New Sessionは5項目順・Role 2択・Character検索popoverとEscape分�
     assert.equal(closeCount, 0);
     assert.equal(dom.window.document.activeElement, trigger);
 
-    // 再度開いて検索絞り込み → Enter で指名選択
+    // 再度開いてリストをスクロールした後に検索絞り込み・クリアしても先頭へ戻る
     await act(async () => trigger.click());
     const search2 = dom.window.document.querySelector<HTMLInputElement>(
       '[aria-label="Search Characters"]',
     )!;
+    const popoverList = dom.window.document.querySelector<HTMLElement>(
+      '.home-launch-character-popover [role="listbox"]',
+    )!;
+    popoverList.scrollTop = 120;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        dom.window.HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(search2, "a");
+      search2.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    assert.equal(popoverList.scrollTop, 0);
+
+    // 既に activeIndex === 0 のまま再度スクロールし、クリアで先頭へ戻る
+    popoverList.scrollTop = 90;
+    const clearBtn = dom.window.document.querySelector<HTMLButtonElement>(
+      '[aria-label="Clear Character Search"]',
+    )!;
+    assert.ok(clearBtn);
+    await act(async () => clearBtn.click());
+    assert.equal(search2.value, "");
+    assert.equal(popoverList.scrollTop, 0);
+
+    // 再度スクロールしてから haruka で絞り込み → Enter で指名選択
+    popoverList.scrollTop = 100;
     await act(async () => {
       Object.getOwnPropertyDescriptor(
         dom.window.HTMLInputElement.prototype,
@@ -273,6 +299,7 @@ test("New Sessionは5項目順・Role 2択・Character検索popoverとEscape分�
       )!.set!.call(search2, "haruka");
       search2.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     });
+    assert.equal(popoverList.scrollTop, 0);
     const filteredOptions = Array.from(
       dom.window.document.querySelectorAll<HTMLButtonElement>(
         '.home-launch-character-popover [role="option"]',
