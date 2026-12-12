@@ -190,7 +190,10 @@ import {
   queuedTurnEditOwner,
   useQueuedTurnEdit,
 } from "../chat/conversation/use-queued-turn-edit.js";
-import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
+import {
+  isPreStartTurnFailure,
+  type SessionTurnQueueReceipt,
+} from "../../src-shared/session/session-turn-queue.js";
 import { PreviewWheelZoomStepContext } from "../settings/preview-zoom-settings-context.js";
 import {
   resolveOpenPathFeedback,
@@ -857,6 +860,9 @@ export default function AgentSessionWindowApp() {
       >
     >
   >({});
+  const [recoveryReceipts, setRecoveryReceipts] = useState<
+    Partial<Record<"main" | "auxiliary", readonly SessionTurnQueueReceipt[]>>
+  >({});
   const observeTurnReceipts = useCallback(
     (
       receipts: readonly SessionTurnQueueReceipt[],
@@ -866,8 +872,13 @@ export default function AgentSessionWindowApp() {
         kind: "main" | "auxiliary";
       },
     ) => {
-      mainSessionRuntime.observeTurnReceipts(receipts);
-      for (const item of receipts) queueEditor.completeRetry(item);
+      for (const receipt of mainSessionRuntime.observeTurnReceipts(receipts))
+        queueEditor.completeRetry(receipt);
+      setRecoveryReceipts((current) =>
+        current[owner.kind] === receipts
+          ? current
+          : { ...current, [owner.kind]: receipts },
+      );
       const receipt = receipts.find(
         (item) =>
           item.sessionId === owner.sessionId &&
@@ -1306,7 +1317,7 @@ export default function AgentSessionWindowApp() {
   const retryState = useMemo(() => {
     if (
       !retrySource ||
-      retrySource.kind !== "canceled" ||
+      retrySource.kind === "failed" ||
       !shouldShowRetryActions({
         hasLastUserMessage: true,
         isReadOnly: isSelectedSessionReadOnly,
@@ -1314,11 +1325,36 @@ export default function AgentSessionWindowApp() {
       })
     )
       return null;
+    const receipts =
+      recoveryReceipts[activeAuxiliarySession ? "auxiliary" : "main"];
+    // 行で回復できる入力や受付不明の履歴は、旧 Dock から別の要求として送らない。
+    if (
+      receipts?.some(
+        (receipt) =>
+          receipt.sessionId === recoverySession?.id &&
+          receipt.incarnationId === recoveryIncarnation &&
+          !receipt.inputTurnId &&
+          (receipt.state === "failed" || receipt.state === "interrupted") &&
+          (receipt.userMessageSeq === retrySource.userMessageSeq ||
+            (isPreStartTurnFailure(receipt) &&
+              (receipt.displayBeforeMessageSeq == null ||
+                receipt.displayBeforeMessageSeq > retrySource.userMessageSeq))),
+      )
+    )
+      return null;
     return {
       kind: retrySource.kind,
       lastRequestText: retrySource.lastRequestText,
     };
-  }, [retrySource, isSelectedSessionReadOnly, visibleSessionRunState]);
+  }, [
+    retrySource,
+    recoveryReceipts,
+    activeAuxiliarySession,
+    recoverySession?.id,
+    recoveryIncarnation,
+    isSelectedSessionReadOnly,
+    visibleSessionRunState,
+  ]);
   const retryRequestKey = retryState
     ? `${recoverySession?.id}:${recoveryIncarnation}:${retrySource?.userMessageSeq}`
     : "";
@@ -1879,7 +1915,7 @@ export default function AgentSessionWindowApp() {
   const replyRevision = useRef(0);
   const auxiliaryReply = replyDraft?.owner === replyOwner ? replyDraft : null;
   const selectedReply = activeQueuedTurnEdit
-    ? null
+    ? retryEdit && composerState.reply
     : normalComposerOwner.kind === "main"
       ? mainReply
       : auxiliaryReply;
@@ -1898,26 +1934,27 @@ export default function AgentSessionWindowApp() {
       loadedSession.sessionKind !== "default" ||
       isSelectedSessionReadOnly ||
       composerRegistry.isFrozen ||
-      activeQueuedTurnEdit ||
+      (activeQueuedTurnEdit &&
+        (!retryEdit || activeQueuedTurnEdit.phase !== "editing")) ||
       isAuxiliaryTargetUnavailable
     )
       return;
-    if (normalComposerOwner.kind === "main") {
-      if (composerRegistry.get(normalComposerOwner).reply?.key === key) {
-        composerRegistry.setReply(normalComposerOwner, undefined);
+    if (retryEdit || normalComposerOwner.kind === "main") {
+      if (composerRegistry.get(composerOwner).reply?.key === key) {
+        composerRegistry.setReply(composerOwner, undefined);
         return;
       }
       const pending = { key };
-      composerRegistry.setReply(normalComposerOwner, pending);
+      composerRegistry.setReply(composerOwner, pending);
       void readReplyQuote(loadedSession.id, reference).then(
         (reply) => {
-          composerRegistry.resolveReply(normalComposerOwner, pending, {
+          composerRegistry.resolveReply(composerOwner, pending, {
             key,
             reference: reply.reference,
           });
         },
         (error: unknown) => {
-          composerRegistry.resolveReply(normalComposerOwner, pending, {
+          composerRegistry.resolveReply(composerOwner, pending, {
             key,
             error: resolveSessionRunErrorMessage(
               error,
@@ -3457,12 +3494,13 @@ export default function AgentSessionWindowApp() {
     setIsAgentPickerOpen(false);
   };
   const composerIncarnationId = getSessionIncarnationId(renderedSession);
+  const retryEditRequestId = retryEdit?.submission?.requestId;
   const resendRejection =
-    !activeQueuedTurnEdit || retryEdit?.requestId
+    !activeQueuedTurnEdit || retryEditRequestId
       ? mainSessionRuntime.resendRecoveryError(
           renderedSession.id,
           composerIncarnationId,
-          retryEdit?.requestId,
+          retryEditRequestId,
         )
       : "";
   const chatComposerFeature = composerFeature.buildSurface({
@@ -3704,6 +3742,16 @@ export default function AgentSessionWindowApp() {
       canceling: activeQueuedTurnEdit.phase === "canceling",
       unavailable: activeQueuedTurnEdit.phase === "unavailable",
       retry: !!retryEdit,
+      reply:
+        retryEdit && selectedReply && selectedSession
+          ? {
+              ownerSessionId: selectedSession.id,
+              reference: selectedReply.reference,
+              /** 通常の返信先は残し、この編集の引用だけを外す。 */
+              onClear: () =>
+                composerRegistry.setReply(composerOwner, undefined),
+            }
+          : undefined,
       /** 予約編集の確定を、現在の予約を更新する経路に渡す。 */
       onSubmit: () => void handleSend(),
       /** 予約編集を終了し、まだ同じ入力先であれば下書きの入力欄へフォーカスを戻す。 */
@@ -3919,7 +3967,8 @@ export default function AgentSessionWindowApp() {
         withmateApi?.readSessionExecution &&
         !managedChild &&
         selectedSession.sessionKind === "default" &&
-        !activeQueuedTurnEdit &&
+        (!activeQueuedTurnEdit ||
+          (retryEdit && activeQueuedTurnEdit.phase === "editing")) &&
         !isSelectedSessionReadOnly
           ? selectReply
           : undefined,

@@ -201,7 +201,11 @@ export function composeProviderInput(
         "Original input changed before dispatch: " +
           value(source.changedSinceAcceptance),
       );
-      if (provenance.originalChanged === true)
+      if (
+        provenance.originalChanged === true ||
+        source.userEdited ||
+        source.changedSinceAcceptance
+      )
         lines.push(
           "Starting input edited by: GUI user (" + LOCAL_USER_ID + ")",
         );
@@ -223,7 +227,10 @@ export function composeProviderInput(
     sections.push("# Reply To\n\n" + fields({ ...identity, ...reference }));
   }
   const heading =
-    provenance?.retrySource && provenance.originalChanged === false
+    provenance?.retrySource &&
+    !provenance.retrySource.userEdited &&
+    !provenance.retrySource.changedSinceAcceptance &&
+    provenance.originalChanged === false
       ? provenance.retrySource.origin.kind === "session"
         ? "Retried Session Input"
         : provenance.retrySource.origin.kind === "schedule"

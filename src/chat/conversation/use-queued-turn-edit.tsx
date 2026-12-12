@@ -15,6 +15,7 @@ import { captureRetryExecutionOptions } from "../../../src-shared/session/sessio
 import type { SessionTarget } from "../../../src-shared/session/session-target.js";
 import { createSessionTurnClientRequestId } from "../runtime/session-submit-coordinator.js";
 import { TurnAcceptanceUnknownError } from "../runtime/session-turn-acceptance.js";
+import { replySelectionKey } from "./reply-quote.js";
 import {
   ComposerControllerRegistry,
   type ComposerOwner,
@@ -32,7 +33,11 @@ export type QueuedTurnEdit = {
   retry?: {
     target: SessionTarget;
     executionOptions: ReturnType<typeof captureRetryExecutionOptions>;
-    requestId?: string;
+    submission?: {
+      requestId: string;
+      draftRevision: number;
+      executionOptions: ReturnType<typeof captureRetryExecutionOptions>;
+    };
   };
 };
 /** 通常の下書きと混ざらないよう、予約編集専用の Composer 所有者を作る。 */
@@ -97,6 +102,12 @@ export function useQueuedTurnEdit(
         mainFrameId,
       };
       if (retryTarget) {
+        const reference = input.request.replyTo;
+        if (reference)
+          registry.setReply(owner, {
+            key: replySelectionKey(reference),
+            reference,
+          });
         put(receipt.sessionId, {
           ...pending,
           phase: "editing",
@@ -145,17 +156,32 @@ export function useQueuedTurnEdit(
   );
   const completeRetry = useCallback(
     (receipt: SessionTurnQueueReceipt) => {
-      const retry = current.current[receipt.sessionId]?.retry;
+      const edit = current.current[receipt.sessionId];
+      const retry = edit?.retry;
       if (
-        retry?.requestId === receipt.requestId &&
-        retry.target.incarnationId === receipt.incarnationId
-      ) {
+        !edit ||
+        !retry?.submission ||
+        retry.submission.requestId !== receipt.requestId ||
+        retry.target.incarnationId !== receipt.incarnationId
+      )
+        return false;
+      const { draftRevision, executionOptions } = retry.submission;
+      // 不明だった要求だけを確定し、その後に変更された編集は次の操作まで残す。
+      if (
+        registry.get(queuedTurnEditOwner(receipt.sessionId)).revision ===
+          draftRevision &&
+        retry.executionOptions === executionOptions
+      )
         endEdit(receipt.sessionId);
-        return true;
-      }
-      return false;
+      else
+        put(receipt.sessionId, {
+          ...edit,
+          phase: "editing",
+          retry: { ...retry, submission: undefined },
+        });
+      return true;
     },
-    [endEdit],
+    [endEdit, put, registry],
   );
   const finish = useCallback(
     async (
@@ -175,8 +201,11 @@ export function useQueuedTurnEdit(
       )
         return;
       const owner = queuedTurnEditOwner(sessionId);
-      const text = registry.get(owner).draft;
-      if (submit && (!text.trim() || registry.get(owner).preview.errors.length))
+      const { draft: text, preview, revision, reply } = registry.get(owner);
+      if (
+        submit &&
+        (!text.trim() || preview.errors.length || (reply && !reply.reference))
+      )
         return;
       if (edit.retry) {
         if (!submit) {
@@ -189,7 +218,14 @@ export function useQueuedTurnEdit(
           ...edit,
           phase: "saving",
           error: "",
-          retry: { ...edit.retry, requestId },
+          retry: {
+            ...edit.retry,
+            submission: {
+              requestId,
+              draftRevision: revision,
+              executionOptions: edit.retry.executionOptions,
+            },
+          },
         };
         put(sessionId, pending);
         try {
@@ -201,6 +237,7 @@ export function useQueuedTurnEdit(
             edit: {
               userMessage: text,
               executionOptions: edit.retry.executionOptions,
+              replyTo: reply?.reference ?? null,
             },
           });
           return completeRetry(accepted);

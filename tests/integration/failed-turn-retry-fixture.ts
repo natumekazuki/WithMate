@@ -121,6 +121,25 @@ export async function installFailedTurnRetryFixture(
         }
       : null;
   api.readSessionExecution = async (_owner, operation, request) => {
+    if (operation === "get_message") {
+      const { target, seq } = request as {
+        target: { sessionId: string };
+        seq: number;
+      };
+      const session = target.sessionId === main.id ? main : aux;
+      const message = session.messages[seq];
+      return (
+        message
+          ? {
+              ok: true,
+              seq,
+              role: message.role,
+              text: message.text,
+              nextOffset: null,
+            }
+          : { ok: false, message: "The original reply target is unavailable." }
+      ) as never;
+    }
     if (operation === "read_conversation_threads")
       return {
         ok: true,
@@ -193,6 +212,7 @@ export async function installFailedTurnRetryFixture(
             ? { customAgentName: options.retiredMainAgent }
             : {}),
         },
+        replyTo: { target: targets[id]!, seq: 3 },
       },
       attachments: [],
       origin: origin(id),
@@ -261,6 +281,7 @@ export async function installFailedTurnRetryFixture(
           ...captureSessionExecutionOptions(id === main.id ? main : aux),
           ...request.edit?.executionOptions,
         },
+        ...(request.edit?.replyTo ? { replyTo: request.edit.replyTo } : {}),
       },
       attachments: [],
       origin: origin(id),

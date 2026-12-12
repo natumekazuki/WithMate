@@ -27,6 +27,8 @@ import { ComposerAttachmentMenu } from "../../chat/composer-attachment-menu.js";
 import { AdditionalDirectoryPathControl } from "./additional-directory-path-control.js";
 import type { WorkspaceDirectoryValidationResult } from "../../../src-shared/window/workspace-directory-validation.js";
 import { ComposerIcon } from "./composer-icon.js";
+import { ReplyQuote } from "../conversation/reply-quote.js";
+import type { SessionReply } from "../../../src-shared/session/session-reply.js";
 import { ComposerErrorDetails } from "./composer-error-details.js";
 import { ComposerSettingSelect } from "./composer-setting-select.js";
 import { ModelPicker } from "./model-picker.js";
@@ -87,6 +89,12 @@ export type SessionComposerExpandedProps = {
     canceling: boolean;
     unavailable: boolean;
     retry?: boolean;
+    reply?: {
+      ownerSessionId: string;
+      reference?: SessionReply;
+      /** 再送の返信先だけを外す。 */
+      onClear(): void;
+    };
     /** 待機中メッセージの編集を確定する。 */
     onSubmit(): void;
     /** 待機中メッセージの編集を取り消す。 */
@@ -768,6 +776,28 @@ export function SessionComposerExpanded({
         <div
           className={`composer-box${isComposerBlockedFeedbackActive ? " blocked-feedback-active" : ""}`}
         >
+          {queuedTurnEdit?.reply ? (
+            <div className="composer-reply-target">
+              {queuedTurnEdit.reply.reference ? (
+                <ReplyQuote
+                  ownerSessionId={queuedTurnEdit.reply.ownerSessionId}
+                  reference={queuedTurnEdit.reply.reference}
+                />
+              ) : (
+                <span role="status">{replyUnavailableReason}</span>
+              )}
+              <button
+                aria-label="Clear reply target"
+                title="Clear reply target"
+                className="drawer-toggle compact secondary composer-icon-button"
+                type="button"
+                disabled={isComposerDisabled || composerFrozen}
+                onClick={queuedTurnEdit.reply.onClear}
+              >
+                <ComposerIcon name="close" />
+              </button>
+            </div>
+          ) : null}
           <textarea
             ref={composerTextareaRef}
             aria-label="Message"

@@ -1852,7 +1852,7 @@ it("queue runtimeはGUI再実行と元Session来歴をProviderへ渡す", async 
     receiptId: "old-receipt",
     turnId: "41",
     origin,
-    changedSinceAcceptance: true,
+    changedSinceAcceptance: false,
   };
   receipt.accepted = structuredClone(receipt.dispatched);
   const runtime = createProgressRuntime(

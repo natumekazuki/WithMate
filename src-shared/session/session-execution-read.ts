@@ -279,6 +279,7 @@ const description = z.object({
       turnId: nullableId,
       origin,
       changedSinceAcceptance: z.boolean(),
+      userEdited: z.literal(true).optional(),
     })
     .nullable()
     .optional(),

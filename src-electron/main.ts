@@ -5437,7 +5437,7 @@ async function readOrchestrationProvider(
 
 /** 実行時のストアで、GUI を含む受付の保存済み来歴から実際の送信元を解決する。 */
 async function readQueuedOrchestrationSource(
-  receipt: SessionTurnQueueReceipt,
+  recipient: SessionTurnQueueOwner,
   input: SessionTurnQueueCapturedInput,
 ) {
   const owner = requireActivePersistentStoreOwnerForFactory(
@@ -5455,7 +5455,7 @@ async function readQueuedOrchestrationSource(
       return "record" in result ? result.record : null;
     },
     /** 再試行元は同じ宛先・世代の受付に限る。 */
-    readRetryReceipt: (id) => stores.queue.getReceiptById(receipt, id),
+    readRetryReceipt: (id) => stores.queue.getReceiptById(recipient, id),
   });
   assertPersistentStoreOwnerIsActive(owner, "Orchestration source");
   return source;
@@ -5883,6 +5883,17 @@ function requireMainSessionTurnQueueFacade(): MainSessionTurnQueueFacade {
         assertPersistentStoreOwnerIsActive(owner, "Failed Turn retry");
         if (!result.ok) return result;
         return executionOperationResultSchemas.get_execution.parse(result);
+      },
+      /** 送信元の現在値が失効した場合は、受付前にも拒否する。 */
+      validateRetrySource: async (recipient, input, session) => {
+        const source = await readQueuedOrchestrationSource(recipient, input);
+        if (source.kind === "agent")
+          assertProviderOrchestrationAllowed(
+            await owner.appSettingsStorage.getSettings(),
+            source.provider,
+            session.provider,
+            ...(source.batchProviders ?? []),
+          );
       },
       /** 再試行で元の添付参照を使えることを、現在の管理済みプロバイダー設定で検証する。 */
       validateRetryAttachments: async (session, attachments) => {

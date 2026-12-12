@@ -111,12 +111,11 @@ export function useMainSessionRuntime({
   );
   const observeTurnReceipts = useCallback(
     (receipts: readonly SessionTurnQueueReceipt[]) => {
-      let recovered = false;
-      for (const receipt of receipts) {
-        if (acceptanceRef.current.observeReceipt(receipt, composerRegistry))
-          recovered = true;
-      }
-      if (recovered) submitStateChanged();
+      const recovered = receipts.filter((receipt) =>
+        acceptanceRef.current.observeReceipt(receipt, composerRegistry),
+      );
+      if (recovered.length) submitStateChanged();
+      return recovered;
     },
     [composerRegistry, submitStateChanged],
   );

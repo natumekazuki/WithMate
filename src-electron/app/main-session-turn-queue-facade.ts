@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  sameSessionReply,
   sessionReplySchema,
   type SessionReply,
 } from "../../src-shared/session/session-reply.js";
@@ -94,6 +95,12 @@ export type MainSessionTurnQueueFacadeDeps = {
   ): Promise<void>;
   /** 保存済みのカスタムエージェントが同じ作業先で使えることを確認する。 */
   validateRetryCustomAgent?(session: Session, name: string): Promise<void>;
+  /** 受付を増やす前に、実行時と同じ来歴と有効な送信元を照合する。 */
+  validateRetrySource?(
+    owner: SessionTurnQueueOwner,
+    input: SessionTurnQueueCapturedInput,
+    session: Session,
+  ): Promise<void>;
   store: SessionTurnQueueStore;
   service: SessionTurnQueueService;
   /** 実行枠がまだ解放されていない送信元 Turn の ID を返す。 */
@@ -208,6 +215,10 @@ export class MainSessionTurnQueueFacade {
                   previous.accepted.request.executionOptions,
                 ),
                 input.edit.executionOptions,
+              ) ||
+              !sameSessionReply(
+                previous.accepted.request.replyTo,
+                input.edit.replyTo,
               )))
         ) {
           throw new SessionTurnQueuePreflightRejectedError(
@@ -323,7 +334,11 @@ export class MainSessionTurnQueueFacade {
             executionOptions.customAgentName,
           );
         }
-        const replyTo = fixed.request.replyTo;
+        const replyTo = input.edit
+          ? input.edit.replyTo === null
+            ? undefined
+            : sessionReplySchema.parse(input.edit.replyTo)
+          : fixed.request.replyTo;
         if (replyTo) await this.deps.assertSavedReplyTo?.(replyTo);
         const request: SessionTurnQueueCapturedInput["request"] = {
           clientRequestId: requestId,
@@ -365,8 +380,11 @@ export class MainSessionTurnQueueFacade {
           },
           { text: fixed.request.userMessage, attachments: fixed.attachments },
         );
-        // 同じ入力での再試行では指示の出所を維持し、変更して再試行した確定入力は GUI での編集として扱う。
-        const fixedInputOrigin = sourceChanged ? origin : instructionOrigin;
+        const userEdited =
+          editedText ||
+          sourceChanged ||
+          fixed.retrySource?.userEdited ||
+          fixed.retrySource?.changedSinceAcceptance;
         captured = {
           ...prepared,
           attachments: editedText
@@ -381,10 +399,12 @@ export class MainSessionTurnQueueFacade {
           retrySource: {
             receiptId: source.id,
             turnId: input.turnId,
-            origin: structuredClone(fixedInputOrigin),
-            changedSinceAcceptance: sourceChanged || editedText,
+            origin: structuredClone(instructionOrigin),
+            changedSinceAcceptance: sourceChanged,
+            ...(userEdited ? { userEdited: true as const } : {}),
           },
         };
+        await this.deps.validateRetrySource?.(owner, captured, current);
         await assertActorCurrent?.();
       } catch (error) {
         throw new SessionTurnQueuePreflightRejectedError(

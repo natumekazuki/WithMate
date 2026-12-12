@@ -128,6 +128,11 @@ test(
       await changeDraft("Keep Main draft");
       await click(edit("Main"));
       assert.equal(composer().value, "A: Saved failed instruction");
+      assert.equal(
+        container.querySelector(".composer-reply-target blockquote")
+          ?.textContent,
+        "Older partial response",
+      );
       await click(button("Cancel Edit"));
       assert.equal(composer().value, "Keep Main draft");
       const mainResend = resend("Main");
@@ -176,6 +181,12 @@ test(
       assert.equal(resend("Auxiliary").disabled, false);
       await click(edit("Auxiliary"));
       assert.equal(composer().value, "A: Auxiliary input stopped before start");
+      assert.equal(
+        container.querySelector(".composer-reply-target blockquote")
+          ?.textContent,
+        "Older partial response",
+      );
+      await click(button("Clear reply target"));
       await changeDraft("Edited Auxiliary input");
       await click(button("Resend"));
       assert.equal(displayedB("Auxiliary"), auxB);
@@ -191,6 +202,7 @@ test(
         [f.aux.id, f.targets[f.aux.id], `${f.aux.id}:A`, null],
       );
       assert.equal(aux.request.edit?.userMessage, "Edited Auxiliary input");
+      assert.equal(aux.request.edit?.replyTo, null);
       assert.equal(aux.request.edit?.executionOptions.model, f.aux.model);
       assert.deepEqual(f.receiptLookups, [
         { id: f.aux.id, requestId: aux.request.clientRequestId },
@@ -199,9 +211,36 @@ test(
         ...container.querySelectorAll<HTMLButtonElement>("button"),
       ].find((button) => button.textContent?.trim() === "Retry Original Turn");
       assert.ok(retryOriginal);
+      await changeDraft("Auxiliary follow-up not sent yet");
+      const newReply = [
+        ...pane("Auxiliary").querySelectorAll<HTMLButtonElement>(
+          'button[aria-label="Reply to message"]',
+        ),
+      ].find((control) =>
+        control
+          .closest(".message-row")
+          ?.textContent?.includes("A: Partial response"),
+      );
+      assert.ok(newReply);
+      await click(newReply);
       await click(retryOriginal);
       assert.deepEqual(f.requests.slice(1), [aux, aux]);
-      assert.equal(resend("Auxiliary").disabled, false);
+      assert.equal(button("Check Receipt"), undefined);
+      assert.equal(composer().value, "Auxiliary follow-up not sent yet");
+      await click(button("Resend"));
+      const followUp = f.requests.at(-1)!;
+      assert.notEqual(
+        followUp.request.clientRequestId,
+        aux.request.clientRequestId,
+      );
+      assert.equal(
+        followUp.request.edit?.userMessage,
+        "Auxiliary follow-up not sent yet",
+      );
+      assert.deepEqual(followUp.request.edit?.replyTo, {
+        target: f.targets[f.aux.id],
+        seq: 1,
+      });
       assert.equal(composer().value, "Keep Auxiliary draft");
       assert.equal(displayedB("Auxiliary"), auxB);
       assert.deepEqual(f.unexpected, []);

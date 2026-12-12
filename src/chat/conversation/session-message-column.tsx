@@ -84,7 +84,7 @@ import {
   sentInstructionKey,
 } from "./use-sent-deliveries.js";
 import { SentDeliveryRow } from "./sent-delivery-row.js";
-import { ReplyQuote } from "./reply-quote.js";
+import { ReplyQuote, replySelectionKey } from "./reply-quote.js";
 import type { SessionReply } from "../../../src-shared/session/session-reply.js";
 import { conversationPeerKey } from "../../../src-shared/session/conversation-threads.js";
 import type { ConversationThread } from "../../../src-shared/session/conversation-threads.js";
@@ -2959,11 +2959,7 @@ export function SessionMessageColumn({
                     ? { target: inputReadContext.target, seq: savedSeq }
                     : undefined;
                 const replyKey = replyTarget
-                  ? JSON.stringify([
-                      "message",
-                      conversationPeerKey(replyTarget.target),
-                      replyTarget.seq,
-                    ])
+                  ? replySelectionKey(replyTarget)
                   : undefined;
                 const replySelected =
                   replyKey !== undefined && selectedReplyKey === replyKey;
@@ -3165,7 +3161,9 @@ export function SessionMessageColumn({
                                   className={`message-text-wrapper${hasMessageActions ? " has-message-collapse-control" : ""}`}
                                 >
                                   {hasMessageActions ? (
-                                    <div className="message-collapse-control">
+                                    <div
+                                      className={`message-collapse-control${canRetryFailedTurn && failedReceipt && inputReadContext ? " failed-turn-actions" : ""}`}
+                                    >
                                       {canRetryFailedTurn &&
                                       inputReadContext &&
                                       failedReceipt ? (

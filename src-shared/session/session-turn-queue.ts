@@ -3,6 +3,7 @@ import type {
   RunSessionTurnRequest,
 } from "./runtime-state.js";
 import type { Session } from "./session-state.js";
+import type { SessionReply } from "./session-reply.js";
 import type { captureRetryExecutionOptions } from "./session-execution-options.js";
 import {
   LOCAL_USER_ID,
@@ -27,6 +28,7 @@ export type RetryFailedSessionTurnRequest = {
   edit?: {
     userMessage: string;
     executionOptions: ReturnType<typeof captureRetryExecutionOptions>;
+    replyTo: SessionReply | null;
   };
 };
 /** 入力をすぐ配送候補にするか、送信元ターンの終了後まで保留するかを指定する。 */
@@ -135,6 +137,8 @@ export type SessionTurnQueueCapturedInput = {
     turnId: string | null;
     origin: SessionTurnQueueOrigin;
     changedSinceAcceptance: boolean;
+    /** 再送後も元送信者は履歴に残し、GUIが編集した本文を元の指示に戻さない。 */
+    userEdited?: true;
   };
 };
 
@@ -163,6 +167,7 @@ export function projectRetryInputAuthor(
 ) {
   return origin?.kind === "gui" &&
     source?.changedSinceAcceptance === false &&
+    !source.userEdited &&
     unchanged === true &&
     source.origin.targetSessionId === origin.targetSessionId &&
     source.origin.targetIncarnationId === origin.targetIncarnationId

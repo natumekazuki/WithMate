@@ -1,5 +1,6 @@
 import type { WithMateWindowApi } from "../../../src-shared/ipc/withmate-window-api.js";
 import type { RunSessionTurnRequest } from "../../../src-shared/session/runtime-state.js";
+import { sameSessionReply } from "../../../src-shared/session/session-reply.js";
 import type {
   RetryFailedSessionTurnRequest,
   SessionTurnQueueAcceptanceResult,
@@ -298,7 +299,8 @@ export class SessionTurnAcceptance {
             accepted.executionOptions.codexSpeed ===
               edit.executionOptions.codexSpeed &&
             accepted.executionOptions.customAgentName ===
-              edit.executionOptions.customAgentName))
+              edit.executionOptions.customAgentName &&
+            sameSessionReply(accepted.replyTo, edit.replyTo)))
       );
     }
     if (!receipt.accepted) return true;

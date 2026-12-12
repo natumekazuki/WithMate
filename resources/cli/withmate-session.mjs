@@ -15338,6 +15338,29 @@ var coordinationRequestSchema = discriminatedUnion("operation", [
 		body: text
 	}).strict()
 ]);
+// src-shared/session/conversation-threads.ts
+var sequence = number().int().nonnegative();
+/** null は初期フレームを選び、Main の指定は特定の直接の相手を選ぶ。ALL はスレッドではない。 */
+var mainConversationThreadSchema = mainSessionTargetSchema.nullable();
+object({ target: sessionTargetSchema }).strict();
+object({
+	ok: literal(true),
+	initialMessageIndexes: array(sequence),
+	children: array(object({
+		target: sessionTargetSchema,
+		title: string(),
+		character: object({
+			name: string(),
+			iconPath: string()
+		}).optional(),
+		isProcessing: boolean().optional(),
+		lastActivityAt: number().int().optional(),
+		hasUnreadResult: boolean().optional(),
+		messageIndexes: array(sequence),
+		inboundTurnIds: array(string()),
+		sentMessageIndexes: array(sequence)
+	}))
+});
 // src-shared/session/session-reply.ts
 var turnId$2 = string().regex(/^[1-9]\d*$/);
 /** 返信先を、保存メッセージの連番、または配送の受付UUIDのいずれかで指定する。 */
@@ -15520,29 +15543,6 @@ var providerOutputSchema = object({
 		"none",
 		"unknown"
 	])
-});
-// src-shared/session/conversation-threads.ts
-var sequence = number().int().nonnegative();
-/** null は初期フレームを選び、Main の指定は特定の直接の相手を選ぶ。ALL はスレッドではない。 */
-var mainConversationThreadSchema = mainSessionTargetSchema.nullable();
-object({ target: sessionTargetSchema }).strict();
-object({
-	ok: literal(true),
-	initialMessageIndexes: array(sequence),
-	children: array(object({
-		target: sessionTargetSchema,
-		title: string(),
-		character: object({
-			name: string(),
-			iconPath: string()
-		}).optional(),
-		isProcessing: boolean().optional(),
-		lastActivityAt: number().int().optional(),
-		hasUnreadResult: boolean().optional(),
-		messageIndexes: array(sequence),
-		inboundTurnIds: array(string()),
-		sentMessageIndexes: array(sequence)
-	}))
 });
 // src-shared/settings/codex-sandbox-mode.ts
 /** 共有設定から選べる Codex のサンドボックスモード。ネットワーク付きの派生値も含む。 */
@@ -15752,7 +15752,8 @@ var description = object({
 		receiptId: id$1,
 		turnId: nullableId,
 		origin,
-		changedSinceAcceptance: boolean()
+		changedSinceAcceptance: boolean(),
+		userEdited: literal(true).optional()
 	}).nullable().optional(),
 	receiptId: nullableId,
 	receiptState: nullableId,

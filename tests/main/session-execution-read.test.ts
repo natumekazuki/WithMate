@@ -709,6 +709,7 @@ test("IPC retries saved failures before and after Turn start without rerunning t
         clientRequestId: randomUUID(),
         edit: {
           userMessage: "Edited request @new.txt",
+          replyTo: null,
           executionOptions: captureRetryExecutionOptions(
             captureSessionExecutionOptions(saved),
           ),
