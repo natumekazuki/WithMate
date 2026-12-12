@@ -14,11 +14,18 @@ import {
   assertCapturedComposerAttachmentsAvailable,
   resolveComposerPreview,
 } from "../../src-electron/files/composer-attachments.js";
+import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
 import {
-  assertRuntimeTurnAdmission,
-  runWithRuntimeTurnAdmission,
-  RuntimeTurnInactiveError,
-} from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
+  createSessionManagementScopeReader,
+  SessionManagementRuntimeService,
+} from "../../src-electron/session/session-management-runtime-service.js";
+import { initiatingReply } from "../../src-electron/session/initiating-reply.js";
+import {
+  getSessionAgentRuntimeOperations,
+  sessionOperationFailureSchema,
+  sessionOperationSuccessSchemas,
+  SESSION_RUNTIME_OPERATION_PATHS,
+} from "../../src-shared/session/session-management-contract.js";
 import {
   agent,
   ndJsonStream,
@@ -30,9 +37,10 @@ import {
   buildNewSession,
   getSessionIncarnationId,
 } from "../../src-shared/session/session-state.js";
-import type {
-  SessionTurnQueueReceipt,
-  SessionTurnQueueStore,
+import {
+  captureSessionTurnQueueDisplay,
+  type SessionTurnQueueReceipt,
+  type SessionTurnQueueStore,
 } from "../../src-shared/session/session-turn-queue.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { currentTimestampLabel } from "../../src-shared/time-state.js";
@@ -1584,8 +1592,8 @@ function queueGate() {
   return { promise, resolve };
 }
 
-/** 同じ親子・実Workerで、受付直後の配送と、後からの受付照会で再開する配送を検証する。 */
-async function verifyParentChildDelivery(start: "immediate" | "receipt") {
+/** 親が照会から再開した子は、親の終了後も報告を受け付け、子の終了時に元の受付から親へ一度だけ届ける。 */
+it("受付照会から再開した子の終了後に保存済みの報告を親へ一度だけ配送する", async () => {
   const directory = await mkdtemp(
     path.join(tmpdir(), "withmate-parent-report-"),
   );
@@ -1600,6 +1608,7 @@ async function verifyParentChildDelivery(start: "immediate" | "receipt") {
     queue: queueStore,
   } = bundle.stores;
   const turns = new ProviderAgentRuntimeTurnCoordinator();
+  const bindings = new AgentRuntimeBindingRegistry();
   const handles = new Map<string, ProviderAgentRuntimeTurnHandle>();
   const live = new Map<string, LiveSessionRunState | null>();
   const parentStarted = queueGate(),
@@ -1729,18 +1738,14 @@ async function verifyParentChildDelivery(start: "immediate" | "receipt") {
         },
       },
     );
-    let childBusy = start === "receipt";
+    let childBusy = true;
     queue = new SessionTurnQueueService({
       store: queueStore,
-      /** 照会のケースでは、最初の受付とキュー再評価が済むまで宛先を空けない。 */
+      /** 最初の受付とキュー再評価が済むまで宛先を空けない。 */
       isRunInFlight: (id) =>
         (childBusy && id === child.id) || runtime.isRunInFlight(id),
       getUnreleasedSourceTurnIds: runtime.getUnreleasedTurnIds.bind(runtime),
-      /** 照会で再開した配送は、照会元のTurnが終了してから宛先の指示を読み取る。 */
-      dispatch: async (...args) => {
-        if (start === "receipt") await first;
-        return runtime.runQueuedSessionTurn(...args);
-      },
+      dispatch: runtime.runQueuedSessionTurn.bind(runtime),
     });
     await queue.start();
     const facade = new MainSessionTurnQueueFacade({
@@ -1758,28 +1763,98 @@ async function verifyParentChildDelivery(start: "immediate" | "receipt") {
       validateProvider: async () => ({ provider }),
       preview: resolveComposerPreview,
     });
-    /** 捕捉したTurnの権限を受付まで再確認する通常送信。 */
-    const send = (
+    /** 対象外の操作に配線が逸れた場合は失敗させる。 */
+    const unused = async () => assert.fail("Unexpected Session operation");
+    const storageOwner = { storageWorker: bundle };
+    const application = new SessionManagementApplication({
+      /** 受付と照会は同じ保存世代の親子関係を使う。 */
+      readSessionScope: createSessionManagementScopeReader(() => storageOwner),
+      /** 実行中のSessionのライブ投影から送信元Turnを得る。 */
+      currentTurn: async (actor) => ({
+        turnId: live.get(actor.id)?.sessionTurnId ?? null,
+        receipt: null,
+        origin: null,
+      }),
+      /** Routerの認可を引き継ぎ、保存済みの来歴から親宛て報告の返信先を解決する。 */
+      enqueue: async (destination, input, actor, turnId, assertCurrent) => {
+        const sender = await store.getSession(actor.id);
+        const recipient = await store.getSession(destination.id);
+        assert.ok(sender && recipient);
+        const replyTo = initiatingReply(
+          target(sender),
+          target(recipient),
+          turnId,
+          await queueStore.listActive(target(sender)),
+        );
+        return facade.enqueueSessionMessage(
+          input,
+          {
+            kind: "session",
+            operation: "send",
+            actorKind: actor.kind,
+            actorSessionId: actor.id,
+            actorIncarnationId: actor.incarnationId,
+            actorTurnId: turnId,
+            actorSnapshot: captureSessionTurnQueueDisplay(sender),
+            targetSessionId: destination.id,
+            targetIncarnationId: destination.incarnationId,
+            targetSnapshot: captureSessionTurnQueueDisplay(recipient),
+          },
+          assertCurrent,
+          replyTo,
+        );
+      },
+      /** 本番と同じFacadeで保存済みの受付を取り出し、待機キューを起こす。 */
+      getReceipt: (destination, requestId) =>
+        facade.getSessionTurnQueueReceipt(
+          destination.id,
+          requestId,
+          destination.incarnationId,
+        ),
+      operatingPolicy: unused,
+      getInstructions: unused,
+      setInstructions: unused,
+      crewFolder: unused,
+      directories: unused,
+      updateMetadata: unused,
+      cancelReceipt: unused,
+      stopTurn: unused,
+      steer: unused,
+      readExecution: unused,
+      coordinate: unused,
+      createChild: unused,
+      catalog: unused,
+    });
+    const router = new SessionManagementRuntimeService({
+      application,
+      bindingRegistry: bindings,
+      providerAgentRuntimeTurns: turns,
+    });
+    /** 失効後の呼出しにも、開始時に発行された同じTurn capabilityを使う。 */
+    const route = (
       from: Session,
-      to: Session,
-      message: string,
-      requestId: string,
-      deliveryTiming: "immediate" | "after_source_turn",
-    ) =>
-      facade.enqueueSessionMessage(
-        { requestId, target: target(to), message, deliveryTiming },
-        {
-          kind: "session",
-          operation: "send",
-          actorKind: "main",
-          actorSessionId: from.id,
-          actorIncarnationId: target(from).incarnationId,
-          actorTurnId: handles.get(from.id)!.sessionTurnId,
-          targetSessionId: to.id,
-          targetIncarnationId: target(to).incarnationId,
+      operation: "enqueue" | "get_receipt",
+      body: unknown,
+    ) => {
+      const binding = bindings.issueOrReuse({
+        actorSessionId: from.id,
+        providerId: from.provider,
+        operationGrants: getSessionAgentRuntimeOperations(),
+        authoritySnapshot: {
+          sessionKind: from.sessionKind,
+          sessionIdentity: target(from),
+          sessionWorkspacePath: from.workspacePath,
         },
-        assertRuntimeTurnAdmission,
-      );
+      });
+      return router.route({
+        method: "POST",
+        path: SESSION_RUNTIME_OPERATION_PATHS[operation],
+        transport: "mcp",
+        bindingReference: binding.bindingReference,
+        turnCapability: handles.get(from.id)!.capability,
+        body,
+      });
+    };
     first = runtime.runSessionTurn(parent.id, {
       userMessage: "delegate",
       executionOptions: captureSessionExecutionOptions(parent),
@@ -1788,65 +1863,76 @@ async function verifyParentChildDelivery(start: "immediate" | "receipt") {
       parentStarted.promise,
       first.then(() => assert.fail("Parent did not start")),
     ]);
-    const parentAdmission = { state: handles.get(parent.id)!.revocationState };
-    const work = await runWithRuntimeTurnAdmission(parentAdmission, () =>
-      send(parent, child, "work", randomUUID(), "immediate"),
+    const acceptedWork = await route(parent, "enqueue", {
+      requestId: randomUUID(),
+      target: target(child),
+      message: "work",
+      deliveryTiming: "immediate",
+      model: child.model,
+      reasoningEffort: child.reasoningEffort,
+    });
+    assert.equal(
+      acceptedWork?.status,
+      200,
+      JSON.stringify(acceptedWork?.value),
     );
-    if (start === "receipt") {
-      assert.equal(work.state, "queued");
-      await queue.waitForPending();
-      childBusy = false;
-      const found = await runWithRuntimeTurnAdmission(parentAdmission, () =>
-        facade.getSessionTurnQueueReceipt(
-          child.id,
-          work.requestId,
-          target(child).incarnationId,
-        ),
-      );
-      assert.equal(found?.id, work.id);
-      assert.equal(found.state, "queued");
-      finishParent.resolve();
-      finishChild.resolve();
-      await queue.waitForPending();
-      const delivered = await queueStore.getReceipt(
-        target(child),
-        work.requestId,
-      );
-      assert.ok(delivered);
-      assert.equal(delivered.state, "completed", delivered.reason ?? "");
-      assert.equal(delivered.id, work.id);
-      assert.equal(
-        delivered.turnId,
-        String((await turn.getLatestSessionTurn(child.id))?.id),
-      );
-      assert.equal(delivered.userMessageSeq, 0);
-      assert.deepEqual(
-        (await store.getSession(child.id))?.messages.map((m) => m.text),
-        ["work", "done"],
-      );
-      return;
-    }
+    const { receipt: work } = sessionOperationSuccessSchemas.enqueue.parse(
+      acceptedWork?.value,
+    );
+    assert.equal(work.state, "queued");
+    await queue.waitForPending();
+    childBusy = false;
+    const lookup = await route(parent, "get_receipt", {
+      target: target(child),
+      requestId: work.requestId,
+    });
+    assert.equal(lookup?.status, 200, JSON.stringify(lookup?.value));
+    const { receipt: found } = sessionOperationSuccessSchemas.get_receipt.parse(
+      lookup?.value,
+    );
+    assert.equal(found?.id, work.id);
+    assert.equal(found.state, "queued");
     await Promise.race([
       childStarted.promise,
       queue.waitForPending().then(() => assert.fail("Child did not start")),
     ]);
     finishParent.resolve();
     await first;
-    const admission = { state: handles.get(child.id)!.revocationState };
-    const report = await runWithRuntimeTurnAdmission(admission, () =>
-      send(child, parent, "report", randomUUID(), "after_source_turn"),
+    const reportInput = {
+      requestId: randomUUID(),
+      target: target(parent),
+      message: "report",
+      deliveryTiming: "after_source_turn",
+    };
+    const acceptedReport = await route(child, "enqueue", reportInput);
+    assert.equal(
+      acceptedReport?.status,
+      200,
+      JSON.stringify(acceptedReport?.value),
+    );
+    const { receipt: report } = sessionOperationSuccessSchemas.enqueue.parse(
+      acceptedReport?.value,
     );
     assert.equal(report.state, "queued");
     assert.equal(report.turnId, null);
-    const lateId = randomUUID();
-    const late = queueGate();
-    const stale = runWithRuntimeTurnAdmission(admission, () =>
-      late.promise.then(() =>
-        send(child, parent, "late", lateId, "after_source_turn"),
-      ),
-    );
+    assert.equal(report.sourceTurnPhase, "running");
     finishChild.resolve();
     await queue.waitForPending();
+    const completedWork = await queueStore.getReceipt(
+      target(child),
+      work.requestId,
+    );
+    assert.equal(completedWork?.id, work.id);
+    assert.equal(completedWork.state, "completed");
+    assert.equal(
+      completedWork.turnId,
+      String((await turn.getLatestSessionTurn(child.id))?.id),
+    );
+    assert.equal(completedWork.userMessageSeq, 0);
+    assert.deepEqual(
+      (await store.getSession(child.id))?.messages.map((m) => m.text),
+      ["work", "done"],
+    );
     const delivered = await queueStore.getReceipt(
       target(parent),
       report.requestId,
@@ -1868,12 +1954,15 @@ async function verifyParentChildDelivery(start: "immediate" | "receipt") {
       (await store.getSession(parent.id))?.messages.map((m) => m.text),
       ["delegate", "done", "report", "done"],
     );
-    assert.equal(
-      (await queueStore.getReceipt(target(child), work.requestId))?.state,
-      "completed",
-    );
-    late.resolve();
-    await assert.rejects(stale, RuntimeTurnInactiveError);
+    const lateId = randomUUID();
+    const stale = await route(child, "enqueue", {
+      ...reportInput,
+      requestId: lateId,
+    });
+    assert.equal(stale?.status, 401);
+    const rejected = sessionOperationFailureSchema.parse(stale.value);
+    assert.equal(rejected.code, "SESSION_BINDING_INVALID");
+    assert.equal(rejected.effect, "none");
     assert.equal(await queueStore.getReceipt(target(parent), lateId), null);
   } finally {
     finishParent.resolve();
@@ -1882,15 +1971,7 @@ async function verifyParentChildDelivery(start: "immediate" | "receipt") {
     await bundle.client.close();
     await rm(directory, { recursive: true, force: true });
   }
-}
-
-/** 子の終了を機に、親宛ての報告を再送なしで届ける。 */
-it("親子双方の送信Turnが終了しても保存済みの報告を一度だけ配送する", () =>
-  verifyParentChildDelivery("immediate"));
-
-/** 待機受付の照会は配送を再開するが、照会元のTurnにその後の配送を所有させない。 */
-it("受付照会で再開した子のTurnは照会元の終了後も同じ受付で一度だけ完了する", () =>
-  verifyParentChildDelivery("receipt"));
+});
 
 // @test-value v2
 // kind = "contract"
