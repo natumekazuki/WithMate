@@ -7,6 +7,11 @@ import {
   HOME_LOCAL_PR_CHANGED,
   HOME_LOCAL_PR_LIST,
   HOME_LOCAL_PR_OPEN,
+  HOME_LOCAL_PR_ROWS,
+  homeLocalPrRowsInput,
+  type HomeLocalPrChange,
+  type HomeLocalPrRowsInput,
+  type LocalPrOverviewItem,
   type LocalPrOverviewGroup,
 } from "../../src-shared/local-pr/local-pr-overview.js";
 import type { IpcHandleRegistrar } from "./contracts.js";
@@ -17,6 +22,11 @@ type HomeLocalPrDeps = {
   homeWindow(): BrowserWindow | null;
   /** 状態別件数と対象への入口を取得する。 */
   list(): Promise<LocalPrOverviewGroup[]>;
+  /** 選択したリポジトリと状態に含まれる行だけを返す。 */
+  listRows(
+    input: HomeLocalPrRowsInput,
+    assertCurrent: () => void,
+  ): Promise<LocalPrOverviewItem[]>;
   /** 元の Session を選ばず、共通 PR Window を開く。 */
   open(target?: LocalPrWindowTarget): Promise<void>;
 };
@@ -44,6 +54,14 @@ export function registerHomeLocalPrHandlers(
     requireHome(event);
     return deps.list();
   });
+  ipc.handle(HOME_LOCAL_PR_ROWS, async (event, raw) => {
+    requireHome(event);
+    const result = await deps.listRows(homeLocalPrRowsInput.parse(raw), () =>
+      requireHome(event),
+    );
+    requireHome(event);
+    return result;
+  });
   ipc.handle(HOME_LOCAL_PR_OPEN, (event, raw) => {
     requireHome(event);
     // 対象の指定を省略した場合は、共通画面の一覧と作成操作に到達する。
@@ -54,10 +72,13 @@ export function registerHomeLocalPrHandlers(
 }
 
 /** Home に保存状態の再取得を伝える。画面が閉じても保存結果は変えない。 */
-export function notifyHomeLocalPrChanged(window: BrowserWindow | null): void {
+export function notifyHomeLocalPrChanged(
+  window: BrowserWindow | null,
+  change?: HomeLocalPrChange,
+): void {
   if (!window || window.isDestroyed()) return;
   try {
-    window.webContents.send(HOME_LOCAL_PR_CHANGED);
+    window.webContents.send(HOME_LOCAL_PR_CHANGED, change);
   } catch {
     // 再表示時は最新ページを取得する。
   }

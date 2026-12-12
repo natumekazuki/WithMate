@@ -3,6 +3,12 @@ import { CODEX_SPEED_VALUES } from "../settings/codex-speed.js";
 import { SESSION_TURN_CLIENT_REQUEST_ID_PATTERN } from "./runtime-state.js";
 import { sessionTargetSchema } from "./session-target.js";
 import {
+  sessionCommandInputSchema,
+  sessionCommandExecutionIdSchema,
+  sessionCommandSourceSchema,
+  sessionCommandResultSchema,
+} from "./session-command.js";
+import {
   isValidSessionScheduleWindow,
   SESSION_SCHEDULE_WINDOW_ORDER_ERROR,
   validateSessionScheduleCron,
@@ -79,6 +85,12 @@ export const sessionScheduleInputSchema = z
   })
   .strict();
 
+/** 通常本文とコマンド入力を混在させず、既存の通常予約は同じ形式で受け付ける。 */
+export const sessionScheduleActionSchema = z.union([
+  sessionScheduleInputSchema,
+  sessionCommandInputSchema,
+]);
+
 /**
  * 予約を登録・変更した主体。Agentは認証済みbindingの個体（Auxiliaryは所属Mainの個体を含む）と、
  * 操作したWithMate Turnで表す。現在の親から補わない。
@@ -126,7 +138,7 @@ export const sessionScheduleCreateObjectSchema = z
     trigger: sessionScheduleTriggerSchema,
     startsAt: optionalNullableIsoDateTime,
     endsAt: optionalNullableIsoDateTime,
-    input: sessionScheduleInputSchema,
+    input: sessionScheduleActionSchema,
   })
   .strict();
 
@@ -142,7 +154,7 @@ export const sessionScheduleRequestSchemas = {
       trigger: sessionScheduleTriggerSchema.optional(),
       startsAt: optionalNullableIsoDateTime,
       endsAt: optionalNullableIsoDateTime,
-      input: sessionScheduleInputSchema.optional(),
+      input: sessionScheduleActionSchema.optional(),
     })
     .strict()
     .refine(
@@ -211,6 +223,8 @@ export const sessionScheduleRunSchema = z
     status: sessionScheduleRunStatusSchema,
     reason: z.string().nullable(),
     retryAt: isoDateTime.nullable(),
+    executionId: sessionCommandExecutionIdSchema.optional(),
+    commandResult: sessionCommandResultSchema.optional(),
   })
   .strict();
 
@@ -225,7 +239,8 @@ export const sessionScheduleSchema = z
     ]),
     startsAt: isoDateTime.nullable(),
     endsAt: isoDateTime.nullable(),
-    input: sessionScheduleInputSchema,
+    input: sessionScheduleActionSchema,
+    commandSource: sessionCommandSourceSchema.nullable().optional(),
     registrar: sessionScheduleActorSchema,
     state: sessionScheduleStateSchema,
     /** WithMate が無効な入力・設定を理由に止めた場合の説明。ユーザーの一時停止では null。 */
@@ -274,6 +289,8 @@ export type SessionScheduleTriggerInput = z.infer<
 >;
 /** 発火で通常Turnへ渡す入力。 */
 export type SessionScheduleInput = z.infer<typeof sessionScheduleInputSchema>;
+/** 通常 Turn またはコマンドの排他的な入力。 */
+export type SessionScheduleAction = z.infer<typeof sessionScheduleActionSchema>;
 /** 予約の登録・変更主体。 */
 export type SessionScheduleActor = z.infer<typeof sessionScheduleActorSchema>;
 /** 予約管理の操作名。 */

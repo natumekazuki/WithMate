@@ -22,3 +22,8 @@ export const sessionTargetSchema = z.discriminatedUnion("kind", [
 export type SessionTarget = z.infer<typeof sessionTargetSchema>;
 /** Auxiliaryを対象にできない操作が受け付けるMain専用の宛先。 */
 export type MainSessionTarget = z.infer<typeof mainSessionTargetSchema>;
+
+/** ファイルと所属を所有する Main の ID。通常 Auxiliary は親 Main の領域を使う。 */
+export function sessionTargetMainId(target: SessionTarget): string {
+  return target.kind === "main" ? target.sessionId : target.mainSessionId;
+}

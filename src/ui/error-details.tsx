@@ -5,19 +5,22 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { CloseButton } from "./close-button.js";
 
-/** 操作ボタンから診断の詳細を開き、周囲のテーマと位置に合わせたポップオーバーに表示する。 */
+/** アイコンボタンから状態や診断の詳細を開き、入口に沿ったポップオーバーに表示する。 */
 export function ErrorDetailsButton({
   message,
   label,
   neutral = false,
+  icon,
 }: {
   message: string;
   label: string;
   neutral?: boolean;
+  icon?: ReactNode;
 }) {
   const id = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -101,27 +104,29 @@ export function ErrorDetailsButton({
         aria-haspopup="dialog"
         onClick={() => (open ? close(true) : setOpen(true))}
       >
-        <svg
-          viewBox="0 0 24 24"
-          width="18"
-          height="18"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          aria-hidden="true"
-        >
-          {neutral ? (
-            <>
-              <circle cx="12" cy="12" r="9" />
-              <path d="M12 11v6m0-10v1" />
-            </>
-          ) : (
-            <>
-              <path d="M12 3 2 21h20L12 3Z" />
-              <path d="M12 9v5m0 3v1" />
-            </>
-          )}
-        </svg>
+        {icon ?? (
+          <svg
+            viewBox="0 0 24 24"
+            width="18"
+            height="18"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            aria-hidden="true"
+          >
+            {neutral ? (
+              <>
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 11v6m0-10v1" />
+              </>
+            ) : (
+              <>
+                <path d="M12 3 2 21h20L12 3Z" />
+                <path d="M12 9v5m0 3v1" />
+              </>
+            )}
+          </svg>
+        )}
       </button>
       {open &&
         createPortal(

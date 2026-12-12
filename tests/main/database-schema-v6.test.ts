@@ -725,6 +725,7 @@ describe("database-schema-v6", () => {
           "managed_subagent_callers",
           "managed_subagent_returns",
           "provider_quota_history",
+          "session_commands",
           "session_schedules_v9",
           "session_schedule_runs_v9",
         ].sort(),

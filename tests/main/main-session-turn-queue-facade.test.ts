@@ -17,6 +17,7 @@ import type {
   RunSessionTurnRequest,
 } from "../../src-shared/session/runtime-state.js";
 import type {
+  SessionTurnQueueOrigin,
   SessionTurnQueueReceipt,
   SessionTurnQueueStore,
   RetryFailedSessionTurnRequest,
@@ -44,6 +45,8 @@ test("失敗Turnの固定入力を元来歴付きGUI新規受付として一度�
   for (const [kind, edit] of [
     ["gui", "none"],
     ["local-pr-ci", "none"],
+    ["local-pr-review", "none"],
+    ["command", "none"],
     ["session", "none"],
     ["session", "message"],
     ["session", "attachment"],
@@ -54,6 +57,22 @@ test("失敗Turnの固定入力を元来歴付きGUI新規受付として一度�
       if (unchangedSessionInput)
         f.source.accepted!.request.userMessage =
           f.source.captured.request.userMessage;
+      if (kind === "local-pr-review") {
+        await assert.rejects(
+          f.facade.retryFailedSessionTurn(f.session.id, {
+            ...f.retry,
+            edit: {
+              userMessage: "Different review",
+              replyTo: null,
+              executionOptions: captureRetryExecutionOptions(
+                f.source.captured.request.executionOptions,
+              ),
+            },
+          }),
+          /Local PR notifications cannot be edited/,
+        );
+        assert.equal(f.calls.acceptance, 0);
+      }
       const [first, second] = await Promise.all([
         f.facade.retryFailedSessionTurn(f.session.id, f.retry),
         f.facade.retryFailedSessionTurn(f.session.id, f.retry),
@@ -333,7 +352,7 @@ test("不確定な失敗と来歴不一致や添付不能をmain側で拒否す�
 });
 
 /** 受付後に本文が変わって失敗したTurnと、GUIまたはSessionに由来する再試行元を組み立てる。 */
-function retryFixture(kind: "gui" | "session" | "local-pr-ci") {
+function retryFixture(kind: SessionTurnQueueOrigin["kind"]) {
   const f = fixture();
   const validate = f.deps.validateProvider;
   f.deps.validateProvider = async (session) => {

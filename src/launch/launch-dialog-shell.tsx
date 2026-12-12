@@ -36,6 +36,7 @@ type LaunchDialogFooterProps = {
   cancelButtonRef?: RefObject<HTMLButtonElement | null>;
   cancelButtonHidden?: boolean;
   cancelButtonBusy?: boolean;
+  cancelPlacement?: "actions" | "start";
 };
 
 /** 状態と操作を同じ列に置き、押したボタンの操作名を応答まで保つ。 */
@@ -51,13 +52,31 @@ export function LaunchDialogFooter({
   cancelButtonRef,
   cancelButtonHidden = false,
   cancelButtonBusy = false,
+  cancelPlacement = "actions",
 }: LaunchDialogFooterProps) {
   const [startedWithRetry, setStartedWithRetry] = useState(false);
   const startLabel = (startButtonBusy ? startedWithRetry : retry)
     ? "Retry"
     : "Start";
+  const cancelButton = onCancel ? (
+    <button
+      ref={cancelButtonRef}
+      className="drawer-toggle compact secondary launch-cancel-button"
+      type="button"
+      disabled={cancelButtonHidden || cancelButtonBusy}
+      hidden={cancelButtonHidden}
+      aria-busy={cancelButtonBusy || undefined}
+      onClick={onCancel}
+    >
+      <ButtonContent busy={cancelButtonBusy}>Cancel</ButtonContent>
+    </button>
+  ) : null;
+  const splitFooter = cancelPlacement === "start" && !!cancelButton;
   return (
-    <div className="launch-footer">
+    <div
+      className={`launch-footer${splitFooter ? " launch-footer-split" : ""}`}
+    >
+      {splitFooter ? cancelButton : null}
       <div className="launch-footer-feedback">
         {onClose ? (
           <button
@@ -84,19 +103,7 @@ export function LaunchDialogFooter({
         {feedback}
       </div>
       <div className="launch-footer-actions">
-        {onCancel ? (
-          <button
-            ref={cancelButtonRef}
-            className="drawer-toggle compact secondary launch-cancel-button"
-            type="button"
-            disabled={cancelButtonHidden || cancelButtonBusy}
-            hidden={cancelButtonHidden}
-            aria-busy={cancelButtonBusy || undefined}
-            onClick={onCancel}
-          >
-            <ButtonContent busy={cancelButtonBusy}>Cancel</ButtonContent>
-          </button>
-        ) : null}
+        {!splitFooter ? cancelButton : null}
         <button
           ref={startButtonRef}
           className="start-session-button"
