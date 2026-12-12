@@ -20,6 +20,7 @@ import type { QueuedRunningInput } from "./session-runtime-storage-contract.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { normalizeSessionTurnClientRequestId } from "../../src-shared/session/runtime-state.js";
 import { applyTurnPermissionOverride } from "../../src-shared/session/session-execution-options.js";
+import { isPreStartTurnFailure } from "../../src-shared/session/session-turn-queue.js";
 import { readForceTurnAutoRunAndFullAccess } from "../app/app-settings-storage.js";
 import { isManagedSubagentDelivery } from "../../src-shared/session/session-turn-queue.js";
 import type { LocalPrCiCompletion } from "../../src-shared/local-pr/local-pr-ci-contract.js";
@@ -781,6 +782,30 @@ export class SessionTurnQueueStorageV6 {
           .all(owner.sessionId, owner.incarnationId) as QueueRow[]
       ).map((row) => {
         const receipt = this.toReceipt(row);
+        if (isPreStartTurnFailure(receipt)) {
+          const auxiliary = row.auxiliary_session_id !== null;
+          const ownerColumn = auxiliary ? "auxiliary_session_id" : "session_id";
+          const anchor = this.db
+            .prepare(
+              `
+            SELECT MIN(t.user_message_seq) AS seq FROM session_turns_v6 t
+            WHERE t.${ownerColumn} = ?
+              AND (t.started_at > ? OR (t.started_at = ? AND EXISTS (
+                SELECT 1 FROM session_turn_queue_v6 next
+                WHERE next.${ownerColumn} = t.${ownerColumn}
+                  AND next.incarnation_id = ? AND next.turn_id = CAST(t.id AS TEXT)
+                  AND next.input_turn_id IS NULL AND next.sequence > ?
+              )))`,
+            )
+            .get(
+              owner.sessionId,
+              row.created_at,
+              row.created_at,
+              owner.incarnationId,
+              row.sequence,
+            ) as { seq: number | null };
+          receipt.displayBeforeMessageSeq = anchor?.seq ?? null;
+        }
         return row.auxiliary_session_id === null
           ? {
               ...receipt,

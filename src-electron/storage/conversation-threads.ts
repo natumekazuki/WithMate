@@ -9,6 +9,7 @@ import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import { mainSessionTargetSchema } from "../../src-shared/session/session-target.js";
 import { sessionReplySchema } from "../../src-shared/session/session-reply.js";
 import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
+import type { SessionTurnQueueCapturedInput } from "../../src-shared/session/session-turn-queue.js";
 import { MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS } from "../session/session-storage-v6.js";
 
 /** Main 会話の所属を照合するときに使う Session 識別子。 */
@@ -106,7 +107,7 @@ export function readMainCoordinationFrame(
 export function readMainRetryFrame(
   db: DatabaseSync,
   source: MainTarget,
-  retry: { receiptId: string; turnId: string; origin: Origin },
+  retry: { receiptId: string; turnId: string | null; origin: Origin },
   readThreads?: () => ConversationThreads,
 ): MainTarget | null {
   if (
@@ -114,6 +115,35 @@ export function readMainRetryFrame(
     retry.origin.targetIncarnationId !== source.incarnationId
   )
     return null;
+  if (retry.turnId === null) {
+    const row = db
+      .prepare(
+        `
+      SELECT COALESCE(dispatched_json, captured_json) AS input
+      FROM session_turn_queue_v6
+      WHERE id=? AND session_id=? AND incarnation_id=? AND auxiliary_session_id IS NULL
+        AND turn_id IS NULL AND input_turn_id IS NULL AND user_message_seq IS NULL
+        AND state IN ('failed','interrupted')`,
+      )
+      .get(retry.receiptId, source.sessionId, source.incarnationId) as
+      { input: string } | undefined;
+    if (!row) return null;
+    const { origin, request } = JSON.parse(
+      row.input,
+    ) as SessionTurnQueueCapturedInput;
+    if (request.mainConversationFrame !== undefined)
+      return request.mainConversationFrame;
+    const threads = readThreads?.() ?? readConversationThreads(db, source);
+    if (origin?.kind === "session" && origin.actorKind === "main") {
+      const sender = threads.children.find(
+        ({ target }) =>
+          target.sessionId === origin.actorSessionId &&
+          target.incarnationId === origin.actorIncarnationId,
+      )?.target;
+      if (sender?.kind === "main") return sender;
+    }
+    return null;
+  }
   return readMainStartFrame(
     db,
     source,
@@ -298,7 +328,7 @@ export function readConversationThreads(
       `SELECT q.turn_id, q.input_turn_id IS NOT NULL AS additional, q.user_message_seq AS user_message_seq, q.created_at,
       q.accepted_json -> '$.request.mainConversationFrame' AS frame,
       m.body -> '$.replyTo' AS reply,
-      (json_extract(q.accepted_json, '$.coordination.id') IS NOT NULL OR json_extract(q.accepted_json, '$.retrySource') IS NOT NULL) AS inherited,
+      (json_extract(q.accepted_json, '$.coordination.id') IS NOT NULL OR json_extract(q.accepted_json, '$.retrySource.turnId') IS NOT NULL) AS inherited,
       origin_turn.user_message_seq AS origin_start_seq
     FROM session_turn_queue_v6 q
     JOIN session_messages_v6 m ON m.session_id=q.session_id AND m.seq=q.user_message_seq AND m.role='user'

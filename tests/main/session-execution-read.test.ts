@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -13,7 +13,14 @@ import {
   getSessionIncarnationId,
   projectHomeSessionSummary,
 } from "../../src-shared/session/session-state.js";
-import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import {
+  captureRetryExecutionOptions,
+  captureSessionExecutionOptions,
+} from "../../src-shared/session/session-execution-options.js";
+import {
+  assertCapturedComposerAttachmentsAvailable,
+  resolveComposerPreview,
+} from "../../src-electron/files/composer-attachments.js";
 import { projectProviderOutput } from "../../src-shared/session/provider-output.js";
 import {
   executionOperationResultSchemas,
@@ -21,6 +28,7 @@ import {
 } from "../../src-shared/session/session-execution-read.js";
 import { AuxiliarySessionStorage } from "../../src-electron/auxiliary/auxiliary-session-storage.js";
 import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
+import type { RetryFailedSessionTurnRequest } from "../../src-shared/session/session-turn-queue.js";
 import { MANAGED_SUBAGENT_RESULT_PREFIX } from "../../src-shared/session/managed-subagent-delivery.js";
 import { projectConversationBatch } from "../../src-electron/storage/conversation-projection-worker.js";
 import { MainSessionTurnQueueFacade } from "../../src-electron/app/main-session-turn-queue-facade.js";
@@ -47,6 +55,7 @@ async function fixture(
     queue: SessionTurnQueueStorageV6;
     read: SessionExecutionReadStorage;
     auxiliary: AuxiliarySessionStorage;
+    directory: string;
   }) => void | Promise<void>,
 ) {
   const directory = await mkdtemp(join(tmpdir(), "withmate-execution-read-"));
@@ -57,7 +66,7 @@ async function fixture(
     read = new SessionExecutionReadStorage(db);
   const auxiliary = new AuxiliarySessionStorage(db);
   try {
-    await action({ sessions, turns, queue, read, auxiliary });
+    await action({ sessions, turns, queue, read, auxiliary, directory });
   } finally {
     auxiliary.close();
     read.close();
@@ -305,7 +314,7 @@ test("Main thread projection and Monitor share terminal unread state while recen
 // @test-value v2
 // kind = "contract"
 // claim = "履歴の失敗開始は別Turnの実行中もGUIの新しい受付になり、実行中Turnと先行予約の後ろで、元の相手枠を維持する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#failed-turn-retry; docs/design/session-history.md: Main列の初期枠・子Session枠" }
+// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; docs/design/session-history.md: Main列の初期枠・子Session枠" }
 // fault = "実行中に受付を拒否するか早期dispatchする、先行予約を追い越す、最新Turnの枠を代用する、元受付を変更する、Session送信者を新actorにする"
 // observable = "実SQLiteのrunningとqueued receipt・claim順、起動要求、受付とdispatchの会話枠、GUI actorと元来歴、元受付と相手/初期/ALLの履歴"
 // observation_boundary = "public-boundary"
@@ -315,12 +324,14 @@ test("Main thread projection and Monitor share terminal unread state while recen
 // distinction = "facadeとUIのfake receiptだけでは実SQLiteのTurn・receipt対応を確認できない"
 // @end-test-value
 /** 選択された古い失敗ターンだけを再試行し、現在の実行、既存の順番、元の本文を保持することを IPC から確認する。 */
-test("IPC retries the selected older failed Turn from real saved execution state", async () => {
-  await fixture(async ({ sessions, turns, queue, read }) => {
+test("IPC retries saved failures before and after Turn start without rerunning the original receipt", async () => {
+  await fixture(async (stores) => {
+    const { sessions, turns, queue, read, directory, auxiliary } = stores;
     const saved = sessions.insertSession({
       ...session(),
       sessionRole: "overall-coordinator",
       rootSessionId: "read-main",
+      workspacePath: directory,
       model: "current-model",
       reasoningEffort: "medium",
       messages: [
@@ -333,6 +344,28 @@ test("IPC retries the selected older failed Turn from real saved execution state
       incarnationId: getSessionIncarnationId(saved),
     };
     const target = { kind: "main" as const, ...owner };
+    const auxiliarySaved = auxiliary.upsertAuxiliarySession({
+      ...captureSessionExecutionOptions(saved),
+      id: "retry-aux",
+      parentSessionId: saved.id,
+      provider: saved.provider,
+      catalogRevision: saved.catalogRevision,
+      title: "Retry Auxiliary",
+      runState: "idle",
+      threadId: "",
+      messages: [],
+      composerDraft: "",
+      displayAfterMessageIndex: null,
+      createdAt: "2026-12-11T00:00:00.000Z",
+      updatedAt: "2026-12-11T00:00:00.000Z",
+    });
+    const auxTarget = {
+      kind: "auxiliary" as const,
+      sessionId: auxiliarySaved.id,
+      incarnationId: auxiliarySaved.createdAt,
+      mainSessionId: owner.sessionId,
+      mainIncarnationId: owner.incarnationId,
+    };
     const agent = sessions.insertSession({
       ...session(),
       id: "sender",
@@ -380,7 +413,7 @@ test("IPC retries the selected older failed Turn from real saved execution state
       approvalMode: saved.approvalMode,
       threadId: "",
       errorMessage: "",
-      createdAt: "now",
+      createdAt: "2026-12-11T00:00:00.000Z",
     };
     const failed = turns.createSessionTurn({
       ...turnBase,
@@ -399,6 +432,37 @@ test("IPC retries the selected older failed Turn from real saved execution state
       assistantMessageSeq: 1,
     });
     queue.settle(owner, original.id, "failed", "failed");
+    await writeFile(join(directory, "old.txt"), "Old attachment");
+    await writeFile(join(directory, "new.txt"), "New attachment");
+    const interruptedText = "Original request @old.txt";
+    const preview = await resolveComposerPreview(saved, interruptedText);
+    assert.equal(preview.attachments.length, 1);
+    const pending = queue.enqueue(owner, {
+      request: {
+        userMessage: interruptedText,
+        clientRequestId: randomUUID(),
+        executionOptions: {
+          ...captureSessionExecutionOptions(saved),
+          model: "captured-model",
+          approvalMode: "never",
+          codexSandboxMode: "danger-full-access",
+          codexSpeed: "fast",
+        },
+      },
+      provider: saved.provider,
+      workspacePath: saved.workspacePath,
+      attachments: preview.attachments,
+      origin: sourceOrigin,
+    });
+    assert.equal(queue.claimNext(owner)?.id, pending.id);
+    const interrupted = queue.settle(
+      owner,
+      pending.id,
+      "interrupted",
+      "Stopped before start",
+    );
+    assert.equal(interrupted.turnId, null);
+    assert.equal(interrupted.userMessageSeq, null);
     /** 画面から送った別の入力を実キューに追加し、再試行との順序を観測する。 */
     const enqueueGui = (userMessage: string) =>
       queue.enqueue(owner, {
@@ -422,12 +486,17 @@ test("IPC retries the selected older failed Turn from real saved execution state
     const running = sessions.appendRunningTurnStart({
       ...owner,
       expectedMessageCount: 2,
-      updatedAt: "later-start",
+      updatedAt: new Date(
+        Date.parse(interrupted.createdAt) + 1000,
+      ).toISOString(),
       userMessage: { role: "user", text: "later instruction" },
       queuedTurn: {
         queueId: runningReceipt.id,
         turn: {
           ...turnBase,
+          createdAt: new Date(
+            Date.parse(interrupted.createdAt) + 1000,
+          ).toISOString(),
           sandboxMode: captureSessionExecutionOptions(saved).codexSandboxMode,
           phase: "running",
           userMessageSeq: 2,
@@ -438,6 +507,7 @@ test("IPC retries the selected older failed Turn from real saved execution state
     assert.ok(later);
     assert.equal(sessions.getSession(saved.id)?.runState, "running");
     const earlierQueued = enqueueGui("already waiting");
+    let capturedModelAvailable = true;
     const store = new Proxy(queue, {
       /** 同期ストレージのメソッドを結合し、非同期キューポートとして呼び出せるようにする。 */ get(
         instance,
@@ -465,7 +535,10 @@ test("IPC retries the selected older failed Turn from real saved execution state
       /** 新規受付が禁止されていない条件で再試行を検証する。 */ assertAccepting() {},
       /** 実 SQLite に保存された Session を参照する。 */ getSession: async (
         id,
-      ) => sessions.getSession(id),
+      ) =>
+        id === auxiliarySaved.id
+          ? { ...saved, id, incarnationId: auxiliarySaved.createdAt }
+          : sessions.getSession(id),
       /** 再試行設定の検証にアプリの既定値を返す。 */
       getAppSettings: async () => createDefaultAppSettings(),
       /** 保存済み作業領域に対する外部の検証を省略する。 */ validateWorkspace:
@@ -483,15 +556,24 @@ test("IPC retries the selected older failed Turn from real saved execution state
               label: "Model",
               reasoningEfforts: [saved.reasoningEffort],
             },
+            ...(capturedModelAvailable
+              ? [
+                  {
+                    id: "captured-model",
+                    label: "Captured model",
+                    reasoningEfforts: [saved.reasoningEffort],
+                  },
+                ]
+              : []),
           ],
         },
       }),
-      /** キャプチャ済みの添付をプレビューから再構築した場合は失敗させる。 */
-      preview: async () => {
-        throw new Error("must not reconstruct captured attachments");
+      /** 直接再送は保存済みの添付を使い、編集時だけ本文から添付を解決する。 */
+      preview: async (session, text) => {
+        assert.notEqual(text, interruptedText);
+        return resolveComposerPreview(session, text);
       },
-      /** 再検証すべき添付のない受付を使うため、添付確認を完了させる。 */ validateRetryAttachments:
-        async () => {},
+      validateRetryAttachments: assertCapturedComposerAttachmentsAvailable,
       /** 指定の受付に対応する実行結果を実ストレージから読み、公開スキーマで解釈する。 */
       readRetryExecution: async (input) =>
         executionOperationResultSchemas.get_execution.parse(
@@ -523,8 +605,9 @@ test("IPC retries the selected older failed Turn from real saved execution state
         () => window,
       /** 再試行を許可する Main が同じウィンドウを所有する状態を作る。 */ resolveSessionWindow:
         () => window,
-      /** 再試行に Auxiliary の状態を使用しない条件を作る。 */
-      getAuxiliarySessionStatus: async () => null,
+      /** Auxiliary の受付も同じ親ウィンドウの所有権チェックを通す。 */
+      getAuxiliarySessionStatus: async (id: string) =>
+        id === auxiliarySaved.id ? auxiliarySaved : null,
     } as unknown as MainIpcSessionRuntimeDeps;
     registerSessionRuntimeHandlers(
       {
@@ -536,18 +619,17 @@ test("IPC retries the selected older failed Turn from real saved execution state
       deps,
     );
     try {
-      const request = {
+      const request: RetryFailedSessionTurnRequest = {
         target,
         receiptId: original.id,
         turnId: String(failed.id),
         clientRequestId: randomUUID(),
-        executionOptions: captureSessionExecutionOptions(saved),
       };
       /** 同じ要求の再送や一部を差し替えた再試行を同じ IPC に送る。 */
       const retry = (input = request) =>
         handlers.get("withmate:retry-failed-session-turn")!(
           { sender, senderFrame: frame } as unknown as IpcMainInvokeEvent,
-          saved.id,
+          input.target.sessionId,
           input,
         );
       const result = await retry();
@@ -589,6 +671,79 @@ test("IPC retries the selected older failed Turn from real saved execution state
         }),
       );
       assert.equal(reread.retrySource?.receiptId, original.id);
+      const beforeStart = {
+        ...request,
+        receiptId: pending.id,
+        turnId: null,
+        clientRequestId: randomUUID(),
+      };
+      const resent = await retry(beforeStart);
+      assert.equal((await retry(beforeStart)).id, resent.id);
+      assert.equal(resent.captured.request.userMessage, interruptedText);
+      assert.deepEqual(resent.captured.attachments, preview.attachments);
+      assert.equal(
+        resent.captured.request.executionOptions.model,
+        "captured-model",
+      );
+      assert.equal(resent.captured.request.executionOptions.codexSpeed, "fast");
+      assert.equal(
+        resent.captured.request.executionOptions.approvalMode,
+        saved.approvalMode,
+      );
+      assert.equal(
+        resent.captured.request.executionOptions.codexSandboxMode,
+        saved.codexSandboxMode,
+      );
+      assert.equal(resent.captured.retrySource.turnId, null);
+      assert.deepEqual(resent.captured.request.mainConversationFrame, peer);
+      await facade.cancelQueuedSessionTurn(saved.id, resent.id);
+      capturedModelAvailable = false;
+      const unavailable = await retry({
+        ...beforeStart,
+        clientRequestId: randomUUID(),
+      });
+      assert.equal(unavailable.state, "rejected");
+      assert.match(unavailable.reason, /Model: captured-model/);
+      const editRequest = {
+        ...beforeStart,
+        clientRequestId: randomUUID(),
+        edit: {
+          userMessage: "Edited request @new.txt",
+          replyTo: null,
+          executionOptions: captureRetryExecutionOptions(
+            captureSessionExecutionOptions(saved),
+          ),
+        },
+      };
+      const editedBeforeStart = await retry(editRequest);
+      assert.equal((await retry(editRequest)).id, editedBeforeStart.id);
+      assert.equal(
+        editedBeforeStart.captured.request.userMessage,
+        editRequest.edit.userMessage,
+      );
+      assert.equal(
+        editedBeforeStart.captured.attachments[0].displayPath,
+        "new.txt",
+      );
+      assert.equal(
+        editedBeforeStart.captured.request.executionOptions.model,
+        saved.model,
+      );
+      assert.equal(
+        (
+          await retry({
+            ...beforeStart,
+            receiptId: runningReceipt.id,
+            clientRequestId: randomUUID(),
+          })
+        ).state,
+        "rejected",
+      );
+      assert.equal(
+        queue.listActive(owner).find(({ id }) => id === pending.id)
+          ?.displayBeforeMessageSeq,
+        2,
+      );
       sessions.appendSessionTerminal({
         ...owner,
         expectedMessageCount: 3,
@@ -640,7 +795,7 @@ test("IPC retries the selected older failed Turn from real saved execution state
             queueId: id,
             turn: {
               ...turnBase,
-              sandboxMode: request.executionOptions.codexSandboxMode,
+              sandboxMode: saved.codexSandboxMode,
               phase: "running",
               userMessageSeq: seq,
             },
@@ -671,12 +826,22 @@ test("IPC retries the selected older failed Turn from real saved execution state
       };
       run(earlierQueued.id, 4, "already waiting");
       run(result.id, 6, "fixed instruction", peer);
-      const edited = await retry({ ...request, clientRequestId: randomUUID() });
+      run(editedBeforeStart.id, 8, editRequest.edit.userMessage, peer);
+      const edited = await retry({
+        ...request,
+        clientRequestId: randomUUID(),
+      });
       queue.updateQueued(owner, edited.id, {
         userMessage: "edited by user",
         attachments: [],
       });
-      run(edited.id, 8, "edited by user", peer);
+      run(edited.id, 10, "edited by user", peer);
+      assert.equal(
+        queue.listActive(owner).find(({ id }) => id === pending.id)
+          ?.displayBeforeMessageSeq,
+        2,
+      );
+      assert.deepEqual(queue.getReceiptById(owner, pending.id), interrupted);
       /** 指定した会話スレッドに属する保存済み発言の正本番号を取得する。 */
       const list = (thread?: typeof target | null) =>
         (
@@ -688,9 +853,9 @@ test("IPC retries the selected older failed Turn from real saved execution state
             }),
           ).items as { seq: number }[]
         ).map(({ seq }) => seq);
-      assert.deepEqual(list(peer), [0, 1, 6, 7, 8, 9]);
+      assert.deepEqual(list(peer), [0, 1, 6, 7, 8, 9, 10, 11]);
       assert.deepEqual(list(null), [2, 3, 4, 5]);
-      assert.deepEqual(list(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      assert.deepEqual(list(), [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       assert.deepEqual(
         sessions
           .getSession(saved.id)
@@ -721,6 +886,37 @@ test("IPC retries the selected older failed Turn from real saved execution state
         peer.sessionId,
       );
       assert.equal(editedExecution.inputs.entry?.comparison, "changed");
+
+      const auxSource = queue.enqueue(auxTarget, {
+        ...interrupted.captured,
+        request: {
+          ...interrupted.captured.request,
+          clientRequestId: randomUUID(),
+          submitSource: "retry",
+          executionOptions: captureSessionExecutionOptions(auxiliarySaved),
+        },
+        origin: {
+          ...sourceOrigin,
+          targetSessionId: auxTarget.sessionId,
+          targetIncarnationId: auxTarget.incarnationId,
+        },
+      });
+      assert.equal(queue.claimNext(auxTarget)?.id, auxSource.id);
+      queue.settle(auxTarget, auxSource.id, "failed", "Failed before start");
+      const auxRequest = {
+        ...editRequest,
+        target: auxTarget,
+        receiptId: auxSource.id,
+        clientRequestId: randomUUID(),
+      };
+      const auxEdited = await retry(auxRequest);
+      assert.equal(auxEdited.state, "queued", auxEdited.reason);
+      assert.equal((await retry(auxRequest)).id, auxEdited.id);
+      assert.equal(auxEdited.captured.attachments[0].displayPath, "new.txt");
+      assert.equal(
+        queue.getReceipt(auxTarget, auxRequest.clientRequestId)?.id,
+        auxEdited.id,
+      );
     } finally {
       await service.close();
     }
@@ -902,7 +1098,7 @@ test("saved start, queued Steer and direct Steer retain their own reply referenc
 // @test-value v2
 // kind = "contract"
 // claim = "GUIによる失敗Turn再実行の保存済receiptから今回のactorと元の送信者を別々に読み出せる"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md: retrySource; docs/design/session-run-lifecycle.md#gui-turn-queue" }
+// oracle = { type = "contract", ref = "src-shared/session/session-turn-queue.ts: SessionTurnQueueCapturedInput.retrySource" }
 // fault = "queue JSONから再実行元を落とす、元Sessionを今回のactorへ投影する"
 // observable = "実SQLiteの受付をexecution schema経由で読んだoriginとretrySource"
 // observation_boundary = "public-boundary"

@@ -2220,7 +2220,7 @@ it("GUI Cancel IPC accepts only the owned starting receipt or current Turn", asy
 // @test-value v2
 // kind = "contract"
 // claim = "GUIが選んだ失敗Turnの固定開始入力はruntime dispatchを通って元Session来歴と共にProviderへ届く"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#gui-turn-queue" }
+// oracle = { type = "contract", ref = "docs/design/prompt-composition.md: 来歴と原依頼" }
 // fault = "receiptに保存したretrySourceをruntimeが落とす、本文をGUI新規指示として分類する"
 // observable = "実runtimeからadapterに渡るprovenanceと組み立てたProvider入力"
 // observation_boundary = "consumer"
@@ -2256,7 +2256,7 @@ it("queue runtimeはGUI再実行と元Session来歴をProviderへ渡す", async 
     receiptId: "old-receipt",
     turnId: "41",
     origin,
-    changedSinceAcceptance: true,
+    changedSinceAcceptance: false,
   };
   receipt.accepted = structuredClone(receipt.dispatched);
   const runtime = createProgressRuntime(

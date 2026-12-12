@@ -62,6 +62,16 @@ export type SessionMessageExecutionOptions = Partial<
   Pick<SessionExecutionOptions, "model" | "reasoningEffort" | "codexSpeed">
 >;
 
+/** 失敗入力から引き継ぐ設定だけを取り出し、権限は現行の会話に委ねる。 */
+export function captureRetryExecutionOptions({
+  model,
+  reasoningEffort,
+  codexSpeed,
+  customAgentName,
+}: SessionExecutionOptions) {
+  return { model, reasoningEffort, codexSpeed, customAgentName };
+}
+
 /** 保存済みSessionから実行に必要な値だけを取り出し、受付後の書き換えを防ぐ。 */
 export function captureSessionExecutionOptions(
   source: Pick<Session, keyof SessionExecutionOptions>,
