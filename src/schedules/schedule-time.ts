@@ -89,15 +89,6 @@ export function formatLocalDateTime(iso: string): string {
   return `${formatLocalDate(iso)} ${formatLocalTime(iso)}`;
 }
 
-/** ISO 日時を保存・評価基準である UTC (`yyyy/MM/dd HH:mm:ss UTC`) に整形する。 */
-export function formatUtcDateTime(iso: string): string {
-  const date = new Date(iso);
-  if (!Number.isFinite(date.getTime())) return iso;
-  const datePart = `${pad4(date.getUTCFullYear())}/${pad2(date.getUTCMonth() + 1)}/${pad2(date.getUTCDate())}`;
-  const timePart = `${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())}:${pad2(date.getUTCSeconds())}`;
-  return `${datePart} ${timePart} UTC`;
-}
-
 /** UTC の ISO 日時を `<input type="datetime-local">` 用のローカル時刻文字列に変換する。秒・ミリ秒が非 0 なら桁を保持する。 */
 export function toLocalDateTimeInputValue(iso: string): string {
   const date = new Date(iso);

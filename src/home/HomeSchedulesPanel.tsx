@@ -22,7 +22,6 @@ import {
 } from "../schedules/schedule-projection.js";
 import {
   formatLocalDateTime,
-  formatUtcDateTime,
   getLocalTimeZoneName,
 } from "../schedules/schedule-time.js";
 import {
@@ -58,18 +57,18 @@ function formatCompactScheduleWindow(
   if (startsAt && endsAt) {
     return {
       label: `${formatLocalDateTime(startsAt)} – ${formatLocalDateTime(endsAt)}`,
-      title: `Start ${formatLocalDateTime(startsAt)} ${localTimeZoneName} (${formatUtcDateTime(startsAt)}) · End ${formatLocalDateTime(endsAt)} ${localTimeZoneName} (${formatUtcDateTime(endsAt)})`,
+      title: `Start ${formatLocalDateTime(startsAt)} ${localTimeZoneName} · End ${formatLocalDateTime(endsAt)} ${localTimeZoneName}`,
     };
   }
   if (startsAt) {
     return {
       label: `From ${formatLocalDateTime(startsAt)}`,
-      title: `Start ${formatLocalDateTime(startsAt)} ${localTimeZoneName} (${formatUtcDateTime(startsAt)})`,
+      title: `Start ${formatLocalDateTime(startsAt)} ${localTimeZoneName}`,
     };
   }
   return {
     label: `Until ${formatLocalDateTime(endsAt!)}`,
-    title: `End ${formatLocalDateTime(endsAt!)} ${localTimeZoneName} (${formatUtcDateTime(endsAt!)})`,
+    title: `End ${formatLocalDateTime(endsAt!)} ${localTimeZoneName}`,
   };
 }
 
@@ -523,7 +522,7 @@ export function HomeSchedulesPanel({
                       className="home-schedule-next"
                       title={
                         effectiveNextAt
-                          ? `${formatLocalDateTime(effectiveNextAt)} ${localTimeZoneName} (${formatUtcDateTime(effectiveNextAt)})`
+                          ? `${formatLocalDateTime(effectiveNextAt)} ${localTimeZoneName}`
                           : undefined
                       }
                     >
@@ -552,7 +551,7 @@ export function HomeSchedulesPanel({
                         type="button"
                         className="home-schedule-run-button"
                         aria-label={`View Run Details: ${promptLead}`}
-                        title={`${formatLocalDateTime(schedule.latestRun.firedAt)} ${localTimeZoneName} (${formatUtcDateTime(schedule.latestRun.firedAt)})`}
+                        title={`${formatLocalDateTime(schedule.latestRun.firedAt)} ${localTimeZoneName}`}
                         onClick={() =>
                           setDialogMode({ kind: "detail", schedule })
                         }

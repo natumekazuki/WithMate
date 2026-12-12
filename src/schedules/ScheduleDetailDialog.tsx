@@ -39,7 +39,6 @@ import {
   defaultOnceLocalDateTimeInput,
   formatLocalDateTime,
   formatLocalTimeZoneForDate,
-  formatUtcDateTime,
   getLocalDateTimeInputStep,
   getLocalTimeZoneName,
   isSameLocalDateTimeInputValue,
@@ -1159,12 +1158,7 @@ export function ScheduleDetailDialog({
                     {schedule.trigger.expression} UTC
                   </span>
                 ) : (
-                  <>
-                    <span>{formatLocalDateTime(schedule.trigger.at)}</span>
-                    <span className="schedule-sub-inline schedule-mono">
-                      {formatUtcDateTime(schedule.trigger.at)}
-                    </span>
-                  </>
+                  <span>{formatLocalDateTime(schedule.trigger.at)}</span>
                 )}
               </dd>
             </div>
@@ -1174,9 +1168,6 @@ export function ScheduleDetailDialog({
                 <dt>Start At</dt>
                 <dd>
                   <span>{formatLocalDateTime(schedule.startsAt)}</span>
-                  <span className="schedule-sub-inline schedule-mono">
-                    {formatUtcDateTime(schedule.startsAt)}
-                  </span>
                 </dd>
               </div>
             ) : null}
@@ -1186,9 +1177,6 @@ export function ScheduleDetailDialog({
                 <dt>End At</dt>
                 <dd>
                   <span>{formatLocalDateTime(schedule.endsAt)}</span>
-                  <span className="schedule-sub-inline schedule-mono">
-                    {formatUtcDateTime(schedule.endsAt)}
-                  </span>
                 </dd>
               </div>
             ) : null}
@@ -1198,9 +1186,6 @@ export function ScheduleDetailDialog({
                 <dt>Next Retry</dt>
                 <dd>
                   <span>{formatLocalDateTime(activeRetryAt)}</span>
-                  <span className="schedule-sub-inline schedule-mono">
-                    {formatUtcDateTime(activeRetryAt)}
-                  </span>
                 </dd>
               </div>
             ) : schedule.trigger.kind === "cron" &&
@@ -1210,9 +1195,6 @@ export function ScheduleDetailDialog({
                 <dt>Next Run</dt>
                 <dd>
                   <span>{formatLocalDateTime(schedule.nextAt)}</span>
-                  <span className="schedule-sub-inline schedule-mono">
-                    {formatUtcDateTime(schedule.nextAt)}
-                  </span>
                 </dd>
               </div>
             ) : null}
@@ -1225,9 +1207,6 @@ export function ScheduleDetailDialog({
                 <dt>Regular</dt>
                 <dd>
                   <span>{formatLocalDateTime(schedule.nextAt)}</span>
-                  <span className="schedule-sub-inline schedule-mono">
-                    {formatUtcDateTime(schedule.nextAt)}
-                  </span>
                 </dd>
               </div>
             ) : null}
@@ -1323,9 +1302,6 @@ export function ScheduleDetailDialog({
                             <span className="schedule-run-time">
                               {formatLocalDateTime(run.firedAt)}
                             </span>
-                            <span className="schedule-sub-inline schedule-mono">
-                              {formatUtcDateTime(run.firedAt)}
-                            </span>
                           </div>
                           {canOpenConversation ? (
                             <button
@@ -1356,11 +1332,7 @@ export function ScheduleDetailDialog({
                         ) : null}
                         {schedule.state === "active" && run.retryAt ? (
                           <p className="schedule-run-retry">
-                            Retry {formatLocalDateTime(run.retryAt)} (
-                            <span className="schedule-mono">
-                              {formatUtcDateTime(run.retryAt)}
-                            </span>
-                            )
+                            Retry {formatLocalDateTime(run.retryAt)}
                           </p>
                         ) : null}
                       </li>
@@ -1722,26 +1694,18 @@ export function ScheduleDetailDialog({
             <div className="schedule-next-preview">
               {triggerPreview?.status === "ok" ? (
                 triggerKind === "once" ? (
-                  <>
-                    <span className="schedule-sub-inline schedule-mono">
-                      {formatUtcDateTime(triggerPreview.scheduledAt)}
+                  triggerPreview.isPastOnce ? (
+                    <span className="schedule-preview-error">
+                      Time is in the past.
                     </span>
-                    {triggerPreview.isPastOnce ? (
-                      <span className="schedule-preview-error">
-                        Time is in the past.
-                      </span>
-                    ) : triggerPreview.isOutsideWindow ? (
-                      <span className="schedule-sub-inline">
-                        No upcoming run in this window.
-                      </span>
-                    ) : null}
-                  </>
+                  ) : triggerPreview.isOutsideWindow ? (
+                    <span className="schedule-sub-inline">
+                      No upcoming run in this window.
+                    </span>
+                  ) : null
                 ) : triggerPreview.nextAt ? (
                   <span className="schedule-sub-inline">
-                    Next {formatLocalDateTime(triggerPreview.nextAt)}{" "}
-                    <span className="schedule-mono">
-                      ({formatUtcDateTime(triggerPreview.nextAt)})
-                    </span>
+                    Next {formatLocalDateTime(triggerPreview.nextAt)}
                   </span>
                 ) : triggerPreview.isOutsideWindow ? (
                   <span className="schedule-sub-inline">
@@ -1822,11 +1786,6 @@ export function ScheduleDetailDialog({
                     Clear
                   </button>
                 </div>
-                {effectiveStartsAt ? (
-                  <span className="schedule-sub-inline schedule-mono">
-                    {formatUtcDateTime(effectiveStartsAt)}
-                  </span>
-                ) : null}
               </div>
 
               <div className="schedule-field">
@@ -1893,11 +1852,6 @@ export function ScheduleDetailDialog({
                     Clear
                   </button>
                 </div>
-                {effectiveEndsAt ? (
-                  <span className="schedule-sub-inline schedule-mono">
-                    {formatUtcDateTime(effectiveEndsAt)}
-                  </span>
-                ) : null}
               </div>
             </div>
 
