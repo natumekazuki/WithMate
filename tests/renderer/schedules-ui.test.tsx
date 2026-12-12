@@ -2431,6 +2431,10 @@ test("ScheduleDetailDialog manages executionOptions override, keeps finished act
       }
       throw new Error(`Unexpected op: ${operation}`);
     }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** コマンドへの切替だけを検証するため、実行 API は呼ばれない。 */
+    executeScheduledCommand: async () => {
+      throw new Error("Unexpected command operation");
+    },
     /** 未使用。 */
     listSessionScheduleTargets: async () => [],
     /** 未使用。 */
@@ -2583,8 +2587,24 @@ test("ScheduleDetailDialog manages executionOptions override, keeps finished act
       '.schedule-checkbox-row input[type="checkbox"]',
     );
     assert.ok(checkbox);
+    /** 入力種別を切り替えて、元の Turn の設定欄が出入りすることを確認する。 */
+    const switchKind = async (kind: "Command" | "Turn") => {
+      const button = Array.from(
+        dom.window.document.querySelectorAll("button"),
+      ).find((node) => node.textContent?.trim() === kind);
+      assert.ok(button);
+      await act(async () => button.click());
+    };
+    await switchKind("Command");
+    assert.equal(
+      dom.window.document.querySelector(".schedule-checkbox-row"),
+      null,
+    );
+    await switchKind("Turn");
     await act(async () => {
-      checkbox.click();
+      dom.window.document
+        .querySelector<HTMLInputElement>(".schedule-checkbox-row input")!
+        .click();
     });
     const form = dom.window.document.querySelector<HTMLFormElement>(
       "#schedule-editor-form",
@@ -2632,6 +2652,143 @@ test("ScheduleDetailDialog manages executionOptions override, keeps finished act
     await act(async () => {
       root?.unmount();
     });
+    cleanup();
+  }
+});
+
+/** 不明な即時受付の再送が拒否されても、同じ下書きの実行 ID を作り直さない。 */
+test("an unconfirmed Run keeps its request ID after a rejected replay and across reopening the dialog", async () => {
+  const { dom, cleanup } = setupDom();
+  const doc = dom.window.document;
+  const target: SessionTarget = {
+    kind: "main",
+    sessionId: "command-main",
+    incarnationId: "command-inc",
+  };
+  const accepted = new Set<string>();
+  const requests: string[] = [];
+  /** 既存予約や別ウィンドウからの遷移は、このシナリオの対象外。 */
+  const empty = async () => [];
+  /** 通知購読は登録だけ受け付ける。 */
+  const subscribe = () => () => {};
+  /** 操作中に別ウィンドウを開くことはない。 */
+  const noNavigation = async () => {};
+  const api: SessionScheduleWindowApi = {
+    executeSessionSchedule: (async () => ({
+      ok: true,
+      data: { items: [], total: 0, nextOffset: null },
+    })) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 個体を固定し、再送で要求 ID だけが変わる故障を検出する。 */
+    listSessionScheduleTargets: async () => [
+      {
+        target,
+        title: "Commands",
+        parentTitle: null,
+        characterName: "",
+        characterIconPath: "",
+        isOpen: false,
+        updatedAt: "2026-12-09T00:00:00.000Z",
+      },
+    ],
+    resolveSessionScheduleTargets: empty,
+    subscribeSessionSchedulesChanged: subscribe,
+    openHomeSchedules: noNavigation,
+    subscribeOpenHomeSchedules: subscribe,
+    openScheduleRunConversation: noNavigation,
+    subscribeOpenScheduleRunConversation: subscribe,
+    /** 最初の実行は記録して応答を失わせ、次の要求だけを未変更で拒否する。 */
+    executeScheduledCommand: async (request) => {
+      if (request.operation !== "run") {
+        return { ok: true, data: { items: [], nextOffset: null } };
+      }
+      requests.push(request.requestId);
+      assert.deepEqual(request.target, target);
+      if (requests.length === 2) {
+        return { ok: false, effect: "none", message: "Maintenance" };
+      }
+      accepted.add(request.requestId);
+      if (requests.length === 1) {
+        return {
+          ok: false,
+          effect: "unknown",
+          message: "Lost the reply after acceptance",
+        };
+      }
+      return { ok: true, data: undefined };
+    },
+  };
+  let root: Root | undefined;
+  /** タブやダイアログの操作を、React の更新が済むまで待つ。 */
+  const click = async (selector: string) => {
+    const button = doc.querySelector<HTMLButtonElement>(selector);
+    assert.ok(button, selector);
+    await act(async () => button.click());
+  };
+  /** ユーザーに見えるボタン名でコマンドの操作を選ぶ。 */
+  const button = async (text: string) => {
+    const element = Array.from(doc.querySelectorAll("button")).find(
+      (node) => node.textContent?.trim() === text,
+    );
+    assert.ok(element, text);
+    await act(async () => element.click());
+  };
+  /** ダイアログを開き直しても、同じ入力として照合できる下書きを作る。 */
+  const draft = async () => {
+    await click('[aria-label="New Schedule"]');
+    await button("Command");
+    await button("Now");
+    const setter = Object.getOwnPropertyDescriptor(
+      dom.window.HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!;
+    await act(async () => {
+      for (const [id, value] of [
+        ["schedule-form-prompt", "echo demo"],
+        ["schedule-command-cwd", "C:/demo"],
+      ]) {
+        const field = doc.getElementById(id);
+        assert.ok(field);
+        setter.call(field, value);
+        field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      }
+    });
+  };
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(doc.getElementById("root")!);
+    await act(async () => {
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText=""
+          selectedTarget={target}
+          onChangeSelectedTarget={() => {}}
+        />,
+      );
+    });
+    await draft();
+    await button("Run");
+    assert.match(
+      doc.querySelector('[role="alert"]')?.textContent ?? "",
+      /Result Unconfirmed/,
+    );
+    await click('[aria-label="Close Schedule Dialog"]');
+    await draft();
+    await button("Run");
+    assert.match(
+      doc.querySelector('[role="alert"]')?.textContent ?? "",
+      /Result Unconfirmed/,
+    );
+    await button("Run");
+    assert.equal(doc.querySelector('[role="dialog"]'), null);
+    assert.deepEqual(requests, [requests[0], requests[0], requests[0]]);
+    assert.equal(accepted.size, 1);
+    await draft();
+    await button("Run");
+    assert.notEqual(requests.at(-1), requests[0]);
+    assert.equal(accepted.size, 2);
+  } finally {
+    await act(async () => root?.unmount());
     cleanup();
   }
 });

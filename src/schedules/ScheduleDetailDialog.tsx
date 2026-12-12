@@ -60,6 +60,11 @@ import {
 
 const RUN_HISTORY_PAGE_LIMIT = 20;
 const DEFAULT_CRON_INPUT = "0 * * * *";
+// 同じ Home ウィンドウでは、ダイアログや Schedules タブを閉じても未確認の ID を保持する。
+const unconfirmedCommandAttempts = new WeakMap<
+  SessionScheduleWindowApi,
+  Map<string, string>
+>();
 const COMMAND_RESUME_LABELS: Record<SessionCommandInput["resume"], string> = {
   both: "Both",
   success: "On Success",
@@ -91,6 +96,21 @@ type PendingCreateAttempt = {
 /** 実行履歴の一試行を一意に識別するキーを返す。 */
 function scheduleRunKey(run: SessionScheduleRun): string {
   return `${run.occurrenceAt}#${run.attempt}`;
+}
+
+/** 定義を編集した後も、既に受け付けた実行は元の種別と状態で案内する。 */
+function ActiveScheduleRun({ run }: { run: SessionScheduleRun | null }) {
+  if (!run || (run.status !== "queued" && run.status !== "running"))
+    return null;
+  const { label } = formatScheduleRunStatus(run, { allowRetrying: false });
+  return (
+    <div className="schedule-prop-row">
+      <dt>{run.executionId ? "Active Command" : "Active Turn"}</dt>
+      <dd className="schedule-prop-info" role="status">
+        {run.turnId ? `Turn ${run.turnId} · ${label}` : label}
+      </dd>
+    </div>
+  );
 }
 
 /** 予約に保存された実行設定オーバーライドを要約文字列へ整形する。未指定なら空文字を返す。 */
@@ -255,9 +275,6 @@ export function ScheduleDetailDialog({
   const [runNow, setRunNow] = useState(false);
   const commandMode = inputKind === "command";
   const immediate = mode.kind === "new" && commandMode && runNow;
-  const immediateAttempt = useRef<{ fingerprint: string; id: string } | null>(
-    null,
-  );
   const commandInput: SessionCommandInput = {
     command: commandText,
     cwd,
@@ -305,9 +322,9 @@ export function ScheduleDetailDialog({
 
   const activeSchedule = mode.kind === "new" ? null : mode.schedule;
   const activeScheduleId = activeSchedule?.id ?? null;
-  const latestDetailScheduleRef = useRef<SessionSchedule | null>(null);
-  latestDetailScheduleRef.current =
-    mode.kind === "detail" ? mode.schedule : null;
+  const displayedScheduleRef = useRef<SessionSchedule | null>(null);
+  displayedScheduleRef.current =
+    mode.kind === "detail" || mode.kind === "cancel" ? mode.schedule : null;
   const onChangeModeRef = useRef(onChangeMode);
   onChangeModeRef.current = onChangeMode;
   const definitionGenerationRef = useRef(0);
@@ -331,7 +348,6 @@ export function ScheduleDetailDialog({
     setOpenRunError("");
     setClearExecutionOptions(false);
     setRunNow(false);
-    immediateAttempt.current = null;
     setOnceBadInput(false);
     setStartsAtBadInput(false);
     setEndsAtBadInput(false);
@@ -424,21 +440,25 @@ export function ScheduleDetailDialog({
     }
   }, [mode.kind, activeScheduleId]);
 
-  // 詳細モード時の変更通知を受け取ったら、定義再取得と実行履歴再取得を個別に起動する。
+  // 取消確認中も実行は続くので、定義と履歴に使う既存の変更通知で最新状態を読む。
   useEffect(() => {
-    if (mode.kind !== "detail" || !activeScheduleId) return;
+    if ((mode.kind !== "detail" && mode.kind !== "cancel") || !activeScheduleId)
+      return;
     return api.subscribeSessionSchedulesChanged((event) => {
       if (event?.scheduleId && event.scheduleId !== activeScheduleId) {
         return;
       }
       setDefinitionReloadTick((tick) => tick + 1);
-      setRunsReloadTick((tick) => tick + 1);
+      if (mode.kind === "detail") setRunsReloadTick((tick) => tick + 1);
     });
   }, [api, mode.kind, activeScheduleId]);
 
-  // 詳細モード時に予約定義だけを独立して最新化し、失敗時も既存の履歴表示を巻き込まない。
+  // 定義と履歴は独立して読む。取消確認は実行状態だけを更新し、操作対象の版は固定する。
   useEffect(() => {
-    if (mode.kind !== "detail" || !activeScheduleId) {
+    if (
+      (mode.kind !== "detail" && mode.kind !== "cancel") ||
+      !activeScheduleId
+    ) {
       definitionGenerationRef.current += 1;
       return;
     }
@@ -452,19 +472,30 @@ export function ScheduleDetailDialog({
           return;
         }
         const latestSchedule = latestResult.data;
-        const currentSchedule = latestDetailScheduleRef.current;
+        const currentSchedule = displayedScheduleRef.current;
+        if (!currentSchedule) return;
+        const runChanged =
+          JSON.stringify(latestSchedule.latestRun) !==
+          JSON.stringify(currentSchedule.latestRun);
+        if (mode.kind === "cancel") {
+          if (runChanged)
+            onChangeModeRef.current({
+              kind: "cancel",
+              schedule: {
+                ...currentSchedule,
+                latestRun: latestSchedule.latestRun,
+              },
+            });
+          return;
+        }
         if (
-          currentSchedule &&
-          (latestSchedule.revision !== currentSchedule.revision ||
-            latestSchedule.updatedAt !== currentSchedule.updatedAt ||
-            latestSchedule.state !== currentSchedule.state ||
-            latestSchedule.startsAt !== currentSchedule.startsAt ||
-            latestSchedule.endsAt !== currentSchedule.endsAt ||
-            latestSchedule.nextAt !== currentSchedule.nextAt ||
-            latestSchedule.latestRun?.status !==
-              currentSchedule.latestRun?.status ||
-            latestSchedule.latestRun?.retryAt !==
-              currentSchedule.latestRun?.retryAt)
+          latestSchedule.revision !== currentSchedule.revision ||
+          latestSchedule.updatedAt !== currentSchedule.updatedAt ||
+          latestSchedule.state !== currentSchedule.state ||
+          latestSchedule.startsAt !== currentSchedule.startsAt ||
+          latestSchedule.endsAt !== currentSchedule.endsAt ||
+          latestSchedule.nextAt !== currentSchedule.nextAt ||
+          runChanged
         ) {
           onChangeModeRef.current({
             kind: "detail",
@@ -911,22 +942,36 @@ export function ScheduleDetailDialog({
         return;
       }
       const target = selectedOption.target;
-      const fingerprint = JSON.stringify({ target, ...commandInput });
-      if (immediateAttempt.current?.fingerprint !== fingerprint)
-        immediateAttempt.current = { fingerprint, id: crypto.randomUUID() };
+      const fingerprint = JSON.stringify([
+        sessionTargetKey(target),
+        commandInput,
+      ]);
+      let attempts = unconfirmedCommandAttempts.get(api);
+      if (!attempts) {
+        attempts = new Map();
+        unconfirmedCommandAttempts.set(api, attempts);
+      }
+      const previous = attempts.get(fingerprint);
+      const requestId = previous ?? crypto.randomUUID();
+      attempts.set(fingerprint, requestId);
       setBusyAction("save");
       try {
         const result = await api.executeScheduledCommand({
           operation: "run",
           target,
-          requestId: immediateAttempt.current.id,
+          requestId,
           ...commandInput,
         });
         if (!result.ok) {
-          setActionFailure(result);
-          if (result.effect === "none") immediateAttempt.current = null;
+          if (!previous && result.effect === "none")
+            attempts.delete(fingerprint);
+          // 再送の拒否は、その前の要求が未受付だった証拠にはならない。
+          setActionFailure(
+            previous ? { ...result, effect: "unknown" } : result,
+          );
           return;
         }
+        attempts.delete(fingerprint);
         if (mountedRef.current) onCommandQueued?.(target);
       } catch (error) {
         setActionFailure({
@@ -1241,10 +1286,6 @@ export function ScheduleDetailDialog({
     );
     const canPauseOrResume =
       schedule.trigger.kind === "cron" && schedule.state !== "canceled";
-    const latestRunActive =
-      schedule.latestRun &&
-      (schedule.latestRun.status === "queued" ||
-        schedule.latestRun.status === "running");
     const showHistorySection =
       runs.length > 0 ||
       runsPending ||
@@ -1277,7 +1318,7 @@ export function ScheduleDetailDialog({
               <>
                 <div className="schedule-prop-row">
                   <dt>Working Directory</dt>
-                  <dd>{schedule.input.cwd}</dd>
+                  <dd className="schedule-wrap-text">{schedule.input.cwd}</dd>
                 </div>
                 <div className="schedule-prop-row">
                   <dt>Resume Session</dt>
@@ -1373,16 +1414,8 @@ export function ScheduleDetailDialog({
               </div>
             ) : null}
 
-            {schedule.state !== "active" && latestRunActive ? (
-              <div className="schedule-prop-row">
-                <dt>Active Turn</dt>
-                <dd className="schedule-prop-info" role="status">
-                  {schedule.latestRun?.turnId
-                    ? `Turn ${schedule.latestRun.turnId}`
-                    : "Queued"}{" "}
-                  · {schedule.latestRun?.status}
-                </dd>
-              </div>
+            {schedule.state !== "active" ? (
+              <ActiveScheduleRun run={schedule.latestRun} />
             ) : null}
           </dl>
 
@@ -1590,7 +1623,7 @@ export function ScheduleDetailDialog({
         ? `${formatTargetDisplayName(activeSchedule.target, editTargetDisplay)}${activeSchedule.target.kind === "auxiliary" ? " · Auxiliary" : ""}`
         : "";
     const editExecutionSummary =
-      editing && activeSchedule
+      !commandMode && editing && activeSchedule
         ? formatScheduleExecutionOptions(
             "userMessage" in activeSchedule.input
               ? activeSchedule.input.executionOptions
@@ -1749,7 +1782,7 @@ export function ScheduleDetailDialog({
             <textarea
               id="schedule-form-prompt"
               ref={promptInputRef}
-              className="launch-field-input schedule-textarea"
+              className={`launch-field-input schedule-textarea${commandMode ? " is-command" : ""}`}
               aria-label={commandMode ? "Command" : "Schedule Prompt"}
               rows={commandMode ? 4 : 10}
               value={commandMode ? commandText : prompt}
@@ -1765,7 +1798,7 @@ export function ScheduleDetailDialog({
           </div>
 
           {commandMode ? (
-            <div className="schedule-window-grid">
+            <>
               <div className="schedule-field">
                 <label
                   className="schedule-field-label"
@@ -1773,9 +1806,10 @@ export function ScheduleDetailDialog({
                 >
                   Working Directory
                 </label>
-                <input
+                <textarea
                   id="schedule-command-cwd"
-                  className="launch-field-input"
+                  className="launch-field-input schedule-command-cwd"
+                  rows={2}
                   value={cwd}
                   disabled={busyAction !== null}
                   onChange={(event) => setCwd(event.target.value)}
@@ -1808,7 +1842,7 @@ export function ScheduleDetailDialog({
                   )}
                 </select>
               </div>
-            </div>
+            </>
           ) : null}
 
           <div className="schedule-field">
@@ -2184,10 +2218,7 @@ export function ScheduleDetailDialog({
       sessionTargetKey(schedule.target),
     );
     const targetName = formatTargetDisplayName(schedule.target, targetDisplay);
-    const latestRunActive =
-      schedule.latestRun &&
-      (schedule.latestRun.status === "queued" ||
-        schedule.latestRun.status === "running");
+    const commandSchedule = "command" in schedule.input;
     return {
       title: "Cancel Schedule",
       statusBadge: null,
@@ -2195,22 +2226,17 @@ export function ScheduleDetailDialog({
       body: (
         <div className="schedule-dialog-body">
           <div className="schedule-prop-block">
-            <span className="schedule-prop-key">Prompt</span>
+            <span className="schedule-prop-key">
+              {commandSchedule ? "Command" : "Prompt"}
+            </span>
             <div className="schedule-prompt-full is-compact">
               {scheduleActionText(schedule.input)}
             </div>
           </div>
-          {latestRunActive ? (
+          {schedule.latestRun?.status === "queued" ||
+          schedule.latestRun?.status === "running" ? (
             <dl className="schedule-props">
-              <div className="schedule-prop-row">
-                <dt>Active Turn</dt>
-                <dd className="schedule-prop-info">
-                  {schedule.latestRun?.turnId
-                    ? `Turn ${schedule.latestRun.turnId}`
-                    : "Queued"}{" "}
-                  · {schedule.latestRun?.status}
-                </dd>
-              </div>
+              <ActiveScheduleRun run={schedule.latestRun} />
             </dl>
           ) : null}
         </div>
@@ -2250,7 +2276,7 @@ export function ScheduleDetailDialog({
               onClick={() => void handleConfirmCancel(schedule)}
             >
               <ButtonContent busy={busyAction === "cancel"}>
-                Cancel Schedule
+                {commandSchedule ? "Cancel Future Runs" : "Cancel Schedule"}
               </ButtonContent>
             </button>
           </div>

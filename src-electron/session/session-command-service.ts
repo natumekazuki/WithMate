@@ -285,32 +285,45 @@ export class SessionCommandService {
     if (this.delivering) return;
     clearTimeout(this.notificationTimer);
     this.delivering = runWithoutRuntimeTurnAdmission(async () => {
+      let retry = false;
       while (this.notificationDirty && !this.closing && !this.paused) {
         this.notificationDirty = false;
         try {
-          for (const id of await this.deps.store.pendingNotifications()) {
-            if (this.closing || this.paused) return;
-            /** 先にコミットされていれば同じ受付へ収束する。 */
-            const deliver = () => this.deps.store.deliverNotification(id);
-            const receipt = await deliver().catch((error: unknown) => {
-              if (!(error instanceof StorageWorkerUnknownOutcomeError))
-                throw error;
-              return deliver();
-            });
-            if (receipt) this.deps.notify(receipt);
-          }
+          retry = await this.deliverNotifications();
         } catch (error) {
           this.deps.report(error);
-          if (!this.closing)
-            this.notificationTimer = setTimeout(
-              () => this.wakeNotifications(),
-              60_000,
-            );
-          return;
+          retry = true;
         }
       }
+      if (retry && !this.closing)
+        this.notificationTimer = setTimeout(
+          () => this.wakeNotifications(),
+          60_000,
+        );
     }).finally(() => {
       this.delivering = null;
     });
+  }
+
+  /** 一件を照合できなくても、他の Session の通知を保留しない。 */
+  private async deliverNotifications(): Promise<boolean> {
+    const ids = await this.deps.store.pendingNotifications();
+    let retry = false;
+    for (const id of ids) {
+      if (this.closing || this.paused) break;
+      try {
+        /** 応答だけを失った場合も、保存済みの受付と同じ実行 ID で照合する。 */
+        const deliver = () => this.deps.store.deliverNotification(id);
+        const receipt = await deliver().catch((error: unknown) => {
+          if (!(error instanceof StorageWorkerUnknownOutcomeError)) throw error;
+          return deliver();
+        });
+        if (receipt) this.deps.notify(receipt);
+      } catch (error) {
+        retry = true;
+        this.deps.report(error);
+      }
+    }
+    return retry;
   }
 }

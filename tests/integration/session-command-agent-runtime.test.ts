@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import fs from "node:fs";
 import {
   access,
   mkdir,
@@ -9,6 +10,7 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -87,7 +89,7 @@ async function setup(t: TestContext) {
   let clock = new Date("2030-01-01T00:00:01Z");
   let loseFire = false;
   let claimGate: Promise<void> | undefined;
-  let deliveryGate: Promise<void> | undefined;
+  let deliveryGate: { executionId: string; wait: Promise<void> } | undefined;
   let fixture:
     Awaited<ReturnType<typeof startSessionAgentRuntimeFixture>> | undefined;
   const notified: SessionTurnQueueReceipt[] = [];
@@ -174,7 +176,8 @@ async function setup(t: TestContext) {
             return async (
               ...args: Parameters<typeof store.deliverNotification>
             ) => {
-              if (deliveryGate) await deliveryGate;
+              if (deliveryGate?.executionId === args[0])
+                await deliveryGate.wait;
               const value = await store.deliverNotification(...args);
               if (loseCompletion && value) {
                 loseCompletion = false;
@@ -354,8 +357,8 @@ async function setup(t: TestContext) {
       claimGate = gate;
     },
     /** 実行結果を確定してから通常 Turn の受付だけを遅らせる。 */
-    delayDelivery: (gate: Promise<void>) => {
-      deliveryGate = gate;
+    delayDelivery: (executionId: string, wait: Promise<void>) => {
+      deliveryGate = { executionId, wait };
     },
     /** 実サービスの保守入りと復帰を制御する。 */
     pause: () => service!.pause(),
@@ -730,22 +733,25 @@ test(
   async (t) => {
     const task = await setup(t);
     const main = await task.begin(task.target);
+    const auxiliary = await task.begin(task.auxTarget);
     const claim = Promise.withResolvers<void>();
     const delivery = Promise.withResolvers<void>();
+    const first = randomUUID();
+    const second = randomUUID();
     task.delayClaim(claim.promise);
-    task.delayDelivery(delivery.promise);
+    task.delayDelivery(first, delivery.promise);
     try {
       await task.start();
-      const first = randomUUID();
-      const second = randomUUID();
       await main.cli("command_run", {
         requestId: first,
-        command: printCwd(),
+        command: windows
+          ? "cd& echo executed>> first-count.txt"
+          : "pwd; echo executed >> first-count.txt",
         cwd: task.directory,
       });
-      await main.cli("command_run", {
+      await auxiliary.cli("command_run", {
         requestId: second,
-        command: shellResult(27),
+        command: `echo executed >> second-count.txt${windows ? "&" : ";"} ${shellResult(27)}`,
         cwd: task.directory,
       });
       await until(
@@ -773,7 +779,7 @@ test(
       );
       task.resume();
       await until(
-        async () => (await main.get(second)).exitCode === 27 || undefined,
+        async () => (await auxiliary.get(second)).exitCode === 27 || undefined,
       );
       assert.equal((await main.get(first)).exitCode, 0);
       assert.equal(
@@ -786,8 +792,17 @@ test(
         second,
       ]);
       delivery.reject(new Error("Queue unavailable before acceptance"));
-      await until(async () => task.runtimeErrors.length > 0 || undefined);
-      task.delayDelivery(Promise.resolve());
+      await until(async () => task.notified.length === 1 || undefined);
+      assert.equal(task.notified[0]?.sessionId, task.auxTarget.sessionId);
+      assert.equal(
+        task.notified[0]?.captured.origin?.command?.executionId,
+        second,
+      );
+      assert.ok(task.runtimeErrors.length > 0);
+      assert.deepEqual(await task.store().command.pendingNotifications(), [
+        first,
+      ]);
+      task.delayDelivery(first, Promise.resolve());
       await task.reopen();
       await task.start();
       await until(async () => task.notified.length === 2 || undefined);
@@ -795,12 +810,85 @@ test(
         task.notified.map(
           (receipt) => receipt.captured.origin?.command?.executionId,
         ),
-        [first, second],
+        [second, first],
       );
       assert.deepEqual(await task.store().command.pendingNotifications(), []);
+      for (const file of ["first-count.txt", "second-count.txt"]) {
+        assert.equal(
+          (await readFile(join(task.directory, file), "utf8")).trim(),
+          "executed",
+        );
+      }
     } finally {
       claim.resolve();
       delivery.resolve();
+    }
+  },
+);
+
+/** 実プロセス終了後のログ flush が遅くても、保存を待って FIFO と通知を進める。 */
+test(
+  "slow stdout flush is not a process stop failure",
+  { timeout: 20000 },
+  async (t) => {
+    const task = await setup(t);
+    const main = await task.begin(task.target);
+    const first = randomUUID();
+    const second = randomUUID();
+    const flushStarted = Promise.withResolvers<void>();
+    const flush = Promise.withResolvers<void>();
+    const open = fs.createWriteStream;
+    t.mock.method(
+      fs,
+      "createWriteStream",
+      (
+        file: Parameters<typeof open>[0],
+        options: Parameters<typeof open>[1],
+      ) => {
+        if (!String(file).endsWith(join(first, "stdout.log")))
+          return open(file, options);
+        assert.ok(options && typeof options === "object" && options.flush);
+        /** 書き込み先は実ファイルのまま、flush だけを停止確認の期限より長く保留する。 */
+        const sync = (...[fd, callback]: Parameters<typeof fs.fsync>) => {
+          flushStarted.resolve();
+          void flush.promise.then(() => fs.fsync(fd, callback));
+        };
+        const controlledFs = { ...fs, fsync: sync };
+        return open(file, { ...options, fs: controlledFs });
+      },
+    );
+    syncBuiltinESMExports();
+    try {
+      await task.start();
+      for (const requestId of [first, second]) {
+        await main.cli("command_run", {
+          requestId,
+          command: shellResult(0),
+          cwd: task.directory,
+        });
+      }
+      await flushStarted.promise;
+      await delay(5200);
+      assert.equal((await main.get(first)).state, "running");
+      assert.equal((await main.get(second)).state, "waiting");
+      assert.equal(task.notified.length, 0);
+      flush.resolve();
+      await until(async () => task.notified.length === 2 || undefined);
+      assert.deepEqual(
+        task.notified.map(
+          (receipt) => receipt.captured.origin?.command?.executionId,
+        ),
+        [first, second],
+      );
+      const result = await main.get(first);
+      assert.equal(result.state, "completed");
+      assert.match(await readFile(result.stdoutPath, "utf8"), /stdout-tail/);
+      assert.equal((await main.get(second)).state, "completed");
+      assert.deepEqual(task.runtimeErrors, []);
+    } finally {
+      flush.resolve();
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
     }
   },
 );

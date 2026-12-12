@@ -9,6 +9,7 @@ import { ErrorDetailsButton } from "../ui/error-details.js";
 import { LoadError } from "../ui/load-error.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { formatLocalDateTime } from "./schedule-time.js";
+import { formatCommandRunStatus } from "./schedule-projection.js";
 
 /** 即時分と予約分を同じ順序で表示する。Session 絞り込みでも待機順位は全体のまま。 */
 export function CommandRuns({
@@ -115,7 +116,7 @@ export function CommandRuns({
         aria-label="Command Runs"
       >
         {page?.items.map(({ result, waitingPosition }) => {
-          const state = COMMAND_RUN_LABELS[result.state];
+          const state = formatCommandRunStatus(result);
           return (
             <article
               className="home-schedule-row"
@@ -152,9 +153,7 @@ export function CommandRuns({
                 <span className={`schedule-status-badge tone-${state.tone}`}>
                   {waitingPosition !== null
                     ? `Queued #${waitingPosition}`
-                    : result.state === "completed"
-                      ? `Exit ${result.exitCode}`
-                      : state.label}
+                    : state.label}
                 </span>
                 <div className="schedule-dialog-footer-right">
                   <button
@@ -209,19 +208,3 @@ export function CommandRuns({
     </div>
   );
 }
-
-const COMMAND_RUN_LABELS = {
-  waiting: { label: "Queued", tone: "running" },
-  running: { label: "Running", tone: "running" },
-  stopping: { label: "Stopping", tone: "warning" },
-  completed: { label: "Completed", tone: "muted" },
-  canceled: { label: "Canceled", tone: "muted" },
-  stopped: { label: "Stopped", tone: "muted" },
-  start_failed: { label: "Start Failed", tone: "danger" },
-  interrupted: { label: "Interrupted", tone: "warning" },
-  unknown: { label: "Result Unconfirmed", tone: "warning" },
-  save_failed: { label: "Save Failed", tone: "danger" },
-} satisfies Record<
-  SessionCommandResult["state"],
-  { label: string; tone: string }
->;

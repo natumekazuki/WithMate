@@ -111,7 +111,7 @@ export async function runSessionCommand(
     while (owned.hasProcesses() && Date.now() < deadline) await delay(25);
     if (!owned.hasProcesses()) {
       stopped = await Promise.race([
-        Promise.all([closed, output]).then(() => true as const),
+        closed.then(() => true as const),
         delay(Math.max(0, deadline - Date.now()), false as const, {
           ref: false,
         }),
@@ -125,13 +125,14 @@ export async function runSessionCommand(
       child.stdout.destroy();
       child.stderr.destroy();
     }
-    await output;
     try {
       owned.release();
     } catch {
       stopped = false;
     }
   }
+  // プロセスの停止期限に、停止が確認できた後のログの flush は含めない。
+  await output;
   if (!stopped)
     return {
       state: "unknown",
