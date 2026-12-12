@@ -493,6 +493,9 @@ test("Character 3列グリッドは端数行へのキーボード到達と検索
       root = createRoot(container);
       root.render(<GridHarness />);
     });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     const trigger = container.querySelector<HTMLButtonElement>(
       "#launch-character-trigger",
     )!;

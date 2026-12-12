@@ -25,6 +25,7 @@ type CharacterPickerItem =
 
 /** ポップオーバーの描画位置・幅・高さとグリッド列数。 */
 type PopoverLayoutState = {
+  positioned: boolean;
   style: CSSProperties;
   columns: number;
 };
@@ -144,11 +145,13 @@ export function HomeLaunchCharacterPicker({
   const searchRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const initialSelectedIndexRef = useRef(0);
   const composingRef = useRef(false);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [popoverLayout, setPopoverLayout] = useState<PopoverLayoutState>({
+    positioned: false,
     style: { visibility: "hidden" },
     columns: 3,
   });
@@ -260,6 +263,7 @@ export function HomeLaunchCharacterPicker({
     const columns = resolvePickerColumns(width);
 
     setPopoverLayout({
+      positioned: true,
       columns,
       style: {
         left: `${left}px`,
@@ -284,28 +288,43 @@ export function HomeLaunchCharacterPicker({
 
   useLayoutEffect(() => {
     if (!isOpen) {
-      setPopoverLayout((current) => ({
-        ...current,
-        style: { visibility: "hidden" },
-      }));
+      setPopoverLayout((current) =>
+        current.positioned
+          ? {
+              ...current,
+              positioned: false,
+              style: { visibility: "hidden" },
+            }
+          : current,
+      );
       return;
     }
-    updatePosition();
     const selectedIndex = allItems.findIndex((item) =>
       item.kind === "random"
         ? randomCharacterSelected
         : !randomCharacterSelected && item.character.id === selectedCharacterId,
     );
     const initialIndex = selectedIndex >= 0 ? selectedIndex : 0;
+    initialSelectedIndexRef.current = initialIndex;
     setActiveIndex(initialIndex);
-    optionRefs.current[initialIndex]?.scrollIntoView?.({ block: "nearest" });
+    updatePosition();
   }, [isOpen]);
+
+  useLayoutEffect(() => {
+    if (!isOpen || !popoverLayout.positioned) {
+      return;
+    }
+    // 高さと列数が DOM に反映された開き始めの1回だけ、選択中候補を一覧内へ収める。
+    optionRefs.current[initialSelectedIndexRef.current]?.scrollIntoView?.({
+      block: "nearest",
+    });
+    searchRef.current?.focus();
+  }, [isOpen, popoverLayout.positioned]);
 
   useEffect(() => {
     if (!isOpen) {
       return;
     }
-    searchRef.current?.focus();
     const doc = triggerRef.current?.ownerDocument ?? document;
     const view = doc.defaultView;
     /** ポップオーバーとトリガーの外側を押したらフォーカスを奪わず閉じる。 */
