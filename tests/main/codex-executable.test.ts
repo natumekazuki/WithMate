@@ -39,32 +39,45 @@ test("Codex uses native executables from the terminal PATH only", async (t) => {
     "#!/bin/sh\nexit 1\n",
     { mode: 0o755 },
   );
-  const excluded = [".", local, scripts].join(path.delimiter);
-  await assert.rejects(
-    resolveCodexExecutable({ Path: excluded }),
-    ProviderModelSetupError,
-  );
+  const excluded = [".", local].join(path.delimiter);
+  if (process.platform !== "darwin") {
+    await assert.rejects(resolveCodexExecutable({ Path: excluded }), {
+      message: /Codex CLI not found/,
+    });
+  }
   const native = path.join(global, filename);
   await writeFile(native, Buffer.from(header, "hex"), { mode: 0o755 });
   assert.equal(
     await resolveCodexExecutable({ Path: excluded + path.delimiter + global }),
     native,
   );
+  await assert.rejects(
+    resolveCodexExecutable({
+      Path: [excluded, scripts, global].join(path.delimiter),
+    }),
+    (error) =>
+      error instanceof ProviderModelSetupError &&
+      error.message.includes("not a runnable native executable"),
+  );
 });
 
-/** Windows の npm シムを介さず、同じインストールのプラットフォーム用実行ファイルを起動できるようにする。 */
+/** Electron と CPU が異なる公式 npm 導入も、シムを実行せず同じインストールの実行物へ解決する。 */
 test(
   "Codex resolves the Windows global npm shim to its native executable",
   { skip: !windows },
   async (t) => {
     const prefix = await fixture(t);
     const npmRoot = path.join(prefix, "node_modules", "@openai", "codex");
-    const cpu = process.arch === "arm64" ? "aarch64" : "x86_64";
-    const bin = path.join(
+    const arch = process.arch === "arm64" ? "x64" : "arm64";
+    const cpu = arch === "arm64" ? "aarch64" : "x86_64";
+    const platformRoot = path.join(
       npmRoot,
       "node_modules",
       "@openai",
-      "codex-win32-" + process.arch,
+      "codex-win32-" + arch,
+    );
+    const bin = path.join(
+      platformRoot,
       "vendor",
       cpu + "-pc-windows-msvc",
       "bin",
@@ -72,8 +85,46 @@ test(
     await mkdir(bin, { recursive: true });
     await writeFile(
       path.join(npmRoot, "package.json"),
-      JSON.stringify({ name: "@openai/codex", bin: { codex: "bin/codex.js" } }),
+      JSON.stringify({
+        name: "@openai/codex",
+        bin: { codex: "bin/codex.js" },
+        optionalDependencies: {
+          ["@openai/codex-win32-" + arch]:
+            "npm:@openai/codex@1.2.3-win32-" + arch,
+          ["@openai/codex-win32-" + process.arch]:
+            "npm:@openai/codex@1.2.3-win32-" + process.arch,
+        },
+      }),
     );
+    await writeFile(
+      path.join(platformRoot, "package.json"),
+      JSON.stringify({
+        name: "@openai/codex",
+        version: "1.2.3-win32-" + arch,
+      }),
+    );
+    const stale = path.join(
+      prefix,
+      "node_modules",
+      "@openai",
+      "codex-win32-" + process.arch,
+    );
+    const staleCpu = process.arch === "arm64" ? "aarch64" : "x86_64";
+    const staleBin = path.join(
+      stale,
+      "vendor",
+      staleCpu + "-pc-windows-msvc",
+      "bin",
+    );
+    await mkdir(staleBin, { recursive: true });
+    await writeFile(
+      path.join(stale, "package.json"),
+      JSON.stringify({
+        name: "@openai/codex",
+        version: "0.9.8-win32-" + process.arch,
+      }),
+    );
+    await writeFile(path.join(staleBin, filename), Buffer.from(header, "hex"));
     const native = path.join(bin, filename);
     await writeFile(native, Buffer.from(header, "hex"));
     await writeFile(

@@ -28,7 +28,9 @@ Homeからセッションの作成・再開やCharacterの管理を行い、Sess
 
 ### Codex
 
-[公式のCodex CLI](https://github.com/openai/codex#quickstart)を別途導入し、`codex`が端末のPATHで見つかるようにしてください。WithMateはCLIを同梱せず、モデル候補・利用枠・会話の開始と再開に端末版を使います。PATHを変更した場合はWithMateを再起動してください。
+[公式のCodex CLI](https://github.com/openai/codex#quickstart)を別途導入してください。WithMateはCLIを同梱せず、モデル候補・利用枠・会話の開始と再開に、アプリの起動元のPATHで最初に見つかる`codex`を使います。先頭の導入が壊れている場合は別の版へ切り替えません。
+
+macOSでPATHに候補がない場合は、公式インストーラーとHomebrewの標準導入先を探します。シェルの起動設定でだけPATHに追加した場合は、その端末からWithMateを起動してください。
 
 ### Antigravity
 
