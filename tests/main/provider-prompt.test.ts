@@ -304,6 +304,10 @@ it("Session種別・owner・toggleを適用し作業境界を保つ", () => {
   });
   assert.equal(dateOff.systemBodyText, normal.systemBodyText);
   assert.equal(dateOff.inputBodyText, "# User Input\n\n依頼本文");
+  assert.match(
+    normal.systemBodyText,
+    /# WithMate Local PR\n\n[\s\S]*full diff from the target merge base to the latest submitted head[\s\S]*pr_comment[\s\S]*pr_diff with mode:"full"[\s\S]*"previous" only as a supplement/u,
+  );
   const authoring = composeProviderPrompt({
     ...base,
     session: { ...base.session, sessionKind: "character-authoring" },
