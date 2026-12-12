@@ -844,9 +844,6 @@
   padding: 9px 12px;
   min-width: 0;
 }
-.local-pr-comment-head + p {
-  margin-top: 5px;
-}
 .local-pr-replies {
   margin-inline: 12px;
   border-inline-start: 2px solid var(--line);
@@ -875,6 +872,10 @@
   font-family: "Cascadia Code", "Consolas", monospace;
   font-size: 0.8rem;
   overflow-wrap: anywhere;
+}
+.local-pr-app button.local-pr-anchor-label {
+  padding: 2px 6px;
+  color: var(--ink);
 }
 
 .local-pr-warning {
@@ -940,6 +941,9 @@
 .local-pr-reader-toolbar {
   grid-column: 1 / -1;
   padding: 6px var(--local-pr-inset);
+}
+.local-pr-reader-toolbar [aria-pressed="false"] > span {
+  visibility: hidden;
 }
 
 .local-pr-revision-range {

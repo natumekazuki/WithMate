@@ -1495,6 +1495,10 @@ function Changes({
   );
   const [selectedPath, setPath] = useState(initialComment?.anchor?.path ?? "");
   const [view, setView] = useState<"unified" | "split">("unified");
+  const [showComments, setShowComments] = useState(true);
+  const [collapsedThreads, setCollapsedThreads] = useState<
+    Record<string, boolean>
+  >({});
   const [filesExpanded, setFilesExpanded] = useState(true);
   const [filesWidth, setFilesWidth] = useState<number>();
   const filesDragStart = useRef(220);
@@ -1568,11 +1572,20 @@ function Changes({
     }
     return { fileThreads, lineThreads };
   }, [pr.comments, version, path, mode]);
-  const fileRowCount = fileThreads.length > 0 ? 1 : 0;
+  const fileRowCount = showComments && fileThreads.length > 0 ? 1 : 0;
   const codeRef = useRef<HTMLDivElement>(null);
   const anchoredView = useRef<typeof view | null>(null);
+  const readingRow = useRef<number | "end" | null>(null);
   const [scrolledScope, setScrolledScope] = useState<string | null>(null);
-  const rowScope = JSON.stringify([pr.id, version, mode, path, view]);
+  // 画面外にある行も、コメント込みの実測高をコードだけの表示に流用しない。
+  const rowScope = JSON.stringify([
+    pr.id,
+    version,
+    mode,
+    path,
+    view,
+    showComments,
+  ]);
   const getItemKey = useCallback(
     (index: number) => `${rowScope}:${index - fileRowCount}`,
     [rowScope, fileRowCount],
@@ -1589,6 +1602,25 @@ function Changes({
     overscan: 20,
   });
   const visibleRows = virtualRows.getVirtualItems();
+  /** ファイルコメントの有無で仮想行の番号が変わるので、コード上の行を引き継ぐ。 */
+  function toggleComments() {
+    const code = codeRef.current;
+    if (code && code.scrollTop > 0) {
+      const item = virtualRows.getVirtualItemForOffset(code.scrollTop);
+      if (item)
+        readingRow.current = virtualRows.isAtEnd(1)
+          ? "end"
+          : item.index - fileRowCount;
+    }
+    setShowComments(!showComments);
+  }
+  useLayoutEffect(() => {
+    const row = readingRow.current;
+    readingRow.current = null;
+    if (row === "end") virtualRows.scrollToEnd();
+    else if (row !== null)
+      virtualRows.scrollToIndex(row + fileRowCount, { align: "start" });
+  }, [showComments, fileRowCount, virtualRows]);
   useLayoutEffect(() => {
     setScrolledScope(null);
     virtualRows.scrollToOffset(0);
@@ -1768,6 +1800,15 @@ function Changes({
         {...{ api, thread, run, busy }}
         prId={pr.id}
         revision={contentRevision}
+        disclosure={{
+          expanded: !collapsedThreads[thread.comment.id],
+          /** 行が仮想表示から外れても、元コメントごとの開閉を保持する。 */
+          toggle: () =>
+            setCollapsedThreads((current) => ({
+              ...current,
+              [thread.comment.id]: !current[thread.comment.id],
+            })),
+        }}
       />
     ));
 
@@ -1832,6 +1873,17 @@ function Changes({
             onClick={() => setView("split")}
           >
             Split
+          </button>
+        </div>
+        <div className="session-file-preview-segmented">
+          <button
+            type="button"
+            className={showComments ? "is-active" : undefined}
+            aria-pressed={showComments}
+            title={showComments ? "Hide Comments" : "Show Comments"}
+            onClick={toggleComments}
+          >
+            <span aria-hidden="true">✓</span> Show Comments
           </button>
         </div>
         <div className="local-pr-actions local-pr-diff-actions">
@@ -2067,7 +2119,7 @@ function Changes({
                             </>
                           )}
                         </div>
-                        {(before || after) && (
+                        {showComments && (before || after) && (
                           <div
                             className={`local-pr-diff-threads${view === "split" ? " local-pr-split-row" : ""}`}
                           >
@@ -2930,6 +2982,7 @@ function CommentThreadCard({
   run,
   busy,
   openAnchor,
+  disclosure,
 }: {
   api: LocalPrWindowApi;
   revision: number;
@@ -2938,7 +2991,10 @@ function CommentThreadCard({
   run: Run;
   busy: boolean;
   openAnchor?: (comment: LocalPrComment) => void;
+  disclosure?: { expanded: boolean; toggle: () => void };
 }) {
+  const expanded = disclosure?.expanded ?? true;
+
   /** 本文と作者、当時の版・位置を示し、公開済みと下書きで使える操作を分ける。 */
   function commentBody(comment: LocalPrComment, root?: LocalPrComment) {
     const recipient = comment.draft ? undefined : comment.recipient;
@@ -2948,8 +3004,24 @@ function CommentThreadCard({
         key={comment.id}
         id={`local-pr-comment-${comment.id}`}
       >
-        <div className="local-pr-comment-head">
+        <div
+          className="local-pr-comment-head"
+          id={`comment-head-${comment.id}`}
+        >
           <div className="local-pr-comment-route">
+            {!root && disclosure && comment.anchor && (
+              <button
+                type="button"
+                className="local-pr-anchor-label"
+                aria-labelledby={`comment-head-${comment.id}`}
+                aria-expanded={expanded}
+                title={expanded ? "Collapse Thread" : "Expand Thread"}
+                onClick={disclosure.toggle}
+              >
+                <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>{" "}
+                {formatAnchor(comment.anchor, false)}
+              </button>
+            )}
             <Participant
               author={comment.author}
               participant={comment.draft ? undefined : comment.participant}
@@ -2997,22 +3069,24 @@ function CommentThreadCard({
             </a>
           </small>
         )}
-        {comment.anchor &&
-          (openAnchor ? (
-            <button
-              className="local-pr-anchor"
-              title={comparisonLabels[comment.anchor.mode]}
-              onClick={() => openAnchor(comment)}
-            >
-              {formatAnchor(comment.anchor)}
-            </button>
-          ) : (
-            !root && (
-              <p className="local-pr-anchor-label">
-                {formatAnchor(comment.anchor, false)}
-              </p>
-            )
-          ))}
+        {comment.anchor && openAnchor && (
+          <button
+            className="local-pr-anchor"
+            title={comparisonLabels[comment.anchor.mode]}
+            onClick={() => openAnchor(comment)}
+          >
+            {formatAnchor(comment.anchor)}
+          </button>
+        )}
+        {expanded && commentContent(comment)}
+      </article>
+    );
+  }
+
+  /** 折りたたんだスレッドでは画像も操作欄もマウントしない。 */
+  function commentContent(comment: LocalPrComment) {
+    return (
+      <>
         <Suspense fallback={<LoadingIndicator inline label="Loading" />}>
           <LocalPrCommentBody
             api={api}
@@ -3086,7 +3160,7 @@ function CommentThreadCard({
             </details>
           )}
         </div>
-      </article>
+      </>
     );
   }
 
@@ -3094,7 +3168,7 @@ function CommentThreadCard({
   return (
     <div className="local-pr-thread">
       {commentBody(comment)}
-      {replies.length > 0 && (
+      {expanded && replies.length > 0 && (
         <div className="local-pr-replies">
           {replies.map((reply) => commentBody(reply, comment))}
         </div>

@@ -1024,6 +1024,7 @@ test("local PR Changes keeps comment threads on their reviewed rows", async () =
     "**After range**\n\n![Result](https://example.test/result.png)",
   );
   const reply = note("Anchorless reply", { replyTo: range.id, anchor: null });
+  const sameRange = note("Independent thread");
   const before = note("Before change", {
     anchor: { ...anchor, side: "before", endLine: 2 },
   });
@@ -1058,6 +1059,7 @@ test("local PR Changes keeps comment threads on their reviewed rows", async () =
     comments: [
       range,
       reply,
+      sameRange,
       before,
       neighbor,
       file,
@@ -1218,7 +1220,47 @@ test("local PR Changes keeps comment threads on their reviewed rows", async () =
       262 - 19,
     );
 
+    await click("Collapse Thread", card(range)!);
+    assert.ok(card(range)?.querySelector('[aria-expanded="false"]'));
+    assert.match(card(range)?.textContent ?? "", /After · Lines 2–3/);
+    assert.equal(
+      card(range)?.querySelector("img, .local-pr-description"),
+      null,
+    );
+    assert.equal(card(reply), null);
+    assert.ok(card(sameRange)?.querySelector('[aria-expanded="true"]'));
+    assert.ok(card(before)?.querySelector('[aria-expanded="true"]'));
+    await click("Collapse Thread", card(file)!);
+    await click("Hide Comments");
+    assert.ok(
+      container.querySelector('[title="Show Comments"][aria-pressed="false"]'),
+    );
+    assert.equal(container.querySelector(".local-pr-diff-threads"), null);
+    assert.equal(Number.parseInt(box.style.height, 10), originalHeight - 19);
+    assert.ok(
+      row("Select after line 2")?.querySelector('[data-has-comment="true"]'),
+    );
+    await click("Select after line 2");
+    await click("Comment on Line");
+    assert.deepEqual(editors.at(-1), {
+      prId: detail.id,
+      version: 2,
+      anchor: { ...anchor, endLine: 2 },
+    });
     await click("Split");
+    await click(otherPath);
+    assert.equal(card(otherFile), null);
+    await click("Show Comments");
+    assert.ok(card(otherFile)?.querySelector('[aria-expanded="true"]'));
+    await click(path);
+    assert.ok(card(file)?.querySelector('[aria-expanded="false"]'));
+    assert.ok(card(range)?.querySelector('[aria-expanded="false"]'));
+    assert.equal(card(reply), null);
+    assert.ok(card(before)?.querySelector('[aria-expanded="true"]'));
+    await click("Expand Thread", card(range)!);
+    assert.ok(card(range)?.querySelector("img"));
+    assert.ok(card(reply));
+    assert.equal(card(reply)?.querySelector("[aria-expanded]"), null);
     const splitRow = row("Select before line 2");
     assert.equal(splitRow, row("Select after line 2"));
     assert.ok(
@@ -1240,7 +1282,11 @@ test("local PR Changes keeps comment threads on their reviewed rows", async () =
     assert.ok(row("Select after line 2")?.contains(card(previousDiff)));
     assert.equal(card(range), null);
 
+    await click("Collapse Thread", card(previousDiff)!);
+    await click("Hide Comments");
     await click("Overview");
+    assert.match(card(previousDiff)?.textContent ?? "", /Previous comparison/);
+    assert.equal(card(previousDiff)?.querySelector("[aria-expanded]"), null);
     await click(`${path} · After · Lines 2–3`, card(previousVersion)!);
     assert.ok(row("Select after line 2")?.contains(card(previousVersion)));
     assert.ok(
