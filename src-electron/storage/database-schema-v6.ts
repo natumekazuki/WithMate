@@ -1027,6 +1027,14 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
     }
     db.exec(statement);
   }
+  if (!tableColumnNames(db, "session_schedule_runs_v9").has("execution_id"))
+    db.exec(
+      "ALTER TABLE session_schedule_runs_v9 ADD COLUMN execution_id TEXT",
+    );
+  if (!tableColumnNames(db, "session_commands").has("resume_pending"))
+    db.exec(
+      "ALTER TABLE session_commands ADD COLUMN resume_pending INTEGER NOT NULL DEFAULT 0",
+    );
 
   if (!tableSql(db, "session_file_pins_v6").includes("'crew-folder'")) {
     db.exec(

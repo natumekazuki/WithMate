@@ -2912,6 +2912,10 @@ export class SessionStorageV6 {
       );
       const removedSessionIds =
         this.listStoredSessionIdsExcept(retainedSessionIds);
+      if (readActiveSessionCommands(this.db, removedSessionIds).length)
+        throw new SessionCrewDeletionBlockedError(
+          "A command is waiting, running, or saving its result.",
+        );
       const removedAuxiliarySessionIds =
         this.listAuxiliarySessionIdsWithoutValidParents(retainedSessionIds);
       deleteSessionTurnsForTargets(this.db, {
@@ -3104,6 +3108,10 @@ export class SessionStorageV6 {
   clearSessions(): void {
     this.db.exec("BEGIN IMMEDIATE TRANSACTION");
     try {
+      if (readActiveSessionCommands(this.db).length)
+        throw new SessionCrewDeletionBlockedError(
+          "A command is waiting, running, or saving its result.",
+        );
       deleteSessionTurnsForTargets(this.db, { allSessionTargets: true });
       this.db.exec("DELETE FROM session_lifecycle_operations_v6;");
       this.db.exec("DELETE FROM session_messages_v6;");

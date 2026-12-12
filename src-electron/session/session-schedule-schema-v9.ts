@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   SESSION_SCHEDULE_RETRY_DELAYS_MS,
   type SessionScheduleInput,
+  type SessionScheduleAction,
 } from "../../src-shared/session/session-schedule.js";
 import {
   isWithinSessionScheduleWindow,
@@ -39,6 +40,7 @@ export const CREATE_SESSION_SCHEDULE_SCHEMA_SQL = `
     attempt INTEGER NOT NULL CHECK(attempt >= 1),
     fired_at TEXT NOT NULL,
     receipt_id TEXT UNIQUE,
+    execution_id TEXT,
     confirmed_state TEXT CHECK(confirmed_state IS NULL OR confirmed_state IN ('completed','failed','canceled')),
     reason TEXT,
     retry_at TEXT,
@@ -75,11 +77,12 @@ function executionOptionsKey(
 
 /** 拒否された試行の入力が、現在の定義が次回送る入力と同じか判定する。異なれば拒否理由は現行定義に当てはまらない。 */
 export function isCurrentSessionScheduleInput(
-  current: SessionScheduleInput,
+  current: SessionScheduleAction,
   userMessage: string | null,
   executionOptions: SessionScheduleInput["executionOptions"] | null | undefined,
 ): boolean {
   return (
+    "userMessage" in current &&
     userMessage?.trim() === current.userMessage.trim() &&
     executionOptionsKey(executionOptions) ===
       executionOptionsKey(current.executionOptions)
@@ -134,7 +137,7 @@ export function recordSessionScheduleSettlement(
     trigger: SessionScheduleTrigger;
     startsAt?: string | null;
     endsAt?: string | null;
-    input: SessionScheduleInput;
+    input: SessionScheduleAction;
   };
   const window = {
     startsAt: definition.startsAt ?? null,
@@ -143,6 +146,7 @@ export function recordSessionScheduleSettlement(
   const delay =
     receipt.state === "failed" &&
     receipt.turnId !== null &&
+    "userMessage" in definition.input &&
     run.state === "active" &&
     isWithinSessionScheduleWindow(run.occurrence_at, window)
       ? SESSION_SCHEDULE_RETRY_DELAYS_MS[run.attempt - 1]
@@ -192,4 +196,34 @@ export function recordSessionScheduleSettlement(
       ).run(now, nextAt, run.schedule_id);
     }
   }
+}
+
+/** Timer の評価より先に終端を保存しても、実行が重なった Cron 回を後追いしない。 */
+export function skipOverlappedCommandOccurrences(
+  db: DatabaseSync,
+  executionId: string,
+  now: string,
+): void {
+  const row = db
+    .prepare(
+      `SELECT s.id, s.definition_json FROM session_schedule_runs_v9 r
+    JOIN session_schedules_v9 s ON s.id = r.schedule_id
+    WHERE r.execution_id = ? AND s.state = 'active' AND s.next_at <= ?`,
+    )
+    .get(executionId, now) as
+    { id: string; definition_json: string } | undefined;
+  if (!row) return;
+  const { trigger, startsAt, endsAt } = JSON.parse(row.definition_json) as {
+    trigger: SessionScheduleTrigger;
+    startsAt: string | null;
+    endsAt: string | null;
+  };
+  if (trigger.kind !== "cron") return;
+  const next = nextSessionScheduleOccurrence(trigger, new Date(now), {
+    startsAt,
+    endsAt,
+  });
+  db.prepare(
+    "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ? WHERE id = ?",
+  ).run(now, next?.toISOString() ?? null, row.id);
 }

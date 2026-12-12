@@ -54,7 +54,8 @@ const reference = z.strictObject({
   executionId: sessionCommandExecutionIdSchema,
 });
 const accepted = reference.extend({ resultPath: z.string() });
-const result = sessionCommandInputSchema.extend({
+/** 保存した結果の表示・照会で共用する。 */
+export const sessionCommandResultSchema = sessionCommandInputSchema.extend({
   ...accepted.shape,
   target: sessionTargetSchema,
   source: sessionCommandSourceSchema.nullable(),
@@ -79,7 +80,7 @@ const result = sessionCommandInputSchema.extend({
   error: z.string().nullable(),
 });
 /** コマンドの状態、実終了コード、結果ファイルとログの参照。 */
-export type SessionCommandResult = z.output<typeof result>;
+export type SessionCommandResult = z.output<typeof sessionCommandResultSchema>;
 /** MCP と配布 CLI は同じ入力を受け付ける。 */
 export const sessionCommandRequestSchemas = {
   command_run: sessionCommandInputSchema.extend({
@@ -98,9 +99,9 @@ export type SessionCommandRequest<K extends SessionCommandOperation> = z.output<
 /** 各コマンド操作が返す情報。受付で実行結果を待たない。 */
 export const sessionCommandResponseSchemas = {
   command_run: accepted,
-  command_get: result,
-  command_cancel: result,
-  command_stop: result,
+  command_get: sessionCommandResultSchema,
+  command_cancel: sessionCommandResultSchema,
+  command_stop: sessionCommandResultSchema,
 };
 /** Worker とアプリケーションが返すコマンド操作の結果。 */
 export type SessionCommandResponse<K extends SessionCommandOperation> =
@@ -111,9 +112,9 @@ const success = <T extends z.ZodType>(result: T) =>
 /** MCP と CLI が検証する成功結果。 */
 export const sessionCommandSuccessSchemas = {
   command_run: success(accepted),
-  command_get: success(result),
-  command_cancel: success(result),
-  command_stop: success(result),
+  command_get: success(sessionCommandResultSchema),
+  command_cancel: success(sessionCommandResultSchema),
+  command_stop: success(sessionCommandResultSchema),
 };
 /** 通常バインディングによるコマンド専用操作を識別する。 */
 export function isSessionCommandOperation(

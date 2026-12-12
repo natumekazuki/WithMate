@@ -20,6 +20,10 @@ import {
   maintainSessionStorage,
 } from "../../src-electron/session/session-storage-maintenance.js";
 import { SessionCommandService } from "../../src-electron/session/session-command-service.js";
+import { SessionScheduleService } from "../../src-electron/session/session-schedule-service.js";
+import { SessionCommandStorage } from "../../src-electron/session/session-command-storage.js";
+import { runWithRuntimeTurnAdmission } from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
+import { openAppDatabase } from "../../src-electron/storage/sqlite-connection.js";
 import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
 import { createSessionManagementScopeReader } from "../../src-electron/session/session-management-runtime-service.js";
 import { projectQueuedTurnContext } from "../../src-electron/session/session-turn-context-projection.js";
@@ -40,6 +44,7 @@ import {
 } from "../../src-shared/session/session-turn-queue.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import { startSessionAgentRuntimeFixture } from "./session-agent-runtime-fixture.js";
+import { sessionScheduleAgentSuccessSchemas } from "../../src-shared/session/session-schedule-agent-operations.js";
 
 const windows = process.platform === "win32";
 
@@ -48,6 +53,11 @@ function shellResult(code: number): string {
   return windows
     ? `echo stdout-tail& echo stderr-tail 1>&2& exit /b ${code}`
     : `printf stdout-tail; printf stderr-tail >&2; exit ${code}`;
+}
+
+/** 実際のプロセス出力を通し、起動したフォルダーと終了値を照合できるコマンド。 */
+function printCwd(): string {
+  return windows ? "cd" : "pwd";
 }
 
 /** 外部プロセスが非同期に行う処理を、観測可能な状態が揃うまで待つ。 */
@@ -73,6 +83,11 @@ async function setup(t: TestContext) {
   let bundle = open();
   let scopeOwner = { storageWorker: bundle };
   let service: SessionCommandService | undefined;
+  let schedules: SessionScheduleService | undefined;
+  let clock = new Date("2030-01-01T00:00:01Z");
+  let loseFire = false;
+  let claimGate: Promise<void> | undefined;
+  let deliveryGate: Promise<void> | undefined;
   let fixture:
     Awaited<ReturnType<typeof startSessionAgentRuntimeFixture>> | undefined;
   const notified: SessionTurnQueueReceipt[] = [];
@@ -84,6 +99,7 @@ async function setup(t: TestContext) {
   /** Worker と管理中のプロセスを閉じてからテスト専用の領域を片付ける。 */
   t.after(async () => {
     await fixture?.runtime.stop();
+    await schedules?.close();
     await service?.close();
     await bundle.client.close();
     await rm(directory, { recursive: true, force: true });
@@ -148,9 +164,18 @@ async function setup(t: TestContext) {
               }
               return value;
             };
-          if (method === "finish")
-            return async (...args: Parameters<typeof store.finish>) => {
-              const value = await store.finish(...args);
+          if (method === "claim")
+            return async () => {
+              const value = await store.claim();
+              if (value && claimGate) await claimGate;
+              return value;
+            };
+          if (method === "deliverNotification")
+            return async (
+              ...args: Parameters<typeof store.deliverNotification>
+            ) => {
+              if (deliveryGate) await deliveryGate;
+              const value = await store.deliverNotification(...args);
               if (loseCompletion && value) {
                 loseCompletion = false;
                 throw new StorageWorkerUnknownOutcomeError();
@@ -185,11 +210,37 @@ async function setup(t: TestContext) {
   const unused = () => {
     throw new Error("Unexpected operation");
   };
+  schedules = new SessionScheduleService({
+    store: bundle.stores.schedule,
+    /** 実タイマーの代わりに指定時刻で評価する。 */
+    now: () => clock,
+    /** 予約時刻はテストで進めるため、タイマーを止めておく。 */
+    setTimer: () => () => undefined,
+    prepare: unused,
+    accept: unused,
+    /** 本番と同じ受付保護で発火し、一度だけコミット応答を失わせる。 */
+    fireCommand: (run, executionId, now) =>
+      service!.admit(run.target, async (recipient) => {
+        const fired = await bundle.stores.schedule.fire(
+          run,
+          { executionId, recipient },
+          now,
+        );
+        if (loseFire) {
+          loseFire = false;
+          throw new StorageWorkerUnknownOutcomeError();
+        }
+        return fired;
+      }),
+  });
   const app = new SessionManagementApplication({
     readSessionScope: createSessionManagementScopeReader(() => scopeOwner),
     /** 接続中の Agent の操作を Main の実行サービスに渡す。 */
     command: (actor, operation, request) =>
       service!.execute(actor, operation, request),
+    /** 同じ公開 Session runtime から予約も操作する。 */
+    schedule: (actor, operation, request) =>
+      schedules!.execute(actor, operation, request),
     /** 同じ Worker から通常 Turn とコマンドの来歴を読み取る。 */
     readExecution: async (_target, operation, request) =>
       bundle.stores.execution.execute({
@@ -289,6 +340,27 @@ async function setup(t: TestContext) {
     notified,
     runtimeErrors,
     start,
+    /** 指定した UTC まで共通の発火評価を進める。 */
+    evalSchedules: async (iso: string, recover = false) => {
+      clock = new Date(iso);
+      await schedules!.wake({ recover });
+    },
+    /** 同じ試行の再照合が必要な発火を作る。 */
+    loseFireResponse: () => {
+      loseFire = true;
+    },
+    /** Main が取得応答を受ける前に保守を割り込ませる。 */
+    delayClaim: (gate: Promise<void>) => {
+      claimGate = gate;
+    },
+    /** 実行結果を確定してから通常 Turn の受付だけを遅らせる。 */
+    delayDelivery: (gate: Promise<void>) => {
+      deliveryGate = gate;
+    },
+    /** 実サービスの保守入りと復帰を制御する。 */
+    pause: () => service!.pause(),
+    /** 実サービスの待機処理を戻す。 */
+    resume: () => service!.resume(),
     /** 再起動後は、切り替え先の Worker ストアを返す。 */
     store: () => bundle.stores,
     /** コミット済みの値を返さない故障を一度だけ注入する。 */
@@ -415,7 +487,9 @@ test(
       }
     }
     assert.deepEqual(task.runtimeErrors, []);
-    assert.equal(task.notified.length, expected.size);
+    await until(
+      async () => task.notified.length === expected.size || undefined,
+    );
     for (const receipt of task.notified) {
       const command = receipt.captured.origin?.command;
       assert.ok(command);
@@ -547,6 +621,10 @@ test(
         task.target.incarnationId,
       );
     assert.ok(deletion.blockers.some(({ id }) => id === held.executionId));
+    await assert.rejects(
+      task.store().session.replaceSessions([]),
+      /waiting, running, or saving/,
+    );
     const maintenanceDeps = {
       fs: physicalFs,
       userDataPath: task.directory,
@@ -642,5 +720,290 @@ test(
     );
     await access(join(dirname(unsavable.resultPath), "stderr.log"));
     assert.deepEqual(task.runtimeErrors, []);
+  },
+);
+
+/** 未起動の取得応答に保守が重なっても待機順を保ち、通知の受付障害は実行枠に伝播しない。 */
+test(
+  "pause retains the unstarted claim and notification recovery does not occupy the command slot",
+  { timeout: 30000 },
+  async (t) => {
+    const task = await setup(t);
+    const main = await task.begin(task.target);
+    const claim = Promise.withResolvers<void>();
+    const delivery = Promise.withResolvers<void>();
+    task.delayClaim(claim.promise);
+    task.delayDelivery(delivery.promise);
+    try {
+      await task.start();
+      const first = randomUUID();
+      const second = randomUUID();
+      await main.cli("command_run", {
+        requestId: first,
+        command: printCwd(),
+        cwd: task.directory,
+      });
+      await main.cli("command_run", {
+        requestId: second,
+        command: shellResult(27),
+        cwd: task.directory,
+      });
+      await until(
+        async () => (await main.get(first)).state === "running" || undefined,
+      );
+      task.pause();
+      claim.resolve();
+      await until(
+        async () => (await main.get(first)).state === "waiting" || undefined,
+      );
+      const pending = await task.store().command.list();
+      assert.deepEqual(
+        pending.items.map(({ result, waitingPosition }) => [
+          result.executionId,
+          waitingPosition,
+        ]),
+        [
+          [first, 1],
+          [second, 2],
+        ],
+      );
+      assert.equal(
+        await readFile(pending.items[0]!.result.stdoutPath, "utf8"),
+        "",
+      );
+      task.resume();
+      await until(
+        async () => (await main.get(second)).exitCode === 27 || undefined,
+      );
+      assert.equal((await main.get(first)).exitCode, 0);
+      assert.equal(
+        (await readFile((await main.get(first)).stdoutPath, "utf8")).trim(),
+        task.directory,
+      );
+      assert.equal(task.notified.length, 0);
+      assert.deepEqual(await task.store().command.pendingNotifications(), [
+        first,
+        second,
+      ]);
+      delivery.reject(new Error("Queue unavailable before acceptance"));
+      await until(async () => task.runtimeErrors.length > 0 || undefined);
+      task.delayDelivery(Promise.resolve());
+      await task.reopen();
+      await task.start();
+      await until(async () => task.notified.length === 2 || undefined);
+      assert.deepEqual(
+        task.notified.map(
+          (receipt) => receipt.captured.origin?.command?.executionId,
+        ),
+        [first, second],
+      );
+      assert.deepEqual(await task.store().command.pendingNotifications(), []);
+    } finally {
+      claim.resolve();
+      delivery.resolve();
+    }
+  },
+);
+
+/** MCP/CLI の同じ予約から Worker が直接コマンドを投入し、重なった Cron と未受付の失敗を正しく扱う。 */
+test(
+  "scheduled commands preserve the exact input origin, overlap rules and atomic firing",
+  { timeout: 30000 },
+  async (t) => {
+    const task = await setup(t);
+    const first = await task.begin(task.target);
+    await task.start();
+    const scheduleId = randomUUID();
+    const script = join(task.directory, "scheduled.cjs");
+    await writeFile(
+      script,
+      'const fs = require("node:fs"); console.log("held"); const interval = setInterval(() => { if (fs.existsSync("release")) clearInterval(interval); }, 20);',
+    );
+    const input = {
+      command: `${windows ? "" : "exec "}"${process.execPath}" "${script}"`,
+      cwd: task.directory,
+      resume: "failure",
+    };
+    const created = sessionScheduleAgentSuccessSchemas.schedule_create.parse(
+      await first.cli("schedule_create", {
+        id: scheduleId,
+        trigger: { kind: "cron", expression: "* * * * *" },
+        input,
+      }),
+    ).result;
+    assert.deepEqual(created.commandSource, {
+      target: task.target,
+      turnId: first.turnId,
+    });
+    task.turns.end(first.turn);
+    const later = await task.begin(task.target);
+    const timing = sessionScheduleAgentSuccessSchemas.schedule_update.parse(
+      await later.mcp("schedule_update", {
+        id: scheduleId,
+        endsAt: "2030-02-01T00:00:00Z",
+      }),
+    ).result;
+    assert.deepEqual(timing.commandSource, created.commandSource);
+    task.loseFireResponse();
+    await task.evalSchedules("2030-01-01T00:01:00Z");
+    /** CLI が実行 ID と結果を予約履歴から辿れる。 */
+    const listRuns = async () =>
+      sessionScheduleAgentSuccessSchemas.schedule_list_runs.parse(
+        await later.cli("schedule_list_runs", { id: scheduleId }),
+      ).result.items;
+    const [run] = await listRuns();
+    assert.ok(run?.executionId);
+    assert.notEqual(run.executionId, scheduleId);
+    assert.deepEqual(run.commandResult?.source, created.commandSource);
+    assert.equal(run.receiptId, null);
+    await task.evalSchedules("2030-01-01T00:02:00Z", true);
+    await task.evalSchedules("2030-01-01T00:03:00Z");
+    assert.deepEqual(
+      (await listRuns()).map((item) => item.executionId),
+      [run.executionId],
+    );
+    await writeFile(join(task.directory, "release"), "");
+    const id = run.executionId;
+    await until(
+      async () => (await later.get(id)).state === "completed" || undefined,
+    );
+    const edited = sessionScheduleAgentSuccessSchemas.schedule_update.parse(
+      await later.mcp("schedule_update", {
+        id: scheduleId,
+        input: {
+          command: shellResult(12),
+          cwd: task.directory,
+          resume: "success",
+        },
+      }),
+    ).result;
+    assert.deepEqual(edited.commandSource, {
+      target: task.target,
+      turnId: later.turnId,
+    });
+    await task.evalSchedules("2030-01-01T00:06:01Z", true);
+    const [recovered, original] = await listRuns();
+    assert.equal(recovered?.occurrenceAt, "2030-01-01T00:06:00.000Z");
+    assert.ok(recovered.executionId && recovered.executionId !== id);
+    assert.deepEqual(original?.commandResult?.source, created.commandSource);
+    await until(
+      async () =>
+        (await later.get(recovered.executionId!)).exitCode === 12 || undefined,
+    );
+    assert.equal((await listRuns())[0]?.retryAt, null);
+    assert.equal(task.notified.length, 0);
+
+    const invalid = await later.mcp("schedule_create", {
+      id: randomUUID(),
+      trigger: { kind: "cron", expression: "* * * * *" },
+      input: {
+        command: shellResult(0),
+        cwd: windows ? "\\relative-to-current-drive" : "relative",
+      },
+    });
+    assert.equal(invalid.ok, false);
+    assert.equal(invalid.effect, "none");
+    const rejectedRun = await later.cli(
+      "command_run",
+      {
+        requestId: randomUUID(),
+        command: printCwd(),
+        cwd: windows ? "\\relative-to-current-drive" : "relative",
+      },
+      1,
+    );
+    assert.equal(rejectedRun.effect, "none");
+
+    const rolled = randomUUID();
+    const failedNow = "2030-01-01T00:07:00.000Z";
+    const [due] = (await task.store().schedule.listDue(failedNow)).due;
+    assert.ok(due);
+    const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+    try {
+      db.exec(
+        "CREATE TRIGGER fixture_fail_schedule BEFORE INSERT ON session_schedule_runs_v9 BEGIN SELECT RAISE(ABORT, 'fixture failure'); END",
+      );
+      await assert.rejects(
+        task
+          .store()
+          .schedule.fire(
+            due,
+            { executionId: rolled, recipient: task.recipient },
+            failedNow,
+          ),
+        /fixture failure/,
+      );
+      assert.equal(
+        await task
+          .store()
+          .schedule.findRunCommand(
+            due.scheduleId,
+            due.occurrenceAt,
+            due.attempt,
+          ),
+        null,
+      );
+      await assert.rejects(
+        access(
+          join(
+            task.directory,
+            "session-files",
+            task.target.sessionId,
+            "commands",
+            rolled,
+          ),
+        ),
+        { code: "ENOENT" },
+      );
+    } finally {
+      db.exec("DROP TRIGGER fixture_fail_schedule");
+      db.close();
+    }
+
+    const revoked = randomUUID();
+    const storage = new SessionCommandStorage(
+      join(task.directory, "withmate-v6.db"),
+      task.directory,
+    );
+    let checks = 0;
+    try {
+      assert.throws(
+        () =>
+          runWithRuntimeTurnAdmission(
+            {
+              state: new SharedArrayBuffer(4),
+              /** 受付ファイルの生成を通った後に、挿入直前だけ Turn を失効させる。 */
+              isCurrent: () => ++checks < 3,
+            },
+            () =>
+              storage.accept({
+                executionId: revoked,
+                target: task.target,
+                source: { target: task.target, turnId: later.turnId },
+                input: {
+                  command: printCwd(),
+                  cwd: task.directory,
+                  resume: "both",
+                },
+                recipient: task.recipient,
+              }),
+          ),
+        /runtime turn is no longer active/,
+      );
+      await assert.rejects(
+        access(
+          join(
+            task.directory,
+            "session-files",
+            task.target.sessionId,
+            "commands",
+            revoked,
+          ),
+        ),
+        { code: "ENOENT" },
+      );
+    } finally {
+      storage.close();
+    }
   },
 );

@@ -3,8 +3,13 @@ import { createPortal } from "react-dom";
 import type {
   SessionSchedule,
   SessionScheduleInput,
+  SessionScheduleAction,
   SessionScheduleRun,
 } from "../../src-shared/session/session-schedule.js";
+import {
+  DEFAULT_SESSION_COMMAND_RESUME,
+  type SessionCommandInput,
+} from "../../src-shared/session/session-command.js";
 import {
   nextSessionScheduleOccurrence,
   type SessionScheduleTrigger,
@@ -30,6 +35,7 @@ import {
   formatTargetDisplayName,
   getActiveRetryAt,
   sessionTargetKey,
+  scheduleActionText,
 } from "./schedule-projection.js";
 import {
   ScheduleSessionPicker,
@@ -54,6 +60,11 @@ import {
 
 const RUN_HISTORY_PAGE_LIMIT = 20;
 const DEFAULT_CRON_INPUT = "0 * * * *";
+const COMMAND_RESUME_LABELS: Record<SessionCommandInput["resume"], string> = {
+  both: "Both",
+  success: "On Success",
+  failure: "On Failure",
+};
 
 /** 操作の失敗内容と、未変更が確定しているか結果不明かを保持する。 */
 type ScheduleActionFailure = {
@@ -74,7 +85,7 @@ type PendingCreateAttempt = {
   trigger: SessionScheduleTrigger;
   startsAt: string | null;
   endsAt: string | null;
-  input: SessionScheduleInput;
+  input: SessionScheduleAction;
 };
 
 /** 実行履歴の一試行を一意に識別するキーを返す。 */
@@ -110,9 +121,17 @@ function isSameScheduleTrigger(
 
 /** 2つの送信入力が本文と実行設定の全項目まで一致するか判定する。 */
 function isSameScheduleInput(
-  left: SessionScheduleInput,
-  right: SessionScheduleInput,
+  left: SessionScheduleAction,
+  right: SessionScheduleAction,
 ): boolean {
+  if ("command" in left || "command" in right)
+    return (
+      "command" in left &&
+      "command" in right &&
+      left.command === right.command &&
+      left.cwd === right.cwd &&
+      left.resume === right.resume
+    );
   if (left.userMessage !== right.userMessage) return false;
   const leftOpt = left.executionOptions ?? {};
   const rightOpt = right.executionOptions ?? {};
@@ -151,7 +170,7 @@ function matchesUpdatedSchedule(
   sentTrigger: SessionScheduleTrigger | undefined,
   sentStartsAt: string | null | undefined,
   sentEndsAt: string | null | undefined,
-  sentInput: SessionScheduleInput,
+  sentInput: SessionScheduleAction,
 ): boolean {
   return (
     saved.revision === base.revision + 1 &&
@@ -182,6 +201,8 @@ export type ScheduleDetailDialogProps = {
   targetsError: string;
   onRetryTargets: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  /** 即時受付後に既存一覧の実行ビューへ切り替える。 */
+  onCommandQueued?: (target: SessionTarget) => void;
   onChangeMode: (next: ScheduleDialogMode) => void;
   onMutated: (
     schedule: SessionSchedule,
@@ -206,6 +227,7 @@ export function ScheduleDetailDialog({
   targetsError,
   onRetryTargets,
   onDirtyChange,
+  onCommandQueued,
   onChangeMode,
   onMutated,
   onBackgroundFailure,
@@ -224,6 +246,23 @@ export function ScheduleDetailDialog({
     useState<PendingCreateAttempt | null>(null);
   const [selectedTargetKey, setSelectedTargetKey] = useState<string>("");
   const [prompt, setPrompt] = useState("");
+  const [inputKind, setInputKind] = useState<"turn" | "command">("turn");
+  const [commandText, setCommandText] = useState("");
+  const [cwd, setCwd] = useState("");
+  const [resume, setResume] = useState<SessionCommandInput["resume"]>(
+    DEFAULT_SESSION_COMMAND_RESUME,
+  );
+  const [runNow, setRunNow] = useState(false);
+  const commandMode = inputKind === "command";
+  const immediate = mode.kind === "new" && commandMode && runNow;
+  const immediateAttempt = useRef<{ fingerprint: string; id: string } | null>(
+    null,
+  );
+  const commandInput: SessionCommandInput = {
+    command: commandText,
+    cwd,
+    resume,
+  };
   const [triggerKind, setTriggerKind] = useState<"once" | "cron">("once");
   const [onceInput, setOnceInput] = useState(() =>
     defaultOnceLocalDateTimeInput(),
@@ -291,6 +330,8 @@ export function ScheduleDetailDialog({
     setActionFailure(null);
     setOpenRunError("");
     setClearExecutionOptions(false);
+    setRunNow(false);
+    immediateAttempt.current = null;
     setOnceBadInput(false);
     setStartsAtBadInput(false);
     setEndsAtBadInput(false);
@@ -303,6 +344,10 @@ export function ScheduleDetailDialog({
       setPendingCreateAttempt(null);
       setSelectedTargetKey(initialTargetKey);
       setPrompt("");
+      setInputKind("turn");
+      setCommandText("");
+      setCwd("");
+      setResume(DEFAULT_SESSION_COMMAND_RESUME);
       setTriggerKind("once");
       setOnceInput(initialOnce);
       setCronInput(DEFAULT_CRON_INPUT);
@@ -322,7 +367,12 @@ export function ScheduleDetailDialog({
         : "";
       const initialEndsAt = s.endsAt ? toLocalDateTimeInputValue(s.endsAt) : "";
       setSelectedTargetKey(sessionTargetKey(s.target));
-      setPrompt(s.input.userMessage);
+      const command = "command" in s.input ? s.input : null;
+      setInputKind(command ? "command" : "turn");
+      setCommandText(command?.command ?? "");
+      setCwd(command?.cwd ?? "");
+      setResume(command?.resume ?? DEFAULT_SESSION_COMMAND_RESUME);
+      setPrompt("userMessage" in s.input ? s.input.userMessage : "");
       setStartsAtInput(initialStartsAt);
       setEndsAtInput(initialEndsAt);
       setInitialEditWindow({
@@ -586,6 +636,10 @@ export function ScheduleDetailDialog({
         (pendingCreateAttempt !== null ||
           initialNewDraft === null ||
           prompt !== "" ||
+          commandMode ||
+          commandText !== "" ||
+          cwd !== "" ||
+          resume !== DEFAULT_SESSION_COMMAND_RESUME ||
           selectedTargetKey !== initialNewDraft.targetKey ||
           triggerKind !== "once" ||
           onceBadInput ||
@@ -599,7 +653,18 @@ export function ScheduleDetailDialog({
           endsAtInput !== "" ||
           endsAtBadInput)) ||
       (mode.kind === "edit" &&
-        (prompt !== mode.schedule.input.userMessage ||
+        (!isSameScheduleInput(
+          commandMode
+            ? { command: commandText, cwd, resume }
+            : {
+                userMessage: prompt,
+                executionOptions:
+                  "userMessage" in mode.schedule.input
+                    ? mode.schedule.input.executionOptions
+                    : undefined,
+              },
+          mode.schedule.input,
+        ) ||
           !isEditTriggerUnchanged ||
           !isEditStartsAtUnchanged ||
           !isEditEndsAtUnchanged ||
@@ -624,6 +689,10 @@ export function ScheduleDetailDialog({
     onDirtyChange,
     pendingCreateAttempt,
     prompt,
+    commandMode,
+    commandText,
+    cwd,
+    resume,
     selectedTargetKey,
     startsAtBadInput,
     startsAtInput,
@@ -824,11 +893,52 @@ export function ScheduleDetailDialog({
     if (busyAction !== null) return;
     setActionFailure(null);
     const trimmedPrompt = prompt.trim();
-    if (!trimmedPrompt) {
+    if (commandMode ? !commandText.trim() || !cwd.trim() : !trimmedPrompt) {
       setActionFailure({
         effect: "none",
-        message: "Enter the prompt to run.",
+        message: commandMode
+          ? "Enter a command and working directory."
+          : "Enter the prompt to run.",
       });
+      return;
+    }
+    if (immediate) {
+      if (!selectedOption || !api.executeScheduledCommand) {
+        setActionFailure({
+          effect: "none",
+          message: "Select the Session that will run this command.",
+        });
+        return;
+      }
+      const target = selectedOption.target;
+      const fingerprint = JSON.stringify({ target, ...commandInput });
+      if (immediateAttempt.current?.fingerprint !== fingerprint)
+        immediateAttempt.current = { fingerprint, id: crypto.randomUUID() };
+      setBusyAction("save");
+      try {
+        const result = await api.executeScheduledCommand({
+          operation: "run",
+          target,
+          requestId: immediateAttempt.current.id,
+          ...commandInput,
+        });
+        if (!result.ok) {
+          setActionFailure(result);
+          if (result.effect === "none") immediateAttempt.current = null;
+          return;
+        }
+        if (mountedRef.current) onCommandQueued?.(target);
+      } catch (error) {
+        setActionFailure({
+          effect: "unknown",
+          message:
+            error instanceof Error
+              ? error.message
+              : "Command acceptance could not be confirmed.",
+        });
+      } finally {
+        setBusyAction(null);
+      }
       return;
     }
     if (
@@ -891,7 +1001,7 @@ export function ScheduleDetailDialog({
           trigger: triggerPreview.trigger,
           startsAt: windowPreview.startsAt,
           endsAt: windowPreview.endsAt,
-          input: { userMessage: trimmedPrompt },
+          input: commandMode ? commandInput : { userMessage: trimmedPrompt },
         };
         setPendingCreateAttempt(attempt);
         const result = await invokeScheduleOperation(api, "create", {
@@ -937,12 +1047,14 @@ export function ScheduleDetailDialog({
         const sentEndsAt = isEditEndsAtUnchanged
           ? undefined
           : windowPreview.endsAt;
-        const sentInput: SessionScheduleInput = clearExecutionOptions
-          ? { userMessage: trimmedPrompt }
-          : {
-              ...mode.schedule.input,
-              userMessage: trimmedPrompt,
-            };
+        const sentInput: SessionScheduleAction = commandMode
+          ? commandInput
+          : clearExecutionOptions || "command" in mode.schedule.input
+            ? { userMessage: trimmedPrompt }
+            : {
+                ...mode.schedule.input,
+                userMessage: trimmedPrompt,
+              };
         const result = await invokeScheduleOperation(api, "update", {
           id: mode.schedule.id,
           expectedRevision: mode.schedule.revision,
@@ -991,7 +1103,7 @@ export function ScheduleDetailDialog({
     const operation = schedule.state === "paused" ? "resume" : "pause";
     const announcement =
       operation === "pause"
-        ? "Schedule Paused · Accepted Turns Unchanged"
+        ? "Schedule Paused · Accepted Runs Unchanged"
         : "Schedule Resumed";
     const expectedState = operation === "pause" ? "paused" : "active";
     setBusyAction(operation);
@@ -1033,10 +1145,10 @@ export function ScheduleDetailDialog({
     }
   };
 
-  /** 予約の取消を確定する。受付済み Turn 自体は取り消さない。 */
+  /** 予約の取消を確定する。受付済みの実行自体は取り消さない。 */
   const handleConfirmCancel = async (schedule: SessionSchedule) => {
     if (busyAction !== null) return;
-    const announcement = "Schedule Canceled · Accepted Turns Unchanged";
+    const announcement = "Schedule Canceled · Accepted Runs Unchanged";
     setBusyAction("cancel");
     setActionFailure(null);
     try {
@@ -1086,7 +1198,14 @@ export function ScheduleDetailDialog({
     setOpeningRunKey(key);
     setOpenRunError("");
     try {
-      await onOpenRunConversation(target, run.turnId);
+      if (run.executionId) {
+        const result = await api.executeScheduledCommand?.({
+          operation: "reveal",
+          target,
+          executionId: run.executionId,
+        });
+        if (result && !result.ok) throw new Error(result.message);
+      } else await onOpenRunConversation(target, run.turnId);
     } catch (error) {
       setOpenRunError(
         error instanceof Error
@@ -1116,7 +1235,9 @@ export function ScheduleDetailDialog({
     const activeRetryAt = getActiveRetryAt(schedule);
     const canManage = schedule.state !== "canceled";
     const executionSummary = formatScheduleExecutionOptions(
-      schedule.input.executionOptions,
+      "userMessage" in schedule.input
+        ? schedule.input.executionOptions
+        : undefined,
     );
     const canPauseOrResume =
       schedule.trigger.kind === "cron" && schedule.state !== "canceled";
@@ -1143,13 +1264,27 @@ export function ScheduleDetailDialog({
             />
           ) : null}
           <div className="schedule-prop-block">
-            <span className="schedule-prop-key">Prompt</span>
+            <span className="schedule-prop-key">
+              {"command" in schedule.input ? "Command" : "Prompt"}
+            </span>
             <div className="schedule-prompt-full">
-              {schedule.input.userMessage}
+              {scheduleActionText(schedule.input)}
             </div>
           </div>
 
           <dl className="schedule-props">
+            {"command" in schedule.input ? (
+              <>
+                <div className="schedule-prop-row">
+                  <dt>Working Directory</dt>
+                  <dd>{schedule.input.cwd}</dd>
+                </div>
+                <div className="schedule-prop-row">
+                  <dt>Resume Session</dt>
+                  <dd>{COMMAND_RESUME_LABELS[schedule.input.resume]}</dd>
+                </div>
+              </>
+            ) : null}
             <div className="schedule-prop-row">
               <dt>Trigger</dt>
               <dd>
@@ -1303,7 +1438,18 @@ export function ScheduleDetailDialog({
                               {formatLocalDateTime(run.firedAt)}
                             </span>
                           </div>
-                          {canOpenConversation ? (
+                          {run.executionId && api.executeScheduledCommand ? (
+                            <button
+                              type="button"
+                              className="schedule-run-open-button"
+                              disabled={openingRunKey !== null}
+                              onClick={() =>
+                                void handleOpenRun(schedule.target, run)
+                              }
+                            >
+                              Show Result
+                            </button>
+                          ) : canOpenConversation ? (
                             <button
                               type="button"
                               className="schedule-run-open-button"
@@ -1445,7 +1591,11 @@ export function ScheduleDetailDialog({
         : "";
     const editExecutionSummary =
       editing && activeSchedule
-        ? formatScheduleExecutionOptions(activeSchedule.input.executionOptions)
+        ? formatScheduleExecutionOptions(
+            "userMessage" in activeSchedule.input
+              ? activeSchedule.input.executionOptions
+              : undefined,
+          )
         : "";
     const initialTargetInOptions =
       mode.kind === "new" &&
@@ -1563,29 +1713,103 @@ export function ScheduleDetailDialog({
             </div>
           ) : null}
 
+          {api.executeScheduledCommand ? (
+            <div
+              className="schedule-trigger-toggle"
+              role="group"
+              aria-label="Input Type"
+            >
+              <button
+                type="button"
+                aria-pressed={!commandMode}
+                disabled={busyAction !== null}
+                onClick={() => setInputKind("turn")}
+              >
+                Turn
+              </button>
+              <button
+                type="button"
+                aria-pressed={commandMode}
+                disabled={busyAction !== null}
+                onClick={() => setInputKind("command")}
+              >
+                Command
+              </button>
+            </div>
+          ) : null}
           <div className="schedule-field">
             <label
               className="schedule-field-label"
               htmlFor="schedule-form-prompt"
             >
-              Prompt
+              {commandMode
+                ? `Command · ${api.sessionCommandShell ?? "Shell"} · OS User`
+                : "Prompt"}
             </label>
             <textarea
               id="schedule-form-prompt"
               ref={promptInputRef}
               className="launch-field-input schedule-textarea"
-              aria-label="Schedule Prompt"
-              rows={10}
-              value={prompt}
+              aria-label={commandMode ? "Command" : "Schedule Prompt"}
+              rows={commandMode ? 4 : 10}
+              value={commandMode ? commandText : prompt}
               disabled={busyAction !== null}
               onChange={(event) => {
-                setPrompt(event.target.value);
+                if (commandMode) setCommandText(event.target.value);
+                else setPrompt(event.target.value);
                 if (actionFailure?.effect === "none") {
                   setActionFailure(null);
                 }
               }}
             />
           </div>
+
+          {commandMode ? (
+            <div className="schedule-window-grid">
+              <div className="schedule-field">
+                <label
+                  className="schedule-field-label"
+                  htmlFor="schedule-command-cwd"
+                >
+                  Working Directory
+                </label>
+                <input
+                  id="schedule-command-cwd"
+                  className="launch-field-input"
+                  value={cwd}
+                  disabled={busyAction !== null}
+                  onChange={(event) => setCwd(event.target.value)}
+                />
+              </div>
+              <div className="schedule-field">
+                <label
+                  className="schedule-field-label"
+                  htmlFor="schedule-command-resume"
+                >
+                  Resume Session
+                </label>
+                <select
+                  id="schedule-command-resume"
+                  className="launch-field-input"
+                  value={resume}
+                  disabled={busyAction !== null}
+                  onChange={(event) =>
+                    setResume(
+                      event.target.value as SessionCommandInput["resume"],
+                    )
+                  }
+                >
+                  {Object.entries(COMMAND_RESUME_LABELS).map(
+                    ([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </div>
+            </div>
+          ) : null}
 
           <div className="schedule-field">
             <div className="schedule-trigger-head">
@@ -1597,21 +1821,34 @@ export function ScheduleDetailDialog({
                     : "schedule-form-cron"
                 }
               >
-                {triggerKind === "once"
-                  ? `Run At · ${onceTimeZoneLabel}`
-                  : "Cron · UTC"}
+                {immediate
+                  ? "Trigger"
+                  : triggerKind === "once"
+                    ? `Run At · ${onceTimeZoneLabel}`
+                    : "Cron · UTC"}
               </label>
               <div
                 className="schedule-trigger-toggle"
                 role="group"
                 aria-label="Trigger Type"
               >
+                {mode.kind === "new" && commandMode ? (
+                  <button
+                    type="button"
+                    aria-pressed={immediate}
+                    disabled={busyAction !== null}
+                    onClick={() => setRunNow(true)}
+                  >
+                    Now
+                  </button>
+                ) : null}
                 <button
                   type="button"
-                  aria-pressed={triggerKind === "once"}
+                  aria-pressed={!immediate && triggerKind === "once"}
                   disabled={busyAction !== null}
                   onClick={() => {
                     setTriggerKind("once");
+                    setRunNow(false);
                     setOnceBadInput(false);
                     if (actionFailure?.effect === "none") {
                       setActionFailure(null);
@@ -1622,10 +1859,11 @@ export function ScheduleDetailDialog({
                 </button>
                 <button
                   type="button"
-                  aria-pressed={triggerKind === "cron"}
+                  aria-pressed={!immediate && triggerKind === "cron"}
                   disabled={busyAction !== null}
                   onClick={() => {
                     setTriggerKind("cron");
+                    setRunNow(false);
                     setOnceBadInput(false);
                     if (actionFailure?.effect === "none") {
                       setActionFailure(null);
@@ -1637,62 +1875,63 @@ export function ScheduleDetailDialog({
               </div>
             </div>
 
-            {triggerKind === "once" ? (
-              <input
-                id="schedule-form-once"
-                type="datetime-local"
-                step={onceInputStep}
-                className="launch-field-input"
-                aria-label={`Run At In ${localTimeZoneName}`}
-                value={onceInput}
-                disabled={busyAction !== null}
-                onInput={(event) => {
-                  const target = event.currentTarget;
-                  setOnceInput(target.value);
-                  setOnceBadInput(Boolean(target.validity?.badInput));
-                  if (actionFailure?.effect === "none") {
-                    setActionFailure(null);
-                  }
-                }}
-                onChange={(event) => {
-                  const target = event.currentTarget;
-                  setOnceInput(target.value);
-                  setOnceBadInput(Boolean(target.validity?.badInput));
-                  if (actionFailure?.effect === "none") {
-                    setActionFailure(null);
-                  }
-                }}
-                onKeyUp={(event) => {
-                  setOnceBadInput(
-                    Boolean(event.currentTarget.validity?.badInput),
-                  );
-                }}
-                onBlur={(event) => {
-                  setOnceBadInput(
-                    Boolean(event.currentTarget.validity?.badInput),
-                  );
-                }}
-              />
-            ) : (
-              <input
-                id="schedule-form-cron"
-                type="text"
-                className="launch-field-input schedule-mono"
-                aria-label="Cron Expression In UTC"
-                spellCheck={false}
-                value={cronInput}
-                disabled={busyAction !== null}
-                onChange={(event) => {
-                  setCronInput(event.target.value);
-                  if (actionFailure?.effect === "none") {
-                    setActionFailure(null);
-                  }
-                }}
-              />
-            )}
+            {!immediate &&
+              (triggerKind === "once" ? (
+                <input
+                  id="schedule-form-once"
+                  type="datetime-local"
+                  step={onceInputStep}
+                  className="launch-field-input"
+                  aria-label={`Run At In ${localTimeZoneName}`}
+                  value={onceInput}
+                  disabled={busyAction !== null}
+                  onInput={(event) => {
+                    const target = event.currentTarget;
+                    setOnceInput(target.value);
+                    setOnceBadInput(Boolean(target.validity?.badInput));
+                    if (actionFailure?.effect === "none") {
+                      setActionFailure(null);
+                    }
+                  }}
+                  onChange={(event) => {
+                    const target = event.currentTarget;
+                    setOnceInput(target.value);
+                    setOnceBadInput(Boolean(target.validity?.badInput));
+                    if (actionFailure?.effect === "none") {
+                      setActionFailure(null);
+                    }
+                  }}
+                  onKeyUp={(event) => {
+                    setOnceBadInput(
+                      Boolean(event.currentTarget.validity?.badInput),
+                    );
+                  }}
+                  onBlur={(event) => {
+                    setOnceBadInput(
+                      Boolean(event.currentTarget.validity?.badInput),
+                    );
+                  }}
+                />
+              ) : (
+                <input
+                  id="schedule-form-cron"
+                  type="text"
+                  className="launch-field-input schedule-mono"
+                  aria-label="Cron Expression In UTC"
+                  spellCheck={false}
+                  value={cronInput}
+                  disabled={busyAction !== null}
+                  onChange={(event) => {
+                    setCronInput(event.target.value);
+                    if (actionFailure?.effect === "none") {
+                      setActionFailure(null);
+                    }
+                  }}
+                />
+              ))}
 
             <div className="schedule-next-preview">
-              {triggerPreview?.status === "ok" ? (
+              {immediate ? null : triggerPreview?.status === "ok" ? (
                 triggerKind === "once" ? (
                   triggerPreview.isPastOnce ? (
                     <span className="schedule-preview-error">
@@ -1720,149 +1959,151 @@ export function ScheduleDetailDialog({
             </div>
           </div>
 
-          <div className="schedule-window-block">
-            <div className="schedule-window-grid">
-              <div className="schedule-field">
-                <label
-                  className="schedule-field-label"
-                  htmlFor="schedule-form-starts-at"
-                >
-                  Start At · {startTimeZoneLabel}
-                </label>
-                <div className="schedule-datetime-row">
-                  <input
-                    key={startsAtResetKey}
-                    id="schedule-form-starts-at"
-                    type="datetime-local"
-                    step={startsAtInputStep}
-                    className="launch-field-input"
-                    aria-label={`Start At In ${localTimeZoneName}`}
-                    value={startsAtInput}
-                    disabled={busyAction !== null}
-                    onInput={(event) => {
-                      const target = event.currentTarget;
-                      setStartsAtInput(target.value);
-                      setStartsAtBadInput(Boolean(target.validity?.badInput));
-                      if (actionFailure?.effect === "none") {
-                        setActionFailure(null);
-                      }
-                    }}
-                    onChange={(event) => {
-                      const target = event.currentTarget;
-                      setStartsAtInput(target.value);
-                      setStartsAtBadInput(Boolean(target.validity?.badInput));
-                      if (actionFailure?.effect === "none") {
-                        setActionFailure(null);
-                      }
-                    }}
-                    onKeyUp={(event) => {
-                      setStartsAtBadInput(
-                        Boolean(event.currentTarget.validity?.badInput),
-                      );
-                    }}
-                    onBlur={(event) => {
-                      setStartsAtBadInput(
-                        Boolean(event.currentTarget.validity?.badInput),
-                      );
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="drawer-toggle compact secondary schedule-datetime-clear"
-                    aria-label="Clear Start At"
-                    disabled={
-                      busyAction !== null ||
-                      (startsAtInput === "" && !startsAtBadInput)
-                    }
-                    onClick={() => {
-                      setStartsAtInput("");
-                      setStartsAtBadInput(false);
-                      setStartsAtResetKey((current) => current + 1);
-                      if (actionFailure?.effect === "none") {
-                        setActionFailure(null);
-                      }
-                    }}
+          {!immediate && (
+            <div className="schedule-window-block">
+              <div className="schedule-window-grid">
+                <div className="schedule-field">
+                  <label
+                    className="schedule-field-label"
+                    htmlFor="schedule-form-starts-at"
                   >
-                    Clear
-                  </button>
+                    Start At · {startTimeZoneLabel}
+                  </label>
+                  <div className="schedule-datetime-row">
+                    <input
+                      key={startsAtResetKey}
+                      id="schedule-form-starts-at"
+                      type="datetime-local"
+                      step={startsAtInputStep}
+                      className="launch-field-input"
+                      aria-label={`Start At In ${localTimeZoneName}`}
+                      value={startsAtInput}
+                      disabled={busyAction !== null}
+                      onInput={(event) => {
+                        const target = event.currentTarget;
+                        setStartsAtInput(target.value);
+                        setStartsAtBadInput(Boolean(target.validity?.badInput));
+                        if (actionFailure?.effect === "none") {
+                          setActionFailure(null);
+                        }
+                      }}
+                      onChange={(event) => {
+                        const target = event.currentTarget;
+                        setStartsAtInput(target.value);
+                        setStartsAtBadInput(Boolean(target.validity?.badInput));
+                        if (actionFailure?.effect === "none") {
+                          setActionFailure(null);
+                        }
+                      }}
+                      onKeyUp={(event) => {
+                        setStartsAtBadInput(
+                          Boolean(event.currentTarget.validity?.badInput),
+                        );
+                      }}
+                      onBlur={(event) => {
+                        setStartsAtBadInput(
+                          Boolean(event.currentTarget.validity?.badInput),
+                        );
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="drawer-toggle compact secondary schedule-datetime-clear"
+                      aria-label="Clear Start At"
+                      disabled={
+                        busyAction !== null ||
+                        (startsAtInput === "" && !startsAtBadInput)
+                      }
+                      onClick={() => {
+                        setStartsAtInput("");
+                        setStartsAtBadInput(false);
+                        setStartsAtResetKey((current) => current + 1);
+                        if (actionFailure?.effect === "none") {
+                          setActionFailure(null);
+                        }
+                      }}
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+
+                <div className="schedule-field">
+                  <label
+                    className="schedule-field-label"
+                    htmlFor="schedule-form-ends-at"
+                  >
+                    End At · {endTimeZoneLabel}
+                  </label>
+                  <div className="schedule-datetime-row">
+                    <input
+                      key={endsAtResetKey}
+                      id="schedule-form-ends-at"
+                      type="datetime-local"
+                      step={endsAtInputStep}
+                      className="launch-field-input"
+                      aria-label={`End At In ${localTimeZoneName}`}
+                      value={endsAtInput}
+                      disabled={busyAction !== null}
+                      onInput={(event) => {
+                        const target = event.currentTarget;
+                        setEndsAtInput(target.value);
+                        setEndsAtBadInput(Boolean(target.validity?.badInput));
+                        if (actionFailure?.effect === "none") {
+                          setActionFailure(null);
+                        }
+                      }}
+                      onChange={(event) => {
+                        const target = event.currentTarget;
+                        setEndsAtInput(target.value);
+                        setEndsAtBadInput(Boolean(target.validity?.badInput));
+                        if (actionFailure?.effect === "none") {
+                          setActionFailure(null);
+                        }
+                      }}
+                      onKeyUp={(event) => {
+                        setEndsAtBadInput(
+                          Boolean(event.currentTarget.validity?.badInput),
+                        );
+                      }}
+                      onBlur={(event) => {
+                        setEndsAtBadInput(
+                          Boolean(event.currentTarget.validity?.badInput),
+                        );
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="drawer-toggle compact secondary schedule-datetime-clear"
+                      aria-label="Clear End At"
+                      disabled={
+                        busyAction !== null ||
+                        (endsAtInput === "" && !endsAtBadInput)
+                      }
+                      onClick={() => {
+                        setEndsAtInput("");
+                        setEndsAtBadInput(false);
+                        setEndsAtResetKey((current) => current + 1);
+                        if (actionFailure?.effect === "none") {
+                          setActionFailure(null);
+                        }
+                      }}
+                    >
+                      Clear
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              <div className="schedule-field">
-                <label
-                  className="schedule-field-label"
-                  htmlFor="schedule-form-ends-at"
-                >
-                  End At · {endTimeZoneLabel}
-                </label>
-                <div className="schedule-datetime-row">
-                  <input
-                    key={endsAtResetKey}
-                    id="schedule-form-ends-at"
-                    type="datetime-local"
-                    step={endsAtInputStep}
-                    className="launch-field-input"
-                    aria-label={`End At In ${localTimeZoneName}`}
-                    value={endsAtInput}
-                    disabled={busyAction !== null}
-                    onInput={(event) => {
-                      const target = event.currentTarget;
-                      setEndsAtInput(target.value);
-                      setEndsAtBadInput(Boolean(target.validity?.badInput));
-                      if (actionFailure?.effect === "none") {
-                        setActionFailure(null);
-                      }
-                    }}
-                    onChange={(event) => {
-                      const target = event.currentTarget;
-                      setEndsAtInput(target.value);
-                      setEndsAtBadInput(Boolean(target.validity?.badInput));
-                      if (actionFailure?.effect === "none") {
-                        setActionFailure(null);
-                      }
-                    }}
-                    onKeyUp={(event) => {
-                      setEndsAtBadInput(
-                        Boolean(event.currentTarget.validity?.badInput),
-                      );
-                    }}
-                    onBlur={(event) => {
-                      setEndsAtBadInput(
-                        Boolean(event.currentTarget.validity?.badInput),
-                      );
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="drawer-toggle compact secondary schedule-datetime-clear"
-                    aria-label="Clear End At"
-                    disabled={
-                      busyAction !== null ||
-                      (endsAtInput === "" && !endsAtBadInput)
-                    }
-                    onClick={() => {
-                      setEndsAtInput("");
-                      setEndsAtBadInput(false);
-                      setEndsAtResetKey((current) => current + 1);
-                      if (actionFailure?.effect === "none") {
-                        setActionFailure(null);
-                      }
-                    }}
-                  >
-                    Clear
-                  </button>
+              {windowPreview?.status === "invalid" ? (
+                <div className="schedule-next-preview">
+                  <span className="schedule-preview-error" role="status">
+                    {windowPreview.message}
+                  </span>
                 </div>
-              </div>
+              ) : null}
             </div>
-
-            {windowPreview?.status === "invalid" ? (
-              <div className="schedule-next-preview">
-                <span className="schedule-preview-error" role="status">
-                  {windowPreview.message}
-                </span>
-              </div>
-            ) : null}
-          </div>
+          )}
 
           {editing && editExecutionSummary ? (
             <div className="schedule-field">
@@ -1928,7 +2169,7 @@ export function ScheduleDetailDialog({
               aria-busy={busyAction === "save" || undefined}
             >
               <ButtonContent busy={busyAction === "save"}>
-                {editing ? "Save" : "Create"}
+                {editing ? "Save" : immediate ? "Run" : "Create"}
               </ButtonContent>
             </button>
           </div>
@@ -1956,7 +2197,7 @@ export function ScheduleDetailDialog({
           <div className="schedule-prop-block">
             <span className="schedule-prop-key">Prompt</span>
             <div className="schedule-prompt-full is-compact">
-              {schedule.input.userMessage}
+              {scheduleActionText(schedule.input)}
             </div>
           </div>
           {latestRunActive ? (

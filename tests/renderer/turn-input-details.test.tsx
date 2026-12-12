@@ -148,6 +148,18 @@ test("response details keep captured settings and exact delivery state", async (
   ] as const)
     Object.defineProperty(globalThis, key, { value, configurable: true });
   const requests: { messageSeq: number }[] = [];
+  const commandOrigin: SessionTurnQueueOrigin = {
+    kind: "command",
+    operation: "send",
+    targetSessionId: "main",
+    targetIncarnationId: "inc",
+    command: {
+      executionId: "11111111-1111-4111-8111-111111111111",
+      exitCode: 4,
+      resultPath: "C:/session/commands/run/result.json",
+      source: null,
+    },
+  };
   Object.defineProperty(dom.window, "withmate", {
     value: {
       /** 応答と送信元入力の読取を記録し、受付がある元入力と実行時の固定設定を返す。 */
@@ -166,6 +178,12 @@ test("response details keep captured settings and exact delivery state", async (
           turnId: "42",
           turnState: "completed",
           userMessageSeq: 6,
+          retrySource: {
+            receiptId: "original-receipt",
+            turnId: "41",
+            origin: commandOrigin,
+            changedSinceAcceptance: false,
+          },
           executionSettings: {
             source: "input",
             provider: "claude",
@@ -232,6 +250,7 @@ test("response details keep captured settings and exact delivery state", async (
       [
         ["Receipt State", "Completed"],
         ["Turn State", "Completed"],
+        ["Original Sender", "WithMate Command"],
       ],
     );
     await act(async () => {

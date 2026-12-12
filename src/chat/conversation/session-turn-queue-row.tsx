@@ -311,7 +311,7 @@ export function SessionTurnQueueRow(
         className={`message-row ${role}`}
         data-message-source="turn-queue"
       >
-        {isSessionOrigin ? (
+        {isSessionOrigin || origin?.kind === "command" ? (
           <TurnInputOriginAvatar read={read} origin={origin} />
         ) : null}
         <div

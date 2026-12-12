@@ -3,17 +3,24 @@ import {
   type SessionCommandRequest,
   type SessionCommandResponse,
   type SessionCommandResult,
-  type SessionCommandSource,
 } from "../../src-shared/session/session-command.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
 import { runWithoutRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
-import { StorageWorkerUnknownOutcomeError } from "../storage/storage-worker-client.js";
+import {
+  StorageWorkerGenerationError,
+  StorageWorkerRemoteError,
+  StorageWorkerUnknownOutcomeError,
+} from "../storage/storage-worker-client.js";
 import type { V6StorageWorkerBundle } from "../storage/storage-worker-bundle.js";
-import { SessionCommandRejectedError } from "./session-command-errors.js";
+import {
+  SessionCommandRecipientRejectedError,
+  SessionCommandRejectedError,
+} from "./session-command-errors.js";
 import { runSessionCommand } from "./session-command-process.js";
 import type {
   SessionCommandAcceptance,
+  SessionCommandActor,
   SessionCommandRecipient,
 } from "./session-command-storage.js";
 
@@ -26,6 +33,8 @@ type CommandServiceDeps = {
   protectAdmission<T>(target: SessionTarget, run: () => Promise<T>): Promise<T>;
   /** 確定済みの通常 Turn 受付を Main の配送処理へ通知する。 */
   notify(receipt: SessionTurnQueueReceipt): void;
+  /** 保存状態が変わったことを一覧の購読へ伝える。 */
+  changed?(): void;
   /** 実行枠を安全に進められない場合などをアプリログに残す。 */
   report(error: unknown): void;
 };
@@ -37,10 +46,14 @@ export class SessionCommandService {
   private draining: Promise<void> | null = null;
   private readonly pending = new Set<Promise<unknown>>();
   private started = false;
+  private recovery?: Promise<void>;
   private closing = false;
   private paused = false;
   private blocked = false;
   private dirty = false;
+  private delivering: Promise<void> | null = null;
+  private notificationTimer: ReturnType<typeof setTimeout> | undefined;
+  private notificationDirty = false;
 
   /** 永続化と通常 Turn キューを現在の DB 世代に固定する。 */
   constructor(private readonly deps: CommandServiceDeps) {}
@@ -48,14 +61,20 @@ export class SessionCommandService {
   /** 起動可能性のあった実行を確定してから、未起動のものだけを取り出す。 */
   async start(): Promise<void> {
     if (this.started) return;
-    await this.deps.store.recover();
+    await this.recover();
     this.started = true;
     this.wake();
+    this.wakeNotifications();
+  }
+
+  /** 起動時の予約評価より先に中断した実行を確定する。まだ新しい実行枠は取らない。 */
+  recover(): Promise<void> {
+    return (this.recovery ??= this.deps.store.recover());
   }
 
   /** MCP と CLI からの認証済み自己操作を同じ受付に渡す。 */
   async execute<K extends SessionCommandOperation>(
-    actor: SessionCommandSource,
+    actor: SessionCommandActor,
     operation: K,
     request: SessionCommandRequest<K>,
   ): Promise<SessionCommandResponse<K>> {
@@ -75,9 +94,11 @@ export class SessionCommandService {
   /** 新規受付と取り出しは止めるが、確保済み実行の停止・ログ保存はストアが生きている間に終える。 */
   async close(): Promise<void> {
     this.closing = true;
+    clearTimeout(this.notificationTimer);
     this.active?.controller.abort();
     await Promise.allSettled([...this.pending]);
     await this.draining;
+    await this.delivering;
   }
 
   /** 終了確認や DB 保守の準備中は新しい仕事を受付・開始しない。 */
@@ -85,10 +106,16 @@ export class SessionCommandService {
     this.paused = true;
   }
 
+  /** 保守が受付を止めた後、確定待ちの受付と発火を解決する。実コマンドの終了は待たない。 */
+  async settleAdmissions(): Promise<void> {
+    await Promise.allSettled([...this.pending]);
+  }
+
   /** 終了・DB 保守が取り消されたら、待機分だけ通常通り進める。 */
   resume(): void {
     this.paused = false;
     this.wake();
+    this.wakeNotifications();
   }
 
   /** 保存した実行を受理済みとして起こす。発火の呼び出し元の Turn の権限は持ち越さない。 */
@@ -111,7 +138,7 @@ export class SessionCommandService {
 
   /** 公開入口で得た個体と入力を、ファイル保守と競合しない区間で保存する。 */
   private async executeOperation<K extends SessionCommandOperation>(
-    actor: SessionCommandSource,
+    actor: SessionCommandActor,
     operation: K,
     request: SessionCommandRequest<K>,
   ): Promise<
@@ -120,26 +147,17 @@ export class SessionCommandService {
     if (operation === "command_run") {
       const { requestId: executionId, ...input } =
         request as SessionCommandRequest<"command_run">;
-      try {
-        return await this.deps.protectAdmission(actor.target, async () => {
-          const recipient = await this.deps.recipient(actor.target);
-          if (this.closing || this.paused || this.blocked)
-            throw new SessionCommandRejectedError(
-              "The command queue is unavailable.",
-            );
-          const acceptance: SessionCommandAcceptance = {
-            executionId,
-            target: actor.target,
-            source: actor,
-            input,
-            recipient,
-          };
-          const result = await this.deps.store.accept(acceptance);
-          return { executionId, resultPath: result.resultPath };
-        });
-      } finally {
-        this.wake();
-      }
+      return this.admit(actor.target, async (recipient) => {
+        const acceptance: SessionCommandAcceptance = {
+          executionId,
+          target: actor.target,
+          source: actor.turnId === null ? null : actor,
+          input,
+          recipient,
+        };
+        const result = await this.deps.store.accept(acceptance);
+        return { executionId, resultPath: result.resultPath };
+      });
     }
 
     const { executionId } = request as SessionCommandRequest<"command_get">;
@@ -152,6 +170,7 @@ export class SessionCommandService {
         operation === "command_cancel" ? "cancel" : "stop",
       );
       if (result.state === "stopping") this.applyStop(executionId);
+      this.deps.changed?.();
       return result;
     } catch (error) {
       if (
@@ -174,6 +193,50 @@ export class SessionCommandService {
     }
   }
 
+  /** 即時操作と発火を同じ保守境界に入れ、保存後だけ専用キューを起こす。 */
+  async admit<T>(
+    target: SessionTarget,
+    persist: (recipient: SessionCommandRecipient) => Promise<T>,
+  ): Promise<T> {
+    this.assertAccepting();
+    const work = this.deps.protectAdmission(target, async () => {
+      let recipient: SessionCommandRecipient;
+      try {
+        recipient = await this.deps.recipient(target);
+      } catch (error) {
+        if (
+          error instanceof SessionCommandRejectedError ||
+          error instanceof StorageWorkerGenerationError ||
+          error instanceof StorageWorkerRemoteError
+        )
+          throw error;
+        throw new SessionCommandRecipientRejectedError(
+          error instanceof Error
+            ? error.message
+            : "The command recipient could not be prepared.",
+        );
+      }
+      this.assertAccepting();
+      return persist(recipient);
+    });
+    this.pending.add(work);
+    try {
+      return await work;
+    } finally {
+      this.pending.delete(work);
+      this.deps.changed?.();
+      this.wake();
+    }
+  }
+
+  /** 途中で割り込んだ保守・終了を Worker へ渡す直前にも反映する。 */
+  private assertAccepting(): void {
+    if (this.closing || this.paused || this.blocked)
+      throw new SessionCommandRejectedError(
+        "The command queue is unavailable.",
+      );
+  }
+
   /** Worker が停止を確定した実行と、管理中のプロセスを照合する。 */
   private applyStop(executionId: string): void {
     if (this.active?.executionId === executionId)
@@ -190,28 +253,64 @@ export class SessionCommandService {
         return;
       }
       if (command.state !== "running") continue;
+      if (this.closing || this.paused) {
+        await this.deps.store.releaseUnstarted(command.executionId);
+        this.deps.changed?.();
+        return;
+      }
       const controller = new AbortController();
       this.active = { executionId: command.executionId, controller };
-      if (this.closing || this.paused) controller.abort();
+      this.deps.changed?.();
       const outcome = await runSessionCommand(command, controller.signal);
       this.active = null;
       /** 保存済みか分からない応答を、同じ終端と通知 ID で照合し直す。 */
       const finish = () => this.deps.store.finish(command.executionId, outcome);
-      const receipt = await finish().catch((error: unknown) => {
+      await finish().catch((error: unknown) => {
         if (!(error instanceof StorageWorkerUnknownOutcomeError)) throw error;
         return finish();
       });
-      if (receipt) {
-        try {
-          this.deps.notify(receipt);
-        } catch (error) {
-          this.deps.report(error);
-        }
-      }
+      this.deps.changed?.();
+      this.wakeNotifications();
       if (outcome.state === "unknown")
         throw new Error(
           outcome.error ?? "Command ownership could not be confirmed.",
         );
     }
+  }
+
+  /** 通知の受付だけを再照合する。受付先が止まっても実行枠を確保しない。 */
+  private wakeNotifications(): void {
+    if (!this.started || this.closing || this.paused) return;
+    this.notificationDirty = true;
+    if (this.delivering) return;
+    clearTimeout(this.notificationTimer);
+    this.delivering = runWithoutRuntimeTurnAdmission(async () => {
+      while (this.notificationDirty && !this.closing && !this.paused) {
+        this.notificationDirty = false;
+        try {
+          for (const id of await this.deps.store.pendingNotifications()) {
+            if (this.closing || this.paused) return;
+            /** 先にコミットされていれば同じ受付へ収束する。 */
+            const deliver = () => this.deps.store.deliverNotification(id);
+            const receipt = await deliver().catch((error: unknown) => {
+              if (!(error instanceof StorageWorkerUnknownOutcomeError))
+                throw error;
+              return deliver();
+            });
+            if (receipt) this.deps.notify(receipt);
+          }
+        } catch (error) {
+          this.deps.report(error);
+          if (!this.closing)
+            this.notificationTimer = setTimeout(
+              () => this.wakeNotifications(),
+              60_000,
+            );
+          return;
+        }
+      }
+    }).finally(() => {
+      this.delivering = null;
+    });
   }
 }

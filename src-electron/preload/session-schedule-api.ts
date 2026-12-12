@@ -4,6 +4,7 @@ import {
   SESSION_SCHEDULE_ACK_RUN_NAVIGATION_CHANNEL,
   SESSION_SCHEDULE_CHANGED_EVENT,
   SESSION_SCHEDULE_EXECUTE_CHANNEL,
+  SESSION_SCHEDULE_COMMAND_CHANNEL,
   SESSION_SCHEDULE_LIST_TARGETS_CHANNEL,
   SESSION_SCHEDULE_NAVIGATE_HOME_EVENT,
   SESSION_SCHEDULE_NAVIGATE_RUN_CONVERSATION_EVENT,
@@ -21,8 +22,13 @@ import { subscribe, type IpcRendererLike } from "./ipc.js";
 /** 予約管理の実行、対象解決、変更購読、および Home / Session 間の画面遷移を接続する。 */
 export function createSessionScheduleApi(
   ipc: IpcRendererLike,
+  platform = process.platform,
 ): SessionScheduleWindowApi {
   return {
+    sessionCommandShell: platform === "win32" ? "cmd.exe" : "/bin/sh",
+    /** 実行管理を、予約と同じ Home 専用の IPC へ渡す。 */
+    executeScheduledCommand: (request) =>
+      ipc.invoke(SESSION_SCHEDULE_COMMAND_CHANNEL, request),
     /** 操作名と入力を Main の trusted IPC へ渡し、共有契約の応答を受け取る。 */
     executeSessionSchedule: (operation, request) =>
       ipc.invoke(SESSION_SCHEDULE_EXECUTE_CHANNEL, operation, request),

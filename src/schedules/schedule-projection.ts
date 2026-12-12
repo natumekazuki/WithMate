@@ -1,5 +1,6 @@
 import type {
   SessionSchedule,
+  SessionScheduleAction,
   SessionScheduleActor,
   SessionScheduleRun,
   SessionScheduleRunStatus,
@@ -201,7 +202,7 @@ export function matchesScheduleSearch(
   const query = searchText.trim().toLocaleLowerCase();
   if (!query) return true;
   const haystack = [
-    schedule.input.userMessage,
+    scheduleActionText(schedule.input),
     schedule.trigger.kind === "cron" ? schedule.trigger.expression : "once",
     schedule.target.sessionId,
     display?.title ?? "",
@@ -213,6 +214,11 @@ export function matchesScheduleSearch(
     .join("\n")
     .toLocaleLowerCase();
   return haystack.includes(query);
+}
+
+/** 通常入力とコマンドのどちらも一覧の主文に使う。 */
+export function scheduleActionText(input: SessionScheduleAction): string {
+  return "command" in input ? input.command : input.userMessage;
 }
 
 const SCHEDULE_PROMPT_SUMMARY_MAX_CHARS = 200;

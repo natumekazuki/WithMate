@@ -108,17 +108,22 @@ const STORE_METHODS = {
     "captureMissed",
     "listDue",
     "findRunReceipt",
+    "findRunCommand",
     "fire",
     "reject",
   ],
   command: [
     "accept",
     "get",
+    "list",
     "stopRequested",
     "control",
     "recover",
     "claim",
+    "releaseUnstarted",
     "finish",
+    "pendingNotifications",
+    "deliverNotification",
     "hasActive",
   ],
   execution: ["execute"],
@@ -414,6 +419,7 @@ const SCHEDULE_READS = new Set([
   "listRuns",
   "nextWakeAt",
   "findRunReceipt",
+  "findRunCommand",
 ]);
 
 let instances: StorageInstances | null = null;
@@ -454,7 +460,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
   const execution = new SessionExecutionReadStorage(data.dbPath);
   const instructions = new SessionInstructionsStorage(data.dbPath);
   const coordination = new CoordinationStorageV7(data.dbPath);
-  const schedule = new SessionScheduleStorage(data.dbPath);
+  const schedule = new SessionScheduleStorage(data.dbPath, data.userDataPath);
   const command = new SessionCommandStorage(data.dbPath, data.userDataPath);
   const localPr = new LocalPrStorage(data.dbPath);
   const providerQuotaHistory = new ProviderQuotaHistoryStorage(data.dbPath);
@@ -754,6 +760,8 @@ export function createV6StorageWorkerBundle(options: {
                         ? !SCHEDULE_READS.has(property)
                         : store === "command"
                           ? property !== "get" &&
+                            property !== "list" &&
+                            property !== "pendingNotifications" &&
                             property !== "hasActive" &&
                             property !== "stopRequested"
                           : store === "instructions"

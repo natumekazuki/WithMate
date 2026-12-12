@@ -12,6 +12,9 @@ export class SessionCommandRejectedError extends Error {
   }
 }
 
+/** 実行先の保存情報が不正なため、同じ入力の予約も発火できない。 */
+export class SessionCommandRecipientRejectedError extends SessionCommandRejectedError {}
+
 /** Worker が確定拒否した場合だけ、公開操作を未変更として扱う。 */
 export function isSessionCommandRejection(
   error: unknown,

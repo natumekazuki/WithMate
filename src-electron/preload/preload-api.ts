@@ -44,7 +44,7 @@ export function createWithMateWindowApi(
     ...createHtmlPreviewApi(ipcRenderer),
     ...createCoordinationApi(ipcRenderer),
     ...createSessionExecutionApi(ipcRenderer),
-    ...createSessionScheduleApi(ipcRenderer),
+    ...createSessionScheduleApi(ipcRenderer, platform),
     ...createLocalPrChatApi(ipcRenderer),
   };
 }

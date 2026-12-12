@@ -894,10 +894,9 @@ test("useHomeSchedules preserves expanded pages on queue notification and reject
     });
     assert.equal(latestHook!.schedules?.length, 150);
     assert.equal(latestHook!.nextOffset, 150);
-    assert.equal(
-      latestHook!.schedules?.[0]?.input.userMessage,
-      "active-0-updated",
-    );
+    const updatedInput = latestHook!.schedules?.[0]?.input;
+    assert.ok(updatedInput && "userMessage" in updatedInput);
+    assert.equal(updatedInput.userMessage, "active-0-updated");
     assert.equal(new Set(latestHook!.schedules?.map((s) => s.id)).size, 150);
     assert.ok(requestedLimits.every((limit) => limit <= 100));
 
@@ -921,7 +920,10 @@ test("useHomeSchedules preserves expanded pages on queue notification and reject
     });
     assert.equal(latestHook!.schedules?.length, 150);
     assert.equal(
-      latestHook!.schedules?.some((s) => s.input.userMessage === "stale-extra"),
+      latestHook!.schedules?.some(
+        (s) =>
+          "userMessage" in s.input && s.input.userMessage === "stale-extra",
+      ),
       false,
     );
 
@@ -1457,6 +1459,7 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
           endsAt?: string | null;
           input: SessionSchedule["input"];
         };
+        assert.ok("userMessage" in req.input);
         createdCalls.push({ id: req.id, userMessage: req.input.userMessage });
         lastCreatedSchedule = {
           id: req.id,
@@ -1661,7 +1664,9 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
     assert.equal(createdCalls.length, 1);
     assert.equal(mutated.length, 1);
     assert.equal(mutated[0]?.id, createdCalls[0]?.id);
-    assert.equal(mutated[0]?.input.userMessage, "First attempt prompt");
+    assert.deepEqual(mutated[0]?.input, {
+      userMessage: "First attempt prompt",
+    });
 
     // 2. 編集の結果不明時に競合した別編集（本文違い・executionOptions の model 違い）を自分の成功としない
     mutated.length = 0;
@@ -1707,8 +1712,10 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
     getBehavior = "matched_edit";
     await submitForm();
     assert.equal(mutated.length, 1);
-    assert.equal(mutated[0]?.input.userMessage, "My edited prompt");
-    assert.equal(mutated[0]?.input.executionOptions?.model, "model-a");
+    const editedInput = mutated[0]?.input;
+    assert.ok(editedInput && "userMessage" in editedInput);
+    assert.equal(editedInput.userMessage, "My edited prompt");
+    assert.equal(editedInput.executionOptions?.model, "model-a");
 
     // 4. 手動 Pause の結果不明時に、自動停止（pauseReason 非 null）を自分の手動停止成功としない
     mutated.length = 0;
@@ -2502,6 +2509,7 @@ test("ScheduleDetailDialog manages executionOptions override, keeps finished act
     );
 
     // 1b. list_runs が失敗しても定義表示は消えず、履歴だけ個別に再試行できる
+    assert.ok("userMessage" in completedOnceWithOverride.input);
     const anotherSchedule: SessionSchedule = {
       ...completedOnceWithOverride,
       id: randomUUID(),

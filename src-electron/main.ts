@@ -180,7 +180,10 @@ import {
 } from "./session/session-schedule-service.js";
 import type { SessionScheduleChangeEvent } from "../src-shared/session/session-schedule.js";
 import { SessionCommandService } from "./session/session-command-service.js";
-import { SessionCommandRejectedError } from "./session/session-command-errors.js";
+import {
+  SessionCommandRecipientRejectedError,
+  SessionCommandRejectedError,
+} from "./session/session-command-errors.js";
 import { sessionTargetMainId } from "../src-shared/session/session-target.js";
 import { createAuxiliarySessionRuntime } from "./auxiliary/auxiliary-session-runtime-assembly.js";
 import {
@@ -3253,6 +3256,59 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     operation,
                     request,
                   ),
+                /** Home が選んだ正確な個体で実行・照会する。起点 Turn は付けない。 */
+                command: async (request) => {
+                  if (
+                    databaseMaintenanceRequested ||
+                    requireSessionWindowBridge().isQuitPending()
+                  )
+                    throw new SessionCommandRejectedError(
+                      "Command management is unavailable during maintenance or shutdown.",
+                    );
+                  const owner =
+                    requireActivePersistentStoreOwnerForFactory("Home command");
+                  const store = owner.storageWorker?.stores.command;
+                  if (!store)
+                    throw new SessionCommandRejectedError(
+                      "Session commands are unavailable.",
+                    );
+                  if (request.operation === "list")
+                    return store.list(
+                      request.target,
+                      request.search,
+                      request.offset,
+                    );
+                  const actor = { target: request.target, turnId: null };
+                  if (request.operation === "reveal") {
+                    const result = await store.get(actor, request.executionId);
+                    assertPersistentStoreOwnerIsActive(
+                      owner,
+                      "Home command result",
+                    );
+                    const opened = await openPathTarget(result.resultPath, {
+                      reveal: true,
+                    });
+                    if (opened.status !== "revealed")
+                      throw new Error(
+                        "The saved result file could not be shown.",
+                      );
+                  } else if (request.operation === "run") {
+                    const { command, cwd, resume, requestId } = request;
+                    await requireSessionCommandService().execute(
+                      actor,
+                      "command_run",
+                      { command, cwd, resume, requestId },
+                    );
+                  } else {
+                    await requireSessionCommandService().execute(
+                      actor,
+                      request.operation === "stop"
+                        ? "command_stop"
+                        : "command_cancel",
+                      { executionId: request.executionId },
+                    );
+                  }
+                },
                 /** 閉じた Session を含め、予約対象にできる通常の Main / Auxiliary 候補を列挙する。 */
                 listTargets: async () => {
                   const owner = requireActivePersistentStoreOwnerForFactory(
@@ -3757,6 +3813,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   sessionTurnQueueService?.beginShutdown();
                   sessionCommandService?.pause();
                   try {
+                    await sessionCommandService?.settleAdmissions();
                     return await characterWorkspaceOperationCoordinator.runMaintenance(
                       () =>
                         requireSettingsCatalogService().resetAppDatabase(
@@ -6652,6 +6709,10 @@ function requireSettingsCatalogService(): SettingsCatalogService {
       runProviderRuntimeOperationExclusive: (operation) =>
         providerRuntimeOperationCoordinator.runExclusive(operation),
       hasInFlightSessionRuns,
+      /** 受付を停止してから、専用 FIFO の保存済み状態で削除可否を判断する。 */
+      hasInFlightCommands: async () =>
+        (await mainStoreContext.storageWorker?.stores.command.hasActive()) ??
+        false,
       isSessionRunInFlight,
       isRunningSession,
       listSessions: listFullStoredSessionsForMaintenance,
@@ -7799,11 +7860,12 @@ async function recoverInterruptedSessions(
       "Refresh recovered Session summaries",
     );
     mainStoreContext.setSessions(sessionSummariesToSessions(summaries));
+    await requireSessionCommandService().recover();
     await requireSessionScheduleService().captureMissed();
     await beforeDispatch?.();
   });
-  requireSessionScheduleService().start();
   await requireSessionCommandService().start();
+  requireSessionScheduleService().start();
 }
 
 /** 永続世代ごとに一つだけ、コマンドの作業と通常 Turn の受付通知を所有する。 */
@@ -7830,7 +7892,7 @@ function requireSessionCommandService(): SessionCommandService {
           !session ||
           getSessionIncarnationId(session) !== target.incarnationId
         )
-          throw new SessionCommandRejectedError(
+          throw new SessionCommandRecipientRejectedError(
             "The command owner was replaced or deleted.",
           );
         assertPersistentStoreOwnerIsActive(owner, "Session command recipient");
@@ -7857,6 +7919,11 @@ function requireSessionCommandService(): SessionCommandService {
       notify: (receipt) => {
         assertPersistentStoreOwnerIsActive(owner, "Session command completion");
         requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
+      },
+      /** 保存された変化を通知するだけで、Home や Session Window を開いたり選択を動かしたりしない。 */
+      changed: () => {
+        if (mainStoreContext.activePersistentStoreOwner === owner)
+          notifyHomeSchedulesChanged(requireAuxWindowService().getHomeWindow());
       },
       /** 実行不能や状態不明をアプリログに残す。コマンド本文・出力はログへ転記しない。 */
       report: () =>
@@ -7900,6 +7967,20 @@ function requireSessionScheduleService(): SessionScheduleService {
       });
     sessionScheduleService = new SessionScheduleService({
       store,
+      /** 予約からも、保守と個体照合に通った同じ専用 FIFO へ直接受付する。 */
+      fireCommand: (run, executionId, now) => {
+        assertPersistentStoreOwnerIsActive(owner, "Scheduled command");
+        if (
+          databaseMaintenanceRequested ||
+          requireSessionWindowBridge().isQuitPending()
+        )
+          throw new SessionScheduleDeferredError(
+            "Scheduled commands are not accepted during maintenance or shutdown.",
+          );
+        return requireSessionCommandService().admit(run.target, (recipient) =>
+          store.fire(run, { executionId, recipient }, now),
+        );
+      },
       /** 保守・終了中は拒否として記録せず、受付を再開した後に評価し直す。 */
       prepare: async (run, requestId) => {
         assertPersistentStoreOwnerIsActive(owner, "Session schedule");
