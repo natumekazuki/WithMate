@@ -17,6 +17,7 @@ import { WITHMATE_MANAGED_MCP_TOKEN_HEADER } from "../../src-electron/providers/
 import { ProviderAgentRuntimeTurnCoordinator } from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
 import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
 import { SessionOperatingPolicyService } from "../../src-electron/session/session-operating-policy-service.js";
+import { RepositoryOperationQueue } from "../../src-electron/repository/repository-operation-queue.js";
 import { SessionManagementRuntimeService } from "../../src-electron/session/session-management-runtime-service.js";
 import type { RelatedSession } from "../../src-electron/session/session-relationship-resolver.js";
 import {
@@ -593,7 +594,9 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       userDataPath: directory,
     });
     await worker.initialize();
+    const repositoryOperations = new RepositoryOperationQueue();
     operatingPolicy = new SessionOperatingPolicyService({
+      repositoryOperations,
       /** PRと同じ一時DBに保存された方針を返す。 */
       getStore: () => worker!.stores.settings,
       /** PRと同じ台帳から固定IDを読む。 */
@@ -603,6 +606,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     });
     const changes: LocalPrChangeEvent["kind"][] = [];
     const core = new LocalPrService({
+      repositoryOperations,
       ciDirectory: join(directory, "ci"),
       mergeWorktreeDirectory: join(directory, "merge-worktrees"),
       /** テストで初期化した SQLite のみを使う。 */

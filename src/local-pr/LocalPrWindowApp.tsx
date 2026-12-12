@@ -14,10 +14,13 @@ import {
 } from "react";
 import { ChatDockSplitter } from "../chat/shell/chat-dock-splitter.js";
 import {
+  repositoryDisplayLabels,
+  repositoryName,
+} from "../../src-shared/local-pr/repository-labels.js";
+import {
   branchName,
   commentThreads,
   formatAnchor,
-  repositoryParts,
   unifiedReviewRows,
 } from "./local-pr-review.js";
 import {
@@ -309,29 +312,11 @@ export default function LocalPrWindowApp({
       repositoryPath,
     ]),
   );
-  const partsByRepository = [...repositories].map(([id, path]) => ({
-    ...repositoryParts(path),
-    id,
-    path,
-  }));
-  const repositoryLabels = new Map(
-    partsByRepository.map(({ id, parts, name, path }) => {
-      const sameName = partsByRepository.filter(
-        (item) =>
-          item.id !== id && item.name.toLowerCase() === name.toLowerCase(),
-      );
-      if (!sameName.length) return [id, name];
-      for (let depth = 1; depth <= parts.length; depth++) {
-        const suffix = parts.slice(-depth).join("/");
-        if (
-          sameName.every(
-            (item) => item.parts.slice(-depth).join("/") !== suffix,
-          )
-        )
-          return [id, `${name} · ${suffix}`];
-      }
-      return [id, path];
-    }),
+  const repositoryLabels = repositoryDisplayLabels(
+    [...repositories].map(([repositoryId, repositoryPath]) => ({
+      repositoryId,
+      repositoryPath,
+    })),
   );
   const detailLoad = useCallback(
     () =>
@@ -632,7 +617,7 @@ export default function LocalPrWindowApp({
                       </span>
                       <code className="local-pr-repo" title={pr.repositoryPath}>
                         {repositoryLabels.get(pr.repositoryId) ??
-                          repositoryParts(pr.repositoryPath).name}
+                          repositoryName(pr.repositoryPath)}
                       </code>
                       <span
                         title={`${pr.sourceBranch ?? "Detached Head"} → ${pr.targetBranch}`}
@@ -706,7 +691,7 @@ export default function LocalPrWindowApp({
                     version={pr.latestVersion}
                     repositoryName={
                       repositoryLabels.get(pr.repositoryId) ??
-                      repositoryParts(pr.repositoryPath).name
+                      repositoryName(pr.repositoryPath)
                     }
                     run={run}
                     busy={busy}

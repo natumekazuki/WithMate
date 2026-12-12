@@ -9,19 +9,6 @@ export function branchName(ref: string | null): string {
   return ref?.replace(/^refs\/heads\//, "") ?? "Detached Head";
 }
 
-/** Git 共通ディレクトリからリポジトリの表示名と親パスを取り出す。 */
-export function repositoryParts(repositoryPath: string): {
-  parts: string[];
-  name: string;
-} {
-  const parts = repositoryPath.split(/[\\/]+/u).filter(Boolean);
-  if (parts.at(-1)?.toLowerCase() === ".git") parts.pop();
-  return {
-    parts,
-    name: parts.pop()?.replace(/\.git$/iu, "") || repositoryPath,
-  };
-}
-
 /** ファイル全体か、比較の片側にある単一行・行範囲かを表示する。 */
 export function formatAnchor(
   anchor: NonNullable<LocalPrComment["anchor"]>,

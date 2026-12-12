@@ -18,6 +18,7 @@ import {
 } from "../../src-electron/session/session-management-application.js";
 import { SessionManagementRuntimeService } from "../../src-electron/session/session-management-runtime-service.js";
 import { SessionOperatingPolicyService } from "../../src-electron/session/session-operating-policy-service.js";
+import { RepositoryOperationQueue } from "../../src-electron/repository/repository-operation-queue.js";
 import {
   MainSessionTurnQueueFacade,
   SessionTurnQueuePreflightRejectedError,
@@ -365,6 +366,7 @@ async function fixture(provider = "codex", childProvider = provider) {
     },
   });
   const operatingPolicy = new SessionOperatingPolicyService({
+    repositoryOperations: new RepositoryOperationQueue(),
     /** 選択方針に実際の設定ストアを使う。 */
     getStore: () => bundle.stores.settings,
     /** 再起動後は同じDBを開いた Worker の台帳を使う。 */

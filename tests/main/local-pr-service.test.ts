@@ -7,6 +7,7 @@ import {
   readFile,
   rename,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -41,6 +42,8 @@ import {
   type LocalPrStore,
 } from "../../src-electron/local-pr/local-pr-service.js";
 import { resolveGitRepository } from "../../src-electron/repository/git-repository.js";
+import { RepositoryOperationQueue } from "../../src-electron/repository/repository-operation-queue.js";
+import { SessionOperatingPolicyService } from "../../src-electron/session/session-operating-policy-service.js";
 import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 
@@ -536,6 +539,8 @@ async function fixture(
   options: {
     conflict?: boolean;
     detachedTarget?: boolean;
+    repositoryOperations?: RepositoryOperationQueue;
+    beforeCreate?: (title: string) => Promise<void>;
     notifyCiCompletion?: (
       target: SessionTarget,
       completion: LocalPrCiCompletion,
@@ -617,6 +622,8 @@ async function fixture(
       : null;
   };
   const service = new LocalPrService({
+    repositoryOperations:
+      options.repositoryOperations ?? new RepositoryOperationQueue(),
     ciDirectory: path.join(folder, "ci"),
     mergeWorktreeDirectory: path.join(folder, "merge-worktrees"),
     /** 再起動後もその時点の Worker を現在の実行所有者として返す。 */
@@ -628,17 +635,21 @@ async function fixture(
       if (maintenance) return null;
       const store = worker?.stores.localPr;
       if (!store) return null;
-      if (!overrideSave) return store;
+      if (!overrideSave && !options.beforeCreate) return store;
       return {
         listLocalPrs: store.listLocalPrs,
         readLocalPr: store.readLocalPr,
-        createLocalPr: store.createLocalPr,
+        /** 初版のGit参照を固定した後、台帳とPRの保存直前だけ待機できる。 */
+        createLocalPr: async (...args) => {
+          await options.beforeCreate?.(args[1].title);
+          return store.createLocalPr(...args);
+        },
         readLocalPrChatLinks: store.readLocalPrChatLinks,
         readCiPermission: store.readCiPermission,
         setCiPermission: store.setCiPermission,
         readCiRuns: store.readCiRuns,
         saveCiRun: store.saveCiRun,
-        saveLocalPr: overrideSave(store.saveLocalPr),
+        saveLocalPr: overrideSave?.(store.saveLocalPr) ?? store.saveLocalPr,
       };
     },
     readCommentAuthorTitle,
@@ -718,6 +729,161 @@ async function fixture(
     },
   };
 }
+
+/** 同じGit実体では初回保存を追い越さず、待機中に変わったブランチ・Workspaceを使い直す。 */
+test(
+  "cold PR creation and Worktree rules wait per repository and recheck Git",
+  { timeout: 20000 },
+  async (t) => {
+    let queued: (() => void) | undefined;
+    const repositoryOperations = new (class extends RepositoryOperationQueue {
+      /** 実キューの待機開始を観測し、sleepなしでGitと呼び出しの順序を揃える。 */
+      override runForPath<T>(
+        location: string,
+        operation: () => Promise<T>,
+      ): Promise<T> {
+        const pending = super.runForPath(location, operation);
+        queued?.();
+        queued = undefined;
+        return pending;
+      }
+    })();
+    const captured = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const inFlight: Promise<unknown>[] = [];
+    /** 完了を待たず、要求が同じ実体へ到達したところで次の操作を始める。 */
+    const enqueue = async <T>(operation: () => Promise<T>) => {
+      const admission = Promise.withResolvers<void>();
+      queued = admission.resolve;
+      const result = operation();
+      inFlight.push(result);
+      await admission.promise;
+      return { result };
+    };
+    const f = await fixture(t, {
+      repositoryOperations,
+      /** 後続が追い越すかを観測するため、最初のPRだけ止める。 */
+      beforeCreate: async (title) => {
+        if (title !== "First review") return;
+        captured.resolve();
+        await release.promise;
+      },
+    });
+    const policy = new SessionOperatingPolicyService({
+      repositoryOperations,
+      /** PRの保存と同じ一時DBへ配置方針を保存する。 */
+      getStore: () => f.stores.settings,
+      /** 初回保存後のIDを同じ台帳で照合する。 */
+      getRepositoryStore: () => f.stores.repository,
+      /** この検証はプロバイダーの観測値を使わない。 */
+      getQuota: () => null,
+    });
+    const rule = {
+      categoryPath: "apps",
+      repositoryName: "sample",
+      layout: "{repository}/{branch}",
+    };
+    const createInput = {
+      title: "Second review",
+      headCommit: f.head,
+      targetBranch: "refs/heads/main",
+    };
+    const rootRepository = await resolveGitRepository(f.root);
+    const clone = path.join(path.dirname(f.root), "clone");
+    git(f.root, "clone", "--quiet", "--branch", "main", f.root, clone);
+    git(clone, "fetch", "--quiet", f.source, "refs/heads/topic");
+    const alias = path.join(path.dirname(f.root), "alias");
+    const link = process.platform === "win32" ? "junction" : "dir";
+    await symlink(f.source, alias, link);
+    const first = f.create("First review");
+    try {
+      await captured.promise;
+      const { result: rules } = await enqueue(() =>
+        policy.execute("set_worktree_repository", { rule }, f.root, () => {}),
+      );
+      const { result: second } = await enqueue(() =>
+        f.service.execute(
+          rootRepository,
+          actor,
+          "agent",
+          "pr_create",
+          createInput,
+        ),
+      );
+      const { result: stale } = await enqueue(() =>
+        f.service.execute(null, actor, "agent", "pr_create", {
+          ...createInput,
+          title: "Stale workspace",
+          repositoryPath: alias,
+        }),
+      );
+      const { result: stalePolicy } = await enqueue(() =>
+        assert.rejects(
+          policy.execute(
+            "set_worktree_repository",
+            {
+              rule: { ...rule, repositoryName: "wrong-repository" },
+              workspacePath: alias,
+            },
+            f.root,
+            () => {},
+          ),
+          { code: "SESSION_WORKTREE_REPOSITORY_UNAVAILABLE" },
+        ),
+      );
+
+      const independent = value<"pr_create">(
+        await f.service.execute(null, actor, "agent", "pr_create", {
+          ...createInput,
+          title: "Independent clone",
+          repositoryPath: clone,
+        }),
+      );
+      assert.equal(
+        await f.stores.repository.findRepository(f.repository.repositoryPath),
+        null,
+      );
+      assert.deepEqual(
+        (await f.stores.localPr.listLocalPrs(undefined, 0, 10)).map(
+          ({ id }) => id,
+        ),
+        [independent.id],
+      );
+      await rename(alias, alias + "-previous");
+      await symlink(clone, alias, link);
+      git(f.root, "commit", "--allow-empty", "-qm", "New target while queued");
+      const movedTarget = git(f.root, "rev-parse", "HEAD");
+      release.resolve();
+
+      const saved = await first;
+      const following = value<"pr_create">(await second);
+      assert.equal(saved.versions[0].targetCommit, f.base);
+      assert.equal(following.versions[0].targetCommit, movedTarget);
+      assert.equal(following.repositoryId, saved.repositoryId);
+      assert.notEqual(independent.repositoryId, saved.repositoryId);
+      assert.deepEqual(await rules, {
+        ok: true,
+        repositoryId: saved.repositoryId,
+        rootPath: null,
+        rule,
+      });
+      rejected(await stale, "REPOSITORY_CHANGED");
+      await stalePolicy;
+      assert.equal(
+        (await f.stores.localPr.listLocalPrs(saved.repositoryId, 0, 10)).length,
+        2,
+      );
+      assert.equal(
+        (await f.stores.localPr.listLocalPrs(independent.repositoryId, 0, 10))
+          .length,
+        1,
+      );
+    } finally {
+      release.resolve();
+      await Promise.allSettled([first, ...inFlight]);
+    }
+  },
+);
 
 /** 承認者に提示した正確な先端コミットを指定する要求を組み立てる。 */
 function tuple(

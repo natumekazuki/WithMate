@@ -30,6 +30,7 @@ import {
   type GitRepository,
 } from "../repository/git-repository.js";
 import { repositoryPathKey } from "../repository/repository-path.js";
+import type { RepositoryOperationQueue } from "../repository/repository-operation-queue.js";
 import type {
   RegisteredRepository,
   RepositoryStore,
@@ -129,6 +130,7 @@ export type LocalPrServiceDeps = {
   getStore(): LocalPrStore | null;
   /** 保存済みの Git 共通ディレクトリと、固定IDの対応を扱う。 */
   getRepositoryStore(): RepositoryStore | null;
+  repositoryOperations: RepositoryOperationQueue;
   /** 遅延処理中に Worker が置き換わったか照合するため、現在の所有者を取得する。 */
   getActiveOwner(): object | null;
   /** 記録された正確な投稿者の Session 名を取得する。 */
@@ -296,7 +298,6 @@ function storeWriteError(error: unknown): LocalPrError {
 
 /** Main が管理するリポジトリレビューと、全呼び出し元で共通の GUI 承認条件。 */
 export class LocalPrService {
-  private readonly queues = new Map<string, Promise<void>>();
   private readonly readDiff = createLocalPrDiffReader();
   private readonly ci: LocalPrCiService;
 
@@ -396,32 +397,35 @@ export class LocalPrService {
               "The Local PR does not exist.",
             );
           /** 同じリポジトリの許可変更と実行受付を別の呼び出しで追い越させない。 */
-          const data = await this.serial(saved.repositoryId, async () => {
-            const current = await store.readLocalPr(
-              saved.repositoryId,
-              request.input.prId,
-              false,
-            );
-            if (!current)
-              throw new LocalPrError(
-                "PR_NOT_FOUND",
-                "The Local PR does not exist.",
+          const data = await this.deps.repositoryOperations.runForId(
+            saved.repositoryId,
+            async () => {
+              const current = await store.readLocalPr(
+                saved.repositoryId,
+                request.input.prId,
+                false,
               );
-            /** IPC と Turn の有効性を、実行の受付前と読み取り確定前に照合する。 */
-            const check = async () => {
-              await assertCaller?.();
-              guard();
-            };
-            await check();
-            return this.ci.execute(
-              request,
-              store,
-              current,
-              check,
-              assertOwner,
-              origin === "gui",
-            );
-          });
+              if (!current)
+                throw new LocalPrError(
+                  "PR_NOT_FOUND",
+                  "The Local PR does not exist.",
+                );
+              /** IPC と Turn の有効性を、実行の受付前と読み取り確定前に照合する。 */
+              const check = async () => {
+                await assertCaller?.();
+                guard();
+              };
+              await check();
+              return this.ci.execute(
+                request,
+                store,
+                current,
+                check,
+                assertOwner,
+                origin === "gui",
+              );
+            },
+          );
           return { ok: true, data: data as LocalPrData<T> };
         }
       }
@@ -544,13 +548,6 @@ export class LocalPrService {
           "PR_REPOSITORY_UNAVAILABLE",
           "Select a local Git repository.",
         );
-      const id =
-        savedRepositoryId ??
-        (selected
-          ? (await registry.findRepository(selected.repositoryPath))
-              ?.repositoryId
-          : undefined);
-      guard();
       const action =
         request.operation === "pr_comment" && request.input.replyTo
           ? "replied"
@@ -575,10 +572,11 @@ export class LocalPrService {
         repositoryPath: string,
       ) => {
         const live = await resolveGitRepository(
-          checkout.workspacePath,
+          checkout.requestedWorkspacePath,
           explicit !== undefined,
-        );
+        ).catch(() => null);
         if (
+          !live ||
           repositoryPathKey(live.repositoryPath) !==
             repositoryPathKey(repositoryPath) ||
           live.root !== checkout.root
@@ -589,64 +587,75 @@ export class LocalPrService {
           );
         return live;
       };
-      if (!id && selected) {
-        const live = await checkCheckout(selected, selected.repositoryPath);
+      /** 初回の保存を待ってから、既存PRと同じIDの操作へ合流する。 */
+      const resolveAndPerform = async () => {
         guard();
-        if (request.operation === "pr_branches") {
-          const data = await this.branches(live.root);
+        const id =
+          savedRepositoryId ??
+          (selected
+            ? (await registry.findRepository(selected.repositoryPath))
+                ?.repositoryId
+            : undefined);
+        if (!id && selected) {
+          const live = await checkCheckout(selected, selected.repositoryPath);
           guard();
-          return {
-            ok: true,
-            data: {
+          if (request.operation === "pr_branches") {
+            const data = await this.branches(live.root);
+            guard();
+            return {
               ...data,
               repositoryId: null,
               repositoryPath: live.repositoryPath,
-            } as LocalPrData<T>,
-          };
+            };
+          }
+          if (request.operation === "pr_create") {
+            await assertCaller?.();
+            guard();
+            return this.create({ ...context, repository: live }, request.input);
+          }
         }
-        if (request.operation === "pr_create") {
-          await assertCaller?.();
-          guard();
-          const data = await this.create(
-            { ...context, repository: live },
-            request.input,
-          );
-          return { ok: true, data: data as LocalPrData<T> };
-        }
-      }
-      if (!id)
-        throw new LocalPrError(
-          "PR_REPOSITORY_UNAVAILABLE",
-          "No repository was selected.",
-        );
-      const data = await this.serial(id, async () => {
-        guard();
-        const registration = await registry.readRepository(id);
-        if (!registration)
+        if (!id)
           throw new LocalPrError(
             "PR_REPOSITORY_UNAVAILABLE",
-            "The saved repository is unavailable.",
+            "No repository was selected.",
           );
-        const { repositoryPath } = registration;
-        const live = selected
-          ? await checkCheckout(selected, repositoryPath)
-          : {
-              root: await resolveSavedGitDirectory(repositoryPath),
-              workspacePath: repositoryPath,
-              repositoryPath,
-            };
-        guard();
-        const result = await this.perform(
-          {
-            ...context,
-            repository: { ...live, ...registration },
-          },
-          request,
-        );
-        // 完了した変更には副作用があるが、失効した読み取り結果を呼び出し元に返してはならない。
-        if (readOnly.has(operation)) guard();
-        return result;
-      });
+        return this.deps.repositoryOperations.runForId(id, async () => {
+          guard();
+          const registration = await registry.readRepository(id);
+          if (!registration)
+            throw new LocalPrError(
+              "PR_REPOSITORY_UNAVAILABLE",
+              "The saved repository is unavailable.",
+            );
+          const { repositoryPath } = registration;
+          const live = selected
+            ? await checkCheckout(selected, repositoryPath)
+            : {
+                root: await resolveSavedGitDirectory(repositoryPath),
+                workspacePath: repositoryPath,
+                requestedWorkspacePath: repositoryPath,
+                repositoryPath,
+              };
+          if (request.operation === "pr_create") await assertCaller?.();
+          guard();
+          const result = await this.perform(
+            {
+              ...context,
+              repository: { ...live, ...registration },
+            },
+            request,
+          );
+          // 完了した変更には副作用があるが、失効した読み取り結果を呼び出し元に返してはならない。
+          if (readOnly.has(operation)) guard();
+          return result;
+        });
+      };
+      const data = await (selected
+        ? this.deps.repositoryOperations.runForPath(
+            selected.repositoryPath,
+            resolveAndPerform,
+          )
+        : resolveAndPerform());
       // 上で共通入力スキーマを適用し、振り分ける共用体の各要素を対応する操作に結び付けている。
       return { ok: true, data: data as LocalPrData<T> };
     } catch (error) {
@@ -672,26 +681,6 @@ export class LocalPrService {
         message: "The Local PR operation could not be completed.",
         effect: "none",
       };
-    }
-  }
-
-  /** 単一のアプリケーション所有者の中で、GUI 承認、リポジトリの変更、マージを直列化する。 */
-  private async serial<T>(
-    repositoryId: string,
-    run: () => Promise<T>,
-  ): Promise<T> {
-    const step = (this.queues.get(repositoryId) ?? Promise.resolve()).then(run);
-    const tail = step.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.queues.set(repositoryId, tail);
-    try {
-      return await step;
-    } finally {
-      // 後からキューに入った操作がマップのエントリを引き継いでいる。
-      if (this.queues.get(repositoryId) === tail)
-        this.queues.delete(repositoryId);
     }
   }
 

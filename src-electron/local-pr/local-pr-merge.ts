@@ -289,7 +289,12 @@ export async function readLocalPrMergeAvailability(
 ): Promise<LocalPrMergeAvailability> {
   try {
     await checkMerge(
-      { root, repositoryPath: root, workspacePath: root },
+      {
+        root,
+        repositoryPath: root,
+        workspacePath: root,
+        requestedWorkspacePath: root,
+      },
       branch,
       version,
       observeCheckoutChanges,

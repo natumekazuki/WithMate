@@ -10,6 +10,8 @@ import type { SessionOperationResult } from "../../src-shared/session/session-ma
 import type { AppSettingsStorage } from "../app/app-settings-storage.js";
 import { gitUtf8, localPrGit } from "../local-pr/local-pr-git.js";
 import { resolveGitRepository } from "../repository/git-repository.js";
+import type { RepositoryOperationQueue } from "../repository/repository-operation-queue.js";
+import { repositoryPathKey } from "../repository/repository-path.js";
 import type { RepositoryStore } from "../repository/repository-storage.js";
 import { SessionManagementError } from "./session-management-application.js";
 
@@ -138,6 +140,7 @@ export class SessionOperatingPolicyService {
       getStore(): PolicyStore;
       /** PR と Worktree 配置が同じリポジトリIDを使う。 */
       getRepositoryStore(): RepositoryStore;
+      repositoryOperations: RepositoryOperationQueue;
       /** 指定プロバイダーの現在の利用枠観測を返す。まだ得られていなければ null。 */
       getQuota(provider: string): ProviderQuotaTelemetry | null;
     },
@@ -197,26 +200,43 @@ export class SessionOperatingPolicyService {
         const workspacePath = absolutePath(
           request.workspacePath ?? actorWorkspace,
         );
-        const repository = await resolveGitRepository(
-          workspacePath,
-          true,
-        ).catch(() => {
-          throw new SessionManagementError(
-            "SESSION_WORKTREE_REPOSITORY_UNAVAILABLE",
-            "workspacePath must identify an accessible Git repository on this device.",
-          );
-        });
+        /** 待機後の再解決でも、同じ公開エラーで利用不能を返す。 */
+        const resolveWorkspace = () =>
+          resolveGitRepository(workspacePath, true).catch(() => {
+            throw new SessionManagementError(
+              "SESSION_WORKTREE_REPOSITORY_UNAVAILABLE",
+              "workspacePath must identify an accessible Git repository on this device.",
+            );
+          });
+        const repository = await resolveWorkspace();
         assertCurrent();
         if (operation === "set_worktree_repository") {
           const { rule } =
             body as SessionOperatingPolicyRequest<"set_worktree_repository">;
-          return {
-            ok: true,
-            ...(await store.setWorktreeRepository(
-              repository.repositoryPath,
-              rule === null ? null : normalizeRule(rule),
-            )),
-          };
+          const normalized = rule === null ? null : normalizeRule(rule);
+          return this.deps.repositoryOperations.runForPath(
+            repository.repositoryPath,
+            async () => {
+              assertCurrent();
+              const live = await resolveWorkspace();
+              if (
+                repositoryPathKey(live.repositoryPath) !==
+                repositoryPathKey(repository.repositoryPath)
+              )
+                throw new SessionManagementError(
+                  "SESSION_WORKTREE_REPOSITORY_UNAVAILABLE",
+                  "workspacePath no longer identifies the same Git repository.",
+                );
+              assertCurrent();
+              return {
+                ok: true,
+                ...(await store.setWorktreeRepository(
+                  live.repositoryPath,
+                  normalized,
+                )),
+              };
+            },
+          );
         }
         const id =
           (

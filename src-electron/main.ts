@@ -353,6 +353,7 @@ import { registerCoordinationHandlers } from "./ipc/coordination.js";
 import { CoordinationApplicationService } from "./coordination/coordination-application-service.js";
 import { LocalPrApplication } from "./local-pr/local-pr-application.js";
 import { LocalPrService } from "./local-pr/local-pr-service.js";
+import { RepositoryOperationQueue } from "./repository/repository-operation-queue.js";
 import {
   resolveGitRepository,
   type GitRepository,
@@ -1280,7 +1281,9 @@ function getLocalPrStore() {
     : (mainStoreContext.storageWorker?.stores.localPr ?? null);
 }
 
+const repositoryOperations = new RepositoryOperationQueue();
 const localPrCore = new LocalPrService({
+  repositoryOperations,
   ciDirectory: path.join(app.getPath("userData"), "local-pr-ci"),
   /** CI の許可はリポジトリの全PRに影響する。 */
   onCiChanged: () => localPrWindowService.notifyCi(),
@@ -1683,6 +1686,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
     /** 主体のワークスペース、設定、利用枠を使って Session の運用ポリシーを判定する。 */
     operatingPolicy: (actor, operation, request, assertCurrent) =>
       new SessionOperatingPolicyService({
+        repositoryOperations,
         /** 運用ポリシーの読み取りに現在の設定ストアを使う。 */
         getStore: () => requireAppSettingsStorage(),
         /** 運用方針の参照は新しいリポジトリを登録しない。 */

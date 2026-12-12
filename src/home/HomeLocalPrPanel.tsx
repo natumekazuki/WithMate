@@ -1,5 +1,6 @@
 import { useId, useState, type ReactNode } from "react";
 import type { LocalPrWindowTarget } from "../../src-shared/local-pr/local-pr-contract.js";
+import { repositoryDisplayLabels } from "../../src-shared/local-pr/repository-labels.js";
 import type {
   HomeLocalPrApi,
   LocalPrOverviewItem,
@@ -19,44 +20,6 @@ const stateLabels = {
   closed: "Closed",
 } as const;
 
-/** 同名リポジトリだけを親フォルダーで識別し、必要な分だけ上位へたどる。 */
-function repositoryLabels(
-  groups: NonNullable<ReturnType<typeof useHomeLocalPr>["data"]>,
-) {
-  const result = new Map<string, string>();
-  for (const repo of groups) {
-    const matches = groups.filter((other) => other.label === repo.label);
-    if (matches.length === 1) {
-      result.set(repo.repositoryId, repo.label);
-      continue;
-    }
-    /** 表示名から除いた上位パスを返す。 */
-    const parents = (id: string) => {
-      const segments = id.split(/[\\/]+/u).filter(Boolean);
-      if (segments.at(-1)?.toLowerCase() === ".git") segments.pop();
-      segments.pop();
-      return segments;
-    };
-    const parts = parents(repo.repositoryPath);
-    let depth = 1;
-    while (
-      depth < parts.length &&
-      matches.some(
-        (other) =>
-          other.repositoryId !== repo.repositoryId &&
-          parents(other.repositoryPath).slice(-depth).join("/") ===
-            parts.slice(-depth).join("/"),
-      )
-    )
-      depth++;
-    result.set(
-      repo.repositoryId,
-      `${repo.label} · ${parts.slice(-depth).join("/")}`,
-    );
-  }
-  return result;
-}
-
 /** 保存済みの PR の状態別件数と、各 PR を開く操作をリポジトリ単位で描画する。 */
 export function HomeLocalPrPanel({
   api = getWithMateApi(),
@@ -67,7 +30,7 @@ export function HomeLocalPrPanel({
   const [filter, setFilter] = useState("open");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selected = data?.find((repo) => repo.repositoryId === selectedId);
-  const labels = repositoryLabels(data ?? []);
+  const labels = repositoryDisplayLabels(data ?? []);
 
   return (
     <section

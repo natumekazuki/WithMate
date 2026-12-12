@@ -15,6 +15,7 @@ export type GitRepository = {
   repositoryPath: string;
   root: string;
   workspacePath: string;
+  requestedWorkspacePath: string;
 };
 
 /** Worktree と bare リポジトリで共通する Git 管理ディレクトリの実体を読む。 */
@@ -47,7 +48,12 @@ export async function resolveGitRepository(
   const top = await runLocalPrGit(workspace, ["rev-parse", "--show-toplevel"]);
   if (top.code !== 0 && allowGitDirectory) {
     const root = await resolveSavedGitDirectory(workspace);
-    return { repositoryPath: root, root, workspacePath: workspace };
+    return {
+      repositoryPath: root,
+      root,
+      workspacePath: workspace,
+      requestedWorkspacePath: workspacePath,
+    };
   }
   if (top.code !== 0)
     throw new LocalPrError(
@@ -59,6 +65,7 @@ export async function resolveGitRepository(
     repositoryPath: await commonDirectory(root),
     root,
     workspacePath: workspace,
+    requestedWorkspacePath: workspacePath,
   };
 }
 

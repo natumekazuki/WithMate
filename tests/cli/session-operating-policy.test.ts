@@ -16,6 +16,7 @@ import type {
 import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
 import { SessionManagementRuntimeService } from "../../src-electron/session/session-management-runtime-service.js";
 import { SessionOperatingPolicyService } from "../../src-electron/session/session-operating-policy-service.js";
+import { RepositoryOperationQueue } from "../../src-electron/repository/repository-operation-queue.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { AgentRuntimeBindingRegistry } from "../../src-electron/providers/agent-runtime-binding.js";
 import { ProviderAgentRuntimeTurnCoordinator } from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
@@ -100,6 +101,7 @@ async function fixture() {
     throw new Error("Unexpected operation");
   };
   const operating = new SessionOperatingPolicyService({
+    repositoryOperations: new RepositoryOperationQueue(),
     /** 開き直し後も、現在の Worker が所有する設定ストアを返す。 */
     getStore: () => bundle.stores.settings,
     /** 連結 Worktree の要求でも Worker の台帳を共用する。 */

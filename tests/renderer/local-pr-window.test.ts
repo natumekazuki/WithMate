@@ -14,6 +14,22 @@ import {
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { installIntersectionObserver } from "../support/intersection-observer.js";
 import type { LocalPrCiRun } from "../../src-shared/local-pr/local-pr-ci-contract.js";
+import { repositoryDisplayLabels } from "../../src-shared/local-pr/repository-labels.js";
+
+/** 大小文字だけが異なる実体を持てる環境でも、表示で登録を区別する。 */
+test("case-only repository paths keep distinct labels and IDs", () => {
+  const labels = repositoryDisplayLabels([
+    { repositoryId: "first", repositoryPath: "/project/sub/app/.git" },
+    { repositoryId: "second", repositoryPath: "/project/Sub/app/.git" },
+  ]);
+  assert.deepEqual(
+    [...labels],
+    [
+      ["first", "app · sub"],
+      ["second", "app · Sub"],
+    ],
+  );
+});
 
 /** Local PR の renderer と、その遅延読み込みを実際に起動する。 */
 function createLocalPrTestServer() {
@@ -66,7 +82,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const detail: LocalPrDetail = {
     id: "fdbd5eb3-4f6d-411f-9bb5-a04e70ea2933",
     repositoryId: "repo-id",
-    repositoryPath: "C:/fixture/repo/.git",
+    repositoryPath: "C:/a/sub/app/.git",
     title: "Review me",
     description: "### Review notes\n\n**lowercase USER text**",
     targetBranch: "refs/heads/main",
@@ -400,7 +416,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     const repoFilter = first.querySelector<HTMLSelectElement>(
       "select[aria-label='Repository']",
     );
-    assert.equal(repoFilter?.options[1]?.textContent, "repo");
+    assert.equal(repoFilter?.options[1]?.textContent, "app");
     assert.equal(repoFilter?.options[1]?.value, detail.repositoryId);
     assert.equal(
       first.querySelector(".local-pr-pr-meta .local-pr-status")?.textContent,
@@ -839,7 +855,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       id: "d57c676d-b91f-4104-b48b-d0e3d923e61e",
       title: "Merged in another repository",
       repositoryId: "other-id",
-      repositoryPath: "C:/fixture/other/.git",
+      repositoryPath: "C:\\B\\Sub\\App\\.git",
     };
     entries.push(another, {
       ...another,
@@ -848,6 +864,50 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       state: "closed",
     });
     await act(async () => listeners.forEach((listener) => listener()));
+    assert.deepEqual(
+      Array.from(repoFilter!.options, (option) => [
+        option.value,
+        option.textContent,
+      ]).slice(1),
+      [
+        [detail.repositoryId, "app · a/sub"],
+        [another.repositoryId, "App · B/Sub"],
+      ],
+    );
+    const { HomeLocalPrPanel } = await vite.ssrLoadModule(
+      "/src/home/HomeLocalPrPanel.tsx",
+    );
+    const home = dom.window.document.createElement("div");
+    dom.window.document.body.append(home);
+    const homeRoot = createRoot(home);
+    roots.push(homeRoot);
+    await act(async () =>
+      homeRoot.render(
+        React.createElement(HomeLocalPrPanel, {
+          api: {
+            /** PR窓と同じ保存パス・IDをHomeの一覧に渡す。 */
+            listHomeLocalPrs: async () =>
+              [detail, another].map((pr, index) => ({
+                repositoryId: pr.repositoryId,
+                repositoryPath: pr.repositoryPath,
+                label: index === 0 ? "app" : "App",
+                items: [pr],
+                counts: { open: 1, merged: 0, closed: 0 },
+              })),
+            /** 描画だけを確認するため、別窓は開かない。 */
+            openHomeLocalPr: async () => {},
+            /** この検証では初回描画後に一覧データを変更しない。 */
+            subscribeHomeLocalPrs: () => () => {},
+          },
+        }),
+      ),
+    );
+    assert.deepEqual(
+      [...home.querySelectorAll(".home-local-pr-repo strong")].map(
+        (strong) => strong.textContent,
+      ),
+      ["app · a/sub", "App · B/Sub"],
+    );
     const statusFilter = first.querySelector<HTMLSelectElement>(
       "select[aria-label='Pull Request Status']",
     );
