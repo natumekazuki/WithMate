@@ -248,6 +248,9 @@ export async function installFailedTurnRetryFixture(
     listeners.add(callback);
     return () => listeners.delete(callback);
   };
+  /** 実画面が IPC で購読している宛先へ、合成キューの変更を通知する。 */
+  const notifyQueueChanged = (id: string) =>
+    listeners.forEach((listener) => listener(id));
   api.listSessionTurnQueue = async (id) =>
     [...rows.values()].filter((row) => row.sessionId === id);
   api.getSessionTurnQueueReceipt = async (id, requestId) => {
@@ -313,7 +316,7 @@ export async function installFailedTurnRetryFixture(
       updatedAt: main.updatedAt,
     };
     rows.set(request.clientRequestId, receipt);
-    listeners.forEach((listener) => listener(id));
+    notifyQueueChanged(id);
     return receipt;
   };
   return {
@@ -325,5 +328,6 @@ export async function installFailedTurnRetryFixture(
     unexpected,
     rows,
     retryRejections,
+    notifyQueueChanged,
   };
 }
