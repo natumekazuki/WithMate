@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { closeSync, mkdirSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import {
+  closeSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -618,6 +625,77 @@ describe("database-schema-v6", () => {
       });
     } finally {
       db.close();
+    }
+  });
+
+  /** 昔の実体パスの跡地が別の登録へのリンクに変わっても、PRと方針をその登録へ移さない。 */
+  it("V6の台帳移行は旧Gitディレクトリの現在のリンク先を追わない", () => {
+    const root = mkdtempSync(join(tmpdir(), "withmate-repository-migration-"));
+    const oldPath = join(root, "old");
+    const otherPath = join(root, "other");
+    mkdirSync(otherPath);
+    symlinkSync(
+      otherPath,
+      oldPath,
+      process.platform === "win32" ? "junction" : "dir",
+    );
+    const db = createV6Schema();
+    try {
+      const summary = db.prepare(
+        "INSERT INTO local_prs_v7 VALUES (?, ?, 'now', 1, '{}', NULL)",
+      );
+      summary.run(oldPath, "original-pr");
+      summary.run(otherPath, "other-pr");
+      const rule = { categoryPath: "", layout: "{repository}/{branch}" };
+      db.prepare(
+        "INSERT INTO app_settings VALUES ('worktree_policy_json', ?, 'now')",
+      ).run(
+        JSON.stringify({
+          rootPath: null,
+          repositories: {
+            [oldPath]: { ...rule, repositoryName: "Original" },
+            [otherPath]: { ...rule, repositoryName: "Other" },
+          },
+        }),
+      );
+
+      ensureV6Schema(db);
+
+      const entries = db
+        .prepare(
+          `
+        SELECT p.id, p.repository_id, r.common_directory
+        FROM local_prs_v7 p JOIN repositories r ON r.id = p.repository_id
+        ORDER BY p.id
+      `,
+        )
+        .all();
+      assert.equal(entries.length, 2);
+      assert.notEqual(entries[0].repository_id, entries[1].repository_id);
+      assert.deepEqual(
+        entries.map((row) => [row.id, row.common_directory]),
+        [
+          ["original-pr", oldPath],
+          ["other-pr", otherPath],
+        ],
+      );
+      const setting = db
+        .prepare(
+          "SELECT setting_value FROM app_settings WHERE setting_key = 'worktree_policy_json'",
+        )
+        .get()!;
+      const policy = JSON.parse(String(setting.setting_value));
+      assert.equal(
+        policy.repositories[String(entries[0].repository_id)].repositoryName,
+        "Original",
+      );
+      assert.equal(
+        policy.repositories[String(entries[1].repository_id)].repositoryName,
+        "Other",
+      );
+    } finally {
+      db.close();
+      rmSync(root, { recursive: true, force: true });
     }
   });
 

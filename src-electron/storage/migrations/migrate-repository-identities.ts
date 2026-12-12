@@ -1,4 +1,3 @@
-import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import {
@@ -10,15 +9,6 @@ import {
   registerRepository,
 } from "../../repository/repository-storage.js";
 import { WORKTREE_POLICY_KEY } from "../../app/app-settings-storage.js";
-
-/** 旧IDは共通ディレクトリ。消えた場所も明示移動できるよう保存する。 */
-function legacyDirectory(value: string): string {
-  try {
-    return realpathSync.native(value);
-  } catch {
-    return resolve(value);
-  }
-}
 
 /** V6のセーブポイント内で、旧パス参照を固定IDへ移す。 */
 export function migrateRepositoryIdentities(db: DatabaseSync): void {
@@ -38,7 +28,8 @@ export function migrateRepositoryIdentities(db: DatabaseSync): void {
     .all() as { path: string }[];
   const ids = new Map<string, string>();
   for (const { path } of legacy) {
-    const { repositoryId } = registerRepository(db, legacyDirectory(path));
+    // 旧IDは保存時点の実体パス。跡地に後から作られたリンク先へ履歴を移さない。
+    const { repositoryId } = registerRepository(db, resolve(path));
     ids.set(path, repositoryId);
     // 複合外部キーを無効にせず、子の参照を移してから旧親行を削除する。
     db.prepare(
@@ -77,8 +68,7 @@ export function migrateRepositoryIdentities(db: DatabaseSync): void {
     const repositories: WorktreePolicy["repositories"] = {};
     for (const [path, rule] of Object.entries(policy.repositories)) {
       const id =
-        ids.get(path) ??
-        registerRepository(db, legacyDirectory(path)).repositoryId;
+        ids.get(path) ?? registerRepository(db, resolve(path)).repositoryId;
       if (
         repositories[id] &&
         JSON.stringify(repositories[id]) !== JSON.stringify(rule)
