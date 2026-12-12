@@ -304,6 +304,7 @@ const MUTATIONS = new Set([
   "recordObservation",
   "createLocalPr",
   "saveLocalPr",
+  "saveLocalPrObservation",
   "reorderQueued",
   "updateQueued",
   "claimNext",
@@ -395,6 +396,7 @@ const MUTATIONS = new Set([
   "updatePromptTemplate",
   "deletePromptTemplate",
   "enqueue",
+  "enqueueLocalPrReview",
   "admit",
   "verifySourceDisplayPosition",
 ]);

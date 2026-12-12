@@ -1285,10 +1285,10 @@ export class LocalPrService {
     } catch (error) {
       // 保存前にコミットを固定し、書き込み結果が不明でもそのコミットオブジェクトが孤立しないようにする。
       const failure = storeWriteError(error);
-      if (failure.effect === "unknown") this.changed(ctx);
+      if (failure.effect === "unknown") this.changed(ctx, summary.id);
       throw failure;
     }
-    this.changed(ctx, { kind: "created", pr: summary }, summary.id);
+    this.changed(ctx, summary.id, { kind: "created", pr: summary });
     return this.readDetail(
       ctx.store,
       ctx.repository,
@@ -1623,7 +1623,7 @@ export class LocalPrService {
     } catch (error) {
       // Git の実行結果が不明でも、他のウィンドウから見える worktree やマージ先の先端が変わっている可能性がある。
       if (error instanceof LocalPrError && error.effect === "unknown") {
-        this.changed(ctx);
+        this.changed(ctx, record.summary.id);
         // 予測不能だった組でも、今回 Git が実際に残した競合は一度だけ通知する。
         if (error.code === "MERGE_CONFLICT")
           await runWithoutRuntimeTurnAdmission(() =>
@@ -1659,7 +1659,7 @@ export class LocalPrService {
       );
     } catch {
       // SQLite と Git はトランザクションを共有できない。ref の更新が確認できた後は、副作用のない拒否として扱わない。
-      this.changed(ctx);
+      this.changed(ctx, summary.id);
       throw new LocalPrError(
         "MERGE_EFFECT_UNKNOWN",
         `Git updated ${branch} to ${mergedCommit}, but the PR store did not confirm the merge. Refresh and inspect the branch before retrying.`,
@@ -1895,7 +1895,8 @@ export class LocalPrService {
     } catch (error) {
       // 接続が中断されても、トランザクションがロールバックされたとは限らない。
       const failure = storeWriteError(error);
-      if (failure.effect === "unknown" && !finishingMerge) this.changed(ctx);
+      if (failure.effect === "unknown" && !finishingMerge)
+        this.changed(ctx, change.summary.id);
       throw failure;
     }
     if (!saved)
@@ -1905,20 +1906,20 @@ export class LocalPrService {
       );
     this.changed(
       ctx,
+      change.summary.id,
       change.version
         ? { kind: "submitted", pr: change.summary }
         : change.summary.state !== record.summary.state
           ? { kind: "state", pr: change.summary }
           : { kind: "updated" },
-      change.summary.id,
     );
   }
 
   /** ウィンドウ通知の失敗を理由に、確定済みの書き込みを拒否として扱わない。 */
   private changed(
     ctx: Execution,
+    prId: string,
     event: LocalPrChangeEvent = { kind: "invalidated" },
-    prId?: string,
   ): void {
     try {
       ctx.assertOwner();

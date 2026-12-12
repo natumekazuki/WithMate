@@ -218,6 +218,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const stopped: Array<LocalPrInput<"pr_ci_cancel">> = [];
   const merges: unknown[] = [];
   const submissions: Array<LocalPrInput<"pr_submit">> = [];
+  const revocations: Array<LocalPrInput<"revoke">> = [];
   let sourceCommit = sha;
   const editors: Array<LocalPrInput<"open_comment_editor">> = [];
   const inspected: Array<{
@@ -266,6 +267,10 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           effect: "none",
         };
       submissions.push(localPrGuiInput.pr_submit.parse(input));
+      return { ok: true, data: detail };
+    }
+    if (operation === "revoke") {
+      revocations.push(localPrGuiInput.revoke.parse(input));
       return { ok: true, data: detail };
     }
     if (operation === "pr_get") {
@@ -804,6 +809,23 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     assert.deepEqual(merges, [
       { prId: detail.id, version: 1, expectedTargetCommit: sha },
     ]);
+    detail.mergeAvailability = {
+      state: "merge-in-progress",
+      worktreePath: "C:/fixture/checkout",
+    };
+    const beforeUnknown = { reads, scopes: inspectedScopes.length };
+    await act(async () => metadataChanged(randomUUID()));
+    assert.equal(reads, beforeUnknown.reads);
+    await act(async () => metadataChanged(detail.id));
+    assert.deepEqual(detailModes.slice(beforeUnknown.reads), [
+      undefined,
+      undefined,
+    ]);
+    assert.equal(inspectedScopes.length, beforeUnknown.scopes);
+    for (const viewer of [first, second]) {
+      assert.match(viewer.textContent ?? "", /Merge in Progress/);
+    }
+    detail.mergeAvailability = { state: "ready" };
     assert.doesNotMatch(first.textContent ?? "", /Confirm Merge/);
     detail.currentTargetCommit = "c".repeat(40);
     detail.review = {
@@ -1058,7 +1080,35 @@ test("local PR labels, dates, and independent window refreshes retain their boun
 
     detail.state = "open";
     detail.latestVersion = 2;
-    detail.versions.push({ ...detail.versions[0], version: 2 });
+    const oldTarget = "refs/heads/my-parent";
+    const latestTarget = "refs/heads/main";
+    const latestHead = "e".repeat(40);
+    const latestBase = "f".repeat(40);
+    const currentTarget = "1".repeat(40);
+    const currentSource = "2".repeat(40);
+    detail.targetBranch = latestTarget;
+    detail.versions[0].targetBranch = oldTarget;
+    detail.versions.push({
+      ...detail.versions[0],
+      version: 2,
+      targetBranch: latestTarget,
+      headCommit: latestHead,
+      targetCommit: latestBase,
+    });
+    detail.currentTargetCommit = currentTarget;
+    detail.review = {
+      state: "source-changed",
+      approved: false,
+      approvalTarget: null,
+      sourceCommit: currentSource,
+    };
+    const revokeTuple = {
+      prId: detail.id,
+      version: 2,
+      headCommit: latestHead,
+      targetCommit: latestBase,
+    };
+    detail.approval = { ...revokeTuple, approvedAt: "2026-12-12T18:00:00Z" };
     await act(async () =>
       openListeners.forEach((listener) => listener(detail.id)),
     );
@@ -1066,11 +1116,48 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       "select[aria-label='Version']",
     );
     assert.ok(versions);
-    await act(async () => {
-      versions.value = "1";
-      versions.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-    });
+    /** 旧版を選択したまま、メニューの操作対象と送信入力を照合する。 */
+    const selectOldVersion = () =>
+      act(async () => {
+        versions.value = "1";
+        versions.dispatchEvent(
+          new dom.window.Event("change", { bubbles: true }),
+        );
+        const versionMenu = first.querySelector<HTMLElement>(
+          "summary[aria-label='More Actions']",
+        )!;
+        if (!versionMenu.closest<HTMLDetailsElement>("details")?.open)
+          versionMenu.click();
+      });
+    await selectOldVersion();
     assert.equal(versions.value, "1");
+    assert.equal(
+      first.querySelector(
+        "[title='refs/heads/my-feature → refs/heads/my-parent']",
+      )?.textContent,
+      "my-feature → my-parent",
+    );
+    for (const [label, headCommit] of [
+      ["Resubmit Reviewed Changes (v2)", latestHead],
+      ["Submit New Changes (from v2)", currentSource],
+    ]) {
+      assert.ok(first.querySelector("details[open]")?.contains(button(label)));
+      await act(async () => button(label).click());
+      const dialog: HTMLDialogElement | null =
+        first.querySelector("dialog[open]");
+      assert.equal(dialog?.querySelector("h3")?.textContent, label);
+      assert.equal(dialog?.querySelector("code")?.textContent, "main");
+      await act(async () => button("Resubmit").click());
+      assert.deepEqual(submissions.at(-1), {
+        prId: detail.id,
+        expectedVersion: 2,
+        headCommit,
+        expectedTargetCommit: currentTarget,
+      });
+      await selectOldVersion();
+    }
+    await act(async () => button("Revoke Approval (v2)").click());
+    assert.deepEqual(revocations, [revokeTuple]);
     await act(async () =>
       openListeners.forEach((listener) => listener(detail.id)),
     );

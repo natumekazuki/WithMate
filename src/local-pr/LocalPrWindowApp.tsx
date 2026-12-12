@@ -81,7 +81,13 @@ type Failure = { message: string; effect: "none" | "unknown" };
 /** 編集開始時に表示していた本文と、保存または再提出の対象を保持する。 */
 type DescriptionEdit =
   | { kind: "edit"; description: string; version: number }
-  | { kind: "resubmit"; description: string; input: LocalPrInput<"pr_submit"> };
+  | {
+      kind: "resubmit";
+      description: string;
+      input: LocalPrInput<"pr_submit">;
+      title: string;
+      targetBranch?: string;
+    };
 
 const prStateLabels: Record<LocalPrDetail["state"], string> = {
   open: "Open",
@@ -490,16 +496,19 @@ export default function LocalPrWindowApp({
         if (!result.ok) {
           if (operation !== "approve" || result.code !== "PR_APPROVAL_CANCELED")
             setFailure(result);
+          // 結果不明の変更は対象 PR の通知で読み直し、新しいレビュー通知は起こさない。
           if (
-            result.code === "PR_APPROVAL_STALE" ||
-            result.code === "VERSION_CHANGED" ||
-            result.code === "PR_CHANGED" ||
-            result.code === "PR_NOT_OPEN" ||
-            result.code === "TARGET_CHANGED" ||
-            result.code === "SOURCE_CHANGED" ||
-            result.code === "STACK_TARGET_REQUIRED" ||
-            (operation === "pr_submit" && result.code === "BRANCH_NOT_FOUND") ||
-            operation === "pr_merge"
+            result.effect !== "unknown" &&
+            (result.code === "PR_APPROVAL_STALE" ||
+              result.code === "VERSION_CHANGED" ||
+              result.code === "PR_CHANGED" ||
+              result.code === "PR_NOT_OPEN" ||
+              result.code === "TARGET_CHANGED" ||
+              result.code === "SOURCE_CHANGED" ||
+              result.code === "STACK_TARGET_REQUIRED" ||
+              (operation === "pr_submit" &&
+                result.code === "BRANCH_NOT_FOUND") ||
+              operation === "pr_merge")
           )
             refreshReview();
           return null;
@@ -793,11 +802,15 @@ export default function LocalPrWindowApp({
                       setAnchorComment(null);
                       setVersion(selectedVersion);
                     }}
-                    onResubmit={(input) =>
+                    onResubmit={(input, previousVersionAction) =>
                       setDescriptionEdit({
                         kind: "resubmit",
                         description: pr.description,
                         input,
+                        title: previousVersionAction ?? "Resubmit Pull Request",
+                        targetBranch:
+                          input.targetBranch ??
+                          (previousVersionAction ? pr.targetBranch : undefined),
                       })
                     }
                   />
@@ -870,14 +883,14 @@ export default function LocalPrWindowApp({
                     title={
                       descriptionEdit.kind === "edit"
                         ? "Edit Description"
-                        : "Resubmit Pull Request"
+                        : descriptionEdit.title
                     }
                     action={
                       descriptionEdit.kind === "edit" ? "Save" : "Resubmit"
                     }
                     targetBranch={
                       descriptionEdit.kind === "resubmit"
-                        ? descriptionEdit.input.targetBranch
+                        ? descriptionEdit.targetBranch
                         : undefined
                     }
                     busy={busy}
@@ -2452,7 +2465,10 @@ function ReviewControls({
   detailFailed: boolean;
   onOpenCiPermissions: (trigger: HTMLElement) => void;
   onSelectVersion: (version: number) => void;
-  onResubmit: (input: LocalPrInput<"pr_submit">) => void;
+  onResubmit: (
+    input: LocalPrInput<"pr_submit">,
+    previousVersionAction?: string,
+  ) => void;
 }) {
   const open = pr.state === "open";
   const [confirmClose, setConfirmClose] = useState(false);
@@ -2537,6 +2553,12 @@ function ReviewControls({
   const submitInMenu = !!approvalTarget || review?.state === "merge-conflict";
   const primarySubmit =
     selectedLatest && !submitInMenu ? (newSubmit ?? reviewedSubmit) : null;
+  const reviewedSubmitLabel = selectedLatest
+    ? "Resubmit Reviewed Changes"
+    : `Resubmit Reviewed Changes (v${pr.latestVersion})`;
+  const newSubmitLabel = selectedLatest
+    ? "Submit New Changes"
+    : `Submit New Changes (from v${pr.latestVersion})`;
   return (
     <div
       className="local-pr-review-bar"
@@ -2689,24 +2711,36 @@ function ReviewControls({
                       : undefined
                   }
                 >
-                  Revoke Approval
+                  {!selectedLatest && approval
+                    ? `Revoke Approval (v${approval.version})`
+                    : "Revoke Approval"}
                 </ActionButton>
                 {reviewedSubmit && reviewedSubmit !== primarySubmit && (
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => onResubmit(reviewedSubmit)}
+                    onClick={() =>
+                      onResubmit(
+                        reviewedSubmit,
+                        selectedLatest ? undefined : reviewedSubmitLabel,
+                      )
+                    }
                   >
-                    Resubmit Reviewed Changes
+                    {reviewedSubmitLabel}
                   </button>
                 )}
                 {newSubmit && newSubmit !== primarySubmit && (
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => onResubmit(newSubmit)}
+                    onClick={() =>
+                      onResubmit(
+                        newSubmit,
+                        selectedLatest ? undefined : newSubmitLabel,
+                      )
+                    }
                   >
-                    Submit New Changes
+                    {newSubmitLabel}
                   </button>
                 )}
                 <button

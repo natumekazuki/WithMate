@@ -587,6 +587,7 @@ async function fixture(
   const repository = await resolveLocalPrRepository(source);
   const changed: string[] = [];
   const changeEvents: LocalPrChangeEvent[] = [];
+  const invalidated: Array<string | undefined> = [];
   const ciNotifications: Array<{
     target: SessionTarget;
     completion: LocalPrCiCompletion;
@@ -652,9 +653,10 @@ async function fixture(
       await options.notifyCiCompletion?.(target, completion);
     },
     /** 変更通知が届いたリポジトリの識別子を保存する。 */
-    onChanged: (id, event) => {
+    onChanged: (id, event, prId) => {
       changed.push(id);
       changeEvents.push(event);
+      if (event.kind === "invalidated") invalidated.push(prId);
     },
   });
   activeService = service;
@@ -696,6 +698,7 @@ async function fixture(
     service,
     changed,
     changeEvents,
+    invalidated,
     execute,
     readCommentAuthorTitle,
     create,
@@ -2444,6 +2447,7 @@ test("Local PR preserves the observed worktree and reports unknown when Git cann
   await rename(reflog, reflog + ".saved");
   await mkdir(reflog);
   await writeFile(path.join(reflog, "blocker"), "occupied\n");
+  f.changeEvents.length = 0;
   rejected(
     await f.execute("pr_merge", mergeTarget(approved)),
     "MERGE_EFFECT_UNKNOWN",
@@ -2461,9 +2465,12 @@ test("Local PR preserves the observed worktree and reports unknown when Git cann
     "occupied\n",
   );
   assert.equal(
-    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).state,
-    "open",
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id }, "gui"))
+      .mergeAvailability?.state,
+    "merge-in-progress",
   );
+  assert.deepEqual(f.invalidated, [pr.id]);
+  assert.deepEqual(f.changeEvents, [{ kind: "invalidated" }]);
 });
 
 /** Git の ref は先に確定する。元の Turn が削除されても PR は Merged になり、残っていればリンクも保存される。 */
@@ -2538,6 +2545,7 @@ test("Local PR reports an uncertain overall effect when Git succeeds but review 
   const pr = await f.create();
   const approved = tuple(pr.id, pr.versions[0]);
   value(await f.execute("approve", approved, "gui"));
+  f.changeEvents.length = 0;
   f.overrideSave(() => {
     /** Git の ref が更新された後で、レビュー結果の保存だけを失敗させる。 */
     return async () => {
@@ -2553,9 +2561,14 @@ test("Local PR reports an uncertain overall effect when Git succeeds but review 
   assert.notEqual(branch, f.base);
   assert.equal(git(f.root, "status", "--porcelain"), "");
   f.overrideSave(undefined);
-  const observed = value<"pr_get">(await f.execute("pr_get", { prId: pr.id }));
+  const observed = value<"pr_get">(
+    await f.execute("pr_get", { prId: pr.id }, "gui"),
+  );
   assert.equal(observed.state, "open");
   assert.equal(observed.currentTargetCommit, branch);
+  assert.equal(observed.review?.state, "already-included");
+  assert.deepEqual(f.invalidated, [pr.id]);
+  assert.deepEqual(f.changeEvents, [{ kind: "invalidated" }]);
   rejected(
     await f.execute("pr_merge", mergeTarget(approved)),
     "ALREADY_UP_TO_DATE",
