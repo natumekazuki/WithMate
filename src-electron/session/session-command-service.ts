@@ -7,16 +7,9 @@ import {
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
 import { runWithoutRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
-import {
-  StorageWorkerGenerationError,
-  StorageWorkerRemoteError,
-  StorageWorkerUnknownOutcomeError,
-} from "../storage/storage-worker-client.js";
+import { StorageWorkerUnknownOutcomeError } from "../storage/storage-worker-client.js";
 import type { V6StorageWorkerBundle } from "../storage/storage-worker-bundle.js";
-import {
-  SessionCommandRecipientRejectedError,
-  SessionCommandRejectedError,
-} from "./session-command-errors.js";
+import { SessionCommandRejectedError } from "./session-command-errors.js";
 import { runSessionCommand } from "./session-command-process.js";
 import type {
   SessionCommandAcceptance,
@@ -200,22 +193,7 @@ export class SessionCommandService {
   ): Promise<T> {
     this.assertAccepting();
     const work = this.deps.protectAdmission(target, async () => {
-      let recipient: SessionCommandRecipient;
-      try {
-        recipient = await this.deps.recipient(target);
-      } catch (error) {
-        if (
-          error instanceof SessionCommandRejectedError ||
-          error instanceof StorageWorkerGenerationError ||
-          error instanceof StorageWorkerRemoteError
-        )
-          throw error;
-        throw new SessionCommandRecipientRejectedError(
-          error instanceof Error
-            ? error.message
-            : "The command recipient could not be prepared.",
-        );
-      }
+      const recipient = await this.deps.recipient(target);
       this.assertAccepting();
       return persist(recipient);
     });
@@ -253,16 +231,29 @@ export class SessionCommandService {
         return;
       }
       if (command.state !== "running") continue;
-      if (this.closing || this.paused) {
-        await this.deps.store.releaseUnstarted(command.executionId);
-        this.deps.changed?.();
-        return;
-      }
       const controller = new AbortController();
       this.active = { executionId: command.executionId, controller };
-      this.deps.changed?.();
-      const outcome = await runSessionCommand(command, controller.signal);
-      this.active = null;
+      let outcome: Awaited<ReturnType<typeof runSessionCommand>>;
+      try {
+        // claim の応答が届く前に stop が確定した場合も、古い running を使って起動しない。
+        const stopped = await this.deps.store.stopRequested(
+          command.executionId,
+        );
+        if (
+          stopped ||
+          controller.signal.aborted ||
+          this.closing ||
+          this.paused
+        ) {
+          await this.deps.store.releaseUnstarted(command.executionId);
+          this.deps.changed?.();
+          continue;
+        }
+        this.deps.changed?.();
+        outcome = await runSessionCommand(command, controller.signal);
+      } finally {
+        this.active = null;
+      }
       /** 保存済みか分からない応答を、同じ終端と通知 ID で照合し直す。 */
       const finish = () => this.deps.store.finish(command.executionId, outcome);
       await finish().catch((error: unknown) => {
@@ -318,7 +309,10 @@ export class SessionCommandService {
           if (!(error instanceof StorageWorkerUnknownOutcomeError)) throw error;
           return deliver();
         });
-        if (receipt) this.deps.notify(receipt);
+        if (receipt) {
+          this.deps.notify(receipt);
+          await this.deps.store.acknowledgeNotification(id, receipt.id);
+        }
       } catch (error) {
         retry = true;
         this.deps.report(error);

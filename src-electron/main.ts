@@ -127,7 +127,10 @@ import {
   sessionSummariesToSessions,
   sessionSummaryToSession,
 } from "./session/session-summary-adapter.js";
-import { AuxiliarySessionService } from "./auxiliary/auxiliary-session-service.js";
+import {
+  AuxiliarySessionService,
+  InvalidAuxiliaryCharacterSnapshotError,
+} from "./auxiliary/auxiliary-session-service.js";
 import { AuxiliaryLiveRunParents } from "./auxiliary/auxiliary-live-run-parents.js";
 import { admitSessionTurn } from "./session/session-turn-admission.js";
 import { AuxiliarySessionStorage } from "./auxiliary/auxiliary-session-storage.js";
@@ -7882,12 +7885,20 @@ function requireSessionCommandService(): SessionCommandService {
       store,
       /** 終了後の最新値で通知を作り直さないよう、受付時点で受信側の設定を保存する。 */
       recipient: async (target) => {
-        const session =
-          target.kind === "main"
-            ? await getRuntimeSession(target.sessionId)
-            : await requireAuxiliarySessionService().getAuxiliaryRuntimeSession(
-                target.sessionId,
-              );
+        let session: Session | null;
+        try {
+          session =
+            target.kind === "main"
+              ? await getRuntimeSession(target.sessionId)
+              : await requireAuxiliarySessionService().getAuxiliaryRuntimeSession(
+                  target.sessionId,
+                );
+        } catch (error) {
+          if (error instanceof InvalidAuxiliaryCharacterSnapshotError)
+            throw new SessionCommandRecipientRejectedError(error.message);
+          throw error;
+        }
+        assertPersistentStoreOwnerIsActive(owner, "Session command recipient");
         if (
           !session ||
           getSessionIncarnationId(session) !== target.incarnationId
@@ -7895,7 +7906,6 @@ function requireSessionCommandService(): SessionCommandService {
           throw new SessionCommandRecipientRejectedError(
             "The command owner was replaced or deleted.",
           );
-        assertPersistentStoreOwnerIsActive(owner, "Session command recipient");
         return {
           provider: session.provider,
           workspacePath: session.workspacePath,
@@ -7906,11 +7916,17 @@ function requireSessionCommandService(): SessionCommandService {
       /** 保守が先に始まっている場合は待ち、受付中の Crew は日付指定保守から除外する。 */
       protectAdmission: (target, run) =>
         crewMaintenance.use(async () => {
-          const main = await owner.sessionStorage.getSessionSummary?.(
+          if (!owner.sessionStorage.getSessionSummary)
+            throw new Error("Session summary reads are unavailable.");
+          const main = await owner.sessionStorage.getSessionSummary(
             sessionTargetMainId(target),
           );
+          assertPersistentStoreOwnerIsActive(
+            owner,
+            "Session command recipient",
+          );
           if (!main)
-            throw new SessionCommandRejectedError(
+            throw new SessionCommandRecipientRejectedError(
               "The command owner was deleted.",
             );
           return main.rootSessionId ?? main.id;

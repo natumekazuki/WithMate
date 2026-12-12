@@ -124,6 +124,7 @@ const STORE_METHODS = {
     "finish",
     "pendingNotifications",
     "deliverNotification",
+    "acknowledgeNotification",
     "hasActive",
   ],
   execution: ["execute"],

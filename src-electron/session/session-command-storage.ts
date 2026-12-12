@@ -386,6 +386,8 @@ export class SessionCommandStorage {
         this.publish(result);
         this.save(result);
       } else if (result.state === "stopping") {
+        result.startedAt = null;
+        this.save(result);
         return this.finish(executionId, {
           state: "interrupted",
           exitCode: null,
@@ -433,7 +435,7 @@ export class SessionCommandStorage {
     });
   }
 
-  /** 実行枠から独立して未受付の通知を読み、再起動後も同じ実行から送れるようにする。 */
+  /** 実行枠から独立して、通常キューをまだ起こせていない通知を読む。 */
   pendingNotifications(): string[] {
     return (
       this.db
@@ -444,43 +446,60 @@ export class SessionCommandStorage {
     ).map(({ execution_id }) => execution_id);
   }
 
-  /** 固定の要求キーで受付と通知の決着を確定する。応答不明の再送は保存済み受付へ収束する。 */
+  /** 固定の要求キーで受付を確定する。Main が配送を促すまでは保存済み受付を再取得できる。 */
   deliverNotification(executionId: string) {
     return this.transaction(() => {
       const row = this.row(executionId);
-      if (!row) return null;
+      if (!row?.resume_pending) return null;
       const result = this.result(row);
       const queue = new SessionTurnQueueStorageV6(this.db);
-      if (row.receipt_id)
-        return queue.getReceiptById(result.target, row.receipt_id);
-      if (!row.resume_pending || result.exitCode === null) return null;
-      const digest = createHash("sha256")
-        .update(`command-completion:${executionId}`)
-        .digest("hex");
-      const key = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-8${digest.slice(13, 16)}-8${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
-      let receipt = null;
       try {
-        receipt = queue.enqueueCommandCompletion(
-          result.target,
-          {
-            executionId,
-            exitCode: result.exitCode,
-            resultPath: result.resultPath,
-            source: result.source,
-          },
-          JSON.parse(row.recipient_json) as SessionCommandRecipient,
-          key,
-        );
+        if (row.receipt_id) {
+          this.assertTarget(result.target);
+          const saved = queue.getReceiptById(result.target, row.receipt_id);
+          if (saved?.state === "queued") return saved;
+        } else if (result.exitCode !== null) {
+          const digest = createHash("sha256")
+            .update(`command-completion:${executionId}`)
+            .digest("hex");
+          const key = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-8${digest.slice(13, 16)}-8${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
+          const receipt = queue.enqueueCommandCompletion(
+            result.target,
+            {
+              executionId,
+              exitCode: result.exitCode,
+              resultPath: result.resultPath,
+              source: result.source,
+            },
+            JSON.parse(row.recipient_json) as SessionCommandRecipient,
+            key,
+          );
+          this.db
+            .prepare(
+              "UPDATE session_commands SET receipt_id = ? WHERE execution_id = ?",
+            )
+            .run(receipt.id, executionId);
+          return receipt;
+        }
       } catch (error) {
         if (!(error instanceof SessionCommandRejectedError)) throw error;
       }
       this.db
         .prepare(
-          "UPDATE session_commands SET receipt_id = ?, resume_pending = 0 WHERE execution_id = ?",
+          "UPDATE session_commands SET resume_pending = 0 WHERE execution_id = ?",
         )
-        .run(receipt?.id ?? null, executionId);
-      return receipt;
+        .run(executionId);
+      return null;
     });
+  }
+
+  /** Main が保存済みの受付で通常キューの配送を促したことを記録する。 */
+  acknowledgeNotification(executionId: string, receiptId: string): void {
+    this.db
+      .prepare(
+        "UPDATE session_commands SET resume_pending = 0 WHERE execution_id = ? AND receipt_id = ?",
+      )
+      .run(executionId, receiptId);
   }
 
   /** Worker の保存済み個体と、公開操作を認証した Turn を照合する。 */

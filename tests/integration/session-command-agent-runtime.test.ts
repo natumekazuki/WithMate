@@ -73,6 +73,22 @@ async function until<T>(read: () => Promise<T | undefined>): Promise<T> {
   throw new Error("The expected command state was not observed.");
 }
 
+/** 保存済み予約や受付を残したまま、隔離 DB 上で宛先個体だけを差し替える。 */
+function replaceAuxiliaryIncarnation(
+  directory: string,
+  auxiliaryId: string,
+): void {
+  const db = openAppDatabase(join(directory, "withmate-v6.db"));
+  try {
+    db.prepare("UPDATE auxiliary_sessions SET created_at = ? WHERE id = ?").run(
+      "2026-11-29T06:00:00.000Z",
+      auxiliaryId,
+    );
+  } finally {
+    db.close();
+  }
+}
+
 /** MCP と配布 CLI が同じ実 Worker と Main 実行サービスを使う隔離環境。 */
 async function setup(t: TestContext) {
   const directory = await mkdtemp(join(tmpdir(), "withmate-command-"));
@@ -90,6 +106,10 @@ async function setup(t: TestContext) {
   let loseFire = false;
   let claimGate: Promise<void> | undefined;
   let deliveryGate: { executionId: string; wait: Promise<void> } | undefined;
+  let recipientFailure: Error | undefined;
+  let lostDelivery:
+    { executionId: string; committed: boolean; failRead: boolean } | undefined;
+  let failWakeFor: string | undefined;
   let fixture:
     Awaited<ReturnType<typeof startSessionAgentRuntimeFixture>> | undefined;
   const notified: SessionTurnQueueReceipt[] = [];
@@ -178,7 +198,17 @@ async function setup(t: TestContext) {
             ) => {
               if (deliveryGate?.executionId === args[0])
                 await deliveryGate.wait;
+              const fault =
+                lostDelivery?.executionId === args[0]
+                  ? lostDelivery
+                  : undefined;
+              if (fault?.committed && fault.failRead)
+                throw new Error("The committed receipt could not be read.");
               const value = await store.deliverNotification(...args);
+              if (fault && !fault.committed && value) {
+                fault.committed = true;
+                throw new StorageWorkerUnknownOutcomeError();
+              }
               if (loseCompletion && value) {
                 loseCompletion = false;
                 throw new StorageWorkerUnknownOutcomeError();
@@ -198,12 +228,24 @@ async function setup(t: TestContext) {
         },
       }),
       /** テストで固定した再開先の設定を返す。 */
-      recipient: async () => recipient,
+      recipient: async () => {
+        if (recipientFailure) throw recipientFailure;
+        return recipient;
+      },
       /** 保守と排他する本番の調停器で受付を囲う。 */
       protectAdmission: (_target, run) =>
         coordinator.use(async () => main.id, run),
       /** 保存済みの通常 Turn を外部 Provider へ送らず、テストから確認する。 */
-      notify: (receipt) => notified.push(receipt),
+      notify: (receipt) => {
+        if (
+          receipt.captured.origin?.command?.executionId === failWakeFor &&
+          failWakeFor
+        ) {
+          failWakeFor = undefined;
+          throw new Error("Main could not wake the Turn queue.");
+        }
+        notified.push(receipt);
+      },
       /** 結果不明を解消できなかった場合には、テスト側にエラーを残す。 */
       report: (error) => runtimeErrors.push(error),
     });
@@ -359,6 +401,19 @@ async function setup(t: TestContext) {
     /** 実行結果を確定してから通常 Turn の受付だけを遅らせる。 */
     delayDelivery: (executionId: string, wait: Promise<void>) => {
       deliveryGate = { executionId, wait };
+    },
+    /** 受付がコミットされた後の応答と、その直後の照合を失わせる。 */
+    loseDeliveryAndRecheck: (executionId: string) => {
+      lostDelivery = { executionId, committed: false, failRead: true };
+    },
+    /** 保存済み受付の読み直しを復旧させ、次の Main の配送通知だけを失敗させる。 */
+    recoverDeliveryRead: (executionId: string) => {
+      lostDelivery!.failRead = false;
+      failWakeFor = executionId;
+    },
+    /** 発火前に宛先を組み立てられない一時障害を注入する。 */
+    failRecipient: (error?: Error) => {
+      recipientFailure = error;
     },
     /** 実サービスの保守入りと復帰を制御する。 */
     pause: () => service!.pause(),
@@ -538,6 +593,131 @@ test(
       );
     }
     assert.equal(expected.size, 0);
+  },
+);
+
+/** cmd /c の先頭行だけではなく、LF/CRLF の末行の結果で再開を判断する。 */
+test(
+  "Windows multiline commands keep quoting, cwd and exit status",
+  { skip: !windows, timeout: 20000 },
+  async (t) => {
+    const task = await setup(t);
+    const owner = await task.begin(task.target);
+    const cwd = join(task.directory, "working folder");
+    const temp = join(task.directory, "temp with spaces & %literal%");
+    await mkdir(cwd);
+    await mkdir(temp);
+    const originalTemp = process.env.TEMP;
+    process.env.TEMP = temp;
+    try {
+      await task.start();
+      const lines = [
+        "echo first",
+        "if 1==1 (",
+        "  echo 二行目",
+        ")",
+        "cd",
+        "exit /b 7",
+      ];
+      const resumed = randomUUID();
+      const notResumed = randomUUID();
+      for (const [id, command, resume] of [
+        [resumed, lines.join("\n"), "failure"],
+        [notResumed, lines.join("\r\n") + "\r\n", "success"],
+      ] as const) {
+        const input = { requestId: id, cwd, command, resume };
+        const response =
+          id === resumed
+            ? await owner.mcp("command_run", input)
+            : await owner.cli("command_run", input);
+        sessionCommandSuccessSchemas.command_run.parse(response);
+        const result = await until(async () => {
+          const value = await owner.get(id);
+          return value.finishedAt ? value : undefined;
+        });
+        assert.equal(result.state, "completed", JSON.stringify(result));
+        assert.equal(result.exitCode, 7);
+        assert.deepEqual(
+          (await readFile(result.stdoutPath, "utf8")).trim().split(/\r?\n/u),
+          ["first", "二行目", cwd],
+        );
+      }
+      await until(async () => task.notified.length === 1 || undefined);
+      assert.equal(
+        task.notified[0]?.captured.origin?.command?.executionId,
+        resumed,
+      );
+      assert.deepEqual(await task.store().command.pendingNotifications(), []);
+    } finally {
+      if (originalTemp === undefined) delete process.env.TEMP;
+      else process.env.TEMP = originalTemp;
+    }
+  },
+);
+
+/** 取得のコミットと Main の受信の間に確定した停止で、副作用が起きないことを確かめる。 */
+test(
+  "a committed stop before the claim response never starts a shell",
+  { timeout: 20000 },
+  async (t) => {
+    const task = await setup(t);
+    const owner = await task.begin(task.target);
+    await task.start();
+    for (const lostResponse of [false, true]) {
+      const claim = Promise.withResolvers<void>();
+      task.delayClaim(claim.promise);
+      const executionId = randomUUID();
+      const follower = randomUUID();
+      const marker = `unexpected-${lostResponse}.txt`;
+      try {
+        sessionCommandSuccessSchemas.command_run.parse(
+          await owner.mcp("command_run", {
+            requestId: executionId,
+            command: `echo started>${marker}`,
+            cwd: task.directory,
+          }),
+        );
+        await until(
+          async () =>
+            (await owner.get(executionId)).state === "running" || undefined,
+        );
+        sessionCommandSuccessSchemas.command_run.parse(
+          await owner.mcp("command_run", {
+            requestId: follower,
+            command: shellResult(0),
+            cwd: task.directory,
+            resume: "failure",
+          }),
+        );
+        if (lostResponse) task.loseStopResponse();
+        const stopped = await owner.mcp("command_stop", { executionId });
+        if (lostResponse) assert.equal(stopped.effect, "unknown");
+        else
+          assert.equal(
+            sessionCommandSuccessSchemas.command_stop.parse(stopped).result
+              .state,
+            "stopping",
+          );
+        assert.equal((await owner.get(executionId)).state, "stopping");
+        claim.resolve();
+        const final = await until(async () => {
+          const value = await owner.get(executionId);
+          return value.finishedAt ? value : undefined;
+        });
+        assert.equal(final.state, "stopped");
+        assert.equal(final.startedAt, null);
+        await assert.rejects(access(join(task.directory, marker)), {
+          code: "ENOENT",
+        });
+        await until(
+          async () =>
+            (await owner.get(follower)).state === "completed" || undefined,
+        );
+      } finally {
+        claim.resolve();
+      }
+    }
+    assert.equal(task.notified.length, 0);
   },
 );
 
@@ -893,6 +1073,172 @@ test(
   },
 );
 
+/** 保存済み受付の応答も Main の起動通知も失ってよいが、実行と通常 Turn は増やさない。 */
+test(
+  "a committed notification remains recoverable until Main wakes the Turn queue",
+  { timeout: 25000 },
+  async (t) => {
+    const task = await setup(t);
+    const main = await task.begin(task.target);
+    const aux = await task.begin(task.auxTarget);
+    const first = randomUUID();
+    const second = randomUUID();
+    task.loseDeliveryAndRecheck(first);
+    await task.start();
+    for (const [owner, requestId, marker] of [
+      [main, first, "main-notice.txt"],
+      [aux, second, "aux-notice.txt"],
+    ] as const) {
+      sessionCommandSuccessSchemas.command_run.parse(
+        await owner.mcp("command_run", {
+          requestId,
+          command: `echo once >> ${marker}`,
+          cwd: task.directory,
+        }),
+      );
+    }
+    await until(async () => task.notified.length === 1 || undefined);
+    assert.equal(
+      task.notified[0]?.captured.origin?.command?.executionId,
+      second,
+    );
+    assert.deepEqual(await task.store().command.pendingNotifications(), [
+      first,
+    ]);
+    const original = (await task.store().queue.listReceipts(task.target))
+      .receipts;
+    assert.equal(original.length, 1);
+    assert.equal(original[0]?.state, "queued");
+
+    task.recoverDeliveryRead(first);
+    task.resume();
+    await until(
+      async () =>
+        task.runtimeErrors.some(
+          (error) =>
+            error instanceof Error &&
+            error.message === "Main could not wake the Turn queue.",
+        ) || undefined,
+    );
+    assert.deepEqual(await task.store().command.pendingNotifications(), [
+      first,
+    ]);
+
+    await task.reopen();
+    await task.start();
+    await until(async () => task.notified.length === 2 || undefined);
+    assert.equal(task.notified[1]?.id, original[0]?.id);
+    assert.deepEqual(await task.store().command.pendingNotifications(), []);
+    assert.deepEqual(
+      (await task.store().queue.listReceipts(task.target)).receipts.map(
+        ({ id }) => id,
+      ),
+      [original[0]?.id],
+    );
+    assert.equal(
+      (await task.store().queue.listReceipts(task.auxTarget)).receipts.length,
+      1,
+    );
+    for (const marker of ["main-notice.txt", "aux-notice.txt"])
+      assert.equal(
+        (await readFile(join(task.directory, marker), "utf8")).trim(),
+        "once",
+      );
+
+    const invalid = randomUUID();
+    task.loseDeliveryAndRecheck(invalid);
+    sessionCommandSuccessSchemas.command_run.parse(
+      await aux.mcp("command_run", {
+        requestId: invalid,
+        command: shellResult(0),
+        cwd: task.directory,
+      }),
+    );
+    await until(
+      async () =>
+        (await task.store().queue.listReceipts(task.auxTarget)).receipts
+          .length === 2 || undefined,
+    );
+    replaceAuxiliaryIncarnation(task.directory, task.auxTarget.sessionId);
+    task.recoverDeliveryRead(invalid);
+    task.resume();
+    await until(
+      async () =>
+        (await task.store().command.pendingNotifications()).length === 0 ||
+        undefined,
+    );
+    assert.equal(task.notified.length, 2);
+  },
+);
+
+/** 宛先取得の一時障害では同じ発火回を後で取得し、保存上の個体が変わっている場合だけ拒否する。 */
+test(
+  "transient command recipient lookup defers a Cron occurrence without invalidating it",
+  { timeout: 20000 },
+  async (t) => {
+    const task = await setup(t);
+    const owner = await task.begin(task.target);
+    const aux = await task.begin(task.auxTarget);
+    await task.start();
+    const id = randomUUID();
+    const time = "2030-01-01T00:01:00.000Z";
+    const input = {
+      command: shellResult(0),
+      cwd: task.directory,
+      resume: "failure",
+    };
+    sessionScheduleAgentSuccessSchemas.schedule_create.parse(
+      await owner.mcp("schedule_create", {
+        id,
+        trigger: { kind: "cron", expression: "* * * * *" },
+        endsAt: time,
+        input,
+      }),
+    );
+    task.failRecipient(new Error("Temporary recipient metadata read failure."));
+    await task.evalSchedules(time);
+    assert.equal(
+      (await task.store().schedule.get({ kind: "user" }, { id })).state,
+      "active",
+    );
+    assert.deepEqual(
+      (await task.store().schedule.listRuns({ kind: "user" }, { id })).items,
+      [],
+    );
+    task.failRecipient();
+    await task.evalSchedules(time);
+    await task.evalSchedules(time);
+    const accepted = (
+      await task.store().schedule.listRuns({ kind: "user" }, { id })
+    ).items;
+    assert.equal(accepted.length, 1);
+    assert.ok(accepted[0]?.executionId);
+    await until(
+      async () =>
+        (await owner.get(accepted[0]!.executionId!)).exitCode === 0 ||
+        undefined,
+    );
+
+    const invalidId = randomUUID();
+    sessionScheduleAgentSuccessSchemas.schedule_create.parse(
+      await aux.mcp("schedule_create", {
+        id: invalidId,
+        trigger: { kind: "cron", expression: "* * * * *" },
+        input,
+      }),
+    );
+    replaceAuxiliaryIncarnation(task.directory, task.auxTarget.sessionId);
+    await task.evalSchedules("2030-01-01T00:02:00.000Z");
+    const rejected = await task
+      .store()
+      .schedule.get({ kind: "user" }, { id: invalidId });
+    assert.equal(rejected.state, "paused");
+    assert.equal(rejected.latestRun?.status, "rejected");
+    assert.match(rejected.pauseReason ?? "", /replaced or deleted/);
+    assert.equal((await task.store().command.list()).items.length, 1);
+  },
+);
+
 /** MCP/CLI の同じ予約から Worker が直接コマンドを投入し、重なった Cron と未受付の失敗を正しく扱う。 */
 test(
   "scheduled commands preserve the exact input origin, overlap rules and atomic firing",
@@ -959,7 +1305,9 @@ test(
       await later.mcp("schedule_update", {
         id: scheduleId,
         input: {
-          command: shellResult(12),
+          command: windows
+            ? "echo scheduled-first\r\necho scheduled-second\r\nexit /b 12"
+            : "echo scheduled-first\necho scheduled-second\nexit 12",
           cwd: task.directory,
           resume: "success",
         },
@@ -977,6 +1325,11 @@ test(
     await until(
       async () =>
         (await later.get(recovered.executionId!)).exitCode === 12 || undefined,
+    );
+    const completed = await later.get(recovered.executionId);
+    assert.deepEqual(
+      (await readFile(completed.stdoutPath, "utf8")).trim().split(/\r?\n/u),
+      ["scheduled-first", "scheduled-second"],
     );
     assert.equal((await listRuns())[0]?.retryAt, null);
     assert.equal(task.notified.length, 0);

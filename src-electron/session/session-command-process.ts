@@ -1,4 +1,6 @@
 import { createWriteStream } from "node:fs";
+import { mkdtemp, rm, rmdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -9,10 +11,47 @@ import {
 } from "../providers/owned-process.js";
 import type { SessionCommandOutcome } from "./session-command-storage.js";
 
-/** シェルとログ保存を別々に観測し、管理下の子孫を止めてから実行枠を返す。 */
+/** Windows の複数行は、cmd /c のインライン解釈に任せると先頭行だけになる。 */
 export async function runSessionCommand(
   command: SessionCommandResult,
   signal: AbortSignal,
+): Promise<SessionCommandOutcome> {
+  if (process.platform !== "win32" || !/[\r\n]/u.test(command.command))
+    return runCommandProcess(command, signal);
+  if (signal.aborted)
+    return { state: "interrupted", exitCode: null, error: null };
+  let directory: string | undefined;
+  let script: string | undefined;
+  try {
+    try {
+      directory = await mkdtemp(join(tmpdir(), "withmate-command-"));
+      script = join(directory, "command.cmd");
+      const body = command.command.replace(/\r\n?|\n/gu, "\r\n");
+      // BOM を付けず、最初の ASCII 行で後続のコマンドの文字コードを UTF-8 にする。
+      await writeFile(
+        script,
+        `@echo off\r\n@chcp 65001 >nul\r\n${body}${body.endsWith("\r\n") ? "" : "\r\n"}`,
+        { flag: "wx", mode: 0o600 },
+      );
+    } catch {
+      return {
+        state: "start_failed",
+        exitCode: null,
+        error: "The command script could not be prepared.",
+      };
+    }
+    return await runCommandProcess(command, signal, script);
+  } finally {
+    if (script) await rm(script, { force: true }).catch(() => undefined);
+    if (directory) await rmdir(directory).catch(() => undefined);
+  }
+}
+
+/** シェルとログ保存を別々に観測し、管理下の子孫を止めてから実行枠を返す。 */
+async function runCommandProcess(
+  command: SessionCommandResult,
+  signal: AbortSignal,
+  script?: string,
 ): Promise<SessionCommandOutcome> {
   if (signal.aborted)
     return { state: "interrupted", exitCode: null, error: null };
@@ -26,15 +65,19 @@ export async function runSessionCommand(
         ),
     ),
   );
+  // パスを遅延展開や CALL の再解釈にかけず、子の cwd はそのまま保つ。
+  if (script) env.WITHMATE_COMMAND_SCRIPT = script;
   let owned: ReturnType<typeof spawnOwnedCommandProcess>;
   try {
     owned = spawnOwnedCommandProcess({
       executable: windows
         ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe")
         : "/bin/sh",
-      arguments: windows
-        ? ["/d", "/s", "/c", `"${command.command}"`]
-        : ["-c", command.command],
+      arguments: script
+        ? ["/d", "/s", "/v:off", "/c", '""%WITHMATE_COMMAND_SCRIPT%""']
+        : windows
+          ? ["/d", "/s", "/c", `"${command.command}"`]
+          : ["-c", command.command],
       windowsVerbatimArguments: windows,
       cwd: command.cwd,
       env,
