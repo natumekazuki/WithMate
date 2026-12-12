@@ -567,10 +567,15 @@
   position: relative;
   isolation: isolate;
   display: grid;
+  grid-template-rows: minmax(0, 1fr);
   min-width: 0;
   min-height: 0;
   overflow: hidden;
   container-type: size;
+}
+
+.session-concurrent-chat-column.has-header {
+  grid-template-rows: auto minmax(0, 1fr);
 }
 
 .session-concurrent-chat-columns:not(.is-single-chat)
@@ -588,10 +593,6 @@
   min-height: 0;
 }
 
-.concurrent-chat-column-content.has-main-thread-header {
-  grid-template-rows: auto minmax(0, 1fr);
-}
-
 .concurrent-chat-column-content:has(> .auxiliary-chat-refresh-error) {
   grid-template-rows: minmax(0, 1fr) auto;
 }
@@ -604,8 +605,11 @@
 
 .main-thread-header {
   position: relative;
-  z-index: 4;
   min-width: 0;
+}
+
+.main-thread-header:has(.session-switcher-popover) {
+  z-index: 21;
 }
 
 .managed-subagent-header {
@@ -768,19 +772,9 @@
 .concurrent-chat-target-overlay {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 20;
   background: rgba(5, 8, 14, 0.35);
   pointer-events: none;
-}
-
-.session-concurrent-chat-auxiliary > .concurrent-chat-target-overlay {
-  z-index: 20;
-}
-
-.session-concurrent-chat-auxiliary
-  > .session-concurrent-chat-message-content
-  > .concurrent-chat-target-overlay {
-  z-index: 20;
 }
 
 .concurrent-chat-target-dock {
@@ -825,12 +819,6 @@
   color: #ffffff;
   box-shadow: 0 2px 8px
     color-mix(in srgb, var(--character-main) 22%, transparent);
-}
-
-.session-concurrent-chat-auxiliary {
-  position: relative;
-  grid-template-rows: auto minmax(0, 1fr);
-  overflow: hidden;
 }
 
 .session-switcher {
