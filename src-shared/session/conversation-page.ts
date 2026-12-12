@@ -20,6 +20,8 @@ export function conversationInputSpeaker(
     return { kind: "app", name: "WithMate CI", iconPath: "" };
   if (origin.kind === "schedule")
     return { kind: "app", name: "WithMate Schedule", iconPath: "" };
+  if (origin.kind === "command")
+    return { kind: "app", name: "WithMate Command", iconPath: "" };
   const character = origin.actorSnapshot?.character;
   return {
     kind: "agent",

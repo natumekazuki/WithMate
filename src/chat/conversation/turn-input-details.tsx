@@ -873,7 +873,9 @@ function TurnInputDetailsContent({
                     ? "WithMate CI"
                     : execution.retrySource.origin.kind === "schedule"
                       ? "WithMate Schedule"
-                      : "You"}
+                      : execution.retrySource.origin.kind === "command"
+                        ? "WithMate Command"
+                        : "You"}
               </InputDetailRow>
             ) : null}
             {origin?.operation === "send" && origin.kind === "session" ? (

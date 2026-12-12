@@ -1,0 +1,468 @@
+import { createHash } from "node:crypto";
+import {
+  mkdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
+import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
+import {
+  sessionCommandInputSchema,
+  sessionCommandExecutionIdSchema,
+  shouldResumeSessionCommand,
+  type SessionCommandInput,
+  type SessionCommandResult,
+  type SessionCommandSource,
+} from "../../src-shared/session/session-command.js";
+import {
+  sessionTargetMainId,
+  type SessionTarget,
+} from "../../src-shared/session/session-target.js";
+import type {
+  SessionTurnQueueCapturedInput,
+  SessionTurnQueueDisplaySnapshot,
+} from "../../src-shared/session/session-turn-queue.js";
+import { resolveSessionFilesDirectory } from "../files/session-files.js";
+import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
+import { openAppDatabase } from "../storage/sqlite-connection.js";
+import {
+  assertNormalSessionTarget,
+  ownsSavedSessionTurn,
+} from "./normal-session-target-storage.js";
+import { SessionCommandRejectedError } from "./session-command-errors.js";
+import { readActiveSessionCommands } from "./session-command-schema.js";
+import { SessionTurnQueueStorageV6 } from "./session-turn-queue-storage-v6.js";
+
+/** 受付時に固定した通常 Turn の宛先設定。 */
+export type SessionCommandRecipient = Pick<
+  SessionTurnQueueCapturedInput,
+  "provider" | "workspacePath"
+> & {
+  executionOptions: SessionTurnQueueCapturedInput["request"]["executionOptions"];
+  targetSnapshot: SessionTurnQueueDisplaySnapshot;
+};
+
+/** 実行を開始できる、検証済みの保存入力。将来の発火も同じ受付を通す。 */
+export type SessionCommandAcceptance = {
+  executionId: string;
+  target: SessionTarget;
+  source: SessionCommandSource | null;
+  input: SessionCommandInput;
+  recipient: SessionCommandRecipient;
+};
+
+/** 結果保存までに判明した実行の終端。停止要求の競合は Worker で解決する。 */
+export type SessionCommandOutcome = Pick<
+  SessionCommandResult,
+  "exitCode" | "error"
+> & {
+  state: Extract<
+    SessionCommandResult["state"],
+    "completed" | "start_failed" | "interrupted" | "unknown" | "save_failed"
+  >;
+};
+
+/** 実行結果の正本と、再開入力に使う受付時点の宛先設定。 */
+type CommandRow = {
+  result_json: string;
+  recipient_json: string;
+  receipt_id: string | null;
+};
+
+/** 実行入力と結果を SQLite に保存し、結果ファイルと通常 Turn の受付を指定順に確定する。 */
+export class SessionCommandStorage {
+  private readonly db: DatabaseSync;
+
+  /** Storage Worker の DB を開く。予約側からは同じ接続を渡して発火と投入をまとめられる。 */
+  constructor(
+    db: string | DatabaseSync,
+    private readonly userDataPath: string,
+  ) {
+    this.db = typeof db === "string" ? openAppDatabase(db) : db;
+  }
+
+  /** Worker の終了時に接続を閉じる。 */
+  close(): void {
+    this.db.close();
+  }
+
+  /** 待機結果を読める状態で受付を確定する。同じ ID と同じ公開入力の再送では起点を差し替えない。 */
+  accept(acceptance: SessionCommandAcceptance): SessionCommandResult {
+    return this.transaction(() => {
+      const { target, recipient, source } = acceptance;
+      if (source) {
+        if (!isDeepStrictEqual(target, source.target))
+          throw new SessionCommandRejectedError(
+            "The command origin does not match its owner.",
+          );
+        this.assertActor(source);
+      } else {
+        this.assertTarget(target);
+      }
+      const input = sessionCommandInputSchema.parse(acceptance.input);
+      if (!isAbsolute(input.cwd))
+        throw new SessionCommandRejectedError(
+          "The command cwd must be an absolute path.",
+        );
+      const executionId = sessionCommandExecutionIdSchema.parse(
+        acceptance.executionId,
+      );
+      const current = this.row(executionId);
+      if (current) {
+        const saved = this.result(current);
+        if (
+          !isDeepStrictEqual(saved.target, target) ||
+          saved.command !== input.command ||
+          saved.cwd !== input.cwd ||
+          saved.resume !== input.resume
+        )
+          throw new SessionCommandRejectedError(
+            "The command ID cannot be used for this request.",
+          );
+        if (!statSync(saved.resultPath, { throwIfNoEntry: false })?.isFile())
+          throw new SessionCommandRejectedError(
+            "The execution was already accepted, but its result file is unavailable.",
+          );
+        return saved;
+      }
+      const mainId = sessionTargetMainId(target);
+      const folder = join(
+        resolveSessionFilesDirectory(this.userDataPath, mainId),
+        "commands",
+        executionId,
+      );
+      const result: SessionCommandResult = {
+        ...input,
+        executionId,
+        target,
+        source,
+        state: "waiting",
+        exitCode: null,
+        acceptedAt: new Date().toISOString(),
+        startedAt: null,
+        finishedAt: null,
+        resultPath: join(folder, "result.json"),
+        stdoutPath: join(folder, "stdout.log"),
+        stderrPath: join(folder, "stderr.log"),
+        error: null,
+      };
+      try {
+        mkdirSync(folder, { recursive: true, mode: 0o700 });
+        writeFileSync(result.stdoutPath, "", { flag: "a", mode: 0o600 });
+        writeFileSync(result.stderrPath, "", { flag: "a", mode: 0o600 });
+        this.writeResult(result);
+      } catch {
+        throw new SessionCommandRejectedError(
+          "The initial command result could not be saved.",
+        );
+      }
+      assertRuntimeTurnAdmission();
+      this.db
+        .prepare(
+          `INSERT INTO session_commands (execution_id, main_id, state, result_json, recipient_json)
+        VALUES (?, ?, 'waiting', ?, ?)`,
+        )
+        .run(
+          executionId,
+          mainId,
+          JSON.stringify(result),
+          JSON.stringify(recipient),
+        );
+      return result;
+    });
+  }
+
+  /** 認証した個体自身の実行だけを参照する。 */
+  get(actor: SessionCommandSource, executionId: string): SessionCommandResult {
+    this.assertActor(actor);
+    return this.ownResult(actor.target, executionId);
+  }
+
+  /** 停止を保存した応答が途絶えた場合も、登録済みの停止だけを Main に通知する。 */
+  stopRequested(executionId: string): boolean {
+    return Boolean(
+      this.db
+        .prepare(
+          "SELECT 1 FROM session_commands WHERE execution_id = ? AND state = 'stopping'",
+        )
+        .get(executionId),
+    );
+  }
+
+  /** 日付指定の Crew 保守で、削除前に保護対象が残っていないか確認する。 */
+  hasActive(mainIds: readonly string[]): boolean {
+    return readActiveSessionCommands(this.db, mainIds).length > 0;
+  }
+
+  /** 待機中の取消または実行中の停止要求を、FIFO の取り出しと競合しない形で確定する。 */
+  control(
+    actor: SessionCommandSource,
+    executionId: string,
+    operation: "cancel" | "stop",
+  ): SessionCommandResult {
+    return this.transaction(() => {
+      const result = this.get(actor, executionId);
+      if (operation === "cancel") {
+        if (result.state === "canceled") return result;
+        if (result.state !== "waiting")
+          throw new SessionCommandRejectedError(
+            "Only waiting commands can be canceled.",
+          );
+        result.state = "canceled";
+        result.finishedAt = new Date().toISOString();
+      } else {
+        if (result.state === "stopping" || result.state === "stopped")
+          return result;
+        if (result.state !== "running")
+          throw new SessionCommandRejectedError(
+            "Only running commands can be stopped.",
+          );
+        result.state = "stopping";
+      }
+      assertRuntimeTurnAdmission();
+      // 停止要求の記録失敗でシェルが走り続けないよう、実行中の保存エラーは終端保存で扱う。
+      if (result.state === "stopping") {
+        try {
+          this.writeResult(result);
+        } catch {
+          /* 終端保存で改めて書き込む。 */
+        }
+      } else {
+        this.publish(result);
+      }
+      this.save(result);
+      return result;
+    });
+  }
+
+  /** 起動の可能性があった行を不明にする。待機と取消済みの行には触れない。 */
+  recover(): void {
+    this.transaction(() => {
+      for (const row of this.db
+        .prepare(
+          "SELECT * FROM session_commands WHERE state IN ('running','stopping')",
+        )
+        .all() as CommandRow[]) {
+        const result = this.result(row);
+        result.state = "unknown";
+        result.finishedAt = new Date().toISOString();
+        result.error =
+          "WithMate closed before the command result could be confirmed.";
+        this.publish(result);
+        this.save(result);
+      }
+    });
+  }
+
+  /** 待機の先頭を確保する。このコミットを確認するまで Main はシェルを起動しない。 */
+  claim(): SessionCommandResult | null {
+    return this.transaction(() => {
+      const row = this.db
+        .prepare(
+          "SELECT * FROM session_commands WHERE state = 'waiting' ORDER BY position LIMIT 1",
+        )
+        .get() as CommandRow | undefined;
+      if (!row) return null;
+      const result = this.result(row);
+      result.state = "running";
+      result.startedAt = new Date().toISOString();
+      this.publish(result);
+      this.save(result);
+      return result;
+    });
+  }
+
+  /** 出力保存後に結果を書き出し、その成功と条件を確認して通常キューに積む。同じ終端の再照合では受付を作り直さない。 */
+  finish(executionId: string, outcome: SessionCommandOutcome) {
+    return this.transaction(() => {
+      const row = this.row(executionId);
+      if (!row) throw new Error("The claimed command is missing.");
+      const result = this.result(row);
+      const queue = new SessionTurnQueueStorageV6(this.db);
+      if (result.state !== "running" && result.state !== "stopping") {
+        return row.receipt_id
+          ? queue.getReceiptById(result.target, row.receipt_id)
+          : null;
+      }
+      const stopped =
+        result.state === "stopping" &&
+        outcome.state !== "save_failed" &&
+        outcome.state !== "unknown";
+      result.state = stopped ? "stopped" : outcome.state;
+      result.exitCode = stopped ? null : outcome.exitCode;
+      result.error = stopped ? null : outcome.error;
+      result.finishedAt = new Date().toISOString();
+      this.publish(result);
+      let receipt = null;
+      if (
+        result.state === "completed" &&
+        result.exitCode !== null &&
+        shouldResumeSessionCommand(result.resume, result.exitCode)
+      ) {
+        const digest = createHash("sha256")
+          .update(`command-completion:${executionId}`)
+          .digest("hex");
+        const key = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-8${digest.slice(13, 16)}-8${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
+        try {
+          receipt = queue.enqueueCommandCompletion(
+            result.target,
+            {
+              executionId,
+              exitCode: result.exitCode,
+              resultPath: result.resultPath,
+              source: result.source,
+            },
+            JSON.parse(row.recipient_json) as SessionCommandRecipient,
+            key,
+          );
+        } catch (error) {
+          if (!(error instanceof SessionCommandRejectedError)) throw error;
+          result.error = `The command finished, but resuming its Session was rejected: ${error.message}`;
+          this.publish(result);
+        }
+      }
+      this.save(result, receipt?.id);
+      return receipt;
+    });
+  }
+
+  /** Worker の保存済み個体と、公開操作を認証した Turn を照合する。 */
+  private assertActor(actor: SessionCommandSource): void {
+    assertRuntimeTurnAdmission();
+    this.assertTarget(actor.target);
+    if (!ownsSavedSessionTurn(this.db, actor.target, actor.turnId))
+      throw new SessionCommandRejectedError(
+        "The command actor Turn does not belong to this Session.",
+      );
+  }
+
+  /** 明示削除が先に確保したフォルダーには書き込まない。 */
+  private assertTarget(target: SessionTarget): void {
+    assertNormalSessionTarget(
+      this.db,
+      target,
+      (message) => new SessionCommandRejectedError(message),
+    );
+    if (
+      this.db
+        .prepare(
+          `SELECT 1 FROM session_lifecycle_operations_v6 op, json_each(op.targets_json) t
+      WHERE op.kind = 'delete' AND op.phase <> 'complete' AND json_extract(t.value, '$.id') = ?
+      AND json_extract(t.value, '$.incarnationId') = ? LIMIT 1`,
+        )
+        .get(
+          sessionTargetMainId(target),
+          target.kind === "main"
+            ? target.incarnationId
+            : target.mainIncarnationId,
+        )
+    )
+      throw new SessionCommandRejectedError(
+        "The command owner is being deleted.",
+      );
+  }
+
+  /** 結果が別個体に属する場合は存在自体を開示しない。 */
+  private ownResult(
+    target: SessionTarget,
+    executionId: string,
+  ): SessionCommandResult {
+    const row = this.row(executionId);
+    const result = row && this.result(row);
+    if (!result || !isDeepStrictEqual(result.target, target))
+      throw new SessionCommandRejectedError(
+        "The command execution was not found.",
+        "SESSION_COMMAND_NOT_FOUND",
+      );
+    return result;
+  }
+
+  /** 受付から終端まで同じ実行行を使用する。 */
+  private row(id: string): CommandRow | undefined {
+    return this.db
+      .prepare("SELECT * FROM session_commands WHERE execution_id = ?")
+      .get(id) as CommandRow | undefined;
+  }
+
+  /** 保存済み JSON は、結果ファイルと同じ投影を保持する。 */
+  private result(row: CommandRow): SessionCommandResult {
+    return JSON.parse(row.result_json) as SessionCommandResult;
+  }
+
+  /** 状態更新と結果を同時に保存する。 */
+  private save(result: SessionCommandResult, receiptId?: string): void {
+    this.db
+      .prepare(
+        "UPDATE session_commands SET state = ?, result_json = ?, receipt_id = ? WHERE execution_id = ?",
+      )
+      .run(
+        result.state,
+        JSON.stringify(result),
+        receiptId ?? null,
+        result.executionId,
+      );
+  }
+
+  /** 読み取り側に書きかけの JSON を見せない。 */
+  private writeResult(result: SessionCommandResult): void {
+    const temporary = join(dirname(result.resultPath), ".result.tmp");
+    try {
+      writeFileSync(temporary, JSON.stringify(result, null, 2) + "\n", {
+        mode: 0o600,
+        flush: true,
+      });
+      for (let attempt = 0; ; attempt++) {
+        try {
+          renameSync(temporary, result.resultPath);
+          break;
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code;
+          if (
+            process.platform !== "win32" ||
+            attempt === 4 ||
+            (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY")
+          )
+            throw error;
+          // Windows では結果を開いた直後に置換できないことがある。削除で隙間を作らず読み取りの解放を待つ。
+          Atomics.wait(
+            new Int32Array(new SharedArrayBuffer(4)),
+            0,
+            0,
+            10 * (attempt + 1),
+          );
+        }
+      }
+    } finally {
+      rmSync(temporary, { force: true });
+    }
+  }
+
+  /** ファイルに投影できない結果は成功扱いせず、SQLite の照会では保存失敗として返す。 */
+  private publish(result: SessionCommandResult): void {
+    try {
+      this.writeResult(result);
+    } catch {
+      result.state = "save_failed";
+      result.finishedAt ??= new Date().toISOString();
+      result.error = "The command result file could not be saved.";
+    }
+  }
+
+  /** 予約発火や通常キューの処理が同じ接続を使う場合も、元のトランザクションではまとめて確定する。 */
+  private transaction<T>(run: () => T): T {
+    this.db.exec("SAVEPOINT session_command_operation");
+    try {
+      const result = run();
+      this.db.exec("RELEASE session_command_operation");
+      return result;
+    } catch (error) {
+      this.db.exec(
+        "ROLLBACK TO session_command_operation; RELEASE session_command_operation",
+      );
+      throw error;
+    }
+  }
+}

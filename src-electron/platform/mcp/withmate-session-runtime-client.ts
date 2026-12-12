@@ -10,6 +10,10 @@ import { WITHMATE_AGENT_RUNTIME_EXTENSION_EXCHANGE_PATH } from "../agent-runtime
 import { isLocalPrAgentOperation } from "../../../src-shared/local-pr/local-pr-agent-operations.js";
 import { isSessionScheduleAgentOperation } from "../../../src-shared/session/session-schedule-agent-operations.js";
 import {
+  isSessionCommandOperation,
+  sessionCommandRequestSchemas,
+} from "../../../src-shared/session/session-command.js";
+import {
   callAgentRuntime,
   mapAgentRuntimeDiscoveryCode,
   resolveAgentRuntimeApi,
@@ -39,6 +43,23 @@ export function createSessionTransportError(
     operation && !SESSION_READ_OPERATIONS.includes(operation)
       ? "unknown"
       : "none";
+  if (operation && isSessionCommandOperation(operation)) {
+    const execution =
+      operation === "command_run"
+        ? sessionCommandRequestSchemas.command_run.safeParse(body)
+        : sessionCommandRequestSchemas.command_get.safeParse(body);
+    const executionId = execution.success
+      ? "requestId" in execution.data
+        ? execution.data.requestId
+        : execution.data.executionId
+      : null;
+    return {
+      ok: false,
+      code: "SESSION_TRANSPORT_ERROR",
+      message: `The command response was not confirmed. Check command_get${executionId ? ` with executionId ${executionId}` : ""}. Do not automatically resend a mutation or use a new ID.`,
+      effect,
+    };
+  }
   return {
     ok: false,
     code: "SESSION_TRANSPORT_ERROR",

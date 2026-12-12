@@ -38,6 +38,7 @@ import type {
 } from "../../src-shared/session-history/session-history-contract.js";
 import { readSessionHistory } from "../storage/session-history-read.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
+import { readActiveSessionCommands } from "./session-command-schema.js";
 import type {
   SessionFilePinOwner,
   SessionFilePinReference,
@@ -1867,7 +1868,14 @@ export class SessionStorageV6 {
   ): CrewDeletionBlocker[] {
     if (mainIds.length === 0) return [];
     const placeholders = mainIds.map(() => "?").join(",");
-    const blockers: CrewDeletionBlocker[] = [];
+    const blockers: CrewDeletionBlocker[] = readActiveSessionCommands(
+      this.db,
+      mainIds,
+    ).map((command) => ({
+      kind: "queue",
+      ...command,
+      message: "A command is waiting, running, or saving its result.",
+    }));
     for (const row of this.db
       .prepare(
         `SELECT id FROM sessions_v6 WHERE id IN (${placeholders}) AND state = 'active'`,
@@ -1952,6 +1960,17 @@ export class SessionStorageV6 {
   ): SessionLifecycleOperation {
     this.db.exec("BEGIN IMMEDIATE TRANSACTION");
     try {
+      if (
+        input.kind === "delete" &&
+        !readSessionLifecycleOperation(this.db, input.operationId) &&
+        readActiveSessionCommands(
+          this.db,
+          input.targets.map(({ id }) => id),
+        ).length > 0
+      )
+        throw new SessionCrewDeletionBlockedError(
+          "A command is waiting, running, or saving its result.",
+        );
       let operation = beginSessionLifecycleOperation(this.db, input);
       if (operation.kind === "delete" && operation.phase === "preparing") {
         this.db
@@ -3036,6 +3055,13 @@ export class SessionStorageV6 {
         throw new Error("A Crew must be deleted as a whole.");
       const auxiliarySessionIds =
         this.listAuxiliarySessionIdsForParentsIfTableExists(uniqueSessionIds);
+      if (
+        "cutoff" in options &&
+        readActiveSessionCommands(this.db, uniqueSessionIds).length > 0
+      ) {
+        this.db.exec("ROLLBACK");
+        return false;
+      }
       if (!("cutoff" in options)) {
         const blockers = this.readCrewDeletionBlockers(
           uniqueSessionIds,

@@ -30,9 +30,10 @@ import type {
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 import { ensureV6Schema } from "../storage/database-schema-v6.js";
-import { readManagedSubagentCaller } from "../auxiliary/managed-subagent-caller.js";
-import { hasWritableAuxiliaryParent } from "../auxiliary/auxiliary-session-storage.js";
-import { assertSessionLifecycleReady } from "./session-lifecycle-operation.js";
+import {
+  assertNormalSessionTarget,
+  ownsSavedSessionTurn,
+} from "./normal-session-target-storage.js";
 import {
   isCurrentSessionScheduleInput,
   pauseSessionScheduleForInvalidInput,
@@ -992,13 +993,7 @@ export class SessionScheduleStorage {
     if (actor.kind === "user") return;
     assertRuntimeTurnAdmission();
     this.assertCurrentTarget(this.actorTarget(actor));
-    if (
-      !this.db
-        .prepare(
-          `SELECT 1 FROM session_turns_v6 WHERE id = ? AND ${actor.kind === "main" ? "session_id = ? AND auxiliary_session_id IS NULL" : "auxiliary_session_id = ? AND session_id IS NULL"}`,
-        )
-        .get(Number(actor.turnId), actor.sessionId)
-    )
+    if (!ownsSavedSessionTurn(this.db, actor, actor.turnId))
       throw new SessionScheduleRejectedError(
         "The schedule actor Turn does not belong to this Session.",
       );
@@ -1056,43 +1051,11 @@ export class SessionScheduleStorage {
 
   /** 宛先が、所属 Main の個体と通常 Session の条件まで含めて現在の保存状態と一致することを確かめる。 */
   private assertCurrentTarget(target: SessionTarget): void {
-    const [mainId, auxiliaryId, incarnationId, mainIncarnationId] =
-      this.targetColumns(target);
-    const current = this.db
-      .prepare(
-        auxiliaryId === null
-          ? "SELECT session_kind AS sessionKind FROM sessions_v6 WHERE id = ? AND incarnation_id = ?"
-          : `SELECT s.session_kind AS sessionKind FROM auxiliary_sessions a JOIN sessions_v6 s ON s.id = a.parent_session_id
-            WHERE a.id = ? AND a.created_at = ? AND s.id = ? AND s.incarnation_id = ?`,
-      )
-      .get(
-        ...(auxiliaryId === null
-          ? [mainId, incarnationId]
-          : [auxiliaryId, incarnationId, mainId, mainIncarnationId]),
-      ) as { sessionKind: string } | undefined;
-    if (!current)
-      throw new SessionScheduleRejectedError(
-        "The schedule target Session was replaced or deleted.",
-      );
-    if (current.sessionKind !== "default")
-      throw new SessionScheduleRejectedError(
-        "Only standard Main or Auxiliary sessions can be scheduled.",
-      );
-    if (auxiliaryId !== null && readManagedSubagentCaller(this.db, auxiliaryId))
-      throw new SessionScheduleRejectedError(
-        "A managed Subagent cannot be scheduled.",
-      );
-    if (!hasWritableAuxiliaryParent(this.db, mainId))
-      throw new SessionScheduleRejectedError(
-        "Read-only sessions cannot be scheduled.",
-      );
-    try {
-      assertSessionLifecycleReady(this.db, mainId);
-    } catch (error) {
-      throw new SessionScheduleRejectedError(
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    assertNormalSessionTarget(
+      this.db,
+      target,
+      (message) => new SessionScheduleRejectedError(message),
+    );
   }
 
   /** 定義から有効期間の境界を取り出す。 */

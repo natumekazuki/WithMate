@@ -25,6 +25,10 @@ import {
 } from "../../src-shared/session/session-management-contract.js";
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
 import {
+  sessionCommandRequestSchemas,
+  type SessionCommandOperation,
+} from "../../src-shared/session/session-command.js";
+import {
   sessionScheduleAgentRequestSchemas,
   type SessionScheduleAgentOperation,
 } from "../../src-shared/session/session-schedule-agent-operations.js";
@@ -797,10 +801,10 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
     const headCommit = "a".repeat(40),
       targetCommit = "b".repeat(40);
     const targetBranch = "refs/heads/main";
-    /** 予約操作の入出力は実 Worker を使う結合テストで検証する。 */
+    /** 予約とコマンドの入出力は実 Worker を使う結合テストで検証する。 */
     type FixtureOperation = Exclude<
       SessionOperation,
-      SessionScheduleAgentOperation
+      SessionScheduleAgentOperation | SessionCommandOperation
     >;
     const inputs: Record<FixtureOperation, Record<string, unknown>> = {
       pr_list: {},
@@ -1403,6 +1407,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       [
         ...Object.keys(inputs),
         ...Object.keys(sessionScheduleAgentRequestSchemas),
+        ...Object.keys(sessionCommandRequestSchemas),
       ]
         .map((operation) => `session.${operation}`)
         .sort(),

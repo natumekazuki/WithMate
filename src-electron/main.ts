@@ -179,6 +179,9 @@ import {
   SessionScheduleService,
 } from "./session/session-schedule-service.js";
 import type { SessionScheduleChangeEvent } from "../src-shared/session/session-schedule.js";
+import { SessionCommandService } from "./session/session-command-service.js";
+import { SessionCommandRejectedError } from "./session/session-command-errors.js";
+import { sessionTargetMainId } from "../src-shared/session/session-target.js";
 import { createAuxiliarySessionRuntime } from "./auxiliary/auxiliary-session-runtime-assembly.js";
 import {
   SessionTurnNotificationService,
@@ -871,6 +874,7 @@ const PROVIDER_QUOTA_STALE_TTL_MS = 5 * 60 * 1000;
 let sessionRuntimeService: SessionRuntimeService | null = null;
 let sessionTurnQueueService: SessionTurnQueueService | null = null;
 let sessionScheduleService: SessionScheduleService | null = null;
+let sessionCommandService: SessionCommandService | null = null;
 const sessionScheduleChangeListeners = new Set<
   (event: SessionScheduleChangeEvent) => void
 >();
@@ -1522,6 +1526,17 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
     },
   },
   application: new SessionManagementApplication({
+    /** 認証済み自己個体から、現在の Electron Main が所有する専用 FIFO へ渡す。 */
+    command: (actor, operation, request) => {
+      if (
+        databaseMaintenanceRequested ||
+        requireSessionWindowBridge().isQuitPending()
+      )
+        throw new SessionCommandRejectedError(
+          "The command queue is unavailable during maintenance or shutdown.",
+        );
+      return requireSessionCommandService().execute(actor, operation, request);
+    },
     /** 現在のストア世代が所有する予約サービスへ渡す。 */
     schedule: (actor, operation, request) =>
       requireSessionScheduleService().execute(actor, operation, request),
@@ -3681,6 +3696,11 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   return maintainSessionStorage(request, {
                     ...deps,
                     coordinator: crewMaintenance,
+                    /** 同じ Crew の待機・実行・保存が終わるまではフォルダーを消さない。 */
+                    hasActiveCommands: async (mainIds) =>
+                      (await owner.storageWorker?.stores.command.hasActive(
+                        mainIds,
+                      )) ?? false,
                     listOpenSessionIds: listOpenSessionWindowIds,
                     /** ランタイムと Main の現行キャッシュから実行状態を読む。 */
                     isRunning: ({ kind, id }) => {
@@ -3735,6 +3755,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   }
                   databaseMaintenanceRequested = true;
                   sessionTurnQueueService?.beginShutdown();
+                  sessionCommandService?.pause();
                   try {
                     return await characterWorkspaceOperationCoordinator.runMaintenance(
                       () =>
@@ -3747,6 +3768,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     invalidateHomeLocalPr();
                     if (!requireSessionWindowBridge().isQuitPending()) {
                       sessionTurnQueueService?.resume();
+                      sessionCommandService?.resume();
                       void sessionScheduleService?.wake();
                     }
                   }
@@ -7050,6 +7072,7 @@ function requireAppLifecycleService(): AppLifecycleService {
         /** 下書きを保存する間はキューを停止し、フラッシュが完了しなければキューを再開する。 */
         flushSessionWindowDrafts: async () => {
           sessionTurnQueueService?.beginShutdown();
+          sessionCommandService?.pause();
           let flushed = false;
           try {
             flushed =
@@ -7058,6 +7081,7 @@ function requireAppLifecycleService(): AppLifecycleService {
           } finally {
             if (!flushed) {
               sessionTurnQueueService?.resume();
+              sessionCommandService?.resume();
               void sessionScheduleService?.wake();
             }
           }
@@ -7144,6 +7168,8 @@ async function initializePersistentStores(): Promise<ModelCatalogSnapshot> {
 
 /** キューや進行中の実行を解放してから永続ストアを閉じ、世代に依存するサービスの参照を破棄する。 */
 async function closePersistentStores(): Promise<void> {
+  await sessionCommandService?.close();
+  sessionCommandService = null;
   await providerModelDiscoveryService?.close();
   providerModelDiscoveryService = null;
   await sessionScheduleService?.close();
@@ -7192,6 +7218,8 @@ async function recreateDatabaseFile(): Promise<ModelCatalogSnapshot> {
     throw new Error("Saved data is not initialized.");
   }
 
+  await sessionCommandService?.close();
+  sessionCommandService = null;
   await sessionScheduleService?.close();
   sessionScheduleService = null;
   await sessionTurnQueueService?.close();
@@ -7775,6 +7803,72 @@ async function recoverInterruptedSessions(
     await beforeDispatch?.();
   });
   requireSessionScheduleService().start();
+  await requireSessionCommandService().start();
+}
+
+/** 永続世代ごとに一つだけ、コマンドの作業と通常 Turn の受付通知を所有する。 */
+function requireSessionCommandService(): SessionCommandService {
+  if (!sessionCommandService) {
+    const owner =
+      requireActivePersistentStoreOwnerForFactory("Session command");
+    const store = owner.storageWorker?.stores.command;
+    if (!store)
+      throw new SessionCommandRejectedError(
+        "Session commands are unavailable.",
+      );
+    sessionCommandService = new SessionCommandService({
+      store,
+      /** 終了後の最新値で通知を作り直さないよう、受付時点で受信側の設定を保存する。 */
+      recipient: async (target) => {
+        const session =
+          target.kind === "main"
+            ? await getRuntimeSession(target.sessionId)
+            : await requireAuxiliarySessionService().getAuxiliaryRuntimeSession(
+                target.sessionId,
+              );
+        if (
+          !session ||
+          getSessionIncarnationId(session) !== target.incarnationId
+        )
+          throw new SessionCommandRejectedError(
+            "The command owner was replaced or deleted.",
+          );
+        assertPersistentStoreOwnerIsActive(owner, "Session command recipient");
+        return {
+          provider: session.provider,
+          workspacePath: session.workspacePath,
+          executionOptions: captureSessionExecutionOptions(session),
+          targetSnapshot: captureSessionTurnQueueDisplay(session),
+        };
+      },
+      /** 保守が先に始まっている場合は待ち、受付中の Crew は日付指定保守から除外する。 */
+      protectAdmission: (target, run) =>
+        crewMaintenance.use(async () => {
+          const main = await owner.sessionStorage.getSessionSummary?.(
+            sessionTargetMainId(target),
+          );
+          if (!main)
+            throw new SessionCommandRejectedError(
+              "The command owner was deleted.",
+            );
+          return main.rootSessionId ?? main.id;
+        }, run),
+      /** 保存済みの受付を通常キューに知らせる。コマンド側は Turn 開始・応答を待たない。 */
+      notify: (receipt) => {
+        assertPersistentStoreOwnerIsActive(owner, "Session command completion");
+        requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
+      },
+      /** 実行不能や状態不明をアプリログに残す。コマンド本文・出力はログへ転記しない。 */
+      report: () =>
+        writeAppLog({
+          level: "warn",
+          kind: "session-command.queue-interrupted",
+          process: "main",
+          message: "The command queue could not confirm an operation.",
+        }),
+    });
+  }
+  return sessionCommandService;
 }
 
 /** DB 世代の切替をまたいで、予約の定義・発火・受付状態の変化を購読する。 */

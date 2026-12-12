@@ -9,6 +9,7 @@ import { SessionTurnQueueStorageV6 } from "../session/session-turn-queue-storage
 import { SessionExecutionReadStorage } from "./session-execution-read.js";
 import { CoordinationStorageV7 } from "../coordination/coordination-storage-v7.js";
 import { SessionScheduleStorage } from "../session/session-schedule-storage.js";
+import { SessionCommandStorage } from "../session/session-command-storage.js";
 import {
   LocalPrStorage,
   type LocalPrStore,
@@ -109,6 +110,16 @@ const STORE_METHODS = {
     "findRunReceipt",
     "fire",
     "reject",
+  ],
+  command: [
+    "accept",
+    "get",
+    "stopRequested",
+    "control",
+    "recover",
+    "claim",
+    "finish",
+    "hasActive",
   ],
   execution: ["execute"],
   instructions: ["get", "set"],
@@ -444,6 +455,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
   const instructions = new SessionInstructionsStorage(data.dbPath);
   const coordination = new CoordinationStorageV7(data.dbPath);
   const schedule = new SessionScheduleStorage(data.dbPath);
+  const command = new SessionCommandStorage(data.dbPath, data.userDataPath);
   const localPr = new LocalPrStorage(data.dbPath);
   const providerQuotaHistory = new ProviderQuotaHistoryStorage(data.dbPath);
   const auxiliary = new AuxiliarySessionStorage(data.dbPath, changed);
@@ -465,6 +477,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
     instructions,
     coordination,
     schedule,
+    command,
     localPr,
     providerQuotaHistory,
     auxiliary,
@@ -570,6 +583,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
         (input.store === "settings" ||
           input.store === "coordination" ||
           input.store === "schedule" ||
+          input.store === "command" ||
           input.store === "execution" ||
           input.store === "instructions" ||
           input.store === "localPr" ||
@@ -697,6 +711,7 @@ export function createV6StorageWorkerBundle(options: {
                   ].includes(property)) ||
                 store === "coordination" ||
                 store === "schedule" ||
+                store === "command" ||
                 store === "execution" ||
                 store === "instructions" ||
                 store === "localPr" ||
@@ -737,9 +752,13 @@ export function createV6StorageWorkerBundle(options: {
                       ? coordinationMutation
                       : store === "schedule"
                         ? !SCHEDULE_READS.has(property)
-                        : store === "instructions"
-                          ? property === "set"
-                          : MUTATIONS.has(property),
+                        : store === "command"
+                          ? property !== "get" &&
+                            property !== "hasActive" &&
+                            property !== "stopRequested"
+                          : store === "instructions"
+                            ? property === "set"
+                            : MUTATIONS.has(property),
                   operation: `${store}.${property}`,
                 },
               );
@@ -779,6 +798,7 @@ export type V6StorageWorkerBundle = {
     providerQuotaHistory: ProviderQuotaHistoryStore;
     coordination: AsyncStore<CoordinationStorageV7>;
     schedule: AsyncStore<SessionScheduleStorage>;
+    command: AsyncStore<SessionCommandStorage>;
     execution: AsyncStore<SessionExecutionReadStorage>;
     instructions: Pick<AsyncStore<SessionInstructionsStorage>, "get" | "set">;
     session: AsyncStore<

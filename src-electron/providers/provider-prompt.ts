@@ -105,7 +105,9 @@ export function composeProviderInput(
               ? "WithMate CI"
               : origin?.kind === "schedule"
                 ? "WithMate Schedule"
-                : "unknown"),
+                : origin?.kind === "command"
+                  ? "WithMate Command"
+                  : "unknown"),
     ];
     /** 予約登録主体を、GUI ユーザーと Session 個体の区別が残る表記へ整形する。 */
     const formatScheduleRegistrar = (registrar: SessionScheduleActor) =>
@@ -170,7 +172,9 @@ export function composeProviderInput(
               ? "WithMate CI"
               : source.origin.kind === "schedule"
                 ? "WithMate Schedule"
-                : "GUI user (" + LOCAL_USER_ID + ")"),
+                : source.origin.kind === "command"
+                  ? "WithMate Command"
+                  : "GUI user (" + LOCAL_USER_ID + ")"),
       );
       if (source.origin.kind === "session") {
         if (sourceSender.character)
@@ -235,14 +239,18 @@ export function composeProviderInput(
         ? "Retried Session Input"
         : provenance.retrySource.origin.kind === "schedule"
           ? "Retried Scheduled Input"
-          : "Retried User Input"
+          : provenance.retrySource.origin.kind === "command"
+            ? "Retried Command Result"
+            : "Retried User Input"
       : provenance?.origin?.kind === "session"
         ? "Session Input"
         : provenance?.origin?.kind === "schedule"
           ? "Scheduled Input"
-          : provenance && !provenance.origin
-            ? "Queued Input"
-            : "User Input";
+          : provenance?.origin?.kind === "command"
+            ? "Command Result Input"
+            : provenance && !provenance.origin
+              ? "Queued Input"
+              : "User Input";
   sections.push(
     "# " +
       heading +
