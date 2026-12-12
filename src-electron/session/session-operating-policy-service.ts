@@ -87,10 +87,13 @@ async function verifyWorkspace(expected: GitRepository, code: string) {
   return live;
 }
 
-/** ストアが拒否した書込みと、コミット後に応答を失った可能性を区別する。 */
-async function writeRepository<T>(write: () => Promise<T> | T): Promise<T> {
+/** 書込み前の取得・照会や既知の拒否と、書込み後に応答を失った可能性を区別する。 */
+async function accessRepositoryStorage<T>(
+  phase: "prepare" | "write",
+  access: () => Promise<T> | T,
+): Promise<T> {
   try {
-    return await write();
+    return await access();
   } catch (error) {
     if (
       error instanceof RuntimeTurnInactiveError ||
@@ -102,6 +105,7 @@ async function writeRepository<T>(write: () => Promise<T> | T): Promise<T> {
         "The initiating binding or Turn is no longer active.",
       );
     if (
+      phase === "prepare" ||
       error instanceof StorageWorkerGenerationError ||
       (error instanceof StorageWorkerRemoteError && error.outcome !== "unknown")
     )
@@ -252,17 +256,21 @@ export class SessionOperatingPolicyService {
     request: { workspacePath?: string; repositoryId?: string },
     actorWorkspace: string,
     assertCurrent: () => void,
+    forWrite: boolean,
     operation: (
       registry: RepositoryStore,
       target: RepositorySelection,
     ) => Promise<T>,
   ): Promise<T> {
-    const registry = this.deps.getRepositoryStore();
+    /** 配置方針の保存要求では、実行前に失敗したストアの取得・照会を不適用として扱う。 */
+    const prepare = <R>(read: () => Promise<R> | R) =>
+      forWrite ? accessRepositoryStorage("prepare", read) : read();
+    const registry = await prepare(() => this.deps.getRepositoryStore());
     const { repositoryId } = request;
     if (repositoryId !== undefined)
       return this.deps.repositoryOperations.runForId(repositoryId, async () => {
         assertCurrent();
-        if (!(await registry.readRepository(repositoryId)))
+        if (!(await prepare(() => registry.readRepository(repositoryId))))
           repositoryNotFound();
         assertCurrent();
         return operation(registry, { repositoryId });
@@ -283,8 +291,12 @@ export class SessionOperatingPolicyService {
     }: SessionOperatingPolicyRequest<"repository_move">,
     assertCurrent: () => void,
   ): Promise<RegisteredRepository> {
-    const registry = this.deps.getRepositoryStore();
-    const expected = await registry.readRepository(repositoryId);
+    const registry = await accessRepositoryStorage("prepare", () =>
+      this.deps.getRepositoryStore(),
+    );
+    const expected = await accessRepositoryStorage("prepare", () =>
+      registry.readRepository(repositoryId),
+    );
     if (!expected) repositoryNotFound();
     const selected = await resolveWorkspace(
       workspacePath,
@@ -296,7 +308,9 @@ export class SessionOperatingPolicyService {
       () =>
         this.deps.repositoryOperations.runForId(repositoryId, async () => {
           assertCurrent();
-          const current = await registry.readRepository(repositoryId);
+          const current = await accessRepositoryStorage("prepare", () =>
+            registry.readRepository(repositoryId),
+          );
           if (current?.repositoryPath !== expected.repositoryPath)
             throw new SessionManagementError(
               "SESSION_REPOSITORY_CHANGED",
@@ -315,7 +329,7 @@ export class SessionOperatingPolicyService {
           if (current.repositoryPath === live.repositoryPath) return current;
           let result;
           try {
-            result = await writeRepository(() =>
+            result = await accessRepositoryStorage("write", () =>
               registry.moveRepository(current, live.repositoryPath),
             );
           } catch (error) {
@@ -358,18 +372,22 @@ export class SessionOperatingPolicyService {
     actorWorkspace: string,
     assertCurrent: () => void,
   ): Promise<SessionOperationResult> {
-    const store = this.deps.getStore();
     assertCurrent();
     switch (operation) {
       case "get_selection_policy":
-        return { ok: true, policy: await store.getSelectionPolicy() };
+        return {
+          ok: true,
+          policy: await this.deps.getStore().getSelectionPolicy(),
+        };
       case "set_selection_policy":
         return {
           ok: true,
-          policy: await store.setSelectionPolicy(
-            (body as SessionOperatingPolicyRequest<"set_selection_policy">)
-              .policy,
-          ),
+          policy: await this.deps
+            .getStore()
+            .setSelectionPolicy(
+              (body as SessionOperatingPolicyRequest<"set_selection_policy">)
+                .policy,
+            ),
         };
       case "get_provider_quota": {
         const request =
@@ -392,9 +410,11 @@ export class SessionOperatingPolicyService {
           body as SessionOperatingPolicyRequest<"set_worktree_root">;
         return {
           ok: true,
-          rootPath: await store.setWorktreeRoot(
-            request.rootPath === null ? null : absolutePath(request.rootPath),
-          ),
+          rootPath: await this.deps
+            .getStore()
+            .setWorktreeRoot(
+              request.rootPath === null ? null : absolutePath(request.rootPath),
+            ),
         };
       }
       case "get_worktree_policy":
@@ -405,13 +425,18 @@ export class SessionOperatingPolicyService {
           request,
           actorWorkspace,
           assertCurrent,
+          operation === "set_worktree_repository",
           async (registry, target) => {
             if (operation === "set_worktree_repository") {
               const rule =
                 request.rule === null ? null : normalizeRule(request.rule);
+              const store = await accessRepositoryStorage("prepare", () =>
+                this.deps.getStore(),
+              );
+              assertCurrent();
               return {
                 ok: true,
-                ...(await writeRepository(() =>
+                ...(await accessRepositoryStorage("write", () =>
                   store.setWorktreeRepository(target, rule),
                 )),
               };
@@ -421,7 +446,7 @@ export class SessionOperatingPolicyService {
                 ? target.repositoryId
                 : ((await registry.findRepository(target.repositoryPath))
                     ?.repositoryId ?? null);
-            const policy = await store.getWorktreePolicy();
+            const policy = await this.deps.getStore().getWorktreePolicy();
             assertCurrent();
             return {
               ok: true,
@@ -435,14 +460,16 @@ export class SessionOperatingPolicyService {
       case "repository_register": {
         const request =
           body as SessionOperatingPolicyRequest<"repository_register">;
-        const registry = this.deps.getRepositoryStore();
+        const registry = await accessRepositoryStorage("prepare", () =>
+          this.deps.getRepositoryStore(),
+        );
         return this.withWorkspace(
           request.workspacePath ?? actorWorkspace,
           "SESSION_REPOSITORY_UNAVAILABLE",
           assertCurrent,
           async ({ repositoryPath }) => ({
             ok: true,
-            ...(await writeRepository(() =>
+            ...(await accessRepositoryStorage("write", () =>
               registry.registerRepository(repositoryPath),
             )),
           }),
@@ -484,7 +511,7 @@ export class SessionOperatingPolicyService {
             const id =
               (await registry.findRepository(repository.repositoryPath))
                 ?.repositoryId ?? null;
-            const policy = await store.getWorktreePolicy();
+            const policy = await this.deps.getStore().getWorktreePolicy();
             const rule = id ? (policy.repositories[id] ?? null) : null;
             // @{-1} などの省略記法は拒否する。呼び出し元が指定するのはブランチ名そのもの。
             if (request.branch.startsWith("-") || request.branch.includes("@{"))

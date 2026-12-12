@@ -255,15 +255,18 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   dom.window.alert = (message) => alerts.push(String(message));
   let finishMerge: (() => void) | undefined;
   let approvalFailure = "PR_APPROVAL_CANCELED";
+  const approvals: LocalPrInput<"approve">[] = [];
   /** 両ウィンドウの PR 操作に決定的な応答を返し、読取障害とマージ・ログの応答待ちを制御する。 */
   const execute = async (operation: string, input: unknown) => {
-    if (operation === "approve")
+    if (operation === "approve") {
+      approvals.push(localPrGuiInput.approve.parse(input));
       return {
         ok: false,
         code: approvalFailure,
         message: approvalFailure,
         effect: "none",
       };
+    }
     if (operation === "open_comment_editor") {
       editors.push(localPrGuiInput.open_comment_editor.parse(input));
       return { ok: true, data: {} };
@@ -767,6 +770,13 @@ test("local PR labels, dates, and independent window refreshes retain their boun
 
     assert.equal(button("Approve").disabled, false);
     await act(async () => button("Approve").click());
+    assert.deepEqual(approvals.at(-1), {
+      prId: detail.id,
+      version: 1,
+      headCommit: sha,
+      targetCommit: sha,
+      expectedRepositoryPath: detail.repositoryPath,
+    });
     assert.equal(reads, 7);
     assert.equal(button("Approve").disabled, false);
     assert.doesNotMatch(first.textContent ?? "", /PR_APPROVAL_CANCELED/);

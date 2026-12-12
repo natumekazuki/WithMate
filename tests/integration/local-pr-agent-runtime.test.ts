@@ -35,7 +35,10 @@ import {
   type LocalPrChangeEvent,
 } from "../../src-electron/local-pr/local-pr-service.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
-import { StorageWorkerUnknownOutcomeError } from "../../src-electron/storage/storage-worker-client.js";
+import {
+  StorageWorkerGenerationError,
+  StorageWorkerUnknownOutcomeError,
+} from "../../src-electron/storage/storage-worker-client.js";
 import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
 
 const bundledCli = fileURLToPath(
@@ -629,18 +632,33 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     });
     let loseMoveResponse = false;
     let relocationNotifications = 0;
+    let failStore: "settings" | "registry" | undefined;
+    let readsBeforeFailure = 0;
     operatingPolicy = new SessionOperatingPolicyService({
       repositoryOperations,
       /** PRと同じ一時DBに保存された方針を返す。 */
-      getStore: () => worker!.stores.settings,
+      getStore: () => {
+        if (failStore === "settings") throw new Error("Settings unavailable");
+        return worker!.stores.settings;
+      },
       /** 実際に保存できた後でも、応答がなければ未知として照会から回復する。 */
       getRepositoryStore: () => {
+        if (failStore === "registry")
+          throw new Error("Repository registry unavailable");
         const store = worker!.stores.repository;
-        if (!loseMoveResponse) return store;
+        if (!loseMoveResponse && readsBeforeFailure === 0) return store;
         return new Proxy(store, {
-          /** 元の Worker の書込みを通し、送信後の応答だけを失わせる。 */
+          /** 読取だけの失敗、または元の Worker が書き込んだ後の応答喪失を再現する。 */
           get(target, property, receiver) {
-            if (property !== "moveRepository")
+            if (property === "readRepository" && readsBeforeFailure > 0)
+              return async (id: string) => {
+                if (--readsBeforeFailure === 0)
+                  throw new StorageWorkerGenerationError(
+                    "Repository read failed",
+                  );
+                return store.readRepository(id);
+              };
+            if (property !== "moveRepository" || !loseMoveResponse)
               return Reflect.get(target, property, receiver);
             return async (...args: Parameters<typeof store.moveRepository>) => {
               assert.equal(
@@ -956,6 +974,49 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       ).structuredContent as Record<string, unknown> | undefined;
     const otherClone = join(directory, "repo-a-clone");
     await gitA("clone", "--no-hardlinks", repoA, otherClone);
+    const rule = {
+      categoryPath: "",
+      repositoryName: "fixture",
+      layout: "{repository}/{branch}",
+    };
+    const before = await worker.stores.repository.readRepository(repositoryId);
+    const initialPolicy = await worker.stores.settings.getWorktreePolicy();
+    const registerRequest = { workspacePath: otherClone };
+    const moveRequest = { repositoryId, workspacePath: otherClone };
+    const policyRequest = { repositoryId, rule };
+    for (const [operation, request, unavailable, reading] of [
+      ["repository_register", registerRequest, "registry", 0],
+      ["repository_move", moveRequest, "registry", 0],
+      ["repository_move", moveRequest, undefined, 1],
+      ["repository_move", moveRequest, undefined, 2],
+      ["set_worktree_repository", policyRequest, "registry", 0],
+      ["set_worktree_repository", policyRequest, "settings", 0],
+      ["set_worktree_repository", policyRequest, undefined, 1],
+    ] as const) {
+      failStore = unavailable;
+      readsBeforeFailure = reading;
+      const command = await cli(operation.replaceAll("_", "-"), request);
+      assert.equal(command.exit, 1);
+      assert.equal(command.value.code, "SESSION_REPOSITORY_STORAGE_FAILED");
+      assert.equal(command.value.effect, "none");
+      readsBeforeFailure = reading;
+      assert.deepEqual(await repositoryTool(operation, request), command.value);
+      assert.equal(readsBeforeFailure, 0);
+      assert.equal(
+        await worker.stores.repository.findRepository(join(otherClone, ".git")),
+        null,
+      );
+      assert.deepEqual(
+        await worker.stores.repository.readRepository(repositoryId),
+        before,
+      );
+      assert.deepEqual(
+        await worker.stores.settings.getWorktreePolicy(),
+        initialPolicy,
+      );
+      assert.equal(relocationNotifications, 0);
+    }
+    failStore = undefined;
     const deniedRegistration = await cli(
       "repository-register",
       { workspacePath: otherClone },
@@ -965,6 +1026,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     );
     assert.equal(deniedRegistration.value.code, "SESSION_BINDING_INVALID");
     assert.equal(deniedRegistration.value.effect, "none");
+    // 登録・移動には方針の設定ストアが不要。
+    failStore = "settings";
     const cloneRegistered = await repositoryTool("repository_register", {
       workspacePath: otherClone,
     });
@@ -982,6 +1045,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         repositoryPath: firstPr.value.data.repositoryPath,
       },
     );
+    failStore = undefined;
     const page = (await cli("repository-list", { limit: 1 })).value;
     assert.equal(page.nextOffset, 1);
     assert.deepEqual(
@@ -993,6 +1057,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         .value.items[0].repositoryId,
       page.items[0].repositoryId,
     );
+    failStore = "settings";
     const conflictInput = { repositoryId, workspacePath: otherClone };
     const conflictMove = (await cli("repository-move", conflictInput)).value;
     assert.equal(conflictMove.code, "SESSION_REPOSITORY_LOCATION_IN_USE");
@@ -1002,11 +1067,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       conflictMove,
     );
     assert.equal(relocationNotifications, 0);
-    const rule = {
-      categoryPath: "",
-      repositoryName: "fixture",
-      layout: "{repository}/{branch}",
-    };
+    failStore = undefined;
     const rootPath = join(directory, "planned-worktrees");
     assert.equal((await cli("set-worktree-root", { rootPath })).value.ok, true);
     assert.deepEqual(

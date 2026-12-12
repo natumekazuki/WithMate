@@ -2446,7 +2446,10 @@ function ReviewControls({
           onAction={() =>
             isApproved
               ? run("pr_merge", { prId: pr.id, version: submission.version })
-              : run("approve", approvalTarget)
+              : run("approve", {
+                  ...approvalTarget,
+                  expectedRepositoryPath: pr.repositoryPath,
+                })
           }
           key={isApproved ? "merge" : "approve"}
         >
