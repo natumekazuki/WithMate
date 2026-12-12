@@ -12,6 +12,7 @@ export type LocalPrOverviewItem = Pick<
 /** 同一 Git リポジトリ内の件数と、その内訳を開くための項目。 */
 export type LocalPrOverviewGroup = {
   repositoryId: string;
+  repositoryPath: string;
   label: string;
   counts: Record<LocalPrOverviewItem["state"], number>;
   items: LocalPrOverviewItem[];

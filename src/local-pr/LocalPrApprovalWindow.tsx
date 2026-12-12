@@ -88,7 +88,7 @@ export function LocalPrApprovalWindow({
           {review ? (
             <dl className="local-pr-approval-details">
               <dt>Repository</dt>
-              <dd>{repositoryParts(review.repositoryId).name}</dd>
+              <dd>{repositoryParts(review.repositoryPath).name}</dd>
               <dt>Version</dt>
               <dd>v{review.version}</dd>
               <dt>From</dt>

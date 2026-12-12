@@ -445,6 +445,8 @@ test("全 5 Provider の本番入口から成功実測だけを隔離 SQLite へ
   const operatingPolicyService = new SessionOperatingPolicyService({
     /** テスト用の実ストレージ Worker 設定ストアを返す。 */
     getStore: () => worker.stores.settings,
+    /** 配置方針と同じ Worker を参照する。 */
+    getRepositoryStore: () => worker.stores.repository,
     /** 本番と同じ観測サービス経由で公開キャッシュを返す。 */
     getQuota: (provider) => facade.getProviderQuotaTelemetry(provider),
   });

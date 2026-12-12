@@ -352,11 +352,11 @@ import { assertOwningSessionWindowSender } from "./ipc/shared.js";
 import { registerCoordinationHandlers } from "./ipc/coordination.js";
 import { CoordinationApplicationService } from "./coordination/coordination-application-service.js";
 import { LocalPrApplication } from "./local-pr/local-pr-application.js";
+import { LocalPrService } from "./local-pr/local-pr-service.js";
 import {
-  LocalPrService,
-  resolveLocalPrRepository,
-  type LocalPrRepository,
-} from "./local-pr/local-pr-service.js";
+  resolveGitRepository,
+  type GitRepository,
+} from "./repository/git-repository.js";
 import { LocalPrWindowService } from "./local-pr/local-pr-window.js";
 import { LOCAL_PR_APPROVAL_WINDOW_ARG } from "../src-shared/local-pr/local-pr-ipc.js";
 import { LocalPrOverviewService } from "./local-pr/local-pr-overview-service.js";
@@ -1314,6 +1314,9 @@ const localPrCore = new LocalPrService({
   /** 受付停止中でも、受理済みの実行は同じストア世代に結果を保存できる。 */
   getActiveOwner: () => mainStoreContext.activePersistentStoreOwner,
   getStore: getLocalPrStore,
+  /** Local PR と同じストレージ世代にある台帳を参照する。 */
+  getRepositoryStore: () =>
+    mainStoreContext.storageWorker?.stores.repository ?? null,
   /** 保存された投稿者だけを参照し、宛先やWorkspaceから名前を推定しない。 */
   readCommentAuthorTitle: readLocalPrCommentAuthorTitle,
   /** 実行元の会話を所有する Window だけに読み直しを知らせる。 */
@@ -1324,12 +1327,12 @@ const localPrCore = new LocalPrService({
       window.webContents.send(SESSION_LOCAL_PR_CHANGED, actor.sessionId);
   },
   /** 共通の保存確定イベントを PR Window・通知・Home のそれぞれへ渡す。 */
-  onChanged: (repositoryId, event, prId) => {
+  onChanged: (repositoryPath, event, prId) => {
     homeLocalPrOverview.invalidate();
     localPrWindowService.notify(
       event.kind === "state" && event.pr.state === "merged" ? undefined : prId,
     );
-    void localPrDesktopNotifications.notify(repositoryId, event);
+    void localPrDesktopNotifications.notify(repositoryPath, event);
     // コメントなどで並びは変わり得るが、Home の件数と版は変わらない。
     if (event.kind !== "updated") invalidateHomeLocalPr();
   },
@@ -1348,7 +1351,7 @@ async function readLocalPrCommentAuthorTitle(
   return (await readLocalPrSessionParticipant(target))?.title ?? null;
 }
 
-const localPrApplication = new LocalPrApplication<LocalPrRepository>({
+const localPrApplication = new LocalPrApplication<GitRepository>({
   readParticipant: readLocalPrSessionParticipant,
   /** 解決済みリポジトリと操作主体を Local PR の保存処理に渡す。 */
   core: (
@@ -1508,7 +1511,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         !("repositoryPath" in input && input.repositoryPath);
       const repository =
         needsDefault && workspacePath
-          ? await resolveLocalPrRepository(workspacePath).catch(() => null)
+          ? await resolveGitRepository(workspacePath).catch(() => null)
           : null;
       return localPrApplication.execute(
         repository,
@@ -1682,6 +1685,12 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
       new SessionOperatingPolicyService({
         /** 運用ポリシーの読み取りに現在の設定ストアを使う。 */
         getStore: () => requireAppSettingsStorage(),
+        /** 運用方針の参照は新しいリポジトリを登録しない。 */
+        getRepositoryStore: () => {
+          const worker = mainStoreContext.storageWorker;
+          if (!worker) throw new Error("Repository storage is unavailable.");
+          return worker.stores.repository;
+        },
         getQuota: getProviderQuotaTelemetry,
       }).execute(operation, request, actor.workspacePath, assertCurrent),
     /** 主体と実行の識別情報を保って通常子を作り、業務上の作成拒否を管理 API のエラーへ変換する。 */

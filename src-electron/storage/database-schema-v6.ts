@@ -2,6 +2,7 @@ import { basename, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { openAppDatabaseReadOnly } from "./sqlite-connection.js";
 import { migrateLegacySessionTurnsV6 } from "./migrations/migrate-session-turn-storage-v6.js";
+import { migrateRepositoryIdentities } from "./migrations/migrate-repository-identities.js";
 import {
   removeRetiredMemoryAffectDatabaseData,
   RETIRED_MEMORY_AFFECT_TABLES,
@@ -1216,6 +1217,7 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
   if (tableColumnNames(db, "session_turns_v6").has("summary")) {
     db.exec("ALTER TABLE session_turns_v6 DROP COLUMN summary");
   }
+  migrateRepositoryIdentities(db);
 }
 
 /** V6の作成・更新・廃止テーブル整理を同じセーブポイントで実施し、失敗時は更新を巻き戻す。 */

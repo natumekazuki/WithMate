@@ -303,12 +303,19 @@ export default function LocalPrWindowApp({
         item.title.toLowerCase().includes(query) ||
         item.id.toLowerCase().includes(query)),
   );
-  const repositories = [
-    ...new Set(list.data?.entries.map((item) => item.repositoryId) ?? []),
-  ];
-  const partsByRepository = repositories.map(repositoryParts);
+  const repositories = new Map(
+    list.data?.entries.map(({ repositoryId, repositoryPath }) => [
+      repositoryId,
+      repositoryPath,
+    ]),
+  );
+  const partsByRepository = [...repositories].map(([id, path]) => ({
+    ...repositoryParts(path),
+    id,
+    path,
+  }));
   const repositoryLabels = new Map(
-    partsByRepository.map(({ id, parts, name }) => {
+    partsByRepository.map(({ id, parts, name, path }) => {
       const sameName = partsByRepository.filter(
         (item) =>
           item.id !== id && item.name.toLowerCase() === name.toLowerCase(),
@@ -323,7 +330,7 @@ export default function LocalPrWindowApp({
         )
           return [id, `${name} · ${suffix}`];
       }
-      return [id, id];
+      return [id, path];
     }),
   );
   const detailLoad = useCallback(
@@ -468,7 +475,7 @@ export default function LocalPrWindowApp({
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
-        {repositories.length > 0 && (
+        {repositories.size > 0 && (
           <div className="local-pr-list-toolbar local-pr-list-filters">
             <select
               aria-label="Repository"
@@ -476,11 +483,11 @@ export default function LocalPrWindowApp({
               onChange={(event) => setRepositoryFilter(event.target.value)}
             >
               <option value="">All Repositories</option>
-              {repositories.map((repositoryId) => (
+              {[...repositories].map(([repositoryId, repositoryPath]) => (
                 <option
                   key={repositoryId}
                   value={repositoryId}
-                  title={repositoryId}
+                  title={repositoryPath}
                 >
                   {repositoryLabels.get(repositoryId)}
                 </option>
@@ -509,7 +516,7 @@ export default function LocalPrWindowApp({
               onClick={() => selectPr(item.id)}
             >
               <strong>{item.title}</strong>
-              <small className="local-pr-list-repo" title={item.repositoryId}>
+              <small className="local-pr-list-repo" title={item.repositoryPath}>
                 {repositoryLabels.get(item.repositoryId)}
               </small>
               <span>
@@ -623,9 +630,9 @@ export default function LocalPrWindowApp({
                       <span className="local-pr-status" data-state={pr.state}>
                         {prStateLabels[pr.state]}
                       </span>
-                      <code className="local-pr-repo" title={pr.repositoryId}>
+                      <code className="local-pr-repo" title={pr.repositoryPath}>
                         {repositoryLabels.get(pr.repositoryId) ??
-                          pr.repositoryId}
+                          repositoryParts(pr.repositoryPath).name}
                       </code>
                       <span
                         title={`${pr.sourceBranch ?? "Detached Head"} → ${pr.targetBranch}`}
@@ -699,7 +706,7 @@ export default function LocalPrWindowApp({
                     version={pr.latestVersion}
                     repositoryName={
                       repositoryLabels.get(pr.repositoryId) ??
-                      repositoryParts(pr.repositoryId).name
+                      repositoryParts(pr.repositoryPath).name
                     }
                     run={run}
                     busy={busy}
@@ -2339,8 +2346,8 @@ function ReviewControls({
     () =>
       !open
         ? Promise.resolve({ ok: true as const, data: null })
-        : api.execute("pr_branches", { repositoryPath: pr.repositoryId }),
-    [api, open, pr.repositoryId],
+        : api.execute("pr_branches", { prId: pr.id }),
+    [api, open, pr.id],
   );
   const branches = useRead(
     `review-branches:${pr.latestVersion}:${pr.currentTargetCommit}`,

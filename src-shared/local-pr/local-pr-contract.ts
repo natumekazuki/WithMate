@@ -105,6 +105,7 @@ export const localPrCommentSchema = z.strictObject({
 const prSummary = z.strictObject({
   id,
   repositoryId: path,
+  repositoryPath: path,
   targetBranch: branch,
   sourceBranch: branch.nullable(),
   title: z.string(),
@@ -276,7 +277,8 @@ export const localPrAgentData = {
     hasMore: z.boolean(),
   }),
   pr_branches: z.strictObject({
-    repositoryId: path,
+    repositoryId: path.nullable(),
+    repositoryPath: path,
     branches: z.array(
       z.strictObject({ ref: branch, commit: localPrCommitSchema }),
     ),
@@ -310,6 +312,7 @@ export const localPrAgentData = {
 /** 信頼済みのメインフレーム IPC 専用。これらの操作を Agent ツールに展開しない。 */
 export const localPrGuiInput = {
   ...localPrAgentInput,
+  pr_branches: z.union([localPrAgentInput.pr_branches, z.strictObject(prId)]),
   pr_ci_status: localPrAgentInput.pr_ci_status.extend({ runId: id.optional() }),
   pr_ci_log: localPrAgentInput.pr_ci_log.extend({
     beforeOffset: z.number().int().nonnegative().nullable().optional(),

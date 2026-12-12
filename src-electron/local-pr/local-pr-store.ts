@@ -13,16 +13,24 @@ import type {
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
+import {
+  findRepository,
+  registerRepository,
+  type RegisteredRepository,
+} from "../repository/repository-storage.js";
 
 /** 現在の Git ref に依存しない保存項目。 */
 export type LocalPrSummary = Omit<
   LocalPrDetail,
-  "versions" | "comments" | "approval" | "currentTargetCommit" | "repositoryId"
+  | "versions"
+  | "comments"
+  | "approval"
+  | "currentTargetCommit"
+  | keyof RegisteredRepository
 >;
 
 /** SQLite の比較・交換に使う読み取りスナップショット。公開の呼び出し元には開示しない。 */
-export type LocalPrRecord = {
-  repositoryId: string;
+export type LocalPrRecord = RegisteredRepository & {
   revision: number;
   notifyOnCiCompletion: boolean;
   summary: LocalPrSummary;
@@ -55,21 +63,21 @@ export type LocalPrStore = {
     repositoryId: string | undefined,
     offset: number,
     limit: number,
-  ): Promise<Array<LocalPrSummary & { repositoryId: string }>>;
+  ): Promise<Array<LocalPrSummary & RegisteredRepository>>;
   /** 同じリポジトリの PR を一貫した状態で読み、要求元に必要な場合だけ下書きを含める。 */
   readLocalPr(
     repositoryId: string | undefined,
     prId: string,
     includeDrafts: boolean,
   ): Promise<LocalPrRecord | null>;
-  /** レビューの概要と比較端点を固定した初版を同時に保存する。 */
+  /** 比較端点を固定した初版と、未登録の場合の固定 ID を同時に保存する。 */
   createLocalPr(
-    repositoryId: string,
+    repository: { repositoryPath: string; repositoryId?: string },
     summary: LocalPrSummary,
     version: LocalPrVersion,
     chatSource?: LocalPrChatSource,
     notifyOnCiCompletion?: boolean,
-  ): Promise<void>;
+  ): Promise<RegisteredRepository>;
   /** 期待リビジョンと一致した PR にだけ変更を適用する。不一致は false を返す。 */
   saveLocalPr(
     repositoryId: string,
@@ -104,8 +112,7 @@ export type LocalPrStore = {
 /** SQLite で別名を付けて取得する、概要・提出版・コメントなどの JSON 列。 */
 type JsonRow = { value: string };
 /** PR の比較・交換に使う版番号と、保存済みの概要・承認の JSON 列。 */
-type PrRow = {
-  repositoryId: string;
+type PrRow = RegisteredRepository & {
   revision: number;
   summary_json: string;
   approval_json: string | null;
@@ -203,22 +210,25 @@ export class LocalPrStorage {
     repositoryId: string | undefined,
     offset: number,
     limit: number,
-  ): Array<LocalPrSummary & { repositoryId: string }> {
+  ): Array<LocalPrSummary & RegisteredRepository> {
     assertRuntimeTurnAdmission();
     const rows = this.db
       .prepare(
         `
-        SELECT repository_id AS repositoryId, json_remove(summary_json, '$.notifyOnCiCompletion') AS value FROM local_prs_v7
+        SELECT repository_id AS repositoryId, r.common_directory AS repositoryPath,
+          json_remove(summary_json, '$.notifyOnCiCompletion') AS value
+        FROM local_prs_v7 p JOIN repositories r ON r.id=p.repository_id
         WHERE (? IS NULL OR repository_id=?)
-        ORDER BY updated_at DESC, id, repository_id LIMIT ? OFFSET ?
+        ORDER BY updated_at DESC, p.id, repository_id LIMIT ? OFFSET ?
     `,
       )
       .all(repositoryId ?? null, repositoryId ?? null, limit, offset) as Array<
-      JsonRow & { repositoryId: string }
+      JsonRow & RegisteredRepository
     >;
     return rows.map((row) => ({
       ...(JSON.parse(row.value) as LocalPrSummary),
       repositoryId: row.repositoryId,
+      repositoryPath: row.repositoryPath,
     }));
   }
 
@@ -232,8 +242,9 @@ export class LocalPrStorage {
       const rows = this.db
         .prepare(
           `
-        SELECT repository_id AS repositoryId, revision, summary_json, approval_json
-        FROM local_prs_v7 WHERE id=? AND (? IS NULL OR repository_id=?) LIMIT 2
+        SELECT repository_id AS repositoryId, r.common_directory AS repositoryPath, revision, summary_json, approval_json
+        FROM local_prs_v7 p JOIN repositories r ON r.id=p.repository_id
+        WHERE p.id=? AND (? IS NULL OR repository_id=?) LIMIT 2
       `,
         )
         .all(prId, repositoryId ?? null, repositoryId ?? null) as PrRow[];
@@ -261,6 +272,7 @@ export class LocalPrStorage {
         .all(row.repositoryId, prId, Number(includeDrafts)) as JsonRow[];
       return {
         repositoryId: row.repositoryId,
+        repositoryPath: row.repositoryPath,
         revision: row.revision,
         summary,
         notifyOnCiCompletion: notifyOnCiCompletion === true,
@@ -278,15 +290,24 @@ export class LocalPrStorage {
     });
   }
 
-  /** PR と、コミットを固定した初版をまとめて挿入する。 */
+  /** PR の受付が失敗しても、新しいリポジトリ登録だけを残さない。 */
   createLocalPr(
-    repositoryId: string,
+    repository: { repositoryPath: string; repositoryId?: string },
     summary: LocalPrSummary,
     version: LocalPrVersion,
     chatSource?: LocalPrChatSource,
     notifyOnCiCompletion = false,
-  ): void {
-    this.transaction(() => {
+  ): RegisteredRepository {
+    return this.transaction(() => {
+      const { repositoryId, repositoryPath } = repository;
+      const registered = repositoryId
+        ? findRepository(this.db, repositoryPath)
+        : registerRepository(this.db, repositoryPath);
+      if (
+        !registered ||
+        (repositoryId && registered.repositoryId !== repositoryId)
+      )
+        throw new Error("The repository registration changed.");
       this.db
         .prepare(
           `
@@ -294,13 +315,15 @@ export class LocalPrStorage {
       `,
         )
         .run(
-          repositoryId,
+          registered.repositoryId,
           summary.id,
           summary.updatedAt,
           JSON.stringify({ ...summary, notifyOnCiCompletion }),
         );
-      this.insertVersion(repositoryId, summary.id, version);
-      if (chatSource) this.insertChatLink(repositoryId, summary, chatSource);
+      this.insertVersion(registered.repositoryId, summary.id, version);
+      if (chatSource)
+        this.insertChatLink(registered.repositoryId, summary, chatSource);
+      return registered;
     });
   }
 

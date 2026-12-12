@@ -5842,7 +5842,7 @@ var selectionResult = object({
 }).strict();
 var repositoryResult = object({
 	ok: literal(true),
-	repositoryId: path$2,
+	repositoryId: path$2.nullable(),
 	rootPath: path$2.nullable(),
 	rule: worktreeRepositoryRuleSchema.nullable()
 }).strict();
@@ -5891,7 +5891,7 @@ var sessionOperatingPolicySuccessSchemas = {
 	set_worktree_repository: repositoryResult,
 	resolve_worktree: object({
 		ok: literal(true),
-		repositoryId: path$2,
+		repositoryId: path$2.nullable(),
 		branch: string(),
 		status: _enum([
 			"existing",
@@ -14996,6 +14996,7 @@ var localPrCommentSchema = strictObject({
 var prSummary = strictObject({
 	id: id$2,
 	repositoryId: path$1,
+	repositoryPath: path$1,
 	targetBranch: branch,
 	sourceBranch: branch.nullable(),
 	title: string(),
@@ -15147,7 +15148,8 @@ var localPrAgentData = {
 		hasMore: boolean()
 	}),
 	pr_branches: strictObject({
-		repositoryId: path$1,
+		repositoryId: path$1.nullable(),
+		repositoryPath: path$1,
 		branches: array(strictObject({
 			ref: branch,
 			commit: localPrCommitSchema
@@ -15178,7 +15180,7 @@ var localPrAgentData = {
 		hasMore: boolean()
 	})
 };
-({ ...localPrAgentInput }), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrAgentInput.pr_ci_log.extend({ beforeOffset: number().int().nonnegative().nullable().optional() }), strictObject({
+({ ...localPrAgentInput }), union([localPrAgentInput.pr_branches, strictObject(prId)]), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrAgentInput.pr_ci_log.extend({ beforeOffset: number().int().nonnegative().nullable().optional() }), strictObject({
 	...prId,
 	allowed: boolean()
 }), commentInput.extend({ commentId: id$2.optional() }), strictObject({
@@ -15242,8 +15244,8 @@ var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Loca
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_list: "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result.",
-	pr_branches: "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree, when Git is available there.",
-	pr_get: "Read a PR by ID, including its repositoryId, submitted versions, published comments and recorded GUI approval.",
+	pr_branches: "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree. The repositoryId is null when the repository has not been registered; this read does not register it.",
+	pr_get: "Read a PR by ID, including its fixed repositoryId, current repositoryPath, submitted versions, published comments and recorded GUI approval.",
 	pr_create: "Create a local PR from an exact committed head against a local target branch. Write description as a summary and evidence of the full diff from the target merge base to the submitted head. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
 	pr_submit: "Submit a new version of an open PR from an exact committed head at its expectedVersion. Review the new version via pr_diff mode:\"full\"; merging it requires a new GUI approval. Set description to replace the PR description with a summary and evidence of the full diff from the target merge base to the latest submitted head—use pr_comment for per-version deltas or review-response notes instead—or omit it to keep the existing description.",
 	pr_update_description: "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval. Keep it as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment for per-version deltas or review-response notes instead.",

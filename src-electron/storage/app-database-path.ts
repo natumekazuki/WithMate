@@ -44,7 +44,7 @@ function v3BlobRootPath(userDataPath: string): string {
   return path.join(userDataPath, "blobs", "v3");
 }
 
-/** 既存 V6 のスキーマを補修する。監査や廃止対象テーブルを持つ DB では失敗を伝え、旧世代からの置換に進ませない。 */
+/** 既存 V6 のスキーマを補修する。V6 でしか保持されていないデータの移行失敗は置換に進ませない。 */
 function tryEnsureExistingV6DatabaseSchema(dbPath: string): void {
   if (readV6DatabaseUserVersion(dbPath) !== 6) {
     return;
@@ -60,12 +60,13 @@ function tryEnsureExistingV6DatabaseSchema(dbPath: string): void {
   );
   const mustPreserveExisting =
     tables.has("audit_events_v6") ||
+    tables.has("local_prs_v7") ||
     RETIRED_MEMORY_AFFECT_TABLES.some((name) => tables.has(name)) ||
     RETIRED_SESSION_GRAPH_TABLES.some((name) => tables.has(name));
   try {
     ensureV6Schema(db);
   } catch (error) {
-    // 廃止処理の失敗を、V4 からの置き換え成功にすり替えてはならない。
+    // 移行に失敗した V6 の保存データは、V4 から復元できない。
     if (mustPreserveExisting) throw error;
     // 廃止処理とは無関係な無効な DB では、従来のフォールバックを維持する。
   } finally {

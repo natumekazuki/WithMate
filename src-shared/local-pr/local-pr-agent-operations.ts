@@ -44,9 +44,9 @@ export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_list:
     "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result.",
   pr_branches:
-    "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree, when Git is available there.",
+    "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree. The repositoryId is null when the repository has not been registered; this read does not register it.",
   pr_get:
-    "Read a PR by ID, including its repositoryId, submitted versions, published comments and recorded GUI approval.",
+    "Read a PR by ID, including its fixed repositoryId, current repositoryPath, submitted versions, published comments and recorded GUI approval.",
   pr_create:
     "Create a local PR from an exact committed head against a local target branch. Write description as a summary and evidence of the full diff from the target merge base to the submitted head. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
   pr_submit:

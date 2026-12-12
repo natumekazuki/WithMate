@@ -137,7 +137,7 @@ const selectionResult = z
 const repositoryResult = z
   .object({
     ok: z.literal(true),
-    repositoryId: path,
+    repositoryId: path.nullable(),
     rootPath: path.nullable(),
     rule: worktreeRepositoryRuleSchema.nullable(),
   })
@@ -195,7 +195,7 @@ export const sessionOperatingPolicySuccessSchemas = {
   resolve_worktree: z
     .object({
       ok: z.literal(true),
-      repositoryId: path,
+      repositoryId: path.nullable(),
       branch: z.string(),
       status: z.enum(["existing", "planned", "unconfigured"]),
       source: z.enum(["git", "policy", "override"]).nullable(),

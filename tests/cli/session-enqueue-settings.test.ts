@@ -367,6 +367,8 @@ async function fixture(provider = "codex", childProvider = provider) {
   const operatingPolicy = new SessionOperatingPolicyService({
     /** 選択方針に実際の設定ストアを使う。 */
     getStore: () => bundle.stores.settings,
+    /** 再起動後は同じDBを開いた Worker の台帳を使う。 */
+    getRepositoryStore: () => bundle.stores.repository,
     /** 外部の利用枠測定に依存せず選択方針を検証する。 */
     getQuota: () => null,
   });

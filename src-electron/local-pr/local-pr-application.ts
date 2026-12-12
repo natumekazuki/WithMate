@@ -38,7 +38,7 @@ type ApplicationDependencies<Repository> = {
 };
 
 /** 許可済みの PR 操作と履歴の画面遷移を振り分ける。 */
-export class LocalPrApplication<Repository extends { repositoryId: string }> {
+export class LocalPrApplication<Repository> {
   /** PR の操作と、過去コメントからの画面遷移を扱う。 */
   constructor(private readonly deps: ApplicationDependencies<Repository>) {}
 
@@ -61,7 +61,8 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
         "PR_FORBIDDEN",
         "This operation is not available to the caller.",
       );
-    const parsed = localPrGuiInput[operation].safeParse(input);
+    const parsed =
+      operations[operation as keyof typeof operations].safeParse(input);
     if (!parsed.success)
       return failure(
         "PR_INVALID_REQUEST",

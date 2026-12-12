@@ -3,11 +3,11 @@ import type { LocalPrOverviewGroup } from "../../src-shared/local-pr/local-pr-ov
 import type { LocalPrStore } from "./local-pr-store.js";
 
 /** 保存された正規の Git 共通ディレクトリから、短いリポジトリ名を取り出す。 */
-export function localPrRepositoryLabel(repositoryId: string): string {
-  const leaf = path.basename(repositoryId);
+export function localPrRepositoryLabel(repositoryPath: string): string {
+  const leaf = path.basename(repositoryPath);
   return leaf.toLowerCase() === ".git"
-    ? path.basename(path.dirname(repositoryId)) || repositoryId
-    : leaf || repositoryId;
+    ? path.basename(path.dirname(repositoryPath)) || repositoryPath
+    : leaf || repositoryPath;
 }
 
 /** 現在のストレージ世代を読める場合だけ参照を返す依存先。 */
@@ -57,13 +57,14 @@ export class LocalPrOverviewService {
     // コメントなどで更新日時が変わっても、Home の項目の位置は作成順で保つ。
     rows.sort(
       (a, b) =>
-        a.repositoryId.localeCompare(b.repositoryId) ||
+        a.repositoryPath.localeCompare(b.repositoryPath) ||
         b.createdAt.localeCompare(a.createdAt) ||
         a.id.localeCompare(b.id),
     );
     // 同じ Git 共通ディレクトリを使う worktree や Session を列挙しないため、一行を一度だけ数える。
     for (const {
       repositoryId,
+      repositoryPath,
       id,
       title,
       state,
@@ -74,7 +75,8 @@ export class LocalPrOverviewService {
       if (!group) {
         group = {
           repositoryId,
-          label: localPrRepositoryLabel(repositoryId),
+          repositoryPath,
+          label: localPrRepositoryLabel(repositoryPath),
           counts: { open: 0, merged: 0, closed: 0 },
           items: [],
         };

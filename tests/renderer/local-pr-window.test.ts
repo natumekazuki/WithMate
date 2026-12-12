@@ -65,7 +65,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const sha = "a".repeat(40);
   const detail: LocalPrDetail = {
     id: "fdbd5eb3-4f6d-411f-9bb5-a04e70ea2933",
-    repositoryId: "C:/fixture/repo/.git",
+    repositoryId: "repo-id",
+    repositoryPath: "C:/fixture/repo/.git",
     title: "Review me",
     description: "### Review notes\n\n**lowercase USER text**",
     targetBranch: "refs/heads/main",
@@ -837,7 +838,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       ...detail,
       id: "d57c676d-b91f-4104-b48b-d0e3d923e61e",
       title: "Merged in another repository",
-      repositoryId: "C:/fixture/other/.git",
+      repositoryId: "other-id",
+      repositoryPath: "C:/fixture/other/.git",
     };
     entries.push(another, {
       ...another,
@@ -1065,7 +1067,8 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
   );
   const detail: LocalPrDetail = {
     id: randomUUID(),
-    repositoryId: "C:/fixture/repo/.git",
+    repositoryId: "repo-id",
+    repositoryPath: "C:/fixture/repo/.git",
     title: "Review diff",
     description: "",
     targetBranch: "refs/heads/main",

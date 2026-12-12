@@ -1,20 +1,9 @@
 import { execFile } from "node:child_process";
-import { isAbsolute, parse } from "node:path";
 import {
   localPrCommitSchema,
   type LocalPrFailure,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { getDefaultGitExecutablePath } from "../platform/git-executable.js";
-import { physicalFs } from "../files/physical-fs.js";
-
-const { realpath } = physicalFs;
-
-/** ワークスペースの worktree と、リンクされたすべての worktree が共有する識別情報。 */
-export type LocalPrRepository = {
-  repositoryId: string;
-  root: string;
-  workspacePath: string;
-};
 
 /** 公開結果として意図的に返す拒否。永続化への影響を確認する必要があるかも示す。 */
 export class LocalPrError extends Error {
@@ -177,68 +166,6 @@ export function gitObjectId(value: string): string {
     );
   }
   return value;
-}
-
-/** 指定されたローカルの Git 作業場所を正規化し、共通 Git ディレクトリを識別子にする。 */
-export async function resolveLocalPrRepository(
-  workspacePath: string,
-  allowGitDirectory = false,
-): Promise<LocalPrRepository> {
-  if (
-    !isAbsolute(workspacePath) ||
-    (process.platform === "win32" && parse(workspacePath).root.length <= 1)
-  )
-    throw new LocalPrError(
-      "PR_REPOSITORY_UNAVAILABLE",
-      "Select an absolute local Git repository path.",
-    );
-  const workspace = await realpath(workspacePath);
-  // 明示した対象だけは worktree のない bare repo や保存済みの共通 Git ディレクトリも選べる。
-  if (allowGitDirectory) {
-    const top = await runLocalPrGit(workspace, [
-      "rev-parse",
-      "--show-toplevel",
-    ]);
-    if (top.code !== 0) {
-      const repositoryId = await resolveSavedLocalPrGitDirectory(workspace);
-      return { repositoryId, root: repositoryId, workspacePath: workspace };
-    }
-  }
-  const root = await realpath(
-    gitLine(await localPrGit(workspace, ["rev-parse", "--show-toplevel"])),
-  );
-  const repositoryId = await realpath(
-    gitLine(
-      await localPrGit(root, [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-common-dir",
-      ]),
-    ),
-  );
-  return { repositoryId, root, workspacePath: workspace };
-}
-
-/** 保存済み repo の Git オブジェクトを、作成時の worktree に依存せず読み取る。 */
-export async function resolveSavedLocalPrGitDirectory(
-  repositoryId: string,
-): Promise<string> {
-  const root = await realpath(repositoryId);
-  const current = await realpath(
-    gitLine(
-      await localPrGit(root, [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-common-dir",
-      ]),
-    ),
-  );
-  if (root !== repositoryId || current !== repositoryId)
-    throw new LocalPrError(
-      "PR_REPOSITORY_UNAVAILABLE",
-      "The saved Git repository is no longer available at its recorded location.",
-    );
-  return root;
 }
 
 /** 共通の形式検査を通過していても、ref 入力にリビジョン構文が含まれていれば拒否する。 */

@@ -27,7 +27,7 @@ import { getSessionAgentRuntimeOperations } from "../../src-shared/session/sessi
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { fixtureSessionManagementScope } from "../main/fixtures/session-management-scope.js";
 import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
-import type { LocalPrRepository } from "../../src-electron/local-pr/local-pr-git.js";
+import type { GitRepository } from "../../src-electron/repository/git-repository.js";
 import {
   LocalPrService,
   type LocalPrChangeEvent,
@@ -156,7 +156,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
   });
   const operations: string[] = [];
   let beforeEffect: (() => Promise<void>) | undefined;
-  let globalApp: LocalPrApplication<LocalPrRepository> | undefined;
+  let globalApp: LocalPrApplication<GitRepository> | undefined;
   let globalCore: LocalPrService | undefined;
   let worker: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
   const localPr: LocalPrAgentRuntimeDeps = {
@@ -579,6 +579,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       mergeWorktreeDirectory: join(directory, "merge-worktrees"),
       /** テストで初期化した SQLite のみを使う。 */
       getStore: () => worker?.stores.localPr ?? null,
+      /** PR と同じ一時 DB で固定 ID を解決する。 */
+      getRepositoryStore: () => worker?.stores.repository ?? null,
       /** テスト用 Worker を現行の保存先とする。 */
       getActiveOwner: () => worker ?? null,
       /** 作成が確定したときだけ新規イベントが出ることを確認する。 */
@@ -696,7 +698,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       {
         ...create,
         title: "Created without a Session",
-        repositoryPath: repositoryId,
+        repositoryPath: firstPr.value.data.repositoryPath,
         headCommit: headA,
       },
       () => {},

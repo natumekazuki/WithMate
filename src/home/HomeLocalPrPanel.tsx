@@ -37,14 +37,14 @@ function repositoryLabels(
       segments.pop();
       return segments;
     };
-    const parts = parents(repo.repositoryId);
+    const parts = parents(repo.repositoryPath);
     let depth = 1;
     while (
       depth < parts.length &&
       matches.some(
         (other) =>
           other.repositoryId !== repo.repositoryId &&
-          parents(other.repositoryId).slice(-depth).join("/") ===
+          parents(other.repositoryPath).slice(-depth).join("/") ===
             parts.slice(-depth).join("/"),
       )
     )
