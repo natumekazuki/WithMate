@@ -27,6 +27,7 @@ import {
   parseUnifiedDiff,
   type UnifiedDiffContentRow,
 } from "../../src-shared/file-explorer/unified-diff.js";
+import { buildDiffRows } from "../../src-shared/file-explorer/line-diff.js";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import type {
   LocalPrComment,
@@ -42,8 +43,10 @@ import type { LocalPrCiRun } from "../../src-shared/local-pr/local-pr-ci-contrac
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { ButtonContent } from "../ui/button-content.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
+import { DiffViewer } from "../ui/DiffViewer.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
 import { LocalPrIcon } from "./LocalPrIcon.js";
+import "../diff/diff.css";
 import "./local-pr.css";
 
 const LocalPrCommentBody = lazy(async () => ({
@@ -278,6 +281,8 @@ export default function LocalPrWindowApp({
     useState<DescriptionEdit | null>(null);
   const [ciPermissions, setCiPermissions] = useState<{
     prId: string;
+    version: number;
+    headCommit: string;
     trigger: HTMLElement;
   } | null>(null);
   const deferredOpen = useRef<string | null>(null);
@@ -331,6 +336,16 @@ export default function LocalPrWindowApp({
     pr?.versions.find((item) => item.version === version) ??
     pr?.versions.find((item) => item.version === pr.latestVersion) ??
     null;
+  /** 入口にかかわらず、押した時点で表示中の提出版を確認対象にする。 */
+  const openCiPermissions = (trigger: HTMLElement) => {
+    if (pr && currentVersion)
+      setCiPermissions({
+        prId: pr.id,
+        version: currentVersion.version,
+        headCommit: currentVersion.headCommit,
+        trigger,
+      });
+  };
   useEffect(
     () =>
       api.subscribeChanged((prId) => {
@@ -651,9 +666,7 @@ export default function LocalPrWindowApp({
                     run={run}
                     busy={busy || detail.loading || !!detail.error}
                     detailFailed={!!detail.error}
-                    onOpenCiPermissions={(trigger) =>
-                      setCiPermissions({ prId: pr.id, trigger })
-                    }
+                    onOpenCiPermissions={openCiPermissions}
                     onSelectVersion={(selectedVersion) => {
                       setAnchorComment(null);
                       setVersion(selectedVersion);
@@ -680,15 +693,14 @@ export default function LocalPrWindowApp({
                   reloadRevision={contentRevision}
                   run={run}
                   busy={busy}
-                  onOpenPermissions={(trigger) =>
-                    setCiPermissions({ prId: pr.id, trigger })
-                  }
+                  onOpenPermissions={openCiPermissions}
                 />
                 {ciPermissions?.prId === pr.id && (
                   <CiPermissionsDialog
                     api={api}
                     prId={pr.id}
-                    version={pr.latestVersion}
+                    version={ciPermissions.version}
+                    headCommit={ciPermissions.headCommit}
                     repositoryName={
                       repositoryLabels.get(pr.repositoryId) ??
                       repositoryName(pr.repositoryPath)
@@ -1078,9 +1090,11 @@ function PrSections({
                       </div>
                     </>
                   )}
-                  {!data.allowed && (
+                  {data.definition.state === "valid" && (
                     <div className="local-pr-ci-group">
-                      <span className="local-pr-warning">Not Allowed</span>
+                      {!data.allowed && (
+                        <span className="local-pr-warning">Not Allowed</span>
+                      )}
                       <button
                         type="button"
                         onClick={(event) =>
@@ -2645,11 +2659,12 @@ function ReviewControls({
   );
 }
 
-/** リポジトリのCI許可を読み取り、既存の許可操作で切り替える。 */
+/** 開いた時点のPR・提出版について確認し、別の定義に許可が移るのを防ぐ。 */
 function CiPermissionsDialog({
   api,
   prId,
   version,
+  headCommit,
   repositoryName,
   run,
   busy,
@@ -2659,6 +2674,7 @@ function CiPermissionsDialog({
   api: LocalPrWindowApi;
   prId: string;
   version: number;
+  headCommit: string;
   repositoryName: string;
   run: Run;
   busy: boolean;
@@ -2668,13 +2684,25 @@ function CiPermissionsDialog({
   const dialog = useRef<HTMLDialogElement>(null);
   const [revision, setRevision] = useState(0);
   const [attempted, setAttempted] = useState(false);
+  const [showDefinition, setShowDefinition] = useState(false);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
   useEffect(() => api.subscribeCiChanged(refresh), [api, refresh]);
   const load = useCallback(
-    () => api.execute("pr_ci_status", { prId, version }),
+    () => api.execute("pr_ci_permission_review", { prId, version }),
     [api, prId, version],
   );
-  const status = useRead("ci-permissions", load, revision);
+  const status = useRead(`${prId}:${version}:${headCommit}`, load, revision);
+  const targetMatches = status.data?.headCommit === headCommit;
+  const permission = targetMatches ? status.data?.permission : null;
+  const previous = permission?.previous?.source;
+  const current = targetMatches ? status.data?.definition.source : null;
+  const diffRows = useMemo(
+    () =>
+      previous !== undefined && current != null
+        ? buildDiffRows(previous, current)
+        : null,
+    [previous, current],
+  );
   useLayoutEffect(() => {
     const element = dialog.current;
     if (element && !element.open) element.showModal();
@@ -2686,38 +2714,94 @@ function CiPermissionsDialog({
       aria-labelledby="local-pr-ci-permissions-title"
       onClose={onClose}
     >
-      <h3 id="local-pr-ci-permissions-title">Repository CI Permissions</h3>
+      <h3 id="local-pr-ci-permissions-title">CI Definition Permissions</h3>
+      <div className="local-pr-ci-group local-pr-ci-permission-target">
+        <strong>{repositoryName}</strong>
+        <span>v{version}</span>
+        <code title={headCommit}>{headCommit.slice(0, 12)}</code>
+        <code>.withmate/ci.yml</code>
+      </div>
       <ReadState
         state={status}
         retry={refresh}
         loadingLabel="Loading Repository CI Permissions"
       />
-      {status.data && (
-        <label>
-          <strong>{repositoryName}</strong>
-          <span>
-            <input
-              type="checkbox"
-              checked={status.data.allowed}
-              disabled={busy || status.loading || !!status.error}
-              onChange={(event) => {
-                setAttempted(true);
-                void run("pr_ci_set_permission", {
-                  prId,
-                  allowed: event.currentTarget.checked,
-                });
-              }}
-            />
-            Allow CI with Your OS Permissions
-          </span>
-        </label>
+      {status.data && !targetMatches && (
+        <p className="local-pr-warning" role="alert">
+          Submitted Version Changed
+        </p>
       )}
+      {targetMatches && !permission && status.data && (
+        <p className="local-pr-warning" role="status">
+          {status.data.definition.error ??
+            ciBlankStates[status.data.definition.state]}
+        </p>
+      )}
+      {diffRows && (
+        <div
+          className="session-file-preview-segmented"
+          role="group"
+          aria-label="CI Definition Review"
+        >
+          <button
+            type="button"
+            aria-pressed={!showDefinition}
+            onClick={() => setShowDefinition(false)}
+          >
+            Changes
+          </button>
+          <button
+            type="button"
+            aria-pressed={showDefinition}
+            onClick={() => setShowDefinition(true)}
+          >
+            Definition
+          </button>
+        </div>
+      )}
+      {diffRows && !showDefinition ? (
+        <div className="local-pr-ci-permission-diff">
+          <DiffViewer
+            file={{
+              path: ".withmate/ci.yml",
+              kind: "edit",
+              summary: "CI Definition",
+              diffRows,
+            }}
+          />
+        </div>
+      ) : current !== null && current !== undefined ? (
+        <pre className="local-pr-ci-permission-source" tabIndex={0}>
+          {current}
+        </pre>
+      ) : null}
       {attempted && failure && (
         <p className="local-pr-warning" role="alert">
           {failure.message}
         </p>
       )}
       <div className="local-pr-actions">
+        {permission && (
+          <label className="local-pr-ci-permission-toggle">
+            <input
+              type="checkbox"
+              checked={permission.allowed}
+              disabled={busy || status.loading || !!status.error}
+              onChange={(event) => {
+                setAttempted(true);
+                void run("pr_ci_set_permission", {
+                  prId,
+                  version,
+                  headCommit,
+                  blobId: permission.blobId,
+                  previousBlobId: permission.previous?.blobId ?? null,
+                  allowed: event.currentTarget.checked,
+                });
+              }}
+            />
+            Allow CI with Your OS Permissions
+          </label>
+        )}
         <button type="button" onClick={() => dialog.current?.close()}>
           Close
         </button>

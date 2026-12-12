@@ -171,6 +171,7 @@ const operations = new Set<LocalPrCoreOperation>([
   "pr_ci_cancel",
   "pr_ci_log",
   "pr_ci_set_permission",
+  "pr_ci_permission_review",
   "approve",
   "revoke",
   "save_draft",
@@ -179,6 +180,7 @@ const operations = new Set<LocalPrCoreOperation>([
 ]);
 const guiOnly = new Set<LocalPrCoreOperation>([
   "pr_ci_set_permission",
+  "pr_ci_permission_review",
   "post_comment",
   "approve",
   "revoke",
@@ -385,6 +387,7 @@ export class LocalPrService {
         case "pr_ci_run":
         case "pr_ci_cancel":
         case "pr_ci_log":
+        case "pr_ci_permission_review":
         case "pr_ci_set_permission": {
           const saved = await store.readLocalPr(
             undefined,

@@ -56,6 +56,9 @@ export type LocalPrChatSource = {
   action: LocalPrChatAction;
 };
 
+/** 許可済み定義をGitの現在地と独立に比較するための記録。 */
+export type LocalPrCiPermission = { blobId: string; source: string };
+
 /** 既存の SQLite Worker が公開する非同期インターフェース。 */
 export type LocalPrStore = {
   /** リポジトリの PR 概要を更新日時順でページ読み取りする。版やコメントの内容は含めない。 */
@@ -87,10 +90,18 @@ export type LocalPrStore = {
   ): Promise<boolean>;
   /** 指定された会話の表示範囲に属する操作の結果だけを返す。 */
   readLocalPrChatLinks(request: LocalPrChatRead): Promise<LocalPrChatLink[]>;
-  /** リポジトリ単位のホスト実行許可を取得する。 */
-  readCiPermission(repositoryId: string): Promise<boolean>;
+  /** 指定されたGit blobの許可だけを取得する。 */
+  readCiPermission(repositoryId: string, blobId: string): Promise<boolean>;
+  /** 解除されていない許可のうち、現在もっとも新しい定義を返す。 */
+  readLatestCiPermission(
+    repositoryId: string,
+  ): Promise<LocalPrCiPermission | null>;
   /** GUI から確定した実行許可だけを保存する。 */
-  setCiPermission(repositoryId: string, allowed: boolean): Promise<void>;
+  setCiPermission(
+    repositoryId: string,
+    definition: LocalPrCiPermission,
+    allowed: boolean,
+  ): Promise<void>;
   /** 提出された版に属する実行だけを取得する。 */
   readCiRuns(
     repositoryId: string,
@@ -133,23 +144,48 @@ export class LocalPrStorage {
   }
 
   /** 記録がなければ未許可とする。 */
-  readCiPermission(repositoryId: string): boolean {
+  readCiPermission(repositoryId: string, blobId: string): boolean {
     assertRuntimeTurnAdmission();
     return !!this.db
-      .prepare("SELECT 1 FROM local_pr_ci_permissions WHERE repository_id=?")
-      .get(repositoryId);
+      .prepare(
+        "SELECT 1 FROM local_pr_ci_definition_permissions WHERE repository_id=? AND blob_id=?",
+      )
+      .get(repositoryId, blobId);
   }
 
-  /** リポジトリに対する許可を保存または解除する。 */
-  setCiPermission(repositoryId: string, allowed: boolean): void {
+  /** 保存した本文は、Gitで旧コミットが読めないときも比較に使える。 */
+  readLatestCiPermission(repositoryId: string): LocalPrCiPermission | null {
     assertRuntimeTurnAdmission();
-    this.db
-      .prepare(
-        allowed
-          ? "INSERT OR IGNORE INTO local_pr_ci_permissions(repository_id) VALUES (?)"
-          : "DELETE FROM local_pr_ci_permissions WHERE repository_id=?",
-      )
-      .run(repositoryId);
+    return (
+      (this.db
+        .prepare(
+          `SELECT blob_id AS blobId, source FROM local_pr_ci_definition_permissions
+        WHERE repository_id=? ORDER BY grant_order DESC LIMIT 1`,
+        )
+        .get(repositoryId) as LocalPrCiPermission | undefined) ?? null
+    );
+  }
+
+  /** 同じ定義への再許可では、既存の許可順を動かさない。 */
+  setCiPermission(
+    repositoryId: string,
+    { blobId, source }: LocalPrCiPermission,
+    allowed: boolean,
+  ): void {
+    assertRuntimeTurnAdmission();
+    if (allowed)
+      this.db
+        .prepare(
+          `INSERT INTO local_pr_ci_definition_permissions(repository_id, blob_id, source)
+         VALUES (?, ?, ?) ON CONFLICT(repository_id, blob_id) DO NOTHING`,
+        )
+        .run(repositoryId, blobId, source);
+    else
+      this.db
+        .prepare(
+          "DELETE FROM local_pr_ci_definition_permissions WHERE repository_id=? AND blob_id=?",
+        )
+        .run(repositoryId, blobId);
   }
 
   /** 最新の実行からページングし、実行 ID を指定した場合は同じ版からのみ探す。 */

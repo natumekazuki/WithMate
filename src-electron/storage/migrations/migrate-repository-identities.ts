@@ -82,6 +82,4 @@ export function migrateRepositoryIdentities(db: DatabaseSync): void {
       "UPDATE app_settings SET setting_value = ? WHERE setting_key = ?",
     ).run(JSON.stringify({ ...policy, repositories }), WORKTREE_POLICY_KEY);
   }
-  // パス単位のホスト実行許可は、新しいリポジトリへの許可として扱わない。
-  db.exec("DELETE FROM local_pr_ci_permissions");
 }

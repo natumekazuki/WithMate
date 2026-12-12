@@ -15180,8 +15180,11 @@ var localPrAgentData = {
 		hasMore: boolean()
 	})
 };
-({ ...localPrAgentInput }), union([localPrAgentInput.pr_branches, strictObject(prId)]), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrAgentInput.pr_ci_log.extend({ beforeOffset: number().int().nonnegative().nullable().optional() }), strictObject({
-	...prId,
+({ ...localPrAgentInput }), union([localPrAgentInput.pr_branches, strictObject(prId)]), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrAgentInput.pr_ci_log.extend({ beforeOffset: number().int().nonnegative().nullable().optional() }), strictObject(prVersion), strictObject({
+	...prVersion,
+	headCommit: localPrCommitSchema,
+	blobId: localPrCommitSchema,
+	previousBlobId: localPrCommitSchema.nullable(),
 	allowed: boolean()
 }), commentInput.extend({ commentId: id$2.optional() }), strictObject({
 	...prId,
@@ -15209,7 +15212,18 @@ var localPrAgentData = {
 		id: true,
 		state: true
 	}).nullable().optional()
-}), localPrAgentData.pr_ci_log.extend({ startOffset: number().int().nonnegative().optional() }), strictObject({ allowed: boolean() }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({}), strictObject({
+}), localPrAgentData.pr_ci_log.extend({ startOffset: number().int().nonnegative().optional() }), strictObject({
+	headCommit: localPrCommitSchema,
+	definition: localPrCiDefinitionSchema,
+	permission: strictObject({
+		blobId: localPrCommitSchema,
+		allowed: boolean(),
+		previous: strictObject({
+			blobId: localPrCommitSchema,
+			source: string()
+		}).nullable()
+	}).nullable()
+}), strictObject({ allowed: boolean() }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({}), strictObject({
 	target: commentEditorTarget,
 	title: string(),
 	body: string()
@@ -15253,8 +15267,8 @@ var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_diff: "Read a version's fixed diff by PR ID and version. Use mode:\"full\" (target merge base to head) as the primary basis for review and acceptance, and mode:\"previous\" only as a supplement to trace changes since the prior version. The result identifies the repository. Specify a path to read that file's patch.",
 	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. The comment stays in the PR.",
 	pr_merge: "Merge the saved Pull Request by prId and its expected version. WithMate checks the stored commits and requires a current user approval recorded in the GUI.",
-	pr_ci_status: "Read the repository's host CI permission, the submitted version's CI definition, and its run history (newest first, 20 per page).",
-	pr_ci_run: "Start a new host CI run of the submitted version. Returns the accepted run without waiting for completion. Running again creates a new run.\n\nMinimal .withmate/ci.yml at the submitted head:\ncommands:\n  - npm test",
+	pr_ci_status: "Read the submitted version's CI definition, whether the user allowed that exact definition, and its run history (newest first, 20 per page). A valid definition with allowed:false is waiting for the user to allow it in the Local PR window.",
+	pr_ci_run: "Start a new host CI run only if the user allowed the submitted version's exact CI definition. CI_NOT_ALLOWED means wait for that user action in the Local PR window; do not automatically retry. Returns the accepted run without waiting for completion. Running again creates a new run.\n\nMinimal .withmate/ci.yml at the submitted head:\ncommands:\n  - npm test",
 	pr_ci_cancel: "Request a stop by PR ID, submitted version, and run ID. Stopping is not a confirmed stop.",
 	pr_ci_log: "Read a bounded UTF-8 log range by PR ID, version, run ID, and byte offset. Continue at nextOffset."
 };

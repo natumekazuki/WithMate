@@ -192,6 +192,9 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   let listReads = 0;
   let ciReads = 0;
   let lastCiTarget: string | undefined;
+  const reviews: LocalPrInput<"pr_ci_permission_review">[] = [];
+  const grants: LocalPrInput<"pr_ci_set_permission">[] = [];
+  let reviewWait: Promise<void> | undefined;
   const activeRun: LocalPrCiRun = {
     id: "c89387f6-927f-4d97-936f-77fc2ae7f58c",
     headCommit: sha,
@@ -286,7 +289,6 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       };
     if (operation === "pr_ci_status") {
       ciReads += 1;
-      lastCiTarget = localPrGuiInput.pr_ci_status.parse(input).prId;
       return {
         ok: true,
         data: {
@@ -298,6 +300,29 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           hasMore: false,
         },
       };
+    }
+    if (operation === "pr_ci_permission_review") {
+      const request = localPrGuiInput.pr_ci_permission_review.parse(input);
+      const { prId, version } = request;
+      reviews.push(request);
+      lastCiTarget = prId;
+      const headCommit = entries
+        .find(({ id }) => id === prId)
+        ?.versions.find((item) => item.version === version)?.headCommit;
+      await reviewWait;
+      return {
+        ok: true,
+        data: {
+          headCommit,
+          definition: { state: "valid", error: null, source: activeRun.source },
+          permission: { blobId: "b".repeat(40), allowed: true, previous: null },
+        },
+      };
+    }
+    if (operation === "pr_ci_set_permission") {
+      const change = localPrGuiInput.pr_ci_set_permission.parse(input);
+      grants.push(change);
+      return { ok: true, data: { allowed: change.allowed } };
     }
     if (operation === "pr_ci_log") {
       const { runId } = localPrGuiInput.pr_ci_log.parse(input);
@@ -1049,6 +1074,70 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         await act(async () => button("Close").click());
       }
     }
+    await act(async () => {
+      repoFilter.value = detail.repositoryId;
+      repoFilter.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    const oldPrRow = first.querySelector<HTMLButtonElement>(
+      ".local-pr-list-item",
+    );
+    assert.ok(oldPrRow);
+    await act(async () => oldPrRow.click());
+    const versionSelect = first.querySelector<HTMLSelectElement>(
+      "select[aria-label='Version']",
+    );
+    assert.ok(versionSelect);
+    await act(async () => {
+      versionSelect.value = "1";
+      versionSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    const deferred = Promise.withResolvers<void>();
+    reviewWait = deferred.promise;
+    await act(async () => button("CI").click());
+    await act(async () => button("Permissions…").click());
+    assert.deepEqual(reviews.at(-1), { prId: detail.id, version: 1 });
+    const earlyModal = first.querySelector("dialog[open]");
+    assert.ok(earlyModal);
+    assert.match(earlyModal.textContent ?? "", /v1/u);
+    assert.equal(earlyModal.querySelector("input[type=checkbox]"), null);
+    entries[0] = {
+      ...entries[0],
+      latestVersion: 3,
+      versions: [
+        ...entries[0].versions,
+        { ...entries[0].versions[0], version: 3, headCommit: "c".repeat(40) },
+      ],
+    };
+    await act(async () => {
+      listeners.forEach((listener) => listener(detail.id));
+      deferred.resolve();
+    });
+    const checkbox = first.querySelector<HTMLInputElement>(
+      "dialog[open] input[type=checkbox]",
+    );
+    assert.ok(checkbox?.checked);
+    await act(async () => checkbox.click());
+    assert.deepEqual(grants.at(-1), {
+      prId: detail.id,
+      version: 1,
+      headCommit: sha,
+      blobId: "b".repeat(40),
+      previousBlobId: null,
+      allowed: false,
+    });
+    await act(async () => button("Close").click());
+    const menu = first.querySelector<HTMLElement>(
+      "summary[aria-label='More Actions']",
+    );
+    assert.ok(menu);
+    await act(async () => menu.click());
+    await act(async () => button("Repository CI Permissions…").click());
+    assert.deepEqual(reviews.at(-1), { prId: detail.id, version: 1 });
+    await act(async () => button("Close").click());
   } finally {
     await act(async () => roots.forEach((root) => root.unmount()));
     await vite.close();

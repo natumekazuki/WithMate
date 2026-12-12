@@ -319,7 +319,14 @@ export const localPrGuiInput = {
   }),
   approve: localPrApprovalTargetSchema,
   revoke: localPrApprovalTargetSchema,
-  pr_ci_set_permission: z.strictObject({ ...prId, allowed: z.boolean() }),
+  pr_ci_permission_review: z.strictObject(prVersion),
+  pr_ci_set_permission: z.strictObject({
+    ...prVersion,
+    headCommit: localPrCommitSchema,
+    blobId: localPrCommitSchema,
+    previousBlobId: localPrCommitSchema.nullable(),
+    allowed: z.boolean(),
+  }),
   save_draft: commentInput.extend({ commentId: id.optional() }),
   discard_draft: z.strictObject({ ...prId, commentId: id }),
   publish_drafts: z.strictObject({
@@ -367,6 +374,22 @@ export const localPrGuiData = {
   pr_merge: guiLocalPrDetailSchema,
   approve: guiLocalPrDetailSchema,
   revoke: guiLocalPrDetailSchema,
+  pr_ci_permission_review: z.strictObject({
+    headCommit: localPrCommitSchema,
+    definition: localPrCiDefinitionSchema,
+    permission: z
+      .strictObject({
+        blobId: localPrCommitSchema,
+        allowed: z.boolean(),
+        previous: z
+          .strictObject({
+            blobId: localPrCommitSchema,
+            source: z.string(),
+          })
+          .nullable(),
+      })
+      .nullable(),
+  }),
   pr_ci_set_permission: z.strictObject({ allowed: z.boolean() }),
   save_draft: localPrCommentSchema,
   discard_draft: z.strictObject({ commentId: id }),
