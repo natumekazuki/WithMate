@@ -6,8 +6,12 @@ import {
   type MainSessionTurnQueueFacadeDeps,
 } from "../../src-electron/app/main-session-turn-queue-facade.js";
 import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
+import { resolveSessionOrchestrationSource } from "../../src-electron/session/session-orchestration-source.js";
 import { buildNewSession } from "../../src-shared/session/session-state.js";
-import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import {
+  captureRetryExecutionOptions,
+  captureSessionExecutionOptions,
+} from "../../src-shared/session/session-execution-options.js";
 import type {
   ComposerPreview,
   RunSessionTurnRequest,
@@ -15,7 +19,9 @@ import type {
 import type {
   SessionTurnQueueReceipt,
   SessionTurnQueueStore,
+  RetryFailedSessionTurnRequest,
 } from "../../src-shared/session/session-turn-queue.js";
+import { projectRetryInputAuthor } from "../../src-shared/session/session-turn-queue.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import { executionOperationResultSchemas } from "../../src-shared/session/session-execution-read.js";
 
@@ -23,9 +29,9 @@ const requestId = "13d5a026-53b0-4d79-94bc-a63b7733ab10";
 
 // @test-value v2
 // kind = "contract"
-// claim = "失敗確定の開始入力は固定済み本文・添付をGUIの現設定で別受付として一度だけ再実行する。再実行の失敗を再試行するときは、元のSession入力がそのまま固定されたかGUI編集されたかで来歴を区別する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md: GUI Turn Queue; docs/design/prompt-composition.md: 来歴と原依頼" }
-// fault = "受付原文や後続入力を再生する、元actorや過去設定を新受付へ継承する、同じrequest IDを二重受付する、GUI編集後の固定入力に古いSession指示の来歴を付ける"
+// claim = "確定失敗の本文・添付・モデル等を復元し、現在の権限で一度だけ新規受付する。再送をやり直しても元送信者の記録とGUI編集した本文の帰属を分ける"
+// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; docs/design/prompt-composition.md: 来歴と原依頼" }
+// fault = "採用されなかった原文を再生する、元actorや過去の権限で実行する、復元したモデル等を現設定で上書きする、要求IDを二重受付する、GUIの編集を元送信者の指示と見なす"
 // observable = "新receiptの本文、添付、GUI origin、元来歴、実行設定、受付回数と再実行の再試行で使う固定入力の来歴"
 // observation_boundary = "public-boundary"
 // scope = "MainSessionTurnQueueFacade.retryFailedSessionTurn"
@@ -33,7 +39,7 @@ const requestId = "13d5a026-53b0-4d79-94bc-a63b7733ab10";
 // impact = "異なる指示や権限で実行し、外部操作を重複する"
 // distinction = "queue storage単体では元の開始入力とGUI受付を組み合わせるfacadeを通らない"
 // @end-test-value
-/** 実際に開始に使った入力と送信来歴を再試行元とし、GUIの現設定で新たに受付することを確認する。 */
+/** 固定済みの内容と設定を復元し、受付主体と権限は現在のGUIのものを使う。 */
 test("失敗Turnの固定入力を元来歴付きGUI新規受付として一度だけ捕捉する", async () => {
   for (const [kind, edit] of [
     ["gui", "none"],
@@ -44,6 +50,10 @@ test("失敗Turnの固定入力を元来歴付きGUI新規受付として一度�
   ] as const) {
     const f = retryFixture(kind);
     try {
+      const unchangedSessionInput = kind === "session" && edit === "none";
+      if (unchangedSessionInput)
+        f.source.accepted!.request.userMessage =
+          f.source.captured.request.userMessage;
       const [first, second] = await Promise.all([
         f.facade.retryFailedSessionTurn(f.session.id, f.retry),
         f.facade.retryFailedSessionTurn(f.session.id, f.retry),
@@ -62,11 +72,16 @@ test("失敗Turnの固定入力を元来歴付きGUI新規受付として一度�
       );
       assert.equal(first.captured.retrySource?.receiptId, f.source.id);
       assert.equal(first.captured.retrySource?.turnId, "42");
-      assert.equal(first.captured.retrySource?.changedSinceAcceptance, true);
-      assert.deepEqual(
-        first.captured.request.executionOptions,
-        captureSessionExecutionOptions(f.session),
+      assert.equal(
+        first.captured.retrySource?.changedSinceAcceptance,
+        !unchangedSessionInput,
       );
+      assert.deepEqual(first.captured.request.executionOptions, {
+        ...captureSessionExecutionOptions(f.session),
+        ...captureRetryExecutionOptions(
+          f.source.dispatched!.request.executionOptions,
+        ),
+      });
       assert.notDeepEqual(
         first.captured.request.executionOptions,
         f.source.dispatched?.request.executionOptions,
@@ -120,9 +135,15 @@ test("失敗Turnの固定入力を元来歴付きGUI新規受付として一度�
         );
         assert.deepEqual(
           again.captured.retrySource.origin,
-          edit === "none"
-            ? f.source.dispatched?.origin
-            : first.dispatched.origin,
+          f.source.dispatched?.origin,
+        );
+        assert.equal(
+          projectRetryInputAuthor(
+            again.captured.origin,
+            again.captured.retrySource,
+            true,
+          )?.kind,
+          edit === "none" ? "session" : "gui",
         );
         assert.deepEqual(
           first.dispatched.retrySource?.origin,
@@ -136,9 +157,116 @@ test("失敗Turnの固定入力を元来歴付きGUI新規受付として一度�
 });
 
 // @test-value v2
+// kind = "regression"
+// claim = "送出前に失敗したSession入力も、保存済み捕捉入力で実行元を照合する。元の返信先が消えたら編集で明示解除でき、本文を変更してもOrchestrationの元送信者を変えない"
+// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f" }
+// fault = "dispatchedがないだけで実行を拒否する、送信元消失を受付前に検出しない、編集の引用解除を無視する"
+// observable = "実行と共通の来歴解決、受付前の拒否、受付の返信参照、編集後の本文の帰属"
+// observation_boundary = "public-boundary"
+// scope = "GUIの失敗受付再送とSession送信元の解決"
+// lifecycle = "permanent"
+// impact = "やり直せない、または元送信者を確認せず実行する"
+// distinction = "受付のみの成功は、実行側が採用する保存入力を検証しない"
+// @end-test-value
+/** 固定前の失敗受付にも、実行できる来歴と編集後の有効な返信先を要求する。 */
+test("送出前の確定失敗を同じ保存元から実行でき、無効な返信先は外せる", async () => {
+  const f = retryFixture("session");
+  try {
+    const previous = await f.deps.readRetryExecution!(f.retry);
+    assert.ok(previous.ok && previous.inputs.entry);
+    f.source.turnId = null;
+    f.source.userMessageSeq = null;
+    f.source.dispatched = null;
+    f.source.captured = structuredClone(f.source.accepted!);
+    f.source.captured.request.replyTo = { target: f.retry.target, seq: 4 };
+    const request = { ...f.retry, turnId: null };
+    f.deps.readRetryExecution = async () => ({
+      ...previous,
+      turnId: null,
+      turnState: null,
+      userMessageSeq: null,
+      assistantMessageSeq: null,
+      inputs: {
+        ...previous.inputs,
+        entry: {
+          ...previous.inputs.entry!,
+          inputSeq: null,
+          stage: "not-fixed",
+        },
+      },
+    });
+    const unavailableReply = "The original reply target is unavailable.";
+    f.deps.assertSavedReplyTo = async () => {
+      throw new Error(unavailableReply);
+    };
+    let senderAvailable = false;
+    /** 受付と実行が同じ保存元から来歴を解決する。 */
+    const readSource = (input: SessionTurnQueueReceipt["captured"]) =>
+      resolveSessionOrchestrationSource(input, {
+        /** 当該宛先の世代だけを読む。 */
+        readRetryReceipt: (id) => f.deps.store.getReceiptById(f.source, id),
+        /** 今回の送信は相談配送ではない。 */
+        readCoordination: async () => null,
+        /** 送信元の世代が有効な場合だけ現在のProviderを返す。 */
+        readProvider: async (source) =>
+          senderAvailable &&
+          source.sessionId === "parent" &&
+          source.incarnationId === "parent-inc"
+            ? f.session.provider
+            : null,
+      });
+    f.deps.validateRetrySource = async (_owner, input) => {
+      await readSource(input);
+    };
+    await assert.rejects(
+      f.facade.retryFailedSessionTurn(f.session.id, request),
+      {
+        message: unavailableReply,
+      },
+    );
+    const edit = {
+      ...request,
+      edit: {
+        userMessage: "GUI edited input",
+        replyTo: null,
+        executionOptions: captureRetryExecutionOptions(
+          f.source.captured.request.executionOptions,
+        ),
+      },
+    };
+    await assert.rejects(
+      f.facade.retryFailedSessionTurn(f.session.id, edit),
+      /Agent that originated this input is no longer available/,
+    );
+    assert.equal(f.calls.acceptance, 0);
+    senderAvailable = true;
+    const accepted = await f.facade.retryFailedSessionTurn(f.session.id, edit);
+    assert.deepEqual(await readSource(accepted.captured), {
+      kind: "agent",
+      provider: f.session.provider,
+    });
+    assert.equal(accepted.captured.request.replyTo, undefined);
+    assert.equal(
+      accepted.captured.retrySource?.origin.actorSessionId,
+      "parent",
+    );
+    assert.equal(
+      projectRetryInputAuthor(
+        accepted.captured.origin,
+        accepted.captured.retrySource ?? null,
+        true,
+      )?.kind,
+      "gui",
+    );
+  } finally {
+    await f.service.close();
+  }
+});
+
+// @test-value v2
 // kind = "contract"
 // claim = "失敗が不確定または開始receipt・owner・元来歴・添付が確認できない再実行は受付しない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#gui-turn-queue" }
+// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; src-shared/session/session-turn-queue.ts: failedTurnRetryInput" }
 // fault = "cancelや結果不明、追加入力、別owner、不明な送信者や使用不能な添付を開始入力として受理する"
 // observable = "preflight拒否と新しいdurable receiptの受付件数"
 // observation_boundary = "public-boundary"
@@ -158,7 +286,7 @@ test("不確定な失敗と来歴不一致や添付不能をmain側で拒否す�
     "additional",
     "attachment",
     "turn-mismatch",
-    "settings-pending",
+    "unavailable-model",
     "actor-expired",
   ] as const) {
     const f = retryFixture("session");
@@ -182,10 +310,10 @@ test("不確定な失敗と来歴不一致や添付不能をmain側で拒否す�
           return result.ok ? { ...result, turnState: "running" } : result;
         };
       }
-      if (condition === "settings-pending")
-        f.retry.executionOptions = {
-          ...f.retry.executionOptions,
-          model: "new-selection",
+      if (condition === "unavailable-model")
+        f.source.dispatched!.request.executionOptions = {
+          ...f.source.dispatched!.request.executionOptions,
+          model: "unavailable-model",
         };
       let actorValid = true;
       if (condition === "actor-expired")
@@ -207,6 +335,23 @@ test("不確定な失敗と来歴不一致や添付不能をmain側で拒否す�
 /** 受付後に本文が変わって失敗したTurnと、GUIまたはSessionに由来する再試行元を組み立てる。 */
 function retryFixture(kind: "gui" | "session" | "local-pr-ci") {
   const f = fixture();
+  const validate = f.deps.validateProvider;
+  f.deps.validateProvider = async (session) => {
+    const { provider } = await validate(session);
+    return {
+      provider: {
+        ...provider,
+        models: [
+          ...provider.models,
+          {
+            id: "old-model",
+            label: "Old model",
+            reasoningEfforts: [session.reasoningEffort],
+          },
+        ],
+      },
+    };
+  };
   const origin = {
     kind,
     operation: "send" as const,
@@ -305,7 +450,7 @@ function retryFixture(kind: "gui" | "session" | "local-pr-ci") {
   f.deps.validateRetryAttachments = async (_session, attachments) => {
     assert.deepEqual(attachments, f.preview.attachments);
   };
-  const retry = {
+  const retry: RetryFailedSessionTurnRequest = {
     target: {
       kind: "main" as const,
       sessionId: f.session.id,
@@ -314,7 +459,6 @@ function retryFixture(kind: "gui" | "session" | "local-pr-ci") {
     receiptId: source.id,
     turnId: "42",
     clientRequestId: "2ab10148-99c6-4f0c-a6c2-05ae0d24dc55",
-    executionOptions: captureSessionExecutionOptions(f.session),
   };
   return { ...f, source, retry };
 }

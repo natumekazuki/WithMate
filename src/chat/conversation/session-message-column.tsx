@@ -84,7 +84,7 @@ import {
   sentInstructionKey,
 } from "./use-sent-deliveries.js";
 import { SentDeliveryRow } from "./sent-delivery-row.js";
-import { ReplyQuote } from "./reply-quote.js";
+import { ReplyQuote, replySelectionKey } from "./reply-quote.js";
 import type { SessionReply } from "../../../src-shared/session/session-reply.js";
 import { conversationPeerKey } from "../../../src-shared/session/conversation-threads.js";
 import type { ConversationThread } from "../../../src-shared/session/conversation-threads.js";
@@ -232,6 +232,10 @@ export type SessionMessageColumnProps = {
     string,
     import("../../../src-shared/session/session-turn-queue.js").SessionTurnQueueReceipt
   >;
+  turnQueueReceipts?: ReadonlyMap<
+    string,
+    import("../../../src-shared/session/session-turn-queue.js").SessionTurnQueueReceipt
+  >;
   onCancelQueuedTurn?: (
     receipt: import("../../../src-shared/session/session-turn-queue.js").SessionTurnQueueReceipt,
   ) => void;
@@ -332,6 +336,7 @@ export type SessionMessageColumnProps = {
   onCopyMessageText?: (text: string) => void;
   onQuoteMessageText?: (text: string) => void;
   isContentActive?: boolean;
+  isInactivePane?: boolean;
   messageViewMode?: MessageViewMode;
   glossaryAnnotationMatcher?: GlossaryAnnotationMatcher;
   onActivateGlossaryEntry?: (canonicalTerm: string) => void;
@@ -699,6 +704,7 @@ export function SessionMessageColumn({
   liveWithMateTurnId,
   sentReadLiveTurnId,
   turnQueueMetadata,
+  turnQueueReceipts,
   onCancelQueuedTurn,
   onSendQueuedTurnInput,
   onMoveQueuedTurn,
@@ -771,6 +777,7 @@ export function SessionMessageColumn({
   onCopyMessageText,
   onQuoteMessageText,
   isContentActive = true,
+  isInactivePane = false,
   messageViewMode = "preview",
   glossaryAnnotationMatcher,
   onActivateGlossaryEntry,
@@ -2704,6 +2711,16 @@ export function SessionMessageColumn({
     </article>
   );
 
+  const hasConversationContent = Boolean(
+    messages.length > 0 ||
+    isRunning ||
+    responsePending ||
+    submissionError ||
+    renderQueueTail ||
+    liveSent.length ||
+    sentDeliveries.error,
+  );
+
   return (
     <div
       className={`session-message-column${conversationPaging ? " is-paged" : ""}`}
@@ -2793,13 +2810,7 @@ export function SessionMessageColumn({
         role="region"
         aria-label="Conversation messages"
       >
-        {messages.length > 0 ||
-        isRunning ||
-        responsePending ||
-        submissionError ||
-        renderQueueTail ||
-        liveSent.length ||
-        sentDeliveries.error ? (
+        {hasConversationContent ? (
           <div className="session-message-list-window">
             <div
               ref={messageVirtualizer.containerRef}
@@ -2943,7 +2954,7 @@ export function SessionMessageColumn({
                 const canRetryFailedTurn =
                   isAssistant &&
                   message.runFailure !== undefined &&
-                  savedSeq !== undefined &&
+                  (savedSeq !== undefined || !!queueReceipt) &&
                   !!inputReadContext &&
                   !inputReadContext.readOnly;
                 const replyTarget =
@@ -2954,11 +2965,7 @@ export function SessionMessageColumn({
                     ? { target: inputReadContext.target, seq: savedSeq }
                     : undefined;
                 const replyKey = replyTarget
-                  ? JSON.stringify([
-                      "message",
-                      conversationPeerKey(replyTarget.target),
-                      replyTarget.seq,
-                    ])
+                  ? replySelectionKey(replyTarget)
                   : undefined;
                 const replySelected =
                   replyKey !== undefined && selectedReplyKey === replyKey;
@@ -3001,6 +3008,12 @@ export function SessionMessageColumn({
                       context={inputReadContext}
                     >
                       {(read) => {
+                        const failedReceipt =
+                          queueReceipt ??
+                          (read.observed?.receiptId &&
+                          read.observed.turnState === "failed"
+                            ? turnQueueReceipts?.get(read.observed.receiptId)
+                            : undefined);
                         const author =
                           message.role === "user"
                             ? read.displayOrigin
@@ -3154,13 +3167,15 @@ export function SessionMessageColumn({
                                   className={`message-text-wrapper${hasMessageActions ? " has-message-collapse-control" : ""}`}
                                 >
                                   {hasMessageActions ? (
-                                    <div className="message-collapse-control">
+                                    <div
+                                      className={`message-collapse-control${canRetryFailedTurn && failedReceipt && inputReadContext ? " failed-turn-actions" : ""}`}
+                                    >
                                       {canRetryFailedTurn &&
-                                      inputReadContext ? (
+                                      inputReadContext &&
+                                      failedReceipt ? (
                                         <FailedTurnRetry
-                                          message={message}
-                                          context={inputReadContext}
-                                          read={read}
+                                          receipt={failedReceipt}
+                                          target={inputReadContext.target}
                                         />
                                       ) : null}
                                       {replyTarget && replyKey ? (
@@ -3903,6 +3918,9 @@ export function SessionMessageColumn({
             )
           : null}
       </div>
+      {isInactivePane && hasConversationContent ? (
+        <div className="concurrent-chat-target-overlay" aria-hidden="true" />
+      ) : null}
     </div>
   );
 }

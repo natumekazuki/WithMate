@@ -23,14 +23,16 @@ export function repositoryParts(id: string): {
 /** ファイル全体か、比較の片側にある単一行・行範囲かを表示する。 */
 export function formatAnchor(
   anchor: NonNullable<LocalPrComment["anchor"]>,
+  showPath = true,
 ): string {
-  if (anchor.startLine === null) return `${anchor.path} · Whole File`;
+  const prefix = showPath ? `${anchor.path} · ` : "";
+  if (anchor.startLine === null) return `${prefix}Whole File`;
   const side = anchor.side === "before" ? "Before" : "After";
   const lines =
     anchor.startLine === anchor.endLine
       ? `Line ${anchor.startLine}`
       : `Lines ${anchor.startLine}–${anchor.endLine}`;
-  return `${anchor.path} · ${side} · ${lines}`;
+  return `${prefix}${side} · ${lines}`;
 }
 
 /** 対応行の組は左右分割差分に役立つが、unified diff では各変更行を Git の元の順番に保つ。 */

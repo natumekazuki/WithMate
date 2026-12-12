@@ -21,10 +21,7 @@ import {
   type ScheduleStatusFilter,
 } from "../schedules/schedule-projection.js";
 import {
-  formatLocalDate,
   formatLocalDateTime,
-  formatLocalTime,
-  formatUtcDateTime,
   getLocalTimeZoneName,
 } from "../schedules/schedule-time.js";
 import {
@@ -50,9 +47,29 @@ export type HomeSchedulesPanelProps = {
   onChangeSelectedTarget: (target: SessionTarget | null) => void;
 };
 
-/** 一覧行で使うローカル日時を1行の短い表記に整える。 */
-function formatCompactScheduleMoment(iso: string): string {
-  return `${formatLocalDate(iso)} ${formatLocalTime(iso)}`;
+/** 有効期間が設定された予約の一覧表示用ラベルとフル表記ツールチップを組み立てる。 */
+function formatCompactScheduleWindow(
+  startsAt: string | null,
+  endsAt: string | null,
+  localTimeZoneName: string,
+): { label: string; title: string } | null {
+  if (!startsAt && !endsAt) return null;
+  if (startsAt && endsAt) {
+    return {
+      label: `${formatLocalDateTime(startsAt)} – ${formatLocalDateTime(endsAt)}`,
+      title: `Start ${formatLocalDateTime(startsAt)} ${localTimeZoneName} · End ${formatLocalDateTime(endsAt)} ${localTimeZoneName}`,
+    };
+  }
+  if (startsAt) {
+    return {
+      label: `From ${formatLocalDateTime(startsAt)}`,
+      title: `Start ${formatLocalDateTime(startsAt)} ${localTimeZoneName}`,
+    };
+  }
+  return {
+    label: `Until ${formatLocalDateTime(endsAt!)}`,
+    title: `End ${formatLocalDateTime(endsAt!)} ${localTimeZoneName}`,
+  };
 }
 
 const BACKGROUND_OPERATION_LABELS: Record<
@@ -422,6 +439,11 @@ export function HomeSchedulesPanel({
               const promptLead = schedulePromptSummary(
                 schedule.input.userMessage,
               );
+              const windowMeta = formatCompactScheduleWindow(
+                schedule.startsAt,
+                schedule.endsAt,
+                localTimeZoneName,
+              );
 
               return (
                 <article
@@ -485,6 +507,14 @@ export function HomeSchedulesPanel({
                         </span>
                       ) : null}
                     </div>
+                    {windowMeta ? (
+                      <div
+                        className="home-schedule-window"
+                        title={windowMeta.title}
+                      >
+                        {windowMeta.label}
+                      </div>
+                    ) : null}
                   </div>
 
                   <div className="home-schedule-aside">
@@ -492,14 +522,14 @@ export function HomeSchedulesPanel({
                       className="home-schedule-next"
                       title={
                         effectiveNextAt
-                          ? `${formatLocalDateTime(effectiveNextAt)} ${localTimeZoneName} (${formatUtcDateTime(effectiveNextAt)})`
+                          ? `${formatLocalDateTime(effectiveNextAt)} ${localTimeZoneName}`
                           : undefined
                       }
                     >
                       {effectiveNextAt ? (
                         <>
                           <span className="home-schedule-next-time">
-                            {formatCompactScheduleMoment(effectiveNextAt)}
+                            {formatLocalDateTime(effectiveNextAt)}
                           </span>
                           {retrying ? (
                             <span className="home-schedule-retry-tag">
@@ -521,7 +551,7 @@ export function HomeSchedulesPanel({
                         type="button"
                         className="home-schedule-run-button"
                         aria-label={`View Run Details: ${promptLead}`}
-                        title={`${formatLocalDateTime(schedule.latestRun.firedAt)} ${localTimeZoneName} (${formatUtcDateTime(schedule.latestRun.firedAt)})`}
+                        title={`${formatLocalDateTime(schedule.latestRun.firedAt)} ${localTimeZoneName}`}
                         onClick={() =>
                           setDialogMode({ kind: "detail", schedule })
                         }
@@ -532,9 +562,7 @@ export function HomeSchedulesPanel({
                           {lastRunStatus.label}
                         </span>
                         <span className="home-schedule-run-time">
-                          {formatCompactScheduleMoment(
-                            schedule.latestRun.firedAt,
-                          )}
+                          {formatLocalDateTime(schedule.latestRun.firedAt)}
                         </span>
                       </button>
                     ) : null}

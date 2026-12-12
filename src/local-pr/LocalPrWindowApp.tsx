@@ -1495,6 +1495,10 @@ function Changes({
   );
   const [selectedPath, setPath] = useState(initialComment?.anchor?.path ?? "");
   const [view, setView] = useState<"unified" | "split">("unified");
+  const [showComments, setShowComments] = useState(true);
+  const [collapsedThreads, setCollapsedThreads] = useState<
+    Record<string, boolean>
+  >({});
   const [filesExpanded, setFilesExpanded] = useState(true);
   const [filesWidth, setFilesWidth] = useState<number>();
   const filesDragStart = useRef(220);
@@ -1518,6 +1522,16 @@ function Changes({
   );
   const path = selectedPath || files.data?.files[0]?.path || "";
   const selectedFile = files.data?.files.find((file) => file.path === path);
+  const selectedRange =
+    draftAnchor?.path === path && draftAnchor.mode === mode
+      ? draftAnchor
+      : null;
+  const initialAnchor = initialComment?.anchor;
+  const activeAnchor =
+    selectedRange ??
+    (initialAnchor?.path === path && initialAnchor.mode === mode
+      ? initialAnchor
+      : null);
   const patchLoad = useCallback(
     () =>
       path
@@ -1549,28 +1563,76 @@ function Changes({
     }
     return { before, after };
   }, [rows]);
+  const { fileThreads, lineThreads } = useMemo(() => {
+    const fileThreads: CommentThread[] = [];
+    const lineThreads = new Map<string, CommentThread[]>();
+    for (const thread of commentThreads(
+      pr.comments.filter((comment) => comment.version === version),
+    )) {
+      const anchor = thread.comment.anchor;
+      if (anchor?.path !== path || anchor.mode !== mode) continue;
+      if (anchor.startLine === null) {
+        fileThreads.push(thread);
+      } else {
+        const key = `${anchor.side}:${anchor.startLine}`;
+        const threads = lineThreads.get(key);
+        if (threads) threads.push(thread);
+        else lineThreads.set(key, [thread]);
+      }
+    }
+    return { fileThreads, lineThreads };
+  }, [pr.comments, version, path, mode]);
+  const fileRowCount = showComments && fileThreads.length > 0 ? 1 : 0;
   const codeRef = useRef<HTMLDivElement>(null);
-  const anchorMoved = useRef(false);
-  const [scrolledScope, setScrolledScope] = useState<string | null>(null);
-  const rowScope = JSON.stringify([pr.id, version, mode, path, view]);
+  const anchoredView = useRef<typeof view | null>(null);
+  const readingRow = useRef<number | "end" | null>(null);
+  const [endFollowScope, setEndFollowScope] = useState<string | null>(null);
+  // 画面外にある行も、コメント込みの実測高をコードだけの表示に流用しない。
+  const rowScope = JSON.stringify([
+    pr.id,
+    version,
+    mode,
+    path,
+    view,
+    showComments,
+  ]);
   const getItemKey = useCallback(
-    (index: number) => `${rowScope}:${index}`,
-    [rowScope],
+    (index: number) => `${rowScope}:${index - fileRowCount}`,
+    [rowScope, fileRowCount],
   );
   const virtualRows = useVirtualizer({
-    count: rows.length,
+    count: rows.length + fileRowCount,
     getItemKey,
     /** 差分行の仮想表示に、現在のコード領域のスクロールを使う。 */
     getScrollElement: () => codeRef.current,
     /** 差分行の描画前に用いる1行の高さの見積もり。 */
     estimateSize: () => 19,
-    anchorTo: scrolledScope === rowScope ? "end" : "start",
+    anchorTo: endFollowScope === rowScope ? "end" : "start",
     useAnimationFrameWithResizeObserver: true,
     overscan: 20,
   });
   const visibleRows = virtualRows.getVirtualItems();
+  /** ファイルコメントの有無で仮想行の番号が変わるので、コード上の行を引き継ぐ。 */
+  function toggleComments() {
+    const code = codeRef.current;
+    if (code && code.scrollTop > 0) {
+      const item = virtualRows.getVirtualItemForOffset(code.scrollTop);
+      if (item)
+        readingRow.current = virtualRows.isAtEnd(1)
+          ? "end"
+          : item.index - fileRowCount;
+    }
+    setShowComments(!showComments);
+  }
   useLayoutEffect(() => {
-    setScrolledScope(null);
+    const row = readingRow.current;
+    readingRow.current = null;
+    setEndFollowScope(row === "end" ? rowScope : null);
+    if (row === "end") virtualRows.scrollToEnd();
+    else if (row !== null)
+      virtualRows.scrollToIndex(row + fileRowCount, { align: "start" });
+  }, [rowScope, fileRowCount, virtualRows]);
+  useLayoutEffect(() => {
     virtualRows.scrollToOffset(0);
   }, [pr.id, version, mode, path, virtualRows]);
   useLayoutEffect(() => {
@@ -1583,14 +1645,15 @@ function Changes({
     const code = codeRef.current;
     const view = code?.ownerDocument.defaultView;
     if (!code || !view?.ResizeObserver) return;
-    let width = code.clientWidth;
+    let width = code.offsetWidth;
     let height = code.clientHeight;
     let tailFrame: number | undefined;
     const observer = new view.ResizeObserver(() => {
       const previousHeight = height;
       height = code.clientHeight;
-      if (width === code.clientWidth) return;
-      width = code.clientWidth;
+      // スレッドの開閉でスクロールバーが出入りしても、表示領域の幅変更とは扱わない。
+      if (width === code.offsetWidth) return;
+      width = code.offsetWidth;
       const offset = virtualRows.scrollOffset ?? 0;
       if (!offset) return;
       // 行の再計測より先に、現在の末尾または行内の位置を確保する。
@@ -1620,40 +1683,23 @@ function Changes({
     };
   }, [path, virtualRows]);
   useEffect(() => {
-    if (
-      anchorMoved.current ||
-      !patch.data ||
-      !initialComment?.anchor ||
-      initialComment.anchor.path !== path ||
-      initialComment.anchor.mode !== mode
-    )
-      return;
-    const anchor = initialComment.anchor;
-    if (anchor.startLine !== null) {
+    if (anchoredView.current === view || !patch.data) return;
+    const firstView = anchoredView.current === null;
+    anchoredView.current = view;
+    if (activeAnchor?.startLine != null) {
       const index = rows.findIndex(
         (row) =>
           !("text" in row) &&
-          (anchor.side === "before" ? row.leftNumber : row.rightNumber) ===
-            anchor.startLine,
+          (activeAnchor.side === "before"
+            ? row.leftNumber
+            : row.rightNumber) === activeAnchor.startLine,
       );
-      if (index >= 0) virtualRows.scrollToIndex(index, { align: "center" });
+      if (index >= 0)
+        virtualRows.scrollToIndex(index + fileRowCount, { align: "start" });
     }
-    codeRef.current?.focus();
-    anchorMoved.current = true;
-  }, [rows, initialComment, mode, path, patch.data, virtualRows]);
-  const fileComments = pr.comments.filter(
-    (comment) =>
-      comment.version === version &&
-      comment.anchor?.path === path &&
-      comment.anchor.mode === mode,
-  );
-  const authorComments = new Map<string, number>();
-  for (const comment of fileComments) {
-    const anchor = comment.anchor;
-    if (!anchor || anchor.startLine === null) continue;
-    const key = `${anchor.side}:${anchor.startLine}`;
-    authorComments.set(key, (authorComments.get(key) ?? 0) + 1);
-  }
+    if (firstView && activeAnchor)
+      codeRef.current?.focus({ preventScroll: true });
+  }, [rows, fileRowCount, activeAnchor, patch.data, view, virtualRows]);
 
   /** 同じ比較側の連続して表示された行だけを範囲にし、省略行をまたぐ選択は拒否する。 */
   function selectLine(side: "before" | "after", line: number, extend: boolean) {
@@ -1678,10 +1724,6 @@ function Changes({
     setDraftAnchor(anchor);
     return anchor;
   }
-  const selectedRange =
-    draftAnchor?.path === path && draftAnchor.mode === mode
-      ? draftAnchor
-      : null;
 
   /** 画面内の選択は変更できるが、Window へ渡した位置はその後更新しない。 */
   function openEditor(anchor: NonNullable<LocalPrComment["anchor"]>) {
@@ -1695,7 +1737,7 @@ function Changes({
   ) {
     const number = side === "before" ? row.leftNumber : row.rightNumber;
     if (number == null) return <span aria-hidden="true" />;
-    const notes = authorComments.get(`${side}:${number}`) ?? 0;
+    const hasComment = lineThreads.has(`${side}:${number}`);
     const label = `Select ${side} line ${number}`;
     const selected =
       selectedRange?.side === side &&
@@ -1709,7 +1751,7 @@ function Changes({
         className="local-pr-line-number"
         aria-label={label}
         title={`${label} (Shift to extend selection)`}
-        data-has-comment={notes ? "true" : undefined}
+        data-has-comment={hasComment ? "true" : undefined}
         aria-pressed={!!selected}
         disabled={busy}
         onClick={(event) => selectLine(side, number, event.shiftKey)}
@@ -1741,6 +1783,28 @@ function Changes({
       </div>
     );
   }
+
+  /** 行やファイルに所属するスレッドを、Overview と同じカードで表示する。 */
+  const renderThreads = (threads: CommentThread[]) =>
+    threads.map((thread) => (
+      <CommentThreadCard
+        key={thread.comment.id}
+        {...{ api, thread, run, busy }}
+        prId={pr.id}
+        revision={contentRevision}
+        disclosure={{
+          expanded: !collapsedThreads[thread.comment.id],
+          /** 個別に開くときは、末尾ではなく見出しから読み続ける。 */
+          toggle: () => {
+            setEndFollowScope(null);
+            setCollapsedThreads((current) => ({
+              ...current,
+              [thread.comment.id]: !current[thread.comment.id],
+            }));
+          },
+        }}
+      />
+    ));
 
   const commentLabel = selectedRange
     ? selectedRange.startLine === selectedRange.endLine
@@ -1803,6 +1867,17 @@ function Changes({
             onClick={() => setView("split")}
           >
             Split
+          </button>
+        </div>
+        <div className="session-file-preview-segmented">
+          <button
+            type="button"
+            className={showComments ? "is-active" : undefined}
+            aria-pressed={showComments}
+            title={showComments ? "Hide Comments" : "Show Comments"}
+            onClick={toggleComments}
+          >
+            <span aria-hidden="true">✓</span> Show Comments
           </button>
         </div>
         <div className="local-pr-actions local-pr-diff-actions">
@@ -1930,15 +2005,11 @@ function Changes({
               className="local-pr-code"
               tabIndex={0}
               aria-label={`Diff for ${path}`}
-              onScroll={(event) => {
-                // 開いた直後は、推定上の末尾ではなく先頭から読み始める。
-                if (event.currentTarget.scrollTop > 0)
-                  setScrolledScope(rowScope);
-              }}
               onKeyDown={(event) => {
                 if (event.target !== event.currentTarget || event.key !== "End")
                   return;
                 event.preventDefault();
+                setEndFollowScope(rowScope);
                 virtualRows.scrollToEnd();
               }}
             >
@@ -1951,7 +2022,18 @@ function Changes({
                   style={{ top: visibleRows[0]?.start ?? 0 }}
                 >
                   {visibleRows.map((item) => {
-                    const row = rows[item.index];
+                    const row = rows[item.index - fileRowCount];
+                    if (!row)
+                      return (
+                        <div
+                          key={item.key}
+                          data-index={item.index}
+                          ref={virtualRows.measureElement}
+                          className="local-pr-diff-threads"
+                        >
+                          {renderThreads(fileThreads)}
+                        </div>
+                      );
                     if ("text" in row)
                       return (
                         <div
@@ -1965,7 +2047,7 @@ function Changes({
                           </span>
                         </div>
                       );
-                    const anchor = selectedRange ?? initialComment?.anchor;
+                    const anchor = activeAnchor;
                     const line =
                       anchor?.side === "before"
                         ? row.leftNumber
@@ -1974,51 +2056,72 @@ function Changes({
                       anchor &&
                       anchor.startLine !== null &&
                       anchor.endLine !== null &&
-                      anchor.path === path &&
-                      anchor.mode === mode &&
                       line !== undefined &&
                       line >= anchor.startLine &&
                       line <= anchor.endLine;
+                    const before = lineThreads.get(`before:${row.leftNumber}`);
+                    const after = lineThreads.get(`after:${row.rightNumber}`);
                     return (
                       <div
                         key={item.key}
                         data-index={item.index}
                         ref={virtualRows.measureElement}
-                        data-anchor-start={
-                          matched && line === anchor?.startLine
-                            ? "true"
-                            : undefined
-                        }
-                        className={`local-pr-code-row${view === "split" ? " local-pr-split-row" : ` local-pr-row-${row.kind}`}${matched && view === "unified" ? " local-pr-row-anchor" : ""}`}
                       >
-                        {view === "split" ? (
-                          <>
-                            {renderSplitSide(
-                              row,
-                              "before",
-                              !!matched && anchor?.side === "before",
+                        <div
+                          data-anchor-start={
+                            matched && line === anchor?.startLine
+                              ? "true"
+                              : undefined
+                          }
+                          className={`local-pr-code-row${view === "split" ? " local-pr-split-row" : ` local-pr-row-${row.kind}`}${matched && view === "unified" ? " local-pr-row-anchor" : ""}`}
+                        >
+                          {view === "split" ? (
+                            <>
+                              {renderSplitSide(
+                                row,
+                                "before",
+                                !!matched && anchor?.side === "before",
+                              )}
+                              {renderSplitSide(
+                                row,
+                                "after",
+                                !!matched && anchor?.side === "after",
+                              )}
+                            </>
+                          ) : (
+                            <>
+                              {renderLineNumber(row, "before")}
+                              {renderLineNumber(row, "after")}
+                              <pre className="local-pr-unified-text">
+                                <span>
+                                  {row.kind === "add"
+                                    ? "+"
+                                    : row.kind === "delete"
+                                      ? "−"
+                                      : " "}{" "}
+                                </span>
+                                <span>
+                                  {row.rightText ?? row.leftText ?? ""}
+                                </span>
+                              </pre>
+                            </>
+                          )}
+                        </div>
+                        {showComments && (before || after) && (
+                          <div
+                            className={`local-pr-diff-threads${view === "split" ? " local-pr-split-row" : ""}`}
+                          >
+                            {before && (
+                              <div className="local-pr-diff-before">
+                                {renderThreads(before)}
+                              </div>
                             )}
-                            {renderSplitSide(
-                              row,
-                              "after",
-                              !!matched && anchor?.side === "after",
+                            {after && (
+                              <div className="local-pr-diff-after">
+                                {renderThreads(after)}
+                              </div>
                             )}
-                          </>
-                        ) : (
-                          <>
-                            {renderLineNumber(row, "before")}
-                            {renderLineNumber(row, "after")}
-                            <pre className="local-pr-unified-text">
-                              <span>
-                                {row.kind === "add"
-                                  ? "+"
-                                  : row.kind === "delete"
-                                    ? "−"
-                                    : " "}{" "}
-                              </span>
-                              <span>{row.rightText ?? row.leftText ?? ""}</span>
-                            </pre>
-                          </>
+                          </div>
                         )}
                       </div>
                     );
@@ -2807,6 +2910,9 @@ function Participant({
   );
 }
 
+/** 元のコメントと、それに属する返信を一緒に表示する単位。 */
+type CommentThread = ReturnType<typeof commentThreads>[number];
+
 /** PR の会話を表示し、編集や返信は元の位置を固定した外部 Window で開く。 */
 function Conversation({
   api,
@@ -2822,11 +2928,61 @@ function Conversation({
   revision: number;
   pr: LocalPrDetail;
   version: number;
-  threads: ReturnType<typeof commentThreads>;
+  threads: CommentThread[];
   run: Run;
   busy: boolean;
   openAnchor?: (comment: LocalPrComment) => void;
 }) {
+  return (
+    <section className="local-pr-conversation" aria-label="Conversation">
+      <div className="local-pr-section-heading">
+        <h3>Conversation</h3>
+        <button
+          type="button"
+          className="local-pr-icon-control"
+          aria-label="Comment"
+          title="Comment"
+          disabled={busy}
+          onClick={() =>
+            void run("open_comment_editor", { prId: pr.id, version })
+          }
+        >
+          <LocalPrIcon name="comment" />
+        </button>
+      </div>
+      {threads.map((thread) => (
+        <CommentThreadCard
+          key={thread.comment.id}
+          {...{ api, revision, thread, run, busy, openAnchor }}
+          prId={pr.id}
+        />
+      ))}
+    </section>
+  );
+}
+
+/** Overview と Diff で、同じ会話と元の版・宛先に対する操作を表示する。 */
+function CommentThreadCard({
+  api,
+  revision,
+  prId,
+  thread,
+  run,
+  busy,
+  openAnchor,
+  disclosure,
+}: {
+  api: LocalPrWindowApi;
+  revision: number;
+  prId: string;
+  thread: CommentThread;
+  run: Run;
+  busy: boolean;
+  openAnchor?: (comment: LocalPrComment) => void;
+  disclosure?: { expanded: boolean; toggle: () => void };
+}) {
+  const expanded = disclosure?.expanded ?? true;
+
   /** 本文と作者、当時の版・位置を示し、公開済みと下書きで使える操作を分ける。 */
   function commentBody(comment: LocalPrComment, root?: LocalPrComment) {
     const recipient = comment.draft ? undefined : comment.recipient;
@@ -2836,8 +2992,24 @@ function Conversation({
         key={comment.id}
         id={`local-pr-comment-${comment.id}`}
       >
-        <div className="local-pr-comment-head">
+        <div
+          className="local-pr-comment-head"
+          id={`comment-head-${comment.id}`}
+        >
           <div className="local-pr-comment-route">
+            {!root && disclosure && comment.anchor && (
+              <button
+                type="button"
+                className="local-pr-anchor-label"
+                aria-labelledby={`comment-head-${comment.id}`}
+                aria-expanded={expanded}
+                title={expanded ? "Collapse Thread" : "Expand Thread"}
+                onClick={disclosure.toggle}
+              >
+                <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>{" "}
+                {formatAnchor(comment.anchor, false)}
+              </button>
+            )}
             <Participant
               author={comment.author}
               participant={comment.draft ? undefined : comment.participant}
@@ -2845,7 +3017,7 @@ function Conversation({
               busy={busy}
               open={() =>
                 run("open_participant_session", {
-                  prId: pr.id,
+                  prId,
                   commentId: comment.id,
                 })
               }
@@ -2860,7 +3032,7 @@ function Conversation({
                     disabled={busy}
                     onAction={() =>
                       run("open_comment_session", {
-                        prId: pr.id,
+                        prId,
                         commentId: comment.id,
                       })
                     }
@@ -2885,33 +3057,33 @@ function Conversation({
             </a>
           </small>
         )}
-        {comment.anchor &&
-          (openAnchor ? (
-            <button
-              className="local-pr-anchor"
-              title={comparisonLabels[comment.anchor.mode]}
-              onClick={() => openAnchor(comment)}
-            >
-              {formatAnchor(comment.anchor)}
-            </button>
-          ) : (
-            <p className="local-pr-anchor-label">
-              {formatAnchor(comment.anchor)}
-            </p>
-          ))}
-        {comment.draft ? (
-          <p>{comment.body}</p>
-        ) : (
-          <Suspense fallback={<LoadingIndicator inline label="Loading" />}>
-            <LocalPrCommentBody
-              api={api}
-              revision={revision}
-              prId={pr.id}
-              commentId={comment.id}
-              text={comment.body}
-            />
-          </Suspense>
+        {comment.anchor && openAnchor && (
+          <button
+            className="local-pr-anchor"
+            title={comparisonLabels[comment.anchor.mode]}
+            onClick={() => openAnchor(comment)}
+          >
+            {formatAnchor(comment.anchor)}
+          </button>
         )}
+        {expanded && commentContent(comment)}
+      </article>
+    );
+  }
+
+  /** 折りたたんだスレッドでは画像も操作欄もマウントしない。 */
+  function commentContent(comment: LocalPrComment) {
+    return (
+      <>
+        <Suspense fallback={<LoadingIndicator inline label="Loading" />}>
+          <LocalPrCommentBody
+            api={api}
+            revision={revision}
+            prId={prId}
+            commentId={comment.id}
+            text={comment.body}
+          />
+        </Suspense>
         <div className="local-pr-comment-actions">
           {!comment.draft && (
             <button
@@ -2922,7 +3094,7 @@ function Conversation({
               disabled={busy}
               onClick={() =>
                 void run("open_comment_editor", {
-                  prId: pr.id,
+                  prId,
                   version: comment.version,
                   replyTo: comment.id,
                 })
@@ -2945,7 +3117,7 @@ function Conversation({
                   disabled={busy}
                   onClick={() =>
                     void run("open_comment_editor", {
-                      prId: pr.id,
+                      prId,
                       version: comment.version,
                       draftId: comment.id,
                     })
@@ -2957,7 +3129,7 @@ function Conversation({
                   disabled={busy}
                   onAction={() =>
                     run("publish_drafts", {
-                      prId: pr.id,
+                      prId,
                       commentIds: [comment.id],
                     })
                   }
@@ -2967,7 +3139,7 @@ function Conversation({
                 <ActionButton
                   disabled={busy}
                   onAction={() =>
-                    run("discard_draft", { prId: pr.id, commentId: comment.id })
+                    run("discard_draft", { prId, commentId: comment.id })
                   }
                 >
                   Discard
@@ -2976,37 +3148,19 @@ function Conversation({
             </details>
           )}
         </div>
-      </article>
+      </>
     );
   }
 
+  const { comment, replies } = thread;
   return (
-    <section className="local-pr-conversation" aria-label="Conversation">
-      <div className="local-pr-section-heading">
-        <h3>Conversation</h3>
-        <button
-          type="button"
-          className="local-pr-icon-control"
-          aria-label="Comment"
-          title="Comment"
-          disabled={busy}
-          onClick={() =>
-            void run("open_comment_editor", { prId: pr.id, version })
-          }
-        >
-          <LocalPrIcon name="comment" />
-        </button>
-      </div>
-      {threads.map(({ comment, replies }) => (
-        <div className="local-pr-thread" key={comment.id}>
-          {commentBody(comment)}
-          {replies.length > 0 && (
-            <div className="local-pr-replies">
-              {replies.map((reply) => commentBody(reply, comment))}
-            </div>
-          )}
+    <div className="local-pr-thread">
+      {commentBody(comment)}
+      {expanded && replies.length > 0 && (
+        <div className="local-pr-replies">
+          {replies.map((reply) => commentBody(reply, comment))}
         </div>
-      ))}
-    </section>
+      )}
+    </div>
   );
 }

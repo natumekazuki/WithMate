@@ -30,6 +30,15 @@ export type ReplyQuoteNavigation = {
 export const ReplyQuoteNavigationContext =
   createContext<ReplyQuoteNavigation | null>(null);
 
+/** 保存済みの返信元を、引用を追加するボタンと編集中の選択で同じキーにする。 */
+export function replySelectionKey(reference: SessionReply) {
+  return JSON.stringify([
+    "receiptId" in reference ? "receipt" : "message",
+    conversationPeerKey(reference.target),
+    "receiptId" in reference ? reference.receiptId : reference.seq,
+  ]);
+}
+
 /** 元の受付入力または保存メッセージの抜粋を読み、指定した識別子と一致しない応答は拒否する。 */
 export async function readReplyQuote(
   ownerSessionId: string,

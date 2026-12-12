@@ -1,5 +1,6 @@
 import type { WithMateWindowApi } from "../../../src-shared/ipc/withmate-window-api.js";
 import type { RunSessionTurnRequest } from "../../../src-shared/session/runtime-state.js";
+import { sameSessionReply } from "../../../src-shared/session/session-reply.js";
 import type {
   RetryFailedSessionTurnRequest,
   SessionTurnQueueAcceptanceResult,
@@ -38,9 +39,12 @@ type Acceptance = Submission & {
 /** 成否不明の再送を復旧しようとして拒否された理由を、そのセッション世代に保持する。 */
 type ResendRecoveryRejection = {
   phase: "rejected";
-  incarnationId: string;
+  request: RetryFailedSessionTurnRequest;
   reason: string;
 };
+
+/** 受付が未確定で、元の要求 ID を保持していることを操作元へ伝える。 */
+export class TurnAcceptanceUnknownError extends Error {}
 
 /** 受付または拒否が判明するまで、最初に取得した入力を保持する。 */
 export class SessionTurnAcceptance {
@@ -55,10 +59,25 @@ export class SessionTurnAcceptance {
     return this.find(sessionId, incarnationId)?.phase === "unknown";
   }
 
-  /** 対象のセッション世代に記録された再送の復旧拒否理由を返す。 */
-  resendRecoveryError(sessionId: string, incarnationId: string): string {
+  /** 照会中の表示を次の要求へ持ち越さないための識別子。 */
+  uncertainRequestId(sessionId: string, incarnationId: string) {
     const entry = this.find(sessionId, incarnationId);
-    return entry?.phase === "rejected" ? entry.reason : "";
+    return entry?.phase === "unknown" ? this.requestId(entry) : undefined;
+  }
+
+  /** 編集の拒否理由は、同じ編集が保持している要求 ID で参照する。 */
+  resendRecoveryError(
+    sessionId: string,
+    incarnationId: string,
+    editRequestId?: string,
+  ): string {
+    const entry = this.find(sessionId, incarnationId);
+    if (entry?.phase !== "rejected") return "";
+    const { request } = entry;
+    return (request.edit ? request.clientRequestId : undefined) ===
+      editRequestId
+      ? entry.reason
+      : "";
   }
 
   /** 期待した受付イベントを保持し、成否不明状態だった場合はその場で確定する。 */
@@ -85,7 +104,7 @@ export class SessionTurnAcceptance {
     return entry &&
       (incarnationId === undefined ||
         (entry.phase === "rejected"
-          ? entry.incarnationId
+          ? entry.request.target.incarnationId
           : this.incarnation(entry)) === incarnationId)
       ? entry
       : undefined;
@@ -96,6 +115,13 @@ export class SessionTurnAcceptance {
     return submission.kind === "send"
       ? submission.capture.request.incarnationId
       : submission.request.target.incarnationId;
+  }
+
+  /** 送信経路の違いにかかわらず、最初の受付要求 ID を返す。 */
+  private requestId(submission: Submission) {
+    return submission.kind === "send"
+      ? submission.capture.request.clientRequestId!
+      : submission.request.clientRequestId;
   }
 
   /** 再送窓口が利用できる場合に失敗ターンを再送し、最初の受付要求として追跡する。 */
@@ -133,7 +159,7 @@ export class SessionTurnAcceptance {
   ) {
     const existing = this.find(sessionId, this.incarnation(submission));
     if (existing?.phase === "unknown")
-      throw new Error(
+      throw new TurnAcceptanceUnknownError(
         "A previous turn's acceptance is unknown. Check Receipt before sending another turn.",
       );
     if (existing?.phase === "pending")
@@ -155,7 +181,7 @@ export class SessionTurnAcceptance {
       const accepted = receipt ?? entry.observedReceipt;
       if (accepted) return this.settle(sessionId, entry, accepted, registry);
       entry.phase = "unknown";
-      throw new Error(
+      throw new TurnAcceptanceUnknownError(
         "Turn acceptance could not be confirmed. Your draft is preserved. Check Receipt or retry the original turn.",
         { cause: error },
       );
@@ -198,9 +224,12 @@ export class SessionTurnAcceptance {
     if (submission?.phase !== "unknown") return null;
     let result: SessionTurnQueueAcceptanceResult;
     try {
+      if (submission.observedReceipt) return submission.observedReceipt;
+      const known = await this.lookup(api, sessionId, submission);
+      if (known)
+        return this.settle(sessionId, submission, known, registry, true);
       if (submission.kind === "send")
         await submission.capture.auxiliaryDraftOwner?.flush();
-      if (submission.observedReceipt) return submission.observedReceipt;
       result = await this.enqueue(api, sessionId, submission);
       if (result.state === "rejected") {
         // 同じ ID での再試行の事前検査は受付ロック内で行うが、識別情報の競合によっても拒否される。
@@ -225,10 +254,7 @@ export class SessionTurnAcceptance {
     sessionId: string,
     submission: Submission,
   ) {
-    const requestId =
-      submission.kind === "send"
-        ? submission.capture.request.clientRequestId!
-        : submission.request.clientRequestId;
+    const requestId = this.requestId(submission);
     const receipt = await api.getSessionTurnQueueReceipt(sessionId, requestId);
     if (receipt) this.validateReceipt(sessionId, submission, receipt);
     return receipt;
@@ -250,10 +276,7 @@ export class SessionTurnAcceptance {
     submission: Submission,
     receipt: SessionTurnQueueReceipt,
   ) {
-    const requestId =
-      submission.kind === "send"
-        ? submission.capture.request.clientRequestId
-        : submission.request.clientRequestId;
+    const requestId = this.requestId(submission);
     if (
       receipt.sessionId !== sessionId ||
       receipt.requestId !== requestId ||
@@ -263,9 +286,21 @@ export class SessionTurnAcceptance {
       return false;
     if (submission.kind === "resend") {
       const source = receipt.accepted?.retrySource;
+      const edit = submission.request.edit;
+      const accepted = receipt.accepted?.request;
       return (
         source?.receiptId === submission.request.receiptId &&
-        source.turnId === submission.request.turnId
+        source.turnId === submission.request.turnId &&
+        (!edit ||
+          (accepted?.userMessage === edit.userMessage.trim() &&
+            accepted.executionOptions.model === edit.executionOptions.model &&
+            accepted.executionOptions.reasoningEffort ===
+              edit.executionOptions.reasoningEffort &&
+            accepted.executionOptions.codexSpeed ===
+              edit.executionOptions.codexSpeed &&
+            accepted.executionOptions.customAgentName ===
+              edit.executionOptions.customAgentName &&
+            sameSessionReply(accepted.replyTo, edit.replyTo)))
       );
     }
     if (!receipt.accepted) return true;
@@ -306,7 +341,7 @@ export class SessionTurnAcceptance {
         else if (recovering)
           this.requests.set(sessionId, {
             phase: "rejected",
-            incarnationId: this.incarnation(submission),
+            request: submission.request,
             reason: result.reason,
           });
       }

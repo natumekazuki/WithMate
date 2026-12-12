@@ -1,4 +1,10 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { frontmatterFromMarkdown } from "mdast-util-frontmatter";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { mathFromMarkdown } from "mdast-util-math";
+import { frontmatter } from "micromark-extension-frontmatter";
+import { gfm } from "micromark-extension-gfm";
+import { math } from "micromark-extension-math";
 import type { Root, RootContent } from "mdast";
 import {
   findLocalMarkdownImageReferences,
@@ -28,6 +34,15 @@ export function findLocalPrCommentImages(
       node.children.forEach(collect);
     }
   }
-  collect(fromMarkdown(text));
+  collect(
+    fromMarkdown(text, {
+      extensions: [frontmatter(), gfm(), math({ singleDollarTextMath: false })],
+      mdastExtensions: [
+        frontmatterFromMarkdown(),
+        gfmFromMarkdown(),
+        mathFromMarkdown(),
+      ],
+    }),
+  );
   return images;
 }

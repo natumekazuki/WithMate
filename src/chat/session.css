@@ -1607,11 +1607,7 @@ button.session-message-mention:focus-visible {
 
 .message-text-wrapper:is(:hover, :focus-within) > .message-collapse-control,
 .message-collapse-control:has(> .reply-toggle[aria-pressed="true"]),
-/* 保存済みの失敗では、ホバーできる本文行も返信ボタンもない場合がある。 */
-.message-card:is(:hover, :focus-within) .message-text-wrapper:has(
-  > [data-message-body]:empty,
-  > [data-message-body] > .rich-text:only-child:empty
-) > .message-collapse-control:has(> .failed-turn-resend) {
+.message-collapse-control.failed-turn-actions {
   opacity: 1;
 
   > button {
@@ -1619,12 +1615,34 @@ button.session-message-mention:focus-visible {
   }
 }
 
-.message-collapse-control > .failed-turn-retry-feedback {
-  clear: right;
-  inline-size: fit-content;
-  max-inline-size: 100%;
-  margin-inline-start: auto;
+.message-collapse-control.failed-turn-actions {
+  position: static;
+  display: flex;
+  flex-flow: row-reverse wrap;
+  gap: 6px;
+  margin-block-end: 6px;
+
+  > button {
+    position: static;
+    float: none;
+    margin: 0;
+  }
+}
+
+.failed-turn-actions > .failed-turn-retry-feedback {
+  flex: 1 0 100%;
   overflow-wrap: anywhere;
+}
+
+.composer-reply-target {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+
+  > :first-child {
+    flex: 1;
+    min-inline-size: 0;
+  }
 }
 
 .message-collapse-toggle:hover {

@@ -21,7 +21,7 @@ import type {
 // @test-value v2
 // kind = "contract"
 // claim = "失敗レスポンスから保存済みの確定失敗を再実行し、Detailsで編集差と元送信者を示す。取得失敗から再取得でき、二重送信を防ぐ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dock・回復操作; docs/design/session-run-lifecycle.md#gui-turn-queue" }
+// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; docs/design/session-history.md: Main列の初期枠・子Session枠" }
 // fault = "失敗以外に操作を出す、編集差や取得失敗を伏せる、対象identityを取り違える、受付中に二重送信する"
 // observable = "失敗レスポンスの操作、Detailsの編集差・元送信者の項目と説明文の不在、失敗の表示・回復、送信された対象と要求数"
 // observation_boundary = "component-behavior"
@@ -188,17 +188,51 @@ test("failed message resends its saved Turn once and reports edited input", asyn
     historyIndex: 5,
   };
   const readContext = { ownerSessionId: "recipient", target };
+  const captured = {
+    request: {
+      clientRequestId: "source",
+      userMessage: "Prompt",
+      executionOptions: {
+        model: "fixture",
+        reasoningEffort: "medium",
+        codexSpeed: "standard",
+        approvalMode: "on-request",
+        codexSandboxMode: "workspace-write",
+        codexReviewer: "user",
+        customAgentName: "",
+      } as const,
+    },
+    attachments: [],
+    provider: "codex",
+    workspacePath: "",
+    origin,
+  };
+  const receipt: SessionTurnQueueReceipt = {
+    ...target,
+    id: "source",
+    requestId: "source",
+    sequence: 1,
+    queuePosition: 1,
+    state: "failed",
+    userMessageSeq: 4,
+    turnId: "42",
+    accepted: captured,
+    captured,
+    dispatched: captured,
+    reason: "failed",
+    releasedAt: null,
+    createdAt: "",
+    updatedAt: "",
+  };
   /** 同じ失敗メッセージの取得境界と再送ボタンを試験用受付に接続する。 */
   const render = () => (
     <FailedTurnRetryContext.Provider value={context}>
       <TurnInputReadBoundary message={message} context={readContext}>
-        {(read) => (
-          <FailedTurnRetry
-            message={message}
-            context={readContext}
-            read={read}
-          />
-        )}
+        {(read) =>
+          read.observed?.turnState === "failed" ? (
+            <FailedTurnRetry receipt={receipt} target={target} />
+          ) : null
+        }
       </TurnInputReadBoundary>
     </FailedTurnRetryContext.Provider>
   );
@@ -281,11 +315,9 @@ test("failed message resends its saved Turn once and reports edited input", asyn
           <TurnInputReadBoundary message={message} context={readContext}>
             {(read) => (
               <>
-                <FailedTurnRetry
-                  message={message}
-                  context={readContext}
-                  read={read}
-                />
+                {read.observed?.turnState === "failed" ? (
+                  <FailedTurnRetry receipt={receipt} target={target} />
+                ) : null}
                 <TurnExecutionDetails
                   message={message}
                   context={readContext}

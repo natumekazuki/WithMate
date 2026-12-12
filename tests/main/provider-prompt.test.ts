@@ -105,7 +105,7 @@ it("Session指示の再実行はGUI操作と元送信者を分ける", () => {
     retrySource: {
       receiptId: "source-receipt",
       turnId: "12",
-      changedSinceAcceptance: true,
+      changedSinceAcceptance: false,
       origin: {
         kind: "session",
         operation: "send",
@@ -126,6 +126,10 @@ it("Session指示の再実行はGUI操作と元送信者を分ける", () => {
     ...provenance,
     originalChanged: true,
   });
+  const alreadyEdited = composeProviderInput("編集して再送", {
+    ...provenance,
+    retrySource: { ...provenance.retrySource!, userEdited: true },
+  });
   for (const text of [exact, edited]) {
     assert.match(text, /Retry requested by: GUI user/);
     assert.match(text, /Original sender: Session/);
@@ -136,6 +140,8 @@ it("Session指示の再実行はGUI操作と元送信者を分ける", () => {
   assert.match(edited, /Starting input edited by: GUI user/);
   assert.match(edited, /# User Input\n\n今回の指示$/);
   assert.doesNotMatch(edited, /# Retried Session Input/);
+  assert.match(alreadyEdited, /Original sender: Session/);
+  assert.match(alreadyEdited, /# User Input\n\n編集して再送$/);
 });
 
 // @test-value v2

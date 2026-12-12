@@ -1,71 +1,51 @@
 import { useRef, useState } from "react";
-import type { Message } from "../../../src-shared/session/session-state.js";
+import type { SessionTarget } from "../../../src-shared/session/session-target.js";
+import {
+  failedTurnRetryInput,
+  type SessionTurnQueueReceipt,
+} from "../../../src-shared/session/session-turn-queue.js";
 import { LoadError } from "../../ui/load-error.js";
 import { ComposerIcon } from "../composer/composer-icon.js";
 import { createSessionTurnClientRequestId } from "../runtime/session-submit-coordinator.js";
 import { useFailedTurnRetry } from "../runtime/failed-turn-retry-context.js";
-import type {
-  useTurnInputRead,
-  TurnInputReadContext,
-} from "./turn-input-details.js";
+import { TurnAcceptanceUnknownError } from "../runtime/session-turn-acceptance.js";
 
-/** 再送の説明に使う応答と、正確な失敗 Turn を確認するための読み取り情報。 */
-type Props = {
-  message: Message;
-  context: TurnInputReadContext;
-  read: ReturnType<typeof useTurnInputRead>;
-};
-
-/** 固定された開始入力の失敗を保存情報から確認できる場合だけ、再送を提示する。 */
-export function FailedTurnRetry({ message, context, read }: Props) {
+/** 開始前・開始後の失敗行から同じ受付と編集操作を使う。 */
+export function FailedTurnRetry({
+  receipt,
+  target,
+}: {
+  receipt: SessionTurnQueueReceipt;
+  target: SessionTarget;
+}) {
   const retry = useFailedTurnRetry();
-  const [busy, setBusy] = useState(false);
   const pending = useRef(false);
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const execution = read.observed;
-  if (
-    !retry ||
-    read.readError ||
-    execution?.turnState !== "failed" ||
-    execution.receiptState !== "failed" ||
-    !execution.isFixedStart ||
-    !execution.turnId ||
-    !execution.receiptId ||
-    !execution.origin
-  )
-    return null;
-  const { receiptId, turnId } = execution;
-  /** 現在も再送可能なら元の受付と Turn を指定して一度だけ要求し、失敗を所有元か行内へ通知する。 */
+  if (!retry || !failedTurnRetryInput(receipt)) return null;
+  const disabled = busy || retry.blocked(target.sessionId);
+  /** ボタン連打では同じ操作を重ねず、確定拒否の理由を元の行に残す。 */
   const submit = async () => {
-    if (pending.current || retry.blocked(context.target.sessionId)) return;
+    if (disabled || pending.current) return;
     pending.current = true;
     setBusy(true);
     setError("");
     try {
       await retry.submit({
-        target: context.target,
-        receiptId,
-        turnId,
+        target,
+        receiptId: receipt.id,
+        turnId: receipt.turnId,
         clientRequestId: createSessionTurnClientRequestId(),
       });
     } catch (failure) {
-      const reason =
-        failure instanceof Error
-          ? failure.message
-          : "Could not resend this failed Turn.";
-      if (retry.onError)
-        retry.onError(
-          context.target.sessionId,
-          reason,
-          message.text.trim().slice(0, 80) || "failed response",
-        );
-      else setError(reason);
+      if (!(failure instanceof TurnAcceptanceUnknownError))
+        setError(failure instanceof Error ? failure.message : String(failure));
     } finally {
       pending.current = false;
       setBusy(false);
     }
   };
-  const name = context.target.kind === "main" ? "Main" : "Auxiliary";
+  const name = target.kind === "main" ? "Main" : "Auxiliary";
   const label = `${name}: Resend Failed Turn`;
   return (
     <>
@@ -74,17 +54,29 @@ export function FailedTurnRetry({ message, context, read }: Props) {
         type="button"
         title={label}
         aria-label={label}
-        disabled={busy || retry.blocked(context.target.sessionId)}
+        aria-busy={busy || undefined}
+        disabled={disabled}
         onClick={() => void submit()}
       >
         <ComposerIcon name="resend" />
-        <span className="visually-hidden">Resend</span>
       </button>
+      {retry.edit ? (
+        <button
+          className="message-collapse-toggle"
+          type="button"
+          title="Edit and Resend"
+          aria-label="Edit and Resend"
+          disabled={disabled}
+          onClick={() => {
+            setError("");
+            retry.edit?.(target, receipt);
+          }}
+        >
+          <ComposerIcon name="edit" />
+        </button>
+      ) : null}
       {error ? (
-        <LoadError
-          className="failed-turn-retry-feedback"
-          message={`Resend: ${error}${error.includes("Check Receipt") ? "" : " Check the reason, then try Resend again."}`}
-        />
+        <LoadError className="failed-turn-retry-feedback" message={error} />
       ) : null}
     </>
   );

@@ -95,12 +95,22 @@ test("saved PR descriptions and comments can show referenced local images withou
     ...attachment,
     comment: true,
     description: [
+      "---",
+      `example: ${formatMarkdownImageReference(unlisted)}`,
+      "---",
       formatMarkdownImageReference(screenshot),
-      formatMarkdownImageReference(unrelated),
+      "See the figure.[^figure]",
+      "",
+      `[^figure]: ${formatMarkdownImageReference(unrelated)}`,
+      "",
       `\`${formatMarkdownImageReference(unlisted)}\``,
+      `\\${formatMarkdownImageReference(unlisted)}`,
       "\`\`\`md",
       formatMarkdownImageReference(aliased),
       "\`\`\`",
+      "$$",
+      formatMarkdownImageReference(unlisted),
+      "$$",
     ].join("\n"),
   };
   assert.equal(await authorizeLocalPrImage(root, target, comment), directory);
