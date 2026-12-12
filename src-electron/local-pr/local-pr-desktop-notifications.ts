@@ -4,7 +4,7 @@ import type {
   SessionTurnNotificationHandle,
   SessionTurnNotificationOptions,
 } from "../session/session-turn-notification-service.js";
-import { localPrRepositoryLabel } from "./local-pr-overview-service.js";
+import { repositoryName } from "../../src-shared/local-pr/repository-labels.js";
 import type { LocalPrChangeEvent } from "./local-pr-service.js";
 
 /** 既存のデスクトップ通知基盤と、権限を追加しない閲覧経路への接続。 */
@@ -50,7 +50,7 @@ export class LocalPrDesktopNotifications {
         return;
       const { id: prId, latestVersion } = event.pr;
       const target = { prId };
-      const label = localPrRepositoryLabel(repositoryPath);
+      const label = repositoryName(repositoryPath);
       const notification = this.deps.create({
         id: randomUUID(),
         groupId: "withmate-local-pr",

@@ -14,7 +14,10 @@ import {
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { installIntersectionObserver } from "../support/intersection-observer.js";
 import type { LocalPrCiRun } from "../../src-shared/local-pr/local-pr-ci-contract.js";
-import { repositoryDisplayLabels } from "../../src-shared/local-pr/repository-labels.js";
+import {
+  repositoryDisplayLabels,
+  repositoryName,
+} from "../../src-shared/local-pr/repository-labels.js";
 
 /** 大小文字だけが異なる実体を持てる環境でも、表示で登録を区別する。 */
 test("case-only repository paths keep distinct labels and IDs", () => {
@@ -188,6 +191,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   let reads = 0;
   let listReads = 0;
   let ciReads = 0;
+  let lastCiTarget: string | undefined;
   const activeRun: LocalPrCiRun = {
     id: "c89387f6-927f-4d97-936f-77fc2ae7f58c",
     headCommit: sha,
@@ -282,6 +286,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       };
     if (operation === "pr_ci_status") {
       ciReads += 1;
+      lastCiTarget = localPrGuiInput.pr_ci_status.parse(input).prId;
       return {
         ok: true,
         data: {
@@ -881,27 +886,31 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     dom.window.document.body.append(home);
     const homeRoot = createRoot(home);
     roots.push(homeRoot);
-    await act(async () =>
-      homeRoot.render(
-        React.createElement(HomeLocalPrPanel, {
-          api: {
-            /** PR窓と同じ保存パス・IDをHomeの一覧に渡す。 */
-            listHomeLocalPrs: async () =>
-              [detail, another].map((pr, index) => ({
-                repositoryId: pr.repositoryId,
-                repositoryPath: pr.repositoryPath,
-                label: index === 0 ? "app" : "App",
-                items: [pr],
-                counts: { open: 1, merged: 0, closed: 0 },
-              })),
-            /** 描画だけを確認するため、別窓は開かない。 */
-            openHomeLocalPr: async () => {},
-            /** この検証では初回描画後に一覧データを変更しない。 */
-            subscribeHomeLocalPrs: () => () => {},
-          },
-        }),
-      ),
-    );
+    /** PR窓と同じ登録をHomeの集計結果として渡す。 */
+    const renderHome = async (repositories: LocalPrDetail[]) => {
+      await act(async () =>
+        homeRoot.render(
+          React.createElement(HomeLocalPrPanel, {
+            api: {
+              /** PR窓と同じ保存パス・IDをHomeの一覧に渡す。 */
+              listHomeLocalPrs: async () =>
+                repositories.map((pr) => ({
+                  repositoryId: pr.repositoryId,
+                  repositoryPath: pr.repositoryPath,
+                  label: repositoryName(pr.repositoryPath),
+                  items: [pr],
+                  counts: { open: 1, merged: 0, closed: 0 },
+                })),
+              /** 描画だけを確認するため、別窓は開かない。 */
+              openHomeLocalPr: async () => {},
+              /** この検証では初回描画後に一覧データを変更しない。 */
+              subscribeHomeLocalPrs: () => () => {},
+            },
+          }),
+        ),
+      );
+    };
+    await renderHome([detail, another]);
     assert.deepEqual(
       [...home.querySelectorAll(".home-local-pr-repo strong")].map(
         (strong) => strong.textContent,
@@ -978,6 +987,68 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       first.querySelector(".local-pr-id code")?.textContent,
       another.id,
     );
+    for (const suffixPath of ["C:/work/app.git", "C:\\work\\app.git\\.git"]) {
+      const distinct = [
+        {
+          ...detail,
+          repositoryPath: "C:/work/app/.git",
+          state: "open" as const,
+        },
+        { ...another, repositoryPath: suffixPath, state: "open" as const },
+      ];
+      entries.splice(0, entries.length, ...distinct);
+      await act(async () => {
+        listeners.forEach((listener) => listener());
+        statusFilter.value = "open";
+        statusFilter.dispatchEvent(
+          new dom.window.Event("change", { bubbles: true }),
+        );
+      });
+      await renderHome(distinct);
+      assert.deepEqual(
+        [...home.querySelectorAll(".home-local-pr-repo strong")].map(
+          (strong) => strong.textContent,
+        ),
+        ["app", "app.git"],
+      );
+      for (const [index, name] of ["app", "app.git"].entries()) {
+        const pr = distinct[index];
+        const option: HTMLOptionElement | null = repoFilter.options.item(
+          index + 1,
+        );
+        assert.ok(option);
+        assert.equal(option.textContent, name);
+        assert.equal(option.value, pr.repositoryId);
+        await act(async () => {
+          repoFilter.value = option.value;
+          repoFilter.dispatchEvent(
+            new dom.window.Event("change", { bubbles: true }),
+          );
+        });
+        const visible: NodeListOf<HTMLButtonElement> = first.querySelectorAll(
+          ".local-pr-list-item",
+        );
+        assert.equal(visible.length, 1);
+        assert.equal(visible[0].querySelector("strong")?.textContent, pr.title);
+        await act(async () => visible[0].click());
+        assert.equal(
+          first.querySelector(".local-pr-id code")?.textContent,
+          pr.id,
+        );
+        const more: HTMLElement | null = first.querySelector(
+          "summary[aria-label='More Actions']",
+        );
+        assert.ok(more);
+        await act(async () => more.click());
+        await act(async () => button("Repository CI Permissions…").click());
+        assert.equal(
+          first.querySelector("dialog[open] strong")?.textContent,
+          name,
+        );
+        assert.equal(lastCiTarget, pr.id);
+        await act(async () => button("Close").click());
+      }
+    }
   } finally {
     await act(async () => roots.forEach((root) => root.unmount()));
     await vite.close();

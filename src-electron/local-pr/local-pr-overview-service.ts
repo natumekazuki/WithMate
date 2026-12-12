@@ -1,14 +1,6 @@
-import path from "node:path";
 import type { LocalPrOverviewGroup } from "../../src-shared/local-pr/local-pr-overview.js";
+import { repositoryName } from "../../src-shared/local-pr/repository-labels.js";
 import type { LocalPrStore } from "./local-pr-store.js";
-
-/** 保存された正規の Git 共通ディレクトリから、短いリポジトリ名を取り出す。 */
-export function localPrRepositoryLabel(repositoryPath: string): string {
-  const leaf = path.basename(repositoryPath);
-  return leaf.toLowerCase() === ".git"
-    ? path.basename(path.dirname(repositoryPath)) || repositoryPath
-    : leaf || repositoryPath;
-}
 
 /** 現在のストレージ世代を読める場合だけ参照を返す依存先。 */
 type OverviewStorage = {
@@ -76,7 +68,7 @@ export class LocalPrOverviewService {
         group = {
           repositoryId,
           repositoryPath,
-          label: localPrRepositoryLabel(repositoryPath),
+          label: repositoryName(repositoryPath),
           counts: { open: 0, merged: 0, closed: 0 },
           items: [],
         };

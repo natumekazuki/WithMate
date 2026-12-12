@@ -5,11 +5,11 @@ type RepositoryLabelSource = {
   label?: string;
 };
 
-/** 名前と親階層を分ける。チェックアウトの .git 自体は名前に含めない。 */
+/** チェックアウト直下の .git だけを除き、リポジトリ名の綴りは残す。 */
 function repositoryParts(repositoryPath: string) {
   const parents = repositoryPath.split(/[\\/]+/u).filter(Boolean);
   if (parents.at(-1)?.toLowerCase() === ".git") parents.pop();
-  const name = parents.pop()?.replace(/\.git$/iu, "") || repositoryPath;
+  const name = parents.pop() || repositoryPath;
   return { parents, name };
 }
 
