@@ -1090,21 +1090,20 @@ function PrSections({
                       </div>
                     </>
                   )}
-                  {data.definition.state === "valid" && (
-                    <div className="local-pr-ci-group">
-                      {!data.allowed && (
-                        <span className="local-pr-warning">Not Allowed</span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={(event) =>
-                          onOpenPermissions(event.currentTarget)
-                        }
-                      >
-                        Permissions…
-                      </button>
-                    </div>
-                  )}
+                  <div className="local-pr-ci-group">
+                    {data.definition.state === "valid" && !data.allowed && (
+                      <span className="local-pr-warning">Not Allowed</span>
+                    )}
+                    <button
+                      type="button"
+                      disabled={data.definition.state !== "valid"}
+                      onClick={(event) =>
+                        onOpenPermissions(event.currentTarget)
+                      }
+                    >
+                      Permissions…
+                    </button>
+                  </div>
                   {active ? (
                     !otherActive && stop(active)
                   ) : (
@@ -2593,7 +2592,7 @@ function ReviewControls({
                   onOpenCiPermissions(detailsToggle.current);
               }}
             >
-              Repository CI Permissions…
+              CI Definition Permissions…
             </button>
           </div>
           {open && confirmClose && (
@@ -2724,7 +2723,7 @@ function CiPermissionsDialog({
       <ReadState
         state={status}
         retry={refresh}
-        loadingLabel="Loading Repository CI Permissions"
+        loadingLabel="Loading CI Definition Permissions"
       />
       {status.data && !targetMatches && (
         <p className="local-pr-warning" role="alert">
@@ -2745,6 +2744,7 @@ function CiPermissionsDialog({
         >
           <button
             type="button"
+            className={!showDefinition ? "is-active" : undefined}
             aria-pressed={!showDefinition}
             onClick={() => setShowDefinition(false)}
           >
@@ -2752,6 +2752,7 @@ function CiPermissionsDialog({
           </button>
           <button
             type="button"
+            className={showDefinition ? "is-active" : undefined}
             aria-pressed={showDefinition}
             onClick={() => setShowDefinition(true)}
           >

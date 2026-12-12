@@ -13,7 +13,10 @@ import {
   type LocalPrWindowApi,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { installIntersectionObserver } from "../support/intersection-observer.js";
-import type { LocalPrCiRun } from "../../src-shared/local-pr/local-pr-ci-contract.js";
+import type {
+  LocalPrCiDefinition,
+  LocalPrCiRun,
+} from "../../src-shared/local-pr/local-pr-ci-contract.js";
 import {
   repositoryDisplayLabels,
   repositoryName,
@@ -69,13 +72,22 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     window: globalThis.window,
     document: globalThis.document,
     HTMLElement: globalThis.HTMLElement,
+    ResizeObserver: globalThis.ResizeObserver,
   };
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
     HTMLElement: dom.window.HTMLElement,
+    ResizeObserver: class {
+      /** 差分の実寸を持たない DOM でも監視の登録を受け付ける。 */
+      observe() {}
+      /** 登録の解除を受け付ける。 */
+      disconnect() {}
+    },
     IS_REACT_ACT_ENVIRONMENT: true,
   });
+  dom.window.HTMLElement.prototype.scrollTo = () => {};
+  dom.window.HTMLElement.prototype.scrollIntoView = () => {};
   const author = {
     kind: "main",
     sessionId: "fixture",
@@ -207,6 +219,12 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     exitCode: null,
     error: null,
   };
+  let ciDefinition: LocalPrCiDefinition = {
+    state: "valid",
+    error: null,
+    source: activeRun.source,
+  };
+  let ciAllowed = true;
   const failedRun: LocalPrCiRun = {
     ...activeRun,
     id: "d1a151c8-787f-45e4-aef3-fac4fd3ca527",
@@ -292,9 +310,9 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       return {
         ok: true,
         data: {
-          allowed: true,
+          allowed: ciAllowed,
           headCommit: sha,
-          definition: { state: "valid", error: null, source: activeRun.source },
+          definition: ciDefinition,
           runs: [activeRun, failedRun],
           activeRun,
           hasMore: false,
@@ -314,8 +332,17 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         ok: true,
         data: {
           headCommit,
-          definition: { state: "valid", error: null, source: activeRun.source },
-          permission: { blobId: "b".repeat(40), allowed: true, previous: null },
+          definition: ciDefinition,
+          permission:
+            ciDefinition.state === "valid"
+              ? {
+                  blobId: "b".repeat(40),
+                  allowed: ciAllowed,
+                  previous: ciAllowed
+                    ? null
+                    : { blobId: sha, source: "commands: [npm run typecheck]" },
+                }
+              : null,
         },
       };
     }
@@ -1065,7 +1092,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         );
         assert.ok(more);
         await act(async () => more.click());
-        await act(async () => button("Repository CI Permissions…").click());
+        await act(async () => button("CI Definition Permissions…").click());
         assert.equal(
           first.querySelector("dialog[open] strong")?.textContent,
           name,
@@ -1103,6 +1130,11 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     const earlyModal = first.querySelector("dialog[open]");
     assert.ok(earlyModal);
     assert.match(earlyModal.textContent ?? "", /v1/u);
+    assert.ok(
+      earlyModal.querySelector(
+        '[aria-label="Loading CI Definition Permissions"]',
+      ),
+    );
     assert.equal(earlyModal.querySelector("input[type=checkbox]"), null);
     entries[0] = {
       ...entries[0],
@@ -1134,10 +1166,67 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       "summary[aria-label='More Actions']",
     );
     assert.ok(menu);
+    ciAllowed = false;
     await act(async () => menu.click());
-    await act(async () => button("Repository CI Permissions…").click());
+    await act(async () => button("CI Definition Permissions…").click());
     assert.deepEqual(reviews.at(-1), { prId: detail.id, version: 1 });
+    const permissionDialog = first.querySelector("dialog[open]");
+    assert.ok(permissionDialog);
+    const [changes, definition] =
+      permissionDialog.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="CI Definition Review"] button',
+      );
+    assert.ok(changes && definition);
+    assert.equal(changes.getAttribute("aria-pressed"), "true");
+    assert.match(permissionDialog.textContent ?? "", /npm run typecheck/u);
+    await act(async () => definition.click());
+    assert.equal(changes.getAttribute("aria-pressed"), "false");
+    assert.equal(definition.getAttribute("aria-pressed"), "true");
+    assert.equal(
+      permissionDialog.querySelector("pre")?.textContent,
+      activeRun.source,
+    );
+    await act(async () => changes.click());
+    assert.equal(definition.getAttribute("aria-pressed"), "false");
+    assert.match(permissionDialog.textContent ?? "", /npm run typecheck/u);
+    const reviewedCheckbox = permissionDialog.querySelector<HTMLInputElement>(
+      "input[type=checkbox]",
+    );
+    assert.ok(reviewedCheckbox);
+    await act(async () => reviewedCheckbox.click());
+    assert.deepEqual(grants.at(-1), {
+      prId: detail.id,
+      version: 1,
+      headCommit: sha,
+      blobId: "b".repeat(40),
+      previousBlobId: sha,
+      allowed: true,
+    });
     await act(async () => button("Close").click());
+    for (const [state, label] of [
+      ["unconfigured", "Not Configured"],
+      ["invalid", "Invalid Definition"],
+      ["unavailable", "Definition Unavailable"],
+    ] as const) {
+      ciDefinition = { state, error: null, source: null };
+      await act(async () => button("Reload Pull Requests").click());
+      const ciPanel: Element | null = first.querySelector(".local-pr-ci");
+      assert.ok(ciPanel);
+      assert.ok(ciPanel.textContent?.includes(label));
+      assert.doesNotMatch(ciPanel.textContent ?? "", /Not Allowed/u);
+      assert.equal(button("Permissions…").disabled, true);
+      await act(async () => menu.click());
+      await act(async () => button("CI Definition Permissions…").click());
+      const unavailableDialog: Element | null =
+        first.querySelector("dialog[open]");
+      assert.ok(unavailableDialog);
+      assert.ok(unavailableDialog.textContent?.includes(label));
+      assert.equal(
+        unavailableDialog.querySelector("input[type=checkbox]"),
+        null,
+      );
+      await act(async () => button("Close").click());
+    }
   } finally {
     await act(async () => roots.forEach((root) => root.unmount()));
     await vite.close();
