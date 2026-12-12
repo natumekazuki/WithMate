@@ -3,6 +3,8 @@ import { CODEX_SPEED_VALUES } from "../settings/codex-speed.js";
 import { SESSION_TURN_CLIENT_REQUEST_ID_PATTERN } from "./runtime-state.js";
 import { sessionTargetSchema } from "./session-target.js";
 import {
+  isValidSessionScheduleWindow,
+  SESSION_SCHEDULE_WINDOW_ORDER_ERROR,
   validateSessionScheduleCron,
   type SessionScheduleTrigger,
 } from "./session-schedule-trigger.js";
@@ -14,6 +16,24 @@ const uuid = z
   .regex(SESSION_TURN_CLIENT_REQUEST_ID_PATTERN, "Expected a UUID.");
 const turnId = z.string().regex(/^[1-9]\d*$/);
 const isoDateTime = z.iso.datetime();
+const normalizedIsoDateTime = isoDateTime.transform((at) =>
+  new Date(at).toISOString(),
+);
+const optionalNullableIsoDateTime = normalizedIsoDateTime.nullable().optional();
+
+/** 有効期間の開始日時・終了日時が両方指定されたとき、終了が開始以上であることを検証する。 */
+export function refineSessionScheduleWindow(
+  value: { startsAt?: string | null; endsAt?: string | null },
+  context: z.RefinementCtx,
+): void {
+  if (!isValidSessionScheduleWindow(value)) {
+    context.addIssue({
+      code: "custom",
+      path: ["endsAt"],
+      message: SESSION_SCHEDULE_WINDOW_ORDER_ERROR,
+    });
+  }
+}
 
 /** 単発はUTCの瞬間、繰り返しは5-field Cronを受け付け、保存形はUTCのISO日時にそろえる。 */
 export const sessionScheduleTriggerSchema = z.discriminatedUnion("kind", [
@@ -98,28 +118,42 @@ export const sessionScheduleStateSchema = z.enum([
   "canceled",
 ]);
 
+/** 予約作成の共通オブジェクト定義。Agent 公開スキーマではここから target を除いて再利用する。 */
+export const sessionScheduleCreateObjectSchema = z
+  .object({
+    id: uuid,
+    target: sessionTargetSchema,
+    trigger: sessionScheduleTriggerSchema,
+    startsAt: optionalNullableIsoDateTime,
+    endsAt: optionalNullableIsoDateTime,
+    input: sessionScheduleInputSchema,
+  })
+  .strict();
+
 /** 予約管理の保存操作。Agentの操作対象は保存層でも呼出元の個体に限る。 */
 export const sessionScheduleRequestSchemas = {
-  create: z
-    .object({
-      id: uuid,
-      target: sessionTargetSchema,
-      trigger: sessionScheduleTriggerSchema,
-      input: sessionScheduleInputSchema,
-    })
-    .strict(),
+  create: sessionScheduleCreateObjectSchema.superRefine(
+    refineSessionScheduleWindow,
+  ),
   update: z
     .object({
       id: uuid,
       expectedRevision: revision.optional(),
       trigger: sessionScheduleTriggerSchema.optional(),
+      startsAt: optionalNullableIsoDateTime,
+      endsAt: optionalNullableIsoDateTime,
       input: sessionScheduleInputSchema.optional(),
     })
     .strict()
     .refine(
-      (value) => value.trigger !== undefined || value.input !== undefined,
-      "Trigger or input is required.",
-    ),
+      (value) =>
+        value.trigger !== undefined ||
+        value.input !== undefined ||
+        value.startsAt !== undefined ||
+        value.endsAt !== undefined,
+      "Trigger, input, or active window is required.",
+    )
+    .superRefine(refineSessionScheduleWindow),
   pause: z.object({ id: uuid, expectedRevision: revision.optional() }).strict(),
   resume: z
     .object({ id: uuid, expectedRevision: revision.optional() })
@@ -189,6 +223,8 @@ export const sessionScheduleSchema = z
       z.object({ kind: z.literal("once"), at: isoDateTime }).strict(),
       z.object({ kind: z.literal("cron"), expression: z.string() }).strict(),
     ]),
+    startsAt: isoDateTime.nullable(),
+    endsAt: isoDateTime.nullable(),
     input: sessionScheduleInputSchema,
     registrar: sessionScheduleActorSchema,
     state: sessionScheduleStateSchema,

@@ -30,9 +30,12 @@ import {
   type ScheduleStatusFilter,
 } from "../../src/schedules/schedule-projection.js";
 import {
+  formatLocalDateTime,
   formatLocalTimeZoneForDate,
-  formatUtcDateTime,
+  getLocalDateTimeInputStep,
   getLocalTimeZoneName,
+  isSameLocalDateTimeInputValue,
+  normalizeLocalDateTimeInputValue,
   parseLocalDateTimeInputValue,
   previewScheduleTrigger,
   toLocalDateTimeInputValue,
@@ -78,7 +81,51 @@ test("schedule-time converts local datetime inputs without hardcoded timezone an
   const iso = "2026-12-10T09:30:00.000Z";
   const localInput = toLocalDateTimeInputValue(iso);
   assert.equal(parseLocalDateTimeInputValue(localInput), iso);
-  assert.equal(formatUtcDateTime(iso), "2026-12-10 09:30 UTC");
+  assert.match(
+    formatLocalDateTime(iso),
+    /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:00$/,
+  );
+  assert.equal(getLocalDateTimeInputStep(localInput), undefined);
+
+  const isoWithSeconds = "2026-12-10T09:30:45.000Z";
+  const localWithSeconds = toLocalDateTimeInputValue(isoWithSeconds);
+  assert.ok(localWithSeconds.endsWith(":45"));
+  assert.equal(parseLocalDateTimeInputValue(localWithSeconds), isoWithSeconds);
+  assert.match(
+    formatLocalDateTime(isoWithSeconds),
+    /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:45$/,
+  );
+  assert.equal(getLocalDateTimeInputStep(localWithSeconds), "1");
+
+  const isoWithMillis = "2026-12-10T09:30:37.125Z";
+  const localWithMillis = toLocalDateTimeInputValue(isoWithMillis);
+  assert.ok(localWithMillis.endsWith(":37.125"));
+  assert.equal(parseLocalDateTimeInputValue(localWithMillis), isoWithMillis);
+  assert.match(
+    formatLocalDateTime(isoWithMillis),
+    /^\d{4}\/\d{2}\/\d{2} \d{2}:\d{2}:37$/,
+  );
+  assert.equal(getLocalDateTimeInputStep(localWithMillis), "0.001");
+  assert.equal(
+    normalizeLocalDateTimeInputValue("2030-11-03T01:30:00.12"),
+    "2030-11-03T01:30:00.120",
+  );
+  assert.equal(
+    isSameLocalDateTimeInputValue(
+      "2030-11-03T01:30:00.12",
+      "2030-11-03T01:30:00.120",
+    ),
+    true,
+  );
+  assert.equal(
+    isSameLocalDateTimeInputValue("2030-11-03T01:30", "2030-11-03T01:30:00"),
+    true,
+  );
+  assert.equal(
+    isSameLocalDateTimeInputValue("2030-11-03T01:30:45", "2030-11-03T01:30:00"),
+    false,
+  );
+  assert.equal(normalizeLocalDateTimeInputValue("2030-02-30T01:30"), null);
 
   const cronPreview = previewScheduleTrigger(
     "cron",
@@ -118,6 +165,8 @@ test("schedule-projection distinguishes canceled schedules from pending retries 
     id: retryingRun.scheduleId,
     target,
     trigger: { kind: "once", at: "2026-12-09T12:00:00.000Z" },
+    startsAt: null,
+    endsAt: null,
     input: { userMessage: "Canceled retry" },
     registrar: { kind: "user" },
     state: "canceled",
@@ -213,6 +262,8 @@ test("HomeSchedulesPanel lists schedules, clears session filter with All Session
     id: scheduleId,
     target: mainTarget,
     trigger: { kind: "cron", expression: "*/15 * * * *" },
+    startsAt: null,
+    endsAt: null,
     input: { userMessage: "Check background task status\nReport to owner." },
     registrar: { kind: "user" },
     state: "active",
@@ -457,6 +508,8 @@ test("ScheduleDetailDialog omits trigger on edit unless trigger input changed", 
     id: randomUUID(),
     target: mainTarget,
     trigger: { kind: "once", at: preciseAt },
+    startsAt: null,
+    endsAt: null,
     input: { userMessage: "Original prompt" },
     registrar: { kind: "user" },
     state: "active",
@@ -649,6 +702,8 @@ function makeScheduleFixture(
     id,
     target,
     trigger: { kind: "once", at },
+    startsAt: null,
+    endsAt: null,
     input: { userMessage: `${labelPrefix}-${index}` },
     registrar: { kind: "user" },
     state,
@@ -1398,6 +1453,8 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
           id: string;
           target: SessionTarget;
           trigger: SessionSchedule["trigger"];
+          startsAt?: string | null;
+          endsAt?: string | null;
           input: SessionSchedule["input"];
         };
         createdCalls.push({ id: req.id, userMessage: req.input.userMessage });
@@ -1405,6 +1462,8 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
           id: req.id,
           target: req.target,
           trigger: req.trigger,
+          startsAt: req.startsAt ?? null,
+          endsAt: req.endsAt ?? null,
           input: req.input,
           registrar: { kind: "user" },
           state: "active",
@@ -1851,6 +1910,8 @@ test("ScheduleSessionPicker selects the focused option on Enter and ignores Ente
           id: string;
           target: SessionTarget;
           trigger: SessionSchedule["trigger"];
+          startsAt?: string | null;
+          endsAt?: string | null;
           input: SessionSchedule["input"];
         };
         createdRequests.push({ target: req.target });
@@ -2283,6 +2344,8 @@ test("ScheduleDetailDialog manages executionOptions override, keeps finished act
     id: scheduleId,
     target: mainTarget,
     trigger: { kind: "once", at: "2026-12-09T12:00:00.000Z" },
+    startsAt: null,
+    endsAt: null,
     input: {
       userMessage: "Run release check",
       executionOptions: {
@@ -2602,6 +2665,8 @@ test("HomeSchedulesPanel preserves non-prompt new schedule drafts and pending cr
           id: string;
           target: SessionTarget;
           trigger: SessionSchedule["trigger"];
+          startsAt?: string | null;
+          endsAt?: string | null;
           input: SessionSchedule["input"];
         };
         createdCalls.push(req);
@@ -2609,6 +2674,8 @@ test("HomeSchedulesPanel preserves non-prompt new schedule drafts and pending cr
           id: req.id,
           target: req.target,
           trigger: req.trigger,
+          startsAt: req.startsAt ?? null,
+          endsAt: req.endsAt ?? null,
           input: req.input,
           registrar: { kind: "user" },
           state: "active",
@@ -2884,6 +2951,8 @@ test("HomeSchedulesPanel refreshes list on late Pause/Resume/Cancel completion w
     id: schedAId,
     target: targetA,
     trigger: { kind: "cron", expression: "*/15 * * * *" },
+    startsAt: null,
+    endsAt: null,
     input: { userMessage: "Session A Cron" },
     registrar: { kind: "user" },
     state: "active",
@@ -3245,6 +3314,8 @@ test("HomeSchedulesPanel surfaces Pause/Cancel failures that complete after the 
     id: randomUUID(),
     target: targetA,
     trigger: { kind: "cron", expression: "*/15 * * * *" },
+    startsAt: null,
+    endsAt: null,
     input: { userMessage: "Session A failing cron" },
     registrar: { kind: "user" },
     state: "active",
@@ -3562,6 +3633,566 @@ test("useHomeSchedules refreshes rows and display names on matching Session inva
       dom.window.document.querySelectorAll(".home-schedule-row").length,
       0,
     );
+  } finally {
+    await act(async () => {
+      root?.unmount();
+    });
+    cleanup();
+  }
+});
+
+/** ScheduleDetailDialog と HomeSchedulesPanel で有効期間の作成・変更・解除・秒精度保持・逆転検証・表示を確認する。 */
+test("ScheduleDetailDialog creates, edits, preserves precision, clears, and validates schedule active windows", async () => {
+  const { dom, cleanup } = setupDom();
+  const mainTarget: SessionTarget = {
+    kind: "main",
+    sessionId: "main-window",
+    incarnationId: "inc-window",
+  };
+  const preciseStart = "2030-08-01T10:00:45.000Z";
+  const initialEnd = "2030-08-01T12:00:00.000Z";
+  const scheduleId = randomUUID();
+  const existingSchedule: SessionSchedule = {
+    id: scheduleId,
+    target: mainTarget,
+    trigger: { kind: "cron", expression: "0 * * * *" },
+    startsAt: preciseStart,
+    endsAt: initialEnd,
+    input: { userMessage: "Windowed cron prompt" },
+    registrar: { kind: "user" },
+    state: "active",
+    pauseReason: null,
+    revision: 1,
+    nextAt: "2030-08-01T11:00:00.000Z",
+    createdAt: "2030-08-01T08:00:00.000Z",
+    updatedAt: "2030-08-01T08:00:00.000Z",
+    latestRun: null,
+  };
+
+  const sentCreates: Array<Record<string, unknown>> = [];
+  const sentUpdates: Array<Record<string, unknown>> = [];
+  const api: HomeSchedulesApi = {
+    /** 予約操作の検証用モック。 */
+    executeSessionSchedule: (async (
+      operation: SessionScheduleOperation,
+      request: unknown,
+    ) => {
+      if (operation === "list") {
+        return {
+          ok: true,
+          data: { items: [existingSchedule], total: 1, nextOffset: null },
+        };
+      }
+      if (operation === "get") {
+        return { ok: true, data: existingSchedule };
+      }
+      if (operation === "list_runs") {
+        return { ok: true, data: { items: [], total: 0, nextOffset: null } };
+      }
+      if (operation === "create") {
+        const req = request as Record<string, unknown>;
+        sentCreates.push(req);
+        return {
+          ok: true,
+          data: {
+            ...existingSchedule,
+            id: String(req.id),
+            trigger: req.trigger as SessionSchedule["trigger"],
+            startsAt: (req.startsAt as string | null | undefined) ?? null,
+            endsAt: (req.endsAt as string | null | undefined) ?? null,
+            input: req.input as SessionSchedule["input"],
+          },
+        };
+      }
+      if (operation === "update") {
+        const req = request as Record<string, unknown>;
+        sentUpdates.push(req);
+        return {
+          ok: true,
+          data: {
+            ...existingSchedule,
+            revision: existingSchedule.revision + 1,
+            startsAt:
+              req.startsAt !== undefined
+                ? (req.startsAt as string | null)
+                : existingSchedule.startsAt,
+            endsAt:
+              req.endsAt !== undefined
+                ? (req.endsAt as string | null)
+                : existingSchedule.endsAt,
+            input:
+              (req.input as SessionSchedule["input"]) ?? existingSchedule.input,
+          },
+        };
+      }
+      throw new Error(`Unexpected op: ${operation}`);
+    }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 対象 Session 候補を 1 件返す。 */
+    listSessionScheduleTargets: async () => [
+      {
+        target: mainTarget,
+        title: "Window Main",
+        parentTitle: null,
+        characterName: "Ayame",
+        characterIconPath: "",
+        isOpen: true,
+        updatedAt: "2030-08-01T08:00:00.000Z",
+      },
+    ],
+    /** 表示メタデータを返す。 */
+    resolveSessionScheduleTargets: async (targets) =>
+      targets.map((target) => ({
+        target,
+        title: "Window Main",
+        parentTitle: null,
+        characterName: "Ayame",
+        characterIconPath: "",
+        exists: true,
+        currentIncarnation: true,
+      })),
+    /** 未使用。 */
+    subscribeSessionSchedulesChanged: () => () => {},
+    /** 未使用。 */
+    openHomeSchedules: async () => {},
+    /** 未使用。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 未使用。 */
+    openScheduleRunConversation: async () => {},
+    /** 未使用。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+  };
+
+  /** React の入力値を DOM イベント経由で変更する。 */
+  const setControlValue = async (
+    element: HTMLInputElement | HTMLTextAreaElement,
+    value: string,
+  ) => {
+    const prototype =
+      element instanceof dom.window.HTMLTextAreaElement
+        ? dom.window.HTMLTextAreaElement.prototype
+        : dom.window.HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+    await act(async () => {
+      setter?.call(element, value);
+      element.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      element.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+  };
+
+  let root: Root | undefined;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(dom.window.document.getElementById("root")!);
+
+    // 1. 一覧に有効期間メタが表示され、詳細画面に Start At / End At が UTC 併記で表示される。
+    await act(async () => {
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText=""
+          selectedTarget={null}
+          onChangeSelectedTarget={() => {}}
+        />,
+      );
+    });
+    const windowMeta = dom.window.document.querySelector(
+      ".home-schedule-window",
+    );
+    assert.ok(windowMeta?.textContent?.includes("–"));
+    assert.ok(
+      windowMeta
+        ?.getAttribute("title")
+        ?.includes(formatLocalDateTime(preciseStart)),
+    );
+    assert.ok(
+      windowMeta
+        ?.getAttribute("title")
+        ?.includes(formatLocalDateTime(initialEnd)),
+    );
+    assert.equal(windowMeta?.getAttribute("title")?.includes("UTC"), false);
+
+    const promptButton = dom.window.document.querySelector<HTMLButtonElement>(
+      ".home-schedule-prompt-button",
+    );
+    assert.ok(promptButton);
+    await act(async () => {
+      promptButton.click();
+    });
+    const detailText = dom.window.document.body.textContent ?? "";
+    assert.ok(detailText.includes("Start At"));
+    assert.ok(detailText.includes("End At"));
+    assert.ok(detailText.includes(formatLocalDateTime(preciseStart)));
+    assert.ok(detailText.includes(formatLocalDateTime(initialEnd)));
+    assert.equal(detailText.includes("2030/08/01 10:00:45 UTC"), false);
+    assert.equal(detailText.includes("2030/08/01 12:00:00 UTC"), false);
+
+    // 2. 編集で秒ありの開始日時を保持しつつ、無効な期間（開始＞終了）にすると次回候補を隠し、
+    // 終了を Clear で解除すると終了未指定の正常プレビューへ戻り、未変更の startsAt は省略され endsAt: null が送られる。
+    const editButton = [
+      ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Edit");
+    assert.ok(editButton);
+    await act(async () => {
+      editButton.click();
+    });
+    const editStartInput = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-starts-at",
+    )!;
+    const editEndInput = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-ends-at",
+    )!;
+    assert.equal(editStartInput.value, toLocalDateTimeInputValue(preciseStart));
+    assert.equal(editStartInput.step, "1");
+    assert.equal(editEndInput.step, "");
+    /** トリガー直下の次回プレビュー欄の文字列を返す。 */
+    const triggerPreviewText = () =>
+      dom.window.document.querySelector(".schedule-next-preview")
+        ?.textContent ?? "";
+    assert.ok(
+      triggerPreviewText().includes(
+        formatLocalDateTime("2030-08-01T11:00:00.000Z"),
+      ),
+    );
+    assert.equal(triggerPreviewText().includes("UTC"), false);
+    await setControlValue(
+      editEndInput,
+      toLocalDateTimeInputValue("2030-08-01T09:00:00.000Z"),
+    );
+    assert.equal(triggerPreviewText().includes("Next"), false);
+    assert.ok(
+      dom.window.document.body.textContent?.includes(
+        "Schedule end time must be on or after the start time.",
+      ),
+    );
+    const clearEndButton = dom.window.document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear End At"]',
+    );
+    assert.ok(clearEndButton);
+    assert.equal(clearEndButton.disabled, false);
+    await act(async () => {
+      clearEndButton.click();
+    });
+    assert.equal(clearEndButton.disabled, true);
+    assert.ok(triggerPreviewText().includes("Next"));
+    assert.ok(
+      triggerPreviewText().includes(
+        formatLocalDateTime("2030-08-01T11:00:00.000Z"),
+      ),
+    );
+    assert.equal(triggerPreviewText().includes("UTC"), false);
+
+    const saveButton = [
+      ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Save");
+    assert.ok(saveButton);
+    await act(async () => {
+      saveButton.click();
+    });
+    assert.equal(sentUpdates.length, 1);
+    assert.equal("startsAt" in sentUpdates[0]!, false);
+    assert.equal(sentUpdates[0]?.endsAt, null);
+
+    // 2b. 秒ありの開始日時(10:00:45Z)を同じ分の00秒(10:00:00Z)へ直すと変更扱いになり、次回プレビューと保存値が一致する。
+    const editAgainButton = [
+      ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Edit");
+    assert.ok(editAgainButton);
+    await act(async () => {
+      editAgainButton.click();
+    });
+    const editStartAgain = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-starts-at",
+    )!;
+    assert.equal(editStartAgain.value, toLocalDateTimeInputValue(preciseStart));
+    await setControlValue(
+      editStartAgain,
+      `${toLocalDateTimeInputValue("2030-08-01T10:00:00.000Z")}:00`,
+    );
+    assert.ok(
+      triggerPreviewText().includes(
+        formatLocalDateTime("2030-08-01T10:00:00.000Z"),
+      ),
+    );
+    const saveAgainButton = [
+      ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Save");
+    assert.ok(saveAgainButton);
+    await act(async () => {
+      saveAgainButton.click();
+    });
+    assert.equal(sentUpdates.length, 2);
+    assert.equal(sentUpdates[1]?.startsAt, "2030-08-01T10:00:00.000Z");
+
+    // 3. 新規作成で逆転範囲は保存を止め、開始=終了に直すと UTC ISO で送信される。
+    await act(async () => {
+      root!.render(
+        <ScheduleDetailDialog
+          api={api}
+          mode={{ kind: "new", initialTarget: mainTarget }}
+          targetOptions={[
+            {
+              target: mainTarget,
+              title: "Window Main",
+              parentTitle: null,
+              characterName: "Ayame",
+              characterIconPath: "",
+              isOpen: true,
+              updatedAt: "2030-08-01T08:00:00.000Z",
+            },
+          ]}
+          targetDisplayMap={new Map()}
+          targetsPending={false}
+          targetsError=""
+          onRetryTargets={() => {}}
+          onChangeMode={() => {}}
+          onMutated={() => {}}
+          onOpenRunConversation={async () => {}}
+          onClose={() => {}}
+        />,
+      );
+    });
+    const promptTextarea =
+      dom.window.document.querySelector<HTMLTextAreaElement>(
+        "#schedule-form-prompt",
+      )!;
+    const cronToggle = [
+      ...dom.window.document.querySelectorAll<HTMLButtonElement>(
+        ".schedule-trigger-toggle button",
+      ),
+    ].find((button) => button.textContent?.trim() === "Cron")!;
+    await setControlValue(promptTextarea, "Bounded new schedule");
+    await act(async () => {
+      cronToggle.click();
+    });
+    const startInput = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-starts-at",
+    )!;
+    const endInput = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-ends-at",
+    )!;
+    const localStart = toLocalDateTimeInputValue("2030-09-01T12:00:00.000Z");
+    const localEarlier = toLocalDateTimeInputValue("2030-09-01T11:00:00.000Z");
+    await setControlValue(startInput, localStart);
+    await setControlValue(endInput, localEarlier);
+    assert.equal(triggerPreviewText().includes("Next"), false);
+    assert.ok(
+      dom.window.document.body.textContent?.includes(
+        "Schedule end time must be on or after the start time.",
+      ),
+    );
+    const createButton = [
+      ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Create")!;
+    await act(async () => {
+      createButton.click();
+    });
+    assert.equal(sentCreates.length, 0);
+
+    // 開始＝終了に揃えると正しい次回が出て送信できる。
+    await setControlValue(endInput, localStart);
+    assert.ok(triggerPreviewText().includes("Next"));
+    assert.ok(
+      triggerPreviewText().includes(
+        formatLocalDateTime("2030-09-01T12:00:00.000Z"),
+      ),
+    );
+    await act(async () => {
+      createButton.click();
+    });
+    assert.equal(sentCreates.length, 1);
+    assert.equal(sentCreates[0]?.startsAt, "2030-09-01T12:00:00.000Z");
+    assert.equal(sentCreates[0]?.endsAt, "2030-09-01T12:00:00.000Z");
+
+    // 4. Chromium の datetime-local 部分入力(value="" かつ validity.badInput=true)で
+    // 次回抑止・エラー表示・Clear 維持・dirty 維持・Clear での要素リセットと解除を確認する。
+    /** datetime-local の validity.badInput と value を設定して input または keyup イベントを流す。 */
+    const setBadDateTimeInput = async (
+      element: HTMLInputElement,
+      badInput: boolean,
+      eventType: "input" | "keyup" = "input",
+    ) => {
+      const setter = Object.getOwnPropertyDescriptor(
+        dom.window.HTMLInputElement.prototype,
+        "value",
+      )?.set;
+      Object.defineProperty(element, "validity", {
+        configurable: true,
+        value: { ...element.validity, badInput, valid: !badInput },
+      });
+      await act(async () => {
+        setter?.call(element, "");
+        element.dispatchEvent(
+          eventType === "keyup"
+            ? new dom.window.KeyboardEvent("keyup", {
+                key: "0",
+                bubbles: true,
+              })
+            : new dom.window.Event("input", { bubbles: true }),
+        );
+      });
+    };
+
+    const dirtyTransitions: boolean[] = [];
+    await act(async () => {
+      root!.render(
+        <ScheduleDetailDialog
+          key="new-bad-input"
+          api={api}
+          mode={{ kind: "new", initialTarget: mainTarget }}
+          targetOptions={[
+            {
+              target: mainTarget,
+              title: "Window Main",
+              parentTitle: null,
+              characterName: "Ayame",
+              characterIconPath: "",
+              isOpen: true,
+              updatedAt: "2030-08-01T08:00:00.000Z",
+            },
+          ]}
+          targetDisplayMap={new Map()}
+          targetsPending={false}
+          targetsError=""
+          onRetryTargets={() => {}}
+          onDirtyChange={(dirty) => {
+            dirtyTransitions.push(dirty);
+          }}
+          onChangeMode={() => {}}
+          onMutated={() => {}}
+          onOpenRunConversation={async () => {}}
+          onClose={() => {}}
+        />,
+      );
+    });
+    const newEndForBad = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-ends-at",
+    )!;
+    const clearNewEndBtn = dom.window.document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Clear End At"]',
+    )!;
+    assert.equal(clearNewEndBtn.disabled, true);
+    // 空欄から年だけ入力した場合は Chromium が input イベントを出さないため keyup で badInput を検知する。
+    await setBadDateTimeInput(newEndForBad, true, "keyup");
+    assert.equal(dirtyTransitions.at(-1), true);
+    assert.equal(clearNewEndBtn.disabled, false);
+    assert.ok(
+      dom.window.document.body.textContent?.includes(
+        "Enter a valid end date and time.",
+      ),
+    );
+    await act(async () => {
+      clearNewEndBtn.click();
+    });
+    const remountedNewEnd = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-ends-at",
+    )!;
+    assert.notEqual(remountedNewEnd, newEndForBad);
+    assert.equal(clearNewEndBtn.disabled, true);
+    assert.equal(dirtyTransitions.at(-1), false);
+
+    // 編集時: End At を不完全入力にすると Next を抑止して保存を止め、Clear End At で無期限プレビューへ戻る。
+    await act(async () => {
+      root!.render(
+        <ScheduleDetailDialog
+          api={api}
+          mode={{ kind: "edit", schedule: existingSchedule }}
+          targetOptions={[]}
+          targetDisplayMap={new Map()}
+          targetsPending={false}
+          targetsError=""
+          onRetryTargets={() => {}}
+          onChangeMode={() => {}}
+          onMutated={() => {}}
+          onOpenRunConversation={async () => {}}
+          onClose={() => {}}
+        />,
+      );
+    });
+    const badEditEnd = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-ends-at",
+    )!;
+    const clearBadEditEnd =
+      dom.window.document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Clear End At"]',
+      )!;
+    await setBadDateTimeInput(badEditEnd, true);
+    assert.equal(triggerPreviewText().includes("Next"), false);
+    assert.ok(
+      dom.window.document.body.textContent?.includes(
+        "Enter a valid end date and time.",
+      ),
+    );
+    assert.equal(clearBadEditEnd.disabled, false);
+    const saveBlockedBtn = [
+      ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Save")!;
+    const updatesBeforeBlocked = sentUpdates.length;
+    await act(async () => {
+      saveBlockedBtn.click();
+    });
+    assert.equal(sentUpdates.length, updatesBeforeBlocked);
+    await act(async () => {
+      clearBadEditEnd.click();
+    });
+    assert.ok(triggerPreviewText().includes("Next"));
+    assert.ok(
+      triggerPreviewText().includes(
+        formatLocalDateTime("2030-08-01T11:00:00.000Z"),
+      ),
+    );
+    assert.equal(triggerPreviewText().includes("UTC"), false);
+
+    // 5. ミリ秒末尾ゼロ(.120)を持つ Run At と Start At を編集して Chromium 正規化形式(.12)へ戻しても未変更扱いになる。
+    const millisSchedule: SessionSchedule = {
+      ...existingSchedule,
+      id: randomUUID(),
+      trigger: { kind: "once", at: "2030-11-03T06:30:00.120Z" },
+      startsAt: "2030-11-03T06:30:00.120Z",
+      endsAt: null,
+      nextAt: "2030-11-03T06:30:00.120Z",
+    };
+    await act(async () => {
+      root!.render(
+        <ScheduleDetailDialog
+          api={api}
+          mode={{ kind: "edit", schedule: millisSchedule }}
+          targetOptions={[]}
+          targetDisplayMap={new Map()}
+          targetsPending={false}
+          targetsError=""
+          onRetryTargets={() => {}}
+          onChangeMode={() => {}}
+          onMutated={() => {}}
+          onOpenRunConversation={async () => {}}
+          onClose={() => {}}
+        />,
+      );
+    });
+    const onceMillisInput = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-once",
+    )!;
+    const startMillisInput =
+      dom.window.document.querySelector<HTMLInputElement>(
+        "#schedule-form-starts-at",
+      )!;
+    const normalizedOnce = toLocalDateTimeInputValue(
+      "2030-11-03T06:30:00.120Z",
+    ).replace(/0$/, "");
+    const shiftedLocal = toLocalDateTimeInputValue("2030-11-03T06:31:00.120Z");
+    await setControlValue(onceMillisInput, shiftedLocal);
+    await setControlValue(onceMillisInput, normalizedOnce);
+    await setControlValue(startMillisInput, shiftedLocal);
+    await setControlValue(startMillisInput, normalizedOnce);
+    const saveMillisBtn = [
+      ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((button) => button.textContent?.trim() === "Save")!;
+    const updatesBeforeMillis = sentUpdates.length;
+    await act(async () => {
+      saveMillisBtn.click();
+    });
+    assert.equal(sentUpdates.length, updatesBeforeMillis + 1);
+    assert.equal("trigger" in sentUpdates.at(-1)!, false);
+    assert.equal("startsAt" in sentUpdates.at(-1)!, false);
   } finally {
     await act(async () => {
       root?.unmount();

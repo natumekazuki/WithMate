@@ -4,6 +4,7 @@ import {
   type SessionScheduleInput,
 } from "../../src-shared/session/session-schedule.js";
 import {
+  isWithinSessionScheduleWindow,
   nextSessionScheduleOccurrence,
   type SessionScheduleTrigger,
 } from "../../src-shared/session/session-schedule-trigger.js";
@@ -108,7 +109,7 @@ export function recordSessionScheduleSettlement(
     return;
   const run = db
     .prepare(
-      `SELECT r.schedule_id, r.attempt, s.state, s.next_at, s.definition_json,
+      `SELECT r.schedule_id, r.occurrence_at, r.attempt, s.state, s.next_at, s.definition_json,
         json_extract(COALESCE(q.dispatched_json, q.captured_json), '$.request.userMessage') AS user_message,
         json_extract(q.accepted_json, '$.origin.requestedExecutionOptions') AS requested
       FROM session_schedule_runs_v9 r
@@ -119,6 +120,7 @@ export function recordSessionScheduleSettlement(
     .get(receipt.id) as
     | {
         schedule_id: string;
+        occurrence_at: string;
         attempt: number;
         state: string;
         next_at: string | null;
@@ -128,10 +130,21 @@ export function recordSessionScheduleSettlement(
       }
     | undefined;
   if (!run) return;
+  const definition = JSON.parse(run.definition_json) as {
+    trigger: SessionScheduleTrigger;
+    startsAt?: string | null;
+    endsAt?: string | null;
+    input: SessionScheduleInput;
+  };
+  const window = {
+    startsAt: definition.startsAt ?? null,
+    endsAt: definition.endsAt ?? null,
+  };
   const delay =
     receipt.state === "failed" &&
     receipt.turnId !== null &&
-    run.state === "active"
+    run.state === "active" &&
+    isWithinSessionScheduleWindow(run.occurrence_at, window)
       ? SESSION_SCHEDULE_RETRY_DELAYS_MS[run.attempt - 1]
       : undefined;
   db.prepare(
@@ -143,10 +156,6 @@ export function recordSessionScheduleSettlement(
       : new Date(Date.parse(now) + delay).toISOString(),
     receipt.id,
   );
-  const definition = JSON.parse(run.definition_json) as {
-    trigger: SessionScheduleTrigger;
-    input: SessionScheduleInput;
-  };
   if (receipt.state === "failed" && receipt.turnId === null) {
     if (
       isCurrentSessionScheduleInput(
@@ -173,8 +182,11 @@ export function recordSessionScheduleSettlement(
     const trigger = definition.trigger;
     if (trigger.kind === "cron") {
       const nextAt =
-        nextSessionScheduleOccurrence(trigger, new Date(now))?.toISOString() ??
-        null;
+        nextSessionScheduleOccurrence(
+          trigger,
+          new Date(now),
+          window,
+        )?.toISOString() ?? null;
       db.prepare(
         "UPDATE session_schedules_v9 SET evaluated_through = ?, next_at = ? WHERE id = ?",
       ).run(now, nextAt, run.schedule_id);
