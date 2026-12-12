@@ -336,6 +336,7 @@ export type SessionMessageColumnProps = {
   onCopyMessageText?: (text: string) => void;
   onQuoteMessageText?: (text: string) => void;
   isContentActive?: boolean;
+  isInactivePane?: boolean;
   messageViewMode?: MessageViewMode;
   glossaryAnnotationMatcher?: GlossaryAnnotationMatcher;
   onActivateGlossaryEntry?: (canonicalTerm: string) => void;
@@ -776,6 +777,7 @@ export function SessionMessageColumn({
   onCopyMessageText,
   onQuoteMessageText,
   isContentActive = true,
+  isInactivePane = false,
   messageViewMode = "preview",
   glossaryAnnotationMatcher,
   onActivateGlossaryEntry,
@@ -2709,6 +2711,16 @@ export function SessionMessageColumn({
     </article>
   );
 
+  const hasConversationContent = Boolean(
+    messages.length > 0 ||
+    isRunning ||
+    responsePending ||
+    submissionError ||
+    renderQueueTail ||
+    liveSent.length ||
+    sentDeliveries.error,
+  );
+
   return (
     <div
       className={`session-message-column${conversationPaging ? " is-paged" : ""}`}
@@ -2798,13 +2810,7 @@ export function SessionMessageColumn({
         role="region"
         aria-label="Conversation messages"
       >
-        {messages.length > 0 ||
-        isRunning ||
-        responsePending ||
-        submissionError ||
-        renderQueueTail ||
-        liveSent.length ||
-        sentDeliveries.error ? (
+        {hasConversationContent ? (
           <div className="session-message-list-window">
             <div
               ref={messageVirtualizer.containerRef}
@@ -3912,6 +3918,9 @@ export function SessionMessageColumn({
             )
           : null}
       </div>
+      {isInactivePane && hasConversationContent ? (
+        <div className="concurrent-chat-target-overlay" aria-hidden="true" />
+      ) : null}
     </div>
   );
 }

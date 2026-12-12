@@ -73,7 +73,6 @@ async function main(): Promise<void> {
     await stagePackage(packageSpecifier);
   }
 
-  verifyCurrentPlatformBinary("codex");
   verifyCurrentPlatformBinary("copilot");
   verifyCurrentPlatformBinary("claude");
   verifyCurrentPlatformBinary("opencode");

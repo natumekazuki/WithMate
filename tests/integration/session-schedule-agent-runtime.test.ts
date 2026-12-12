@@ -353,6 +353,7 @@ test(
     });
     assert.equal(unconfirmed.ok, false);
     assert.equal(unconfirmed.effect, "unknown");
+    loseUpdateResponse = false;
     const changed = await mainTurn.command("schedule_get", { id: cron.id });
     assert.equal(changed.result.input.userMessage, "Updated work");
     const resumed = await mainTurn.command("schedule_resume", {
@@ -360,6 +361,63 @@ test(
       expectedRevision: changed.result.revision,
     });
     assert.equal(resumed.result.nextAt, "2030-09-09T10:10:00.000Z");
+
+    // 有効期間の開始・終了日時を MCP と配布 CLI の両入口から作成・更新・解除・逆転拒否できる。
+    const boundedId = randomUUID();
+    const boundedCreate = {
+      id: boundedId,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      startsAt: "2030-09-09T12:00:00Z",
+      endsAt: "2030-09-09T14:00:00Z",
+      input: { userMessage: "Bounded agent cron" },
+    };
+    const createdBounded =
+      sessionScheduleAgentSuccessSchemas.schedule_create.parse(
+        await mainTurn.tool("schedule_create", boundedCreate),
+      );
+    assert.equal(createdBounded.result.startsAt, "2030-09-09T12:00:00.000Z");
+    assert.equal(createdBounded.result.endsAt, "2030-09-09T14:00:00.000Z");
+    assert.equal(createdBounded.result.nextAt, "2030-09-09T12:00:00.000Z");
+    assert.deepEqual(
+      await mainTurn.command("schedule_get", { id: boundedId }),
+      createdBounded,
+    );
+
+    const invalidWindowUpdate = await mainTurn.command(
+      "schedule_update",
+      {
+        id: boundedId,
+        expectedRevision: createdBounded.result.revision,
+        endsAt: "2030-09-09T11:00:00Z",
+      },
+      1,
+    );
+    assert.equal(invalidWindowUpdate.code, SESSION_SCHEDULE_REJECTED_CODE);
+    assert.deepEqual(
+      await mainTurn.tool("schedule_update", {
+        id: boundedId,
+        expectedRevision: createdBounded.result.revision,
+        endsAt: "2030-09-09T11:00:00Z",
+      }),
+      invalidWindowUpdate,
+    );
+
+    const clearedStart =
+      sessionScheduleAgentSuccessSchemas.schedule_update.parse(
+        await mainTurn.command("schedule_update", {
+          id: boundedId,
+          expectedRevision: createdBounded.result.revision,
+          startsAt: null,
+          endsAt: "2030-09-09T11:00:00Z",
+        }),
+      );
+    assert.equal(clearedStart.result.startsAt, null);
+    assert.equal(clearedStart.result.endsAt, "2030-09-09T11:00:00.000Z");
+    assert.equal(clearedStart.result.nextAt, "2030-09-09T11:00:00.000Z");
+    await mainTurn.tool("schedule_cancel", {
+      id: boundedId,
+      expectedRevision: clearedStart.result.revision,
+    });
 
     t.mock.timers.enable({ apis: ["Date"], now: Date.parse(expiresAt) + 1 });
     try {

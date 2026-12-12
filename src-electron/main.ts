@@ -1427,7 +1427,7 @@ const localPrWindowService = new LocalPrWindowService({
     requireWindowEntryLoader().loadLocalPrEntry(window, mode, prId),
   application: localPrApplication,
   attachmentsUserData: fixedUserDataPath,
-  /** 添付を現在の PR の保存済み説明か、指定された公開コメントと照合する。 */
+  /** 添付を現在の PR の保存済み説明か、指定されたコメントと照合する。 */
   readAttachmentText: async (prId, commentId) => {
     const owner = requireActivePersistentStoreOwnerForFactory(
       "PR image attachment",
@@ -1435,12 +1435,12 @@ const localPrWindowService = new LocalPrWindowService({
     const pr = await owner.storageWorker?.stores.localPr.readLocalPr(
       undefined,
       prId,
-      false,
+      true,
     );
     assertPersistentStoreOwnerIsActive(owner, "PR image attachment");
     if (!pr) return null;
     const comment = commentId
-      ? pr.comments.find((item) => item.id === commentId && !item.draft)
+      ? pr.comments.find((item) => item.id === commentId)
       : undefined;
     if (commentId && !comment) return null;
     return { text: comment?.body ?? pr.summary.description };

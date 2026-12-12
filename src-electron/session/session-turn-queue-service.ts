@@ -11,6 +11,7 @@ import {
   ProviderOrchestrationDeniedError,
 } from "../settings/provider-orchestration.js";
 import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
+import { runWithoutRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
 
 /** 通常 Turn の送出側で確定した完了・失敗・取消と、必要な説明。 */
@@ -163,7 +164,8 @@ export class SessionTurnQueueService {
     });
     return this.track(
       admission.then(({ receipt, claimed }) => {
-        if (claimed) this.dispatchClaim(claimed);
+        if (claimed)
+          runWithoutRuntimeTurnAdmission(() => this.dispatchClaim(claimed));
         else this.wake(owner.sessionId);
         return receipt;
       }),
@@ -725,7 +727,8 @@ export class SessionTurnQueueService {
     const owner = this.owners.get(sessionId);
     if (!owner || (this.claimHeld(owner) && !this.recoverableClaim(owner)))
       return;
-    const claim = this.withLock(sessionId, async () => {
+    /** 既存受付の選定は、キューを起こした Turn の権限には属さない。 */
+    const claimNext = async () => {
       if (!this.isCurrentOwner(owner)) return null;
       const recovery = this.recoverableClaim(owner);
       if (recovery) await this.recoverReleasedClaim(recovery);
@@ -744,17 +747,19 @@ export class SessionTurnQueueService {
       this.reserveDispatch(receipt);
       this.notify(receipt);
       return receipt;
-    });
-    void this.track(
-      claim
-        .then((receipt) => {
-          if (receipt) this.dispatchClaim(receipt);
-        })
-        .catch(() => {
-          // 実行権の取得や終了状態のコミットは、応答の失敗前に成功していた可能性がある。
-          // 送出結果が不明なら、再送出も後続項目への自動進行も行わない。
-          if (this.isCurrentOwner(owner)) this.blocked.add(sessionId);
-        }),
+    };
+    void runWithoutRuntimeTurnAdmission(() =>
+      this.track(
+        this.withLock(sessionId, claimNext)
+          .then((receipt) => {
+            if (receipt) this.dispatchClaim(receipt);
+          })
+          .catch(() => {
+            // 実行権の取得や終了状態のコミットは、応答の失敗前に成功していた可能性がある。
+            // 送出結果が不明なら、再送出も後続項目への自動進行も行わない。
+            if (this.isCurrentOwner(owner)) this.blocked.add(sessionId);
+          }),
+      ),
     );
   }
 

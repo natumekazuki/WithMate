@@ -393,6 +393,7 @@ export type SessionChatScreenProps = {
   headerSplitter: ReactNode;
   isHeaderVisible: boolean;
   isSidePaneBudgetCollapsed?: boolean;
+  mainHeader?: ReactNode;
   messageColumn: ReactNode;
   auxiliaryHeader?: ReactNode;
   auxiliaryMessageColumn?: ReactNode;
@@ -430,6 +431,7 @@ export function SessionChatScreen({
   headerSplitter,
   isHeaderVisible,
   isSidePaneBudgetCollapsed = false,
+  mainHeader = null,
   messageColumn,
   auxiliaryHeader = null,
   auxiliaryMessageColumn = null,
@@ -697,6 +699,7 @@ export function SessionChatScreen({
               ),
             )
           : auxiliaryWidthRatio;
+  const hasMainHeader = mainHeader != null;
   const hasAuxiliaryHeader = auxiliaryHeader != null;
 
   return (
@@ -772,7 +775,7 @@ export function SessionChatScreen({
                 }}
               >
                 <div
-                  className={`session-concurrent-chat-column session-concurrent-chat-main${auxiliaryWidthRatio >= 1 ? " is-zero-width" : ""}`}
+                  className={`session-concurrent-chat-column session-concurrent-chat-main${auxiliaryWidthRatio >= 1 ? " is-zero-width" : ""}${hasMainHeader ? " has-header" : ""}`}
                   inert={
                     singleChat
                       ? concurrentTarget !== "main"
@@ -784,7 +787,10 @@ export function SessionChatScreen({
                       : auxiliaryWidthRatio >= 1
                   }
                 >
-                  {messageColumn}
+                  {mainHeader}
+                  <div className="session-concurrent-chat-message-content">
+                    {messageColumn}
+                  </div>
                 </div>
                 {auxiliarySplitter}
                 <div

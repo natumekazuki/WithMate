@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import {
+  intersectSessionScheduleWindows,
+  isValidSessionScheduleWindow,
   latestDueSessionScheduleOccurrence,
   nextSessionScheduleOccurrence,
   validateSessionScheduleCron,
   type SessionScheduleTrigger,
+  type SessionScheduleWindow,
 } from "../../src-shared/session/session-schedule-trigger.js";
 
 /** ISO表記のUTC時刻を比較用のDateへ変換する。 */
@@ -203,4 +206,284 @@ it("5-field Cronを検証しvixie cronと同じ日付条件で評価する", () 
     "2026-12-13",
     "2026-12-18",
   ]);
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "有効期間は両端任意・片側のみ・開始＝終了に対応し、境界時刻ちょうどの元の発火を含めて期間外の次回と取り逃しを除外する"
+// oracle = { type = "contract", ref = "ISSUE-627" }
+// fault = "境界時刻の発火を落とす、開始前や終了後の回を次回やcatchupに含める、開始＝終了や片側指定を誤って拒否・除外する"
+// observable = "有効期間の妥当性判定、次回発火時刻、最新の期限到来時刻"
+// observation_boundary = "public-boundary"
+// scope = "予約有効期間の評価"
+// lifecycle = "permanent"
+// @end-test-value
+/** 両端任意・片側指定・開始＝終了・逆転範囲について、Cron と単発の next / latestDue の境界挙動を検証する。 */
+it("有効期間の境界時刻を含め、片側指定・開始＝終了・期間外をCronと単発で一貫評価する", () => {
+  assert.equal(isValidSessionScheduleWindow(undefined), true);
+  assert.equal(
+    isValidSessionScheduleWindow({ startsAt: null, endsAt: null }),
+    true,
+  );
+  assert.equal(
+    isValidSessionScheduleWindow({
+      startsAt: "2026-12-12T10:00:00.000Z",
+      endsAt: null,
+    }),
+    true,
+  );
+  assert.equal(
+    isValidSessionScheduleWindow({
+      startsAt: null,
+      endsAt: "2026-12-12T10:00:00.000Z",
+    }),
+    true,
+  );
+  assert.equal(
+    isValidSessionScheduleWindow({
+      startsAt: "2026-12-12T10:00:00.000Z",
+      endsAt: "2026-12-12T10:00:00.000Z",
+    }),
+    true,
+  );
+  assert.equal(
+    isValidSessionScheduleWindow({
+      startsAt: "2026-12-12T10:00:00.001Z",
+      endsAt: "2026-12-12T10:00:00.000Z",
+    }),
+    false,
+  );
+
+  const hourly: SessionScheduleTrigger = {
+    kind: "cron",
+    expression: "0 * * * *",
+  };
+
+  // 開始のみ: 開始時刻ちょうどを含み、開始前は次回も catchup も返さない。
+  const startOnly: SessionScheduleWindow = {
+    startsAt: "2026-12-12T10:00:00.000Z",
+    endsAt: null,
+  };
+  assert.deepEqual(
+    nextSessionScheduleOccurrence(
+      hourly,
+      at("2026-12-12T08:00:00.000Z"),
+      startOnly,
+    ),
+    at("2026-12-12T10:00:00.000Z"),
+  );
+  assert.equal(
+    latestDueSessionScheduleOccurrence(
+      hourly,
+      at("2026-12-12T08:00:00.000Z"),
+      at("2026-12-12T09:59:59.999Z"),
+      startOnly,
+    ),
+    null,
+  );
+  assert.deepEqual(
+    latestDueSessionScheduleOccurrence(
+      hourly,
+      at("2026-12-12T08:00:00.000Z"),
+      at("2026-12-12T10:00:00.000Z"),
+      startOnly,
+    ),
+    at("2026-12-12T10:00:00.000Z"),
+  );
+  // 開始が発火の1ms後ならその発火は含めない。
+  assert.deepEqual(
+    nextSessionScheduleOccurrence(hourly, at("2026-12-12T08:00:00.000Z"), {
+      startsAt: "2026-12-12T10:00:00.001Z",
+      endsAt: null,
+    }),
+    at("2026-12-12T11:00:00.000Z"),
+  );
+
+  // 終了のみ: 終了時刻ちょうどを含み、終了後は次回 null、catchup も終了時刻以前だけ。
+  const endOnly: SessionScheduleWindow = {
+    startsAt: null,
+    endsAt: "2026-12-12T12:00:00.000Z",
+  };
+  assert.deepEqual(
+    nextSessionScheduleOccurrence(
+      hourly,
+      at("2026-12-12T11:00:00.000Z"),
+      endOnly,
+    ),
+    at("2026-12-12T12:00:00.000Z"),
+  );
+  assert.equal(
+    nextSessionScheduleOccurrence(
+      hourly,
+      at("2026-12-12T12:00:00.000Z"),
+      endOnly,
+    ),
+    null,
+  );
+  assert.deepEqual(
+    latestDueSessionScheduleOccurrence(
+      hourly,
+      at("2026-12-12T11:00:00.000Z"),
+      at("2026-12-12T14:30:00.000Z"),
+      endOnly,
+    ),
+    at("2026-12-12T12:00:00.000Z"),
+  );
+  assert.equal(
+    latestDueSessionScheduleOccurrence(
+      hourly,
+      at("2026-12-12T12:00:00.000Z"),
+      at("2026-12-12T14:30:00.000Z"),
+      endOnly,
+    ),
+    null,
+  );
+  // 終了が発火の1ms前ならその発火は含めない。
+  assert.equal(
+    nextSessionScheduleOccurrence(hourly, at("2026-12-12T11:00:00.000Z"), {
+      startsAt: null,
+      endsAt: "2026-12-12T11:59:59.999Z",
+    }),
+    null,
+  );
+
+  // 開始＝終了: 元の発火と一致すれば 1 回だけ、一致しなければ 0 回。
+  const exactPoint: SessionScheduleWindow = {
+    startsAt: "2026-12-12T10:00:00.000Z",
+    endsAt: "2026-12-12T10:00:00.000Z",
+  };
+  assert.deepEqual(
+    nextSessionScheduleOccurrence(
+      hourly,
+      at("2026-12-12T09:00:00.000Z"),
+      exactPoint,
+    ),
+    at("2026-12-12T10:00:00.000Z"),
+  );
+  assert.equal(
+    nextSessionScheduleOccurrence(
+      hourly,
+      at("2026-12-12T10:00:00.000Z"),
+      exactPoint,
+    ),
+    null,
+  );
+  assert.deepEqual(
+    latestDueSessionScheduleOccurrence(
+      hourly,
+      at("2026-12-12T09:00:00.000Z"),
+      at("2026-12-12T10:00:00.020Z"),
+      exactPoint,
+    ),
+    at("2026-12-12T10:00:00.000Z"),
+  );
+  assert.equal(
+    nextSessionScheduleOccurrence(hourly, at("2026-12-12T09:00:00.000Z"), {
+      startsAt: "2026-12-12T10:15:00.000Z",
+      endsAt: "2026-12-12T10:15:00.000Z",
+    }),
+    null,
+  );
+
+  // 単発予約: 境界ちょうどは含み、期間外は次回・期限到来とも null。
+  const once: SessionScheduleTrigger = {
+    kind: "once",
+    at: "2026-12-12T10:00:00.000Z",
+  };
+  assert.deepEqual(
+    nextSessionScheduleOccurrence(
+      once,
+      at("2026-12-12T09:00:00.000Z"),
+      exactPoint,
+    ),
+    at("2026-12-12T10:00:00.000Z"),
+  );
+  assert.equal(
+    nextSessionScheduleOccurrence(once, at("2026-12-12T09:00:00.000Z"), {
+      startsAt: "2026-12-12T10:00:00.001Z",
+      endsAt: null,
+    }),
+    null,
+  );
+  assert.equal(
+    nextSessionScheduleOccurrence(once, at("2026-12-12T09:00:00.000Z"), {
+      startsAt: null,
+      endsAt: "2026-12-12T09:59:59.999Z",
+    }),
+    null,
+  );
+  assert.equal(
+    latestDueSessionScheduleOccurrence(
+      once,
+      at("2026-12-12T09:00:00.000Z"),
+      at("2026-12-12T12:00:00.000Z"),
+      { startsAt: null, endsAt: "2026-12-12T09:59:59.999Z" },
+    ),
+    null,
+  );
+  assert.equal(
+    nextSessionScheduleOccurrence(hourly, at("2026-12-12T09:00:00.000Z"), {
+      startsAt: "2026-12-12T11:00:00.000Z",
+      endsAt: "2026-12-12T10:00:00.000Z",
+    }),
+    null,
+  );
+
+  // 4桁年の UTC ISO 表現上限(9999-12-31T23:59:59.999Z)を超える次回は次回なし(null)として扱う。
+  const yearly: SessionScheduleTrigger = {
+    kind: "cron",
+    expression: "0 0 1 1 *",
+  };
+  assert.equal(
+    nextSessionScheduleOccurrence(yearly, at("2030-08-01T00:00:00.000Z"), {
+      startsAt: "9999-12-01T00:00:00.000Z",
+      endsAt: null,
+    }),
+    null,
+  );
+  assert.deepEqual(
+    nextSessionScheduleOccurrence(yearly, at("9998-01-01T00:00:00.000Z"), {
+      startsAt: "9998-12-01T00:00:00.000Z",
+      endsAt: null,
+    }),
+    at("9999-01-01T00:00:00.000Z"),
+  );
+
+  // 有効期間の積集合: 重なりがあれば狭い境界を返し、重なりがなければ空範囲(開始＞終了)として無効判定になる。
+  assert.deepEqual(
+    intersectSessionScheduleWindows(
+      {
+        startsAt: "2026-12-12T08:07:00.000Z",
+        endsAt: "2026-12-12T08:10:00.000Z",
+      },
+      {
+        startsAt: null,
+        endsAt: "2026-12-12T08:07:00.000Z",
+      },
+    ),
+    {
+      startsAt: "2026-12-12T08:07:00.000Z",
+      endsAt: "2026-12-12T08:07:00.000Z",
+    },
+  );
+  const disjointIntersection = intersectSessionScheduleWindows(
+    {
+      startsAt: "2026-12-12T08:07:00.000Z",
+      endsAt: "2026-12-12T08:10:00.000Z",
+    },
+    {
+      startsAt: "2026-12-12T09:00:00.000Z",
+      endsAt: "2026-12-12T10:00:00.000Z",
+    },
+  );
+  assert.equal(isValidSessionScheduleWindow(disjointIntersection), false);
+  assert.equal(
+    latestDueSessionScheduleOccurrence(
+      hourly,
+      at("2026-12-12T08:00:00.000Z"),
+      at("2026-12-12T10:00:00.000Z"),
+      disjointIntersection,
+    ),
+    null,
+  );
 });
