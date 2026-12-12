@@ -67,6 +67,8 @@ export type LocalPrStore = {
     offset: number,
     limit: number,
   ): Promise<Array<LocalPrSummary & RegisteredRepository>>;
+  /** パスやレビュー本文を読み込まず、保存済み PR の直列化キーを得る。 */
+  readLocalPrRepositoryId(prId: string): Promise<string | null>;
   /** 同じリポジトリの PR を一貫した状態で読み、要求元に必要な場合だけ下書きを含める。 */
   readLocalPr(
     repositoryId: string | undefined,
@@ -266,6 +268,18 @@ export class LocalPrStorage {
       repositoryId: row.repositoryId,
       repositoryPath: row.repositoryPath,
     }));
+  }
+
+  /** 待ち合わせ前には、移動しても変わらない ID だけを取得する。 */
+  readLocalPrRepositoryId(prId: string): string | null {
+    assertRuntimeTurnAdmission();
+    const rows = this.db
+      .prepare(
+        "SELECT repository_id AS repositoryId FROM local_prs_v7 WHERE id=? LIMIT 2",
+      )
+      .all(prId) as { repositoryId: string }[];
+    if (rows.length > 1) throw new Error("The saved PR ID is ambiguous.");
+    return rows[0]?.repositoryId ?? null;
   }
 
   /** 版とコメントを一貫したスナップショットから読み取る。Agent 向けでは SQL の段階で下書きを除外する。 */

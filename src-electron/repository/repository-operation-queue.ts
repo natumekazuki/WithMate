@@ -9,6 +9,18 @@ export class RepositoryOperationQueue {
     return this.run(`path:${repositoryPathKey(path)}`, operation);
   }
 
+  /** 逆方向の移動も同じ順序で待ち合わせ、同一パスは一度だけ取る。 */
+  runForPaths<T>(
+    from: string,
+    to: string,
+    operation: () => Promise<T>,
+  ): Promise<T> {
+    const [first, second] = [from, to].map(repositoryPathKey).sort();
+    return this.run(`path:${first}`, () =>
+      first === second ? operation() : this.run(`path:${second}`, operation),
+    );
+  }
+
   /** 保存済みPRからの要求も、同じIDの作成要求を追い越さない。 */
   runForId<T>(id: string, operation: () => Promise<T>): Promise<T> {
     return this.run(`id:${id}`, operation);

@@ -546,7 +546,11 @@ export class LocalPrWindowService {
         return failure("PR_APPROVAL_CANCELED", "Approval was canceled.");
       await assertCurrent();
       saving = true;
-      return await this.executeGui("approve", input, assertCurrent);
+      return await this.executeGui(
+        "approve",
+        { ...input, expectedRepositoryPath: pr.repositoryPath },
+        assertCurrent,
+      );
     } catch (error) {
       return failure(
         "PR_APPROVAL_FAILED",

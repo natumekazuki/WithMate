@@ -1276,6 +1276,33 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       );
       await act(async () => button("Close").click());
     }
+    await act(async () => menu.click());
+    await act(async () => button("CI Definition Permissions…").click());
+    assert.match(
+      first.querySelector("dialog[open]")?.textContent ?? "",
+      /Definition Unavailable/u,
+    );
+    entries[0] = { ...entries[0], repositoryPath: "C:/b/relocated/.git" };
+    ciDefinition = { state: "valid", error: null, source: activeRun.source };
+    ciAllowed = true;
+    await act(async () => {
+      listeners.forEach((listener) => listener());
+      ciListeners.forEach((listener) => listener());
+    });
+    assert.equal(
+      first.querySelector("dialog[open] strong")?.textContent,
+      "relocated",
+    );
+    assert.equal(
+      first.querySelector("dialog[open] pre")?.textContent,
+      activeRun.source,
+    );
+    assert.ok(
+      first.querySelector<HTMLInputElement>("dialog[open] input[type=checkbox]")
+        ?.checked,
+    );
+    assert.deepEqual(reviews.at(-1), { prId: detail.id, version: 1 });
+    await act(async () => button("Close").click());
   } finally {
     await act(async () => roots.forEach((root) => root.unmount()));
     await vite.close();

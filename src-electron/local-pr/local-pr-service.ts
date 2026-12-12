@@ -317,6 +317,11 @@ export class LocalPrService {
     return this.ci.shutdown();
   }
 
+  /** 同じリポジトリの CI が確保した場所をまだ使っているか。 */
+  usesRepositoryForCi(repositoryId: string): boolean {
+    return this.ci.usesRepository(repositoryId);
+  }
+
   /** 信頼できない入力を検証し、信頼された呼び出し元が解決したリポジトリと実行主体だけを使う。 */
   async execute<T extends LocalPrCoreOperation>(
     repository: GitRepository | null,
@@ -382,6 +387,18 @@ export class LocalPrService {
       };
       const request = { operation, input: parsed.data } as CoreRequest;
       guard();
+      let savedRepositoryId: string | undefined;
+      if ("prId" in request.input) {
+        savedRepositoryId =
+          (await store.readLocalPrRepositoryId(request.input.prId)) ??
+          undefined;
+        guard();
+        if (!savedRepositoryId)
+          throw new LocalPrError(
+            "PR_NOT_FOUND",
+            "The Local PR does not exist.",
+          );
+      }
       switch (request.operation) {
         case "pr_ci_status":
         case "pr_ci_run":
@@ -389,22 +406,13 @@ export class LocalPrService {
         case "pr_ci_log":
         case "pr_ci_permission_review":
         case "pr_ci_set_permission": {
-          const saved = await store.readLocalPr(
-            undefined,
-            request.input.prId,
-            false,
-          );
-          if (!saved)
-            throw new LocalPrError(
-              "PR_NOT_FOUND",
-              "The Local PR does not exist.",
-            );
           /** 同じリポジトリの許可変更と実行受付を別の呼び出しで追い越させない。 */
           const data = await this.deps.repositoryOperations.runForId(
-            saved.repositoryId,
+            savedRepositoryId!,
             async () => {
+              guard();
               const current = await store.readLocalPr(
-                saved.repositoryId,
+                savedRepositoryId,
                 request.input.prId,
                 false,
               );
@@ -449,89 +457,82 @@ export class LocalPrService {
         };
       }
       if (request.operation === "pr_get" || request.operation === "pr_diff") {
-        const record = await store.readLocalPr(
-          undefined,
-          request.input.prId,
-          origin === "gui",
-        );
-        if (!record)
-          throw new LocalPrError(
-            "PR_NOT_FOUND",
-            "The Local PR does not exist.",
-          );
-        guard();
-        const root = await resolveSavedGitDirectory(
-          record.repositoryPath,
-        ).catch(() => null);
-        if (request.operation === "pr_diff") {
-          if (!root)
-            throw new LocalPrError(
-              "PR_REPOSITORY_UNAVAILABLE",
-              "The saved Git repository is unavailable.",
+        return await this.deps.repositoryOperations.runForId(
+          savedRepositoryId!,
+          async () => {
+            await assertCaller?.();
+            guard();
+            const record = await store.readLocalPr(
+              savedRepositoryId,
+              request.input.prId,
+              origin === "gui",
             );
-          const diff = await this.readDiff(
-            root,
-            record.versions,
-            request.input,
-          );
-          guard();
-          return {
-            ok: true,
-            data: {
-              ...diff,
-              repositoryId: record.repositoryId,
-            } as LocalPrData<T>,
-          };
-        }
-        const result = detail(
-          record,
-          root
-            ? await readLocalPrBranch(root, record.summary.targetBranch).catch(
-                () => null,
-              )
-            : null,
-          origin,
-        );
-        const latest = result.versions.find(
-          ({ version }) => version === result.latestVersion,
-        );
-        if (origin === "gui" && result.state === "open" && latest) {
-          result.mergeAvailability = root
-            ? await readLocalPrMergeAvailability(
+            if (!record)
+              throw new LocalPrError(
+                "PR_NOT_FOUND",
+                "The Local PR does not exist.",
+              );
+            guard();
+            const root = await resolveSavedGitDirectory(
+              record.repositoryPath,
+            ).catch(() => null);
+            if (request.operation === "pr_diff") {
+              if (!root)
+                throw new LocalPrError(
+                  "PR_REPOSITORY_UNAVAILABLE",
+                  "The saved Git repository is unavailable.",
+                );
+              const diff = await this.readDiff(
                 root,
-                result.targetBranch,
-                latest,
-              )
-            : { state: "unavailable" };
-        }
-        guard();
-        return {
-          ok: true,
-          data: {
-            ...result,
-          } as LocalPrData<T>,
-        };
+                record.versions,
+                request.input,
+              );
+              guard();
+              return {
+                ok: true,
+                data: {
+                  ...diff,
+                  repositoryId: record.repositoryId,
+                } as LocalPrData<T>,
+              };
+            }
+            const result = detail(
+              record,
+              root
+                ? await readLocalPrBranch(
+                    root,
+                    record.summary.targetBranch,
+                  ).catch(() => null)
+                : null,
+              origin,
+            );
+            const latest = result.versions.find(
+              ({ version }) => version === result.latestVersion,
+            );
+            if (origin === "gui" && result.state === "open" && latest) {
+              result.mergeAvailability = root
+                ? await readLocalPrMergeAvailability(
+                    root,
+                    result.targetBranch,
+                    latest,
+                  )
+                : { state: "unavailable" };
+            }
+            guard();
+            return {
+              ok: true,
+              data: {
+                ...result,
+              } as LocalPrData<T>,
+            };
+          },
+        );
       }
       // 作成・ブランチ選択はローカル Git 入力を選べる。既存 PR の変更ではこの指定を受け取らない。
       const explicit =
         "repositoryPath" in request.input
           ? request.input.repositoryPath
           : undefined;
-      let savedRepositoryId: string | undefined;
-      if ("prId" in request.input) {
-        const saved = await store.readLocalPr(
-          undefined,
-          request.input.prId,
-          false,
-        );
-        guard();
-        if (!saved)
-          throw new LocalPrError(
-            "PR_NOT_FOUND",
-            "The Local PR does not exist.",
-          );
-        savedRepositoryId = saved.repositoryId;
-      }
       const selected = savedRepositoryId
         ? null
         : explicit
@@ -744,7 +745,19 @@ export class LocalPrService {
           ctx.origin,
         );
       }
-      case "approve":
+      case "approve": {
+        const { expectedRepositoryPath, ...target } = input;
+        if (
+          expectedRepositoryPath !== undefined &&
+          repositoryPathKey(expectedRepositoryPath) !==
+            repositoryPathKey(record.repositoryPath)
+        )
+          throw new LocalPrError(
+            "PR_APPROVAL_STALE",
+            "The repository location changed. Review the current diff before approving.",
+          );
+        return this.approval(ctx, record, target, operation);
+      }
       case "revoke":
         return this.approval(ctx, record, input, operation);
       case "pr_merge":

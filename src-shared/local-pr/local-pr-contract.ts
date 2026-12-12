@@ -317,7 +317,9 @@ export const localPrGuiInput = {
   pr_ci_log: localPrAgentInput.pr_ci_log.extend({
     beforeOffset: z.number().int().nonnegative().nullable().optional(),
   }),
-  approve: localPrApprovalTargetSchema,
+  approve: localPrApprovalTargetSchema.extend({
+    expectedRepositoryPath: path.optional(),
+  }),
   revoke: localPrApprovalTargetSchema,
   pr_ci_permission_review: z.strictObject(prVersion),
   pr_ci_set_permission: z.strictObject({

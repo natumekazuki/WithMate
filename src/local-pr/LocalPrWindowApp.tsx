@@ -349,8 +349,10 @@ export default function LocalPrWindowApp({
     () =>
       api.subscribeChanged((prId) => {
         setListRevision((value) => value + 1);
-        if (!prId) refreshReview();
-        else if (prId === selected) setDetailRevision((value) => value + 1);
+        if (!prId) {
+          refreshReview();
+          setContentRevision((value) => value + 1);
+        } else if (prId === selected) setDetailRevision((value) => value + 1);
       }),
     [api, refreshReview, selected],
   );
@@ -700,6 +702,7 @@ export default function LocalPrWindowApp({
                     prId={pr.id}
                     version={ciPermissions.version}
                     headCommit={ciPermissions.headCommit}
+                    repositoryPath={pr.repositoryPath}
                     repositoryName={
                       repositoryLabels.get(pr.repositoryId) ??
                       repositoryName(pr.repositoryPath)
@@ -2347,7 +2350,7 @@ function ReviewControls({
     [api, open, pr.id],
   );
   const branches = useRead(
-    `review-branches:${pr.latestVersion}:${pr.currentTargetCommit}`,
+    `review-branches:${pr.repositoryPath}:${pr.latestVersion}:${pr.currentTargetCommit}`,
     branchesLoad,
     branchRevision + revision,
   );
@@ -2663,6 +2666,7 @@ function CiPermissionsDialog({
   prId,
   version,
   headCommit,
+  repositoryPath,
   repositoryName,
   run,
   busy,
@@ -2673,6 +2677,7 @@ function CiPermissionsDialog({
   prId: string;
   version: number;
   headCommit: string;
+  repositoryPath: string;
   repositoryName: string;
   run: Run;
   busy: boolean;
@@ -2688,7 +2693,11 @@ function CiPermissionsDialog({
     () => api.execute("pr_ci_permission_review", { prId, version }),
     [api, prId, version],
   );
-  const status = useRead(`${prId}:${version}:${headCommit}`, load, revision);
+  const status = useRead(
+    `${prId}:${version}:${headCommit}:${repositoryPath}`,
+    load,
+    revision,
+  );
   const targetMatches = status.data?.headCommit === headCommit;
   const permission = targetMatches ? status.data?.permission : null;
   const operationFailure = attempted ? failure : null;

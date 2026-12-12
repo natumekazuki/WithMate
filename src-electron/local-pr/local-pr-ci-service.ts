@@ -45,6 +45,7 @@ export type LocalPrCiRequest = {
 /** 実行の受付から結果の保存まで Main が所有する。 */
 type ActiveRun = {
   id: string;
+  repositoryId: string;
   controller: AbortController;
   done: Promise<void>;
 };
@@ -109,6 +110,11 @@ export class LocalPrCiService {
     this.closing = true;
     this.active?.controller.abort("interrupted");
     await this.active?.done;
+  }
+
+  /** 実行が終了しても既存の片付けを終えるまでは現在地の移動を許さない。 */
+  usesRepository(repositoryId: string): boolean {
+    return this.active?.repositoryId === repositoryId;
   }
 
   /** リポジトリIDと版は保存済みPRに固定し、開始時の許可と実行後の寿命を分離する。 */
@@ -342,7 +348,7 @@ export class LocalPrCiService {
         this.active = undefined;
         this.changed();
       });
-    this.active = { id: run.id, controller, done };
+    this.active = { id: run.id, repositoryId, controller, done };
     try {
       await accepted;
     } catch (error) {
