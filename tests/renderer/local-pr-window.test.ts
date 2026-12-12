@@ -63,8 +63,9 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     incarnationId: "fixture",
   } as const;
   const sha = "a".repeat(40);
+  const id = "fdbd5eb3-4f6d-411f-9bb5-a04e70ea2933";
   const detail: LocalPrDetail = {
-    id: "fdbd5eb3-4f6d-411f-9bb5-a04e70ea2933",
+    id,
     repositoryId: "C:/fixture/repo/.git",
     title: "Review me",
     description: "### Review notes\n\n**lowercase USER text**",
@@ -77,6 +78,17 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     latestVersion: 1,
     mergedCommit: null,
     currentTargetCommit: sha,
+    review: {
+      state: "reviewable",
+      approvalTarget: {
+        prId: id,
+        version: 1,
+        headCommit: sha,
+        targetCommit: sha,
+      },
+      approved: false,
+      sourceCommit: sha,
+    },
     mergeAvailability: { state: "ready" },
     approval: null,
     comments: [
@@ -170,6 +182,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   let fail = false;
   let reads = 0;
   let listReads = 0;
+  const inspectedScopes: LocalPrInput<"review_prs">[] = [];
   let ciReads = 0;
   const activeRun: LocalPrCiRun = {
     id: "c89387f6-927f-4d97-936f-77fc2ae7f58c",
@@ -256,6 +269,10 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       listReads += 1;
       return { ok: true, data: { entries, hasMore: false } };
     }
+    if (operation === "review_prs") {
+      inspectedScopes.push(localPrGuiInput.review_prs.parse(input));
+      return { ok: true, data: { entries: [] } };
+    }
     if (operation === "pr_get")
       return {
         ok: true,
@@ -299,18 +316,6 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           files: [
             { path: "src/my-file.ts", previousPath: null, kind: "modified" },
           ],
-        },
-      };
-    if (operation === "pr_branches")
-      return {
-        ok: true,
-        data: {
-          branches: [
-            { ref: detail.sourceBranch, commit: sourceCommit },
-            { ref: detail.targetBranch, commit: detail.currentTargetCommit },
-          ],
-          head: sourceCommit,
-          headBranch: detail.sourceBranch,
         },
       };
     assert.fail(`Unexpected Local PR renderer operation: ${operation}`);
@@ -384,6 +389,12 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       dom.window.document.querySelectorAll("button"),
     ).filter((button) => button.textContent?.includes("Review me"));
     assert.equal(items.length, 2);
+    assert.deepEqual(
+      inspectedScopes,
+      Array.from({ length: 2 }, () => ({
+        entries: [{ prId: detail.id, repositoryId: detail.repositoryId }],
+      })),
+    );
     await act(async () => {
       items.forEach((item) => item.click());
     });
@@ -620,7 +631,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     fail = true;
     await act(async () => {
-      listeners.forEach((listener) => listener());
+      listeners.forEach((listener) => listener(detail.id));
     });
     assert.equal(reads, 4);
     for (const container of [first, second]) {
@@ -658,12 +669,13 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     fail = false;
     const listReadsBeforeFocus = listReads;
+    const scopesBeforeFocus = inspectedScopes.length;
     await act(async () => {
       dom.window.dispatchEvent(new dom.window.Event("focus"));
     });
-    assert.equal(reads, 6);
+    assert.equal(reads, 4);
     assert.equal(listReads, listReadsBeforeFocus);
-    assert.doesNotMatch(first.textContent ?? "", /Read failed/);
+    assert.equal(inspectedScopes.length, scopesBeforeFocus);
     const reload = first.querySelector<HTMLButtonElement>(
       "button[aria-label='Reload Pull Requests']",
     );
@@ -671,11 +683,12 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     await act(async () => {
       reload.click();
     });
-    assert.equal(reads, 7);
+    assert.equal(reads, 5);
+    assert.doesNotMatch(first.textContent ?? "", /Read failed/);
 
     assert.equal(button("Approve").disabled, false);
     await act(async () => button("Approve").click());
-    assert.equal(reads, 7);
+    assert.equal(reads, 5);
     assert.equal(button("Approve").disabled, false);
     assert.doesNotMatch(first.textContent ?? "", /PR_APPROVAL_CANCELED/);
     assert.ok(
@@ -693,32 +706,27 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       targetCommit: sha,
       approvedAt: "2026-11-27T19:00:00.000Z",
     };
+    detail.review = { ...detail.review!, approved: true };
     detail.mergeAvailability = {
       state: "conflict",
       worktreePath: "C:/fixture/checkout",
     };
-    await act(async () => listeners.forEach((listener) => listener()));
+    await act(async () => listeners.forEach((listener) => listener(detail.id)));
     assert.equal(button("Merge").disabled, true);
-    assert.match(
-      first.textContent ?? "",
-      /Unresolved Conflicts.*Resolve or Abort in Git/,
-    );
+    assert.match(first.textContent ?? "", /Unresolved Conflicts/);
     assert.ok(first.querySelector("button[aria-label='Target Worktree']"));
     detail.mergeAvailability = {
       state: "unavailable",
       worktreePath: "C:/fixture/checkout",
     };
-    await act(async () => listeners.forEach((listener) => listener()));
+    await act(async () => listeners.forEach((listener) => listener(detail.id)));
     assert.equal(button("Merge").disabled, true);
-    assert.match(
-      first.textContent ?? "",
-      /Git Status Unavailable.*Run git status/,
-    );
+    assert.match(first.textContent ?? "", /Worktree Status Unavailable/);
     assert.equal(button("Refresh Git Status").disabled, false);
     detail.mergeAvailability = undefined;
-    await act(async () => listeners.forEach((listener) => listener()));
+    await act(async () => listeners.forEach((listener) => listener(detail.id)));
     assert.equal(button("Merge").disabled, true);
-    assert.match(first.textContent ?? "", /Git Status Unavailable/);
+    assert.match(first.textContent ?? "", /Worktree Status Unavailable/);
     detail.mergeAvailability = { state: "ready" };
     await act(async () => button("Refresh Git Status").click());
     assert.equal(button("Merge").disabled, false);
@@ -730,11 +738,19 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     assert.ok(finishMerge);
     await act(async () => finishMerge?.());
     assert.equal(merge.getAttribute("aria-busy"), "false");
-    assert.deepEqual(merges, [{ prId: detail.id, version: 1 }]);
+    assert.deepEqual(merges, [
+      { prId: detail.id, version: 1, expectedTargetCommit: sha },
+    ]);
     assert.doesNotMatch(first.textContent ?? "", /Confirm Merge/);
     detail.currentTargetCommit = "c".repeat(40);
+    detail.review = {
+      state: "review-required",
+      approved: false,
+      approvalTarget: null,
+      sourceCommit: sha,
+    };
     await act(async () => listeners.forEach((listener) => listener(detail.id)));
-    assert.match(first.textContent ?? "", /Target Branch Has Changed/);
+    assert.match(first.textContent ?? "", /Review Required.*Stale Approval/);
     assert.ok(
       !Array.from(first.querySelectorAll("button")).some(
         (item) =>
@@ -747,7 +763,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     await act(async () => button("Resubmit Reviewed Changes").click());
     await act(async () => button("Resubmit").click());
     sourceCommit = "d".repeat(40);
-    await act(async () => listeners.forEach((listener) => listener()));
+    detail.review = { ...detail.review, state: "source-changed", sourceCommit };
+    await act(async () => listeners.forEach((listener) => listener(detail.id)));
     await act(async () => button("Changes").click());
     await act(async () => button("Submit New Changes").click());
     await act(async () => button("Resubmit").click());
@@ -767,17 +784,19 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     ]);
     detail.currentTargetCommit = sha;
     await act(async () => listeners.forEach((listener) => listener(detail.id)));
-    assert.equal(button("Merge").disabled, false);
+    assert.match(first.textContent ?? "", /Resubmit Required/);
     await act(async () => button("Submit New Changes").click());
     detail.currentTargetCommit = null;
+    detail.review = { ...detail.review, state: "target-missing" };
     await act(async () => button("Resubmit").click());
     await act(async () => button("Cancel").click());
-    assert.match(first.textContent ?? "", /Current Target Unavailable/);
+    assert.match(first.textContent ?? "", /Target Missing/);
     assert.equal(button("Refresh Git Status").disabled, false);
     detail.state = "merged";
+    detail.review = undefined;
     detail.currentTargetCommit = detail.mergedCommit = "b".repeat(40);
     await act(async () => {
-      listeners.forEach((listener) => listener());
+      listeners.forEach((listener) => listener(detail.id));
     });
     assert.match(first.textContent ?? "", /Merged/);
     assert.doesNotMatch(first.textContent ?? "", /Target Branch Has Changed/);
@@ -906,7 +925,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       /!\[review\.png\]\(C:\/fixture\/review\.png\)/,
     );
     fail = true;
-    await act(async () => listeners.forEach((listener) => listener()));
+    await act(async () => listeners.forEach((listener) => listener(detail.id)));
     assert.equal(button("Save").disabled, true);
     assert.equal(button("Cancel").disabled, false);
     fail = false;
@@ -1109,6 +1128,8 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
         return { ok: true, data: { entries: [detail], hasMore: false } };
       case "pr_get":
         return { ok: true, data: detail };
+      case "review_prs":
+        return { ok: true, data: { entries: [] } };
       case "pr_branches":
         return {
           ok: true,

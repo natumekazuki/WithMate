@@ -1,5 +1,9 @@
 import path from "node:path";
-import type { LocalPrOverviewGroup } from "../../src-shared/local-pr/local-pr-overview.js";
+import type {
+  HomeLocalPrRowsInput,
+  LocalPrOverviewGroup,
+  LocalPrOverviewItem,
+} from "../../src-shared/local-pr/local-pr-overview.js";
 import type { LocalPrStore } from "./local-pr-store.js";
 
 /** 保存された正規の Git 共通ディレクトリから、短いリポジトリ名を取り出す。 */
@@ -32,58 +36,70 @@ export class LocalPrOverviewService {
 
   /** 取得失敗を空の一覧に変換せず、保存された repo ID ごとに状態を数える。 */
   async list(): Promise<LocalPrOverviewGroup[]> {
+    return this.group(await this.readPages());
+  }
+
+  /** 保存済みの状態別件数を調べる間は、Git に触れない。 */
+  private async readPages(repositoryId?: string) {
     const { generation, store } = this.requireStorage();
     // 保存でページ境界が動いたときは、一部を集計せず最初から読み直す。
     for (let attempt = 0; attempt < 3; attempt++) {
       const revision = this.revision;
       const rows: Awaited<ReturnType<LocalPrStore["listLocalPrs"]>> = [];
-      // repo を指定せず、最後のページまで共通ストアから読み切る。
       for (let offset = 0; ; offset += pageSize) {
-        const page = await store.listLocalPrs(undefined, offset, pageSize);
+        const page = await store.listLocalPrs(repositoryId, offset, pageSize);
         if (this.requireStorage().generation !== generation)
           throw new Error("The Pull Request store changed.");
         // 同じ取得内でページの順序が変わった場合、混在を返さない。
         if (revision !== this.revision) break;
         rows.push(...page);
-        if (page.length < pageSize) return this.group(rows);
+        if (page.length < pageSize) return rows;
       }
     }
     throw new Error("Pull requests changed while loading the overview.");
   }
 
+  /** Home の項目の位置は更新日時ではなく作成順で保つ。 */
+  async listRows({
+    repositoryId,
+    state,
+  }: HomeLocalPrRowsInput): Promise<LocalPrOverviewItem[]> {
+    const rows = await this.readPages(repositoryId);
+    return rows
+      .filter((row) => state === "all" || row.state === state)
+      .sort(
+        (a, b) =>
+          b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
+      )
+      .map(({ id, title, state, latestVersion, targetBranch, review }) => ({
+        id,
+        title,
+        state,
+        latestVersion,
+        targetBranch,
+        ...(review ? { review } : {}),
+      }));
+  }
+
   /** repo の識別子で分類し、共有一覧のうち Home に必要な項目だけを返す。 */
   private group(rows: Awaited<ReturnType<LocalPrStore["listLocalPrs"]>>) {
     const groups = new Map<string, LocalPrOverviewGroup>();
-    // コメントなどで更新日時が変わっても、Home の項目の位置は作成順で保つ。
-    rows.sort(
-      (a, b) =>
-        a.repositoryId.localeCompare(b.repositoryId) ||
-        b.createdAt.localeCompare(a.createdAt) ||
-        a.id.localeCompare(b.id),
-    );
     // 同じ Git 共通ディレクトリを使う worktree や Session を列挙しないため、一行を一度だけ数える。
-    for (const {
-      repositoryId,
-      id,
-      title,
-      state,
-      latestVersion,
-      targetBranch,
-    } of rows) {
+    for (const { repositoryId, state } of rows) {
       let group = groups.get(repositoryId);
       if (!group) {
         group = {
           repositoryId,
           label: localPrRepositoryLabel(repositoryId),
           counts: { open: 0, merged: 0, closed: 0 },
-          items: [],
         };
         groups.set(repositoryId, group);
       }
       group.counts[state]++;
-      group.items.push({ id, title, state, latestVersion, targetBranch });
     }
-    return [...groups.values()];
+    return [...groups.values()].sort((a, b) =>
+      a.repositoryId.localeCompare(b.repositoryId),
+    );
   }
 
   /** 保守中・起動前の状態を空データとして扱わない。 */

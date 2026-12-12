@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { LocalPrCiCompletion } from "../../src-shared/local-pr/local-pr-ci-contract.js";
+import type { LocalPrReviewNotice } from "../../src-shared/local-pr/local-pr-review-notice.js";
+import { isDeepStrictEqual } from "node:util";
 import {
   localPrActorSchema,
   localPrGuiInput,
@@ -39,6 +41,7 @@ import {
   LocalPrError,
   localPrGit,
   readLocalPrBranch,
+  readLocalPrBranches,
   resolveLocalPrRepository,
   resolveSavedLocalPrGitDirectory,
   runLocalPrGit,
@@ -47,10 +50,12 @@ import {
   type LocalPrRepository,
 } from "./local-pr-git.js";
 import {
+  createLocalPrMergePredictor,
   mergeLocalPr,
   readLocalPrMergeAvailability,
 } from "./local-pr-merge.js";
 import {
+  createLocalPrStackIndex,
   isLocalPrAncestor,
   localPrStackParent,
   observeLocalPr,
@@ -63,6 +68,7 @@ import type {
   LocalPrChange,
   LocalPrChatSource,
   LocalPrRecord,
+  LocalPrStackEntry,
   LocalPrStore,
   LocalPrSummary,
 } from "./local-pr-store.js";
@@ -88,7 +94,12 @@ type CoreRequest = {
 type GitCoreRequest = Exclude<
   CoreRequest,
   {
-    operation: "pr_list" | "pr_get" | "pr_diff" | LocalPrCiRequest["operation"];
+    operation:
+      | "pr_list"
+      | "pr_get"
+      | "pr_diff"
+      | "review_prs"
+      | LocalPrCiRequest["operation"];
   }
 >;
 /** 下書きや承認などの GUI 限定操作を区別するための要求元。 */
@@ -97,6 +108,15 @@ type Origin = "agent" | "gui";
 type ApprovalTuple = LocalPrInput<"approve">;
 /** 保存するコメントまたは返信の本文と、対象位置を指定する入力。 */
 type CommentInput = LocalPrInput<"pr_comment">;
+/** 通知を伴う観測だけを、読み取りの結果から永続化へ進める。 */
+type ReconcileReview = {
+  /** Git の確認中にストアが切り替わった場合、観測を別世代に保存しない。 */
+  assertOwner(): void;
+  initial?: boolean;
+  actor?: LocalPrActor;
+  changes?: LocalPrReviewNotice["changes"];
+  publish?: boolean;
+};
 /** リポジトリ単位で直列化された要求に使う、捕捉済みの保存先・主体と再検証の手続き。 */
 type Execution = {
   store: LocalPrStore;
@@ -115,7 +135,7 @@ type Execution = {
 export type LocalPrChangeEvent =
   | { kind: "created" | "submitted"; pr: LocalPrSummary }
   | { kind: "state"; pr: LocalPrSummary }
-  | { kind: "updated" | "invalidated" };
+  | { kind: "updated" | "invalidated" | "reviewed" };
 /** 現在有効な SQLite Worker と、リポジトリ単位の UI 更新通知を提供する。 */
 export type LocalPrServiceDeps = {
   /** 新しくマージ先をチェックアウトする場合に使う作業領域。 */
@@ -128,6 +148,12 @@ export type LocalPrServiceDeps = {
   notifyCiCompletion?(
     target: SessionTarget,
     completion: LocalPrCiCompletion,
+  ): Promise<void>;
+  /** 確定したレビュー状態を提出担当へ届ける。 */
+  notifyReview?(
+    target: SessionTarget,
+    notice: LocalPrReviewNotice,
+    actor?: LocalPrActor,
   ): Promise<void>;
   /** 現在のストレージ Worker の Local PR 操作を取得する。利用できなければ null。 */
   getStore(): LocalPrStore | null;
@@ -156,6 +182,7 @@ const chatActions: Partial<Record<LocalPrCoreOperation, LocalPrChatAction>> = {
 
 const operations = new Set<LocalPrCoreOperation>([
   "pr_list",
+  "review_prs",
   "pr_branches",
   "pr_get",
   "pr_create",
@@ -178,6 +205,7 @@ const operations = new Set<LocalPrCoreOperation>([
   "publish_drafts",
 ]);
 const guiOnly = new Set<LocalPrCoreOperation>([
+  "review_prs",
   "pr_ci_set_permission",
   "post_comment",
   "approve",
@@ -462,14 +490,48 @@ export class LocalPrService {
           request.input.offset ?? 0,
           limit + 1,
         );
+        const page = entries.slice(0, limit);
+        if (origin === "agent") {
+          const observed = await this.readReviews(
+            store,
+            page
+              .filter((row) => row.state === "open")
+              .map(({ id, repositoryId }) => ({ prId: id, repositoryId })),
+            guard,
+          );
+          const reviews = new Map(
+            observed.entries.map(({ repositoryId, prId, review }) => [
+              JSON.stringify([repositoryId, prId]),
+              review,
+            ]),
+          );
+          for (const entry of page) {
+            const review = reviews.get(
+              JSON.stringify([entry.repositoryId, entry.id]),
+            );
+            if (review) entry.review = review;
+          }
+        }
         guard();
         return {
           ok: true,
           data: {
-            entries: entries.slice(0, limit),
+            entries: page,
             hasMore: entries.length > limit,
           } as LocalPrData<T>,
         };
+      }
+      if (request.operation === "review_prs") {
+        await assertCaller?.();
+        const data = await this.readReviews(
+          store,
+          request.input.entries,
+          guard,
+          true,
+        );
+        await assertCaller?.();
+        guard();
+        return { ok: true, data: data as LocalPrData<T> };
       }
       if (request.operation === "pr_get" || request.operation === "pr_diff") {
         const record = await store.readLocalPr(
@@ -483,6 +545,15 @@ export class LocalPrService {
             "The Local PR does not exist.",
           );
         guard();
+        if (
+          request.operation === "pr_get" &&
+          origin === "gui" &&
+          request.input.reviewMode === "history"
+        )
+          return {
+            ok: true,
+            data: detail(record, null, origin) as LocalPrData<T>,
+          };
         const root = await resolveSavedLocalPrGitDirectory(
           record.repositoryId,
         ).catch(() => null);
@@ -506,14 +577,30 @@ export class LocalPrService {
             } as LocalPrData<T>,
           };
         }
-        const result = await this.readDetail(
-          store,
-          root
-            ? { root, repositoryId: record.repositoryId, workspacePath: root }
-            : null,
-          record,
-          origin,
-        );
+        const repository = root
+          ? { root, repositoryId: record.repositoryId, workspacePath: root }
+          : null;
+        const result =
+          origin === "gui" && request.input.reviewMode === "display"
+            ? await this.serial(record.repositoryId, async () => {
+                await assertCaller?.();
+                guard();
+                const current = await store.readLocalPr(
+                  record.repositoryId,
+                  record.summary.id,
+                  true,
+                );
+                if (!current)
+                  throw new LocalPrError(
+                    "PR_NOT_FOUND",
+                    "The Local PR does not exist.",
+                  );
+                return this.readDetail(store, repository, current, origin, {
+                  assertOwner: guard,
+                  publish: true,
+                });
+              })
+            : await this.readDetail(store, repository, record, origin);
         guard();
         return {
           ok: true,
@@ -642,6 +729,7 @@ export class LocalPrService {
     repository: LocalPrRepository | null,
     record: LocalPrRecord,
     origin: Origin,
+    reconcile?: ReconcileReview,
   ): Promise<LocalPrDetail> {
     if (record.summary.state !== "open") {
       const current = repository
@@ -657,6 +745,19 @@ export class LocalPrService {
       record.summary.latestVersion,
     );
     const observed = await this.observe(store, repository, record, latest);
+    if (reconcile)
+      await this.recordObservation(
+        store,
+        record.repositoryId,
+        {
+          ...record.summary,
+          latest,
+          revision: record.revision,
+          observation: record.observation,
+        },
+        observed,
+        reconcile,
+      );
     const result = detail(
       record,
       observed.currentTargetCommit,
@@ -679,6 +780,207 @@ export class LocalPrService {
     return result;
   }
 
+  /** 表示対象の Open PR だけを照合し、repo の ref と親情報を一回の操作で共有する。 */
+  private async readReviews(
+    store: LocalPrStore,
+    selection: LocalPrInput<"review_prs">["entries"],
+    assertOwner: () => void,
+    reconcile = false,
+  ): Promise<LocalPrData<"review_prs">> {
+    const groups = new Map<string, Set<string>>();
+    for (const { repositoryId, prId } of selection) {
+      let ids = groups.get(repositoryId);
+      if (!ids) groups.set(repositoryId, (ids = new Set()));
+      ids.add(prId);
+    }
+    const entries: LocalPrData<"review_prs">["entries"] = [];
+    for (const [repositoryId, ids] of groups) {
+      /** Agent の読み取りと違い、観測の保存は同じ repo の変更と直列化する。 */
+      const read = async () => {
+        assertOwner();
+        const rows = await store.listLocalPrStack(repositoryId);
+        const root = await resolveSavedLocalPrGitDirectory(repositoryId).catch(
+          () => null,
+        );
+        const subjects = rows.filter(
+          (row) => row.state === "open" && ids.has(row.id),
+        );
+        for (const { subject, observed } of await this.observeEntries(
+          root ? { root, repositoryId, workspacePath: root } : null,
+          rows,
+          subjects,
+        )) {
+          entries.push({
+            repositoryId,
+            prId: subject.id,
+            review: observed.review,
+          });
+          if (reconcile)
+            await this.recordObservation(
+              store,
+              repositoryId,
+              subject,
+              observed,
+              { assertOwner },
+            );
+        }
+      };
+      if (reconcile) await this.serial(repositoryId, read);
+      else await read();
+    }
+    return { entries };
+  }
+
+  /** Git が欠けた行があっても、同じ repo の他の行と保存履歴を巻き込まない。 */
+  private async observeEntries(
+    repository: LocalPrRepository | null,
+    entries: LocalPrStackEntry[],
+    subjects: LocalPrStackEntry[],
+  ) {
+    if (!subjects.length) return [];
+    const findParent = createLocalPrStackIndex(entries);
+    const parents = subjects.map(findParent);
+    const refs = subjects.flatMap((subject, index) => {
+      const parent = parents[index];
+      return [
+        subject.sourceBranch,
+        subject.targetBranch,
+        parent && parent !== "ambiguous" && parent.state === "merged"
+          ? parent.targetBranch
+          : null,
+      ].filter((ref) => ref !== null);
+    });
+    const root = repository?.root;
+    const branchHeads = root
+      ? await readLocalPrBranches(root, refs).catch(() => null)
+      : null;
+    const predict = repository
+      ? createLocalPrMergePredictor(repository)
+      : undefined;
+    const results = [];
+    for (const [index, subject] of subjects.entries()) {
+      const observed = await observeLocalPr(
+        repository,
+        subject,
+        subject.latest,
+        subject.approval,
+        parents[index],
+        branchHeads ? async () => branchHeads : undefined,
+        predict,
+      );
+      results.push({ subject, observed });
+    }
+    return results;
+  }
+
+  /** 過去の初回照会、同じ観測の繰り返し、通知の失敗を PR の変更から切り離す。 */
+  private async recordObservation(
+    store: LocalPrStore,
+    repositoryId: string,
+    subject: Pick<
+      LocalPrStackEntry,
+      "id" | "title" | "targetBranch" | "latest" | "revision" | "observation"
+    >,
+    observed: LocalPrObservation,
+    options: ReconcileReview,
+  ) {
+    try {
+      options.assertOwner();
+      const next = { ...observed, version: subject.latest.version };
+      const before = subject.observation;
+      if (isDeepStrictEqual(next, before)) return;
+      if (
+        !(await store.saveLocalPrObservation(
+          repositoryId,
+          subject.id,
+          subject.revision,
+          next,
+        ))
+      )
+        return;
+      options.assertOwner();
+      if (options.publish)
+        this.deps.onChanged(repositoryId, { kind: "reviewed" }, subject.id);
+
+      const changes = new Set(options.changes);
+      if (!next.review.approved) changes.delete("approved");
+      if (
+        before &&
+        before.review.state !== "unavailable" &&
+        observed.review.state !== "unavailable" &&
+        before.currentTargetCommit !== observed.currentTargetCommit
+      )
+        changes.add("target-changed");
+      if (
+        observed.review.state === "parent-merged" &&
+        (before || options.initial) &&
+        before?.review.parent?.prId !== observed.review.parent?.prId
+      )
+        changes.add("parent-merged");
+      if (
+        observed.review.state === "parent-merged" &&
+        before &&
+        before.review.state !== "parent-merged"
+      )
+        changes.add("parent-merged");
+      if (
+        observed.review.state === "merge-conflict" &&
+        (before || options.initial) &&
+        (before?.review.state !== "merge-conflict" ||
+          before.currentTargetCommit !== observed.currentTargetCommit ||
+          before.version !== next.version)
+      )
+        changes.add("merge-conflict");
+      if (changes.size)
+        await this.deliverReviewNotice(
+          store,
+          repositoryId,
+          subject,
+          observed.currentTargetCommit,
+          [...changes],
+          options,
+        );
+    } catch (error) {
+      console.warn("Local PR review observation failed", error);
+    }
+  }
+
+  /** GUI 再提出では、履歴にある最後の提出 Session を担当として使う。 */
+  private async deliverReviewNotice(
+    store: LocalPrStore,
+    repositoryId: string,
+    subject: Pick<
+      LocalPrStackEntry,
+      "id" | "title" | "targetBranch" | "latest"
+    >,
+    targetCommit: string | null,
+    changes: LocalPrReviewNotice["changes"],
+    { assertOwner, actor }: ReconcileReview,
+  ) {
+    if (!this.deps.notifyReview) return;
+    assertOwner();
+    const submitter = subject.latest.submittedBy;
+    const recipient =
+      submitter.kind === "user"
+        ? await store.readLocalPrSubmitter(repositoryId, subject.id)
+        : submitter;
+    assertOwner();
+    if (!recipient) return;
+    await this.deps.notifyReview(
+      recipient,
+      {
+        id: randomUUID(),
+        prId: subject.id,
+        title: subject.title,
+        version: subject.latest.version,
+        targetBranch: subject.targetBranch,
+        targetCommit,
+        changes,
+      },
+      actor,
+    );
+  }
+
   /** 既存の承認を含め、同じ保存スナップショットから比較対象を照合する。 */
   private async observe(
     store: LocalPrStore,
@@ -695,6 +997,32 @@ export class LocalPrService {
       latest,
       record.approval,
       localPrStackParent({ ...record.summary, latest }, stack ?? []),
+    );
+  }
+
+  /** 実行を止めた照合でも、初回の閲覧ではなく利用者の明示操作で見つかった変化を残す。 */
+  private async reconcileBlocked(
+    ctx: Execution,
+    record: LocalPrRecord,
+    latest: LocalPrVersion,
+    observed: LocalPrObservation,
+  ) {
+    await this.recordObservation(
+      ctx.store,
+      record.repositoryId,
+      {
+        ...record.summary,
+        latest,
+        revision: record.revision,
+        observation: record.observation,
+      },
+      observed,
+      {
+        assertOwner: ctx.assertOwner,
+        actor: ctx.actor,
+        initial: true,
+        publish: true,
+      },
     );
   }
 
@@ -939,6 +1267,12 @@ export class LocalPrService {
         comments: [],
       },
       ctx.origin,
+      {
+        assertOwner: ctx.assertOwner,
+        initial: true,
+        actor: ctx.actor,
+        publish: true,
+      },
     );
   }
 
@@ -1018,17 +1352,32 @@ export class LocalPrService {
     const parent = localPrStackParent({ ...summary, latest: version }, stack);
     if (parent && parent !== "ambiguous") version.parentPrId = parent.id;
     await this.pin(ctx, record.summary.id, version);
-    await this.save(ctx, record, { summary, approval: null, version });
+    await this.save(ctx, record, {
+      summary,
+      approval: null,
+      version,
+      ...(retargeting
+        ? { previousTargetBranch: record.summary.targetBranch }
+        : {}),
+    });
     return this.readDetail(
       ctx.store,
       ctx.repository,
       {
         ...record,
+        revision: record.revision + 1,
         summary,
         approval: null,
         versions: [...record.versions, version],
       },
       ctx.origin,
+      {
+        assertOwner: ctx.assertOwner,
+        initial: true,
+        actor: ctx.actor,
+        publish: true,
+        changes: retargeting ? ["target-changed"] : [],
+      },
     );
   }
 
@@ -1129,14 +1478,17 @@ export class LocalPrService {
         record,
         version,
       );
-      if (!observed.review.approvalTarget) throw reviewBlocked(observed);
-      if (!sameLocalPrApproval(observed.review.approvalTarget, input))
-        throw new LocalPrError(
-          version.headCommit !== input.headCommit
-            ? "VERSION_CHANGED"
-            : "TARGET_CHANGED",
-          "Review the current comparison before approving.",
-        );
+      if (!sameLocalPrApproval(observed.review.approvalTarget, input)) {
+        await this.reconcileBlocked(ctx, record, version, observed);
+        throw !observed.review.approvalTarget
+          ? reviewBlocked(observed)
+          : new LocalPrError(
+              version.headCommit !== input.headCommit
+                ? "VERSION_CHANGED"
+                : "TARGET_CHANGED",
+              "Review the current comparison before approving.",
+            );
+      }
       await ctx.assertCaller?.();
       await requireLocalPrReviewRefs(
         ctx.repository.root,
@@ -1165,8 +1517,20 @@ export class LocalPrService {
     return this.readDetail(
       ctx.store,
       ctx.repository,
-      { ...record, summary, approval },
+      { ...record, revision: record.revision + 1, summary, approval },
       ctx.origin,
+      {
+        assertOwner: ctx.assertOwner,
+        publish: true,
+        changes:
+          operation === "approve"
+            ? sameLocalPrApproval(record.approval, input)
+              ? []
+              : ["approved"]
+            : record.approval
+              ? ["approval-revoked"]
+              : [],
+      },
     );
   }
 
@@ -1186,17 +1550,20 @@ export class LocalPrService {
       version,
     );
     const effective = observed.review.approvalTarget;
-    if (!effective) throw reviewBlocked(observed);
-    if (!approval)
-      throw new LocalPrError(
-        "APPROVAL_REQUIRED",
-        "The current version needs approval from the Local PR window.",
-      );
     if (
+      !effective ||
+      !approval ||
       !observed.review.approved ||
       (input.expectedTargetCommit &&
         input.expectedTargetCommit !== effective.targetCommit)
     ) {
+      await this.reconcileBlocked(ctx, record, version, observed);
+      if (!effective) throw reviewBlocked(observed);
+      if (!approval)
+        throw new LocalPrError(
+          "APPROVAL_REQUIRED",
+          "The current version needs approval from the Local PR window.",
+        );
       throw new LocalPrError(
         "TARGET_CHANGED",
         "The current comparison needs its own approval from the Local PR window.",
@@ -1221,8 +1588,29 @@ export class LocalPrService {
       );
     } catch (error) {
       // Git の実行結果が不明でも、他のウィンドウから見える worktree やマージ先の先端が変わっている可能性がある。
-      if (error instanceof LocalPrError && error.effect === "unknown")
+      if (error instanceof LocalPrError && error.effect === "unknown") {
         this.changed(ctx);
+        // 予測不能だった組でも、今回 Git が実際に残した競合は一度だけ通知する。
+        if (error.code === "MERGE_CONFLICT")
+          await runWithoutRuntimeTurnAdmission(() =>
+            this.deliverReviewNotice(
+              ctx.store,
+              record.repositoryId,
+              {
+                ...record.summary,
+                latest: version,
+              },
+              effective.targetCommit,
+              ["merge-conflict"],
+              {
+                assertOwner: ctx.assertOwner,
+                actor: ctx.actor,
+              },
+            ),
+          ).catch((failure) =>
+            console.warn("Local PR conflict delivery failed", failure),
+          );
+      }
       throw error;
     }
     const summary = {
@@ -1244,6 +1632,57 @@ export class LocalPrService {
         "unknown",
       );
     }
+    await runWithoutRuntimeTurnAdmission(async () => {
+      try {
+        ctx.assertOwner();
+        const entries = await ctx.store.listLocalPrStack(
+          ctx.repository.repositoryId,
+        );
+        const parent = entries.find((item) => item.id === summary.id);
+        const findParent = createLocalPrStackIndex(entries);
+        const subjects = entries.filter(
+          (entry) =>
+            entry.state === "open" &&
+            (entry.targetBranch === branch ||
+              (parent && findParent(entry) === parent)),
+        );
+        for (const { subject, observed: next } of await this.observeEntries(
+          ctx.repository,
+          entries,
+          subjects,
+        )) {
+          const changes: LocalPrReviewNotice["changes"] = [];
+          if (
+            subject.targetBranch === branch &&
+            next.currentTargetCommit === mergedCommit &&
+            (!subject.observation ||
+              subject.observation.review.state === "unavailable")
+          )
+            changes.push("target-changed");
+          if (
+            next.review.state === "parent-merged" &&
+            next.review.parent?.prId === summary.id &&
+            subject.observation?.review.state !== "parent-merged"
+          )
+            changes.push("parent-merged");
+          await this.recordObservation(
+            ctx.store,
+            ctx.repository.repositoryId,
+            subject,
+            next,
+            {
+              assertOwner: ctx.assertOwner,
+              initial: true,
+              actor: ctx.actor,
+              changes,
+              publish: true,
+            },
+          );
+        }
+      } catch (error) {
+        console.warn("Local PR merge follow-up failed", error);
+      }
+    });
     return detail({ ...record, summary }, mergedCommit, ctx.origin);
   }
 

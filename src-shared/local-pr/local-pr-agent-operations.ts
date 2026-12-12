@@ -42,7 +42,7 @@ export const LOCAL_PR_AGENT_WORKFLOW =
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_list:
-    "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result.",
+    "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result. Open entries include the current review state. Reading does not send Session notifications.",
   pr_branches:
     "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree, when Git is available there.",
   pr_get:
@@ -50,7 +50,7 @@ export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_create:
     "Create a local PR from an exact committed head against a local target branch. Write description as a summary and evidence of the full diff from the target merge base to the submitted head. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
   pr_submit:
-    'Submit a new version of an open PR from an exact committed head at its expectedVersion. When pr_get reports parent-merged, pass its parent.targetBranch as targetBranch to retarget the same PR. Review the new version via pr_diff mode:"full"; merging it requires a new GUI approval. Set description to replace the PR description with a summary and evidence of the full diff from the target merge base to the latest submitted head—use pr_comment for per-version deltas or review-response notes instead—or omit it to keep the existing description.',
+    'Submit a new version of an open PR from an exact committed head at its expectedVersion. When pr_get reports review.state "parent-merged", pass review.parent.targetBranch as targetBranch to retarget the same PR. Review the new version via pr_diff mode:"full"; merging it requires a new GUI approval. Set description to replace the PR description with a summary and evidence of the full diff from the target merge base to the latest submitted head—use pr_comment for per-version deltas or review-response notes instead—or omit it to keep the existing description.',
   pr_update_description:
     "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval. Keep it as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment for per-version deltas or review-response notes instead.",
   pr_close: "Close an open PR at its expected version without merging it.",

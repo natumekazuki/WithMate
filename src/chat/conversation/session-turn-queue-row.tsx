@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef } from "react";
 import type { CSSProperties } from "react";
 import {
   isManagedSubagentDelivery,
+  localPrNotificationName,
   type SessionTurnQueueReceipt,
 } from "../../../src-shared/session/session-turn-queue.js";
 import { MessageRichText } from "../../ui/markdown/MessageRichText.js";
@@ -117,7 +118,8 @@ function SessionTurnQueueControls({
   const editing = editor?.edits[receipt.sessionId];
   const editableInput =
     !receipt.captured.coordination &&
-    receipt.captured.origin?.kind !== "local-pr-ci" &&
+    !localPrNotificationName(receipt.captured.origin?.kind) &&
+    receipt.captured.retrySource?.origin.kind !== "local-pr-review" &&
     !isManagedSubagentDelivery(receipt.captured.origin);
   const statusRef = useRef<HTMLDivElement>(null);
   const moveFocus = useRef<HTMLButtonElement | null>(null);

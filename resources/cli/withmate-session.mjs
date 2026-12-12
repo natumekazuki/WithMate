@@ -15040,11 +15040,18 @@ var localPrReviewSchema = strictObject({
 	]),
 	approvalTarget: localPrApprovalTargetSchema.nullable(),
 	approved: boolean(),
+	sourceCommit: localPrCommitSchema.optional(),
 	parent: strictObject({
 		prId: id$2,
-		targetBranch: branch
+		targetBranch: branch,
+		targetCommit: localPrCommitSchema.optional()
 	}).optional()
 });
+var localPrListEntrySchema = prSummary.extend({ review: localPrReviewSchema.optional() });
+strictObject({ entries: array(strictObject({
+	...prId,
+	repositoryId: path$1
+})) });
 /** PRの概要に、提出版・コメント・記録された承認と現在のマージ先を加える。 */
 var localPrDetailSchema = prSummary.extend({
 	versions: array(localPrVersionSchema),
@@ -15176,7 +15183,7 @@ var localPrAgentInput = {
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
 var localPrAgentData = {
 	pr_list: strictObject({
-		entries: array(prSummary),
+		entries: array(localPrListEntrySchema),
 		hasMore: boolean()
 	}),
 	pr_branches: strictObject({
@@ -15211,7 +15218,7 @@ var localPrAgentData = {
 		hasMore: boolean()
 	})
 };
-({ ...localPrAgentInput }), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrAgentInput.pr_ci_log.extend({ beforeOffset: number().int().nonnegative().nullable().optional() }), strictObject({
+({ ...localPrAgentInput }), localPrAgentInput.pr_get.extend({ reviewMode: _enum(["history", "display"]).optional() }), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrAgentInput.pr_ci_log.extend({ beforeOffset: number().int().nonnegative().nullable().optional() }), strictObject({
 	...prId,
 	allowed: boolean()
 }), commentInput.extend({ commentId: id$2.optional() }), strictObject({
@@ -15240,7 +15247,11 @@ var localPrAgentData = {
 		id: true,
 		state: true
 	}).nullable().optional()
-}), localPrAgentData.pr_ci_log.extend({ startOffset: number().int().nonnegative().optional() }), strictObject({ allowed: boolean() }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({}), strictObject({
+}), localPrAgentData.pr_ci_log.extend({ startOffset: number().int().nonnegative().optional() }), strictObject({ entries: array(strictObject({
+	...prId,
+	repositoryId: path$1,
+	review: localPrReviewSchema
+})) }), strictObject({ allowed: boolean() }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({}), strictObject({
 	target: commentEditorTarget,
 	title: string(),
 	body: string()
@@ -15274,11 +15285,11 @@ var LOCAL_PR_AGENT_READS = [
 var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. Existing PR operations resolve the saved repository by PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. Keep PR descriptions as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment instead of replacing the description with per-version deltas or review-response notes. Review and accept PRs using pr_diff with mode:\"full\", treating \"previous\" only as a supplement to trace changes since the prior version. Only the WithMate GUI user can allow host CI or approve or revoke approval. CI runs a submitted version with the user's OS permissions; it is not the provider shell. Use normal Session send for discussion outside the PR. To merge work from a WithMate Session, submit a WithMate local PR, wait for GUI approval, and merge through that PR. Do not substitute direct Git merge.";
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 var LOCAL_PR_AGENT_DESCRIPTIONS = {
-	pr_list: "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result.",
+	pr_list: "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result. Open entries include the current review state. Reading does not send Session notifications.",
 	pr_branches: "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree, when Git is available there.",
 	pr_get: "Read a PR by ID, including its repositoryId, submitted versions, published comments, recorded GUI approval and current review state. The effective approvalTarget may follow an advancing target without creating a new submission; approved indicates whether that exact pair has GUI approval.",
 	pr_create: "Create a local PR from an exact committed head against a local target branch. Write description as a summary and evidence of the full diff from the target merge base to the submitted head. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
-	pr_submit: "Submit a new version of an open PR from an exact committed head at its expectedVersion. When pr_get reports parent-merged, pass its parent.targetBranch as targetBranch to retarget the same PR. Review the new version via pr_diff mode:\"full\"; merging it requires a new GUI approval. Set description to replace the PR description with a summary and evidence of the full diff from the target merge base to the latest submitted head—use pr_comment for per-version deltas or review-response notes instead—or omit it to keep the existing description.",
+	pr_submit: "Submit a new version of an open PR from an exact committed head at its expectedVersion. When pr_get reports review.state \"parent-merged\", pass review.parent.targetBranch as targetBranch to retarget the same PR. Review the new version via pr_diff mode:\"full\"; merging it requires a new GUI approval. Set description to replace the PR description with a summary and evidence of the full diff from the target merge base to the latest submitted head—use pr_comment for per-version deltas or review-response notes instead—or omit it to keep the existing description.",
 	pr_update_description: "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval. Keep it as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment for per-version deltas or review-response notes instead.",
 	pr_close: "Close an open PR at its expected version without merging it.",
 	pr_diff: "Read a version's fixed diff by PR ID and version. Use mode:\"full\" (target merge base to head) as the primary basis for review and acceptance, and mode:\"previous\" only as a supplement to trace changes since the prior version. The result identifies the repository. Specify a path to read that file's patch.",
@@ -15619,6 +15630,24 @@ var CODEX_SANDBOX_MODE_VALUES = [
 	"workspace-write-network",
 	"danger-full-access"
 ];
+// src-shared/local-pr/local-pr-review-notice.ts
+var reviewChange = _enum([
+	"approved",
+	"approval-revoked",
+	"merge-conflict",
+	"target-changed",
+	"parent-merged"
+]);
+/** 表示本文に含めない対象情報を、起点の来歴に保存する。 */
+var localPrReviewNoticeSchema = strictObject({
+	id: uuid$1(),
+	prId: uuid$1(),
+	title: string(),
+	version: number().int().positive(),
+	targetBranch: string(),
+	targetCommit: string().nullable(),
+	changes: array(reviewChange).min(1)
+});
 // src-shared/session/session-execution-read.ts
 var id$1 = string().min(1).max(256);
 var turnId$1 = string().regex(/^[1-9]\d*$/);
@@ -15779,6 +15808,7 @@ var origin = object({
 		"gui",
 		"session",
 		"local-pr-ci",
+		"local-pr-review",
 		"schedule"
 	]),
 	actorKind: _enum(["main", "auxiliary"]).optional(),
@@ -15794,6 +15824,7 @@ var origin = object({
 		provider: id$1
 	})).optional(),
 	subagentRequest: object({ requestId: id$1 }).optional(),
+	localPrReview: localPrReviewNoticeSchema.optional(),
 	schedule: object({
 		id: id$1,
 		occurrenceAt: string(),

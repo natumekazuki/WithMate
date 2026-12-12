@@ -1307,6 +1307,45 @@ const localPrCore = new LocalPrService({
     assertPersistentStoreOwnerIsActive(owner, "Local PR CI completion");
     requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
   },
+  /** 担当と直接の統括だけに、受信者の保存済み設定で通常 Turn を用意する。 */
+  notifyReview: async (responsible, notice, actor) => {
+    const owner =
+      requireActivePersistentStoreOwnerForFactory("Local PR review");
+    const queue = owner.storageWorker?.stores.queue;
+    if (!queue) return;
+    for (const target of await queue.listLocalPrReviewRecipients(responsible)) {
+      if (
+        actor?.kind === target.kind &&
+        actor.sessionId === target.sessionId &&
+        actor.incarnationId === target.incarnationId
+      )
+        continue;
+      try {
+        const recipient = await getQueueRuntimeSession(target.sessionId);
+        if (
+          !recipient ||
+          getSessionIncarnationId(recipient) !== target.incarnationId
+        )
+          continue;
+        assertPersistentStoreOwnerIsActive(owner, "Local PR review");
+        const receipt = await queue.enqueueLocalPrReview(
+          responsible,
+          target,
+          notice,
+          {
+            provider: recipient.provider,
+            workspacePath: recipient.workspacePath,
+            executionOptions: captureSessionExecutionOptions(recipient),
+            targetSnapshot: captureSessionTurnQueueDisplay(recipient),
+          },
+        );
+        assertPersistentStoreOwnerIsActive(owner, "Local PR review");
+        requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
+      } catch (error) {
+        console.warn("Local PR review delivery failed", error);
+      }
+    }
+  },
   mergeWorktreeDirectory: path.join(
     app.getPath("userData"),
     "local-pr-worktrees",
@@ -1326,9 +1365,7 @@ const localPrCore = new LocalPrService({
   /** 共通の保存確定イベントを PR Window・通知・Home のそれぞれへ渡す。 */
   onChanged: (repositoryId, event, prId) => {
     homeLocalPrOverview.invalidate();
-    localPrWindowService.notify(
-      event.kind === "state" && event.pr.state === "merged" ? undefined : prId,
-    );
+    localPrWindowService.notify(prId);
     void localPrDesktopNotifications.notify(repositoryId, event);
     // コメントなどで並びは変わり得るが、Home の件数と版は変わらない。
     if (event.kind !== "updated") invalidateHomeLocalPr();
@@ -2874,6 +2911,39 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 homeWindow: () => requireAuxWindowService().getHomeWindow(),
                 /** 共通の保存済み一覧を Home の集計へ投影する。 */
                 list: () => homeLocalPrOverview.list(),
+                /** 選択・更新時だけ、表示する Open PR を照合する。 */
+                listRows: async (input, assertCurrent) => {
+                  const rows = await homeLocalPrOverview.listRows(input);
+                  if (!input.inspect) return rows;
+                  const entries = rows
+                    .filter((row) => row.state === "open")
+                    .map(({ id }) => ({
+                      prId: id,
+                      repositoryId: input.repositoryId,
+                    }));
+                  if (!entries.length) return rows;
+                  const result = await localPrCore.execute(
+                    null,
+                    { kind: "user" },
+                    "gui",
+                    "review_prs",
+                    { entries },
+                    undefined,
+                    assertCurrent,
+                  );
+                  if (!result.ok)
+                    throw new Error(result.message ?? result.code);
+                  const reviews = new Map(
+                    result.data.entries.map(({ prId, review }) => [
+                      prId,
+                      review,
+                    ]),
+                  );
+                  return rows.map((row) => ({
+                    ...row,
+                    review: reviews.get(row.id) ?? row.review,
+                  }));
+                },
                 /** 共通 PR 画面を全件または指定 PR で開く。 */
                 open: (target) => localPrWindowService.openFromApp(target),
               });

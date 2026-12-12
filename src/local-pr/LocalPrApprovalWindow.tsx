@@ -92,9 +92,15 @@ export function LocalPrApprovalWindow({
               <dt>Version</dt>
               <dd>v{review.version}</dd>
               <dt>From</dt>
-              <dd>{branchName(review.sourceBranch)}</dd>
-              <dt>To</dt>
-              <dd>{branchName(review.targetBranch)}</dd>
+              <dd>
+                {branchName(review.sourceBranch)} ·{" "}
+                <code>{review.headCommit.slice(0, 12)}</code>
+              </dd>
+              <dt>{review.targetAdvanced ? "Updated Target" : "To"}</dt>
+              <dd>
+                {branchName(review.targetBranch)} ·{" "}
+                <code>{review.targetCommit.slice(0, 12)}</code>
+              </dd>
             </dl>
           ) : !error ? (
             <LoadingIndicator label="Loading Submission" />

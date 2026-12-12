@@ -3,6 +3,7 @@ import type {
   SessionSteerOrigin,
   SessionTurnQueueOrigin,
 } from "./session-turn-queue.js";
+import { localPrNotificationName } from "./session-turn-queue.js";
 
 /** 表示用の発話元。GUIの入力、識別できない入力、名前とアイコンを持つAgentを区別する。 */
 export type ConversationInputSpeaker =
@@ -16,8 +17,8 @@ export function conversationInputSpeaker(
 ): ConversationInputSpeaker {
   if (!origin) return { kind: "unknown" };
   if (origin.kind === "gui") return { kind: "user" };
-  if (origin.kind === "local-pr-ci")
-    return { kind: "app", name: "WithMate CI", iconPath: "" };
+  const notice = localPrNotificationName(origin.kind);
+  if (notice) return { kind: "app", name: notice, iconPath: "" };
   if (origin.kind === "schedule")
     return { kind: "app", name: "WithMate Schedule", iconPath: "" };
   const character = origin.actorSnapshot?.character;

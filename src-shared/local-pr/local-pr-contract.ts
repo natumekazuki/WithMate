@@ -128,7 +128,7 @@ export const localPrApprovalTargetSchema = z.strictObject({
 });
 
 /** 提出版を変更せずに、現在レビューできる組と次の操作を共有する。 */
-const localPrReviewSchema = z.strictObject({
+export const localPrReviewSchema = z.strictObject({
   state: z.enum([
     "reviewable",
     "target-advanced",
@@ -147,11 +147,27 @@ const localPrReviewSchema = z.strictObject({
   ]),
   approvalTarget: localPrApprovalTargetSchema.nullable(),
   approved: z.boolean(),
-  parent: z.strictObject({ prId: id, targetBranch: branch }).optional(),
+  sourceCommit: localPrCommitSchema.optional(),
+  parent: z
+    .strictObject({
+      prId: id,
+      targetBranch: branch,
+      targetCommit: localPrCommitSchema.optional(),
+    })
+    .optional(),
 });
 
 /** Local PR 操作で観測した、提出履歴とは独立したレビュー状態。 */
 export type LocalPrReview = z.infer<typeof localPrReviewSchema>;
+
+const localPrListEntrySchema = prSummary.extend({
+  review: localPrReviewSchema.optional(),
+});
+
+/** GUI の一覧が現在表示している、保存済みの repo と PR の組。 */
+export const localPrReviewSelectionSchema = z.strictObject({
+  entries: z.array(z.strictObject({ ...prId, repositoryId: path })),
+});
 
 /** PRの概要に、提出版・コメント・記録された承認と現在のマージ先を加える。 */
 export const localPrDetailSchema = prSummary.extend({
@@ -306,7 +322,7 @@ export const localPrAgentInput = {
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
 export const localPrAgentData = {
   pr_list: z.strictObject({
-    entries: z.array(prSummary),
+    entries: z.array(localPrListEntrySchema),
     hasMore: z.boolean(),
   }),
   pr_branches: z.strictObject({
@@ -344,6 +360,10 @@ export const localPrAgentData = {
 /** 信頼済みのメインフレーム IPC 専用。これらの操作を Agent ツールに展開しない。 */
 export const localPrGuiInput = {
   ...localPrAgentInput,
+  pr_get: localPrAgentInput.pr_get.extend({
+    reviewMode: z.enum(["history", "display"]).optional(),
+  }),
+  review_prs: localPrReviewSelectionSchema,
   pr_ci_status: localPrAgentInput.pr_ci_status.extend({ runId: id.optional() }),
   pr_ci_log: localPrAgentInput.pr_ci_log.extend({
     beforeOffset: z.number().int().nonnegative().nullable().optional(),
@@ -391,6 +411,15 @@ export const localPrGuiData = {
     startOffset: z.number().int().nonnegative().optional(),
   }),
   pr_get: guiLocalPrDetailSchema,
+  review_prs: z.strictObject({
+    entries: z.array(
+      z.strictObject({
+        ...prId,
+        repositoryId: path,
+        review: localPrReviewSchema,
+      }),
+    ),
+  }),
   pr_create: guiLocalPrDetailSchema,
   pr_submit: guiLocalPrDetailSchema,
   pr_update_description: guiLocalPrDetailSchema,

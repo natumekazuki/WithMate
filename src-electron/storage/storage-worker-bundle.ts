@@ -84,6 +84,8 @@ const STORE_METHODS = {
   localPr: [
     "listLocalPrs",
     "listLocalPrStack",
+    "saveLocalPrObservation",
+    "readLocalPrSubmitter",
     "readLocalPr",
     "createLocalPr",
     "saveLocalPr",
@@ -177,6 +179,8 @@ const STORE_METHODS = {
     "listManagedReturnCallers",
     "enqueueManagedReturns",
     "enqueueLocalPrCiCompletion",
+    "listLocalPrReviewRecipients",
+    "enqueueLocalPrReview",
     "enqueue",
     "admit",
     "verifySourceDisplayPosition",

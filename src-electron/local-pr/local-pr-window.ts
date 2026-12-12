@@ -357,7 +357,7 @@ export class LocalPrWindowService {
       return failure("PR_INVALID_REQUEST", "Select a comment location.");
     const pr = await this.executeGui(
       "pr_get",
-      { prId: input.data.prId },
+      { prId: input.data.prId, reviewMode: "history" },
       assertCurrent,
     );
     if (!pr.ok) return pr;
@@ -518,7 +518,7 @@ export class LocalPrWindowService {
     try {
       const read = await this.executeGui(
         "pr_get",
-        { prId: input.prId },
+        { prId: input.prId, reviewMode: "display" },
         assertCurrent,
       );
       if (!read.ok) return read;

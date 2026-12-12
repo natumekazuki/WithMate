@@ -10,6 +10,7 @@ import {
 import { sessionReplySchema } from "./session-reply.js";
 import { CODEX_SANDBOX_MODE_VALUES } from "../settings/codex-sandbox-mode.js";
 import { sessionScheduleActorSchema } from "./session-schedule.js";
+import { localPrReviewNoticeSchema } from "../local-pr/local-pr-review-notice.js";
 
 const id = z.string().min(1).max(256);
 const turnId = z.string().regex(/^[1-9]\d*$/);
@@ -236,7 +237,13 @@ const displaySnapshot = z.object({
   }),
 });
 const origin = z.object({
-  kind: z.enum(["gui", "session", "local-pr-ci", "schedule"]),
+  kind: z.enum([
+    "gui",
+    "session",
+    "local-pr-ci",
+    "local-pr-review",
+    "schedule",
+  ]),
   actorKind: z.enum(["main", "auxiliary"]).optional(),
   actorSessionId: id.optional(),
   actorIncarnationId: id.optional(),
@@ -254,6 +261,7 @@ const origin = z.object({
     )
     .optional(),
   subagentRequest: z.object({ requestId: id }).optional(),
+  localPrReview: localPrReviewNoticeSchema.optional(),
   schedule: z
     .object({
       id,

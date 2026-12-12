@@ -998,6 +998,7 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
   const expectedKeys = [
     "listHomeCrewPage",
     "listHomeLocalPrs",
+    "listHomeLocalPrRows",
     "openHomeLocalPr",
     "subscribeHomeLocalPrs",
     "showHomeCrewContextMenu",

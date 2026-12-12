@@ -17,6 +17,7 @@ import {
   branchName,
   commentThreads,
   formatAnchor,
+  localPrReviewLabel,
   repositoryParts,
   unifiedReviewRows,
 } from "./local-pr-review.js";
@@ -241,20 +242,22 @@ export default function LocalPrWindowApp({
 }) {
   const [listRevision, setListRevision] = useState(0);
   const [detailRevision, setDetailRevision] = useState(0);
-  const [branchRevision, setBranchRevision] = useState(0);
+  const [listReviewRevision, setListReviewRevision] = useState(0);
+  const inspectDetail = useRef<string | null>(initialPrId);
   const [contentRevision, setContentRevision] = useState(0);
   /** 明示的な再読込では、編集中でない画面が参照するデータをすべて読み直す。 */
   const refresh = () => {
+    setListReviewRevision((value) => value + 1);
     setListRevision((value) => value + 1);
     refreshReview();
     setContentRevision((value) => value + 1);
   };
   /** レビューに使う現在のコミットとマージ先の状態を確認する。 */
-  const refreshReview = useCallback(() => {
-    setDetailRevision((value) => value + 1);
-    setBranchRevision((value) => value + 1);
-  }, []);
   const [selected, setSelected] = useState<string | null>(initialPrId);
+  const refreshReview = useCallback(() => {
+    inspectDetail.current = selected;
+    setDetailRevision((value) => value + 1);
+  }, [selected]);
   const [repositoryFilter, setRepositoryFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("open");
   const [search, setSearch] = useState("");
@@ -306,6 +309,37 @@ export default function LocalPrWindowApp({
   const repositories = [
     ...new Set(list.data?.entries.map((item) => item.repositoryId) ?? []),
   ];
+  const visibleScope = JSON.stringify(
+    visibleEntries
+      ?.filter((entry) => entry.state === "open")
+      .map(({ id, repositoryId }) => ({ prId: id, repositoryId })) ?? [],
+  );
+  const listIntent = JSON.stringify([
+    listReviewRevision,
+    repositoryFilter,
+    statusFilter,
+    query,
+  ]);
+  const inspectedList = useRef<string | null>(null);
+  useEffect(() => {
+    if (!listExpanded) {
+      inspectedList.current = null;
+      return;
+    }
+    if (list.loading || inspectedList.current === listIntent) return;
+    inspectedList.current = listIntent;
+    const entries = JSON.parse(
+      visibleScope,
+    ) as LocalPrInput<"review_prs">["entries"];
+    if (!entries.length) return;
+    void api.execute("review_prs", { entries }).then(
+      (result) => {
+        if (result.ok) setListRevision((value) => value + 1);
+        else setFailure(result);
+      },
+      (error) => setFailure({ message: String(error), effect: "none" }),
+    );
+  }, [api, listExpanded, list.loading, listIntent, visibleScope]);
   const partsByRepository = repositories.map(repositoryParts);
   const repositoryLabels = new Map(
     partsByRepository.map(({ id, parts, name }) => {
@@ -326,13 +360,15 @@ export default function LocalPrWindowApp({
       return [id, id];
     }),
   );
-  const detailLoad = useCallback(
-    () =>
-      selected
-        ? api.execute("pr_get", { prId: selected })
-        : Promise.resolve({ ok: true as const, data: null }),
-    [api, selected],
-  );
+  const detailLoad = useCallback(() => {
+    if (!selected) return Promise.resolve({ ok: true as const, data: null });
+    const display = inspectDetail.current === selected;
+    if (display) inspectDetail.current = null;
+    return api.execute("pr_get", {
+      prId: selected,
+      ...(display ? { reviewMode: "display" } : {}),
+    });
+  }, [api, selected]);
   const detail = useRead(selected ?? "none", detailLoad, detailRevision);
   const pr = detail.data;
   const currentVersion =
@@ -343,16 +379,10 @@ export default function LocalPrWindowApp({
     () =>
       api.subscribeChanged((prId) => {
         setListRevision((value) => value + 1);
-        if (!prId) refreshReview();
-        else if (prId === selected) setDetailRevision((value) => value + 1);
+        if (prId === selected) setDetailRevision((value) => value + 1);
       }),
-    [api, refreshReview, selected],
+    [api, selected],
   );
-  useEffect(() => {
-    if (pr?.state !== "open" || busy) return;
-    window.addEventListener("focus", refreshReview);
-    return () => window.removeEventListener("focus", refreshReview);
-  }, [busy, pr?.state, refreshReview]);
 
   /** 保存は変更通知で反映し、操作が古い状態を検出した場合だけレビューを再確認する。 */
   const run = useCallback(
@@ -373,6 +403,8 @@ export default function LocalPrWindowApp({
             result.code === "PR_CHANGED" ||
             result.code === "PR_NOT_OPEN" ||
             result.code === "TARGET_CHANGED" ||
+            result.code === "SOURCE_CHANGED" ||
+            result.code === "STACK_TARGET_REQUIRED" ||
             (operation === "pr_submit" && result.code === "BRANCH_NOT_FOUND") ||
             operation === "pr_merge"
           )
@@ -392,6 +424,8 @@ export default function LocalPrWindowApp({
 
   /** PR を開いたときは最新版を選択し、一覧の表示状態は変えない。 */
   const selectPr = useCallback((id: string) => {
+    inspectDetail.current = id;
+    setDetailRevision((value) => value + 1);
     setCiPermissions(null);
     setCopyStatus("");
     setCreating(false);
@@ -513,7 +547,10 @@ export default function LocalPrWindowApp({
                 {repositoryLabels.get(item.repositoryId)}
               </small>
               <span>
-                {prStateLabels[item.state]} · v{item.latestVersion}
+                {item.review
+                  ? localPrReviewLabel(item.review)
+                  : prStateLabels[item.state]}{" "}
+                · v{item.latestVersion}
               </span>
             </button>
           ))}
@@ -525,10 +562,7 @@ export default function LocalPrWindowApp({
             )}
         </div>
         <div className="local-pr-list-feedback">
-          <ReadState
-            state={list}
-            retry={() => setListRevision((value) => value + 1)}
-          />
+          <ReadState state={list} retry={refresh} />
         </div>
       </aside>
       <ChatDockSplitter
@@ -628,11 +662,13 @@ export default function LocalPrWindowApp({
                           pr.repositoryId}
                       </code>
                       <span
-                        title={`${pr.sourceBranch ?? "Detached Head"} → ${pr.targetBranch}`}
+                        title={`${pr.sourceBranch ?? "Detached Head"} → ${currentVersion.targetBranch ?? pr.targetBranch}`}
                       >
                         <code>
                           {branchName(pr.sourceBranch)} →{" "}
-                          {branchName(pr.targetBranch)}
+                          {branchName(
+                            currentVersion.targetBranch ?? pr.targetBranch,
+                          )}
                         </code>
                       </span>
                       <div className="local-pr-created-by">
@@ -650,10 +686,8 @@ export default function LocalPrWindowApp({
                   </div>
                   <ReviewControls
                     key={pr.id}
-                    api={api}
                     pr={pr}
                     submission={currentVersion}
-                    revision={branchRevision}
                     refresh={refreshReview}
                     refreshing={detail.loading}
                     run={run}
@@ -747,6 +781,11 @@ export default function LocalPrWindowApp({
                     }
                     action={
                       descriptionEdit.kind === "edit" ? "Save" : "Resubmit"
+                    }
+                    targetBranch={
+                      descriptionEdit.kind === "resubmit"
+                        ? descriptionEdit.input.targetBranch
+                        : undefined
                     }
                     busy={busy}
                     saveDisabled={detail.loading || !!detail.error}
@@ -2300,10 +2339,8 @@ function CreatePr({
 
 /** 選択中の版と、タブを切り替えても使えるレビュー操作を表示する。 */
 function ReviewControls({
-  api,
   pr,
   submission,
-  revision,
   refresh,
   refreshing,
   run,
@@ -2313,10 +2350,8 @@ function ReviewControls({
   onSelectVersion,
   onResubmit,
 }: {
-  api: LocalPrWindowApi;
   pr: LocalPrDetail;
   submission: LocalPrDetail["versions"][number];
-  revision: number;
   refresh: () => void;
   refreshing: boolean;
   run: Run;
@@ -2334,43 +2369,48 @@ function ReviewControls({
   useEffect(() => {
     if (confirmClose) confirmationButton.current?.focus();
   }, [confirmClose]);
-  const [branchRevision, setBranchRevision] = useState(0);
-  const branchesLoad = useCallback(
-    () =>
-      !open
-        ? Promise.resolve({ ok: true as const, data: null })
-        : api.execute("pr_branches", { repositoryPath: pr.repositoryId }),
-    [api, open, pr.repositoryId],
-  );
-  const branches = useRead(
-    `review-branches:${pr.latestVersion}:${pr.currentTargetCommit}`,
-    branchesLoad,
-    branchRevision + revision,
-  );
   const latest = pr.versions.find((v) => v.version === pr.latestVersion);
   const selectedLatest = submission.version === pr.latestVersion;
-  const source = branches.data?.branches.find((b) => b.ref === pr.sourceBranch);
-  const target = branches.data?.branches.find((b) => b.ref === pr.targetBranch);
-  const approvalTarget = latest && {
-    prId: pr.id,
-    version: latest.version,
-    headCommit: latest.headCommit,
-    targetCommit: latest.targetCommit,
-  };
-  const isApproved =
-    !!approvalTarget &&
-    pr.approval?.version === approvalTarget.version &&
-    pr.approval.headCommit === approvalTarget.headCommit &&
-    pr.approval.targetCommit === approvalTarget.targetCommit;
-  const targetChanged =
-    pr.state === "open" &&
+  const review = pr.review;
+  const approvalTarget = review?.approvalTarget;
+  const isApproved = review?.approved === true;
+  const parent = review?.state === "parent-merged" ? review.parent : undefined;
+  const changedSource =
     !!latest &&
-    pr.currentTargetCommit !== null &&
-    latest.targetCommit !== pr.currentTargetCommit;
-  const sourceChanged =
-    !!source && !!latest && source.commit !== latest.headCommit;
-  const targetUnavailable = pr.currentTargetCommit === null;
-  const canReview = selectedLatest && !targetChanged && !targetUnavailable;
+    review?.sourceCommit &&
+    review.sourceCommit !== (latest.sourceCommit ?? latest.headCommit);
+  const changedTarget =
+    !!latest &&
+    pr.currentTargetCommit &&
+    pr.currentTargetCommit !== latest.targetCommit;
+  const canSubmit =
+    open &&
+    !!latest &&
+    !!pr.currentTargetCommit &&
+    (!pr.sourceBranch || !!review?.sourceCommit) &&
+    (changedSource || changedTarget || review?.state === "history-changed") &&
+    review?.state !== "already-included" &&
+    review?.state !== "parent-merged";
+  const submitInput = canSubmit
+    ? {
+        prId: pr.id,
+        expectedVersion: pr.latestVersion,
+        headCommit: changedSource ? review.sourceCommit! : latest.headCommit,
+        expectedTargetCommit: pr.currentTargetCommit!,
+      }
+    : null;
+  const retargetInput =
+    latest &&
+    parent?.targetCommit &&
+    (!pr.sourceBranch || !!review?.sourceCommit)
+      ? {
+          prId: pr.id,
+          expectedVersion: pr.latestVersion,
+          headCommit: latest.headCommit,
+          targetBranch: parent.targetBranch,
+          expectedTargetCommit: parent.targetCommit,
+        }
+      : null;
   const mergeState = detailFailed
     ? "unavailable"
     : (pr.mergeAvailability?.state ?? "unavailable");
@@ -2379,23 +2419,23 @@ function ReviewControls({
     : pr.mergeAvailability?.worktreePath;
   const mergeIssue = {
     ready: null,
-    conflict: ["Unresolved Conflicts", "Resolve or Abort in Git"],
-    "merge-in-progress": ["Merge in Progress", "Finish or Abort in Git"],
-    "operation-in-progress": ["Git Operation in Progress", "Finish in Git"],
-    dirty: ["Uncommitted Changes", "Commit or Stash in Git"],
-    "unsupported-index": ["Unsupported Git Index", "Check Index in Git"],
-    "worktree-unavailable": ["Worktree Unavailable", "Check Worktrees in Git"],
-    "target-changed": ["Target Branch Has Changed"],
-    "already-included": ["Changes Already Included", "Close PR"],
-    unavailable: [
-      "Git Status Unavailable",
-      mergeWorktreePath && "Run git status",
-    ],
+    conflict: "Unresolved Conflicts",
+    "merge-in-progress": "Merge in Progress",
+    "operation-in-progress": "Git Operation in Progress",
+    dirty: "Uncommitted Changes",
+    "unsupported-index": "Unsupported Git Index",
+    "worktree-unavailable": "Worktree Unavailable",
+    "target-changed": "Worktree Changed",
+    "already-included": null,
+    unavailable:
+      review?.state === "unavailable" ? null : "Worktree Status Unavailable",
   }[mergeState];
-  const needsRefresh =
-    targetUnavailable ||
-    (canReview &&
-      (mergeState === "unavailable" || mergeState === "target-changed"));
+  const showMergeIssue =
+    selectedLatest &&
+    mergeIssue &&
+    (approvalTarget || mergeWorktreePath || mergeState === "target-changed");
+  const approval = pr.approval;
+  const submitInMenu = !!approvalTarget || review?.state === "merge-conflict";
   return (
     <div
       className="local-pr-review-bar"
@@ -2416,32 +2456,37 @@ function ReviewControls({
       </select>
       {pr.state === "open" && (
         <>
-          {!selectedLatest && (
-            <span className="local-pr-status">Previous Submission</span>
+          <span
+            className="local-pr-status"
+            data-state={selectedLatest && isApproved ? "approved" : undefined}
+          >
+            {!selectedLatest
+              ? "Previous Submission"
+              : review
+                ? localPrReviewLabel(review)
+                : "Review Unavailable"}
+          </span>
+          {selectedLatest && approval && !isApproved && (
+            <span className="local-pr-warning">Stale Approval</span>
           )}
-          {targetChanged || targetUnavailable ? (
-            <span className="local-pr-warning">
-              {targetChanged
-                ? "Target Branch Has Changed"
-                : "Current Target Unavailable"}
-            </span>
-          ) : selectedLatest ? (
-            <span
-              className="local-pr-status"
-              data-state={isApproved ? "approved" : undefined}
-            >
-              {isApproved ? "Approved" : "Not Approved"}
-            </span>
-          ) : null}
+          {selectedLatest &&
+            isApproved &&
+            review?.state === "prediction-unavailable" && (
+              <span className="local-pr-warning">Prediction Unavailable</span>
+            )}
         </>
       )}
-      {open && canReview && approvalTarget && (
+      {open && selectedLatest && approvalTarget && (
         <ActionButton
           className="local-pr-primary"
           disabled={busy || (isApproved && mergeState !== "ready")}
           onAction={() =>
             isApproved
-              ? run("pr_merge", { prId: pr.id, version: submission.version })
+              ? run("pr_merge", {
+                  prId: pr.id,
+                  version: submission.version,
+                  expectedTargetCommit: approvalTarget.targetCommit,
+                })
               : run("approve", approvalTarget)
           }
           key={isApproved ? "merge" : "approve"}
@@ -2449,11 +2494,10 @@ function ReviewControls({
           {isApproved ? "Merge" : "Approve"}
         </ActionButton>
       )}
-      {open && canReview && mergeIssue && (
+      {open && showMergeIssue && (
         <>
           <span className="local-pr-warning" role="status">
-            {mergeIssue[0]}
-            {mergeIssue[1] && ` · ${mergeIssue[1]}`}
+            {mergeIssue}
           </span>
           {mergeWorktreePath && (
             <ErrorDetailsButton
@@ -2463,7 +2507,7 @@ function ReviewControls({
           )}
         </>
       )}
-      {open && needsRefresh && (
+      {open && selectedLatest && (
         <button
           type="button"
           className="local-pr-icon-control"
@@ -2475,53 +2519,25 @@ function ReviewControls({
           <span aria-hidden="true">↻</span>
         </button>
       )}
-      {open && targetChanged && latest && (
+      {open && selectedLatest && parent && (
         <button
           className="local-pr-primary"
-          title={`Resubmit v${latest.version} for ${branchName(pr.targetBranch)}`}
-          disabled={
-            busy ||
-            branches.loading ||
-            !!branches.error ||
-            !target ||
-            target.commit !== pr.currentTargetCommit
-          }
+          disabled={busy || !retargetInput}
           onClick={() => {
-            if (target)
-              onResubmit({
-                prId: pr.id,
-                expectedVersion: latest.version,
-                headCommit: latest.headCommit,
-                expectedTargetCommit: target.commit,
-              });
+            if (retargetInput) onResubmit(retargetInput);
           }}
         >
-          {selectedLatest
-            ? "Resubmit Reviewed Changes"
-            : `Resubmit v${latest.version}`}
+          Change Target
         </button>
       )}
-      {open && sourceChanged && latest && (
+      {selectedLatest && submitInput && !submitInMenu && (
         <button
-          disabled={busy || branches.loading || !!branches.error || !target}
-          onClick={() => {
-            if (target && source)
-              onResubmit({
-                prId: pr.id,
-                expectedVersion: latest.version,
-                headCommit: source.commit,
-                expectedTargetCommit: target.commit,
-              });
-          }}
+          className="local-pr-primary"
+          disabled={busy}
+          onClick={() => onResubmit(submitInput)}
         >
-          Submit New Changes
+          {changedSource ? "Submit New Changes" : "Resubmit Reviewed Changes"}
         </button>
-      )}
-      {open && (
-        <ReadState
-          state={branches}
-          retry={() => setBranchRevision((n) => n + 1)}
-        />
       )}
       <details
         className="local-pr-review-details"
@@ -2560,13 +2576,29 @@ function ReviewControls({
             {open && (
               <>
                 <ActionButton
-                  disabled={busy || !isApproved || !approvalTarget}
+                  disabled={busy || !approval}
                   onAction={() =>
-                    approvalTarget ? run("revoke", approvalTarget) : undefined
+                    approval
+                      ? run("revoke", {
+                          prId: approval.prId,
+                          version: approval.version,
+                          headCommit: approval.headCommit,
+                          targetCommit: approval.targetCommit,
+                        })
+                      : undefined
                   }
                 >
                   Revoke Approval
                 </ActionButton>
+                {submitInput && submitInMenu && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onResubmit(submitInput)}
+                  >
+                    Resubmit Reviewed Changes
+                  </button>
+                )}
                 <button
                   disabled={busy}
                   onClick={(event) => {
@@ -2642,6 +2674,16 @@ function ReviewControls({
             <dd>
               <code>{submission.targetCommit}</code>
             </dd>
+            {selectedLatest &&
+              approvalTarget &&
+              approvalTarget.targetCommit !== submission.targetCommit && (
+                <>
+                  <dt>Effective Target</dt>
+                  <dd>
+                    <code>{approvalTarget.targetCommit}</code>
+                  </dd>
+                </>
+              )}
             <dt>Merge Base</dt>
             <dd>
               <code>{submission.mergeBaseCommit}</code>
@@ -2741,6 +2783,7 @@ function DescriptionDialog({
   description,
   title,
   action,
+  targetBranch,
   busy,
   saveDisabled,
   failure,
@@ -2752,6 +2795,7 @@ function DescriptionDialog({
   description: string;
   title: string;
   action: string;
+  targetBranch?: string;
   busy: boolean;
   saveDisabled: boolean;
   failure: Failure | null;
@@ -2778,6 +2822,11 @@ function DescriptionDialog({
       }}
     >
       <h3 id="local-pr-description-dialog-title">{title}</h3>
+      {targetBranch && (
+        <div>
+          Target <code>{branchName(targetBranch)}</code>
+        </div>
+      )}
       <Suspense fallback={<LoadingIndicator inline label="Loading Editor" />}>
         <LocalPrDescriptionEditor
           api={api}

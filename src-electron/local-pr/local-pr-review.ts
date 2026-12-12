@@ -13,7 +13,7 @@ import {
   runLocalPrGit,
   type LocalPrRepository,
 } from "./local-pr-git.js";
-import { predictLocalPrMerge } from "./local-pr-merge.js";
+import { createLocalPrMergePredictor } from "./local-pr-merge.js";
 import type { LocalPrStackEntry, LocalPrSummary } from "./local-pr-store.js";
 
 /** PR の版と競合予測を読む間に捕捉した、作業ブランチの先端。 */
@@ -33,28 +33,50 @@ export function localPrStackParent(
   child: StackSubject,
   entries: LocalPrStackEntry[],
 ): LocalPrStackEntry | null | "ambiguous" {
+  return createLocalPrStackIndex(entries)(child);
+}
+
+/** 一覧で親を引き直すたびに、repo の全提出履歴を走査しない。 */
+export function createLocalPrStackIndex(entries: LocalPrStackEntry[]) {
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const byBranch = new Map<string, Map<string, LocalPrStackEntry[]>>();
+  for (const entry of entries) {
+    if (!entry.sourceBranch || entry.state === "closed") continue;
+    let heads = byBranch.get(entry.sourceBranch);
+    if (!heads) byBranch.set(entry.sourceBranch, (heads = new Map()));
+    for (const commit of new Set(entry.submittedHeads)) {
+      let candidates = heads.get(commit);
+      if (!candidates) heads.set(commit, (candidates = []));
+      candidates.push(entry);
+    }
+  }
   /** 記録済みの親が見つからなくても、別の PR に付け替えない。 */
   const directParent = (subject: StackSubject) => {
     const id = subject.latest.parentPrId;
-    const candidates = entries.filter((entry) =>
-      id !== undefined
-        ? entry.id === id && entry.sourceBranch === subject.targetBranch
-        : entry.id !== subject.id &&
-          entry.sourceBranch === subject.targetBranch &&
-          entry.submittedHeads.includes(subject.latest.targetCommit),
-    );
+    if (id !== undefined) {
+      const bound = byId.get(id);
+      return bound?.sourceBranch === subject.targetBranch
+        ? bound
+        : ("ambiguous" as const);
+    }
+    const candidates =
+      byBranch
+        .get(subject.targetBranch)
+        ?.get(subject.latest.targetCommit)
+        ?.filter((entry) => entry.id !== subject.id) ?? [];
     if (candidates.length === 1) return candidates[0];
-    return id !== undefined || candidates.length > 1
-      ? ("ambiguous" as const)
-      : null;
+    return candidates.length > 1 ? ("ambiguous" as const) : null;
   };
-  const parent = directParent(child);
-  const seen = new Set([child.id]);
-  for (let cursor = parent; cursor; cursor = directParent(cursor)) {
-    if (cursor === "ambiguous" || seen.has(cursor.id)) return "ambiguous";
-    seen.add(cursor.id);
-  }
-  return parent;
+  return (child: StackSubject) => {
+    const parent = directParent(child);
+    const seen = new Set([child.id]);
+    for (let cursor = parent; cursor; cursor = directParent(cursor)) {
+      if (cursor === "ambiguous" || seen.has(cursor.id))
+        return "ambiguous" as const;
+      seen.add(cursor.id);
+    }
+    return parent;
+  };
 }
 
 /** Git の非ゼロ終了を、祖先でない場合と判断できなかった場合に分ける。 */
@@ -89,14 +111,16 @@ export function sameLocalPrApproval(
 /** 最新の提出履歴を変えず、いまレビュー可能な比較対象を返す。 */
 export async function observeLocalPr(
   repository: LocalPrRepository | null,
-  summary: LocalPrSummary,
+  summary: Pick<LocalPrSummary, "id" | "targetBranch" | "sourceBranch">,
   latest: LocalPrVersion,
   approval: LocalPrDetail["approval"],
   parent: ReturnType<typeof localPrStackParent>,
+  readBranches?: (refs: string[]) => Promise<Map<string, string>>,
+  predict?: ReturnType<typeof createLocalPrMergePredictor>,
 ): Promise<LocalPrObservation> {
   let currentTargetCommit: string | null = null;
   let sourceCommit: string | null = null;
-  const parentContext =
+  let parentContext: LocalPrReview["parent"] =
     parent && parent !== "ambiguous" && parent.state !== "closed"
       ? { prId: parent.id, targetBranch: parent.targetBranch }
       : undefined;
@@ -112,17 +136,35 @@ export async function observeLocalPr(
       approvalTarget,
       approved:
         !!approvalTarget && sameLocalPrApproval(approval, approvalTarget),
+      ...(sourceCommit ? { sourceCommit } : {}),
       ...(parentContext ? { parent: parentContext } : {}),
     },
   });
   if (!repository) return answer("unavailable");
   const { root } = repository;
   try {
-    const refs = await readReviewBranches(root, summary);
-    currentTargetCommit = refs.targetCommit;
-    sourceCommit = refs.sourceCommit;
+    const branches = [summary.targetBranch];
+    if (summary.sourceBranch) branches.push(summary.sourceBranch);
+    if (parent && parent !== "ambiguous" && parent.state === "merged")
+      branches.push(parent.targetBranch);
+    const refs = await (readBranches?.(branches) ??
+      readLocalPrBranches(root, branches));
+    currentTargetCommit = refs.get(summary.targetBranch) ?? null;
+    sourceCommit = summary.sourceBranch
+      ? (refs.get(summary.sourceBranch) ?? null)
+      : null;
     if (parent === "ambiguous") return answer("parent-ambiguous");
-    if (parent?.state === "merged") return answer("parent-merged");
+    if (parent?.state === "merged") {
+      const targetCommit = refs.get(parent.targetBranch);
+      if (
+        parentContext &&
+        targetCommit &&
+        parent.mergedCommit &&
+        (await isLocalPrAncestor(root, parent.mergedCommit, targetCommit))
+      )
+        parentContext = { ...parentContext, targetCommit };
+      return answer("parent-merged");
+    }
     if (!currentTargetCommit) return answer("target-missing");
     const target = currentTargetCommit;
     const head = latest.headCommit;
@@ -157,12 +199,9 @@ export async function observeLocalPr(
     }
     if (parent?.state === "open") return answer("parent-pending");
 
-    const prediction = await predictLocalPrMerge(
-      repository,
-      summary.targetBranch,
-      target,
-      head,
-    );
+    const prediction = await (
+      predict ?? createLocalPrMergePredictor(repository)
+    )(summary.targetBranch, target, head);
     if (prediction === "conflict") return answer("merge-conflict");
     const approvalTarget = {
       prId: summary.id,

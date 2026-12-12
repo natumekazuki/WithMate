@@ -6,7 +6,10 @@ import {
 import { normalizeAllowedAdditionalDirectories } from "../files/additional-directories.js";
 import { buildCharacterRuntimePromptSection } from "../../src-shared/character/character-runtime-snapshot.js";
 import { LOCAL_USER_ID } from "../../src-shared/character/character-participant.js";
-import { projectSessionInputSender } from "../../src-shared/session/session-turn-queue.js";
+import {
+  localPrNotificationName,
+  projectSessionInputSender,
+} from "../../src-shared/session/session-turn-queue.js";
 import type { SessionScheduleActor } from "../../src-shared/session/session-schedule.js";
 import { LOCAL_PR_AGENT_WORKFLOW } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import { WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION } from "../../src-shared/text/assistant-file-references.js";
@@ -101,11 +104,8 @@ export function composeProviderInput(
           ? "GUI user (" + LOCAL_USER_ID + ")"
           : origin?.kind === "session"
             ? "Session"
-            : origin?.kind === "local-pr-ci"
-              ? "WithMate CI"
-              : origin?.kind === "schedule"
-                ? "WithMate Schedule"
-                : "unknown"),
+            : (localPrNotificationName(origin?.kind) ??
+              (origin?.kind === "schedule" ? "WithMate Schedule" : "unknown"))),
     ];
     /** 予約登録主体を、GUI ユーザーと Session 個体の区別が残る表記へ整形する。 */
     const formatScheduleRegistrar = (registrar: SessionScheduleActor) =>
@@ -137,6 +137,8 @@ export function composeProviderInput(
           "Retry of receipt: " + value(origin.schedule.previousReceiptId),
         );
     }
+    if (origin?.kind === "local-pr-review" && origin.localPrReview)
+      lines.push("Local PR review: " + JSON.stringify(origin.localPrReview));
     if (origin?.kind === "session") {
       if (sender.character)
         lines.push(
@@ -166,11 +168,10 @@ export function composeProviderInput(
         "Original sender: " +
           (source.origin.kind === "session"
             ? "Session"
-            : source.origin.kind === "local-pr-ci"
-              ? "WithMate CI"
-              : source.origin.kind === "schedule"
+            : (localPrNotificationName(source.origin.kind) ??
+              (source.origin.kind === "schedule"
                 ? "WithMate Schedule"
-                : "GUI user (" + LOCAL_USER_ID + ")"),
+                : "GUI user (" + LOCAL_USER_ID + ")"))),
       );
       if (source.origin.kind === "session") {
         if (sourceSender.character)
@@ -195,6 +196,14 @@ export function composeProviderInput(
             formatScheduleRegistrar(source.origin.schedule.registrar),
         );
       }
+      if (
+        source.origin.kind === "local-pr-review" &&
+        source.origin.localPrReview
+      )
+        lines.push(
+          "Original Local PR review: " +
+            JSON.stringify(source.origin.localPrReview),
+        );
       lines.push(
         "Original receipt: " + value(source.receiptId),
         "Failed Turn: " + value(source.turnId),

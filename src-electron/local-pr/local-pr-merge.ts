@@ -53,90 +53,118 @@ const statusArgs = [
 /** 設定や Git の機能差で再現できないマージを、競合なしとは扱わない。 */
 export type LocalPrMergePrediction = "clean" | "conflict" | "unavailable";
 
-/** merge-tree が作るオブジェクトは隔離先に置き、元の Git オブジェクトは alternates で読む。 */
-export async function predictLocalPrMerge(
+/** 一回の PR 操作中、同じ repo と統合先の予測準備を複数の PR で使い回す。 */
+export function createLocalPrMergePredictor(repository: LocalPrRepository) {
+  const preparations = new Map<string, Promise<string | null>>();
+  const predictions = new Map<string, Promise<LocalPrMergePrediction>>();
+  return (branch: string, target: string, head: string) => {
+    let preparation = preparations.get(branch);
+    if (!preparation) {
+      preparation = predictionAlternate(repository, branch).catch(() => null);
+      preparations.set(branch, preparation);
+    }
+    const key = JSON.stringify([branch, target, head]);
+    let prediction = predictions.get(key);
+    if (!prediction) {
+      prediction = preparation.then((alternate) =>
+        alternate ? predictCommitMerge(alternate, target, head) : "unavailable",
+      );
+      predictions.set(key, prediction);
+    }
+    return prediction;
+  };
+}
+
+/** 実マージの構成を隔離先で再現できない場合は、推測で競合なしとしない。 */
+async function predictionAlternate(
   repository: LocalPrRepository,
   branch: string,
+): Promise<string | null> {
+  const [checkout, commonDirectory] = await Promise.all([
+    targetWorktree(repository, branch),
+    localPrGit(repository.root, [
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-common-dir",
+    ]),
+  ]);
+  const commonRoot = gitLine(commonDirectory);
+  const context = checkout ?? commonRoot;
+  const [config, attributes, objects, shallow, untrackedAttributes] =
+    await Promise.all([
+      runLocalPrGit(context, [
+        "config",
+        "--name-only",
+        "--get-regexp",
+        "^(merge\\.(.*\\.driver|default|renormalize|renames|renamelimit|directoryrenames)|diff\\.(renames|renamelimit)|includeif\\..*\\.path)$",
+      ]),
+      runLocalPrGit(context, ["var", "GIT_ATTR_GLOBAL"]),
+      localPrGit(repository.root, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "objects",
+      ]),
+      localPrGit(repository.root, ["rev-parse", "--is-shallow-repository"]),
+      checkout
+        ? localPrGit(checkout, [
+            "ls-files",
+            "--others",
+            "-z",
+            "--",
+            ".gitattributes",
+            ":(glob)**/.gitattributes",
+          ])
+        : null,
+    ]);
+  if (
+    config.code !== 1 ||
+    attributes.code !== 0 ||
+    gitLine(shallow) !== "false" ||
+    untrackedAttributes?.length
+  )
+    return null;
+  const attributeFiles = [
+    gitLine(attributes.stdout),
+    gitLine(
+      await localPrGit(context, [
+        "rev-parse",
+        "--path-format=absolute",
+        "--git-path",
+        "info/attributes",
+      ]),
+    ),
+    path.join(commonRoot, "info", "grafts"),
+  ].filter(Boolean);
+  if (
+    (
+      await Promise.all(
+        attributeFiles.map((file) =>
+          stat(path.resolve(context, file)).then(
+            (entry) => entry.size > 0,
+            (error: NodeJS.ErrnoException) => {
+              if (error.code === "ENOENT") return false;
+              throw error;
+            },
+          ),
+        ),
+      )
+    ).some(Boolean)
+  )
+    return null;
+
+  const alternate = gitLine(objects);
+  return /[\r\n]/u.test(alternate) ? null : alternate;
+}
+
+/** merge-tree が作るオブジェクトは隔離先に置き、元の Git オブジェクトは alternates で読む。 */
+async function predictCommitMerge(
+  alternate: string,
   target: string,
   head: string,
 ): Promise<LocalPrMergePrediction> {
   let scratch: string | undefined;
   try {
-    const [checkout, commonDirectory] = await Promise.all([
-      targetWorktree(repository, branch),
-      localPrGit(repository.root, [
-        "rev-parse",
-        "--path-format=absolute",
-        "--git-common-dir",
-      ]),
-    ]);
-    const commonRoot = gitLine(commonDirectory);
-    const context = checkout ?? commonRoot;
-    const [config, attributes, objects, shallow, untrackedAttributes] =
-      await Promise.all([
-        runLocalPrGit(context, [
-          "config",
-          "--name-only",
-          "--get-regexp",
-          "^(merge\\.(.*\\.driver|default|renormalize|renames|renamelimit|directoryrenames)|diff\\.(renames|renamelimit)|includeif\\..*\\.path)$",
-        ]),
-        runLocalPrGit(context, ["var", "GIT_ATTR_GLOBAL"]),
-        localPrGit(repository.root, [
-          "rev-parse",
-          "--path-format=absolute",
-          "--git-path",
-          "objects",
-        ]),
-        localPrGit(repository.root, ["rev-parse", "--is-shallow-repository"]),
-        checkout
-          ? localPrGit(checkout, [
-              "ls-files",
-              "--others",
-              "-z",
-              "--",
-              ".gitattributes",
-              ":(glob)**/.gitattributes",
-            ])
-          : null,
-      ]);
-    if (
-      config.code !== 1 ||
-      attributes.code !== 0 ||
-      gitLine(shallow) !== "false" ||
-      untrackedAttributes?.length
-    )
-      return "unavailable";
-    const attributeFiles = [
-      gitLine(attributes.stdout),
-      gitLine(
-        await localPrGit(context, [
-          "rev-parse",
-          "--path-format=absolute",
-          "--git-path",
-          "info/attributes",
-        ]),
-      ),
-      path.join(commonRoot, "info", "grafts"),
-    ].filter(Boolean);
-    if (
-      (
-        await Promise.all(
-          attributeFiles.map((file) =>
-            stat(path.resolve(context, file)).then(
-              (entry) => entry.size > 0,
-              (error: NodeJS.ErrnoException) => {
-                if (error.code === "ENOENT") return false;
-                throw error;
-              },
-            ),
-          ),
-        )
-      ).some(Boolean)
-    )
-      return "unavailable";
-
-    const alternate = gitLine(objects);
-    if (/[\r\n]/u.test(alternate)) return "unavailable";
     scratch = await mkdtemp(path.join(tmpdir(), "withmate-pr-tree-"));
     const init = await runLocalPrGit(
       scratch,

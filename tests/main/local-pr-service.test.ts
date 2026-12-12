@@ -26,6 +26,7 @@ import {
 } from "../../src-shared/session/session-state.js";
 import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
 import type { LocalPrCiCompletion } from "../../src-shared/local-pr/local-pr-ci-contract.js";
+import type { LocalPrReviewNotice } from "../../src-shared/local-pr/local-pr-review-notice.js";
 import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
 import { composeProviderInput } from "../../src-electron/providers/provider-prompt.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
@@ -521,6 +522,10 @@ async function fixture(
       target: SessionTarget,
       completion: LocalPrCiCompletion,
     ) => Promise<void>;
+    notifyReview?: (
+      target: SessionTarget,
+      notice: LocalPrReviewNotice,
+    ) => Promise<void>;
   } = {},
 ) {
   const folder = await mkdtemp(path.join(tmpdir(), "withmate-pr-"));
@@ -611,6 +616,8 @@ async function fixture(
       return {
         listLocalPrs: store.listLocalPrs,
         listLocalPrStack: store.listLocalPrStack,
+        saveLocalPrObservation: store.saveLocalPrObservation,
+        readLocalPrSubmitter: store.readLocalPrSubmitter,
         readLocalPr: store.readLocalPr,
         createLocalPr: store.createLocalPr,
         readLocalPrChatLinks: store.readLocalPrChatLinks,
@@ -622,6 +629,7 @@ async function fixture(
       };
     },
     readCommentAuthorTitle,
+    notifyReview: options.notifyReview,
     /** 通知時点に実ストアの終端を読み返し、配送に渡る値を記録する。 */
     notifyCiCompletion: async (target, completion) => {
       const saved = await worker!.stores.localPr.readCiRuns(
@@ -1246,6 +1254,7 @@ test("Local PR follows a clean forward target without resubmitting or reusing ap
       state: "target-advanced",
       approvalTarget: advanced,
       approved: false,
+      sourceCommit: f.head,
     });
     assert.deepEqual(result.versions, pr.versions);
   }
@@ -1441,11 +1450,34 @@ test("Local PR retargets a stacked child in place after the exact parent is merg
   );
   const mode = { ...read, version: 1, mode: "full" } as const;
   const oldDiff = value<"pr_diff">(await f.execute("pr_diff", mode));
-  await f.create("Another PR on the same parent branch");
+  const duplicate = await f.create("Another PR on the same parent branch");
   const ambiguous = value<"pr_create">(
     await f.execute("pr_create", { ...input, title: "Ambiguous child" }),
   );
   assert.equal(ambiguous.review?.state, "parent-ambiguous");
+  const { summary } = (await f.stores.localPr.readLocalPr(
+    f.repository.repositoryId,
+    ambiguous.id,
+    false,
+  ))!;
+  const v9Id = randomUUID();
+  const initial = ambiguous.versions[0];
+  await f.stores.localPr.createLocalPr(
+    f.repository.repositoryId,
+    { ...summary, id: v9Id },
+    {
+      version: 1,
+      headCommit: initial.headCommit,
+      targetCommit: initial.targetCommit,
+      mergeBaseCommit: initial.mergeBaseCommit,
+      submittedAt: initial.submittedAt,
+      submittedBy: initial.submittedBy,
+    },
+  );
+  value(await f.execute("pr_close", { prId: duplicate.id, version: 1 }));
+  const v9 = value<"pr_get">(await f.execute("pr_get", { prId: v9Id }));
+  assert.equal(v9.review?.state, "parent-pending");
+  assert.equal(v9.review?.parent?.prId, parent.id);
   const approved = tuple(parent.id, parent.versions[0]);
   value(await f.execute("approve", approved, "gui"));
   value(await f.execute("pr_merge", mergeTarget(approved)));
@@ -1474,6 +1506,130 @@ test("Local PR retargets a stacked child in place after the exact parent is merg
     await f.execute("pr_merge", { ...read, version: 2 }),
     "APPROVAL_REQUIRED",
   );
+  const legacyUpdated = value<"pr_submit">(
+    await f.execute("pr_submit", { ...retarget, prId: v9Id }),
+  );
+  assert.deepEqual(legacyUpdated.versions[0], v9.versions[0]);
+  await f.restart();
+  assert.deepEqual(
+    value<"pr_get">(await f.execute("pr_get", { prId: v9Id })).versions.map(
+      (item) => item.targetBranch,
+    ),
+    [input.targetBranch, parent.targetBranch],
+  );
+});
+
+/** 読むだけでは通知せず、明示表示とマージ確定から生じた変化は再起動をまたいでも一度だけ届ける。 */
+test("Local PR reconciles visible reviews and delivers changed targets and children once", async (t) => {
+  const notices: LocalPrReviewNotice[] = [];
+  const f = await fixture(t, {
+    /** 配送が失敗した場合も、確定したマージは取り消さない。 */
+    notifyReview: async (recipient, notice) => {
+      assert.deepEqual(recipient, actor);
+      notices.push(notice);
+      if (notice.changes.includes("merge-conflict"))
+        throw new Error("Fixture delivery unavailable");
+    },
+  });
+  const parent = await f.create("Parent");
+  git(f.source, "switch", "-qc", "child");
+  git(f.source, "commit", "--allow-empty", "-qm", "child");
+  const child = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Child",
+      targetBranch: "refs/heads/topic",
+      sourceBranch: "refs/heads/child",
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+    }),
+  );
+  git(f.source, "switch", "-qc", "other", f.base);
+  await writeFile(
+    path.join(f.source, "deleted.txt"),
+    "modify the deleted file\n",
+  );
+  git(f.source, "commit", "-qam", "other change");
+  const sibling = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Other",
+      targetBranch: "refs/heads/main",
+      sourceBranch: "refs/heads/other",
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+    }),
+  );
+  git(f.root, "branch", "unrelated", f.base);
+  const unrelated = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Unrelated",
+      targetBranch: "refs/heads/unrelated",
+      headCommit: f.head,
+    }),
+  );
+  const legacyId = randomUUID();
+  const legacy = (await f.stores.localPr.readLocalPr(
+    f.repository.repositoryId,
+    sibling.id,
+    false,
+  ))!;
+  await f.stores.localPr.createLocalPr(
+    f.repository.repositoryId,
+    { ...legacy.summary, id: legacyId },
+    legacy.versions[0],
+  );
+  git(f.root, "commit", "--allow-empty", "-qm", "advance outside WithMate");
+  const list = value<"pr_list">(await f.execute("pr_list", {}));
+  assert.equal(
+    list.entries.find((entry) => entry.id === sibling.id)?.review?.state,
+    "target-advanced",
+  );
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: parent.id })).review
+      ?.state,
+    "target-advanced",
+  );
+  assert.equal(notices.length, 0);
+  const initialVisit = value<"pr_get">(
+    await f.execute("pr_get", { prId: legacyId, reviewMode: "display" }, "gui"),
+  );
+  assert.equal(initialVisit.review?.state, "target-advanced");
+  assert.equal(notices.length, 0);
+  value(await f.execute("pr_close", { prId: legacyId, version: 1 }));
+  const readVisible = {
+    entries: [{ prId: sibling.id, repositoryId: f.repository.repositoryId }],
+  };
+  value(await f.execute("review_prs", readVisible, "gui"));
+  assert.deepEqual(
+    notices.map(({ prId, changes }) => [prId, changes]),
+    [[sibling.id, ["target-changed"]]],
+  );
+  await f.restart();
+  value(await f.execute("review_prs", readVisible, "gui"));
+  assert.equal(notices.length, 1);
+  const effective = value<"pr_get">(
+    await f.execute("pr_get", { prId: parent.id }),
+  ).review!.approvalTarget!;
+  value(await f.execute("approve", effective, "gui"));
+  const merged = value<"pr_merge">(
+    await f.execute("pr_merge", mergeTarget(effective)),
+  );
+  assert.equal(merged.state, "merged");
+  assert.deepEqual(
+    notices.filter((n) => n.prId === parent.id).map((n) => n.changes),
+    [["approved", "target-changed"]],
+  );
+  assert.deepEqual(
+    notices.filter((n) => n.prId === sibling.id).map((n) => n.changes),
+    [["target-changed"], ["target-changed", "merge-conflict"]],
+  );
+  assert.deepEqual(
+    notices.filter((n) => n.prId === child.id).map((n) => n.changes),
+    [["parent-merged"]],
+  );
+  assert.equal(
+    notices.some((n) => n.prId === unrelated.id),
+    false,
+  );
+  value(await f.execute("review_prs", readVisible, "gui"));
+  assert.equal(notices.length, 4);
 });
 
 /** 承認は正確なソースとターゲットにひも付き、追跡対象に未コミットの編集がある間はネイティブ Git を起動しない。 */
@@ -1866,7 +2022,16 @@ test("Local PR applies the submitted files to a branch whose name contains equal
 
 /** PR をマージ済みにせず、Git の競合をユーザーが解消できるよう残す。 */
 test("Local PR reports conflicts in the newly created worktree until they are resolved or aborted", async (t) => {
-  const f = await fixture(t, { conflict: true, detachedTarget: true });
+  const conflictNotices: LocalPrReviewNotice[] = [];
+  const f = await fixture(t, {
+    conflict: true,
+    detachedTarget: true,
+    /** 実マージで新しく発生した競合と、既存状態の再取得を区別する。 */
+    notifyReview: async (_recipient, notice) => {
+      if (notice.changes.includes("merge-conflict"))
+        conflictNotices.push(notice);
+    },
+  });
   git(f.root, "config", "merge.renormalize", "true");
   const pr = await f.create();
   const approved = tuple(pr.id, pr.versions[0]);
@@ -1894,6 +2059,10 @@ test("Local PR reports conflicts in the newly created worktree until they are re
     /<<<<<<< HEAD\ntarget\n=======\nsource\n>>>>>>>/u,
   );
   rejected(await f.execute("pr_merge", mergeTarget(approved)), "WORKTREE_BUSY");
+  assert.deepEqual(
+    conflictNotices.map(({ prId }) => prId),
+    [pr.id],
+  );
   await writeFile(path.join(checkout, "base.txt"), "resolved\n");
   git(checkout, "add", "base.txt");
   assert.equal(
@@ -1977,6 +2146,7 @@ test("Local PR records a completed Git merge even when its source turn is delete
     const f = await fixture(t);
     const { target, turn } = await startChatTurn(f);
     const pr = await f.create();
+    const sibling = await f.create("Open on the same target");
     const approved = tuple(pr.id, pr.versions[0]);
     value(await f.execute("approve", approved, "gui"));
     f.overrideSave((save) => {
@@ -2018,6 +2188,11 @@ test("Local PR records a completed Git merge even when its source turn is delete
     );
     assert.equal(persisted.state, "merged");
     assert.equal(persisted.mergedCommit, ref);
+    const shown = value<"pr_list">(await f.execute("pr_list", {}, "gui"));
+    assert.equal(
+      shown.entries.find((entry) => entry.id === sibling.id)?.review?.state,
+      "already-included",
+    );
     const links = await f.stores.localPr.readLocalPrChatLinks({
       target,
       messageSeqs: [0],
