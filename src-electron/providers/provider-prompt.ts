@@ -9,6 +9,7 @@ import { LOCAL_USER_ID } from "../../src-shared/character/character-participant.
 import {
   localPrNotificationName,
   projectSessionInputSender,
+  type SessionTurnQueueOrigin,
 } from "../../src-shared/session/session-turn-queue.js";
 import type { SessionScheduleActor } from "../../src-shared/session/session-schedule.js";
 import { LOCAL_PR_AGENT_WORKFLOW } from "../../src-shared/local-pr/local-pr-agent-operations.js";
@@ -62,6 +63,40 @@ function buildFolderContextSection(
           .join("\n")
       : "なし",
   ].join("\n");
+}
+
+const providerInputHeadings = {
+  gui: { initial: "User Input", retry: "Retried User Input" },
+  session: { initial: "Session Input", retry: "Retried Session Input" },
+  schedule: { initial: "Scheduled Input", retry: "Retried Scheduled Input" },
+  command: { initial: "Command Result Input", retry: "Retried Command Result" },
+  "local-pr-review": {
+    initial: "Local PR Review Notification",
+    retry: "Retried Local PR Review Notification",
+  },
+  "local-pr-ci": {
+    initial: "Local PR CI Result",
+    retry: "Retried Local PR CI Result",
+  },
+} satisfies Record<
+  SessionTurnQueueOrigin["kind"],
+  { initial: string; retry: string }
+>;
+
+/** 未編集の再送だけが、今回のGUI操作ではなく元の本文の起点を引き継ぐ。 */
+function providerInputHeading(
+  provenance: RunSessionTurnInput["inputProvenance"],
+): string {
+  if (!provenance) return providerInputHeadings.gui.initial;
+  const { origin, retrySource, originalChanged } = provenance;
+  if (
+    retrySource &&
+    !retrySource.userEdited &&
+    !retrySource.changedSinceAcceptance &&
+    originalChanged === false
+  )
+    return providerInputHeadings[retrySource.origin.kind].retry;
+  return origin ? providerInputHeadings[origin.kind].initial : "Queued Input";
 }
 
 /** 空白だけの入力は省き、入力の識別情報・出所・返信先を本文と分けてプロバイダーに渡す。 */
@@ -241,30 +276,9 @@ export function composeProviderInput(
     const { kind, ...identity } = target;
     sections.push("# Reply To\n\n" + fields({ ...identity, ...reference }));
   }
-  const heading =
-    provenance?.retrySource &&
-    !provenance.retrySource.userEdited &&
-    !provenance.retrySource.changedSinceAcceptance &&
-    provenance.originalChanged === false
-      ? provenance.retrySource.origin.kind === "session"
-        ? "Retried Session Input"
-        : provenance.retrySource.origin.kind === "schedule"
-          ? "Retried Scheduled Input"
-          : provenance.retrySource.origin.kind === "command"
-            ? "Retried Command Result"
-            : "Retried User Input"
-      : provenance?.origin?.kind === "session"
-        ? "Session Input"
-        : provenance?.origin?.kind === "schedule"
-          ? "Scheduled Input"
-          : provenance?.origin?.kind === "command"
-            ? "Command Result Input"
-            : provenance && !provenance.origin
-              ? "Queued Input"
-              : "User Input";
   sections.push(
     "# " +
-      heading +
+      providerInputHeading(provenance) +
       "\n\n" +
       (preserveWhitespace ? userMessage : userMessage.trim()),
   );

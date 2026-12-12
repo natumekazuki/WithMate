@@ -182,9 +182,11 @@ test("host CI only accepts GUI repository permission and runs the submitted tree
   assert.equal(delivered?.turnId, "42");
   assert.equal(dispatched.length, 1);
   assert.match(dispatched[0], /Sender: WithMate CI/u);
-  assert.equal(
-    dispatched[0].split("\n").at(-1),
-    `WithMate CI: ${JSON.stringify({ ...target, runId: run.id, state: "succeeded" })}`,
+  assert.ok(
+    dispatched[0].endsWith(
+      `\n# Local PR CI Result\n\nWithMate CI: ${JSON.stringify({ ...target, runId: run.id, state: "succeeded" })}`,
+    ),
+    dispatched[0],
   );
   await queue.close();
   assert.equal(
