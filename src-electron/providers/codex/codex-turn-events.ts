@@ -16,7 +16,6 @@ import {
   type ProviderOutputTextUnit,
 } from "../../../src-shared/session/provider-output.js";
 
-// ここで扱うフィールドは Codex App Server 0.171.0 の ThreadItem スキーマに従う。
 /** ネイティブのファイル変更一件。パス・操作種別に加え、移動先の手掛かりと差分本文を保持する。 */
 export type CodexFileChange = {
   path: string;

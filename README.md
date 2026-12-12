@@ -26,6 +26,10 @@ Homeからセッションの作成・再開やCharacterの管理を行い、Sess
 
 ## 利用上の注意
 
+### Codex
+
+[公式のCodex CLI](https://github.com/openai/codex#quickstart)を別途導入し、`codex`が端末のPATHで見つかるようにしてください。WithMateはCLIを同梱せず、モデル候補・利用枠・会話の開始と再開に端末版を使います。PATHを変更した場合はWithMateを再起動してください。
+
 ### Antigravity
 
 公式の[Antigravity CLI](https://antigravity.google/docs/cli/acp/)を別途導入し、`agy acp --login`で利用者本人のGoogleアカウントへサインインしてください。WithMateはPATH上の`agy`、またはWindowsの既定のユーザー導入先を探します。アプリにはCLIを同梱しません。
