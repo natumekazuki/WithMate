@@ -537,6 +537,14 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       assert.ok(found, name);
       return found;
     };
+    /** 一覧や別窓の状態ではなく、操作対象の詳細にある入口を取る。 */
+    const statusButton = (scope: HTMLElement = first) => {
+      const found = scope.querySelector<HTMLButtonElement>(
+        ".local-pr-review-status button",
+      );
+      assert.ok(found);
+      return found;
+    };
     assert.equal(button("CI").getAttribute("aria-description"), "Running");
     await act(async () => button("CI").click());
     const history = first.querySelector<HTMLSelectElement>(
@@ -755,6 +763,14 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     assert.doesNotMatch(first.textContent ?? "", /Read failed/);
 
     assert.equal(button("Approve").disabled, false);
+    assert.equal(
+      statusButton().getAttribute("aria-label"),
+      "Review Status: Ready for Review",
+    );
+    assert.doesNotMatch(
+      first.querySelector(".local-pr-review-bar")?.textContent ?? "",
+      /Ready for Review/,
+    );
     await act(async () => button("Approve").click());
     assert.equal(reads, 5);
     assert.equal(button("Approve").disabled, false);
@@ -781,20 +797,46 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     };
     await act(async () => metadataChanged(detail.id));
     assert.equal(button("Merge").disabled, true);
-    assert.match(first.textContent ?? "", /Unresolved Conflicts/);
-    assert.ok(first.querySelector("button[aria-label='Target Worktree']"));
+    assert.equal(
+      statusButton().getAttribute("aria-label"),
+      "Review Status: Approved, Unresolved Conflicts",
+    );
+    assert.equal(statusButton().disabled, false);
+    await act(async () => statusButton().click());
+    const reviewStatus = dom.window.document.querySelector(
+      '[role="dialog"][aria-label^="Review Status:"]',
+    );
+    assert.ok(reviewStatus);
+    assert.match(reviewStatus.textContent ?? "", /Unresolved Conflicts/);
+    assert.match(reviewStatus.textContent ?? "", /C:\/fixture\/checkout/);
+    await act(async () =>
+      reviewStatus.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+        }),
+      ),
+    );
+    assert.equal(statusButton().getAttribute("aria-expanded"), "false");
+    assert.equal(dom.window.document.activeElement, statusButton());
     detail.mergeAvailability = {
       state: "unavailable",
       worktreePath: "C:/fixture/checkout",
     };
     await act(async () => metadataChanged(detail.id));
     assert.equal(button("Merge").disabled, true);
-    assert.match(first.textContent ?? "", /Worktree Status Unavailable/);
+    assert.match(
+      statusButton().getAttribute("aria-label") ?? "",
+      /Worktree Status Unavailable/,
+    );
     assert.equal(button("Refresh Git Status").disabled, false);
     detail.mergeAvailability = undefined;
     await act(async () => metadataChanged(detail.id));
     assert.equal(button("Merge").disabled, true);
-    assert.match(first.textContent ?? "", /Worktree Status Unavailable/);
+    assert.match(
+      statusButton().getAttribute("aria-label") ?? "",
+      /Worktree Status Unavailable/,
+    );
     detail.mergeAvailability = { state: "ready" };
     await act(async () => button("Refresh Git Status").click());
     assert.equal(button("Merge").disabled, false);
@@ -823,7 +865,10 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     ]);
     assert.equal(inspectedScopes.length, beforeUnknown.scopes);
     for (const viewer of [first, second]) {
-      assert.match(viewer.textContent ?? "", /Merge in Progress/);
+      assert.match(
+        statusButton(viewer).getAttribute("aria-label") ?? "",
+        /Merge in Progress/,
+      );
     }
     detail.mergeAvailability = { state: "ready" };
     assert.doesNotMatch(first.textContent ?? "", /Confirm Merge/);
@@ -882,7 +927,11 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         /Merge Conflict/,
       );
     }
-    assert.match(first.textContent ?? "", /Review Required.*Stale Approval/);
+    assert.equal(
+      statusButton().getAttribute("aria-label"),
+      "Review Status: Review Required, Stale Approval",
+    );
+    assert.equal(button("Approve").disabled, true);
     assert.ok(
       !Array.from(first.querySelectorAll("button")).some(
         (item) =>
@@ -973,13 +1022,19 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     };
     detail.currentTargetCommit = sha;
     await act(async () => metadataChanged(detail.id));
-    assert.match(first.textContent ?? "", /Resubmit Required/);
+    assert.match(
+      statusButton().getAttribute("aria-label") ?? "",
+      /^Review Status: Resubmit Required/,
+    );
     await act(async () => button("Submit New Changes").click());
     detail.currentTargetCommit = null;
     detail.review = { ...detail.review, state: "target-missing" };
     await act(async () => button("Resubmit").click());
     await act(async () => button("Cancel").click());
-    assert.match(first.textContent ?? "", /Target Missing/);
+    assert.match(
+      statusButton().getAttribute("aria-label") ?? "",
+      /^Review Status: Target Missing/,
+    );
     assert.equal(button("Refresh Git Status").disabled, false);
     detail.state = "merged";
     detail.review = undefined;

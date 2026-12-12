@@ -756,9 +756,14 @@ export default function LocalPrWindowApp({
                       <span role="status">{copyStatus}</span>
                     </div>
                     <div className="local-pr-pr-meta">
-                      <span className="local-pr-status" data-state={pr.state}>
-                        {prStateLabels[pr.state]}
-                      </span>
+                      <ReviewStatus
+                        key={`${pr.id}:${currentVersion.version}`}
+                        pr={pr}
+                        selectedLatest={
+                          currentVersion.version === pr.latestVersion
+                        }
+                        detailFailed={!!detail.error}
+                      />
                       <code className="local-pr-repo" title={pr.repositoryId}>
                         {repositoryLabels.get(pr.repositoryId) ??
                           pr.repositoryId}
@@ -794,7 +799,6 @@ export default function LocalPrWindowApp({
                     refreshing={detail.loading}
                     run={run}
                     busy={busy || detail.loading || !!detail.error}
-                    detailFailed={!!detail.error}
                     onOpenCiPermissions={(trigger) =>
                       setCiPermissions({ prId: pr.id, trigger })
                     }
@@ -2443,6 +2447,93 @@ function CreatePr({
   );
 }
 
+/** 操作を押せない場合も、理由と対象の作業ツリーは状態アイコンから確認できる。 */
+function ReviewStatus({
+  pr,
+  selectedLatest,
+  detailFailed,
+}: {
+  pr: LocalPrDetail;
+  selectedLatest: boolean;
+  detailFailed: boolean;
+}) {
+  if (pr.state !== "open")
+    return (
+      <span className="local-pr-status" data-state={pr.state}>
+        {prStateLabels[pr.state]}
+      </span>
+    );
+
+  const review = selectedLatest ? pr.review : undefined;
+  const mergeState = detailFailed
+    ? "unavailable"
+    : (pr.mergeAvailability?.state ?? "unavailable");
+  const worktree = detailFailed
+    ? undefined
+    : pr.mergeAvailability?.worktreePath;
+  const mergeIssue = {
+    ready: null,
+    conflict: "Unresolved Conflicts",
+    "merge-in-progress": "Merge in Progress",
+    "operation-in-progress": "Git Operation in Progress",
+    dirty: "Uncommitted Changes",
+    "unsupported-index": "Unsupported Git Index",
+    "worktree-unavailable": "Worktree Unavailable",
+    "target-changed": "Worktree Changed",
+    "already-included": null,
+    unavailable:
+      detailFailed || review?.state === "unavailable"
+        ? null
+        : "Worktree Status Unavailable",
+  }[mergeState];
+  const showMergeIssue =
+    selectedLatest &&
+    mergeIssue &&
+    (review?.approvalTarget || worktree || mergeState === "target-changed");
+  const labels = [
+    !selectedLatest
+      ? "Previous Submission"
+      : review && !detailFailed
+        ? localPrReviewLabel(review)
+        : "Review Unavailable",
+  ];
+  if (selectedLatest && pr.approval && !review?.approved)
+    labels.push("Stale Approval");
+  if (review?.approved && review.state === "prediction-unavailable")
+    labels.push("Prediction Unavailable");
+  if (showMergeIssue) labels.push(mergeIssue);
+  const waiting =
+    !detailFailed && review?.state === "parent-pending" && labels.length === 1;
+  const neutral =
+    !selectedLatest ||
+    waiting ||
+    (!detailFailed &&
+      labels.length === 1 &&
+      (review?.approved === true ||
+        review?.state === "reviewable" ||
+        review?.state === "already-included"));
+
+  return (
+    <span className="local-pr-review-status">
+      <ErrorDetailsButton
+        label={`Review Status: ${labels.join(", ")}`}
+        message={[
+          ...labels,
+          ...(showMergeIssue && worktree ? [worktree] : []),
+        ].join("\n")}
+        neutral={neutral}
+        icon={waiting ? <LocalPrIcon name="clock" /> : undefined}
+      />
+      <span className="local-pr-status" data-state={pr.state}>
+        {prStateLabels[pr.state]}
+      </span>
+      <span className="sr-only" role="status">
+        {showMergeIssue ? mergeIssue : null}
+      </span>
+    </span>
+  );
+}
+
 /** 選択中の版と、タブを切り替えても使えるレビュー操作を表示する。 */
 function ReviewControls({
   pr,
@@ -2451,7 +2542,6 @@ function ReviewControls({
   refreshing,
   run,
   busy,
-  detailFailed,
   onOpenCiPermissions,
   onSelectVersion,
   onResubmit,
@@ -2462,7 +2552,6 @@ function ReviewControls({
   refreshing: boolean;
   run: Run;
   busy: boolean;
-  detailFailed: boolean;
   onOpenCiPermissions: (trigger: HTMLElement) => void;
   onSelectVersion: (version: number) => void;
   onResubmit: (
@@ -2482,7 +2571,7 @@ function ReviewControls({
   const selectedLatest = submission.version === pr.latestVersion;
   const review = pr.review;
   const approvalTarget = review?.approvalTarget;
-  const isApproved = review?.approved === true;
+  const isApproved = selectedLatest && review?.approved === true;
   const parent = review?.state === "parent-merged" ? review.parent : undefined;
   const currentSource = review?.sourceCommit;
   const submitBase =
@@ -2526,29 +2615,6 @@ function ReviewControls({
           expectedTargetCommit: parent.targetCommit,
         }
       : null;
-  const mergeState = detailFailed
-    ? "unavailable"
-    : (pr.mergeAvailability?.state ?? "unavailable");
-  const mergeWorktreePath = detailFailed
-    ? undefined
-    : pr.mergeAvailability?.worktreePath;
-  const mergeIssue = {
-    ready: null,
-    conflict: "Unresolved Conflicts",
-    "merge-in-progress": "Merge in Progress",
-    "operation-in-progress": "Git Operation in Progress",
-    dirty: "Uncommitted Changes",
-    "unsupported-index": "Unsupported Git Index",
-    "worktree-unavailable": "Worktree Unavailable",
-    "target-changed": "Worktree Changed",
-    "already-included": null,
-    unavailable:
-      review?.state === "unavailable" ? null : "Worktree Status Unavailable",
-  }[mergeState];
-  const showMergeIssue =
-    selectedLatest &&
-    mergeIssue &&
-    (approvalTarget || mergeWorktreePath || mergeState === "target-changed");
   const approval = pr.approval;
   const submitInMenu = !!approvalTarget || review?.state === "merge-conflict";
   const primarySubmit =
@@ -2577,66 +2643,38 @@ function ReviewControls({
           </option>
         ))}
       </select>
-      {pr.state === "open" && (
-        <>
-          <span
-            className="local-pr-status"
-            data-state={selectedLatest && isApproved ? "approved" : undefined}
-          >
-            {!selectedLatest
-              ? "Previous Submission"
-              : review
-                ? localPrReviewLabel(review)
-                : "Review Unavailable"}
-          </span>
-          {selectedLatest && approval && !isApproved && (
-            <span className="local-pr-warning">Stale Approval</span>
-          )}
-          {selectedLatest &&
-            isApproved &&
-            review?.state === "prediction-unavailable" && (
-              <span className="local-pr-warning">Prediction Unavailable</span>
-            )}
-        </>
-      )}
-      {open && selectedLatest && approvalTarget && (
+      {open && (
         <ActionButton
-          className="local-pr-primary"
-          disabled={busy || (isApproved && mergeState !== "ready")}
+          className="local-pr-primary local-pr-review-action"
+          disabled={
+            busy ||
+            !selectedLatest ||
+            !approvalTarget ||
+            (isApproved && pr.mergeAvailability?.state !== "ready")
+          }
           onAction={() =>
-            isApproved
-              ? run("pr_merge", {
-                  prId: pr.id,
-                  version: submission.version,
-                  expectedTargetCommit: approvalTarget.targetCommit,
-                })
-              : run("approve", approvalTarget)
+            !selectedLatest || !approvalTarget
+              ? undefined
+              : isApproved
+                ? run("pr_merge", {
+                    prId: pr.id,
+                    version: submission.version,
+                    expectedTargetCommit: approvalTarget.targetCommit,
+                  })
+                : run("approve", approvalTarget)
           }
           key={isApproved ? "merge" : "approve"}
         >
           {isApproved ? "Merge" : "Approve"}
         </ActionButton>
       )}
-      {open && showMergeIssue && (
-        <>
-          <span className="local-pr-warning" role="status">
-            {mergeIssue}
-          </span>
-          {mergeWorktreePath && (
-            <ErrorDetailsButton
-              label="Target Worktree"
-              message={mergeWorktreePath}
-            />
-          )}
-        </>
-      )}
-      {open && selectedLatest && (
+      {open && (
         <button
           type="button"
           className="local-pr-icon-control"
           aria-label="Refresh Git Status"
           title="Refresh Git Status"
-          disabled={refreshing}
+          disabled={refreshing || !selectedLatest}
           onClick={refresh}
         >
           <span aria-hidden="true">↻</span>
