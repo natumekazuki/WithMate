@@ -344,7 +344,9 @@ test(
         input: { userMessage: "Changed before resuming" },
       }),
     );
-    assert.equal(updated.result.input.userMessage, "Changed before resuming");
+    assert.deepEqual(updated.result.input, {
+      userMessage: "Changed before resuming",
+    });
     loseUpdateResponse = true;
     const unconfirmed = await mainTurn.tool("schedule_update", {
       id: cron.id,

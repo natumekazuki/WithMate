@@ -32,6 +32,7 @@ import {
 import {
   formatLocalDateTime,
   formatLocalTimeZoneForDate,
+  formatLocalUtcOffset,
   getLocalDateTimeInputStep,
   getLocalTimeZoneName,
   isSameLocalDateTimeInputValue,
@@ -395,10 +396,15 @@ test("HomeSchedulesPanel lists schedules, clears session filter with All Session
     });
     assert.ok(listCalls.length > countBeforeNotify);
 
-    // All Sessions ボタンで絞り込み解除を要求できる
-    const allSessionsBtn = Array.from(body.querySelectorAll("button")).find(
-      (btn) => btn.textContent?.trim() === "All Sessions",
+    // Session 選択欄の All Sessions で絞り込みを解除できる。
+    const filter = body.querySelector<HTMLButtonElement>(
+      'button[aria-label="Filter By Session"]',
     );
+    assert.ok(filter);
+    await act(async () => filter.click());
+    const allSessionsBtn = Array.from(
+      body.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+    ).find((btn) => btn.textContent?.includes("All Sessions"));
     assert.ok(allSessionsBtn);
     await act(async () => {
       allSessionsBtn.click();
@@ -894,10 +900,9 @@ test("useHomeSchedules preserves expanded pages on queue notification and reject
     });
     assert.equal(latestHook!.schedules?.length, 150);
     assert.equal(latestHook!.nextOffset, 150);
-    assert.equal(
-      latestHook!.schedules?.[0]?.input.userMessage,
-      "active-0-updated",
-    );
+    const updatedInput = latestHook!.schedules?.[0]?.input;
+    assert.ok(updatedInput && "userMessage" in updatedInput);
+    assert.equal(updatedInput.userMessage, "active-0-updated");
     assert.equal(new Set(latestHook!.schedules?.map((s) => s.id)).size, 150);
     assert.ok(requestedLimits.every((limit) => limit <= 100));
 
@@ -921,7 +926,10 @@ test("useHomeSchedules preserves expanded pages on queue notification and reject
     });
     assert.equal(latestHook!.schedules?.length, 150);
     assert.equal(
-      latestHook!.schedules?.some((s) => s.input.userMessage === "stale-extra"),
+      latestHook!.schedules?.some(
+        (s) =>
+          "userMessage" in s.input && s.input.userMessage === "stale-extra",
+      ),
       false,
     );
 
@@ -1087,7 +1095,7 @@ test("ScheduleDetailDialog filters notifications by scheduleId, keeps expanded h
     /** 履歴の Load More ボタンを取得する。 */
     const loadMoreBtn = () =>
       Array.from(dom.window.document.querySelectorAll("button")).find(
-        (btn) => btn.textContent?.trim() === "Load More",
+        (btn) => btn.getAttribute("aria-label") === "Load More Run History",
       );
     assert.ok(loadMoreBtn());
     await act(async () => {
@@ -1361,7 +1369,7 @@ test("HomeSchedulesPanel keeps paused detail state when stale Active list arrive
       dom.window.document.querySelectorAll<HTMLButtonElement>(
         '[role="dialog"] button',
       ),
-    ).find((btn) => btn.textContent?.trim() === "Pause");
+    ).find((btn) => btn.getAttribute("aria-label") === "Pause Schedule");
     assert.ok(pauseBtn);
     await act(async () => {
       pauseBtn.click();
@@ -1371,7 +1379,7 @@ test("HomeSchedulesPanel keeps paused detail state when stale Active list arrive
     assert.ok(
       Array.from(
         dom.window.document.querySelectorAll('[role="dialog"] button'),
-      ).some((btn) => btn.textContent?.trim() === "Resume"),
+      ).some((btn) => btn.getAttribute("aria-label") === "Resume Schedule"),
     );
 
     // Pause 通知で先に走った遅い履歴応答が後から返っても読込中へ固まらず履歴を描画する
@@ -1401,7 +1409,7 @@ test("HomeSchedulesPanel keeps paused detail state when stale Active list arrive
     assert.ok(
       Array.from(
         dom.window.document.querySelectorAll('[role="dialog"] button'),
-      ).some((btn) => btn.textContent?.trim() === "Resume"),
+      ).some((btn) => btn.getAttribute("aria-label") === "Resume Schedule"),
     );
   } finally {
     await act(async () => {
@@ -1457,6 +1465,7 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
           endsAt?: string | null;
           input: SessionSchedule["input"];
         };
+        assert.ok("userMessage" in req.input);
         createdCalls.push({ id: req.id, userMessage: req.input.userMessage });
         lastCreatedSchedule = {
           id: req.id,
@@ -1661,7 +1670,9 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
     assert.equal(createdCalls.length, 1);
     assert.equal(mutated.length, 1);
     assert.equal(mutated[0]?.id, createdCalls[0]?.id);
-    assert.equal(mutated[0]?.input.userMessage, "First attempt prompt");
+    assert.deepEqual(mutated[0]?.input, {
+      userMessage: "First attempt prompt",
+    });
 
     // 2. 編集の結果不明時に競合した別編集（本文違い・executionOptions の model 違い）を自分の成功としない
     mutated.length = 0;
@@ -1707,8 +1718,10 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
     getBehavior = "matched_edit";
     await submitForm();
     assert.equal(mutated.length, 1);
-    assert.equal(mutated[0]?.input.userMessage, "My edited prompt");
-    assert.equal(mutated[0]?.input.executionOptions?.model, "model-a");
+    const editedInput = mutated[0]?.input;
+    assert.ok(editedInput && "userMessage" in editedInput);
+    assert.equal(editedInput.userMessage, "My edited prompt");
+    assert.equal(editedInput.executionOptions?.model, "model-a");
 
     // 4. 手動 Pause の結果不明時に、自動停止（pauseReason 非 null）を自分の手動停止成功としない
     mutated.length = 0;
@@ -1734,7 +1747,7 @@ test("ScheduleDetailDialog reconciles unconfirmed writes by ID without duplicati
       dom.window.document.querySelectorAll<HTMLButtonElement>(
         '[role="dialog"] button',
       ),
-    ).find((btn) => btn.textContent?.trim() === "Pause");
+    ).find((btn) => btn.getAttribute("aria-label") === "Pause Schedule");
     assert.ok(pauseBtn);
     await act(async () => {
       pauseBtn.click();
@@ -2424,6 +2437,10 @@ test("ScheduleDetailDialog manages executionOptions override, keeps finished act
       }
       throw new Error(`Unexpected op: ${operation}`);
     }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** コマンドへの切替だけを検証するため、実行 API は呼ばれない。 */
+    executeScheduledCommand: async () => {
+      throw new Error("Unexpected command operation");
+    },
     /** 未使用。 */
     listSessionScheduleTargets: async () => [],
     /** 未使用。 */
@@ -2476,12 +2493,12 @@ test("ScheduleDetailDialog manages executionOptions override, keeps finished act
     );
     assert.ok(
       Array.from(dialog.querySelectorAll("button")).some(
-        (btn) => btn.textContent?.trim() === "Edit",
+        (btn) => btn.getAttribute("aria-label") === "Edit Schedule",
       ),
     );
     assert.ok(
       Array.from(dialog.querySelectorAll("button")).some(
-        (btn) => btn.textContent?.trim() === "Cancel",
+        (btn) => btn.getAttribute("aria-label") === "Cancel Schedule",
       ),
     );
 
@@ -2502,6 +2519,7 @@ test("ScheduleDetailDialog manages executionOptions override, keeps finished act
     );
 
     // 1b. list_runs が失敗しても定義表示は消えず、履歴だけ個別に再試行できる
+    assert.ok("userMessage" in completedOnceWithOverride.input);
     const anotherSchedule: SessionSchedule = {
       ...completedOnceWithOverride,
       id: randomUUID(),
@@ -2575,8 +2593,24 @@ test("ScheduleDetailDialog manages executionOptions override, keeps finished act
       '.schedule-checkbox-row input[type="checkbox"]',
     );
     assert.ok(checkbox);
+    /** 入力種別を切り替えて、元の Turn の設定欄が出入りすることを確認する。 */
+    const switchKind = async (kind: "Command" | "Turn") => {
+      const button = Array.from(
+        dom.window.document.querySelectorAll("button"),
+      ).find((node) => node.textContent?.trim() === kind);
+      assert.ok(button);
+      await act(async () => button.click());
+    };
+    await switchKind("Command");
+    assert.equal(
+      dom.window.document.querySelector(".schedule-checkbox-row"),
+      null,
+    );
+    await switchKind("Turn");
     await act(async () => {
-      checkbox.click();
+      dom.window.document
+        .querySelector<HTMLInputElement>(".schedule-checkbox-row input")!
+        .click();
     });
     const form = dom.window.document.querySelector<HTMLFormElement>(
       "#schedule-editor-form",
@@ -2624,6 +2658,339 @@ test("ScheduleDetailDialog manages executionOptions override, keeps finished act
     await act(async () => {
       root?.unmount();
     });
+    cleanup();
+  }
+});
+
+/** 不明な即時受付の再送が拒否されても、同じ下書きの実行 ID を作り直さない。 */
+test("an unconfirmed Run keeps its request ID after a rejected replay and across reopening the dialog", async () => {
+  const { dom, cleanup } = setupDom();
+  const doc = dom.window.document;
+  const target: SessionTarget = {
+    kind: "main",
+    sessionId: "command-main",
+    incarnationId: "command-inc",
+  };
+  const accepted = new Set<string>();
+  const requests: string[] = [];
+  /** 既存予約や別ウィンドウからの遷移は、このシナリオの対象外。 */
+  const empty = async () => [];
+  /** 通知購読は登録だけ受け付ける。 */
+  const subscribe = () => () => {};
+  /** 操作中に別ウィンドウを開くことはない。 */
+  const noNavigation = async () => {};
+  const api: SessionScheduleWindowApi = {
+    executeSessionSchedule: (async () => ({
+      ok: true,
+      data: { items: [], total: 0, nextOffset: null },
+    })) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 個体を固定し、再送で要求 ID だけが変わる故障を検出する。 */
+    listSessionScheduleTargets: async () => [
+      {
+        target,
+        title: "Commands",
+        parentTitle: null,
+        characterName: "",
+        characterIconPath: "",
+        isOpen: false,
+        updatedAt: "2026-12-09T00:00:00.000Z",
+      },
+    ],
+    resolveSessionScheduleTargets: empty,
+    subscribeSessionSchedulesChanged: subscribe,
+    openHomeSchedules: noNavigation,
+    subscribeOpenHomeSchedules: subscribe,
+    openScheduleRunConversation: noNavigation,
+    subscribeOpenScheduleRunConversation: subscribe,
+    /** 最初の実行は記録して応答を失わせ、次の要求だけを未変更で拒否する。 */
+    executeScheduledCommand: async (request) => {
+      if (request.operation !== "run") {
+        return { ok: true, data: { items: [], nextOffset: null } };
+      }
+      requests.push(request.requestId);
+      assert.deepEqual(request.target, target);
+      if (requests.length === 2) {
+        return { ok: false, effect: "none", message: "Maintenance" };
+      }
+      accepted.add(request.requestId);
+      if (requests.length === 1) {
+        return {
+          ok: false,
+          effect: "unknown",
+          message: "Lost the reply after acceptance",
+        };
+      }
+      return { ok: true, data: undefined };
+    },
+  };
+  let root: Root | undefined;
+  /** タブやダイアログの操作を、React の更新が済むまで待つ。 */
+  const click = async (selector: string) => {
+    const button = doc.querySelector<HTMLButtonElement>(selector);
+    assert.ok(button, selector);
+    await act(async () => button.click());
+  };
+  /** ユーザーに見えるボタン名でコマンドの操作を選ぶ。 */
+  const button = async (text: string) => {
+    const element = Array.from(doc.querySelectorAll("button")).find(
+      (node) => node.textContent?.trim() === text,
+    );
+    assert.ok(element, text);
+    await act(async () => element.click());
+  };
+  /** ダイアログを開き直しても、同じ入力として照合できる下書きを作る。 */
+  const draft = async () => {
+    await click('[aria-label="New Schedule"]');
+    await button("Command");
+    await button("Now");
+    const setter = Object.getOwnPropertyDescriptor(
+      dom.window.HTMLTextAreaElement.prototype,
+      "value",
+    )!.set!;
+    await act(async () => {
+      for (const [id, value] of [
+        ["schedule-form-prompt", "echo demo"],
+        ["schedule-command-cwd", "C:/demo"],
+      ]) {
+        const field = doc.getElementById(id);
+        assert.ok(field);
+        setter.call(field, value);
+        field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      }
+    });
+  };
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(doc.getElementById("root")!);
+    await act(async () => {
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText=""
+          selectedTarget={target}
+          onChangeSelectedTarget={() => {}}
+        />,
+      );
+    });
+    await draft();
+    await button("Run");
+    assert.match(
+      doc.querySelector('[role="alert"]')?.textContent ?? "",
+      /Result Unconfirmed/,
+    );
+    await click('[aria-label="Close Schedule Dialog"]');
+    await draft();
+    await button("Run");
+    assert.match(
+      doc.querySelector('[role="alert"]')?.textContent ?? "",
+      /Result Unconfirmed/,
+    );
+    await button("Run");
+    assert.equal(doc.querySelector('[role="dialog"]'), null);
+    assert.equal(doc.querySelector('[aria-label="Filter By Status"]'), null);
+    assert.deepEqual(requests, [requests[0], requests[0], requests[0]]);
+    assert.equal(accepted.size, 1);
+    await draft();
+    await button("Run");
+    assert.notEqual(requests.at(-1), requests[0]);
+    assert.equal(accepted.size, 2);
+  } finally {
+    await act(async () => root?.unmount());
+    cleanup();
+  }
+});
+
+/** 実行一覧では別の予約操作を混ぜず、待機取消と実行停止を取り違えない。 */
+test("Command Runs targets each action and prevents a second action while stopping", async () => {
+  const { dom, cleanup } = setupDom();
+  const doc = dom.window.document;
+  const target: SessionTarget = {
+    kind: "main",
+    sessionId: "actions",
+    incarnationId: "saved",
+  };
+  const base = {
+    target,
+    source: null,
+    cwd: "C:/test",
+    resume: "both" as const,
+    resultPath: "C:/result.json",
+    stdoutPath: "C:/stdout.log",
+    stderrPath: "C:/stderr.log",
+    acceptedAt: "2030-01-01T00:00:00.000Z",
+    startedAt: null,
+    finishedAt: null,
+    exitCode: null,
+    error: null,
+  };
+  const running = {
+    ...base,
+    state: "running" as const,
+    executionId: randomUUID(),
+    command: "Running script",
+  };
+  const waiting = {
+    ...base,
+    state: "waiting" as const,
+    executionId: randomUUID(),
+    command: "Waiting script",
+  };
+  const stop = createDeferred<void>();
+  const firstRead = createDeferred<void>();
+  let reads = 0;
+  let nextReads = 0;
+  const requests: Array<{ operation: string; executionId: string }> = [];
+  /** 対象一覧の情報は別のテストから留保せず、実行行だけを描画する。 */
+  const empty = async () => [];
+  /** 読み取りに必要のない画面遷移を止める。 */
+  const noNavigation = async () => {};
+  /** 停止操作の完了は executeScheduledCommand の応答と再取得で確認する。 */
+  const subscribe = () => () => {};
+  const api: SessionScheduleWindowApi = {
+    executeSessionSchedule: (async () => ({
+      ok: true,
+      data: { items: [], total: 0, nextOffset: null },
+    })) as SessionScheduleWindowApi["executeSessionSchedule"],
+    listSessionScheduleTargets: empty,
+    resolveSessionScheduleTargets: empty,
+    openHomeSchedules: noNavigation,
+    openScheduleRunConversation: noNavigation,
+    subscribeOpenHomeSchedules: subscribe,
+    subscribeOpenScheduleRunConversation: subscribe,
+    subscribeSessionSchedulesChanged: subscribe,
+    /** クリックされた操作と対象を記録し、実行中の停止だけ応答を保留する。 */
+    executeScheduledCommand: async (request) => {
+      if (request.operation === "list") {
+        if (request.offset === 50) {
+          if (++nextReads === 1)
+            return {
+              ok: false,
+              effect: "none",
+              message: "Next page unavailable.",
+            };
+          return { ok: true, data: { nextOffset: null, items: [] } };
+        }
+        if (++reads === 1) {
+          await firstRead.promise;
+          return {
+            ok: false,
+            effect: "none",
+            message: "Command list unavailable.",
+          };
+        }
+        return {
+          ok: true,
+          data: {
+            nextOffset: 50,
+            items: [
+              { result: running, waitingPosition: null },
+              { result: waiting, waitingPosition: 1 },
+            ],
+          },
+        };
+      }
+      if (request.operation === "run")
+        throw new Error("Unexpected command creation");
+      requests.push({
+        operation: request.operation,
+        executionId: request.executionId,
+      });
+      if (request.operation === "stop") await stop.promise;
+      if (request.operation === "reveal")
+        return {
+          ok: false,
+          effect: "none",
+          message: "Result path unavailable.",
+        };
+      return { ok: true, data: undefined };
+    },
+  };
+  let root: Root | undefined;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(doc.getElementById("root")!);
+    await act(async () => {
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText=""
+          selectedTarget={null}
+          onChangeSelectedTarget={() => {}}
+        />,
+      );
+    });
+    const view = doc.querySelector<HTMLSelectElement>(
+      'select[aria-label="Schedules View"]',
+    )!;
+    await act(async () => {
+      view.value = "runs";
+      view.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(doc.querySelector('[aria-label="Filter By Status"]'), null);
+    assert.ok(doc.querySelector('[aria-label="Loading Command Runs"]'));
+    await act(async () => firstRead.resolve());
+    assert.match(
+      doc.querySelector(".load-error")?.textContent ?? "",
+      /Command list unavailable/,
+    );
+    const retry = doc.querySelector<HTMLButtonElement>(".load-error button")!;
+    await act(async () => retry.click());
+    const stopButton = doc.querySelector<HTMLButtonElement>(
+      '[aria-label^="Stop Command:"]',
+    )!;
+    const cancelButton = doc.querySelector<HTMLButtonElement>(
+      '[aria-label^="Cancel Queued Command:"]',
+    )!;
+    const reveal = doc.querySelector<HTMLButtonElement>(
+      '[aria-label^="Reveal Result in Folder:"]',
+    )!;
+    await act(async () => stopButton.click());
+    assert.equal(stopButton.getAttribute("aria-busy"), "true");
+    assert.equal(cancelButton.disabled, true);
+    assert.equal(reveal.disabled, true);
+    await act(async () => cancelButton.click());
+    assert.deepEqual(requests, [
+      { operation: "stop", executionId: running.executionId },
+    ]);
+    await act(async () => stop.resolve());
+    await act(async () => cancelButton.click());
+    assert.deepEqual(requests.at(-1), {
+      operation: "cancel",
+      executionId: waiting.executionId,
+    });
+    await act(async () => reveal.click());
+    assert.deepEqual(requests.at(-1), {
+      operation: "reveal",
+      executionId: running.executionId,
+    });
+    assert.ok(doc.querySelector('[aria-label="Result Reveal Error Details"]'));
+    const next = doc.querySelector<HTMLButtonElement>(
+      '[aria-label="Next Command Runs"]',
+    )!;
+    const previous = doc.querySelector<HTMLButtonElement>(
+      '[aria-label="Previous Command Runs"]',
+    )!;
+    await act(async () => next.click());
+    assert.match(
+      doc.querySelector(".load-error")?.textContent ?? "",
+      /Next page unavailable/,
+    );
+    assert.equal(previous.disabled, true);
+    assert.equal(next.disabled, false);
+    assert.ok(doc.querySelector('[aria-label^="Stop Command:"]'));
+    await act(async () => next.click());
+    assert.equal(nextReads, 2);
+    assert.equal(previous.disabled, false);
+    assert.equal(next.disabled, true);
+    await act(async () => {
+      view.value = "schedules";
+      view.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.ok(doc.querySelector('[aria-label="Filter By Status"]'));
+  } finally {
+    firstRead.resolve();
+    stop.resolve();
+    await act(async () => root?.unmount());
     cleanup();
   }
 });
@@ -3109,7 +3476,7 @@ test("HomeSchedulesPanel refreshes list on late Pause/Resume/Cancel completion w
       dom.window.document.querySelectorAll<HTMLButtonElement>(
         '[role="dialog"] button',
       ),
-    ).find((b) => b.textContent?.trim() === "Pause");
+    ).find((b) => b.getAttribute("aria-label") === "Pause Schedule");
     assert.ok(pauseBtn);
     await act(async () => {
       pauseBtn.click();
@@ -3157,7 +3524,7 @@ test("HomeSchedulesPanel refreshes list on late Pause/Resume/Cancel completion w
       dom.window.document.querySelectorAll<HTMLButtonElement>(
         '[role="dialog"] button',
       ),
-    ).find((b) => b.textContent?.trim() === "Resume");
+    ).find((b) => b.getAttribute("aria-label") === "Resume Schedule");
     assert.ok(resumeBtn);
     holdNextGetForReconcile = true;
     await act(async () => {
@@ -3247,7 +3614,7 @@ test("HomeSchedulesPanel refreshes list on late Pause/Resume/Cancel completion w
       dom.window.document.querySelectorAll<HTMLButtonElement>(
         '[role="dialog"] button',
       ),
-    ).find((b) => b.textContent?.trim() === "Cancel");
+    ).find((b) => b.getAttribute("aria-label") === "Cancel Schedule");
     assert.ok(cancelBtn);
     await act(async () => {
       cancelBtn.click();
@@ -3256,7 +3623,7 @@ test("HomeSchedulesPanel refreshes list on late Pause/Resume/Cancel completion w
       dom.window.document.querySelectorAll<HTMLButtonElement>(
         '[role="dialog"] button',
       ),
-    ).find((b) => b.textContent?.trim() === "Cancel Schedule");
+    ).find((b) => b.textContent?.trim() === "Cancel Future Runs");
     assert.ok(confirmCancelBtn);
     await act(async () => {
       confirmCancelBtn.click();
@@ -3420,7 +3787,9 @@ test("HomeSchedulesPanel surfaces Pause/Cancel failures that complete after the 
         dom.window.document.querySelectorAll<HTMLButtonElement>(
           '[role="dialog"] button',
         ),
-      ).find((b) => b.textContent?.trim() === name);
+      ).find(
+        (b) => (b.getAttribute("aria-label") ?? b.textContent?.trim()) === name,
+      );
       assert.ok(button, `Missing dialog button ${name}`);
       await act(async () => {
         button.click();
@@ -3441,7 +3810,7 @@ test("HomeSchedulesPanel surfaces Pause/Cancel failures that complete after the 
         .querySelector<HTMLButtonElement>(".home-schedule-prompt-button")!
         .click();
     });
-    await clickDialogButton("Pause");
+    await clickDialogButton("Pause Schedule");
     assert.ok(pendingWrite);
     await renderPanel(targetB, ++navToken);
     assert.equal(
@@ -3490,8 +3859,8 @@ test("HomeSchedulesPanel surfaces Pause/Cancel failures that complete after the 
     );
 
     // 2. Cancel が結果不明・照合不能のまま遷移後に返ると、汎用エラーでも取消の未確認として親パネルに示す。
-    await clickDialogButton("Cancel");
     await clickDialogButton("Cancel Schedule");
+    await clickDialogButton("Cancel Future Runs");
     assert.ok(pendingWrite);
     await renderPanel(targetA, ++navToken);
     assert.equal(
@@ -3650,7 +4019,7 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     incarnationId: "inc-window",
   };
   const preciseStart = "2030-08-01T10:00:45.000Z";
-  const initialEnd = "2030-08-01T12:00:00.000Z";
+  const initialEnd = "2030-12-01T12:00:00.000Z";
   const scheduleId = randomUUID();
   const existingSchedule: SessionSchedule = {
     id: scheduleId,
@@ -3838,7 +4207,7 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     // 終了を Clear で解除すると終了未指定の正常プレビューへ戻り、未変更の startsAt は省略され endsAt: null が送られる。
     const editButton = [
       ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
-    ].find((button) => button.textContent?.trim() === "Edit");
+    ].find((button) => button.getAttribute("aria-label") === "Edit Schedule");
     assert.ok(editButton);
     await act(async () => {
       editButton.click();
@@ -3852,6 +4221,22 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     assert.equal(editStartInput.value, toLocalDateTimeInputValue(preciseStart));
     assert.equal(editStartInput.step, "1");
     assert.equal(editEndInput.step, "");
+    const zones = dom.window.document.querySelectorAll(
+      "#schedule-form-time-zone",
+    );
+    assert.equal(zones.length, 1);
+    assert.equal(
+      zones[0]?.textContent,
+      formatLocalTimeZoneForDate(preciseStart),
+    );
+    const endOffset = formatLocalUtcOffset(new Date(initialEnd));
+    assert.equal(
+      dom.window.document.querySelector('label[for="schedule-form-ends-at"]')
+        ?.textContent,
+      endOffset === formatLocalUtcOffset(new Date(preciseStart))
+        ? "End At"
+        : `End At · ${endOffset}`,
+    );
     /** トリガー直下の次回プレビュー欄の文字列を返す。 */
     const triggerPreviewText = () =>
       dom.window.document.querySelector(".schedule-next-preview")
@@ -3860,6 +4245,17 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
       triggerPreviewText(),
       `Next ${formatLocalDateTime("2030-08-01T11:00:00.000Z")}`,
     );
+    const cron = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-cron",
+    )!;
+    const originalCron = cron.value;
+    const winterNext = "2030-12-01T11:00:00.000Z";
+    await setControlValue(cron, "0 11 1 12 *");
+    assert.equal(
+      triggerPreviewText(),
+      `Next ${formatLocalDateTime(winterNext)}${endOffset === formatLocalUtcOffset(new Date(preciseStart)) ? "" : ` · ${endOffset}`}`,
+    );
+    await setControlValue(cron, originalCron);
     await setControlValue(
       editEndInput,
       toLocalDateTimeInputValue("2030-08-01T09:00:00.000Z"),
@@ -3898,7 +4294,7 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     // 2b. 秒ありの開始日時(10:00:45Z)を同じ分の00秒(10:00:00Z)へ直すと変更扱いになり、次回プレビューと保存値が一致する。
     const editAgainButton = [
       ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
-    ].find((button) => button.textContent?.trim() === "Edit");
+    ].find((button) => button.getAttribute("aria-label") === "Edit Schedule");
     assert.ok(editAgainButton);
     await act(async () => {
       editAgainButton.click();

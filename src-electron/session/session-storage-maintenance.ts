@@ -50,6 +50,8 @@ type MaintenanceDeps = {
   listOpenSessionIds(): readonly string[];
   /** 現在稼働している Main または Auxiliary を判定する。 */
   isRunning(actor: { kind: "main" | "auxiliary"; id: string }): boolean;
+  /** 保守と排他する Crew の受付確定後に、書き込みを続ける実行がないか照会する。 */
+  hasActiveCommands?(mainIds: readonly string[]): Promise<boolean>;
   /** 管理ファイルの掃除が完了した Crew の会話と保存レコードを消す。 */
   deleteCrew(
     rootId: string,
@@ -122,7 +124,8 @@ export async function maintainSessionStorage(
             ) ||
             !(await deps.storage.listSessionIdsLastActiveBefore(cutoff, rootId))
               .length ||
-            isOpenOrRunning()
+            isOpenOrRunning() ||
+            (await deps.hasActiveCommands?.(members.map(({ id }) => id)))
           )
             return false;
           for (const folder of [
@@ -203,6 +206,8 @@ export async function deleteOrphanedSessionFolders(
     ...pending.map(({ id }) => id),
     ...saved.map(({ id }) => id),
   ];
+  // コマンドの SQLite 行は保存済み Main を所有者とし、実行中はその Main を削除できない。
+  // 通常 Auxiliary のコマンドも、孤立候補にはならない親 Main のフォルダーに入る。
   const auxiliaries = await deps.auxiliaryStorage.listAuxiliarySessionSummaries(
     mainIds,
     true,

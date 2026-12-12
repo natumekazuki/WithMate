@@ -1,9 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
+import { isDeepStrictEqual } from "node:util";
+import type {
+  SessionCommandInput,
+  SessionCommandResult,
+  SessionCommandSource,
+} from "../../src-shared/session/session-command.js";
 import {
   sessionScheduleRequestSchemas,
   type SessionSchedule,
   type SessionScheduleActor,
   type SessionScheduleInput,
+  type SessionScheduleAction,
   type SessionSchedulePage,
   type SessionScheduleRequest,
   type SessionScheduleRun,
@@ -30,9 +37,10 @@ import type {
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 import { ensureV6Schema } from "../storage/database-schema-v6.js";
-import { readManagedSubagentCaller } from "../auxiliary/managed-subagent-caller.js";
-import { hasWritableAuxiliaryParent } from "../auxiliary/auxiliary-session-storage.js";
-import { assertSessionLifecycleReady } from "./session-lifecycle-operation.js";
+import {
+  assertNormalSessionTarget,
+  ownsSavedSessionTurn,
+} from "./normal-session-target-storage.js";
 import {
   isCurrentSessionScheduleInput,
   pauseSessionScheduleForInvalidInput,
@@ -42,6 +50,12 @@ import {
   SessionScheduleRejectedError,
 } from "./session-schedule-errors.js";
 import { SessionTurnQueueStorageV6 } from "./session-turn-queue-storage-v6.js";
+import {
+  assertSessionCommandCwd,
+  SessionCommandStorage,
+  type SessionCommandRecipient,
+} from "./session-command-storage.js";
+import { SessionCommandRejectedError } from "./session-command-errors.js";
 
 /** 保存行の定義JSON。対象・条件・有効期間・入力・登録主体と、WithMate が止めた理由を持つ。 */
 type Definition = {
@@ -49,7 +63,8 @@ type Definition = {
   trigger: SessionScheduleTrigger;
   startsAt: string | null;
   endsAt: string | null;
-  input: SessionScheduleInput;
+  input: SessionScheduleAction;
+  commandSource?: SessionCommandSource | null;
   registrar: SessionScheduleActor;
   pauseReason: string | null;
 };
@@ -78,20 +93,31 @@ type RunRow = {
   receipt_state: SessionTurnQueueState | null;
   receipt_turn_id: string | null;
   receipt_reason: string | null;
+  execution_id: string | null;
+  command_result_json: string | null;
 };
 
 /** Main が受付前検証へ回す、期限が来た一回分の試行。 */
-export type SessionScheduleDueRun = {
+type ScheduleDue = {
   scheduleId: string;
   revision: number;
   target: SessionTarget;
   occurrenceAt: string;
   attempt: number;
+  previousReceiptId?: string;
+};
+
+/** 通常 Turn だけが送信前検証と再試行を使う。 */
+export type SessionScheduleDueTurn = ScheduleDue & {
   userMessage: string;
   attachments?: SessionTurnQueueCapturedInput["attachments"];
   executionOptions?: SessionScheduleInput["executionOptions"];
-  previousReceiptId?: string;
+  command?: never;
 };
+
+/** 一回の発火は普通の Turn か専用コマンドのどちらか。 */
+export type SessionScheduleDueRun =
+  SessionScheduleDueTurn | (ScheduleDue & { command: SessionCommandInput });
 
 /** 期限評価で見つかった発火候補と、前回分未完了のため今回スキップして次回へ進めた予約。 */
 export type SessionScheduleDueBatch = {
@@ -102,15 +128,20 @@ export type SessionScheduleDueBatch = {
 /** 発火の保存結果。stale は期限判定後に定義や状態が変わり、この試行を作らなかったことを表す。 */
 export type SessionScheduleFireResult =
   | { outcome: "accepted"; receipt: SessionTurnQueueReceipt }
+  | { outcome: "command"; executionId: string }
   | { outcome: "rejected"; reason: string }
   | { outcome: "skipped" | "stale" };
 
-const runColumns = `r.*, q.state AS receipt_state, q.turn_id AS receipt_turn_id, q.reason AS receipt_reason
-  FROM session_schedule_runs_v9 r LEFT JOIN session_turn_queue_v6 q ON q.id = r.receipt_id`;
+const runColumns = `r.*, q.state AS receipt_state, q.turn_id AS receipt_turn_id, q.reason AS receipt_reason,
+    c.result_json AS command_result_json
+  FROM session_schedule_runs_v9 r LEFT JOIN session_turn_queue_v6 q ON q.id = r.receipt_id
+  LEFT JOIN session_commands c ON c.execution_id = r.execution_id`;
 // 前回分が受付待ち・実行中・再試行待ち・結果照合待ちなら、重なった回を積み増さない。
 const unfinishedRunSql = `SELECT 1 FROM session_schedule_runs_v9 r
   LEFT JOIN session_turn_queue_v6 q ON q.id = r.receipt_id
-  WHERE r.schedule_id = ? AND (r.retry_at IS NOT NULL OR q.state IN ('queued','starting','running','interrupted'))
+  LEFT JOIN session_commands c ON c.execution_id = r.execution_id
+  WHERE r.schedule_id = ? AND (r.retry_at IS NOT NULL OR q.state IN ('queued','starting','running','interrupted')
+    OR c.state IN ('waiting','running','stopping'))
   LIMIT 1`;
 
 /** 共有 schema で正規化済みのトリガーが同じ種別・同じ値かを判定する。 */
@@ -166,7 +197,10 @@ export class SessionScheduleStorage {
   private readonly queue: SessionTurnQueueStorageV6;
 
   /** 予約テーブルを含むスキーマを準備し、受付と同じ接続を使う。 */
-  constructor(dbPath: string) {
+  constructor(
+    dbPath: string,
+    private readonly userDataPath?: string,
+  ) {
     this.db = openAppDatabase(dbPath);
     ensureV6Schema(this.db);
     this.queue = new SessionTurnQueueStorageV6(this.db);
@@ -199,6 +233,13 @@ export class SessionScheduleStorage {
         startsAt,
         endsAt,
         input: request.input,
+        ...("command" in request.input && {
+          commandSource: this.commandSource(
+            actor,
+            request.target,
+            request.input,
+          ),
+        }),
         registrar: actor,
         pauseReason: null,
       };
@@ -268,6 +309,9 @@ export class SessionScheduleStorage {
         );
       const windowChanged =
         startsAt !== definition.startsAt || endsAt !== definition.endsAt;
+      const input = request.input ?? definition.input;
+      const inputChanged = !isDeepStrictEqual(input, definition.input);
+      if (inputChanged && "command" in input) this.clearRetries(row.id);
       if (
         trigger.kind === "once" &&
         triggerChanged &&
@@ -304,7 +348,7 @@ export class SessionScheduleStorage {
             )
               ? row.pending_occurrence_at
               : null;
-          } else if (!this.hasUnfinishedRun(row.id)) {
+          } else if (!this.blocksNewOccurrence(row.id, trigger, input)) {
             const commonWindow = intersectSessionScheduleWindows(
               this.windowOf(definition),
               nextWindow,
@@ -334,7 +378,13 @@ export class SessionScheduleStorage {
           trigger,
           startsAt,
           endsAt,
-          input: request.input ?? definition.input,
+          input,
+          commandSource:
+            "command" in input
+              ? inputChanged
+                ? this.commandSource(actor, definition.target, input)
+                : (definition.commandSource ?? null)
+              : undefined,
         },
         evaluatedThrough,
         nextAt,
@@ -564,7 +614,9 @@ export class SessionScheduleStorage {
         .all(now) as ScheduleRow[];
       for (const row of schedules) {
         const definition = this.definition(row);
-        if (this.hasUnfinishedRun(row.id)) {
+        if (
+          this.blocksNewOccurrence(row.id, definition.trigger, definition.input)
+        ) {
           if (row.next_at !== null && row.next_at <= now) {
             const overlapped = this.latestDue(row, definition, now);
             this.db
@@ -600,10 +652,12 @@ export class SessionScheduleStorage {
           target: definition.target,
           occurrenceAt: occurrence,
           attempt: 1,
-          userMessage: definition.input.userMessage,
-          ...(definition.input.executionOptions
-            ? { executionOptions: definition.input.executionOptions }
-            : {}),
+          ...("command" in definition.input
+            ? { command: definition.input }
+            : {
+                userMessage: definition.input.userMessage,
+                executionOptions: definition.input.executionOptions,
+              }),
         });
       }
       const retries = this.db
@@ -679,39 +733,106 @@ export class SessionScheduleStorage {
     });
   }
 
+  /** 発火応答を失っても、試行を照合して別の executionId を作らない。 */
+  findRunCommand(
+    scheduleId: string,
+    occurrenceAt: string,
+    attempt: number,
+  ): string | null {
+    return (
+      (
+        this.db
+          .prepare(
+            "SELECT execution_id FROM session_schedule_runs_v9 WHERE schedule_id = ? AND occurrence_at = ? AND attempt = ?",
+          )
+          .get(scheduleId, occurrenceAt, attempt) as
+          { execution_id: string | null } | undefined
+      )?.execution_id ?? null
+    );
+  }
+
   /** 検証済みの入力で一回分の試行と通常キューの受付を同時に保存する。同じ試行の再送は元の受付を返す。 */
   fire(
     run: SessionScheduleDueRun,
-    captured: SessionTurnQueueCapturedInput,
+    captured:
+      | SessionTurnQueueCapturedInput
+      | { executionId: string; recipient: SessionCommandRecipient },
     now: string,
   ): SessionScheduleFireResult {
     let result: SessionScheduleFireResult;
+    let cleanup: (() => void) | undefined;
     try {
       result = this.transaction(() => {
         const existing = this.db
           .prepare(
-            "SELECT receipt_id FROM session_schedule_runs_v9 WHERE schedule_id = ? AND occurrence_at = ? AND attempt = ?",
+            "SELECT receipt_id, execution_id FROM session_schedule_runs_v9 WHERE schedule_id = ? AND occurrence_at = ? AND attempt = ?",
           )
           .get(run.scheduleId, run.occurrenceAt, run.attempt) as
-          { receipt_id: string | null } | undefined;
+          | { receipt_id: string | null; execution_id: string | null }
+          | undefined;
         if (existing)
-          return existing.receipt_id
+          return existing.execution_id
             ? {
-                outcome: "accepted" as const,
-                receipt: this.queue.getReceiptById(
-                  run.target,
-                  existing.receipt_id,
-                )!,
+                outcome: "command" as const,
+                executionId: existing.execution_id,
               }
-            : { outcome: "stale" as const };
+            : existing.receipt_id
+              ? {
+                  outcome: "accepted" as const,
+                  receipt: this.queue.getReceiptById(
+                    run.target,
+                    existing.receipt_id,
+                  )!,
+                }
+              : { outcome: "stale" as const };
         const row = this.claimable(run, now);
         if (!row) return { outcome: "stale" as const };
         const definition = this.definition(row);
         this.assertCurrentTarget(definition.target);
-        if (run.attempt === 1 && this.hasUnfinishedRun(run.scheduleId)) {
+        if (
+          run.attempt === 1 &&
+          this.blocksNewOccurrence(
+            run.scheduleId,
+            definition.trigger,
+            definition.input,
+          )
+        ) {
           this.advance(run.scheduleId, definition, now);
           return { outcome: "skipped" as const };
         }
+        if ("command" in definition.input) {
+          if (
+            !run.command ||
+            !("recipient" in captured) ||
+            !this.userDataPath ||
+            run.attempt !== 1 ||
+            !isDeepStrictEqual(run.command, definition.input)
+          )
+            throw new Error("The scheduled command input does not match.");
+          const result = new SessionCommandStorage(
+            this.db,
+            this.userDataPath,
+          ).accept(
+            {
+              executionId: captured.executionId,
+              target: definition.target,
+              source: definition.commandSource ?? null,
+              input: definition.input,
+              recipient: captured.recipient,
+            },
+            (undo) => {
+              cleanup = undo;
+            },
+          );
+          this.insertRun(run, now, null, null, result.executionId);
+          this.settleTrigger(run, definition, now);
+          return {
+            outcome: "command" as const,
+            executionId: result.executionId,
+          };
+        }
+        if (run.command || "recipient" in captured)
+          throw new Error("The scheduled Turn input does not match.");
         const origin = captured.origin;
         const attachmentsMatch =
           run.attachments === undefined ||
@@ -749,8 +870,13 @@ export class SessionScheduleStorage {
         return { outcome: "accepted" as const, receipt };
       });
     } catch (error) {
+      cleanup?.();
       // 保存済みの個体が置き換わった試行は、未受付のまま同じ入力を繰り返さないよう止める。
-      if (!(error instanceof SessionScheduleRejectedError)) throw error;
+      if (!(
+        error instanceof SessionScheduleRejectedError ||
+        error instanceof SessionCommandRejectedError
+      ))
+        throw error;
       return this.reject(run, error.message, now);
     }
     return result;
@@ -777,11 +903,13 @@ export class SessionScheduleStorage {
       const definition = this.definition(row);
       this.settleTrigger(run, definition, now);
       if (
-        isCurrentSessionScheduleInput(
-          definition.input,
-          run.userMessage,
-          run.executionOptions,
-        )
+        (run.command && isDeepStrictEqual(run.command, definition.input)) ||
+        (!run.command &&
+          isCurrentSessionScheduleInput(
+            definition.input,
+            run.userMessage,
+            run.executionOptions,
+          ))
       )
         pauseSessionScheduleForInvalidInput(
           this.db,
@@ -825,11 +953,12 @@ export class SessionScheduleStorage {
     now: string,
     receiptId: string | null,
     reason: string | null,
+    executionId: string | null = null,
   ): void {
     this.db
       .prepare(
-        `INSERT INTO session_schedule_runs_v9 (schedule_id, occurrence_at, attempt, fired_at, receipt_id, reason)
-        VALUES (?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO session_schedule_runs_v9 (schedule_id, occurrence_at, attempt, fired_at, receipt_id, reason, execution_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.scheduleId,
@@ -838,6 +967,7 @@ export class SessionScheduleStorage {
         now,
         receiptId,
         reason,
+        executionId,
       );
   }
 
@@ -882,6 +1012,10 @@ export class SessionScheduleStorage {
     for (const row of rows) {
       const definition = this.definition(row);
       if (definition.trigger.kind !== "cron") continue;
+      if ("command" in definition.input && this.hasUnfinishedRun(row.id)) {
+        this.advance(row.id, definition, now);
+        continue;
+      }
       // 前回分が完了していて一時障害で未受付の回を保持中なら、その回を別の時刻へすり替えない。
       if (row.pending_occurrence_at !== null && !this.hasUnfinishedRun(row.id))
         continue;
@@ -992,16 +1126,26 @@ export class SessionScheduleStorage {
     if (actor.kind === "user") return;
     assertRuntimeTurnAdmission();
     this.assertCurrentTarget(this.actorTarget(actor));
-    if (
-      !this.db
-        .prepare(
-          `SELECT 1 FROM session_turns_v6 WHERE id = ? AND ${actor.kind === "main" ? "session_id = ? AND auxiliary_session_id IS NULL" : "auxiliary_session_id = ? AND session_id IS NULL"}`,
-        )
-        .get(Number(actor.turnId), actor.sessionId)
-    )
+    if (!ownsSavedSessionTurn(this.db, actor, actor.turnId))
       throw new SessionScheduleRejectedError(
         "The schedule actor Turn does not belong to this Session.",
       );
+  }
+
+  /** 入力を登録・変更した主体だけを、管理権を持つ登録者とは別に捕捉する。 */
+  private commandSource(
+    actor: SessionScheduleActor,
+    target: SessionTarget,
+    command: SessionCommandInput,
+  ): SessionCommandSource | null {
+    try {
+      assertSessionCommandCwd(command.cwd);
+    } catch (error) {
+      if (error instanceof SessionCommandRejectedError)
+        throw new SessionScheduleRejectedError(error.message);
+      throw error;
+    }
+    return actor.kind === "user" ? null : { target, turnId: actor.turnId };
   }
 
   /** Agent が扱えない個体の予約は、存在しない予約と同じ結果にする。 */
@@ -1056,43 +1200,11 @@ export class SessionScheduleStorage {
 
   /** 宛先が、所属 Main の個体と通常 Session の条件まで含めて現在の保存状態と一致することを確かめる。 */
   private assertCurrentTarget(target: SessionTarget): void {
-    const [mainId, auxiliaryId, incarnationId, mainIncarnationId] =
-      this.targetColumns(target);
-    const current = this.db
-      .prepare(
-        auxiliaryId === null
-          ? "SELECT session_kind AS sessionKind FROM sessions_v6 WHERE id = ? AND incarnation_id = ?"
-          : `SELECT s.session_kind AS sessionKind FROM auxiliary_sessions a JOIN sessions_v6 s ON s.id = a.parent_session_id
-            WHERE a.id = ? AND a.created_at = ? AND s.id = ? AND s.incarnation_id = ?`,
-      )
-      .get(
-        ...(auxiliaryId === null
-          ? [mainId, incarnationId]
-          : [auxiliaryId, incarnationId, mainId, mainIncarnationId]),
-      ) as { sessionKind: string } | undefined;
-    if (!current)
-      throw new SessionScheduleRejectedError(
-        "The schedule target Session was replaced or deleted.",
-      );
-    if (current.sessionKind !== "default")
-      throw new SessionScheduleRejectedError(
-        "Only standard Main or Auxiliary sessions can be scheduled.",
-      );
-    if (auxiliaryId !== null && readManagedSubagentCaller(this.db, auxiliaryId))
-      throw new SessionScheduleRejectedError(
-        "A managed Subagent cannot be scheduled.",
-      );
-    if (!hasWritableAuxiliaryParent(this.db, mainId))
-      throw new SessionScheduleRejectedError(
-        "Read-only sessions cannot be scheduled.",
-      );
-    try {
-      assertSessionLifecycleReady(this.db, mainId);
-    } catch (error) {
-      throw new SessionScheduleRejectedError(
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+    assertNormalSessionTarget(
+      this.db,
+      target,
+      (message) => new SessionScheduleRejectedError(message),
+    );
   }
 
   /** 定義から有効期間の境界を取り出す。 */
@@ -1136,6 +1248,18 @@ export class SessionScheduleStorage {
     return Boolean(this.db.prepare(unfinishedRunSql).get(id));
   }
 
+  /** 新しい日時に更新した単発コマンドは、前回分が残っていても専用 FIFO に積める。 */
+  private blocksNewOccurrence(
+    id: string,
+    trigger: SessionScheduleTrigger,
+    input: SessionScheduleAction,
+  ): boolean {
+    return (
+      (trigger.kind === "cron" || !("command" in input)) &&
+      this.hasUnfinishedRun(id)
+    );
+  }
+
   /** 保存行の定義JSONを読み、有効期間を持たない既存定義は無期限へそろえる。 */
   private definition(row: ScheduleRow): Definition {
     const parsed = JSON.parse(row.definition_json) as Omit<
@@ -1151,6 +1275,9 @@ export class SessionScheduleStorage {
       startsAt: parsed.startsAt ?? null,
       endsAt: parsed.endsAt ?? null,
       input: parsed.input,
+      ...(parsed.commandSource !== undefined && {
+        commandSource: parsed.commandSource,
+      }),
       registrar: parsed.registrar,
       pauseReason: parsed.pauseReason ?? null,
     };
@@ -1185,6 +1312,9 @@ export class SessionScheduleStorage {
       startsAt: definition.startsAt,
       endsAt: definition.endsAt,
       input: definition.input,
+      ...(definition.commandSource !== undefined && {
+        commandSource: definition.commandSource,
+      }),
       registrar: definition.registrar,
       state: row.state,
       pauseReason: definition.pauseReason,
@@ -1201,6 +1331,9 @@ export class SessionScheduleStorage {
 
   /** 試行の保存行と受付状態を公開用の試行に変換する。 */
   private projectRun(run: RunRow): SessionScheduleRun {
+    const command = run.command_result_json
+      ? (JSON.parse(run.command_result_json) as SessionCommandResult)
+      : null;
     return {
       scheduleId: run.schedule_id,
       occurrenceAt: run.occurrence_at,
@@ -1209,9 +1342,25 @@ export class SessionScheduleStorage {
       receiptId: run.receipt_id,
       receiptState: run.receipt_state,
       turnId: run.receipt_turn_id,
-      status: runStatus(run),
-      reason: run.reason ?? run.receipt_reason,
+      status: command
+        ? command.state === "waiting"
+          ? "queued"
+          : command.state === "running" || command.state === "stopping"
+            ? "running"
+            : command.state === "completed"
+              ? command.exitCode === 0
+                ? "completed"
+                : "failed"
+              : command.state === "stopped" || command.state === "canceled"
+                ? "canceled"
+                : command.state === "unknown" || command.state === "interrupted"
+                  ? command.state
+                  : "failed"
+        : runStatus(run),
+      reason: command?.error ?? run.reason ?? run.receipt_reason,
       retryAt: run.retry_at,
+      ...(run.execution_id && { executionId: run.execution_id }),
+      ...(command && { commandResult: command }),
     };
   }
 

@@ -1,11 +1,13 @@
 import type {
   SessionSchedule,
+  SessionScheduleAction,
   SessionScheduleActor,
   SessionScheduleRun,
   SessionScheduleRunStatus,
   SessionScheduleState,
 } from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import type { SessionCommandResult } from "../../src-shared/session/session-command.js";
 import type {
   SessionScheduleTargetDisplay,
   SessionScheduleTargetOption,
@@ -128,14 +130,45 @@ export function formatScheduleDefinitionState(schedule: SessionSchedule): {
   return { label: "Scheduled", tone: "active" };
 }
 
-/** 予約の一試行の表示ラベルと配色トーンを返す。 */
-export function formatScheduleRunStatus(
-  run: Pick<SessionScheduleRun, "status" | "retryAt">,
-  options?: { allowRetrying?: boolean },
-): {
+/** 実行一覧と予約履歴が共有する状態表示。 */
+type RunStatusDisplay = {
   label: string;
   tone: "running" | "success" | "warning" | "danger" | "muted";
-} {
+};
+
+const COMMAND_RUN_STATUS = {
+  waiting: { label: "Queued", tone: "running" },
+  running: { label: "Running", tone: "running" },
+  stopping: { label: "Stopping", tone: "warning" },
+  canceled: { label: "Canceled", tone: "muted" },
+  stopped: { label: "Stopped", tone: "muted" },
+  start_failed: { label: "Start Failed", tone: "danger" },
+  interrupted: { label: "Interrupted", tone: "warning" },
+  unknown: { label: "Result Unconfirmed", tone: "warning" },
+  save_failed: { label: "Save Failed", tone: "danger" },
+} satisfies Record<
+  Exclude<SessionCommandResult["state"], "completed">,
+  RunStatusDisplay
+>;
+
+/** 実行一覧と予約履歴で、コマンドの保存状態と実終了コードを同じラベルで表示する。 */
+export function formatCommandRunStatus(
+  result: Pick<SessionCommandResult, "state" | "exitCode">,
+): RunStatusDisplay {
+  return result.state === "completed"
+    ? {
+        label: `Exit ${result.exitCode}`,
+        tone: result.exitCode === 0 ? "success" : "danger",
+      }
+    : COMMAND_RUN_STATUS[result.state];
+}
+
+/** 別種別へ編集した後も、試行自体が持つ結果に対応した状態を表示する。 */
+export function formatScheduleRunStatus(
+  run: Pick<SessionScheduleRun, "status" | "retryAt" | "commandResult">,
+  options?: { allowRetrying?: boolean },
+): RunStatusDisplay {
+  if (run.commandResult) return formatCommandRunStatus(run.commandResult);
   if (options?.allowRetrying !== false && run.retryAt !== null) {
     return { label: "Retrying", tone: "warning" };
   }
@@ -201,7 +234,7 @@ export function matchesScheduleSearch(
   const query = searchText.trim().toLocaleLowerCase();
   if (!query) return true;
   const haystack = [
-    schedule.input.userMessage,
+    scheduleActionText(schedule.input),
     schedule.trigger.kind === "cron" ? schedule.trigger.expression : "once",
     schedule.target.sessionId,
     display?.title ?? "",
@@ -213,6 +246,11 @@ export function matchesScheduleSearch(
     .join("\n")
     .toLocaleLowerCase();
   return haystack.includes(query);
+}
+
+/** 通常入力とコマンドのどちらも一覧の主文に使う。 */
+export function scheduleActionText(input: SessionScheduleAction): string {
+  return "command" in input ? input.command : input.userMessage;
 }
 
 const SCHEDULE_PROMPT_SUMMARY_MAX_CHARS = 200;

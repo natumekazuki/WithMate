@@ -1239,7 +1239,8 @@
   font-size: 0.82rem;
   font-weight: 700;
 }
-.message-row.session-origin > .message-character-name {
+.message-row.session-origin > .message-character-name,
+.message-row.user > .message-character-name {
   text-align: right;
 }
 .message-row.session-outbound > .message-character-name,

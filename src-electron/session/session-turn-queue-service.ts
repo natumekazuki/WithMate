@@ -310,6 +310,8 @@ export class SessionTurnQueueService {
           throw new Error(
             "Coordination delivery cannot be edited as a queued message.",
           );
+        if (receipt.captured.origin?.kind === "command")
+          throw new Error("Command results cannot be edited.");
         if (isManagedSubagentDelivery(receipt.captured.origin))
           throw new Error(
             "Managed Subagent input requires automatic delivery.",

@@ -5,6 +5,7 @@ import type {
 } from "./storage-worker-protocol.js";
 import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { QueuedInputPreDispatchError } from "../session/session-runtime-storage-contract.js";
+import { SessionCommandRejectedError } from "../session/session-command-errors.js";
 import {
   CoordinationDeletedError,
   CoordinationRejectedError,
@@ -90,6 +91,7 @@ export function serializeStorageWorkerError(
     normalized instanceof CoordinationRejectedError ||
     normalized instanceof CoordinationDeletedError ||
     normalized instanceof SessionScheduleRejectedError ||
+    normalized instanceof SessionCommandRejectedError ||
     normalized instanceof SessionScheduleNotFoundError
   ) {
     code = normalized.code;

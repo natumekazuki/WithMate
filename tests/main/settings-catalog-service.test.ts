@@ -502,6 +502,8 @@ describe("SettingsCatalogService", () => {
       isSessionRunInFlight: () => false,
       /** 実行中のセッションを含めずレイアウトだけを初期化する。 */
       isRunningSession: () => false,
+      /** コマンドが動いていても設定だけのリセットは妨げない。 */
+      hasInFlightCommands: async () => true,
       /** 設定だけを初期化するため Main の一覧は空にする。 */
       listSessions: () => [],
       /** 設定リセットに影響する Auxiliary を登録しない。 */
@@ -2160,10 +2162,15 @@ describe("SettingsCatalogService", () => {
     const rejectFirstRecreate = createDeferred();
     let replaceCallCount = 0;
     let recreateCallCount = 0;
+    let activeCommand = true;
     const service = new SettingsCatalogService({
       /** 実行中の処理による初期化の拒否は発生させない。 */
       hasInFlightSessionRuns() {
         return false;
+      },
+      /** 専用 FIFO は Provider が停止していても先にリセットを止める。 */
+      async hasInFlightCommands() {
+        return activeCommand;
       },
       /** リセット対象の個別ターンが動作していない条件にする。 */
       isSessionRunInFlight() {
@@ -2275,6 +2282,16 @@ describe("SettingsCatalogService", () => {
       },
     });
 
+    await assert.rejects(
+      service.resetAppDatabase({ targets: ["sessions"] }),
+      /commands are queued or running/,
+    );
+    await assert.rejects(
+      service.resetAppDatabase(),
+      /commands are queued or running/,
+    );
+    assert.equal(calls.length, 0);
+    activeCommand = false;
     const failedPartialReset = service.resetAppDatabase({
       targets: ["sessions"],
     });

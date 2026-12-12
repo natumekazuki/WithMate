@@ -9,6 +9,7 @@ import {
   readCoordinationNotification,
 } from "../../../src-shared/coordination/coordination-delivery.js";
 import type { Message } from "../../../src-shared/session/session-state.js";
+import { SESSION_COMMAND_SPEAKER_NAME } from "../../../src-shared/session/conversation-page.js";
 import {
   isManagedSubagentDelivery,
   projectRetryInputAuthor,
@@ -513,6 +514,12 @@ export function TurnInputOriginAvatar({
   read: ReturnType<typeof useTurnInputRead>;
   origin?: ReturnType<typeof useTurnInputRead>["origin"];
 }) {
+  if (origin?.kind === "command")
+    return (
+      <div className="message-character-name">
+        {SESSION_COMMAND_SPEAKER_NAME}
+      </div>
+    );
   if (origin?.kind !== "session") return null;
   const character = origin.actorSnapshot?.character ?? {
     name: "Unknown Sender",
@@ -873,7 +880,9 @@ function TurnInputDetailsContent({
                     ? "WithMate CI"
                     : execution.retrySource.origin.kind === "schedule"
                       ? "WithMate Schedule"
-                      : "You"}
+                      : execution.retrySource.origin.kind === "command"
+                        ? SESSION_COMMAND_SPEAKER_NAME
+                        : "You"}
               </InputDetailRow>
             ) : null}
             {origin?.operation === "send" && origin.kind === "session" ? (

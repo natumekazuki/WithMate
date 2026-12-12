@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { SESSION_OPERATING_POLICY_READ_NOTICE } from "../../src-shared/session/session-operating-policy.js";
 import { SESSION_SCHEDULE_AGENT_SCOPE } from "../../src-shared/session/session-schedule-agent-operations.js";
+import { SESSION_COMMAND_SCOPE } from "../../src-shared/session/session-command.js";
 import { LOCAL_PR_AGENT_WORKFLOW } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import {
   sessionOperationInputJsonSchema,
@@ -53,6 +54,11 @@ list-live-requests: ${SESSION_OPERATION_DESCRIPTIONS.list_live_requests}
 answer-live-request: ${SESSION_OPERATION_DESCRIPTIONS.answer_live_request}
 Normal messages enqueue only between actual direct parents and children, including mixed Providers. A receipt is not a completed Turn.
 ${SESSION_SCHEDULE_AGENT_SCOPE}
+${SESSION_COMMAND_SCOPE}
+command-run: ${SESSION_OPERATION_DESCRIPTIONS.command_run}
+command-get: ${SESSION_OPERATION_DESCRIPTIONS.command_get}
+command-cancel: ${SESSION_OPERATION_DESCRIPTIONS.command_cancel}
+command-stop: ${SESSION_OPERATION_DESCRIPTIONS.command_stop}
 get-catalog: ${SESSION_OPERATION_DESCRIPTIONS.get_catalog}
 Enqueue captures the recipient's saved Approval, Sandbox and Reviewer in both directions. Permission overrides and inheritance switches are not accepted. Parent-to-child requests also require model and reasoningEffort; use "" for models without Depth. Child-to-parent may omit model/depth to capture the parent's saved choices at acceptance. For either direction, codexSpeed can select a speed from the recipient model's get-catalog entry; omitting it captures the recipient's saved speed. These choices affect only this receipt's normal Turn, never saved settings or a running Turn; Reviewer is retained and incompatible Approval is rejected. Retries must preserve explicit choices, including omissions. ${SESSION_ENQUEUE_PERMISSION_HELP}
 Enqueue deliveryTiming is immediate by default, or explicitly after_source_turn to wait for the exact sending Turn's saved completed/failed/canceled state before starting a normal recipient Turn. Both return a durable receipt immediately; unknown source state does not release delivery. Delayed messages never auto-Steer or block immediate consultation or GUI input. Coordination remains immediate.

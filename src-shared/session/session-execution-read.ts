@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sessionCommandCompletionSchema } from "./session-command.js";
 import { sessionTargetSchema, type SessionTarget } from "./session-target.js";
 import { sessionHistoryOperationRequestSchemas } from "../session-history/session-history-contract.js";
 import { providerOutputSchema } from "./provider-output.js";
@@ -236,7 +237,7 @@ const displaySnapshot = z.object({
   }),
 });
 const origin = z.object({
-  kind: z.enum(["gui", "session", "local-pr-ci", "schedule"]),
+  kind: z.enum(["gui", "session", "local-pr-ci", "schedule", "command"]),
   actorKind: z.enum(["main", "auxiliary"]).optional(),
   actorSessionId: id.optional(),
   actorIncarnationId: id.optional(),
@@ -254,6 +255,7 @@ const origin = z.object({
     )
     .optional(),
   subagentRequest: z.object({ requestId: id }).optional(),
+  command: sessionCommandCompletionSchema.optional(),
   schedule: z
     .object({
       id,
@@ -305,6 +307,7 @@ const steerOrigin = origin
     sourceTurnPhase: true,
     subagentResults: true,
     subagentRequest: true,
+    command: true,
   })
   .extend({
     kind: z.literal("session"),

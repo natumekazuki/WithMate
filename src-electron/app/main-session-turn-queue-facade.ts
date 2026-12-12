@@ -282,13 +282,13 @@ export class MainSessionTurnQueueFacade {
           ) ||
           !isDeepStrictEqual(fixed.retrySource, original.retrySource) ||
           origin.operation !== "send" ||
-          !["gui", "session", "local-pr-ci", "schedule"].includes(
+          !["gui", "session", "local-pr-ci", "schedule", "command"].includes(
             origin.kind,
           ) ||
           origin.targetSessionId !== sessionId ||
           origin.targetIncarnationId !== owner.incarnationId ||
           instructionOrigin.operation !== "send" ||
-          !["gui", "session", "local-pr-ci", "schedule"].includes(
+          !["gui", "session", "local-pr-ci", "schedule", "command"].includes(
             instructionOrigin.kind,
           ) ||
           instructionOrigin.targetSessionId !== sessionId ||

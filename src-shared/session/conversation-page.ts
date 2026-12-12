@@ -4,6 +4,9 @@ import type {
   SessionTurnQueueOrigin,
 } from "./session-turn-queue.js";
 
+/** 実行結果で再開する入力の発話者名。 */
+export const SESSION_COMMAND_SPEAKER_NAME = "WithMate Command";
+
 /** 表示用の発話元。GUIの入力、識別できない入力、名前とアイコンを持つAgentを区別する。 */
 export type ConversationInputSpeaker =
   | { kind: "user" }
@@ -20,6 +23,8 @@ export function conversationInputSpeaker(
     return { kind: "app", name: "WithMate CI", iconPath: "" };
   if (origin.kind === "schedule")
     return { kind: "app", name: "WithMate Schedule", iconPath: "" };
+  if (origin.kind === "command")
+    return { kind: "app", name: SESSION_COMMAND_SPEAKER_NAME, iconPath: "" };
   const character = origin.actorSnapshot?.character;
   return {
     kind: "agent",
