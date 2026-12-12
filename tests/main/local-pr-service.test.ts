@@ -1330,11 +1330,6 @@ test("Local PR persists fixed comparisons and private drafts across storage rest
   assert.equal(mainBranches.repositoryId, pr.repositoryId);
   assert.equal(mainBranches.repositoryPath, main.repositoryPath);
   assert.notEqual(pr.repositoryId, pr.repositoryPath);
-  assert.equal(
-    value<"pr_branches">(await f.execute("pr_branches", { prId: pr.id }, "gui"))
-      .repositoryId,
-    pr.repositoryId,
-  );
   const request = { prId: pr.id, version: 1, mode: "full" } as const;
   const diff = value<"pr_diff">(await f.execute("pr_diff", request));
   assert.deepEqual([diff.beforeCommit, diff.afterCommit], [f.base, f.head]);

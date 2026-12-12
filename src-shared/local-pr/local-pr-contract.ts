@@ -410,7 +410,6 @@ export const localPrAgentData = {
 /** 信頼済みのメインフレーム IPC 専用。これらの操作を Agent ツールに展開しない。 */
 export const localPrGuiInput = {
   ...localPrAgentInput,
-  pr_branches: z.union([localPrAgentInput.pr_branches, z.strictObject(prId)]),
   pr_submit: localPrAgentInput.pr_submit.extend({
     expectedSourceCommit: localPrCommitSchema.optional(),
   }),
