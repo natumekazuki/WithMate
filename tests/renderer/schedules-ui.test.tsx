@@ -3784,7 +3784,7 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     const { createRoot } = await import("react-dom/client");
     root = createRoot(dom.window.document.getElementById("root")!);
 
-    // 1. 一覧に有効期間メタが表示され、詳細画面に Start At / End At が UTC 併記で表示される。
+    // 1. 一覧に有効期間メタが表示され、詳細画面に Start At / End At が端末タイムゾーンの単一表示で表示される。
     await act(async () => {
       root!.render(
         <HomeSchedulesPanel
@@ -3795,21 +3795,18 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
         />,
       );
     });
+    const localTimeZoneName = getLocalTimeZoneName();
     const windowMeta = dom.window.document.querySelector(
       ".home-schedule-window",
     );
-    assert.ok(windowMeta?.textContent?.includes("–"));
-    assert.ok(
-      windowMeta
-        ?.getAttribute("title")
-        ?.includes(formatLocalDateTime(preciseStart)),
+    assert.equal(
+      windowMeta?.textContent,
+      `${formatLocalDateTime(preciseStart)} – ${formatLocalDateTime(initialEnd)}`,
     );
-    assert.ok(
-      windowMeta
-        ?.getAttribute("title")
-        ?.includes(formatLocalDateTime(initialEnd)),
+    assert.equal(
+      windowMeta?.getAttribute("title"),
+      `Start ${formatLocalDateTime(preciseStart)} ${localTimeZoneName} · End ${formatLocalDateTime(initialEnd)} ${localTimeZoneName}`,
     );
-    assert.equal(windowMeta?.getAttribute("title")?.includes("UTC"), false);
 
     const promptButton = dom.window.document.querySelector<HTMLButtonElement>(
       ".home-schedule-prompt-button",
@@ -3818,13 +3815,24 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     await act(async () => {
       promptButton.click();
     });
-    const detailText = dom.window.document.body.textContent ?? "";
-    assert.ok(detailText.includes("Start At"));
-    assert.ok(detailText.includes("End At"));
-    assert.ok(detailText.includes(formatLocalDateTime(preciseStart)));
-    assert.ok(detailText.includes(formatLocalDateTime(initialEnd)));
-    assert.equal(detailText.includes("2030/08/01 10:00:45 UTC"), false);
-    assert.equal(detailText.includes("2030/08/01 12:00:00 UTC"), false);
+    /** 詳細ダイアログ内の指定項目行の値を取得する。 */
+    const detailPropValue = (label: string) =>
+      [
+        ...dom.window.document.querySelectorAll<HTMLElement>(
+          ".schedule-prop-row",
+        ),
+      ]
+        .find((row) => row.querySelector("dt")?.textContent?.trim() === label)
+        ?.querySelector("dd")?.textContent;
+    assert.equal(
+      detailPropValue("Start At"),
+      formatLocalDateTime(preciseStart),
+    );
+    assert.equal(detailPropValue("End At"), formatLocalDateTime(initialEnd));
+    assert.equal(
+      detailPropValue("Next Run"),
+      formatLocalDateTime("2030-08-01T11:00:00.000Z"),
+    );
 
     // 2. 編集で秒ありの開始日時を保持しつつ、無効な期間（開始＞終了）にすると次回候補を隠し、
     // 終了を Clear で解除すると終了未指定の正常プレビューへ戻り、未変更の startsAt は省略され endsAt: null が送られる。
@@ -3848,12 +3856,10 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     const triggerPreviewText = () =>
       dom.window.document.querySelector(".schedule-next-preview")
         ?.textContent ?? "";
-    assert.ok(
-      triggerPreviewText().includes(
-        formatLocalDateTime("2030-08-01T11:00:00.000Z"),
-      ),
+    assert.equal(
+      triggerPreviewText(),
+      `Next ${formatLocalDateTime("2030-08-01T11:00:00.000Z")}`,
     );
-    assert.equal(triggerPreviewText().includes("UTC"), false);
     await setControlValue(
       editEndInput,
       toLocalDateTimeInputValue("2030-08-01T09:00:00.000Z"),
@@ -3873,13 +3879,10 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
       clearEndButton.click();
     });
     assert.equal(clearEndButton.disabled, true);
-    assert.ok(triggerPreviewText().includes("Next"));
-    assert.ok(
-      triggerPreviewText().includes(
-        formatLocalDateTime("2030-08-01T11:00:00.000Z"),
-      ),
+    assert.equal(
+      triggerPreviewText(),
+      `Next ${formatLocalDateTime("2030-08-01T11:00:00.000Z")}`,
     );
-    assert.equal(triggerPreviewText().includes("UTC"), false);
 
     const saveButton = [
       ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
@@ -3908,10 +3911,9 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
       editStartAgain,
       `${toLocalDateTimeInputValue("2030-08-01T10:00:00.000Z")}:00`,
     );
-    assert.ok(
-      triggerPreviewText().includes(
-        formatLocalDateTime("2030-08-01T10:00:00.000Z"),
-      ),
+    assert.equal(
+      triggerPreviewText(),
+      `Next ${formatLocalDateTime("2030-08-01T10:00:00.000Z")}`,
     );
     const saveAgainButton = [
       ...dom.window.document.querySelectorAll<HTMLButtonElement>("button"),
@@ -3990,11 +3992,9 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
 
     // 開始＝終了に揃えると正しい次回が出て送信できる。
     await setControlValue(endInput, localStart);
-    assert.ok(triggerPreviewText().includes("Next"));
-    assert.ok(
-      triggerPreviewText().includes(
-        formatLocalDateTime("2030-09-01T12:00:00.000Z"),
-      ),
+    assert.equal(
+      triggerPreviewText(),
+      `Next ${formatLocalDateTime("2030-09-01T12:00:00.000Z")}`,
     );
     await act(async () => {
       createButton.click();
@@ -4134,13 +4134,10 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     await act(async () => {
       clearBadEditEnd.click();
     });
-    assert.ok(triggerPreviewText().includes("Next"));
-    assert.ok(
-      triggerPreviewText().includes(
-        formatLocalDateTime("2030-08-01T11:00:00.000Z"),
-      ),
+    assert.equal(
+      triggerPreviewText(),
+      `Next ${formatLocalDateTime("2030-08-01T11:00:00.000Z")}`,
     );
-    assert.equal(triggerPreviewText().includes("UTC"), false);
 
     // 5. ミリ秒末尾ゼロ(.120)を持つ Run At と Start At を編集して Chromium 正規化形式(.12)へ戻しても未変更扱いになる。
     const millisSchedule: SessionSchedule = {
