@@ -348,7 +348,7 @@ export class SessionScheduleStorage {
             )
               ? row.pending_occurrence_at
               : null;
-          } else if (!this.hasUnfinishedRun(row.id)) {
+          } else if (!this.blocksNewOccurrence(row.id, trigger, input)) {
             const commonWindow = intersectSessionScheduleWindows(
               this.windowOf(definition),
               nextWindow,
@@ -614,7 +614,9 @@ export class SessionScheduleStorage {
         .all(now) as ScheduleRow[];
       for (const row of schedules) {
         const definition = this.definition(row);
-        if (this.hasUnfinishedRun(row.id)) {
+        if (
+          this.blocksNewOccurrence(row.id, definition.trigger, definition.input)
+        ) {
           if (row.next_at !== null && row.next_at <= now) {
             const overlapped = this.latestDue(row, definition, now);
             this.db
@@ -787,7 +789,14 @@ export class SessionScheduleStorage {
         if (!row) return { outcome: "stale" as const };
         const definition = this.definition(row);
         this.assertCurrentTarget(definition.target);
-        if (run.attempt === 1 && this.hasUnfinishedRun(run.scheduleId)) {
+        if (
+          run.attempt === 1 &&
+          this.blocksNewOccurrence(
+            run.scheduleId,
+            definition.trigger,
+            definition.input,
+          )
+        ) {
           this.advance(run.scheduleId, definition, now);
           return { outcome: "skipped" as const };
         }
@@ -1237,6 +1246,18 @@ export class SessionScheduleStorage {
   /** 前回分が終わっていない予約かを確かめる。 */
   private hasUnfinishedRun(id: string): boolean {
     return Boolean(this.db.prepare(unfinishedRunSql).get(id));
+  }
+
+  /** 新しい日時に更新した単発コマンドは、前回分が残っていても専用 FIFO に積める。 */
+  private blocksNewOccurrence(
+    id: string,
+    trigger: SessionScheduleTrigger,
+    input: SessionScheduleAction,
+  ): boolean {
+    return (
+      (trigger.kind === "cron" || !("command" in input)) &&
+      this.hasUnfinishedRun(id)
+    );
   }
 
   /** 保存行の定義JSONを読み、有効期間を持たない既存定義は無期限へそろえる。 */

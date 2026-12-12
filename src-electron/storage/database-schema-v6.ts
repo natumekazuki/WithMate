@@ -1031,6 +1031,13 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
     db.exec(
       "ALTER TABLE session_schedule_runs_v9 ADD COLUMN execution_id TEXT",
     );
+  const commandColumns = tableColumnNames(db, "session_commands");
+  if (!commandColumns.has("publish_pending"))
+    db.exec(
+      "ALTER TABLE session_commands ADD COLUMN publish_pending INTEGER NOT NULL DEFAULT 0",
+    );
+  if (!commandColumns.has("process_group"))
+    db.exec("ALTER TABLE session_commands ADD COLUMN process_group INTEGER");
 
   if (!tableSql(db, "session_file_pins_v6").includes("'crew-folder'")) {
     db.exec(

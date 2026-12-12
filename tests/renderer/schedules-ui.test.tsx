@@ -2838,6 +2838,7 @@ test("Command Runs targets each action and prevents a second action while stoppi
   const stop = createDeferred<void>();
   const firstRead = createDeferred<void>();
   let reads = 0;
+  let nextReads = 0;
   const requests: Array<{ operation: string; executionId: string }> = [];
   /** 対象一覧の情報は別のテストから留保せず、実行行だけを描画する。 */
   const empty = async () => [];
@@ -2860,6 +2861,15 @@ test("Command Runs targets each action and prevents a second action while stoppi
     /** クリックされた操作と対象を記録し、実行中の停止だけ応答を保留する。 */
     executeScheduledCommand: async (request) => {
       if (request.operation === "list") {
+        if (request.offset === 50) {
+          if (++nextReads === 1)
+            return {
+              ok: false,
+              effect: "none",
+              message: "Next page unavailable.",
+            };
+          return { ok: true, data: { nextOffset: null, items: [] } };
+        }
         if (++reads === 1) {
           await firstRead.promise;
           return {
@@ -2871,7 +2881,7 @@ test("Command Runs targets each action and prevents a second action while stoppi
         return {
           ok: true,
           data: {
-            nextOffset: null,
+            nextOffset: 50,
             items: [
               { result: running, waitingPosition: null },
               { result: waiting, waitingPosition: 1 },
@@ -2954,6 +2964,24 @@ test("Command Runs targets each action and prevents a second action while stoppi
       executionId: running.executionId,
     });
     assert.ok(doc.querySelector('[aria-label="Result Reveal Error Details"]'));
+    const next = doc.querySelector<HTMLButtonElement>(
+      '[aria-label="Next Command Runs"]',
+    )!;
+    const previous = doc.querySelector<HTMLButtonElement>(
+      '[aria-label="Previous Command Runs"]',
+    )!;
+    await act(async () => next.click());
+    assert.match(
+      doc.querySelector(".load-error")?.textContent ?? "",
+      /Next page unavailable/,
+    );
+    assert.equal(previous.disabled, true);
+    assert.equal(next.disabled, false);
+    assert.ok(doc.querySelector('[aria-label^="Stop Command:"]'));
+    await act(async () => next.click());
+    assert.equal(nextReads, 2);
+    assert.equal(previous.disabled, false);
+    assert.equal(next.disabled, true);
     await act(async () => {
       view.value = "schedules";
       view.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
@@ -4217,6 +4245,17 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
       triggerPreviewText(),
       `Next ${formatLocalDateTime("2030-08-01T11:00:00.000Z")}`,
     );
+    const cron = dom.window.document.querySelector<HTMLInputElement>(
+      "#schedule-form-cron",
+    )!;
+    const originalCron = cron.value;
+    const winterNext = "2030-12-01T11:00:00.000Z";
+    await setControlValue(cron, "0 11 1 12 *");
+    assert.equal(
+      triggerPreviewText(),
+      `Next ${formatLocalDateTime(winterNext)}${endOffset === formatLocalUtcOffset(new Date(preciseStart)) ? "" : ` · ${endOffset}`}`,
+    );
+    await setControlValue(cron, originalCron);
     await setControlValue(
       editEndInput,
       toLocalDateTimeInputValue("2030-08-01T09:00:00.000Z"),

@@ -15,9 +15,10 @@ import type { SessionCommandOutcome } from "./session-command-storage.js";
 export async function runSessionCommand(
   command: SessionCommandResult,
   signal: AbortSignal,
+  registerPosixGroup: (pid: number) => Promise<void>,
 ): Promise<SessionCommandOutcome> {
   if (process.platform !== "win32" || !/[\r\n]/u.test(command.command))
-    return runCommandProcess(command, signal);
+    return runCommandProcess(command, signal, registerPosixGroup);
   if (signal.aborted)
     return { state: "interrupted", exitCode: null, error: null };
   let directory: string | undefined;
@@ -40,7 +41,7 @@ export async function runSessionCommand(
         error: "The command script could not be prepared.",
       };
     }
-    return await runCommandProcess(command, signal, script);
+    return await runCommandProcess(command, signal, registerPosixGroup, script);
   } finally {
     if (script) await rm(script, { force: true }).catch(() => undefined);
     if (directory) await rmdir(directory).catch(() => undefined);
@@ -51,6 +52,7 @@ export async function runSessionCommand(
 async function runCommandProcess(
   command: SessionCommandResult,
   signal: AbortSignal,
+  registerPosixGroup: (pid: number) => Promise<void>,
   script?: string,
 ): Promise<SessionCommandOutcome> {
   if (signal.aborted)
@@ -69,19 +71,22 @@ async function runCommandProcess(
   if (script) env.WITHMATE_COMMAND_SCRIPT = script;
   let owned: ReturnType<typeof spawnOwnedCommandProcess>;
   try {
-    owned = spawnOwnedCommandProcess({
-      executable: windows
-        ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe")
-        : "/bin/sh",
-      arguments: script
-        ? ["/d", "/s", "/v:off", "/c", '""%WITHMATE_COMMAND_SCRIPT%""']
-        : windows
-          ? ["/d", "/s", "/c", `"${command.command}"`]
-          : ["-c", command.command],
-      windowsVerbatimArguments: windows,
-      cwd: command.cwd,
-      env,
-    });
+    owned = spawnOwnedCommandProcess(
+      {
+        executable: windows
+          ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe")
+          : "/bin/sh",
+        arguments: script
+          ? ["/d", "/s", "/v:off", "/c", '""%WITHMATE_COMMAND_SCRIPT%""']
+          : windows
+            ? ["/d", "/s", "/c", `"${command.command}"`]
+            : ["-c", command.command],
+        windowsVerbatimArguments: windows,
+        cwd: command.cwd,
+        env,
+      },
+      registerPosixGroup,
+    );
   } catch (error) {
     if (error instanceof OwnedProviderProcessAcquisitionError) {
       const { owner } = error;
@@ -125,8 +130,14 @@ async function runCommandProcess(
   const stop = new Promise<void>((resolve) => {
     wakeStop = resolve;
   });
-  signal.addEventListener("abort", wakeStop, { once: true });
-  if (signal.aborted) wakeStop();
+  let abortedBeforeExit = false;
+  /** ログの保存中に届いた停止で、すでに観測した実シェルの終了を失わない。 */
+  const onAbort = () => {
+    abortedBeforeExit = owned.actualExit?.() == null;
+    wakeStop();
+  };
+  signal.addEventListener("abort", onAbort, { once: true });
+  if (signal.aborted) onAbort();
   let saveFailed = false;
   /** ログが一方でも保存できなくなった場合は、片方のパイプを待ち続けず残存プロセスを止める。 */
   const save = (source: typeof child.stdout, outputPath: string) =>
@@ -163,7 +174,7 @@ async function runCommandProcess(
   } catch {
     // 所有範囲の停止を確認できない場合は、次の実行を開始しない。
   } finally {
-    signal.removeEventListener("abort", wakeStop);
+    signal.removeEventListener("abort", onAbort);
     if (!stopped) {
       child.stdout.destroy();
       child.stderr.destroy();
@@ -190,7 +201,7 @@ async function runCommandProcess(
       exitCode,
       error: "The command output could not be saved.",
     };
-  if (signal.aborted)
+  if (abortedBeforeExit)
     return {
       state: "interrupted",
       exitCode: null,

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import {
@@ -1043,7 +1044,7 @@ test(
       for (const requestId of [first, second]) {
         await main.cli("command_run", {
           requestId,
-          command: shellResult(0),
+          command: shellResult(requestId === first ? 7 : 0),
           cwd: task.directory,
         });
       }
@@ -1052,6 +1053,8 @@ test(
       assert.equal((await main.get(first)).state, "running");
       assert.equal((await main.get(second)).state, "waiting");
       assert.equal(task.notified.length, 0);
+      await main.cli("command_stop", { executionId: first });
+      assert.equal((await main.get(first)).state, "stopping");
       flush.resolve();
       await until(async () => task.notified.length === 2 || undefined);
       assert.deepEqual(
@@ -1062,6 +1065,7 @@ test(
       );
       const result = await main.get(first);
       assert.equal(result.state, "completed");
+      assert.equal(result.exitCode, 7);
       assert.match(await readFile(result.stdoutPath, "utf8"), /stdout-tail/);
       assert.equal((await main.get(second)).state, "completed");
       assert.deepEqual(task.runtimeErrors, []);
@@ -1069,6 +1073,161 @@ test(
       flush.resolve();
       t.mock.restoreAll();
       syncBuiltinESMExports();
+    }
+  },
+);
+
+/** COMMIT に失敗した状態が result.json に漏れず、確定済みの取消でだけ起動を防ぐ。 */
+test("command result files never expose a transition rejected at SQLite commit", async (t) => {
+  const task = await setup(t);
+  const store = task.store().command;
+  const actor = { target: task.target, turnId: null };
+  const accepted = await store.accept({
+    executionId: randomUUID(),
+    target: task.target,
+    source: null,
+    input: { command: shellResult(0), cwd: task.directory, resume: "both" },
+    recipient: task.recipient,
+  });
+  const id = accepted.executionId;
+  const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+  try {
+    db.exec(`
+      CREATE TABLE fixture_commit_guard (missing_owner TEXT REFERENCES sessions_v6(id) DEFERRABLE INITIALLY DEFERRED);
+      CREATE TRIGGER fixture_reject_command_commit AFTER UPDATE OF state ON session_commands
+      WHEN NEW.state IN ('canceled','completed') BEGIN
+        INSERT INTO fixture_commit_guard VALUES ('missing-fixture-owner');
+      END;
+    `);
+    await assert.rejects(store.control(actor, id, "cancel"), /FOREIGN KEY/i);
+    assert.deepEqual(await store.get(actor, id), accepted);
+    assert.deepEqual(
+      JSON.parse(await readFile(accepted.resultPath, "utf8")),
+      accepted,
+    );
+    const running = await store.claim();
+    assert.equal(running?.state, "running");
+    await assert.rejects(
+      store.finish(id, { state: "completed", exitCode: 0, error: null }),
+      /FOREIGN KEY/i,
+    );
+    assert.deepEqual(await store.get(actor, id), running);
+    assert.deepEqual(
+      JSON.parse(await readFile(accepted.resultPath, "utf8")),
+      running,
+    );
+    assert.deepEqual(await store.pendingNotifications(), []);
+    db.exec("DROP TRIGGER fixture_reject_command_commit");
+    const completed = await store.finish(id, {
+      state: "completed",
+      exitCode: 0,
+      error: null,
+    });
+    assert.deepEqual(
+      JSON.parse(await readFile(completed.resultPath, "utf8")),
+      completed,
+    );
+    assert.deepEqual(await store.pendingNotifications(), [id]);
+  } finally {
+    db.close();
+  }
+});
+
+/** 前の Main を強制終了しても、旧コマンドを再実行せず、グループ消滅後だけ次のシェルを起動する。 */
+test(
+  "POSIX recovery waits for the old command group after Main is killed",
+  { skip: windows, timeout: 20000 },
+  async (t) => {
+    const task = await setup(t);
+    const main = await task.begin(task.target);
+    const store = task.store().command;
+    const dbPath = join(task.directory, "withmate-v6.db");
+    const started = join(task.directory, "old-command-started");
+    const run = await store.accept({
+      executionId: randomUUID(),
+      target: task.target,
+      source: null,
+      input: {
+        command: `exec "${process.execPath}" -e 'require("node:fs").writeFileSync("old-command-started", "yes"); setInterval(()=>{}, 1000)'`,
+        cwd: task.directory,
+        resume: "both",
+      },
+      recipient: task.recipient,
+    });
+    const claimed = await store.claim();
+    assert.equal(claimed?.executionId, run.executionId);
+    const script = `
+    import { runSessionCommand } from ${JSON.stringify(new URL("../../src-electron/session/session-command-process.ts", import.meta.url).href)};
+    import { SessionCommandStorage } from ${JSON.stringify(new URL("../../src-electron/session/session-command-storage.ts", import.meta.url).href)};
+    const [db, folder, payload] = process.argv.slice(1);
+    const result = JSON.parse(payload);
+    const store = new SessionCommandStorage(db, folder);
+    await runSessionCommand(result, new AbortController().signal, async pid => store.recordProcessGroup(result.executionId, pid));
+    store.close();
+  `;
+    const previous = spawn(
+      process.execPath,
+      [
+        "--import",
+        "tsx",
+        "--input-type=module",
+        "-e",
+        script,
+        dbPath,
+        task.directory,
+        JSON.stringify(claimed),
+      ],
+      { stdio: ["ignore", "ignore", "pipe"] },
+    );
+    let diagnostics = "";
+    previous.stderr.on("data", (chunk: Buffer) => {
+      diagnostics += chunk.toString();
+    });
+    let hasExited = false;
+    const exited = new Promise<void>((resolve, reject) => {
+      previous.on("error", reject);
+      previous.on("exit", () => {
+        hasExited = true;
+        resolve();
+      });
+    });
+    try {
+      await until(async () => {
+        assert.equal(hasExited, false, diagnostics);
+        return (
+          (await access(started).then(
+            () => true,
+            () => false,
+          )) || undefined
+        );
+      });
+      const [group] = await store.processGroups();
+      assert.ok(group && group > 0);
+      const next = await store.accept({
+        executionId: randomUUID(),
+        target: task.target,
+        source: null,
+        input: {
+          command: `exec "${process.execPath}" -e 'try { process.kill(-${group}, 0); process.exit(7) } catch (e) { if(e.code !== "ESRCH") throw e }'`,
+          cwd: task.directory,
+          resume: "failure",
+        },
+        recipient: task.recipient,
+      });
+      assert.equal(previous.kill("SIGKILL"), true);
+      await exited;
+      await task.start();
+      assert.equal((await main.get(run.executionId)).state, "unknown");
+      const result = await until(async () => {
+        const value = await main.get(next.executionId);
+        return value.state === "completed" ? value : undefined;
+      });
+      assert.equal(result.exitCode, 0);
+      assert.deepEqual(await store.processGroups(), []);
+      assert.deepEqual(task.notified, []);
+    } finally {
+      if (!hasExited) previous.kill("SIGKILL");
+      await exited;
     }
   },
 );
@@ -1238,6 +1397,82 @@ test(
     assert.equal((await task.store().command.list()).items.length, 1);
   },
 );
+
+/** 既に投入済みの単発を変えず、更新した期限を別の実行として FIFO へ入れる。 */
+test("rescheduling a one-shot command preserves both queued executions", async (t) => {
+  const task = await setup(t);
+  const store = task.store();
+  const actor = { kind: "user" } as const;
+  const id = randomUUID();
+  const firstAt = "2030-01-01T00:01:00.000Z";
+  const secondAt = "2030-01-01T00:03:00.000Z";
+  const first = randomUUID();
+  const second = randomUUID();
+  const input = {
+    command: "echo old",
+    cwd: task.directory,
+    resume: "both",
+  } as const;
+  await store.schedule.create(
+    actor,
+    {
+      id,
+      target: task.target,
+      trigger: { kind: "once", at: firstAt },
+      input,
+    },
+    "2030-01-01T00:00:00.000Z",
+  );
+  const [initial] = (await store.schedule.listDue(firstAt)).due;
+  assert.ok(initial);
+  assert.deepEqual(
+    await store.schedule.fire(
+      initial,
+      { executionId: first, recipient: task.recipient },
+      firstAt,
+    ),
+    { outcome: "command", executionId: first },
+  );
+  await store.schedule.update(
+    actor,
+    {
+      id,
+      trigger: { kind: "once", at: secondAt },
+      input: { ...input, command: "echo new" },
+    },
+    "2030-01-01T00:02:00.000Z",
+  );
+  const batch = await store.schedule.listDue(secondAt, true);
+  assert.deepEqual(batch.skipped, []);
+  assert.equal(batch.due.length, 1);
+  assert.deepEqual(
+    await store.schedule.fire(
+      batch.due[0]!,
+      { executionId: second, recipient: task.recipient },
+      secondAt,
+    ),
+    { outcome: "command", executionId: second },
+  );
+  assert.deepEqual((await store.schedule.listDue(secondAt)).due, []);
+  const runs = await store.command.list(task.target);
+  assert.deepEqual(
+    runs.items.map(({ result, waitingPosition }) => [
+      result.executionId,
+      result.command,
+      waitingPosition,
+    ]),
+    [
+      [first, "echo old", 1],
+      [second, "echo new", 2],
+    ],
+  );
+  assert.deepEqual(
+    (await store.command.list(task.target, "NEW")).items.map(
+      ({ waitingPosition }) => waitingPosition,
+    ),
+    [2],
+  );
+});
 
 /** MCP/CLI の同じ予約から Worker が直接コマンドを投入し、重なった Cron と未受付の失敗を正しく扱う。 */
 test(

@@ -611,18 +611,18 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
 
 // @test-value v2
 // kind = "contract"
-// claim = "Session MCPの運用設定3操作は既存設定を置換・解除する更新、4照会は読取専用としてtools/listで通知する"
+// claim = "Session MCPは運用設定の置換・解除と、ホストコマンドの即時実行と予約を、各操作の作用に応じてtools/listで通知する"
 // oracle = { type = "contract", ref = "GitHub #944; https://modelcontextprotocol.io/specification/2025-11-25/schema#toolannotations" }
 // fault = "設定の置換・解除を追加のみと通知する、または設定とquotaの照会を更新操作として通知する"
-// observable = "SDK clientのtools/list応答に含まれる対象7操作のreadOnlyHintと更新3操作のdestructiveHint"
+// observable = "SDK clientのtools/list応答に含まれるreadOnlyHint、destructiveHint、openWorldHint"
 // observation_boundary = "public-boundary"
 // scope = "Session MCP運用設定7操作の公開注釈"
 // lifecycle = "permanent"
 // impact = "MCP clientが既存設定を失い得る操作を追加のみと誤認する"
 // distinction = "入力・結果のparityや型検査では、SDKを介したtools/listの操作属性を検出できない"
 // @end-test-value
-/** SDK の tools/list で運用設定の置換・解除を破壊的な更新と示し、方針と利用枠の照会を読取専用と示すことを確認する。 */
-test("MCP tools list distinguishes operating policy replacement from read-only queries", async () => {
+/** 照会や方針の更新だけでなく、予約からも生じ得るホストコマンドの作用を示す。 */
+test("MCP tools list distinguishes read-only queries, policy replacement, and host command effects", async () => {
   const server = createWithMateSessionMcpServer({ env, connection });
   const client = new Client({
     name: "operating-policy-annotations",
@@ -652,6 +652,18 @@ test("MCP tools list distinguishes operating policy replacement from read-only q
       const tool = tools.find((entry) => entry.name === `session.${operation}`);
       assert.ok(tool, operation);
       assert.equal(tool.annotations?.readOnlyHint, true, operation);
+    }
+    for (const operation of [
+      "command_run",
+      "schedule_create",
+      "schedule_update",
+      "schedule_resume",
+    ]) {
+      const tool = tools.find((entry) => entry.name === `session.${operation}`);
+      assert.ok(tool, operation);
+      assert.equal(tool.annotations?.readOnlyHint, false, operation);
+      assert.equal(tool.annotations?.destructiveHint, true, operation);
+      assert.equal(tool.annotations?.openWorldHint, true, operation);
     }
   } finally {
     await client.close();

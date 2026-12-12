@@ -13,13 +13,21 @@ export const CREATE_SESSION_COMMAND_SCHEMA_SQL = `
     result_json TEXT NOT NULL CHECK (json_valid(result_json)),
     recipient_json TEXT NOT NULL CHECK (json_valid(recipient_json)),
     receipt_id TEXT,
-    resume_pending INTEGER NOT NULL DEFAULT 0
+    resume_pending INTEGER NOT NULL DEFAULT 0,
+    publish_pending INTEGER NOT NULL DEFAULT 0,
+    process_group INTEGER
   );
   CREATE INDEX IF NOT EXISTS session_commands_active
     ON session_commands(state, position) WHERE state IN ('waiting', 'running', 'stopping');
+  CREATE INDEX IF NOT EXISTS session_commands_waiting
+    ON session_commands(position) WHERE state = 'waiting';
   CREATE INDEX IF NOT EXISTS session_commands_main ON session_commands(main_id);
+  CREATE INDEX IF NOT EXISTS session_commands_list ON session_commands(
+    CASE WHEN state IN ('running','stopping') THEN 0 WHEN state = 'waiting' THEN 1 ELSE 2 END,
+    CASE WHEN state = 'waiting' THEN position ELSE -position END
+  );
 `;
-/** Crew 削除前に、待機・出力保存・最終結果保存のいずれかが残っている実行を確認する。 */
+/** Crew 削除で、結果の公開待ちや旧プロセスの停止未確認に使う実行行も失わない。 */
 export function readActiveSessionCommands(
   db: DatabaseSync,
   mainIds?: readonly string[],
@@ -28,7 +36,7 @@ export function readActiveSessionCommands(
   return db
     .prepare(
       `SELECT execution_id AS id, main_id AS sessionId FROM session_commands
-    WHERE state IN ('waiting', 'running', 'stopping')
+    WHERE (state IN ('waiting', 'running', 'stopping') OR publish_pending = 1 OR process_group IS NOT NULL)
     ${mainIds ? `AND main_id IN (${mainIds.map(() => "?").join(",")})` : ""}`,
     )
     .all(...(mainIds ?? [])) as { id: string; sessionId: string }[];

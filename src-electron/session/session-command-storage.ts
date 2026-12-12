@@ -78,6 +78,7 @@ type CommandRow = {
   recipient_json: string;
   receipt_id: string | null;
   resume_pending: number;
+  publish_pending: number;
 };
 
 /** cmd.exe は UNC を作業場所にできず、別の場所へフォールバックするため受け付けない。 */
@@ -230,6 +231,7 @@ export class SessionCommandStorage {
     offset = 0,
   ): SessionCommandWindowPage {
     if (target) this.assertTarget(target);
+    const term = search.trim();
     const scope = target
       ? [
           target.kind,
@@ -241,10 +243,12 @@ export class SessionCommandStorage {
       : [];
     const rows = this.db
       .prepare(
-        `SELECT c.result_json,
-      CASE WHEN c.state = 'waiting' THEN (SELECT count(*) FROM session_commands ahead
-        WHERE ahead.state = 'waiting' AND ahead.position <= c.position) ELSE NULL END AS waiting_position
-      FROM session_commands c WHERE instr(lower(json_extract(c.result_json, '$.command')), lower(?)) > 0
+        `WITH page AS MATERIALIZED (
+      SELECT c.result_json, c.state, c.position,
+        CASE WHEN c.state IN ('running','stopping') THEN 0 WHEN c.state = 'waiting' THEN 1 ELSE 2 END AS state_order,
+        CASE WHEN c.state = 'waiting' THEN c.position ELSE -c.position END AS run_order
+      FROM session_commands c WHERE 1
+      ${term ? "AND instr(lower(json_extract(c.result_json, '$.command')), lower(?)) > 0" : ""}
       ${
         target
           ? `AND json_extract(c.result_json, '$.target.kind') = ?
@@ -252,10 +256,13 @@ export class SessionCommandStorage {
         AND c.main_id = ? AND json_extract(c.result_json, '$.target.mainIncarnationId') IS ?`
           : ""
       }
-      ORDER BY CASE WHEN c.state IN ('running','stopping') THEN 0 WHEN c.state = 'waiting' THEN 1 ELSE 2 END,
-        CASE WHEN c.state = 'waiting' THEN c.position ELSE -c.position END LIMIT 51 OFFSET ?`,
+      ORDER BY state_order, run_order LIMIT 51 OFFSET ?)
+      SELECT result_json,
+        CASE WHEN state = 'waiting' THEN (SELECT count(*) FROM session_commands ahead
+          WHERE ahead.state = 'waiting' AND ahead.position <= page.position) END AS waiting_position
+      FROM page ORDER BY state_order, run_order`,
       )
-      .all(search.trim(), ...scope, offset) as (Pick<
+      .all(...(term ? [term] : []), ...scope, offset) as (Pick<
       CommandRow,
       "result_json"
     > & { waiting_position: number | null })[];
@@ -290,7 +297,7 @@ export class SessionCommandStorage {
     executionId: string,
     operation: "cancel" | "stop",
   ): SessionCommandResult {
-    return this.transaction(() => {
+    const result = this.transaction(() => {
       const result = this.get(actor, executionId);
       if (operation === "cancel") {
         if (result.state === "canceled") return result;
@@ -310,16 +317,6 @@ export class SessionCommandStorage {
         result.state = "stopping";
       }
       assertRuntimeTurnAdmission();
-      // 停止要求の記録失敗でシェルが走り続けないよう、実行中の保存エラーは終端保存で扱う。
-      if (result.state === "stopping") {
-        try {
-          this.writeResult(result);
-        } catch {
-          /* 終端保存で改めて書き込む。 */
-        }
-      } else {
-        this.publish(result);
-      }
       this.save(result);
       if (result.finishedAt)
         skipOverlappedCommandOccurrences(
@@ -329,10 +326,33 @@ export class SessionCommandStorage {
         );
       return result;
     });
+    return this.publishCommitted(result);
+  }
+
+  /** POSIX では起動の許可を送る前に、今回の管理グループを保存する。 */
+  recordProcessGroup(executionId: string, pid: number): void {
+    const changed = this.db
+      .prepare(
+        "UPDATE session_commands SET process_group = ? WHERE execution_id = ? AND state = 'running'",
+      )
+      .run(pid, executionId);
+    if (changed.changes !== 1)
+      throw new Error("The command can no longer be started.");
+  }
+
+  /** Main が落ちたとき、次の起動が旧グループの消滅を確認するための PID。 */
+  processGroups(): number[] {
+    return (
+      this.db
+        .prepare(
+          "SELECT process_group FROM session_commands WHERE process_group IS NOT NULL",
+        )
+        .all() as { process_group: number }[]
+    ).map(({ process_group }) => process_group);
   }
 
   /** 起動の可能性があった行を不明にする。待機と取消済みの行には触れない。 */
-  recover(): void {
+  recover(groupsGone = true): void {
     this.transaction(() => {
       for (const row of this.db
         .prepare(
@@ -344,15 +364,22 @@ export class SessionCommandStorage {
         result.finishedAt = new Date().toISOString();
         result.error =
           "WithMate closed before the command result could be confirmed.";
-        this.publish(result);
         this.save(result);
       }
+      if (groupsGone)
+        this.db.exec(
+          "UPDATE session_commands SET process_group = NULL WHERE process_group IS NOT NULL",
+        );
     });
+    for (const row of this.db
+      .prepare("SELECT * FROM session_commands WHERE publish_pending = 1")
+      .all() as CommandRow[])
+      this.publishCommitted(this.result(row));
   }
 
   /** 待機の先頭を確保する。このコミットを確認するまで Main はシェルを起動しない。 */
   claim(): SessionCommandResult | null {
-    return this.transaction(() => {
+    const claim = this.transaction(() => {
       const row = this.db
         .prepare(
           "SELECT * FROM session_commands WHERE state = 'waiting' ORDER BY position LIMIT 1",
@@ -362,40 +389,36 @@ export class SessionCommandStorage {
       const result = this.result(row);
       result.state = "running";
       result.startedAt = new Date().toISOString();
-      this.publish(result);
       this.save(result);
-      if (result.finishedAt)
-        skipOverlappedCommandOccurrences(
-          this.db,
-          result.executionId,
-          result.finishedAt,
-        );
       return result;
     });
+    return claim ? this.publishCommitted(claim) : null;
   }
 
   /** Main が起動前と確認できた取得だけを、元の待機位置に戻す。成立済みの停止は取り消さない。 */
   releaseUnstarted(executionId: string): SessionCommandResult {
-    return this.transaction(() => {
+    const result = this.transaction(() => {
       const row = this.row(executionId);
       if (!row) throw new Error("The claimed command is missing.");
       const result = this.result(row);
       if (result.state === "running") {
         result.state = "waiting";
         result.startedAt = null;
-        this.publish(result);
         this.save(result);
       } else if (result.state === "stopping") {
         result.startedAt = null;
         this.save(result);
-        return this.finish(executionId, {
-          state: "interrupted",
-          exitCode: null,
-          error: null,
-        });
       }
       return result;
     });
+    if (result.state === "stopping") {
+      return this.finish(executionId, {
+        state: "interrupted",
+        exitCode: null,
+        error: null,
+      });
+    }
+    return this.publishCommitted(result);
   }
 
   /** 終端と必要な再開通知を実行行に確定する。通常キューの受付は別の処理で行う。 */
@@ -403,7 +426,7 @@ export class SessionCommandStorage {
     executionId: string,
     outcome: SessionCommandOutcome,
   ): SessionCommandResult {
-    return this.transaction(() => {
+    const result = this.transaction(() => {
       const row = this.row(executionId);
       if (!row) throw new Error("The claimed command is missing.");
       const result = this.result(row);
@@ -411,14 +434,20 @@ export class SessionCommandStorage {
         return result;
       const stopped =
         result.state === "stopping" &&
+        outcome.state !== "completed" &&
         outcome.state !== "save_failed" &&
         outcome.state !== "unknown";
       result.state = stopped ? "stopped" : outcome.state;
       result.exitCode = stopped ? null : outcome.exitCode;
       result.error = stopped ? null : outcome.error;
       result.finishedAt = new Date().toISOString();
-      this.publish(result);
       this.save(result);
+      if (outcome.state !== "unknown")
+        this.db
+          .prepare(
+            "UPDATE session_commands SET process_group = NULL WHERE execution_id = ?",
+          )
+          .run(executionId);
       skipOverlappedCommandOccurrences(this.db, executionId, result.finishedAt);
       if (
         result.state === "completed" &&
@@ -433,6 +462,7 @@ export class SessionCommandStorage {
       }
       return result;
     });
+    return this.publishCommitted(result);
   }
 
   /** 実行枠から独立して、通常キューをまだ起こせていない通知を読む。 */
@@ -440,7 +470,7 @@ export class SessionCommandStorage {
     return (
       this.db
         .prepare(
-          "SELECT execution_id FROM session_commands WHERE resume_pending = 1 ORDER BY position",
+          "SELECT execution_id FROM session_commands WHERE resume_pending = 1 AND publish_pending = 0 ORDER BY position",
         )
         .all() as { execution_id: string }[]
     ).map(({ execution_id }) => execution_id);
@@ -450,7 +480,7 @@ export class SessionCommandStorage {
   deliverNotification(executionId: string) {
     return this.transaction(() => {
       const row = this.row(executionId);
-      if (!row?.resume_pending) return null;
+      if (!row?.resume_pending || row.publish_pending) return null;
       const result = this.result(row);
       const queue = new SessionTurnQueueStorageV6(this.db);
       try {
@@ -569,7 +599,7 @@ export class SessionCommandStorage {
   private save(result: SessionCommandResult): void {
     this.db
       .prepare(
-        "UPDATE session_commands SET state = ?, result_json = ? WHERE execution_id = ?",
+        "UPDATE session_commands SET state = ?, result_json = ?, publish_pending = 1 WHERE execution_id = ?",
       )
       .run(result.state, JSON.stringify(result), result.executionId);
   }
@@ -611,15 +641,39 @@ export class SessionCommandStorage {
     }
   }
 
-  /** ファイルに投影できない結果は成功扱いせず、SQLite の照会では保存失敗として返す。 */
-  private publish(result: SessionCommandResult): void {
+  /** SQLite 確定前の状態は公開しない。確定後の中断は実行行の印から再投影する。 */
+  private publishCommitted(result: SessionCommandResult): SessionCommandResult {
+    if (!this.row(result.executionId)?.publish_pending) return result;
     try {
       this.writeResult(result);
     } catch {
-      result.state = "save_failed";
-      result.finishedAt ??= new Date().toISOString();
-      result.error = "The command result file could not be saved.";
+      // 途中の表示が保存できなくても停止要求は残し、実行を止めてから終端を保存する。
+      if (result.state !== "stopping") {
+        result.state = "save_failed";
+        result.finishedAt ??= new Date().toISOString();
+        result.error = "The command result file could not be saved.";
+        this.transaction(() => {
+          this.save(result);
+          this.db
+            .prepare(
+              "UPDATE session_commands SET resume_pending = 0, publish_pending = 0 WHERE execution_id = ?",
+            )
+            .run(result.executionId);
+          skipOverlappedCommandOccurrences(
+            this.db,
+            result.executionId,
+            result.finishedAt!,
+          );
+        });
+        return result;
+      }
     }
+    this.db
+      .prepare(
+        "UPDATE session_commands SET publish_pending = 0 WHERE execution_id = ?",
+      )
+      .run(result.executionId);
+    return result;
   }
 
   /** 予約発火や通常キューの処理が同じ接続を使う場合も、元のトランザクションではまとめて確定する。 */

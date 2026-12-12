@@ -118,6 +118,8 @@ const STORE_METHODS = {
     "list",
     "stopRequested",
     "control",
+    "recordProcessGroup",
+    "processGroups",
     "recover",
     "claim",
     "releaseUnstarted",
@@ -764,6 +766,7 @@ export function createV6StorageWorkerBundle(options: {
                             property !== "list" &&
                             property !== "pendingNotifications" &&
                             property !== "hasActive" &&
+                            property !== "processGroups" &&
                             property !== "stopRequested"
                           : store === "instructions"
                             ? property === "set"

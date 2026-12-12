@@ -6,11 +6,16 @@ import {
   type WindowsJobObject,
 } from "./windows-job-object.js";
 
-const WINDOWS_SUPERVISOR_SOURCE = String.raw`
+const PROCESS_SUPERVISOR_SOURCE = String.raw`
 const { spawn } = require("node:child_process");
+const finishShell = (code) => {
+  if (process.platform === "win32") process.exit(code ?? 1);
+  process.kill(-process.pid, "SIGKILL");
+};
 let launched = false;
 process.once("disconnect", () => {
   if (!launched) process.exit(70);
+  if (process.platform !== "win32") process.kill(-process.pid, "SIGKILL");
 });
 process.once("message", (message) => {
   if (message === null || typeof message !== "object" || message.kind !== "launch") process.exit(70);
@@ -39,7 +44,7 @@ process.once("message", (message) => {
   });
   child.once("error", failedToStart);
   child.once("exit", (code) => {
-    if (message.reportExit) process.send?.({ kind: "shell_exit", code }, () => process.exit(code ?? 1));
+    if (message.reportExit) process.send?.({ kind: "shell_exit", code }, () => finishShell(code));
     else process.exit(code ?? 1);
   });
 });
@@ -114,13 +119,52 @@ export function spawnOwnedProcessTree(
     : spawnPosixProviderProcess(options, dependencies);
 }
 
-/** 同じ所有方式でシェルを起動し、Windows 監督用の終了値と実終了コードを区別する。 */
+/** 管理下でシェルを起動し、監督自身と実シェルの終了コードを区別する。 */
 export function spawnOwnedCommandProcess(
   options: ProviderProcessLaunchOptions,
+  registerPosixGroup: (pid: number) => Promise<void>,
 ): OwnedProcessTree {
   return process.platform === "win32"
     ? spawnWindowsProviderProcess(options, {}, true)
-    : spawnPosixProviderProcess(options, {});
+    : spawnPosixCommandSupervisor(options, registerPosixGroup);
+}
+
+/** Main 消失時も監督がグループを閉じる。起動許可より前にグループを保存し、次の Main が残存を確認できるようにする。 */
+function spawnPosixCommandSupervisor(
+  options: ProviderProcessLaunchOptions,
+  registerGroup: (pid: number) => Promise<void>,
+): OwnedProcessTree {
+  const child = spawn(process.execPath, ["--eval", PROCESS_SUPERVISOR_SOURCE], {
+    env: { ...options.env, ELECTRON_RUN_AS_NODE: "1" },
+    detached: true,
+    stdio: ["pipe", "pipe", "pipe", "ipc"],
+  }) as ChildProcessWithoutNullStreams;
+  const status = observeShellStatus(child);
+  let registrationFailed = false;
+  return {
+    child,
+    ready: (async () => {
+      try {
+        await waitForSpawn(child);
+        if (child.pid === undefined)
+          throw new Error("The command supervisor has no process group.");
+        await registerGroup(child.pid);
+      } catch (error) {
+        registrationFailed = true;
+        throw error;
+      }
+      return launchProviderFromSupervisor(child, options, true);
+    })(),
+    /** この実行で作ったグループだけを停止する。 */
+    terminate: () => terminatePosixProcessGroup(child.pid),
+    /** POSIX には別途解放する OS 所有ハンドルがない。 */
+    release: () => undefined,
+    /** 親の終了も含め、グループの消滅をもって停止確定とする。 */
+    hasProcesses: () => posixProcessGroupExists(child.pid),
+    actualExit: status.actualExit,
+    /** 登録に失敗した場合は launch を送っていない。 */
+    failedToStart: () => registrationFailed || status.failedToStart(),
+  };
 }
 
 /** POSIX では独立プロセスグループで直接起動し、子の入出力を親へ接続する。 */
@@ -178,7 +222,7 @@ function spawnWindowsProviderProcess(
   try {
     child = (dependencies.spawnProcess ?? spawn)(
       process.execPath,
-      ["--eval", WINDOWS_SUPERVISOR_SOURCE],
+      ["--eval", PROCESS_SUPERVISOR_SOURCE],
       {
         env: {
           ...(reportExit ? options.env : process.env),
@@ -199,28 +243,6 @@ function spawnWindowsProviderProcess(
     );
   }
 
-  let exitCode: number | null = null;
-  let startFailed = false;
-  if (reportExit)
-    child.on("message", (message: unknown) => {
-      if (
-        message &&
-        typeof message === "object" &&
-        "kind" in message &&
-        message.kind === "shell_spawn_failed"
-      )
-        startFailed = true;
-      if (
-        message &&
-        typeof message === "object" &&
-        "kind" in message &&
-        message.kind === "shell_exit" &&
-        "code" in message &&
-        typeof message.code === "number" &&
-        Number.isInteger(message.code)
-      )
-        exitCode = message.code;
-    });
   return {
     child,
     ready: launchProviderFromSupervisor(child, options, reportExit),
@@ -230,14 +252,30 @@ function spawnWindowsProviderProcess(
     release: () => job.close(),
     /** Job Object を閉じる前に管理下のプロセスの残存を確認する。 */
     hasProcesses: () => job.hasProcesses(),
-    ...(reportExit
-      ? {
-          /** 監督自身の終了値ではなく、IPC で受信したシェルの値を返す。 */
-          actualExit: () => exitCode,
-          /** 起動失敗は監督が明示した場合だけ確定する。 */
-          failedToStart: () => startFailed,
-        }
-      : {}),
+    ...(reportExit ? observeShellStatus(child) : {}),
+  };
+}
+
+/** 監督自身の終了値と、シェルの終了値・起動失敗を区別する。 */
+function observeShellStatus(child: ChildProcessWithoutNullStreams) {
+  let exitCode: number | null = null;
+  let startFailed = false;
+  child.on("message", (message: unknown) => {
+    if (!message || typeof message !== "object" || !("kind" in message)) return;
+    if (message.kind === "shell_spawn_failed") startFailed = true;
+    if (
+      message.kind === "shell_exit" &&
+      "code" in message &&
+      typeof message.code === "number" &&
+      Number.isInteger(message.code)
+    )
+      exitCode = message.code;
+  });
+  return {
+    /** 監督ではなく実シェルの終了コードを返す。 */
+    actualExit: () => exitCode,
+    /** 実シェルの起動が失敗した場合だけ真を返す。 */
+    failedToStart: () => startFailed,
   };
 }
 
@@ -289,12 +327,11 @@ function launchProviderFromSupervisor(
       if (isProviderSpawnedMessage(message)) finish();
     };
     /** 起動確認前に監督プロセスでエラーが出たことを通知する。 */
-    const onError = () =>
-      finish(new Error("Windows process supervisor failed."));
+    const onError = () => finish(new Error("The process supervisor failed."));
     /** 根拠となる起動通知を得る前の監督プロセス終了を、起動失敗として扱う。 */
     const onExit = () =>
       finish(
-        new Error("Windows process supervisor exited before Provider started."),
+        new Error("The process supervisor exited before the child started."),
       );
     supervisor.on("message", onMessage);
     supervisor.once("error", onError);
@@ -317,7 +354,7 @@ function launchProviderFromSupervisor(
         if (error !== null && error !== undefined) {
           finish(
             new Error(
-              "Windows process supervisor could not receive launch configuration.",
+              "The process supervisor could not receive launch configuration.",
             ),
           );
         }
@@ -356,13 +393,15 @@ function terminatePosixProcessGroup(pid: number | undefined): void {
 }
 
 /** 独立プロセスグループで子を起動する利用側に、グループの生存確認を提供する。 */
-function posixProcessGroupExists(pid: number | undefined): boolean {
+export function posixProcessGroupExists(pid: number | undefined): boolean {
   if (pid === undefined) return false;
   try {
     process.kill(-pid, 0);
     return true;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ESRCH") return false;
+    if (code === "EPERM") return true;
     throw error;
   }
 }

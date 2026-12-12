@@ -27,8 +27,12 @@ export function CommandRuns({
   search: string;
   targetLabel: (target: SessionTarget) => string;
 }) {
-  const [page, setPage] = useState<SessionCommandWindowPage | null>(null);
-  const [offset, setOffset] = useState(0);
+  const [loaded, setLoaded] = useState<{
+    page: SessionCommandWindowPage;
+    offset: number;
+  } | null>(null);
+  const [requestedPage, requestPage] = useState({ offset: 0 });
+  const { page, offset = 0 } = loaded ?? {};
   const [tick, setTick] = useState(0);
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState<{
@@ -44,8 +48,8 @@ export function CommandRuns({
   const targetKey = JSON.stringify(target);
 
   useEffect(() => {
-    setOffset(0);
-    setPage(null);
+    requestPage((page) => (page.offset === 0 ? page : { offset: 0 }));
+    setLoaded(null);
   }, [targetKey, search]);
 
   useEffect(() => {
@@ -56,12 +60,13 @@ export function CommandRuns({
         operation: "list",
         target: target ?? undefined,
         search,
-        offset,
+        offset: requestedPage.offset,
       })
       .then((value) => {
         if (!active) return;
         if (!value.ok) throw new Error(value.message);
-        if (value.data) setPage(value.data);
+        if (value.data)
+          setLoaded({ page: value.data, offset: requestedPage.offset });
       })
       .catch((error: unknown) => {
         if (active)
@@ -77,7 +82,7 @@ export function CommandRuns({
     return () => {
       active = false;
     };
-  }, [api, targetKey, search, offset, tick]);
+  }, [api, targetKey, search, requestedPage, tick]);
 
   useEffect(
     () => api.subscribeSessionSchedulesChanged(() => setTick((n) => n + 1)),
@@ -217,7 +222,7 @@ export function CommandRuns({
             busy={paging === "back"}
             onClick={() => {
               setPaging("back");
-              setOffset((value) => Math.max(0, value - 50));
+              requestPage({ offset: Math.max(0, offset - 50) });
             }}
           />
           <ScheduleActionButton
@@ -227,7 +232,7 @@ export function CommandRuns({
             busy={paging === "next"}
             onClick={() => {
               setPaging("next");
-              setOffset(page?.nextOffset ?? 0);
+              requestPage({ offset: page?.nextOffset ?? 0 });
             }}
           />
         </div>

@@ -65,6 +65,10 @@ export function createWithMateSessionMcpServer(
       operation === "set_instructions"
         ? z.looseObject({}).meta(sessionOperationInputJsonSchema(operation))
         : requestSchema;
+    const canScheduleCommand =
+      operation === "schedule_create" ||
+      operation === "schedule_update" ||
+      operation === "schedule_resume";
     server.registerTool(
       `session${nameSeparator}${operation}`,
       {
@@ -74,6 +78,7 @@ export function createWithMateSessionMcpServer(
         annotations: {
           readOnlyHint: read,
           destructiveHint:
+            canScheduleCommand ||
             operation === "cancel_receipt" ||
             operation === "schedule_cancel" ||
             operation === "command_run" ||
@@ -94,7 +99,9 @@ export function createWithMateSessionMcpServer(
             operation === "command_run" ||
             operation === "coordination_get",
           openWorldHint:
-            operation === "pr_ci_run" || operation === "command_run",
+            canScheduleCommand ||
+            operation === "pr_ci_run" ||
+            operation === "command_run",
         },
       },
       async (input: Record<string, unknown>) => {

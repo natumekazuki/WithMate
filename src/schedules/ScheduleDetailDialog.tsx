@@ -1998,6 +1998,7 @@ export function ScheduleDetailDialog({
                 ) : triggerPreview.nextAt ? (
                   <span className="schedule-sub-inline">
                     Next {formatLocalDateTime(triggerPreview.nextAt)}
+                    {offsetSuffix(triggerPreview.nextAt)}
                   </span>
                 ) : triggerPreview.isOutsideWindow ? (
                   <span className="schedule-sub-inline">

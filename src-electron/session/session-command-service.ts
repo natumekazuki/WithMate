@@ -4,9 +4,11 @@ import {
   type SessionCommandResponse,
   type SessionCommandResult,
 } from "../../src-shared/session/session-command.js";
+import { setTimeout as delay } from "node:timers/promises";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
 import { runWithoutRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
+import { posixProcessGroupExists } from "../providers/owned-process.js";
 import { StorageWorkerUnknownOutcomeError } from "../storage/storage-worker-client.js";
 import type { V6StorageWorkerBundle } from "../storage/storage-worker-bundle.js";
 import { SessionCommandRejectedError } from "./session-command-errors.js";
@@ -62,7 +64,29 @@ export class SessionCommandService {
 
   /** 起動時の予約評価より先に中断した実行を確定する。まだ新しい実行枠は取らない。 */
   recover(): Promise<void> {
-    return (this.recovery ??= this.deps.store.recover());
+    return (this.recovery ??= this.recoverBeforeStart());
+  }
+
+  /** 旧 Main の監督自身が停止するまで待つ。保存した数値を使って無関係なプロセスにはシグナルを送らない。 */
+  private async recoverBeforeStart(): Promise<void> {
+    if (process.platform === "win32") {
+      await this.deps.store.recover();
+      return;
+    }
+    const groups = await this.deps.store.processGroups();
+    const deadline = Date.now() + 5000;
+    let groupsGone = !groups.some(posixProcessGroupExists);
+    while (!groupsGone && Date.now() < deadline) {
+      await delay(25);
+      groupsGone = !groups.some(posixProcessGroupExists);
+    }
+    await this.deps.store.recover(groupsGone);
+    if (!groupsGone) {
+      this.blocked = true;
+      this.deps.report(
+        new Error("A previous command process group is still present."),
+      );
+    }
   }
 
   /** MCP と CLI からの認証済み自己操作を同じ受付に渡す。 */
@@ -250,7 +274,14 @@ export class SessionCommandService {
           continue;
         }
         this.deps.changed?.();
-        outcome = await runSessionCommand(command, controller.signal);
+        outcome = await runSessionCommand(
+          command,
+          controller.signal,
+          async (pid) => {
+            await this.deps.store.recordProcessGroup(command.executionId, pid);
+            controller.signal.throwIfAborted();
+          },
+        );
       } finally {
         this.active = null;
       }
