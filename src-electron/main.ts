@@ -369,6 +369,7 @@ import {
 import { LocalPrWindowService } from "./local-pr/local-pr-window.js";
 import { LOCAL_PR_APPROVAL_WINDOW_ARG } from "../src-shared/local-pr/local-pr-ipc.js";
 import { LocalPrOverviewService } from "./local-pr/local-pr-overview-service.js";
+import type { HomeLocalPrChange } from "../src-shared/local-pr/local-pr-overview.js";
 import { SESSION_LOCAL_PR_CHANGED } from "../src-shared/local-pr/local-pr-chat.js";
 import { registerSessionLocalPrHandlers } from "./ipc/session-local-pr.js";
 import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
@@ -1317,6 +1318,45 @@ const localPrCore = new LocalPrService({
     assertPersistentStoreOwnerIsActive(owner, "Local PR CI completion");
     requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
   },
+  /** 担当と直接の統括だけに、受信者の保存済み設定で通常 Turn を用意する。 */
+  notifyReview: async (responsible, notice, actor) => {
+    const owner =
+      requireActivePersistentStoreOwnerForFactory("Local PR review");
+    const queue = owner.storageWorker?.stores.queue;
+    if (!queue) return;
+    for (const target of await queue.listLocalPrReviewRecipients(responsible)) {
+      if (
+        actor?.kind === target.kind &&
+        actor.sessionId === target.sessionId &&
+        actor.incarnationId === target.incarnationId
+      )
+        continue;
+      try {
+        const recipient = await getQueueRuntimeSession(target.sessionId);
+        if (
+          !recipient ||
+          getSessionIncarnationId(recipient) !== target.incarnationId
+        )
+          continue;
+        assertPersistentStoreOwnerIsActive(owner, "Local PR review");
+        const receipt = await queue.enqueueLocalPrReview(
+          responsible,
+          target,
+          notice,
+          {
+            provider: recipient.provider,
+            workspacePath: recipient.workspacePath,
+            executionOptions: captureSessionExecutionOptions(recipient),
+            targetSnapshot: captureSessionTurnQueueDisplay(recipient),
+          },
+        );
+        assertPersistentStoreOwnerIsActive(owner, "Local PR review");
+        requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
+      } catch (error) {
+        console.warn("Local PR review delivery failed", error);
+      }
+    }
+  },
   mergeWorktreeDirectory: path.join(
     app.getPath("userData"),
     "local-pr-worktrees",
@@ -1335,13 +1375,16 @@ const localPrCore = new LocalPrService({
   },
   /** 共通の保存確定イベントを PR Window・通知・Home のそれぞれへ渡す。 */
   onChanged: (repositoryId, event, prId) => {
+    if (event.kind === "reviewed") {
+      localPrWindowService.notify({ kind: "reviews", entries: event.entries });
+      invalidateHomeLocalPr({ repositoryId, reviewOnly: true });
+      return;
+    }
     homeLocalPrOverview.invalidate();
-    localPrWindowService.notify(
-      event.kind === "state" && event.pr.state === "merged" ? undefined : prId,
-    );
+    localPrWindowService.notify({ kind: "metadata", prId });
     void localPrDesktopNotifications.notify(repositoryId, event);
     // コメントなどで並びは変わり得るが、Home の件数と版は変わらない。
-    if (event.kind !== "updated") invalidateHomeLocalPr();
+    if (event.kind !== "updated") invalidateHomeLocalPr({ repositoryId });
   },
 });
 /** PR が記録した Session を、会話本文を読まずメタデータから解決する。 */
@@ -1476,8 +1519,8 @@ function getHomeLocalPrStorage() {
 const homeLocalPrOverview = new LocalPrOverviewService(getHomeLocalPrStorage);
 
 /** Home に新しい内容の再取得を通知する。 */
-function invalidateHomeLocalPr(): void {
-  notifyHomeLocalPrChanged(requireAuxWindowService().getHomeWindow());
+function invalidateHomeLocalPr(change?: HomeLocalPrChange): void {
+  notifyHomeLocalPrChanged(requireAuxWindowService().getHomeWindow(), change);
 }
 
 const localPrDesktopNotifications = new LocalPrDesktopNotifications({
@@ -2895,6 +2938,22 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 homeWindow: () => requireAuxWindowService().getHomeWindow(),
                 /** 共通の保存済み一覧を Home の集計へ投影する。 */
                 list: () => homeLocalPrOverview.list(),
+                /** 選択・更新時だけ、表示する Open PR を照合する。 */
+                listRows: (input, assertCurrent) =>
+                  homeLocalPrOverview.listRows(input, async (entries) => {
+                    const result = await localPrCore.execute(
+                      null,
+                      { kind: "user" },
+                      "gui",
+                      "review_prs",
+                      { entries },
+                      undefined,
+                      assertCurrent,
+                    );
+                    if (!result.ok)
+                      throw new Error(result.message ?? result.code);
+                    return result.data.entries;
+                  }),
                 /** 共通 PR 画面を全件または指定 PR で開く。 */
                 open: (target) => localPrWindowService.openFromApp(target),
               });

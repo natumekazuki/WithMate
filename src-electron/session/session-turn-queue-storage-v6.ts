@@ -22,8 +22,15 @@ import { normalizeSessionTurnClientRequestId } from "../../src-shared/session/ru
 import { applyTurnPermissionOverride } from "../../src-shared/session/session-execution-options.js";
 import { isPreStartTurnFailure } from "../../src-shared/session/session-turn-queue.js";
 import { readForceTurnAutoRunAndFullAccess } from "../app/app-settings-storage.js";
-import { isManagedSubagentDelivery } from "../../src-shared/session/session-turn-queue.js";
+import {
+  isManagedSubagentDelivery,
+  localPrNotificationName,
+} from "../../src-shared/session/session-turn-queue.js";
 import type { LocalPrCiCompletion } from "../../src-shared/local-pr/local-pr-ci-contract.js";
+import {
+  formatLocalPrReviewNotice,
+  type LocalPrReviewNotice,
+} from "../../src-shared/local-pr/local-pr-review-notice.js";
 import { isDeepStrictEqual } from "node:util";
 import type { SessionCommandCompletion } from "../../src-shared/session/session-command.js";
 import type { SessionCommandRecipient } from "./session-command-storage.js";
@@ -59,6 +66,15 @@ import {
   recoverReleasedSessionTurn,
   recoverSessionTurnsAfterRestart,
 } from "./session-turn-restart-recovery.js";
+
+/** 内部通知は現在の宛先の実行設定を通常受付に固定する。 */
+type LocalPrQueueSession = Pick<
+  SessionTurnQueueCapturedInput,
+  "provider" | "workspacePath"
+> & {
+  executionOptions: SessionTurnQueueCapturedInput["request"]["executionOptions"];
+  targetSnapshot: SessionTurnQueueDisplaySnapshot;
+};
 import type { ConversationMutationSink } from "../storage/conversation-query.js";
 import {
   assertCoordinationInputTurn,
@@ -281,15 +297,127 @@ export class SessionTurnQueueStorageV6 {
   enqueueLocalPrCiCompletion(
     target: SessionTarget,
     completion: LocalPrCiCompletion,
-    session: Pick<
-      SessionTurnQueueCapturedInput,
-      "provider" | "workspacePath"
-    > & {
-      executionOptions: SessionTurnQueueCapturedInput["request"]["executionOptions"];
-      targetSnapshot: SessionTurnQueueDisplaySnapshot;
-    },
+    session: LocalPrQueueSession,
   ): SessionTurnQueueReceipt {
+    return this.enqueueLocalPrNotice(
+      target,
+      "local-pr-ci",
+      completion.runId,
+      completion,
+      session,
+    );
+  }
+
+  /** 作成受付の記録により、再作成された統括や管理 Subagent を通知対象にしない。 */
+  listLocalPrReviewRecipients(responsible: SessionTarget): SessionTarget[] {
+    const mainId =
+      responsible.kind === "main"
+        ? responsible.sessionId
+        : responsible.mainSessionId;
+    const mainIncarnation =
+      responsible.kind === "main"
+        ? responsible.incarnationId
+        : responsible.mainIncarnationId;
+    const main = this.db
+      .prepare(
+        `
+      SELECT session_role AS role, parent_session_id AS parentId
+      FROM sessions_v6 WHERE id=? AND incarnation_id=? AND session_kind='default'
+    `,
+      )
+      .get(mainId, mainIncarnation) as
+      { role: string; parentId: string | null } | undefined;
+    if (!main || !hasWritableAuxiliaryParent(this.db, mainId)) return [];
+    if (
+      responsible.kind === "auxiliary" &&
+      (!this.db
+        .prepare(
+          "SELECT 1 FROM auxiliary_sessions WHERE id=? AND created_at=? AND parent_session_id=?",
+        )
+        .get(responsible.sessionId, responsible.incarnationId, mainId) ||
+        readManagedSubagentCaller(this.db, responsible.sessionId))
+    )
+      return [];
+
+    const recipients = [responsible];
+    if (
+      responsible.kind === "auxiliary" &&
+      ["overall-coordinator", "task-coordinator"].includes(main.role)
+    ) {
+      recipients.push({
+        kind: "main",
+        sessionId: mainId,
+        incarnationId: mainIncarnation,
+      });
+    } else if (main.parentId) {
+      const coordinator = this.db
+        .prepare(
+          `
+        SELECT DISTINCT parent.id AS sessionId, parent.incarnation_id AS incarnationId
+        FROM session_lifecycle_operations_v6 operation, json_each(operation.targets_json) target
+        JOIN sessions_v6 parent ON parent.id=json_extract(target.value, '$.parentSessionId')
+          AND parent.incarnation_id=json_extract(target.value, '$.parentIncarnationId')
+        JOIN sessions_v6 child ON child.id=json_extract(target.value, '$.id')
+          AND child.incarnation_id=json_extract(target.value, '$.incarnationId')
+        WHERE operation.kind='create' AND operation.phase='complete'
+          AND child.id=? AND child.incarnation_id=? AND child.parent_session_id=parent.id
+          AND child.root_session_id=COALESCE(parent.root_session_id, parent.id)
+          AND child.created_by_session_id=parent.id
+          AND parent.session_kind='default' AND parent.session_role IN ('task-coordinator', 'overall-coordinator')
+      `,
+        )
+        .get(mainId, mainIncarnation) as
+        Pick<SessionTarget, "sessionId" | "incarnationId"> | undefined;
+      if (
+        coordinator &&
+        hasWritableAuxiliaryParent(this.db, coordinator.sessionId)
+      )
+        recipients.push({ kind: "main", ...coordinator });
+    }
+    return recipients;
+  }
+
+  /** 受付時も担当と宛先を照合し、別の個体・Crew へ通知を引き継がない。 */
+  enqueueLocalPrReview(
+    responsible: SessionTarget,
+    target: SessionTarget,
+    notice: LocalPrReviewNotice,
+    session: LocalPrQueueSession,
+  ): SessionTurnQueueReceipt {
+    return this.transaction(() => {
+      if (
+        !this.listLocalPrReviewRecipients(responsible).some(
+          (recipient) =>
+            recipient.kind === target.kind &&
+            recipient.sessionId === target.sessionId &&
+            recipient.incarnationId === target.incarnationId &&
+            (recipient.kind === "main" ||
+              (target.kind === "auxiliary" &&
+                recipient.mainSessionId === target.mainSessionId &&
+                recipient.mainIncarnationId === target.mainIncarnationId)),
+        )
+      )
+        throw new Error("The saved Local PR recipient is no longer available.");
+      return this.enqueueLocalPrNotice(
+        target,
+        "local-pr-review",
+        notice.id,
+        notice,
+        session,
+      );
+    });
+  }
+
+  /** CI とレビュー状態は別の起点で、個体照合と通常受付の経路だけを共用する。 */
+  private enqueueLocalPrNotice(
+    target: SessionTarget,
+    kind: "local-pr-ci" | "local-pr-review",
+    requestId: string,
+    payload: LocalPrCiCompletion | LocalPrReviewNotice,
+    session: LocalPrQueueSession,
+  ) {
     const { sessionId, incarnationId } = target;
+    const review = "changes" in payload ? payload : undefined;
     return this.admitInput(
       target,
       {
@@ -297,13 +425,16 @@ export class SessionTurnQueueStorageV6 {
         workspacePath: session.workspacePath,
         attachments: [],
         request: {
-          clientRequestId: completion.runId,
+          clientRequestId: requestId,
           submitSource: "composer",
-          userMessage: `WithMate CI: ${JSON.stringify(completion)}`,
+          userMessage: review
+            ? formatLocalPrReviewNotice(review)
+            : `${localPrNotificationName(kind)}: ${JSON.stringify(payload)}`,
           executionOptions: session.executionOptions,
         },
         origin: {
-          kind: "local-pr-ci",
+          kind,
+          ...(review ? { localPrReview: review } : {}),
           operation: "send",
           targetSessionId: sessionId,
           targetIncarnationId: incarnationId,
@@ -634,10 +765,16 @@ export class SessionTurnQueueStorageV6 {
                 "The recorded command recipient no longer matches the queue owner.",
               )
             : new Error(
-                "The recorded CI recipient no longer matches the queue owner.",
+                acceptance.origin?.kind === "local-pr-ci"
+                  ? "The recorded CI recipient no longer matches the queue owner."
+                  : "The recorded Local PR recipient no longer matches the queue owner.",
               );
       } else if (acceptance.origin?.kind === "local-pr-ci") {
         throw new Error("CI results require the internal completion path.");
+      } else if (acceptance.origin?.kind === "local-pr-review") {
+        throw new Error(
+          "Local PR notifications require the internal delivery path.",
+        );
       } else if (acceptance.origin?.kind === "command") {
         throw new Error(
           "Command results require the internal completion path.",
@@ -1376,8 +1513,11 @@ export class SessionTurnQueueStorageV6 {
         return receipt;
       if (collectionTurnId && receipt.captured.origin?.subagentResults)
         throw new Error("Managed Subagent results must start a new Turn.");
-      if (receipt.captured.origin?.kind === "local-pr-ci")
-        throw new Error("Local PR CI results must start a new Turn.");
+      if (
+        localPrNotificationName(receipt.captured.origin?.kind) ||
+        receipt.captured.retrySource?.origin.kind === "local-pr-review"
+      )
+        throw new Error("Local PR notifications must start a new Turn.");
       if (receipt.captured.origin?.kind === "schedule")
         throw new Error("Scheduled input must start a new Turn.");
       if (receipt.captured.origin?.kind === "command")
@@ -1573,8 +1713,11 @@ export class SessionTurnQueueStorageV6 {
         );
       if (isManagedSubagentDelivery(receipt.captured.origin))
         throw new Error("Managed Subagent input requires automatic delivery.");
-      if (receipt.captured.origin?.kind === "local-pr-ci")
-        throw new Error("Local PR CI results cannot be edited.");
+      if (
+        localPrNotificationName(receipt.captured.origin?.kind) ||
+        receipt.captured.retrySource?.origin.kind === "local-pr-review"
+      )
+        throw new Error("Local PR notifications cannot be edited.");
       if (receipt.captured.origin?.kind === "command")
         throw new Error("Command results cannot be edited.");
       const captured = {

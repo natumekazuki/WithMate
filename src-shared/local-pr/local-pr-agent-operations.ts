@@ -42,15 +42,15 @@ export const LOCAL_PR_AGENT_WORKFLOW =
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_list:
-    "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result.",
+    "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result. Open entries include the current review state. Reading does not send Session notifications.",
   pr_branches:
     "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree, when Git is available there.",
   pr_get:
-    "Read a PR by ID, including its repositoryId, submitted versions, published comments and recorded GUI approval.",
+    "Read a PR by ID, including its repositoryId, submitted versions, published comments, recorded GUI approval and current review state. The effective approvalTarget may follow an advancing target without creating a new submission; approved indicates whether that exact pair has GUI approval.",
   pr_create:
     "Create a local PR from an exact committed head against a local target branch. Write description as a summary and evidence of the full diff from the target merge base to the submitted head. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
   pr_submit:
-    'Submit a new version of an open PR from an exact committed head at its expectedVersion. Review the new version via pr_diff mode:"full"; merging it requires a new GUI approval. Set description to replace the PR description with a summary and evidence of the full diff from the target merge base to the latest submitted head—use pr_comment for per-version deltas or review-response notes instead—or omit it to keep the existing description.',
+    'Submit a new version of an open PR from an exact committed head at its expectedVersion. When pr_get reports review.state "parent-merged", pass review.parent.targetBranch as targetBranch to retarget the same PR. Review the new version via pr_diff mode:"full"; merging it requires a new GUI approval. Set description to replace the PR description with a summary and evidence of the full diff from the target merge base to the latest submitted head—use pr_comment for per-version deltas or review-response notes instead—or omit it to keep the existing description.',
   pr_update_description:
     "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval. Keep it as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment for per-version deltas or review-response notes instead.",
   pr_close: "Close an open PR at its expected version without merging it.",
@@ -59,7 +59,7 @@ export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_comment:
     "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. The comment stays in the PR.",
   pr_merge:
-    "Merge the saved Pull Request by prId and its expected version. WithMate checks the stored commits and requires a current user approval recorded in the GUI.",
+    "Merge the saved Pull Request by prId and its expected version. WithMate rechecks the effective commits and requires GUI approval of those exact commits. Pass expectedTargetCommit to reject a change from the target you reviewed.",
   pr_ci_status:
     "Read the repository's host CI permission, the submitted version's CI definition, and its run history (newest first, 20 per page).",
   pr_ci_run:

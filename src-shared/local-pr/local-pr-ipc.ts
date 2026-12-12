@@ -29,6 +29,9 @@ export type LocalPrApprovalReview = {
   repositoryId: string;
   sourceBranch: string | null;
   targetBranch: string;
+  headCommit: string;
+  targetCommit: string;
+  targetAdvanced: boolean;
 };
 /** 確認ページには表示準備、読み取りと取り消しだけを公開する。 */
 export type LocalPrApprovalWindowApi = {

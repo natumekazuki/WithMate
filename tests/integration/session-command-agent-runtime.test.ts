@@ -597,6 +597,100 @@ test(
   },
 );
 
+/** 同じ宛先に届く二種類の通常入力を、再起動後も公開照会で区別する。 */
+test(
+  "a command completion and a Local PR review keep separate origins in the same queue",
+  { timeout: 30000 },
+  async (t) => {
+    const task = await setup(t);
+    const owner = await task.begin(task.target);
+    await task.start();
+    const executionId = randomUUID();
+    const accepted = sessionCommandSuccessSchemas.command_run.parse(
+      await owner.cli("command_run", {
+        requestId: executionId,
+        command: shellResult(0),
+        cwd: task.directory,
+      }),
+    ).result;
+    const queue = task.store().queue;
+    const notice = {
+      id: randomUUID(),
+      prId: randomUUID(),
+      title: "Review after target update",
+      version: 1,
+      targetBranch: "refs/heads/main",
+      targetCommit: null,
+      changes: ["approved" as const],
+    };
+    const review = await queue.enqueueLocalPrReview(
+      task.target,
+      task.target,
+      notice,
+      task.recipient,
+    );
+    const command = await until(async () => task.notified[0]);
+    const duplicate = await queue.enqueueLocalPrReview(
+      task.target,
+      task.target,
+      notice,
+      task.recipient,
+    );
+    assert.equal(duplicate.id, review.id);
+    assert.deepEqual(
+      (await queue.listReceipts(task.target)).receipts
+        .map(({ id }) => id)
+        .sort(),
+      [command.id, review.id].sort(),
+    );
+    for (const receipt of [command, review]) {
+      assert.equal(receipt.inputTurnId, null);
+      assert.equal(
+        projectQueuedTurnContext(receipt).availability,
+        "new-turn-required",
+      );
+      await assert.rejects(
+        queue.claimForInput(task.target, receipt.id, owner.turnId),
+        /must start a new Turn/,
+      );
+      await assert.rejects(
+        queue.updateQueued(task.target, receipt.id, {
+          userMessage: "Different payload",
+          attachments: [],
+        }),
+        /cannot be edited/,
+      );
+    }
+    await task.reopen();
+    for (const [receipt, expected] of [
+      [
+        command,
+        {
+          kind: "command",
+          command: {
+            ...accepted,
+            exitCode: 0,
+            source: { target: task.target, turnId: owner.turnId },
+          },
+        },
+      ],
+      [review, { kind: "local-pr-review", localPrReview: notice }],
+    ] as const) {
+      const input = { target: task.target, receiptId: receipt.id };
+      const mcp = await owner.mcp("get_execution", input);
+      const cli = await owner.cli("get_execution", input);
+      assert.deepEqual(cli, mcp);
+      assert.deepEqual(mcp.origin, {
+        ...expected,
+        operation: "send",
+        targetSessionId: task.target.sessionId,
+        targetIncarnationId: task.target.incarnationId,
+        targetSnapshot: task.recipient.targetSnapshot,
+      });
+    }
+  },
+);
+
 /** cmd /c の先頭行だけではなく、LF/CRLF の末行の結果で再開を判断する。 */
 test(
   "Windows multiline commands keep quoting, cwd and exit status",

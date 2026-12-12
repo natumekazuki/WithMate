@@ -9,16 +9,39 @@ import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type {
   LocalPrComment,
   LocalPrDetail,
+  LocalPrReview,
   LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { openAppDatabase } from "../storage/sqlite-connection.js";
+import type { LocalPrObservation } from "./local-pr-review.js";
+
+/** 照会不能は表示に使い、状態変化の比較には最後に確定できた観測を残す。 */
+export type LocalPrRecordedObservation = LocalPrObservation & {
+  version: number;
+  lastAvailable?: LocalPrObservation & { version: number };
+};
 
 /** 現在の Git ref に依存しない保存項目。 */
 export type LocalPrSummary = Omit<
   LocalPrDetail,
-  "versions" | "comments" | "approval" | "currentTargetCommit" | "repositoryId"
+  | "versions"
+  | "comments"
+  | "approval"
+  | "currentTargetCommit"
+  | "repositoryId"
+  | "review"
 >;
+
+/** 親の特定に使う保存済みのブランチと提出履歴。本文や会話は取得しない。 */
+export type LocalPrStackEntry = Pick<
+  LocalPrSummary,
+  "id" | "title" | "sourceBranch" | "targetBranch" | "state" | "mergedCommit"
+> &
+  Pick<LocalPrRecord, "revision" | "approval" | "observation"> & {
+    latest: LocalPrVersion;
+    submittedHeads: string[];
+  };
 
 /** SQLite の比較・交換に使う読み取りスナップショット。公開の呼び出し元には開示しない。 */
 export type LocalPrRecord = {
@@ -27,6 +50,7 @@ export type LocalPrRecord = {
   notifyOnCiCompletion: boolean;
   summary: LocalPrSummary;
   approval: LocalPrDetail["approval"];
+  observation?: LocalPrRecordedObservation;
   versions: LocalPrVersion[];
   comments: LocalPrComment[];
 };
@@ -36,6 +60,7 @@ export type LocalPrChange = {
   summary: LocalPrSummary;
   approval: LocalPrDetail["approval"];
   version?: LocalPrVersion;
+  previousTargetBranch?: string;
   comments?: LocalPrComment[];
   deleteDraft?: string;
   chatSource?: LocalPrChatSource;
@@ -55,7 +80,23 @@ export type LocalPrStore = {
     repositoryId: string | undefined,
     offset: number,
     limit: number,
-  ): Promise<Array<LocalPrSummary & { repositoryId: string }>>;
+  ): Promise<
+    Array<LocalPrSummary & { repositoryId: string; review?: LocalPrReview }>
+  >;
+  /** 同じ Git common dir に属する PR の親子判定に必要な情報をまとめて読む。 */
+  listLocalPrStack(repositoryId: string): Promise<LocalPrStackEntry[]>;
+  /** 表示順を変えず、明示 PR 操作で照合した状態だけを記録する。 */
+  saveLocalPrObservation(
+    repositoryId: string,
+    prId: string,
+    revision: number,
+    observation: NonNullable<LocalPrRecord["observation"]>,
+  ): Promise<boolean>;
+  /** 最後に Agent が提出した正確な Session を、GUI 再提出の担当解決に使う。 */
+  readLocalPrSubmitter(
+    repositoryId: string,
+    prId: string,
+  ): Promise<SessionTarget | null>;
   /** 同じリポジトリの PR を一貫した状態で読み、要求元に必要な場合だけ下書きを含める。 */
   readLocalPr(
     repositoryId: string | undefined,
@@ -203,23 +244,120 @@ export class LocalPrStorage {
     repositoryId: string | undefined,
     offset: number,
     limit: number,
-  ): Array<LocalPrSummary & { repositoryId: string }> {
+  ): Array<LocalPrSummary & { repositoryId: string; review?: LocalPrReview }> {
     assertRuntimeTurnAdmission();
     const rows = this.db
       .prepare(
         `
-        SELECT repository_id AS repositoryId, json_remove(summary_json, '$.notifyOnCiCompletion') AS value FROM local_prs_v7
+        SELECT repository_id AS repositoryId, json_remove(summary_json, '$.notifyOnCiCompletion', '$.observation') AS value,
+          CASE WHEN json_extract(summary_json, '$.state') = 'open'
+            AND json_extract(summary_json, '$.latestVersion') = json_extract(summary_json, '$.observation.version')
+            THEN summary_json -> '$.observation.review' END AS review
+        FROM local_prs_v7
         WHERE (? IS NULL OR repository_id=?)
         ORDER BY updated_at DESC, id, repository_id LIMIT ? OFFSET ?
     `,
       )
       .all(repositoryId ?? null, repositoryId ?? null, limit, offset) as Array<
-      JsonRow & { repositoryId: string }
+      JsonRow & { repositoryId: string; review: string | null }
     >;
     return rows.map((row) => ({
       ...(JSON.parse(row.value) as LocalPrSummary),
       repositoryId: row.repositoryId,
+      ...(row.review
+        ? { review: JSON.parse(row.review) as LocalPrReview }
+        : {}),
     }));
+  }
+
+  /** 既に再提出した親も、子を提出した時点のコミットから識別できる。 */
+  listLocalPrStack(repositoryId: string): LocalPrStackEntry[] {
+    assertRuntimeTurnAdmission();
+    const rows = this.db
+      .prepare(
+        `
+      SELECT p.id, p.revision, p.approval_json AS approval,
+        p.summary_json -> '$.observation' AS observation,
+        json_extract(p.summary_json, '$.title') AS title,
+        json_extract(p.summary_json, '$.sourceBranch') AS sourceBranch,
+        json_extract(p.summary_json, '$.targetBranch') AS targetBranch,
+        json_extract(p.summary_json, '$.state') AS state,
+        json_extract(p.summary_json, '$.mergedCommit') AS mergedCommit,
+        latest.version_json AS latest,
+        json_group_array(json_extract(v.version_json, '$.headCommit')) AS submittedHeads
+      FROM local_prs_v7 p
+      JOIN local_pr_versions_v7 latest ON latest.repository_id=p.repository_id
+        AND latest.pr_id=p.id AND latest.version=json_extract(p.summary_json, '$.latestVersion')
+      JOIN local_pr_versions_v7 v ON v.repository_id=p.repository_id AND v.pr_id=p.id
+      WHERE p.repository_id=?
+      GROUP BY p.id
+    `,
+      )
+      .all(repositoryId) as Array<
+      Omit<
+        LocalPrStackEntry,
+        "latest" | "submittedHeads" | "approval" | "observation"
+      > & {
+        latest: string;
+        submittedHeads: string;
+        approval: string | null;
+        observation: string | null;
+      }
+    >;
+    return rows.map(
+      ({ latest, submittedHeads, approval, observation, ...entry }) => ({
+        ...entry,
+        approval: approval
+          ? (JSON.parse(approval) as LocalPrRecord["approval"])
+          : null,
+        ...(observation
+          ? {
+              observation: JSON.parse(
+                observation,
+              ) as LocalPrRecord["observation"],
+            }
+          : {}),
+        latest: JSON.parse(latest) as LocalPrVersion,
+        submittedHeads: JSON.parse(submittedHeads) as string[],
+      }),
+    );
+  }
+
+  /** SQLite の既存 PR revision と照合し、並び順やレビュー版を変更しない。 */
+  saveLocalPrObservation(
+    repositoryId: string,
+    prId: string,
+    revision: number,
+    observation: NonNullable<LocalPrRecord["observation"]>,
+  ): boolean {
+    assertRuntimeTurnAdmission();
+    return !!this.db
+      .prepare(
+        `
+      UPDATE local_prs_v7
+      SET revision=revision+1, summary_json=json_set(summary_json, '$.observation', json(?))
+      WHERE repository_id=? AND id=? AND revision=?
+    `,
+      )
+      .run(JSON.stringify(observation), repositoryId, prId, revision).changes;
+  }
+
+  /** GUI の版から作成者へ飛ばず、最後の非 GUI 提出版に記録した個体を使う。 */
+  readLocalPrSubmitter(
+    repositoryId: string,
+    prId: string,
+  ): SessionTarget | null {
+    assertRuntimeTurnAdmission();
+    const row = this.db
+      .prepare(
+        `
+      SELECT version_json -> '$.submittedBy' AS value FROM local_pr_versions_v7
+      WHERE repository_id=? AND pr_id=? AND json_extract(version_json, '$.submittedBy.kind') <> 'user'
+      ORDER BY version DESC LIMIT 1
+    `,
+      )
+      .get(repositoryId, prId) as JsonRow | undefined;
+    return row ? (JSON.parse(row.value) as SessionTarget) : null;
   }
 
   /** 版とコメントを一貫したスナップショットから読み取る。Agent 向けでは SQL の段階で下書きを除外する。 */
@@ -241,9 +379,10 @@ export class LocalPrStorage {
       if (rows.length > 1) throw new Error("The saved PR ID is ambiguous.");
       const row = rows[0];
       if (!row) return null;
-      const { notifyOnCiCompletion, ...summary } = JSON.parse(
+      const { notifyOnCiCompletion, observation, ...summary } = JSON.parse(
         row.summary_json,
-      ) as LocalPrSummary & { notifyOnCiCompletion?: boolean };
+      ) as LocalPrSummary &
+        Pick<LocalPrRecord, "observation"> & { notifyOnCiCompletion?: boolean };
       const versions = this.db
         .prepare(
           `
@@ -263,14 +402,16 @@ export class LocalPrStorage {
         repositoryId: row.repositoryId,
         revision: row.revision,
         summary,
+        observation,
         notifyOnCiCompletion: notifyOnCiCompletion === true,
         approval:
           row.approval_json === null
             ? null
             : (JSON.parse(row.approval_json) as LocalPrDetail["approval"]),
-        versions: versions.map(
-          (version) => JSON.parse(version.value) as LocalPrVersion,
-        ),
+        versions: versions.map(({ value }) => ({
+          targetBranch: summary.targetBranch,
+          ...(JSON.parse(value) as LocalPrVersion),
+        })),
         comments: comments.map(
           (comment) => JSON.parse(comment.value) as LocalPrComment,
         ),
@@ -313,11 +454,17 @@ export class LocalPrStorage {
   ): boolean {
     return this.transaction(() => {
       const id = change.summary.id;
+      // json_patch では観測オブジェクト内の null も削除扱いになる。
       const update = this.db
         .prepare(
           `
         UPDATE local_prs_v7 SET revision=revision+1, updated_at=?,
-          summary_json=json_patch(?, json_object('notifyOnCiCompletion', summary_json -> '$.notifyOnCiCompletion')),
+          summary_json=json_set(?,
+            CASE WHEN json_type(summary_json, '$.notifyOnCiCompletion') IS NOT NULL
+              THEN '$.notifyOnCiCompletion' END, summary_json -> '$.notifyOnCiCompletion',
+            CASE WHEN json_type(summary_json, '$.observation') IS NOT NULL
+              THEN '$.observation' END, summary_json -> '$.observation'
+          ),
           approval_json=?
         WHERE repository_id=? AND id=? AND revision=?
       `,
@@ -332,6 +479,17 @@ export class LocalPrStorage {
         );
       // サービスが読み取った後に PR が変わっていれば、従属行は変更できない。
       if (!update.changes) return false;
+      if (change.previousTargetBranch) {
+        // v9 の版はまだ summary の対象名を参照している。初回変更時にその名前だけ固定する。
+        this.db
+          .prepare(
+            `
+          UPDATE local_pr_versions_v7 SET version_json=json_set(version_json, '$.targetBranch', ?)
+          WHERE repository_id=? AND pr_id=? AND json_type(version_json, '$.targetBranch') IS NULL
+        `,
+          )
+          .run(change.previousTargetBranch, repositoryId, id);
+      }
       // 表示用の状態と異なり、提出版は追加のみで更新しない。
       if (change.version) this.insertVersion(repositoryId, id, change.version);
       // 要求されたすべてのコメント行の公開・追加・編集を同じトランザクションで行う。

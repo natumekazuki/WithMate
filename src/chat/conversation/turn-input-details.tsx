@@ -12,6 +12,7 @@ import type { Message } from "../../../src-shared/session/session-state.js";
 import { SESSION_COMMAND_SPEAKER_NAME } from "../../../src-shared/session/conversation-page.js";
 import {
   isManagedSubagentDelivery,
+  localPrNotificationName,
   projectRetryInputAuthor,
   type SessionTurnQueueCapturedInput,
   type SessionTurnQueueReceipt,
@@ -876,13 +877,14 @@ function TurnInputDetailsContent({
                 {execution.retrySource.origin.kind === "session"
                   ? (execution.retrySource.origin.actorSnapshot?.character
                       .name ?? "Unknown Session")
-                  : execution.retrySource.origin.kind === "local-pr-ci"
-                    ? "WithMate CI"
-                    : execution.retrySource.origin.kind === "schedule"
+                  : (localPrNotificationName(
+                      execution.retrySource.origin.kind,
+                    ) ??
+                    (execution.retrySource.origin.kind === "schedule"
                       ? "WithMate Schedule"
                       : execution.retrySource.origin.kind === "command"
                         ? SESSION_COMMAND_SPEAKER_NAME
-                        : "You"}
+                        : "You"))}
               </InputDetailRow>
             ) : null}
             {origin?.operation === "send" && origin.kind === "session" ? (

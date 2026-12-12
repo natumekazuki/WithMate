@@ -84,6 +84,9 @@ type AsyncStore<T extends object> = {
 const STORE_METHODS = {
   localPr: [
     "listLocalPrs",
+    "listLocalPrStack",
+    "saveLocalPrObservation",
+    "readLocalPrSubmitter",
     "readLocalPr",
     "createLocalPr",
     "saveLocalPr",
@@ -195,6 +198,8 @@ const STORE_METHODS = {
     "listManagedReturnCallers",
     "enqueueManagedReturns",
     "enqueueLocalPrCiCompletion",
+    "listLocalPrReviewRecipients",
+    "enqueueLocalPrReview",
     "enqueue",
     "admit",
     "verifySourceDisplayPosition",
@@ -318,6 +323,7 @@ const MUTATIONS = new Set([
   "recordObservation",
   "createLocalPr",
   "saveLocalPr",
+  "saveLocalPrObservation",
   "reorderQueued",
   "updateQueued",
   "claimNext",
@@ -409,6 +415,7 @@ const MUTATIONS = new Set([
   "updatePromptTemplate",
   "deletePromptTemplate",
   "enqueue",
+  "enqueueLocalPrReview",
   "admit",
   "verifySourceDisplayPosition",
 ]);

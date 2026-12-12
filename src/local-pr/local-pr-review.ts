@@ -1,4 +1,7 @@
-import type { LocalPrComment } from "../../src-shared/local-pr/local-pr-contract.js";
+import type {
+  LocalPrComment,
+  LocalPrReview,
+} from "../../src-shared/local-pr/local-pr-contract.js";
 import {
   parseUnifiedDiff,
   type UnifiedDiffDisplayRow,
@@ -7,6 +10,28 @@ import {
 /** ローカル参照を短いブランチ名として表示する。 */
 export function branchName(ref: string | null): string {
   return ref?.replace(/^refs\/heads\//, "") ?? "Detached Head";
+}
+
+const reviewLabels: Record<LocalPrReview["state"], string> = {
+  reviewable: "Ready for Review",
+  "target-advanced": "Target Updated",
+  "source-changed": "Resubmit Required",
+  "source-missing": "Source Missing",
+  "target-missing": "Target Missing",
+  "history-changed": "Check History",
+  "review-required": "Review Required",
+  "merge-conflict": "Merge Conflict",
+  "prediction-unavailable": "Prediction Unavailable",
+  "already-included": "Already Included",
+  "parent-pending": "Waiting for Parent",
+  "parent-merged": "Parent Merged",
+  "parent-ambiguous": "Check Parent",
+  unavailable: "Git Unavailable",
+};
+
+/** Home と PR Window は、Service が返した実効状態に同じ表示名を使う。 */
+export function localPrReviewLabel(review: LocalPrReview): string {
+  return review.approved ? "Approved" : reviewLabels[review.state];
 }
 
 /** リポジトリ識別子から名前と親パスを取り出す。 */

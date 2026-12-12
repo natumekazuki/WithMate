@@ -141,6 +141,7 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
     );
     if (
       operation === "pr_list" ||
+      operation === "review_prs" ||
       operation === "pr_branches" ||
       operation === "pr_get" ||
       operation === "pr_diff"
@@ -158,6 +159,7 @@ export class LocalPrApplication<Repository extends { repositoryId: string }> {
   ): Promise<LocalPrResult<"open_participant_session">> {
     const pr = await this.deps.core(null, actor, "gui", "pr_get", {
       prId: input.prId,
+      reviewMode: "history",
     });
     if (!pr.ok) return pr;
     const comment = pr.data.comments.find(

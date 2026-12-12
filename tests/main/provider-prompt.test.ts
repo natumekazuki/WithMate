@@ -13,6 +13,10 @@ import { CodexAdapter } from "../../src-electron/providers/codex/codex-adapter.j
 import { CopilotAdapter } from "../../src-electron/providers/copilot/copilot-adapter.js";
 import { ClaudeAdapter } from "../../src-electron/providers/claude/claude-adapter.js";
 import { OpenCodeAdapter } from "../../src-electron/providers/opencode/opencode-adapter.js";
+import {
+  formatLocalPrReviewNotice,
+  type LocalPrReviewNotice,
+} from "../../src-shared/local-pr/local-pr-review-notice.js";
 
 /** 人格スナップショットと通常の実行Roleを持つ、新規Sessionの共通プロンプト素材を組み立てる。 */
 function input(): RunSessionTurnInput {
@@ -210,6 +214,83 @@ it("予約発火の手動再送はGUI操作と予約本文・元登録主体を�
   assert.match(edited, /Starting input edited by: GUI user/);
   assert.match(edited, /# User Input\n\nGUI編集本文$/);
   assert.doesNotMatch(edited, /# Retried Scheduled Input/);
+});
+
+/** 通知の本文をユーザー指示と見なさず、未編集再送でも保存された起点を伝える。 */
+it("Local PRのレビュー通知とCI完了はProviderに別の起点として渡す", () => {
+  const notice: LocalPrReviewNotice = {
+    id: "163ff7b9-f5f4-468b-b0f6-273c957cb156",
+    prId: "d8229e52-427d-4fe7-8760-52137002c682",
+    title: "Review fixture",
+    version: 2,
+    targetBranch: "refs/heads/main",
+    targetCommit: "a".repeat(40),
+    changes: ["approved"],
+  };
+  const ciResult = {
+    prId: notice.prId,
+    version: notice.version,
+    runId: "b3c3b207-55a2-4ff5-a06e-e91711ad7cf0",
+    state: "succeeded",
+  };
+  const send = {
+    operation: "send" as const,
+    targetSessionId: "recipient",
+    targetIncarnationId: "recipient-inc",
+  };
+  for (const { origin, sender, heading, body } of [
+    {
+      origin: { kind: "local-pr-review", localPrReview: notice, ...send },
+      sender: "WithMate Local PR",
+      heading: "Local PR Review Notification",
+      body: formatLocalPrReviewNotice(notice),
+    },
+    {
+      origin: { kind: "local-pr-ci", ...send },
+      sender: "WithMate CI",
+      heading: "Local PR CI Result",
+      body: `WithMate CI: ${JSON.stringify(ciResult)}`,
+    },
+  ] as const) {
+    const initial = composeProviderInput(body, {
+      origin,
+      originalChanged: false,
+    });
+    assert.ok(initial.includes(`\nSender: ${sender}\n`), initial);
+    assert.ok(initial.endsWith(`\n# ${heading}\n\n${body}`), initial);
+    const retryProvenance = {
+      origin: { kind: "gui", ...send },
+      originalChanged: false,
+      retrySource: {
+        receiptId: "source-receipt",
+        turnId: "42",
+        changedSinceAcceptance: false,
+        origin,
+      },
+    } as const;
+    const retry = composeProviderInput(body, retryProvenance);
+    assert.match(retry, /^# Input Provenance\n\nSender: GUI user \(/);
+    assert.match(retry, /\nRetry requested by: GUI user \(/);
+    assert.ok(retry.includes(`\nOriginal sender: ${sender}\n`), retry);
+    assert.ok(retry.endsWith(`\n# Retried ${heading}\n\n${body}`), retry);
+    if (origin.kind === "local-pr-review") {
+      assert.ok(
+        initial.includes(`\nLocal PR review: ${JSON.stringify(notice)}\n`),
+      );
+      assert.ok(
+        retry.includes(
+          `\nOriginal Local PR review: ${JSON.stringify(notice)}\n`,
+        ),
+      );
+    }
+    const edited = composeProviderInput(`GUI編集\n${body}`, {
+      ...retryProvenance,
+      originalChanged: true,
+    });
+    assert.ok(edited.includes(`\nOriginal sender: ${sender}\n`), edited);
+    assert.match(edited, /\nStarting input edited by: GUI user \(/);
+    assert.ok(edited.endsWith(`\n# User Input\n\nGUI編集\n${body}`), edited);
+  }
 });
 
 // @test-value v2
