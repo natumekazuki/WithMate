@@ -177,47 +177,13 @@ describe("provider-binary-paths", () => {
   // impact = "SDKに対応する実行物を起動・配布できなくなる"
   // distinction = "package配置とruntime文字列pathの対応は型検査で確認できず、外部processなしで検査する"
   // @end-test-value
-  /** CodexとCopilot固有の配置を区別し、未対応のアーキテクチャには定義を返さない。 */
-  it("provider ごとの native package spec を返す", () => {
-    assert.deepEqual(resolveProviderBinarySpec("codex", "win32", "x64"), {
-      packageSpecifier: "@openai/codex-win32-x64",
-      binaryRelativePath: [
-        "vendor",
-        "x86_64-pc-windows-msvc",
-        "bin",
-        "codex.exe",
-      ],
-    });
+  /** Copilot固有の配置を解決し、未対応のアーキテクチャには定義を返さない。 */
+  it("Copilot の native package spec を返す", () => {
     assert.deepEqual(resolveProviderBinarySpec("copilot", "darwin", "arm64"), {
       packageSpecifier: "@github/copilot-sdk-darwin-arm64",
       binaryRelativePath: ["prebuilds", "darwin-arm64", "copilot-runtime"],
     });
-    assert.equal(resolveProviderBinarySpec("codex", "win32", "ia32"), null);
-  });
-
-  /** 配布版でCodexの実行物をASAR外のリソースディレクトリから解決する。 */
-  it("packaged runtime では resources/provider-binaries 配下を優先する", () => {
-    const resourcesPath = "C:\\Program Files\\WithMate\\resources";
-    const expected = path.join(
-      resourcesPath,
-      "provider-binaries",
-      "@openai",
-      "codex-win32-x64",
-      "vendor",
-      "x86_64-pc-windows-msvc",
-      "bin",
-      "codex.exe",
-    );
-
-    const resolved = resolvePackagedProviderBinaryPath(
-      "codex",
-      resourcesPath,
-      (candidate) => candidate === expected,
-      "win32",
-      "x64",
-    );
-
-    assert.equal(resolved, expected);
+    assert.equal(resolveProviderBinarySpec("copilot", "win32", "ia32"), null);
   });
 
   // @test-value v2
@@ -313,7 +279,7 @@ describe("provider-binary-paths", () => {
 
   // @test-value v2
   // kind = "contract"
-  // claim = "stage対象にCodexとCopilot SDKの公式native packageを含める"
+  // claim = "stage対象に同梱するprovider native packageだけを含める"
   // oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
   // fault = "実行時解決対象packageをstage一覧から除外する"
   // observable = "listSupportedProviderBinaryPackageSpecifiersの包含"
@@ -323,11 +289,15 @@ describe("provider-binary-paths", () => {
   // impact = "SDKに対応する実行物を起動・配布できなくなる"
   // distinction = "package配置とruntime文字列pathの対応は型検査で確認できず、外部processなしで検査する"
   // @end-test-value
-  /** 実行時に解決する公式CodexとCopilotのパッケージが配布準備から漏れないことを確認する。 */
-  it("stage 対象 package の一覧に provider native package を含む", () => {
+  /** 端末版を使うCodexを stage に戻さず、同梱対象を維持する。 */
+  it("stage 対象には同梱する provider のみを含む", () => {
     const specifiers = listSupportedProviderBinaryPackageSpecifiers();
 
-    assert.equal(specifiers.includes("@openai/codex-win32-x64"), true);
-    assert.equal(specifiers.includes("@github/copilot-sdk-win32-x64"), true);
+    assert.ok(
+      !specifiers.some((specifier) => specifier.startsWith("@openai/codex")),
+    );
+    assert.ok(specifiers.includes("@github/copilot-sdk-win32-x64"));
+    assert.ok(specifiers.includes("@anthropic-ai/claude-agent-sdk-win32-x64"));
+    assert.ok(specifiers.includes("@opencode/cli-windows-x64-baseline"));
   });
 });

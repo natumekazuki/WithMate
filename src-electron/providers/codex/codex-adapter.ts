@@ -1,11 +1,12 @@
 import path from "node:path";
-import { createRequire } from "node:module";
 import {
   CODEX_APP_SERVER_ARGUMENTS,
   CodexAppServerRpcError,
   CodexAppServerTransport,
+  type CodexAppServerTransportOptions,
   type CodexProtocolEvent,
 } from "./app-server-transport.js";
+import { resolveCodexExecutable } from "./codex-executable.js";
 import {
   buildCodexAsyncQuestionRequest,
   CodexTurnInteractions,
@@ -74,10 +75,6 @@ import {
   type RunSessionTurnProgressHandler,
   type RunSessionTurnResult,
 } from "../provider-runtime.js";
-import {
-  resolveDevelopmentProviderBinaryPath,
-  resolvePackagedProviderBinaryPath,
-} from "../provider-binary-paths.js";
 import {
   boundProviderRawItem,
   type BoundedProviderRawItem,
@@ -190,10 +187,9 @@ async function codexManagedMcpConfig(
 export type CodexAdapterOptions = {
   appVersion?: string;
   createTransport?: (
-    options: ConstructorParameters<typeof CodexAppServerTransport>[0],
+    options: Omit<CodexAppServerTransportOptions, "executable">,
   ) => CodexTransport;
 };
-const require = createRequire(import.meta.url);
 /** API キーでの認証失敗を、Turn 本体や接続の失敗と区別する。 */
 class CodexAuthenticationError extends Error {}
 
@@ -507,7 +503,7 @@ export class CodexAdapter implements ProviderTurnAdapter {
       : AbortSignal.timeout(30_000);
     signal.throwIfAborted();
     this.assertCleanupComplete(input.workspacePath);
-    const { transport, apiKey } = this.createTransport(
+    const { transport, apiKey } = await this.createTransport(
       "codex",
       input.appSettings,
       input.workspacePath,
@@ -583,7 +579,7 @@ export class CodexAdapter implements ProviderTurnAdapter {
       ? AbortSignal.any([input.signal, AbortSignal.timeout(30_000)])
       : AbortSignal.timeout(30_000);
     signal.throwIfAborted();
-    const { transport } = this.createTransport(
+    const { transport } = await this.createTransport(
       input.providerId,
       input.appSettings,
       workspace,
@@ -659,20 +655,14 @@ export class CodexAdapter implements ProviderTurnAdapter {
       );
     }
   }
-  /** 同梱または開発依存からバイナリを解決し、今回の接続に必要な認証・MCP・対話機能を設定する。 */
-  private createTransport(
+  /** 端末版の実行ファイルと、今回の接続に必要な認証・MCP・対話機能を設定する。 */
+  private async createTransport(
     providerId: string,
     appSettings: AppSettings,
     workspacePath: string,
     binding?: ProviderAgentRuntimeBindingProjection | null,
     interactive = false,
-  ): { transport: CodexTransport; apiKey: string } {
-    const executable =
-      resolvePackagedProviderBinaryPath("codex") ??
-      resolveDevelopmentProviderBinaryPath("codex", (specifier) =>
-        require.resolve(specifier),
-      );
-    if (!executable) throw new Error("Codex App Server binary was not found");
+  ): Promise<{ transport: CodexTransport; apiKey: string }> {
     const env = mergeDefinedProviderEnv(
       process.env,
       buildProviderAgentRuntimeBindingEnv(binding, providerId),
@@ -680,7 +670,6 @@ export class CodexAdapter implements ProviderTurnAdapter {
     const apiKey = resolveCodexApiKey(providerId, appSettings);
     if (apiKey) env.CODEX_API_KEY = apiKey;
     const options = {
-      executable,
       cwd: workspacePath,
       env,
       arguments: [
@@ -701,7 +690,10 @@ export class CodexAdapter implements ProviderTurnAdapter {
     return {
       transport:
         this.options.createTransport?.(options) ??
-        new CodexAppServerTransport(options),
+        new CodexAppServerTransport({
+          ...options,
+          executable: await resolveCodexExecutable(env),
+        }),
       apiKey,
     };
   }
@@ -1453,7 +1445,7 @@ export class CodexAdapter implements ProviderTurnAdapter {
       resolveRunWorkspacePath(input),
     );
     try {
-      const { transport, apiKey } = this.createTransport(
+      const { transport, apiKey } = await this.createTransport(
         input.providerCatalog.id,
         input.appSettings,
         options.workingDirectory,

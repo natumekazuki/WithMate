@@ -2,92 +2,13 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 
 /** 配布先や開発環境でネイティブ実行ファイルの配置を解決できるプロバイダー。 */
-export type SupportedProviderBinary =
-  "codex" | "copilot" | "claude" | "opencode";
+export type SupportedProviderBinary = "copilot" | "claude" | "opencode";
 
 /** プラットフォーム別 npm パッケージ名と、そのルートから実行ファイルまでのパス要素。 */
 type ProviderBinarySpec = {
   packageSpecifier: string;
   binaryRelativePath: string[];
 };
-
-/** Windows・macOS・Linux の x64／arm64 用 Codex バイナリを選び、その他の組み合わせは対象外とする。 */
-function resolveCodexSpec(
-  platform: NodeJS.Platform = process.platform,
-  arch: string = process.arch,
-): ProviderBinarySpec | null {
-  switch (platform) {
-    case "win32":
-      if (arch === "x64") {
-        return {
-          packageSpecifier: "@openai/codex-win32-x64",
-          binaryRelativePath: [
-            "vendor",
-            "x86_64-pc-windows-msvc",
-            "bin",
-            "codex.exe",
-          ],
-        };
-      }
-      if (arch === "arm64") {
-        return {
-          packageSpecifier: "@openai/codex-win32-arm64",
-          binaryRelativePath: [
-            "vendor",
-            "aarch64-pc-windows-msvc",
-            "bin",
-            "codex.exe",
-          ],
-        };
-      }
-      return null;
-    case "darwin":
-      if (arch === "x64") {
-        return {
-          packageSpecifier: "@openai/codex-darwin-x64",
-          binaryRelativePath: ["vendor", "x86_64-apple-darwin", "bin", "codex"],
-        };
-      }
-      if (arch === "arm64") {
-        return {
-          packageSpecifier: "@openai/codex-darwin-arm64",
-          binaryRelativePath: [
-            "vendor",
-            "aarch64-apple-darwin",
-            "bin",
-            "codex",
-          ],
-        };
-      }
-      return null;
-    case "linux":
-      if (arch === "x64") {
-        return {
-          packageSpecifier: "@openai/codex-linux-x64",
-          binaryRelativePath: [
-            "vendor",
-            "x86_64-unknown-linux-musl",
-            "bin",
-            "codex",
-          ],
-        };
-      }
-      if (arch === "arm64") {
-        return {
-          packageSpecifier: "@openai/codex-linux-arm64",
-          binaryRelativePath: [
-            "vendor",
-            "aarch64-unknown-linux-musl",
-            "bin",
-            "codex",
-          ],
-        };
-      }
-      return null;
-    default:
-      return null;
-  }
-}
 
 /** OS と CPU に対応した Copilot SDK のパッケージと prebuilds 配下の実行ファイルを指定する。 */
 function resolveCopilotSpec(
@@ -186,8 +107,6 @@ export function resolveProviderBinarySpec(
           platform === "win32" ? "opencode.exe" : "opencode",
         ],
       };
-    case "codex":
-      return resolveCodexSpec(platform, arch);
     case "copilot":
       return resolveCopilotSpec(platform, arch);
     case "claude":
@@ -208,7 +127,6 @@ export function resolveProviderBinarySpec(
 export function listSupportedProviderBinaryPackageSpecifiers(): string[] {
   const specs = new Set<string>();
   const providers: SupportedProviderBinary[] = [
-    "codex",
     "copilot",
     "claude",
     "opencode",

@@ -31,6 +31,7 @@ WithMateのrepository内リリースノートです。各リリースで利用�
 
 | Version            | Release Notes                                              |
 | ------------------ | ---------------------------------------------------------- |
+| v9.0.0-preview.1   | [WithMate v9.0.0-preview.1](v9.0.0-preview.1.md)           |
 | v9.0.0-preview.0   | [WithMate v9.0.0-preview.0](v9.0.0-preview.0.md)           |
 | v8.0.0             | [WithMate v8.0.0](v8.0.0.md)                               |
 | v8.0.0-preview.3   | [WithMate v8.0.0-preview.3](v8.0.0-preview.3.md)           |
