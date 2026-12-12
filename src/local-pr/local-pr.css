@@ -626,6 +626,7 @@
 }
 
 .local-pr-description {
+  overflow-x: auto;
   overflow-wrap: anywhere;
 }
 .local-pr-app .local-pr-description .message-image-trigger {
@@ -640,10 +641,6 @@
   height: auto;
   max-width: 100%;
   max-height: min(50dvh, 32rem);
-}
-.local-pr-description :is(pre, table) {
-  max-width: 100%;
-  overflow: auto;
 }
 .local-pr-description-editor > :is(textarea, div[aria-label]) {
   min-height: 10rem;
@@ -847,9 +844,6 @@
   padding: 9px 12px;
   min-width: 0;
 }
-.local-pr-comment-head + p {
-  margin-top: 5px;
-}
 .local-pr-replies {
   margin-inline: 12px;
   border-inline-start: 2px solid var(--line);
@@ -878,6 +872,10 @@
   font-family: "Cascadia Code", "Consolas", monospace;
   font-size: 0.8rem;
   overflow-wrap: anywhere;
+}
+.local-pr-app button.local-pr-anchor-label {
+  padding: 2px 6px;
+  color: var(--ink);
 }
 
 .local-pr-warning {
@@ -944,6 +942,9 @@
   grid-column: 1 / -1;
   padding: 6px var(--local-pr-inset);
 }
+.local-pr-reader-toolbar [aria-pressed="false"] > span {
+  visibility: hidden;
+}
 
 .local-pr-revision-range {
   margin-inline-start: auto;
@@ -972,11 +973,6 @@
 .local-pr-reader-content > h3 {
   margin-bottom: 8px;
 }
-.local-pr-code {
-  font-family: "Cascadia Code", "Consolas", monospace;
-  line-height: 19px;
-}
-
 .local-pr-code-body {
   position: relative;
   overflow: clip;
@@ -990,6 +986,28 @@
 .local-pr-code-row {
   display: grid;
   grid-template-columns: 3rem 3rem minmax(0, 1fr);
+  font-family: "Cascadia Code", "Consolas", monospace;
+  line-height: 19px;
+}
+
+.local-pr-diff-threads {
+  display: flow-root;
+  padding: 0 8px 6px;
+}
+.local-pr-diff-threads .local-pr-thread {
+  margin-top: 6px;
+  background: var(--surface-deep);
+}
+.local-pr-diff-threads.local-pr-split-row {
+  display: grid;
+  gap: 8px;
+  padding-inline: 4px;
+}
+.local-pr-split-row > .local-pr-diff-before {
+  grid-column: 1;
+}
+.local-pr-split-row > .local-pr-diff-after {
+  grid-column: 2;
 }
 
 .local-pr-app .local-pr-line-number {
