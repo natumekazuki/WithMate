@@ -31,6 +31,11 @@ import {
   formatLocalPrReviewNotice,
   type LocalPrReviewNotice,
 } from "../../src-shared/local-pr/local-pr-review-notice.js";
+import { isDeepStrictEqual } from "node:util";
+import type { SessionCommandCompletion } from "../../src-shared/session/session-command.js";
+import type { SessionCommandRecipient } from "./session-command-storage.js";
+import { assertNormalSessionTarget } from "./normal-session-target-storage.js";
+import { SessionCommandRejectedError } from "./session-command-errors.js";
 import { MANAGED_SUBAGENT_RESULT_PREFIX } from "../../src-shared/session/managed-subagent-delivery.js";
 import type { ProviderOutput } from "../../src-shared/session/provider-output.js";
 import type {
@@ -442,6 +447,76 @@ export class SessionTurnQueueStorageV6 {
     ).receipt;
   }
 
+  /** 完了結果を同じ Session 個体の通常 Turn として保存する。本文は結果への参照だけを含む。 */
+  enqueueCommandCompletion(
+    target: SessionTarget,
+    completion: SessionCommandCompletion,
+    recipient: SessionCommandRecipient,
+    requestId: string,
+  ): SessionTurnQueueReceipt {
+    assertNormalSessionTarget(
+      this.db,
+      target,
+      (message) => new SessionCommandRejectedError(message),
+    );
+    if (
+      completion.source &&
+      !isDeepStrictEqual(completion.source.target, target)
+    )
+      throw new SessionCommandRejectedError(
+        "The command origin does not match its recipient.",
+      );
+    // ローカルパスにバッククォートがあっても Markdown のコード範囲を壊さない。
+    const delimiter = "`".repeat(
+      1 +
+        Math.max(
+          0,
+          ...Array.from(
+            completion.resultPath.matchAll(/`+/gu),
+            (match) => match[0].length,
+          ),
+        ),
+    );
+    return this.admitInput(
+      target,
+      {
+        provider: recipient.provider,
+        workspacePath: recipient.workspacePath,
+        attachments: [],
+        request: {
+          clientRequestId: requestId,
+          submitSource: "composer",
+          executionOptions: recipient.executionOptions,
+          userMessage: [
+            "### Command Result",
+            "",
+            `- **Execution ID:** ${completion.executionId}`,
+            `- **Exit code:** ${completion.exitCode}`,
+            `- **Result:** ${delimiter} ${completion.resultPath} ${delimiter}`,
+            ...(completion.source
+              ? [
+                  `- **Requested in WithMate Turn:** ${completion.source.turnId}`,
+                ]
+              : []),
+            "",
+            "The command finished and matched the resume condition. Read the result and, if needed, review the originating Turn and surrounding conversation.",
+          ].join("\n"),
+        },
+        origin: {
+          kind: "command",
+          operation: "send",
+          targetSessionId: target.sessionId,
+          targetIncarnationId: target.incarnationId,
+          targetSnapshot: recipient.targetSnapshot,
+          command: completion,
+        },
+      },
+      undefined,
+      false,
+      target,
+    ).receipt;
+  }
+
   /** アプリ再開時には、確定した子Turnにまだ受付が作られていない呼出元を拾う。 */
   listManagedReturnCallers(): SessionTarget[] {
     const rows = this.db
@@ -645,7 +720,7 @@ export class SessionTurnQueueStorageV6 {
     captured: SessionTurnQueueCapturedInput,
     claim?: { unreleasedSourceTurnIds: readonly string[] },
     userCoordinationAnswer = false,
-    notificationTarget?: SessionTarget,
+    completionTarget?: SessionTarget,
     scheduled = false,
   ): SessionTurnQueueAdmission {
     const requestId = normalizeSessionTurnClientRequestId(
@@ -671,30 +746,38 @@ export class SessionTurnQueueStorageV6 {
         )
         .get(owner.sessionId, owner.incarnationId) as
         { parent_session_id: string } | undefined;
-      if (notificationTarget) {
+      if (completionTarget) {
         if (
-          notificationTarget.kind === "main"
+          completionTarget.kind === "main"
             ? !!target
-            : target?.parent_session_id !== notificationTarget.mainSessionId ||
+            : target?.parent_session_id !== completionTarget.mainSessionId ||
               !this.db
                 .prepare(
                   "SELECT 1 FROM sessions_v6 WHERE id = ? AND incarnation_id = ?",
                 )
                 .get(
-                  notificationTarget.mainSessionId,
-                  notificationTarget.mainIncarnationId,
+                  completionTarget.mainSessionId,
+                  completionTarget.mainIncarnationId,
                 )
         )
-          throw new Error(
-            acceptance.origin?.kind === "local-pr-ci"
-              ? "The recorded CI recipient no longer matches the queue owner."
-              : "The recorded Local PR recipient no longer matches the queue owner.",
-          );
-      } else if (localPrNotificationName(acceptance.origin?.kind)) {
+          throw acceptance.origin?.kind === "command"
+            ? new SessionCommandRejectedError(
+                "The recorded command recipient no longer matches the queue owner.",
+              )
+            : new Error(
+                acceptance.origin?.kind === "local-pr-ci"
+                  ? "The recorded CI recipient no longer matches the queue owner."
+                  : "The recorded Local PR recipient no longer matches the queue owner.",
+              );
+      } else if (acceptance.origin?.kind === "local-pr-ci") {
+        throw new Error("CI results require the internal completion path.");
+      } else if (acceptance.origin?.kind === "local-pr-review") {
         throw new Error(
-          acceptance.origin?.kind === "local-pr-ci"
-            ? "CI results require the internal completion path."
-            : "Local PR notifications require the internal delivery path.",
+          "Local PR notifications require the internal delivery path.",
+        );
+      } else if (acceptance.origin?.kind === "command") {
+        throw new Error(
+          "Command results require the internal completion path.",
         );
       }
       if (acceptance.origin?.kind === "schedule" && !scheduled)
@@ -705,7 +788,7 @@ export class SessionTurnQueueStorageV6 {
       );
       const managedCaller =
         target && readManagedSubagentCaller(this.db, owner.sessionId);
-      if (managedCaller && !userCoordinationAnswer && !notificationTarget) {
+      if (managedCaller && !userCoordinationAnswer && !completionTarget) {
         const { origin, retrySource } = acceptance;
         const prior =
           origin?.kind === "gui" && retrySource?.origin.kind === "local-pr-ci"
@@ -745,9 +828,13 @@ export class SessionTurnQueueStorageV6 {
         QueueRow | undefined;
       if (existing) {
         if (existing.accepted_json === null)
-          throw new Error(
-            "The original queue acceptance input is unavailable; query its receipt instead.",
-          );
+          throw acceptance.origin?.kind === "command"
+            ? new SessionCommandRejectedError(
+                "The completion ID conflicts with a receipt whose original input is unavailable.",
+              )
+            : new Error(
+                "The original queue acceptance input is unavailable; query its receipt instead.",
+              );
         let original = existing.accepted_json;
         // 再試行で使うフレームは呼び出し元から受け取らず、ここで導出する。
         // 同一の再送かを判定するときは、その導出フィールドを除いた元の入力と比較する。
@@ -764,9 +851,13 @@ export class SessionTurnQueueStorageV6 {
           }
         }
         if (original !== capturedJson(acceptance))
-          throw new Error(
-            "Queue request ID was reused with a different payload.",
-          );
+          throw acceptance.origin?.kind === "command"
+            ? new SessionCommandRejectedError(
+                "The completion ID conflicts with an existing queue receipt.",
+              )
+            : new Error(
+                "Queue request ID was reused with a different payload.",
+              );
         return { receipt: this.toReceipt(existing), claimed: null };
       }
       const id = randomUUID();
@@ -780,7 +871,7 @@ export class SessionTurnQueueStorageV6 {
       if (
         auxiliary &&
         !managedCaller &&
-        !notificationTarget &&
+        !completionTarget &&
         !scheduled &&
         !isManagedSubagentDelivery(acceptance.origin)
       ) {
@@ -1429,6 +1520,8 @@ export class SessionTurnQueueStorageV6 {
         throw new Error("Local PR notifications must start a new Turn.");
       if (receipt.captured.origin?.kind === "schedule")
         throw new Error("Scheduled input must start a new Turn.");
+      if (receipt.captured.origin?.kind === "command")
+        throw new Error("Command results must start a new Turn.");
       if (
         receipt.state !== "queued" ||
         (collectionTurnId && receipt.captured.retrySource)
@@ -1625,6 +1718,8 @@ export class SessionTurnQueueStorageV6 {
         receipt.captured.retrySource?.origin.kind === "local-pr-review"
       )
         throw new Error("Local PR notifications cannot be edited.");
+      if (receipt.captured.origin?.kind === "command")
+        throw new Error("Command results cannot be edited.");
       const captured = {
         ...receipt.captured,
         request: {

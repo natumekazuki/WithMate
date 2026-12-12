@@ -22,6 +22,7 @@ import {
 import { capturePersistentStoreOwner } from "../storage/persistent-store-owner-guard.js";
 import { isSessionOperatingPolicyOperation } from "../../src-shared/session/session-operating-policy.js";
 import { isSessionScheduleAgentOperation } from "../../src-shared/session/session-schedule-agent-operations.js";
+import { isSessionCommandOperation } from "../../src-shared/session/session-command.js";
 import { isLocalPrAgentOperation } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import {
   executeLocalPrAgentOperation,
@@ -125,6 +126,7 @@ export class SessionManagementRuntimeService {
       );
     const binding = resolved.binding;
     const isSchedule = isSessionScheduleAgentOperation(operation);
+    const isCommand = isSessionCommandOperation(operation);
     const actor = sessionTargetSchema.safeParse(
       binding.authoritySnapshot.sessionIdentity,
     );
@@ -145,11 +147,16 @@ export class SessionManagementRuntimeService {
         "SESSION_BINDING_INVALID",
         "The captured provider Turn is inactive.",
       );
-    if (isSchedule && binding.authoritySnapshot.sessionKind !== "default")
+    if (
+      (isSchedule || isCommand) &&
+      binding.authoritySnapshot.sessionKind !== "default"
+    )
       return failure(
         403,
         "SESSION_FORBIDDEN",
-        "Schedules require a normal Main or Auxiliary Session.",
+        isCommand
+          ? "Commands require a normal Main or Auxiliary Session."
+          : "Schedules require a normal Main or Auxiliary Session.",
       );
     /** 最初と同じバインディング世代・Turn ハンドルが有効かを確認し、異なれば操作の続行を拒否する。 */
     const assertCurrent = () => {
@@ -173,6 +180,7 @@ export class SessionManagementRuntimeService {
     };
     const requiresBoundAdmission =
       isSchedule ||
+      isCommand ||
       operation === "get_instructions" ||
       operation === "set_instructions" ||
       operation === "get_turn_context" ||

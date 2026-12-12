@@ -120,6 +120,7 @@ function SessionTurnQueueControls({
     !receipt.captured.coordination &&
     !localPrNotificationName(receipt.captured.origin?.kind) &&
     receipt.captured.retrySource?.origin.kind !== "local-pr-review" &&
+    receipt.captured.origin?.kind !== "command" &&
     !isManagedSubagentDelivery(receipt.captured.origin);
   const statusRef = useRef<HTMLDivElement>(null);
   const moveFocus = useRef<HTMLButtonElement | null>(null);
@@ -312,7 +313,7 @@ export function SessionTurnQueueRow(
         className={`message-row ${role}`}
         data-message-source="turn-queue"
       >
-        {isSessionOrigin ? (
+        {isSessionOrigin || origin?.kind === "command" ? (
           <TurnInputOriginAvatar read={read} origin={origin} />
         ) : null}
         <div

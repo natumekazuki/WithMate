@@ -50,6 +50,7 @@ export function projectQueuedTurnContext(
       retrySource ||
       origin?.subagentResults ||
       localPrNotificationName(origin?.kind) ||
+      origin?.kind === "command" ||
       origin?.kind === "schedule"
         ? "new-turn-required"
         : sourcePending

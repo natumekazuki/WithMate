@@ -45,6 +45,11 @@ import {
   sessionScheduleAgentSuccessSchemas,
 } from "./session-schedule-agent-operations.js";
 export { sessionTargetSchema, type SessionTarget } from "./session-target.js";
+import {
+  SESSION_COMMAND_DESCRIPTIONS,
+  sessionCommandRequestSchemas,
+  sessionCommandSuccessSchemas,
+} from "./session-command.js";
 
 const id = z.string().trim().min(1).max(256);
 const queueRequestId = z
@@ -94,6 +99,7 @@ const childPermissions = z.refine<
 );
 /** Session 管理ランタイムと公開ツールで共用する操作別の入力スキーマ。履歴・相談・運用方針・ローカル PR の操作も含む。 */
 export const sessionOperationRequestSchemas = {
+  ...sessionCommandRequestSchemas,
   ...sessionScheduleAgentRequestSchemas,
   ...localPrAgentInput,
   ...executionOperationRequestSchemas,
@@ -307,6 +313,7 @@ const subagentSchema = z.object({
 });
 /** 管理操作の成功データを検証するスキーマ。子の作成、設定変更、送信などの操作固有の結果を保持する。 */
 export const sessionOperationSuccessSchemas = {
+  ...sessionCommandSuccessSchemas,
   ...sessionScheduleAgentSuccessSchemas,
   ...localPrAgentSuccessSchemas,
   ...executionOperationResultSchemas,
@@ -559,6 +566,7 @@ export const SESSION_TOOL_OPERATIONS = Object.fromEntries(
 );
 /** 状態を変更しない管理操作の一覧。MCP の読取ヒントと応答未確認時の副作用判定で共用する。 */
 export const SESSION_READ_OPERATIONS: readonly SessionOperation[] = [
+  "command_get",
   ...SESSION_SCHEDULE_AGENT_READS,
   ...LOCAL_PR_AGENT_READS,
   ...SESSION_OPERATING_POLICY_READS,
@@ -585,6 +593,7 @@ export const SESSION_ENQUEUE_PERMISSION_HELP =
 export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
   {
     ...SESSION_SCHEDULE_AGENT_DESCRIPTIONS,
+    ...SESSION_COMMAND_DESCRIPTIONS,
     ...(Object.fromEntries(
       Object.entries(EXECUTION_OPERATION_DESCRIPTIONS).map(
         ([operation, description]) => [

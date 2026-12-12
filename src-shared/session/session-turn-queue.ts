@@ -66,7 +66,13 @@ export function captureSessionTurnQueueDisplay(
 }
 /** キューに送った入力の来歴。GUI 操作と Session からの配送を区別し、送信先の世代と必要に応じて送信元を記録する。 */
 export type SessionTurnQueueOrigin = {
-  kind: "gui" | "session" | "local-pr-ci" | "local-pr-review" | "schedule";
+  kind:
+    | "gui"
+    | "session"
+    | "local-pr-ci"
+    | "local-pr-review"
+    | "schedule"
+    | "command";
   actorSessionId?: string;
   actorKind?: "main" | "auxiliary";
   actorIncarnationId?: string;
@@ -99,6 +105,7 @@ export type SessionTurnQueueOrigin = {
     registrar: import("./session-schedule.js").SessionScheduleActor;
     previousReceiptId?: string;
   };
+  command?: import("./session-command.js").SessionCommandCompletion;
   actorSnapshot?: SessionTurnQueueDisplaySnapshot;
   operation: "send";
   targetSessionId: string;
@@ -207,7 +214,8 @@ export function projectSessionInputSender(
   if (
     !origin ||
     localPrNotificationName(origin.kind) ||
-    origin.kind === "schedule"
+    origin.kind === "schedule" ||
+    origin.kind === "command"
   )
     return { kind: "unknown", participant: null };
   if (origin.kind === "gui")
