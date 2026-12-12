@@ -360,6 +360,7 @@ import {
 import { LocalPrWindowService } from "./local-pr/local-pr-window.js";
 import { LOCAL_PR_APPROVAL_WINDOW_ARG } from "../src-shared/local-pr/local-pr-ipc.js";
 import { LocalPrOverviewService } from "./local-pr/local-pr-overview-service.js";
+import type { HomeLocalPrChange } from "../src-shared/local-pr/local-pr-overview.js";
 import { SESSION_LOCAL_PR_CHANGED } from "../src-shared/local-pr/local-pr-chat.js";
 import { registerSessionLocalPrHandlers } from "./ipc/session-local-pr.js";
 import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
@@ -1364,11 +1365,16 @@ const localPrCore = new LocalPrService({
   },
   /** 共通の保存確定イベントを PR Window・通知・Home のそれぞれへ渡す。 */
   onChanged: (repositoryId, event, prId) => {
+    if (event.kind === "reviewed") {
+      localPrWindowService.notify({ kind: "reviews", entries: event.entries });
+      invalidateHomeLocalPr({ repositoryId, reviewOnly: true });
+      return;
+    }
     homeLocalPrOverview.invalidate();
-    localPrWindowService.notify(prId);
+    localPrWindowService.notify({ kind: "metadata", prId });
     void localPrDesktopNotifications.notify(repositoryId, event);
     // コメントなどで並びは変わり得るが、Home の件数と版は変わらない。
-    if (event.kind !== "updated") invalidateHomeLocalPr();
+    if (event.kind !== "updated") invalidateHomeLocalPr({ repositoryId });
   },
 });
 /** PR が記録した Session を、会話本文を読まずメタデータから解決する。 */
@@ -1503,8 +1509,8 @@ function getHomeLocalPrStorage() {
 const homeLocalPrOverview = new LocalPrOverviewService(getHomeLocalPrStorage);
 
 /** Home に新しい内容の再取得を通知する。 */
-function invalidateHomeLocalPr(): void {
-  notifyHomeLocalPrChanged(requireAuxWindowService().getHomeWindow());
+function invalidateHomeLocalPr(change?: HomeLocalPrChange): void {
+  notifyHomeLocalPrChanged(requireAuxWindowService().getHomeWindow(), change);
 }
 
 const localPrDesktopNotifications = new LocalPrDesktopNotifications({
@@ -2912,38 +2918,21 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 /** 共通の保存済み一覧を Home の集計へ投影する。 */
                 list: () => homeLocalPrOverview.list(),
                 /** 選択・更新時だけ、表示する Open PR を照合する。 */
-                listRows: async (input, assertCurrent) => {
-                  const rows = await homeLocalPrOverview.listRows(input);
-                  if (!input.inspect) return rows;
-                  const entries = rows
-                    .filter((row) => row.state === "open")
-                    .map(({ id }) => ({
-                      prId: id,
-                      repositoryId: input.repositoryId,
-                    }));
-                  if (!entries.length) return rows;
-                  const result = await localPrCore.execute(
-                    null,
-                    { kind: "user" },
-                    "gui",
-                    "review_prs",
-                    { entries },
-                    undefined,
-                    assertCurrent,
-                  );
-                  if (!result.ok)
-                    throw new Error(result.message ?? result.code);
-                  const reviews = new Map(
-                    result.data.entries.map(({ prId, review }) => [
-                      prId,
-                      review,
-                    ]),
-                  );
-                  return rows.map((row) => ({
-                    ...row,
-                    review: reviews.get(row.id) ?? row.review,
-                  }));
-                },
+                listRows: (input, assertCurrent) =>
+                  homeLocalPrOverview.listRows(input, async (entries) => {
+                    const result = await localPrCore.execute(
+                      null,
+                      { kind: "user" },
+                      "gui",
+                      "review_prs",
+                      { entries },
+                      undefined,
+                      assertCurrent,
+                    );
+                    if (!result.ok)
+                      throw new Error(result.message ?? result.code);
+                    return result.data.entries;
+                  }),
                 /** 共通 PR 画面を全件または指定 PR で開く。 */
                 open: (target) => localPrWindowService.openFromApp(target),
               });

@@ -9,6 +9,7 @@ import {
   HOME_LOCAL_PR_OPEN,
   HOME_LOCAL_PR_ROWS,
   homeLocalPrRowsInput,
+  type HomeLocalPrChange,
   type HomeLocalPrRowsInput,
   type LocalPrOverviewItem,
   type LocalPrOverviewGroup,
@@ -71,10 +72,13 @@ export function registerHomeLocalPrHandlers(
 }
 
 /** Home に保存状態の再取得を伝える。画面が閉じても保存結果は変えない。 */
-export function notifyHomeLocalPrChanged(window: BrowserWindow | null): void {
+export function notifyHomeLocalPrChanged(
+  window: BrowserWindow | null,
+  change?: HomeLocalPrChange,
+): void {
   if (!window || window.isDestroyed()) return;
   try {
-    window.webContents.send(HOME_LOCAL_PR_CHANGED);
+    window.webContents.send(HOME_LOCAL_PR_CHANGED, change);
   } catch {
     // 再表示時は最新ページを取得する。
   }

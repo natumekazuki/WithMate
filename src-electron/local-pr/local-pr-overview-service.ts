@@ -1,4 +1,9 @@
 import path from "node:path";
+import {
+  applyLocalPrReviews,
+  type LocalPrInput,
+  type LocalPrReviewEntry,
+} from "../../src-shared/local-pr/local-pr-contract.js";
 import type {
   HomeLocalPrRowsInput,
   LocalPrOverviewGroup,
@@ -60,12 +65,13 @@ export class LocalPrOverviewService {
   }
 
   /** Home の項目の位置は更新日時ではなく作成順で保つ。 */
-  async listRows({
-    repositoryId,
-    state,
-  }: HomeLocalPrRowsInput): Promise<LocalPrOverviewItem[]> {
-    const rows = await this.readPages(repositoryId);
-    return rows
+  async listRows(
+    { repositoryId, state, inspect }: HomeLocalPrRowsInput,
+    readReviews?: (
+      entries: LocalPrInput<"review_prs">["entries"],
+    ) => Promise<LocalPrReviewEntry[]>,
+  ): Promise<LocalPrOverviewItem[]> {
+    const rows = (await this.readPages(repositoryId))
       .filter((row) => state === "all" || row.state === state)
       .sort(
         (a, b) =>
@@ -79,6 +85,13 @@ export class LocalPrOverviewService {
         targetBranch,
         ...(review ? { review } : {}),
       }));
+    if (!inspect || !readReviews) return rows;
+    const entries = rows
+      .filter((row) => row.state === "open")
+      .map(({ id }) => ({ prId: id, repositoryId }));
+    return entries.length
+      ? applyLocalPrReviews(rows, await readReviews(entries), repositoryId)
+      : rows;
   }
 
   /** repo の識別子で分類し、共有一覧のうち Home に必要な項目だけを返す。 */

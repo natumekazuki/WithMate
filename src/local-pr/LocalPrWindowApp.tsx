@@ -35,7 +35,10 @@ import type {
   LocalPrParticipant,
   LocalPrWindowApi,
 } from "../../src-shared/local-pr/local-pr-contract.js";
-import { localPrCommitSchema } from "../../src-shared/local-pr/local-pr-contract.js";
+import {
+  applyLocalPrReviews,
+  localPrCommitSchema,
+} from "../../src-shared/local-pr/local-pr-contract.js";
 import type { LocalPrCiRun } from "../../src-shared/local-pr/local-pr-ci-contract.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { ButtonContent } from "../ui/button-content.js";
@@ -124,8 +127,23 @@ function useRead<T>(
     error: Failure | null;
     loading: boolean;
   }>({ key, revision, data: null, error: null, loading: true });
+  const pendingUpdates = useRef<Array<(data: T) => T> | null>(null);
+  /** 読み取り途中の行更新も、新しく届いた一覧へ適用する。 */
+  const update = useCallback(
+    (project: (data: T) => T) => {
+      pendingUpdates.current?.push(project);
+      setState((old) =>
+        old.key === key && old.data !== null
+          ? { ...old, data: project(old.data) }
+          : old,
+      );
+    },
+    [key],
+  );
   useEffect(() => {
     let active = true;
+    const updates: Array<(data: T) => T> = [];
+    pendingUpdates.current = updates;
     setState((old) => ({
       key,
       revision,
@@ -136,9 +154,19 @@ function useRead<T>(
     void load()
       .then((result) => {
         if (!active) return;
+        pendingUpdates.current = null;
         setState((old) =>
           result.ok
-            ? { key, revision, data: result.data, error: null, loading: false }
+            ? {
+                key,
+                revision,
+                data: updates.reduce(
+                  (data, project) => project(data),
+                  result.data,
+                ),
+                error: null,
+                loading: false,
+              }
             : {
                 key,
                 revision,
@@ -149,7 +177,8 @@ function useRead<T>(
         );
       })
       .catch((error: unknown) => {
-        if (active)
+        if (active) {
+          pendingUpdates.current = null;
           setState((old) => ({
             key,
             revision,
@@ -157,14 +186,20 @@ function useRead<T>(
             error: { message: String(error), effect: "unknown" },
             loading: false,
           }));
+        }
       });
     return () => {
       active = false;
+      pendingUpdates.current = null;
     };
   }, [key, load, revision]);
   return state.key === key
-    ? { ...state, loading: state.loading || state.revision !== revision }
-    : { key, revision, data: null, error: null, loading: true };
+    ? {
+        ...state,
+        loading: state.loading || state.revision !== revision,
+        update,
+      }
+    : { key, revision, data: null, error: null, loading: true, update };
 }
 
 /** 読み込み済みの内容とは独立して、読み取りの失敗を表示する。 */
@@ -297,6 +332,7 @@ export default function LocalPrWindowApp({
     }
   }, [api]);
   const list = useRead("list", listLoad, listRevision);
+  const updateList = list.update;
   const query = search.trim().toLowerCase();
   const visibleEntries = list.data?.entries.filter(
     (item) =>
@@ -320,26 +356,74 @@ export default function LocalPrWindowApp({
     statusFilter,
     query,
   ]);
-  const inspectedList = useRef<string | null>(null);
+  const [inspectionFailure, setInspectionFailure] = useState<{
+    intent: string;
+    scope: string;
+    error: Failure;
+  } | null>(null);
+  const listError =
+    list.error ??
+    (inspectionFailure?.intent === listIntent &&
+    inspectionFailure.scope === visibleScope
+      ? inspectionFailure.error
+      : null);
+  const inspectedList = useRef<{
+    intent: string;
+    revision: number;
+    visible: Set<string>;
+  } | null>(null);
   useEffect(() => {
     if (!listExpanded) {
       inspectedList.current = null;
       return;
     }
-    if (list.loading || inspectedList.current === listIntent) return;
-    inspectedList.current = listIntent;
+    const previous = inspectedList.current;
+    if (list.loading || previous?.intent === listIntent) return;
     const entries = JSON.parse(
       visibleScope,
     ) as LocalPrInput<"review_prs">["entries"];
-    if (!entries.length) return;
-    void api.execute("review_prs", { entries }).then(
+    const visible = new Set<string>();
+    const newlyVisible = entries.filter((entry) => {
+      const key = JSON.stringify([entry.repositoryId, entry.prId]);
+      visible.add(key);
+      return !previous?.visible.has(key);
+    });
+    inspectedList.current = {
+      intent: listIntent,
+      revision: listReviewRevision,
+      visible,
+    };
+    setInspectionFailure(null);
+    const selection =
+      previous?.revision === listReviewRevision ? newlyVisible : entries;
+    if (!selection.length) return;
+    let active = true;
+    /** ほかの表示対象に移った後で、古い照合の失敗を開かない。 */
+    const failed = (error: Failure) => {
+      if (active)
+        setInspectionFailure({
+          intent: listIntent,
+          scope: visibleScope,
+          error,
+        });
+    };
+    void api.execute("review_prs", { entries: selection }).then(
       (result) => {
-        if (result.ok) setListRevision((value) => value + 1);
-        else setFailure(result);
+        if (!result.ok) failed(result);
       },
-      (error) => setFailure({ message: String(error), effect: "none" }),
+      (error) => failed({ message: String(error), effect: "none" }),
     );
-  }, [api, listExpanded, list.loading, listIntent, visibleScope]);
+    return () => {
+      active = false;
+    };
+  }, [
+    api,
+    listExpanded,
+    list.loading,
+    listIntent,
+    listReviewRevision,
+    visibleScope,
+  ]);
   const partsByRepository = repositories.map(repositoryParts);
   const repositoryLabels = new Map(
     partsByRepository.map(({ id, parts, name }) => {
@@ -377,11 +461,20 @@ export default function LocalPrWindowApp({
     null;
   useEffect(
     () =>
-      api.subscribeChanged((prId) => {
-        setListRevision((value) => value + 1);
-        if (prId === selected) setDetailRevision((value) => value + 1);
+      api.subscribeChanged((change) => {
+        if (change.kind === "metadata") {
+          setListRevision((value) => value + 1);
+          if (change.prId === selected) setDetailRevision((value) => value + 1);
+          return;
+        }
+        updateList((data) => ({
+          ...data,
+          entries: applyLocalPrReviews(data.entries, change.entries),
+        }));
+        if (change.entries.some(({ prId }) => prId === selected))
+          setDetailRevision((value) => value + 1);
       }),
-    [api, selected],
+    [api, selected, updateList],
   );
 
   /** 保存は変更通知で反映し、操作が古い状態を検出した場合だけレビューを再確認する。 */
@@ -555,14 +648,14 @@ export default function LocalPrWindowApp({
             </button>
           ))}
           {!list.loading &&
-            !list.error &&
+            !listError &&
             visibleEntries?.length === 0 &&
             (query || repositoryFilter || statusFilter !== "all") && (
               <p role="status">No Matching Pull Requests</p>
             )}
         </div>
         <div className="local-pr-list-feedback">
-          <ReadState state={list} retry={refresh} />
+          <ReadState state={{ ...list, error: listError }} retry={refresh} />
         </div>
       </aside>
       <ChatDockSplitter
@@ -2375,30 +2468,36 @@ function ReviewControls({
   const approvalTarget = review?.approvalTarget;
   const isApproved = review?.approved === true;
   const parent = review?.state === "parent-merged" ? review.parent : undefined;
-  const changedSource =
-    !!latest &&
-    review?.sourceCommit &&
-    review.sourceCommit !== (latest.sourceCommit ?? latest.headCommit);
-  const changedTarget =
-    !!latest &&
-    pr.currentTargetCommit &&
-    pr.currentTargetCommit !== latest.targetCommit;
-  const canSubmit =
+  const currentSource = review?.sourceCommit;
+  const submitBase =
     open &&
-    !!latest &&
-    !!pr.currentTargetCommit &&
-    (!pr.sourceBranch || !!review?.sourceCommit) &&
-    (changedSource || changedTarget || review?.state === "history-changed") &&
+    latest &&
+    pr.currentTargetCommit &&
+    (!pr.sourceBranch || currentSource) &&
+    review?.state !== "unavailable" &&
+    review?.state !== "parent-merged"
+      ? {
+          prId: pr.id,
+          expectedVersion: pr.latestVersion,
+          expectedTargetCommit: pr.currentTargetCommit,
+        }
+      : null;
+  const reviewedSubmit =
+    submitBase &&
+    latest &&
     review?.state !== "already-included" &&
-    review?.state !== "parent-merged";
-  const submitInput = canSubmit
-    ? {
-        prId: pr.id,
-        expectedVersion: pr.latestVersion,
-        headCommit: changedSource ? review.sourceCommit! : latest.headCommit,
-        expectedTargetCommit: pr.currentTargetCommit!,
-      }
-    : null;
+    (submitBase.expectedTargetCommit !== latest.targetCommit ||
+      (currentSource &&
+        currentSource !== (latest.sourceCommit ?? latest.headCommit)) ||
+      (review?.state === "history-changed" &&
+        pr.approval &&
+        pr.approval.targetCommit !== latest.targetCommit))
+      ? { ...submitBase, headCommit: latest.headCommit }
+      : null;
+  const newSubmit =
+    submitBase && latest && currentSource && currentSource !== latest.headCommit
+      ? { ...submitBase, headCommit: currentSource }
+      : null;
   const retargetInput =
     latest &&
     parent?.targetCommit &&
@@ -2436,6 +2535,8 @@ function ReviewControls({
     (approvalTarget || mergeWorktreePath || mergeState === "target-changed");
   const approval = pr.approval;
   const submitInMenu = !!approvalTarget || review?.state === "merge-conflict";
+  const primarySubmit =
+    selectedLatest && !submitInMenu ? (newSubmit ?? reviewedSubmit) : null;
   return (
     <div
       className="local-pr-review-bar"
@@ -2530,13 +2631,13 @@ function ReviewControls({
           Change Target
         </button>
       )}
-      {selectedLatest && submitInput && !submitInMenu && (
+      {primarySubmit && (
         <button
           className="local-pr-primary"
           disabled={busy}
-          onClick={() => onResubmit(submitInput)}
+          onClick={() => onResubmit(primarySubmit)}
         >
-          {changedSource ? "Submit New Changes" : "Resubmit Reviewed Changes"}
+          {newSubmit ? "Submit New Changes" : "Resubmit Reviewed Changes"}
         </button>
       )}
       <details
@@ -2590,13 +2691,22 @@ function ReviewControls({
                 >
                   Revoke Approval
                 </ActionButton>
-                {submitInput && submitInMenu && (
+                {reviewedSubmit && reviewedSubmit !== primarySubmit && (
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => onResubmit(submitInput)}
+                    onClick={() => onResubmit(reviewedSubmit)}
                   >
                     Resubmit Reviewed Changes
+                  </button>
+                )}
+                {newSubmit && newSubmit !== primarySubmit && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => onResubmit(newSubmit)}
+                  >
+                    Submit New Changes
                   </button>
                 )}
                 <button

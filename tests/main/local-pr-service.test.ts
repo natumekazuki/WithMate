@@ -13,11 +13,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import type {
-  LocalPrInput,
-  LocalPrOperation,
-  LocalPrResult,
-  LocalPrVersion,
+import {
+  localPrGuiData,
+  type LocalPrInput,
+  type LocalPrOperation,
+  type LocalPrResult,
+  type LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import {
@@ -42,6 +43,7 @@ import {
   type LocalPrChangeEvent,
   type LocalPrStore,
 } from "../../src-electron/local-pr/local-pr-service.js";
+import { LocalPrOverviewService } from "../../src-electron/local-pr/local-pr-overview-service.js";
 import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 
@@ -594,6 +596,7 @@ async function fixture(
   let overrideSave:
     | ((save: LocalPrStore["saveLocalPr"]) => LocalPrStore["saveLocalPr"])
     | undefined;
+  let afterList: (() => Promise<void>) | undefined;
   let maintenance = false;
   /** 一時 DB で同じ世代の Session が見つかった場合だけ名前を返す。 */
   const readCommentAuthorTitle = async (author: SessionTarget) => {
@@ -612,9 +615,14 @@ async function fixture(
       if (maintenance) return null;
       const store = worker?.stores.localPr;
       if (!store) return null;
-      if (!overrideSave) return store;
+      if (!overrideSave && !afterList) return store;
       return {
-        listLocalPrs: store.listLocalPrs,
+        /** 一覧のスナップショットと Git 照合の間に次の提出を確定させる。 */
+        listLocalPrs: async (...args) => {
+          const rows = await store.listLocalPrs(...args);
+          await afterList?.();
+          return rows;
+        },
         listLocalPrStack: store.listLocalPrStack,
         saveLocalPrObservation: store.saveLocalPrObservation,
         readLocalPrSubmitter: store.readLocalPrSubmitter,
@@ -625,7 +633,7 @@ async function fixture(
         setCiPermission: store.setCiPermission,
         readCiRuns: store.readCiRuns,
         saveCiRun: store.saveCiRun,
-        saveLocalPr: overrideSave(store.saveLocalPr),
+        saveLocalPr: overrideSave?.(store.saveLocalPr) ?? store.saveLocalPr,
       };
     },
     readCommentAuthorTitle,
@@ -699,6 +707,10 @@ async function fixture(
     /** 指定ケースだけ実ストアを包み、障害解除時に元の経路に戻す。 */
     overrideSave: (fn: typeof overrideSave) => {
       overrideSave = fn;
+    },
+    /** 一回の一覧取得の直後から、以降の照合までの順番を変える。 */
+    afterList: (fn: typeof afterList) => {
+      afterList = fn;
     },
   };
 }
@@ -1487,14 +1499,59 @@ test("Local PR retargets a stacked child in place after the exact parent is merg
   assert.equal(pending.review?.state, "parent-merged");
   assert.equal(pending.review?.parent?.prId, parent.id);
   assert.equal(pending.targetBranch, input.targetBranch);
-  const updated = value<"pr_submit">(
-    await f.execute("pr_submit", retarget, "gui"),
+  git(f.source, "commit", "--allow-empty", "-qm", "Advance child source");
+  const newHead = git(f.source, "rev-parse", "HEAD");
+  const oldPagesRead = Promise.withResolvers<void>();
+  const retargeted = Promise.withResolvers<void>();
+  let pagesRead = 0;
+  /** 各入口が旧版の行を読み切ってから、照合の前に付け替えと承認を確定する。 */
+  const waitForRetarget = async () => {
+    if (++pagesRead === 2) oldPagesRead.resolve();
+    await retargeted.promise;
+  };
+  f.afterList(waitForRetarget);
+  const overview = new LocalPrOverviewService(() => ({
+    generation: f,
+    store: {
+      /** Home でも、同じ二つの Worker 読み取りの間に付け替えを確定させる。 */
+      listLocalPrs: async (...args) => {
+        const rows = await f.stores.localPr.listLocalPrs(...args);
+        await waitForRetarget();
+        return rows;
+      },
+    },
+  }));
+  const agentPage = f.execute("pr_list", {});
+  const homeRows = overview.listRows(
+    { repositoryId: f.repository.repositoryId, state: "open", inspect: true },
+    async (entries) =>
+      value<"review_prs">(await f.execute("review_prs", { entries }, "gui"))
+        .entries,
   );
+  await oldPagesRead.promise;
+  const updated = await (async () => {
+    try {
+      const v2 = value<"pr_submit">(
+        await f.execute("pr_submit", retarget, "gui"),
+      );
+      rejected(
+        await f.execute("pr_merge", { ...read, version: 2 }),
+        "APPROVAL_REQUIRED",
+      );
+      value(await f.execute("approve", v2.review!.approvalTarget!, "gui"));
+      return v2;
+    } finally {
+      f.afterList(undefined);
+      retargeted.resolve();
+    }
+  })();
   assert.equal(updated.review?.state, "reviewable");
   assert.equal(updated.id, child.id);
   assert.equal(updated.description, child.description);
   assert.equal(updated.targetBranch, parent.targetBranch);
   assert.equal(updated.latestVersion, 2);
+  assert.equal(updated.versions[1]?.headCommit, input.headCommit);
+  assert.equal(updated.review?.sourceCommit, newHead);
   assert.deepEqual(updated.versions[0], child.versions[0]);
   assert.equal(updated.approval, null);
   assert.deepEqual(
@@ -1502,10 +1559,22 @@ test("Local PR retargets a stacked child in place after the exact parent is merg
     [comment.id, draft.id],
   );
   assert.deepEqual(value<"pr_diff">(await f.execute("pr_diff", mode)), oldDiff);
-  rejected(
-    await f.execute("pr_merge", { ...read, version: 2 }),
-    "APPROVAL_REQUIRED",
-  );
+  for (const rows of [
+    value<"pr_list">(await agentPage).entries,
+    await homeRows,
+  ]) {
+    const old = rows.find(({ id }) => id === child.id)!;
+    assert.equal(old.latestVersion, 1);
+    assert.equal(old.targetBranch, input.targetBranch);
+    assert.equal(old.review?.state, "parent-merged");
+    assert.equal(old.review?.approvalTarget, null);
+  }
+  const fresh = value<"pr_list">(await f.execute("pr_list", {})).entries.find(
+    ({ id }) => id === child.id,
+  )!;
+  assert.equal(fresh.latestVersion, 2);
+  assert.equal(fresh.targetBranch, parent.targetBranch);
+  assert.equal(fresh.review?.approved, true);
   const legacyUpdated = value<"pr_submit">(
     await f.execute("pr_submit", { ...retarget, prId: v9Id }),
   );
@@ -1596,7 +1665,14 @@ test("Local PR reconciles visible reviews and delivers changed targets and child
   const readVisible = {
     entries: [{ prId: sibling.id, repositoryId: f.repository.repositoryId }],
   };
+  f.changeEvents.length = 0;
   value(await f.execute("review_prs", readVisible, "gui"));
+  assert.deepEqual(
+    f.changeEvents.flatMap((event) =>
+      event.kind === "reviewed" ? [event.entries.map(({ prId }) => prId)] : [],
+    ),
+    [[sibling.id]],
+  );
   assert.deepEqual(
     notices.map(({ prId, changes }) => [prId, changes]),
     [[sibling.id, ["target-changed"]]],
@@ -1608,10 +1684,19 @@ test("Local PR reconciles visible reviews and delivers changed targets and child
     await f.execute("pr_get", { prId: parent.id }),
   ).review!.approvalTarget!;
   value(await f.execute("approve", effective, "gui"));
+  f.changeEvents.length = 0;
   const merged = value<"pr_merge">(
     await f.execute("pr_merge", mergeTarget(effective)),
   );
   assert.equal(merged.state, "merged");
+  assert.deepEqual(
+    f.changeEvents.map((event) =>
+      event.kind === "reviewed"
+        ? [event.kind, event.entries.map(({ prId }) => prId).sort()]
+        : [event.kind],
+    ),
+    [["state"], ["reviewed", [sibling.id, child.id].sort()]],
+  );
   assert.deepEqual(
     notices.filter((n) => n.prId === parent.id).map((n) => n.changes),
     [["approved", "target-changed"]],
@@ -1630,6 +1715,247 @@ test("Local PR reconciles visible reviews and delivers changed targets and child
   );
   value(await f.execute("review_prs", readVisible, "gui"));
   assert.equal(notices.length, 4);
+  const scope = {
+    entries: [sibling.id, child.id].map((prId) => ({
+      prId,
+      repositoryId: f.repository.repositoryId,
+    })),
+  };
+  const gitDirectory = path.join(f.root, ".git");
+  await rename(gitDirectory, gitDirectory + ".offline");
+  try {
+    assert.deepEqual(
+      value<"review_prs">(
+        await f.execute("review_prs", scope, "gui"),
+      ).entries.map(({ review }) => review.state),
+      ["unavailable", "unavailable"],
+    );
+    await f.restart();
+  } finally {
+    await rename(gitDirectory + ".offline", gitDirectory);
+  }
+  const recovered = value<"review_prs">(
+    await f.execute("review_prs", scope, "gui"),
+  );
+  assert.deepEqual(recovered.entries.map(({ review }) => review.state).sort(), [
+    "merge-conflict",
+    "parent-merged",
+  ]);
+  assert.equal(notices.length, 4);
+  const retargeted = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: child.id,
+      expectedVersion: 1,
+      headCommit: child.versions[0].headCommit,
+      targetBranch: parent.targetBranch,
+    }),
+  );
+  assert.deepEqual(notices.at(-1)?.changes, ["target-changed"]);
+  assert.equal(notices.at(-1)?.prId, retargeted.id);
+  value(await f.execute("review_prs", scope, "gui"));
+  assert.equal(notices.length, 5);
+});
+
+/** 照会不能は枝の消失と区別し、コメント等を保存しても通知の比較元を欠損させない。 */
+test("Local PR keeps known observations through an outage and preserves nulls through ordinary saves", async (t) => {
+  const notices: LocalPrReviewNotice[] = [];
+  const f = await fixture(t, {
+    /** 保存された比較対象の変化だけを控える。 */
+    notifyReview: async (_, notice) => {
+      notices.push(notice);
+    },
+  });
+  const repositoryId = f.repository.repositoryId;
+  const pr = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Notify on CI",
+      targetBranch: "refs/heads/main",
+      sourceBranch: "refs/heads/topic",
+      headCommit: f.head,
+      notifyOnCiCompletion: true,
+    }),
+  );
+  const recorded = (await f.stores.localPr.readLocalPr(
+    repositoryId,
+    pr.id,
+    true,
+  ))!;
+  const legacy = { ...recorded.summary, id: randomUUID() };
+  await f.stores.localPr.createLocalPr(
+    repositoryId,
+    legacy,
+    recorded.versions[0],
+    undefined,
+    true,
+  );
+  value(
+    await f.execute("pr_comment", {
+      prId: legacy.id,
+      version: 1,
+      body: "Before the first inspection",
+    }),
+  );
+  const unsaved = (await f.stores.localPr.readLocalPr(
+    repositoryId,
+    legacy.id,
+    true,
+  ))!;
+  assert.equal(unsaved.observation, undefined);
+  assert.equal(unsaved.notifyOnCiCompletion, true);
+  /** 同じ GUI の明示表示から、状態を読み返し保存する。 */
+  const display = async (prId: string) =>
+    value<"pr_get">(
+      await f.execute("pr_get", { prId, reviewMode: "display" }, "gui"),
+    );
+  assert.equal((await display(pr.id)).currentTargetCommit, f.base);
+  const gitDirectory = path.join(f.root, ".git");
+  await rename(gitDirectory, gitDirectory + ".offline");
+  try {
+    for (const id of [pr.id, legacy.id]) {
+      assert.equal((await display(id)).review?.state, "unavailable");
+    }
+    await f.restart();
+  } finally {
+    await rename(gitDirectory + ".offline", gitDirectory);
+  }
+  git(f.root, "commit", "--allow-empty", "-qm", "Advance during the outage");
+  const target = git(f.root, "rev-parse", "HEAD");
+  assert.equal((await display(pr.id)).review?.state, "target-advanced");
+  assert.equal((await display(legacy.id)).review?.state, "target-advanced");
+  assert.deepEqual(
+    notices.map(({ prId, targetCommit, changes }) => [
+      prId,
+      targetCommit,
+      changes,
+    ]),
+    [[pr.id, target, ["target-changed"]]],
+  );
+
+  git(f.root, "switch", "-qc", "parking");
+  git(f.root, "branch", "-D", "main");
+  assert.equal((await display(pr.id)).review?.state, "target-missing");
+  value(
+    await f.execute("pr_comment", {
+      prId: pr.id,
+      version: 1,
+      body: "Target removed",
+    }),
+  );
+  value(
+    await f.execute(
+      "save_draft",
+      { prId: pr.id, version: 1, body: "Keep the draft" },
+      "gui",
+    ),
+  );
+  await f.restart();
+  const list = localPrGuiData.pr_list.parse(
+    value(await f.execute("pr_list", {}, "gui")),
+  );
+  assert.equal(
+    list.entries.find(({ id }) => id === pr.id)?.review?.approvalTarget,
+    null,
+  );
+  const stored = (await f.stores.localPr.readLocalPr(
+    repositoryId,
+    pr.id,
+    true,
+  ))!;
+  assert.equal(stored.observation?.currentTargetCommit, null);
+  assert.equal(stored.notifyOnCiCompletion, true);
+  assert.deepEqual(
+    stored.comments.map(({ body }) => body),
+    ["Target removed", "Keep the draft"],
+  );
+  assert.equal((await display(pr.id)).review?.state, "target-missing");
+  assert.deepEqual(
+    notices.map(({ prId, targetCommit, changes }) => [
+      prId,
+      targetCommit,
+      changes,
+    ]),
+    [
+      [pr.id, target, ["target-changed"]],
+      [pr.id, null, ["target-changed"]],
+    ],
+  );
+});
+
+/** 新版で選んだ対象は移動とみなさず、実際に残っていた旧承認の取消は一度通知する。 */
+test("Local PR distinguishes resubmitting a comparison from later moves and explicitly revoking stale approval", async (t) => {
+  const notices: LocalPrReviewNotice[] = [];
+  const f = await fixture(t, {
+    /** 提出担当への通常通知を記録し、再閲覧と実変更を区別する。 */
+    notifyReview: async (_, notice) => {
+      notices.push(notice);
+    },
+  });
+  const pr = await f.create();
+  const prId = pr.id;
+  /** 外部 Git で統合先だけを前進させる。 */
+  const advance = () => {
+    git(f.root, "commit", "--allow-empty", "-qm", "Advance target");
+    return git(f.root, "rev-parse", "HEAD");
+  };
+  /** GUI の明示再表示と同じ経路で観測を更新する。 */
+  const inspect = async () =>
+    value<"pr_get">(
+      await f.execute("pr_get", { prId, reviewMode: "display" }, "gui"),
+    );
+  const submitted = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId,
+      expectedVersion: 1,
+      headCommit: f.head,
+      expectedTargetCommit: advance(),
+    }),
+  );
+  assert.deepEqual(notices, []);
+  const approval = submitted.review!.approvalTarget!;
+  value(await f.execute("approve", approval, "gui"));
+  const moved = advance();
+  const stale = await inspect();
+  assert.equal(stale.review?.approved, false);
+  assert.equal(stale.approval?.targetCommit, approval.targetCommit);
+  const canceled = value<"revoke">(await f.execute("revoke", approval, "gui"));
+  assert.deepEqual(canceled.review, stale.review);
+  assert.equal(canceled.approval, null);
+  value(await f.execute("revoke", approval, "gui"));
+  await inspect();
+  let movedAfterSave: string | undefined;
+  f.overrideSave((save) => {
+    /** 版の保存が確定した後、最初の照合までに Git が進む。 */
+    return async (...args) => {
+      const saved = await save(...args);
+      if (saved && args[2].version?.version === 3) movedAfterSave = advance();
+      return saved;
+    };
+  });
+  const next = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId,
+      expectedVersion: 2,
+      headCommit: f.head,
+      expectedTargetCommit: moved,
+    }),
+  );
+  assert.equal(next.versions.at(-1)?.targetCommit, moved);
+  assert.ok(movedAfterSave);
+  assert.equal(next.currentTargetCommit, movedAfterSave);
+  await inspect();
+  assert.deepEqual(
+    notices.map(({ version, targetCommit, changes }) => [
+      version,
+      targetCommit,
+      changes,
+    ]),
+    [
+      [2, approval.targetCommit, ["approved"]],
+      [2, moved, ["target-changed"]],
+      [2, moved, ["approval-revoked"]],
+      [3, movedAfterSave, ["target-changed"]],
+    ],
+  );
 });
 
 /** 承認は正確なソースとターゲットにひも付き、追跡対象に未コミットの編集がある間はネイティブ Git を起動しない。 */

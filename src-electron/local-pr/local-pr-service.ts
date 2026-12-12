@@ -3,6 +3,7 @@ import type { LocalPrCiCompletion } from "../../src-shared/local-pr/local-pr-ci-
 import type { LocalPrReviewNotice } from "../../src-shared/local-pr/local-pr-review-notice.js";
 import { isDeepStrictEqual } from "node:util";
 import {
+  applyLocalPrReviews,
   localPrActorSchema,
   localPrGuiInput,
   type LocalPrActor,
@@ -12,6 +13,7 @@ import {
   type LocalPrInput,
   type LocalPrOperation,
   type LocalPrResult,
+  type LocalPrReviewEntry,
   type LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import type { LocalPrChatAction } from "../../src-shared/local-pr/local-pr-chat.js";
@@ -68,6 +70,7 @@ import type {
   LocalPrChange,
   LocalPrChatSource,
   LocalPrRecord,
+  LocalPrRecordedObservation,
   LocalPrStackEntry,
   LocalPrStore,
   LocalPrSummary,
@@ -113,9 +116,10 @@ type ReconcileReview = {
   /** Git の確認中にストアが切り替わった場合、観測を別世代に保存しない。 */
   assertOwner(): void;
   initial?: boolean;
+  submitted?: boolean;
   actor?: LocalPrActor;
   changes?: LocalPrReviewNotice["changes"];
-  publish?: boolean;
+  batch?: LocalPrReviewEntry[];
 };
 /** リポジトリ単位で直列化された要求に使う、捕捉済みの保存先・主体と再検証の手続き。 */
 type Execution = {
@@ -135,7 +139,8 @@ type Execution = {
 export type LocalPrChangeEvent =
   | { kind: "created" | "submitted"; pr: LocalPrSummary }
   | { kind: "state"; pr: LocalPrSummary }
-  | { kind: "updated" | "invalidated" | "reviewed" };
+  | { kind: "updated" | "invalidated" }
+  | { kind: "reviewed"; entries: LocalPrReviewEntry[] };
 /** 現在有効な SQLite Worker と、リポジトリ単位の UI 更新通知を提供する。 */
 export type LocalPrServiceDeps = {
   /** 新しくマージ先をチェックアウトする場合に使う作業領域。 */
@@ -314,6 +319,28 @@ function reviewBlocked(observation: LocalPrObservation): LocalPrError {
   }
 }
 
+/** 未確認の表示を、次の通知の比較元には使わない。 */
+function lastAvailableObservation(observation?: LocalPrRecordedObservation) {
+  return observation?.review.state === "unavailable"
+    ? observation.lastAvailable
+    : observation;
+}
+
+/** 比較に使った版と対象を一覧に返し、あとから別の保存行へ合成させない。 */
+function projectReviewEntry(
+  repositoryId: string,
+  subject: Pick<LocalPrStackEntry, "id" | "targetBranch" | "latest">,
+  observed: LocalPrObservation,
+): LocalPrReviewEntry {
+  return {
+    repositoryId,
+    prId: subject.id,
+    latestVersion: subject.latest.version,
+    targetBranch: subject.targetBranch,
+    review: observed.review,
+  };
+}
+
 /** 下書きの編集や返信アンカーの指定には、アンカーの完全一致が必要。 */
 function sameAnchor(
   left: LocalPrComment["anchor"],
@@ -490,7 +517,7 @@ export class LocalPrService {
           request.input.offset ?? 0,
           limit + 1,
         );
-        const page = entries.slice(0, limit);
+        let page = entries.slice(0, limit);
         if (origin === "agent") {
           const observed = await this.readReviews(
             store,
@@ -499,18 +526,7 @@ export class LocalPrService {
               .map(({ id, repositoryId }) => ({ prId: id, repositoryId })),
             guard,
           );
-          const reviews = new Map(
-            observed.entries.map(({ repositoryId, prId, review }) => [
-              JSON.stringify([repositoryId, prId]),
-              review,
-            ]),
-          );
-          for (const entry of page) {
-            const review = reviews.get(
-              JSON.stringify([entry.repositoryId, entry.id]),
-            );
-            if (review) entry.review = review;
-          }
+          page = applyLocalPrReviews(page, observed.entries);
         }
         guard();
         return {
@@ -597,7 +613,6 @@ export class LocalPrService {
                   );
                 return this.readDetail(store, repository, current, origin, {
                   assertOwner: guard,
-                  publish: true,
                 });
               })
             : await this.readDetail(store, repository, record, origin);
@@ -805,25 +820,23 @@ export class LocalPrService {
         const subjects = rows.filter(
           (row) => row.state === "open" && ids.has(row.id),
         );
+        const batch: LocalPrReviewEntry[] = [];
         for (const { subject, observed } of await this.observeEntries(
           root ? { root, repositoryId, workspacePath: root } : null,
           rows,
           subjects,
         )) {
-          entries.push({
-            repositoryId,
-            prId: subject.id,
-            review: observed.review,
-          });
+          entries.push(projectReviewEntry(repositoryId, subject, observed));
           if (reconcile)
             await this.recordObservation(
               store,
               repositoryId,
               subject,
               observed,
-              { assertOwner },
+              { assertOwner, batch },
             );
         }
+        if (reconcile) this.publishReviews(repositoryId, batch, assertOwner);
       };
       if (reconcile) await this.serial(repositoryId, read);
       else await read();
@@ -886,41 +899,49 @@ export class LocalPrService {
   ) {
     try {
       options.assertOwner();
-      const next = { ...observed, version: subject.latest.version };
-      const before = subject.observation;
-      if (isDeepStrictEqual(next, before)) return;
-      if (
-        !(await store.saveLocalPrObservation(
-          repositoryId,
-          subject.id,
-          subject.revision,
-          next,
-        ))
-      )
-        return;
-      options.assertOwner();
-      if (options.publish)
-        this.deps.onChanged(repositoryId, { kind: "reviewed" }, subject.id);
+      const before = lastAvailableObservation(subject.observation);
+      const available = observed.review.state !== "unavailable";
+      const next: LocalPrRecordedObservation = {
+        ...observed,
+        version: subject.latest.version,
+        ...(!available && before ? { lastAvailable: before } : {}),
+      };
+      if (!isDeepStrictEqual(next, subject.observation)) {
+        if (
+          !(await store.saveLocalPrObservation(
+            repositoryId,
+            subject.id,
+            subject.revision,
+            next,
+          ))
+        )
+          return;
+        options.assertOwner();
+        const entry = projectReviewEntry(repositoryId, subject, observed);
+        if (options.batch) options.batch.push(entry);
+        else this.publishReviews(repositoryId, [entry], options.assertOwner);
+      }
 
       const changes = new Set(options.changes);
       if (!next.review.approved) changes.delete("approved");
+      // 新版の明示提出で選んだ比較対象は、新版が出た後の先端移動ではない。
+      const previousTarget =
+        before?.version === next.version
+          ? before.currentTargetCommit
+          : before || options.submitted
+            ? subject.latest.targetCommit
+            : undefined;
       if (
-        before &&
-        before.review.state !== "unavailable" &&
-        observed.review.state !== "unavailable" &&
-        before.currentTargetCommit !== observed.currentTargetCommit
+        available &&
+        previousTarget !== undefined &&
+        previousTarget !== observed.currentTargetCommit
       )
         changes.add("target-changed");
       if (
         observed.review.state === "parent-merged" &&
         (before || options.initial) &&
-        before?.review.parent?.prId !== observed.review.parent?.prId
-      )
-        changes.add("parent-merged");
-      if (
-        observed.review.state === "parent-merged" &&
-        before &&
-        before.review.state !== "parent-merged"
+        (before?.review.state !== "parent-merged" ||
+          before.review.parent?.prId !== observed.review.parent?.prId)
       )
         changes.add("parent-merged");
       if (
@@ -942,6 +963,21 @@ export class LocalPrService {
         );
     } catch (error) {
       console.warn("Local PR review observation failed", error);
+    }
+  }
+
+  /** 先端の再照合では一覧の並びを変えず、影響した行を一つのイベントで更新する。 */
+  private publishReviews(
+    repositoryId: string,
+    entries: LocalPrReviewEntry[],
+    assertOwner: () => void,
+  ): void {
+    if (!entries.length) return;
+    try {
+      assertOwner();
+      this.deps.onChanged(repositoryId, { kind: "reviewed", entries });
+    } catch (error) {
+      console.warn("Local PR review publication failed", error);
     }
   }
 
@@ -1021,7 +1057,6 @@ export class LocalPrService {
         assertOwner: ctx.assertOwner,
         actor: ctx.actor,
         initial: true,
-        publish: true,
       },
     );
   }
@@ -1270,8 +1305,8 @@ export class LocalPrService {
       {
         assertOwner: ctx.assertOwner,
         initial: true,
+        submitted: true,
         actor: ctx.actor,
-        publish: true,
       },
     );
   }
@@ -1374,8 +1409,8 @@ export class LocalPrService {
       {
         assertOwner: ctx.assertOwner,
         initial: true,
+        submitted: true,
         actor: ctx.actor,
-        publish: true,
         changes: retargeting ? ["target-changed"] : [],
       },
     );
@@ -1521,7 +1556,6 @@ export class LocalPrService {
       ctx.origin,
       {
         assertOwner: ctx.assertOwner,
-        publish: true,
         changes:
           operation === "approve"
             ? sameLocalPrApproval(record.approval, input)
@@ -1646,23 +1680,24 @@ export class LocalPrService {
             (entry.targetBranch === branch ||
               (parent && findParent(entry) === parent)),
         );
+        const batch: LocalPrReviewEntry[] = [];
         for (const { subject, observed: next } of await this.observeEntries(
           ctx.repository,
           entries,
           subjects,
         )) {
+          const before = lastAvailableObservation(subject.observation);
           const changes: LocalPrReviewNotice["changes"] = [];
           if (
             subject.targetBranch === branch &&
             next.currentTargetCommit === mergedCommit &&
-            (!subject.observation ||
-              subject.observation.review.state === "unavailable")
+            !before
           )
             changes.push("target-changed");
           if (
             next.review.state === "parent-merged" &&
             next.review.parent?.prId === summary.id &&
-            subject.observation?.review.state !== "parent-merged"
+            before?.review.state !== "parent-merged"
           )
             changes.push("parent-merged");
           await this.recordObservation(
@@ -1675,10 +1710,15 @@ export class LocalPrService {
               initial: true,
               actor: ctx.actor,
               changes,
-              publish: true,
+              batch,
             },
           );
         }
+        this.publishReviews(
+          ctx.repository.repositoryId,
+          batch,
+          ctx.assertOwner,
+        );
       } catch (error) {
         console.warn("Local PR merge follow-up failed", error);
       }

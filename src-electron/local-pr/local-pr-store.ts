@@ -16,6 +16,12 @@ import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-tu
 import { openAppDatabase } from "../storage/sqlite-connection.js";
 import type { LocalPrObservation } from "./local-pr-review.js";
 
+/** 照会不能は表示に使い、状態変化の比較には最後に確定できた観測を残す。 */
+export type LocalPrRecordedObservation = LocalPrObservation & {
+  version: number;
+  lastAvailable?: LocalPrObservation & { version: number };
+};
+
 /** 現在の Git ref に依存しない保存項目。 */
 export type LocalPrSummary = Omit<
   LocalPrDetail,
@@ -44,7 +50,7 @@ export type LocalPrRecord = {
   notifyOnCiCompletion: boolean;
   summary: LocalPrSummary;
   approval: LocalPrDetail["approval"];
-  observation?: LocalPrObservation & { version: number };
+  observation?: LocalPrRecordedObservation;
   versions: LocalPrVersion[];
   comments: LocalPrComment[];
 };
@@ -448,14 +454,17 @@ export class LocalPrStorage {
   ): boolean {
     return this.transaction(() => {
       const id = change.summary.id;
+      // json_patch では観測オブジェクト内の null も削除扱いになる。
       const update = this.db
         .prepare(
           `
         UPDATE local_prs_v7 SET revision=revision+1, updated_at=?,
-          summary_json=json_patch(?, json_object(
-            'notifyOnCiCompletion', summary_json -> '$.notifyOnCiCompletion',
-            'observation', summary_json -> '$.observation'
-          )),
+          summary_json=json_set(?,
+            CASE WHEN json_type(summary_json, '$.notifyOnCiCompletion') IS NOT NULL
+              THEN '$.notifyOnCiCompletion' END, summary_json -> '$.notifyOnCiCompletion',
+            CASE WHEN json_type(summary_json, '$.observation') IS NOT NULL
+              THEN '$.observation' END, summary_json -> '$.observation'
+          ),
           approval_json=?
         WHERE repository_id=? AND id=? AND revision=?
       `,

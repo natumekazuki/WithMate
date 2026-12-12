@@ -6,6 +6,7 @@ import {
   type LocalPrInput,
   type LocalPrOperation,
   type LocalPrResult,
+  type LocalPrWindowChange,
   type LocalPrWindowTarget,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import {
@@ -288,8 +289,8 @@ export class LocalPrWindowService {
   }
 
   /** 開いている PR ウィンドウへ再取得が必要になったことを通知する。 */
-  notify(prId?: string): void {
-    this.broadcast(LOCAL_PR_CHANGED, prId);
+  notify(change: LocalPrWindowChange): void {
+    this.broadcast(LOCAL_PR_CHANGED, change);
   }
 
   /** CI の許可や実行状態の変化を、開いているビューに反映する。 */
@@ -298,7 +299,7 @@ export class LocalPrWindowService {
   }
 
   /** 通知中に renderer が閉じた窓は、次回の取得時に正本へ追いつく。 */
-  private broadcast(channel: string, prId?: string): void {
+  private broadcast(channel: string, change?: LocalPrWindowChange): void {
     for (const { window } of this.entries.values()) {
       if (
         window.isDestroyed() ||
@@ -307,7 +308,7 @@ export class LocalPrWindowService {
       )
         continue;
       try {
-        window.webContents.send(channel, prId);
+        window.webContents.send(channel, change);
       } catch {
         /* 通知中に renderer が閉じても、正本から再読み込みできる。 */
       }

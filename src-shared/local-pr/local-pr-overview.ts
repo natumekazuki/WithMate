@@ -26,6 +26,9 @@ export const homeLocalPrRowsInput = z.strictObject({
 /** Home の行読み取りに使う、選択と操作契機。 */
 export type HomeLocalPrRowsInput = z.infer<typeof homeLocalPrRowsInput>;
 
+/** レビュー行の変更だけなら、別 repo や件数の再読込は不要。 */
+export type HomeLocalPrChange = { repositoryId: string; reviewOnly?: true };
+
 /** Home の一覧取得と、共通 PR 画面への接続を提供する。 */
 export type HomeLocalPrApi = {
   /** 保存済みの PR を Git リポジトリ単位で取得する。 */
@@ -37,7 +40,9 @@ export type HomeLocalPrApi = {
   /** 無指定なら全体一覧、指定時は同じ画面で対象の PR を表示する。 */
   openHomeLocalPr(target?: LocalPrWindowTarget): Promise<void>;
   /** 一覧の変更を購読し、解除手段を返す。 */
-  subscribeHomeLocalPrs(listener: () => void): () => void;
+  subscribeHomeLocalPrs(
+    listener: (change?: HomeLocalPrChange) => void,
+  ): () => void;
 };
 
 /** Home 一覧の読み取りチャネル。 */

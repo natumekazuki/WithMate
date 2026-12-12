@@ -15047,6 +15047,13 @@ var localPrReviewSchema = strictObject({
 		targetCommit: localPrCommitSchema.optional()
 	}).optional()
 });
+var localPrReviewEntrySchema = strictObject({
+	...prId,
+	repositoryId: path$1,
+	latestVersion: version,
+	targetBranch: branch,
+	review: localPrReviewSchema
+});
 var localPrListEntrySchema = prSummary.extend({ review: localPrReviewSchema.optional() });
 strictObject({ entries: array(strictObject({
 	...prId,
@@ -15247,11 +15254,7 @@ var localPrAgentData = {
 		id: true,
 		state: true
 	}).nullable().optional()
-}), localPrAgentData.pr_ci_log.extend({ startOffset: number().int().nonnegative().optional() }), strictObject({ entries: array(strictObject({
-	...prId,
-	repositoryId: path$1,
-	review: localPrReviewSchema
-})) }), strictObject({ allowed: boolean() }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({}), strictObject({
+}), localPrAgentData.pr_ci_log.extend({ startOffset: number().int().nonnegative().optional() }), strictObject({ entries: array(localPrReviewEntrySchema) }), strictObject({ allowed: boolean() }), strictObject({ commentId: id$2 }), strictObject({ comments: array(localPrCommentSchema) }), strictObject({}), strictObject({}), strictObject({}), strictObject({
 	target: commentEditorTarget,
 	title: string(),
 	body: string()
