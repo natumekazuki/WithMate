@@ -198,6 +198,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   };
   const entries = [detail];
   const listeners = new Set<(prId?: string) => void>();
+  const ciListeners = new Set<() => void>();
   const openListeners = new Set<(id: string) => void>();
   let fail = false;
   let reads = 0;
@@ -225,6 +226,9 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     source: activeRun.source,
   };
   let ciAllowed = true;
+  let ciPrevious = { blobId: sha, source: "commands: [npm run typecheck]" };
+  let ciReviewFails = false;
+  let ciPermissionReplyLost = false;
   const failedRun: LocalPrCiRun = {
     ...activeRun,
     id: "d1a151c8-787f-45e4-aef3-fac4fd3ca527",
@@ -328,6 +332,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         .find(({ id }) => id === prId)
         ?.versions.find((item) => item.version === version)?.headCommit;
       await reviewWait;
+      if (ciReviewFails)
+        return { ok: false, message: "CI read failed", effect: "none" };
       return {
         ok: true,
         data: {
@@ -338,9 +344,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
               ? {
                   blobId: "b".repeat(40),
                   allowed: ciAllowed,
-                  previous: ciAllowed
-                    ? null
-                    : { blobId: sha, source: "commands: [npm run typecheck]" },
+                  previous: ciAllowed ? null : ciPrevious,
                 }
               : null,
         },
@@ -349,6 +353,15 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     if (operation === "pr_ci_set_permission") {
       const change = localPrGuiInput.pr_ci_set_permission.parse(input);
       grants.push(change);
+      if (change.allowed && change.previousBlobId !== ciPrevious.blobId)
+        return {
+          ok: false,
+          code: "CI_PERMISSION_REVIEW_CHANGED",
+          message: "The comparison definition changed.",
+          effect: "none",
+        };
+      ciAllowed = change.allowed;
+      if (ciPermissionReplyLost) throw new Error("CI write reply lost");
       return { ok: true, data: { allowed: change.allowed } };
     }
     if (operation === "pr_ci_log") {
@@ -391,8 +404,13 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   };
   const api: LocalPrWindowApi = {
     execute: execute as unknown as LocalPrWindowApi["execute"],
-    /** この fixture は CI 変更通知を送らない。 */
-    subscribeCiChanged: () => () => {},
+    /** 一覧の再読取と独立した、実行開始・終了に相当する通知を送れるようにする。 */
+    subscribeCiChanged(callback) {
+      ciListeners.add(callback);
+      return () => {
+        ciListeners.delete(callback);
+      };
+    },
     /** ファイル選択回数を記録し、画像とテキストの二種類を返す。 */
     pickAttachment: async () => {
       picked += 1;
@@ -1161,6 +1179,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       previousBlobId: null,
       allowed: false,
     });
+    assert.equal(checkbox.checked, false);
     await act(async () => button("Close").click());
     const menu = first.querySelector<HTMLElement>(
       "summary[aria-label='More Actions']",
@@ -1189,10 +1208,17 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     await act(async () => changes.click());
     assert.equal(definition.getAttribute("aria-pressed"), "false");
     assert.match(permissionDialog.textContent ?? "", /npm run typecheck/u);
+    ciPrevious = { blobId: "d".repeat(40), source: "commands: [npm run lint]" };
+    await act(async () => ciListeners.forEach((listener) => listener()));
+    assert.match(permissionDialog.textContent ?? "", /npm run typecheck/u);
+    assert.doesNotMatch(permissionDialog.textContent ?? "", /npm run lint/u);
     const reviewedCheckbox = permissionDialog.querySelector<HTMLInputElement>(
       "input[type=checkbox]",
     );
     assert.ok(reviewedCheckbox);
+    const reread = Promise.withResolvers<void>();
+    reviewWait = reread.promise;
+    ciReviewFails = true;
     await act(async () => reviewedCheckbox.click());
     assert.deepEqual(grants.at(-1), {
       prId: detail.id,
@@ -1202,6 +1228,29 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       previousBlobId: sha,
       allowed: true,
     });
+    assert.equal(reviewedCheckbox.disabled, true);
+    assert.match(
+      permissionDialog.textContent ?? "",
+      /comparison definition changed/u,
+    );
+    await act(async () => reread.resolve());
+    assert.equal(reviewedCheckbox.disabled, true);
+    ciReviewFails = false;
+    await act(async () => button("Retry").click());
+    assert.match(permissionDialog.textContent ?? "", /npm run lint/u);
+    assert.match(
+      permissionDialog.textContent ?? "",
+      /comparison definition changed/u,
+    );
+    assert.equal(reviewedCheckbox.disabled, false);
+    ciPermissionReplyLost = true;
+    const writesBefore = grants.length;
+    await act(async () => reviewedCheckbox.click());
+    assert.equal(grants.length, writesBefore + 1);
+    assert.equal(grants.at(-1)?.previousBlobId, ciPrevious.blobId);
+    assert.equal(reviewedCheckbox.checked, true);
+    assert.match(permissionDialog.textContent ?? "", /CI write reply lost/u);
+    ciPermissionReplyLost = false;
     await act(async () => button("Close").click());
     for (const [state, label] of [
       ["unconfigured", "Not Configured"],

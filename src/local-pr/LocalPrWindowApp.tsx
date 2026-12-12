@@ -46,7 +46,6 @@ import { ErrorDetailsButton } from "../ui/error-details.js";
 import { DiffViewer } from "../ui/DiffViewer.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
 import { LocalPrIcon } from "./LocalPrIcon.js";
-import "../diff/diff.css";
 import "./local-pr.css";
 
 const LocalPrCommentBody = lazy(async () => ({
@@ -2685,7 +2684,6 @@ function CiPermissionsDialog({
   const [attempted, setAttempted] = useState(false);
   const [showDefinition, setShowDefinition] = useState(false);
   const refresh = useCallback(() => setRevision((value) => value + 1), []);
-  useEffect(() => api.subscribeCiChanged(refresh), [api, refresh]);
   const load = useCallback(
     () => api.execute("pr_ci_permission_review", { prId, version }),
     [api, prId, version],
@@ -2693,6 +2691,12 @@ function CiPermissionsDialog({
   const status = useRead(`${prId}:${version}:${headCommit}`, load, revision);
   const targetMatches = status.data?.headCommit === headCommit;
   const permission = targetMatches ? status.data?.permission : null;
+  const operationFailure = attempted ? failure : null;
+  const definitionIssue =
+    targetMatches && !permission && status.data
+      ? (status.data.definition.error ??
+        ciBlankStates[status.data.definition.state])
+      : null;
   const previous = permission?.previous?.source;
   const current = targetMatches ? status.data?.definition.source : null;
   const diffRows = useMemo(
@@ -2730,10 +2734,9 @@ function CiPermissionsDialog({
           Submitted Version Changed
         </p>
       )}
-      {targetMatches && !permission && status.data && (
+      {definitionIssue && definitionIssue !== operationFailure?.message && (
         <p className="local-pr-warning" role="status">
-          {status.data.definition.error ??
-            ciBlankStates[status.data.definition.state]}
+          {definitionIssue}
         </p>
       )}
       {diffRows && (
@@ -2776,9 +2779,9 @@ function CiPermissionsDialog({
           {current}
         </pre>
       ) : null}
-      {attempted && failure && (
+      {operationFailure && (
         <p className="local-pr-warning" role="alert">
-          {failure.message}
+          {operationFailure.message}
         </p>
       )}
       <div className="local-pr-actions">
@@ -2797,7 +2800,7 @@ function CiPermissionsDialog({
                   blobId: permission.blobId,
                   previousBlobId: permission.previous?.blobId ?? null,
                   allowed: event.currentTarget.checked,
-                });
+                }).finally(refresh);
               }}
             />
             Allow CI with Your OS Permissions
