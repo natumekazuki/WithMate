@@ -42,6 +42,7 @@ import {
   formatUtcDateTime,
   getLocalDateTimeInputStep,
   getLocalTimeZoneName,
+  isSameLocalDateTimeInputValue,
   previewScheduleTrigger,
   previewScheduleWindow,
   toLocalDateTimeInputValue,
@@ -228,9 +229,14 @@ export function ScheduleDetailDialog({
   const [onceInput, setOnceInput] = useState(() =>
     defaultOnceLocalDateTimeInput(),
   );
+  const [onceBadInput, setOnceBadInput] = useState(false);
   const [cronInput, setCronInput] = useState(DEFAULT_CRON_INPUT);
   const [startsAtInput, setStartsAtInput] = useState("");
+  const [startsAtBadInput, setStartsAtBadInput] = useState(false);
+  const [startsAtResetKey, setStartsAtResetKey] = useState(0);
   const [endsAtInput, setEndsAtInput] = useState("");
+  const [endsAtBadInput, setEndsAtBadInput] = useState(false);
+  const [endsAtResetKey, setEndsAtResetKey] = useState(0);
   const [clearExecutionOptions, setClearExecutionOptions] = useState(false);
   const [initialEditTrigger, setInitialEditTrigger] = useState<{
     kind: "once" | "cron";
@@ -286,6 +292,9 @@ export function ScheduleDetailDialog({
     setActionFailure(null);
     setOpenRunError("");
     setClearExecutionOptions(false);
+    setOnceBadInput(false);
+    setStartsAtBadInput(false);
+    setEndsAtBadInput(false);
     if (mode.kind === "new") {
       const initialTargetKey = mode.initialTarget
         ? sessionTargetKey(mode.initialTarget)
@@ -555,17 +564,20 @@ export function ScheduleDetailDialog({
     triggerKind === initialEditTrigger.kind &&
     (triggerKind === "cron"
       ? cronInput.trim() === initialEditTrigger.value.trim()
-      : onceInput === initialEditTrigger.value);
+      : !onceBadInput &&
+        isSameLocalDateTimeInputValue(onceInput, initialEditTrigger.value));
 
   const isEditStartsAtUnchanged =
     mode.kind === "edit" &&
     initialEditWindow !== null &&
-    startsAtInput === initialEditWindow.startsAt;
+    !startsAtBadInput &&
+    isSameLocalDateTimeInputValue(startsAtInput, initialEditWindow.startsAt);
 
   const isEditEndsAtUnchanged =
     mode.kind === "edit" &&
     initialEditWindow !== null &&
-    endsAtInput === initialEditWindow.endsAt;
+    !endsAtBadInput &&
+    isSameLocalDateTimeInputValue(endsAtInput, initialEditWindow.endsAt);
 
   // 未保存の下書きや送信中操作があるかを親へ通知し、外部 Session 遷移時の保護に使う。
   useEffect(() => {
@@ -577,10 +589,16 @@ export function ScheduleDetailDialog({
           prompt !== "" ||
           selectedTargetKey !== initialNewDraft.targetKey ||
           triggerKind !== "once" ||
-          onceInput !== initialNewDraft.onceInput ||
+          onceBadInput ||
+          !isSameLocalDateTimeInputValue(
+            onceInput,
+            initialNewDraft.onceInput,
+          ) ||
           cronInput !== DEFAULT_CRON_INPUT ||
           startsAtInput !== "" ||
-          endsAtInput !== "")) ||
+          startsAtBadInput ||
+          endsAtInput !== "" ||
+          endsAtBadInput)) ||
       (mode.kind === "edit" &&
         (prompt !== mode.schedule.input.userMessage ||
           !isEditTriggerUnchanged ||
@@ -595,17 +613,20 @@ export function ScheduleDetailDialog({
     busyAction,
     clearExecutionOptions,
     cronInput,
+    endsAtBadInput,
     endsAtInput,
     initialNewDraft,
     isEditEndsAtUnchanged,
     isEditStartsAtUnchanged,
     isEditTriggerUnchanged,
     mode,
+    onceBadInput,
     onceInput,
     onDirtyChange,
     pendingCreateAttempt,
     prompt,
     selectedTargetKey,
+    startsAtBadInput,
     startsAtInput,
     triggerKind,
   ]);
@@ -621,7 +642,10 @@ export function ScheduleDetailDialog({
             ...(isEditEndsAtUnchanged ? { endsAt: mode.schedule.endsAt } : {}),
           }
         : undefined;
-    return previewScheduleWindow(startsAtInput, endsAtInput, preserved);
+    return previewScheduleWindow(startsAtInput, endsAtInput, preserved, {
+      startsAt: startsAtBadInput,
+      endsAt: endsAtBadInput,
+    });
   }, [
     mode.kind,
     mode.kind === "edit" ? mode.schedule.startsAt : null,
@@ -630,10 +654,18 @@ export function ScheduleDetailDialog({
     isEditEndsAtUnchanged,
     startsAtInput,
     endsAtInput,
+    startsAtBadInput,
+    endsAtBadInput,
   ]);
 
   const triggerPreview = useMemo(() => {
     if (mode.kind !== "new" && mode.kind !== "edit") return null;
+    if (triggerKind === "once" && onceBadInput) {
+      return {
+        status: "invalid" as const,
+        message: "Enter a valid date and time.",
+      };
+    }
     if (mode.kind === "edit" && isEditTriggerUnchanged) {
       const originalTrigger = mode.schedule.trigger;
       const now = new Date();
@@ -670,6 +702,7 @@ export function ScheduleDetailDialog({
     mode.kind === "edit" ? mode.schedule.trigger : null,
     isEditTriggerUnchanged,
     triggerKind,
+    onceBadInput,
     onceInput,
     cronInput,
     windowPreview,
@@ -1607,6 +1640,7 @@ export function ScheduleDetailDialog({
                   disabled={busyAction !== null}
                   onClick={() => {
                     setTriggerKind("once");
+                    setOnceBadInput(false);
                     if (actionFailure?.effect === "none") {
                       setActionFailure(null);
                     }
@@ -1620,6 +1654,7 @@ export function ScheduleDetailDialog({
                   disabled={busyAction !== null}
                   onClick={() => {
                     setTriggerKind("cron");
+                    setOnceBadInput(false);
                     if (actionFailure?.effect === "none") {
                       setActionFailure(null);
                     }
@@ -1639,11 +1674,31 @@ export function ScheduleDetailDialog({
                 aria-label={`Run At In ${localTimeZoneName}`}
                 value={onceInput}
                 disabled={busyAction !== null}
-                onChange={(event) => {
-                  setOnceInput(event.target.value);
+                onInput={(event) => {
+                  const target = event.currentTarget;
+                  setOnceInput(target.value);
+                  setOnceBadInput(Boolean(target.validity?.badInput));
                   if (actionFailure?.effect === "none") {
                     setActionFailure(null);
                   }
+                }}
+                onChange={(event) => {
+                  const target = event.currentTarget;
+                  setOnceInput(target.value);
+                  setOnceBadInput(Boolean(target.validity?.badInput));
+                  if (actionFailure?.effect === "none") {
+                    setActionFailure(null);
+                  }
+                }}
+                onKeyUp={(event) => {
+                  setOnceBadInput(
+                    Boolean(event.currentTarget.validity?.badInput),
+                  );
+                }}
+                onBlur={(event) => {
+                  setOnceBadInput(
+                    Boolean(event.currentTarget.validity?.badInput),
+                  );
                 }}
               />
             ) : (
@@ -1712,6 +1767,7 @@ export function ScheduleDetailDialog({
                 </label>
                 <div className="schedule-datetime-row">
                   <input
+                    key={startsAtResetKey}
                     id="schedule-form-starts-at"
                     type="datetime-local"
                     step={startsAtInputStep}
@@ -1719,20 +1775,45 @@ export function ScheduleDetailDialog({
                     aria-label={`Start At In ${localTimeZoneName}`}
                     value={startsAtInput}
                     disabled={busyAction !== null}
-                    onChange={(event) => {
-                      setStartsAtInput(event.target.value);
+                    onInput={(event) => {
+                      const target = event.currentTarget;
+                      setStartsAtInput(target.value);
+                      setStartsAtBadInput(Boolean(target.validity?.badInput));
                       if (actionFailure?.effect === "none") {
                         setActionFailure(null);
                       }
+                    }}
+                    onChange={(event) => {
+                      const target = event.currentTarget;
+                      setStartsAtInput(target.value);
+                      setStartsAtBadInput(Boolean(target.validity?.badInput));
+                      if (actionFailure?.effect === "none") {
+                        setActionFailure(null);
+                      }
+                    }}
+                    onKeyUp={(event) => {
+                      setStartsAtBadInput(
+                        Boolean(event.currentTarget.validity?.badInput),
+                      );
+                    }}
+                    onBlur={(event) => {
+                      setStartsAtBadInput(
+                        Boolean(event.currentTarget.validity?.badInput),
+                      );
                     }}
                   />
                   <button
                     type="button"
                     className="drawer-toggle compact secondary schedule-datetime-clear"
                     aria-label="Clear Start At"
-                    disabled={busyAction !== null || startsAtInput === ""}
+                    disabled={
+                      busyAction !== null ||
+                      (startsAtInput === "" && !startsAtBadInput)
+                    }
                     onClick={() => {
                       setStartsAtInput("");
+                      setStartsAtBadInput(false);
+                      setStartsAtResetKey((current) => current + 1);
                       if (actionFailure?.effect === "none") {
                         setActionFailure(null);
                       }
@@ -1757,6 +1838,7 @@ export function ScheduleDetailDialog({
                 </label>
                 <div className="schedule-datetime-row">
                   <input
+                    key={endsAtResetKey}
                     id="schedule-form-ends-at"
                     type="datetime-local"
                     step={endsAtInputStep}
@@ -1764,20 +1846,45 @@ export function ScheduleDetailDialog({
                     aria-label={`End At In ${localTimeZoneName}`}
                     value={endsAtInput}
                     disabled={busyAction !== null}
-                    onChange={(event) => {
-                      setEndsAtInput(event.target.value);
+                    onInput={(event) => {
+                      const target = event.currentTarget;
+                      setEndsAtInput(target.value);
+                      setEndsAtBadInput(Boolean(target.validity?.badInput));
                       if (actionFailure?.effect === "none") {
                         setActionFailure(null);
                       }
+                    }}
+                    onChange={(event) => {
+                      const target = event.currentTarget;
+                      setEndsAtInput(target.value);
+                      setEndsAtBadInput(Boolean(target.validity?.badInput));
+                      if (actionFailure?.effect === "none") {
+                        setActionFailure(null);
+                      }
+                    }}
+                    onKeyUp={(event) => {
+                      setEndsAtBadInput(
+                        Boolean(event.currentTarget.validity?.badInput),
+                      );
+                    }}
+                    onBlur={(event) => {
+                      setEndsAtBadInput(
+                        Boolean(event.currentTarget.validity?.badInput),
+                      );
                     }}
                   />
                   <button
                     type="button"
                     className="drawer-toggle compact secondary schedule-datetime-clear"
                     aria-label="Clear End At"
-                    disabled={busyAction !== null || endsAtInput === ""}
+                    disabled={
+                      busyAction !== null ||
+                      (endsAtInput === "" && !endsAtBadInput)
+                    }
                     onClick={() => {
                       setEndsAtInput("");
+                      setEndsAtBadInput(false);
+                      setEndsAtResetKey((current) => current + 1);
                       if (actionFailure?.effect === "none") {
                         setActionFailure(null);
                       }

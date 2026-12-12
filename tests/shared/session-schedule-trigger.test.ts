@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
 import {
+  intersectSessionScheduleWindows,
   isValidSessionScheduleWindow,
   latestDueSessionScheduleOccurrence,
   nextSessionScheduleOccurrence,
@@ -425,6 +426,64 @@ it("有効期間の境界時刻を含め、片側指定・開始＝終了・期�
       startsAt: "2026-12-12T11:00:00.000Z",
       endsAt: "2026-12-12T10:00:00.000Z",
     }),
+    null,
+  );
+
+  // 4桁年の UTC ISO 表現上限(9999-12-31T23:59:59.999Z)を超える次回は次回なし(null)として扱う。
+  const yearly: SessionScheduleTrigger = {
+    kind: "cron",
+    expression: "0 0 1 1 *",
+  };
+  assert.equal(
+    nextSessionScheduleOccurrence(yearly, at("2030-08-01T00:00:00.000Z"), {
+      startsAt: "9999-12-01T00:00:00.000Z",
+      endsAt: null,
+    }),
+    null,
+  );
+  assert.deepEqual(
+    nextSessionScheduleOccurrence(yearly, at("9998-01-01T00:00:00.000Z"), {
+      startsAt: "9998-12-01T00:00:00.000Z",
+      endsAt: null,
+    }),
+    at("9999-01-01T00:00:00.000Z"),
+  );
+
+  // 有効期間の積集合: 重なりがあれば狭い境界を返し、重なりがなければ空範囲(開始＞終了)として無効判定になる。
+  assert.deepEqual(
+    intersectSessionScheduleWindows(
+      {
+        startsAt: "2026-12-12T08:07:00.000Z",
+        endsAt: "2026-12-12T08:10:00.000Z",
+      },
+      {
+        startsAt: null,
+        endsAt: "2026-12-12T08:07:00.000Z",
+      },
+    ),
+    {
+      startsAt: "2026-12-12T08:07:00.000Z",
+      endsAt: "2026-12-12T08:07:00.000Z",
+    },
+  );
+  const disjointIntersection = intersectSessionScheduleWindows(
+    {
+      startsAt: "2026-12-12T08:07:00.000Z",
+      endsAt: "2026-12-12T08:10:00.000Z",
+    },
+    {
+      startsAt: "2026-12-12T09:00:00.000Z",
+      endsAt: "2026-12-12T10:00:00.000Z",
+    },
+  );
+  assert.equal(isValidSessionScheduleWindow(disjointIntersection), false);
+  assert.equal(
+    latestDueSessionScheduleOccurrence(
+      hourly,
+      at("2026-12-12T08:00:00.000Z"),
+      at("2026-12-12T10:00:00.000Z"),
+      disjointIntersection,
+    ),
     null,
   );
 });

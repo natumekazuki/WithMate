@@ -2683,16 +2683,40 @@ test("予約の有効期間はCronと単発の発火・settlement・再起動cat
   const dispatchedBeforePendingEdit = f.dispatched.length;
   // 09:01 に終了延長した単発は保留 09:00 を保持、終了短縮で外れた Cron は保留 09:00 を除外。
   f.setNow("2030-08-02T09:01:00.000Z");
-  await f.schedules.execute(user, "update", {
-    id: pendingOnceKept.id,
-    expectedRevision: pendingOnceKept.revision,
-    endsAt: "2030-08-02T11:00:00.000Z",
-  });
-  await f.schedules.execute(user, "update", {
-    id: pendingCronDropped.id,
-    expectedRevision: pendingCronDropped.revision,
-    endsAt: "2030-08-02T08:30:00.000Z",
-  });
+  const extendedPendingOnce = schedule(
+    await f.schedules.execute(user, "update", {
+      id: pendingOnceKept.id,
+      expectedRevision: pendingOnceKept.revision,
+      endsAt: "2030-08-02T11:00:00.000Z",
+    }),
+  );
+  const droppedPendingCron = schedule(
+    await f.schedules.execute(user, "update", {
+      id: pendingCronDropped.id,
+      expectedRevision: pendingCronDropped.revision,
+      endsAt: "2030-08-02T08:30:00.000Z",
+    }),
+  );
+  // 保留 09:00 が残っている単発は get/list の nextAt にも 09:00 が反映され、nextAt null の予約より前に並ぶ。
+  assert.equal(extendedPendingOnce.nextAt, "2030-08-02T09:00:00.000Z");
+  assert.equal(droppedPendingCron.nextAt, null);
+  const listWhilePending = sessionSchedulePageSchema.parse(
+    await f.schedules.execute(user, "list", { state: "active", limit: 50 }),
+  );
+  const keptIndex = listWhilePending.items.findIndex(
+    (item) => item.id === pendingOnceKept.id,
+  );
+  const droppedIndex = listWhilePending.items.findIndex(
+    (item) => item.id === pendingCronDropped.id,
+  );
+  assert.ok(keptIndex >= 0 && droppedIndex >= 0 && keptIndex < droppedIndex);
+  assert.equal(
+    listWhilePending.items[keptIndex]?.nextAt,
+    "2030-08-02T09:00:00.000Z",
+  );
+  // 過去の pending_occurrence_at でタイマーが 0ms 連打にならないこと。
+  await f.evaluate();
+  assert.equal(f.getActiveTimer()?.delayMs, 60_000);
   f.setProviderUnavailable(null);
   f.setNow("2030-08-02T09:02:00.000Z");
   await f.evaluate();
@@ -2755,6 +2779,187 @@ test("予約の有効期間はCronと単発の発火・settlement・再起動cat
     f.dispatched.at(-1)?.captured.origin?.schedule?.occurrenceAt,
     "2030-08-02T11:00:00.000Z",
   );
+  await f.schedules.execute(user, "cancel", { id: futureStartCron.id });
+
+  // 未選択の毎分 Cron が複数回遅れた状態で endsAt を短縮しても、旧期間と新期間の積集合にある回は取りこぼさない。
+  f.setNow("2030-08-03T08:06:00.000Z");
+  const delayedOverlapCron = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "* * * * *" },
+      startsAt: "2030-08-03T08:07:00.000Z",
+      endsAt: "2030-08-03T08:10:00.000Z",
+      input: { userMessage: "Intersection retention on shrink" },
+    }),
+  );
+  const dispatchedBeforeShrink = f.dispatched.length;
+  f.setNow("2030-08-03T08:08:00.000Z");
+  const shrunkOverlap = schedule(
+    await f.schedules.execute(user, "update", {
+      id: delayedOverlapCron.id,
+      expectedRevision: delayedOverlapCron.revision,
+      endsAt: "2030-08-03T08:07:00.000Z",
+    }),
+  );
+  assert.equal(shrunkOverlap.nextAt, "2030-08-03T08:07:00.000Z");
+  await f.evaluate();
+  assert.equal(f.dispatched.length, dispatchedBeforeShrink + 1);
+  assert.equal(
+    f.dispatched.at(-1)?.captured.origin?.schedule?.id,
+    delayedOverlapCron.id,
+  );
+  assert.equal(
+    f.dispatched.at(-1)?.captured.origin?.schedule?.occurrenceAt,
+    "2030-08-03T08:07:00.000Z",
+  );
+  await f.schedules.execute(user, "cancel", { id: delayedOverlapCron.id });
+
+  // 再試行待ちの回は有効期間変更で期間外になったら解除し、期間内に残る変更では維持する。
+  // 実行中に期間外へ変わった回がその後失敗確定しても retryAt は設定しない。
+  f.setNow("2030-08-03T08:55:00.000Z");
+  const retryDropped = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      startsAt: "2030-08-03T09:00:00.000Z",
+      endsAt: "2030-08-03T12:00:00.000Z",
+      input: { userMessage: "Drop retry outside new window" },
+    }),
+  );
+  const retryKept = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      startsAt: "2030-08-03T09:00:00.000Z",
+      endsAt: "2030-08-03T12:00:00.000Z",
+      input: { userMessage: "Keep retry inside extended window" },
+    }),
+  );
+  f.setDispatch(async (receipt, onStarted) =>
+    f.runRealTerminal(receipt, onStarted, {
+      phase: "failed",
+      completedAt: "2030-08-03T09:01:00.000Z",
+      reason: "Transient provider error",
+    }),
+  );
+  f.setNow("2030-08-03T09:00:00.000Z");
+  await f.evaluate();
+  const droppedAfterFail = schedule(
+    await f.schedules.execute(user, "get", { id: retryDropped.id }),
+  );
+  const keptAfterFail = schedule(
+    await f.schedules.execute(user, "get", { id: retryKept.id }),
+  );
+  assert.equal(droppedAfterFail.latestRun?.retryAt, "2030-08-03T09:06:00.000Z");
+  assert.equal(keptAfterFail.latestRun?.retryAt, "2030-08-03T09:06:00.000Z");
+
+  f.setNow("2030-08-03T09:02:00.000Z");
+  const movedOut = schedule(
+    await f.schedules.execute(user, "update", {
+      id: retryDropped.id,
+      expectedRevision: droppedAfterFail.revision,
+      startsAt: "2030-08-03T10:00:00.000Z",
+    }),
+  );
+  const extendedIn = schedule(
+    await f.schedules.execute(user, "update", {
+      id: retryKept.id,
+      expectedRevision: keptAfterFail.revision,
+      endsAt: "2030-08-03T13:00:00.000Z",
+    }),
+  );
+  assert.equal(movedOut.latestRun?.retryAt, null);
+  assert.equal(movedOut.nextAt, "2030-08-03T10:00:00.000Z");
+  assert.equal(extendedIn.latestRun?.retryAt, "2030-08-03T09:06:00.000Z");
+
+  const dispatchedBeforeRetry = f.dispatched.length;
+  f.setNow("2030-08-03T09:06:00.000Z");
+  await f.evaluate();
+  // 期間内維持の retryKept だけ attempt 2 が発火し、期間外へ動いた retryDropped は再試行されない。
+  assert.equal(f.dispatched.length, dispatchedBeforeRetry + 1);
+  assert.equal(
+    f.dispatched.at(-1)?.captured.origin?.schedule?.id,
+    retryKept.id,
+  );
+  assert.equal(f.dispatched.at(-1)?.captured.origin?.schedule?.attempt, 2);
+  await f.schedules.execute(user, "cancel", { id: retryDropped.id });
+  await f.schedules.execute(user, "cancel", { id: retryKept.id });
+
+  // 実行中の回が失敗確定する前に有効期間外へ変わった場合も settlement で retryAt を立てない。
+  f.setNow("2030-08-03T10:55:00.000Z");
+  const settleOutsideRetry = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      startsAt: "2030-08-03T11:00:00.000Z",
+      endsAt: "2030-08-03T13:00:00.000Z",
+      input: { userMessage: "No retry after window move before settle" },
+    }),
+  );
+  const releaseFailSettle = Promise.withResolvers<void>();
+  const dispatchedBeforeSettleFail = f.dispatched.length;
+  f.setDispatch(async (receipt, onStarted) =>
+    f.runRealTerminal(receipt, onStarted, {
+      phase: "failed",
+      completedAt: "2030-08-03T11:01:00.000Z",
+      reason: "Provider error after window change",
+      /** 有効期間変更の完了まで失敗確定を待つ。 */
+      beforeTerminal: async () => {
+        await releaseFailSettle.promise;
+      },
+    }),
+  );
+  f.setNow("2030-08-03T11:00:00.000Z");
+  const failSettleEval = f.evaluate();
+  await waitFor(() => f.dispatched.length === dispatchedBeforeSettleFail + 1);
+  await f.schedules.execute(user, "update", {
+    id: settleOutsideRetry.id,
+    expectedRevision: settleOutsideRetry.revision,
+    startsAt: "2030-08-03T12:00:00.000Z",
+  });
+  releaseFailSettle.resolve();
+  await failSettleEval;
+  const settledOutside = schedule(
+    await f.schedules.execute(user, "get", { id: settleOutsideRetry.id }),
+  );
+  assert.equal(settledOutside.latestRun?.status, "failed");
+  assert.equal(settledOutside.latestRun?.retryAt, null);
+  assert.equal(settledOutside.nextAt, "2030-08-03T12:00:00.000Z");
+  await f.schedules.execute(user, "cancel", { id: settleOutsideRetry.id });
+
+  // 4桁年の表現上限を超える次回(9999-12-01 開始の毎年1/1 Cron)は nextAt: null となり、契約検証も他予約のタイマーも壊さない。
+  f.setNow("2030-08-04T08:05:00.000Z");
+  const farFutureCron = sessionScheduleSchema.parse(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 0 1 1 *" },
+      startsAt: "9999-12-01T00:00:00.000Z",
+      input: { userMessage: "Far future year boundary" },
+    }),
+  );
+  assert.equal(farFutureCron.nextAt, null);
+  sessionScheduleSchema.parse(
+    await f.schedules.execute(user, "get", { id: farFutureCron.id }),
+  );
+  sessionSchedulePageSchema.parse(
+    await f.schedules.execute(user, "list", { limit: 50 }),
+  );
+  const nearOnce = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "once", at: "2030-08-04T08:30:00.000Z" },
+      input: { userMessage: "Near schedule unaffected by far future" },
+    }),
+  );
+  assert.equal(nearOnce.nextAt, "2030-08-04T08:30:00.000Z");
+  await f.evaluate();
+  assert.equal(f.getActiveTimer()?.delayMs, 25 * 60_000);
 });
 
 /** 予約操作が確定拒否として失敗したことを確かめ、その例外を返す。 */

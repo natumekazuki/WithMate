@@ -14,6 +14,27 @@ export type SessionScheduleWindow = {
 export const SESSION_SCHEDULE_WINDOW_ORDER_ERROR =
   "Schedule end time must be on or after the start time.";
 
+/** 公開 ISO 形式（4桁年）および SQLite の文字列順で表現・比較できる日時範囲。 */
+const MIN_SESSION_SCHEDULE_TIMESTAMP_MS = Date.UTC(0, 0, 1, 0, 0, 0, 0);
+const MAX_SESSION_SCHEDULE_TIMESTAMP_MS = Date.UTC(
+  9999,
+  11,
+  31,
+  23,
+  59,
+  59,
+  999,
+);
+
+/** 公開 ISO 日時および SQLite 文字列比較で安全に扱える 4 桁年範囲内か判定する。 */
+function isRepresentableScheduleTimestamp(timestampMs: number): boolean {
+  return (
+    Number.isFinite(timestampMs) &&
+    timestampMs >= MIN_SESSION_SCHEDULE_TIMESTAMP_MS &&
+    timestampMs <= MAX_SESSION_SCHEDULE_TIMESTAMP_MS
+  );
+}
+
 /** 有効期間の境界時刻をミリ秒へ解釈する。片側未指定は null、不正値は NaN を返す。 */
 function parseWindowBounds(window?: SessionScheduleWindow | null): {
   startsAtMs: number | null;
@@ -52,6 +73,28 @@ export function isWithinSessionScheduleWindow(
   return true;
 }
 
+/** 2つの有効期間の共通範囲を返す。重なりがなければ開始＞終了となるため評価器で空範囲として扱われる。 */
+export function intersectSessionScheduleWindows(
+  left?: SessionScheduleWindow | null,
+  right?: SessionScheduleWindow | null,
+): SessionScheduleWindow {
+  const leftBounds = parseWindowBounds(left);
+  const rightBounds = parseWindowBounds(right);
+  const startsAt =
+    leftBounds.startsAtMs !== null && rightBounds.startsAtMs !== null
+      ? leftBounds.startsAtMs >= rightBounds.startsAtMs
+        ? left!.startsAt!
+        : right!.startsAt!
+      : (left?.startsAt ?? right?.startsAt ?? null);
+  const endsAt =
+    leftBounds.endsAtMs !== null && rightBounds.endsAtMs !== null
+      ? leftBounds.endsAtMs <= rightBounds.endsAtMs
+        ? left!.endsAt!
+        : right!.endsAt!
+      : (left?.endsAt ?? right?.endsAt ?? null);
+  return { startsAt, endsAt };
+}
+
 /** 5-field Cronを、指定した瞬間から前後へたどれる形で解釈する。 */
 function parseCron(expression: string, currentDate: Date): CronExpression {
   if (expression.trim().split(/\s+/).length !== 5) {
@@ -69,7 +112,7 @@ export function validateSessionScheduleCron(expression: string): void {
   parseCron(expression, new Date(0));
 }
 
-/** `after` より後かつ有効期間内の最初の発火時刻。該当がなければ null。 */
+/** `after` より後かつ有効期間内の最初の発火時刻。該当がないか 4 桁年 ISO 範囲を超える場合は null。 */
 export function nextSessionScheduleOccurrence(
   trigger: SessionScheduleTrigger,
   after: Date,
@@ -79,13 +122,14 @@ export function nextSessionScheduleOccurrence(
   if (!Number.isFinite(afterMs) || !isValidSessionScheduleWindow(window)) {
     return null;
   }
+  if (afterMs >= MAX_SESSION_SCHEDULE_TIMESTAMP_MS) return null;
   const { startsAtMs, endsAtMs } = parseWindowBounds(window);
   if (endsAtMs !== null && afterMs >= endsAtMs) return null;
 
   if (trigger.kind === "once") {
     const at = new Date(trigger.at);
     const atMs = at.getTime();
-    if (!Number.isFinite(atMs) || atMs <= afterMs) return null;
+    if (!isRepresentableScheduleTimestamp(atMs) || atMs <= afterMs) return null;
     if (startsAtMs !== null && atMs < startsAtMs) return null;
     if (endsAtMs !== null && atMs > endsAtMs) return null;
     return at;
@@ -94,15 +138,19 @@ export function nextSessionScheduleOccurrence(
   // startsAt ちょうどを含めるため、startsAt 指定時は 1ms 前と after の遅い方から次を探す。
   const searchAfterMs =
     startsAtMs !== null ? Math.max(afterMs, startsAtMs - 1) : afterMs;
+  if (searchAfterMs >= MAX_SESSION_SCHEDULE_TIMESTAMP_MS) return null;
   const parsed = parseCron(trigger.expression, new Date(searchAfterMs));
   let candidate = parsed.next().toDate();
   while (
     candidate.getTime() <= afterMs ||
     (startsAtMs !== null && candidate.getTime() < startsAtMs)
   ) {
+    if (candidate.getTime() > MAX_SESSION_SCHEDULE_TIMESTAMP_MS) return null;
     candidate = parsed.next().toDate();
   }
-  if (endsAtMs !== null && candidate.getTime() > endsAtMs) return null;
+  const candidateMs = candidate.getTime();
+  if (!isRepresentableScheduleTimestamp(candidateMs)) return null;
+  if (endsAtMs !== null && candidateMs > endsAtMs) return null;
   return candidate;
 }
 
@@ -123,7 +171,8 @@ export function latestDueSessionScheduleOccurrence(
     return null;
   }
   const { startsAtMs, endsAtMs } = parseWindowBounds(window);
-  const upperMs = endsAtMs !== null ? Math.min(nowMs, endsAtMs) : nowMs;
+  const rawUpperMs = endsAtMs !== null ? Math.min(nowMs, endsAtMs) : nowMs;
+  const upperMs = Math.min(rawUpperMs, MAX_SESSION_SCHEDULE_TIMESTAMP_MS);
   if (upperMs <= afterMs) return null;
   if (startsAtMs !== null && upperMs < startsAtMs) return null;
 
@@ -131,7 +180,7 @@ export function latestDueSessionScheduleOccurrence(
     const at = new Date(trigger.at);
     const atMs = at.getTime();
     if (
-      !Number.isFinite(atMs) ||
+      !isRepresentableScheduleTimestamp(atMs) ||
       atMs <= afterMs ||
       atMs > upperMs ||
       (startsAtMs !== null && atMs < startsAtMs)
@@ -147,9 +196,11 @@ export function latestDueSessionScheduleOccurrence(
   while (latest.getTime() > upperMs) {
     latest = parsed.prev().toDate();
   }
+  const latestMs = latest.getTime();
   if (
-    latest.getTime() <= afterMs ||
-    (startsAtMs !== null && latest.getTime() < startsAtMs)
+    !isRepresentableScheduleTimestamp(latestMs) ||
+    latestMs <= afterMs ||
+    (startsAtMs !== null && latestMs < startsAtMs)
   ) {
     return null;
   }

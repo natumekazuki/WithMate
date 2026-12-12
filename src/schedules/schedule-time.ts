@@ -147,12 +147,63 @@ export function getLocalDateTimeInputStep(
   return hasSeconds ? "1" : undefined;
 }
 
+/** `<input type="datetime-local">` のローカル日時文字列パターン。 */
+const LOCAL_DATE_TIME_INPUT_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/;
+
+/** `<input type="datetime-local">` の壁時計表記を末尾ゼロ差を吸収した正準形式へ揃える。 */
+export function normalizeLocalDateTimeInputValue(value: string): string | null {
+  const match = LOCAL_DATE_TIME_INPUT_PATTERN.exec(value.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  const second = match[6] ? Number(match[6]) : 0;
+  const millisecond = match[7] ? Number(match[7].padEnd(3, "0")) : 0;
+  // 夏時間の影響を避けるため UTC の暦検証だけで存在しない日付・時刻を弾く。
+  const utcDate = new Date(
+    Date.UTC(year, month - 1, day, hour, minute, second, millisecond),
+  );
+  if (
+    !Number.isFinite(utcDate.getTime()) ||
+    utcDate.getUTCFullYear() !== year ||
+    utcDate.getUTCMonth() !== month - 1 ||
+    utcDate.getUTCDate() !== day ||
+    utcDate.getUTCHours() !== hour ||
+    utcDate.getUTCMinutes() !== minute ||
+    utcDate.getUTCSeconds() !== second ||
+    utcDate.getUTCMilliseconds() !== millisecond
+  ) {
+    return null;
+  }
+  const base = `${String(year).padStart(4, "0")}-${pad2(month)}-${pad2(day)}T${pad2(hour)}:${pad2(minute)}`;
+  if (millisecond !== 0) {
+    return `${base}:${pad2(second)}.${pad3(millisecond)}`;
+  }
+  if (second !== 0) {
+    return `${base}:${pad2(second)}`;
+  }
+  return base;
+}
+
+/** 2つのローカル日時入力が同じ壁時計日時を表すかを、ミリ秒末尾ゼロ差（`.12` と `.120` 等）を吸収して比較する。 */
+export function isSameLocalDateTimeInputValue(
+  left: string,
+  right: string,
+): boolean {
+  const leftTrimmed = left.trim();
+  const rightTrimmed = right.trim();
+  if (leftTrimmed === rightTrimmed) return true;
+  const normalizedLeft = normalizeLocalDateTimeInputValue(leftTrimmed);
+  const normalizedRight = normalizeLocalDateTimeInputValue(rightTrimmed);
+  return normalizedLeft !== null && normalizedLeft === normalizedRight;
+}
+
 /** `<input type="datetime-local">` のローカル時刻文字列（分・秒・ミリ秒）を UTC の ISO 文字列へ変換する。 */
 export function parseLocalDateTimeInputValue(value: string): string | null {
-  const match =
-    /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(
-      value.trim(),
-    );
+  const match = LOCAL_DATE_TIME_INPUT_PATTERN.exec(value.trim());
   if (!match) return null;
   const year = Number(match[1]);
   const month = Number(match[2]);
@@ -213,8 +264,18 @@ export function previewScheduleWindow(
     startsAt?: string | null;
     endsAt?: string | null;
   },
+  badInput?: {
+    startsAt?: boolean;
+    endsAt?: boolean;
+  },
 ): ScheduleWindowPreview {
   let startsAt: string | null;
+  if (badInput?.startsAt) {
+    return {
+      status: "invalid",
+      message: "Enter a valid start date and time.",
+    };
+  }
   if (preserved && preserved.startsAt !== undefined) {
     startsAt = preserved.startsAt;
   } else if (!startsAtLocalInput.trim()) {
@@ -231,6 +292,12 @@ export function previewScheduleWindow(
   }
 
   let endsAt: string | null;
+  if (badInput?.endsAt) {
+    return {
+      status: "invalid",
+      message: "Enter a valid end date and time.",
+    };
+  }
   if (preserved && preserved.endsAt !== undefined) {
     endsAt = preserved.endsAt;
   } else if (!endsAtLocalInput.trim()) {

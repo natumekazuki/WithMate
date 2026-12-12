@@ -12,6 +12,7 @@ import {
   type SessionScheduleState,
 } from "../../src-shared/session/session-schedule.js";
 import {
+  intersectSessionScheduleWindows,
   isValidSessionScheduleWindow,
   isWithinSessionScheduleWindow,
   latestDueSessionScheduleOccurrence,
@@ -280,6 +281,10 @@ export class SessionScheduleStorage {
           "A one-time schedule cannot remain paused.",
         );
 
+      if (windowChanged) {
+        this.clearRetriesOutsideWindow(row.id, nextWindow);
+      }
+
       let evaluatedThrough = row.evaluated_through;
       let nextAt = row.next_at;
       let pendingOccurrenceAt = row.pending_occurrence_at;
@@ -290,19 +295,30 @@ export class SessionScheduleStorage {
         pendingOccurrenceAt = null;
       } else if (windowChanged) {
         if (row.state === "active") {
-          // 既に保留中の回、または旧期間で期限到来済みの未選択回（稼働中重複を除く）は
-          // 新しい有効期間に含まれる場合だけ保持し、新しい範囲で過去の回は生み直さない。
-          const candidatePending =
-            row.pending_occurrence_at !== null
+          // 既に選択済みの保留回は新期間内ならそのまま保持し、未選択かつ前回未完了なしのときだけ
+          // 新旧期間の共通範囲で最新の到来回を求める（旧期間外の過去回は生み直さない）。
+          if (row.pending_occurrence_at !== null) {
+            pendingOccurrenceAt = isWithinSessionScheduleWindow(
+              row.pending_occurrence_at,
+              nextWindow,
+            )
               ? row.pending_occurrence_at
-              : !this.hasUnfinishedRun(row.id)
-                ? this.latestDue(row, definition, now)
-                : null;
-          pendingOccurrenceAt =
-            candidatePending !== null &&
-            isWithinSessionScheduleWindow(candidatePending, nextWindow)
-              ? candidatePending
               : null;
+          } else if (!this.hasUnfinishedRun(row.id)) {
+            const commonWindow = intersectSessionScheduleWindows(
+              this.windowOf(definition),
+              nextWindow,
+            );
+            pendingOccurrenceAt =
+              latestDueSessionScheduleOccurrence(
+                definition.trigger,
+                new Date(row.evaluated_through),
+                new Date(now),
+                commonWindow,
+              )?.toISOString() ?? null;
+          } else {
+            pendingOccurrenceAt = null;
+          }
           nextAt = this.next(trigger, now, nextWindow);
         } else {
           pendingOccurrenceAt = null;
@@ -451,6 +467,7 @@ export class SessionScheduleStorage {
               WHEN s.state = 'active' THEN COALESCE(
                 (SELECT MIN(r.retry_at) FROM session_schedule_runs_v9 r
                  WHERE r.schedule_id = s.id AND r.retry_at IS NOT NULL),
+                s.pending_occurrence_at,
                 s.next_at
               )
               ELSE NULL
@@ -459,6 +476,7 @@ export class SessionScheduleStorage {
               WHEN s.state = 'active' THEN COALESCE(
                 (SELECT MIN(r.retry_at) FROM session_schedule_runs_v9 r
                  WHERE r.schedule_id = s.id AND r.retry_at IS NOT NULL),
+                s.pending_occurrence_at,
                 s.next_at
               )
               ELSE NULL
@@ -937,6 +955,28 @@ export class SessionScheduleStorage {
       .run(id);
   }
 
+  /** 有効期間から外れた元の発生時刻に紐づく未受付の自動再試行だけを解除する。 */
+  private clearRetriesOutsideWindow(
+    id: string,
+    window: SessionScheduleWindow,
+  ): void {
+    const rows = this.db
+      .prepare(
+        `SELECT occurrence_at, attempt FROM session_schedule_runs_v9
+        WHERE schedule_id = ? AND retry_at IS NOT NULL`,
+      )
+      .all(id) as Array<{ occurrence_at: string; attempt: number }>;
+    const clear = this.db.prepare(
+      `UPDATE session_schedule_runs_v9 SET retry_at = NULL
+      WHERE schedule_id = ? AND occurrence_at = ? AND attempt = ?`,
+    );
+    for (const row of rows) {
+      if (!isWithinSessionScheduleWindow(row.occurrence_at, window)) {
+        clear.run(id, row.occurrence_at, row.attempt);
+      }
+    }
+  }
+
   /** Agent の操作は実行中 Turn の権限が有効な間だけ、保存済みの個体と Turn を照合して書き込む。 */
   private mutate<T>(actor: SessionScheduleActor, run: () => T): T {
     return this.transaction(() => {
@@ -1149,7 +1189,10 @@ export class SessionScheduleStorage {
       state: row.state,
       pauseReason: definition.pauseReason,
       revision: row.revision,
-      nextAt: row.next_at,
+      nextAt:
+        row.state === "active"
+          ? (row.pending_occurrence_at ?? row.next_at)
+          : null,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       latestRun: latest ? this.projectRun(latest) : null,
