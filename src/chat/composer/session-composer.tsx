@@ -791,7 +791,7 @@ export function SessionComposerExpanded({
                 title="Clear reply target"
                 className="drawer-toggle compact secondary composer-icon-button"
                 type="button"
-                disabled={isComposerDisabled || composerFrozen}
+                disabled={queuedTurnEdit.busy || composerFrozen}
                 onClick={queuedTurnEdit.reply.onClear}
               >
                 <ComposerIcon name="close" />
