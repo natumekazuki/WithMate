@@ -21,7 +21,7 @@ import type {
 // @test-value v2
 // kind = "contract"
 // claim = "失敗レスポンスから保存済みの確定失敗を再実行し、Detailsで編集差と元送信者を示す。取得失敗から再取得でき、二重送信を防ぐ"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action Dock・回復操作; docs/design/session-run-lifecycle.md#gui-turn-queue" }
+// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; docs/design/session-history.md: Main列の初期枠・子Session枠" }
 // fault = "失敗以外に操作を出す、編集差や取得失敗を伏せる、対象identityを取り違える、受付中に二重送信する"
 // observable = "失敗レスポンスの操作、Detailsの編集差・元送信者の項目と説明文の不在、失敗の表示・回復、送信された対象と要求数"
 // observation_boundary = "component-behavior"

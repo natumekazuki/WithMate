@@ -12,7 +12,7 @@ import {
 // @test-value v2
 // kind = "contract"
 // claim = "Main/Auxの最新と過去の確定失敗はそれぞれの応答からだけ再送し、Dockで前回本文を誤再送・草稿へ転記しない。各操作は指定された元受付を送り、現在の草稿を消費しない。最新実行記録の取得失敗は再送せず再取得できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: terminal state 後の再送導線; docs/design/session-run-lifecycle.md#failed-turn-retry" }
+// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; docs/design/desktop-ui.md: terminal state 後の再送導線" }
 // fault = "最新だけをDockへ移す、Dockから旧本文を操作できるままにする、別の失敗を再送する、草稿を消す、または最新記録の取得エラーと再取得を隠す"
 // observable = "実SessionWindowAppの失敗カードごとのResend、Dockの再取得エラーとRetry（再送なし）、Dockの旧Resend/Edit・告知の不在、受付に渡すMain/Aux・元Turn・元receipt、入力欄の値"
 // observation_boundary = "consumer"

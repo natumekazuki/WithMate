@@ -314,7 +314,7 @@ test("Main thread projection and Monitor share terminal unread state while recen
 // @test-value v2
 // kind = "contract"
 // claim = "履歴の失敗開始は別Turnの実行中もGUIの新しい受付になり、実行中Turnと先行予約の後ろで、元の相手枠を維持する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#failed-turn-retry; docs/design/session-history.md: Main列の初期枠・子Session枠" }
+// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; docs/design/session-history.md: Main列の初期枠・子Session枠" }
 // fault = "実行中に受付を拒否するか早期dispatchする、先行予約を追い越す、最新Turnの枠を代用する、元受付を変更する、Session送信者を新actorにする"
 // observable = "実SQLiteのrunningとqueued receipt・claim順、起動要求、受付とdispatchの会話枠、GUI actorと元来歴、元受付と相手/初期/ALLの履歴"
 // observation_boundary = "public-boundary"
@@ -1098,7 +1098,7 @@ test("saved start, queued Steer and direct Steer retain their own reply referenc
 // @test-value v2
 // kind = "contract"
 // claim = "GUIによる失敗Turn再実行の保存済receiptから今回のactorと元の送信者を別々に読み出せる"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md: retrySource; docs/design/session-run-lifecycle.md#gui-turn-queue" }
+// oracle = { type = "contract", ref = "src-shared/session/session-turn-queue.ts: SessionTurnQueueCapturedInput.retrySource" }
 // fault = "queue JSONから再実行元を落とす、元Sessionを今回のactorへ投影する"
 // observable = "実SQLiteの受付をexecution schema経由で読んだoriginとretrySource"
 // observation_boundary = "public-boundary"

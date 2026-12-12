@@ -84,7 +84,7 @@ const settings = captureSessionExecutionOptions(
 // @test-value v2
 // kind = "contract"
 // claim = "再実行のカードは由来の説明文を足さず、未編集の場合だけ元話者を示す。待機グループ名と旧中断の理由を保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action DockのResend; docs/design/session-run-lifecycle.md#gui-turn-queue; docs/design/session-history.md: Main列の初期枠・子Session枠" }
+// oracle = { type = "contract", ref = "docs/design/session-history.md: Main列の初期枠・子Session枠" }
 // fault = "GUI起点を常に話者とみなす、編集済み再送を元Sessionの原文に見せる、または由来の説明文をカード・読み上げ・tooltipに足す"
 // observable = "予約カードの本文・元話者名・リンク、説明文の不在、元の待機グループ名と旧中断理由"
 // observation_boundary = "component-behavior"
@@ -235,7 +235,7 @@ test("Retry queue cards distinguish a replay from a user edit", async () => {
 // @test-value v2
 // kind = "contract"
 // claim = "照合できる未編集Retryは待機、実行中、保存済みで元話者・宛先・色を保つ。添付変更と比較不能は保存後も区別し、元発信元と現行Sessionの世代が異なれば保存来歴だけを表示する。受付主体と由来説明は変えない"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: Action DockのResend; docs/design/session-history.md: Main列の初期枠・子Session枠" }
+// oracle = { type = "contract", ref = "docs/design/session-history.md: Main列の初期枠・子Session枠" }
 // fault = "GUI受付を色の発信元にする、実行から保存への再取得で同じ入力の色を失う、本文だけで部分的な一致を確認扱いする、元入力が編集済みでも今回trueだけで元話者に見せる"
 // observable = "SQLiteの軽量読取のGUI origin、true/false/nullと元来歴、実カードの名前・From・宛先・色・本文、同じseqの再取得中の色、表示読取件数と自動Details読取の有無"
 // observation_boundary = "component-behavior"
