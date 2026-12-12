@@ -7,7 +7,6 @@ import {
 } from "../file-explorer/open-path-result.js";
 import { MessageRichText } from "../ui/markdown/MessageRichText.js";
 import { ComposerIcon } from "../chat/composer/composer-icon.js";
-import { findLocalPrCommentImages } from "../../src-shared/local-pr/local-pr-comment-images.js";
 import {
   useMarkdownImageResolver,
   type MarkdownImageApi,
@@ -59,19 +58,21 @@ export function LocalPrDescription({
   text,
   revision,
   prId,
+  commentId,
   draft,
 }: {
   api: LocalPrWindowApi;
   text: string;
   revision: string | number;
   prId?: string;
+  commentId?: string;
   draft?: boolean;
 }) {
   const resolveImageSource = useLocalPrImageResolver(
     api,
     revision,
     prId,
-    undefined,
+    commentId,
     draft,
   );
   /** 添付リンクは共通のパス操作の結果として表示する。 */
@@ -94,7 +95,7 @@ export function LocalPrDescription({
   );
 }
 
-/** 公開コメントのローカル画像だけを展開し、それ以外の文章やコードは原文のまま表示する。 */
+/** コメント本文を Markdown で描画し、画像を当該コメントの添付から解決する。 */
 export function LocalPrCommentBody({
   api,
   text,
@@ -108,28 +109,14 @@ export function LocalPrCommentBody({
   prId: string;
   commentId: string;
 }) {
-  const resolveImageSource = useLocalPrImageResolver(
-    api,
-    revision,
-    prId,
-    commentId,
-  );
-  const images = useMemo(() => findLocalPrCommentImages(text, true), [text]);
-  if (!images.length) return <p>{text}</p>;
   return (
-    <div>
-      {images.map(({ start, end }, index) => (
-        <div key={start}>
-          <p>{text.slice(images[index - 1]?.end ?? 0, start)}</p>
-          <MessageRichText
-            className="local-pr-description"
-            text={text.slice(start, end)}
-            resolveImageSource={resolveImageSource}
-          />
-        </div>
-      ))}
-      <p>{text.slice(images.at(-1)?.end)}</p>
-    </div>
+    <LocalPrDescription
+      api={api}
+      text={text}
+      revision={revision}
+      prId={prId}
+      commentId={commentId}
+    />
   );
 }
 

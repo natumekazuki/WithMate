@@ -620,7 +620,7 @@
   border-top: 1px solid var(--line);
 }
 
-.local-pr-comment p {
+.local-pr-comment > p {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

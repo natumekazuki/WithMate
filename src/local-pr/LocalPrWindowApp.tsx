@@ -2899,19 +2899,15 @@ function Conversation({
               {formatAnchor(comment.anchor)}
             </p>
           ))}
-        {comment.draft ? (
-          <p>{comment.body}</p>
-        ) : (
-          <Suspense fallback={<LoadingIndicator inline label="Loading" />}>
-            <LocalPrCommentBody
-              api={api}
-              revision={revision}
-              prId={pr.id}
-              commentId={comment.id}
-              text={comment.body}
-            />
-          </Suspense>
-        )}
+        <Suspense fallback={<LoadingIndicator inline label="Loading" />}>
+          <LocalPrCommentBody
+            api={api}
+            revision={revision}
+            prId={pr.id}
+            commentId={comment.id}
+            text={comment.body}
+          />
+        </Suspense>
         <div className="local-pr-comment-actions">
           {!comment.draft && (
             <button
