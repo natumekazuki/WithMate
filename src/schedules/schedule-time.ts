@@ -63,58 +63,39 @@ export function getLocalTimeZoneInfo(
   };
 }
 
-/** ISO 日時を表示用ローカル TZ の時刻に整形する。秒・ミリ秒が 0 なら `HH:mm`、非 0 の桁は保持する。 */
+/** 4桁ゼロ埋め文字列を返す。 */
+function pad4(value: number): string {
+  return String(value).padStart(4, "0");
+}
+
+/** ISO 日時を表示用ローカル TZ の時刻 (`HH:mm:ss`) に整形する。 */
 export function formatLocalTime(iso: string): string {
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return iso;
-  const seconds = date.getSeconds();
-  const milliseconds = date.getMilliseconds();
-  const base = `${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
-  if (milliseconds !== 0) {
-    return `${base}:${pad2(seconds)}.${pad3(milliseconds)}`;
-  }
-  if (seconds !== 0) {
-    return `${base}:${pad2(seconds)}`;
-  }
-  return base;
+  return `${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 }
 
-/** ISO 日時を表示用ローカル TZ の日付 (`Dec 9` または年違いで `Dec 9, 2027`) に整形する。 */
-export function formatLocalDate(iso: string, now: Date = new Date()): string {
+/** ISO 日時を表示用ローカル TZ の日付 (`yyyy/MM/dd`) に整形する。 */
+export function formatLocalDate(iso: string): string {
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return iso;
-  const sameYear = date.getFullYear() === now.getFullYear();
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    ...(sameYear ? {} : { year: "numeric" }),
-  }).format(date);
+  return `${pad4(date.getFullYear())}/${pad2(date.getMonth() + 1)}/${pad2(date.getDate())}`;
 }
 
-/** ISO 日時を表示用ローカル TZ のフル日時 (`Dec 9, 2026, 21:30`) に整形する。 */
+/** ISO 日時を表示用ローカル TZ のフル日時 (`yyyy/MM/dd HH:mm:ss`) に整形する。 */
 export function formatLocalDateTime(iso: string): string {
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return iso;
-  const datePart = new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(date);
-  return `${datePart}, ${formatLocalTime(iso)}`;
+  return `${formatLocalDate(iso)} ${formatLocalTime(iso)}`;
 }
 
-/** ISO 日時を保存・評価基準である UTC に整形する。秒・ミリ秒が 0 なら `YYYY-MM-DD HH:mm UTC`、非 0 の桁は保持する。 */
+/** ISO 日時を保存・評価基準である UTC (`yyyy/MM/dd HH:mm:ss UTC`) に整形する。 */
 export function formatUtcDateTime(iso: string): string {
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return iso;
-  const normalized = date.toISOString();
-  if (date.getUTCMilliseconds() !== 0) {
-    return `${normalized.slice(0, 23).replace("T", " ")} UTC`;
-  }
-  if (date.getUTCSeconds() !== 0) {
-    return `${normalized.slice(0, 19).replace("T", " ")} UTC`;
-  }
-  return `${normalized.slice(0, 16).replace("T", " ")} UTC`;
+  const datePart = `${pad4(date.getUTCFullYear())}/${pad2(date.getUTCMonth() + 1)}/${pad2(date.getUTCDate())}`;
+  const timePart = `${pad2(date.getUTCHours())}:${pad2(date.getUTCMinutes())}:${pad2(date.getUTCSeconds())}`;
+  return `${datePart} ${timePart} UTC`;
 }
 
 /** UTC の ISO 日時を `<input type="datetime-local">` 用のローカル時刻文字列に変換する。秒・ミリ秒が非 0 なら桁を保持する。 */

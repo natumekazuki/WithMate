@@ -168,8 +168,7 @@
   white-space: nowrap;
 }
 
-.home-schedule-cron,
-.home-schedule-window {
+.home-schedule-cron {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -177,6 +176,12 @@
 }
 
 .home-schedule-window {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.74rem;
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
