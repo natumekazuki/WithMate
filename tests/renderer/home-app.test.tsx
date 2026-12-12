@@ -235,12 +235,18 @@ test("HomeのCharacter再取得中もNew Sessionの一覧を維持し、再表�
     const title = dialog.querySelector<HTMLInputElement>(
       "#launch-session-title",
     );
-    const list = dialog.querySelector<HTMLElement>(
-      '[role="radiogroup"][aria-label="Character"]',
+    const trigger = dialog.querySelector<HTMLButtonElement>(
+      "#launch-character-trigger",
     );
-    const selected =
-      list?.querySelector<HTMLButtonElement>("button:last-child");
-    assert.ok(title && list && selected);
+    assert.ok(title && trigger);
+    await act(async () => trigger.click());
+    const initialOptions = Array.from(
+      dom.window.document.querySelectorAll<HTMLButtonElement>(
+        '.home-launch-character-popover [role="option"]',
+      ),
+    );
+    const openingOption = initialOptions.at(-1);
+    assert.ok(openingOption);
     await act(async () => {
       Object.getOwnPropertyDescriptor(
         dom.window.HTMLInputElement.prototype,
@@ -248,19 +254,36 @@ test("HomeのCharacter再取得中もNew Sessionの一覧を維持し、再表�
       )!.set!.call(title, "Task");
       title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
       findButton(dialog, "Session Folder").click();
-      selected.click();
-      selected.focus();
+      openingOption.click();
     });
+    await act(async () => trigger.click());
+    const list = dom.window.document.querySelector<HTMLElement>(
+      '.home-launch-character-popover [role="listbox"]',
+    );
+    const selected = list?.querySelector<HTMLButtonElement>(
+      '[aria-selected="true"]',
+    );
+    assert.ok(list && selected);
     list.scrollTop = 80;
+    const searchInput = dom.window.document.querySelector<HTMLInputElement>(
+      '[aria-label="Search Characters"]',
+    );
+    assert.ok(searchInput);
     const start = findButton(dialog, "Start");
     /** 一覧の要素、選択・フォーカス・スクロール、タイトルと起動可否が変化していないことをまとめて確かめる。 */
     const assertDialogStable = () => {
       assert.equal(
-        dialog.querySelector('[role="radiogroup"][aria-label="Character"]'),
+        dom.window.document.querySelector(
+          '.home-launch-character-popover [role="listbox"]',
+        ),
         list,
       );
-      assert.equal(list.querySelector('[aria-checked="true"]'), selected);
-      assert.equal(dom.window.document.activeElement, selected);
+      assert.equal(list.querySelector('[aria-selected="true"]'), selected);
+      assert.equal(
+        trigger.querySelector(".home-launch-character-value-text")?.textContent,
+        "Opening Character",
+      );
+      assert.equal(dom.window.document.activeElement, searchInput);
       assert.equal(list.scrollTop, 80);
       assert.equal(title.value, "Task");
       assert.equal(start.disabled, false);
@@ -304,7 +327,7 @@ test("HomeのCharacter再取得中もNew Sessionの一覧を維持し、再表�
     assertDialogStable();
 
     const randomOption =
-      list.querySelector<HTMLButtonElement>('[role="radio"]');
+      list.querySelector<HTMLButtonElement>('[role="option"]');
     assert.ok(randomOption);
     await act(async () => randomOption.click());
     await act(async () => start.click());
@@ -316,8 +339,18 @@ test("HomeのCharacter再取得中もNew Sessionの一覧を維持し、再表�
 
     await act(async () => newSession.click());
     assert.equal(listCalls, 5);
-    const reopenedList = rootElement.querySelector(
-      '[role="dialog"] [role="radiogroup"][aria-label="Character"]',
+    const reopenedTrigger = rootElement.querySelector<HTMLButtonElement>(
+      '[role="dialog"] #launch-character-trigger',
+    );
+    assert.ok(reopenedTrigger);
+    assert.equal(
+      reopenedTrigger.querySelector(".home-launch-character-value-text")
+        ?.textContent,
+      "Random",
+    );
+    await act(async () => reopenedTrigger.click());
+    const reopenedList = dom.window.document.querySelector(
+      '.home-launch-character-popover [role="listbox"]',
     );
     assert.ok(reopenedList);
     assert.deepEqual(
@@ -328,7 +361,7 @@ test("HomeのCharacter再取得中もNew Sessionの一覧を維持し、再表�
       ["Random", "Latest Character"],
     );
     assert.match(
-      reopenedList.querySelector('[aria-checked="true"]')?.textContent ?? "",
+      reopenedList.querySelector('[aria-selected="true"]')?.textContent ?? "",
       /Random/,
     );
   } finally {
