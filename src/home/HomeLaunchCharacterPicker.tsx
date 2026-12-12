@@ -23,8 +23,11 @@ type CharacterPickerItem =
   | { kind: "random"; key: "random" }
   | { kind: "character"; key: string; character: CharacterCatalogEntry };
 
-/** ポップオーバーの描画位置・幅・最大高さ。 */
-type PopoverStyleState = CSSProperties;
+/** ポップオーバーの描画位置・幅・高さとグリッド列数。 */
+type PopoverLayoutState = {
+  style: CSSProperties;
+  columns: number;
+};
 
 /** Home の New Session で使う Character 選択 UI の引数。 */
 export type HomeLaunchCharacterPickerProps = {
@@ -39,6 +42,17 @@ export type HomeLaunchCharacterPickerProps = {
   onSelectRandomCharacter: () => void;
   onRetryLoad?: () => void;
 };
+
+/** ポップオーバー幅に応じたグリッド列数を返す。 */
+function resolvePickerColumns(width: number): number {
+  if (width >= 820) {
+    return 3;
+  }
+  if (width >= 520) {
+    return 2;
+  }
+  return 1;
+}
 
 /** Random 選択を示す装飾用のダイスアイコン。 */
 function renderRandomDiceIcon() {
@@ -107,7 +121,7 @@ function renderClearSearchIcon() {
   );
 }
 
-/** 全幅1行のトリガーから検索付きポップオーバーで Character または Random を選ぶ。 */
+/** 全幅1行のトリガーから検索付きグリッドポップオーバーで Character または Random を選ぶ。 */
 export function HomeLaunchCharacterPicker({
   dialogOpen,
   characterOptions,
@@ -134,8 +148,9 @@ export function HomeLaunchCharacterPicker({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
-  const [popoverStyle, setPopoverStyle] = useState<PopoverStyleState>({
-    visibility: "hidden",
+  const [popoverLayout, setPopoverLayout] = useState<PopoverLayoutState>({
+    style: { visibility: "hidden" },
+    columns: 3,
   });
 
   const canOpenPicker =
@@ -201,7 +216,18 @@ export function HomeLaunchCharacterPicker({
     closePopover(true);
   };
 
-  /** トリガーの位置と可視領域から、はみ出しやクリップのない配置を計算する。 */
+  /** 指定した候補をアクティブにしてフォーカスし、見える位置までスクロールする。 */
+  const focusOptionAt = (index: number) => {
+    if (index < 0 || index >= filteredItems.length) {
+      return;
+    }
+    setActiveIndex(index);
+    const option = optionRefs.current[index];
+    option?.focus();
+    option?.scrollIntoView?.({ block: "nearest" });
+  };
+
+  /** トリガーの位置と可視領域から、上方向優先で検索欄の位置がぶれない配置を計算する。 */
   const updatePosition = () => {
     const trigger = triggerRef.current;
     const view = trigger?.ownerDocument.defaultView;
@@ -218,7 +244,7 @@ export function HomeLaunchCharacterPicker({
     const gap = 6;
     const maxWidth = Math.max(240, viewportWidth - margin * 2);
     const width =
-      rect.width > 0 ? Math.min(rect.width, maxWidth) : Math.min(480, maxWidth);
+      rect.width > 0 ? Math.min(rect.width, maxWidth) : Math.min(960, maxWidth);
     const left = Math.max(
       viewportLeft + margin,
       Math.min(rect.left, viewportLeft + viewportWidth - margin - width),
@@ -228,17 +254,24 @@ export function HomeLaunchCharacterPicker({
       viewportTop + viewportHeight - margin - rect.bottom - gap,
     );
     const spaceAbove = Math.max(0, rect.top - (viewportTop + margin) - gap);
-    const placeAbove = spaceBelow < 240 && spaceAbove > spaceBelow;
+    const placeAbove = spaceAbove >= 320 || spaceAbove >= spaceBelow;
     const availableHeight = placeAbove ? spaceAbove : spaceBelow;
-    const maxHeight = Math.min(340, Math.max(120, availableHeight));
+    const height = Math.min(530, Math.max(160, availableHeight));
+    const columns = resolvePickerColumns(width);
 
-    setPopoverStyle({
-      left: `${left}px`,
-      width: `${width}px`,
-      maxHeight: `${maxHeight}px`,
-      ...(placeAbove
-        ? { bottom: `${Math.max(margin, view.innerHeight - rect.top + gap)}px` }
-        : { top: `${rect.bottom + gap}px` }),
+    setPopoverLayout({
+      columns,
+      style: {
+        left: `${left}px`,
+        width: `${width}px`,
+        height: `${height}px`,
+        maxHeight: `${height}px`,
+        ...(placeAbove
+          ? {
+              bottom: `${Math.max(margin, view.innerHeight - rect.top + gap)}px`,
+            }
+          : { top: `${rect.bottom + gap}px` }),
+      },
     });
   };
 
@@ -251,7 +284,10 @@ export function HomeLaunchCharacterPicker({
 
   useLayoutEffect(() => {
     if (!isOpen) {
-      setPopoverStyle({ visibility: "hidden" });
+      setPopoverLayout((current) => ({
+        ...current,
+        style: { visibility: "hidden" },
+      }));
       return;
     }
     updatePosition();
@@ -260,7 +296,9 @@ export function HomeLaunchCharacterPicker({
         ? randomCharacterSelected
         : !randomCharacterSelected && item.character.id === selectedCharacterId,
     );
-    setActiveIndex(selectedIndex >= 0 ? selectedIndex : 0);
+    const initialIndex = selectedIndex >= 0 ? selectedIndex : 0;
+    setActiveIndex(initialIndex);
+    optionRefs.current[initialIndex]?.scrollIntoView?.({ block: "nearest" });
   }, [isOpen]);
 
   useEffect(() => {
@@ -321,14 +359,7 @@ export function HomeLaunchCharacterPicker({
     });
   }, [filteredItems.length]);
 
-  useEffect(() => {
-    if (!isOpen || activeIndex < 0) {
-      return;
-    }
-    optionRefs.current[activeIndex]?.scrollIntoView?.({ block: "nearest" });
-  }, [isOpen, activeIndex]);
-
-  /** ポップオーバー内のキーボード操作を処理し、Escape は子ポップオーバーだけ閉じる。 */
+  /** ポップオーバー内の共通キー操作と、検索欄・グリッドそれぞれの移動を処理する。 */
   const handlePopoverKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     if (composingRef.current || isImeKeyboardEvent(event.nativeEvent)) {
       return;
@@ -348,31 +379,88 @@ export function HomeLaunchCharacterPicker({
     if (filteredItems.length === 0) {
       return;
     }
+
+    const inSearchInput = event.target === searchRef.current;
+    if (inSearchInput) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        const targetIndex =
+          activeIndex >= 0 && activeIndex < filteredItems.length
+            ? activeIndex
+            : 0;
+        focusOptionAt(targetIndex);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        focusOptionAt(filteredItems.length - 1);
+        return;
+      }
+      if (event.key === "Enter") {
+        const target = filteredItems[activeIndex];
+        if (target) {
+          event.preventDefault();
+          event.stopPropagation();
+          commitItem(target);
+        }
+      }
+      return;
+    }
+
+    const focusedOptionIndex = optionRefs.current.findIndex(
+      (node) => node === event.target,
+    );
+    if (focusedOptionIndex < 0) {
+      return;
+    }
+
+    const columns = popoverLayout.columns;
+    const count = filteredItems.length;
+    if (event.key === "ArrowRight") {
+      event.preventDefault();
+      focusOptionAt((focusedOptionIndex + 1) % count);
+      return;
+    }
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      focusOptionAt((focusedOptionIndex - 1 + count) % count);
+      return;
+    }
     if (event.key === "ArrowDown") {
       event.preventDefault();
-      setActiveIndex((current) => (current + 1) % filteredItems.length);
+      const row = Math.floor(focusedOptionIndex / columns);
+      const col = focusedOptionIndex % columns;
+      const lastRow = Math.floor((count - 1) / columns);
+      const nextIndex =
+        row < lastRow
+          ? Math.min(focusedOptionIndex + columns, count - 1)
+          : col < count
+            ? col
+            : 0;
+      focusOptionAt(nextIndex);
       return;
     }
     if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActiveIndex(
-        (current) =>
-          (current - 1 + filteredItems.length) % filteredItems.length,
-      );
+      if (focusedOptionIndex < columns) {
+        searchRef.current?.focus();
+        return;
+      }
+      focusOptionAt(focusedOptionIndex - columns);
       return;
     }
-    if (event.key === "Home" && event.target !== searchRef.current) {
+    if (event.key === "Home") {
       event.preventDefault();
-      setActiveIndex(0);
+      focusOptionAt(0);
       return;
     }
-    if (event.key === "End" && event.target !== searchRef.current) {
+    if (event.key === "End") {
       event.preventDefault();
-      setActiveIndex(filteredItems.length - 1);
+      focusOptionAt(count - 1);
       return;
     }
-    if (event.key === "Enter" && event.target === searchRef.current) {
-      const target = filteredItems[activeIndex];
+    if (event.key === "Enter" || event.key === " ") {
+      const target = filteredItems[focusedOptionIndex];
       if (target) {
         event.preventDefault();
         event.stopPropagation();
@@ -499,7 +587,7 @@ export function HomeLaunchCharacterPicker({
                   <div
                     ref={popoverRef}
                     className="home-launch-character-popover"
-                    style={popoverStyle}
+                    style={popoverLayout.style}
                     onKeyDown={handlePopoverKeyDown}
                   >
                     <div className="home-launch-character-search-row">
@@ -559,6 +647,11 @@ export function HomeLaunchCharacterPicker({
                       className="home-launch-character-popover-list"
                       role="listbox"
                       aria-label="Character"
+                      style={
+                        {
+                          "--character-picker-columns": popoverLayout.columns,
+                        } as CSSProperties
+                      }
                     >
                       {filteredItems.map((item, index) => {
                         const selected =
@@ -581,6 +674,7 @@ export function HomeLaunchCharacterPicker({
                             className={`home-launch-character-option${active ? " is-active" : ""}${selected ? " is-selected" : ""}`}
                             onMouseDown={(event) => event.preventDefault()}
                             onMouseEnter={() => setActiveIndex(index)}
+                            onFocus={() => setActiveIndex(index)}
                             onClick={() => commitItem(item)}
                           >
                             <span

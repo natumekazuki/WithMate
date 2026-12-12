@@ -358,3 +358,305 @@ test("New Sessionは5項目順・Role 2択・Character検索popoverとEscape分�
     }
   }
 });
+
+// @test-value v2
+// kind = "contract"
+// claim = "Character 3列グリッドポップオーバーは検索カーソル操作とIME変換を妨げず、端数行を含む見た目に沿ったキーボード移動・確定・Escape単独閉鎖を維持する"
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window New Session dialog" }
+// fault = "検索欄の左右移動やIME変換を横取りする、端数行に到達できない、1行目から検索欄へ戻れない、またはグリッド確定/Escapeで親モーダルを誤操作する"
+// observable = "3列グリッド各セルへのfocus移動、端数行へのArrowDown到達、検索欄のArrowLeft/IME変換の非横取り、Enter確定とEscape単独閉鎖後のactiveElement"
+// observation_boundary = "component-behavior"
+// scope = "HomeLaunchCharacterPicker 3-column grid keyboard navigation and IME coexistence"
+// lifecycle = "permanent"
+// impact = "大人数のCharacter候補からキーボードだけで検索編集・端数行選択・安全なキャンセルを一貫して行える"
+// distinction = "1列リスト時代のテストでは検出できない3列グリッドの縦横移動・端数行着地・検索欄とグリッド間のフォーカス往復をJSDOMで検証する"
+// @end-test-value
+/** 3列グリッドの端数行移動、検索欄のカーソル/IME両立、グリッド内Enter確定とEscape分離を確認する。 */
+test("Character 3列グリッドは端数行へのキーボード到達と検索カーソル・IME操作を両立する", async () => {
+  const dom = new JSDOM(
+    '<!doctype html><html><body><div class="home-page"><div id="root"></div></div></body></html>',
+    { url: "https://withmate.local/" },
+  );
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+  };
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+  })) {
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+  }
+  Object.defineProperty(dom.window, "innerWidth", {
+    value: 1424,
+    configurable: true,
+  });
+  Object.defineProperty(dom.window, "innerHeight", {
+    value: 921,
+    configurable: true,
+  });
+
+  // Random + 6名 = 7件（3列で 0:[0,1,2], 1:[3,4,5], 端数2:[6]）
+  const sixCharacters: CharacterCatalogEntry[] = [
+    ...createCharacters(),
+    {
+      id: "sora",
+      name: "Sora Fujimoto",
+      description: "Runtime debugger",
+      iconFilePath: "",
+      theme: { main: "#8b5cf6", sub: "#c4b5fd" },
+      state: "active",
+      createdAt: "",
+      updatedAt: "",
+      archivedAt: null,
+    },
+    {
+      id: "yuki",
+      name: "Yuki Morita",
+      description: "UX writer",
+      iconFilePath: "",
+      theme: { main: "#ec4899", sub: "#f9a8d4" },
+      state: "active",
+      createdAt: "",
+      updatedAt: "",
+      archivedAt: null,
+    },
+    {
+      id: "kaito",
+      name: "Kaito Shimizu",
+      description: "Storage analyst",
+      iconFilePath: "",
+      theme: { main: "#14b8a6", sub: "#5eead4" },
+      state: "active",
+      createdAt: "",
+      updatedAt: "",
+      archivedAt: null,
+    },
+  ];
+
+  let closeCount = 0;
+
+  /** 7枠（端数行あり）の Character 選択を操作するテスト用ラッパー。 */
+  function GridHarness() {
+    const [randomSelected, setRandomSelected] = useState(true);
+    const [selectedCharacterId, setSelectedCharacterId] = useState<
+      string | null
+    >(null);
+    return (
+      <HomeLaunchDialog
+        open={true}
+        title="Grid Nav"
+        sessionRole="standalone"
+        orchestrationAllowed={true}
+        sessionFolderSelected={true}
+        workspacePathInput=""
+        workspaceValidation="idle"
+        workspaceValidationMessage=""
+        enabledLaunchProviders={[{ id: "codex", label: "Codex" }]}
+        selectedLaunchProviderId="codex"
+        characterOptions={sixCharacters}
+        selectedCharacterId={selectedCharacterId}
+        randomCharacterSelected={randomSelected}
+        charactersLoaded={true}
+        characterLoadStatus="loaded"
+        canStartSession={true}
+        launchFeedback=""
+        launchStarting={false}
+        onClose={() => {
+          closeCount += 1;
+        }}
+        onChangeTitle={() => undefined}
+        onSelectRole={() => undefined}
+        onChangeWorkspacePath={() => undefined}
+        onBrowseWorkspace={() => undefined}
+        onSelectSessionFolder={() => undefined}
+        onSelectProvider={() => undefined}
+        onSelectCharacter={(characterId) => {
+          setRandomSelected(false);
+          setSelectedCharacterId(characterId);
+        }}
+        onSelectRandomCharacter={() => {
+          setRandomSelected(true);
+        }}
+        onStartSession={() => undefined}
+      />
+    );
+  }
+
+  const container = dom.window.document.getElementById("root")!;
+  let root: Root | null = null;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    await act(async () => {
+      root = createRoot(container);
+      root.render(<GridHarness />);
+    });
+    const trigger = container.querySelector<HTMLButtonElement>(
+      "#launch-character-trigger",
+    )!;
+    trigger.getBoundingClientRect = () =>
+      ({
+        left: 195,
+        right: 1229,
+        top: 585,
+        bottom: 633,
+        width: 1034,
+        height: 48,
+        x: 195,
+        y: 585,
+        /** 矩形オブジェクトのシリアライズ用スタブを返す。 */
+        toJSON: () => ({}),
+      }) as DOMRect;
+
+    await act(async () => trigger.click());
+    const popover = dom.window.document.querySelector<HTMLElement>(
+      ".home-launch-character-popover",
+    )!;
+    assert.ok(popover);
+    assert.equal(popover.style.width, "1034px");
+    assert.equal(popover.style.height, "530px");
+    assert.ok(popover.style.bottom, "上方向へ展開すること");
+
+    const search = dom.window.document.querySelector<HTMLInputElement>(
+      '[aria-label="Search Characters"]',
+    )!;
+    const options = Array.from(
+      dom.window.document.querySelectorAll<HTMLButtonElement>(
+        '.home-launch-character-popover [role="option"]',
+      ),
+    );
+    assert.equal(options.length, 7);
+
+    // 検索欄の左右移動はテキストカーソル用に横取りしない
+    const arrowLeftInSearch = new dom.window.KeyboardEvent("keydown", {
+      key: "ArrowLeft",
+      bubbles: true,
+      cancelable: true,
+    });
+    await act(async () => {
+      search.dispatchEvent(arrowLeftInSearch);
+    });
+    assert.equal(arrowLeftInSearch.defaultPrevented, false);
+    assert.equal(dom.window.document.activeElement, search);
+
+    // IME 変換中の Enter / Escape はポップオーバーを閉じない
+    await act(async () => {
+      search.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Enter",
+          isComposing: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      search.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          isComposing: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    assert.equal(trigger.getAttribute("aria-expanded"), "true");
+
+    // 検索欄 → ArrowDown で 0 → ArrowRight × 2 で 2 → ArrowDown で 5 → ArrowDown で端数行の 6
+    await act(async () => {
+      search.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+        }),
+      );
+    });
+    assert.equal(dom.window.document.activeElement, options[0]);
+    for (const key of ["ArrowRight", "ArrowRight", "ArrowDown", "ArrowDown"]) {
+      await act(async () => {
+        dom.window.document.activeElement!.dispatchEvent(
+          new dom.window.KeyboardEvent("keydown", { key, bubbles: true }),
+        );
+      });
+    }
+    assert.equal(dom.window.document.activeElement, options[6]);
+
+    // 端数行の 6 から ArrowDown → 0 へ循環、1行目 0 から ArrowUp → 検索欄へ戻る
+    await act(async () => {
+      options[6].dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+        }),
+      );
+    });
+    assert.equal(dom.window.document.activeElement, options[0]);
+    await act(async () => {
+      options[0].dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "ArrowUp",
+          bubbles: true,
+        }),
+      );
+    });
+    assert.equal(dom.window.document.activeElement, search);
+
+    // 検索欄から ArrowUp で末尾の端数行 (6: Kaito Shimizu) に飛び、Enter で確定
+    await act(async () => {
+      search.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "ArrowUp",
+          bubbles: true,
+        }),
+      );
+    });
+    assert.equal(dom.window.document.activeElement, options[6]);
+    await act(async () => {
+      options[6].dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(
+      trigger.querySelector(".home-launch-character-value-text")?.textContent,
+      "Kaito Shimizu",
+    );
+    assert.equal(dom.window.document.activeElement, trigger);
+
+    // グリッド内フォーカスからの Escape も子ポップオーバーのみ閉じる
+    await act(async () => trigger.click());
+    const searchReopen = dom.window.document.querySelector<HTMLInputElement>(
+      '[aria-label="Search Characters"]',
+    )!;
+    await act(async () => {
+      searchReopen.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "ArrowDown",
+          bubbles: true,
+        }),
+      );
+    });
+    await act(async () => {
+      dom.window.document.activeElement!.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    assert.equal(trigger.getAttribute("aria-expanded"), "false");
+    assert.equal(closeCount, 0);
+    assert.equal(dom.window.document.activeElement, trigger);
+  } finally {
+    await act(async () => root?.unmount());
+    dom.window.close();
+    for (const [key, value] of Object.entries(previous)) {
+      Object.defineProperty(globalThis, key, { value, configurable: true });
+    }
+  }
+});
