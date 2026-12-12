@@ -1084,22 +1084,19 @@ export default function AgentSessionWindowApp() {
   );
   const currentComposerOwner = useRef(composerOwner);
   currentComposerOwner.current = composerOwner;
-  const subscribeMainReply = useCallback(
+  const subscribeComposerReply = useCallback(
     (listener: () => void) =>
-      composerRegistry.subscribe(normalComposerOwner, listener),
-    [composerRegistry, normalComposerOwner],
+      composerRegistry.subscribe(composerOwner, listener),
+    [composerRegistry, composerOwner],
   );
-  const readMainReply = useCallback(
-    () =>
-      normalComposerOwner.kind === "main"
-        ? composerRegistry.get(normalComposerOwner).reply
-        : undefined,
-    [composerRegistry, normalComposerOwner],
+  const readComposerReply = useCallback(
+    () => composerRegistry.get(composerOwner).reply,
+    [composerRegistry, composerOwner],
   );
-  const mainReply = useSyncExternalStore(
-    subscribeMainReply,
-    readMainReply,
-    readMainReply,
+  const composerReply = useSyncExternalStore(
+    subscribeComposerReply,
+    readComposerReply,
+    readComposerReply,
   );
   const composerDraft =
     activeQueuedTurnEdit?.receipt.captured.request.userMessage ??
@@ -1915,9 +1912,9 @@ export default function AgentSessionWindowApp() {
   const replyRevision = useRef(0);
   const auxiliaryReply = replyDraft?.owner === replyOwner ? replyDraft : null;
   const selectedReply = activeQueuedTurnEdit
-    ? retryEdit && composerState.reply
+    ? retryEdit && composerReply
     : normalComposerOwner.kind === "main"
-      ? mainReply
+      ? composerReply
       : auxiliaryReply;
   /** 受付時のリビジョンと一致するAuxiliaryの返信選択だけを消す。 */
   const clearReply = (revision: number | undefined) => {

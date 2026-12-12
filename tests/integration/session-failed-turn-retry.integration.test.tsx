@@ -187,6 +187,7 @@ test(
         "Older partial response",
       );
       await click(button("Clear reply target"));
+      assert.equal(container.querySelector(".composer-reply-target"), null);
       await changeDraft("Edited Auxiliary input");
       await click(button("Resend"));
       assert.equal(displayedB("Auxiliary"), auxB);
