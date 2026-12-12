@@ -972,8 +972,18 @@ test("local PR Changes keeps comment threads on their reviewed rows", async () =
     },
     offsetHeight: {
       /** 初回測定用のコード行の高さを返す。 */
-      get() {
-        return 19;
+      get(this: HTMLElement) {
+        return this.matches(".local-pr-code") ? this.clientHeight : 19;
+      },
+    },
+    scrollHeight: {
+      /** 仮想リストの表示範囲にかかわらず、差分全体のスクロール量を返す。 */
+      get(this: HTMLElement) {
+        const body = this.querySelector<HTMLElement>(".local-pr-code-body");
+        return Math.max(
+          this.clientHeight,
+          Number.parseInt(body?.style.height ?? "0", 10),
+        );
       },
     },
   });
@@ -981,7 +991,13 @@ test("local PR Changes keeps comment threads on their reviewed rows", async () =
     this: HTMLElement,
     options?: ScrollToOptions | number,
   ) {
-    if (typeof options === "object") this.scrollTop = options.top ?? 0;
+    if (typeof options === "object") {
+      this.scrollTop = Math.min(
+        options.top ?? 0,
+        this.scrollHeight - this.clientHeight,
+      );
+      queueMicrotask(() => this.dispatchEvent(new dom.window.Event("scroll")));
+    }
   };
 
   const path = "src/review.ts";
@@ -989,13 +1005,14 @@ test("local PR Changes keeps comment threads on their reviewed rows", async () =
   const patch = `diff --git a/${path} b/${path}
 --- a/${path}
 +++ b/${path}
-@@ -1,5 +1,5 @@
+@@ -1,100 +1,100 @@
  const head = 0;
 -const count = 1;
 +const count = 2;
  const next = count + 1;
  const end = next;
  export { end };
+${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n")}
 `;
   const author = { kind: "user" } as const;
   const sha = "a".repeat(40);
@@ -1040,6 +1057,12 @@ test("local PR Changes keeps comment threads on their reviewed rows", async () =
     anchor: { ...anchor, mode: "previous" },
   });
   const previousVersion = note("Earlier review", { version: 1 });
+  const longThread = note(
+    Array.from({ length: 35 }, (_, index) => `Paragraph ${index + 1}`).join(
+      "\n\n",
+    ),
+    { version: 1, anchor: { ...anchor, startLine: 100, endLine: 100 } },
+  );
   const detail: LocalPrDetail = {
     id: randomUUID(),
     repositoryId: "C:/fixture/repo/.git",
@@ -1067,6 +1090,7 @@ test("local PR Changes keeps comment threads on their reviewed rows", async () =
       otherFile,
       previousDiff,
       previousVersion,
+      longThread,
     ],
     versions: [1, 2].map((version) => ({
       version,
@@ -1147,6 +1171,28 @@ test("local PR Changes keeps comment threads on their reviewed rows", async () =
     container
       .querySelector(`[aria-label="${label}"]`)
       ?.closest<HTMLElement>("[data-index]");
+  /** jsdom が行わない行の実測を、仮想リストへ通知する。 */
+  const measureRow = async (element: HTMLElement, height: number) => {
+    const resize = observers.get(element);
+    assert.ok(resize);
+    await act(async () => {
+      resize(
+        [
+          {
+            target: element,
+            borderBoxSize: [{ blockSize: height, inlineSize: 640 }],
+            contentBoxSize: [],
+            devicePixelContentBoxSize: [],
+            contentRect: element.getBoundingClientRect(),
+          },
+        ],
+        {} as ResizeObserver,
+      );
+      await new Promise<void>((resolve) =>
+        dom.window.requestAnimationFrame(() => resolve()),
+      );
+    });
+  };
   try {
     const { default: App } = await vite.ssrLoadModule(
       "/src/local-pr/LocalPrWindowApp.tsx",
@@ -1196,25 +1242,7 @@ test("local PR Changes keeps comment threads on their reviewed rows", async () =
 
     const box = container.querySelector<HTMLElement>(".local-pr-code-body")!;
     const originalHeight = Number.parseInt(box.style.height, 10);
-    const resize = observers.get(rangeRow);
-    assert.ok(resize);
-    await act(async () => {
-      resize(
-        [
-          {
-            target: rangeRow,
-            borderBoxSize: [{ blockSize: 262, inlineSize: 640 }],
-            contentBoxSize: [],
-            devicePixelContentBoxSize: [],
-            contentRect: rangeRow.getBoundingClientRect(),
-          },
-        ],
-        {} as ResizeObserver,
-      );
-      await new Promise<void>((resolve) =>
-        dom.window.requestAnimationFrame(() => resolve()),
-      );
-    });
+    await measureRow(rangeRow, 262);
     assert.equal(
       Number.parseInt(box.style.height, 10) - originalHeight,
       262 - 19,
@@ -1308,6 +1336,45 @@ test("local PR Changes keeps comment threads on their reviewed rows", async () =
     assert.ok(highlighted);
     assert.ok(highlighted.querySelector('[aria-label="Select after line 2"]'));
     assert.match(highlighted.textContent ?? "", /const count = 2;/);
+
+    await click("Overview");
+    await click(`${path} · After · Line 100`, card(longThread)!);
+    const viewport = container.querySelector<HTMLElement>(".local-pr-code")!;
+    assert.ok(row("Select after line 100")?.contains(card(longThread)));
+    await click("Collapse Thread", card(longThread)!);
+    const tailRow = row("Select after line 100")!;
+    await measureRow(tailRow, 55);
+    await act(async () =>
+      viewport.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", { key: "End", bubbles: true }),
+      ),
+    );
+    assert.equal(
+      viewport.scrollTop,
+      viewport.scrollHeight - viewport.clientHeight,
+    );
+    assert.ok(viewport.scrollTop > 0);
+    const foldedOffset = viewport.scrollTop;
+    await click("Expand Thread", card(longThread)!);
+    await measureRow(tailRow, 850);
+    assert.equal(viewport.scrollTop, foldedOffset);
+
+    await act(async () => viewport.scrollTo({ top: 0 }));
+    await click("Select after line 14");
+    await click("Split");
+    const selectedLine = row("Select after line 14");
+    assert.ok(
+      selectedLine?.querySelector(
+        '[aria-label="Select after line 14"][aria-pressed="true"]',
+      ),
+    );
+    assert.equal(row("Select after line 100"), undefined);
+    await click("Comment on Line");
+    assert.deepEqual(editors.at(-1), {
+      prId: detail.id,
+      version: 1,
+      anchor: { ...anchor, startLine: 14, endLine: 14 },
+    });
   } finally {
     await act(async () => root.unmount());
     await vite.close();

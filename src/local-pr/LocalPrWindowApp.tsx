@@ -1522,6 +1522,16 @@ function Changes({
   );
   const path = selectedPath || files.data?.files[0]?.path || "";
   const selectedFile = files.data?.files.find((file) => file.path === path);
+  const selectedRange =
+    draftAnchor?.path === path && draftAnchor.mode === mode
+      ? draftAnchor
+      : null;
+  const initialAnchor = initialComment?.anchor;
+  const activeAnchor =
+    selectedRange ??
+    (initialAnchor?.path === path && initialAnchor.mode === mode
+      ? initialAnchor
+      : null);
   const patchLoad = useCallback(
     () =>
       path
@@ -1576,7 +1586,7 @@ function Changes({
   const codeRef = useRef<HTMLDivElement>(null);
   const anchoredView = useRef<typeof view | null>(null);
   const readingRow = useRef<number | "end" | null>(null);
-  const [scrolledScope, setScrolledScope] = useState<string | null>(null);
+  const [endFollowScope, setEndFollowScope] = useState<string | null>(null);
   // 画面外にある行も、コメント込みの実測高をコードだけの表示に流用しない。
   const rowScope = JSON.stringify([
     pr.id,
@@ -1597,7 +1607,7 @@ function Changes({
     getScrollElement: () => codeRef.current,
     /** 差分行の描画前に用いる1行の高さの見積もり。 */
     estimateSize: () => 19,
-    anchorTo: scrolledScope === rowScope ? "end" : "start",
+    anchorTo: endFollowScope === rowScope ? "end" : "start",
     useAnimationFrameWithResizeObserver: true,
     overscan: 20,
   });
@@ -1617,12 +1627,12 @@ function Changes({
   useLayoutEffect(() => {
     const row = readingRow.current;
     readingRow.current = null;
+    setEndFollowScope(row === "end" ? rowScope : null);
     if (row === "end") virtualRows.scrollToEnd();
     else if (row !== null)
       virtualRows.scrollToIndex(row + fileRowCount, { align: "start" });
-  }, [showComments, fileRowCount, virtualRows]);
+  }, [rowScope, fileRowCount, virtualRows]);
   useLayoutEffect(() => {
-    setScrolledScope(null);
     virtualRows.scrollToOffset(0);
   }, [pr.id, version, mode, path, virtualRows]);
   useLayoutEffect(() => {
@@ -1635,14 +1645,15 @@ function Changes({
     const code = codeRef.current;
     const view = code?.ownerDocument.defaultView;
     if (!code || !view?.ResizeObserver) return;
-    let width = code.clientWidth;
+    let width = code.offsetWidth;
     let height = code.clientHeight;
     let tailFrame: number | undefined;
     const observer = new view.ResizeObserver(() => {
       const previousHeight = height;
       height = code.clientHeight;
-      if (width === code.clientWidth) return;
-      width = code.clientWidth;
+      // スレッドの開閉でスクロールバーが出入りしても、表示領域の幅変更とは扱わない。
+      if (width === code.offsetWidth) return;
+      width = code.offsetWidth;
       const offset = virtualRows.scrollOffset ?? 0;
       if (!offset) return;
       // 行の再計測より先に、現在の末尾または行内の位置を確保する。
@@ -1672,38 +1683,23 @@ function Changes({
     };
   }, [path, virtualRows]);
   useEffect(() => {
-    if (
-      anchoredView.current === view ||
-      !patch.data ||
-      !initialComment?.anchor ||
-      initialComment.anchor.path !== path ||
-      initialComment.anchor.mode !== mode
-    )
-      return;
-    const anchor = initialComment.anchor;
-    if (anchor.startLine !== null) {
+    if (anchoredView.current === view || !patch.data) return;
+    const firstView = anchoredView.current === null;
+    anchoredView.current = view;
+    if (activeAnchor?.startLine != null) {
       const index = rows.findIndex(
         (row) =>
           !("text" in row) &&
-          (anchor.side === "before" ? row.leftNumber : row.rightNumber) ===
-            anchor.startLine,
+          (activeAnchor.side === "before"
+            ? row.leftNumber
+            : row.rightNumber) === activeAnchor.startLine,
       );
       if (index >= 0)
         virtualRows.scrollToIndex(index + fileRowCount, { align: "start" });
     }
-    if (anchoredView.current === null)
+    if (firstView && activeAnchor)
       codeRef.current?.focus({ preventScroll: true });
-    anchoredView.current = view;
-  }, [
-    rows,
-    fileRowCount,
-    initialComment,
-    mode,
-    path,
-    patch.data,
-    view,
-    virtualRows,
-  ]);
+  }, [rows, fileRowCount, activeAnchor, patch.data, view, virtualRows]);
 
   /** 同じ比較側の連続して表示された行だけを範囲にし、省略行をまたぐ選択は拒否する。 */
   function selectLine(side: "before" | "after", line: number, extend: boolean) {
@@ -1728,10 +1724,6 @@ function Changes({
     setDraftAnchor(anchor);
     return anchor;
   }
-  const selectedRange =
-    draftAnchor?.path === path && draftAnchor.mode === mode
-      ? draftAnchor
-      : null;
 
   /** 画面内の選択は変更できるが、Window へ渡した位置はその後更新しない。 */
   function openEditor(anchor: NonNullable<LocalPrComment["anchor"]>) {
@@ -1802,12 +1794,14 @@ function Changes({
         revision={contentRevision}
         disclosure={{
           expanded: !collapsedThreads[thread.comment.id],
-          /** 行が仮想表示から外れても、元コメントごとの開閉を保持する。 */
-          toggle: () =>
+          /** 個別に開くときは、末尾ではなく見出しから読み続ける。 */
+          toggle: () => {
+            setEndFollowScope(null);
             setCollapsedThreads((current) => ({
               ...current,
               [thread.comment.id]: !current[thread.comment.id],
-            })),
+            }));
+          },
         }}
       />
     ));
@@ -2011,15 +2005,11 @@ function Changes({
               className="local-pr-code"
               tabIndex={0}
               aria-label={`Diff for ${path}`}
-              onScroll={(event) => {
-                // 開いた直後は、推定上の末尾ではなく先頭から読み始める。
-                if (event.currentTarget.scrollTop > 0)
-                  setScrolledScope(rowScope);
-              }}
               onKeyDown={(event) => {
                 if (event.target !== event.currentTarget || event.key !== "End")
                   return;
                 event.preventDefault();
+                setEndFollowScope(rowScope);
                 virtualRows.scrollToEnd();
               }}
             >
@@ -2057,7 +2047,7 @@ function Changes({
                           </span>
                         </div>
                       );
-                    const anchor = selectedRange ?? initialComment?.anchor;
+                    const anchor = activeAnchor;
                     const line =
                       anchor?.side === "before"
                         ? row.leftNumber
@@ -2066,8 +2056,6 @@ function Changes({
                       anchor &&
                       anchor.startLine !== null &&
                       anchor.endLine !== null &&
-                      anchor.path === path &&
-                      anchor.mode === mode &&
                       line !== undefined &&
                       line >= anchor.startLine &&
                       line <= anchor.endLine;
