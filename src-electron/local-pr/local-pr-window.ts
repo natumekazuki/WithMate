@@ -34,6 +34,7 @@ import { assertNotHtmlPreviewSender } from "../files/html-preview-isolation.js";
 import type { SessionFileExplorerService } from "../files/session-file-explorer-service.js";
 import type { IpcHandleRegistrar } from "../ipc/contracts.js";
 import { failure, type LocalPrApplication } from "./local-pr-application.js";
+import { sameLocalPrApproval } from "./local-pr-review.js";
 import {
   authorizeLocalPrImage,
   importLocalPrPickedImage,
@@ -522,15 +523,9 @@ export class LocalPrWindowService {
       );
       if (!read.ok) return read;
       const pr: LocalPrData<"pr_get"> = read.data;
-      const version = pr.versions.find(
-        (item) => item.version === input.version,
-      );
       if (
         pr.state !== "open" ||
-        pr.latestVersion !== input.version ||
-        pr.currentTargetCommit !== input.targetCommit ||
-        version?.targetCommit !== input.targetCommit ||
-        version.headCommit !== input.headCommit
+        !sameLocalPrApproval(pr.review?.approvalTarget, input)
       ) {
         return failure(
           "PR_APPROVAL_STALE",
@@ -544,6 +539,9 @@ export class LocalPrWindowService {
         repositoryId: pr.repositoryId,
         sourceBranch: pr.sourceBranch,
         targetBranch: pr.targetBranch,
+        headCommit: input.headCommit,
+        targetCommit: input.targetCommit,
+        targetAdvanced: pr.review?.state === "target-advanced",
       });
       if (!confirmed)
         return failure("PR_APPROVAL_CANCELED", "Approval was canceled.");

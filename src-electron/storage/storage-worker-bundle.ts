@@ -83,6 +83,7 @@ type AsyncStore<T extends object> = {
 const STORE_METHODS = {
   localPr: [
     "listLocalPrs",
+    "listLocalPrStack",
     "readLocalPr",
     "createLocalPr",
     "saveLocalPr",

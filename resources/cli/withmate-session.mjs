@@ -14970,6 +14970,9 @@ var localPrVersionSchema = strictObject({
 	headCommit: localPrCommitSchema,
 	targetCommit: localPrCommitSchema,
 	mergeBaseCommit: localPrCommitSchema,
+	targetBranch: branch.optional(),
+	sourceCommit: localPrCommitSchema.optional(),
+	parentPrId: id$2.optional(),
 	submittedAt: stamp,
 	submittedBy: localPrActorSchema
 });
@@ -15017,12 +15020,38 @@ var localPrApprovalTargetSchema = strictObject({
 	headCommit: localPrCommitSchema,
 	targetCommit: localPrCommitSchema
 });
+/** 提出版を変更せずに、現在レビューできる組と次の操作を共有する。 */
+var localPrReviewSchema = strictObject({
+	state: _enum([
+		"reviewable",
+		"target-advanced",
+		"source-changed",
+		"source-missing",
+		"target-missing",
+		"history-changed",
+		"review-required",
+		"merge-conflict",
+		"prediction-unavailable",
+		"already-included",
+		"parent-pending",
+		"parent-merged",
+		"parent-ambiguous",
+		"unavailable"
+	]),
+	approvalTarget: localPrApprovalTargetSchema.nullable(),
+	approved: boolean(),
+	parent: strictObject({
+		prId: id$2,
+		targetBranch: branch
+	}).optional()
+});
 /** PRの概要に、提出版・コメント・記録された承認と現在のマージ先を加える。 */
 var localPrDetailSchema = prSummary.extend({
 	versions: array(localPrVersionSchema),
 	comments: array(localPrCommentSchema),
 	approval: localPrApprovalTargetSchema.extend({ approvedAt: stamp }).nullable(),
-	currentTargetCommit: localPrCommitSchema.nullable()
+	currentTargetCommit: localPrCommitSchema.nullable(),
+	review: localPrReviewSchema.optional()
 });
 /** 保存時と同じ Session が現在も開ける場合に使う、GUI 専用の表示情報。 */
 var localPrParticipantSchema = strictObject({
@@ -15113,6 +15142,7 @@ var localPrAgentInput = {
 		...prId,
 		...submitInput,
 		expectedVersion: version,
+		targetBranch: branch.optional(),
 		description: string().max(2e4).optional()
 	}),
 	pr_update_description: strictObject({
@@ -15127,7 +15157,10 @@ var localPrAgentInput = {
 		path: path$1.optional()
 	}),
 	pr_comment: commentInput,
-	pr_merge: strictObject(prVersion),
+	pr_merge: strictObject({
+		...prVersion,
+		expectedTargetCommit: localPrCommitSchema.optional()
+	}),
 	pr_ci_status: strictObject({
 		...prVersion,
 		offset: number().int().nonnegative().optional()
@@ -15243,14 +15276,14 @@ var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Loca
 var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_list: "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result.",
 	pr_branches: "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree, when Git is available there.",
-	pr_get: "Read a PR by ID, including its repositoryId, submitted versions, published comments and recorded GUI approval.",
+	pr_get: "Read a PR by ID, including its repositoryId, submitted versions, published comments, recorded GUI approval and current review state. The effective approvalTarget may follow an advancing target without creating a new submission; approved indicates whether that exact pair has GUI approval.",
 	pr_create: "Create a local PR from an exact committed head against a local target branch. Write description as a summary and evidence of the full diff from the target merge base to the submitted head. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
-	pr_submit: "Submit a new version of an open PR from an exact committed head at its expectedVersion. Review the new version via pr_diff mode:\"full\"; merging it requires a new GUI approval. Set description to replace the PR description with a summary and evidence of the full diff from the target merge base to the latest submitted head—use pr_comment for per-version deltas or review-response notes instead—or omit it to keep the existing description.",
+	pr_submit: "Submit a new version of an open PR from an exact committed head at its expectedVersion. When pr_get reports parent-merged, pass its parent.targetBranch as targetBranch to retarget the same PR. Review the new version via pr_diff mode:\"full\"; merging it requires a new GUI approval. Set description to replace the PR description with a summary and evidence of the full diff from the target merge base to the latest submitted head—use pr_comment for per-version deltas or review-response notes instead—or omit it to keep the existing description.",
 	pr_update_description: "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval. Keep it as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment for per-version deltas or review-response notes instead.",
 	pr_close: "Close an open PR at its expected version without merging it.",
 	pr_diff: "Read a version's fixed diff by PR ID and version. Use mode:\"full\" (target merge base to head) as the primary basis for review and acceptance, and mode:\"previous\" only as a supplement to trace changes since the prior version. The result identifies the repository. Specify a path to read that file's patch.",
 	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. The comment stays in the PR.",
-	pr_merge: "Merge the saved Pull Request by prId and its expected version. WithMate checks the stored commits and requires a current user approval recorded in the GUI.",
+	pr_merge: "Merge the saved Pull Request by prId and its expected version. WithMate rechecks the effective commits and requires GUI approval of those exact commits. Pass expectedTargetCommit to reject a change from the target you reviewed.",
 	pr_ci_status: "Read the repository's host CI permission, the submitted version's CI definition, and its run history (newest first, 20 per page).",
 	pr_ci_run: "Start a new host CI run of the submitted version. Returns the accepted run without waiting for completion. Running again creates a new run.\n\nMinimal .withmate/ci.yml at the submitted head:\ncommands:\n  - npm test",
 	pr_ci_cancel: "Request a stop by PR ID, submitted version, and run ID. Stopping is not a confirmed stop.",

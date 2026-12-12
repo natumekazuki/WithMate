@@ -17,8 +17,19 @@ import { openAppDatabase } from "../storage/sqlite-connection.js";
 /** 現在の Git ref に依存しない保存項目。 */
 export type LocalPrSummary = Omit<
   LocalPrDetail,
-  "versions" | "comments" | "approval" | "currentTargetCommit" | "repositoryId"
+  | "versions"
+  | "comments"
+  | "approval"
+  | "currentTargetCommit"
+  | "repositoryId"
+  | "review"
 >;
+
+/** 親の特定に使う保存済みのブランチと提出履歴。本文や会話は取得しない。 */
+export type LocalPrStackEntry = Pick<
+  LocalPrSummary,
+  "id" | "sourceBranch" | "targetBranch" | "state" | "mergedCommit"
+> & { latest: LocalPrVersion; submittedHeads: string[] };
 
 /** SQLite の比較・交換に使う読み取りスナップショット。公開の呼び出し元には開示しない。 */
 export type LocalPrRecord = {
@@ -56,6 +67,8 @@ export type LocalPrStore = {
     offset: number,
     limit: number,
   ): Promise<Array<LocalPrSummary & { repositoryId: string }>>;
+  /** 同じ Git common dir に属する PR の親子判定に必要な情報をまとめて読む。 */
+  listLocalPrStack(repositoryId: string): Promise<LocalPrStackEntry[]>;
   /** 同じリポジトリの PR を一貫した状態で読み、要求元に必要な場合だけ下書きを含める。 */
   readLocalPr(
     repositoryId: string | undefined,
@@ -219,6 +232,40 @@ export class LocalPrStorage {
     return rows.map((row) => ({
       ...(JSON.parse(row.value) as LocalPrSummary),
       repositoryId: row.repositoryId,
+    }));
+  }
+
+  /** 既に再提出した親も、子を提出した時点のコミットから識別できる。 */
+  listLocalPrStack(repositoryId: string): LocalPrStackEntry[] {
+    assertRuntimeTurnAdmission();
+    const rows = this.db
+      .prepare(
+        `
+      SELECT p.id,
+        json_extract(p.summary_json, '$.sourceBranch') AS sourceBranch,
+        json_extract(p.summary_json, '$.targetBranch') AS targetBranch,
+        json_extract(p.summary_json, '$.state') AS state,
+        json_extract(p.summary_json, '$.mergedCommit') AS mergedCommit,
+        latest.version_json AS latest,
+        json_group_array(json_extract(v.version_json, '$.headCommit')) AS submittedHeads
+      FROM local_prs_v7 p
+      JOIN local_pr_versions_v7 latest ON latest.repository_id=p.repository_id
+        AND latest.pr_id=p.id AND latest.version=json_extract(p.summary_json, '$.latestVersion')
+      JOIN local_pr_versions_v7 v ON v.repository_id=p.repository_id AND v.pr_id=p.id
+      WHERE p.repository_id=?
+      GROUP BY p.id
+    `,
+      )
+      .all(repositoryId) as Array<
+      Omit<LocalPrStackEntry, "latest" | "submittedHeads"> & {
+        latest: string;
+        submittedHeads: string;
+      }
+    >;
+    return rows.map(({ latest, submittedHeads, ...entry }) => ({
+      ...entry,
+      latest: JSON.parse(latest) as LocalPrVersion,
+      submittedHeads: JSON.parse(submittedHeads) as string[],
     }));
   }
 

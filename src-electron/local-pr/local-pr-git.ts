@@ -90,6 +90,7 @@ export async function runLocalPrGit(
   root: string,
   args: string[],
   input?: Buffer | string,
+  isolatedConfig = false,
 ) {
   const {
     executable,
@@ -105,7 +106,13 @@ export async function runLocalPrGit(
         {
           cwd,
           windowsHide: true,
-          env,
+          env: isolatedConfig
+            ? {
+                ...env,
+                GIT_CONFIG_NOSYSTEM: "1",
+                GIT_CONFIG_GLOBAL: gitNullDevice,
+              }
+            : env,
           encoding: "buffer",
           timeout,
           maxBuffer: 16 * 1024 * 1024,
@@ -260,23 +267,33 @@ export async function readLocalPrBranch(
   root: string,
   ref: string,
 ): Promise<string | null> {
+  return (await readLocalPrBranches(root, [ref])).get(ref) ?? null;
+}
+
+/** 一つの Git 呼び出しで、対象の ref だけを読む。 */
+export async function readLocalPrBranches(
+  root: string,
+  refs: string[],
+): Promise<Map<string, string>> {
+  const wanted = new Set(refs);
   const bytes = await localPrGit(root, [
     "for-each-ref",
     "--format=%(refname)%00%(objectname)%00%(objecttype)%00%(symref)",
-    ref,
+    ...wanted,
   ]);
-  const value = gitUtf8(bytes)
-    .split(/\r?\n/u)
-    .map((line) => line.split("\0"))
-    .find(([name]) => name === ref);
-  if (!value) return null;
-  if (value[2] !== "commit" || value[3]) {
-    throw new LocalPrError(
-      "INVALID_BRANCH",
-      "The selected branch is not a direct commit ref.",
-    );
+  const result = new Map<string, string>();
+  for (const line of gitUtf8(bytes).split(/\r?\n/u)) {
+    const [ref, oid, kind, symbolic] = line.split("\0");
+    if (!wanted.has(ref)) continue;
+    if (kind !== "commit" || symbolic) {
+      throw new LocalPrError(
+        "INVALID_BRANCH",
+        "The selected branch is not a direct commit ref.",
+      );
+    }
+    result.set(ref, gitObjectId(oid));
   }
-  return gitObjectId(value[1]);
+  return result;
 }
 
 /** コミットオブジェクトだけを厳密に受け付ける。タグ、ツリー、省略 ID、作業ツリーは受け付けない。 */

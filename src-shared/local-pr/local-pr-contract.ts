@@ -55,6 +55,9 @@ export const localPrVersionSchema = z.strictObject({
   headCommit: localPrCommitSchema,
   targetCommit: localPrCommitSchema,
   mergeBaseCommit: localPrCommitSchema,
+  targetBranch: branch.optional(),
+  sourceCommit: localPrCommitSchema.optional(),
+  parentPrId: id.optional(),
   submittedAt: stamp,
   submittedBy: localPrActorSchema,
 });
@@ -124,6 +127,32 @@ export const localPrApprovalTargetSchema = z.strictObject({
   targetCommit: localPrCommitSchema,
 });
 
+/** 提出版を変更せずに、現在レビューできる組と次の操作を共有する。 */
+const localPrReviewSchema = z.strictObject({
+  state: z.enum([
+    "reviewable",
+    "target-advanced",
+    "source-changed",
+    "source-missing",
+    "target-missing",
+    "history-changed",
+    "review-required",
+    "merge-conflict",
+    "prediction-unavailable",
+    "already-included",
+    "parent-pending",
+    "parent-merged",
+    "parent-ambiguous",
+    "unavailable",
+  ]),
+  approvalTarget: localPrApprovalTargetSchema.nullable(),
+  approved: z.boolean(),
+  parent: z.strictObject({ prId: id, targetBranch: branch }).optional(),
+});
+
+/** Local PR 操作で観測した、提出履歴とは独立したレビュー状態。 */
+export type LocalPrReview = z.infer<typeof localPrReviewSchema>;
+
 /** PRの概要に、提出版・コメント・記録された承認と現在のマージ先を加える。 */
 export const localPrDetailSchema = prSummary.extend({
   versions: z.array(localPrVersionSchema),
@@ -132,6 +161,7 @@ export const localPrDetailSchema = prSummary.extend({
     .extend({ approvedAt: stamp })
     .nullable(),
   currentTargetCommit: localPrCommitSchema.nullable(),
+  review: localPrReviewSchema.optional(),
 });
 
 /** 保存時と同じ Session が現在も開ける場合に使う、GUI 専用の表示情報。 */
@@ -241,6 +271,7 @@ export const localPrAgentInput = {
     ...prId,
     ...submitInput,
     expectedVersion: version,
+    targetBranch: branch.optional(),
     description: z.string().max(20000).optional(),
   }),
   pr_update_description: z.strictObject({
@@ -255,7 +286,10 @@ export const localPrAgentInput = {
     path: path.optional(),
   }),
   pr_comment: commentInput,
-  pr_merge: z.strictObject(prVersion),
+  pr_merge: z.strictObject({
+    ...prVersion,
+    expectedTargetCommit: localPrCommitSchema.optional(),
+  }),
   pr_ci_status: z.strictObject({
     ...prVersion,
     offset: z.number().int().nonnegative().optional(),
