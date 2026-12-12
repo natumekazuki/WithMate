@@ -150,7 +150,7 @@ export class RepositoryStorage {
       .prepare(
         `
       UPDATE repositories SET common_directory = ?, path_key = ?
-      WHERE id = ? AND path_key = ?
+      WHERE id = ? AND common_directory = ?
       AND NOT EXISTS (SELECT 1 FROM repositories WHERE path_key = ? AND id <> ?)
       RETURNING id AS repositoryId, common_directory AS repositoryPath
     `,
@@ -159,7 +159,7 @@ export class RepositoryStorage {
         destination,
         key,
         expected.repositoryId,
-        repositoryPathKey(expected.repositoryPath),
+        expected.repositoryPath,
         key,
         expected.repositoryId,
       ) as RegisteredRepository | undefined;

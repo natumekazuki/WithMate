@@ -1332,6 +1332,96 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     });
     assert.ok(log.ok, JSON.stringify(log));
     assert.equal(log.data.text.trim(), "bound CI finished");
+
+    const writeTurn = turns.begin({
+      actorSessionId: actor.sessionId,
+      providerId,
+      executionOptions,
+    });
+    try {
+      const destination = join(directory, "binding-fixture");
+      await createRepository(destination);
+      const cases = [
+        [
+          "repository-register",
+          "repository.registerRepository",
+          { workspacePath: destination },
+        ],
+        [
+          "repository-move",
+          "repository.moveRepository",
+          { repositoryId, workspacePath: destination },
+        ],
+        [
+          "set-worktree-repository",
+          "settings.setWorktreeRepository",
+          {
+            repositoryId,
+            rule: { ...rule, repositoryName: "must-not-be-saved" },
+          },
+        ],
+      ] as const;
+      const stored =
+        await worker.stores.repository.readRepository(repositoryId);
+      const policy = await worker.stores.settings.getWorktreePolicy();
+      const call = worker.client.call.bind(worker.client);
+      for (const [command, write, body] of cases) {
+        const binding = bindings.issueOrReuse({
+          actorSessionId: actor.sessionId,
+          providerId,
+          authoritySnapshot: {
+            sessionIdentity: actor,
+            sessionWorkspacePath: workspacePath,
+          },
+          operationGrants: getSessionAgentRuntimeOperations(),
+        });
+        let reachedWorker = false;
+        const originalCall = worker.client.call;
+        // Main の認可確認と Worker 用メッセージの組み立てが済んだところで binding だけを失効させる。
+        worker.client.call = <T>(...args: Parameters<typeof call>) => {
+          if (args[2]?.operation === write) {
+            reachedWorker = true;
+            bindings.revokeProviderExecution(actor.sessionId, providerId);
+          }
+          return call<T>(...args);
+        };
+        try {
+          const result = await cli(command, body, {
+            WITHMATE_AGENT_RUNTIME_BINDING_REFERENCE: binding.bindingReference,
+            WITHMATE_AGENT_RUNTIME_TURN_CAPABILITY: writeTurn.capability,
+          });
+          assert.equal(reachedWorker, true, JSON.stringify(result));
+          assert.equal(
+            turns.admit({
+              actorSessionId: actor.sessionId,
+              providerId,
+              turnCapability: writeTurn.capability,
+            }).ok,
+            true,
+          );
+          assert.equal(result.value.code, "SESSION_BINDING_INVALID");
+          assert.equal(result.value.effect, "none");
+          assert.equal(
+            await worker.stores.repository.findRepository(
+              join(destination, ".git"),
+            ),
+            null,
+          );
+          assert.deepEqual(
+            await worker.stores.repository.readRepository(repositoryId),
+            stored,
+          );
+          assert.deepEqual(
+            await worker.stores.settings.getWorktreePolicy(),
+            policy,
+          );
+        } finally {
+          worker.client.call = originalCall;
+        }
+      }
+    } finally {
+      turns.end(writeTurn);
+    }
     assert.deepEqual(operations, [
       "pr_list",
       "pr_list",

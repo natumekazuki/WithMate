@@ -1522,11 +1522,8 @@ function Changes({
   );
   const [filesRevision, setFilesRevision] = useState(0);
   const [patchRevision, setPatchRevision] = useState(0);
-  const files = useRead(
-    `${pr.id}:${version}:${mode}`,
-    filesLoad,
-    contentRevision + filesRevision,
-  );
+  const diffScope = JSON.stringify([pr.id, pr.repositoryPath, version, mode]);
+  const files = useRead(diffScope, filesLoad, contentRevision + filesRevision);
   const path = selectedPath || files.data?.files[0]?.path || "";
   const selectedFile = files.data?.files.find((file) => file.path === path);
   const selectedRange =
@@ -1547,7 +1544,7 @@ function Changes({
     [api, pr.id, version, mode, path],
   );
   const patch = useRead(
-    `${pr.id}:${version}:${mode}:${path}`,
+    `${diffScope}:${path}`,
     patchLoad,
     contentRevision + patchRevision,
   );

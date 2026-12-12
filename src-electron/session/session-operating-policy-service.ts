@@ -99,7 +99,7 @@ async function writeRepository<T>(write: () => Promise<T> | T): Promise<T> {
     )
       throw new SessionManagementError(
         "SESSION_BINDING_INVALID",
-        "The initiating Turn is no longer active.",
+        "The initiating binding or Turn is no longer active.",
       );
     if (
       error instanceof StorageWorkerGenerationError ||
@@ -297,11 +297,7 @@ export class SessionOperatingPolicyService {
         this.deps.repositoryOperations.runForId(repositoryId, async () => {
           assertCurrent();
           const current = await registry.readRepository(repositoryId);
-          if (
-            !current ||
-            repositoryPathKey(current.repositoryPath) !==
-              repositoryPathKey(expected.repositoryPath)
-          )
+          if (current?.repositoryPath !== expected.repositoryPath)
             throw new SessionManagementError(
               "SESSION_REPOSITORY_CHANGED",
               "The saved location changed. Read the repository registration before acting again.",
@@ -316,11 +312,7 @@ export class SessionOperatingPolicyService {
               "SESSION_REPOSITORY_CI_ACTIVE",
               "This repository is in use by CI. Wait for it to finish or stop it before moving.",
             );
-          if (
-            repositoryPathKey(current.repositoryPath) ===
-            repositoryPathKey(live.repositoryPath)
-          )
-            return current;
+          if (current.repositoryPath === live.repositoryPath) return current;
           let result;
           try {
             result = await writeRepository(() =>

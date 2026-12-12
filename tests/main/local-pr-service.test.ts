@@ -345,6 +345,47 @@ test("host CI persists cancellation only after the job tree has stopped", async 
   assert.deepEqual(f.ciNotifications, []);
 });
 
+/** 明示移動だけが、登録の Windows パス表記を Git の実体に合わせ直す。 */
+test(
+  "explicit relocation updates the saved spelling of the same Windows path",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const f = await fixture(t);
+    const repositoryPath = f.repository.repositoryPath;
+    const original = await f.stores.repository.registerRepository(
+      repositoryPath.toLowerCase(),
+    );
+    assert.notEqual(original.repositoryPath, repositoryPath);
+    assert.deepEqual(
+      await f.stores.repository.findRepository(repositoryPath),
+      original,
+    );
+    assert.deepEqual(
+      await f.policy("repository_register", { workspacePath: f.root }),
+      { ok: true, ...original },
+    );
+    const pr = await f.create();
+    const moved = { repositoryId: original.repositoryId, repositoryPath };
+    assert.deepEqual(
+      await f.policy("repository_move", {
+        repositoryId: original.repositoryId,
+        workspacePath: f.root.toUpperCase(),
+      }),
+      { ok: true, ...moved },
+    );
+    await f.restart();
+    assert.deepEqual(
+      await f.stores.repository.readRepository(original.repositoryId),
+      moved,
+    );
+    assert.equal(
+      value<"pr_get">(await f.execute("pr_get", { prId: pr.id }))
+        .repositoryPath,
+      repositoryPath,
+    );
+  },
+);
+
 /** 同じ ID の移動では履歴と許可が残り、異なる定義や clone には実行を許さない。 */
 test("explicit repository relocation keeps PR and CI history bound to the ID and blob", async (t) => {
   const f = await fixture(t);
