@@ -327,6 +327,27 @@
 .local-pr-pr-meta code {
   min-width: 0;
 }
+.local-pr-review-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.local-pr-review-status > .local-pr-status::before {
+  content: none;
+}
+.local-pr-review-status > .error-details-trigger {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+.local-pr-review-status > .error-details-trigger[data-neutral="true"] {
+  color: var(--muted);
+}
+.local-pr-review-status > .error-details-trigger > svg {
+  width: 16px;
+  height: 16px;
+}
 .local-pr-repo {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -334,6 +355,14 @@
 }
 .local-pr-review-bar {
   position: relative;
+}
+.local-pr-review-action {
+  min-width: 5.5rem;
+}
+.local-pr-app .local-pr-review-action:disabled:not([aria-busy="true"]) {
+  border-color: var(--line);
+  background: var(--surface-deep);
+  color: var(--muted);
 }
 .local-pr-review-details {
   margin-inline-start: auto;

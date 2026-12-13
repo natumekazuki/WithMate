@@ -105,8 +105,30 @@ test("Home Local PR counts every common page and retries a changed page boundary
         [b, "repo", { open: 0, merged: 0, closed: 1 }],
       ],
     );
-    assert.equal(new Set(result[0]!.items.map(({ id }) => id)).size, 101);
-    assert.equal(result[1]!.items[0]!.id, other.id);
+    assert.equal("items" in result[0]!, false);
+    const aRows = await overview.listRows({
+      repositoryId: a,
+      state: "open",
+      inspect: true,
+    });
+    assert.equal(new Set(aRows.map(({ id }) => id)).size, 101);
+    assert.deepEqual(
+      await overview.listRows({
+        repositoryId: b,
+        state: "open",
+        inspect: true,
+      }),
+      [],
+    );
+    const bRows = await overview.listRows({
+      repositoryId: b,
+      state: "closed",
+      inspect: false,
+    });
+    assert.deepEqual(
+      bRows.map(({ id }) => id),
+      [other.id],
+    );
   } finally {
     // 作成した一時ストアのみ閉じて回収する。
     await bundle.client.close();

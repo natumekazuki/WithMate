@@ -212,15 +212,20 @@ test("Startは取得状態と選択に追従し、取得状態更新は設定済
     const title = dialog.querySelector<HTMLInputElement>(
       "#launch-session-title",
     )!;
-    const characters = dialog.querySelector(
-      '[role="radiogroup"][aria-label="Character"]',
+    const characterTrigger = dialog.querySelector<HTMLButtonElement>(
+      "#launch-character-trigger",
     )!;
-    const random = characters.querySelector<HTMLButtonElement>(
-      '[role="radio"]:first-child',
-    )!;
-    const specific = characters.querySelector<HTMLButtonElement>(
-      '[role="radio"]:last-child',
-    )!;
+    /** ポップオーバーを開いて表示名に一致する Character 候補を選択する。 */
+    const pickCharacter = async (name: string) => {
+      await act(async () => characterTrigger.click());
+      const option = Array.from(
+        dom.window.document.querySelectorAll<HTMLButtonElement>(
+          '.home-launch-character-popover [role="option"]',
+        ),
+      ).find((entry) => entry.textContent?.includes(name));
+      assert.ok(option, `${name} option should exist`);
+      await act(async () => option.click());
+    };
     const start = findButton(dialog, "Start");
     const cancel = findButton(dialog, "Cancel");
     assert.equal(dom.window.document.activeElement, title);
@@ -231,7 +236,7 @@ test("Startは取得状態と選択に追従し、取得状態更新は設定済
       )!.set!.call(title, "Task");
       title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
       findButton(dialog, "Session Folder").click();
-      random.focus();
+      characterTrigger.focus();
     });
     /** 取得可否をStart属性で検査し、取得待ちを作成中と混同せずタイトルとCancelを維持することも確認する。 */
     const assertReady = (ready: boolean) => {
@@ -242,15 +247,14 @@ test("Startは取得状態と選択に追従し、取得状態更新は設定済
     };
     /** 固定選択が直ちに使えることを検査してRandomへ戻り、取得更新でフォーカスが維持される前提を作る。 */
     const assertFixedThenRandom = async (randomReady: boolean) => {
-      await act(async () => specific.click());
+      await pickCharacter("Mia");
       assertReady(true);
       assert.equal(
         dialog.querySelector('.launch-footer-feedback [role="status"]'),
         null,
       );
-      await act(async () => random.click());
-      // JSDOMのclickはnative focus移動を再現しない。以降の取得状態更新の前提を設定する。
-      random.focus();
+      await pickCharacter("Random");
+      assert.equal(dom.window.document.activeElement, characterTrigger);
       assertReady(randomReady);
     };
 
@@ -287,7 +291,7 @@ test("Startは取得状態と選択に追従し、取得状態更新は設定済
     await act(async () => onOpenWindows([]));
     assertReady(true);
     settled();
-    assert.equal(dom.window.document.activeElement, random);
+    assert.equal(dom.window.document.activeElement, characterTrigger);
 
     usageFailed = true;
     await act(async () => invalidate());
@@ -295,13 +299,13 @@ test("Startは取得状態と選択に追従し、取得状態更新は設定済
     settled(
       "Session history is unavailable, so random selection cannot start.",
     );
-    assert.equal(dom.window.document.activeElement, random);
+    assert.equal(dom.window.document.activeElement, characterTrigger);
     await assertFixedThenRandom(false);
     usageFailed = false;
     await act(async () => invalidate());
     assertReady(true);
     settled();
-    assert.equal(dom.window.document.activeElement, random);
+    assert.equal(dom.window.document.activeElement, characterTrigger);
 
     assert.equal(createCount, 0);
     await act(async () => start.click());

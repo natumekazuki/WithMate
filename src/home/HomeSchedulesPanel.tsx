@@ -2,10 +2,14 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { SessionSchedule } from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import { getWithMateApi } from "../app/renderer-withmate-api.js";
+import { CommandRuns } from "../schedules/CommandRuns.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
 import { LoadError } from "../ui/load-error.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
-import { ButtonContent } from "../ui/button-content.js";
+import {
+  ScheduleActionButton,
+  ScheduleSelect,
+} from "../schedules/ScheduleControls.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
 import { renderHomePlusIcon } from "./home-icons.js";
 import {
@@ -17,6 +21,7 @@ import {
   isSameSessionTarget,
   resolveEffectiveNextAt,
   schedulePromptSummary,
+  scheduleActionText,
   sessionTargetKey,
   type ScheduleStatusFilter,
 } from "../schedules/schedule-projection.js";
@@ -101,6 +106,7 @@ export function HomeSchedulesPanel({
   onChangeSelectedTarget,
 }: HomeSchedulesPanelProps) {
   const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>("all");
+  const [showCommands, setShowCommands] = useState(false);
   const [dialogMode, setDialogMode] = useState<ScheduleDialogMode | null>(null);
   const [openTargetError, setOpenTargetError] = useState("");
   const [backgroundFailure, setBackgroundFailure] =
@@ -115,6 +121,7 @@ export function HomeSchedulesPanel({
   useEffect(() => {
     if (navigationToken === lastNavigationTokenRef.current) return;
     lastNavigationTokenRef.current = navigationToken;
+    setShowCommands(false);
     setOpenTargetError("");
     setDialogMode((current) => {
       if (!current) return null;
@@ -258,9 +265,20 @@ export function HomeSchedulesPanel({
       className="home-schedules-panel"
       role="tabpanel"
       aria-label="Schedules"
-      aria-busy={pending}
+      aria-busy={!showCommands && pending}
     >
       <div className="home-schedules-toolbar">
+        {api?.executeScheduledCommand ? (
+          <ScheduleSelect
+            className="home-schedules-filter-select"
+            aria-label="Schedules View"
+            value={showCommands ? "runs" : "schedules"}
+            onChange={(event) => setShowCommands(event.target.value === "runs")}
+          >
+            <option value="schedules">Schedules</option>
+            <option value="runs">Command Runs</option>
+          </ScheduleSelect>
+        ) : null}
         <ScheduleSessionPicker
           className="home-schedules-session-filter"
           ariaLabel="Filter By Session"
@@ -282,41 +300,25 @@ export function HomeSchedulesPanel({
           }}
         />
 
-        <select
-          className="home-schedules-filter-select"
-          aria-label="Filter By Status"
-          value={statusFilter}
-          onChange={(event) => {
-            setLiveAnnouncement("");
-            setStatusFilter(event.target.value as ScheduleStatusFilter);
-          }}
-        >
-          {SCHEDULE_STATUS_FILTER_OPTIONS.map((opt) => (
-            <option key={opt.value} value={opt.value}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-
-        {selectedTarget ? (
-          <button
-            type="button"
-            className="drawer-toggle compact secondary home-schedules-all-sessions-button"
-            onClick={() => {
+        {!showCommands ? (
+          <ScheduleSelect
+            className="home-schedules-filter-select"
+            aria-label="Filter By Status"
+            value={statusFilter}
+            onChange={(event) => {
               setLiveAnnouncement("");
-              onChangeSelectedTarget(null);
+              setStatusFilter(event.target.value as ScheduleStatusFilter);
             }}
           >
-            All Sessions
-          </button>
+            {SCHEDULE_STATUS_FILTER_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </ScheduleSelect>
         ) : null}
 
-        <span
-          className="home-schedules-tz"
-          title={`Displayed in ${localTimeZoneName} · Stored and evaluated in UTC`}
-        >
-          {localTimeZoneName}
-        </span>
+        <span className="home-schedules-tz">{localTimeZoneName}</span>
 
         <button
           type="button"
@@ -335,13 +337,13 @@ export function HomeSchedulesPanel({
         </button>
       </div>
 
-      {pending && schedules === null ? (
+      {!showCommands && pending && schedules === null ? (
         <div className="home-schedules-feedback">
           <LoadingIndicator label="Loading Schedules" />
         </div>
       ) : null}
 
-      {error ? (
+      {!showCommands && error ? (
         <div className="home-schedules-feedback">
           <LoadError
             message={
@@ -354,7 +356,7 @@ export function HomeSchedulesPanel({
         </div>
       ) : null}
 
-      {openTargetError ? (
+      {!showCommands && openTargetError ? (
         <div className="home-schedules-feedback">
           <div className="schedule-inline-error" role="alert">
             <span>Could not open Session.</span>
@@ -387,7 +389,7 @@ export function HomeSchedulesPanel({
               }}
             >
               {schedulePromptSummary(
-                backgroundFailure.schedule.input.userMessage,
+                scheduleActionText(backgroundFailure.schedule.input),
                 80,
               )}
             </button>
@@ -399,198 +401,209 @@ export function HomeSchedulesPanel({
         </div>
       ) : null}
 
-      <div className="home-schedules-results">
-        {visibleSchedules.length > 0 ? (
-          <div
-            className="home-schedules-list"
-            role="list"
-            aria-label="Schedules"
-          >
-            {visibleSchedules.map((schedule) => {
-              const targetKey = sessionTargetKey(schedule.target);
-              const display = targetDisplayMap.get(targetKey);
-              const targetTitle = formatTargetDisplayName(
-                schedule.target,
-                display,
-              );
-              const canOpenTarget =
-                !display || (display.exists && display.currentIncarnation);
-              const targetStateTag =
-                display && !display.exists
-                  ? "Removed"
-                  : display && !display.currentIncarnation
-                    ? "Previous Incarnation"
-                    : null;
-              const targetMetaParts = [
-                schedule.target.kind === "auxiliary" &&
-                !targetTitle.startsWith("Auxiliary (")
-                  ? "Auxiliary"
-                  : null,
-                targetStateTag,
-              ].filter(Boolean);
-              const effectiveNextAt = resolveEffectiveNextAt(schedule);
-              const retrying = getActiveRetryAt(schedule) !== null;
-              const defState = formatScheduleDefinitionState(schedule);
-              const lastRunStatus = schedule.latestRun
-                ? formatScheduleRunStatus(schedule.latestRun, {
-                    allowRetrying: schedule.state === "active",
-                  })
-                : null;
-              const promptLead = schedulePromptSummary(
-                schedule.input.userMessage,
-              );
-              const windowMeta = formatCompactScheduleWindow(
-                schedule.startsAt,
-                schedule.endsAt,
-                localTimeZoneName,
-              );
+      {showCommands && api?.executeScheduledCommand ? (
+        <CommandRuns
+          api={api}
+          target={selectedTarget}
+          search={searchText}
+          targetLabel={(target) =>
+            formatTargetDisplayName(
+              target,
+              targetDisplayMap.get(sessionTargetKey(target)) ??
+                targetOptions.find((item) =>
+                  isSameSessionTarget(item.target, target),
+                ),
+            )
+          }
+        />
+      ) : (
+        <div className="home-schedules-results">
+          {visibleSchedules.length > 0 ? (
+            <div
+              className="home-schedules-list"
+              role="list"
+              aria-label="Schedules"
+            >
+              {visibleSchedules.map((schedule) => {
+                const targetKey = sessionTargetKey(schedule.target);
+                const display = targetDisplayMap.get(targetKey);
+                const targetTitle = formatTargetDisplayName(
+                  schedule.target,
+                  display,
+                );
+                const canOpenTarget =
+                  !display || (display.exists && display.currentIncarnation);
+                const targetStateTag =
+                  display && !display.exists
+                    ? "Removed"
+                    : display && !display.currentIncarnation
+                      ? "Previous Incarnation"
+                      : null;
+                const targetMetaParts = [
+                  schedule.target.kind === "auxiliary" &&
+                  !targetTitle.startsWith("Auxiliary (")
+                    ? "Auxiliary"
+                    : null,
+                  targetStateTag,
+                ].filter(Boolean);
+                const effectiveNextAt = resolveEffectiveNextAt(schedule);
+                const retrying = getActiveRetryAt(schedule) !== null;
+                const defState = formatScheduleDefinitionState(schedule);
+                const lastRunStatus = schedule.latestRun
+                  ? formatScheduleRunStatus(schedule.latestRun, {
+                      allowRetrying: schedule.state === "active",
+                    })
+                  : null;
+                const promptLead = schedulePromptSummary(
+                  scheduleActionText(schedule.input),
+                );
+                const windowMeta = formatCompactScheduleWindow(
+                  schedule.startsAt,
+                  schedule.endsAt,
+                  localTimeZoneName,
+                );
 
-              return (
-                <article
-                  key={schedule.id}
-                  className="home-schedule-row"
-                  role="listitem"
-                >
-                  <div className="home-schedule-main">
-                    <button
-                      type="button"
-                      className="home-schedule-prompt-button"
-                      title={promptLead}
-                      onClick={() =>
-                        setDialogMode({ kind: "detail", schedule })
-                      }
-                    >
-                      <span className="home-schedule-prompt-text">
-                        {promptLead}
-                      </span>
-                    </button>
-
-                    <div className="home-schedule-meta">
-                      <CharacterAvatar
-                        character={{
-                          name: display?.characterName || targetTitle || "W",
-                          iconPath: display?.characterIconPath || "",
-                        }}
-                        size="tiny"
-                        className="home-schedule-avatar"
-                      />
-                      {canOpenTarget ? (
-                        <button
-                          type="button"
-                          className="home-schedule-session-link"
-                          title={targetTitle}
-                          onClick={() =>
-                            void handleOpenTargetSession(schedule.target)
-                          }
-                        >
-                          {targetTitle}
-                        </button>
-                      ) : (
-                        <span
-                          className="home-schedule-session-static"
-                          title={targetTitle}
-                        >
-                          {targetTitle}
-                        </span>
-                      )}
-                      {targetMetaParts.length > 0 ? (
-                        <span className="home-schedule-meta-sep">
-                          · {targetMetaParts.join(" · ")}
-                        </span>
-                      ) : null}
-                      {schedule.trigger.kind === "cron" ? (
-                        <span
-                          className="home-schedule-meta-sep home-schedule-cron schedule-mono"
-                          title={`${schedule.trigger.expression} UTC`}
-                        >
-                          · {schedule.trigger.expression} UTC
-                        </span>
-                      ) : null}
-                    </div>
-                    {windowMeta ? (
-                      <div
-                        className="home-schedule-window"
-                        title={windowMeta.title}
-                      >
-                        {windowMeta.label}
-                      </div>
-                    ) : null}
-                  </div>
-
-                  <div className="home-schedule-aside">
-                    <div
-                      className="home-schedule-next"
-                      title={
-                        effectiveNextAt
-                          ? `${formatLocalDateTime(effectiveNextAt)} ${localTimeZoneName}`
-                          : undefined
-                      }
-                    >
-                      {effectiveNextAt ? (
-                        <>
-                          <span className="home-schedule-next-time">
-                            {formatLocalDateTime(effectiveNextAt)}
-                          </span>
-                          {retrying ? (
-                            <span className="home-schedule-retry-tag">
-                              Retry
-                            </span>
-                          ) : null}
-                        </>
-                      ) : (
-                        <span
-                          className={`schedule-status-badge tone-${defState.tone}`}
-                        >
-                          {defState.label}
-                        </span>
-                      )}
-                    </div>
-
-                    {schedule.latestRun && lastRunStatus ? (
+                return (
+                  <article
+                    key={schedule.id}
+                    className="home-schedule-row"
+                    role="listitem"
+                  >
+                    <div className="home-schedule-main">
                       <button
                         type="button"
-                        className="home-schedule-run-button"
-                        aria-label={`View Run Details: ${promptLead}`}
-                        title={`${formatLocalDateTime(schedule.latestRun.firedAt)} ${localTimeZoneName}`}
+                        className="home-schedule-prompt-button"
+                        title={promptLead}
                         onClick={() =>
                           setDialogMode({ kind: "detail", schedule })
                         }
                       >
-                        <span
-                          className={`schedule-status-badge tone-${lastRunStatus.tone}`}
-                        >
-                          {lastRunStatus.label}
-                        </span>
-                        <span className="home-schedule-run-time">
-                          {formatLocalDateTime(schedule.latestRun.firedAt)}
+                        <span className="home-schedule-prompt-text">
+                          {promptLead}
                         </span>
                       </button>
-                    ) : null}
-                  </div>
-                </article>
-              );
-            })}
-          </div>
-        ) : null}
-        {loadMoreError ? (
-          <div className="home-schedules-feedback">
-            <LoadError message={loadMoreError} onRetry={loadMore} />
-          </div>
-        ) : null}
-        {nextOffset !== null ? (
-          <div className="home-schedules-load-more">
-            <button
-              type="button"
-              className="drawer-toggle compact secondary"
-              disabled={loadingMore}
-              aria-busy={loadingMore || undefined}
-              onClick={loadMore}
-            >
-              <ButtonContent busy={loadingMore}>Load More</ButtonContent>
-            </button>
-          </div>
-        ) : null}
-      </div>
+
+                      <div className="home-schedule-meta">
+                        <CharacterAvatar
+                          character={{
+                            name: display?.characterName || targetTitle || "W",
+                            iconPath: display?.characterIconPath || "",
+                          }}
+                          size="tiny"
+                          className="home-schedule-avatar"
+                        />
+                        {canOpenTarget ? (
+                          <button
+                            type="button"
+                            className="home-schedule-session-link"
+                            title={targetTitle}
+                            onClick={() =>
+                              void handleOpenTargetSession(schedule.target)
+                            }
+                          >
+                            {targetTitle}
+                          </button>
+                        ) : (
+                          <span
+                            className="home-schedule-session-static"
+                            title={targetTitle}
+                          >
+                            {targetTitle}
+                          </span>
+                        )}
+                        {targetMetaParts.length > 0 ? (
+                          <span className="home-schedule-meta-sep">
+                            · {targetMetaParts.join(" · ")}
+                          </span>
+                        ) : null}
+                        {"command" in schedule.input ? (
+                          <span className="home-schedule-meta-sep">
+                            · Command
+                          </span>
+                        ) : null}
+                        {schedule.trigger.kind === "cron" ? (
+                          <span
+                            className="home-schedule-meta-sep home-schedule-cron schedule-mono"
+                            title={`${schedule.trigger.expression} UTC`}
+                          >
+                            · {schedule.trigger.expression} UTC
+                          </span>
+                        ) : null}
+                      </div>
+                      {windowMeta ? (
+                        <div
+                          className="home-schedule-window"
+                          title={windowMeta.title}
+                        >
+                          {windowMeta.label}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div className="home-schedule-aside">
+                      <div
+                        className="home-schedule-next"
+                        title={
+                          effectiveNextAt
+                            ? `${formatLocalDateTime(effectiveNextAt)} ${localTimeZoneName}`
+                            : undefined
+                        }
+                      >
+                        {effectiveNextAt ? (
+                          <>
+                            <span className="home-schedule-next-time">
+                              {formatLocalDateTime(effectiveNextAt)}
+                            </span>
+                            {retrying ? (
+                              <span className="home-schedule-retry-tag">
+                                Retry
+                              </span>
+                            ) : null}
+                          </>
+                        ) : (
+                          <span
+                            className={`schedule-status-badge tone-${defState.tone}`}
+                          >
+                            {defState.label}
+                          </span>
+                        )}
+                      </div>
+
+                      {schedule.latestRun && lastRunStatus ? (
+                        <div className="home-schedule-last-run">
+                          <span
+                            className={`schedule-status-badge tone-${lastRunStatus.tone}`}
+                          >
+                            {lastRunStatus.label}
+                          </span>
+                          <span className="home-schedule-run-time">
+                            {formatLocalDateTime(schedule.latestRun.firedAt)}
+                          </span>
+                        </div>
+                      ) : null}
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : null}
+          {loadMoreError ? (
+            <div className="home-schedules-feedback">
+              <LoadError message={loadMoreError} onRetry={loadMore} />
+            </div>
+          ) : null}
+          {nextOffset !== null ? (
+            <div className="home-schedules-load-more">
+              <ScheduleActionButton
+                label="Load More Schedules"
+                icon="more"
+                busy={loadingMore}
+                onClick={loadMore}
+              />
+            </div>
+          ) : null}
+        </div>
+      )}
 
       <span className="sr-only" role="status" aria-live="polite">
         {liveAnnouncement}
@@ -610,6 +623,14 @@ export function HomeSchedulesPanel({
           }}
           onChangeMode={setDialogMode}
           onMutated={handleMutated}
+          onCommandQueued={(target) => {
+            if (selectedTarget && !isSameSessionTarget(selectedTarget, target))
+              onChangeSelectedTarget(target);
+            setLiveAnnouncement("Command Queued");
+            setDialogMode(null);
+            dialogDirtyRef.current = false;
+            setShowCommands(true);
+          }}
           onBackgroundFailure={(failure) => {
             setBackgroundFailure(failure);
             refresh();

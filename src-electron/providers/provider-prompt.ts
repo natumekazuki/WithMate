@@ -6,7 +6,11 @@ import {
 import { normalizeAllowedAdditionalDirectories } from "../files/additional-directories.js";
 import { buildCharacterRuntimePromptSection } from "../../src-shared/character/character-runtime-snapshot.js";
 import { LOCAL_USER_ID } from "../../src-shared/character/character-participant.js";
-import { projectSessionInputSender } from "../../src-shared/session/session-turn-queue.js";
+import {
+  localPrNotificationName,
+  projectSessionInputSender,
+  type SessionTurnQueueOrigin,
+} from "../../src-shared/session/session-turn-queue.js";
 import type { SessionScheduleActor } from "../../src-shared/session/session-schedule.js";
 import { LOCAL_PR_AGENT_WORKFLOW } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import { WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION } from "../../src-shared/text/assistant-file-references.js";
@@ -61,6 +65,40 @@ function buildFolderContextSection(
   ].join("\n");
 }
 
+const providerInputHeadings = {
+  gui: { initial: "User Input", retry: "Retried User Input" },
+  session: { initial: "Session Input", retry: "Retried Session Input" },
+  schedule: { initial: "Scheduled Input", retry: "Retried Scheduled Input" },
+  command: { initial: "Command Result Input", retry: "Retried Command Result" },
+  "local-pr-review": {
+    initial: "Local PR Review Notification",
+    retry: "Retried Local PR Review Notification",
+  },
+  "local-pr-ci": {
+    initial: "Local PR CI Result",
+    retry: "Retried Local PR CI Result",
+  },
+} satisfies Record<
+  SessionTurnQueueOrigin["kind"],
+  { initial: string; retry: string }
+>;
+
+/** 未編集の再送だけが、今回のGUI操作ではなく元の本文の起点を引き継ぐ。 */
+function providerInputHeading(
+  provenance: RunSessionTurnInput["inputProvenance"],
+): string {
+  if (!provenance) return providerInputHeadings.gui.initial;
+  const { origin, retrySource, originalChanged } = provenance;
+  if (
+    retrySource &&
+    !retrySource.userEdited &&
+    !retrySource.changedSinceAcceptance &&
+    originalChanged === false
+  )
+    return providerInputHeadings[retrySource.origin.kind].retry;
+  return origin ? providerInputHeadings[origin.kind].initial : "Queued Input";
+}
+
 /** 空白だけの入力は省き、入力の識別情報・出所・返信先を本文と分けてプロバイダーに渡す。 */
 export function composeProviderInput(
   userMessage: string,
@@ -101,11 +139,12 @@ export function composeProviderInput(
           ? "GUI user (" + LOCAL_USER_ID + ")"
           : origin?.kind === "session"
             ? "Session"
-            : origin?.kind === "local-pr-ci"
-              ? "WithMate CI"
-              : origin?.kind === "schedule"
+            : (localPrNotificationName(origin?.kind) ??
+              (origin?.kind === "schedule"
                 ? "WithMate Schedule"
-                : "unknown"),
+                : origin?.kind === "command"
+                  ? "WithMate Command"
+                  : "unknown"))),
     ];
     /** 予約登録主体を、GUI ユーザーと Session 個体の区別が残る表記へ整形する。 */
     const formatScheduleRegistrar = (registrar: SessionScheduleActor) =>
@@ -137,6 +176,8 @@ export function composeProviderInput(
           "Retry of receipt: " + value(origin.schedule.previousReceiptId),
         );
     }
+    if (origin?.kind === "local-pr-review" && origin.localPrReview)
+      lines.push("Local PR review: " + JSON.stringify(origin.localPrReview));
     if (origin?.kind === "session") {
       if (sender.character)
         lines.push(
@@ -166,11 +207,12 @@ export function composeProviderInput(
         "Original sender: " +
           (source.origin.kind === "session"
             ? "Session"
-            : source.origin.kind === "local-pr-ci"
-              ? "WithMate CI"
-              : source.origin.kind === "schedule"
+            : (localPrNotificationName(source.origin.kind) ??
+              (source.origin.kind === "schedule"
                 ? "WithMate Schedule"
-                : "GUI user (" + LOCAL_USER_ID + ")"),
+                : source.origin.kind === "command"
+                  ? "WithMate Command"
+                  : "GUI user (" + LOCAL_USER_ID + ")"))),
       );
       if (source.origin.kind === "session") {
         if (sourceSender.character)
@@ -195,6 +237,14 @@ export function composeProviderInput(
             formatScheduleRegistrar(source.origin.schedule.registrar),
         );
       }
+      if (
+        source.origin.kind === "local-pr-review" &&
+        source.origin.localPrReview
+      )
+        lines.push(
+          "Original Local PR review: " +
+            JSON.stringify(source.origin.localPrReview),
+        );
       lines.push(
         "Original receipt: " + value(source.receiptId),
         "Failed Turn: " + value(source.turnId),
@@ -226,26 +276,9 @@ export function composeProviderInput(
     const { kind, ...identity } = target;
     sections.push("# Reply To\n\n" + fields({ ...identity, ...reference }));
   }
-  const heading =
-    provenance?.retrySource &&
-    !provenance.retrySource.userEdited &&
-    !provenance.retrySource.changedSinceAcceptance &&
-    provenance.originalChanged === false
-      ? provenance.retrySource.origin.kind === "session"
-        ? "Retried Session Input"
-        : provenance.retrySource.origin.kind === "schedule"
-          ? "Retried Scheduled Input"
-          : "Retried User Input"
-      : provenance?.origin?.kind === "session"
-        ? "Session Input"
-        : provenance?.origin?.kind === "schedule"
-          ? "Scheduled Input"
-          : provenance && !provenance.origin
-            ? "Queued Input"
-            : "User Input";
   sections.push(
     "# " +
-      heading +
+      providerInputHeading(provenance) +
       "\n\n" +
       (preserveWhitespace ? userMessage : userMessage.trim()),
   );

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { sessionCommandCompletionSchema } from "./session-command.js";
 import { sessionTargetSchema, type SessionTarget } from "./session-target.js";
 import { sessionHistoryOperationRequestSchemas } from "../session-history/session-history-contract.js";
 import { providerOutputSchema } from "./provider-output.js";
@@ -10,6 +11,7 @@ import {
 import { sessionReplySchema } from "./session-reply.js";
 import { CODEX_SANDBOX_MODE_VALUES } from "../settings/codex-sandbox-mode.js";
 import { sessionScheduleActorSchema } from "./session-schedule.js";
+import { localPrReviewNoticeSchema } from "../local-pr/local-pr-review-notice.js";
 
 const id = z.string().min(1).max(256);
 const turnId = z.string().regex(/^[1-9]\d*$/);
@@ -236,7 +238,14 @@ const displaySnapshot = z.object({
   }),
 });
 const origin = z.object({
-  kind: z.enum(["gui", "session", "local-pr-ci", "schedule"]),
+  kind: z.enum([
+    "gui",
+    "session",
+    "local-pr-ci",
+    "local-pr-review",
+    "schedule",
+    "command",
+  ]),
   actorKind: z.enum(["main", "auxiliary"]).optional(),
   actorSessionId: id.optional(),
   actorIncarnationId: id.optional(),
@@ -254,6 +263,8 @@ const origin = z.object({
     )
     .optional(),
   subagentRequest: z.object({ requestId: id }).optional(),
+  localPrReview: localPrReviewNoticeSchema.optional(),
+  command: sessionCommandCompletionSchema.optional(),
   schedule: z
     .object({
       id,
@@ -305,6 +316,7 @@ const steerOrigin = origin
     sourceTurnPhase: true,
     subagentResults: true,
     subagentRequest: true,
+    command: true,
   })
   .extend({
     kind: z.literal("session"),

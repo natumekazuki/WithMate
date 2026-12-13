@@ -260,6 +260,9 @@ function resolveParentCharacterId(parent: Session): string {
   );
 }
 
+/** 保存済みスナップショットの破損を、一時的なメタデータ取得失敗と区別する。 */
+export class InvalidAuxiliaryCharacterSnapshotError extends Error {}
+
 /** Auxiliary の作成要求を世代単位で調停し、保存済みの会話、実行状態と下書きの更新を仲介する。 */
 export class AuxiliarySessionService {
   private readonly creationRecords = new Map<string, AuxiliaryCreationRecord>();
@@ -2328,7 +2331,7 @@ export class AuxiliarySessionService {
   /** 保存済みの Character スナップショットが不正なら、親の Character に切り替えず処理を拒否する。 */
   private assertCharacterSnapshotValid(session: AuxiliarySession): void {
     if (session.characterRuntimeSnapshotInvalid) {
-      throw new Error(
+      throw new InvalidAuxiliaryCharacterSnapshotError(
         "The Auxiliary Session Character snapshot is invalid. Review it before continuing; the conversation was not switched to the parent Character.",
       );
     }

@@ -55,6 +55,9 @@ export const localPrVersionSchema = z.strictObject({
   headCommit: localPrCommitSchema,
   targetCommit: localPrCommitSchema,
   mergeBaseCommit: localPrCommitSchema,
+  targetBranch: branch.optional(),
+  sourceCommit: localPrCommitSchema.optional(),
+  parentPrId: id.optional(),
   submittedAt: stamp,
   submittedBy: localPrActorSchema,
 });
@@ -125,6 +128,96 @@ export const localPrApprovalTargetSchema = z.strictObject({
   targetCommit: localPrCommitSchema,
 });
 
+/** 提出版を変更せずに、現在レビューできる組と次の操作を共有する。 */
+export const localPrReviewSchema = z.strictObject({
+  state: z.enum([
+    "reviewable",
+    "target-advanced",
+    "source-changed",
+    "source-missing",
+    "target-missing",
+    "history-changed",
+    "review-required",
+    "merge-conflict",
+    "prediction-unavailable",
+    "already-included",
+    "parent-pending",
+    "parent-merged",
+    "parent-ambiguous",
+    "unavailable",
+  ]),
+  approvalTarget: localPrApprovalTargetSchema.nullable(),
+  approved: z.boolean(),
+  sourceCommit: localPrCommitSchema.optional(),
+  parent: z
+    .strictObject({
+      prId: id,
+      targetBranch: branch,
+      targetCommit: localPrCommitSchema.optional(),
+    })
+    .optional(),
+});
+
+/** Local PR 操作で観測した、提出履歴とは独立したレビュー状態。 */
+export type LocalPrReview = z.infer<typeof localPrReviewSchema>;
+
+const localPrReviewEntrySchema = z.strictObject({
+  ...prId,
+  repositoryId: path,
+  latestVersion: version,
+  targetBranch: branch,
+  review: localPrReviewSchema,
+});
+
+/** 一覧の保存行と照合結果を同じ提出・統合先に結び付ける。 */
+export type LocalPrReviewEntry = z.infer<typeof localPrReviewEntrySchema>;
+
+/** 異なる提出の承認や Git 状態を、古い一覧の行に載せない。 */
+function matchesLocalPrReview(
+  row: Pick<LocalPrDetail, "id" | "state" | "latestVersion" | "targetBranch">,
+  entry: LocalPrReviewEntry,
+): boolean {
+  return (
+    row.state === "open" &&
+    row.id === entry.prId &&
+    row.latestVersion === entry.latestVersion &&
+    row.targetBranch === entry.targetBranch
+  );
+}
+
+/** 既存の一覧の順序を保ち、同じ版と統合先の行だけを更新する。 */
+export function applyLocalPrReviews<
+  Row extends Pick<
+    LocalPrDetail,
+    "id" | "state" | "latestVersion" | "targetBranch" | "review"
+  > & { repositoryId?: string },
+>(rows: Row[], entries: LocalPrReviewEntry[], repositoryId?: string): Row[] {
+  if (!entries.length) return rows;
+  const reviews = new Map(
+    entries.map((entry) => [
+      JSON.stringify([entry.repositoryId, entry.prId]),
+      entry,
+    ]),
+  );
+  return rows.map((row) => {
+    const entry = reviews.get(
+      JSON.stringify([row.repositoryId ?? repositoryId, row.id]),
+    );
+    return entry && matchesLocalPrReview(row, entry)
+      ? { ...row, review: entry.review }
+      : row;
+  });
+}
+
+const localPrListEntrySchema = prSummary.extend({
+  review: localPrReviewSchema.optional(),
+});
+
+/** GUI の一覧が現在表示している、保存済みの repo と PR の組。 */
+export const localPrReviewSelectionSchema = z.strictObject({
+  entries: z.array(z.strictObject({ ...prId, repositoryId: path })),
+});
+
 /** PRの概要に、提出版・コメント・記録された承認と現在のマージ先を加える。 */
 export const localPrDetailSchema = prSummary.extend({
   versions: z.array(localPrVersionSchema),
@@ -133,6 +226,7 @@ export const localPrDetailSchema = prSummary.extend({
     .extend({ approvedAt: stamp })
     .nullable(),
   currentTargetCommit: localPrCommitSchema.nullable(),
+  review: localPrReviewSchema.optional(),
 });
 
 /** 保存時と同じ Session が現在も開ける場合に使う、GUI 専用の表示情報。 */
@@ -242,6 +336,7 @@ export const localPrAgentInput = {
     ...prId,
     ...submitInput,
     expectedVersion: version,
+    targetBranch: branch.optional(),
     description: z.string().max(20000).optional(),
   }),
   pr_update_description: z.strictObject({
@@ -256,7 +351,10 @@ export const localPrAgentInput = {
     path: path.optional(),
   }),
   pr_comment: commentInput,
-  pr_merge: z.strictObject(prVersion),
+  pr_merge: z.strictObject({
+    ...prVersion,
+    expectedTargetCommit: localPrCommitSchema.optional(),
+  }),
   pr_ci_status: z.strictObject({
     ...prVersion,
     offset: z.number().int().nonnegative().optional(),
@@ -273,7 +371,7 @@ export const localPrAgentInput = {
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
 export const localPrAgentData = {
   pr_list: z.strictObject({
-    entries: z.array(prSummary),
+    entries: z.array(localPrListEntrySchema),
     hasMore: z.boolean(),
   }),
   pr_branches: z.strictObject({
@@ -312,7 +410,13 @@ export const localPrAgentData = {
 /** 信頼済みのメインフレーム IPC 専用。これらの操作を Agent ツールに展開しない。 */
 export const localPrGuiInput = {
   ...localPrAgentInput,
-  pr_branches: z.union([localPrAgentInput.pr_branches, z.strictObject(prId)]),
+  pr_submit: localPrAgentInput.pr_submit.extend({
+    expectedSourceCommit: localPrCommitSchema.optional(),
+  }),
+  pr_get: localPrAgentInput.pr_get.extend({
+    reviewMode: z.enum(["history", "display"]).optional(),
+  }),
+  review_prs: localPrReviewSelectionSchema,
   pr_ci_status: localPrAgentInput.pr_ci_status.extend({ runId: id.optional() }),
   pr_ci_log: localPrAgentInput.pr_ci_log.extend({
     beforeOffset: z.number().int().nonnegative().nullable().optional(),
@@ -369,6 +473,9 @@ export const localPrGuiData = {
     startOffset: z.number().int().nonnegative().optional(),
   }),
   pr_get: guiLocalPrDetailSchema,
+  review_prs: z.strictObject({
+    entries: z.array(localPrReviewEntrySchema),
+  }),
   pr_create: guiLocalPrDetailSchema,
   pr_submit: guiLocalPrDetailSchema,
   pr_update_description: guiLocalPrDetailSchema,
@@ -440,7 +547,12 @@ export type LocalPrComment = z.infer<typeof routedCommentSchema>;
 /** 版の履歴、レビューコメント、承認と現在のマージ先を含むPR詳細。 */
 export type LocalPrDetail = z.infer<typeof guiLocalPrDetailSchema>;
 
-/** 専用 PR ウィンドウから実行する GUI 操作。 */
+/** 一覧の再取得が必要な変更と、対象の行だけを更新する照合結果。 */
+export type LocalPrWindowChange =
+  | { kind: "metadata"; prId?: string }
+  | { kind: "reviews"; entries: LocalPrReviewEntry[] };
+
+/** PR Window 専用の操作・通知・添付 API。 */
 export type LocalPrWindowApi = {
   /** PR に対して操作名に応じた入力を処理する。 */
   execute<T extends LocalPrOperation>(
@@ -473,8 +585,8 @@ export type LocalPrWindowApi = {
       commentId?: string;
     },
   ): Promise<SessionFileChunkResult>;
-  /** 変更されたPRを購読する。影響がそのPRに限られない場合はIDを渡さない。 */
-  subscribeChanged(listener: (prId?: string) => void): () => void;
+  /** 保存行またはそのレビュー状態の変更を購読する。 */
+  subscribeChanged(listener: (change: LocalPrWindowChange) => void): () => void;
   /** 開いている CI の状態を読み直す。 */
   subscribeCiChanged(listener: () => void): () => void;
   /** Home や通知が既存の Window に開く PR を購読する。 */

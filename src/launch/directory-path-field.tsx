@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import type { ReactNode, RefObject } from "react";
 
 import type { DirectoryPathValidationState } from "./directory-path-validation.js";
 
@@ -6,6 +6,7 @@ import type { DirectoryPathValidationState } from "./directory-path-validation.j
 export function DirectoryPathField({
   id,
   label,
+  headingActions,
   ariaLabel,
   value,
   validation,
@@ -21,6 +22,7 @@ export function DirectoryPathField({
 }: {
   id: string;
   label?: string;
+  headingActions?: ReactNode;
   ariaLabel?: string;
   value: string;
   validation: DirectoryPathValidationState;
@@ -51,11 +53,29 @@ export function DirectoryPathField({
   return (
     <div className="launch-field directory-path-field">
       {label ? (
-        <div className="launch-field-heading">
-          <label className="launch-field-label" htmlFor={id}>
-            {label}
-          </label>
-          {feedback}
+        <div
+          className={`launch-field-heading${headingActions ? " launch-field-heading-has-actions" : ""}`}
+        >
+          {headingActions ? (
+            <>
+              <div className="launch-field-heading-main">
+                <label className="launch-field-label" htmlFor={id}>
+                  {label}
+                </label>
+                {feedback}
+              </div>
+              <div className="launch-field-heading-actions">
+                {headingActions}
+              </div>
+            </>
+          ) : (
+            <>
+              <label className="launch-field-label" htmlFor={id}>
+                {label}
+              </label>
+              {feedback}
+            </>
+          )}
         </div>
       ) : null}
       <div

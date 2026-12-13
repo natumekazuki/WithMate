@@ -948,8 +948,15 @@ test("履歴未準備時のStart無効化と回復後の開始、作成失敗fee
     home.setCreate(async () => {
       throw new Error("Create failed");
     });
+    const characterTrigger = dialog.querySelector<HTMLButtonElement>(
+      "#launch-character-trigger",
+    );
+    assert.ok(characterTrigger);
+    await act(async () => characterTrigger.click());
     const fixed = Array.from(
-      dialog.querySelectorAll<HTMLButtonElement>('[role="radio"]'),
+      home.element.ownerDocument.querySelectorAll<HTMLButtonElement>(
+        '.home-launch-character-popover [role="option"]',
+      ),
     ).find((item) => item.textContent?.includes("used"));
     assert.ok(fixed);
     await act(async () => fixed.click());

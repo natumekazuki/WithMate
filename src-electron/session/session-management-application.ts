@@ -61,6 +61,19 @@ import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.
 import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
 import type { SessionLiveRequestManagement } from "./session-live-request-management.js";
 import { isSessionScheduleRejection } from "./session-schedule-errors.js";
+import { isSessionCommandRejection } from "./session-command-errors.js";
+import {
+  isSessionCommandOperation,
+  type SessionCommandSource,
+  type SessionCommandOperation,
+  type SessionCommandRequest,
+  type SessionCommandResponse,
+} from "../../src-shared/session/session-command.js";
+import {
+  StorageWorkerGenerationError,
+  StorageWorkerRemoteError,
+  StorageWorkerUnknownOutcomeError,
+} from "../storage/storage-worker-client.js";
 
 /** 現在の WithMate Turn の ID と、それに対応する受付・保存された起点。該当情報がなければ null。 */
 export type SessionCurrentTurn = {
@@ -78,6 +91,12 @@ export type SessionManagementContext = {
 };
 /** Session 操作が利用する、保存関係・実行状態・履歴・永続化の境界。 */
 export type SessionManagementApplicationDeps = {
+  /** 認証した個体のコマンド受付、参照、取消と停止を同じ実行サービスに渡す。 */
+  command?<K extends SessionCommandOperation>(
+    actor: SessionCommandSource,
+    operation: K,
+    request: SessionCommandRequest<K>,
+  ): Promise<SessionCommandResponse<K>>;
   /** 認証した自己個体の予約を、GUI と同じサービスへ渡す。 */
   schedule?<K extends SessionScheduleOperation>(
     actor: Exclude<SessionScheduleActor, { kind: "user" }>,
@@ -381,6 +400,53 @@ export class SessionManagementApplication {
         "SESSION_ACTOR_UNAVAILABLE",
         "The bound actor no longer exists.",
       );
+    if (isSessionCommandOperation(operation)) {
+      if (actor.managedCaller)
+        throw new SessionManagementError(
+          "SESSION_FORBIDDEN",
+          "Managed Subagents cannot use commands.",
+        );
+      if (!context.sessionTurnId)
+        throw new SessionManagementError(
+          "SESSION_TURN_UNAVAILABLE",
+          "The bound actor has no current saved WithMate Turn.",
+        );
+      if (!this.deps.command)
+        throw new SessionManagementError(
+          "SESSION_REJECTED",
+          "Session commands are unavailable.",
+        );
+      try {
+        const result = await this.deps.command(
+          { target: context.actor, turnId: context.sessionTurnId },
+          operation,
+          parsed.data as SessionCommandRequest<SessionCommandOperation>,
+        );
+        return { ok: true, result };
+      } catch (error) {
+        if (isSessionCommandRejection(error))
+          throw new SessionManagementError(error.code, error.message);
+        if (
+          error instanceof StorageWorkerUnknownOutcomeError &&
+          operation !== "command_get"
+        )
+          throw new SessionManagementError(
+            "SESSION_COMMAND_UNCONFIRMED",
+            "The command operation was not confirmed. Use command_get with the original executionId (the requestId for command_run). Do not resend with a new ID.",
+            "unknown",
+          );
+        if (
+          error instanceof StorageWorkerGenerationError ||
+          (error instanceof StorageWorkerRemoteError &&
+            error.outcome === "not-executed")
+        )
+          throw new SessionManagementError(
+            "SESSION_COMMAND_REJECTED",
+            "The command operation did not run.",
+          );
+        throw error;
+      }
+    }
     if (isSessionScheduleAgentOperation(operation)) {
       if (actor.managedCaller)
         throw new SessionManagementError(

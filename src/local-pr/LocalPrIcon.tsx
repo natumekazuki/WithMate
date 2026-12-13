@@ -2,7 +2,7 @@
 export function LocalPrIcon({
   name,
 }: {
-  name: "add" | "more" | "comment" | "reply";
+  name: "add" | "more" | "comment" | "reply" | "clock";
 }) {
   return (
     <svg
@@ -23,6 +23,12 @@ export function LocalPrIcon({
         <path d="M20 15a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2zm-8-7v5m-2.5-2.5h5" />
       )}
       {name === "reply" && <path d="m9 5-5 5 5 5M4 10h9a6 6 0 0 1 6 6v3" />}
+      {name === "clock" && (
+        <>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+        </>
+      )}
     </svg>
   );
 }

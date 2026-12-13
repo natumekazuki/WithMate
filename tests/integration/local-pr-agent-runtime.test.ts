@@ -924,7 +924,11 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.ok(approved.ok, JSON.stringify(approved));
     assert.equal(approved.data.repositoryId, repositoryId);
     assert.equal(approved.data.approval?.headCommit, headA);
-    assert.deepEqual(changes, ["created", "created", "created", "updated"]);
+    assert.deepEqual(
+      changes.filter((kind) => kind !== "reviewed"),
+      ["created", "created", "created", "updated"],
+    );
+    assert.equal(changes.at(-1), "reviewed");
     await assertMergeRejected(
       { ...mergeRequest, version: 2 },
       "VERSION_CHANGED",
@@ -960,6 +964,99 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.equal(merged.data.state, "merged");
     assert.equal(await gitA("rev-parse", "HEAD"), merged.data.mergedCommit);
     assert.equal(await gitA("show", "HEAD:example.txt"), "after");
+
+    if (providerId === "codex") {
+      await gitA("switch", "-qc", "stack-parent");
+      await gitA("commit", "--allow-empty", "-qm", "Stack parent");
+      const stackHead = await gitA("rev-parse", "HEAD");
+      await gitA("switch", "-qc", "stack-child");
+      await writeFile(join(repoA, "stack.txt"), "Stacked change\n");
+      await gitA("add", "stack.txt");
+      await gitA("commit", "-qm", "Stack child");
+      const childHead = await gitA("rev-parse", "HEAD");
+      await gitA("switch", "-q", "main");
+      const stack = await cli("pr-create", {
+        repositoryPath: repoA,
+        title: "Stack parent",
+        sourceBranch: "refs/heads/stack-parent",
+        targetBranch: "refs/heads/main",
+        headCommit: stackHead,
+      });
+      assert.equal(stack.exit, 0, JSON.stringify(stack.value));
+      const children = [];
+      for (const title of ["Stack child via CLI", "Stack child via MCP"]) {
+        const result = await cli("pr-create", {
+          repositoryPath: repoA,
+          title,
+          description: "Keep evidence",
+          sourceBranch: "refs/heads/stack-child",
+          targetBranch: "refs/heads/stack-parent",
+          headCommit: childHead,
+        });
+        assert.equal(result.exit, 0, JSON.stringify(result.value));
+        assert.equal(result.value.data.review.state, "parent-pending");
+        children.push({
+          prId: result.value.data.id,
+          expectedVersion: 1,
+          headCommit: childHead,
+          targetBranch: "refs/heads/main",
+        });
+      }
+      const [cliChild, mcpChild] = children;
+      assert.equal(
+        (await cli("pr-submit", cliChild)).value.code,
+        "STACK_TARGET_REQUIRED",
+      );
+      const blocked = await client.callTool({
+        name: `${toolPrefix}pr_submit`,
+        arguments: mcpChild,
+      });
+      assert.equal(
+        (blocked.structuredContent as { code?: string } | undefined)?.code,
+        "STACK_TARGET_REQUIRED",
+      );
+      assert.ok(
+        (
+          await globalApp.execute(
+            null,
+            { kind: "user" },
+            "gui",
+            "approve",
+            stack.value.data.review.approvalTarget,
+            () => {},
+          )
+        ).ok,
+      );
+      const stackMerge = await cli("pr-merge", {
+        prId: stack.value.data.id,
+        version: 1,
+      });
+      assert.equal(stackMerge.exit, 0, JSON.stringify(stackMerge.value));
+      const cliRetarget = await cli("pr-submit", cliChild);
+      assert.equal(cliRetarget.exit, 0, JSON.stringify(cliRetarget.value));
+      const mcpRetarget = await client.callTool({
+        name: `${toolPrefix}pr_submit`,
+        arguments: mcpChild,
+      });
+      assert.equal(
+        (mcpRetarget.structuredContent as { ok?: boolean } | undefined)?.ok,
+        true,
+        JSON.stringify(mcpRetarget.structuredContent),
+      );
+      for (const target of children) {
+        const retargeted = (await cli("pr-get", { prId: target.prId })).value
+          .data;
+        assert.equal(retargeted.id, target.prId);
+        assert.equal(retargeted.targetBranch, target.targetBranch);
+        assert.equal(retargeted.latestVersion, 2);
+        assert.equal(
+          retargeted.versions[0].targetBranch,
+          "refs/heads/stack-parent",
+        );
+        assert.equal(retargeted.description, "Keep evidence");
+        assert.equal(retargeted.review.approved, false);
+      }
+    }
 
     /** HTTP MCP は共有クライアント経由で同じ隔離ストアだけを操作する。 */
     const repositoryTool = async (

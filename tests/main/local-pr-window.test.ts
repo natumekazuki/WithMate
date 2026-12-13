@@ -82,6 +82,16 @@ test("Local PR checks the renderer's location before opening approval", async ()
     latestVersion: 1,
     mergedCommit: null,
     currentTargetCommit: commit,
+    review: {
+      state: "reviewable",
+      approved: false,
+      approvalTarget: {
+        prId,
+        version: 1,
+        headCommit: commit,
+        targetCommit: commit,
+      },
+    },
     approval: null,
     comments: [],
     versions: [

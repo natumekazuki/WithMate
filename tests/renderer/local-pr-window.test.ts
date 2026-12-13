@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
-import { createRoot } from "react-dom/client";
 import { createServer } from "vite";
 import {
   localPrGuiInput,
@@ -11,12 +10,18 @@ import {
   type LocalPrDetail,
   type LocalPrInput,
   type LocalPrWindowApi,
+  type LocalPrWindowChange,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { installIntersectionObserver } from "../support/intersection-observer.js";
 import type {
   LocalPrCiDefinition,
   LocalPrCiRun,
 } from "../../src-shared/local-pr/local-pr-ci-contract.js";
+import type {
+  HomeLocalPrApi,
+  HomeLocalPrRowsInput,
+  LocalPrOverviewItem,
+} from "../../src-shared/local-pr/local-pr-overview.js";
 import {
   repositoryDisplayLabels,
   repositoryName,
@@ -42,7 +47,7 @@ function createLocalPrTestServer() {
   return createServer({
     configFile: false,
     optimizeDeps: { noDiscovery: true },
-    server: { middlewareMode: true },
+    server: { middlewareMode: true, hmr: false },
     appType: "custom",
   });
 }
@@ -88,14 +93,16 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   });
   dom.window.HTMLElement.prototype.scrollTo = () => {};
   dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+  const { createRoot } = await import("react-dom/client");
   const author = {
     kind: "main",
     sessionId: "fixture",
     incarnationId: "fixture",
   } as const;
   const sha = "a".repeat(40);
+  const id = "fdbd5eb3-4f6d-411f-9bb5-a04e70ea2933";
   const detail: LocalPrDetail = {
-    id: "fdbd5eb3-4f6d-411f-9bb5-a04e70ea2933",
+    id,
     repositoryId: "repo-id",
     repositoryPath: "C:/a/sub/app/.git",
     title: "Review me",
@@ -109,6 +116,17 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     latestVersion: 1,
     mergedCommit: null,
     currentTargetCommit: sha,
+    review: {
+      state: "reviewable",
+      approvalTarget: {
+        prId: id,
+        version: 1,
+        headCommit: sha,
+        targetCommit: sha,
+      },
+      approved: false,
+      sourceCommit: sha,
+    },
     mergeAvailability: { state: "ready" },
     approval: null,
     comments: [
@@ -197,12 +215,18 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     ],
   };
   const entries = [detail];
-  const listeners = new Set<(prId?: string) => void>();
   const ciListeners = new Set<() => void>();
+  const listeners = new Set<(change: LocalPrWindowChange) => void>();
+  /** 保存行の変更は照合結果だけの通知と区別する。 */
+  const metadataChanged = (prId?: string) =>
+    listeners.forEach((listener) => listener({ kind: "metadata", prId }));
   const openListeners = new Set<(id: string) => void>();
   let fail = false;
   let reads = 0;
+  const detailModes: Array<LocalPrInput<"pr_get">["reviewMode"]> = [];
   let listReads = 0;
+  const inspectedScopes: LocalPrInput<"review_prs">[] = [];
+  let delayedInspection: Promise<unknown> | undefined;
   let ciReads = 0;
   let lastCiTarget: string | undefined;
   const reviews: LocalPrInput<"pr_ci_permission_review">[] = [];
@@ -240,6 +264,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const stopped: Array<LocalPrInput<"pr_ci_cancel">> = [];
   const merges: unknown[] = [];
   const submissions: Array<LocalPrInput<"pr_submit">> = [];
+  const revocations: Array<LocalPrInput<"revoke">> = [];
   let sourceCommit = sha;
   const editors: Array<LocalPrInput<"open_comment_editor">> = [];
   const inspected: Array<{
@@ -293,7 +318,14 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       submissions.push(localPrGuiInput.pr_submit.parse(input));
       return { ok: true, data: detail };
     }
-    if (operation === "pr_get") reads += 1;
+    if (operation === "revoke") {
+      revocations.push(localPrGuiInput.revoke.parse(input));
+      return { ok: true, data: detail };
+    }
+    if (operation === "pr_get") {
+      reads += 1;
+      detailModes.push(localPrGuiInput.pr_get.parse(input).reviewMode);
+    }
     if (operation === "pr_get" && fail)
       return {
         ok: false,
@@ -304,6 +336,15 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     if (operation === "pr_list") {
       listReads += 1;
       return { ok: true, data: { entries, hasMore: false } };
+    }
+    if (operation === "review_prs") {
+      inspectedScopes.push(localPrGuiInput.review_prs.parse(input));
+      if (delayedInspection) {
+        const result = delayedInspection;
+        delayedInspection = undefined;
+        return result;
+      }
+      return { ok: true, data: { entries: [] } };
     }
     if (operation === "pr_get")
       return {
@@ -391,18 +432,6 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           ],
         },
       };
-    if (operation === "pr_branches")
-      return {
-        ok: true,
-        data: {
-          branches: [
-            { ref: detail.sourceBranch, commit: sourceCommit },
-            { ref: detail.targetBranch, commit: detail.currentTargetCommit },
-          ],
-          head: sourceCommit,
-          headBranch: detail.sourceBranch,
-        },
-      };
     assert.fail(`Unexpected Local PR renderer operation: ${operation}`);
   };
   const api: LocalPrWindowApi = {
@@ -469,6 +498,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const roots = [createRoot(first), createRoot(second)];
   const intersection = installIntersectionObserver();
   try {
+    // Markdown の初回変換時間を、並列テストの描画待ちに含めない。
+    await vite.ssrLoadModule("/src/local-pr/LocalPrDescription.tsx");
     const { default: App } = await vite.ssrLoadModule(
       "/src/local-pr/LocalPrWindowApp.tsx",
     );
@@ -479,6 +510,12 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       dom.window.document.querySelectorAll("button"),
     ).filter((button) => button.textContent?.includes("Review me"));
     assert.equal(items.length, 2);
+    assert.deepEqual(
+      inspectedScopes,
+      Array.from({ length: 2 }, () => ({
+        entries: [{ prId: detail.id, repositoryId: detail.repositoryId }],
+      })),
+    );
     await act(async () => {
       items.forEach((item) => item.click());
     });
@@ -491,6 +528,48 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
     }
     assert.equal(reads, 2);
+    const search = first.querySelector<HTMLInputElement>(
+      "input[aria-label='Search PR Title or ID']",
+    )!;
+    /** 入力イベントから絞り込みを操作し、同じ表示集合に Git 照会を繰り返さない。 */
+    const searchFor = async (query: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(
+          dom.window.HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(search, query);
+        search.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      });
+    await searchFor("Review");
+    await searchFor("Review me");
+    assert.equal(inspectedScopes.length, 2);
+    await searchFor("No matching reviews");
+    assert.equal(Boolean(first.querySelector(".local-pr-list-item")), false);
+    const rejectedInspection = Promise.withResolvers<unknown>();
+    delayedInspection = rejectedInspection.promise;
+    await searchFor("Review");
+    assert.deepEqual(inspectedScopes.at(-1)?.entries, [
+      { prId: detail.id, repositoryId: detail.repositoryId },
+    ]);
+    assert.equal(inspectedScopes.length, 3);
+    await searchFor("No matching reviews");
+    await act(async () =>
+      rejectedInspection.resolve({
+        ok: false,
+        effect: "none",
+        message: "Obsolete search error",
+      }),
+    );
+    assert.doesNotMatch(first.textContent ?? "", /Obsolete search error/);
+    assert.equal(
+      Boolean(
+        first.querySelector(
+          "#local-pr-list button[aria-label='Read Error Details']",
+        ),
+      ),
+      false,
+    );
+    await searchFor("");
     const repoFilter = first.querySelector<HTMLSelectElement>(
       "select[aria-label='Repository']",
     );
@@ -551,6 +630,14 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           name,
       );
       assert.ok(found, name);
+      return found;
+    };
+    /** 一覧や別窓の状態ではなく、操作対象の詳細にある入口を取る。 */
+    const statusButton = (scope: HTMLElement = first) => {
+      const found = scope.querySelector<HTMLButtonElement>(
+        ".local-pr-review-status button",
+      );
+      assert.ok(found);
       return found;
     };
     assert.equal(button("CI").getAttribute("aria-description"), "Running");
@@ -715,7 +802,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     fail = true;
     await act(async () => {
-      listeners.forEach((listener) => listener());
+      metadataChanged(detail.id);
     });
     assert.equal(reads, 4);
     for (const container of [first, second]) {
@@ -753,12 +840,13 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     fail = false;
     const listReadsBeforeFocus = listReads;
+    const scopesBeforeFocus = inspectedScopes.length;
     await act(async () => {
       dom.window.dispatchEvent(new dom.window.Event("focus"));
     });
-    assert.equal(reads, 6);
+    assert.equal(reads, 4);
     assert.equal(listReads, listReadsBeforeFocus);
-    assert.doesNotMatch(first.textContent ?? "", /Read failed/);
+    assert.equal(inspectedScopes.length, scopesBeforeFocus);
     const reload = first.querySelector<HTMLButtonElement>(
       "button[aria-label='Reload Pull Requests']",
     );
@@ -766,9 +854,18 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     await act(async () => {
       reload.click();
     });
-    assert.equal(reads, 7);
+    assert.equal(reads, 5);
+    assert.doesNotMatch(first.textContent ?? "", /Read failed/);
 
     assert.equal(button("Approve").disabled, false);
+    assert.equal(
+      statusButton().getAttribute("aria-label"),
+      "Review Status: Ready for Review",
+    );
+    assert.doesNotMatch(
+      first.querySelector(".local-pr-review-bar")?.textContent ?? "",
+      /Ready for Review/,
+    );
     await act(async () => button("Approve").click());
     assert.deepEqual(approvals.at(-1), {
       prId: detail.id,
@@ -777,7 +874,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       targetCommit: sha,
       expectedRepositoryPath: detail.repositoryPath,
     });
-    assert.equal(reads, 7);
+    assert.equal(reads, 5);
     assert.equal(button("Approve").disabled, false);
     assert.doesNotMatch(first.textContent ?? "", /PR_APPROVAL_CANCELED/);
     assert.ok(
@@ -795,32 +892,53 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       targetCommit: sha,
       approvedAt: "2026-11-27T19:00:00.000Z",
     };
+    detail.review = { ...detail.review!, approved: true };
     detail.mergeAvailability = {
       state: "conflict",
       worktreePath: "C:/fixture/checkout",
     };
-    await act(async () => listeners.forEach((listener) => listener()));
+    await act(async () => metadataChanged(detail.id));
     assert.equal(button("Merge").disabled, true);
-    assert.match(
-      first.textContent ?? "",
-      /Unresolved Conflicts.*Resolve or Abort in Git/,
+    assert.equal(
+      statusButton().getAttribute("aria-label"),
+      "Review Status: Approved, Unresolved Conflicts",
     );
-    assert.ok(first.querySelector("button[aria-label='Target Worktree']"));
+    assert.equal(statusButton().disabled, false);
+    await act(async () => statusButton().click());
+    const reviewStatus = dom.window.document.querySelector(
+      '[role="dialog"][aria-label^="Review Status:"]',
+    );
+    assert.ok(reviewStatus);
+    assert.match(reviewStatus.textContent ?? "", /Unresolved Conflicts/);
+    assert.match(reviewStatus.textContent ?? "", /C:\/fixture\/checkout/);
+    await act(async () =>
+      reviewStatus.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+        }),
+      ),
+    );
+    assert.equal(statusButton().getAttribute("aria-expanded"), "false");
+    assert.equal(dom.window.document.activeElement, statusButton());
     detail.mergeAvailability = {
       state: "unavailable",
       worktreePath: "C:/fixture/checkout",
     };
-    await act(async () => listeners.forEach((listener) => listener()));
+    await act(async () => metadataChanged(detail.id));
     assert.equal(button("Merge").disabled, true);
     assert.match(
-      first.textContent ?? "",
-      /Git Status Unavailable.*Run git status/,
+      statusButton().getAttribute("aria-label") ?? "",
+      /Worktree Status Unavailable/,
     );
     assert.equal(button("Refresh Git Status").disabled, false);
     detail.mergeAvailability = undefined;
-    await act(async () => listeners.forEach((listener) => listener()));
+    await act(async () => metadataChanged(detail.id));
     assert.equal(button("Merge").disabled, true);
-    assert.match(first.textContent ?? "", /Git Status Unavailable/);
+    assert.match(
+      statusButton().getAttribute("aria-label") ?? "",
+      /Worktree Status Unavailable/,
+    );
     detail.mergeAvailability = { state: "ready" };
     await act(async () => button("Refresh Git Status").click());
     assert.equal(button("Merge").disabled, false);
@@ -832,11 +950,90 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     assert.ok(finishMerge);
     await act(async () => finishMerge?.());
     assert.equal(merge.getAttribute("aria-busy"), "false");
-    assert.deepEqual(merges, [{ prId: detail.id, version: 1 }]);
+    assert.deepEqual(merges, [
+      { prId: detail.id, version: 1, expectedTargetCommit: sha },
+    ]);
+    detail.mergeAvailability = {
+      state: "merge-in-progress",
+      worktreePath: "C:/fixture/checkout",
+    };
+    const beforeUnknown = { reads, scopes: inspectedScopes.length };
+    await act(async () => metadataChanged(randomUUID()));
+    assert.equal(reads, beforeUnknown.reads);
+    await act(async () => metadataChanged(detail.id));
+    assert.deepEqual(detailModes.slice(beforeUnknown.reads), [
+      undefined,
+      undefined,
+    ]);
+    assert.equal(inspectedScopes.length, beforeUnknown.scopes);
+    for (const viewer of [first, second]) {
+      assert.match(
+        statusButton(viewer).getAttribute("aria-label") ?? "",
+        /Merge in Progress/,
+      );
+    }
+    detail.mergeAvailability = { state: "ready" };
     assert.doesNotMatch(first.textContent ?? "", /Confirm Merge/);
     detail.currentTargetCommit = "c".repeat(40);
-    await act(async () => listeners.forEach((listener) => listener(detail.id)));
-    assert.match(first.textContent ?? "", /Target Branch Has Changed/);
+    detail.review = {
+      state: "review-required",
+      approved: false,
+      approvalTarget: null,
+      sourceCommit: sha,
+    };
+    const beforeBatch = {
+      listReads,
+      detailReads: reads,
+      scoped: inspectedScopes.length,
+    };
+    await act(async () =>
+      listeners.forEach((listener) =>
+        listener({
+          kind: "reviews",
+          entries: [
+            {
+              prId: detail.id,
+              repositoryId: detail.repositoryId,
+              latestVersion: detail.latestVersion,
+              targetBranch: detail.targetBranch,
+              review: detail.review!,
+            },
+            {
+              prId: randomUUID(),
+              repositoryId: detail.repositoryId,
+              latestVersion: 1,
+              targetBranch: detail.targetBranch,
+              review: {
+                state: "merge-conflict",
+                approvalTarget: null,
+                approved: false,
+              },
+            },
+          ],
+        }),
+      ),
+    );
+    assert.equal(listReads, beforeBatch.listReads);
+    assert.equal(inspectedScopes.length, beforeBatch.scoped);
+    assert.deepEqual(detailModes.slice(beforeBatch.detailReads), [
+      undefined,
+      undefined,
+    ]);
+    for (const container of [first, second]) {
+      assert.match(
+        container.querySelector(".local-pr-list-items")?.textContent ?? "",
+        /Review Required/,
+      );
+      assert.doesNotMatch(
+        container.querySelector(".local-pr-list-items")?.textContent ?? "",
+        /Merge Conflict/,
+      );
+    }
+    assert.equal(
+      statusButton().getAttribute("aria-label"),
+      "Review Status: Review Required, Stale Approval",
+    );
+    assert.equal(button("Approve").disabled, true);
     assert.ok(
       !Array.from(first.querySelectorAll("button")).some(
         (item) =>
@@ -849,7 +1046,19 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     await act(async () => button("Resubmit Reviewed Changes").click());
     await act(async () => button("Resubmit").click());
     sourceCommit = "d".repeat(40);
-    await act(async () => listeners.forEach((listener) => listener()));
+    detail.review = { ...detail.review, state: "source-changed", sourceCommit };
+    await act(async () => metadataChanged(detail.id));
+    const menu = first.querySelector<HTMLElement>(
+      "summary[aria-label='More Actions']",
+    )!;
+    await act(async () => menu.click());
+    assert.ok(
+      first
+        .querySelector("details[open]")
+        ?.contains(button("Resubmit Reviewed Changes")),
+    );
+    await act(async () => button("Resubmit Reviewed Changes").click());
+    await act(async () => button("Resubmit").click());
     await act(async () => button("Changes").click());
     await act(async () => button("Submit New Changes").click());
     await act(async () => button("Resubmit").click());
@@ -863,23 +1072,78 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       {
         prId: detail.id,
         expectedVersion: 1,
+        headCommit: sha,
+        expectedTargetCommit: detail.currentTargetCommit,
+      },
+      {
+        prId: detail.id,
+        expectedVersion: 1,
         headCommit: sourceCommit,
+        expectedSourceCommit: sourceCommit,
         expectedTargetCommit: detail.currentTargetCommit,
       },
     ]);
+    // 固定 head を出した版では保存した枝先と現在の枝先が同じでも、新先端はまだ別の変更。
+    const submitted = detail.versions[0]!;
+    detail.versions = [
+      { ...submitted, sourceCommit, targetCommit: detail.currentTargetCommit! },
+    ];
+    detail.review = {
+      state: "reviewable",
+      approved: false,
+      approvalTarget: {
+        prId: detail.id,
+        version: 1,
+        headCommit: sha,
+        targetCommit: detail.currentTargetCommit!,
+      },
+      sourceCommit,
+    };
+    await act(async () => metadataChanged(detail.id));
+    if (!menu.closest<HTMLDetailsElement>("details")?.open)
+      await act(async () => menu.click());
+    assert.ok(
+      first
+        .querySelector("details[open]")
+        ?.contains(button("Submit New Changes")),
+    );
+    await act(async () => menu.click());
+    detail.review = {
+      state: "already-included",
+      approvalTarget: null,
+      approved: false,
+      sourceCommit,
+    };
+    await act(async () => metadataChanged(detail.id));
+    assert.equal(button("Submit New Changes").disabled, false);
+    detail.versions = [submitted];
+    detail.review = {
+      state: "source-changed",
+      approvalTarget: null,
+      approved: false,
+      sourceCommit,
+    };
     detail.currentTargetCommit = sha;
-    await act(async () => listeners.forEach((listener) => listener(detail.id)));
-    assert.equal(button("Merge").disabled, false);
+    await act(async () => metadataChanged(detail.id));
+    assert.match(
+      statusButton().getAttribute("aria-label") ?? "",
+      /^Review Status: Resubmit Required/,
+    );
     await act(async () => button("Submit New Changes").click());
     detail.currentTargetCommit = null;
+    detail.review = { ...detail.review, state: "target-missing" };
     await act(async () => button("Resubmit").click());
     await act(async () => button("Cancel").click());
-    assert.match(first.textContent ?? "", /Current Target Unavailable/);
+    assert.match(
+      statusButton().getAttribute("aria-label") ?? "",
+      /^Review Status: Target Missing/,
+    );
     assert.equal(button("Refresh Git Status").disabled, false);
     detail.state = "merged";
+    detail.review = undefined;
     detail.currentTargetCommit = detail.mergedCommit = "b".repeat(40);
     await act(async () => {
-      listeners.forEach((listener) => listener());
+      metadataChanged(detail.id);
     });
     assert.match(first.textContent ?? "", /Merged/);
     assert.doesNotMatch(first.textContent ?? "", /Target Branch Has Changed/);
@@ -948,7 +1212,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       title: "Closed in another repository",
       state: "closed",
     });
-    await act(async () => listeners.forEach((listener) => listener()));
+    await act(async () => metadataChanged());
     assert.deepEqual(
       Array.from(repoFilter!.options, (option) => [
         option.value,
@@ -978,9 +1242,10 @@ test("local PR labels, dates, and independent window refreshes retain their boun
                   repositoryId: pr.repositoryId,
                   repositoryPath: pr.repositoryPath,
                   label: repositoryName(pr.repositoryPath),
-                  items: [pr],
                   counts: { open: 1, merged: 0, closed: 0 },
                 })),
+              /** この場面ではリポジトリ詳細を開かない。 */
+              listHomeLocalPrRows: async () => [],
               /** 描画だけを確認するため、別窓は開かない。 */
               openHomeLocalPr: async () => {},
               /** この検証では初回描画後に一覧データを変更しない。 */
@@ -1023,7 +1288,35 @@ test("local PR labels, dates, and independent window refreshes retain their boun
 
     detail.state = "open";
     detail.latestVersion = 2;
-    detail.versions.push({ ...detail.versions[0], version: 2 });
+    const oldTarget = "refs/heads/my-parent";
+    const latestTarget = "refs/heads/main";
+    const latestHead = "e".repeat(40);
+    const latestBase = "f".repeat(40);
+    const currentTarget = "1".repeat(40);
+    const currentSource = "2".repeat(40);
+    detail.targetBranch = latestTarget;
+    detail.versions[0].targetBranch = oldTarget;
+    detail.versions.push({
+      ...detail.versions[0],
+      version: 2,
+      targetBranch: latestTarget,
+      headCommit: latestHead,
+      targetCommit: latestBase,
+    });
+    detail.currentTargetCommit = currentTarget;
+    detail.review = {
+      state: "source-changed",
+      approved: false,
+      approvalTarget: null,
+      sourceCommit: currentSource,
+    };
+    const revokeTuple = {
+      prId: detail.id,
+      version: 2,
+      headCommit: latestHead,
+      targetCommit: latestBase,
+    };
+    detail.approval = { ...revokeTuple, approvedAt: "2026-12-12T18:00:00Z" };
     await act(async () =>
       openListeners.forEach((listener) => listener(detail.id)),
     );
@@ -1031,11 +1324,51 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       "select[aria-label='Version']",
     );
     assert.ok(versions);
-    await act(async () => {
-      versions.value = "1";
-      versions.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-    });
+    /** 旧版を選択したまま、メニューの操作対象と送信入力を照合する。 */
+    const selectOldVersion = () =>
+      act(async () => {
+        versions.value = "1";
+        versions.dispatchEvent(
+          new dom.window.Event("change", { bubbles: true }),
+        );
+        const versionMenu = first.querySelector<HTMLElement>(
+          "summary[aria-label='More Actions']",
+        )!;
+        if (!versionMenu.closest<HTMLDetailsElement>("details")?.open)
+          versionMenu.click();
+      });
+    await selectOldVersion();
     assert.equal(versions.value, "1");
+    assert.equal(
+      first.querySelector(
+        "[title='refs/heads/my-feature → refs/heads/my-parent']",
+      )?.textContent,
+      "my-feature → my-parent",
+    );
+    for (const [label, headCommit] of [
+      ["Resubmit Reviewed Changes (v2)", latestHead],
+      ["Submit New Changes (from v2)", currentSource],
+    ]) {
+      assert.ok(first.querySelector("details[open]")?.contains(button(label)));
+      await act(async () => button(label).click());
+      const dialog: HTMLDialogElement | null =
+        first.querySelector("dialog[open]");
+      assert.equal(dialog?.querySelector("h3")?.textContent, label);
+      assert.equal(dialog?.querySelector("code")?.textContent, "main");
+      await act(async () => button("Resubmit").click());
+      assert.deepEqual(submissions.at(-1), {
+        prId: detail.id,
+        expectedVersion: 2,
+        headCommit,
+        ...(headCommit === currentSource
+          ? { expectedSourceCommit: currentSource }
+          : {}),
+        expectedTargetCommit: currentTarget,
+      });
+      await selectOldVersion();
+    }
+    await act(async () => button("Revoke Approval (v2)").click());
+    assert.deepEqual(revocations, [revokeTuple]);
     await act(async () =>
       openListeners.forEach((listener) => listener(detail.id)),
     );
@@ -1057,7 +1390,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       /!\[review\.png\]\(C:\/fixture\/review\.png\)/,
     );
     fail = true;
-    await act(async () => listeners.forEach((listener) => listener()));
+    await act(async () => metadataChanged(detail.id));
     assert.equal(button("Save").disabled, true);
     assert.equal(button("Cancel").disabled, false);
     fail = false;
@@ -1078,7 +1411,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       ];
       entries.splice(0, entries.length, ...distinct);
       await act(async () => {
-        listeners.forEach((listener) => listener());
+        metadataChanged();
         statusFilter.value = "open";
         statusFilter.dispatchEvent(
           new dom.window.Event("change", { bubbles: true }),
@@ -1173,7 +1506,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       ],
     };
     await act(async () => {
-      listeners.forEach((listener) => listener(detail.id));
+      metadataChanged(detail.id);
       deferred.resolve();
     });
     const checkbox = first.querySelector<HTMLInputElement>(
@@ -1191,12 +1524,12 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     });
     assert.equal(checkbox.checked, false);
     await act(async () => button("Close").click());
-    const menu = first.querySelector<HTMLElement>(
+    const ciMenu = first.querySelector<HTMLElement>(
       "summary[aria-label='More Actions']",
     );
-    assert.ok(menu);
+    assert.ok(ciMenu);
     ciAllowed = false;
-    await act(async () => menu.click());
+    await act(async () => ciMenu.click());
     await act(async () => button("CI Definition Permissions…").click());
     assert.deepEqual(reviews.at(-1), { prId: detail.id, version: 1 });
     const permissionDialog = first.querySelector("dialog[open]");
@@ -1296,8 +1629,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     ciDefinition = { state: "valid", error: null, source: activeRun.source };
     ciAllowed = true;
     await act(async () => {
-      listeners.forEach((listener) => listener());
-      ciListeners.forEach((listener) => listener());
+      metadataChanged();
     });
     assert.equal(
       first.querySelector("dialog[open] strong")?.textContent,
@@ -1322,6 +1654,122 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   }
 });
 
+/** Home の明示照合は別 repo や同 repo の購読に捨てられず、購読だけでは再照合しない。 */
+test("Home Local PR applies an in-flight explicit inspection before deferred metadata updates", async () => {
+  const vite = await createLocalPrTestServer();
+  const dom = new JSDOM("<!doctype html><div id='root'></div>", {
+    url: "http://localhost",
+    pretendToBeVisual: true,
+  });
+  const globals = {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const previous = Object.fromEntries(
+    Object.keys(globals).map((key) => [key, Reflect.get(globalThis, key)]),
+  );
+  Object.assign(globalThis, globals);
+  const { createRoot } = await import("react-dom/client");
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  const repositoryId = "fixture-repository-id";
+  const openRow: LocalPrOverviewItem = {
+    id: randomUUID(),
+    title: "Saved comparison",
+    state: "open",
+    latestVersion: 1,
+    targetBranch: "refs/heads/main",
+  };
+  const loaders: HomeLocalPrRowsInput[] = [];
+  const callbacks = new Set<
+    Parameters<HomeLocalPrApi["subscribeHomeLocalPrs"]>[0]
+  >();
+  const inspected = Promise.withResolvers<LocalPrOverviewItem[]>();
+  const metadata = Promise.withResolvers<LocalPrOverviewItem[]>();
+  let groupReads = 0;
+  const api: HomeLocalPrApi = {
+    /** 集計表示に照合通知が届いても件数を再取得しない。 */
+    listHomeLocalPrs: async () => {
+      groupReads++;
+      return [
+        {
+          repositoryId,
+          repositoryPath: "C:/fixture/repo/.git",
+          label: "repo",
+          counts: { open: 1, closed: 0, merged: 0 },
+        },
+      ];
+    },
+    /** 明示照合と購読後の保存値は別々に完了させる。 */
+    listHomeLocalPrRows: (input) => {
+      loaders.push(input);
+      return input.inspect ? inspected.promise : metadata.promise;
+    },
+    /** PR Window への遷移はこのケースでは不要。 */
+    openHomeLocalPr: async () => {},
+    /** 描画中だけ受信する本番の購読と同じタイミングで通知を届ける。 */
+    subscribeHomeLocalPrs: (listener) => {
+      callbacks.add(listener);
+      return () => callbacks.delete(listener);
+    },
+  };
+  try {
+    const { HomeLocalPrPanel } = await vite.ssrLoadModule(
+      "/src/home/HomeLocalPrPanel.tsx",
+    );
+    await act(async () =>
+      root.render(React.createElement(HomeLocalPrPanel, { api })),
+    );
+    await act(async () =>
+      callbacks.forEach((listener) =>
+        listener({ repositoryId, reviewOnly: true }),
+      ),
+    );
+    assert.equal(groupReads, 1);
+    await act(async () =>
+      container
+        .querySelector<HTMLButtonElement>(".home-local-pr-repo")!
+        .click(),
+    );
+    await act(async () => {
+      callbacks.forEach((listener) =>
+        listener({ repositoryId: "C:/fixture/other/.git" }),
+      );
+      callbacks.forEach((listener) => listener({ repositoryId }));
+      callbacks.forEach((listener) =>
+        listener({ repositoryId, reviewOnly: true }),
+      );
+    });
+    assert.deepEqual(
+      loaders.map(({ inspect }) => inspect),
+      [true],
+    );
+    const observed: LocalPrOverviewItem = {
+      ...openRow,
+      review: {
+        state: "target-advanced",
+        approvalTarget: null,
+        approved: false,
+      },
+    };
+    await act(async () => inspected.resolve([observed]));
+    assert.match(container.textContent ?? "", /Target Updated/);
+    assert.deepEqual(
+      loaders.map(({ inspect }) => inspect),
+      [true, false],
+    );
+    await act(async () => metadata.resolve([observed]));
+    assert.match(container.textContent ?? "", /Target Updated/);
+  } finally {
+    await act(async () => root.unmount());
+    await vite.close();
+    dom.window.close();
+    Object.assign(globalThis, previous);
+  }
+});
+
 /** 実パッチ上の元スレッドへ返信を残し、版・比較・ファイル・左右をまたいで表示しない。 */
 test("local PR Changes keeps comment threads on their reviewed rows", async () => {
   const vite = await createLocalPrTestServer();
@@ -1339,6 +1787,7 @@ test("local PR Changes keeps comment threads on their reviewed rows", async () =
     Object.keys(globals).map((key) => [key, Reflect.get(globalThis, key)]),
   );
   Object.assign(globalThis, globals);
+  const { createRoot } = await import("react-dom/client");
   const observers = new Map<Element, ResizeObserverCallback>();
   Object.defineProperty(dom.window, "ResizeObserver", {
     value: class {
@@ -1500,7 +1949,7 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
     })),
   };
   const editors: LocalPrInput<"open_comment_editor">[] = [];
-  const changed = new Set<(prId?: string) => void>();
+  const changed = new Set<(change: LocalPrWindowChange) => void>();
   let diffUnavailable = false;
   /** Git の差分と保存済み PR を返し、エディタへ渡した宛先を記録する。 */
   const execute = async (operation: string, input: unknown) => {
@@ -1509,11 +1958,8 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
         return { ok: true, data: { entries: [detail], hasMore: false } };
       case "pr_get":
         return { ok: true, data: detail };
-      case "pr_branches":
-        return {
-          ok: true,
-          data: { branches: [], head: sha, headBranch: detail.sourceBranch },
-        };
+      case "review_prs":
+        return { ok: true, data: { entries: [] } };
       case "pr_ci_status":
         return {
           ok: true,
@@ -1555,7 +2001,7 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
     execute,
     subscribeCiChanged: subscribe,
     /** 開いたままの Changes へ、台帳更新を通知する。 */
-    subscribeChanged(callback: (prId?: string) => void) {
+    subscribeChanged(callback: (change: LocalPrWindowChange) => void) {
       changed.add(callback);
       return () => changed.delete(callback);
     },
@@ -1605,6 +2051,7 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
     });
   };
   try {
+    await vite.ssrLoadModule("/src/local-pr/LocalPrDescription.tsx");
     const { default: App } = await vite.ssrLoadModule(
       "/src/local-pr/LocalPrWindowApp.tsx",
     );
@@ -1790,14 +2237,14 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
     // 同じ場所での一時的な失敗と、別の場所への移動で差分を取得できない場合を区別する。
     await act(async () => {
       diffUnavailable = true;
-      changed.forEach((listener) => listener());
+      changed.forEach((listener) => listener({ kind: "metadata" }));
     });
     const fileList = container.querySelector("#local-pr-changed-files")!;
     assert.ok(fileList.querySelector(".local-pr-file"));
     assert.ok(row("Select after line 14"));
     await act(async () => {
       detail.repositoryPath = "C:/relocated/forecast/.git";
-      changed.forEach((listener) => listener());
+      changed.forEach((listener) => listener({ kind: "metadata" }));
     });
     assert.equal(
       container.querySelector(".local-pr-repo")?.getAttribute("title"),

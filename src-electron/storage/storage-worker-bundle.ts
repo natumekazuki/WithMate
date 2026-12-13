@@ -9,6 +9,7 @@ import { SessionTurnQueueStorageV6 } from "../session/session-turn-queue-storage
 import { SessionExecutionReadStorage } from "./session-execution-read.js";
 import { CoordinationStorageV7 } from "../coordination/coordination-storage-v7.js";
 import { SessionScheduleStorage } from "../session/session-schedule-storage.js";
+import { SessionCommandStorage } from "../session/session-command-storage.js";
 import {
   LocalPrStorage,
   type LocalPrStore,
@@ -91,7 +92,11 @@ const STORE_METHODS = {
   ],
   localPr: [
     "listLocalPrs",
+    "listLocalPrStack",
+    "saveLocalPrObservation",
+    "readLocalPrSubmitter",
     "readLocalPrRepositoryId",
+    "readLocalPrDiffVersions",
     "readLocalPr",
     "createLocalPr",
     "saveLocalPr",
@@ -117,8 +122,26 @@ const STORE_METHODS = {
     "captureMissed",
     "listDue",
     "findRunReceipt",
+    "findRunCommand",
     "fire",
     "reject",
+  ],
+  command: [
+    "accept",
+    "get",
+    "list",
+    "stopRequested",
+    "control",
+    "recordProcessGroup",
+    "processGroups",
+    "recover",
+    "claim",
+    "releaseUnstarted",
+    "finish",
+    "pendingNotifications",
+    "deliverNotification",
+    "acknowledgeNotification",
+    "hasActive",
   ],
   execution: ["execute"],
   instructions: ["get", "set"],
@@ -186,6 +209,8 @@ const STORE_METHODS = {
     "listManagedReturnCallers",
     "enqueueManagedReturns",
     "enqueueLocalPrCiCompletion",
+    "listLocalPrReviewRecipients",
+    "enqueueLocalPrReview",
     "enqueue",
     "admit",
     "verifySourceDisplayPosition",
@@ -311,6 +336,7 @@ const MUTATIONS = new Set([
   "recordObservation",
   "createLocalPr",
   "saveLocalPr",
+  "saveLocalPrObservation",
   "setCiPermission",
   "saveCiRun",
   "reorderQueued",
@@ -404,6 +430,7 @@ const MUTATIONS = new Set([
   "updatePromptTemplate",
   "deletePromptTemplate",
   "enqueue",
+  "enqueueLocalPrReview",
   "admit",
   "verifySourceDisplayPosition",
 ]);
@@ -417,6 +444,7 @@ const SCHEDULE_READS = new Set([
   "listRuns",
   "nextWakeAt",
   "findRunReceipt",
+  "findRunCommand",
 ]);
 
 let instances: StorageInstances | null = null;
@@ -457,7 +485,8 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
   const execution = new SessionExecutionReadStorage(data.dbPath);
   const instructions = new SessionInstructionsStorage(data.dbPath);
   const coordination = new CoordinationStorageV7(data.dbPath);
-  const schedule = new SessionScheduleStorage(data.dbPath);
+  const schedule = new SessionScheduleStorage(data.dbPath, data.userDataPath);
+  const command = new SessionCommandStorage(data.dbPath, data.userDataPath);
   const localPr = new LocalPrStorage(data.dbPath);
   const repository = new RepositoryStorage(data.dbPath);
   const providerQuotaHistory = new ProviderQuotaHistoryStorage(data.dbPath);
@@ -480,6 +509,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
     instructions,
     coordination,
     schedule,
+    command,
     localPr,
     repository,
     providerQuotaHistory,
@@ -586,6 +616,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
         (input.store === "settings" ||
           input.store === "coordination" ||
           input.store === "schedule" ||
+          input.store === "command" ||
           input.store === "execution" ||
           input.store === "instructions" ||
           input.store === "localPr" ||
@@ -714,6 +745,7 @@ export function createV6StorageWorkerBundle(options: {
                   ].includes(property)) ||
                 store === "coordination" ||
                 store === "schedule" ||
+                store === "command" ||
                 store === "execution" ||
                 store === "instructions" ||
                 store === "localPr" ||
@@ -755,9 +787,16 @@ export function createV6StorageWorkerBundle(options: {
                       ? coordinationMutation
                       : store === "schedule"
                         ? !SCHEDULE_READS.has(property)
-                        : store === "instructions"
-                          ? property === "set"
-                          : MUTATIONS.has(property),
+                        : store === "command"
+                          ? property !== "get" &&
+                            property !== "list" &&
+                            property !== "pendingNotifications" &&
+                            property !== "hasActive" &&
+                            property !== "processGroups" &&
+                            property !== "stopRequested"
+                          : store === "instructions"
+                            ? property === "set"
+                            : MUTATIONS.has(property),
                   operation: `${store}.${property}`,
                 },
               );
@@ -798,6 +837,7 @@ export type V6StorageWorkerBundle = {
     providerQuotaHistory: ProviderQuotaHistoryStore;
     coordination: AsyncStore<CoordinationStorageV7>;
     schedule: AsyncStore<SessionScheduleStorage>;
+    command: AsyncStore<SessionCommandStorage>;
     execution: AsyncStore<SessionExecutionReadStorage>;
     instructions: Pick<AsyncStore<SessionInstructionsStorage>, "get" | "set">;
     session: AsyncStore<

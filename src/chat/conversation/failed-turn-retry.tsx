@@ -22,7 +22,9 @@ export function FailedTurnRetry({
   const pending = useRef(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  if (!retry || !failedTurnRetryInput(receipt)) return null;
+  const previous = failedTurnRetryInput(receipt);
+  if (!retry || !previous) return null;
+  const origin = previous.retrySource?.origin ?? previous.origin;
   const disabled = busy || retry.blocked(target.sessionId);
   /** ボタン連打では同じ操作を重ねず、確定拒否の理由を元の行に残す。 */
   const submit = async () => {
@@ -60,7 +62,7 @@ export function FailedTurnRetry({
       >
         <ComposerIcon name="resend" />
       </button>
-      {retry.edit ? (
+      {retry.edit && origin?.kind !== "local-pr-review" ? (
         <button
           className="message-collapse-toggle"
           type="button"

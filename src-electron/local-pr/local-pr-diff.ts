@@ -1,6 +1,5 @@
 import type {
   LocalPrData,
-  LocalPrDetail,
   LocalPrInput,
   LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
@@ -14,6 +13,11 @@ type File = Diff["files"][number];
 type Anchor = NonNullable<LocalPrInput<"pr_comment">["anchor"]>;
 /** 差分を取得する前後の固定コミット ID の組。 */
 type Comparison = Pick<Diff, "beforeCommit" | "afterCommit">;
+/** 差分に必要な提出版の識別子とコミットだけを保持する。 */
+export type LocalPrDiffVersion = Pick<
+  LocalPrVersion,
+  "version" | "mergeBaseCommit" | "headCommit"
+>;
 const fileKinds = {
   A: "added",
   M: "modified",
@@ -24,10 +28,10 @@ const fileKinds = {
 } as const;
 
 /** 不変のレビュー版を一つ特定する。見つからなければ最新版で代用しない。 */
-export function localPrVersion(
-  versions: LocalPrVersion[],
+export function localPrVersion<T extends { version: number }>(
+  versions: T[],
   wanted: number,
-): LocalPrVersion {
+): T {
   const version = versions.find(({ version }) => version === wanted);
   if (!version)
     throw new LocalPrError(
@@ -39,7 +43,7 @@ export function localPrVersion(
 
 /** 全体レビューと差分レビューで使う固定の比較端点を選ぶ。 */
 function comparison(
-  versions: LocalPrDetail["versions"],
+  versions: LocalPrDiffVersion[],
   version: number,
   mode: Anchor["mode"],
 ): Comparison {
@@ -107,7 +111,7 @@ async function readLocalPrDiff(
     args: string[],
   ) => Promise<File[]>,
   root: string,
-  versions: LocalPrVersion[],
+  versions: LocalPrDiffVersion[],
   input: LocalPrInput<"pr_diff">,
 ): Promise<Diff> {
   const range = comparison(versions, input.version, input.mode);

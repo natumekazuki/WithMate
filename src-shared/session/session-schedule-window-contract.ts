@@ -7,10 +7,58 @@ import {
   type SessionScheduleResponse,
 } from "./session-schedule.js";
 import { sessionTargetSchema, type SessionTarget } from "./session-target.js";
+import {
+  sessionCommandExecutionIdSchema,
+  sessionCommandRequestSchemas,
+  type SessionCommandResult,
+} from "./session-command.js";
 
 /** 予約管理の共通操作を Home メインフレームから実行する IPC チャンネル。 */
 export const SESSION_SCHEDULE_EXECUTE_CHANNEL =
   "withmate:session-schedule:execute";
+/** 同じ Home の管理面で、即時分も含む実行を参照・操作する。 */
+export const SESSION_SCHEDULE_COMMAND_CHANNEL =
+  "withmate:session-schedule:command";
+const commandControl = {
+  target: sessionTargetSchema,
+  executionId: sessionCommandExecutionIdSchema,
+};
+/** GUI は操作対象を示す。起点 Turn やファイルパスは受け取らない。 */
+export const sessionScheduleWindowCommandSchema = z.discriminatedUnion(
+  "operation",
+  [
+    sessionCommandRequestSchemas.command_run.extend({
+      operation: z.literal("run"),
+      target: sessionTargetSchema,
+    }),
+    z.strictObject({ operation: z.literal("cancel"), ...commandControl }),
+    z.strictObject({ operation: z.literal("stop"), ...commandControl }),
+    z.strictObject({ operation: z.literal("reveal"), ...commandControl }),
+    z.strictObject({
+      operation: z.literal("list"),
+      target: sessionTargetSchema.optional(),
+      search: z.string().optional(),
+      offset: z.number().int().nonnegative().optional(),
+    }),
+  ],
+);
+/** Home の実行一覧では、絞り込んでも全体の待機順を保つ。 */
+export type SessionCommandWindowPage = {
+  items: { result: SessionCommandResult; waitingPosition: number | null }[];
+  nextOffset: number | null;
+};
+/** 受付の未変更と応答不明を Home 側でも区別する。 */
+export type SessionCommandWindowResponse =
+  | { ok: true; data: SessionCommandWindowPage | void }
+  | { ok: false; effect: "none" | "unknown"; message: string };
+/** preload から使う GUI コマンド操作。 */
+export type SessionScheduleWindowCommand = z.input<
+  typeof sessionScheduleWindowCommandSchema
+>;
+/** 共有スキーマを通過した GUI コマンド操作。 */
+export type ParsedSessionScheduleWindowCommand = z.output<
+  typeof sessionScheduleWindowCommandSchema
+>;
 /** 予約対象にできる通常 Main / Auxiliary 候補一覧を取得する IPC チャンネル。 */
 export const SESSION_SCHEDULE_LIST_TARGETS_CHANNEL =
   "withmate:session-schedule:list-targets";
@@ -129,6 +177,12 @@ export type SessionScheduleWindowExecuteResult<
 
 /** Home と Session ウィンドウが予約管理・画面遷移に使う preload API 契約。 */
 export type SessionScheduleWindowApi = {
+  /** 実行先の OS が使う非対話シェルの表示名。 */
+  sessionCommandShell?: "cmd.exe" | "/bin/sh";
+  /** 同じ Home メインフレームのコマンド実行・結果参照。 */
+  executeScheduledCommand?(
+    request: SessionScheduleWindowCommand,
+  ): Promise<SessionCommandWindowResponse>;
   /** Home のメインフレームから、共有契約の予約管理操作を user 権限で実行する。 */
   executeSessionSchedule<K extends SessionScheduleOperation>(
     operation: K,
