@@ -550,7 +550,14 @@ export type LocalPrDetail = z.infer<typeof guiLocalPrDetailSchema>;
 /** 一覧の再取得が必要な変更と、対象の行だけを更新する照合結果。 */
 export type LocalPrWindowChange =
   | { kind: "metadata"; prId?: string }
+  | LocalPrRepositoryMoved
   | { kind: "reviews"; entries: LocalPrReviewEntry[] };
+
+/** 台帳の現在地が変わり、同じ ID の Git 状態を読み直す契機。 */
+export type LocalPrRepositoryMoved = {
+  kind: "repository-moved";
+  repositoryId: string;
+};
 
 /** PR Window 専用の操作・通知・添付 API。 */
 export type LocalPrWindowApi = {

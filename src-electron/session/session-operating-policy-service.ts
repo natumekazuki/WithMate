@@ -226,7 +226,7 @@ export class SessionOperatingPolicyService {
       /** 終了処理まで Git の場所を使用している CI があれば、同じ ID の移動を止める。 */
       usesRepositoryForCi?(repositoryId: string): boolean;
       /** UI が表示済みの場所・Git 状態を再取得する。 */
-      onRepositoryMoved?(): void;
+      onRepositoryMoved?(repositoryId: string): void;
       /** 指定プロバイダーの現在の利用枠観測を返す。まだ得られていなければ null。 */
       getQuota(provider: string): ProviderQuotaTelemetry | null;
     },
@@ -337,7 +337,7 @@ export class SessionOperatingPolicyService {
               error instanceof SessionManagementError &&
               error.effect === "unknown"
             )
-              this.notifyRepositoryMoved();
+              this.notifyRepositoryMoved(repositoryId);
             throw error;
           }
           if (result.state === "conflict")
@@ -350,16 +350,16 @@ export class SessionOperatingPolicyService {
               "SESSION_REPOSITORY_CHANGED",
               "The saved location changed. Read the repository registration before acting again.",
             );
-          this.notifyRepositoryMoved();
+          this.notifyRepositoryMoved(repositoryId);
           return result.repository;
         }),
     );
   }
 
   /** 応答を失っても移動した可能性があり、古い表示は読み直す。 */
-  private notifyRepositoryMoved(): void {
+  private notifyRepositoryMoved(repositoryId: string): void {
     try {
-      this.deps.onRepositoryMoved?.();
+      this.deps.onRepositoryMoved?.(repositoryId);
     } catch (error) {
       console.warn("Repository relocation notification failed", error);
     }

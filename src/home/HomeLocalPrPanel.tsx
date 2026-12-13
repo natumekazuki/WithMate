@@ -30,7 +30,7 @@ export function HomeLocalPrPanel({
 }) {
   const [filter, setFilter] = useState<HomeLocalPrRowsInput["state"]>("open");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const groups = useHomeLocalPr(api, selectedId === null);
+  const groups = useHomeLocalPr(api);
   const rows = useHomeLocalPrRows(api, selectedId, filter);
   const { pending, error, retry } = selectedId ? rows : groups;
   const { data } = groups;

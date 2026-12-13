@@ -289,6 +289,7 @@ export default function LocalPrWindowApp({
   const [listRevision, setListRevision] = useState(0);
   const [detailRevision, setDetailRevision] = useState(0);
   const [listReviewRevision, setListReviewRevision] = useState(0);
+  const movedRepositories = useRef(new Set<string>());
   const inspectDetail = useRef<string | null>(initialPrId);
   const [contentRevision, setContentRevision] = useState(0);
   /** 明示的な再読込では、編集中でない画面が参照するデータをすべて読み直す。 */
@@ -382,13 +383,23 @@ export default function LocalPrWindowApp({
     revision: number;
     visible: Set<string>;
   } | null>(null);
+  const selectedRepositoryId = list.data?.entries.find(
+    ({ id }) => id === selected,
+  )?.repositoryId;
   useEffect(() => {
+    if (list.loading) return;
+    const moved = movedRepositories.current;
+    movedRepositories.current = new Set();
+    if (selectedRepositoryId && moved.has(selectedRepositoryId)) {
+      refreshReview();
+      setContentRevision((value) => value + 1);
+    }
     if (!listExpanded) {
       inspectedList.current = null;
       return;
     }
     const previous = inspectedList.current;
-    if (list.loading || previous?.intent === listIntent) return;
+    if (!moved.size && previous?.intent === listIntent) return;
     const entries = JSON.parse(
       visibleScope,
     ) as LocalPrInput<"review_prs">["entries"];
@@ -396,7 +407,10 @@ export default function LocalPrWindowApp({
     const newlyVisible = entries.filter((entry) => {
       const key = JSON.stringify([entry.repositoryId, entry.prId]);
       visible.add(key);
-      return !previous?.visible.has(key);
+      return (
+        moved.has(entry.repositoryId) ||
+        (previous?.intent !== listIntent && !previous?.visible.has(key))
+      );
     });
     inspectedList.current = {
       intent: listIntent,
@@ -432,6 +446,8 @@ export default function LocalPrWindowApp({
     list.loading,
     listIntent,
     listReviewRevision,
+    refreshReview,
+    selectedRepositoryId,
     visibleScope,
   ]);
   const repositories = new Map(
@@ -474,13 +490,14 @@ export default function LocalPrWindowApp({
   useEffect(
     () =>
       api.subscribeChanged((change) => {
+        if (change.kind === "repository-moved") {
+          movedRepositories.current.add(change.repositoryId);
+          setListRevision((value) => value + 1);
+          return;
+        }
         if (change.kind === "metadata") {
           setListRevision((value) => value + 1);
-          if (!change.prId) {
-            setListReviewRevision((value) => value + 1);
-            refreshReview();
-            setContentRevision((value) => value + 1);
-          } else if (change.prId === selected) {
+          if (change.prId === selected) {
             setDetailRevision((value) => value + 1);
           }
           return;
@@ -492,7 +509,7 @@ export default function LocalPrWindowApp({
         if (change.entries.some(({ prId }) => prId === selected))
           setDetailRevision((value) => value + 1);
       }),
-    [api, refreshReview, selected, updateList],
+    [api, selected, updateList],
   );
 
   /** 保存は変更通知で反映し、操作が古い状態を検出した場合だけレビューを再確認する。 */

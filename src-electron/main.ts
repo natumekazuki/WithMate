@@ -1765,10 +1765,11 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         /** CI が一時 checkout を片付けるまでは、台帳が示す場所を変えない。 */
         usesRepositoryForCi: (id) => localPrCore.usesRepositoryForCi(id),
         /** 既に開いた一覧・詳細も、台帳に保存された新しい場所を読む。 */
-        onRepositoryMoved: () => {
+        onRepositoryMoved: (repositoryId) => {
+          const change = { kind: "repository-moved", repositoryId } as const;
           homeLocalPrOverview.invalidate();
-          localPrWindowService.notify({ kind: "metadata" });
-          invalidateHomeLocalPr();
+          localPrWindowService.notify(change);
+          invalidateHomeLocalPr(change);
         },
         getQuota: getProviderQuotaTelemetry,
       }).execute(operation, request, actor.workspacePath, assertCurrent),

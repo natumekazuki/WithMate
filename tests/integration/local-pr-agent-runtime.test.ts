@@ -631,7 +631,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       },
     });
     let loseMoveResponse = false;
-    let relocationNotifications = 0;
+    const relocationNotifications: string[] = [];
     let failStore: "settings" | "registry" | undefined;
     let readsBeforeFailure = 0;
     operatingPolicy = new SessionOperatingPolicyService({
@@ -674,8 +674,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       /** PRと同じ実行枠を管理側から参照する。 */
       usesRepositoryForCi: (id) => core.usesRepositoryForCi(id),
       /** 失敗時にも、既に書き込まれた場合だけ表示の再取得を確認する。 */
-      onRepositoryMoved: () => {
-        relocationNotifications++;
+      onRepositoryMoved: (id) => {
+        relocationNotifications.push(id);
       },
       /** この検証では利用枠を取得しない。 */
       getQuota: () => null,
@@ -1111,7 +1111,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         await worker.stores.settings.getWorktreePolicy(),
         initialPolicy,
       );
-      assert.equal(relocationNotifications, 0);
+      assert.deepEqual(relocationNotifications, []);
     }
     failStore = undefined;
     const deniedRegistration = await cli(
@@ -1163,7 +1163,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       await repositoryTool("repository_move", conflictInput),
       conflictMove,
     );
-    assert.equal(relocationNotifications, 0);
+    assert.deepEqual(relocationNotifications, []);
     failStore = undefined;
     const rootPath = join(directory, "planned-worktrees");
     assert.equal((await cli("set-worktree-root", { rootPath })).value.ok, true);
@@ -1248,7 +1248,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     });
     assert.equal(uncertain.value.code, "SESSION_REPOSITORY_EFFECT_UNKNOWN");
     assert.equal(uncertain.value.effect, "unknown");
-    assert.equal(relocationNotifications, 2);
+    assert.deepEqual(relocationNotifications, [repositoryId, repositoryId]);
     assert.deepEqual(
       await repositoryTool("repository_list", { query: repositoryId }),
       {

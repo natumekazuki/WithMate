@@ -26,8 +26,6 @@ MCP名は`session.<操作名>`です。CLIは同名のアンダースコアを�
 | `set_worktree_repository` | 対象repositoryの`rule`全体を登録・置換。`null`でそのルールのみ解除                                  |
 | `resolve_worktree`        | `branch`の既存Worktreeまたは作成先候補を取得                                                        |
 
-`workspacePath`はGit repositoryを指定する操作で省略でき、その場合は実行元SessionのWorkspaceを使います。別repositoryを指定しても、その操作の対象になるだけでSessionのWorkspaceは変わりません。
-
 ## 恒久設定と単発指示の境界
 
 設定操作は、ユーザーが恒久的な方針の登録・変更・解除を指示した場合だけ使います。「今回だけ深い推論を使う」「この作業だけ別の配置先を使う」、作業結果、評価やAgentの改善提案を恒久設定へ自動反映しません。通常のルールでは参照タイミングを案内し、登録・更新を促しません。外部のProvider管理ルールファイルもWithMateから書き換えません。
