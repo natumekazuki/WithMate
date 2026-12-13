@@ -1,7 +1,4 @@
-import { execFile } from "node:child_process";
-import { realpath } from "node:fs/promises";
 import { isAbsolute, normalize, resolve } from "node:path";
-import { promisify } from "node:util";
 import {
   OPERATING_POLICY_PROVIDERS,
   type SessionOperatingPolicyOperation,
@@ -11,6 +8,11 @@ import {
 import type { ProviderQuotaTelemetry } from "../../src-shared/session/runtime-state.js";
 import type { SessionOperationResult } from "../../src-shared/session/session-management-contract.js";
 import type { AppSettingsStorage } from "../app/app-settings-storage.js";
+import { gitUtf8, localPrGit } from "../local-pr/local-pr-git.js";
+import { resolveGitRepository } from "../repository/git-repository.js";
+import type { RepositoryOperationQueue } from "../repository/repository-operation-queue.js";
+import { repositoryPathKey } from "../repository/repository-path.js";
+import type { RepositoryStore } from "../repository/repository-storage.js";
 import { SessionManagementError } from "./session-management-application.js";
 
 /** 選定と Worktree 配置の保存方針を読む・更新するための、同期または非同期のストア境界。 */
@@ -28,18 +30,6 @@ type PolicyStore = {
     | ReturnType<AppSettingsStorage[K]>
     | Promise<ReturnType<AppSettingsStorage[K]>>;
 };
-const execFileAsync = promisify(execFile);
-/** 指定ワークスペースで Git を起動し、待機時間と出力量を制限して標準出力だけを返す。 */
-async function git(workspacePath: string, args: string[]): Promise<string> {
-  return (
-    await execFileAsync("git", ["-C", workspacePath, ...args], {
-      windowsHide: true,
-      timeout: 10000,
-      maxBuffer: 4 * 1024 * 1024,
-      encoding: "utf8",
-    })
-  ).stdout;
-}
 /** 入力違反を Session 管理 API の無変更のリクエストエラーとして伝える。 */
 function invalid(message: string): never {
   throw new SessionManagementError("SESSION_INVALID_REQUEST", message);
@@ -107,28 +97,6 @@ function normalizeRule(rule: WorktreeRepositoryRule): WorktreeRepositoryRule {
   );
   return { categoryPath, repositoryName, layout };
 }
-/** Git の共通管理ディレクトリの実体を基に、連結 Worktree 間で共通のリポジトリー ID を返す。 */
-async function repositoryId(workspacePath: string): Promise<string> {
-  absolutePath(workspacePath);
-  try {
-    const commonDir = await realpath(
-      (
-        await git(workspacePath, [
-          "rev-parse",
-          "--path-format=absolute",
-          "--git-common-dir",
-        ])
-      ).replace(/\r?\n$/u, ""),
-    );
-    return process.platform === "win32" ? commonDir.toLowerCase() : commonDir;
-  } catch {
-    throw new SessionManagementError(
-      "SESSION_WORKTREE_REPOSITORY_UNAVAILABLE",
-      "workspacePath must identify an accessible Git repository on this device.",
-    );
-  }
-}
-
 /** 公開 JSON スキーマで表せない非有限数値の枠だけを落とし、欠測を 0 等へ変換せずに公開応答へ投影する。 */
 function projectPublicProviderQuotaTelemetry(
   telemetry: ProviderQuotaTelemetry | null,
@@ -170,6 +138,9 @@ export class SessionOperatingPolicyService {
     private readonly deps: {
       /** 現在のストアから選定・配置方針を読み書きする。 */
       getStore(): PolicyStore;
+      /** PR と Worktree 配置が同じリポジトリIDを使う。 */
+      getRepositoryStore(): RepositoryStore;
+      repositoryOperations: RepositoryOperationQueue;
       /** 指定プロバイダーの現在の利用枠観測を返す。まだ得られていなければ null。 */
       getQuota(provider: string): ProviderQuotaTelemetry | null;
     },
@@ -226,25 +197,56 @@ export class SessionOperatingPolicyService {
       case "resolve_worktree": {
         const request =
           body as SessionOperatingPolicyRequest<"resolve_worktree">;
-        const workspacePath = request.workspacePath ?? actorWorkspace;
-        const id = await repositoryId(workspacePath);
+        const workspacePath = absolutePath(
+          request.workspacePath ?? actorWorkspace,
+        );
+        /** 待機後の再解決でも、同じ公開エラーで利用不能を返す。 */
+        const resolveWorkspace = () =>
+          resolveGitRepository(workspacePath, true).catch(() => {
+            throw new SessionManagementError(
+              "SESSION_WORKTREE_REPOSITORY_UNAVAILABLE",
+              "workspacePath must identify an accessible Git repository on this device.",
+            );
+          });
+        const repository = await resolveWorkspace();
         assertCurrent();
         if (operation === "set_worktree_repository") {
           const { rule } =
             body as SessionOperatingPolicyRequest<"set_worktree_repository">;
-          const policy = await store.setWorktreeRepository(
-            id,
-            rule === null ? null : normalizeRule(rule),
+          const normalized = rule === null ? null : normalizeRule(rule);
+          return this.deps.repositoryOperations.runForPath(
+            repository.repositoryPath,
+            async () => {
+              assertCurrent();
+              const live = await resolveWorkspace();
+              if (
+                repositoryPathKey(live.repositoryPath) !==
+                repositoryPathKey(repository.repositoryPath)
+              )
+                throw new SessionManagementError(
+                  "SESSION_WORKTREE_REPOSITORY_UNAVAILABLE",
+                  "workspacePath no longer identifies the same Git repository.",
+                );
+              assertCurrent();
+              return {
+                ok: true,
+                ...(await store.setWorktreeRepository(
+                  live.repositoryPath,
+                  normalized,
+                )),
+              };
+            },
           );
-          return {
-            ok: true,
-            repositoryId: id,
-            rootPath: policy.rootPath,
-            rule: policy.repositories[id] ?? null,
-          };
         }
+        const id =
+          (
+            await this.deps
+              .getRepositoryStore()
+              .findRepository(repository.repositoryPath)
+          )?.repositoryId ?? null;
+        assertCurrent();
         const policy = await store.getWorktreePolicy();
-        const rule = policy.repositories[id] ?? null;
+        const rule = id ? (policy.repositories[id] ?? null) : null;
         if (operation === "get_worktree_policy")
           return {
             ok: true,
@@ -256,7 +258,7 @@ export class SessionOperatingPolicyService {
         if (request.branch.startsWith("-") || request.branch.includes("@{"))
           invalid("A literal branch name is required.");
         try {
-          await git(workspacePath, [
+          await localPrGit(repository.root, [
             "check-ref-format",
             "--branch",
             request.branch,
@@ -268,8 +270,13 @@ export class SessionOperatingPolicyService {
           request.destinationPath === undefined
             ? null
             : absolutePath(request.destinationPath);
-        const worktrees = (
-          await git(workspacePath, ["worktree", "list", "--porcelain", "-z"])
+        const worktrees = gitUtf8(
+          await localPrGit(repository.root, [
+            "worktree",
+            "list",
+            "--porcelain",
+            "-z",
+          ]),
         ).split("\0\0");
         assertCurrent();
         const existing = worktrees

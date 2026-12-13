@@ -70,10 +70,7 @@ export class LocalPrWindowService {
         mode?: LocalPrWindowMode,
         prId?: string,
       ): Promise<void>;
-      application: Pick<
-        LocalPrApplication<{ repositoryId: string }>,
-        "execute"
-      >;
+      application: Pick<LocalPrApplication<never>, "execute">;
       /** PR が既に使っているアプリ管理の添付置き場。 */
       attachmentsUserData: string;
       /** 添付の所属判定に使う保存済み説明またはコメントを取得する。 */
@@ -537,7 +534,7 @@ export class LocalPrWindowService {
       const confirmed = await this.confirmApproval(entry.window, {
         title: pr.title,
         version: input.version,
-        repositoryId: pr.repositoryId,
+        repositoryPath: pr.repositoryPath,
         sourceBranch: pr.sourceBranch,
         targetBranch: pr.targetBranch,
         headCommit: input.headCommit,

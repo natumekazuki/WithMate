@@ -4,7 +4,7 @@ import type {
   SessionTurnNotificationHandle,
   SessionTurnNotificationOptions,
 } from "../session/session-turn-notification-service.js";
-import { localPrRepositoryLabel } from "./local-pr-overview-service.js";
+import { repositoryName } from "../../src-shared/local-pr/repository-labels.js";
 import type { LocalPrChangeEvent } from "./local-pr-service.js";
 
 /** 既存のデスクトップ通知基盤と、権限を追加しない閲覧経路への接続。 */
@@ -33,7 +33,10 @@ export class LocalPrDesktopNotifications {
   constructor(private readonly deps: NotificationDeps) {}
 
   /** 再取得、下書き、未確定の保存結果からは通知を作らない。 */
-  async notify(repositoryId: string, event: LocalPrChangeEvent): Promise<void> {
+  async notify(
+    repositoryPath: string,
+    event: LocalPrChangeEvent,
+  ): Promise<void> {
     if (event.kind !== "created" && event.kind !== "submitted") return;
     try {
       const generation = this.deps.getGeneration();
@@ -47,7 +50,7 @@ export class LocalPrDesktopNotifications {
         return;
       const { id: prId, latestVersion } = event.pr;
       const target = { prId };
-      const label = localPrRepositoryLabel(repositoryId);
+      const label = repositoryName(repositoryPath);
       const notification = this.deps.create({
         id: randomUUID(),
         groupId: "withmate-local-pr",

@@ -14,6 +14,7 @@ import type {
   LocalPrOperation,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { runWithoutRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
+import { resolveSavedGitDirectory } from "../repository/git-repository.js";
 import { readLocalPrCiDefinition } from "./local-pr-ci-definition.js";
 import {
   runLocalPrCiProcess,
@@ -21,12 +22,7 @@ import {
   type LocalPrCiStop,
 } from "./local-pr-ci-process.js";
 import { localPrVersion } from "./local-pr-diff.js";
-import {
-  LocalPrError,
-  localPrGit,
-  localPrGitLaunch,
-  resolveSavedLocalPrGitDirectory,
-} from "./local-pr-git.js";
+import { LocalPrError, localPrGit, localPrGitLaunch } from "./local-pr-git.js";
 import type { LocalPrRecord, LocalPrStore } from "./local-pr-store.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 
@@ -77,7 +73,7 @@ export class LocalPrCiService {
     gui: boolean,
   ): Promise<LocalPrData<LocalPrCiRequest["operation"]>> {
     const { operation, input } = request;
-    const { repositoryId } = record;
+    const { repositoryId, repositoryPath } = record;
     const { prId } = input;
     if (operation === "pr_ci_set_permission") {
       await guard();
@@ -133,7 +129,7 @@ export class LocalPrCiService {
       const [runs, definition, activeRuns, selectedRuns, newest] =
         await Promise.all([
           store.readCiRuns(repositoryId, prId, version, input.offset ?? 0, 21),
-          resolveSavedLocalPrGitDirectory(repositoryId)
+          resolveSavedGitDirectory(repositoryPath)
             .then((root) => readLocalPrCiDefinition(root, headCommit))
             .then((result) => result.definition)
             .catch((error: unknown) => ({
@@ -175,7 +171,7 @@ export class LocalPrCiService {
           : {}),
       };
     }
-    const root = await resolveSavedLocalPrGitDirectory(repositoryId);
+    const root = await resolveSavedGitDirectory(repositoryPath);
     const { definition, config } = await readLocalPrCiDefinition(
       root,
       headCommit,

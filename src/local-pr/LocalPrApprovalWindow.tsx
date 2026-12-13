@@ -5,7 +5,8 @@ import {
   type LocalPrApprovalWindowApi,
 } from "../../src-shared/local-pr/local-pr-ipc.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
-import { branchName, repositoryParts } from "./local-pr-review.js";
+import { repositoryName } from "../../src-shared/local-pr/repository-labels.js";
+import { branchName } from "./local-pr-review.js";
 import "./local-pr.css";
 
 /** Main が固定した提出版を表示する。 */
@@ -88,7 +89,7 @@ export function LocalPrApprovalWindow({
           {review ? (
             <dl className="local-pr-approval-details">
               <dt>Repository</dt>
-              <dd>{repositoryParts(review.repositoryId).name}</dd>
+              <dd>{repositoryName(review.repositoryPath)}</dd>
               <dt>Version</dt>
               <dd>v{review.version}</dd>
               <dt>From</dt>

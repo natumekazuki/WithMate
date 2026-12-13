@@ -50,14 +50,23 @@ test("Home Local PR counts every common page and retries a changed page boundary
   });
   try {
     await bundle.initialize();
-    const a = path.join(folder, "a", "repo", ".git");
-    const b = path.join(folder, "b", "repo", ".git");
     const store = bundle.stores.localPr;
+    const repoA = await store.createLocalPr(
+      { repositoryPath: path.join(folder, "a", "repo", ".git") },
+      summary("open"),
+      version,
+    );
     // 最初のページ以降にも状態別集計に必要なレコードを置く。
-    for (let i = 0; i < 101; i++)
-      await store.createLocalPr(a, summary("open"), version);
+    for (let i = 0; i < 100; i++)
+      await store.createLocalPr(repoA, summary("open"), version);
     const other = summary("merged");
-    await store.createLocalPr(b, other, version);
+    const repoB = await store.createLocalPr(
+      { repositoryPath: path.join(folder, "b", "repo", ".git") },
+      other,
+      version,
+    );
+    const a = repoA.repositoryId;
+    const b = repoB.repositoryId;
     let changed = false;
     const overview = new LocalPrOverviewService(() => ({
       generation: bundle,

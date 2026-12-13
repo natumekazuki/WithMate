@@ -16,6 +16,11 @@ import type {
   LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { RuntimeTurnInactiveError } from "../platform/agent-runtime/runtime-turn-admission.js";
+import {
+  resolveGitRepository,
+  type GitRepository,
+} from "../repository/git-repository.js";
+import { repositoryPathKey } from "../repository/repository-path.js";
 import { observeCheckoutChanges } from "./local-pr-merge-read.js";
 import {
   gitLine,
@@ -25,10 +30,8 @@ import {
   localPrEmptyGitConfigEnv,
   localPrGit,
   readLocalPrBranch,
-  resolveLocalPrRepository,
   runLocalPrGit,
   verifyLocalPrCommit,
-  type LocalPrRepository,
 } from "./local-pr-git.js";
 
 const operationPaths = [
@@ -54,7 +57,7 @@ const statusArgs = [
 export type LocalPrMergePrediction = "clean" | "conflict" | "unavailable";
 
 /** 一回の PR 操作中、同じ repo と統合先の予測準備を複数の PR で使い回す。 */
-export function createLocalPrMergePredictor(repository: LocalPrRepository) {
+export function createLocalPrMergePredictor(repository: GitRepository) {
   const preparations = new Map<string, Promise<string | null>>();
   const predictions = new Map<string, Promise<LocalPrMergePrediction>>();
   return (branch: string, target: string, head: string) => {
@@ -77,7 +80,7 @@ export function createLocalPrMergePredictor(repository: LocalPrRepository) {
 
 /** 実マージの構成を隔離先で再現できない場合は、推測で競合なしとしない。 */
 async function predictionAlternate(
-  repository: LocalPrRepository,
+  repository: GitRepository,
   branch: string,
 ): Promise<string | null> {
   const [checkout, commonDirectory] = await Promise.all([
@@ -208,12 +211,12 @@ async function predictCommitMerge(
 
 /** 登録済み worktree が同じリポジトリに所属していることを確かめる。 */
 async function validateCheckout(
-  repository: LocalPrRepository,
+  repository: GitRepository,
   location: string,
 ): Promise<string> {
-  let checkout: LocalPrRepository;
+  let checkout: GitRepository;
   try {
-    checkout = await resolveLocalPrRepository(location);
+    checkout = await resolveGitRepository(location);
   } catch {
     // 一覧にあるチェックアウトが存在しないか使えない場合も、呼び出し元の worktree で代用しない。
     throw new LocalPrError(
@@ -223,7 +226,8 @@ async function validateCheckout(
   }
   // 古い worktree の情報によって、マージ先が別のリポジトリや親ディレクトリに変わってはならない。
   if (
-    checkout.repositoryId !== repository.repositoryId ||
+    repositoryPathKey(checkout.repositoryPath) !==
+      repositoryPathKey(repository.repositoryPath) ||
     checkout.root !== checkout.workspacePath
   ) {
     throw new LocalPrError(
@@ -236,7 +240,7 @@ async function validateCheckout(
 
 /** 対象 ref の既存チェックアウトを探す。rebase や bisect で一時的に HEAD が外れる場合も確認する。 */
 async function targetWorktree(
-  repository: LocalPrRepository,
+  repository: GitRepository,
   branch: string,
 ): Promise<string | null> {
   const listing = gitUtf8(
@@ -348,7 +352,7 @@ async function requireTargetCommit(
 
 /** 表示と実行で同じ対象、コミット、進行中の Git 操作を確認する。変更の検査だけ呼び出し元が選ぶ。 */
 async function checkMerge(
-  repository: LocalPrRepository,
+  repository: GitRepository,
   branch: string,
   version: LocalPrVersion,
   changes: (
@@ -439,7 +443,7 @@ async function checkMerge(
 
 /** 表示中は外部プログラムを起動せず、Git 状態を取得できなければマージ可能にしない。 */
 export async function readLocalPrMergeAvailability(
-  repository: LocalPrRepository,
+  repository: GitRepository,
   branch: string,
   version: LocalPrVersion,
 ): Promise<LocalPrMergeAvailability> {
@@ -606,7 +610,7 @@ async function mergeOutcome(
 
 /** 固定したマージ元を、承認済みのマージ先に Git でマージする。 */
 export async function mergeLocalPr(
-  repository: LocalPrRepository,
+  repository: GitRepository,
   branch: string,
   version: LocalPrVersion,
   worktreeDirectory: string,

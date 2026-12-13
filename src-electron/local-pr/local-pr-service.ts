@@ -4,6 +4,7 @@ import type { LocalPrReviewNotice } from "../../src-shared/local-pr/local-pr-rev
 import { isDeepStrictEqual } from "node:util";
 import {
   applyLocalPrReviews,
+  localPrAgentInput,
   localPrActorSchema,
   localPrGuiInput,
   type LocalPrActor,
@@ -28,6 +29,17 @@ import {
   StorageWorkerRemoteError,
 } from "../storage/storage-worker-client.js";
 import {
+  resolveGitRepository,
+  resolveSavedGitDirectory,
+  type GitRepository,
+} from "../repository/git-repository.js";
+import { repositoryPathKey } from "../repository/repository-path.js";
+import type { RepositoryOperationQueue } from "../repository/repository-operation-queue.js";
+import type {
+  RegisteredRepository,
+  RepositoryStore,
+} from "../repository/repository-storage.js";
+import {
   createLocalPrDiffReader,
   localPrVersion,
   validateLocalPrAnchor,
@@ -44,12 +56,9 @@ import {
   localPrGit,
   readLocalPrBranch,
   readLocalPrBranches,
-  resolveLocalPrRepository,
-  resolveSavedLocalPrGitDirectory,
   runLocalPrGit,
   validateLocalPrBranch,
   verifyLocalPrCommit,
-  type LocalPrRepository,
 } from "./local-pr-git.js";
 import {
   createLocalPrMergePredictor,
@@ -76,10 +85,6 @@ import type {
   LocalPrSummary,
 } from "./local-pr-store.js";
 
-export {
-  resolveLocalPrRepository,
-  type LocalPrRepository,
-} from "./local-pr-git.js";
 export type { LocalPrStore } from "./local-pr-store.js";
 
 /** PR の中核が担う操作。Session への振り分けは含まない。 */
@@ -123,9 +128,11 @@ type ReconcileReview = {
   batch?: LocalPrReviewEntry[];
 };
 /** リポジトリ単位で直列化された要求に使う、捕捉済みの保存先・主体と再検証の手続き。 */
-type Execution = {
+type Execution<
+  Repository extends GitRepository = GitRepository & RegisteredRepository,
+> = {
   store: LocalPrStore;
-  repository: LocalPrRepository;
+  repository: Repository;
   actor: LocalPrActor;
   origin: Origin;
   chatSource?: LocalPrChatSource;
@@ -163,15 +170,19 @@ export type LocalPrServiceDeps = {
   ): Promise<void>;
   /** 現在のストレージ Worker の Local PR 操作を取得する。利用できなければ null。 */
   getStore(): LocalPrStore | null;
+  /** 保存済みの Git 共通ディレクトリと、固定IDの対応を扱う。 */
+  getRepositoryStore(): RepositoryStore | null;
+  repositoryOperations: RepositoryOperationQueue;
   /** 遅延処理中に Worker が置き換わったか照合するため、現在の所有者を取得する。 */
   getActiveOwner(): object | null;
   /** 記録された正確な投稿者の Session 名を取得する。 */
   readCommentAuthorTitle?(author: SessionTarget): Promise<string | null>;
   /** 指定のリポジトリに関する PR の変更を、ウィンドウが再取得できるよう知らせる。 */
   onChanged(
-    repositoryId: string,
+    repositoryId: string | undefined,
     event: LocalPrChangeEvent,
     prId?: string,
+    repositoryPath?: string,
   ): void;
   /** 保存済みの実行元にリンクの追加を知らせる。 */
   onChatLinkSaved?(actor: SessionTarget): void;
@@ -237,6 +248,7 @@ function detail(
   return {
     ...record.summary,
     repositoryId: record.repositoryId,
+    repositoryPath: record.repositoryPath,
     approval: record.approval,
     versions: record.versions,
     comments:
@@ -387,7 +399,6 @@ function storeWriteError(error: unknown): LocalPrError {
 
 /** Main が管理するリポジトリレビューと、全呼び出し元で共通の GUI 承認条件。 */
 export class LocalPrService {
-  private readonly queues = new Map<string, Promise<void>>();
   private readonly readDiff = createLocalPrDiffReader();
   private readonly ci: LocalPrCiService;
 
@@ -407,7 +418,7 @@ export class LocalPrService {
 
   /** 信頼できない入力を検証し、信頼された呼び出し元が解決したリポジトリと実行主体だけを使う。 */
   async execute<T extends LocalPrCoreOperation>(
-    repository: LocalPrRepository | null,
+    repository: GitRepository | null,
     actor: LocalPrActor,
     origin: Origin,
     operation: T,
@@ -427,7 +438,11 @@ export class LocalPrService {
           "This operation is available only in the Local PR window.",
         );
       }
-      const parsed = localPrGuiInput[operation].safeParse(input);
+      const schema =
+        origin === "gui"
+          ? localPrGuiInput[operation]
+          : localPrAgentInput[operation as keyof typeof localPrAgentInput];
+      const parsed = schema.safeParse(input);
       const identity = localPrActorSchema.safeParse(actor);
       if (
         !parsed.success ||
@@ -439,8 +454,9 @@ export class LocalPrService {
           "The Local PR request is invalid.",
         );
       const store = this.deps.getStore();
+      const registry = this.deps.getRepositoryStore();
       const owner = this.deps.getActiveOwner();
-      if (!store || !owner)
+      if (!store || !registry || !owner)
         throw new LocalPrError(
           "STORAGE_UNAVAILABLE",
           "The Local PR store is unavailable.",
@@ -482,32 +498,35 @@ export class LocalPrService {
               "The Local PR does not exist.",
             );
           /** 同じリポジトリの許可変更と実行受付を別の呼び出しで追い越させない。 */
-          const data = await this.serial(saved.repositoryId, async () => {
-            const current = await store.readLocalPr(
-              saved.repositoryId,
-              request.input.prId,
-              false,
-            );
-            if (!current)
-              throw new LocalPrError(
-                "PR_NOT_FOUND",
-                "The Local PR does not exist.",
+          const data = await this.deps.repositoryOperations.runForId(
+            saved.repositoryId,
+            async () => {
+              const current = await store.readLocalPr(
+                saved.repositoryId,
+                request.input.prId,
+                false,
               );
-            /** IPC と Turn の有効性を、実行の受付前と読み取り確定前に照合する。 */
-            const check = async () => {
-              await assertCaller?.();
-              guard();
-            };
-            await check();
-            return this.ci.execute(
-              request,
-              store,
-              current,
-              check,
-              assertOwner,
-              origin === "gui",
-            );
-          });
+              if (!current)
+                throw new LocalPrError(
+                  "PR_NOT_FOUND",
+                  "The Local PR does not exist.",
+                );
+              /** IPC と Turn の有効性を、実行の受付前と読み取り確定前に照合する。 */
+              const check = async () => {
+                await assertCaller?.();
+                guard();
+              };
+              await check();
+              return this.ci.execute(
+                request,
+                store,
+                current,
+                check,
+                assertOwner,
+                origin === "gui",
+              );
+            },
+          );
           return { ok: true, data: data as LocalPrData<T> };
         }
       }
@@ -522,6 +541,7 @@ export class LocalPrService {
         if (origin === "agent") {
           const observed = await this.readReviews(
             store,
+            registry,
             page
               .filter((row) => row.state === "open")
               .map(({ id, repositoryId }) => ({ prId: id, repositoryId })),
@@ -542,6 +562,7 @@ export class LocalPrService {
         await assertCaller?.();
         const data = await this.readReviews(
           store,
+          registry,
           request.input.entries,
           guard,
           true,
@@ -571,63 +592,58 @@ export class LocalPrService {
             ok: true,
             data: detail(record, null, origin) as LocalPrData<T>,
           };
-        const root = await resolveSavedLocalPrGitDirectory(
+        const data = await this.deps.repositoryOperations.runForId(
           record.repositoryId,
-        ).catch(() => null);
-        if (request.operation === "pr_diff") {
-          if (!root)
-            throw new LocalPrError(
-              "PR_REPOSITORY_UNAVAILABLE",
-              "The saved Git repository is unavailable.",
+          async () => {
+            await assertCaller?.();
+            guard();
+            const current = await store.readLocalPr(
+              record.repositoryId,
+              record.summary.id,
+              origin === "gui",
             );
-          const diff = await this.readDiff(
-            root,
-            record.versions,
-            request.input,
-          );
-          guard();
-          return {
-            ok: true,
-            data: {
-              ...diff,
-              repositoryId: record.repositoryId,
-            } as LocalPrData<T>,
-          };
-        }
-        const repository = root
-          ? { root, repositoryId: record.repositoryId, workspacePath: root }
-          : null;
-        const result =
-          origin === "gui" && request.input.reviewMode === "display"
-            ? await this.serial(record.repositoryId, async () => {
-                await assertCaller?.();
-                guard();
-                const current = await store.readLocalPr(
-                  record.repositoryId,
-                  record.summary.id,
-                  true,
+            if (!current)
+              throw new LocalPrError(
+                "PR_NOT_FOUND",
+                "The Local PR does not exist.",
+              );
+            const repository = await this.resolveSavedRepository(
+              current.repositoryPath,
+            ).catch(() => null);
+            if (request.operation === "pr_diff") {
+              if (!repository)
+                throw new LocalPrError(
+                  "PR_REPOSITORY_UNAVAILABLE",
+                  "The saved Git repository is unavailable.",
                 );
-                if (!current)
-                  throw new LocalPrError(
-                    "PR_NOT_FOUND",
-                    "The Local PR does not exist.",
-                  );
-                return this.readDetail(store, repository, current, origin, {
-                  assertOwner: guard,
-                });
-              })
-            : await this.readDetail(store, repository, record, origin);
+              return {
+                ...(await this.readDiff(
+                  repository.root,
+                  current.versions,
+                  request.input,
+                )),
+                repositoryId: current.repositoryId,
+              };
+            }
+            const reconcile =
+              origin === "gui" && request.input.reviewMode === "display"
+                ? { assertOwner: guard }
+                : undefined;
+            return this.readDetail(
+              store,
+              repository,
+              current,
+              origin,
+              reconcile,
+            );
+          },
+        );
         guard();
-        return {
-          ok: true,
-          data: {
-            ...result,
-          } as LocalPrData<T>,
-        };
+        return { ok: true, data: data as LocalPrData<T> };
       }
       // 作成・ブランチ選択はローカル Git 入力を選べる。既存 PR の変更ではこの指定を受け取らない。
       const explicit =
-        request.operation === "pr_create" || request.operation === "pr_branches"
+        "repositoryPath" in request.input
           ? request.input.repositoryPath
           : undefined;
       let savedRepositoryId: string | undefined;
@@ -645,72 +661,129 @@ export class LocalPrService {
           );
         savedRepositoryId = saved.repositoryId;
       }
-      const selectedPath = savedRepositoryId ?? explicit;
-      const selected = selectedPath
-        ? await resolveLocalPrRepository(selectedPath, true).catch(
-            (error: unknown) => {
-              throw new LocalPrError(
-                "PR_REPOSITORY_UNAVAILABLE",
-                error instanceof Error
-                  ? error.message
-                  : "The selected Git repository is unavailable.",
-              );
-            },
-          )
-        : repository;
-      if (!selected)
+      const selected = savedRepositoryId
+        ? null
+        : explicit
+          ? await resolveGitRepository(explicit, true).catch(
+              (error: unknown) => {
+                throw new LocalPrError(
+                  "PR_REPOSITORY_UNAVAILABLE",
+                  error instanceof Error
+                    ? error.message
+                    : "The selected Git repository is unavailable.",
+                );
+              },
+            )
+          : repository;
+      if (!selected && !savedRepositoryId)
         throw new LocalPrError(
           "PR_REPOSITORY_UNAVAILABLE",
           "Select a local Git repository.",
         );
-      if (savedRepositoryId && selected.repositoryId !== savedRepositoryId)
-        throw new LocalPrError(
-          "PR_REPOSITORY_UNAVAILABLE",
-          "The saved Git repository no longer matches this Pull Request.",
-        );
-      const data = await this.serial(selected.repositoryId, async () => {
-        guard();
-        const live = await resolveLocalPrRepository(
-          selected.workspacePath,
-          selectedPath !== undefined,
-        );
+      const action =
+        request.operation === "pr_comment" && request.input.replyTo
+          ? "replied"
+          : chatActions[request.operation];
+      const context = {
+        store,
+        actor: identity.data,
+        origin,
+        chatSource:
+          origin === "agent" &&
+          identity.data.kind !== "user" &&
+          sessionTurnId &&
+          action
+            ? { actor: identity.data, turnId: sessionTurnId, action }
+            : undefined,
+        assertOwner,
+        guard,
+        assertCaller,
+      };
+      /** キューを待った後も、明示・既定のどちらの Workspace も同じ実体を指す必要がある。 */
+      const checkCheckout = async (
+        checkout: GitRepository,
+        repositoryPath: string,
+      ) => {
+        const live = await resolveGitRepository(
+          checkout.requestedWorkspacePath,
+          explicit !== undefined,
+        ).catch(() => null);
         if (
-          live.repositoryId !== selected.repositoryId ||
-          live.root !== selected.root
-        ) {
+          !live ||
+          repositoryPathKey(live.repositoryPath) !==
+            repositoryPathKey(repositoryPath) ||
+          live.root !== checkout.root
+        )
           throw new LocalPrError(
             "REPOSITORY_CHANGED",
             "The workspace no longer belongs to this Local PR repository.",
           );
-        }
+        return live;
+      };
+      /** 初回の保存を待ってから、既存PRと同じIDの操作へ合流する。 */
+      const resolveAndPerform = async () => {
         guard();
-        const action =
-          request.operation === "pr_comment" && request.input.replyTo
-            ? "replied"
-            : chatActions[request.operation];
-        const result = await this.perform(
-          {
-            store,
-            repository: live,
-            actor: identity.data,
-            origin,
-            chatSource:
-              origin === "agent" &&
-              identity.data.kind !== "user" &&
-              sessionTurnId &&
-              action
-                ? { actor: identity.data, turnId: sessionTurnId, action }
-                : undefined,
-            assertOwner,
-            guard,
-            assertCaller,
-          },
-          request,
-        );
-        // 完了した変更には副作用があるが、失効した読み取り結果を呼び出し元に返してはならない。
-        if (readOnly.has(operation)) guard();
-        return result;
-      });
+        const id =
+          savedRepositoryId ??
+          (selected
+            ? (await registry.findRepository(selected.repositoryPath))
+                ?.repositoryId
+            : undefined);
+        if (!id && selected) {
+          const live = await checkCheckout(selected, selected.repositoryPath);
+          guard();
+          if (request.operation === "pr_branches") {
+            const data = await this.branches(live.root);
+            guard();
+            return {
+              ...data,
+              repositoryId: null,
+              repositoryPath: live.repositoryPath,
+            };
+          }
+          if (request.operation === "pr_create") {
+            await assertCaller?.();
+            guard();
+            return this.create({ ...context, repository: live }, request.input);
+          }
+        }
+        if (!id)
+          throw new LocalPrError(
+            "PR_REPOSITORY_UNAVAILABLE",
+            "No repository was selected.",
+          );
+        return this.deps.repositoryOperations.runForId(id, async () => {
+          guard();
+          const registration = await registry.readRepository(id);
+          if (!registration)
+            throw new LocalPrError(
+              "PR_REPOSITORY_UNAVAILABLE",
+              "The saved repository is unavailable.",
+            );
+          const { repositoryPath } = registration;
+          const live = selected
+            ? await checkCheckout(selected, repositoryPath)
+            : await this.resolveSavedRepository(repositoryPath);
+          if (request.operation === "pr_create") await assertCaller?.();
+          guard();
+          const result = await this.perform(
+            {
+              ...context,
+              repository: { ...live, ...registration },
+            },
+            request,
+          );
+          // 完了した変更には副作用があるが、失効した読み取り結果を呼び出し元に返してはならない。
+          if (readOnly.has(operation)) guard();
+          return result;
+        });
+      };
+      const data = await (selected
+        ? this.deps.repositoryOperations.runForPath(
+            selected.repositoryPath,
+            resolveAndPerform,
+          )
+        : resolveAndPerform());
       // 上で共通入力スキーマを適用し、振り分ける共用体の各要素を対応する操作に結び付けている。
       return { ok: true, data: data as LocalPrData<T> };
     } catch (error) {
@@ -739,10 +812,22 @@ export class LocalPrService {
     }
   }
 
+  /** 保存された場所を使い、別の Git ディレクトリへ暗黙には追従しない。 */
+  private async resolveSavedRepository(
+    repositoryPath: string,
+  ): Promise<GitRepository> {
+    return {
+      root: await resolveSavedGitDirectory(repositoryPath),
+      repositoryPath,
+      workspacePath: repositoryPath,
+      requestedWorkspacePath: repositoryPath,
+    };
+  }
+
   /** 版とコメントが取得できていれば、現在の Git が読めなくても履歴を返す。 */
   private async readDetail(
     store: LocalPrStore,
-    repository: LocalPrRepository | null,
+    repository: GitRepository | null,
     record: LocalPrRecord,
     origin: Origin,
     reconcile?: ReconcileReview,
@@ -799,6 +884,7 @@ export class LocalPrService {
   /** 表示対象の Open PR だけを照合し、repo の ref と親情報を一回の操作で共有する。 */
   private async readReviews(
     store: LocalPrStore,
+    registry: RepositoryStore,
     selection: LocalPrInput<"review_prs">["entries"],
     assertOwner: () => void,
     reconcile = false,
@@ -812,19 +898,24 @@ export class LocalPrService {
     const entries: LocalPrData<"review_prs">["entries"] = [];
     let observationSaveFailed = false;
     for (const [repositoryId, ids] of groups) {
-      /** Agent の読み取りと違い、観測の保存は同じ repo の変更と直列化する。 */
+      /** 台帳と PR の組を待機後に読み、Git 確認には登録パスだけを使う。 */
       const read = async () => {
         assertOwner();
-        const rows = await store.listLocalPrStack(repositoryId);
-        const root = await resolveSavedLocalPrGitDirectory(repositoryId).catch(
-          () => null,
-        );
+        const [rows, saved] = await Promise.all([
+          store.listLocalPrStack(repositoryId),
+          registry.readRepository(repositoryId),
+        ]);
+        const repository = saved
+          ? await this.resolveSavedRepository(saved.repositoryPath).catch(
+              () => null,
+            )
+          : null;
         const subjects = rows.filter(
           (row) => row.state === "open" && ids.has(row.id),
         );
         const batch: LocalPrReviewEntry[] = [];
         for (const { subject, observed } of await this.observeEntries(
-          root ? { root, repositoryId, workspacePath: root } : null,
+          repository,
           rows,
           subjects,
         )) {
@@ -843,8 +934,7 @@ export class LocalPrService {
         }
         if (reconcile) this.publishReviews(repositoryId, batch, assertOwner);
       };
-      if (reconcile) await this.serial(repositoryId, read);
-      else await read();
+      await this.deps.repositoryOperations.runForId(repositoryId, read);
     }
     if (observationSaveFailed)
       throw new LocalPrError(
@@ -856,7 +946,7 @@ export class LocalPrService {
 
   /** Git が欠けた行があっても、同じ repo の他の行と保存履歴を巻き込まない。 */
   private async observeEntries(
-    repository: LocalPrRepository | null,
+    repository: GitRepository | null,
     entries: LocalPrStackEntry[],
     subjects: LocalPrStackEntry[],
   ) {
@@ -1090,7 +1180,7 @@ export class LocalPrService {
   /** 既存の承認を含め、同じ保存スナップショットから比較対象を照合する。 */
   private async observe(
     store: LocalPrStore,
-    repository: LocalPrRepository | null,
+    repository: GitRepository | null,
     record: LocalPrRecord,
     latest: LocalPrVersion,
   ): Promise<LocalPrObservation> {
@@ -1131,35 +1221,15 @@ export class LocalPrService {
     );
   }
 
-  /** 単一のアプリケーション所有者の中で、GUI 承認、リポジトリの変更、マージを直列化する。 */
-  private async serial<T>(
-    repositoryId: string,
-    run: () => Promise<T>,
-  ): Promise<T> {
-    const step = (this.queues.get(repositoryId) ?? Promise.resolve()).then(run);
-    const tail = step.then(
-      () => undefined,
-      () => undefined,
-    );
-    this.queues.set(repositoryId, tail);
-    try {
-      return await step;
-    } finally {
-      // 後からキューに入った操作がマップのエントリを引き継いでいる。
-      if (this.queues.get(repositoryId) === tail)
-        this.queues.delete(repositoryId);
-    }
-  }
-
   /** 対象リポジトリについて捕捉した一つのストレージに、読み取りと変更を振り分ける。 */
   private async perform(
     ctx: Execution,
     request: GitCoreRequest,
   ): Promise<LocalPrData<LocalPrCoreOperation>> {
-    const { root, repositoryId } = ctx.repository;
+    const { root, repositoryId, repositoryPath } = ctx.repository;
     const { operation, input } = request;
     if (operation === "pr_branches")
-      return { ...(await this.branches(root)), repositoryId };
+      return { ...(await this.branches(root)), repositoryId, repositoryPath };
     if (operation === "pr_create") return this.create(ctx, input);
 
     // Agent の操作には、公開された返信を介しても下書きを返さない。
@@ -1274,7 +1344,9 @@ export class LocalPrService {
   /** ローカルコミットだけを列挙し、まだコミットがないブランチも含めて、所有ワークスペースの HEAD を特定する。 */
   private async branches(
     root: string,
-  ): Promise<Omit<LocalPrData<"pr_branches">, "repositoryId">> {
+  ): Promise<
+    Omit<LocalPrData<"pr_branches">, "repositoryId" | "repositoryPath">
+  > {
     const [refs, head, headBranch] = await Promise.all([
       localPrGit(root, [
         "for-each-ref",
@@ -1312,10 +1384,10 @@ export class LocalPrService {
 
   /** ローカルの編集をコミットも stash もせず、不変の初版を作る。 */
   private async create(
-    ctx: Execution,
+    ctx: Execution<GitRepository & { repositoryId?: string }>,
     input: LocalPrInput<"pr_create">,
   ): Promise<LocalPrDetail> {
-    const { root, repositoryId } = ctx.repository;
+    const { root, repositoryId, repositoryPath } = ctx.repository;
     await validateLocalPrBranch(root, input.targetBranch);
     if (input.sourceBranch)
       await validateLocalPrBranch(root, input.sourceBranch);
@@ -1339,16 +1411,19 @@ export class LocalPrService {
       latestVersion: 1,
       mergedCommit: null,
     };
-    const parent = localPrStackParent(
-      { ...summary, latest: version },
-      await ctx.store.listLocalPrStack(repositoryId),
-    );
+    const parent = repositoryId
+      ? localPrStackParent(
+          { ...summary, latest: version },
+          await ctx.store.listLocalPrStack(repositoryId),
+        )
+      : null;
     if (parent && parent !== "ambiguous") version.parentPrId = parent.id;
     await this.pin(ctx, summary.id, version);
     ctx.guard();
+    let registration: RegisteredRepository;
     try {
-      await ctx.store.createLocalPr(
-        repositoryId,
+      registration = await ctx.store.createLocalPr(
+        { repositoryId, repositoryPath },
         summary,
         version,
         ctx.chatSource,
@@ -1360,29 +1435,45 @@ export class LocalPrService {
       if (failure.effect === "unknown") this.changed(ctx, summary.id);
       throw failure;
     }
-    this.changed(ctx, summary.id, { kind: "created", pr: summary });
-    if (summary.sourceBranch)
-      await this.reconcileStackChildren(ctx, summary.id);
-    return this.readDetail(
-      ctx.store,
-      ctx.repository,
-      {
-        repositoryId,
-        revision: 1,
-        notifyOnCiCompletion: input.notifyOnCiCompletion === true,
-        summary,
-        approval: null,
-        versions: [version],
-        comments: [],
-      },
-      ctx.origin,
-      {
-        assertOwner: ctx.assertOwner,
-        initial: true,
-        submitted: true,
-        actor: ctx.actor,
-      },
-    );
+    const registeredContext: Execution = {
+      ...ctx,
+      repository: { ...ctx.repository, ...registration },
+    };
+    /** 初回保存後の照合から、既存 PR と同じ固定 ID の順番に入る。 */
+    const publish = async () => {
+      this.changed(registeredContext, summary.id, {
+        kind: "created",
+        pr: summary,
+      });
+      if (summary.sourceBranch)
+        await this.reconcileStackChildren(registeredContext, summary.id);
+      return this.readDetail(
+        ctx.store,
+        registeredContext.repository,
+        {
+          ...registration,
+          revision: 1,
+          notifyOnCiCompletion: input.notifyOnCiCompletion === true,
+          summary,
+          approval: null,
+          versions: [version],
+          comments: [],
+        },
+        ctx.origin,
+        {
+          assertOwner: ctx.assertOwner,
+          initial: true,
+          submitted: true,
+          actor: ctx.actor,
+        },
+      );
+    };
+    return repositoryId
+      ? publish()
+      : this.deps.repositoryOperations.runForId(
+          registration.repositoryId,
+          publish,
+        );
   }
 
   /** 再提出と明示的な retarget は、過去の版・コメントや PR ID を動かさずに新版を作る。 */
@@ -1508,7 +1599,7 @@ export class LocalPrService {
 
   /** 選択された head をブランチの先端で置き換えずに、現在のマージ先とマージベースを読む。 */
   private async capture(
-    ctx: Execution,
+    ctx: Execution<GitRepository>,
     branch: string,
     sourceBranch: string | null,
     version: number,
@@ -1580,7 +1671,7 @@ export class LocalPrService {
 
   /** 通常の Git ref を使い、ブランチ削除やオブジェクトの刈り込み後も過去の提出版を保持する。 */
   private async pin(
-    ctx: Execution,
+    ctx: Execution<GitRepository>,
     prId: string,
     version: LocalPrVersion,
   ): Promise<void> {
@@ -2016,13 +2107,18 @@ export class LocalPrService {
 
   /** ウィンドウ通知の失敗を理由に、確定済みの書き込みを拒否として扱わない。 */
   private changed(
-    ctx: Execution,
+    ctx: Execution<GitRepository & { repositoryId?: string }>,
     prId: string,
     event: LocalPrChangeEvent = { kind: "invalidated" },
   ): void {
     try {
       ctx.assertOwner();
-      this.deps.onChanged(ctx.repository.repositoryId, event, prId);
+      this.deps.onChanged(
+        ctx.repository.repositoryId,
+        event,
+        prId,
+        ctx.repository.repositoryPath,
+      );
       if (event.kind !== "invalidated" && ctx.chatSource)
         this.deps.onChatLinkSaved?.(ctx.chatSource.actor);
     } catch (error) {

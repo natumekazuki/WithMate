@@ -1026,7 +1026,8 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
     };
     const submission = {
       id: prId,
-      repositoryId: "C:/fixture/repo/.git",
+      repositoryId: "repo-id",
+      repositoryPath: "C:/fixture/repo/.git",
       targetBranch,
       sourceBranch: null,
       title: "Review",
@@ -1082,6 +1083,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_branches: {
         data: {
           repositoryId: submission.repositoryId,
+          repositoryPath: submission.repositoryPath,
           branches: [{ ref: targetBranch, commit: targetCommit }],
           head: headCommit,
           headBranch: null,
@@ -1121,18 +1123,18 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       set_selection_policy: { policy: null },
       get_provider_quota: { providers: [] },
       get_worktree_policy: {
-        repositoryId: "C:/repo/.git",
+        repositoryId: null,
         rootPath: null,
         rule: null,
       },
       set_worktree_root: { rootPath: null },
       set_worktree_repository: {
-        repositoryId: "C:/repo/.git",
+        repositoryId: submission.repositoryId,
         rootPath: null,
         rule: null,
       },
       resolve_worktree: {
-        repositoryId: "C:/repo/.git",
+        repositoryId: submission.repositoryId,
         branch: "feat/task",
         status: "unconfigured",
         source: null,

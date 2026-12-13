@@ -4,6 +4,7 @@ import type {
   LocalPrReview,
   LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
+import type { GitRepository } from "../repository/git-repository.js";
 import {
   gitLine,
   gitObjectId,
@@ -11,7 +12,6 @@ import {
   LocalPrError,
   readLocalPrBranches,
   runLocalPrGit,
-  type LocalPrRepository,
 } from "./local-pr-git.js";
 import { createLocalPrMergePredictor } from "./local-pr-merge.js";
 import type { LocalPrStackEntry, LocalPrSummary } from "./local-pr-store.js";
@@ -120,7 +120,7 @@ export function sameLocalPrApproval(
 
 /** 最新の提出履歴を変えず、いまレビュー可能な比較対象を返す。 */
 export async function observeLocalPr(
-  repository: LocalPrRepository | null,
+  repository: GitRepository | null,
   summary: Pick<LocalPrSummary, "id" | "targetBranch" | "sourceBranch">,
   latest: LocalPrVersion,
   approval: LocalPrDetail["approval"],

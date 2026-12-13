@@ -108,6 +108,7 @@ export const localPrCommentSchema = z.strictObject({
 const prSummary = z.strictObject({
   id,
   repositoryId: path,
+  repositoryPath: path,
   targetBranch: branch,
   sourceBranch: branch.nullable(),
   title: z.string(),
@@ -374,7 +375,8 @@ export const localPrAgentData = {
     hasMore: z.boolean(),
   }),
   pr_branches: z.strictObject({
-    repositoryId: path,
+    repositoryId: path.nullable(),
+    repositoryPath: path,
     branches: z.array(
       z.strictObject({ ref: branch, commit: localPrCommitSchema }),
     ),

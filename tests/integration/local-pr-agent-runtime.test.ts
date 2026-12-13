@@ -16,6 +16,8 @@ import { AgentRuntimeBindingRegistry } from "../../src-electron/providers/agent-
 import { WITHMATE_MANAGED_MCP_TOKEN_HEADER } from "../../src-electron/providers/managed-http-mcp.js";
 import { ProviderAgentRuntimeTurnCoordinator } from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
 import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
+import { SessionOperatingPolicyService } from "../../src-electron/session/session-operating-policy-service.js";
+import { RepositoryOperationQueue } from "../../src-electron/repository/repository-operation-queue.js";
 import { SessionManagementRuntimeService } from "../../src-electron/session/session-management-runtime-service.js";
 import type { RelatedSession } from "../../src-electron/session/session-relationship-resolver.js";
 import {
@@ -27,7 +29,7 @@ import { getSessionAgentRuntimeOperations } from "../../src-shared/session/sessi
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { fixtureSessionManagementScope } from "../main/fixtures/session-management-scope.js";
 import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
-import type { LocalPrRepository } from "../../src-electron/local-pr/local-pr-git.js";
+import type { GitRepository } from "../../src-electron/repository/git-repository.js";
 import {
   LocalPrService,
   type LocalPrChangeEvent,
@@ -135,9 +137,17 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
   const unused = async () => {
     throw new Error("Unexpected non-PR operation.");
   };
+  let operatingPolicy: SessionOperatingPolicyService | undefined;
   const application = new SessionManagementApplication({
     readSessionScope: fixtureSessionManagementScope(() => [saved]),
-    operatingPolicy: unused,
+    /** 配布CLIとHTTP MCPからPRと同じリポジトリの方針を照会する。 */
+    operatingPolicy: (actor, operation, request, current) =>
+      operatingPolicy?.execute(
+        operation,
+        request,
+        actor.workspacePath,
+        current,
+      ) ?? unused(),
     directories: unused,
     currentTurn: unused,
     crewFolder: unused,
@@ -156,7 +166,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
   });
   const operations: string[] = [];
   let beforeEffect: (() => Promise<void>) | undefined;
-  let globalApp: LocalPrApplication<LocalPrRepository> | undefined;
+  let globalApp: LocalPrApplication<GitRepository> | undefined;
   let globalCore: LocalPrService | undefined;
   let worker: ReturnType<typeof createV6StorageWorkerBundle> | undefined;
   const localPr: LocalPrAgentRuntimeDeps = {
@@ -290,6 +300,17 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     };
     const tools = (await client.listTools()).tools;
     const cliSchema = (await cli("schema", {})).value.operations;
+    const worktreeDescription = tools.find(
+      ({ name }) => name === `${toolPrefix}get_worktree_policy`,
+    )?.description;
+    assert.match(
+      worktreeDescription ?? "",
+      /fixed repositoryId.*null for unregistered repositories/u,
+    );
+    assert.equal(
+      worktreeDescription,
+      cliSchema.get_worktree_policy.description,
+    );
     const ciRunTool = tools.find(
       ({ name }) => name === `${toolPrefix}pr_ci_run`,
     );
@@ -573,12 +594,25 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       userDataPath: directory,
     });
     await worker.initialize();
+    const repositoryOperations = new RepositoryOperationQueue();
+    operatingPolicy = new SessionOperatingPolicyService({
+      repositoryOperations,
+      /** PRと同じ一時DBに保存された方針を返す。 */
+      getStore: () => worker!.stores.settings,
+      /** PRと同じ台帳から固定IDを読む。 */
+      getRepositoryStore: () => worker!.stores.repository,
+      /** この検証では利用枠を取得しない。 */
+      getQuota: () => null,
+    });
     const changes: LocalPrChangeEvent["kind"][] = [];
     const core = new LocalPrService({
+      repositoryOperations,
       ciDirectory: join(directory, "ci"),
       mergeWorktreeDirectory: join(directory, "merge-worktrees"),
       /** テストで初期化した SQLite のみを使う。 */
       getStore: () => worker?.stores.localPr ?? null,
+      /** PR と同じ一時 DB で固定 ID を解決する。 */
+      getRepositoryStore: () => worker?.stores.repository ?? null,
       /** テスト用 Worker を現行の保存先とする。 */
       getActiveOwner: () => worker ?? null,
       /** 作成が確定したときだけ新規イベントが出ることを確認する。 */
@@ -611,6 +645,27 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       openDiscussionTarget: unused,
     });
     const original = saved;
+    const unset = await cli("get-worktree-policy", { workspacePath: repoA });
+    assert.equal(unset.exit, 0, JSON.stringify(unset.value));
+    assert.deepEqual(unset.value, {
+      ok: true,
+      repositoryId: null,
+      rootPath: null,
+      rule: null,
+    });
+    assert.deepEqual(
+      (
+        await client.callTool({
+          name: `${toolPrefix}get_worktree_policy`,
+          arguments: { workspacePath: repoA },
+        })
+      ).structuredContent,
+      unset.value,
+    );
+    assert.equal(
+      await worker.stores.repository.findRepository(join(repoA, ".git")),
+      null,
+    );
     saved = { ...saved, incarnationId: "no-current-session-for-binding" };
     const create = {
       targetBranch: "refs/heads/main",
@@ -696,7 +751,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       {
         ...create,
         title: "Created without a Session",
-        repositoryPath: repositoryId,
+        repositoryPath: firstPr.value.data.repositoryPath,
         headCommit: headA,
       },
       () => {},
@@ -722,6 +777,26 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     };
     const mergeRequest = { prId: pair.prId, version: pair.version };
     saved = { ...original, workspacePath: directory };
+    const linked = join(directory, "repo-a-linked");
+    await gitA("worktree", "add", "--detach", linked);
+    const registeredPolicy = await cli("get-worktree-policy", {
+      workspacePath: repoA,
+    });
+    assert.equal(
+      registeredPolicy.exit,
+      0,
+      JSON.stringify(registeredPolicy.value),
+    );
+    assert.equal(registeredPolicy.value.repositoryId, repositoryId);
+    assert.deepEqual(
+      (
+        await client.callTool({
+          name: `${toolPrefix}get_worktree_policy`,
+          arguments: { workspacePath: linked },
+        })
+      ).structuredContent,
+      registeredPolicy.value,
+    );
     const ciStatus = await cli("pr-ci-status", mergeRequest);
     assert.equal(ciStatus.exit, 0, JSON.stringify(ciStatus.value));
     assert.equal(ciStatus.value.data.allowed, false);

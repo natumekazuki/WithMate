@@ -14,6 +14,7 @@ import {
   LocalPrStorage,
   type LocalPrStore,
 } from "../local-pr/local-pr-store.js";
+import { RepositoryStorage } from "../repository/repository-storage.js";
 import {
   ProviderQuotaHistoryStorage,
   type ProviderQuotaHistoryStore,
@@ -82,6 +83,7 @@ type AsyncStore<T extends object> = {
 };
 
 const STORE_METHODS = {
+  repository: ["findRepository", "readRepository"],
   localPr: [
     "listLocalPrs",
     "listLocalPrStack",
@@ -473,6 +475,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
   const schedule = new SessionScheduleStorage(data.dbPath, data.userDataPath);
   const command = new SessionCommandStorage(data.dbPath, data.userDataPath);
   const localPr = new LocalPrStorage(data.dbPath);
+  const repository = new RepositoryStorage(data.dbPath);
   const providerQuotaHistory = new ProviderQuotaHistoryStorage(data.dbPath);
   const auxiliary = new AuxiliarySessionStorage(data.dbPath, changed);
   conversationQueries = new ConversationQueryCoordinator(data.generationId, {
@@ -495,6 +498,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
     schedule,
     command,
     localPr,
+    repository,
     providerQuotaHistory,
     auxiliary,
     character,
@@ -603,6 +607,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
           input.store === "execution" ||
           input.store === "instructions" ||
           input.store === "localPr" ||
+          input.store === "repository" ||
           (input.store === "auxiliary" &&
             input.method === "startManagedSubagent") ||
           input.method === "readTurnContext" ||
@@ -731,6 +736,7 @@ export function createV6StorageWorkerBundle(options: {
                 store === "execution" ||
                 store === "instructions" ||
                 store === "localPr" ||
+                store === "repository" ||
                 (store === "auxiliary" &&
                   property === "startManagedSubagent") ||
                 property === "readTurnContext" ||
@@ -814,6 +820,7 @@ export type V6StorageWorkerBundle = {
   truncateWal(): Promise<boolean>;
   stores: {
     localPr: LocalPrStore;
+    repository: Omit<AsyncStore<RepositoryStorage>, "close">;
     providerQuotaHistory: ProviderQuotaHistoryStore;
     coordination: AsyncStore<CoordinationStorageV7>;
     schedule: AsyncStore<SessionScheduleStorage>;

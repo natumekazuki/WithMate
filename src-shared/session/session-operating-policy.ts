@@ -137,7 +137,7 @@ const selectionResult = z
 const repositoryResult = z
   .object({
     ok: z.literal(true),
-    repositoryId: path,
+    repositoryId: path.nullable(),
     rootPath: path.nullable(),
     rule: worktreeRepositoryRuleSchema.nullable(),
   })
@@ -195,7 +195,7 @@ export const sessionOperatingPolicySuccessSchemas = {
   resolve_worktree: z
     .object({
       ok: z.literal(true),
-      repositoryId: path,
+      repositoryId: path.nullable(),
       branch: z.string(),
       status: z.enum(["existing", "planned", "unconfigured"]),
       source: z.enum(["git", "policy", "override"]).nullable(),
@@ -221,7 +221,7 @@ export const SESSION_OPERATING_POLICY_DESCRIPTIONS: Record<
   get_provider_quota:
     "Read cached Provider quota telemetry without polling or saving policy. Omit provider for all registered Providers (Codex, Copilot, Claude, OpenCode and Antigravity). Only observed telemetry is returned; telemetry:null means not observed. Preserve status, updatedAt, snapshots and rateLimits. An old success with error/loading is not fresh; unsupported/null/empty/unknown must not be interpreted as zero usage, unlimited quota or authorization to spend.",
   get_worktree_policy:
-    "Read the device root and repository-specific category/name/layout; null means unset. Omitted workspacePath uses the bound actor's Workspace. repositoryId is the canonical Git common directory, shared by that repository's Worktrees. Read-only; no Git or configuration changes.",
+    "Read the device root and repository-specific category/name/layout; null means unset. Omit workspacePath to use the bound actor's Workspace. The fixed repositoryId is shared by linked Worktrees and is null for unregistered repositories. This read does not register a repository or change Git or settings.",
   set_worktree_root:
     "Register/replace this device's absolute Worktree root, or clear with rootPath:null. Only on an explicit user request for persistent configuration. Does not create/move/delete directories or Worktrees, and preserves all repository rules.",
   set_worktree_repository:

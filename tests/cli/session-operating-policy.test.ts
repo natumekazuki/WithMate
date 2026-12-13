@@ -16,6 +16,7 @@ import type {
 import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
 import { SessionManagementRuntimeService } from "../../src-electron/session/session-management-runtime-service.js";
 import { SessionOperatingPolicyService } from "../../src-electron/session/session-operating-policy-service.js";
+import { RepositoryOperationQueue } from "../../src-electron/repository/repository-operation-queue.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { AgentRuntimeBindingRegistry } from "../../src-electron/providers/agent-runtime-binding.js";
 import { ProviderAgentRuntimeTurnCoordinator } from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
@@ -100,8 +101,11 @@ async function fixture() {
     throw new Error("Unexpected operation");
   };
   const operating = new SessionOperatingPolicyService({
+    repositoryOperations: new RepositoryOperationQueue(),
     /** 開き直し後も、現在の Worker が所有する設定ストアを返す。 */
     getStore: () => bundle.stores.settings,
+    /** 連結 Worktree の要求でも Worker の台帳を共用する。 */
+    getRepositoryStore: () => bundle.stores.repository,
     /** 外部 SDK に接続せず、指定されたプロバイダーの観測済み利用枠を返す。 */
     getQuota: (id) => quotas.get(id) ?? null,
   });
@@ -561,6 +565,7 @@ test("worktree rules resolve shared destinations and existing paths without Git 
       branch: "feat/issue-938",
     });
     assert.equal(missing.status, "unconfigured");
+    assert.equal(missing.repositoryId, null);
     assert.equal(missing.destinationPath, null);
     assert.deepEqual(missing.missing, ["rootPath", "repositoryRule"]);
     const existing = await parent.call("cli", "resolve_worktree", {
@@ -580,6 +585,9 @@ test("worktree rules resolve shared destinations and existing paths without Git 
     );
     await other.call("mcp", "set_worktree_repository", { rule });
     const saved = await parent.call("cli", "get_worktree_policy");
+    assert.ok(
+      typeof saved.repositoryId === "string" && saved.repositoryId !== "",
+    );
     assert.deepEqual(saved, await other.call("mcp", "get_worktree_policy"));
     const clone = join(f.directory, "clone");
     await f.git(f.directory, "clone", repo, clone);
@@ -588,11 +596,18 @@ test("worktree rules resolve shared destinations and existing paths without Git 
     });
     assert.equal(unrelated.rootPath, root);
     assert.equal(unrelated.rule, null);
-    assert.notEqual(unrelated.repositoryId, saved.repositoryId);
+    assert.equal(unrelated.repositoryId, null);
     await parent.call("cli", "set_worktree_repository", {
       workspacePath: clone,
       rule: { ...rule, repositoryName: "Clone" },
     });
+    const clonePolicy = await parent.call("mcp", "get_worktree_policy", {
+      workspacePath: clone,
+    });
+    assert.ok(
+      clonePolicy.repositoryId &&
+        clonePolicy.repositoryId !== saved.repositoryId,
+    );
     assert.deepEqual(await parent.call("mcp", "get_worktree_policy"), saved);
     const expected = join(root, "Electron", "WithMate", "feat", "issue-938");
     for (const endpoint of [parent, other])

@@ -19,6 +19,25 @@ import type {
   HomeLocalPrRowsInput,
   LocalPrOverviewItem,
 } from "../../src-shared/local-pr/local-pr-overview.js";
+import {
+  repositoryDisplayLabels,
+  repositoryName,
+} from "../../src-shared/local-pr/repository-labels.js";
+
+/** 大小文字だけが異なる実体を持てる環境でも、表示で登録を区別する。 */
+test("case-only repository paths keep distinct labels and IDs", () => {
+  const labels = repositoryDisplayLabels([
+    { repositoryId: "first", repositoryPath: "/project/sub/app/.git" },
+    { repositoryId: "second", repositoryPath: "/project/Sub/app/.git" },
+  ]);
+  assert.deepEqual(
+    [...labels],
+    [
+      ["first", "app · sub"],
+      ["second", "app · Sub"],
+    ],
+  );
+});
 
 /** Local PR の renderer と、その遅延読み込みを実際に起動する。 */
 function createLocalPrTestServer() {
@@ -72,7 +91,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const id = "fdbd5eb3-4f6d-411f-9bb5-a04e70ea2933";
   const detail: LocalPrDetail = {
     id,
-    repositoryId: "C:/fixture/repo/.git",
+    repositoryId: "repo-id",
+    repositoryPath: "C:/a/sub/app/.git",
     title: "Review me",
     description: "### Review notes\n\n**lowercase USER text**",
     targetBranch: "refs/heads/main",
@@ -195,6 +215,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const inspectedScopes: LocalPrInput<"review_prs">[] = [];
   let delayedInspection: Promise<unknown> | undefined;
   let ciReads = 0;
+  let lastCiTarget: string | undefined;
   const activeRun: LocalPrCiRun = {
     id: "c89387f6-927f-4d97-936f-77fc2ae7f58c",
     headCommit: sha,
@@ -306,6 +327,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       };
     if (operation === "pr_ci_status") {
       ciReads += 1;
+      lastCiTarget = localPrGuiInput.pr_ci_status.parse(input).prId;
       return {
         ok: true,
         data: {
@@ -478,7 +500,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     const repoFilter = first.querySelector<HTMLSelectElement>(
       "select[aria-label='Repository']",
     );
-    assert.equal(repoFilter?.options[1]?.textContent, "repo");
+    assert.equal(repoFilter?.options[1]?.textContent, "app");
     assert.equal(repoFilter?.options[1]?.value, detail.repositoryId);
     assert.equal(
       first.querySelector(".local-pr-pr-meta .local-pr-status")?.textContent,
@@ -1101,7 +1123,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       ...detail,
       id: "d57c676d-b91f-4104-b48b-d0e3d923e61e",
       title: "Merged in another repository",
-      repositoryId: "C:/fixture/other/.git",
+      repositoryId: "other-id",
+      repositoryPath: "C:\\B\\Sub\\App\\.git",
     };
     entries.push(another, {
       ...another,
@@ -1110,6 +1133,55 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       state: "closed",
     });
     await act(async () => metadataChanged());
+    assert.deepEqual(
+      Array.from(repoFilter!.options, (option) => [
+        option.value,
+        option.textContent,
+      ]).slice(1),
+      [
+        [detail.repositoryId, "app · a/sub"],
+        [another.repositoryId, "App · B/Sub"],
+      ],
+    );
+    const { HomeLocalPrPanel } = await vite.ssrLoadModule(
+      "/src/home/HomeLocalPrPanel.tsx",
+    );
+    const home = dom.window.document.createElement("div");
+    dom.window.document.body.append(home);
+    const homeRoot = createRoot(home);
+    roots.push(homeRoot);
+    /** PR窓と同じ登録をHomeの集計結果として渡す。 */
+    const renderHome = async (repositories: LocalPrDetail[]) => {
+      await act(async () =>
+        homeRoot.render(
+          React.createElement(HomeLocalPrPanel, {
+            api: {
+              /** PR窓と同じ保存パス・IDをHomeの一覧に渡す。 */
+              listHomeLocalPrs: async () =>
+                repositories.map((pr) => ({
+                  repositoryId: pr.repositoryId,
+                  repositoryPath: pr.repositoryPath,
+                  label: repositoryName(pr.repositoryPath),
+                  counts: { open: 1, merged: 0, closed: 0 },
+                })),
+              /** この場面ではリポジトリ詳細を開かない。 */
+              listHomeLocalPrRows: async () => [],
+              /** 描画だけを確認するため、別窓は開かない。 */
+              openHomeLocalPr: async () => {},
+              /** この検証では初回描画後に一覧データを変更しない。 */
+              subscribeHomeLocalPrs: () => () => {},
+            },
+          }),
+        ),
+      );
+    };
+    await renderHome([detail, another]);
+    assert.deepEqual(
+      [...home.querySelectorAll(".home-local-pr-repo strong")].map(
+        (strong) => strong.textContent,
+      ),
+      ["app · a/sub", "App · B/Sub"],
+    );
     const statusFilter = first.querySelector<HTMLSelectElement>(
       "select[aria-label='Pull Request Status']",
     );
@@ -1248,6 +1320,68 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       first.querySelector(".local-pr-id code")?.textContent,
       another.id,
     );
+    for (const suffixPath of ["C:/work/app.git", "C:\\work\\app.git\\.git"]) {
+      const distinct = [
+        {
+          ...detail,
+          repositoryPath: "C:/work/app/.git",
+          state: "open" as const,
+        },
+        { ...another, repositoryPath: suffixPath, state: "open" as const },
+      ];
+      entries.splice(0, entries.length, ...distinct);
+      await act(async () => {
+        metadataChanged();
+        statusFilter.value = "open";
+        statusFilter.dispatchEvent(
+          new dom.window.Event("change", { bubbles: true }),
+        );
+      });
+      await renderHome(distinct);
+      assert.deepEqual(
+        [...home.querySelectorAll(".home-local-pr-repo strong")].map(
+          (strong) => strong.textContent,
+        ),
+        ["app", "app.git"],
+      );
+      for (const [index, name] of ["app", "app.git"].entries()) {
+        const pr = distinct[index];
+        const option: HTMLOptionElement | null = repoFilter.options.item(
+          index + 1,
+        );
+        assert.ok(option);
+        assert.equal(option.textContent, name);
+        assert.equal(option.value, pr.repositoryId);
+        await act(async () => {
+          repoFilter.value = option.value;
+          repoFilter.dispatchEvent(
+            new dom.window.Event("change", { bubbles: true }),
+          );
+        });
+        const visible: NodeListOf<HTMLButtonElement> = first.querySelectorAll(
+          ".local-pr-list-item",
+        );
+        assert.equal(visible.length, 1);
+        assert.equal(visible[0].querySelector("strong")?.textContent, pr.title);
+        await act(async () => visible[0].click());
+        assert.equal(
+          first.querySelector(".local-pr-id code")?.textContent,
+          pr.id,
+        );
+        const more: HTMLElement | null = first.querySelector(
+          "summary[aria-label='More Actions']",
+        );
+        assert.ok(more);
+        await act(async () => more.click());
+        await act(async () => button("Repository CI Permissions…").click());
+        assert.equal(
+          first.querySelector("dialog[open] strong")?.textContent,
+          name,
+        );
+        assert.equal(lastCiTarget, pr.id);
+        await act(async () => button("Close").click());
+      }
+    }
   } finally {
     await act(async () => roots.forEach((root) => root.unmount()));
     await vite.close();
@@ -1277,7 +1411,7 @@ test("Home Local PR applies an in-flight explicit inspection before deferred met
   const { createRoot } = await import("react-dom/client");
   const container = dom.window.document.getElementById("root")!;
   const root = createRoot(container);
-  const repositoryId = "C:/fixture/repo/.git";
+  const repositoryId = "fixture-repository-id";
   const openRow: LocalPrOverviewItem = {
     id: randomUUID(),
     title: "Saved comparison",
@@ -1299,6 +1433,7 @@ test("Home Local PR applies an in-flight explicit inspection before deferred met
       return [
         {
           repositoryId,
+          repositoryPath: "C:/fixture/repo/.git",
           label: "repo",
           counts: { open: 1, closed: 0, merged: 0 },
         },
@@ -1513,7 +1648,8 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
   );
   const detail: LocalPrDetail = {
     id: randomUUID(),
-    repositoryId: "C:/fixture/repo/.git",
+    repositoryId: "repo-id",
+    repositoryPath: "C:/fixture/repo/.git",
     title: "Review diff",
     description: "",
     targetBranch: "refs/heads/main",
