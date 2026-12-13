@@ -14,7 +14,7 @@ describe("AppSettingsStorage", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "model無効化設定を独立保存し未知IDも再openで保持し、破損JSONや不正値はエラーにしてresetで空に戻す"
-  // oracle = { type = "contract", ref = "docs/design/model-catalog.md" }
+  // oracle = { type = "contract", ref = "src-electron/app/app-settings-storage.ts" }
   // fault = "無効化指定を永続化しないか読込エラーを空設定へ救済する"
   // observable = "再open後のgetSettings、破損行読込の例外、resetSettingsの返値"
   // observation_boundary = "public-boundary"
@@ -80,7 +80,7 @@ describe("AppSettingsStorage", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "storage起動でOpenCode用credentialだけを除去し、他providerとfile設定を保持して再保存でもcredentialを復活させない"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#current-scope" }
+  // oracle = { type = "contract", ref = "src-electron/app/app-settings-storage.ts" }
   // fault = "起動時にcredentialを保存したまま返さないだけにするか、他設定を失うか、古いsnapshotから再保存する"
   // observable = "起動・保存・再open後のSQLite設定JSONとgetSettingsの値"
   // observation_boundary = "public-boundary"

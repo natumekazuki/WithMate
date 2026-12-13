@@ -2124,7 +2124,7 @@ test("SessionMessageColumn は個別・一括collapseをnative controlで操作�
 // @test-value v2
 // kind = "contract"
 // claim = "本文のない保存済み応答は折りたたんでも代替文を出さず、失敗・Details・開閉のフォーカスと実際の本文を保持する。展開後は表示中の失敗結果を既読にできる"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#rendering-policy; docs/design/desktop-ui.md の確定した送信・実行失敗とMonitorの自動既読" }
+// oracle = { type = "contract", ref = "src/ui/markdown/MessageRichText.tsx; docs/design/desktop-ui.md の確定した送信・実行失敗とMonitorの自動既読" }
 // fault = "空のpreviewを作る、失敗を消す、開閉時にfocusや参照先を失う、実本文を消す、または空の本文を開閉したときに誤って既読にする/できない"
 // observable = "開閉ボタンのname/expanded/controlsとactiveElement、空の本文、Failed・Details、別messageの実preview、表示済み失敗に対する開閉前後の既読API呼出"
 // observation_boundary = "component-behavior"
@@ -2269,7 +2269,7 @@ test("SessionMessageColumn は空の失敗本文を埋めず、実本文と別�
 // @test-value v2
 // kind = "contract"
 // claim = "persisted message のbookmark controlは状態をaccessible nameとaria-pressedへ公開し、clickでsource targetを返す"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md: 本文のbookmark control" }
+// oracle = { type = "contract", ref = "src/chat/conversation/session-message-bookmark-operation.ts: 本文のbookmark control" }
 // fault = "bookmark controlを表示しない、状態を支援技術へ公開しない、または対象messageを誤って返す"
 // observable = "native buttonのaria-label/aria-pressedとonToggleMessageBookmarkへ渡るtarget"
 // observation_boundary = "component-behavior"
@@ -2865,7 +2865,7 @@ test("chat Find targets first reference, image shell and message fallback", asyn
 // @test-value v2
 // kind = "contract"
 // claim = "数式エラーと通常本文に同じ語がある場合、Previewの表示一致は本文を強調し原文一致は数式全体を示してSourceでも同じ出現を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md; docs/design/message-rich-text.md#search-targets" }
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md; src/chat/conversation/message-rendered-search-text.ts" }
 // fault = "数式エラー文字をDOM表示検索へ混ぜ、本文の選択を数式内へずらすか原文一致を見失う"
 // observable = "Find件数・説明、CSS Highlightの文字と親段落、数式target、Sourceの原文offset"
 // observation_boundary = "component-behavior"
@@ -5412,7 +5412,7 @@ test("SessionMessageColumn は pending response text も response action 対象�
 // @test-value v2
 // kind = "contract"
 // claim = "選択範囲がassistant本文内にあるときresponse action toolbarを表示し、対象外本文では除去する。Source切替時は既存toolbarを除去し、Source本文を新たに選択した場合は再表示する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#rendering-policy: Source選択 / assistant responseの選択action" }
+// oracle = { type = "contract", ref = "src/chat/conversation/session-message-column.tsx: updateSelectionToolbar" }
 // fault = "user message選択でtoolbarが残る、Source切替後の既存toolbarが残る、Source本文の新規選択でtoolbarが再表示されない、copy/quote actionが選択本文を受け取れない"
 // observable = "mounted SessionMessageColumn DOMとselectionchange・resize・scrollによるtoolbarの表示・除去、Source本文の再選択後のtoolbar、copy/quote callback"
 // observation_boundary = "component-behavior"
@@ -5796,7 +5796,7 @@ test("SessionMessageColumn は pending と live approval\/elicitation を messag
 // @test-value v2
 // kind = "contract"
 // claim = "承認要求はページング有無によらず受信時の本文位置付近で操作でき、後続本文より前に保たれ、解決・終了後は会話本文だけを保持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#approval-requests" }
+// oracle = { type = "contract", ref = "src/chat/conversation/session-message-column.tsx" }
 // fault = "承認が会話の外や後続本文の末尾へ流れる、本文更新で操作中のcardが置換される、別requestへ判断を送る、または解決・終了後も古い承認操作が残る"
 // observable = "応答行内の本文と承認cardのDOM順、許可・拒否callbackのrequestとdecision、解決・終了後の本文と操作面"
 // observation_boundary = "component-behavior"
@@ -6037,7 +6037,7 @@ test("空本文への承認は本文到着後も詳細とfocusを保持する", 
 // @test-value v2
 // kind = "contract"
 // claim = "同一承認の詳細とfocusは、同じturnの質問の追加・更新・解決を通して保持され、質問回答と次の承認判断を継続できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#approval-requests; docs/design/ui-design-guidelines.md#操作とアクセシビリティ" }
+// oracle = { type = "contract", ref = "src/chat/conversation/session-message-column.tsx; docs/design/ui-design-guidelines.md#操作とアクセシビリティ" }
 // fault = "質問による本文分割の変化で承認が再mountされ、詳細やfocusが失われる、または質問と承認の応答先を取り違える"
 // observable = "承認cardと詳細toggleのDOM同一性、aria-expanded、詳細のhidden、activeElement、質問回答と許可・拒否callback、新しい承認の初期状態"
 // observation_boundary = "component-behavior"
@@ -6205,7 +6205,7 @@ test("質問の追加・更新・解決でも同じ承認の詳細とfocusを保
 // @test-value v2
 // kind = "contract"
 // claim = "承認はMarkdownのblockを分断せず受信位置付近へ入り、参照linkと後続本文を保ち、Sourceや縮小済み応答でも操作できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#approval-requests" }
+// oracle = { type = "contract", ref = "src/chat/conversation/session-message-column.tsx" }
 // fault = "code fence途中へcardを挿入して本文を壊す、参照定義との分割でlinkを失う、またはSourceやcollapseで承認を隠す"
 // observable = "code block・link・承認card・後続段落のDOM順序、元source本文と承認control"
 // observation_boundary = "component-behavior"

@@ -230,7 +230,7 @@ test("model / reasoning effort helper は同じ選択でも既存どおり patch
 // @test-value v2
 // kind = "contract"
 // claim = "明示model変更は表示時の候補定義でDepthを解決し、reasoning変更はSDK固有の文字列を保持する"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md#model-ui" }
+// oracle = { type = "contract", ref = "src/settings/runtime-option-state.ts" }
 // fault = "表示候補を更新後一覧で拒否・置換するか、SDK固有のreasoning値を拒否・置換する"
 // observable = "model変更のmodelとDepth、reasoning変更の保存値"
 // observation_boundary = "public-boundary"

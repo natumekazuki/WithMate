@@ -133,7 +133,7 @@ function insertCharacter(
 // @test-value v2
 // kind = "invariant"
 // claim = "running turn開始は既存messageとartifact detailと非所有metadataを維持し、user messageとrunning metadataだけを追加する"
-// oracle = { type = "contract", ref = "running-turn-start-persistence#1,#4,#5,#8" }
+// oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts: appendRunningTurnStart" }
 // fault = "古いSession snapshotの全体保存によりpin、既存message、artifact detailが上書きまたは欠落する"
 // observable = "保存後のSession summary、message本文、artifact detail、workspacePath、およびretry時の競合例外"
 // observation_boundary = "component-behavior"
@@ -361,7 +361,7 @@ it("character-authoring runtime metadataだけをatomicにclearしてmessageとr
 // @test-value v2
 // kind = "regression"
 // claim = "character-authoringのrunning turn開始は最新runtime snapshotと表示metadataをuser messageと同じtransactionへ保存し、中間失敗時は全て戻す"
-// oracle = { type = "contract", ref = "docs/design/character-storage.md#Runtime-Snapshot" }
+// oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts: appendRunningTurnStart" }
 // fault = "providerだけ最新snapshotを使ってDBには旧情報が残るか、message失敗時にsnapshotとrunning metadataだけがcommitされる"
 // observable = "失敗後と成功後のstoredResultおよびhydrated Sessionのsnapshot、表示metadata、message、status、runState"
 // observation_boundary = "component-behavior"
@@ -475,7 +475,7 @@ it("character-authoringのrunning turn開始は最新snapshotと表示metadata�
 // @test-value v2
 // kind = "regression"
 // claim = "character-authoringのsnapshot clear、provider thread clear、running metadata、user messageは同一transactionで成功またはrollbackする"
-// oracle = { type = "contract", ref = "running-turn-start-persistence#1,#2,#6,#8;docs/design/character-storage.md#Runtime-Snapshot" }
+// oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts: appendRunningTurnStart" }
 // fault = "message append失敗時にsnapshotまたはthreadだけをclearするか、成功時に古いsnapshotとthreadを残す"
 // observable = "失敗後と成功後のSession snapshot、thread、summary表示metadata、message、status、runState"
 // observation_boundary = "component-behavior"
@@ -587,7 +587,7 @@ it("character-authoringのsnapshotとthreadをuser messageとatomicにclearし�
 // @test-value v2
 // kind = "regression"
 // claim = "snapshot clearを要求したrunning turn開始でmessage sequenceが不一致ならsnapshot、thread、messages、running metadataを変更しない"
-// oracle = { type = "contract", ref = "running-turn-start-persistence#2,#8" }
+// oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts: appendRunningTurnStart" }
 // fault = "競合検出より先にsnapshotまたはthreadをclearし、user messageなしのpartial stateを残す"
 // observable = "sequence conflict後にread-backしたSession snapshot、thread、message、status、runState"
 // observation_boundary = "component-behavior"
@@ -646,7 +646,7 @@ it("snapshot clearを含むrunning turn開始のsequence conflictはsnapshotとt
 // @test-value v2
 // kind = "invariant"
 // claim = "snapshot入力のundefinedは既存値を保持し、通常Sessionの開始保存は固定identityを守って定義だけ更新する"
-// oracle = { type = "contract", ref = "running-turn-start-persistence#7,#8" }
+// oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts: appendRunningTurnStart" }
 // fault = "undefinedをclearとして扱うか、通常Sessionの固定metadata変更を受け入れるか、定義更新を保存しない"
 // observable = "authoringのsnapshot保持、通常Sessionの拒否後と定義更新後のsnapshot/thread/message/pin"
 // observation_boundary = "component-behavior"
@@ -788,7 +788,7 @@ it("snapshot入力のundefinedは保持し、通常Sessionは固定identityを�
 // @test-value v2
 // kind = "invariant"
 // claim = "running metadata更新またはuser message追加が失敗するとtransaction全体がrollbackされる"
-// oracle = { type = "contract", ref = "running-turn-start-persistence#1,#2" }
+// oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts: appendRunningTurnStart" }
 // fault = "transaction中間の失敗でrunning metadataまたはuser messageの片方だけが永続化される"
 // observable = "metadataまたはmessageの書き込み失敗後にread-backしたSession status、runState、updatedAt、messages"
 // observation_boundary = "component-behavior"
@@ -860,7 +860,7 @@ it("running turn開始はmetadataまたはmessage書き込み失敗時に全体�
 // @test-value v2
 // kind = "regression"
 // claim = "snapshot clearを含むrunning turn開始のmessage write量は既存履歴件数にかかわらずINSERT 1件、DELETE 0件、UPDATE 0件である"
-// oracle = { type = "contract", ref = "running-turn-start-persistence#3,#4,#8" }
+// oracle = { type = "contract", ref = "src-electron/session/session-storage-v6.ts: appendRunningTurnStart" }
 // fault = "snapshot clearでgeneric upsertへ戻り、長いSessionほど既存messageの削除、再挿入、更新が増える"
 // observable = "短い履歴と長い履歴で取得したrunning_start_write_metricsのinsert、delete、update、session update件数"
 // observation_boundary = "component-behavior"

@@ -1126,7 +1126,7 @@ test("send notifies Dock and follow before asynchronous preparation and does not
 // @test-value v2
 // kind = "contract"
 // claim = "準備失敗時は編集・対象変更・freezeで失効した未受付表示だけ取り消し、有効な準備失敗とenqueue後の受付結果不明は捕捉本文とerrorを保持する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#送信受付の共通反映: 未受付capture失効・受付結果不明の契約" }
+// oracle = { type = "contract", ref = "src/chat/runtime/run-main-session-turn-operation.ts: runMainSessionTurnOperation" }
 // fault = "失効後のpreview rejectを送信errorとして残す、またはenqueue後のcapture失効を未受付と誤認して結果不明の送信表示を消す"
 // observable = "operationの返却/例外、submission本文・error・uncertain、受付registry、draft、enqueue回数、pending状態と送信lease"
 // observation_boundary = "consumer"

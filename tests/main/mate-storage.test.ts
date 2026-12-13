@@ -1185,7 +1185,7 @@ describe("MateStorage", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "Mate growth設定は空provider/modelを拒否し、任意native depthと未指定の空文字を保存・読出しする"
-  // oracle = { type = "contract", ref = "docs/design/model-catalog.md#選択と実行; src-electron/mate/mate-storage.ts#normalizeGrowthModelPreferences" }
+  // oracle = { type = "contract", ref = "src-electron/mate/mate-storage.ts; src-electron/mate/mate-storage.ts#normalizeGrowthModelPreferences" }
   // fault = "実行先の空値を保存するか、固定enum以外のnative depthまたはdepthなしを拒否・別値へ置換する"
   // observable = "provider/model検証の例外、更新結果とgetMateGrowthSettingsのdepth"
   // observation_boundary = "public-boundary"

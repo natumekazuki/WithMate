@@ -21,7 +21,7 @@ describe("GLOSSARY-ANNOTATION-PROJECTION", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "message投影の再利用でも先行node変更後の共有budgetとrangeは新規投影と一致する"
-  // oracle = { type = "contract", ref = "docs/design/message-rich-text.md#repository-glossary-annotation" }
+  // oracle = { type = "contract", ref = "src/glossary/glossary-annotation-projection.ts" }
   // fault = "cached nodeが以前の残budgetを使い、注釈上限または本文文字数上限を超える"
   // observable = "nodeごとの注釈rangeと最終message budget"
   // observation_boundary = "consumer"
@@ -55,7 +55,7 @@ describe("GLOSSARY-ANNOTATION-PROJECTION", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "append末尾投影は結合文字、Greek lowercase、空白、NFKC展開と本文置換でも全文投影のUTF-16 rangeを維持する"
-  // oracle = { type = "contract", ref = "docs/design/message-rich-text.md#repository-glossary-annotation" }
+  // oracle = { type = "contract", ref = "src/glossary/glossary-annotation-projection.ts" }
   // fault = "末尾graphemeまたはcasing contextを確定済みとして再利用し、古いrangeや不正offsetを返す"
   // observable = "各snapshotの注釈rangeとbudget、結合文字の明示UTF-16 range"
   // observation_boundary = "consumer"
@@ -122,7 +122,7 @@ describe("GLOSSARY-ANNOTATION-PROJECTION", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "空候補と同一nodeは分割せず、空白境界付き追記は変更末尾だけを分割して注釈を更新する"
-  // oracle = { type = "contract", ref = "docs/design/message-rich-text.md#repository-glossary-annotation" }
+  // oracle = { type = "contract", ref = "src/glossary/glossary-annotation-projection.ts" }
   // fault = "内容不変または追記済みprefixを毎回Segmenterへ渡し、長文streamingの同期負荷を増幅する"
   // observable = "Segmenterへ渡した入力長と公開された注釈range"
   // observation_boundary = "consumer"

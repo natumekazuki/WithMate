@@ -151,7 +151,7 @@ function setup() {
 // @test-value v2
 // kind = "contract"
 // claim = "実行中Main/Auxiliaryの保存済みmessageへのBookmark付与・解除はsource会話の小さい保存commandへ渡り、成功後その会話だけ更新する"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md" }
+// oracle = { type = "contract", ref = "src/chat/conversation/session-message-bookmark-operation.ts" }
 // fault = "running状態で操作を拒否する、Main/Auxiliaryの保存先を混同する、または保存成功後に対象messageが更新されない"
 // observable = "APIへ渡るowner identityとmessage index・Bookmark値、Main/Auxiliaryの更新後Bookmark"
 // observation_boundary = "public-boundary"
@@ -193,7 +193,7 @@ test("実行中でもMain/Auxiliaryのsource会話へBookmarkを付与・解除�
 // @test-value v2
 // kind = "invariant"
 // claim = "Bookmarkのread-only制限とAuxiliary owner照合は実行中許可後も維持する"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md" }
+// oracle = { type = "contract", ref = "src/chat/conversation/session-message-bookmark-operation.ts" }
 // fault = "read-onlyで操作を提供する、別親Auxiliaryや本文不一致のsourceへ保存する"
 // observable = "handlerの未提供と不正source操作後のAPI呼出数"
 // observation_boundary = "public-boundary"
@@ -224,7 +224,7 @@ test("Bookmarkはread-onlyと別owner・置換messageを更新しない", async 
 // @test-value v2
 // kind = "invariant"
 // claim = "Bookmark保存の遅延成功は同ID再作成会話へ適用せず、保存失敗は表示Bookmarkを成功扱いしない"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md" }
+// oracle = { type = "contract", ref = "src/chat/conversation/session-message-bookmark-operation.ts" }
 // fault = "保存待機中にincarnation/createdAtが変わった会話へ古いackを適用する、または失敗前にBookmarkを確定する"
 // observable = "API成功・失敗後のMain/AuxiliaryのBookmarkと伝播error"
 // observation_boundary = "public-boundary"

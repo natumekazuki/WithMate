@@ -57,7 +57,7 @@ async function withStore(
 // @test-value v2
 // kind = "contract"
 // claim = "turn終端の質問記録はSQLiteの通常履歴と表示pageに残り、再読込で操作可能なpendingへ戻らない"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#storage-overview" }
+// oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
 // fault = "message保存またはpage投影で質問記録を落とすか、保存pendingを操作可能として復元する"
 // observable = "実DB terminal append後のfull readと表示pageの質問文・選択肢・status"
 // observation_boundary = "public-boundary"

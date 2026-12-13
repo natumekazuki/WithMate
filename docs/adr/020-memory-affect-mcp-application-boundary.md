@@ -22,7 +22,7 @@ ADR 024は、agent-facing Memoryについて本ADRの明示target、adapter cred
 
 本ADRの共通application boundary、SQLite非直結、effect certainty、idempotency、episode mutation ownerは維持する。lifecycle/event-time appraisalの契約も維持する。
 
-独立Auditの詳細保存・閲覧とprogress永続化に関する本文の判断は現行運用の適用対象外とする。操作結果は通常履歴のartifact、実行phase・Timing・Affect correlationは最小turnを正本とする後継判断へ置換した。現行契約は[Session Run Lifecycle](https://github.com/natumekazuki/WithMate/blob/e60cee1cc31a805be29bfa42c98bddce6a6f113e/docs/design/session-run-lifecycle.md)、[Provider Adapter](../design/provider-adapter.md)、[Database Schema](https://github.com/natumekazuki/WithMate/blob/e60cee1cc31a805be29bfa42c98bddce6a6f113e/docs/design/database-schema.md)を参照する。本文は当時の判断として保持する。
+独立Auditの詳細保存・閲覧とprogress永続化に関する本文の判断は現行運用の適用対象外とする。後継判断と現行の保存契約は[ADR 002の現在の適用範囲](002-provider-turn-terminal-and-cancellation.md#現在の適用範囲)を参照する。本文は当時の判断として保持する。
 
 ## Context
 

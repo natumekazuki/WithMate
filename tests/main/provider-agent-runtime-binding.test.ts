@@ -14,7 +14,7 @@ import {
 // @test-value v2
 // kind = "security"
 // claim = "budget内raw projectionはkeyと本文のsecretを秘匿化し、preview境界をまたぐsecretの断片も残さない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#streaming-policy" }
+// oracle = { type = "contract", ref = "src-electron/providers/provider-agent-runtime-binding.ts" }
 // fault = "rawを先に切ってからsecret置換するため切断されたbinding prefixを診断traceに残す、またはkeyの秘匿化を落とす"
 // observable = "boundProviderRawItemのJSON、truncation元長、秘匿化されたkeyと入力原文"
 // observation_boundary = "component-behavior"

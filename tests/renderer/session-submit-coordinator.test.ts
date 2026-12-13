@@ -54,7 +54,7 @@ function createSession(overrides: Partial<Session> = {}): Session {
 // @test-value v2
 // kind = "contract"
 // claim = "Mainの再取得はBookmark解除を再付与せず、同じ確定本文の新しい付与も保持する"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md" }
+// oracle = { type = "contract", ref = "src/chat/runtime/session-submit-coordinator.ts" }
 // fault = "遅いsnapshotのBookmarkを採用し、解除済みを復活させるか付与済みを消す"
 // observable = "再取得後のBookmarkおよび追加本文"
 // observation_boundary = "public-boundary"

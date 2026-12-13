@@ -1220,7 +1220,7 @@ test("Session 作成中は Settings 更新を同じ runtime 選択境界の完�
 // @test-value v2
 // kind = "contract"
 // claim = "Character authoring の Main Session 作成も SessionFolder を provider 排他外で準備し、保存中は Settings 更新と直列化する"
-// oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md#launch-boundary" }
+// oracle = { type = "contract", ref = "src-electron/app/main-session-command-facade.ts" }
 // fault = "Character authoring 経路だけ SessionFolder を作らない、または folder 準備中に Settings を塞ぐ"
 // observable = "folder 準備中の Settings 更新完了、保存中の更新待機、folder と同じ Session ID および Character workspace path の保存入力"
 // observation_boundary = "public-boundary"

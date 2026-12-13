@@ -872,7 +872,7 @@ test("closeは受付済みmutationと実行終端を待ち後続を開始しな�
 // @test-value v2
 // kind = "contract"
 // claim = "ACKは保存commit後だけ返しobserver例外は受理と後続dispatchを壊さない"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-window-close; docs/design/electron-session-store.md#turn-queue" }
+// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-window-close; src-electron/session/session-turn-queue-storage-v6.ts" }
 // fault = "保存前に受付ACKするか投影通知例外を保存失敗として扱う"
 // observable = "保存待ちとACK時の通知回数、返却receipt、dispatch ID列"
 // observation_boundary = "component-behavior"

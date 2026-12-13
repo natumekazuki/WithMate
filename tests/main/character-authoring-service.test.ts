@@ -958,7 +958,7 @@ description: "作業を一緒に進める相手"
   // @test-value v2
   // kind = "invariant"
   // claim = "Character authoring のin-memory Skill準備中にproviderが無効化された場合はcommitを拒否する"
-  // oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md#launch-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
   // fault = "準備中に無効化されたproviderを再検証せず、古い準備済み入力でworkspaceまたはSessionを作成する"
   // observable = "provider無効化後のauthoring拒否、Session作成回数およびcanonical fileの内容"
   // observation_boundary = "public-boundary"
@@ -1029,7 +1029,7 @@ description: "作業を一緒に進める相手"
   // @test-value v2
   // kind = "invariant"
   // claim = "Character authoring準備後のCharacter、workspace、Session storageの変更はmanaged write前に拒否する"
-  // oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md#launch-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
   // fault = "準備中にCharacter内容、Character directory、またはSession storage identityを差し替え、古いSkill wrapperをcanonical workspaceへ書き込む"
   // observable = "authoring開始の拒否理由、canonical character files、既存managed filesの内容保持、およびSession作成回数"
   // observation_boundary = "public-boundary"
@@ -1135,7 +1135,7 @@ description: "作業を一緒に進める相手"
   // @test-value v2
   // kind = "invariant"
   // claim = "固定Skill bundleのin-memory read失敗はcanonical Character filesを変更しない"
-  // oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md#launch-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
   // fault = "authoring Skill bundleのreadが失敗した後もmanaged workspace writeやSession作成を続ける"
   // observable = "read error、canonical character.mdとnotes、既存managed filesの内容保持、Session作成回数"
   // observation_boundary = "public-boundary"
@@ -1188,7 +1188,7 @@ description: "作業を一緒に進める相手"
   // @test-value v2
   // kind = "invariant"
   // claim = "Character authoringは準備前に取得したCharacterの値を保持し、準備中の同じobjectへの更新も検出する"
-  // oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md#launch-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
   // fault = "準備中に同じCharacter objectが書き換えられた際、commit側も同じ参照を読み直して変更を見逃す"
   // observable = "authoring開始の拒否、Session作成回数、canonical fileとmanaged fileの状態"
   // observation_boundary = "public-boundary"
@@ -1255,7 +1255,7 @@ description: "作業を一緒に進める相手"
   // @test-value v2
   // kind = "invariant"
   // claim = "Character authoringはcommit検証中のawait後にもSession storage identityを再検証する"
-  // oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md#launch-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
   // fault = "commit検証のCharacter read await中にSession storageが交換され、古い準備済みworkspaceを新storageへ保存する"
   // observable = "storage交換後のauthoring拒否、Session作成回数、canonical fileとmanaged fileの状態"
   // observation_boundary = "public-boundary"
@@ -1459,7 +1459,7 @@ description: "作業を一緒に進める相手"
   // @test-value v2
   // kind = "contract"
   // claim = "authoring sessionは保存済みCharacter IDが確定するまで開始しない"
-  // oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md#launch-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
   // fault = "未保存draftのcharacterIdなし入力でworkspace directory解決またはSession作成を実行する"
   // observable = "reject error、workspace directory解決回数、Session作成数"
   // observation_boundary = "public-boundary"
@@ -1502,7 +1502,7 @@ description: "作業を一緒に進める相手"
   // @test-value v2
   // kind = "contract"
   // claim = "保存済みCharacterが見つからないauthoring requestはworkspaceとSessionを作成せず失敗する"
-  // oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md#launch-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
   // fault = "Character lookupのnullを成功扱いし、workspaceまたはSessionを孤立させる"
   // observable = "reject error、workspace operation count、Session creation count"
   // observation_boundary = "public-boundary"
@@ -1622,7 +1622,7 @@ description: "作業を一緒に進める相手"
   // @test-value v2
   // kind = "invariant"
   // claim = "Character authoring の managed write 中は同一 Character mutation を待機させる"
-  // oracle = { type = "contract", ref = "docs/design/character-authoring-growth.md#launch-boundary" }
+  // oracle = { type = "contract", ref = "src-electron/character/character-authoring-service.ts" }
   // fault = "workspace write 中に同一 Character の更新を先行させる"
   // observable = "write barrier 解放後の Session 保存と同一 Character operation の後続実行"
   // observation_boundary = "public-boundary"

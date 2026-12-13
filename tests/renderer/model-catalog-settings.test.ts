@@ -30,7 +30,7 @@ describe("app settings provider helpers", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "provider設定の正規化はOpenCode keyを利用せず、他providerのkeyと各providerのfile設定を保持する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#current-scope" }
+  // oracle = { type = "contract", ref = "src/settings/provider-model-settings.tsx" }
   // fault = "OpenCode keyを返すか、他providerのkeyまたはOpenCodeの設定を消す"
   // observable = "normalizeAppSettingsとgetProviderAppSettingsのprovider設定"
   // observation_boundary = "public-boundary"

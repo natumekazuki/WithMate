@@ -159,7 +159,7 @@ test("SessionGlossaryPaneはdefinitionをMarkdownやHTMLとして解釈せず完
 // @test-value v2
 // kind = "contract"
 // claim = "Glossary invalid/unsupportedの単一描画で失敗状態と修正案内を表示し、診断原文を詳細popupへ関連付ける"
-// oracle = { type = "contract", ref = "docs/features/repository-glossary.md#sessionでの表示; docs/runbooks/repository-glossary.md#session-ui; docs/design/ui-design-guidelines.md#読込・空・失敗" }
+// oracle = { type = "contract", ref = "src/glossary/SessionGlossaryPane.tsx; docs/runbooks/repository-glossary.md#session-ui; docs/design/ui-design-guidelines.md#読込・空・失敗" }
 // fault = "invalid/unsupportedを正常な空状態として扱う、修正案内をpopup内へ隠す、または診断原文と詳細入口の関連を失う"
 // observable = "単一SSRの失敗alert、popup外の修正案内、詳細buttonのpopovertargetと診断原文"
 // observation_boundary = "component-behavior"

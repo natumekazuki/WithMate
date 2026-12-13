@@ -2,35 +2,15 @@
 
 端末共通のProvider／Model選定基準、実行設定の目安、契約経路の利用方針と、Git Worktreeの配置ルールを保存します。Codex・Copilot・Claude・OpenCodeの通常Sessionから、Session MCPとbound CLIで同じ内容を扱えます。GUIの設定画面はありません。
 
-## 通常作業での参照
-
-子Sessionを作る前や、既存Sessionへの依頼で実行設定を選び直す前に、`session.get_selection_policy`を読みます。宛先のProviderとWorkspaceを`session.get_catalog`に指定し、Model・Depthと、そのモデルの`speeds`を確認します。速さを優先するときは、契約経路の利用条件と、必要に応じて`session.get_provider_quota`の観測も確認します。
-
-Speedを選ぶときは`create_child`または`enqueue`に`codexSpeed`を指定します。省略すると、子作成ではStandard、通常送信では宛先に保存されたSpeedを使います。`enqueue`の指定が適用されるのは、その依頼で新しく始まるTurnだけです。
-
-方針は判断材料であり、自動選定や実行許可ではありません。既存SessionのProviderは固定です。通常送信では受付時の宛先に保存された権限を使い、`steer`は実行中Turnの設定を維持します。
-
 Worktreeを新しく用意する直前には`session.resolve_worktree`へ対象repositoryのWorkspaceとbranch名を渡します。既存Worktreeの利用と新規作成候補を区別し、Git操作・base branch・作成先の占有・Workspaceの適否を別途確認します。照会自体はGitや設定を変更しません。
 
 ## 操作
 
-MCP名は`session.<操作名>`です。CLIは同名のアンダースコアをハイフンへ置換します。どちらも起動中WithMateの通常Session bindingと実行中Turnが必要で、背景実行やunbound管理者モードには公開しません。正確な入力・出力schemaと説明は`withmate-session schema`から取得できます。
-
-| 操作                      | 内容                                                                                                |
-| ------------------------- | --------------------------------------------------------------------------------------------------- |
-| `get_selection_policy`    | 保存済み方針を取得。`policy: null`は未設定                                                          |
-| `set_selection_policy`    | `policy`全体を登録・置換。`null`で解除                                                              |
-| `get_provider_quota`      | 既存cacheのquotaを読取。`provider`省略で Codex、Claude、Copilot、OpenCode、Antigravity を対象とする |
-| `get_worktree_policy`     | 端末rootと対象repositoryのルールを取得                                                              |
-| `set_worktree_root`       | 絶対`rootPath`を登録・置換。`null`で解除し、repository別ルールは保持                                |
-| `set_worktree_repository` | 対象repositoryの`rule`全体を登録・置換。`null`でそのルールのみ解除                                  |
-| `resolve_worktree`        | `branch`の既存Worktreeまたは作成先候補を取得                                                        |
+操作ごとのCLI入力形式・説明を調べるには、通常Sessionから `withmate-session schema` を実行します。
 
 ## 恒久設定と単発指示の境界
 
 設定操作は、ユーザーが恒久的な方針の登録・変更・解除を指示した場合だけ使います。「今回だけ深い推論を使う」「この作業だけ別の配置先を使う」、作業結果、評価やAgentの改善提案を恒久設定へ自動反映しません。通常のルールでは参照タイミングを案内し、登録・更新を促しません。外部のProvider管理ルールファイルもWithMateから書き換えません。
-
-指示本文の判定器や追加承認機構は設けず、既存の権限とAgentの操作契約に従います。保存方針の変更は既存Sessionの保存設定、受付済み要求、実行中Turnを変更しません。
 
 ### 選定方針の入力例
 
@@ -58,11 +38,7 @@ MCP名は`session.<操作名>`です。CLIは同名のアンダースコアを�
 }
 ```
 
-`contractRoutes`の配列順が優先順です。`nativeProviderId`と`modelId`は任意で、OpenCodeの特定経路・Modelを指す場合に指定します。`modelId`はnative側のModel IDを表し、OpenCodeのcatalogでは`<nativeProviderId>/<modelId>`として照合します。API keyや認証情報は保存しません。catalogへの掲載、名前の`Free`表記、別経路の残量だけから、無料・利用可能・利用許可済みと判断しません。
-
-### Quotaの読取
-
-`get_provider_quota`はremote取得を開始せず、既存cacheの`telemetry`を返します。未観測は`null`、`updatedAt`は最終成功日時で成功前は`null`です。`status`の`loading`／`ready`／`error`／`unsupported`と、`snapshots`／`rateLimits`の数値・窓・resetを保持します。件数方式のProviderでは成功時の`status`が省略される場合があります。
+catalogへの掲載、名前の`Free`表記、別経路の残量だけから、無料・利用可能・利用許可済みと判断しません。
 
 古い成功値と`error`は最新成功ではありません。不明・空・未対応を使用量ゼロ、残量100%、無制限へ読み替えません。OpenCodeの観測はOpenCode Go枠であり、他native接続先の残量へ流用しません。契約と実行経路の違いは[Provider Usage Telemetry](../design/provider-usage-telemetry.md)を参照してください。
 
@@ -80,4 +56,6 @@ MCP名は`session.<操作名>`です。CLIは同名のアンダースコアを�
 }
 ```
 
-この例で`feat/issue-938`の新規候補は`C:/user/GitWorktree/Electron/WithMate/feat/issue-938`です。`categoryPath`は`.net/MAUI`のように階層を持てます。
+この例で `feat/issue-938` の新規候補は `C:/user/GitWorktree/Electron/WithMate/feat/issue-938` です。
+
+リポジトリを移動した後は、`session.repository_move` または `withmate-session repository-move` で既存IDの登録先を変更できます。配置ルールは同じIDに残るため、設定し直す必要はありません。この操作はファイルを移動しません。

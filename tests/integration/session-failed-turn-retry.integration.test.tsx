@@ -11,7 +11,7 @@ import {
 // @test-value v2
 // kind = "contract"
 // claim = "MainとAuxiliaryでBの実行と下書きを保ったまま確定失敗Aを再送できる。編集再送の受付が不明なら同じ要求で回復し、確定拒否ではその編集だけに理由を表示する"
-// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; docs/design/desktop-ui.md: Action Dock・回復操作、pending 中の live activity / streaming response" }
+// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; src/chat/conversation/failed-turn-retry.tsx; src/chat/runtime/session-turn-acceptance.ts" }
 // fault = "実行中に再送を止める、旧結果不明を確定失敗として再送する、履歴やownerを取り違える、応答や下書きを失う、不明受付を新IDで作り直す、確定拒否後も照会を促す、拒否理由を別編集へ持ち越す"
 // observable = "SessionWindowの応答行・下書き・再送と照会の操作・確定拒否の理由、preloadに渡る元入力と編集済み要求、Stop/Steer/通常送信の呼出有無"
 // observation_boundary = "component-behavior"

@@ -8,7 +8,7 @@ import { MainSessionPersistenceFacade } from "../../src-electron/app/main-sessio
 // @test-value v2
 // kind = "contract"
 // claim = "title専用facadeは保存済み通知失敗の結果と保存前rejectを呼出側へそのまま伝える"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#実行設定と-send" }
+// oracle = { type = "contract", ref = "src-electron/app/main-session-persistence-facade.ts" }
 // fault = "facadeがcommit結果をvoidへ捨てるか保存前失敗を成功応答へ変換する"
 // observable = "title facade応答、serviceに渡るowner/title、保存前例外"
 // observation_boundary = "public-boundary"

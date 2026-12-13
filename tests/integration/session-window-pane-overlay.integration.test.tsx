@@ -309,7 +309,7 @@ async function withMountedSessionWindow(
 // @test-value v2
 // kind = "regression"
 // claim = "SessionWindowApp の実経路で Standalone / OverallCoordinator、idle / running、ALL / 初期 / 子スレッドの組合せすべてで非選択ペインだけが本文または実行内容に応じて暗くなり、他列の実行状態が漏れない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: UI flow" }
+// oracle = { type = "contract", ref = "src/chat/conversation/session-message-column.tsx" }
 // fault = "OverallCoordinator の子スレッド選択や実行中 Main（未保存メッセージのみ）で Main にオーバーレイが出ない、または Main 実行中に空の Auxiliary へ不要なオーバーレイが出る"
 // observable = "SessionWindowApp 上の Main/Auxiliary 各本文領域の .concurrent-chat-target-overlay 有無とスイッチャー・フォーカス操作の維持"
 // observation_boundary = "session-window-integration"

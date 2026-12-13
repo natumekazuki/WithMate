@@ -17,7 +17,7 @@ import { normalizeAppSettings } from "../../src-shared/settings/provider-setting
 // @test-value v2
 // kind = "contract"
 // claim = "Main/Auxiliaryの表示pageは全履歴seqと総件数を維持し、page保存で履歴を失わない"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#storage-overview" }
+// oracle = { type = "contract", ref = "src-electron/storage/conversation-query.ts" }
 // fault = "末尾pageを全履歴として保存するかpageのhistoryIndexを局所indexへ置換する"
 // observable = "取得pageの件数とhistoryIndex、再取得したfull履歴"
 // observation_boundary = "public-boundary"
@@ -114,7 +114,7 @@ test("会話pageは全履歴seqを維持しfull保存へ流れない", async () 
 // @test-value v2
 // kind = "invariant"
 // claim = "Rendererのpaged Session metadata更新はMain/Auxiliaryの全保存履歴とBookmarkを保持し、別incarnationを拒否する"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#storage-overview" }
+// oracle = { type = "contract", ref = "src-electron/storage/conversation-query.ts" }
 // fault = "Rendererの60件本文またはBookmark状態をfull履歴へ置換して過去会話を消失させる"
 // observable = "service更新後にSQLiteから再取得したtitle、全message本文・Bookmark、別incarnation更新のrejection"
 // observation_boundary = "public-boundary"

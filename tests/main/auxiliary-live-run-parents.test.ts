@@ -218,7 +218,7 @@ test("親配下の全Auxiliaryの実guardをowner付きで判定する", () => {
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliaryの取消終了待ちとretained liveを親Windowへ配送し、最後のnullを届けてから親関連を解除する"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#live-run-delivery" }
+// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
 // fault = "run呼出し収束で親関連を失う、保持live中に解除する、または終端nullの前に解除する"
 // observable = "親Windowが実WindowBroadcastServiceから受け取る詳細payload列、Home/Monitorのstatus列、残存親関連数"
 // observation_boundary = "public-boundary"
@@ -319,7 +319,7 @@ test("取消graceと保持liveの配送後に終端nullで親関連を解除す�
 // @test-value v2
 // kind = "invariant"
 // claim = "完了または受付失敗したAuxiliaryの親関連は蓄積せず、遅い会話読込みでも再登録されない"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#live-run-delivery" }
+// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
 // fault = "admission終了時の不要entryを残すか、実行していない会話読込みで親関連を復活させる"
 // observable = "反復完了後の親関連数と、各親Windowの終端null payload"
 // observation_boundary = "public-boundary"
@@ -364,7 +364,7 @@ test("完了と受付失敗を繰り返しても不要な親関連を残さな�
 // @test-value v2
 // kind = "contract"
 // claim = "親削除で保持liveの親関連を解除し、遅い会話読込みを再登録しない"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#live-run-delivery" }
+// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
 // fault = "親削除後の保持liveを根拠に親関連を復活させ、不要entryまたは詳細宛先を残す"
 // observable = "親関連数と親削除後にWindowBroadcastServiceが送る詳細通知数"
 // observation_boundary = "public-boundary"
@@ -399,7 +399,7 @@ test("保持live付き会話の親削除で親関連を解除する", () => {
 // @test-value v2
 // kind = "contract"
 // claim = "旧storage ownerの遅い登録・通知・解除は同じAuxiliary IDを持つ新ownerの配送に影響しない"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#live-run-delivery" }
+// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
 // fault = "旧ownerのparentで新entryを上書きする、旧通知を新Windowへ送る、または旧finallyで新entryを解除する"
 // observable = "owner交換後の親Window/Home/Monitor受信列と新ownerの親関連"
 // observation_boundary = "public-boundary"
