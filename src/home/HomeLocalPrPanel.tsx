@@ -3,6 +3,7 @@ import type { LocalPrWindowTarget } from "../../src-shared/local-pr/local-pr-con
 import { repositoryDisplayLabels } from "../../src-shared/local-pr/repository-labels.js";
 import type {
   HomeLocalPrApi,
+  HomeLocalPrRowsInput,
   LocalPrOverviewItem,
 } from "../../src-shared/local-pr/local-pr-overview.js";
 import { getWithMateApi } from "../app/renderer-withmate-api.js";
@@ -11,7 +12,8 @@ import { BackNavigationButton } from "../ui/back-navigation-button.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { renderHomeMonitorWindowIcon } from "./home-icons.js";
-import { useHomeLocalPr } from "./use-home-local-pr.js";
+import { useHomeLocalPr, useHomeLocalPrRows } from "./use-home-local-pr.js";
+import { localPrReviewLabel } from "../local-pr/local-pr-review.js";
 
 const states = ["open", "merged", "closed"] as const;
 const stateLabels = {
@@ -26,10 +28,13 @@ export function HomeLocalPrPanel({
 }: {
   api?: HomeLocalPrApi | null;
 }) {
-  const { data, pending, error, retry } = useHomeLocalPr(api);
-  const [filter, setFilter] = useState("open");
+  const [filter, setFilter] = useState<HomeLocalPrRowsInput["state"]>("open");
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = data?.find((repo) => repo.repositoryId === selectedId);
+  const groups = useHomeLocalPr(api, selectedId === null);
+  const rows = useHomeLocalPrRows(api, selectedId, filter);
+  const { pending, error, retry } = selectedId ? rows : groups;
+  const { data } = groups;
+  const visibleData = selectedId ? rows.data : data;
   const labels = repositoryDisplayLabels(data ?? []);
 
   return (
@@ -63,7 +68,9 @@ export function HomeLocalPrPanel({
               className="home-local-pr-filter"
               aria-label="Pull Request Status"
               value={filter}
-              onChange={(event) => setFilter(event.target.value)}
+              onChange={(event) =>
+                setFilter(event.target.value as HomeLocalPrRowsInput["state"])
+              }
             >
               {states.map((state) => (
                 <option key={state} value={state}>
@@ -75,11 +82,13 @@ export function HomeLocalPrPanel({
           )}
         </div>
       )}
-      {pending && !data && <LoadingIndicator label="Loading Pull Requests" />}
+      {pending && !visibleData && (
+        <LoadingIndicator label="Loading Pull Requests" />
+      )}
       {error && (
         <LoadError
           message={
-            data
+            visibleData
               ? "Could not refresh local pull requests."
               : "Could not load local pull requests."
           }
@@ -110,13 +119,11 @@ export function HomeLocalPrPanel({
               </span>
             </button>
           ))}
-        {api && selected && (
+        {api && selectedId && rows.data && (
           <ul className="home-local-pr-items">
-            {selected.items
-              .filter((item) => filter === "all" || item.state === filter)
-              .map((item) => (
-                <HomeLocalPrRow key={item.id} api={api} item={item} />
-              ))}
+            {rows.data.map((item) => (
+              <HomeLocalPrRow key={item.id} api={api} item={item} />
+            ))}
           </ul>
         )}
       </div>
@@ -145,8 +152,10 @@ function HomeLocalPrRow({
         {item.title}
       </HomeLocalPrOpen>
       <span className="home-local-pr-meta" id={detailsId}>
-        {stateLabels[item.state]} · Submission{" "}
-        {item.latestVersion.toLocaleString("en-US")} ·{" "}
+        {item.review
+          ? localPrReviewLabel(item.review)
+          : stateLabels[item.state]}{" "}
+        · Submission {item.latestVersion.toLocaleString("en-US")} ·{" "}
         {item.targetBranch.replace(/^refs\/heads\//u, "")}
       </span>
     </li>

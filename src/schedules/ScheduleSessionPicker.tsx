@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
+import { ScheduleChevron } from "./ScheduleControls.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
 
 /** Session 選択ピッカーで表示する1候補の識別情報と表示メタデータ。 */
@@ -69,6 +70,7 @@ export function ScheduleSessionPicker({
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const composingRef = useRef(false);
   const listboxId = useId();
+  const valueId = useId();
 
   const normalizedQuery = query.trim().toLocaleLowerCase();
 
@@ -259,6 +261,7 @@ export function ScheduleSessionPicker({
         type="button"
         className={`schedule-session-picker-trigger${className ? ` ${className}` : ""}`}
         aria-label={ariaLabel}
+        aria-describedby={valueId}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-controls={open ? listboxId : undefined}
@@ -284,6 +287,7 @@ export function ScheduleSessionPicker({
             />
           ) : null}
           <span
+            id={valueId}
             className={`schedule-session-picker-label${selectedOption ? "" : " is-placeholder"}`}
           >
             {selectedOption ? selectedOption.label : emptyLabel}
@@ -294,18 +298,7 @@ export function ScheduleSessionPicker({
             </span>
           ) : null}
         </span>
-        <span className="schedule-session-picker-chevron" aria-hidden="true">
-          <svg viewBox="0 0 16 16" width="14" height="14">
-            <path
-              d="M4 6l4 4 4-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          </svg>
-        </span>
+        <ScheduleChevron />
       </button>
 
       {open && portalTarget

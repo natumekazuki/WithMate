@@ -1838,30 +1838,40 @@ describe("HomeLaunchDialog", () => {
 
   // @test-value v2
   // kind = "contract"
-  // claim = "Homeの新規SessionダイアログはCharacter候補・ランダム選択・workspace選択を同じ導線で表示する"
+  // claim = "Homeの新規Sessionダイアログは1行のCharacterトリガーとworkspace選択を同じ導線で表示する"
   // oracle = { type = "contract", ref = "docs/design/desktop-ui.md" }
-  // fault = "Character selectorまたはworkspace選択肢が欠落し、候補選択やSession Folderへの切り替えを利用者が識別できない"
-  // observable = "Character section、Mia候補、Random候補、BrowseとSession Folderのmarkup順序"
+  // fault = "Characterトリガーまたはworkspace選択肢が欠落し、候補選択やSession Folderへの切り替えを利用者が識別できない"
+  // observable = "Character section、選択中Characterのトリガー表示、BrowseとSession Folderのmarkup順序"
   // observation_boundary = "component-behavior"
   // scope = "HomeLaunchDialog Character and workspace selectors"
   // lifecycle = "permanent"
   // impact = "新規Session作成時のCharacter選択とworkspace選択を同じ画面で完了できる"
-  // distinction = "開始CTAだけでなく、候補の内容・順序とworkspace切り替え導線を静的描画から確認する"
+  // distinction = "開始CTAだけでなく、トリガー表示とworkspace切り替え導線を静的描画から確認する"
   // @end-test-value
-  /** 個別 Character と説明、先頭の Random を表示し、Workspace の Browse を Session Folder より先に置く。 */
+  /** 指名中の Character を1行トリガーに表示し、Workspace の Browse を Session Folder より先に置く。 */
   it("ダイアログに Character selector が含まれる", () => {
     const html = renderHomeLaunchDialog();
-
-    assert.ok(
-      html.includes("launch-section minimal home-launch-character-section"),
-    );
-    assert.ok(html.includes("Character"));
-    assert.ok(html.includes("Mia"));
-    assert.ok(!html.includes(">Default</span>"));
-    assert.ok(html.includes("Character description"));
-    assert.ok(html.includes("Random"));
-    assert.ok(html.indexOf("Random") < html.indexOf("Mia"));
-    assert.ok(html.indexOf("Browse") < html.indexOf("Session Folder"));
+    const dom = new JSDOM(html);
+    try {
+      const trigger = dom.window.document.getElementById(
+        "launch-character-trigger",
+      );
+      assert.ok(
+        html.includes("launch-section minimal home-launch-character-section"),
+      );
+      assert.ok(html.includes("Character"));
+      assert.ok(trigger);
+      assert.equal(trigger.getAttribute("aria-haspopup"), "listbox");
+      assert.equal(trigger.getAttribute("aria-expanded"), "false");
+      assert.equal(
+        trigger.querySelector(".home-launch-character-value-text")?.textContent,
+        "Mia",
+      );
+      assert.ok(!html.includes(">Default</span>"));
+      assert.ok(html.indexOf("Browse") < html.indexOf("Session Folder"));
+    } finally {
+      dom.window.close();
+    }
   });
 
   // @test-value v2
@@ -1953,28 +1963,30 @@ describe("HomeLaunchDialog", () => {
 
   // @test-value v2
   // kind = "invariant"
-  // claim = "Homeのrandom Character選択はRandom cardだけを選択状態として公開する"
+  // claim = "Homeのrandom Character選択はトリガーにRandomだけを表示し、指名Characterを出さない"
   // oracle = { type = "contract", ref = "Issue #731 Home/New session Character selection" }
-  // fault = "specific Characterにもselected状態を残し、random選択の対象またはaria-checkedを誤って伝える"
-  // observable = "Random/Mia各buttonのselected classとaria-checked markup"
+  // fault = "random選択時に指名Characterをトリガーへ表示し、開始時の選択状態を誤って伝える"
+  // observable = "Characterトリガーのダイスアイコン・表示名と指名Character名の不在"
   // observation_boundary = "component-behavior"
   // scope = "HomeLaunchDialog random character selection"
   // lifecycle = "permanent"
   // impact = "開始時に選択されるCharacterの意味を視覚表示と支援技術へ一貫して伝える"
-  // distinction = "選択IDの内部値ではなく、利用者が操作するcardの公開選択状態を確認する"
+  // distinction = "選択IDの内部値ではなく、利用者が操作するトリガーの公開表示を確認する"
   // @end-test-value
-  /** Random を選んだときは、個別カードへ選択表示を残さず Random だけを選択済みとして公開する。 */
+  /** Random を選んだときは、トリガーにダイスアイコンと Random だけを表示する。 */
   it("random選択時は一覧先頭のランダムcardだけを選択状態にする", () => {
-    const html = renderHomeLaunchDialog(characterOptions, true, true);
-
-    assert.match(
-      html,
-      /<button class="launch-character-option selected"[^>]*aria-checked="true"[^>]*>(?:(?!<\/button>).)*Random/s,
-    );
-    assert.doesNotMatch(
-      html,
-      /<button class="launch-character-option selected"[^>]*>(?:(?!<\/button>).)*Mia/s,
-    );
+    const dom = new JSDOM(renderHomeLaunchDialog(characterOptions, true, true));
+    try {
+      const trigger = dom.window.document.getElementById(
+        "launch-character-trigger",
+      );
+      assert.ok(trigger);
+      assert.ok(trigger.querySelector(".home-launch-character-dice"));
+      assert.equal(trigger.textContent?.trim(), "Random");
+      assert.equal(trigger.textContent?.includes("Mia"), false);
+    } finally {
+      dom.window.close();
+    }
   });
 
   /** 取得済みの Character がゼロ件なら、実際の起動対象の WithMate を表示する。 */

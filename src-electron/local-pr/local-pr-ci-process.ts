@@ -4,14 +4,9 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import {
   OwnedProviderProcessAcquisitionError,
-  spawnOwnedProviderProcess,
-  type OwnedProviderProcess,
+  spawnOwnedProcessTree,
   type ProviderProcessLaunchOptions,
 } from "../providers/owned-process.js";
-import {
-  createWindowsJobObject,
-  type WindowsJobObject,
-} from "../providers/windows-job-object.js";
 
 /** 停止要求はウィンドウに依存せず、起動前にも起動中にも届き得る。 */
 export type LocalPrCiStop = {
@@ -129,18 +124,9 @@ export async function runLocalPrCiProcess(
 ): Promise<ProcessResult> {
   const earlyStop = stop.reason();
   if (earlyStop) return shellResult(earlyStop, null, null, true);
-  let job: WindowsJobObject | undefined;
-  let owned: OwnedProviderProcess;
+  let owned: ReturnType<typeof spawnOwnedProcessTree>;
   try {
-    owned = spawnOwnedProviderProcess(
-      launchOptions,
-      process.platform === "win32"
-        ? {
-            /** Windows のプロセス所有に使うジョブを作り、終了確認にも同じハンドルを使う。 */
-            createJobObject: () => (job = createWindowsJobObject()),
-          }
-        : {},
-    );
+    owned = spawnOwnedProcessTree(launchOptions);
   } catch (error) {
     // 部分的にしか取得できなかった場合は、コマンドを起動せず、ネイティブ側の所有者も失ったままにしない。
     if (error instanceof OwnedProviderProcessAcquisitionError) {
@@ -194,8 +180,7 @@ export async function runLocalPrCiProcess(
       stopping,
       launch.then(() => (ready ? closed : undefined)),
     ]);
-    /** OS に応じ、同じ Job Object または POSIX プロセスグループに実行中のプロセスが残っているか調べる。 */
-    const alive = () => job?.hasProcesses() ?? posixGroupExists(child.pid);
+    const alive = owned.hasProcesses;
     if (alive()) owned.terminate();
     const deadline = Date.now() + 5000;
     while (alive() && Date.now() < deadline) await delay(25);
@@ -264,16 +249,4 @@ function shellResult(
   stopped: boolean,
 ): ProcessResult {
   return { state, exitCode, error, stopped };
-}
-
-/** 共通の POSIX 起動処理は、シェルに専用のプロセスグループを割り当てる。 */
-function posixGroupExists(pid: number | undefined): boolean {
-  if (pid === undefined) return false;
-  try {
-    process.kill(-pid, 0);
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
-    throw error;
-  }
 }

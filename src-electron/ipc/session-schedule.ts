@@ -14,6 +14,10 @@ import {
   SESSION_SCHEDULE_ACK_RUN_NAVIGATION_CHANNEL,
   SESSION_SCHEDULE_CHANGED_EVENT,
   SESSION_SCHEDULE_EXECUTE_CHANNEL,
+  SESSION_SCHEDULE_COMMAND_CHANNEL,
+  sessionScheduleWindowCommandSchema,
+  type ParsedSessionScheduleWindowCommand,
+  type SessionCommandWindowPage,
   SESSION_SCHEDULE_LIST_TARGETS_CHANNEL,
   SESSION_SCHEDULE_NAVIGATE_HOME_EVENT,
   SESSION_SCHEDULE_NAVIGATE_RUN_CONVERSATION_EVENT,
@@ -34,6 +38,11 @@ import {
   SESSION_SCHEDULE_REJECTED_CODE,
   isSessionScheduleRejection,
 } from "../session/session-schedule-errors.js";
+import { isSessionCommandRejection } from "../session/session-command-errors.js";
+import {
+  StorageWorkerGenerationError,
+  StorageWorkerRemoteError,
+} from "../storage/storage-worker-client.js";
 import type {
   IpcHandleRegistrar,
   MainIpcEventWindowDeps,
@@ -43,6 +52,10 @@ const GUI_USER_ACTOR: SessionScheduleActor = { kind: "user" };
 
 /** 予約 GUI IPC が接続する Main 側のサービス・ウィンドウ依存。 */
 export type MainIpcSessionScheduleDeps = MainIpcEventWindowDeps & {
+  /** 正規の Home からの実行管理。 */
+  command?(
+    request: ParsedSessionScheduleWindowCommand,
+  ): Promise<SessionCommandWindowPage | void>;
   /** 現在の Home ウィンドウを取得する。 */
   homeWindow(): BrowserWindow | null;
   /** 指定 Main 個体を所有する Session ウィンドウだけを解決する。 */
@@ -224,6 +237,44 @@ export function registerSessionScheduleHandlers(
     requireHome(event);
     return result;
   });
+
+  ipc.handle(
+    SESSION_SCHEDULE_COMMAND_CHANNEL,
+    async (event, rawRequest: unknown) => {
+      requireHome(event);
+      const parsed = sessionScheduleWindowCommandSchema.safeParse(rawRequest);
+      if (!parsed.success || !deps.command)
+        return {
+          ok: false,
+          effect: "none",
+          message: parsed.success
+            ? "Command management is unavailable."
+            : parsed.error.message,
+        };
+      try {
+        const data = await deps.command(parsed.data);
+        requireHome(event);
+        return { ok: true, data };
+      } catch (error) {
+        return {
+          ok: false,
+          effect:
+            parsed.data.operation === "list" ||
+            parsed.data.operation === "reveal" ||
+            isSessionCommandRejection(error) ||
+            error instanceof StorageWorkerGenerationError ||
+            (error instanceof StorageWorkerRemoteError &&
+              error.outcome === "not-executed")
+              ? "none"
+              : "unknown",
+          message:
+            error instanceof Error
+              ? error.message
+              : "The command operation result could not be confirmed.",
+        };
+      }
+    },
+  );
 
   ipc.handle(
     SESSION_SCHEDULE_RESOLVE_TARGETS_CHANNEL,

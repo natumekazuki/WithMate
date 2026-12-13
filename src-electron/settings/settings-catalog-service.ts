@@ -55,6 +55,8 @@ export type SettingsCatalogServiceDeps = {
   runProviderRuntimeOperationExclusive: RunProviderRuntimeOperationExclusive;
   /** 現在進行中の Session 実行があるか調べ、データベースをリセットできるかの判定に使う。 */
   hasInFlightSessionRuns(): boolean;
+  /** Session を消す前に専用 FIFO に残る実行を確認する。 */
+  hasInFlightCommands?(): Promise<boolean>;
   /** 認証情報を変更するプロバイダーの特定 Session が実行中か確認する。 */
   isSessionRunInFlight(sessionId: string): boolean;
   /** 保存されている Main Session がリセットを阻害する実行状態か判定する。 */
@@ -574,6 +576,13 @@ export class SettingsCatalogService {
     if (resetTargets.length === 0) {
       throw new Error("Select at least one reset target.");
     }
+    if (
+      resetTargets.includes("sessions") &&
+      (await this.deps.hasInFlightCommands?.())
+    )
+      throw new Error(
+        "Sessions cannot be reset while commands are queued or running. Complete or cancel them first.",
+      );
     // リセットを検証した後、最初のリセット変更の直前にだけ、
     // 遅延ロールバックを無効化する。アプリ設定だけの ABA もこれで扱う。
     this.rollbackEpoch += 1;

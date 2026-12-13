@@ -11,6 +11,7 @@ import {
   HOME_LOCAL_PR_LIST,
   HOME_LOCAL_PR_OPEN,
   HOME_LOCAL_PR_CHANGED,
+  HOME_LOCAL_PR_ROWS,
 } from "../../src-shared/local-pr/local-pr-overview.js";
 import { subscribe, type IpcRendererLike } from "./ipc.js";
 
@@ -22,6 +23,10 @@ export function createWindowApi(
     /** 保存済み PR のリポジトリ別一覧を Home のメインフレームから取得する。 */
     listHomeLocalPrs() {
       return ipcRenderer.invoke(HOME_LOCAL_PR_LIST);
+    },
+    /** Home のリポジトリ選択先を読み取る。 */
+    listHomeLocalPrRows(input) {
+      return ipcRenderer.invoke(HOME_LOCAL_PR_ROWS, input);
     },
     /** Home から共通の PR 一覧または選択した PR を開く。 */
     openHomeLocalPr(target) {

@@ -6,6 +6,7 @@ import {
   type LocalPrInput,
   type LocalPrOperation,
   type LocalPrResult,
+  type LocalPrWindowChange,
   type LocalPrWindowTarget,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import {
@@ -34,6 +35,7 @@ import { assertNotHtmlPreviewSender } from "../files/html-preview-isolation.js";
 import type { SessionFileExplorerService } from "../files/session-file-explorer-service.js";
 import type { IpcHandleRegistrar } from "../ipc/contracts.js";
 import { failure, type LocalPrApplication } from "./local-pr-application.js";
+import { sameLocalPrApproval } from "./local-pr-review.js";
 import {
   authorizeLocalPrImage,
   importLocalPrPickedImage,
@@ -284,8 +286,8 @@ export class LocalPrWindowService {
   }
 
   /** 開いている PR ウィンドウへ再取得が必要になったことを通知する。 */
-  notify(prId?: string): void {
-    this.broadcast(LOCAL_PR_CHANGED, prId);
+  notify(change: LocalPrWindowChange): void {
+    this.broadcast(LOCAL_PR_CHANGED, change);
   }
 
   /** CI の許可や実行状態の変化を、開いているビューに反映する。 */
@@ -294,7 +296,7 @@ export class LocalPrWindowService {
   }
 
   /** 通知中に renderer が閉じた窓は、次回の取得時に正本へ追いつく。 */
-  private broadcast(channel: string, prId?: string): void {
+  private broadcast(channel: string, change?: LocalPrWindowChange): void {
     for (const { window } of this.entries.values()) {
       if (
         window.isDestroyed() ||
@@ -303,7 +305,7 @@ export class LocalPrWindowService {
       )
         continue;
       try {
-        window.webContents.send(channel, prId);
+        window.webContents.send(channel, change);
       } catch {
         /* 通知中に renderer が閉じても、正本から再読み込みできる。 */
       }
@@ -353,7 +355,7 @@ export class LocalPrWindowService {
       return failure("PR_INVALID_REQUEST", "Select a comment location.");
     const pr = await this.executeGui(
       "pr_get",
-      { prId: input.data.prId },
+      { prId: input.data.prId, reviewMode: "history" },
       assertCurrent,
     );
     if (!pr.ok) return pr;
@@ -514,20 +516,14 @@ export class LocalPrWindowService {
     try {
       const read = await this.executeGui(
         "pr_get",
-        { prId: input.prId },
+        { prId: input.prId, reviewMode: "display" },
         assertCurrent,
       );
       if (!read.ok) return read;
       const pr: LocalPrData<"pr_get"> = read.data;
-      const version = pr.versions.find(
-        (item) => item.version === input.version,
-      );
       if (
         pr.state !== "open" ||
-        pr.latestVersion !== input.version ||
-        pr.currentTargetCommit !== input.targetCommit ||
-        version?.targetCommit !== input.targetCommit ||
-        version.headCommit !== input.headCommit
+        !sameLocalPrApproval(pr.review?.approvalTarget, input)
       ) {
         return failure(
           "PR_APPROVAL_STALE",
@@ -541,6 +537,9 @@ export class LocalPrWindowService {
         repositoryPath: pr.repositoryPath,
         sourceBranch: pr.sourceBranch,
         targetBranch: pr.targetBranch,
+        headCommit: input.headCommit,
+        targetCommit: input.targetCommit,
+        targetAdvanced: pr.review?.state === "target-advanced",
       });
       if (!confirmed)
         return failure("PR_APPROVAL_CANCELED", "Approval was canceled.");

@@ -189,11 +189,20 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
   /** ダイアログを開く起点ボタンを取り、キャンセル後のフォーカス復帰にも使う。 */
   const newSession = () =>
     container.querySelector<HTMLButtonElement>('[aria-label="New session"]')!;
-  /** 新規ダイアログ内で fixture の Mia を選ぶボタンを取得する。 */
-  const mia = () =>
-    dialog().querySelector<HTMLButtonElement>(
-      '[role="radiogroup"][aria-label="Character"] button:last-child',
-    )!;
+  /** Character 選択のトリガーボタンを取得する。 */
+  const characterTrigger = () =>
+    dialog().querySelector<HTMLButtonElement>("#launch-character-trigger")!;
+  /** ポップオーバーを開いて fixture の Mia を選択する。 */
+  const selectMia = async () => {
+    await act(async () => characterTrigger().click());
+    const option = Array.from(
+      dom.window.document.querySelectorAll<HTMLButtonElement>(
+        '.home-launch-character-popover [role="option"]',
+      ),
+    ).find((entry) => entry.textContent?.includes("Mia"));
+    assert.ok(option, "Mia option");
+    await act(async () => option.click());
+  };
   /** ダイアログを開き、タイトルと Session Folder、Mia を選んで入力へフォーカスを置く。 */
   const openDraft = async (title: string) => {
     newSession().focus();
@@ -211,8 +220,8 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
       )!.set!.call(input, title);
       input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
       button(dialog(), "Session Folder").click();
-      mia().click();
     });
+    await selectMia();
     input.focus();
     return input;
   };
@@ -287,7 +296,12 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
         assert.equal(title.value, `New ${label}`, label);
         assert.equal(dialog().textContent, beforeText, label);
         assert.ok(dom.window.document.activeElement === title, label);
-        assert.equal(mia().getAttribute("aria-checked"), "true", label);
+        assert.equal(
+          characterTrigger().querySelector(".home-launch-character-value-text")
+            ?.textContent,
+          "Mia",
+          label,
+        );
         assert.equal(
           button(dialog(), "Session Folder").getAttribute("aria-pressed"),
           "true",

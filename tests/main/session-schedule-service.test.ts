@@ -1418,6 +1418,7 @@ test("一覧の絞り込みと次回順がページをまたいで効き、変�
     }),
   );
   assert.equal(updated.revision, 2);
+  assert.ok("userMessage" in updated.input);
   assert.equal(updated.input.userMessage, "Third updated");
   const conflict = await rejection(
     f.schedules.execute(user, "update", {
@@ -2218,6 +2219,7 @@ test("旧受付・旧入力の拒否は入力を直した現行Cronを止めず�
   assert.equal(afterEdited.state, "active");
   assert.equal(afterEdited.pauseReason, null);
   assert.equal(afterEdited.nextAt, "2030-08-01T11:00:00.000Z");
+  assert.ok("userMessage" in afterEdited.input);
   assert.equal(afterEdited.input.executionOptions, undefined);
   assert.equal(afterEdited.latestRun?.receiptState, "failed");
   assert.equal(afterEdited.latestRun?.turnId, null);

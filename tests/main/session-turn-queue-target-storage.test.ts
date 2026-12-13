@@ -282,6 +282,10 @@ test("managed Subagent creation and first input share a receipt and preserve the
     assert.equal(await store.getAuxiliarySession("failed"), null);
 
     const queueStore = f.bundle.stores.queue;
+    assert.deepEqual(
+      await queueStore.listLocalPrReviewRecipients(childTarget),
+      [],
+    );
     const completion = {
       prId: randomUUID(),
       version: 1,
@@ -1466,6 +1470,149 @@ async function fixture() {
     },
   };
 }
+
+/** 保存された親の世代だけが通知に参加し、通知を会話の通常入力に書き換えられない。 */
+test("Local PR review notices require exact saved recipients and an uneditable normal Turn", async () => {
+  const f = await fixture();
+  try {
+    const { session, queue } = f.bundle.stores;
+    const parent = await session.insertSession({
+      ...f.session,
+      id: "review-coordinator",
+      incarnationId: "original-parent",
+      sessionRole: "overall-coordinator",
+      rootSessionId: "review-coordinator",
+    });
+    const child = await session.insertSession({
+      ...f.session,
+      id: "review-executor",
+      incarnationId: "original-child",
+      sessionRole: "executor",
+      rootSessionId: parent.id,
+      parentSessionId: parent.id,
+      createdBySessionId: parent.id,
+    });
+    const responsible = {
+      kind: "main",
+      sessionId: child.id,
+      incarnationId: getSessionIncarnationId(child),
+    } as const;
+    const supervisor = {
+      kind: "main",
+      sessionId: parent.id,
+      incarnationId: getSessionIncarnationId(parent),
+    } as const;
+    const lifecycle = new DatabaseSync(f.options.dbPath);
+    try {
+      lifecycle
+        .prepare(
+          `
+        INSERT INTO session_lifecycle_operations_v6(operation_id,kind,input_json,targets_json,phase,created_at,updated_at)
+        VALUES(?,'create','{}',?,'complete',?,?)
+      `,
+        )
+        .run(
+          randomUUID(),
+          JSON.stringify([
+            {
+              id: child.id,
+              incarnationId: responsible.incarnationId,
+              parentSessionId: parent.id,
+              parentIncarnationId: supervisor.incarnationId,
+            },
+          ]),
+          "2026-12-12T00:00:00.000Z",
+          "2026-12-12T00:00:00.000Z",
+        );
+    } finally {
+      lifecycle.close();
+    }
+    assert.deepEqual(await queue.listLocalPrReviewRecipients(responsible), [
+      responsible,
+      supervisor,
+    ]);
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients({
+        ...responsible,
+        incarnationId: "replaced",
+      }),
+      [],
+    );
+    const notice = {
+      id: randomUUID(),
+      prId: randomUUID(),
+      title: "Review",
+      version: 1,
+      targetBranch: "refs/heads/main",
+      targetCommit: null,
+      changes: ["approved" as const],
+    };
+    const captured = {
+      provider: parent.provider,
+      workspacePath: parent.workspacePath,
+      executionOptions: captureSessionExecutionOptions(parent),
+      targetSnapshot: captureSessionTurnQueueDisplay(parent),
+    };
+    await assert.rejects(
+      queue.enqueueLocalPrReview(
+        responsible,
+        {
+          ...supervisor,
+          incarnationId: "recreated-parent",
+        },
+        notice,
+        captured,
+      ),
+      /saved Local PR recipient/,
+    );
+    const accepted = await queue.enqueueLocalPrReview(
+      responsible,
+      supervisor,
+      notice,
+      captured,
+    );
+    const duplicate = await queue.enqueueLocalPrReview(
+      responsible,
+      supervisor,
+      notice,
+      captured,
+    );
+    assert.equal(duplicate.id, accepted.id);
+    assert.equal(accepted.inputTurnId, null);
+    assert.equal(accepted.captured.origin?.kind, "local-pr-review");
+    assert.equal(
+      accepted.captured.request.userMessage,
+      "WithMate Local PR · Review · v1\nApproved",
+    );
+    assert.deepEqual(accepted.captured.origin?.localPrReview, notice);
+    await assert.rejects(
+      queue.enqueue(supervisor, accepted.captured),
+      /internal delivery path/,
+    );
+    await assert.rejects(
+      queue.updateQueued(supervisor, accepted.id, {
+        userMessage: "new wording",
+        attachments: [],
+      }),
+      /cannot be edited/,
+    );
+    await assert.rejects(
+      queue.claimForInput(supervisor, accepted.id, "active-turn"),
+      /must start a new Turn/,
+    );
+    const output = executionWindowResultSchemas.read_turn_input_display.parse(
+      await f.bundle.stores.execution.execute({
+        operation: "read_turn_input_display",
+        target: supervisor,
+        request: { target: supervisor, receiptId: accepted.id },
+      }),
+    );
+    assert.equal(output.origin?.kind, "local-pr-review");
+    assert.deepEqual(output.origin?.localPrReview, notice);
+  } finally {
+    await f.dispose();
+  }
+});
 
 // @test-value v2
 // kind = "contract"

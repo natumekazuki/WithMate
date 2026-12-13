@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { SessionTurnContext } from "../../src-shared/session/session-turn-context.js";
 import {
+  localPrNotificationName,
   projectSessionInputSender,
   type SessionTurnQueueCapturedInput,
   type SessionTurnQueueReceipt,
@@ -48,7 +49,8 @@ export function projectQueuedTurnContext(
     availability:
       retrySource ||
       origin?.subagentResults ||
-      origin?.kind === "local-pr-ci" ||
+      localPrNotificationName(origin?.kind) ||
+      origin?.kind === "command" ||
       origin?.kind === "schedule"
         ? "new-turn-required"
         : sourcePending
