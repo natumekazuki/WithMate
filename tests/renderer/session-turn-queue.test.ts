@@ -1578,8 +1578,12 @@ test("known rejection preserves draft and retry settles only when the prior rece
         : acceptance.submit(api, owner.id, captured, registry),
       error,
     );
-    assert.equal(lookupCount, previousLookups + (retry ? 1 : 0));
-    assert.equal(sendCount, retry ? 2 : 1);
+    const recheckedRejection = outcome === "retry-rejection";
+    assert.equal(
+      lookupCount,
+      previousLookups + (retry ? (recheckedRejection ? 2 : 1) : 0),
+    );
+    assert.equal(sendCount, recheckedRejection ? 2 : 1);
     assert.equal(registry.get(owner).draft, "A");
     assert.equal(
       acceptance.hasUncertain(owner.id),

@@ -111,12 +111,11 @@ export function useMainSessionRuntime({
   );
   const observeTurnReceipts = useCallback(
     (receipts: readonly SessionTurnQueueReceipt[]) => {
-      let recovered = false;
-      for (const receipt of receipts) {
-        if (acceptanceRef.current.observeReceipt(receipt, composerRegistry))
-          recovered = true;
-      }
-      if (recovered) submitStateChanged();
+      const recovered = receipts.filter((receipt) =>
+        acceptanceRef.current.observeReceipt(receipt, composerRegistry),
+      );
+      if (recovered.length) submitStateChanged();
+      return recovered;
     },
     [composerRegistry, submitStateChanged],
   );
@@ -425,6 +424,7 @@ export function useMainSessionRuntime({
         throw new Error(
           "No receipt is available yet. Retry Original Turn uses the same request identity and captured input.",
         );
+      return receipt;
     } finally {
       lease.release();
       submitStateChanged();
@@ -496,9 +496,20 @@ export function useMainSessionRuntime({
       sessionId
         ? acceptanceRef.current.hasUncertain(sessionId, incarnationId)
         : false,
-    /** 指定セッション世代に記録された再送の復旧失敗を取得する。 */
-    resendRecoveryError: (sessionId: string, incarnationId: string) =>
-      acceptanceRef.current.resendRecoveryError(sessionId, incarnationId),
+    /** 照会操作は表示中の世代にある元の要求を対象にする。 */
+    uncertainRequestId: (sessionId: string, incarnationId: string) =>
+      acceptanceRef.current.uncertainRequestId(sessionId, incarnationId),
+    /** 指定世代の直接再送、または指定した編集再送の確定拒否を取得する。 */
+    resendRecoveryError: (
+      sessionId: string,
+      incarnationId: string,
+      editRequestId?: string,
+    ) =>
+      acceptanceRef.current.resendRecoveryError(
+        sessionId,
+        incarnationId,
+        editRequestId,
+      ),
     /** 既定では選択中セッションについて、最初の要求を再送せず受付だけを照会する。 */
     checkTurnReceipt: (
       sessionId: string | null = selectedId,

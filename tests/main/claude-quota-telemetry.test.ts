@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { it } from "node:test";
-import { projectClaudeQuotaTelemetry } from "../../src-electron/providers/claude/claude-quota-telemetry.js";
+import { projectClaudeQuotaObservation } from "../../src-electron/providers/claude/claude-quota-telemetry.js";
+import { sessionOperatingPolicySuccessSchemas } from "../../src-shared/session/session-operating-policy.js";
 
 // @test-value v2
 // kind = "contract"
 // claim = "Claudeの既知利用窓とモデル窓を0..100の使用率として投影し、null resetを捏造しない"
 // oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
 // fault = "窓を落とす、使用率を逆転する、または不明resetを補完する"
-// observable = "projectClaudeQuotaTelemetryのrateLimitsとstatus"
+// observable = "projectClaudeQuotaObservationのtelemetry.rateLimitsとstatus"
 // observation_boundary = "component-behavior"
 // scope = "Claude control usage projection"
 // lifecycle = "permanent"
@@ -22,7 +23,7 @@ it("projects Claude plan and model windows without invented reset dates", () => 
     "seven_day_opus",
     "seven_day_sonnet",
   ];
-  const telemetry = projectClaudeQuotaTelemetry({
+  const telemetry = projectClaudeQuotaObservation({
     rate_limits_available: true,
     rate_limits: {
       ...Object.fromEntries(
@@ -40,7 +41,7 @@ it("projects Claude plan and model windows without invented reset dates", () => 
       ],
       extra_usage: { utilization: 50, used_credits: 12, monthly_limit: 20 },
     },
-  });
+  })?.telemetry;
   assert.equal(telemetry?.status, "ready");
   assert.deepEqual(telemetry?.snapshots, []);
   assert.deepEqual(
@@ -83,7 +84,7 @@ it("projects Claude plan and model windows without invented reset dates", () => 
 /** 利用枠が非対応なら null を返し、利用可能とされた枠で欠損・範囲外・形式不正の値があれば拒否する。 */
 it("distinguishes unsupported Claude accounts from malformed available limits", () => {
   assert.equal(
-    projectClaudeQuotaTelemetry({
+    projectClaudeQuotaObservation({
       rate_limits_available: false,
       rate_limits: null,
     }),
@@ -100,7 +101,49 @@ it("distinguishes unsupported Claude accounts from malformed available limits", 
     { model_scoped: {} },
   ]) {
     assert.throws(() =>
-      projectClaudeQuotaTelemetry({ rate_limits_available: true, rate_limits }),
+      projectClaudeQuotaObservation({
+        rate_limits_available: true,
+        rate_limits,
+      }),
     );
   }
+});
+
+/** Claude の subscription_type を履歴観測へ抽出し、不明な型でも実測 quota を落とさず null にする。 */
+it("preserves Claude subscription_type in history observation without dropping quota on unknown plan types", () => {
+  const withPlan = projectClaudeQuotaObservation({
+    subscription_type: "max",
+    rate_limits_available: true,
+    rate_limits: {
+      five_hour: { utilization: 22, resets_at: "2026-12-09T15:00:00Z" },
+      seven_day: { utilization: 61, resets_at: null },
+    },
+  });
+  assert.ok(withPlan);
+  assert.doesNotThrow(() =>
+    sessionOperatingPolicySuccessSchemas.get_provider_quota.parse({
+      ok: true,
+      providers: [{ provider: "claude", telemetry: withPlan.telemetry }],
+    }),
+  );
+  assert.deepEqual(
+    withPlan.observation?.entries.map((entry) => ({
+      quotaKey: entry.quotaKey,
+      planType: entry.planType,
+    })),
+    [
+      { quotaKey: "five_hour", planType: "max" },
+      { quotaKey: "seven_day", planType: "max" },
+    ],
+  );
+
+  const unknownPlan = projectClaudeQuotaObservation({
+    subscription_type: { tier: "unknown" },
+    rate_limits_available: true,
+    rate_limits: {
+      five_hour: { utilization: 5, resets_at: null },
+    },
+  });
+  assert.equal(unknownPlan?.telemetry?.rateLimits?.[0]?.usedPercentage, 5);
+  assert.equal(unknownPlan?.observation?.entries[0]?.planType, null);
 });

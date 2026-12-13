@@ -871,7 +871,9 @@ function TurnInputDetailsContent({
                       .name ?? "Unknown Session")
                   : execution.retrySource.origin.kind === "local-pr-ci"
                     ? "WithMate CI"
-                    : "You"}
+                    : execution.retrySource.origin.kind === "schedule"
+                      ? "WithMate Schedule"
+                      : "You"}
               </InputDetailRow>
             ) : null}
             {origin?.operation === "send" && origin.kind === "session" ? (

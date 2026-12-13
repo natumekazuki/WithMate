@@ -7,6 +7,7 @@ import { normalizeAllowedAdditionalDirectories } from "../files/additional-direc
 import { buildCharacterRuntimePromptSection } from "../../src-shared/character/character-runtime-snapshot.js";
 import { LOCAL_USER_ID } from "../../src-shared/character/character-participant.js";
 import { projectSessionInputSender } from "../../src-shared/session/session-turn-queue.js";
+import type { SessionScheduleActor } from "../../src-shared/session/session-schedule.js";
 import { LOCAL_PR_AGENT_WORKFLOW } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import { WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION } from "../../src-shared/text/assistant-file-references.js";
 
@@ -102,8 +103,40 @@ export function composeProviderInput(
             ? "Session"
             : origin?.kind === "local-pr-ci"
               ? "WithMate CI"
-              : "unknown"),
+              : origin?.kind === "schedule"
+                ? "WithMate Schedule"
+                : "unknown"),
     ];
+    /** 予約登録主体を、GUI ユーザーと Session 個体の区別が残る表記へ整形する。 */
+    const formatScheduleRegistrar = (registrar: SessionScheduleActor) =>
+      registrar.kind === "user"
+        ? "GUI user (" + LOCAL_USER_ID + ")"
+        : "Session " +
+          value(registrar.sessionId) +
+          " / Incarnation " +
+          value(registrar.incarnationId) +
+          " / Kind " +
+          value(registrar.kind) +
+          (registrar.kind === "auxiliary"
+            ? " / Owner Main Session " +
+              value(registrar.mainSessionId) +
+              " / Owner Main Incarnation " +
+              value(registrar.mainIncarnationId)
+            : "") +
+          " / Turn " +
+          value(registrar.turnId);
+    if (origin?.kind === "schedule" && origin.schedule) {
+      lines.push(
+        "Schedule: " + value(origin.schedule.id),
+        "Occurrence (UTC): " + value(origin.schedule.occurrenceAt),
+        "Attempt: " + origin.schedule.attempt,
+        "Registered by: " + formatScheduleRegistrar(origin.schedule.registrar),
+      );
+      if (origin.schedule.previousReceiptId)
+        lines.push(
+          "Retry of receipt: " + value(origin.schedule.previousReceiptId),
+        );
+    }
     if (origin?.kind === "session") {
       if (sender.character)
         lines.push(
@@ -135,7 +168,9 @@ export function composeProviderInput(
             ? "Session"
             : source.origin.kind === "local-pr-ci"
               ? "WithMate CI"
-              : "GUI user (" + LOCAL_USER_ID + ")"),
+              : source.origin.kind === "schedule"
+                ? "WithMate Schedule"
+                : "GUI user (" + LOCAL_USER_ID + ")"),
       );
       if (source.origin.kind === "session") {
         if (sourceSender.character)
@@ -150,6 +185,15 @@ export function composeProviderInput(
           "Original incarnation: " + value(source.origin.actorIncarnationId),
           "Original source Turn: " + value(source.origin.actorTurnId),
         );
+      } else if (source.origin.kind === "schedule" && source.origin.schedule) {
+        lines.push(
+          "Original schedule: " + value(source.origin.schedule.id),
+          "Original occurrence (UTC): " +
+            value(source.origin.schedule.occurrenceAt),
+          "Original attempt: " + source.origin.schedule.attempt,
+          "Original registered by: " +
+            formatScheduleRegistrar(source.origin.schedule.registrar),
+        );
       }
       lines.push(
         "Original receipt: " + value(source.receiptId),
@@ -157,7 +201,11 @@ export function composeProviderInput(
         "Original input changed before dispatch: " +
           value(source.changedSinceAcceptance),
       );
-      if (provenance.originalChanged === true)
+      if (
+        provenance.originalChanged === true ||
+        source.userEdited ||
+        source.changedSinceAcceptance
+      )
         lines.push(
           "Starting input edited by: GUI user (" + LOCAL_USER_ID + ")",
         );
@@ -179,15 +227,22 @@ export function composeProviderInput(
     sections.push("# Reply To\n\n" + fields({ ...identity, ...reference }));
   }
   const heading =
-    provenance?.retrySource && provenance.originalChanged === false
+    provenance?.retrySource &&
+    !provenance.retrySource.userEdited &&
+    !provenance.retrySource.changedSinceAcceptance &&
+    provenance.originalChanged === false
       ? provenance.retrySource.origin.kind === "session"
         ? "Retried Session Input"
-        : "Retried User Input"
+        : provenance.retrySource.origin.kind === "schedule"
+          ? "Retried Scheduled Input"
+          : "Retried User Input"
       : provenance?.origin?.kind === "session"
         ? "Session Input"
-        : provenance && !provenance.origin
-          ? "Queued Input"
-          : "User Input";
+        : provenance?.origin?.kind === "schedule"
+          ? "Scheduled Input"
+          : provenance && !provenance.origin
+            ? "Queued Input"
+            : "User Input";
   sections.push(
     "# " +
       heading +

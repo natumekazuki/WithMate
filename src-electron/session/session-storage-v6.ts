@@ -31,6 +31,7 @@ import {
 import { withMessageRunFailure } from "../../src-shared/session/message-run-failure.js";
 import type { ConversationPageRequest } from "../../src-shared/session/conversation-page.js";
 import { claimCollectedQueueInput } from "./session-turn-queue-storage-v6.js";
+import { recordSessionScheduleSettlement } from "./session-schedule-schema-v9.js";
 import type {
   SessionHistoryReadInput,
   SessionHistoryResult,
@@ -1621,14 +1622,15 @@ export class SessionStorageV6 {
         ...commit,
         assistantMessageSeq: seq,
       });
-      const queueUpdate = this.db
+      const settledReceipt = this.db
         .prepare(
           `UPDATE session_turn_queue_v6
         SET state = ?, reason = ?, updated_at = ?
         WHERE session_id = ? AND auxiliary_session_id IS NULL AND input_turn_id IS NULL AND incarnation_id = ? AND turn_id = ? AND state = 'running'
-          AND user_message_seq = (SELECT user_message_seq FROM session_turns_v6 WHERE id = ? AND session_id = ?)`,
+          AND user_message_seq = (SELECT user_message_seq FROM session_turns_v6 WHERE id = ? AND session_id = ?)
+        RETURNING id, json_extract(accepted_json, '$.origin.kind') AS origin_kind`,
         )
-        .run(
+        .get(
           commit.phase,
           commit.errorMessage || null,
           commit.completedAt,
@@ -1637,9 +1639,21 @@ export class SessionStorageV6 {
           String(commit.turnId),
           commit.turnId,
           input.sessionId,
+        ) as { id: string; origin_kind: string | null } | undefined;
+      if (settledReceipt?.origin_kind === "schedule") {
+        recordSessionScheduleSettlement(
+          this.db,
+          {
+            id: settledReceipt.id,
+            state: commit.phase,
+            turnId: String(commit.turnId),
+            reason: commit.errorMessage || null,
+          },
+          commit.completedAt,
         );
+      }
       if (
-        Number(queueUpdate.changes) === 0 &&
+        !settledReceipt &&
         this.db
           .prepare(
             `SELECT 1 FROM session_turn_queue_v6

@@ -9,10 +9,42 @@ import {
   loadSessionWindowApp,
 } from "../support/session-window-fixture.js";
 
+/** 履歴行の仮想リストも描画できるよう、実 Session Window に表示領域を与える。 */
+async function createFailureView(
+  api: ReturnType<typeof loadBenchmarkWindowApi>,
+) {
+  const { dom, closeDom } = createSessionWindowDom("https");
+  dom.window.HTMLElement.prototype.scrollIntoView = function () {};
+  dom.window.HTMLElement.prototype.scrollTo = function () {};
+  Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", {
+    configurable: true,
+    /** DOM にレイアウトがない場合も、履歴行を仮想リストの表示範囲に含める。 */
+    get(this: HTMLElement) {
+      return this.classList.contains("session-message-list") ? 720 : 0;
+    },
+  });
+  Object.defineProperty(dom.window, "withmate", { value: api });
+  const { createRoot } = await import("react-dom/client");
+  const App = await loadSessionWindowApp();
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  return {
+    dom,
+    container,
+    /** 対象の IPC を設定し終えてから画面を描画する。 */
+    mount: () => act(async () => root.render(<App />)),
+    /** 画面の購読を解除してからテスト用 DOM を閉じる。 */
+    async close() {
+      await act(async () => root.unmount());
+      closeDom();
+    },
+  };
+}
+
 // @test-value v2
 // kind = "contract"
-// claim = "Main/Auxの最新と過去の確定失敗はそれぞれの応答からだけ再送し、Dockで前回本文を誤再送・草稿へ転記しない。各操作は指定された元受付を送り、現在の草稿を消費しない。最新実行記録の取得失敗は再送せず再取得できる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: terminal state 後の再送導線; docs/design/session-run-lifecycle.md#failed-turn-retry" }
+// claim = "Main/Auxの最新と過去の確定失敗はそれぞれの入力からだけ再送し、Dockで前回本文を誤再送・草稿へ転記しない。各操作は指定された元受付を送り、現在の草稿を消費しない。最新実行記録の取得失敗は再送せず再取得できる"
+// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; src/chat/conversation/failed-turn-retry.tsx" }
 // fault = "最新だけをDockへ移す、Dockから旧本文を操作できるままにする、別の失敗を再送する、草稿を消す、または最新記録の取得エラーと再取得を隠す"
 // observable = "実SessionWindowAppの失敗カードごとのResend、Dockの再取得エラーとRetry（再送なし）、Dockの旧Resend/Edit・告知の不在、受付に渡すMain/Aux・元Turn・元receipt、入力欄の値"
 // observation_boundary = "consumer"
@@ -26,21 +58,31 @@ test(
   "latest and older failures use only the exact response Resend in Main and Auxiliary",
   { timeout: 15_000 },
   async () => {
-    const { dom, closeDom } = createSessionWindowDom("https");
-    dom.window.HTMLElement.prototype.scrollIntoView = function () {};
-    dom.window.HTMLElement.prototype.scrollTo = function () {};
-    Object.defineProperty(dom.window.HTMLElement.prototype, "clientHeight", {
-      configurable: true,
-      /** 履歴リストに表示領域を与え、失敗カードを描画対象にする。 */ get(
-        this: HTMLElement,
-      ) {
-        return this.classList.contains("session-message-list") ? 720 : 0;
-      },
-    });
     const api = loadBenchmarkWindowApi();
     const f = await installFailedTurnRetryFixture(api);
     for (const session of [f.main, f.aux]) {
       session.runState = "error";
+      const earlier = f.rows.get(`${session.id}:A`)!;
+      const captured = {
+        ...earlier.captured,
+        request: {
+          ...earlier.captured.request,
+          clientRequestId: `${session.id}:B`,
+          userMessage: "B: Active instruction",
+        },
+      };
+      f.rows.set(`${session.id}:B`, {
+        ...earlier,
+        id: `${session.id}:B`,
+        requestId: `${session.id}:B`,
+        captured,
+        accepted: captured,
+        dispatched: captured,
+        sequence: 2,
+        queuePosition: 2,
+        turnId: "70",
+        userMessageSeq: 4,
+      });
       session.messages.push({
         role: "assistant",
         text: "B: Latest failed response",
@@ -96,11 +138,8 @@ test(
         retryInputUnchanged: null,
       }) as never;
     };
-    Object.defineProperty(dom.window, "withmate", { value: api });
-    const { createRoot } = await import("react-dom/client");
-    const App = await loadSessionWindowApp();
-    const container = dom.window.document.getElementById("root")!;
-    const root = createRoot(container);
+    const view = await createFailureView(api);
+    const { dom, container } = view;
     /** 対象を切り替えた後も、その時点の Composer の入力欄を取り直す。 */
     const composer = () =>
       container.querySelector<HTMLTextAreaElement>(".composer textarea")!;
@@ -110,7 +149,7 @@ test(
       await act(async () => button.click());
     };
     try {
-      await act(async () => root.render(<App />));
+      await view.mount();
       await act(async () => {
         Object.getOwnPropertyDescriptor(
           dom.window.HTMLTextAreaElement.prototype,
@@ -209,8 +248,142 @@ test(
       }
       assert.deepEqual(f.unexpected, []);
     } finally {
-      await act(async () => root.unmount());
-      closeDom();
+      await view.close();
+    }
+  },
+);
+
+// @test-value v2
+// kind = "contract"
+// claim = "開始前の旧 interrupted 受付は元本文に続けて共通 Failed と理由を一度だけ表示し、再送・後続解放は出さない。キュー読取エラーと Retry Queue は独立する"
+// oracle = { type = "contract", ref = "src/chat/conversation-message-column.tsx" }
+// fault = "元入力や理由が消えるか重複する、未受付入力に再送や後続解放が出る、または読取エラーから独立して回復できない"
+// observable = "実 Session Window の履歴内の本文と隣接する Failed、操作の不在、IPC の再読取とエラー消失"
+// observation_boundary = "consumer"
+// scope = "Main の captured のみの旧受付。キュー一覧 IPC だけに読取障害を注入する"
+// lifecycle = "permanent"
+// impact = "取得障害があっても元本文と失敗理由を見失わず、再取得を送信と取り違えない"
+// distinction = "購読や投影の単体試験では、実画面の履歴表示を保ったまま独立した再読取を操作できることは確認しない"
+// @end-test-value
+/** 受付確定前に中断した旧形式の入力は、キューの読取障害と再読取を挟んでも元の失敗応答を保つ。 */
+test(
+  "a captured-only interrupted input remains in history through Retry Queue",
+  { timeout: 15_000 },
+  async () => {
+    const api = loadBenchmarkWindowApi();
+    const f = await installFailedTurnRetryFixture(api);
+    const { id } = f.main;
+    f.main.runState = "idle";
+    f.main.messages = [];
+    api.getLiveSessionRun = async () => null;
+    api.getLatestSessionTurn = async () => null;
+    const requestId = `${id}:A`;
+    const { captured, incarnationId, createdAt, updatedAt } =
+      f.rows.get(requestId)!;
+    const prompt = "Legacy input interrupted before start";
+    const reason = "Execution outcome is unknown.";
+    f.rows.set(requestId, {
+      id: requestId,
+      requestId,
+      sessionId: id,
+      incarnationId,
+      sequence: 1,
+      queuePosition: 1,
+      state: "interrupted",
+      captured: {
+        ...captured,
+        request: {
+          ...captured.request,
+          userMessage: prompt,
+          replyTo: undefined,
+        },
+      },
+      turnId: null,
+      userMessageSeq: null,
+      reason,
+      releasedAt: null,
+      createdAt,
+      updatedAt,
+    });
+    const listQueue = api.listSessionTurnQueue;
+    let queueUnavailable = false;
+    let mainQueueReads = 0;
+    api.listSessionTurnQueue = async (sessionId) => {
+      if (sessionId === id) {
+        mainQueueReads++;
+        if (queueUnavailable) throw new Error("Queue read unavailable");
+      }
+      return listQueue(sessionId);
+    };
+    const view = await createFailureView(api);
+    try {
+      await view.mount();
+      const pane = view.container.querySelector("#session-main-chat-pane");
+      assert.ok(pane);
+      /** 本文と理由が一度だけ対になり、受理済みの入力として操作できないことを各段階で確かめる。 */
+      const assertLegacyFailure = () => {
+        const prompts = [
+          ...pane.querySelectorAll("article.user .rich-text"),
+        ].filter((body) => body.textContent === prompt);
+        assert.equal(prompts.length, 1);
+        const promptRow = prompts[0].closest(".session-message-virtual-row");
+        assert.ok(
+          promptRow,
+          "the input belongs to history, not the queue footer",
+        );
+        const failures = pane.querySelectorAll(".session-run-failure");
+        assert.equal(failures.length, 1);
+        assert.ok(
+          promptRow.nextElementSibling?.querySelector(
+            "article.assistant [role=alert]",
+          ) === failures[0],
+          "the failure must immediately follow its original input",
+        );
+        assert.equal(
+          failures[0].querySelector("strong")?.textContent,
+          "Failed",
+        );
+        assert.equal(failures[0].querySelector("p")?.textContent, reason);
+        assert.ok(
+          !pane.querySelector(
+            'button[aria-label$="Resend Failed Turn"], button[aria-label="Edit and Resend"]',
+          ),
+          "an unaccepted input must not offer resend or edit",
+        );
+        assert.doesNotMatch(
+          pane.textContent ?? "",
+          /Release Later Turns|Later turns are held/,
+        );
+      };
+      /** 再送や最新 Turn の再読取ではなく、キュー一覧の再読取に結び付いた操作を取る。 */
+      const queueRetry = () =>
+        [
+          ...pane.querySelectorAll<HTMLButtonElement>("[role=alert] button"),
+        ].find((button) => button.textContent === "Retry Queue");
+      assertLegacyFailure();
+      assert.equal(queueRetry(), undefined);
+
+      queueUnavailable = true;
+      await act(async () => f.notifyQueueChanged(id));
+      assertLegacyFailure();
+      const retry = queueRetry();
+      assert.ok(retry);
+      assert.match(
+        retry.closest("[role=alert]")?.textContent ?? "",
+        /Queue read unavailable/,
+      );
+
+      queueUnavailable = false;
+      const priorReads = mainQueueReads;
+      await act(async () => retry.click());
+      assert.ok(mainQueueReads > priorReads);
+      assert.equal(queueRetry(), undefined);
+      assert.doesNotMatch(pane.textContent ?? "", /Queue read unavailable/);
+      assertLegacyFailure();
+      assert.deepEqual(f.requests, []);
+      assert.deepEqual(f.unexpected, []);
+    } finally {
+      await view.close();
     }
   },
 );

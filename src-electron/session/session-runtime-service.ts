@@ -14,12 +14,12 @@ import type {
   LiveElicitationRequest,
   LiveElicitationResponse,
   LiveSessionRunState,
-  ProviderQuotaTelemetry,
   RunSessionTurnRequest,
   SessionContextTelemetry,
   SteerSessionTurnRequest,
   SteerSessionTurnResult,
 } from "../../src-shared/session/runtime-state.js";
+import type { ProviderQuotaObservationResult } from "../provider-usage/provider-quota-observation.js";
 import type {
   MessageArtifact,
   TurnInputDeliveryState,
@@ -268,8 +268,8 @@ export type SessionRuntimeServiceDeps = {
     signal: AbortSignal,
     turn: LiveRequestTurn,
   ): Promise<LiveElicitationResponse> | LiveElicitationResponse;
-  /** Provider から報告された利用枠の計測値を反映する。 */
-  setProviderQuotaTelemetry(telemetry: ProviderQuotaTelemetry): void;
+  /** Provider から報告された利用枠の成功観測結果を反映する。 */
+  setProviderQuotaTelemetry(result: ProviderQuotaObservationResult): void;
   /** Provider から報告された Session のコンテキスト使用状況を反映する。 */
   setSessionContextTelemetry(telemetry: SessionContextTelemetry): void;
   /** Session に紐づく Provider 側の実行スレッドを無効化する。 */

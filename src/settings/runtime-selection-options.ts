@@ -43,6 +43,7 @@ export function buildRuntimeSelectionOptions({
   reasoningEfforts,
   selectedCodexSandboxMode,
   selectedCodexSpeed,
+  editCapturedSelection = false,
   platform = detectShortcutPlatform(),
 }: {
   providerId: string | null | undefined;
@@ -53,6 +54,7 @@ export function buildRuntimeSelectionOptions({
   reasoningEfforts: readonly ModelReasoningEffort[];
   selectedCodexSandboxMode: CodexSandboxMode | "";
   selectedCodexSpeed: CodexSpeed;
+  editCapturedSelection?: boolean;
   platform?: ShortcutPlatform;
 }): RuntimeSelectionOptions {
   const sandboxChoiceOptions = getSandboxOptionsForProviderSelection(
@@ -68,7 +70,8 @@ export function buildRuntimeSelectionOptions({
   const reasoningSelectOptions =
     buildReasoningEffortSelectOptions(reasoningEfforts);
   if (
-    reasoningSelectOptions.length > 0 &&
+    (reasoningSelectOptions.length > 0 ||
+      (editCapturedSelection && !!selectedReasoningEffort)) &&
     !reasoningSelectOptions.some((option) => option.value === "")
   ) {
     reasoningSelectOptions.unshift({ value: "", label: "Default" });
@@ -92,6 +95,12 @@ export function buildRuntimeSelectionOptions({
       speedSelectOptions.push({
         value: "ultrafast",
         label: model ? "UltraFast (Unavailable)" : "UltraFast (Unverified)",
+        disabled: true,
+      });
+    } else if (editCapturedSelection) {
+      speedSelectOptions.push({
+        value: selectedCodexSpeed,
+        label: `${selectedCodexSpeed} (Unavailable)`,
         disabled: true,
       });
     } else if (

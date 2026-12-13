@@ -3,6 +3,8 @@ import type {
   RunSessionTurnRequest,
 } from "./runtime-state.js";
 import type { Session } from "./session-state.js";
+import type { SessionReply } from "./session-reply.js";
+import type { captureRetryExecutionOptions } from "./session-execution-options.js";
 import {
   LOCAL_USER_ID,
   type ConversationParticipant,
@@ -17,13 +19,17 @@ export type SessionTurnQueueOwner = {
   sessionId: string;
   incarnationId: string;
 };
-/** 失敗した実行について、元の受付・ターンを指定し、新しい要求 ID と実行設定で再試行する。 */
+/** 元の受付に対する手動再送。開始前に終了していれば元の Turn ID はない。 */
 export type RetryFailedSessionTurnRequest = {
   target: import("./session-target.js").SessionTarget;
   receiptId: string;
-  turnId: string;
+  turnId: string | null;
   clientRequestId: string;
-  executionOptions: import("./session-execution-options.js").SessionExecutionOptions;
+  edit?: {
+    userMessage: string;
+    executionOptions: ReturnType<typeof captureRetryExecutionOptions>;
+    replyTo: SessionReply | null;
+  };
 };
 /** 入力をすぐ配送候補にするか、送信元ターンの終了後まで保留するかを指定する。 */
 export type SessionMessageDeliveryTiming = "immediate" | "after_source_turn";
@@ -59,7 +65,7 @@ export function captureSessionTurnQueueDisplay(
 }
 /** キューに送った入力の来歴。GUI 操作と Session からの配送を区別し、送信先の世代と必要に応じて送信元を記録する。 */
 export type SessionTurnQueueOrigin = {
-  kind: "gui" | "session" | "local-pr-ci";
+  kind: "gui" | "session" | "local-pr-ci" | "schedule";
   actorSessionId?: string;
   actorKind?: "main" | "auxiliary";
   actorIncarnationId?: string;
@@ -82,6 +88,14 @@ export type SessionTurnQueueOrigin = {
   }>;
   /** 子の質問や承認への通知は、回答そのものとは別の関連入力。 */
   subagentRequest?: { requestId: string };
+  /** アプリが予約から起動した一回分の試行。登録した主体は来歴であり、この入力の送信者ではない。 */
+  schedule?: {
+    id: string;
+    occurrenceAt: string;
+    attempt: number;
+    registrar: import("./session-schedule.js").SessionScheduleActor;
+    previousReceiptId?: string;
+  };
   actorSnapshot?: SessionTurnQueueDisplaySnapshot;
   operation: "send";
   targetSessionId: string;
@@ -120,9 +134,11 @@ export type SessionTurnQueueCapturedInput = {
   /** GUI から要求された新しい実行の元の配送来歴。実行主体を示すものではない。 */
   retrySource?: {
     receiptId: string;
-    turnId: string;
+    turnId: string | null;
     origin: SessionTurnQueueOrigin;
     changedSinceAcceptance: boolean;
+    /** 再送後も元送信者は履歴に残し、GUIが編集した本文を元の指示に戻さない。 */
+    userEdited?: true;
   };
 };
 
@@ -151,6 +167,7 @@ export function projectRetryInputAuthor(
 ) {
   return origin?.kind === "gui" &&
     source?.changedSinceAcceptance === false &&
+    !source.userEdited &&
     unchanged === true &&
     source.origin.targetSessionId === origin.targetSessionId &&
     source.origin.targetIncarnationId === origin.targetIncarnationId
@@ -175,7 +192,7 @@ export function projectSessionInputSender(
   session?: { id: string; incarnationId?: string; kind?: "main" | "auxiliary" };
   character?: { id: string; name: string; description?: string };
 } {
-  if (!origin || origin.kind === "local-pr-ci")
+  if (!origin || origin.kind === "local-pr-ci" || origin.kind === "schedule")
     return { kind: "unknown", participant: null };
   if (origin.kind === "gui")
     return { kind: "user", participant: { type: "user", id: LOCAL_USER_ID } };
@@ -235,6 +252,8 @@ export type SessionTurnQueueReceipt = SessionTurnQueueOwner & {
   turnId: string | null;
   inputTurnId?: string | null;
   userMessageSeq: number | null;
+  /** 開始前に失敗した場合の表示位置。保存メッセージ自体へのリンクではない。 */
+  displayBeforeMessageSeq?: number | null;
   reason: string | null;
   releasedAt: string | null;
   createdAt: string;
@@ -242,6 +261,28 @@ export type SessionTurnQueueReceipt = SessionTurnQueueOwner & {
   /** キュー投入の内部結果。受付済みリクエストには含まれない。 */
   sourceDisplayInserted?: boolean;
 };
+
+/** 開始入力も Turn も作られずに止まった通常受付を識別する。 */
+export function isPreStartTurnFailure(receipt: SessionTurnQueueReceipt) {
+  return (
+    (receipt.state === "failed" || receipt.state === "interrupted") &&
+    receipt.turnId === null &&
+    receipt.userMessageSeq === null &&
+    !receipt.inputTurnId
+  );
+}
+
+/** 開始前は保存済みの現在の入力、開始後は実際に固定した入力を再送元にする。 */
+export function failedTurnRetryInput(receipt: SessionTurnQueueReceipt) {
+  if (!receipt.accepted || receipt.inputTurnId) return null;
+  if (isPreStartTurnFailure(receipt))
+    return receipt.dispatched ?? receipt.captured;
+  return receipt.state === "failed" &&
+    receipt.turnId &&
+    receipt.userMessageSeq !== null
+    ? (receipt.dispatched ?? null)
+    : null;
+}
 /** 受付履歴の1ページ。受付の連番を基準に読み進め、続きがなければ nextCursor は null。 */
 export type SessionTurnQueueReceiptPage = {
   receipts: SessionTurnQueueReceipt[];

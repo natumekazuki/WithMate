@@ -2,11 +2,16 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { SESSION_OPERATING_POLICY_READ_NOTICE } from "../../../src-shared/session/session-operating-policy.js";
 import {
+  isSessionScheduleAgentOperation,
+  SESSION_SCHEDULE_AGENT_SCOPE,
+} from "../../../src-shared/session/session-schedule-agent-operations.js";
+import {
   isLocalPrAgentOperation,
   LOCAL_PR_AGENT_WORKFLOW,
 } from "../../../src-shared/local-pr/local-pr-agent-operations.js";
 import {
   sessionOperationRequestSchemas,
+  sessionOperationInputJsonSchema,
   sessionOperationOutputSchema,
   SESSION_OPERATION_DESCRIPTIONS,
   SESSION_READ_OPERATIONS,
@@ -31,7 +36,7 @@ export function createWithMateSessionMcpServer(
   const server = new McpServer(
     { name: "withmate-session", version: "1.0.0" },
     {
-      instructions: `${SESSION_MCP_SERVER_INSTRUCTIONS} ${LOCAL_PR_AGENT_WORKFLOW}`,
+      instructions: `${SESSION_MCP_SERVER_INSTRUCTIONS} ${SESSION_SCHEDULE_AGENT_SCOPE} ${LOCAL_PR_AGENT_WORKFLOW}`,
     },
   );
   for (const operation of Object.keys(
@@ -43,6 +48,7 @@ export function createWithMateSessionMcpServer(
     // これにより SDK が共通の SESSION_INVALID_REQUEST/effect エンベロープをテキストだけのエラーに置き換えない。
     const inputSchema =
       isLocalPrAgentOperation(operation) ||
+      isSessionScheduleAgentOperation(operation) ||
       operation === "get_instructions" ||
       operation === "get_turn_context" ||
       operation === "list_live_requests" ||
@@ -52,9 +58,7 @@ export function createWithMateSessionMcpServer(
       operation === "start_subagent" ||
       operation === "list_subagents" ||
       operation === "set_instructions"
-        ? z
-            .looseObject({})
-            .meta(z.toJSONSchema(requestSchema, { unrepresentable: "any" }))
+        ? z.looseObject({}).meta(sessionOperationInputJsonSchema(operation))
         : requestSchema;
     server.registerTool(
       `session${nameSeparator}${operation}`,
@@ -66,6 +70,7 @@ export function createWithMateSessionMcpServer(
           readOnlyHint: read,
           destructiveHint:
             operation === "cancel_receipt" ||
+            operation === "schedule_cancel" ||
             operation === "stop_turn" ||
             operation === "set_selection_policy" ||
             operation === "set_worktree_root" ||

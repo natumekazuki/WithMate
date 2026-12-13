@@ -26,6 +26,7 @@ import {
   claimCollectedQueueInput,
   SessionTurnQueueStorageV6,
 } from "../session/session-turn-queue-storage-v6.js";
+import { recordSessionScheduleSettlement } from "../session/session-schedule-schema-v9.js";
 import {
   sessionTargetSchema,
   type SessionTarget,
@@ -1069,14 +1070,15 @@ export class AuxiliarySessionStorage {
           current.id,
         );
         writeSessionTurnTerminalCommit(db, commit, "auxiliary");
-        const queueResult = db
+        const settledReceipt = db
           .prepare(
             `UPDATE session_turn_queue_v6 SET state = ?, reason = ?, updated_at = ?
         WHERE auxiliary_session_id = ? AND session_id = ? AND incarnation_id = ? AND turn_id = ?
           AND state = 'running' AND input_turn_id IS NULL
-          AND user_message_seq = (SELECT user_message_seq FROM session_turns_v6 WHERE id = ? AND auxiliary_session_id = ?)`,
+          AND user_message_seq = (SELECT user_message_seq FROM session_turns_v6 WHERE id = ? AND auxiliary_session_id = ?)
+        RETURNING id, json_extract(accepted_json, '$.origin.kind') AS origin_kind`,
           )
-          .run(
+          .get(
             commit.phase,
             commit.errorMessage || null,
             commit.completedAt,
@@ -1086,9 +1088,21 @@ export class AuxiliarySessionStorage {
             String(commit.turnId),
             commit.turnId,
             current.id,
+          ) as { id: string; origin_kind: string | null } | undefined;
+        if (settledReceipt?.origin_kind === "schedule") {
+          recordSessionScheduleSettlement(
+            db,
+            {
+              id: settledReceipt.id,
+              state: commit.phase,
+              turnId: String(commit.turnId),
+              reason: commit.errorMessage || null,
+            },
+            commit.completedAt,
           );
+        }
         if (
-          Number(queueResult.changes) === 0 &&
+          !settledReceipt &&
           db
             .prepare(
               `SELECT 1 FROM session_turn_queue_v6

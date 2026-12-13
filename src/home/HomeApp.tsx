@@ -104,6 +104,7 @@ import {
 } from "./home-launch-actions.js";
 
 import { homeRightPaneLabels, type HomeRightPaneView } from "./HomeHeader.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
 
 /** 表示モードに応じて Home、Monitor、設定に必要な購読と操作を各画面へ接続する。 */
 export default function HomeApp() {
@@ -158,6 +159,21 @@ export default function HomeApp() {
   );
   const [rightPaneView, setRightPaneView] =
     useState<HomeRightPaneView>("monitor");
+  const [scheduleTargetFilter, setScheduleTargetFilter] =
+    useState<SessionTarget | null>(null);
+  const [scheduleNavigationToken, setScheduleNavigationToken] = useState(0);
+  const [revealRightPaneToken, setRevealRightPaneToken] = useState(0);
+  useEffect(() => {
+    if (isSettingsWindowMode || isMonitorWindowMode) return;
+    const api = getWithMateApi();
+    if (!api?.subscribeOpenHomeSchedules) return;
+    return api.subscribeOpenHomeSchedules((request) => {
+      setScheduleTargetFilter(request.target ?? null);
+      setScheduleNavigationToken((current) => current + 1);
+      setRightPaneView("schedules");
+      setRevealRightPaneToken((current) => current + 1);
+    });
+  }, [isMonitorWindowMode, isSettingsWindowMode]);
   const {
     settingsFeedback,
     storageMaintenanceFeedback,
@@ -1169,6 +1185,8 @@ export default function HomeApp() {
         canCreateSession: canUsePrimaryFeatures,
         providerQuota: <ProviderQuotaOverview api={getWithMateApi()} />,
         rightPaneView,
+        scheduleTargetFilter,
+        scheduleNavigationToken,
         approvalMonitorEntries,
         runningMonitorEntries,
         nonRunningMonitorEntries,
@@ -1193,7 +1211,11 @@ export default function HomeApp() {
           onSearchCompositionStart: onCompositionStart,
           onSearchCompositionEnd: onCompositionEnd,
           onOpenLaunchDialog: homeLaunchHandlers.onOpenLaunchDialog,
-          onChangeRightPaneView: setRightPaneView,
+          /** タブ切替時に折りたたまれた右ペインも同時に開く。 */
+          onChangeRightPaneView: (view) => {
+            setRightPaneView(view);
+            setRevealRightPaneToken((current) => current + 1);
+          },
           /** Home 内の表示タブは変えず、独立した Monitor ウィンドウを開く。 */
           onOpenSessionMonitorWindow: () => void openSessionMonitorWindow(),
           /** Home 右ペインから独立したアプリ設定ウィンドウを開く。 */
@@ -1206,6 +1228,7 @@ export default function HomeApp() {
           onEditCharacter: (characterId) =>
             void openCharacterEditorWindow(characterId),
           onOpenSession: openMonitorSession,
+          onChangeScheduleTargetFilter: setScheduleTargetFilter,
           onShowSessionMonitorContextMenu: showSessionMonitorContextMenu,
         },
         sessionWindowRestoreIds: pendingSessionWindowRestoreIds,
@@ -1266,6 +1289,7 @@ export default function HomeApp() {
       recentSessionsPanel={recentSessionsPanel}
       rightPane={rightPane}
       launchDialog={launchDialog}
+      revealRightPaneToken={revealRightPaneToken}
     />
   );
 }

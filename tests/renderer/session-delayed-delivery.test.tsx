@@ -112,3 +112,40 @@ test("delayed delivery reports source state and gates only steer until terminal"
   });
   assert.equal(button(immediate, "Steer").disabled, false);
 });
+
+/** 予約由来の待機入力は新しい Turn が必須なので Steer を出さず、取消・並べ替えは残すことを確認する。 */
+test("scheduled queued input hides steer but keeps cancel and reorder", () => {
+  const document = new JSDOM(
+    renderToStaticMarkup(
+      <SessionTurnQueueStatus
+        receipt={{
+          ...receipt,
+          captured: {
+            ...receipt.captured,
+            origin: {
+              kind: "schedule",
+              operation: "send",
+              targetSessionId: "target",
+              targetIncarnationId: "target-inc",
+            },
+          },
+        }}
+        position={1}
+        queueSize={2}
+        busy={false}
+        onCancel={() => {}}
+        onSendInput={() => {}}
+        onMove={() => {}}
+      />,
+    ),
+  ).window.document;
+  const labels = [...document.querySelectorAll("button")].map(
+    (item) => item.textContent || item.getAttribute("aria-label") || "",
+  );
+  assert.equal(
+    labels.some((label) => label === "Steer"),
+    false,
+  );
+  assert.ok(document.querySelector('button[aria-label^="Cancel queued turn"]'));
+  assert.ok(document.querySelector('button[data-queue-move="down"]'));
+});

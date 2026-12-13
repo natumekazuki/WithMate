@@ -19,7 +19,7 @@ Glossaryの場合は、`/Applications/WithMate.app/Contents/Resources/resources/
 
 1. `npm run dist:dir` で展開済みの配布物を作ります。installerも確認する場合は、`npm run dist:win` で作成・導入し、Start Menuの検索からWithMateを起動します。
 2. 展開したWindows配布物のSession WindowでTerminalを開き、入力・出力、サイズの変更、タブやWindowを閉じたときのPTY解放を確認します。
-3. 同じ配布物でCodexを起動し、Turnの終了と取消を試して、子孫プロセスも終了することを確認します。開発環境の単体テストだけで配布物を確認済みにしません。
+3. 同じ配布物にCodex CLIが同梱されていないことを確認します。[別途導入したCLI](../../README.md#codex)でCodexを起動し、Turnの終了・取消時に子孫プロセスも終了することを確認します。開発環境の単体テストだけで配布物を確認済みにしません。
 
 macOS artifact の実確認は macOS 環境で次を行う。
 

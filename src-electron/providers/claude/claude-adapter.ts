@@ -62,7 +62,8 @@ import {
   ProviderProgressDelivery,
   ProviderProgressMap,
 } from "../provider-progress.js";
-import { projectClaudeQuotaTelemetry } from "./claude-quota-telemetry.js";
+import { projectClaudeQuotaObservation } from "./claude-quota-telemetry.js";
+import type { ProviderQuotaObservationResult } from "../../provider-usage/provider-quota-observation.js";
 import type { ListProviderModelsInput } from "../provider-runtime.js";
 import type { ModelCatalogProvider } from "../../../src-shared/settings/model-catalog.js";
 
@@ -555,8 +556,10 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
     }
   }
 
-  /** プロンプトを送らず Claude の利用枠を取得し、成功・中断・エラーのいずれでも起動した子の終了を確認する。 */
-  async getProviderQuotaTelemetry(input: GetProviderQuotaTelemetryInput) {
+  /** プロンプトを送らず Claude の利用枠と subscription_type を取得し、成功・中断・エラーのいずれでも起動した子の終了を確認する。 */
+  async getProviderQuotaTelemetry(
+    input: GetProviderQuotaTelemetryInput,
+  ): Promise<ProviderQuotaObservationResult | null> {
     const controller = new AbortController();
     /** 照会元の中断または期限の到達を、利用枠照会の SDK シグナルへ伝える。 */
     const abort = () => controller.abort();
@@ -620,7 +623,7 @@ export class ClaudeAdapter implements ProviderTurnAdapter {
         },
       });
       await signalRace(iterator.initializationResult(), controller.signal);
-      return projectClaudeQuotaTelemetry(
+      return projectClaudeQuotaObservation(
         await signalRace(
           iterator.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({
             skipBehaviors: true,

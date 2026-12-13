@@ -129,6 +129,40 @@ async function repositoryId(workspacePath: string): Promise<string> {
   }
 }
 
+/** 公開 JSON スキーマで表せない非有限数値の枠だけを落とし、欠測を 0 等へ変換せずに公開応答へ投影する。 */
+function projectPublicProviderQuotaTelemetry(
+  telemetry: ProviderQuotaTelemetry | null,
+): ProviderQuotaTelemetry | null {
+  if (!telemetry) return null;
+  const snapshots = telemetry.snapshots.filter(
+    (snapshot) =>
+      Number.isFinite(snapshot.entitlementRequests) &&
+      Number.isFinite(snapshot.usedRequests) &&
+      Number.isFinite(snapshot.remainingPercentage) &&
+      Number.isFinite(snapshot.overage),
+  );
+  const rateLimits = telemetry.rateLimits
+    ?.filter((entry) => Number.isFinite(entry.usedPercentage))
+    .map((entry) => {
+      if (
+        entry.windowDurationMinutes !== undefined &&
+        !Number.isFinite(entry.windowDurationMinutes)
+      ) {
+        const sanitized = { ...entry };
+        delete sanitized.windowDurationMinutes;
+        return sanitized;
+      }
+      return entry;
+    });
+  return {
+    provider: telemetry.provider,
+    updatedAt: telemetry.updatedAt,
+    snapshots,
+    ...(rateLimits !== undefined ? { rateLimits } : {}),
+    ...(telemetry.status !== undefined ? { status: telemetry.status } : {}),
+  };
+}
+
 /** 方針の案内と配置先の照会のみを行う。実行設定の選択や Git Worktree の作成は行わない。 */
 export class SessionOperatingPolicyService {
   /** 保存方針のストアと、既に取得された利用枠を参照する依存を設定する。 */
@@ -171,7 +205,9 @@ export class SessionOperatingPolicyService {
             : OPERATING_POLICY_PROVIDERS
           ).map((provider) => ({
             provider,
-            telemetry: this.deps.getQuota(provider),
+            telemetry: projectPublicProviderQuotaTelemetry(
+              this.deps.getQuota(provider),
+            ),
           })),
         };
       }

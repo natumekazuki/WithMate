@@ -74,7 +74,8 @@ test("OpenCode quotaはnative認証でGo枠だけを返し枠なしと失敗を�
     },
   });
   const input = { providerId: "opencode", appSettings };
-  const telemetry = await adapter.getProviderQuotaTelemetry(input);
+  const result = await adapter.getProviderQuotaTelemetry(input);
+  const telemetry = result?.telemetry;
   assert.equal(telemetry?.provider, "opencode");
   assert.equal(telemetry?.status, "ready");
   assert.ok(Number.isFinite(Date.parse(telemetry!.updatedAt!)));

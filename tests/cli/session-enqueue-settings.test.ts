@@ -1277,9 +1277,10 @@ test("parent reads policy and recipient catalog without persisting one-off enque
         (await f.bundle.stores.session.getSession(f.child.id))?.codexSpeed,
         f.child.codexSpeed,
       );
+      const rejectedId = randomUUID();
       const rejected = await parent(transport, "enqueue", {
         target: target(f.child),
-        requestId: randomUUID(),
+        requestId: rejectedId,
         message: "unsupported speed",
         model: "deep",
         reasoningEffort: "high",
@@ -1287,7 +1288,14 @@ test("parent reads policy and recipient catalog without persisting one-off enque
       });
       assert.equal(rejected.ok, false);
       assert.equal(rejected.effect, "none");
-      assert.match(String(rejected.message), /selected speed/i);
+      assert.equal(
+        rejected.message,
+        "Speed: ultrafast is unavailable for deep.",
+      );
+      assert.equal(
+        await f.bundle.stores.queue.getReceipt(target(f.child), rejectedId),
+        null,
+      );
       assert.deepEqual(
         (await parent(transport, "get_selection_policy", {})).policy,
         policy,

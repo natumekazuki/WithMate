@@ -1008,6 +1008,14 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
     "subscribeCoordinationChanged",
     "openCoordination",
     "subscribeOpenCoordination",
+    "executeSessionSchedule",
+    "listSessionScheduleTargets",
+    "resolveSessionScheduleTargets",
+    "subscribeSessionSchedulesChanged",
+    "openHomeSchedules",
+    "subscribeOpenHomeSchedules",
+    "openScheduleRunConversation",
+    "subscribeOpenScheduleRunConversation",
     "readSessionExecution",
     "promoteSessionToOverallCoordinator",
     "getCrewDeletionStatus",
@@ -1688,4 +1696,121 @@ test("createWithMateWindowApi は telemetry / glossary の payload も unwrap �
     },
   ]);
   assert.equal(listeners.has("withmate:session-glossary-changed"), false);
+});
+
+/** 予約管理の preload API が操作名・引数・購読・遷移確認を専用チャネルへ正しく渡すことを確かめる。 */
+test("createWithMateWindowApi は予約管理 IPC と画面遷移の購読・解除を接続する", async () => {
+  const { ipcRenderer, listeners } = createIpcRendererStub();
+  const api = createWithMateWindowApi(ipcRenderer as never);
+  const target = {
+    kind: "main" as const,
+    sessionId: "main-1",
+    incarnationId: "inc-1",
+  };
+  assert.deepEqual(await api.executeSessionSchedule("list", { target }), {
+    channel: "withmate:session-schedule:execute",
+    args: ["list", { target }],
+  });
+  assert.deepEqual(await api.listSessionScheduleTargets(), {
+    channel: "withmate:session-schedule:list-targets",
+    args: [],
+  });
+  assert.deepEqual(await api.resolveSessionScheduleTargets([target]), {
+    channel: "withmate:session-schedule:resolve-targets",
+    args: [[target]],
+  });
+  assert.deepEqual(await api.openHomeSchedules({ target }), {
+    channel: "withmate:session-schedule:open-home",
+    args: [{ target }],
+  });
+  assert.deepEqual(
+    await api.openScheduleRunConversation({ target, turnId: "12" }),
+    {
+      channel: "withmate:session-schedule:open-run-conversation",
+      args: [{ target, turnId: "12" }],
+    },
+  );
+
+  const changedEvents: unknown[] = [];
+  const disposeChanged = api.subscribeSessionSchedulesChanged((event) => {
+    changedEvents.push(event);
+  });
+  listeners.get("withmate:session-schedule:changed")?.(
+    {},
+    { scheduleId: "sched-1", reason: "queue" },
+  );
+  assert.deepEqual(changedEvents, [{ scheduleId: "sched-1", reason: "queue" }]);
+  disposeChanged();
+  assert.equal(listeners.has("withmate:session-schedule:changed"), false);
+
+  const navigatedHome: unknown[] = [];
+  const disposeHome = api.subscribeOpenHomeSchedules((req) => {
+    navigatedHome.push(req);
+  });
+  listeners.get("withmate:session-schedule:navigate-home")?.({}, { target });
+  assert.deepEqual(navigatedHome, [{ target }]);
+  disposeHome();
+  assert.equal(listeners.has("withmate:session-schedule:navigate-home"), false);
+});
+
+/** 保留中の予約遷移は pending 応答前に購読解除されても ACK せず、次の購読者へ届いてから ACK することを確かめる。 */
+test("createWithMateWindowApi は pending 応答前の購読切替で予約遷移を失わず実受信時のみ ACK する", async () => {
+  const target = {
+    kind: "main" as const,
+    sessionId: "main-pending",
+    incarnationId: "inc-pending",
+  };
+  let pendingRun: { target: typeof target; turnId: string } | null = {
+    target,
+    turnId: "55",
+  };
+  const ackedRuns: unknown[] = [];
+  const pendingResolvers: Array<(value: typeof pendingRun) => void> = [];
+  const ipcRenderer = {
+    /** pending 読取を遅延解決させ、ACK 受信時だけ保留遷移を消去する。 */
+    invoke: (channel: string, ...args: unknown[]) => {
+      if (channel === "withmate:session-schedule:pending-run-navigation") {
+        return new Promise((resolve) => {
+          pendingResolvers.push(resolve);
+        });
+      }
+      if (channel === "withmate:session-schedule:ack-run-navigation") {
+        ackedRuns.push(args[0]);
+        pendingRun = null;
+        return Promise.resolve();
+      }
+      return Promise.resolve(null);
+    },
+    /** 購読登録を受け付ける。 */
+    on: () => {},
+    /** 購読解除を受け付ける。 */
+    removeListener: () => {},
+  };
+
+  const api = createWithMateWindowApi(ipcRenderer as never);
+  const firstReceived: unknown[] = [];
+  const disposeFirst = api.subscribeOpenScheduleRunConversation((req) => {
+    firstReceived.push(req);
+  });
+  // pending 応答が返る前に購読解除されても ACK されず保留が残る
+  disposeFirst();
+  pendingResolvers.shift()?.(pendingRun);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(firstReceived, []);
+  assert.deepEqual(ackedRuns, []);
+  assert.notEqual(pendingRun, null);
+
+  // 次の購読者が保留遷移を受け取り、この時点で初めて ACK される
+  const secondReceived: unknown[] = [];
+  const disposeSecond = api.subscribeOpenScheduleRunConversation((req) => {
+    secondReceived.push(req);
+  });
+  pendingResolvers.shift()?.(pendingRun);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.deepEqual(secondReceived, [{ target, turnId: "55" }]);
+  assert.deepEqual(ackedRuns, [{ target, turnId: "55" }]);
+  assert.equal(pendingRun, null);
+  disposeSecond();
 });

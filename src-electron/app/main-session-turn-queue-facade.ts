@@ -1,9 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 import {
+  sameSessionReply,
   sessionReplySchema,
   type SessionReply,
 } from "../../src-shared/session/session-reply.js";
-import { mainSessionTargetSchema } from "../../src-shared/session/session-target.js";
+import {
+  mainSessionTargetSchema,
+  type SessionTarget,
+} from "../../src-shared/session/session-target.js";
 import {
   normalizeSessionTurnClientRequestId,
   normalizeSessionTurnSubmitSource,
@@ -11,6 +15,7 @@ import {
   type RunSessionTurnRequest,
 } from "../../src-shared/session/runtime-state.js";
 import {
+  captureRetryExecutionOptions,
   captureSessionExecutionOptions,
   validateSessionExecutionOptions,
   type SessionExecutionOptions,
@@ -23,7 +28,10 @@ import {
   type Session,
 } from "../../src-shared/session/session-state.js";
 import type { ModelCatalogProvider } from "../../src-shared/settings/model-catalog.js";
-import type { AppSettings } from "../../src-shared/settings/provider-settings-state.js";
+import {
+  getProviderAppSettings,
+  type AppSettings,
+} from "../../src-shared/settings/provider-settings-state.js";
 import { assertModelEnabled } from "../../src-shared/settings/model-availability.js";
 import type {
   QueuedSessionTurnEditRequest,
@@ -37,7 +45,15 @@ import type {
   SessionTurnQueueReceipt,
 } from "../../src-shared/session/session-turn-queue.js";
 import type { SessionExecutionReadResult } from "../../src-shared/session/session-execution-window-contract.js";
+import {
+  captureSessionTurnQueueDisplay,
+  failedTurnRetryInput,
+  isPreStartTurnFailure,
+} from "../../src-shared/session/session-turn-queue.js";
 import type { SessionTurnQueueService } from "../session/session-turn-queue-service.js";
+import { ComposerAttachmentValidationError } from "../files/composer-attachments.js";
+import { WorkspaceDirectoryValidationError } from "../files/workspace-directory-validation-service.js";
+import { SessionScheduleRejectedError } from "../session/session-schedule-errors.js";
 
 /** 現行ストア、受付前検証、キューの永続化と表示を組み立てる依存。 */
 export type MainSessionTurnQueueFacadeDeps = {
@@ -63,6 +79,11 @@ export type MainSessionTurnQueueFacadeDeps = {
   ): Promise<{ provider: ModelCatalogProvider }>;
   /** 送信本文の添付参照を Session のルートから解決する。 */
   preview(session: Session, userMessage: string): Promise<ComposerPreview>;
+  /** 予約の初回発火で本文の添付参照を解決し、既知の不正入力と一時的 I/O 障害を構造化エラーで区別する。 */
+  resolveScheduledAttachments?(
+    session: Session,
+    userMessage: string,
+  ): Promise<SessionTurnQueueCapturedInput["attachments"]>;
   /** 再試行元の Turn と確定入力の保存状態を確認する。 */
   readRetryExecution?(
     input: RetryFailedSessionTurnRequest,
@@ -71,6 +92,14 @@ export type MainSessionTurnQueueFacadeDeps = {
   validateRetryAttachments?(
     session: Session,
     attachments: SessionTurnQueueCapturedInput["attachments"],
+  ): Promise<void>;
+  /** 保存済みのカスタムエージェントが同じ作業先で使えることを確認する。 */
+  validateRetryCustomAgent?(session: Session, name: string): Promise<void>;
+  /** 受付を増やす前に、実行時と同じ来歴と有効な送信元を照合する。 */
+  validateRetrySource?(
+    owner: SessionTurnQueueOwner,
+    input: SessionTurnQueueCapturedInput,
+    session: Session,
   ): Promise<void>;
   store: SessionTurnQueueStore;
   service: SessionTurnQueueService;
@@ -164,7 +193,7 @@ export class MainSessionTurnQueueFacade {
         input.target.incarnationId !== owner.incarnationId ||
         typeof input.receiptId !== "string" ||
         !input.receiptId.trim() ||
-        !/^[1-9]\d*$/.test(input.turnId)
+        (input.turnId !== null && !/^[1-9]\d*$/.test(input.turnId))
       ) {
         throw new SessionTurnQueuePreflightRejectedError(
           "The failed Turn identity is invalid or has changed.",
@@ -177,7 +206,20 @@ export class MainSessionTurnQueueFacade {
           !source ||
           source.receiptId !== input.receiptId ||
           source.turnId !== input.turnId ||
-          previous.accepted?.origin?.kind !== "gui"
+          previous.accepted?.origin?.kind !== "gui" ||
+          (input.edit &&
+            (previous.accepted.request.userMessage !==
+              input.edit.userMessage.trim() ||
+              !isDeepStrictEqual(
+                captureRetryExecutionOptions(
+                  previous.accepted.request.executionOptions,
+                ),
+                input.edit.executionOptions,
+              ) ||
+              !sameSessionReply(
+                previous.accepted.request.replyTo,
+                input.edit.replyTo,
+              )))
         ) {
           throw new SessionTurnQueuePreflightRejectedError(
             "This request identity was already used for a different operation.",
@@ -190,49 +232,34 @@ export class MainSessionTurnQueueFacade {
       let captured: SessionTurnQueueCapturedInput;
       try {
         this.deps.assertAccepting();
-        if (
-          !input.executionOptions ||
-          !isDeepStrictEqual(
-            captureSessionExecutionOptions(session),
-            input.executionOptions,
-          )
-        ) {
-          throw new Error(
-            "Execution settings changed or are still being saved. Check the current settings and try again.",
-          );
-        }
-        if (
-          !this.deps.readRetryExecution ||
-          !this.deps.validateRetryAttachments
-        )
-          throw new Error("Failed Turn retry is unavailable.");
-        const execution = await this.deps.readRetryExecution(input);
-        const source = await this.deps.store.getReceiptById(
+        const saved = await this.deps.store.getReceiptById(
           owner,
           input.receiptId,
         );
+        if (!saved) throw new Error("The original receipt is unavailable.");
+        const source = await this.deps.store.getReceipt(owner, saved.requestId);
+        if (!source || source.id !== saved.id)
+          throw new Error("The original acceptance could not be confirmed.");
+        this.deps.service.reconcileKnownReceipt(source);
+        const fixed = failedTurnRetryInput(source);
+        if (!fixed || !source.accepted || source.turnId !== input.turnId)
+          throw new Error(`Original receipt: ${source.state}.`);
+        const execution = await this.deps.readRetryExecution?.(input);
         if (
-          !execution.ok ||
-          execution.turnState !== "failed" ||
-          execution.receiptState !== "failed" ||
-          execution.turnId !== input.turnId ||
-          execution.receiptId !== input.receiptId ||
+          !execution?.ok ||
+          execution.turnId !== source.turnId ||
+          execution.receiptId !== source.id ||
+          execution.receiptState !== source.state ||
           execution.inputs.entry?.kind !== "start" ||
-          execution.inputs.entry.stage !== "fixed" ||
-          !source ||
-          source.state !== "failed" ||
-          source.turnId !== input.turnId ||
-          source.inputTurnId ||
-          source.userMessageSeq === null ||
           source.userMessageSeq !== execution.userMessageSeq ||
-          !source.accepted ||
-          !source.dispatched
-        ) {
+          (isPreStartTurnFailure(source)
+            ? execution.turnState !== null
+            : execution.turnState !== "failed" ||
+              execution.inputs.entry.stage !== "fixed")
+        )
           throw new Error(
-            "This Turn is not a confirmed failed start with a saved fixed input.",
+            "The original input's failure could not be confirmed.",
           );
-        }
-        const fixed = source.dispatched;
         const original = source.accepted;
         const origin = fixed.origin;
         const initialOrigin = original.origin;
@@ -255,11 +282,15 @@ export class MainSessionTurnQueueFacade {
           ) ||
           !isDeepStrictEqual(fixed.retrySource, original.retrySource) ||
           origin.operation !== "send" ||
-          !["gui", "session", "local-pr-ci"].includes(origin.kind) ||
+          !["gui", "session", "local-pr-ci", "schedule"].includes(
+            origin.kind,
+          ) ||
           origin.targetSessionId !== sessionId ||
           origin.targetIncarnationId !== owner.incarnationId ||
           instructionOrigin.operation !== "send" ||
-          !["gui", "session", "local-pr-ci"].includes(instructionOrigin.kind) ||
+          !["gui", "session", "local-pr-ci", "schedule"].includes(
+            instructionOrigin.kind,
+          ) ||
           instructionOrigin.targetSessionId !== sessionId ||
           instructionOrigin.targetIncarnationId !== owner.incarnationId ||
           (instructionOrigin.kind === "session" &&
@@ -279,48 +310,86 @@ export class MainSessionTurnQueueFacade {
             "The original fixed input or its sender is unavailable or inconsistent.",
           );
         }
-        await this.deps.validateRetryAttachments(session, fixed.attachments);
-        const replyTo = fixed.request.replyTo;
+        if (fixed.provider !== session.provider && !input.edit)
+          throw new Error(`Provider: ${fixed.provider} is no longer selected.`);
+        const text = (
+          input.edit?.userMessage ?? fixed.request.userMessage
+        ).trim();
+        if (!text) throw new Error("A message is required.");
+        const retryOptions =
+          input.edit?.executionOptions ??
+          captureRetryExecutionOptions(fixed.request.executionOptions);
+        const executionOptions = captureSessionExecutionOptions({
+          ...session,
+          model: retryOptions.model,
+          reasoningEffort: retryOptions.reasoningEffort,
+          codexSpeed: retryOptions.codexSpeed,
+          customAgentName: retryOptions.customAgentName,
+        });
+        if (executionOptions.customAgentName) {
+          if (!this.deps.validateRetryCustomAgent)
+            throw new Error("Custom Agent validation is unavailable.");
+          await this.deps.validateRetryCustomAgent(
+            session,
+            executionOptions.customAgentName,
+          );
+        }
+        const replyTo = input.edit
+          ? input.edit.replyTo === null
+            ? undefined
+            : sessionReplySchema.parse(input.edit.replyTo)
+          : fixed.request.replyTo;
         if (replyTo) await this.deps.assertSavedReplyTo?.(replyTo);
         const request: SessionTurnQueueCapturedInput["request"] = {
           clientRequestId: requestId,
-          userMessage: fixed.request.userMessage,
+          userMessage: text,
           submitSource: "retry",
           ...(replyTo ? { replyTo } : {}),
-          executionOptions: captureSessionExecutionOptions(
-            input.executionOptions,
-          ),
+          executionOptions,
         };
+        const editedText = text !== fixed.request.userMessage;
         const prepared = await this.prepareExecution(
           session,
           request,
           () => this.readSession(sessionId),
-          false,
+          editedText,
+          retryOptions,
         );
+        if (!editedText && fixed.attachments.length) {
+          if (!this.deps.validateRetryAttachments)
+            throw new Error("Attachment validation is unavailable.");
+          await this.deps.validateRetryAttachments(session, fixed.attachments);
+        }
         const current = await this.readSession(sessionId);
         if (
           !isDeepStrictEqual(
-            captureSessionExecutionOptions(current),
+            captureSessionExecutionOptions({
+              ...current,
+              ...captureRetryExecutionOptions(executionOptions),
+            }),
             request.executionOptions,
           )
         )
           throw new Error(
             "Execution settings changed while preparing the retry.",
           );
-        const changedSinceAcceptance = !isDeepStrictEqual(
+        const sourceChanged = !isDeepStrictEqual(
           {
             text: original.request.userMessage,
             attachments: original.attachments,
           },
           { text: fixed.request.userMessage, attachments: fixed.attachments },
         );
-        // 同じ入力での再試行では指示の出所を維持し、変更して再試行した確定入力は GUI での編集として扱う。
-        const fixedInputOrigin = changedSinceAcceptance
-          ? origin
-          : instructionOrigin;
+        const userEdited =
+          editedText ||
+          sourceChanged ||
+          fixed.retrySource?.userEdited ||
+          fixed.retrySource?.changedSinceAcceptance;
         captured = {
           ...prepared,
-          attachments: structuredClone(fixed.attachments),
+          attachments: editedText
+            ? prepared.attachments
+            : structuredClone(fixed.attachments),
           origin: {
             kind: "gui",
             operation: "send",
@@ -330,10 +399,12 @@ export class MainSessionTurnQueueFacade {
           retrySource: {
             receiptId: source.id,
             turnId: input.turnId,
-            origin: structuredClone(fixedInputOrigin),
-            changedSinceAcceptance,
+            origin: structuredClone(instructionOrigin),
+            changedSinceAcceptance: sourceChanged,
+            ...(userEdited ? { userEdited: true as const } : {}),
           },
         };
+        await this.deps.validateRetrySource?.(owner, captured, current);
         await assertActorCurrent?.();
       } catch (error) {
         throw new SessionTurnQueuePreflightRejectedError(
@@ -627,6 +698,161 @@ export class MainSessionTurnQueueFacade {
     );
   }
 
+  /** 予約の一回分について通常の受付前検証を行い、既知の無効条件だけを確定拒否として分離する。 */
+  async prepareScheduledDelivery(
+    target: SessionTarget,
+    requestId: string,
+    input: {
+      userMessage: string;
+      attachments?: SessionTurnQueueCapturedInput["attachments"];
+      executionOptions?: SessionMessageExecutionOptions;
+    },
+  ): Promise<SessionTurnQueueCapturedInput> {
+    this.deps.assertAccepting();
+    const normalizedId = normalizeSessionTurnClientRequestId(requestId);
+    if (!normalizedId || !this.deps.getSessionForCoordination)
+      throw new Error("Scheduled delivery preparation is unavailable.");
+    /** 予約の宛先を親 Main の世代まで含めて読み直し、編集できる通常の個体であることを確認する。 */
+    const read = async () => {
+      if (target.kind === "auxiliary") {
+        const parent = await this.deps.getSession(target.mainSessionId);
+        this.deps.assertActive();
+        if (
+          !parent ||
+          parent.sessionKind !== "default" ||
+          parent.accessMode !== "active" ||
+          getSessionIncarnationId(parent) !== target.mainIncarnationId
+        )
+          throw new SessionScheduleRejectedError(
+            "The schedule target changed or is unavailable.",
+          );
+      }
+      const session = await this.deps.getSessionForCoordination!(target);
+      this.deps.assertActive();
+      if (
+        !session ||
+        session.id !== target.sessionId ||
+        getSessionIncarnationId(session) !== target.incarnationId ||
+        session.accessMode !== "active" ||
+        (target.kind === "main" && session.sessionKind !== "default")
+      )
+        throw new SessionScheduleRejectedError(
+          "The schedule target changed or is unavailable.",
+        );
+      return session;
+    };
+    const session = await read();
+    const requested = input.executionOptions ?? {};
+    const userMessage = input.userMessage.trim();
+    if (!userMessage)
+      throw new SessionScheduleRejectedError(
+        "A scheduled message is required.",
+      );
+    const settings = await this.deps.getAppSettings();
+    if (!getProviderAppSettings(settings, session.provider).enabled)
+      throw new SessionScheduleRejectedError(
+        "This provider is disabled in Settings.",
+      );
+    try {
+      await this.deps.validateWorkspace(session);
+    } catch (error) {
+      if (
+        error instanceof WorkspaceDirectoryValidationError &&
+        error.reason !== "unavailable"
+      )
+        throw new SessionScheduleRejectedError(error.message);
+      throw error;
+    }
+    const catalog = await this.deps.validateProvider(session);
+    let executionOptions: SessionExecutionOptions;
+    try {
+      executionOptions = this.validateCatalogExecutionOptions(
+        { ...captureSessionExecutionOptions(session), ...requested },
+        catalog.provider,
+        requested,
+      );
+    } catch (error) {
+      throw new SessionScheduleRejectedError(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    /** 既知の不正な添付理由だけを確定拒否へ変換し、一時的な I/O 障害は未受付の延期としてそのまま返す。 */
+    function rethrowAttachmentError(error: unknown): never {
+      if (
+        error instanceof ComposerAttachmentValidationError &&
+        error.reason !== "unavailable"
+      )
+        throw new SessionScheduleRejectedError(error.message);
+      throw error;
+    }
+    let attachments: SessionTurnQueueCapturedInput["attachments"];
+    if (input.attachments !== undefined) {
+      if (!this.deps.validateRetryAttachments)
+        throw new Error(
+          "Scheduled retry attachment validation is unavailable.",
+        );
+      try {
+        await this.deps.validateRetryAttachments(session, input.attachments);
+      } catch (error) {
+        rethrowAttachmentError(error);
+      }
+      attachments = structuredClone(input.attachments);
+    } else {
+      if (!this.deps.resolveScheduledAttachments)
+        throw new Error("Scheduled attachment resolution is unavailable.");
+      try {
+        attachments = await this.deps.resolveScheduledAttachments(
+          session,
+          userMessage,
+        );
+      } catch (error) {
+        rethrowAttachmentError(error);
+      }
+    }
+    const latestSettings = await this.deps.getAppSettings();
+    try {
+      if (!getProviderAppSettings(latestSettings, session.provider).enabled)
+        throw new Error("This provider is disabled in Settings.");
+      assertModelEnabled(
+        latestSettings.modelAvailability,
+        session.provider,
+        executionOptions.model,
+      );
+    } catch (error) {
+      throw new SessionScheduleRejectedError(
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+    const current = await read();
+    if (
+      current.provider !== session.provider ||
+      current.workspacePath !== session.workspacePath
+    )
+      throw new SessionScheduleRejectedError(
+        "The Session identity changed during queue acceptance.",
+      );
+    this.deps.assertAccepting();
+    return {
+      request: {
+        clientRequestId: normalizedId,
+        userMessage,
+        submitSource: "composer",
+        executionOptions,
+      },
+      attachments,
+      provider: session.provider,
+      workspacePath: session.workspacePath,
+      origin: {
+        kind: "schedule",
+        operation: "send",
+        targetSessionId: target.sessionId,
+        targetIncarnationId: target.incarnationId,
+        targetSnapshot: captureSessionTurnQueueDisplay(session),
+        requestedExecutionOptions: requested,
+      },
+    };
+  }
+
   /** ワークスペース、Provider、実行設定、必要な添付を検証し、再照合した実行先とともに捕捉する。 */
   private async prepareExecution(
     session: Session,
@@ -638,38 +864,11 @@ export class MainSessionTurnQueueFacade {
     this.deps.assertAccepting();
     await this.deps.validateWorkspace(session);
     const catalog = await this.deps.validateProvider(session);
-    const executionOptions = validateSessionExecutionOptions(
+    const executionOptions = this.validateCatalogExecutionOptions(
       request.executionOptions,
       catalog.provider,
+      requested,
     );
-    const model = catalog.provider.models.find(
-      (entry) => entry.id === executionOptions.model,
-    );
-    const speed =
-      requested?.codexSpeed ??
-      (executionOptions.codexSpeed === "ultrafast" ? "ultrafast" : undefined);
-    if (
-      speed !== undefined &&
-      !getCodexSpeedOptions(catalog.provider.id, model).some(
-        (option) => option.value === speed,
-      )
-    ) {
-      throw new Error("The selected speed is not supported by this model.");
-    }
-    if (requested) {
-      if (!model)
-        throw new Error(
-          "The selected message model is not in the recipient's discovered model list.",
-        );
-      if (
-        executionOptions.reasoningEffort !== "" &&
-        !model.reasoningEfforts.includes(executionOptions.reasoningEffort)
-      ) {
-        throw new Error(
-          "The selected message depth is not supported by this model.",
-        );
-      }
-    }
     const preview = resolveAttachments
       ? await this.deps.preview(session, request.userMessage)
       : { attachments: [], errors: [] };
@@ -693,6 +892,47 @@ export class MainSessionTurnQueueFacade {
       provider: session.provider,
       workspacePath: session.workspacePath,
     };
+  }
+
+  /** 現在のカタログに対して、実行設定の整合を検証する。 */
+  private validateCatalogExecutionOptions(
+    rawOptions: SessionExecutionOptions,
+    provider: ModelCatalogProvider,
+    requested?: SessionMessageExecutionOptions,
+  ): SessionExecutionOptions {
+    const executionOptions = validateSessionExecutionOptions(
+      rawOptions,
+      provider,
+    );
+    const model = provider.models.find(
+      (entry) => entry.id === executionOptions.model,
+    );
+    const speed =
+      requested?.codexSpeed ??
+      (executionOptions.codexSpeed === "ultrafast" ? "ultrafast" : undefined);
+    if (
+      speed !== undefined &&
+      !getCodexSpeedOptions(provider.id, model).some(
+        (option) => option.value === speed,
+      )
+    ) {
+      throw new Error(
+        `Speed: ${speed} is unavailable for ${executionOptions.model}.`,
+      );
+    }
+    if (requested) {
+      if (!model)
+        throw new Error(`Model: ${executionOptions.model} is unavailable.`);
+      if (
+        executionOptions.reasoningEffort !== "" &&
+        !model.reasoningEfforts.includes(executionOptions.reasoningEffort)
+      ) {
+        throw new Error(
+          `Depth: ${executionOptions.reasoningEffort} is unavailable for ${executionOptions.model}.`,
+        );
+      }
+    }
+    return executionOptions;
   }
 
   /** クライアント要求 ID から受付記録を引き、既知の結果を実行サービスと照合する。 */

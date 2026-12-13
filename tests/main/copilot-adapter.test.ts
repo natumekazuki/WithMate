@@ -2475,13 +2475,13 @@ describe("CopilotAdapter env", () => {
     assert.deepEqual(prompt.imagePaths, []);
   });
 
-  /** 利用枠の残率を 0–1 から百分率へ直し、件数・超過・更新日の情報を保持する。 */
-  it("quota snapshot は Copilot の 0-1 percentage を 0-100 表示用へ正規化する", () => {
+  /** 利用枠の百分率残量（0.5% や 1% を含む）をそのまま保持し、件数・超過・更新日の情報を引き継ぐ。 */
+  it("quota snapshot は Copilot の百分率 percentage をそのまま保持する", () => {
     const snapshots = toProviderQuotaSnapshots({
       premium_interactions: {
         entitlementRequests: 500,
-        usedRequests: 125,
-        remainingPercentage: 0.75,
+        usedRequests: 497.5,
+        remainingPercentage: 0.5,
         overage: 0,
         overageAllowedWithExhaustedQuota: false,
         resetDate: "2026-04-01T00:00:00.000Z",
@@ -2492,8 +2492,8 @@ describe("CopilotAdapter env", () => {
       {
         quotaKey: "premium_interactions",
         entitlementRequests: 500,
-        usedRequests: 125,
-        remainingPercentage: 75,
+        usedRequests: 497.5,
+        remainingPercentage: 0.5,
         overage: 0,
         overageAllowedWithExhaustedQuota: false,
         resetDate: "2026-04-01T00:00:00.000Z",
@@ -2501,7 +2501,7 @@ describe("CopilotAdapter env", () => {
     ]);
   });
 
-  /** 測定時刻とプロバイダー識別子を付け、正規化した利用枠をテレメトリーに載せる。 */
+  /** 測定時刻とプロバイダー識別子を付け、百分率の利用枠をテレメトリーに載せる。 */
   it("quota snapshot から provider telemetry を組み立てる", () => {
     const telemetry = buildCopilotProviderQuotaTelemetry(
       "copilot",
@@ -2509,7 +2509,7 @@ describe("CopilotAdapter env", () => {
         premium_interactions: {
           entitlementRequests: 420,
           usedRequests: 118,
-          remainingPercentage: 0.719,
+          remainingPercentage: 71.9,
           overage: 0,
           overageAllowedWithExhaustedQuota: false,
           resetDate: "2026-04-01T00:00:00.000Z",
@@ -2526,7 +2526,7 @@ describe("CopilotAdapter env", () => {
           quotaKey: "premium_interactions",
           entitlementRequests: 420,
           usedRequests: 118,
-          remainingPercentage: 71.89999999999999,
+          remainingPercentage: 71.9,
           overage: 0,
           overageAllowedWithExhaustedQuota: false,
           resetDate: "2026-04-01T00:00:00.000Z",

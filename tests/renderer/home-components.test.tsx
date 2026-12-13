@@ -3691,7 +3691,7 @@ describe("HomeRightPane", () => {
     const monitorHtml = renderHomeRightPane("monitor");
     const characterHtml = renderHomeRightPane("characters");
     const tablistMatch = monitorHtml.match(
-      /<div class="home-pane-toggle" role="tablist" aria-label="Home right pane">[\s\S]*?<\/div>/,
+      /<div class="home-pane-toggle" role="tablist" aria-label="Home right pane"[^>]*>[\s\S]*?<\/div>/,
     );
 
     assert.ok(tablistMatch);

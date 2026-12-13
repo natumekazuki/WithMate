@@ -8,7 +8,7 @@ import type { MainIpcSessionRuntimeDeps } from "../../src-electron/ipc/contracts
 // @test-value v2
 // kind = "contract"
 // claim = "失敗Turn再実行IPCは対象MainまたはAuxiliaryの親を所有するmain frameだけを許可し、非同期受付時にも認可を確認する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#gui-turn-queue" }
+// oracle = { type = "contract", ref = "src-electron/ipc/session-runtime.ts: withmate:retry-failed-session-turn" }
 // fault = "別Windowやframeの要求を許す、認可失効後にqueueへ受付する"
 // observable = "IPC拒否とfacadeの対象、非同期受付時の認可callback結果"
 // observation_boundary = "public-boundary"

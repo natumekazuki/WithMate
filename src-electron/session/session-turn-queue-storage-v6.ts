@@ -20,6 +20,7 @@ import type { QueuedRunningInput } from "./session-runtime-storage-contract.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { normalizeSessionTurnClientRequestId } from "../../src-shared/session/runtime-state.js";
 import { applyTurnPermissionOverride } from "../../src-shared/session/session-execution-options.js";
+import { isPreStartTurnFailure } from "../../src-shared/session/session-turn-queue.js";
 import { readForceTurnAutoRunAndFullAccess } from "../app/app-settings-storage.js";
 import { isManagedSubagentDelivery } from "../../src-shared/session/session-turn-queue.js";
 import type { LocalPrCiCompletion } from "../../src-shared/local-pr/local-pr-ci-contract.js";
@@ -69,6 +70,7 @@ import {
   readMainRetryFrame,
 } from "../storage/conversation-threads.js";
 import { MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS } from "./session-storage-v6.js";
+import { recordSessionScheduleSettlement } from "./session-schedule-schema-v9.js";
 
 /** キュー受付の DB 行。元の受付、編集後の入力、送出時の内容と、実行状態・メッセージ位置を別々に持つ。 */
 type QueueRow = {
@@ -495,6 +497,17 @@ export class SessionTurnQueueStorageV6 {
     return this.admitInput(owner, captured, claim);
   }
 
+  /** 予約の一回分を、予約側の試行記録と同じトランザクションで通常キューに積む。 */
+  enqueueScheduledRun(
+    owner: SessionTurnQueueOwner,
+    captured: SessionTurnQueueCapturedInput,
+  ): SessionTurnQueueReceipt {
+    if (captured.origin?.kind !== "schedule")
+      throw new Error("A scheduled run requires a schedule origin.");
+    return this.admitInput(owner, captured, undefined, false, undefined, true)
+      .receipt;
+  }
+
   /** 一般の受付と正規のユーザー相談回答を、同じ保存処理へ渡す。 */
   private admitInput(
     owner: SessionTurnQueueOwner,
@@ -502,6 +515,7 @@ export class SessionTurnQueueStorageV6 {
     claim?: { unreleasedSourceTurnIds: readonly string[] },
     userCoordinationAnswer = false,
     ciTarget?: SessionTarget,
+    scheduled = false,
   ): SessionTurnQueueAdmission {
     const requestId = normalizeSessionTurnClientRequestId(
       captured.request.clientRequestId,
@@ -543,6 +557,8 @@ export class SessionTurnQueueStorageV6 {
       } else if (acceptance.origin?.kind === "local-pr-ci") {
         throw new Error("CI results require the internal completion path.");
       }
+      if (acceptance.origin?.kind === "schedule" && !scheduled)
+        throw new Error("Scheduled input requires the internal schedule path.");
       assertSessionLifecycleReady(
         this.db,
         target?.parent_session_id ?? owner.sessionId,
@@ -625,6 +641,7 @@ export class SessionTurnQueueStorageV6 {
         auxiliary &&
         !managedCaller &&
         !ciTarget &&
+        !scheduled &&
         !isManagedSubagentDelivery(acceptance.origin)
       ) {
         const request = captured.request;
@@ -765,6 +782,30 @@ export class SessionTurnQueueStorageV6 {
           .all(owner.sessionId, owner.incarnationId) as QueueRow[]
       ).map((row) => {
         const receipt = this.toReceipt(row);
+        if (isPreStartTurnFailure(receipt)) {
+          const auxiliary = row.auxiliary_session_id !== null;
+          const ownerColumn = auxiliary ? "auxiliary_session_id" : "session_id";
+          const anchor = this.db
+            .prepare(
+              `
+            SELECT MIN(t.user_message_seq) AS seq FROM session_turns_v6 t
+            WHERE t.${ownerColumn} = ?
+              AND (t.started_at > ? OR (t.started_at = ? AND EXISTS (
+                SELECT 1 FROM session_turn_queue_v6 next
+                WHERE next.${ownerColumn} = t.${ownerColumn}
+                  AND next.incarnation_id = ? AND next.turn_id = CAST(t.id AS TEXT)
+                  AND next.input_turn_id IS NULL AND next.sequence > ?
+              )))`,
+            )
+            .get(
+              owner.sessionId,
+              row.created_at,
+              row.created_at,
+              owner.incarnationId,
+              row.sequence,
+            ) as { seq: number | null };
+          receipt.displayBeforeMessageSeq = anchor?.seq ?? null;
+        }
         return row.auxiliary_session_id === null
           ? {
               ...receipt,
@@ -1243,6 +1284,8 @@ export class SessionTurnQueueStorageV6 {
         throw new Error("Managed Subagent results must start a new Turn.");
       if (receipt.captured.origin?.kind === "local-pr-ci")
         throw new Error("Local PR CI results must start a new Turn.");
+      if (receipt.captured.origin?.kind === "schedule")
+        throw new Error("Scheduled input must start a new Turn.");
       if (
         receipt.state !== "queued" ||
         (collectionTurnId && receipt.captured.retrySource)
@@ -1378,12 +1421,16 @@ export class SessionTurnQueueStorageV6 {
         return receipt;
       if (receipt.state !== "starting" && receipt.state !== "running")
         throw new Error("Queue receipt is not executing.");
+      const now = new Date().toISOString();
       this.db
         .prepare(
           "UPDATE session_turn_queue_v6 SET state = ?, reason = ?, updated_at = ? WHERE id = ?",
         )
-        .run(state, reason ?? null, new Date().toISOString(), id);
-      return this.required(owner, id);
+        .run(state, reason ?? null, now, id);
+      const settled = this.required(owner, id);
+      if (settled.accepted?.origin?.kind === "schedule")
+        recordSessionScheduleSettlement(this.db, settled, now);
+      return settled;
     });
   }
 
@@ -1396,12 +1443,16 @@ export class SessionTurnQueueStorageV6 {
       const receipt = this.required(owner, id);
       // キャンセルの対象はこの受付レコードだけ。送出と競合しても、Turn の停止には切り替えない。
       if (receipt.state !== "queued") return receipt;
+      const now = new Date().toISOString();
       this.db
         .prepare(
           "UPDATE session_turn_queue_v6 SET state = 'canceled', updated_at = ? WHERE id = ?",
         )
-        .run(new Date().toISOString(), id);
-      return this.required(owner, id);
+        .run(now, id);
+      const canceled = this.required(owner, id);
+      if (canceled.accepted?.origin?.kind === "schedule")
+        recordSessionScheduleSettlement(this.db, canceled, now);
+      return canceled;
     });
   }
 

@@ -298,6 +298,72 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       cliSchema.pr_ci_run.description,
       /\.withmate\/ci\.yml[^\n]*:\ncommands:\n  - npm test/u,
     );
+    for (const operation of [
+      "pr_create",
+      "pr_submit",
+      "pr_update_description",
+      "pr_diff",
+    ] as const) {
+      const tool = tools.find(
+        ({ name }) => name === `${toolPrefix}${operation}`,
+      );
+      assert.equal(tool?.description, cliSchema[operation].description);
+    }
+    for (const pattern of [/full diff/u, /merge base/u, /submitted head/u]) {
+      assert.match(cliSchema.pr_create.description, pattern);
+    }
+    assert.doesNotMatch(
+      cliSchema.pr_submit.description,
+      /compare and review the new version separately/i,
+    );
+    for (const pattern of [
+      /expectedVersion/u,
+      /pr_diff.*mode:"full"/u,
+      /merg.*new GUI approval/iu,
+      /full diff/u,
+      /merge base/u,
+      /latest submitted head/u,
+      /pr_comment/u,
+      /omit.*keep.*existing description/iu,
+    ]) {
+      assert.match(cliSchema.pr_submit.description, pattern);
+    }
+    for (const pattern of [
+      /expectedVersion/u,
+      /without changing the submitted commits or approval/u,
+      /full diff/u,
+      /merge base/u,
+      /latest submitted head/u,
+      /pr_comment/u,
+    ]) {
+      assert.match(cliSchema.pr_update_description.description, pattern);
+    }
+    for (const pattern of [
+      /mode:"full"/u,
+      /primary/u,
+      /mode:"previous"/u,
+      /supplement/u,
+    ]) {
+      assert.match(cliSchema.pr_diff.description, pattern);
+    }
+    const helpResult = await promisify(execFile)(
+      process.execPath,
+      [bundledCli, "help"],
+      { env, cwd: directory, windowsHide: true },
+    );
+    const mcpInstructions = client.getInstructions() ?? "";
+    for (const guidance of [helpResult.stdout, mcpInstructions]) {
+      for (const pattern of [
+        /full diff/u,
+        /merge base/u,
+        /latest submitted head/u,
+        /pr_comment/u,
+        /pr_diff.*mode:"full"/u,
+        /"previous".*supplement/u,
+      ]) {
+        assert.match(guidance, pattern);
+      }
+    }
     assert.deepEqual(
       tools
         .filter(({ name }) => name.startsWith(toolPrefix + "pr_"))

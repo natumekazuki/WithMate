@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -17,6 +18,7 @@ export type HomeDashboardScreenProps = {
   recentSessionsPanel: ReactNode;
   rightPane: ReactNode;
   launchDialog: ReactNode;
+  revealRightPaneToken?: number;
 };
 
 /** 両ペインをスプリッターで配置し、折りたたまれた領域はキーボードや支援技術の対象から外す。 */
@@ -27,8 +29,13 @@ export function HomeDashboardScreen({
   recentSessionsPanel,
   rightPane,
   launchDialog,
+  revealRightPaneToken = 0,
 }: HomeDashboardScreenProps) {
   const [monitorWidthRatio, setMonitorWidthRatio] = useState(0.5);
+  useEffect(() => {
+    if (revealRightPaneToken === 0) return;
+    setMonitorWidthRatio((ratio) => (ratio <= 0 ? 0.5 : ratio));
+  }, [revealRightPaneToken]);
   const layoutRef = useRef<HTMLElement>(null);
   const sessionsId = useId();
   const monitorId = useId();

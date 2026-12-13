@@ -9,7 +9,10 @@ import {
 import { flushSync } from "react-dom";
 
 import { currentTimestampLabel } from "../../src-shared/time-state.js";
-import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import {
+  captureRetryExecutionOptions,
+  captureSessionExecutionOptions,
+} from "../../src-shared/session/session-execution-options.js";
 import type {
   DiscoveredCustomAgent,
   DiscoveredSkill,
@@ -103,6 +106,7 @@ import {
 } from "../chat/auxiliary-launch-state.js";
 import { AuxiliaryLaunchProviderDialog } from "../chat/AuxiliaryLaunchProviderDialog.js";
 import { SessionInstructionsControl } from "../chat/composer/session-instructions-control.js";
+import { SessionSchedulesControl } from "../chat/composer/session-schedules-control.js";
 import type { SessionInstructionsTarget } from "../../src-shared/session/session-instructions.js";
 import { useAuxiliaryCreation } from "../chat/use-auxiliary-creation.js";
 import { useAuxiliaryLaunchDialogState } from "../chat/use-auxiliary-launch-dialog-state.js";
@@ -186,7 +190,10 @@ import {
   queuedTurnEditOwner,
   useQueuedTurnEdit,
 } from "../chat/conversation/use-queued-turn-edit.js";
-import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
+import {
+  isPreStartTurnFailure,
+  type SessionTurnQueueReceipt,
+} from "../../src-shared/session/session-turn-queue.js";
 import { PreviewWheelZoomStepContext } from "../settings/preview-zoom-settings-context.js";
 import {
   resolveOpenPathFeedback,
@@ -393,12 +400,6 @@ export default function AgentSessionWindowApp() {
     ownerId: string;
     message: string;
   } | null>(null);
-  const [failedRetryFeedback, setFailedRetryFeedback] = useState<{
-    ownerId: string;
-    incarnationId: string;
-    lastUserSeq: number | null;
-    message: string;
-  } | null>(null);
   const mainSessionRuntime = useMainSessionRuntime({
     api: withmateApi,
     selectedId,
@@ -516,6 +517,18 @@ export default function AgentSessionWindowApp() {
       auxiliaryWorkspace.selectSession(payload.auxiliarySessionId);
     });
   }, [auxiliaryWorkspace.selectSession, selectedId, withmateApi]);
+  const [scheduleRunJump, setScheduleRunJump] = useState<{
+    column: "main" | "auxiliary";
+    sessionId: string;
+    seq: number;
+    token: number;
+  } | null>(null);
+  const [scheduleRunJumpFeedback, setScheduleRunJumpFeedback] = useState<
+    string | null
+  >(null);
+  const scheduleRunJumpSeqRef = useRef(0);
+  const auxiliaryWidthRatioRef = useRef(auxiliaryWorkspace.widthRatio);
+  auxiliaryWidthRatioRef.current = auxiliaryWorkspace.widthRatio;
   const activeAuxiliarySession =
     auxiliaryWorkspace.target === "auxiliary"
       ? auxiliaryWorkspace.selectedSession
@@ -707,6 +720,93 @@ export default function AgentSessionWindowApp() {
     auxiliaryWorkspace.widthRatio,
     auxiliaryWorkspace.setWidthRatio,
   ]);
+  useEffect(() => {
+    /** 表示対象の Session が変わるか閉じられたら、待機中の予約 Turn 照会を失効させる。 */
+    return () => {
+      scheduleRunJumpSeqRef.current += 1;
+    };
+  }, [selectedId]);
+  useEffect(() => {
+    if (!withmateApi?.subscribeOpenScheduleRunConversation || !selectedId) {
+      return;
+    }
+    return withmateApi.subscribeOpenScheduleRunConversation((request) => {
+      const ownerId =
+        request.target.kind === "main"
+          ? request.target.sessionId
+          : request.target.mainSessionId;
+      if (ownerId !== selectedId) {
+        return;
+      }
+      if (!requestCentralSurfaceCloseRef.current()) {
+        return;
+      }
+      // 受理した遷移ごとに Window 内の世代を進め、Turn を指定しない遷移でも前の照会を失効させる。
+      // 結果は購読の寿命ではなくこの世代で照合し、購読を張り替えても最新要求を完了する。
+      const token = ++scheduleRunJumpSeqRef.current;
+      /** この遷移が Window で最後に受理したものか判定する。 */
+      const isLatest = () => scheduleRunJumpSeqRef.current === token;
+      setScheduleRunJumpFeedback(null);
+      setManagedNavigation(null);
+      setManagedView(null);
+      if (request.target.kind === "auxiliary") {
+        auxiliaryWorkspace.selectSession(request.target.sessionId);
+        if (auxiliaryWidthRatioRef.current <= 0) {
+          auxiliaryWorkspace.setWidthRatio(0.5);
+        }
+      } else if (auxiliaryWidthRatioRef.current >= 1) {
+        auxiliaryWorkspace.setWidthRatio(0.5);
+      }
+      if (!request.turnId) {
+        return;
+      }
+      const turnId = request.turnId;
+      void withmateApi
+        .readSessionExecution(ownerId, "get_execution", {
+          target: request.target,
+          turnId,
+        })
+        .then((result) => {
+          if (!isLatest()) {
+            return;
+          }
+          if (!result.ok) {
+            setScheduleRunJumpFeedback(
+              result.message || `Could not locate Turn ${turnId}.`,
+            );
+            return;
+          }
+          const seq = result.assistantMessageSeq ?? result.userMessageSeq;
+          if (seq === null) {
+            setScheduleRunJumpFeedback(
+              `Turn ${turnId} has no saved message to display.`,
+            );
+            return;
+          }
+          setScheduleRunJump({
+            column: request.target.kind === "auxiliary" ? "auxiliary" : "main",
+            sessionId: request.target.sessionId,
+            seq,
+            token,
+          });
+        })
+        .catch((error) => {
+          if (!isLatest()) {
+            return;
+          }
+          setScheduleRunJumpFeedback(
+            error instanceof Error
+              ? error.message
+              : `Could not locate Turn ${turnId}.`,
+          );
+        });
+    });
+  }, [
+    auxiliaryWorkspace.selectSession,
+    auxiliaryWorkspace.setWidthRatio,
+    selectedId,
+    withmateApi,
+  ]);
   const handleSidePaneChange = useCallback(
     (sidePane: SessionSidePane) => {
       void persistChatLayoutPreference(withmateApi, {
@@ -760,6 +860,9 @@ export default function AgentSessionWindowApp() {
       >
     >
   >({});
+  const [recoveryReceipts, setRecoveryReceipts] = useState<
+    Partial<Record<"main" | "auxiliary", readonly SessionTurnQueueReceipt[]>>
+  >({});
   const observeTurnReceipts = useCallback(
     (
       receipts: readonly SessionTurnQueueReceipt[],
@@ -769,7 +872,13 @@ export default function AgentSessionWindowApp() {
         kind: "main" | "auxiliary";
       },
     ) => {
-      mainSessionRuntime.observeTurnReceipts(receipts);
+      for (const receipt of mainSessionRuntime.observeTurnReceipts(receipts))
+        queueEditor.completeRetry(receipt);
+      setRecoveryReceipts((current) =>
+        current[owner.kind] === receipts
+          ? current
+          : { ...current, [owner.kind]: receipts },
+      );
       const receipt = receipts.find(
         (item) =>
           item.sessionId === owner.sessionId &&
@@ -799,7 +908,7 @@ export default function AgentSessionWindowApp() {
         };
       });
     },
-    [mainSessionRuntime.observeTurnReceipts],
+    [mainSessionRuntime.observeTurnReceipts, queueEditor.completeRetry],
   );
   const stopMainIncarnation = selectedSession
     ? getSessionIncarnationId(selectedSession)
@@ -965,6 +1074,7 @@ export default function AgentSessionWindowApp() {
             mainView?.missingEditFrameId === editFrame))))
       ? queuedEditForTarget
       : undefined;
+  const retryEdit = activeQueuedTurnEdit?.retry;
   const composerOwner = useMemo<ComposerOwner>(
     () =>
       activeQueuedTurnEdit
@@ -974,27 +1084,24 @@ export default function AgentSessionWindowApp() {
   );
   const currentComposerOwner = useRef(composerOwner);
   currentComposerOwner.current = composerOwner;
-  const subscribeMainReply = useCallback(
+  const subscribeComposerReply = useCallback(
     (listener: () => void) =>
-      composerRegistry.subscribe(normalComposerOwner, listener),
-    [composerRegistry, normalComposerOwner],
+      composerRegistry.subscribe(composerOwner, listener),
+    [composerRegistry, composerOwner],
   );
-  const readMainReply = useCallback(
-    () =>
-      normalComposerOwner.kind === "main"
-        ? composerRegistry.get(normalComposerOwner).reply
-        : undefined,
-    [composerRegistry, normalComposerOwner],
+  const readComposerReply = useCallback(
+    () => composerRegistry.get(composerOwner).reply,
+    [composerRegistry, composerOwner],
   );
-  const mainReply = useSyncExternalStore(
-    subscribeMainReply,
-    readMainReply,
-    readMainReply,
+  const composerReply = useSyncExternalStore(
+    subscribeComposerReply,
+    readComposerReply,
+    readComposerReply,
   );
   const composerDraft =
     activeQueuedTurnEdit?.receipt.captured.request.userMessage ??
     (auxiliaryWorkspace.target === "auxiliary"
-      ? (activeAuxiliarySession?.composerDraft ?? "")
+      ? activeAuxiliarySession?.composerDraft
       : "");
   const isAuxiliaryTargetUnavailable =
     auxiliaryWorkspace.target === "auxiliary" && !activeAuxiliarySession;
@@ -1056,6 +1163,7 @@ export default function AgentSessionWindowApp() {
       activeAuxiliarySession.messages.length)
     : (selectedSession?.messageCount ?? selectedSession?.messages.length ?? 0);
   const prepareCentralSurfaceOpenRef = useRef<() => boolean>(() => false);
+  const requestCentralSurfaceCloseRef = useRef<() => boolean>(() => true);
   const filesFeatureRef = useRef<SessionFilesFeatureHandle>(null);
   const [filesPaneHost, setFilesPaneHost] = useState<HTMLDivElement | null>(
     null,
@@ -1122,6 +1230,7 @@ export default function AgentSessionWindowApp() {
       isPromptTemplateWorkspaceOpen,
     ],
   );
+  requestCentralSurfaceCloseRef.current = requestCentralSurfaceClose;
   useEffect(() => {
     if (!isConversationHidden || !activeRunSessionId) {
       setPreviewChatActivity((current) =>
@@ -1213,11 +1322,36 @@ export default function AgentSessionWindowApp() {
       })
     )
       return null;
+    const receipts =
+      recoveryReceipts[activeAuxiliarySession ? "auxiliary" : "main"];
+    // 行で回復できる入力や受付不明の履歴は、旧 Dock から別の要求として送らない。
+    if (
+      receipts?.some(
+        (receipt) =>
+          receipt.sessionId === recoverySession?.id &&
+          receipt.incarnationId === recoveryIncarnation &&
+          !receipt.inputTurnId &&
+          (receipt.state === "failed" || receipt.state === "interrupted") &&
+          (receipt.userMessageSeq === retrySource.userMessageSeq ||
+            (isPreStartTurnFailure(receipt) &&
+              (receipt.displayBeforeMessageSeq == null ||
+                receipt.displayBeforeMessageSeq > retrySource.userMessageSeq))),
+      )
+    )
+      return null;
     return {
       kind: retrySource.kind,
       lastRequestText: retrySource.lastRequestText,
     };
-  }, [retrySource, isSelectedSessionReadOnly, visibleSessionRunState]);
+  }, [
+    retrySource,
+    recoveryReceipts,
+    activeAuxiliarySession,
+    recoverySession?.id,
+    recoveryIncarnation,
+    isSelectedSessionReadOnly,
+    visibleSessionRunState,
+  ]);
   const retryRequestKey = retryState
     ? `${recoverySession?.id}:${recoveryIncarnation}:${retrySource?.userMessageSeq}`
     : "";
@@ -1610,10 +1744,14 @@ export default function AgentSessionWindowApp() {
       selectedProviderCatalog && displayedSession
         ? getReasoningEffortOptionsForModel(
             selectedProviderCatalog,
-            displayedSession.model,
+            retryEdit?.executionOptions.model ?? displayedSession.model,
           )
         : [],
-    [displayedSession, selectedProviderCatalog],
+    [
+      displayedSession,
+      selectedProviderCatalog,
+      retryEdit?.executionOptions.model,
+    ],
   );
   const modelOptions = useMemo(() => {
     if (!selectedProviderCatalog) {
@@ -1687,11 +1825,15 @@ export default function AgentSessionWindowApp() {
   const isRetryEditDisabled = isRetryActionDisabled || isComposerDisabled;
   const { handleExpandActionDock, handleToggleActionDock } = chatShellFeature;
   /** 予約の編集を開始し、予約元のMain枠またはAuxiliaryを表示して入力欄を開く。 */
-  const handleBeginQueuedTurnEdit = (receipt: SessionTurnQueueReceipt) => {
+  const handleBeginQueuedTurnEdit = (
+    receipt: SessionTurnQueueReceipt,
+    retryTarget?: import("../../src-shared/session/session-target.js").SessionTarget,
+  ) => {
     if (composerRegistry.isFrozen || isSelectedSessionReadOnly) return;
     void queueEditor.begin(
       receipt,
       receipt.sessionId === selectedId ? mainFrameId : undefined,
+      retryTarget,
     );
     if (receipt.sessionId === selectedId) auxiliaryWorkspace.setTarget("main");
     else {
@@ -1770,9 +1912,9 @@ export default function AgentSessionWindowApp() {
   const replyRevision = useRef(0);
   const auxiliaryReply = replyDraft?.owner === replyOwner ? replyDraft : null;
   const selectedReply = activeQueuedTurnEdit
-    ? null
+    ? retryEdit && composerReply
     : normalComposerOwner.kind === "main"
-      ? mainReply
+      ? composerReply
       : auxiliaryReply;
   /** 受付時のリビジョンと一致するAuxiliaryの返信選択だけを消す。 */
   const clearReply = (revision: number | undefined) => {
@@ -1789,26 +1931,27 @@ export default function AgentSessionWindowApp() {
       loadedSession.sessionKind !== "default" ||
       isSelectedSessionReadOnly ||
       composerRegistry.isFrozen ||
-      activeQueuedTurnEdit ||
+      (activeQueuedTurnEdit &&
+        (!retryEdit || activeQueuedTurnEdit.phase !== "editing")) ||
       isAuxiliaryTargetUnavailable
     )
       return;
-    if (normalComposerOwner.kind === "main") {
-      if (composerRegistry.get(normalComposerOwner).reply?.key === key) {
-        composerRegistry.setReply(normalComposerOwner, undefined);
+    if (retryEdit || normalComposerOwner.kind === "main") {
+      if (composerRegistry.get(composerOwner).reply?.key === key) {
+        composerRegistry.setReply(composerOwner, undefined);
         return;
       }
       const pending = { key };
-      composerRegistry.setReply(normalComposerOwner, pending);
+      composerRegistry.setReply(composerOwner, pending);
       void readReplyQuote(loadedSession.id, reference).then(
         (reply) => {
-          composerRegistry.resolveReply(normalComposerOwner, pending, {
+          composerRegistry.resolveReply(composerOwner, pending, {
             key,
             reference: reply.reference,
           });
         },
         (error: unknown) => {
-          composerRegistry.resolveReply(normalComposerOwner, pending, {
+          composerRegistry.resolveReply(composerOwner, pending, {
             key,
             error: resolveSessionRunErrorMessage(
               error,
@@ -1941,7 +2084,8 @@ export default function AgentSessionWindowApp() {
     if (managedChild || composerRegistry.isFrozen) return;
     if (activeQueuedTurnEdit) {
       const id = activeQueuedTurnEdit.receipt.sessionId;
-      if (await queueEditor.submit(id))
+      if (retryEdit && hasUncertainTurnFor(id)) return;
+      if (await queueEditor.submit(id, mainSessionRuntime.submitFailedRetry))
         requestAnimationFrame(() => {
           if (
             currentComposerOwner.current === normalComposerOwner ||
@@ -2228,13 +2372,42 @@ export default function AgentSessionWindowApp() {
   /** Mainの実行設定変更を、最新のセッション・カタログと読み取り専用状態に基づいて処理する。 */
   const runMainRuntimeOption = async (option: MainRuntimeOption) => {
     if (!withmateApi) return;
+    const current = getCurrentMainSession();
+    const local =
+      retryEdit &&
+      (option.kind === "model" ||
+        option.kind === "reasoning-effort" ||
+        option.kind === "codex-speed" ||
+        option.kind === "custom-agent");
+    if (
+      current &&
+      retryEdit &&
+      option.kind === "codex-speed" &&
+      current.provider !== "codex"
+    ) {
+      queueEditor.setRetryOptions(current.id, {
+        ...retryEdit.executionOptions,
+        codexSpeed: option.value,
+      });
+      return;
+    }
     await runMainRuntimeOptionOperation({
-      session: getCurrentMainSession(),
+      session:
+        current && local
+          ? { ...current, ...retryEdit.executionOptions }
+          : current,
       isReadOnly: isSelectedSessionReadOnly,
       providerCatalog: selectedProviderCatalog,
       option,
       /** 以前の失敗表示を消し、確認済みのレビュアー変更や承認の選択を添えて保存する。 */
       persist: (nextSession, confirmedReviewerChange, approvalChoice) => {
+        if (local) {
+          queueEditor.setRetryOptions(
+            nextSession.id,
+            captureRetryExecutionOptions(nextSession),
+          );
+          return Promise.resolve(nextSession);
+        }
         setExecutionOptionsFeedback(null);
         return Promise.resolve(
           selectMainExecutionOptions(
@@ -3308,11 +3481,31 @@ export default function AgentSessionWindowApp() {
     /** ファイルの保存領域と区別して、Mainのワークスペースをエクスプローラーで開く。 */
     onOpenSessionExplorer: () => void handleOpenSessionExplorer(),
   });
+  /** 再送の編集では、会話の既定値を変更せずにカスタムエージェントを選ぶ。 */
+  const selectRetryCustomAgent = (agent: DiscoveredCustomAgent | null) => {
+    if (!retryEdit) return;
+    queueEditor.setRetryOptions(renderedSession.id, {
+      ...retryEdit.executionOptions,
+      customAgentName: agent?.name ?? "",
+    });
+    setIsAgentPickerOpen(false);
+  };
+  const composerIncarnationId = getSessionIncarnationId(renderedSession);
+  const retryEditRequestId = retryEdit?.submission?.requestId;
+  const resendRejection =
+    !activeQueuedTurnEdit || retryEditRequestId
+      ? mainSessionRuntime.resendRecoveryError(
+          renderedSession.id,
+          composerIncarnationId,
+          retryEditRequestId,
+        )
+      : "";
   const chatComposerFeature = composerFeature.buildSurface({
     session: activeQueuedTurnEdit
       ? {
           ...renderedSession,
-          ...activeQueuedTurnEdit.receipt.captured.request.executionOptions,
+          ...(retryEdit?.executionOptions ??
+            activeQueuedTurnEdit.receipt.captured.request.executionOptions),
         }
       : renderedSession,
     canRemoveAdditionalDirectories: true,
@@ -3328,16 +3521,13 @@ export default function AgentSessionWindowApp() {
         ? activeQueuedTurnEdit.phase === "beginning" ||
           activeQueuedTurnEdit.phase === "saving"
         : isInputSubmissionPending || hasPendingSubmitFor(renderedSession.id),
-      hasUncertainTurn: hasUncertainTurnFor(renderedSession.id),
+      uncertainRequestId: mainSessionRuntime.uncertainRequestId(
+        renderedSession.id,
+        composerIncarnationId,
+      ),
+      editCapturedSelection: !!retryEdit,
       inputAcceptanceError: !activeQueuedTurnEdit ? steeringError : undefined,
-      inputError:
-        activeQueuedTurnEdit?.error ||
-        (!activeQueuedTurnEdit
-          ? mainSessionRuntime.resendRecoveryError(
-              renderedSession.id,
-              getSessionIncarnationId(renderedSession),
-            )
-          : ""),
+      inputError: resendRejection || activeQueuedTurnEdit?.error,
       isCanceling: !!activeCancellationState || isActiveCancelRequested,
       isAwaitingRunStop: !!activeCancellationState,
       selectedRunState: mainStopTarget ? "running" : selectedSessionRunState,
@@ -3448,17 +3638,21 @@ export default function AgentSessionWindowApp() {
         input: handleSendInput,
         queue: handleSend,
         /** 今の表示先・世代に対する不明な送信の受付を、入力を再送せずに確認する。 */
-        checkReceipt: () =>
-          mainSessionRuntime.checkTurnReceipt(
+        checkReceipt: async () => {
+          const receipt = await mainSessionRuntime.checkTurnReceipt(
             renderedSession.id,
             getSessionIncarnationId(renderedSession),
-          ),
+          );
+          if (receipt) queueEditor.completeRetry(receipt);
+        },
         /** 現在の表示先・世代で不明になった元の送信要求を再試行する。 */
-        retryOriginal: () =>
-          mainSessionRuntime.retryOriginalTurn(
+        retryOriginal: async () => {
+          const receipt = await mainSessionRuntime.retryOriginalTurn(
             renderedSession.id,
             getSessionIncarnationId(renderedSession),
-          ),
+          );
+          if (receipt) queueEditor.completeRetry(receipt);
+        },
       },
       runtimeOptions: {
         /** 入力欄で選んだMainの実行設定を、保存が終わるまで待つ操作として渡す。 */
@@ -3466,14 +3660,32 @@ export default function AgentSessionWindowApp() {
           await runMainRuntimeOption(option);
         },
         auxiliary: {
-          session: activeAuxiliarySession,
+          session:
+            activeAuxiliarySession && retryEdit
+              ? { ...activeAuxiliarySession, ...retryEdit.executionOptions }
+              : activeAuxiliarySession,
           update: updateAuxiliaryExecutionOptions,
+          updateSelection:
+            activeAuxiliarySession && retryEdit
+              ? async (recipe) => {
+                  const next = recipe({
+                    ...activeAuxiliarySession,
+                    ...retryEdit.executionOptions,
+                  });
+                  queueEditor.setRetryOptions(
+                    next.id,
+                    captureRetryExecutionOptions(next),
+                  );
+                }
+              : undefined,
           timestamp: currentTimestampLabel,
         },
       },
       customAgent: {
-        main: handleSelectCustomAgent,
-        auxiliary: handleSelectAuxiliaryCustomAgent,
+        main: retryEdit ? selectRetryCustomAgent : handleSelectCustomAgent,
+        auxiliary: retryEdit
+          ? selectRetryCustomAgent
+          : handleSelectAuxiliaryCustomAgent,
       },
       skill: {
         main: handleSelectSkill,
@@ -3526,6 +3738,17 @@ export default function AgentSessionWindowApp() {
       busy,
       canceling: activeQueuedTurnEdit.phase === "canceling",
       unavailable: activeQueuedTurnEdit.phase === "unavailable",
+      retry: !!retryEdit,
+      reply:
+        retryEdit && selectedReply && selectedSession
+          ? {
+              ownerSessionId: selectedSession.id,
+              reference: selectedReply.reference,
+              /** 通常の返信先は残し、この編集の引用だけを外す。 */
+              onClear: () =>
+                composerRegistry.setReply(composerOwner, undefined),
+            }
+          : undefined,
       /** 予約編集の確定を、現在の予約を更新する経路に渡す。 */
       onSubmit: () => void handleSend(),
       /** 予約編集を終了し、まだ同じ入力先であれば下書きの入力欄へフォーカスを戻す。 */
@@ -3600,19 +3823,6 @@ export default function AgentSessionWindowApp() {
     glossaryAnnotationMatcher,
     onActivateGlossaryEntry: handleActivateGlossaryEntry,
   });
-  const feedbackLastUserSeq =
-    resolveRetrySource({
-      sessionId: renderedSession.id,
-      messages: renderedSession.messages,
-      latestUserMessage: activeAuxiliarySession
-        ? null
-        : selectedSession.latestUserMessage,
-      latestTurn: null,
-      runState: "error",
-    })?.userMessageSeq ?? null;
-  const feedbackIncarnation =
-    activeAuxiliarySession?.createdAt ??
-    getSessionIncarnationId(selectedSession);
   const chatRuntimeFeature = buildSessionChatRuntimeFeature({
     recovery: {
       retryState,
@@ -3754,7 +3964,8 @@ export default function AgentSessionWindowApp() {
         withmateApi?.readSessionExecution &&
         !managedChild &&
         selectedSession.sessionKind === "default" &&
-        !activeQueuedTurnEdit &&
+        (!activeQueuedTurnEdit ||
+          (retryEdit && activeQueuedTurnEdit.phase === "editing")) &&
         !isSelectedSessionReadOnly
           ? selectReply
           : undefined,
@@ -3845,61 +4056,18 @@ export default function AgentSessionWindowApp() {
         >
           <FailedTurnRetryContext.Provider
             value={{
-              /** 表示中の対象を再確認し、確定失敗したターンの再送に現在の実行設定を添える。 */
-              submit: (request) => {
-                setFailedRetryFeedback((current) =>
-                  current?.ownerId === request.target.sessionId
-                    ? null
-                    : current,
-                );
-                const target =
-                  request.target.sessionId === selectedSession.id
-                    ? getCurrentMainSession()
-                    : activeAuxiliarySession;
-                if (!target || target.id !== request.target.sessionId)
-                  return Promise.reject(
-                    new Error("The selected conversation changed."),
-                  );
-                return mainSessionRuntime.submitFailedRetry({
-                  ...request,
-                  executionOptions: captureSessionExecutionOptions(target),
-                });
-              },
-              // 保存済みの開始失敗は通常キューで受け付ける。実行中の Turn が止めるのは配送だけ。
-              /** 受付不明・送信中・読み取り専用、または画面で扱っていないセッションへの再送を止める。 */
+              submit: mainSessionRuntime.submitFailedRetry,
+              /** 元の受付から専用の編集用下書きを開く。 */
+              edit: (target, receipt) =>
+                handleBeginQueuedTurnEdit(receipt, target),
+              /** 照会・編集中は、新しい受付を重ねない。 */
               blocked: (id) =>
                 hasUncertainTurnFor(id) ||
                 hasPendingSubmitFor(id) ||
+                !!queueEditor.edits[id] ||
                 isSelectedSessionReadOnly ||
                 (id !== selectedSession.id &&
                   id !== activeAuxiliarySession?.id),
-              /** 受付確認を促すエラーと重複させず、再送失敗を対象のセッション・世代・依頼に紐付ける。 */
-              onError: (ownerId, message, target) => {
-                const owner =
-                  ownerId === selectedSession.id
-                    ? selectedSession
-                    : activeAuxiliarySession;
-                if (owner?.id === ownerId && !message.includes("Check Receipt"))
-                  setFailedRetryFeedback({
-                    ownerId,
-                    incarnationId:
-                      ownerId === selectedSession.id
-                        ? getSessionIncarnationId(selectedSession)
-                        : activeAuxiliarySession!.createdAt,
-                    lastUserSeq:
-                      resolveRetrySource({
-                        sessionId: ownerId,
-                        messages: owner.messages,
-                        latestUserMessage:
-                          ownerId === selectedSession.id
-                            ? selectedSession.latestUserMessage
-                            : null,
-                        latestTurn: null,
-                        runState: "error",
-                      })?.userMessageSeq ?? null,
-                    message: `Resend failed (${target}): ${message}`,
-                  });
-              },
             }}
           >
             <ChatWindow
@@ -3954,16 +4122,14 @@ export default function AgentSessionWindowApp() {
               errorNotices={[
                 ...(chatWindowProps.errorNotices ?? []),
                 ...settingsReadErrors,
-                ...(failedRetryFeedback?.ownerId === renderedSession.id &&
-                failedRetryFeedback.incarnationId === feedbackIncarnation &&
-                failedRetryFeedback.lastUserSeq === feedbackLastUserSeq
+                ...(scheduleRunJumpFeedback
                   ? [
                       {
-                        id: "failed-turn-retry",
-                        message: failedRetryFeedback.message,
-                        dismissLabel: "Dismiss resend error",
-                        /** 現在の依頼に対応する再送失敗の通知を閉じる。 */
-                        onDismiss: () => setFailedRetryFeedback(null),
+                        id: "schedule-run-jump",
+                        message: scheduleRunJumpFeedback,
+                        dismissLabel: "Dismiss turn navigation error",
+                        /** 予約履歴からの Turn 移動エラー通知を閉じる。 */
+                        onDismiss: () => setScheduleRunJumpFeedback(null),
                       },
                     ]
                   : []),
@@ -4006,6 +4172,17 @@ export default function AgentSessionWindowApp() {
                           ? selectedSession.taskTitle
                           : activeAuxiliarySession?.title.trim() || "Auxiliary"
                       }
+                    />
+                  ) : null,
+                sessionSchedulesControl:
+                  withmateApi &&
+                  instructionTarget &&
+                  selectedSession.sessionKind !== "character-authoring" ? (
+                    <SessionSchedulesControl
+                      key={`schedules:${JSON.stringify([instructionTarget, !!managedChild])}`}
+                      api={withmateApi}
+                      target={instructionTarget}
+                      disabled={!!managedChild}
                     />
                   ) : null,
                 replyUnavailableReason:
@@ -4054,6 +4231,7 @@ export default function AgentSessionWindowApp() {
               }}
               concurrentChats={concurrentChats}
               conversationAttention={conversationAttention}
+              scheduleRunJump={scheduleRunJump}
               providerQuota={
                 isAuxiliaryTargetUnavailable ? null : (
                   <ProviderQuota

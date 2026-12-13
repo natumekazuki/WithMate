@@ -8,10 +8,15 @@ import { SessionTurnStorageV6 } from "../session/session-turn-storage-v6.js";
 import { SessionTurnQueueStorageV6 } from "../session/session-turn-queue-storage-v6.js";
 import { SessionExecutionReadStorage } from "./session-execution-read.js";
 import { CoordinationStorageV7 } from "../coordination/coordination-storage-v7.js";
+import { SessionScheduleStorage } from "../session/session-schedule-storage.js";
 import {
   LocalPrStorage,
   type LocalPrStore,
 } from "../local-pr/local-pr-store.js";
+import {
+  ProviderQuotaHistoryStorage,
+  type ProviderQuotaHistoryStore,
+} from "../provider-usage/provider-quota-history-store.js";
 import {
   assertRuntimeTurnAdmission,
   currentWorkerRuntimeTurnAdmission,
@@ -87,7 +92,24 @@ const STORE_METHODS = {
     "readCiRuns",
     "saveCiRun",
   ],
+  providerQuotaHistory: ["recordObservation"],
   coordination: ["execute", "deliveryTarget", "readStatus"],
+  schedule: [
+    "create",
+    "update",
+    "pause",
+    "resume",
+    "cancel",
+    "get",
+    "list",
+    "listRuns",
+    "nextWakeAt",
+    "captureMissed",
+    "listDue",
+    "findRunReceipt",
+    "fire",
+    "reject",
+  ],
   execution: ["execute"],
   instructions: ["get", "set"],
   session: [
@@ -274,6 +296,7 @@ const STORE_METHODS = {
 } as const;
 
 const MUTATIONS = new Set([
+  "recordObservation",
   "createLocalPr",
   "saveLocalPr",
   "reorderQueued",
@@ -374,6 +397,14 @@ const MUTATIONS = new Set([
 /** Worker に公開するストア名に対応する、Worker 側の実体の集合。 */
 type StorageInstances = Record<keyof typeof STORE_METHODS, object>;
 
+const SCHEDULE_READS = new Set([
+  "get",
+  "list",
+  "listRuns",
+  "nextWakeAt",
+  "findRunReceipt",
+]);
+
 let instances: StorageInstances | null = null;
 let conversationQueries: ConversationQueryCoordinator | null = null;
 
@@ -412,7 +443,9 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
   const execution = new SessionExecutionReadStorage(data.dbPath);
   const instructions = new SessionInstructionsStorage(data.dbPath);
   const coordination = new CoordinationStorageV7(data.dbPath);
+  const schedule = new SessionScheduleStorage(data.dbPath);
   const localPr = new LocalPrStorage(data.dbPath);
+  const providerQuotaHistory = new ProviderQuotaHistoryStorage(data.dbPath);
   const auxiliary = new AuxiliarySessionStorage(data.dbPath, changed);
   conversationQueries = new ConversationQueryCoordinator(data.generationId, {
     session_messages_v6: session,
@@ -431,7 +464,9 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
     execution,
     instructions,
     coordination,
+    schedule,
     localPr,
+    providerQuotaHistory,
     auxiliary,
     character,
     settings,
@@ -534,6 +569,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
       if (
         (input.store === "settings" ||
           input.store === "coordination" ||
+          input.store === "schedule" ||
           input.store === "execution" ||
           input.store === "instructions" ||
           input.store === "localPr" ||
@@ -660,6 +696,7 @@ export function createV6StorageWorkerBundle(options: {
                     "setWorktreeRepository",
                   ].includes(property)) ||
                 store === "coordination" ||
+                store === "schedule" ||
                 store === "execution" ||
                 store === "instructions" ||
                 store === "localPr" ||
@@ -698,9 +735,11 @@ export function createV6StorageWorkerBundle(options: {
                   mutation:
                     store === "coordination"
                       ? coordinationMutation
-                      : store === "instructions"
-                        ? property === "set"
-                        : MUTATIONS.has(property),
+                      : store === "schedule"
+                        ? !SCHEDULE_READS.has(property)
+                        : store === "instructions"
+                          ? property === "set"
+                          : MUTATIONS.has(property),
                   operation: `${store}.${property}`,
                 },
               );
@@ -737,7 +776,9 @@ export type V6StorageWorkerBundle = {
   truncateWal(): Promise<boolean>;
   stores: {
     localPr: LocalPrStore;
+    providerQuotaHistory: ProviderQuotaHistoryStore;
     coordination: AsyncStore<CoordinationStorageV7>;
+    schedule: AsyncStore<SessionScheduleStorage>;
     execution: AsyncStore<SessionExecutionReadStorage>;
     instructions: Pick<AsyncStore<SessionInstructionsStorage>, "get" | "set">;
     session: AsyncStore<

@@ -23,6 +23,7 @@ Providerの質問には会話に出るフォームで回答します。通常の
 
 ## Home Window
 
+- Home左端のナビゲーションから `Monitor` や `Schedules` などの一覧を切り替えます。
 - 一覧の絞り込みを解除するには `Clear Search` を使います。片側を閉じたペインはsplitterをクリックして戻します。
 - `New Session` のWorkspaceは、既存フォルダーを使う `Browse` と新しい管理フォルダーを使う `Session Folder` から選べます。入力途中の意図しない閉鎖を避けるため、閉じるときは `Cancel` を使います。
 - 作成結果が分からないときは、再試行する前に `Recent Sessions` を見て対象を探します。結果通知の `Dismiss` は通知だけを消します。
@@ -63,7 +64,8 @@ Workspaceの `Terminal` で内蔵端末を、`Open External Terminal` で外部�
 
 - 固定指示を変えるには、送信先を確認して `Instructions` を開きます。保存した内容は次のTurnから使われます。空にして保存すると解除できます。
 - 表示できるファイルでも、エージェントへの添付が許可されているとは限りません。必要なフォルダーは `Add Directory` か `Add Directory By Path` から指定します。登録を外してもファイルは削除されません。
-- 確定した実行失敗では、対象の応答から `Resend` を使います。依頼内容を変えるなら新規入力にします。受付結果が不明なら新規送信せず、`Check Receipt` か `Retry Original Turn` を使います。
+- 失敗が確定した入力は、その入力の `Resend Failed Turn` で再送します。内容を変える場合は `Edit and Resend` を使います。
+- 送信の受付結果が不明な場合は新規送信せず、`Check Receipt` か `Retry Original Turn` で同じ要求を確認・再試行します。
 
 ### Queued Message Edit
 

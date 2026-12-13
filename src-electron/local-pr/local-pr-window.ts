@@ -74,7 +74,7 @@ export class LocalPrWindowService {
       >;
       /** PR が既に使っているアプリ管理の添付置き場。 */
       attachmentsUserData: string;
-      /** 添付の所属判定に使う保存済み説明または公開コメントを取得する。 */
+      /** 添付の所属判定に使う保存済み説明またはコメントを取得する。 */
       readAttachmentText(
         prId: string,
         commentId?: string,
@@ -223,7 +223,7 @@ export class LocalPrWindowService {
     );
   }
 
-  /** 作成前の選択結果か、Main が読み出した保存済み説明・公開コメントの画像だけを通す。 */
+  /** 作成前の選択結果か、Main が読み出した保存済み説明・コメントの画像だけを通す。 */
   private async authorizeImage(
     entry: Entry,
     target: string,

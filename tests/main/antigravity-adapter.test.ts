@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import {
   agent,
@@ -65,7 +66,9 @@ function config(model = "fast", mode = "default"): SessionConfigOption[] {
 }
 
 /** SDK を両端に使い、独自の wire 模倣なしで production の request/notification を検査する。 */
-function fixture(options: { nonPersonal?: boolean } = {}) {
+function fixture(
+  options: { nonPersonal?: boolean; testContext?: TestContext } = {},
+) {
   const calls = {
     sessions: [] as Array<NewSessionRequest | ResumeSessionRequest>,
     prompts: [] as unknown[],
@@ -75,8 +78,9 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
     canceled: [] as string[],
     elicitation: [] as unknown[],
   };
-  const hookClaimed = Promise.withResolvers<void>();
-  const rejectedImageRead = Promise.withResolvers<void>();
+  const deliveries: string[] = [];
+  const firstDelivery = Promise.withResolvers<string>();
+  const finishSteer = Promise.withResolvers<void>();
   let connections = 0;
   /** 実 adapter の OS 接続だけを wire fixture に差し替え、認証・終端は通常実装を通す。 */
   const adapter = new AntigravityAdapter({
@@ -170,35 +174,48 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
           const steerMode = params.prompt.find(
             (item) =>
               item.type === "text" &&
-              /steer-(ack|late|unknown|image|image-no-read|image-cancel|image-invalid)$/.test(
+              /steer-(pre|post|late|interrupted|image|image-invalid)$/.test(
                 item.text,
               ),
           );
           if (steerMode?.type === "text") {
-            // 実際のループバックハンドラに native hook と同じ要求を通し、ACP 応答側では marker の echo を模擬する。
             const hookUrl = env.WITHMATE_AGY_STEER_HOOK;
             assert.ok(hookUrl);
-            /** 指定した native セッションの hook を発火させる。 */
-            const fireHook = async (
-              event: string,
-              sessionId = params.sessionId,
-            ) =>
+            /** 本番の hook スクリプトと同じ、入力を持たないイベントだけを送る。 */
+            const fireHook = (event: string, sessionId = params.sessionId) =>
               fetch(hookUrl, {
                 method: "POST",
                 body: JSON.stringify({ sessionId, event }),
               });
+            const first = await fireHook("PreInvocation");
+            assert.deepEqual(await first.json(), {});
+            if (steerMode.text.endsWith("steer-late"))
+              return { stopReason: "end_turn" };
+
             assert.equal(
-              (await fireHook("PreInvocation", "different-native-session"))
+              (await fireHook("PostInvocation", "different-native-session"))
                 .status,
               409,
             );
-            await fireHook("PreInvocation");
-            if (steerMode.text.endsWith("steer-late"))
+            if (steerMode.text.endsWith("steer-interrupted")) {
+              await assert.rejects(fireHook("PostInvocation"));
+              assert.deepEqual(
+                await (await fireHook("PostInvocation")).json(),
+                {},
+              );
+              await finishSteer.promise;
               return { stopReason: "end_turn" };
+            }
             const imageMode = steerMode.text.includes("steer-image");
-            let delivery: { injectSteps?: { userMessage: string }[] } = {};
+            const event = steerMode.text.endsWith("steer-pre")
+              ? "PreInvocation"
+              : "PostInvocation";
+            let delivery: {
+              injectSteps?: { userMessage: string }[];
+              terminationBehavior?: string;
+            } = {};
             for (let attempt = 0; attempt < (imageMode ? 20 : 1); attempt++) {
-              delivery = await (await fireHook("PostInvocation")).json();
+              delivery = await (await fireHook(event)).json();
               if (delivery.injectSteps?.length) break;
               await wait(10);
             }
@@ -206,145 +223,18 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
               assert.deepEqual(delivery, {});
               return { stopReason: "end_turn" };
             }
-            assert.ok(delivery.injectSteps?.[0]);
+            assert.equal(
+              delivery.terminationBehavior,
+              event === "PostInvocation" ? "force_continue" : undefined,
+            );
+            assert.equal(delivery.injectSteps?.length, 1);
             assert.deepEqual(
               await (await fireHook("PostInvocation")).json(),
               {},
             );
-            hookClaimed.resolve();
-            if (steerMode.text.endsWith("steer-unknown")) {
-              // Hook の取得後に ACP の受付通知を失った場合を作る。
-              await new Promise<void>((resolve) =>
-                signal.addEventListener("abort", () => resolve(), {
-                  once: true,
-                }),
-              );
-              return { stopReason: "cancelled" };
-            }
-            const data = delivery.injectSteps[0].userMessage;
-            await client.notify("session/update", {
-              sessionId: "different-native-session",
-              update: {
-                sessionUpdate: "user_message_chunk",
-                content: { type: "text", text: data },
-              },
-            });
-            await client.notify("session/update", {
-              sessionId: params.sessionId,
-              update: {
-                sessionUpdate: "user_message_chunk",
-                content: { type: "text", text: data },
-              },
-            });
-            if (imageMode) {
-              const names = JSON.parse(
-                data.split("\n").at(-1) ?? "[]",
-              ) as string[];
-              assert.equal(names.length, 1);
-              const image = names[0];
-              assert.match(path.basename(image), /^image-[\w-]+\.png$/);
-              /** 同じ tool ID でも別 session、別 path、画像でない結果は受付に使えない。 */
-              const reportRead = async (
-                sessionId: string,
-                toolCallId: string,
-                filename: string,
-                status: "in_progress" | "completed" | "failed",
-                text?: string,
-              ) =>
-                await client.notify("session/update", {
-                  sessionId,
-                  update: {
-                    sessionUpdate: "tool_call",
-                    toolCallId,
-                    title: "File",
-                    status,
-                    kind: "read",
-                    rawInput: { Path: filename },
-                    ...(text
-                      ? {
-                          content: [
-                            {
-                              type: "content",
-                              content: { type: "text", text },
-                            },
-                          ],
-                        }
-                      : {}),
-                  },
-                });
-              const receipt = "Showing binary file of type image/png";
-              await reportRead("foreign", "foreign", image, "in_progress");
-              await reportRead(
-                "foreign",
-                "foreign",
-                image,
-                "completed",
-                receipt,
-              );
-              await reportRead(
-                params.sessionId,
-                "wrong",
-                image + ".other",
-                "in_progress",
-              );
-              await reportRead(
-                params.sessionId,
-                "wrong",
-                image,
-                "completed",
-                receipt,
-              );
-              await reportRead(
-                params.sessionId,
-                "not-an-image",
-                image,
-                "in_progress",
-              );
-              await reportRead(
-                params.sessionId,
-                "not-an-image",
-                image,
-                "completed",
-                "not an image",
-              );
-              await reportRead(
-                params.sessionId,
-                "denied",
-                image,
-                "in_progress",
-              );
-              await reportRead(
-                params.sessionId,
-                "denied",
-                image,
-                "failed",
-                receipt,
-              );
-              rejectedImageRead.resolve();
-              if (steerMode.text.endsWith("steer-image-cancel")) {
-                await new Promise<void>((resolve) =>
-                  signal.addEventListener("abort", () => resolve(), {
-                    once: true,
-                  }),
-                );
-                return { stopReason: "cancelled" };
-              }
-              if (steerMode.text.endsWith("steer-image")) {
-                await reportRead(
-                  params.sessionId,
-                  "read-image",
-                  image,
-                  "in_progress",
-                );
-                await reportRead(
-                  params.sessionId,
-                  "read-image",
-                  image,
-                  "completed",
-                  receipt,
-                );
-              }
-            }
+            deliveries.push(delivery.injectSteps![0].userMessage);
+            firstDelivery.resolve(delivery.injectSteps![0].userMessage);
+            await finishSteer.promise;
             return { stopReason: "end_turn" };
           }
           await client.notify("session/update", {
@@ -520,11 +410,17 @@ function fixture(options: { nonPersonal?: boolean } = {}) {
       };
     },
   });
+  /** 受付待ちでテストが取消されても、fixtureの終端と接続の破棄を実行する。 */
+  options.testContext?.after(async () => {
+    finishSteer.resolve();
+    await adapter.invalidateAllSessionThreads();
+  });
   return {
     adapter,
     calls,
-    hookClaimed: hookClaimed.promise,
-    rejectedImageRead: rejectedImageRead.promise,
+    deliveries,
+    firstDelivery: firstDelivery.promise,
+    finishSteer: finishSteer.resolve,
   };
 }
 
@@ -692,179 +588,225 @@ test("Antigravity rejects stale model selections and non-personal routes before 
   assert.equal(rejected.calls.prompts.length, 0);
 });
 
-/** Main と Auxiliary の hook を並行させ、同じ ACP prompt の echo でだけ入力を確定する。 */
+/** ACP からの通知や Turn 終端がない間に、両方の hook がそれぞれの Turn を確定する。 */
 test(
-  "Antigravity confirms Main and Auxiliary Steer on their owned prompt",
+  "Antigravity accepts Main and Auxiliary Steer once from the matching hook without an ACP echo",
   { timeout: 5_000 },
-  async () => {
-    const { adapter, calls } = fixture();
-    await Promise.all(
-      (["main", "auxiliary"] as const).map(async (kind) => {
-        const input = turnInput(kind, "", "steer-ack");
-        let expected = "";
-        let steer: Promise<{ turnId: string }> | undefined;
-        await adapter.runSessionTurn(
-          {
-            ...input,
-            runtimeOwner: { kind, id: kind, incarnationId: "fixture" },
-          },
-          (state) => {
-            if (steer || !state.inputAvailable) return;
-            assert.ok(state.turnId);
-            expected = state.turnId;
-            steer = adapter.steerSessionTurn({
+  async (t) => {
+    const { adapter, calls, deliveries, finishSteer } = fixture({
+      testContext: t,
+    });
+    try {
+      await Promise.all(
+        (["main", "auxiliary"] as const).map(async (kind) => {
+          const ready = Promise.withResolvers<string>();
+          let finished = false;
+          const prompt = adapter.runSessionTurn(
+            {
+              ...turnInput(
+                kind,
+                "",
+                kind === "main" ? "steer-pre" : "steer-post",
+              ),
+              runtimeOwner: { kind, id: kind, incarnationId: "fixture" },
+              signal: t.signal,
+            },
+            (state) => {
+              if (state.inputAvailable) ready.resolve(state.turnId!);
+            },
+          );
+          void prompt
+            .finally(() => {
+              finished = true;
+            })
+            .catch(() => undefined);
+          const turnId = await ready.promise;
+          assert.deepEqual(
+            await adapter.steerSessionTurn({
               sessionId: kind,
-              expectedTurnId: expected,
+              expectedTurnId: turnId,
               userMessage: `Follow-up for ${kind}`,
               attachments: [],
-            });
-            void steer.catch(() => undefined);
-          },
-        );
-        assert.ok(steer);
-        assert.deepEqual(await steer, { turnId: expected });
-        await assert.rejects(
-          adapter.steerSessionTurn({
-            sessionId: kind,
-            expectedTurnId: expected,
-            userMessage: "late",
-            attachments: [],
+            }),
+            { turnId },
+          );
+          assert.equal(finished, false);
+          return { prompt, kind, turnId };
+        }),
+      ).then(async (prompts) => {
+        finishSteer();
+        await Promise.all(
+          prompts.map(async ({ prompt, kind, turnId }) => {
+            await prompt;
+            await assert.rejects(
+              adapter.steerSessionTurn({
+                sessionId: kind,
+                expectedTurnId: turnId,
+                userMessage: "late",
+                attachments: [],
+              }),
+              ProviderSteerNotSentError,
+            );
           }),
-          ProviderSteerNotSentError,
         );
-      }),
-    );
-    assert.equal(calls.prompts.length, 2);
+      });
+      assert.deepEqual(deliveries.sort(), [
+        "Follow-up for auxiliary",
+        "Follow-up for main",
+      ]);
+      assert.equal(calls.prompts.length, 2);
+    } finally {
+      finishSteer();
+      await adapter.invalidateAllSessionThreads();
+    }
   },
 );
 
-/** 終端が先なら未送信、hook 取得後に取り消して受付通知を失えば結果不明として閉じ、二重送信しない。 */
+/** 同じ hook の再発火でも、応答途中で切れた入力を再び返さない。 */
 test(
-  "Antigravity distinguishes undelivered Steer from canceled unknown outcome without starting another prompt",
+  "Antigravity distinguishes an unclaimed input from an interrupted hook response",
   { timeout: 5_000 },
-  async () => {
-    for (const mode of ["late", "unknown"]) {
-      const { adapter, calls, hookClaimed } = fixture();
-      const controller = new AbortController();
-      let result: Promise<unknown> | undefined;
+  async (t) => {
+    const end = ServerResponse.prototype.end;
+    t.mock.method(
+      ServerResponse.prototype,
+      "end",
+      function (this: ServerResponse, ...args: Parameters<typeof end>) {
+        if (
+          typeof args[0] === "string" &&
+          args[0].includes("Interrupted input")
+        ) {
+          this.destroy();
+          return this;
+        }
+        return Reflect.apply(end, this, args);
+      },
+    );
+    for (const mode of ["late", "interrupted"]) {
+      const { adapter, calls, deliveries, finishSteer } = fixture({
+        testContext: t,
+      });
+      const sending = Promise.withResolvers<{ outcome: Promise<unknown> }>();
+      let started = false;
       const prompt = adapter.runSessionTurn(
-        { ...turnInput(mode, "", `steer-${mode}`), signal: controller.signal },
+        { ...turnInput(mode, "", `steer-${mode}`), signal: t.signal },
         (state) => {
-          if (result || !state.inputAvailable) return;
-          assert.ok(state.turnId);
-          result = adapter
+          if (started || !state.inputAvailable) return;
+          started = true;
+          const outcome = adapter
             .steerSessionTurn({
               sessionId: mode,
-              expectedTurnId: state.turnId,
-              userMessage: "One input",
+              expectedTurnId: state.turnId!,
+              userMessage: "Interrupted input",
               attachments: [],
             })
-            .then(
-              (value) => value,
-              (error: unknown) => error,
-            );
+            .catch((error: unknown) => error);
+          sending.resolve({ outcome });
         },
       );
-      if (mode === "unknown") {
-        // 背後の受付が確認できていない Turn を取り消し、その後の空応答を成功にはしない。
-        const canceled = assert.rejects(
-          prompt,
-          (error: ProviderTurnError) => error.canceled,
-        );
-        await hookClaimed;
-        controller.abort();
-        await canceled;
-        const error = await result;
-        assert.ok(error instanceof Error);
-        assert.ok(!(error instanceof ProviderSteerNotSentError));
-        assert.match(error.message, /did not confirm/);
-      } else {
-        // 最初の hook の後、入力を取得する前に通常終端が来る場合を作る。
+      try {
+        if (mode === "late") await prompt;
+        const { outcome } = await sending.promise;
+        const error = await outcome;
+        if (mode === "late")
+          assert.ok(error instanceof ProviderSteerNotSentError);
+        else {
+          assert.ok(
+            error instanceof Error &&
+              !(error instanceof ProviderSteerNotSentError),
+          );
+          assert.match(error.message, /Do not automatically resend/);
+        }
+        finishSteer();
         await prompt;
-        assert.ok((await result) instanceof ProviderSteerNotSentError);
+        assert.equal(calls.prompts.length, 1);
+        assert.deepEqual(deliveries, []);
+      } finally {
+        finishSteer();
+        await adapter.invalidateAllSessionThreads();
       }
-      assert.equal(calls.prompts.length, 1);
     }
   },
 );
 
-/** 同じ prompt の読み取りが揃ったときだけ画像の受付を確定し、未知の結果を別 prompt へ送らない。 */
-test("Antigravity confirms image Steer only after the owned native image read", async () => {
-  const directory = await mkdtemp(path.join(tmpdir(), "withmate-ix-"));
-  try {
-    const filename = path.join(directory, "picture.png");
-    const invalidName = path.join(directory, "invalid.png");
-    await writeFile(
-      filename,
-      Buffer.from(
+/** 読み取り通知なしでも、添付データを Turn 専用領域から利用できる。 */
+test(
+  "Antigravity passes an image and file reference at hook acceptance without waiting for a tool result",
+  { timeout: 5_000 },
+  async (t) => {
+    const directory = await mkdtemp(path.join(tmpdir(), "withmate-ix-"));
+    try {
+      const filename = path.join(directory, "picture.png");
+      const invalidName = path.join(directory, "invalid.png");
+      const image = Buffer.from(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jAzQAAAAASUVORK5CYII=",
         "base64",
-      ),
-    );
-    await writeFile(invalidName, "not a picture");
-    for (const mode of [
-      "image",
-      "image-no-read",
-      "image-cancel",
-      "image-invalid",
-    ]) {
-      const { adapter, calls, rejectedImageRead } = fixture();
-      const controller = new AbortController();
-      const attachment: ComposerAttachment = {
-        id: "picture",
-        source: "markdown-image",
-        kind: "image",
-        absolutePath: mode === "image-invalid" ? invalidName : filename,
-        displayPath: "picture.png",
-        workspaceRelativePath: null,
-        isOutsideWorkspace: true,
-      };
-      let steer: Promise<unknown> | undefined;
-      const prompt = adapter.runSessionTurn(
-        { ...turnInput(mode, "", `steer-${mode}`), signal: controller.signal },
-        (state) => {
-          if (steer || !state.inputAvailable) return;
-          assert.ok(state.turnId);
-          steer = adapter
-            .steerSessionTurn({
-              sessionId: mode,
-              expectedTurnId: state.turnId,
-              userMessage: "The picture",
-              attachments: [attachment],
-            })
-            .catch((error: unknown) => error);
-        },
       );
-      if (mode === "image-cancel") {
-        const canceled = assert.rejects(
-          prompt,
-          (error: ProviderTurnError) => error.canceled,
+      await writeFile(filename, image);
+      await writeFile(invalidName, "not a picture");
+      for (const mode of ["image", "image-invalid"]) {
+        const { adapter, calls, deliveries, firstDelivery, finishSteer } =
+          fixture({ testContext: t });
+        const attachment: ComposerAttachment = {
+          id: "picture",
+          source: "markdown-image",
+          kind: "image",
+          absolutePath: mode === "image-invalid" ? invalidName : filename,
+          displayPath: "picture.png",
+          workspaceRelativePath: null,
+          isOutsideWorkspace: true,
+        };
+        const ready = Promise.withResolvers<string>();
+        const prompt = adapter.runSessionTurn(
+          { ...turnInput(mode, "", `steer-${mode}`), signal: t.signal },
+          (state) => {
+            if (state.inputAvailable) ready.resolve(state.turnId!);
+          },
         );
-        await rejectedImageRead;
-        controller.abort();
-        await canceled;
-      } else {
-        await prompt;
+        try {
+          const turnId = await ready.promise;
+          const steer = adapter.steerSessionTurn({
+            sessionId: mode,
+            expectedTurnId: turnId,
+            userMessage: "The picture",
+            attachments: [
+              attachment,
+              {
+                ...attachment,
+                id: "ref",
+                kind: "file",
+                absolutePath: invalidName,
+              },
+            ],
+          });
+          if (mode === "image-invalid") {
+            await assert.rejects(steer, ProviderSteerNotSentError);
+            assert.deepEqual(deliveries, []);
+          } else {
+            assert.deepEqual(await steer, { turnId });
+            const text = await firstDelivery;
+            assert.ok(text.includes(JSON.stringify([invalidName])));
+            assert.match(text, /native view_file/);
+            const [prepared] = JSON.parse(text.split("\n").at(-1)!) as string[];
+            assert.match(path.basename(prepared), /^image-[\w-]+\.png$/);
+            assert.ok(
+              calls.sessions.some((session) =>
+                session.additionalDirectories?.includes(path.dirname(prepared)),
+              ),
+            );
+            assert.deepEqual(await readFile(prepared), image);
+          }
+          assert.equal(calls.prompts.length, 1);
+        } finally {
+          finishSteer();
+          await prompt;
+        }
       }
-      assert.ok(steer);
-      const result = await steer;
-      if (mode === "image") {
-        assert.ok(result && typeof result === "object" && "turnId" in result);
-      } else if (mode === "image-invalid") {
-        assert.ok(result instanceof ProviderSteerNotSentError);
-      } else {
-        assert.ok(
-          result instanceof Error &&
-            !(result instanceof ProviderSteerNotSentError),
-        );
-        assert.match(result.message, /did not confirm/);
-      }
-      assert.equal(calls.prompts.length, 1);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
     }
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
+  },
+);
 
 /** 承認待ちで取り消しても取得済み本文を返し、並走する別 Session の応答と接続は維持する。 */
 test(

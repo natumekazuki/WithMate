@@ -1,8 +1,23 @@
 import { constants } from "node:fs";
 import path from "node:path";
 
-import type { WorkspaceDirectoryValidationResult } from "../../src-shared/window/workspace-directory-validation.js";
+import type {
+  WorkspaceDirectoryValidationFailureReason,
+  WorkspaceDirectoryValidationResult,
+} from "../../src-shared/window/workspace-directory-validation.js";
 import { physicalFs } from "./physical-fs.js";
+
+/** 作業ディレクトリの検証結果にある失敗理由を構造化したまま伝えるエラー。 */
+export class WorkspaceDirectoryValidationError extends Error {
+  /** 失敗理由と利用者向けメッセージを保持する。 */
+  constructor(
+    readonly reason: WorkspaceDirectoryValidationFailureReason,
+    message: string,
+  ) {
+    super(message);
+    this.name = "WorkspaceDirectoryValidationError";
+  }
+}
 
 /** 絶対パス判定・項目種別・アクセス可否をOSから確認するための依存先。 */
 type WorkspaceDirectoryValidationServiceDeps = {

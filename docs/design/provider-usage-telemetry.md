@@ -1,5 +1,7 @@
 # Provider Usage Telemetry
 
+利用枠の現在値はアプリ全体、コンテキスト使用状況は会話ごとの観測です。成功した利用枠の観測だけをローカルDBに履歴として保存し、取得中・失敗・取得対象外を残量ゼロとして記録しません。同じ取得で確認できた契約プランは履歴に保存しますが、現在値の公開結果には混ぜません。
+
 ## Codex・Claude・OpenCode・Antigravityの取得と更新
 
 通常Session MCPの`session.get_provider_quota`とbound CLIの`get-provider-quota`も同じcacheを読取専用で公開する。未取得の`null`、状態、最終成功日時、数値を保持し、この照会ではremote取得・選定方針の保存を行わない。操作と契約経路の判断境界は[Sessionの選定方針](../features/session-operating-policies.md)を参照する。
@@ -28,6 +30,8 @@ WithMateの`opencode`は実行経路を表し、`opencode-go/...`、`opencode/..
 ## Copilotの取得と更新
 
 Copilotの`Context`を開くと、残量とは別に会話のコンテキスト使用状況を確認できる。
+
+Copilotの残量とその履歴に使うのは、取得または実行中の通知で確認した契約枠の測定値だけです。実行可否、参考残高、トークン使用量から契約枠の残量は推定しません。
 
 ## Codex・Claudeと境界
 

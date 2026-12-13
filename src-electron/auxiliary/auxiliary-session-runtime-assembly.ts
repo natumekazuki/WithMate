@@ -5,9 +5,9 @@ import {
 import type { AuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
 import type {
   LiveSessionRunState,
-  ProviderQuotaTelemetry,
   SessionContextTelemetry,
 } from "../../src-shared/session/runtime-state.js";
+import type { ProviderQuotaObservationResult } from "../provider-usage/provider-quota-observation.js";
 import type { ModelCatalogProvider } from "../../src-shared/settings/model-catalog.js";
 import type { SessionTurnNotificationTarget } from "../session/session-turn-notification-service.js";
 import type { ProviderAgentRuntimeBindingProjection } from "../providers/agent-runtime-binding.js";
@@ -114,7 +114,7 @@ export type AuxiliarySessionRuntimeAssemblyDeps = {
     /** 対象 Auxiliary の現在の実行状態を照会する。 */
     getLiveSessionRun(sessionId: string): LiveSessionRunState | null;
     /** プロバイダー単位の利用枠の観測結果を状態に反映する。 */
-    setProviderQuotaTelemetry(telemetry: ProviderQuotaTelemetry): void;
+    setProviderQuotaTelemetry(result: ProviderQuotaObservationResult): void;
     /** 実行中に取得した会話コンテキストの観測結果を状態に反映する。 */
     setSessionContextTelemetry(telemetry: SessionContextTelemetry): void;
     /** 実行後に再取得する利用枠の観測を、指定した遅延で予約する。 */

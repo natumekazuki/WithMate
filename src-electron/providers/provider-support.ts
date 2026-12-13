@@ -1,4 +1,3 @@
-import type { ProviderQuotaTelemetry } from "../../src-shared/session/runtime-state.js";
 import {
   DEFAULT_PROVIDER_ID,
   type ModelCatalogProvider,
@@ -11,6 +10,7 @@ import type {
 } from "./provider-runtime.js";
 import { getProviderAgentRuntimeBindingCapability } from "./provider-agent-runtime-binding.js";
 import type { Awaitable } from "../storage/persistent-store-lifecycle-service.js";
+import type { ProviderQuotaObservationResult } from "../provider-usage/provider-quota-observation.js";
 
 /** プロバイダーと、実行時に使う最新のモデル一覧を取得するための入力。 */
 type ResolveProviderCatalogArgs = {
@@ -110,10 +110,10 @@ export function resolveProviderCodingAdapter(
   return resolveProviderAdapter(args);
 }
 
-/** 現在の設定と任意の中断シグナルを指定先に渡し、利用枠を取得する。取得結果がなければ null のまま返す。 */
+/** 現在の設定と任意の中断シグナルを指定先に渡し、利用枠の成功観測結果を取得する。取得結果がなければ null のまま返す。 */
 export async function fetchProviderQuotaTelemetry(
   args: FetchProviderQuotaTelemetryArgs,
-): Promise<ProviderQuotaTelemetry | null> {
+): Promise<ProviderQuotaObservationResult | null> {
   return args
     .getProviderCodingAdapter(args.providerId)
     .getProviderQuotaTelemetry({

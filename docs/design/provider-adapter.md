@@ -6,6 +6,10 @@ providerの実行をMainに置くことで、既存CLIの認証を利用しな�
 
 Custom Agentを使う場合は、Copilotが読むリポジトリまたは利用者の設定にAgentを置きます。手動選択に出したくない定義は `user-invocable: false` を使います。
 
+## Antigravity
+
+`Steer` は公式フックに応答して指示を引き渡した時点で受理します。会話への再表示や添付画像の読取結果は待ちません。引き渡し前にTurnが終われば未送信、応答途中で切断すれば結果不明とし、別Turnへの振替や自動再送はしません。
+
 ## Thread Management
 
 公開済みのOpenCode SessionでWithMate専用DBにあった会話は、旧DBと履歴を維持して移行します。移行できなかった場合は新規会話で続けるのではなく、エラーを確認してください。

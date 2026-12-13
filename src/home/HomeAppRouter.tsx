@@ -22,6 +22,7 @@ type HomeAppRouterProps = {
   recentSessionsPanel: ReactNode;
   rightPane: ReactNode;
   launchDialog: ReactNode;
+  revealRightPaneToken?: number;
 };
 
 /** デスクトップ外では状態案内を出し、設定、Mate 編集、独立 Monitor、Home の順で表示先を決める。 */
@@ -39,6 +40,7 @@ export function HomeAppRouter({
   recentSessionsPanel,
   rightPane,
   launchDialog,
+  revealRightPaneToken,
 }: HomeAppRouterProps) {
   if (!desktopRuntime) {
     return (
@@ -84,6 +86,7 @@ export function HomeAppRouter({
       recentSessionsPanel={recentSessionsPanel}
       rightPane={rightPane}
       launchDialog={launchDialog}
+      revealRightPaneToken={revealRightPaneToken}
     />
   );
 }

@@ -2,9 +2,10 @@ import type {
   CoordinationIdentity,
   CoordinationRecord,
 } from "../../src-shared/coordination/coordination-contract.js";
-import type {
-  SessionTurnQueueCapturedInput,
-  SessionTurnQueueReceipt,
+import {
+  failedTurnRetryInput,
+  type SessionTurnQueueCapturedInput,
+  type SessionTurnQueueReceipt,
 } from "../../src-shared/session/session-turn-queue.js";
 import {
   assertProviderOrchestrationAllowed,
@@ -83,11 +84,15 @@ export async function resolveSessionOrchestrationSource(
       );
     visited.add(receiptId);
     const previous = await reads.readRetryReceipt(receiptId);
-    if (!previous?.dispatched || previous.turnId !== turnId)
+    const fixed =
+      previous?.id === receiptId && previous.turnId === turnId
+        ? failedTurnRetryInput(previous)
+        : null;
+    if (!fixed)
       throw new ProviderOrchestrationDeniedError(
         "The original input is unavailable.",
       );
-    input = previous.dispatched;
+    input = fixed;
   }
 
   let source: CoordinationIdentity | undefined;

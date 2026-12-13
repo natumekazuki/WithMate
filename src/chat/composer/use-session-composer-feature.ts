@@ -106,7 +106,8 @@ export type SessionComposerFeatureBridge = {
     isAwaitingRunStop?: boolean;
     canSendInput?: boolean;
     queueTurnBusy?: boolean;
-    hasUncertainTurn?: boolean;
+    uncertainRequestId?: string;
+    editCapturedSelection?: boolean;
     inputError?: string;
     inputAcceptanceError?: string;
     selectedRunState: Session["runState"] | null;
@@ -153,6 +154,9 @@ export type SessionComposerFeatureBridge = {
           recipe: (current: AuxiliarySession) => AuxiliarySession,
           confirmedReviewerChange?: ConfirmedReviewerChange,
           approvalChoice?: SessionApprovalChoice,
+        ) => Promise<void>;
+        updateSelection?: (
+          recipe: (current: AuxiliarySession) => AuxiliarySession,
         ) => Promise<void>;
         timestamp: () => string;
       };
@@ -233,7 +237,7 @@ export function useSessionComposerFeature(input: {
   api: WithMateWindowApi | null;
   composerRegistry: ComposerControllerRegistry;
   composerOwner: ComposerOwner;
-  composerDraft: string;
+  composerDraft?: string;
   canChangeDraft?: () => boolean;
   activeRunSessionId: string | null;
   selectedSessionId?: string | null;
@@ -252,11 +256,8 @@ export function useSessionComposerFeature(input: {
   const [isSkillPickerOpen, setIsSkillPickerOpen] = useState(false);
   const [isAdditionalDirectoryListOpen, setIsAdditionalDirectoryListOpen] =
     useState(false);
-  const [turnRecoveryActions, setTurnRecoveryActions] = useState<
-    Record<string, "check" | "retry">
-  >({});
-  const [turnRecoveryErrors, setTurnRecoveryErrors] = useState<
-    Record<string, string>
+  const [turnRecoveries, setTurnRecoveries] = useState<
+    Record<string, { key: string; action?: "check" | "retry"; error?: string }>
   >({});
 
   composerOwnerRef.current = input.activeRunSessionId;
@@ -265,10 +266,11 @@ export function useSessionComposerFeature(input: {
     input.composerDraft,
   );
   useLayoutEffect(() => {
-    input.composerRegistry.hydrateIfUnedited(
-      input.composerOwner,
-      input.composerDraft,
-    );
+    if (input.composerDraft !== undefined)
+      input.composerRegistry.hydrateInitialDraft(
+        input.composerOwner,
+        input.composerDraft,
+      );
   }, [input.composerDraft, input.composerOwner, input.composerRegistry]);
 
   const composerState = {
@@ -333,33 +335,40 @@ export function useSessionComposerFeature(input: {
     bridge: SessionComposerFeatureBridge,
   ): SessionComposerFeatureSurface => {
     const isAuxiliaryTarget = bridge.target === "auxiliary";
-    /** 受付結果が不明な送信を照会または再試行し、処理中と失敗の表示を対象セッション別に管理する。 */
+    const ownerId = bridge.session.id;
+    const recoveryKey =
+      bridge.runtime.uncertainRequestId &&
+      JSON.stringify([
+        getSessionIncarnationId(bridge.session),
+        bridge.runtime.uncertainRequestId,
+      ]);
+    const recovery =
+      turnRecoveries[ownerId]?.key === recoveryKey
+        ? turnRecoveries[ownerId]
+        : undefined;
+    /** 受付結果が不明な間だけ、同じ要求の照会・再試行のエラーを表示する。 */
     const recoverTurn = async (action: "check" | "retry") => {
-      const ownerId = bridge.session.id;
-      if (turnRecoveryActions[ownerId]) return;
-      setTurnRecoveryActions((current) => ({ ...current, [ownerId]: action }));
-      setTurnRecoveryErrors((current) => ({ ...current, [ownerId]: "" }));
+      if (!recoveryKey || recovery?.action) return;
+      const pending = { key: recoveryKey, action };
+      setTurnRecoveries((current) => ({ ...current, [ownerId]: pending }));
+      let message: string | undefined;
       try {
         await (action === "check"
           ? bridge.operations.send.checkReceipt?.()
           : bridge.operations.send.retryOriginal?.());
       } catch (error) {
-        const message = resolveSessionRunErrorMessage(
+        message = resolveSessionRunErrorMessage(
           error,
           action === "check"
             ? "Could not check the receipt."
             : "Could not retry the original turn.",
         );
-        setTurnRecoveryErrors((current) => ({
-          ...current,
-          [ownerId]: message,
-        }));
       } finally {
-        setTurnRecoveryActions((current) => {
-          const next = { ...current };
-          delete next[ownerId];
-          return next;
-        });
+        setTurnRecoveries((current) =>
+          current[ownerId] === pending
+            ? { ...current, [ownerId]: { key: recoveryKey, error: message } }
+            : current,
+        );
       }
     };
     const selectedAgentName = bridge.session.customAgentName
@@ -430,6 +439,7 @@ export function useSessionComposerFeature(input: {
       reasoningEfforts: bridge.runtime.reasoningEfforts,
       selectedCodexSandboxMode: sandboxSelection,
       selectedCodexSpeed: bridge.session.codexSpeed,
+      editCapturedSelection: bridge.runtime.editCapturedSelection,
     });
     const approval = getSessionApprovalDisplay(displayedPermissions);
     const approvalOptions = getSessionApprovalChoices(bridge.session.provider);
@@ -467,6 +477,8 @@ export function useSessionComposerFeature(input: {
       onSendSelectedSession: bridge.operations.send.main,
     });
     const auxiliaryRuntime = bridge.operations.runtimeOptions.auxiliary;
+    const updateAuxiliarySelection =
+      auxiliaryRuntime.updateSelection ?? auxiliaryRuntime.update;
     /** 補助セッションのSandbox設定を、対象の更新操作へ渡す。 */
     const onAuxiliarySandbox = (
       codexSandboxMode: Session["codexSandboxMode"],
@@ -480,14 +492,14 @@ export function useSessionComposerFeature(input: {
     const onAuxiliarySpeed = (codexSpeed: Session["codexSpeed"]) =>
       runAuxiliaryCodexSpeedChangeOperation({
         codexSpeed,
-        updateActiveAuxiliarySession: auxiliaryRuntime.update,
+        updateActiveAuxiliarySession: updateAuxiliarySelection,
         createTimestampLabel: auxiliaryRuntime.timestamp,
       });
     /** 選択したモデルの定義を使って、補助セッションの実行設定を変更する。 */
     const onAuxiliaryModel = (model: ModelCatalogItem) => {
       return runAuxiliaryModelChangeOperation({
         model,
-        updateActiveAuxiliarySession: auxiliaryRuntime.update,
+        updateActiveAuxiliarySession: updateAuxiliarySelection,
         createTimestampLabel: auxiliaryRuntime.timestamp,
       });
     };
@@ -499,7 +511,7 @@ export function useSessionComposerFeature(input: {
       return runAuxiliaryReasoningEffortChangeOperation({
         reasoningEffort: reasoningEffort as Session["reasoningEffort"],
         providerCatalog: bridge.runtime.providerCatalog,
-        updateActiveAuxiliarySession: auxiliaryRuntime.update,
+        updateActiveAuxiliarySession: updateAuxiliarySelection,
         createTimestampLabel: auxiliaryRuntime.timestamp,
       });
     };
@@ -695,12 +707,12 @@ export function useSessionComposerFeature(input: {
         ? () => void bridge.operations.send.queue?.()
         : undefined,
       queueTurnBusy: bridge.runtime.queueTurnBusy,
-      turnRecoveryAction: turnRecoveryActions[bridge.session.id],
-      turnRecoveryError: turnRecoveryErrors[bridge.session.id],
-      onCheckTurnReceipt: bridge.runtime.hasUncertainTurn
+      turnRecoveryAction: recovery?.action,
+      turnRecoveryError: recovery?.error,
+      onCheckTurnReceipt: recoveryKey
         ? () => void recoverTurn("check")
         : undefined,
-      onRetryOriginalTurn: bridge.runtime.hasUncertainTurn
+      onRetryOriginalTurn: recoveryKey
         ? () => void recoverTurn("retry")
         : undefined,
       composerBlocked:
