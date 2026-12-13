@@ -439,7 +439,7 @@ function fixture(
 // @test-value v2
 // kind = "contract"
 // claim = "Copilotの集中progressは全量を配送し、native完了後もconsumerの実完了を待ち実失敗はpartial付きfailedへ変換する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#streaming-policy; docs/adr/002-provider-turn-terminal-and-cancellation.md" }
+// oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts; docs/adr/002-provider-turn-terminal-and-cancellation.md" }
 // fault = "callback件数で正常burstを拒否するか、consumer未完了/失敗を成功にして所有接続cleanupを省く"
 // observable = "全callback件数、gate前後のprovider完了、成功/partial本文、失敗時の旧client stopとchild exit"
 // observation_boundary = "public-boundary"
@@ -734,7 +734,7 @@ it(
 // @test-value v2
 // kind = "contract"
 // claim = "取消の停止失敗は診断ログを維持し、取得済みpartial本文と操作を通常履歴へ保存する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#Error-Handling; Issue #782" }
+// oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts: stopCanceledTurn; Issue #782" }
 // fault = "停止errorをcatchで消すか取得済みpartialを取消通知だけへ置換する"
 // observable = "保存messagesとartifact、canceled最小turn、adapter log"
 // observation_boundary = "public-boundary"
@@ -931,7 +931,7 @@ it(
 // @test-value v2
 // kind = "contract"
 // claim = "Copilotのsend呼出後は、応答ACKや実行結果がない接続失敗でも同じ指示を自動再送しない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#error-handling" }
+// oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts" }
 // fault = "ACK・本文・tool結果の欠落を未実行とみなして、既に送出した同一入力の効果を重複させる"
 // observable = "合成SDKへ渡したprompt列、send側の合成効果回数、ProviderTurnErrorの分類とpartial本文"
 // observation_boundary = "public-boundary"
@@ -998,7 +998,7 @@ it(
 // @test-value v2
 // kind = "contract"
 // claim = "Copilotはsend未呼出の接続準備に失敗した場合だけ一度回復を試し、接続できた場合に元の指示を一度送る"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#error-handling" }
+// oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts" }
 // fault = "未送出の接続回復まで失う、または二度目の準備失敗後も無制限にやり直す"
 // observable = "接続したSDK client数・resume先・SDKへのprompt列・回復後の本文または二回目の準備失敗"
 // observation_boundary = "public-boundary"
@@ -1067,7 +1067,7 @@ it(
 // @test-value v2
 // kind = "contract"
 // claim = "cached Copilotは取得済み本文・表示/非表示toolのterminal結果・非空partialを持つstale失敗を自動再送せず通常artifactへ保存する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#Error Handling" }
+// oracle = { type = "contract", ref = "src-electron/providers/copilot/copilot-adapter.ts: runSessionTurn; src-electron/session/session-runtime-service.ts" }
 // fault = "terminalまたは途中結果を持つ操作を未確定と扱って重複実行する、またはretry抑止時のpartialを捨てる"
 // observable = "prime後のruntime経由SDK send/client件数、live step ID、保存assistant本文・artifact操作ID/type/status/details/error/exitCode"
 // observation_boundary = "public-boundary"

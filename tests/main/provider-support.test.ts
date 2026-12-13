@@ -63,7 +63,7 @@ test("resolveProviderCatalogOrThrow は指定 provider の catalog を返す", (
 // @test-value v2
 // kind = "contract"
 // claim = "codingは登録済みProviderを区別して返し、未知IDはcapabilityと一致して拒否する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime" }
+// oracle = { type = "contract", ref = "src-electron/providers/provider-support.ts" }
 // fault = "provider adapterを取り違え、別providerの実行経路を呼び出す"
 // observable = "coding adapter identity、未知IDの例外とproviderSupported"
 // observation_boundary = "public-boundary"
@@ -210,7 +210,7 @@ test("resolveProviderCodingAdapter は providerId に応じて adapter を返す
 // @test-value v2
 // kind = "contract"
 // claim = "実行用catalog解決は未知Providerとcatalogにない対応Providerを別Providerへ置き換えない"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime" }
+// oracle = { type = "contract", ref = "src-electron/providers/provider-support.ts" }
 // fault = "catalog共通helperのdefault fallbackで指定とは異なるProviderを返す"
 // observable = "resolveProviderCatalogOrThrowのrejectと指定省略時のProvider ID"
 // observation_boundary = "public-boundary"
@@ -313,7 +313,7 @@ test("fetchProviderQuotaTelemetry は adapter と app settings を使って quot
 // @test-value v2
 // kind = "contract"
 // claim = "Copilotのruntime capabilityは指定IDを保ち、instruction sync・token usage・env bindingの対応を公開する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime; src-electron/providers/provider-support.ts#getProviderRuntimeCapabilities" }
+// oracle = { type = "contract", ref = "src-electron/providers/provider-support.ts; src-electron/providers/provider-support.ts#getProviderRuntimeCapabilities" }
 // fault = "対応providerのcapabilityを未対応として返すか、異なるprovider IDへ置き換える"
 // observable = "providerId、providerSupported、instructionSyncSupported、tokenUsageSupported、agentRuntimeBindingSupported、agentRuntimeBindingTransport"
 // observation_boundary = "public-boundary"

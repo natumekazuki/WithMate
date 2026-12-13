@@ -43,7 +43,7 @@ const record = (result: CoordinationResult): CoordinationRecord => {
 // @test-value v2
 // kind = "contract"
 // claim = "取り下げ後の回答を一度だけ自然文として保存し、構造化通知を分けてProviderへ渡し、Turn入力保存と回答取得済みを一体で確定する"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#coordination" }
+// oracle = { type = "contract", ref = "src-electron/coordination/coordination-storage-v7.ts" }
 // fault = "回答とqueueを別transactionへ分離、再送で二重配送、Turn保存の失敗後も取得済みにする、またはTurn保存後も回答変更を許す"
 // observable = "実SQLiteの自然文と受付/採用通知、開始保存失敗時のrollback、Providerへの自然文と別context、新旧保存本文の再読込と原文を変えないexecution投影、取得後の変更拒否"
 // observation_boundary = "public-boundary"
@@ -580,7 +580,7 @@ test("Coordination answers survive withdrawal and atomic queue acceptance", asyn
 // @test-value v2
 // kind = "contract"
 // claim = "保存された実呼出元だけへ相談を届け、未取得回答を引き継ぐと旧配送を取り消し、理由・起票元を保持して、状態読取は引継ぎ後の担当と現行回答の有無を返す"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#coordination; docs/design/desktop-ui.md#turn-input-details: 相談状態" }
+// oracle = { type = "contract", ref = "src-electron/coordination/coordination-storage-v7.ts; docs/design/desktop-ui.md#turn-input-details: 相談状態" }
 // fault = "宛先や起票元を取り違える、引継ぎ時に未取得の旧回答を配送する、引継ぎ理由を失う、または回答revisionを現行回答と誤認する"
 // observable = "保存recordのcaller/initiator/respondentと引継ぎ理由、相談配送の自然文と別通知、旧形式受付の不変原文と自然文dispatch、旧receipt取消、ユーザー回答receiptのowner、権限外操作の拒否、状態読取の回答先種別と回答有無"
 // observation_boundary = "public-boundary"
@@ -1242,7 +1242,7 @@ test("Coordination Worker restart and failed notification preserve accepted answ
 // @test-value v2
 // kind = "contract"
 // claim = "起票元以外の参照では回答を確定せず、未取得の更新は旧配送を取り消し、起票元の取得後は回答変更を拒否する"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#coordination" }
+// oracle = { type = "contract", ref = "src-electron/coordination/coordination-storage-v7.ts" }
 // fault = "GUIや他Sessionの参照で確定する、旧回答を配送する、または起票元の取得後に別の回答を受け付ける"
 // observable = "各actorの取得状態、Coordination本体の現在回答、旧配送の取消、新配送の固定本文、取得後の変更拒否"
 // observation_boundary = "public-boundary"
@@ -1429,7 +1429,7 @@ test("only the origin acquires the current answer and queued replacements delive
 // @test-value v2
 // kind = "contract"
 // claim = "管理下の子に本人の相談回答を配送でき、Turn入力が保存された時だけ回答取得を確定する"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#coordination" }
+// oracle = { type = "contract", ref = "src-electron/coordination/coordination-storage-v7.ts" }
 // fault = "管理下の子への本人回答を拒否する、一般受付まで許可する、または実際の開始前に取得を確定する"
 // observable = "開始中・保存失敗後・成功後の回答取得状態と回答変更の拒否"
 // observation_boundary = "public-boundary"

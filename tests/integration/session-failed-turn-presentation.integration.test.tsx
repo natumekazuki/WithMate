@@ -43,8 +43,8 @@ async function createFailureView(
 
 // @test-value v2
 // kind = "contract"
-// claim = "Main/Auxの最新と過去の確定失敗はそれぞれの応答からだけ再送し、Dockで前回本文を誤再送・草稿へ転記しない。各操作は指定された元受付を送り、現在の草稿を消費しない。最新実行記録の取得失敗は再送せず再取得できる"
-// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; docs/design/desktop-ui.md: terminal state 後の再送導線" }
+// claim = "Main/Auxの最新と過去の確定失敗はそれぞれの入力からだけ再送し、Dockで前回本文を誤再送・草稿へ転記しない。各操作は指定された元受付を送り、現在の草稿を消費しない。最新実行記録の取得失敗は再送せず再取得できる"
+// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; src/chat/conversation/failed-turn-retry.tsx" }
 // fault = "最新だけをDockへ移す、Dockから旧本文を操作できるままにする、別の失敗を再送する、草稿を消す、または最新記録の取得エラーと再取得を隠す"
 // observable = "実SessionWindowAppの失敗カードごとのResend、Dockの再取得エラーとRetry（再送なし）、Dockの旧Resend/Edit・告知の不在、受付に渡すMain/Aux・元Turn・元receipt、入力欄の値"
 // observation_boundary = "consumer"
@@ -256,7 +256,7 @@ test(
 // @test-value v2
 // kind = "contract"
 // claim = "開始前の旧 interrupted 受付は元本文に続けて共通 Failed と理由を一度だけ表示し、再送・後続解放は出さない。キュー読取エラーと Retry Queue は独立する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 確定した送信・実行失敗、Retry Queue" }
+// oracle = { type = "contract", ref = "src/chat/conversation-message-column.tsx" }
 // fault = "元入力や理由が消えるか重複する、未受付入力に再送や後続解放が出る、または読取エラーから独立して回復できない"
 // observable = "実 Session Window の履歴内の本文と隣接する Failed、操作の不在、IPC の再読取とエラー消失"
 // observation_boundary = "consumer"

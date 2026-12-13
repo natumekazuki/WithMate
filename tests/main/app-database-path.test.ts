@@ -607,7 +607,7 @@ describe("resolveOrMigrateAppDatabasePath", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "release data migration marker済みのV6 DBとV4 DBが併存しても、2回目の解決は再移行せずV6を返す"
-  // oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md: v4_to_v6_release_data_migrated_atと再copy・migration progress非実行" }
+  // oracle = { type = "contract", ref = "src-electron/storage/app-database-path.ts: v4_to_v6_release_data_migrated_atと再copy・migration progress非実行" }
   // fault = "既存markerを無視してV4を再移行し、保存済みデータを重複処理または上書きする"
   // observable = "2回の選択pathと各回のmigration progress title、およびrelease marker"
   // observation_boundary = "public-boundary"

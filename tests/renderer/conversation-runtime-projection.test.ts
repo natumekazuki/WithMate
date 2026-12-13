@@ -53,7 +53,7 @@ test("paged optimistic send keeps global history positions and a bounded tail", 
 // @test-value v2
 // kind = "invariant"
 // claim = "ページ境界がずれてもBookmarkは同じ履歴位置と本文にだけ合成される"
-// oracle = { type = "contract", ref = "docs/features/message-bookmark-filter.md" }
+// oracle = { type = "contract", ref = "src/chat/runtime/session-submit-coordinator.ts#mergeMessageBookmarkProjection" }
 // fault = "array indexまたは同じ本文だけでBookmarkを対応付ける"
 // observable = "更新後message配列の各historyIndexに対するBookmark値"
 // observation_boundary = "public-boundary"

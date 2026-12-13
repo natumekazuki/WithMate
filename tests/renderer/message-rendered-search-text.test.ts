@@ -107,7 +107,7 @@ test("message search projection は Markdown source ではなく表示文字列�
 // @test-value v2
 // kind = "contract"
 // claim = "表示検索はsingle dollarとliteral HTMLを保持し、属性なしbrと正常・エラー状態の数式をrendererと同じ検索文字列へ投影する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#goal" }
+// oracle = { type = "contract", ref = "src/chat/conversation/message-rendered-search-text.ts" }
 // fault = "検索parserの数式設定、br判定、math fence分類がrendererと異なり表示一致の件数がずれる"
 // observable = "shared projectionと実rendererのDOM検索indexの文字列"
 // observation_boundary = "consumer"

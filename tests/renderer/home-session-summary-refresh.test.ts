@@ -18,7 +18,7 @@ function deferred() {
 // @test-value v2
 // kind = "invariant"
 // claim = "通知集中時はrefreshを1件実行中と1件pendingに集約し、実行中scopeも最新pendingへ引き継いで最新contextへ収束する"
-// oracle = { type = "contract", ref = "docs/features/home-session-pagination.md 再取得時の状態維持" }
+// oracle = { type = "contract", ref = "src/home/home-session-summary-refresh.ts 再取得時の状態維持" }
 // fault = "通知ごとに並列実行する、pendingを列挙する、実行中scopeを失う、または古いcontextの結果を適用する"
 // observable = "run回数・最大同時実行数・request mode/scope・適用context・refresh完了Promise"
 // observation_boundary = "public-boundary"
@@ -79,7 +79,7 @@ test("refreshは1件＋最新pendingへ集約し、scopeと最新contextを引�
 // @test-value v2
 // kind = "invariant"
 // claim = "pending IDは100件までを保持し、それを超える通知集合はall scopeへ昇格して欠落なく再取得する"
-// oracle = { type = "contract", ref = "docs/features/home-session-pagination.md 再取得時の状態維持" }
+// oracle = { type = "contract", ref = "src/home/home-session-summary-refresh.ts 再取得時の状態維持" }
 // fault = "ID集合を無制限に保持するか、超過IDを捨ててallへ昇格しない"
 // observable = "境界100件と101件でrunへ渡されるscope・ID集合"
 // observation_boundary = "public-boundary"
@@ -128,7 +128,7 @@ test("pending ID集合は100件の境界を超えるとallに昇格する", asyn
 // @test-value v2
 // kind = "invariant"
 // claim = "検索による失効は実行中とpendingの更新IDを最新検索の先頭page置換へ引き継ぎ、検索専用要求でscopeを消さない"
-// oracle = { type = "contract", ref = "docs/features/home-session-pagination.md 再取得時の状態維持" }
+// oracle = { type = "contract", ref = "src/home/home-session-summary-refresh.ts 再取得時の状態維持" }
 // fault = "query失効後に実行中scopeを破棄するか、検索専用要求で通知IDまたはreplace modeを上書きする"
 // observable = "最新contextへ適用されたrequest modeと通知ID集合"
 // observation_boundary = "public-boundary"
@@ -183,7 +183,7 @@ test("検索失効は実行中とpendingの通知scopeをdebounce前にも保持
 // @test-value v2
 // kind = "contract"
 // claim = "query失効で現在結果の適用を止め、disposeはpendingと後続refreshを停止して終了済みHomeへ結果を返さない"
-// oracle = { type = "contract", ref = "docs/features/home-session-pagination.md queryの分離" }
+// oracle = { type = "contract", ref = "src/home/home-session-summary-refresh.ts queryの分離" }
 // fault = "context変更前の結果を適用するか、unmount後にpendingまたは新規refreshを実行する"
 // observable = "isCurrentの変化、run回数と適用件数"
 // observation_boundary = "public-boundary"

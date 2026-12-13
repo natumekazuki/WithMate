@@ -53,7 +53,7 @@ function createCharacters(): CharacterCatalogEntry[] {
 // @test-value v2
 // kind = "contract"
 // claim = "New Sessionは5項目を既定順で縦積みし、Role 2択ボタンの無効状態・キーボード操作とCharacter検索付きpopoverの選択・Random復帰・Escape単独閉鎖を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window New Session dialog" }
+// oracle = { type = "contract", ref = "src/home/HomeLaunchDialog.tsx; src/home/HomeLaunchCharacterPicker.tsx" }
 // fault = "項目順が崩れる、Roleの矢印移動やOrchestration Off理由が失われる、Character popoverの検索・選択・Random復帰が効かない、またはEscapeで親モーダルまで閉じる"
 // observable = "5項目のラベル順、Cancel/Startのフッター順、Roleのaria-checked/disabled/titleとキーボード切替、Characterトリガーと検索付きpopoverの開閉・候補絞り込み・フォーカス復帰・親モーダル保持"
 // observation_boundary = "component-behavior"
@@ -362,7 +362,7 @@ test("New Sessionは5項目順・Role 2択・Character検索popoverとEscape分�
 // @test-value v2
 // kind = "contract"
 // claim = "Character 3列グリッドポップオーバーは検索カーソル操作とIME変換を妨げず、端数行を含む見た目に沿ったキーボード移動・確定・Escape単独閉鎖を維持する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window New Session dialog" }
+// oracle = { type = "contract", ref = "src/home/HomeLaunchCharacterPicker.tsx" }
 // fault = "検索欄の左右移動やIME変換を横取りする、端数行に到達できない、1行目から検索欄へ戻れない、またはグリッド確定/Escapeで親モーダルを誤操作する"
 // observable = "3列グリッド各セルへのfocus移動、端数行へのArrowDown到達、検索欄のArrowLeft/IME変換の非横取り、Enter確定とEscape単独閉鎖後のactiveElement"
 // observation_boundary = "component-behavior"

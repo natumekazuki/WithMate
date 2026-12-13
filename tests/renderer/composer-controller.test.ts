@@ -9,7 +9,7 @@ describe("ComposerControllerRegistry", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "Composer state is isolated by owner and no-op mutations do not advance revision"
-  // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
   // fault = "Main/Auxiliary drafts overwrite one another or identical input notifies subscribers"
   // observable = "owner-scoped draft/revision snapshots and listener notifications"
   // observation_boundary = "component-behavior"
@@ -40,7 +40,7 @@ describe("ComposerControllerRegistry", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "Shutdown freeze is observable and blocks draft mutations until release"
-  // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
   // fault = "Close can acknowledge while a composer still accepts input"
   // observable = "freeze state, owner snapshot, and release notification"
   // observation_boundary = "component-behavior"
@@ -70,7 +70,7 @@ describe("ComposerControllerRegistry", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "Auxiliary draft persistence keeps one in-flight save and only the latest pending text"
-  // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
   // fault = "Older queued text overwrites a newer edit or flush returns before the newest save"
   // observable = "save inputs and flush completion"
   // observation_boundary = "public-boundary"
@@ -225,7 +225,7 @@ describe("ComposerControllerRegistry", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "Send clear and failure restore are revision guarded against ABA and follow-up input"
-  // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
   // fault = "An old send clears or restores a later edit with the same text"
   // observable = "owner draft and revision after guarded clear/restore"
   // observation_boundary = "public-boundary"
@@ -256,7 +256,7 @@ describe("ComposerControllerRegistry", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "終了flushの凍結中も、revisionが一致する失敗送信の内部復元だけは本文を戻し、ユーザー編集は凍結解除まで拒否する"
-  // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
   // fault = "終了待ちの凍結が失敗送信の復元まで拒否する、または凍結中のユーザー編集を受理する"
   // observable = "clear後のrevision guard、凍結中のdraft復元、凍結状態、release後の後続編集"
   // observation_boundary = "public-boundary"
@@ -340,7 +340,7 @@ describe("ComposerControllerRegistry", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "A failed draft save retains the local latest value and permits explicit retry"
-  // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
   // fault = "A failed save is reported as success or silently discards the latest local draft"
   // observable = "save outcomes, retained pending text, and retry save input"
   // observation_boundary = "public-boundary"
@@ -392,7 +392,7 @@ describe("ComposerControllerRegistry", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "consume後のdurable再取得に失敗しても後続draft保存は失敗を報告し、pendingを保持して明示flushで同じincarnationの現在revisionへ保存できる"
-  // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
   // fault = "consume後の再取得障害を保存成功扱いする、queued draftを捨てる、または再試行を古いdurable revisionへ送る"
   // observable = "後続enqueueのreject、障害解除後の明示flush成功、hasPending、CAS保存先record"
   // observation_boundary = "public-boundary"
@@ -468,7 +468,7 @@ describe("ComposerControllerRegistry", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "失敗送信の復元はconsumeした版だけへ保存し、復元済値を受理しつつ後続の永続編集と別incarnationを保護する"
-  // oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#persistence" }
+  // oracle = { type = "contract", ref = "src/chat/composer-controller.ts" }
   // fault = "復元をflushから漏らす、保存障害でpendingを捨てる、または再取得した新しいdraftを古い送信値で上書きする"
   // observable = "flush成功/失敗、hasPending、永続recordと保存要求"
   // observation_boundary = "public-boundary"

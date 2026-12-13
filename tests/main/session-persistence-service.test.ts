@@ -104,7 +104,7 @@ describe("SessionPersistenceService", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "MainごとのDirectory変更は並行追加を保持し、他Mainと実ファイルを変更せず、無効pathと旧incarnationや失効した実行元を拒否する"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api; docs/design/database-schema.md#additional-directory" }
+  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#bound-session-api; src-electron/files/additional-directories.ts" }
   // fault = "古い一覧で上書きする、他Sessionや実ファイルを削除する、無効pathまたは旧owner・失効実行元を保存する"
   // observable = "保存一覧、通知対象、実ファイルの存在と拒否結果"
   // observation_boundary = "component-behavior"
@@ -264,7 +264,7 @@ describe("SessionPersistenceService", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "metadataとturn内messageだけを持つruntimeのsteer/terminal保存は全履歴件数とturn identityをstorageへ渡し、確定ACKのtitle/pin/設定を投影する"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#sessionpersistenceservice; docs/design/session-run-lifecycle.md" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts; docs/design/session-run-lifecycle.md" }
   // fault = "turn内配列indexを履歴indexとして保存する、full保存へ渡す、または古いruntime metadataでACKの現行title/pin/設定を上書きする"
   // observable = "storage command入力のcount/turn/message、返却Session countとmessage、cacheと通知"
   // observation_boundary = "component-behavior"
@@ -408,7 +408,7 @@ describe("SessionPersistenceService", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "title更新は実DB保存失敗をrejectし、commit後cache/通知/owner失効を保存済み結果として返して履歴を保持する"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#実行設定と-send; Issue #738 STORAGE-1" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts; Issue #738 STORAGE-1" }
   // fault = "commit後例外を保存失敗としてrejectする、保存失敗時にcacheを更新する、またはtitle復旧で履歴を上書きする"
   // observable = "serviceのcommit結果/拒否、V6 DB再読込titleとmessages、cache title、通知対象"
   // observation_boundary = "public-boundary"
@@ -654,7 +654,7 @@ describe("SessionPersistenceService", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "実行中の次設定とdirectory更新は旧captureを変えずcheckpoint失敗とstale保存で巻き戻らず並行steer本文を保持する"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#実行設定と-send" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
   // fault = "running選択を拒否するか元captureを編集するかcheckpoint/古い保存で次選択を戻すかread-only/旧ownerを受理する"
   // observable = "旧captureと選択memory、directory更新後の並行steer本文/設定、read-only/旧owner拒否、retry/terminal保存引数と通知数"
   // observation_boundary = "component-behavior"
