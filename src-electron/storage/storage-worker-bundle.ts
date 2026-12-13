@@ -89,6 +89,8 @@ const STORE_METHODS = {
     "listLocalPrStack",
     "saveLocalPrObservation",
     "readLocalPrSubmitter",
+    "readLocalPrRepositoryId",
+    "readLocalPrDiffVersions",
     "readLocalPr",
     "createLocalPr",
     "saveLocalPr",

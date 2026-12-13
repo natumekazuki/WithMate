@@ -546,6 +546,7 @@ async function fixture(
     detachedTarget?: boolean;
     repositoryOperations?: RepositoryOperationQueue;
     beforeCreate?: (title: string) => Promise<void>;
+    onReadLocalPr?: () => void;
     notifyCiCompletion?: (
       target: SessionTarget,
       completion: LocalPrCiCompletion,
@@ -652,6 +653,7 @@ async function fixture(
       if (
         !overrideSave &&
         !options.beforeCreate &&
+        !options.onReadLocalPr &&
         !afterList &&
         !reviewReadUnavailable &&
         !observationWriteUnavailable
@@ -676,7 +678,13 @@ async function fixture(
             ? false
             : store.saveLocalPrObservation(...args),
         readLocalPrSubmitter: store.readLocalPrSubmitter,
-        readLocalPr: store.readLocalPr,
+        readLocalPrRepositoryId: store.readLocalPrRepositoryId,
+        readLocalPrDiffVersions: store.readLocalPrDiffVersions,
+        /** コメントを含む読み取りが実 Worker に渡った回数を観測できるようにする。 */
+        readLocalPr: async (...args) => {
+          options.onReadLocalPr?.();
+          return store.readLocalPr(...args);
+        },
         /** 初版のGit参照を固定した後、台帳とPRの保存直前だけ待機できる。 */
         createLocalPr: async (...args) => {
           await options.beforeCreate?.(args[1].title);
@@ -1300,7 +1308,8 @@ test("Local PR displays authors and publishes drafts and replies without Session
 
 /** 名前変更、文字どおりのメタ文字、片側の欠落、返信、GUI の下書きは、最初に固定した比較版にひも付き続ける。 */
 test("Local PR persists fixed comparisons and private drafts across storage restart and Git GC", async (t) => {
-  const f = await fixture(t);
+  const readDetail = t.mock.fn();
+  const f = await fixture(t, { onReadLocalPr: readDetail });
   const main = await resolveGitRepository(f.root);
   assert.equal(
     value<"pr_branches">(await f.execute("pr_branches", {})).repositoryId,
@@ -1435,19 +1444,41 @@ test("Local PR persists fixed comparisons and private drafts across storage rest
   git(f.root, "reflog", "expire", "--expire=now", "--all");
   git(f.root, "gc", "--prune=now");
   await f.restart();
+  readDetail.mock.resetCalls();
   const fromMain = value<"pr_get">(
-    await f.service.execute(main, actor, "gui", "pr_get", { prId: pr.id }),
+    await f.service.execute(main, actor, "gui", "pr_get", {
+      prId: pr.id,
+      reviewMode: "display",
+    }),
   );
+  assert.equal(readDetail.mock.callCount(), 1);
   assert.deepEqual(
     fromMain.comments.map(({ id }) => id).sort(),
     [published.id, draft.id].sort(),
   );
+  readDetail.mock.resetCalls();
   const fromAgent = value<"pr_get">(await f.execute("pr_get", { prId: pr.id }));
+  assert.equal(readDetail.mock.callCount(), 1);
   assert.deepEqual(fromAgent, {
     ...publicBeforeDraft,
     review: { state: "source-missing", approvalTarget: null, approved: false },
   });
-  assert.deepEqual(value<"pr_diff">(await f.execute("pr_diff", request)), diff);
+  readDetail.mock.resetCalls();
+  assert.deepEqual(
+    value<"pr_diff">(await f.execute("pr_diff", request, "gui")),
+    diff,
+  );
+  assert.deepEqual(
+    value<"pr_diff">(
+      await f.execute("pr_diff", { ...request, path: "new name.txt" }, "gui"),
+    ),
+    renamed,
+  );
+  rejected(
+    await f.execute("pr_diff", { ...request, version: 2 }),
+    "VERSION_NOT_FOUND",
+  );
+  assert.equal(readDetail.mock.callCount(), 0);
   const reply = value<"pr_comment">(
     await f.execute("pr_comment", {
       prId: pr.id,
