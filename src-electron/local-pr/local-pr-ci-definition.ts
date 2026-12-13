@@ -31,6 +31,7 @@ export async function readLocalPrCiDefinition(
 ): Promise<{
   definition: LocalPrCiDefinition;
   config?: z.infer<typeof schema>;
+  blobId?: string;
 }> {
   await verifyLocalPrCommit(root, headCommit);
   const entry = (
@@ -66,7 +67,11 @@ export async function readLocalPrCiDefinition(
     if (document.errors.length || document.warnings.length)
       throw new Error((document.errors[0] ?? document.warnings[0]).message);
     const config = schema.parse(document.toJS({ maxAliasCount: 0 }));
-    return { definition: { state: "valid", source, error: null }, config };
+    return {
+      definition: { state: "valid", source, error: null },
+      config,
+      blobId: object,
+    };
   } catch (error) {
     return { definition: { state: "invalid", source, error: String(error) } };
   }

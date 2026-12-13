@@ -1231,6 +1231,8 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
     db.exec("ALTER TABLE session_turns_v6 DROP COLUMN summary");
   }
   migrateRepositoryIdentities(db);
+  // 実行を許した定義を証明できない旧パス単位の許可は、新しい許可へ引き継がない。
+  db.exec("DROP TABLE IF EXISTS local_pr_ci_permissions");
 }
 
 /** V6の作成・更新・廃止テーブル整理を同じセーブポイントで実施し、失敗時は更新を巻き戻す。 */

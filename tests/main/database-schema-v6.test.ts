@@ -541,6 +541,9 @@ describe("database-schema-v6", () => {
       db.prepare(
         "INSERT INTO local_pr_ci_runs VALUES (?, 'pr', 2, 'run', 'now', '{}')",
       ).run(missing);
+      db.exec(
+        "CREATE TABLE local_pr_ci_permissions (repository_id TEXT PRIMARY KEY) STRICT",
+      );
       db.prepare("INSERT INTO local_pr_ci_permissions VALUES (?)").run(missing);
       const updatePolicy = db.prepare(
         "INSERT OR REPLACE INTO app_settings VALUES ('worktree_policy_json', ?, 'now')",
@@ -610,7 +613,11 @@ describe("database-schema-v6", () => {
       }
       assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
       assert.deepEqual(
-        db.prepare("SELECT * FROM local_pr_ci_permissions").all(),
+        tableNames(db).includes("local_pr_ci_permissions"),
+        false,
+      );
+      assert.deepEqual(
+        db.prepare("SELECT * FROM local_pr_ci_definition_permissions").all(),
         [],
       );
       const updated = db
@@ -720,7 +727,7 @@ describe("database-schema-v6", () => {
           "local_pr_versions_v7",
           "local_pr_comments_v7",
           "local_pr_chat_links_v7",
-          "local_pr_ci_permissions",
+          "local_pr_ci_definition_permissions",
           "local_pr_ci_runs",
           "managed_subagent_callers",
           "managed_subagent_returns",

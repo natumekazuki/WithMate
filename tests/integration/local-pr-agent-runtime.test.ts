@@ -396,6 +396,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     );
     for (const internal of [
       "pr_ci_set_permission",
+      "pr_ci_permission_review",
       "approve",
       "revoke",
       "save_draft",
@@ -811,7 +812,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       ciStatus.value,
     );
     const ciDenied = await cli("pr-ci-run", mergeRequest);
-    assert.equal(ciDenied.value.code, "CI_NOT_ALLOWED");
+    assert.equal(ciDenied.value.code, "CI_DEFINITION_UNCONFIGURED");
     assert.equal(ciDenied.value.effect, "none");
     assert.deepEqual(
       (
@@ -1112,6 +1113,30 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "closed",
     );
     const ciTarget = { prId: prIdB, version: 2 };
+    const pendingCi = await cli("pr-ci-run", ciTarget);
+    assert.equal(pendingCi.value.code, "CI_NOT_ALLOWED");
+    assert.match(
+      pendingCi.value.message,
+      /waiting for the user.*exact definition/u,
+    );
+    assert.deepEqual(
+      (
+        await client.callTool({
+          name: `${toolPrefix}pr_ci_run`,
+          arguments: ciTarget,
+        })
+      ).structuredContent,
+      pendingCi.value,
+    );
+    const permissionReview = await globalApp.execute(
+      null,
+      { kind: "user" },
+      "gui",
+      "pr_ci_permission_review",
+      ciTarget,
+      () => {},
+    );
+    assert.ok(permissionReview.ok && permissionReview.data.permission);
     assert.ok(
       (
         await globalApp.execute(
@@ -1120,7 +1145,10 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
           "gui",
           "pr_ci_set_permission",
           {
-            prId: prIdB,
+            ...ciTarget,
+            headCommit: permissionReview.data.headCommit,
+            blobId: permissionReview.data.permission.blobId,
+            previousBlobId: null,
             allowed: true,
           },
           () => {},

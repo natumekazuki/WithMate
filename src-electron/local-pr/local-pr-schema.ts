@@ -46,9 +46,15 @@ export const CREATE_LOCAL_PR_SCHEMA_SQL = `
   ) STRICT;
   CREATE INDEX IF NOT EXISTS idx_local_pr_chat_links_v7_source
     ON local_pr_chat_links_v7(session_id, incarnation_id, turn_id);
-  CREATE TABLE IF NOT EXISTS local_pr_ci_permissions (
-    repository_id TEXT PRIMARY KEY
+  CREATE TABLE IF NOT EXISTS local_pr_ci_definition_permissions (
+    grant_order INTEGER PRIMARY KEY,
+    repository_id TEXT NOT NULL REFERENCES repositories(id),
+    blob_id TEXT NOT NULL,
+    source TEXT NOT NULL,
+    UNIQUE (repository_id, blob_id)
   ) STRICT;
+  CREATE INDEX IF NOT EXISTS idx_local_pr_ci_definition_permissions_latest
+    ON local_pr_ci_definition_permissions(repository_id, grant_order DESC);
   CREATE TABLE IF NOT EXISTS local_pr_ci_runs (
     repository_id TEXT NOT NULL,
     pr_id TEXT NOT NULL,

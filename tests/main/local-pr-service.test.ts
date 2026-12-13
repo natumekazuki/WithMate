@@ -27,10 +27,15 @@ import {
   getSessionIncarnationId,
 } from "../../src-shared/session/session-state.js";
 import { LocalPrApplication } from "../../src-electron/local-pr/local-pr-application.js";
-import type { LocalPrCiCompletion } from "../../src-shared/local-pr/local-pr-ci-contract.js";
+import type {
+  LocalPrCiCompletion,
+  LocalPrCiRun,
+} from "../../src-shared/local-pr/local-pr-ci-contract.js";
 import type { LocalPrReviewNotice } from "../../src-shared/local-pr/local-pr-review-notice.js";
 import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
 import { composeProviderInput } from "../../src-electron/providers/provider-prompt.js";
+import { RuntimeTurnInactiveError } from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
+import { StorageWorkerUnknownOutcomeError } from "../../src-electron/storage/storage-worker-client.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
 import {
@@ -131,7 +136,7 @@ test("host CI only accepts GUI repository permission and runs the submitted tree
   await writeFile(config, "uncommitted invalid yaml\n");
   git(f.root, "sparse-checkout", "set", "--no-cone", "/base.txt");
   const target = { prId: pr.id, version: 2 };
-  const permission = { prId: pr.id, allowed: true };
+  const permission = await reviewedPermission(f, target, true);
   rejected(await f.execute("pr_ci_run", target), "CI_NOT_ALLOWED");
   rejected(await f.execute("pr_ci_set_permission", permission), "GUI_REQUIRED");
   value<"pr_ci_set_permission">(
@@ -291,13 +296,7 @@ test("host CI persists cancellation only after the job tree has stopped", async 
     }),
   );
   const target = { prId: pr.id, version: 2 };
-  value<"pr_ci_set_permission">(
-    await f.execute(
-      "pr_ci_set_permission",
-      { prId: pr.id, allowed: true },
-      "gui",
-    ),
-  );
+  await setCiPermission(f, target, true);
   const accepted = value<"pr_ci_run">(await f.execute("pr_ci_run", target));
   const log = { ...target, runId: accepted.id, offset: 0 };
   let child: number | undefined;
@@ -307,13 +306,7 @@ test("host CI persists cancellation only after the job tree has stopped", async 
     if (!child) await delay(50);
   }
   assert.ok(child, "The CI shell did not start a child process");
-  value<"pr_ci_set_permission">(
-    await f.execute(
-      "pr_ci_set_permission",
-      { prId: pr.id, allowed: false },
-      "gui",
-    ),
-  );
+  await setCiPermission(f, target, false);
   rejected(await f.execute("pr_ci_run", target), "CI_NOT_ALLOWED");
   assert.equal(
     value<"pr_ci_cancel">(
@@ -363,13 +356,7 @@ test("host CI removes only the interrupted checkout's initializing worktree", as
       headCommit: git(f.source, "rev-parse", "HEAD"),
     }),
   );
-  value<"pr_ci_set_permission">(
-    await f.execute(
-      "pr_ci_set_permission",
-      { prId: pr.id, allowed: true },
-      "gui",
-    ),
-  );
+  await setCiPermission(f, target, true);
   const run = value<"pr_ci_run">(await f.execute("pr_ci_run", target));
   let ready = false;
   for (let i = 0; i < 100 && !ready; i++) {
@@ -425,13 +412,7 @@ test("host CI records command failures, timeout, and unavailable log storage", a
     }),
   );
   const failedTarget = { prId: pr.id, version: 2 };
-  value<"pr_ci_set_permission">(
-    await f.execute(
-      "pr_ci_set_permission",
-      { prId: pr.id, allowed: true },
-      "gui",
-    ),
-  );
+  await setCiPermission(f, failedTarget, true);
   value<"pr_ci_run">(await f.execute("pr_ci_run", failedTarget));
   const failed = await waitForCi(f, failedTarget);
   assert.equal(failed.state, "failed");
@@ -464,6 +445,7 @@ test("host CI records command failures, timeout, and unavailable log storage", a
     }),
   );
   const nextTarget = { prId: pr.id, version: 3 };
+  await setCiPermission(f, nextTarget, true);
   const first = value<"pr_ci_run">(await f.execute("pr_ci_run", nextTarget));
   assert.equal((await waitForCi(f, nextTarget)).state, "timed_out");
   await rename(logs, logs + "-saved");
@@ -473,6 +455,222 @@ test("host CI records command failures, timeout, and unavailable log storage", a
   const withoutLog = await waitForCi(f, nextTarget);
   assert.equal(withoutLog.state, "failed");
   assert.ok(withoutLog.error);
+});
+
+/** 画面が確認した提出版・blob・比較元を、実際のGUI操作と同じ形式で返す。 */
+async function reviewedPermission(
+  f: Awaited<ReturnType<typeof fixture>>,
+  target: LocalPrInput<"pr_ci_permission_review">,
+  allowed: boolean,
+): Promise<LocalPrInput<"pr_ci_set_permission">> {
+  const { headCommit, permission } = value<"pr_ci_permission_review">(
+    await f.execute("pr_ci_permission_review", target, "gui"),
+  );
+  assert.ok(permission);
+  return {
+    ...target,
+    headCommit,
+    blobId: permission.blobId,
+    previousBlobId: permission.previous?.blobId ?? null,
+    allowed,
+  };
+}
+
+/** 版ごとに定義を確認してから、GUI専用の操作で許可を更新する。 */
+async function setCiPermission(
+  f: Awaited<ReturnType<typeof fixture>>,
+  target: LocalPrInput<"pr_ci_permission_review">,
+  allowed: boolean,
+) {
+  const input = await reviewedPermission(f, target, allowed);
+  assert.deepEqual(
+    value<"pr_ci_set_permission">(
+      await f.execute("pr_ci_set_permission", input, "gui"),
+    ),
+    { allowed },
+  );
+}
+
+/** 複数の許可を版・PRではなくリポジトリと検証済みblobに結び付ける。 */
+test("CI permissions survive A → B → A and share only the same registered repository", async (t) => {
+  const f = await fixture(t);
+  const pr = await f.create();
+  const first = { prId: pr.id, version: 1 };
+  rejected(await f.execute("pr_ci_run", first), "CI_DEFINITION_UNCONFIGURED");
+  const config = path.join(f.source, ".withmate", "ci.yml");
+  await mkdir(path.dirname(config));
+  const textA = "commands:\n  - echo only A\n";
+  const textB = "commands:\n  - echo only B\n";
+  /** 異なる提出コミットに、同じ内容も含めた定義を持たせる。 */
+  const submit = async (source: string, expectedVersion: number) => {
+    await writeFile(config, source);
+    git(f.source, "add", "--", ".withmate/ci.yml");
+    git(f.source, "commit", "-qm", "CI definition " + expectedVersion);
+    const headCommit = git(f.source, "rev-parse", "HEAD");
+    value<"pr_submit">(
+      await f.execute("pr_submit", {
+        prId: pr.id,
+        expectedVersion,
+        headCommit,
+      }),
+    );
+    return { prId: pr.id, version: expectedVersion + 1 };
+  };
+  /** 許可を変えずCLI/MCPと共通の状態を読む。 */
+  const status = async (target: { prId: string; version: number }) =>
+    value<"pr_ci_status">(await f.execute("pr_ci_status", target));
+  const a = await submit(textA, 1);
+  const firstGrant = await reviewedPermission(f, a, true);
+  assert.equal(firstGrant.previousBlobId, null);
+  for (const wrong of [{ headCommit: f.head }, { blobId: "f".repeat(40) }])
+    rejected(
+      await f.execute(
+        "pr_ci_set_permission",
+        { ...firstGrant, ...wrong },
+        "gui",
+      ),
+      "CI_PERMISSION_TARGET_CHANGED",
+    );
+  assert.equal((await status(a)).allowed, false);
+  await setCiPermission(f, a, true);
+  await f.restart();
+  assert.equal((await status(a)).allowed, true);
+  const b = await submit(textB, 2);
+  assert.equal((await status(b)).allowed, false);
+  rejected(await f.execute("pr_ci_run", b), "CI_NOT_ALLOWED");
+  const bReview = value<"pr_ci_permission_review">(
+    await f.execute("pr_ci_permission_review", b, "gui"),
+  );
+  assert.deepEqual(bReview.permission?.previous, {
+    blobId: firstGrant.blobId,
+    source: textA,
+  });
+  const nextGrant = await reviewedPermission(f, b, true);
+  assert.notEqual(nextGrant.blobId, firstGrant.blobId);
+  rejected(
+    await f.execute(
+      "pr_ci_set_permission",
+      { ...nextGrant, previousBlobId: null },
+      "gui",
+    ),
+    "CI_PERMISSION_REVIEW_CHANGED",
+  );
+  await setCiPermission(f, b, true);
+  // 許可はどちらの版でも実行を開始しない。
+  assert.deepEqual((await status(a)).runs, []);
+  assert.deepEqual((await status(b)).runs, []);
+  const again = await submit(textA, 3);
+  const repeat = await reviewedPermission(f, again, false);
+  assert.equal(repeat.blobId, firstGrant.blobId);
+  assert.notEqual(repeat.headCommit, firstGrant.headCommit);
+  assert.equal((await status(again)).allowed, true);
+  const shared = value<"pr_create">(
+    await f.service.execute(null, actor, "agent", "pr_create", {
+      repositoryPath: f.root,
+      title: "Another worktree",
+      targetBranch: "refs/heads/main",
+      headCommit: repeat.headCommit,
+    }),
+  );
+  const other = { prId: shared.id, version: 1 };
+  assert.equal(shared.repositoryId, pr.repositoryId);
+  assert.equal((await status(other)).allowed, true);
+  const clone = path.join(path.dirname(f.root), "clone");
+  git(f.root, "clone", "-q", f.root, clone);
+  const separate = value<"pr_create">(
+    await f.service.execute(null, actor, "agent", "pr_create", {
+      repositoryPath: clone,
+      title: "Independent clone",
+      targetBranch: "refs/heads/main",
+      headCommit: repeat.headCommit,
+    }),
+  );
+  assert.notEqual(separate.repositoryId, pr.repositoryId);
+  assert.equal(
+    (await status({ prId: separate.id, version: 1 })).allowed,
+    false,
+  );
+  await setCiPermission(f, other, false);
+  assert.equal((await status(a)).allowed, false);
+  assert.equal((await status(again)).allowed, false);
+  assert.equal((await status(b)).allowed, true);
+  assert.equal(
+    (await reviewedPermission(f, a, true)).previousBlobId,
+    nextGrant.blobId,
+  );
+  await setCiPermission(f, b, false);
+  const noBaseline = await reviewedPermission(f, a, true);
+  assert.equal(noBaseline.previousBlobId, null);
+  const invalid = await submit("commands: []\n", 4);
+  assert.equal((await status(invalid)).definition.state, "invalid");
+  rejected(await f.execute("pr_ci_run", invalid), "CI_DEFINITION_INVALID");
+});
+
+/** 受付の応答が不明・期限切れなら、履歴の有無にかかわらずホストプロセスを始めない。 */
+test("CI does not launch when run acceptance is unknown or expires", async (t) => {
+  let mode: "unknown" | "expire" = "unknown";
+  let expired = false;
+  const f = await fixture(t, {
+    /** 書込の直後に応答を失う経路と、書込み中に要求元が失効する経路を再現する。 */
+    afterSaveCiRun: async (run) => {
+      if (run.state !== "running") return;
+      if (mode === "unknown") throw new StorageWorkerUnknownOutcomeError();
+      expired = true;
+    },
+  });
+  const pr = await f.create();
+  await mkdir(path.join(f.source, ".withmate"));
+  await writeFile(
+    path.join(f.source, ".withmate", "ci.yml"),
+    "commands:\n  - echo must not run\n",
+  );
+  git(f.source, "add", ".");
+  git(f.source, "commit", "-qm", "CI fixture");
+  value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+    }),
+  );
+  const target = { prId: pr.id, version: 2 };
+  await setCiPermission(f, target, true);
+  rejected(
+    await f.execute("pr_ci_run", target),
+    "CI_ACCEPTANCE_UNKNOWN",
+    "unknown",
+  );
+  mode = "expire";
+  rejected(
+    await f.service.execute(
+      null,
+      actor,
+      "agent",
+      "pr_ci_run",
+      target,
+      undefined,
+      () => {
+        if (expired) throw new RuntimeTurnInactiveError();
+      },
+    ),
+    "RUNTIME_TURN_INACTIVE",
+  );
+  const status = value<"pr_ci_status">(await f.execute("pr_ci_status", target));
+  assert.deepEqual(
+    status.runs.map((run) => run.state),
+    ["interrupted", "interrupted"],
+  );
+  assert.equal(
+    (await waitForCi(f, target)).error,
+    "The CI request expired before execution.",
+  );
+  for (const run of status.runs)
+    assert.equal(
+      value<"pr_ci_log">(
+        await f.execute("pr_ci_log", { ...target, runId: run.id, offset: 0 }),
+      ).text,
+      "",
+    );
 });
 
 /** 保存された終端を観測するまで、実プロセスの結果を推測しない。 */
@@ -546,6 +744,7 @@ async function fixture(
     detachedTarget?: boolean;
     repositoryOperations?: RepositoryOperationQueue;
     beforeCreate?: (title: string) => Promise<void>;
+    afterSaveCiRun?: (run: LocalPrCiRun) => Promise<void>;
     onReadLocalPr?: () => void;
     notifyCiCompletion?: (
       target: SessionTarget,
@@ -653,6 +852,7 @@ async function fixture(
       if (
         !overrideSave &&
         !options.beforeCreate &&
+        !options.afterSaveCiRun &&
         !options.onReadLocalPr &&
         !afterList &&
         !reviewReadUnavailable &&
@@ -692,9 +892,14 @@ async function fixture(
         },
         readLocalPrChatLinks: store.readLocalPrChatLinks,
         readCiPermission: store.readCiPermission,
+        readLatestCiPermission: store.readLatestCiPermission,
         setCiPermission: store.setCiPermission,
         readCiRuns: store.readCiRuns,
-        saveCiRun: store.saveCiRun,
+        /** Workerの書込直後に受付応答の途切れ・失効を起こせる。 */
+        saveCiRun: async (...args) => {
+          await store.saveCiRun(...args);
+          await options.afterSaveCiRun?.(args[3]);
+        },
         saveLocalPr: overrideSave?.(store.saveLocalPr) ?? store.saveLocalPr,
       };
     },

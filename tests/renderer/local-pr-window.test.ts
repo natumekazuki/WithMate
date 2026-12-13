@@ -13,7 +13,10 @@ import {
   type LocalPrWindowChange,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { installIntersectionObserver } from "../support/intersection-observer.js";
-import type { LocalPrCiRun } from "../../src-shared/local-pr/local-pr-ci-contract.js";
+import type {
+  LocalPrCiDefinition,
+  LocalPrCiRun,
+} from "../../src-shared/local-pr/local-pr-ci-contract.js";
 import type {
   HomeLocalPrApi,
   HomeLocalPrRowsInput,
@@ -74,13 +77,22 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     window: globalThis.window,
     document: globalThis.document,
     HTMLElement: globalThis.HTMLElement,
+    ResizeObserver: globalThis.ResizeObserver,
   };
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
     HTMLElement: dom.window.HTMLElement,
+    ResizeObserver: class {
+      /** 差分の実寸を持たない DOM でも監視の登録を受け付ける。 */
+      observe() {}
+      /** 登録の解除を受け付ける。 */
+      disconnect() {}
+    },
     IS_REACT_ACT_ENVIRONMENT: true,
   });
+  dom.window.HTMLElement.prototype.scrollTo = () => {};
+  dom.window.HTMLElement.prototype.scrollIntoView = () => {};
   const { createRoot } = await import("react-dom/client");
   const author = {
     kind: "main",
@@ -203,6 +215,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     ],
   };
   const entries = [detail];
+  const ciListeners = new Set<() => void>();
   const listeners = new Set<(change: LocalPrWindowChange) => void>();
   /** 保存行の変更は照合結果だけの通知と区別する。 */
   const metadataChanged = (prId?: string) =>
@@ -216,6 +229,9 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   let delayedInspection: Promise<unknown> | undefined;
   let ciReads = 0;
   let lastCiTarget: string | undefined;
+  const reviews: LocalPrInput<"pr_ci_permission_review">[] = [];
+  const grants: LocalPrInput<"pr_ci_set_permission">[] = [];
+  let reviewWait: Promise<void> | undefined;
   const activeRun: LocalPrCiRun = {
     id: "c89387f6-927f-4d97-936f-77fc2ae7f58c",
     headCommit: sha,
@@ -228,6 +244,15 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     exitCode: null,
     error: null,
   };
+  let ciDefinition: LocalPrCiDefinition = {
+    state: "valid",
+    error: null,
+    source: activeRun.source,
+  };
+  let ciAllowed = true;
+  let ciPrevious = { blobId: sha, source: "commands: [npm run typecheck]" };
+  let ciReviewFails = false;
+  let ciPermissionReplyLost = false;
   const failedRun: LocalPrCiRun = {
     ...activeRun,
     id: "d1a151c8-787f-45e4-aef3-fac4fd3ca527",
@@ -327,18 +352,58 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       };
     if (operation === "pr_ci_status") {
       ciReads += 1;
-      lastCiTarget = localPrGuiInput.pr_ci_status.parse(input).prId;
       return {
         ok: true,
         data: {
-          allowed: true,
+          allowed: ciAllowed,
           headCommit: sha,
-          definition: { state: "valid", error: null, source: activeRun.source },
+          definition: ciDefinition,
           runs: [activeRun, failedRun],
           activeRun,
           hasMore: false,
         },
       };
+    }
+    if (operation === "pr_ci_permission_review") {
+      const request = localPrGuiInput.pr_ci_permission_review.parse(input);
+      const { prId, version } = request;
+      reviews.push(request);
+      lastCiTarget = prId;
+      const headCommit = entries
+        .find(({ id }) => id === prId)
+        ?.versions.find((item) => item.version === version)?.headCommit;
+      await reviewWait;
+      if (ciReviewFails)
+        return { ok: false, message: "CI read failed", effect: "none" };
+      return {
+        ok: true,
+        data: {
+          headCommit,
+          definition: ciDefinition,
+          permission:
+            ciDefinition.state === "valid"
+              ? {
+                  blobId: "b".repeat(40),
+                  allowed: ciAllowed,
+                  previous: ciAllowed ? null : ciPrevious,
+                }
+              : null,
+        },
+      };
+    }
+    if (operation === "pr_ci_set_permission") {
+      const change = localPrGuiInput.pr_ci_set_permission.parse(input);
+      grants.push(change);
+      if (change.allowed && change.previousBlobId !== ciPrevious.blobId)
+        return {
+          ok: false,
+          code: "CI_PERMISSION_REVIEW_CHANGED",
+          message: "The comparison definition changed.",
+          effect: "none",
+        };
+      ciAllowed = change.allowed;
+      if (ciPermissionReplyLost) throw new Error("CI write reply lost");
+      return { ok: true, data: { allowed: change.allowed } };
     }
     if (operation === "pr_ci_log") {
       const { runId } = localPrGuiInput.pr_ci_log.parse(input);
@@ -368,8 +433,13 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   };
   const api: LocalPrWindowApi = {
     execute: execute as unknown as LocalPrWindowApi["execute"],
-    /** この fixture は CI 変更通知を送らない。 */
-    subscribeCiChanged: () => () => {},
+    /** 一覧の再読取と独立した、実行開始・終了に相当する通知を送れるようにする。 */
+    subscribeCiChanged(callback) {
+      ciListeners.add(callback);
+      return () => {
+        ciListeners.delete(callback);
+      };
+    },
     /** ファイル選択回数を記録し、画像とテキストの二種類を返す。 */
     pickAttachment: async () => {
       picked += 1;
@@ -1373,7 +1443,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         );
         assert.ok(more);
         await act(async () => more.click());
-        await act(async () => button("Repository CI Permissions…").click());
+        await act(async () => button("CI Definition Permissions…").click());
         assert.equal(
           first.querySelector("dialog[open] strong")?.textContent,
           name,
@@ -1381,6 +1451,163 @@ test("local PR labels, dates, and independent window refreshes retain their boun
         assert.equal(lastCiTarget, pr.id);
         await act(async () => button("Close").click());
       }
+    }
+    await act(async () => {
+      repoFilter.value = detail.repositoryId;
+      repoFilter.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    const oldPrRow = first.querySelector<HTMLButtonElement>(
+      ".local-pr-list-item",
+    );
+    assert.ok(oldPrRow);
+    await act(async () => oldPrRow.click());
+    const versionSelect = first.querySelector<HTMLSelectElement>(
+      "select[aria-label='Version']",
+    );
+    assert.ok(versionSelect);
+    await act(async () => {
+      versionSelect.value = "1";
+      versionSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    const deferred = Promise.withResolvers<void>();
+    reviewWait = deferred.promise;
+    await act(async () => button("CI").click());
+    await act(async () => button("Permissions…").click());
+    assert.deepEqual(reviews.at(-1), { prId: detail.id, version: 1 });
+    const earlyModal = first.querySelector("dialog[open]");
+    assert.ok(earlyModal);
+    assert.match(earlyModal.textContent ?? "", /v1/u);
+    assert.ok(
+      earlyModal.querySelector(
+        '[aria-label="Loading CI Definition Permissions"]',
+      ),
+    );
+    assert.equal(earlyModal.querySelector("input[type=checkbox]"), null);
+    entries[0] = {
+      ...entries[0],
+      latestVersion: 3,
+      versions: [
+        ...entries[0].versions,
+        { ...entries[0].versions[0], version: 3, headCommit: "c".repeat(40) },
+      ],
+    };
+    await act(async () => {
+      metadataChanged(detail.id);
+      deferred.resolve();
+    });
+    const checkbox = first.querySelector<HTMLInputElement>(
+      "dialog[open] input[type=checkbox]",
+    );
+    assert.ok(checkbox?.checked);
+    await act(async () => checkbox.click());
+    assert.deepEqual(grants.at(-1), {
+      prId: detail.id,
+      version: 1,
+      headCommit: sha,
+      blobId: "b".repeat(40),
+      previousBlobId: null,
+      allowed: false,
+    });
+    assert.equal(checkbox.checked, false);
+    await act(async () => button("Close").click());
+    const ciMenu = first.querySelector<HTMLElement>(
+      "summary[aria-label='More Actions']",
+    );
+    assert.ok(ciMenu);
+    ciAllowed = false;
+    await act(async () => ciMenu.click());
+    await act(async () => button("CI Definition Permissions…").click());
+    assert.deepEqual(reviews.at(-1), { prId: detail.id, version: 1 });
+    const permissionDialog = first.querySelector("dialog[open]");
+    assert.ok(permissionDialog);
+    const [changes, definition] =
+      permissionDialog.querySelectorAll<HTMLButtonElement>(
+        '[aria-label="CI Definition Review"] button',
+      );
+    assert.ok(changes && definition);
+    assert.equal(changes.getAttribute("aria-pressed"), "true");
+    assert.match(permissionDialog.textContent ?? "", /npm run typecheck/u);
+    await act(async () => definition.click());
+    assert.equal(changes.getAttribute("aria-pressed"), "false");
+    assert.equal(definition.getAttribute("aria-pressed"), "true");
+    assert.equal(
+      permissionDialog.querySelector("pre")?.textContent,
+      activeRun.source,
+    );
+    await act(async () => changes.click());
+    assert.equal(definition.getAttribute("aria-pressed"), "false");
+    assert.match(permissionDialog.textContent ?? "", /npm run typecheck/u);
+    ciPrevious = { blobId: "d".repeat(40), source: "commands: [npm run lint]" };
+    await act(async () => ciListeners.forEach((listener) => listener()));
+    assert.match(permissionDialog.textContent ?? "", /npm run typecheck/u);
+    assert.doesNotMatch(permissionDialog.textContent ?? "", /npm run lint/u);
+    const reviewedCheckbox = permissionDialog.querySelector<HTMLInputElement>(
+      "input[type=checkbox]",
+    );
+    assert.ok(reviewedCheckbox);
+    const reread = Promise.withResolvers<void>();
+    reviewWait = reread.promise;
+    ciReviewFails = true;
+    await act(async () => reviewedCheckbox.click());
+    assert.deepEqual(grants.at(-1), {
+      prId: detail.id,
+      version: 1,
+      headCommit: sha,
+      blobId: "b".repeat(40),
+      previousBlobId: sha,
+      allowed: true,
+    });
+    assert.equal(reviewedCheckbox.disabled, true);
+    assert.match(
+      permissionDialog.textContent ?? "",
+      /comparison definition changed/u,
+    );
+    await act(async () => reread.resolve());
+    assert.equal(reviewedCheckbox.disabled, true);
+    ciReviewFails = false;
+    await act(async () => button("Retry").click());
+    assert.match(permissionDialog.textContent ?? "", /npm run lint/u);
+    assert.match(
+      permissionDialog.textContent ?? "",
+      /comparison definition changed/u,
+    );
+    assert.equal(reviewedCheckbox.disabled, false);
+    ciPermissionReplyLost = true;
+    const writesBefore = grants.length;
+    await act(async () => reviewedCheckbox.click());
+    assert.equal(grants.length, writesBefore + 1);
+    assert.equal(grants.at(-1)?.previousBlobId, ciPrevious.blobId);
+    assert.equal(reviewedCheckbox.checked, true);
+    assert.match(permissionDialog.textContent ?? "", /CI write reply lost/u);
+    ciPermissionReplyLost = false;
+    await act(async () => button("Close").click());
+    for (const [state, label] of [
+      ["unconfigured", "Not Configured"],
+      ["invalid", "Invalid Definition"],
+      ["unavailable", "Definition Unavailable"],
+    ] as const) {
+      ciDefinition = { state, error: null, source: null };
+      await act(async () => button("Reload Pull Requests").click());
+      const ciPanel: Element | null = first.querySelector(".local-pr-ci");
+      assert.ok(ciPanel);
+      assert.ok(ciPanel.textContent?.includes(label));
+      assert.doesNotMatch(ciPanel.textContent ?? "", /Not Allowed/u);
+      assert.equal(button("Permissions…").disabled, true);
+      await act(async () => menu.click());
+      await act(async () => button("CI Definition Permissions…").click());
+      const unavailableDialog: Element | null =
+        first.querySelector("dialog[open]");
+      assert.ok(unavailableDialog);
+      assert.ok(unavailableDialog.textContent?.includes(label));
+      assert.equal(
+        unavailableDialog.querySelector("input[type=checkbox]"),
+        null,
+      );
+      await act(async () => button("Close").click());
     }
   } finally {
     await act(async () => roots.forEach((root) => root.unmount()));
