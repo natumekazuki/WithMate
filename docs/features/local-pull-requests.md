@@ -27,10 +27,10 @@ mergeの実行中は、対象worktreeで並行して編集やブランチの切�
 
 ## Agentの操作
 
-既存のWithMate認証情報を使い、MCPの `session.pr_*` または同梱CLIの `withmate-session pr-*` を利用できます。CLIの `schema` で入力を確認できます。`pr_list` は既定で全repoを検索し、戻り値の `repositoryId` で絞り込めます。既存PRの閲覧・再提出・クローズ・コメント・マージでは、PR IDから保存済みのリポジトリを特定します。呼び出したSessionのWorkspaceを対象には使いません。GitでないWorkspaceや別cloneからでも、`pr_branches` と `pr_create` の `repositoryPath` で対象Git repoの絶対パスを指定できます。対象repoにSessionがなくても作成・閲覧できます。MCPとCLIでは、有効なWithMateの認証情報に紐付いたSessionを操作者として扱います。
+既存のWithMate認証情報を使い、MCPの `session.pr_*` または同梱CLIの `withmate-session pr-*` を利用できます。CLIの `schema` で入力を確認できます。GitでないWorkspaceや別cloneからでも、`pr_branches` と `pr_create` の `repositoryPath` で対象Git repoの絶対パスを指定できます。
 
 Agentは提出・差分確認・コメントと返信を行えます。WithMateで行った作業を統合するときは、PRを提出し、ユーザーのGUI承認を待ってからWithMate PR経由でmergeします。
 
 新版と一緒に本文を直す場合は `session.pr_submit` または `withmate-session pr-submit` を使います。本文だけ直す場合は `session.pr_update_description` または `withmate-session pr-update-description` を使います。画像はレビュアーが参照できる場所に置き、その絶対パスを本文のMarkdown画像リンクに使います。
 
-`pr_comment` はPR内の投稿・返信だけを行います。`replyTo` は返信元のコメントを指定します。エージェントに対応を依頼するときは、対象Sessionの通常の送信でPR ID、版、対象コメントの参照を添えてください。
+エージェントに対応を依頼するときは、対象Sessionの通常の送信でPR ID、版、対象コメントの参照を添えてください。

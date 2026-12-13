@@ -82,16 +82,4 @@ MCP名は`session.<操作名>`です。CLIは同名のアンダースコアを�
 }
 ```
 
-この例で`feat/issue-938`の新規候補は`C:/user/GitWorktree/Electron/WithMate/feat/issue-938`です。`categoryPath`は`.net/MAUI`のように階層を持てます。既存の綴り`ChromeExtentions`などをそのまま設定でき、空文字列は分類directoryを置かない明示指定です。`repositoryName`は単一directory名、`layout`は`{repository}`と`{branch}`を含む相対配置です。絶対指定・親への遡り・不正なdirectory名は拒否します。
-
-repositoryの識別には実体のGit common directoryを使います。同じrepositoryのlinked Worktree間で設定を共有し、同じremoteを持つ別cloneとは分けます。repository本体を移動してcommon directoryが変わった場合は、新しい場所に対してルールを設定してください。
-
-`resolve_worktree`の返却は次の3状態です。
-
-- `existing`／`source: git`: branchをcheckoutしている登録済みWorktreeを返します。root／ルールが未設定でも利用でき、単発指定より優先します。
-- `planned`／`source: policy`または`override`: 保存ルール、または明示した一時的な絶対`destinationPath`から新規候補を返します。候補は作成済み・空き状態の保証ではありません。単発指定は保存しません。
-- `unconfigured`: `missing`に`rootPath`／`repositoryRule`を示し、`destinationPath`は`null`です。Session Folder／Crew Folderへのfallbackはありません。
-
-## 保存と解除
-
-既存`app_settings`に`session_selection_policy_json`と`worktree_policy_json`としてStorage Workerが保存します。未設定の読取で既定方針を生成せず、不正な保存値も既定値へ置換しません。通常のAppSettings更新で保持し、アプリ設定の全体resetでは両方とも解除されます。認証・quota実測・Git Worktree自体はこの設定に保存しません。既存V6では、起動時にリポジトリごとの配置ルールをGit共通ディレクトリのパスから固定リポジトリIDに付け替え、設定内容を引き継ぎます。
+この例で`feat/issue-938`の新規候補は`C:/user/GitWorktree/Electron/WithMate/feat/issue-938`です。`categoryPath`は`.net/MAUI`のように階層を持てます。
