@@ -3,7 +3,6 @@ import { isDeepStrictEqual } from "node:util";
 import {
   localPrGuiInput,
   type LocalPrData,
-  type LocalPrInput,
   type LocalPrOperation,
   type LocalPrResult,
   type LocalPrWindowChange,
@@ -34,6 +33,7 @@ import type { OpenPathResult } from "../../src-shared/window/withmate-window-typ
 import { assertNotHtmlPreviewSender } from "../files/html-preview-isolation.js";
 import type { SessionFileExplorerService } from "../files/session-file-explorer-service.js";
 import type { IpcHandleRegistrar } from "../ipc/contracts.js";
+import { repositoryPathKey } from "../repository/repository-path.js";
 import { failure, type LocalPrApplication } from "./local-pr-application.js";
 import { sameLocalPrApproval } from "./local-pr-review.js";
 import {
@@ -499,7 +499,9 @@ export class LocalPrWindowService {
     raw: unknown,
     assertCurrent: () => Promise<void>,
   ): Promise<LocalPrResult<"approve">> {
-    const parsed = localPrGuiInput.approve.safeParse(raw);
+    const parsed = localPrGuiInput.approve
+      .required({ expectedRepositoryPath: true })
+      .safeParse(raw);
     if (!parsed.success)
       return failure(
         "PR_INVALID_REQUEST",
@@ -511,7 +513,7 @@ export class LocalPrWindowService {
         "An approval confirmation is already open.",
       );
     entry.approvalPending = true;
-    const input: LocalPrInput<"approve"> = parsed.data;
+    const input = parsed.data;
     let saving = false;
     try {
       const read = await this.executeGui(
@@ -521,6 +523,14 @@ export class LocalPrWindowService {
       );
       if (!read.ok) return read;
       const pr: LocalPrData<"pr_get"> = read.data;
+      if (
+        repositoryPathKey(input.expectedRepositoryPath) !==
+        repositoryPathKey(pr.repositoryPath)
+      )
+        return failure(
+          "PR_APPROVAL_STALE",
+          "The repository location changed. Review the current diff before approving.",
+        );
       if (
         pr.state !== "open" ||
         !sameLocalPrApproval(pr.review?.approvalTarget, input)
@@ -545,7 +555,11 @@ export class LocalPrWindowService {
         return failure("PR_APPROVAL_CANCELED", "Approval was canceled.");
       await assertCurrent();
       saving = true;
-      return await this.executeGui("approve", input, assertCurrent);
+      return await this.executeGui(
+        "approve",
+        { ...input, expectedRepositoryPath: pr.repositoryPath },
+        assertCurrent,
+      );
     } catch (error) {
       return failure(
         "PR_APPROVAL_FAILED",

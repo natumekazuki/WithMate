@@ -843,6 +843,9 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       get_worktree_policy: {},
       set_worktree_root: { rootPath: null },
       set_worktree_repository: { rule: null },
+      repository_list: { limit: 1 },
+      repository_register: { workspacePath: "C:/repo" },
+      repository_move: { repositoryId: "repo-id", workspacePath: "C:/repo" },
       resolve_worktree: { branch: "feat/task" },
       self: {},
       get_instructions: {},
@@ -1132,6 +1135,18 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         repositoryId: submission.repositoryId,
         rootPath: null,
         rule: null,
+      },
+      repository_list: {
+        items: [{ repositoryId: "repo-id", repositoryPath: "C:/repo/.git" }],
+        nextOffset: null,
+      },
+      repository_register: {
+        repositoryId: "repo-id",
+        repositoryPath: "C:/repo/.git",
+      },
+      repository_move: {
+        repositoryId: "repo-id",
+        repositoryPath: "C:/repo/.git",
       },
       resolve_worktree: {
         repositoryId: submission.repositoryId,

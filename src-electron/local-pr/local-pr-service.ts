@@ -425,6 +425,11 @@ export class LocalPrService {
     return this.ci.shutdown();
   }
 
+  /** 同じリポジトリの CI が確保した場所をまだ使っているか。 */
+  usesRepositoryForCi(repositoryId: string): boolean {
+    return this.ci.usesRepository(repositoryId);
+  }
+
   /** 信頼できない入力を検証し、信頼された呼び出し元が解決したリポジトリと実行主体だけを使う。 */
   async execute<T extends LocalPrCoreOperation>(
     repository: GitRepository | null,
@@ -490,6 +495,32 @@ export class LocalPrService {
       };
       const request = { operation, input: parsed.data } as CoreRequest;
       guard();
+      if (
+        request.operation === "pr_get" &&
+        origin === "gui" &&
+        request.input.reviewMode === "history"
+      ) {
+        const record = requireLocalPr(
+          await store.readLocalPr(undefined, request.input.prId, true),
+        );
+        guard();
+        return {
+          ok: true,
+          data: detail(record, null, origin) as LocalPrData<T>,
+        };
+      }
+      let savedRepositoryId: string | undefined;
+      if ("prId" in request.input) {
+        savedRepositoryId =
+          (await store.readLocalPrRepositoryId(request.input.prId)) ??
+          undefined;
+        guard();
+        if (!savedRepositoryId)
+          throw new LocalPrError(
+            "PR_NOT_FOUND",
+            "The Local PR does not exist.",
+          );
+      }
       switch (request.operation) {
         case "pr_ci_status":
         case "pr_ci_run":
@@ -497,22 +528,13 @@ export class LocalPrService {
         case "pr_ci_log":
         case "pr_ci_permission_review":
         case "pr_ci_set_permission": {
-          const saved = await store.readLocalPr(
-            undefined,
-            request.input.prId,
-            false,
-          );
-          if (!saved)
-            throw new LocalPrError(
-              "PR_NOT_FOUND",
-              "The Local PR does not exist.",
-            );
           /** 同じリポジトリの許可変更と実行受付を別の呼び出しで追い越させない。 */
           const data = await this.deps.repositoryOperations.runForId(
-            saved.repositoryId,
+            savedRepositoryId!,
             async () => {
+              guard();
               const current = await store.readLocalPr(
-                saved.repositoryId,
+                savedRepositoryId,
                 request.input.prId,
                 false,
               );
@@ -583,24 +605,7 @@ export class LocalPrService {
       }
       if (request.operation === "pr_get" || request.operation === "pr_diff") {
         const { prId } = request.input;
-        if (
-          request.operation === "pr_get" &&
-          origin === "gui" &&
-          request.input.reviewMode === "history"
-        ) {
-          const record = requireLocalPr(
-            await store.readLocalPr(undefined, prId, true),
-          );
-          guard();
-          return {
-            ok: true,
-            data: detail(record, null, origin) as LocalPrData<T>,
-          };
-        }
-        const repositoryId = requireLocalPr(
-          await store.readLocalPrRepositoryId(prId),
-        );
-        guard();
+        const repositoryId = savedRepositoryId!;
         const data = await this.deps.repositoryOperations.runForId(
           repositoryId,
           async () => {
@@ -662,21 +667,6 @@ export class LocalPrService {
         "repositoryPath" in request.input
           ? request.input.repositoryPath
           : undefined;
-      let savedRepositoryId: string | undefined;
-      if ("prId" in request.input) {
-        const saved = await store.readLocalPr(
-          undefined,
-          request.input.prId,
-          false,
-        );
-        guard();
-        if (!saved)
-          throw new LocalPrError(
-            "PR_NOT_FOUND",
-            "The Local PR does not exist.",
-          );
-        savedRepositoryId = saved.repositoryId;
-      }
       const selected = savedRepositoryId
         ? null
         : explicit
@@ -1296,7 +1286,19 @@ export class LocalPrService {
           ctx.origin,
         );
       }
-      case "approve":
+      case "approve": {
+        const { expectedRepositoryPath, ...target } = input;
+        if (
+          expectedRepositoryPath !== undefined &&
+          repositoryPathKey(expectedRepositoryPath) !==
+            repositoryPathKey(record.repositoryPath)
+        )
+          throw new LocalPrError(
+            "PR_APPROVAL_STALE",
+            "The repository location changed. Review the current diff before approving.",
+          );
+        return this.approval(ctx, record, target, operation);
+      }
       case "revoke":
         return this.approval(ctx, record, input, operation);
       case "pr_merge":

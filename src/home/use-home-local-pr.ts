@@ -81,10 +81,16 @@ function useHomeLocalPrRead<T>(
     };
     // 初回照会と購読の間に確定した変更を見落とさない。
     const unsubscribe = api.subscribeHomeLocalPrs((change) => {
-      if (change?.reviewOnly && !reviewsVisible) return;
+      if (
+        change &&
+        "reviewOnly" in change &&
+        change.reviewOnly &&
+        !reviewsVisible
+      )
+        return;
       if (change && repositoryId && change.repositoryId !== repositoryId)
         return;
-      refresh(false);
+      refresh(change?.kind === "repository-moved" && reviewsVisible);
     });
     refresh(true);
     return () => {
@@ -103,12 +109,12 @@ function useHomeLocalPrRead<T>(
 }
 
 /** リポジトリの件数では、選択中の PR の再照合を行わない。 */
-export function useHomeLocalPr(api: HomeLocalPrApi | null, enabled: boolean) {
+export function useHomeLocalPr(api: HomeLocalPrApi | null) {
   const read = useCallback(() => api!.listHomeLocalPrs(), [api]);
-  return useHomeLocalPrRead(api, "repositories", read, enabled, null);
+  return useHomeLocalPrRead(api, "repositories", read, true, null);
 }
 
-/** 選択と明示再試行だけが、通知を伴う照合を要求する。 */
+/** 通常通知は保存値だけを読み、移動時は選択中の Open PR を新しい場所で照合する。 */
 export function useHomeLocalPrRows(
   api: HomeLocalPrApi | null,
   repositoryId: string | null,

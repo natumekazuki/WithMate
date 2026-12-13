@@ -412,6 +412,7 @@ export class LocalPrStorage {
 
   /** 同じ PR ID が複数のリポジトリにあれば、任意のキューを選ばず拒否する。 */
   readLocalPrRepositoryId(prId: string): string | null {
+    assertRuntimeTurnAdmission();
     const rows = this.db
       .prepare(
         `
@@ -432,6 +433,7 @@ export class LocalPrStorage {
     version: number,
     previousVersion: number | null,
   ): { repositoryPath: string; versions: LocalPrDiffVersion[] } | null {
+    assertRuntimeTurnAdmission();
     const rows = this.db
       .prepare(
         `

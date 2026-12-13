@@ -1,6 +1,9 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { SESSION_OPERATING_POLICY_READ_NOTICE } from "../../../src-shared/session/session-operating-policy.js";
+import {
+  isSessionOperatingPolicyOperation,
+  SESSION_OPERATING_POLICY_READ_NOTICE,
+} from "../../../src-shared/session/session-operating-policy.js";
 import {
   isSessionCommandOperation,
   SESSION_COMMAND_SCOPE,
@@ -53,6 +56,7 @@ export function createWithMateSessionMcpServer(
     const inputSchema =
       isLocalPrAgentOperation(operation) ||
       isSessionScheduleAgentOperation(operation) ||
+      isSessionOperatingPolicyOperation(operation) ||
       isSessionCommandOperation(operation) ||
       operation === "get_instructions" ||
       operation === "get_turn_context" ||
@@ -89,6 +93,7 @@ export function createWithMateSessionMcpServer(
             operation === "set_worktree_root" ||
             operation === "set_instructions" ||
             operation === "set_worktree_repository" ||
+            operation === "repository_move" ||
             operation === "pr_close" ||
             operation === "pr_ci_run" ||
             operation === "pr_ci_cancel" ||

@@ -1762,6 +1762,15 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
           if (!worker) throw new Error("Repository storage is unavailable.");
           return worker.stores.repository;
         },
+        /** CI が一時 checkout を片付けるまでは、台帳が示す場所を変えない。 */
+        usesRepositoryForCi: (id) => localPrCore.usesRepositoryForCi(id),
+        /** 既に開いた一覧・詳細も、台帳に保存された新しい場所を読む。 */
+        onRepositoryMoved: (repositoryId) => {
+          const change = { kind: "repository-moved", repositoryId } as const;
+          homeLocalPrOverview.invalidate();
+          localPrWindowService.notify(change);
+          invalidateHomeLocalPr(change);
+        },
         getQuota: getProviderQuotaTelemetry,
       }).execute(operation, request, actor.workspacePath, assertCurrent),
     /** 主体と実行の識別情報を保って通常子を作り、業務上の作成拒否を管理 API のエラーへ変換する。 */

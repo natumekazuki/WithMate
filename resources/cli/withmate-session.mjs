@@ -5790,6 +5790,10 @@ var provider$1 = _enum([
 var text$2 = string().trim().min(1).max(2e4);
 var path$2 = string().min(1).max(32768);
 var workspace = { workspacePath: path$2.optional() };
+var repositorySelector = strictObject({
+	...workspace,
+	repositoryId: path$2.optional()
+}).refine(({ workspacePath, repositoryId }) => workspacePath === void 0 || repositoryId === void 0, { message: "Select either workspacePath or repositoryId." });
 /** 人が作成した指針であり、実行の既定値や Provider の認証情報ではない。配列の順序が優先順位を表す。 */
 var selectionPolicySchema = object({
 	selectionCriteria: text$2.describe("Task/output/judgment criteria for choosing Provider and Model; not a fixed Role mapping."),
@@ -5817,12 +5821,19 @@ var sessionOperatingPolicyRequestSchemas = {
 	get_selection_policy: object({}).strict(),
 	set_selection_policy: object({ policy: selectionPolicySchema.nullable() }).strict(),
 	get_provider_quota: object({ provider: provider$1.optional() }).strict(),
-	get_worktree_policy: object(workspace).strict(),
+	get_worktree_policy: repositorySelector,
 	set_worktree_root: object({ rootPath: path$2.nullable() }).strict(),
-	set_worktree_repository: object({
-		...workspace,
-		rule: worktreeRepositoryRuleSchema.nullable()
-	}).strict(),
+	set_worktree_repository: repositorySelector.safeExtend({ rule: worktreeRepositoryRuleSchema.nullable() }),
+	repository_register: strictObject(workspace),
+	repository_list: strictObject({
+		query: string().trim().min(1).max(500).optional(),
+		offset: number().int().nonnegative().optional(),
+		limit: number().int().min(1).max(100).optional()
+	}),
+	repository_move: strictObject({
+		repositoryId: path$2,
+		workspacePath: path$2
+	}),
 	resolve_worktree: object({
 		...workspace,
 		branch: string().min(1).max(1e3),
@@ -5834,7 +5845,8 @@ var SESSION_OPERATING_POLICY_READS = [
 	"get_selection_policy",
 	"get_provider_quota",
 	"get_worktree_policy",
-	"resolve_worktree"
+	"resolve_worktree",
+	"repository_list"
 ];
 var selectionResult = object({
 	ok: literal(true),
@@ -5846,6 +5858,11 @@ var repositoryResult = object({
 	rootPath: path$2.nullable(),
 	rule: worktreeRepositoryRuleSchema.nullable()
 }).strict();
+var registeredRepository = strictObject({
+	repositoryId: path$2,
+	repositoryPath: path$2
+});
+var registeredResult = registeredRepository.extend({ ok: literal(true) });
 var quotaTelemetry = object({
 	provider: string(),
 	updatedAt: string().nullable(),
@@ -5889,6 +5906,13 @@ var sessionOperatingPolicySuccessSchemas = {
 		rootPath: path$2.nullable()
 	}).strict(),
 	set_worktree_repository: repositoryResult,
+	repository_register: registeredResult,
+	repository_list: strictObject({
+		ok: literal(true),
+		items: array(registeredRepository),
+		nextOffset: number().int().nonnegative().nullable()
+	}),
+	repository_move: registeredResult,
 	resolve_worktree: object({
 		ok: literal(true),
 		repositoryId: path$2.nullable(),
@@ -5914,9 +5938,12 @@ var SESSION_OPERATING_POLICY_DESCRIPTIONS = {
 	get_selection_policy: "Read this device's saved selection criteria, execution guidelines and ordered contract routes; policy:null means unset. Read before child creation or execution-option reselection, then validate against the actual catalog. Reading never changes settings or external rules.",
 	set_selection_policy: "Register/replace the complete device selection policy, or clear it with policy:null. Only use on the user's explicit request to change persistent configuration; never from a one-off instruction, evaluation or agent suggestion. Do not store API keys or authentication data. Does not change Session defaults, running Turns, catalog availability, permissions or external Provider rule files.",
 	get_provider_quota: "Read cached Provider quota telemetry without polling or saving policy. Omit provider for all registered Providers (Codex, Copilot, Claude, OpenCode and Antigravity). Only observed telemetry is returned; telemetry:null means not observed. Preserve status, updatedAt, snapshots and rateLimits. An old success with error/loading is not fresh; unsupported/null/empty/unknown must not be interpreted as zero usage, unlimited quota or authorization to spend.",
-	get_worktree_policy: "Read the device root and repository-specific category/name/layout; null means unset. Omit workspacePath to use the bound actor's Workspace. The fixed repositoryId is shared by linked Worktrees and is null for unregistered repositories. This read does not register a repository or change Git or settings.",
+	get_worktree_policy: "Read the device root and repository-specific category/name/layout. Select workspacePath or an existing repositoryId from repository_list; omit both to use the bound actor's Workspace. The fixed repositoryId is shared by linked Worktrees and is null if unregistered. This read does not register a repository or change Git or settings.",
 	set_worktree_root: "Register/replace this device's absolute Worktree root, or clear with rootPath:null. Only on an explicit user request for persistent configuration. Does not create/move/delete directories or Worktrees, and preserves all repository rules.",
-	set_worktree_repository: "Register/replace this repository's complete categoryPath/repositoryName/layout rule, or remove it with rule:null. Only on explicit user request for persistent configuration. Omitted workspacePath uses the bound actor's Workspace. Applies across its linked Worktrees, not unrelated clones. Does not change the root or perform Git/filesystem mutations.",
+	set_worktree_repository: "Replace this repository's complete categoryPath/repositoryName/layout rule, or clear it with rule:null. Only on explicit user request for persistent configuration. Select workspacePath or repositoryId; omit both to use the bound actor's Workspace. Applies across its linked Worktrees, not unrelated clones. Does not change the root or perform Git/filesystem mutations.",
+	repository_register: "Only on explicit user request: register the Git repository at workspacePath, or use the bound actor's Workspace if omitted. An existing registration returns its fixed ID. Does not change Git or grant permissions.",
+	repository_list: "Search saved Git repository registrations by path or fixed ID, even when the recorded path is unavailable. Use query, offset and limit; follow nextOffset for another page. Does not discover or register repositories.",
+	repository_move: "Only on explicit user request: update the recorded location of repositoryId from repository_list to the Git repository at workspacePath. Does not move files or merge registrations. A destination registered to another ID is rejected. If the result is unknown, read repository_list before acting again.",
 	resolve_worktree: "Read the applicable Worktree destination for a literal branch name. Existing registered Worktrees take precedence and return status:existing/source:git. Otherwise return status:planned from saved policy or an explicit one-off absolute destinationPath, never saving the override. Missing settings return status:unconfigured/missing with no Folder fallback. Planned is not created or guaranteed unoccupied; the caller checks Git/base/Workspace and obtains any required authority before creation. No configuration or Git mutations."
 };
 // src-shared/settings/codex-speed.ts
@@ -15316,7 +15343,7 @@ var localPrAgentData = {
 		hasMore: boolean()
 	})
 };
-({ ...localPrAgentInput }), localPrAgentInput.pr_submit.extend({ expectedSourceCommit: localPrCommitSchema.optional() }), localPrAgentInput.pr_get.extend({ reviewMode: _enum(["history", "display"]).optional() }), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrAgentInput.pr_ci_log.extend({ beforeOffset: number().int().nonnegative().nullable().optional() }), strictObject(prVersion), strictObject({
+({ ...localPrAgentInput }), localPrAgentInput.pr_submit.extend({ expectedSourceCommit: localPrCommitSchema.optional() }), localPrAgentInput.pr_get.extend({ reviewMode: _enum(["history", "display"]).optional() }), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrAgentInput.pr_ci_log.extend({ beforeOffset: number().int().nonnegative().nullable().optional() }), localPrApprovalTargetSchema.extend({ expectedRepositoryPath: path$1.optional() }), strictObject(prVersion), strictObject({
 	...prVersion,
 	headCommit: localPrCommitSchema,
 	blobId: localPrCommitSchema,

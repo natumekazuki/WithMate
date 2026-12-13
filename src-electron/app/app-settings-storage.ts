@@ -28,7 +28,9 @@ import {
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import {
   findRepository,
+  readRepository,
   registerRepository,
+  type RepositorySelection,
 } from "../repository/repository-storage.js";
 
 const DEFAULT_APP_SETTINGS: AppSettings = createDefaultAppSettings();
@@ -809,7 +811,7 @@ export class AppSettingsStorage {
 
   /** 初回の台帳登録と、リポジトリの配置ルールの保存を一緒に確定させる。 */
   setWorktreeRepository(
-    repositoryPath: string,
+    target: RepositorySelection,
     rule: WorktreeRepositoryRule | null,
   ): {
     repositoryId: string | null;
@@ -823,9 +825,11 @@ export class AppSettingsStorage {
     try {
       const policy = this.getWorktreePolicy();
       const repository =
-        validated === null
-          ? findRepository(this.db, repositoryPath)
-          : registerRepository(this.db, repositoryPath);
+        "repositoryId" in target
+          ? readRepository(this.db, target.repositoryId)
+          : validated === null
+            ? findRepository(this.db, target.repositoryPath)
+            : registerRepository(this.db, target.repositoryPath);
       if (repository) {
         if (validated === null)
           delete policy.repositories[repository.repositoryId];

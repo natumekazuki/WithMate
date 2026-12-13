@@ -83,7 +83,13 @@ type AsyncStore<T extends object> = {
 };
 
 const STORE_METHODS = {
-  repository: ["findRepository", "readRepository"],
+  repository: [
+    "findRepository",
+    "readRepository",
+    "listRepositories",
+    "registerRepository",
+    "moveRepository",
+  ],
   localPr: [
     "listLocalPrs",
     "listLocalPrStack",
@@ -325,6 +331,8 @@ const STORE_METHODS = {
 } as const;
 
 const MUTATIONS = new Set([
+  "registerRepository",
+  "moveRepository",
   "recordObservation",
   "createLocalPr",
   "saveLocalPr",

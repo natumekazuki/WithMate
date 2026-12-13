@@ -289,6 +289,7 @@ export default function LocalPrWindowApp({
   const [listRevision, setListRevision] = useState(0);
   const [detailRevision, setDetailRevision] = useState(0);
   const [listReviewRevision, setListReviewRevision] = useState(0);
+  const movedRepositories = useRef(new Set<string>());
   const inspectDetail = useRef<string | null>(initialPrId);
   const [contentRevision, setContentRevision] = useState(0);
   /** 明示的な再読込では、編集中でない画面が参照するデータをすべて読み直す。 */
@@ -382,13 +383,23 @@ export default function LocalPrWindowApp({
     revision: number;
     visible: Set<string>;
   } | null>(null);
+  const selectedRepositoryId = list.data?.entries.find(
+    ({ id }) => id === selected,
+  )?.repositoryId;
   useEffect(() => {
+    if (list.loading) return;
+    const moved = movedRepositories.current;
+    movedRepositories.current = new Set();
+    if (selectedRepositoryId && moved.has(selectedRepositoryId)) {
+      refreshReview();
+      setContentRevision((value) => value + 1);
+    }
     if (!listExpanded) {
       inspectedList.current = null;
       return;
     }
     const previous = inspectedList.current;
-    if (list.loading || previous?.intent === listIntent) return;
+    if (!moved.size && previous?.intent === listIntent) return;
     const entries = JSON.parse(
       visibleScope,
     ) as LocalPrInput<"review_prs">["entries"];
@@ -396,7 +407,10 @@ export default function LocalPrWindowApp({
     const newlyVisible = entries.filter((entry) => {
       const key = JSON.stringify([entry.repositoryId, entry.prId]);
       visible.add(key);
-      return !previous?.visible.has(key);
+      return (
+        moved.has(entry.repositoryId) ||
+        (previous?.intent !== listIntent && !previous?.visible.has(key))
+      );
     });
     inspectedList.current = {
       intent: listIntent,
@@ -432,6 +446,8 @@ export default function LocalPrWindowApp({
     list.loading,
     listIntent,
     listReviewRevision,
+    refreshReview,
+    selectedRepositoryId,
     visibleScope,
   ]);
   const repositories = new Map(
@@ -474,9 +490,16 @@ export default function LocalPrWindowApp({
   useEffect(
     () =>
       api.subscribeChanged((change) => {
+        if (change.kind === "repository-moved") {
+          movedRepositories.current.add(change.repositoryId);
+          setListRevision((value) => value + 1);
+          return;
+        }
         if (change.kind === "metadata") {
           setListRevision((value) => value + 1);
-          if (change.prId === selected) setDetailRevision((value) => value + 1);
+          if (change.prId === selected) {
+            setDetailRevision((value) => value + 1);
+          }
           return;
         }
         updateList((data) => ({
@@ -844,6 +867,7 @@ export default function LocalPrWindowApp({
                     prId={pr.id}
                     version={ciPermissions.version}
                     headCommit={ciPermissions.headCommit}
+                    repositoryPath={pr.repositoryPath}
                     repositoryName={
                       repositoryLabels.get(pr.repositoryId) ??
                       repositoryName(pr.repositoryPath)
@@ -1668,11 +1692,8 @@ function Changes({
   );
   const [filesRevision, setFilesRevision] = useState(0);
   const [patchRevision, setPatchRevision] = useState(0);
-  const files = useRead(
-    `${pr.id}:${version}:${mode}`,
-    filesLoad,
-    contentRevision + filesRevision,
-  );
+  const diffScope = JSON.stringify([pr.id, pr.repositoryPath, version, mode]);
+  const files = useRead(diffScope, filesLoad, contentRevision + filesRevision);
   const path = selectedPath || files.data?.files[0]?.path || "";
   const selectedFile = files.data?.files.find((file) => file.path === path);
   const selectedRange =
@@ -1693,7 +1714,7 @@ function Changes({
     [api, pr.id, version, mode, path],
   );
   const patch = useRead(
-    `${pr.id}:${version}:${mode}:${path}`,
+    `${diffScope}:${path}`,
     patchLoad,
     contentRevision + patchRevision,
   );
@@ -2673,7 +2694,10 @@ function ReviewControls({
                     version: submission.version,
                     expectedTargetCommit: approvalTarget.targetCommit,
                   })
-                : run("approve", approvalTarget)
+                : run("approve", {
+                    ...approvalTarget,
+                    expectedRepositoryPath: pr.repositoryPath,
+                  })
           }
           key={isApproved ? "merge" : "approve"}
         >
@@ -2895,6 +2919,7 @@ function CiPermissionsDialog({
   prId,
   version,
   headCommit,
+  repositoryPath,
   repositoryName,
   run,
   busy,
@@ -2905,6 +2930,7 @@ function CiPermissionsDialog({
   prId: string;
   version: number;
   headCommit: string;
+  repositoryPath: string;
   repositoryName: string;
   run: Run;
   busy: boolean;
@@ -2920,7 +2946,11 @@ function CiPermissionsDialog({
     () => api.execute("pr_ci_permission_review", { prId, version }),
     [api, prId, version],
   );
-  const status = useRead(`${prId}:${version}:${headCommit}`, load, revision);
+  const status = useRead(
+    `${prId}:${version}:${headCommit}:${repositoryPath}`,
+    load,
+    revision,
+  );
   const targetMatches = status.data?.headCommit === headCommit;
   const permission = targetMatches ? status.data?.permission : null;
   const operationFailure = attempted ? failure : null;

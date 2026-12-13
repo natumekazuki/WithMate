@@ -280,15 +280,18 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   dom.window.alert = (message) => alerts.push(String(message));
   let finishMerge: (() => void) | undefined;
   let approvalFailure = "PR_APPROVAL_CANCELED";
+  const approvals: LocalPrInput<"approve">[] = [];
   /** 両ウィンドウの PR 操作に決定的な応答を返し、読取障害とマージ・ログの応答待ちを制御する。 */
   const execute = async (operation: string, input: unknown) => {
-    if (operation === "approve")
+    if (operation === "approve") {
+      approvals.push(localPrGuiInput.approve.parse(input));
       return {
         ok: false,
         code: approvalFailure,
         message: approvalFailure,
         effect: "none",
       };
+    }
     if (operation === "open_comment_editor") {
       editors.push(localPrGuiInput.open_comment_editor.parse(input));
       return { ok: true, data: {} };
@@ -864,6 +867,13 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       /Ready for Review/,
     );
     await act(async () => button("Approve").click());
+    assert.deepEqual(approvals.at(-1), {
+      prId: detail.id,
+      version: 1,
+      headCommit: sha,
+      targetCommit: sha,
+      expectedRepositoryPath: detail.repositoryPath,
+    });
     assert.equal(reads, 5);
     assert.equal(button("Approve").disabled, false);
     assert.doesNotMatch(first.textContent ?? "", /PR_APPROVAL_CANCELED/);
@@ -1609,6 +1619,50 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       );
       await act(async () => button("Close").click());
     }
+    await act(async () => menu.click());
+    await act(async () => button("CI Definition Permissions…").click());
+    assert.match(
+      first.querySelector("dialog[open]")?.textContent ?? "",
+      /Definition Unavailable/u,
+    );
+    entries[0] = { ...entries[0], repositoryPath: "C:/b/relocated/.git" };
+    ciDefinition = { state: "valid", error: null, source: activeRun.source };
+    ciAllowed = true;
+    await act(async () => {
+      repoFilter.value = "";
+      repoFilter.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    assert.equal(first.querySelectorAll(".local-pr-list-item").length, 2);
+    const beforeMove = inspectedScopes.length;
+    await act(async () => {
+      listeners.forEach((listener) =>
+        listener({
+          kind: "repository-moved",
+          repositoryId: detail.repositoryId,
+        }),
+      );
+    });
+    const movedChecks = inspectedScopes
+      .slice(beforeMove)
+      .flatMap(({ entries }) => entries);
+    assert.ok(movedChecks.length);
+    assert.ok(movedChecks.every((entry) => entry.prId === detail.id));
+    assert.equal(
+      first.querySelector("dialog[open] strong")?.textContent,
+      "relocated",
+    );
+    assert.equal(
+      first.querySelector("dialog[open] pre")?.textContent,
+      activeRun.source,
+    );
+    assert.ok(
+      first.querySelector<HTMLInputElement>("dialog[open] input[type=checkbox]")
+        ?.checked,
+    );
+    assert.deepEqual(reviews.at(-1), { prId: detail.id, version: 1 });
+    await act(async () => button("Close").click());
   } finally {
     await act(async () => roots.forEach((root) => root.unmount()));
     await vite.close();
@@ -1653,6 +1707,8 @@ test("Home Local PR applies an in-flight explicit inspection before deferred met
   const inspected = Promise.withResolvers<LocalPrOverviewItem[]>();
   const metadata = Promise.withResolvers<LocalPrOverviewItem[]>();
   let groupReads = 0;
+  let repositoryPath = "C:/fixture/repo/.git";
+  let relocated = false;
   const api: HomeLocalPrApi = {
     /** 集計表示に照合通知が届いても件数を再取得しない。 */
     listHomeLocalPrs: async () => {
@@ -1660,8 +1716,8 @@ test("Home Local PR applies an in-flight explicit inspection before deferred met
       return [
         {
           repositoryId,
-          repositoryPath: "C:/fixture/repo/.git",
-          label: "repo",
+          repositoryPath,
+          label: repositoryName(repositoryPath),
           counts: { open: 1, closed: 0, merged: 0 },
         },
       ];
@@ -1669,6 +1725,17 @@ test("Home Local PR applies an in-flight explicit inspection before deferred met
     /** 明示照合と購読後の保存値は別々に完了させる。 */
     listHomeLocalPrRows: (input) => {
       loaders.push(input);
+      if (relocated)
+        return Promise.resolve([
+          {
+            ...openRow,
+            review: {
+              state: input.inspect ? "reviewable" : "unavailable",
+              approvalTarget: null,
+              approved: false,
+            },
+          },
+        ]);
       return input.inspect ? inspected.promise : metadata.promise;
     },
     /** PR Window への遷移はこのケースでは不要。 */
@@ -1726,6 +1793,25 @@ test("Home Local PR applies an in-flight explicit inspection before deferred met
     );
     await act(async () => metadata.resolve([observed]));
     assert.match(container.textContent ?? "", /Target Updated/);
+    const beforeMove = loaders.length;
+    await act(async () =>
+      callbacks.forEach((listener) =>
+        listener({ kind: "repository-moved", repositoryId: "other-id" }),
+      ),
+    );
+    assert.equal(loaders.length, beforeMove);
+    repositoryPath = "C:/fixture/relocated/.git";
+    relocated = true;
+    await act(async () =>
+      callbacks.forEach((listener) =>
+        listener({ kind: "repository-moved", repositoryId }),
+      ),
+    );
+    assert.equal(container.querySelector("h2")?.textContent, "relocated");
+    assert.match(container.textContent ?? "", /Ready for Review/);
+    assert.deepEqual(loaders.slice(beforeMove), [
+      { repositoryId, state: "open", inspect: true },
+    ]);
   } finally {
     await act(async () => root.unmount());
     await vite.close();
@@ -1913,20 +1999,28 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
     })),
   };
   const editors: LocalPrInput<"open_comment_editor">[] = [];
+  const changed = new Set<(change: LocalPrWindowChange) => void>();
+  const unrelated = {
+    ...detail,
+    id: randomUUID(),
+    repositoryId: "other-repo",
+    repositoryPath: "C:/fixture/other/.git",
+    title: "Unrelated comparison",
+  };
+  const diffRequests: LocalPrInput<"pr_diff">[] = [];
+  let diffUnavailable = false;
   /** Git の差分と保存済み PR を返し、エディタへ渡した宛先を記録する。 */
   const execute = async (operation: string, input: unknown) => {
     switch (operation) {
       case "pr_list":
-        return { ok: true, data: { entries: [detail], hasMore: false } };
+        return {
+          ok: true,
+          data: { entries: [detail, unrelated], hasMore: false },
+        };
       case "pr_get":
         return { ok: true, data: detail };
       case "review_prs":
         return { ok: true, data: { entries: [] } };
-      case "pr_branches":
-        return {
-          ok: true,
-          data: { branches: [], head: sha, headBranch: detail.sourceBranch },
-        };
       case "pr_ci_status":
         return {
           ok: true,
@@ -1934,6 +2028,14 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
         };
       case "pr_diff": {
         const request = localPrGuiInput.pr_diff.parse(input);
+        diffRequests.push(request);
+        if (diffUnavailable)
+          return {
+            ok: false,
+            code: "PR_GIT_FAILED",
+            message: "The submitted commit is unavailable.",
+            effect: "none",
+          };
         return {
           ok: true,
           data: {
@@ -1955,12 +2057,16 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
         assert.fail(`Unexpected Local PR renderer operation: ${operation}`);
     }
   };
-  /** この確認では Window 間の通知は送らない。 */
+  /** PR の場所の変更以外の通知はこの確認では扱わない。 */
   const subscribe = () => () => {};
   const api = {
     execute,
     subscribeCiChanged: subscribe,
-    subscribeChanged: subscribe,
+    /** 開いたままの Changes へ、台帳更新を通知する。 */
+    subscribeChanged(callback: (change: LocalPrWindowChange) => void) {
+      changed.add(callback);
+      return () => changed.delete(callback);
+    },
     subscribeOpen: subscribe,
   } as unknown as LocalPrWindowApi;
   const container = dom.window.document.getElementById("root")!;
@@ -2189,6 +2295,69 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
       version: 1,
       anchor: { ...anchor, startLine: 14, endLine: 14 },
     });
+
+    // 別リポジトリの移動では、開いている差分を再取得しない。
+    const diffCount = diffRequests.length;
+    await act(async () => {
+      changed.forEach((listener) =>
+        listener({
+          kind: "repository-moved",
+          repositoryId: unrelated.repositoryId,
+        }),
+      );
+    });
+    assert.equal(diffRequests.length, diffCount);
+    // 同じ場所での一時的な失敗と、別の場所への移動で差分を取得できない場合を区別する。
+    await act(async () => {
+      diffUnavailable = true;
+      changed.forEach((listener) =>
+        listener({
+          kind: "repository-moved",
+          repositoryId: detail.repositoryId,
+        }),
+      );
+    });
+    const fileList = container.querySelector("#local-pr-changed-files")!;
+    assert.ok(fileList.querySelector(".local-pr-file"));
+    assert.ok(row("Select after line 14"));
+    await act(async () => {
+      detail.repositoryPath = "C:/relocated/forecast/.git";
+      changed.forEach((listener) =>
+        listener({
+          kind: "repository-moved",
+          repositoryId: detail.repositoryId,
+        }),
+      );
+    });
+    assert.equal(
+      container.querySelector(".local-pr-repo")?.getAttribute("title"),
+      detail.repositoryPath,
+    );
+    assert.ok(
+      fileList.querySelector('[role="alert"] button[aria-label="Retry"]'),
+    );
+    assert.equal(fileList.querySelector(".local-pr-file"), null);
+    assert.equal(row("Select after line 14"), undefined);
+    assert.ok(
+      container.querySelector<HTMLButtonElement>(
+        '[aria-label="Comment on Line"]',
+      )?.disabled,
+    );
+    assert.equal(
+      [
+        ...container.querySelectorAll(
+          '.local-pr-reader-toolbar button[aria-pressed="true"]',
+        ),
+      ].some((button) => button.textContent === "Split"),
+      true,
+    );
+    diffUnavailable = false;
+    await click("Retry", fileList);
+    await click("Retry", container.querySelector(".local-pr-diff")!);
+    assert.ok(row("Select after line 14"));
+    assert.ok(
+      row("Select after line 14")?.querySelector('[aria-pressed="true"]'),
+    );
   } finally {
     await act(async () => root.unmount());
     await vite.close();

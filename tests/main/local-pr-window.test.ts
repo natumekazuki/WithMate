@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { registerHooks } from "node:module";
+import test from "node:test";
+import type { BrowserWindow, IpcMain, IpcMainInvokeEvent } from "electron";
+import type {
+  LocalPrData,
+  LocalPrDetail,
+  LocalPrOperation,
+  LocalPrResult,
+} from "../../src-shared/local-pr/local-pr-contract.js";
+import { LOCAL_PR_EXECUTE } from "../../src-shared/local-pr/local-pr-ipc.js";
+
+/** 同名でも表示中の登録先が古ければ、Main は承認の確認窓を開かず保存しない。 */
+test("Local PR checks the renderer's location before opening approval", async () => {
+  const hooks = registerHooks({
+    /** ウィンドウ生成と送信元照会の Electron 境界だけを合成モジュールに替える。 */
+    resolve(specifier, context, next) {
+      return specifier === "electron"
+        ? { url: "withmate:test-pr-window-electron", shortCircuit: true }
+        : next(specifier, context);
+    },
+    /** 送信元はテストが登録した PR 窓に固定し、確認窓の配置までは模擬しない。 */
+    load(url, context, next) {
+      return url === "withmate:test-pr-window-electron"
+        ? {
+            format: "module",
+            shortCircuit: true,
+            source: `export const BrowserWindow = { fromWebContents: (contents) => contents.window };
+              export const screen = {};`,
+          }
+        : next(url, context);
+    },
+  });
+  const { LocalPrWindowService } =
+    await import("../../src-electron/local-pr/local-pr-window.js").finally(() =>
+      hooks.deregister(),
+    );
+  /** 確認窓の外にある、このテストで使わない依存は呼び出さない。 */
+  const unused = () => assert.fail("Unexpected approval dependency");
+  /** テスト中に送信元の窓と文書を閉じることはない。 */
+  const isDestroyed = () => false;
+  /** ネイティブウィンドウの表示やリンクの制御は行わない。 */
+  const noop = () => {};
+  const frame = { url: "file:///fixture/local-pr.html" };
+  const contents = Object.assign(new EventEmitter(), {
+    mainFrame: frame,
+    session: {},
+    window: null as BrowserWindow | null,
+    isDestroyed,
+    setWindowOpenHandler: noop,
+  });
+  const window = Object.assign(new EventEmitter(), {
+    id: 1,
+    webContents: contents,
+    isDestroyed,
+    show: noop,
+  }) as unknown as BrowserWindow;
+  contents.window = window;
+  const event = {
+    sender: contents,
+    senderFrame: frame,
+  } as unknown as IpcMainInvokeEvent;
+  const generation = {};
+  const prId = "a2026af5-c12a-4e8d-ae7e-11bb3da2cc9a";
+  const commit = "a".repeat(40);
+  const path = process.platform === "win32" ? "C:/fixture" : "/fixture";
+  const latestPath = `${path}/new/weather/.git`;
+  const actor = { kind: "user" } as const;
+  const detail: LocalPrDetail = {
+    id: prId,
+    repositoryId: "repo-id",
+    repositoryPath: latestPath,
+    title: "Weather",
+    description: "",
+    sourceBranch: "refs/heads/topic",
+    targetBranch: "refs/heads/main",
+    createdBy: actor,
+    createdAt: "",
+    updatedAt: "",
+    state: "open",
+    latestVersion: 1,
+    mergedCommit: null,
+    currentTargetCommit: commit,
+    review: {
+      state: "reviewable",
+      approved: false,
+      approvalTarget: {
+        prId,
+        version: 1,
+        headCommit: commit,
+        targetCommit: commit,
+      },
+    },
+    approval: null,
+    comments: [],
+    versions: [
+      {
+        version: 1,
+        headCommit: commit,
+        targetCommit: commit,
+        mergeBaseCommit: commit,
+        submittedAt: "",
+        submittedBy: actor,
+      },
+    ],
+  };
+  const reads: LocalPrOperation[] = [];
+  let prompts = 0;
+  const service = new LocalPrWindowService({
+    /** 認可したウィンドウとストレージの世代は変えない。 */
+    getGeneration: () => generation,
+    /** 正規の PR 文書を持つ送信元として登録する。 */
+    createWindow: () => window,
+    /** 照合を通過した要求だけが、実際の GUI 確認の入口に達する。 */
+    createApprovalWindow: () => {
+      prompts++;
+      throw new Error("Fixture doesn't open an approval window");
+    },
+    /** フレームには最初から PR 文書の URL がある。 */
+    loadWindow: async () => {},
+    application: {
+      /** 版・コミットが変わらないまま台帳の場所が変わった読み取り結果を返す。 */
+      async execute<T extends LocalPrOperation>(
+        _repository: null,
+        _actor: unknown,
+        _origin: unknown,
+        operation: T,
+      ): Promise<LocalPrResult<T>> {
+        reads.push(operation);
+        assert.equal(operation, "pr_get");
+        return { ok: true, data: detail as LocalPrData<T> };
+      },
+    },
+    attachmentsUserData: "",
+    readAttachmentText: unused,
+    pickAttachment: unused,
+    saveClipboardImage: unused,
+    openAttachment: unused,
+    imageReader: unused,
+  });
+  let execute: Parameters<IpcMain["handle"]>[1] | undefined;
+  service.register({
+    /** Main が登録した正規の renderer 操作用 IPC ハンドラーを呼び出す。 */
+    handle(channel, listener) {
+      if (channel === LOCAL_PR_EXECUTE) execute = listener;
+    },
+  });
+  await service.openFromApp();
+  assert.ok(execute);
+  const approval = {
+    prId,
+    version: 1,
+    headCommit: commit,
+    targetCommit: commit,
+  };
+  assert.equal(
+    (await execute(event, "approve", approval)).code,
+    "PR_INVALID_REQUEST",
+  );
+  assert.deepEqual(reads, []);
+  const stale = await execute(event, "approve", {
+    ...approval,
+    expectedRepositoryPath: `${path}/old/weather/.git`,
+  });
+  assert.equal(stale.code, "PR_APPROVAL_STALE");
+  assert.equal(stale.effect, "none");
+  assert.equal(prompts, 0);
+  assert.deepEqual(reads, ["pr_get"]);
+  await execute(event, "approve", {
+    ...approval,
+    expectedRepositoryPath:
+      process.platform === "win32" ? latestPath.toUpperCase() : latestPath,
+  });
+  assert.equal(prompts, 1);
+  assert.deepEqual(reads, ["pr_get", "pr_get"]);
+});

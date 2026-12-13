@@ -32,6 +32,10 @@ import type {
   LocalPrCiRun,
 } from "../../src-shared/local-pr/local-pr-ci-contract.js";
 import type { LocalPrReviewNotice } from "../../src-shared/local-pr/local-pr-review-notice.js";
+import type {
+  SessionOperatingPolicyOperation,
+  SessionOperatingPolicyRequest,
+} from "../../src-shared/session/session-operating-policy.js";
 import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
 import { composeProviderInput } from "../../src-electron/providers/provider-prompt.js";
 import { RuntimeTurnInactiveError } from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
@@ -306,6 +310,15 @@ test("host CI persists cancellation only after the job tree has stopped", async 
     if (!child) await delay(50);
   }
   assert.ok(child, "The CI shell did not start a child process");
+  const spare = path.join(path.dirname(f.root), "spare.git");
+  git(f.root, "clone", "--bare", f.root, spare);
+  await assert.rejects(
+    f.policy("repository_move", {
+      repositoryId: pr.repositoryId,
+      workspacePath: spare,
+    }),
+    { code: "SESSION_REPOSITORY_CI_ACTIVE", effect: "none" },
+  );
   await setCiPermission(f, target, false);
   rejected(await f.execute("pr_ci_run", target), "CI_NOT_ALLOWED");
   assert.equal(
@@ -319,7 +332,289 @@ test("host CI persists cancellation only after the job tree has stopped", async 
   const saved = value<"pr_ci_log">(await f.execute("pr_ci_log", log));
   assert.match(saved.text, /child=\d+/u);
   await f.service.stopCiForQuit();
+  const relocated = path.join(path.dirname(f.root), "relocated");
+  await rename(f.root, relocated);
+  assert.equal(
+    (
+      await f.policy("repository_move", {
+        repositoryId: pr.repositoryId,
+        workspacePath: relocated,
+      })
+    ).repositoryId,
+    pr.repositoryId,
+  );
+  assert.deepEqual(
+    value<"pr_ci_log">(await f.execute("pr_ci_log", log)),
+    saved,
+  );
   assert.deepEqual(f.ciNotifications, []);
+});
+
+/** 明示移動だけが、登録の Windows パス表記を Git の実体に合わせ直す。 */
+test(
+  "explicit relocation updates the saved spelling of the same Windows path",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const f = await fixture(t);
+    const repositoryPath = f.repository.repositoryPath;
+    const original = await f.stores.repository.registerRepository(
+      repositoryPath.toLowerCase(),
+    );
+    assert.notEqual(original.repositoryPath, repositoryPath);
+    assert.deepEqual(
+      await f.stores.repository.findRepository(repositoryPath),
+      original,
+    );
+    assert.deepEqual(
+      await f.policy("repository_register", { workspacePath: f.root }),
+      { ok: true, ...original },
+    );
+    const pr = await f.create();
+    const moved = { repositoryId: original.repositoryId, repositoryPath };
+    assert.deepEqual(
+      await f.policy("repository_move", {
+        repositoryId: original.repositoryId,
+        workspacePath: f.root.toUpperCase(),
+      }),
+      { ok: true, ...moved },
+    );
+    await f.restart();
+    assert.deepEqual(
+      await f.stores.repository.readRepository(original.repositoryId),
+      moved,
+    );
+    assert.equal(
+      value<"pr_get">(await f.execute("pr_get", { prId: pr.id }))
+        .repositoryPath,
+      repositoryPath,
+    );
+  },
+);
+
+/** 同じ ID の移動では履歴と許可が残り、異なる定義や clone には実行を許さない。 */
+test("explicit repository relocation keeps PR and CI history bound to the ID and blob", async (t) => {
+  const f = await fixture(t);
+  const pr = await f.create();
+  const parent = path.dirname(f.root);
+  const relocated = path.join(parent, "relocated");
+  const config = path.join(f.source, ".withmate", "ci.yml");
+  await mkdir(path.dirname(config));
+  await writeFile(config, "commands:\n  - echo approved A\n");
+  git(f.source, "add", "--", ".withmate/ci.yml");
+  git(f.source, "commit", "-qm", "Definition A");
+  const headA = git(f.source, "rev-parse", "HEAD");
+  const a = { prId: pr.id, version: 2 };
+  const original = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit: headA,
+    }),
+  );
+  const expectedApproval = {
+    ...a,
+    headCommit: headA,
+    targetCommit: f.base,
+    expectedRepositoryPath: original.repositoryPath,
+  };
+  await setCiPermission(f, a, true);
+  const firstRun = value<"pr_ci_run">(await f.execute("pr_ci_run", a));
+  assert.equal((await waitForCi(f, a)).state, "succeeded");
+  for (
+    let attempt = 0;
+    attempt < 100 && f.service.usesRepositoryForCi(pr.repositoryId);
+    attempt++
+  )
+    await delay(50);
+  const log = { ...a, runId: firstRun.id, offset: 0 };
+  const originalLog = value<"pr_ci_log">(await f.execute("pr_ci_log", log));
+  assert.match(originalLog.text, /approved A/u);
+  const compare = { ...a, mode: "full" as const, path: ".withmate/ci.yml" };
+  const originalDiff = value<"pr_diff">(await f.execute("pr_diff", compare));
+  await writeFile(config, "commands:\n  - echo unapproved B\n");
+  git(f.source, "commit", "-qam", "Definition B");
+  const headB = git(f.source, "rev-parse", "HEAD");
+  await rename(f.root, relocated);
+  const beforeMove = value<"pr_get">(
+    await f.execute("pr_get", { prId: pr.id }),
+  );
+  assert.equal(beforeMove.currentTargetCommit, null);
+  assert.deepEqual(beforeMove.versions, original.versions);
+  rejected(await f.execute("pr_diff", compare), "PR_REPOSITORY_UNAVAILABLE");
+  assert.deepEqual(
+    value<"pr_ci_log">(await f.execute("pr_ci_log", log)),
+    originalLog,
+  );
+
+  const moved = await f.policy("repository_move", {
+    repositoryId: pr.repositoryId,
+    workspacePath: relocated,
+  });
+  assert.equal(moved.repositoryId, pr.repositoryId);
+  assert.notEqual(moved.repositoryPath, original.repositoryPath);
+  git(relocated, "worktree", "repair", f.source);
+  await f.restart();
+  const afterMove = value<"pr_get">(await f.execute("pr_get", { prId: pr.id }));
+  assert.equal(afterMove.repositoryPath, moved.repositoryPath);
+  assert.equal(afterMove.currentTargetCommit, f.base);
+  assert.deepEqual(afterMove.versions, original.versions);
+  assert.deepEqual(
+    value<"pr_diff">(await f.execute("pr_diff", compare)),
+    originalDiff,
+  );
+  rejected(
+    await f.execute("approve", expectedApproval, "gui"),
+    "PR_APPROVAL_STALE",
+  );
+  const aStatus = value<"pr_ci_status">(await f.execute("pr_ci_status", a));
+  assert.equal(aStatus.allowed, true);
+  assert.deepEqual(
+    value<"pr_ci_log">(await f.execute("pr_ci_log", log)),
+    originalLog,
+  );
+  const acceptedAtDestination = value<"pr_ci_run">(
+    await f.execute("pr_ci_run", a),
+  );
+  assert.notEqual(acceptedAtDestination.id, firstRun.id);
+  assert.equal((await waitForCi(f, a)).state, "succeeded");
+
+  const resubmitted = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: headB,
+    }),
+  );
+  const b = { prId: pr.id, version: 3 };
+  assert.equal(resubmitted.repositoryPath, moved.repositoryPath);
+  const bStatus = value<"pr_ci_status">(await f.execute("pr_ci_status", b));
+  assert.equal(bStatus.definition.state, "valid");
+  assert.equal(bStatus.allowed, false);
+  rejected(await f.execute("pr_ci_run", b), "CI_NOT_ALLOWED");
+  assert.deepEqual(
+    value<"pr_ci_status">(await f.execute("pr_ci_status", b)).runs,
+    [],
+  );
+  const clone = path.join(parent, "separate");
+  git(relocated, "clone", "--no-hardlinks", relocated, clone);
+  const independent = value<"pr_create">(
+    await f.execute("pr_create", {
+      repositoryPath: clone,
+      targetBranch: "refs/heads/main",
+      headCommit: headA,
+      title: "Separate clone",
+    }),
+  );
+  assert.notEqual(independent.repositoryId, pr.repositoryId);
+  const cloneTarget = { prId: independent.id, version: 1 };
+  assert.equal(
+    value<"pr_ci_status">(await f.execute("pr_ci_status", cloneTarget)).allowed,
+    false,
+  );
+  rejected(await f.execute("pr_ci_run", cloneTarget), "CI_NOT_ALLOWED");
+  const newApproval = value<"approve">(
+    await f.execute(
+      "approve",
+      {
+        ...b,
+        headCommit: headB,
+        targetCommit: f.base,
+        expectedRepositoryPath: afterMove.repositoryPath,
+      },
+      "gui",
+    ),
+  );
+  assert.equal(newApproval.approval?.headCommit, headB);
+  assert.equal(
+    value<"pr_merge">(await f.execute("pr_merge", b)).state,
+    "merged",
+  );
+});
+
+/** 待機中の別の移動や Workspace の差し替えを、台帳の上書きにしない。 */
+test("repository relocation rechecks the source and selected Workspace after queuing", async (t) => {
+  let onQueued: (() => void) | undefined;
+  const queue = new (class extends RepositoryOperationQueue {
+    /** Git の選択を終えて待ち合わせに入った時点を観測する。 */
+    override runForPaths<T>(
+      from: string,
+      to: string,
+      operation: () => Promise<T>,
+    ) {
+      const pending = super.runForPaths(from, to, operation);
+      onQueued?.();
+      return pending;
+    }
+  })();
+  const f = await fixture(t, { repositoryOperations: queue });
+  const pr = await f.create();
+  const parent = path.dirname(f.root);
+  const a = path.join(parent, "pending-a.git");
+  const b = path.join(parent, "pending-b.git");
+  git(f.root, "clone", "--bare", f.root, a);
+  git(f.root, "clone", "--bare", f.root, b);
+  const alias = path.join(parent, "pending");
+  const link = process.platform === "win32" ? "junction" : "dir";
+  await symlink(a, alias, link);
+  const lockedPath = pr.repositoryPath;
+  const releaseLink = Promise.withResolvers<void>();
+  const linkQueued = Promise.withResolvers<void>();
+  const lockForLink = queue.runForPath(lockedPath, () => releaseLink.promise);
+  onQueued = linkQueued.resolve;
+  const pendingLink = f.policy("repository_move", {
+    repositoryId: pr.repositoryId,
+    workspacePath: alias,
+  });
+  try {
+    await Promise.race([
+      linkQueued.promise,
+      pendingLink.then(() => assert.fail("Move did not wait")),
+    ]);
+    await rename(alias, alias + "-previous");
+    await symlink(b, alias, link);
+  } finally {
+    releaseLink.resolve();
+    await lockForLink;
+  }
+  await assert.rejects(pendingLink, {
+    code: "SESSION_REPOSITORY_CHANGED",
+    effect: "none",
+  });
+  assert.deepEqual(await f.stores.repository.readRepository(pr.repositoryId), {
+    repositoryId: pr.repositoryId,
+    repositoryPath: lockedPath,
+  });
+  const releaseMoves = Promise.withResolvers<void>();
+  const bothQueued = Promise.withResolvers<void>();
+  const lockForMoves = queue.runForPath(lockedPath, () => releaseMoves.promise);
+  let count = 0;
+  onQueued = () => {
+    if (++count === 2) bothQueued.resolve();
+  };
+  const moves = Promise.allSettled(
+    [a, b].map((workspacePath) =>
+      f.policy("repository_move", {
+        repositoryId: pr.repositoryId,
+        workspacePath,
+      }),
+    ),
+  );
+  try {
+    await bothQueued.promise;
+  } finally {
+    releaseMoves.resolve();
+    await lockForMoves;
+  }
+  const [first, second] = await moves;
+  const winner = first.status === "fulfilled" ? first : second;
+  const loser = first.status === "rejected" ? first : second;
+  assert.equal(winner.status, "fulfilled");
+  assert.equal(loser.status, "rejected");
+  assert.equal(loser.reason.code, "SESSION_REPOSITORY_CHANGED");
+  assert.deepEqual(await f.stores.repository.readRepository(pr.repositoryId), {
+    repositoryId: pr.repositoryId,
+    repositoryPath: winner.value.repositoryPath,
+  });
 });
 
 /** チェックアウトを止めても、停止した CI の初期化ロックだけを Git で取り外す。 */
@@ -835,9 +1130,10 @@ async function fixture(
       ? session.taskTitle
       : null;
   };
+  const repositoryOperations =
+    options.repositoryOperations ?? new RepositoryOperationQueue();
   const service = new LocalPrService({
-    repositoryOperations:
-      options.repositoryOperations ?? new RepositoryOperationQueue(),
+    repositoryOperations,
     ciDirectory: path.join(folder, "ci"),
     mergeWorktreeDirectory: path.join(folder, "merge-worktrees"),
     /** 再起動後もその時点の Worker を現在の実行所有者として返す。 */
@@ -930,6 +1226,17 @@ async function fixture(
     },
   });
   activeService = service;
+  const operatingPolicy = new SessionOperatingPolicyService({
+    repositoryOperations,
+    /** 同じ Worker と台帳で、移動と Local PR/CI を調停する。 */
+    getStore: () => worker!.stores.settings,
+    /** 再起動後も、その時点の Worker の台帳を使う。 */
+    getRepositoryStore: () => worker!.stores.repository,
+    /** 片付けの完了前は、試験用CIでも現在地を変更しない。 */
+    usesRepositoryForCi: (id) => service.usesRepositoryForCi(id),
+    /** 隔離環境ではProviderの利用枠を取得しない。 */
+    getQuota: () => null,
+  });
   /** 同じ一時 DB を新しい Worker で開き、永続化を再起動越しに確認できるようにする。 */
   const restart = async () => {
     await worker?.client.close();
@@ -973,6 +1280,12 @@ async function fixture(
     readCommentAuthorTitle,
     create,
     restart,
+    /** 実行・差分と同じ待ち合わせから登録と運用方針を操作する。 */
+    policy: <T extends SessionOperatingPolicyOperation>(
+      operation: T,
+      request: SessionOperatingPolicyRequest<T>,
+      assertCurrent: () => void = () => {},
+    ) => operatingPolicy.execute(operation, request, root, assertCurrent),
     /** 現在の Worker のストアを直接参照して、受付や再起動後の保存結果を検査する。 */
     get stores() {
       return worker!.stores;

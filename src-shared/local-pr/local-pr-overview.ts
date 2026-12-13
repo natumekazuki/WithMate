@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type {
   LocalPrDetail,
+  LocalPrRepositoryMoved,
   LocalPrWindowTarget,
 } from "./local-pr-contract.js";
 
@@ -28,13 +29,15 @@ export const homeLocalPrRowsInput = z.strictObject({
 export type HomeLocalPrRowsInput = z.infer<typeof homeLocalPrRowsInput>;
 
 /** レビュー行の変更だけなら、別 repo や件数の再読込は不要。 */
-export type HomeLocalPrChange = { repositoryId: string; reviewOnly?: true };
+export type HomeLocalPrChange =
+  | { repositoryId: string; reviewOnly?: true; kind?: never }
+  | LocalPrRepositoryMoved;
 
 /** Home の一覧取得と、共通 PR 画面への接続を提供する。 */
 export type HomeLocalPrApi = {
   /** 保存済みの PR を Git リポジトリ単位で取得する。 */
   listHomeLocalPrs(): Promise<LocalPrOverviewGroup[]>;
-  /** 選択や更新の操作に限り、表示する Open PR の Git 状態を照合する。 */
+  /** 選択・手動更新・対象リポジトリの移動時に Open PR の Git 状態を照合する。 */
   listHomeLocalPrRows(
     input: HomeLocalPrRowsInput,
   ): Promise<LocalPrOverviewItem[]>;

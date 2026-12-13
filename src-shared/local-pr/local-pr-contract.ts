@@ -421,7 +421,9 @@ export const localPrGuiInput = {
   pr_ci_log: localPrAgentInput.pr_ci_log.extend({
     beforeOffset: z.number().int().nonnegative().nullable().optional(),
   }),
-  approve: localPrApprovalTargetSchema,
+  approve: localPrApprovalTargetSchema.extend({
+    expectedRepositoryPath: path.optional(),
+  }),
   revoke: localPrApprovalTargetSchema,
   pr_ci_permission_review: z.strictObject(prVersion),
   pr_ci_set_permission: z.strictObject({
@@ -548,7 +550,14 @@ export type LocalPrDetail = z.infer<typeof guiLocalPrDetailSchema>;
 /** 一覧の再取得が必要な変更と、対象の行だけを更新する照合結果。 */
 export type LocalPrWindowChange =
   | { kind: "metadata"; prId?: string }
+  | LocalPrRepositoryMoved
   | { kind: "reviews"; entries: LocalPrReviewEntry[] };
+
+/** 台帳の現在地が変わり、同じ ID の Git 状態を読み直す契機。 */
+export type LocalPrRepositoryMoved = {
+  kind: "repository-moved";
+  repositoryId: string;
+};
 
 /** PR Window 専用の操作・通知・添付 API。 */
 export type LocalPrWindowApi = {

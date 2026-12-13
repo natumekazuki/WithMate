@@ -181,6 +181,9 @@ export class SessionManagementRuntimeService {
     const requiresBoundAdmission =
       isSchedule ||
       isCommand ||
+      operation === "repository_register" ||
+      operation === "repository_move" ||
+      operation === "set_worktree_repository" ||
       operation === "get_instructions" ||
       operation === "set_instructions" ||
       operation === "get_turn_context" ||
