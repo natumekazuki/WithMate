@@ -268,7 +268,7 @@ test("Files Pin preload は専用channelへSessionと参照を渡す", async () 
 // @test-value v2
 // kind = "contract"
 // claim = "Session summaryは対象IDを専用IPC channelへ渡し、会話全体の取得を要求しない"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#読取と通知" }
+// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
 // fault = "summary APIをfull Sessionのchannelへ誤接続するか対象IDを欠落させる"
 // observable = "preloadからipcRenderer.invokeへ渡すchannelと対象ID"
 // observation_boundary = "public-boundary"

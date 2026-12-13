@@ -172,7 +172,7 @@ function createAdapter(
 // @test-value v2
 // kind = "invariant"
 // claim = "各送信で採用したCharacter定義を保存してからProviderへ渡し、実行中の変更は次の送信から反映する"
-// oracle = { type = "contract", ref = "docs/design/character-storage.md#runtime-snapshot" }
+// oracle = { type = "contract", ref = "src-electron/session/session-running-turn-start.ts" }
 // fault = "更新snapshotを保存前に送る、保存時に旧定義へ戻す、または実行中に再解決して同じTurnの定義が変わる"
 // observable = "Provider入力の本文とthread、送信時点の保存snapshot、次Turnの入力"
 // observation_boundary = "consumer"
@@ -275,7 +275,7 @@ it("送信時snapshotを先に保存し、Turn中の定義更新は次の送信�
 // @test-value v2
 // kind = "invariant"
 // claim = "定義の解決または送信開始保存に失敗した場合、Providerは動かず保存済みsnapshotと会話を維持する"
-// oracle = { type = "contract", ref = "docs/design/character-storage.md#runtime-snapshot" }
+// oracle = { type = "contract", ref = "src-electron/session/session-running-turn-start.ts" }
 // fault = "更新失敗を旧snapshotへのfallbackで隠して実行する、または保存失敗後もProviderをdispatchする"
 // observable = "runSessionTurnのreject、Provider呼出数、元Sessionのsnapshotとmessages"
 // observation_boundary = "consumer"
@@ -335,7 +335,7 @@ it("Character解決またはsnapshot保存の失敗を送信成功へ読み替�
 // @test-value v2
 // kind = "invariant"
 // claim = "Characterを選ばず作成したneutral Sessionはcatalog解決なしで継続できる"
-// oracle = { type = "contract", ref = "docs/design/character-storage.md#runtime-snapshot" }
+// oracle = { type = "contract", ref = "src-electron/session/session-running-turn-start.ts" }
 // fault = "neutralを削除済みCharacterと誤認して既存会話を使用不可にする"
 // observable = "turn用Sessionとresolver呼出の有無"
 // observation_boundary = "consumer"

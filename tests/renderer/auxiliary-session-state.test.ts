@@ -479,7 +479,7 @@ test("applyAuxiliarySessionReasoningEffortChange は reasoning effort と update
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliaryの明示model変更は表示時の候補定義でDepthを解決しDepth変更はSDK固有値を保持する"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md#model-ui" }
+// oracle = { type = "contract", ref = "src-shared/auxiliary/auxiliary-session-state.ts" }
 // fault = "表示候補を最新一覧で拒否・置換するかSDK固有のDepthを拒否・置換する"
 // observable = "model変更のmodelとDepth、Depth変更のreasoningEffort"
 // observation_boundary = "public-boundary"

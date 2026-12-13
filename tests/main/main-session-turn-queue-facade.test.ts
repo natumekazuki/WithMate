@@ -30,7 +30,7 @@ const requestId = "13d5a026-53b0-4d79-94bc-a63b7733ab10";
 // @test-value v2
 // kind = "contract"
 // claim = "確定失敗の本文・添付・モデル等を復元し、現在の権限で一度だけ新規受付する。再送をやり直しても元送信者の記録とGUI編集した本文の帰属を分ける"
-// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; docs/design/prompt-composition.md: 来歴と原依頼" }
+// oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; src-electron/app/main-session-turn-queue-facade.ts: retryFailedSessionTurn" }
 // fault = "採用されなかった原文を再生する、元actorや過去の権限で実行する、復元したモデル等を現設定で上書きする、要求IDを二重受付する、GUIの編集を元送信者の指示と見なす"
 // observable = "新receiptの本文、添付、GUI origin、元来歴、実行設定、受付回数と再実行の再試行で使う固定入力の来歴"
 // observation_boundary = "public-boundary"
@@ -894,7 +894,7 @@ function fixture() {
 // @test-value v2
 // kind = "contract"
 // claim = "新規受付は現在のModel無効化設定で拒否し、既知要求の再確認は元receiptを返す"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md#model-availability" }
+// oracle = { type = "contract", ref = "src-shared/settings/model-availability.ts" }
 // fault = "preview中に無効化されたModelを受付するか、設定変更で既知要求の再確認を拒否する"
 // observable = "preflight拒否、永続受付件数、再確認時のreceipt identity"
 // observation_boundary = "public-boundary"

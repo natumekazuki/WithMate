@@ -147,7 +147,7 @@ describe("Session update-only persistence", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "既存Session限定のupdateは削除後にSessionを復活させない"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-delete" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
   // fault = "削除後のstale updateがupsertとしてSession行を再作成する"
   // observable = "updateのSessionNotFoundErrorとlistSessionsの結果"
   // observation_boundary = "public-boundary"
@@ -183,7 +183,7 @@ describe("Session update-only persistence", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "update待機中に単体削除または期間削除が確定した場合、再開したupdateはcacheとDBを復活させない"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-delete" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
   // fault = "削除と競合するstale updateがDBへ再挿入されcacheへ投影される"
   // observable = "update結果の拒否、storageの行、service cache、削除時のbinding失効と失敗updateによるbroadcast非追加"
   // observation_boundary = "public-boundary"
@@ -261,7 +261,7 @@ describe("Session update-only persistence", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "productionのSession storage command adapterによる成功したupdateはcacheとbroadcastへ反映される"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#sessionpersistenceservice" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
   // fault = "永続化成功後のcacheまたはbroadcast投影が欠落する"
   // observable = "更新結果、service cache、broadcast対象、storageのSession行"
   // observation_boundary = "public-boundary"
@@ -310,7 +310,7 @@ describe("Session update-only persistence", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "同じSession IDを再利用した場合、旧incarnationの通常更新とterminal保存は新しい行へ適用されない"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-delete" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
   // fault = "削除後に同じIDで再作成されたSessionへstale updateまたはterminal commitが本文・threadを上書きする"
   // observable = "incarnationIdの差異、旧更新と旧terminal保存の拒否、新行・running marker・cache・broadcastの不変、現行incarnationによる更新成功"
   // observation_boundary = "public-boundary"
@@ -396,7 +396,7 @@ describe("Session update-only persistence", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "terminal updateは既存Sessionとrunning markerに対してのみatomicに確定する"
-  // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#session-delete" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts" }
   // fault = "削除済みSessionへのterminal保存がSessionやmarkerを再作成する、marker不一致時に本文・cacheが更新される、または成功時のcache・broadcast投影が欠落する"
   // observable = "Session行とsession_turns_v6のphase、成功時のcache・broadcast、marker不一致と削除後のterminal保存拒否時のDB・cache・broadcast不変"
   // observation_boundary = "public-boundary"

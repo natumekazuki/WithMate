@@ -431,7 +431,7 @@ test("HTML label images share resolution and retain dimensions and graph relatio
 // @test-value v2
 // kind = "invariant"
 // claim = "HTML画像失敗は所有labelと対象を示して図を保ち、strictのscript・event除去とsrc専用の読込境界を維持する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#Mermaid Images; docs/design/message-rich-text.md#Safety" }
+// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#Mermaid Images; src/ui/markdown/mermaid-images.ts: renderMermaidWithImages" }
 // fault = "HTML画像の復元でunsafe属性やsrcsetを戻す、または一画像の失敗で図を破棄する"
 // observable = "失敗のowner/target、placeholder・正常画像src、script/event/srcsetの不在とedge"
 // observation_boundary = "public-boundary"
@@ -578,7 +578,7 @@ test("cancellation disposes a late resolved blob and rejects stale rendering", a
 // @test-value v2
 // kind = "invariant"
 // claim = "画像nodeを含む悪意あるMermaid sourceもstrict rendererのlink・HTML sanitizationを維持する"
-// oracle = { type = "contract", ref = "docs/design/message-rich-text.md#Safety; docs/design/message-rich-text.md#Link Handling" }
+// oracle = { type = "contract", ref = "src/ui/markdown/mermaid-images.ts: renderMermaidWithImages; docs/design/message-rich-text.md#Link Handling" }
 // fault = "image rewriteのためsecurityLevelを緩和しscript・event handler・javascript linkが生成SVGへ残る"
 // observable = "strict SVGのscript/event属性/unsafe href不在と解決image href"
 // observation_boundary = "public-boundary"

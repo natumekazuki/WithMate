@@ -51,7 +51,7 @@ WithMateのUI設計・変更・reviewに適用する、画面横断のデザイ�
 ### チェックボックス
 
 - nativeの`input[type="checkbox"]`を使い、外観は[共通Checkboxスタイル](../../src/ui/checkbox.css)へ集約する。主rendererと独立PDF readerで同じスタイルを読み込み、画面固有のサイズ・配色を重ねない。
-- 通常は18px、角丸5pxとし、選択状態はテーマ色のcheckと薄い背景、未選択は輪郭で示す。中間状態は横線とし、disabledでも選択状態を識別できるようにする。focus枠、nativeのkeyboard操作、labelとの関連を保持する。forced colorsではnativeの外観へ戻す。
+- 中間状態は横線とし、disabledでも選択状態を識別できるようにする。focus枠、nativeのkeyboard操作、labelとの関連を保持する。forced colorsではnativeの外観へ戻す。
 
 ### 読込・空・失敗
 

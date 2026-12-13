@@ -497,7 +497,7 @@ test("保存された子の結果のFindはPreviewとSourceを区別する", asy
 // @test-value v2
 // kind = "contract"
 // claim = "Worker検索はMain/Auxiliary全履歴のsourceとpreview意味・seq・occurrenceを維持し、任意offsetを同じstampで64件以内に返す"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#storage-overview" }
+// oracle = { type = "contract", ref = "src-electron/storage/conversation-query-coordinator.ts" }
 // fault = "末尾会話だけを検索するか全matchを一度に返すかMarkdown原文固有の一致をpreview検索から落とす"
 // observable = "実Workerから取得したtotalCount、64件page、stamp再取得page、source/preview件数、navigator Bookmarkとpreview"
 // observation_boundary = "public-boundary"
@@ -618,7 +618,7 @@ test("実Worker検索は全履歴の意味と有限pageを維持する", async (
 // @test-value v2
 // kind = "invariant"
 // claim = "全履歴queryのPromiseはDB tailを所有せず、検索開始後の無関係なmetadata更新がquery完了前に返る"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/conversation-query-coordinator.ts" }
 // fault = "conversation query全体を通常DB commandの直列tailへ入れてmetadata更新を待たせる"
 // observable = "実Workerへの検索とtitle更新の完了event順序と保存されたtitle"
 // observation_boundary = "public-boundary"
@@ -668,7 +668,7 @@ test("query全体は通常DB commandのtailを占有しない", async () => {
 // @test-value v2
 // kind = "contract"
 // claim = "単独の256KiB超本文と大量occurrenceも無断で切らず全件数を数え、64件pageと160codepoint navigator previewを返す"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#storage-overview" }
+// oracle = { type = "contract", ref = "src-electron/storage/conversation-query-coordinator.ts" }
 // fault = "batch byte上限で巨大本文を切り捨てるかoccurrence上限で件数を減らすかpreviewをUTF-16単位で切る"
 // observable = "巨大本文検索のtotalCountと末尾offset page、絵文字previewのcodepoint件数と末尾記号"
 // observation_boundary = "public-boundary"
@@ -732,7 +732,7 @@ test("巨大な単独本文を切らず大量matchを有限pageで返す", async
 // @test-value v2
 // kind = "invariant"
 // claim = "別会話やmetadataの変更はquery stampを維持し、対象本文・Bookmark・削除再作成とgeneration交換では古いstampを失効させる"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/conversation-query-coordinator.ts" }
 // fault = "全mutationでqueryを失効させるか対象の変更後も古い結果pageを再公開する"
 // observable = "metadata変更後のcompleteと本文・Bookmark・再作成・reopen後のinvalidated outcome"
 // observation_boundary = "public-boundary"
@@ -865,7 +865,7 @@ test("query stampは対象revisionとgenerationだけに従う", async () => {
 // @test-value v2
 // kind = "invariant"
 // claim = "Main/Auxiliaryの開始・steer・terminal appendは同ownerのqueryを失効させ新しい本文を検索へ反映し、runtime metadata checkpointはstampを維持する"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/conversation-query-coordinator.ts" }
 // fault = "append commandがquery revision通知を欠いて古いpageとCPU投影を再利用するかmetadata checkpointが本文queryを取り消す"
 // observable = "実Workerのappend後invalidated outcomeと再検索の件数・末尾seq、checkpoint後の同stamp complete"
 // observation_boundary = "public-boundary"
@@ -1055,7 +1055,7 @@ test("runtime appendはqueryを失効させcheckpointは維持する", async () 
 // @test-value v2
 // kind = "invariant"
 // claim = "同producer最新queryと取消はobsolete CPU処理を停止して後継を進め、異なるrequestIdの取消は後継を止めない"
-// oracle = { type = "contract", ref = "docs/design/v6-database-foundation.md#runtime-ownerとschema" }
+// oracle = { type = "contract", ref = "src-electron/storage/conversation-query-coordinator.ts" }
 // fault = "古いCPU処理を後継が待ち続けるか古いIDのcancelが最新queryを取り消す"
 // observable = "obsolete queryのcancelled、新queryのcomplete、CPUが停止しない場合の試験deadline超過"
 // observation_boundary = "component-behavior"

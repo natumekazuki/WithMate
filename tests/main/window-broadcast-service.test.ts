@@ -79,7 +79,7 @@ test("outgoing invalidation targets only the source owner without changing queue
 // @test-value v2
 // kind = "invariant"
 // claim = "到達不能Rendererをskipし、軽量通知の送信例外と診断例外を隔離して他Windowとownerへlive通知を配信する"
-// oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md#decision" }
+// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
 // fault = "到達不能Rendererへ送信するか、一つの送信失敗がMainのpublicationをthrowで中断する"
 // observable = "live run通知の配信payload、到達不能Windowの送信数、送信失敗通知数、publicationの例外"
 // observation_boundary = "public-boundary"
@@ -248,7 +248,7 @@ test("Aux queue変更は親WindowだけへAux IDで配信する", () => {
 // @test-value v2
 // kind = "contract"
 // claim = "Window復元集合はprimary Homeだけへ配信する"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#sessionwindowbridge" }
+// oracle = { type = "contract", ref = "src-electron/windows/session-window-bridge.ts" }
 // fault = "復元集合をSettingsやSessionにも送信する"
 // observable = "各Windowの受信payloadと送信件数"
 // observation_boundary = "public-boundary"
@@ -297,7 +297,7 @@ test("WindowBroadcastService は Session Window復元集合をHomeだけへ通�
 // @test-value v2
 // kind = "contract"
 // claim = "primary Homeがない時は他の管理Windowへ復元集合を流さない"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#sessionwindowbridge" }
+// oracle = { type = "contract", ref = "src-electron/windows/session-window-bridge.ts" }
 // fault = "primary不在時にSettingsを代替宛先にする"
 // observable = "Settingsの受信件数"
 // observation_boundary = "public-boundary"
@@ -392,7 +392,7 @@ function createLiveState(): LiveSessionRunState {
 // @test-value v2
 // kind = "contract"
 // claim = "live詳細はMainが解決したowner Windowだけへ元sessionIdで届き、HomeとMonitorには本文サイズと独立した状態だけが届く"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#live-run-delivery" }
+// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
 // fault = "全Windowへ詳細を送るか、Auxiliary IDを親IDへ書き換えるか、軽量通知に本文やoperationを含める"
 // observable = "各Windowの受信channel・payloadと軽量payloadの直列化サイズ"
 // observation_boundary = "public-boundary"
@@ -475,7 +475,7 @@ test("live配信はowner詳細とHome／Monitorの固定サイズstatusに分離
 // @test-value v2
 // kind = "contract"
 // claim = "非表示ownerと再open後の新ownerへ終端nullを配信し、owner不明・lookup例外でも他Sessionへ詳細を代替配信しない"
-// oracle = { type = "contract", ref = "docs/design/electron-window-runtime.md#live-run-delivery" }
+// oracle = { type = "contract", ref = "src-electron/windows/window-broadcast-service.ts" }
 // fault = "visibilityでowner通知を落とすか、古いWindowへnullを送るか、lookup失敗を全Window配信で救済する"
 // observable = "旧／新ownerと無関係Sessionの受信payload、lookup例外時のpublication結果とHome status"
 // observation_boundary = "public-boundary"

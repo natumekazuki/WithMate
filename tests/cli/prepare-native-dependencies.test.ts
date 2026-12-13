@@ -47,7 +47,7 @@ async function createApp(arch = "x64") {
 // @test-value v2
 // kind = "contract"
 // claim = "設定されたbeforePack入口はWindowsで既定rebuildを止めてnode-pty/buildだけを既存filesから除外し、非Windowsでは既定rebuildと元のfilterを維持する"
-// oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
+// oracle = { type = "contract", ref = "scripts/build/prepare-native-dependencies.ts" }
 // fault = "wrapperがnpmRebuildを更新しないか、既存filesを除外専用matcherへ置き換えるか、Windowsの除外を重複追加または非Windowsへ残す"
 // observable = "package.jsonが指定するbeforePack呼出し後のpackager config全体、再呼出し後と非Windows切替後の設定"
 // observation_boundary = "public-boundary"
@@ -141,7 +141,7 @@ it("applies target-specific rebuild and file filters through the configured befo
 // @test-value v2
 // kind = "contract"
 // claim = "Windowsはtarget architectureのprebuildを確認後、node-ptyだけを除外して他のnative依存のrebuildを委譲する"
-// oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
+// oracle = { type = "contract", ref = "scripts/build/prepare-native-dependencies.ts" }
 // fault = "全native依存のrebuildを省略するか、host側のarchitecture・Electron版でrebuildする"
 // observable = "rebuild APIへ渡された対象除外とtarget設定、およびelectron-builderへの完了応答"
 // observation_boundary = "component-behavior"
@@ -180,7 +180,7 @@ it("rebuilds other dependencies for the Windows target using supplied or install
 // @test-value v2
 // kind = "contract"
 // claim = "Windows target用のnativeファイル・DLL・host executableが欠損または空ならpackagingを拒否する"
-// oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
+// oracle = { type = "contract", ref = "scripts/build/prepare-native-dependencies.ts" }
 // fault = "欠けた付随ファイルや別architectureのprebuildを有効として受け入れる"
 // observable = "欠損対象pathを含むrejectとrebuild未呼出し"
 // observation_boundary = "component-behavior"
@@ -224,7 +224,7 @@ it("rejects missing and empty native artifacts and unavailable target architectu
 // @test-value v2
 // kind = "contract"
 // claim = "Windows以外はWindows prebuildを要求せずelectron-builderの既定native処理へ委譲する"
-// oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
+// oracle = { type = "contract", ref = "scripts/build/prepare-native-dependencies.ts" }
 // fault = "全platformへWindows用の除外を適用してmacOSのnative rebuildを止める"
 // observable = "hookのtrue応答とcustom rebuild未呼出し"
 // observation_boundary = "component-behavior"
@@ -252,7 +252,7 @@ it("leaves non-Windows dependency handling to electron-builder", async () => {
 // @test-value v2
 // kind = "contract"
 // claim = "node-pty以外のnative rebuildの失敗をpackaging成功へ変換しない"
-// oracle = { type = "contract", ref = "docs/design/distribution-packaging.md#build-boundary" }
+// oracle = { type = "contract", ref = "scripts/build/prepare-native-dependencies.ts" }
 // fault = "rebuild例外を握り潰してelectron-builderへ処理完了を返す"
 // observable = "rebuild APIの失敗がhook callerへrejectとして伝わる"
 // observation_boundary = "component-behavior"

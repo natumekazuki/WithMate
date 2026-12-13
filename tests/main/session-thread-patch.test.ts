@@ -84,7 +84,7 @@ async function withTempDb<T>(run: (dbPath: string) => Promise<T>): Promise<T> {
 // @test-value v2
 // kind = "invariant"
 // claim = "Main Sessionのthread条件付き更新は対象行の本文・model・sandbox・Characterを保持し、owner条件不一致と旧incarnationを拒否する"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+// oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
 // fault = "thread patchが別provider・別incarnation・別threadを誤って更新する、またはthread以外の保存状態を失う"
 // observable = "実V6一時DBの更新結果、保持されたSession状態、条件不一致のnull、同ID再作成後の新行不変"
 // observation_boundary = "public-boundary"
@@ -183,7 +183,7 @@ test("SessionStorageV6 thread patchはowner条件を満たすとthreadだけ更�
 // @test-value v2
 // kind = "invariant"
 // claim = "Auxiliaryのthread条件付き更新は対象metadataを更新し、本文とcomposer draftを保持してowner条件不一致・削除後を拒否する"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+// oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
 // fault = "Auxiliary patchが親・provider・createdAt・threadの異なる行を更新する、または並行保存された本文・draftを上書きする"
 // observable = "実AuxiliarySessionStorage一時DBの個別取得と一覧のthreadId、更新後のmessages・composerDraft、条件不一致と削除後のnull"
 // observation_boundary = "public-boundary"
@@ -346,7 +346,7 @@ test("AuxiliarySessionStorage thread patchはmetadata更新を個別取得と一
 // @test-value v2
 // kind = "invariant"
 // claim = "SessionPersistenceServiceのdeferred thread patchは保存成功時だけthreadをcacheへ投影し、応答待ち中に消えたcacheを復活させず新しい本文を保持する"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+// oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
 // fault = "storage commit後の遅延応答が、別処理で消えたcacheへSession全体を再挿入するか新しい本文を上書きする"
 // observable = "deferred実storage結果、service cache、実V6 DBのmessagesとthread"
 // observation_boundary = "public-boundary"

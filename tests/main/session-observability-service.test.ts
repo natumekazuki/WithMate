@@ -518,7 +518,7 @@ test("SessionObservabilityService は provider quota refresh を dedupe して c
 // @test-value v2
 // kind = "contract"
 // claim = "Copilotの単発枠pushは公開キャッシュの該当キーだけを更新して別枠を消さず、TTLの完全pull判定も進めない一方、履歴には当該1枠だけを記録し後続の完全pullで消滅枠を除去できる"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
+// oracle = { type = "contract", ref = "src-electron/session/session-observability-service.ts" }
 // fault = "1枠pushで公開キャッシュ全体を置換してchat枠を消す、他枠の過去値を履歴へ再書込する、または単発pushで完全pull済みと誤認する"
 // observable = "各段階のgetProviderQuotaTelemetryのsnapshots・isProviderQuotaTelemetryStale・隔離SQLiteのprovider_quota_history行"
 // observation_boundary = "public-boundary"

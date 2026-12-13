@@ -75,7 +75,7 @@ describe("SessionLaunchSelectionService", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "新規会話は無効な継承Modelを別Modelへ自動変更せず作成前に拒否する"
-  // oracle = { type = "contract", ref = "docs/design/model-catalog.md#model-availability" }
+  // oracle = { type = "contract", ref = "src-shared/settings/model-availability.ts" }
   // fault = "現在選択や保存済み直近値の無効化を無視するかSDK既定値へ置換する"
   // observable = "launch選択のrejectと有効化後の同一Model解決"
   // observation_boundary = "public-boundary"
@@ -168,7 +168,7 @@ describe("SessionLaunchSelectionService", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "明示した未対応ProviderやcatalogにないProviderのlaunchを別Providerへ置き換えない"
-  // oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-launch-selection-service.ts#SessionLaunchSelectionService" }
   // fault = "catalog fallbackまたはenabled判定だけで未知Providerのlaunchを許可する"
   // observable = "resolveのrejectと履歴取得回数"
   // observation_boundary = "public-boundary"
@@ -217,7 +217,7 @@ describe("SessionLaunchSelectionService", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "Provider未指定時はCodexを選び、無効なら別Providerに切り替えず失敗する"
-  // oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime" }
+  // oracle = { type = "contract", ref = "src-electron/session/session-launch-selection-service.ts#SessionLaunchSelectionService" }
   // fault = "無効なCodexを実行するか別Providerへ切り替える"
   // observable = "resolveのProvider IDと対応Provider不在時のreject"
   // observation_boundary = "public-boundary"
@@ -260,7 +260,7 @@ describe("SessionLaunchSelectionService", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "新規Sessionの初期設定は保存完了前でも同providerの現在選択を優先する"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#実行設定と-send" }
+  // oracle = { type = "contract", ref = "src-electron/session/current-execution-selections.ts#CurrentExecutionSelections" }
   // fault = "現在選択があるのにDBの古い値を初期値に使う"
   // observable = "resolveが返すmodel、reasoningEffort、speed、reviewer"
   // observation_boundary = "public-boundary"

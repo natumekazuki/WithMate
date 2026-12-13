@@ -2247,7 +2247,7 @@ test("Main queued inputはWorkerで原子的にappendし不明結果でcurrent t
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliary受付はdraft消費・受付・即時claimを一つの保存境界に含めtarget別にdedup、開始/入力/終端を既存履歴に保存し起動回収は該当Auxの未終端だけをFailedにする"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#turn-queue; docs/design/session-run-lifecycle.md#persistence-expectations" }
+// oracle = { type = "contract", ref = "src-electron/session/session-turn-queue-storage-v6.ts; docs/design/session-run-lifecycle.md#persistence-expectations" }
 // fault = "別Auxにrequestが衝突、stale draftやclaim失敗でdraftを消費、receiptと履歴が別commit、providerとSQLite turn IDを同一視、または起動回収で終端済み別Auxを変更する"
 // observable = "Worker draft text/revision、receipt id/state、Aux message count/text、turn id/phase、再open後owner一覧"
 // observation_boundary = "public-boundary"

@@ -27,7 +27,7 @@ import { executionWindowResultSchemas } from "../../src-shared/session/session-e
 // @test-value v2
 // kind = "contract"
 // claim = "旧送信receipt引用と@宛先は、受信先の発言や同文の別送信ではなく、親側の正確な送信カードだけを指す"
-// oracle = { type = "contract", ref = "docs/design/session-history.md#本文操作詳細のpaging; docs/design/desktop-ui.md#main-conversation-switcher" }
+// oracle = { type = "contract", ref = "src/chat/conversation/reply-location.ts; docs/design/desktop-ui.md#main-conversation-switcher" }
 // fault = "宛先の保存seqで移動する、同文の別receiptやSteerを採用する、世代が異なるか投影外でもリンクを出す"
 // observable = "実SQLiteの送信履歴から確定した会話枠・親側seq・receipt／Steerのカードキー、世代違い／投影外のリンク可否"
 // observation_boundary = "public-boundary"

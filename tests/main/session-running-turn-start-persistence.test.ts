@@ -31,7 +31,7 @@ function createSession(overrides?: Partial<Session>): Session {
 // @test-value v2
 // kind = "invariant"
 // claim = "authoring snapshotのnull入力をstorageへ保持して渡し、canonical resultをfull runtime、summary cache、broadcastへ反映する"
-// oracle = { type = "contract", ref = "running-turn-start-persistence#5,#8,#10" }
+// oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts: persistRunningTurnStart" }
 // fault = "nullをundefinedへ変換してsnapshot clearを失うか、commit後にstaleなpin、title、snapshotをcacheへ戻す"
 // observable = "storage引数のnull snapshotとmessage数、返却Sessionのsnapshot/title/pin/thread/messages、cacheとbroadcast対象ID"
 // observation_boundary = "component-behavior"

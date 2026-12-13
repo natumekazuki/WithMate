@@ -5,7 +5,7 @@ import { searchModelPickerOptions } from "../../src/settings/model-search.js";
 // @test-value v2
 // kind = "contract"
 // claim = "Model候補は名前の自然昇順、同名時sourceとIDの順で並び、検索は名前とIDの完全一致・前方・部分・sourceのみの順を守る"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md#model-ui" }
+// oracle = { type = "contract", ref = "src/chat/composer/model-picker.tsx" }
 // fault = "辞書順だけでmodel番号を比較するかsource一致を名前とIDの一致より上位にする"
 // observable = "空検索と大小文字を混ぜた検索で得られるvalue列"
 // observation_boundary = "public-boundary"
