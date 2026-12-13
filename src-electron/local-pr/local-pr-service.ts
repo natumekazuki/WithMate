@@ -266,6 +266,13 @@ function detail(
   };
 }
 
+/** PR の不在と、保存済み PR の版や登録先が利用できない場合を区別する。 */
+function requireLocalPr<T>(record: T | null): T {
+  if (record === null)
+    throw new LocalPrError("PR_NOT_FOUND", "The Local PR does not exist.");
+  return record;
+}
+
 /** ワークフローの状態を変更できるのは、PR が開いていて版がその最新版と完全に一致する場合だけ。 */
 function requireOpenVersion(
   record: LocalPrRecord,
@@ -572,45 +579,45 @@ export class LocalPrService {
         return { ok: true, data: data as LocalPrData<T> };
       }
       if (request.operation === "pr_get" || request.operation === "pr_diff") {
-        const record = await store.readLocalPr(
-          undefined,
-          request.input.prId,
-          origin === "gui",
-        );
-        if (!record)
-          throw new LocalPrError(
-            "PR_NOT_FOUND",
-            "The Local PR does not exist.",
-          );
-        guard();
+        const { prId } = request.input;
         if (
           request.operation === "pr_get" &&
           origin === "gui" &&
           request.input.reviewMode === "history"
-        )
+        ) {
+          const record = requireLocalPr(
+            await store.readLocalPr(undefined, prId, true),
+          );
+          guard();
           return {
             ok: true,
             data: detail(record, null, origin) as LocalPrData<T>,
           };
+        }
+        const repositoryId = requireLocalPr(
+          await store.readLocalPrRepositoryId(prId),
+        );
+        guard();
         const data = await this.deps.repositoryOperations.runForId(
-          record.repositoryId,
+          repositoryId,
           async () => {
             await assertCaller?.();
             guard();
-            const current = await store.readLocalPr(
-              record.repositoryId,
-              record.summary.id,
-              origin === "gui",
-            );
-            if (!current)
-              throw new LocalPrError(
-                "PR_NOT_FOUND",
-                "The Local PR does not exist.",
-              );
-            const repository = await this.resolveSavedRepository(
-              current.repositoryPath,
-            ).catch(() => null);
             if (request.operation === "pr_diff") {
+              const { input } = request;
+              const comparison = requireLocalPr(
+                await store.readLocalPrDiffVersions(
+                  repositoryId,
+                  prId,
+                  input.version,
+                  input.mode === "previous" && input.version > 1
+                    ? input.version - 1
+                    : null,
+                ),
+              );
+              const repository = await this.resolveSavedRepository(
+                comparison.repositoryPath,
+              ).catch(() => null);
               if (!repository)
                 throw new LocalPrError(
                   "PR_REPOSITORY_UNAVAILABLE",
@@ -619,12 +626,18 @@ export class LocalPrService {
               return {
                 ...(await this.readDiff(
                   repository.root,
-                  current.versions,
-                  request.input,
+                  comparison.versions,
+                  input,
                 )),
-                repositoryId: current.repositoryId,
+                repositoryId,
               };
             }
+            const current = requireLocalPr(
+              await store.readLocalPr(repositoryId, prId, origin === "gui"),
+            );
+            const repository = await this.resolveSavedRepository(
+              current.repositoryPath,
+            ).catch(() => null);
             const reconcile =
               origin === "gui" && request.input.reviewMode === "display"
                 ? { assertOwner: guard }

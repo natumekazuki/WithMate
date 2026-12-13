@@ -94,4 +94,4 @@ repositoryの識別には実体のGit common directoryを使います。同じre
 
 ## 保存と解除
 
-既存`app_settings`に`session_selection_policy_json`と`worktree_policy_json`としてStorage Workerが保存します。未設定の読取で既定方針を生成せず、不正な保存値も既定値へ置換しません。通常のAppSettings更新で保持し、アプリ設定の全体resetでは両方とも解除されます。認証・quota実測・Git Worktree自体はこの設定に保存しません。既存tableを使うためschema migrationは不要です。
+既存`app_settings`に`session_selection_policy_json`と`worktree_policy_json`としてStorage Workerが保存します。未設定の読取で既定方針を生成せず、不正な保存値も既定値へ置換しません。通常のAppSettings更新で保持し、アプリ設定の全体resetでは両方とも解除されます。認証・quota実測・Git Worktree自体はこの設定に保存しません。既存V6では、起動時にリポジトリごとの配置ルールをGit共通ディレクトリのパスから固定リポジトリIDに付け替え、設定内容を引き継ぎます。

@@ -20,6 +20,7 @@ import {
   type RegisteredRepository,
 } from "../repository/repository-storage.js";
 import type { LocalPrObservation } from "./local-pr-review.js";
+import type { LocalPrDiffVersion } from "./local-pr-diff.js";
 
 /** 照会不能は表示に使い、状態変化の比較には最後に確定できた観測を残す。 */
 export type LocalPrRecordedObservation = LocalPrObservation & {
@@ -101,6 +102,15 @@ export type LocalPrStore = {
     repositoryId: string,
     prId: string,
   ): Promise<SessionTarget | null>;
+  /** 待ち合わせ先の固定 ID を、PR 本文や履歴を取得せずに解決する。 */
+  readLocalPrRepositoryId(prId: string): Promise<string | null>;
+  /** 登録先と指定版の差分端点だけを取得する。 */
+  readLocalPrDiffVersions(
+    repositoryId: string,
+    prId: string,
+    version: number,
+    previousVersion: number | null,
+  ): Promise<{ repositoryPath: string; versions: LocalPrDiffVersion[] } | null>;
   /** 同じリポジトリの PR を一貫した状態で読み、要求元に必要な場合だけ下書きを含める。 */
   readLocalPr(
     repositoryId: string | undefined,
@@ -362,6 +372,61 @@ export class LocalPrStorage {
       )
       .get(repositoryId, prId) as JsonRow | undefined;
     return row ? (JSON.parse(row.value) as SessionTarget) : null;
+  }
+
+  /** 同じ PR ID が複数のリポジトリにあれば、任意のキューを選ばず拒否する。 */
+  readLocalPrRepositoryId(prId: string): string | null {
+    const rows = this.db
+      .prepare(
+        `
+        SELECT p.repository_id AS repositoryId
+        FROM local_prs_v7 p JOIN repositories r ON r.id=p.repository_id
+        WHERE p.id=? LIMIT 2
+      `,
+      )
+      .all(prId) as Array<{ repositoryId: string }>;
+    if (rows.length > 1) throw new Error("The saved PR ID is ambiguous.");
+    return rows[0]?.repositoryId ?? null;
+  }
+
+  /** 版が存在しなくても PR の登録先を返し、Git 利用不可と版の不在を区別する。 */
+  readLocalPrDiffVersions(
+    repositoryId: string,
+    prId: string,
+    version: number,
+    previousVersion: number | null,
+  ): { repositoryPath: string; versions: LocalPrDiffVersion[] } | null {
+    const rows = this.db
+      .prepare(
+        `
+        SELECT r.common_directory AS repositoryPath, v.version,
+          json_extract(v.version_json, '$.mergeBaseCommit') AS mergeBaseCommit,
+          json_extract(v.version_json, '$.headCommit') AS headCommit
+        FROM local_prs_v7 p JOIN repositories r ON r.id=p.repository_id
+        LEFT JOIN local_pr_versions_v7 v ON v.repository_id=p.repository_id
+          AND v.pr_id=p.id AND v.version IN (?, ?)
+        WHERE p.repository_id=? AND p.id=?
+      `,
+      )
+      .all(version, previousVersion, repositoryId, prId) as Array<
+      { repositoryPath: string } & (LocalPrDiffVersion | { version: null })
+    >;
+    const row = rows[0];
+    if (!row) return null;
+    return {
+      repositoryPath: row.repositoryPath,
+      versions: rows.flatMap((row) =>
+        row.version === null
+          ? []
+          : [
+              {
+                version: row.version,
+                mergeBaseCommit: row.mergeBaseCommit,
+                headCommit: row.headCommit,
+              },
+            ],
+      ),
+    };
   }
 
   /** 版とコメントを一貫したスナップショットから読み取る。Agent 向けでは SQL の段階で下書きを除外する。 */
