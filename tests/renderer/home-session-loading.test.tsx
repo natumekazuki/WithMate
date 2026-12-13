@@ -1230,7 +1230,7 @@ test("追加pageの失敗は行を残し、Retryで続きを表示する", async
 // @test-value v2
 // kind = "contract"
 // claim = "検索変更後の最新取得が遅延中でも旧focus取得の失敗を適用せず、最新取得の成功で一覧とRandom開始を回復する"
-// oracle = { type = "contract", ref = "docs/features/home-session-pagination.md queryの分離 / GitHub Issue #754" }
+// oracle = { type = "contract", ref = "src/home/home-session-summary-query.ts queryの分離 / GitHub Issue #754" }
 // fault = "失効したRecentまたは履歴の失敗を最新取得待機中に反映してerror状態へ移す"
 // observable = "最新取得待機中の一覧feedbackとloading、履歴のRandom待機理由、成功後のSession cardとcreateSession要求"
 // observation_boundary = "component-behavior"
@@ -1316,7 +1316,7 @@ test("検索後の最新取得待機中に旧一覧・履歴の失敗を適用�
 // @test-value v2
 // kind = "invariant"
 // claim = "通知・focus・検索・open ID変更が重なっても1件のrefresh完了を待って最新scopeへ収束し、失効した既読2page目を発行しない"
-// oracle = { type = "contract", ref = "docs/features/home-session-pagination.md 再取得時の状態維持 / queryの分離" }
+// oracle = { type = "contract", ref = "src/home/home-session-summary-query.ts 再取得時の状態維持 / queryの分離" }
 // fault = "HomeAppがownerを迂回して通知ごとに取得する、古い既読pageを続ける、最新検索またはopen IDを失う"
 // observable = "page API呼出数・cursor・検索・open IDとHome/Monitorの描画内容"
 // observation_boundary = "component-behavior"
@@ -1560,7 +1560,7 @@ test("header検索をSessions・Monitor・Charactersで共有し、タブ往復�
 // @test-value v2
 // kind = "contract"
 // claim = "共通検索の適用待ちでは一覧を変えず、適用後もRecent/Pinnedの旧rowを独立した成功まで保持し、失敗したscopeはRetryで置換する。Monitorは新しい検索語で絞り込む"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md Home Window / docs/features/home-session-pagination.md 再取得時の状態維持" }
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md Home Window / src/home/home-session-summary-query.ts 再取得時の状態維持" }
 // fault = "入力直後または新queryの取得開始時に旧rowを除去する、片方の成功で他方を消す、失敗を正常emptyにする、またはMonitorへ旧queryのrowを混入する"
 // observable = "入力直後と検索適用後のAPI要求、Recent/PinnedのDOM row保持・交換、Monitor title、取得失敗feedbackとRetry後の一覧"
 // observation_boundary = "component-behavior"
@@ -1667,7 +1667,7 @@ test("検索の取得待ちと部分失敗で旧rowを保持し、成功したsc
 // @test-value v2
 // kind = "contract"
 // claim = "detailChanged:falseのID通知でもRecent/Pinnedの順序とmembershipを再取得し、openは該当IDだけを更新して部分失敗中もMonitorへ反映する"
-// oracle = { type = "contract", ref = "docs/features/home-session-pagination.md 再取得時の状態維持" }
+// oracle = { type = "contract", ref = "src/home/home-session-summary-query.ts 再取得時の状態維持" }
 // fault = "detailChanged:falseを無視する、通知rowだけを差し替えてpinや検索membershipを失う、またはopenの対象を取り違える"
 // observable = "page request scope・open ID、一覧rowの順序とMonitorのRunning表示・一覧error"
 // observation_boundary = "component-behavior"

@@ -141,7 +141,7 @@ describe("SessionWindowRestoreService", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "初期読込失敗後の回復保存中に明示closeした対象は、先行保存成功でも候補へ復活せず、保存集合と復元対象が空へ収束する"
-  // oracle = { type = "contract", ref = "docs/features/session-window-restore.md#保存する集合; docs/features/session-window-restore.md#失敗時の扱い" }
+  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts; docs/features/session-window-restore.md#失敗時の扱い" }
   // fault = "回復保存開始後のcloseを古い保存成功で巻き戻し、diskから消えたWindowを同一instanceの復元操作で開き直す"
   // observable = "順序制御した保存先集合、serviceの候補・通知、復元結果とopen呼出し列"
   // observation_boundary = "public-boundary"
@@ -416,7 +416,7 @@ describe("SessionWindowRestoreService", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "復元途中の確定Window保存は未処理・失敗対象を永続化し、明示closeを巻き戻さず再試行後は現在集合へ収束する"
-  // oracle = { type = "contract", ref = "docs/features/session-window-restore.md#保存する集合" }
+  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
   // fault = "先行Window保存で未処理対象を失うか、明示closeした対象を再生成するか、再試行成功後も閉じたWindowを保存する"
   // observable = "実storageから再生成したserviceの候補、復元結果、生成Window数、close後の保存集合"
   // observation_boundary = "public-boundary"
@@ -766,7 +766,7 @@ describe("SessionWindowRestoreService", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "保存失敗後も取得済み未処理候補を保持し、後続保存は現在open集合と未処理集合を保存できる"
-  // oracle = { type = "contract", ref = "docs/features/session-window-restore.md#保存する集合" }
+  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
   // fault = "保存失敗が後続保存を拒否するか、未処理候補を失う"
   // observable = "保存結果、storageへ保存された集合、serviceから取得した候補"
   // observation_boundary = "component-behavior"

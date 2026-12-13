@@ -22,13 +22,11 @@ WithMateのコード変更、検証、課題管理、Git操作の運用規則で
 
 JS・TSの宣言やテスト登録でJSDocを必要とする箇所と、その検査方法は[ESLint設定](../../eslint.config.mjs)を正本とします。JSDocが必須の箇所は、対象の役割を短く示し、読み取れない理由や前提がある場合だけ補います。分岐やループごとに説明を足す必要はありません。
 
-`npm run lint` は対象全体を抑制なしで検査します。日本語の説明が足りない場合は対象の実装・契約に沿って補い、ESLintの一括抑制ファイルや個別の無効化コメントで違反を回避しないでください。
+日本語の説明が足りない場合は対象の実装・契約に沿って補い、ESLintの一括抑制ファイルや個別の無効化コメントで違反を回避しないでください。
 
 ## 実装境界
 
 Main、preload、renderer、CLIの境界をまたぐ型・定数・正規化処理は、`src-shared/`のIPC、session、settings、characterなどのdomainを正本とします。利用側は必要なdomainから直接importし、共有層へReact・DOM・Electron・filesystem・DBの実装を持ち込みません。
-
-Chat layout preferenceの型・既定値・検証は`src-shared/settings/chat-layout-preference.ts`に置き、保存APIを呼ぶrenderer adapterは`src/chat/chat-layout-preference.ts`に置きます。
 
 ### MCPとCLIの機能・操作契約
 
@@ -46,21 +44,10 @@ WithMateが提供するMCPまたはCLIの機能を追加・変更・廃止する
 
 - 変更種別に合う最小のtargeted testを優先する。永続化、migration、IPC、provider adapterを変更した場合は、関連testに加えてTypeScript型検査を実行する。
 - UI変更では、可能ならstate、projection、componentのtestを追加または更新する。依頼の範囲内でスクリーンショット撮影や動作確認を行うときは、[分離したvisual check](#分離したvisual-check)の手順に従う。
-- 起動・build・testのコマンドは[README](../../README.md#開発と検証)、実行定義は`package.json`と各scriptを参照する。
+- 起動と検証の手順は[README](../../README.md#開発と検証)、コマンドの実行定義は`package.json`と各scriptを参照する。
 - 開発時の変更範囲に必要な検証と、リリース後の利用確認を分ける。Issueの完了・preview利用後の受入・不具合発見後の追跡は[課題の対応予定と完了運用](#課題の対応予定とmilestone)に従い、全実機確認項目の消化を各IssueのClose条件にしない。
 
-### 型検査と依存境界
-
-`typecheck`はSQLite実行ownerと依存方向のcheckも実行します。依存方向checkは`src/`、`src-shared/`、`src-electron/`、`src-cli/`全体のimport・re-export・dynamic importをtype-onlyも含めて検査します。
-
-RendererとsharedからNode/Electron/Provider SDKへの依存、sharedからReactへの依存、および実行環境の境界を逆流する相対importを拒否します。
-
-preloadはpreload内とshared、CLIはCLI内とsharedおよび限定したMainのplatform adapterを参照できます。Storage Workerの検証済みhandler entryだけは動的解決を許可し、実際のentry解決をWorker testで確認します。
-
 ### テストの選択と実行
-
-テストは`tests/`内の`*.test.ts`・`*.test.tsx`を再帰列挙し、Node test runnerで実行します。helperやfixtureはテストファイルのsuffixを持たないため、実行対象には含まれません。通常実行とshardは同じ列挙・選択経路を使います。
-test失敗、空の実行対象、不正なshard指定は非zero終了となり、CIで成功扱いにしません。
 
 ```bash
 # 実行対象の一覧（testは実行しない）
@@ -73,9 +60,9 @@ node --import tsx --test tests/main/session-storage.test.ts
 npm run typecheck:tests
 ```
 
-Windows PowerShellで`--`以降の引数を渡す場合は、`npm.ps1`による区切りの消費を避けるため、`npm.cmd test -- --list`、`npm.cmd run test:shard -- --shard=1/3`のように`npm.cmd`を使います。Windows CIも同じ呼び方です。
+Windows PowerShellで`--`以降の引数を渡す場合は、`npm.ps1`による区切りの消費を避けるため、`npm.cmd test -- --list`、`npm.cmd run test:shard -- --shard=1/3`のように`npm.cmd`を使います。
 
-`typecheck`はproduction・階層化した開発scriptに加え、`typecheck:tests`によるtest全体とhelper/fixtureの型検査も実行します。runtime validationを確認する意図的な不正入力は、通常のfixtureと区別し、検査対象を除外したり型検査の抑止で不整合を隠したりしないでください。
+runtime validationを確認する意図的な不正入力は、通常のfixtureと区別し、検査対象を除外したり型検査の抑止で不整合を隠したりしないでください。
 
 ### 分離したvisual check
 
@@ -151,10 +138,8 @@ Node.jsとGit（WindowsではGit for Windows）をPATHに置き、`npm ci`で依
 2. **単独cloneで既存hook／hook pathがない場合**は、リポジトリrootで `git config --local core.hooksPath .githooks` を実行すると、以後のコミットで自動実行します。既存hookがあれば上書きせず、既存のhook管理方法で `npm run check:staged` を組み込み、非ゼロ終了をコミットに返してください。
 3. **linked worktree**の `--local` 設定はほかのworktreeと共有されます。すでにworktree固有の設定を利用できる場合のみ、既存hookを確認して `git config --worktree core.hooksPath .githooks` を選べます。共有設定を変えない場合は `npm run check:staged` を手動実行するか、既存hookがないことを確かめて `git -c core.hooksPath=.githooks commit ...` でその1回だけ有効にします。
 
-hookと `npm run check:staged` はGitの空白／衝突マーカー検査に続いて、Git標準の `checkout-index` でステージ済みtreeを一時展開します。追加・変更・rename後のファイルを、[PrettierのCLI](https://prettier.io/docs/cli)の `--check` で検査します。Markdownも対象です。未対応形式と `.prettierignore` に記載した生成物は除きます。適用する設定は `.prettierrc.json` を正本とし、埋め込み文字列の整形は行いません。書式に違反したら作業側で `npm run format -- <パス>` を実行し、整形差分を確認して必要な箇所をステージし直してください。
+書式に違反したら作業側で `npm run format -- <パス>` を実行し、整形差分を確認して必要な箇所をステージし直してください。
 
-書式を通過すると、同じ一時展開先で `npm run lint`、配布設定とGlossary CLIの生成物一致、および変更された `tests/**/*.test.ts(x)` を実行します。先行する検査に失敗した場合は次へ進みません。対象が100ファイルを超える場合は通常の全testを実行します。生成CLIは `npm run build:cli` で入力ソースと同期し、出力もステージしてください。
+生成CLIは `npm run build:cli` で入力ソースと同期し、出力もステージしてください。
 
-stashや作業ファイルの上書きは行いません。起動用のhookと接続スクリプトは作業ツリーから読み、実際のlint設定・ソース・テストはindexから展開したものを使用します。インストール済みの `node_modules` は再利用するので、package manifestやlockfileを変えた場合は対象に合う依存を先にインストールしてください。検証中にindexが変わった場合は再実行を要求します。
-
-空の差分では対象なしと表示します。Markdownだけの変更では書式検査まで実行します。この書式検査は変更ファイルに適用し、未変更のファイルは整形しません。GitHub CIも統合候補に同じ `npm run lint` を実行し、型・依存境界とテスト全体を検査します。
+package manifestやlockfileを変えた場合は、検証前に対象に合う依存をインストールしてください。

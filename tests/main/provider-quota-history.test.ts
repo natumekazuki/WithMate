@@ -145,7 +145,7 @@ test("既存 V6 DB へ非破壊で履歴テーブルを追加し、閉じた世�
 // @test-value v2
 // kind = "contract"
 // claim = "全5 Provider の本番入口から隔離 SQLite へ成功観測だけを記録し、Copilot の百分率・欠測/0/false・実測なしイベント除外・失敗時の非再保存と SQL 推移比較を保証する"
-// oracle = { type = "contract", ref = "docs/design/provider-usage-telemetry.md" }
+// oracle = { type = "contract", ref = "src-electron/session/session-observability-service.ts; src-electron/provider-usage/provider-quota-history-store.ts" }
 // fault = "0.5%/1% を 50%/100% へ誤変換する、欠測を 0/false に埋める、admission-only や失敗前回値を保存する、公開 API へ内部欄を漏らす"
 // observable = "隔離 V6 DB の provider_quota_history 行、strict 公開 schema 検証、推移 SQL の実行結果"
 // observation_boundary = "public-boundary"

@@ -145,7 +145,7 @@ test("AuxWindowService は singleton window を再利用する", async () => {
 // @test-value v2
 // kind = "contract"
 // claim = "起動状態を表示したWindowはentryを読み直さずHomeとして引き継がれる"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window-startup" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/aux-window-service.ts" }
 // fault = "Homeへの切替で別Windowを生成するか、表示中のentryを読み直して画面をちらつかせる"
 // observable = "Window identity、Home registry、entry load回数、close後のregistry解除"
 // observation_boundary = "public-boundary"

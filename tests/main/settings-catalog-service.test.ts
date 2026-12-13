@@ -314,7 +314,7 @@ describe("SettingsCatalogService", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "任意のchat layout checkpointが保留・失敗しDB読込応答が遅れても、再読込・Settings保存は現在の表示選択を返す"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
   // fault = "再open時やSettings保存結果がDBの旧layoutへ戻る、またはcheckpoint失敗を診断できない"
   // observable = "serviceのsettings projection、broadcast、DB値、失敗診断"
   // observation_boundary = "public-boundary"
@@ -478,7 +478,7 @@ describe("SettingsCatalogService", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "明示的なApp Settings resetは任意chat layout checkpointの完了を待たず、未dispatchの旧checkpointを適用しない"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
   // fault = "任意保存が未完了の間resetが停止する、またはreset後に旧表示選択が戻る"
   // observable = "reset実行到達、settings projection、storage write呼出数"
   // observation_boundary = "public-boundary"
@@ -591,7 +591,7 @@ describe("SettingsCatalogService", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "旧storage ownerの未dispatch chat layout checkpointは新しいstorage generationへ送られない"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
   // fault = "旧serviceのqueueが遅延後にrequireAppSettingsStorageを再解決し新DBへ旧選択を書き込む"
   // observable = "checkpoint callbackの呼出回数と取得したstorage identity"
   // observation_boundary = "component-behavior"
@@ -668,7 +668,7 @@ describe("SettingsCatalogService", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "credential変更は対象providerのMain実行・Auxiliary実行・Auxiliary admission予約が完了するまで保存しない"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
   // fault = "親と異なるproviderのAuxiliaryまたはstarting予約を見落として使用中credentialを変更する"
   // observable = "実行中エラーとsettings保存回数0"
   // observation_boundary = "component-behavior"
@@ -1134,7 +1134,7 @@ describe("SettingsCatalogService", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "settingsのみの失敗 rollback は並行する Session と Auxiliary の更新を巻き戻さない"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
   // fault = "Session/Auxiliary の書き込みを伴わない settings 失敗で全 snapshot rollback が実行される"
   // observable = "rollback 後の settings、元のerror、Session削除とAuxiliary更新後のcollection"
   // observation_boundary = "component-behavior"
@@ -1247,7 +1247,7 @@ describe("SettingsCatalogService", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "credential変更時は対象Sessionのthreadを条件付き更新し、provider runtime invalidationを実行する"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
   // fault = "全Session snapshot replaceを使う、または空threadのprovider runtime invalidationを省略する"
   // observable = "threadId、messages、telemetry clear、provider invalidation、旧collection replace呼出し"
   // observation_boundary = "component-behavior"
@@ -1385,7 +1385,7 @@ describe("SettingsCatalogService", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "credential変更時は対象Auxiliaryのthreadを条件付き更新し、親Sessionを含むprovider runtime invalidationを実行する"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
   // fault = "Auxiliaryの条件付きthread更新または親Sessionのprovider invalidationを省略する"
   // observable = "Auxiliary threadId、messages、telemetry clear、provider invalidation"
   // observation_boundary = "component-behavior"
@@ -1506,7 +1506,7 @@ describe("SettingsCatalogService", () => {
   // observable = "settings error、threadId、Main本文、Auxiliary draft、削除済みrow、reverse patch対象"
   // observation_boundary = "component-behavior"
   // scope = "credential-thread-cas-rollback-preserves-concurrent-state"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
   // lifecycle = "permanent"
   // impact = "credential更新失敗が同時編集内容を巻き戻す、または削除済みAuxiliaryを復活させる"
   // distinction = "storage単体の条件判定ではなく、serviceのsettings失敗・invalidation失敗・reverse CASの対象選択を検証する"
@@ -1653,7 +1653,7 @@ describe("SettingsCatalogService", () => {
   // observable = "affected provider の拒否、別 provider の許可、cleanup failure、完了後の再許可"
   // observation_boundary = "component-behavior"
   // scope = "provider-cleanup-admission"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
   // lifecycle = "permanent"
   // impact = "旧 provider cleanup が新 Turn の thread を無効化する競合を許可する"
   // distinction = "単なる cleanup 呼出し確認ではなく、同期 admission の保持期間を直接確認する"
@@ -1744,7 +1744,7 @@ describe("SettingsCatalogService", () => {
   // observable = "reset後の設定値、更新回数、rollback拒否原因"
   // observation_boundary = "component-behavior"
   // scope = "settings-rollback-reset-epoch"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
   // lifecycle = "permanent"
   // impact = "database reset後へ旧credentialを再導入する"
   // distinction = "同値の設定を持つstorage交換と同一ownerのresetを分け、値のCASだけでは防げない旧rollbackを確認する"
@@ -1863,7 +1863,7 @@ describe("SettingsCatalogService", () => {
   // observable = "更新とrollbackのsettings、およびAuxiliaryの親Session IDへの通知"
   // observation_boundary = "component-behavior"
   // scope = "settings-rollback-rebroadcast"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
   // lifecycle = "permanent"
   // impact = "rendererが保存されていないcredentialを表示し続ける"
   // distinction = "cleanup失敗を伝播しつつrollback後の正本broadcastを確認する"
@@ -1946,7 +1946,7 @@ describe("SettingsCatalogService", () => {
   // observable = "重複cleanup完了順序、provider admission、解放通知providerと通知時の利用可否"
   // observation_boundary = "component-behavior"
   // scope = "provider-cleanup-admission-overlap"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
   // lifecycle = "permanent"
   // impact = "旧cleanupが後続Turnのthreadを無効化する"
   // distinction = "同一providerのin-flight countをoperation単位で保持する"
@@ -2048,7 +2048,7 @@ describe("SettingsCatalogService", () => {
   // observable = "元エラー、settings、thread、reverse 呼出し"
   // observation_boundary = "component-behavior"
   // scope = "settings-unknown-write"
-  // oracle = { type = "contract", ref = "docs/design/electron-session-store.md#settingscatalogservice" }
+  // oracle = { type = "contract", ref = "src-electron/settings/settings-catalog-service.ts" }
   // lifecycle = "permanent"
   // impact = "結果不明の thread を誤って再利用・上書きする"
   // distinction = "成功戻り CAS の rollback ではなく結果不明 write を確認する"

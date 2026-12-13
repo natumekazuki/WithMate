@@ -368,7 +368,7 @@ test("Claude Auxiliaryは非対応approvalを保存せず既定on-requestで作�
 // @test-value v2
 // kind = "invariant"
 // claim = "新規Auxiliaryは同じ親の保存済みCharacterをIDで避け、枯渇時だけMain以外で重複できる"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#character-identity" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
 // fault = "表示名・他の親の使用状況を除外に使う、非表示会話を無視する、または枯渇時に作成を拒否する"
 // observable = "作成結果のCharacter ID列、再取得した既存会話・snapshot・draft・threadの一致"
 // observation_boundary = "public-boundary"
@@ -468,7 +468,7 @@ test("Auxiliary Characterは同じ親の保存済み使用状況を優先し枯�
 // @test-value v2
 // kind = "invariant"
 // claim = "同じ候補から並行準備したAuxiliaryはcommit時に再選択し、未使用候補を使い切るまで重複せず保存する"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#character-identity" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
 // fault = "古い使用状況のまま並行要求を保存する、再選択したIDとsnapshotを混同する、または同一要求の再送を増殖させる"
 // observable = "並行作成のID・Character ID・snapshot ID、保存行数、再送結果の同一ID"
 // observation_boundary = "public-boundary"
@@ -563,7 +563,7 @@ test("Auxiliary並行作成は未使用Characterを確定し枯渇後も作成�
 // @test-value v2
 // kind = "invariant"
 // claim = "未使用Characterへのsnapshot再準備は広域排他を塞がず、取消・snapshot失敗・親やstorageやCharacterの変更時は保存しない"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#character-identity" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
 // fault = "再準備をcoordinator内で待つ、再試行が最終検証を省略する、または保存前失敗をunknownや成功にする"
 // observable = "再準備中のprovider操作完了、作成拒否、状態通知、既存行の一致と保存件数"
 // observation_boundary = "public-boundary"
@@ -703,7 +703,7 @@ test("Auxiliary Character再準備は排他を解放し取消と保存前の再�
 // @test-value v2
 // kind = "invariant"
 // claim = "Main除外後にactive候補がない場合と不一致snapshotの場合はAuxiliary作成を失敗させる"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#character-identity" }
+// oracle = { type = "contract", ref = "src-electron/auxiliary/auxiliary-session-service.ts" }
 // fault = "Mainやarchived Characterへ置換して成功にする、または別Characterのsnapshotを保存する"
 // observable = "作成拒否のエラーと保存行数0"
 // observation_boundary = "public-boundary"

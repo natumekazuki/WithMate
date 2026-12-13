@@ -95,7 +95,7 @@ describe("home-settings-draft", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "provider draftの有効化とfile設定を変更しても既存keyを保持する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#current-scope" }
+  // oracle = { type = "contract", ref = "src/settings/settings-draft.ts" }
   // fault = "file設定更新時に他のprovider設定を初期化する"
   // observable = "更新後のenabled、apiKey、rootとrelative path"
   // observation_boundary = "component-behavior"
@@ -162,7 +162,7 @@ describe("home-settings-draft", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "providerのdraft更新はapp設定の変更を累積して保持する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#settings-runtime" }
+  // oracle = { type = "contract", ref = "src/settings/settings-draft-handlers.ts" }
   // fault = "更新wrapperが以前のdraftへ戻して他の変更を失う"
   // observable = "更新後のappとprovider設定の値"
   // observation_boundary = "component-behavior"
@@ -245,7 +245,7 @@ describe("home-settings-draft", () => {
   // @test-value v2
   // kind = "invariant"
   // claim = "Home Settings の foreground prompt context 2項目の handler は、他の1つのPrompt Context値を保持したまま対象draftだけを更新する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#current-scope" }
+  // oracle = { type = "contract", ref = "src/settings/settings-draft.ts" }
   // fault = "2つの checkbox handler が同じ state を更新するか、対象以外のPrompt Context値をdraftで巻き戻す"
   // observable = "buildSettingsDraftHandlers 経由で checkbox handler を適用した AppSettings"
   // observation_boundary = "component-behavior"
@@ -300,7 +300,7 @@ describe("home-settings-draft", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "Settingsのaction dock、turn通知、response preview、承認通知の4handlerを順に操作しても先行変更と対象外draftを保持する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#runtime-policy" }
+  // oracle = { type = "contract", ref = "src/settings/settings-draft-handlers.ts" }
   // fault = "画面handlerが別設定のupdaterを呼ぶか、後続操作で先行変更や対象外fieldを巻き戻す"
   // observable = "buildSettingsDraftHandlers経由の4操作後のAppSettings draft全体"
   // observation_boundary = "component-behavior"
@@ -333,7 +333,7 @@ describe("home-settings-draft", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "OpenCodeのenableとfile設定編集handlerは同じdraftへ累積し他providerの設定を保持する"
-  // oracle = { type = "contract", ref = "docs/design/settings-ui.md#current-scope" }
+  // oracle = { type = "contract", ref = "src/settings/settings-draft.ts" }
   // fault = "file設定を別providerへ保存するかenableや既存設定を巻き戻す"
   // observable = "Settings画面向けhandler適用後のcodingProviderSettings"
   // observation_boundary = "component-behavior"

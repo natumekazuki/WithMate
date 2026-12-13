@@ -3549,7 +3549,7 @@ test("ChatWindow はAuxiliaryを幅0で完全に閉じsplitterの再展開導線
 // @test-value v2
 // kind = "contract"
 // claim = "Auxiliaryの読込エラー中もsummary switcherが使え、取得済み本文は同じ会話の再取得中・失敗後も保持される"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md#scope; docs/design/ui-design-guidelines.md#読込・空・失敗" }
+// oracle = { type = "contract", ref = "src/chat/chat-window.tsx; docs/design/ui-design-guidelines.md#読込・空・失敗" }
 // fault = "Auxiliaryの読込エラーでswitcherを失うか、取得済み本文を待機表示・エラーと差し替えて閲覧位置を失う"
 // observable = "switcherと別Auxiliary選択、対象ボタン、各状態のerror region、取得済み本文DOMの同一性"
 // observation_boundary = "component-behavior"
@@ -5679,7 +5679,7 @@ test("SessionChatScreen は中央160px境界で非表示と復帰を切り替え
 // @test-value v2
 // kind = "contract"
 // claim = "管理サブエージェント閲覧中は target の向きに関係なく閲覧していない側のペイン本文だけを暗くし、幅不足の単列表示でも閲覧中の子と Back to Caller を可視・操作可能に保ち、閉じると元の送信先の列へ戻る"
-// oracle = { type = "contract", ref = "docs/design/auxiliary-session.md: UI flow" }
+// oracle = { type = "contract", ref = "src/chat/chat-window.tsx; src/chat/conversation/session-message-column.tsx" }
 // fault = "管理サブエージェント閲覧時に反対側の非アクティブ列が暗くならない、閲覧側が誤って暗くなる、または幅不足の単列表示で閲覧中の管理子と Back to Caller が inert/aria-hidden・非表示になって戻れなくなる"
 // observable = "Main/Auxiliary 各本文領域直下の .concurrent-chat-target-overlay 有無、.session-central-surface の concurrent-target-* クラス、単列表示時の各列 inert/aria-hidden、および Back to Caller 操作後の復帰列"
 // observation_boundary = "component-behavior"

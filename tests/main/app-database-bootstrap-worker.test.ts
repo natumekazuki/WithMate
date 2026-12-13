@@ -11,7 +11,7 @@ import { markMainThreadAsNonStorageOwner } from "../../src-electron/storage/sqli
 // @test-value v2
 // kind = "contract"
 // claim = "起動用のDB解決と診断はMainの同期SQLではなく同一Workerの公開commandを通る"
-// oracle = { type = "contract", ref = "docs/design/database-schema.md#storage-overview" }
+// oracle = { type = "contract", ref = "src-electron/storage/app-database-v6-bootstrap.ts" }
 // fault = "Worker commandがDB解決・fresh作成・診断を実行せず、Main側の同期SQLへ処理が戻る"
 // observable = "同期SQLiteを禁止した呼出し元からWorker APIで取得するdbPath・progress・runtimeCompatible"
 // observation_boundary = "public-boundary"

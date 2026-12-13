@@ -21,7 +21,7 @@ const providerCatalog: ModelCatalogProvider = {
 // @test-value v2
 // kind = "contract"
 // claim = "providerと現在の選択値からruntime optionsを構築し、Depth候補へ省略用Defaultを含める"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#sandbox-modes; docs/design/model-catalog.md" }
+// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#sandbox-modes; src-shared/settings/provider-runtime-options.ts" }
 // fault = "provider非対応の設定が現れるか、既存sessionのmodelまたはreasoning表示が失われる"
 // observable = "sandbox、model、reasoning optionsとfallback label"
 // observation_boundary = "public-boundary"

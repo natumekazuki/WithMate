@@ -591,7 +591,7 @@ it("deletes a whole idle Crew and resumes only its fixed owned Files cleanup", a
 // @test-value v2
 // kind = "invariant"
 // claim = "DB未適用のCrew削除拒否後は、子追加を含む現在のCrew全体と所有Filesを次の明示削除で削除でき、別CrewのデータとFilesを保持する"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#crewの作成削除" }
+// oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts#SessionPersistenceService" }
 // fault = "拒否時のtargetsやFilesを再利用して再削除を拒否し続けるか、新しい子のFilesを残すか、別Crewを削除する"
 // observable = "拒否後と回復後の保存Main一覧、Files本文、再削除完了後の操作targetsとresourcesとfolder不存在"
 // observation_boundary = "component-behavior"

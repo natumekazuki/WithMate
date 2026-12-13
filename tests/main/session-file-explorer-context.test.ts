@@ -29,7 +29,7 @@ function mainSummary() {
 // @test-value v2
 // kind = "contract"
 // claim = "FilesのMainとAuxiliary認可は現在の親incarnation・保存済みCrew起点・共通の許可rootを返し、親削除と読取失敗を成功へ変更しない"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#Files認可metadata" }
+// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-context.ts: readSessionFileExplorerContext" }
 // fault = "Auxiliaryの古い個別root集合や削除済み親を再利用する"
 // observable = "再読込したFiles contextの親ID・incarnation・workspace・許可root、nullと例外"
 // observation_boundary = "public-boundary"
@@ -108,7 +108,7 @@ test("Files contextはMainとAuxiliaryで現在の親の許可を使用する", 
 // @test-value v2
 // kind = "invariant"
 // claim = "Files contextのAuxiliaryまたは親metadataを待つ間のstorage generation交換は旧rootを返さず失敗する"
-// oracle = { type = "contract", ref = "docs/design/electron-session-store.md#Files認可metadata" }
+// oracle = { type = "contract", ref = "src-electron/files/session-file-explorer-context.ts: readSessionFileExplorerContext" }
 // fault = "metadataのawait後にcurrent ownerを確認せず旧generationの認可を使用する"
 // observable = "各読取待機後のgeneration拒否Error"
 // observation_boundary = "public-boundary"

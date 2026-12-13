@@ -37,7 +37,7 @@ describe("provider-settings-state", () => {
   // @test-value v2
   // kind = "contract"
   // claim = "アプリ設定境界はmodel無効化の未設定だけを空へ補い、未知IDを保持して明示不正値を拒否する"
-  // oracle = { type = "contract", ref = "docs/design/model-catalog.md" }
+  // oracle = { type = "contract", ref = "src-shared/settings/provider-settings-state.ts" }
   // fault = "アプリ設定の正規化でmodel無効化を脱落させるか不正値を空へ置換する"
   // observable = "defaultとnormalizeAppSettingsのmodelAvailabilityおよび例外"
   // observation_boundary = "public-boundary"

@@ -36,7 +36,7 @@ const providerCatalog: ModelCatalogProvider = {
 // @test-value v2
 // kind = "contract"
 // claim = "モデル選択肢は表示用value/labelと選択確定用の元Model定義を対応付ける"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md#model-ui" }
+// oracle = { type = "contract", ref = "src/settings/model-select-options.ts" }
 // fault = "選択肢の表示と確定用Model定義が別候補になるか定義を失う"
 // observable = "モデル選択肢のvalue/label/model"
 // observation_boundary = "public-boundary"
@@ -56,7 +56,7 @@ test("buildModelSelectOptions は model catalog item を select option に変換
 // @test-value v2
 // kind = "contract"
 // claim = "候補外の保存Modelは表示を保持し、候補定義がないことを明示する"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md#選択と実行" }
+// oracle = { type = "contract", ref = "src/settings/model-select-options.ts" }
 // fault = "候補外の保存値を消すか別のModel定義を割り当てる"
 // observable = "保存Modelの選択肢とnull定義、取得済み候補の定義"
 // observation_boundary = "public-boundary"

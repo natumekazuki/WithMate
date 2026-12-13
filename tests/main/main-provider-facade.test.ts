@@ -198,7 +198,7 @@ test("MainProviderFacade の reset は adapter の reject を伝播する", asyn
 // @test-value v2
 // kind = "contract"
 // claim = "MainProviderFacadeは未知providerをunsupportedと報告し、登録Claudeは実行とruntime binding capabilityを公開する"
-// oracle = { type = "contract", ref = "docs/design/provider-adapter.md#current-runtime; src-electron/providers/provider-agent-runtime-binding.ts#getProviderAgentRuntimeBindingCapability" }
+// oracle = { type = "contract", ref = "src-electron/providers/provider-agent-runtime-binding.ts; src-electron/providers/provider-agent-runtime-binding.ts#getProviderAgentRuntimeBindingCapability" }
 // fault = "未知providerをCodexとして誤報告するか、登録Claudeのruntime binding capabilityをunsupportedにする"
 // observable = "getProviderRuntimeCapabilitiesのproviderSupported、agentRuntimeBindingSupported、transport"
 // observation_boundary = "public-boundary"

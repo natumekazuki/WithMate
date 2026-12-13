@@ -11,7 +11,7 @@ import {
 // @test-value v2
 // kind = "contract"
 // claim = "OpenCode配信元OFFは新規modelにも優先適用され、再ON後も個別OFFを保持し、未設定modelは利用できる"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md" }
+// oracle = { type = "contract", ref = "src-shared/settings/model-availability.ts" }
 // fault = "一覧にないmodelを無効にするか配信元OFFを既知modelだけに適用し、再ONで個別OFFを失う"
 // observable = "配信元ID、無効理由、assertModelEnabledの成功または例外"
 // observation_boundary = "public-boundary"
@@ -68,7 +68,7 @@ it("配信元OFFを優先し個別OFFと未設定modelの有効状態を保持�
 // @test-value v2
 // kind = "contract"
 // claim = "無効化設定は未設定時だけ空となり、不正な明示入力を拒否して未知のproviderとIDを保持する"
-// oracle = { type = "contract", ref = "docs/design/model-catalog.md" }
+// oracle = { type = "contract", ref = "src-shared/settings/model-availability.ts" }
 // fault = "不正入力を空設定へ救済し無効化が解除されるか、未知IDを削除する"
 // observable = "normalizeModelAvailabilityの返値と例外"
 // observation_boundary = "public-boundary"
