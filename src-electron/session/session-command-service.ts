@@ -125,7 +125,7 @@ export class SessionCommandService {
     this.paused = true;
   }
 
-  /** 保守が受付を止めた後、確定待ちの受付と発火を解決する。実コマンドの終了は待たない。 */
+  /** 保守が受付を止めた後、受付・発火と未起動の取得を確定する。実コマンドの終了は待たない。 */
   async settleAdmissions(): Promise<void> {
     await Promise.allSettled([...this.pending, this.claiming]);
   }
@@ -247,7 +247,7 @@ export class SessionCommandService {
     this.active.get(executionId)?.controller.abort();
   }
 
-  /** 取り出しは直列化するが、プロセスの終了と保存は実行元をまたいで待たない。 */
+  /** 取得から起動可否の確定までは直列化し、プロセスの終了・結果保存は別の実行元を待たせない。 */
   private async drain(): Promise<void> {
     while (!this.closing && !this.paused) {
       this.dirty = false;
@@ -265,17 +265,20 @@ export class SessionCommandService {
       }
       const { executionId } = command;
       const controller = new AbortController();
-      const done = this.runClaimed(command, controller.signal)
+      if (this.closing || this.paused) controller.abort();
+      const launch = Promise.withResolvers<void>();
+      const done = this.runClaimed(command, controller.signal, launch.resolve)
         .catch((error: unknown) => {
           this.unconfirmed.add(executionId);
           this.deps.report(error);
         })
         .finally(() => {
           this.active.delete(executionId);
+          launch.resolve();
           this.wake();
         });
       this.active.set(executionId, { controller, done });
-      if (this.closing || this.paused) await done;
+      await launch.promise;
     }
   }
 
@@ -283,6 +286,7 @@ export class SessionCommandService {
   private async runClaimed(
     command: SessionCommandResult,
     signal: AbortSignal,
+    onLaunch: () => void,
   ): Promise<void> {
     const { executionId } = command;
     // claim の応答前に確定した stop も、古い running を使って起動しない。
@@ -293,6 +297,7 @@ export class SessionCommandService {
       return;
     }
     this.deps.changed?.();
+    onLaunch();
     const outcome = await runSessionCommand(command, signal, async (pid) => {
       await this.deps.store.recordProcessGroup(executionId, pid);
       signal.throwIfAborted();

@@ -106,6 +106,10 @@ async function setup(t: TestContext) {
   let clock = new Date("2030-01-01T00:00:01Z");
   let loseFire = false;
   let claimGate: Promise<void> | undefined;
+  const launchGates = new Map<
+    "stopRequested" | "releaseUnstarted",
+    { executionId: string; hold: () => Promise<void> }
+  >();
   let deliveryGate: { executionId: string; wait: Promise<void> } | undefined;
   let recipientFailure: Error | undefined;
   let lostDelivery:
@@ -192,6 +196,19 @@ async function setup(t: TestContext) {
               const value = await store.claim(...args);
               if (value && claimGate) await claimGate;
               return value;
+            };
+          if (method === "stopRequested")
+            return async (executionId: string) => {
+              const value = await store.stopRequested(executionId);
+              const gate = launchGates.get(method);
+              if (gate?.executionId === executionId) await gate.hold();
+              return value;
+            };
+          if (method === "releaseUnstarted")
+            return async (executionId: string) => {
+              const gate = launchGates.get(method);
+              if (gate?.executionId === executionId) await gate.hold();
+              return store.releaseUnstarted(executionId);
             };
           if (method === "deliverNotification")
             return async (
@@ -421,6 +438,23 @@ async function setup(t: TestContext) {
     /** Main が取得応答を受ける前に保守を割り込ませる。 */
     delayClaim: (gate: Promise<void>) => {
       claimGate = gate;
+    },
+    /** 起動可否の読み取り応答、または未起動の取得を戻す書き込みを遅らせる。 */
+    holdLaunchStep: (
+      method: "stopRequested" | "releaseUnstarted",
+      executionId: string,
+    ) => {
+      const entered = Promise.withResolvers<void>();
+      const ready = Promise.withResolvers<void>();
+      launchGates.set(method, {
+        executionId,
+        /** 実ストアの処理を続ける時点をテストから決める。 */
+        hold: () => {
+          entered.resolve();
+          return ready.promise;
+        },
+      });
+      return { entered: entered.promise, release: ready.resolve };
     },
     /** 実行結果を確定してから通常 Turn の受付だけを遅らせる。 */
     delayDelivery: (executionId: string, wait: Promise<void>) => {
@@ -1233,18 +1267,75 @@ test(
   },
 );
 
-/** 未起動の取得応答に保守が重なっても待機順を保ち、通知の受付障害は実行枠に伝播しない。 */
+/** 終了処理を取りやめても、取得済みだったコマンドの完了まで別の実行元を止めない。 */
+test(
+  "resuming during the final launch check lets another owner finish",
+  { timeout: 20000 },
+  async (t) => {
+    const task = await setup(t);
+    const main = await task.begin(task.target);
+    const auxiliary = await task.begin(task.auxTarget);
+    const first = randomUUID();
+    const second = randomUUID();
+    const script = join(task.directory, "hold-until-stopped.cjs");
+    await writeFile(
+      script,
+      'console.log("holding"); setInterval(() => {}, 1000);',
+    );
+    const claim = Promise.withResolvers<void>();
+    const check = task.holdLaunchStep("stopRequested", first);
+    task.delayClaim(claim.promise);
+    try {
+      await task.start();
+      await main.cli("command_run", {
+        requestId: first,
+        command: `${windows ? "" : "exec "}"${process.execPath}" "${script}"`,
+        cwd: task.directory,
+      });
+      await until(
+        async () => (await main.get(first)).state === "running" || undefined,
+      );
+      task.pause();
+      claim.resolve();
+      await check.entered;
+      task.resume();
+      check.release();
+      await auxiliary.cli("command_run", {
+        requestId: second,
+        command: shellResult(27),
+        cwd: task.directory,
+      });
+      await until(async () => {
+        const firstResult = await main.get(first);
+        return (await readFile(firstResult.stdoutPath, "utf8")).includes(
+          "holding",
+        )
+          ? true
+          : undefined;
+      });
+      await until(
+        async () => (await auxiliary.get(second)).exitCode === 27 || undefined,
+      );
+      assert.equal((await main.get(first)).finishedAt, null);
+    } finally {
+      claim.resolve();
+      check.release();
+    }
+  },
+);
+
+/** 起動前の確認に保守が重なっても待機への戻しを待ち、通常 Turn の通知は実行枠を占有しない。 */
 test(
   "pause retains the unstarted claim and notification recovery does not occupy the command slot",
   { timeout: 30000 },
   async (t) => {
     const task = await setup(t);
     const main = await task.begin(task.target);
-    const claim = Promise.withResolvers<void>();
     const delivery = Promise.withResolvers<void>();
     const first = randomUUID();
     const second = randomUUID();
-    task.delayClaim(claim.promise);
+    const check = task.holdLaunchStep("stopRequested", first);
+    const restore = task.holdLaunchStep("releaseUnstarted", first);
     task.delayDelivery(first, delivery.promise);
     try {
       await task.start();
@@ -1260,12 +1351,18 @@ test(
         command: `echo executed >> second-count.txt${windows ? "&" : ";"} ${shellResult(27)}`,
         cwd: task.directory,
       });
-      await until(
-        async () => (await main.get(first)).state === "running" || undefined,
-      );
+      await check.entered;
       task.pause();
-      claim.resolve();
-      await task.settleAdmissions();
+      let settled = false;
+      const admissions = task.settleAdmissions().then(() => {
+        settled = true;
+      });
+      check.release();
+      await restore.entered;
+      assert.equal((await main.get(first)).state, "running");
+      assert.equal(settled, false);
+      restore.release();
+      await admissions;
       assert.equal((await main.get(first)).state, "waiting");
       const pending = await task.store().command.list();
       assert.deepEqual(
@@ -1325,7 +1422,8 @@ test(
         );
       }
     } finally {
-      claim.resolve();
+      check.release();
+      restore.release();
       delivery.resolve();
     }
   },
