@@ -276,14 +276,14 @@ export function observeShellStatus(child: ChildProcessWithoutNullStreams) {
       startFailed = true;
       notifyShellExit();
     }
-    if (
-      message.kind === "shell_exit" &&
-      "code" in message &&
-      typeof message.code === "number" &&
-      Number.isInteger(message.code)
-    ) {
-      exitCode = message.code;
-      notifyShellExit();
+    if (message.kind === "shell_exit" && "code" in message) {
+      if (typeof message.code === "number" && Number.isInteger(message.code)) {
+        exitCode = message.code;
+        notifyShellExit();
+      } else if (message.code === null) {
+        // シグナル終了などで終了コードが null の場合も実シェル終了として定期確認だけ止め、exitCode は null のまま維持する。
+        notifyShellExit();
+      }
     }
   });
   return {

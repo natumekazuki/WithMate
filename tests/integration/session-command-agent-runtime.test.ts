@@ -2905,14 +2905,15 @@ test(
     );
     assert.equal((await main.get(secondId)).state, "waiting");
 
-    // 別実行元（Auxiliary）は実行元別 FIFO により並列実行され、独立した定期確認タイマーを持つ。
+    // 別実行元（Auxiliary）は別の開始時点（+3m）から実行元別 FIFO により並列実行され、独立した定期確認タイマーを持つ。
+    await clock.advance(3 * 60_000);
     sessionCommandSuccessSchemas.command_run.parse(
       await aux.cli("command_run", {
         requestId: auxId,
         command: auxCommand,
         cwd: task.directory,
         resume: "failure",
-        checkInMinutes: 12,
+        checkInMinutes: 10,
       }),
     );
     await until(async () => {
@@ -2925,10 +2926,11 @@ test(
     });
     await until(async () => clock.pendingCount() === 2 || undefined);
 
-    await clock.advance(11 * 60_000 + 59_000);
+    // t=12m59s（Main 12m59s, Aux 9m59s）ではまだ通知なし。
+    await clock.advance(9 * 60_000 + 59_000);
     assert.equal(task.notified.length, 0);
 
-    // +12m: 並列実行中の Auxiliary にだけ check-in #1 が届く。
+    // t=13m（Aux 実開始から +10m）: 並列実行中の Auxiliary にだけ check-in #1 が届く。
     await clock.advance(1_000);
     await until(async () => task.notified.length === 1 || undefined);
     const auxCheckIn = task.notified[0]!;
@@ -2938,13 +2940,13 @@ test(
     assert.deepEqual(auxCheckIn.captured.origin?.commandCheckIn, {
       executionId: auxId,
       sequence: 1,
-      checkInMinutes: 12,
-      elapsedMinutes: 12,
+      checkInMinutes: 10,
+      elapsedMinutes: 10,
       source: { target: task.auxTarget, turnId: aux.turnId },
     });
 
-    // +14m59s 時点では Main にまだ届かず、+15m で Main に check-in #1 が届く。
-    await clock.advance(2 * 60_000 + 59_000);
+    // t=14m59s 時点では Main にまだ届かず、t=15m で Main に check-in #1 が届く。
+    await clock.advance(1 * 60_000 + 59_000);
     assert.equal(task.notified.length, 1);
     await clock.advance(1_000);
     await until(async () => task.notified.length === 2 || undefined);
@@ -2975,7 +2977,7 @@ test(
       /SECRET_STDOUT_TOKEN|SECRET_STDERR_TOKEN|TOP_SECRET_ARG|hold-check-in\.cjs|result\.json/,
     );
 
-    // 案内された statusOnly: true の command_get（MCP・CLI）はコマンド本文・cwd・ファイルパスを露出しない。
+    // 案内された statusOnly: true の command_get（MCP・CLI）は ID・状態・時刻・終了コードだけを返し、本文・cwd・パス・不要メタ情報を露出しない。
     // 一方、statusOnly 省略・false の既存詳細照会と所有者認可は維持される。
     const mcpStatusEnvelope = await main.mcp("command_get", {
       executionId: firstId,
@@ -2985,14 +2987,19 @@ test(
     const mcpStatus = sessionCommandStatusSchema.parse(
       mcpStatusEnvelope.result,
     );
+    assert.deepEqual(Object.keys(mcpStatus).sort(), [
+      "acceptedAt",
+      "executionId",
+      "exitCode",
+      "finishedAt",
+      "startedAt",
+      "state",
+    ]);
     assert.equal(mcpStatus.executionId, firstId);
     assert.equal(mcpStatus.state, "running");
-    assert.equal(mcpStatus.checkInMinutes, 15);
-    assert.equal("command" in mcpStatus, false);
-    assert.equal("cwd" in mcpStatus, false);
-    assert.equal("resultPath" in mcpStatus, false);
-    assert.equal("stdoutPath" in mcpStatus, false);
-    assert.equal("stderrPath" in mcpStatus, false);
+    assert.equal(mcpStatus.exitCode, null);
+    assert.ok(mcpStatus.startedAt);
+    assert.equal(mcpStatus.finishedAt, null);
     const mcpStatusJson = JSON.stringify(mcpStatusEnvelope);
     assert.doesNotMatch(
       mcpStatusJson,
@@ -3008,12 +3015,18 @@ test(
     const cliStatus = sessionCommandStatusSchema.parse(
       cliStatusEnvelope.result,
     );
+    assert.deepEqual(Object.keys(cliStatus).sort(), [
+      "acceptedAt",
+      "executionId",
+      "exitCode",
+      "finishedAt",
+      "startedAt",
+      "state",
+    ]);
     assert.equal(cliStatus.executionId, secondId);
     assert.equal(cliStatus.state, "waiting");
-    assert.equal(cliStatus.checkInMinutes, 10);
-    assert.equal("command" in cliStatus, false);
-    assert.equal("cwd" in cliStatus, false);
-    assert.equal("stdoutPath" in cliStatus, false);
+    assert.equal(cliStatus.startedAt, null);
+    assert.equal(cliStatus.finishedAt, null);
     const cliStatusJson = JSON.stringify(cliStatusEnvelope);
     assert.doesNotMatch(
       cliStatusJson,
@@ -3102,15 +3115,19 @@ test(
     assert.match(promptText, /Sender: WithMate Command/);
     assert.match(promptText, /# Command Check-In Input/);
 
-    // Auxiliary を終了すると resume: "failure" のため完了通知は出ず、未配送の check-in だけが取り消される。
-    await writeFile(gateAux, "");
+    // Auxiliary を停止すると未配送の Aux check-in だけが取り消され、別実行元（Main）の実行・待機 FIFO・定期確認には一切干渉しない。
+    await aux.mcp("command_stop", { executionId: auxId });
     await until(
-      async () => (await aux.get(auxId)).state === "completed" || undefined,
+      async () => (await aux.get(auxId)).state === "stopped" || undefined,
     );
-    const auxReceiptAfterFinish = await task
+    const auxReceiptAfterStop = await task
       .store()
       .queue.getReceiptById(task.auxTarget, auxCheckIn.id);
-    assert.equal(auxReceiptAfterFinish?.state, "canceled");
+    assert.equal(auxReceiptAfterStop?.state, "canceled");
+    assert.equal((await main.get(firstId)).state, "running");
+    assert.equal((await main.get(secondId)).state, "waiting");
+    assert.equal(task.commandService().isCheckInPending(firstId), true);
+    assert.equal(task.commandService().isCheckInPending(auxId), false);
 
     // Main #1 が処理済みになった後、+30m で #2 が届く。
     const claimed1 = await task.store().queue.claimNext(task.target);
@@ -4103,104 +4120,124 @@ test(
   },
 );
 
-/** 実シェルの shell_exit IPC を受けた時点で、監督プロセス自身の exit より前でも定期確認だけが止まることを検証する。 */
+/** 実シェルの shell_exit IPC（整数 code・シグナル終了の null 双方）を受けた時点で、監督 exit より前に定期確認だけが止まることを検証する。 */
 test(
   "shell_exit IPC stops check-in notifications before the command supervisor exits",
   { timeout: 30000 },
   async (t) => {
-    const clock = createVirtualClock();
-    const supervisorGate = Promise.withResolvers<void>();
-    let releaseSupervisorFile = "";
-    let observedSupervisorChild: ChildProcessWithoutNullStreams | undefined;
-    let shellExitReceived = false;
+    for (const reportedCode of [0, null] as const) {
+      const clock = createVirtualClock();
+      const supervisorGate = Promise.withResolvers<void>();
+      let releaseSupervisorFile = "";
+      let observedSupervisorChild: ChildProcessWithoutNullStreams | undefined;
+      let shellExitReceived = false;
 
-    const task = await setup(t, {
-      commandClock: clock,
-      /** 実 Node IPC 監督プロセスを起動し、shell_exit 送信後も監督自身が生存する窓を再現する。 */
-      spawnOwnedCommand: () => {
-        const script = [
-          'const fs = require("node:fs");',
-          "const gate = process.argv[1];",
-          'process.send({ kind: "provider_spawned" });',
-          'setTimeout(() => { process.send({ kind: "shell_exit", code: 0 }); }, 40);',
-          "const timer = setInterval(() => { if (fs.existsSync(gate)) { clearInterval(timer); process.exit(0); } }, 20);",
-        ].join(" ");
-        const child = spawn(
-          process.execPath,
-          ["-e", script, releaseSupervisorFile],
-          {
-            stdio: ["pipe", "pipe", "pipe", "ipc"],
-            windowsHide: true,
-          },
-        ) as ChildProcessWithoutNullStreams;
-        observedSupervisorChild = child;
-        const status = observeShellStatus(child);
-        status.onShellExit(() => {
-          shellExitReceived = true;
-          supervisorGate.resolve();
+      const task = await setup(t, {
+        commandClock: clock,
+        /** 実 Node IPC 監督プロセスを起動し、shell_exit 送信後も監督自身が生存する窓を再現する。 */
+        spawnOwnedCommand: () => {
+          const script = [
+            'const fs = require("node:fs");',
+            "const gate = process.argv[1];",
+            `const code = ${JSON.stringify(reportedCode)};`,
+            'process.send({ kind: "provider_spawned" });',
+            'setTimeout(() => { process.send({ kind: "shell_exit", code }); }, 40);',
+            "const timer = setInterval(() => { if (fs.existsSync(gate)) { clearInterval(timer); process.exit(0); } }, 20);",
+          ].join(" ");
+          const child = spawn(
+            process.execPath,
+            ["-e", script, releaseSupervisorFile],
+            {
+              stdio: ["pipe", "pipe", "pipe", "ipc"],
+              windowsHide: true,
+            },
+          ) as ChildProcessWithoutNullStreams;
+          observedSupervisorChild = child;
+          const status = observeShellStatus(child);
+          status.onShellExit(() => {
+            shellExitReceived = true;
+            supervisorGate.resolve();
+          });
+          return {
+            child,
+            ready: new Promise<void>((resolve, reject) => {
+              child.on("message", (msg: unknown) => {
+                if (
+                  msg &&
+                  typeof msg === "object" &&
+                  "kind" in msg &&
+                  msg.kind === "provider_spawned"
+                )
+                  resolve();
+              });
+              child.once("error", reject);
+            }),
+            /** テスト用監督を停止する。 */
+            terminate: () => {
+              child.kill();
+            },
+            /** テスト用監督の所有ハンドル解放は不要。 */
+            release: () => undefined,
+            /** 監督子プロセスがまだ終了していなければ真。 */
+            hasProcesses: () =>
+              child.exitCode === null && child.signalCode === null,
+            actualExit: status.actualExit,
+            failedToStart: status.failedToStart,
+            onShellExit: status.onShellExit,
+          };
+        },
+      });
+      releaseSupervisorFile = join(
+        task.directory,
+        `release-supervisor-${String(reportedCode)}`,
+      );
+      const main = await task.begin(task.target);
+      await task.start();
+
+      const executionId = randomUUID();
+      await main.mcp("command_run", {
+        requestId: executionId,
+        command: "echo ignored-by-supervisor-fixture",
+        cwd: task.directory,
+        resume: "both",
+        checkInMinutes: 5,
+      });
+      // shell_exit IPC が届き、かつ監督プロセス自身はまだ exit していない状態を確認する。
+      await supervisorGate.promise;
+      assert.equal(shellExitReceived, true);
+      assert.equal(observedSupervisorChild?.exitCode, null);
+      assert.equal((await main.get(executionId)).state, "running");
+
+      // 監督 exit より前に定期確認間隔（5 分・さらに +5 分）が来ても通知しない。
+      assert.equal(clock.pendingCount(), 0);
+      await clock.advance(10 * 60_000);
+      await delay(50);
+      assert.equal(task.notified.length, 0);
+      assert.equal(task.commandService().isCheckInPending(executionId), false);
+
+      // 監督プロセスを終了させると、整数 code は completed + 完了通知、null は既存契約どおり interrupted + exitCode null へ進む。
+      await writeFile(releaseSupervisorFile, "");
+      if (reportedCode === 0) {
+        await until(
+          async () =>
+            (await main.get(executionId)).state === "completed" || undefined,
+        );
+        await until(async () => task.notified.length === 1 || undefined);
+        assert.equal(task.notified[0]?.captured.origin?.kind, "command");
+        assert.equal(task.notified[0]?.captured.origin?.command?.exitCode, 0);
+      } else {
+        const final = await until(async () => {
+          const current = await main.get(executionId);
+          return current.finishedAt ? current : undefined;
         });
-        return {
-          child,
-          ready: new Promise<void>((resolve, reject) => {
-            child.on("message", (msg: unknown) => {
-              if (
-                msg &&
-                typeof msg === "object" &&
-                "kind" in msg &&
-                msg.kind === "provider_spawned"
-              )
-                resolve();
-            });
-            child.once("error", reject);
-          }),
-          /** テスト用監督を停止する。 */
-          terminate: () => {
-            child.kill();
-          },
-          /** テスト用監督の所有ハンドル解放は不要。 */
-          release: () => undefined,
-          /** 監督子プロセスがまだ終了していなければ真。 */
-          hasProcesses: () =>
-            child.exitCode === null && child.signalCode === null,
-          actualExit: status.actualExit,
-          failedToStart: status.failedToStart,
-          onShellExit: status.onShellExit,
-        };
-      },
-    });
-    releaseSupervisorFile = join(task.directory, "release-supervisor");
-    const main = await task.begin(task.target);
-    await task.start();
-
-    const executionId = randomUUID();
-    await main.mcp("command_run", {
-      requestId: executionId,
-      command: "echo ignored-by-supervisor-fixture",
-      cwd: task.directory,
-      resume: "both",
-      checkInMinutes: 5,
-    });
-    // shell_exit IPC が届き、かつ監督プロセス自身はまだ exit していない状態を確認する。
-    await supervisorGate.promise;
-    assert.equal(shellExitReceived, true);
-    assert.equal(observedSupervisorChild?.exitCode, null);
-    assert.equal((await main.get(executionId)).state, "running");
-
-    // 監督 exit より前に定期確認間隔（5 分・さらに +5 分）が来ても通知しない。
-    assert.equal(clock.pendingCount(), 0);
-    await clock.advance(10 * 60_000);
-    await delay(50);
-    assert.equal(task.notified.length, 0);
-    assert.equal(task.commandService().isCheckInPending(executionId), false);
-
-    // 監督プロセスを終了させると、通常どおり completed と完了通知 1 件へ進む。
-    await writeFile(releaseSupervisorFile, "");
-    await until(
-      async () =>
-        (await main.get(executionId)).state === "completed" || undefined,
-    );
-    await until(async () => task.notified.length === 1 || undefined);
-    assert.equal(task.notified[0]?.captured.origin?.kind, "command");
-    assert.equal(task.notified[0]?.captured.origin?.command?.exitCode, 0);
+        assert.equal(final.state, "interrupted");
+        assert.equal(final.exitCode, null);
+        assert.equal(
+          final.error,
+          "The command shell did not report an exit code.",
+        );
+        assert.equal(task.notified.length, 0);
+      }
+    }
   },
 );
