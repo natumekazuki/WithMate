@@ -321,7 +321,7 @@ test("managed Subagent creation and first input share a receipt and preserve the
     );
     await assert.rejects(
       queueStore.claimForInput(owner, notification.id, "active-turn"),
-      /must start a new Turn/,
+      /running turn no longer matches/,
     );
     const displayedNotification =
       executionWindowResultSchemas.read_turn_input_display.parse(
@@ -1473,7 +1473,7 @@ async function fixture() {
 }
 
 /** 担当と直属のタスク統括だけが通知対象となり、全体統括の自動追加や再作成統括・改変は拒否される。 */
-test("Local PR review notices require exact saved recipients and an uneditable normal Turn", async () => {
+test("Local PR review notices require exact saved recipients and preserve accepted content", async () => {
   const f = await fixture();
   try {
     const { auxiliary, session, queue } = f.bundle.stores;
@@ -1779,10 +1779,6 @@ test("Local PR review notices require exact saved recipients and an uneditable n
       }),
       /cannot be edited/,
     );
-    await assert.rejects(
-      queue.claimForInput(taskTarget, accepted.id, "active-turn"),
-      /must start a new Turn/,
-    );
     const output = executionWindowResultSchemas.read_turn_input_display.parse(
       await f.bundle.stores.execution.execute({
         operation: "read_turn_input_display",
@@ -1822,6 +1818,232 @@ test("Local PR review notices require exact saved recipients and an uneditable n
       ),
       /saved Local PR recipient/,
     );
+  } finally {
+    await f.dispose();
+  }
+});
+
+/** 通知を同じ Turn の Main/Aux 履歴に取り込み、受付時の本文と来歴を保持する。 */
+test("system notices support Steer and collection without becoming editable", async () => {
+  const f = await fixture();
+  const { session, auxiliary, queue, turn, execution } = f.bundle.stores;
+  try {
+    const main = {
+      kind: "main",
+      sessionId: f.session.id,
+      incarnationId: getSessionIncarnationId(f.session),
+    } as const;
+    const aux = await auxiliary.upsertAuxiliarySession({
+      ...f.session,
+      id: "notice-aux",
+      parentSessionId: main.sessionId,
+      title: "Aux",
+      runState: "idle",
+      composerDraft: "",
+      messages: [],
+      displayAfterMessageIndex: null,
+      characterId: undefined,
+      characterRuntimeSnapshot: undefined,
+      createdAt: "notice-aux-created",
+    });
+    const auxTarget = {
+      kind: "auxiliary",
+      sessionId: aux.id,
+      incarnationId: aux.createdAt,
+      mainSessionId: main.sessionId,
+      mainIncarnationId: main.incarnationId,
+    } as const;
+    const auxWrite = {
+      auxiliarySessionId: aux.id,
+      parentSessionId: aux.parentSessionId,
+      createdAt: aux.createdAt,
+    };
+    for (const owner of [main, auxTarget]) {
+      const start = {
+        expectedMessageCount: 0,
+        updatedAt: "start",
+        userMessage: { role: "user" as const, text: "start" },
+      };
+      if (owner.kind === "main")
+        await session.appendRunningTurnStart({ ...owner, ...start });
+      else
+        assert.ok(
+          await auxiliary.appendAuxiliaryRunningTurnStart({
+            ...auxWrite,
+            ...start,
+          }),
+        );
+      const { id: turnId } = await turn.createSessionTurn(
+        f.turn(owner.sessionId),
+      );
+      const storedTurnId = String(turnId);
+      const recipient = {
+        provider: f.session.provider,
+        workspacePath: f.session.workspacePath,
+        executionOptions: captureSessionExecutionOptions(f.session),
+        targetSnapshot: captureSessionTurnQueueDisplay(f.session),
+      };
+      const notice =
+        owner.kind === "main"
+          ? await queue.enqueueLocalPrReview(
+              owner,
+              owner,
+              {
+                id: randomUUID(),
+                prId: randomUUID(),
+                title: "Review notice",
+                targetBranch: "refs/heads/main",
+                targetCommit: null,
+                version: 1,
+                changes: ["approved"],
+              },
+              recipient,
+            )
+          : await queue.enqueueLocalPrCiCompletion(
+              owner,
+              {
+                prId: randomUUID(),
+                runId: randomUUID(),
+                version: 1,
+                state: "failed",
+              },
+              recipient,
+            );
+      const commands = f.bundle.stores.command;
+      const executionId = randomUUID();
+      await commands.accept({
+        executionId,
+        target: owner,
+        source: { target: owner, turnId: storedTurnId },
+        input: { command: "exit 0", cwd: f.directory, resume: "success" },
+        recipient,
+      });
+      assert.equal((await commands.claim())?.executionId, executionId);
+      await commands.finish(executionId, {
+        state: "completed",
+        exitCode: 0,
+        error: null,
+      });
+      const command = await commands.deliverNotification(executionId);
+      assert.ok(command);
+      await commands.acknowledgeNotification(executionId, command.id);
+      const receipts = [notice, command];
+      assert.deepEqual(
+        (await queue.readTurnContext(owner, storedTurnId)).queuedMessages.map(
+          ({ receiptId, availability }) => [receiptId, availability],
+        ),
+        receipts.map(({ id }) => [id, "ready"]),
+      );
+      let messageCount = 1;
+      /** Provider への送出確認後と回収時の両方で、同じ履歴追加処理を通す。 */
+      const append = async (
+        receipt: SessionTurnQueueReceipt,
+        inputTurnId: string,
+        unreleased?: readonly string[],
+      ) => {
+        const input = {
+          expectedMessageCount: messageCount,
+          turnId,
+          updatedAt: "input",
+          userMessage: {
+            role: "user" as const,
+            text: receipt.captured.request.userMessage,
+          },
+          queuedInput: {
+            queueId: receipt.id,
+            inputTurnId,
+            ...(unreleased && {
+              collection: { unreleasedSourceTurnIds: unreleased },
+            }),
+          },
+        };
+        if (owner.kind === "main")
+          assert.ok(await session.appendSessionSteer({ ...owner, ...input }));
+        else
+          assert.ok(
+            await auxiliary.appendAuxiliarySteer({ ...auxWrite, ...input }),
+          );
+        messageCount++;
+      };
+      const service = new SessionTurnQueueService({
+        store: queue,
+        /** この Turn の完了までは通常配送させない。 */
+        isRunInFlight: () => true,
+        sendInput: append,
+        /** 待機通知が別 Turn で開始したらテストを失敗させる。 */
+        dispatch: async () => {
+          throw new Error("Unexpected new Turn");
+        },
+      });
+      try {
+        const collectedReceiptId =
+          owner.kind === "main" ? command.id : notice.id;
+        for (const receipt of receipts) {
+          await assert.rejects(
+            service.beginQueuedEdit(owner, receipt.id, async () => {}),
+            /cannot be edited/,
+          );
+          const collect = receipt.id === collectedReceiptId;
+          if (collect) {
+            const outcome = await service.collectQueuedInput(
+              owner,
+              receipt.id,
+              storedTurnId,
+              (entry, unreleased) =>
+                append(entry, collectedInputQueueId(storedTurnId), unreleased),
+            );
+            assert.equal(outcome, "collected");
+            assert.equal(
+              (
+                await queue.readCollectedTurnInput(
+                  owner,
+                  storedTurnId,
+                  receipt.id,
+                )
+              )?.text,
+              receipt.captured.request.userMessage,
+            );
+          } else {
+            assert.equal(
+              (await service.sendQueuedInput(owner, receipt.id, "native-input"))
+                .state,
+              "completed",
+            );
+          }
+          const saved =
+            owner.kind === "main"
+              ? await session.getSession(owner.sessionId)
+              : await auxiliary.getAuxiliarySession(owner.sessionId);
+          const seq = messageCount - 1;
+          assert.equal(
+            saved?.messages[seq]?.text,
+            receipt.captured.request.userMessage,
+          );
+          assert.deepEqual(saved?.messages[seq]?.turnInput, {
+            queueId: receipt.id,
+            turnId: storedTurnId,
+            nativeTurnId: collect ? null : "native-input",
+            state: "confirmed",
+            attachments: [],
+          });
+          const display =
+            executionWindowResultSchemas.read_turn_input_display.parse(
+              await execution.execute({
+                operation: "read_turn_input_display",
+                target: owner,
+                request: { target: owner, messageSeq: seq },
+              }),
+            );
+          assert.deepEqual(display.origin, receipt.captured.origin);
+        }
+        assert.deepEqual(
+          (await queue.readTurnContext(owner, storedTurnId)).queuedMessages,
+          [],
+        );
+      } finally {
+        await service.close();
+      }
+    }
   } finally {
     await f.dispose();
   }

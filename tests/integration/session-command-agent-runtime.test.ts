@@ -588,22 +588,7 @@ test(
         receipt.captured.request.userMessage,
         /stdout-tail|stderr-tail/,
       );
-      assert.equal(
-        projectQueuedTurnContext(receipt).availability,
-        "new-turn-required",
-      );
-      await assert.rejects(
-        task
-          .store()
-          .queue.claimForInput(
-            entry.target,
-            receipt.id,
-            entry.turnId,
-            [],
-            entry.turnId,
-          ),
-        /must start a new Turn/,
-      );
+      assert.equal(projectQueuedTurnContext(receipt).availability, "ready");
       const reader = entry.target.kind === "main" ? main : aux;
       const execution = await reader.mcp("get_execution", {
         target: entry.target,
@@ -666,14 +651,7 @@ test(
     );
     for (const receipt of [command, review]) {
       assert.equal(receipt.inputTurnId, null);
-      assert.equal(
-        projectQueuedTurnContext(receipt).availability,
-        "new-turn-required",
-      );
-      await assert.rejects(
-        queue.claimForInput(task.target, receipt.id, owner.turnId),
-        /must start a new Turn/,
-      );
+      assert.equal(projectQueuedTurnContext(receipt).availability, "ready");
       await assert.rejects(
         queue.updateQueued(task.target, receipt.id, {
           userMessage: "Different payload",
