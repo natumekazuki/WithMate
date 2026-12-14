@@ -15,11 +15,7 @@ import {
   renderHomeSearchIcon,
   renderHomeSettingsIcon,
 } from "./home-icons.js";
-import { openLocalPrWindow } from "./home-launch-commands.js";
-import {
-  useHomeLocalPrOpen,
-  type HomeLocalPrOpenState,
-} from "./use-home-local-pr.js";
+import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
 
 /** タブの表示順を兼ねる、右ペイン種別ごとの名称。 */
 export const homeRightPaneLabels = {
@@ -66,8 +62,7 @@ export type HomeHeaderProps = {
   onChangeRightPaneView: (view: HomeRightPaneView) => void;
   monitorWindowIcon: ReactNode;
   onOpenSessionMonitorWindow: () => void;
-  onOpenLocalPrWindow?: () => Promise<void> | void;
-  localPrWindowOpen?: HomeLocalPrOpenState;
+  localPrWindowOpen: HomeLocalPrOpenState;
   onOpenSettingsWindow: () => void;
   onRestoreSessionWindows: () => void;
   sessionWindowRestoreIds?: readonly string[];
@@ -90,7 +85,6 @@ export function HomeHeader({
   onChangeRightPaneView,
   monitorWindowIcon,
   onOpenSessionMonitorWindow,
-  onOpenLocalPrWindow = openLocalPrWindow,
   localPrWindowOpen,
   onOpenSettingsWindow,
   onRestoreSessionWindows,
@@ -102,14 +96,11 @@ export function HomeHeader({
   onRetryMateStatus,
 }: HomeHeaderProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const fallbackLocalPrOpen = useHomeLocalPrOpen(async () => {
-    await onOpenLocalPrWindow();
-  });
   const {
     opening: localPrOpening,
     error: localPrError,
     open: openLocalPr,
-  } = localPrWindowOpen ?? fallbackLocalPrOpen;
+  } = localPrWindowOpen;
   return (
     <>
       <aside className="home-nav-rail" aria-label="Home Navigation">

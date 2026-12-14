@@ -67,7 +67,7 @@ export type HomeRightPanePropsInput = {
   mateLoadStatus?: HomeHeaderProps["mateLoadStatus"];
   mateLoadError?: string;
   onRetryMateStatus?: () => void;
-  localPrWindowOpen?: HomeLocalPrOpenState;
+  localPrWindowOpen: HomeLocalPrOpenState;
 };
 
 /** Home の所有状態と操作を、ヘッダーと右ペインが受け取る表示用の引数へまとめる。 */

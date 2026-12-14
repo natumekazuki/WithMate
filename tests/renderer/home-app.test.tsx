@@ -60,20 +60,8 @@ function findButton(container: Element, text: string): HTMLButtonElement {
   return button;
 }
 
-// @test-value v2
-// kind = "contract"
-// claim = "New Sessionは開いた時のCharacter一覧を表示・選択・起動候補に保持し、Homeの遅延取得や再フォーカス取得から分離する"
-// oracle = { type = "contract", ref = "docs/design/desktop-ui.md New Session dialog / GitHub Issue #745" }
-// fault = "Homeの取得開始・成功・失敗が開いているdialogの一覧、選択、focus、scroll、起動候補を上書きする"
-// observable = "Home管理一覧の更新とエラー、dialogの選択済みradioとfocus/scroll保持、createSessionのCharacter、再表示後の最新一覧"
-// observation_boundary = "component-behavior"
-// scope = "HomeAppのCharacter取得とNew Sessionの開閉・開始"
-// lifecycle = "permanent"
-// impact = "別Windowから戻った際の入力中断や、表示と異なるCharacterでの起動を防ぐ"
-// distinction = "dialog単体では検出できないHomeのfocus購読・初回取得・起動要求とのstate結線を検証する"
-// @end-test-value
-/** 開いている起動ダイアログの選択、入力、フォーカスを Home の一覧再取得から分離し、次回の表示でだけ最新の一覧を使う。 */
-test("HomeのCharacter再取得中もNew Sessionの一覧を維持し、再表示時に最新化する", async () => {
+/** HomeApp テスト用の JSDOM 環境とグローバル参照を用意し、終了時に元へ戻す。 */
+function setupHomeAppDom() {
   const dom = new JSDOM(
     '<!doctype html><html><body><div id="root"></div></body></html>',
     {
@@ -95,56 +83,49 @@ test("HomeのCharacter再取得中もNew Sessionの一覧を維持し、再表�
     value: dom.window.HTMLElement,
     configurable: true,
   });
-
-  const initialLoad = createDeferred<CharacterCatalogEntry[]>();
-  const focusLoad = createDeferred<CharacterCatalogEntry[]>();
-  const failedFocusLoad = createDeferred<CharacterCatalogEntry[]>();
-  const openingEntries = [createCharacter("Opening Character")];
-  const latestEntries = [createCharacter("Latest Character")];
-  let listCalls = 0;
-  const requests: CreateSessionRequest[] = [];
-  const openedSessionIds: string[] = [];
-  const api: Partial<WithMateWindowApi> = {
-    /** 初回取得、起動時の一覧、再フォーカス時の成否を呼び出し順に再現する。 */
-    listCharacters: async () => {
-      listCalls += 1;
-      switch (listCalls) {
-        case 1:
-          return initialLoad.promise;
-        case 2:
-          return openingEntries;
-        case 3:
-          return focusLoad.promise;
-        case 4:
-          return failedFocusLoad.promise;
-        default:
-          return latestEntries;
-      }
+  const rootElement = dom.window.document.getElementById("root");
+  assert.ok(rootElement);
+  return {
+    dom,
+    rootElement,
+    /** DOM とグローバル参照を元の状態へ復元する。 */
+    cleanup() {
+      dom.window.close();
+      Object.defineProperty(globalThis, "window", {
+        value: previousWindow,
+        configurable: true,
+      });
+      Object.defineProperty(globalThis, "document", {
+        value: previousDocument,
+        configurable: true,
+      });
+      Object.defineProperty(globalThis, "HTMLElement", {
+        value: previousHTMLElement,
+        configurable: true,
+      });
     },
-    /** Mate が未作成の Home を使用する。 */
-    getMateState: async () => "not_created",
-    /** 起動時の設定に規定のプロバイダーを用意する。 */
+  };
+}
+
+/** 空の一覧・購読・補助状態だけを持つ HomeApp 用の標準 Window API モックを作る。 */
+function createIdleHomeWindowApi(
+  overrides: Partial<WithMateWindowApi> = {},
+): Partial<WithMateWindowApi> {
+  return {
+    /** 起動済みの Mate を既定値として返す。 */
+    getMateState: async () => "active",
+    /** 起動時の設定に既定のアプリ設定を用意する。 */
     getAppSettings: async () => createDefaultAppSettings(),
-    /** 設定変更を発生させず、Character の再取得だけを操作する。 */
+    /** 設定変更イベントの無操作購読を返す。 */
     subscribeAppSettings: () => () => {},
     /** 未表示のプロバイダー使用枠は空として返す。 */
     getProviderQuotaTelemetry: async () => null,
-    /** クォータの変化は Character 一覧に影響させない。 */
+    /** クォータ更新通知の無操作購読を返す。 */
     subscribeProviderQuotaTelemetry: () => () => {},
-    /** 選択できるプロバイダーと既定モデルを一件に固定する。 */
-    getModelCatalog: async () => ({
-      providers: [
-        {
-          id: "codex",
-          label: "Codex",
-          defaultModelId: "gpt-5.4",
-          defaultReasoningEffort: "high",
-          models: [
-            { id: "gpt-5.4", label: "GPT-5.4", reasoningEfforts: ["high"] },
-          ],
-        },
-      ],
-    }),
+    /** 最小構成のモデル一覧を返す。 */
+    getModelCatalog: async () => ({ providers: [] }),
+    /** Character 一覧を空で返す。 */
+    listCharacters: async () => [],
     /** 既存会話の履歴を空とする。 */
     listSessionSummaryPage: async () => ({
       entries: [],
@@ -185,6 +166,67 @@ test("HomeのCharacter再取得中もNew Sessionの一覧を維持し、再表�
     subscribeSessionWindowRestoreSet: () => () => {},
     /** 既存会話の実行通知は配信しない。 */
     subscribeLiveSessionRunStatus: () => () => {},
+    ...overrides,
+  };
+}
+
+// @test-value v2
+// kind = "contract"
+// claim = "New Sessionは開いた時のCharacter一覧を表示・選択・起動候補に保持し、Homeの遅延取得や再フォーカス取得から分離する"
+// oracle = { type = "contract", ref = "docs/design/desktop-ui.md New Session dialog / GitHub Issue #745" }
+// fault = "Homeの取得開始・成功・失敗が開いているdialogの一覧、選択、focus、scroll、起動候補を上書きする"
+// observable = "Home管理一覧の更新とエラー、dialogの選択済みradioとfocus/scroll保持、createSessionのCharacter、再表示後の最新一覧"
+// observation_boundary = "component-behavior"
+// scope = "HomeAppのCharacter取得とNew Sessionの開閉・開始"
+// lifecycle = "permanent"
+// impact = "別Windowから戻った際の入力中断や、表示と異なるCharacterでの起動を防ぐ"
+// distinction = "dialog単体では検出できないHomeのfocus購読・初回取得・起動要求とのstate結線を検証する"
+// @end-test-value
+/** 開いている起動ダイアログの選択、入力、フォーカスを Home の一覧再取得から分離し、次回の表示でだけ最新の一覧を使う。 */
+test("HomeのCharacter再取得中もNew Sessionの一覧を維持し、再表示時に最新化する", async () => {
+  const { dom, rootElement, cleanup } = setupHomeAppDom();
+
+  const initialLoad = createDeferred<CharacterCatalogEntry[]>();
+  const focusLoad = createDeferred<CharacterCatalogEntry[]>();
+  const failedFocusLoad = createDeferred<CharacterCatalogEntry[]>();
+  const openingEntries = [createCharacter("Opening Character")];
+  const latestEntries = [createCharacter("Latest Character")];
+  let listCalls = 0;
+  const requests: CreateSessionRequest[] = [];
+  const openedSessionIds: string[] = [];
+  const api = createIdleHomeWindowApi({
+    /** 初回取得、起動時の一覧、再フォーカス時の成否を呼び出し順に再現する。 */
+    listCharacters: async () => {
+      listCalls += 1;
+      switch (listCalls) {
+        case 1:
+          return initialLoad.promise;
+        case 2:
+          return openingEntries;
+        case 3:
+          return focusLoad.promise;
+        case 4:
+          return failedFocusLoad.promise;
+        default:
+          return latestEntries;
+      }
+    },
+    /** Mate が未作成の Home を使用する。 */
+    getMateState: async () => "not_created",
+    /** 選択できるプロバイダーと既定モデルを一件に固定する。 */
+    getModelCatalog: async () => ({
+      providers: [
+        {
+          id: "codex",
+          label: "Codex",
+          defaultModelId: "gpt-5.4",
+          defaultReasoningEffort: "high",
+          models: [
+            { id: "gpt-5.4", label: "GPT-5.4", reasoningEfforts: ["high"] },
+          ],
+        },
+      ],
+    }),
     /** ダイアログのスナップショットから送られた作成要求を保存し、成功した会話を返す。 */
     createSession: async (input) => {
       requests.push(input);
@@ -201,11 +243,9 @@ test("HomeのCharacter再取得中もNew Sessionの一覧を維持し、再表�
     openSession: async (id) => {
       openedSessionIds.push(id);
     },
-  };
+  });
   dom.window.withmate = api as WithMateWindowApi;
 
-  const rootElement = dom.window.document.getElementById("root");
-  assert.ok(rootElement);
   let root: Root | null = null;
   try {
     const { createRoot } = await import("react-dom/client");
@@ -366,19 +406,7 @@ test("HomeのCharacter再取得中もNew Sessionの一覧を維持し、再表�
     );
   } finally {
     await act(async () => root?.unmount());
-    dom.window.close();
-    Object.defineProperty(globalThis, "window", {
-      value: previousWindow,
-      configurable: true,
-    });
-    Object.defineProperty(globalThis, "document", {
-      value: previousDocument,
-      configurable: true,
-    });
-    Object.defineProperty(globalThis, "HTMLElement", {
-      value: previousHTMLElement,
-      configurable: true,
-    });
+    cleanup();
   }
 });
 
@@ -1127,98 +1155,24 @@ test("Homeと独立MonitorはMainとAuxiliaryの実行状態をlive通知から�
 
 // @test-value v2
 // kind = "contract"
-// claim = "HomeAppは左下PRショートカットからopenHomeLocalPr(undefined)を呼ぶが、右ペインのタブ・検索・PRフィルタ選択を変えない"
-// oracle = { type = "contract", ref = "ISSUE-642 Home左下PR窓ショートカット" }
-// fault = "PR指定を付けて現在表示中のPRを切り替えるか、Home側のタブまたはPR一覧・フィルタ状態を変えてしまう"
-// observable = "openHomeLocalPrの引数配列、右ペインactiveタブ、検索欄値、Pull Requestsパネル内の選択repoとstatusフィルタ値"
+// claim = "HomeAppは左下PRショートカットからopenHomeLocalPr(undefined)を呼ぶが、右ペインのタブ・検索・PRフィルタ選択を変えず、待機・エラー表示をPR一覧入口と共有しRetryで復帰できる"
+// oracle = { type = "contract", ref = "ISSUE-642 Home左下PR窓ショートカット; docs/design/ui-design-guidelines.md#ボタン" }
+// fault = "PR指定を付けて現在表示中のPRを切り替えるか、Home側のタブ・検索・PR一覧フィルタ状態を変えるか、連打/両入口での二重起動・エラー二重表示または復帰不能になる"
+// observable = "rail-actions順・button属性・focus保持、openHomeLocalPr引数配列、右ペインactiveタブ、検索欄値、Pull Requestsパネル内の選択repoとstatusフィルタ値、両入口のdisabled/aria-busy/spinner共有、単一alertとRetry再呼出後の復帰"
 // observation_boundary = "component-behavior"
 // scope = "HomeApp HomeHeader Pull Requests shortcut wiring"
 // lifecycle = "permanent"
-// impact = "開いているPR窓への復帰時にHomeの作業状態とPR窓の表示状態を壊さない"
-// distinction = "HomeHeader単体では検証できないHomeApp全体のタブ・検索・HomeLocalPrPanel状態との独立性を確かめる"
+// impact = "開いているPR窓への復帰時にHomeの作業状態とPR窓の表示状態を壊さず、連打や失敗時も破綻しない"
+// distinction = "HomeApp全体でタブ・検索・HomeLocalPrPanelとの独立性および2入口間の待機・エラー一元化・Retry復帰をまとめて検証する"
 // @end-test-value
-/** HomeApp の左下 PR ショートカットが、対象指定なしで PR 窓を開きつつ Home のタブと PR フィルタを保つ。 */
+/** HomeApp の左下 PR ショートカットが、対象指定なしで PR 窓を開きつつ Home の状態と待機・Retry 復帰を保つ。 */
 test("HomeAppの左下PRショートカットはタブやPRフィルタを変えずにopenHomeLocalPr(undefined)を呼ぶ", async () => {
-  const dom = new JSDOM(
-    '<!doctype html><html><body><div id="root"></div></body></html>',
-    {
-      url: "https://withmate.local/",
-    },
-  );
-  const previousWindow = globalThis.window;
-  const previousDocument = globalThis.document;
-  const previousHTMLElement = globalThis.HTMLElement;
-  Object.defineProperty(globalThis, "window", {
-    value: dom.window,
-    configurable: true,
-  });
-  Object.defineProperty(globalThis, "document", {
-    value: dom.window.document,
-    configurable: true,
-  });
-  Object.defineProperty(globalThis, "HTMLElement", {
-    value: dom.window.HTMLElement,
-    configurable: true,
-  });
+  const { dom, rootElement, cleanup } = setupHomeAppDom();
 
   const openCalls: unknown[][] = [];
   let pendingOpen: ReturnType<typeof createDeferred<void>> | null = null;
   let shouldFailOpen = false;
-  const api: Partial<WithMateWindowApi> = {
-    /** 起動済みの Mate を返す。 */
-    getMateState: async () => "active",
-    /** 既定のアプリ設定を返す。 */
-    getAppSettings: async () => createDefaultAppSettings(),
-    /** 設定変更の購読を無操作で登録する。 */
-    subscribeAppSettings: () => () => {},
-    /** クォータ表示は空として扱う。 */
-    getProviderQuotaTelemetry: async () => null,
-    /** クォータ更新通知は発生させない。 */
-    subscribeProviderQuotaTelemetry: () => () => {},
-    /** 最小構成のモデルカタログを返す。 */
-    getModelCatalog: async () => ({ providers: [] }),
-    /** Character 一覧を空で返す。 */
-    listCharacters: async () => [],
-    /** 履歴一覧を空で返す。 */
-    listSessionSummaryPage: async () => ({
-      entries: [],
-      hasMore: false,
-      nextCursor: null,
-    }),
-    /** 稼働一覧を空で返す。 */
-    listSessionMonitorPage: async () => ({
-      entries: [],
-      auxiliarySessions: [],
-      managedSubagents: [],
-      hasMore: false,
-      nextCursor: null,
-    }),
-    /** 調整一覧を空で返す。 */
-    executeCoordination: async () => ({
-      items: [],
-      total: 0,
-      nextOffset: null,
-    }),
-    /** 調整更新通知は発生させない。 */
-    subscribeCoordinationChanged: () => () => {},
-    /** 個別要約は不要なため null を返す。 */
-    getSessionSummary: async () => null,
-    /** Character 利用履歴を空で返す。 */
-    listSessionCharacterUsage: async () => [],
-    /** 会話一覧の失効通知は発生させない。 */
-    subscribeSessionInvalidation: () => () => {},
-    /** ターン更新通知は発生させない。 */
-    onSessionTurnUpdated: () => () => {},
-    /** 開いている会話ウィンドウはないものとする。 */
-    listOpenSessionWindowIds: async () => [],
-    /** ウィンドウ一覧変更通知は発生させない。 */
-    subscribeOpenSessionWindowIds: () => () => {},
-    /** 復元対象はないものとする。 */
-    getSessionWindowRestoreSet: async () => [],
-    /** 復元対象変更通知は発生させない。 */
-    subscribeSessionWindowRestoreSet: () => () => {},
-    /** 実行状態通知は発生させない。 */
-    subscribeLiveSessionRunStatus: () => () => {},
+  const api = createIdleHomeWindowApi({
     /** Home の PR 一覧で選択維持を確かめるための 1 リポジトリを返す。 */
     listHomeLocalPrs: async () => [
       {
@@ -1243,10 +1197,9 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
         throw new Error("store unavailable");
       }
     },
-  };
+  });
   dom.window.withmate = api as WithMateWindowApi;
 
-  const rootElement = dom.window.document.getElementById("root")!;
   let root: Root | null = null;
   try {
     const [{ default: HomeApp }, { createRoot }] = await Promise.all([
@@ -1276,10 +1229,23 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
     });
     assert.equal(searchInput.value, "keep-search");
 
-    const shortcut = rootElement.querySelector<HTMLButtonElement>(
-      ".home-nav-rail-actions .home-local-pr-window-button",
+    const railActions = rootElement.querySelector(".home-nav-rail-actions");
+    assert.ok(railActions);
+    assert.deepEqual(
+      Array.from(railActions.querySelectorAll("button"), (button) =>
+        button.getAttribute("aria-label"),
+      ),
+      ["Open session monitor window", "Open Pull Requests", "Settings"],
+    );
+    const shortcut = railActions.querySelector<HTMLButtonElement>(
+      ".home-local-pr-window-button",
     );
     assert.ok(shortcut);
+    assert.equal(shortcut.type, "button");
+    assert.equal(shortcut.disabled, false);
+    shortcut.focus();
+    assert.equal(dom.window.document.activeElement, shortcut);
+
     const activeTabBefore = rootElement.querySelector<HTMLButtonElement>(
       '.home-pane-toggle [role="tab"][aria-selected="true"]',
     );
@@ -1325,17 +1291,26 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
     );
     assert.ok(panelOpenButton);
     pendingOpen = createDeferred<void>();
-    await act(async () => shortcut.click());
+    await act(async () => {
+      shortcut.click();
+      shortcut.click();
+      panelOpenButton.click();
+    });
+    assert.equal(openCalls.length, 2);
     assert.equal(shortcut.disabled, true);
     assert.equal(panelOpenButton.disabled, true);
     assert.equal(shortcut.getAttribute("aria-busy"), "true");
     assert.equal(panelOpenButton.getAttribute("aria-busy"), "true");
-    await act(async () => panelOpenButton.click());
-    assert.equal(openCalls.length, 2);
+    assert.ok(shortcut.querySelector(".button-content-spinner"));
+    assert.ok(panelOpenButton.querySelector(".button-content-spinner"));
+
     await act(async () => pendingOpen!.resolve());
     pendingOpen = null;
     assert.equal(shortcut.disabled, false);
     assert.equal(panelOpenButton.disabled, false);
+    assert.equal(shortcut.getAttribute("aria-busy"), "false");
+    assert.equal(panelOpenButton.getAttribute("aria-busy"), "false");
+    assert.equal(shortcut.querySelector(".button-content-spinner"), null);
 
     assert.deepEqual(openCalls, [[undefined], [undefined]]);
     assert.equal(searchInput.value, "keep-search");
@@ -1357,6 +1332,10 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
 
     shouldFailOpen = true;
     await act(async () => panelOpenButton.click());
+    assert.equal(openCalls.length, 3);
+    assert.equal(shortcut.disabled, false);
+    assert.equal(panelOpenButton.disabled, false);
+    assert.equal(shortcut.getAttribute("aria-busy"), "false");
     const prAlerts = Array.from(
       rootElement.querySelectorAll('[role="alert"]'),
     ).filter((element) =>
@@ -1371,6 +1350,15 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
     const retry = prAlerts[0]?.querySelector<HTMLButtonElement>("button");
     assert.ok(retry);
     await act(async () => retry.click());
+    assert.equal(openCalls.length, 4);
+    assert.deepEqual(openCalls, [
+      [undefined],
+      [undefined],
+      [undefined],
+      [undefined],
+    ]);
+    assert.equal(shortcut.disabled, false);
+    assert.equal(panelOpenButton.disabled, false);
     assert.equal(
       Array.from(rootElement.querySelectorAll('[role="alert"]')).filter(
         (element) =>
@@ -1380,18 +1368,6 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
     );
   } finally {
     await act(async () => root?.unmount());
-    dom.window.close();
-    Object.defineProperty(globalThis, "window", {
-      value: previousWindow,
-      configurable: true,
-    });
-    Object.defineProperty(globalThis, "document", {
-      value: previousDocument,
-      configurable: true,
-    });
-    Object.defineProperty(globalThis, "HTMLElement", {
-      value: previousHTMLElement,
-      configurable: true,
-    });
+    cleanup();
   }
 });

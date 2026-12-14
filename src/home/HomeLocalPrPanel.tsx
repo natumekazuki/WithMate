@@ -33,7 +33,7 @@ export function HomeLocalPrPanel({
   windowOpen,
 }: {
   api?: HomeLocalPrApi | null;
-  windowOpen?: HomeLocalPrOpenState;
+  windowOpen: HomeLocalPrOpenState;
 }) {
   const [filter, setFilter] = useState<HomeLocalPrRowsInput["state"]>("open");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -63,14 +63,19 @@ export function HomeLocalPrPanel({
               <h2>{labels.get(selectedId)}</h2>
             </>
           )}
-          <HomeLocalPrOpen
-            api={api}
-            sharedOpen={windowOpen}
+          <button
+            type="button"
             className="launch-toggle home-local-pr-window"
-            label="Open Pull Requests"
+            disabled={windowOpen.opening}
+            aria-busy={windowOpen.opening}
+            aria-label="Open Pull Requests"
+            title="Open Pull Requests"
+            onClick={() => void windowOpen.open()}
           >
-            {renderHomeMonitorWindowIcon()}
-          </HomeLocalPrOpen>
+            <ButtonContent busy={windowOpen.opening}>
+              {renderHomeMonitorWindowIcon()}
+            </ButtonContent>
+          </button>
           {selectedId && (
             <select
               className="home-local-pr-filter"
@@ -170,28 +175,25 @@ function HomeLocalPrRow({
   );
 }
 
-/** 一覧と行で同じ起動処理を使い、開始した操作ごとに待機と失敗を扱う。 */
+/** 指定した PR を開き、操作ごとの待機と失敗を扱う。 */
 function HomeLocalPrOpen({
   api,
   target,
-  sharedOpen,
   children,
   className,
   label,
   describedBy,
 }: {
   api: HomeLocalPrApi;
-  target?: LocalPrWindowTarget;
-  sharedOpen?: HomeLocalPrOpenState;
+  target: LocalPrWindowTarget;
   children: ReactNode;
   className: string;
   label?: string;
   describedBy?: string;
 }) {
-  const ownOpen = useHomeLocalPrOpen(() => api.openHomeLocalPr(target));
-  const { opening, open } = sharedOpen ?? ownOpen;
-  // 親ヘッダーと起動状態を共有する一覧入口では、エラー表示と Retry をヘッダー側の1か所へまとめる。
-  const error = sharedOpen ? false : ownOpen.error;
+  const { opening, error, open } = useHomeLocalPrOpen(() =>
+    api.openHomeLocalPr(target),
+  );
 
   return (
     <>
@@ -209,11 +211,7 @@ function HomeLocalPrOpen({
       </button>
       {error && (
         <LoadError
-          message={
-            target
-              ? "Could not open this pull request."
-              : "Could not open Pull Requests."
-          }
+          message="Could not open this pull request."
           onRetry={() => void open()}
           retryDisabled={opening}
           retryBusy={opening}

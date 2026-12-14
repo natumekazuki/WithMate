@@ -50,7 +50,7 @@ export type HomeRightPaneProps = {
     sessionId: string,
     point: SessionMonitorContextMenuPoint,
   ) => void;
-  localPrWindowOpen?: HomeLocalPrOpenState;
+  localPrWindowOpen: HomeLocalPrOpenState;
 };
 
 /** Crew パネルを保持し、選択タブに応じて監視、プレビュー、または Character 一覧を表示する。 */

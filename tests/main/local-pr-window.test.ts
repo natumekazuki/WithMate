@@ -14,8 +14,13 @@ import {
   LOCAL_PR_OPEN,
 } from "../../src-shared/local-pr/local-pr-ipc.js";
 
-/** 同名でも表示中の登録先が古ければ、Main は承認の確認窓を開かず保存しない。 */
-test("Local PR checks the renderer's location before opening approval", async () => {
+let cachedLocalPrWindowService:
+  | (typeof import("../../src-electron/local-pr/local-pr-window.js"))["LocalPrWindowService"]
+  | null = null;
+
+/** テストファイル内で 1 回だけ Electron モック付きで LocalPrWindowService を読み込む。 */
+async function loadLocalPrWindowService() {
+  if (cachedLocalPrWindowService) return cachedLocalPrWindowService;
   const hooks = registerHooks({
     /** ウィンドウ生成と送信元照会の Electron 境界だけを合成モジュールに替える。 */
     resolve(specifier, context, next) {
@@ -39,6 +44,13 @@ test("Local PR checks the renderer's location before opening approval", async ()
     await import("../../src-electron/local-pr/local-pr-window.js").finally(() =>
       hooks.deregister(),
     );
+  cachedLocalPrWindowService = LocalPrWindowService;
+  return LocalPrWindowService;
+}
+
+/** 同名でも表示中の登録先が古ければ、Main は承認の確認窓を開かず保存しない。 */
+test("Local PR checks the renderer's location before opening approval", async () => {
+  const LocalPrWindowService = await loadLocalPrWindowService();
   /** 確認窓の外にある、このテストで使わない依存は呼び出さない。 */
   const unused = () => assert.fail("Unexpected approval dependency");
   /** テスト中に送信元の窓と文書を閉じることはない。 */
@@ -181,29 +193,7 @@ test("Local PR checks the renderer's location before opening approval", async ()
 
 /** 対象未指定の openFromApp は、既存 PR 窓があれば復帰・フォーカスし、新規作成や LOCAL_PR_OPEN 送信を行わない。 */
 test("openFromApp without target focuses existing PR window without resetting view or duplicating", async () => {
-  const hooks = registerHooks({
-    /** Electron 境界だけを最小のテスト用実装に差し替える。 */
-    resolve(specifier, context, next) {
-      return specifier === "electron"
-        ? { url: "withmate:test-pr-window-reuse-electron", shortCircuit: true }
-        : next(specifier, context);
-    },
-    /** BrowserWindow の最小モックを返す。 */
-    load(url, context, next) {
-      return url === "withmate:test-pr-window-reuse-electron"
-        ? {
-            format: "module",
-            shortCircuit: true,
-            source: `export const BrowserWindow = { fromWebContents: () => null };
-              export const screen = {};`,
-          }
-        : next(url, context);
-    },
-  });
-  const { LocalPrWindowService } =
-    await import("../../src-electron/local-pr/local-pr-window.js").finally(() =>
-      hooks.deregister(),
-    );
+  const LocalPrWindowService = await loadLocalPrWindowService();
 
   /** ウィンドウ開閉の検証では呼び出されない依存を明示的に失敗させる。 */
   const unused = () => assert.fail("Unexpected dependency call");
