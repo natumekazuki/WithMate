@@ -1,4 +1,7 @@
-import { isManagedSubagentDelivery } from "../../src-shared/session/session-turn-queue.js";
+import {
+  isManagedSubagentDelivery,
+  localPrNotificationName,
+} from "../../src-shared/session/session-turn-queue.js";
 import type {
   SessionTurnQueueCapturedInput,
   SessionTurnQueueOwner,
@@ -310,6 +313,11 @@ export class SessionTurnQueueService {
           throw new Error(
             "Coordination delivery cannot be edited as a queued message.",
           );
+        if (
+          localPrNotificationName(receipt.captured.origin?.kind) ||
+          receipt.captured.retrySource?.origin.kind === "local-pr-review"
+        )
+          throw new Error("Local PR notifications cannot be edited.");
         if (receipt.captured.origin?.kind === "command")
           throw new Error("Command results cannot be edited.");
         if (isManagedSubagentDelivery(receipt.captured.origin))

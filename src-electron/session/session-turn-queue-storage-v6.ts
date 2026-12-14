@@ -1513,19 +1513,11 @@ export class SessionTurnQueueStorageV6 {
         return receipt;
       if (collectionTurnId && receipt.captured.origin?.subagentResults)
         throw new Error("Managed Subagent results must start a new Turn.");
-      if (
-        localPrNotificationName(receipt.captured.origin?.kind) ||
-        receipt.captured.retrySource?.origin.kind === "local-pr-review"
-      )
-        throw new Error("Local PR notifications must start a new Turn.");
       if (receipt.captured.origin?.kind === "schedule")
         throw new Error("Scheduled input must start a new Turn.");
-      if (receipt.captured.origin?.kind === "command")
-        throw new Error("Command results must start a new Turn.");
-      if (
-        receipt.state !== "queued" ||
-        (collectionTurnId && receipt.captured.retrySource)
-      )
+      if (receipt.captured.retrySource)
+        throw new Error("A failed Turn retry must start a new Turn.");
+      if (receipt.state !== "queued")
         throw new Error("Only a queued receipt can be sent as input.");
       if (
         receipt.sourceTurnPhase === "running" ||

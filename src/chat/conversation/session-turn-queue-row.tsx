@@ -116,12 +116,14 @@ function SessionTurnQueueControls({
 }: Parameters<typeof SessionTurnQueueStatus>[0]) {
   const editor = useQueuedTurnEditContext();
   const editing = editor?.edits[receipt.sessionId];
-  const editableInput =
+  const hasStandardControls =
     !receipt.captured.coordination &&
+    !isManagedSubagentDelivery(receipt.captured.origin);
+  const editableInput =
+    hasStandardControls &&
     !localPrNotificationName(receipt.captured.origin?.kind) &&
     receipt.captured.retrySource?.origin.kind !== "local-pr-review" &&
-    receipt.captured.origin?.kind !== "command" &&
-    !isManagedSubagentDelivery(receipt.captured.origin);
+    receipt.captured.origin?.kind !== "command";
   const statusRef = useRef<HTMLDivElement>(null);
   const moveFocus = useRef<HTMLButtonElement | null>(null);
   const steerFocus = useRef(false);
@@ -230,7 +232,7 @@ function SessionTurnQueueControls({
         </span>
       ) : null}
       {receipt.state === "queued" &&
-      editableInput &&
+      hasStandardControls &&
       receipt.captured.origin?.kind !== "schedule" &&
       !receipt.captured.retrySource &&
       onSendInput ? (
