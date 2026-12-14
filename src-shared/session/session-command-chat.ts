@@ -5,11 +5,20 @@ import {
 } from "./session-command.js";
 import { sessionTargetSchema } from "./session-target.js";
 
+const turnId = sessionCommandSourceSchema.shape.turnId;
+const position = z.number().int().positive();
+
 /** 一つの会話から読み込み済みの位置または正確な Turn ID を指定する。 */
 export const sessionCommandChatReadSchema = z.strictObject({
   target: sessionTargetSchema,
   messageSeqs: z.array(z.number().int().nonnegative()),
-  turnIds: z.array(sessionCommandSourceSchema.shape.turnId),
+  turnIds: z.array(turnId),
+  older: z.strictObject({ turnId, before: position }).optional(),
+  expanded: z
+    .array(
+      z.strictObject({ turnId, after: position, pending: z.array(position) }),
+    )
+    .optional(),
 });
 
 /** 会話に読み込んだ範囲を超えて実行履歴を列挙しない読み取り要求。 */
@@ -22,9 +31,16 @@ export type SessionCommandChatExecution = Pick<
   SessionCommandResult,
   "executionId" | "state" | "exitCode"
 > & {
+  position: number;
+};
+
+/** 過去分の取得位置を Turn ごとに独立して持つ。 */
+export type SessionCommandChatPage = {
   turnId: string;
   userMessageSeq: number | null;
   assistantMessageSeq: number | null;
+  executions: SessionCommandChatExecution[];
+  nextCursor: number | null;
 };
 
 /** Session Window が表示範囲の実行記録を読む IPC。 */
@@ -38,7 +54,7 @@ export type SessionCommandChatApi = {
   /** 起点が指定範囲の Turn と一致する実行だけを読む。 */
   readSessionCommandChat(
     request: SessionCommandChatRead,
-  ): Promise<SessionCommandChatExecution[]>;
+  ): Promise<SessionCommandChatPage[]>;
   /** Window を所有する Main と、その Auxiliary に宛てた更新を購読する。 */
   onSessionCommandChatChanged(
     listener: (sessionId: string) => void,

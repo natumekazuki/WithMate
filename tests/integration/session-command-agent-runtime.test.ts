@@ -172,7 +172,7 @@ async function setup(t: TestContext) {
     targetSnapshot: captureSessionTurnQueueDisplay(main),
   };
   /** 実保存後に応答だけ失わせ、Worker 側の冪等性を公開経路から検査する。 */
-  const start = async () => {
+  const start = async (changed?: (target: SessionTarget) => void) => {
     const store = bundle.stores.command;
     service = new SessionCommandService({
       store: new Proxy(store, {
@@ -249,6 +249,7 @@ async function setup(t: TestContext) {
       },
       /** 結果不明を解消できなかった場合には、テスト側にエラーを残す。 */
       report: (error) => runtimeErrors.push(error),
+      changed,
     });
     await service.start();
   };
@@ -500,7 +501,10 @@ test("command chat projects the exact loaded Turn across queue changes and reope
       await auxiliary.cli("command_run", { requestId: aux, ...input }),
     );
     assert.deepEqual(
-      (await live()).map(({ executionId, state }) => [executionId, state]),
+      (await live())[0]?.executions.map(({ executionId, state }) => [
+        executionId,
+        state,
+      ]),
       [
         [first, "waiting"],
         [canceled, "waiting"],
@@ -509,35 +513,40 @@ test("command chat projects the exact loaded Turn across queue changes and reope
     sessionCommandSuccessSchemas.command_cancel.parse(
       await main.mcp("command_cancel", { executionId: canceled }),
     );
-    assert.equal((await live())[1]?.state, "canceled");
+    assert.equal(
+      (await live())[0]?.executions.find(
+        ({ executionId }) => executionId === canceled,
+      )?.state,
+      "canceled",
+    );
   } finally {
     claim.resolve();
   }
   await until(
     async () =>
-      (await history(task.auxTarget))[0]?.state === "completed" || undefined,
+      (await history(task.auxTarget))[0]?.executions[0]?.state ===
+        "completed" || undefined,
   );
   await task.reopen();
-  assert.deepEqual(await history(task.target, [10]), [
-    {
-      executionId: first,
-      state: "completed",
-      exitCode: 17,
-      turnId: main.turnId,
-      userMessageSeq: 10,
-      assistantMessageSeq: 11,
-    },
-    {
-      executionId: canceled,
-      state: "canceled",
-      exitCode: null,
-      turnId: main.turnId,
-      userMessageSeq: 10,
-      assistantMessageSeq: 11,
-    },
-  ]);
+  const [saved] = await history(task.target, [10]);
+  assert.equal(saved.turnId, main.turnId);
+  assert.equal(saved.userMessageSeq, 10);
+  assert.equal(saved.assistantMessageSeq, 11);
   assert.deepEqual(
-    (await history(task.auxTarget)).map(({ executionId }) => executionId),
+    saved.executions.map(({ executionId, state, exitCode }) => [
+      executionId,
+      state,
+      exitCode,
+    ]),
+    [
+      [canceled, "canceled", null],
+      [first, "completed", 17],
+    ],
+  );
+  assert.deepEqual(
+    (await history(task.auxTarget))[0]?.executions.map(
+      ({ executionId }) => executionId,
+    ),
     [aux],
   );
   assert.deepEqual(await history(task.target, [9, 12]), []);
@@ -560,6 +569,146 @@ test("command chat projects the exact loaded Turn across queue changes and reope
   );
   assert.deepEqual(task.notified, []);
 });
+
+/** 多数の予約実行が一つの Turn にあっても、隣の Turn と過去の待機実行を隠さない。 */
+test("command chat pages each Turn with a stable history cursor and a live delta", async (t) => {
+  const task = await setup(t);
+  const first = await task.begin(task.target, {
+    userMessageSeq: 10,
+    assistantMessageSeq: 11,
+  });
+  task.turns.end(first.turn);
+  const next = await task.begin(task.target, {
+    userMessageSeq: 12,
+    assistantMessageSeq: 13,
+  });
+  const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+  /** 失敗時にも Worker と共有する DB の接続を閉じる。 */
+  t.after(() => {
+    if (db.isOpen) db.close();
+  });
+  const insert = db.prepare(
+    "INSERT INTO session_commands (position, execution_id, main_id, state, result_json, recipient_json) VALUES (?, ?, ?, ?, ?, '{}')",
+  );
+  /** 実行結果の正本に、発火が重なった長期の予約履歴を用意する。 */
+  const seed = (position: number, turnId: string, state = "completed") =>
+    insert.run(
+      position,
+      randomUUID(),
+      task.target.sessionId,
+      state,
+      JSON.stringify({
+        source: { target: task.target, turnId },
+        exitCode: state === "completed" ? position % 20 : null,
+      }),
+    );
+  db.exec("BEGIN");
+  for (let position = 1; position <= 1440; position++)
+    seed(position, first.turnId, position === 2 ? "running" : "completed");
+  seed(1441, next.turnId);
+  db.exec("COMMIT");
+
+  const range = { target: task.target, messageSeqs: [11, 13], turnIds: [] };
+  const initial = await task.store().command.readChatExecutions(range);
+  const head = initial.find(({ turnId }) => turnId === first.turnId)!;
+  const neighbor = initial.find(({ turnId }) => turnId === next.turnId)!;
+  const { nextCursor } = head;
+  assert.equal(nextCursor, 1436);
+  assert.deepEqual(
+    head.executions.map(({ position }) => position),
+    [1440, 1439, 1438, 1437, 1436, 2],
+  );
+  assert.deepEqual(
+    neighbor.executions.map(({ position }) => position),
+    [1441],
+  );
+  for (let position = 1442; position <= 1451; position++)
+    seed(position, first.turnId);
+  db.prepare(
+    "UPDATE session_commands SET state = 'completed' WHERE position = 2",
+  ).run();
+  const [older] = await task.store().command.readChatExecutions({
+    ...range,
+    older: { turnId: first.turnId, before: nextCursor },
+  });
+  assert.deepEqual(
+    older.executions.map(({ position }) => position),
+    [1435, 1434, 1433, 1432, 1431],
+  );
+  assert.equal(older.nextCursor, 1431);
+  const updated = await task.store().command.readChatExecutions({
+    ...range,
+    expanded: [{ turnId: first.turnId, after: 1440, pending: [2] }],
+  });
+  const live = updated.find(({ turnId }) => turnId === first.turnId)!;
+  assert.deepEqual(
+    live.executions.map(({ position }) => position).sort((a, b) => a - b),
+    [2, 1442, 1443, 1444, 1445, 1446, 1447, 1448, 1449, 1450, 1451],
+  );
+  assert.ok(live.executions.every(({ state }) => state === "completed"));
+  assert.deepEqual(
+    await task.store().command.readChatExecutions({
+      ...range,
+      messageSeqs: [13],
+      older: { turnId: first.turnId, before: nextCursor },
+    }),
+    [],
+  );
+  db.close();
+  await task.reopen();
+  const reloaded = (await task.store().command.readChatExecutions(range)).find(
+    ({ turnId }) => turnId === first.turnId,
+  )!;
+  assert.deepEqual(
+    reloaded.executions.map(({ position }) => position),
+    [1451, 1450, 1449, 1448, 1447],
+  );
+});
+
+/** claim の結果ファイル保存に失敗した場合も、起動せず確定した状態を購読側に伝える。 */
+test(
+  "command chat refreshes when a waiting command fails before launch",
+  { timeout: 15000 },
+  async (t) => {
+    const task = await setup(t);
+    const main = await task.begin(task.target);
+    const executionId = randomUUID();
+    const result = await task.store().command.accept({
+      executionId,
+      target: task.target,
+      source: { target: task.target, turnId: main.turnId },
+      input: {
+        command: "echo should-not-start",
+        cwd: task.directory,
+        resume: "both",
+      },
+      recipient: task.recipient,
+    });
+    /** 通知を受け取った会話と同じ経路で現在の状態を読む。 */
+    const read = (target: SessionTarget) =>
+      task.store().command.readChatExecutions({
+        target,
+        messageSeqs: [],
+        turnIds: [main.turnId],
+      });
+    assert.equal((await read(task.target))[0]?.executions[0]?.state, "waiting");
+    await rename(
+      result.resultPath,
+      join(dirname(result.resultPath), "before-claim.json"),
+    );
+    await mkdir(result.resultPath);
+    const refreshed = Promise.withResolvers<Awaited<ReturnType<typeof read>>>();
+    await task.start((target) => {
+      void read(target).then(refreshed.resolve, refreshed.reject);
+    });
+    assert.equal(
+      (await refreshed.promise)[0]?.executions[0]?.state,
+      "save_failed",
+    );
+    assert.equal(await readFile(result.stdoutPath, "utf8"), "");
+    assert.deepEqual(task.notified, []);
+  },
+);
 
 /** 両公開入口・実シェル・通常ターンの永続受付を通し、条件と冪等性を検証する。 */
 test(
@@ -1747,10 +1896,9 @@ test(
     assert.deepEqual(run.commandResult?.source, created.commandSource);
     assert.equal(run.receiptId, null);
     assert.deepEqual(
-      (await firstTurnChat()).map(({ executionId, turnId }) => [
-        executionId,
-        turnId,
-      ]),
+      (await firstTurnChat()).flatMap(({ executions, turnId }) =>
+        executions.map(({ executionId }) => [executionId, turnId]),
+      ),
       [[run.executionId, first.turnId]],
     );
     await task.evalSchedules("2030-01-01T00:02:00Z", true);
@@ -1797,7 +1945,9 @@ test(
     assert.equal((await listRuns())[0]?.retryAt, null);
     assert.equal(task.notified.length, 0);
     assert.deepEqual(
-      (await firstTurnChat()).map(({ executionId }) => executionId),
+      (await firstTurnChat())[0]?.executions.map(
+        ({ executionId }) => executionId,
+      ),
       [id],
     );
 

@@ -20,6 +20,7 @@ import {
 } from "../../src-shared/session/session-command.js";
 import type {
   SessionCommandChatExecution,
+  SessionCommandChatPage,
   SessionCommandChatRead,
 } from "../../src-shared/session/session-command-chat.js";
 import {
@@ -228,52 +229,152 @@ export class SessionCommandStorage {
     return this.ownResult(actor.target, executionId);
   }
 
-  /** 実行行が保存された予約だけを含め、起点を持たない GUI 実行は Turn に結び付けない。 */
+  /** 未完了の実行を優先して残し、終了済みの履歴は起点ごとの受付順で区切る。 */
   readChatExecutions({
     target,
     messageSeqs,
     turnIds,
-  }: SessionCommandChatRead): SessionCommandChatExecution[] {
+    older,
+    expanded,
+  }: SessionCommandChatRead): SessionCommandChatPage[] {
     if (!messageSeqs.length && !turnIds.length) return [];
     const auxiliary = target.kind === "auxiliary";
-    return this.db
+    const mainId = sessionTargetMainId(target);
+    const mainIncarnationId = auxiliary
+      ? target.mainIncarnationId
+      : target.incarnationId;
+    const anchors = this.db
       .prepare(
         `
         WITH visible_turn_ids AS (SELECT value FROM json_each(?)),
              visible_message_seqs AS (SELECT value FROM json_each(?))
-        SELECT c.execution_id AS executionId, c.state,
-          json_extract(c.result_json, '$.exitCode') AS exitCode,
-          CAST(t.id AS TEXT) AS turnId,
+        SELECT CAST(t.id AS TEXT) AS turnId,
           t.user_message_seq AS userMessageSeq, t.assistant_message_seq AS assistantMessageSeq
-        FROM session_commands c
-        JOIN sessions_v6 m ON m.id = c.main_id
-        JOIN session_turns_v6 t ON t.id = json_extract(c.result_json, '$.source.turnId')
-        ${auxiliary ? "JOIN auxiliary_sessions a ON a.id = t.auxiliary_session_id AND a.parent_session_id = m.id" : ""}
-        WHERE c.main_id = ? AND m.incarnation_id = ?
-          AND json_extract(c.result_json, '$.source.target.kind') = ?
-          AND json_extract(c.result_json, '$.source.target.sessionId') = ${auxiliary ? "a.id" : "m.id"}
-          AND json_extract(c.result_json, '$.source.target.incarnationId') = ${auxiliary ? "a.created_at" : "m.incarnation_id"}
-          AND ${
-            auxiliary
-              ? `a.id = ? AND a.created_at = ?
-            AND json_extract(c.result_json, '$.source.target.mainSessionId') = m.id
-            AND json_extract(c.result_json, '$.source.target.mainIncarnationId') = m.incarnation_id`
-              : "t.session_id = m.id"
-          }
+        FROM session_turns_v6 t
+        ${
+          auxiliary
+            ? `JOIN auxiliary_sessions a ON a.id = t.auxiliary_session_id
+                 JOIN sessions_v6 m ON m.id = a.parent_session_id`
+            : "JOIN sessions_v6 m ON m.id = t.session_id"
+        }
+        WHERE m.id = ? AND m.incarnation_id = ?
+          ${auxiliary ? "AND a.id = ? AND a.created_at = ?" : ""}
+          ${older ? "AND CAST(t.id AS TEXT) = ?" : ""}
           AND (CAST(t.id AS TEXT) IN visible_turn_ids
             OR t.user_message_seq IN visible_message_seqs
             OR t.assistant_message_seq IN visible_message_seqs)
-        ORDER BY c.position
       `,
       )
       .all(
         JSON.stringify(turnIds),
         JSON.stringify(messageSeqs),
-        sessionTargetMainId(target),
-        auxiliary ? target.mainIncarnationId : target.incarnationId,
-        target.kind,
+        mainId,
+        mainIncarnationId,
         ...(auxiliary ? [target.sessionId, target.incarnationId] : []),
-      ) as SessionCommandChatExecution[];
+        ...(older ? [older.turnId] : []),
+      ) as Pick<
+      SessionCommandChatPage,
+      "turnId" | "userMessageSeq" | "assistantMessageSeq"
+    >[];
+    if (!anchors.length) return [];
+
+    const columns = `c.position, c.execution_id AS executionId, c.state,
+        json_extract(c.result_json, '$.exitCode') AS exitCode`;
+    const scope = `
+      WHERE c.main_id = $mainId
+        AND json_extract(c.result_json, '$.source.target.kind') = $kind
+        AND json_extract(c.result_json, '$.source.target.sessionId') = $sessionId
+        AND json_extract(c.result_json, '$.source.target.incarnationId') = $incarnationId
+        ${
+          auxiliary
+            ? `AND json_extract(c.result_json, '$.source.target.mainSessionId') = $mainId
+          AND json_extract(c.result_json, '$.source.target.mainIncarnationId') = $mainIncarnationId`
+            : ""
+        }
+    `;
+    const bind = {
+      mainId,
+      kind: target.kind,
+      sessionId: target.sessionId,
+      incarnationId: target.incarnationId,
+      ...(auxiliary ? { mainIncarnationId } : {}),
+    };
+    const origin = "json_extract(c.result_json, '$.source.turnId')";
+    const inProgress = "('waiting','running','stopping')";
+    const pageSize = 5;
+    const history = this.db.prepare(`
+      SELECT ${columns} FROM session_commands c
+        ${scope} AND ${origin} = $turnId AND c.state NOT IN ${inProgress}
+      ${older ? "AND c.position < $before" : ""}
+      ORDER BY c.position DESC LIMIT ${pageSize + 1}
+    `);
+    const activeByTurn = new Map<string, SessionCommandChatExecution[]>();
+    const delta = this.db.prepare(`
+      SELECT ${columns} FROM (
+        SELECT position FROM session_commands c
+          WHERE c.main_id = $mainId AND ${origin} = $turnId AND c.position > $after
+        UNION SELECT value FROM json_each($pending)
+      ) changed CROSS JOIN session_commands c ON c.position = changed.position
+        ${scope} AND ${origin} = $turnId AND c.state NOT IN ${inProgress}
+    `);
+    if (!older) {
+      const active = this.db
+        .prepare(
+          `
+        SELECT ${origin} AS turnId, ${columns} FROM session_commands c INDEXED BY session_commands_active
+          ${scope}
+          AND c.state IN ${inProgress}
+          AND ${origin} IN (SELECT value FROM json_each($turnIds))
+      `,
+        )
+        .all({
+          ...bind,
+          turnIds: JSON.stringify(anchors.map(({ turnId }) => turnId)),
+        }) as (SessionCommandChatExecution & { turnId: string })[];
+      for (const { turnId, ...execution } of active) {
+        const group = activeByTurn.get(turnId);
+        if (group) group.push(execution);
+        else activeByTurn.set(turnId, [execution]);
+      }
+    }
+
+    const expandedByTurn = new Map(
+      expanded?.map((range) => [range.turnId, range]),
+    );
+    const pages: SessionCommandChatPage[] = [];
+    for (const anchor of anchors) {
+      const { turnId } = anchor;
+      const range = !older && expandedByTurn.get(turnId);
+      const live = activeByTurn.get(turnId) ?? [];
+      if (range) {
+        // 終了済みの既読ページは読み返さず、追加受付と直前まで未完了だった実行を照合する。
+        const changed = delta.all({
+          ...bind,
+          turnId,
+          after: range.after,
+          pending: JSON.stringify(range.pending),
+        }) as SessionCommandChatExecution[];
+        pages.push({
+          ...anchor,
+          executions: [...changed, ...live],
+          nextCursor: null,
+        });
+        continue;
+      }
+      const results = history.all({
+        ...bind,
+        turnId,
+        ...(older ? { before: older.before } : {}),
+      }) as SessionCommandChatExecution[];
+      if (results.length || live.length || older)
+        pages.push({
+          ...anchor,
+          executions: [...results.slice(0, pageSize), ...live],
+          nextCursor:
+            results.length > pageSize ? results[pageSize - 1].position : null,
+        });
+    }
+    return pages;
   }
 
   /** 信頼された Home が、現行の個体と全体 FIFO の位置付きで実行履歴を参照する。 */

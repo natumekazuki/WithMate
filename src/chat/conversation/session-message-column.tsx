@@ -1,5 +1,6 @@
 import { SelectionActionOverlayContext } from "./selection-action-overlay-context.js";
 import {
+  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -2572,10 +2573,10 @@ export function SessionMessageColumn({
         ownerSessionId={inputReadContext.ownerSessionId}
       />
     ) : null;
-  const commandRows = new Map<number, typeof commands.executions>();
-  const commandTail: typeof commands.executions = [];
-  for (const execution of commands.executions) {
-    const { turnId, assistantMessageSeq, userMessageSeq } = execution;
+  const commandRows = new Map<number, typeof commands.pages>();
+  const commandTail: typeof commands.pages = [];
+  for (const page of commands.pages) {
+    const { turnId, assistantMessageSeq, userMessageSeq } = page;
     const index = [
       assistantMessageSeq === null
         ? undefined
@@ -2593,16 +2594,30 @@ export function SessionMessageColumn({
     );
     if (index !== undefined) {
       const row = commandRows.get(index);
-      if (row) row.push(execution);
-      else commandRows.set(index, [execution]);
-    } else if (turnId === liveWithMateTurnId) commandTail.push(execution);
+      if (row) row.push(page);
+      else commandRows.set(index, [page]);
+    } else if (turnId === liveWithMateTurnId) commandTail.push(page);
   }
-  /** 同じ実行はライブ中も保存後も実行 ID で識別する。 */
-  const renderCommand = (execution: (typeof commands.executions)[number]) => (
-    <SessionCommandChatNotice
-      key={execution.executionId}
-      execution={execution}
-    />
+  /** 古い実行を表示する操作は、履歴が続く起点の応答にだけ置く。 */
+  const renderCommands = (page: (typeof commands.pages)[number]) => (
+    <Fragment key={page.turnId}>
+      {page.nextCursor !== null ? (
+        <button
+          type="button"
+          className="related-session-route"
+          disabled={commands.busy}
+          onClick={() => commands.load(page.turnId)}
+        >
+          <span className="related-session-title">Load Earlier Commands</span>
+        </button>
+      ) : null}
+      {page.executions.map((execution) => (
+        <SessionCommandChatNotice
+          key={execution.executionId}
+          execution={execution}
+        />
+      ))}
+    </Fragment>
   );
   /** 送信カードを応答内の記録済み位置へ割り当て、位置未確定または本文より先なら末尾に添える。 */
   const renderInlineSent = (items: typeof liveSent, text: string) =>
@@ -3492,7 +3507,7 @@ export function SessionMessageColumn({
                                 {shouldRenderFullMessage
                                   ? commandRows
                                       .get(absoluteIndex)
-                                      ?.map(renderCommand)
+                                      ?.map(renderCommands)
                                   : null}
                                 <TurnInputStatus message={message} />
                                 {isSessionOrigin && read.readError ? (
@@ -3897,7 +3912,7 @@ export function SessionMessageColumn({
             ) : null}
             {commandTail.length ? (
               <div className="issued-coordination-tail">
-                {commandTail.map(renderCommand)}
+                {commandTail.map(renderCommands)}
               </div>
             ) : null}
             {commands.failed ? (
@@ -3906,6 +3921,7 @@ export function SessionMessageColumn({
                 <button
                   type="button"
                   className="related-session-route"
+                  disabled={commands.busy}
                   onClick={commands.retry}
                 >
                   Retry

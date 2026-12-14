@@ -254,7 +254,10 @@ export class SessionCommandService {
         if (this.dirty) continue;
         return;
       }
-      if (command.state !== "running") continue;
+      if (command.state !== "running") {
+        this.deps.changed?.(command.target);
+        continue;
+      }
       const controller = new AbortController();
       this.active = { executionId: command.executionId, controller };
       let outcome: Awaited<ReturnType<typeof runSessionCommand>>;
