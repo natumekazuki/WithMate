@@ -23,6 +23,7 @@ import {
   deleteOrphanedSessionFolders,
   maintainSessionStorage,
 } from "../../src-electron/session/session-storage-maintenance.js";
+import { QueuedTurnPreStartCanceledError } from "../../src-electron/session/session-runtime-storage-contract.js";
 import { SessionCommandService } from "../../src-electron/session/session-command-service.js";
 import {
   QueuedInputPreDispatchError,
@@ -189,6 +190,18 @@ async function setup(
         typeof createV6StorageWorkerBundle
       >["stores"]["command"]["deliverCheckIn"]
     >;
+    onCancelPendingCheckIns?: (
+      executionId: string,
+      forward: () => ReturnType<
+        ReturnType<
+          typeof createV6StorageWorkerBundle
+        >["stores"]["command"]["cancelPendingCheckIns"]
+      >,
+    ) => ReturnType<
+      ReturnType<
+        typeof createV6StorageWorkerBundle
+      >["stores"]["command"]["cancelPendingCheckIns"]
+    >;
   },
 ) {
   const directory = await mkdtemp(join(tmpdir(), "withmate-command-"));
@@ -338,6 +351,14 @@ async function setup(
             return (executionId: string, sequence: number) =>
               options.onDeliverCheckIn!(executionId, sequence, () =>
                 store.deliverCheckIn(executionId, sequence),
+              );
+          if (
+            method === "cancelPendingCheckIns" &&
+            options?.onCancelPendingCheckIns
+          )
+            return (executionId: string) =>
+              options.onCancelPendingCheckIns!(executionId, () =>
+                store.cancelPendingCheckIns(executionId),
               );
           if (method === "control")
             return async (...args: Parameters<typeof store.control>) => {
@@ -4766,5 +4787,500 @@ test(
     assert.equal(retryTask.notified[0]?.captured.origin?.kind, "command");
     assert.equal(deliverCheckInCalls, 1);
     assert.deepEqual(retryTask.runtimeErrors, []);
+  },
+);
+
+/** Worker の待機列に開始保存が先に並んだ状態で shell_exit が観測され、DB running のまま cancelPendingCheckIns より先に開始保存が走っても、共有失効フラグで開始前取消に落とす。 */
+test(
+  "queued start-commit waiting in the storage worker cancels when shell_exit arrives ahead of cancelPendingCheckIns",
+  { timeout: 30000 },
+  async (t) => {
+    for (const kind of ["main", "auxiliary"] as const) {
+      const clock = createVirtualClock();
+      let emitShellExitFile = "";
+      let releaseSupervisorFile = "";
+      const events: string[] = [];
+      const shellExitObserved = Promise.withResolvers<void>();
+      const cancelQueued = Promise.withResolvers<void>();
+      const cancelFinished = Promise.withResolvers<void>();
+
+      const task = await setup(t, {
+        commandClock: clock,
+        /** cancelPendingCheckIns が開始保存より後ろで送られ、開始保存の拒否より後に完了することを記録する。 */
+        onCancelPendingCheckIns: async (_executionId, forward) => {
+          events.push("cancel-sent");
+          cancelQueued.resolve();
+          await forward();
+          events.push("cancel-finished");
+          cancelFinished.resolve();
+        },
+        /** ゲートで shell_exit と監督終了を段階的に起こすテスト監督プロセス。 */
+        spawnOwnedCommand: () => {
+          const script = [
+            'const fs = require("node:fs");',
+            "const exitGate = process.argv[1];",
+            "const supervisorGate = process.argv[2];",
+            "let sentExit = false;",
+            'process.send({ kind: "provider_spawned" });',
+            "const timer = setInterval(() => {",
+            "  if (!sentExit && fs.existsSync(exitGate)) {",
+            "    sentExit = true;",
+            '    process.send({ kind: "shell_exit", code: 0 });',
+            "  }",
+            "  if (sentExit && fs.existsSync(supervisorGate)) {",
+            "    clearInterval(timer);",
+            "    process.exit(0);",
+            "  }",
+            "}, 20);",
+          ].join(" ");
+          const child = spawn(
+            process.execPath,
+            ["-e", script, emitShellExitFile, releaseSupervisorFile],
+            {
+              stdio: ["pipe", "pipe", "pipe", "ipc"],
+              windowsHide: true,
+            },
+          ) as ChildProcessWithoutNullStreams;
+          const status = observeShellStatus(child);
+          status.onShellExit(() => {
+            events.push("shell-exit-observed");
+            shellExitObserved.resolve();
+          });
+          return {
+            child,
+            ready: new Promise<void>((resolve, reject) => {
+              child.on("message", (msg: unknown) => {
+                if (
+                  msg &&
+                  typeof msg === "object" &&
+                  "kind" in msg &&
+                  msg.kind === "provider_spawned"
+                )
+                  resolve();
+              });
+              child.once("error", reject);
+            }),
+            /** テスト用監督を停止する。 */
+            terminate: () => {
+              child.kill();
+            },
+            /** テスト用監督の解放は不要。 */
+            release: () => undefined,
+            /** 監督が終了していなければ真。 */
+            hasProcesses: () =>
+              child.exitCode === null && child.signalCode === null,
+            actualExit: status.actualExit,
+            failedToStart: status.failedToStart,
+            onShellExit: status.onShellExit,
+          };
+        },
+      });
+
+      emitShellExitFile = join(task.directory, `${kind}-queue-emit-shell-exit`);
+      releaseSupervisorFile = join(
+        task.directory,
+        `${kind}-queue-release-supervisor`,
+      );
+      const savedMainBefore = await task
+        .store()
+        .session.getSession(task.target.sessionId);
+      assert.ok(savedMainBefore);
+      const updatedMain = await task.store().session.upsertSession({
+        ...savedMainBefore,
+        model: "gpt-5.4",
+      });
+      task.recipient.executionOptions =
+        captureSessionExecutionOptions(updatedMain);
+      const savedAuxBefore = await task
+        .store()
+        .auxiliary.getAuxiliarySession(task.auxTarget.sessionId);
+      assert.ok(savedAuxBefore);
+      await task.store().auxiliary.upsertAuxiliarySession({
+        ...savedAuxBefore,
+        model: "gpt-5.4",
+      });
+
+      const actor =
+        kind === "main"
+          ? await task.begin(task.target)
+          : await task.begin(task.auxTarget);
+      await task.start();
+
+      const settings = createDefaultAppSettings();
+      const testModel = "gpt-5.4";
+      const testEffort = "medium";
+      const catalog: ModelCatalogSnapshot = {
+        providers: [
+          {
+            id: task.recipient.provider,
+            label: task.recipient.provider,
+            defaultModelId: testModel,
+            defaultReasoningEffort: testEffort,
+            models: [
+              {
+                id: testModel,
+                label: testModel,
+                reasoningEfforts: [testEffort],
+              },
+            ],
+          },
+        ],
+      };
+
+      const executionId = randomUUID();
+      await actor.mcp("command_run", {
+        requestId: executionId,
+        command: "echo ignored-by-queue-race-fixture",
+        cwd: task.directory,
+        resume: "both",
+        checkInMinutes: 5,
+      });
+      await until(async () => clock.pendingCount() === 1 || undefined);
+      await clock.advance(5 * 60_000);
+      await until(async () => task.notified.length === 1 || undefined);
+      const checkInReceipt = task.notified[0]!;
+      assert.ok(task.commandService().getCheckInRevocationState(executionId));
+
+      let providerRunCount = 0;
+      let startCommitAttempted = 0;
+      let startCommitError: unknown = null;
+      const isAux = kind === "auxiliary";
+      const runtime = new SessionRuntimeService({
+        /** 本物の保存先から対象 Main/Aux Session を読む。 */
+        getSession: async (id) => {
+          if (!isAux) return await task.store().session.getSession(id);
+          const savedAux = await task.store().auxiliary.getAuxiliarySession(id);
+          if (!savedAux) return null;
+          return {
+            ...buildNewSession({
+              id: savedAux.id,
+              taskTitle: savedAux.title,
+              workspacePath: task.directory,
+              workspaceLabel: "Workspace",
+              branch: "",
+              characterId: "mate",
+              character: "Mate",
+              characterIconPath: "",
+              characterThemeColors: { main: "#fff", sub: "#000" },
+              approvalMode: savedAux.approvalMode,
+            }),
+            incarnationId: savedAux.createdAt,
+            provider: savedAux.provider,
+            model: savedAux.model,
+            reasoningEffort: savedAux.reasoningEffort,
+            codexSandboxMode: savedAux.codexSandboxMode,
+            codexSpeed: savedAux.codexSpeed,
+            codexReviewer: savedAux.codexReviewer,
+            runState: savedAux.runState,
+            status: savedAux.runState === "running" ? "running" : "idle",
+            messages: savedAux.messages,
+            updatedAt: savedAux.updatedAt,
+          };
+        },
+        /** Main と Auxiliary を本番と同じ条件で区別する。 */
+        isAuxiliarySession: () => isAux,
+        /** テストでは既存設定をそのまま返す。 */
+        getAppSettings: async () => settings,
+        /** テストでは単一モデルの組み込みカタログをそのまま返す。 */
+        resolveProviderCatalog: async () => ({
+          snapshot: catalog,
+          provider: catalog.providers[0]!,
+        }),
+        /** 検証対象の開始保存のみを使うため未呼出。 */
+        persistRunningTurnStart: async () => {
+          throw new Error("Unexpected persistRunningTurnStart");
+        },
+        /** キュー捕捉添付は空なのでそのまま通す。 */
+        assertCapturedComposerAttachmentsAvailable: async () => undefined,
+        /** Worker の単一 tail を先行書込みで詰まらせ、開始保存を先に積んでから shell_exit を観測させる。 */
+        persistQueuedTurnStart: async (
+          runningSession,
+          expectedMessageCount,
+          queueId,
+          turn,
+          commandCheckInRevocationState,
+        ) => {
+          startCommitAttempted += 1;
+          assert.ok(commandCheckInRevocationState instanceof SharedArrayBuffer);
+          const userMessage = runningSession.messages.at(-1)!;
+          const auxMeta = isAux
+            ? await task
+                .store()
+                .auxiliary.getAuxiliarySessionMetadata(actor.target.sessionId)
+            : null;
+          if (isAux) assert.ok(auxMeta);
+
+          const lockDb = openAppDatabase(
+            join(task.directory, "withmate-v6.db"),
+          );
+          let lockHeld = false;
+          let blocker: Promise<unknown> | undefined;
+          let startPromise: Promise<{ queuedTurn?: unknown } | null>;
+          try {
+            lockDb.exec("BEGIN IMMEDIATE");
+            lockHeld = true;
+
+            // Worker の単一 tail を SQLite 書込みロック待ちで一時停止させる。
+            blocker = task
+              .store()
+              .session.setSessionPinned(task.target.sessionId, true);
+            await delay(40);
+
+            // 開始保存 RPC を cancelPendingCheckIns より先に Worker の tail へ積む。
+            startPromise = isAux
+              ? task.store().auxiliary.appendAuxiliaryRunningTurnStart({
+                  auxiliarySessionId: auxMeta!.id,
+                  parentSessionId: auxMeta!.parentSessionId,
+                  createdAt: auxMeta!.createdAt,
+                  expectedMessageCount,
+                  userMessage,
+                  updatedAt: runningSession.updatedAt,
+                  queuedTurn: {
+                    queueId,
+                    turn,
+                    commandCheckInRevocationState,
+                  },
+                })
+              : task.store().session.appendRunningTurnStart({
+                  sessionId: runningSession.id,
+                  incarnationId: getSessionIncarnationId(runningSession),
+                  expectedMessageCount,
+                  userMessage,
+                  updatedAt: runningSession.updatedAt,
+                  queuedTurn: {
+                    queueId,
+                    turn,
+                    commandCheckInRevocationState,
+                  },
+                });
+            void startPromise.then(
+              () => {
+                events.push("start-commit-succeeded");
+              },
+              (error: unknown) => {
+                startCommitError = error;
+                events.push("start-commit-rejected");
+              },
+            );
+            events.push("start-commit-sent");
+            await delay(30);
+
+            // 開始保存が Worker 待ちのあいだに shell_exit を観測させ、cancelPendingCheckIns を後ろへ積む。
+            await writeFile(emitShellExitFile, "");
+            await Promise.all([
+              shellExitObserved.promise,
+              cancelQueued.promise,
+            ]);
+            await delay(30);
+
+            // ロック解放前：DB は running のまま、キュー行も starting のまま（取消操作はまだ未実行）。
+            const commandRow = lockDb
+              .prepare(
+                "SELECT state FROM session_commands WHERE execution_id = ?",
+              )
+              .get(executionId) as { state: string } | undefined;
+            const queueRow = lockDb
+              .prepare(
+                "SELECT state, turn_id FROM session_turn_queue_v6 WHERE id = ?",
+              )
+              .get(checkInReceipt.id) as
+              { state: string; turn_id: string | null } | undefined;
+            assert.equal(commandRow?.state, "running");
+            assert.equal(queueRow?.state, "starting");
+            assert.equal(queueRow?.turn_id, null);
+            assert.equal(
+              task.commandService().isCheckInPending(executionId),
+              false,
+            );
+          } finally {
+            if (lockHeld) {
+              try {
+                lockDb.exec("ROLLBACK");
+              } catch {
+                /* 既に解放済みなら無視する。 */
+              }
+            }
+            lockDb.close();
+            events.push("lock-released");
+          }
+
+          await blocker;
+          const started = await startPromise;
+          assert.ok(started?.queuedTurn);
+          return {
+            session: runningSession,
+            turn: started.queuedTurn as typeof turn & {
+              id: number;
+              createdAt: string;
+            },
+          };
+        },
+        /** 検証対象外。 */
+        appendRunningInput: async () => {
+          throw new Error("Unexpected appendRunningInput");
+        },
+        /** 検証対象外。 */
+        checkpointRuntimeMetadata: async () => {
+          throw new Error("Unexpected checkpointRuntimeMetadata");
+        },
+        /** 検証対象外。 */
+        appendTerminalSession: async () => {
+          throw new Error("Unexpected appendTerminalSession");
+        },
+        /** キュー入力は捕捉済み本文を使うため未呼出。 */
+        resolveComposerPreview: async () => {
+          throw new Error("Unexpected resolveComposerPreview");
+        },
+        /** 検証対象外。 */
+        createSessionTurn: async () => {
+          throw new Error("Unexpected createSessionTurn");
+        },
+        /** 検証対象外。 */
+        updateSessionTurn: async () => {
+          throw new Error("Unexpected updateSessionTurn");
+        },
+        /** 検証対象外。 */
+        broadcastLiveSessionRun: () => undefined,
+        /** 開始保存で止められるため Provider は一度も呼ばれない。 */
+        getProviderCodingAdapter: () => ({
+          /** 検証対象外。 */
+          composePrompt: () => {
+            throw new Error("Unexpected composePrompt");
+          },
+          /** 検証対象外。 */
+          getProviderQuotaTelemetry: async () => null,
+          /** Provider 実行が呼ばれたら即座に検出する。 */
+          runSessionTurn: async () => {
+            providerRunCount += 1;
+            throw new Error("Provider turn must not start after shell_exit");
+          },
+          /** 検証対象外。 */
+          invalidateSessionThread: async () => undefined,
+          /** 検証対象外。 */
+          invalidateAllSessionThreads: async () => undefined,
+        }),
+        /** 検証対象外。 */
+        getLiveSessionRun: () => null,
+        /** 検証対象外。 */
+        setLiveSessionRun: () => undefined,
+        /** 検証対象外。 */
+        waitForApprovalDecision: async () => {
+          throw new Error("Unexpected approval request");
+        },
+        /** 検証対象外。 */
+        waitForElicitationResponse: async () => {
+          throw new Error("Unexpected elicitation request");
+        },
+        /** 検証対象外。 */
+        setProviderQuotaTelemetry: () => undefined,
+        /** 検証対象外。 */
+        setSessionContextTelemetry: () => undefined,
+        /** 検証対象外。 */
+        invalidateProviderSessionThread: () => undefined,
+        /** 検証対象外。 */
+        scheduleProviderQuotaTelemetryRefresh: () => undefined,
+        /** 検証対象外。 */
+        resolvePendingApprovalRequest: () => undefined,
+        /** 検証対象外。 */
+        resolvePendingElicitationRequest: () => undefined,
+      });
+
+      const queueService = new SessionTurnQueueService({
+        store: task.store().queue,
+        /** 検証対象の 1 件を即座に starting へ進める。 */
+        isRunInFlight: () => false,
+        /** 実行中の共有失効フラグを本番と同じく runQueuedSessionTurn へ渡す。 */
+        dispatch: (receipt, onStarted, control) =>
+          runtime.runQueuedSessionTurn(
+            receipt,
+            onStarted,
+            control,
+            () => true,
+            task.commandService().getCheckInRevocationState(executionId) ??
+              undefined,
+          ),
+        /** テストでは通知購読不要。 */
+        onChanged: () => undefined,
+      });
+      /** テスト終了時に検証用キューサービスを閉じる。 */
+      t.after(() => queueService.close());
+      await queueService.start();
+      const settled = await until(async () => {
+        const current = await task
+          .store()
+          .queue.getReceiptById(actor.target, checkInReceipt.id);
+        return current &&
+          current.state !== "queued" &&
+          current.state !== "starting"
+          ? current
+          : undefined;
+      });
+      await cancelFinished.promise;
+      await queueService.close();
+
+      assert.equal(startCommitAttempted, 1, JSON.stringify(settled));
+      assert.ok(
+        startCommitError instanceof QueuedTurnPreStartCanceledError,
+        String(startCommitError),
+      );
+      assert.equal(
+        startCommitError.message,
+        "The command is no longer running.",
+      );
+      assert.ok(
+        events.indexOf("start-commit-sent") >= 0 &&
+          events.indexOf("start-commit-sent") < events.indexOf("cancel-sent"),
+        JSON.stringify(events),
+      );
+      assert.ok(
+        events.indexOf("cancel-sent") < events.indexOf("lock-released"),
+        JSON.stringify(events),
+      );
+      assert.ok(
+        events.indexOf("lock-released") <
+          events.indexOf("start-commit-rejected"),
+        JSON.stringify(events),
+      );
+      assert.ok(
+        events.indexOf("start-commit-rejected") <
+          events.indexOf("cancel-finished"),
+        JSON.stringify(events),
+      );
+      assert.equal(
+        events.includes("start-commit-succeeded"),
+        false,
+        JSON.stringify(events),
+      );
+
+      assert.equal(settled.state, "canceled", JSON.stringify(settled));
+      assert.equal(settled.reason, "The command is no longer running.");
+      assert.equal(settled.turnId, null);
+      assert.equal(providerRunCount, 0);
+      assert.equal((await actor.get(executionId)).state, "running");
+      if (isAux) {
+        const savedAux = await task
+          .store()
+          .auxiliary.getAuxiliarySession(actor.target.sessionId);
+        assert.equal(savedAux?.runState, "idle");
+        assert.equal(savedAux?.messages.length, 0);
+      } else {
+        const currentMain = await task
+          .store()
+          .session.getSession(actor.target.sessionId);
+        assert.equal(currentMain?.runState, "idle");
+        assert.equal(currentMain?.messages.length, 0);
+      }
+
+      // 監督プロセスを解放すると、コマンド本体は既存どおり completed + 完了通知 1 件へ進む。
+      await writeFile(releaseSupervisorFile, "");
+      await until(
+        async () =>
+          (await actor.get(executionId)).state === "completed" || undefined,
+      );
+      await until(async () => task.notified.length === 2 || undefined);
+      assert.equal(task.notified[1]?.captured.origin?.kind, "command");
+      assert.equal(task.notified[1]?.captured.origin?.command?.exitCode, 0);
+      assert.deepEqual(task.runtimeErrors, []);
+    }
   },
 );

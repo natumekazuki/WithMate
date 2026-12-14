@@ -5806,6 +5806,7 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
             onStarted,
             control,
             queuedDispatchPendingCheck(receipt.dispatched?.origin),
+            commandCheckInRevocationState(receipt.dispatched?.origin),
           );
         const result = await (auxiliary
           ? auxiliaryLiveRunParents.trackRun(auxiliary, owner, run)
@@ -6222,12 +6223,19 @@ function requireSessionRuntimeService(): SessionRuntimeService {
             expectedMessageCount,
           ),
         /** キュー ID とターン情報を指定して通常 Session の開始を保存する。 */
-        persistQueuedTurnStart: (session, count, queueId, turn) =>
+        persistQueuedTurnStart: (
+          session,
+          count,
+          queueId,
+          turn,
+          commandCheckInRevocationState,
+        ) =>
           requireMainSessionPersistenceFacade().persistQueuedTurnStart(
             session,
             count,
             queueId,
             turn,
+            commandCheckInRevocationState,
           ),
         /** Character 制作 Session に残ったランタイム状態を保存窓口でクリアする。 */
         clearCharacterAuthoringRuntimeState: (session) =>
@@ -6552,12 +6560,19 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
             expectedMessageCount,
           ),
         /** キューに紐づく Auxiliary ターンの開始を保存する。 */
-        persistQueuedTurnStart: (session, count, queueId, turn) =>
+        persistQueuedTurnStart: (
+          session,
+          count,
+          queueId,
+          turn,
+          commandCheckInRevocationState,
+        ) =>
           requireAuxiliarySessionService().persistQueuedTurnStart(
             session,
             count,
             queueId,
             turn,
+            commandCheckInRevocationState,
           ),
         /** 実行中に受理した追加入力を Auxiliary の会話に保存する。 */
         appendRunningInput: (...args) =>
@@ -8295,6 +8310,20 @@ async function prepareManagedSubagentReturns(
       },
       asInput,
     ),
+  );
+}
+
+/** 定期確認 Turn の開始保存へ、Main の終了観測を待ち行列非依存で伝える共有失効フラグを解決する。 */
+function commandCheckInRevocationState(
+  origin: SessionTurnQueueOrigin | undefined,
+): SharedArrayBuffer | undefined {
+  if (origin?.kind !== "command-check-in" || !origin.commandCheckIn) {
+    return undefined;
+  }
+  return (
+    sessionCommandService?.getCheckInRevocationState(
+      origin.commandCheckIn.executionId,
+    ) ?? undefined
   );
 }
 

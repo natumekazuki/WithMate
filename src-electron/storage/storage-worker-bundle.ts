@@ -22,6 +22,7 @@ import {
 import {
   assertRuntimeTurnAdmission,
   currentWorkerRuntimeTurnAdmission,
+  isRevocationState,
   runWithRuntimeTurnAdmission,
   type WorkerRuntimeTurnAdmission,
 } from "../platform/agent-runtime/runtime-turn-admission.js";
@@ -452,14 +453,6 @@ const SCHEDULE_READS = new Set([
 
 let instances: StorageInstances | null = null;
 let conversationQueries: ConversationQueryCoordinator | null = null;
-
-/** Worker の受付フラグは一つの共有整数で、権限の所有者が値を格納する。 */
-function isRevocationState(value: unknown): value is SharedArrayBuffer {
-  return (
-    value instanceof SharedArrayBuffer &&
-    value.byteLength === Int32Array.BYTES_PER_ELEMENT
-  );
-}
 
 /** V6 スキーマを準備・検証し、Worker が所有するストアと許可するコマンドを構成する。 */
 function createStoreHandlers(data: StorageWorkerEntryData) {

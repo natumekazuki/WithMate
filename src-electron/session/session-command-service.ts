@@ -8,7 +8,11 @@ import {
 import { setTimeout as delay } from "node:timers/promises";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
-import { runWithoutRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
+import {
+  createRevocationState,
+  markRevocationStateRevoked,
+  runWithoutRuntimeTurnAdmission,
+} from "../platform/agent-runtime/runtime-turn-admission.js";
 import {
   posixProcessGroupExists,
   type spawnOwnedCommandProcess,
@@ -59,6 +63,7 @@ type ActiveCommandExecution = {
   nextCheckInSequence: number;
   ending: boolean;
   checkInStopped: boolean;
+  checkInRevocationState: SharedArrayBuffer;
   cancelCheckInTimer: (() => void) | null;
 };
 
@@ -148,6 +153,8 @@ export class SessionCommandService {
     clearTimeout(this.notificationTimer);
     for (const entry of this.active.values()) {
       entry.ending = true;
+      entry.checkInStopped = true;
+      markRevocationStateRevoked(entry.checkInRevocationState);
       this.clearCheckInTimer(entry);
       entry.controller.abort();
     }
@@ -184,16 +191,16 @@ export class SessionCommandService {
     this.wakeNotifications();
   }
 
+  /** 実行中コマンドの定期確認がまだ有効なときだけ、Worker の開始保存へ渡す共有失効フラグを返す。 */
+  getCheckInRevocationState(executionId: string): SharedArrayBuffer | null {
+    const entry = this.active.get(executionId);
+    if (!entry || this.isCheckInStopped(entry)) return null;
+    return entry.checkInRevocationState;
+  }
+
   /** 起動直前の通常 Turn 開始判定から参照する。実プロセスが停止・終了観測済みなら false を返す。 */
   isCheckInPending(executionId: string): boolean {
-    const entry = this.active.get(executionId);
-    return Boolean(
-      entry &&
-      !entry.ending &&
-      !entry.checkInStopped &&
-      !entry.controller.signal.aborted &&
-      !this.closing,
-    );
+    return this.getCheckInRevocationState(executionId) !== null;
   }
 
   /** 保存した実行を受理済みとして起こす。発火の呼び出し元の Turn の権限は持ち越さない。 */
@@ -312,6 +319,8 @@ export class SessionCommandService {
     const entry = this.active.get(executionId);
     if (entry) {
       entry.ending = true;
+      entry.checkInStopped = true;
+      markRevocationStateRevoked(entry.checkInRevocationState);
       this.clearCheckInTimer(entry);
       entry.controller.abort();
     }
@@ -347,6 +356,7 @@ export class SessionCommandService {
           nextCheckInSequence: 1,
           ending: false,
           checkInStopped: false,
+          checkInRevocationState: createRevocationState(),
           cancelCheckInTimer: null,
         };
         entry.done = this.runClaimed(command, entry, settleLaunch)
@@ -356,6 +366,8 @@ export class SessionCommandService {
           })
           .finally(() => {
             entry.ending = true;
+            entry.checkInStopped = true;
+            markRevocationStateRevoked(entry.checkInRevocationState);
             this.clearCheckInTimer(entry);
             if (this.active.get(executionId) === entry) {
               this.active.delete(executionId);
@@ -527,6 +539,7 @@ export class SessionCommandService {
       if (result.status === "stop") {
         stopped = true;
         entry.checkInStopped = true;
+        markRevocationStateRevoked(entry.checkInRevocationState);
         this.clearCheckInTimer(entry);
         return;
       }
@@ -566,6 +579,7 @@ export class SessionCommandService {
   ): void {
     entry.ending = true;
     entry.checkInStopped = true;
+    markRevocationStateRevoked(entry.checkInRevocationState);
     this.clearCheckInTimer(entry);
     if (!cancelInStorage) return;
     const work = runWithoutRuntimeTurnAdmission(() =>

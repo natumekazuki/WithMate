@@ -187,7 +187,11 @@ export type AuxiliaryRuntimeWriteInput = {
 export type AuxiliaryRunningTurnStartInput = AuxiliaryRuntimeWriteInput & {
   userMessage: Message;
   characterRuntimeSnapshot?: AuxiliarySession["characterRuntimeSnapshot"];
-  queuedTurn?: { queueId: string; turn: SessionTurnInput };
+  queuedTurn?: {
+    queueId: string;
+    turn: SessionTurnInput;
+    commandCheckInRevocationState?: SharedArrayBuffer;
+  };
 };
 /** 現在の Turn にユーザー入力を追記する入力。キューからの入力ならその受領記録も照合する。 */
 export type AuxiliarySteerAppendInput = AuxiliaryRuntimeWriteInput & {
@@ -821,7 +825,11 @@ export class AuxiliarySessionStorage {
             sessionId: current.id,
             incarnationId: current.createdAt,
           });
-          assertCommandCheckInStillRunning(db, captured);
+          assertCommandCheckInStillRunning(
+            db,
+            captured,
+            input.queuedTurn.commandCheckInRevocationState,
+          );
           queuedTurn = insertSessionTurn(
             db,
             { sessionId: null, auxiliarySessionId: current.id },

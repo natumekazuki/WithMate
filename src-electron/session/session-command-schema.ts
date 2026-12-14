@@ -1,6 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
 import { LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES } from "../../src-shared/session/session-command.js";
 import type { SessionTurnQueueCapturedInput } from "../../src-shared/session/session-turn-queue.js";
+import {
+  isRevocationState,
+  isRevocationStateRevoked,
+} from "../platform/agent-runtime/runtime-turn-admission.js";
 import { QueuedTurnPreStartCanceledError } from "./session-runtime-storage-contract.js";
 
 /** 永続 FIFO の受付順と、結果保存中の Session を照会するためのテーブル。 */
@@ -52,12 +56,21 @@ export function migrateLegacySessionCommandCheckInMinutes(
   ).run(LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES);
 }
 
-/** 定期確認 Turn の開始保存トランザクション内で、対象コマンドがまだ running のままか照合する。 */
+/** 定期確認 Turn の開始保存トランザクション内で、Main からの共有失効フラグと DB 上の running 状態を照合する。 */
 export function assertCommandCheckInStillRunning(
   db: DatabaseSync,
   captured: SessionTurnQueueCapturedInput,
+  revocationState?: SharedArrayBuffer,
 ): void {
+  if (revocationState !== undefined && !isRevocationState(revocationState)) {
+    throw new Error("Command check-in revocation state is invalid.");
+  }
   if (captured.origin?.kind !== "command-check-in") return;
+  if (revocationState && isRevocationStateRevoked(revocationState)) {
+    throw new QueuedTurnPreStartCanceledError(
+      "The command is no longer running.",
+    );
+  }
   const executionId = captured.origin.commandCheckIn?.executionId;
   if (!executionId) {
     throw new QueuedTurnPreStartCanceledError(

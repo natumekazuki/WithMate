@@ -158,6 +158,7 @@ export type SessionRuntimeServiceDeps = {
     expectedMessageCount: number,
     queueId: string,
     turn: SessionTurnInput,
+    commandCheckInRevocationState?: SharedArrayBuffer,
   ): Awaitable<{ session: Session; turn: SessionTurnRecord }>;
   /** キューに捕捉した添付を送信前に検証し、利用不能なら開始を拒否する。 */
   assertCapturedComposerAttachmentsAvailable?(
@@ -734,6 +735,7 @@ type QueuedTurnContext = {
     userMessageSeq: number;
   }) => Promise<void>;
   isManagedRequestPending?: () => boolean;
+  commandCheckInRevocationState?: SharedArrayBuffer;
   startIssued?: boolean;
   outcome?: SessionTurnQueueDispatchResult;
 };
@@ -1746,6 +1748,7 @@ export class SessionRuntimeService {
     onStarted: QueuedTurnContext["onStarted"],
     control?: SessionTurnQueueDispatchControl,
     isManagedRequestPending?: () => boolean,
+    commandCheckInRevocationState?: SharedArrayBuffer,
   ): Promise<SessionTurnQueueDispatchResult> {
     if (!receipt.dispatched)
       throw new Error(
@@ -1756,6 +1759,7 @@ export class SessionRuntimeService {
       input: receipt.dispatched,
       onStarted,
       isManagedRequestPending,
+      commandCheckInRevocationState,
     };
     const controller = new AbortController();
     if (
@@ -2231,6 +2235,7 @@ export class SessionRuntimeService {
             session: runningSession,
             executionOptions,
           }),
+          queued.commandCheckInRevocationState,
         );
         runningSession = started.session;
         runningTurn = started.turn;

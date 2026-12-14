@@ -2662,7 +2662,11 @@ export class SessionStorageV6 {
           sessionId,
           incarnationId: currentRow.incarnation_id,
         });
-        assertCommandCheckInStillRunning(this.db, captured);
+        assertCommandCheckInStillRunning(
+          this.db,
+          captured,
+          input.queuedTurn.commandCheckInRevocationState,
+        );
       }
 
       const runtimePolicyJson = JSON.stringify({

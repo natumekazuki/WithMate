@@ -193,13 +193,14 @@ export function createMainSessionRuntime(
         deps.sessions.persistRunningTurnStart(session, count),
       ),
     persistQueuedTurnStart: deps.sessions.persistQueuedTurnStart
-      ? (session, count, queueId, turn) =>
+      ? (session, count, queueId, turn, commandCheckInRevocationState) =>
           guarded("queued turn start", () =>
             deps.sessions.persistQueuedTurnStart!(
               session,
               count,
               queueId,
               turn,
+              commandCheckInRevocationState,
             ),
           )
       : undefined,
