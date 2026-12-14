@@ -265,6 +265,7 @@ export function ScheduleDetailDialog({
   const sessionSelectRef = useRef<HTMLButtonElement>(null);
   const closeFocusRef = useRef<HTMLButtonElement>(null);
   const backFocusRef = useRef<HTMLButtonElement>(null);
+  const returnRunFocusRef = useRef<HTMLButtonElement>(null);
 
   // フォーム編集用の下書き状態
   const [createId, setCreateId] = useState<string>(() => crypto.randomUUID());
@@ -324,6 +325,10 @@ export function ScheduleDetailDialog({
   const [runsError, setRunsError] = useState("");
   const [runsReloadTick, setRunsReloadTick] = useState(0);
   const [openingRunKey, setOpeningRunKey] = useState<string | null>(null);
+  const [returnFocusRunKey, setReturnFocusRunKey] = useState<string | null>(
+    null,
+  );
+  const [commandDetailBusy, setCommandDetailBusy] = useState(false);
   const [openRunError, setOpenRunError] = useState<{
     kind: "result" | "conversation";
     message: string;
@@ -332,20 +337,12 @@ export function ScheduleDetailDialog({
   const activeSchedule =
     mode.kind === "new" || mode.kind === "command" ? null : mode.schedule;
   const activeScheduleId = activeSchedule?.id ?? null;
-  const commandDetailView = useCommandRunDetailView({
-    api,
-    request:
-      mode.kind === "command"
-        ? {
-            target: mode.target,
-            executionId: mode.executionId,
-            initialResult: mode.initialResult,
-            initialWaitingPosition: mode.initialWaitingPosition,
-          }
-        : null,
-    targetOptions,
-    targetDisplayMap,
-  });
+  const preservedScheduleId =
+    mode.kind === "detail"
+      ? mode.schedule.id
+      : mode.kind === "command" && mode.returnToSchedule
+        ? mode.returnToSchedule.id
+        : null;
   const displayedScheduleRef = useRef<SessionSchedule | null>(null);
   displayedScheduleRef.current =
     mode.kind === "detail" || mode.kind === "cancel" ? mode.schedule : null;
@@ -449,22 +446,24 @@ export function ScheduleDetailDialog({
         : mode.schedule.id,
   ]);
 
-  // 詳細モードの対象予約が変わったら、定義エラーと履歴ページ状態を初期化する。
+  // 詳細モードの対象予約が変わったら、定義エラーと履歴ページ状態を初期化する。同じ予約の実行詳細との往復は維持する。
   useEffect(() => {
-    if (mode.kind !== "detail" || !activeScheduleId) {
+    if (!preservedScheduleId) {
       prevDetailIdRef.current = null;
       setDefinitionError("");
+      setReturnFocusRunKey(null);
       return;
     }
-    if (prevDetailIdRef.current !== activeScheduleId) {
-      prevDetailIdRef.current = activeScheduleId;
+    if (prevDetailIdRef.current !== preservedScheduleId) {
+      prevDetailIdRef.current = preservedScheduleId;
       runsLoadedPagesRef.current = 1;
       setDefinitionError("");
       setRuns([]);
       setRunsNextOffset(null);
       setRunsError("");
+      setReturnFocusRunKey(null);
     }
-  }, [mode.kind, activeScheduleId]);
+  }, [preservedScheduleId]);
 
   // 取消確認中も実行は続くので、定義と履歴に使う既存の変更通知で最新状態を読む。
   useEffect(() => {
@@ -647,7 +646,7 @@ export function ScheduleDetailDialog({
     }
   };
 
-  const canDismiss = busyAction === null && !commandDetailView?.busy;
+  const canDismiss = busyAction === null && !commandDetailBusy;
   const returnsToDetail =
     mode.kind === "edit" ||
     mode.kind === "cancel" ||
@@ -671,29 +670,29 @@ export function ScheduleDetailDialog({
           ? promptInputRef
           : returnsToDetail
             ? backFocusRef
-            : closeFocusRef,
+            : mode.kind === "detail" && returnFocusRunKey
+              ? returnRunFocusRef
+              : closeFocusRef,
     closeOnEscape: canDismiss,
   });
 
-  // 取消や完了で操作ボタンが消えた直後にフォーカスが body へ落ちた場合だけ、ダイアログ内へ戻して Escape を維持する。
-  const prevCommandControlRef = useRef(false);
-  useEffect(() => {
-    const hadControl = prevCommandControlRef.current;
-    const hasControl = Boolean(commandDetailView?.hasControl);
-    prevCommandControlRef.current = hasControl;
-    if (
-      mode.kind === "command" &&
-      hadControl &&
-      !hasControl &&
-      dialogRef.current &&
-      !dialogRef.current.contains(document.activeElement)
-    ) {
-      (
-        (returnsToDetail ? backFocusRef.current : closeFocusRef.current) ??
-        dialogRef.current
-      ).focus();
-    }
-  }, [mode.kind, commandDetailView?.hasControl, returnsToDetail, dialogRef]);
+  const commandDetailView = useCommandRunDetailView({
+    api,
+    request:
+      mode.kind === "command"
+        ? {
+            target: mode.target,
+            executionId: mode.executionId,
+            initialResult: mode.initialResult,
+            initialWaitingPosition: mode.initialWaitingPosition,
+          }
+        : null,
+    targetOptions,
+    targetDisplayMap,
+    dialogRef,
+    fallbackFocusRef: returnsToDetail ? backFocusRef : closeFocusRef,
+    onBusyChange: setCommandDetailBusy,
+  });
 
   const isEditTriggerUnchanged =
     mode.kind === "edit" &&
@@ -1549,10 +1548,16 @@ export function ScheduleDetailDialog({
                           {run.executionId && api.executeScheduledCommand ? (
                             <div className="schedule-run-actions">
                               <ScheduleActionButton
+                                buttonRef={
+                                  runKey === returnFocusRunKey
+                                    ? returnRunFocusRef
+                                    : undefined
+                                }
                                 label={`View Command Run: ${formatLocalDateTime(run.firedAt)}${run.attempt > 1 ? ` #${run.attempt}` : ""}`}
                                 icon="preview"
                                 disabled={openingRunKey !== null}
-                                onClick={() =>
+                                onClick={() => {
+                                  setReturnFocusRunKey(runKey);
                                   onChangeMode({
                                     kind: "command",
                                     target: schedule.target,
@@ -1560,8 +1565,8 @@ export function ScheduleDetailDialog({
                                     initialResult: run.commandResult ?? null,
                                     initialWaitingPosition: null,
                                     returnToSchedule: schedule,
-                                  })
-                                }
+                                  });
+                                }}
                               />
                               <ScheduleActionButton
                                 label={`Reveal Result in Folder: ${formatLocalDateTime(run.firedAt)}${run.attempt > 1 ? ` #${run.attempt}` : ""}`}

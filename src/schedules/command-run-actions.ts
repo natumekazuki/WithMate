@@ -9,12 +9,17 @@ import type {
 /** Home のコマンド実行一覧と詳細で共用する個別操作。 */
 export type CommandRunActionOperation = "stop" | "cancel" | "reveal";
 
-/** コマンド実行に対する個別操作の失敗情報。 */
+/** コマンド実行に対する個別操作の失敗・結果不明情報。 */
 export type CommandRunActionError = {
   id: string;
   operation: CommandRunActionOperation;
+  effect: "none" | "unknown";
   message: string;
 };
+
+/** 個別操作の結果。未変更の確定失敗と応答不明を区別して返す。 */
+export type CommandRunActionOutcome =
+  { ok: true } | { ok: false; effect: "none" | "unknown"; message: string };
 
 /** 応答データが実行一覧ページかを判定する。 */
 export function isSessionCommandWindowPage(
@@ -67,13 +72,32 @@ export function commandRunActionErrorLabel(
   return "Queued Command Cancel Error Details";
 }
 
-/** 操作種別に応じたエラー見出しの短いラベルを返す。 */
+/** 操作種別と未変更／結果不明に応じた短い見出しを返す。 */
 export function commandRunActionFailureHeading(
   operation: CommandRunActionOperation,
+  effect: "none" | "unknown" = "none",
 ): string {
+  if (effect === "unknown") return "Result Unconfirmed";
   if (operation === "reveal") return "Could not reveal result.";
   if (operation === "stop") return "Could not stop command.";
   return "Could not cancel queued command.";
+}
+
+/** 再取得した保存状態が、結果不明だった取消・停止要求の反映を確定できるか判定する。 */
+export function isUnconfirmedCommandActionResolved(
+  error: Pick<CommandRunActionError, "id" | "operation" | "effect">,
+  result: Pick<SessionCommandResult, "executionId" | "state">,
+): boolean {
+  if (error.effect !== "unknown" || error.id !== result.executionId) {
+    return false;
+  }
+  if (error.operation === "cancel") {
+    return result.state === "canceled";
+  }
+  if (error.operation === "stop") {
+    return result.state === "stopping" || result.state === "stopped";
+  }
+  return false;
 }
 
 /** 指定された 1 実行に対してのみ結果フォルダ表示・取消・停止を実行する。 */
@@ -81,16 +105,34 @@ export async function executeCommandRunAction(
   api: Pick<SessionScheduleWindowApi, "executeScheduledCommand">,
   result: Pick<SessionCommandResult, "target" | "executionId">,
   operation: CommandRunActionOperation,
-): Promise<void> {
+): Promise<CommandRunActionOutcome> {
   if (!api.executeScheduledCommand) {
-    throw new Error("Command management is unavailable.");
+    return {
+      ok: false,
+      effect: "none",
+      message: "Command management is unavailable.",
+    };
   }
-  const response = await api.executeScheduledCommand({
-    operation,
-    target: result.target,
-    executionId: result.executionId,
-  });
-  if (!response.ok) {
-    throw new Error(response.message);
+  try {
+    const response = await api.executeScheduledCommand({
+      operation,
+      target: result.target,
+      executionId: result.executionId,
+    });
+    if (!response.ok) {
+      return {
+        ok: false,
+        effect: response.effect,
+        message: response.message,
+      };
+    }
+    return { ok: true };
+  } catch (error) {
+    return {
+      ok: false,
+      effect: operation === "reveal" ? "none" : "unknown",
+      message:
+        error instanceof Error ? error.message : "The command action failed.",
+    };
   }
 }

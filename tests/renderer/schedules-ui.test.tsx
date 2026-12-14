@@ -5191,3 +5191,632 @@ test("Schedule detail history opens command run detail via single-item get and r
     cleanup();
   }
 });
+
+/** 操作ボタンが処理中・無効化・消滅してもフォーカスをダイアログ内に保ち、activeElement からの Escape・待機取消・応答不明の自動解消が機能することを確かめる。 */
+test("Command run detail preserves keyboard focus for Escape across copy, reveal, cancel, stop, and reconciles unknown stop replies", async () => {
+  const { dom, cleanup } = setupDom();
+  const doc = dom.window.document;
+  const target: SessionTarget = {
+    kind: "main",
+    sessionId: "main-focus-1",
+    incarnationId: "inc-focus-1",
+  };
+  const waitingId = randomUUID();
+  const runningId = randomUUID();
+  let waitingState: {
+    result: import("../../src-shared/session/session-command.js").SessionCommandResult;
+    waitingPosition: number | null;
+  } = {
+    result: {
+      command: "echo waiting-cmd",
+      cwd: "C:/demo/work",
+      resume: "both",
+      executionId: waitingId,
+      resultPath: "C:/demo/waiting/result.json",
+      stdoutPath: "C:/demo/waiting/stdout.log",
+      stderrPath: "C:/demo/waiting/stderr.log",
+      target,
+      source: null,
+      state: "waiting",
+      exitCode: null,
+      acceptedAt: "2030-04-01T00:00:00.000Z",
+      startedAt: null,
+      finishedAt: null,
+      error: null,
+    },
+    waitingPosition: 1,
+  };
+  let runningState: {
+    result: import("../../src-shared/session/session-command.js").SessionCommandResult;
+    waitingPosition: number | null;
+  } = {
+    result: {
+      command: "echo running-cmd",
+      cwd: "C:/demo/work",
+      resume: "both",
+      executionId: runningId,
+      resultPath: "C:/demo/running/result.json",
+      stdoutPath: "C:/demo/running/stdout.log",
+      stderrPath: "C:/demo/running/stderr.log",
+      target,
+      source: null,
+      state: "running",
+      exitCode: null,
+      acceptedAt: "2030-04-01T00:00:00.000Z",
+      startedAt: "2030-04-01T00:00:02.000Z",
+      finishedAt: null,
+      error: null,
+    },
+    waitingPosition: null,
+  };
+  const listeners = new Set<() => void>();
+  let stopUnknownOnce = true;
+
+  const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis.navigator,
+    "clipboard",
+  );
+  Object.defineProperty(globalThis.navigator, "clipboard", {
+    configurable: true,
+    value: {
+      /** クリップボード書込成功を返す。 */
+      writeText: async () => {},
+    },
+  });
+
+  const api: SessionScheduleWindowApi = {
+    executeSessionSchedule: (async () => ({
+      ok: true,
+      data: { items: [], total: 0, nextOffset: null },
+    })) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 対象 Session 候補を返す。 */
+    listSessionScheduleTargets: async () => [
+      {
+        target,
+        title: "Focus Main",
+        parentTitle: null,
+        characterName: "Aoi",
+        characterIconPath: "",
+        isOpen: true,
+        updatedAt: "2030-04-01T00:00:00.000Z",
+      },
+    ],
+    /** 空配列を返す。 */
+    resolveSessionScheduleTargets: async () => [],
+    /** 通知購読を管理する。 */
+    subscribeSessionSchedulesChanged: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    /** 未使用遷移。 */
+    openHomeSchedules: async () => {},
+    /** 未使用購読。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 未使用会話起動。 */
+    openScheduleRunConversation: async () => {},
+    /** 未使用会話購読。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+    /** 一覧・単件取得・取消・停止応答不明を模擬する。 */
+    executeScheduledCommand: async (request) => {
+      if (request.operation === "list") {
+        return {
+          ok: true,
+          data: { items: [runningState, waitingState], nextOffset: null },
+        };
+      }
+      if (request.operation === "get") {
+        if (request.executionId === waitingId) {
+          return { ok: true, data: waitingState };
+        }
+        return { ok: true, data: runningState };
+      }
+      if (request.operation === "cancel" && request.executionId === waitingId) {
+        waitingState = {
+          result: {
+            ...waitingState.result,
+            state: "canceled",
+            finishedAt: "2030-04-01T00:01:00.000Z",
+          },
+          waitingPosition: null,
+        };
+        return { ok: true, data: undefined };
+      }
+      if (request.operation === "stop" && request.executionId === runningId) {
+        if (stopUnknownOnce) {
+          stopUnknownOnce = false;
+          // 応答が失われてもサーバー側にはまだ未反映の瞬間を再現し、次の通知で stopping を確認する。
+          return {
+            ok: false,
+            effect: "unknown",
+            message: "Lost reply after stop request.",
+          };
+        }
+        return { ok: true, data: undefined };
+      }
+      return { ok: true, data: undefined };
+    },
+  };
+
+  /** 現在フォーカス中の実要素へ Escape キーを送り、モーダルが反応するか確かめる。 */
+  const pressEscapeOnActiveElement = async () => {
+    const active = doc.activeElement as HTMLElement | null;
+    assert.ok(active, "activeElement must exist");
+    await act(async () => {
+      active.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+        }),
+      );
+    });
+  };
+
+  let root: Root | undefined;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(doc.getElementById("root")!);
+    await act(async () => {
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText=""
+          selectedTarget={null}
+          onChangeSelectedTarget={() => {}}
+        />,
+      );
+    });
+    const view = doc.querySelector<HTMLSelectElement>(
+      'select[aria-label="Schedules View"]',
+    )!;
+    await act(async () => {
+      view.value = "runs";
+      view.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+
+    // 1. 待機実行を開き、Copy -> Reveal -> Cancel の各操作後にフォーカスがモーダル内に留まり activeElement からの Escape で閉じられる。
+    await act(async () => {
+      doc
+        .querySelectorAll<HTMLButtonElement>(
+          '[aria-label="Command Runs"] .home-schedule-prompt-button',
+        )[1]!
+        .click();
+    });
+    const copyBtn = doc.querySelector<HTMLButtonElement>(
+      '[role="dialog"] [aria-label="Copy Command"]',
+    )!;
+    await act(async () => {
+      copyBtn.focus();
+      copyBtn.click();
+    });
+    assert.equal(doc.activeElement, copyBtn);
+
+    const revealBtn = doc.querySelector<HTMLButtonElement>(
+      '[role="dialog"] [aria-label="Reveal Result in Folder"]',
+    )!;
+    await act(async () => {
+      revealBtn.focus();
+      revealBtn.click();
+    });
+    assert.equal(doc.activeElement, revealBtn);
+
+    const cancelBtn = doc.querySelector<HTMLButtonElement>(
+      '[role="dialog"] [aria-label="Cancel Queued Command"]',
+    )!;
+    await act(async () => {
+      cancelBtn.focus();
+      cancelBtn.click();
+    });
+    assert.equal(
+      doc.querySelector('[role="dialog"] .schedule-status-badge')?.textContent,
+      "Canceled",
+    );
+    assert.equal(
+      doc.querySelector('[role="dialog"] [aria-label="Cancel Queued Command"]'),
+      null,
+    );
+    assert.ok(
+      doc.querySelector(".schedule-dialog")?.contains(doc.activeElement),
+    );
+    await pressEscapeOnActiveElement();
+    assert.equal(doc.querySelector('[role="dialog"]'), null);
+
+    // 2. 実行中コマンドで Stop が effect: "unknown" を返したら Result Unconfirmed を表示し、
+    //    後続の再取得で stopping が確定したらエラーを解消し、disabled 後も activeElement からの Escape が届く。
+    await act(async () => {
+      doc
+        .querySelectorAll<HTMLButtonElement>(
+          '[aria-label="Command Runs"] .home-schedule-prompt-button',
+        )[0]!
+        .click();
+    });
+    const stopBtn = doc.querySelector<HTMLButtonElement>(
+      '[role="dialog"] [aria-label="Stop Command"]',
+    )!;
+    await act(async () => {
+      stopBtn.focus();
+      stopBtn.click();
+    });
+    assert.match(
+      doc.querySelector('[role="dialog"] [role="alert"]')?.textContent ?? "",
+      /Result Unconfirmed/,
+    );
+    assert.ok(
+      doc.querySelector(".schedule-dialog")?.contains(doc.activeElement),
+    );
+
+    runningState = {
+      result: { ...runningState.result, state: "stopping" },
+      waitingPosition: null,
+    };
+    await act(async () => {
+      for (const listener of listeners) listener();
+    });
+    assert.equal(
+      doc.querySelector('[role="dialog"] .schedule-status-badge')?.textContent,
+      "Stopping",
+    );
+    assert.equal(doc.querySelector('[role="dialog"] [role="alert"]'), null);
+    assert.equal(
+      doc.querySelector<HTMLButtonElement>(
+        '[role="dialog"] [aria-label="Stop Command"]',
+      )?.disabled,
+      true,
+    );
+    assert.ok(
+      doc.querySelector(".schedule-dialog")?.contains(doc.activeElement),
+    );
+    await pressEscapeOnActiveElement();
+    assert.equal(doc.querySelector('[role="dialog"]'), null);
+  } finally {
+    if (originalClipboardDescriptor) {
+      Object.defineProperty(
+        globalThis.navigator,
+        "clipboard",
+        originalClipboardDescriptor,
+      );
+    } else {
+      Reflect.deleteProperty(globalThis.navigator, "clipboard");
+    }
+    await act(async () => root?.unmount());
+    cleanup();
+  }
+});
+
+/** 履歴2ページ目から実行詳細へ往復した際に展開ページと元の行フォーカスを維持し、削除済み終端履歴では不要な get エラーを出さず Reveal を無効化することを確かめる。 */
+test("Schedule history preserves expanded pages and focus on return, and stale terminal command snapshots stay clean", async () => {
+  const { dom, cleanup } = setupDom();
+  const doc = dom.window.document;
+  const activeTarget: SessionTarget = {
+    kind: "main",
+    sessionId: "hist-page-main",
+    incarnationId: "hist-page-inc",
+  };
+  const removedTarget: SessionTarget = {
+    kind: "main",
+    sessionId: "removed-main",
+    incarnationId: "removed-inc",
+  };
+  const scheduleId = randomUUID();
+  const schedule: SessionSchedule = {
+    id: scheduleId,
+    target: activeTarget,
+    trigger: { kind: "cron", expression: "0 * * * *" },
+    startsAt: null,
+    endsAt: null,
+    input: { command: "echo build", cwd: "C:/demo", resume: "both" },
+    registrar: { kind: "user" },
+    state: "active",
+    pauseReason: null,
+    revision: 1,
+    nextAt: "2030-05-01T01:00:00.000Z",
+    createdAt: "2030-05-01T00:00:00.000Z",
+    updatedAt: "2030-05-01T00:00:00.000Z",
+    latestRun: null,
+  };
+  const page1Runs: SessionScheduleRun[] = Array.from({ length: 20 }, (_, i) => {
+    const executionId = randomUUID();
+    const at = new Date(Date.UTC(2030, 4, 1, 0, 20 - i, 0)).toISOString();
+    return {
+      scheduleId,
+      occurrenceAt: at,
+      attempt: 1,
+      firedAt: at,
+      receiptId: null,
+      receiptState: null,
+      turnId: null,
+      status: "completed",
+      reason: null,
+      retryAt: null,
+      executionId,
+      commandResult: {
+        command: `echo run-${i + 1}`,
+        cwd: "C:/demo",
+        resume: "both",
+        executionId,
+        resultPath: `C:/demo/${executionId}/result.json`,
+        stdoutPath: `C:/demo/${executionId}/stdout.log`,
+        stderrPath: `C:/demo/${executionId}/stderr.log`,
+        target: activeTarget,
+        source: null,
+        state: "completed",
+        exitCode: 0,
+        acceptedAt: at,
+        startedAt: at,
+        finishedAt: at,
+        error: null,
+      },
+    };
+  });
+  const twentyFirstId = randomUUID();
+  const page2At = "2030-05-01T00:00:00.000Z";
+  const page2Run: SessionScheduleRun = {
+    scheduleId,
+    occurrenceAt: page2At,
+    attempt: 1,
+    firedAt: page2At,
+    receiptId: null,
+    receiptState: null,
+    turnId: null,
+    status: "completed",
+    reason: null,
+    retryAt: null,
+    executionId: twentyFirstId,
+    commandResult: {
+      command: "echo run-21-page-2",
+      cwd: "C:/demo",
+      resume: "both",
+      executionId: twentyFirstId,
+      resultPath: `C:/demo/${twentyFirstId}/result.json`,
+      stdoutPath: `C:/demo/${twentyFirstId}/stdout.log`,
+      stderrPath: `C:/demo/${twentyFirstId}/stderr.log`,
+      target: activeTarget,
+      source: null,
+      state: "completed",
+      exitCode: 0,
+      acceptedAt: page2At,
+      startedAt: page2At,
+      finishedAt: page2At,
+      error: null,
+    },
+  };
+  const removedExecId = randomUUID();
+  const removedResult: import("../../src-shared/session/session-command.js").SessionCommandResult =
+    {
+      command: "echo archived-run",
+      cwd: "C:/demo/old",
+      resume: "both",
+      executionId: removedExecId,
+      resultPath: "C:/demo/old/result.json",
+      stdoutPath: "C:/demo/old/stdout.log",
+      stderrPath: "C:/demo/old/stderr.log",
+      target: removedTarget,
+      source: null,
+      state: "completed",
+      exitCode: 0,
+      acceptedAt: "2030-04-20T00:00:00.000Z",
+      startedAt: "2030-04-20T00:00:01.000Z",
+      finishedAt: "2030-04-20T00:00:02.000Z",
+      error: null,
+    };
+  const listeners = new Set<() => void>();
+  let removedGetCalls = 0;
+
+  const api: SessionScheduleWindowApi = {
+    /** 予約詳細と 2 ページ分の履歴を返す。 */
+    executeSessionSchedule: (async (
+      operation: SessionScheduleOperation,
+      request: unknown,
+    ) => {
+      if (operation === "list") {
+        return {
+          ok: true,
+          data: { items: [schedule], total: 1, nextOffset: null },
+        };
+      }
+      if (operation === "get") {
+        return { ok: true, data: schedule };
+      }
+      if (operation === "list_runs") {
+        const offset = (request as { offset?: number }).offset ?? 0;
+        if (offset === 0) {
+          return {
+            ok: true,
+            data: { items: page1Runs, total: 21, nextOffset: 20 },
+          };
+        }
+        return {
+          ok: true,
+          data: { items: [page2Run], total: 21, nextOffset: null },
+        };
+      }
+      throw new Error(`Unexpected op: ${operation}`);
+    }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 現役対象のみ返す。 */
+    listSessionScheduleTargets: async () => [
+      {
+        target: activeTarget,
+        title: "History Main",
+        parentTitle: null,
+        characterName: "Aoi",
+        characterIconPath: "",
+        isOpen: true,
+        updatedAt: "2030-05-01T00:00:00.000Z",
+      },
+    ],
+    /** 現役対象と削除済み対象の表示情報を解決する。 */
+    resolveSessionScheduleTargets: async (targets) =>
+      targets.map((target) =>
+        target.sessionId === removedTarget.sessionId
+          ? {
+              target,
+              title: "Deleted Main",
+              parentTitle: null,
+              characterName: "Rin",
+              characterIconPath: "",
+              exists: false,
+              currentIncarnation: false,
+            }
+          : {
+              target,
+              title: "History Main",
+              parentTitle: null,
+              characterName: "Aoi",
+              characterIconPath: "",
+              exists: true,
+              currentIncarnation: true,
+            },
+      ),
+    /** 通知購読を管理する。 */
+    subscribeSessionSchedulesChanged: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    /** 未使用遷移。 */
+    openHomeSchedules: async () => {},
+    /** 未使用購読。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 未使用会話起動。 */
+    openScheduleRunConversation: async () => {},
+    /** 未使用会話購読。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+    /** Command Runs 一覧と単件取得を模擬する。削除済み個体の get は拒否を返す。 */
+    executeScheduledCommand: async (request) => {
+      if (request.operation === "list") {
+        return {
+          ok: true,
+          data: {
+            items: [{ result: removedResult, waitingPosition: null }],
+            nextOffset: null,
+          },
+        };
+      }
+      if (request.operation === "get") {
+        if (request.target.sessionId === removedTarget.sessionId) {
+          removedGetCalls += 1;
+          return {
+            ok: false,
+            effect: "none",
+            message: "The target Session was replaced or deleted.",
+          };
+        }
+        return {
+          ok: true,
+          data: { result: page2Run.commandResult!, waitingPosition: null },
+        };
+      }
+      return { ok: true, data: undefined };
+    },
+  };
+
+  let root: Root | undefined;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(doc.getElementById("root")!);
+    await act(async () => {
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText=""
+          selectedTarget={null}
+          onChangeSelectedTarget={() => {}}
+        />,
+      );
+    });
+
+    // 1. 予約詳細を開いて履歴 2 ページ目を読み込み、21 件目の実行詳細を開いて Back で戻る。
+    await act(async () => {
+      doc
+        .querySelector<HTMLButtonElement>(".home-schedule-prompt-button")!
+        .click();
+    });
+    assert.equal(doc.querySelectorAll(".schedule-run-item").length, 20);
+    await act(async () => {
+      doc
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="Load More Run History"]',
+        )!
+        .click();
+    });
+    assert.equal(doc.querySelectorAll(".schedule-run-item").length, 21);
+
+    const viewButtons = doc.querySelectorAll<HTMLButtonElement>(
+      '[aria-label^="View Command Run:"]',
+    );
+    const twentyFirstLabel = viewButtons[20]!.getAttribute("aria-label")!;
+    await act(async () => {
+      viewButtons[20]!.click();
+    });
+    assert.equal(
+      doc.querySelector('[role="dialog"] .schedule-prompt-full')?.textContent,
+      "echo run-21-page-2",
+    );
+
+    await act(async () => {
+      doc
+        .querySelector<HTMLButtonElement>('[aria-label="Back to Schedule"]')!
+        .click();
+    });
+    const focusDeadline = Date.now() + 500;
+    while (
+      doc.activeElement?.getAttribute("aria-label") !== twentyFirstLabel &&
+      Date.now() < focusDeadline
+    ) {
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      });
+    }
+    assert.equal(doc.querySelectorAll(".schedule-run-item").length, 21);
+    assert.equal(
+      doc.activeElement?.getAttribute("aria-label"),
+      twentyFirstLabel,
+    );
+
+    // ダイアログを閉じて Command Runs の削除済み終端履歴を開く。
+    await act(async () => {
+      doc
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="Close Schedule Dialog"]',
+        )!
+        .click();
+    });
+    const view = doc.querySelector<HTMLSelectElement>(
+      'select[aria-label="Schedules View"]',
+    )!;
+    await act(async () => {
+      view.value = "runs";
+      view.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      doc
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="Command Runs"] .home-schedule-prompt-button',
+        )!
+        .click();
+    });
+    // 変更通知が届いても削除済み終端履歴に余計な get エラーは重ならず、Reveal は disabled になる。
+    const callsBeforeNotify = removedGetCalls;
+    await act(async () => {
+      for (const listener of listeners) listener();
+    });
+    assert.equal(removedGetCalls, callsBeforeNotify);
+    assert.equal(doc.querySelector('[role="dialog"] .load-error'), null);
+    assert.equal(
+      doc.querySelector('[role="dialog"] .schedule-prompt-full')?.textContent,
+      "echo archived-run",
+    );
+    assert.match(
+      doc.querySelector('[role="dialog"] .schedule-dialog-subtitle')
+        ?.textContent ?? "",
+      /Removed Session/,
+    );
+    assert.equal(
+      doc.querySelector<HTMLButtonElement>(
+        '[role="dialog"] [aria-label="Reveal Result in Folder"]',
+      )?.disabled,
+      true,
+    );
+  } finally {
+    await act(async () => root?.unmount());
+    cleanup();
+  }
+});

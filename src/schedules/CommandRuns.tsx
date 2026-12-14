@@ -109,14 +109,15 @@ export function CommandRuns({
     setBusy({ id: result.executionId, operation });
     setActionError(null);
     try {
-      await executeCommandRunAction(api, result, operation);
-    } catch (error) {
-      setActionError({
-        id: result.executionId,
-        operation,
-        message:
-          error instanceof Error ? error.message : "The command action failed.",
-      });
+      const outcome = await executeCommandRunAction(api, result, operation);
+      if (!outcome.ok) {
+        setActionError({
+          id: result.executionId,
+          operation,
+          effect: outcome.effect,
+          message: outcome.message,
+        });
+      }
     } finally {
       if (operation !== "reveal") setTick((n) => n + 1);
       setBusy(null);

@@ -183,6 +183,7 @@ import {
 } from "./session/session-schedule-service.js";
 import type { SessionScheduleChangeEvent } from "../src-shared/session/session-schedule.js";
 import { SessionCommandService } from "./session/session-command-service.js";
+import { readHomeCommandRunItem } from "./session/home-command-detail-read.js";
 import {
   SessionCommandRecipientRejectedError,
   SessionCommandRejectedError,
@@ -3367,42 +3368,16 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     );
                   const actor = { target: request.target, turnId: null };
                   if (request.operation === "get") {
-                    const result = await store.get(actor, request.executionId);
-                    assertPersistentStoreOwnerIsActive(
-                      owner,
-                      "Home command result",
-                    );
-                    if (result.state === "waiting") {
-                      let offset: number | null = 0;
-                      while (offset !== null) {
-                        const page = await store.list(
-                          request.target,
-                          "",
-                          offset,
-                        );
+                    return readHomeCommandRunItem(
+                      store,
+                      request.target,
+                      request.executionId,
+                      () =>
                         assertPersistentStoreOwnerIsActive(
                           owner,
                           "Home command result",
-                        );
-                        const match = page.items.find(
-                          (item) =>
-                            item.result.executionId === request.executionId,
-                        );
-                        if (match) return match;
-                        if (
-                          page.items.some(
-                            (item) =>
-                              item.result.state !== "running" &&
-                              item.result.state !== "stopping" &&
-                              item.result.state !== "waiting",
-                          )
-                        ) {
-                          break;
-                        }
-                        offset = page.nextOffset;
-                      }
-                    }
-                    return { result, waitingPosition: null };
+                        ),
+                    );
                   }
                   if (request.operation === "reveal") {
                     const result = await store.get(actor, request.executionId);

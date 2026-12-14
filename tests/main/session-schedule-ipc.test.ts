@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import type { BrowserWindow } from "electron";
 import type { IpcHandleRegistrar } from "../../src-electron/ipc/contracts.js";
+import { readHomeCommandRunItem } from "../../src-electron/session/home-command-detail-read.js";
+import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
 import {
   SESSION_SCHEDULE_NOT_FOUND_CODE,
   SESSION_SCHEDULE_REJECTED_CODE,
@@ -684,4 +691,141 @@ test("Session Schedule Command IPC enforces Home boundary for single-run get and
   )) as { ok: false; effect: string; message: string };
   assert.equal(stopFailed.ok, false);
   assert.equal(stopFailed.effect, "unknown");
+});
+
+/** 実 SessionCommandStorage を通し、51 件目の待機順位取得・先行取消によるページ跨ぎ移動・状態遷移時の再読取を確かめる。 */
+test("readHomeCommandRunItem resolves waitingPosition past page 1 and recovers from concurrent queue shifts", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), "withmate-cmd-detail-read-"));
+  const bundle = createV6StorageWorkerBundle({
+    dbPath: join(directory, "withmate-v6.db"),
+    userDataPath: directory,
+  });
+  /** 隔離 DB と一時領域を閉じて片付ける。 */
+  t.after(async () => {
+    await bundle.client.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  await bundle.initialize();
+
+  const main = await bundle.stores.session.upsertSession(
+    buildNewSession({
+      id: "main-paging",
+      taskTitle: "Paging Main",
+      workspacePath: directory,
+      workspaceLabel: "Workspace",
+      branch: "",
+      characterId: "char-1",
+      character: "Aoi",
+      characterIconPath: "",
+      characterThemeColors: DEFAULT_CHARACTER_THEME_COLORS,
+      approvalMode: "on-request",
+    }),
+  );
+  const target: SessionTarget = {
+    kind: "main",
+    sessionId: main.id,
+    incarnationId: getSessionIncarnationId(main),
+  };
+  const recipient = {
+    provider: main.provider,
+    workspacePath: directory,
+    executionOptions: captureSessionExecutionOptions(main),
+    targetSnapshot: captureSessionTurnQueueDisplay(main),
+  };
+
+  // 51 件の待機コマンドを投入し、51 件目が 2 ページ目にある状態を作る。
+  const executionIds: string[] = [];
+  for (let i = 0; i < 51; i += 1) {
+    const executionId = randomUUID();
+    executionIds.push(executionId);
+    await bundle.stores.command.accept({
+      executionId,
+      target,
+      source: null,
+      input: {
+        command: `echo item-${i + 1}`,
+        cwd: directory,
+        resume: "both",
+      },
+      recipient,
+    });
+  }
+  const firstId = executionIds[0]!;
+  const fiftyFirstId = executionIds[50]!;
+
+  // 1. 静止状態では 51 件目の waitingPosition = 51 を取得できる。
+  const steady = await readHomeCommandRunItem(
+    bundle.stores.command,
+    target,
+    fiftyFirstId,
+  );
+  assert.equal(steady.result.executionId, fiftyFirstId);
+  assert.equal(steady.result.state, "waiting");
+  assert.equal(steady.waitingPosition, 51);
+
+  // 2. offset=0 の読取直後に先頭 1 件が取消されて 51 件目が 50 件目へズレても、再読取で取りこぼさない。
+  let shiftedOnce = false;
+  const shifted = await readHomeCommandRunItem(
+    {
+      /** 単件読取を実ストアへ委譲する。 */
+      get: (actor, id) => bundle.stores.command.get(actor, id),
+      /** 1 ページ目読取の直後に先頭 1 件を取消してページ跨ぎズレを再現する。 */
+      list: async (reqTarget, search, offset) => {
+        const page = await bundle.stores.command.list(
+          reqTarget,
+          search,
+          offset,
+        );
+        if (!shiftedOnce && offset === 0) {
+          shiftedOnce = true;
+          await bundle.stores.command.control(
+            { target, turnId: null },
+            firstId,
+            "cancel",
+          );
+        }
+        return page;
+      },
+    },
+    target,
+    fiftyFirstId,
+  );
+  assert.equal(shifted.result.executionId, fiftyFirstId);
+  assert.equal(shifted.result.state, "waiting");
+  assert.equal(shifted.waitingPosition, 50);
+
+  // 3. get で waiting だった実行が list 探索中に running へ移った場合、古い waiting ではなく最新の running を返す。
+  const nextHeadId = executionIds[1]!;
+  let claimedDuringList = false;
+  const transitioned = await readHomeCommandRunItem(
+    {
+      /** 単件読取を実ストアへ委譲する。 */
+      get: (actor, id) => bundle.stores.command.get(actor, id),
+      /** 探索中に claim で実行中へ遷移した直後の取りこぼしを再現する。 */
+      list: async (reqTarget, search, offset) => {
+        if (!claimedDuringList && offset === 0) {
+          claimedDuringList = true;
+          await bundle.stores.command.claim();
+          // 既に実行中へ移った対象が 1 ページ目の結果に現れない瞬間のズレを模擬する。
+          const page = await bundle.stores.command.list(
+            reqTarget,
+            search,
+            offset,
+          );
+          return {
+            items: page.items.filter(
+              (item) => item.result.executionId !== nextHeadId,
+            ),
+            nextOffset: null,
+          };
+        }
+        return bundle.stores.command.list(reqTarget, search, offset);
+      },
+    },
+    target,
+    nextHeadId,
+  );
+  assert.equal(transitioned.result.executionId, nextHeadId);
+  assert.equal(transitioned.result.state, "running");
+  assert.equal(transitioned.waitingPosition, null);
 });

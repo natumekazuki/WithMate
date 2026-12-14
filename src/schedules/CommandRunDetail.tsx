@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import type { SessionCommandResult } from "../../src-shared/session/session-command.js";
 import type {
   SessionCommandWindowItem,
@@ -18,6 +24,7 @@ import {
   commandRunControlOperation,
   executeCommandRunAction,
   isSessionCommandWindowItem,
+  isUnconfirmedCommandActionResolved,
   type CommandRunActionError,
   type CommandRunActionOperation,
 } from "./command-run-actions.js";
@@ -50,18 +57,7 @@ export type CommandRunDetailView = {
   body: ReactNode;
   footer: ReactNode;
   busy: boolean;
-  hasControl: boolean;
 };
-
-/** 削除済みまたは旧世代の Session に属する終端済みの履歴か判定する。 */
-function isStaleTerminalSnapshot(
-  display: SessionScheduleTargetDisplay | undefined,
-  result: SessionCommandResult | null,
-): boolean {
-  if (!display || !result) return false;
-  const stale = !display.exists || !display.currentIncarnation;
-  return stale && !canStopOrCancelCommandRun(result);
-}
 
 /** 単件コマンド実行の読取・変更通知購読・個別操作・コピーと詳細表示を組み立てる。 */
 export function useCommandRunDetailView({
@@ -69,11 +65,17 @@ export function useCommandRunDetailView({
   request,
   targetOptions,
   targetDisplayMap,
+  dialogRef,
+  fallbackFocusRef,
+  onBusyChange,
 }: {
   api: SessionScheduleWindowApi;
   request: CommandRunDetailRequest | null;
   targetOptions: readonly SessionScheduleTargetOption[];
   targetDisplayMap: ReadonlyMap<string, SessionScheduleTargetDisplay>;
+  dialogRef: RefObject<HTMLElement | null>;
+  fallbackFocusRef: RefObject<HTMLButtonElement | null>;
+  onBusyChange?: (busy: boolean) => void;
 }): CommandRunDetailView | null {
   const [item, setItem] = useState<SessionCommandWindowItem | null>(() =>
     request?.initialResult
@@ -100,6 +102,9 @@ export function useCommandRunDetailView({
   const generationRef = useRef(0);
   const copyInFlightRef = useRef(false);
   const copyTimerRef = useRef<number | null>(null);
+  const actionTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const wasInteractingRef = useRef(false);
+  const prevStateRef = useRef<SessionCommandResult["state"] | null>(null);
 
   const target = request?.target ?? null;
   const executionId = request?.executionId ?? null;
@@ -118,6 +123,15 @@ export function useCommandRunDetailView({
       ? resolvedDisplay
       : undefined);
 
+  const isStaleTarget = Boolean(
+    effectiveDisplay &&
+    (!effectiveDisplay.exists || !effectiveDisplay.currentIncarnation),
+  );
+  const currentResult = item?.result ?? null;
+  const isStaleTerminal = Boolean(
+    isStaleTarget && currentResult && !canStopOrCancelCommandRun(currentResult),
+  );
+
   // 表示対象の実行が切り替わったら、既知スナップショットから状態を初期化する。
   useEffect(() => {
     setItem(
@@ -135,6 +149,9 @@ export function useCommandRunDetailView({
     setCopied(false);
     setCopyAnnouncement("");
     setResolvedDisplay(null);
+    actionTriggerRef.current = null;
+    wasInteractingRef.current = false;
+    prevStateRef.current = request?.initialResult?.state ?? null;
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
@@ -173,11 +190,11 @@ export function useCommandRunDetailView({
 
   // 既存の予約・コマンド変更通知を購読して最新の実行状態と待機順位へ更新する。
   useEffect(() => {
-    if (!request) return;
+    if (!request || isStaleTerminal) return;
     return api.subscribeSessionSchedulesChanged(() => {
       setReloadTick((tick) => tick + 1);
     });
-  }, [api, Boolean(request)]);
+  }, [api, Boolean(request), isStaleTerminal]);
 
   // Home 限定の単件取得経路から最新の実行内容・状態・待機順位を取得する。
   useEffect(() => {
@@ -186,11 +203,10 @@ export function useCommandRunDetailView({
       setLoading(false);
       return;
     }
-    if (
-      reloadTick === 0 &&
-      isStaleTerminalSnapshot(effectiveDisplay, request?.initialResult ?? null)
-    ) {
+    if (isStaleTerminal) {
+      generationRef.current += 1;
       setLoading(false);
+      setLoadError("");
       return;
     }
     if (!api.executeScheduledCommand) {
@@ -215,7 +231,13 @@ export function useCommandRunDetailView({
         if (!isSessionCommandWindowItem(response.data)) {
           throw new Error("Could not load command run details.");
         }
-        setItem(response.data);
+        const loaded = response.data;
+        setItem(loaded);
+        setActionError((current) =>
+          current && isUnconfirmedCommandActionResolved(current, loaded.result)
+            ? null
+            : current,
+        );
       })
       .catch((error: unknown) => {
         if (generationRef.current !== own) return;
@@ -233,11 +255,73 @@ export function useCommandRunDetailView({
     return () => {
       generationRef.current += 1;
     };
-  }, [api, targetKey, executionId, reloadTick]);
+  }, [api, targetKey, executionId, reloadTick, isStaleTerminal]);
+
+  useEffect(() => {
+    onBusyChange?.(Boolean(request) && busy !== null);
+    return () => {
+      onBusyChange?.(false);
+    };
+  }, [Boolean(request), busy, onBusyChange]);
+
+  // 操作ボタンが処理中・無効化・消滅でフォーカスを失っても、モーダル内へ戻して Escape とキーボード操作を維持する。
+  useEffect(() => {
+    if (!request) return;
+    const interacting = busy !== null || copying;
+    const wasInteracting = wasInteractingRef.current;
+    wasInteractingRef.current = interacting;
+
+    const currentState = currentResult?.state ?? null;
+    const stateChanged =
+      prevStateRef.current !== null && prevStateRef.current !== currentState;
+    prevStateRef.current = currentState;
+
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+
+    if (interacting) {
+      if (!dialog.contains(document.activeElement)) {
+        dialog.focus();
+      }
+      return;
+    }
+
+    if (wasInteracting) {
+      const savedTrigger = actionTriggerRef.current;
+      actionTriggerRef.current = null;
+      const active = document.activeElement;
+      const focusedOtherControl =
+        active !== null && active !== dialog && dialog.contains(active);
+      if (!focusedOtherControl) {
+        if (
+          savedTrigger &&
+          dialog.contains(savedTrigger) &&
+          !savedTrigger.disabled
+        ) {
+          savedTrigger.focus();
+        } else {
+          (fallbackFocusRef.current ?? dialog).focus();
+        }
+      }
+      return;
+    }
+
+    if (stateChanged && !dialog.contains(document.activeElement)) {
+      (fallbackFocusRef.current ?? dialog).focus();
+    }
+  }, [
+    Boolean(request),
+    busy,
+    copying,
+    currentResult?.state,
+    isStaleTarget,
+    dialogRef,
+    fallbackFocusRef,
+  ]);
 
   if (!request || !target) return null;
 
-  const result = item?.result ?? null;
+  const result = currentResult;
   const waitingPosition = item?.waitingPosition ?? null;
   const targetName = formatTargetDisplayName(
     target,
@@ -253,9 +337,27 @@ export function useCommandRunDetailView({
         : null,
   ].filter(Boolean);
 
+  /** 操作開始時のフォーカス中ボタンを記憶し、disabled 化で body へ落ちないようダイアログへ退避する。 */
+  const captureActionTrigger = () => {
+    const dialog = dialogRef.current;
+    const active = document.activeElement;
+    if (
+      dialog &&
+      active instanceof HTMLElement &&
+      active.tagName === "BUTTON" &&
+      dialog.contains(active)
+    ) {
+      actionTriggerRef.current = active as HTMLButtonElement;
+      dialog.focus();
+    } else {
+      actionTriggerRef.current = null;
+    }
+  };
+
   /** コマンド本文の全文をクリップボードへコピーする。 */
   const handleCopyCommand = async (command: string) => {
     if (copyInFlightRef.current) return;
+    captureActionTrigger();
     copyInFlightRef.current = true;
     setCopying(true);
     setCopyError("");
@@ -291,17 +393,19 @@ export function useCommandRunDetailView({
   /** 選択中の 1 実行に対して結果フォルダ表示・取消・停止を実行する。 */
   const handleAction = async (operation: CommandRunActionOperation) => {
     if (!result || busy !== null) return;
+    captureActionTrigger();
     setBusy(operation);
     setActionError(null);
     try {
-      await executeCommandRunAction(api, result, operation);
-    } catch (error) {
-      setActionError({
-        id: result.executionId,
-        operation,
-        message:
-          error instanceof Error ? error.message : "The command action failed.",
-      });
+      const outcome = await executeCommandRunAction(api, result, operation);
+      if (!outcome.ok) {
+        setActionError({
+          id: result.executionId,
+          operation,
+          effect: outcome.effect,
+          message: outcome.message,
+        });
+      }
     } finally {
       if (operation !== "reveal") {
         setReloadTick((tick) => tick + 1);
@@ -318,7 +422,6 @@ export function useCommandRunDetailView({
     statusBadge: result ? formatCommandRunBadge(result, waitingPosition) : null,
     subtitle: subtitleParts.join(" · "),
     busy: busy !== null,
-    hasControl: showControl,
     body: (
       <div className="schedule-dialog-body" aria-busy={loading || undefined}>
         {loadError ? (
@@ -422,7 +525,10 @@ export function useCommandRunDetailView({
           {actionError?.id === result.executionId ? (
             <div className="schedule-inline-error" role="alert">
               <span>
-                {commandRunActionFailureHeading(actionError.operation)}
+                {commandRunActionFailureHeading(
+                  actionError.operation,
+                  actionError.effect,
+                )}
               </span>
               <ErrorDetailsButton
                 label={commandRunActionErrorLabel(actionError.operation)}
@@ -435,7 +541,7 @@ export function useCommandRunDetailView({
           <ScheduleActionButton
             label="Reveal Result in Folder"
             icon="folders"
-            disabled={busy !== null}
+            disabled={busy !== null || isStaleTarget}
             busy={busy === "reveal"}
             onClick={() => void handleAction("reveal")}
           />
