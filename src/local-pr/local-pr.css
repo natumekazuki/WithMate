@@ -692,6 +692,20 @@
 .local-pr-dialog h3 {
   margin-block: 0 12px;
 }
+.local-pr-target-current {
+  margin-bottom: 8px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+.local-pr-target-picker {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.local-pr-target-picker > label {
+  flex: 1 1 auto;
+}
 .local-pr-dialog .local-pr-actions {
   justify-content: flex-end;
   margin-top: 12px;

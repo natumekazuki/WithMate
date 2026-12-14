@@ -67,7 +67,6 @@ import {
 } from "./local-pr-merge.js";
 import {
   createLocalPrStackIndex,
-  isLocalPrAncestor,
   localPrStackParent,
   observeLocalPr,
   readReviewBranches,
@@ -1096,7 +1095,7 @@ export class LocalPrService {
     }
   }
 
-  /** 親の作成・Close が確定したら、その PR が親判定に関わる Open の子だけを更新する。 */
+  /** 親の作成・Close・宛先変更が確定したら、親判定に関わる Open の子孫だけを更新する。 */
   private async reconcileStackChildren(ctx: Execution, parentId: string) {
     await runWithoutRuntimeTurnAdmission(async () => {
       try {
@@ -1106,14 +1105,26 @@ export class LocalPrService {
         const entries = await store.listLocalPrStack(repositoryId);
         const parent = entries.find(({ id }) => id === parentId);
         if (!parent?.sourceBranch) return;
-        const children = entries.filter(
-          (entry) =>
-            entry.id !== parentId &&
-            entry.state === "open" &&
-            entry.targetBranch === parent.sourceBranch &&
-            (entry.latest.parentPrId === parentId ||
-              parent.submittedHeads.includes(entry.latest.targetCommit)),
-        );
+        const visited = new Set([parentId]);
+        const queue: LocalPrStackEntry[] = [parent];
+        const children: LocalPrStackEntry[] = [];
+        while (queue.length) {
+          const current = queue.shift()!;
+          if (!current.sourceBranch) continue;
+          for (const entry of entries) {
+            if (
+              visited.has(entry.id) ||
+              entry.state !== "open" ||
+              entry.targetBranch !== current.sourceBranch ||
+              (entry.latest.parentPrId !== current.id &&
+                !current.submittedHeads.includes(entry.latest.targetCommit))
+            )
+              continue;
+            visited.add(entry.id);
+            children.push(entry);
+            queue.push(entry);
+          }
+        }
         const batch: LocalPrReviewEntry[] = [];
         for (const { subject, observed } of await this.observeEntries(
           repository,
@@ -1504,26 +1515,8 @@ export class LocalPrService {
     const targetBranch = input.targetBranch ?? record.summary.targetBranch;
     const retargeting = targetBranch !== record.summary.targetBranch;
     const stack = await ctx.store.listLocalPrStack(record.repositoryId);
-    let parentMerge: string | null = null;
     if (retargeting) {
       await validateLocalPrBranch(ctx.repository.root, targetBranch);
-      const previousParent = localPrStackParent(
-        { ...record.summary, latest },
-        stack,
-      );
-      if (
-        !previousParent ||
-        previousParent === "ambiguous" ||
-        previousParent.requiresResubmit ||
-        previousParent.state !== "merged" ||
-        !previousParent.mergedCommit ||
-        previousParent.targetBranch !== targetBranch
-      )
-        throw new LocalPrError(
-          "STACK_TARGET_REQUIRED",
-          "Retarget to the merged parent PR's target branch.",
-        );
-      parentMerge = previousParent.mergedCommit;
     }
     const version = await this.capture(
       ctx,
@@ -1532,18 +1525,6 @@ export class LocalPrService {
       latest.version + 1,
       input,
     );
-    if (
-      parentMerge &&
-      !(await isLocalPrAncestor(
-        ctx.repository.root,
-        parentMerge,
-        version.targetCommit,
-      ))
-    )
-      throw new LocalPrError(
-        "TARGET_CHANGED",
-        "The target no longer contains the parent PR merge.",
-      );
     const closedParent =
       !retargeting &&
       latest.parentPrId &&
@@ -1594,6 +1575,8 @@ export class LocalPrService {
         ? { previousTargetBranch: record.summary.targetBranch }
         : {}),
     });
+    if (retargeting && summary.sourceBranch)
+      await this.reconcileStackChildren(ctx, summary.id);
     return this.readDetail(
       ctx.store,
       ctx.repository,

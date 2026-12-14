@@ -2366,3 +2366,369 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
     Object.assign(globalThis, previous);
   }
 });
+
+/** 開いた PR の最新版なら任意ブランチへ宛先変更でき、推奨先の表示と古い選択・版ずれ・別 PR の誤送信を防ぐ。 */
+test("local PR Change Target works on latest open PRs, highlights parent-merged recommendation, and blocks stale submissions", async () => {
+  const vite = await createLocalPrTestServer();
+  const dom = new JSDOM("<!doctype html><div id='root'></div>", {
+    url: "http://localhost",
+    pretendToBeVisual: true,
+  });
+  Object.assign(dom.window.HTMLDialogElement.prototype, {
+    /** JSDOM でモーダルを開いた状態を open 属性で再現する。 */
+    showModal(this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+    /** 閉じたダイアログが検索に残らないよう open 属性を外す。 */
+    close(this: HTMLDialogElement) {
+      this.removeAttribute("open");
+      this.dispatchEvent(new dom.window.Event("close"));
+    },
+  });
+  const previous = {
+    window: globalThis.window,
+    document: globalThis.document,
+    HTMLElement: globalThis.HTMLElement,
+    ResizeObserver: globalThis.ResizeObserver,
+  };
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    ResizeObserver: class {
+      /** 差分の実寸を持たない DOM でも監視の登録を受け付ける。 */
+      observe() {}
+      /** 登録の解除を受け付ける。 */
+      disconnect() {}
+    },
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+  const { createRoot } = await import("react-dom/client");
+  const { default: LocalPrWindowApp } = await vite.ssrLoadModule(
+    "/src/local-pr/LocalPrWindowApp.tsx",
+  );
+  const author = {
+    kind: "main",
+    sessionId: "fixture",
+    incarnationId: "fixture",
+  } as const;
+  const submittedHead = "a".repeat(40);
+  const movedSource = "b".repeat(40);
+  const mainCommit = "c".repeat(40);
+  const releaseCommit = "d".repeat(40);
+  const hotfixCommit = "e".repeat(40);
+  const prId = "3a6d37bc-5c9b-4a57-b3a8-7d6d5594c101";
+  const otherPrId = "9d8a2208-0a99-4a8e-8a6b-6f9e2f24d202";
+  const pr: LocalPrDetail = {
+    id: prId,
+    repositoryId: "repo-1",
+    repositoryPath: "C:/fixture/repo/.git",
+    title: "Retarget UI PR",
+    description: "Keep original summary",
+    targetBranch: "refs/heads/main",
+    sourceBranch: "refs/heads/feature",
+    createdBy: author,
+    createdAt: "2026-12-14T10:00:00Z",
+    updatedAt: "2026-12-14T10:00:00Z",
+    state: "open",
+    latestVersion: 2,
+    mergedCommit: null,
+    currentTargetCommit: mainCommit,
+    review: {
+      state: "reviewable",
+      approved: false,
+      approvalTarget: {
+        prId,
+        version: 2,
+        headCommit: submittedHead,
+        targetCommit: mainCommit,
+      },
+      sourceCommit: movedSource,
+    },
+    mergeAvailability: { state: "ready" },
+    approval: null,
+    comments: [],
+    versions: [
+      {
+        version: 1,
+        headCommit: "1".repeat(40),
+        targetCommit: mainCommit,
+        mergeBaseCommit: mainCommit,
+        targetBranch: "refs/heads/main",
+        submittedAt: "2026-12-14T09:00:00Z",
+        submittedBy: author,
+      },
+      {
+        version: 2,
+        headCommit: submittedHead,
+        targetCommit: mainCommit,
+        mergeBaseCommit: mainCommit,
+        targetBranch: "refs/heads/main",
+        sourceCommit: movedSource,
+        submittedAt: "2026-12-14T10:00:00Z",
+        submittedBy: author,
+      },
+    ],
+  };
+  const otherPr: LocalPrDetail = {
+    ...pr,
+    id: otherPrId,
+    title: "Other PR",
+    versions: [{ ...pr.versions[1], version: 1 }],
+    latestVersion: 1,
+  };
+  let branchesResponse = {
+    repositoryId: "repo-1" as string | null,
+    repositoryPath: pr.repositoryPath,
+    branches: [
+      { ref: "refs/heads/main", commit: mainCommit },
+      { ref: "refs/heads/release/v10", commit: releaseCommit },
+      { ref: "refs/heads/hotfix", commit: hotfixCommit },
+    ],
+    head: mainCommit,
+    headBranch: "refs/heads/main",
+  };
+  const submissions: Array<LocalPrInput<"pr_submit">> = [];
+  const listeners = new Set<(change: LocalPrWindowChange) => void>();
+  /** 対象 PR の再読込を画面へ通知する。 */
+  const notifyMetadata = (id?: string) =>
+    listeners.forEach((listener) => listener({ kind: "metadata", prId: id }));
+  const api: LocalPrWindowApi = {
+    /** 宛先変更に必要な PR 読み取り・ブランチ取得・再提出だけを応答する。 */
+    execute: (async (operation: string, input: unknown) => {
+      if (operation === "pr_list")
+        return {
+          ok: true,
+          data: { entries: [pr, otherPr], hasMore: false },
+        };
+      if (operation === "review_prs")
+        return { ok: true, data: { entries: [] } };
+      if (operation === "pr_get") {
+        const targetId = (input as { prId: string }).prId;
+        const found = targetId === otherPrId ? otherPr : pr;
+        return { ok: true, data: structuredClone(found) };
+      }
+      if (operation === "pr_branches")
+        return { ok: true, data: structuredClone(branchesResponse) };
+      if (operation === "pr_submit") {
+        const parsed = localPrGuiInput.pr_submit.parse(input);
+        submissions.push(parsed);
+        return { ok: true, data: structuredClone(pr) };
+      }
+      if (operation === "pr_ci_status")
+        return {
+          ok: true,
+          data: {
+            allowed: false,
+            headCommit: submittedHead,
+            definition: { state: "unconfigured", source: null, error: null },
+            runs: [],
+            hasMore: false,
+          },
+        };
+      return {
+        ok: false,
+        code: "UNSUPPORTED",
+        message: operation,
+        effect: "none",
+      };
+    }) as LocalPrWindowApi["execute"],
+    /** この検証ではファイル添付を使わない。 */
+    pickAttachment: async () => [],
+    /** この検証ではクリップボードファイルを使わない。 */
+    clipboardFilePath: () => "",
+    /** この検証ではクリップボード画像を使わない。 */
+    saveClipboardImage: async () => "",
+    /** この検証では添付を開かない。 */
+    openAttachment: async (target) => ({
+      status: "opened",
+      targetType: "local-path",
+      target,
+    }),
+    /** この検証では画像を検査しない。 */
+    inspectImage: async () => {
+      throw new Error("unused");
+    },
+    /** この検証では画像を読み取らない。 */
+    readImageChunk: async () => {
+      throw new Error("unused");
+    },
+    /** 保存更新イベントの購読を登録する。 */
+    subscribeChanged: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    /** この検証では CI 更新通知を使わない。 */
+    subscribeCiChanged: () => () => {},
+    /** この検証では外部オープン通知を使わない。 */
+    subscribeOpen: () => () => {},
+  };
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  /** 指定ラベルのボタンを検索する。 */
+  const findButton = (label: string, scope: ParentNode = container) =>
+    [...scope.querySelectorAll<HTMLButtonElement>("button")].find(
+      (item) =>
+        item.textContent?.trim() === label ||
+        item.getAttribute("aria-label") === label,
+    );
+  try {
+    await act(async () =>
+      root.render(
+        React.createElement(LocalPrWindowApp, { api, initialPrId: prId }),
+      ),
+    );
+
+    // 1. 通常の Open PR の最新版では More Actions に Change Target があり、旧版では無効化される。
+    const versionSelect = container.querySelector<HTMLSelectElement>(
+      "select[aria-label='Version']",
+    )!;
+    assert.equal(versionSelect.value, "2");
+    await act(async () => {
+      versionSelect.value = "1";
+      versionSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    assert.equal(findButton("Change Target")?.disabled, true);
+    await act(async () => {
+      versionSelect.value = "2";
+      versionSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    assert.equal(findButton("Change Target")?.disabled, false);
+
+    // 2. ダイアログを開くと現在宛先は (Current) で無効、別ブランチ選択で提出済み headCommit のまま送信する。
+    await act(async () => findButton("Change Target")!.click());
+    const dialog = container.querySelector<HTMLDialogElement>("dialog[open]")!;
+    assert.ok(dialog);
+    const select = dialog.querySelector<HTMLSelectElement>("select")!;
+    assert.deepEqual(
+      [...select.options].map((option) => [
+        option.value,
+        option.textContent,
+        option.disabled,
+      ]),
+      [
+        ["", "Select Branch", false],
+        ["refs/heads/main", "main (Current)", true],
+        ["refs/heads/release/v10", "release/v10", false],
+        ["refs/heads/hotfix", "hotfix", false],
+      ],
+    );
+    assert.equal(findButton("Change Target", dialog)?.disabled, true);
+    await act(async () => {
+      select.value = "refs/heads/release/v10";
+      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    assert.equal(findButton("Change Target", dialog)?.disabled, false);
+    await act(async () => findButton("Change Target", dialog)!.click());
+    assert.deepEqual(submissions, [
+      {
+        prId,
+        expectedVersion: 2,
+        headCommit: submittedHead,
+        targetBranch: "refs/heads/release/v10",
+        expectedTargetCommit: releaseCommit,
+      },
+    ]);
+
+    // 3. 選択していたブランチが再読込後に消えた場合は古い選択をクリアして送信させない。
+    await act(async () => findButton("Change Target")!.click());
+    const staleDialog =
+      container.querySelector<HTMLDialogElement>("dialog[open]")!;
+    const staleSelect = staleDialog.querySelector<HTMLSelectElement>("select")!;
+    await act(async () => {
+      staleSelect.value = "refs/heads/hotfix";
+      staleSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    branchesResponse = {
+      ...branchesResponse,
+      branches: branchesResponse.branches.filter(
+        (b) => b.ref !== "refs/heads/hotfix",
+      ),
+    };
+    await act(async () => findButton("Refresh Branches", staleDialog)!.click());
+    assert.equal(staleSelect.value, "");
+    assert.equal(findButton("Change Target", staleDialog)?.disabled, true);
+
+    // 4. 開いている間に PR の版が進んだ場合は警告して送信を止める。
+    await act(async () => {
+      staleSelect.value = "refs/heads/release/v10";
+      staleSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    assert.equal(findButton("Change Target", staleDialog)?.disabled, false);
+    pr.latestVersion = 3;
+    pr.versions.push({ ...pr.versions[1], version: 3 });
+    await act(async () => notifyMetadata(prId));
+    assert.match(staleDialog.textContent ?? "", /Pull Request Changed/);
+    assert.equal(findButton("Change Target", staleDialog)?.disabled, true);
+    await act(async () => findButton("Cancel", staleDialog)!.click());
+
+    // 5. target-missing ではレビューバーに primary の Change Target が出る。
+    pr.targetBranch = "refs/heads/deleted-branch";
+    pr.currentTargetCommit = null;
+    pr.review = {
+      state: "target-missing",
+      approved: false,
+      approvalTarget: null,
+      sourceCommit: movedSource,
+    };
+    await act(async () => notifyMetadata(prId));
+    const reviewBar = container.querySelector(".local-pr-review-bar")!;
+    const primaryBtn = findButton("Change Target", reviewBar);
+    assert.ok(primaryBtn && primaryBtn.classList.contains("local-pr-primary"));
+    assert.equal(primaryBtn.disabled, false);
+
+    // 6. parent-merged では従来の推奨先が (Recommended) で初期選択され、他ブランチも選べる。
+    pr.targetBranch = "refs/heads/parent-branch";
+    pr.review = {
+      state: "parent-merged",
+      approved: false,
+      approvalTarget: null,
+      sourceCommit: movedSource,
+      parent: {
+        prId: randomUUID(),
+        targetBranch: "refs/heads/main",
+        targetCommit: mainCommit,
+      },
+    };
+    await act(async () => notifyMetadata(prId));
+    await act(async () => findButton("Change Target", reviewBar)!.click());
+    const recDialog =
+      container.querySelector<HTMLDialogElement>("dialog[open]")!;
+    const recSelect = recDialog.querySelector<HTMLSelectElement>("select")!;
+    assert.equal(recSelect.value, "refs/heads/main");
+    assert.ok(
+      [...recSelect.options].some(
+        (option) =>
+          option.value === "refs/heads/main" &&
+          option.textContent === "main (Recommended)",
+      ),
+    );
+    assert.equal(findButton("Change Target", recDialog)?.disabled, false);
+
+    // 7. 別リポジトリのブランチ一覧が返った場合は送信不可にする。
+    branchesResponse = { ...branchesResponse, repositoryId: "other-repo" };
+    await act(async () => findButton("Refresh Branches", recDialog)!.click());
+    assert.match(recDialog.textContent ?? "", /Repository Changed/);
+    assert.equal(findButton("Change Target", recDialog)?.disabled, true);
+
+    // 8. 別 PR を選択するとダイアログが閉じて別 PR に誤送信されない。
+    const otherItem = [
+      ...container.querySelectorAll<HTMLButtonElement>(".local-pr-list-item"),
+    ].find((item) => item.textContent?.includes("Other PR"))!;
+    await act(async () => otherItem.click());
+    assert.equal(container.querySelector("dialog[open]"), null);
+  } finally {
+    await act(async () => root.unmount());
+    await vite.close();
+    dom.window.close();
+    Object.assign(globalThis, previous);
+  }
+});

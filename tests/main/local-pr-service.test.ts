@@ -2421,7 +2421,10 @@ test("Local PR retargets a stacked child in place after the exact parent is merg
     headCommit: input.headCommit,
     targetBranch: parent.targetBranch,
   };
-  rejected(await f.execute("pr_submit", retarget), "STACK_TARGET_REQUIRED");
+  rejected(
+    await f.execute("pr_merge", { ...read, version: 1 }),
+    "STACK_TARGET_REQUIRED",
+  );
   const comment = value<"pr_comment">(
     await f.execute("pr_comment", {
       ...read,
@@ -3551,5 +3554,399 @@ test("Local PR reports an uncertain overall effect when Git succeeds but review 
   rejected(
     await f.execute("pr_merge", mergeTarget(approved)),
     "ALREADY_UP_TO_DATE",
+  );
+});
+
+/** Open な PR なら任意の実在ローカルブランチへ宛先変更でき、履歴保持・承認取り直し・親再判定・拒否条件・新宛先への統合を満たす。 */
+test("Local PR retargets any open PR to an existing local branch with history, approval reset, parent re-evaluation, guards, and merge", async (t) => {
+  const notices: LocalPrReviewNotice[] = [];
+  const f = await fixture(t, {
+    /** 宛先変更の通知イベントだけを記録する。 */
+    notifyReview: async (_, notice) => {
+      notices.push(notice);
+    },
+  });
+  git(f.root, "branch", "release", f.base);
+  const releaseBase = git(f.root, "rev-parse", "refs/heads/release");
+  const pr = await f.create("General retarget");
+  const comment = value<"pr_comment">(
+    await f.execute("pr_comment", {
+      prId: pr.id,
+      version: 1,
+      body: "Comment before retarget",
+    }),
+  );
+  const draft = value<"save_draft">(
+    await f.execute(
+      "save_draft",
+      { prId: pr.id, version: 1, body: "Draft before retarget" },
+      "gui",
+    ),
+  );
+  const v1Diff = value<"pr_diff">(
+    await f.execute("pr_diff", { prId: pr.id, version: 1, mode: "full" }),
+  );
+  const v1Approval = tuple(pr.id, pr.versions[0]);
+  value(await f.execute("approve", v1Approval, "gui"));
+  git(f.source, "commit", "--allow-empty", "-qm", "Unreviewed source advance");
+  const advancedSource = git(f.source, "rev-parse", "HEAD");
+  notices.length = 0;
+
+  // 旧宛先と同じコミットを指す別ブランチへ、同一 head で宛先変更できる。
+  const retargeted = value<"pr_submit">(
+    await f.execute(
+      "pr_submit",
+      {
+        prId: pr.id,
+        expectedVersion: 1,
+        headCommit: pr.versions[0].headCommit,
+        targetBranch: "refs/heads/release",
+        expectedTargetCommit: releaseBase,
+      },
+      "gui",
+    ),
+  );
+  assert.equal(retargeted.targetBranch, "refs/heads/release");
+  assert.equal(retargeted.latestVersion, 2);
+  assert.equal(retargeted.versions[0].targetBranch, "refs/heads/main");
+  assert.equal(retargeted.versions[1].targetBranch, "refs/heads/release");
+  assert.equal(retargeted.versions[1].headCommit, pr.versions[0].headCommit);
+  assert.equal(retargeted.review?.sourceCommit, advancedSource);
+  assert.equal(retargeted.approval, null);
+  assert.equal(retargeted.review?.approved, false);
+  assert.equal(retargeted.review?.state, "reviewable");
+  assert.deepEqual(
+    retargeted.comments.map(({ id }) => id),
+    [comment.id, draft.id],
+  );
+  assert.deepEqual(
+    value<"pr_diff">(
+      await f.execute("pr_diff", { prId: pr.id, version: 1, mode: "full" }),
+    ),
+    v1Diff,
+  );
+  assert.deepEqual(notices.at(-1)?.changes, ["target-changed"]);
+  rejected(
+    await f.execute("pr_merge", { prId: pr.id, version: 2 }),
+    "APPROVAL_REQUIRED",
+  );
+
+  // 拒否条件: 存在しないブランチ・不正な ref・シンボリック ref・古い版・先端移動・共通祖先なし。
+  rejected(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/does-not-exist",
+    }),
+    "BRANCH_NOT_FOUND",
+  );
+  rejected(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/bad..ref",
+    }),
+    "INVALID_BRANCH",
+  );
+  git(f.root, "symbolic-ref", "refs/heads/sym-release", "refs/heads/release");
+  rejected(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/sym-release",
+    }),
+    "INVALID_BRANCH",
+  );
+  rejected(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/main",
+    }),
+    "VERSION_CHANGED",
+  );
+  rejected(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/main",
+      expectedTargetCommit: "0".repeat(40),
+    }),
+    "TARGET_CHANGED",
+  );
+  const orphanTree = git(f.root, "rev-parse", "HEAD^{tree}");
+  const orphanCommit = git(
+    f.root,
+    "commit-tree",
+    orphanTree,
+    "-m",
+    "Orphan root",
+  );
+  git(f.root, "branch", "orphan-branch", orphanCommit);
+  rejected(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/orphan-branch",
+    }),
+    "NO_MERGE_BASE",
+  );
+
+  // 新宛先と競合する場合は承認・統合を保護し、非競合宛先へ戻して承認取り直し後に統合できる。
+  git(f.source, "switch", "-qc", "conflict-target", f.base);
+  await writeFile(path.join(f.source, "deleted.txt"), "conflicting target\n");
+  git(f.source, "add", "deleted.txt");
+  git(f.source, "commit", "-qm", "Conflict on target");
+  const conflictTargetHead = git(f.source, "rev-parse", "HEAD");
+  git(f.source, "switch", "-q", "topic");
+  const conflicted = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 2,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/conflict-target",
+      expectedTargetCommit: conflictTargetHead,
+    }),
+  );
+  assert.equal(conflicted.review?.state, "merge-conflict");
+  assert.equal(conflicted.review?.approvalTarget, null);
+  rejected(
+    await f.execute("approve", tuple(pr.id, conflicted.versions[2]), "gui"),
+    "MERGE_CONFLICT",
+  );
+  rejected(
+    await f.execute("pr_merge", { prId: pr.id, version: 3 }),
+    "MERGE_CONFLICT",
+  );
+
+  // 現 target が消失した状態でも、別の実在ローカルブランチへ宛先変更して承認・統合できる。
+  git(f.root, "branch", "-D", "conflict-target");
+  const missingTarget = value<"pr_get">(
+    await f.execute("pr_get", { prId: pr.id }),
+  );
+  assert.equal(missingTarget.review?.state, "target-missing");
+  const recovered = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 3,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/release",
+      expectedTargetCommit: releaseBase,
+    }),
+  );
+  assert.equal(recovered.review?.state, "reviewable");
+  const v4Approval = recovered.review!.approvalTarget!;
+  value(await f.execute("approve", v4Approval, "gui"));
+  const merged = value<"pr_merge">(
+    await f.execute("pr_merge", mergeTarget(v4Approval)),
+  );
+  assert.equal(merged.state, "merged");
+  assert.equal(
+    git(f.root, "rev-parse", "refs/heads/release"),
+    merged.mergedCommit,
+  );
+  assert.equal(git(f.root, "rev-parse", "refs/heads/main"), f.base);
+  rejected(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 4,
+      headCommit: pr.versions[0].headCommit,
+      targetBranch: "refs/heads/main",
+    }),
+    "PR_NOT_OPEN",
+  );
+});
+
+/** 親マージ前の宛先変更でも旧親を引き継がず、新親なし・別親・曖昧・循環時の子側観測を再判定する。 */
+test("Local PR re-evaluates stack parents and child observations across arbitrary retargets", async (t) => {
+  const f = await fixture(t);
+  git(f.root, "branch", "release", f.base);
+  git(f.source, "switch", "-qc", "parent-a", f.base);
+  await writeFile(path.join(f.source, "pa.txt"), "parent a\n");
+  git(f.source, "add", "pa.txt");
+  git(f.source, "commit", "-qm", "parent a");
+  const parentAHead = git(f.source, "rev-parse", "HEAD");
+  git(f.source, "switch", "-qc", "parent-b", f.base);
+  await writeFile(path.join(f.source, "pb.txt"), "parent b\n");
+  git(f.source, "add", "pb.txt");
+  git(f.source, "commit", "-qm", "parent b");
+  const parentBHead = git(f.source, "rev-parse", "HEAD");
+  git(f.source, "switch", "-qc", "parent-dup", f.base);
+  await writeFile(path.join(f.source, "pd.txt"), "parent dup\n");
+  git(f.source, "add", "pd.txt");
+  git(f.source, "commit", "-qm", "parent dup");
+  const parentDupHead = git(f.source, "rev-parse", "HEAD");
+  git(f.source, "switch", "-qc", "child-x", "parent-a");
+  await writeFile(path.join(f.source, "cx.txt"), "child x\n");
+  git(f.source, "add", "cx.txt");
+  git(f.source, "commit", "-qm", "child x");
+  const childXHead = git(f.source, "rev-parse", "HEAD");
+  git(f.source, "switch", "-qc", "grandchild-y", "child-x");
+  await writeFile(path.join(f.source, "gy.txt"), "grandchild y\n");
+  git(f.source, "add", "gy.txt");
+  git(f.source, "commit", "-qm", "grandchild y");
+  const grandChildYHead = git(f.source, "rev-parse", "HEAD");
+
+  const parentA = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Parent A",
+      sourceBranch: "refs/heads/parent-a",
+      targetBranch: "refs/heads/main",
+      headCommit: parentAHead,
+    }),
+  );
+  const parentB = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Parent B",
+      sourceBranch: "refs/heads/parent-b",
+      targetBranch: "refs/heads/main",
+      headCommit: parentBHead,
+    }),
+  );
+  for (const title of ["Dup 1", "Dup 2"]) {
+    value<"pr_create">(
+      await f.execute("pr_create", {
+        title,
+        sourceBranch: "refs/heads/parent-dup",
+        targetBranch: "refs/heads/main",
+        headCommit: parentDupHead,
+      }),
+    );
+  }
+  const childX = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Child X",
+      sourceBranch: "refs/heads/child-x",
+      targetBranch: "refs/heads/parent-a",
+      headCommit: childXHead,
+    }),
+  );
+  const grandChildY = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Grandchild Y",
+      sourceBranch: "refs/heads/grandchild-y",
+      targetBranch: "refs/heads/child-x",
+      headCommit: grandChildYHead,
+    }),
+  );
+  assert.equal(childX.review?.state, "parent-pending");
+  assert.equal(childX.review?.parent?.prId, parentA.id);
+  assert.equal(grandChildY.review?.state, "parent-pending");
+  assert.equal(grandChildY.review?.parent?.prId, childX.id);
+
+  // 1. 親マージ前に新親なしのブランチへ retarget: 旧親 parentA を引き継がない。
+  const noParent = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: childX.id,
+      expectedVersion: 1,
+      headCommit: childXHead,
+      targetBranch: "refs/heads/release",
+    }),
+  );
+  assert.equal(noParent.review?.state, "reviewable");
+  assert.equal(noParent.review?.parent, undefined);
+  assert.equal(noParent.versions[1].parentPrId, undefined);
+  // 子側 grandchildY の観測キャッシュも新しい親 targetBranch (release) へ更新される。
+  const listedAfterNoParent = value<"pr_list">(
+    await f.execute("pr_list", {}, "gui"),
+  ).entries;
+  assert.equal(
+    listedAfterNoParent.find(({ id }) => id === grandChildY.id)?.review?.parent
+      ?.targetBranch,
+    "refs/heads/release",
+  );
+
+  // 2. 別親 parentB へ retarget: 新親が parentB になる。
+  const otherParent = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: childX.id,
+      expectedVersion: 2,
+      headCommit: childXHead,
+      targetBranch: "refs/heads/parent-b",
+    }),
+  );
+  assert.equal(otherParent.review?.state, "parent-pending");
+  assert.equal(otherParent.review?.parent?.prId, parentB.id);
+  assert.equal(otherParent.versions[2].parentPrId, parentB.id);
+
+  // 3. 複数親候補がある曖昧ブランチへ retarget: parent-ambiguous で承認・統合保護。
+  const ambiguous = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: childX.id,
+      expectedVersion: 3,
+      headCommit: childXHead,
+      targetBranch: "refs/heads/parent-dup",
+    }),
+  );
+  assert.equal(ambiguous.review?.state, "parent-ambiguous");
+  assert.equal(ambiguous.review?.approvalTarget, null);
+  assert.equal(ambiguous.versions[3].parentPrId, undefined);
+  rejected(
+    await f.execute("approve", tuple(childX.id, ambiguous.versions[3]), "gui"),
+    "STACK_TARGET_REQUIRED",
+  );
+  rejected(
+    await f.execute("pr_merge", { prId: childX.id, version: 4 }),
+    "STACK_TARGET_REQUIRED",
+  );
+
+  // 4. 循環スタックを作る retarget: 自身と子孫 (grandchildY) の両方が parent-ambiguous になる。
+  const cycled = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: childX.id,
+      expectedVersion: 4,
+      headCommit: childXHead,
+      targetBranch: "refs/heads/grandchild-y",
+    }),
+  );
+  assert.equal(cycled.review?.state, "parent-ambiguous");
+  assert.equal(cycled.review?.approvalTarget, null);
+  const listedCycled = value<"pr_list">(
+    await f.execute("pr_list", {}, "gui"),
+  ).entries;
+  assert.equal(
+    listedCycled.find(({ id }) => id === grandChildY.id)?.review?.state,
+    "parent-ambiguous",
+  );
+  rejected(
+    await f.execute("pr_merge", { prId: grandChildY.id, version: 1 }),
+    "STACK_TARGET_REQUIRED",
+  );
+
+  // 循環を解消すると子孫も parent-pending に復帰する。
+  const uncycled = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: childX.id,
+      expectedVersion: 5,
+      headCommit: childXHead,
+      targetBranch: "refs/heads/release",
+    }),
+  );
+  assert.equal(uncycled.review?.state, "reviewable");
+  const listedUncycled = value<"pr_list">(
+    await f.execute("pr_list", {}, "gui"),
+  ).entries;
+  assert.equal(
+    listedUncycled.find(({ id }) => id === grandChildY.id)?.review?.state,
+    "parent-pending",
+  );
+
+  // 比較元 sourceBranch が消失した場合は BRANCH_NOT_FOUND で拒否される。
+  git(f.source, "switch", "-q", "release");
+  git(f.root, "branch", "-D", "child-x");
+  rejected(
+    await f.execute("pr_submit", {
+      prId: childX.id,
+      expectedVersion: 6,
+      headCommit: childXHead,
+      targetBranch: "refs/heads/main",
+    }),
+    "BRANCH_NOT_FOUND",
   );
 });
