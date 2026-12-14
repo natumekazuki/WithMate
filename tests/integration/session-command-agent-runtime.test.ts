@@ -451,6 +451,12 @@ test(
     await task.start();
     const main = await task.begin(task.target);
     const aux = await task.begin(task.auxTarget);
+    /** 実行中の Turn に対応する受付表示を、その個体からだけ読む。 */
+    const readAnchors = (target: SessionTarget, liveTurnId: string) =>
+      task
+        .store()
+        .command.readAcceptanceAnchors({ target, messageSeqs: [], liveTurnId });
+    assert.deepEqual(await readAnchors(task.target, main.turnId), []);
     const cliSchema = (await main.cli("schema", {})).operations;
     const tools = (await main.client.listTools()).tools;
     for (const operation of [
@@ -506,6 +512,20 @@ test(
           join(task.directory, "session-files", task.target.sessionId),
         );
         assert.equal(accepted.executionId, requestId);
+        assert.deepEqual(await readAnchors(actor.target, actor.turnId), [
+          {
+            turnId: actor.turnId,
+            userMessageSeq: null,
+            assistantMessageSeq: null,
+          },
+        ]);
+        assert.deepEqual(
+          await readAnchors(
+            actor === main ? aux.target : main.target,
+            actor.turnId,
+          ),
+          [],
+        );
         assert.equal(
           JSON.parse(await readFile(accepted.resultPath, "utf8")).executionId,
           requestId,
@@ -1598,6 +1618,15 @@ test(
       target: task.target,
       turnId: first.turnId,
     });
+    const firstVisible = {
+      target: task.target,
+      messageSeqs: [],
+      liveTurnId: first.turnId,
+    };
+    assert.deepEqual(
+      await task.store().command.readAcceptanceAnchors(firstVisible),
+      [],
+    );
     task.turns.end(first.turn);
     const later = await task.begin(task.target);
     const timing = sessionScheduleAgentSuccessSchemas.schedule_update.parse(
@@ -1618,6 +1647,16 @@ test(
     assert.ok(run?.executionId);
     assert.notEqual(run.executionId, scheduleId);
     assert.deepEqual(run.commandResult?.source, created.commandSource);
+    assert.deepEqual(
+      await task.store().command.readAcceptanceAnchors(firstVisible),
+      [
+        {
+          turnId: first.turnId,
+          userMessageSeq: null,
+          assistantMessageSeq: null,
+        },
+      ],
+    );
     assert.equal(run.receiptId, null);
     await task.evalSchedules("2030-01-01T00:02:00Z", true);
     await task.evalSchedules("2030-01-01T00:03:00Z");

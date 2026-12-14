@@ -38,6 +38,10 @@ import { readActiveSessionCommands } from "./session-command-schema.js";
 import { SessionTurnQueueStorageV6 } from "./session-turn-queue-storage-v6.js";
 import { skipOverlappedCommandOccurrences } from "./session-schedule-schema-v9.js";
 import type { SessionCommandWindowPage } from "../../src-shared/session/session-schedule-window-contract.js";
+import type {
+  CommandAcceptanceAnchor,
+  CommandAcceptanceRead,
+} from "../../src-shared/session/session-command-chat.js";
 
 /** Agent は現行 Turn を照合し、Home は認可済み IPC が選んだ個体だけを渡す。 */
 export type SessionCommandActor =
@@ -222,6 +226,60 @@ export class SessionCommandStorage {
     if (actor.turnId === null) this.assertTarget(actor.target);
     else this.assertActor(actor);
     return this.ownResult(actor.target, executionId);
+  }
+
+  /** 実行の履歴を列挙せず、表示対象の各 Turn に受付があったかだけを照会する。 */
+  readAcceptanceAnchors({
+    target,
+    messageSeqs,
+    liveTurnId,
+  }: CommandAcceptanceRead): CommandAcceptanceAnchor[] {
+    if (!messageSeqs.length && !liveTurnId) return [];
+    const auxiliary = target.kind === "auxiliary";
+    return this.db
+      .prepare(
+        `
+        WITH visible_seqs AS (SELECT value FROM json_each($messageSeqs))
+        SELECT CAST(t.id AS TEXT) AS turnId,
+          t.user_message_seq AS userMessageSeq, t.assistant_message_seq AS assistantMessageSeq
+        FROM session_turns_v6 t
+        ${
+          auxiliary
+            ? `JOIN auxiliary_sessions a ON a.id = t.auxiliary_session_id
+               JOIN sessions_v6 m ON m.id = a.parent_session_id`
+            : "JOIN sessions_v6 m ON m.id = t.session_id"
+        }
+        WHERE m.id = $mainId AND m.incarnation_id = $mainIncarnationId
+          ${auxiliary ? "AND a.id = $sessionId AND a.created_at = $incarnationId" : ""}
+          AND (t.id = $liveTurnId OR t.user_message_seq IN visible_seqs
+            OR t.assistant_message_seq IN visible_seqs)
+          AND EXISTS (
+            SELECT 1 FROM session_commands c
+            WHERE c.main_id = m.id
+              AND json_extract(c.result_json, '$.source.turnId') = CAST(t.id AS TEXT)
+              AND json_extract(c.result_json, '$.source.target.kind') = $kind
+              AND json_extract(c.result_json, '$.source.target.sessionId') = $sessionId
+              AND json_extract(c.result_json, '$.source.target.incarnationId') = $incarnationId
+              ${
+                auxiliary
+                  ? `AND json_extract(c.result_json, '$.source.target.mainSessionId') = $mainId
+                     AND json_extract(c.result_json, '$.source.target.mainIncarnationId') = $mainIncarnationId`
+                  : ""
+              }
+          )
+        `,
+      )
+      .all({
+        messageSeqs: JSON.stringify(messageSeqs),
+        liveTurnId: liveTurnId ?? null,
+        mainId: sessionTargetMainId(target),
+        mainIncarnationId: auxiliary
+          ? target.mainIncarnationId
+          : target.incarnationId,
+        kind: target.kind,
+        sessionId: target.sessionId,
+        incarnationId: target.incarnationId,
+      }) as CommandAcceptanceAnchor[];
   }
 
   /** 信頼された Home が、現行の個体と全体 FIFO の位置付きで実行履歴を参照する。 */

@@ -381,6 +381,7 @@ import {
 import {
   registerSessionScheduleHandlers,
   notifyHomeSchedulesChanged,
+  notifySessionCommandAcceptancesChanged,
 } from "./ipc/session-schedule.js";
 import {
   listSessionScheduleTargetOptions,
@@ -3259,6 +3260,21 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 },
               });
               registerSessionScheduleHandlers(ipc, {
+                /** 現在のストレージ世代から、表示用の受付の位置だけを読む。 */
+                readCommandAcceptances: async (request) => {
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "Command acceptances",
+                  );
+                  const store = owner.storageWorker?.stores.command;
+                  if (!store)
+                    throw new Error("Session commands are unavailable.");
+                  const result = await store.readAcceptanceAnchors(request);
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Command acceptances",
+                  );
+                  return result;
+                },
                 /** 現在の Home ウィンドウを取得する。 */
                 homeWindow: () => requireAuxWindowService().getHomeWindow(),
                 /** IPC の送信元に対応するウィンドウを解決する。 */
@@ -8032,6 +8048,14 @@ function requireSessionCommandService(): SessionCommandService {
       changed: () => {
         if (mainStoreContext.activePersistentStoreOwner === owner)
           notifyHomeSchedulesChanged(requireAuxWindowService().getHomeWindow());
+      },
+      /** 会話にだけ受付時の再取得を促し、実行状態の変更は転送しない。 */
+      acceptanceChanged: (target) => {
+        if (mainStoreContext.activePersistentStoreOwner === owner)
+          notifySessionCommandAcceptancesChanged(
+            requireSessionWindowBridge().getWindow(sessionTargetMainId(target)),
+            target.sessionId,
+          );
       },
       /** 実行不能や状態不明をアプリログに残す。コマンド本文・出力はログへ転記しない。 */
       report: () =>

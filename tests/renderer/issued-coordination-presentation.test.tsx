@@ -17,6 +17,7 @@ import type { SentDelivery } from "../../src/chat/conversation/use-sent-deliveri
 import type { CoordinationInvalidation } from "../../src-shared/coordination/coordination-window-contract.js";
 import { sentInstructionReaderFixture } from "./sent-instruction-reader-fixture.js";
 import type { SessionTurnQueueOrigin } from "../../src-shared/session/session-turn-queue.js";
+import type { CommandAcceptanceRead } from "../../src-shared/session/session-command-chat.js";
 
 const target = {
   kind: "main" as const,
@@ -229,6 +230,77 @@ test("saved application notifications open the exact command run and PR", async 
       { owner: target.mainSessionId, prId: reviewPrId },
       { owner: target.mainSessionId, prId: ciPrId },
     ]);
+  } finally {
+    await h.close();
+  }
+});
+
+/** 受付通知で起点に印を出し、入力から保存済み応答へ移っても同じ印を二重に表示しない。 */
+test("command acceptance appears on its originating Turn before the result", async () => {
+  let accepted = false;
+  let invalidate: ((sessionId: string) => void) | undefined;
+  const h = domHarness({
+    /** 保存された受付の位置だけを返す。 */
+    readSessionCommandAcceptances: async (request: CommandAcceptanceRead) =>
+      accepted &&
+      (request.liveTurnId === "42" || request.messageSeqs.includes(3))
+        ? [{ turnId: "42", userMessageSeq: 2, assistantMessageSeq: 3 }]
+        : [],
+    /** 受付時に、読み直しを促すイベントを配送する。 */
+    onSessionCommandAcceptancesChanged: (
+      listener: (sessionId: string) => void,
+    ) => {
+      invalidate = listener;
+      return () => {
+        invalidate = undefined;
+      };
+    },
+  });
+  try {
+    const column = props();
+    /** 現在の会話に出ている受付表示の配置を確認する。 */
+    const notices = () => [
+      ...h.document.querySelectorAll(".command-acceptance-notice"),
+    ];
+    await act(async () =>
+      h.root.render(
+        <SessionMessageColumn {...column} liveWithMateTurnId="42" />,
+      ),
+    );
+    assert.equal(notices().length, 0);
+    accepted = true;
+    await act(async () => invalidate?.(target.sessionId));
+    assert.equal(notices().length, 1);
+    assert.equal(notices()[0].textContent, "Command Accepted");
+    assert.match(
+      notices()[0].closest(".message-card")!.textContent!,
+      /saved notification/,
+    );
+
+    await act(async () =>
+      h.root.render(
+        <SessionMessageColumn
+          {...column}
+          messages={[
+            ...column.messages,
+            {
+              role: "assistant",
+              text: "Response from the originating Turn",
+              historyIndex: 3,
+            },
+          ]}
+          messageKeys={[...column.messageKeys!, "saved-origin"]}
+        />,
+      ),
+    );
+    assert.equal(notices().length, 1);
+    assert.match(
+      notices()[0].closest(".message-card")!.textContent!,
+      /Response from the originating Turn/,
+    );
+
+    await act(async () => h.root.render(<SessionMessageColumn {...column} />));
+    assert.equal(notices().length, 0);
   } finally {
     await h.close();
   }
