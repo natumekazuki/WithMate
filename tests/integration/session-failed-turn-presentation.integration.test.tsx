@@ -214,12 +214,12 @@ test(
 
 // @test-value v2
 // kind = "contract"
-// claim = "Queue の操作診断を詳細でのみ表示し、取得の再試行や別の行操作では消さず、同じ操作の成功で解消する"
+// claim = "Queue の操作診断では結果を断定せず、原文は詳細だけに表示する。取得の再試行や別の行操作で消さず、同じ操作の成功で解消する"
 // oracle = { type = "contract", ref = "src/chat/conversation-message-column.tsx" }
 // fault = "操作の IPC 原文を本文に出す、取得と操作を同じ再試行にする、または別の操作でも未回復の失敗を消す"
 // observable = "実 Session Window の詳細ダイアログ、既存行のボタン、保留中と成功後の告知、IPC の対象と回数"
 // observation_boundary = "consumer"
-// scope = "Queue の取消と並べ替え、Queue と Live Updates の取得障害"
+// scope = "Queue の取消、並べ替え、受付確定後に runtime 応答が確認できない追加入力、Queue と Live Updates の取得障害"
 // lifecycle = "permanent"
 // impact = "診断の原文を操作に必要な案内から分離し、安全に回復できる"
 // distinction = "4取得の表示試験だけでは操作の再実行や誤った消去、操作の識別を検出できない"
@@ -234,8 +234,12 @@ test(
     const { id } = f.main;
     f.main.runState = "idle";
     api.getLatestSessionTurn = async () => null;
-    api.getLiveSessionRun = async () => {
-      throw new Error("Fixture live read failed");
+    const readLive = api.getLiveSessionRun;
+    let liveReadable = false;
+    api.getLiveSessionRun = async (sessionId) => {
+      if (!liveReadable) throw new Error("Fixture live read failed");
+      const run = await readLive(sessionId);
+      return run && { ...run, inputAvailable: true };
     };
     const original = f.rows.get(`${id}:A`)!;
     const first = {
@@ -265,6 +269,9 @@ test(
       "Error invoking remote method 'withmate:cancel-queued-session-turn': fixture cancellation";
     const moveDiagnostic =
       "Error invoking remote method 'withmate:reorder-queued-session-turns': fixture move";
+    const inputDiagnostic =
+      "Queued input runtime persistence could not be confirmed.";
+    const input = { ...first, id: "queue-input", requestId: "queue-input" };
     const cancellations: string[] = [];
     const retry = Promise.withResolvers<void>();
     api.cancelQueuedSessionTurn = async (sessionId, receiptId) => {
@@ -281,6 +288,17 @@ test(
     };
     api.reorderQueuedSessionTurns = async () => {
       throw new Error(moveDiagnostic);
+    };
+    api.sendQueuedSessionInput = async (sessionId, receiptId, turnId) => {
+      assert.deepEqual([sessionId, receiptId, turnId], [id, input.id, "70"]);
+      f.rows.set(input.id, {
+        ...input,
+        state: "completed",
+        turnId,
+        inputTurnId: turnId,
+        userMessageSeq: f.main.messages.length,
+      });
+      throw new Error(inputDiagnostic);
     };
 
     const view = await createFailureView(api);
@@ -323,9 +341,13 @@ test(
         pane.textContent!,
         /The displayed queue may be out of date\./,
       );
-      assert.match(pane.textContent!, /Queue cancellation failed/);
+      assert.equal(
+        button("Queue Cancellation Details")?.previousElementSibling
+          ?.textContent,
+        "Queue Cancellation",
+      );
       const cancelDetails = await checkDetails(
-        "Queue cancellation failed Details",
+        "Queue Cancellation Details",
         cancelDiagnostic,
       );
 
@@ -334,7 +356,7 @@ test(
       assert.equal(button("Retry Queue"), null);
       assert.equal(button("Retry Live Updates"), liveRetry);
       assert.equal(button("Cancel queued turn 1"), cancelFirst);
-      assert.equal(button("Queue cancellation failed Details"), cancelDetails);
+      assert.equal(button("Queue Cancellation Details"), cancelDetails);
       assert.deepEqual(cancellations, [first.id]);
 
       await act(async () => button("Move queued turn 1 down")!.click());
@@ -343,24 +365,51 @@ test(
         /Check the refreshed order before trying again\./,
       );
       const moveDetails = await checkDetails(
-        "Queue move failed Details",
+        "Queue Move Details",
         moveDiagnostic,
       );
+      assert.equal(
+        moveDetails.previousElementSibling?.textContent,
+        "Queue Move",
+      );
       await act(async () => button("Cancel queued turn 2")!.click());
-      assert.equal(button("Queue cancellation failed Details"), cancelDetails);
-      assert.equal(button("Queue move failed Details"), moveDetails);
+      assert.equal(button("Queue Cancellation Details"), cancelDetails);
+      assert.equal(button("Queue Move Details"), moveDetails);
 
       await act(async () => cancelFirst.click());
       assert.equal(cancelFirst.disabled, true);
       assert.equal(cancelFirst.getAttribute("aria-busy"), "true");
-      assert.equal(button("Queue cancellation failed Details"), cancelDetails);
-      assert.equal(button("Queue move failed Details"), moveDetails);
+      assert.equal(button("Queue Cancellation Details"), cancelDetails);
+      assert.equal(button("Queue Move Details"), moveDetails);
       await act(async () => retry.resolve());
-      assert.equal(button("Queue cancellation failed Details"), null);
+      assert.equal(button("Queue Cancellation Details"), null);
       assert.equal(button("Cancel queued turn 1"), null);
-      assert.equal(button("Queue move failed Details"), moveDetails);
+      assert.equal(button("Queue Move Details"), moveDetails);
       assert.equal(button("Retry Live Updates"), liveRetry);
       assert.deepEqual(cancellations, [first.id, second.id, first.id]);
+
+      liveReadable = true;
+      f.rows.set(input.id, input);
+      await act(async () => {
+        liveRetry.click();
+        f.notifyQueueChanged(id);
+      });
+      const steer = pane.querySelector<HTMLButtonElement>(
+        'button[title="Send this message to the current turn"]',
+      );
+      assert.ok(steer);
+      await act(async () => steer.click());
+      assert.equal(steer.isConnected, false);
+      assert.equal(button("Retry Queue"), null);
+      assert.equal(button("Queue Move Details"), moveDetails);
+      const inputDetails = await checkDetails(
+        "Current-Turn Input Details",
+        inputDiagnostic,
+      );
+      assert.equal(
+        inputDetails.previousElementSibling?.textContent,
+        "Current-Turn Input",
+      );
       assert.deepEqual(f.unexpected, []);
     } finally {
       await view.close();

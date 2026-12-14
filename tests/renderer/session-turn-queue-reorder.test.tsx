@@ -163,8 +163,8 @@ async function mount() {
       await act(async () => finish({ outcome, receipts: items }));
     },
     /** 保存結果が確認できない通信断として応答を拒否する。 */
-    async reject() {
-      await act(async () => fail(new Error("reply lost")));
+    async reject(message = "reply lost") {
+      await act(async () => fail(new Error(message)));
     },
     /** 並べ替え応答を待つ間に表示対象だけを別 Session へ切り替える。 */
     async switchOwner() {
@@ -304,10 +304,10 @@ test("queue move keeps receipt focus and waits for the saved order", async () =>
 
 // @test-value v2
 // kind = "contract"
-// claim = "競合と応答不明は成功表示や自動再送をせず正本を再取得し、会話切替後の古い操作結果は新しい会話へ反映しない"
+// claim = "競合と応答不明は正本を再取得するだけで、会話切替後の結果は新しい会話に反映しない。同じ受付の再操作は方向が変わっても診断を置換し、成功で解消する"
 // oracle = { type = "contract", ref = "Issue #912: 競合時再取得と保存失敗・応答不明の扱い" }
 // fault = "競合を成功扱いする、返信喪失で再送して二重移動する、または旧ownerのerror/順序を新ownerへ適用する"
-// observable = "IPC回数、再取得後のID順、alert、成功status不在、切替先のreceiptとerror"
+// observable = "IPC回数、再取得後のID順、再操作中のボタンと診断、成功status、切替先のreceiptとerror"
 // observation_boundary = "component-behavior"
 // scope = "queue reorder conflict and uncertain acknowledgement"
 // lifecycle = "permanent"
@@ -368,6 +368,28 @@ test("queue move refreshes conflict and uncertain outcomes without replaying", a
       }
       assert.equal(view.current.announcement, "");
       assert.equal(view.requests.length, 1);
+      if (outcome === "lost-saved") {
+        // B は先頭に移ったので、同じ受付にもう一度操作できる方向は下だけ。
+        await view.click(view.button(3, "up"));
+        view.setItems([receipt("B", 1), receipt("C", 2), receipt("A", 3)]);
+        await view.resolve("reordered");
+        assert.equal(view.current.actionFailures[0]?.diagnostic, "reply lost");
+        const down = view.button(1, "down");
+        await view.click(down);
+        assert.equal(down.getAttribute("aria-busy"), "true");
+        assert.equal(view.current.actionFailures[0]?.diagnostic, "reply lost");
+        await view.reject("second reply lost");
+        assert.equal(view.current.actionFailures.length, 1);
+        assert.equal(
+          view.current.actionFailures[0]?.diagnostic,
+          "second reply lost",
+        );
+        await view.click(view.button(1, "down"));
+        view.setItems([receipt("C", 1), receipt("B", 2), receipt("A", 3)]);
+        await view.resolve("reordered");
+        assert.deepEqual(view.current.actionFailures, []);
+        assert.equal(view.requests.length, 4);
+      }
     } finally {
       await view.close();
     }

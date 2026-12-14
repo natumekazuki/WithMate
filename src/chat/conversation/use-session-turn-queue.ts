@@ -49,8 +49,9 @@ type QueueAction = {
   id: string;
   kind: SessionTurnQueueActionKind;
 };
-/** 同じ受付・操作が成功するまで表示する失敗。利用者向けの案内と診断原文を分ける。 */
-type QueueActionFailure = QueueAction & {
+/** 同じ受付・操作の結果を確認するまで残す診断。並べ替えは移動方向を区別しない。 */
+type QueueActionFailure = Omit<QueueAction, "kind"> & {
+  kind: "cancel" | "input" | "move";
   diagnostic?: string;
   guidance?: string;
 };
@@ -271,6 +272,7 @@ export function useSessionTurnQueue(
             receipt.state === "running") &&
           !active.some((candidate) => candidate.id === receipt.id),
       );
+      const confirmedCancellations = new Set<string>();
       for (const missing of missingTurns) {
         if (!api.getSessionTurnQueueReceipt)
           throw new Error("Could not resolve the finished turn's receipt.");
@@ -287,10 +289,23 @@ export function useSessionTurnQueue(
           throw new Error(
             "The finished turn's receipt could not be confirmed. Retry Queue.",
           );
+        if (terminal.state === "canceled")
+          confirmedCancellations.add(terminal.id);
         if (terminal.state !== "canceled" || terminal.userMessageSeq !== null)
           bridges.push(terminal);
       }
       if (generation.current !== request) return;
+      // 一覧から消えたことだけでは、取消後に応答が失われたのか、実行が始まったのか分からない。
+      if (confirmedCancellations.size)
+        setActionFailures((current) => {
+          const retained = current.filter(
+            (failure) =>
+              failure.owner !== owner ||
+              failure.kind !== "cancel" ||
+              !confirmedCancellations.has(failure.id),
+          );
+          return retained.length === current.length ? current : retained;
+        });
       const retained = bridges.filter(
         (receipt) =>
           !active.some((candidate) => candidate.id === receipt.id) &&
@@ -347,16 +362,22 @@ export function useSessionTurnQueue(
       actionRef.current = action;
       setPendingAction(action);
       setAnnouncement(null);
+      const diagnosticKind =
+        kind === "move-up" || kind === "move-down" ? "move" : kind;
       /** 別の対象や操作の結果で、まだ回復していない診断を消さない。 */
-      const matchesAction = (failure: QueueAction) =>
+      const matchesAction = (failure: QueueActionFailure) =>
         failure.owner === owner &&
         failure.id === receipt.id &&
-        failure.kind === kind;
+        failure.kind === diagnosticKind;
       /** 再試行で失敗した場合は同じ位置に新しい結果を表示する。 */
       const recordFailure = (
         details: Pick<QueueActionFailure, "diagnostic" | "guidance">,
       ) => {
-        const failure = { ...action, ...details };
+        const failure: QueueActionFailure = {
+          ...action,
+          kind: diagnosticKind,
+          ...details,
+        };
         setActionFailures((current) =>
           current.some(matchesAction)
             ? current.map((item) => (matchesAction(item) ? failure : item))
@@ -365,7 +386,7 @@ export function useSessionTurnQueue(
       };
       try {
         let succeeded: boolean;
-        if (kind === "move-up" || kind === "move-down") {
+        if (diagnosticKind === "move") {
           if (!order || !api?.reorderQueuedSessionTurns)
             throw new Error("Queue reordering is unavailable.");
           const result = await api.reorderQueuedSessionTurns(sessionId, {
@@ -461,7 +482,7 @@ export function useSessionTurnQueue(
           recordFailure({
             diagnostic: error instanceof Error ? error.message : String(error),
             guidance:
-              kind === "move-up" || kind === "move-down"
+              diagnosticKind === "move"
                 ? "The queue move could not be confirmed. Check the refreshed order before trying again."
                 : undefined,
           });

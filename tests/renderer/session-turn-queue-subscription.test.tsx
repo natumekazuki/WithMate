@@ -487,3 +487,81 @@ test("queued bubble preserves input until its single cancellation settles", asyn
     await view.unmount();
   }
 });
+
+// @test-value v2
+// kind = "contract"
+// claim = "取消応答が失われても、既存の再照合で同じ受付の canceled を確認した時だけ取消診断を解消する"
+// oracle = { type = "contract", ref = "src/chat/conversation/use-session-turn-queue.ts" }
+// fault = "消えた行や別世代の照会で取消を確定する、正本確認後も診断を残す、または取消を自動再送する"
+// observable = "照会対象と回数、取消診断、取得エラー、取消回数"
+// observation_boundary = "consumer"
+// scope = "取消応答喪失後のキュー再照合"
+// lifecycle = "permanent"
+// impact = "完了済みの取消を再操作できない状態で残さず、実行が先に始まった場合も取消成功と誤認しない"
+// distinction = "取消応答成功のテストと違い、一覧から消えても受付の状態が確定する前を通る"
+// @end-test-value
+/** 取消応答なしでは、実際の待機行の操作後に正本を読み直して診断を確定する。 */
+test("an unacknowledged cancellation clears only after matching canceled receipt reconciliation", async () => {
+  const queued = receipt({
+    state: "queued",
+    turnId: null,
+    userMessageSeq: null,
+  });
+  const canceled = { ...queued, state: "canceled" as const };
+  for (const canonical of [
+    canceled,
+    null,
+    receipt(),
+    { ...canceled, incarnationId: "old" },
+  ]) {
+    const lookups: Array<[string, string]> = [];
+    let cancellations = 0;
+    const view = await mount({
+      /** 取消応答喪失後は一覧から対象が消えている。 */
+      listSessionTurnQueue: async () => (cancellations ? [] : [queued]),
+      /** 一回目は照会できず、二回目に保存済みの状態を返す。 */
+      getSessionTurnQueueReceipt: async (sessionId, requestId) => {
+        lookups.push([sessionId, requestId]);
+        if (lookups.length === 1) throw new Error("receipt unavailable");
+        return canonical;
+      },
+      /** 処理結果を frontend に返すことなく応答だけ失う。 */
+      cancelQueuedSessionTurn: async () => {
+        cancellations++;
+        throw new Error("cancel reply lost");
+      },
+    });
+    try {
+      await view.click("Cancel");
+      assert.equal(view.current.readError, "receipt unavailable");
+      assert.equal(
+        view.current.actionFailures[0]?.diagnostic,
+        "cancel reply lost",
+      );
+      await view.click("Retry Queue");
+      if (canonical === canceled) {
+        assert.deepEqual(view.current.actionFailures, []);
+        assert.deepEqual(view.current.receipts, []);
+      } else {
+        assert.equal(
+          view.current.actionFailures[0]?.diagnostic,
+          "cancel reply lost",
+        );
+        if (canonical?.state === "running")
+          assert.equal(view.current.receipts[0]?.state, "running");
+        else
+          assert.match(
+            view.current.readError,
+            /receipt could not be confirmed/,
+          );
+      }
+      assert.deepEqual(lookups, [
+        ["session", "request"],
+        ["session", "request"],
+      ]);
+      assert.equal(cancellations, 1);
+    } finally {
+      await view.unmount();
+    }
+  }
+});
