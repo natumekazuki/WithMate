@@ -50,6 +50,7 @@ Session self/list/get/create-child return saved public Character id/name/descrip
 Directory operations target your own Session or its direct child. Main and Auxiliary share their list; changes affect subsequent Turns, not the running Turn. Removal unregisters a path and never deletes files.
 get-instructions: ${SESSION_OPERATION_DESCRIPTIONS.get_instructions}
 set-instructions (JSON input: {"body":"..."}): ${SESSION_OPERATION_DESCRIPTIONS.set_instructions}
+set-user-mention (JSON input: {"enabled":true}): ${SESSION_OPERATION_DESCRIPTIONS.set_user_mention}
 list-live-requests: ${SESSION_OPERATION_DESCRIPTIONS.list_live_requests}
 answer-live-request: ${SESSION_OPERATION_DESCRIPTIONS.answer_live_request}
 Normal messages enqueue only between actual direct parents and children, including mixed Providers. A receipt is not a completed Turn.

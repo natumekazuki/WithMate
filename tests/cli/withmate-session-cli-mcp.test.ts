@@ -850,6 +850,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       self: {},
       get_instructions: {},
       get_turn_context: {},
+      set_user_mention: { enabled: true },
       list_live_requests: { target },
       answer_live_request: {
         target,
@@ -1203,6 +1204,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         turnId: "1",
         context: { queuedMessages: [], unresolvedCoordination: [] },
       },
+      set_user_mention: { turnId: "1", enabled: true },
       collect_turn_input: {
         input: {
           receiptId: requestId,

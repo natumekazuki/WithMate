@@ -2829,6 +2829,8 @@ export function useConversationMessageColumn({
             ? baseProps.pendingRunIndicatorAnnouncement
             : "Running",
     liveRunAssistantText: assistantText,
+    liveMentionsUser:
+      !isBrowsing && hasActiveRun && liveRun?.mentionsUser === true,
     hasLiveRunAssistantText: assistantText.length > 0,
     liveApprovalRequest: isResponseBindingPending
       ? null

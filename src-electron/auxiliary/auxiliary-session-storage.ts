@@ -2429,6 +2429,7 @@ function writeAuxiliaryMessages(
       oldMessage.role !== message.role ||
       oldMessage.text !== message.text ||
       (oldMessage.accent === true) !== (message.accent === true) ||
+      oldMessage.mentionsUser !== message.mentionsUser ||
       (oldMessage.isBookmarked === true) !== preservedBookmark
     )
       conversationChanged = true;

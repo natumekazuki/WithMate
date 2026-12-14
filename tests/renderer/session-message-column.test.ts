@@ -830,6 +830,7 @@ function renderSessionMessageColumn(options: {
   liveApprovalRequest?: LiveApprovalRequest | null;
   liveElicitationRequest?: LiveElicitationRequest | null;
   liveRunAssistantText?: string;
+  liveMentionsUser?: boolean;
   liveRunErrorMessage?: string;
   pendingMessageText?: string;
   pendingMessageTextVisible?: boolean;
@@ -867,6 +868,7 @@ function renderSessionMessageColumn(options: {
       liveElicitationRequest: options.liveElicitationRequest ?? null,
       elicitationActionRequestId: null,
       liveRunAssistantText: options.liveRunAssistantText ?? "",
+      liveMentionsUser: options.liveMentionsUser,
       hasLiveRunAssistantText: !!options.liveRunAssistantText,
       liveRunErrorMessage: options.liveRunErrorMessage ?? "",
       pendingMessageText: options.pendingMessageText,
@@ -893,6 +895,44 @@ function renderSessionMessageColumn(options: {
     }),
   );
 }
+
+/** 宛先の表示を応答本文から分け、進行中の解除で過去の確定回答まで消さない。 */
+test("chat shows the live and saved user address outside the message body", () => {
+  const messages: Message[] = [
+    { role: "assistant", text: "Saved response", mentionsUser: true },
+    { role: "user", text: "Next question" },
+  ];
+  for (const liveMentionsUser of [false, true]) {
+    const dom = new JSDOM(
+      renderSessionMessageColumn({
+        messages,
+        isRunning: true,
+        liveRunAssistantText: "Live response",
+        liveMentionsUser,
+      }),
+    );
+    try {
+      const { document } = dom.window;
+      const [saved, pending] = Array.from(
+        document.querySelectorAll(".message-row.assistant"),
+      );
+      assert.equal(
+        saved.querySelector(".message-character-name")?.textContent,
+        "Test Character@User",
+      );
+      assert.equal(
+        saved.querySelector("[data-message-body]")?.textContent,
+        "Saved response",
+      );
+      assert.equal(
+        pending.querySelector(".message-character-name")?.textContent,
+        liveMentionsUser ? "Test Character@User" : undefined,
+      );
+    } finally {
+      dom.window.close();
+    }
+  }
+});
 
 // @test-value v2
 // kind = "contract"

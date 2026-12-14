@@ -3286,6 +3286,7 @@ export class SessionStorageV6 {
         previousMessage.role !== message.role ||
         previousMessage.text !== message.text ||
         (previousMessage.accent === true) !== (message.accent === true) ||
+        previousMessage.mentionsUser !== message.mentionsUser ||
         (previousMessage.isBookmarked === true) !== preservedBookmark
       )
         conversationChanged = true;

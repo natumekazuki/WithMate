@@ -60,6 +60,7 @@ export function createWithMateSessionMcpServer(
       isSessionCommandOperation(operation) ||
       operation === "get_instructions" ||
       operation === "get_turn_context" ||
+      operation === "set_user_mention" ||
       operation === "list_live_requests" ||
       operation === "answer_live_request" ||
       operation === "collect_turn_input" ||
@@ -100,6 +101,7 @@ export function createWithMateSessionMcpServer(
             operation === "pr_merge",
           idempotentHint:
             read ||
+            operation === "set_user_mention" ||
             operation === "enqueue" ||
             operation === "command_run" ||
             operation === "coordination_get",

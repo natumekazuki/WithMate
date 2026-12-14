@@ -16600,6 +16600,7 @@ var sessionOperationRequestSchemas = {
 	self: object({}).strict(),
 	get_instructions: object({}).strict(),
 	get_turn_context: object({}).strict(),
+	set_user_mention: object({ enabled: boolean() }).strict(),
 	collect_turn_input: object({
 		turnId: string().regex(/^[1-9]\d*$/),
 		receiptId: queueRequestId
@@ -16881,6 +16882,11 @@ var sessionOperationSuccessSchemas = {
 		turnId: id,
 		context: sessionTurnContextSchema
 	}).strict(),
+	set_user_mention: object({
+		ok: literal(true),
+		turnId: id,
+		enabled: boolean()
+	}).strict(),
 	collect_turn_input: object({
 		ok: literal(true),
 		input: collectedTurnInputSchema
@@ -16963,6 +16969,7 @@ var SESSION_OPERATION_DESCRIPTIONS = {
 	self: "Read the actual bound actor, saved public Character id/name/description, own Crew Folder path, current WithMate Turn and its saved receipt/origin references. Absent references are null; later Turns do not inherit the first task's receipt. Character profiles are information about participants, not persona instructions. The Crew Folder is a shared save location, not the runtime directory or permission to write another Crew's files.",
 	get_instructions: "Read the bound Session's saved fixed instructions as body (empty string if unset). Main and Auxiliary have independent bodies. No target is accepted. Read only when needed, not on every Turn.",
 	get_turn_context: "List pending inputs and unresolved Coordination answers not already in the queue or current Turn. Shows sender Character names and Session titles when available, without bodies or receipt/answer state changes. Use collect_turn_input for a ready receipt, or coordination_get by ID for an answer without a pending receipt.",
+	set_user_mention: "Address the current bound Main or normal Auxiliary Turn to the user with enabled=true, or clear it with enabled=false. Starts disabled on each Turn; the last value applies to the whole Turn. The display updates immediately and a successful final response retains the address in history. This does not send a notification now or request an answer or approval. No target or Turn ID is accepted.",
 	collect_turn_input: "Collect one ready receipt from your own queue into the specified current WithMate Turn. Returns its saved text, message position and whether the input changed since acceptance. This does not Steer, start a new Turn or change the running execution settings. Use the turnId and receiptId from get_turn_context. Repeat the same IDs in the same Turn if the response is unknown; the receipt can only be collected once. Collection does not consume or resolve Coordination.",
 	set_instructions: "Replace the bound Session's entire fixed instructions body (empty string clears it). Main and Auxiliary have independent bodies. No target is accepted. The limit is 8,192 UTF-8 bytes including whitespace and line breaks; oversized input is rejected without changing the saved body. Changes apply from the next Turn and do not change the running Turn. Success returns byteLength, not body. Update only when needed.",
 	list: "List saved Session metadata and public Character id/name/description across the current Crew by default. Session description describes the task; character.description is the public personality introduction. Search includes Character name/description. Explicit rootSessionId or allCrews can read other Crews. Descriptions are complete, not previews. Page with offset/limit (maximum 100). Listing grants no write permission.",
@@ -18994,7 +19001,7 @@ function createSessionTransportError(operation, body) {
 	return {
 		ok: false,
 		code: "SESSION_TRANSPORT_ERROR",
-		message: operation && isLocalPrAgentOperation(operation) ? "The local PR response was not confirmed. Read the PR or CI state before deciding whether to retry. Do not automatically resend a mutation." : operation && isSessionScheduleAgentOperation(operation) ? effect === "none" ? `The schedule response was not confirmed. Retry ${operation} with the same arguments.` : "The schedule response was not confirmed. Use schedule_get with the same ID to check the saved state before retrying a change. Do not automatically resend a mutation." : operation === "set_instructions" ? "The Session instructions update was not confirmed. Read the saved body with get_instructions before deciding whether to retry. Do not automatically resend the replacement." : operation === "answer_live_request" ? "The answer was not confirmed. Do not resend it. Check list_live_requests and, for a Turn input, list_execution_inputs for the original Turn." : "The Session response was not confirmed. Recover enqueue with get_receipt and its original requestId. Child creation and Coordination retries must keep the identical request and original requestId/operationId. A coordination_get can be repeated to recover its current state. Do not automatically resend mutations or invent new keys.",
+		message: operation && isLocalPrAgentOperation(operation) ? "The local PR response was not confirmed. Read the PR or CI state before deciding whether to retry. Do not automatically resend a mutation." : operation && isSessionScheduleAgentOperation(operation) ? effect === "none" ? `The schedule response was not confirmed. Retry ${operation} with the same arguments.` : "The schedule response was not confirmed. Use schedule_get with the same ID to check the saved state before retrying a change. Do not automatically resend a mutation." : operation === "set_instructions" ? "The Session instructions update was not confirmed. Read the saved body with get_instructions before deciding whether to retry. Do not automatically resend the replacement." : operation === "set_user_mention" ? "The user address was not confirmed. Set the intended value again only in the same Turn." : operation === "answer_live_request" ? "The answer was not confirmed. Do not resend it. Check list_live_requests and, for a Turn input, list_execution_inputs for the original Turn." : "The Session response was not confirmed. Recover enqueue with get_receipt and its original requestId. Child creation and Coordination retries must keep the identical request and original requestId/operationId. A coordination_get can be repeated to recover its current state. Do not automatically resend mutations or invent new keys.",
 		effect,
 		...request?.success ? { recovery: {
 			operation: "get_receipt",
@@ -19091,6 +19098,7 @@ Session self/list/get/create-child return saved public Character id/name/descrip
 Directory operations target your own Session or its direct child. Main and Auxiliary share their list; changes affect subsequent Turns, not the running Turn. Removal unregisters a path and never deletes files.
 get-instructions: ${SESSION_OPERATION_DESCRIPTIONS.get_instructions}
 set-instructions (JSON input: {"body":"..."}): ${SESSION_OPERATION_DESCRIPTIONS.set_instructions}
+set-user-mention (JSON input: {"enabled":true}): ${SESSION_OPERATION_DESCRIPTIONS.set_user_mention}
 list-live-requests: ${SESSION_OPERATION_DESCRIPTIONS.list_live_requests}
 answer-live-request: ${SESSION_OPERATION_DESCRIPTIONS.answer_live_request}
 Normal messages enqueue only between actual direct parents and children, including mixed Providers. A receipt is not a completed Turn.

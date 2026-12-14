@@ -124,6 +124,7 @@ export const sessionOperationRequestSchemas = {
   self: z.object({}).strict(),
   get_instructions: z.object({}).strict(),
   get_turn_context: z.object({}).strict(),
+  set_user_mention: z.object({ enabled: z.boolean() }).strict(),
   collect_turn_input: z
     .object({
       turnId: z.string().regex(/^[1-9]\d*$/),
@@ -470,6 +471,9 @@ export const sessionOperationSuccessSchemas = {
       context: sessionTurnContextSchema,
     })
     .strict(),
+  set_user_mention: z
+    .object({ ok: z.literal(true), turnId: id, enabled: z.boolean() })
+    .strict(),
   collect_turn_input: z
     .object({ ok: z.literal(true), input: collectedTurnInputSchema })
     .strict(),
@@ -619,6 +623,8 @@ export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
       "Read the bound Session's saved fixed instructions as body (empty string if unset). Main and Auxiliary have independent bodies. No target is accepted. Read only when needed, not on every Turn.",
     get_turn_context:
       "List pending inputs and unresolved Coordination answers not already in the queue or current Turn. Shows sender Character names and Session titles when available, without bodies or receipt/answer state changes. Use collect_turn_input for a ready receipt, or coordination_get by ID for an answer without a pending receipt.",
+    set_user_mention:
+      "Address the current bound Main or normal Auxiliary Turn to the user with enabled=true, or clear it with enabled=false. Starts disabled on each Turn; the last value applies to the whole Turn. The display updates immediately and a successful final response retains the address in history. This does not send a notification now or request an answer or approval. No target or Turn ID is accepted.",
     collect_turn_input:
       "Collect one ready receipt from your own queue into the specified current WithMate Turn. Returns its saved text, message position and whether the input changed since acceptance. This does not Steer, start a new Turn or change the running execution settings. Use the turnId and receiptId from get_turn_context. Repeat the same IDs in the same Turn if the response is unknown; the receipt can only be collected once. Collection does not consume or resolve Coordination.",
     set_instructions:

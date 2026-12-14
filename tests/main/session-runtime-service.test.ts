@@ -9497,4 +9497,128 @@ describe("SessionRuntimeService", () => {
       "完了したよ。",
     );
   });
+
+  /** ライブの宛先が進捗で失われず、最後の設定と送信結果だけで成功通知を判断する。 */
+  it("user mention is Turn-scoped, reversible and kept only on the completed answer", async () => {
+    const session = createSession();
+    const owner = {
+      sessionId: session.id,
+      incarnationId: getSessionIncarnationId(session),
+    };
+    const otherIncarnation = { ...owner, incarnationId: "replaced" };
+    const notifications: TerminalNotificationInput[] = [];
+    const scenarios = [
+      {
+        sent: true,
+        toggle: [true],
+        failure: false,
+        mention: true,
+        notice: "completed",
+      },
+      {
+        sent: true,
+        toggle: [true, false],
+        failure: false,
+        mention: undefined,
+        notice: undefined,
+      },
+      {
+        sent: false,
+        toggle: [true],
+        failure: false,
+        mention: true,
+        notice: "completed",
+      },
+      {
+        sent: false,
+        toggle: [],
+        failure: false,
+        mention: undefined,
+        notice: "completed",
+      },
+      {
+        sent: true,
+        toggle: [true, false],
+        failure: true,
+        mention: undefined,
+        notice: "failed",
+      },
+    ] as const;
+    let index = 0;
+    let lastTurn = "0";
+    let terminalTurn = "0";
+    const runtime: ProductionSessionRuntimeService = createProgressRuntime(
+      session,
+      async (input, onProgress) => {
+        const scenario = scenarios[index];
+        const live = runtime.getLiveRequestRun(owner.sessionId);
+        assert.ok(live?.sessionTurnId);
+        const turnId = live.sessionTurnId;
+        terminalTurn = turnId;
+        assert.equal(live.mentionsUser, undefined);
+        assert.equal(runtime.setUserMention(owner, lastTurn, true), false);
+        assert.equal(
+          runtime.setUserMention(otherIncarnation, turnId, true),
+          false,
+        );
+        runtime.recordAgentSend(owner, lastTurn);
+        runtime.recordAgentSend(otherIncarnation, turnId);
+        for (const enabled of scenario.toggle) {
+          assert.equal(runtime.setUserMention(owner, turnId, enabled), true);
+          assert.equal(
+            runtime.getLiveRequestRun(owner.sessionId)?.mentionsUser,
+            enabled || undefined,
+          );
+          await emitTestProgress(
+            onProgress,
+            createLiveRunState({
+              sessionId: input.session.id,
+              assistantText: "途中",
+            }),
+          );
+          assert.equal(
+            runtime.getLiveRequestRun(owner.sessionId)?.mentionsUser,
+            enabled || undefined,
+          );
+          assert.equal(notifications.length, 0);
+        }
+        if (scenario.sent) runtime.recordAgentSend(owner, turnId);
+        if (scenario.failure) throw new Error("Provider failed");
+        return createPartialResult({ assistantText: "回答" });
+      },
+      {
+        /** 異なる保存済み Turn を作り、直前の確定 Turn から変更を持ち越さないことを確かめる。 */
+        createSessionTurn: (input) => ({ ...input, id: index + 1 }),
+        /** 終端保存の時点ではもうライブ宛先を変更できない。 */
+        upsertSession: (saved) => {
+          if (
+            saved.status === "idle" &&
+            saved.messages.at(-1)?.role === "assistant"
+          )
+            assert.equal(
+              runtime.setUserMention(owner, terminalTurn, true),
+              false,
+            );
+          return saved;
+        },
+        /** 成功と失敗の通知判断を、ネイティブ表示の可否を混ぜずに観測する。 */
+        notifySessionTurnTerminal: (notification) => {
+          notifications.push(notification);
+        },
+      },
+    );
+    for (const [position, scenario] of scenarios.entries()) {
+      index = position;
+      const result = await runtime.runSessionTurn(session.id, {
+        executionOptions: TEST_EXECUTION_OPTIONS,
+        userMessage: "確認して",
+      });
+      assert.equal(result.messages.at(-1)?.mentionsUser, scenario.mention);
+      assert.deepEqual(
+        notifications.splice(0).map(({ outcome }) => outcome),
+        scenario.notice ? [scenario.notice] : [],
+      );
+      lastTurn = terminalTurn;
+    }
+  });
 });

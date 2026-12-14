@@ -305,6 +305,7 @@ export type SessionMessageColumnProps = {
   elicitationActionRequestId: string | null;
   elicitationAction?: LiveElicitationResponse["action"] | null;
   liveRunAssistantText: string;
+  liveMentionsUser?: boolean;
   hasLiveRunAssistantText: boolean;
   liveRunErrorMessage: string;
   pendingMessageText?: string;
@@ -755,6 +756,7 @@ export function SessionMessageColumn({
   elicitationActionRequestId,
   elicitationAction,
   liveRunAssistantText,
+  liveMentionsUser,
   hasLiveRunAssistantText,
   liveRunErrorMessage,
   pendingMessageText = "",
@@ -2693,6 +2695,9 @@ export function SessionMessageColumn({
         )}
       </div>
     );
+  const userMentionLabel = (
+    <div className="message-character-name">{character.name}@User</div>
+  );
   /** 確定した応答行が到着するまで、応答の状態をアバター付きの行として表示する。 */
   const renderPendingResponse = (className = "") => (
     <article
@@ -2706,6 +2711,7 @@ export function SessionMessageColumn({
         />
       </div>
       <div className="message-card assistant pending-message-card">
+        {liveMentionsUser ? userMentionLabel : null}
         {renderResponseStatus()}
       </div>
     </article>
@@ -3114,6 +3120,13 @@ export function SessionMessageColumn({
                               }
                             >
                               <div className="message-card-content">
+                                {isAssistant &&
+                                (message.mentionsUser ||
+                                  (liveMentionsUser &&
+                                    absoluteIndex ===
+                                      pendingResponseMessageIndex))
+                                  ? userMentionLabel
+                                  : null}
                                 {displayOrigin && !read.managedResults ? (
                                   <SessionOriginRoute
                                     origin={displayOrigin}

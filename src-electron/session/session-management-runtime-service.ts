@@ -187,6 +187,7 @@ export class SessionManagementRuntimeService {
       operation === "get_instructions" ||
       operation === "set_instructions" ||
       operation === "get_turn_context" ||
+      operation === "set_user_mention" ||
       operation === "list_live_requests" ||
       operation === "answer_live_request" ||
       operation === "start_subagent" ||

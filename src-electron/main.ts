@@ -1180,6 +1180,31 @@ async function verifySourceDisplays(
     }
   }
 }
+/** 正常に受け付けた送信を、新しい Turn や再試行した Turn ではなく保存された起点に結び付ける。 */
+function recordAcceptedAgentSend(receipt: SessionTurnQueueReceipt): void {
+  const origin = receipt.accepted?.origin;
+  if (
+    origin?.kind !== "session" ||
+    origin.operation !== "send" ||
+    !origin.actorKind ||
+    !origin.actorSessionId ||
+    !origin.actorIncarnationId ||
+    !origin.actorTurnId ||
+    origin.actorSessionId === origin.targetSessionId
+  )
+    return;
+  (origin.actorKind === "main"
+    ? sessionRuntimeService
+    : auxiliarySessionRuntimeService
+  )?.recordAgentSend(
+    {
+      sessionId: origin.actorSessionId,
+      incarnationId: origin.actorIncarnationId,
+    },
+    origin.actorTurnId,
+  );
+}
+
 const coordinationApplicationService = new CoordinationApplicationService({
   /** 取得済みの永続世代から Coordination ストアを返し、DB メンテナンス中の操作を拒否する。 */
   getStore: () => {
@@ -1857,13 +1882,16 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         return true;
       };
       try {
-        return await (turnId === null
+        const result = await (turnId === null
           ? coordinationApplicationService.read(identity, request, guard)
           : coordinationApplicationService.executeAgent(
               { ...identity, turnId },
               request,
               guard,
             ));
+        if ("receipt" in result && result.receipt)
+          recordAcceptedAgentSend(result.receipt);
+        return result;
       } catch (error) {
         if (
           error instanceof Error &&
@@ -2016,6 +2044,16 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
     },
     /** 指定 incarnation の Session に保存された指示を取得する。 */
     getInstructions: (target) => getSessionInstructions(target),
+    /** 認証済みの自己 Turn を所有する Runtime に宛先を反映する。 */
+    setUserMention: (actor, turnId, enabled) =>
+      (actor.kind === "main"
+        ? sessionRuntimeService
+        : auxiliarySessionRuntimeService
+      )?.setUserMention(
+        { sessionId: actor.id, incarnationId: actor.incarnationId },
+        turnId,
+        enabled,
+      ) ?? false,
     /** 現在実行している主体のコンテキストを、開始時と同じ取得先から読む。 */
     getTurnContext: (actor, turnId, assertCurrent) =>
       readSessionTurnContext(
@@ -2176,12 +2214,14 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
           await owner.storageWorker!.stores.queue.listActive(source),
         );
         assertCurrent();
-        return await facade.enqueueSessionMessage(
+        const receipt = await facade.enqueueSessionMessage(
           input,
           origin,
           assertCurrent,
           replyTo,
         );
+        recordAcceptedAgentSend(receipt);
+        return receipt;
       } catch (error) {
         if (error instanceof SessionTurnQueuePreflightRejectedError)
           throw new SessionManagementError("SESSION_REJECTED", error.message);
@@ -2227,14 +2267,21 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         : requireSessionRuntimeService()
       ).stopSessionTurn(target.id, target.incarnationId, turnId, assertCurrent),
     /** 送り手の Session とターンを記録したうえで、通常子の実行中ターンへ追加入力を渡す。 */
-    steer: (target, input, actor, turnId, assertCurrent) =>
-      requireSessionRuntimeService().steerChildSessionTurn(
+    steer: async (target, input, actor, turnId, assertCurrent) => {
+      const result = await requireSessionRuntimeService().steerChildSessionTurn(
         { sessionId: target.id, incarnationId: target.incarnationId },
         input.turnId,
         input.message,
         { sessionId: actor.id, incarnationId: actor.incarnationId, turnId },
         assertCurrent,
-      ),
+      );
+      if (result.outcome === "applied")
+        sessionRuntimeService?.recordAgentSend(
+          { sessionId: actor.id, incarnationId: actor.incarnationId },
+          turnId,
+        );
+      return result;
+    },
   }),
 });
 

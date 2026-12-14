@@ -86,6 +86,7 @@ export type TurnInputMetadata = {
 /** 会話履歴の発言。本文のほか、返信先、実行結果、質問と回答の記録など、発言に付随する情報を持てる。 */
 export type Message = {
   replyTo?: SessionReply;
+  mentionsUser?: true;
   output?: ProviderOutput;
   turnInput?: TurnInputMetadata;
   runFailure?: string;
@@ -660,6 +661,9 @@ export function normalizeMessage(value: unknown): Message | null {
     ...(candidate.role === "assistant" &&
     typeof candidate.runFailure === "string"
       ? { runFailure: candidate.runFailure }
+      : {}),
+    ...(candidate.role === "assistant" && candidate.mentionsUser === true
+      ? { mentionsUser: true as const }
       : {}),
     accent:
       typeof candidate.accent === "boolean" ? candidate.accent : undefined,

@@ -811,6 +811,14 @@ export class SessionRuntimeService {
   private readonly pendingSessionInputs = new Map<string, Promise<unknown>>();
   private readonly dispatchedSessionInputs = new Set<string>();
   private readonly finishingSessionTurns = new Set<string>();
+  private readonly turnAudience = new Map<
+    string,
+    SessionTurnQueueOwner & {
+      turnId: string;
+      mentionsUser: boolean;
+      sentToAnotherSession: boolean;
+    }
+  >();
   private readonly appendSessionInput = new Map<
     string,
     (
@@ -886,6 +894,38 @@ export class SessionRuntimeService {
     return this.deps.getLiveSessionRun(sessionId);
   }
 
+  /** 現在実行中の自己 Turn にだけ宛先を反映し、会話に配信する。 */
+  setUserMention(
+    owner: SessionTurnQueueOwner,
+    turnId: string,
+    enabled: boolean,
+  ): boolean {
+    const audience = this.turnAudience.get(owner.sessionId);
+    const live = this.getLiveRequestRun(owner.sessionId);
+    if (
+      !live ||
+      live.sessionTurnId !== turnId ||
+      audience?.turnId !== turnId ||
+      audience.incarnationId !== owner.incarnationId
+    )
+      return false;
+    if (audience.mentionsUser !== enabled) {
+      audience.mentionsUser = enabled;
+      this.setRuntimeLiveState(owner.sessionId, live);
+    }
+    return true;
+  }
+
+  /** 送達の成功または確定受付を、送信元の Turn にだけ記録する。 */
+  recordAgentSend(owner: SessionTurnQueueOwner, turnId: string): void {
+    const audience = this.turnAudience.get(owner.sessionId);
+    if (
+      audience?.turnId === turnId &&
+      audience.incarnationId === owner.incarnationId
+    )
+      audience.sentToAnotherSession = true;
+  }
+
   /** 閉じる操作が後続実行へ作用しないよう、現在処理中の実行を識別するオブジェクトを返す。 */
   getCloseRunIdentity(sessionId: string): object | null {
     if (!this.isRunInFlight(sessionId)) return null;
@@ -916,6 +956,7 @@ export class SessionRuntimeService {
     state: LiveSessionRunState | null,
   ): void {
     const cancellationState = this.cancellationState(sessionId);
+    const audience = this.turnAudience.get(sessionId);
     const nextState = state
       ? {
           ...state,
@@ -927,6 +968,11 @@ export class SessionRuntimeService {
             : {}),
         }
       : null;
+    if (nextState) {
+      if (audience?.mentionsUser && audience.turnId === nextState.sessionTurnId)
+        nextState.mentionsUser = true;
+      else delete nextState.mentionsUser;
+    }
     this.deps.setLiveSessionRun(
       sessionId,
       cancellationState
@@ -2737,6 +2783,14 @@ export class SessionRuntimeService {
       }
     };
 
+    const audience = {
+      sessionId,
+      incarnationId: getSessionIncarnationId(runningSession),
+      turnId: String(runningTurn.id),
+      mentionsUser: false,
+      sentToAnotherSession: false,
+    };
+    this.turnAudience.set(sessionId, audience);
     try {
       releaseSourceDisplays = this.deps.beginSourceDisplayTurn?.(
         runningSession,
@@ -2795,6 +2849,7 @@ export class SessionRuntimeService {
           {
             role: "assistant",
             text: result.assistantText,
+            ...(audience.mentionsUser ? { mentionsUser: true as const } : {}),
             artifact: result.artifact,
             output: result.output,
             ...this.terminalElicitationRecords(sessionId, result),
@@ -2837,7 +2892,10 @@ export class SessionRuntimeService {
         storedStatus: storedCompletedSession.status,
       });
       activeRunningSession = storedCompletedSession;
-      if (!runAbortController.signal.aborted) {
+      if (
+        !runAbortController.signal.aborted &&
+        (audience.mentionsUser || !audience.sentToAnotherSession)
+      ) {
         notifySessionTurnTerminalBestEffort(
           this.deps.notifySessionTurnTerminal,
           {
@@ -2981,6 +3039,7 @@ export class SessionRuntimeService {
       return storedFailedSession;
     } finally {
       releaseSourceDisplays?.();
+      this.turnAudience.delete(sessionId);
       this.appendSessionInput.delete(sessionId);
       this.directSessionInput.delete(sessionId);
       if (providerAgentRuntimeTurnHandle !== undefined) {
