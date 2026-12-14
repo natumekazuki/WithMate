@@ -7,40 +7,15 @@ export type SessionResultReadApi = Pick<
   "getUnreadSessionResult" | "markSessionResultRead" | "onSessionTurnUpdated"
 >;
 
-/** フォーカス中の可視一覧に、折りたたみ・pending でない確定済みの応答本文が表示されているかを判定する。 */
-export function isConfirmedAssistantMessageVisible(input: {
-  list: HTMLElement;
-  assistantMessageIndexes: ReadonlyMap<number, number>;
-  assistantMessageSeq: number;
-  allowRunFailureFallback?: boolean;
-}): boolean {
-  const {
-    list,
-    assistantMessageIndexes,
-    assistantMessageSeq,
-    allowRunFailureFallback = true,
-  } = input;
+/** フォーカス中の可視一覧に、対象要素の矩形が重なって表示されているかを判定する。 */
+export function isElementVisibleInMessageList(
+  list: HTMLElement,
+  content: HTMLElement,
+): boolean {
   const document = list.ownerDocument;
   const window = document.defaultView;
   if (!window || !document.hasFocus() || document.visibilityState !== "visible")
     return false;
-  const index = assistantMessageIndexes.get(assistantMessageSeq);
-  if (index === undefined) return false;
-  const row = list.querySelector<HTMLElement>(
-    `.session-message-virtual-row[data-index="${index}"]`,
-  );
-  const body = row?.querySelector<HTMLElement>(
-    '[data-message-body="true"]:not([data-pending-message-body])',
-  );
-  if (!body || body.querySelector(":scope > .message-collapsed-preview"))
-    return false;
-  const fallbackSelector = allowRunFailureFallback
-    ? '.session-run-failure, [data-result-details-ready="true"]'
-    : '[data-result-details-ready="true"]';
-  const content = body.hasChildNodes()
-    ? body
-    : row?.querySelector<HTMLElement>(fallbackSelector);
-  if (!content) return false;
   const bounds = content.getBoundingClientRect();
   const viewport = list.getBoundingClientRect();
   return !(
@@ -73,16 +48,30 @@ export function observeSessionResultRead(input: {
   /** 本文または確定済みの詳細が可視範囲に重なることを確認し、同じ結果の通知を重複させない。 */
   const check = () => {
     frame = null;
-    if (!active || !result || pendingTurnId !== null) return;
     if (
-      !isConfirmedAssistantMessageVisible({
-        list,
-        assistantMessageIndexes,
-        assistantMessageSeq: result.assistantMessageSeq,
-        allowRunFailureFallback: true,
-      })
+      !active ||
+      !result ||
+      pendingTurnId !== null ||
+      !document.hasFocus() ||
+      document.visibilityState !== "visible"
     )
       return;
+    const index = assistantMessageIndexes.get(result.assistantMessageSeq);
+    if (index === undefined) return;
+    const row = list.querySelector<HTMLElement>(
+      `.session-message-virtual-row[data-index="${index}"]`,
+    );
+    const body = row?.querySelector<HTMLElement>(
+      '[data-message-body="true"]:not([data-pending-message-body])',
+    );
+    if (!body || body.querySelector(":scope > .message-collapsed-preview"))
+      return;
+    const content = body.hasChildNodes()
+      ? body
+      : row?.querySelector<HTMLElement>(
+          '.session-run-failure, [data-result-details-ready="true"]',
+        );
+    if (!content || !isElementVisibleInMessageList(list, content)) return;
     const turnId = result.turnId;
     pendingTurnId = turnId;
     void api

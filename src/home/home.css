@@ -1069,11 +1069,7 @@
 }
 
 .home-page .has-unread-mention .home-monitor-parent-title,
-.home-page .has-unread-mention .home-monitor-auxiliary-preview,
-.home-page .home-monitor-disclosure.has-unread-mention > .composer-icon,
-.home-page
-  .home-monitor-disclosure.has-unread-mention
-  .home-monitor-status-icon-count {
+.home-page .has-unread-mention .home-monitor-auxiliary-preview {
   color: var(--session-unread-mention-ink);
   font-weight: 500;
 }

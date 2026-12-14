@@ -72,25 +72,25 @@ export type HomeUnreadUserMentionItem = {
 /** Home・独立 Monitor・Session ウィンドウが未読メンションの参照・既読・遷移に使う API 契約。 */
 export type SessionUserMentionWindowApi = {
   /** 現在の未読メンション一覧を表示メタデータ付きで取得する。 */
-  listUnreadUserMentions?(): Promise<HomeUnreadUserMentionItem[]>;
+  listUnreadUserMentions(): Promise<HomeUnreadUserMentionItem[]>;
   /** 指定した会話の未読メンション一覧を取得する。 */
-  getSessionUnreadUserMentions?(
+  getSessionUnreadUserMentions(
     sessionId: string,
   ): Promise<UnreadSessionUserMention[]>;
   /** フォーカス中の画面で確定本文が見えたメンション回答を 1 件既読にする。 */
-  markSessionUserMentionRead?(
+  markSessionUserMentionRead(
     sessionId: string,
     incarnationId: string,
     turnId: number,
   ): Promise<boolean>;
   /** Home の Mentions から対象会話を開き、該当する返信への移動を予約する。 */
-  openUserMention?(request: OpenUserMentionRequest): Promise<void>;
+  openUserMention(request: OpenUserMentionRequest): Promise<void>;
   /** 未読メンション一覧の変化通知を購読する。 */
-  subscribeUserMentionsChanged?(
+  subscribeUserMentionsChanged(
     listener: (event?: UserMentionsChangedEvent) => void,
   ): () => void;
   /** Session ウィンドウが Mentions からの返信移動要求を受け取る。 */
-  subscribeOpenUserMention?(
+  subscribeOpenUserMention(
     listener: (request: OpenUserMentionRequest) => void,
   ): () => void;
 };

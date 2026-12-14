@@ -355,11 +355,18 @@ test("Monitorカードは普通の未読が消えても未読メンションが�
         ".home-monitor-disclosure",
       )!;
 
-    // 通常未読と未読メンションの両方がある状態。
+    // 通常未読と未読メンションの両方がある状態。開閉ボタンは通常表示のままにし、Session 名だけ色を変える。
     assert.ok(mainBtn().classList.contains("has-unread-result"));
     assert.ok(mainBtn().classList.contains("has-unread-mention"));
     assert.ok(auxBtn().classList.contains("has-unread-mention"));
-    assert.ok(disclosureBtn().classList.contains("has-unread-mention"));
+    assert.equal(
+      disclosureBtn().classList.contains("has-unread-mention"),
+      false,
+    );
+    assert.doesNotMatch(
+      disclosureBtn().getAttribute("aria-label") ?? "",
+      /Unread Mention/,
+    );
     assert.match(mainBtn().getAttribute("aria-label") ?? "", /Unread Mention/);
 
     // 普通の Monitor 未読だけ消化しても、未読メンションによる名前の強調が維持される。
@@ -381,7 +388,10 @@ test("Monitorカードは普通の未読が消えても未読メンションが�
     assert.ok(mainBtn().classList.contains("has-unread-mention"));
     assert.equal(auxBtn().classList.contains("has-unread-result"), false);
     assert.ok(auxBtn().classList.contains("has-unread-mention"));
-    assert.ok(disclosureBtn().classList.contains("has-unread-mention"));
+    assert.equal(
+      disclosureBtn().classList.contains("has-unread-mention"),
+      false,
+    );
 
     // 未読メンションも消化すると強調が外れる。
     await view.rerender(

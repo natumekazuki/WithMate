@@ -800,6 +800,10 @@ export function ChatWindow({
     null,
   );
   const [columnControlsRevision, setColumnControlsRevision] = useState(0);
+  const [concurrentLayoutMode, setConcurrentLayoutMode] = useState<
+    "pending" | "split" | "single"
+  >("pending");
+  const isSingleChat = concurrentLayoutMode === "single";
   const handleMainColumnControls = useCallback(
     (controls: ConversationColumnControls) => {
       mainColumnControlsRef.current = controls;
@@ -807,6 +811,10 @@ export function ChatWindow({
     },
     [],
   );
+  const handleMainColumnControlsUnmount = useCallback(() => {
+    mainColumnControlsRef.current = null;
+    setColumnControlsRevision((revision) => revision + 1);
+  }, []);
   const handleAuxiliaryColumnControls = useCallback(
     (controls: ConversationColumnControls) => {
       auxiliaryColumnControlsRef.current = controls;
@@ -814,6 +822,10 @@ export function ChatWindow({
     },
     [],
   );
+  const handleAuxiliaryColumnControlsUnmount = useCallback(() => {
+    auxiliaryColumnControlsRef.current = null;
+    setColumnControlsRevision((revision) => revision + 1);
+  }, []);
   const handleManagedColumnControls = useCallback(
     (controls: ConversationColumnControls) => {
       managedColumnControlsRef.current = controls;
@@ -821,6 +833,10 @@ export function ChatWindow({
     },
     [],
   );
+  const handleManagedColumnControlsUnmount = useCallback(() => {
+    managedColumnControlsRef.current = null;
+    setColumnControlsRevision((revision) => revision + 1);
+  }, []);
   const mainReplyTarget = mainVisible
     ? concurrentChats?.main.inputReadContext?.target
     : undefined;
@@ -1111,8 +1127,37 @@ export function ChatWindow({
     ) {
       return;
     }
+    if (
+      concurrentChats &&
+      concurrentChats.widthRatio > 0 &&
+      concurrentChats.widthRatio < 1 &&
+      concurrentLayoutMode === "pending"
+    ) {
+      return;
+    }
+    const targetColumnElement =
+      userMentionJump.column === "main"
+        ? mainColumnElementRef.current
+        : auxiliaryColumnElementRef.current;
+    const isTargetColumnHidden = Boolean(
+      targetColumnElement?.closest('[inert], [hidden], [aria-hidden="true"]'),
+    );
+    const isInSingleChat =
+      isSingleChat ||
+      Boolean(
+        targetColumnElement?.closest(
+          ".session-concurrent-chat-columns.is-single-chat",
+        ),
+      );
     if (userMentionJump.column === "main") {
-      if (!mainVisible || viewingMainChild) {
+      if (!concurrentChats || !mainVisible || viewingMainChild) {
+        return;
+      }
+      if (isInSingleChat && concurrentChats.target !== "main") {
+        concurrentChats.onTargetChange("main");
+        return;
+      }
+      if (!targetColumnElement || isTargetColumnHidden) {
         return;
       }
       if (mainThreads.canRead && !mainThreads.ready) {
@@ -1127,8 +1172,23 @@ export function ChatWindow({
         mainThreads.select(nextFrameId);
         return;
       }
-    } else if (!auxiliaryVisible || viewingAuxiliaryChild) {
-      return;
+    } else {
+      if (
+        !concurrentChats?.auxiliary ||
+        !auxiliaryVisible ||
+        viewingAuxiliaryChild ||
+        (concurrentChats.auxiliarySession?.id ??
+          concurrentChats.auxiliary.sessionId) !== userMentionJump.sessionId
+      ) {
+        return;
+      }
+      if (isInSingleChat && concurrentChats.target !== "auxiliary") {
+        concurrentChats.onTargetChange("auxiliary");
+        return;
+      }
+      if (!targetColumnElement || isTargetColumnHidden) {
+        return;
+      }
     }
     const controls =
       userMentionJump.column === "main"
@@ -1136,21 +1196,32 @@ export function ChatWindow({
         : auxiliaryColumnControlsRef.current;
     if (
       !controls ||
+      controls.isMounted?.() === false ||
       controls.sessionId !== userMentionJump.sessionId ||
-      (controls.incarnationId &&
-        controls.incarnationId !== userMentionJump.incarnationId)
+      controls.incarnationId !== userMentionJump.incarnationId ||
+      (userMentionJump.column === "main" &&
+        mainThreads.canRead &&
+        (controls.frameId ?? "") !== mainThreads.selectedId)
     ) {
       return;
     }
     const targetToken = userMentionJump.token;
     handledUserMentionJumpTokenRef.current = targetToken;
-    controls.onJumpToReply(
+    void controls.onJumpToReply(
       userMentionJump.seq,
       undefined,
       () => handledUserMentionJumpTokenRef.current === targetToken,
+      { expandCollapsed: true },
     );
   }, [
     userMentionJump,
+    concurrentChats?.auxiliary,
+    concurrentChats?.auxiliarySession?.id,
+    concurrentChats?.onTargetChange,
+    concurrentChats?.target,
+    concurrentChats?.widthRatio,
+    concurrentLayoutMode,
+    isSingleChat,
     mainThreads.canRead,
     mainThreads.ready,
     mainThreads.frame,
@@ -1280,6 +1351,7 @@ export function ChatWindow({
           stateCache={conversationStateCacheRef.current}
           api={managedColumnApi}
           onColumnControls={handleManagedColumnControls}
+          onColumnControlsUnmount={handleManagedColumnControlsUnmount}
           baseProps={{
             ...resolvedMessageColumnProps,
             sessionId: managedChild.id,
@@ -1523,6 +1595,7 @@ export function ChatWindow({
     >
       <SessionChatScreen
         {...screenProps}
+        onConcurrentLayoutModeChange={setConcurrentLayoutMode}
         rightPane={
           renderRightPane ? (
             <SessionPaneErrorBoundary>
@@ -1726,7 +1799,11 @@ export function ChatWindow({
                   messageViewMode: renderedMessageViewMode,
                 }}
                 enabled={mainVisible}
-                canObserveRead={mainVisible && !viewingMainChild}
+                canObserveUserMentionRead={
+                  mainVisible &&
+                  !viewingMainChild &&
+                  (!isSingleChat || concurrentChats.target === "main")
+                }
                 api={concurrentChats.api}
                 liveRun={concurrentChats.mainLiveRun}
                 stateCache={conversationStateCacheRef.current}
@@ -1734,6 +1811,7 @@ export function ChatWindow({
                 mainThreads={mainThreads.projection}
                 showAllThreads={mainThreads.showAllThreads}
                 onColumnControls={handleMainColumnControls}
+                onColumnControlsUnmount={handleMainColumnControlsUnmount}
                 navigatorActive={
                   messageNavigatorActive &&
                   screenProps.isRightPaneVisible !== false &&
@@ -1846,11 +1924,18 @@ export function ChatWindow({
                     enabled={
                       isConversationVisible && concurrentChats.widthRatio > 0
                     }
-                    canObserveRead={auxiliaryVisible && !viewingAuxiliaryChild}
+                    canObserveUserMentionRead={
+                      auxiliaryVisible &&
+                      !viewingAuxiliaryChild &&
+                      (!isSingleChat || concurrentChats.target === "auxiliary")
+                    }
                     api={concurrentChats.api}
                     liveRun={concurrentChats.auxiliaryLiveRun}
                     stateCache={conversationStateCacheRef.current}
                     onColumnControls={handleAuxiliaryColumnControls}
+                    onColumnControlsUnmount={
+                      handleAuxiliaryColumnControlsUnmount
+                    }
                     navigatorActive={
                       messageNavigatorActive &&
                       screenProps.isRightPaneVisible !== false &&

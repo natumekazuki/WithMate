@@ -2151,7 +2151,7 @@ export class SessionPersistenceService {
     return provider;
   }
 
-  /** 保存後の依存先同期として呼ばれるが、現実装では追加の処理を行わない。 */
+  /** 保存確定した Session の現行世代を通知し、同 ID の旧世代に紐づくインメモリ状態を整理する。 */
   private syncStoredSession(stored: Session): void {
     this.deps.onSessionIncarnationStored?.(
       stored.id,

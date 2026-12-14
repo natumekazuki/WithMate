@@ -97,9 +97,6 @@ export function HomeSessionCard({
   const auxiliaryUnread = auxiliarySessions.some(
     (summary) => summary.hasUnreadResult,
   );
-  const auxiliaryUnreadMention = auxiliarySessions.some(
-    (summary) => unreadMentionAuxiliaryIds?.has(summary.id) === true,
-  );
   const discloseAuxiliary = `${auxiliaryExpanded ? "Hide" : "Show"} Auxiliary sessions for ${title}`;
   const windowState =
     isWindowOpen === undefined
@@ -140,7 +137,6 @@ export function HomeSessionCard({
     toggle: (() => void) | undefined,
     showCounts: boolean,
     unread = false,
-    unreadMention = false,
   ) => {
     const counts = statusCounts(sessions);
     const details = showCounts
@@ -148,9 +144,9 @@ export function HomeSessionCard({
       : "";
     return (
       <button
-        className={`home-monitor-disclosure${unread ? " has-unread-result" : ""}${unreadMention ? " has-unread-mention" : ""}`}
+        className={`home-monitor-disclosure${unread ? " has-unread-result" : ""}`}
         type="button"
-        aria-label={`${disclosure}${details}${unread ? "; Unread Result" : ""}${unreadMention ? "; Unread Mention" : ""}`}
+        aria-label={`${disclosure}${details}${unread ? "; Unread Result" : ""}`}
         title={disclosure + details}
         aria-expanded={expanded}
         aria-controls={expanded ? id : undefined}
@@ -211,7 +207,6 @@ export function HomeSessionCard({
         onToggleAuxiliary,
         !!windowState,
         auxiliaryUnread,
-        auxiliaryUnreadMention,
       )
     : null;
   const managedDisclosure = managedSubagents.length

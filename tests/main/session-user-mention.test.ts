@@ -22,12 +22,19 @@ import {
   type UserMentionsChangedEvent,
 } from "../../src-shared/session/session-user-mention.js";
 import {
+  recordCompletedMainUserMention,
   resolveHomeUnreadUserMentions,
   SessionUserMentionService,
+  verifyOpenUserMentionTarget,
 } from "../../src-electron/session/session-user-mention-service.js";
 import { registerSessionUserMentionHandlers } from "../../src-electron/ipc/session-user-mention.js";
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
+import { SessionRuntimeService } from "../../src-electron/session/session-runtime-service.js";
+import { AuxiliarySessionService } from "../../src-electron/auxiliary/auxiliary-session-service.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
+import type { LiveSessionRunState } from "../../src-shared/session/runtime-state.js";
+import type { ProviderCodingAdapter } from "../../src-electron/providers/provider-runtime.js";
+import type { ModelCatalogProvider } from "../../src-shared/settings/model-catalog.js";
 
 /** テスト用の Main Session 要約を作る。 */
 function makeMainSummary(
@@ -493,91 +500,588 @@ test("未読メンションIPCの認可・フォーカス条件・pending/ack遷
 
 // @test-value v2
 // kind = "contract"
-// claim = "OS通知が抑止または失敗しても成功確定のメンション付き最終回答は未読登録され、失敗・キャンセル終了では登録されない"
+// claim = "実SessionRuntimeServiceとAuxiliarySessionServiceの終端配線がMain・通常Auxの成功確定メンションだけをOS通知成否と独立して未読登録し、失敗・キャンセル・管理Subagentを除外する"
 // oracle = { type = "contract", ref = "ISSUE-644" }
-// fault = "OS通知の設定や失敗に連動して未読メンションが抜ける、または失敗・キャンセル回答が未読に混ざる"
-// observable = "appendTerminalSession 相当の登録判定と SessionUserMentionService の未読集合"
+// fault = "終端配線が壊れて未読登録されない、管理Subagentが登録される、OS通知の抑止/失敗や終端後照会で完了処理が止まる"
+// observable = "SessionRuntimeService.runSessionTurn と AuxiliarySessionService.appendTerminalSession を通した未読集合・完了結果・通知呼出"
 // observation_boundary = "service-behavior"
-// scope = "終端状態とOS通知可否からの独立性"
+// scope = "実終端配線におけるMain・通常Aux・管理Subagentの未読登録境界とOS通知独立性"
 // lifecycle = "permanent"
-// impact = "通知OFF環境でメンションを見落とす、または未完了回答がMentionsへ誤登録される"
-// distinction = "IPC単体テストでは通知失敗やphase別の登録境界を検証できない"
+// impact = "実実行の終端でメンション未読が欠落するか、管理Subagent誤登録や完了阻害を起こす"
+// distinction = "模倣ではなく本番のSessionRuntimeServiceとAuxiliarySessionServiceの終端経路を通し、配線破損を直接検出する"
 // @end-test-value
-/** OS 通知の失敗や抑止とは独立して成功確定のメンション回答だけを未読登録することを検証する。 */
-test("未読メンション登録はOS通知の成否と独立し成功確定回答だけを対象にする", async () => {
-  const service = new SessionUserMentionService(() => {});
-  let notificationAttempted = 0;
-  /** OS 通知が必ず失敗する環境で、終端状態ごとに未読登録を模擬する。 */
-  const commitTerminal = (input: {
-    phase: "completed" | "failed" | "canceled";
-    turnId: number;
-    seq: number;
-    mentionsUser: boolean;
-    notifyAllowed: boolean;
-  }) => {
-    if (input.phase === "completed" && input.mentionsUser) {
-      service.recordMention({
-        target: { kind: "main", sessionId: "main-1", incarnationId: "inc-1" },
-        turnId: input.turnId,
-        assistantMessageSeq: input.seq,
-        completedAt: "2026-12-15T01:20:00.000Z",
-        assistantText: `Reply ${input.turnId}`,
-      });
-    }
-    if (input.notifyAllowed) {
-      notificationAttempted += 1;
-      try {
-        throw new Error("OS notification disabled");
-      } catch {
-        // OS 通知の失敗は未読登録へ影響しない。
-      }
-    }
+/** 実 SessionRuntimeService / AuxiliarySessionService の終端経路を通して未読登録・除外・通知独立を検証する。 */
+test("実終端配線はMainと通常Auxの成功確定メンションだけを未読登録し管理Subagentと非成功を除外する", async () => {
+  const mentionService = new SessionUserMentionService(() => {});
+  const providerCatalog: ModelCatalogProvider = {
+    id: "codex",
+    label: "Codex",
+    defaultModelId: "gpt-5",
+    defaultReasoningEffort: "medium",
+    models: [
+      {
+        id: "gpt-5",
+        label: "GPT-5",
+        reasoningEfforts: ["medium"],
+      },
+    ],
+  };
+  const executionOptions = {
+    catalogRevision: 1,
+    model: "gpt-5",
+    reasoningEffort: "medium" as const,
+    approvalMode: "on-request" as const,
+    codexSandboxMode: "workspace-write" as const,
+    codexSpeed: "standard" as const,
+    codexReviewer: "user" as const,
+    customAgentName: "",
   };
 
-  // OS 通知 OFF でも成功確定のメンション付き回答は未読登録される。
-  commitTerminal({
-    phase: "completed",
-    turnId: 1,
-    seq: 1,
-    mentionsUser: true,
-    notifyAllowed: false,
-  });
-  // OS 通知が例外で失敗しても未読登録される。
-  commitTerminal({
-    phase: "completed",
-    turnId: 2,
-    seq: 3,
-    mentionsUser: true,
-    notifyAllowed: true,
-  });
-  // メンションなし・失敗・キャンセルは未読登録されない。
-  commitTerminal({
-    phase: "completed",
-    turnId: 3,
-    seq: 5,
-    mentionsUser: false,
-    notifyAllowed: true,
-  });
-  commitTerminal({
-    phase: "failed",
-    turnId: 4,
-    seq: 7,
-    mentionsUser: true,
-    notifyAllowed: true,
-  });
-  commitTerminal({
-    phase: "canceled",
-    turnId: 5,
-    seq: 9,
-    mentionsUser: true,
-    notifyAllowed: false,
+  // 1. Main の実 SessionRuntimeService 終端配線: 成功確定＋メンション ON のみ登録、OS 通知例外でも独立。
+  let mainSession: Session = {
+    ...buildNewSession({
+      id: "main-rt",
+      taskTitle: "Main Runtime",
+      workspacePath: "C:\\sessions\\main-rt",
+      workspaceLabel: "Session Folder",
+      branch: "main",
+      provider: "codex",
+      catalogRevision: 1,
+      model: "gpt-5",
+      approvalMode: "on-request",
+      characterId: "char-1",
+      character: "Ririko",
+      characterIconPath: "",
+      characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+    }),
+    incarnationId: "inc-main-rt",
+  };
+  let mainLive: LiveSessionRunState | null = null;
+  let mainTurnSeq = 0;
+  let mainScenario: "mention-notify-throws" | "mention-off" | "failed" =
+    "mention-notify-throws";
+  let mainNotificationAttempts = 0;
+  const mainAdapter: ProviderCodingAdapter = {
+    /** テスト用の固定プロンプトを返す。 */
+    composePrompt: () => ({
+      systemBodyText: "system",
+      inputBodyText: "input",
+      logicalPrompt: {
+        systemText: "system",
+        inputText: "input",
+        composedText: "system\ninput",
+      },
+      imagePaths: [],
+      additionalDirectories: [],
+    }),
+    /** クォータ取得を省略する。 */
+    getProviderQuotaTelemetry: async () => null,
+    /** スレッド無効化を省略する。 */
+    invalidateSessionThread: async () => {},
+    /** 全スレッド無効化を省略する。 */
+    invalidateAllSessionThreads: async () => {},
+    /** シナリオに応じてメンションON/OFF・失敗を実行する。 */
+    runSessionTurn: async () => {
+      const turnId = mainLive?.sessionTurnId ?? "";
+      if (mainScenario !== "mention-off") {
+        assert.equal(
+          mainRuntime.setUserMention(
+            { sessionId: "main-rt", incarnationId: "inc-main-rt" },
+            turnId,
+            true,
+          ),
+          true,
+        );
+      }
+      if (mainScenario === "failed") {
+        throw new Error("Simulated provider failure");
+      }
+      return {
+        assistantText: `Main reply ${mainScenario}`,
+        lastNonEmptyAssistantMessageText: `Main reply ${mainScenario}`,
+        threadId: "thread-main",
+        usage: null,
+      };
+    },
+  };
+  const mainRuntime = new SessionRuntimeService({
+    /** 現在の Main Session を返す。 */
+    getSession: () => mainSession,
+    /** 実行開始時の保存をメモリへ反映する。 */
+    persistRunningTurnStart: (next) => {
+      mainSession = next;
+      return next;
+    },
+    /** 追加入力の保存をメモリへ反映する。 */
+    appendRunningInput: (next) => {
+      mainSession = next;
+      return next;
+    },
+    /** メタデータチェックポイントをメモリへ反映する。 */
+    checkpointRuntimeMetadata: (next) => {
+      mainSession = next;
+      return next;
+    },
+    /** 本番と同じ Main 終端保存から recordCompletedMainUserMention を呼ぶ。 */
+    appendTerminalSession: (session, commit) => {
+      mainSession = session;
+      const finalMessage = session.messages.at(-1);
+      recordCompletedMainUserMention(
+        mentionService,
+        session,
+        commit,
+        finalMessage,
+      );
+      return session;
+    },
+    /** 添付なしプレビューを返す。 */
+    resolveComposerPreview: async () => ({ attachments: [], errors: [] }),
+    /** 既定設定を返す。 */
+    getAppSettings: () => createDefaultAppSettings(),
+    /** 固定カタログを返す。 */
+    resolveProviderCatalog: () => ({
+      snapshot: { providers: [providerCatalog] },
+      provider: providerCatalog,
+    }),
+    /** Main アダプターを返す。 */
+    getProviderCodingAdapter: () => mainAdapter,
+    /** Turn ID を採番する。 */
+    createSessionTurn: (input) => ({ ...input, id: ++mainTurnSeq }),
+    /** Turn 更新を無視する。 */
+    updateSessionTurn: () => {},
+    /** ライブ状態を保持する。 */
+    setLiveSessionRun: (_id, state) => {
+      mainLive = state;
+    },
+    /** 現在のライブ状態を返す。 */
+    getLiveSessionRun: () => mainLive,
+    /** 承認を許可する。 */
+    waitForApprovalDecision: () => "approve",
+    /** 質問をキャンセルする。 */
+    waitForElicitationResponse: () => ({ action: "cancel" }),
+    /** クォータ更新を無視する。 */
+    setProviderQuotaTelemetry: () => {},
+    /** コンテキスト更新を無視する。 */
+    setSessionContextTelemetry: () => {},
+    /** スレッド無効化を無視する。 */
+    invalidateProviderSessionThread: () => {},
+    /** クォータ再取得を無視する。 */
+    scheduleProviderQuotaTelemetryRefresh: () => {},
+    /** 配信を無視する。 */
+    broadcastLiveSessionRun: () => {},
+    /** 承認取消を無視する。 */
+    resolvePendingApprovalRequest: () => {},
+    /** 質問取消を無視する。 */
+    resolvePendingElicitationRequest: () => {},
+    /** OS 通知が例外で失敗しても未読登録や完了が止まらないことを確かめる。 */
+    notifySessionTurnTerminal: () => {
+      mainNotificationAttempts += 1;
+      throw new Error("OS notification failed");
+    },
+    /** 固定タイムスタンプを返す。 */
+    currentTimestampLabel: () => "2026-12-15T01:20:00.000Z",
   });
 
-  assert.equal(notificationAttempted, 3);
+  await mainRuntime.runSessionTurn("main-rt", {
+    executionOptions,
+    userMessage: "First",
+  });
+  mainScenario = "mention-off";
+  await mainRuntime.runSessionTurn("main-rt", {
+    executionOptions,
+    userMessage: "Second",
+  });
+  mainScenario = "failed";
+  await mainRuntime.runSessionTurn("main-rt", {
+    executionOptions,
+    userMessage: "Third",
+  });
+
+  assert.equal(mainNotificationAttempts, 3);
   assert.deepEqual(
-    service.listForSession("main-1", "inc-1").map((item) => item.turnId),
-    [1, 2],
+    mentionService
+      .listForSession("main-rt", "inc-main-rt")
+      .map((item) => item.turnId),
+    [1],
   );
+
+  // 2. Auxiliary の実 SessionRuntimeService + 実 AuxiliarySessionService.appendTerminalSession 配線。
+  const auxRecords = new Map<string, AuxiliarySession>([
+    [
+      "aux-normal",
+      {
+        ...makeAuxiliary("aux-normal", "main-rt", "aux-inc-normal"),
+        messageCount: 0,
+      },
+    ],
+    [
+      "aux-managed",
+      {
+        ...makeAuxiliary("aux-managed", "main-rt", "aux-inc-managed"),
+        messageCount: 0,
+      },
+    ],
+  ]);
+  const auxStorageStub = {
+    /** 保存済み Auxiliary メタデータを返す。 */
+    getAuxiliarySessionMetadata: async (id: string) =>
+      auxRecords.get(id) ?? null,
+    /** 保存済み Auxiliary 全体を返す。 */
+    getAuxiliarySession: async (id: string) => auxRecords.get(id) ?? null,
+    /** 終端追記をメモリへ反映する。 */
+    appendAuxiliaryTerminal: async (input: {
+      auxiliarySessionId: string;
+      assistantMessage: Session["messages"][number];
+      runState: AuxiliarySession["runState"];
+      threadId: string;
+      preview: string;
+      updatedAt: string;
+    }) => {
+      const current = auxRecords.get(input.auxiliarySessionId);
+      if (!current) return null;
+      const updated: AuxiliarySession = {
+        ...current,
+        runState: input.runState,
+        threadId: input.threadId,
+        preview: input.preview,
+        updatedAt: input.updatedAt,
+        messages: [...current.messages, input.assistantMessage],
+        messageCount: (current.messageCount ?? current.messages.length) + 1,
+      };
+      auxRecords.set(updated.id, updated);
+      return updated;
+    },
+    /** 開始メッセージの保存をメモリへ反映する。 */
+    appendAuxiliaryRunningTurnStart: async (input: {
+      auxiliarySessionId: string;
+      userMessage: Session["messages"][number];
+      updatedAt: string;
+    }) => {
+      const current = auxRecords.get(input.auxiliarySessionId);
+      if (!current) return null;
+      const updated: AuxiliarySession = {
+        ...current,
+        runState: "running",
+        updatedAt: input.updatedAt,
+        messages: [...current.messages, input.userMessage],
+        messageCount: (current.messageCount ?? current.messages.length) + 1,
+      };
+      auxRecords.set(updated.id, updated);
+      return updated;
+    },
+  };
+  const auxService = new AuxiliarySessionService({
+    /** 排他ラッパーをそのまま実行する。 */
+    runProviderRuntimeOperationExclusive: async (fn) => fn(),
+    /** 起動選択ダミー。 */
+    resolveSessionLaunchSelection: async () => ({
+      provider: "codex",
+      catalogRevision: 1,
+      model: "gpt-5",
+      reasoningEffort: "medium",
+      approvalMode: "on-request",
+      codexSandboxMode: "workspace-write",
+      codexSpeed: "standard",
+      codexReviewer: "user",
+      customAgentName: "",
+    }),
+    /** 親 Main Session を返す。 */
+    getParentSession: async (parentId) =>
+      parentId === mainSession.id ? mainSession : null,
+    /** メモリストレージを返す。 */
+    getStorage: () => auxStorageStub as never,
+    /** キャラクター一覧ダミー。 */
+    listActiveCharacters: async () => [],
+    /** スナップショットダミー。 */
+    createCharacterRuntimeSnapshot: async () => null,
+    /** 終端の確定メンションを本番と同様に SessionUserMentionService へ渡す。 */
+    onCompletedUserMention: (mention) => {
+      mentionService.recordMention(mention);
+    },
+  });
+
+  const auxLives = new Map<string, LiveSessionRunState | null>();
+  let auxTurnSeq = 10;
+  let auxNotifications = 0;
+  const auxAdapter: ProviderCodingAdapter = {
+    /** テスト用の固定プロンプトを返す。 */
+    composePrompt: mainAdapter.composePrompt,
+    /** クォータ取得を省略する。 */
+    getProviderQuotaTelemetry: async () => null,
+    /** スレッド無効化を省略する。 */
+    invalidateSessionThread: async () => {},
+    /** 全スレッド無効化を省略する。 */
+    invalidateAllSessionThreads: async () => {},
+    /** 対象 Auxiliary の現在 Turn でユーザーメンションを有効にして完了する。 */
+    runSessionTurn: async (input) => {
+      const id = input.session.id;
+      const turnId = auxLives.get(id)?.sessionTurnId ?? "";
+      assert.equal(
+        auxRuntime.setUserMention(
+          { sessionId: id, incarnationId: input.session.incarnationId! },
+          turnId,
+          true,
+        ),
+        true,
+      );
+      return {
+        assistantText: `Aux reply for ${id}`,
+        lastNonEmptyAssistantMessageText: `Aux reply for ${id}`,
+        threadId: `thread-${id}`,
+        usage: null,
+      };
+    },
+  };
+  const auxRuntime = new SessionRuntimeService({
+    /** Auxiliary の実行用 Session を返す。 */
+    getSession: (id) => auxService.getAuxiliaryRuntimeSession(id),
+    /** 開始時は AuxiliarySessionService の実保存経路を使う。 */
+    persistRunningTurnStart: (session, expectedCount) =>
+      auxService.persistRunningTurnStart(session, expectedCount),
+    /** 追加入力はテスト対象外のためそのまま返す。 */
+    appendRunningInput: (session) => session,
+    /** メタデータチェックポイントはそのまま返す。 */
+    checkpointRuntimeMetadata: (session) => session,
+    /** 終端は AuxiliarySessionService.appendTerminalSession の実経路を通す。 */
+    appendTerminalSession: (session, commit, options) =>
+      auxService.appendTerminalSession(session, commit, options),
+    /** 全対象が Auxiliary であることを返す。 */
+    isAuxiliarySession: async () => true,
+    /** 管理 Subagent のみ呼出元を返し、通常 Aux には null を返す。 */
+    getManagedSubagentCaller: async (id) =>
+      id === "aux-managed"
+        ? {
+            kind: "main",
+            sessionId: "main-rt",
+            incarnationId: "inc-main-rt",
+          }
+        : null,
+    /** 添付なしプレビューを返す。 */
+    resolveComposerPreview: async () => ({ attachments: [], errors: [] }),
+    /** 既定設定を返す。 */
+    getAppSettings: () => createDefaultAppSettings(),
+    /** 固定カタログを返す。 */
+    resolveProviderCatalog: () => ({
+      snapshot: { providers: [providerCatalog] },
+      provider: providerCatalog,
+    }),
+    /** Auxiliary アダプターを返す。 */
+    getProviderCodingAdapter: () => auxAdapter,
+    /** Turn ID を採番する。 */
+    createSessionTurn: (input) => ({ ...input, id: ++auxTurnSeq }),
+    /** Turn 更新を無視する。 */
+    updateSessionTurn: () => {},
+    /** ライブ状態を保持する。 */
+    setLiveSessionRun: (id, state) => {
+      auxLives.set(id, state);
+    },
+    /** ライブ状態を返す。 */
+    getLiveSessionRun: (id) => auxLives.get(id) ?? null,
+    /** 承認を許可する。 */
+    waitForApprovalDecision: () => "approve",
+    /** 質問をキャンセルする。 */
+    waitForElicitationResponse: () => ({ action: "cancel" }),
+    /** クォータ更新を無視する。 */
+    setProviderQuotaTelemetry: () => {},
+    /** コンテキスト更新を無視する。 */
+    setSessionContextTelemetry: () => {},
+    /** スレッド無効化を無視する。 */
+    invalidateProviderSessionThread: () => {},
+    /** クォータ再取得を無視する。 */
+    scheduleProviderQuotaTelemetryRefresh: () => {},
+    /** 配信を無視する。 */
+    broadcastLiveSessionRun: () => {},
+    /** 承認取消を無視する。 */
+    resolvePendingApprovalRequest: () => {},
+    /** 質問取消を無視する。 */
+    resolvePendingElicitationRequest: () => {},
+    /** OS 通知が通常どおり実行されることを数える。 */
+    notifySessionTurnTerminal: () => {
+      auxNotifications += 1;
+    },
+    /** 固定タイムスタンプを返す。 */
+    currentTimestampLabel: () => "2026-12-15T01:21:00.000Z",
+  });
+
+  await auxRuntime.runSessionTurn("aux-normal", {
+    executionOptions,
+    userMessage: "Run normal aux",
+  });
+  await auxRuntime.runSessionTurn("aux-managed", {
+    executionOptions,
+    userMessage: "Run managed subagent",
+  });
+
+  assert.equal(auxNotifications, 2);
+  const storedAll = mentionService.listAll();
+  const normalAuxMention = storedAll.find(
+    (entry) => entry.target.sessionId === "aux-normal",
+  );
+  assert.ok(normalAuxMention);
+  assert.deepEqual(normalAuxMention.target, {
+    kind: "auxiliary",
+    sessionId: "aux-normal",
+    incarnationId: "aux-inc-normal",
+    mainSessionId: "main-rt",
+    mainIncarnationId: "inc-main-rt",
+  });
+  assert.equal(
+    storedAll.some((entry) => entry.target.sessionId === "aux-managed"),
+    false,
+  );
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "メンション遷移前の履歴検証は履歴未取得・世代不一致・不正親世代で遷移を拒否しつつ正当な未読を保護し、同一世代で保存応答の欠落が確定した時だけ該当1件を孤児整理する"
+// oracle = { type = "contract", ref = "ISSUE-644" }
+// fault = "履歴未取得時に遷移してしまう、不正な親世代要求で正当な未読を一括削除する、または孤児応答の整理で兄弟の未読まで消す"
+// observable = "verifyOpenUserMentionTarget の成否・返却する親Session ID・SessionUserMentionService の残存一覧"
+// observation_boundary = "service-behavior"
+// scope = "openUserMention の履歴照合・不正要求保護・単一孤児整理"
+// lifecycle = "permanent"
+// impact = "一過性の読取失敗や不正要求で未読メンションが失われ、または存在しない履歴へ遷移する"
+// distinction = "IPC単体テストでは履歴ページ欠落・親世代不一致保護・同一世代の単一孤児整理の分岐を網羅できない"
+// @end-test-value
+/** openUserMention の履歴検証・不正要求保護・同一世代の単一孤児整理を検証する。 */
+test("verifyOpenUserMentionTargetは不正要求や履歴未取得で未読を保護し同一世代の欠落応答1件だけ孤児整理する", async () => {
+  const service = new SessionUserMentionService(() => {});
+  const auxTarget: SessionTarget = {
+    kind: "auxiliary",
+    sessionId: "aux-1",
+    incarnationId: "aux-inc-1",
+    mainSessionId: "main-1",
+    mainIncarnationId: "inc-1",
+  };
+  service.recordMention({
+    target: auxTarget,
+    turnId: 20,
+    assistantMessageSeq: 1,
+    completedAt: "2026-12-15T01:00:00.000Z",
+    assistantText: "Existing reply",
+  });
+  service.recordMention({
+    target: auxTarget,
+    turnId: 21,
+    assistantMessageSeq: 3,
+    completedAt: "2026-12-15T01:05:00.000Z",
+    assistantText: "Missing reply",
+  });
+
+  const parentSummary = makeMainSummary("main-1", "inc-1");
+  const auxMeta = makeAuxiliary("aux-1", "main-1", "aux-inc-1");
+
+  // 1. 不正な親世代 (mainIncarnationId 不一致) では遷移せず、正しい未読 2 件を保護する。
+  await assert.rejects(
+    verifyOpenUserMentionTarget(
+      service,
+      {
+        target: { ...auxTarget, mainIncarnationId: "wrong-parent-inc" },
+        turnId: 20,
+        assistantMessageSeq: 1,
+      },
+      {
+        /** 親 Main を返す。 */
+        getSessionSummary: async () => parentSummary,
+        /** Auxiliary を返す。 */
+        getAuxiliarySessionMetadata: async () => auxMeta,
+        /** 管理 Subagent ではない。 */
+        getManagedSubagentCaller: async () => null,
+        /** Main 履歴は未使用。 */
+        getMainConversationPage: async () => null,
+        /** Aux 履歴は呼ばれない。 */
+        getAuxiliaryConversationPage: async () => null,
+      },
+    ),
+    /replaced or deleted/i,
+  );
+  assert.equal(service.listForSession("aux-1").length, 2);
+
+  // 2. 履歴が取得できない (null) 場合は遷移させず、未読も消さない。
+  await assert.rejects(
+    verifyOpenUserMentionTarget(
+      service,
+      { target: auxTarget, turnId: 20, assistantMessageSeq: 1 },
+      {
+        /** 親 Main を返す。 */
+        getSessionSummary: async () => parentSummary,
+        /** Auxiliary を返す。 */
+        getAuxiliarySessionMetadata: async () => auxMeta,
+        /** 管理 Subagent ではない。 */
+        getManagedSubagentCaller: async () => null,
+        /** Main 履歴は未使用。 */
+        getMainConversationPage: async () => null,
+        /** 履歴未取得を再現する。 */
+        getAuxiliaryConversationPage: async () => null,
+      },
+    ),
+    /could not be verified/i,
+  );
+  assert.equal(service.listForSession("aux-1").length, 2);
+
+  // 3. 同一世代の履歴照合で対象応答 (seq=3) の欠落が確定したら、その 1 件だけ孤児整理し seq=1 は残す。
+  await assert.rejects(
+    verifyOpenUserMentionTarget(
+      service,
+      { target: auxTarget, turnId: 21, assistantMessageSeq: 3 },
+      {
+        /** 親 Main を返す。 */
+        getSessionSummary: async () => parentSummary,
+        /** Auxiliary を返す。 */
+        getAuxiliarySessionMetadata: async () => auxMeta,
+        /** 管理 Subagent ではない。 */
+        getManagedSubagentCaller: async () => null,
+        /** Main 履歴は未使用。 */
+        getMainConversationPage: async () => null,
+        /** 同一世代だが seq=1 のみ存在し seq=3 が欠落している履歴ページを返す。 */
+        getAuxiliaryConversationPage: async () => ({
+          sessionId: "aux-1",
+          incarnationId: "aux-inc-1",
+          startIndex: 0,
+          totalCount: 2,
+          hasOlder: false,
+          hasNewer: false,
+          messages: [
+            { role: "assistant", text: "Existing reply", historyIndex: 1 },
+          ],
+        }),
+      },
+    ),
+    /could not be found/i,
+  );
+  assert.deepEqual(
+    service.listForSession("aux-1").map((item) => item.turnId),
+    [20],
+  );
+
+  // 4. 保存応答本文を確認できれば親 Session ID のみを返す。
+  const verified = await verifyOpenUserMentionTarget(
+    service,
+    { target: auxTarget, turnId: 20, assistantMessageSeq: 1 },
+    {
+      /** 親 Main を返す。 */
+      getSessionSummary: async () => parentSummary,
+      /** Auxiliary を返す。 */
+      getAuxiliarySessionMetadata: async () => auxMeta,
+      /** 管理 Subagent ではない。 */
+      getManagedSubagentCaller: async () => null,
+      /** Main 履歴は未使用。 */
+      getMainConversationPage: async () => null,
+      /** 対象応答を含む履歴ページを返す。 */
+      getAuxiliaryConversationPage: async () => ({
+        sessionId: "aux-1",
+        incarnationId: "aux-inc-1",
+        startIndex: 0,
+        totalCount: 2,
+        hasOlder: false,
+        hasNewer: false,
+        messages: [
+          { role: "assistant", text: "Existing reply", historyIndex: 1 },
+        ],
+      }),
+    },
+  );
+  assert.deepEqual(verified, { parentSessionId: "main-1" });
 });
 
 // @test-value v2

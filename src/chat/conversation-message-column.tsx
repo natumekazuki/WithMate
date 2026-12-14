@@ -233,12 +233,13 @@ export type UseConversationMessageColumnInput = {
   baseProps: SessionMessageColumnProps;
   messageSourceKind?: "session" | "auxiliary";
   enabled: boolean;
-  canObserveRead?: boolean;
+  canObserveUserMentionRead?: boolean;
   navigatorActive?: boolean;
   api?: ConversationMessageColumnApi;
   liveRun?: LiveSessionRunState | null;
   stateCache?: Map<string, ConversationColumnCache>;
   onColumnControls?: (controls: ConversationColumnControls) => void;
+  onColumnControlsUnmount?: () => void;
   composerRegistry?: ComposerControllerRegistry;
   frame?: MainConversationFrame;
   mainThreads?: ConversationThreads;
@@ -249,6 +250,7 @@ export type UseConversationMessageColumnInput = {
 export type ConversationColumnControls = {
   sessionId: string;
   incarnationId?: string;
+  isMounted?: () => boolean;
   messageCollapseTargetKeys: readonly string[];
   collapsedMessageKeys: ReadonlySet<string>;
   allMessagesCollapsed: boolean;
@@ -265,6 +267,7 @@ export type ConversationColumnControls = {
     seq: number,
     sentKey: string | undefined,
     isCurrent: () => boolean,
+    options?: { expandCollapsed?: boolean },
   ) => void;
   replyOwnerKey?: string;
   captureReadingPosition?: () => void;
@@ -279,12 +282,13 @@ export function useConversationMessageColumn({
   baseProps,
   messageSourceKind = "session",
   enabled,
-  canObserveRead,
+  canObserveUserMentionRead,
   navigatorActive = false,
   api,
   liveRun: liveRunOverride,
   stateCache,
   onColumnControls,
+  onColumnControlsUnmount,
   composerRegistry = composerControllerRegistry,
   frame,
   mainThreads,
@@ -1960,12 +1964,36 @@ export function useConversationMessageColumn({
       ),
     [projection.sources, projection.messages],
   );
-  const readObservationActive =
-    canObserveRead ?? (enabled && baseProps.isContentActive !== false);
+  const activePendingRowKey =
+    !isBrowsing && (hasActiveRun || isResponseBindingPending)
+      ? (pendingResponseMessageKey ?? presentationResponseKey)
+      : null;
+  const mentionAssistantMessageIndexes = useMemo(
+    () =>
+      new Map(
+        projection.sources.flatMap((source, index) =>
+          (source.kind === "session" || source.kind === "auxiliary") &&
+          projection.messages[index].role === "assistant" &&
+          projection.keys[index] !== activePendingRowKey
+            ? [[source.messageIndex, index] as const]
+            : [],
+        ),
+      ),
+    [
+      projection.sources,
+      projection.messages,
+      projection.keys,
+      activePendingRowKey,
+    ],
+  );
+  const mentionReadObservationActive =
+    canObserveUserMentionRead ??
+    (enabled && baseProps.isContentActive !== false);
   useEffect(() => {
     const list = following.messageListRef.current;
     if (
-      !readObservationActive ||
+      !enabled ||
+      baseProps.isContentActive === false ||
       !list ||
       !api?.getUnreadSessionResult ||
       !api.markSessionResultRead ||
@@ -1984,7 +2012,8 @@ export function useConversationMessageColumn({
     });
   }, [
     api,
-    readObservationActive,
+    enabled,
+    baseProps.isContentActive,
     following.messageListRef,
     sessionId,
     assistantMessageIndexes,
@@ -1992,7 +2021,7 @@ export function useConversationMessageColumn({
   useEffect(() => {
     const list = following.messageListRef.current;
     if (
-      !readObservationActive ||
+      !mentionReadObservationActive ||
       !list ||
       !api?.getSessionUnreadUserMentions ||
       !api.markSessionUserMentionRead ||
@@ -2008,15 +2037,15 @@ export function useConversationMessageColumn({
       sessionId,
       incarnationId: queueIncarnationId || undefined,
       list,
-      assistantMessageIndexes,
+      assistantMessageIndexes: mentionAssistantMessageIndexes,
     });
   }, [
     api,
-    readObservationActive,
+    mentionReadObservationActive,
     following.messageListRef,
     sessionId,
     queueIncarnationId,
-    assistantMessageIndexes,
+    mentionAssistantMessageIndexes,
   ]);
   const anchorFrame = useRef<number | null>(null);
   const captureAnchor = useCallback(() => {
@@ -2458,6 +2487,7 @@ export function useConversationMessageColumn({
       seq: number,
       sentKey: string | undefined,
       isCurrent: () => boolean,
+      options?: { expandCollapsed?: boolean },
     ) => {
       if (
         !displayEnabled.current ||
@@ -2485,6 +2515,37 @@ export function useConversationMessageColumn({
         setPageLoading(false);
         setPageError("");
       }
+      if (options?.expandCollapsed) {
+        if (paged) {
+          if (isHistoryCollapsed(seq)) {
+            conversation.collapseExceptions = new Map(
+              conversation.collapseExceptions,
+            );
+            if (!conversation.defaultCollapsed) {
+              conversation.collapseExceptions.delete(seq);
+            } else {
+              conversation.collapseExceptions.set(seq, false);
+            }
+          }
+        } else {
+          const targetKey =
+            collapseTargets.find((target) => target.source.messageIndex === seq)
+              ?.key ??
+            projection.keys[
+              projection.sources.findIndex(
+                (source) =>
+                  (source.kind === "session" || source.kind === "auxiliary") &&
+                  source.messageIndex === seq,
+              )
+            ];
+          if (targetKey && conversation.collapsedMessageKeys.has(targetKey)) {
+            conversation.collapsedMessageKeys = new Set(
+              conversation.collapsedMessageKeys,
+            );
+            conversation.collapsedMessageKeys.delete(targetKey);
+          }
+        }
+      }
       following.pauseMessageListFollowing();
       conversation.messageJumpRequest = {
         sessionId,
@@ -2495,7 +2556,11 @@ export function useConversationMessageColumn({
       refresh();
     },
     [
+      collapseTargets,
       conversation,
+      paged,
+      projection.keys,
+      projection.sources,
       refresh,
       sessionId,
       savedReplySourceIndexes,
@@ -2527,6 +2592,8 @@ export function useConversationMessageColumn({
     onColumnControls?.({
       sessionId,
       incarnationId: queueIncarnationId || undefined,
+      /** 列コンポーネントが現在もマウント済みかを返す。 */
+      isMounted: () => mounted.current,
       messageCollapseTargetKeys: collapseTargets.map((target) => target.key),
       collapsedMessageKeys,
       allMessagesCollapsed,
@@ -2570,6 +2637,14 @@ export function useConversationMessageColumn({
     liveFrameId,
     runningFrameId,
   ]);
+  const onColumnControlsUnmountRef = useRef(onColumnControlsUnmount);
+  onColumnControlsUnmountRef.current = onColumnControlsUnmount;
+  useEffect(
+    () => () => {
+      onColumnControlsUnmountRef.current?.();
+    },
+    [],
+  );
   /** 回答後に最新状態を読み、会話の切替や新着イベントがあれば遅れて届いた結果で上書きしない。 */
   const reloadLiveRun = async (
     requestId: string,

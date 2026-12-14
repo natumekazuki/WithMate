@@ -2,7 +2,7 @@ import type {
   SessionUserMentionWindowApi,
   UnreadSessionUserMention,
 } from "../../../src-shared/session/session-user-mention.js";
-import { isConfirmedAssistantMessageVisible } from "./observe-session-result-read.js";
+import { isElementVisibleInMessageList } from "./observe-session-result-read.js";
 
 /** 単一会話内の未読メンション一覧を取得し、可視確認できた分だけを既読にする API。 */
 export type SessionUserMentionReadApi = Required<
@@ -13,6 +13,82 @@ export type SessionUserMentionReadApi = Required<
     | "subscribeUserMentionsChanged"
   >
 >;
+
+const HIDDEN_ANCESTOR_SELECTOR = '[inert], [hidden], [aria-hidden="true"]';
+const MEDIA_OR_BLOCK_BODY_SELECTOR = "img, svg, table, hr, pre, code, iframe";
+
+/** 挿入カード以外の実本文テキストまたは描画要素が本文フラグメント内に存在するかを判定する。 */
+function hasNonInlineBodyContent(fragment: HTMLElement): boolean {
+  const doc = fragment.ownerDocument;
+  const view = doc.defaultView;
+  const NodeFilterRef = view?.NodeFilter;
+  if (NodeFilterRef) {
+    const walker = doc.createTreeWalker(fragment, NodeFilterRef.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      if (
+        node.textContent?.trim() &&
+        !node.parentElement?.closest(".message-inline-content")
+      ) {
+        return true;
+      }
+      node = walker.nextNode();
+    }
+  } else if (fragment.textContent?.trim()) {
+    return true;
+  }
+  for (const media of fragment.querySelectorAll<HTMLElement>(
+    MEDIA_OR_BLOCK_BODY_SELECTOR,
+  )) {
+    if (!media.closest(".message-inline-content")) return true;
+  }
+  return false;
+}
+
+/** フォーカス中の可視一覧に、保存済み該当返信の確定本文そのものが表示されているかを判定する。 */
+export function isConfirmedAssistantBodyVisible(input: {
+  list: HTMLElement;
+  assistantMessageIndexes: ReadonlyMap<number, number>;
+  assistantMessageSeq: number;
+}): boolean {
+  const { list, assistantMessageIndexes, assistantMessageSeq } = input;
+  if (list.closest(HIDDEN_ANCESTOR_SELECTOR)) return false;
+  const index = assistantMessageIndexes.get(assistantMessageSeq);
+  if (index === undefined) return false;
+  const row = list.querySelector<HTMLElement>(
+    `.session-message-virtual-row[data-index="${index}"]`,
+  );
+  if (
+    !row ||
+    row.closest(HIDDEN_ANCESTOR_SELECTOR) ||
+    row.querySelector("[data-pending-message-body]")
+  ) {
+    return false;
+  }
+  const body = row.querySelector<HTMLElement>(
+    '[data-message-body="true"]:not([data-pending-message-body])',
+  );
+  if (
+    !body ||
+    body.querySelector(":scope > .message-collapsed-preview") ||
+    body.closest(".is-collapsed:not(.is-find-temporary-expanded)")
+  ) {
+    return false;
+  }
+  const fragments = body.querySelectorAll<HTMLElement>(
+    ".message-body.rich-text",
+  );
+  for (const fragment of fragments) {
+    if (
+      !fragment.closest(HIDDEN_ANCESTOR_SELECTOR) &&
+      hasNonInlineBodyContent(fragment) &&
+      isElementVisibleInMessageList(list, fragment)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /** 同一会話内の複数未読メンションを個別に監視し、前面のチャットで確定本文が見えた分だけ既読にする。 */
 export function observeSessionUserMentionRead(input: {
@@ -44,11 +120,10 @@ export function observeSessionUserMentionRead(input: {
         continue;
       if (pendingTurnIds.has(mention.turnId)) continue;
       if (
-        !isConfirmedAssistantMessageVisible({
+        !isConfirmedAssistantBodyVisible({
           list,
           assistantMessageIndexes,
           assistantMessageSeq: mention.assistantMessageSeq,
-          allowRunFailureFallback: false,
         })
       )
         continue;
@@ -76,7 +151,6 @@ export function observeSessionUserMentionRead(input: {
         })
         .finally(() => {
           pendingTurnIds.delete(turnId);
-          if (active && mentions.length > 0) schedule();
         });
     }
   };
@@ -120,8 +194,10 @@ export function observeSessionUserMentionRead(input: {
     attributeFilter: [
       "style",
       "hidden",
+      "inert",
+      "aria-hidden",
+      "class",
       "data-index",
-      "data-result-details-ready",
       "data-message-body",
       "data-pending-message-body",
     ],

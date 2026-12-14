@@ -95,6 +95,7 @@ import type {
   AuxiliaryDraftSaveResult,
   AuxiliarySessionStatus,
 } from "../../src-shared/auxiliary/auxiliary-draft-contract.js";
+import type { RecordUnreadUserMentionInput } from "../session/session-user-mention-service.js";
 
 /** Auxiliary の作成・更新に使う永続化、親セッション、Provider と実行中状態への依存。 */
 type AuxiliarySessionServiceDeps = {
@@ -124,6 +125,8 @@ type AuxiliarySessionServiceDeps = {
   onCreationStateChanged?(result: AuxiliaryCreationStateChange): void;
   /** 新規作成された Auxiliary の世代を通知し、同 ID の旧世代状態を整理する。 */
   onAuxiliaryCreated?(sessionId: string, incarnationId: string): void;
+  /** 通常 Auxiliary の成功確定したユーザーメンション応答をインメモリ未読管理へ渡す。 */
+  onCompletedUserMention?(input: RecordUnreadUserMentionInput): void;
   /** 実行メッセージの永続化が完了した親セッションを通知する。 */
   onRuntimeMessagesCommitted?(parentSessionId: string): void;
   /** 読み取りや更新の開始時点で現在の保存先を識別する値を取得する。 */
@@ -2010,7 +2013,10 @@ export class AuxiliarySessionService {
   async appendTerminalSession(
     runtimeSession: Session,
     terminalCommit: SessionTurnTerminalCommit,
-    options: { confirmedFinalAssistantText?: string | null } = {},
+    options: {
+      confirmedFinalAssistantText?: string | null;
+      isManagedSubagent?: boolean;
+    } = {},
   ): Promise<Session> {
     const storage = this.deps.getStorage();
     const identity = this.deps.captureStorageIdentity?.();
@@ -2050,11 +2056,47 @@ export class AuxiliarySessionService {
       throw new Error(
         "Saving was canceled because the Auxiliary Session was deleted or changed.",
       );
+    const overlaid = this.overlayExecutionOptions(stored);
+    const parent = await this.deps.getParentSession(overlaid.parentSessionId);
+    if (!parent) {
+      throw new Error("The parent session could not be found.");
+    }
     this.notifyRuntimeMessagesCommitted(stored.parentSessionId);
+    if (
+      terminalCommit.phase === "completed" &&
+      assistantMessage.mentionsUser === true &&
+      options.isManagedSubagent === false &&
+      parent.sessionKind === "default"
+    ) {
+      this.notifyCompletedUserMention({
+        target: {
+          kind: "auxiliary",
+          sessionId: stored.id,
+          incarnationId: stored.createdAt,
+          mainSessionId: parent.id,
+          mainIncarnationId: getSessionIncarnationId(parent),
+        },
+        turnId: terminalCommit.turnId,
+        assistantMessageSeq: terminalCommit.assistantMessageSeq,
+        completedAt: terminalCommit.completedAt,
+        assistantText: assistantMessage.text,
+      });
+    }
     return {
-      ...(await this.toRuntimeSession(this.overlayExecutionOptions(stored))),
+      ...this.toRuntimeSessionWithParent(overlaid, parent),
       messages: runtimeSession.messages,
     };
+  }
+
+  /** 成功確定したユーザーメンションを通知し、失敗しても保存確定や後続の通知を止めない。 */
+  private notifyCompletedUserMention(
+    input: RecordUnreadUserMentionInput,
+  ): void {
+    try {
+      this.deps.onCompletedUserMention?.(input);
+    } catch (error) {
+      console.warn("Committed Auxiliary user mention recording failed", error);
+    }
   }
 
   /** 永続化完了後に通知し、通知の失敗はログに残して保存結果には影響させない。 */
@@ -2293,7 +2335,14 @@ export class AuxiliarySessionService {
     if (!parent) {
       throw new Error("The parent session could not be found.");
     }
+    return this.toRuntimeSessionWithParent(auxiliary, parent);
+  }
 
+  /** 取得済みの親 Session と Auxiliary を合成して実行用 Session を組み立てる。 */
+  private toRuntimeSessionWithParent(
+    auxiliary: AuxiliarySession,
+    parent: Session,
+  ): Session {
     return {
       ...parent,
       id: auxiliary.id,

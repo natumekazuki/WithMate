@@ -401,6 +401,7 @@ export type SessionChatScreenProps = {
   isAuxiliaryVisible?: boolean;
   auxiliaryWidthRatio?: number;
   concurrentTarget?: "main" | "auxiliary";
+  onConcurrentLayoutModeChange?: (mode: "pending" | "split" | "single") => void;
   mainContent?: ReactNode;
   workSurfaceOverlay?: ReactNode;
   supportingSurface?: ReactNode;
@@ -439,6 +440,7 @@ export function SessionChatScreen({
   isAuxiliaryVisible = false,
   auxiliaryWidthRatio = 0.5,
   concurrentTarget = "main",
+  onConcurrentLayoutModeChange,
   mainContent,
   workSurfaceOverlay = null,
   supportingSurface = null,
@@ -630,6 +632,7 @@ export function SessionChatScreen({
   ]);
   const columnsRef = useRef<HTMLDivElement | null>(null);
   const [columnSizes, setColumnSizes] = useState({
+    measured: false,
     width: 0,
     main: 0,
     auxiliary: 0,
@@ -652,6 +655,7 @@ export function SessionChatScreen({
           : 0;
       };
       const next = {
+        measured: true,
         width: columns.getBoundingClientRect().width,
         main: minimum(".session-concurrent-chat-main"),
         auxiliary: minimum(".session-concurrent-chat-auxiliary"),
@@ -684,6 +688,19 @@ export function SessionChatScreen({
     columnSizes.width > 0 &&
     columnSizes.width <
       columnSizes.main + columnSizes.auxiliary + columnSizes.splitter;
+  const concurrentLayoutMode: "pending" | "split" | "single" =
+    isAuxiliaryVisible &&
+    mainContent === undefined &&
+    auxiliaryWidthRatio > 0 &&
+    auxiliaryWidthRatio < 1 &&
+    !columnSizes.measured
+      ? "pending"
+      : singleChat
+        ? "single"
+        : "split";
+  useLayoutEffect(() => {
+    onConcurrentLayoutModeChange?.(concurrentLayoutMode);
+  }, [concurrentLayoutMode, onConcurrentLayoutModeChange]);
   const contentWidth = columnSizes.width - columnSizes.splitter;
   const effectiveRatio =
     auxiliaryWidthRatio <= 0

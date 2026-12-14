@@ -1,16 +1,30 @@
 import type { AuxiliarySession } from "../../src-shared/auxiliary/auxiliary-session-state.js";
+import type { ConversationPage } from "../../src-shared/session/conversation-page.js";
 import {
   getSessionIncarnationId,
+  type Message,
+  type Session,
   type SessionSummary,
 } from "../../src-shared/session/session-state.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import type { SessionTurnTerminalCommit } from "./session-turn-terminal-commit.js";
 import {
   formatUserMentionPreview,
   userMentionItemKey,
   type HomeUnreadUserMentionItem,
+  type OpenUserMentionRequest,
   type UnreadSessionUserMention,
   type UserMentionsChangedEvent,
 } from "../../src-shared/session/session-user-mention.js";
+
+/** 成功確定したユーザーメンションを未読集合へ登録するための入力。 */
+export type RecordUnreadUserMentionInput = {
+  target: SessionTarget;
+  turnId: number;
+  assistantMessageSeq: number;
+  completedAt: string;
+  assistantText: string;
+};
 
 /** Main プロセスのメモリ上に保持する、未読メンション 1 件分の状態。 */
 export type StoredUnreadUserMention = {
@@ -38,13 +52,7 @@ export class SessionUserMentionService {
   ) {}
 
   /** 成功確定したメンション付き最終回答を未読として登録し、新規追加時のみ変化を通知する。 */
-  recordMention(input: {
-    target: SessionTarget;
-    turnId: number;
-    assistantMessageSeq: number;
-    completedAt: string;
-    assistantText: string;
-  }): boolean {
+  recordMention(input: RecordUnreadUserMentionInput): boolean {
     const key = userMentionItemKey(input.target, input.turnId);
     if (this.mentions.has(key)) return false;
     this.mentions.set(key, {
@@ -109,6 +117,37 @@ export class SessionUserMentionService {
       }
     }
     return false;
+  }
+
+  /** 同一世代の履歴照合で保存応答の欠落が確定した未読 1 件だけを孤児として整理する（既読とは区別）。 */
+  purgeOrphanMention(input: {
+    target: SessionTarget;
+    turnId: number;
+    assistantMessageSeq: number;
+  }): boolean {
+    const key = userMentionItemKey(input.target, input.turnId);
+    const entry = this.mentions.get(key);
+    if (!entry) return false;
+    if (
+      entry.turnId !== input.turnId ||
+      entry.assistantMessageSeq !== input.assistantMessageSeq ||
+      entry.target.kind !== input.target.kind ||
+      entry.target.sessionId !== input.target.sessionId ||
+      entry.target.incarnationId !== input.target.incarnationId
+    ) {
+      return false;
+    }
+    if (
+      entry.target.kind === "auxiliary" &&
+      input.target.kind === "auxiliary" &&
+      (entry.target.mainSessionId !== input.target.mainSessionId ||
+        entry.target.mainIncarnationId !== input.target.mainIncarnationId)
+    ) {
+      return false;
+    }
+    this.mentions.delete(key);
+    this.onChanged({ sessionIds: [entry.target.sessionId] });
+    return true;
   }
 
   /** 削除された Main または Auxiliary の該当世代に属する未読メンションだけを整理する。 */
@@ -356,4 +395,128 @@ export async function resolveHomeUnreadUserMentions(
     service.purgeTargets(staleTargets);
   }
   return resolved;
+}
+
+/** Main の成功確定したメンション付き最終回答を、既にある保存結果だけで未読登録する。 */
+export function recordCompletedMainUserMention(
+  service: SessionUserMentionService,
+  persisted: Session,
+  terminalCommit: SessionTurnTerminalCommit,
+  finalMessage: Message | undefined,
+): boolean {
+  if (
+    terminalCommit.phase !== "completed" ||
+    persisted.sessionKind !== "default" ||
+    finalMessage?.role !== "assistant" ||
+    finalMessage.mentionsUser !== true
+  ) {
+    return false;
+  }
+  return service.recordMention({
+    target: {
+      kind: "main",
+      sessionId: persisted.id,
+      incarnationId: getSessionIncarnationId(persisted),
+    },
+    turnId: terminalCommit.turnId,
+    assistantMessageSeq: terminalCommit.assistantMessageSeq,
+    completedAt: terminalCommit.completedAt,
+    assistantText: finalMessage.text,
+  });
+}
+
+/** メンション遷移先の実在・世代一致・保存応答本文を検証するための読み取り口。 */
+export type VerifyOpenUserMentionTargetDeps =
+  ResolveHomeUnreadUserMentionsDeps & {
+    /** 指定 Main 会話の該当位置を含む履歴ページを取得する。 */
+    getMainConversationPage(
+      sessionId: string,
+      messageIndex: number,
+    ): Promise<ConversationPage | null | undefined>;
+    /** 指定 Auxiliary 会話の該当位置を含む履歴ページを取得する。 */
+    getAuxiliaryConversationPage(
+      auxiliarySessionId: string,
+      messageIndex: number,
+    ): Promise<ConversationPage | null | undefined>;
+  };
+
+/** 遷移先の実在・現行世代・保存済み応答本文を検証し、開く親 Main Session ID を返す。 */
+export async function verifyOpenUserMentionTarget(
+  service: SessionUserMentionService,
+  request: OpenUserMentionRequest,
+  deps: VerifyOpenUserMentionTargetDeps,
+): Promise<{ parentSessionId: string }> {
+  if (request.target.kind === "main") {
+    const summary = await deps.getSessionSummary(request.target.sessionId);
+    if (
+      !summary ||
+      summary.sessionKind !== "default" ||
+      getSessionIncarnationId(summary) !== request.target.incarnationId
+    ) {
+      throw new Error("The mentioned Main Session was replaced or deleted.");
+    }
+    const page = await deps.getMainConversationPage(
+      request.target.sessionId,
+      request.assistantMessageSeq,
+    );
+    if (!page || page.incarnationId !== request.target.incarnationId) {
+      throw new Error(
+        "The mentioned reply could not be verified in saved history.",
+      );
+    }
+    const message = page.messages.find(
+      (entry) => entry.historyIndex === request.assistantMessageSeq,
+    );
+    if (!message || message.role !== "assistant" || !message.text.trim()) {
+      service.purgeOrphanMention({
+        target: request.target,
+        turnId: request.turnId,
+        assistantMessageSeq: request.assistantMessageSeq,
+      });
+      throw new Error(
+        "The mentioned reply could not be found in saved history.",
+      );
+    }
+    return { parentSessionId: summary.id };
+  }
+
+  const [auxiliary, parent, managedCaller] = await Promise.all([
+    deps.getAuxiliarySessionMetadata(request.target.sessionId),
+    deps.getSessionSummary(request.target.mainSessionId),
+    deps.getManagedSubagentCaller
+      ? deps.getManagedSubagentCaller(request.target.sessionId)
+      : Promise.resolve(null),
+  ]);
+  if (
+    !auxiliary ||
+    !parent ||
+    parent.sessionKind !== "default" ||
+    managedCaller ||
+    auxiliary.createdAt !== request.target.incarnationId ||
+    auxiliary.parentSessionId !== request.target.mainSessionId ||
+    getSessionIncarnationId(parent) !== request.target.mainIncarnationId
+  ) {
+    throw new Error("The mentioned Auxiliary Session was replaced or deleted.");
+  }
+  const page = await deps.getAuxiliaryConversationPage(
+    request.target.sessionId,
+    request.assistantMessageSeq,
+  );
+  if (!page || page.incarnationId !== request.target.incarnationId) {
+    throw new Error(
+      "The mentioned reply could not be verified in saved history.",
+    );
+  }
+  const message = page.messages.find(
+    (entry) => entry.historyIndex === request.assistantMessageSeq,
+  );
+  if (!message || message.role !== "assistant" || !message.text.trim()) {
+    service.purgeOrphanMention({
+      target: request.target,
+      turnId: request.turnId,
+      assistantMessageSeq: request.assistantMessageSeq,
+    });
+    throw new Error("The mentioned reply could not be found in saved history.");
+  }
+  return { parentSessionId: parent.id };
 }
