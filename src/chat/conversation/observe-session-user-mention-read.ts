@@ -35,13 +35,10 @@ const EXCLUDED_CONTENT_SELECTOR = [
   ".message-mermaid-controls",
   ".message-mermaid-error",
   ".message-code-block-actions",
-  ".message-file-preview-header-actions",
-  ".message-file-preview-placeholder",
-  ".message-file-preview-feedback",
+  ".message-file-preview-auxiliary",
   "[data-pending-message-body]",
 ].join(", ");
-const MEDIA_OR_BLOCK_BODY_SELECTOR =
-  "img, svg, table, hr, pre, code, iframe, video, canvas";
+const MEDIA_BODY_SELECTOR = "img, svg, hr, video, canvas";
 
 /** 画像が読込未完・失敗の代替表示ではなく、実際に表示可能な状態かを既存の DOM・要素状態から判定する。 */
 function isReadyImageElement(image: HTMLImageElement): boolean {
@@ -108,26 +105,35 @@ function isTextNodeVisibleInFragment(
   if (typeof doc.createRange === "function") {
     const range = doc.createRange();
     range.selectNodeContents(node);
-    const clientRects =
-      typeof range.getClientRects === "function"
-        ? [...range.getClientRects()].filter(hasNonZeroRect)
-        : [];
-    if (clientRects.length > 0) {
-      return clientRects.some((rect) =>
-        isRectVisibleInViewport(rect, viewport, win),
+    const hasRangeGeometry =
+      typeof range.getClientRects === "function" ||
+      typeof range.getBoundingClientRect === "function";
+    if (hasRangeGeometry) {
+      const clientRects =
+        typeof range.getClientRects === "function"
+          ? [...range.getClientRects()].filter(hasNonZeroRect)
+          : [];
+      if (clientRects.length > 0) {
+        return clientRects.some((rect) =>
+          isRectVisibleInViewport(rect, viewport, win),
+        );
+      }
+      const bounding =
+        typeof range.getBoundingClientRect === "function"
+          ? range.getBoundingClientRect()
+          : null;
+      return (
+        hasNonZeroRect(bounding) &&
+        isRectVisibleInViewport(bounding, viewport, win)
       );
     }
-    const bounding =
-      typeof range.getBoundingClientRect === "function"
-        ? range.getBoundingClientRect()
-        : null;
-    if (hasNonZeroRect(bounding)) {
-      return isRectVisibleInViewport(bounding, viewport, win);
-    }
   }
-  // Range 矩形が 0x0 の環境（JSDOM 等）では、除外カードを含まない最も近い本文要素の矩形で判定する。
+  // Range の矩形 API を持たない環境（JSDOM 等）のみ、コード枠 <pre> や除外要素を跨がずに近接する本文要素の矩形で判定する。
   let current: Element | null = node.parentElement;
   while (current) {
+    if (current !== node.parentElement && current.tagName === "PRE") {
+      break;
+    }
     if (current === fragment && fragmentContainsExcluded) {
       break;
     }
@@ -181,9 +187,7 @@ function isFragmentBodyVisible(
     }
     node = walker.nextNode();
   }
-  for (const media of fragment.querySelectorAll<Element>(
-    MEDIA_OR_BLOCK_BODY_SELECTOR,
-  )) {
+  for (const media of fragment.querySelectorAll<Element>(MEDIA_BODY_SELECTOR)) {
     if (
       media.tagName === "IMG" &&
       !isReadyImageElement(media as HTMLImageElement)

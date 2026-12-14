@@ -13,6 +13,7 @@ import {
   type ConversationThreads,
 } from "../../src-shared/session/conversation-threads.js";
 import {
+  isConfirmedAssistantBodyVisible,
   observeSessionUserMentionRead,
   type SessionUserMentionReadApi,
 } from "../../src/chat/conversation/observe-session-user-mention-read.js";
@@ -24,6 +25,7 @@ import {
 import { SessionInstructionsControl } from "../../src/chat/composer/session-instructions-control.js";
 import { MessageRichText } from "../../src/ui/markdown/MessageRichText.js";
 import { MarkdownCodeBlock } from "../../src/ui/markdown/markdown-code.js";
+import { MarkdownFilePreviewFrame } from "../../src/ui/markdown/MarkdownFilePreviewFrame.js";
 import { MermaidViewport } from "../../src/ui/markdown/mermaid-viewport.js";
 import {
   hasActiveWindowModal,
@@ -2568,27 +2570,23 @@ test("PreviewのMermaid操作欄やエラーだけ可視では既読にせず図
       el.getBoundingClientRect = () => diagramBox;
     }
 
-    // 行 1: フォールバックエラーだけ画面内、フォールバック原文は画面外。
+    // 行 1: フォールバックエラーと <pre> 外枠の上端余白だけ画面内、原文 <code> は画面外。
     for (const el of list.querySelectorAll<Element>(
-      '[data-index="1"] .message-mermaid-error',
+      '[data-index="1"] .message-mermaid-error, [data-index="1"] pre',
     )) {
       el.getBoundingClientRect = () => controlsOrErrorBox;
     }
-    for (const el of list.querySelectorAll<Element>(
-      '[data-index="1"] pre, [data-index="1"] code',
-    )) {
+    for (const el of list.querySelectorAll<Element>('[data-index="1"] code')) {
       el.getBoundingClientRect = () => fallbackSourceBox;
     }
 
-    // 行 2: コピー操作欄(.message-code-block-actions)だけ画面内、コード本体は画面外。
+    // 行 2: コピー操作欄(.message-code-block-actions)と <pre> 外枠だけ画面内、コード本体 <code> は画面外。
     for (const el of list.querySelectorAll<Element>(
-      '[data-index="2"] .message-code-block-actions, [data-index="2"] .message-code-block-actions *',
+      '[data-index="2"] .message-code-block-actions, [data-index="2"] .message-code-block-actions *, [data-index="2"] pre',
     )) {
       el.getBoundingClientRect = () => controlsOrErrorBox;
     }
-    for (const el of list.querySelectorAll<Element>(
-      '[data-index="2"] pre, [data-index="2"] code',
-    )) {
+    for (const el of list.querySelectorAll<Element>('[data-index="2"] code')) {
       el.getBoundingClientRect = () => codeBodyBox;
     }
 
@@ -2642,6 +2640,350 @@ test("PreviewのMermaid操作欄やエラーだけ可視では既読にせず図
     });
   } finally {
     dispose();
+    for (const [key, desc] of saved.entries()) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+    dom.window.close();
+  }
+});
+
+// @test-value v2
+// kind = "regression"
+// claim = "Mermaidフォールバックのpre枠のみ・PDF読込中フレームのみ・HTMLエラーのみでは既読にせず、実テキストRangeや作者の元リンクが画面内に入った時だけ可視と判定する"
+// oracle = { type = "contract", ref = "ISSUE-644" }
+// fault = "pre枠の矩形やRangeゼロ時の外枠フォールバック、または.message-file-preview-auxiliary内のiframe・Reload・エラー表示だけで既読にする"
+// observable = "isConfirmedAssistantBodyVisibleの真偽値（枠/補助領域のみ可視・Range0x0・実原文/元リンク可視の対比）"
+// observation_boundary = "component-behavior"
+// scope = "Mermaidフォールバック枠のRange厳密判定とMarkdownFilePreviewFrame補助領域の境界除外"
+// lifecycle = "permanent"
+// impact = "原文や参照リンクを見ていないのに余白枠や読込中iframe・エラー表示だけで未読メンションが消化される"
+// distinction = "JSDOMのRange未実装フォールバックだけでは実Chrome相当のRangeゼロ非フォールバックやMarkdownFilePreviewFrameのHTML/PDF補助領域境界を検証できない"
+// @end-test-value
+/** 本番の isConfirmedAssistantBodyVisible を直接呼び、Mermaid 枠のみ・PDF 読込中・HTML エラーの3例と実本文可視を検証する。 */
+test("Mermaid枠のみ・PDF読込中フレームのみ・HTMLエラーのみでは可視にせず実テキストRangeや元リンク表示で可視にする", async () => {
+  const dom = new JSDOM("<!doctype html><div id='root'></div>", {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
+  const keys = [
+    "window",
+    "document",
+    "Node",
+    "Element",
+    "HTMLElement",
+    "HTMLDivElement",
+    "HTMLButtonElement",
+  ] as const;
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of keys) {
+    saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    Node: dom.window.Node,
+    Element: dom.window.Element,
+    HTMLElement: dom.window.HTMLElement,
+    HTMLDivElement: dom.window.HTMLDivElement,
+    HTMLButtonElement: dom.window.HTMLButtonElement,
+  });
+  Object.defineProperty(dom.window, "innerHeight", { value: 100 });
+  Object.defineProperty(dom.window, "innerWidth", { value: 400 });
+  Object.defineProperty(dom.window.document, "hasFocus", {
+    /** 前面フォーカス中を返す。 */
+    value: () => true,
+  });
+  Object.defineProperty(dom.window.document, "visibilityState", {
+    /** 可視状態を返す。 */
+    get: () => "visible" as DocumentVisibilityState,
+  });
+
+  /** 上下座標から矩形を作る。 */
+  const box = (top: number, bottom: number) => ({
+    top,
+    bottom,
+    left: 0,
+    right: 360,
+    width: bottom > top ? 360 : 0,
+    height: Math.max(0, bottom - top),
+    x: 0,
+    y: top,
+    /** テスト未使用。 */
+    toJSON: () => ({}),
+  });
+
+  const { createRoot } = await import("react-dom/client");
+  const container = dom.window.document.getElementById("root")!;
+  const root: Root = createRoot(container);
+  /** テスト用の空コールバック。 */
+  const noop = () => {};
+
+  try {
+    await act(async () => {
+      root.render(
+        React.createElement(
+          "div",
+          { id: "boundary-list" },
+          React.createElement(
+            "div",
+            { className: "session-message-virtual-row", "data-index": "0" },
+            React.createElement(
+              "div",
+              { "data-message-body": "true" },
+              React.createElement(
+                "div",
+                { className: "message-body rich-text" },
+                React.createElement(
+                  "div",
+                  { className: "message-mermaid fallback" },
+                  React.createElement(
+                    "p",
+                    { className: "message-mermaid-error" },
+                    "Failed to render Mermaid diagram.",
+                  ),
+                  React.createElement(
+                    MarkdownCodeBlock,
+                    null,
+                    React.createElement(
+                      "code",
+                      { className: "message-inline-code language-mermaid" },
+                      "graph TD\nA --> B",
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          React.createElement(
+            "div",
+            { className: "session-message-virtual-row", "data-index": "1" },
+            React.createElement(
+              "div",
+              { "data-message-body": "true" },
+              React.createElement(
+                "div",
+                { className: "message-body rich-text" },
+                React.createElement("p", null, "PDF 参照の元本文"),
+                React.createElement(MarkdownFilePreviewFrame, {
+                  path: "docs/report.pdf",
+                  href: "docs/report.pdf",
+                  link: "report.pdf",
+                  format: "PDF",
+                  loading: true,
+                  reloading: false,
+                  onReload: noop,
+                  children: [
+                    React.createElement("iframe", {
+                      key: "frame",
+                      title: "Loading PDF",
+                      src: "about:blank",
+                    }),
+                    React.createElement(
+                      "span",
+                      {
+                        key: "placeholder",
+                        className: "message-file-preview-placeholder",
+                      },
+                      "Loading PDF",
+                    ),
+                  ],
+                }),
+              ),
+            ),
+          ),
+          React.createElement(
+            "div",
+            { className: "session-message-virtual-row", "data-index": "2" },
+            React.createElement(
+              "div",
+              { "data-message-body": "true" },
+              React.createElement(
+                "div",
+                { className: "message-body rich-text" },
+                React.createElement("p", null, "HTML 参照の元本文"),
+                React.createElement(MarkdownFilePreviewFrame, {
+                  path: "docs/demo.html",
+                  href: "docs/demo.html",
+                  link: "demo.html",
+                  format: "HTML",
+                  loading: false,
+                  reloading: false,
+                  onReload: noop,
+                  children: React.createElement(
+                    "span",
+                    {
+                      className: "message-file-preview-placeholder",
+                      role: "alert",
+                    },
+                    "The HTML file could not be read.",
+                  ),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
+
+    const list = dom.window.document.getElementById("boundary-list")!;
+    list.getBoundingClientRect = () => box(0, 100);
+    const indexes = new Map([
+      [1, 0],
+      [3, 1],
+      [5, 2],
+    ]);
+
+    const visibleBox = box(10, 60);
+    const offscreenBox = box(-60, -20);
+    const zeroBox = box(0, 0);
+
+    // 1. Mermaid 枠のみ: <pre> 外枠とエラーは画面内、原文 <code> は画面外（Range API なしでも pre 枠へ遡らない）。
+    const mermaidPre = list.querySelector<HTMLElement>('[data-index="0"] pre')!;
+    const mermaidCode = list.querySelector<HTMLElement>(
+      '[data-index="0"] code',
+    )!;
+    const mermaidError = list.querySelector<HTMLElement>(
+      '[data-index="0"] .message-mermaid-error',
+    )!;
+    mermaidPre.getBoundingClientRect = () => visibleBox;
+    mermaidError.getBoundingClientRect = () => visibleBox;
+    mermaidCode.getBoundingClientRect = () => zeroBox;
+    assert.equal(
+      isConfirmedAssistantBodyVisible({
+        list,
+        assistantMessageIndexes: indexes,
+        assistantMessageSeq: 1,
+      }),
+      false,
+    );
+
+    // 実 Chrome 相当で Range 矩形 API がある場合:
+    // - Range が画面外または 0x0 なら、外枠 <pre> や <code> が画面内でも絶対にフォールバックしない。
+    let mermaidRangeRect = box(120, 160);
+    const origCreateRange = dom.window.document.createRange.bind(
+      dom.window.document,
+    );
+    dom.window.document.createRange = () => {
+      const range = origCreateRange();
+      let selected: Node | null = null;
+      const origSelect = range.selectNodeContents.bind(range);
+      /** 選択対象ノードを記録する。 */
+      range.selectNodeContents = (target: Node) => {
+        selected = target;
+        origSelect(target);
+      };
+      /** 対象テキストごとの実 Range 矩形を返す。 */
+      range.getClientRects = (() => {
+        if (selected === mermaidCode.firstChild) {
+          return mermaidRangeRect.height > 0 ? [mermaidRangeRect] : [];
+        }
+        const parent = selected?.parentElement;
+        const rect = parent?.getBoundingClientRect();
+        return rect && rect.height > 0 ? [rect] : [];
+      }) as unknown as Range["getClientRects"];
+      /** 外接矩形を返す。 */
+      range.getBoundingClientRect = (() =>
+        selected === mermaidCode.firstChild
+          ? mermaidRangeRect
+          : (selected?.parentElement?.getBoundingClientRect() ??
+            zeroBox)) as unknown as Range["getBoundingClientRect"];
+      return range;
+    };
+    mermaidCode.getBoundingClientRect = () => visibleBox;
+    assert.equal(
+      isConfirmedAssistantBodyVisible({
+        list,
+        assistantMessageIndexes: indexes,
+        assistantMessageSeq: 1,
+      }),
+      false,
+    );
+    mermaidRangeRect = zeroBox;
+    assert.equal(
+      isConfirmedAssistantBodyVisible({
+        list,
+        assistantMessageIndexes: indexes,
+        assistantMessageSeq: 1,
+      }),
+      false,
+    );
+    // テキスト Range 自体が画面内に入って初めて可視。
+    mermaidRangeRect = box(20, 40);
+    assert.equal(
+      isConfirmedAssistantBodyVisible({
+        list,
+        assistantMessageIndexes: indexes,
+        assistantMessageSeq: 1,
+      }),
+      true,
+    );
+
+    // 2. PDF 読込中フレームのみ: 補助領域(.message-file-preview-auxiliary: Reload・iframe・Loading)は画面内、元本文・参照リンクは画面外。
+    let pdfLinkBox = offscreenBox;
+    const pdfParagraph = list.querySelector<HTMLElement>('[data-index="1"] p')!;
+    const pdfLink = list.querySelector<HTMLElement>('[data-index="1"] a')!;
+    pdfParagraph.getBoundingClientRect = () => offscreenBox;
+    pdfLink.getBoundingClientRect = () => pdfLinkBox;
+    for (const aux of list.querySelectorAll<Element>(
+      '[data-index="1"] .message-file-preview-auxiliary, [data-index="1"] .message-file-preview-auxiliary *',
+    )) {
+      aux.getBoundingClientRect = () => visibleBox;
+    }
+    assert.equal(
+      isConfirmedAssistantBodyVisible({
+        list,
+        assistantMessageIndexes: indexes,
+        assistantMessageSeq: 3,
+      }),
+      false,
+    );
+    // 作者が記述した参照リンクが画面内に入ると可視。
+    pdfLinkBox = box(10, 30);
+    assert.equal(
+      isConfirmedAssistantBodyVisible({
+        list,
+        assistantMessageIndexes: indexes,
+        assistantMessageSeq: 3,
+      }),
+      true,
+    );
+
+    // 3. HTML エラーのみ: 補助領域(.message-file-preview-auxiliary: Reload・エラー表示)は画面内、元本文・参照リンクは画面外。
+    let htmlLinkBox = offscreenBox;
+    const htmlParagraph =
+      list.querySelector<HTMLElement>('[data-index="2"] p')!;
+    const htmlLink = list.querySelector<HTMLElement>('[data-index="2"] a')!;
+    htmlParagraph.getBoundingClientRect = () => offscreenBox;
+    htmlLink.getBoundingClientRect = () => htmlLinkBox;
+    for (const aux of list.querySelectorAll<Element>(
+      '[data-index="2"] .message-file-preview-auxiliary, [data-index="2"] .message-file-preview-auxiliary *',
+    )) {
+      aux.getBoundingClientRect = () => visibleBox;
+    }
+    assert.equal(
+      isConfirmedAssistantBodyVisible({
+        list,
+        assistantMessageIndexes: indexes,
+        assistantMessageSeq: 5,
+      }),
+      false,
+    );
+    // 作者が記述した参照リンクが画面内に入ると可視。
+    htmlLinkBox = box(10, 30);
+    assert.equal(
+      isConfirmedAssistantBodyVisible({
+        list,
+        assistantMessageIndexes: indexes,
+        assistantMessageSeq: 5,
+      }),
+      true,
+    );
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
     for (const [key, desc] of saved.entries()) {
       if (desc) Object.defineProperty(globalThis, key, desc);
       else delete (globalThis as Record<string, unknown>)[key];
