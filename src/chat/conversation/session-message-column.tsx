@@ -98,6 +98,11 @@ import { LocalPrChatNotice } from "./local-pr-chat-notice.js";
 import { useLocalPrChatLinks } from "./use-local-pr-chat-links.js";
 import { ErrorDetailsButton } from "../../ui/error-details.js";
 import { LoadError } from "../../ui/load-error.js";
+import {
+  ConversationWarnings,
+  type ConversationReadWarning,
+  type QueueOperationWarning,
+} from "./conversation-warnings.js";
 import type { SessionTurnQueueActionKind } from "./use-session-turn-queue.js";
 import { PendingRunIndicator } from "../runtime/pending-run-indicator.js";
 import {
@@ -211,6 +216,10 @@ function messageArtifactFoldKey(
 }
 /** 投影済みの履歴と実行中の表示入力、および閲覧・操作を所有側へ委譲するインターフェース。 */
 export type SessionMessageColumnProps = {
+  warningHeader?: { slot: HTMLElement | null; label: string };
+  conversationReadWarnings?: readonly ConversationReadWarning[];
+  queueOperationWarnings?: readonly QueueOperationWarning[];
+  queueWarningTailIds?: readonly string[];
   selectedReplyKey?: string;
   onSelectReply?: (key: string, reference: SessionReply) => void;
   inputReadContext?: TurnInputReadContext;
@@ -698,6 +707,10 @@ function insertPendingRowValue<T>(
 
 /** 仮想化された会話行にライブ応答と操作を配置し、検索や選択を表示位置と同期する。 */
 export function SessionMessageColumn({
+  warningHeader,
+  conversationReadWarnings,
+  queueOperationWarnings,
+  queueWarningTailIds,
   selectedReplyKey,
   onSelectReply,
   inputReadContext,
@@ -813,6 +826,42 @@ export function SessionMessageColumn({
     suppliedSavedReplySourceIndexes,
     suppliedResponseExecutionTurnIds,
   );
+  const readWarnings: ConversationReadWarning[] = [
+    ...(conversationReadWarnings ?? []),
+    ...(sentDeliveries.error
+      ? [
+          {
+            label: "Sent Messages",
+            message: sentDeliveries.error,
+            retry: sentDeliveries.retry,
+            busy: sentDeliveries.busy,
+          },
+        ]
+      : []),
+    ...(issued.error
+      ? [
+          {
+            label: "Coordination",
+            message: issued.error,
+            retry: issued.retry,
+            busy: issued.busy,
+          },
+        ]
+      : []),
+  ];
+  const queueWarningRowIds = new Set(queueWarningTailIds);
+  if (queueOperationWarnings?.length) {
+    suppliedMessages.forEach((message, index) => {
+      const receipt = turnQueueMetadata?.get(
+        suppliedMessageKeys?.[index] ?? "",
+      );
+      if (
+        receipt?.state === "queued" &&
+        message.turnInput?.queueId !== receipt.id
+      )
+        queueWarningRowIds.add(receipt.id);
+    });
+  }
   const localPr = useLocalPrChatLinks(
     inputReadContext?.target,
     suppliedSavedReplySourceIndexes ??
@@ -2719,13 +2768,26 @@ export function SessionMessageColumn({
     submissionError ||
     renderQueueTail ||
     liveSent.length ||
-    sentDeliveries.error,
+    (!warningHeader && readWarnings.length),
   );
 
   return (
     <div
       className={`session-message-column${conversationPaging ? " is-paged" : ""}`}
     >
+      {warningHeader?.slot
+        ? createPortal(
+            <ConversationWarnings
+              key={sessionId}
+              label={warningHeader.label}
+              reads={readWarnings}
+              operations={(queueOperationWarnings ?? []).filter(
+                ({ receiptId }) => !queueWarningRowIds.has(receiptId),
+              )}
+            />,
+            warningHeader.slot,
+          )
+        : null}
       <SessionContentFindBar
         open={findOpen}
         query={findQuery}
@@ -2804,7 +2866,6 @@ export function SessionMessageColumn({
       ) : null}
       <div
         className="session-message-list"
-        data-load-error-group=""
         ref={messageListRef}
         onScroll={handleMessageListScroll}
         data-message-count={messages.length}
@@ -3791,6 +3852,10 @@ export function SessionMessageColumn({
                                     onSendInput={onSendQueuedTurnInput}
                                     onMove={onMoveQueuedTurn}
                                     moveDisabled={queueReorderDisabled}
+                                    operationWarnings={queueOperationWarnings?.filter(
+                                      ({ receiptId }) =>
+                                        receiptId === queueReceipt.id,
+                                    )}
                                   />
                                 ) : null}
                                 {isAwaitingSavedResponse ? (
@@ -3865,24 +3930,25 @@ export function SessionMessageColumn({
               </div>
             ) : null}
             {renderQueueTail?.(resolveImageSource, markdownLinkFileContext)}
-            {sentDeliveries.error ? (
-              <LoadError
-                label="Sent Messages"
-                message={sentDeliveries.error}
-                onRetry={sentDeliveries.retry}
-                retryBusy={sentDeliveries.busy}
-              />
-            ) : null}
+            {!warningHeader
+              ? readWarnings.map(
+                  ({ label, message, retry, busy, guidance }) => (
+                    <div key={label}>
+                      <LoadError
+                        label={label}
+                        message={message}
+                        onRetry={retry}
+                        retryBusy={busy}
+                      />
+                      {guidance ? (
+                        <p className="pending-run-error-note">{guidance}</p>
+                      ) : null}
+                    </div>
+                  ),
+                )
+              : null}
             {issued.busy && !issued.error ? (
               <LoadingIndicator inline label="Loading Coordination" />
-            ) : null}
-            {issued.error ? (
-              <LoadError
-                label="Coordination"
-                message={issued.error}
-                onRetry={issued.retry}
-                retryBusy={issued.busy}
-              />
             ) : null}
             {issued.nextCursor !== null ? (
               <button

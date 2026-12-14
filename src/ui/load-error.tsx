@@ -1,23 +1,6 @@
+import type { MouseEventHandler } from "react";
 import { ButtonContent } from "./button-content.js";
 import { ErrorDetailsButton } from "./error-details.js";
-
-/** 同じ領域の回復操作を詳細で覆わないよう、エラー行と列の境界を返す。 */
-function loadErrorGroupBounds(anchor: HTMLButtonElement) {
-  const group = anchor.closest("[data-load-error-group]");
-  if (!group) return;
-  const { left, right } = group.getBoundingClientRect();
-  const rows = Array.from(
-    group.querySelectorAll(".load-error-labeled"),
-    (row) => row.getBoundingClientRect(),
-  );
-  return {
-    left,
-    right,
-    rowRight: Math.max(...rows.map((row) => row.right)),
-    rowTop: Math.min(...rows.map((row) => row.top)),
-    rowBottom: Math.max(...rows.map((row) => row.bottom)),
-  };
-}
 
 /** 失敗を通知し、再試行の実行先がある場合だけ処理状態付きのボタンを添える。 */
 export function LoadError({
@@ -54,32 +37,52 @@ export function LoadError({
           ) : (
             <span className="visually-hidden">{detailsLabel}</span>
           )}
-          <ErrorDetailsButton
-            label={detailsLabel}
-            message={message}
-            getGroupBounds={label ? loadErrorGroupBounds : undefined}
-          />
+          <ErrorDetailsButton label={detailsLabel} message={message} />
         </>
       ) : (
         <p>{message}</p>
       )}
       {onRetry ? (
-        <button
-          className="drawer-toggle compact secondary"
-          type="button"
-          disabled={retryDisabled || retryBusy}
-          aria-busy={retryBusy || undefined}
-          aria-label={
-            label ? `Retry ${label}` : retryIconOnly ? "Retry" : undefined
-          }
-          title={retryIconOnly ? "Retry" : undefined}
-          onClick={onRetry}
-        >
-          <ButtonContent busy={retryBusy} busyLabel="Retrying">
-            {retryIconOnly ? <span aria-hidden="true">↻</span> : "Retry"}
-          </ButtonContent>
-        </button>
+        <LoadErrorRetryButton
+          label={label}
+          onRetry={onRetry}
+          iconOnly={retryIconOnly}
+          disabled={retryDisabled}
+          busy={retryBusy}
+        />
       ) : null}
     </div>
+  );
+}
+
+/** 読み取りの再試行を対象ごとの操作名と処理状態で表示する。 */
+export function LoadErrorRetryButton({
+  label,
+  onRetry,
+  iconOnly = false,
+  disabled = false,
+  busy = false,
+}: {
+  label?: string;
+  onRetry: MouseEventHandler<HTMLButtonElement>;
+  iconOnly?: boolean;
+  disabled?: boolean;
+  busy?: boolean;
+}) {
+  const name = label ? `Retry ${label}` : "Retry";
+  return (
+    <button
+      className={`drawer-toggle compact secondary${iconOnly ? " load-error-retry-icon" : ""}`}
+      type="button"
+      disabled={disabled || busy}
+      aria-busy={busy || undefined}
+      aria-label={label || iconOnly ? name : undefined}
+      title={iconOnly ? name : undefined}
+      onClick={onRetry}
+    >
+      <ButtonContent busy={busy} busyLabel="Retrying">
+        {iconOnly ? <span aria-hidden="true">↻</span> : "Retry"}
+      </ButtonContent>
+    </button>
   );
 }

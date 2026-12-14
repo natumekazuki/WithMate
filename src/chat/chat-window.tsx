@@ -699,6 +699,11 @@ export function ChatWindow({
   );
   const mainColumnElementRef = useRef<HTMLDivElement | null>(null);
   const auxiliaryColumnElementRef = useRef<HTMLDivElement | null>(null);
+  const [mainWarningSlot, setMainWarningSlot] = useState<HTMLDivElement | null>(
+    null,
+  );
+  const [auxiliaryWarningSlot, setAuxiliaryWarningSlot] =
+    useState<HTMLDivElement | null>(null);
   const {
     selectedMode: messageViewMode,
     renderedMode: renderedMessageViewMode,
@@ -1590,6 +1595,12 @@ export function ChatWindow({
                     }
                   />
                 ) : null}
+                {!viewingMainChild ? (
+                  <div
+                    ref={setMainWarningSlot}
+                    className="conversation-warning-slot"
+                  />
+                ) : null}
               </div>
               {!viewingMainChild && mainThreads.error ? (
                 <div className="main-thread-feedback">
@@ -1641,6 +1652,10 @@ export function ChatWindow({
                   }
                 }
                 messageSourceKind="session"
+                warningHeader={{
+                  slot: mainWarningSlot,
+                  label: "Main Conversation Warnings",
+                }}
                 composerRegistry={composerProps.composerController?.registry}
                 baseProps={{
                   ...resolvedMessageColumnProps,
@@ -1735,6 +1750,12 @@ export function ChatWindow({
                   }
                 />
               ) : null}
+              {!viewingAuxiliaryChild ? (
+                <div
+                  ref={setAuxiliaryWarningSlot}
+                  className="conversation-warning-slot"
+                />
+              ) : null}
             </div>
           ) : null
         }
@@ -1756,6 +1777,10 @@ export function ChatWindow({
                       }
                     }
                     messageSourceKind="auxiliary"
+                    warningHeader={{
+                      slot: auxiliaryWarningSlot,
+                      label: "Auxiliary Conversation Warnings",
+                    }}
                     composerRegistry={
                       composerProps.composerController?.registry
                     }

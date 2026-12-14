@@ -65,7 +65,6 @@ import {
 } from "./conversation/session-turn-queue-row.js";
 import { SessionTurnSubmissions } from "./runtime/session-turn-submissions.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
-import { LoadError } from "../ui/load-error.js";
 import type {
   MarkdownImageContext,
   MarkdownImageResolver,
@@ -242,6 +241,7 @@ export type UseConversationMessageColumnInput = {
   frame?: MainConversationFrame;
   mainThreads?: ConversationThreads;
   showAllThreads?: boolean;
+  warningHeader?: { slot: HTMLElement | null; label: string };
 };
 
 /** 親の操作面に公開する追尾、折りたたみ、履歴移動、実行中の要求への導線。 */
@@ -286,6 +286,7 @@ export function useConversationMessageColumn({
   frame,
   mainThreads,
   showAllThreads = false,
+  warningHeader,
 }: UseConversationMessageColumnInput): SessionMessageColumnProps | null {
   const localCache = useRef(new Map<string, ConversationColumnCache>());
   const caches = stateCache ?? localCache.current;
@@ -2679,14 +2680,21 @@ export function useConversationMessageColumn({
     (session?.accessMode !== undefined && session.accessMode !== "active");
   const liveReadError =
     enabled && liveRunOverride === undefined ? liveState.liveReadError : "";
+  const queueOperations = useMemo(
+    () =>
+      queue.actionFailures.map(({ id, kind, diagnostic, guidance }) => ({
+        receiptId: id,
+        label: QUEUE_ACTION_LABELS[kind],
+        message: diagnostic,
+        guidance,
+      })),
+    [queue.actionFailures],
+  );
   const renderQueueTail = useMemo(
     () =>
       !isBrowsing &&
       (queuedProjection.tail.length > 0 ||
         queuedProjection.localTail.length > 0 ||
-        liveReadError ||
-        queue.actionFailures.length > 0 ||
-        queue.readError ||
         queue.announcement ||
         (queue.loading && queue.receipts.length > 0))
         ? (
@@ -2714,6 +2722,9 @@ export function useConversationMessageColumn({
                   onSendInput={inputAction}
                   onMove={moveAction}
                   moveDisabled={queueReorderDisabled}
+                  operationWarnings={queueOperations.filter(
+                    ({ receiptId }) => receiptId === receipt.id,
+                  )}
                 />
               ))}
               {queuedProjection.localTail.map((submission) => (
@@ -2733,51 +2744,6 @@ export function useConversationMessageColumn({
               <span className="visually-hidden" role="status">
                 {queue.announcement}
               </span>
-              {queue.actionFailures.map(
-                ({ id, kind, diagnostic, guidance }) => {
-                  const label = QUEUE_ACTION_LABELS[kind];
-                  return (
-                    <div key={`${id}:${kind}`}>
-                      {diagnostic !== undefined ? (
-                        <LoadError
-                          label={label}
-                          detailsLabel={`${label} Details`}
-                          message={diagnostic}
-                          className="pending-run-error-note"
-                        />
-                      ) : null}
-                      {guidance ? (
-                        <p className="pending-run-error-note" role="alert">
-                          {guidance}
-                        </p>
-                      ) : null}
-                    </div>
-                  );
-                },
-              )}
-              {queue.readError ? (
-                <div>
-                  <LoadError
-                    label="Queue"
-                    message={queue.readError}
-                    onRetry={queue.reload}
-                    retryBusy={queue.readBusy}
-                  />
-                  {queue.ready ? (
-                    <p className="pending-run-error-note">
-                      The displayed queue may be out of date.
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
-              {liveReadError ? (
-                <LoadError
-                  label="Live Updates"
-                  message={liveReadError}
-                  onRetry={() => retryLiveRead.current?.()}
-                  retryBusy={liveState.liveReadBusy}
-                />
-              ) : null}
             </>
           )
         : undefined,
@@ -2792,19 +2758,14 @@ export function useConversationMessageColumn({
       queue.busyKind,
       queue.cancel,
       queue.loading,
-      queue.readBusy,
       queue.receipts.length,
-      queue.actionFailures,
       queue.readError,
-      queue.ready,
       queue.announcement,
-      queue.reload,
+      queueOperations,
       queuedTurnIds,
       moveAction,
       queueReorderDisabled,
       inputAction,
-      liveReadError,
-      liveState.liveReadBusy,
     ],
   );
   if (!session) return null;
@@ -2835,6 +2796,39 @@ export function useConversationMessageColumn({
     queueBusyId: queue.busyId,
     queueBusyKind: queue.busyKind,
     renderQueueTail,
+    warningHeader,
+    queueOperationWarnings: queueOperations,
+    queueWarningTailIds: isBrowsing
+      ? []
+      : queuedProjection.tail
+          .filter(({ state }) => state === "queued")
+          .map(({ id }) => id),
+    conversationReadWarnings: [
+      ...(queue.readError
+        ? [
+            {
+              label: "Queue",
+              message: queue.readError,
+              guidance: queue.ready
+                ? "The displayed queue may be out of date."
+                : undefined,
+              retry: queue.reload,
+              busy: queue.readBusy,
+            },
+          ]
+        : []),
+      ...(liveReadError
+        ? [
+            {
+              label: "Live Updates",
+              message: liveReadError,
+              /** Live 購読を張り直さず、この列の現在の読み取りだけを再試行する。 */
+              retry: () => retryLiveRead.current?.(),
+              busy: !!liveState.liveReadBusy,
+            },
+          ]
+        : []),
+    ],
     pendingResponseMessageKey:
       pendingResponseMessageKey ?? presentationResponseKey,
     pendingResponseInsertIndex: queuedProjection.waitingStart,
