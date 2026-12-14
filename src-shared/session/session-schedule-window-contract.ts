@@ -46,6 +46,7 @@ export const sessionScheduleWindowCommandSchema = z.discriminatedUnion(
 /** Home の実行一覧と詳細で共用する、待機順位付きのコマンド実行情報。 */
 export type SessionCommandWindowItem = {
   result: SessionCommandResult;
+  /** 絞り込みやページ分割の前に、同じ実行元の待機分だけで数える。 */
   waitingPosition: number | null;
 };
 /** Home の実行一覧ページ。待機順位は実行管理側で算出した値を保持する。 */
