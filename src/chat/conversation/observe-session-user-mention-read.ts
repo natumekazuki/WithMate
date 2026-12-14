@@ -2,6 +2,10 @@ import type {
   SessionUserMentionWindowApi,
   UnreadSessionUserMention,
 } from "../../../src-shared/session/session-user-mention.js";
+import {
+  hasActiveWindowModal,
+  observeWindowModalState,
+} from "../../ui/window-modal-state.js";
 
 /** 単一会話内の未読メンション一覧を取得し、可視確認できた分だけを既読にする API。 */
 export type SessionUserMentionReadApi = Required<
@@ -26,10 +30,34 @@ const EXCLUDED_CONTENT_SELECTOR = [
   ".artifact-shell",
   ".artifact-block",
   ".message-collapsed-preview",
+  ".message-image-loading",
+  ".message-image-error",
   "[data-pending-message-body]",
 ].join(", ");
 const MEDIA_OR_BLOCK_BODY_SELECTOR =
   "img, svg, table, hr, pre, code, iframe, video, canvas";
+
+/** 画像が読込未完・失敗の代替表示ではなく、実際に表示可能な状態かを既存の DOM・要素状態から判定する。 */
+function isReadyImageElement(image: HTMLImageElement): boolean {
+  if (!image.getAttribute("src")?.trim() || !image.complete) {
+    return false;
+  }
+  const shell = image.closest(".message-image-shell");
+  if (shell) {
+    if (
+      shell.getAttribute("aria-busy") === "true" ||
+      shell.classList.contains("is-resolving") ||
+      shell.querySelector(".message-image-loading, .message-image-error")
+    ) {
+      return false;
+    }
+    const trigger = image.closest<HTMLButtonElement>(".message-image-trigger");
+    if (trigger) {
+      return !trigger.disabled;
+    }
+  }
+  return image.naturalWidth > 0;
+}
 
 /** 対象矩形が一覧の表示領域およびウィンドウ可視範囲と面積を持って重なるかを判定する。 */
 function isRectVisibleInViewport(
@@ -151,6 +179,12 @@ function isFragmentBodyVisible(
     MEDIA_OR_BLOCK_BODY_SELECTOR,
   )) {
     if (
+      media.tagName === "IMG" &&
+      !isReadyImageElement(media as HTMLImageElement)
+    ) {
+      continue;
+    }
+    if (
       !media.closest(EXCLUDED_CONTENT_SELECTOR) &&
       !media.closest(HIDDEN_ANCESTOR_SELECTOR) &&
       !media.querySelector(EXCLUDED_CONTENT_SELECTOR) &&
@@ -175,6 +209,7 @@ export function isConfirmedAssistantBodyVisible(input: {
     !win ||
     !doc.hasFocus() ||
     doc.visibilityState !== "visible" ||
+    hasActiveWindowModal(doc) ||
     list.closest(HIDDEN_ANCESTOR_SELECTOR)
   ) {
     return false;
@@ -314,6 +349,18 @@ export function observeSessionUserMentionRead(input: {
       refresh();
     }
   });
+  /** 読み込まれた画像が表示可能になったタイミングで可視判定を再実行する。 */
+  const handleMediaLoad = (event: Event) => {
+    const target = event.target as { tagName?: string } | null;
+    if (target?.tagName === "IMG") {
+      schedule();
+    }
+  };
+  const unsubscribeModal = observeWindowModalState(document, (modalActive) => {
+    if (!modalActive) {
+      schedule();
+    }
+  });
   const mutation = new window.MutationObserver(schedule);
   mutation.observe(list, {
     childList: true,
@@ -324,6 +371,8 @@ export function observeSessionUserMentionRead(input: {
       "hidden",
       "inert",
       "aria-hidden",
+      "aria-busy",
+      "disabled",
       "class",
       "data-index",
       "data-message-body",
@@ -333,6 +382,7 @@ export function observeSessionUserMentionRead(input: {
   const resize = new window.ResizeObserver(schedule);
   resize.observe(list);
   list.addEventListener("scroll", schedule, { passive: true });
+  list.addEventListener("load", handleMediaLoad, true);
   window.addEventListener("focus", refresh);
   window.addEventListener("resize", schedule);
   document.addEventListener("visibilitychange", schedule);
@@ -341,10 +391,12 @@ export function observeSessionUserMentionRead(input: {
   return () => {
     active = false;
     unsubscribe();
+    unsubscribeModal();
     mutation.disconnect();
     resize.disconnect();
     if (frame !== null) window.cancelAnimationFrame(frame);
     list.removeEventListener("scroll", schedule);
+    list.removeEventListener("load", handleMediaLoad, true);
     window.removeEventListener("focus", refresh);
     window.removeEventListener("resize", schedule);
     document.removeEventListener("visibilitychange", schedule);

@@ -19,7 +19,14 @@ import {
 import {
   acceptUserMentionWindowNavigation,
   resolveMainMentionJumpFrame,
+  type UserMentionJumpRequest,
 } from "../../src/chat/conversation/user-mention-navigation.js";
+import { SessionInstructionsControl } from "../../src/chat/composer/session-instructions-control.js";
+import { MessageRichText } from "../../src/ui/markdown/MessageRichText.js";
+import {
+  hasActiveWindowModal,
+  useHasActiveWindowModal,
+} from "../../src/ui/window-modal-state.js";
 import { ALL_MAIN_THREADS_ID } from "../../src/chat/conversation/use-main-conversation-threads.js";
 import {
   ConversationMessageColumn,
@@ -337,7 +344,7 @@ test("PreviewとSourceで送信カードだけ可視でも誤消化せず応答�
       "</div>" +
       '<div class="session-message-virtual-row" data-index="2">' +
       '<div data-message-body="true">' +
-      '<div class="message-body rich-text" id="image-root"><img id="reply-image" alt="Diagram" /></div>' +
+      '<div class="message-body rich-text" id="image-root"><img id="reply-image" src="data:image/png;base64,AA==" alt="Diagram" /></div>' +
       "</div>" +
       "</div>" +
       "</div>",
@@ -394,8 +401,12 @@ test("PreviewとSourceで送信カードだけ可視でも誤消化せず応答�
     () => sentCardBox;
   dom.window.document.getElementById("image-root")!.getBoundingClientRect =
     () => replyImageBox;
-  dom.window.document.getElementById("reply-image")!.getBoundingClientRect =
-    () => replyImageBox;
+  const replyImage = dom.window.document.getElementById(
+    "reply-image",
+  ) as HTMLImageElement;
+  Object.defineProperty(replyImage, "complete", { value: true });
+  Object.defineProperty(replyImage, "naturalWidth", { value: 120 });
+  replyImage.getBoundingClientRect = () => replyImageBox;
 
   Object.defineProperty(dom.window, "ResizeObserver", {
     value: class {
@@ -527,11 +538,101 @@ test("メンション遷移の受理順序は未保存確認を最優先し受�
     assistantMessageSeq: 3,
   };
 
+  const auxSummaries = [
+    {
+      id: "aux-2",
+      parentSessionId: "main-1",
+      createdAt: "aux-inc-2",
+    },
+  ];
+
+  // モーダル表示中は未保存プレビュー確認も Aux 選択も管理 Subagent 解除も行わず保留する。
+  const modalSteps: string[] = [];
+  const deferredByModal = acceptUserMentionWindowNavigation({
+    request: auxRequest,
+    mainCaller,
+    isBlockedByModal: true,
+    auxiliarySummaries: auxSummaries,
+    auxiliarySummariesLoading: false,
+    isConversationHidden: true,
+    /** モーダル中は中央プレビュー確認すら呼ばれないことを記録する。 */
+    requestCentralSurfaceClose: () => {
+      modalSteps.push("confirm-close");
+      return true;
+    },
+    /** 解除が呼ばれないことを記録する。 */
+    clearManagedSubagentView: () => modalSteps.push("clear-managed"),
+    /** Aux 選択が呼ばれないことを記録する。 */
+    selectAuxiliarySession: (id) => modalSteps.push(`select-aux:${id}`),
+    auxiliaryWidthRatio: 0,
+    /** 幅変更が呼ばれないことを記録する。 */
+    setAuxiliaryWidthRatio: (ratio) => modalSteps.push(`ratio:${ratio}`),
+    /** トークン採番が呼ばれないことを記録する。 */
+    allocateToken: () => {
+      modalSteps.push("token");
+      return 1;
+    },
+  });
+  assert.deepEqual(deferredByModal, { status: "defer" });
+  assert.equal(modalSteps.length, 0);
+
+  // Aux 一覧読込中は保留し、読込完了後に該当世代が存在しなければ選択を壊さず拒否する。
+  const loadingDeferred = acceptUserMentionWindowNavigation({
+    request: auxRequest,
+    mainCaller,
+    isBlockedByModal: false,
+    auxiliarySummaries: [],
+    auxiliarySummariesLoading: true,
+    isConversationHidden: false,
+    /** 呼ばれないダミー。 */
+    requestCentralSurfaceClose: () => true,
+    /** 呼ばれないダミー。 */
+    clearManagedSubagentView: () => modalSteps.push("clear-managed"),
+    /** 呼ばれないダミー。 */
+    selectAuxiliarySession: (id) => modalSteps.push(`select-aux:${id}`),
+    auxiliaryWidthRatio: 0.5,
+    /** 呼ばれないダミー。 */
+    setAuxiliaryWidthRatio: (ratio) => modalSteps.push(`ratio:${ratio}`),
+    /** 呼ばれないダミー。 */
+    allocateToken: () => 1,
+  });
+  assert.deepEqual(loadingDeferred, { status: "defer" });
+  const staleAuxRejected = acceptUserMentionWindowNavigation({
+    request: auxRequest,
+    mainCaller,
+    isBlockedByModal: false,
+    auxiliarySummaries: [
+      {
+        id: "aux-2",
+        parentSessionId: "main-1",
+        createdAt: "aux-inc-recreated",
+      },
+    ],
+    auxiliarySummariesLoading: false,
+    isConversationHidden: false,
+    /** 呼ばれないダミー。 */
+    requestCentralSurfaceClose: () => true,
+    /** 呼ばれないダミー。 */
+    clearManagedSubagentView: () => modalSteps.push("clear-managed"),
+    /** 呼ばれないダミー。 */
+    selectAuxiliarySession: (id) => modalSteps.push(`select-aux:${id}`),
+    auxiliaryWidthRatio: 0.5,
+    /** 呼ばれないダミー。 */
+    setAuxiliaryWidthRatio: (ratio) => modalSteps.push(`ratio:${ratio}`),
+    /** 呼ばれないダミー。 */
+    allocateToken: () => 1,
+  });
+  assert.deepEqual(staleAuxRejected, { status: "reject" });
+  assert.equal(modalSteps.length, 0);
+
   // 未保存確認で拒否されたら、管理 Subagent 解除・Aux 選択・幅変更を一切行わない。
   const rejectedSteps: string[] = [];
   const rejected = acceptUserMentionWindowNavigation({
     request: auxRequest,
     mainCaller,
+    isBlockedByModal: false,
+    auxiliarySummaries: auxSummaries,
+    auxiliarySummariesLoading: false,
     isConversationHidden: true,
     /** 未保存プレビューのキャンセルを返す。 */
     requestCentralSurfaceClose: () => {
@@ -551,7 +652,7 @@ test("メンション遷移の受理順序は未保存確認を最優先し受�
       return 1;
     },
   });
-  assert.equal(rejected, null);
+  assert.deepEqual(rejected, { status: "reject" });
   assert.deepEqual(rejectedSteps, ["confirm-close"]);
 
   // 受理時は、未保存確認 → 管理 Subagent 解除 → Aux 選択 → 隠れた列の表示、の順で実行する。
@@ -559,6 +660,9 @@ test("メンション遷移の受理順序は未保存確認を最優先し受�
   const accepted = acceptUserMentionWindowNavigation({
     request: auxRequest,
     mainCaller,
+    isBlockedByModal: false,
+    auxiliarySummaries: auxSummaries,
+    auxiliarySummariesLoading: false,
     isConversationHidden: true,
     /** 未保存確認の受理を返す。 */
     requestCentralSurfaceClose: () => {
@@ -576,11 +680,14 @@ test("メンション遷移の受理順序は未保存確認を最優先し受�
     allocateToken: () => 5,
   });
   assert.deepEqual(accepted, {
-    column: "auxiliary",
-    sessionId: "aux-2",
-    incarnationId: "aux-inc-2",
-    seq: 3,
-    token: 5,
+    status: "accept",
+    jump: {
+      column: "auxiliary",
+      sessionId: "aux-2",
+      incarnationId: "aux-inc-2",
+      seq: 3,
+      token: 5,
+    },
   });
   assert.deepEqual(acceptedSteps, [
     "confirm-close",
@@ -1222,6 +1329,858 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
       root2.unmount();
     });
   } finally {
+    for (const [key, desc] of saved.entries()) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+    dom.window.close();
+  }
+});
+
+// @test-value v2
+// kind = "regression"
+// claim = "実際のInstructionsモーダル等で覆われている間はMentions遷移を保留し左右の既読監視も止め、モーダル閉鎖後に現行親子・世代を再確認して正しい返信だけ遷移・可視既読にする"
+// oracle = { type = "contract", ref = "ISSUE-644" }
+// fault = "モーダル表示中にAux選択を切り替えてポータルごと未保存編集を破棄する、またはモーダル背後の本文を既読にする"
+// observable = "モーダル内の未保存入力値・Aux選択・既読IPC呼出・モーダル閉鎖後の遷移先と既読結果"
+// observation_boundary = "component-behavior"
+// scope = "Sessionモーダル保護（LaunchDialogShell / dialog[open]）とMentions保留再評価・左右既読停止"
+// lifecycle = "permanent"
+// impact = "Instructions等の未保存編集が消失し、モーダルに隠れて見ていない返信が既読になる"
+// distinction = "純粋関数テストだけではdocument.bodyポータル描画のLaunchDialogShellとkey変更・MutationObserver連動を検証できない"
+// @end-test-value
+/** 実 Instructions モーダル（LaunchDialogShell）と確認 dialog で遷移保留・未保存保護・左右既読停止・閉鎖後再評価を検証する。 */
+test("Instructionsモーダル編集中は選択・入力・未読を保ち閉鎖後に現行親子照合で正しい返信だけ遷移・既読にする", async () => {
+  const dom = new JSDOM("<!doctype html><div id='root'></div>", {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
+  const keys = [
+    "window",
+    "document",
+    "Node",
+    "HTMLElement",
+    "HTMLDivElement",
+    "HTMLTextAreaElement",
+    "HTMLButtonElement",
+    "ResizeObserver",
+    "MutationObserver",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+  ] as const;
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of keys) {
+    saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  /** テスト用の空 ResizeObserver。 */
+  class StubResizeObserver {
+    /** 監視開始を無視する。 */
+    observe() {}
+    /** 監視解除を無視する。 */
+    unobserve() {}
+    /** 全監視解除を無視する。 */
+    disconnect() {}
+  }
+  const frames = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  /** テスト用 rAF をキューへ積む。 */
+  const requestFrame: typeof requestAnimationFrame = (callback) => {
+    frames.set(++frameId, callback);
+    return frameId;
+  };
+  /** テスト用 cAF。 */
+  const cancelFrame: typeof cancelAnimationFrame = (id) => {
+    frames.delete(id);
+  };
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    Node: dom.window.Node,
+    HTMLElement: dom.window.HTMLElement,
+    HTMLDivElement: dom.window.HTMLDivElement,
+    HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
+    HTMLButtonElement: dom.window.HTMLButtonElement,
+    ResizeObserver: StubResizeObserver,
+    MutationObserver: dom.window.MutationObserver,
+    requestAnimationFrame: requestFrame,
+    cancelAnimationFrame: cancelFrame,
+  });
+  Object.defineProperty(dom.window, "ResizeObserver", {
+    value: StubResizeObserver,
+  });
+  Object.defineProperty(dom.window, "innerHeight", { value: 400 });
+  Object.defineProperty(dom.window, "innerWidth", { value: 1000 });
+  Object.defineProperty(dom.window.document, "hasFocus", {
+    /** 前面フォーカス中を返す。 */
+    value: () => true,
+  });
+  Object.defineProperty(dom.window.document, "visibilityState", {
+    /** 可視状態を返す。 */
+    get: () => "visible" as DocumentVisibilityState,
+  });
+  dom.window.requestAnimationFrame = requestFrame;
+  dom.window.cancelAnimationFrame = cancelFrame;
+
+  /** 指定矩形を作る。 */
+  const rect = (top: number, bottom: number) => ({
+    top,
+    bottom,
+    left: 0,
+    right: 400,
+    width: 400,
+    height: bottom - top,
+    x: 0,
+    y: top,
+    /** テスト未使用。 */
+    toJSON: () => ({}),
+  });
+  /** キューに積まれた rAF とマイクロタスクを進める。 */
+  const flushFrames = async () => {
+    for (let round = 0; round < 4; round++) {
+      await act(async () => {
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+        const pending = [...frames.values()];
+        frames.clear();
+        for (const callback of pending) callback(0);
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+    }
+  };
+
+  const { createRoot } = await import("react-dom/client");
+  const container = dom.window.document.getElementById("root")!;
+  const root: Root = createRoot(container);
+
+  const mainCaller = {
+    sessionId: "main-1",
+    incarnationId: "inc-main-1",
+  };
+  const auxSummaries = [
+    {
+      id: "aux-a",
+      parentSessionId: "main-1",
+      createdAt: "aux-inc-a",
+    },
+    {
+      id: "aux-b",
+      parentSessionId: "main-1",
+      createdAt: "aux-inc-b",
+    },
+  ];
+  const unreadBySession = new Map<string, UnreadSessionUserMention[]>([
+    [
+      "main-1",
+      [
+        {
+          sessionId: "main-1",
+          incarnationId: "inc-main-1",
+          turnId: 51,
+          assistantMessageSeq: 1,
+        },
+      ],
+    ],
+    [
+      "aux-a",
+      [
+        {
+          sessionId: "aux-a",
+          incarnationId: "aux-inc-a",
+          turnId: 52,
+          assistantMessageSeq: 1,
+        },
+      ],
+    ],
+    [
+      "aux-b",
+      [
+        {
+          sessionId: "aux-b",
+          incarnationId: "aux-inc-b",
+          turnId: 53,
+          assistantMessageSeq: 3,
+        },
+      ],
+    ],
+  ]);
+  const acked: string[] = [];
+  const readApi: SessionUserMentionReadApi = {
+    /** 対象会話の未読メンション一覧を返す。 */
+    getSessionUnreadUserMentions: async (sessionId) => [
+      ...(unreadBySession.get(sessionId) ?? []),
+    ],
+    /** 既読になった会話と Turn を記録する。 */
+    markSessionUserMentionRead: async (sessionId, incarnationId, turnId) => {
+      acked.push(`${sessionId}:${incarnationId}:${turnId}`);
+      unreadBySession.set(
+        sessionId,
+        (unreadBySession.get(sessionId) ?? []).filter(
+          (entry) =>
+            !(entry.incarnationId === incarnationId && entry.turnId === turnId),
+        ),
+      );
+      return true;
+    },
+    /** テストでは明示的な外部通知を使わない。 */
+    subscribeUserMentionsChanged: () => () => {},
+  };
+
+  let triggerIncomingNavigation:
+    | ((request: {
+        target: {
+          kind: "auxiliary";
+          sessionId: string;
+          incarnationId: string;
+          mainSessionId: string;
+          mainIncarnationId: string;
+        };
+        turnId: number;
+        assistantMessageSeq: number;
+      }) => void)
+    | null = null;
+  let observedSelectedAux = "aux-a";
+  let observedJump: UserMentionJumpRequest | null = null;
+
+  /** SessionWindowApp と同じ key 構造の Instructions モーダルと左右既読監視を再現する。 */
+  function ModalProtectionHarness() {
+    const [selectedAuxId, setSelectedAuxId] = React.useState("aux-a");
+    const [pendingNav, setPendingNav] = React.useState<{
+      target: {
+        kind: "auxiliary";
+        sessionId: string;
+        incarnationId: string;
+        mainSessionId: string;
+        mainIncarnationId: string;
+      };
+      turnId: number;
+      assistantMessageSeq: number;
+    } | null>(null);
+    const [jump, setJump] = React.useState<UserMentionJumpRequest | null>(null);
+    const jumpSeqRef = React.useRef(0);
+    const hasActiveModal = useHasActiveWindowModal();
+    const mainListRef = React.useRef<HTMLDivElement | null>(null);
+    const auxListRef = React.useRef<HTMLDivElement | null>(null);
+    observedSelectedAux = selectedAuxId;
+    observedJump = jump;
+    triggerIncomingNavigation = setPendingNav;
+
+    const currentAux =
+      auxSummaries.find((summary) => summary.id === selectedAuxId) ??
+      auxSummaries[0]!;
+    const instructionTarget = React.useMemo(
+      () => ({
+        kind: "auxiliary" as const,
+        sessionId: currentAux.id,
+        incarnationId: currentAux.createdAt,
+        mainSessionId: mainCaller.sessionId,
+        mainIncarnationId: mainCaller.incarnationId,
+      }),
+      [currentAux.createdAt, currentAux.id],
+    );
+
+    React.useEffect(() => {
+      if (!pendingNav) return;
+      const resolution = acceptUserMentionWindowNavigation({
+        request: pendingNav,
+        mainCaller,
+        isBlockedByModal:
+          hasActiveModal || hasActiveWindowModal(dom.window.document),
+        auxiliarySummaries: auxSummaries,
+        auxiliarySummariesLoading: false,
+        isConversationHidden: false,
+        /** 中央プレビューは閉じている想定。 */
+        requestCentralSurfaceClose: () => true,
+        /** 管理 Subagent 解除のダミー。 */
+        clearManagedSubagentView: () => {},
+        selectAuxiliarySession: setSelectedAuxId,
+        auxiliaryWidthRatio: 0.5,
+        /** 幅比率維持のダミー。 */
+        setAuxiliaryWidthRatio: () => {},
+        /** 一意なジャンプ番号を採番する。 */
+        allocateToken: () => ++jumpSeqRef.current,
+      });
+      if (resolution.status === "defer") return;
+      setPendingNav(null);
+      if (resolution.status === "accept") {
+        setJump(resolution.jump);
+      }
+    }, [hasActiveModal, pendingNav]);
+
+    React.useEffect(() => {
+      const mainList = mainListRef.current;
+      if (!mainList) return;
+      mainList.getBoundingClientRect = () => rect(0, 200);
+      for (const el of mainList.querySelectorAll<HTMLElement>("*")) {
+        el.getBoundingClientRect = () => rect(10, 50);
+      }
+      return observeSessionUserMentionRead({
+        api: readApi,
+        sessionId: "main-1",
+        incarnationId: "inc-main-1",
+        list: mainList,
+        assistantMessageIndexes: new Map([[1, 0]]),
+      });
+    }, []);
+
+    React.useEffect(() => {
+      const auxList = auxListRef.current;
+      if (!auxList) return;
+      auxList.getBoundingClientRect = () => rect(0, 200);
+      for (const el of auxList.querySelectorAll<HTMLElement>("*")) {
+        el.getBoundingClientRect = () => rect(10, 50);
+      }
+      return observeSessionUserMentionRead({
+        api: readApi,
+        sessionId: currentAux.id,
+        incarnationId: currentAux.createdAt,
+        list: auxList,
+        assistantMessageIndexes: new Map(
+          currentAux.id === "aux-b" ? [[3, 0]] : [[1, 0]],
+        ),
+      });
+    }, [currentAux.createdAt, currentAux.id]);
+
+    const instructionsApi = React.useMemo(
+      () => ({
+        /** 既存の Instructions 本文を返す。 */
+        getSessionInstructions: async () => "saved instruction",
+        /** 保存 API のダミー。 */
+        setSessionInstructions: async () => ({ byteLength: 0 }),
+      }),
+      [],
+    );
+
+    return React.createElement(
+      "div",
+      null,
+      React.createElement(
+        "div",
+        { ref: mainListRef, id: "main-column" },
+        React.createElement(
+          "div",
+          { className: "session-message-virtual-row", "data-index": "0" },
+          React.createElement(
+            "div",
+            { "data-message-body": "true" },
+            React.createElement(
+              "div",
+              { className: "message-body rich-text" },
+              React.createElement("p", null, "Main visible mention"),
+            ),
+          ),
+        ),
+      ),
+      React.createElement(
+        "div",
+        { ref: auxListRef, id: "aux-column" },
+        React.createElement(
+          "div",
+          { className: "session-message-virtual-row", "data-index": "0" },
+          React.createElement(
+            "div",
+            { "data-message-body": "true" },
+            React.createElement(
+              "div",
+              { className: "message-body rich-text" },
+              React.createElement(
+                "p",
+                null,
+                currentAux.id === "aux-b"
+                  ? "Aux B target reply"
+                  : "Aux A visible mention",
+              ),
+            ),
+          ),
+        ),
+      ),
+      React.createElement(SessionInstructionsControl, {
+        key: JSON.stringify(instructionTarget),
+        api: instructionsApi,
+        target: instructionTarget,
+        title: currentAux.id === "aux-b" ? "Aux B" : "Aux A",
+      }),
+    );
+  }
+
+  try {
+    // 最初にモーダルを開いた状態で描画するため、まずマウント直後に開く（既読フレームはまだ回さない）。
+    await act(async () => {
+      root.render(React.createElement(ModalProtectionHarness));
+    });
+    const openButton = dom.window.document.querySelector<HTMLButtonElement>(
+      "button.composer-instructions-trigger",
+    );
+    assert.ok(openButton);
+    await act(async () => {
+      openButton.click();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // LaunchDialogShell が document.body にポータル描画され、テキスト入力できる。
+    const textarea = dom.window.document.querySelector<HTMLTextAreaElement>(
+      ".session-instructions-modal textarea",
+    );
+    assert.ok(textarea);
+    const setTextareaValue = Object.getOwnPropertyDescriptor(
+      dom.window.HTMLTextAreaElement.prototype,
+      "value",
+    )?.set;
+    assert.ok(setTextareaValue);
+    await act(async () => {
+      setTextareaValue.call(textarea, "unsaved aux-a draft");
+      textarea.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    assert.equal(textarea.value, "unsaved aux-a draft");
+
+    // 1. モーダルに覆われている間は左右のメンション既読監視が停止し、どちらも既読にならない。
+    await flushFrames();
+    assert.deepEqual(acked, []);
+
+    // 2. 編集中に Home から同じ親の Aux B への Mentions 遷移が来ても保留され、選択・未保存入力・未読を保つ。
+    await act(async () => {
+      triggerIncomingNavigation?.({
+        target: {
+          kind: "auxiliary",
+          sessionId: "aux-b",
+          incarnationId: "aux-inc-b",
+          mainSessionId: "main-1",
+          mainIncarnationId: "inc-main-1",
+        },
+        turnId: 53,
+        assistantMessageSeq: 3,
+      });
+    });
+    await flushFrames();
+    assert.equal(observedSelectedAux, "aux-a");
+    assert.equal(observedJump, null);
+    assert.equal(
+      dom.window.document.querySelector<HTMLTextAreaElement>(
+        ".session-instructions-modal textarea",
+      )?.value,
+      "unsaved aux-a draft",
+    );
+    assert.deepEqual(acked, []);
+
+    // 3. モーダルを Cancel で閉じると保留が再評価され、Aux B の正しい返信へ遷移して可視既読になる（Aux A は未読維持）。
+    const cancelButton = Array.from(
+      dom.window.document.querySelectorAll<HTMLButtonElement>(
+        ".session-instructions-modal button",
+      ),
+    ).find((button) => button.textContent?.trim() === "Cancel");
+    assert.ok(cancelButton);
+    await act(async () => {
+      cancelButton.click();
+    });
+    await flushFrames();
+    assert.equal(
+      dom.window.document.querySelector(".session-instructions-modal"),
+      null,
+    );
+    assert.equal(observedSelectedAux, "aux-b");
+    assert.deepEqual(observedJump, {
+      column: "auxiliary",
+      sessionId: "aux-b",
+      incarnationId: "aux-inc-b",
+      seq: 3,
+      token: 1,
+    });
+    assert.deepEqual(acked, ["main-1:inc-main-1:51", "aux-b:aux-inc-b:53"]);
+    assert.equal(unreadBySession.get("aux-a")?.length, 1);
+
+    // 4. ネイティブ dialog[open] モーダル表示中も既読監視が止まり、閉じると再評価される。
+    const conflictDialog = dom.window.document.createElement("dialog");
+    conflictDialog.setAttribute("open", "");
+    dom.window.document.body.appendChild(conflictDialog);
+    unreadBySession.set("main-1", [
+      {
+        sessionId: "main-1",
+        incarnationId: "inc-main-1",
+        turnId: 54,
+        assistantMessageSeq: 1,
+      },
+    ]);
+    dom.window.dispatchEvent(new dom.window.Event("focus"));
+    await flushFrames();
+    assert.deepEqual(acked, ["main-1:inc-main-1:51", "aux-b:aux-inc-b:53"]);
+    conflictDialog.removeAttribute("open");
+    await flushFrames();
+    assert.deepEqual(acked, [
+      "main-1:inc-main-1:51",
+      "aux-b:aux-inc-b:53",
+      "main-1:inc-main-1:54",
+    ]);
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    for (const [key, desc] of saved.entries()) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+    dom.window.close();
+  }
+});
+
+// @test-value v2
+// kind = "regression"
+// claim = "Previewの画像未読込・取得エラーの代替表示では既読にせず、正常読込後の表示や失敗画像のそばの確定本文・Source記述で既読にする"
+// oracle = { type = "contract", ref = "ISSUE-644" }
+// fault = "message-image-loadingやmessage-image-error、未完・失敗中imgを本文とみなして既読にする、または画像読込完了時に再確認しない"
+// observable = "実MessageRichText描画に対するmarkSessionUserMentionReadの呼出タイミングと対象turnId"
+// observation_boundary = "component-behavior"
+// scope = "Preview画像状態（loading/error/ready）とSource表示でのメンション既読判定"
+// lifecycle = "permanent"
+// impact = "表示できていないエラー画像だけの返信が既読扱いになったり、遅延読込後に表示された画像返信が未読のまま残る"
+// distinction = "静的HTMLモックではMarkdownImageのdisabled/aria-busy/error状態遷移とloadイベント連動を検証できない"
+// @end-test-value
+/** 実 MessageRichText / MarkdownImage を使い、画像未読込・失敗・正常読込後・共存本文・Source 表示の既読判定を検証する。 */
+test("Previewの画像未読込・取得失敗では既読にせず正常読込後の表示や共存本文・Source記述で既読にする", async () => {
+  const dom = new JSDOM("<!doctype html><div id='root'></div>", {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
+  const keys = [
+    "window",
+    "document",
+    "Node",
+    "HTMLElement",
+    "HTMLDivElement",
+    "HTMLImageElement",
+    "HTMLButtonElement",
+    "ResizeObserver",
+    "IntersectionObserver",
+    "MutationObserver",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+  ] as const;
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of keys) {
+    saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  /** テスト用の空 ResizeObserver。 */
+  class StubResizeObserver {
+    /** 監視開始を無視する。 */
+    observe() {}
+    /** 監視解除を無視する。 */
+    unobserve() {}
+    /** 全監視解除を無視する。 */
+    disconnect() {}
+  }
+  /** ローカル画像を即座に可視扱いで解決させる IntersectionObserver。 */
+  class ImmediateIntersectionObserver {
+    private readonly callback: IntersectionObserverCallback;
+    /** コールバックを保持する。 */
+    constructor(callback: IntersectionObserverCallback) {
+      this.callback = callback;
+    }
+    /** 監視開始直後に交差済みとして通知する。 */
+    observe(target: Element) {
+      this.callback(
+        [{ isIntersecting: true, target } as IntersectionObserverEntry],
+        this as unknown as IntersectionObserver,
+      );
+    }
+    /** 監視解除を無視する。 */
+    unobserve() {}
+    /** 全監視解除を無視する。 */
+    disconnect() {}
+  }
+  const frames = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  /** テスト用 rAF をキューへ積む。 */
+  const requestFrame: typeof requestAnimationFrame = (callback) => {
+    frames.set(++frameId, callback);
+    return frameId;
+  };
+  /** テスト用 cAF。 */
+  const cancelFrame: typeof cancelAnimationFrame = (id) => {
+    frames.delete(id);
+  };
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    Node: dom.window.Node,
+    HTMLElement: dom.window.HTMLElement,
+    HTMLDivElement: dom.window.HTMLDivElement,
+    HTMLImageElement: dom.window.HTMLImageElement,
+    HTMLButtonElement: dom.window.HTMLButtonElement,
+    ResizeObserver: StubResizeObserver,
+    IntersectionObserver: ImmediateIntersectionObserver,
+    MutationObserver: dom.window.MutationObserver,
+    requestAnimationFrame: requestFrame,
+    cancelAnimationFrame: cancelFrame,
+  });
+  Object.defineProperty(dom.window, "ResizeObserver", {
+    value: StubResizeObserver,
+  });
+  Object.defineProperty(dom.window, "IntersectionObserver", {
+    value: ImmediateIntersectionObserver,
+  });
+  Object.defineProperty(dom.window, "innerHeight", { value: 400 });
+  Object.defineProperty(dom.window, "innerWidth", { value: 600 });
+  Object.defineProperty(dom.window.document, "hasFocus", {
+    /** 前面フォーカス中を返す。 */
+    value: () => true,
+  });
+  Object.defineProperty(dom.window.document, "visibilityState", {
+    /** 可視状態を返す。 */
+    get: () => "visible" as DocumentVisibilityState,
+  });
+  dom.window.requestAnimationFrame = requestFrame;
+  dom.window.cancelAnimationFrame = cancelFrame;
+
+  /** 可視矩形を作る。 */
+  const rect = (top: number, bottom: number) => ({
+    top,
+    bottom,
+    left: 0,
+    right: 320,
+    width: 320,
+    height: bottom - top,
+    x: 0,
+    y: top,
+    /** テスト未使用。 */
+    toJSON: () => ({}),
+  });
+  /** 予約済み rAF とマイクロタスクを進める。 */
+  const flushFrames = async () => {
+    for (let round = 0; round < 4; round++) {
+      await act(async () => {
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+        const pending = [...frames.values()];
+        frames.clear();
+        for (const callback of pending) callback(0);
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+    }
+  };
+
+  /** 画像ごとの解決結果を制御するモック resolver。 */
+  const resolveImageSource = async (source: string) => {
+    if (source === "missing.png") return null;
+    if (source === "broken.png") return "data:image/png;base64,BROKEN";
+    if (source === "ready.png") return "data:image/png;base64,READY";
+    return null;
+  };
+
+  const { createRoot } = await import("react-dom/client");
+  const container = dom.window.document.getElementById("root")!;
+  const root: Root = createRoot(container);
+
+  /** 各画像状態の 5 行を描画する。 */
+  const renderRows = () =>
+    React.createElement(
+      "div",
+      { id: "image-list" },
+      React.createElement(
+        "div",
+        { className: "session-message-virtual-row", "data-index": "0" },
+        React.createElement(
+          "div",
+          { "data-message-body": "true" },
+          React.createElement(MessageRichText, {
+            forceFullRender: true,
+            text: "![missing](missing.png)",
+            resolveImageSource,
+          }),
+        ),
+      ),
+      React.createElement(
+        "div",
+        { className: "session-message-virtual-row", "data-index": "1" },
+        React.createElement(
+          "div",
+          { "data-message-body": "true" },
+          React.createElement(MessageRichText, {
+            forceFullRender: true,
+            text: "![broken](broken.png)",
+            resolveImageSource,
+          }),
+        ),
+      ),
+      React.createElement(
+        "div",
+        { className: "session-message-virtual-row", "data-index": "2" },
+        React.createElement(
+          "div",
+          { "data-message-body": "true" },
+          React.createElement(MessageRichText, {
+            forceFullRender: true,
+            text: "![ready](ready.png)",
+            resolveImageSource,
+          }),
+        ),
+      ),
+      React.createElement(
+        "div",
+        { className: "session-message-virtual-row", "data-index": "3" },
+        React.createElement(
+          "div",
+          { "data-message-body": "true" },
+          React.createElement(MessageRichText, {
+            forceFullRender: true,
+            text: "![missing](missing.png)\n\n失敗画像のそばの確定本文",
+            resolveImageSource,
+          }),
+        ),
+      ),
+      React.createElement(
+        "div",
+        { className: "session-message-virtual-row", "data-index": "4" },
+        React.createElement(
+          "div",
+          { "data-message-body": "true" },
+          React.createElement(MessageRichText, {
+            forceFullRender: true,
+            displayMode: "source",
+            text: "![missing](missing.png)",
+            resolveImageSource,
+          }),
+        ),
+      ),
+    );
+
+  let mentions: UnreadSessionUserMention[] = [
+    {
+      sessionId: "main-1",
+      incarnationId: "inc-1",
+      turnId: 41,
+      assistantMessageSeq: 1,
+    },
+    {
+      sessionId: "main-1",
+      incarnationId: "inc-1",
+      turnId: 42,
+      assistantMessageSeq: 3,
+    },
+    {
+      sessionId: "main-1",
+      incarnationId: "inc-1",
+      turnId: 43,
+      assistantMessageSeq: 5,
+    },
+    {
+      sessionId: "main-1",
+      incarnationId: "inc-1",
+      turnId: 44,
+      assistantMessageSeq: 7,
+    },
+    {
+      sessionId: "main-1",
+      incarnationId: "inc-1",
+      turnId: 45,
+      assistantMessageSeq: 9,
+    },
+  ];
+  const ackedTurns: number[] = [];
+  /** 解除関数の初期値。 */
+  let dispose = () => {};
+
+  try {
+    await act(async () => {
+      root.render(renderRows());
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+    });
+
+    const list = dom.window.document.getElementById("image-list")!;
+    list.getBoundingClientRect = () => rect(0, 300);
+    /** リスト配下の描画要素へ可視座標を与える。 */
+    const assignVisibleRects = () => {
+      for (const el of list.querySelectorAll<HTMLElement>("*")) {
+        el.getBoundingClientRect = () => rect(10, 80);
+      }
+    };
+    assignVisibleRects();
+
+    // 行 0 は解決失敗で .message-image-error のみ。行 1・2 は読込未完（aria-busy="true" / disabled）。
+    assert.ok(list.querySelector('[data-index="0"] .message-image-error'));
+    const brokenShell = list.querySelector<HTMLElement>(
+      '[data-index="1"] .message-image-shell',
+    );
+    const brokenImg = list.querySelector<HTMLImageElement>(
+      '[data-index="1"] img.message-image',
+    );
+    const readyImg = list.querySelector<HTMLImageElement>(
+      '[data-index="2"] img.message-image',
+    );
+    assert.ok(brokenShell);
+    assert.ok(brokenImg);
+    assert.ok(readyImg);
+    assert.equal(brokenShell.getAttribute("aria-busy"), "true");
+    assert.equal(
+      brokenImg.closest<HTMLButtonElement>(".message-image-trigger")?.disabled,
+      true,
+    );
+    assert.equal(
+      readyImg.closest<HTMLButtonElement>(".message-image-trigger")?.disabled,
+      true,
+    );
+
+    dispose = observeSessionUserMentionRead({
+      api: {
+        /** 未読一覧を返す。 */
+        getSessionUnreadUserMentions: async () => [...mentions],
+        /** 既読になった Turn を記録する。 */
+        markSessionUserMentionRead: async (_s, _i, turnId) => {
+          ackedTurns.push(turnId);
+          mentions = mentions.filter((entry) => entry.turnId !== turnId);
+          return true;
+        },
+        /** 変更購読のダミー。 */
+        subscribeUserMentionsChanged: () => () => {},
+      },
+      sessionId: "main-1",
+      incarnationId: "inc-1",
+      list,
+      assistantMessageIndexes: new Map([
+        [1, 0],
+        [3, 1],
+        [5, 2],
+        [7, 3],
+        [9, 4],
+      ]),
+    });
+
+    // 初回: 失敗画像のみの行 0 (turn 41) と読込未完の行 1・2 (turn 42, 43) は消えず、
+    // 失敗画像のそばに確定本文がある行 3 (turn 44) と Source 記述の行 4 (turn 45) だけ既読になる。
+    await flushFrames();
+    assert.deepEqual(ackedTurns, [44, 45]);
+
+    // 行 1 の画像が error になっても（.message-image-error + disabled）既読にならない。
+    await act(async () => {
+      brokenImg.dispatchEvent(new dom.window.Event("error"));
+    });
+    assignVisibleRects();
+    await flushFrames();
+    assert.ok(list.querySelector('[data-index="1"] .message-image-error'));
+    assert.deepEqual(ackedTurns, [44, 45]);
+
+    // 行 2 の画像が正常読込完了（load イベント → ready）すると、イベント経由で再確認され turn 43 が既読になる。
+    Object.defineProperty(readyImg, "complete", {
+      configurable: true,
+      value: true,
+    });
+    Object.defineProperty(readyImg, "naturalWidth", {
+      configurable: true,
+      value: 320,
+    });
+    await act(async () => {
+      readyImg.dispatchEvent(new dom.window.Event("load"));
+    });
+    assignVisibleRects();
+    await flushFrames();
+    assert.deepEqual(ackedTurns, [44, 45, 43]);
+    assert.deepEqual(
+      mentions.map((entry) => entry.turnId),
+      [41, 42],
+    );
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    dispose();
     for (const [key, desc] of saved.entries()) {
       if (desc) Object.defineProperty(globalThis, key, desc);
       else delete (globalThis as Record<string, unknown>)[key];

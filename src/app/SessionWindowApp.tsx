@@ -48,6 +48,10 @@ import {
   acceptUserMentionWindowNavigation,
   type UserMentionJumpRequest,
 } from "../chat/conversation/user-mention-navigation.js";
+import {
+  hasActiveWindowModal,
+  useHasActiveWindowModal,
+} from "../ui/window-modal-state.js";
 import { createMessageBookmarkHandler } from "../chat/conversation/session-message-bookmark-operation.js";
 import {
   getProviderCatalog,
@@ -537,6 +541,7 @@ export default function AgentSessionWindowApp() {
   const [userMentionJump, setUserMentionJump] =
     useState<UserMentionJumpRequest | null>(null);
   const userMentionJumpSeqRef = useRef(0);
+  const hasActiveWindowModalOpen = useHasActiveWindowModal();
   const isConversationHiddenRef = useRef(false);
   const auxiliaryWidthRatioRef = useRef(auxiliaryWorkspace.widthRatio);
   auxiliaryWidthRatioRef.current = auxiliaryWorkspace.widthRatio;
@@ -766,10 +771,13 @@ export default function AgentSessionWindowApp() {
     if (expectedMainId !== mainCaller.sessionId) {
       return;
     }
-    setPendingUserMentionNavigation(null);
-    const accepted = acceptUserMentionWindowNavigation({
+    const resolution = acceptUserMentionWindowNavigation({
       request,
       mainCaller,
+      isBlockedByModal:
+        hasActiveWindowModalOpen || hasActiveWindowModal(document),
+      auxiliarySummaries: auxiliaryWorkspace.summaries,
+      auxiliarySummariesLoading: auxiliaryWorkspace.loading,
       isConversationHidden: isConversationHiddenRef.current,
       /** 中央プレビューの未保存確認を実行する。 */
       requestCentralSurfaceClose: () => requestCentralSurfaceCloseRef.current(),
@@ -784,12 +792,19 @@ export default function AgentSessionWindowApp() {
       /** このウィンドウで一意のジャンプ番号を採番する。 */
       allocateToken: () => ++userMentionJumpSeqRef.current,
     });
-    if (accepted) {
-      setUserMentionJump(accepted);
+    if (resolution.status === "defer") {
+      return;
+    }
+    setPendingUserMentionNavigation(null);
+    if (resolution.status === "accept") {
+      setUserMentionJump(resolution.jump);
     }
   }, [
+    auxiliaryWorkspace.loading,
     auxiliaryWorkspace.selectSession,
     auxiliaryWorkspace.setWidthRatio,
+    auxiliaryWorkspace.summaries,
+    hasActiveWindowModalOpen,
     mainCaller,
     pendingUserMentionNavigation,
   ]);

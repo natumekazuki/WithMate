@@ -1,3 +1,4 @@
+import type { AuxiliarySessionSummary } from "../../../src-shared/auxiliary/auxiliary-session-state.js";
 import {
   conversationPeerKey,
   type ConversationThreads,
@@ -15,10 +16,22 @@ export type UserMentionJumpRequest = {
   token: number;
 };
 
-/** 親 Main の世代と未保存プレビュー確認を通過した遷移だけを受理し、管理 Subagent 解除と列切替を順序どおりに実行する。 */
+/** メンション遷移要求の評価結果。モーダル表示中や一覧読込中は保留し、破棄と受理を分ける。 */
+export type UserMentionNavigationResolution =
+  | { status: "defer" }
+  | { status: "reject" }
+  | { status: "accept"; jump: UserMentionJumpRequest };
+
+/** モーダル保護・現行親子世代・未保存プレビュー確認の順でメンション遷移を評価し、受理時だけ切替を実行する。 */
 export function acceptUserMentionWindowNavigation(input: {
   request: OpenUserMentionRequest;
   mainCaller: Pick<SessionTarget, "sessionId" | "incarnationId">;
+  isBlockedByModal?: boolean;
+  auxiliarySummaries?: readonly Pick<
+    AuxiliarySessionSummary,
+    "id" | "parentSessionId" | "createdAt"
+  >[];
+  auxiliarySummariesLoading?: boolean;
   isConversationHidden: boolean;
   requestCentralSurfaceClose: () => boolean;
   clearManagedSubagentView: () => void;
@@ -26,7 +39,7 @@ export function acceptUserMentionWindowNavigation(input: {
   auxiliaryWidthRatio: number;
   setAuxiliaryWidthRatio: (ratio: number) => void;
   allocateToken: () => number;
-}): UserMentionJumpRequest | null {
+}): UserMentionNavigationResolution {
   const { request, mainCaller } = input;
   const expectedMainId =
     request.target.kind === "main"
@@ -40,10 +53,26 @@ export function acceptUserMentionWindowNavigation(input: {
     expectedMainId !== mainCaller.sessionId ||
     expectedMainIncarnation !== mainCaller.incarnationId
   ) {
-    return null;
+    return { status: "reject" };
+  }
+  if (input.isBlockedByModal) {
+    return { status: "defer" };
+  }
+  if (request.target.kind === "auxiliary" && input.auxiliarySummaries) {
+    const matchedAuxiliary = input.auxiliarySummaries.some(
+      (summary) =>
+        summary.id === request.target.sessionId &&
+        summary.parentSessionId === mainCaller.sessionId &&
+        summary.createdAt === request.target.incarnationId,
+    );
+    if (!matchedAuxiliary) {
+      return input.auxiliarySummariesLoading
+        ? { status: "defer" }
+        : { status: "reject" };
+    }
   }
   if (input.isConversationHidden && !input.requestCentralSurfaceClose()) {
-    return null;
+    return { status: "reject" };
   }
   const token = input.allocateToken();
   // 残っている表示や読み込み途中の管理 Subagent 遷移を先に解除してから通常会話へ戻す。
@@ -59,11 +88,14 @@ export function acceptUserMentionWindowNavigation(input: {
     }
   }
   return {
-    column: request.target.kind === "auxiliary" ? "auxiliary" : "main",
-    sessionId: request.target.sessionId,
-    incarnationId: request.target.incarnationId,
-    seq: request.assistantMessageSeq,
-    token,
+    status: "accept",
+    jump: {
+      column: request.target.kind === "auxiliary" ? "auxiliary" : "main",
+      sessionId: request.target.sessionId,
+      incarnationId: request.target.incarnationId,
+      seq: request.assistantMessageSeq,
+      token,
+    },
   };
 }
 
