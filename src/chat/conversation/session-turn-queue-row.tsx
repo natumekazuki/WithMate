@@ -5,6 +5,7 @@ import {
   localPrNotificationName,
   type SessionTurnQueueReceipt,
 } from "../../../src-shared/session/session-turn-queue.js";
+import { formatSystemNoticeDisplayText } from "../../../src-shared/session/conversation-page.js";
 import { MessageRichText } from "../../ui/markdown/MessageRichText.js";
 import type {
   MarkdownImageContext,
@@ -316,9 +317,7 @@ export function SessionTurnQueueRow(
         className={`message-row ${role}`}
         data-message-source="turn-queue"
       >
-        {isSessionOrigin || origin?.kind === "command" ? (
-          <TurnInputOriginAvatar read={read} origin={origin} />
-        ) : null}
+        <TurnInputOriginAvatar read={read} origin={origin} />
         <div
           className={`message-card ${role}${theme ? " has-sender-theme" : ""}`}
           style={
@@ -376,7 +375,7 @@ export function SessionTurnQueueRow(
               </>
             ) : (
               <MessageRichText
-                text={read.text}
+                text={formatSystemNoticeDisplayText(read.text, origin)}
                 resolveImageSource={props.resolveImageSource}
                 markdownImageContext={props.markdownImageContext}
                 markdownLinkFileContext={props.markdownImageContext}
