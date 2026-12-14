@@ -36,6 +36,9 @@ import {
   sessionCommandSuccessSchemas,
   type SessionCommandResult,
 } from "../../src-shared/session/session-command.js";
+import { composeProviderInput } from "../../src-electron/providers/provider-prompt.js";
+import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
+import { ensureV6Schema } from "../../src-electron/storage/database-schema-v6.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import {
   buildNewSession,
@@ -90,8 +93,58 @@ function replaceAuxiliaryIncarnation(
   }
 }
 
+/** 疑似時計と手動タイマーで定期確認の発火時刻を制御する。 */
+function createVirtualClock(
+  initialMs = Date.parse("2030-01-01T00:00:00.000Z"),
+) {
+  let nowMs = initialMs;
+  let nextId = 1;
+  const timers = new Map<number, { dueAt: number; callback: () => void }>();
+  return {
+    /** 現在の疑似時刻を返す。 */
+    now: () => new Date(nowMs),
+    /** 指定ミリ秒後の単発タイマーを登録し、解除関数を返す。 */
+    setTimer: (callback: () => void, delayMs: number) => {
+      const id = nextId++;
+      timers.set(id, { dueAt: nowMs + Math.max(delayMs, 0), callback });
+      return () => {
+        timers.delete(id);
+      };
+    },
+    /** 登録中のタイマー件数を返す。 */
+    pendingCount: () => timers.size,
+    /** 指定ミリ秒だけ時刻を進め、期限に達したタイマーを順に発火させる。 */
+    advance: async (ms: number) => {
+      const targetMs = nowMs + ms;
+      while (true) {
+        let earliest:
+          { id: number; dueAt: number; callback: () => void } | undefined;
+        for (const [id, entry] of timers) {
+          if (
+            entry.dueAt <= targetMs &&
+            (!earliest || entry.dueAt < earliest.dueAt)
+          ) {
+            earliest = { id, ...entry };
+          }
+        }
+        if (!earliest) break;
+        timers.delete(earliest.id);
+        nowMs = earliest.dueAt;
+        earliest.callback();
+        await delay(25);
+      }
+      nowMs = targetMs;
+    },
+  };
+}
+
 /** MCP と配布 CLI が同じ実 Worker と Main 実行サービスを使う隔離環境。 */
-async function setup(t: TestContext) {
+async function setup(
+  t: TestContext,
+  options?: {
+    commandClock?: ReturnType<typeof createVirtualClock>;
+  },
+) {
   const directory = await mkdtemp(join(tmpdir(), "withmate-command-"));
   /** 同じ SQLite を新しい storage generation で開き直す。 */
   const open = () =>
@@ -249,6 +302,12 @@ async function setup(t: TestContext) {
       },
       /** 結果不明を解消できなかった場合には、テスト側にエラーを残す。 */
       report: (error) => runtimeErrors.push(error),
+      ...(options?.commandClock
+        ? {
+            now: options.commandClock.now,
+            setTimer: options.commandClock.setTimer,
+          }
+        : {}),
     });
     await service.start();
   };
@@ -256,29 +315,32 @@ async function setup(t: TestContext) {
   const unused = () => {
     throw new Error("Unexpected operation");
   };
-  schedules = new SessionScheduleService({
-    store: bundle.stores.schedule,
-    /** 実タイマーの代わりに指定時刻で評価する。 */
-    now: () => clock,
-    /** 予約時刻はテストで進めるため、タイマーを止めておく。 */
-    setTimer: () => () => undefined,
-    prepare: unused,
-    accept: unused,
-    /** 本番と同じ受付保護で発火し、一度だけコミット応答を失わせる。 */
-    fireCommand: (run, executionId, now) =>
-      service!.admit(run.target, async (recipient) => {
-        const fired = await bundle.stores.schedule.fire(
-          run,
-          { executionId, recipient },
-          now,
-        );
-        if (loseFire) {
-          loseFire = false;
-          throw new StorageWorkerUnknownOutcomeError();
-        }
-        return fired;
-      }),
-  });
+  /** 現在の Worker ストアに結び付けた予約サービスを組み立てる。 */
+  const createSchedules = () =>
+    new SessionScheduleService({
+      store: bundle.stores.schedule,
+      /** 実タイマーの代わりに指定時刻で評価する。 */
+      now: () => clock,
+      /** 予約時刻はテストで進めるため、タイマーを止めておく。 */
+      setTimer: () => () => undefined,
+      prepare: unused,
+      accept: unused,
+      /** 本番と同じ受付保護で発火し、一度だけコミット応答を失わせる。 */
+      fireCommand: (run, executionId, now) =>
+        service!.admit(run.target, async (recipient) => {
+          const fired = await bundle.stores.schedule.fire(
+            run,
+            { executionId, recipient },
+            now,
+          );
+          if (loseFire) {
+            loseFire = false;
+            throw new StorageWorkerUnknownOutcomeError();
+          }
+          return fired;
+        }),
+    });
+  schedules = createSchedules();
   const app = new SessionManagementApplication({
     readSessionScope: createSessionManagementScopeReader(() => scopeOwner),
     /** 接続中の Agent の操作を Main の実行サービスに渡す。 */
@@ -416,6 +478,8 @@ async function setup(t: TestContext) {
     failRecipient: (error?: Error) => {
       recipientFailure = error;
     },
+    /** 起動済みのコマンドサービスを返す。 */
+    commandService: () => service!,
     /** 実サービスの保守入りと復帰を制御する。 */
     pause: () => service!.pause(),
     /** 実サービスの待機処理を戻す。 */
@@ -433,11 +497,13 @@ async function setup(t: TestContext) {
     },
     /** 実際に Worker を閉じ、同じ DB を新しい世代で起動する。 */
     reopen: async () => {
+      await schedules?.close();
       await service?.close();
       await bundle.client.close();
       bundle = open();
       scopeOwner = { storageWorker: bundle };
       await bundle.initialize();
+      schedules = createSchedules();
     },
   };
 }
@@ -483,6 +549,7 @@ test(
           requestId,
           command: shellResult(code),
           cwd: task.directory,
+          checkInMinutes: 15,
           ...(resume && { resume }),
         };
         const first =
@@ -632,6 +699,7 @@ test(
         requestId: executionId,
         command: shellResult(0),
         cwd: task.directory,
+        checkInMinutes: 15,
       }),
     ).result;
     const queue = task.store().queue;
@@ -741,7 +809,13 @@ test(
         [resumed, lines.join("\n"), "failure"],
         [notResumed, lines.join("\r\n") + "\r\n", "success"],
       ] as const) {
-        const input = { requestId: id, cwd, command, resume };
+        const input = {
+          requestId: id,
+          cwd,
+          command,
+          resume,
+          checkInMinutes: 15,
+        };
         const response =
           id === resumed
             ? await owner.mcp("command_run", input)
@@ -791,6 +865,7 @@ test(
             requestId: executionId,
             command: `echo started>${marker}`,
             cwd: task.directory,
+            checkInMinutes: 15,
           }),
         );
         await until(
@@ -803,6 +878,7 @@ test(
             command: shellResult(0),
             cwd: task.directory,
             resume: "failure",
+            checkInMinutes: 15,
           }),
         );
         if (lostResponse) task.loseStopResponse();
@@ -856,6 +932,7 @@ test(
           command: shellResult(code),
           cwd: task.directory,
           resume: "both",
+          checkInMinutes: 15,
         },
         recipient: task.recipient,
       });
@@ -891,6 +968,7 @@ test(
           requestId: randomUUID(),
           command,
           cwd,
+          checkInMinutes: 15,
         }),
       ).result;
     /** シェルの生存が出力から分かるまで待つ。 */
@@ -1044,11 +1122,13 @@ test(
           ? "cd& echo executed>> first-count.txt"
           : "pwd; echo executed >> first-count.txt",
         cwd: task.directory,
+        checkInMinutes: 15,
       });
       await auxiliary.cli("command_run", {
         requestId: second,
         command: `echo executed >> second-count.txt${windows ? "&" : ";"} ${shellResult(27)}`,
         cwd: task.directory,
+        checkInMinutes: 15,
       });
       await until(
         async () => (await main.get(first)).state === "running" || undefined,
@@ -1161,6 +1241,7 @@ test(
           requestId,
           command: shellResult(requestId === first ? 7 : 0),
           cwd: task.directory,
+          checkInMinutes: 15,
         });
       }
       await flushStarted.promise;
@@ -1201,7 +1282,12 @@ test("command result files never expose a transition rejected at SQLite commit",
     executionId: randomUUID(),
     target: task.target,
     source: null,
-    input: { command: shellResult(0), cwd: task.directory, resume: "both" },
+    input: {
+      command: shellResult(0),
+      cwd: task.directory,
+      resume: "both",
+      checkInMinutes: 15,
+    },
     recipient: task.recipient,
   });
   const id = accepted.executionId;
@@ -1266,6 +1352,7 @@ test(
         command: `exec "${process.execPath}" -e 'require("node:fs").writeFileSync("old-command-started", "yes"); setInterval(()=>{}, 1000)'`,
         cwd: task.directory,
         resume: "both",
+        checkInMinutes: 15,
       },
       recipient: task.recipient,
     });
@@ -1326,6 +1413,7 @@ test(
           command: `exec "${process.execPath}" -e 'try { process.kill(-${group}, 0); process.exit(7) } catch (e) { if(e.code !== "ESRCH") throw e }'`,
           cwd: task.directory,
           resume: "failure",
+          checkInMinutes: 15,
         },
         recipient: task.recipient,
       });
@@ -1368,6 +1456,7 @@ test(
           requestId,
           command: `echo once >> ${marker}`,
           cwd: task.directory,
+          checkInMinutes: 15,
         }),
       );
     }
@@ -1426,6 +1515,7 @@ test(
         requestId: invalid,
         command: shellResult(0),
         cwd: task.directory,
+        checkInMinutes: 15,
       }),
     );
     await until(
@@ -1460,6 +1550,7 @@ test(
       command: shellResult(0),
       cwd: task.directory,
       resume: "failure",
+      checkInMinutes: 15,
     };
     sessionScheduleAgentSuccessSchemas.schedule_create.parse(
       await owner.mcp("schedule_create", {
@@ -1527,6 +1618,7 @@ test("rescheduling a one-shot command preserves both queued executions", async (
     command: "echo old",
     cwd: task.directory,
     resume: "both",
+    checkInMinutes: 15,
   } as const;
   await store.schedule.create(
     actor,
@@ -1600,7 +1692,12 @@ test("chat shows a bounded command label without exposing paths or arguments", a
       executionId: randomUUID(),
       target: task.target,
       source: { target: task.target, turnId },
-      input: { command, cwd: task.directory, resume: "failure" },
+      input: {
+        command,
+        cwd: task.directory,
+        resume: "failure",
+        checkInMinutes: 15,
+      },
       recipient: task.recipient,
     });
   const executable = windows
@@ -1661,6 +1758,7 @@ test(
       command: `${windows ? "" : "exec "}"${process.execPath}" "${script}"`,
       cwd: task.directory,
       resume: "failure",
+      checkInMinutes: 15,
     };
     const created = sessionScheduleAgentSuccessSchemas.schedule_create.parse(
       await first.cli("schedule_create", {
@@ -1734,6 +1832,7 @@ test(
             : "echo scheduled-first\necho scheduled-second\nexit 12",
           cwd: task.directory,
           resume: "success",
+          checkInMinutes: 20,
         },
       }),
     ).result;
@@ -1764,6 +1863,7 @@ test(
       input: {
         command: shellResult(0),
         cwd: windows ? "\\relative-to-current-drive" : "relative",
+        checkInMinutes: 15,
       },
     });
     assert.equal(invalid.ok, false);
@@ -1774,6 +1874,7 @@ test(
         requestId: randomUUID(),
         command: printCwd(),
         cwd: windows ? "\\relative-to-current-drive" : "relative",
+        checkInMinutes: 15,
       },
       1,
     );
@@ -1849,6 +1950,7 @@ test(
                   command: printCwd(),
                   cwd: task.directory,
                   resume: "both",
+                  checkInMinutes: 15,
                 },
                 recipient: task.recipient,
               }),
@@ -1870,5 +1972,814 @@ test(
     } finally {
       storage.close();
     }
+  },
+);
+
+/** 定期確認間隔の必須・上下限・不正値と通常 Turn 予約への非要求を MCP と配布 CLI で検証する。 */
+test(
+  "command checkInMinutes enforces 5..30 integer bounds on MCP and bundled CLI without affecting Turn schedules",
+  { timeout: 30000 },
+  async (t) => {
+    const task = await setup(t);
+    const owner = await task.begin(task.target);
+    await task.start();
+
+    const cliSchema = (await owner.cli("schema", {})).operations;
+    const tools = (await owner.client.listTools()).tools;
+    const runTool = tools.find(({ name }) => name === "session.command_run");
+    assert.deepEqual(runTool?.inputSchema, cliSchema.command_run.input);
+    assert.ok(cliSchema.command_run.input.required.includes("checkInMinutes"));
+    assert.equal(
+      cliSchema.command_run.input.properties.checkInMinutes.minimum,
+      5,
+    );
+    assert.equal(
+      cliSchema.command_run.input.properties.checkInMinutes.maximum,
+      30,
+    );
+    assert.equal(
+      cliSchema.command_run.input.properties.checkInMinutes.default,
+      undefined,
+    );
+
+    const invalidValues: Array<Record<string, unknown>> = [
+      {},
+      { checkInMinutes: 0 },
+      { checkInMinutes: 4 },
+      { checkInMinutes: 31 },
+      { checkInMinutes: -5 },
+      { checkInMinutes: 5.5 },
+      { checkInMinutes: "15" },
+      { checkInMinutes: null },
+      { checkInMinutes: false },
+    ];
+    for (const extra of invalidValues) {
+      const mcpRun = await owner.mcp("command_run", {
+        requestId: randomUUID(),
+        command: shellResult(0),
+        cwd: task.directory,
+        ...extra,
+      });
+      assert.equal(mcpRun.ok, false, JSON.stringify(extra));
+      assert.equal(mcpRun.effect, "none");
+
+      const cliRun = await owner.cli(
+        "command_run",
+        {
+          requestId: randomUUID(),
+          command: shellResult(0),
+          cwd: task.directory,
+          ...extra,
+        },
+        2,
+      );
+      assert.equal(cliRun.ok, false, JSON.stringify(extra));
+      assert.equal(cliRun.effect, "none");
+
+      const mcpSchedule = await owner.mcp("schedule_create", {
+        id: randomUUID(),
+        trigger: { kind: "once", at: "2035-01-01T00:00:00.000Z" },
+        input: { command: shellResult(0), cwd: task.directory, ...extra },
+      });
+      assert.equal(mcpSchedule.ok, false, JSON.stringify(extra));
+      assert.equal(mcpSchedule.effect, "none");
+
+      const cliSchedule = await owner.cli(
+        "schedule_create",
+        {
+          id: randomUUID(),
+          trigger: { kind: "cron", expression: "0 * * * *" },
+          input: { command: shellResult(0), cwd: task.directory, ...extra },
+        },
+        2,
+      );
+      assert.equal(cliSchedule.ok, false, JSON.stringify(extra));
+      assert.equal(cliSchedule.effect, "none");
+    }
+
+    // 通常 Turn の予約は checkInMinutes を要求せず、混在は拒否される。
+    const turnSchedule =
+      sessionScheduleAgentSuccessSchemas.schedule_create.parse(
+        await owner.mcp("schedule_create", {
+          id: randomUUID(),
+          trigger: { kind: "once", at: "2035-01-01T00:00:00.000Z" },
+          input: { userMessage: "Regular turn check" },
+        }),
+      ).result;
+    assert.ok("userMessage" in turnSchedule.input);
+    const mixedSchedule = await owner.mcp("schedule_create", {
+      id: randomUUID(),
+      trigger: { kind: "once", at: "2035-01-01T00:00:00.000Z" },
+      input: { userMessage: "Mixed", checkInMinutes: 15 },
+    });
+    assert.equal(mixedSchedule.ok, false);
+    assert.equal(mixedSchedule.effect, "none");
+
+    // 下限 5・上限 30・任意 1 分刻みを受け付け、同一 ID で異なる間隔の再送は拒否する。
+    for (const minutes of [5, 17, 30]) {
+      const requestId = randomUUID();
+      const accepted = sessionCommandSuccessSchemas.command_run.parse(
+        await owner.mcp("command_run", {
+          requestId,
+          command: shellResult(0),
+          cwd: task.directory,
+          resume: "failure",
+          checkInMinutes: minutes,
+        }),
+      ).result;
+      assert.equal(accepted.executionId, requestId);
+      const conflict = await owner.cli(
+        "command_run",
+        {
+          requestId,
+          command: shellResult(0),
+          cwd: task.directory,
+          resume: "failure",
+          checkInMinutes: minutes === 30 ? 29 : minutes + 1,
+        },
+        1,
+      );
+      assert.equal(conflict.ok, false);
+      assert.equal(conflict.code, "SESSION_COMMAND_REJECTED");
+      const done = await until(async () => {
+        const value = await owner.get(requestId);
+        return value.finishedAt ? value : undefined;
+      });
+      assert.equal(done.checkInMinutes, minutes);
+    }
+
+    // schedule_update でコマンド入力を置き換える場合も checkInMinutes 必須。
+    const scheduleId = randomUUID();
+    const created = sessionScheduleAgentSuccessSchemas.schedule_create.parse(
+      await owner.cli("schedule_create", {
+        id: scheduleId,
+        trigger: { kind: "cron", expression: "0 * * * *" },
+        input: {
+          command: shellResult(0),
+          cwd: task.directory,
+          checkInMinutes: 5,
+        },
+      }),
+    ).result;
+    assert.equal(
+      "command" in created.input ? created.input.checkInMinutes : undefined,
+      5,
+    );
+    const missingOnUpdate = await owner.mcp("schedule_update", {
+      id: scheduleId,
+      input: { command: shellResult(1), cwd: task.directory },
+    });
+    assert.equal(missingOnUpdate.ok, false);
+    assert.equal(missingOnUpdate.effect, "none");
+    // input を省略した trigger だけの patch 更新は既存の checkInMinutes を保持する。
+    const patched = sessionScheduleAgentSuccessSchemas.schedule_update.parse(
+      await owner.mcp("schedule_update", {
+        id: scheduleId,
+        trigger: { kind: "cron", expression: "15 * * * *" },
+      }),
+    ).result;
+    assert.equal(
+      "command" in patched.input ? patched.input.checkInMinutes : undefined,
+      5,
+    );
+  },
+);
+
+/** キュー待ちを含めず実開始起点で +15/+30 に定期確認を送り、完了結果と区別しつつ秘密や本文を露出しないことを検証する。 */
+test(
+  "running commands emit check-ins from actual process start without leaking command body, logs or paths",
+  { timeout: 30000 },
+  async (t) => {
+    const clock = createVirtualClock();
+    const task = await setup(t, { commandClock: clock });
+    const main = await task.begin(task.target);
+    const aux = await task.begin(task.auxTarget);
+    await task.start();
+
+    const gate1 = join(task.directory, "gate-1");
+    const gate2 = join(task.directory, "gate-2");
+    const script = join(task.directory, "hold-check-in.cjs");
+    await writeFile(
+      script,
+      'const fs = require("node:fs"); const gate = process.argv[2]; console.log("SECRET_STDOUT_TOKEN"); console.error("SECRET_STDERR_TOKEN"); const timer = setInterval(() => { if (fs.existsSync(gate)) { clearInterval(timer); process.exit(0); } }, 20);',
+    );
+    const firstId = randomUUID();
+    const secondId = randomUUID();
+    const firstCommand = `${windows ? "" : "exec "}"${process.execPath}" "${script}" "${gate1}" --secret-flag=TOP_SECRET_ARG`;
+    const secondCommand = `${windows ? "" : "exec "}"${process.execPath}" "${script}" "${gate2}"`;
+
+    sessionCommandSuccessSchemas.command_run.parse(
+      await main.mcp("command_run", {
+        requestId: firstId,
+        command: firstCommand,
+        cwd: task.directory,
+        resume: "both",
+        checkInMinutes: 15,
+      }),
+    );
+    await until(async () => {
+      const value = await main.get(firstId);
+      return (await readFile(value.stdoutPath, "utf8")).includes(
+        "SECRET_STDOUT_TOKEN",
+      )
+        ? value
+        : undefined;
+    });
+    await until(async () => clock.pendingCount() === 1 || undefined);
+
+    // 2 件目（Auxiliary）は待機中に積む。先頭が 38 分動いている間は確認通知が出ない。
+    sessionCommandSuccessSchemas.command_run.parse(
+      await aux.cli("command_run", {
+        requestId: secondId,
+        command: secondCommand,
+        cwd: task.directory,
+        resume: "failure",
+        checkInMinutes: 10,
+      }),
+    );
+    assert.equal((await aux.get(secondId)).state, "waiting");
+
+    await clock.advance(14 * 60_000 + 59_000);
+    assert.equal(task.notified.length, 0);
+
+    // +15m: Main に check-in #1 が届く。
+    await clock.advance(1_000);
+    await until(async () => task.notified.length === 1 || undefined);
+    const firstCheckIn = task.notified[0]!;
+    assert.equal(firstCheckIn.sessionId, task.target.sessionId);
+    assert.equal(firstCheckIn.incarnationId, task.target.incarnationId);
+    assert.equal(firstCheckIn.captured.origin?.kind, "command-check-in");
+    assert.equal(firstCheckIn.captured.origin?.command, undefined);
+    assert.deepEqual(firstCheckIn.captured.origin?.commandCheckIn, {
+      executionId: firstId,
+      sequence: 1,
+      checkInMinutes: 15,
+      elapsedMinutes: 15,
+      source: { target: task.target, turnId: main.turnId },
+    });
+    const checkInBody = firstCheckIn.captured.request.userMessage;
+    assert.match(checkInBody, /### Command Check-In/);
+    assert.match(checkInBody, new RegExp(firstId));
+    assert.match(checkInBody, /command_get/);
+    assert.doesNotMatch(
+      checkInBody,
+      /SECRET_STDOUT_TOKEN|SECRET_STDERR_TOKEN|TOP_SECRET_ARG|hold-check-in\.cjs|result\.json/,
+    );
+    assert.equal(
+      projectQueuedTurnContext(firstCheckIn).availability,
+      "new-turn-required",
+    );
+    await assert.rejects(
+      task
+        .store()
+        .queue.claimForInput(
+          task.target,
+          firstCheckIn.id,
+          main.turnId,
+          [],
+          main.turnId,
+        ),
+      /must start a new Turn/,
+    );
+    await assert.rejects(
+      task.store().queue.updateQueued(task.target, firstCheckIn.id, {
+        userMessage: "Edited",
+        attachments: [],
+      }),
+      /cannot be edited/,
+    );
+    const promptText = composeProviderInput(checkInBody, {
+      origin: firstCheckIn.captured.origin,
+      originalChanged: false,
+    });
+    assert.match(promptText, /Sender: WithMate Command/);
+    assert.match(promptText, /# Command Check-In Input/);
+
+    // #1 が処理済みになった後、+30m で #2 が届く。
+    const claimed1 = await task.store().queue.claimNext(task.target);
+    assert.equal(claimed1?.id, firstCheckIn.id);
+    await task.store().queue.settle(task.target, firstCheckIn.id, "completed");
+
+    await clock.advance(15 * 60_000);
+    await until(async () => task.notified.length === 2 || undefined);
+    assert.equal(
+      task.notified[1]?.captured.origin?.commandCheckIn?.sequence,
+      2,
+    );
+    assert.equal(
+      task.notified[1]?.captured.origin?.commandCheckIn?.elapsedMinutes,
+      30,
+    );
+    const claimed2 = await task.store().queue.claimNext(task.target);
+    assert.equal(claimed2?.id, task.notified[1]!.id);
+    await task
+      .store()
+      .queue.settle(task.target, task.notified[1]!.id, "completed");
+
+    // 38 分時点で 1 件目を終了。+45m は出ず、完了通知が届く。
+    await clock.advance(8 * 60_000);
+    await writeFile(gate1, "");
+    await until(
+      async () => (await main.get(firstId)).state === "completed" || undefined,
+    );
+    await until(async () => task.notified.length === 3 || undefined);
+    assert.equal(task.notified[2]?.captured.origin?.kind, "command");
+    assert.equal(
+      task.notified[2]?.captured.origin?.command?.executionId,
+      firstId,
+    );
+    assert.equal(task.notified[2]?.captured.origin?.command?.exitCode, 0);
+
+    // 2 件目（Auxiliary, 10 分間隔）は待機した 38 分を含めず、実開始から +10m で初めて届く。
+    await until(async () => {
+      const value = await aux.get(secondId);
+      return (await readFile(value.stdoutPath, "utf8")).includes(
+        "SECRET_STDOUT_TOKEN",
+      )
+        ? value
+        : undefined;
+    });
+    await until(async () => clock.pendingCount() === 1 || undefined);
+    await clock.advance(9 * 60_000 + 59_000);
+    assert.equal(task.notified.length, 3);
+    await clock.advance(1_000);
+    await until(async () => task.notified.length === 4 || undefined);
+    const auxCheckIn = task.notified[3]!;
+    assert.equal(auxCheckIn.sessionId, task.auxTarget.sessionId);
+    assert.equal(auxCheckIn.incarnationId, task.auxTarget.incarnationId);
+    assert.equal(auxCheckIn.captured.origin?.kind, "command-check-in");
+    assert.deepEqual(auxCheckIn.captured.origin?.commandCheckIn, {
+      executionId: secondId,
+      sequence: 1,
+      checkInMinutes: 10,
+      elapsedMinutes: 10,
+      source: { target: task.auxTarget, turnId: aux.turnId },
+    });
+    // 2 件目は resume: "failure" かつ exit 0 なので、完了通知は出ず未配送の check-in も取り消される。
+    await writeFile(gate2, "");
+    await until(
+      async () => (await aux.get(secondId)).state === "completed" || undefined,
+    );
+    const auxReceiptAfterFinish = await task
+      .store()
+      .queue.getReceiptById(task.auxTarget, auxCheckIn.id);
+    assert.equal(auxReceiptAfterFinish?.state, "canceled");
+    assert.equal(task.notified.length, 4);
+    assert.deepEqual(task.runtimeErrors, []);
+  },
+);
+
+/** 通常キュー閉塞時の重複抑止、停止/ログflush中/starting境界/宛先失効/再起動で不要・二重・誤配が起きないことを検証する。 */
+test(
+  "command check-ins prevent duplicates while queued, cancel on stop/recovery, and block post-exit or starting dispatch",
+  { timeout: 30000 },
+  async (t) => {
+    const clock = createVirtualClock();
+    const task = await setup(t, { commandClock: clock });
+    const main = await task.begin(task.target);
+    const aux = await task.begin(task.auxTarget);
+    await task.start();
+
+    const script = join(task.directory, "hold-edge.cjs");
+    await writeFile(
+      script,
+      'const fs = require("node:fs"); const gate = process.argv[2]; console.log("ready"); const timer = setInterval(() => { if (fs.existsSync(gate)) { clearInterval(timer); process.exit(0); } }, 20);',
+    );
+    /** 指定ゲートファイルが置かれるまで待機するコマンド文字列を組み立てる。 */
+    const holdCmd = (gate: string) =>
+      `${windows ? "" : "exec "}"${process.execPath}" "${script}" "${gate}"`;
+
+    // 1. 別 Turn でキュー閉塞中 (+15m が queued のまま +30m 到来) → 1 件維持、停止で canceled かつ以後通知なし。
+    const firstId = randomUUID();
+    await main.mcp("command_run", {
+      requestId: firstId,
+      command: holdCmd(join(task.directory, "edge-gate-1")),
+      cwd: task.directory,
+      checkInMinutes: 15,
+    });
+    await until(async () => {
+      const value = await main.get(firstId);
+      return (await readFile(value.stdoutPath, "utf8")).includes("ready")
+        ? value
+        : undefined;
+    });
+    await until(async () => clock.pendingCount() === 1 || undefined);
+
+    await clock.advance(15 * 60_000);
+    await until(async () => task.notified.length === 1 || undefined);
+    const firstReceipt = task.notified[0]!;
+    assert.equal(firstReceipt.state, "queued");
+
+    // +30m 到来しても同一実行の未配送が 1 件あるため増やさず、余分な canceled 履歴も作らない。
+    await clock.advance(15 * 60_000);
+    const mainReceiptsBeforeStop = (
+      await task.store().queue.listReceipts(task.target)
+    ).receipts;
+    assert.equal(mainReceiptsBeforeStop.length, 1);
+    assert.equal(mainReceiptsBeforeStop[0]?.id, firstReceipt.id);
+    assert.equal(mainReceiptsBeforeStop[0]?.state, "queued");
+    assert.equal(task.commandService().isCheckInPending(firstId), true);
+
+    // 停止すると未配送の check-in が canceled になり、isCheckInPending も即 false になる。
+    await main.mcp("command_stop", { executionId: firstId });
+    assert.equal(task.commandService().isCheckInPending(firstId), false);
+    await until(
+      async () => (await main.get(firstId)).state === "stopped" || undefined,
+    );
+    const afterStop = await task
+      .store()
+      .queue.getReceiptById(task.target, firstReceipt.id);
+    assert.equal(afterStop?.state, "canceled");
+    await clock.advance(30 * 60_000);
+    assert.equal(task.notified.length, 1);
+
+    // 2. starting 境界: dispatcher が starting に取った直後にコマンドが停止された場合、開始前判定で canceled に収束。
+    const startingId = randomUUID();
+    const startingGate = join(task.directory, "edge-gate-starting");
+    await main.mcp("command_run", {
+      requestId: startingId,
+      command: holdCmd(startingGate),
+      cwd: task.directory,
+      checkInMinutes: 5,
+    });
+    await until(async () => {
+      const value = await main.get(startingId);
+      return (await readFile(value.stdoutPath, "utf8")).includes("ready")
+        ? value
+        : undefined;
+    });
+    await until(async () => clock.pendingCount() === 1 || undefined);
+    await clock.advance(5 * 60_000);
+    await until(async () => task.notified.length === 2 || undefined);
+    const checkInForStarting = task.notified[1]!;
+
+    const enteredDispatch = Promise.withResolvers<void>();
+    const releaseDispatch = Promise.withResolvers<void>();
+    let turnStartedCount = 0;
+    const queueService = new SessionTurnQueueService({
+      store: task.store().queue,
+      /** テスト対象の 1 件だけを即座に claim させる。 */
+      isRunInFlight: () => false,
+      /** starting 状態で止めておき、停止後の開始前判定（isCheckInPending）で canceled を返す。 */
+      dispatch: async (receipt, onStarted) => {
+        enteredDispatch.resolve();
+        await releaseDispatch.promise;
+        const execId = receipt.dispatched?.origin?.commandCheckIn?.executionId;
+        if (execId && !task.commandService().isCheckInPending(execId)) {
+          return {
+            state: "canceled",
+            reason: "The command is no longer running.",
+          };
+        }
+        turnStartedCount += 1;
+        await onStarted({ turnId: "999", userMessageSeq: 1 });
+        return { state: "completed" };
+      },
+      /** 変更通知はテスト側では検証不要。 */
+      onChanged: () => undefined,
+    });
+    /** テスト終了時に検証用キューサービスを閉じる。 */
+    t.after(() => queueService.close());
+    await queueService.start();
+    await enteredDispatch.promise;
+    await main.mcp("command_stop", { executionId: startingId });
+    await until(
+      async () => (await main.get(startingId)).state === "stopped" || undefined,
+    );
+    releaseDispatch.resolve();
+    await until(
+      async () =>
+        (
+          await task
+            .store()
+            .queue.getReceiptById(task.target, checkInForStarting.id)
+        )?.state === "canceled" || undefined,
+    );
+    assert.equal(turnStartedCount, 0);
+    await queueService.close();
+
+    // 3. 実プロセス終了後のログ flush 中（DB はまだ running）にタイマー時刻が来ても不要な確認を出さない。
+    const flushId = randomUUID();
+    const flushStarted = Promise.withResolvers<void>();
+    const flushRelease = Promise.withResolvers<void>();
+    const open = fs.createWriteStream;
+    t.mock.method(
+      fs,
+      "createWriteStream",
+      (
+        file: Parameters<typeof open>[0],
+        options: Parameters<typeof open>[1],
+      ) => {
+        if (!String(file).endsWith(join(flushId, "stdout.log")))
+          return open(file, options);
+        assert.ok(options && typeof options === "object" && options.flush);
+        /** 書き込みは実ファイルのまま、flush だけを保留して終了直後の窓を再現する。 */
+        const sync = (...[fd, callback]: Parameters<typeof fs.fsync>) => {
+          flushStarted.resolve();
+          void flushRelease.promise.then(() => fs.fsync(fd, callback));
+        };
+        const controlledFs = { ...fs, fsync: sync };
+        return open(file, { ...options, fs: controlledFs });
+      },
+    );
+    syncBuiltinESMExports();
+    try {
+      await main.mcp("command_run", {
+        requestId: flushId,
+        command: shellResult(0),
+        cwd: task.directory,
+        resume: "failure",
+        checkInMinutes: 5,
+      });
+      await flushStarted.promise;
+      assert.equal((await main.get(flushId)).state, "running");
+      // プロセス終了観測後はログ flush 中であってもタイマーは解除され確認が出ない。
+      await until(
+        async () =>
+          !task.commandService().isCheckInPending(flushId) || undefined,
+      );
+      await clock.advance(10 * 60_000);
+      assert.equal(task.notified.length, 2);
+      flushRelease.resolve();
+      await until(
+        async () =>
+          (await main.get(flushId)).state === "completed" || undefined,
+      );
+    } finally {
+      flushRelease.resolve();
+      t.mock.restoreAll();
+      syncBuiltinESMExports();
+    }
+
+    // 4. 宛先失効（Auxiliary 世代交代）: 実行中に世代が変わったら誤配せずタイマーが止まる。
+    const staleAuxId = randomUUID();
+    const staleGate = join(task.directory, "edge-gate-aux");
+    await aux.cli("command_run", {
+      requestId: staleAuxId,
+      command: holdCmd(staleGate),
+      cwd: task.directory,
+      resume: "failure",
+      checkInMinutes: 5,
+    });
+    await until(async () => {
+      const value = await aux.get(staleAuxId);
+      return (await readFile(value.stdoutPath, "utf8")).includes("ready")
+        ? value
+        : undefined;
+    });
+    await until(async () => clock.pendingCount() === 1 || undefined);
+    replaceAuxiliaryIncarnation(task.directory, task.auxTarget.sessionId);
+    await clock.advance(5 * 60_000);
+    await delay(50);
+    assert.equal(task.notified.length, 2);
+    assert.equal(clock.pendingCount(), 0);
+    await writeFile(staleGate, "");
+    await until(
+      async () =>
+        (await task.store().command.list()).items.find(
+          ({ result }) => result.executionId === staleAuxId,
+        )?.result.state === "completed" || undefined,
+    );
+
+    // 5. 再起動 recover(): running だった実行の未配送 check-in を canceled にする。
+    const recoverId = randomUUID();
+    await task.store().command.accept({
+      executionId: recoverId,
+      target: task.target,
+      source: { target: task.target, turnId: main.turnId },
+      input: {
+        command: shellResult(0),
+        cwd: task.directory,
+        resume: "failure",
+        checkInMinutes: 5,
+      },
+      recipient: task.recipient,
+    });
+    const claimedRecover = await task.store().command.claim();
+    assert.equal(claimedRecover?.executionId, recoverId);
+    const delivered = await task.store().command.deliverCheckIn(recoverId, 1);
+    assert.equal(delivered.status, "enqueued");
+    await task.reopen();
+    await task.start();
+    assert.equal((await main.get(recoverId)).state, "unknown");
+    const recoveredCheckIn = await task
+      .store()
+      .queue.getReceiptById(task.target, delivered.receipt.id);
+    assert.equal(recoveredCheckIn?.state, "canceled");
+  },
+);
+
+/** 旧形式（checkInMinutes なし）の未終端コマンド予約と未実行待機行に固定 30 分を適用し、終端済み履歴には捏造しないことを検証する。 */
+test(
+  "legacy v10.0.0-preview.0 command schedules and waiting rows migrate to 30 min while terminal history stays untouched",
+  { timeout: 30000 },
+  async (t) => {
+    const clock = createVirtualClock();
+    const task = await setup(t, { commandClock: clock });
+    const main = await task.begin(task.target);
+    const dbPath = join(task.directory, "withmate-v6.db");
+
+    // 1. まず新形式で完了済み・待機中・予約の土台を作り、SQLite 上で旧形式（checkInMinutes 削除）へ戻す。
+    const terminalId = randomUUID();
+    const waitingId = randomUUID();
+    const activeScheduleId = randomUUID();
+    const pausedScheduleId = randomUUID();
+    const canceledScheduleId = randomUUID();
+    const gate = join(task.directory, "legacy-gate");
+    const script = join(task.directory, "legacy-hold.cjs");
+    await writeFile(
+      script,
+      'const fs = require("node:fs"); const gate = process.argv[2]; console.log("legacy-running"); const timer = setInterval(() => { if (fs.existsSync(gate)) { clearInterval(timer); process.exit(0); } }, 20);',
+    );
+    const legacyHold = `${windows ? "" : "exec "}"${process.execPath}" "${script}" "${gate}"`;
+
+    const terminal = await task.store().command.accept({
+      executionId: terminalId,
+      target: task.target,
+      source: { target: task.target, turnId: main.turnId },
+      input: {
+        command: shellResult(0),
+        cwd: task.directory,
+        resume: "failure",
+        checkInMinutes: 15,
+      },
+      recipient: task.recipient,
+    });
+    await task.store().command.claim();
+    await task.store().command.finish(terminalId, {
+      state: "completed",
+      exitCode: 0,
+      error: null,
+    });
+    const waiting = await task.store().command.accept({
+      executionId: waitingId,
+      target: task.target,
+      source: { target: task.target, turnId: main.turnId },
+      input: {
+        command: legacyHold,
+        cwd: task.directory,
+        resume: "failure",
+        checkInMinutes: 15,
+      },
+      recipient: task.recipient,
+    });
+    for (const [id, trigger, pauseAfter, cancelAfter] of [
+      [
+        activeScheduleId,
+        { kind: "once" as const, at: "2030-01-01T00:05:00.000Z" },
+        false,
+        false,
+      ],
+      [
+        pausedScheduleId,
+        { kind: "cron" as const, expression: "0 * * * *" },
+        true,
+        false,
+      ],
+      [
+        canceledScheduleId,
+        { kind: "cron" as const, expression: "0 * * * *" },
+        false,
+        true,
+      ],
+    ] as const) {
+      await task.store().schedule.create(
+        { kind: "user" },
+        {
+          id,
+          target: task.target,
+          trigger,
+          input: {
+            command: shellResult(0),
+            cwd: task.directory,
+            resume: "failure",
+            checkInMinutes: 15,
+          },
+        },
+        "2030-01-01T00:00:00.000Z",
+      );
+      if (pauseAfter) {
+        await task
+          .store()
+          .schedule.pause({ kind: "user" }, { id }, "2030-01-01T00:00:01.000Z");
+      }
+      if (cancelAfter) {
+        await task
+          .store()
+          .schedule.cancel(
+            { kind: "user" },
+            { id },
+            "2030-01-01T00:00:01.000Z",
+          );
+      }
+    }
+
+    // DB と result.json から checkInMinutes を取り除き、v10.0.0-preview.0 の保存状態を再現する。
+    await task.reopen();
+    const db = openAppDatabase(dbPath);
+    try {
+      db.exec(
+        "UPDATE session_commands SET result_json = json_remove(result_json, '$.checkInMinutes')",
+      );
+      db.exec(
+        "UPDATE session_schedules_v9 SET definition_json = json_remove(definition_json, '$.input.checkInMinutes')",
+      );
+      ensureV6Schema(db);
+    } finally {
+      db.close();
+    }
+    await task.reopen();
+    await task.start();
+
+    // 終端済み履歴には 30 分を捏造せずそのまま読める。
+    const terminalAfter = await main.get(terminalId);
+    assert.equal(terminalAfter.state, "completed");
+    assert.equal(terminalAfter.checkInMinutes, undefined);
+    assert.equal(terminal.executionId, terminalAfter.executionId);
+
+    // canceled な旧コマンド予約にも 30 分を捏造せず読める。
+    const canceledSchedule =
+      sessionScheduleAgentSuccessSchemas.schedule_get.parse(
+        await main.mcp("schedule_get", { id: canceledScheduleId }),
+      ).result;
+    assert.equal(
+      "command" in canceledSchedule.input
+        ? canceledSchedule.input.checkInMinutes
+        : "unexpected",
+      undefined,
+    );
+
+    // active / paused な旧コマンド予約は固定 30 分へ移行され、resume・発火も通常通り動作する。
+    const activeSchedule =
+      sessionScheduleAgentSuccessSchemas.schedule_get.parse(
+        await main.mcp("schedule_get", { id: activeScheduleId }),
+      ).result;
+    assert.equal(
+      "command" in activeSchedule.input
+        ? activeSchedule.input.checkInMinutes
+        : undefined,
+      30,
+    );
+    const pausedSchedule =
+      sessionScheduleAgentSuccessSchemas.schedule_get.parse(
+        await main.mcp("schedule_get", { id: pausedScheduleId }),
+      ).result;
+    assert.equal(
+      "command" in pausedSchedule.input
+        ? pausedSchedule.input.checkInMinutes
+        : undefined,
+      30,
+    );
+    const resumed = sessionScheduleAgentSuccessSchemas.schedule_resume.parse(
+      await main.mcp("schedule_resume", { id: pausedScheduleId }),
+    ).result;
+    assert.equal(resumed.state, "active");
+
+    // 未実行待機行は固定 30 分へ移行されて起動し、result.json にも 30 が反映され、+30m で通知が出る。
+    await until(async () => {
+      const value = await main.get(waitingId);
+      return (await readFile(value.stdoutPath, "utf8")).includes(
+        "legacy-running",
+      )
+        ? value
+        : undefined;
+    });
+    assert.equal((await main.get(waitingId)).checkInMinutes, 30);
+    assert.equal(
+      JSON.parse(await readFile(waiting.resultPath, "utf8")).checkInMinutes,
+      30,
+    );
+    await until(async () => clock.pendingCount() === 1 || undefined);
+    await clock.advance(29 * 60_000 + 59_000);
+    assert.equal(task.notified.length, 0);
+    await clock.advance(1_000);
+    await until(async () => task.notified.length === 1 || undefined);
+    assert.equal(
+      task.notified[0]?.captured.origin?.commandCheckIn?.checkInMinutes,
+      30,
+    );
+    assert.equal(
+      task.notified[0]?.captured.origin?.commandCheckIn?.elapsedMinutes,
+      30,
+    );
+    await writeFile(gate, "");
+    await until(
+      async () =>
+        (await main.get(waitingId)).state === "completed" || undefined,
+    );
+
+    // 移行済み active 単発予約も通常発火し、checkInMinutes: 30 の実行として完了する。
+    await task.evalSchedules("2030-01-01T00:05:00.000Z");
+    const runs = sessionScheduleAgentSuccessSchemas.schedule_list_runs.parse(
+      await main.cli("schedule_list_runs", { id: activeScheduleId }),
+    ).result.items;
+    assert.equal(runs.length, 1);
+    const firedId = runs[0]!.executionId!;
+    const firedResult = await until(async () => {
+      const value = await main.get(firedId);
+      return value.finishedAt ? value : undefined;
+    });
+    assert.equal(firedResult.state, "completed");
+    assert.equal(firedResult.checkInMinutes, 30);
   },
 );

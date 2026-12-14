@@ -145,7 +145,15 @@ export function CommandRuns({
       >
         {page?.items.map(({ result, waitingPosition }) => {
           const state = formatCommandRunStatus(result);
-          const context = `${targetLabel(result.target)} · ${formatLocalDateTime(result.acceptedAt)}`;
+          const context = [
+            targetLabel(result.target),
+            formatLocalDateTime(result.acceptedAt),
+            result.checkInMinutes !== undefined
+              ? `Check-in ${result.checkInMinutes}m`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ");
           const actionTarget = `${schedulePromptSummary(result.command)} · ${context}`;
           const runningOrStopping =
             result.state === "running" || result.state === "stopping";

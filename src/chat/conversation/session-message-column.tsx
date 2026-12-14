@@ -39,6 +39,7 @@ import {
   type ConversationQueryOutcome,
   type ConversationQueryCancelRequest,
 } from "../../../src-shared/session/conversation-page.js";
+import { isCommandNotificationOriginKind } from "../../../src-shared/session/session-turn-queue.js";
 import { useConversationQueryPages } from "./use-conversation-query-pages.js";
 import { useStreamedResponseText } from "./use-streamed-response-text.js";
 
@@ -3142,7 +3143,8 @@ export function SessionMessageColumn({
                                 ) : null}
                               </div>
                             ) : null}
-                            {displayOrigin || author?.kind === "command" ? (
+                            {displayOrigin ||
+                            isCommandNotificationOriginKind(author?.kind) ? (
                               <TurnInputOriginAvatar
                                 read={read}
                                 origin={author ?? undefined}

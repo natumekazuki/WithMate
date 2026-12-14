@@ -72,7 +72,8 @@ export type SessionTurnQueueOrigin = {
     | "local-pr-ci"
     | "local-pr-review"
     | "schedule"
-    | "command";
+    | "command"
+    | "command-check-in";
   actorSessionId?: string;
   actorKind?: "main" | "auxiliary";
   actorIncarnationId?: string;
@@ -106,6 +107,7 @@ export type SessionTurnQueueOrigin = {
     previousReceiptId?: string;
   };
   command?: import("./session-command.js").SessionCommandCompletion;
+  commandCheckIn?: import("./session-command.js").SessionCommandCheckIn;
   actorSnapshot?: SessionTurnQueueDisplaySnapshot;
   operation: "send";
   targetSessionId: string;
@@ -202,6 +204,13 @@ export function localPrNotificationName(
   return undefined;
 }
 
+/** コマンド完了または実行中の定期確認による通常 Turn 通知かを判定する。 */
+export function isCommandNotificationOriginKind(
+  kind: string | undefined,
+): boolean {
+  return kind === "command" || kind === "command-check-in";
+}
+
 /** 送信者の帰属はアプリケーションが付与し、メッセージ本文中の自己申告は使わない。 */
 export function projectSessionInputSender(
   origin: SessionTurnQueueOrigin | SessionSteerOrigin | null | undefined,
@@ -215,7 +224,7 @@ export function projectSessionInputSender(
     !origin ||
     localPrNotificationName(origin.kind) ||
     origin.kind === "schedule" ||
-    origin.kind === "command"
+    isCommandNotificationOriginKind(origin.kind)
   )
     return { kind: "unknown", participant: null };
   if (origin.kind === "gui")

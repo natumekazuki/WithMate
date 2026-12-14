@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import {
   SESSION_SCHEDULE_RETRY_DELAYS_MS,
   type SessionScheduleInput,
-  type SessionScheduleAction,
+  type StoredSessionScheduleAction,
 } from "../../src-shared/session/session-schedule.js";
 import {
   isWithinSessionScheduleWindow,
@@ -77,7 +77,7 @@ function executionOptionsKey(
 
 /** 拒否された試行の入力が、現在の定義が次回送る入力と同じか判定する。異なれば拒否理由は現行定義に当てはまらない。 */
 export function isCurrentSessionScheduleInput(
-  current: SessionScheduleAction,
+  current: StoredSessionScheduleAction,
   userMessage: string | null,
   executionOptions: SessionScheduleInput["executionOptions"] | null | undefined,
 ): boolean {
@@ -137,7 +137,7 @@ export function recordSessionScheduleSettlement(
     trigger: SessionScheduleTrigger;
     startsAt?: string | null;
     endsAt?: string | null;
-    input: SessionScheduleAction;
+    input: StoredSessionScheduleAction;
   };
   const window = {
     startsAt: definition.startsAt ?? null,

@@ -3402,11 +3402,12 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                         "The saved result file could not be shown.",
                       );
                   } else if (request.operation === "run") {
-                    const { command, cwd, resume, requestId } = request;
+                    const { command, cwd, resume, checkInMinutes, requestId } =
+                      request;
                     await requireSessionCommandService().execute(
                       actor,
                       "command_run",
-                      { command, cwd, resume, requestId },
+                      { command, cwd, resume, checkInMinutes, requestId },
                     );
                   } else {
                     await requireSessionCommandService().execute(
@@ -5786,7 +5787,7 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
             receipt,
             onStarted,
             control,
-            managedSubagentRequestCheck(receipt.dispatched?.origin),
+            queuedDispatchPendingCheck(receipt.dispatched?.origin),
           );
         const result = await (auxiliary
           ? auxiliaryLiveRunParents.trackRun(auxiliary, owner, run)
@@ -8042,6 +8043,12 @@ function requireSessionCommandService(): SessionCommandService {
         assertPersistentStoreOwnerIsActive(owner, "Session command completion");
         requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
       },
+      /** 未配送の定期確認を取り消した宛先の通常キュー表示を更新する。 */
+      queueChanged: (target) => {
+        if (mainStoreContext.activePersistentStoreOwner === owner) {
+          requireMainSessionTurnQueueService().notifyOwnerChanged(target);
+        }
+      },
       /** 保存された変化を通知するだけで、Home や Session Window を開いたり選択を動かしたりしない。 */
       changed: () => {
         if (mainStoreContext.activePersistentStoreOwner === owner)
@@ -8233,6 +8240,19 @@ async function prepareManagedSubagentReturns(
       asInput,
     ),
   );
+}
+
+/** 配送を開始する時点で、子の要求やコマンドの定期確認がまだ有効かを照合する。 */
+function queuedDispatchPendingCheck(
+  origin: SessionTurnQueueOrigin | undefined,
+): (() => boolean) | undefined {
+  const managedCheck = managedSubagentRequestCheck(origin);
+  if (managedCheck) return managedCheck;
+  if (origin?.kind === "command-check-in" && origin.commandCheckIn) {
+    const { executionId } = origin.commandCheckIn;
+    return () => sessionCommandService?.isCheckInPending(executionId) ?? false;
+  }
+  return undefined;
 }
 
 /** 配送を開始する時点で、保存された子の要求がまだ解決されていないか照合する。 */

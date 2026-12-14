@@ -703,7 +703,8 @@
   padding-top: 4px;
 }
 
-.schedule-dialog input[type="datetime-local"] {
+.schedule-dialog input[type="datetime-local"],
+.schedule-dialog input[type="number"] {
   color-scheme: dark;
 }
 

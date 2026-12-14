@@ -7,6 +7,7 @@ import { normalizeAllowedAdditionalDirectories } from "../files/additional-direc
 import { buildCharacterRuntimePromptSection } from "../../src-shared/character/character-runtime-snapshot.js";
 import { LOCAL_USER_ID } from "../../src-shared/character/character-participant.js";
 import {
+  isCommandNotificationOriginKind,
   localPrNotificationName,
   projectSessionInputSender,
   type SessionTurnQueueOrigin,
@@ -70,6 +71,10 @@ const providerInputHeadings = {
   session: { initial: "Session Input", retry: "Retried Session Input" },
   schedule: { initial: "Scheduled Input", retry: "Retried Scheduled Input" },
   command: { initial: "Command Result Input", retry: "Retried Command Result" },
+  "command-check-in": {
+    initial: "Command Check-In Input",
+    retry: "Retried Command Check-In",
+  },
   "local-pr-review": {
     initial: "Local PR Review Notification",
     retry: "Retried Local PR Review Notification",
@@ -142,7 +147,7 @@ export function composeProviderInput(
             : (localPrNotificationName(origin?.kind) ??
               (origin?.kind === "schedule"
                 ? "WithMate Schedule"
-                : origin?.kind === "command"
+                : isCommandNotificationOriginKind(origin?.kind)
                   ? "WithMate Command"
                   : "unknown"))),
     ];
@@ -210,7 +215,7 @@ export function composeProviderInput(
             : (localPrNotificationName(source.origin.kind) ??
               (source.origin.kind === "schedule"
                 ? "WithMate Schedule"
-                : source.origin.kind === "command"
+                : isCommandNotificationOriginKind(source.origin.kind)
                   ? "WithMate Command"
                   : "GUI user (" + LOCAL_USER_ID + ")"))),
       );

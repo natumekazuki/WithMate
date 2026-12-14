@@ -2183,7 +2183,9 @@ export class SessionRuntimeService {
     throwIfRunCanceled(runAbortController.signal, queued);
     if (queued?.isManagedRequestPending?.() === false)
       throw new QueuedTurnPreStartCanceledError(
-        "The input request no longer exists.",
+        queued.input.origin?.kind === "command-check-in"
+          ? "The command is no longer running."
+          : "The input request no longer exists.",
       );
     const currentTimestampLabel =
       this.deps.currentTimestampLabel ?? defaultCurrentTimestampLabel;

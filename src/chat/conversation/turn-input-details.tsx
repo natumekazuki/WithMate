@@ -11,6 +11,7 @@ import {
 import type { Message } from "../../../src-shared/session/session-state.js";
 import { SESSION_COMMAND_SPEAKER_NAME } from "../../../src-shared/session/conversation-page.js";
 import {
+  isCommandNotificationOriginKind,
   isManagedSubagentDelivery,
   localPrNotificationName,
   projectRetryInputAuthor,
@@ -515,7 +516,7 @@ export function TurnInputOriginAvatar({
   read: ReturnType<typeof useTurnInputRead>;
   origin?: ReturnType<typeof useTurnInputRead>["origin"];
 }) {
-  if (origin?.kind === "command")
+  if (isCommandNotificationOriginKind(origin?.kind))
     return (
       <div className="message-character-name">
         {SESSION_COMMAND_SPEAKER_NAME}
@@ -882,7 +883,9 @@ function TurnInputDetailsContent({
                     ) ??
                     (execution.retrySource.origin.kind === "schedule"
                       ? "WithMate Schedule"
-                      : execution.retrySource.origin.kind === "command"
+                      : isCommandNotificationOriginKind(
+                            execution.retrySource.origin.kind,
+                          )
                         ? SESSION_COMMAND_SPEAKER_NAME
                         : "You"))}
               </InputDetailRow>

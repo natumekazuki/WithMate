@@ -11,6 +11,7 @@ import { dirname, isAbsolute, join, win32 } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
+  sessionCommandCheckInMinutesSchema,
   sessionCommandInputSchema,
   sessionCommandExecutionIdSchema,
   shouldResumeSessionCommand,
@@ -25,6 +26,7 @@ import {
 import type {
   SessionTurnQueueCapturedInput,
   SessionTurnQueueDisplaySnapshot,
+  SessionTurnQueueReceipt,
 } from "../../src-shared/session/session-turn-queue.js";
 import { resolveSessionFilesDirectory } from "../files/session-files.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
@@ -75,6 +77,11 @@ export type SessionCommandOutcome = Pick<
     "completed" | "start_failed" | "interrupted" | "unknown" | "save_failed"
   >;
 };
+
+/** 実行中コマンドの定期確認を通常キューへ届けた結果。stop は実行終了や宛先失効による以後抑止を示す。 */
+export type SessionCommandCheckInDeliveryResult =
+  | { status: "enqueued"; receipt: SessionTurnQueueReceipt }
+  | { status: "skipped" | "stop" };
 
 /** 実行結果の正本と、再開入力に使う受付時点の宛先設定。 */
 type CommandRow = {
@@ -161,7 +168,8 @@ export class SessionCommandStorage {
             !isDeepStrictEqual(saved.target, target) ||
             saved.command !== input.command ||
             saved.cwd !== input.cwd ||
-            saved.resume !== input.resume
+            saved.resume !== input.resume ||
+            saved.checkInMinutes !== input.checkInMinutes
           )
             throw new SessionCommandRejectedError(
               "The command ID cannot be used for this request.",
@@ -399,6 +407,11 @@ export class SessionCommandStorage {
       }
       assertRuntimeTurnAdmission();
       this.save(result);
+      if (result.state === "stopping") {
+        new SessionTurnQueueStorageV6(this.db).cancelPendingCommandCheckIns(
+          executionId,
+        );
+      }
       if (result.finishedAt)
         skipOverlappedCommandOccurrences(
           this.db,
@@ -435,6 +448,7 @@ export class SessionCommandStorage {
   /** 起動の可能性があった行を不明にする。待機と取消済みの行には触れない。 */
   recover(groupsGone = true): void {
     this.transaction(() => {
+      const queue = new SessionTurnQueueStorageV6(this.db);
       for (const row of this.db
         .prepare(
           "SELECT * FROM session_commands WHERE state IN ('running','stopping')",
@@ -446,6 +460,7 @@ export class SessionCommandStorage {
         result.error =
           "WithMate closed before the command result could be confirmed.";
         this.save(result);
+        queue.cancelPendingCommandCheckIns(result.executionId);
       }
       if (groupsGone)
         this.db.exec(
@@ -523,6 +538,9 @@ export class SessionCommandStorage {
       result.error = stopped ? null : outcome.error;
       result.finishedAt = new Date().toISOString();
       this.save(result);
+      new SessionTurnQueueStorageV6(this.db).cancelPendingCommandCheckIns(
+        executionId,
+      );
       if (outcome.state !== "unknown")
         this.db
           .prepare(
@@ -601,6 +619,52 @@ export class SessionCommandStorage {
         )
         .run(executionId);
       return null;
+    });
+  }
+
+  /** 実行中の定期確認通知を、同じ SQLite トランザクション内で running と宛先世代を照合して通常キューへ登録する。 */
+  deliverCheckIn(
+    executionId: string,
+    sequence: number,
+  ): SessionCommandCheckInDeliveryResult {
+    if (!Number.isInteger(sequence) || sequence < 1) return { status: "stop" };
+    return this.transaction(() => {
+      const row = this.row(executionId);
+      if (!row) return { status: "stop" };
+      const result = this.result(row);
+      if (result.state !== "running") return { status: "stop" };
+      const parsedInterval = sessionCommandCheckInMinutesSchema.safeParse(
+        result.checkInMinutes,
+      );
+      if (!parsedInterval.success) return { status: "stop" };
+      const checkInMinutes = parsedInterval.data;
+      const digest = createHash("sha256")
+        .update(`command-check-in:${executionId}:${sequence}`)
+        .digest("hex");
+      const key = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-8${digest.slice(13, 16)}-8${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
+      const queue = new SessionTurnQueueStorageV6(this.db);
+      try {
+        this.assertTarget(result.target);
+        const receipt = queue.enqueueCommandCheckIn(
+          result.target,
+          {
+            executionId,
+            sequence,
+            checkInMinutes,
+            elapsedMinutes: sequence * checkInMinutes,
+            source: result.source,
+          },
+          JSON.parse(row.recipient_json) as SessionCommandRecipient,
+          key,
+        );
+        if (!receipt || receipt.state !== "queued")
+          return { status: "skipped" };
+        return { status: "enqueued", receipt };
+      } catch (error) {
+        if (error instanceof SessionCommandRejectedError)
+          return { status: "stop" };
+        throw error;
+      }
     });
   }
 

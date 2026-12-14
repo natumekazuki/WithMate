@@ -11,14 +11,29 @@ import {
 } from "../providers/owned-process.js";
 import type { SessionCommandOutcome } from "./session-command-storage.js";
 
+/** 実シェルの起動確認と終了・停止観測をサービス側へ伝えるライフサイクルフック。 */
+export type SessionCommandProcessLifecycle = {
+  /** 実シェルの spawn を確認した直後に呼ぶ。 */
+  onStarted?: () => void;
+  /** 実シェルの終了または停止要求を観測した直後（ログ flush 完了前）に呼ぶ。 */
+  onEnding?: () => void;
+};
+
 /** Windows の複数行は、cmd /c のインライン解釈に任せると先頭行だけになる。 */
 export async function runSessionCommand(
   command: SessionCommandResult,
   signal: AbortSignal,
   registerPosixGroup: (pid: number) => Promise<void>,
+  lifecycle?: SessionCommandProcessLifecycle,
 ): Promise<SessionCommandOutcome> {
   if (process.platform !== "win32" || !/[\r\n]/u.test(command.command))
-    return runCommandProcess(command, signal, registerPosixGroup);
+    return runCommandProcess(
+      command,
+      signal,
+      registerPosixGroup,
+      undefined,
+      lifecycle,
+    );
   if (signal.aborted)
     return { state: "interrupted", exitCode: null, error: null };
   let directory: string | undefined;
@@ -41,7 +56,13 @@ export async function runSessionCommand(
         error: "The command script could not be prepared.",
       };
     }
-    return await runCommandProcess(command, signal, registerPosixGroup, script);
+    return await runCommandProcess(
+      command,
+      signal,
+      registerPosixGroup,
+      script,
+      lifecycle,
+    );
   } finally {
     if (script) await rm(script, { force: true }).catch(() => undefined);
     if (directory) await rmdir(directory).catch(() => undefined);
@@ -54,6 +75,7 @@ async function runCommandProcess(
   signal: AbortSignal,
   registerPosixGroup: (pid: number) => Promise<void>,
   script?: string,
+  lifecycle?: SessionCommandProcessLifecycle,
 ): Promise<SessionCommandOutcome> {
   if (signal.aborted)
     return { state: "interrupted", exitCode: null, error: null };
@@ -116,15 +138,36 @@ async function runCommandProcess(
   child.on("error", () => undefined);
   child.stdin.on("error", () => undefined);
   child.stdin.end();
+  let endingNotified = false;
+  /** 実終了や停止要求を観測した直後に一度だけ通知し、ログ保存中の定期確認を抑止する。 */
+  const notifyEnding = () => {
+    if (endingNotified) return;
+    endingNotified = true;
+    lifecycle?.onEnding?.();
+  };
   const closed = new Promise<void>((resolve) =>
-    child.once("close", () => resolve()),
+    child.once("close", () => {
+      notifyEnding();
+      resolve();
+    }),
   );
   const exited = new Promise<void>((resolve) =>
-    child.once("exit", () => resolve()),
+    child.once("exit", () => {
+      notifyEnding();
+      resolve();
+    }),
   );
   const ready = owned.ready.then(
-    () => true,
-    () => false,
+    () => {
+      if (!endingNotified && !signal.aborted && owned.actualExit?.() == null) {
+        lifecycle?.onStarted?.();
+      }
+      return true;
+    },
+    () => {
+      notifyEnding();
+      return false;
+    },
   );
   let wakeStop!: () => void;
   const stop = new Promise<void>((resolve) => {
@@ -134,6 +177,7 @@ async function runCommandProcess(
   /** ログの保存中に届いた停止で、すでに観測した実シェルの終了を失わない。 */
   const onAbort = () => {
     abortedBeforeExit = owned.actualExit?.() == null;
+    notifyEnding();
     wakeStop();
   };
   signal.addEventListener("abort", onAbort, { once: true });
@@ -160,6 +204,7 @@ async function runCommandProcess(
       stop,
       ready.then((started) => (started ? closed : undefined)),
     ]);
+    notifyEnding();
     if (owned.hasProcesses()) owned.terminate();
     const deadline = Date.now() + 5000;
     while (owned.hasProcesses() && Date.now() < deadline) await delay(25);

@@ -289,6 +289,7 @@ export class MainSessionTurnQueueFacade {
             "local-pr-review",
             "schedule",
             "command",
+            "command-check-in",
           ].includes(origin.kind) ||
           origin.targetSessionId !== sessionId ||
           origin.targetIncarnationId !== owner.incarnationId ||
@@ -300,6 +301,7 @@ export class MainSessionTurnQueueFacade {
             "local-pr-review",
             "schedule",
             "command",
+            "command-check-in",
           ].includes(instructionOrigin.kind) ||
           instructionOrigin.targetSessionId !== sessionId ||
           instructionOrigin.targetIncarnationId !== owner.incarnationId ||

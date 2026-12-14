@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES } from "../../src-shared/session/session-command.js";
 
 /** 永続 FIFO の受付順と、結果保存中の Session を照会するためのテーブル。 */
 export const CREATE_SESSION_COMMAND_SCHEMA_SQL = `
@@ -30,6 +31,25 @@ export const CREATE_SESSION_COMMAND_SCHEMA_SQL = `
     CASE WHEN state = 'waiting' THEN position ELSE -position END
   );
 `;
+/** 旧版で定期確認間隔を持たない未終端コマンド予約と未実行待機行にだけ固定 30 分を補う。終端済み履歴は書き換えない。 */
+export function migrateLegacySessionCommandCheckInMinutes(
+  db: DatabaseSync,
+): void {
+  db.prepare(
+    `UPDATE session_schedules_v9
+     SET definition_json = json_set(definition_json, '$.input.checkInMinutes', ?)
+     WHERE state IN ('active', 'paused')
+       AND json_type(definition_json, '$.input.command') = 'text'
+       AND json_type(definition_json, '$.input.checkInMinutes') IS NULL`,
+  ).run(LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES);
+  db.prepare(
+    `UPDATE session_commands
+     SET result_json = json_set(result_json, '$.checkInMinutes', ?), publish_pending = 1
+     WHERE state = 'waiting'
+       AND json_type(result_json, '$.checkInMinutes') IS NULL`,
+  ).run(LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES);
+}
+
 /** Crew 削除で、結果の公開待ちや旧プロセスの停止未確認に使う実行行も失わない。 */
 export function readActiveSessionCommands(
   db: DatabaseSync,

@@ -28,20 +28,45 @@ type CommandServiceDeps = {
   protectAdmission<T>(target: SessionTarget, run: () => Promise<T>): Promise<T>;
   /** 確定済みの通常 Turn 受付を Main の配送処理へ通知する。 */
   notify(receipt: SessionTurnQueueReceipt): void;
+  /** 未配送の定期確認を取り消した宛先へ、通常キュー一覧の再取得を促す。 */
+  queueChanged?(target: SessionTarget): void;
   /** 保存状態が変わったことを一覧の購読へ伝える。 */
   changed?(): void;
   /** 即時受付と予約発火の後、会話に保存済みの受付を確認させる。 */
   acceptanceChanged?(target: SessionTarget): void;
   /** 実行枠を安全に進められない場合などをアプリログに残す。 */
   report(error: unknown): void;
+  /** 定期確認の基準となる現在時刻。省略時は実時計を使う。 */
+  now?(): Date;
+  /** 定期確認の待機タイマーを登録し、解除関数を返す。省略時は標準タイマーを使う。 */
+  setTimer?(callback: () => void, delayMs: number): () => void;
 };
+
+/** 実行中の単一コマンドと、その実開始起点の定期確認タイマー状態。 */
+type ActiveCommandExecution = {
+  executionId: string;
+  target: SessionTarget;
+  checkInMinutes: number | undefined;
+  controller: AbortController;
+  startedAtMs: number | null;
+  nextCheckInSequence: number;
+  ending: boolean;
+  checkInStopped: boolean;
+  cancelCheckInTimer: (() => void) | null;
+};
+
+/** 既定のタイマー登録。解除関数で待機中の定期確認を取り消せる。 */
+function defaultSetTimer(callback: () => void, delayMs: number): () => void {
+  const handle = setTimeout(callback, delayMs);
+  return () => clearTimeout(handle);
+}
 
 /** Window や起点 Turn が終了しても、Electron Main が永続キューを一件ずつ進める。 */
 export class SessionCommandService {
-  private active: { executionId: string; controller: AbortController } | null =
-    null;
+  private active: ActiveCommandExecution | null = null;
   private draining: Promise<void> | null = null;
   private readonly pending = new Set<Promise<unknown>>();
+  private readonly checkInDeliveries = new Set<Promise<void>>();
   private started = false;
   private recovery?: Promise<void>;
   private closing = false;
@@ -114,15 +139,21 @@ export class SessionCommandService {
   async close(): Promise<void> {
     this.closing = true;
     clearTimeout(this.notificationTimer);
-    this.active?.controller.abort();
+    if (this.active) {
+      this.active.ending = true;
+      this.clearCheckInTimer(this.active);
+      this.active.controller.abort();
+    }
     await Promise.allSettled([...this.pending]);
     await this.draining;
+    await Promise.allSettled([...this.checkInDeliveries]);
     await this.delivering;
   }
 
   /** 終了確認や DB 保守の準備中は新しい仕事を受付・開始しない。 */
   pause(): void {
     this.paused = true;
+    if (this.active) this.clearCheckInTimer(this.active);
   }
 
   /** 保守が受付を止めた後、確定待ちの受付と発火を解決する。実コマンドの終了は待たない。 */
@@ -133,8 +164,28 @@ export class SessionCommandService {
   /** 終了・DB 保守が取り消されたら、待機分だけ通常通り進める。 */
   resume(): void {
     this.paused = false;
+    if (
+      this.active &&
+      !this.active.ending &&
+      !this.active.checkInStopped &&
+      this.active.startedAtMs !== null
+    ) {
+      this.scheduleNextCheckIn(this.active);
+    }
     this.wake();
     this.wakeNotifications();
+  }
+
+  /** 起動直前の通常 Turn 開始判定から参照する。実プロセスが停止・終了観測済みなら false を返す。 */
+  isCheckInPending(executionId: string): boolean {
+    return Boolean(
+      this.active &&
+      this.active.executionId === executionId &&
+      !this.active.ending &&
+      !this.active.checkInStopped &&
+      !this.active.controller.signal.aborted &&
+      !this.closing,
+    );
   }
 
   /** 保存した実行を受理済みとして起こす。発火の呼び出し元の Turn の権限は持ち越さない。 */
@@ -188,7 +239,10 @@ export class SessionCommandService {
         executionId,
         operation === "command_cancel" ? "cancel" : "stop",
       );
-      if (result.state === "stopping") this.applyStop(executionId);
+      if (result.state === "stopping") {
+        this.applyStop(executionId);
+        this.deps.queueChanged?.(result.target);
+      }
       this.deps.changed?.();
       return result;
     } catch (error) {
@@ -244,8 +298,11 @@ export class SessionCommandService {
 
   /** Worker が停止を確定した実行と、管理中のプロセスを照合する。 */
   private applyStop(executionId: string): void {
-    if (this.active?.executionId === executionId)
+    if (this.active?.executionId === executionId) {
+      this.active.ending = true;
+      this.clearCheckInTimer(this.active);
       this.active.controller.abort();
+    }
   }
 
   /** 結果と通知登録が確定したら、通常 Turn の開始や完了を待たず次へ移る。 */
@@ -259,7 +316,18 @@ export class SessionCommandService {
       }
       if (command.state !== "running") continue;
       const controller = new AbortController();
-      this.active = { executionId: command.executionId, controller };
+      const entry: ActiveCommandExecution = {
+        executionId: command.executionId,
+        target: command.target,
+        checkInMinutes: command.checkInMinutes,
+        controller,
+        startedAtMs: null,
+        nextCheckInSequence: 1,
+        ending: false,
+        checkInStopped: false,
+        cancelCheckInTimer: null,
+      };
+      this.active = entry;
       let outcome: Awaited<ReturnType<typeof runSessionCommand>>;
       try {
         // claim の応答が届く前に stop が確定した場合も、古い running を使って起動しない。
@@ -273,6 +341,7 @@ export class SessionCommandService {
           this.paused
         ) {
           await this.deps.store.releaseUnstarted(command.executionId);
+          this.deps.queueChanged?.(command.target);
           this.deps.changed?.();
           continue;
         }
@@ -284,8 +353,30 @@ export class SessionCommandService {
             await this.deps.store.recordProcessGroup(command.executionId, pid);
             controller.signal.throwIfAborted();
           },
+          {
+            /** 実シェルの spawn を確認した時刻を起点に定期確認を開始する。 */
+            onStarted: () => {
+              if (
+                this.active !== entry ||
+                entry.ending ||
+                entry.checkInStopped ||
+                controller.signal.aborted ||
+                this.closing
+              )
+                return;
+              entry.startedAtMs = this.now().getTime();
+              if (!this.paused) this.scheduleNextCheckIn(entry);
+            },
+            /** プロセス終了・停止の観測直後に確認タイマーと開始前判定を止める。 */
+            onEnding: () => {
+              entry.ending = true;
+              this.clearCheckInTimer(entry);
+            },
+          },
         );
       } finally {
+        entry.ending = true;
+        this.clearCheckInTimer(entry);
         this.active = null;
       }
       /** 保存済みか分からない応答を、同じ終端と通知 ID で照合し直す。 */
@@ -294,6 +385,7 @@ export class SessionCommandService {
         if (!(error instanceof StorageWorkerUnknownOutcomeError)) throw error;
         return finish();
       });
+      this.deps.queueChanged?.(command.target);
       this.deps.changed?.();
       this.wakeNotifications();
       if (outcome.state === "unknown")
@@ -301,6 +393,114 @@ export class SessionCommandService {
           outcome.error ?? "Command ownership could not be confirmed.",
         );
     }
+  }
+
+  /** 実開始時刻からの累積時刻で次の定期確認を予約する。 */
+  private scheduleNextCheckIn(entry: ActiveCommandExecution): void {
+    this.clearCheckInTimer(entry);
+    if (
+      this.active !== entry ||
+      entry.ending ||
+      entry.checkInStopped ||
+      entry.controller.signal.aborted ||
+      entry.startedAtMs === null ||
+      this.closing ||
+      this.paused
+    )
+      return;
+    const minutes = entry.checkInMinutes;
+    if (
+      typeof minutes !== "number" ||
+      !Number.isInteger(minutes) ||
+      minutes < 1
+    )
+      return;
+    const sequence = entry.nextCheckInSequence;
+    const dueAtMs = entry.startedAtMs + sequence * minutes * 60_000;
+    const delayMs = Math.max(dueAtMs - this.now().getTime(), 0);
+    const register = this.deps.setTimer ?? defaultSetTimer;
+    let cancel!: () => void;
+    cancel = register(() => {
+      if (entry.cancelCheckInTimer === cancel) entry.cancelCheckInTimer = null;
+      this.fireCheckIn(entry, sequence);
+    }, delayMs);
+    entry.cancelCheckInTimer = cancel;
+  }
+
+  /** コマンド終了や FIFO に依存せず、実行中だけ定期確認を通常 Turn キューへ渡す。 */
+  private fireCheckIn(entry: ActiveCommandExecution, sequence: number): void {
+    if (
+      this.active !== entry ||
+      entry.ending ||
+      entry.checkInStopped ||
+      entry.controller.signal.aborted ||
+      this.closing ||
+      this.paused
+    )
+      return;
+    const work = runWithoutRuntimeTurnAdmission(() =>
+      this.deliverCheckInOnce(entry, sequence),
+    );
+    this.checkInDeliveries.add(work);
+    void work.finally(() => this.checkInDeliveries.delete(work));
+  }
+
+  /** 現在の実行に対する定期確認を 1 回だけ配送し、継続中なら次回を予約する。 */
+  private async deliverCheckInOnce(
+    entry: ActiveCommandExecution,
+    sequence: number,
+  ): Promise<void> {
+    let stopped = false;
+    try {
+      /** 応答を失った場合も同じ回番号の冪等キーで再照合する。 */
+      const deliver = () =>
+        this.deps.store.deliverCheckIn(entry.executionId, sequence);
+      const result = await deliver().catch((error: unknown) => {
+        if (!(error instanceof StorageWorkerUnknownOutcomeError)) throw error;
+        return deliver();
+      });
+      if (result.status === "stop") {
+        stopped = true;
+        entry.checkInStopped = true;
+        this.clearCheckInTimer(entry);
+        return;
+      }
+      if (
+        result.status === "enqueued" &&
+        this.active === entry &&
+        !entry.ending &&
+        !entry.controller.signal.aborted &&
+        !this.closing
+      ) {
+        this.deps.notify(result.receipt);
+      }
+    } catch (error) {
+      this.deps.report(error);
+    } finally {
+      if (
+        !stopped &&
+        this.active === entry &&
+        !entry.ending &&
+        !entry.checkInStopped &&
+        !entry.controller.signal.aborted &&
+        !this.closing &&
+        !this.paused
+      ) {
+        entry.nextCheckInSequence = sequence + 1;
+        this.scheduleNextCheckIn(entry);
+      }
+    }
+  }
+
+  /** 進行中の定期確認タイマーだけを解除する。 */
+  private clearCheckInTimer(entry: ActiveCommandExecution): void {
+    entry.cancelCheckInTimer?.();
+    entry.cancelCheckInTimer = null;
+  }
+
+  /** 基準時刻。テスト時は疑似時計を差し替える。 */
+  private now(): Date {
+    return this.deps.now?.() ?? new Date();
   }
 
   /** 通知の受付だけを再照合する。受付先が止まっても実行枠を確保しない。 */

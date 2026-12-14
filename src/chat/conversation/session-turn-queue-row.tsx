@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import type { CSSProperties } from "react";
 import {
+  isCommandNotificationOriginKind,
   isManagedSubagentDelivery,
   localPrNotificationName,
   type SessionTurnQueueReceipt,
@@ -121,7 +122,7 @@ function SessionTurnQueueControls({
     !receipt.captured.coordination &&
     !localPrNotificationName(receipt.captured.origin?.kind) &&
     receipt.captured.retrySource?.origin.kind !== "local-pr-review" &&
-    receipt.captured.origin?.kind !== "command" &&
+    !isCommandNotificationOriginKind(receipt.captured.origin?.kind) &&
     !isManagedSubagentDelivery(receipt.captured.origin);
   const statusRef = useRef<HTMLDivElement>(null);
   const moveFocus = useRef<HTMLButtonElement | null>(null);
@@ -314,7 +315,8 @@ export function SessionTurnQueueRow(
         className={`message-row ${role}`}
         data-message-source="turn-queue"
       >
-        {isSessionOrigin || origin?.kind === "command" ? (
+        {origin &&
+        (isSessionOrigin || isCommandNotificationOriginKind(origin.kind)) ? (
           <TurnInputOriginAvatar read={read} origin={origin} />
         ) : null}
         <div
