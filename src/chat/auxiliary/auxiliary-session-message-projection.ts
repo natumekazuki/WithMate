@@ -58,13 +58,14 @@ export type MessageListAuxiliarySession = Pick<
 /** 指定した補助会話の履歴から応答の位置を調べるための最小入力。 */
 type AuxiliaryMessageLookupSession = Pick<AuxiliarySession, "id" | "messages">;
 
-/** 未確定の応答本文と、保存済みの応答に表示を引き継ぐための会話・履歴位置。 */
+/** 未確定の応答本文と宛先、保存済みの応答に表示を引き継ぐための会話・履歴位置。 */
 export type LiveAssistantProjection = {
   sessionId: string;
   threadId: string | null;
   withMateTurnId?: string;
   messageIndex: number;
   text: string;
+  mentionsUser?: true;
 };
 
 /** 未確定応答の重ね合わせと、一覧の基準となる履歴の由来を指定する。 */
@@ -297,6 +298,7 @@ export function buildMessageListProjection(
     messages.push({
       role: "assistant",
       text: liveAssistant.text,
+      ...(liveAssistant.mentionsUser ? { mentionsUser: true } : {}),
       ...(group ? { accent: true } : {}),
     });
     sources.push({
@@ -393,7 +395,14 @@ export function projectLiveAssistantOnSessionHistory(
   }
 
   return {
-    messages: [...history.messages, { role: "assistant", text: live.text }],
+    messages: [
+      ...history.messages,
+      {
+        role: "assistant",
+        text: live.text,
+        ...(live.mentionsUser ? { mentionsUser: true } : {}),
+      },
+    ],
     sources: [
       ...history.sources,
       {

@@ -109,15 +109,18 @@ function turnResponsePosition(
   for (const [index, message] of history.entries()) {
     const messageSeq = getMessageHistoryIndex(message, index);
     if (messageSeq < seq) continue;
+    while (seq < messageSeq && confirmedInputs?.get(seq) === withMateTurnId)
+      seq++;
     if (
       messageSeq !== seq ||
       message.role !== "user" ||
       (message.turnInput?.turnId ?? confirmedInputs?.get(seq)) !==
         withMateTurnId
     )
-      break;
+      return seq;
     seq++;
   }
+  while (confirmedInputs?.get(seq) === withMateTurnId) seq++;
   return seq;
 }
 
@@ -125,6 +128,7 @@ function turnResponsePosition(
 function positionResponseBridge<T extends Omit<ResponseBridge, "text">>(
   bridge: T,
   history: readonly Message[],
+  confirmedInputs: ReadonlyMap<number, string>,
 ): T {
   if (!bridge.withMateTurnId || bridge.userMessageSeq === undefined)
     return bridge;
@@ -132,6 +136,7 @@ function positionResponseBridge<T extends Omit<ResponseBridge, "text">>(
     history,
     bridge.userMessageSeq,
     bridge.withMateTurnId,
+    confirmedInputs,
   );
   return messageIndex === bridge.messageIndex
     ? bridge
@@ -1107,6 +1112,20 @@ export function useConversationMessageColumn({
     : api || frame
       ? (liveRun?.assistantText ?? "")
       : baseProps.liveRunAssistantText;
+  const confirmedInputs = useMemo(
+    () =>
+      new Map(
+        queue.receipts.flatMap((receipt) =>
+          receipt.state === "completed" &&
+          receipt.inputTurnId &&
+          receipt.turnId &&
+          receipt.userMessageSeq !== null
+            ? [[receipt.userMessageSeq, receipt.turnId] as const]
+            : [],
+        ),
+      ),
+    [queue.receipts],
+  );
   const queuedResponseIndex = queue.receipts.reduce((index, receipt) => {
     const ownsRun =
       (receipt.state === "running" && !receipt.inputTurnId) ||
@@ -1158,6 +1177,33 @@ export function useConversationMessageColumn({
     bridgeRun?.queueReceipt?.incarnationId === queueIncarnationId
       ? bridgeRun.queueReceipt
       : undefined;
+  if (retainedBridges.current.owner !== pageOwner)
+    retainedBridges.current = { owner: pageOwner, projections: [] };
+  if (
+    !liveBelongsHere &&
+    rawLiveRun?.turnId &&
+    conversation.liveBridgeBody?.turnId === rawLiveRun.turnId
+  ) {
+    conversation.bridge = null;
+    delete conversation.liveBridgeBody;
+  }
+  const previousBridge = conversation.bridge;
+  const previousBody = conversation.liveBridgeBody;
+  const sameBridgeTurn =
+    bridgeRun?.sessionTurnId && previousBridge?.withMateTurnId
+      ? bridgeRun.sessionTurnId === previousBridge.withMateTurnId
+      : previousBody?.turnId === liveRun?.turnId;
+  const liveOwnsPreviousBridge =
+    !!previousBody &&
+    !!(bridgeRun?.sessionTurnId || bridgeRun?.turnId) &&
+    sameBridgeTurn;
+  const liveMentionsUser =
+    hasActiveRun &&
+    !isResponseBindingPending &&
+    bridgeRun?.mentionsUser === true;
+  const bridgeMentionsUser = hasActiveRun
+    ? liveMentionsUser
+    : liveOwnsPreviousBridge && previousBridge?.mentionsUser;
   const currentBridge = assistantText
     ? positionResponseBridge(
         {
@@ -1183,31 +1229,17 @@ export function useConversationMessageColumn({
             queuedResponseIndex,
           ),
           text: assistantText,
+          ...(bridgeMentionsUser ? { mentionsUser: true as const } : {}),
         },
         tailMessages,
+        confirmedInputs,
       )
     : null;
-  if (retainedBridges.current.owner !== pageOwner)
-    retainedBridges.current = { owner: pageOwner, projections: [] };
-  if (
-    !liveBelongsHere &&
-    rawLiveRun?.turnId &&
-    conversation.liveBridgeBody?.turnId === rawLiveRun.turnId
-  ) {
-    conversation.bridge = null;
-    delete conversation.liveBridgeBody;
-  }
-  const previousBridge = conversation.bridge;
-  const previousBody = conversation.liveBridgeBody;
-  const isDifferentTurn =
-    currentBridge?.withMateTurnId && previousBridge?.withMateTurnId
-      ? currentBridge.withMateTurnId !== previousBridge.withMateTurnId
-      : previousBody?.turnId !== liveRun?.turnId;
   if (
     currentBridge &&
     previousBridge &&
     previousBody &&
-    isDifferentTurn &&
+    !sameBridgeTurn &&
     previousBridge.messageIndex !== currentBridge.messageIndex
   ) {
     if (
@@ -1229,7 +1261,9 @@ export function useConversationMessageColumn({
       : 0;
   const positionedRetained = enabled
     ? retainedBridges.current.projections
-        .map((candidate) => positionResponseBridge(candidate, tailMessages))
+        .map((candidate) =>
+          positionResponseBridge(candidate, tailMessages, confirmedInputs),
+        )
         .filter((candidate) => candidate.messageIndex >= displayWindowStart)
     : [];
   retainedBridges.current.projections = positionedRetained.filter(
@@ -1240,9 +1274,20 @@ export function useConversationMessageColumn({
     const { text, ...position } = currentBridge;
     conversation.bridge = position;
     conversation.liveBridgeBody = { text, turnId: liveRun?.turnId };
+  } else if (
+    previousBridge &&
+    liveOwnsPreviousBridge &&
+    hasActiveRun &&
+    !isResponseBindingPending
+  ) {
+    // 同じ Turn の本文が一時的に空でも、宛先の変更は保存待ちの行に反映する。
+    conversation.bridge = {
+      ...previousBridge,
+      mentionsUser: liveMentionsUser || undefined,
+    };
   }
   const remembered = conversation.bridge
-    ? positionResponseBridge(conversation.bridge, tailMessages)
+    ? positionResponseBridge(conversation.bridge, tailMessages, confirmedInputs)
     : null;
   conversation.bridge = remembered;
   const cachedMessage = remembered
@@ -1292,20 +1337,6 @@ export function useConversationMessageColumn({
   const savedInputs = useMemo(
     () => savedQueuedInputSeqs(tailMessages),
     [tailMessages],
-  );
-  const confirmedInputs = useMemo(
-    () =>
-      new Map(
-        queue.receipts.flatMap((receipt) =>
-          receipt.state === "completed" &&
-          receipt.inputTurnId &&
-          receipt.turnId &&
-          receipt.userMessageSeq !== null
-            ? [[receipt.userMessageSeq, receipt.turnId] as const]
-            : [],
-        ),
-      ),
-    [queue.receipts],
   );
   for (const receipt of queue.receipts) {
     const seq = receipt.userMessageSeq ?? savedInputs.get(receipt.id);
@@ -1452,13 +1483,14 @@ export function useConversationMessageColumn({
       bridgeKey,
       bridge?.messageIndex,
       bridge?.text,
+      bridge?.mentionsUser,
       isBrowsing,
     ],
   );
   const retainedSignature = retainedBridges.current.projections
     .map(
       (candidate) =>
-        `${candidate.messageIndex}:${candidate.withMateTurnId}:${candidate.text.length}`,
+        `${candidate.messageIndex}:${candidate.withMateTurnId}:${candidate.text.length}:${candidate.mentionsUser === true}`,
     )
     .join(",");
   const liveProjection = useMemo(() => {
@@ -2829,11 +2861,10 @@ export function useConversationMessageColumn({
             ? baseProps.pendingRunIndicatorAnnouncement
             : "Running",
     liveRunAssistantText: assistantText,
-    liveMentionsUser:
+    pendingMentionsUser:
       !isBrowsing &&
-      hasActiveRun &&
-      !isResponseBindingPending &&
-      liveRun?.mentionsUser === true,
+      liveMentionsUser &&
+      !(responseIndex >= 0 && (currentBridge || liveOwnsPreviousBridge)),
     hasLiveRunAssistantText: assistantText.length > 0,
     liveApprovalRequest: isResponseBindingPending
       ? null

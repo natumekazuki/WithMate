@@ -830,7 +830,7 @@ function renderSessionMessageColumn(options: {
   liveApprovalRequest?: LiveApprovalRequest | null;
   liveElicitationRequest?: LiveElicitationRequest | null;
   liveRunAssistantText?: string;
-  liveMentionsUser?: boolean;
+  pendingMentionsUser?: boolean;
   liveRunErrorMessage?: string;
   pendingMessageText?: string;
   pendingMessageTextVisible?: boolean;
@@ -868,7 +868,7 @@ function renderSessionMessageColumn(options: {
       liveElicitationRequest: options.liveElicitationRequest ?? null,
       elicitationActionRequestId: null,
       liveRunAssistantText: options.liveRunAssistantText ?? "",
-      liveMentionsUser: options.liveMentionsUser,
+      pendingMentionsUser: options.pendingMentionsUser,
       hasLiveRunAssistantText: !!options.liveRunAssistantText,
       liveRunErrorMessage: options.liveRunErrorMessage ?? "",
       pendingMessageText: options.pendingMessageText,
@@ -896,19 +896,18 @@ function renderSessionMessageColumn(options: {
   );
 }
 
-/** 宛先の表示を応答本文から分け、進行中の解除で過去の確定回答まで消さない。 */
-test("chat shows the live and saved user address outside the message body", () => {
+/** 保存済み応答と本文のない待機行は、カード枠外の話者名として宛先を表示する。 */
+test("chat shows the pending and saved user address in the speaker slot", () => {
   const messages: Message[] = [
     { role: "assistant", text: "Saved response", mentionsUser: true },
     { role: "user", text: "Next question" },
   ];
-  for (const liveMentionsUser of [false, true]) {
+  for (const pendingMentionsUser of [false, true]) {
     const dom = new JSDOM(
       renderSessionMessageColumn({
         messages,
         isRunning: true,
-        liveRunAssistantText: "Live response",
-        liveMentionsUser,
+        pendingMentionsUser,
       }),
     );
     try {
@@ -917,7 +916,7 @@ test("chat shows the live and saved user address outside the message body", () =
         document.querySelectorAll(".message-row.assistant"),
       );
       assert.equal(
-        saved.querySelector(".message-character-name")?.textContent,
+        saved.querySelector(":scope > .message-character-name")?.textContent,
         "Test Character@User",
       );
       assert.equal(
@@ -925,8 +924,8 @@ test("chat shows the live and saved user address outside the message body", () =
         "Saved response",
       );
       assert.equal(
-        pending.querySelector(".message-character-name")?.textContent,
-        liveMentionsUser ? "Test Character@User" : undefined,
+        pending.querySelector(":scope > .message-character-name")?.textContent,
+        pendingMentionsUser ? "Test Character@User" : undefined,
       );
     } finally {
       dom.window.close();
