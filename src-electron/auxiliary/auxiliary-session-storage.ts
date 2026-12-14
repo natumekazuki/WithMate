@@ -41,6 +41,7 @@ import {
 } from "./managed-subagent-caller.js";
 import {
   QueuedInputPreDispatchError,
+  QueuedTurnPreStartCanceledError,
   type QueuedRunningInput,
 } from "../session/session-runtime-storage-contract.js";
 import {
@@ -762,20 +763,36 @@ export class AuxiliarySessionStorage {
         if (input.queuedTurn) {
           const row = db
             .prepare(
-              `SELECT dispatched_json AS captured_json FROM session_turn_queue_v6 WHERE id = ?
-          AND session_id = ? AND auxiliary_session_id = ? AND incarnation_id = ? AND state = 'starting' AND input_turn_id IS NULL AND dispatched_json IS NOT NULL`,
+              `SELECT state, reason, dispatched_json AS captured_json FROM session_turn_queue_v6 WHERE id = ?
+          AND session_id = ? AND auxiliary_session_id = ? AND incarnation_id = ? AND input_turn_id IS NULL AND dispatched_json IS NOT NULL`,
             )
             .get(
               input.queuedTurn.queueId,
               current.parentSessionId,
               current.id,
               current.createdAt,
-            ) as { captured_json: string } | undefined;
+            ) as
+            | {
+                state: string;
+                reason: string | null;
+                captured_json: string;
+              }
+            | undefined;
           if (!row)
             throw new Error("The Auxiliary queued turn is not starting.");
           const captured = JSON.parse(
             row.captured_json,
           ) as SessionTurnQueueCapturedInput;
+          if (
+            row.state === "canceled" &&
+            captured.origin?.kind === "command-check-in"
+          ) {
+            throw new QueuedTurnPreStartCanceledError(
+              row.reason ?? "The command is no longer running.",
+            );
+          }
+          if (row.state !== "starting")
+            throw new Error("The Auxiliary queued turn is not starting.");
           const turn = input.queuedTurn.turn;
           if (
             captured.request.userMessage !== input.userMessage.text ||

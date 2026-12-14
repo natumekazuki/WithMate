@@ -682,6 +682,15 @@ export class SessionCommandStorage {
     });
   }
 
+  /** 実シェルの終了観測直後に、ログ保存完了を待たず未開始の定期確認だけを通常キューから失効させる。 */
+  cancelPendingCheckIns(executionId: string): void {
+    this.transaction(() => {
+      new SessionTurnQueueStorageV6(this.db).cancelPendingCommandCheckIns(
+        executionId,
+      );
+    });
+  }
+
   /** Main が保存済みの受付で通常キューの配送を促したことを記録する。 */
   acknowledgeNotification(executionId: string, receiptId: string): void {
     this.db

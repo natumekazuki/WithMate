@@ -409,17 +409,15 @@ export class SessionCommandService {
             entry.startedAtMs = this.nowMs();
             if (!this.paused) this.scheduleNextCheckIn(entry);
           },
-          /** プロセス終了・停止の観測直後に確認タイマーと開始前判定を止める。 */
+          /** プロセス終了・停止の観測直後に確認タイマー・未開始確認・開始前判定を止める。 */
           onEnding: () => {
-            entry.ending = true;
-            this.clearCheckInTimer(entry);
+            this.stopActiveCheckIns(entry, true);
           },
         },
         this.deps.spawnOwnedCommand,
       );
     } finally {
-      entry.ending = true;
-      this.clearCheckInTimer(entry);
+      this.stopActiveCheckIns(entry, false);
     }
     /** 保存応答だけが不明なら、同じ実行 ID と終端で照合する。 */
     const finish = () => this.deps.store.finish(executionId, outcome);
@@ -498,6 +496,7 @@ export class SessionCommandService {
     entry: ActiveCommandExecution,
     sequence: number,
   ): Promise<void> {
+    if (this.isCheckInStopped(entry)) return;
     const minutes = entry.checkInMinutes;
     const intervalMs =
       typeof minutes === "number" && Number.isInteger(minutes) && minutes >= 1
@@ -514,11 +513,15 @@ export class SessionCommandService {
         : sequence;
     let stopped = false;
     try {
-      /** 応答を失った場合も同じ回番号の冪等キーで再照合する。 */
+      /** 応答を失った場合も同じ回番号の冪等キーで再照合する。終了観測後は再試行せず未開始確認を失効させる。 */
       const deliver = () =>
         this.deps.store.deliverCheckIn(entry.executionId, effectiveSequence);
-      const result = await deliver().catch((error: unknown) => {
+      const result = await deliver().catch(async (error: unknown) => {
         if (!(error instanceof StorageWorkerUnknownOutcomeError)) throw error;
+        if (this.isCheckInStopped(entry)) {
+          await this.cancelPendingCheckInsOnce(entry);
+          return { status: "stop" as const };
+        }
         return deliver();
       });
       if (result.status === "stop") {
@@ -527,30 +530,66 @@ export class SessionCommandService {
         this.clearCheckInTimer(entry);
         return;
       }
-      if (
-        result.status === "enqueued" &&
-        this.active.get(entry.executionId) === entry &&
-        !entry.ending &&
-        !entry.controller.signal.aborted &&
-        !this.closing
-      ) {
+      if (result.status === "enqueued") {
+        if (this.isCheckInStopped(entry)) {
+          stopped = true;
+          await this.cancelPendingCheckInsOnce(entry);
+          return;
+        }
         this.deps.notify(result.receipt, false);
       }
     } catch (error) {
       this.deps.report(error);
     } finally {
-      if (
-        !stopped &&
-        this.active.get(entry.executionId) === entry &&
-        !entry.ending &&
-        !entry.checkInStopped &&
-        !entry.controller.signal.aborted &&
-        !this.closing &&
-        !this.paused
-      ) {
+      if (!stopped && !this.isCheckInStopped(entry) && !this.paused) {
         entry.nextCheckInSequence = effectiveSequence + 1;
         this.scheduleNextCheckIn(entry);
       }
+    }
+  }
+
+  /** この実行の定期確認がすでに終了・停止・終了準備に入っているか判定する。 */
+  private isCheckInStopped(entry: ActiveCommandExecution): boolean {
+    return (
+      this.active.get(entry.executionId) !== entry ||
+      entry.ending ||
+      entry.checkInStopped ||
+      entry.controller.signal.aborted ||
+      this.closing
+    );
+  }
+
+  /** 終了観測時にタイマーを止め、必要なら保存境界で未開始の定期確認（queued / starting）も即座に失効させる。 */
+  private stopActiveCheckIns(
+    entry: ActiveCommandExecution,
+    cancelInStorage: boolean,
+  ): void {
+    entry.ending = true;
+    entry.checkInStopped = true;
+    this.clearCheckInTimer(entry);
+    if (!cancelInStorage) return;
+    const work = runWithoutRuntimeTurnAdmission(() =>
+      this.cancelPendingCheckInsOnce(entry),
+    );
+    this.checkInDeliveries.add(work);
+    void work.finally(() => this.checkInDeliveries.delete(work));
+  }
+
+  /** 未開始の定期確認を SQLite のキュー境界で失効させる。応答不明なら冪等 UPDATE を一度だけ再照合する。 */
+  private async cancelPendingCheckInsOnce(
+    entry: ActiveCommandExecution,
+  ): Promise<void> {
+    try {
+      /** 応答不明でも安全に再実行できる未開始確認の取消を Worker へ送る。 */
+      const cancel = () =>
+        this.deps.store.cancelPendingCheckIns(entry.executionId);
+      await cancel().catch((error: unknown) => {
+        if (!(error instanceof StorageWorkerUnknownOutcomeError)) throw error;
+        return cancel();
+      });
+      this.deps.queueChanged?.(entry.target);
+    } catch (error) {
+      this.deps.report(error);
     }
   }
 

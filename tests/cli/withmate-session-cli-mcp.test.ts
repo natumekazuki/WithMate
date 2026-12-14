@@ -1814,6 +1814,35 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         "unknown",
         /Use schedule_get with the same ID/,
       ],
+      [
+        "command_get",
+        { executionId: requestId, statusOnly: true },
+        "none",
+        new RegExp(
+          `Retry command_get with executionId ${requestId} and statusOnly: true`,
+        ),
+      ],
+      [
+        "command_get",
+        { executionId: requestId },
+        "none",
+        new RegExp(
+          `Check command_get with executionId ${requestId}\\. Do not automatically resend`,
+        ),
+      ],
+      [
+        "command_run",
+        {
+          requestId,
+          command: "echo status",
+          cwd: process.cwd(),
+          checkInMinutes: 15,
+        },
+        "unknown",
+        new RegExp(
+          `Check command_get with executionId ${requestId}\\. Do not automatically resend`,
+        ),
+      ],
     ] as const) {
       const command = await cli(
         operation.replaceAll("_", "-"),

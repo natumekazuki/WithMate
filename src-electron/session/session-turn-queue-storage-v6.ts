@@ -586,13 +586,16 @@ export class SessionTurnQueueStorageV6 {
     ).receipt;
   }
 
-  /** 停止要求または終端が確定した実行に紐づく未配送の定期確認だけを通常キューから取り消す。 */
+  /** 停止要求・終了観測・終端が確定した実行に紐づく未開始の定期確認（queued / 未コミット starting）を通常キューから取り消す。 */
   cancelPendingCommandCheckIns(executionId: string): void {
     this.db
       .prepare(
         `UPDATE session_turn_queue_v6
-         SET state = 'canceled', updated_at = ?
-         WHERE state = 'queued'
+         SET state = 'canceled',
+             reason = COALESCE(reason, 'The command is no longer running.'),
+             updated_at = ?
+         WHERE state IN ('queued', 'starting')
+           AND turn_id IS NULL
            AND json_extract(accepted_json, '$.origin.kind') = 'command-check-in'
            AND json_extract(accepted_json, '$.origin.commandCheckIn.executionId') = ?`,
       )
