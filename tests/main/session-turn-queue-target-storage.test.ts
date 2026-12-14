@@ -1924,8 +1924,9 @@ test("system notices support Steer and collection without becoming editable", as
         exitCode: 0,
         error: null,
       });
-      const command = await commands.deliverNotification(executionId);
-      assert.ok(command);
+      const notification = await commands.deliverNotification(executionId);
+      assert.ok(notification);
+      const { receipt: command } = notification;
       await commands.acknowledgeNotification(executionId, command.id);
       const receipts = [notice, command];
       assert.deepEqual(
@@ -1969,7 +1970,8 @@ test("system notices support Steer and collection without becoming editable", as
         store: queue,
         /** この Turn の完了までは通常配送させない。 */
         isRunInFlight: () => true,
-        sendInput: append,
+        /** 手動 Steer の履歴では回収用の未解放 Turn 一覧を渡さない。 */
+        sendInput: (receipt, inputTurnId) => append(receipt, inputTurnId),
         /** 待機通知が別 Turn で開始したらテストを失敗させる。 */
         dispatch: async () => {
           throw new Error("Unexpected new Turn");
