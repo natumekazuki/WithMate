@@ -232,8 +232,8 @@ function createTestRuntime(
   return new SessionRuntimeService(deps);
 }
 
-/** 終端後に取得済みの自動 Coordination だけを、同じ受領へ戻せる未送出として分類する。 */
-it("Antigravity distinguishes automatic Coordination from explicit Steer after the target Turn ends", async () => {
+/** 終端後の自動配送だけを、同じ受領へ戻せる未送出として分類する。 */
+it("Antigravity distinguishes automatic delivery from explicit Steer after the target Turn ends", async () => {
   const session = createSession({ provider: "antigravity" });
   const run = mock.fn(async () => createPartialResult());
   const runtime = createProgressRuntime(session, run, {});
@@ -247,10 +247,10 @@ it("Antigravity distinguishes automatic Coordination from explicit Steer after t
     },
     attachments: [],
   };
-  for (const automatic of [false, true]) {
+  for (const delivery of ["manual", "coordination", "command"] as const) {
     const captured = {
       ...input,
-      ...(automatic
+      ...(delivery === "coordination"
         ? {
             coordination: {
               id: "consultation",
@@ -287,10 +287,15 @@ it("Antigravity distinguishes automatic Coordination from explicit Steer after t
           dispatched: captured,
         },
         "ended",
+        undefined,
+        delivery === "command" ? "1" : undefined,
       ),
       (error: Error) => {
         assert.match(error.message, /no longer accepts input/);
-        return error instanceof QueuedInputPreDispatchError === automatic;
+        return (
+          error instanceof QueuedInputPreDispatchError ===
+          (delivery !== "manual")
+        );
       },
     );
   }
@@ -5321,6 +5326,36 @@ describe("SessionRuntimeService", () => {
       () => live?.inputAvailable === true,
       "active queued input turn",
     );
+    const mismatchedCommand = structuredClone(receipt);
+    mismatchedCommand.captured.origin = mismatchedCommand.dispatched!.origin = {
+      kind: "command",
+      operation: "send",
+      targetSessionId: stored.id,
+      targetIncarnationId: getSessionIncarnationId(stored),
+      command: {
+        executionId: "63800000-0000-4000-8000-000000000001",
+        exitCode: 0,
+        resultPath: "result.json",
+        source: {
+          target: {
+            kind: "main",
+            sessionId: stored.id,
+            incarnationId: getSessionIncarnationId(stored),
+          },
+          turnId: "2",
+        },
+      },
+    };
+    await assert.rejects(
+      service.steerQueuedSessionTurn(
+        mismatchedCommand,
+        "provider-turn",
+        undefined,
+        "2",
+      ),
+      QueuedInputPreDispatchError,
+    );
+    assert.equal(sent.length, 0);
     receipt.captured.request.replyTo = { ...replyTo, seq: 98 };
     const steer = service.steerQueuedSessionTurn(receipt, "provider-turn");
     await waitForCondition(() => verifying, "captured verification held");

@@ -1248,6 +1248,7 @@ export class SessionRuntimeService {
     receipt: SessionTurnQueueReceipt,
     expectedTurnId: string,
     isManagedRequestPending?: () => boolean,
+    commandSourceTurnId?: string,
   ): Promise<SteerSessionTurnResult> {
     if (!receipt.dispatched)
       return Promise.reject(
@@ -1268,6 +1269,7 @@ export class SessionRuntimeService {
               );
           }
         : undefined,
+      commandSourceTurnId,
     );
   }
 
@@ -1411,16 +1413,18 @@ export class SessionRuntimeService {
     parent?: ParentSessionInput,
     questionRequestId?: string,
     assertQuestionPending?: () => void,
+    commandSourceTurnId?: string,
   ): Promise<SteerSessionTurnResult> {
-    /** キューでは Provider へ送出していない前提条件エラーを、結果不明の失敗と区別する。 */
-    const automaticCoordination = Boolean(queued?.captured.coordination);
+    const automaticDelivery = Boolean(
+      queued?.captured.coordination || commandSourceTurnId,
+    );
     const restoreQueueOnPreparationFailure = Boolean(
       queued &&
-      (automaticCoordination ||
+      (automaticDelivery ||
         isManagedSubagentDelivery(queued.captured.origin) ||
         queued.dispatched?.provider !== "antigravity"),
     );
-    /** 自動 Coordination は未送出なら同じ受領に戻す。Antigravity の明示 Steer は繰り越さない。 */
+    /** 自動配送は未送出なら同じ受領に戻す。Antigravity の明示 Steer は繰り越さない。 */
     const preflightError = (message: string) =>
       restoreQueueOnPreparationFailure
         ? new QueuedInputPreDispatchError(message)
@@ -1459,7 +1463,10 @@ export class SessionRuntimeService {
         live?.cancellationState ||
         live?.turnId !== request.expectedTurnId ||
         live.inputAvailable !== true ||
-        (parent && live.sessionTurnId !== parent.turnId)
+        (parent && live.sessionTurnId !== parent.turnId) ||
+        (commandSourceTurnId &&
+          (queued?.turnId !== commandSourceTurnId ||
+            live.sessionTurnId !== commandSourceTurnId))
       ) {
         throw preflightError(
           "The selected turn no longer accepts input. Your draft is preserved.",
@@ -1657,7 +1664,7 @@ export class SessionRuntimeService {
           if (parent && notSent) parent.dispatched = false;
           if (direct && inputSeq !== undefined)
             await direct.settle(inputSeq, notSent ? "not-sent" : "unknown");
-          if (automaticCoordination && notSent)
+          if (automaticDelivery && notSent)
             throw preflightError(
               error instanceof Error
                 ? error.message
