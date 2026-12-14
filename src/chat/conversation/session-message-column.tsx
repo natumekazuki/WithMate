@@ -3097,10 +3097,10 @@ export function SessionMessageColumn({
                                 ) : null}
                               </div>
                             ) : null}
-                            {displayOrigin || author?.kind === "command" ? (
+                            {author ? (
                               <TurnInputOriginAvatar
                                 read={read}
-                                origin={author ?? undefined}
+                                origin={author}
                               />
                             ) : null}
                             <div
