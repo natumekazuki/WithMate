@@ -54,12 +54,14 @@ import {
 } from "./home-session-summaries-state.js";
 import { useHomeSessionSummaryRefresh } from "./use-home-session-summary-refresh.js";
 import { useHomeSearchInput } from "./use-home-search-input.js";
+import { useHomeLocalPrOpen } from "./use-home-local-pr.js";
 import { buildHomeRightPaneProps } from "./home-right-pane-props.js";
 import { buildHomeWindowContentSlots } from "./HomeWindowContentSlots.js";
 import { getHomeWindowMode } from "./home-window-mode.js";
 import { useHomeOpenWindowSubscriptions } from "./use-home-open-window-subscriptions.js";
 import {
   openCharacterEditorWindow,
+  openLocalPrWindow,
   openSessionMonitorWindow,
   openSessionWindow,
   openSettingsWindow,
@@ -164,6 +166,7 @@ export default function HomeApp() {
   const [scheduleExecutionId, setScheduleExecutionId] = useState<string>();
   const [scheduleNavigationToken, setScheduleNavigationToken] = useState(0);
   const [revealRightPaneToken, setRevealRightPaneToken] = useState(0);
+  const localPrWindowOpen = useHomeLocalPrOpen(openLocalPrWindow);
   useEffect(() => {
     if (isSettingsWindowMode || isMonitorWindowMode) return;
     const api = getWithMateApi();
@@ -1249,6 +1252,7 @@ export default function HomeApp() {
         onRetryMateStatus: () => setHomeStateRetry((current) => current + 1),
         /** Character 一覧の取得を取り直す。Mate の再取得は発火しない。 */
         onRetryCharacters: () => setCharacterRetry((current) => current + 1),
+        localPrWindowOpen,
       }),
       launchDialog: buildHomeLaunchDialogProps({
         draft: launchDraft,

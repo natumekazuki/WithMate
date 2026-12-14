@@ -43,6 +43,14 @@ import { formatTimestampLabel } from "../../src-shared/time-state.js";
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
+/** 未操作状態の Pull Requests ウィンドウ共有状態を静的描画テストへ渡す。 */
+const idleLocalPrWindowOpen = {
+  opening: false,
+  error: false,
+  /** 静的描画テストではウィンドウを開かない。 */
+  open: async () => {},
+};
+
 /** Home 設定の下書き、保存、取得状態と各操作の表示・アクセシビリティを検査する。 */
 describe("HomeSettingsContent", () => {
   const modelCatalog: ModelCatalogSnapshot = {
@@ -2261,6 +2269,7 @@ describe("HomeRecentSessionsPanel", () => {
         onChangeRightPaneView={noOp}
         monitorWindowIcon={null}
         onOpenSessionMonitorWindow={noOp}
+        localPrWindowOpen={idleLocalPrWindowOpen}
         onOpenSettingsWindow={noOp}
         onRestoreSessionWindows={noOp}
       />,
@@ -3506,6 +3515,7 @@ describe("HomeRightPane", () => {
           monitorWindowIcon={<span>Monitor</span>}
           onChangeRightPaneView={noOp}
           onOpenSessionMonitorWindow={noOp}
+          localPrWindowOpen={idleLocalPrWindowOpen}
           onOpenSettingsWindow={noOp}
           onRestoreSessionWindows={noOp}
           sessionWindowRestoreIds={sessionWindowRestoreIds}
@@ -3527,6 +3537,7 @@ describe("HomeRightPane", () => {
           onOpenSession={noOp}
           onShowSessionMonitorContextMenu={noOp}
           sessionMonitorFeedback={sessionMonitorFeedback}
+          localPrWindowOpen={idleLocalPrWindowOpen}
         />
       </>,
     );

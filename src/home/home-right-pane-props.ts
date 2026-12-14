@@ -4,6 +4,7 @@ import type { CharacterCatalogEntry } from "../../src-shared/character/character
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { HomeRightPaneProps } from "./HomeRightPane.js";
 import type { HomeHeaderProps } from "./HomeHeader.js";
+import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
 import type {
   HomeMonitorAuxiliaryDataState,
   HomeMonitorEntry,
@@ -67,6 +68,7 @@ export type HomeRightPanePropsInput = {
   mateLoadStatus?: HomeHeaderProps["mateLoadStatus"];
   mateLoadError?: string;
   onRetryMateStatus?: () => void;
+  localPrWindowOpen: HomeLocalPrOpenState;
 };
 
 /** Home の所有状態と操作を、ヘッダーと右ペインが受け取る表示用の引数へまとめる。 */
@@ -101,6 +103,7 @@ export function buildHomeRightPaneProps({
   mateLoadStatus,
   mateLoadError,
   onRetryMateStatus,
+  localPrWindowOpen,
 }: HomeRightPanePropsInput): HomeRightPaneProps & HomeHeaderProps {
   return {
     searchText,
@@ -132,6 +135,7 @@ export function buildHomeRightPaneProps({
     onRetryCharacters,
     onChangeRightPaneView: handlers.onChangeRightPaneView,
     onOpenSessionMonitorWindow: handlers.onOpenSessionMonitorWindow,
+    localPrWindowOpen,
     onOpenSettingsWindow: handlers.onOpenSettingsWindow,
     onRestoreSessionWindows: handlers.onRestoreSessionWindows,
     onCreateCharacter: handlers.onCreateCharacter,

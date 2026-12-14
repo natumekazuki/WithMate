@@ -83,6 +83,12 @@ test("Homeは共通splitterの開閉と外側縮小でpaneと最小幅を保持�
             onChangeRightPaneView={(next) => renderScreen(next)}
             monitorWindowIcon={null}
             onOpenSessionMonitorWindow={() => {}}
+            localPrWindowOpen={{
+              opening: false,
+              error: false,
+              /** レイアウト検証では PR ウィンドウを開かない。 */
+              open: async () => {},
+            }}
             onOpenSettingsWindow={() => {
               settingsCalls += 1;
             }}
