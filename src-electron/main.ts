@@ -361,6 +361,7 @@ import { assertOwningSessionWindowSender } from "./ipc/shared.js";
 import { registerCoordinationHandlers } from "./ipc/coordination.js";
 import { CoordinationApplicationService } from "./coordination/coordination-application-service.js";
 import { LocalPrApplication } from "./local-pr/local-pr-application.js";
+import { excludeLocalPrReviewActor } from "./local-pr/local-pr-review.js";
 import { LocalPrService } from "./local-pr/local-pr-service.js";
 import { RepositoryOperationQueue } from "./repository/repository-operation-queue.js";
 import {
@@ -1321,19 +1322,16 @@ const localPrCore = new LocalPrService({
     assertPersistentStoreOwnerIsActive(owner, "Local PR CI completion");
     requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
   },
-  /** 担当と直接の統括だけに、受信者の保存済み設定で通常 Turn を用意する。 */
+  /** 担当と直属のタスク統括だけに、受信者の保存済み設定で通常 Turn を用意する。 */
   notifyReview: async (responsible, notice, actor) => {
     const owner =
       requireActivePersistentStoreOwnerForFactory("Local PR review");
     const queue = owner.storageWorker?.stores.queue;
     if (!queue) return;
-    for (const target of await queue.listLocalPrReviewRecipients(responsible)) {
-      if (
-        actor?.kind === target.kind &&
-        actor.sessionId === target.sessionId &&
-        actor.incarnationId === target.incarnationId
-      )
-        continue;
+    for (const target of excludeLocalPrReviewActor(
+      await queue.listLocalPrReviewRecipients(responsible),
+      actor,
+    )) {
       try {
         const recipient = await getQueueRuntimeSession(target.sessionId);
         if (
