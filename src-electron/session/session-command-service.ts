@@ -36,8 +36,8 @@ type CommandServiceDeps = {
   acceptanceChanged?(target: SessionTarget): void;
   /** 実行枠を安全に進められない場合などをアプリログに残す。 */
   report(error: unknown): void;
-  /** 定期確認の基準となる現在時刻。省略時は実時計を使う。 */
-  now?(): Date;
+  /** 定期確認の経過計測に使う単調時刻（ms）。省略時は performance.now() を使う。 */
+  nowMs?(): number;
   /** 定期確認の待機タイマーを登録し、解除関数を返す。省略時は標準タイマーを使う。 */
   setTimer?(callback: () => void, delayMs: number): () => void;
 };
@@ -364,7 +364,7 @@ export class SessionCommandService {
                 this.closing
               )
                 return;
-              entry.startedAtMs = this.now().getTime();
+              entry.startedAtMs = this.nowMs();
               if (!this.paused) this.scheduleNextCheckIn(entry);
             },
             /** プロセス終了・停止の観測直後に確認タイマーと開始前判定を止める。 */
@@ -415,9 +415,16 @@ export class SessionCommandService {
       minutes < 1
     )
       return;
-    const sequence = entry.nextCheckInSequence;
-    const dueAtMs = entry.startedAtMs + sequence * minutes * 60_000;
-    const delayMs = Math.max(dueAtMs - this.now().getTime(), 0);
+    const intervalMs = minutes * 60_000;
+    const nowMs = this.nowMs();
+    const elapsedMs = Math.max(0, nowMs - entry.startedAtMs);
+    const sequence = Math.max(
+      entry.nextCheckInSequence,
+      Math.floor(elapsedMs / intervalMs) + 1,
+    );
+    entry.nextCheckInSequence = sequence;
+    const dueAtMs = entry.startedAtMs + sequence * intervalMs;
+    const delayMs = Math.max(1, Math.ceil(dueAtMs - nowMs));
     const register = this.deps.setTimer ?? defaultSetTimer;
     let cancel!: () => void;
     cancel = register(() => {
@@ -445,16 +452,30 @@ export class SessionCommandService {
     void work.finally(() => this.checkInDeliveries.delete(work));
   }
 
-  /** 現在の実行に対する定期確認を 1 回だけ配送し、継続中なら次回を予約する。 */
+  /** 現在の実行に対する定期確認を 1 回だけ配送し、継続中なら次の未来の間隔を予約する。 */
   private async deliverCheckInOnce(
     entry: ActiveCommandExecution,
     sequence: number,
   ): Promise<void> {
+    const minutes = entry.checkInMinutes;
+    const intervalMs =
+      typeof minutes === "number" && Number.isInteger(minutes) && minutes >= 1
+        ? minutes * 60_000
+        : null;
+    const effectiveSequence =
+      intervalMs !== null && entry.startedAtMs !== null
+        ? Math.max(
+            sequence,
+            Math.floor(
+              Math.max(0, this.nowMs() - entry.startedAtMs) / intervalMs,
+            ),
+          )
+        : sequence;
     let stopped = false;
     try {
       /** 応答を失った場合も同じ回番号の冪等キーで再照合する。 */
       const deliver = () =>
-        this.deps.store.deliverCheckIn(entry.executionId, sequence);
+        this.deps.store.deliverCheckIn(entry.executionId, effectiveSequence);
       const result = await deliver().catch((error: unknown) => {
         if (!(error instanceof StorageWorkerUnknownOutcomeError)) throw error;
         return deliver();
@@ -486,7 +507,7 @@ export class SessionCommandService {
         !this.closing &&
         !this.paused
       ) {
-        entry.nextCheckInSequence = sequence + 1;
+        entry.nextCheckInSequence = effectiveSequence + 1;
         this.scheduleNextCheckIn(entry);
       }
     }
@@ -498,9 +519,9 @@ export class SessionCommandService {
     entry.cancelCheckInTimer = null;
   }
 
-  /** 基準時刻。テスト時は疑似時計を差し替える。 */
-  private now(): Date {
-    return this.deps.now?.() ?? new Date();
+  /** 定期確認の経過計測に使う単調時刻（ms）。テスト時は疑似時計を差し替える。 */
+  private nowMs(): number {
+    return this.deps.nowMs?.() ?? performance.now();
   }
 
   /** 通知の受付だけを再照合する。受付先が止まっても実行枠を確保しない。 */

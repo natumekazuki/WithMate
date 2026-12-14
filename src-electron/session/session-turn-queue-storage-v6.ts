@@ -586,35 +586,16 @@ export class SessionTurnQueueStorageV6 {
   }
 
   /** 停止要求または終端が確定した実行に紐づく未配送の定期確認だけを通常キューから取り消す。 */
-  cancelPendingCommandCheckIns(executionId: string): SessionTurnQueueOwner[] {
-    const rows = this.db
+  cancelPendingCommandCheckIns(executionId: string): void {
+    this.db
       .prepare(
-        `SELECT id, COALESCE(auxiliary_session_id, session_id) AS owner_session_id, incarnation_id
-         FROM session_turn_queue_v6
+        `UPDATE session_turn_queue_v6
+         SET state = 'canceled', updated_at = ?
          WHERE state = 'queued'
            AND json_extract(accepted_json, '$.origin.kind') = 'command-check-in'
            AND json_extract(accepted_json, '$.origin.commandCheckIn.executionId') = ?`,
       )
-      .all(executionId) as Array<{
-      id: string;
-      owner_session_id: string;
-      incarnation_id: string;
-    }>;
-    if (rows.length === 0) return [];
-    const now = new Date().toISOString();
-    const cancel = this.db.prepare(
-      "UPDATE session_turn_queue_v6 SET state = 'canceled', updated_at = ? WHERE id = ? AND state = 'queued'",
-    );
-    const owners = new Map<string, SessionTurnQueueOwner>();
-    for (const row of rows) {
-      if (cancel.run(now, row.id).changes === 1) {
-        owners.set(`${row.owner_session_id}\0${row.incarnation_id}`, {
-          sessionId: row.owner_session_id,
-          incarnationId: row.incarnation_id,
-        });
-      }
-    }
-    return [...owners.values()];
+      .run(new Date().toISOString(), executionId);
   }
 
   /** アプリ再開時には、確定した子Turnにまだ受付が作られていない呼出元を拾う。 */

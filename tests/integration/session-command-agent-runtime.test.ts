@@ -97,16 +97,14 @@ function replaceAuxiliaryIncarnation(
   }
 }
 
-/** 疑似時計と手動タイマーで定期確認の発火時刻を制御する。 */
-function createVirtualClock(
-  initialMs = Date.parse("2030-01-01T00:00:00.000Z"),
-) {
+/** 単調疑似時計と手動タイマーで定期確認の発火時刻を制御する。 */
+function createVirtualClock(initialMs = 10_000) {
   let nowMs = initialMs;
   let nextId = 1;
   const timers = new Map<number, { dueAt: number; callback: () => void }>();
   return {
-    /** 現在の疑似時刻を返す。 */
-    now: () => new Date(nowMs),
+    /** 現在の疑似単調時刻（ms）を返す。 */
+    nowMs: () => nowMs,
     /** 指定ミリ秒後の単発タイマーを登録し、解除関数を返す。 */
     setTimer: (callback: () => void, delayMs: number) => {
       const id = nextId++;
@@ -117,6 +115,22 @@ function createVirtualClock(
     },
     /** 登録中のタイマー件数を返す。 */
     pendingCount: () => timers.size,
+    /** タイマーを発火させずに単調時刻だけを進め、pause 中などの経過を再現する。 */
+    jump: (ms: number) => {
+      nowMs += ms;
+    },
+    /** タイマー自体が大きく遅延して指定時刻に 1 回だけ復帰した状況を再現する。 */
+    fireDelayed: async (ms: number) => {
+      nowMs += ms;
+      const due = [...timers.entries()]
+        .filter(([, entry]) => entry.dueAt <= nowMs)
+        .sort((a, b) => a[1].dueAt - b[1].dueAt);
+      for (const [id, entry] of due) {
+        timers.delete(id);
+        entry.callback();
+      }
+      await delay(25);
+    },
     /** 指定ミリ秒だけ時刻を進め、期限に達したタイマーを順に発火させる。 */
     advance: async (ms: number) => {
       const targetMs = nowMs + ms;
@@ -315,7 +329,7 @@ async function setup(
       report: (error) => runtimeErrors.push(error),
       ...(options?.commandClock
         ? {
-            now: options.commandClock.now,
+            nowMs: options.commandClock.nowMs,
             setTimer: options.commandClock.setTimer,
           }
         : {}),
@@ -3146,5 +3160,105 @@ test(
     });
     assert.equal(firedResult.state, "completed");
     assert.equal(firedResult.checkInMinutes, 30);
+  },
+);
+
+/** 長い一時停止やタイマー遅延で複数間隔を飛び越えた再開時、過ぎた回を連続投入せず次の未来の間隔へ進むことを検証する。 */
+test(
+  "command check-ins skip overdue intervals after long pauses or timer delays and advance to the next future slot",
+  { timeout: 30000 },
+  async (t) => {
+    const clock = createVirtualClock();
+    const task = await setup(t, { commandClock: clock });
+    const main = await task.begin(task.target);
+    await task.start();
+
+    const gate = join(task.directory, "gate-delay");
+    const script = join(task.directory, "hold-delay.cjs");
+    await writeFile(
+      script,
+      'const fs = require("node:fs"); const gate = process.argv[2]; console.log("ready"); const timer = setInterval(() => { if (fs.existsSync(gate)) { clearInterval(timer); process.exit(0); } }, 20);',
+    );
+    const executionId = randomUUID();
+    await main.mcp("command_run", {
+      requestId: executionId,
+      command: `${windows ? "" : "exec "}"${process.execPath}" "${script}" "${gate}"`,
+      cwd: task.directory,
+      resume: "both",
+      checkInMinutes: 15,
+    });
+    await until(async () => {
+      const value = await main.get(executionId);
+      return (await readFile(value.stdoutPath, "utf8")).includes("ready")
+        ? value
+        : undefined;
+    });
+    await until(async () => clock.pendingCount() === 1 || undefined);
+
+    // 1. +15m で #1 を通常受領して消化する。
+    await clock.advance(15 * 60_000);
+    await until(async () => task.notified.length === 1 || undefined);
+    const first = task.notified[0]!;
+    assert.equal(first.captured.origin?.commandCheckIn?.sequence, 1);
+    assert.equal(first.captured.origin?.commandCheckIn?.elapsedMinutes, 15);
+    assert.equal(
+      (await task.store().queue.claimNext(task.target))?.id,
+      first.id,
+    );
+    await task.store().queue.settle(task.target, first.id, "completed");
+
+    // 2. 一時停止中に +37m（開始から 52m、+30/+45 を飛び越え）経過して再開。
+    //    過ぎた回を連続投入せず、次の未来の間隔（+60m、残り 8m）まで待つ。
+    task.pause();
+    clock.jump(37 * 60_000);
+    task.resume();
+    await delay(50);
+    assert.equal(task.notified.length, 1);
+    await clock.advance(7 * 60_000 + 59_000);
+    assert.equal(task.notified.length, 1);
+    await clock.advance(1_000);
+    await until(async () => task.notified.length === 2 || undefined);
+    const resumed = task.notified[1]!;
+    assert.equal(resumed.captured.origin?.commandCheckIn?.sequence, 4);
+    assert.equal(resumed.captured.origin?.commandCheckIn?.elapsedMinutes, 60);
+    assert.equal(
+      (await task.store().queue.claimNext(task.target))?.id,
+      resumed.id,
+    );
+    await task.store().queue.settle(task.target, resumed.id, "completed");
+
+    // 3. 次のタイマー（+75m 予定）が +35m 後（開始から 95m、+75/+90 飛び越え）に遅延復帰。
+    //    最新経過回 #6 (90m) を 1 回だけ送り、次は未来の #7 (+105m、残り 10m) へ進む。
+    await until(async () => clock.pendingCount() === 1 || undefined);
+    await clock.fireDelayed(35 * 60_000);
+    await until(async () => task.notified.length === 3 || undefined);
+    const delayed = task.notified[2]!;
+    assert.equal(delayed.captured.origin?.commandCheckIn?.sequence, 6);
+    assert.equal(delayed.captured.origin?.commandCheckIn?.elapsedMinutes, 90);
+    assert.equal(
+      (await task.store().queue.claimNext(task.target))?.id,
+      delayed.id,
+    );
+    await task.store().queue.settle(task.target, delayed.id, "completed");
+    await delay(50);
+    assert.equal(task.notified.length, 3);
+    await clock.advance(9 * 60_000 + 59_000);
+    assert.equal(task.notified.length, 3);
+    await clock.advance(1_000);
+    await until(async () => task.notified.length === 4 || undefined);
+    assert.equal(
+      task.notified[3]?.captured.origin?.commandCheckIn?.sequence,
+      7,
+    );
+    assert.equal(
+      task.notified[3]?.captured.origin?.commandCheckIn?.elapsedMinutes,
+      105,
+    );
+
+    await writeFile(gate, "");
+    await until(
+      async () =>
+        (await main.get(executionId)).state === "completed" || undefined,
+    );
   },
 );
