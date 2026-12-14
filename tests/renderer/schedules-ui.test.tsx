@@ -4593,3 +4593,601 @@ test("ScheduleDetailDialog creates, edits, preserves precision, clears, and vali
     cleanup();
   }
 });
+
+/** Command Runs から 1 実行の詳細を開き、長文全文・コピー・Main/Aux 区別・待機順位更新・対象のみの操作と Escape 閉鎖を確認する。 */
+test("Command Runs opens command run detail with copy, live updates, scoped actions, and Escape close", async () => {
+  const { dom, cleanup } = setupDom();
+  const doc = dom.window.document;
+  const auxTarget: SessionTarget = {
+    kind: "auxiliary",
+    sessionId: "aux-detail-1",
+    incarnationId: "aux-inc-1",
+    mainSessionId: "main-detail-1",
+    mainIncarnationId: "main-inc-1",
+  };
+  const otherTarget: SessionTarget = {
+    kind: "main",
+    sessionId: "main-other-1",
+    incarnationId: "main-other-inc-1",
+  };
+  const longCommand = [
+    "node scripts/long-check.mjs \\",
+    "  --suite integration,renderer \\",
+    "  --output C:/demo/report.json",
+  ].join("\n");
+  const waitingId = randomUUID();
+  const failedId = randomUUID();
+
+  let currentWaitingState: {
+    result: import("../../src-shared/session/session-command.js").SessionCommandResult;
+    waitingPosition: number | null;
+  } = {
+    result: {
+      command: longCommand,
+      cwd: "C:/demo/project",
+      resume: "failure",
+      executionId: waitingId,
+      resultPath: "C:/demo/result.json",
+      stdoutPath: "C:/demo/stdout.log",
+      stderrPath: "C:/demo/stderr.log",
+      target: auxTarget,
+      source: null,
+      state: "waiting",
+      exitCode: null,
+      acceptedAt: "2030-02-01T01:00:00.000Z",
+      startedAt: null,
+      finishedAt: null,
+      error: null,
+    },
+    waitingPosition: 2,
+  };
+  const failedResult: import("../../src-shared/session/session-command.js").SessionCommandResult =
+    {
+      command: "npm run broken",
+      cwd: "C:/demo/missing",
+      resume: "both",
+      executionId: failedId,
+      resultPath: "C:/demo/failed/result.json",
+      stdoutPath: "C:/demo/failed/stdout.log",
+      stderrPath: "C:/demo/failed/stderr.log",
+      target: otherTarget,
+      source: null,
+      state: "start_failed",
+      exitCode: null,
+      acceptedAt: "2030-02-01T00:30:00.000Z",
+      startedAt: "2030-02-01T00:30:02.000Z",
+      finishedAt: "2030-02-01T00:30:03.000Z",
+      error: "ENOENT: cwd missing",
+    };
+
+  const listeners = new Set<() => void>();
+  const actions: Array<{
+    operation: string;
+    executionId: string;
+    target: SessionTarget;
+  }> = [];
+  const copied: string[] = [];
+  const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis.navigator,
+    "clipboard",
+  );
+  Object.defineProperty(globalThis.navigator, "clipboard", {
+    configurable: true,
+    value: {
+      /** コピーされたコマンド全文を記録する。 */
+      writeText: async (text: string) => {
+        copied.push(text);
+      },
+    },
+  });
+
+  const api: SessionScheduleWindowApi = {
+    executeSessionSchedule: (async () => ({
+      ok: true,
+      data: { items: [], total: 0, nextOffset: null },
+    })) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** Main と Auxiliary の表示候補を返す。 */
+    listSessionScheduleTargets: async () => [
+      {
+        target: auxTarget,
+        title: "Checks",
+        parentTitle: "Main Pipeline",
+        characterName: "Aoi",
+        characterIconPath: "",
+        isOpen: true,
+        updatedAt: "2030-02-01T01:00:00.000Z",
+      },
+      {
+        target: otherTarget,
+        title: "Other Main",
+        parentTitle: null,
+        characterName: "Rin",
+        characterIconPath: "",
+        isOpen: true,
+        updatedAt: "2030-02-01T00:30:00.000Z",
+      },
+    ],
+    /** テスト対象は候補から解決するため空配列を返す。 */
+    resolveSessionScheduleTargets: async () => [],
+    /** 状態変更イベント購読を管理する。 */
+    subscribeSessionSchedulesChanged: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    /** 未使用の画面遷移。 */
+    openHomeSchedules: async () => {},
+    /** 未使用の遷移購読。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 未使用の会話起動。 */
+    openScheduleRunConversation: async () => {},
+    /** 未使用の会話遷移購読。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+    /** 一覧・単件取得・操作を模倣する。 */
+    executeScheduledCommand: async (request) => {
+      if (request.operation === "list") {
+        return {
+          ok: true,
+          data: {
+            items: [
+              currentWaitingState,
+              { result: failedResult, waitingPosition: null },
+            ],
+            nextOffset: null,
+          },
+        };
+      }
+      if (request.operation === "get") {
+        if (request.executionId === waitingId) {
+          return { ok: true, data: currentWaitingState };
+        }
+        if (request.executionId === failedId) {
+          return {
+            ok: true,
+            data: { result: failedResult, waitingPosition: null },
+          };
+        }
+        return { ok: false, effect: "none", message: "Not found." };
+      }
+      if (request.operation === "run") {
+        throw new Error("Unexpected run");
+      }
+      actions.push({
+        operation: request.operation,
+        executionId: request.executionId,
+        target: request.target,
+      });
+      if (request.operation === "cancel" && request.executionId === waitingId) {
+        currentWaitingState = {
+          result: {
+            ...currentWaitingState.result,
+            state: "canceled",
+            finishedAt: "2030-02-01T01:01:00.000Z",
+          },
+          waitingPosition: null,
+        };
+      }
+      if (request.operation === "stop" && request.executionId === waitingId) {
+        currentWaitingState = {
+          result: {
+            ...currentWaitingState.result,
+            state: "stopping",
+          },
+          waitingPosition: null,
+        };
+      }
+      return { ok: true, data: undefined };
+    },
+  };
+
+  let root: Root | undefined;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(doc.getElementById("root")!);
+    await act(async () => {
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText=""
+          selectedTarget={null}
+          onChangeSelectedTarget={() => {}}
+        />,
+      );
+    });
+    const view = doc.querySelector<HTMLSelectElement>(
+      'select[aria-label="Schedules View"]',
+    )!;
+    await act(async () => {
+      view.value = "runs";
+      view.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+
+    const promptButtons = doc.querySelectorAll<HTMLButtonElement>(
+      '[aria-label="Command Runs"] .home-schedule-prompt-button',
+    );
+    assert.equal(promptButtons.length, 2);
+
+    // 1 件目 (Auxiliary・待機中) の本文クリックで詳細を開く
+    await act(async () => {
+      promptButtons[0]!.click();
+    });
+    const dialog = doc.querySelector<HTMLElement>('[role="dialog"]')!;
+    assert.ok(dialog);
+    assert.equal(dialog.querySelector("h2")?.textContent, "Command Run");
+    assert.match(
+      dialog.querySelector(".schedule-dialog-subtitle")?.textContent ?? "",
+      /Main Pipeline \/ Checks · Auxiliary/,
+    );
+    assert.equal(
+      dialog.querySelector(".schedule-status-badge")?.textContent,
+      "Queued #2",
+    );
+    assert.equal(
+      dialog.querySelector(".schedule-prompt-full")?.textContent,
+      longCommand,
+    );
+    assert.match(dialog.textContent ?? "", /C:\/demo\/project/);
+    assert.match(dialog.textContent ?? "", /On Failure/);
+
+    // コピー操作で改行を含む全文がクリップボードへ渡る
+    const copyButton = dialog.querySelector<HTMLButtonElement>(
+      '[aria-label="Copy Command"]',
+    )!;
+    await act(async () => {
+      copyButton.click();
+    });
+    assert.deepEqual(copied, [longCommand]);
+
+    // 結果フォルダ表示は選択中の実行 ID のみを対象にする
+    const revealButton = dialog.querySelector<HTMLButtonElement>(
+      '[aria-label="Reveal Result in Folder"]',
+    )!;
+    await act(async () => {
+      revealButton.click();
+    });
+    assert.deepEqual(actions.at(-1), {
+      operation: "reveal",
+      executionId: waitingId,
+      target: auxTarget,
+    });
+
+    // 変更通知により待機中 -> 実行中へ更新され、操作ボタンも Stop Command へ切り替わる
+    currentWaitingState = {
+      result: {
+        ...currentWaitingState.result,
+        state: "running",
+        startedAt: "2030-02-01T01:00:10.000Z",
+      },
+      waitingPosition: null,
+    };
+    await act(async () => {
+      for (const listener of listeners) listener();
+    });
+    assert.equal(
+      dialog.querySelector(".schedule-status-badge")?.textContent,
+      "Running",
+    );
+    const stopButton = dialog.querySelector<HTMLButtonElement>(
+      '[aria-label="Stop Command"]',
+    )!;
+    assert.ok(stopButton);
+    await act(async () => {
+      stopButton.click();
+    });
+    assert.deepEqual(actions.at(-1), {
+      operation: "stop",
+      executionId: waitingId,
+      target: auxTarget,
+    });
+    assert.equal(
+      dialog.querySelector(".schedule-status-badge")?.textContent,
+      "Stopping",
+    );
+    assert.equal(
+      dialog.querySelector<HTMLButtonElement>('[aria-label="Stop Command"]')
+        ?.disabled,
+      true,
+    );
+
+    // 完了通知で Exit Code と Finished が表示され、Stop ボタンは消える
+    currentWaitingState = {
+      result: {
+        ...currentWaitingState.result,
+        state: "completed",
+        exitCode: 0,
+        finishedAt: "2030-02-01T01:02:00.000Z",
+      },
+      waitingPosition: null,
+    };
+    await act(async () => {
+      for (const listener of listeners) listener();
+    });
+    assert.equal(
+      dialog.querySelector(".schedule-status-badge")?.textContent,
+      "Exit 0",
+    );
+    assert.match(dialog.textContent ?? "", /Exit Code/);
+    assert.equal(dialog.querySelector('[aria-label="Stop Command"]'), null);
+
+    // Escape で閉じる
+    await act(async () => {
+      dialog.querySelector<HTMLElement>(".schedule-dialog")!.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+        }),
+      );
+    });
+    assert.equal(doc.querySelector('[role="dialog"]'), null);
+
+    // 2 件目 (Main・エラーあり) を開いて Main 表記と Error 欄を確認する
+    await act(async () => {
+      doc
+        .querySelectorAll<HTMLButtonElement>(
+          '[aria-label="Command Runs"] .home-schedule-prompt-button',
+        )[1]!
+        .click();
+    });
+    const failedDialog = doc.querySelector<HTMLElement>('[role="dialog"]')!;
+    assert.match(
+      failedDialog.querySelector(".schedule-dialog-subtitle")?.textContent ??
+        "",
+      /Other Main · Main/,
+    );
+    assert.equal(
+      failedDialog.querySelector(".schedule-prop-error")?.textContent,
+      "ENOENT: cwd missing",
+    );
+  } finally {
+    if (originalClipboardDescriptor) {
+      Object.defineProperty(
+        globalThis.navigator,
+        "clipboard",
+        originalClipboardDescriptor,
+      );
+    } else {
+      Reflect.deleteProperty(globalThis.navigator, "clipboard");
+    }
+    await act(async () => root?.unmount());
+    cleanup();
+  }
+});
+
+/** 予約詳細の実行履歴から Command Runs ページ外の 1 実行詳細を開き、定義と区別して表示しつつ元の予約定義へ戻れることを確かめる。 */
+test("Schedule detail history opens command run detail via single-item get and returns to schedule definition", async () => {
+  const { dom, cleanup } = setupDom();
+  const doc = dom.window.document;
+  const target: SessionTarget = {
+    kind: "main",
+    sessionId: "sched-cmd-main",
+    incarnationId: "sched-cmd-inc",
+  };
+  const scheduleId = randomUUID();
+  const historicalExecId = randomUUID();
+  const schedule: SessionSchedule = {
+    id: scheduleId,
+    target,
+    trigger: { kind: "cron", expression: "0 * * * *" },
+    startsAt: null,
+    endsAt: null,
+    input: {
+      command: "echo current-definition-command",
+      cwd: "C:/demo/current-cwd",
+      resume: "success",
+    },
+    registrar: { kind: "user" },
+    state: "active",
+    pauseReason: null,
+    revision: 3,
+    nextAt: "2030-03-01T02:00:00.000Z",
+    createdAt: "2030-03-01T00:00:00.000Z",
+    updatedAt: "2030-03-01T01:30:00.000Z",
+    latestRun: null,
+  };
+  const historicalResult: import("../../src-shared/session/session-command.js").SessionCommandResult =
+    {
+      command: "echo earlier-executed-command",
+      cwd: "C:/demo/earlier-cwd",
+      resume: "failure",
+      executionId: historicalExecId,
+      resultPath: "C:/demo/earlier/result.json",
+      stdoutPath: "C:/demo/earlier/stdout.log",
+      stderrPath: "C:/demo/earlier/stderr.log",
+      target,
+      source: null,
+      state: "waiting",
+      exitCode: null,
+      acceptedAt: "2030-03-01T01:00:00.000Z",
+      startedAt: null,
+      finishedAt: null,
+      error: null,
+    };
+  const getCalls: Array<{ target: SessionTarget; executionId: string }> = [];
+
+  const api: SessionScheduleWindowApi = {
+    /** 予約一覧・定義取得・実行履歴取得に応答する。 */
+    executeSessionSchedule: (async (operation: SessionScheduleOperation) => {
+      if (operation === "list") {
+        return {
+          ok: true,
+          data: { items: [schedule], total: 1, nextOffset: null },
+        };
+      }
+      if (operation === "get") {
+        return { ok: true, data: schedule };
+      }
+      if (operation === "list_runs") {
+        return {
+          ok: true,
+          data: {
+            items: [
+              {
+                scheduleId,
+                occurrenceAt: "2030-03-01T01:00:00.000Z",
+                attempt: 1,
+                firedAt: "2030-03-01T01:00:00.000Z",
+                receiptId: null,
+                receiptState: null,
+                turnId: null,
+                status: "queued",
+                reason: null,
+                retryAt: null,
+                executionId: historicalExecId,
+                // commandResult がない場合や Command Runs ページ外でも単件 get から取得できることを検証する
+              },
+            ],
+            total: 1,
+            nextOffset: null,
+          },
+        };
+      }
+      throw new Error(`Unexpected op: ${operation}`);
+    }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 対象 Session の候補を返す。 */
+    listSessionScheduleTargets: async () => [
+      {
+        target,
+        title: "Nightly Builder",
+        parentTitle: null,
+        characterName: "Aoi",
+        characterIconPath: "",
+        isOpen: true,
+        updatedAt: "2030-03-01T01:00:00.000Z",
+      },
+    ],
+    /** 予約対象の表示情報を解決する。 */
+    resolveSessionScheduleTargets: async () => [
+      {
+        target,
+        title: "Nightly Builder",
+        parentTitle: null,
+        characterName: "Aoi",
+        characterIconPath: "",
+        exists: true,
+        currentIncarnation: true,
+      },
+    ],
+    /** 未使用の変更購読。 */
+    subscribeSessionSchedulesChanged: () => () => {},
+    /** 未使用の遷移。 */
+    openHomeSchedules: async () => {},
+    /** 未使用の遷移購読。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 未使用の会話起動。 */
+    openScheduleRunConversation: async () => {},
+    /** 未使用の会話遷移購読。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+    /** Command Runs list は空（ページ外・絞り込み外）だが、単件 get で対象実行と順位を返す。 */
+    executeScheduledCommand: async (request) => {
+      if (request.operation === "list") {
+        return { ok: true, data: { items: [], nextOffset: null } };
+      }
+      if (request.operation === "get") {
+        getCalls.push({
+          target: request.target,
+          executionId: request.executionId,
+        });
+        return {
+          ok: true,
+          data: { result: historicalResult, waitingPosition: 1 },
+        };
+      }
+      return { ok: true, data: undefined };
+    },
+  };
+
+  let root: Root | undefined;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(doc.getElementById("root")!);
+    await act(async () => {
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText=""
+          selectedTarget={null}
+          onChangeSelectedTarget={() => {}}
+        />,
+      );
+    });
+
+    // 予約行から予約詳細を開く
+    await act(async () => {
+      doc
+        .querySelector<HTMLButtonElement>(".home-schedule-prompt-button")!
+        .click();
+    });
+    assert.equal(
+      doc.querySelector('[role="dialog"] h2')?.textContent,
+      "Nightly Builder",
+    );
+    assert.equal(
+      doc.querySelector('[role="dialog"] .schedule-prompt-full')?.textContent,
+      "echo current-definition-command",
+    );
+
+    // 履歴の View Command Run ボタンから実行詳細へ遷移
+    const viewRunButton = doc.querySelector<HTMLButtonElement>(
+      '[aria-label^="View Command Run:"]',
+    )!;
+    assert.ok(viewRunButton);
+    await act(async () => {
+      viewRunButton.click();
+    });
+    assert.deepEqual(getCalls, [{ target, executionId: historicalExecId }]);
+
+    const dialog = doc.querySelector<HTMLElement>('[role="dialog"]')!;
+    assert.equal(dialog.querySelector("h2")?.textContent, "Command Run");
+    assert.equal(
+      dialog.querySelector(".schedule-status-badge")?.textContent,
+      "Queued #1",
+    );
+    // 現在の予約定義ではなく、その 1 回の実行情報が区別されて表示される
+    assert.equal(
+      dialog.querySelector(".schedule-prompt-full")?.textContent,
+      "echo earlier-executed-command",
+    );
+    assert.match(dialog.textContent ?? "", /C:\/demo\/earlier-cwd/);
+    assert.match(dialog.textContent ?? "", /On Failure/);
+
+    // Escape で予約詳細へ戻る（ダイアログ自体は閉じない）
+    await act(async () => {
+      dialog.querySelector<HTMLElement>(".schedule-dialog")!.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+        }),
+      );
+    });
+    assert.equal(
+      doc.querySelector('[role="dialog"] h2')?.textContent,
+      "Nightly Builder",
+    );
+    assert.equal(
+      doc.querySelector('[role="dialog"] .schedule-prompt-full')?.textContent,
+      "echo current-definition-command",
+    );
+
+    // もう一度開いて Back to Schedule ボタンでも予約詳細へ戻れる
+    await act(async () => {
+      doc
+        .querySelector<HTMLButtonElement>('[aria-label^="View Command Run:"]')!
+        .click();
+    });
+    assert.equal(
+      doc.querySelector('[role="dialog"] h2')?.textContent,
+      "Command Run",
+    );
+    await act(async () => {
+      doc
+        .querySelector<HTMLButtonElement>('[aria-label="Back to Schedule"]')!
+        .click();
+    });
+    assert.equal(
+      doc.querySelector('[role="dialog"] h2')?.textContent,
+      "Nightly Builder",
+    );
+  } finally {
+    await act(async () => root?.unmount());
+    cleanup();
+  }
+});

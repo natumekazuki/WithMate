@@ -21,6 +21,7 @@ import {
   SESSION_SCHEDULE_ACK_HOME_NAVIGATION_CHANNEL,
   SESSION_SCHEDULE_ACK_RUN_NAVIGATION_CHANNEL,
   SESSION_SCHEDULE_CHANGED_EVENT,
+  SESSION_SCHEDULE_COMMAND_CHANNEL,
   SESSION_SCHEDULE_EXECUTE_CHANNEL,
   SESSION_SCHEDULE_NAVIGATE_HOME_EVENT,
   SESSION_SCHEDULE_NAVIGATE_RUN_CONVERSATION_EVENT,
@@ -555,4 +556,132 @@ test("Target option listing includes closed normal sessions and target resolutio
   assert.equal(parentReads, 1);
   assert.equal(auxDisplays.length, 50);
   assert.ok(auxDisplays.every((display) => display.currentIncarnation));
+});
+
+/** Home 限定のコマンド単件読取 (get) は Home メインフレームのみ許可し、読取失敗を effect: "none" で返すことを確かめる。 */
+test("Session Schedule Command IPC enforces Home boundary for single-run get and marks read errors as effect none", async () => {
+  const handlers = new Map<string, (...args: unknown[]) => unknown>();
+  const ipc = {
+    /** 登録された IPC ハンドラーを保持する。 */
+    handle: (channel: string, handler: (...args: unknown[]) => unknown) => {
+      handlers.set(channel, handler);
+    },
+  } as IpcHandleRegistrar;
+
+  const home = createFakeWindow(30);
+  const sessionWin = createFakeWindow(31);
+  const subFrame = {};
+  const target: SessionTarget = {
+    kind: "auxiliary",
+    sessionId: "aux-cmd-1",
+    incarnationId: "aux-inc-1",
+    mainSessionId: "main-cmd-1",
+    mainIncarnationId: "main-inc-1",
+  };
+  const executionId = randomUUID();
+  const sampleResult = {
+    command: "npm test",
+    cwd: "C:/workspace",
+    resume: "both" as const,
+    executionId,
+    resultPath: "C:/workspace/result.json",
+    stdoutPath: "C:/workspace/stdout.log",
+    stderrPath: "C:/workspace/stderr.log",
+    target,
+    source: null,
+    state: "waiting" as const,
+    exitCode: null,
+    acceptedAt: "2026-12-14T10:00:00.000Z",
+    startedAt: null,
+    finishedAt: null,
+    error: null,
+  };
+  let nextError: unknown = null;
+
+  registerSessionScheduleHandlers(ipc, {
+    /** 現在の Home ウィンドウを返す。 */
+    homeWindow: () => home.window,
+    /** 送信元ウィンドウを返す。 */
+    resolveEventWindow: (event) => {
+      if (event.sender === home.webContents) return home.window;
+      if (event.sender === sessionWin.webContents) return sessionWin.window;
+      return null;
+    },
+    /** 未使用の所有ウィンドウ解決。 */
+    resolveOwningSessionWindow: () => null,
+    /** Session ウィンドウ判定。 */
+    isSessionWindow: (win) => win === sessionWin.window,
+    /** 未使用の Home 起動。 */
+    openHomeWindow: async () => home.window,
+    /** 未使用の会話起動。 */
+    openRunConversation: async () => sessionWin.window,
+    /** 未使用の予約操作。 */
+    execute: async () => {
+      throw new Error("unused");
+    },
+    /** コマンド単件取得と障害注入に応答する。 */
+    command: async (request) => {
+      if (nextError) {
+        const error = nextError;
+        nextError = null;
+        throw error;
+      }
+      if (request.operation === "get") {
+        assert.deepEqual(request.target, target);
+        assert.equal(request.executionId, executionId);
+        return { result: sampleResult, waitingPosition: 2 };
+      }
+      return undefined;
+    },
+    /** 未使用の対象候補一覧。 */
+    listTargets: async () => [],
+    /** 未使用の対象解決。 */
+    resolveTargets: async () => [],
+  });
+
+  const commandHandler = handlers.get(SESSION_SCHEDULE_COMMAND_CHANNEL)!;
+  await assert.rejects(
+    async () =>
+      commandHandler(
+        { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
+        { operation: "get", target, executionId },
+      ),
+    /Home main frame/,
+  );
+  await assert.rejects(
+    async () =>
+      commandHandler(
+        { sender: home.webContents, senderFrame: subFrame },
+        { operation: "get", target, executionId },
+      ),
+    /Home main frame/,
+  );
+
+  const ok = (await commandHandler(
+    { sender: home.webContents, senderFrame: home.mainFrame },
+    { operation: "get", target, executionId },
+  )) as {
+    ok: boolean;
+    data: { result: typeof sampleResult; waitingPosition: number | null };
+  };
+  assert.equal(ok.ok, true);
+  assert.equal(ok.data.result.executionId, executionId);
+  assert.equal(ok.data.waitingPosition, 2);
+
+  // get の失敗は状態を変更しない読取のため effect: "none"、stop の一般例外は effect: "unknown" になる。
+  nextError = new Error("Storage worker busy.");
+  const getFailed = (await commandHandler(
+    { sender: home.webContents, senderFrame: home.mainFrame },
+    { operation: "get", target, executionId },
+  )) as { ok: false; effect: string; message: string };
+  assert.equal(getFailed.ok, false);
+  assert.equal(getFailed.effect, "none");
+
+  nextError = new Error("Lost reply during stop.");
+  const stopFailed = (await commandHandler(
+    { sender: home.webContents, senderFrame: home.mainFrame },
+    { operation: "stop", target, executionId },
+  )) as { ok: false; effect: string; message: string };
+  assert.equal(stopFailed.ok, false);
+  assert.equal(stopFailed.effect, "unknown");
 });

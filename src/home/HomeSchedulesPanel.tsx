@@ -415,6 +415,16 @@ export function HomeSchedulesPanel({
                 ),
             )
           }
+          onSelectCommand={({ result, waitingPosition }) =>
+            setDialogMode({
+              kind: "command",
+              target: result.target,
+              executionId: result.executionId,
+              initialResult: result,
+              initialWaitingPosition: waitingPosition,
+              returnToSchedule: null,
+            })
+          }
         />
       ) : (
         <div className="home-schedules-results">

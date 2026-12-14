@@ -3366,6 +3366,44 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                       request.offset,
                     );
                   const actor = { target: request.target, turnId: null };
+                  if (request.operation === "get") {
+                    const result = await store.get(actor, request.executionId);
+                    assertPersistentStoreOwnerIsActive(
+                      owner,
+                      "Home command result",
+                    );
+                    if (result.state === "waiting") {
+                      let offset: number | null = 0;
+                      while (offset !== null) {
+                        const page = await store.list(
+                          request.target,
+                          "",
+                          offset,
+                        );
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "Home command result",
+                        );
+                        const match = page.items.find(
+                          (item) =>
+                            item.result.executionId === request.executionId,
+                        );
+                        if (match) return match;
+                        if (
+                          page.items.some(
+                            (item) =>
+                              item.result.state !== "running" &&
+                              item.result.state !== "stopping" &&
+                              item.result.state !== "waiting",
+                          )
+                        ) {
+                          break;
+                        }
+                        offset = page.nextOffset;
+                      }
+                    }
+                    return { result, waitingPosition: null };
+                  }
                   if (request.operation === "reveal") {
                     const result = await store.get(actor, request.executionId);
                     assertPersistentStoreOwnerIsActive(
