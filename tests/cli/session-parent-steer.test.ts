@@ -405,6 +405,7 @@ async function fixture(provider = "codex") {
       service: queue,
     });
     const extra: RelatedSession[] = [];
+    const agentSendTurnIds: string[] = [];
     const application = new SessionManagementApplication({
       operatingPolicy: unused,
       getInstructions: unused,
@@ -438,6 +439,10 @@ async function fixture(provider = "codex") {
         receipt: null,
         origin: null,
       }),
+      /** 追加入力が送信元 Turn の完了通知判定に届くかを記録する。 */
+      recordAgentSend: (_kind, _owner, turnId) => {
+        agentSendTurnIds.push(turnId);
+      },
       liveRequests: new SessionLiveRequestManagement({
         approvals,
         elicitations,
@@ -614,6 +619,7 @@ async function fixture(provider = "codex") {
       bundle,
       hooks,
       sentInputChanges,
+      agentSendTurnIds,
       live,
       sent,
       runs,
@@ -1149,6 +1155,7 @@ test("parent Steer preserves the exact Turn, attribution and settings through MC
       const text = `B ${transport}: check loading before changing settings`;
       noticeCounts.before = f.sentInputChanges.length;
       noticeCounts.pending = noticeCounts.settled = 0;
+      const sendsBefore = f.agentSendTurnIds.length;
       const response = await parent.call(transport, "steer", {
         target: target(f.child),
         turnId,
@@ -1157,6 +1164,9 @@ test("parent Steer preserves the exact Turn, attribution and settings through MC
       assert.equal(response.ok, true);
       assert.equal(response.result.outcome, "applied");
       assert.equal(response.result.turnId, turnId);
+      assert.deepEqual(f.agentSendTurnIds.slice(sendsBefore), [
+        String(f.source.id),
+      ]);
       const seq = response.result.messageSeq;
       const detail = await parent.call(transport, "get_execution_input", {
         target: target(f.child),
@@ -1392,6 +1402,7 @@ test("parent Steer rejects unrelated senders and never retargets stale or unsupp
         );
       } else await f.finish();
       assert.equal(f.sent.length, 0);
+      assert.deepEqual(f.agentSendTurnIds, []);
       assert.ok(
         (await f.bundle.stores.session.getSession(f.child.id))!.messages.every(
           (message) => !message.turnInput,

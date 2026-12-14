@@ -2830,7 +2830,10 @@ export function useConversationMessageColumn({
             : "Running",
     liveRunAssistantText: assistantText,
     liveMentionsUser:
-      !isBrowsing && hasActiveRun && liveRun?.mentionsUser === true,
+      !isBrowsing &&
+      hasActiveRun &&
+      !isResponseBindingPending &&
+      liveRun?.mentionsUser === true,
     hasLiveRunAssistantText: assistantText.length > 0,
     liveApprovalRequest: isResponseBindingPending
       ? null

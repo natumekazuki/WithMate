@@ -25,6 +25,11 @@ test("bundled CLI and managed HTTP MCP address only the exact bound normal Turn"
     mainIncarnationId: main.incarnationId,
   } as const;
   const managed = { ...aux, sessionId: "managed", incarnationId: "managed-v1" };
+  const authoring = {
+    ...main,
+    sessionId: "authoring",
+    incarnationId: "authoring-v1",
+  };
   const common = {
     mainSessionId: main.sessionId,
     mainIncarnationId: main.incarnationId,
@@ -59,6 +64,16 @@ test("bundled CLI and managed HTTP MCP address only the exact bound normal Turn"
       title: "Managed",
       role: "subagent",
       managedCaller: main,
+    },
+    {
+      ...common,
+      ...authoring,
+      id: authoring.sessionId,
+      mainSessionId: authoring.sessionId,
+      mainIncarnationId: authoring.incarnationId,
+      rootSessionId: authoring.sessionId,
+      title: "Character Authoring",
+      role: "standalone",
     },
   ];
   const addresses: Array<[string, string, boolean]> = [];
@@ -100,6 +115,9 @@ test("bundled CLI and managed HTTP MCP address only the exact bound normal Turn"
   const mainAgent = await f.bind(main, "1");
   const auxAgent = await f.bind(aux, "2");
   const managedAgent = await f.bind(managed, "3");
+  const authoringAgent = await f.bind(authoring, "5", {
+    sessionKind: "character-authoring",
+  });
   try {
     /** CLIへの入力は、MCPと同じJSONを別プロセスに渡す。 */
     const cliArgs = (body: object) => [
@@ -129,6 +147,7 @@ test("bundled CLI and managed HTTP MCP address only the exact bound normal Turn"
       [auxAgent, { enabled: true, target: main }, "SESSION_INVALID_REQUEST"],
       [mainAgent, { enabled: "true" }, "SESSION_INVALID_REQUEST"],
       [managedAgent, { enabled: true }, "SESSION_FORBIDDEN"],
+      [authoringAgent, { enabled: true }, "SESSION_FORBIDDEN"],
     ] as const) {
       const command = await agent.cli(cliArgs(input));
       const tool = await mention(agent, input);
@@ -165,7 +184,9 @@ test("bundled CLI and managed HTTP MCP address only the exact bound normal Turn"
     ]);
   } finally {
     await Promise.all(
-      [mainAgent, auxAgent, managedAgent].map(({ client }) => client.close()),
+      [mainAgent, auxAgent, managedAgent, authoringAgent].map(({ client }) =>
+        client.close(),
+      ),
     );
   }
 });

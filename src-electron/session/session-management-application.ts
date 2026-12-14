@@ -39,7 +39,11 @@ import {
 } from "../../src-shared/settings/provider-runtime-options.js";
 import type { ModelCatalogSnapshot } from "../../src-shared/settings/model-catalog.js";
 import { getCodexSpeedOptions } from "../../src-shared/settings/codex-speed.js";
-import type { SessionSteerResult } from "../../src-shared/session/session-turn-queue.js";
+import type {
+  SessionSteerResult,
+  SessionTurnQueueOwner,
+  SessionTurnQueueReceipt,
+} from "../../src-shared/session/session-turn-queue.js";
 import {
   isSessionOperatingPolicyOperation,
   type SessionOperatingPolicyOperation,
@@ -130,6 +134,12 @@ export type SessionManagementApplicationDeps = {
     turnId: string,
     enabled: boolean,
   ): boolean;
+  /** 確定した送信を、起点 Turn を持つ Runtime に通知する。 */
+  recordAgentSend?(
+    kind: RelatedSession["kind"],
+    owner: SessionTurnQueueOwner,
+    turnId: string,
+  ): void;
   /** Agent のライブ要求操作を、実行中の要求を所有するサービスへ渡す。 */
   liveRequests?: Pick<SessionLiveRequestManagement, "list" | "answer">;
   /** 実行中の主体へ、固定指示を含まない Turn Context を取得する。 */
@@ -185,7 +195,7 @@ export type SessionManagementApplicationDeps = {
     actor: RelatedSession,
     turnId: string,
     assertCurrent: () => void,
-  ): Promise<unknown>;
+  ): Promise<SessionTurnQueueReceipt>;
   /** 指定宛先と送信キーに対応する受付を読み、申告された送信元ではなく保存済みの来歴を返す。 */
   getReceipt(
     target: RelatedSession,
@@ -322,7 +332,7 @@ export class SessionManagementApplication {
             "SESSION_TURN_UNAVAILABLE",
             "The initiating WithMate Turn changed.",
           );
-        return this.deps.enqueue(
+        return this.enqueue(
           target,
           { ...input, message },
           actor,
@@ -331,6 +341,38 @@ export class SessionManagementApplication {
         );
       },
     };
+  }
+
+  /** 再送時も、現在の呼出元 Turn ではなく受付に保存された起点を使う。 */
+  private recordAcceptedAgentSend(receipt: SessionTurnQueueReceipt): void {
+    const origin = receipt.accepted?.origin;
+    if (
+      origin?.kind !== "session" ||
+      origin.operation !== "send" ||
+      !origin.actorKind ||
+      !origin.actorSessionId ||
+      !origin.actorIncarnationId ||
+      !origin.actorTurnId ||
+      origin.actorSessionId === origin.targetSessionId
+    )
+      return;
+    this.deps.recordAgentSend?.(
+      origin.actorKind,
+      {
+        sessionId: origin.actorSessionId,
+        incarnationId: origin.actorIncarnationId,
+      },
+      origin.actorTurnId,
+    );
+  }
+
+  /** 後続の配送や実行を待たず、確定受付が返った時点で送信を報告する。 */
+  private async enqueue(
+    ...args: Parameters<SessionManagementApplicationDeps["enqueue"]>
+  ) {
+    const receipt = await this.deps.enqueue(...args);
+    this.recordAcceptedAgentSend(receipt);
+    return receipt;
   }
 
   /** 通常送信を直接の親子と現行の実行に限定し、子宛ての実行設定を要求する。 */
@@ -781,15 +823,15 @@ export class SessionManagementApplication {
             "SESSION_TURN_UNAVAILABLE",
             "The actor has no current saved WithMate Turn.",
           );
-        return {
-          ok: true,
-          ...(await this.deps.coordinate(
-            actor,
-            turnId,
-            request,
-            context.assertCurrent,
-          )),
-        };
+        const result = await this.deps.coordinate(
+          actor,
+          turnId,
+          request,
+          context.assertCurrent,
+        );
+        if ("receipt" in result && result.receipt)
+          this.recordAcceptedAgentSend(result.receipt);
+        return { ok: true, ...result };
       }
       case "list_issued_coordinations":
       case "list_sent_deliveries":
@@ -936,7 +978,7 @@ export class SessionManagementApplication {
         );
         return {
           ok: true,
-          receipt: await this.deps.enqueue(
+          receipt: await this.enqueue(
             destination,
             input,
             actor,
@@ -970,6 +1012,12 @@ export class SessionManagementApplication {
           current.turnId,
           context.assertCurrent,
         );
+        if (result.outcome === "applied")
+          this.deps.recordAgentSend?.(
+            actor.kind,
+            { sessionId: actor.id, incarnationId: actor.incarnationId },
+            current.turnId,
+          );
         return result.outcome === "unknown"
           ? {
               ok: false,

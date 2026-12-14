@@ -3,6 +3,7 @@ import test from "node:test";
 import { JSDOM } from "jsdom";
 import React, { act, type UIEvent } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import type { SentDelivery as SentCardFixture } from "../../src/chat/conversation/use-sent-deliveries.js";
 import { sentInstructionReaderFixture } from "./sent-instruction-reader-fixture.js";
 
@@ -4350,6 +4351,7 @@ test("conversation column は連続queueの各応答とcanonical行identityを�
       const startingThird = {
         ...receipt(3),
         state: "starting" as const,
+        turnId: terminalFirst ? null : "turn-3",
         userMessageSeq: null,
       };
       active = [startingThird];
@@ -4366,6 +4368,44 @@ test("conversation column は連続queueの各応答とcanonical行identityを�
         store.accept(startingThird);
         changed?.(kind);
       });
+      if (terminalFirst) {
+        /** 実フックの投影を描画し、宛先が付いた応答行の識別子を確認する。 */
+        const mentionedRowKeys = () =>
+          Array.from(
+            JSDOM.fragment(
+              renderToStaticMarkup(<SessionMessageColumn {...column()} />),
+            ).querySelectorAll(".message-row.assistant"),
+          ).flatMap((row) =>
+            row.querySelector(".message-character-name")?.textContent ===
+            "Mate@User"
+              ? [
+                  row
+                    .closest("[data-conversation-row-key]")
+                    ?.getAttribute("data-conversation-row-key"),
+                ]
+              : [],
+          );
+        live = { ...run(3), mentionsUser: true };
+        await render();
+        assert.equal(
+          column().pendingRunIndicatorAnnouncement,
+          "Waiting for response",
+        );
+        assert.equal(column().liveMentionsUser, false);
+        assert.deepEqual(mentionedRowKeys(), []);
+
+        active = [receipt(3)];
+        await act(async () => changed?.(kind));
+        assert.equal(column().messages.at(-1)?.text, "response-3");
+        const thirdResponseKey = column().messageKeys?.at(-1);
+        assert.ok(thirdResponseKey);
+        assert.deepEqual(mentionedRowKeys(), [thirdResponseKey]);
+
+        live = run(3);
+        await render();
+        assert.deepEqual(mentionedRowKeys(), []);
+        live = null;
+      }
       terminals.set("request-3", { ...receipt(3), state: "completed" });
       active = [];
       saved = [
@@ -4373,11 +4413,15 @@ test("conversation column は連続queueの各応答とcanonical行identityを�
         { role: "user", text: "prompt-3" },
         { role: "assistant", text: "final-3" },
       ];
-      await render(); // この配信では確定履歴が先に届き、キュー通知は伴わない。
+      await render();
       assert.deepEqual(
         column().messages.map((message) => message.text),
         ["prompt-1", "final-1", "prompt-2", "final-2", "prompt-3", "final-3"],
       );
+      if (terminalFirst) {
+        // running の受付を観測した場合は、確定履歴の後に終端通知が届く。
+        await act(async () => changed?.(kind));
+      }
       assert.equal(store.getSnapshot().length, 0);
       active = [receipt(4)];
       live = run(4);

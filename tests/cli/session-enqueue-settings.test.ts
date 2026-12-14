@@ -27,7 +27,10 @@ import { SessionTurnQueueService } from "../../src-electron/session/session-turn
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { AgentRuntimeBindingRegistry } from "../../src-electron/providers/agent-runtime-binding.js";
 import { ProviderAgentRuntimeTurnCoordinator } from "../../src-electron/providers/provider-agent-runtime-turn-coordinator.js";
-import { getSessionAgentRuntimeOperations } from "../../src-shared/session/session-management-contract.js";
+import {
+  getSessionAgentRuntimeOperations,
+  sessionOperationSuccessSchemas,
+} from "../../src-shared/session/session-management-contract.js";
 import {
   buildNewSession,
   getSessionIncarnationId,
@@ -374,6 +377,8 @@ async function fixture(provider = "codex", childProvider = provider) {
     /** 外部の利用枠測定に依存せず選択方針を検証する。 */
     getQuota: () => null,
   });
+  const agentSends: Array<CoordinationIdentity & { turnId: string }> = [];
+  /** MCP と CLI を同じキュー・相談ストアと送信結果の記録先に接続する。 */
   const application = new SessionManagementApplication({
     /** 呼出元のワークスペースを基準に選択方針の読み書きを実行する。 */
     operatingPolicy: (actor, operation, request, current) =>
@@ -389,6 +394,10 @@ async function fixture(provider = "codex", childProvider = provider) {
       receipt: null,
       origin: null,
     }),
+    /** 実際の受付経路が完了通知の判定へ渡す起点を記録する。 */
+    recordAgentSend: (kind, owner, turnId) => {
+      agentSends.push({ kind, ...owner, turnId });
+    },
     /** 隔離したディレクトリを親の Crew Folder として公開する。 */
     crewFolder: async () => ({ rootSessionId: parent.id, path: directory }),
     /** プロバイダーとワークスペースの指定がなければ、全候補と呼出元のパスを返す。 */
@@ -457,7 +466,22 @@ async function fixture(provider = "codex", childProvider = provider) {
     stopTurn: unused,
     steer: unused,
     readExecution: unused,
-    coordinate: unused,
+    /** 公開操作からも同じ Coordination ストアと配送準備を使う。 */
+    coordinate: (actor, turnId, request, assertCurrent) => {
+      const identity = {
+        kind: actor.kind,
+        sessionId: actor.id,
+        incarnationId: actor.incarnationId,
+      };
+      /** 認可が失効した場合は確定前に処理を止める。 */
+      const guard = () => {
+        assertCurrent();
+        return true;
+      };
+      return turnId === null
+        ? coordination.read(identity, request, guard)
+        : coordination.executeAgent({ ...identity, turnId }, request, guard);
+    },
   });
   const runtime = new SessionManagementRuntimeService({
     application,
@@ -568,6 +592,7 @@ async function fixture(provider = "codex", childProvider = provider) {
     settings,
     endpoint,
     coordination,
+    agentSends,
     /** 再接続後の操作には最新の Worker を参照させる。 */
     get bundle() {
       return bundle;
@@ -970,25 +995,32 @@ test("orchestration keeps the saved Coordination sender through GUI delivery but
       reasoningEffort: "low",
     });
     assert.equal(start.ok, true);
-    const childTurn = await f.dispatchNext(f.child);
-    assert.equal(childTurn.result.state, "completed");
-    const child = { ...target(f.child), turnId: childTurn.settled.turnId! };
-    const consultation = await f.coordination.executeAgent(child, {
-      operation: "create",
-      operationId: randomUUID(),
-      kind: "blocker",
-      body: "Which option?",
-      choices: [],
-      deliver: false,
+    let consultationId: string | undefined;
+    const childTurn = await f.dispatchNext(f.child, async (child) => {
+      const deliveryCount = f.agentSends.length;
+      const result = sessionOperationSuccessSchemas.coordination_create.parse(
+        await child("mcp", "coordination_create", {
+          operationId: randomUUID(),
+          kind: "blocker",
+          body: "Which option?",
+          choices: [],
+          deliver: false,
+        }),
+      );
+      assert.equal(result.receipt, undefined);
+      assert.equal(f.agentSends.length, deliveryCount);
+      assert.deepEqual(result.record.respondent, target(f.parent));
+      consultationId = result.record.id;
     });
-    assert.ok("record" in consultation);
-    assert.deepEqual(consultation.record.respondent, target(f.parent));
+    assert.equal(childTurn.result.state, "completed");
+    assert.ok(consultationId);
+    const child = { ...target(f.child), turnId: childTurn.settled.turnId! };
     f.settings.codingProviderSettings.claude.orchestrationAllowed = false;
     const forwarded = await f.coordination.executeUser(
       {
         operation: "deliver",
         operationId: randomUUID(),
-        id: consultation.record.id,
+        id: consultationId,
       },
       () => true,
     );
@@ -1008,7 +1040,7 @@ test("orchestration keeps the saved Coordination sender through GUI delivery but
     const answer = {
       operation: "answer",
       operationId: randomUUID(),
-      id: consultation.record.id,
+      id: consultationId,
       body: "Use A",
       selectedChoices: [],
       expectedAnswerRevision: 0,
@@ -1031,7 +1063,7 @@ test("orchestration keeps the saved Coordination sender through GUI delivery but
       selectedChoices: [],
     });
     assert.ok("record" in agentAnswer && agentAnswer.record.answers[0]);
-    const getAnswer = { operation: "get", id: consultation.record.id } as const;
+    const getAnswer = { operation: "get", id: consultationId } as const;
     for (const provider of ["codex", "claude"] as const) {
       f.settings.codingProviderSettings[provider].orchestrationAllowed = false;
       await assert.rejects(
@@ -1061,7 +1093,7 @@ test("orchestration keeps the saved Coordination sender through GUI delivery but
       f.coordination.executeAgent(child, {
         operation: "consume",
         operationId: randomUUID(),
-        id: consultation.record.id,
+        id: consultationId,
         answerId: answer.operationId,
         answerRevision: 1,
       }),
@@ -1537,8 +1569,17 @@ test("enqueue settings validate both directions and all Provider options through
 test("enqueue freezes per-Turn settings across retries, delayed dispatch and restart", async () => {
   const f = await fixture();
   try {
-    const child = await f.endpoint(f.child),
-      parent = await f.endpoint(f.parent);
+    await f.bundle.stores.session.updateSession({
+      ...f.child,
+      status: "running",
+      runState: "running",
+    });
+    let child = await f.endpoint(f.child);
+    const originalSource = {
+      ...target(f.child),
+      turnId: f.sourceTurns.get(f.child.id)!,
+    };
+    const parent = await f.endpoint(f.parent);
     const accepted: {
       body: Record<string, unknown>;
       receipt: SessionTurnQueueReceipt;
@@ -1550,15 +1591,23 @@ test("enqueue freezes per-Turn settings across retries, delayed dispatch and res
         message: "report",
         deliveryTiming,
       };
+      const sendsBefore = f.agentSends.length;
       const replies = await Promise.all([
         child("cli", "enqueue", body),
         child("mcp", "enqueue", body),
       ]);
       assert.equal(replies[0].ok, true);
       assert.deepEqual(replies[0], replies[1]);
+      const receipt = replies[0].receipt as SessionTurnQueueReceipt;
+      if (deliveryTiming === "after_source_turn") {
+        assert.equal(receipt.state, "queued");
+        assert.equal(receipt.sourceTurnPhase, "running");
+        assert.ok(f.agentSends.length > sendsBefore);
+        assert.deepEqual(f.agentSends.at(-1), originalSource);
+      }
       accepted.push({
         body,
-        receipt: replies[0].receipt as SessionTurnQueueReceipt,
+        receipt,
       });
     }
     const saved = captureSessionExecutionOptions(f.parent);
@@ -1637,6 +1686,25 @@ test("enqueue freezes per-Turn settings across retries, delayed dispatch and res
     for (const receipt of [immediate!, delayed!]) {
       assert.deepEqual(receipt.dispatched!.request.executionOptions, saved);
     }
+    child.endTurn();
+    const later = await f.bundle.stores.turn.createSessionTurn({
+      sessionId: f.child.id,
+      phase: "running",
+      createdAt: new Date().toISOString(),
+      provider: f.child.provider,
+      model: f.child.model,
+      reasoningEffort: f.child.reasoningEffort,
+      approvalMode: f.child.approvalMode,
+      threadId: "",
+      errorMessage: "",
+    });
+    f.sourceTurns.set(f.child.id, String(later.id));
+    child = await f.endpoint(f.child);
+    const sendsBeforeReplay = f.agentSends.length;
+    const replay = await child("mcp", "enqueue", accepted[1].body);
+    assert.equal(replay.ok, true);
+    assert.equal((replay.receipt as SessionTurnQueueReceipt).id, delayed!.id);
+    assert.deepEqual(f.agentSends.slice(sendsBeforeReplay), [originalSource]);
     const changed = await f.bundle.stores.session.getSession(f.parent.id);
     assert.equal(changed!.model, "fast");
     assert.equal(changed!.approvalMode, "untrusted");
@@ -1647,6 +1715,10 @@ test("enqueue freezes per-Turn settings across retries, delayed dispatch and res
       message: "new report",
     });
     assert.equal(next.ok, true, JSON.stringify(next));
+    assert.deepEqual(f.agentSends.at(-1), {
+      ...originalSource,
+      turnId: String(later.id),
+    });
     assert.equal(
       (next.receipt as SessionTurnQueueReceipt).accepted!.request
         .executionOptions.approvalMode,
