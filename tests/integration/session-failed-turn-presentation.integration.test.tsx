@@ -214,6 +214,162 @@ test(
 
 // @test-value v2
 // kind = "contract"
+// claim = "Queue の操作診断を詳細でのみ表示し、取得の再試行や別の行操作では消さず、同じ操作の成功で解消する"
+// oracle = { type = "contract", ref = "src/chat/conversation-message-column.tsx" }
+// fault = "操作の IPC 原文を本文に出す、取得と操作を同じ再試行にする、または別の操作でも未回復の失敗を消す"
+// observable = "実 Session Window の詳細ダイアログ、既存行のボタン、保留中と成功後の告知、IPC の対象と回数"
+// observation_boundary = "consumer"
+// scope = "Queue の取消と並べ替え、Queue と Live Updates の取得障害"
+// lifecycle = "permanent"
+// impact = "診断の原文を操作に必要な案内から分離し、安全に回復できる"
+// distinction = "4取得の表示試験だけでは操作の再実行や誤った消去、操作の識別を検出できない"
+// @end-test-value
+/** 取得と行操作の両方が失敗しても、元の操作でだけ対応する診断を解消できる。 */
+test(
+  "queue action diagnostics survive reads and unrelated row actions",
+  { timeout: 15_000 },
+  async () => {
+    const api = loadBenchmarkWindowApi();
+    const f = await installFailedTurnRetryFixture(api);
+    const { id } = f.main;
+    f.main.runState = "idle";
+    api.getLatestSessionTurn = async () => null;
+    api.getLiveSessionRun = async () => {
+      throw new Error("Fixture live read failed");
+    };
+    const original = f.rows.get(`${id}:A`)!;
+    const first = {
+      ...original,
+      id: "queue-first",
+      requestId: "queue-first",
+      state: "queued" as const,
+      turnId: null,
+      userMessageSeq: null,
+    };
+    const second = {
+      ...first,
+      id: "queue-second",
+      requestId: "queue-second",
+      queuePosition: 2,
+    };
+    for (const row of [first, second]) f.rows.set(row.requestId, row);
+    let failRead = false;
+    api.listSessionTurnQueue = async (sessionId) => {
+      if (sessionId !== id) return [];
+      if (failRead) throw new Error("Fixture queue read failed");
+      return [...f.rows.values()].filter(
+        (row) => row.sessionId === id && row.state === "queued",
+      );
+    };
+    const cancelDiagnostic =
+      "Error invoking remote method 'withmate:cancel-queued-session-turn': fixture cancellation";
+    const moveDiagnostic =
+      "Error invoking remote method 'withmate:reorder-queued-session-turns': fixture move";
+    const cancellations: string[] = [];
+    const retry = Promise.withResolvers<void>();
+    api.cancelQueuedSessionTurn = async (sessionId, receiptId) => {
+      assert.equal(sessionId, id);
+      cancellations.push(receiptId);
+      if (cancellations.length === 1) throw new Error(cancelDiagnostic);
+      if (receiptId === first.id) await retry.promise;
+      const canceled = {
+        ...f.rows.get(receiptId)!,
+        state: "canceled" as const,
+      };
+      f.rows.set(receiptId, canceled);
+      return canceled;
+    };
+    api.reorderQueuedSessionTurns = async () => {
+      throw new Error(moveDiagnostic);
+    };
+
+    const view = await createFailureView(api);
+    try {
+      await view.mount();
+      const pane = view.container.querySelector("#session-main-chat-pane")!;
+      /** 同じ会話列の既存の操作・診断ボタンを区別する。 */
+      const button = (name: string) =>
+        pane.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`);
+      /** 通常表示から原文が消えていて、詳細を開いた時だけ読めることを確かめる。 */
+      const checkDetails = async (name: string, diagnostic: string) => {
+        const doc = pane.ownerDocument;
+        assert.ok(!doc.body.textContent!.includes(diagnostic));
+        const trigger = button(name)!;
+        await act(async () => trigger.click());
+        const dialog = doc.querySelector<HTMLElement>(
+          `[role="dialog"][aria-label="${name}"]`,
+        )!;
+        assert.equal(dialog.querySelector("p")?.textContent, diagnostic);
+        await act(async () =>
+          dialog.dispatchEvent(
+            new view.dom.window.KeyboardEvent("keydown", {
+              key: "Escape",
+              bubbles: true,
+            }),
+          ),
+        );
+        assert.ok(!doc.body.textContent!.includes(diagnostic));
+        assert.equal(doc.activeElement, trigger);
+        return trigger;
+      };
+      const cancelFirst = button("Cancel queued turn 1")!;
+      const liveRetry = button("Retry Live Updates");
+      assert.ok(liveRetry);
+      failRead = true;
+      await act(async () => cancelFirst.click());
+      const queueRetry = button("Retry Queue")!;
+      assert.ok(queueRetry);
+      assert.match(
+        pane.textContent!,
+        /The displayed queue may be out of date\./,
+      );
+      assert.match(pane.textContent!, /Queue cancellation failed/);
+      const cancelDetails = await checkDetails(
+        "Queue cancellation failed Details",
+        cancelDiagnostic,
+      );
+
+      failRead = false;
+      await act(async () => queueRetry.click());
+      assert.equal(button("Retry Queue"), null);
+      assert.equal(button("Retry Live Updates"), liveRetry);
+      assert.equal(button("Cancel queued turn 1"), cancelFirst);
+      assert.equal(button("Queue cancellation failed Details"), cancelDetails);
+      assert.deepEqual(cancellations, [first.id]);
+
+      await act(async () => button("Move queued turn 1 down")!.click());
+      assert.match(
+        pane.textContent!,
+        /Check the refreshed order before trying again\./,
+      );
+      const moveDetails = await checkDetails(
+        "Queue move failed Details",
+        moveDiagnostic,
+      );
+      await act(async () => button("Cancel queued turn 2")!.click());
+      assert.equal(button("Queue cancellation failed Details"), cancelDetails);
+      assert.equal(button("Queue move failed Details"), moveDetails);
+
+      await act(async () => cancelFirst.click());
+      assert.equal(cancelFirst.disabled, true);
+      assert.equal(cancelFirst.getAttribute("aria-busy"), "true");
+      assert.equal(button("Queue cancellation failed Details"), cancelDetails);
+      assert.equal(button("Queue move failed Details"), moveDetails);
+      await act(async () => retry.resolve());
+      assert.equal(button("Queue cancellation failed Details"), null);
+      assert.equal(button("Cancel queued turn 1"), null);
+      assert.equal(button("Queue move failed Details"), moveDetails);
+      assert.equal(button("Retry Live Updates"), liveRetry);
+      assert.deepEqual(cancellations, [first.id, second.id, first.id]);
+      assert.deepEqual(f.unexpected, []);
+    } finally {
+      await view.close();
+    }
+  },
+);
+
+// @test-value v2
+// kind = "contract"
 // claim = "Main/Auxの最新と過去の確定失敗はそれぞれの入力からだけ再送し、Dockで前回本文を誤再送・草稿へ転記しない。各操作は指定された元受付を送り、現在の草稿を消費しない。最新実行記録の取得失敗は再送せず再取得できる"
 // oracle = { type = "contract", ref = "https://app.notion.com/p/4339d4b6f26280be90edcb2d2f26890f; src/chat/conversation/failed-turn-retry.tsx" }
 // fault = "最新だけをDockへ移す、Dockから旧本文を操作できるままにする、別の失敗を再送する、草稿を消す、または最新記録の取得エラーと再取得を隠す"

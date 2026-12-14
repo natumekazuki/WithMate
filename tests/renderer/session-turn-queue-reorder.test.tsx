@@ -104,7 +104,7 @@ async function mount() {
     },
   };
   let current!: ReturnType<typeof useSessionTurnQueue>;
-  /** 現在の会話の待機項目、操作、通知と再取得エラーを DOM に反映する。 */
+  /** 現在の会話に対する並べ替えを本番の待機行から操作する。 */
   function View({ sessionId }: { sessionId: string }) {
     current = useSessionTurnQueue(api, sessionId, "inc", true);
     return (
@@ -332,7 +332,10 @@ test("queue move refreshes conflict and uncertain outcomes without replaying", a
           view.current.queuedReceipts.map((item) => item.id),
           ["B", "C"],
         );
-        assert.match(view.current.actionError, /queue changed/);
+        assert.match(
+          view.current.actionFailures[0]?.guidance ?? "",
+          /queue changed/,
+        );
       } else {
         if (outcome === "lost-saved")
           view.setItems([
@@ -350,8 +353,18 @@ test("queue move refreshes conflict and uncertain outcomes without replaying", a
               ? ["B", "A", "C"]
               : ["A", "B", "C"],
         );
-        if (outcome === "switched") assert.equal(view.current.actionError, "");
-        else assert.match(view.current.actionError, /could not be confirmed/);
+        if (outcome === "switched")
+          assert.deepEqual(view.current.actionFailures, []);
+        else {
+          assert.match(
+            view.current.actionFailures[0]?.guidance ?? "",
+            /could not be confirmed/,
+          );
+          assert.equal(
+            view.current.actionFailures[0]?.diagnostic,
+            "reply lost",
+          );
+        }
       }
       assert.equal(view.current.announcement, "");
       assert.equal(view.requests.length, 1);
@@ -385,7 +398,10 @@ test("queue conflict exposes refresh failure and retries the read without replay
       view.current.queuedReceipts.map((item) => item.id),
       ["A", "B", "C"],
     );
-    assert.match(view.current.actionError, /queue changed/);
+    assert.match(
+      view.current.actionFailures[0]?.guidance ?? "",
+      /queue changed/,
+    );
     assert.equal(view.current.readError, "queue read unavailable");
     assert.equal(view.current.ready, true);
     assert.equal(view.current.announcement, "");
@@ -398,7 +414,10 @@ test("queue conflict exposes refresh failure and retries the read without replay
       ["B", "C"],
     );
     assert.equal(view.current.readError, "");
-    assert.match(view.current.actionError, /queue changed/);
+    assert.match(
+      view.current.actionFailures[0]?.guidance ?? "",
+      /queue changed/,
+    );
     assert.equal(view.current.announcement, "");
     assert.equal(view.reads, 3);
     assert.equal(view.requests.length, 1);

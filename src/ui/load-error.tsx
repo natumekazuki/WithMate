@@ -1,22 +1,25 @@
 import { ButtonContent } from "./button-content.js";
 import { ErrorDetailsButton } from "./error-details.js";
 
-/** 同じ領域の取得エラーが並ぶとき、どの再試行ボタンにも詳細が重ならない横の余白を返す。 */
-function loadErrorSideArea(anchor: HTMLButtonElement) {
+/** 同じ領域の回復操作を詳細で覆わないよう、エラー行と列の境界を返す。 */
+function loadErrorGroupBounds(anchor: HTMLButtonElement) {
   const group = anchor.closest("[data-load-error-group]");
   if (!group) return;
+  const { left, right } = group.getBoundingClientRect();
+  const rows = Array.from(
+    group.querySelectorAll(".load-error-labeled"),
+    (row) => row.getBoundingClientRect(),
+  );
   return {
-    left: Math.max(
-      ...Array.from(
-        group.querySelectorAll(".load-error-labeled"),
-        (row) => row.getBoundingClientRect().right,
-      ),
-    ),
-    right: group.getBoundingClientRect().right,
+    left,
+    right,
+    rowRight: Math.max(...rows.map((row) => row.right)),
+    rowTop: Math.min(...rows.map((row) => row.top)),
+    rowBottom: Math.max(...rows.map((row) => row.bottom)),
   };
 }
 
-/** 読み取り失敗を通知し、再試行の実行先がある場合だけ処理状態付きのボタンを添える。 */
+/** 失敗を通知し、再試行の実行先がある場合だけ処理状態付きのボタンを添える。 */
 export function LoadError({
   message,
   label,
@@ -54,7 +57,7 @@ export function LoadError({
           <ErrorDetailsButton
             label={detailsLabel}
             message={message}
-            sideArea={label ? loadErrorSideArea : undefined}
+            getGroupBounds={label ? loadErrorGroupBounds : undefined}
           />
         </>
       ) : (

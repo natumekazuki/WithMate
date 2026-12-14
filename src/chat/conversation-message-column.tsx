@@ -53,7 +53,10 @@ import {
 } from "./runtime/session-window-live-ingress.js";
 import { useConversationQueryPages } from "./conversation/use-conversation-query-pages.js";
 import type { MessageNavigatorPage } from "./shell/session-context-pane.js";
-import { useSessionTurnQueue } from "./conversation/use-session-turn-queue.js";
+import {
+  useSessionTurnQueue,
+  type SessionTurnQueueActionKind,
+} from "./conversation/use-session-turn-queue.js";
 import { isPreStartTurnFailure } from "../../src-shared/session/session-turn-queue.js";
 import {
   projectSessionTurnQueue,
@@ -89,6 +92,13 @@ import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-t
 const CONVERSATION_WINDOW_SIZE = CONVERSATION_PAGE_SIZE * 3;
 const CONVERSATION_LOAD_MARGIN = 96;
 const EMPTY_MESSAGES: Message[] = [];
+const QUEUE_ACTION_FAILURE_LABELS: Record<SessionTurnQueueActionKind, string> =
+  {
+    cancel: "Queue cancellation failed",
+    input: "Current-turn input failed",
+    "move-up": "Queue move failed",
+    "move-down": "Queue move failed",
+  };
 /** 閲覧中の履歴から前後どちらの範囲を読み足すかを表す。 */
 type ConversationPageDirection = "earlier" | "later";
 /** 履歴へ収束するまで表示を保つライブ応答。位置が分かる場合は開始入力の連番も持つ。 */
@@ -2680,7 +2690,7 @@ export function useConversationMessageColumn({
       (queuedProjection.tail.length > 0 ||
         queuedProjection.localTail.length > 0 ||
         liveReadError ||
-        queue.actionError ||
+        queue.actionFailures.length > 0 ||
         queue.readError ||
         queue.announcement ||
         (queue.loading && queue.receipts.length > 0))
@@ -2728,11 +2738,28 @@ export function useConversationMessageColumn({
               <span className="visually-hidden" role="status">
                 {queue.announcement}
               </span>
-              {queue.actionError ? (
-                <div className="pending-run-error-note" role="alert">
-                  {queue.actionError}
-                </div>
-              ) : null}
+              {queue.actionFailures.map(
+                ({ id, kind, diagnostic, guidance }) => {
+                  const label = QUEUE_ACTION_FAILURE_LABELS[kind];
+                  return (
+                    <div key={`${id}:${kind}`}>
+                      {diagnostic !== undefined ? (
+                        <LoadError
+                          label={label}
+                          detailsLabel={`${label} Details`}
+                          message={diagnostic}
+                          className="pending-run-error-note"
+                        />
+                      ) : null}
+                      {guidance ? (
+                        <p className="pending-run-error-note" role="alert">
+                          {guidance}
+                        </p>
+                      ) : null}
+                    </div>
+                  );
+                },
+              )}
               {queue.readError ? (
                 <div>
                   <LoadError
@@ -2772,7 +2799,7 @@ export function useConversationMessageColumn({
       queue.loading,
       queue.readBusy,
       queue.receipts.length,
-      queue.actionError,
+      queue.actionFailures,
       queue.readError,
       queue.ready,
       queue.announcement,

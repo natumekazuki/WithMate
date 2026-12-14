@@ -49,6 +49,11 @@ type QueueAction = {
   id: string;
   kind: SessionTurnQueueActionKind;
 };
+/** 同じ受付・操作が成功するまで表示する失敗。利用者向けの案内と診断原文を分ける。 */
+type QueueActionFailure = QueueAction & {
+  diagnostic?: string;
+  guidance?: string;
+};
 
 /** 対象セッションのキューを購読し、ローカル送信・実行開始・保存済み履歴の間の受付を補完する。操作失敗時は再実行せず状態を読み直す。 */
 export function useSessionTurnQueue(
@@ -88,10 +93,9 @@ export function useSessionTurnQueue(
     .join(",");
   const [revision, setRevision] = useState(0);
   const [pendingAction, setPendingAction] = useState<QueueAction | null>(null);
-  const [actionError, setActionError] = useState<{
-    owner: string;
-    message: string;
-  } | null>(null);
+  const [actionFailures, setActionFailures] = useState<QueueActionFailure[]>(
+    [],
+  );
   const [announcement, setAnnouncement] = useState<{
     owner: string;
     message: string;
@@ -154,6 +158,7 @@ export function useSessionTurnQueue(
   });
   useEffect(() => {
     setPendingAction(null);
+    setActionFailures([]);
   }, [owner]);
   useEffect(() => {
     const previous = observedCanonical.current;
@@ -324,6 +329,7 @@ export function useSessionTurnQueue(
       if (changedId === sessionId) reload();
     });
   }, [api, enabled, sessionId, reload]);
+  /** 行操作の結果は一覧の読取から独立させ、応答が失われても操作を自動で繰り返さない。 */
   const act = useCallback(
     async (
       receipt: SessionTurnQueueReceipt,
@@ -340,9 +346,25 @@ export function useSessionTurnQueue(
       const action = { owner, id: receipt.id, kind };
       actionRef.current = action;
       setPendingAction(action);
-      setActionError(null);
       setAnnouncement(null);
+      /** 別の対象や操作の結果で、まだ回復していない診断を消さない。 */
+      const matchesAction = (failure: QueueAction) =>
+        failure.owner === owner &&
+        failure.id === receipt.id &&
+        failure.kind === kind;
+      /** 再試行で失敗した場合は同じ位置に新しい結果を表示する。 */
+      const recordFailure = (
+        details: Pick<QueueActionFailure, "diagnostic" | "guidance">,
+      ) => {
+        const failure = { ...action, ...details };
+        setActionFailures((current) =>
+          current.some(matchesAction)
+            ? current.map((item) => (matchesAction(item) ? failure : item))
+            : [...current, failure],
+        );
+      };
       try {
+        let succeeded: boolean;
         if (kind === "move-up" || kind === "move-down") {
           if (!order || !api?.reorderQueuedSessionTurns)
             throw new Error("Queue reordering is unavailable.");
@@ -350,6 +372,7 @@ export function useSessionTurnQueue(
             incarnationId,
             ...order,
           });
+          succeeded = result.outcome === "reordered";
           if (currentOwner.current === owner) {
             // 変更前に始まった読み取りで、確定済みの順序を上書きしない。
             ++generation.current;
@@ -370,10 +393,9 @@ export function useSessionTurnQueue(
                     ),
                   },
             );
-            if (result.outcome === "conflict")
-              setActionError({
-                owner,
-                message: "The queue changed before the move was saved.",
+            if (!succeeded)
+              recordFailure({
+                guidance: "The queue changed before the move was saved.",
               });
             else
               setAnnouncement({
@@ -395,7 +417,8 @@ export function useSessionTurnQueue(
             accepted.id !== receipt.id
           )
             throw new Error("Input receipt identity changed.");
-          if (currentOwner.current === owner && accepted.state === "completed")
+          succeeded = accepted.state === "completed";
+          if (currentOwner.current === owner && succeeded)
             setState((current) =>
               current.owner !== owner
                 ? current
@@ -419,20 +442,28 @@ export function useSessionTurnQueue(
         } else {
           const operation = api?.cancelQueuedSessionTurn;
           if (!operation) throw new Error("Queue action is unavailable.");
-          await operation(sessionId, receipt.id);
+          const canceled = await operation(sessionId, receipt.id);
+          // 送出が先に始まった場合も IPC は解決するが、取り消しが成功したわけではない。
+          succeeded = canceled.state === "canceled";
         }
-        if (currentOwner.current === owner) reload();
+        if (currentOwner.current === owner) {
+          if (succeeded)
+            setActionFailures((current) =>
+              current.some(matchesAction)
+                ? current.filter((item) => !matchesAction(item))
+                : current,
+            );
+          reload();
+        }
       } catch (error) {
         if (currentOwner.current === owner) {
           reload();
-          const message =
-            error instanceof Error ? error.message : String(error);
-          setActionError({
-            owner,
-            message:
+          recordFailure({
+            diagnostic: error instanceof Error ? error.message : String(error),
+            guidance:
               kind === "move-up" || kind === "move-down"
-                ? `The queue move could not be confirmed. Check the refreshed order before trying again. ${message}`
-                : message,
+                ? "The queue move could not be confirmed. Check the refreshed order before trying again."
+                : undefined,
           });
         }
       } finally {
@@ -523,6 +554,13 @@ export function useSessionTurnQueue(
     },
     [act, queuedReceipts],
   );
+  const visibleActionFailures = useMemo(
+    () =>
+      enabled
+        ? actionFailures.filter((failure) => failure.owner === owner)
+        : [],
+    [actionFailures, enabled, owner],
+  );
   return {
     historyReconciled:
       state.owner === owner &&
@@ -532,8 +570,7 @@ export function useSessionTurnQueue(
     queuedReceipts,
     announcement:
       enabled && announcement?.owner === owner ? announcement.message : "",
-    actionError:
-      enabled && actionError?.owner === owner ? actionError.message : "",
+    actionFailures: visibleActionFailures,
     readError: enabled && state.owner === owner ? state.error : "",
     ready: state.owner === owner && state.ready,
     loading:
