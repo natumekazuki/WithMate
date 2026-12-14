@@ -183,6 +183,7 @@ import {
 } from "./session/session-schedule-service.js";
 import type { SessionScheduleChangeEvent } from "../src-shared/session/session-schedule.js";
 import { SessionCommandService } from "./session/session-command-service.js";
+import { readHomeCommandRunItem } from "./session/home-command-detail-read.js";
 import {
   SessionCommandRecipientRejectedError,
   SessionCommandRejectedError,
@@ -3380,20 +3381,24 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                       request.offset,
                     );
                   const actor = { target: request.target, turnId: null };
-                  if (
-                    request.operation === "get" ||
-                    request.operation === "reveal"
-                  ) {
+                  if (request.operation === "get") {
+                    return readHomeCommandRunItem(
+                      store,
+                      request.target,
+                      request.executionId,
+                      () =>
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "Home command result",
+                        ),
+                    );
+                  }
+                  if (request.operation === "reveal") {
                     const result = await store.get(actor, request.executionId);
                     assertPersistentStoreOwnerIsActive(
                       owner,
                       "Home command result",
                     );
-                    if (request.operation === "get")
-                      return {
-                        items: [{ result, waitingPosition: null }],
-                        nextOffset: null,
-                      };
                     const opened = await openPathTarget(result.resultPath, {
                       reveal: true,
                     });
