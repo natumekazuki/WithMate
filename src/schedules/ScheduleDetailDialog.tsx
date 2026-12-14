@@ -1555,7 +1555,9 @@ export function ScheduleDetailDialog({
                                 }
                                 label={`View Command Run: ${formatLocalDateTime(run.firedAt)}${run.attempt > 1 ? ` #${run.attempt}` : ""}`}
                                 icon="preview"
-                                disabled={openingRunKey !== null}
+                                disabled={
+                                  openingRunKey !== null || busyAction !== null
+                                }
                                 onClick={() => {
                                   setReturnFocusRunKey(runKey);
                                   onChangeMode({

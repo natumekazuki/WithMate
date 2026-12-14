@@ -205,6 +205,7 @@ export function CommandRuns({
                   />
                   {showControl ? (
                     <ScheduleActionButton
+                      key={controlOperation}
                       label={commandRunControlLabel(result, actionTarget)}
                       icon={controlOperation === "cancel" ? "close" : "stop"}
                       danger

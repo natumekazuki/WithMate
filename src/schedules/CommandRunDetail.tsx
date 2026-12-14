@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -59,6 +60,23 @@ export type CommandRunDetailView = {
   busy: boolean;
 };
 
+/** ダイアログ内でキーボード操作・Escape を受け取れる有効なフォーカス状態か判定する。 */
+function isUsableDialogFocus(
+  dialog: HTMLElement,
+  element: Element | null,
+): boolean {
+  if (!element || !dialog.contains(element)) return false;
+  if (element === dialog) return true;
+  if (
+    element instanceof HTMLElement &&
+    "disabled" in element &&
+    Boolean((element as HTMLButtonElement).disabled)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /** 単件コマンド実行の読取・変更通知購読・個別操作・コピーと詳細表示を組み立てる。 */
 export function useCommandRunDetailView({
   api,
@@ -105,6 +123,8 @@ export function useCommandRunDetailView({
   const actionTriggerRef = useRef<HTMLButtonElement | null>(null);
   const wasInteractingRef = useRef(false);
   const prevStateRef = useRef<SessionCommandResult["state"] | null>(null);
+  const prevHadLoadErrorRef = useRef(false);
+  const prevStaleTargetRef = useRef(false);
 
   const target = request?.target ?? null;
   const executionId = request?.executionId ?? null;
@@ -152,6 +172,8 @@ export function useCommandRunDetailView({
     actionTriggerRef.current = null;
     wasInteractingRef.current = false;
     prevStateRef.current = request?.initialResult?.state ?? null;
+    prevHadLoadErrorRef.current = false;
+    prevStaleTargetRef.current = false;
     if (copyTimerRef.current !== null) {
       window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = null;
@@ -265,7 +287,7 @@ export function useCommandRunDetailView({
   }, [Boolean(request), busy, onBusyChange]);
 
   // 操作ボタンが処理中・無効化・消滅でフォーカスを失っても、モーダル内へ戻して Escape とキーボード操作を維持する。
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!request) return;
     const interacting = busy !== null || copying;
     const wasInteracting = wasInteractingRef.current;
@@ -276,11 +298,20 @@ export function useCommandRunDetailView({
       prevStateRef.current !== null && prevStateRef.current !== currentState;
     prevStateRef.current = currentState;
 
+    const hasLoadError = Boolean(loadError);
+    const loadErrorCleared = prevHadLoadErrorRef.current && !hasLoadError;
+    prevHadLoadErrorRef.current = hasLoadError;
+
+    const staleChanged = prevStaleTargetRef.current !== isStaleTarget;
+    prevStaleTargetRef.current = isStaleTarget;
+
     const dialog = dialogRef.current;
     if (!dialog) return;
 
+    const active = document.activeElement;
+
     if (interacting) {
-      if (!dialog.contains(document.activeElement)) {
+      if (!isUsableDialogFocus(dialog, active)) {
         dialog.focus();
       }
       return;
@@ -289,9 +320,8 @@ export function useCommandRunDetailView({
     if (wasInteracting) {
       const savedTrigger = actionTriggerRef.current;
       actionTriggerRef.current = null;
-      const active = document.activeElement;
       const focusedOtherControl =
-        active !== null && active !== dialog && dialog.contains(active);
+        active !== dialog && isUsableDialogFocus(dialog, active);
       if (!focusedOtherControl) {
         if (
           savedTrigger &&
@@ -306,13 +336,23 @@ export function useCommandRunDetailView({
       return;
     }
 
-    if (stateChanged && !dialog.contains(document.activeElement)) {
+    const focusedDisabledInDialog =
+      active !== null &&
+      active !== dialog &&
+      dialog.contains(active) &&
+      !isUsableDialogFocus(dialog, active);
+    if (
+      focusedDisabledInDialog ||
+      ((stateChanged || loadErrorCleared || staleChanged) &&
+        !isUsableDialogFocus(dialog, active))
+    ) {
       (fallbackFocusRef.current ?? dialog).focus();
     }
   }, [
     Boolean(request),
     busy,
     copying,
+    loadError,
     currentResult?.state,
     isStaleTarget,
     dialogRef,
@@ -427,7 +467,17 @@ export function useCommandRunDetailView({
         {loadError ? (
           <LoadError
             message={loadError}
-            onRetry={() => setReloadTick((tick) => tick + 1)}
+            onRetry={() => {
+              const dialog = dialogRef.current;
+              if (
+                dialog &&
+                document.activeElement !== null &&
+                dialog.contains(document.activeElement)
+              ) {
+                (fallbackFocusRef.current ?? dialog).focus();
+              }
+              setReloadTick((tick) => tick + 1);
+            }}
           />
         ) : null}
         {!result && loading ? (
@@ -514,6 +564,7 @@ export function useCommandRunDetailView({
         <div className="schedule-dialog-footer-left">
           {showControl && controlOperation ? (
             <ScheduleActionButton
+              key={`${result.executionId}:${controlOperation}`}
               label={commandRunControlLabel(result)}
               icon={controlOperation === "cancel" ? "close" : "stop"}
               danger
