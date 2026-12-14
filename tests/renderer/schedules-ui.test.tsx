@@ -6488,3 +6488,281 @@ test("ScheduleDetailDialog disables View Command Run while Pause Schedule is in 
     cleanup();
   }
 });
+
+/** 完了通知の target + executionId 遷移は二重の 1 件一覧を作らず共通の CommandRunDetail を直接開き、未保存フォーム保護と別個体切替も維持することを確かめる。 */
+test("HomeSchedulesPanel opens shared CommandRunDetail directly from notification executionId without duplicate single-item list and protects dirty drafts", async () => {
+  const { dom, cleanup } = setupDom();
+  const doc = dom.window.document;
+  const mainTarget: SessionTarget = {
+    kind: "main",
+    sessionId: "main-notify",
+    incarnationId: "main-notify-inc",
+  };
+  const auxTarget: SessionTarget = {
+    kind: "auxiliary",
+    sessionId: "aux-notify",
+    incarnationId: "aux-notify-inc",
+    mainSessionId: mainTarget.sessionId,
+    mainIncarnationId: mainTarget.incarnationId,
+  };
+  const mainExecId = "dddddddd-dddd-4ddd-8ddd-dddddddddd01";
+  const auxExecId = "dddddddd-dddd-4ddd-8ddd-dddddddddd02";
+  const mainResult: NonNullable<SessionScheduleRun["commandResult"]> = {
+    executionId: mainExecId,
+    command: "npm.cmd run verify -- --target main",
+    cwd: "C:/demo/main",
+    resume: "both",
+    resultPath: "C:/demo/main/result.json",
+    stdoutPath: "C:/demo/main/stdout.log",
+    stderrPath: "C:/demo/main/stderr.log",
+    target: mainTarget,
+    source: null,
+    state: "completed",
+    exitCode: 0,
+    acceptedAt: "2030-05-05T00:00:00.000Z",
+    startedAt: "2030-05-05T00:00:01.000Z",
+    finishedAt: "2030-05-05T00:00:02.000Z",
+    error: null,
+  };
+  const auxResult: NonNullable<SessionScheduleRun["commandResult"]> = {
+    executionId: auxExecId,
+    command: 'pwsh -NoProfile -Command "Get-Date"',
+    cwd: "C:/demo/aux",
+    resume: "failure",
+    resultPath: "C:/demo/aux/result.json",
+    stdoutPath: "C:/demo/aux/stdout.log",
+    stderrPath: "C:/demo/aux/stderr.log",
+    target: auxTarget,
+    source: null,
+    state: "waiting",
+    exitCode: null,
+    acceptedAt: "2030-05-05T00:05:00.000Z",
+    startedAt: null,
+    finishedAt: null,
+    error: null,
+  };
+  const getCalls: Array<{ target: SessionTarget; executionId: string }> = [];
+
+  const api: SessionScheduleWindowApi = {
+    /** 空の予約一覧を返す。 */
+    executeSessionSchedule: (async (operation: SessionScheduleOperation) => {
+      if (operation === "list") {
+        return { ok: true, data: { items: [], total: 0, nextOffset: null } };
+      }
+      throw new Error(`Unexpected op: ${operation}`);
+    }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** Main と Auxiliary の両候補を返す。 */
+    listSessionScheduleTargets: async () => [
+      {
+        target: mainTarget,
+        title: "Notify Main",
+        parentTitle: null,
+        characterName: "Aoi",
+        characterIconPath: "",
+        isOpen: true,
+        updatedAt: "2030-05-05T00:00:00.000Z",
+      },
+      {
+        target: auxTarget,
+        title: "Notify Aux",
+        parentTitle: "Notify Main",
+        characterName: "Aoi",
+        characterIconPath: "",
+        isOpen: true,
+        updatedAt: "2030-05-05T00:05:00.000Z",
+      },
+    ],
+    /** Main と Auxiliary の表示情報を解決する。 */
+    resolveSessionScheduleTargets: async (targets) =>
+      targets.map((entry) =>
+        entry.kind === "auxiliary"
+          ? {
+              target: entry,
+              title: "Notify Aux",
+              parentTitle: "Notify Main",
+              characterName: "Aoi",
+              characterIconPath: "",
+              exists: true,
+              currentIncarnation: true,
+            }
+          : {
+              target: entry,
+              title: "Notify Main",
+              parentTitle: null,
+              characterName: "Aoi",
+              characterIconPath: "",
+              exists: true,
+              currentIncarnation: true,
+            },
+      ),
+    /** 変更通知購読のスタブ。 */
+    subscribeSessionSchedulesChanged: () => () => {},
+    /** 未使用遷移。 */
+    openHomeSchedules: async () => {},
+    /** 未使用購読。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 未使用会話起動。 */
+    openScheduleRunConversation: async () => {},
+    /** 未使用会話購読。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+    /** 単件 get と検索語の影響を受ける list を模擬する。 */
+    executeScheduledCommand: async (request) => {
+      if (request.operation === "list") {
+        // 検索語が一致しない一覧でも、単件 get で対象実行を直接開けることを検証する。
+        return { ok: true, data: { items: [], nextOffset: null } };
+      }
+      if (request.operation === "get") {
+        getCalls.push({
+          target: request.target,
+          executionId: request.executionId,
+        });
+        if (
+          request.target.kind === "main" &&
+          request.executionId === mainExecId
+        ) {
+          return {
+            ok: true,
+            data: { result: mainResult, waitingPosition: null },
+          };
+        }
+        if (
+          request.target.kind === "auxiliary" &&
+          request.executionId === auxExecId
+        ) {
+          return { ok: true, data: { result: auxResult, waitingPosition: 2 } };
+        }
+        return { ok: false, effect: "none", message: "Not found" };
+      }
+      return { ok: true, data: undefined };
+    },
+  };
+
+  let root: Root | undefined;
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(doc.getElementById("root")!);
+
+    // 1) 初回マウント時に完了通知から target + executionId を受け取ると、CommandRunDetail が直接開く。
+    await act(async () => {
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText="unmatched-filter-query"
+          selectedTarget={mainTarget}
+          executionId={mainExecId}
+          navigationToken={1}
+          onChangeSelectedTarget={() => {}}
+        />,
+      );
+    });
+    const viewSelect = doc.querySelector<HTMLSelectElement>(
+      'select[aria-label="Schedules View"]',
+    )!;
+    assert.deepEqual(
+      Array.from(viewSelect.options).map((option) => option.value),
+      ["schedules", "runs"],
+    );
+    assert.equal(viewSelect.value, "runs");
+    assert.equal(
+      doc.querySelector('[role="dialog"] h2')?.textContent,
+      "Command Run",
+    );
+    assert.equal(
+      doc.querySelector('[role="dialog"] .schedule-prompt-full')?.textContent,
+      mainResult.command,
+    );
+    assert.deepEqual(getCalls, [
+      { target: mainTarget, executionId: mainExecId },
+    ]);
+
+    // 2) 詳細を閉じると背景には対象絞り込み済みの Command Runs 一覧が残る。
+    await act(async () => {
+      doc
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="Close Command Run Dialog"]',
+        )!
+        .click();
+    });
+    assert.equal(doc.querySelector('[role="dialog"]'), null);
+    assert.equal(viewSelect.value, "runs");
+    assert.ok(doc.querySelector('[aria-label="Command Runs"]'));
+
+    // 3) 未保存の新規予約フォーム編集中に別実行の通知遷移が来ても、下書きを消さず維持する。
+    await act(async () => {
+      doc
+        .querySelector<HTMLButtonElement>('[aria-label="New Schedule"]')!
+        .click();
+    });
+    const promptInput = doc.querySelector<HTMLTextAreaElement>(
+      '[role="dialog"] textarea',
+    )!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        dom.window.HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!;
+      setter.call(promptInput, "keep unsaved draft");
+      promptInput.dispatchEvent(
+        new dom.window.Event("input", { bubbles: true }),
+      );
+    });
+    await act(async () => {
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText=""
+          selectedTarget={auxTarget}
+          executionId={auxExecId}
+          navigationToken={2}
+          onChangeSelectedTarget={() => {}}
+        />,
+      );
+    });
+    assert.equal(
+      doc.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')?.value,
+      "keep unsaved draft",
+    );
+    assert.equal(getCalls.length, 1);
+
+    // 4) フォームを閉じた後の Auxiliary 通知遷移では、別個体を取り違えず Auxiliary の詳細と待機順位を開く。
+    await act(async () => {
+      doc
+        .querySelector<HTMLButtonElement>(
+          '[aria-label="Close Schedule Dialog"]',
+        )!
+        .click();
+    });
+    await act(async () => {
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText=""
+          selectedTarget={auxTarget}
+          executionId={auxExecId}
+          navigationToken={3}
+          onChangeSelectedTarget={() => {}}
+        />,
+      );
+    });
+    assert.equal(
+      doc.querySelector('[role="dialog"] h2')?.textContent,
+      "Command Run",
+    );
+    assert.equal(
+      doc.querySelector('[role="dialog"] .schedule-status-badge')?.textContent,
+      "Queued #2",
+    );
+    assert.match(
+      doc.querySelector('[role="dialog"] .schedule-dialog-subtitle')
+        ?.textContent ?? "",
+      /Notify Main \/ Notify Aux · Auxiliary/,
+    );
+    assert.deepEqual(getCalls.at(-1), {
+      target: auxTarget,
+      executionId: auxExecId,
+    });
+  } finally {
+    await act(async () => root?.unmount());
+    cleanup();
+  }
+});

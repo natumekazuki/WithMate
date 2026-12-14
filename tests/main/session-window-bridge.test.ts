@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, it } from "node:test";
 
 import {
@@ -17,12 +20,15 @@ import { SessionObservabilityService } from "../../src-electron/session/session-
 import { admitSessionTurn } from "../../src-electron/session/session-turn-admission.js";
 import { readSessionMonitorPage } from "../../src-electron/session/session-monitor-query.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
+import { AppLifecycleService } from "../../src-electron/app/app-lifecycle-service.js";
 import {
   SessionWindowBridge,
   type SessionWindowCloseEvent,
   type SessionWindowLike,
   type SessionWindowRendererState,
 } from "../../src-electron/windows/session-window-bridge.js";
+import { SessionWindowRestoreService } from "../../src-electron/windows/session-window-restore-service.js";
+import { SessionWindowRestoreStorage } from "../../src-electron/windows/session-window-restore-storage.js";
 import {
   DEFAULT_DRAFT_FLUSH_TIMEOUT_MS,
   DEFAULT_QUIT_DRAFT_FLUSH_TIMEOUT_MS,
@@ -2430,68 +2436,132 @@ describe("SessionWindowBridge", () => {
 
   // @test-value v2
   // kind = "invariant"
-  // claim = "Window復元候補の保存が未完了でもopenとquit準備を完了し、quit準備後のcloseで保存候補を空にしない"
-  // oracle = { type = "contract", ref = "SessionWindowBridge#prepareSnapshotForQuit" }
-  // fault = "任意保存をopenやquitの待機条件にする、またはquit準備中のcloseで復元候補を空にする"
-  // observable = "保存未完了中のopen・quit準備の完了と、保存へ渡されたWindow ID"
+  // claim = "通常のopenは保存を待たないが、Quitは先行書込みと最終保存が確定してから窓を閉じる"
+  // oracle = { type = "contract", ref = "AppLifecycleService#handleBeforeQuit + SessionWindowBridge#prepareSnapshotForQuit" }
+  // fault = "Quitが書込み完了前に進んで子の候補が欠ける、最終保存の失敗で終了を中止する、終了中の閉窓で保存集合を空にする"
+  // observable = "終了要求の発行順、保存失敗の通知、次回起動に渡る実JSONのID集合"
   // observation_boundary = "public-boundary"
   // scope = "session-window-restore"
   // lifecycle = "permanent"
-  // impact = "復元情報の保存遅延だけでWindow操作やアプリ終了が停止する"
-  // distinction = "本文を保護するdraft flushとは別に、復元候補の保存待ちを制御可能なPromiseで観測する"
+  // impact = "終了前に開いていたSessionを再起動後に復元できない"
+  // distinction = "実lifecycleと直列化されたJSON保存をつなぎ、固定待ちに依存せず保存途中での終了を検出する"
   // @end-test-value
-  /** 復元候補の書込みが保留中でも open と quit 準備が完了し、その後の窓終了で復元候補を空に更新しないことを確かめる。 */
-  it("復元候補の保存を待たずopenとquit準備を完了し、closeで候補を空にしない", async () => {
-    const session = createSession();
-    const savedSnapshots: string[][] = [];
-    let finishSave!: () => void;
-    const saving = new Promise<void>((resolve) => {
-      finishSave = resolve;
-    });
-    const bridge = new SessionWindowBridge({
-      /** 開く処理と quit を保存から分離して試す窓を作る。 */
-      createWindow: () => new StubWindow(),
-      /** チャットの読込みには待機を設けず、保存だけを遅延させる。 */
-      async loadChatEntry() {},
-      /** 次回の復元候補として記録されるセッションを供給する。 */
-      getSession: () => session,
-      /** quit の待機条件から実行中セッションを除く。 */
-      isRunInFlight: () => false,
+  /** 窓の開閉を止めず、通常終了の時だけ復元候補の確定を待つ。 */
+  it("Quitは復元候補の最終保存を待ち、書込み失敗でも終了する", async (t) => {
+    for (const result of ["success", "failure"] as const) {
+      /** 最終保存の完了・失敗ともに、先行書込みより先には終了しない。 */
+      await t.test(result, async () => {
+        const root = await mkdtemp(join(tmpdir(), "withmate-quit-snapshot-"));
+        const storage = new SessionWindowRestoreStorage(root);
+        const earlier = Promise.withResolvers<void>();
+        const final = Promise.withResolvers<void>();
+        const finalStarted = Promise.withResolvers<void>();
+        const writes: Promise<void>[] = [];
+        const errors: unknown[] = [];
+        const failure = new Error("Final snapshot write failed");
+        let childWriteStarted = false;
+        /** 実行中の確認を介さない通常終了を使う。 */
+        const idle = () => false;
+        /** 復元候補の保存に関係しない通知や後処理は接続しない。 */
+        const noAction = () => {};
+        /** 画面遷移・読込みの完了は JSON の書込みとは分離する。 */
+        const loadWindow = async () => {};
+        const service = new SessionWindowRestoreService({
+          storage: {
+            /** 前回候補は同じ保存先から取得する。 */
+            loadSnapshot: () => storage.loadSnapshot(),
+            /** 子を含む通常保存と最終保存を別々に保留し、実保存の完了順を制御する。 */
+            async saveSnapshot(ids) {
+              if (ids.includes("child")) {
+                if (!childWriteStarted) {
+                  childWriteStarted = true;
+                  await earlier.promise;
+                } else {
+                  finalStarted.resolve();
+                  await final.promise;
+                  if (result === "failure") throw failure;
+                }
+              }
+              await storage.saveSnapshot(ids);
+            },
+          },
+          /** 次回起動に引き継ぐ JSON のみを検証し、復元操作は起動しない。 */
+          getSession: () => null,
+          /** 復元処理は起動しないので比較する既存ウィンドウを持たない。 */
+          getSessionWindowRestoreStates: () => new Map(),
+          openSessionWindow: loadWindow,
+        });
+        const bridge = new SessionWindowBridge({
+          /** アプリの再終了が窓へ届いたことをスタブの閉窓で観測する。 */
+          createWindow: () => new StubWindow(),
+          loadChatEntry: loadWindow,
+          /** それぞれ独立した窓を開くための保存会話を返す。 */
+          getSession: (id) => createSession({ id }),
+          isRunInFlight: idle,
+          confirmCloseWhileRunning: idle,
+          broadcastOpenSessionWindowIds: noAction,
+          /** 実際の保存列へ依頼し、テスト終了時にも一時ファイルを安全に片付けられるよう記録する。 */
+          persistOpenSessionWindowIds(ids) {
+            const write = service.saveSnapshot(ids);
+            writes.push(write);
+            return write;
+          },
+          /** 最終保存に失敗しても既存の診断を通ったことを観測する。 */
+          onSnapshotPersistenceError: (error) => errors.push(error),
+        });
+        let quitRequested = false;
+        const lifecycle = new AppLifecycleService({
+          hasInFlightSessionRuns: idle,
+          getAllowQuitWithInFlightRuns: idle,
+          setAllowQuitWithInFlightRuns: noAction,
+          createHomeWindow: loadWindow,
+          /** Electron が再 Quit で窓を閉じるのと同じ順序で窓を閉じる。 */
+          quitApp() {
+            quitRequested = true;
+            for (const window of bridge.listWindows()) window.close();
+          },
+          shouldQuitWhenAllWindowsClosed: idle,
+          confirmQuitWhileRunning: idle,
+          /** Quit で閉鎖を許可する本番経路を使う。 */
+          flushSessionWindowDrafts: () => bridge.flushSessionWindowDrafts(),
+          /** 最終保存の完了を lifecycle にそのまま返す。 */
+          prepareSessionWindowSnapshotForQuit: () =>
+            bridge.prepareSnapshotForQuit(),
+          closePersistentStores: noAction,
+        });
+        try {
+          await bridge.openSessionWindow("overall");
+          await writes[0];
+          await bridge.openSessionWindow("child");
+          assert.deepEqual(await storage.loadSnapshot(), ["overall"]);
+          const quitting = lifecycle.handleBeforeQuit({
+            preventDefault: noAction,
+          });
+          await new Promise((resolve) => setImmediate(resolve));
+          assert.equal(quitRequested, false, "先行する書込み中は終了しない");
 
-      /** 復元単位を検証するため、実行中の終了は承認しない。 */
-      confirmCloseWhileRunning: () => false,
-      /** 復元候補の保存だけを観測し、開窓一覧は配信しない。 */
-      broadcastOpenSessionWindowIds() {},
-      /** 永続化を開始した ID 集合を記録し、試験側の合図まで書込み完了を保留する。 */
-      async persistOpenSessionWindowIds(sessionIds) {
-        savedSnapshots.push([...sessionIds]);
-        await saving;
-      },
-    });
+          earlier.resolve();
+          await finalStarted.promise;
+          await new Promise((resolve) => setImmediate(resolve));
+          assert.equal(quitRequested, false, "最終保存中は終了しない");
 
-    let opened = false;
-    const opening = bridge.openSessionWindow(session.id).then((window) => {
-      opened = true;
-      return window;
-    });
-    try {
-      await new Promise((resolve) => setImmediate(resolve));
-      assert.equal(opened, true);
-      const window = await opening;
-      savedSnapshots.splice(0);
-      let prepared = false;
-      const preparing = bridge.prepareSnapshotForQuit().then(() => {
-        prepared = true;
+          final.resolve();
+          await quitting;
+          assert.equal(quitRequested, true);
+          assert.deepEqual(errors, result === "failure" ? [failure] : []);
+          assert.deepEqual(bridge.listOpenSessionWindowIds(), []);
+          await Promise.allSettled(writes);
+          assert.deepEqual(
+            await new SessionWindowRestoreStorage(root).loadSnapshot(),
+            ["overall", "child"],
+          );
+        } finally {
+          earlier.resolve();
+          final.resolve();
+          await Promise.allSettled(writes);
+          await rm(root, { recursive: true, force: true });
+        }
       });
-      await new Promise((resolve) => setImmediate(resolve));
-      assert.equal(prepared, true);
-      await preparing;
-      window.close();
-      await new Promise((resolve) => setImmediate(resolve));
-      assert.deepEqual(savedSnapshots, [[session.id]]);
-    } finally {
-      finishSave();
-      await opening;
     }
   });
 

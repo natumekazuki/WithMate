@@ -28,6 +28,7 @@ import {
   type TurnInputReadContext,
 } from "./turn-input-details.js";
 import { ReplyQuote } from "./reply-quote.js";
+import { TurnNotificationLink } from "./turn-notification-link.js";
 import { getQueuedSourceWaitState } from "./queued-source-wait.js";
 import {
   CoordinationNotice,
@@ -379,6 +380,11 @@ export function SessionTurnQueueRow(
                 markdownLinkFileContext={props.markdownImageContext}
               />
             )}
+            <TurnNotificationLink
+              origin={origin}
+              text={read.text}
+              context={props.inputReadContext}
+            />
             {read.readError ? (
               <p className="pending-run-error-note" role="alert">
                 {read.readError}

@@ -1235,6 +1235,12 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       await act(async () =>
         homeRoot.render(
           React.createElement(HomeLocalPrPanel, {
+            windowOpen: {
+              opening: false,
+              error: false,
+              /** 描画確認ではウィンドウを開かない。 */
+              open: async () => {},
+            },
             api: {
               /** PR窓と同じ保存パス・IDをHomeの一覧に渡す。 */
               listHomeLocalPrs: async () =>
@@ -1751,7 +1757,17 @@ test("Home Local PR applies an in-flight explicit inspection before deferred met
       "/src/home/HomeLocalPrPanel.tsx",
     );
     await act(async () =>
-      root.render(React.createElement(HomeLocalPrPanel, { api })),
+      root.render(
+        React.createElement(HomeLocalPrPanel, {
+          api,
+          windowOpen: {
+            opening: false,
+            error: false,
+            /** 一覧購読検証ではウィンドウを開かない。 */
+            open: async () => {},
+          },
+        }),
+      ),
     );
     await act(async () =>
       callbacks.forEach((listener) =>

@@ -362,6 +362,7 @@ import { assertOwningSessionWindowSender } from "./ipc/shared.js";
 import { registerCoordinationHandlers } from "./ipc/coordination.js";
 import { CoordinationApplicationService } from "./coordination/coordination-application-service.js";
 import { LocalPrApplication } from "./local-pr/local-pr-application.js";
+import { excludeLocalPrReviewActor } from "./local-pr/local-pr-review.js";
 import { LocalPrService } from "./local-pr/local-pr-service.js";
 import { RepositoryOperationQueue } from "./repository/repository-operation-queue.js";
 import {
@@ -382,6 +383,7 @@ import {
 import {
   registerSessionScheduleHandlers,
   notifyHomeSchedulesChanged,
+  notifySessionCommandAcceptancesChanged,
 } from "./ipc/session-schedule.js";
 import {
   listSessionScheduleTargetOptions,
@@ -1322,19 +1324,16 @@ const localPrCore = new LocalPrService({
     assertPersistentStoreOwnerIsActive(owner, "Local PR CI completion");
     requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
   },
-  /** 担当と直接の統括だけに、受信者の保存済み設定で通常 Turn を用意する。 */
+  /** 担当と直属のタスク統括だけに、受信者の保存済み設定で通常 Turn を用意する。 */
   notifyReview: async (responsible, notice, actor) => {
     const owner =
       requireActivePersistentStoreOwnerForFactory("Local PR review");
     const queue = owner.storageWorker?.stores.queue;
     if (!queue) return;
-    for (const target of await queue.listLocalPrReviewRecipients(responsible)) {
-      if (
-        actor?.kind === target.kind &&
-        actor.sessionId === target.sessionId &&
-        actor.incarnationId === target.incarnationId
-      )
-        continue;
+    for (const target of excludeLocalPrReviewActor(
+      await queue.listLocalPrReviewRecipients(responsible),
+      actor,
+    )) {
       try {
         const recipient = await getQueueRuntimeSession(target.sessionId);
         if (
@@ -3260,6 +3259,21 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 },
               });
               registerSessionScheduleHandlers(ipc, {
+                /** 現在のストレージ世代から、表示用の受付の位置だけを読む。 */
+                readCommandAcceptances: async (request) => {
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "Command acceptances",
+                  );
+                  const store = owner.storageWorker?.stores.command;
+                  if (!store)
+                    throw new Error("Session commands are unavailable.");
+                  const result = await store.readAcceptanceAnchors(request);
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Command acceptances",
+                  );
+                  return result;
+                },
                 /** 現在の Home ウィンドウを取得する。 */
                 homeWindow: () => requireAuxWindowService().getHomeWindow(),
                 /** IPC の送信元に対応するウィンドウを解決する。 */
@@ -8037,6 +8051,14 @@ function requireSessionCommandService(): SessionCommandService {
       changed: () => {
         if (mainStoreContext.activePersistentStoreOwner === owner)
           notifyHomeSchedulesChanged(requireAuxWindowService().getHomeWindow());
+      },
+      /** 会話にだけ受付時の再取得を促し、実行状態の変更は転送しない。 */
+      acceptanceChanged: (target) => {
+        if (mainStoreContext.activePersistentStoreOwner === owner)
+          notifySessionCommandAcceptancesChanged(
+            requireSessionWindowBridge().getWindow(sessionTargetMainId(target)),
+            target.sessionId,
+          );
       },
       /** 実行不能や状態不明をアプリログに残す。コマンド本文・出力はログへ転記しない。 */
       report: () =>

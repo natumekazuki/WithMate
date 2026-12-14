@@ -1,9 +1,11 @@
 import type {
+  LocalPrActor,
   LocalPrDetail,
   LocalPrInput,
   LocalPrReview,
   LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
+import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { GitRepository } from "../repository/git-repository.js";
 import {
   gitLine,
@@ -103,6 +105,26 @@ export async function isLocalPrAncestor(
   ]);
   if (result.code < 2) return result.code === 0;
   throw new LocalPrError("GIT_FAILED", "Git could not check commit ancestry.");
+}
+
+/** 操作元自身は、自分の操作で生じたレビュー状態通知の宛先から外す。 */
+export function excludeLocalPrReviewActor(
+  recipients: readonly SessionTarget[],
+  actor: LocalPrActor | undefined,
+): SessionTarget[] {
+  if (!actor || actor.kind === "user") return [...recipients];
+  return recipients.filter(
+    (target) =>
+      !(
+        actor.kind === target.kind &&
+        actor.sessionId === target.sessionId &&
+        actor.incarnationId === target.incarnationId &&
+        (actor.kind === "main" ||
+          (target.kind === "auxiliary" &&
+            actor.mainSessionId === target.mainSessionId &&
+            actor.mainIncarnationId === target.mainIncarnationId))
+      ),
+  );
 }
 
 /** 承認の対象は版番号だけでなく、固定 head とその時点の比較対象を含む。 */

@@ -10,6 +10,12 @@ import {
 } from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import {
+  SESSION_COMMAND_ACCEPTANCES_CHANGED,
+  SESSION_COMMAND_ACCEPTANCES_READ,
+  commandAcceptanceReadSchema,
+  type SessionCommandChatApi,
+} from "../../src-shared/session/session-command-chat.js";
+import {
   SESSION_SCHEDULE_ACK_HOME_NAVIGATION_CHANNEL,
   SESSION_SCHEDULE_ACK_RUN_NAVIGATION_CHANNEL,
   SESSION_SCHEDULE_CHANGED_EVENT,
@@ -53,6 +59,8 @@ const GUI_USER_ACTOR: SessionScheduleActor = { kind: "user" };
 
 /** 予約 GUI IPC が接続する Main 側のサービス・ウィンドウ依存。 */
 export type MainIpcSessionScheduleDeps = MainIpcEventWindowDeps & {
+  /** Session Window の表示範囲に含まれる受付の位置を読む。 */
+  readCommandAcceptances: SessionCommandChatApi["readSessionCommandAcceptances"];
   /** 正規の Home からの実行管理。 */
   command?(
     request: ParsedSessionScheduleWindowCommand,
@@ -100,6 +108,19 @@ export function notifyHomeSchedulesChanged(
     }
   } catch {
     // 次回表示時の再取得へ委ねる。
+  }
+}
+
+/** 会話の所有 Window にだけ受付表示の再取得を促す。 */
+export function notifySessionCommandAcceptancesChanged(
+  window: BrowserWindow | null,
+  sessionId: string,
+): void {
+  if (!window || window.isDestroyed()) return;
+  try {
+    window.webContents.send(SESSION_COMMAND_ACCEPTANCES_CHANGED, sessionId);
+  } catch {
+    // Window が閉じる場合は、次回表示時の読み取りで反映する。
   }
 }
 
@@ -176,6 +197,14 @@ export function registerSessionScheduleHandlers(
     }
     return window;
   };
+
+  ipc.handle(SESSION_COMMAND_ACCEPTANCES_READ, async (event, rawRequest) => {
+    const request = commandAcceptanceReadSchema.parse(rawRequest);
+    requireOwningSession(event, request.target);
+    const result = await deps.readCommandAcceptances(request);
+    requireOwningSession(event, request.target);
+    return result;
+  });
 
   ipc.handle(
     SESSION_SCHEDULE_EXECUTE_CHANNEL,
