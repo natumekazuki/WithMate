@@ -47,7 +47,10 @@ import {
   getSessionIncarnationId,
   setMessageBookmarked,
 } from "../../src-shared/session/session-state.js";
-import { subscribeSessionLiveSelection } from "./runtime/session-window-live-ingress.js";
+import {
+  reloadSessionLiveSelection,
+  subscribeSessionLiveSelection,
+} from "./runtime/session-window-live-ingress.js";
 import { useConversationQueryPages } from "./conversation/use-conversation-query-pages.js";
 import type { MessageNavigatorPage } from "./shell/session-context-pane.js";
 import { useSessionTurnQueue } from "./conversation/use-session-turn-queue.js";
@@ -62,6 +65,7 @@ import {
 } from "./conversation/session-turn-queue-row.js";
 import { SessionTurnSubmissions } from "./runtime/session-turn-submissions.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
+import { LoadError } from "../ui/load-error.js";
 import type {
   MarkdownImageContext,
   MarkdownImageResolver,
@@ -211,6 +215,7 @@ export type ConversationColumnCache = {
   elicitationAction?: SessionMessageColumnProps["elicitationAction"];
   error: string;
   liveReadError?: string;
+  liveReadBusy?: boolean;
   messageJumpRequest: MessageJumpRequest | null;
   messageJumpRequestId: number;
   pageStart?: number;
@@ -314,7 +319,7 @@ export function useConversationMessageColumn({
   // この観測値は実行中の Session に属し、選択中の表示には属さない。
   const liveState = getCache(sessionId);
   const liveRunEventRevision = useRef(0);
-  const [liveReadRevision, setLiveReadRevision] = useState(0);
+  const retryLiveRead = useRef<(() => void) | undefined>(undefined);
   const [, rerender] = useState(0);
   const displayedId = useRef(sessionId);
   displayedId.current = sessionId;
@@ -1027,42 +1032,58 @@ export function useConversationMessageColumn({
       !api.subscribeLiveSessionRun
     )
       return;
+    const liveApi = api as Required<
+      Pick<
+        ConversationMessageColumnApi,
+        "getLiveSessionRun" | "subscribeLiveSessionRun"
+      >
+    >;
+    let active = true;
+    let readError = "";
+    /** 購読結果が届いても、進行中の Retry の診断は読み直しが終わるまで保つ。 */
+    const updateReadError = (message: string) => {
+      readError = message;
+      if (!liveState.liveReadBusy) liveState.liveReadError = message;
+      refresh();
+    };
     const unsubscribe = subscribeSessionLiveSelection({
-      api: api as Required<
-        Pick<
-          ConversationMessageColumnApi,
-          "getLiveSessionRun" | "subscribeLiveSessionRun"
-        >
-      >,
+      api: liveApi,
       sessionId,
       /** 要求や応答の整合に使うため、ライブ購読では状態全体を受け取る。 */
       select: (state) => state,
+      /** null が続く場合も、読取成功と失敗を区別するため通知を受ける。 */
+      equal: () => false,
       /** 購読結果で対象セッションの状態を更新し、成功したら以前の読取エラーを消す。 */
       onChange: (state) => {
         liveRunEventRevision.current += 1;
         liveState.liveRun = state;
-        liveState.liveReadError = "";
-        refresh();
+        updateReadError("");
       },
       /** ライブ状態の読取失敗を列に通知し、既存の状態とは別に保持する。 */
       onError: (error) => {
-        liveState.liveReadError = `Live updates could not be loaded: ${error instanceof Error ? error.message : String(error)}`;
-        refresh();
+        updateReadError(error instanceof Error ? error.message : String(error));
       },
     });
+    retryLiveRead.current = () => {
+      if (liveState.liveReadBusy) return;
+      const read = reloadSessionLiveSelection(liveApi, sessionId);
+      if (!read) return;
+      liveState.liveReadBusy = true;
+      refresh();
+      void read.finally(() => {
+        if (!active) return;
+        liveState.liveReadBusy = false;
+        updateReadError(readError);
+      });
+    };
     return () => {
+      active = false;
+      retryLiveRead.current = undefined;
       unsubscribe();
       liveState.liveRun = null;
+      liveState.liveReadBusy = false;
     };
-  }, [
-    api,
-    enabled,
-    liveRunOverride,
-    liveState,
-    sessionId,
-    refresh,
-    liveReadRevision,
-  ]);
+  }, [api, enabled, liveRunOverride, liveState, sessionId, refresh]);
 
   const previousResponse = responsePresentation.current;
   // リクエスト欄が空では未紐付けの実行中 Turn を特定できない。本文やフォームを結び付ける前に受付情報を解決する。
@@ -2651,13 +2672,16 @@ export function useConversationMessageColumn({
     !enabled ||
     queueActionsFrozen ||
     (session?.accessMode !== undefined && session.accessMode !== "active");
+  const liveReadError =
+    enabled && liveRunOverride === undefined ? liveState.liveReadError : "";
   const renderQueueTail = useMemo(
     () =>
       !isBrowsing &&
       (queuedProjection.tail.length > 0 ||
         queuedProjection.localTail.length > 0 ||
-        liveState.liveReadError ||
-        queue.error ||
+        liveReadError ||
+        queue.actionError ||
+        queue.readError ||
         queue.announcement ||
         (queue.loading && queue.receipts.length > 0))
         ? (
@@ -2696,37 +2720,41 @@ export function useConversationMessageColumn({
                   markdownImageContext={markdownImageContext}
                 />
               ))}
-              {queue.loading && queue.receipts.length > 0 ? (
+              {queue.loading &&
+              !queue.readError &&
+              queue.receipts.length > 0 ? (
                 <LoadingIndicator inline label="Loading queued turns" />
               ) : null}
               <span className="visually-hidden" role="status">
                 {queue.announcement}
               </span>
-              {queue.error ? (
+              {queue.actionError ? (
                 <div className="pending-run-error-note" role="alert">
-                  {queue.error}
-                  <button
-                    type="button"
-                    className="drawer-toggle compact secondary"
-                    onClick={queue.reload}
-                  >
-                    Retry Queue
-                  </button>
+                  {queue.actionError}
                 </div>
               ) : null}
-              {liveState.liveReadError ? (
-                <div className="pending-run-error-note" role="alert">
-                  {liveState.liveReadError}
-                  <button
-                    type="button"
-                    className="drawer-toggle compact secondary"
-                    onClick={() =>
-                      setLiveReadRevision((revision) => revision + 1)
-                    }
-                  >
-                    Retry Live Updates
-                  </button>
+              {queue.readError ? (
+                <div>
+                  <LoadError
+                    label="Queue"
+                    message={queue.readError}
+                    onRetry={queue.reload}
+                    retryBusy={queue.readBusy}
+                  />
+                  {queue.ready ? (
+                    <p className="pending-run-error-note">
+                      The displayed queue may be out of date.
+                    </p>
+                  ) : null}
                 </div>
+              ) : null}
+              {liveReadError ? (
+                <LoadError
+                  label="Live Updates"
+                  message={liveReadError}
+                  onRetry={() => retryLiveRead.current?.()}
+                  retryBusy={liveState.liveReadBusy}
+                />
               ) : null}
             </>
           )
@@ -2742,15 +2770,19 @@ export function useConversationMessageColumn({
       queue.busyKind,
       queue.cancel,
       queue.loading,
+      queue.readBusy,
       queue.receipts.length,
-      queue.error,
+      queue.actionError,
+      queue.readError,
+      queue.ready,
       queue.announcement,
       queue.reload,
       queuedTurnIds,
       moveAction,
       queueReorderDisabled,
       inputAction,
-      liveState.liveReadError,
+      liveReadError,
+      liveState.liveReadBusy,
     ],
   );
   if (!session) return null;

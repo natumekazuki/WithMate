@@ -213,7 +213,7 @@ export function useSessionTurnQueue(
     const requestedSubmissions = submissionsRef.current;
     setState((current) =>
       current.owner === owner
-        ? { ...current, error: "", loading: !current.ready }
+        ? { ...current, loading: true }
         : {
             owner,
             active: [],
@@ -442,10 +442,6 @@ export function useSessionTurnQueue(
     },
     [api, owner, sessionId, incarnationId, reload],
   );
-  const retry = useCallback(() => {
-    setActionError(null);
-    reload();
-  }, [reload]);
   const cancel = useCallback(
     (receipt: SessionTurnQueueReceipt) => void act(receipt, "cancel"),
     [act],
@@ -536,25 +532,18 @@ export function useSessionTurnQueue(
     queuedReceipts,
     announcement:
       enabled && announcement?.owner === owner ? announcement.message : "",
-    error: enabled
-      ? [
-          actionError?.owner === owner ? actionError.message : "",
-          state.owner === owner && state.error
-            ? state.ready
-              ? `Queue refresh failed. The displayed queue may be out of date. ${state.error}`
-              : state.error
-            : "",
-        ]
-          .filter(Boolean)
-          .join(" ")
-      : "",
+    actionError:
+      enabled && actionError?.owner === owner ? actionError.message : "",
+    readError: enabled && state.owner === owner ? state.error : "",
+    ready: state.owner === owner && state.ready,
     loading:
       enabled &&
       !!api?.listSessionTurnQueue &&
-      (state.owner !== owner || state.loading),
+      (state.owner !== owner || (state.loading && !state.ready)),
+    readBusy: enabled && state.owner === owner && state.loading,
     busyId: pendingAction?.owner === owner ? pendingAction.id : null,
     busyKind: pendingAction?.owner === owner ? pendingAction.kind : null,
-    reload: retry,
+    reload,
     cancel,
     sendInput,
     move,

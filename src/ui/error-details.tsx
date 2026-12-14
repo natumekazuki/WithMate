@@ -16,11 +16,15 @@ export function ErrorDetailsButton({
   label,
   neutral = false,
   icon,
+  sideArea,
 }: {
   message: string;
   label: string;
   neutral?: boolean;
   icon?: ReactNode;
+  sideArea?: (
+    anchor: HTMLButtonElement,
+  ) => { left: number; right: number } | undefined;
 }) {
   const id = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -42,24 +46,48 @@ export function ErrorDetailsButton({
       const anchor = triggerRef.current!;
       const panel = panelRef.current!;
       const rect = anchor.getBoundingClientRect();
+      const side = sideArea?.(anchor);
+      const sideWidth = side
+        ? Math.min(
+            420,
+            Math.min(side.right, window.innerWidth - 12) - side.left - 8,
+          )
+        : 0;
       const width = Math.min(420, window.innerWidth - 24);
       const above = Math.max(0, rect.top - 20);
       const below = Math.max(0, window.innerHeight - rect.bottom - 20);
       const placeAbove =
         above >= Math.min(panel.scrollHeight, 320) || above >= below;
       const style = window.getComputedStyle(anchor);
+      const sideBottom = Math.max(12, window.innerHeight - rect.bottom);
+      const sideTop = Math.max(12, rect.top);
       setPosition({
         ...Object.fromEntries(
           ["--ink", "--muted", "--line", "--surface-strong", "--shadow"].map(
             (property) => [property, style.getPropertyValue(property)],
           ),
         ),
-        width,
-        left: Math.max(12, Math.min(rect.left, window.innerWidth - width - 12)),
-        ...(placeAbove
-          ? { bottom: window.innerHeight - rect.top + 8 }
-          : { top: rect.bottom + 8 }),
-        maxHeight: Math.min(320, placeAbove ? above : below),
+        ...(side && sideWidth >= 200
+          ? {
+              width: sideWidth,
+              left: side.left + 8,
+              ...(placeAbove ? { bottom: sideBottom } : { top: sideTop }),
+              maxHeight: Math.min(
+                320,
+                window.innerHeight - (placeAbove ? sideBottom : sideTop) - 12,
+              ),
+            }
+          : {
+              width,
+              left: Math.max(
+                12,
+                Math.min(rect.left, window.innerWidth - width - 12),
+              ),
+              ...(placeAbove
+                ? { bottom: window.innerHeight - rect.top + 8 }
+                : { top: rect.bottom + 8 }),
+              maxHeight: Math.min(320, placeAbove ? above : below),
+            }),
       });
     };
     update();
@@ -69,7 +97,7 @@ export function ErrorDetailsButton({
       window.removeEventListener("resize", update);
       window.removeEventListener("scroll", update, true);
     };
-  }, [open]);
+  }, [open, sideArea]);
 
   useLayoutEffect(() => {
     if (open && position.visibility !== "hidden") panelRef.current?.focus();

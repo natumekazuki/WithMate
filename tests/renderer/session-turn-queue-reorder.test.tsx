@@ -123,12 +123,6 @@ async function mount() {
           />
         ))}
         <span role="status">{current.announcement}</span>
-        {current.error ? (
-          <div role="alert">
-            {current.error}
-            <button onClick={current.reload}>Retry Queue</button>
-          </div>
-        ) : null}
       </div>
     );
   }
@@ -338,7 +332,7 @@ test("queue move refreshes conflict and uncertain outcomes without replaying", a
           view.current.queuedReceipts.map((item) => item.id),
           ["B", "C"],
         );
-        assert.match(view.current.error, /queue changed/);
+        assert.match(view.current.actionError, /queue changed/);
       } else {
         if (outcome === "lost-saved")
           view.setItems([
@@ -356,8 +350,8 @@ test("queue move refreshes conflict and uncertain outcomes without replaying", a
               ? ["B", "A", "C"]
               : ["A", "B", "C"],
         );
-        if (outcome === "switched") assert.equal(view.current.error, "");
-        else assert.match(view.current.error, /could not be confirmed/);
+        if (outcome === "switched") assert.equal(view.current.actionError, "");
+        else assert.match(view.current.actionError, /could not be confirmed/);
       }
       assert.equal(view.current.announcement, "");
       assert.equal(view.requests.length, 1);
@@ -372,8 +366,8 @@ test("queue move refreshes conflict and uncertain outcomes without replaying", a
 // claim = "競合後の再取得失敗は保持した列が古い可能性と取得失敗を表示し、Retry Queueで最新列へ回復するが並べ替えは再送しない"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md: 並べ替え競合時の再取得と失敗時の本文保持・回復導線" }
 // fault = "競合のaction errorでread errorを隠し、古い列を更新済みとして案内する"
-// observable = "alertの失敗・古い列の説明、表示ID順、readとmutationの回数、Retry後のalert消去"
-// observation_boundary = "component-behavior"
+// observable = "取得・操作エラーと取得済み状態、表示ID順、readとmutationの回数、Retryでの取得エラー解消"
+// observation_boundary = "consumer"
 // scope = "queue conflict refresh failure and retry"
 // lifecycle = "permanent"
 // impact = "取得失敗時に消失済み項目を最新と誤認せず、再取得から操作へ戻れる"
@@ -391,24 +385,20 @@ test("queue conflict exposes refresh failure and retries the read without replay
       view.current.queuedReceipts.map((item) => item.id),
       ["A", "B", "C"],
     );
-    const alert = view.document.querySelector('[role="alert"]')!;
-    assert.match(alert.textContent ?? "", /queue changed/);
-    assert.match(
-      alert.textContent ?? "",
-      /Queue refresh failed.*may be out of date.*queue read unavailable/,
-    );
+    assert.match(view.current.actionError, /queue changed/);
+    assert.equal(view.current.readError, "queue read unavailable");
+    assert.equal(view.current.ready, true);
     assert.equal(view.current.announcement, "");
     assert.equal(view.reads, 2);
     assert.equal(view.requests.length, 1);
     view.setReadError(null);
-    const retry = alert.querySelector<HTMLButtonElement>("button")!;
-    assert.equal(retry.textContent, "Retry Queue");
-    await view.click(retry);
+    await act(async () => view.current.reload());
     assert.deepEqual(
       view.current.queuedReceipts.map((item) => item.id),
       ["B", "C"],
     );
-    assert.equal(view.document.querySelector('[role="alert"]'), null);
+    assert.equal(view.current.readError, "");
+    assert.match(view.current.actionError, /queue changed/);
     assert.equal(view.current.announcement, "");
     assert.equal(view.reads, 3);
     assert.equal(view.requests.length, 1);

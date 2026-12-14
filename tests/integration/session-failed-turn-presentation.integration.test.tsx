@@ -41,6 +41,177 @@ async function createFailureView(
   };
 }
 
+/** 取得エラーは対象ごとに回復し、会話と診断の入口は待機中に置き換わらない。 */
+test(
+  "conversation reads retry independently without exposing raw diagnostics",
+  { timeout: 15_000 },
+  async () => {
+    const api = loadBenchmarkWindowApi();
+    const { main, aux, notifyQueueChanged } =
+      await installFailedTurnRetryFixture(api);
+    main.runState = aux.runState = "idle";
+    const labels = [
+      "Queue",
+      "Live Updates",
+      "Sent Messages",
+      "Coordination",
+    ] as const;
+    /** 実会話に表示される取得対象を、試験用の応答と対応づける。 */
+    type Label = (typeof labels)[number];
+    /** 長い診断を作り、別の対象の診断や画面の本文と区別する。 */
+    const initial = (label: Label) =>
+      `fixture ${label} initial failure\n${"diagnostic line\n".repeat(40)}end`;
+    const outcomes = new Map<Label, Promise<void>>();
+    const counts = new Map<Label, number>();
+    const subscribeLive = api.subscribeLiveSessionRun;
+    let liveSubscriptions = 0;
+    api.subscribeLiveSessionRun = (listener) => {
+      liveSubscriptions++;
+      return subscribeLive(listener);
+    };
+    /** Main で取得を個別に保留し、Auxiliary では初回失敗だけを再現する。 */
+    const checkRead = async (label: Label, id: string) => {
+      if (id === aux.id) throw new Error(initial(label));
+      if (id !== main.id) return;
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+      const outcome = outcomes.get(label);
+      if (!outcome) throw new Error(initial(label));
+      await outcome;
+    };
+    api.listSessionTurnQueue = async (id) => {
+      await checkRead("Queue", id);
+      return [];
+    };
+    api.getLiveSessionRun = async (id) => {
+      await checkRead("Live Updates", id);
+      return null;
+    };
+    const readExecution = api.readSessionExecution;
+    api.readSessionExecution = async (owner, operation, request) => {
+      if (operation === "list_sent_instruction_cards")
+        await checkRead(
+          "Sent Messages",
+          (request as { target: { sessionId: string } }).target.sessionId,
+        );
+      if (operation === "list_issued_coordinations")
+        await checkRead(
+          "Coordination",
+          (request as { target: { sessionId: string } }).target.sessionId,
+        );
+      return readExecution(owner, operation, request);
+    };
+    const view = await createFailureView(api);
+    const { dom, container } = view;
+    /** ラベルが同じ別の会話列の操作と取り違えない。 */
+    const button = (inside: ParentNode, name: string) => {
+      const found = inside.querySelector<HTMLButtonElement>(
+        `button[aria-label="${name}"]`,
+      );
+      assert.ok(found, name);
+      return found;
+    };
+    try {
+      await view.mount();
+      const pane = container.querySelector("#session-main-chat-pane")!;
+      assert.doesNotMatch(
+        pane.textContent!,
+        /fixture .* initial failure|may be out of date/,
+      );
+      assert.match(
+        pane.textContent!,
+        /Older request with unknown execution outcome/,
+      );
+      const originalLiveSubscriptions = liveSubscriptions;
+      for (const [index, label] of labels.entries()) {
+        const details = button(pane, `${label} Error`);
+        const retry = button(pane, `Retry ${label}`);
+        assert.equal(retry.textContent, "Retry");
+        details.focus();
+        await act(async () => details.click());
+        const dialog = dom.window.document.querySelector<HTMLElement>(
+          `[role="dialog"][aria-label="${label} Error"]`,
+        )!;
+        assert.equal(dialog.querySelector("p")!.textContent, initial(label));
+        assert.equal(dom.window.document.activeElement, dialog);
+        await act(async () =>
+          dialog.dispatchEvent(
+            new dom.window.KeyboardEvent("keydown", {
+              key: "Escape",
+              bubbles: true,
+            }),
+          ),
+        );
+        assert.equal(dialog.isConnected, false);
+        assert.equal(dom.window.document.activeElement, details);
+
+        const pending = Promise.withResolvers<void>();
+        outcomes.set(label, pending.promise);
+        const priorReads = counts.get(label)!;
+        await act(async () => retry.click());
+        assert.strictEqual(button(pane, `Retry ${label}`), retry);
+        assert.equal(retry.disabled, true);
+        assert.equal(retry.getAttribute("aria-busy"), "true");
+        await act(async () => retry.click());
+        assert.equal(counts.get(label), priorReads + 1);
+        assert.equal(details.disabled, false);
+        for (const independent of labels.slice(index + 1))
+          assert.equal(button(pane, `Retry ${independent}`).disabled, false);
+        await act(async () => details.click());
+        const open = dom.window.document.querySelector<HTMLElement>(
+          `[role="dialog"][aria-label="${label} Error"]`,
+        )!;
+        assert.equal(open.querySelector("p")!.textContent, initial(label));
+        await act(async () =>
+          pending.reject(new Error(`fixture ${label} retry failure`)),
+        );
+        assert.equal(
+          open.querySelector("p")!.textContent,
+          `fixture ${label} retry failure`,
+        );
+        assert.equal(retry.disabled, false);
+        await act(async () => button(open, "Close Error Details").click());
+        outcomes.set(label, Promise.resolve());
+        await act(async () => retry.click());
+        assert.equal(retry.isConnected, false);
+        assert.equal(liveSubscriptions, originalLiveSubscriptions);
+        assert.match(
+          pane.textContent!,
+          /Older request with unknown execution outcome/,
+        );
+      }
+      outcomes.delete("Queue");
+      await act(async () => notifyQueueChanged(main.id));
+      assert.match(
+        pane.textContent!,
+        /The displayed queue may be out of date\./,
+      );
+      outcomes.set("Queue", Promise.resolve());
+      await act(async () => button(pane, "Retry Queue").click());
+      assert.doesNotMatch(pane.textContent!, /may be out of date/);
+
+      await act(async () => button(container, "Open Auxiliary").click());
+      await act(async () =>
+        container
+          .querySelector<HTMLButtonElement>(
+            '.concurrent-chat-target-dock button[title="Auxiliary"]',
+          )!
+          .click(),
+      );
+      const auxiliary = container.querySelector(
+        "#session-auxiliary-chat-pane",
+      )!;
+      for (const label of labels)
+        assert.equal(button(auxiliary, `Retry ${label}`).disabled, false);
+      assert.doesNotMatch(
+        auxiliary.textContent!,
+        /fixture .* initial failure|may be out of date/,
+      );
+    } finally {
+      await view.close();
+    }
+  },
+);
+
 // @test-value v2
 // kind = "contract"
 // claim = "Main/Auxの最新と過去の確定失敗はそれぞれの入力からだけ再送し、Dockで前回本文を誤再送・草稿へ転記しない。各操作は指定された元受付を送り、現在の草稿を消費しない。最新実行記録の取得失敗は再送せず再取得できる"
@@ -357,19 +528,26 @@ test(
       };
       /** 再送や最新 Turn の再読取ではなく、キュー一覧の再読取に結び付いた操作を取る。 */
       const queueRetry = () =>
-        [
-          ...pane.querySelectorAll<HTMLButtonElement>("[role=alert] button"),
-        ].find((button) => button.textContent === "Retry Queue");
+        pane.querySelector<HTMLButtonElement>(
+          'button[aria-label="Retry Queue"]',
+        );
       assertLegacyFailure();
-      assert.equal(queueRetry(), undefined);
+      assert.equal(queueRetry(), null);
 
       queueUnavailable = true;
       await act(async () => f.notifyQueueChanged(id));
       assertLegacyFailure();
       const retry = queueRetry();
       assert.ok(retry);
+      await act(async () => {
+        pane
+          .querySelector<HTMLButtonElement>('button[aria-label="Queue Error"]')!
+          .click();
+      });
       assert.match(
-        retry.closest("[role=alert]")?.textContent ?? "",
+        pane.ownerDocument.querySelector(
+          '[role="dialog"][aria-label="Queue Error"]',
+        )?.textContent ?? "",
         /Queue read unavailable/,
       );
 
@@ -377,7 +555,7 @@ test(
       const priorReads = mainQueueReads;
       await act(async () => retry.click());
       assert.ok(mainQueueReads > priorReads);
-      assert.equal(queueRetry(), undefined);
+      assert.equal(queueRetry(), null);
       assert.doesNotMatch(pane.textContent ?? "", /Queue read unavailable/);
       assertLegacyFailure();
       assert.deepEqual(f.requests, []);

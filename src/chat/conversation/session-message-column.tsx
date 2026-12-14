@@ -97,6 +97,7 @@ import { useIssuedCoordinations } from "./use-issued-coordinations.js";
 import { LocalPrChatNotice } from "./local-pr-chat-notice.js";
 import { useLocalPrChatLinks } from "./use-local-pr-chat-links.js";
 import { ErrorDetailsButton } from "../../ui/error-details.js";
+import { LoadError } from "../../ui/load-error.js";
 import type { SessionTurnQueueActionKind } from "./use-session-turn-queue.js";
 import { PendingRunIndicator } from "../runtime/pending-run-indicator.js";
 import {
@@ -2803,6 +2804,7 @@ export function SessionMessageColumn({
       ) : null}
       <div
         className="session-message-list"
+        data-load-error-group=""
         ref={messageListRef}
         onScroll={handleMessageListScroll}
         data-message-count={messages.length}
@@ -3864,33 +3866,23 @@ export function SessionMessageColumn({
             ) : null}
             {renderQueueTail?.(resolveImageSource, markdownLinkFileContext)}
             {sentDeliveries.error ? (
-              <p role="alert">
-                {sentDeliveries.error}{" "}
-                <button
-                  type="button"
-                  className="drawer-toggle compact secondary"
-                  disabled={sentDeliveries.busy}
-                  onClick={sentDeliveries.retry}
-                >
-                  Retry Sent Messages
-                </button>
-              </p>
+              <LoadError
+                label="Sent Messages"
+                message={sentDeliveries.error}
+                onRetry={sentDeliveries.retry}
+                retryBusy={sentDeliveries.busy}
+              />
             ) : null}
-            {issued.busy ? (
+            {issued.busy && !issued.error ? (
               <LoadingIndicator inline label="Loading Coordination" />
             ) : null}
             {issued.error ? (
-              <p role="alert">
-                {issued.error}{" "}
-                <button
-                  type="button"
-                  className="drawer-toggle compact secondary"
-                  disabled={issued.busy}
-                  onClick={issued.retry}
-                >
-                  Retry Coordination
-                </button>
-              </p>
+              <LoadError
+                label="Coordination"
+                message={issued.error}
+                onRetry={issued.retry}
+                retryBusy={issued.busy}
+              />
             ) : null}
             {issued.nextCursor !== null ? (
               <button

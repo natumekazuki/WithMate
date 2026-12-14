@@ -131,9 +131,9 @@ async function mount(api: SessionTurnQueueApi) {
           </div>
         ))}
         {tail.map(row)}
-        {current.error ? (
+        {current.readError ? (
           <div role="alert">
-            {current.error}
+            {current.readError}
             <button onClick={current.reload}>Retry Queue</button>
           </div>
         ) : null}
@@ -230,7 +230,7 @@ test("active subscription bridges only disappeared runs and retains failures", a
   });
   try {
     assert.equal(view.current.receipts.length, 0);
-    assert.match(view.current.error, /active unavailable/);
+    assert.match(view.current.readError, /active unavailable/);
     fail = false;
     holdRefresh = true;
     await act(async () => view.current.reload());
@@ -255,7 +255,7 @@ test("active subscription bridges only disappeared runs and retains failures", a
     fail = true;
     await act(async () => resumeRefresh?.());
     assert.equal(view.current.receipts[0]?.state, "running");
-    assert.match(view.current.error, /active unavailable/);
+    assert.match(view.current.readError, /active unavailable/);
     fail = false;
     active = [];
     await act(async () => view.current.reload());
@@ -329,7 +329,7 @@ test("queued receipts bridge skipped starts and failed receipt reads until canon
       lookupFails = false;
       await view.click("Retry Queue");
       assert.equal(view.current.receipts[0]?.state, terminalState);
-      assert.equal(view.current.error, "");
+      assert.equal(view.current.readError, "");
       assert.equal(
         [...view.document.querySelectorAll("p")].filter(
           (item) => item.textContent === "original prompt",
