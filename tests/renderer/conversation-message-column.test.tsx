@@ -2096,21 +2096,12 @@ test("conversation column retains empty responses when the next turn starts befo
           const firstCard = first.querySelector(".message-card");
           const failure =
             terminalState === "failed" ? "fixture terminal failure" : undefined;
-          terminals.set("request-1", {
-            ...receipt(1),
-            state: terminalState,
-            turnId: "turn-1",
-            userMessageSeq: 0,
-            reason: failure ?? null,
-          });
-          active = [
-            {
-              ...receipt(2),
-              state: nextState,
-              turnId: nextState === "running" ? "turn-2" : null,
-              userMessageSeq: nextState === "running" ? nextUserSeq : null,
-            },
-          ];
+          const checkEmptyMention =
+            !reversed &&
+            nextState === "running" &&
+            liveFirst &&
+            !withInput &&
+            !failure;
           const nextLive: LiveSessionRunState = {
             sessionId: kind,
             threadId: "thread",
@@ -2125,6 +2116,68 @@ test("conversation column retains empty responses when the next turn starts befo
             approvalRequest: null,
             elicitationRequest: null,
           };
+          if (checkEmptyMention) {
+            active = [
+              {
+                ...receipt(1),
+                state: "running",
+                turnId: "turn-1",
+                userMessageSeq: 0,
+              },
+              receipt(2),
+            ];
+            live = {
+              ...nextLive,
+              sessionTurnId: "turn-1",
+              turnId: "native-turn-1",
+              assistantText: "",
+              mentionsUser: true,
+            };
+            await act(async () => {
+              changed?.(kind);
+              root.render(<View key={viewKey} />);
+            });
+            assert.equal(responses()[0], first);
+            assert.equal(
+              first.querySelector(".message-character-name")?.textContent,
+              "Mate@User",
+            );
+            live = null;
+            await render();
+            assert.equal(
+              first.querySelector(".message-character-name")?.textContent,
+              "Mate@User",
+            );
+          }
+          terminals.set("request-1", {
+            ...receipt(1),
+            state: terminalState,
+            turnId: "turn-1",
+            userMessageSeq: 0,
+            reason: failure ?? null,
+          });
+          if (
+            checkEmptyMention &&
+            kind === "auxiliary" &&
+            terminalState === "completed"
+          ) {
+            active = [receipt(2)];
+            await act(async () => changed?.(kind));
+            assert.equal(responses()[0], first);
+            assert.match(first.textContent ?? "", /Loading response/);
+            assert.equal(
+              first.querySelector(".message-character-name")?.textContent,
+              "Mate@User",
+            );
+          }
+          active = [
+            {
+              ...receipt(2),
+              state: nextState,
+              turnId: nextState === "running" ? "turn-2" : null,
+              userMessageSeq: nextState === "running" ? nextUserSeq : null,
+            },
+          ];
           if (nextState === "starting" && liveFirst) {
             nextLive.approvalRequest = {
               requestId: "approval-2",
@@ -2187,6 +2240,13 @@ test("conversation column retains empty responses when the next turn starts befo
             failure ? /fixture terminal failure/ : /Loading response/,
           );
           const second = responses()[1];
+          if (checkEmptyMention) {
+            assert.equal(
+              first.querySelector(".message-character-name")?.textContent,
+              terminalState === "completed" ? "Mate@User" : undefined,
+            );
+            assert.equal(second.querySelector(".message-character-name"), null);
+          }
           const secondAvatar = second.querySelector(".message-avatar");
           const secondCard = second.querySelector(".message-card");
           if (nextState === "running") {
@@ -2219,6 +2279,8 @@ test("conversation column retains empty responses when the next turn starts befo
           );
           assert.ok(first.textContent?.includes(savedFirstBody));
           assert.ok(!second.textContent?.includes(savedFirstBody));
+          if (checkEmptyMention)
+            assert.equal(first.querySelector(".message-character-name"), null);
           assert.deepEqual(
             store.getSnapshot().map((item) => item.requestId),
             ["request-2"],
@@ -4533,6 +4595,39 @@ test("conversation column は連続queueの各応答とcanonical行identityを�
         assert.deepEqual(mentionedResponseRowKeys(column()), [
           fourthResponseKey,
         ]);
+      const nonSuccess = terminalFirst
+        ? kind === "session"
+          ? "failed"
+          : "interrupted"
+        : kind === "session" && firstReceiptState === "running"
+          ? "canceled"
+          : null;
+      if (nonSuccess) {
+        const savedMentionedRows = mentionedResponseRowKeys(column());
+        live = { ...run(5), mentionsUser: true };
+        await render();
+        const fifthResponseKey = column().messageKeys?.at(-1);
+        live = null;
+        await render();
+        assert.deepEqual(mentionedResponseRowKeys(column()), [
+          ...savedMentionedRows,
+          fifthResponseKey,
+        ]);
+        if (nonSuccess !== "canceled") {
+          live = { ...run(6), mentionsUser: true };
+          await render();
+        }
+        terminals.set("request-5", { ...receipt(5), state: nonSuccess });
+        active = live ? [receipt(6)] : [];
+        await act(async () => changed?.(kind));
+        assert.ok(
+          column().messages.some((message) => message.text === "response-5"),
+        );
+        assert.deepEqual(mentionedResponseRowKeys(column()), [
+          ...savedMentionedRows,
+          ...(live ? [column().messageKeys?.at(-1)] : []),
+        ]);
+      }
       enabled = false;
       saved = [];
       live = null;

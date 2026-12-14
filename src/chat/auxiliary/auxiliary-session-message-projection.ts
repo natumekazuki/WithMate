@@ -436,29 +436,22 @@ export function hasPersistedLiveAssistantMessage(
   liveAssistant: LiveAssistantProjection | null | undefined,
   sessionId = "session",
 ): boolean {
-  const normalizedLiveAssistant =
-    normalizeLiveAssistantProjection(liveAssistant);
-  if (!normalizedLiveAssistant) {
+  if (!liveAssistant || !Number.isInteger(liveAssistant.messageIndex)) {
     return false;
   }
+  const messageIndex = Math.max(0, liveAssistant.messageIndex);
 
   if (
-    normalizedLiveAssistant.sessionId === sessionId &&
-    hasAssistantMessageAtIndex(
-      sessionMessages,
-      normalizedLiveAssistant.messageIndex,
-    )
+    liveAssistant.sessionId === sessionId &&
+    hasAssistantMessageAtIndex(sessionMessages, messageIndex)
   ) {
     return true;
   }
 
   return auxiliarySessions.some(
     (auxiliarySession) =>
-      auxiliarySession.id === normalizedLiveAssistant.sessionId &&
-      hasAssistantMessageAtIndex(
-        auxiliarySession.messages,
-        normalizedLiveAssistant.messageIndex,
-      ),
+      auxiliarySession.id === liveAssistant.sessionId &&
+      hasAssistantMessageAtIndex(auxiliarySession.messages, messageIndex),
   );
 }
 

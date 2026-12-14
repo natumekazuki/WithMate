@@ -53,6 +53,7 @@ import type { MessageNavigatorPage } from "./shell/session-context-pane.js";
 import { useSessionTurnQueue } from "./conversation/use-session-turn-queue.js";
 import { isPreStartTurnFailure } from "../../src-shared/session/session-turn-queue.js";
 import {
+  isFailedTurnReceipt,
   projectSessionTurnQueue,
   savedQueuedInputSeqs,
 } from "./conversation/session-turn-queue-projection.js";
@@ -1076,7 +1077,7 @@ export function useConversationMessageColumn({
     !!(liveRun?.sessionTurnId || liveRun?.turnId) &&
     previousResponse?.owner === pageOwner &&
     !!previousResponse.requestId &&
-    !conversation.liveBridgeBody &&
+    !conversation.liveBridgeBody?.text &&
     queue.receipts.some(
       (receipt) =>
         !receipt.inputTurnId &&
@@ -1197,16 +1198,40 @@ export function useConversationMessageColumn({
     !!previousBody &&
     !!(bridgeRun?.sessionTurnId || bridgeRun?.turnId) &&
     sameBridgeTurn;
+  /** 追加入力の成否ではなく、この応答を所有する Turn 自体の終端を照合する。 */
+  const isUnsuccessfulResponse = (turnId: string | undefined) =>
+    !!turnId &&
+    allQueue.receipts.some(
+      (receipt) =>
+        receipt.turnId === turnId &&
+        !receipt.inputTurnId &&
+        (receipt.state === "canceled" || isFailedTurnReceipt(receipt)),
+    );
+  /** 保存待ちの本文は維持しつつ、非成功が確定した応答の宛先だけを外す。 */
+  const positionBridge = <T extends Omit<ResponseBridge, "text">>(
+    candidate: T,
+  ) => {
+    const positioned = positionResponseBridge(
+      candidate,
+      tailMessages,
+      confirmedInputs,
+    );
+    return positioned.mentionsUser &&
+      isUnsuccessfulResponse(positioned.withMateTurnId)
+      ? { ...positioned, mentionsUser: undefined }
+      : positioned;
+  };
   const liveMentionsUser =
     hasActiveRun &&
     !isResponseBindingPending &&
-    bridgeRun?.mentionsUser === true;
+    bridgeRun?.mentionsUser === true &&
+    !isUnsuccessfulResponse(bridgeRun.sessionTurnId);
   const bridgeMentionsUser = hasActiveRun
     ? liveMentionsUser
     : liveOwnsPreviousBridge && previousBridge?.mentionsUser;
-  const currentBridge = assistantText
-    ? positionResponseBridge(
-        {
+  const currentBridge =
+    assistantText || (liveMentionsUser && !liveOwnsPreviousBridge)
+      ? positionBridge({
           sessionId,
           threadId: liveRun?.threadId ?? session?.threadId ?? null,
           ...(bridgeRun?.sessionTurnId
@@ -1230,11 +1255,8 @@ export function useConversationMessageColumn({
           ),
           text: assistantText,
           ...(bridgeMentionsUser ? { mentionsUser: true as const } : {}),
-        },
-        tailMessages,
-        confirmedInputs,
-      )
-    : null;
+        })
+      : null;
   if (
     currentBridge &&
     previousBridge &&
@@ -1261,9 +1283,7 @@ export function useConversationMessageColumn({
       : 0;
   const positionedRetained = enabled
     ? retainedBridges.current.projections
-        .map((candidate) =>
-          positionResponseBridge(candidate, tailMessages, confirmedInputs),
-        )
+        .map(positionBridge)
         .filter((candidate) => candidate.messageIndex >= displayWindowStart)
     : [];
   retainedBridges.current.projections = positionedRetained.filter(
@@ -1287,7 +1307,7 @@ export function useConversationMessageColumn({
     };
   }
   const remembered = conversation.bridge
-    ? positionResponseBridge(conversation.bridge, tailMessages, confirmedInputs)
+    ? positionBridge(conversation.bridge)
     : null;
   conversation.bridge = remembered;
   const cachedMessage = remembered
@@ -1317,7 +1337,7 @@ export function useConversationMessageColumn({
     cachedBridge,
     sessionId,
   );
-  const bridge = currentBridge ?? cachedBridge;
+  const bridge = currentBridge?.text ? currentBridge : cachedBridge;
   const bridgeKey = bridge ? responseBridgeKey(bridge) : null;
   if (stableMessageKeys.current.owner !== pageOwner)
     stableMessageKeys.current = {
@@ -1347,7 +1367,7 @@ export function useConversationMessageColumn({
       });
   }
   for (const candidate of [
-    ...positionedRetained,
+    ...positionedRetained.filter((candidate) => candidate.text),
     ...(bridge && enabled ? [bridge] : []),
   ]) {
     const key = responseBridgeKey(candidate);
@@ -1494,7 +1514,11 @@ export function useConversationMessageColumn({
     )
     .join(",");
   const liveProjection = useMemo(() => {
-    const candidates = isBrowsing ? [] : retainedBridges.current.projections;
+    const candidates = isBrowsing
+      ? []
+      : retainedBridges.current.projections.filter(
+          (candidate) => candidate.text,
+        );
     if (!candidates.length && !bridge) return currentLiveProjection;
     const allBridges = [...candidates, ...(bridge ? [bridge] : [])];
     const expanded = candidates.reduce(
@@ -1571,6 +1595,16 @@ export function useConversationMessageColumn({
       );
     });
   }, [liveProjection.sources, queue.receipts, isBrowsing, frame]);
+  const pendingMentionTurns = [
+    ...retainedBridges.current.projections,
+    ...(remembered && conversation.liveBridgeBody ? [remembered] : []),
+  ]
+    .flatMap((candidate) =>
+      !candidate.mentionsUser || !candidate.withMateTurnId || isBrowsing
+        ? []
+        : [candidate.withMateTurnId],
+    )
+    .join(",");
   const queuedProjection = useMemo(
     () =>
       projectSessionTurnQueue(
@@ -1589,6 +1623,9 @@ export function useConversationMessageColumn({
           },
           bindingRequestId,
           responseKeys,
+          pendingMentionTurnIds: new Set(
+            pendingMentionTurns.split(",").filter(Boolean),
+          ),
         },
       ),
     [
@@ -1604,6 +1641,7 @@ export function useConversationMessageColumn({
       sessionHasActiveRun,
       bindingRequestId,
       responseKeySignature,
+      pendingMentionTurns,
     ],
   );
   const projection = queuedProjection.projection;
@@ -1644,6 +1682,7 @@ export function useConversationMessageColumn({
       ...(bridge ? [bridge] : []),
     ].filter(
       (candidate) =>
+        candidate.text &&
         !hasPersistedLiveAssistantMessage(
           tailMessages,
           [],
@@ -1802,6 +1841,13 @@ export function useConversationMessageColumn({
     presentationResponseIndex >= 0
       ? projection.keys[presentationResponseIndex]
       : null;
+  const waitingBridgeMentionsUser =
+    !liveRun &&
+    !isResponseBindingPending &&
+    receiptTurnId !== undefined &&
+    receiptTurnId === remembered?.withMateTurnId &&
+    remembered?.mentionsUser === true &&
+    conversation.liveBridgeBody?.text === "";
   const projectionScrollSignature = useMemo(
     () =>
       `${projection.keys.join("\u001f")}:${projection.messages.map((message) => message.text.length).join(",")}`,
@@ -2863,8 +2909,9 @@ export function useConversationMessageColumn({
     liveRunAssistantText: assistantText,
     pendingMentionsUser:
       !isBrowsing &&
-      liveMentionsUser &&
-      !(responseIndex >= 0 && (currentBridge || liveOwnsPreviousBridge)),
+      (waitingBridgeMentionsUser ||
+        (liveMentionsUser &&
+          !(responseIndex >= 0 && (currentBridge || liveOwnsPreviousBridge)))),
     hasLiveRunAssistantText: assistantText.length > 0,
     liveApprovalRequest: isResponseBindingPending
       ? null
