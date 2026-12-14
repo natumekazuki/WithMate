@@ -2655,13 +2655,10 @@ test("Local PR reconciles visible reviews and delivers changed targets and child
     ),
     [[sibling.id]],
   );
-  assert.deepEqual(
-    notices.map(({ prId, changes }) => [prId, changes]),
-    [[sibling.id, ["target-changed"]]],
-  );
+  assert.equal(notices.length, 0);
   await f.restart();
   value(await f.execute("review_prs", readVisible, "gui"));
-  assert.equal(notices.length, 1);
+  assert.equal(notices.length, 0);
   const effective = value<"pr_get">(
     await f.execute("pr_get", { prId: parent.id }),
   ).review!.approvalTarget!;
@@ -2685,7 +2682,7 @@ test("Local PR reconciles visible reviews and delivers changed targets and child
   );
   assert.deepEqual(
     notices.filter((n) => n.prId === sibling.id).map((n) => n.changes),
-    [["target-changed"], ["target-changed", "merge-conflict"]],
+    [["target-changed", "merge-conflict"]],
   );
   assert.deepEqual(
     notices.filter((n) => n.prId === child.id).map((n) => n.changes),
@@ -2696,7 +2693,7 @@ test("Local PR reconciles visible reviews and delivers changed targets and child
     false,
   );
   value(await f.execute("review_prs", readVisible, "gui"));
-  assert.equal(notices.length, 4);
+  assert.equal(notices.length, 3);
   const scope = {
     entries: [sibling.id, child.id].map((prId) => ({
       prId,
@@ -2723,7 +2720,7 @@ test("Local PR reconciles visible reviews and delivers changed targets and child
     "merge-conflict",
     "parent-merged",
   ]);
-  assert.equal(notices.length, 4);
+  assert.equal(notices.length, 3);
   const retargeted = value<"pr_submit">(
     await f.execute("pr_submit", {
       prId: child.id,
@@ -2732,10 +2729,10 @@ test("Local PR reconciles visible reviews and delivers changed targets and child
       targetBranch: parent.targetBranch,
     }),
   );
-  assert.deepEqual(notices.at(-1)?.changes, ["target-changed"]);
-  assert.equal(notices.at(-1)?.prId, retargeted.id);
+  assert.equal(retargeted.targetBranch, parent.targetBranch);
+  assert.equal(notices.length, 3);
   value(await f.execute("review_prs", scope, "gui"));
-  assert.equal(notices.length, 5);
+  assert.equal(notices.length, 3);
 });
 
 /** 照会不能は枝の消失と区別し、コメント等を保存しても通知の比較元を欠損させない。 */
@@ -2801,17 +2798,9 @@ test("Local PR keeps known observations through an outage and preserves nulls th
     await rename(gitDirectory + ".offline", gitDirectory);
   }
   git(f.root, "commit", "--allow-empty", "-qm", "Advance during the outage");
-  const target = git(f.root, "rev-parse", "HEAD");
   assert.equal((await display(pr.id)).review?.state, "target-advanced");
   assert.equal((await display(legacy.id)).review?.state, "target-advanced");
-  assert.deepEqual(
-    notices.map(({ prId, targetCommit, changes }) => [
-      prId,
-      targetCommit,
-      changes,
-    ]),
-    [[pr.id, target, ["target-changed"]]],
-  );
+  assert.equal(notices.length, 0);
 
   git(f.root, "switch", "-qc", "parking");
   git(f.root, "branch", "-D", "main");
@@ -2850,17 +2839,7 @@ test("Local PR keeps known observations through an outage and preserves nulls th
     ["Target removed", "Keep the draft"],
   );
   assert.equal((await display(pr.id)).review?.state, "target-missing");
-  assert.deepEqual(
-    notices.map(({ prId, targetCommit, changes }) => [
-      prId,
-      targetCommit,
-      changes,
-    ]),
-    [
-      [pr.id, target, ["target-changed"]],
-      [pr.id, null, ["target-changed"]],
-    ],
-  );
+  assert.equal(notices.length, 0);
 });
 
 /** 新版で選んだ対象は移動とみなさず、実際に残っていた旧承認の取消は一度通知する。 */
@@ -2892,7 +2871,7 @@ test("Local PR distinguishes resubmitting a comparison from later moves and expl
       expectedTargetCommit: advance(),
     }),
   );
-  assert.deepEqual(notices, []);
+  assert.equal(notices.length, 0);
   const approval = submitted.review!.approvalTarget!;
   value(await f.execute("approve", approval, "gui"));
   const moved = advance();
@@ -2933,11 +2912,243 @@ test("Local PR distinguishes resubmitting a comparison from later moves and expl
     ]),
     [
       [2, approval.targetCommit, ["approved"]],
-      [2, moved, ["target-changed"]],
       [2, moved, ["approval-revoked"]],
-      [3, movedAfterSave, ["target-changed"]],
     ],
   );
+});
+
+/** 先端移動や宛先変更だけでは通知 Turn を起動せず、観測・画面更新・複合理由・維持対象の通知だけを一度ずつ届ける。 */
+test("Local PR suppresses target-changed-only notices across GUI refresh, merge follow-up, and retargeting while keeping actionable reasons", async (t) => {
+  const notices: LocalPrReviewNotice[] = [];
+  const f = await fixture(t, {
+    /** 配送経路へ渡されたレビュー通知だけを順に取り出す。 */
+    notifyReview: async (_, notice) => {
+      notices.push(notice);
+    },
+  });
+  const parent = await f.create("Parent");
+  git(f.source, "switch", "-qc", "clean-child");
+  await writeFile(path.join(f.source, "clean-child.txt"), "clean child\n");
+  git(f.source, "add", "clean-child.txt");
+  git(f.source, "commit", "-qm", "clean child");
+  const cleanChild = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Clean Child",
+      targetBranch: "refs/heads/topic",
+      sourceBranch: "refs/heads/clean-child",
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+    }),
+  );
+  git(
+    f.source,
+    "switch",
+    "-qc",
+    "conflict-child",
+    parent.versions[0].headCommit,
+  );
+  await writeFile(path.join(f.source, "base.txt"), "child conflict\n");
+  git(f.source, "commit", "-qam", "conflict child");
+  const conflictChild = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Conflict Child",
+      targetBranch: "refs/heads/topic",
+      sourceBranch: "refs/heads/conflict-child",
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+    }),
+  );
+  git(f.source, "switch", "-qc", "clean-sibling", f.base);
+  await writeFile(path.join(f.source, "clean-sibling.txt"), "clean sibling\n");
+  git(f.source, "add", "clean-sibling.txt");
+  git(f.source, "commit", "-qm", "clean sibling");
+  const cleanSibling = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Clean Sibling",
+      targetBranch: "refs/heads/main",
+      sourceBranch: "refs/heads/clean-sibling",
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+    }),
+  );
+  git(f.source, "switch", "-qc", "conflict-sibling", f.base);
+  await writeFile(path.join(f.source, "deleted.txt"), "conflict on deleted\n");
+  git(f.source, "commit", "-qam", "conflict sibling");
+  const conflictSibling = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Conflict Sibling",
+      targetBranch: "refs/heads/main",
+      sourceBranch: "refs/heads/conflict-sibling",
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+    }),
+  );
+  git(f.source, "switch", "-qc", "display-only", f.base);
+  await writeFile(path.join(f.source, "display-only.txt"), "display only\n");
+  git(f.source, "add", "display-only.txt");
+  git(f.source, "commit", "-qm", "display only");
+  const displayOnly = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Display Only",
+      targetBranch: "refs/heads/main",
+      sourceBranch: "refs/heads/display-only",
+      headCommit: git(f.source, "rev-parse", "HEAD"),
+    }),
+  );
+
+  // 1. GUI の一覧照合・個別表示照合は先端移動だけでも観測と画面更新を残し、通知だけを抑止する。
+  await writeFile(path.join(f.root, "base.txt"), "main target edit\n");
+  git(f.root, "commit", "-qam", "Advance main without touching siblings");
+  const movedMain = git(f.root, "rev-parse", "HEAD");
+  f.changeEvents.length = 0;
+  const refreshed = value<"review_prs">(
+    await f.execute(
+      "review_prs",
+      {
+        entries: [
+          { prId: cleanSibling.id, repositoryId: cleanSibling.repositoryId },
+          {
+            prId: conflictSibling.id,
+            repositoryId: conflictSibling.repositoryId,
+          },
+        ],
+      },
+      "gui",
+    ),
+  );
+  assert.deepEqual(
+    refreshed.entries
+      .map((entry) => [entry.prId, entry.review.state] as const)
+      .sort(([left], [right]) => left.localeCompare(right)),
+    [
+      [cleanSibling.id, "target-advanced"] as const,
+      [conflictSibling.id, "target-advanced"] as const,
+    ].sort(([left], [right]) => left.localeCompare(right)),
+  );
+  assert.deepEqual(
+    f.changeEvents.flatMap((event) =>
+      event.kind === "reviewed"
+        ? [event.entries.map(({ prId }) => prId).sort()]
+        : [],
+    ),
+    [[cleanSibling.id, conflictSibling.id].sort()],
+  );
+  f.changeEvents.length = 0;
+  const displayed = value<"pr_get">(
+    await f.execute(
+      "pr_get",
+      { prId: displayOnly.id, reviewMode: "display" },
+      "gui",
+    ),
+  );
+  assert.equal(displayed.review?.state, "target-advanced");
+  assert.equal(displayed.currentTargetCommit, movedMain);
+  assert.deepEqual(
+    f.changeEvents.flatMap((event) =>
+      event.kind === "reviewed" ? [event.entries.map(({ prId }) => prId)] : [],
+    ),
+    [[displayOnly.id]],
+  );
+  assert.equal(notices.length, 0);
+  rejected(
+    await f.execute(
+      "approve",
+      {
+        prId: displayOnly.id,
+        version: 1,
+        headCommit: displayOnly.versions[0].headCommit,
+        targetCommit: f.base,
+      },
+      "gui",
+    ),
+    "TARGET_CHANGED",
+  );
+  assert.equal(notices.length, 0);
+
+  // 2. 親PRの承認と統合後照合で、先端移動だけの PR は抑止しつつ複合・親マージは1回ずつ届ける。
+  const parentApproval = value<"pr_get">(
+    await f.execute("pr_get", { prId: parent.id }),
+  ).review!.approvalTarget!;
+  value(await f.execute("approve", parentApproval, "gui"));
+  f.changeEvents.length = 0;
+  const merged = value<"pr_merge">(
+    await f.execute("pr_merge", mergeTarget(parentApproval)),
+  );
+  assert.equal(merged.state, "merged");
+  const reviewedIds = f.changeEvents.flatMap((event) =>
+    event.kind === "reviewed" ? event.entries.map(({ prId }) => prId) : [],
+  );
+  assert.deepEqual(
+    reviewedIds.sort(),
+    [
+      cleanChild.id,
+      conflictChild.id,
+      cleanSibling.id,
+      conflictSibling.id,
+      displayOnly.id,
+    ].sort(),
+  );
+  assert.deepEqual(
+    notices.filter((n) => n.prId === parent.id).map((n) => n.changes),
+    [["approved", "target-changed"]],
+  );
+  assert.deepEqual(
+    notices.filter((n) => n.prId === conflictSibling.id).map((n) => n.changes),
+    [["target-changed", "merge-conflict"]],
+  );
+  assert.deepEqual(
+    notices.filter((n) => n.prId === cleanChild.id).map((n) => n.changes),
+    [["parent-merged"]],
+  );
+  assert.deepEqual(
+    notices.filter((n) => n.prId === conflictChild.id).map((n) => n.changes),
+    [["parent-merged"]],
+  );
+  assert.equal(
+    notices.some(
+      (n) => n.prId === cleanSibling.id || n.prId === displayOnly.id,
+    ),
+    false,
+  );
+  assert.equal(notices.length, 4);
+
+  // 同一状態での再照合・再起動後でも重複通知しない。
+  const allOpen = {
+    entries: [
+      cleanChild.id,
+      conflictChild.id,
+      cleanSibling.id,
+      conflictSibling.id,
+      displayOnly.id,
+    ].map((prId) => ({ prId, repositoryId: parent.repositoryId })),
+  };
+  value(await f.execute("review_prs", allOpen, "gui"));
+  await f.restart();
+  value(await f.execute("review_prs", allOpen, "gui"));
+  assert.equal(notices.length, 4);
+
+  // 3. 宛先変更だけの retarget は抑止し、宛先変更＋競合予測では1回だけ通知する。
+  const cleanRetargeted = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: cleanChild.id,
+      expectedVersion: 1,
+      headCommit: cleanChild.versions[0].headCommit,
+      targetBranch: parent.targetBranch,
+    }),
+  );
+  assert.equal(cleanRetargeted.review?.state, "reviewable");
+  assert.equal(notices.length, 4);
+  const conflictRetargeted = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: conflictChild.id,
+      expectedVersion: 1,
+      headCommit: conflictChild.versions[0].headCommit,
+      targetBranch: parent.targetBranch,
+    }),
+  );
+  assert.equal(conflictRetargeted.review?.state, "merge-conflict");
+  assert.deepEqual(
+    notices.slice(4).map(({ prId, changes }) => [prId, changes]),
+    [[conflictChild.id, ["target-changed", "merge-conflict"]]],
+  );
+  value(await f.execute("review_prs", allOpen, "gui"));
+  assert.equal(notices.length, 5);
 });
 
 /** 承認は正確なソースとターゲットにひも付き、追跡対象に未コミットの編集がある間はネイティブ Git を起動しない。 */
