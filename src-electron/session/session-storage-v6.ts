@@ -62,6 +62,7 @@ import {
 } from "./session-lifecycle-operation.js";
 import { listCrewCoordinationBlockers } from "../coordination/coordination-schema-v7.js";
 import { acquireCoordinationAnswer } from "../coordination/coordination-dispatch.js";
+import { assertCommandCheckInStillRunning } from "./session-command-schema.js";
 import type {
   CrewDeletionBlocker,
   CrewDeletionStatus,
@@ -2640,6 +2641,7 @@ export class SessionStorageV6 {
           sessionId,
           incarnationId: currentRow.incarnation_id,
         });
+        assertCommandCheckInStillRunning(this.db, captured);
       }
 
       const runtimePolicyJson = JSON.stringify({

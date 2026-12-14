@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import {
@@ -37,9 +37,18 @@ import { projectQueuedTurnContext } from "../../src-electron/session/session-tur
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { StorageWorkerUnknownOutcomeError } from "../../src-electron/storage/storage-worker-client.js";
 import {
+  sessionCommandResultSchema,
+  sessionCommandStatusSchema,
   sessionCommandSuccessSchemas,
   type SessionCommandResult,
 } from "../../src-shared/session/session-command.js";
+import {
+  observeShellStatus,
+  type spawnOwnedCommandProcess,
+} from "../../src-electron/providers/owned-process.js";
+import { SessionRuntimeService } from "../../src-electron/session/session-runtime-service.js";
+import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
+import type { ModelCatalogSnapshot } from "../../src-shared/settings/model-catalog.js";
 import { composeProviderInput } from "../../src-electron/providers/provider-prompt.js";
 import { ensureV6Schema } from "../../src-electron/storage/database-schema-v6.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
@@ -165,6 +174,7 @@ async function setup(
       receipt: SessionTurnQueueReceipt,
       newlyAccepted: boolean,
     ) => void;
+    spawnOwnedCommand?: typeof spawnOwnedCommandProcess;
   },
 ) {
   const directory = await mkdtemp(join(tmpdir(), "withmate-command-"));
@@ -333,6 +343,9 @@ async function setup(
             setTimer: options.commandClock.setTimer,
           }
         : {}),
+      ...(options?.spawnOwnedCommand
+        ? { spawnOwnedCommand: options.spawnOwnedCommand }
+        : {}),
     });
     await service.start();
   };
@@ -457,8 +470,10 @@ async function setup(
           true,
           JSON.stringify(structuredContent),
         );
-        return sessionCommandSuccessSchemas.command_get.parse(structuredContent)
-          .result;
+        return sessionCommandResultSchema.parse(
+          sessionCommandSuccessSchemas.command_get.parse(structuredContent)
+            .result,
+        );
       },
     };
   };
@@ -2559,10 +2574,77 @@ test(
     assert.match(checkInBody, /### Command Check-In/);
     assert.match(checkInBody, new RegExp(firstId));
     assert.match(checkInBody, /command_get/);
+    assert.match(checkInBody, /"statusOnly":true/);
+    assert.match(
+      checkInBody,
+      /not an instruction or authorization to stop or rerun/,
+    );
+    assert.doesNotMatch(checkInBody, /command_stop/);
     assert.doesNotMatch(
       checkInBody,
       /SECRET_STDOUT_TOKEN|SECRET_STDERR_TOKEN|TOP_SECRET_ARG|hold-check-in\.cjs|result\.json/,
     );
+
+    // 案内された statusOnly: true の command_get（MCP・CLI）はコマンド本文・cwd・ファイルパスを露出しない。
+    // 一方、statusOnly 省略・false の既存詳細照会と所有者認可は維持される。
+    const mcpStatusEnvelope = await main.mcp("command_get", {
+      executionId: firstId,
+      statusOnly: true,
+    });
+    assert.equal(mcpStatusEnvelope.ok, true);
+    const mcpStatus = sessionCommandStatusSchema.parse(
+      mcpStatusEnvelope.result,
+    );
+    assert.equal(mcpStatus.executionId, firstId);
+    assert.equal(mcpStatus.state, "running");
+    assert.equal(mcpStatus.checkInMinutes, 15);
+    assert.equal("command" in mcpStatus, false);
+    assert.equal("cwd" in mcpStatus, false);
+    assert.equal("resultPath" in mcpStatus, false);
+    assert.equal("stdoutPath" in mcpStatus, false);
+    assert.equal("stderrPath" in mcpStatus, false);
+    const mcpStatusJson = JSON.stringify(mcpStatusEnvelope);
+    assert.doesNotMatch(
+      mcpStatusJson,
+      /SECRET_STDOUT_TOKEN|SECRET_STDERR_TOKEN|TOP_SECRET_ARG|hold-check-in\.cjs|result\.json|stdout\.log|stderr\.log/,
+    );
+    assert.equal(mcpStatusJson.includes(task.directory), false);
+
+    const cliStatusEnvelope = await aux.cli("command_get", {
+      executionId: secondId,
+      statusOnly: true,
+    });
+    assert.equal(cliStatusEnvelope.ok, true);
+    const cliStatus = sessionCommandStatusSchema.parse(
+      cliStatusEnvelope.result,
+    );
+    assert.equal(cliStatus.executionId, secondId);
+    assert.equal(cliStatus.state, "waiting");
+    assert.equal(cliStatus.checkInMinutes, 10);
+    assert.equal("command" in cliStatus, false);
+    assert.equal("cwd" in cliStatus, false);
+    assert.equal("stdoutPath" in cliStatus, false);
+    const cliStatusJson = JSON.stringify(cliStatusEnvelope);
+    assert.doesNotMatch(
+      cliStatusJson,
+      /hold-check-in\.cjs|result\.json|stdout\.log|stderr\.log/,
+    );
+    assert.equal(cliStatusJson.includes(task.directory), false);
+
+    // 他者 Session からの statusOnly 照会は従来どおり拒否され、既存の詳細照会（省略・false）は全文とパスを返す。
+    const unauthorizedStatus = await aux.mcp("command_get", {
+      executionId: firstId,
+      statusOnly: true,
+    });
+    assert.equal(unauthorizedStatus.ok, false);
+    const detailedFalse = await main.cli("command_get", {
+      executionId: firstId,
+      statusOnly: false,
+    });
+    const parsedDetail = sessionCommandResultSchema.parse(detailedFalse.result);
+    assert.equal(parsedDetail.command, firstCommand);
+    assert.equal(parsedDetail.cwd, task.directory);
+    assert.ok(parsedDetail.stdoutPath.endsWith("stdout.log"));
     assert.equal(
       projectQueuedTurnContext(firstCheckIn).availability,
       "new-turn-required",
@@ -3260,5 +3342,408 @@ test(
       async () =>
         (await main.get(executionId)).state === "completed" || undefined,
     );
+  },
+);
+
+/** Runtime の生存チェック通過後に停止が確定しても、Main/Aux 本物の開始コミット境界で開始前取消に収束することを検証する。 */
+test(
+  "command stop committed before Main or Auxiliary start-commit cancels the starting check-in without starting a Turn",
+  { timeout: 30000 },
+  async (t) => {
+    const clock = createVirtualClock();
+    const task = await setup(t, { commandClock: clock });
+    const main = await task.begin(task.target);
+    const aux = await task.begin(task.auxTarget);
+    await task.start();
+
+    const script = join(task.directory, "hold-commit-race.cjs");
+    await writeFile(
+      script,
+      'const fs = require("node:fs"); const gate = process.argv[2]; console.log("ready"); const timer = setInterval(() => { if (fs.existsSync(gate)) { clearInterval(timer); process.exit(0); } }, 20);',
+    );
+    const settings = createDefaultAppSettings();
+    const testModel = "gpt-5.4";
+    const testEffort = "medium";
+    const savedMainForModel = await task
+      .store()
+      .session.getSession(task.target.sessionId);
+    assert.ok(savedMainForModel);
+    const updatedMain = await task.store().session.upsertSession({
+      ...savedMainForModel,
+      model: testModel,
+      reasoningEffort: testEffort,
+    });
+    task.recipient.executionOptions =
+      captureSessionExecutionOptions(updatedMain);
+    const savedAuxForModel = await task
+      .store()
+      .auxiliary.getAuxiliarySession(task.auxTarget.sessionId);
+    assert.ok(savedAuxForModel);
+    await task.store().auxiliary.upsertAuxiliarySession({
+      ...savedAuxForModel,
+      model: testModel,
+      reasoningEffort: testEffort,
+    });
+    const catalog: ModelCatalogSnapshot = {
+      providers: [
+        {
+          id: task.recipient.provider,
+          label: task.recipient.provider,
+          defaultModelId: testModel,
+          defaultReasoningEffort: testEffort,
+          models: [
+            {
+              id: testModel,
+              label: testModel,
+              reasoningEfforts: [testEffort],
+            },
+          ],
+        },
+      ],
+    };
+
+    for (const actor of [main, aux] as const) {
+      const executionId = randomUUID();
+      const gate = join(task.directory, `gate-commit-${actor.target.kind}`);
+      await actor.cli("command_run", {
+        requestId: executionId,
+        command: `${windows ? "" : "exec "}"${process.execPath}" "${script}" "${gate}"`,
+        cwd: task.directory,
+        resume: "failure",
+        checkInMinutes: 5,
+      });
+      await until(async () => {
+        const value = await actor.get(executionId);
+        return (await readFile(value.stdoutPath, "utf8")).includes("ready")
+          ? value
+          : undefined;
+      });
+      await until(async () => clock.pendingCount() === 1 || undefined);
+      const beforeCount = task.notified.length;
+      await clock.advance(5 * 60_000);
+      await until(
+        async () => task.notified.length === beforeCount + 1 || undefined,
+      );
+      const checkInReceipt = task.notified[beforeCount]!;
+
+      let providerRunCount = 0;
+      let startCommitAttempted = 0;
+      const isAux = actor.target.kind === "auxiliary";
+      const runtime = new SessionRuntimeService({
+        /** 本物の保存先から対象 Main/Aux Session を読む。 */
+        getSession: async (id) => {
+          if (!isAux) return await task.store().session.getSession(id);
+          const savedAux = await task.store().auxiliary.getAuxiliarySession(id);
+          if (!savedAux) return null;
+          return {
+            ...buildNewSession({
+              id: savedAux.id,
+              taskTitle: savedAux.title,
+              workspacePath: task.directory,
+              workspaceLabel: "Workspace",
+              branch: "",
+              characterId: "mate",
+              character: "Mate",
+              characterIconPath: "",
+              characterThemeColors: { main: "#fff", sub: "#000" },
+              approvalMode: savedAux.approvalMode,
+            }),
+            incarnationId: savedAux.createdAt,
+            provider: savedAux.provider,
+            model: savedAux.model,
+            reasoningEffort: savedAux.reasoningEffort,
+            codexSandboxMode: savedAux.codexSandboxMode,
+            codexSpeed: savedAux.codexSpeed,
+            codexReviewer: savedAux.codexReviewer,
+            runState: savedAux.runState,
+            status: savedAux.runState === "running" ? "running" : "idle",
+            messages: savedAux.messages,
+            updatedAt: savedAux.updatedAt,
+          };
+        },
+        /** Main と Auxiliary を本番と同じ条件で区別する。 */
+        isAuxiliarySession: () => isAux,
+        /** テストでは既存設定をそのまま返す。 */
+        getAppSettings: async () => settings,
+        /** テストでは単一モデルの組み込みカタログをそのまま返す。 */
+        resolveProviderCatalog: async () => ({
+          snapshot: catalog,
+          provider: catalog.providers[0]!,
+        }),
+        /** 検証対象の開始保存のみを使うため未呼出。 */
+        persistRunningTurnStart: async () => {
+          throw new Error("Unexpected persistRunningTurnStart");
+        },
+        /** キュー捕捉添付は空なのでそのまま通す。 */
+        assertCapturedComposerAttachmentsAvailable: async () => undefined,
+        /** 開始保存直前（Aux では metadata 取得後）に本物の command_stop を Worker で確定させてから本物の開始保存へ渡す。 */
+        persistQueuedTurnStart: async (
+          runningSession,
+          expectedMessageCount,
+          queueId,
+          turn,
+        ) => {
+          startCommitAttempted += 1;
+          const userMessage = runningSession.messages.at(-1)!;
+          if (isAux) {
+            const meta = await task
+              .store()
+              .auxiliary.getAuxiliarySessionMetadata(actor.target.sessionId);
+            assert.ok(meta);
+            // Aux の metadata 読み取りと開始保存の間の競合窓で command_stop を確定させる。
+            await actor.cli("command_stop", { executionId });
+            const stored = await task
+              .store()
+              .auxiliary.appendAuxiliaryRunningTurnStart({
+                auxiliarySessionId: meta.id,
+                parentSessionId: meta.parentSessionId,
+                createdAt: meta.createdAt,
+                expectedMessageCount,
+                userMessage,
+                updatedAt: runningSession.updatedAt,
+                queuedTurn: { queueId, turn },
+              });
+            assert.ok(stored?.queuedTurn);
+            return { session: runningSession, turn: stored.queuedTurn };
+          }
+          // Main の開始保存直前の競合窓で command_stop を確定させる。
+          await actor.cli("command_stop", { executionId });
+          const started = await task.store().session.appendRunningTurnStart({
+            sessionId: runningSession.id,
+            incarnationId: getSessionIncarnationId(runningSession),
+            expectedMessageCount,
+            userMessage,
+            updatedAt: runningSession.updatedAt,
+            queuedTurn: { queueId, turn },
+          });
+          assert.ok(started.queuedTurn);
+          return { session: runningSession, turn: started.queuedTurn };
+        },
+        /** 検証対象外。 */
+        appendRunningInput: async () => {
+          throw new Error("Unexpected appendRunningInput");
+        },
+        /** 検証対象外。 */
+        checkpointRuntimeMetadata: async () => {
+          throw new Error("Unexpected checkpointRuntimeMetadata");
+        },
+        /** 検証対象外。 */
+        appendTerminalSession: async () => {
+          throw new Error("Unexpected appendTerminalSession");
+        },
+        /** キュー入力は捕捉済み本文を使うため未呼出。 */
+        resolveComposerPreview: async () => {
+          throw new Error("Unexpected resolveComposerPreview");
+        },
+        /** 検証対象外。 */
+        createSessionTurn: async () => {
+          throw new Error("Unexpected createSessionTurn");
+        },
+        /** 検証対象外。 */
+        updateSessionTurn: async () => {
+          throw new Error("Unexpected updateSessionTurn");
+        },
+        /** 検証対象外。 */
+        broadcastLiveSessionRun: () => undefined,
+        /** 開始保存で止められるため Provider は一度も呼ばれない。 */
+        getProviderCodingAdapter: () => ({
+          /** 検証対象外。 */
+          composePrompt: () => {
+            throw new Error("Unexpected composePrompt");
+          },
+          /** 検証対象外。 */
+          getProviderQuotaTelemetry: async () => null,
+          /** Provider 実行が呼ばれたら即座に検出する。 */
+          runSessionTurn: async () => {
+            providerRunCount += 1;
+            throw new Error("Provider must not run for stopped check-in");
+          },
+          /** 検証対象外。 */
+          invalidateSessionThread: async () => undefined,
+          /** 検証対象外。 */
+          invalidateAllSessionThreads: async () => undefined,
+        }),
+        /** 検証対象外。 */
+        getLiveSessionRun: () => null,
+        /** 検証対象外。 */
+        setLiveSessionRun: () => undefined,
+        /** 検証対象外。 */
+        waitForApprovalDecision: async () => {
+          throw new Error("Unexpected approval request");
+        },
+        /** 検証対象外。 */
+        waitForElicitationResponse: async () => {
+          throw new Error("Unexpected elicitation request");
+        },
+        /** 検証対象外。 */
+        setProviderQuotaTelemetry: () => undefined,
+        /** 検証対象外。 */
+        setSessionContextTelemetry: () => undefined,
+        /** 検証対象外。 */
+        invalidateProviderSessionThread: () => undefined,
+        /** 検証対象外。 */
+        scheduleProviderQuotaTelemetryRefresh: () => undefined,
+        /** 検証対象外。 */
+        resolvePendingApprovalRequest: () => undefined,
+        /** 検証対象外。 */
+        resolvePendingElicitationRequest: () => undefined,
+      });
+
+      const queueService = new SessionTurnQueueService({
+        store: task.store().queue,
+        /** 検証対象の 1 件を即座に starting へ進める。 */
+        isRunInFlight: () => false,
+        /** 本物の SessionRuntimeService.runQueuedSessionTurn を通し、Runtime 側の事前チェックは通過させる。 */
+        dispatch: (receipt, onStarted, control) =>
+          runtime.runQueuedSessionTurn(
+            receipt,
+            onStarted,
+            control,
+            // Runtime 側の生存チェック通過後に停止が確定する競合を再現する。
+            () => true,
+          ),
+        /** テストでは通知購読不要。 */
+        onChanged: () => undefined,
+      });
+      /** テスト終了時に検証用キューサービスを閉じる。 */
+      t.after(() => queueService.close());
+      await queueService.start();
+      const settled = await until(async () => {
+        const current = await task
+          .store()
+          .queue.getReceiptById(actor.target, checkInReceipt.id);
+        return current &&
+          current.state !== "queued" &&
+          current.state !== "starting"
+          ? current
+          : undefined;
+      });
+      await queueService.close();
+
+      assert.equal(startCommitAttempted, 1, JSON.stringify(settled));
+      assert.equal(settled.state, "canceled", JSON.stringify(settled));
+      assert.equal(settled.reason, "The command is no longer running.");
+      assert.equal(settled.turnId, null);
+      assert.equal(providerRunCount, 0);
+      if (isAux) {
+        const savedAux = await task
+          .store()
+          .auxiliary.getAuxiliarySession(actor.target.sessionId);
+        assert.equal(savedAux?.runState, "idle");
+        assert.equal(savedAux?.messages.length, 0);
+      } else {
+        const savedMain = await task
+          .store()
+          .session.getSession(actor.target.sessionId);
+        assert.equal(savedMain?.runState, "idle");
+        assert.equal(savedMain?.messages.length, 0);
+      }
+      await until(
+        async () =>
+          (await actor.get(executionId)).state === "stopped" || undefined,
+      );
+    }
+  },
+);
+
+/** 実シェルの shell_exit IPC を受けた時点で、監督プロセス自身の exit より前でも定期確認だけが止まることを検証する。 */
+test(
+  "shell_exit IPC stops check-in notifications before the command supervisor exits",
+  { timeout: 30000 },
+  async (t) => {
+    const clock = createVirtualClock();
+    const supervisorGate = Promise.withResolvers<void>();
+    let releaseSupervisorFile = "";
+    let observedSupervisorChild: ChildProcessWithoutNullStreams | undefined;
+    let shellExitReceived = false;
+
+    const task = await setup(t, {
+      commandClock: clock,
+      /** 実 Node IPC 監督プロセスを起動し、shell_exit 送信後も監督自身が生存する窓を再現する。 */
+      spawnOwnedCommand: () => {
+        const script = [
+          'const fs = require("node:fs");',
+          "const gate = process.argv[1];",
+          'process.send({ kind: "provider_spawned" });',
+          'setTimeout(() => { process.send({ kind: "shell_exit", code: 0 }); }, 40);',
+          "const timer = setInterval(() => { if (fs.existsSync(gate)) { clearInterval(timer); process.exit(0); } }, 20);",
+        ].join(" ");
+        const child = spawn(
+          process.execPath,
+          ["-e", script, releaseSupervisorFile],
+          {
+            stdio: ["pipe", "pipe", "pipe", "ipc"],
+            windowsHide: true,
+          },
+        ) as ChildProcessWithoutNullStreams;
+        observedSupervisorChild = child;
+        const status = observeShellStatus(child);
+        status.onShellExit(() => {
+          shellExitReceived = true;
+          supervisorGate.resolve();
+        });
+        return {
+          child,
+          ready: new Promise<void>((resolve, reject) => {
+            child.on("message", (msg: unknown) => {
+              if (
+                msg &&
+                typeof msg === "object" &&
+                "kind" in msg &&
+                msg.kind === "provider_spawned"
+              )
+                resolve();
+            });
+            child.once("error", reject);
+          }),
+          /** テスト用監督を停止する。 */
+          terminate: () => {
+            child.kill();
+          },
+          /** テスト用監督の所有ハンドル解放は不要。 */
+          release: () => undefined,
+          /** 監督子プロセスがまだ終了していなければ真。 */
+          hasProcesses: () =>
+            child.exitCode === null && child.signalCode === null,
+          actualExit: status.actualExit,
+          failedToStart: status.failedToStart,
+          onShellExit: status.onShellExit,
+        };
+      },
+    });
+    releaseSupervisorFile = join(task.directory, "release-supervisor");
+    const main = await task.begin(task.target);
+    await task.start();
+
+    const executionId = randomUUID();
+    await main.mcp("command_run", {
+      requestId: executionId,
+      command: "echo ignored-by-supervisor-fixture",
+      cwd: task.directory,
+      resume: "both",
+      checkInMinutes: 5,
+    });
+    // shell_exit IPC が届き、かつ監督プロセス自身はまだ exit していない状態を確認する。
+    await supervisorGate.promise;
+    assert.equal(shellExitReceived, true);
+    assert.equal(observedSupervisorChild?.exitCode, null);
+    assert.equal((await main.get(executionId)).state, "running");
+
+    // 監督 exit より前に定期確認間隔（5 分・さらに +5 分）が来ても通知しない。
+    assert.equal(clock.pendingCount(), 0);
+    await clock.advance(10 * 60_000);
+    await delay(50);
+    assert.equal(task.notified.length, 0);
+    assert.equal(task.commandService().isCheckInPending(executionId), false);
+
+    // 監督プロセスを終了させると、通常どおり completed と完了通知 1 件へ進む。
+    await writeFile(releaseSupervisorFile, "");
+    await until(
+      async () =>
+        (await main.get(executionId)).state === "completed" || undefined,
+    );
+    await until(async () => task.notified.length === 1 || undefined);
+    assert.equal(task.notified[0]?.captured.origin?.kind, "command");
+    assert.equal(task.notified[0]?.captured.origin?.command?.exitCode, 0);
   },
 );

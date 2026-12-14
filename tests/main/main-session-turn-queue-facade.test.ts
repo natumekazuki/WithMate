@@ -173,6 +173,36 @@ test("失敗Turnの固定入力を元来歴付きGUI新規受付として一度�
       await f.service.close();
     }
   }
+  // 時限通知の command-check-in は失敗しても手動再送の対象にしない。
+  const checkInFixture = retryFixture("command");
+  try {
+    const checkInOrigin: SessionTurnQueueOrigin = {
+      kind: "command-check-in",
+      operation: "send",
+      targetSessionId: checkInFixture.session.id,
+      targetIncarnationId: checkInFixture.source.incarnationId,
+      commandCheckIn: {
+        executionId: "13d5a026-53b0-4d79-94bc-a63b7733ab10",
+        sequence: 1,
+        checkInMinutes: 15,
+        elapsedMinutes: 15,
+        source: null,
+      },
+    };
+    checkInFixture.source.accepted!.origin = checkInOrigin;
+    checkInFixture.source.captured.origin = checkInOrigin;
+    checkInFixture.source.dispatched!.origin = checkInOrigin;
+    await assert.rejects(
+      checkInFixture.facade.retryFailedSessionTurn(
+        checkInFixture.session.id,
+        checkInFixture.retry,
+      ),
+      /Command check-ins cannot be retried/,
+    );
+    assert.equal(checkInFixture.calls.acceptance, 0);
+  } finally {
+    await checkInFixture.service.close();
+  }
 });
 
 // @test-value v2

@@ -25,6 +25,7 @@ export async function runSessionCommand(
   signal: AbortSignal,
   registerPosixGroup: (pid: number) => Promise<void>,
   lifecycle?: SessionCommandProcessLifecycle,
+  spawnOwned: typeof spawnOwnedCommandProcess = spawnOwnedCommandProcess,
 ): Promise<SessionCommandOutcome> {
   if (process.platform !== "win32" || !/[\r\n]/u.test(command.command))
     return runCommandProcess(
@@ -33,6 +34,7 @@ export async function runSessionCommand(
       registerPosixGroup,
       undefined,
       lifecycle,
+      spawnOwned,
     );
   if (signal.aborted)
     return { state: "interrupted", exitCode: null, error: null };
@@ -62,6 +64,7 @@ export async function runSessionCommand(
       registerPosixGroup,
       script,
       lifecycle,
+      spawnOwned,
     );
   } finally {
     if (script) await rm(script, { force: true }).catch(() => undefined);
@@ -76,6 +79,7 @@ async function runCommandProcess(
   registerPosixGroup: (pid: number) => Promise<void>,
   script?: string,
   lifecycle?: SessionCommandProcessLifecycle,
+  spawnOwned: typeof spawnOwnedCommandProcess = spawnOwnedCommandProcess,
 ): Promise<SessionCommandOutcome> {
   if (signal.aborted)
     return { state: "interrupted", exitCode: null, error: null };
@@ -93,7 +97,7 @@ async function runCommandProcess(
   if (script) env.WITHMATE_COMMAND_SCRIPT = script;
   let owned: ReturnType<typeof spawnOwnedCommandProcess>;
   try {
-    owned = spawnOwnedCommandProcess(
+    owned = spawnOwned(
       {
         executable: windows
           ? join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe")
@@ -139,12 +143,13 @@ async function runCommandProcess(
   child.stdin.on("error", () => undefined);
   child.stdin.end();
   let endingNotified = false;
-  /** 実終了や停止要求を観測した直後に一度だけ通知し、ログ保存中の定期確認を抑止する。 */
+  /** 実シェルの終了 IPC や停止要求を観測した直後に一度だけ通知し、監督回収・ログ保存中の定期確認を抑止する。 */
   const notifyEnding = () => {
     if (endingNotified) return;
     endingNotified = true;
     lifecycle?.onEnding?.();
   };
+  owned.onShellExit?.(notifyEnding);
   const closed = new Promise<void>((resolve) =>
     child.once("close", () => {
       notifyEnding();

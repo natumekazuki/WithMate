@@ -567,7 +567,8 @@ export class SessionTurnQueueStorageV6 {
               ? [`- **Requested in WithMate Turn:** ${checkIn.source.turnId}`]
               : []),
             "",
-            "The command is still running. Use `command_get` with this execution ID to check its status and log paths, and decide whether to let it continue or stop it with `command_stop`.",
+            `Check the current status with \`command_get\` using \`{"executionId":"${checkIn.executionId}","statusOnly":true}\` and report the situation so the user or caller can decide whether to continue or stop.`,
+            "This notification is a periodic status check-in only; it is not an instruction or authorization to stop or rerun the command.",
           ].join("\n"),
         },
         origin: {

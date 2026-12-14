@@ -305,16 +305,20 @@ export function isPreStartTurnFailure(receipt: SessionTurnQueueReceipt) {
   );
 }
 
-/** 開始前は保存済みの現在の入力、開始後は実際に固定した入力を再送元にする。 */
+/** 開始前は保存済みの現在の入力、開始後は実際に固定した入力を再送元にする。時限通知のコマンド定期確認は再送対象外。 */
 export function failedTurnRetryInput(receipt: SessionTurnQueueReceipt) {
   if (!receipt.accepted || receipt.inputTurnId) return null;
-  if (isPreStartTurnFailure(receipt))
-    return receipt.dispatched ?? receipt.captured;
-  return receipt.state === "failed" &&
-    receipt.turnId &&
-    receipt.userMessageSeq !== null
-    ? (receipt.dispatched ?? null)
-    : null;
+  const input = isPreStartTurnFailure(receipt)
+    ? (receipt.dispatched ?? receipt.captured)
+    : receipt.state === "failed" &&
+        receipt.turnId &&
+        receipt.userMessageSeq !== null
+      ? (receipt.dispatched ?? null)
+      : null;
+  if (!input) return null;
+  const origin = input.retrySource?.origin ?? input.origin;
+  if (origin?.kind === "command-check-in") return null;
+  return input;
 }
 /** 受付履歴の1ページ。受付の連番を基準に読み進め、続きがなければ nextCursor は null。 */
 export type SessionTurnQueueReceiptPage = {

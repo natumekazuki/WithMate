@@ -22,6 +22,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { validateSessionMetadataPatch } from "../../src-shared/session/session-metadata.js";
 import { acquireCoordinationAnswer } from "../coordination/coordination-dispatch.js";
+import { assertCommandCheckInStillRunning } from "../session/session-command-schema.js";
 import {
   claimCollectedQueueInput,
   SessionTurnQueueStorageV6,
@@ -803,6 +804,7 @@ export class AuxiliarySessionStorage {
             sessionId: current.id,
             incarnationId: current.createdAt,
           });
+          assertCommandCheckInStillRunning(db, captured);
           queuedTurn = insertSessionTurn(
             db,
             { sessionId: null, auxiliarySessionId: current.id },

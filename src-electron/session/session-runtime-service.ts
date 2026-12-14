@@ -60,6 +60,7 @@ import {
   type SessionTurnQueueReceipt,
   type SessionTurnQueueCapturedInput,
 } from "../../src-shared/session/session-turn-queue.js";
+import { QueuedTurnPreStartCanceledError } from "./session-runtime-storage-contract.js";
 import {
   ManagedSubagentRequestResolvedError,
   QueuedInputPreDispatchError,
@@ -757,11 +758,6 @@ function queuedInputProvenance(
 
 /** キュー入力を永続的に開始する前に確定できた前提条件違反。 */
 class QueuedTurnPreflightError extends Error {}
-
-/** 開始処理を発行する前に確定し、実行結果が不明な取消と区別できるキューの取消。 */
-class QueuedTurnPreStartCanceledError extends Error {
-  override name = "AbortError";
-}
 
 /** 親からの Steer で、送信元・対象 Turn・送信境界を越えたかどうかを保持する。 */
 type ParentSessionInput = {

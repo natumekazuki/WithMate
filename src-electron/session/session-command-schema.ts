@@ -1,5 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES } from "../../src-shared/session/session-command.js";
+import type { SessionTurnQueueCapturedInput } from "../../src-shared/session/session-turn-queue.js";
+import { QueuedTurnPreStartCanceledError } from "./session-runtime-storage-contract.js";
 
 /** 永続 FIFO の受付順と、結果保存中の Session を照会するためのテーブル。 */
 export const CREATE_SESSION_COMMAND_SCHEMA_SQL = `
@@ -48,6 +50,28 @@ export function migrateLegacySessionCommandCheckInMinutes(
      WHERE state = 'waiting'
        AND json_type(result_json, '$.checkInMinutes') IS NULL`,
   ).run(LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES);
+}
+
+/** 定期確認 Turn の開始保存トランザクション内で、対象コマンドがまだ running のままか照合する。 */
+export function assertCommandCheckInStillRunning(
+  db: DatabaseSync,
+  captured: SessionTurnQueueCapturedInput,
+): void {
+  if (captured.origin?.kind !== "command-check-in") return;
+  const executionId = captured.origin.commandCheckIn?.executionId;
+  if (!executionId) {
+    throw new QueuedTurnPreStartCanceledError(
+      "The command is no longer running.",
+    );
+  }
+  const row = db
+    .prepare("SELECT state FROM session_commands WHERE execution_id = ?")
+    .get(executionId) as { state: string } | undefined;
+  if (row?.state !== "running") {
+    throw new QueuedTurnPreStartCanceledError(
+      "The command is no longer running.",
+    );
+  }
 }
 
 /** Crew 削除で、結果の公開待ちや旧プロセスの停止未確認に使う実行行も失わない。 */

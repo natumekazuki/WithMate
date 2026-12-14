@@ -1,14 +1,17 @@
 import {
+  projectSessionCommandStatus,
   type SessionCommandOperation,
   type SessionCommandRequest,
   type SessionCommandResponse,
-  type SessionCommandResult,
 } from "../../src-shared/session/session-command.js";
 import { setTimeout as delay } from "node:timers/promises";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
 import { runWithoutRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
-import { posixProcessGroupExists } from "../providers/owned-process.js";
+import {
+  posixProcessGroupExists,
+  type spawnOwnedCommandProcess,
+} from "../providers/owned-process.js";
 import { StorageWorkerUnknownOutcomeError } from "../storage/storage-worker-client.js";
 import type { V6StorageWorkerBundle } from "../storage/storage-worker-bundle.js";
 import { SessionCommandRejectedError } from "./session-command-errors.js";
@@ -40,6 +43,8 @@ type CommandServiceDeps = {
   nowMs?(): number;
   /** 定期確認の待機タイマーを登録し、解除関数を返す。省略時は標準タイマーを使う。 */
   setTimer?(callback: () => void, delayMs: number): () => void;
+  /** テスト時に監督プロセス境界を差し替える。省略時は標準の所有起動を使う。 */
+  spawnOwnedCommand?: typeof spawnOwnedCommandProcess;
 };
 
 /** 実行中の単一コマンドと、その実開始起点の定期確認タイマー状態。 */
@@ -211,9 +216,7 @@ export class SessionCommandService {
     actor: SessionCommandActor,
     operation: K,
     request: SessionCommandRequest<K>,
-  ): Promise<
-    SessionCommandResult | { executionId: string; resultPath: string }
-  > {
+  ): Promise<SessionCommandResponse<SessionCommandOperation>> {
     if (operation === "command_run") {
       const { requestId: executionId, ...input } =
         request as SessionCommandRequest<"command_run">;
@@ -230,9 +233,13 @@ export class SessionCommandService {
       });
     }
 
-    const { executionId } = request as SessionCommandRequest<"command_get">;
-    if (operation === "command_get")
-      return this.deps.store.get(actor, executionId);
+    if (operation === "command_get") {
+      const { executionId, statusOnly } =
+        request as SessionCommandRequest<"command_get">;
+      const result = await this.deps.store.get(actor, executionId);
+      return statusOnly ? projectSessionCommandStatus(result) : result;
+    }
+    const { executionId } = request as SessionCommandRequest<"command_cancel">;
     try {
       const result = await this.deps.store.control(
         actor,
@@ -373,6 +380,7 @@ export class SessionCommandService {
               this.clearCheckInTimer(entry);
             },
           },
+          this.deps.spawnOwnedCommand,
         );
       } finally {
         entry.ending = true;

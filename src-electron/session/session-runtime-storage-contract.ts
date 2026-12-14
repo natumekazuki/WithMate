@@ -59,6 +59,11 @@ export class QueuedInputPreDispatchError extends Error {
   }
 }
 
+/** 開始保存を確定する前にキャンセルが確定し、実行結果が不明な取消と区別できるキューの取消。 */
+export class QueuedTurnPreStartCanceledError extends Error {
+  override name = "AbortError";
+}
+
 /** 配信が未確定の入力を保存する際に、ネイティブ側の対象 Turn と添付情報を渡す。 */
 export type SessionSteerBeginInput = SessionSteerAppendInput &
   Pick<TurnInputMetadata, "nativeTurnId" | "attachments">;
