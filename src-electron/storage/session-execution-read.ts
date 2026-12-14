@@ -37,6 +37,9 @@ import type { ComposerAttachment } from "../../src-shared/session/runtime-state.
 import { readConversationQuerySnapshot } from "./conversation-query.js";
 import { readConversationThreads } from "./conversation-threads.js";
 import { readSessionHistory } from "./session-history-read.js";
+import { readSessionLogs } from "./session-log-read.js";
+import { registerSessionActivityTime } from "../session/session-storage-v6.js";
+import type { SessionLogRequest } from "../../src-shared/session/session-log-read.js";
 import { readSandboxSelection } from "./provider-sandbox-selection.js";
 import { ensureV6Schema } from "./database-schema-v6.js";
 import { openAppDatabase } from "./sqlite-connection.js";
@@ -558,6 +561,7 @@ export class SessionExecutionReadStorage {
   constructor(dbPath: string) {
     this.db = openAppDatabase(dbPath);
     ensureV6Schema(this.db);
+    registerSessionActivityTime(this.db);
     this.db.function(
       "withmate_execution_utf16_length",
       { deterministic: true },
@@ -567,6 +571,20 @@ export class SessionExecutionReadStorage {
   /** 実行情報の読み取りに使う DB 接続を閉じる。 */
   close(): void {
     this.db.close();
+  }
+  /** Crew 境界とログページを一つの保存スナップショットで読み取る。 */
+  listLogs(actor: SessionTarget, request: SessionLogRequest): Result {
+    assertRuntimeTurnAdmission();
+    this.db.exec("BEGIN DEFERRED");
+    try {
+      const result = readSessionLogs(this.db, actor, request);
+      assertRuntimeTurnAdmission();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
   /** 要求と解決済み対象の一致を確認し、一つの読み取りトランザクションで実行情報を取得する。 */
   execute(input: ExecutionReadInput): Result {

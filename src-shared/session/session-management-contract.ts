@@ -12,6 +12,11 @@ import {
   EXECUTION_OPERATION_DESCRIPTIONS,
 } from "./session-execution-read.js";
 import {
+  SESSION_LOG_DESCRIPTION,
+  sessionLogRequestSchema,
+  sessionLogResultSchema,
+} from "./session-log-read.js";
+import {
   sessionCoordinationRequestSchemas,
   sessionCoordinationSuccessSchemas,
   SESSION_COORDINATION_DESCRIPTIONS,
@@ -103,6 +108,7 @@ export const sessionOperationRequestSchemas = {
   ...sessionScheduleAgentRequestSchemas,
   ...localPrAgentInput,
   ...executionOperationRequestSchemas,
+  list_logs: sessionLogRequestSchema,
   ...sessionCoordinationRequestSchemas,
   ...sessionOperatingPolicyRequestSchemas,
   ...sessionLiveRequestInput,
@@ -317,6 +323,7 @@ export const sessionOperationSuccessSchemas = {
   ...sessionScheduleAgentSuccessSchemas,
   ...localPrAgentSuccessSchemas,
   ...executionOperationResultSchemas,
+  list_logs: sessionLogResultSchema,
   ...sessionCoordinationSuccessSchemas,
   ...sessionOperatingPolicySuccessSchemas,
   start_subagent: z
@@ -581,6 +588,7 @@ export const SESSION_READ_OPERATIONS: readonly SessionOperation[] = [
   "list_subagents",
   "get_catalog",
   "coordination_list",
+  "list_logs",
   ...(Object.keys(
     executionOperationRequestSchemas,
   ) as (keyof typeof executionOperationRequestSchemas)[]),
@@ -594,6 +602,7 @@ export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
   {
     ...SESSION_SCHEDULE_AGENT_DESCRIPTIONS,
     ...SESSION_COMMAND_DESCRIPTIONS,
+    list_logs: `${SESSION_LOG_DESCRIPTION} ${SESSION_HISTORY_USAGE_NOTICE}`,
     ...(Object.fromEntries(
       Object.entries(EXECUTION_OPERATION_DESCRIPTIONS).map(
         ([operation, description]) => [

@@ -88,6 +88,7 @@ import { SentDeliveryRow } from "./sent-delivery-row.js";
 import { ReplyQuote, replySelectionKey } from "./reply-quote.js";
 import type { SessionReply } from "../../../src-shared/session/session-reply.js";
 import { conversationPeerKey } from "../../../src-shared/session/conversation-threads.js";
+import { formatSystemNoticeDisplayText } from "../../../src-shared/session/conversation-page.js";
 import type { ConversationThread } from "../../../src-shared/session/conversation-threads.js";
 import type { SentInstruction } from "./use-sent-deliveries.js";
 import {
@@ -3070,6 +3071,10 @@ export function SessionMessageColumn({
                         const senderTheme = displayOrigin
                           ? read.senderTheme
                           : null;
+                        const displayedText =
+                          messageViewMode === "source"
+                            ? read.text
+                            : formatSystemNoticeDisplayText(read.text, author);
                         const messageSent = isAssistant
                           ? (outgoingRows.get(absoluteIndex) ?? [])
                           : [];
@@ -3086,9 +3091,9 @@ export function SessionMessageColumn({
                             ? projectMessagePlainText(
                                 read.coordination.consultation ?? read.text,
                               )
-                            : read.text === message.text
+                            : displayedText === message.text
                               ? messageCollapseTarget?.preview
-                              : projectMessagePlainText(read.text);
+                              : projectMessagePlainText(displayedText);
                         const displayedRole = isSessionOrigin
                           ? "session-origin"
                           : message.role;
@@ -3143,11 +3148,10 @@ export function SessionMessageColumn({
                                 ) : null}
                               </div>
                             ) : null}
-                            {displayOrigin ||
-                            isCommandNotificationOriginKind(author?.kind) ? (
+                            {author ? (
                               <TurnInputOriginAvatar
                                 read={read}
-                                origin={author ?? undefined}
+                                origin={author}
                               />
                             ) : null}
                             <div
@@ -3374,7 +3378,7 @@ export function SessionMessageColumn({
                                         sessionId={sessionId}
                                         workspacePath={workspacePath}
                                         disabled={elicitationDisabled}
-                                        text={read.text}
+                                        text={displayedText}
                                         responseProvider={
                                           message.role === "assistant"
                                             ? provider

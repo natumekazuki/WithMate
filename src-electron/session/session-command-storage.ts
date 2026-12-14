@@ -92,6 +92,15 @@ type CommandRow = {
   publish_pending: number;
 };
 
+/** JSON のキー順に依存せず、親 Main の個体まで含めて所有者を照合する。 */
+function commandOwner(alias: string): string {
+  return `(${alias}.main_id,
+    json_extract(${alias}.result_json, '$.target.kind'),
+    json_extract(${alias}.result_json, '$.target.sessionId'),
+    json_extract(${alias}.result_json, '$.target.incarnationId'),
+    json_extract(${alias}.result_json, '$.target.mainIncarnationId'))`;
+}
+
 /** 引数・ディレクトリ名は投影せず、展開が必要でない先頭の名前だけを扱う。 */
 function commandAcceptanceLabel(command: string): string | null {
   const trimmed = command.trim();
@@ -313,7 +322,7 @@ export class SessionCommandStorage {
     }));
   }
 
-  /** 信頼された Home が、現行の個体と全体 FIFO の位置付きで実行履歴を参照する。 */
+  /** 信頼された Home が、実行元内の待機順位付きで実行履歴を参照する。 */
   list(
     target?: SessionTarget,
     search = "",
@@ -323,32 +332,27 @@ export class SessionCommandStorage {
     const term = search.trim();
     const scope = target
       ? [
+          sessionTargetMainId(target),
           target.kind,
           target.sessionId,
           target.incarnationId,
-          sessionTargetMainId(target),
           target.kind === "auxiliary" ? target.mainIncarnationId : null,
         ]
       : [];
     const rows = this.db
       .prepare(
         `WITH page AS MATERIALIZED (
-      SELECT c.result_json, c.state, c.position,
+      SELECT c.result_json, c.main_id, c.state, c.position,
         CASE WHEN c.state IN ('running','stopping') THEN 0 WHEN c.state = 'waiting' THEN 1 ELSE 2 END AS state_order,
         CASE WHEN c.state = 'waiting' THEN c.position ELSE -c.position END AS run_order
       FROM session_commands c WHERE 1
       ${term ? "AND instr(lower(json_extract(c.result_json, '$.command')), lower(?)) > 0" : ""}
-      ${
-        target
-          ? `AND json_extract(c.result_json, '$.target.kind') = ?
-        AND json_extract(c.result_json, '$.target.sessionId') = ? AND json_extract(c.result_json, '$.target.incarnationId') = ?
-        AND c.main_id = ? AND json_extract(c.result_json, '$.target.mainIncarnationId') IS ?`
-          : ""
-      }
+      ${target ? `AND ${commandOwner("c")} IS (?, ?, ?, ?, ?)` : ""}
       ORDER BY state_order, run_order LIMIT 51 OFFSET ?)
       SELECT result_json,
         CASE WHEN state = 'waiting' THEN (SELECT count(*) FROM session_commands ahead
-          WHERE ahead.state = 'waiting' AND ahead.position <= page.position) END AS waiting_position
+          WHERE ahead.state = 'waiting' AND ahead.position <= page.position
+            AND ${commandOwner("ahead")} IS ${commandOwner("page")}) END AS waiting_position
       FROM page ORDER BY state_order, run_order`,
       )
       .all(...(term ? [term] : []), ...scope, offset) as (Pick<
@@ -446,7 +450,7 @@ export class SessionCommandStorage {
   }
 
   /** 起動の可能性があった行を不明にする。待機と取消済みの行には触れない。 */
-  recover(groupsGone = true): void {
+  recover(remainingGroups: readonly number[] = []): void {
     this.transaction(() => {
       const queue = new SessionTurnQueueStorageV6(this.db);
       for (const row of this.db
@@ -462,10 +466,12 @@ export class SessionCommandStorage {
         this.save(result);
         queue.cancelPendingCommandCheckIns(result.executionId);
       }
-      if (groupsGone)
-        this.db.exec(
-          "UPDATE session_commands SET process_group = NULL WHERE process_group IS NOT NULL",
-        );
+      this.db
+        .prepare(
+          `UPDATE session_commands SET process_group = NULL
+          WHERE process_group IS NOT NULL AND process_group NOT IN (SELECT value FROM json_each(?))`,
+        )
+        .run(JSON.stringify(remainingGroups));
     });
     for (const row of this.db
       .prepare("SELECT * FROM session_commands WHERE publish_pending = 1")
@@ -473,14 +479,21 @@ export class SessionCommandStorage {
       this.publishCommitted(this.result(row));
   }
 
-  /** 待機の先頭を確保する。このコミットを確認するまで Main はシェルを起動しない。 */
-  claim(): SessionCommandResult | null {
+  /** 実行元が空いている中で最古の待機を確保する。停止未確認の実行元は空きとして扱わない。 */
+  claim(heldExecutionIds: readonly string[] = []): SessionCommandResult | null {
     const claim = this.transaction(() => {
       const row = this.db
         .prepare(
-          "SELECT * FROM session_commands WHERE state = 'waiting' ORDER BY position LIMIT 1",
+          `SELECT candidate.* FROM session_commands candidate
+          WHERE candidate.state = 'waiting' AND NOT EXISTS (
+            SELECT 1 FROM session_commands blocker
+            WHERE ${commandOwner("blocker")} IS ${commandOwner("candidate")}
+            AND (blocker.state IN ('running', 'stopping') OR blocker.process_group IS NOT NULL
+              OR blocker.publish_pending = 1 OR blocker.execution_id IN (SELECT value FROM json_each(?)))
+          )
+          ORDER BY candidate.position LIMIT 1`,
         )
-        .get() as CommandRow | undefined;
+        .get(JSON.stringify(heldExecutionIds)) as CommandRow | undefined;
       if (!row) return null;
       const result = this.result(row);
       result.state = "running";

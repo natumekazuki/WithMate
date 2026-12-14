@@ -2213,6 +2213,19 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
       assertCurrent();
       return result;
     },
+    /** 実行主体の個体を Worker に渡し、Crew の解決とログ取得を同じ保存世代で行う。 */
+    listLogs: async (actor, request, assertCurrent) => {
+      const owner =
+        requireActivePersistentStoreOwnerForFactory("Session log read");
+      const worker = owner.storageWorker;
+      if (!worker || databaseMaintenanceRequested)
+        throw new Error("Saved Session log storage is unavailable.");
+      assertCurrent();
+      const result = await worker.stores.execution.listLogs(actor, request);
+      assertPersistentStoreOwnerIsActive(owner, "Session log read");
+      assertCurrent();
+      return result;
+    },
     /** 対象の incarnation と受領 ID を指定してキュー上のターンを取り消す。 */
     cancelReceipt: (target, receiptId, assertCurrent) =>
       requireMainSessionTurnQueueFacade().cancelSessionTurnReceipt(

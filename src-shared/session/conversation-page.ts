@@ -37,6 +37,23 @@ export function conversationInputSpeaker(
   };
 }
 
+/** 送信元欄にアプリ名を表示するシステム通知のうち、本文先頭にも同じ通知名が付くものは通常表示で重複を省く。 */
+export function formatSystemNoticeDisplayText(
+  text: string,
+  origin: SessionTurnQueueOrigin | SessionSteerOrigin | null | undefined,
+): string {
+  if (!origin) return text;
+  if (origin.kind === "local-pr-review") {
+    const prefix = `${localPrNotificationName("local-pr-review")} · `;
+    return text.startsWith(prefix) ? text.slice(prefix.length) : text;
+  }
+  if (origin.kind === "local-pr-ci") {
+    const prefix = `${localPrNotificationName("local-pr-ci")}: `;
+    return text.startsWith(prefix) ? text.slice(prefix.length) : text;
+  }
+  return text;
+}
+
 /** 会話本文を一度に扱うページ当たりの標準件数。 */
 export const CONVERSATION_PAGE_SIZE = 60;
 

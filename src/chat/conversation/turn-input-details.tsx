@@ -9,11 +9,9 @@ import {
   readCoordinationNotification,
 } from "../../../src-shared/coordination/coordination-delivery.js";
 import type { Message } from "../../../src-shared/session/session-state.js";
-import { SESSION_COMMAND_SPEAKER_NAME } from "../../../src-shared/session/conversation-page.js";
+import { conversationInputSpeaker } from "../../../src-shared/session/conversation-page.js";
 import {
-  isCommandNotificationOriginKind,
   isManagedSubagentDelivery,
-  localPrNotificationName,
   projectRetryInputAuthor,
   type SessionTurnQueueCapturedInput,
   type SessionTurnQueueReceipt,
@@ -508,35 +506,37 @@ export function TurnInputReadBoundary({
   );
 }
 
-/** セッションから送られた入力だけに、記録された送信者のアイコンと名前を添える。 */
+/** 再送元の入力記録から詳細欄の送信元ラベルを作る。 */
+function formatOriginalSenderLabel(origin: SessionTurnQueueOrigin): string {
+  const speaker = conversationInputSpeaker(origin);
+  if (speaker.kind === "app") return speaker.name;
+  if (origin.kind === "session")
+    return origin.actorSnapshot?.character.name ?? "Unknown Session";
+  return "You";
+}
+
+/** セッションやアプリ通知などの送信元に、記録された送信者名と必要なアイコンを添える。 */
 export function TurnInputOriginAvatar({
   read,
-  origin = read.origin,
+  origin = read.displayOrigin,
 }: {
   read: ReturnType<typeof useTurnInputRead>;
-  origin?: ReturnType<typeof useTurnInputRead>["origin"];
+  origin?: ReturnType<typeof useTurnInputRead>["displayOrigin"];
 }) {
-  if (isCommandNotificationOriginKind(origin?.kind))
-    return (
-      <div className="message-character-name">
-        {SESSION_COMMAND_SPEAKER_NAME}
-      </div>
-    );
-  if (origin?.kind !== "session") return null;
-  const character = origin.actorSnapshot?.character ?? {
-    name: "Unknown Sender",
-    iconPath: "",
-  };
+  const speaker = conversationInputSpeaker(origin);
+  if (speaker.kind === "app")
+    return <div className="message-character-name">{speaker.name}</div>;
+  if (speaker.kind !== "agent") return null;
   return (
     <>
       <div className="message-avatar-stack">
         <CharacterAvatar
-          character={character}
+          character={speaker}
           size="small"
           className="message-avatar"
         />
       </div>
-      <div className="message-character-name">{character.name}</div>
+      <div className="message-character-name">{speaker.name}</div>
     </>
   );
 }
@@ -875,19 +875,7 @@ function TurnInputDetailsContent({
             ) : null}
             {execution?.retrySource ? (
               <InputDetailRow label="Original Sender">
-                {execution.retrySource.origin.kind === "session"
-                  ? (execution.retrySource.origin.actorSnapshot?.character
-                      .name ?? "Unknown Session")
-                  : (localPrNotificationName(
-                      execution.retrySource.origin.kind,
-                    ) ??
-                    (execution.retrySource.origin.kind === "schedule"
-                      ? "WithMate Schedule"
-                      : isCommandNotificationOriginKind(
-                            execution.retrySource.origin.kind,
-                          )
-                        ? SESSION_COMMAND_SPEAKER_NAME
-                        : "You"))}
+                {formatOriginalSenderLabel(execution.retrySource.origin)}
               </InputDetailRow>
             ) : null}
             {origin?.operation === "send" && origin.kind === "session" ? (

@@ -18,6 +18,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { physicalFs } from "../../src-electron/files/physical-fs.js";
 import { CrewMaintenanceCoordinator } from "../../src-electron/session/crew-maintenance-coordinator.js";
+import { readHomeCommandRunItem } from "../../src-electron/session/home-command-detail-read.js";
 import {
   deleteOrphanedSessionFolders,
   maintainSessionStorage,
@@ -191,6 +192,10 @@ async function setup(
   let clock = new Date("2030-01-01T00:00:01Z");
   let loseFire = false;
   let claimGate: Promise<void> | undefined;
+  const launchGates = new Map<
+    "stopRequested" | "releaseUnstarted",
+    { executionId: string; hold: () => Promise<void> }
+  >();
   let deliveryGate: { executionId: string; wait: Promise<void> } | undefined;
   let recipientFailure: Error | undefined;
   let lostDelivery:
@@ -275,10 +280,23 @@ async function setup(
               return value;
             };
           if (method === "claim")
-            return async () => {
-              const value = await store.claim();
+            return async (...args: Parameters<typeof store.claim>) => {
+              const value = await store.claim(...args);
               if (value && claimGate) await claimGate;
               return value;
+            };
+          if (method === "stopRequested")
+            return async (executionId: string) => {
+              const value = await store.stopRequested(executionId);
+              const gate = launchGates.get(method);
+              if (gate?.executionId === executionId) await gate.hold();
+              return value;
+            };
+          if (method === "releaseUnstarted")
+            return async (executionId: string) => {
+              const gate = launchGates.get(method);
+              if (gate?.executionId === executionId) await gate.hold();
+              return store.releaseUnstarted(executionId);
             };
           if (method === "deliverNotification")
             return async (
@@ -488,6 +506,29 @@ async function setup(
     notified,
     runtimeErrors,
     start,
+    /** 別 Main と、同じ Main に属する二つ目の Aux を必要なテストだけで作る。 */
+    additionalTargets: async () => {
+      const otherMain = await bundle.stores.session.upsertSession({
+        ...main,
+        id: "other-main",
+      });
+      const otherAux = await bundle.stores.auxiliary.upsertAuxiliarySession({
+        ...auxiliary,
+        id: "other-aux",
+      });
+      return {
+        otherMain: {
+          kind: "main",
+          sessionId: otherMain.id,
+          incarnationId: getSessionIncarnationId(otherMain),
+        } as const,
+        otherAux: {
+          ...auxTarget,
+          sessionId: otherAux.id,
+          incarnationId: otherAux.createdAt,
+        },
+      };
+    },
     /** 指定した UTC まで共通の発火評価を進める。 */
     evalSchedules: async (iso: string, recover = false) => {
       clock = new Date(iso);
@@ -500,6 +541,23 @@ async function setup(
     /** Main が取得応答を受ける前に保守を割り込ませる。 */
     delayClaim: (gate: Promise<void>) => {
       claimGate = gate;
+    },
+    /** 起動可否の読み取り応答、または未起動の取得を戻す書き込みを遅らせる。 */
+    holdLaunchStep: (
+      method: "stopRequested" | "releaseUnstarted",
+      executionId: string,
+    ) => {
+      const entered = Promise.withResolvers<void>();
+      const ready = Promise.withResolvers<void>();
+      launchGates.set(method, {
+        executionId,
+        /** 実ストアの処理を続ける時点をテストから決める。 */
+        hold: () => {
+          entered.resolve();
+          return ready.promise;
+        },
+      });
+      return { entered: entered.promise, release: ready.resolve };
     },
     /** 実行結果を確定してから通常 Turn の受付だけを遅らせる。 */
     delayDelivery: (executionId: string, wait: Promise<void>) => {
@@ -524,6 +582,10 @@ async function setup(
     pause: () => service!.pause(),
     /** 実サービスの待機処理を戻す。 */
     resume: () => service!.resume(),
+    /** 保守が取得応答の処理を待ち終えた境界を観測する。 */
+    settleAdmissions: () => service!.settleAdmissions(),
+    /** Worker を閉じずに Main の終了処理だけを開始する。 */
+    close: () => service!.close(),
     /** 再起動後は、切り替え先の Worker ストアを返す。 */
     store: () => bundle.stores,
     /** コミット済みの値を返さない故障を一度だけ注入する。 */
@@ -707,6 +769,169 @@ test(
       );
     }
     assert.equal(expected.size, 0);
+  },
+);
+
+/** 別の実行元は先頭の待機を追い越せるが、同じ実行元は即時・予約をまたいでも順番を守る。 */
+test(
+  "command FIFO, exact-owner controls and shutdown stay independent across origins",
+  { timeout: 30000 },
+  async (t) => {
+    const task = await setup(t);
+    const { otherMain, otherAux } = await task.additionalTargets();
+    const a = await task.begin(task.target);
+    const b = await task.begin(otherMain);
+    const aux = await task.begin(task.auxTarget);
+    const sibling = await task.begin(otherAux);
+    const script = join(task.directory, "hold.cjs");
+    await writeFile(
+      script,
+      'const fs = require("node:fs"); console.log("held"); const timer = setInterval(() => { if (fs.existsSync(process.argv[2])) clearInterval(timer); }, 20);',
+    );
+    /** テストが開放するまで、コマンドを実際のシェルで動かしておく。 */
+    const hold = (gate: string) =>
+      `${windows ? "" : "exec "}"${process.execPath}" "${script}" ${gate}`;
+    /** 実行元を切り替えて同じ即時受付を通す。 */
+    const run = async (actor: typeof a, command: string) =>
+      sessionCommandSuccessSchemas.command_run.parse(
+        await actor.mcp("command_run", {
+          requestId: randomUUID(),
+          command,
+          cwd: task.directory,
+          checkInMinutes: 15,
+        }),
+      ).result.executionId;
+    /** DB 上の取得だけでなく、実プロセスからの出力で起動を確認する。 */
+    const waitHeld = (actor: typeof a, id: string) =>
+      until(async () => {
+        const result = await actor.get(id);
+        return (await readFile(result.stdoutPath, "utf8")).includes("held")
+          ? result
+          : undefined;
+      });
+    await task.start();
+    const first = await run(a, hold("release-a"));
+    const firstResult = await waitHeld(a, first);
+    const schedule = randomUUID();
+    sessionScheduleAgentSuccessSchemas.schedule_create.parse(
+      await a.cli("schedule_create", {
+        id: schedule,
+        trigger: { kind: "once", at: "2030-01-01T00:01:00Z" },
+        input: {
+          command: hold("hold-scheduled"),
+          cwd: task.directory,
+          checkInMinutes: 15,
+        },
+      }),
+    );
+    await task.evalSchedules("2030-01-01T00:01:00Z");
+    const [scheduled] =
+      sessionScheduleAgentSuccessSchemas.schedule_list_runs.parse(
+        await a.cli("schedule_list_runs", { id: schedule }),
+      ).result.items;
+    assert.ok(scheduled?.executionId);
+    const canceled = await run(a, shellResult(42));
+
+    const independent = await run(b, shellResult(7));
+    const receipt = await until(async () =>
+      task.notified.find(
+        (entry) => entry.captured.origin?.command?.executionId === independent,
+      ),
+    );
+    assert.equal((await b.get(independent)).exitCode, 7);
+    assert.equal(receipt.sessionId, otherMain.sessionId);
+    assert.deepEqual(receipt.captured.origin?.command?.source, {
+      target: otherMain,
+      turnId: b.turnId,
+    });
+    const auxId = await run(aux, hold("hold-aux"));
+    await waitHeld(aux, auxId);
+    const siblingId = await run(sibling, hold("hold-sibling"));
+    await waitHeld(sibling, siblingId);
+    const auxNext = await run(aux, shellResult(5));
+    assert.deepEqual(
+      (await task.store().command.list()).items
+        .filter(({ waitingPosition }) => waitingPosition !== null)
+        .map(({ result, waitingPosition }) => [
+          result.executionId,
+          waitingPosition,
+        ]),
+      [
+        [scheduled.executionId, 1],
+        [canceled, 2],
+        [auxNext, 1],
+      ],
+    );
+    assert.equal((await a.get(first)).state, "running");
+    assert.equal((await a.get(scheduled.executionId)).startedAt, null);
+    const rejectedStop = await a.cli("command_stop", { executionId: auxId }, 1);
+    assert.equal(rejectedStop.code, "SESSION_COMMAND_NOT_FOUND");
+    const rejectedCancel = await aux.mcp("command_cancel", {
+      executionId: canceled,
+    });
+    assert.equal(rejectedCancel.code, "SESSION_COMMAND_NOT_FOUND");
+    assert.equal(
+      (await a.mcp("command_cancel", { executionId: canceled })).ok,
+      true,
+    );
+    assert.equal(
+      (await aux.cli("command_stop", { executionId: auxId })).ok,
+      true,
+    );
+    await until(
+      async () => (await aux.get(auxNext)).exitCode === 5 || undefined,
+    );
+    assert.equal((await aux.get(auxId)).state, "stopped");
+    assert.equal((await a.get(first)).state, "running");
+    assert.equal((await sibling.get(siblingId)).state, "running");
+    assert.equal((await a.get(canceled)).state, "canceled");
+
+    await writeFile(join(task.directory, "release-a"), "");
+    await waitHeld(a, scheduled.executionId);
+    assert.equal(
+      JSON.parse(await readFile(firstResult.resultPath, "utf8")).state,
+      "completed",
+    );
+    const waiting = await run(a, shellResult(23));
+    const claim = Promise.withResolvers<void>();
+    task.delayClaim(claim.promise);
+    try {
+      const unstarted = await run(b, shellResult(24));
+      await until(
+        async () => (await b.get(unstarted)).state === "running" || undefined,
+      );
+      const close = task.close();
+      claim.resolve();
+      await close;
+      await task.reopen();
+      /** キューを再開する前に、前世代で確定した状態を読む。 */
+      const stored = (owner: SessionTarget, id: string) =>
+        task.store().command.get({ target: owner, turnId: null }, id);
+      assert.equal(
+        (await stored(a.target, scheduled.executionId)).state,
+        "interrupted",
+      );
+      assert.equal(
+        (await stored(sibling.target, siblingId)).state,
+        "interrupted",
+      );
+      assert.equal((await stored(a.target, waiting)).state, "waiting");
+      const released = await stored(b.target, unstarted);
+      assert.equal(released.state, "waiting");
+      assert.equal(released.startedAt, null);
+      assert.equal(await readFile(released.stdoutPath, "utf8"), "");
+      await task.start();
+      await until(
+        async () => (await a.get(waiting)).exitCode === 23 || undefined,
+      );
+      await until(
+        async () => (await b.get(unstarted)).exitCode === 24 || undefined,
+      );
+      assert.equal((await b.get(independent)).exitCode, 7);
+      assert.deepEqual(task.runtimeErrors, []);
+    } finally {
+      claim.resolve();
+    }
   },
 );
 
@@ -1024,6 +1249,67 @@ test(
     }
   },
 );
+
+/** 同じ保存 ID の旧個体は、絞り込み・ページ外の順位や現行個体の取得を変えない。 */
+test("command list rank and eligibility use the saved owner incarnation", async (t) => {
+  const task = await setup(t);
+  const store = task.store().command;
+  /** 実行を始めずに、保存済みの実行元と待機順を組み立てる。 */
+  const accept = (target: SessionTarget, command: string) =>
+    store.accept({
+      target,
+      executionId: randomUUID(),
+      source: null,
+      input: {
+        command,
+        cwd: task.directory,
+        resume: "both",
+        checkInMinutes: 15,
+      },
+      recipient: task.recipient,
+    });
+  const old = await accept(task.auxTarget, "echo old");
+  assert.equal((await store.claim())?.executionId, old.executionId);
+  await store.recordProcessGroup(old.executionId, 12345);
+  await accept(task.auxTarget, "echo old waiting");
+  await store.recover([12345]);
+  assert.equal(
+    (await store.get({ target: task.auxTarget, turnId: null }, old.executionId))
+      .state,
+    "unknown",
+  );
+  assert.equal(await store.claim(), null);
+
+  replaceAuxiliaryIncarnation(task.directory, task.auxTarget.sessionId);
+  const current = {
+    ...task.auxTarget,
+    incarnationId: "2026-11-29T06:00:00.000Z",
+  };
+  const first = await accept(current, "echo current first");
+  for (let i = 0; i < 48; i++) await accept(task.target, "echo unrelated");
+  const last = await accept(current, "echo current last");
+  const { nextOffset } = await store.list();
+  assert.equal(nextOffset, 50);
+  const [onSecondPage] = (await store.list(undefined, "", nextOffset)).items;
+  assert.equal(onSecondPage?.result.executionId, last.executionId);
+  assert.equal(onSecondPage.waitingPosition, 2);
+  assert.deepEqual(
+    (await store.list(current, "LAST")).items.map(
+      ({ result, waitingPosition }) => [result.executionId, waitingPosition],
+    ),
+    [[last.executionId, 2]],
+  );
+  assert.deepEqual(
+    await readHomeCommandRunItem(store, current, last.executionId),
+    onSecondPage,
+  );
+  assert.equal((await store.claim())?.executionId, first.executionId);
+  assert.equal(
+    (await readHomeCommandRunItem(store, current, last.executionId))
+      .waitingPosition,
+    1,
+  );
+});
 
 /** 同じ宛先に届く二種類の通常入力を、再起動後も公開照会で区別する。 */
 test(
@@ -1433,19 +1719,77 @@ test(
   },
 );
 
-/** 未起動の取得応答に保守が重なっても待機順を保ち、通知の受付障害は実行枠に伝播しない。 */
+/** 終了処理を取りやめても、取得済みだったコマンドの完了まで別の実行元を止めない。 */
+test(
+  "resuming during the final launch check lets another owner finish",
+  { timeout: 20000 },
+  async (t) => {
+    const task = await setup(t);
+    const main = await task.begin(task.target);
+    const auxiliary = await task.begin(task.auxTarget);
+    const first = randomUUID();
+    const second = randomUUID();
+    const script = join(task.directory, "hold-until-stopped.cjs");
+    await writeFile(
+      script,
+      'console.log("holding"); setInterval(() => {}, 1000);',
+    );
+    const claim = Promise.withResolvers<void>();
+    const check = task.holdLaunchStep("stopRequested", first);
+    task.delayClaim(claim.promise);
+    try {
+      await task.start();
+      await main.cli("command_run", {
+        requestId: first,
+        command: `${windows ? "" : "exec "}"${process.execPath}" "${script}"`,
+        cwd: task.directory,
+        checkInMinutes: 15,
+      });
+      await until(
+        async () => (await main.get(first)).state === "running" || undefined,
+      );
+      task.pause();
+      claim.resolve();
+      await check.entered;
+      task.resume();
+      check.release();
+      await auxiliary.cli("command_run", {
+        requestId: second,
+        command: shellResult(27),
+        cwd: task.directory,
+        checkInMinutes: 15,
+      });
+      await until(async () => {
+        const firstResult = await main.get(first);
+        return (await readFile(firstResult.stdoutPath, "utf8")).includes(
+          "holding",
+        )
+          ? true
+          : undefined;
+      });
+      await until(
+        async () => (await auxiliary.get(second)).exitCode === 27 || undefined,
+      );
+      assert.equal((await main.get(first)).finishedAt, null);
+    } finally {
+      claim.resolve();
+      check.release();
+    }
+  },
+);
+
+/** 起動前の確認に保守が重なっても待機への戻しを待ち、通常 Turn の通知は実行枠を占有しない。 */
 test(
   "pause retains the unstarted claim and notification recovery does not occupy the command slot",
   { timeout: 30000 },
   async (t) => {
     const task = await setup(t);
     const main = await task.begin(task.target);
-    const auxiliary = await task.begin(task.auxTarget);
-    const claim = Promise.withResolvers<void>();
     const delivery = Promise.withResolvers<void>();
     const first = randomUUID();
     const second = randomUUID();
-    task.delayClaim(claim.promise);
+    const check = task.holdLaunchStep("stopRequested", first);
+    const restore = task.holdLaunchStep("releaseUnstarted", first);
     task.delayDelivery(first, delivery.promise);
     try {
       await task.start();
@@ -1457,20 +1801,25 @@ test(
         cwd: task.directory,
         checkInMinutes: 15,
       });
-      await auxiliary.cli("command_run", {
+      await main.cli("command_run", {
         requestId: second,
         command: `echo executed >> second-count.txt${windows ? "&" : ";"} ${shellResult(27)}`,
         cwd: task.directory,
         checkInMinutes: 15,
       });
-      await until(
-        async () => (await main.get(first)).state === "running" || undefined,
-      );
+      await check.entered;
       task.pause();
-      claim.resolve();
-      await until(
-        async () => (await main.get(first)).state === "waiting" || undefined,
-      );
+      let settled = false;
+      const admissions = task.settleAdmissions().then(() => {
+        settled = true;
+      });
+      check.release();
+      await restore.entered;
+      assert.equal((await main.get(first)).state, "running");
+      assert.equal(settled, false);
+      restore.release();
+      await admissions;
+      assert.equal((await main.get(first)).state, "waiting");
       const pending = await task.store().command.list();
       assert.deepEqual(
         pending.items.map(({ result, waitingPosition }) => [
@@ -1488,7 +1837,7 @@ test(
       );
       task.resume();
       await until(
-        async () => (await auxiliary.get(second)).exitCode === 27 || undefined,
+        async () => (await main.get(second)).exitCode === 27 || undefined,
       );
       assert.equal((await main.get(first)).exitCode, 0);
       assert.equal(
@@ -1502,7 +1851,7 @@ test(
       ]);
       delivery.reject(new Error("Queue unavailable before acceptance"));
       await until(async () => task.notified.length === 1 || undefined);
-      assert.equal(task.notified[0]?.sessionId, task.auxTarget.sessionId);
+      assert.equal(task.notified[0]?.sessionId, task.target.sessionId);
       assert.equal(
         task.notified[0]?.captured.origin?.command?.executionId,
         second,
@@ -1529,7 +1878,8 @@ test(
         );
       }
     } finally {
-      claim.resolve();
+      check.release();
+      restore.release();
       delivery.resolve();
     }
   },
@@ -2511,6 +2861,7 @@ test(
 
     const gate1 = join(task.directory, "gate-1");
     const gate2 = join(task.directory, "gate-2");
+    const gateAux = join(task.directory, "gate-aux");
     const script = join(task.directory, "hold-check-in.cjs");
     await writeFile(
       script,
@@ -2518,8 +2869,10 @@ test(
     );
     const firstId = randomUUID();
     const secondId = randomUUID();
+    const auxId = randomUUID();
     const firstCommand = `${windows ? "" : "exec "}"${process.execPath}" "${script}" "${gate1}" --secret-flag=TOP_SECRET_ARG`;
     const secondCommand = `${windows ? "" : "exec "}"${process.execPath}" "${script}" "${gate2}"`;
+    const auxCommand = `${windows ? "" : "exec "}"${process.execPath}" "${script}" "${gateAux}"`;
 
     sessionCommandSuccessSchemas.command_run.parse(
       await main.mcp("command_run", {
@@ -2540,9 +2893,9 @@ test(
     });
     await until(async () => clock.pendingCount() === 1 || undefined);
 
-    // 2 件目（Auxiliary）は待機中に積む。先頭が 38 分動いている間は確認通知が出ない。
+    // 同一実行元（Main）の 2 件目は待機中に積む。先頭が 38 分動いている間は確認通知が出ない。
     sessionCommandSuccessSchemas.command_run.parse(
-      await aux.cli("command_run", {
+      await main.cli("command_run", {
         requestId: secondId,
         command: secondCommand,
         cwd: task.directory,
@@ -2550,15 +2903,52 @@ test(
         checkInMinutes: 10,
       }),
     );
-    assert.equal((await aux.get(secondId)).state, "waiting");
+    assert.equal((await main.get(secondId)).state, "waiting");
 
-    await clock.advance(14 * 60_000 + 59_000);
+    // 別実行元（Auxiliary）は実行元別 FIFO により並列実行され、独立した定期確認タイマーを持つ。
+    sessionCommandSuccessSchemas.command_run.parse(
+      await aux.cli("command_run", {
+        requestId: auxId,
+        command: auxCommand,
+        cwd: task.directory,
+        resume: "failure",
+        checkInMinutes: 12,
+      }),
+    );
+    await until(async () => {
+      const value = await aux.get(auxId);
+      return (await readFile(value.stdoutPath, "utf8")).includes(
+        "SECRET_STDOUT_TOKEN",
+      )
+        ? value
+        : undefined;
+    });
+    await until(async () => clock.pendingCount() === 2 || undefined);
+
+    await clock.advance(11 * 60_000 + 59_000);
     assert.equal(task.notified.length, 0);
 
-    // +15m: Main に check-in #1 が届く。
+    // +12m: 並列実行中の Auxiliary にだけ check-in #1 が届く。
     await clock.advance(1_000);
     await until(async () => task.notified.length === 1 || undefined);
-    const firstCheckIn = task.notified[0]!;
+    const auxCheckIn = task.notified[0]!;
+    assert.equal(auxCheckIn.sessionId, task.auxTarget.sessionId);
+    assert.equal(auxCheckIn.incarnationId, task.auxTarget.incarnationId);
+    assert.equal(auxCheckIn.captured.origin?.kind, "command-check-in");
+    assert.deepEqual(auxCheckIn.captured.origin?.commandCheckIn, {
+      executionId: auxId,
+      sequence: 1,
+      checkInMinutes: 12,
+      elapsedMinutes: 12,
+      source: { target: task.auxTarget, turnId: aux.turnId },
+    });
+
+    // +14m59s 時点では Main にまだ届かず、+15m で Main に check-in #1 が届く。
+    await clock.advance(2 * 60_000 + 59_000);
+    assert.equal(task.notified.length, 1);
+    await clock.advance(1_000);
+    await until(async () => task.notified.length === 2 || undefined);
+    const firstCheckIn = task.notified[1]!;
     assert.equal(firstCheckIn.sessionId, task.target.sessionId);
     assert.equal(firstCheckIn.incarnationId, task.target.incarnationId);
     assert.equal(firstCheckIn.captured.origin?.kind, "command-check-in");
@@ -2610,7 +3000,7 @@ test(
     );
     assert.equal(mcpStatusJson.includes(task.directory), false);
 
-    const cliStatusEnvelope = await aux.cli("command_get", {
+    const cliStatusEnvelope = await main.cli("command_get", {
       executionId: secondId,
       statusOnly: true,
     });
@@ -2649,7 +3039,7 @@ test(
       projectQueuedTurnContext(firstCheckIn).availability,
       "new-turn-required",
     );
-    assert.deepEqual(notificationFlags[0], {
+    assert.deepEqual(notificationFlags[1], {
       kind: "command-check-in",
       newlyAccepted: false,
     });
@@ -2712,48 +3102,58 @@ test(
     assert.match(promptText, /Sender: WithMate Command/);
     assert.match(promptText, /# Command Check-In Input/);
 
-    // #1 が処理済みになった後、+30m で #2 が届く。
+    // Auxiliary を終了すると resume: "failure" のため完了通知は出ず、未配送の check-in だけが取り消される。
+    await writeFile(gateAux, "");
+    await until(
+      async () => (await aux.get(auxId)).state === "completed" || undefined,
+    );
+    const auxReceiptAfterFinish = await task
+      .store()
+      .queue.getReceiptById(task.auxTarget, auxCheckIn.id);
+    assert.equal(auxReceiptAfterFinish?.state, "canceled");
+
+    // Main #1 が処理済みになった後、+30m で #2 が届く。
     const claimed1 = await task.store().queue.claimNext(task.target);
     assert.equal(claimed1?.id, firstCheckIn.id);
     await task.store().queue.settle(task.target, firstCheckIn.id, "completed");
 
     await clock.advance(15 * 60_000);
-    await until(async () => task.notified.length === 2 || undefined);
+    await until(async () => task.notified.length === 3 || undefined);
     assert.equal(
-      task.notified[1]?.captured.origin?.commandCheckIn?.sequence,
+      task.notified[2]?.captured.origin?.commandCheckIn?.sequence,
       2,
     );
     assert.equal(
-      task.notified[1]?.captured.origin?.commandCheckIn?.elapsedMinutes,
+      task.notified[2]?.captured.origin?.commandCheckIn?.elapsedMinutes,
       30,
     );
     const claimed2 = await task.store().queue.claimNext(task.target);
-    assert.equal(claimed2?.id, task.notified[1]!.id);
+    assert.equal(claimed2?.id, task.notified[2]!.id);
     await task
       .store()
-      .queue.settle(task.target, task.notified[1]!.id, "completed");
+      .queue.settle(task.target, task.notified[2]!.id, "completed");
 
-    // 38 分時点で 1 件目を終了。+45m は出ず、完了通知が届く。
+    // 38 分時点で Main 1 件目を終了。+45m は出ず、完了通知が届く。
     await clock.advance(8 * 60_000);
     await writeFile(gate1, "");
     await until(
       async () => (await main.get(firstId)).state === "completed" || undefined,
     );
-    await until(async () => task.notified.length === 3 || undefined);
-    assert.equal(task.notified[2]?.captured.origin?.kind, "command");
-    assert.deepEqual(notificationFlags[2], {
+    await until(async () => task.notified.length === 4 || undefined);
+    assert.equal(task.notified[3]?.captured.origin?.kind, "command");
+    assert.deepEqual(notificationFlags[3], {
       kind: "command",
       newlyAccepted: true,
     });
     assert.equal(
-      task.notified[2]?.captured.origin?.command?.executionId,
+      task.notified[3]?.captured.origin?.command?.executionId,
       firstId,
     );
-    assert.equal(task.notified[2]?.captured.origin?.command?.exitCode, 0);
+    assert.equal(task.notified[3]?.captured.origin?.command?.exitCode, 0);
 
-    // 2 件目（Auxiliary, 10 分間隔）は待機した 38 分を含めず、実開始から +10m で初めて届く。
+    // 同一実行元の 2 件目（Main, 10 分間隔）は待機した 38 分を含めず、実開始から +10m で初めて届く。
     await until(async () => {
-      const value = await aux.get(secondId);
+      const value = await main.get(secondId);
       return (await readFile(value.stdoutPath, "utf8")).includes(
         "SECRET_STDOUT_TOKEN",
       )
@@ -2762,30 +3162,30 @@ test(
     });
     await until(async () => clock.pendingCount() === 1 || undefined);
     await clock.advance(9 * 60_000 + 59_000);
-    assert.equal(task.notified.length, 3);
+    assert.equal(task.notified.length, 4);
     await clock.advance(1_000);
-    await until(async () => task.notified.length === 4 || undefined);
-    const auxCheckIn = task.notified[3]!;
-    assert.equal(auxCheckIn.sessionId, task.auxTarget.sessionId);
-    assert.equal(auxCheckIn.incarnationId, task.auxTarget.incarnationId);
-    assert.equal(auxCheckIn.captured.origin?.kind, "command-check-in");
-    assert.deepEqual(auxCheckIn.captured.origin?.commandCheckIn, {
+    await until(async () => task.notified.length === 5 || undefined);
+    const secondMainCheckIn = task.notified[4]!;
+    assert.equal(secondMainCheckIn.sessionId, task.target.sessionId);
+    assert.equal(secondMainCheckIn.incarnationId, task.target.incarnationId);
+    assert.equal(secondMainCheckIn.captured.origin?.kind, "command-check-in");
+    assert.deepEqual(secondMainCheckIn.captured.origin?.commandCheckIn, {
       executionId: secondId,
       sequence: 1,
       checkInMinutes: 10,
       elapsedMinutes: 10,
-      source: { target: task.auxTarget, turnId: aux.turnId },
+      source: { target: task.target, turnId: main.turnId },
     });
     // 2 件目は resume: "failure" かつ exit 0 なので、完了通知は出ず未配送の check-in も取り消される。
     await writeFile(gate2, "");
     await until(
-      async () => (await aux.get(secondId)).state === "completed" || undefined,
+      async () => (await main.get(secondId)).state === "completed" || undefined,
     );
-    const auxReceiptAfterFinish = await task
+    const secondReceiptAfterFinish = await task
       .store()
-      .queue.getReceiptById(task.auxTarget, auxCheckIn.id);
-    assert.equal(auxReceiptAfterFinish?.state, "canceled");
-    assert.equal(task.notified.length, 4);
+      .queue.getReceiptById(task.target, secondMainCheckIn.id);
+    assert.equal(secondReceiptAfterFinish?.state, "canceled");
+    assert.equal(task.notified.length, 5);
     assert.deepEqual(task.runtimeErrors, []);
   },
 );

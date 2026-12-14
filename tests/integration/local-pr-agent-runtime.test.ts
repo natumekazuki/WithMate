@@ -966,6 +966,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.equal(await gitA("show", "HEAD:example.txt"), "after");
 
     if (providerId === "codex") {
+      await gitA("branch", "release");
+      const releaseHead = await gitA("rev-parse", "refs/heads/release");
       await gitA("switch", "-qc", "stack-parent");
       await gitA("commit", "--allow-empty", "-qm", "Stack parent");
       const stackHead = await gitA("rev-parse", "HEAD");
@@ -1003,18 +1005,97 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         });
       }
       const [cliChild, mcpChild] = children;
+
+      // 親マージ前でも任意の実在ローカルブランチへ CLI / MCP 両入口から retarget でき、拒否条件も一致する。
       assert.equal(
-        (await cli("pr-submit", cliChild)).value.code,
-        "STACK_TARGET_REQUIRED",
+        (
+          await cli("pr-submit", {
+            ...cliChild,
+            targetBranch: "refs/heads/missing-target",
+          })
+        ).value.code,
+        "BRANCH_NOT_FOUND",
       );
-      const blocked = await client.callTool({
+      const mcpMissing = await client.callTool({
         name: `${toolPrefix}pr_submit`,
-        arguments: mcpChild,
+        arguments: {
+          ...mcpChild,
+          targetBranch: "refs/heads/missing-target",
+        },
       });
       assert.equal(
-        (blocked.structuredContent as { code?: string } | undefined)?.code,
-        "STACK_TARGET_REQUIRED",
+        (mcpMissing.structuredContent as { code?: string } | undefined)?.code,
+        "BRANCH_NOT_FOUND",
       );
+      assert.equal(
+        (
+          await cli("pr-submit", {
+            ...cliChild,
+            targetBranch: "refs/heads/release",
+            expectedTargetCommit: "0".repeat(40),
+          })
+        ).value.code,
+        "TARGET_CHANGED",
+      );
+      const cliEarlyRetarget = await cli("pr-submit", {
+        ...cliChild,
+        targetBranch: "refs/heads/release",
+        expectedTargetCommit: releaseHead,
+      });
+      assert.equal(
+        cliEarlyRetarget.exit,
+        0,
+        JSON.stringify(cliEarlyRetarget.value),
+      );
+      assert.equal(
+        cliEarlyRetarget.value.data.targetBranch,
+        "refs/heads/release",
+      );
+      assert.equal(cliEarlyRetarget.value.data.latestVersion, 2);
+      assert.equal(cliEarlyRetarget.value.data.review.state, "reviewable");
+      assert.equal(cliEarlyRetarget.value.data.review.parent, undefined);
+      assert.equal(
+        cliEarlyRetarget.value.data.versions[1].headCommit,
+        childHead,
+      );
+      const mcpEarlyRetarget = await client.callTool({
+        name: `${toolPrefix}pr_submit`,
+        arguments: {
+          ...mcpChild,
+          targetBranch: "refs/heads/release",
+          expectedTargetCommit: releaseHead,
+        },
+      });
+      assert.equal(
+        (mcpEarlyRetarget.structuredContent as { ok?: boolean } | undefined)
+          ?.ok,
+        true,
+        JSON.stringify(mcpEarlyRetarget.structuredContent),
+      );
+
+      // 親マージ後の従来経路（parent-merged 状態）も CLI / MCP 両入口で retarget できることを確認する。
+      const mergedChildren = [];
+      for (const title of [
+        "Parent-merged child via CLI",
+        "Parent-merged child via MCP",
+      ]) {
+        const created = await cli("pr-create", {
+          repositoryPath: repoA,
+          title,
+          description: "Keep evidence",
+          sourceBranch: "refs/heads/stack-child",
+          targetBranch: "refs/heads/stack-parent",
+          headCommit: childHead,
+        });
+        assert.equal(created.exit, 0, JSON.stringify(created.value));
+        assert.equal(created.value.data.review.state, "parent-pending");
+        mergedChildren.push({
+          prId: created.value.data.id,
+          expectedVersion: 1,
+          headCommit: childHead,
+          targetBranch: "refs/heads/main",
+        });
+      }
       assert.ok(
         (
           await globalApp.execute(
@@ -1032,18 +1113,24 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         version: 1,
       });
       assert.equal(stackMerge.exit, 0, JSON.stringify(stackMerge.value));
-      const cliRetarget = await cli("pr-submit", cliChild);
+      for (const target of mergedChildren) {
+        const before = (await cli("pr-get", { prId: target.prId })).value.data;
+        assert.equal(before.review.state, "parent-merged");
+        assert.equal(before.review.parent.targetBranch, "refs/heads/main");
+      }
+      const [cliMergedChild, mcpMergedChild] = mergedChildren;
+      const cliRetarget = await cli("pr-submit", cliMergedChild);
       assert.equal(cliRetarget.exit, 0, JSON.stringify(cliRetarget.value));
       const mcpRetarget = await client.callTool({
         name: `${toolPrefix}pr_submit`,
-        arguments: mcpChild,
+        arguments: mcpMergedChild,
       });
       assert.equal(
         (mcpRetarget.structuredContent as { ok?: boolean } | undefined)?.ok,
         true,
         JSON.stringify(mcpRetarget.structuredContent),
       );
-      for (const target of children) {
+      for (const target of mergedChildren) {
         const retargeted = (await cli("pr-get", { prId: target.prId })).value
           .data;
         assert.equal(retargeted.id, target.prId);
@@ -1056,6 +1143,41 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         assert.equal(retargeted.description, "Keep evidence");
         assert.equal(retargeted.review.approved, false);
       }
+      // 親マージ前に release へ付け替えた PR も、GUI 承認後に新宛先 release へ統合できることを確認する。
+      assert.equal(
+        (await cli("pr-merge", { prId: cliChild.prId, version: 2 })).value.code,
+        "APPROVAL_REQUIRED",
+      );
+      assert.ok(
+        (
+          await globalApp.execute(
+            null,
+            { kind: "user" },
+            "gui",
+            "approve",
+            cliEarlyRetarget.value.data.review.approvalTarget,
+            () => {},
+          )
+        ).ok,
+      );
+      const mergedToRelease = await cli("pr-merge", {
+        prId: cliChild.prId,
+        version: 2,
+        expectedTargetCommit: releaseHead,
+      });
+      assert.equal(
+        mergedToRelease.exit,
+        0,
+        JSON.stringify(mergedToRelease.value),
+      );
+      assert.equal(
+        await gitA("rev-parse", "refs/heads/release"),
+        mergedToRelease.value.data.mergedCommit,
+      );
+      assert.equal(
+        await gitA("show", "refs/heads/release:stack.txt"),
+        "Stacked change",
+      );
     }
 
     /** HTTP MCP は共有クライアント経由で同じ隔離ストアだけを操作する。 */

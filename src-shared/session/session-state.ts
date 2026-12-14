@@ -411,7 +411,9 @@ function normalizeChangedFile(value: unknown): ChangedFile | null {
 }
 
 /** 種別がある操作だけを復元する。有限の終了コードや本文を持つエラーなど、妥当な補足情報だけを残す。 */
-function normalizeMessageOperation(value: unknown): MessageOperation | null {
+export function normalizeMessageOperation(
+  value: unknown,
+): MessageOperation | null {
   if (!value || typeof value !== "object") {
     return null;
   }
