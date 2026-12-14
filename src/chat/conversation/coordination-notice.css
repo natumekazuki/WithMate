@@ -37,6 +37,25 @@
 .local-pr-chat-link[data-action="merged"] > svg {
   color: var(--teal);
 }
+.command-chat-notice {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding-block: 4px;
+  font-size: 0.82rem;
+  color: var(--ink);
+}
+.command-chat-notice > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+.command-chat-notice[data-tone="danger"] > svg {
+  color: var(--danger, #fca5a5);
+}
+.command-chat-notice[data-tone="success"] > svg {
+  color: var(--teal);
+}
 .issued-coordination-tail {
   margin-block: 10px;
   margin-inline-start: 64px;

@@ -29,7 +29,7 @@ type CommandServiceDeps = {
   /** 確定済みの通常 Turn 受付を Main の配送処理へ通知する。 */
   notify(receipt: SessionTurnQueueReceipt): void;
   /** 保存状態が変わったことを一覧の購読へ伝える。 */
-  changed?(): void;
+  changed?(target: SessionTarget): void;
   /** 実行枠を安全に進められない場合などをアプリログに残す。 */
   report(error: unknown): void;
 };
@@ -187,24 +187,24 @@ export class SessionCommandService {
         operation === "command_cancel" ? "cancel" : "stop",
       );
       if (result.state === "stopping") this.applyStop(executionId);
-      this.deps.changed?.();
+      this.deps.changed?.(actor.target);
       return result;
     } catch (error) {
-      if (
-        operation === "command_stop" &&
-        error instanceof StorageWorkerUnknownOutcomeError
-      ) {
-        // 確定済みの停止は起点 Turn の失効に依存しない。再認可ではなく実行 ID の保存状態を照合する。
-        try {
-          if (
-            await runWithoutRuntimeTurnAdmission(() =>
-              this.deps.store.stopRequested(executionId),
+      if (error instanceof StorageWorkerUnknownOutcomeError) {
+        if (operation === "command_stop") {
+          // 確定済みの停止は起点 Turn の失効に依存しない。再認可ではなく実行 ID の保存状態を照合する。
+          try {
+            if (
+              await runWithoutRuntimeTurnAdmission(() =>
+                this.deps.store.stopRequested(executionId),
+              )
             )
-          )
-            this.applyStop(executionId);
-        } catch {
-          /* 元の結果不明を返す。 */
+              this.applyStop(executionId);
+          } catch {
+            /* 元の結果不明を返す。 */
+          }
         }
+        this.deps.changed?.(actor.target);
       }
       throw error;
     }
@@ -226,7 +226,7 @@ export class SessionCommandService {
       return await work;
     } finally {
       this.pending.delete(work);
-      this.deps.changed?.();
+      this.deps.changed?.(target);
       this.wake();
     }
   }
@@ -270,10 +270,10 @@ export class SessionCommandService {
           this.paused
         ) {
           await this.deps.store.releaseUnstarted(command.executionId);
-          this.deps.changed?.();
+          this.deps.changed?.(command.target);
           continue;
         }
-        this.deps.changed?.();
+        this.deps.changed?.(command.target);
         outcome = await runSessionCommand(
           command,
           controller.signal,
@@ -291,7 +291,7 @@ export class SessionCommandService {
         if (!(error instanceof StorageWorkerUnknownOutcomeError)) throw error;
         return finish();
       });
-      this.deps.changed?.();
+      this.deps.changed?.(command.target);
       this.wakeNotifications();
       if (outcome.state === "unknown")
         throw new Error(

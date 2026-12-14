@@ -21,6 +21,7 @@ import { createCoordinationApi } from "./coordination-api.js";
 import { createSessionExecutionApi } from "./session-execution-api.js";
 import { createSessionScheduleApi } from "./session-schedule-api.js";
 import { createLocalPrChatApi } from "./local-pr-chat-api.js";
+import { createSessionCommandChatApi } from "./session-command-chat-api.js";
 
 /** 機能ごとの IPC 窓口を合成し、renderer のエラー転送も登録する。Electron 固有の File 判定は別で接続する。 */
 export function createWithMateWindowApi(
@@ -46,5 +47,6 @@ export function createWithMateWindowApi(
     ...createSessionExecutionApi(ipcRenderer),
     ...createSessionScheduleApi(ipcRenderer, platform),
     ...createLocalPrChatApi(ipcRenderer),
+    ...createSessionCommandChatApi(ipcRenderer),
   };
 }

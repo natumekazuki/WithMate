@@ -96,6 +96,8 @@ import {
 import { useIssuedCoordinations } from "./use-issued-coordinations.js";
 import { LocalPrChatNotice } from "./local-pr-chat-notice.js";
 import { useLocalPrChatLinks } from "./use-local-pr-chat-links.js";
+import { SessionCommandChatNotice } from "./session-command-chat-notice.js";
+import { useSessionCommandChat } from "./use-session-command-chat.js";
 import { ErrorDetailsButton } from "../../ui/error-details.js";
 import type { SessionTurnQueueActionKind } from "./use-session-turn-queue.js";
 import { PendingRunIndicator } from "../runtime/pending-run-indicator.js";
@@ -817,6 +819,13 @@ export function SessionMessageColumn({
     suppliedSavedReplySourceIndexes ??
       suppliedMessages.map((message) => message.historyIndex),
     sentTurnId,
+    artifactDetailsEnabled,
+  );
+  const commands = useSessionCommandChat(
+    inputReadContext?.target,
+    suppliedSavedReplySourceIndexes ??
+      suppliedMessages.map((message) => message.historyIndex),
+    [...(suppliedResponseExecutionTurnIds ?? []), liveWithMateTurnId],
     artifactDetailsEnabled,
   );
   const issuedWithoutReceipt = issued.items.filter(
@@ -2563,6 +2572,38 @@ export function SessionMessageColumn({
         ownerSessionId={inputReadContext.ownerSessionId}
       />
     ) : null;
+  const commandRows = new Map<number, typeof commands.executions>();
+  const commandTail: typeof commands.executions = [];
+  for (const execution of commands.executions) {
+    const { turnId, assistantMessageSeq, userMessageSeq } = execution;
+    const index = [
+      assistantMessageSeq === null
+        ? undefined
+        : outgoingSavedRows.get(assistantMessageSeq),
+      outgoingResponseRows.get(turnId),
+      userMessageSeq === null
+        ? undefined
+        : outgoingSavedRows.get(userMessageSeq),
+    ].find(
+      (row) =>
+        row !== undefined &&
+        !isSentOnly(
+          savedReplySourceIndexes?.[row] ?? messages[row].historyIndex,
+        ),
+    );
+    if (index !== undefined) {
+      const row = commandRows.get(index);
+      if (row) row.push(execution);
+      else commandRows.set(index, [execution]);
+    } else if (turnId === liveWithMateTurnId) commandTail.push(execution);
+  }
+  /** 同じ実行はライブ中も保存後も実行 ID で識別する。 */
+  const renderCommand = (execution: (typeof commands.executions)[number]) => (
+    <SessionCommandChatNotice
+      key={execution.executionId}
+      execution={execution}
+    />
+  );
   /** 送信カードを応答内の記録済み位置へ割り当て、位置未確定または本文より先なら末尾に添える。 */
   const renderInlineSent = (items: typeof liveSent, text: string) =>
     !inputReadContext
@@ -2718,6 +2759,8 @@ export function SessionMessageColumn({
     submissionError ||
     renderQueueTail ||
     liveSent.length ||
+    commandTail.length ||
+    commands.failed ||
     sentDeliveries.error,
   );
 
@@ -3446,6 +3489,11 @@ export function SessionMessageColumn({
                                       .get(absoluteIndex)
                                       ?.map(renderLocalPr)
                                   : null}
+                                {shouldRenderFullMessage
+                                  ? commandRows
+                                      .get(absoluteIndex)
+                                      ?.map(renderCommand)
+                                  : null}
                                 <TurnInputStatus message={message} />
                                 {isSessionOrigin && read.readError ? (
                                   <p
@@ -3845,6 +3893,23 @@ export function SessionMessageColumn({
             {localPrTail.length ? (
               <div className="issued-coordination-tail">
                 {localPrTail.map(renderLocalPr)}
+              </div>
+            ) : null}
+            {commandTail.length ? (
+              <div className="issued-coordination-tail">
+                {commandTail.map(renderCommand)}
+              </div>
+            ) : null}
+            {commands.failed ? (
+              <div className="coordination-notice">
+                <span role="alert">Command Runs Unavailable</span>
+                <button
+                  type="button"
+                  className="related-session-route"
+                  onClick={commands.retry}
+                >
+                  Retry
+                </button>
               </div>
             ) : null}
             {localPr.error ? (

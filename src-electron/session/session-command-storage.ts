@@ -18,6 +18,10 @@ import {
   type SessionCommandResult,
   type SessionCommandSource,
 } from "../../src-shared/session/session-command.js";
+import type {
+  SessionCommandChatExecution,
+  SessionCommandChatRead,
+} from "../../src-shared/session/session-command-chat.js";
 import {
   sessionTargetMainId,
   type SessionTarget,
@@ -222,6 +226,54 @@ export class SessionCommandStorage {
     if (actor.turnId === null) this.assertTarget(actor.target);
     else this.assertActor(actor);
     return this.ownResult(actor.target, executionId);
+  }
+
+  /** 実行行が保存された予約だけを含め、起点を持たない GUI 実行は Turn に結び付けない。 */
+  readChatExecutions({
+    target,
+    messageSeqs,
+    turnIds,
+  }: SessionCommandChatRead): SessionCommandChatExecution[] {
+    if (!messageSeqs.length && !turnIds.length) return [];
+    const auxiliary = target.kind === "auxiliary";
+    return this.db
+      .prepare(
+        `
+        WITH visible_turn_ids AS (SELECT value FROM json_each(?)),
+             visible_message_seqs AS (SELECT value FROM json_each(?))
+        SELECT c.execution_id AS executionId, c.state,
+          json_extract(c.result_json, '$.exitCode') AS exitCode,
+          CAST(t.id AS TEXT) AS turnId,
+          t.user_message_seq AS userMessageSeq, t.assistant_message_seq AS assistantMessageSeq
+        FROM session_commands c
+        JOIN sessions_v6 m ON m.id = c.main_id
+        JOIN session_turns_v6 t ON t.id = json_extract(c.result_json, '$.source.turnId')
+        ${auxiliary ? "JOIN auxiliary_sessions a ON a.id = t.auxiliary_session_id AND a.parent_session_id = m.id" : ""}
+        WHERE c.main_id = ? AND m.incarnation_id = ?
+          AND json_extract(c.result_json, '$.source.target.kind') = ?
+          AND json_extract(c.result_json, '$.source.target.sessionId') = ${auxiliary ? "a.id" : "m.id"}
+          AND json_extract(c.result_json, '$.source.target.incarnationId') = ${auxiliary ? "a.created_at" : "m.incarnation_id"}
+          AND ${
+            auxiliary
+              ? `a.id = ? AND a.created_at = ?
+            AND json_extract(c.result_json, '$.source.target.mainSessionId') = m.id
+            AND json_extract(c.result_json, '$.source.target.mainIncarnationId') = m.incarnation_id`
+              : "t.session_id = m.id"
+          }
+          AND (CAST(t.id AS TEXT) IN visible_turn_ids
+            OR t.user_message_seq IN visible_message_seqs
+            OR t.assistant_message_seq IN visible_message_seqs)
+        ORDER BY c.position
+      `,
+      )
+      .all(
+        JSON.stringify(turnIds),
+        JSON.stringify(messageSeqs),
+        sessionTargetMainId(target),
+        auxiliary ? target.mainIncarnationId : target.incarnationId,
+        target.kind,
+        ...(auxiliary ? [target.sessionId, target.incarnationId] : []),
+      ) as SessionCommandChatExecution[];
   }
 
   /** 信頼された Home が、現行の個体と全体 FIFO の位置付きで実行履歴を参照する。 */

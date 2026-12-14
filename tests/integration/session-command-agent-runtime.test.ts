@@ -315,7 +315,10 @@ async function setup(t: TestContext) {
     app,
   ));
   /** 実在する WithMate Turn に紐づく認証を作り、MCP と CLI をそれぞれ呼べるようにする。 */
-  const begin = async (owner: SessionTarget) => {
+  const begin = async (
+    owner: SessionTarget,
+    messageSeqs?: { userMessageSeq: number; assistantMessageSeq: number },
+  ) => {
     const row = await bundle.stores.turn.createSessionTurn({
       sessionId: owner.sessionId,
       createdAt: new Date().toISOString(),
@@ -326,6 +329,7 @@ async function setup(t: TestContext) {
       approvalMode: main.approvalMode,
       threadId: "",
       errorMessage: "",
+      ...messageSeqs,
     });
     const turnId = String(row.id);
     const bound = await bind(owner, turnId);
@@ -441,6 +445,121 @@ async function setup(t: TestContext) {
     },
   };
 }
+
+/** 完了通知がない実行も、同じ会話のライブ・履歴の両方から読める。 */
+test("command chat projects the exact loaded Turn across queue changes and reopen", async (t) => {
+  const task = await setup(t);
+  const main = await task.begin(task.target, {
+    userMessageSeq: 10,
+    assistantMessageSeq: 11,
+  });
+  const auxiliary = await task.begin(task.auxTarget, {
+    userMessageSeq: 10,
+    assistantMessageSeq: 11,
+  });
+  const claim = Promise.withResolvers<void>();
+  task.delayClaim(claim.promise);
+  await task.start();
+  /** 発言の保存位置が未確定でも、実行中の Turn ID で読める。 */
+  const live = () =>
+    task.store().command.readChatExecutions({
+      target: task.target,
+      messageSeqs: [],
+      turnIds: [main.turnId],
+    });
+  /** 再読込時は、実行中の情報なしで保存済みの表示範囲を読む。 */
+  const history = (target: SessionTarget, messageSeqs: number[] = [11]) =>
+    task
+      .store()
+      .command.readChatExecutions({ target, messageSeqs, turnIds: [] });
+  const input = {
+    command: shellResult(17),
+    cwd: task.directory,
+    resume: "success",
+  } as const;
+  const first = randomUUID();
+  const canceled = randomUUID();
+  const aux = randomUUID();
+  await task.store().command.accept({
+    executionId: randomUUID(),
+    target: task.target,
+    source: null,
+    input,
+    recipient: task.recipient,
+  });
+  // GUI 受付は同じ実行キューに載るが、起点を推定して表示しない。
+  try {
+    for (const requestId of [first, canceled])
+      sessionCommandSuccessSchemas.command_run.parse(
+        await main.mcp("command_run", { requestId, ...input }),
+      );
+    sessionCommandSuccessSchemas.command_run.parse(
+      await main.cli("command_run", { requestId: first, ...input }),
+    );
+    sessionCommandSuccessSchemas.command_run.parse(
+      await auxiliary.cli("command_run", { requestId: aux, ...input }),
+    );
+    assert.deepEqual(
+      (await live()).map(({ executionId, state }) => [executionId, state]),
+      [
+        [first, "waiting"],
+        [canceled, "waiting"],
+      ],
+    );
+    sessionCommandSuccessSchemas.command_cancel.parse(
+      await main.mcp("command_cancel", { executionId: canceled }),
+    );
+    assert.equal((await live())[1]?.state, "canceled");
+  } finally {
+    claim.resolve();
+  }
+  await until(
+    async () =>
+      (await history(task.auxTarget))[0]?.state === "completed" || undefined,
+  );
+  await task.reopen();
+  assert.deepEqual(await history(task.target, [10]), [
+    {
+      executionId: first,
+      state: "completed",
+      exitCode: 17,
+      turnId: main.turnId,
+      userMessageSeq: 10,
+      assistantMessageSeq: 11,
+    },
+    {
+      executionId: canceled,
+      state: "canceled",
+      exitCode: null,
+      turnId: main.turnId,
+      userMessageSeq: 10,
+      assistantMessageSeq: 11,
+    },
+  ]);
+  assert.deepEqual(
+    (await history(task.auxTarget)).map(({ executionId }) => executionId),
+    [aux],
+  );
+  assert.deepEqual(await history(task.target, [9, 12]), []);
+  assert.deepEqual(
+    await history({ ...task.target, incarnationId: "replaced-main" }),
+    [],
+  );
+  assert.deepEqual(
+    await history({ ...task.auxTarget, mainIncarnationId: "replaced-parent" }),
+    [],
+  );
+  replaceAuxiliaryIncarnation(task.directory, task.auxTarget.sessionId);
+  assert.deepEqual(await history(task.auxTarget), []);
+  assert.deepEqual(
+    await history({
+      ...task.auxTarget,
+      incarnationId: "2026-11-29T06:00:00.000Z",
+    }),
+    [],
+  );
+  assert.deepEqual(task.notified, []);
+});
 
 /** 両公開入口・実シェル・通常ターンの永続受付を通し、条件と冪等性を検証する。 */
 test(
@@ -1598,6 +1717,14 @@ test(
       target: task.target,
       turnId: first.turnId,
     });
+    /** 後の Turn から予約を操作しても、元の実行表示の起点は移動しない。 */
+    const firstTurnChat = () =>
+      task.store().command.readChatExecutions({
+        target: task.target,
+        messageSeqs: [],
+        turnIds: [first.turnId],
+      });
+    assert.deepEqual(await firstTurnChat(), []);
     task.turns.end(first.turn);
     const later = await task.begin(task.target);
     const timing = sessionScheduleAgentSuccessSchemas.schedule_update.parse(
@@ -1619,6 +1746,13 @@ test(
     assert.notEqual(run.executionId, scheduleId);
     assert.deepEqual(run.commandResult?.source, created.commandSource);
     assert.equal(run.receiptId, null);
+    assert.deepEqual(
+      (await firstTurnChat()).map(({ executionId, turnId }) => [
+        executionId,
+        turnId,
+      ]),
+      [[run.executionId, first.turnId]],
+    );
     await task.evalSchedules("2030-01-01T00:02:00Z", true);
     await task.evalSchedules("2030-01-01T00:03:00Z");
     assert.deepEqual(
@@ -1662,6 +1796,10 @@ test(
     );
     assert.equal((await listRuns())[0]?.retryAt, null);
     assert.equal(task.notified.length, 0);
+    assert.deepEqual(
+      (await firstTurnChat()).map(({ executionId }) => executionId),
+      [id],
+    );
 
     const invalid = await later.mcp("schedule_create", {
       id: randomUUID(),

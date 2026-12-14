@@ -373,6 +373,10 @@ import { LocalPrOverviewService } from "./local-pr/local-pr-overview-service.js"
 import type { HomeLocalPrChange } from "../src-shared/local-pr/local-pr-overview.js";
 import { SESSION_LOCAL_PR_CHANGED } from "../src-shared/local-pr/local-pr-chat.js";
 import { registerSessionLocalPrHandlers } from "./ipc/session-local-pr.js";
+import {
+  notifySessionCommandChatChanged,
+  registerSessionCommandChatHandlers,
+} from "./ipc/session-command-chat.js";
 import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
 import {
   registerHomeLocalPrHandlers,
@@ -2992,6 +2996,24 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   return store.readLocalPrChatLinks(request);
                 },
                 (target) => localPrWindowService.openFromApp(target),
+              );
+              registerSessionCommandChatHandlers(
+                ipc,
+                deps.sessionQuery,
+                async (request) => {
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "Session command chat",
+                  );
+                  const store = owner.storageWorker?.stores.command;
+                  if (!store)
+                    throw new Error("Session commands are unavailable.");
+                  const executions = await store.readChatExecutions(request);
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Session command chat",
+                  );
+                  return executions;
+                },
               );
               registerSessionRoleHandlers(ipc, {
                 /** Role 操作の IPC 送信元を Electron Window に対応付ける。 */
@@ -8021,9 +8043,13 @@ function requireSessionCommandService(): SessionCommandService {
         requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
       },
       /** 保存された変化を通知するだけで、Home や Session Window を開いたり選択を動かしたりしない。 */
-      changed: () => {
-        if (mainStoreContext.activePersistentStoreOwner === owner)
-          notifyHomeSchedulesChanged(requireAuxWindowService().getHomeWindow());
+      changed: (target) => {
+        if (mainStoreContext.activePersistentStoreOwner !== owner) return;
+        notifyHomeSchedulesChanged(requireAuxWindowService().getHomeWindow());
+        notifySessionCommandChatChanged(
+          requireSessionWindowBridge().getWindow(sessionTargetMainId(target)),
+          target.sessionId,
+        );
       },
       /** 実行不能や状態不明をアプリログに残す。コマンド本文・出力はログへ転記しない。 */
       report: () =>
