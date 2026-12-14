@@ -34,6 +34,7 @@ export const sessionScheduleWindowCommandSchema = z.discriminatedUnion(
     z.strictObject({ operation: z.literal("cancel"), ...commandControl }),
     z.strictObject({ operation: z.literal("stop"), ...commandControl }),
     z.strictObject({ operation: z.literal("reveal"), ...commandControl }),
+    z.strictObject({ operation: z.literal("get"), ...commandControl }),
     z.strictObject({
       operation: z.literal("list"),
       target: sessionTargetSchema.optional(),
@@ -108,12 +109,11 @@ export const sessionScheduleWindowExecuteSchema = z
   })
   .strict();
 
-/** Home の Schedules タブを開く要求。Session からは正確な対象個体を渡す。 */
-export const openHomeSchedulesRequestSchema = z
-  .object({
-    target: sessionTargetSchema.optional(),
-  })
-  .strict();
+/** 実行結果へ直接移動する場合は、実行 ID と所有する Session 個体を両方指定する。 */
+export const openHomeSchedulesRequestSchema = z.union([
+  z.strictObject({ target: sessionTargetSchema.optional() }),
+  z.strictObject(commandControl),
+]);
 
 /** 予約の実行履歴から、対応する Session の会話・Turn を開く要求。 */
 export const openScheduleRunConversationRequestSchema = z

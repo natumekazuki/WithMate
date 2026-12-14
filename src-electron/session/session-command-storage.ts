@@ -38,6 +38,10 @@ import { readActiveSessionCommands } from "./session-command-schema.js";
 import { SessionTurnQueueStorageV6 } from "./session-turn-queue-storage-v6.js";
 import { skipOverlappedCommandOccurrences } from "./session-schedule-schema-v9.js";
 import type { SessionCommandWindowPage } from "../../src-shared/session/session-schedule-window-contract.js";
+import type {
+  CommandAcceptanceAnchor,
+  CommandAcceptanceRead,
+} from "../../src-shared/session/session-command-chat.js";
 
 /** Agent は現行 Turn を照合し、Home は認可済み IPC が選んだ個体だけを渡す。 */
 export type SessionCommandActor =
@@ -80,6 +84,21 @@ type CommandRow = {
   resume_pending: number;
   publish_pending: number;
 };
+
+/** 引数・ディレクトリ名は投影せず、展開が必要でない先頭の名前だけを扱う。 */
+function commandAcceptanceLabel(command: string): string | null {
+  const trimmed = command.trim();
+  const first =
+    /^(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"'&|;()<>]+))(?=$|[\s&|;()<>])/u.exec(
+      trimmed,
+    );
+  if (!first) return null;
+  const token = first[1] ?? first[2] ?? first[3];
+  if (/[%$!`^=]/u.test(token)) return null;
+  const name = win32.basename(token);
+  if (!/^[a-z0-9_][a-z0-9_.-]{0,47}$/iu.test(name)) return null;
+  return first[0].length === trimmed.length ? name : `${name} …`;
+}
 
 /** cmd.exe は UNC を作業場所にできず、別の場所へフォールバックするため受け付けない。 */
 export function assertSessionCommandCwd(cwd: string): void {
@@ -222,6 +241,68 @@ export class SessionCommandStorage {
     if (actor.turnId === null) this.assertTarget(actor.target);
     else this.assertActor(actor);
     return this.ownResult(actor.target, executionId);
+  }
+
+  /** 各起点で最初の受付だけを読み、チャットには本文でなく省略表示を返す。 */
+  readAcceptanceAnchors({
+    target,
+    messageSeqs,
+    liveTurnId,
+  }: CommandAcceptanceRead): CommandAcceptanceAnchor[] {
+    if (!messageSeqs.length && !liveTurnId) return [];
+    const auxiliary = target.kind === "auxiliary";
+    const anchors = this.db
+      .prepare(
+        `
+        WITH visible_seqs AS (SELECT value FROM json_each($messageSeqs))
+        SELECT CAST(t.id AS TEXT) AS turnId,
+          t.user_message_seq AS userMessageSeq, t.assistant_message_seq AS assistantMessageSeq,
+          json_extract(first.result_json, '$.command') AS command
+        FROM session_turns_v6 t
+        ${
+          auxiliary
+            ? `JOIN auxiliary_sessions a ON a.id = t.auxiliary_session_id
+               JOIN sessions_v6 m ON m.id = a.parent_session_id`
+            : "JOIN sessions_v6 m ON m.id = t.session_id"
+        }
+        JOIN session_commands first ON first.position = (
+            SELECT c.position FROM session_commands c
+            WHERE c.main_id = m.id
+              AND json_extract(c.result_json, '$.source.turnId') = CAST(t.id AS TEXT)
+              AND json_extract(c.result_json, '$.source.target.kind') = $kind
+              AND json_extract(c.result_json, '$.source.target.sessionId') = $sessionId
+              AND json_extract(c.result_json, '$.source.target.incarnationId') = $incarnationId
+              ${
+                auxiliary
+                  ? `AND json_extract(c.result_json, '$.source.target.mainSessionId') = $mainId
+                     AND json_extract(c.result_json, '$.source.target.mainIncarnationId') = $mainIncarnationId`
+                  : ""
+              }
+            ORDER BY c.position LIMIT 1
+        )
+        WHERE m.id = $mainId AND m.incarnation_id = $mainIncarnationId
+          ${auxiliary ? "AND a.id = $sessionId AND a.created_at = $incarnationId" : ""}
+          AND (t.id = $liveTurnId OR t.user_message_seq IN visible_seqs
+            OR t.assistant_message_seq IN visible_seqs)
+        `,
+      )
+      .all({
+        messageSeqs: JSON.stringify(messageSeqs),
+        liveTurnId: liveTurnId ?? null,
+        mainId: sessionTargetMainId(target),
+        mainIncarnationId: auxiliary
+          ? target.mainIncarnationId
+          : target.incarnationId,
+        kind: target.kind,
+        sessionId: target.sessionId,
+        incarnationId: target.incarnationId,
+      }) as (Omit<CommandAcceptanceAnchor, "commandLabel"> & {
+      command: string;
+    })[];
+    return anchors.map(({ command, ...anchor }) => ({
+      ...anchor,
+      commandLabel: commandAcceptanceLabel(command),
+    }));
   }
 
   /** 信頼された Home が、現行の個体と全体 FIFO の位置付きで実行履歴を参照する。 */

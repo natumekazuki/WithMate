@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { excludeLocalPrReviewActor } from "../../src-electron/local-pr/local-pr-review.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import { ensureV6Schema } from "../../src-electron/storage/database-schema-v6.js";
 import {
@@ -1471,73 +1472,225 @@ async function fixture() {
   };
 }
 
-/** 保存された親の世代だけが通知に参加し、受付後の通知本文は書き換えられない。 */
+/** 担当と直属のタスク統括だけが通知対象となり、全体統括の自動追加や再作成統括・改変は拒否される。 */
 test("Local PR review notices require exact saved recipients and preserve accepted content", async () => {
   const f = await fixture();
   try {
-    const { session, queue } = f.bundle.stores;
-    const parent = await session.insertSession({
+    const { auxiliary, session, queue } = f.bundle.stores;
+    const overall = await session.insertSession({
       ...f.session,
-      id: "review-coordinator",
-      incarnationId: "original-parent",
+      id: "review-overall",
+      incarnationId: "original-overall",
       sessionRole: "overall-coordinator",
-      rootSessionId: "review-coordinator",
+      rootSessionId: "review-overall",
     });
-    const child = await session.insertSession({
+    const task = await session.insertSession({
       ...f.session,
-      id: "review-executor",
-      incarnationId: "original-child",
-      sessionRole: "executor",
-      rootSessionId: parent.id,
-      parentSessionId: parent.id,
-      createdBySessionId: parent.id,
+      id: "review-task",
+      incarnationId: "original-task",
+      sessionRole: "task-coordinator",
+      rootSessionId: overall.id,
+      parentSessionId: overall.id,
+      createdBySessionId: overall.id,
     });
-    const responsible = {
+    const directExecutor = await session.insertSession({
+      ...f.session,
+      id: "review-direct-executor",
+      incarnationId: "original-direct-executor",
+      sessionRole: "executor",
+      rootSessionId: overall.id,
+      parentSessionId: overall.id,
+      createdBySessionId: overall.id,
+    });
+    const taskExecutor = await session.insertSession({
+      ...f.session,
+      id: "review-task-executor",
+      incarnationId: "original-task-executor",
+      sessionRole: "executor",
+      rootSessionId: overall.id,
+      parentSessionId: task.id,
+      createdBySessionId: task.id,
+    });
+    const overallTarget = {
       kind: "main",
-      sessionId: child.id,
-      incarnationId: getSessionIncarnationId(child),
+      sessionId: overall.id,
+      incarnationId: getSessionIncarnationId(overall),
     } as const;
-    const supervisor = {
+    const taskTarget = {
       kind: "main",
-      sessionId: parent.id,
-      incarnationId: getSessionIncarnationId(parent),
+      sessionId: task.id,
+      incarnationId: getSessionIncarnationId(task),
     } as const;
+    const directExecutorTarget = {
+      kind: "main",
+      sessionId: directExecutor.id,
+      incarnationId: getSessionIncarnationId(directExecutor),
+    } as const;
+    const taskExecutorTarget = {
+      kind: "main",
+      sessionId: taskExecutor.id,
+      incarnationId: getSessionIncarnationId(taskExecutor),
+    } as const;
+    /** 所属 Main に紐づく通常 Auxiliary を保存し、宛先表現を返す。 */
+    const createAuxiliary = async (
+      id: string,
+      parent: typeof overall,
+      createdAt: string,
+    ) => {
+      const saved = await auxiliary.upsertAuxiliarySession({
+        ...parent,
+        id,
+        parentSessionId: parent.id,
+        title: id,
+        runState: "idle",
+        composerDraft: "",
+        messages: [],
+        displayAfterMessageIndex: null,
+        characterId: undefined,
+        characterRuntimeSnapshot: undefined,
+        createdAt,
+        updatedAt: createdAt,
+      });
+      return {
+        kind: "auxiliary" as const,
+        sessionId: saved.id,
+        incarnationId: saved.createdAt,
+        mainSessionId: parent.id,
+        mainIncarnationId: getSessionIncarnationId(parent),
+      };
+    };
+    const overallAuxTarget = await createAuxiliary(
+      "review-overall-aux",
+      overall,
+      "2026-12-12T00:01:00.000Z",
+    );
+    const taskAuxTarget = await createAuxiliary(
+      "review-task-aux",
+      task,
+      "2026-12-12T00:02:00.000Z",
+    );
+    const taskExecutorAuxTarget = await createAuxiliary(
+      "review-task-executor-aux",
+      taskExecutor,
+      "2026-12-12T00:03:00.000Z",
+    );
+    const directExecutorAuxTarget = await createAuxiliary(
+      "review-direct-executor-aux",
+      directExecutor,
+      "2026-12-12T00:04:00.000Z",
+    );
     const lifecycle = new DatabaseSync(f.options.dbPath);
     try {
-      lifecycle
-        .prepare(
-          `
+      const insertCreate = lifecycle.prepare(
+        `
         INSERT INTO session_lifecycle_operations_v6(operation_id,kind,input_json,targets_json,phase,created_at,updated_at)
         VALUES(?,'create','{}',?,'complete',?,?)
       `,
-        )
-        .run(
+      );
+      for (const target of [
+        {
+          id: task.id,
+          incarnationId: taskTarget.incarnationId,
+          parentSessionId: overall.id,
+          parentIncarnationId: overallTarget.incarnationId,
+        },
+        {
+          id: directExecutor.id,
+          incarnationId: directExecutorTarget.incarnationId,
+          parentSessionId: overall.id,
+          parentIncarnationId: overallTarget.incarnationId,
+        },
+        {
+          id: taskExecutor.id,
+          incarnationId: taskExecutorTarget.incarnationId,
+          parentSessionId: task.id,
+          parentIncarnationId: taskTarget.incarnationId,
+        },
+      ]) {
+        insertCreate.run(
           randomUUID(),
-          JSON.stringify([
-            {
-              id: child.id,
-              incarnationId: responsible.incarnationId,
-              parentSessionId: parent.id,
-              parentIncarnationId: supervisor.incarnationId,
-            },
-          ]),
+          JSON.stringify([target]),
           "2026-12-12T00:00:00.000Z",
           "2026-12-12T00:00:00.000Z",
         );
+      }
     } finally {
       lifecycle.close();
     }
-    assert.deepEqual(await queue.listLocalPrReviewRecipients(responsible), [
-      responsible,
-      supervisor,
+
+    const taskExecutorRecipients =
+      await queue.listLocalPrReviewRecipients(taskExecutorTarget);
+    assert.deepEqual(taskExecutorRecipients, [taskExecutorTarget, taskTarget]);
+    assert.deepEqual(await queue.listLocalPrReviewRecipients(taskTarget), [
+      taskTarget,
     ]);
     assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(directExecutorTarget),
+      [directExecutorTarget],
+    );
+    const overallRecipients =
+      await queue.listLocalPrReviewRecipients(overallTarget);
+    assert.deepEqual(overallRecipients, [overallTarget]);
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(overallAuxTarget),
+      [overallAuxTarget],
+    );
+    const taskAuxRecipients =
+      await queue.listLocalPrReviewRecipients(taskAuxTarget);
+    assert.deepEqual(taskAuxRecipients, [taskAuxTarget, taskTarget]);
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(taskExecutorAuxTarget),
+      [taskExecutorAuxTarget, taskTarget],
+    );
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(directExecutorAuxTarget),
+      [directExecutorAuxTarget],
+    );
+    assert.deepEqual(
       await queue.listLocalPrReviewRecipients({
-        ...responsible,
+        ...taskExecutorTarget,
         incarnationId: "replaced",
       }),
       [],
     );
+
+    assert.deepEqual(
+      excludeLocalPrReviewActor(taskExecutorRecipients, taskTarget),
+      [taskExecutorTarget],
+    );
+    assert.deepEqual(
+      excludeLocalPrReviewActor(taskExecutorRecipients, taskExecutorTarget),
+      [taskTarget],
+    );
+    assert.deepEqual(
+      excludeLocalPrReviewActor(taskExecutorRecipients, { kind: "user" }),
+      [taskExecutorTarget, taskTarget],
+    );
+    assert.deepEqual(
+      excludeLocalPrReviewActor(overallRecipients, overallTarget),
+      [],
+    );
+    assert.deepEqual(
+      excludeLocalPrReviewActor(overallRecipients, { kind: "user" }),
+      [overallTarget],
+    );
+    assert.deepEqual(
+      excludeLocalPrReviewActor(taskAuxRecipients, taskAuxTarget),
+      [taskTarget],
+    );
+    assert.deepEqual(excludeLocalPrReviewActor(taskAuxRecipients, taskTarget), [
+      taskAuxTarget,
+    ]);
+
+    /** 指定 Session の保存済み実行設定をレビュー通知の入力形式にまとめる。 */
+    const capturedFor = (recipient: typeof overall) => ({
+      provider: recipient.provider,
+      workspacePath: recipient.workspacePath,
+      executionOptions: captureSessionExecutionOptions(recipient),
+      targetSnapshot: captureSessionTurnQueueDisplay(recipient),
+    });
+    const taskCaptured = capturedFor(task);
+    const overallCaptured = capturedFor(overall);
     const notice = {
       id: randomUUID(),
       prId: randomUUID(),
@@ -1547,35 +1700,65 @@ test("Local PR review notices require exact saved recipients and preserve accept
       targetCommit: null,
       changes: ["approved" as const],
     };
-    const captured = {
-      provider: parent.provider,
-      workspacePath: parent.workspacePath,
-      executionOptions: captureSessionExecutionOptions(parent),
-      targetSnapshot: captureSessionTurnQueueDisplay(parent),
-    };
-    await assert.rejects(
-      queue.enqueueLocalPrReview(
-        responsible,
-        {
-          ...supervisor,
-          incarnationId: "recreated-parent",
-        },
-        notice,
-        captured,
-      ),
-      /saved Local PR recipient/,
-    );
-    const accepted = await queue.enqueueLocalPrReview(
-      responsible,
-      supervisor,
+    for (const [responsible, disallowed, recipientCaptured] of [
+      [
+        taskExecutorTarget,
+        { ...taskTarget, incarnationId: "recreated-task" },
+        taskCaptured,
+      ],
+      [taskExecutorTarget, overallTarget, overallCaptured],
+      [taskTarget, overallTarget, overallCaptured],
+      [directExecutorTarget, overallTarget, overallCaptured],
+      [overallAuxTarget, overallTarget, overallCaptured],
+      [taskAuxTarget, overallTarget, overallCaptured],
+      [taskExecutorAuxTarget, overallTarget, overallCaptured],
+    ] as const) {
+      await assert.rejects(
+        queue.enqueueLocalPrReview(
+          responsible,
+          disallowed,
+          notice,
+          recipientCaptured,
+        ),
+        /saved Local PR recipient/,
+      );
+    }
+
+    const overallAccepted = await queue.enqueueLocalPrReview(
+      overallTarget,
+      overallTarget,
       notice,
-      captured,
+      overallCaptured,
+    );
+    assert.equal(overallAccepted.sessionId, overall.id);
+
+    const auxTaskAccepted = await queue.enqueueLocalPrReview(
+      taskAuxTarget,
+      taskTarget,
+      { ...notice, id: randomUUID() },
+      taskCaptured,
+    );
+    assert.equal(auxTaskAccepted.sessionId, task.id);
+
+    const executorAuxTaskAccepted = await queue.enqueueLocalPrReview(
+      taskExecutorAuxTarget,
+      taskTarget,
+      { ...notice, id: randomUUID() },
+      taskCaptured,
+    );
+    assert.equal(executorAuxTaskAccepted.sessionId, task.id);
+
+    const accepted = await queue.enqueueLocalPrReview(
+      taskExecutorTarget,
+      taskTarget,
+      notice,
+      taskCaptured,
     );
     const duplicate = await queue.enqueueLocalPrReview(
-      responsible,
-      supervisor,
+      taskExecutorTarget,
+      taskTarget,
       notice,
-      captured,
+      taskCaptured,
     );
     assert.equal(duplicate.id, accepted.id);
     assert.equal(accepted.inputTurnId, null);
@@ -1586,11 +1769,11 @@ test("Local PR review notices require exact saved recipients and preserve accept
     );
     assert.deepEqual(accepted.captured.origin?.localPrReview, notice);
     await assert.rejects(
-      queue.enqueue(supervisor, accepted.captured),
+      queue.enqueue(taskTarget, accepted.captured),
       /internal delivery path/,
     );
     await assert.rejects(
-      queue.updateQueued(supervisor, accepted.id, {
+      queue.updateQueued(taskTarget, accepted.id, {
         userMessage: "new wording",
         attachments: [],
       }),
@@ -1599,12 +1782,42 @@ test("Local PR review notices require exact saved recipients and preserve accept
     const output = executionWindowResultSchemas.read_turn_input_display.parse(
       await f.bundle.stores.execution.execute({
         operation: "read_turn_input_display",
-        target: supervisor,
-        request: { target: supervisor, receiptId: accepted.id },
+        target: taskTarget,
+        request: { target: taskTarget, receiptId: accepted.id },
       }),
     );
     assert.equal(output.origin?.kind, "local-pr-review");
     assert.deepEqual(output.origin?.localPrReview, notice);
+
+    const recreatedTask = {
+      ...taskTarget,
+      incarnationId: "recreated-task",
+    } as const;
+    const recreate = new DatabaseSync(f.options.dbPath);
+    try {
+      recreate
+        .prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?")
+        .run(recreatedTask.incarnationId, task.id);
+    } finally {
+      recreate.close();
+    }
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(taskExecutorTarget),
+      [taskExecutorTarget],
+    );
+    assert.deepEqual(
+      await queue.listLocalPrReviewRecipients(taskExecutorAuxTarget),
+      [taskExecutorAuxTarget],
+    );
+    await assert.rejects(
+      queue.enqueueLocalPrReview(
+        taskExecutorTarget,
+        recreatedTask,
+        { ...notice, id: randomUUID() },
+        taskCaptured,
+      ),
+      /saved Local PR recipient/,
+    );
   } finally {
     await f.dispose();
   }

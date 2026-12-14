@@ -22,6 +22,9 @@ export const CREATE_SESSION_COMMAND_SCHEMA_SQL = `
   CREATE INDEX IF NOT EXISTS session_commands_waiting
     ON session_commands(position) WHERE state = 'waiting';
   CREATE INDEX IF NOT EXISTS session_commands_main ON session_commands(main_id);
+  CREATE INDEX IF NOT EXISTS session_commands_origin ON session_commands(
+    main_id, json_extract(result_json, '$.source.turnId')
+  ) WHERE json_extract(result_json, '$.source.turnId') IS NOT NULL;
   CREATE INDEX IF NOT EXISTS session_commands_list ON session_commands(
     CASE WHEN state IN ('running','stopping') THEN 0 WHEN state = 'waiting' THEN 1 ELSE 2 END,
     CASE WHEN state = 'waiting' THEN position ELSE -position END

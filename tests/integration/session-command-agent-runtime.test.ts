@@ -451,6 +451,12 @@ test(
     await task.start();
     const main = await task.begin(task.target);
     const aux = await task.begin(task.auxTarget);
+    /** 実行中の Turn に対応する受付表示を、その個体からだけ読む。 */
+    const readAnchors = (target: SessionTarget, liveTurnId: string) =>
+      task
+        .store()
+        .command.readAcceptanceAnchors({ target, messageSeqs: [], liveTurnId });
+    assert.deepEqual(await readAnchors(task.target, main.turnId), []);
     const cliSchema = (await main.cli("schema", {})).operations;
     const tools = (await main.client.listTools()).tools;
     for (const operation of [
@@ -506,6 +512,21 @@ test(
           join(task.directory, "session-files", task.target.sessionId),
         );
         assert.equal(accepted.executionId, requestId);
+        assert.deepEqual(await readAnchors(actor.target, actor.turnId), [
+          {
+            turnId: actor.turnId,
+            userMessageSeq: null,
+            assistantMessageSeq: null,
+            commandLabel: windows ? "echo …" : "printf …",
+          },
+        ]);
+        assert.deepEqual(
+          await readAnchors(
+            actor === main ? aux.target : main.target,
+            actor.turnId,
+          ),
+          [],
+        );
         assert.equal(
           JSON.parse(await readFile(accepted.resultPath, "utf8")).executionId,
           requestId,
@@ -1546,6 +1567,60 @@ test("rescheduling a one-shot command preserves both queued executions", async (
   );
 });
 
+/** 同じターンの受付表示は最初のコマンド名に留め、ディレクトリや引数、環境変数の値を返さない。 */
+test("chat shows a bounded command label without exposing paths or arguments", async (t) => {
+  const task = await setup(t);
+  const first = await task.begin(task.target);
+  const store = task.store().command;
+  /** プロセスを開始せず、チャットが読む実行受付だけを保存する。 */
+  const accept = (turnId: string, command: string) =>
+    store.accept({
+      executionId: randomUUID(),
+      target: task.target,
+      source: { target: task.target, turnId },
+      input: { command, cwd: task.directory, resume: "failure" },
+      recipient: task.recipient,
+    });
+  const executable = windows
+    ? "C:\\private folder\\formatter.exe"
+    : "/private folder/formatter";
+  await accept(first.turnId, `"${executable}" --key "private fixture value"`);
+  await accept(first.turnId, "git status");
+  assert.deepEqual(
+    await store.readAcceptanceAnchors({
+      target: task.target,
+      liveTurnId: first.turnId,
+      messageSeqs: [],
+    }),
+    [
+      {
+        turnId: first.turnId,
+        userMessageSeq: null,
+        assistantMessageSeq: null,
+        commandLabel: windows ? "formatter.exe …" : "formatter …",
+      },
+    ],
+  );
+  task.turns.end(first.turn);
+  const second = await task.begin(task.target);
+  await accept(second.turnId, "PRIVATE_SETTING=still-private npm run test");
+  assert.deepEqual(
+    await store.readAcceptanceAnchors({
+      target: task.target,
+      liveTurnId: second.turnId,
+      messageSeqs: [],
+    }),
+    [
+      {
+        turnId: second.turnId,
+        userMessageSeq: null,
+        assistantMessageSeq: null,
+        commandLabel: null,
+      },
+    ],
+  );
+});
+
 /** MCP/CLI の同じ予約から Worker が直接コマンドを投入し、重なった Cron と未受付の失敗を正しく扱う。 */
 test(
   "scheduled commands preserve the exact input origin, overlap rules and atomic firing",
@@ -1576,6 +1651,15 @@ test(
       target: task.target,
       turnId: first.turnId,
     });
+    const firstVisible = {
+      target: task.target,
+      messageSeqs: [],
+      liveTurnId: first.turnId,
+    };
+    assert.deepEqual(
+      await task.store().command.readAcceptanceAnchors(firstVisible),
+      [],
+    );
     task.turns.end(first.turn);
     const later = await task.begin(task.target);
     const timing = sessionScheduleAgentSuccessSchemas.schedule_update.parse(
@@ -1596,6 +1680,17 @@ test(
     assert.ok(run?.executionId);
     assert.notEqual(run.executionId, scheduleId);
     assert.deepEqual(run.commandResult?.source, created.commandSource);
+    assert.deepEqual(
+      await task.store().command.readAcceptanceAnchors(firstVisible),
+      [
+        {
+          turnId: first.turnId,
+          userMessageSeq: null,
+          assistantMessageSeq: null,
+          commandLabel: windows ? "node.exe …" : "exec …",
+        },
+      ],
+    );
     assert.equal(run.receiptId, null);
     await task.evalSchedules("2030-01-01T00:02:00Z", true);
     await task.evalSchedules("2030-01-01T00:03:00Z");

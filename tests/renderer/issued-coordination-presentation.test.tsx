@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import React, { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -15,6 +16,8 @@ import { buildMessageCollapseTargets } from "../../src/chat/conversation/session
 import type { SentDelivery } from "../../src/chat/conversation/use-sent-deliveries.js";
 import type { CoordinationInvalidation } from "../../src-shared/coordination/coordination-window-contract.js";
 import { sentInstructionReaderFixture } from "./sent-instruction-reader-fixture.js";
+import type { SessionTurnQueueOrigin } from "../../src-shared/session/session-turn-queue.js";
+import type { CommandAcceptanceRead } from "../../src-shared/session/session-command-chat.js";
 
 const target = {
   kind: "main" as const,
@@ -122,6 +125,196 @@ function props(): SessionMessageColumnProps {
     onResolveLiveElicitation: noop,
   };
 }
+
+/** 受信履歴の実行・PR 通知だけが正確な対象を開き、同じ本文を持つユーザー発言では開かない。 */
+test("saved application notifications open the exact command run and PR", async () => {
+  const executionId = randomUUID();
+  const reviewPrId = randomUUID();
+  const ciPrId = randomUUID();
+  const target = {
+    kind: "auxiliary" as const,
+    sessionId: "example-aux",
+    incarnationId: "example-aux-inc",
+    mainSessionId: context.target.sessionId,
+    mainIncarnationId: context.target.incarnationId,
+  };
+  const origin = {
+    operation: "send" as const,
+    targetSessionId: target.sessionId,
+    targetIncarnationId: target.incarnationId,
+  };
+  const origins: SessionTurnQueueOrigin[] = [
+    {
+      ...origin,
+      kind: "command",
+      command: {
+        executionId,
+        exitCode: 7,
+        resultPath: "/private/result.json",
+        source: null,
+      },
+    },
+    {
+      ...origin,
+      kind: "local-pr-review",
+      localPrReview: {
+        id: randomUUID(),
+        prId: reviewPrId,
+        title: "Example PR",
+        version: 1,
+        targetBranch: "refs/heads/main",
+        targetCommit: null,
+        changes: ["approved"],
+      },
+    },
+    { ...origin, kind: "local-pr-ci" },
+    { ...origin, kind: "gui" },
+  ];
+  const ciText = `WithMate CI: ${JSON.stringify({
+    prId: ciPrId,
+    version: 1,
+    runId: randomUUID(),
+    state: "failed",
+  })}`;
+  const opened: unknown[] = [];
+  const h = domHarness({
+    /** 履歴と同じ列番号で、保存済み通知の来歴を返す。 */
+    readSessionExecution: async (
+      _owner: string,
+      operation: string,
+      request: { messageSeq?: number },
+    ) =>
+      operation === "read_turn_input_display" &&
+      request.messageSeq !== undefined
+        ? { ok: true, origin: origins[request.messageSeq] }
+        : { ok: true, items: [], nextCursor: null },
+    /** Home に送る実行選択を記録する。 */
+    openHomeSchedules: async (request: unknown) => {
+      opened.push(request);
+    },
+    /** PR 画面で開く対象を記録する。 */
+    openSessionLocalPr: async (owner: string, prId: string) => {
+      opened.push({ owner, prId });
+    },
+  });
+  try {
+    const column = props();
+    const messages = ["Command failed", "Review", ciText, ciText].map(
+      (text, historyIndex) => ({ role: "user" as const, text, historyIndex }),
+    );
+    await act(async () =>
+      h.root.render(
+        <SessionMessageColumn
+          {...column}
+          sessionId={target.sessionId}
+          inputReadContext={{ ownerSessionId: target.mainSessionId, target }}
+          messages={messages}
+          messageKeys={["command", "review", "ci", "copied-ci"]}
+        />,
+      ),
+    );
+    const links = [
+      ...h.document.querySelectorAll<HTMLButtonElement>(
+        "button.coordination-notice-link",
+      ),
+    ];
+    assert.deepEqual(
+      links.map(
+        (link) => link.querySelector(".related-session-title")?.textContent,
+      ),
+      ["Open Command Result", "Open Pull Request", "Open Pull Request"],
+    );
+    await act(async () => links.forEach((link) => link.click()));
+    assert.deepEqual(opened, [
+      { target, executionId },
+      { owner: target.mainSessionId, prId: reviewPrId },
+      { owner: target.mainSessionId, prId: ciPrId },
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+
+/** 受付通知で起点に印を出し、入力から保存済み応答へ移っても同じ印を二重に表示しない。 */
+test("command acceptance appears on its originating Turn before the result", async () => {
+  let accepted = false;
+  let invalidate: ((sessionId: string) => void) | undefined;
+  const h = domHarness({
+    /** 保存された受付の位置だけを返す。 */
+    readSessionCommandAcceptances: async (request: CommandAcceptanceRead) =>
+      accepted &&
+      (request.liveTurnId === "42" || request.messageSeqs.includes(3))
+        ? [
+            {
+              turnId: "42",
+              userMessageSeq: 2,
+              assistantMessageSeq: 3,
+              commandLabel: "git …",
+            },
+          ]
+        : [],
+    /** 受付時に、読み直しを促すイベントを配送する。 */
+    onSessionCommandAcceptancesChanged: (
+      listener: (sessionId: string) => void,
+    ) => {
+      invalidate = listener;
+      return () => {
+        invalidate = undefined;
+      };
+    },
+  });
+  try {
+    const column = props();
+    /** 現在の会話に出ている受付表示の配置を確認する。 */
+    const notices = () => [
+      ...h.document.querySelectorAll(".command-acceptance-notice"),
+    ];
+    await act(async () =>
+      h.root.render(
+        <SessionMessageColumn {...column} liveWithMateTurnId="42" />,
+      ),
+    );
+    assert.equal(notices().length, 0);
+    accepted = true;
+    await act(async () => invalidate?.(target.sessionId));
+    assert.equal(notices().length, 1);
+    assert.equal(
+      notices()[0].querySelector(".related-session-title")?.textContent,
+      "git …",
+    );
+    assert.match(
+      notices()[0].closest(".message-card")!.textContent!,
+      /saved notification/,
+    );
+
+    await act(async () =>
+      h.root.render(
+        <SessionMessageColumn
+          {...column}
+          messages={[
+            ...column.messages,
+            {
+              role: "assistant",
+              text: "Response from the originating Turn",
+              historyIndex: 3,
+            },
+          ]}
+          messageKeys={[...column.messageKeys!, "saved-origin"]}
+        />,
+      ),
+    );
+    assert.equal(notices().length, 1);
+    assert.match(
+      notices()[0].closest(".message-card")!.textContent!,
+      /Response from the originating Turn/,
+    );
+
+    await act(async () => h.root.render(<SessionMessageColumn {...column} />));
+    assert.equal(notices().length, 0);
+  } finally {
+    await h.close();
+  }
+});
 
 // @test-value v2
 // kind = "contract"

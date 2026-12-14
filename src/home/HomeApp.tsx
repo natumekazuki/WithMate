@@ -54,12 +54,14 @@ import {
 } from "./home-session-summaries-state.js";
 import { useHomeSessionSummaryRefresh } from "./use-home-session-summary-refresh.js";
 import { useHomeSearchInput } from "./use-home-search-input.js";
+import { useHomeLocalPrOpen } from "./use-home-local-pr.js";
 import { buildHomeRightPaneProps } from "./home-right-pane-props.js";
 import { buildHomeWindowContentSlots } from "./HomeWindowContentSlots.js";
 import { getHomeWindowMode } from "./home-window-mode.js";
 import { useHomeOpenWindowSubscriptions } from "./use-home-open-window-subscriptions.js";
 import {
   openCharacterEditorWindow,
+  openLocalPrWindow,
   openSessionMonitorWindow,
   openSessionWindow,
   openSettingsWindow,
@@ -161,14 +163,19 @@ export default function HomeApp() {
     useState<HomeRightPaneView>("monitor");
   const [scheduleTargetFilter, setScheduleTargetFilter] =
     useState<SessionTarget | null>(null);
+  const [scheduleExecutionId, setScheduleExecutionId] = useState<string>();
   const [scheduleNavigationToken, setScheduleNavigationToken] = useState(0);
   const [revealRightPaneToken, setRevealRightPaneToken] = useState(0);
+  const localPrWindowOpen = useHomeLocalPrOpen(openLocalPrWindow);
   useEffect(() => {
     if (isSettingsWindowMode || isMonitorWindowMode) return;
     const api = getWithMateApi();
     if (!api?.subscribeOpenHomeSchedules) return;
     return api.subscribeOpenHomeSchedules((request) => {
       setScheduleTargetFilter(request.target ?? null);
+      setScheduleExecutionId(
+        "executionId" in request ? request.executionId : undefined,
+      );
       setScheduleNavigationToken((current) => current + 1);
       setRightPaneView("schedules");
       setRevealRightPaneToken((current) => current + 1);
@@ -1186,6 +1193,7 @@ export default function HomeApp() {
         providerQuota: <ProviderQuotaOverview api={getWithMateApi()} />,
         rightPaneView,
         scheduleTargetFilter,
+        scheduleExecutionId,
         scheduleNavigationToken,
         approvalMonitorEntries,
         runningMonitorEntries,
@@ -1228,7 +1236,11 @@ export default function HomeApp() {
           onEditCharacter: (characterId) =>
             void openCharacterEditorWindow(characterId),
           onOpenSession: openMonitorSession,
-          onChangeScheduleTargetFilter: setScheduleTargetFilter,
+          /** ユーザーが一覧の絞り込みを変更したら、通知から開いた個別表示を解除する。 */
+          onChangeScheduleTargetFilter: (target) => {
+            setScheduleTargetFilter(target);
+            setScheduleExecutionId(undefined);
+          },
           onShowSessionMonitorContextMenu: showSessionMonitorContextMenu,
         },
         sessionWindowRestoreIds: pendingSessionWindowRestoreIds,
@@ -1240,6 +1252,7 @@ export default function HomeApp() {
         onRetryMateStatus: () => setHomeStateRetry((current) => current + 1),
         /** Character 一覧の取得を取り直す。Mate の再取得は発火しない。 */
         onRetryCharacters: () => setCharacterRetry((current) => current + 1),
+        localPrWindowOpen,
       }),
       launchDialog: buildHomeLaunchDialogProps({
         draft: launchDraft,

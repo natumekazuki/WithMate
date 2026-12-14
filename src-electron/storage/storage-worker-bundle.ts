@@ -129,6 +129,7 @@ const STORE_METHODS = {
   command: [
     "accept",
     "get",
+    "readAcceptanceAnchors",
     "list",
     "stopRequested",
     "control",
@@ -789,6 +790,7 @@ export function createV6StorageWorkerBundle(options: {
                         ? !SCHEDULE_READS.has(property)
                         : store === "command"
                           ? property !== "get" &&
+                            property !== "readAcceptanceAnchors" &&
                             property !== "list" &&
                             property !== "pendingNotifications" &&
                             property !== "hasActive" &&

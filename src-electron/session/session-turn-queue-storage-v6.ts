@@ -308,7 +308,7 @@ export class SessionTurnQueueStorageV6 {
     );
   }
 
-  /** 作成受付の記録により、再作成された統括や管理 Subagent を通知対象にしない。 */
+  /** 担当と直属のタスク統括だけを通知対象にし、作成受付の記録で再作成された統括や管理 Subagent を除外する。 */
   listLocalPrReviewRecipients(responsible: SessionTarget): SessionTarget[] {
     const mainId =
       responsible.kind === "main"
@@ -340,10 +340,7 @@ export class SessionTurnQueueStorageV6 {
       return [];
 
     const recipients = [responsible];
-    if (
-      responsible.kind === "auxiliary" &&
-      ["overall-coordinator", "task-coordinator"].includes(main.role)
-    ) {
+    if (responsible.kind === "auxiliary" && main.role === "task-coordinator") {
       recipients.push({
         kind: "main",
         sessionId: mainId,
@@ -363,7 +360,7 @@ export class SessionTurnQueueStorageV6 {
           AND child.id=? AND child.incarnation_id=? AND child.parent_session_id=parent.id
           AND child.root_session_id=COALESCE(parent.root_session_id, parent.id)
           AND child.created_by_session_id=parent.id
-          AND parent.session_kind='default' AND parent.session_role IN ('task-coordinator', 'overall-coordinator')
+          AND parent.session_kind='default' AND parent.session_role='task-coordinator'
       `,
         )
         .get(mainId, mainIncarnation) as

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { SESSION_COMMAND_ACCEPTANCES_READ } from "../../src-shared/session/session-command-chat.js";
 import test from "node:test";
 import type { BrowserWindow } from "electron";
 import type { IpcHandleRegistrar } from "../../src-electron/ipc/contracts.js";
@@ -129,6 +130,8 @@ test("Session Schedule IPC enforces Home main-frame boundary and attaches user a
 
   let nextExecuteError: unknown = null;
   registerSessionScheduleHandlers(ipc, {
+    /** この検証ではコマンド受付の参照は使わない。 */
+    readCommandAcceptances: async () => [],
     /** 現在の Home ウィンドウを返す。 */
     homeWindow: () => home.window,
     /** イベント送信元に対応するウィンドウを解決する。 */
@@ -261,8 +264,18 @@ test("Session Schedule navigation IPC verifies owning Session incarnation and de
     ...auxTarget,
     mainIncarnationId: "main-inc-stale",
   };
+  const executionId = randomUUID();
 
   registerSessionScheduleHandlers(ipc, {
+    /** 受付位置の一覧を所有ウィンドウへ返す。 */
+    readCommandAcceptances: async () => [
+      {
+        turnId: "42",
+        userMessageSeq: 1,
+        assistantMessageSeq: null,
+        commandLabel: "npm.cmd …",
+      },
+    ],
     /** 現在の Home ウィンドウを返す。 */
     homeWindow: () => home.window,
     /** イベント送信元に対応するウィンドウを解決する。 */
@@ -302,23 +315,63 @@ test("Session Schedule navigation IPC verifies owning Session incarnation and de
     SESSION_SCHEDULE_PENDING_RUN_NAVIGATION_CHANNEL,
   )!;
   const ackRun = handlers.get(SESSION_SCHEDULE_ACK_RUN_NAVIGATION_CHANNEL)!;
+  const readAcceptances = handlers.get(SESSION_COMMAND_ACCEPTANCES_READ)!;
+  const visible = { target: auxTarget, messageSeqs: [1] };
+  await assert.rejects(
+    async () =>
+      readAcceptances(
+        { sender: sessionWin.webContents, senderFrame: {} },
+        visible,
+      ),
+    /main frame/,
+  );
+  await assert.rejects(
+    async () =>
+      readAcceptances(
+        { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
+        { ...visible, target: wrongIncarnationTarget },
+      ),
+    /owning Session Window/,
+  );
+  assert.deepEqual(
+    await readAcceptances(
+      { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
+      visible,
+    ),
+    [
+      {
+        turnId: "42",
+        userMessageSeq: 1,
+        assistantMessageSeq: null,
+        commandLabel: "npm.cmd …",
+      },
+    ],
+  );
 
   await assert.rejects(
     async () =>
       openHome(
         { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
-        { target: wrongIncarnationTarget },
+        { target: wrongIncarnationTarget, executionId },
       ),
     /owning Session Window/,
   );
 
+  await assert.rejects(async () =>
+    openHome(
+      { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
+      { executionId },
+    ),
+  );
+  assert.deepEqual(home.sent, []);
+  const selection = { target: auxTarget, executionId };
   await openHome(
     { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
-    { target: auxTarget },
+    selection,
   );
   assert.deepEqual(home.sent.at(-1), {
     channel: SESSION_SCHEDULE_NAVIGATE_HOME_EVENT,
-    args: [{ target: auxTarget }],
+    args: [selection],
   });
   // pending 取得だけでは保留遷移を消さず、再購読でも同じ要求を取得でき、ACK で初めてクリアされる。
   assert.deepEqual(
@@ -326,6 +379,17 @@ test("Session Schedule navigation IPC verifies owning Session incarnation and de
       sender: home.webContents,
       senderFrame: home.mainFrame,
     }),
+    selection,
+  );
+  assert.deepEqual(
+    await pendingHome({
+      sender: home.webContents,
+      senderFrame: home.mainFrame,
+    }),
+    selection,
+  );
+  await ackHome(
+    { sender: home.webContents, senderFrame: home.mainFrame },
     { target: auxTarget },
   );
   assert.deepEqual(
@@ -333,11 +397,11 @@ test("Session Schedule navigation IPC verifies owning Session incarnation and de
       sender: home.webContents,
       senderFrame: home.mainFrame,
     }),
-    { target: auxTarget },
+    selection,
   );
   await ackHome(
     { sender: home.webContents, senderFrame: home.mainFrame },
-    { target: auxTarget },
+    selection,
   );
   assert.equal(
     await pendingHome({
