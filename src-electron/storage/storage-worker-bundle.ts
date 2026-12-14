@@ -144,7 +144,7 @@ const STORE_METHODS = {
     "acknowledgeNotification",
     "hasActive",
   ],
-  execution: ["execute"],
+  execution: ["execute", "listLogs"],
   instructions: ["get", "set"],
   session: [
     "getSessionView",
