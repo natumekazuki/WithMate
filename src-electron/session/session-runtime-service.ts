@@ -1656,8 +1656,12 @@ export class SessionRuntimeService {
             );
           return result;
         } catch (error) {
+          // Codex のローカル拒否で通常キューへ戻すのはコマンドの自動配送だけ。従来の明示送信や回答の確定扱いは変えない。
           const notSent =
-            !dispatched || error instanceof ProviderSteerNotSentError;
+            !dispatched ||
+            (error instanceof ProviderSteerNotSentError &&
+              (session.provider !== "codex" ||
+                commandSourceTurnId !== undefined));
           dispatched = !notSent;
           // 送出なしを Adapter が確認できた場合も、不明結果として保存しない。
           // キューから明示的に Steer した入力は別 Turn に振り替えない。

@@ -32,6 +32,7 @@ import {
   RequestError,
 } from "@agentclientprotocol/sdk/unstable";
 import { AntigravityAdapter } from "../../src-electron/providers/antigravity/antigravity-adapter.js";
+import { CodexAdapter } from "../../src-electron/providers/codex/codex-adapter.js";
 
 import {
   buildNewSession,
@@ -60,6 +61,7 @@ import { normalizeAppSettings } from "../../src-shared/settings/provider-setting
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
 import { type ModelCatalogProvider } from "../../src-shared/settings/model-catalog.js";
 import {
+  ProviderSteerNotSentError,
   ProviderTurnError,
   type ProviderCodingAdapter,
   type ProviderTurnAdapter,
@@ -300,6 +302,108 @@ it("Antigravity distinguishes automatic delivery from explicit Steer after the t
     );
   }
   assert.equal(run.mock.callCount(), 0);
+});
+
+/** Codex のローカル拒否でキューに戻せるのは、元 Turn へ自動配送した結果だけ。 */
+it("does not defer a manual Codex steer when the adapter has closed the turn", async () => {
+  const session = createSession({ provider: "codex" });
+  const adapter = new CodexAdapter();
+  const end = Promise.withResolvers<void>();
+  const runtime = createProgressRuntime(
+    session,
+    async (_input, progress) => {
+      await emitTestProgress(progress, {
+        ...createLiveRunState(),
+        sessionId: session.id,
+        turnId: "native",
+        inputAvailable: true,
+      });
+      await end.promise;
+      return createPartialResult({ assistantText: "done" });
+    },
+    {
+      /** 添付のない確保済み入力を Provider 呼び出しまで進ませる。 */
+      assertCapturedComposerAttachmentsAvailable: async () => {},
+    },
+    (deps) => {
+      const fixture = deps.getProviderCodingAdapter("codex");
+      return createTestRuntime({
+        ...deps,
+        /** 投影だけが入力可能な間に、既に native Turn を持たない本物のアダプターへ渡す。 */
+        getProviderCodingAdapter: () => ({
+          ...fixture,
+          steerSessionTurn: adapter.steerSessionTurn.bind(adapter),
+        }),
+      });
+    },
+  );
+  const owner = {
+    kind: "main" as const,
+    sessionId: session.id,
+    incarnationId: getSessionIncarnationId(session),
+  };
+  const captured: SessionTurnQueueReceipt["captured"] = {
+    provider: session.provider,
+    workspacePath: session.workspacePath,
+    request: {
+      userMessage: "result ready",
+      clientRequestId: "request",
+      executionOptions: captureSessionExecutionOptions(session),
+    },
+    attachments: [],
+    origin: {
+      kind: "command",
+      operation: "send",
+      targetSessionId: owner.sessionId,
+      targetIncarnationId: owner.incarnationId,
+      command: {
+        executionId: "63800000-0000-4000-8000-000000000002",
+        exitCode: 0,
+        resultPath: "result.json",
+        source: { target: owner, turnId: "1" },
+      },
+    },
+  };
+  const receipt: SessionTurnQueueReceipt = {
+    ...owner,
+    id: "input",
+    requestId: "request",
+    state: "starting",
+    sequence: 1,
+    queuePosition: 1,
+    turnId: "1",
+    inputTurnId: "native",
+    userMessageSeq: null,
+    reason: null,
+    releasedAt: null,
+    createdAt: "now",
+    updatedAt: "now",
+    captured,
+    dispatched: captured,
+  };
+  const run = runtime.runSessionTurn(session.id, {
+    executionOptions: captureSessionExecutionOptions(session),
+    userMessage: "start",
+  });
+  try {
+    await waitForCondition(
+      () => runtime.canAcceptSessionInput(session.id, "native"),
+      "stale Codex input projection",
+    );
+    await assert.rejects(
+      runtime.steerQueuedSessionTurn(receipt, "native"),
+      ProviderSteerNotSentError,
+    );
+    await assert.rejects(
+      runtime.steerQueuedSessionTurn(receipt, "native", undefined, "1"),
+      (error: Error) =>
+        error instanceof QueuedInputPreDispatchError &&
+        error.message === "Codex turn is no longer accepting input",
+    );
+  } finally {
+    end.resolve();
+    await run;
+  }
 });
 
 /** 保存スタブ用の ID を補い、要求されたフィールドは変更しない。 */

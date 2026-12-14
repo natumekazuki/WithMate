@@ -859,6 +859,34 @@ test(
         (await stores.queue.getReceiptById(main.target, unknown.id))?.state,
         "interrupted",
       );
+      const gui = { kind: "user" } as const;
+      const guiSchedule = randomUUID();
+      const dueAt = "2030-01-01T00:02:00Z";
+      await stores.schedule.create(
+        gui,
+        {
+          id: guiSchedule,
+          target: main.target,
+          trigger: { kind: "once", at: dueAt },
+          input: {
+            command: shellResult(0),
+            cwd: task.directory,
+            resume: "both",
+          },
+        },
+        "2030-01-01T00:01:00Z",
+      );
+      await task.evalSchedules(dueAt);
+      const [guiRun] = (
+        await stores.schedule.listRuns(gui, { id: guiSchedule })
+      ).items;
+      assert.ok(guiRun?.executionId);
+      const fromGui = await waitForReceipt(main.target, guiRun.executionId);
+      assert.equal(fromGui.captured.origin?.command?.source, null);
+      assert.equal(
+        (await stores.queue.getReceiptById(main.target, fromGui.id))?.state,
+        "queued",
+      );
       const differentTurnId = randomUUID();
       const delivery = Promise.withResolvers<void>();
       task.delayDelivery(differentTurnId, delivery.promise);
@@ -886,7 +914,7 @@ test(
       live.clear();
       service.wake(main.target.sessionId);
       await service.waitForPending();
-      assert.deepEqual(dispatched, [fallback.id, differentTurn.id]);
+      assert.deepEqual(dispatched, [fallback.id, fromGui.id, differentTurn.id]);
       assert.deepEqual(sent.slice(2), [notSentId, unknownId]);
       assert.equal(sent.length, 4);
     } finally {
