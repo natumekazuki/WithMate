@@ -261,6 +261,7 @@ test("Session Schedule navigation IPC verifies owning Session incarnation and de
     ...auxTarget,
     mainIncarnationId: "main-inc-stale",
   };
+  const executionId = randomUUID();
 
   registerSessionScheduleHandlers(ipc, {
     /** 現在の Home ウィンドウを返す。 */
@@ -307,18 +308,26 @@ test("Session Schedule navigation IPC verifies owning Session incarnation and de
     async () =>
       openHome(
         { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
-        { target: wrongIncarnationTarget },
+        { target: wrongIncarnationTarget, executionId },
       ),
     /owning Session Window/,
   );
 
+  await assert.rejects(async () =>
+    openHome(
+      { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
+      { executionId },
+    ),
+  );
+  assert.deepEqual(home.sent, []);
+  const selection = { target: auxTarget, executionId };
   await openHome(
     { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
-    { target: auxTarget },
+    selection,
   );
   assert.deepEqual(home.sent.at(-1), {
     channel: SESSION_SCHEDULE_NAVIGATE_HOME_EVENT,
-    args: [{ target: auxTarget }],
+    args: [selection],
   });
   // pending 取得だけでは保留遷移を消さず、再購読でも同じ要求を取得でき、ACK で初めてクリアされる。
   assert.deepEqual(
@@ -326,6 +335,17 @@ test("Session Schedule navigation IPC verifies owning Session incarnation and de
       sender: home.webContents,
       senderFrame: home.mainFrame,
     }),
+    selection,
+  );
+  assert.deepEqual(
+    await pendingHome({
+      sender: home.webContents,
+      senderFrame: home.mainFrame,
+    }),
+    selection,
+  );
+  await ackHome(
+    { sender: home.webContents, senderFrame: home.mainFrame },
     { target: auxTarget },
   );
   assert.deepEqual(
@@ -333,11 +353,11 @@ test("Session Schedule navigation IPC verifies owning Session incarnation and de
       sender: home.webContents,
       senderFrame: home.mainFrame,
     }),
-    { target: auxTarget },
+    selection,
   );
   await ackHome(
     { sender: home.webContents, senderFrame: home.mainFrame },
-    { target: auxTarget },
+    selection,
   );
   assert.equal(
     await pendingHome({

@@ -1,6 +1,5 @@
 import { SelectionActionOverlayContext } from "./selection-action-overlay-context.js";
 import {
-  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -97,8 +96,7 @@ import {
 import { useIssuedCoordinations } from "./use-issued-coordinations.js";
 import { LocalPrChatNotice } from "./local-pr-chat-notice.js";
 import { useLocalPrChatLinks } from "./use-local-pr-chat-links.js";
-import { SessionCommandChatNotice } from "./session-command-chat-notice.js";
-import { useSessionCommandChat } from "./use-session-command-chat.js";
+import { TurnNotificationLink } from "./turn-notification-link.js";
 import { ErrorDetailsButton } from "../../ui/error-details.js";
 import type { SessionTurnQueueActionKind } from "./use-session-turn-queue.js";
 import { PendingRunIndicator } from "../runtime/pending-run-indicator.js";
@@ -820,13 +818,6 @@ export function SessionMessageColumn({
     suppliedSavedReplySourceIndexes ??
       suppliedMessages.map((message) => message.historyIndex),
     sentTurnId,
-    artifactDetailsEnabled,
-  );
-  const commands = useSessionCommandChat(
-    inputReadContext?.target,
-    suppliedSavedReplySourceIndexes ??
-      suppliedMessages.map((message) => message.historyIndex),
-    [...(suppliedResponseExecutionTurnIds ?? []), liveWithMateTurnId],
     artifactDetailsEnabled,
   );
   const issuedWithoutReceipt = issued.items.filter(
@@ -2573,52 +2564,6 @@ export function SessionMessageColumn({
         ownerSessionId={inputReadContext.ownerSessionId}
       />
     ) : null;
-  const commandRows = new Map<number, typeof commands.pages>();
-  const commandTail: typeof commands.pages = [];
-  for (const page of commands.pages) {
-    const { turnId, assistantMessageSeq, userMessageSeq } = page;
-    const index = [
-      assistantMessageSeq === null
-        ? undefined
-        : outgoingSavedRows.get(assistantMessageSeq),
-      outgoingResponseRows.get(turnId),
-      userMessageSeq === null
-        ? undefined
-        : outgoingSavedRows.get(userMessageSeq),
-    ].find(
-      (row) =>
-        row !== undefined &&
-        !isSentOnly(
-          savedReplySourceIndexes?.[row] ?? messages[row].historyIndex,
-        ),
-    );
-    if (index !== undefined) {
-      const row = commandRows.get(index);
-      if (row) row.push(page);
-      else commandRows.set(index, [page]);
-    } else if (turnId === liveWithMateTurnId) commandTail.push(page);
-  }
-  /** 古い実行を表示する操作は、履歴が続く起点の応答にだけ置く。 */
-  const renderCommands = (page: (typeof commands.pages)[number]) => (
-    <Fragment key={page.turnId}>
-      {page.nextCursor !== null ? (
-        <button
-          type="button"
-          className="related-session-route"
-          disabled={commands.busy}
-          onClick={() => commands.load(page.turnId)}
-        >
-          <span className="related-session-title">Load Earlier Commands</span>
-        </button>
-      ) : null}
-      {page.executions.map((execution) => (
-        <SessionCommandChatNotice
-          key={execution.executionId}
-          execution={execution}
-        />
-      ))}
-    </Fragment>
-  );
   /** 送信カードを応答内の記録済み位置へ割り当て、位置未確定または本文より先なら末尾に添える。 */
   const renderInlineSent = (items: typeof liveSent, text: string) =>
     !inputReadContext
@@ -2774,8 +2719,6 @@ export function SessionMessageColumn({
     submissionError ||
     renderQueueTail ||
     liveSent.length ||
-    commandTail.length ||
-    commands.failed ||
     sentDeliveries.error,
   );
 
@@ -3494,6 +3437,13 @@ export function SessionMessageColumn({
                                     ) : null}
                                   </div>
                                 </div>
+                                {author && shouldRenderFullMessage ? (
+                                  <TurnNotificationLink
+                                    origin={author}
+                                    text={read.text}
+                                    context={inputReadContext}
+                                  />
+                                ) : null}
                                 {shouldRenderFullMessage
                                   ? issuedRows
                                       .get(absoluteIndex)
@@ -3503,11 +3453,6 @@ export function SessionMessageColumn({
                                   ? localPrRows
                                       .get(absoluteIndex)
                                       ?.map(renderLocalPr)
-                                  : null}
-                                {shouldRenderFullMessage
-                                  ? commandRows
-                                      .get(absoluteIndex)
-                                      ?.map(renderCommands)
                                   : null}
                                 <TurnInputStatus message={message} />
                                 {isSessionOrigin && read.readError ? (
@@ -3908,24 +3853,6 @@ export function SessionMessageColumn({
             {localPrTail.length ? (
               <div className="issued-coordination-tail">
                 {localPrTail.map(renderLocalPr)}
-              </div>
-            ) : null}
-            {commandTail.length ? (
-              <div className="issued-coordination-tail">
-                {commandTail.map(renderCommands)}
-              </div>
-            ) : null}
-            {commands.failed ? (
-              <div className="coordination-notice">
-                <span role="alert">Command Runs Unavailable</span>
-                <button
-                  type="button"
-                  className="related-session-route"
-                  disabled={commands.busy}
-                  onClick={commands.retry}
-                >
-                  Retry
-                </button>
               </div>
             ) : null}
             {localPr.error ? (

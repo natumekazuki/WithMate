@@ -161,6 +161,7 @@ export default function HomeApp() {
     useState<HomeRightPaneView>("monitor");
   const [scheduleTargetFilter, setScheduleTargetFilter] =
     useState<SessionTarget | null>(null);
+  const [scheduleExecutionId, setScheduleExecutionId] = useState<string>();
   const [scheduleNavigationToken, setScheduleNavigationToken] = useState(0);
   const [revealRightPaneToken, setRevealRightPaneToken] = useState(0);
   useEffect(() => {
@@ -169,6 +170,9 @@ export default function HomeApp() {
     if (!api?.subscribeOpenHomeSchedules) return;
     return api.subscribeOpenHomeSchedules((request) => {
       setScheduleTargetFilter(request.target ?? null);
+      setScheduleExecutionId(
+        "executionId" in request ? request.executionId : undefined,
+      );
       setScheduleNavigationToken((current) => current + 1);
       setRightPaneView("schedules");
       setRevealRightPaneToken((current) => current + 1);
@@ -1186,6 +1190,7 @@ export default function HomeApp() {
         providerQuota: <ProviderQuotaOverview api={getWithMateApi()} />,
         rightPaneView,
         scheduleTargetFilter,
+        scheduleExecutionId,
         scheduleNavigationToken,
         approvalMonitorEntries,
         runningMonitorEntries,
@@ -1228,7 +1233,11 @@ export default function HomeApp() {
           onEditCharacter: (characterId) =>
             void openCharacterEditorWindow(characterId),
           onOpenSession: openMonitorSession,
-          onChangeScheduleTargetFilter: setScheduleTargetFilter,
+          /** ユーザーが一覧の絞り込みを変更したら、通知から開いた個別表示を解除する。 */
+          onChangeScheduleTargetFilter: (target) => {
+            setScheduleTargetFilter(target);
+            setScheduleExecutionId(undefined);
+          },
           onShowSessionMonitorContextMenu: showSessionMonitorContextMenu,
         },
         sessionWindowRestoreIds: pendingSessionWindowRestoreIds,

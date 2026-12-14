@@ -19,11 +19,13 @@ import { ScheduleActionButton } from "./ScheduleControls.js";
 export function CommandRuns({
   api,
   target,
+  executionId,
   search,
   targetLabel,
 }: {
   api: SessionScheduleWindowApi;
   target: SessionTarget | null;
+  executionId?: string;
   search: string;
   targetLabel: (target: SessionTarget) => string;
 }) {
@@ -56,12 +58,16 @@ export function CommandRuns({
     let active = true;
     setLoadError("");
     void api
-      .executeScheduledCommand?.({
-        operation: "list",
-        target: target ?? undefined,
-        search,
-        offset: requestedPage.offset,
-      })
+      .executeScheduledCommand?.(
+        executionId && target
+          ? { operation: "get", target, executionId }
+          : {
+              operation: "list",
+              target: target ?? undefined,
+              search,
+              offset: requestedPage.offset,
+            },
+      )
       .then((value) => {
         if (!active) return;
         if (!value.ok) throw new Error(value.message);
@@ -82,7 +88,7 @@ export function CommandRuns({
     return () => {
       active = false;
     };
-  }, [api, targetKey, search, requestedPage, tick]);
+  }, [api, targetKey, executionId, search, requestedPage, tick]);
 
   useEffect(
     () => api.subscribeSessionSchedulesChanged(() => setTick((n) => n + 1)),
@@ -123,7 +129,11 @@ export function CommandRuns({
         <LoadError message={loadError} onRetry={() => setTick((n) => n + 1)} />
       ) : null}
       {!page && !loadError ? (
-        <LoadingIndicator label="Loading Command Runs" />
+        <LoadingIndicator
+          label={
+            executionId ? "Loading Command Result" : "Loading Command Runs"
+          }
+        />
       ) : null}
       {page?.items.length === 0 ? (
         <p className="schedule-sub-inline">No Command Runs</p>
@@ -131,7 +141,7 @@ export function CommandRuns({
       <div
         className="home-schedules-list"
         role="list"
-        aria-label="Command Runs"
+        aria-label={executionId ? "Command Result" : "Command Runs"}
       >
         {page?.items.map(({ result, waitingPosition }) => {
           const state = formatCommandRunStatus(result);

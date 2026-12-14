@@ -260,6 +260,7 @@ export function registerSessionScheduleHandlers(
           ok: false,
           effect:
             parsed.data.operation === "list" ||
+            parsed.data.operation === "get" ||
             parsed.data.operation === "reveal" ||
             isSessionCommandRejection(error) ||
             error instanceof StorageWorkerGenerationError ||

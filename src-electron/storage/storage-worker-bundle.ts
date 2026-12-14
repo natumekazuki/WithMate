@@ -130,7 +130,6 @@ const STORE_METHODS = {
     "accept",
     "get",
     "list",
-    "readChatExecutions",
     "stopRequested",
     "control",
     "recordProcessGroup",
@@ -791,7 +790,6 @@ export function createV6StorageWorkerBundle(options: {
                         : store === "command"
                           ? property !== "get" &&
                             property !== "list" &&
-                            property !== "readChatExecutions" &&
                             property !== "pendingNotifications" &&
                             property !== "hasActive" &&
                             property !== "processGroups" &&

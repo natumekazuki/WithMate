@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import test from "node:test";
 import React, { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
@@ -14,12 +15,8 @@ import {
 import { buildMessageCollapseTargets } from "../../src/chat/conversation/session-message-collapse.js";
 import type { SentDelivery } from "../../src/chat/conversation/use-sent-deliveries.js";
 import type { CoordinationInvalidation } from "../../src-shared/coordination/coordination-window-contract.js";
-import type {
-  SessionCommandChatApi,
-  SessionCommandChatExecution,
-  SessionCommandChatPage,
-} from "../../src-shared/session/session-command-chat.js";
 import { sentInstructionReaderFixture } from "./sent-instruction-reader-fixture.js";
+import type { SessionTurnQueueOrigin } from "../../src-shared/session/session-turn-queue.js";
 
 const target = {
   kind: "main" as const,
@@ -128,156 +125,110 @@ function props(): SessionMessageColumnProps {
   };
 }
 
-/** 同じ列で履歴ページとライブ更新が競合しても、実行を重複させず、範囲切替で古い状態を外す。 */
-test("command chat keeps older runs and concurrent live updates on their own rows", async () => {
-  const older = Promise.withResolvers<SessionCommandChatPage[]>();
-  const live = Promise.withResolvers<SessionCommandChatPage[]>();
-  const fresh = Promise.withResolvers<SessionCommandChatPage[]>();
-  let notify: ((sessionId: string) => void) | undefined;
-  let fail = false;
-  let expandedReads = 0;
-  /** 受付順と終了状態が表示文言で区別できる実行を用意する。 */
-  const execution = (
-    position: number,
-    state: SessionCommandChatExecution["state"] = "completed",
-  ): SessionCommandChatExecution => ({
-    position,
-    state,
-    executionId: "command-" + position,
-    exitCode: state === "completed" ? position : null,
-  });
-  /** 起点ごとに異なる保存済みの応答行を持つ。 */
-  const page = (
-    executions: SessionCommandChatExecution[],
-    nextCursor: number | null = null,
-    assistantMessageSeq = 1,
-  ): SessionCommandChatPage => ({
-    turnId: assistantMessageSeq === 1 ? "42" : "43",
-    assistantMessageSeq,
-    userMessageSeq: null,
-    executions,
-    nextCursor,
-  });
-  const h = domHarness({
-    /** 履歴を取得中に確定した応答と、その間のライブ更新を別々に届ける。 */
-    readSessionCommandChat: async (request) => {
-      if (fail) throw new Error("Cannot read command runs");
-      if (request.messageSeqs.includes(3)) return fresh.promise;
-      if (request.older) {
-        assert.deepEqual(request.older, { turnId: "42", before: 7 });
-        return older.promise;
-      }
-      if (request.expanded?.length) {
-        expandedReads++;
-        if (expandedReads === 1) {
-          assert.deepEqual(request.expanded, [
-            { turnId: "42", after: 8, pending: [] },
-          ]);
-          return live.promise;
-        }
-        assert.deepEqual(request.expanded, [
-          { turnId: "42", after: 9, pending: [9] },
-        ]);
-        return [
-          page([execution(9), execution(10)]),
-          page([execution(20)], null, 2),
-        ];
-      }
-      return [
-        page([execution(7), execution(8), execution(5, "waiting")], 7),
-        page([execution(20)], null, 2),
-      ];
-    },
-    /** 保存済みの変更を通常の購読経路で発行する。 */
-    onSessionCommandChatChanged: (listener) => {
-      notify = listener;
-      return () => {
-        notify = undefined;
-      };
-    },
-  } satisfies SessionCommandChatApi);
-  const base = props();
-  const messages: SessionMessageColumnProps["messages"] = [
-    base.messages[0],
-    { role: "assistant", text: "Neighbor response", historyIndex: 2 },
-  ];
-  /** 列を再生成せず読み取る会話の範囲だけを変更する。 */
-  const render = (next = messages) =>
-    act(async () =>
-      h.root.render(<SessionMessageColumn {...base} messages={next} />),
-    );
-  /** 指定の応答内に実際に描かれたコマンド行を読む。 */
-  const notices = (text: string) => {
-    const card = [...h.document.querySelectorAll(".message-card")].find(
-      (node) => node.textContent?.includes(text),
-    );
-    return [...(card?.querySelectorAll(".command-chat-notice") ?? [])].map(
-      (node) => node.textContent,
-    );
+/** 受信履歴の実行・PR 通知だけが正確な対象を開き、同じ本文を持つユーザー発言では開かない。 */
+test("saved application notifications open the exact command run and PR", async () => {
+  const executionId = randomUUID();
+  const reviewPrId = randomUUID();
+  const ciPrId = randomUUID();
+  const target = {
+    kind: "auxiliary" as const,
+    sessionId: "example-aux",
+    incarnationId: "example-aux-inc",
+    mainSessionId: context.target.sessionId,
+    mainIncarnationId: context.target.incarnationId,
   };
+  const origin = {
+    operation: "send" as const,
+    targetSessionId: target.sessionId,
+    targetIncarnationId: target.incarnationId,
+  };
+  const origins: SessionTurnQueueOrigin[] = [
+    {
+      ...origin,
+      kind: "command",
+      command: {
+        executionId,
+        exitCode: 7,
+        resultPath: "/private/result.json",
+        source: null,
+      },
+    },
+    {
+      ...origin,
+      kind: "local-pr-review",
+      localPrReview: {
+        id: randomUUID(),
+        prId: reviewPrId,
+        title: "Example PR",
+        version: 1,
+        targetBranch: "refs/heads/main",
+        targetCommit: null,
+        changes: ["approved"],
+      },
+    },
+    { ...origin, kind: "local-pr-ci" },
+    { ...origin, kind: "gui" },
+  ];
+  const ciText = `WithMate CI: ${JSON.stringify({
+    prId: ciPrId,
+    version: 1,
+    runId: randomUUID(),
+    state: "failed",
+  })}`;
+  const opened: unknown[] = [];
+  const h = domHarness({
+    /** 履歴と同じ列番号で、保存済み通知の来歴を返す。 */
+    readSessionExecution: async (
+      _owner: string,
+      operation: string,
+      request: { messageSeq?: number },
+    ) =>
+      operation === "read_turn_input_display" &&
+      request.messageSeq !== undefined
+        ? { ok: true, origin: origins[request.messageSeq] }
+        : { ok: true, items: [], nextCursor: null },
+    /** Home に送る実行選択を記録する。 */
+    openHomeSchedules: async (request: unknown) => {
+      opened.push(request);
+    },
+    /** PR 画面で開く対象を記録する。 */
+    openSessionLocalPr: async (owner: string, prId: string) => {
+      opened.push({ owner, prId });
+    },
+  });
   try {
-    await render();
-    assert.deepEqual(notices("Source response"), [
-      "Command · Queued",
-      "Command · Exit 7",
-      "Command · Exit 8",
-    ]);
-    assert.deepEqual(notices("Neighbor response"), ["Command · Exit 20"]);
-    const earlier = [...h.document.querySelectorAll("button")].find(
-      (button) => button.textContent === "Load Earlier Commands",
+    const column = props();
+    const messages = ["Command failed", "Review", ciText, ciText].map(
+      (text, historyIndex) => ({ role: "user" as const, text, historyIndex }),
     );
-    assert.ok(earlier);
-    await act(async () => earlier.click());
-    await act(async () => notify?.(target.sessionId));
-    await act(async () => older.resolve([page([execution(5), execution(6)])]));
-    await act(async () => notify?.(target.sessionId));
     await act(async () =>
-      live.resolve([
-        page([execution(9, "running")]),
-        page([execution(20)], null, 2),
-      ]),
-    );
-    assert.deepEqual(notices("Source response"), [
-      "Command · Exit 5",
-      "Command · Exit 6",
-      "Command · Exit 7",
-      "Command · Exit 8",
-      "Command · Exit 9",
-      "Command · Exit 10",
-    ]);
-    assert.deepEqual(notices("Neighbor response"), ["Command · Exit 20"]);
-
-    fail = true;
-    await act(async () => notify?.(target.sessionId));
-    assert.match(h.document.body.textContent ?? "", /Command Runs Unavailable/);
-    const mounted = h.document.querySelector(".session-message-column");
-    fail = false;
-    await render([
-      { role: "assistant", text: "Different response", historyIndex: 3 },
-    ]);
-    assert.equal(h.document.querySelector(".session-message-column"), mounted);
-    assert.doesNotMatch(
-      h.document.body.textContent ?? "",
-      /Command Runs Unavailable/,
-    );
-    assert.equal(h.document.querySelectorAll(".command-chat-notice").length, 0);
-    await act(async () => fresh.resolve([page([execution(30)], null, 3)]));
-    assert.deepEqual(notices("Different response"), ["Command · Exit 30"]);
-    fail = true;
-    await act(async () => notify?.(target.sessionId));
-    assert.match(h.document.body.textContent ?? "", /Command Runs Unavailable/);
-    await render([]);
-    assert.equal(h.document.querySelector(".session-message-column"), mounted);
-    assert.doesNotMatch(
-      h.document.body.textContent ?? "",
-      /Command Runs Unavailable/,
-    );
-    assert.ok(
-      [...h.document.querySelectorAll("button")].every(
-        (button) => button.textContent !== "Retry",
+      h.root.render(
+        <SessionMessageColumn
+          {...column}
+          sessionId={target.sessionId}
+          inputReadContext={{ ownerSessionId: target.mainSessionId, target }}
+          messages={messages}
+          messageKeys={["command", "review", "ci", "copied-ci"]}
+        />,
       ),
     );
-    assert.equal(h.document.querySelectorAll(".command-chat-notice").length, 0);
+    const links = [
+      ...h.document.querySelectorAll<HTMLButtonElement>(
+        "button.coordination-notice-link",
+      ),
+    ];
+    assert.deepEqual(
+      links.map(
+        (link) => link.querySelector(".related-session-title")?.textContent,
+      ),
+      ["Open Command Result", "Open Pull Request", "Open Pull Request"],
+    );
+    await act(async () => links.forEach((link) => link.click()));
+    assert.deepEqual(opened, [
+      { target, executionId },
+      { owner: target.mainSessionId, prId: reviewPrId },
+      { owner: target.mainSessionId, prId: ciPrId },
+    ]);
   } finally {
     await h.close();
   }
