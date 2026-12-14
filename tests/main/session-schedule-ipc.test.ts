@@ -269,7 +269,12 @@ test("Session Schedule navigation IPC verifies owning Session incarnation and de
   registerSessionScheduleHandlers(ipc, {
     /** 受付位置の一覧を所有ウィンドウへ返す。 */
     readCommandAcceptances: async () => [
-      { turnId: "42", userMessageSeq: 1, assistantMessageSeq: null },
+      {
+        turnId: "42",
+        userMessageSeq: 1,
+        assistantMessageSeq: null,
+        commandLabel: "npm.cmd …",
+      },
     ],
     /** 現在の Home ウィンドウを返す。 */
     homeWindow: () => home.window,
@@ -333,7 +338,14 @@ test("Session Schedule navigation IPC verifies owning Session incarnation and de
       { sender: sessionWin.webContents, senderFrame: sessionWin.mainFrame },
       visible,
     ),
-    [{ turnId: "42", userMessageSeq: 1, assistantMessageSeq: null }],
+    [
+      {
+        turnId: "42",
+        userMessageSeq: 1,
+        assistantMessageSeq: null,
+        commandLabel: "npm.cmd …",
+      },
+    ],
   );
 
   await assert.rejects(

@@ -517,6 +517,7 @@ test(
             turnId: actor.turnId,
             userMessageSeq: null,
             assistantMessageSeq: null,
+            commandLabel: windows ? "echo …" : "printf …",
           },
         ]);
         assert.deepEqual(
@@ -1588,6 +1589,60 @@ test("rescheduling a one-shot command preserves both queued executions", async (
   );
 });
 
+/** 同じターンの受付表示は最初のコマンド名に留め、ディレクトリや引数、環境変数の値を返さない。 */
+test("chat shows a bounded command label without exposing paths or arguments", async (t) => {
+  const task = await setup(t);
+  const first = await task.begin(task.target);
+  const store = task.store().command;
+  /** プロセスを開始せず、チャットが読む実行受付だけを保存する。 */
+  const accept = (turnId: string, command: string) =>
+    store.accept({
+      executionId: randomUUID(),
+      target: task.target,
+      source: { target: task.target, turnId },
+      input: { command, cwd: task.directory, resume: "failure" },
+      recipient: task.recipient,
+    });
+  const executable = windows
+    ? "C:\\private folder\\formatter.exe"
+    : "/private folder/formatter";
+  await accept(first.turnId, `"${executable}" --key "private fixture value"`);
+  await accept(first.turnId, "git status");
+  assert.deepEqual(
+    await store.readAcceptanceAnchors({
+      target: task.target,
+      liveTurnId: first.turnId,
+      messageSeqs: [],
+    }),
+    [
+      {
+        turnId: first.turnId,
+        userMessageSeq: null,
+        assistantMessageSeq: null,
+        commandLabel: windows ? "formatter.exe …" : "formatter …",
+      },
+    ],
+  );
+  task.turns.end(first.turn);
+  const second = await task.begin(task.target);
+  await accept(second.turnId, "PRIVATE_SETTING=still-private npm run test");
+  assert.deepEqual(
+    await store.readAcceptanceAnchors({
+      target: task.target,
+      liveTurnId: second.turnId,
+      messageSeqs: [],
+    }),
+    [
+      {
+        turnId: second.turnId,
+        userMessageSeq: null,
+        assistantMessageSeq: null,
+        commandLabel: null,
+      },
+    ],
+  );
+});
+
 /** MCP/CLI の同じ予約から Worker が直接コマンドを投入し、重なった Cron と未受付の失敗を正しく扱う。 */
 test(
   "scheduled commands preserve the exact input origin, overlap rules and atomic firing",
@@ -1654,6 +1709,7 @@ test(
           turnId: first.turnId,
           userMessageSeq: null,
           assistantMessageSeq: null,
+          commandLabel: windows ? "node.exe …" : "exec …",
         },
       ],
     );

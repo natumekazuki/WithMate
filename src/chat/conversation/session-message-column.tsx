@@ -2573,8 +2573,18 @@ export function SessionMessageColumn({
         ownerSessionId={inputReadContext.ownerSessionId}
       />
     ) : null;
-  const commandAcceptanceRows = new Set<number>();
-  let commandAcceptanceTail = false;
+  /** コマンド名を優先し、名前をそのまま表示できない受付も印を残す。 */
+  const renderCommandAcceptance = (label: string | null) => (
+    <div className="coordination-notice command-acceptance-notice">
+      <ComposerIcon name="terminal" />
+      {label && <span className="visually-hidden">Command Accepted: </span>}
+      <span className="related-session-title">
+        {label ?? "Command Accepted"}
+      </span>
+    </div>
+  );
+  const commandAcceptanceRows = new Map<number, ReactNode>();
+  let commandAcceptanceTail: ReactNode;
   for (const anchor of commandAcceptances.anchors) {
     const index =
       (anchor.assistantMessageSeq === null
@@ -2585,21 +2595,19 @@ export function SessionMessageColumn({
         sourceMessageSeq: anchor.userMessageSeq,
       });
     if (index === undefined) {
-      if (anchor.turnId === liveWithMateTurnId) commandAcceptanceTail = true;
+      if (anchor.turnId === liveWithMateTurnId)
+        commandAcceptanceTail = renderCommandAcceptance(anchor.commandLabel);
     } else if (
       !isSentOnly(
         savedReplySourceIndexes?.[index] ?? messages[index].historyIndex,
       )
     ) {
-      commandAcceptanceRows.add(index);
+      commandAcceptanceRows.set(
+        index,
+        renderCommandAcceptance(anchor.commandLabel),
+      );
     }
   }
-  const commandAcceptanceNotice = (
-    <div className="coordination-notice command-acceptance-notice">
-      <ComposerIcon name="terminal" />
-      <span>Command Accepted</span>
-    </div>
-  );
   /** 送信カードを応答内の記録済み位置へ割り当て、位置未確定または本文より先なら末尾に添える。 */
   const renderInlineSent = (items: typeof liveSent, text: string) =>
     !inputReadContext
@@ -3490,9 +3498,8 @@ export function SessionMessageColumn({
                                       .get(absoluteIndex)
                                       ?.map(renderLocalPr)
                                   : null}
-                                {shouldRenderFullMessage &&
-                                commandAcceptanceRows.has(absoluteIndex)
-                                  ? commandAcceptanceNotice
+                                {shouldRenderFullMessage
+                                  ? commandAcceptanceRows.get(absoluteIndex)
                                   : null}
                                 <TurnInputStatus message={message} />
                                 {isSessionOrigin && read.readError ? (
@@ -3897,7 +3904,7 @@ export function SessionMessageColumn({
             ) : null}
             {commandAcceptanceTail ? (
               <div className="issued-coordination-tail">
-                {commandAcceptanceNotice}
+                {commandAcceptanceTail}
               </div>
             ) : null}
             {commandAcceptances.error ? (

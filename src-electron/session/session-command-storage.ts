@@ -85,6 +85,21 @@ type CommandRow = {
   publish_pending: number;
 };
 
+/** 引数・ディレクトリ名は投影せず、展開が必要でない先頭の名前だけを扱う。 */
+function commandAcceptanceLabel(command: string): string | null {
+  const trimmed = command.trim();
+  const first =
+    /^(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"'&|;()<>]+))(?=$|[\s&|;()<>])/u.exec(
+      trimmed,
+    );
+  if (!first) return null;
+  const token = first[1] ?? first[2] ?? first[3];
+  if (/[%$!`^=]/u.test(token)) return null;
+  const name = win32.basename(token);
+  if (!/^[a-z0-9_][a-z0-9_.-]{0,47}$/iu.test(name)) return null;
+  return first[0].length === trimmed.length ? name : `${name} …`;
+}
+
 /** cmd.exe は UNC を作業場所にできず、別の場所へフォールバックするため受け付けない。 */
 export function assertSessionCommandCwd(cwd: string): void {
   if (
@@ -228,7 +243,7 @@ export class SessionCommandStorage {
     return this.ownResult(actor.target, executionId);
   }
 
-  /** 実行の履歴を列挙せず、表示対象の各 Turn に受付があったかだけを照会する。 */
+  /** 各起点で最初の受付だけを読み、チャットには本文でなく省略表示を返す。 */
   readAcceptanceAnchors({
     target,
     messageSeqs,
@@ -236,12 +251,13 @@ export class SessionCommandStorage {
   }: CommandAcceptanceRead): CommandAcceptanceAnchor[] {
     if (!messageSeqs.length && !liveTurnId) return [];
     const auxiliary = target.kind === "auxiliary";
-    return this.db
+    const anchors = this.db
       .prepare(
         `
         WITH visible_seqs AS (SELECT value FROM json_each($messageSeqs))
         SELECT CAST(t.id AS TEXT) AS turnId,
-          t.user_message_seq AS userMessageSeq, t.assistant_message_seq AS assistantMessageSeq
+          t.user_message_seq AS userMessageSeq, t.assistant_message_seq AS assistantMessageSeq,
+          json_extract(first.result_json, '$.command') AS command
         FROM session_turns_v6 t
         ${
           auxiliary
@@ -249,12 +265,8 @@ export class SessionCommandStorage {
                JOIN sessions_v6 m ON m.id = a.parent_session_id`
             : "JOIN sessions_v6 m ON m.id = t.session_id"
         }
-        WHERE m.id = $mainId AND m.incarnation_id = $mainIncarnationId
-          ${auxiliary ? "AND a.id = $sessionId AND a.created_at = $incarnationId" : ""}
-          AND (t.id = $liveTurnId OR t.user_message_seq IN visible_seqs
-            OR t.assistant_message_seq IN visible_seqs)
-          AND EXISTS (
-            SELECT 1 FROM session_commands c
+        JOIN session_commands first ON first.position = (
+            SELECT c.position FROM session_commands c
             WHERE c.main_id = m.id
               AND json_extract(c.result_json, '$.source.turnId') = CAST(t.id AS TEXT)
               AND json_extract(c.result_json, '$.source.target.kind') = $kind
@@ -266,7 +278,12 @@ export class SessionCommandStorage {
                      AND json_extract(c.result_json, '$.source.target.mainIncarnationId') = $mainIncarnationId`
                   : ""
               }
-          )
+            ORDER BY c.position LIMIT 1
+        )
+        WHERE m.id = $mainId AND m.incarnation_id = $mainIncarnationId
+          ${auxiliary ? "AND a.id = $sessionId AND a.created_at = $incarnationId" : ""}
+          AND (t.id = $liveTurnId OR t.user_message_seq IN visible_seqs
+            OR t.assistant_message_seq IN visible_seqs)
         `,
       )
       .all({
@@ -279,7 +296,13 @@ export class SessionCommandStorage {
         kind: target.kind,
         sessionId: target.sessionId,
         incarnationId: target.incarnationId,
-      }) as CommandAcceptanceAnchor[];
+      }) as (Omit<CommandAcceptanceAnchor, "commandLabel"> & {
+      command: string;
+    })[];
+    return anchors.map(({ command, ...anchor }) => ({
+      ...anchor,
+      commandLabel: commandAcceptanceLabel(command),
+    }));
   }
 
   /** 信頼された Home が、現行の個体と全体 FIFO の位置付きで実行履歴を参照する。 */

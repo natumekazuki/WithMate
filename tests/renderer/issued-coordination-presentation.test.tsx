@@ -244,7 +244,14 @@ test("command acceptance appears on its originating Turn before the result", asy
     readSessionCommandAcceptances: async (request: CommandAcceptanceRead) =>
       accepted &&
       (request.liveTurnId === "42" || request.messageSeqs.includes(3))
-        ? [{ turnId: "42", userMessageSeq: 2, assistantMessageSeq: 3 }]
+        ? [
+            {
+              turnId: "42",
+              userMessageSeq: 2,
+              assistantMessageSeq: 3,
+              commandLabel: "git …",
+            },
+          ]
         : [],
     /** 受付時に、読み直しを促すイベントを配送する。 */
     onSessionCommandAcceptancesChanged: (
@@ -271,7 +278,10 @@ test("command acceptance appears on its originating Turn before the result", asy
     accepted = true;
     await act(async () => invalidate?.(target.sessionId));
     assert.equal(notices().length, 1);
-    assert.equal(notices()[0].textContent, "Command Accepted");
+    assert.equal(
+      notices()[0].querySelector(".related-session-title")?.textContent,
+      "git …",
+    );
     assert.match(
       notices()[0].closest(".message-card")!.textContent!,
       /saved notification/,
