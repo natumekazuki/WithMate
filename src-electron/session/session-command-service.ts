@@ -26,10 +26,12 @@ type CommandServiceDeps = {
   recipient(target: SessionTarget): Promise<SessionCommandRecipient>;
   /** 受付が完了するまで、同じ Crew のファイル保守を抑える。 */
   protectAdmission<T>(target: SessionTarget, run: () => Promise<T>): Promise<T>;
-  /** 確定済みの通常 Turn 受付を Main の配送処理へ通知する。 */
-  notify(receipt: SessionTurnQueueReceipt): void;
+  /** 復旧で読み直した受領には、起点 Turn への自動入力を再試行しない。 */
+  notify(receipt: SessionTurnQueueReceipt, newlyAccepted: boolean): void;
   /** 保存状態が変わったことを一覧の購読へ伝える。 */
   changed?(): void;
+  /** 即時受付と予約発火の後、会話に保存済みの受付を確認させる。 */
+  acceptanceChanged?(target: SessionTarget): void;
   /** 実行枠を安全に進められない場合などをアプリログに残す。 */
   report(error: unknown): void;
 };
@@ -229,6 +231,7 @@ export class SessionCommandService {
       return await work;
     } finally {
       this.pending.delete(work);
+      this.deps.acceptanceChanged?.(target);
       this.deps.changed?.();
       this.wake();
     }
@@ -266,19 +269,19 @@ export class SessionCommandService {
       const { executionId } = command;
       const controller = new AbortController();
       if (this.closing || this.paused) controller.abort();
-      const launch = Promise.withResolvers<void>();
-      const done = this.runClaimed(command, controller.signal, launch.resolve)
-        .catch((error: unknown) => {
-          this.unconfirmed.add(executionId);
-          this.deps.report(error);
-        })
-        .finally(() => {
-          this.active.delete(executionId);
-          launch.resolve();
-          this.wake();
-        });
-      this.active.set(executionId, { controller, done });
-      await launch.promise;
+      await new Promise<void>((settleLaunch) => {
+        const done = this.runClaimed(command, controller.signal, settleLaunch)
+          .catch((error: unknown) => {
+            this.unconfirmed.add(executionId);
+            this.deps.report(error);
+          })
+          .finally(() => {
+            this.active.delete(executionId);
+            settleLaunch();
+            this.wake();
+          });
+        this.active.set(executionId, { controller, done });
+      });
     }
   }
 
@@ -352,12 +355,13 @@ export class SessionCommandService {
       try {
         /** 応答だけを失った場合も、保存済みの受付と同じ実行 ID で照合する。 */
         const deliver = () => this.deps.store.deliverNotification(id);
-        const receipt = await deliver().catch((error: unknown) => {
+        const notification = await deliver().catch((error: unknown) => {
           if (!(error instanceof StorageWorkerUnknownOutcomeError)) throw error;
           return deliver();
         });
-        if (receipt) {
-          this.deps.notify(receipt);
+        if (notification) {
+          const { receipt, newlyAccepted } = notification;
+          this.deps.notify(receipt, newlyAccepted);
           await this.deps.store.acknowledgeNotification(id, receipt.id);
         }
       } catch (error) {
