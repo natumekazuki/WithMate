@@ -48,6 +48,7 @@ export type HomeSchedulesPanelProps = {
   api?: HomeSchedulesApi | null;
   searchText: string;
   selectedTarget: SessionTarget | null;
+  executionId?: string;
   navigationToken?: number;
   onChangeSelectedTarget: (target: SessionTarget | null) => void;
 };
@@ -102,11 +103,13 @@ export function HomeSchedulesPanel({
   api = getWithMateApi(),
   searchText,
   selectedTarget,
+  executionId,
   navigationToken = 0,
   onChangeSelectedTarget,
 }: HomeSchedulesPanelProps) {
   const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>("all");
-  const [showCommands, setShowCommands] = useState(false);
+  const [showCommandList, setShowCommandList] = useState(false);
+  const showCommands = !!executionId || showCommandList;
   const [dialogMode, setDialogMode] = useState<ScheduleDialogMode | null>(null);
   const [openTargetError, setOpenTargetError] = useState("");
   const [backgroundFailure, setBackgroundFailure] =
@@ -121,7 +124,7 @@ export function HomeSchedulesPanel({
   useEffect(() => {
     if (navigationToken === lastNavigationTokenRef.current) return;
     lastNavigationTokenRef.current = navigationToken;
-    setShowCommands(false);
+    setShowCommandList(false);
     setOpenTargetError("");
     setDialogMode((current) => {
       if (!current) return null;
@@ -272,11 +275,15 @@ export function HomeSchedulesPanel({
           <ScheduleSelect
             className="home-schedules-filter-select"
             aria-label="Schedules View"
-            value={showCommands ? "runs" : "schedules"}
-            onChange={(event) => setShowCommands(event.target.value === "runs")}
+            value={executionId ? "result" : showCommands ? "runs" : "schedules"}
+            onChange={(event) => {
+              if (executionId) onChangeSelectedTarget(selectedTarget);
+              setShowCommandList(event.target.value === "runs");
+            }}
           >
             <option value="schedules">Schedules</option>
             <option value="runs">Command Runs</option>
+            {executionId && <option value="result">Command Result</option>}
           </ScheduleSelect>
         ) : null}
         <ScheduleSessionPicker
@@ -289,6 +296,7 @@ export function HomeSchedulesPanel({
           onOpen={retryTargets}
           onChange={(value) => {
             setLiveAnnouncement("");
+            if (executionId) setShowCommandList(true);
             if (value === "all") {
               onChangeSelectedTarget(null);
               return;
@@ -403,9 +411,11 @@ export function HomeSchedulesPanel({
 
       {showCommands && api?.executeScheduledCommand ? (
         <CommandRuns
+          key={executionId ?? "list"}
           api={api}
           target={selectedTarget}
-          search={searchText}
+          executionId={executionId}
+          search={executionId ? "" : searchText}
           targetLabel={(target) =>
             formatTargetDisplayName(
               target,
@@ -624,12 +634,15 @@ export function HomeSchedulesPanel({
           onChangeMode={setDialogMode}
           onMutated={handleMutated}
           onCommandQueued={(target) => {
-            if (selectedTarget && !isSameSessionTarget(selectedTarget, target))
+            if (
+              executionId ||
+              (selectedTarget && !isSameSessionTarget(selectedTarget, target))
+            )
               onChangeSelectedTarget(target);
             setLiveAnnouncement("Command Queued");
             setDialogMode(null);
             dialogDirtyRef.current = false;
-            setShowCommands(true);
+            setShowCommandList(true);
           }}
           onBackgroundFailure={(failure) => {
             setBackgroundFailure(failure);
