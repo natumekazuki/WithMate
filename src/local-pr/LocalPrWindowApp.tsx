@@ -98,12 +98,12 @@ type DescriptionEdit =
       kind: "retarget";
       prId: string;
       repositoryId: string;
-      repositoryPath: string;
       description: string;
       expectedVersion: number;
       headCommit: string;
       currentTargetBranch: string;
       recommendedTargetBranch?: string;
+      recommendedTargetCommit?: string;
       trigger?: HTMLElement | null;
     };
 
@@ -343,6 +343,7 @@ export default function LocalPrWindowApp({
     trigger: HTMLElement;
   } | null>(null);
   const deferredOpen = useRef<string | null>(null);
+  const retargetFallbackFocus = useRef(false);
   const [copyStatus, setCopyStatus] = useState("");
   const listLoad = useCallback(async () => {
     const entries: LocalPrData<"pr_list">["entries"] = [];
@@ -865,19 +866,22 @@ export default function LocalPrWindowApp({
                         (item) => item.version === pr.latestVersion,
                       );
                       if (!latest) return;
+                      const verifiedParent =
+                        pr.review?.state === "parent-merged" &&
+                        pr.review.parent?.targetCommit
+                          ? pr.review.parent
+                          : undefined;
+                      retargetFallbackFocus.current = false;
                       setDescriptionEdit({
                         kind: "retarget",
                         prId: pr.id,
                         repositoryId: pr.repositoryId,
-                        repositoryPath: pr.repositoryPath,
                         description: pr.description,
                         expectedVersion: pr.latestVersion,
                         headCommit: latest.headCommit,
                         currentTargetBranch: pr.targetBranch,
-                        recommendedTargetBranch:
-                          pr.review?.state === "parent-merged"
-                            ? pr.review.parent?.targetBranch
-                            : undefined,
+                        recommendedTargetBranch: verifiedParent?.targetBranch,
+                        recommendedTargetCommit: verifiedParent?.targetCommit,
                         trigger,
                       });
                     }}
@@ -954,16 +958,30 @@ export default function LocalPrWindowApp({
                       saveDisabled={detail.loading || !!detail.error}
                       failure={failure}
                       onClose={() => {
+                        const fallback = retargetFallbackFocus.current;
+                        retargetFallbackFocus.current = false;
                         const trigger = descriptionEdit.trigger;
                         setDescriptionEdit(null);
                         const next = deferredOpen.current;
                         deferredOpen.current = null;
                         if (next) selectPr(next);
-                        else if (trigger?.isConnected) trigger.focus();
+                        else if (!fallback && trigger?.isConnected)
+                          trigger.focus();
+                        else
+                          document
+                            .getElementById("local-pr-more-actions")
+                            ?.focus();
                       }}
                       onSubmit={async (input) => {
                         const saved = await run("pr_submit", input);
-                        if (saved) setVersion(null);
+                        if (saved) {
+                          setVersion(null);
+                          if (
+                            saved.review?.state !== "parent-merged" &&
+                            saved.review?.state !== "target-missing"
+                          )
+                            retargetFallbackFocus.current = true;
+                        }
                         return !!saved;
                       }}
                     />
@@ -2814,6 +2832,7 @@ function ReviewControls({
         }}
       >
         <summary
+          id="local-pr-more-actions"
           ref={detailsToggle}
           className="local-pr-icon-control"
           aria-label="More Actions"
@@ -3163,6 +3182,9 @@ function ChangeTargetDialog({
   onSubmit: (input: LocalPrInput<"pr_submit">) => Promise<boolean>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const selectRef = useRef<HTMLSelectElement>(null);
+  const initialActive = useRef<Element | null>(null);
+  const focusedSelect = useRef(false);
   const [original] = useState(target.description);
   const [text, setText] = useState(target.description);
   const [attaching, setAttaching] = useState(false);
@@ -3195,10 +3217,15 @@ function ChangeTargetDialog({
     [repositoryMatches, branches.data],
   );
   const recommended = target.recommendedTargetBranch;
+  const recommendedCommit = target.recommendedTargetCommit;
   const recommendedAvailable =
     !!recommended &&
+    !!recommendedCommit &&
     recommended !== target.currentTargetBranch &&
-    branchList.some((branch) => branch.ref === recommended);
+    branchList.some(
+      (branch) =>
+        branch.ref === recommended && branch.commit === recommendedCommit,
+    );
   const effectiveTarget =
     selectedTarget !== null
       ? selectedTarget
@@ -3233,8 +3260,34 @@ function ChangeTargetDialog({
   ]);
   useLayoutEffect(() => {
     const element = dialog.current;
-    if (element && !element.open) element.showModal();
+    if (element && !element.open) {
+      element.showModal();
+      initialActive.current = element.ownerDocument.activeElement;
+    }
   }, []);
+  useEffect(() => {
+    if (
+      focusedSelect.current ||
+      branches.loading ||
+      !repositoryMatches ||
+      prChanged ||
+      busy ||
+      saveDisabled
+    )
+      return;
+    focusedSelect.current = true;
+    const select = selectRef.current;
+    const owner = select?.ownerDocument;
+    const active = owner?.activeElement;
+    if (
+      select &&
+      (!active ||
+        active === owner?.body ||
+        active === dialog.current ||
+        active === initialActive.current)
+    )
+      select.focus();
+  }, [branches.loading, repositoryMatches, prChanged, busy, saveDisabled]);
   return (
     <dialog
       ref={dialog}
@@ -3253,6 +3306,7 @@ function ChangeTargetDialog({
         <label>
           Target Branch
           <select
+            ref={selectRef}
             value={selectedBranch ? selectedBranch.ref : ""}
             disabled={
               busy ||
@@ -3269,7 +3323,11 @@ function ChangeTargetDialog({
             <option value="">Select Branch</option>
             {branchList.map((branch) => {
               const isCurrent = branch.ref === target.currentTargetBranch;
-              const isRecommended = !isCurrent && branch.ref === recommended;
+              const isRecommended =
+                !isCurrent &&
+                branch.ref === recommended &&
+                !!recommendedCommit &&
+                branch.commit === recommendedCommit;
               return (
                 <option
                   key={branch.ref}
@@ -3371,6 +3429,7 @@ function ChangeTargetDialog({
               })
             )
               dialog.current?.close();
+            else setBranchRevision((value) => value + 1);
           }}
         >
           Change Target

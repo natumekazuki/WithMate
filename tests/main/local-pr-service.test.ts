@@ -3625,7 +3625,6 @@ test("Local PR retargets any open PR to an existing local branch with history, a
     ),
     v1Diff,
   );
-  assert.deepEqual(notices.at(-1)?.changes, ["target-changed"]);
   rejected(
     await f.execute("pr_merge", { prId: pr.id, version: 2 }),
     "APPROVAL_REQUIRED",
@@ -3716,6 +3715,10 @@ test("Local PR retargets any open PR to an existing local branch with history, a
   );
   assert.equal(conflicted.review?.state, "merge-conflict");
   assert.equal(conflicted.review?.approvalTarget, null);
+  assert.deepEqual(notices.at(-1)?.changes, [
+    "target-changed",
+    "merge-conflict",
+  ]);
   rejected(
     await f.execute("approve", tuple(pr.id, conflicted.versions[2]), "gui"),
     "MERGE_CONFLICT",
@@ -3948,5 +3951,66 @@ test("Local PR re-evaluates stack parents and child observations across arbitrar
       targetBranch: "refs/heads/main",
     }),
     "BRANCH_NOT_FOUND",
+  );
+
+  // マージ済み PR を経由して循環が発生した場合も、その下の Open 子孫の観測キャッシュを parent-ambiguous へ更新する。
+  git(f.source, "switch", "-qc", "merged-parent", f.base);
+  await writeFile(path.join(f.source, "mp.txt"), "merged parent\n");
+  git(f.source, "add", "mp.txt");
+  git(f.source, "commit", "-qm", "merged parent");
+  const mergedParentHead = git(f.source, "rev-parse", "HEAD");
+  git(f.source, "switch", "-qc", "merged-child", "merged-parent");
+  await writeFile(path.join(f.source, "mc.txt"), "merged child\n");
+  git(f.source, "add", "mc.txt");
+  git(f.source, "commit", "-qm", "merged child");
+  const mergedChildHead = git(f.source, "rev-parse", "HEAD");
+  const mergedParent = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Merged Parent",
+      sourceBranch: "refs/heads/merged-parent",
+      targetBranch: "refs/heads/main",
+      headCommit: mergedParentHead,
+    }),
+  );
+  const mergedChild = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Child of Merged Parent",
+      sourceBranch: "refs/heads/merged-child",
+      targetBranch: "refs/heads/merged-parent",
+      headCommit: mergedChildHead,
+    }),
+  );
+  const mainBeforeMerge = git(f.root, "rev-parse", "refs/heads/main");
+  const mpApproval = mergedParent.review!.approvalTarget!;
+  value(await f.execute("approve", mpApproval, "gui"));
+  value(await f.execute("pr_merge", mergeTarget(mpApproval)));
+  assert.equal(
+    value<"pr_list">(await f.execute("pr_list", {}, "gui")).entries.find(
+      ({ id }) => id === mergedChild.id,
+    )?.review?.state,
+    "parent-merged",
+  );
+  const mainPr = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Main PR",
+      sourceBranch: "refs/heads/main",
+      targetBranch: "refs/heads/release",
+      headCommit: mainBeforeMerge,
+    }),
+  );
+  const mainCycled = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: mainPr.id,
+      expectedVersion: 1,
+      headCommit: mainBeforeMerge,
+      targetBranch: "refs/heads/merged-parent",
+    }),
+  );
+  assert.equal(mainCycled.review?.state, "parent-ambiguous");
+  assert.equal(
+    value<"pr_list">(await f.execute("pr_list", {}, "gui")).entries.find(
+      ({ id }) => id === mergedChild.id,
+    )?.review?.state,
+    "parent-ambiguous",
   );
 });

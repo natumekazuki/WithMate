@@ -1114,14 +1114,14 @@ export class LocalPrService {
           for (const entry of entries) {
             if (
               visited.has(entry.id) ||
-              entry.state !== "open" ||
+              entry.state === "closed" ||
               entry.targetBranch !== current.sourceBranch ||
               (entry.latest.parentPrId !== current.id &&
                 !current.submittedHeads.includes(entry.latest.targetCommit))
             )
               continue;
             visited.add(entry.id);
-            children.push(entry);
+            if (entry.state === "open") children.push(entry);
             queue.push(entry);
           }
         }

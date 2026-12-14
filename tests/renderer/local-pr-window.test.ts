@@ -2407,6 +2407,7 @@ test("local PR Change Target works on latest open PRs, highlights parent-merged 
   const { default: LocalPrWindowApp } = await vite.ssrLoadModule(
     "/src/local-pr/LocalPrWindowApp.tsx",
   );
+  await vite.ssrLoadModule("/src/local-pr/LocalPrDescription.tsx");
   const author = {
     kind: "main",
     sessionId: "fixture",
@@ -2489,6 +2490,7 @@ test("local PR Change Target works on latest open PRs, highlights parent-merged 
     headBranch: "refs/heads/main",
   };
   const submissions: Array<LocalPrInput<"pr_submit">> = [];
+  let submitError: { code: string; message: string } | null = null;
   const listeners = new Set<(change: LocalPrWindowChange) => void>();
   /** 対象 PR の再読込を画面へ通知する。 */
   const notifyMetadata = (id?: string) =>
@@ -2513,6 +2515,8 @@ test("local PR Change Target works on latest open PRs, highlights parent-merged 
       if (operation === "pr_submit") {
         const parsed = localPrGuiInput.pr_submit.parse(input);
         submissions.push(parsed);
+        if (submitError)
+          return { ok: false, ...submitError, effect: "none" as const };
         return { ok: true, data: structuredClone(pr) };
       }
       if (operation === "pr_ci_status")
@@ -2599,11 +2603,15 @@ test("local PR Change Target works on latest open PRs, highlights parent-merged 
     });
     assert.equal(findButton("Change Target")?.disabled, false);
 
-    // 2. ダイアログを開くと現在宛先は (Current) で無効、別ブランチ選択で提出済み headCommit のまま送信する。
+    // 2. ダイアログを開くと現在宛先は (Current) で無効、読込後に選択欄へフォーカスし、別ブランチ選択で提出済み headCommit のまま送信する。
     await act(async () => findButton("Change Target")!.click());
     const dialog = container.querySelector<HTMLDialogElement>("dialog[open]")!;
     assert.ok(dialog);
     const select = dialog.querySelector<HTMLSelectElement>("select")!;
+    assert.ok(
+      dom.window.document.activeElement === select,
+      `expected focus on target select, got ${dom.window.document.activeElement?.tagName}`,
+    );
     assert.deepEqual(
       [...select.options].map((option) => [
         option.value,
@@ -2670,7 +2678,7 @@ test("local PR Change Target works on latest open PRs, highlights parent-merged 
     assert.equal(findButton("Change Target", staleDialog)?.disabled, true);
     await act(async () => findButton("Cancel", staleDialog)!.click());
 
-    // 5. target-missing ではレビューバーに primary の Change Target が出る。
+    // 5. target-missing ではレビューバーに primary の Change Target が出て、失敗時は再取得回復・本文変更付き送信・元ボタン消失後のフォーカス復帰が動く。
     pr.targetBranch = "refs/heads/deleted-branch";
     pr.currentTargetCommit = null;
     pr.review = {
@@ -2684,9 +2692,104 @@ test("local PR Change Target works on latest open PRs, highlights parent-merged 
     const primaryBtn = findButton("Change Target", reviewBar);
     assert.ok(primaryBtn && primaryBtn.classList.contains("local-pr-primary"));
     assert.equal(primaryBtn.disabled, false);
+    await act(async () => primaryBtn.click());
+    const recoverDialog =
+      container.querySelector<HTMLDialogElement>("dialog[open]")!;
+    const recoverSelect =
+      recoverDialog.querySelector<HTMLSelectElement>("select")!;
+    const movedReleaseCommit = "f".repeat(40);
+    await act(async () => {
+      recoverSelect.value = "refs/heads/release/v10";
+      recoverSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    submitError = {
+      code: "TARGET_CHANGED",
+      message: "The target branch moved. Refresh the target and resubmit.",
+    };
+    branchesResponse = {
+      ...branchesResponse,
+      branches: [
+        { ref: "refs/heads/main", commit: mainCommit },
+        { ref: "refs/heads/release/v10", commit: movedReleaseCommit },
+      ],
+    };
+    await act(async () => findButton("Change Target", recoverDialog)!.click());
+    assert.ok(recoverDialog.hasAttribute("open"));
+    assert.match(recoverDialog.textContent ?? "", /The target branch moved/);
+    submitError = null;
+    const descArea =
+      recoverDialog.querySelector<HTMLTextAreaElement>("textarea");
+    assert.ok(descArea);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(
+        dom.window.HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!;
+      setter.call(descArea, "Updated summary for release");
+      descArea.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      descArea.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    pr.targetBranch = "refs/heads/release/v10";
+    pr.currentTargetCommit = movedReleaseCommit;
+    pr.review = {
+      state: "reviewable",
+      approved: false,
+      approvalTarget: {
+        prId,
+        version: 3,
+        headCommit: submittedHead,
+        targetCommit: movedReleaseCommit,
+      },
+      sourceCommit: movedSource,
+    };
+    await act(async () => findButton("Change Target", recoverDialog)!.click());
+    assert.equal(container.querySelector("dialog[open]"), null);
+    await act(async () => notifyMetadata(prId));
+    const lastSubmission: LocalPrInput<"pr_submit"> | undefined =
+      submissions.at(-1);
+    assert.equal(lastSubmission?.expectedTargetCommit, movedReleaseCommit);
+    assert.equal(lastSubmission?.description, "Updated summary for release");
+    assert.equal(
+      findButton("Change Target", reviewBar)?.classList.contains(
+        "local-pr-primary",
+      ),
+      false,
+    );
+    assert.ok(
+      dom.window.document.activeElement ===
+        container.querySelector("#local-pr-more-actions"),
+      `expected fallback focus on #local-pr-more-actions, got ${dom.window.document.activeElement?.tagName}#${dom.window.document.activeElement?.id}`,
+    );
 
-    // 6. parent-merged では従来の推奨先が (Recommended) で初期選択され、他ブランチも選べる。
+    // 6. parent-merged では検証済み targetCommit と先端が一致するときだけ (Recommended) で初期選択し、未検証・不一致時は自動選択しない。
     pr.targetBranch = "refs/heads/parent-branch";
+    pr.review = {
+      state: "parent-merged",
+      approved: false,
+      approvalTarget: null,
+      sourceCommit: movedSource,
+      parent: {
+        prId: randomUUID(),
+        targetBranch: "refs/heads/main",
+      },
+    };
+    await act(async () => notifyMetadata(prId));
+    await act(async () => findButton("Change Target", reviewBar)!.click());
+    const unverifiedDialog =
+      container.querySelector<HTMLDialogElement>("dialog[open]")!;
+    const unverifiedSelect =
+      unverifiedDialog.querySelector<HTMLSelectElement>("select")!;
+    assert.equal(unverifiedSelect.value, "");
+    assert.ok(
+      [...unverifiedSelect.options].some(
+        (option) =>
+          option.value === "refs/heads/main" && option.textContent === "main",
+      ),
+    );
+    await act(async () => findButton("Cancel", unverifiedDialog)!.click());
+
     pr.review = {
       state: "parent-merged",
       approved: false,
@@ -2712,6 +2815,23 @@ test("local PR Change Target works on latest open PRs, highlights parent-merged 
       ),
     );
     assert.equal(findButton("Change Target", recDialog)?.disabled, false);
+
+    // 先端コミットが検証済み targetCommit からずれた場合は (Recommended) を外す。
+    branchesResponse = {
+      ...branchesResponse,
+      branches: [
+        { ref: "refs/heads/main", commit: "9".repeat(40) },
+        { ref: "refs/heads/release/v10", commit: movedReleaseCommit },
+      ],
+    };
+    await act(async () => findButton("Refresh Branches", recDialog)!.click());
+    assert.equal(recSelect.value, "");
+    assert.ok(
+      [...recSelect.options].some(
+        (option) =>
+          option.value === "refs/heads/main" && option.textContent === "main",
+      ),
+    );
 
     // 7. 別リポジトリのブランチ一覧が返った場合は送信不可にする。
     branchesResponse = { ...branchesResponse, repositoryId: "other-repo" };

@@ -1073,7 +1073,29 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         JSON.stringify(mcpEarlyRetarget.structuredContent),
       );
 
-      // 親マージ後の従来経路も引き続き新版として retarget・承認取り直し・新宛先への統合ができる。
+      // 親マージ後の従来経路（parent-merged 状態）も CLI / MCP 両入口で retarget できることを確認する。
+      const mergedChildren = [];
+      for (const title of [
+        "Parent-merged child via CLI",
+        "Parent-merged child via MCP",
+      ]) {
+        const created = await cli("pr-create", {
+          repositoryPath: repoA,
+          title,
+          description: "Keep evidence",
+          sourceBranch: "refs/heads/stack-child",
+          targetBranch: "refs/heads/stack-parent",
+          headCommit: childHead,
+        });
+        assert.equal(created.exit, 0, JSON.stringify(created.value));
+        assert.equal(created.value.data.review.state, "parent-pending");
+        mergedChildren.push({
+          prId: created.value.data.id,
+          expectedVersion: 1,
+          headCommit: childHead,
+          targetBranch: "refs/heads/main",
+        });
+      }
       assert.ok(
         (
           await globalApp.execute(
@@ -1091,45 +1113,39 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         version: 1,
       });
       assert.equal(stackMerge.exit, 0, JSON.stringify(stackMerge.value));
-      const cliRetarget = await cli("pr-submit", {
-        ...cliChild,
-        expectedVersion: 2,
-      });
+      for (const target of mergedChildren) {
+        const before = (await cli("pr-get", { prId: target.prId })).value.data;
+        assert.equal(before.review.state, "parent-merged");
+        assert.equal(before.review.parent.targetBranch, "refs/heads/main");
+      }
+      const [cliMergedChild, mcpMergedChild] = mergedChildren;
+      const cliRetarget = await cli("pr-submit", cliMergedChild);
       assert.equal(cliRetarget.exit, 0, JSON.stringify(cliRetarget.value));
       const mcpRetarget = await client.callTool({
         name: `${toolPrefix}pr_submit`,
-        arguments: { ...mcpChild, expectedVersion: 2 },
+        arguments: mcpMergedChild,
       });
       assert.equal(
         (mcpRetarget.structuredContent as { ok?: boolean } | undefined)?.ok,
         true,
         JSON.stringify(mcpRetarget.structuredContent),
       );
-      for (const target of children) {
+      for (const target of mergedChildren) {
         const retargeted = (await cli("pr-get", { prId: target.prId })).value
           .data;
         assert.equal(retargeted.id, target.prId);
         assert.equal(retargeted.targetBranch, target.targetBranch);
-        assert.equal(retargeted.latestVersion, 3);
+        assert.equal(retargeted.latestVersion, 2);
         assert.equal(
           retargeted.versions[0].targetBranch,
           "refs/heads/stack-parent",
         );
-        assert.equal(retargeted.versions[1].targetBranch, "refs/heads/release");
         assert.equal(retargeted.description, "Keep evidence");
         assert.equal(retargeted.review.approved, false);
       }
-      // 新宛先 release へ再度 retarget し、GUI 承認後に新宛先へ統合できることを確認する。
-      const toRelease = await cli("pr-submit", {
-        prId: cliChild.prId,
-        expectedVersion: 3,
-        headCommit: childHead,
-        targetBranch: "refs/heads/release",
-        expectedTargetCommit: releaseHead,
-      });
-      assert.equal(toRelease.exit, 0, JSON.stringify(toRelease.value));
+      // 親マージ前に release へ付け替えた PR も、GUI 承認後に新宛先 release へ統合できることを確認する。
       assert.equal(
-        (await cli("pr-merge", { prId: cliChild.prId, version: 4 })).value.code,
+        (await cli("pr-merge", { prId: cliChild.prId, version: 2 })).value.code,
         "APPROVAL_REQUIRED",
       );
       assert.ok(
@@ -1139,14 +1155,14 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
             { kind: "user" },
             "gui",
             "approve",
-            toRelease.value.data.review.approvalTarget,
+            cliEarlyRetarget.value.data.review.approvalTarget,
             () => {},
           )
         ).ok,
       );
       const mergedToRelease = await cli("pr-merge", {
         prId: cliChild.prId,
-        version: 4,
+        version: 2,
         expectedTargetCommit: releaseHead,
       });
       assert.equal(
