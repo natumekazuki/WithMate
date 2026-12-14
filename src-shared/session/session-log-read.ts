@@ -55,13 +55,11 @@ export const sessionLogRequestSchema = z
       });
     if (
       thread !== undefined &&
-      (scope !== "session" ||
-        target?.kind === "auxiliary" ||
-        (types && !types.includes("conversation")))
+      (scope !== "session" || target?.kind === "auxiliary")
     )
       context.addIssue({
         code: "custom",
-        message: "A thread selects conversation in a single Main Session.",
+        message: "A thread requires a single Main Session.",
       });
     if (types && new Set(types).size !== types.length)
       context.addIssue({
@@ -189,7 +187,7 @@ export const SESSION_LOG_DESCRIPTION =
   "Read saved logs within the bound actor's Crew. " +
   "scope=session reads one exact Main or Auxiliary; window reads one Main and its saved Auxiliaries (whether open or not); subtree reads one Main and its normal descendants; crew reads the actor's whole Crew without a target. " +
   "Use target (exact SessionTarget) or sessionId (current Main by ID). Auxiliary expansion includes managed Subagents and defaults to true; it never expands session scope. " +
-  "On a single Main, thread=null selects the initial conversation or thread=exact peer Main selects that saved conversation; omit for all frames. " +
+  "On a single Main, thread=null selects the initial frame or thread=exact peer Main selects that peer's frame. Only logs that belong to the selected frame are returned, regardless of types; execution and operation records without a confirmed link are omitted. Omit thread for all frames. " +
   "Omitted types selects conversation only. Use any nonempty selection of conversation, execution, operation. " +
   "Execution shows receipt acceptance, saved terminal receipt state, and Turn start/result separately, not intermediate transitions. A receipt's updated time is not necessarily its transition time. " +
   "Operations use their containing message's saved timestamp, not an inferred occurrence time. Use get_message, get_execution or get_operation_detail with the returned target and reference IDs for details. Other Sessions' command and schedule input previews are omitted. " +

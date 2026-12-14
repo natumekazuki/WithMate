@@ -117,6 +117,12 @@ test("saved Crew logs page across real owners, sources and timestamp formats", a
       messages: [
         { role: "user", text: "dedicated command path" },
         { role: "user", text: "private scheduled prompt" },
+        { role: "user", text: "saved retry input A" },
+        {
+          role: "user",
+          text: "saved retry input B",
+          replyTo: { target: exact(parent), seq: 0 },
+        },
       ],
     });
     const leafTarget = exact(leaf);
@@ -200,17 +206,28 @@ test("saved Crew logs page across real owners, sources and timestamp formats", a
         withOffset,
         local,
       );
-      for (const [seq, kind] of ["command", "schedule"].entries())
+      for (const [seq, kind] of [
+        "command",
+        "schedule",
+        "command",
+        "schedule",
+      ].entries()) {
+        const retry = seq > 1;
         addReceipt.run(
-          kind,
+          `dedicated-${seq}`,
           leaf.id,
           leafTarget.incarnationId,
-          kind,
-          JSON.stringify({ origin: { kind, raw: "internal" } }),
+          `input-${seq}`,
+          JSON.stringify(
+            retry
+              ? { origin: { kind: "gui" }, retrySource: { origin: { kind } } }
+              : { origin: { kind } },
+          ),
           seq,
           withOffset,
           local,
         );
+      }
     } finally {
       db.close();
     }
@@ -250,14 +267,24 @@ test("saved Crew logs page across real owners, sources and timestamp formats", a
     assert.deepEqual(
       noAux.items.flatMap((item) =>
         item.type === "conversation" && item.target.sessionId === leaf.id
-          ? [[item.source, item.preview]]
+          ? [[item.source, item.preview, item.replyTo]]
           : [],
       ),
       [
-        ["command", null],
-        ["schedule", null],
+        ["command", null, undefined],
+        ["schedule", null, undefined],
+        ["gui", null, undefined],
+        ["gui", null, undefined],
       ],
     );
+    const ownLog = await logs(
+      { scope: "session", target: leafTarget },
+      leafTarget,
+    );
+    const ownRetry = ownLog.items.at(-1);
+    assert(ownRetry?.type === "conversation");
+    assert.equal(ownRetry.preview?.text, "saved retry input B");
+    assert.deepEqual(ownRetry.replyTo, { target: exact(parent), seq: 0 });
 
     const types = ["conversation", "execution", "operation"] as const;
     const range: SessionLogRequest = {

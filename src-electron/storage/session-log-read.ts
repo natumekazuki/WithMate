@@ -144,6 +144,45 @@ type LogKey = {
   item_key: number;
 };
 
+/** 表示枠の会話と、所属を一意に確定できる関連ログの根拠。 */
+type LogThread = {
+  peer: MainSessionTarget | null;
+  messages: number[];
+  linkedMessages: number[];
+  inboundTurns: string[];
+};
+
+const savedReceiptInput =
+  "COALESCE(q.dispatched_json, q.accepted_json, q.captured_json)";
+// 未開始の受付には保存 seq がない。選択を確認できる来歴だけを使い、未指定の枠は初期枠とみなさない。
+const threadReceipt = `(
+  q.user_message_seq IN (SELECT seq FROM frame_links)
+  OR (q.user_message_seq IS NULL AND q.input_turn_id IS NULL AND (
+    q.turn_id IN (SELECT CAST(id AS TEXT) FROM frame_turns)
+    OR (q.turn_id IS NULL
+      AND json_extract(${savedReceiptInput}, '$.origin.operation') = 'send'
+      AND json_extract(${savedReceiptInput}, '$.origin.targetSessionId') = q.session_id
+      AND json_extract(${savedReceiptInput}, '$.origin.targetIncarnationId') = q.incarnation_id
+      AND EXISTS (
+        SELECT 1 FROM frame f WHERE
+          (json_extract(${savedReceiptInput}, '$.origin.kind') = 'session'
+            AND json_extract(${savedReceiptInput}, '$.origin.actorKind') = 'main'
+            AND json_extract(${savedReceiptInput}, '$.origin.actorSessionId') = f.json ->> '$.peer.sessionId'
+            AND json_extract(${savedReceiptInput}, '$.origin.actorIncarnationId') = f.json ->> '$.peer.incarnationId')
+          OR (json_extract(${savedReceiptInput}, '$.origin.kind') = 'gui' AND (
+            (json_extract(${savedReceiptInput}, '$.request.mainConversationFrame.kind') = 'main'
+              AND json_extract(${savedReceiptInput}, '$.request.mainConversationFrame.sessionId') = f.json ->> '$.peer.sessionId'
+              AND json_extract(${savedReceiptInput}, '$.request.mainConversationFrame.incarnationId') = f.json ->> '$.peer.incarnationId')
+            OR (json_type(f.json, '$.peer') = 'null'
+              AND json_type(${savedReceiptInput}, '$.request.mainConversationFrame') = 'null'
+              AND json_extract(${savedReceiptInput}, '$.request.submitSource') = 'composer'
+              AND json_extract(${savedReceiptInput}, '$.coordination') IS NULL)
+          ))
+      )
+    )
+  ))
+)`;
+
 /** 位置は行が削除されても使えるが、別 Crew の位置として持ち込むことはできない。 */
 function decodePosition(
   id: string | undefined,
@@ -164,7 +203,7 @@ function readPage(
   db: DatabaseSync,
   owners: SessionTarget[],
   request: z.infer<typeof sessionLogRequestSchema>,
-  indexes: number[] | undefined,
+  thread: LogThread | undefined,
   after: LogPosition | undefined,
   before: LogPosition | undefined,
   limit: number,
@@ -179,22 +218,24 @@ function readPage(
     const owner = main ? "session_id" : "auxiliary_session_id";
     const table = main ? "session_messages_v6" : "auxiliary_session_messages";
     const messages = `FROM ${table} m JOIN ${kind} o ON m.${owner} = o.id`;
-    const turns = `FROM session_turns_v6 t JOIN ${kind} o ON t.${owner} = o.id`;
+    const turns = `FROM session_turns_v6 t JOIN ${kind} o ON t.${owner} = o.id
+      ${thread ? "AND t.id IN (SELECT id FROM frame_turns)" : ""}`;
     const receipts = `FROM session_turn_queue_v6 q JOIN ${kind} o
       ON q.${owner} = o.id AND q.incarnation_id = o.incarnation AND q.session_id = o.main_id
-      ${main ? "AND q.auxiliary_session_id IS NULL" : ""}`;
+      ${main ? "AND q.auxiliary_session_id IS NULL" : ""}
+      ${thread ? `AND ${threadReceipt}` : ""}`;
     if (types.includes("conversation")) {
       queries.push(
         `SELECT m.created_at, ${conversation}, o.owner_key, m.seq, 0 ${messages}
-         WHERE m.role IN ('user','assistant')${indexes === undefined ? "" : " AND m.seq IN (SELECT value FROM json_each(?))"}`,
+         WHERE m.role IN ('user','assistant')${thread ? " AND m.seq IN (SELECT seq FROM frame_messages)" : ""}`,
       );
-      if (indexes !== undefined) inputs.push(JSON.stringify(indexes));
     }
     if (types.includes("operation"))
       queries.push(
         `SELECT m.created_at, ${operation}, o.owner_key, m.seq, j.key ${messages},
          json_each(${operationArray}, '$.operationTimeline') j
-         WHERE j.key >= 0 AND typeof(j.key) = 'integer' AND ${validOperation}`,
+         WHERE j.key >= 0 AND typeof(j.key) = 'integer' AND ${validOperation}
+         ${thread ? "AND m.seq IN (SELECT seq FROM frame_links)" : ""}`,
       );
     if (types.includes("execution"))
       queries.push(
@@ -204,6 +245,20 @@ function readPage(
         `SELECT q.updated_at, 5, o.owner_key, q.sequence, 0 ${receipts} WHERE q.state IN (${terminalStates})`,
       );
   }
+  const frame = thread
+    ? `frame(json) AS (VALUES (?)),
+       frame_messages(seq) AS (SELECT value FROM frame, json_each(frame.json, '$.messages')),
+       frame_links(seq) AS (SELECT value FROM frame, json_each(frame.json, '$.linkedMessages')),
+       frame_turns(id) AS (
+         SELECT t.id FROM session_turns_v6 t JOIN main o ON o.id = t.session_id
+         WHERE t.auxiliary_session_id IS NULL AND (
+           COALESCE(t.user_message_seq, t.assistant_message_seq) IN (SELECT seq FROM frame_links)
+           OR (t.user_message_seq IS NULL AND CAST(t.id AS TEXT) IN (
+             SELECT value FROM frame, json_each(frame.json, '$.inboundTurns')
+           ))
+         )
+       ),`
+    : "";
   const clauses = ["time IS NOT NULL"];
   for (const [operator, value] of [
     [">=", request.from],
@@ -230,6 +285,7 @@ function readPage(
         FROM json_each(?)
       ), main AS (SELECT * FROM owners WHERE kind = 'main'),
       auxiliary AS (SELECT * FROM owners WHERE kind = 'auxiliary'),
+      ${frame}
       keys(stamp, source, owner_key, row_key, item_key) AS (${queries.join(" UNION ALL ")}),
       dated AS (SELECT session_activity_ms(stamp) AS time, source, owner_key, row_key, item_key FROM keys)
       SELECT * FROM dated WHERE ${clauses.join(" AND ")} ORDER BY ${order} LIMIT ?`,
@@ -244,6 +300,7 @@ function readPage(
           conversationPeerKey(owner),
         ]),
       ),
+      ...(thread ? [JSON.stringify(thread)] : []),
       ...inputs,
       limit + 1,
     ) as LogKey[];
@@ -365,8 +422,9 @@ function readItem(
   const receipt = db
     .prepare(
       `SELECT id, user_message_seq,
-      ${source === conversation ? "json_extract(COALESCE(dispatched_json, accepted_json, captured_json), '$.origin')" : "NULL"} AS origin
-      FROM session_turn_queue_v6 WHERE ${receiptWhere}
+      ${source === conversation ? `json_extract(${savedReceiptInput}, '$.origin')` : "NULL"} AS origin,
+      ${source === conversation ? `json_extract(${savedReceiptInput}, '$.retrySource.origin.kind')` : "NULL"} AS retry_origin_kind
+      FROM session_turn_queue_v6 q WHERE ${receiptWhere}
         AND (user_message_seq = ? OR (turn_id = ? AND input_turn_id IS NULL))
       ORDER BY (user_message_seq IS ?) DESC, sequence DESC LIMIT 1`,
     )
@@ -380,6 +438,7 @@ function readItem(
         id: string;
         user_message_seq: number | null;
         origin: string | null;
+        retry_origin_kind: string | null;
       }
     | undefined;
   const linked = {
@@ -396,7 +455,17 @@ function readItem(
     return {
       ...linked,
       type: "conversation",
-      ...projectLogConversation(db, target, { table, owner }, row, origin, own),
+      ...projectLogConversation(
+        db,
+        target,
+        { table, owner },
+        row,
+        origin,
+        receipt?.user_message_seq === row_key
+          ? receipt.retry_origin_kind
+          : null,
+        own,
+      ),
     };
   }
   const storedOperation = db
@@ -495,18 +564,17 @@ export function readSessionLogs(
       message: "Use a log ID returned for the bound Crew.",
     } as const;
   }
-  let indexes: number[] | undefined;
+  let frame: LogThread | undefined;
   if (request.thread !== undefined && selected?.kind === "main") {
     const projection = readConversationThreads(db, selected);
-    const thread = request.thread;
-    indexes =
-      thread === null
-        ? projection.initialMessageIndexes
-        : projection.children.find(
-            ({ target }) =>
-              conversationPeerKey(thread) === conversationPeerKey(target),
-          )?.messageIndexes;
-    if (!indexes)
+    const peer = request.thread;
+    const child =
+      peer &&
+      projection.children.find(
+        ({ target }) =>
+          conversationPeerKey(peer) === conversationPeerKey(target),
+      );
+    if (peer && !child)
       return {
         ok: false,
         code: "EXECUTION_THREAD_UNAVAILABLE",
@@ -514,6 +582,24 @@ export function readSessionLogs(
         message:
           "The peer does not identify an available thread of this Main Session.",
       } as const;
+    const messages = child
+      ? child.messageIndexes
+      : projection.initialMessageIndexes;
+    const otherFrames = projection.children.filter((entry) => entry !== child);
+    const otherMessages = new Set(
+      otherFrames.flatMap((entry) => entry.messageIndexes),
+    );
+    const otherTurns = new Set(
+      otherFrames.flatMap((entry) => entry.inboundTurnIds),
+    );
+    frame = {
+      peer,
+      messages,
+      linkedMessages: messages.filter((seq) => !otherMessages.has(seq)),
+      inboundTurns: child
+        ? child.inboundTurnIds.filter((id) => !otherTurns.has(id))
+        : [],
+    };
   }
   const selectedMains = new Set<string>();
   if (selected?.kind === "main") selectedMains.add(selected.sessionId);
@@ -534,7 +620,7 @@ export function readSessionLogs(
       ),
     );
   const limit = request.limit ?? SESSION_HISTORY_DEFAULT_LIST_LIMIT;
-  const rows = readPage(db, owners, request, indexes, after, before, limit);
+  const rows = readPage(db, owners, request, frame, after, before, limit);
   const items = rows
     .slice(0, limit)
     .map((row) =>

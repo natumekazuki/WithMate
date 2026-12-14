@@ -541,12 +541,17 @@ export function projectLogConversation(
   layout: Layout,
   row: MessageRow,
   origin: SessionTurnQueueOrigin | null,
+  retryOriginKind: string | null,
   own: boolean,
 ) {
   const message = decodeMessage(row, target.sessionId);
   const source = origin ?? message.turnInput?.origin;
+  // GUI が再試行しても、元の専用入力を他 Session 向けの本文にしない。
   const hidden =
-    !own && (origin?.kind === "command" || origin?.kind === "schedule");
+    !own &&
+    [source?.kind, retryOriginKind].some(
+      (kind) => kind === "command" || kind === "schedule",
+    );
   const preview = hidden
     ? null
     : sliceText(message.text, 0, SESSION_HISTORY_PREVIEW_CHARS);
