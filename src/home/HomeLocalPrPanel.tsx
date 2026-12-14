@@ -16,6 +16,7 @@ import {
   useHomeLocalPr,
   useHomeLocalPrOpen,
   useHomeLocalPrRows,
+  type HomeLocalPrOpenState,
 } from "./use-home-local-pr.js";
 import { localPrReviewLabel } from "../local-pr/local-pr-review.js";
 
@@ -29,8 +30,10 @@ const stateLabels = {
 /** 保存済みの PR の状態別件数と、各 PR を開く操作をリポジトリ単位で描画する。 */
 export function HomeLocalPrPanel({
   api = getWithMateApi(),
+  windowOpen,
 }: {
   api?: HomeLocalPrApi | null;
+  windowOpen?: HomeLocalPrOpenState;
 }) {
   const [filter, setFilter] = useState<HomeLocalPrRowsInput["state"]>("open");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -62,6 +65,7 @@ export function HomeLocalPrPanel({
           )}
           <HomeLocalPrOpen
             api={api}
+            sharedOpen={windowOpen}
             className="launch-toggle home-local-pr-window"
             label="Open Pull Requests"
           >
@@ -170,6 +174,7 @@ function HomeLocalPrRow({
 function HomeLocalPrOpen({
   api,
   target,
+  sharedOpen,
   children,
   className,
   label,
@@ -177,14 +182,16 @@ function HomeLocalPrOpen({
 }: {
   api: HomeLocalPrApi;
   target?: LocalPrWindowTarget;
+  sharedOpen?: HomeLocalPrOpenState;
   children: ReactNode;
   className: string;
   label?: string;
   describedBy?: string;
 }) {
-  const { opening, error, open } = useHomeLocalPrOpen(() =>
-    api.openHomeLocalPr(target),
-  );
+  const ownOpen = useHomeLocalPrOpen(() => api.openHomeLocalPr(target));
+  const { opening, open } = sharedOpen ?? ownOpen;
+  // 親ヘッダーと起動状態を共有する一覧入口では、エラー表示と Retry をヘッダー側の1か所へまとめる。
+  const error = sharedOpen ? false : ownOpen.error;
 
   return (
     <>

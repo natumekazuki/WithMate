@@ -1162,6 +1162,8 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
   });
 
   const openCalls: unknown[][] = [];
+  let pendingOpen: ReturnType<typeof createDeferred<void>> | null = null;
+  let shouldFailOpen = false;
   const api: Partial<WithMateWindowApi> = {
     /** 起動済みの Mate を返す。 */
     getMateState: async () => "active",
@@ -1230,9 +1232,16 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
     listHomeLocalPrRows: async () => [],
     /** PR 一覧更新通知は発生させない。 */
     subscribeHomeLocalPrs: () => () => {},
-    /** 呼ばれた引数をそのまま記録し、対象指定が渡らないことを検証する。 */
+    /** 呼ばれた引数をそのまま記録し、対象指定が渡らないことと待機・失敗復帰を検証する。 */
     openHomeLocalPr: async (...args: unknown[]) => {
       openCalls.push(args);
+      if (pendingOpen) {
+        await pendingOpen.promise;
+        return;
+      }
+      if (shouldFailOpen) {
+        throw new Error("store unavailable");
+      }
     },
   };
   dom.window.withmate = api as WithMateWindowApi;
@@ -1252,6 +1261,21 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
+    const searchInput = rootElement.querySelector<HTMLInputElement>(
+      'input[type="search"]',
+    );
+    assert.ok(searchInput);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        dom.window.HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(searchInput, "keep-search");
+      searchInput.dispatchEvent(
+        new dom.window.Event("input", { bubbles: true }),
+      );
+    });
+    assert.equal(searchInput.value, "keep-search");
+
     const shortcut = rootElement.querySelector<HTMLButtonElement>(
       ".home-nav-rail-actions .home-local-pr-window-button",
     );
@@ -1263,6 +1287,7 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
 
     await act(async () => shortcut.click());
     assert.deepEqual(openCalls, [[undefined]]);
+    assert.equal(searchInput.value, "keep-search");
     assert.equal(
       rootElement
         .querySelector('.home-pane-toggle [role="tab"][aria-selected="true"]')
@@ -1295,8 +1320,25 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
     });
     assert.equal(statusSelect.value, "merged");
 
+    const panelOpenButton = rootElement.querySelector<HTMLButtonElement>(
+      ".home-local-pr-window",
+    );
+    assert.ok(panelOpenButton);
+    pendingOpen = createDeferred<void>();
     await act(async () => shortcut.click());
+    assert.equal(shortcut.disabled, true);
+    assert.equal(panelOpenButton.disabled, true);
+    assert.equal(shortcut.getAttribute("aria-busy"), "true");
+    assert.equal(panelOpenButton.getAttribute("aria-busy"), "true");
+    await act(async () => panelOpenButton.click());
+    assert.equal(openCalls.length, 2);
+    await act(async () => pendingOpen!.resolve());
+    pendingOpen = null;
+    assert.equal(shortcut.disabled, false);
+    assert.equal(panelOpenButton.disabled, false);
+
     assert.deepEqual(openCalls, [[undefined], [undefined]]);
+    assert.equal(searchInput.value, "keep-search");
     assert.equal(
       rootElement
         .querySelector('.home-pane-toggle [role="tab"][aria-selected="true"]')
@@ -1311,6 +1353,30 @@ test("HomeAppの左下PRショートカットはタブやPRフィルタを変え
     assert.equal(
       rootElement.querySelector(".home-local-pr-toolbar h2")?.textContent,
       "app",
+    );
+
+    shouldFailOpen = true;
+    await act(async () => panelOpenButton.click());
+    const prAlerts = Array.from(
+      rootElement.querySelectorAll('[role="alert"]'),
+    ).filter((element) =>
+      element.textContent?.includes("Could not open Pull Requests."),
+    );
+    assert.equal(prAlerts.length, 1);
+    assert.equal(
+      rootElement.querySelector('.home-local-pr-panel [role="alert"]'),
+      null,
+    );
+    shouldFailOpen = false;
+    const retry = prAlerts[0]?.querySelector<HTMLButtonElement>("button");
+    assert.ok(retry);
+    await act(async () => retry.click());
+    assert.equal(
+      Array.from(rootElement.querySelectorAll('[role="alert"]')).filter(
+        (element) =>
+          element.textContent?.includes("Could not open Pull Requests."),
+      ).length,
+      0,
     );
   } finally {
     await act(async () => root?.unmount());

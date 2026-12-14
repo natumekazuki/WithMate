@@ -17,6 +17,7 @@ import type { HomeRightPaneView } from "./HomeHeader.js";
 import { HomeMonitorContent } from "./HomeMonitorContent.js";
 import { HomePreviewsPanel } from "./HomePreviewsPanel.js";
 import { HomeLocalPrPanel } from "./HomeLocalPrPanel.js";
+import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
 import { HomeSchedulesPanel } from "./HomeSchedulesPanel.js";
 
 /** 現在の右ペインに表示する検索・監視・Character の状態と、各操作の実行先。 */
@@ -49,6 +50,7 @@ export type HomeRightPaneProps = {
     sessionId: string,
     point: SessionMonitorContextMenuPoint,
   ) => void;
+  localPrWindowOpen?: HomeLocalPrOpenState;
 };
 
 /** Crew パネルを保持し、選択タブに応じて監視、プレビュー、または Character 一覧を表示する。 */
@@ -77,6 +79,7 @@ export function HomeRightPane({
   scheduleNavigationToken = 0,
   onChangeScheduleTargetFilter,
   onShowSessionMonitorContextMenu,
+  localPrWindowOpen,
 }: HomeRightPaneProps) {
   return (
     <section className="panel home-right-pane rise-3">
@@ -124,7 +127,7 @@ export function HomeRightPane({
           onChangeSelectedTarget={onChangeScheduleTargetFilter ?? (() => {})}
         />
       ) : rightPaneView === "localPr" ? (
-        <HomeLocalPrPanel />
+        <HomeLocalPrPanel windowOpen={localPrWindowOpen} />
       ) : rightPaneView === "characters" ? (
         <section
           id="home-panel-characters"

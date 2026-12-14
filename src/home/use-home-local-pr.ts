@@ -135,12 +135,17 @@ export function useHomeLocalPrRows(
   );
 }
 
-/** 共通 PR 画面の重複起動を防ぎながら開き、失敗時の再試行状態も管理する。 */
-export function useHomeLocalPrOpen(openTarget: () => Promise<void>): {
+/** 対象未指定の PR ウィンドウ起動処理と、その待機・失敗状態。 */
+export type HomeLocalPrOpenState = {
   opening: boolean;
   error: boolean;
   open: () => Promise<void>;
-} {
+};
+
+/** 共通 PR 画面の重複起動を防ぎながら開き、失敗時の再試行状態も管理する。 */
+export function useHomeLocalPrOpen(
+  openTarget: () => Promise<void>,
+): HomeLocalPrOpenState {
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState(false);
   const openingRef = useRef(false);
