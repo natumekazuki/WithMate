@@ -16054,7 +16054,8 @@ var steerOrigin = origin.omit({
 	sourceTurnPhase: true,
 	subagentResults: true,
 	subagentRequest: true,
-	command: true
+	command: true,
+	commandCheckIn: true
 }).extend({
 	kind: literal("session"),
 	operation: literal("steer"),

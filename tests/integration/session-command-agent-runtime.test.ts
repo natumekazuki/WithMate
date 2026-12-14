@@ -3210,7 +3210,7 @@ test(
     const holdCmd = (gate: string) =>
       `${windows ? "" : "exec "}"${process.execPath}" "${script}" "${gate}"`;
 
-    // 1. 別 Turn でキュー閉塞中 (+15m が queued のまま +30m 到来) → 1 件維持、停止で canceled かつ以後通知なし。
+    // 1. 同一実行の確認が queued / starting / running の間は次間隔を積まず、完了後だけ次を積む。停止で未配送だけ canceled かつ以後通知なし。
     const firstId = randomUUID();
     await main.mcp("command_run", {
       requestId: firstId,
@@ -3231,28 +3231,85 @@ test(
     const firstReceipt = task.notified[0]!;
     assert.equal(firstReceipt.state, "queued");
 
-    // +30m 到来しても同一実行の未配送が 1 件あるため増やさず、余分な canceled 履歴も作らない。
+    // +30m 到来しても同一実行の queued 確認が 1 件あるため増やさず、余分な canceled 履歴も作らない。
     await clock.advance(15 * 60_000);
-    const mainReceiptsBeforeStop = (
+    const mainReceiptsWhileQueued = (
       await task.store().queue.listReceipts(task.target)
     ).receipts;
-    assert.equal(mainReceiptsBeforeStop.length, 1);
-    assert.equal(mainReceiptsBeforeStop[0]?.id, firstReceipt.id);
-    assert.equal(mainReceiptsBeforeStop[0]?.state, "queued");
+    assert.equal(mainReceiptsWhileQueued.length, 1);
+    assert.equal(mainReceiptsWhileQueued[0]?.id, firstReceipt.id);
+    assert.equal(mainReceiptsWhileQueued[0]?.state, "queued");
+
+    // starting 状態のまま +45m 到来しても同一実行の次確認は積まない。
+    const claimedStarting = await task.store().queue.claimNext(task.target);
+    assert.equal(claimedStarting?.id, firstReceipt.id);
+    assert.equal(claimedStarting?.state, "starting");
+    await clock.advance(15 * 60_000);
+    const mainReceiptsWhileStarting = (
+      await task.store().queue.listReceipts(task.target)
+    ).receipts;
+    assert.equal(mainReceiptsWhileStarting.length, 1);
+    assert.equal(mainReceiptsWhileStarting[0]?.id, firstReceipt.id);
+    assert.equal(mainReceiptsWhileStarting[0]?.state, "starting");
+
+    // running 状態のまま +60m 到来しても同一実行の次確認は積まない。
+    const runningTurn = await task.store().turn.createSessionTurn({
+      sessionId: task.target.sessionId,
+      createdAt: "2026-12-15T00:00:00.000Z",
+      phase: "running",
+      provider: task.recipient.provider,
+      model: task.recipient.executionOptions.model,
+      reasoningEffort: task.recipient.executionOptions.reasoningEffort,
+      approvalMode: task.recipient.executionOptions.approvalMode,
+      threadId: "",
+      errorMessage: "",
+      userMessageSeq: 0,
+    });
+    await task.store().queue.markStarted(task.target, firstReceipt.id, {
+      turnId: String(runningTurn.id),
+      userMessageSeq: 0,
+    });
+    await clock.advance(15 * 60_000);
+    const mainReceiptsWhileRunning = (
+      await task.store().queue.listReceipts(task.target)
+    ).receipts;
+    assert.equal(mainReceiptsWhileRunning.length, 1);
+    assert.equal(mainReceiptsWhileRunning[0]?.id, firstReceipt.id);
+    assert.equal(mainReceiptsWhileRunning[0]?.state, "running");
+
+    // 確認 Turn 完了後に +75m が来たら、次の確認が通常どおり積まれる。
+    await task.store().queue.settle(task.target, firstReceipt.id, "completed");
+    await clock.advance(15 * 60_000);
+    await until(async () => task.notified.length === 2 || undefined);
+    const secondReceipt = task.notified[1]!;
+    assert.equal(secondReceipt.state, "queued");
+    assert.equal(
+      secondReceipt.captured.origin?.commandCheckIn?.executionId,
+      firstId,
+    );
+    assert.equal(secondReceipt.captured.origin?.commandCheckIn?.sequence, 5);
+    assert.equal(
+      secondReceipt.captured.origin?.commandCheckIn?.elapsedMinutes,
+      75,
+    );
     assert.equal(task.commandService().isCheckInPending(firstId), true);
 
-    // 停止すると未配送の check-in が canceled になり、isCheckInPending も即 false になる。
+    // 停止すると未配送の check-in だけが canceled になり（完了済みは保持）、isCheckInPending も即 false になる。
     await main.mcp("command_stop", { executionId: firstId });
     assert.equal(task.commandService().isCheckInPending(firstId), false);
     await until(
       async () => (await main.get(firstId)).state === "stopped" || undefined,
     );
-    const afterStop = await task
+    const afterStopFirst = await task
       .store()
       .queue.getReceiptById(task.target, firstReceipt.id);
-    assert.equal(afterStop?.state, "canceled");
+    assert.equal(afterStopFirst?.state, "completed");
+    const afterStopSecond = await task
+      .store()
+      .queue.getReceiptById(task.target, secondReceipt.id);
+    assert.equal(afterStopSecond?.state, "canceled");
     await clock.advance(30 * 60_000);
-    assert.equal(task.notified.length, 1);
+    assert.equal(task.notified.length, 2);
 
     // 2. starting 境界: dispatcher が starting に取った直後にコマンドが停止された場合、開始前判定で canceled に収束。
     const startingId = randomUUID();
@@ -3271,8 +3328,8 @@ test(
     });
     await until(async () => clock.pendingCount() === 1 || undefined);
     await clock.advance(5 * 60_000);
-    await until(async () => task.notified.length === 2 || undefined);
-    const checkInForStarting = task.notified[1]!;
+    await until(async () => task.notified.length === 3 || undefined);
+    const checkInForStarting = task.notified[2]!;
 
     const enteredDispatch = Promise.withResolvers<void>();
     const releaseDispatch = Promise.withResolvers<void>();
@@ -3360,7 +3417,7 @@ test(
           !task.commandService().isCheckInPending(flushId) || undefined,
       );
       await clock.advance(10 * 60_000);
-      assert.equal(task.notified.length, 2);
+      assert.equal(task.notified.length, 3);
       flushRelease.resolve();
       await until(
         async () =>
@@ -3392,7 +3449,7 @@ test(
     replaceAuxiliaryIncarnation(task.directory, task.auxTarget.sessionId);
     await clock.advance(5 * 60_000);
     await delay(50);
-    assert.equal(task.notified.length, 2);
+    assert.equal(task.notified.length, 3);
     assert.equal(clock.pendingCount(), 0);
     await writeFile(staleGate, "");
     await until(

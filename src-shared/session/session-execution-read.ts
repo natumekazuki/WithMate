@@ -322,6 +322,7 @@ const steerOrigin = origin
     subagentResults: true,
     subagentRequest: true,
     command: true,
+    commandCheckIn: true,
   })
   .extend({
     kind: z.literal("session"),

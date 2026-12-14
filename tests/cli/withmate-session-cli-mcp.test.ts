@@ -881,7 +881,10 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
     assert.equal(schema.exit, 0);
     const cliOperations = schema.value.operations as Record<
       string,
-      { input: (typeof tools)[number]["inputSchema"] }
+      {
+        input: (typeof tools)[number]["inputSchema"];
+        success: Record<string, unknown>;
+      }
     >;
     for (const operation of [
       "create_child",
@@ -916,6 +919,28 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
       assert.equal(cliInput.additionalProperties, false, operation);
       assert.equal(mcpInput.additionalProperties, false, operation);
     }
+    // 通常 Turn 専用の commandCheckIn は get_execution 出力に含め、Steer 専用の list_sent_steers 出力からは両入口で除外する。
+    const mcpSteers = tools.find(
+      (tool) => tool.name === "session.list_sent_steers",
+    );
+    const mcpExecution = tools.find(
+      (tool) => tool.name === "session.get_execution",
+    );
+    assert.ok(mcpSteers?.outputSchema);
+    assert.ok(mcpExecution?.outputSchema);
+    assert.doesNotMatch(
+      JSON.stringify(cliOperations.list_sent_steers.success),
+      /"commandCheckIn"/,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(mcpSteers.outputSchema),
+      /"commandCheckIn"/,
+    );
+    assert.match(
+      JSON.stringify(cliOperations.get_execution.success),
+      /"commandCheckIn"/,
+    );
+    assert.match(JSON.stringify(mcpExecution.outputSchema), /"commandCheckIn"/);
   } finally {
     await client.close();
     await server.close();

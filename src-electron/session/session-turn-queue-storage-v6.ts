@@ -518,7 +518,7 @@ export class SessionTurnQueueStorageV6 {
     ).receipt;
   }
 
-  /** 実行中コマンドの定期確認を同じ Session 個体の通常 Turn として保存する。同一実行の未配送確認が既にあれば重複させない。 */
+  /** 実行中コマンドの定期確認を同じ Session 個体の通常 Turn として保存する。同一実行の確認が待機・開始・実行中なら重複させない。 */
   enqueueCommandCheckIn(
     target: SessionTarget,
     checkIn: SessionCommandCheckIn,
@@ -540,7 +540,7 @@ export class SessionTurnQueueStorageV6 {
         .prepare(
           `SELECT 1 FROM session_turn_queue_v6
            WHERE COALESCE(auxiliary_session_id, session_id) = ? AND incarnation_id = ?
-             AND state = 'queued'
+             AND state IN ('queued', 'starting', 'running')
              AND json_extract(accepted_json, '$.origin.kind') = 'command-check-in'
              AND json_extract(accepted_json, '$.origin.commandCheckIn.executionId') = ?
            LIMIT 1`,
