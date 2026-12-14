@@ -2056,15 +2056,16 @@ export class AuxiliarySessionService {
       throw new Error(
         "Saving was canceled because the Auxiliary Session was deleted or changed.",
       );
+    this.notifyRuntimeMessagesCommitted(stored.parentSessionId);
     const overlaid = this.overlayExecutionOptions(stored);
     const parent = await this.deps.getParentSession(overlaid.parentSessionId);
     if (!parent) {
       throw new Error("The parent session could not be found.");
     }
-    this.notifyRuntimeMessagesCommitted(stored.parentSessionId);
     if (
       terminalCommit.phase === "completed" &&
       assistantMessage.mentionsUser === true &&
+      assistantMessage.text.trim().length > 0 &&
       options.isManagedSubagent === false &&
       parent.sessionKind === "default"
     ) {

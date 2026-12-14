@@ -558,7 +558,8 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
   };
   let mainLive: LiveSessionRunState | null = null;
   let mainTurnSeq = 0;
-  let mainScenario: "mention-notify-throws" | "mention-off" | "failed" =
+  let mainScenario:
+    "mention-notify-throws" | "mention-blank" | "mention-off" | "failed" =
     "mention-notify-throws";
   let mainNotificationAttempts = 0;
   const mainAdapter: ProviderCodingAdapter = {
@@ -580,7 +581,7 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
     invalidateSessionThread: async () => {},
     /** 全スレッド無効化を省略する。 */
     invalidateAllSessionThreads: async () => {},
-    /** シナリオに応じてメンションON/OFF・失敗を実行する。 */
+    /** シナリオに応じてメンションON/OFF・空白本文・失敗を実行する。 */
     runSessionTurn: async () => {
       const turnId = mainLive?.sessionTurnId ?? "";
       if (mainScenario !== "mention-off") {
@@ -595,6 +596,14 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
       }
       if (mainScenario === "failed") {
         throw new Error("Simulated provider failure");
+      }
+      if (mainScenario === "mention-blank") {
+        return {
+          assistantText: "   \n\t  ",
+          lastNonEmptyAssistantMessageText: "",
+          threadId: "thread-main",
+          usage: null,
+        };
       }
       return {
         assistantText: `Main reply ${mainScenario}`,
@@ -686,6 +695,11 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
     executionOptions,
     userMessage: "First",
   });
+  mainScenario = "mention-blank";
+  await mainRuntime.runSessionTurn("main-rt", {
+    executionOptions,
+    userMessage: "Blank reply",
+  });
   mainScenario = "mention-off";
   await mainRuntime.runSessionTurn("main-rt", {
     executionOptions,
@@ -697,7 +711,7 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
     userMessage: "Third",
   });
 
-  assert.equal(mainNotificationAttempts, 3);
+  assert.equal(mainNotificationAttempts, 4);
   assert.deepEqual(
     mentionService
       .listForSession("main-rt", "inc-main-rt")
@@ -721,7 +735,27 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
         messageCount: 0,
       },
     ],
+    [
+      "aux-blank",
+      {
+        ...makeAuxiliary("aux-blank", "main-rt", "aux-inc-blank"),
+        messageCount: 0,
+      },
+    ],
+    [
+      "aux-missing-parent",
+      {
+        ...makeAuxiliary(
+          "aux-missing-parent",
+          "main-rt",
+          "aux-inc-missing-parent",
+        ),
+        messageCount: 0,
+      },
+    ],
   ]);
+  let failParentRead = false;
+  const committedParentNotifications: string[] = [];
   const auxStorageStub = {
     /** 保存済み Auxiliary メタデータを返す。 */
     getAuxiliarySessionMetadata: async (id: string) =>
@@ -785,9 +819,13 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
       codexReviewer: "user",
       customAgentName: "",
     }),
-    /** 親 Main Session を返す。 */
+    /** 親 Main Session を返す。親消失シナリオでは null を返す。 */
     getParentSession: async (parentId) =>
-      parentId === mainSession.id ? mainSession : null,
+      !failParentRead && parentId === mainSession.id ? mainSession : null,
+    /** 確定保存後の親向け更新通知を記録する。 */
+    onRuntimeMessagesCommitted: (parentId) => {
+      committedParentNotifications.push(parentId);
+    },
     /** メモリストレージを返す。 */
     getStorage: () => auxStorageStub as never,
     /** キャラクター一覧ダミー。 */
@@ -825,8 +863,9 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
         true,
       );
       return {
-        assistantText: `Aux reply for ${id}`,
-        lastNonEmptyAssistantMessageText: `Aux reply for ${id}`,
+        assistantText: id === "aux-blank" ? " \n\t " : `Aux reply for ${id}`,
+        lastNonEmptyAssistantMessageText:
+          id === "aux-blank" ? "" : `Aux reply for ${id}`,
         threadId: `thread-${id}`,
         usage: null,
       };
@@ -907,12 +946,16 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
     executionOptions,
     userMessage: "Run normal aux",
   });
+  await auxRuntime.runSessionTurn("aux-blank", {
+    executionOptions,
+    userMessage: "Run blank aux",
+  });
   await auxRuntime.runSessionTurn("aux-managed", {
     executionOptions,
     userMessage: "Run managed subagent",
   });
 
-  assert.equal(auxNotifications, 2);
+  assert.equal(auxNotifications, 3);
   const storedAll = mentionService.listAll();
   const normalAuxMention = storedAll.find(
     (entry) => entry.target.sessionId === "aux-normal",
@@ -926,9 +969,47 @@ test("実終端配線はMainと通常Auxの成功確定メンションだけを�
     mainIncarnationId: "inc-main-rt",
   });
   assert.equal(
+    storedAll.some((entry) => entry.target.sessionId === "aux-blank"),
+    false,
+  );
+  assert.equal(
     storedAll.some((entry) => entry.target.sessionId === "aux-managed"),
     false,
   );
+
+  // 3. 保存成功後に親取得が失敗しても、確定保存の更新通知は落ちず未読メンションも推測登録されない。
+  committedParentNotifications.length = 0;
+  const runtimeMissingParent =
+    await auxService.getAuxiliaryRuntimeSession("aux-missing-parent");
+  assert.ok(runtimeMissingParent);
+  failParentRead = true;
+  await assert.rejects(
+    auxService.appendTerminalSession(
+      {
+        ...runtimeMissingParent,
+        messages: [
+          {
+            role: "assistant",
+            text: "Saved before parent vanished",
+            mentionsUser: true,
+          },
+        ],
+      },
+      {
+        turnId: 99,
+        sessionId: "aux-missing-parent",
+        phase: "completed",
+        assistantMessageSeq: 0,
+        threadId: "",
+        errorMessage: "",
+        completedAt: "2026-12-15T01:22:00.000Z",
+      },
+      { isManagedSubagent: false },
+    ),
+    /parent session could not be found/i,
+  );
+  assert.deepEqual(committedParentNotifications, ["main-rt"]);
+  assert.equal(mentionService.listForSession("aux-missing-parent").length, 0);
 });
 
 // @test-value v2
@@ -1054,7 +1135,40 @@ test("verifyOpenUserMentionTargetは不正要求や履歴未取得で未読を�
     [20],
   );
 
-  // 4. 保存応答本文を確認できれば親 Session ID のみを返す。
+  // 4. 保存行が実在するものの本文が空・空白だけの場合は遷移拒否し、既読にも孤児整理にもしない。
+  await assert.rejects(
+    verifyOpenUserMentionTarget(
+      service,
+      { target: auxTarget, turnId: 20, assistantMessageSeq: 1 },
+      {
+        /** 親 Main を返す。 */
+        getSessionSummary: async () => parentSummary,
+        /** Auxiliary を返す。 */
+        getAuxiliarySessionMetadata: async () => auxMeta,
+        /** 管理 Subagent ではない。 */
+        getManagedSubagentCaller: async () => null,
+        /** Main 履歴は未使用。 */
+        getMainConversationPage: async () => null,
+        /** 保存行は存在するが本文が空白だけの履歴ページを返す。 */
+        getAuxiliaryConversationPage: async () => ({
+          sessionId: "aux-1",
+          incarnationId: "aux-inc-1",
+          startIndex: 0,
+          totalCount: 2,
+          hasOlder: false,
+          hasNewer: false,
+          messages: [{ role: "assistant", text: "   ", historyIndex: 1 }],
+        }),
+      },
+    ),
+    /no readable body/i,
+  );
+  assert.deepEqual(
+    service.listForSession("aux-1").map((item) => item.turnId),
+    [20],
+  );
+
+  // 5. 保存応答本文を確認できれば親 Session ID のみを返す。
   const verified = await verifyOpenUserMentionTarget(
     service,
     { target: auxTarget, turnId: 20, assistantMessageSeq: 1 },

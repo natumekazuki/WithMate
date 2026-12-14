@@ -51,8 +51,10 @@ export class SessionUserMentionService {
     private readonly onChanged: (event: UserMentionsChangedEvent) => void,
   ) {}
 
-  /** 成功確定したメンション付き最終回答を未読として登録し、新規追加時のみ変化を通知する。 */
+  /** 成功確定したメンション付き最終回答を未読として登録し、空・空白本文や重複を除いて新規追加時のみ変化を通知する。 */
   recordMention(input: RecordUnreadUserMentionInput): boolean {
+    const preview = formatUserMentionPreview(input.assistantText);
+    if (!preview) return false;
     const key = userMentionItemKey(input.target, input.turnId);
     if (this.mentions.has(key)) return false;
     this.mentions.set(key, {
@@ -60,7 +62,7 @@ export class SessionUserMentionService {
       turnId: input.turnId,
       assistantMessageSeq: input.assistantMessageSeq,
       completedAt: input.completedAt,
-      preview: formatUserMentionPreview(input.assistantText),
+      preview,
     });
     this.onChanged({ sessionIds: [input.target.sessionId] });
     return true;
@@ -408,7 +410,8 @@ export function recordCompletedMainUserMention(
     terminalCommit.phase !== "completed" ||
     persisted.sessionKind !== "default" ||
     finalMessage?.role !== "assistant" ||
-    finalMessage.mentionsUser !== true
+    finalMessage.mentionsUser !== true ||
+    !finalMessage.text.trim()
   ) {
     return false;
   }
@@ -467,7 +470,7 @@ export async function verifyOpenUserMentionTarget(
     const message = page.messages.find(
       (entry) => entry.historyIndex === request.assistantMessageSeq,
     );
-    if (!message || message.role !== "assistant" || !message.text.trim()) {
+    if (!message || message.role !== "assistant") {
       service.purgeOrphanMention({
         target: request.target,
         turnId: request.turnId,
@@ -476,6 +479,9 @@ export async function verifyOpenUserMentionTarget(
       throw new Error(
         "The mentioned reply could not be found in saved history.",
       );
+    }
+    if (!message.text.trim()) {
+      throw new Error("The mentioned reply has no readable body.");
     }
     return { parentSessionId: summary.id };
   }
@@ -510,13 +516,16 @@ export async function verifyOpenUserMentionTarget(
   const message = page.messages.find(
     (entry) => entry.historyIndex === request.assistantMessageSeq,
   );
-  if (!message || message.role !== "assistant" || !message.text.trim()) {
+  if (!message || message.role !== "assistant") {
     service.purgeOrphanMention({
       target: request.target,
       turnId: request.turnId,
       assistantMessageSeq: request.assistantMessageSeq,
     });
     throw new Error("The mentioned reply could not be found in saved history.");
+  }
+  if (!message.text.trim()) {
+    throw new Error("The mentioned reply has no readable body.");
   }
   return { parentSessionId: parent.id };
 }

@@ -7,29 +7,6 @@ export type SessionResultReadApi = Pick<
   "getUnreadSessionResult" | "markSessionResultRead" | "onSessionTurnUpdated"
 >;
 
-/** フォーカス中の可視一覧に、対象要素の矩形が重なって表示されているかを判定する。 */
-export function isElementVisibleInMessageList(
-  list: HTMLElement,
-  content: HTMLElement,
-): boolean {
-  const document = list.ownerDocument;
-  const window = document.defaultView;
-  if (!window || !document.hasFocus() || document.visibilityState !== "visible")
-    return false;
-  const bounds = content.getBoundingClientRect();
-  const viewport = list.getBoundingClientRect();
-  return !(
-    bounds.width <= 0 ||
-    bounds.height <= 0 ||
-    viewport.width <= 0 ||
-    viewport.height <= 0 ||
-    Math.min(bounds.bottom, viewport.bottom, window.innerHeight) <=
-      Math.max(bounds.top, viewport.top, 0) ||
-    Math.min(bounds.right, viewport.right, window.innerWidth) <=
-      Math.max(bounds.left, viewport.left, 0)
-  );
-}
-
 /** 未読の保存済み応答がフォーカス中の画面で実際に表示されたときだけ既読を通知する。 */
 export function observeSessionResultRead(input: {
   api: SessionResultReadApi;
@@ -71,7 +48,20 @@ export function observeSessionResultRead(input: {
       : row?.querySelector<HTMLElement>(
           '.session-run-failure, [data-result-details-ready="true"]',
         );
-    if (!content || !isElementVisibleInMessageList(list, content)) return;
+    if (!content) return;
+    const bounds = content.getBoundingClientRect();
+    const viewport = list.getBoundingClientRect();
+    if (
+      bounds.width <= 0 ||
+      bounds.height <= 0 ||
+      viewport.width <= 0 ||
+      viewport.height <= 0 ||
+      Math.min(bounds.bottom, viewport.bottom, window.innerHeight) <=
+        Math.max(bounds.top, viewport.top, 0) ||
+      Math.min(bounds.right, viewport.right, window.innerWidth) <=
+        Math.max(bounds.left, viewport.left, 0)
+    )
+      return;
     const turnId = result.turnId;
     pendingTurnId = turnId;
     void api

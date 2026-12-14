@@ -297,6 +297,207 @@ test("未読メンションは確定本文そのものが見えた分だけ既�
 
 // @test-value v2
 // kind = "contract"
+// claim = "PreviewとSourceで本文と送信カードが同居しても、本文が画面外で送信カードだけ画面内なら既読にならず、本文テキストや画像が可視領域に入った時だけ既読になる"
+// oracle = { type = "contract", ref = "ISSUE-644" }
+// fault = "親rich-text全体の矩形交差や送信カード内のrich-textで、本文が見えていないのに誤消化する、または画像・コード本文を判定から落とす"
+// observable = "別座標の本文と送信カードに対する markSessionUserMentionRead 呼出履歴"
+// observation_boundary = "component-behavior"
+// scope = "Preview/Source同居送信カードの誤消化防止と画像本文の可視判定"
+// lifecycle = "permanent"
+// impact = "長い送信カードだけ見えて本文を読んでいない返信が誤って既読になる"
+// distinction = "単一要素の矩形テストでは同居した本文と送信カードの別座標による誤交差を検出できない"
+// @end-test-value
+/** Preview・Source の同居送信カードで本文が画面外なら誤消化せず、本文や画像が画面内に入って既読になることを検証する。 */
+test("PreviewとSourceで送信カードだけ可視でも誤消化せず応答本文や画像が画面内に入って既読になる", async () => {
+  const dom = new JSDOM(
+    '<!doctype html><div id="list">' +
+      '<div class="session-message-virtual-row" data-index="0">' +
+      '<div data-message-body="true">' +
+      '<div class="message-body rich-text" id="preview-root">' +
+      '<p id="preview-paragraph">Preview reply body</p>' +
+      '<div class="message-inline-content" id="preview-inline">' +
+      '<section class="session-outbound-inline">' +
+      '<div class="message-card assistant session-outbound">' +
+      '<div class="message-body rich-text" id="preview-sent-rich"><p id="preview-sent-p">Sent card preview</p></div>' +
+      "</div>" +
+      "</section>" +
+      "</div>" +
+      "</div>" +
+      "</div>" +
+      "</div>" +
+      '<div class="session-message-virtual-row" data-index="1">' +
+      '<div data-message-body="true">' +
+      '<pre class="message-body rich-text message-source-text" id="source-reply">Source reply body</pre>' +
+      '<section class="session-outbound-inline" id="source-outbound">' +
+      '<div class="message-card assistant session-outbound">' +
+      '<pre class="message-body rich-text message-source-text" id="source-sent">Sent source card</pre>' +
+      "</div>" +
+      "</section>" +
+      "</div>" +
+      "</div>" +
+      '<div class="session-message-virtual-row" data-index="2">' +
+      '<div data-message-body="true">' +
+      '<div class="message-body rich-text" id="image-root"><img id="reply-image" alt="Diagram" /></div>' +
+      "</div>" +
+      "</div>" +
+      "</div>",
+    { pretendToBeVisual: true },
+  );
+  const list = dom.window.document.getElementById("list")!;
+  Object.defineProperty(dom.window.document, "hasFocus", {
+    /** 前面フォーカス中を返す。 */
+    value: () => true,
+  });
+  Object.defineProperty(dom.window.document, "visibilityState", {
+    /** 可視状態を返す。 */
+    get: () => "visible" as DocumentVisibilityState,
+  });
+  Object.defineProperty(dom.window, "innerHeight", { value: 100 });
+  Object.defineProperty(dom.window, "innerWidth", { value: 400 });
+  /** 指定の上下座標を持つ矩形を作る。 */
+  const box = (top: number, bottom: number) => ({
+    top,
+    bottom,
+    left: 0,
+    right: 400,
+    width: 400,
+    height: Math.max(0, bottom - top),
+    x: 0,
+    y: top,
+    /** JSON 表現はテストで使用しない。 */
+    toJSON: () => ({}),
+  });
+  list.getBoundingClientRect = () => box(0, 100);
+
+  let previewParagraphBox = box(-60, -30);
+  let sourceReplyBox = box(-60, -30);
+  let replyImageBox = box(-60, -30);
+  const sentCardBox = box(10, 60);
+
+  dom.window.document.getElementById("preview-root")!.getBoundingClientRect =
+    () => box(-60, 60);
+  dom.window.document.getElementById(
+    "preview-paragraph",
+  )!.getBoundingClientRect = () => previewParagraphBox;
+  dom.window.document.getElementById("preview-inline")!.getBoundingClientRect =
+    () => sentCardBox;
+  dom.window.document.getElementById(
+    "preview-sent-rich",
+  )!.getBoundingClientRect = () => sentCardBox;
+  dom.window.document.getElementById("preview-sent-p")!.getBoundingClientRect =
+    () => sentCardBox;
+  dom.window.document.getElementById("source-reply")!.getBoundingClientRect =
+    () => sourceReplyBox;
+  dom.window.document.getElementById("source-outbound")!.getBoundingClientRect =
+    () => sentCardBox;
+  dom.window.document.getElementById("source-sent")!.getBoundingClientRect =
+    () => sentCardBox;
+  dom.window.document.getElementById("image-root")!.getBoundingClientRect =
+    () => replyImageBox;
+  dom.window.document.getElementById("reply-image")!.getBoundingClientRect =
+    () => replyImageBox;
+
+  Object.defineProperty(dom.window, "ResizeObserver", {
+    value: class {
+      /** 監視開始を無視する。 */
+      observe() {}
+      /** 監視解除を無視する。 */
+      disconnect() {}
+    },
+  });
+  const frames = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  dom.window.requestAnimationFrame = (callback) => {
+    frames.set(++frameId, callback);
+    return frameId;
+  };
+  dom.window.cancelAnimationFrame = (id) => {
+    frames.delete(id);
+  };
+
+  let mentions: UnreadSessionUserMention[] = [
+    {
+      sessionId: "main-1",
+      incarnationId: "inc-1",
+      turnId: 31,
+      assistantMessageSeq: 1,
+    },
+    {
+      sessionId: "main-1",
+      incarnationId: "inc-1",
+      turnId: 32,
+      assistantMessageSeq: 3,
+    },
+    {
+      sessionId: "main-1",
+      incarnationId: "inc-1",
+      turnId: 33,
+      assistantMessageSeq: 5,
+    },
+  ];
+  const ackedTurns: number[] = [];
+  const dispose = observeSessionUserMentionRead({
+    api: {
+      /** 現在の未読一覧を返す。 */
+      getSessionUnreadUserMentions: async () => [...mentions],
+      /** 既読になった Turn ID を記録する。 */
+      markSessionUserMentionRead: async (_s, _i, turnId) => {
+        ackedTurns.push(turnId);
+        mentions = mentions.filter((entry) => entry.turnId !== turnId);
+        return true;
+      },
+      /** 変更購読のダミー。 */
+      subscribeUserMentionsChanged: () => () => {},
+    },
+    sessionId: "main-1",
+    incarnationId: "inc-1",
+    list,
+    assistantMessageIndexes: new Map([
+      [1, 0],
+      [3, 1],
+      [5, 2],
+    ]),
+  });
+
+  /** 非同期取得と予約済み描画フレームを進める。 */
+  const settle = async () => {
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+    const pending = [...frames.values()];
+    frames.clear();
+    for (const callback of pending) callback(0);
+    for (let i = 0; i < 8; i++) await Promise.resolve();
+  };
+
+  try {
+    // Preview・Source ともに本文は画面外(-60..-30)、送信カードだけ画面内(10..60) → どちらも誤消化しない。
+    await settle();
+    assert.deepEqual(ackedTurns, []);
+
+    // Preview の本文段落が画面内に入ったら turn 31 だけ既読になる。
+    previewParagraphBox = box(10, 40);
+    list.dispatchEvent(new dom.window.Event("scroll"));
+    await settle();
+    assert.deepEqual(ackedTurns, [31]);
+
+    // Source の本文 <pre> が画面内に入ったら turn 32 だけ既読になる。
+    sourceReplyBox = box(10, 40);
+    list.dispatchEvent(new dom.window.Event("scroll"));
+    await settle();
+    assert.deepEqual(ackedTurns, [31, 32]);
+
+    // 画像のみの応答本文も画面内に入れば既読になる。
+    replyImageBox = box(10, 60);
+    list.dispatchEvent(new dom.window.Event("scroll"));
+    await settle();
+    assert.deepEqual(ackedTurns, [31, 32, 33]);
+  } finally {
+    dispose();
+    dom.window.close();
+  }
+});
+
+// @test-value v2
+// kind = "contract"
 // claim = "未保存プレビュー拒否時はAux選択・管理Subagent表示・幅比率・ジャンプを維持し、受理時だけ管理Subagent解除・Aux選択・列表示を行う"
 // oracle = { type = "contract", ref = "ISSUE-644" }
 // fault = "未保存確認の前にAuxを選択または管理Subagentを解除してしまう、または拒否してもジャンプが進む"

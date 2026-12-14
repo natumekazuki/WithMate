@@ -2,7 +2,6 @@ import type {
   SessionUserMentionWindowApi,
   UnreadSessionUserMention,
 } from "../../../src-shared/session/session-user-mention.js";
-import { isElementVisibleInMessageList } from "./observe-session-result-read.js";
 
 /** 単一会話内の未読メンション一覧を取得し、可視確認できた分だけを既読にする API。 */
 export type SessionUserMentionReadApi = Required<
@@ -15,32 +14,150 @@ export type SessionUserMentionReadApi = Required<
 >;
 
 const HIDDEN_ANCESTOR_SELECTOR = '[inert], [hidden], [aria-hidden="true"]';
-const MEDIA_OR_BLOCK_BODY_SELECTOR = "img, svg, table, hr, pre, code, iframe";
+const EXCLUDED_CONTENT_SELECTOR = [
+  ".message-inline-content",
+  ".session-outbound-inline",
+  ".session-outbound",
+  ".live-approval-card",
+  ".live-elicitation-card",
+  ".elicitation-records",
+  ".coordination-notice",
+  ".session-run-failure",
+  ".artifact-shell",
+  ".artifact-block",
+  ".message-collapsed-preview",
+  "[data-pending-message-body]",
+].join(", ");
+const MEDIA_OR_BLOCK_BODY_SELECTOR =
+  "img, svg, table, hr, pre, code, iframe, video, canvas";
 
-/** 挿入カード以外の実本文テキストまたは描画要素が本文フラグメント内に存在するかを判定する。 */
-function hasNonInlineBodyContent(fragment: HTMLElement): boolean {
+/** 対象矩形が一覧の表示領域およびウィンドウ可視範囲と面積を持って重なるかを判定する。 */
+function isRectVisibleInViewport(
+  bounds: Pick<
+    DOMRect,
+    "top" | "bottom" | "left" | "right" | "width" | "height"
+  >,
+  viewport: Pick<
+    DOMRect,
+    "top" | "bottom" | "left" | "right" | "width" | "height"
+  >,
+  win: Window,
+): boolean {
+  return !(
+    bounds.width <= 0 ||
+    bounds.height <= 0 ||
+    viewport.width <= 0 ||
+    viewport.height <= 0 ||
+    Math.min(bounds.bottom, viewport.bottom, win.innerHeight) <=
+      Math.max(bounds.top, viewport.top, 0) ||
+    Math.min(bounds.right, viewport.right, win.innerWidth) <=
+      Math.max(bounds.left, viewport.left, 0)
+  );
+}
+
+/** 矩形が空でない有効な面積を持つかを返す。 */
+function hasNonZeroRect(
+  rect: Pick<DOMRect, "width" | "height"> | null | undefined,
+): rect is DOMRect {
+  return Boolean(rect && rect.width > 0 && rect.height > 0);
+}
+
+/** 挿入カード等を除いた応答本文テキストの描画矩形が可視領域と交差するかを判定する。 */
+function isTextNodeVisibleInFragment(
+  node: Text,
+  fragment: HTMLElement,
+  fragmentContainsExcluded: boolean,
+  viewport: DOMRect,
+  win: Window,
+): boolean {
   const doc = fragment.ownerDocument;
-  const view = doc.defaultView;
-  const NodeFilterRef = view?.NodeFilter;
-  if (NodeFilterRef) {
-    const walker = doc.createTreeWalker(fragment, NodeFilterRef.SHOW_TEXT);
-    let node = walker.nextNode();
-    while (node) {
+  if (typeof doc.createRange === "function") {
+    const range = doc.createRange();
+    range.selectNodeContents(node);
+    const clientRects =
+      typeof range.getClientRects === "function"
+        ? [...range.getClientRects()].filter(hasNonZeroRect)
+        : [];
+    if (clientRects.length > 0) {
+      return clientRects.some((rect) =>
+        isRectVisibleInViewport(rect, viewport, win),
+      );
+    }
+    const bounding =
+      typeof range.getBoundingClientRect === "function"
+        ? range.getBoundingClientRect()
+        : null;
+    if (hasNonZeroRect(bounding)) {
+      return isRectVisibleInViewport(bounding, viewport, win);
+    }
+  }
+  // Range 矩形が 0x0 の環境（JSDOM 等）では、除外カードを含まない最も近い本文要素の矩形で判定する。
+  let current: HTMLElement | null = node.parentElement;
+  while (current) {
+    if (current === fragment && fragmentContainsExcluded) {
+      break;
+    }
+    if (
+      current !== fragment &&
+      current.querySelector(EXCLUDED_CONTENT_SELECTOR)
+    ) {
+      break;
+    }
+    const rect = current.getBoundingClientRect();
+    if (hasNonZeroRect(rect)) {
+      return isRectVisibleInViewport(rect, viewport, win);
+    }
+    if (current === fragment) break;
+    current = current.parentElement;
+  }
+  return false;
+}
+
+/** 応答本文フラグメント内の実本文（テキスト・コード・画像等）が可視領域にあるかを判定する。 */
+function isFragmentBodyVisible(
+  fragment: HTMLElement,
+  viewport: DOMRect,
+  win: Window,
+): boolean {
+  const doc = fragment.ownerDocument;
+  const fragmentContainsExcluded = Boolean(
+    fragment.querySelector(EXCLUDED_CONTENT_SELECTOR),
+  );
+  const showText =
+    typeof NodeFilter !== "undefined" ? NodeFilter.SHOW_TEXT : 0x4;
+  const walker = doc.createTreeWalker(fragment, showText);
+  let node = walker.nextNode();
+  while (node) {
+    if (node.textContent?.trim()) {
+      const parent = node.parentElement;
       if (
-        node.textContent?.trim() &&
-        !node.parentElement?.closest(".message-inline-content")
+        parent &&
+        !parent.closest(EXCLUDED_CONTENT_SELECTOR) &&
+        !parent.closest(HIDDEN_ANCESTOR_SELECTOR) &&
+        isTextNodeVisibleInFragment(
+          node as Text,
+          fragment,
+          fragmentContainsExcluded,
+          viewport,
+          win,
+        )
       ) {
         return true;
       }
-      node = walker.nextNode();
     }
-  } else if (fragment.textContent?.trim()) {
-    return true;
+    node = walker.nextNode();
   }
   for (const media of fragment.querySelectorAll<HTMLElement>(
     MEDIA_OR_BLOCK_BODY_SELECTOR,
   )) {
-    if (!media.closest(".message-inline-content")) return true;
+    if (
+      !media.closest(EXCLUDED_CONTENT_SELECTOR) &&
+      !media.closest(HIDDEN_ANCESTOR_SELECTOR) &&
+      !media.querySelector(EXCLUDED_CONTENT_SELECTOR) &&
+      isRectVisibleInViewport(media.getBoundingClientRect(), viewport, win)
+    ) {
+      return true;
+    }
   }
   return false;
 }
@@ -52,7 +169,18 @@ export function isConfirmedAssistantBodyVisible(input: {
   assistantMessageSeq: number;
 }): boolean {
   const { list, assistantMessageIndexes, assistantMessageSeq } = input;
-  if (list.closest(HIDDEN_ANCESTOR_SELECTOR)) return false;
+  const doc = list.ownerDocument;
+  const win = doc.defaultView;
+  if (
+    !win ||
+    !doc.hasFocus() ||
+    doc.visibilityState !== "visible" ||
+    list.closest(HIDDEN_ANCESTOR_SELECTOR)
+  ) {
+    return false;
+  }
+  const viewport = list.getBoundingClientRect();
+  if (viewport.width <= 0 || viewport.height <= 0) return false;
   const index = assistantMessageIndexes.get(assistantMessageSeq);
   if (index === undefined) return false;
   const row = list.querySelector<HTMLElement>(
@@ -80,9 +208,9 @@ export function isConfirmedAssistantBodyVisible(input: {
   );
   for (const fragment of fragments) {
     if (
+      !fragment.closest(EXCLUDED_CONTENT_SELECTOR) &&
       !fragment.closest(HIDDEN_ANCESTOR_SELECTOR) &&
-      hasNonInlineBodyContent(fragment) &&
-      isElementVisibleInMessageList(list, fragment)
+      isFragmentBodyVisible(fragment, viewport, win)
     ) {
       return true;
     }
