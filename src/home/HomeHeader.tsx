@@ -15,6 +15,7 @@ import {
   renderHomeSearchIcon,
   renderHomeSettingsIcon,
 } from "./home-icons.js";
+import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
 
 /** タブの表示順を兼ねる、右ペイン種別ごとの名称。 */
 export const homeRightPaneLabels = {
@@ -61,6 +62,7 @@ export type HomeHeaderProps = {
   onChangeRightPaneView: (view: HomeRightPaneView) => void;
   monitorWindowIcon: ReactNode;
   onOpenSessionMonitorWindow: () => void;
+  localPrWindowOpen: HomeLocalPrOpenState;
   onOpenSettingsWindow: () => void;
   onRestoreSessionWindows: () => void;
   sessionWindowRestoreIds?: readonly string[];
@@ -83,6 +85,7 @@ export function HomeHeader({
   onChangeRightPaneView,
   monitorWindowIcon,
   onOpenSessionMonitorWindow,
+  localPrWindowOpen,
   onOpenSettingsWindow,
   onRestoreSessionWindows,
   sessionWindowRestoreIds = [],
@@ -93,6 +96,11 @@ export function HomeHeader({
   onRetryMateStatus,
 }: HomeHeaderProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const {
+    opening: localPrOpening,
+    error: localPrError,
+    open: openLocalPr,
+  } = localPrWindowOpen;
   return (
     <>
       <aside className="home-nav-rail" aria-label="Home Navigation">
@@ -156,6 +164,25 @@ export function HomeHeader({
             onClick={onOpenSessionMonitorWindow}
           >
             {monitorWindowIcon}
+          </button>
+          <button
+            className="launch-toggle home-nav-icon-button home-local-pr-window-button"
+            type="button"
+            aria-label="Open Pull Requests"
+            title="Open Pull Requests"
+            disabled={localPrOpening}
+            aria-busy={localPrOpening}
+            onClick={() => void openLocalPr()}
+          >
+            <ButtonContent
+              busy={localPrOpening}
+              busyLabel="Opening Pull Requests"
+            >
+              <span className="home-nav-icon" aria-hidden="true">
+                {renderHomePullRequestsTabIcon()}
+              </span>
+              <span className="sr-only">Open Pull Requests</span>
+            </ButtonContent>
           </button>
           <button
             className="launch-toggle home-nav-icon-button home-settings-button"
@@ -266,6 +293,16 @@ export function HomeHeader({
             aria-live="polite"
           >
             {sessionWindowRestoreFeedback}
+          </div>
+        ) : null}
+        {localPrError ? (
+          <div className="home-header-feedback">
+            <LoadError
+              message="Could not open Pull Requests."
+              onRetry={() => void openLocalPr()}
+              retryDisabled={localPrOpening}
+              retryBusy={localPrOpening}
+            />
           </div>
         ) : null}
       </header>

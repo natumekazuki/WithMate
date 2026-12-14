@@ -31,6 +31,7 @@ export const sessionScheduleWindowCommandSchema = z.discriminatedUnion(
       operation: z.literal("run"),
       target: sessionTargetSchema,
     }),
+    z.strictObject({ operation: z.literal("get"), ...commandControl }),
     z.strictObject({ operation: z.literal("cancel"), ...commandControl }),
     z.strictObject({ operation: z.literal("stop"), ...commandControl }),
     z.strictObject({ operation: z.literal("reveal"), ...commandControl }),
@@ -42,14 +43,22 @@ export const sessionScheduleWindowCommandSchema = z.discriminatedUnion(
     }),
   ],
 );
-/** Home の実行一覧では、絞り込んでも全体の待機順を保つ。 */
+/** Home の実行一覧と詳細で共用する、待機順位付きのコマンド実行情報。 */
+export type SessionCommandWindowItem = {
+  result: SessionCommandResult;
+  waitingPosition: number | null;
+};
+/** Home の実行一覧ページ。待機順位は実行管理側で算出した値を保持する。 */
 export type SessionCommandWindowPage = {
-  items: { result: SessionCommandResult; waitingPosition: number | null }[];
+  items: SessionCommandWindowItem[];
   nextOffset: number | null;
 };
 /** 受付の未変更と応答不明を Home 側でも区別する。 */
 export type SessionCommandWindowResponse =
-  | { ok: true; data: SessionCommandWindowPage | void }
+  | {
+      ok: true;
+      data: SessionCommandWindowPage | SessionCommandWindowItem | void;
+    }
   | { ok: false; effect: "none" | "unknown"; message: string };
 /** preload から使う GUI コマンド操作。 */
 export type SessionScheduleWindowCommand = z.input<
@@ -108,12 +117,11 @@ export const sessionScheduleWindowExecuteSchema = z
   })
   .strict();
 
-/** Home の Schedules タブを開く要求。Session からは正確な対象個体を渡す。 */
-export const openHomeSchedulesRequestSchema = z
-  .object({
-    target: sessionTargetSchema.optional(),
-  })
-  .strict();
+/** 実行結果へ直接移動する場合は、実行 ID と所有する Session 個体を両方指定する。 */
+export const openHomeSchedulesRequestSchema = z.union([
+  z.strictObject({ target: sessionTargetSchema.optional() }),
+  z.strictObject(commandControl),
+]);
 
 /** 予約の実行履歴から、対応する Session の会話・Turn を開く要求。 */
 export const openScheduleRunConversationRequestSchema = z

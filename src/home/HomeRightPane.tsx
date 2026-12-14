@@ -17,6 +17,7 @@ import type { HomeRightPaneView } from "./HomeHeader.js";
 import { HomeMonitorContent } from "./HomeMonitorContent.js";
 import { HomePreviewsPanel } from "./HomePreviewsPanel.js";
 import { HomeLocalPrPanel } from "./HomeLocalPrPanel.js";
+import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
 import { HomeSchedulesPanel } from "./HomeSchedulesPanel.js";
 
 /** 現在の右ペインに表示する検索・監視・Character の状態と、各操作の実行先。 */
@@ -42,6 +43,7 @@ export type HomeRightPaneProps = {
   onEditCharacter: (characterId: string) => void;
   onOpenSession: (sessionId: string, auxiliarySessionId?: string) => void;
   scheduleTargetFilter?: SessionTarget | null;
+  scheduleExecutionId?: string;
   scheduleNavigationToken?: number;
   onChangeScheduleTargetFilter?: (target: SessionTarget | null) => void;
   onShowSessionMonitorContextMenu: (
@@ -49,6 +51,7 @@ export type HomeRightPaneProps = {
     sessionId: string,
     point: SessionMonitorContextMenuPoint,
   ) => void;
+  localPrWindowOpen: HomeLocalPrOpenState;
 };
 
 /** Crew パネルを保持し、選択タブに応じて監視、プレビュー、または Character 一覧を表示する。 */
@@ -74,9 +77,11 @@ export function HomeRightPane({
   onEditCharacter,
   onOpenSession,
   scheduleTargetFilter = null,
+  scheduleExecutionId,
   scheduleNavigationToken = 0,
   onChangeScheduleTargetFilter,
   onShowSessionMonitorContextMenu,
+  localPrWindowOpen,
 }: HomeRightPaneProps) {
   return (
     <section className="panel home-right-pane rise-3">
@@ -120,11 +125,12 @@ export function HomeRightPane({
         <HomeSchedulesPanel
           searchText={searchText}
           selectedTarget={scheduleTargetFilter}
+          executionId={scheduleExecutionId}
           navigationToken={scheduleNavigationToken}
           onChangeSelectedTarget={onChangeScheduleTargetFilter ?? (() => {})}
         />
       ) : rightPaneView === "localPr" ? (
-        <HomeLocalPrPanel />
+        <HomeLocalPrPanel windowOpen={localPrWindowOpen} />
       ) : rightPaneView === "characters" ? (
         <section
           id="home-panel-characters"

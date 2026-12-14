@@ -96,6 +96,9 @@ import {
 import { useIssuedCoordinations } from "./use-issued-coordinations.js";
 import { LocalPrChatNotice } from "./local-pr-chat-notice.js";
 import { useLocalPrChatLinks } from "./use-local-pr-chat-links.js";
+import { useSessionCommandAcceptances } from "./use-session-command-acceptances.js";
+import { TurnNotificationLink } from "./turn-notification-link.js";
+import { ComposerIcon } from "../composer/composer-icon.js";
 import { ErrorDetailsButton } from "../../ui/error-details.js";
 import type { SessionTurnQueueActionKind } from "./use-session-turn-queue.js";
 import { PendingRunIndicator } from "../runtime/pending-run-indicator.js";
@@ -817,6 +820,13 @@ export function SessionMessageColumn({
     suppliedSavedReplySourceIndexes ??
       suppliedMessages.map((message) => message.historyIndex),
     sentTurnId,
+    artifactDetailsEnabled,
+  );
+  const commandAcceptances = useSessionCommandAcceptances(
+    inputReadContext?.target,
+    suppliedSavedReplySourceIndexes ??
+      suppliedMessages.map((message) => message.historyIndex),
+    liveWithMateTurnId,
     artifactDetailsEnabled,
   );
   const issuedWithoutReceipt = issued.items.filter(
@@ -2563,6 +2573,41 @@ export function SessionMessageColumn({
         ownerSessionId={inputReadContext.ownerSessionId}
       />
     ) : null;
+  /** コマンド名を優先し、名前をそのまま表示できない受付も印を残す。 */
+  const renderCommandAcceptance = (label: string | null) => (
+    <div className="coordination-notice command-acceptance-notice">
+      <ComposerIcon name="terminal" />
+      {label && <span className="visually-hidden">Command Accepted: </span>}
+      <span className="related-session-title">
+        {label ?? "Command Accepted"}
+      </span>
+    </div>
+  );
+  const commandAcceptanceRows = new Map<number, ReactNode>();
+  let commandAcceptanceTail: ReactNode;
+  for (const anchor of commandAcceptances.anchors) {
+    const index =
+      (anchor.assistantMessageSeq === null
+        ? undefined
+        : outgoingSavedRows.get(anchor.assistantMessageSeq)) ??
+      sourceRow({
+        sourceTurnId: anchor.turnId,
+        sourceMessageSeq: anchor.userMessageSeq,
+      });
+    if (index === undefined) {
+      if (anchor.turnId === liveWithMateTurnId)
+        commandAcceptanceTail = renderCommandAcceptance(anchor.commandLabel);
+    } else if (
+      !isSentOnly(
+        savedReplySourceIndexes?.[index] ?? messages[index].historyIndex,
+      )
+    ) {
+      commandAcceptanceRows.set(
+        index,
+        renderCommandAcceptance(anchor.commandLabel),
+      );
+    }
+  }
   /** 送信カードを応答内の記録済み位置へ割り当て、位置未確定または本文より先なら末尾に添える。 */
   const renderInlineSent = (items: typeof liveSent, text: string) =>
     !inputReadContext
@@ -3436,6 +3481,13 @@ export function SessionMessageColumn({
                                     ) : null}
                                   </div>
                                 </div>
+                                {author && shouldRenderFullMessage ? (
+                                  <TurnNotificationLink
+                                    origin={author}
+                                    text={read.text}
+                                    context={inputReadContext}
+                                  />
+                                ) : null}
                                 {shouldRenderFullMessage
                                   ? issuedRows
                                       .get(absoluteIndex)
@@ -3445,6 +3497,9 @@ export function SessionMessageColumn({
                                   ? localPrRows
                                       .get(absoluteIndex)
                                       ?.map(renderLocalPr)
+                                  : null}
+                                {shouldRenderFullMessage
+                                  ? commandAcceptanceRows.get(absoluteIndex)
                                   : null}
                                 <TurnInputStatus message={message} />
                                 {isSessionOrigin && read.readError ? (
@@ -3845,6 +3900,26 @@ export function SessionMessageColumn({
             {localPrTail.length ? (
               <div className="issued-coordination-tail">
                 {localPrTail.map(renderLocalPr)}
+              </div>
+            ) : null}
+            {commandAcceptanceTail ? (
+              <div className="issued-coordination-tail">
+                {commandAcceptanceTail}
+              </div>
+            ) : null}
+            {commandAcceptances.error ? (
+              <div className="coordination-notice">
+                <ErrorDetailsButton
+                  message={commandAcceptances.error}
+                  label="Command Acceptance Error"
+                />
+                <button
+                  type="button"
+                  className="related-session-route"
+                  onClick={commandAcceptances.retry}
+                >
+                  Retry
+                </button>
               </div>
             ) : null}
             {localPr.error ? (

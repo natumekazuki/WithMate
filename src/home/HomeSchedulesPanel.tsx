@@ -48,6 +48,7 @@ export type HomeSchedulesPanelProps = {
   api?: HomeSchedulesApi | null;
   searchText: string;
   selectedTarget: SessionTarget | null;
+  executionId?: string;
   navigationToken?: number;
   onChangeSelectedTarget: (target: SessionTarget | null) => void;
 };
@@ -102,38 +103,71 @@ export function HomeSchedulesPanel({
   api = getWithMateApi(),
   searchText,
   selectedTarget,
+  executionId,
   navigationToken = 0,
   onChangeSelectedTarget,
 }: HomeSchedulesPanelProps) {
   const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>("all");
-  const [showCommands, setShowCommands] = useState(false);
-  const [dialogMode, setDialogMode] = useState<ScheduleDialogMode | null>(null);
+  const [showCommands, setShowCommands] = useState(() =>
+    Boolean(executionId && selectedTarget),
+  );
+  const [dialogMode, setDialogMode] = useState<ScheduleDialogMode | null>(() =>
+    executionId && selectedTarget
+      ? {
+          kind: "command",
+          target: selectedTarget,
+          executionId,
+          initialResult: null,
+          initialWaitingPosition: null,
+          returnToSchedule: null,
+        }
+      : null,
+  );
+  const [dialogSessionKey, setDialogSessionKey] = useState(0);
   const [openTargetError, setOpenTargetError] = useState("");
   const [backgroundFailure, setBackgroundFailure] =
     useState<ScheduleBackgroundFailure | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const localTimeZoneName = useMemo(() => getLocalTimeZoneName(), []);
   const dialogDirtyRef = useRef(false);
+  const dialogKindRef = useRef<ScheduleDialogMode["kind"] | null>(
+    dialogMode?.kind ?? null,
+  );
+  dialogKindRef.current = dialogMode?.kind ?? null;
   const lastNavigationTokenRef = useRef(navigationToken);
 
-  // 外部 Session からの遷移時は詳細・取消・未編集フォームを閉じて指定先一覧を前面へ揃え、
+  // 外部 Session からの遷移時は詳細・取消・未編集フォームを閉じて指定先へ揃え、
+  // 実行 ID 付きの完了通知遷移なら共通のコマンド実行詳細を直接開く。
   // 編集中の下書きがある場合は別 Session へ引き継いだり黙って破棄したりせず維持する。
   useEffect(() => {
     if (navigationToken === lastNavigationTokenRef.current) return;
     lastNavigationTokenRef.current = navigationToken;
-    setShowCommands(false);
     setOpenTargetError("");
-    setDialogMode((current) => {
-      if (!current) return null;
-      if (
-        (current.kind === "new" || current.kind === "edit") &&
-        dialogDirtyRef.current
-      ) {
-        return current;
+    const keepDirtyDraft =
+      (dialogKindRef.current === "new" || dialogKindRef.current === "edit") &&
+      dialogDirtyRef.current;
+    if (executionId && selectedTarget) {
+      if (!keepDirtyDraft) {
+        setShowCommands(true);
+        // 外部の完了通知から別詳細へ切り替える際はダイアログを別インスタンスにし、
+        // 旧実行の表示・フォーカス・進行中操作（Pause/Resume や Copy 等）の漏れ込みを防ぐ。
+        setDialogSessionKey((key) => key + 1);
+        setDialogMode({
+          kind: "command",
+          target: selectedTarget,
+          executionId,
+          initialResult: null,
+          initialWaitingPosition: null,
+          returnToSchedule: null,
+        });
       }
-      return null;
-    });
-  }, [navigationToken]);
+      return;
+    }
+    setShowCommands(false);
+    if (!keepDirtyDraft) {
+      setDialogMode(null);
+    }
+  }, [navigationToken, executionId, selectedTarget]);
 
   const {
     schedules,
@@ -273,7 +307,9 @@ export function HomeSchedulesPanel({
             className="home-schedules-filter-select"
             aria-label="Schedules View"
             value={showCommands ? "runs" : "schedules"}
-            onChange={(event) => setShowCommands(event.target.value === "runs")}
+            onChange={(event) => {
+              setShowCommands(event.target.value === "runs");
+            }}
           >
             <option value="schedules">Schedules</option>
             <option value="runs">Command Runs</option>
@@ -414,6 +450,16 @@ export function HomeSchedulesPanel({
                   isSameSessionTarget(item.target, target),
                 ),
             )
+          }
+          onSelectCommand={({ result, waitingPosition }) =>
+            setDialogMode({
+              kind: "command",
+              target: result.target,
+              executionId: result.executionId,
+              initialResult: result,
+              initialWaitingPosition: waitingPosition,
+              returnToSchedule: null,
+            })
           }
         />
       ) : (
@@ -611,6 +657,7 @@ export function HomeSchedulesPanel({
 
       {api && dialogMode ? (
         <ScheduleDetailDialog
+          key={dialogSessionKey}
           api={api}
           mode={dialogMode}
           targetOptions={targetOptions}

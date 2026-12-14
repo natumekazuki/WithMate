@@ -1,5 +1,10 @@
 import type { SessionScheduleChangeEvent } from "../../src-shared/session/session-schedule.js";
 import {
+  SESSION_COMMAND_ACCEPTANCES_CHANGED,
+  SESSION_COMMAND_ACCEPTANCES_READ,
+  type SessionCommandChatApi,
+} from "../../src-shared/session/session-command-chat.js";
+import {
   SESSION_SCHEDULE_ACK_HOME_NAVIGATION_CHANNEL,
   SESSION_SCHEDULE_ACK_RUN_NAVIGATION_CHANNEL,
   SESSION_SCHEDULE_CHANGED_EVENT,
@@ -23,9 +28,15 @@ import { subscribe, type IpcRendererLike } from "./ipc.js";
 export function createSessionScheduleApi(
   ipc: IpcRendererLike,
   platform = process.platform,
-): SessionScheduleWindowApi {
+): SessionScheduleWindowApi & SessionCommandChatApi {
   return {
     sessionCommandShell: platform === "win32" ? "cmd.exe" : "/bin/sh",
+    /** 会話の表示範囲にある受付の位置だけを読む。 */
+    readSessionCommandAcceptances: (request) =>
+      ipc.invoke(SESSION_COMMAND_ACCEPTANCES_READ, request),
+    /** 開いている会話への受付通知を購読する。 */
+    onSessionCommandAcceptancesChanged: (listener) =>
+      subscribe<[string]>(ipc, SESSION_COMMAND_ACCEPTANCES_CHANGED, listener),
     /** 実行管理を、予約と同じ Home 専用の IPC へ渡す。 */
     executeScheduledCommand: (request) =>
       ipc.invoke(SESSION_SCHEDULE_COMMAND_CHANNEL, request),

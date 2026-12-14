@@ -30,6 +30,8 @@ type CommandServiceDeps = {
   notify(receipt: SessionTurnQueueReceipt): void;
   /** 保存状態が変わったことを一覧の購読へ伝える。 */
   changed?(): void;
+  /** 即時受付と予約発火の後、会話に保存済みの受付を確認させる。 */
+  acceptanceChanged?(target: SessionTarget): void;
   /** 実行枠を安全に進められない場合などをアプリログに残す。 */
   report(error: unknown): void;
 };
@@ -226,6 +228,7 @@ export class SessionCommandService {
       return await work;
     } finally {
       this.pending.delete(work);
+      this.deps.acceptanceChanged?.(target);
       this.deps.changed?.();
       this.wake();
     }

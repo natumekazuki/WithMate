@@ -12,7 +12,12 @@ import { BackNavigationButton } from "../ui/back-navigation-button.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { renderHomeMonitorWindowIcon } from "./home-icons.js";
-import { useHomeLocalPr, useHomeLocalPrRows } from "./use-home-local-pr.js";
+import {
+  useHomeLocalPr,
+  useHomeLocalPrOpen,
+  useHomeLocalPrRows,
+  type HomeLocalPrOpenState,
+} from "./use-home-local-pr.js";
 import { localPrReviewLabel } from "../local-pr/local-pr-review.js";
 
 const states = ["open", "merged", "closed"] as const;
@@ -25,8 +30,10 @@ const stateLabels = {
 /** 保存済みの PR の状態別件数と、各 PR を開く操作をリポジトリ単位で描画する。 */
 export function HomeLocalPrPanel({
   api = getWithMateApi(),
+  windowOpen,
 }: {
   api?: HomeLocalPrApi | null;
+  windowOpen: HomeLocalPrOpenState;
 }) {
   const [filter, setFilter] = useState<HomeLocalPrRowsInput["state"]>("open");
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -56,13 +63,19 @@ export function HomeLocalPrPanel({
               <h2>{labels.get(selectedId)}</h2>
             </>
           )}
-          <HomeLocalPrOpen
-            api={api}
+          <button
+            type="button"
             className="launch-toggle home-local-pr-window"
-            label="Open Pull Requests"
+            disabled={windowOpen.opening}
+            aria-busy={windowOpen.opening}
+            aria-label="Open Pull Requests"
+            title="Open Pull Requests"
+            onClick={() => void windowOpen.open()}
           >
-            {renderHomeMonitorWindowIcon()}
-          </HomeLocalPrOpen>
+            <ButtonContent busy={windowOpen.opening}>
+              {renderHomeMonitorWindowIcon()}
+            </ButtonContent>
+          </button>
           {selectedId && (
             <select
               className="home-local-pr-filter"
@@ -162,7 +175,7 @@ function HomeLocalPrRow({
   );
 }
 
-/** 一覧と行で同じ起動処理を使い、開始した操作ごとに待機と失敗を扱う。 */
+/** 指定した PR を開き、操作ごとの待機と失敗を扱う。 */
 function HomeLocalPrOpen({
   api,
   target,
@@ -172,28 +185,15 @@ function HomeLocalPrOpen({
   describedBy,
 }: {
   api: HomeLocalPrApi;
-  target?: LocalPrWindowTarget;
+  target: LocalPrWindowTarget;
   children: ReactNode;
   className: string;
   label?: string;
   describedBy?: string;
 }) {
-  const [opening, setOpening] = useState(false);
-  const [error, setError] = useState(false);
-
-  /** repo を条件にせず、共通画面を一覧または指定 PR で開く。 */
-  async function open() {
-    setOpening(true);
-    setError(false);
-    try {
-      await api.openHomeLocalPr(target);
-    } catch {
-      // クリックの失敗を一覧の取得失敗と混同しない。
-      setError(true);
-    } finally {
-      setOpening(false);
-    }
-  }
+  const { opening, error, open } = useHomeLocalPrOpen(() =>
+    api.openHomeLocalPr(target),
+  );
 
   return (
     <>
@@ -211,12 +211,10 @@ function HomeLocalPrOpen({
       </button>
       {error && (
         <LoadError
-          message={
-            target
-              ? "Could not open this pull request."
-              : "Could not open Pull Requests."
-          }
+          message="Could not open this pull request."
           onRetry={() => void open()}
+          retryDisabled={opening}
+          retryBusy={opening}
         />
       )}
     </>
