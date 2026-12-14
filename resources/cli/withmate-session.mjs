@@ -5999,7 +5999,7 @@ var sessionCommandSourceSchema = strictObject({
 	target: sessionTargetSchema,
 	turnId: string().regex(/^[1-9]\d*$/u)
 });
-/** 通常 Turn が引き継ぐコマンド結果への参照。 */
+/** Turn に渡すコマンド結果への参照。 */
 var sessionCommandCompletionSchema = strictObject({
 	executionId: sessionCommandExecutionIdSchema,
 	exitCode: number().int(),
@@ -6065,7 +6065,7 @@ function isSessionCommandOperation(operation) {
 	return Object.hasOwn(sessionCommandRequestSchemas, operation);
 }
 /** シェルと実行権限、操作対象を両入口で案内する。 */
-var SESSION_COMMAND_SCOPE = "Commands run non-interactively in cmd.exe (Windows) or /bin/sh (other platforms) with the app's normal OS user privileges, outside Provider sandbox and approval. Only your exact writable Main or normal Auxiliary Session can manage its commands. Every command requires an explicit integer checkInMinutes between 5 and 30; running commands queue a normal check-in Turn every checkInMinutes from actual process start. Command check-ins and completions queue a new normal Turn, never Steer.";
+var SESSION_COMMAND_SCOPE = "Commands run non-interactively in cmd.exe (Windows) or /bin/sh (other platforms) with the app's normal OS user privileges, outside Provider sandbox and approval. Only your exact writable Main or normal Auxiliary Session can manage its commands. Every command requires an explicit integer checkInMinutes between 5 and 30; running commands queue a normal check-in Turn every checkInMinutes from actual process start (never injected into a running Turn). A result matching resume may be sent as input to the original Turn if it still accepts input. Otherwise it waits in the normal Turn queue; unknown delivery is not retried.";
 /** MCP と CLI に共通の操作説明。 */
 var SESSION_COMMAND_DESCRIPTIONS = {
 	command_run: "Queue a shell command with an absolute cwd, a required integer checkInMinutes between 5 and 30 (1-minute steps), and a UUID requestId. While running, WithMate queues a normal check-in Turn every checkInMinutes from actual process start. Optional resume is success (exit 0), failure (nonzero), or both (default). Returns the execution ID and result path without waiting. For an unknown outcome, use command_get with the requestId as executionId; never retry with a new ID.",

@@ -395,6 +395,7 @@ export type SessionTurnQueueStore = {
     id: string,
     expectedTurnId: string,
     unreleasedSourceTurnIds?: readonly string[],
+    expectedSavedTurn?: { kind: "collection" | "command"; turnId: string },
   ): Promise<SessionTurnQueueReceipt>;
   /** 追加入力用に取得した受付を、対応するユーザーメッセージが保存されていない場合に限り待機状態へ戻す。 */
   restoreQueuedInput(

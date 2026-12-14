@@ -183,6 +183,7 @@ import {
 } from "./session/session-schedule-service.js";
 import type { SessionScheduleChangeEvent } from "../src-shared/session/session-schedule.js";
 import { SessionCommandService } from "./session/session-command-service.js";
+import { readHomeCommandRunItem } from "./session/home-command-detail-read.js";
 import {
   SessionCommandRecipientRejectedError,
   SessionCommandRejectedError,
@@ -3380,20 +3381,24 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                       request.offset,
                     );
                   const actor = { target: request.target, turnId: null };
-                  if (
-                    request.operation === "get" ||
-                    request.operation === "reveal"
-                  ) {
+                  if (request.operation === "get") {
+                    return readHomeCommandRunItem(
+                      store,
+                      request.target,
+                      request.executionId,
+                      () =>
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "Home command result",
+                        ),
+                    );
+                  }
+                  if (request.operation === "reveal") {
                     const result = await store.get(actor, request.executionId);
                     assertPersistentStoreOwnerIsActive(
                       owner,
                       "Home command result",
                     );
-                    if (request.operation === "get")
-                      return {
-                        items: [{ result, waitingPosition: null }],
-                        nextOffset: null,
-                      };
                     const opened = await openPathTarget(result.resultPath, {
                       reveal: true,
                     });
@@ -5795,10 +5800,12 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
         assertPersistentStoreOwnerIsActive(owner, "Queue dispatch");
         return result;
       },
-      /** Coordination が固定した種別を優先してランタイムを選び、キュー項目を指定ターンへの追加入力として送る。 */
-      sendInput: async (receipt, expectedTurnId) => {
+      /** 自動配送は保存された宛先の種別からランタイムを選び、指定 Turn に送る。 */
+      sendInput: async (receipt, expectedTurnId, commandSource) => {
         assertPersistentStoreOwnerIsActive(owner, "Queue input");
-        const kind = receipt.captured.coordination?.targetKind;
+        const kind =
+          commandSource?.target.kind ??
+          receipt.captured.coordination?.targetKind;
         const runtime =
           kind === "main"
             ? requireSessionRuntimeService()
@@ -5809,6 +5816,7 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
           receipt,
           expectedTurnId,
           managedSubagentRequestCheck(receipt.dispatched?.origin),
+          commandSource?.turnId,
         );
         assertPersistentStoreOwnerIsActive(owner, "Queue input");
         return result;
@@ -5833,6 +5841,38 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
         const turnId = await runtime.getCoordinationInputTurnId(receipt);
         assertPersistentStoreOwnerIsActive(owner, "Coordination input");
         return turnId;
+      },
+      /** 確保前に、依頼元の保存 Turn に対応する native Turn がまだ入力を受け付けるかを調べる。 */
+      getCommandInputTurnId: async (receipt, { target, turnId }) => {
+        assertPersistentStoreOwnerIsActive(owner, "Command result input");
+        if (
+          databaseMaintenanceRequested ||
+          requireSessionWindowBridge().isQuitPending()
+        )
+          return null;
+        const session =
+          target.kind === "main"
+            ? await getRuntimeSession(target.sessionId)
+            : await requireAuxiliarySessionService().getAuxiliaryRuntimeSession(
+                target.sessionId,
+              );
+        assertPersistentStoreOwnerIsActive(owner, "Command result input");
+        if (
+          !session ||
+          session.provider !== receipt.captured.provider ||
+          !supportsSessionSteer(session.provider)
+        )
+          return null;
+        const runtime =
+          target.kind === "main"
+            ? requireSessionRuntimeService()
+            : requireAuxiliarySessionRuntimeService();
+        const live = getLiveSessionRun(target.sessionId);
+        return live?.sessionTurnId === turnId &&
+          live.turnId &&
+          runtime.canAnswerSessionQuestion(target.sessionId, live.turnId)
+          ? live.turnId
+          : null;
       },
       /** 復旧した受領に対応する送信待ちを必要に応じて再開し、同じ incarnation の Session 表示に反映する。 */
       onTurnRecovered: (receipt) => {
@@ -8038,10 +8078,13 @@ function requireSessionCommandService(): SessionCommandService {
             );
           return main.rootSessionId ?? main.id;
         }, run),
-      /** 保存済みの受付を通常キューに知らせる。コマンド側は Turn 開始・応答を待たない。 */
-      notify: (receipt) => {
+      /** 初回の結果は依頼元 Turn への送出を試す。コマンド側は送出や応答を待たない。 */
+      notify: (receipt, newlyAccepted) => {
         assertPersistentStoreOwnerIsActive(owner, "Session command completion");
-        requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
+        requireMainSessionTurnQueueService().acceptCommittedReceipt(
+          receipt,
+          newlyAccepted,
+        );
       },
       /** 未配送の定期確認を取り消した宛先の通常キュー表示を更新する。 */
       queueChanged: (target) => {

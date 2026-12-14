@@ -1219,9 +1219,10 @@ export default function HomeApp() {
           onSearchCompositionStart: onCompositionStart,
           onSearchCompositionEnd: onCompositionEnd,
           onOpenLaunchDialog: homeLaunchHandlers.onOpenLaunchDialog,
-          /** タブ切替時に折りたたまれた右ペインも同時に開く。 */
+          /** タブ切替時に折りたたまれた右ペインも同時に開き、Schedules 外へ移ったら単件実行指定を解除する。 */
           onChangeRightPaneView: (view) => {
             setRightPaneView(view);
+            if (view !== "schedules") setScheduleExecutionId(undefined);
             setRevealRightPaneToken((current) => current + 1);
           },
           /** Home 内の表示タブは変えず、独立した Monitor ウィンドウを開く。 */

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SessionCommandResult } from "../../src-shared/session/session-command.js";
 import type {
+  SessionCommandWindowItem,
   SessionCommandWindowPage,
   SessionScheduleWindowApi,
 } from "../../src-shared/session/session-schedule-window-contract.js";
@@ -8,26 +9,36 @@ import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
 import { LoadError } from "../ui/load-error.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
+import {
+  canStopOrCancelCommandRun,
+  commandRunActionErrorLabel,
+  commandRunControlLabel,
+  commandRunControlOperation,
+  executeCommandRunAction,
+  isSessionCommandWindowPage,
+  type CommandRunActionError,
+  type CommandRunActionOperation,
+} from "./command-run-actions.js";
 import { formatLocalDateTime } from "./schedule-time.js";
 import {
-  formatCommandRunStatus,
+  formatCommandRunBadge,
   schedulePromptSummary,
 } from "./schedule-projection.js";
 import { ScheduleActionButton } from "./ScheduleControls.js";
 
-/** 即時分と予約分を同じ順序で表示する。Session 絞り込みでも待機順位は全体のまま。 */
+/** 即時分と予約分を一覧表示し、実行管理が算出した待機順位と個別操作を提供する。 */
 export function CommandRuns({
   api,
   target,
-  executionId,
   search,
   targetLabel,
+  onSelectCommand,
 }: {
   api: SessionScheduleWindowApi;
   target: SessionTarget | null;
-  executionId?: string;
   search: string;
   targetLabel: (target: SessionTarget) => string;
+  onSelectCommand?: (item: SessionCommandWindowItem) => void;
 }) {
   const [loaded, setLoaded] = useState<{
     page: SessionCommandWindowPage;
@@ -39,14 +50,12 @@ export function CommandRuns({
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState<{
     id: string;
-    operation: "stop" | "cancel" | "reveal";
+    operation: CommandRunActionOperation;
   } | null>(null);
   const [paging, setPaging] = useState<"back" | "next" | null>(null);
-  const [actionError, setActionError] = useState<{
-    id: string;
-    operation: "stop" | "cancel" | "reveal";
-    message: string;
-  } | null>(null);
+  const [actionError, setActionError] = useState<CommandRunActionError | null>(
+    null,
+  );
   const targetKey = JSON.stringify(target);
 
   useEffect(() => {
@@ -58,20 +67,16 @@ export function CommandRuns({
     let active = true;
     setLoadError("");
     void api
-      .executeScheduledCommand?.(
-        executionId && target
-          ? { operation: "get", target, executionId }
-          : {
-              operation: "list",
-              target: target ?? undefined,
-              search,
-              offset: requestedPage.offset,
-            },
-      )
+      .executeScheduledCommand?.({
+        operation: "list",
+        target: target ?? undefined,
+        search,
+        offset: requestedPage.offset,
+      })
       .then((value) => {
         if (!active) return;
         if (!value.ok) throw new Error(value.message);
-        if (value.data)
+        if (isSessionCommandWindowPage(value.data))
           setLoaded({ page: value.data, offset: requestedPage.offset });
       })
       .catch((error: unknown) => {
@@ -88,7 +93,7 @@ export function CommandRuns({
     return () => {
       active = false;
     };
-  }, [api, targetKey, executionId, search, requestedPage, tick]);
+  }, [api, targetKey, search, requestedPage, tick]);
 
   useEffect(
     () => api.subscribeSessionSchedulesChanged(() => setTick((n) => n + 1)),
@@ -98,25 +103,21 @@ export function CommandRuns({
   /** 状態はローカルで進めず、操作後も同じ保存結果を再取得する。 */
   const act = async (
     result: SessionCommandResult,
-    operation: "stop" | "cancel" | "reveal",
+    operation: CommandRunActionOperation,
   ) => {
     if (busy) return;
     setBusy({ id: result.executionId, operation });
     setActionError(null);
     try {
-      const response = await api.executeScheduledCommand?.({
-        operation,
-        target: result.target,
-        executionId: result.executionId,
-      });
-      if (response && !response.ok) throw new Error(response.message);
-    } catch (error) {
-      setActionError({
-        id: result.executionId,
-        operation,
-        message:
-          error instanceof Error ? error.message : "The command action failed.",
-      });
+      const outcome = await executeCommandRunAction(api, result, operation);
+      if (!outcome.ok) {
+        setActionError({
+          id: result.executionId,
+          operation,
+          effect: outcome.effect,
+          message: outcome.message,
+        });
+      }
     } finally {
       if (operation !== "reveal") setTick((n) => n + 1);
       setBusy(null);
@@ -129,11 +130,7 @@ export function CommandRuns({
         <LoadError message={loadError} onRetry={() => setTick((n) => n + 1)} />
       ) : null}
       {!page && !loadError ? (
-        <LoadingIndicator
-          label={
-            executionId ? "Loading Command Result" : "Loading Command Runs"
-          }
-        />
+        <LoadingIndicator label="Loading Command Runs" />
       ) : null}
       {page?.items.length === 0 ? (
         <p className="schedule-sub-inline">No Command Runs</p>
@@ -141,22 +138,19 @@ export function CommandRuns({
       <div
         className="home-schedules-list"
         role="list"
-        aria-label={executionId ? "Command Result" : "Command Runs"}
+        aria-label="Command Runs"
       >
         {page?.items.map(({ result, waitingPosition }) => {
-          const state = formatCommandRunStatus(result);
-          const context = [
-            targetLabel(result.target),
-            formatLocalDateTime(result.acceptedAt),
+          const state = formatCommandRunBadge(result, waitingPosition);
+          const commandLead = schedulePromptSummary(result.command);
+          const context = `${targetLabel(result.target)} · ${formatLocalDateTime(result.acceptedAt)}`;
+          const meta =
             result.checkInMinutes !== undefined
-              ? `Check-in ${result.checkInMinutes}m`
-              : null,
-          ]
-            .filter(Boolean)
-            .join(" · ");
-          const actionTarget = `${schedulePromptSummary(result.command)} · ${context}`;
-          const runningOrStopping =
-            result.state === "running" || result.state === "stopping";
+              ? `${context} · Check-in ${result.checkInMinutes}m`
+              : context;
+          const actionTarget = `${commandLead} · ${context}`;
+          const showControl = canStopOrCancelCommandRun(result);
+          const controlOperation = commandRunControlOperation(result);
           const busyOperation =
             busy?.id === result.executionId ? busy.operation : null;
           return (
@@ -166,13 +160,26 @@ export function CommandRuns({
               key={result.executionId}
             >
               <div className="home-schedule-main">
-                <div
-                  className="home-schedule-prompt-text"
-                  title={result.command}
-                >
-                  {result.command}
-                </div>
-                <div className="home-schedule-meta">{context}</div>
+                {onSelectCommand ? (
+                  <button
+                    type="button"
+                    className="home-schedule-prompt-button"
+                    title={commandLead}
+                    onClick={() => onSelectCommand({ result, waitingPosition })}
+                  >
+                    <span className="home-schedule-prompt-text">
+                      {commandLead}
+                    </span>
+                  </button>
+                ) : (
+                  <div
+                    className="home-schedule-prompt-text"
+                    title={commandLead}
+                  >
+                    {commandLead}
+                  </div>
+                )}
+                <div className="home-schedule-meta">{meta}</div>
                 {result.error ? (
                   <ErrorDetailsButton
                     label="Command Error Details"
@@ -182,13 +189,7 @@ export function CommandRuns({
                 {actionError?.id === result.executionId ? (
                   <span className="schedule-inline-error" role="alert">
                     <ErrorDetailsButton
-                      label={
-                        actionError.operation === "reveal"
-                          ? "Result Reveal Error Details"
-                          : actionError.operation === "stop"
-                            ? "Command Stop Error Details"
-                            : "Queued Command Cancel Error Details"
-                      }
+                      label={commandRunActionErrorLabel(actionError.operation)}
                       message={actionError.message}
                     />
                   </span>
@@ -196,9 +197,7 @@ export function CommandRuns({
               </div>
               <div className="home-schedule-aside">
                 <span className={`schedule-status-badge tone-${state.tone}`}>
-                  {waitingPosition !== null
-                    ? `Queued #${waitingPosition}`
-                    : state.label}
+                  {state.label}
                 </span>
                 <div className="schedule-dialog-footer-right">
                   <ScheduleActionButton
@@ -208,21 +207,17 @@ export function CommandRuns({
                     busy={busyOperation === "reveal"}
                     onClick={() => void act(result, "reveal")}
                   />
-                  {result.state === "waiting" || runningOrStopping ? (
+                  {showControl ? (
                     <ScheduleActionButton
-                      label={`${result.state === "waiting" ? "Cancel Queued Command" : "Stop Command"}: ${actionTarget}`}
-                      icon={result.state === "waiting" ? "close" : "stop"}
+                      key={controlOperation}
+                      label={commandRunControlLabel(result, actionTarget)}
+                      icon={controlOperation === "cancel" ? "close" : "stop"}
                       danger
                       disabled={busy !== null || result.state === "stopping"}
                       busy={
                         busyOperation === "stop" || busyOperation === "cancel"
                       }
-                      onClick={() =>
-                        void act(
-                          result,
-                          result.state === "waiting" ? "cancel" : "stop",
-                        )
-                      }
+                      onClick={() => void act(result, controlOperation)}
                     />
                   ) : null}
                 </div>

@@ -23,6 +23,10 @@ import {
   maintainSessionStorage,
 } from "../../src-electron/session/session-storage-maintenance.js";
 import { SessionCommandService } from "../../src-electron/session/session-command-service.js";
+import {
+  QueuedInputPreDispatchError,
+  SessionTurnQueueService,
+} from "../../src-electron/session/session-turn-queue-service.js";
 import { SessionScheduleService } from "../../src-electron/session/session-schedule-service.js";
 import { SessionCommandStorage } from "../../src-electron/session/session-command-storage.js";
 import { runWithRuntimeTurnAdmission } from "../../src-electron/platform/agent-runtime/runtime-turn-admission.js";
@@ -37,9 +41,9 @@ import {
   type SessionCommandResult,
 } from "../../src-shared/session/session-command.js";
 import { composeProviderInput } from "../../src-electron/providers/provider-prompt.js";
-import { SessionTurnQueueService } from "../../src-electron/session/session-turn-queue-service.js";
 import { ensureV6Schema } from "../../src-electron/storage/database-schema-v6.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
 import {
   buildNewSession,
   getSessionIncarnationId,
@@ -143,6 +147,10 @@ async function setup(
   t: TestContext,
   options?: {
     commandClock?: ReturnType<typeof createVirtualClock>;
+    onNotification?: (
+      receipt: SessionTurnQueueReceipt,
+      newlyAccepted: boolean,
+    ) => void;
   },
 ) {
   const directory = await mkdtemp(join(tmpdir(), "withmate-command-"));
@@ -202,6 +210,8 @@ async function setup(
   } as const;
   const auxiliary = {
     ...main,
+    characterId: undefined,
+    characterRuntimeSnapshot: undefined,
     id: "aux",
     parentSessionId: main.id,
     title: "Auxiliary",
@@ -290,7 +300,7 @@ async function setup(
       protectAdmission: (_target, run) =>
         coordinator.use(async () => main.id, run),
       /** 保存済みの通常 Turn を外部 Provider へ送らず、テストから確認する。 */
-      notify: (receipt) => {
+      notify: (receipt, newlyAccepted) => {
         if (
           receipt.captured.origin?.command?.executionId === failWakeFor &&
           failWakeFor
@@ -299,6 +309,7 @@ async function setup(
           throw new Error("Main could not wake the Turn queue.");
         }
         notified.push(receipt);
+        options?.onNotification?.(receipt, newlyAccepted);
       },
       /** 結果不明を解消できなかった場合には、テスト側にエラーを残す。 */
       report: (error) => runtimeErrors.push(error),
@@ -655,22 +666,7 @@ test(
         receipt.captured.request.userMessage,
         /stdout-tail|stderr-tail/,
       );
-      assert.equal(
-        projectQueuedTurnContext(receipt).availability,
-        "new-turn-required",
-      );
-      await assert.rejects(
-        task
-          .store()
-          .queue.claimForInput(
-            entry.target,
-            receipt.id,
-            entry.turnId,
-            [],
-            entry.turnId,
-          ),
-        /must start a new Turn/,
-      );
+      assert.equal(projectQueuedTurnContext(receipt).availability, "ready");
       const reader = entry.target.kind === "main" ? main : aux;
       const execution = await reader.mcp("get_execution", {
         target: entry.target,
@@ -682,6 +678,321 @@ test(
       );
     }
     assert.equal(expected.size, 0);
+  },
+);
+
+/** 実コマンド結果が正規の受領から届き、送達が不明でも通常 Turn を重ねない。 */
+test(
+  "command notifications steer once or retain the original queue entry",
+  { timeout: 30000 },
+  async (t) => {
+    let queue: SessionTurnQueueService | undefined;
+    const cancelId = randomUUID();
+    const collectId = randomUUID();
+    let useReceipt: ((receipt: SessionTurnQueueReceipt) => void) | undefined;
+    const task = await setup(t, {
+      /** 完了通知の到着を通常キューへ中継する。 */
+      onNotification: (receipt, newlyAccepted) => {
+        useReceipt?.(receipt);
+        queue?.acceptCommittedReceipt(receipt, newlyAccepted);
+      },
+    });
+    const stores = task.store();
+    const main = await task.begin(task.target);
+    const aux = await task.begin(task.auxTarget);
+    const auxWrite = {
+      auxiliarySessionId: task.auxTarget.sessionId,
+      parentSessionId: task.auxTarget.mainSessionId,
+      createdAt: task.auxTarget.incarnationId,
+    };
+    const initial = {
+      expectedMessageCount: 0,
+      updatedAt: "start",
+      userMessage: { role: "user" as const, text: "start" },
+    };
+    assert.ok(
+      await stores.session.appendRunningTurnStart({
+        ...task.target,
+        ...initial,
+      }),
+    );
+    assert.ok(
+      await stores.auxiliary.appendAuxiliaryRunningTurnStart({
+        ...auxWrite,
+        ...initial,
+      }),
+    );
+    const live = new Map([
+      [main.target.sessionId, main.turnId],
+      [aux.target.sessionId, aux.turnId],
+    ]);
+    const sent: string[] = [];
+    const dispatched: string[] = [];
+    const notSentId = randomUUID();
+    const unknownId = randomUUID();
+    queue = new SessionTurnQueueService({
+      store: stores.queue,
+      /** Provider のライブ Turn が開いている間は通常配送を始めない。 */
+      isRunInFlight: (id) => live.has(id),
+      /** 保存 Turn とは別に、Provider 側で入力可能な Turn を指定する。 */
+      getCommandInputTurnId: async (_receipt, source) =>
+        live.get(source.target.sessionId) === source.turnId
+          ? `native-${source.turnId}`
+          : null,
+      /** 通常配送へ進んだ受付を記録し、実 Provider に接続しない。 */
+      dispatch: async (receipt) => {
+        dispatched.push(receipt.id);
+        return { state: "completed" };
+      },
+      /** Provider の結果だけを切り替え、成功した入力は本番と同じストアに保存する。 */
+      sendInput: async (receipt, nativeTurnId, source) => {
+        assert.ok(source);
+        const command = receipt.dispatched?.origin?.command;
+        assert.ok(command);
+        assert.deepEqual(command.source, source);
+        assert.equal(receipt.turnId, source.turnId);
+        assert.equal(nativeTurnId, `native-${source.turnId}`);
+        sent.push(command.executionId);
+        if (command.executionId === notSentId)
+          throw new QueuedInputPreDispatchError("Turn no longer accepts input");
+        if (command.executionId === unknownId)
+          throw new Error("Provider acknowledgement lost");
+        const input = {
+          turnId: Number(source.turnId),
+          expectedMessageCount: 1,
+          updatedAt: "input",
+          userMessage: {
+            role: "user" as const,
+            text: receipt.captured.request.userMessage,
+          },
+          queuedInput: { queueId: receipt.id, inputTurnId: nativeTurnId },
+        };
+        if (source.target.kind === "main")
+          assert.ok(
+            await stores.session.appendSessionSteer({
+              ...source.target,
+              ...input,
+            }),
+          );
+        else
+          assert.ok(
+            await stores.auxiliary.appendAuxiliarySteer({
+              ...auxWrite,
+              ...input,
+            }),
+          );
+      },
+    });
+    const service = queue;
+    try {
+      await task.start();
+      const immediateId = randomUUID();
+      await main.cli("command_run", {
+        requestId: immediateId,
+        command: shellResult(0),
+        cwd: task.directory,
+        checkInMinutes: 15,
+      });
+      await aux.cli("schedule_create", {
+        id: randomUUID(),
+        trigger: { kind: "once", at: "2030-01-01T00:01:00Z" },
+        input: {
+          command: shellResult(0),
+          cwd: task.directory,
+          resume: "success",
+          checkInMinutes: 15,
+        },
+      });
+      await task.evalSchedules("2030-01-01T00:01:00Z");
+      /** 通知の非同期処理を起こす保存済み受付を、実行 ID で特定する。 */
+      const waitForReceipt = (owner: SessionTarget, executionId?: string) =>
+        until(async () =>
+          task.notified.find(
+            (receipt) =>
+              receipt.sessionId === owner.sessionId &&
+              (!executionId ||
+                receipt.captured.origin?.command?.executionId === executionId),
+          ),
+        );
+      const confirmed = [
+        await waitForReceipt(main.target, immediateId),
+        await waitForReceipt(aux.target),
+      ];
+      await service.waitForPending();
+      for (const [i, actor] of [main, aux].entries()) {
+        const receipt = confirmed[i]!;
+        const stored = await stores.queue.getReceiptById(
+          actor.target,
+          receipt.id,
+        );
+        assert.equal(stored?.state, "completed");
+        assert.equal(stored.turnId, actor.turnId);
+        const history =
+          actor.target.kind === "main"
+            ? await stores.session.getSession(actor.target.sessionId)
+            : await stores.auxiliary.getAuxiliarySession(
+                actor.target.sessionId,
+              );
+        assert.equal(history?.messages.length, 2);
+        assert.equal(
+          history?.messages[1]?.text,
+          receipt.captured.request.userMessage,
+        );
+        assert.deepEqual(stored.captured.origin?.command?.source, {
+          target: actor.target,
+          turnId: actor.turnId,
+        });
+      }
+      const raced = new Map<string, Promise<unknown>>();
+      /** 自動配送の通知より先に既存操作を同じキューロックへ入れる。 */
+      useReceipt = (receipt) => {
+        switch (receipt.captured.origin?.command?.executionId) {
+          case cancelId:
+            raced.set(cancelId, service.cancelQueued(main.target, receipt.id));
+            break;
+          case collectId:
+            raced.set(
+              collectId,
+              service.collectQueuedInput(
+                main.target,
+                receipt.id,
+                main.turnId,
+                async (entry, unreleasedSourceTurnIds) => {
+                  assert.ok(
+                    await stores.session.appendSessionSteer({
+                      ...main.target,
+                      turnId: Number(main.turnId),
+                      expectedMessageCount: 2,
+                      updatedAt: "collected",
+                      userMessage: {
+                        role: "user",
+                        text: entry.captured.request.userMessage,
+                      },
+                      queuedInput: {
+                        queueId: entry.id,
+                        inputTurnId: collectedInputQueueId(main.turnId),
+                        collection: { unreleasedSourceTurnIds },
+                      },
+                    }),
+                  );
+                },
+              ),
+            );
+            break;
+        }
+      };
+      for (const requestId of [cancelId, collectId]) {
+        await main.cli("command_run", {
+          requestId,
+          command: shellResult(0),
+          cwd: task.directory,
+          checkInMinutes: 15,
+        });
+        await waitForReceipt(main.target, requestId);
+        assert.ok(raced.has(requestId));
+        await raced.get(requestId);
+        await service.waitForPending();
+      }
+      const canceled = await waitForReceipt(main.target, cancelId);
+      const collected = await waitForReceipt(main.target, collectId);
+      assert.equal(
+        (await stores.queue.getReceiptById(main.target, canceled.id))?.state,
+        "canceled",
+      );
+      assert.equal(
+        (await stores.queue.getReceiptById(main.target, collected.id))
+          ?.inputTurnId,
+        collectedInputQueueId(main.turnId),
+      );
+      assert.equal(
+        (await stores.session.getSession(main.target.sessionId))?.messages
+          .length,
+        3,
+      );
+      useReceipt = undefined;
+      for (const requestId of [notSentId, unknownId]) {
+        await main.cli("command_run", {
+          requestId,
+          command: shellResult(0),
+          cwd: task.directory,
+          checkInMinutes: 15,
+        });
+        await waitForReceipt(main.target, requestId);
+        await service.waitForPending();
+      }
+      const fallback = await waitForReceipt(main.target, notSentId);
+      const unknown = await waitForReceipt(main.target, unknownId);
+      assert.equal(
+        (await stores.queue.getReceiptById(main.target, fallback.id))?.state,
+        "queued",
+      );
+      assert.equal(
+        (await stores.queue.getReceiptById(main.target, unknown.id))?.state,
+        "interrupted",
+      );
+      const gui = { kind: "user" } as const;
+      const guiSchedule = randomUUID();
+      const dueAt = "2030-01-01T00:02:00Z";
+      await stores.schedule.create(
+        gui,
+        {
+          id: guiSchedule,
+          target: main.target,
+          trigger: { kind: "once", at: dueAt },
+          input: {
+            command: shellResult(0),
+            cwd: task.directory,
+            resume: "both",
+            checkInMinutes: 15,
+          },
+        },
+        "2030-01-01T00:01:00Z",
+      );
+      await task.evalSchedules(dueAt);
+      const [guiRun] = (
+        await stores.schedule.listRuns(gui, { id: guiSchedule })
+      ).items;
+      assert.ok(guiRun?.executionId);
+      const fromGui = await waitForReceipt(main.target, guiRun.executionId);
+      assert.equal(fromGui.captured.origin?.command?.source, null);
+      assert.equal(
+        (await stores.queue.getReceiptById(main.target, fromGui.id))?.state,
+        "queued",
+      );
+      const differentTurnId = randomUUID();
+      const delivery = Promise.withResolvers<void>();
+      task.delayDelivery(differentTurnId, delivery.promise);
+      try {
+        await main.cli("command_run", {
+          requestId: differentTurnId,
+          command: shellResult(0),
+          cwd: task.directory,
+          checkInMinutes: 15,
+        });
+        // 認可を閉じて保存 Turn を進め、ライブ投影だけを古い状態に残す。
+        task.turns.end(main.turn);
+        const laterMain = await task.begin(main.target);
+        assert.notEqual(laterMain.turnId, main.turnId);
+      } finally {
+        delivery.resolve();
+      }
+      const differentTurn = await waitForReceipt(main.target, differentTurnId);
+      await service.waitForPending();
+      const waiting = await stores.queue.getReceiptById(
+        main.target,
+        differentTurn.id,
+      );
+      assert.equal(waiting?.state, "queued");
+      assert.equal(waiting.turnId, null);
+      live.clear();
+      service.wake(main.target.sessionId);
+      await service.waitForPending();
+      assert.deepEqual(dispatched, [fallback.id, fromGui.id, differentTurn.id]);
+      assert.deepEqual(sent.slice(2), [notSentId, unknownId]);
+      assert.equal(sent.length, 4);
+    } finally {
+      await service.close();
+    }
   },
 );
 
@@ -734,14 +1045,7 @@ test(
     );
     for (const receipt of [command, review]) {
       assert.equal(receipt.inputTurnId, null);
-      assert.equal(
-        projectQueuedTurnContext(receipt).availability,
-        "new-turn-required",
-      );
-      await assert.rejects(
-        queue.claimForInput(task.target, receipt.id, owner.turnId),
-        /must start a new Turn/,
-      );
+      assert.equal(projectQueuedTurnContext(receipt).availability, "ready");
       await assert.rejects(
         queue.updateQueued(task.target, receipt.id, {
           userMessage: "Different payload",
@@ -1440,7 +1744,13 @@ test(
   "a committed notification remains recoverable until Main wakes the Turn queue",
   { timeout: 25000 },
   async (t) => {
-    const task = await setup(t);
+    const firstAcceptance: boolean[] = [];
+    const task = await setup(t, {
+      /** 初回受付と再起動後の再読込を区別する。 */
+      onNotification: (_receipt, newlyAccepted) => {
+        firstAcceptance.push(newlyAccepted);
+      },
+    });
     const main = await task.begin(task.target);
     const aux = await task.begin(task.auxTarget);
     const first = randomUUID();
@@ -1491,6 +1801,7 @@ test(
     await task.start();
     await until(async () => task.notified.length === 2 || undefined);
     assert.equal(task.notified[1]?.id, original[0]?.id);
+    assert.deepEqual(firstAcceptance, [true, false]);
     assert.deepEqual(await task.store().command.pendingNotifications(), []);
     assert.deepEqual(
       (await task.store().queue.listReceipts(task.target)).receipts.map(
@@ -2151,7 +2462,20 @@ test(
   { timeout: 30000 },
   async (t) => {
     const clock = createVirtualClock();
-    const task = await setup(t, { commandClock: clock });
+    const notificationFlags: Array<{
+      kind: string | undefined;
+      newlyAccepted: boolean;
+    }> = [];
+    const task = await setup(t, {
+      commandClock: clock,
+      /** 定期確認と完了通知で自動取り込みフラグが分かれることを記録する。 */
+      onNotification: (receipt, newlyAccepted) => {
+        notificationFlags.push({
+          kind: receipt.captured.origin?.kind,
+          newlyAccepted,
+        });
+      },
+    });
     const main = await task.begin(task.target);
     const aux = await task.begin(task.auxTarget);
     await task.start();
@@ -2229,17 +2553,54 @@ test(
       projectQueuedTurnContext(firstCheckIn).availability,
       "new-turn-required",
     );
-    await assert.rejects(
-      task
-        .store()
-        .queue.claimForInput(
-          task.target,
-          firstCheckIn.id,
-          main.turnId,
-          [],
-          main.turnId,
-        ),
-      /must start a new Turn/,
+    assert.deepEqual(notificationFlags[0], {
+      kind: "command-check-in",
+      newlyAccepted: false,
+    });
+    for (const expectedSavedTurn of [
+      undefined,
+      { kind: "collection" as const, turnId: main.turnId },
+      { kind: "command" as const, turnId: main.turnId },
+    ]) {
+      await assert.rejects(
+        task
+          .store()
+          .queue.claimForInput(
+            task.target,
+            firstCheckIn.id,
+            main.turnId,
+            [],
+            expectedSavedTurn,
+          ),
+        /Command check-ins must start a new Turn/,
+      );
+    }
+    let unexpectedAutoSteer = 0;
+    const guardQueue = new SessionTurnQueueService({
+      store: task.store().queue,
+      /** 実行中 Turn がある状態を模擬し、通常 Turn 開始と自動 Steer を分離する。 */
+      isRunInFlight: () => true,
+      /** 依頼元 Turn が入力受付中でも check-in は自動注入されないことを確認する。 */
+      getCommandInputTurnId: async () => `native-${main.turnId}`,
+      /** 通常配送は検証対象外。 */
+      dispatch: async () => ({ state: "completed" }),
+      /** 自動 Steer が誤って呼ばれたら即座に検知する。 */
+      sendInput: async () => {
+        unexpectedAutoSteer += 1;
+      },
+    });
+    try {
+      guardQueue.acceptCommittedReceipt(firstCheckIn, false);
+      guardQueue.acceptCommittedReceipt(firstCheckIn, true);
+      await guardQueue.waitForPending();
+    } finally {
+      await guardQueue.close();
+    }
+    assert.equal(unexpectedAutoSteer, 0);
+    assert.equal(
+      (await task.store().queue.getReceiptById(task.target, firstCheckIn.id))
+        ?.state,
+      "queued",
     );
     await assert.rejects(
       task.store().queue.updateQueued(task.target, firstCheckIn.id, {
@@ -2284,6 +2645,10 @@ test(
     );
     await until(async () => task.notified.length === 3 || undefined);
     assert.equal(task.notified[2]?.captured.origin?.kind, "command");
+    assert.deepEqual(notificationFlags[2], {
+      kind: "command",
+      newlyAccepted: true,
+    });
     assert.equal(
       task.notified[2]?.captured.origin?.command?.executionId,
       firstId,

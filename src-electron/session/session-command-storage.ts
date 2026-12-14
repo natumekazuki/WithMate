@@ -586,7 +586,8 @@ export class SessionCommandStorage {
         if (row.receipt_id) {
           this.assertTarget(result.target);
           const saved = queue.getReceiptById(result.target, row.receipt_id);
-          if (saved?.state === "queued") return saved;
+          if (saved?.state === "queued")
+            return { receipt: saved, newlyAccepted: false };
         } else if (result.exitCode !== null) {
           const digest = createHash("sha256")
             .update(`command-completion:${executionId}`)
@@ -608,7 +609,7 @@ export class SessionCommandStorage {
               "UPDATE session_commands SET receipt_id = ? WHERE execution_id = ?",
             )
             .run(receipt.id, executionId);
-          return receipt;
+          return { receipt, newlyAccepted: true };
         }
       } catch (error) {
         if (!(error instanceof SessionCommandRejectedError)) throw error;

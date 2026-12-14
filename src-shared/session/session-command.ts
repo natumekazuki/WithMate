@@ -61,7 +61,7 @@ export const sessionCommandSourceSchema = z.strictObject({
 });
 /** 起点 Turn を指定できるのは認証済みの内部経路だけ。 */
 export type SessionCommandSource = z.output<typeof sessionCommandSourceSchema>;
-/** 通常 Turn が引き継ぐコマンド結果への参照。 */
+/** Turn に渡すコマンド結果への参照。 */
 export const sessionCommandCompletionSchema = z.strictObject({
   executionId: sessionCommandExecutionIdSchema,
   exitCode: z.number().int(),
@@ -160,7 +160,7 @@ export function isSessionCommandOperation(
 }
 /** シェルと実行権限、操作対象を両入口で案内する。 */
 export const SESSION_COMMAND_SCOPE =
-  "Commands run non-interactively in cmd.exe (Windows) or /bin/sh (other platforms) with the app's normal OS user privileges, outside Provider sandbox and approval. Only your exact writable Main or normal Auxiliary Session can manage its commands. Every command requires an explicit integer checkInMinutes between 5 and 30; running commands queue a normal check-in Turn every checkInMinutes from actual process start. Command check-ins and completions queue a new normal Turn, never Steer.";
+  "Commands run non-interactively in cmd.exe (Windows) or /bin/sh (other platforms) with the app's normal OS user privileges, outside Provider sandbox and approval. Only your exact writable Main or normal Auxiliary Session can manage its commands. Every command requires an explicit integer checkInMinutes between 5 and 30; running commands queue a normal check-in Turn every checkInMinutes from actual process start (never injected into a running Turn). A result matching resume may be sent as input to the original Turn if it still accepts input. Otherwise it waits in the normal Turn queue; unknown delivery is not retried.";
 /** MCP と CLI に共通の操作説明。 */
 export const SESSION_COMMAND_DESCRIPTIONS: Record<
   SessionCommandOperation,

@@ -26,8 +26,8 @@ type CommandServiceDeps = {
   recipient(target: SessionTarget): Promise<SessionCommandRecipient>;
   /** 受付が完了するまで、同じ Crew のファイル保守を抑える。 */
   protectAdmission<T>(target: SessionTarget, run: () => Promise<T>): Promise<T>;
-  /** 確定済みの通常 Turn 受付を Main の配送処理へ通知する。 */
-  notify(receipt: SessionTurnQueueReceipt): void;
+  /** 復旧で読み直した受領や定期確認には、起点 Turn への自動入力を試さない。 */
+  notify(receipt: SessionTurnQueueReceipt, newlyAccepted: boolean): void;
   /** 未配送の定期確認を取り消した宛先へ、通常キュー一覧の再取得を促す。 */
   queueChanged?(target: SessionTarget): void;
   /** 保存状態が変わったことを一覧の購読へ伝える。 */
@@ -472,7 +472,7 @@ export class SessionCommandService {
         !entry.controller.signal.aborted &&
         !this.closing
       ) {
-        this.deps.notify(result.receipt);
+        this.deps.notify(result.receipt, false);
       }
     } catch (error) {
       this.deps.report(error);
@@ -539,12 +539,13 @@ export class SessionCommandService {
       try {
         /** 応答だけを失った場合も、保存済みの受付と同じ実行 ID で照合する。 */
         const deliver = () => this.deps.store.deliverNotification(id);
-        const receipt = await deliver().catch((error: unknown) => {
+        const notification = await deliver().catch((error: unknown) => {
           if (!(error instanceof StorageWorkerUnknownOutcomeError)) throw error;
           return deliver();
         });
-        if (receipt) {
-          this.deps.notify(receipt);
+        if (notification) {
+          const { receipt, newlyAccepted } = notification;
+          this.deps.notify(receipt, newlyAccepted);
           await this.deps.store.acknowledgeNotification(id, receipt.id);
         }
       } catch (error) {

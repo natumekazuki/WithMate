@@ -547,6 +547,19 @@
   min-width: 0;
 }
 
+.schedule-prop-block-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.schedule-prop-block-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .schedule-field-label,
 .schedule-prop-key {
   margin: 0;
@@ -618,6 +631,15 @@
   overflow-wrap: anywhere;
 }
 
+.schedule-prop-error {
+  color: #fca5a5;
+  max-height: 8rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .schedule-prop-info {
   color: #bfdbfe;
 }
@@ -660,6 +682,13 @@
   justify-content: space-between;
   gap: 10px;
   min-width: 0;
+}
+
+.schedule-run-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
 }
 
 .schedule-run-summary {
