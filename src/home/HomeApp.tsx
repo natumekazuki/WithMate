@@ -60,6 +60,7 @@ import { getHomeWindowMode } from "./home-window-mode.js";
 import { useHomeOpenWindowSubscriptions } from "./use-home-open-window-subscriptions.js";
 import {
   openCharacterEditorWindow,
+  openLocalPrWindow,
   openSessionMonitorWindow,
   openSessionWindow,
   openSettingsWindow,
@@ -1218,6 +1219,8 @@ export default function HomeApp() {
           },
           /** Home 内の表示タブは変えず、独立した Monitor ウィンドウを開く。 */
           onOpenSessionMonitorWindow: () => void openSessionMonitorWindow(),
+          /** Home 内の表示タブやフィルタは変えず、共通の Pull Requests ウィンドウを開くか前面に出す。 */
+          onOpenLocalPrWindow: openLocalPrWindow,
           /** Home 右ペインから独立したアプリ設定ウィンドウを開く。 */
           onOpenSettingsWindow: () => void openSettingsWindow(),
           /** 復元候補を開く操作を、進行中かどうかと結果表示を管理する処理へ渡す。 */

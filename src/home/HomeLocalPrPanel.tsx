@@ -12,7 +12,11 @@ import { BackNavigationButton } from "../ui/back-navigation-button.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { LoadError } from "../ui/load-error.js";
 import { renderHomeMonitorWindowIcon } from "./home-icons.js";
-import { useHomeLocalPr, useHomeLocalPrRows } from "./use-home-local-pr.js";
+import {
+  useHomeLocalPr,
+  useHomeLocalPrOpen,
+  useHomeLocalPrRows,
+} from "./use-home-local-pr.js";
 import { localPrReviewLabel } from "../local-pr/local-pr-review.js";
 
 const states = ["open", "merged", "closed"] as const;
@@ -178,22 +182,9 @@ function HomeLocalPrOpen({
   label?: string;
   describedBy?: string;
 }) {
-  const [opening, setOpening] = useState(false);
-  const [error, setError] = useState(false);
-
-  /** repo を条件にせず、共通画面を一覧または指定 PR で開く。 */
-  async function open() {
-    setOpening(true);
-    setError(false);
-    try {
-      await api.openHomeLocalPr(target);
-    } catch {
-      // クリックの失敗を一覧の取得失敗と混同しない。
-      setError(true);
-    } finally {
-      setOpening(false);
-    }
-  }
+  const { opening, error, open } = useHomeLocalPrOpen(() =>
+    api.openHomeLocalPr(target),
+  );
 
   return (
     <>
@@ -217,6 +208,8 @@ function HomeLocalPrOpen({
               : "Could not open Pull Requests."
           }
           onRetry={() => void open()}
+          retryDisabled={opening}
+          retryBusy={opening}
         />
       )}
     </>

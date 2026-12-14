@@ -3857,4 +3857,138 @@ describe("HomeRightPane", () => {
     assert.ok(html.includes('<span class="avatar-fallback">テ</span>'));
     assert.ok(!html.includes("<img"));
   });
+
+  // @test-value v2
+  // kind = "contract"
+  // claim = "HomeHeader左下のPull Requestsショートカットは二重起動を防ぎ、失敗後にRetryと再操作で復帰できる"
+  // oracle = { type = "contract", ref = "docs/design/ui-design-guidelines.md#ボタン; src/home/HomeHeader.tsx" }
+  // fault = "待機中の重複クリックで二重起動するか、失敗後にdisabledまたはエラー状態が残り復帰できない"
+  // observable = "home-nav-rail-actions内のbutton位置・accessible name・disabled/aria-busy・spinner、重複呼出なし、alert内Retry成功後の復帰"
+  // observation_boundary = "component-behavior"
+  // scope = "HomeHeader Pull Requests window shortcut"
+  // lifecycle = "permanent"
+  // impact = "利用者がHome左下から既存PR窓をすぐ開き戻れ、連打や失敗時も壊れない"
+  // distinction = "静的マークアップやIPC単体では検証できない非同期の待機中抑止・失敗表示・Retry復帰をDOM上で確かめる"
+  // @end-test-value
+  /** 左下レールに PR 窓ショートカットを配置し、待機中の二重起動防止と失敗時の Retry 復帰を満たす。 */
+  it("左下PR窓ショートカットは二重起動を抑止し、失敗から復帰できる", async () => {
+    const dom = new JSDOM(
+      '<!doctype html><html><body><div id="root"></div></body></html>',
+      { url: "https://withmate.local/" },
+    );
+    const previousWindow = globalThis.window;
+    const previousDocument = globalThis.document;
+    const previousHTMLElement = globalThis.HTMLElement;
+    Object.defineProperty(globalThis, "window", {
+      value: dom.window,
+      configurable: true,
+    });
+    Object.defineProperty(globalThis, "document", {
+      value: dom.window.document,
+      configurable: true,
+    });
+    Object.defineProperty(globalThis, "HTMLElement", {
+      value: dom.window.HTMLElement,
+      configurable: true,
+    });
+    const container = dom.window.document.getElementById("root")!;
+    const root = createRoot(container);
+    let attempts = 0;
+    let resolveFirst!: () => void;
+    let rejectSecond!: (error: Error) => void;
+    /** 1 回目は保留、2 回目は失敗、3 回目は成功する開閉要求を再現する。 */
+    const openLocalPr = () => {
+      attempts += 1;
+      if (attempts === 1) {
+        return new Promise<void>((resolve) => {
+          resolveFirst = resolve;
+        });
+      }
+      if (attempts === 2) {
+        return new Promise<void>((_resolve, reject) => {
+          rejectSecond = reject;
+        });
+      }
+      return Promise.resolve();
+    };
+    try {
+      await act(async () =>
+        root.render(
+          <HomeHeader
+            searchInputText=""
+            onChangeSearchText={noOp}
+            onOpenLaunchDialog={noOp}
+            canCreateSession
+            rightPaneView="monitor"
+            monitorWindowIcon={<span>Monitor</span>}
+            onChangeRightPaneView={noOp}
+            onOpenSessionMonitorWindow={noOp}
+            onOpenLocalPrWindow={openLocalPr}
+            onOpenSettingsWindow={noOp}
+            onRestoreSessionWindows={noOp}
+          />,
+        ),
+      );
+
+      const railActions = container.querySelector(".home-nav-rail-actions");
+      assert.ok(railActions);
+      const buttons = [...railActions.querySelectorAll("button")];
+      assert.deepEqual(
+        buttons.map((button) => button.getAttribute("aria-label")),
+        ["Open session monitor window", "Open Pull Requests", "Settings"],
+      );
+      const shortcut = railActions.querySelector<HTMLButtonElement>(
+        ".home-local-pr-window-button",
+      )!;
+      assert.equal(shortcut.type, "button");
+      assert.equal(shortcut.disabled, false);
+      shortcut.focus();
+      assert.equal(dom.window.document.activeElement, shortcut);
+
+      await act(async () => {
+        shortcut.click();
+        shortcut.click();
+      });
+      assert.equal(attempts, 1);
+      assert.equal(shortcut.disabled, true);
+      assert.equal(shortcut.getAttribute("aria-busy"), "true");
+      assert.ok(shortcut.querySelector(".button-content-spinner"));
+
+      await act(async () => resolveFirst());
+      assert.equal(shortcut.disabled, false);
+      assert.equal(shortcut.getAttribute("aria-busy"), "false");
+      assert.equal(container.querySelector('[role="alert"]'), null);
+
+      await act(async () => shortcut.click());
+      assert.equal(attempts, 2);
+      await act(async () => rejectSecond(new Error("store unavailable")));
+      assert.equal(shortcut.disabled, false);
+      assert.equal(shortcut.getAttribute("aria-busy"), "false");
+
+      const alert = container.querySelector('[role="alert"]');
+      assert.ok(alert);
+      assert.match(alert.textContent ?? "", /Could not open Pull Requests\./);
+      const retry = alert.querySelector<HTMLButtonElement>("button");
+      assert.ok(retry);
+      await act(async () => retry.click());
+      assert.equal(attempts, 3);
+      assert.equal(container.querySelector('[role="alert"]'), null);
+      assert.equal(shortcut.disabled, false);
+    } finally {
+      await act(async () => root.unmount());
+      dom.window.close();
+      Object.defineProperty(globalThis, "window", {
+        value: previousWindow,
+        configurable: true,
+      });
+      Object.defineProperty(globalThis, "document", {
+        value: previousDocument,
+        configurable: true,
+      });
+      Object.defineProperty(globalThis, "HTMLElement", {
+        value: previousHTMLElement,
+        configurable: true,
+      });
+    }
+  });
 });

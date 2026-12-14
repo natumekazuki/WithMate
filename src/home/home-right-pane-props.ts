@@ -22,6 +22,7 @@ type HomeRightPaneHandlers = {
   onOpenLaunchDialog: () => void;
   onChangeRightPaneView: (view: HomeRightPaneProps["rightPaneView"]) => void;
   onOpenSessionMonitorWindow: () => void;
+  onOpenLocalPrWindow?: () => Promise<void> | void;
   onOpenSettingsWindow: () => void;
   onRestoreSessionWindows: () => void;
   onCreateCharacter: () => void;
@@ -129,6 +130,7 @@ export function buildHomeRightPaneProps({
     onRetryCharacters,
     onChangeRightPaneView: handlers.onChangeRightPaneView,
     onOpenSessionMonitorWindow: handlers.onOpenSessionMonitorWindow,
+    onOpenLocalPrWindow: handlers.onOpenLocalPrWindow,
     onOpenSettingsWindow: handlers.onOpenSettingsWindow,
     onRestoreSessionWindows: handlers.onRestoreSessionWindows,
     onCreateCharacter: handlers.onCreateCharacter,

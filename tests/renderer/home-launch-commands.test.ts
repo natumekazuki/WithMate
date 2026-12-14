@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   openHomeWindow,
+  openLocalPrWindow,
   openSessionMonitorWindow,
   openSessionWindow,
   openSettingsWindow,
@@ -61,6 +62,13 @@ const windowCommandCases = [
     /** 設定ウィンドウを引数なしで開く。 */
     command: () => openSettingsWindow(),
     expectedArgs: [],
+  },
+  {
+    name: "openLocalPrWindow",
+    apiName: "openHomeLocalPr",
+    /** PR を特定せず共通の Pull Requests ウィンドウを開く。 */
+    command: () => openLocalPrWindow(),
+    expectedArgs: [undefined],
   },
 ];
 

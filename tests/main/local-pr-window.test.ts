@@ -9,7 +9,10 @@ import type {
   LocalPrOperation,
   LocalPrResult,
 } from "../../src-shared/local-pr/local-pr-contract.js";
-import { LOCAL_PR_EXECUTE } from "../../src-shared/local-pr/local-pr-ipc.js";
+import {
+  LOCAL_PR_EXECUTE,
+  LOCAL_PR_OPEN,
+} from "../../src-shared/local-pr/local-pr-ipc.js";
 
 /** 同名でも表示中の登録先が古ければ、Main は承認の確認窓を開かず保存しない。 */
 test("Local PR checks the renderer's location before opening approval", async () => {
@@ -174,4 +177,125 @@ test("Local PR checks the renderer's location before opening approval", async ()
   });
   assert.equal(prompts, 1);
   assert.deepEqual(reads, ["pr_get", "pr_get"]);
+});
+
+/** 対象未指定の openFromApp は、既存 PR 窓があれば復帰・フォーカスし、新規作成や LOCAL_PR_OPEN 送信を行わない。 */
+test("openFromApp without target focuses existing PR window without resetting view or duplicating", async () => {
+  const hooks = registerHooks({
+    /** Electron 境界だけを最小のテスト用実装に差し替える。 */
+    resolve(specifier, context, next) {
+      return specifier === "electron"
+        ? { url: "withmate:test-pr-window-reuse-electron", shortCircuit: true }
+        : next(specifier, context);
+    },
+    /** BrowserWindow の最小モックを返す。 */
+    load(url, context, next) {
+      return url === "withmate:test-pr-window-reuse-electron"
+        ? {
+            format: "module",
+            shortCircuit: true,
+            source: `export const BrowserWindow = { fromWebContents: () => null };
+              export const screen = {};`,
+          }
+        : next(url, context);
+    },
+  });
+  const { LocalPrWindowService } =
+    await import("../../src-electron/local-pr/local-pr-window.js").finally(() =>
+      hooks.deregister(),
+    );
+
+  /** ウィンドウ開閉の検証では呼び出されない依存を明示的に失敗させる。 */
+  const unused = () => assert.fail("Unexpected dependency call");
+  /** 外部リンク抑止登録など、副作用を確認しない設定用コールバック。 */
+  const noop = () => {};
+  const sent: Array<{ channel: string; payload: unknown }> = [];
+  let created = 0;
+  let restored = 0;
+  let shown = 0;
+  let focused = 0;
+  let minimized = false;
+  let releaseLoad!: () => void;
+  const loadPromise = new Promise<void>((resolve) => {
+    releaseLoad = resolve;
+  });
+
+  const window = Object.assign(new EventEmitter(), {
+    id: 10,
+    webContents: Object.assign(new EventEmitter(), {
+      setWindowOpenHandler: noop,
+      /** 送信された IPC を記録し、対象未指定時に LOCAL_PR_OPEN が飛ばないことを確かめる。 */
+      send(channel: string, payload: unknown) {
+        sent.push({ channel, payload });
+      },
+    }),
+    /** テスト終了までウィンドウは破棄されない。 */
+    isDestroyed: () => false,
+    /** 最小化状態を切り替えて復帰動作を確かめる。 */
+    isMinimized: () => minimized,
+    /** 最小化復帰が呼ばれた回数を数える。 */
+    restore() {
+      minimized = false;
+      restored += 1;
+    },
+    /** 表示要求が呼ばれた回数を数える。 */
+    show() {
+      shown += 1;
+    },
+    /** フォーカス要求が呼ばれた回数を数える。 */
+    focus() {
+      focused += 1;
+    },
+  }) as unknown as BrowserWindow;
+
+  const generation = {};
+  const service = new LocalPrWindowService({
+    /** 常に同じ有効ストレージ世代を返す。 */
+    getGeneration: () => generation,
+    /** ウィンドウ生成回数を記録する。 */
+    createWindow: () => {
+      created += 1;
+      return window;
+    },
+    createApprovalWindow: unused,
+    /** 初回ロードの完了タイミングを制御し、並行呼び出しを模擬する。 */
+    loadWindow: async (_win, _mode, prId) => {
+      assert.equal(prId, undefined);
+      await loadPromise;
+    },
+    application: { execute: unused },
+    attachmentsUserData: "",
+    readAttachmentText: unused,
+    pickAttachment: unused,
+    saveClipboardImage: unused,
+    openAttachment: unused,
+    imageReader: unused,
+  });
+
+  const first = service.openFromApp(undefined);
+  const second = service.openFromApp(undefined);
+  assert.equal(created, 1);
+
+  releaseLoad();
+  await Promise.all([first, second]);
+  assert.equal(created, 1);
+  assert.equal(focused, 1);
+  assert.equal(sent.length, 0);
+
+  minimized = true;
+  await service.openFromApp(undefined);
+  assert.equal(created, 1);
+  assert.equal(restored, 1);
+  assert.equal(shown, 3);
+  assert.equal(focused, 2);
+  assert.equal(sent.length, 0);
+
+  await service.openFromApp({ prId: "a2026af5-c12a-4e8d-ae7e-11bb3da2cc9a" });
+  assert.equal(created, 1);
+  assert.deepEqual(sent, [
+    {
+      channel: LOCAL_PR_OPEN,
+      payload: "a2026af5-c12a-4e8d-ae7e-11bb3da2cc9a",
+    },
+  ]);
 });

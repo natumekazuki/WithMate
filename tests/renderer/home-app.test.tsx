@@ -1124,3 +1124,208 @@ test("Homeと独立MonitorはMainとAuxiliaryの実行状態をlive通知から�
     }
   }
 });
+
+// @test-value v2
+// kind = "contract"
+// claim = "HomeAppは左下PRショートカットからopenHomeLocalPr(undefined)を呼ぶが、右ペインのタブ・検索・PRフィルタ選択を変えない"
+// oracle = { type = "contract", ref = "ISSUE-642 Home左下PR窓ショートカット" }
+// fault = "PR指定を付けて現在表示中のPRを切り替えるか、Home側のタブまたはPR一覧・フィルタ状態を変えてしまう"
+// observable = "openHomeLocalPrの引数配列、右ペインactiveタブ、検索欄値、Pull Requestsパネル内の選択repoとstatusフィルタ値"
+// observation_boundary = "component-behavior"
+// scope = "HomeApp HomeHeader Pull Requests shortcut wiring"
+// lifecycle = "permanent"
+// impact = "開いているPR窓への復帰時にHomeの作業状態とPR窓の表示状態を壊さない"
+// distinction = "HomeHeader単体では検証できないHomeApp全体のタブ・検索・HomeLocalPrPanel状態との独立性を確かめる"
+// @end-test-value
+/** HomeApp の左下 PR ショートカットが、対象指定なしで PR 窓を開きつつ Home のタブと PR フィルタを保つ。 */
+test("HomeAppの左下PRショートカットはタブやPRフィルタを変えずにopenHomeLocalPr(undefined)を呼ぶ", async () => {
+  const dom = new JSDOM(
+    '<!doctype html><html><body><div id="root"></div></body></html>',
+    {
+      url: "https://withmate.local/",
+    },
+  );
+  const previousWindow = globalThis.window;
+  const previousDocument = globalThis.document;
+  const previousHTMLElement = globalThis.HTMLElement;
+  Object.defineProperty(globalThis, "window", {
+    value: dom.window,
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "document", {
+    value: dom.window.document,
+    configurable: true,
+  });
+  Object.defineProperty(globalThis, "HTMLElement", {
+    value: dom.window.HTMLElement,
+    configurable: true,
+  });
+
+  const openCalls: unknown[][] = [];
+  const api: Partial<WithMateWindowApi> = {
+    /** 起動済みの Mate を返す。 */
+    getMateState: async () => "active",
+    /** 既定のアプリ設定を返す。 */
+    getAppSettings: async () => createDefaultAppSettings(),
+    /** 設定変更の購読を無操作で登録する。 */
+    subscribeAppSettings: () => () => {},
+    /** クォータ表示は空として扱う。 */
+    getProviderQuotaTelemetry: async () => null,
+    /** クォータ更新通知は発生させない。 */
+    subscribeProviderQuotaTelemetry: () => () => {},
+    /** 最小構成のモデルカタログを返す。 */
+    getModelCatalog: async () => ({ providers: [] }),
+    /** Character 一覧を空で返す。 */
+    listCharacters: async () => [],
+    /** 履歴一覧を空で返す。 */
+    listSessionSummaryPage: async () => ({
+      entries: [],
+      hasMore: false,
+      nextCursor: null,
+    }),
+    /** 稼働一覧を空で返す。 */
+    listSessionMonitorPage: async () => ({
+      entries: [],
+      auxiliarySessions: [],
+      managedSubagents: [],
+      hasMore: false,
+      nextCursor: null,
+    }),
+    /** 調整一覧を空で返す。 */
+    executeCoordination: async () => ({
+      items: [],
+      total: 0,
+      nextOffset: null,
+    }),
+    /** 調整更新通知は発生させない。 */
+    subscribeCoordinationChanged: () => () => {},
+    /** 個別要約は不要なため null を返す。 */
+    getSessionSummary: async () => null,
+    /** Character 利用履歴を空で返す。 */
+    listSessionCharacterUsage: async () => [],
+    /** 会話一覧の失効通知は発生させない。 */
+    subscribeSessionInvalidation: () => () => {},
+    /** ターン更新通知は発生させない。 */
+    onSessionTurnUpdated: () => () => {},
+    /** 開いている会話ウィンドウはないものとする。 */
+    listOpenSessionWindowIds: async () => [],
+    /** ウィンドウ一覧変更通知は発生させない。 */
+    subscribeOpenSessionWindowIds: () => () => {},
+    /** 復元対象はないものとする。 */
+    getSessionWindowRestoreSet: async () => [],
+    /** 復元対象変更通知は発生させない。 */
+    subscribeSessionWindowRestoreSet: () => () => {},
+    /** 実行状態通知は発生させない。 */
+    subscribeLiveSessionRunStatus: () => () => {},
+    /** Home の PR 一覧で選択維持を確かめるための 1 リポジトリを返す。 */
+    listHomeLocalPrs: async () => [
+      {
+        repositoryId: "repo-1",
+        repositoryPath: "C:\\repos\\app\\.git",
+        label: "app",
+        counts: { open: 1, merged: 1, closed: 0 },
+      },
+    ],
+    /** 選択済みリポジトリの行を空配列で返す。 */
+    listHomeLocalPrRows: async () => [],
+    /** PR 一覧更新通知は発生させない。 */
+    subscribeHomeLocalPrs: () => () => {},
+    /** 呼ばれた引数をそのまま記録し、対象指定が渡らないことを検証する。 */
+    openHomeLocalPr: async (...args: unknown[]) => {
+      openCalls.push(args);
+    },
+  };
+  dom.window.withmate = api as WithMateWindowApi;
+
+  const rootElement = dom.window.document.getElementById("root")!;
+  let root: Root | null = null;
+  try {
+    const [{ default: HomeApp }, { createRoot }] = await Promise.all([
+      import("../../src/home/HomeApp.js"),
+      import("react-dom/client"),
+    ]);
+    await act(async () => {
+      root = createRoot(rootElement);
+      root.render(<HomeApp />);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const shortcut = rootElement.querySelector<HTMLButtonElement>(
+      ".home-nav-rail-actions .home-local-pr-window-button",
+    );
+    assert.ok(shortcut);
+    const activeTabBefore = rootElement.querySelector<HTMLButtonElement>(
+      '.home-pane-toggle [role="tab"][aria-selected="true"]',
+    );
+    assert.equal(activeTabBefore?.getAttribute("aria-label"), "Monitor");
+
+    await act(async () => shortcut.click());
+    assert.deepEqual(openCalls, [[undefined]]);
+    assert.equal(
+      rootElement
+        .querySelector('.home-pane-toggle [role="tab"][aria-selected="true"]')
+        ?.getAttribute("aria-label"),
+      "Monitor",
+    );
+
+    const prTab = rootElement.querySelector<HTMLButtonElement>(
+      '.home-pane-toggle [role="tab"][aria-label="Pull Requests"]',
+    );
+    assert.ok(prTab);
+    await act(async () => prTab.click());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const repoButton = rootElement.querySelector<HTMLButtonElement>(
+      ".home-local-pr-repo",
+    );
+    assert.ok(repoButton);
+    await act(async () => repoButton.click());
+    const statusSelect = rootElement.querySelector<HTMLSelectElement>(
+      ".home-local-pr-filter",
+    );
+    assert.ok(statusSelect);
+    await act(async () => {
+      statusSelect.value = "merged";
+      statusSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    assert.equal(statusSelect.value, "merged");
+
+    await act(async () => shortcut.click());
+    assert.deepEqual(openCalls, [[undefined], [undefined]]);
+    assert.equal(
+      rootElement
+        .querySelector('.home-pane-toggle [role="tab"][aria-selected="true"]')
+        ?.getAttribute("aria-label"),
+      "Pull Requests",
+    );
+    assert.equal(
+      rootElement.querySelector<HTMLSelectElement>(".home-local-pr-filter")
+        ?.value,
+      "merged",
+    );
+    assert.equal(
+      rootElement.querySelector(".home-local-pr-toolbar h2")?.textContent,
+      "app",
+    );
+  } finally {
+    await act(async () => root?.unmount());
+    dom.window.close();
+    Object.defineProperty(globalThis, "window", {
+      value: previousWindow,
+      configurable: true,
+    });
+    Object.defineProperty(globalThis, "document", {
+      value: previousDocument,
+      configurable: true,
+    });
+    Object.defineProperty(globalThis, "HTMLElement", {
+      value: previousHTMLElement,
+      configurable: true,
+    });
+  }
+});
