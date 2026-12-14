@@ -159,6 +159,22 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
     });
     const target = exact(main),
       thread = exact(peer);
+    const otherCrew = exact(
+      sessions.insertSession(
+        buildNewSession({
+          id: "thread-other-crew",
+          taskTitle: "Other Crew",
+          workspaceLabel: "Workspace",
+          workspacePath: directory,
+          branch: "main",
+          characterId: "unknown",
+          character: "Unknown",
+          characterIconPath: "",
+          characterThemeColors: { main: "#112233", sub: "#223344" },
+          approvalMode: "on-request",
+        }),
+      ),
+    );
     const request = {
       clientRequestId: randomUUID(),
       userMessage: "Follow-up",
@@ -299,6 +315,8 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
           request,
         });
       },
+      /** MCP と配布 CLI の両方が認証された主体で同じ SQLite のログ範囲を使う。 */
+      listLogs: async (actor, request) => execution.listLogs(actor, request),
     });
     let currentTurnId = String(stored.id);
     const runtime = new SessionManagementRuntimeService({
@@ -339,6 +357,43 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
     try {
       await server.connect(b);
       await client.connect(a);
+      /** ログの成功と拒否が正本を通って両方の公開入口から同じ意味で返る。 */
+      const logs = async (arguments_: Record<string, unknown>) => {
+        const command = await cli(
+          "list-logs",
+          arguments_,
+          runtimeCall,
+          boundEnv,
+          bundle.runWithMateSessionCli,
+        );
+        const result = await client.callTool({
+          name: "session.list_logs",
+          arguments: arguments_,
+        });
+        assert.deepEqual(result.structuredContent, command.value);
+        return command;
+      };
+      const scoped = await logs({ scope: "session", target, thread });
+      assert.equal(scoped.exit, 0, JSON.stringify(scoped.value));
+      assert.deepEqual(
+        (
+          scoped.value.items as Array<{
+            messageSeq: number;
+            preview: { text: string };
+          }>
+        ).map(({ messageSeq, preview }) => [messageSeq, preview.text]),
+        [
+          [1, "Follow-up"],
+          [2, "Response"],
+        ],
+      );
+      const outside = await logs({ scope: "session", target: otherCrew });
+      assert.equal(outside.exit, 1);
+      assert.equal(outside.value.code, "SESSION_LOG_SCOPE_UNAVAILABLE");
+      assert.equal(outside.value.effect, "none");
+      const invalidLogs = await logs({ scope: "crew", types: [] });
+      assert.equal(invalidLogs.exit, 2);
+      assert.equal(invalidLogs.value.code, "SESSION_INVALID_REQUEST");
       /** 同じ履歴要求に対する配布 CLI と SDK MCP の構造化応答を照合する。 */
       const list = async (arguments_: Record<string, unknown>) => {
         const command = await cli(
@@ -881,6 +936,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         messageSeqs: [0, 1],
       },
       list_executions: { target },
+      list_logs: { scope: "crew" },
       get_execution: exact,
       list_execution_inputs: exact,
       get_execution_input: exact,
@@ -1297,6 +1353,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         items: [description],
         total: 1,
       },
+      list_logs: { items: [], hasMore: false, nextAfter: null },
       get_execution: {
         ...description,
         executionSettings,

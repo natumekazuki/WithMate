@@ -14775,7 +14775,7 @@ function validateSessionScheduleCron(expression) {
 // src-shared/session/session-schedule.ts
 var id$3 = string().trim().min(1).max(256);
 var uuid = string().trim().regex(SESSION_TURN_CLIENT_REQUEST_ID_PATTERN, "Expected a UUID.");
-var turnId$3 = string().regex(/^[1-9]\d*$/);
+var turnId$4 = string().regex(/^[1-9]\d*$/);
 var isoDateTime = datetime();
 var optionalNullableIsoDateTime = isoDateTime.transform((at) => new Date(at).toISOString()).nullable().optional();
 /** 有効期間の開始日時・終了日時が両方指定されたとき、終了が開始以上であることを検証する。 */
@@ -14822,7 +14822,7 @@ var sessionScheduleActorSchema = union([
 		kind: literal("main"),
 		sessionId: id$3,
 		incarnationId: id$3,
-		turnId: turnId$3
+		turnId: turnId$4
 	}).strict(),
 	object({
 		kind: literal("auxiliary"),
@@ -14830,7 +14830,7 @@ var sessionScheduleActorSchema = union([
 		incarnationId: id$3,
 		mainSessionId: id$3,
 		mainIncarnationId: id$3,
-		turnId: turnId$3
+		turnId: turnId$4
 	}).strict()
 ]);
 var revision = number().int().min(1);
@@ -14918,7 +14918,7 @@ var sessionScheduleRunSchema = object({
 		"canceled",
 		"interrupted"
 	]).nullable(),
-	turnId: turnId$3.nullable(),
+	turnId: turnId$4.nullable(),
 	status: sessionScheduleRunStatusSchema,
 	reason: string().nullable(),
 	retryAt: isoDateTime.nullable(),
@@ -15447,7 +15447,8 @@ function normalizeCharacterOwnerId(value) {
 function isUnknownCharacterOwnerId(value) {
 	return normalizeCharacterOwnerId(value) === UNKNOWN_CHARACTER_OWNER_ID;
 }
-discriminatedUnion("type", [object({
+/** ユーザーと有効なCharacterを区別し、中立や所有者不明のIDは参加者として受け付けない。 */
+var conversationParticipantSchema = discriminatedUnion("type", [object({
 	type: literal("user"),
 	id: literal("local-user")
 }).strict(), object({
@@ -15575,12 +15576,12 @@ object({
 	}))
 });
 // src-shared/session/session-reply.ts
-var turnId$2 = string().regex(/^[1-9]\d*$/);
+var turnId$3 = string().regex(/^[1-9]\d*$/);
 /** 返信先を、保存メッセージの連番、または配送の受付UUIDのいずれかで指定する。 */
 var sessionReplySchema = union([object({
 	target: sessionTargetSchema,
 	seq: number().int().nonnegative(),
-	finalAnswerTurnId: turnId$2.optional()
+	finalAnswerTurnId: turnId$3.optional()
 }).strict(), object({
 	target: sessionTargetSchema,
 	receiptId: string().uuid()
@@ -15669,7 +15670,7 @@ var collectedTurnInputSchema = queuedMessage.extend({
 	}))
 });
 // src-shared/session-history/session-history-contract.ts
-var seq = number().int().nonnegative();
+var seq$1 = number().int().nonnegative();
 var offset = number().int().nonnegative().optional();
 /** 本文断片や差分の読み出しに指定できるUTF-16コード単位数の上限。 */
 var SESSION_HISTORY_TEXT_LIMIT = 1e5;
@@ -15680,12 +15681,12 @@ var sessionHistoryOperationRequestSchemas = {
 		limit: number().int().min(1).max(100).optional()
 	}).strict(),
 	get_message: object({
-		seq,
+		seq: seq$1,
 		offset,
 		maxChars: number().int().min(1).max(SESSION_HISTORY_TEXT_LIMIT).optional()
 	}).strict(),
 	list_operations: object({
-		seq,
+		seq: seq$1,
 		section: _enum([
 			"operations",
 			"changed_files",
@@ -15695,7 +15696,7 @@ var sessionHistoryOperationRequestSchemas = {
 		limit: number().int().min(1).max(200).optional()
 	}).strict(),
 	get_operation_detail: object({
-		seq,
+		seq: seq$1,
 		kind: _enum([
 			"operation",
 			"changed_file",
@@ -15785,7 +15786,7 @@ var localPrReviewNoticeSchema = strictObject({
 });
 // src-shared/session/session-execution-read.ts
 var id$1 = string().min(1).max(256);
-var turnId$1 = string().regex(/^[1-9]\d*$/);
+var turnId$2 = string().regex(/^[1-9]\d*$/);
 var page$1 = {
 	offset: number().int().nonnegative().optional(),
 	limit: number().int().min(1).max(100).optional()
@@ -15799,7 +15800,7 @@ var reference = {
 var sentScope = {
 	target: sessionTargetSchema,
 	messageSeqs: array(number().int().nonnegative()).max(180),
-	liveTurnIds: array(turnId$1).max(1).optional()
+	liveTurnIds: array(turnId$2).max(1).optional()
 };
 var sentRequest = object({
 	...sentScope,
@@ -15867,7 +15868,7 @@ var executionOperationRequestSchemas = {
 	get_execution_operation_detail: exactReference(sessionHistoryOperationRequestSchemas.get_operation_detail.omit({ seq: true }).shape)
 };
 var sentCardCursor = object({
-	sourceTurnId: turnId$1,
+	sourceTurnId: turnId$2,
 	sequence: number().int().nonnegative()
 }).strict();
 var sentCardCursors = object({
@@ -16318,6 +16319,161 @@ var EXECUTION_OPERATION_DESCRIPTIONS = {
 	list_execution_operations: "List bounded artifact operation/file/check previews for this exact Turn's saved assistant message; large details remain deferred.",
 	get_execution_operation_detail: "Read the exact Turn's saved artifact detail using existing history paging. Missing/unsaved detail is not an empty successful result."
 };
+// src-shared/session/session-log-read.ts
+var position = string().min(1).max(8192);
+var dateTime = datetime({ offset: true });
+var type = _enum([
+	"conversation",
+	"execution",
+	"operation"
+]);
+var seq = number().int().nonnegative();
+var turnId$1 = string().regex(/^[1-9]\d*$/);
+/** 同一 Crew の履歴を、保存時刻と返却済みの位置で絞り込む公開入力。 */
+var sessionLogRequestSchema = object({
+	scope: _enum([
+		"session",
+		"window",
+		"subtree",
+		"crew"
+	]),
+	target: sessionTargetSchema.optional(),
+	sessionId: mainSessionTargetSchema.shape.sessionId.optional(),
+	includeAuxiliary: boolean().optional(),
+	thread: mainConversationThreadSchema.optional(),
+	types: array(type).min(1).max(3).optional(),
+	from: dateTime.optional(),
+	to: dateTime.optional(),
+	after: position.optional(),
+	before: position.optional(),
+	limit: number().int().min(1).max(100).optional()
+}).strict().superRefine((value, context) => {
+	const { scope, target, sessionId, thread, types, from, to } = value;
+	if (scope === "crew" ? target !== void 0 || sessionId !== void 0 : Number(target !== void 0) + Number(sessionId !== void 0) !== 1) context.addIssue({
+		code: "custom",
+		message: "Specify exactly one target or Main sessionId, except for crew scope, which takes neither."
+	});
+	if ((scope === "window" || scope === "subtree") && target?.kind === "auxiliary") context.addIssue({
+		code: "custom",
+		message: "Window and subtree require a Main Session."
+	});
+	if (thread !== void 0 && (scope !== "session" || target?.kind === "auxiliary" || types && !types.includes("conversation"))) context.addIssue({
+		code: "custom",
+		message: "A thread selects conversation in a single Main Session."
+	});
+	if (types && new Set(types).size !== types.length) context.addIssue({
+		code: "custom",
+		message: "List each log type at most once."
+	});
+	if (from !== void 0 && to !== void 0 && Date.parse(from) > Date.parse(to)) context.addIssue({
+		code: "custom",
+		message: "from must not be later than to."
+	});
+});
+var common = {
+	id: position,
+	timestamp: dateTime,
+	target: sessionTargetSchema
+};
+var originKind = _enum([
+	"gui",
+	"session",
+	"local-pr-ci",
+	"local-pr-review",
+	"schedule",
+	"command"
+]);
+var turnReference = {
+	turnId: turnId$1.nullable(),
+	receiptId: string().nullable()
+};
+var operation = object({
+	index: seq,
+	id: string().optional(),
+	type: string(),
+	summary: string(),
+	summaryTruncated: literal(true).optional(),
+	summaryChars: seq.optional(),
+	status: string().optional(),
+	exitCode: number().optional(),
+	detailSaved: boolean()
+});
+var speaker = object({
+	kind: _enum([
+		"user",
+		"agent",
+		"unknown"
+	]),
+	participant: conversationParticipantSchema.nullable(),
+	session: object({
+		id: string(),
+		incarnationId: string().optional(),
+		kind: _enum(["main", "auxiliary"]).optional()
+	}).optional(),
+	character: characterPublicProfileSchema.partial({ description: true }).nullable().optional()
+});
+/** 本文、実行状態、操作概要を別々の投影にし、詳細は既存の保存履歴操作で参照する。 */
+var sessionLogResultSchema = object({
+	ok: literal(true),
+	items: array(discriminatedUnion("type", [
+		object({
+			...common,
+			...turnReference,
+			type: literal("conversation"),
+			timestampSource: literal("message_saved"),
+			messageSeq: seq,
+			role: _enum(["user", "assistant"]),
+			speaker,
+			source: originKind.nullable(),
+			sourceOperation: _enum(["send", "steer"]).optional(),
+			sourceTarget: sessionTargetSchema.optional(),
+			sourceTurnId: turnId$1.optional(),
+			replyTo: sessionReplySchema.optional(),
+			preview: object({
+				text: string(),
+				chars: seq,
+				truncated: boolean()
+			}).nullable()
+		}),
+		object({
+			...common,
+			...turnReference,
+			type: literal("execution"),
+			timestampSource: _enum([
+				"receipt_created",
+				"receipt_updated",
+				"turn_started",
+				"turn_completed"
+			]),
+			event: _enum([
+				"receipt_accepted",
+				"receipt_state",
+				"turn_started",
+				"turn_finished"
+			]),
+			state: _enum([
+				"completed",
+				"failed",
+				"canceled",
+				"interrupted"
+			]).optional(),
+			userMessageSeq: seq.nullable(),
+			assistantMessageSeq: seq.nullable()
+		}),
+		object({
+			...common,
+			...turnReference,
+			type: literal("operation"),
+			timestampSource: literal("message_saved"),
+			messageSeq: seq,
+			operation
+		})
+	])),
+	hasMore: boolean(),
+	nextAfter: position.nullable()
+});
+/** 履歴の対象、時刻と位置の意味、専用操作を代替しないことを両入口で案内する。 */
+var SESSION_LOG_DESCRIPTION = "Read saved logs within the bound actor's Crew. scope=session reads one exact Main or Auxiliary; window reads one Main and its saved Auxiliaries (whether open or not); subtree reads one Main and its normal descendants; crew reads the actor's whole Crew without a target. Use target (exact SessionTarget) or sessionId (current Main by ID). Auxiliary expansion includes managed Subagents and defaults to true; it never expands session scope. On a single Main, thread=null selects the initial conversation or thread=exact peer Main selects that saved conversation; omit for all frames. Omitted types selects conversation only. Use any nonempty selection of conversation, execution, operation. Execution shows receipt acceptance, saved terminal receipt state, and Turn start/result separately, not intermediate transitions. A receipt's updated time is not necessarily its transition time. Operations use their containing message's saved timestamp, not an inferred occurrence time. Use get_message, get_execution or get_operation_detail with the returned target and reference IDs for details. Other Sessions' command and schedule input previews are omitted. from/to are inclusive offset-aware datetimes; after/before are exclusive returned log IDs. Order uses saved timestamps, not occurrence order; local minute-precision timestamps sort at the start of the saved minute in the app's local time. Pass nextAfter to continue (default limit 32, max 100). For a fresh check, set from to the start of the prior last timestamp's minute or earlier (20:21:30 → 20:21:00), without the prior after. Compare IDs and contents within the overlapping range; changes before that range are not covered. For example: {\"scope\":\"crew\",\"after\":\"previous log ID\",\"types\":[\"conversation\",\"execution\"]} or {\"scope\":\"subtree\",\"sessionId\":\"target Main\",\"from\":\"2026-12-14T00:00:00+09:00\"}.";
 // src-shared/session/session-coordination-contract.ts
 /** 共通スキーマから操作名を取り除き、コマンドごとの本文だけを検証する。 */
 function request$1(operation) {
@@ -16581,6 +16737,7 @@ var sessionOperationRequestSchemas = {
 	...sessionScheduleAgentRequestSchemas,
 	...localPrAgentInput,
 	...executionOperationRequestSchemas,
+	list_logs: sessionLogRequestSchema,
 	...sessionCoordinationRequestSchemas,
 	...sessionOperatingPolicyRequestSchemas,
 	...sessionLiveRequestInput,
@@ -16756,6 +16913,7 @@ var sessionOperationSuccessSchemas = {
 	...sessionScheduleAgentSuccessSchemas,
 	...localPrAgentSuccessSchemas,
 	...executionOperationResultSchemas,
+	list_logs: sessionLogResultSchema,
 	...sessionCoordinationSuccessSchemas,
 	...sessionOperatingPolicySuccessSchemas,
 	start_subagent: object({
@@ -16943,6 +17101,7 @@ var SESSION_READ_OPERATIONS = [
 	"list_subagents",
 	"get_catalog",
 	"coordination_list",
+	"list_logs",
 	...Object.keys(executionOperationRequestSchemas)
 ];
 /** 受付時に捕捉した設定と、実行時に適用された設定の確認方法を案内する。 */
@@ -16951,6 +17110,7 @@ var SESSION_ENQUEUE_PERMISSION_HELP = "The app's Force Auto Run And Full Access 
 var SESSION_OPERATION_DESCRIPTIONS = {
 	...SESSION_SCHEDULE_AGENT_DESCRIPTIONS,
 	...SESSION_COMMAND_DESCRIPTIONS,
+	list_logs: `${SESSION_LOG_DESCRIPTION} ${SESSION_HISTORY_USAGE_NOTICE}`,
 	...Object.fromEntries(Object.entries(EXECUTION_OPERATION_DESCRIPTIONS).map(([operation, description]) => [operation, `${description} ${SESSION_HISTORY_USAGE_NOTICE}`])),
 	...SESSION_COORDINATION_DESCRIPTIONS,
 	...SESSION_OPERATING_POLICY_DESCRIPTIONS,
@@ -19085,8 +19245,9 @@ var SESSION_CLI_HELP = `Usage: withmate-session <command> [--json <json> | --fil
 Commands: ${operations.map((operation) => operation.replaceAll("_", "-")).join(", ")}, schema, help
 Connection: --api-url <loopback-url> --instance <id> --generation <id>
 The active binding and provider Turn come from the environment; there is no actor override or unbound administrator mode.
-Crew reads default to this Crew; list supports explicit rootSessionId/allCrews. Targets always require saved sessionId and incarnationId.
+Crew reads default to this Crew; list supports explicit rootSessionId/allCrews. Exact targets require saved sessionId and incarnationId.
 list-messages optionally takes thread with a Main history target: null for its initial frame or the exact peer Main SessionTarget. Omit thread for the entire target history. Filtering preserves the owner's message seqs.
+list-logs: ${SESSION_OPERATION_DESCRIPTIONS.list_logs}
 Session self/list/get/create-child return saved public Character id/name/description, not persona definitions. Session description is the task; character.description is the public introduction. Listing grants no additional authority.
 Directory operations target your own Session or its direct child. Main and Auxiliary share their list; changes affect subsequent Turns, not the running Turn. Removal unregisters a path and never deletes files.
 get-instructions: ${SESSION_OPERATION_DESCRIPTIONS.get_instructions}
