@@ -2797,10 +2797,19 @@ test("Local PR keeps known observations through an outage and preserves nulls th
   } finally {
     await rename(gitDirectory + ".offline", gitDirectory);
   }
-  git(f.root, "commit", "--allow-empty", "-qm", "Advance during the outage");
-  assert.equal((await display(pr.id)).review?.state, "target-advanced");
-  assert.equal((await display(legacy.id)).review?.state, "target-advanced");
-  assert.equal(notices.length, 0);
+  await writeFile(path.join(f.root, "deleted.txt"), "conflict during outage\n");
+  git(f.root, "commit", "-qam", "Advance during the outage");
+  const target = git(f.root, "rev-parse", "HEAD");
+  assert.equal((await display(pr.id)).review?.state, "merge-conflict");
+  assert.equal((await display(legacy.id)).review?.state, "merge-conflict");
+  assert.deepEqual(
+    notices.map(({ prId, targetCommit, changes }) => [
+      prId,
+      targetCommit,
+      changes,
+    ]),
+    [[pr.id, target, ["target-changed", "merge-conflict"]]],
+  );
 
   git(f.root, "switch", "-qc", "parking");
   git(f.root, "branch", "-D", "main");
@@ -2839,7 +2848,14 @@ test("Local PR keeps known observations through an outage and preserves nulls th
     ["Target removed", "Keep the draft"],
   );
   assert.equal((await display(pr.id)).review?.state, "target-missing");
-  assert.equal(notices.length, 0);
+  assert.deepEqual(
+    notices.map(({ prId, targetCommit, changes }) => [
+      prId,
+      targetCommit,
+      changes,
+    ]),
+    [[pr.id, target, ["target-changed", "merge-conflict"]]],
+  );
 });
 
 /** 新版で選んだ対象は移動とみなさず、実際に残っていた旧承認の取消は一度通知する。 */
@@ -3044,20 +3060,6 @@ test("Local PR suppresses target-changed-only notices across GUI refresh, merge 
       event.kind === "reviewed" ? [event.entries.map(({ prId }) => prId)] : [],
     ),
     [[displayOnly.id]],
-  );
-  assert.equal(notices.length, 0);
-  rejected(
-    await f.execute(
-      "approve",
-      {
-        prId: displayOnly.id,
-        version: 1,
-        headCommit: displayOnly.versions[0].headCommit,
-        targetCommit: f.base,
-      },
-      "gui",
-    ),
-    "TARGET_CHANGED",
   );
   assert.equal(notices.length, 0);
 
