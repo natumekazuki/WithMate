@@ -149,6 +149,7 @@ export type ChatWindowProps = Omit<
   | "isAuxiliaryVisible"
   | "auxiliaryWidthRatio"
   | "concurrentTarget"
+  | "onCentralCollapsedChange"
 > & {
   isHeaderExpanded: boolean;
   headerProps: SessionHeaderProps;
@@ -156,6 +157,7 @@ export type ChatWindowProps = Omit<
   errorNotices?: readonly ChatErrorNotice[];
   recoveryActions?: SessionRecoveryActionsProps;
   isActionDockExpanded: boolean;
+  onCollapseActionDock?: () => void;
   terminalContent?: ReactNode;
   actionDockModeControl?: {
     mode: SessionActionDockMode;
@@ -687,6 +689,7 @@ export function ChatWindow({
   errorNotices = [],
   recoveryActions,
   isActionDockExpanded,
+  onCollapseActionDock,
   terminalContent,
   actionDockModeControl,
   composerProps,
@@ -1119,12 +1122,63 @@ export function ChatWindow({
     viewingAuxiliaryChild,
     columnControlsRevision,
   ]);
+  const [centralCollapseState, setCentralCollapseState] = useState({
+    collapsed: false,
+    causedByActionDock: false,
+  });
+  const collapsedDockForUserMentionTokenRef = useRef<number>(0);
   const handledUserMentionJumpTokenRef = useRef<number>(0);
   useEffect(() => {
     if (
       !userMentionJump ||
       handledUserMentionJumpTokenRef.current === userMentionJump.token
     ) {
+      return;
+    }
+    const targetColumnElement =
+      userMentionJump.column === "main"
+        ? mainColumnElementRef.current
+        : auxiliaryColumnElementRef.current;
+    if (userMentionJump.column === "main") {
+      if (!concurrentChats || !mainVisible || viewingMainChild) {
+        return;
+      }
+    } else if (
+      !concurrentChats?.auxiliary ||
+      !auxiliaryVisible ||
+      viewingAuxiliaryChild ||
+      (concurrentChats.auxiliarySession?.id ??
+        concurrentChats.auxiliary.sessionId) !== userMentionJump.sessionId
+    ) {
+      return;
+    }
+    const controls =
+      userMentionJump.column === "main"
+        ? mainColumnControlsRef.current
+        : auxiliaryColumnControlsRef.current;
+    if (
+      !controls ||
+      controls.isMounted?.() === false ||
+      controls.sessionId !== userMentionJump.sessionId ||
+      controls.incarnationId !== userMentionJump.incarnationId
+    ) {
+      return;
+    }
+    const isCentralHidden =
+      centralCollapseState.collapsed ||
+      Boolean(
+        targetColumnElement?.closest("section.session-work-surface[inert]"),
+      );
+    if (isCentralHidden) {
+      if (
+        centralCollapseState.causedByActionDock &&
+        isActionDockExpanded &&
+        onCollapseActionDock &&
+        collapsedDockForUserMentionTokenRef.current !== userMentionJump.token
+      ) {
+        collapsedDockForUserMentionTokenRef.current = userMentionJump.token;
+        onCollapseActionDock();
+      }
       return;
     }
     if (
@@ -1135,10 +1189,6 @@ export function ChatWindow({
     ) {
       return;
     }
-    const targetColumnElement =
-      userMentionJump.column === "main"
-        ? mainColumnElementRef.current
-        : auxiliaryColumnElementRef.current;
     const isTargetColumnHidden = Boolean(
       targetColumnElement?.closest('[inert], [hidden], [aria-hidden="true"]'),
     );
@@ -1150,9 +1200,6 @@ export function ChatWindow({
         ),
       );
     if (userMentionJump.column === "main") {
-      if (!concurrentChats || !mainVisible || viewingMainChild) {
-        return;
-      }
       if (isInSingleChat && concurrentChats.target !== "main") {
         concurrentChats.onTargetChange("main");
         return;
@@ -1172,16 +1219,13 @@ export function ChatWindow({
         mainThreads.select(nextFrameId);
         return;
       }
-    } else {
       if (
-        !concurrentChats?.auxiliary ||
-        !auxiliaryVisible ||
-        viewingAuxiliaryChild ||
-        (concurrentChats.auxiliarySession?.id ??
-          concurrentChats.auxiliary.sessionId) !== userMentionJump.sessionId
+        mainThreads.canRead &&
+        (controls.frameId ?? "") !== mainThreads.selectedId
       ) {
         return;
       }
+    } else {
       if (isInSingleChat && concurrentChats.target !== "auxiliary") {
         concurrentChats.onTargetChange("auxiliary");
         return;
@@ -1189,21 +1233,6 @@ export function ChatWindow({
       if (!targetColumnElement || isTargetColumnHidden) {
         return;
       }
-    }
-    const controls =
-      userMentionJump.column === "main"
-        ? mainColumnControlsRef.current
-        : auxiliaryColumnControlsRef.current;
-    if (
-      !controls ||
-      controls.isMounted?.() === false ||
-      controls.sessionId !== userMentionJump.sessionId ||
-      controls.incarnationId !== userMentionJump.incarnationId ||
-      (userMentionJump.column === "main" &&
-        mainThreads.canRead &&
-        (controls.frameId ?? "") !== mainThreads.selectedId)
-    ) {
-      return;
     }
     const targetToken = userMentionJump.token;
     handledUserMentionJumpTokenRef.current = targetToken;
@@ -1221,6 +1250,8 @@ export function ChatWindow({
     concurrentChats?.target,
     concurrentChats?.widthRatio,
     concurrentLayoutMode,
+    isActionDockExpanded,
+    centralCollapseState,
     isSingleChat,
     mainThreads.canRead,
     mainThreads.ready,
@@ -1229,6 +1260,7 @@ export function ChatWindow({
     mainThreads.selectedId,
     mainVisible,
     auxiliaryVisible,
+    onCollapseActionDock,
     viewingMainChild,
     viewingAuxiliaryChild,
     columnControlsRevision,
@@ -1596,6 +1628,7 @@ export function ChatWindow({
       <SessionChatScreen
         {...screenProps}
         onConcurrentLayoutModeChange={setConcurrentLayoutMode}
+        onCentralCollapsedChange={setCentralCollapseState}
         rightPane={
           renderRightPane ? (
             <SessionPaneErrorBoundary>

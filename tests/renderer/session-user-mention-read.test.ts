@@ -23,6 +23,8 @@ import {
 } from "../../src/chat/conversation/user-mention-navigation.js";
 import { SessionInstructionsControl } from "../../src/chat/composer/session-instructions-control.js";
 import { MessageRichText } from "../../src/ui/markdown/MessageRichText.js";
+import { MarkdownCodeBlock } from "../../src/ui/markdown/markdown-code.js";
+import { MermaidViewport } from "../../src/ui/markdown/mermaid-viewport.js";
 import {
   hasActiveWindowModal,
   useHasActiveWindowModal,
@@ -1039,15 +1041,21 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
   });
 
   let columnsWidth = 1200;
+  let actionDockHeight = 240;
   const origGetComputedStyle = dom.window.getComputedStyle.bind(dom.window);
   dom.window.getComputedStyle = ((el: Element, pseudo?: string | null) => {
     const base = origGetComputedStyle(el, pseudo);
     return new Proxy(base, {
-      /** 最小幅 CSS 変数を返し、広幅(1200px)と単一列(500px)を切り替えられるようにする。 */
+      /** 最小幅・ドック高さ CSS 変数を返し、広幅(1200px)・単一列(500px)・ドック拡張を切り替えられるようにする。 */
       get(target, prop) {
         if (prop === "getPropertyValue") {
           return (name: string) => {
             if (name === "--session-region-min-width") return "360px";
+            if (name === "--session-region-min-height") return "160px";
+            if (name === "--session-header-dock-row-height") return "56px";
+            if (name === "--session-action-dock-compact-height") return "44px";
+            if (name === "--session-action-dock-height")
+              return `${actionDockHeight}px`;
             if (name === "--session-dock-splitter-size") return "8px";
             return target.getPropertyValue(name);
           };
@@ -1102,6 +1110,7 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
 
   const targetChanges: Array<"main" | "auxiliary"> = [];
   const pageRequests: Array<{ sessionId: string; startIndex?: number }> = [];
+  let dockCollapseCount = 0;
   const mainListRef = { current: null as HTMLDivElement | null };
   const auxListRef = { current: null as HTMLDivElement | null };
   const composerRef = { current: null as HTMLTextAreaElement | null };
@@ -1148,6 +1157,8 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
   function buildWindow(input: {
     target: "main" | "auxiliary";
     auxIncarnationId: string;
+    isActionDockExpanded?: boolean;
+    draft?: string;
     jump: {
       column: "main" | "auxiliary";
       sessionId: string;
@@ -1180,9 +1191,13 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
         isRunning: false,
       }),
       messageColumnProps: mainColumnProps,
-      isActionDockExpanded: false,
+      isActionDockExpanded: input.isActionDockExpanded ?? false,
+      /** ドックの既存折りたたみ手順が呼ばれた回数を記録する。 */
+      onCollapseActionDock: () => {
+        dockCollapseCount += 1;
+      },
       composerProps: createHiddenControlsTextChatComposerProps({
-        draft: "",
+        draft: input.draft ?? "",
         isRunning: false,
         feedback: "",
         composerTextareaRef: composerRef,
@@ -1327,6 +1342,106 @@ test("ChatWindowのメンションジャンプは単一列で隠れた列を先�
     );
     await act(async () => {
       root2.unmount();
+    });
+
+    // 3. 標準寸法でドック拡張により中央が隠れているときは、非表示のままジャンプせず既存手順でドックを畳み、再表示後にジャンプする。
+    pageRequests.length = 0;
+    targetChanges.length = 0;
+    dockCollapseCount = 0;
+    columnsWidth = 1200;
+    actionDockHeight = 600;
+    const root3 = createRoot(container);
+    const jump3 = {
+      column: "auxiliary" as const,
+      sessionId: "aux-1",
+      incarnationId: "aux-inc-new",
+      seq: 10,
+      token: 3,
+    };
+    await act(async () => {
+      root3.render(
+        buildWindow({
+          target: "main",
+          auxIncarnationId: "aux-inc-new",
+          isActionDockExpanded: true,
+          draft: "keep this draft",
+          jump: jump3,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(
+      container
+        .querySelector("section.session-work-surface")
+        ?.hasAttribute("inert"),
+      true,
+    );
+    assert.equal(dockCollapseCount, 1);
+    assert.equal(pageRequests.filter((r) => r.sessionId === "aux-1").length, 0);
+    assert.deepEqual(targetChanges, []);
+
+    // ドックが畳まれて中央会話欄が再表示された時点で、入力先と下書きを保ったままジャンプする。
+    await act(async () => {
+      root3.render(
+        buildWindow({
+          target: "main",
+          auxIncarnationId: "aux-inc-new",
+          isActionDockExpanded: false,
+          draft: "keep this draft",
+          jump: jump3,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(
+      container
+        .querySelector("section.session-work-surface")
+        ?.hasAttribute("inert"),
+      false,
+    );
+    assert.equal(dockCollapseCount, 1);
+    assert.deepEqual(targetChanges, []);
+    assert.equal(
+      container.querySelector<HTMLTextAreaElement>("textarea")?.value,
+      "keep this draft",
+    );
+    assert.equal(
+      pageRequests.some((r) => r.sessionId === "aux-1"),
+      true,
+    );
+
+    // 4. ドックが開いたまま中央会話欄が見えている場合は、ドックを畳まずそのままジャンプする。
+    pageRequests.length = 0;
+    actionDockHeight = 240;
+    const jump4 = {
+      column: "auxiliary" as const,
+      sessionId: "aux-1",
+      incarnationId: "aux-inc-new",
+      seq: 10,
+      token: 4,
+    };
+    await act(async () => {
+      root3.render(
+        buildWindow({
+          target: "main",
+          auxIncarnationId: "aux-inc-new",
+          isActionDockExpanded: true,
+          draft: "keep this draft",
+          jump: jump4,
+        }),
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    assert.equal(dockCollapseCount, 1);
+    assert.equal(
+      pageRequests.some((r) => r.sessionId === "aux-1"),
+      true,
+    );
+    await act(async () => {
+      root3.unmount();
     });
   } finally {
     for (const [key, desc] of saved.entries()) {
@@ -2175,6 +2290,352 @@ test("Previewの画像未読込・取得失敗では既読にせず正常読込�
       mentions.map((entry) => entry.turnId),
       [41, 42],
     );
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    dispose();
+    for (const [key, desc] of saved.entries()) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+    dom.window.close();
+  }
+});
+
+// @test-value v2
+// kind = "regression"
+// claim = "PreviewのMermaid操作欄・エラーやコードのコピー操作ボタンだけ可視では既読にせず、図本体やフォールバック原文・コード本体が画面内に入って既読にする"
+// oracle = { type = "contract", ref = "ISSUE-644" }
+// fault = "Mermaidの倍率/Fit操作欄や描画・画像エラー、コードのコピーボタンを本文と誤認して図や原文が画面外のまま既読にする"
+// observable = "図/原文と操作欄/エラーに別座標を与えた際のmarkSessionUserMentionRead呼出とturnId"
+// observation_boundary = "component-behavior"
+// scope = "MermaidViewport・Mermaidフォールバック・コードブロック操作欄のメンション既読判定"
+// lifecycle = "permanent"
+// impact = "図やフォールバック原文を見ていないのに操作欄やエラー表示だけで未読メンションが消化される"
+// distinction = "送信カードや画像のテストではMermaidViewportのImageZoomControls・imageErrorsやMermaidフォールバック構造を検証できない"
+// @end-test-value
+/** 実 MermaidViewport とフォールバック・コードブロックで、操作欄／エラーと図／原文の可視範囲を区別して検証する。 */
+test("PreviewのMermaid操作欄やエラーだけ可視では既読にせず図本体やフォールバック原文が画面内に入って既読にする", async () => {
+  const dom = new JSDOM("<!doctype html><div id='root'></div>", {
+    url: "http://localhost/",
+    pretendToBeVisual: true,
+  });
+  const keys = [
+    "window",
+    "document",
+    "Node",
+    "Element",
+    "HTMLElement",
+    "SVGElement",
+    "HTMLDivElement",
+    "HTMLButtonElement",
+    "ResizeObserver",
+    "MutationObserver",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+  ] as const;
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  for (const key of keys) {
+    saved.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+  }
+  /** テスト用の空 ResizeObserver。 */
+  class StubResizeObserver {
+    /** 監視開始を無視する。 */
+    observe() {}
+    /** 監視解除を無視する。 */
+    unobserve() {}
+    /** 全監視解除を無視する。 */
+    disconnect() {}
+  }
+  const frames = new Map<number, FrameRequestCallback>();
+  let frameId = 0;
+  /** テスト用 rAF をキューへ積む。 */
+  const requestFrame: typeof requestAnimationFrame = (callback) => {
+    frames.set(++frameId, callback);
+    return frameId;
+  };
+  /** テスト用 cAF。 */
+  const cancelFrame: typeof cancelAnimationFrame = (id) => {
+    frames.delete(id);
+  };
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    Node: dom.window.Node,
+    Element: dom.window.Element,
+    HTMLElement: dom.window.HTMLElement,
+    SVGElement: dom.window.SVGElement,
+    HTMLDivElement: dom.window.HTMLDivElement,
+    HTMLButtonElement: dom.window.HTMLButtonElement,
+    ResizeObserver: StubResizeObserver,
+    MutationObserver: dom.window.MutationObserver,
+    requestAnimationFrame: requestFrame,
+    cancelAnimationFrame: cancelFrame,
+  });
+  Object.defineProperty(dom.window, "ResizeObserver", {
+    value: StubResizeObserver,
+  });
+  Object.defineProperty(dom.window, "innerHeight", { value: 100 });
+  Object.defineProperty(dom.window, "innerWidth", { value: 400 });
+  Object.defineProperty(dom.window.document, "hasFocus", {
+    /** 前面フォーカス中を返す。 */
+    value: () => true,
+  });
+  Object.defineProperty(dom.window.document, "visibilityState", {
+    /** 可視状態を返す。 */
+    get: () => "visible" as DocumentVisibilityState,
+  });
+  dom.window.requestAnimationFrame = requestFrame;
+  dom.window.cancelAnimationFrame = cancelFrame;
+
+  /** 上下座標からテスト用矩形を作る。 */
+  const box = (top: number, bottom: number) => ({
+    top,
+    bottom,
+    left: 0,
+    right: 360,
+    width: 360,
+    height: Math.max(0, bottom - top),
+    x: 0,
+    y: top,
+    /** テスト未使用。 */
+    toJSON: () => ({}),
+  });
+  /** 予約済み rAF とマイクロタスクを進める。 */
+  const flushFrames = async () => {
+    for (let round = 0; round < 4; round++) {
+      await act(async () => {
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+        const pending = [...frames.values()];
+        frames.clear();
+        for (const callback of pending) callback(0);
+        for (let i = 0; i < 6; i++) await Promise.resolve();
+      });
+    }
+  };
+
+  const { createRoot } = await import("react-dom/client");
+  const container = dom.window.document.getElementById("root")!;
+  const root: Root = createRoot(container);
+
+  let mentions: UnreadSessionUserMention[] = [
+    {
+      sessionId: "main-1",
+      incarnationId: "inc-1",
+      turnId: 61,
+      assistantMessageSeq: 1,
+    },
+    {
+      sessionId: "main-1",
+      incarnationId: "inc-1",
+      turnId: 62,
+      assistantMessageSeq: 3,
+    },
+    {
+      sessionId: "main-1",
+      incarnationId: "inc-1",
+      turnId: 63,
+      assistantMessageSeq: 5,
+    },
+  ];
+  const ackedTurns: number[] = [];
+  /** 解除関数の初期値。 */
+  let dispose = () => {};
+
+  try {
+    await act(async () => {
+      root.render(
+        React.createElement(
+          "div",
+          { id: "mermaid-list" },
+          React.createElement(
+            "div",
+            { className: "session-message-virtual-row", "data-index": "0" },
+            React.createElement(
+              "div",
+              { "data-message-body": "true" },
+              React.createElement(
+                "div",
+                { className: "message-body rich-text" },
+                React.createElement(
+                  "div",
+                  { className: "message-code-block-shell mermaid" },
+                  React.createElement(MermaidViewport, {
+                    svg: '<svg viewBox="0 0 240 80"><g><text>Flow A to B</text></g></svg>',
+                    imageErrors: [
+                      {
+                        nodeId: "node-1",
+                        target: "missing.png",
+                        message: "Image could not be resolved.",
+                      },
+                    ],
+                  }),
+                ),
+              ),
+            ),
+          ),
+          React.createElement(
+            "div",
+            { className: "session-message-virtual-row", "data-index": "1" },
+            React.createElement(
+              "div",
+              { "data-message-body": "true" },
+              React.createElement(
+                "div",
+                { className: "message-body rich-text" },
+                React.createElement(
+                  "div",
+                  { className: "message-code-block-shell mermaid" },
+                  React.createElement(
+                    "div",
+                    { className: "message-mermaid fallback" },
+                    React.createElement(
+                      "p",
+                      { className: "message-mermaid-error" },
+                      "Syntax error in mermaid diagram.",
+                    ),
+                    React.createElement(
+                      MarkdownCodeBlock,
+                      null,
+                      React.createElement(
+                        "code",
+                        { className: "message-inline-code language-mermaid" },
+                        "graph TD\nA --> B",
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          React.createElement(
+            "div",
+            { className: "session-message-virtual-row", "data-index": "2" },
+            React.createElement(
+              "div",
+              { "data-message-body": "true" },
+              React.createElement(
+                "div",
+                { className: "message-body rich-text" },
+                React.createElement(
+                  "div",
+                  { className: "message-code-block-shell copyable" },
+                  React.createElement(
+                    "div",
+                    { className: "message-code-block-actions" },
+                    React.createElement(
+                      "button",
+                      {
+                        className: "message-code-copy-button",
+                        type: "button",
+                      },
+                      React.createElement("svg", { viewBox: "0 0 24 24" }),
+                    ),
+                  ),
+                  React.createElement(
+                    MarkdownCodeBlock,
+                    null,
+                    React.createElement("code", null, "const ready = true;"),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await Promise.resolve();
+    });
+
+    const list = dom.window.document.getElementById("mermaid-list")!;
+    list.getBoundingClientRect = () => box(0, 100);
+
+    let diagramBox = box(-80, -20);
+    let fallbackSourceBox = box(120, 180);
+    let codeBodyBox = box(120, 180);
+    const controlsOrErrorBox = box(10, 40);
+
+    // 行 0: 操作欄(.message-mermaid-controls)と画像エラー(.message-mermaid-error)は画面内、図本体は画面外。
+    for (const el of list.querySelectorAll<Element>(
+      '[data-index="0"] .message-mermaid-controls, [data-index="0"] .message-mermaid-controls *, [data-index="0"] .message-mermaid-error, [data-index="0"] .message-mermaid-error *',
+    )) {
+      el.getBoundingClientRect = () => controlsOrErrorBox;
+    }
+    for (const el of list.querySelectorAll<Element>(
+      '[data-index="0"] .message-mermaid-viewport, [data-index="0"] .message-mermaid-canvas, [data-index="0"] svg, [data-index="0"] svg *',
+    )) {
+      el.getBoundingClientRect = () => diagramBox;
+    }
+
+    // 行 1: フォールバックエラーだけ画面内、フォールバック原文は画面外。
+    for (const el of list.querySelectorAll<Element>(
+      '[data-index="1"] .message-mermaid-error',
+    )) {
+      el.getBoundingClientRect = () => controlsOrErrorBox;
+    }
+    for (const el of list.querySelectorAll<Element>(
+      '[data-index="1"] pre, [data-index="1"] code',
+    )) {
+      el.getBoundingClientRect = () => fallbackSourceBox;
+    }
+
+    // 行 2: コピー操作欄(.message-code-block-actions)だけ画面内、コード本体は画面外。
+    for (const el of list.querySelectorAll<Element>(
+      '[data-index="2"] .message-code-block-actions, [data-index="2"] .message-code-block-actions *',
+    )) {
+      el.getBoundingClientRect = () => controlsOrErrorBox;
+    }
+    for (const el of list.querySelectorAll<Element>(
+      '[data-index="2"] pre, [data-index="2"] code',
+    )) {
+      el.getBoundingClientRect = () => codeBodyBox;
+    }
+
+    dispose = observeSessionUserMentionRead({
+      api: {
+        /** 未読一覧を返す。 */
+        getSessionUnreadUserMentions: async () => [...mentions],
+        /** 既読になった Turn を記録する。 */
+        markSessionUserMentionRead: async (_s, _i, turnId) => {
+          ackedTurns.push(turnId);
+          mentions = mentions.filter((entry) => entry.turnId !== turnId);
+          return true;
+        },
+        /** 変更購読のダミー。 */
+        subscribeUserMentionsChanged: () => () => {},
+      },
+      sessionId: "main-1",
+      incarnationId: "inc-1",
+      list,
+      assistantMessageIndexes: new Map([
+        [1, 0],
+        [3, 1],
+        [5, 2],
+      ]),
+    });
+
+    // 操作欄・エラーだけ画面内では 3 件とも既読にならない。
+    await flushFrames();
+    assert.deepEqual(ackedTurns, []);
+
+    // 行 0 の図本体(<svg>)が画面内に入ると turn 61 だけ既読になる。
+    diagramBox = box(10, 60);
+    list.dispatchEvent(new dom.window.Event("scroll"));
+    await flushFrames();
+    assert.deepEqual(ackedTurns, [61]);
+
+    // 行 1 のフォールバック原文が画面内に入ると turn 62 だけ既読になる。
+    fallbackSourceBox = box(10, 60);
+    list.dispatchEvent(new dom.window.Event("scroll"));
+    await flushFrames();
+    assert.deepEqual(ackedTurns, [61, 62]);
+
+    // 行 2 のコード本体が画面内に入ると turn 63 が既読になる。
+    codeBodyBox = box(10, 60);
+    list.dispatchEvent(new dom.window.Event("scroll"));
+    await flushFrames();
+    assert.deepEqual(ackedTurns, [61, 62, 63]);
 
     await act(async () => {
       root.unmount();

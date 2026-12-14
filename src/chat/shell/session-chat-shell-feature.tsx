@@ -121,6 +121,9 @@ export function useSessionChatShellFeature(input: {
     workbenchStyle: input.sidePanes.sessionWorkbenchStyle,
     mainContent: content.mainContent,
     isActionDockExpanded,
+    onCollapseActionDock: canCollapseActionDock
+      ? handleCollapseActionDock
+      : undefined,
     terminalContent: content.terminalContent,
     actionDockModeControl: input.terminalDock
       ? { mode: input.terminalDock.mode, onChange: handleChangeActionDockMode }

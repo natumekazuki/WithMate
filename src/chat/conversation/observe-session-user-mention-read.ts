@@ -32,6 +32,12 @@ const EXCLUDED_CONTENT_SELECTOR = [
   ".message-collapsed-preview",
   ".message-image-loading",
   ".message-image-error",
+  ".message-mermaid-controls",
+  ".message-mermaid-error",
+  ".message-code-block-actions",
+  ".message-file-preview-header-actions",
+  ".message-file-preview-placeholder",
+  ".message-file-preview-feedback",
   "[data-pending-message-body]",
 ].join(", ");
 const MEDIA_OR_BLOCK_BODY_SELECTOR =
@@ -120,7 +126,7 @@ function isTextNodeVisibleInFragment(
     }
   }
   // Range 矩形が 0x0 の環境（JSDOM 等）では、除外カードを含まない最も近い本文要素の矩形で判定する。
-  let current: HTMLElement | null = node.parentElement;
+  let current: Element | null = node.parentElement;
   while (current) {
     if (current === fragment && fragmentContainsExcluded) {
       break;
@@ -175,7 +181,7 @@ function isFragmentBodyVisible(
     }
     node = walker.nextNode();
   }
-  for (const media of fragment.querySelectorAll<HTMLElement>(
+  for (const media of fragment.querySelectorAll<Element>(
     MEDIA_OR_BLOCK_BODY_SELECTOR,
   )) {
     if (
