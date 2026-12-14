@@ -122,6 +122,8 @@ type AuxiliarySessionServiceDeps = {
   randomCharacter?: () => number;
   /** 作成要求の状態遷移を要求 ID と世代にひも付けて通知する。 */
   onCreationStateChanged?(result: AuxiliaryCreationStateChange): void;
+  /** 新規作成された Auxiliary の世代を通知し、同 ID の旧世代状態を整理する。 */
+  onAuxiliaryCreated?(sessionId: string, incarnationId: string): void;
   /** 実行メッセージの永続化が完了した親セッションを通知する。 */
   onRuntimeMessagesCommitted?(parentSessionId: string): void;
   /** 読み取りや更新の開始時点で現在の保存先を識別する値を取得する。 */
@@ -1010,6 +1012,7 @@ export class AuxiliarySessionService {
       );
       record.status = "committed";
       record.auxiliarySessionId = result.id;
+      this.deps.onAuxiliaryCreated?.(result.id, result.createdAt);
       this.notifyCreationState(record, "committed", result.id);
       return result;
     } catch (error) {

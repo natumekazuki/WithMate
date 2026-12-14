@@ -15,9 +15,11 @@ import { HomeCharactersPanel } from "./HomeCharactersPanel.js";
 import { HomeCrewPanel } from "./HomeCrewPanel.js";
 import type { HomeRightPaneView } from "./HomeHeader.js";
 import { HomeMonitorContent } from "./HomeMonitorContent.js";
+import { HomeMentionsPanel } from "./HomeMentionsPanel.js";
 import { HomePreviewsPanel } from "./HomePreviewsPanel.js";
 import { HomeLocalPrPanel } from "./HomeLocalPrPanel.js";
 import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
+import type { HomeUserMentionsState } from "./use-home-user-mentions.js";
 import { HomeSchedulesPanel } from "./HomeSchedulesPanel.js";
 
 /** 現在の右ペインに表示する検索・監視・Character の状態と、各操作の実行先。 */
@@ -52,6 +54,7 @@ export type HomeRightPaneProps = {
     point: SessionMonitorContextMenuPoint,
   ) => void;
   localPrWindowOpen: HomeLocalPrOpenState;
+  userMentions?: HomeUserMentionsState;
 };
 
 /** Crew パネルを保持し、選択タブに応じて監視、プレビュー、または Character 一覧を表示する。 */
@@ -82,6 +85,7 @@ export function HomeRightPane({
   onChangeScheduleTargetFilter,
   onShowSessionMonitorContextMenu,
   localPrWindowOpen,
+  userMentions,
 }: HomeRightPaneProps) {
   return (
     <section className="panel home-right-pane rise-3">
@@ -101,6 +105,7 @@ export function HomeRightPane({
             providerQuota={providerQuota}
             runningEntries={runningMonitorEntries}
             nonRunningEntries={nonRunningMonitorEntries}
+            unreadMentionSessionIds={userMentions?.unreadSessionIds}
             auxiliaryDataState={auxiliaryDataState}
             auxiliaryRefreshing={auxiliaryRefreshing}
             sessionWindowsDataState={sessionWindowsDataState}
@@ -112,6 +117,8 @@ export function HomeRightPane({
             onShowContextMenu={onShowSessionMonitorContextMenu}
           />
         </section>
+      ) : rightPaneView === "mentions" && userMentions ? (
+        <HomeMentionsPanel searchText={searchText} mentions={userMentions} />
       ) : rightPaneView === "previews" ? (
         <section
           id="home-panel-previews"

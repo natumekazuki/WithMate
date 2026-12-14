@@ -7,6 +7,54 @@ export type SessionResultReadApi = Pick<
   "getUnreadSessionResult" | "markSessionResultRead" | "onSessionTurnUpdated"
 >;
 
+/** フォーカス中の可視一覧に、折りたたみ・pending でない確定済みの応答本文が表示されているかを判定する。 */
+export function isConfirmedAssistantMessageVisible(input: {
+  list: HTMLElement;
+  assistantMessageIndexes: ReadonlyMap<number, number>;
+  assistantMessageSeq: number;
+  allowRunFailureFallback?: boolean;
+}): boolean {
+  const {
+    list,
+    assistantMessageIndexes,
+    assistantMessageSeq,
+    allowRunFailureFallback = true,
+  } = input;
+  const document = list.ownerDocument;
+  const window = document.defaultView;
+  if (!window || !document.hasFocus() || document.visibilityState !== "visible")
+    return false;
+  const index = assistantMessageIndexes.get(assistantMessageSeq);
+  if (index === undefined) return false;
+  const row = list.querySelector<HTMLElement>(
+    `.session-message-virtual-row[data-index="${index}"]`,
+  );
+  const body = row?.querySelector<HTMLElement>(
+    '[data-message-body="true"]:not([data-pending-message-body])',
+  );
+  if (!body || body.querySelector(":scope > .message-collapsed-preview"))
+    return false;
+  const fallbackSelector = allowRunFailureFallback
+    ? '.session-run-failure, [data-result-details-ready="true"]'
+    : '[data-result-details-ready="true"]';
+  const content = body.hasChildNodes()
+    ? body
+    : row?.querySelector<HTMLElement>(fallbackSelector);
+  if (!content) return false;
+  const bounds = content.getBoundingClientRect();
+  const viewport = list.getBoundingClientRect();
+  return !(
+    bounds.width <= 0 ||
+    bounds.height <= 0 ||
+    viewport.width <= 0 ||
+    viewport.height <= 0 ||
+    Math.min(bounds.bottom, viewport.bottom, window.innerHeight) <=
+      Math.max(bounds.top, viewport.top, 0) ||
+    Math.min(bounds.right, viewport.right, window.innerWidth) <=
+      Math.max(bounds.left, viewport.left, 0)
+  );
+}
+
 /** 未読の保存済み応答がフォーカス中の画面で実際に表示されたときだけ既読を通知する。 */
 export function observeSessionResultRead(input: {
   api: SessionResultReadApi;
@@ -25,41 +73,14 @@ export function observeSessionResultRead(input: {
   /** 本文または確定済みの詳細が可視範囲に重なることを確認し、同じ結果の通知を重複させない。 */
   const check = () => {
     frame = null;
+    if (!active || !result || pendingTurnId !== null) return;
     if (
-      !active ||
-      !result ||
-      pendingTurnId !== null ||
-      !document.hasFocus() ||
-      document.visibilityState !== "visible"
-    )
-      return;
-    const index = assistantMessageIndexes.get(result.assistantMessageSeq);
-    if (index === undefined) return;
-    const row = list.querySelector<HTMLElement>(
-      `.session-message-virtual-row[data-index="${index}"]`,
-    );
-    const body = row?.querySelector<HTMLElement>(
-      '[data-message-body="true"]:not([data-pending-message-body])',
-    );
-    if (!body || body.querySelector(":scope > .message-collapsed-preview"))
-      return;
-    const content = body.hasChildNodes()
-      ? body
-      : row?.querySelector<HTMLElement>(
-          '.session-run-failure, [data-result-details-ready="true"]',
-        );
-    if (!content) return;
-    const bounds = content.getBoundingClientRect();
-    const viewport = list.getBoundingClientRect();
-    if (
-      bounds.width <= 0 ||
-      bounds.height <= 0 ||
-      viewport.width <= 0 ||
-      viewport.height <= 0 ||
-      Math.min(bounds.bottom, viewport.bottom, window.innerHeight) <=
-        Math.max(bounds.top, viewport.top, 0) ||
-      Math.min(bounds.right, viewport.right, window.innerWidth) <=
-        Math.max(bounds.left, viewport.left, 0)
+      !isConfirmedAssistantMessageVisible({
+        list,
+        assistantMessageIndexes,
+        assistantMessageSeq: result.assistantMessageSeq,
+        allowRunFailureFallback: true,
+      })
     )
       return;
     const turnId = result.turnId;

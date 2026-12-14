@@ -66,6 +66,8 @@ type HomeSessionCardProps = {
   coordinationPrimary?: boolean;
   isWindowOpen?: boolean;
   mainDisclosure?: ReactNode;
+  hasUnreadMention?: boolean;
+  unreadMentionAuxiliaryIds?: ReadonlySet<string>;
 };
 
 /** Main の状態と未読を示し、配下の Auxiliary は集計表示から個別の行へ展開できるようにする。 */
@@ -85,6 +87,8 @@ export function HomeSessionCard({
   coordinationPrimary,
   isWindowOpen,
   mainDisclosure,
+  hasUnreadMention = false,
+  unreadMentionAuxiliaryIds,
 }: HomeSessionCardProps) {
   const auxiliaryId = useId();
   const managedId = useId();
@@ -92,6 +96,9 @@ export function HomeSessionCard({
   const mainUnread = session.hasUnreadResult === true;
   const auxiliaryUnread = auxiliarySessions.some(
     (summary) => summary.hasUnreadResult,
+  );
+  const auxiliaryUnreadMention = auxiliarySessions.some(
+    (summary) => unreadMentionAuxiliaryIds?.has(summary.id) === true,
   );
   const discloseAuxiliary = `${auxiliaryExpanded ? "Hide" : "Show"} Auxiliary sessions for ${title}`;
   const windowState =
@@ -102,7 +109,8 @@ export function HomeSessionCard({
     ? `Open Coordination for ${title}`
     : `${isWindowOpen ? "Focus Session" : isWindowOpen === false ? "Open Session" : "Open session"}: ${title}` +
       (windowState ? `; ${windowState}; Main ${mainState.label}` : "") +
-      (mainUnread ? "; Unread Result" : "");
+      (mainUnread ? "; Unread Result" : "") +
+      (hasUnreadMention ? "; Unread Mention" : "");
   /** 手動 Auxiliary と管理子は別に数えるが、状態の並びとアイコンは共通にする。 */
   const statusCounts = (sessions: readonly AuxiliarySessionSummary[]) =>
     [
@@ -132,6 +140,7 @@ export function HomeSessionCard({
     toggle: (() => void) | undefined,
     showCounts: boolean,
     unread = false,
+    unreadMention = false,
   ) => {
     const counts = statusCounts(sessions);
     const details = showCounts
@@ -139,9 +148,9 @@ export function HomeSessionCard({
       : "";
     return (
       <button
-        className={`home-monitor-disclosure${unread ? " has-unread-result" : ""}`}
+        className={`home-monitor-disclosure${unread ? " has-unread-result" : ""}${unreadMention ? " has-unread-mention" : ""}`}
         type="button"
-        aria-label={`${disclosure}${details}${unread ? "; Unread Result" : ""}`}
+        aria-label={`${disclosure}${details}${unread ? "; Unread Result" : ""}${unreadMention ? "; Unread Mention" : ""}`}
         title={disclosure + details}
         aria-expanded={expanded}
         aria-controls={expanded ? id : undefined}
@@ -202,6 +211,7 @@ export function HomeSessionCard({
         onToggleAuxiliary,
         !!windowState,
         auxiliaryUnread,
+        auxiliaryUnreadMention,
       )
     : null;
   const managedDisclosure = managedSubagents.length
@@ -247,7 +257,7 @@ export function HomeSessionCard({
             />
           </span>
           <button
-            className={`home-monitor-parent-button${mainUnread ? " has-unread-result" : ""}`}
+            className={`home-monitor-parent-button${mainUnread ? " has-unread-result" : ""}${hasUnreadMention ? " has-unread-mention" : ""}`}
             type="button"
             onClick={onOpenMain}
             onKeyDown={windowState ? undefined : showMenu}
@@ -288,13 +298,15 @@ export function HomeSessionCard({
           {auxiliarySessions.map((summary, index) => {
             const status = getHomeAuxiliarySessionState(summary);
             const preview = summary.preview?.trim() ?? "";
+            const hasAuxiliaryMention =
+              unreadMentionAuxiliaryIds?.has(summary.id) === true;
             return (
               <button
                 key={summary.id}
-                className={`home-monitor-auxiliary-row${summary.hasUnreadResult ? " has-unread-result" : ""}`}
+                className={`home-monitor-auxiliary-row${summary.hasUnreadResult ? " has-unread-result" : ""}${hasAuxiliaryMention ? " has-unread-mention" : ""}`}
                 type="button"
                 onClick={() => onOpenAuxiliary(summary.id)}
-                aria-label={`${preview ? `Open Auxiliary: ${preview}` : `Open Auxiliary ${index + 1}`}${summary.hasUnreadResult ? "; Unread Result" : ""}${windowState ? `; ${status.label}` : ""}`}
+                aria-label={`${preview ? `Open Auxiliary: ${preview}` : `Open Auxiliary ${index + 1}`}${summary.hasUnreadResult ? "; Unread Result" : ""}${hasAuxiliaryMention ? "; Unread Mention" : ""}${windowState ? `; ${status.label}` : ""}`}
               >
                 <CharacterAvatar
                   character={{

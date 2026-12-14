@@ -79,6 +79,7 @@ import {
   ALL_MAIN_THREADS_ID,
   useMainConversationThreads,
 } from "./conversation/use-main-conversation-threads.js";
+import { resolveMainMentionJumpFrame } from "./conversation/user-mention-navigation.js";
 import { getWithMateApi } from "../app/renderer-withmate-api.js";
 import {
   ReplyQuoteNavigationContext,
@@ -196,6 +197,13 @@ export type ChatWindowProps = Omit<
   scheduleRunJump?: {
     column: "main" | "auxiliary";
     sessionId: string;
+    seq: number;
+    token: number;
+  } | null;
+  userMentionJump?: {
+    column: "main" | "auxiliary";
+    sessionId: string;
+    incarnationId: string;
     seq: number;
     token: number;
   } | null;
@@ -691,6 +699,7 @@ export function ChatWindow({
   renderRightPane,
   conversationAttention,
   scheduleRunJump,
+  userMentionJump,
   ...screenProps
 }: ChatWindowProps) {
   const isConversationVisible = !screenProps.mainContent;
@@ -1087,6 +1096,65 @@ export function ChatWindow({
     );
   }, [
     scheduleRunJump,
+    mainThreads.selectedId,
+    mainVisible,
+    auxiliaryVisible,
+    viewingMainChild,
+    viewingAuxiliaryChild,
+    columnControlsRevision,
+  ]);
+  const handledUserMentionJumpTokenRef = useRef<number>(0);
+  useEffect(() => {
+    if (
+      !userMentionJump ||
+      handledUserMentionJumpTokenRef.current === userMentionJump.token
+    ) {
+      return;
+    }
+    if (userMentionJump.column === "main") {
+      if (!mainVisible || viewingMainChild) {
+        return;
+      }
+      if (mainThreads.canRead && !mainThreads.ready) {
+        return;
+      }
+      const nextFrameId = resolveMainMentionJumpFrame({
+        frameMessageIndexes: mainThreads.frame?.messageIndexes,
+        projection: mainThreads.projection,
+        seq: userMentionJump.seq,
+      });
+      if (nextFrameId !== null && nextFrameId !== mainThreads.selectedId) {
+        mainThreads.select(nextFrameId);
+        return;
+      }
+    } else if (!auxiliaryVisible || viewingAuxiliaryChild) {
+      return;
+    }
+    const controls =
+      userMentionJump.column === "main"
+        ? mainColumnControlsRef.current
+        : auxiliaryColumnControlsRef.current;
+    if (
+      !controls ||
+      controls.sessionId !== userMentionJump.sessionId ||
+      (controls.incarnationId &&
+        controls.incarnationId !== userMentionJump.incarnationId)
+    ) {
+      return;
+    }
+    const targetToken = userMentionJump.token;
+    handledUserMentionJumpTokenRef.current = targetToken;
+    controls.onJumpToReply(
+      userMentionJump.seq,
+      undefined,
+      () => handledUserMentionJumpTokenRef.current === targetToken,
+    );
+  }, [
+    userMentionJump,
+    mainThreads.canRead,
+    mainThreads.ready,
+    mainThreads.frame,
+    mainThreads.projection,
     mainThreads.selectedId,
     mainVisible,
     auxiliaryVisible,
@@ -1658,6 +1726,7 @@ export function ChatWindow({
                   messageViewMode: renderedMessageViewMode,
                 }}
                 enabled={mainVisible}
+                canObserveRead={mainVisible && !viewingMainChild}
                 api={concurrentChats.api}
                 liveRun={concurrentChats.mainLiveRun}
                 stateCache={conversationStateCacheRef.current}
@@ -1777,6 +1846,7 @@ export function ChatWindow({
                     enabled={
                       isConversationVisible && concurrentChats.widthRatio > 0
                     }
+                    canObserveRead={auxiliaryVisible && !viewingAuxiliaryChild}
                     api={concurrentChats.api}
                     liveRun={concurrentChats.auxiliaryLiveRun}
                     stateCache={conversationStateCacheRef.current}

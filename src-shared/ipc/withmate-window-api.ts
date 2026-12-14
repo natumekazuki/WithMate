@@ -918,6 +918,7 @@ export type WithMateWindowApi = {
   import("../coordination/coordination-window-contract.js").CoordinationWindowApi &
   import("../session/session-execution-window-contract.js").SessionExecutionWindowApi &
   import("../session/session-schedule-window-contract.js").SessionScheduleWindowApi &
+  import("../session/session-user-mention.js").SessionUserMentionWindowApi &
   import("../session/session-command-chat.js").SessionCommandChatApi &
   import("../local-pr/local-pr-chat.js").LocalPrChatApi &
   WithMateWindowNavigationApi &

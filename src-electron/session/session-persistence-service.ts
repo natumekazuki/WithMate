@@ -308,6 +308,20 @@ export type SessionPersistenceServiceDeps = {
   ): Awaitable<void>;
   /** 削除やProvider切り替えで不要になるSessionのランタイムバインディングを失効させる。 */
   revokeSessionAgentRuntimeBindings?(sessionId: string): void;
+  /** 削除された Main / Auxiliary の対象と世代を通知し、未読メンションなどのインメモリ状態を整理する。 */
+  onSessionsDeleted?(
+    targets: readonly {
+      kind: "main" | "auxiliary";
+      sessionId: string;
+      incarnationId?: string;
+    }[],
+  ): void;
+  /** 保存された Main の現行世代を通知し、同 ID の旧世代に紐づくインメモリ状態を整理する。 */
+  onSessionIncarnationStored?(sessionId: string, incarnationId: string): void;
+  /** Session 集合が一括置換された後の残存 Main 世代集合を通知する。 */
+  onSessionsReplaced?(
+    activeMainIncarnations: ReadonlyMap<string, string>,
+  ): void;
   /** 指定のSessionウィンドウを閉じる通常経路。 */
   closeSessionWindow(sessionId: string): void;
   /** Session削除時に、対象ウィンドウを破棄するための専用経路。 */
@@ -1102,8 +1116,27 @@ export class SessionPersistenceService {
       ))
     )
       return null;
+    const deletedTargets = [
+      ...members.map((member) => {
+        const cached = this.deps.getSession(member.id);
+        return {
+          kind: "main" as const,
+          sessionId: member.id,
+          ...(cached ? { incarnationId: getSessionIncarnationId(cached) } : {}),
+        };
+      }),
+      ...auxiliaries.map((auxiliary) => ({
+        kind: "auxiliary" as const,
+        sessionId: auxiliary.id,
+      })),
+    ];
     return this.finishSessionDeletion(
-      this.projectSessionDeletion(result, [...members, ...auxiliaries], false),
+      this.projectSessionDeletion(
+        result,
+        [...members, ...auxiliaries],
+        false,
+        deletedTargets,
+      ),
     );
   }
 
@@ -1339,6 +1372,22 @@ export class SessionPersistenceService {
     const deletedAuxiliaries = auxiliaryRuntimeIdentities.filter((auxiliary) =>
       deletableParentIds.has(auxiliary.parentSessionId),
     );
+    const deletedTargets = [
+      ...deletableSessionIds.map((id) => {
+        const deleted = currentSessionsById.get(id);
+        return {
+          kind: "main" as const,
+          sessionId: id,
+          ...(deleted
+            ? { incarnationId: getSessionIncarnationId(deleted) }
+            : {}),
+        };
+      }),
+      ...deletedAuxiliaries.map((auxiliary) => ({
+        kind: "auxiliary" as const,
+        sessionId: auxiliary.id,
+      })),
+    ];
     return this.projectSessionDeletion(
       {
         cutoffDate: undefined,
@@ -1357,6 +1406,7 @@ export class SessionPersistenceService {
         ...deletedAuxiliaries,
       ],
       true,
+      deletedTargets,
     );
   }
 
@@ -1365,6 +1415,20 @@ export class SessionPersistenceService {
     result: DeleteSessionsResult,
     runtimeIdentities: readonly { id: string; provider: string | null }[],
     closeWindows: boolean,
+    deletedTargets: readonly {
+      kind: "main" | "auxiliary";
+      sessionId: string;
+      incarnationId?: string;
+    }[] = [
+      ...result.deletedSessionIds.map((sessionId) => ({
+        kind: "main" as const,
+        sessionId,
+      })),
+      ...(result.deletedAuxiliarySessionIds ?? []).map((sessionId) => ({
+        kind: "auxiliary" as const,
+        sessionId,
+      })),
+    ],
   ): CommittedSessionDeletion {
     const deletableSessionIdSet = new Set(result.deletedSessionIds);
     const projectionFailures: unknown[] = [];
@@ -1393,6 +1457,7 @@ export class SessionPersistenceService {
       }
     }
 
+    projectDeletion(() => this.deps.onSessionsDeleted?.(deletedTargets));
     projectDeletion(() =>
       this.deps.broadcastSessions(result.deletedSessionIds),
     );
@@ -2016,6 +2081,14 @@ export class SessionPersistenceService {
       );
     }
 
+    this.deps.onSessionsReplaced?.(
+      new Map(
+        storedSessions.map(
+          (session) => [session.id, getSessionIncarnationId(session)] as const,
+        ),
+      ),
+    );
+
     if (options?.broadcast ?? true) {
       this.deps.broadcastSessions(
         new Set([
@@ -2079,7 +2152,12 @@ export class SessionPersistenceService {
   }
 
   /** 保存後の依存先同期として呼ばれるが、現実装では追加の処理を行わない。 */
-  private syncStoredSession(stored: Session): void {}
+  private syncStoredSession(stored: Session): void {
+    this.deps.onSessionIncarnationStored?.(
+      stored.id,
+      getSessionIncarnationId(stored),
+    );
+  }
 
   /** 確定後の投影を試み、失敗は警告として記録して保存済みの結果には波及させない。 */
   private runCommittedProjectionBestEffort(

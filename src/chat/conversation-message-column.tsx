@@ -72,6 +72,7 @@ import {
   type ComposerControllerRegistry,
 } from "./composer-controller.js";
 import { observeSessionResultRead } from "./conversation/observe-session-result-read.js";
+import { observeSessionUserMentionRead } from "./conversation/observe-session-user-mention-read.js";
 import {
   conversationPeerKey,
   type ConversationThreads,
@@ -198,6 +199,9 @@ export type ConversationMessageColumnApi = Partial<
     | "getUnreadSessionResult"
     | "markSessionResultRead"
     | "onSessionTurnUpdated"
+    | "getSessionUnreadUserMentions"
+    | "markSessionUserMentionRead"
+    | "subscribeUserMentionsChanged"
   >
 >;
 
@@ -229,6 +233,7 @@ export type UseConversationMessageColumnInput = {
   baseProps: SessionMessageColumnProps;
   messageSourceKind?: "session" | "auxiliary";
   enabled: boolean;
+  canObserveRead?: boolean;
   navigatorActive?: boolean;
   api?: ConversationMessageColumnApi;
   liveRun?: LiveSessionRunState | null;
@@ -243,6 +248,7 @@ export type UseConversationMessageColumnInput = {
 /** 親の操作面に公開する追尾、折りたたみ、履歴移動、実行中の要求への導線。 */
 export type ConversationColumnControls = {
   sessionId: string;
+  incarnationId?: string;
   messageCollapseTargetKeys: readonly string[];
   collapsedMessageKeys: ReadonlySet<string>;
   allMessagesCollapsed: boolean;
@@ -273,6 +279,7 @@ export function useConversationMessageColumn({
   baseProps,
   messageSourceKind = "session",
   enabled,
+  canObserveRead,
   navigatorActive = false,
   api,
   liveRun: liveRunOverride,
@@ -1953,11 +1960,12 @@ export function useConversationMessageColumn({
       ),
     [projection.sources, projection.messages],
   );
+  const readObservationActive =
+    canObserveRead ?? (enabled && baseProps.isContentActive !== false);
   useEffect(() => {
     const list = following.messageListRef.current;
     if (
-      !enabled ||
-      baseProps.isContentActive === false ||
+      !readObservationActive ||
       !list ||
       !api?.getUnreadSessionResult ||
       !api.markSessionResultRead ||
@@ -1976,10 +1984,38 @@ export function useConversationMessageColumn({
     });
   }, [
     api,
-    enabled,
-    baseProps.isContentActive,
+    readObservationActive,
     following.messageListRef,
     sessionId,
+    assistantMessageIndexes,
+  ]);
+  useEffect(() => {
+    const list = following.messageListRef.current;
+    if (
+      !readObservationActive ||
+      !list ||
+      !api?.getSessionUnreadUserMentions ||
+      !api.markSessionUserMentionRead ||
+      !api.subscribeUserMentionsChanged
+    )
+      return;
+    return observeSessionUserMentionRead({
+      api: {
+        getSessionUnreadUserMentions: api.getSessionUnreadUserMentions,
+        markSessionUserMentionRead: api.markSessionUserMentionRead,
+        subscribeUserMentionsChanged: api.subscribeUserMentionsChanged,
+      },
+      sessionId,
+      incarnationId: queueIncarnationId || undefined,
+      list,
+      assistantMessageIndexes,
+    });
+  }, [
+    api,
+    readObservationActive,
+    following.messageListRef,
+    sessionId,
+    queueIncarnationId,
     assistantMessageIndexes,
   ]);
   const anchorFrame = useRef<number | null>(null);
@@ -2490,6 +2526,7 @@ export function useConversationMessageColumn({
   useEffect(() => {
     onColumnControls?.({
       sessionId,
+      incarnationId: queueIncarnationId || undefined,
       messageCollapseTargetKeys: collapseTargets.map((target) => target.key),
       collapsedMessageKeys,
       allMessagesCollapsed,
@@ -2526,6 +2563,7 @@ export function useConversationMessageColumn({
     onColumnControls,
     onJumpToMessage,
     onJumpToReply,
+    queueIncarnationId,
     replyOwnerKey,
     sessionId,
     frameId,

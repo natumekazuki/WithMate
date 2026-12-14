@@ -47,6 +47,30 @@ export function renderHomeMonitorTabIcon() {
   );
 }
 
+/** Mentions タブを表すアットマークアイコン。 */
+export function renderHomeMentionsTabIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true" focusable="false">
+      <circle
+        cx="10"
+        cy="10"
+        r="2.8"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.65"
+      />
+      <path
+        d="M12.8 10v1.1a2.1 2.1 0 0 0 4.2 0V10a7 7 0 1 0-2.6 5.45"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.65"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 /** Crew タブを表す階層ノードアイコン。 */
 export function renderHomeCrewTabIcon() {
   return (

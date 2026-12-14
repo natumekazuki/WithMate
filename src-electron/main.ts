@@ -106,6 +106,10 @@ import { isSessionFileGitCommitResource } from "../src-shared/file-explorer/file
 import { SessionTurnService } from "./session/session-turn-service.js";
 import { matchesRelatedSession } from "./session/session-relationship-resolver.js";
 import { SessionResultReadService } from "./session/session-result-read-service.js";
+import {
+  resolveHomeUnreadUserMentions,
+  SessionUserMentionService,
+} from "./session/session-user-mention-service.js";
 import { registerHtmlPreviewHandlers } from "./ipc/html-preview.js";
 import { registerHtmlPreviewScheme } from "./files/html-preview-service.js";
 import { readSessionHtmlPreview } from "./files/session-html-preview-reader.js";
@@ -385,6 +389,7 @@ import {
   notifyHomeSchedulesChanged,
   notifySessionCommandAcceptancesChanged,
 } from "./ipc/session-schedule.js";
+import { registerSessionUserMentionHandlers } from "./ipc/session-user-mention.js";
 import {
   listSessionScheduleTargetOptions,
   resolveSessionScheduleTargetDisplays,
@@ -902,6 +907,9 @@ let sessionElicitationService: SessionElicitationService | null = null;
 let sessionTurnService: SessionTurnService | null = null;
 const sessionResultReadService = new SessionResultReadService((sessionId) => {
   requireWindowBroadcastService().broadcastSessionTurnUpdated(sessionId);
+});
+const sessionUserMentionService = new SessionUserMentionService((event) => {
+  requireWindowBroadcastService().broadcastUserMentionsChanged(event);
 });
 /** Session のターン結果に未読項目があるかを返す。 */
 const hasUnreadResult = (sessionId: string) =>
@@ -3549,6 +3557,260 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   event,
                 );
               });
+              registerSessionUserMentionHandlers(ipc, {
+                /** Home と独立 Monitor のウィンドウ一覧を返す。 */
+                homeWindows: () =>
+                  requireAuxWindowService().listLiveSessionRunStatusWindows(),
+                /** 主 Home ウィンドウを返す。 */
+                homeWindow: () => requireAuxWindowService().getHomeWindow(),
+                /** IPC 送信元のウィンドウを解決する。 */
+                resolveEventWindow: (event) =>
+                  BrowserWindow.fromWebContents(event.sender),
+                /** 親 Main Session を所有するウィンドウを返す。 */
+                resolveSessionWindow: (sessionId) =>
+                  requireSessionWindowBridge().getWindow(sessionId),
+                /** Auxiliary の場合は親 Main Session ID を返し、通常は自身の ID を返す。 */
+                getConversationOwnerSessionId: async (sessionId) =>
+                  (
+                    await requireAuxiliarySessionStorage().getAuxiliarySessionSummary(
+                      sessionId,
+                    )
+                  )?.parentSessionId ?? sessionId,
+                /** 登録済みの Session ウィンドウかを判定する。 */
+                isSessionWindow: (window) =>
+                  listOpenSessionWindowIds().some(
+                    (id) =>
+                      requireSessionWindowBridge().getWindow(id) === window,
+                  ),
+                /** 現行ストレージと世代照合した未読メンション一覧を返す。 */
+                listUnreadUserMentions: async () => {
+                  const owner =
+                    requireActivePersistentStoreOwnerForFactory(
+                      "User mention list",
+                    );
+                  if (!owner.sessionStorage.getSessionSummary) {
+                    throw new Error("Session summary reads are unavailable.");
+                  }
+                  const getSessionSummary =
+                    owner.sessionStorage.getSessionSummary.bind(
+                      owner.sessionStorage,
+                    );
+                  const items = await resolveHomeUnreadUserMentions(
+                    sessionUserMentionService,
+                    {
+                      /** 現行ストアから対象 Main 要約を読む。 */
+                      getSessionSummary: async (sessionId) => {
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention list",
+                        );
+                        const summary = await getSessionSummary(sessionId);
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention list",
+                        );
+                        return summary;
+                      },
+                      /** 現行ストアから対象 Auxiliary メタデータを読む。 */
+                      getAuxiliarySessionMetadata: async (
+                        auxiliarySessionId,
+                      ) => {
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention list",
+                        );
+                        const metadata =
+                          await requireAuxiliarySessionService().getAuxiliarySessionMetadata(
+                            auxiliarySessionId,
+                          );
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention list",
+                        );
+                        return metadata;
+                      },
+                      /** 対象 Auxiliary が管理 Subagent かどうかを現行ストアから照会する。 */
+                      getManagedSubagentCaller: async (auxiliarySessionId) => {
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention list",
+                        );
+                        const caller =
+                          await owner.storageWorker?.stores.auxiliary.getManagedSubagentCaller(
+                            auxiliarySessionId,
+                          );
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "User mention list",
+                        );
+                        return caller ?? null;
+                      },
+                    },
+                  );
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "User mention list",
+                  );
+                  return items;
+                },
+                /** 指定会話の現行世代に一致する未読メンションだけを返す。 */
+                getSessionUnreadUserMentions: async (sessionId) => {
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "Session user mention list",
+                  );
+                  const auxiliary =
+                    await requireAuxiliarySessionService().getAuxiliarySessionMetadata(
+                      sessionId,
+                    );
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Session user mention list",
+                  );
+                  if (auxiliary) {
+                    const managedCaller =
+                      await owner.storageWorker?.stores.auxiliary.getManagedSubagentCaller(
+                        sessionId,
+                      );
+                    assertPersistentStoreOwnerIsActive(
+                      owner,
+                      "Session user mention list",
+                    );
+                    if (managedCaller) return [];
+                    return sessionUserMentionService.listForSession(
+                      sessionId,
+                      auxiliary.createdAt,
+                    );
+                  }
+                  const summary =
+                    await owner.sessionStorage.getSessionSummary?.(sessionId);
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Session user mention list",
+                  );
+                  if (!summary) return [];
+                  return sessionUserMentionService.listForSession(
+                    sessionId,
+                    getSessionIncarnationId(summary),
+                  );
+                },
+                /** 指定会話・世代・Turn の未読メンションを 1 件既読にする。 */
+                markSessionUserMentionRead: (
+                  sessionId,
+                  incarnationId,
+                  turnId,
+                ) =>
+                  sessionUserMentionService.markRead(
+                    sessionId,
+                    incarnationId,
+                    turnId,
+                  ),
+                /** 対象の存在・世代・該当応答の保存を確認したうえで Session ウィンドウを開く。 */
+                openUserMention: async (request) => {
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "User mention navigation",
+                  );
+                  if (request.target.kind === "main") {
+                    const summary =
+                      await owner.sessionStorage.getSessionSummary?.(
+                        request.target.sessionId,
+                      );
+                    assertPersistentStoreOwnerIsActive(
+                      owner,
+                      "User mention navigation",
+                    );
+                    if (
+                      !summary ||
+                      summary.sessionKind !== "default" ||
+                      getSessionIncarnationId(summary) !==
+                        request.target.incarnationId
+                    ) {
+                      sessionUserMentionService.purgeTargets([request.target]);
+                      throw new Error(
+                        "The mentioned Main Session was replaced or deleted.",
+                      );
+                    }
+                    const page =
+                      await owner.sessionStorage.getConversationPage?.(
+                        request.target.sessionId,
+                        { messageIndexes: [request.assistantMessageSeq] },
+                      );
+                    assertPersistentStoreOwnerIsActive(
+                      owner,
+                      "User mention navigation",
+                    );
+                    const message = page?.messages.find(
+                      (entry) =>
+                        entry.historyIndex === request.assistantMessageSeq,
+                    );
+                    if (
+                      page &&
+                      (page.incarnationId !== request.target.incarnationId ||
+                        !message ||
+                        message.role !== "assistant")
+                    ) {
+                      throw new Error(
+                        "The mentioned reply could not be found in saved history.",
+                      );
+                    }
+                    return openSessionWindow(summary.id);
+                  }
+                  const [auxiliary, parent, managedCaller] = await Promise.all([
+                    requireAuxiliarySessionService().getAuxiliarySessionMetadata(
+                      request.target.sessionId,
+                    ),
+                    owner.sessionStorage.getSessionSummary?.(
+                      request.target.mainSessionId,
+                    ) ?? null,
+                    owner.storageWorker?.stores.auxiliary.getManagedSubagentCaller(
+                      request.target.sessionId,
+                    ) ?? null,
+                  ]);
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "User mention navigation",
+                  );
+                  if (
+                    !auxiliary ||
+                    !parent ||
+                    parent.sessionKind !== "default" ||
+                    managedCaller ||
+                    auxiliary.createdAt !== request.target.incarnationId ||
+                    auxiliary.parentSessionId !==
+                      request.target.mainSessionId ||
+                    getSessionIncarnationId(parent) !==
+                      request.target.mainIncarnationId
+                  ) {
+                    sessionUserMentionService.purgeTargets([request.target]);
+                    throw new Error(
+                      "The mentioned Auxiliary Session was replaced or deleted.",
+                    );
+                  }
+                  const page =
+                    await owner.auxiliarySessionStorage.getConversationPage(
+                      request.target.sessionId,
+                      { messageIndexes: [request.assistantMessageSeq] },
+                    );
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "User mention navigation",
+                  );
+                  const message = page?.messages.find(
+                    (entry) =>
+                      entry.historyIndex === request.assistantMessageSeq,
+                  );
+                  if (
+                    page &&
+                    (page.incarnationId !== request.target.incarnationId ||
+                      !message ||
+                      message.role !== "assistant")
+                  ) {
+                    throw new Error(
+                      "The mentioned reply could not be found in saved history.",
+                    );
+                  }
+                  return openSessionWindow(parent.id, auxiliary.id);
+                },
+              });
               if (!terminalService)
                 throw new Error("Terminal service is unavailable.");
               registerTerminalHandlers(ipc, terminalService);
@@ -5226,6 +5488,15 @@ function requireAuxiliarySessionService(): AuxiliarySessionService {
           message: `Auxiliary creation: ${event.status}`,
           data: { ...event, correlationId: event.clientRequestId },
         }),
+      /** 新規作成された Auxiliary の世代以外に残る旧未読メンションを整理する。 */
+      onAuxiliaryCreated: (sessionId, incarnationId) => {
+        if (mainStoreContext.activePersistentStoreOwner !== owner) return;
+        sessionUserMentionService.purgeStaleIncarnation({
+          kind: "auxiliary",
+          sessionId,
+          incarnationId,
+        });
+      },
       /** 現行世代と一致する間に Auxiliary の親 Session を取得する。 */
       getParentSession: async (parentSessionId) => {
         assertPersistentStoreOwnerIsActive(
@@ -6259,6 +6530,28 @@ function requireSessionRuntimeService(): SessionRuntimeService {
             );
           await verifySourceDisplays(session, String(terminalCommit.turnId));
           sessionResultReadService.recordResult(terminalCommit);
+          const finalMessage =
+            session.messages.at(-1)?.role === "assistant"
+              ? session.messages.at(-1)
+              : persisted.messages.at(-1);
+          if (
+            terminalCommit.phase === "completed" &&
+            persisted.sessionKind === "default" &&
+            finalMessage?.role === "assistant" &&
+            finalMessage.mentionsUser === true
+          ) {
+            sessionUserMentionService.recordMention({
+              target: {
+                kind: "main",
+                sessionId: persisted.id,
+                incarnationId: getSessionIncarnationId(persisted),
+              },
+              turnId: terminalCommit.turnId,
+              assistantMessageSeq: terminalCommit.assistantMessageSeq,
+              completedAt: terminalCommit.completedAt,
+              assistantText: finalMessage.text,
+            });
+          }
           return persisted;
         },
       },
@@ -6594,6 +6887,54 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
             );
           await verifySourceDisplays(session, String(commit.turnId));
           sessionResultReadService.recordResult(commit);
+          const finalMessage =
+            session.messages.at(-1)?.role === "assistant"
+              ? session.messages.at(-1)
+              : persisted.messages.at(-1);
+          if (
+            commit.phase === "completed" &&
+            finalMessage?.role === "assistant" &&
+            finalMessage.mentionsUser === true
+          ) {
+            const managedCaller =
+              await owner.storageWorker?.stores.auxiliary.getManagedSubagentCaller(
+                session.id,
+              );
+            if (
+              !managedCaller &&
+              mainStoreContext.activePersistentStoreOwner === owner
+            ) {
+              const auxiliaryMetadata =
+                await requireAuxiliarySessionService().getAuxiliarySessionMetadata(
+                  persisted.id,
+                );
+              const parentSummary = auxiliaryMetadata
+                ? await owner.sessionStorage.getSessionSummary?.(
+                    auxiliaryMetadata.parentSessionId,
+                  )
+                : null;
+              if (
+                auxiliaryMetadata &&
+                parentSummary &&
+                parentSummary.sessionKind === "default" &&
+                mainStoreContext.activePersistentStoreOwner === owner
+              ) {
+                sessionUserMentionService.recordMention({
+                  target: {
+                    kind: "auxiliary",
+                    sessionId: auxiliaryMetadata.id,
+                    incarnationId: auxiliaryMetadata.createdAt,
+                    mainSessionId: parentSummary.id,
+                    mainIncarnationId: getSessionIncarnationId(parentSummary),
+                  },
+                  turnId: commit.turnId,
+                  assistantMessageSeq: commit.assistantMessageSeq,
+                  completedAt: commit.completedAt,
+                  assistantText: finalMessage.text,
+                });
+              }
+            }
+          }
           void wakeManagedSubagentCaller(session.id).catch(
             logManagedSubagentReturnFailure,
           );
@@ -6818,6 +7159,24 @@ function requireSessionPersistenceService(): SessionPersistenceService {
         revokeSessionAgentRuntimeBindings: (sessionId) => {
           agentRuntimeBindingRegistry.revokeSession(sessionId);
           auxiliaryLiveRunParents.delete(sessionId, owner);
+        },
+        /** 削除確定した Main / Auxiliary 世代に紐づく未読メンションを整理する。 */
+        onSessionsDeleted: (targets) => {
+          sessionUserMentionService.purgeTargets(targets);
+        },
+        /** 保存確定した Main 世代以外に残る旧未読メンションを整理する。 */
+        onSessionIncarnationStored: (sessionId, incarnationId) => {
+          sessionUserMentionService.purgeStaleIncarnation({
+            kind: "main",
+            sessionId,
+            incarnationId,
+          });
+        },
+        /** Session 集合が一括置換された後の残存世代以外の未読メンションを整理する。 */
+        onSessionsReplaced: (activeMainIncarnations) => {
+          sessionUserMentionService.retainMainIncarnations(
+            activeMainIncarnations,
+          );
         },
         /** 対象をモニター追跡から除き、Session とファイルプレビューを閉じる。 */
         closeSessionWindow: (sessionId) => {
@@ -7430,6 +7789,7 @@ async function closePersistentStores(): Promise<void> {
   managedSkillDistributionService = null;
   sessionTurnService = null;
   sessionResultReadService.clear();
+  sessionUserMentionService.clear(false);
   auxiliarySessionService = null;
   auxiliarySessionRuntimeService = null;
   auxiliaryLiveRunParents.clear();
@@ -7508,6 +7868,7 @@ async function recreateDatabaseFile(): Promise<ModelCatalogSnapshot> {
   characterAuthoringService = null;
   sessionTurnService = null;
   sessionResultReadService.clear();
+  sessionUserMentionService.clear(true);
   auxiliarySessionService = null;
   auxiliarySessionRuntimeService = null;
   sessionRuntimeService = null;

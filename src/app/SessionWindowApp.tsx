@@ -43,6 +43,7 @@ import {
   getSessionIncarnationId,
   type Session,
 } from "../../src-shared/session/session-state.js";
+import type { OpenUserMentionRequest } from "../../src-shared/session/session-user-mention.js";
 import { createMessageBookmarkHandler } from "../chat/conversation/session-message-bookmark-operation.js";
 import {
   getProviderCatalog,
@@ -527,6 +528,22 @@ export default function AgentSessionWindowApp() {
     string | null
   >(null);
   const scheduleRunJumpSeqRef = useRef(0);
+  const [pendingUserMentionNavigation, setPendingUserMentionNavigation] =
+    useState<OpenUserMentionRequest | null>(null);
+  const [userMentionJump, setUserMentionJump] = useState<{
+    column: "main" | "auxiliary";
+    sessionId: string;
+    incarnationId: string;
+    seq: number;
+    token: number;
+  } | null>(null);
+  const userMentionJumpSeqRef = useRef(0);
+  const isConversationHiddenRef = useRef(false);
+  const managedViewRef = useRef<{
+    callerKey: string;
+    child: AuxiliarySessionSummary;
+  } | null>(null);
+  const auxiliaryCallerRef = useRef<SessionTarget | null>(null);
   const auxiliaryWidthRatioRef = useRef(auxiliaryWorkspace.widthRatio);
   auxiliaryWidthRatioRef.current = auxiliaryWorkspace.widthRatio;
   const activeAuxiliarySession =
@@ -635,6 +652,7 @@ export default function AgentSessionWindowApp() {
     callerKey: string;
     child: AuxiliarySessionSummary;
   } | null>(null);
+  managedViewRef.current = managedView;
   const mainCaller = useMemo<SessionTarget | null>(
     () =>
       selectedSession
@@ -662,6 +680,7 @@ export default function AgentSessionWindowApp() {
     auxiliaryWorkspace.selectedSession?.id,
     auxiliaryWorkspace.selectedSession?.createdAt,
   ]);
+  auxiliaryCallerRef.current = auxiliaryCaller;
   const managedChild =
     managedView &&
     ((mainCaller &&
@@ -721,11 +740,92 @@ export default function AgentSessionWindowApp() {
     auxiliaryWorkspace.setWidthRatio,
   ]);
   useEffect(() => {
-    /** 表示対象の Session が変わるか閉じられたら、待機中の予約 Turn 照会を失効させる。 */
+    /** 表示対象の Session が変わるか閉じられたら、待機中の予約 Turn 照会とメンション遷移を失効させる。 */
     return () => {
       scheduleRunJumpSeqRef.current += 1;
+      userMentionJumpSeqRef.current += 1;
+      setPendingUserMentionNavigation(null);
     };
   }, [selectedId]);
+  useEffect(() => {
+    if (!withmateApi?.subscribeOpenUserMention || !selectedId) {
+      return;
+    }
+    return withmateApi.subscribeOpenUserMention((request) => {
+      const ownerId =
+        request.target.kind === "main"
+          ? request.target.sessionId
+          : request.target.mainSessionId;
+      if (ownerId !== selectedId) {
+        return;
+      }
+      setPendingUserMentionNavigation(request);
+    });
+  }, [selectedId, withmateApi]);
+  useEffect(() => {
+    if (!pendingUserMentionNavigation || !mainCaller) {
+      return;
+    }
+    const request = pendingUserMentionNavigation;
+    const expectedMainId =
+      request.target.kind === "main"
+        ? request.target.sessionId
+        : request.target.mainSessionId;
+    const expectedMainIncarnation =
+      request.target.kind === "main"
+        ? request.target.incarnationId
+        : request.target.mainIncarnationId;
+    if (expectedMainId !== mainCaller.sessionId) {
+      return;
+    }
+    setPendingUserMentionNavigation(null);
+    if (expectedMainIncarnation !== mainCaller.incarnationId) {
+      return;
+    }
+    if (
+      isConversationHiddenRef.current &&
+      !requestCentralSurfaceCloseRef.current()
+    ) {
+      return;
+    }
+    const token = ++userMentionJumpSeqRef.current;
+    if (request.target.kind === "main") {
+      if (
+        managedViewRef.current?.callerKey === conversationPeerKey(mainCaller)
+      ) {
+        setManagedNavigation(null);
+        setManagedView(null);
+      }
+      if (auxiliaryWidthRatioRef.current >= 1) {
+        auxiliaryWorkspace.setWidthRatio(0.5);
+      }
+    } else {
+      if (
+        auxiliaryCallerRef.current &&
+        managedViewRef.current?.callerKey ===
+          conversationPeerKey(auxiliaryCallerRef.current)
+      ) {
+        setManagedNavigation(null);
+        setManagedView(null);
+      }
+      auxiliaryWorkspace.selectSession(request.target.sessionId);
+      if (auxiliaryWidthRatioRef.current <= 0) {
+        auxiliaryWorkspace.setWidthRatio(0.5);
+      }
+    }
+    setUserMentionJump({
+      column: request.target.kind === "auxiliary" ? "auxiliary" : "main",
+      sessionId: request.target.sessionId,
+      incarnationId: request.target.incarnationId,
+      seq: request.assistantMessageSeq,
+      token,
+    });
+  }, [
+    auxiliaryWorkspace.selectSession,
+    auxiliaryWorkspace.setWidthRatio,
+    mainCaller,
+    pendingUserMentionNavigation,
+  ]);
   useEffect(() => {
     if (!withmateApi?.subscribeOpenScheduleRunConversation || !selectedId) {
       return;
@@ -1177,6 +1277,7 @@ export default function AgentSessionWindowApp() {
   );
   const isConversationHidden =
     isFilePreviewActive || isPromptTemplateWorkspaceOpen;
+  isConversationHiddenRef.current = isConversationHidden;
   const closeCentralPreview = useCallback(() => {
     closeFilePreviews();
     setIsPromptTemplateWorkspaceOpen(false);
@@ -4232,6 +4333,7 @@ export default function AgentSessionWindowApp() {
               concurrentChats={concurrentChats}
               conversationAttention={conversationAttention}
               scheduleRunJump={scheduleRunJump}
+              userMentionJump={userMentionJump}
               providerQuota={
                 isAuxiliaryTargetUnavailable ? null : (
                   <ProviderQuota

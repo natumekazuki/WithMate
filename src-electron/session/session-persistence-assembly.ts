@@ -66,6 +66,9 @@ export type SessionPersistenceAssemblyDeps = {
     invalidateProviderSessionThread: SessionPersistenceServiceDeps["invalidateProviderSessionThread"];
     /** 指定 Session に発行していた実行バインディングを失効させる。 */
     revokeSessionAgentRuntimeBindings(sessionId: string): void;
+    onSessionsDeleted?: SessionPersistenceServiceDeps["onSessionsDeleted"];
+    onSessionIncarnationStored?: SessionPersistenceServiceDeps["onSessionIncarnationStored"];
+    onSessionsReplaced?: SessionPersistenceServiceDeps["onSessionsReplaced"];
     closeSessionWindow: SessionPersistenceServiceDeps["closeSessionWindow"];
     discardSessionWindow: NonNullable<
       SessionPersistenceServiceDeps["discardSessionWindow"]
@@ -489,6 +492,21 @@ export function createSessionPersistenceAssembly(
     revokeSessionAgentRuntimeBindings: (sessionId) => {
       assertOwner("agent runtime revoke");
       deps.effects.revokeSessionAgentRuntimeBindings(sessionId);
+    },
+    /** 削除確定した Main / Auxiliary 世代を、現行ストアの副作用として通知する。 */
+    onSessionsDeleted: (targets) => {
+      assertOwner("session deletion notify");
+      deps.effects.onSessionsDeleted?.(targets);
+    },
+    /** 保存確定した Main 世代を通知し、同 ID の旧世代状態を整理する。 */
+    onSessionIncarnationStored: (sessionId, incarnationId) => {
+      assertOwner("session incarnation notify");
+      deps.effects.onSessionIncarnationStored?.(sessionId, incarnationId);
+    },
+    /** 一括置換後の残存 Main 世代集合を通知する。 */
+    onSessionsReplaced: (activeMainIncarnations) => {
+      assertOwner("session replace notify");
+      deps.effects.onSessionsReplaced?.(activeMainIncarnations);
     },
     /** 削除などの対象である Session の Window を閉じるよう要求する。 */
     closeSessionWindow: (sessionId) => {
