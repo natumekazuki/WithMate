@@ -2627,6 +2627,7 @@ test("Local PR reconciles visible reviews and delivers changed targets and child
     legacy.versions[0],
   );
   git(f.root, "commit", "--allow-empty", "-qm", "advance outside WithMate");
+  const advancedTarget = git(f.root, "rev-parse", "HEAD");
   const list = value<"pr_list">(await f.execute("pr_list", {}));
   assert.equal(
     list.entries.find((entry) => entry.id === sibling.id)?.review?.state,
@@ -2657,6 +2658,12 @@ test("Local PR reconciles visible reviews and delivers changed targets and child
   );
   assert.equal(notices.length, 0);
   await f.restart();
+  const restartedList = value<"pr_list">(await f.execute("pr_list", {}, "gui"));
+  assert.equal(
+    restartedList.entries.find((entry) => entry.id === sibling.id)?.review
+      ?.approvalTarget?.targetCommit,
+    advancedTarget,
+  );
   value(await f.execute("review_prs", readVisible, "gui"));
   assert.equal(notices.length, 0);
   const effective = value<"pr_get">(
