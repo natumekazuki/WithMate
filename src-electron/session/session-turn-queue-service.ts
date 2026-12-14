@@ -16,6 +16,7 @@ import {
 import { collectedInputQueueId } from "../../src-shared/session/session-turn-context.js";
 import { runWithoutRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import { QueuedInputPreDispatchError } from "./session-runtime-storage-contract.js";
+import type { SessionCommandSource } from "../../src-shared/session/session-command.js";
 
 /** 通常 Turn の送出側で確定した完了・失敗・取消と、必要な説明。 */
 export type SessionTurnQueueDispatchResult = {
@@ -25,6 +26,8 @@ export type SessionTurnQueueDispatchResult = {
 
 /** 送出後の実行を止め、適用できたか返す。適用した場合にだけ指定処理を呼べる。 */
 type CancelDispatchedRun = () => boolean;
+/** GUI の指定 Turn、Coordination の関連 Turn、コマンドの起点 Turn で確保条件を分ける。 */
+type QueuedInputDelivery = "manual" | "coordination" | "command";
 /** 先に予約したキュー受付と、あとから開始するランタイムの停止処理を関連付ける。 */
 export type SessionTurnQueueDispatchControl = {
   /** 該当するランタイム実行をひも付ける。その実行権がすでに取り消されていれば false を返す。 */
@@ -51,10 +54,16 @@ export type SessionTurnQueueServiceDeps = {
   sendInput?(
     receipt: SessionTurnQueueReceipt,
     expectedTurnId: string,
+    commandSource?: SessionCommandSource,
   ): Promise<unknown>;
   /** 受付済みの Coordination を現在の関連 Turn に配信できるかを調べ、対象がなければ null を返す。 */
   getCoordinationInputTurnId?(
     receipt: SessionTurnQueueReceipt,
+  ): Promise<string | null>;
+  /** 保存された依頼元の Turn が入力を受け付けている場合にだけ native ID を返す。 */
+  getCommandInputTurnId?(
+    receipt: SessionTurnQueueReceipt,
+    source: SessionCommandSource,
   ): Promise<string | null>;
   /** 保存済みの子の結果がある所有者と、今の配送先を照合する。 */
   managedReturns?: {
@@ -175,21 +184,39 @@ export class SessionTurnQueueService {
     );
   }
 
-  /** 別の操作とともに保存された受付をキューに反映する。Coordination は関連 Turn への配信を試せる。 */
-  acceptCommittedReceipt(receipt: SessionTurnQueueReceipt): void {
+  /** 確定済みの受付を反映し、対象の通知だけ実行中 Turn への配送を試す。 */
+  acceptCommittedReceipt(
+    receipt: SessionTurnQueueReceipt,
+    tryCommandSourceTurn = false,
+  ): void {
     this.adoptOwner(receipt);
     this.notify(receipt);
-    if (
-      receipt.state === "queued" &&
+    const coordination =
       (receipt.captured.coordination ||
         isManagedSubagentDelivery(receipt.captured.origin)) &&
-      this.deps.getCoordinationInputTurnId
-    ) {
+      this.deps.getCoordinationInputTurnId;
+    const command =
+      tryCommandSourceTurn &&
+      receipt.captured.origin?.kind === "command" &&
+      receipt.captured.origin.command?.source &&
+      this.deps.getCommandInputTurnId;
+    if (receipt.state === "queued" && (coordination || command)) {
       void this.track(
         (async () => {
           try {
-            const turnId = await this.deps.getCoordinationInputTurnId!(receipt);
-            if (turnId) await this.sendInput(receipt, receipt.id, turnId, true);
+            if (coordination) {
+              const turnId =
+                await this.deps.getCoordinationInputTurnId!(receipt);
+              if (turnId)
+                await this.sendInput(
+                  receipt,
+                  receipt.id,
+                  turnId,
+                  "coordination",
+                );
+            } else {
+              await this.sendInput(receipt, receipt.id, null, "command");
+            }
           } finally {
             this.wake(receipt.sessionId);
           }
@@ -206,7 +233,7 @@ export class SessionTurnQueueService {
     if (this.closing || this.closed) return;
     this.adoptOwner(owner);
     void this.track(
-      this.sendInput(owner, null, null, true)
+      this.sendInput(owner, null, null, "coordination")
         .then(() => this.wakeManagedReturns(owner))
         .catch(() => this.wake(owner.sessionId)),
     );
@@ -425,7 +452,7 @@ export class SessionTurnQueueService {
     id: string,
     expectedTurnId: string,
   ): Promise<SessionTurnQueueReceipt> {
-    return this.sendInput(owner, id, expectedTurnId, false);
+    return this.sendInput(owner, id, expectedTurnId, "manual");
   }
 
   /** GUI 編集や Steer と競合させず、自分の実行中 Turn へ一件だけ回収する。 */
@@ -478,19 +505,19 @@ export class SessionTurnQueueService {
     owner: SessionTurnQueueOwner,
     receiptId: string | null,
     requestedTurnId: string | null,
-    coordination: boolean,
+    delivery: QueuedInputDelivery,
   ): Promise<SessionTurnQueueReceipt> {
     this.requireAccepting();
-    if (receiptId && !requestedTurnId?.trim())
+    if (receiptId && delivery !== "command" && !requestedTurnId?.trim())
       return Promise.reject(new Error("The active turn is required."));
     return this.track(
       (async () => {
-        const { receipt, expectedTurnId } = await this.withLock(
+        const { receipt, expectedTurnId, commandSource } = await this.withLock(
           owner.sessionId,
           async () => {
             this.requireAccepting();
             if (
-              coordination &&
+              delivery !== "manual" &&
               (this.blocked.has(owner.sessionId) ||
                 this.edits.has(owner.sessionId))
             )
@@ -499,14 +526,14 @@ export class SessionTurnQueueService {
             if (!this.deps.sendInput)
               throw new Error("Queued Session input is unavailable.");
             const active = await this.deps.store.listActive(owner);
-            const expectedTurnId = receiptId
+            let expectedTurnId = receiptId
               ? requestedTurnId
               : active.some(
                     (entry) => entry.state === "starting" && entry.inputTurnId,
                   )
                 ? null
                 : await this.deps.managedReturns?.inputTurn(owner);
-            if (!expectedTurnId)
+            if (!expectedTurnId && delivery !== "command")
               throw new Error("The active turn is unavailable.");
             const candidate = receiptId
               ? active.find((entry) => entry.id === receiptId)
@@ -519,13 +546,36 @@ export class SessionTurnQueueService {
               Boolean(
                 candidate.captured.coordination ||
                 isManagedSubagentDelivery(candidate.captured.origin),
-              ) !== coordination
+              ) !==
+              (delivery === "coordination")
             )
               throw new Error(
                 isManagedSubagentDelivery(candidate.captured.origin)
                   ? "Managed Subagent input requires automatic delivery."
                   : "Coordination input requires automatic related-Turn delivery.",
               );
+            let commandSource: SessionCommandSource | undefined;
+            if (delivery === "command") {
+              const origin = (candidate.accepted ?? candidate.captured).origin;
+              const source =
+                origin?.kind === "command" ? origin.command?.source : null;
+              if (
+                !source ||
+                source.target.sessionId !== owner.sessionId ||
+                source.target.incarnationId !== owner.incarnationId ||
+                active.some(
+                  (entry) => entry.state === "starting" && entry.inputTurnId,
+                )
+              )
+                throw new Error("The command source Turn is unavailable.");
+              commandSource = source;
+              expectedTurnId =
+                (await this.deps.getCommandInputTurnId?.(candidate, source)) ??
+                null;
+              this.requireAccepting();
+            }
+            if (!expectedTurnId)
+              throw new Error("The active turn is unavailable.");
             let claimed: SessionTurnQueueReceipt;
             try {
               claimed = await this.deps.store.claimForInput(
@@ -533,6 +583,9 @@ export class SessionTurnQueueService {
                 candidate.id,
                 expectedTurnId,
                 this.deps.getUnreleasedSourceTurnIds?.(),
+                commandSource
+                  ? { kind: "command", turnId: commandSource.turnId }
+                  : undefined,
               );
             } catch (error) {
               try {
@@ -580,12 +633,12 @@ export class SessionTurnQueueService {
             this.adoptOwner(owner);
             this.lastClaim.set(owner.sessionId, claimed);
             this.notify(claimed);
-            return { receipt: claimed, expectedTurnId };
+            return { receipt: claimed, expectedTurnId, commandSource };
           },
         );
         const id = receipt.id;
         try {
-          await this.deps.sendInput!(receipt, expectedTurnId);
+          await this.deps.sendInput!(receipt, expectedTurnId, commandSource);
           const canonical = await this.deps.store.getReceipt(
             owner,
             receipt.requestId,

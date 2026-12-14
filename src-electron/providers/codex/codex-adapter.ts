@@ -65,6 +65,7 @@ import {
   isCanceledProviderMessage,
 } from "../provider-prompt.js";
 import {
+  ProviderSteerNotSentError,
   ProviderTurnError,
   resolveRunWorkspacePath,
   type GetProviderQuotaTelemetryInput,
@@ -706,7 +707,9 @@ export class CodexAdapter implements ProviderTurnAdapter {
   }): Promise<{ turnId: string }> {
     const active = this.activeTurns.get(input.sessionId);
     if (!active?.inputAvailable || active.turnId !== input.expectedTurnId)
-      throw new Error("Codex turn is no longer accepting input");
+      throw new ProviderSteerNotSentError(
+        "Codex turn is no longer accepting input",
+      );
     const attachmentText = input.attachments
       .filter((attachment) => attachment.kind !== "image")
       .map((attachment) => attachment.absolutePath)
