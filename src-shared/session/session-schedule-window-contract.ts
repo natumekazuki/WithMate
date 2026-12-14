@@ -42,7 +42,7 @@ export const sessionScheduleWindowCommandSchema = z.discriminatedUnion(
     }),
   ],
 );
-/** Home の実行一覧では、絞り込んでも全体の待機順を保つ。 */
+/** 待機順位は絞り込みやページ分割の前に、同じ実行元の待機分だけで数える。 */
 export type SessionCommandWindowPage = {
   items: { result: SessionCommandResult; waitingPosition: number | null }[];
   nextOffset: number | null;
