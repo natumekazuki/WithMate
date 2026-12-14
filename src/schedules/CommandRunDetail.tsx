@@ -95,14 +95,26 @@ export function useCommandRunDetailView({
   fallbackFocusRef: RefObject<HTMLButtonElement | null>;
   onBusyChange?: (busy: boolean) => void;
 }): CommandRunDetailView | null {
-  const [item, setItem] = useState<SessionCommandWindowItem | null>(() =>
+  const target = request?.target ?? null;
+  const executionId = request?.executionId ?? null;
+  const targetKey = target ? sessionTargetKey(target) : "";
+  const requestKey = request ? `${targetKey}:${request.executionId}` : "";
+
+  const [itemState, setItemState] = useState<{
+    key: string;
+    value: SessionCommandWindowItem;
+  } | null>(() =>
     request?.initialResult
       ? {
-          result: request.initialResult,
-          waitingPosition: request.initialWaitingPosition ?? null,
+          key: requestKey,
+          value: {
+            result: request.initialResult,
+            waitingPosition: request.initialWaitingPosition ?? null,
+          },
         }
       : null,
   );
+  const item = itemState?.key === requestKey ? itemState.value : null;
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [reloadTick, setReloadTick] = useState(0);
@@ -118,18 +130,15 @@ export function useCommandRunDetailView({
     useState<SessionScheduleTargetDisplay | null>(null);
 
   const generationRef = useRef(0);
+  const actionGenerationRef = useRef(0);
   const copyInFlightRef = useRef(false);
   const copyTimerRef = useRef<number | null>(null);
   const actionTriggerRef = useRef<HTMLButtonElement | null>(null);
   const wasInteractingRef = useRef(false);
+  const prevRequestKeyRef = useRef(requestKey);
   const prevStateRef = useRef<SessionCommandResult["state"] | null>(null);
   const prevHadLoadErrorRef = useRef(false);
   const prevStaleTargetRef = useRef(false);
-
-  const target = request?.target ?? null;
-  const executionId = request?.executionId ?? null;
-  const targetKey = target ? sessionTargetKey(target) : "";
-  const requestKey = request ? `${targetKey}:${request.executionId}` : "";
 
   const knownDisplay = target ? targetDisplayMap.get(targetKey) : undefined;
   const knownOption = target
@@ -152,19 +161,25 @@ export function useCommandRunDetailView({
     isStaleTarget && currentResult && !canStopOrCancelCommandRun(currentResult),
   );
 
-  // 表示対象の実行が切り替わったら、既知スナップショットから状態を初期化する。
+  // 表示対象の実行が切り替わったら、既知スナップショットから状態を初期化し旧操作の世代を無効化する。
   useEffect(() => {
-    setItem(
+    actionGenerationRef.current += 1;
+    copyInFlightRef.current = false;
+    setItemState(
       request?.initialResult
         ? {
-            result: request.initialResult,
-            waitingPosition: request.initialWaitingPosition ?? null,
+            key: requestKey,
+            value: {
+              result: request.initialResult,
+              waitingPosition: request.initialWaitingPosition ?? null,
+            },
           }
         : null,
     );
     setLoadError("");
     setActionError(null);
     setBusy(null);
+    setCopying(false);
     setCopyError("");
     setCopied(false);
     setCopyAnnouncement("");
@@ -182,6 +197,7 @@ export function useCommandRunDetailView({
 
   useEffect(
     () => () => {
+      actionGenerationRef.current += 1;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
@@ -254,7 +270,7 @@ export function useCommandRunDetailView({
           throw new Error("Could not load command run details.");
         }
         const loaded = response.data;
-        setItem(loaded);
+        setItemState({ key: requestKey, value: loaded });
         setActionError((current) =>
           current && isUnconfirmedCommandActionResolved(current, loaded.result)
             ? null
@@ -293,6 +309,9 @@ export function useCommandRunDetailView({
     const wasInteracting = wasInteractingRef.current;
     wasInteractingRef.current = interacting;
 
+    const requestChanged = prevRequestKeyRef.current !== requestKey;
+    prevRequestKeyRef.current = requestKey;
+
     const currentState = currentResult?.state ?? null;
     const stateChanged =
       prevStateRef.current !== null && prevStateRef.current !== currentState;
@@ -309,6 +328,13 @@ export function useCommandRunDetailView({
     if (!dialog) return;
 
     const active = document.activeElement;
+
+    if (requestChanged) {
+      if (!isUsableDialogFocus(dialog, active)) {
+        (fallbackFocusRef.current ?? dialog).focus();
+      }
+      return;
+    }
 
     if (interacting) {
       if (!isUsableDialogFocus(dialog, active)) {
@@ -350,6 +376,7 @@ export function useCommandRunDetailView({
     }
   }, [
     Boolean(request),
+    requestKey,
     busy,
     copying,
     loadError,
@@ -397,6 +424,7 @@ export function useCommandRunDetailView({
   /** コマンド本文の全文をクリップボードへコピーする。 */
   const handleCopyCommand = async (command: string) => {
     if (copyInFlightRef.current) return;
+    const ownAction = actionGenerationRef.current;
     captureActionTrigger();
     copyInFlightRef.current = true;
     setCopying(true);
@@ -410,34 +438,41 @@ export function useCommandRunDetailView({
         throw new Error("Clipboard API is unavailable.");
       }
       await writeText(command);
+      if (actionGenerationRef.current !== ownAction) return;
       setCopied(true);
       setCopyAnnouncement("Command copied.");
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
       copyTimerRef.current = window.setTimeout(() => {
+        if (actionGenerationRef.current !== ownAction) return;
         setCopied(false);
         copyTimerRef.current = null;
       }, 1800);
     } catch (error) {
+      if (actionGenerationRef.current !== ownAction) return;
       setCopied(false);
       setCopyError(
         error instanceof Error ? error.message : "Could not copy command.",
       );
     } finally {
-      copyInFlightRef.current = false;
-      setCopying(false);
+      if (actionGenerationRef.current === ownAction) {
+        copyInFlightRef.current = false;
+        setCopying(false);
+      }
     }
   };
 
   /** 選択中の 1 実行に対して結果フォルダ表示・取消・停止を実行する。 */
   const handleAction = async (operation: CommandRunActionOperation) => {
     if (!result || busy !== null) return;
+    const ownAction = actionGenerationRef.current;
     captureActionTrigger();
     setBusy(operation);
     setActionError(null);
     try {
       const outcome = await executeCommandRunAction(api, result, operation);
+      if (actionGenerationRef.current !== ownAction) return;
       if (!outcome.ok) {
         setActionError({
           id: result.executionId,
@@ -447,10 +482,12 @@ export function useCommandRunDetailView({
         });
       }
     } finally {
-      if (operation !== "reveal") {
-        setReloadTick((tick) => tick + 1);
+      if (actionGenerationRef.current === ownAction) {
+        if (operation !== "reveal") {
+          setReloadTick((tick) => tick + 1);
+        }
+        setBusy(null);
       }
-      setBusy(null);
     }
   };
 

@@ -123,12 +123,17 @@ export function HomeSchedulesPanel({
         }
       : null,
   );
+  const [dialogSessionKey, setDialogSessionKey] = useState(0);
   const [openTargetError, setOpenTargetError] = useState("");
   const [backgroundFailure, setBackgroundFailure] =
     useState<ScheduleBackgroundFailure | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const localTimeZoneName = useMemo(() => getLocalTimeZoneName(), []);
   const dialogDirtyRef = useRef(false);
+  const dialogKindRef = useRef<ScheduleDialogMode["kind"] | null>(
+    dialogMode?.kind ?? null,
+  );
+  dialogKindRef.current = dialogMode?.kind ?? null;
   const lastNavigationTokenRef = useRef(navigationToken);
 
   // 外部 Session からの遷移時は詳細・取消・未編集フォームを閉じて指定先へ揃え、
@@ -138,40 +143,30 @@ export function HomeSchedulesPanel({
     if (navigationToken === lastNavigationTokenRef.current) return;
     lastNavigationTokenRef.current = navigationToken;
     setOpenTargetError("");
+    const keepDirtyDraft =
+      (dialogKindRef.current === "new" || dialogKindRef.current === "edit") &&
+      dialogDirtyRef.current;
     if (executionId && selectedTarget) {
-      if (!dialogDirtyRef.current) {
+      if (!keepDirtyDraft) {
         setShowCommands(true);
-      }
-      setDialogMode((current) => {
-        if (
-          current &&
-          (current.kind === "new" || current.kind === "edit") &&
-          dialogDirtyRef.current
-        ) {
-          return current;
-        }
-        return {
+        // 外部の完了通知から別詳細へ切り替える際はダイアログを別インスタンスにし、
+        // 旧実行の表示・フォーカス・進行中操作（Pause/Resume や Copy 等）の漏れ込みを防ぐ。
+        setDialogSessionKey((key) => key + 1);
+        setDialogMode({
           kind: "command",
           target: selectedTarget,
           executionId,
           initialResult: null,
           initialWaitingPosition: null,
           returnToSchedule: null,
-        };
-      });
+        });
+      }
       return;
     }
     setShowCommands(false);
-    setDialogMode((current) => {
-      if (!current) return null;
-      if (
-        (current.kind === "new" || current.kind === "edit") &&
-        dialogDirtyRef.current
-      ) {
-        return current;
-      }
-      return null;
-    });
+    if (!keepDirtyDraft) {
+      setDialogMode(null);
+    }
   }, [navigationToken, executionId, selectedTarget]);
 
   const {
@@ -662,6 +657,7 @@ export function HomeSchedulesPanel({
 
       {api && dialogMode ? (
         <ScheduleDetailDialog
+          key={dialogSessionKey}
           api={api}
           mode={dialogMode}
           targetOptions={targetOptions}
