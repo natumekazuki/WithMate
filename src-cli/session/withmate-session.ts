@@ -44,8 +44,9 @@ export const SESSION_CLI_HELP = `Usage: withmate-session <command> [--json <json
 Commands: ${operations.map((operation) => operation.replaceAll("_", "-")).join(", ")}, schema, help
 Connection: --api-url <loopback-url> --instance <id> --generation <id>
 The active binding and provider Turn come from the environment; there is no actor override or unbound administrator mode.
-Crew reads default to this Crew; list supports explicit rootSessionId/allCrews. Targets always require saved sessionId and incarnationId.
+Crew reads default to this Crew; list supports explicit rootSessionId/allCrews. Exact targets require saved sessionId and incarnationId.
 list-messages optionally takes thread with a Main history target: null for its initial frame or the exact peer Main SessionTarget. Omit thread for the entire target history. Filtering preserves the owner's message seqs.
+list-logs: ${SESSION_OPERATION_DESCRIPTIONS.list_logs}
 Session self/list/get/create-child return saved public Character id/name/description, not persona definitions. Session description is the task; character.description is the public introduction. Listing grants no additional authority.
 Directory operations target your own Session or its direct child. Main and Auxiliary share their list; changes affect subsequent Turns, not the running Turn. Removal unregisters a path and never deletes files.
 get-instructions: ${SESSION_OPERATION_DESCRIPTIONS.get_instructions}

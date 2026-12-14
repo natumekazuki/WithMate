@@ -191,6 +191,7 @@ export class SessionManagementRuntimeService {
       operation === "set_instructions" ||
       operation === "get_turn_context" ||
       isUserMention ||
+      operation === "list_logs" ||
       operation === "list_live_requests" ||
       operation === "answer_live_request" ||
       operation === "start_subagent" ||

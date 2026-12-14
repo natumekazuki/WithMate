@@ -129,6 +129,7 @@ const STORE_METHODS = {
   command: [
     "accept",
     "get",
+    "readAcceptanceAnchors",
     "list",
     "stopRequested",
     "control",
@@ -143,7 +144,7 @@ const STORE_METHODS = {
     "acknowledgeNotification",
     "hasActive",
   ],
-  execution: ["execute"],
+  execution: ["execute", "listLogs"],
   instructions: ["get", "set"],
   session: [
     "getSessionView",
@@ -789,6 +790,7 @@ export function createV6StorageWorkerBundle(options: {
                         ? !SCHEDULE_READS.has(property)
                         : store === "command"
                           ? property !== "get" &&
+                            property !== "readAcceptanceAnchors" &&
                             property !== "list" &&
                             property !== "pendingNotifications" &&
                             property !== "hasActive" &&

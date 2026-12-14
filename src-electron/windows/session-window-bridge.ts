@@ -684,10 +684,10 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     }
   }
 
-  /** 終了直前の復元候補の保存を開始し、終了でウィンドウが閉じても候補を書き換えない。 */
-  async prepareSnapshotForQuit(): Promise<void> {
+  /** 終了による閉窓で復元候補を消さず、最終保存の結果を終了処理に返す。 */
+  prepareSnapshotForQuit(): Promise<void> {
     this.snapshotUpdatesSuspended = true;
-    void this.persistSnapshotBestEffort(true);
+    return this.persistSnapshotBestEffort(true);
   }
 
   /** 指定の会話を読み込む。失敗時は登録を解放してウィンドウを破棄し、読み込み失敗を呼び出し元へ返す。 */

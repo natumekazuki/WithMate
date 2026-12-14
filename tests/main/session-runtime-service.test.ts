@@ -32,6 +32,7 @@ import {
   RequestError,
 } from "@agentclientprotocol/sdk/unstable";
 import { AntigravityAdapter } from "../../src-electron/providers/antigravity/antigravity-adapter.js";
+import { CodexAdapter } from "../../src-electron/providers/codex/codex-adapter.js";
 
 import {
   buildNewSession,
@@ -60,6 +61,7 @@ import { normalizeAppSettings } from "../../src-shared/settings/provider-setting
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
 import { type ModelCatalogProvider } from "../../src-shared/settings/model-catalog.js";
 import {
+  ProviderSteerNotSentError,
   ProviderTurnError,
   type ProviderCodingAdapter,
   type ProviderTurnAdapter,
@@ -232,8 +234,8 @@ function createTestRuntime(
   return new SessionRuntimeService(deps);
 }
 
-/** 終端後に取得済みの自動 Coordination だけを、同じ受領へ戻せる未送出として分類する。 */
-it("Antigravity distinguishes automatic Coordination from explicit Steer after the target Turn ends", async () => {
+/** 終端後の自動配送だけを、同じ受領へ戻せる未送出として分類する。 */
+it("Antigravity distinguishes automatic delivery from explicit Steer after the target Turn ends", async () => {
   const session = createSession({ provider: "antigravity" });
   const run = mock.fn(async () => createPartialResult());
   const runtime = createProgressRuntime(session, run, {});
@@ -247,10 +249,10 @@ it("Antigravity distinguishes automatic Coordination from explicit Steer after t
     },
     attachments: [],
   };
-  for (const automatic of [false, true]) {
+  for (const delivery of ["manual", "coordination", "command"] as const) {
     const captured = {
       ...input,
-      ...(automatic
+      ...(delivery === "coordination"
         ? {
             coordination: {
               id: "consultation",
@@ -287,14 +289,121 @@ it("Antigravity distinguishes automatic Coordination from explicit Steer after t
           dispatched: captured,
         },
         "ended",
+        undefined,
+        delivery === "command" ? "1" : undefined,
       ),
       (error: Error) => {
         assert.match(error.message, /no longer accepts input/);
-        return error instanceof QueuedInputPreDispatchError === automatic;
+        return (
+          error instanceof QueuedInputPreDispatchError ===
+          (delivery !== "manual")
+        );
       },
     );
   }
   assert.equal(run.mock.callCount(), 0);
+});
+
+/** Codex のローカル拒否でキューに戻せるのは、元 Turn へ自動配送した結果だけ。 */
+it("does not defer a manual Codex steer when the adapter has closed the turn", async () => {
+  const session = createSession({ provider: "codex" });
+  const adapter = new CodexAdapter();
+  const end = Promise.withResolvers<void>();
+  const runtime = createProgressRuntime(
+    session,
+    async (_input, progress) => {
+      await emitTestProgress(progress, {
+        ...createLiveRunState(),
+        sessionId: session.id,
+        turnId: "native",
+        inputAvailable: true,
+      });
+      await end.promise;
+      return createPartialResult({ assistantText: "done" });
+    },
+    {
+      /** 添付のない確保済み入力を Provider 呼び出しまで進ませる。 */
+      assertCapturedComposerAttachmentsAvailable: async () => {},
+    },
+    (deps) => {
+      const fixture = deps.getProviderCodingAdapter("codex");
+      return createTestRuntime({
+        ...deps,
+        /** 投影だけが入力可能な間に、既に native Turn を持たない本物のアダプターへ渡す。 */
+        getProviderCodingAdapter: () => ({
+          ...fixture,
+          steerSessionTurn: adapter.steerSessionTurn.bind(adapter),
+        }),
+      });
+    },
+  );
+  const owner = {
+    kind: "main" as const,
+    sessionId: session.id,
+    incarnationId: getSessionIncarnationId(session),
+  };
+  const captured: SessionTurnQueueReceipt["captured"] = {
+    provider: session.provider,
+    workspacePath: session.workspacePath,
+    request: {
+      userMessage: "result ready",
+      clientRequestId: "request",
+      executionOptions: captureSessionExecutionOptions(session),
+    },
+    attachments: [],
+    origin: {
+      kind: "command",
+      operation: "send",
+      targetSessionId: owner.sessionId,
+      targetIncarnationId: owner.incarnationId,
+      command: {
+        executionId: "63800000-0000-4000-8000-000000000002",
+        exitCode: 0,
+        resultPath: "result.json",
+        source: { target: owner, turnId: "1" },
+      },
+    },
+  };
+  const receipt: SessionTurnQueueReceipt = {
+    ...owner,
+    id: "input",
+    requestId: "request",
+    state: "starting",
+    sequence: 1,
+    queuePosition: 1,
+    turnId: "1",
+    inputTurnId: "native",
+    userMessageSeq: null,
+    reason: null,
+    releasedAt: null,
+    createdAt: "now",
+    updatedAt: "now",
+    captured,
+    dispatched: captured,
+  };
+  const run = runtime.runSessionTurn(session.id, {
+    executionOptions: captureSessionExecutionOptions(session),
+    userMessage: "start",
+  });
+  try {
+    await waitForCondition(
+      () => runtime.canAcceptSessionInput(session.id, "native"),
+      "stale Codex input projection",
+    );
+    await assert.rejects(
+      runtime.steerQueuedSessionTurn(receipt, "native"),
+      ProviderSteerNotSentError,
+    );
+    await assert.rejects(
+      runtime.steerQueuedSessionTurn(receipt, "native", undefined, "1"),
+      (error: Error) =>
+        error instanceof QueuedInputPreDispatchError &&
+        error.message === "Codex turn is no longer accepting input",
+    );
+  } finally {
+    end.resolve();
+    await run;
+  }
 });
 
 /** 保存スタブ用の ID を補い、要求されたフィールドは変更しない。 */
@@ -5321,6 +5430,36 @@ describe("SessionRuntimeService", () => {
       () => live?.inputAvailable === true,
       "active queued input turn",
     );
+    const mismatchedCommand = structuredClone(receipt);
+    mismatchedCommand.captured.origin = mismatchedCommand.dispatched!.origin = {
+      kind: "command",
+      operation: "send",
+      targetSessionId: stored.id,
+      targetIncarnationId: getSessionIncarnationId(stored),
+      command: {
+        executionId: "63800000-0000-4000-8000-000000000001",
+        exitCode: 0,
+        resultPath: "result.json",
+        source: {
+          target: {
+            kind: "main",
+            sessionId: stored.id,
+            incarnationId: getSessionIncarnationId(stored),
+          },
+          turnId: "2",
+        },
+      },
+    };
+    await assert.rejects(
+      service.steerQueuedSessionTurn(
+        mismatchedCommand,
+        "provider-turn",
+        undefined,
+        "2",
+      ),
+      QueuedInputPreDispatchError,
+    );
+    assert.equal(sent.length, 0);
     receipt.captured.request.replyTo = { ...replyTo, seq: 98 };
     const steer = service.steerQueuedSessionTurn(receipt, "provider-turn");
     await waitForCondition(() => verifying, "captured verification held");

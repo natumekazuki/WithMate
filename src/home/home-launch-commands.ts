@@ -26,6 +26,11 @@ export async function openSettingsWindow() {
   await withWithMateApi((api) => api.openSettingsWindow());
 }
 
+/** 対象を指定せず、開いている Pull Requests ウィンドウへ戻るか新規に開く。 */
+export async function openLocalPrWindow() {
+  await withWithMateApi((api) => api.openHomeLocalPr(undefined));
+}
+
 /** 指定 ID の Character 編集を開き、ID を省略した場合は新規作成を開く。 */
 export async function openCharacterEditorWindow(characterId?: string | null) {
   await withWithMateApi((api) =>

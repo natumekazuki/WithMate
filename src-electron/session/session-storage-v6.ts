@@ -304,9 +304,22 @@ type DecodedSessionV6RuntimeState = {
 const AUXILIARY_SESSIONS_TABLE_NAME = "auxiliary_sessions";
 
 /** 作成操作が完了していない Session を通常の取得対象から除外する SQL 条件を組み立てる。 */
-function readySessionClause(idExpression: string): string {
+export function readySessionClause(idExpression: string): string {
   return `NOT EXISTS (SELECT 1 FROM session_lifecycle_operations_v6 operation, json_each(operation.targets_json) target
     WHERE operation.kind = 'create' AND operation.phase <> 'complete' AND json_extract(target.value, '$.id') = ${idExpression})`;
+}
+
+/** 保存時のローカル分精度と ISO 日時を、端末時刻と明示オフセットの意味を保って比較する。 */
+export function registerSessionActivityTime(db: DatabaseSync): void {
+  db.function("session_activity_ms", { deterministic: true }, (value) => {
+    const timestamp = Date.parse(
+      textValue(value).replace(
+        /^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}:\d{2})$/,
+        "$1-$2-$3T$4",
+      ),
+    );
+    return Number.isFinite(timestamp) ? timestamp : null;
+  });
 }
 
 const SESSION_RUN_STUCK_INVESTIGATION_LOG = "[investigate:session-run-stuck]";
@@ -664,20 +677,7 @@ export class SessionStorageV6 {
     this.db = openAppDatabase(dbPath);
     registerSessionProviderIdNormalizer(this.db);
     registerRelatedSessionSearch(this.db);
-    this.db.function(
-      "session_activity_ms",
-      { deterministic: true },
-      (value) => {
-        // 保存時のローカル時刻はオフセットを付けず、ISO のオフセットはそのまま解釈する。
-        const timestamp = Date.parse(
-          textValue(value).replace(
-            /^(\d{4})\/(\d{2})\/(\d{2}) (\d{2}:\d{2})$/,
-            "$1-$2-$3T$4",
-          ),
-        );
-        return Number.isFinite(timestamp) ? timestamp : null;
-      },
-    );
+    registerSessionActivityTime(this.db);
     ensureV6Schema(this.db);
     this.ensureSchema();
   }

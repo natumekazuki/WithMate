@@ -9,7 +9,9 @@ import React, { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { SessionTurnQueueRow } from "../../src/chat/conversation/session-turn-queue-row.js";
+import { projectSessionTurnQueue } from "../../src/chat/conversation/session-turn-queue-projection.js";
 import { SessionMessageColumn } from "../../src/chat/conversation/session-message-column.js";
+import { formatLocalPrReviewNotice } from "../../src-shared/local-pr/local-pr-review-notice.js";
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
 import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
@@ -769,5 +771,645 @@ test("Retry cards preserve the original sender route and theme only for an exact
     queue.close();
     sessions.close();
     await rm(directory, { recursive: true, force: true });
+  }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "Main と Auxiliary の両会話で、PR・CI・Schedule・Command の各システム通知および未編集再送が、待機・実行中・保存後の全状態で統一された送信元名を表示し、GUI・編集済み再送の誤表示や Session 送信元の二重表示を起こさない"
+// oracle = { type = "contract", ref = "src-shared/session/conversation-page.ts: conversationInputSpeaker; src/chat/conversation/turn-input-details.tsx: TurnInputOriginAvatar" }
+// fault = "command 以外のシステム通知が送信元欄を出さない、待機中と保存後で分岐が食い違う、Auxiliary や未編集再送でシステム送信元が落ちる、Session 送信元に二重名が出る"
+// observable = "SessionMessageColumn（Main / Auxiliary）の待機行・実行中行・保存後行における .message-character-name と .message-avatar の出力配列"
+// observation_boundary = "component-behavior"
+// scope = "Main/Aux それぞれの SessionMessageColumn に待機 receipt、実行中 receipt、保存後 read_turn_input_display 応答を渡した描画検証"
+// lifecycle = "permanent"
+// impact = "Local PR 更新や CI・予約通知の発信元が会話上で空欄になり、コマンド結果とちぐはぐな表示に戻る"
+// distinction = "単体カード test は Main/Aux の会話列統合（turnQueueReceipts と turnQueueMetadata と保存後 read の組合せ）を通らない"
+// @end-test-value
+/** Main と Auxiliary の会話列で、待機・実行中・保存後・再送の全状態にわたってシステム通知の送信元名が揃うことを検証する。 */
+test("Main and Auxiliary message columns unify system sender names across queued, running, and saved states", async () => {
+  const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
+  const globals = {
+    window: dom.window,
+    document: dom.window.document,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const prior = Object.keys(globals).map(
+    (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+  );
+  for (const [key, value] of Object.entries(globals))
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  Object.defineProperties(dom.window.HTMLElement.prototype, {
+    offsetHeight: {
+      configurable: true,
+      /** JSDOMで仮想化リストの高さを計算できるよう固定値を返す。 */
+      get: () => 720,
+    },
+    offsetWidth: {
+      configurable: true,
+      /** JSDOMで要素の実幅を代用する固定値を返す。 */
+      get: () => 800,
+    },
+    clientHeight: {
+      configurable: true,
+      /** JSDOMで表示領域の高さを代用する固定値を返す。 */
+      get: () => 720,
+    },
+  });
+  const previousScrollIntoView =
+    dom.window.HTMLElement.prototype.scrollIntoView;
+  dom.window.HTMLElement.prototype.scrollIntoView = () => {};
+
+  const executionOptions = captureSessionExecutionOptions({
+    model: "gpt-5.4",
+    reasoningEffort: "medium",
+    approvalMode: "never",
+    codexSandboxMode: "workspace-write",
+    codexSpeed: "standard",
+    codexReviewer: "user",
+    customAgentName: "",
+  });
+  const mainChar = {
+    id: "char-main",
+    name: "Owner",
+    iconPath: "",
+    description: "",
+    roleMarkdown: "",
+    notesMarkdown: "",
+    themeColors: { main: "#123456", sub: "#654321" },
+    updatedAt: "now",
+  };
+  /** ターゲット単位の起点データを組み立てる。 */
+  const baseOrigin = (
+    kind: SessionTurnQueueOrigin["kind"],
+    sessionTarget: { sessionId: string; incarnationId: string },
+    extra: Partial<SessionTurnQueueOrigin> = {},
+  ): SessionTurnQueueOrigin => ({
+    kind,
+    operation: "send",
+    targetSessionId: sessionTarget.sessionId,
+    targetIncarnationId: sessionTarget.incarnationId,
+    ...extra,
+  });
+
+  /** 待機または実行中の試験用受付データを生成する。 */
+  const makeOriginReceipt = (
+    id: string,
+    sessionTarget:
+      | { kind: "main"; sessionId: string; incarnationId: string }
+      | {
+          kind: "auxiliary";
+          sessionId: string;
+          incarnationId: string;
+          mainSessionId: string;
+          mainIncarnationId: string;
+        },
+    state: "queued" | "running",
+    inputOrigin: SessionTurnQueueOrigin,
+    bodyText: string,
+    retryOrigin?: SessionTurnQueueOrigin,
+    userEdited = false,
+  ): SessionTurnQueueReceipt => {
+    const captured: SessionTurnQueueCapturedInput = {
+      origin: inputOrigin,
+      provider: "codex",
+      workspacePath: "C:/fixture",
+      attachments: [],
+      ...(retryOrigin
+        ? {
+            retrySource: {
+              receiptId: `${id}-orig`,
+              turnId: "1",
+              origin: retryOrigin,
+              changedSinceAcceptance: false,
+              ...(userEdited ? { userEdited: true as const } : {}),
+            },
+          }
+        : {}),
+      request: {
+        userMessage: bodyText,
+        clientRequestId: `req-${id}`,
+        submitSource: retryOrigin ? "retry" : "composer",
+        executionOptions,
+      },
+    };
+    return {
+      id,
+      requestId: `req-${id}`,
+      sessionId: sessionTarget.sessionId,
+      incarnationId: sessionTarget.incarnationId,
+      state,
+      captured,
+      accepted: captured,
+      dispatched: null,
+      turnId: state === "running" ? "2" : null,
+      userMessageSeq: null,
+      inputTurnId: state === "running" ? "2" : null,
+      reason: null,
+      releasedAt: null,
+      queuePosition: state === "queued" ? 1 : 0,
+      sequence: 1,
+      createdAt: "now",
+      updatedAt: "now",
+    };
+  };
+
+  const samplePrId = "00000000-0000-4000-8000-000000000638";
+  const sampleRunId = "00000000-0000-4000-8000-000000000639";
+  const samplePrExtra = {
+    localPrReview: {
+      id: "00000000-0000-4000-8000-000000000640",
+      prId: samplePrId,
+      title: "PR #638 Sender Unification",
+      version: 2,
+      targetBranch: "refs/heads/feat/v10.0.0",
+      targetCommit: null,
+      changes: ["approved" as const],
+    },
+  };
+  const prNoticeBody = formatLocalPrReviewNotice(samplePrExtra.localPrReview);
+  const ciNoticeBody = `WithMate CI: ${JSON.stringify({
+    prId: samplePrId,
+    version: 2,
+    runId: sampleRunId,
+    state: "succeeded",
+  })}`;
+
+  /** 検証対象の送信元ケース定義。 */
+  type OriginCase = {
+    key: string;
+    kind: SessionTurnQueueOrigin["kind"];
+    retryKind?: SessionTurnQueueOrigin["kind"];
+    extra?: Partial<SessionTurnQueueOrigin>;
+    retryExtra?: Partial<SessionTurnQueueOrigin>;
+    body: (phase: string) => string;
+    expectedSender: string | null;
+    expectNoPrefixInBody?: string;
+    expectPullRequestLink?: boolean;
+    userEdited?: boolean;
+  };
+  const cases: OriginCase[] = [
+    {
+      key: "pr",
+      kind: "local-pr-review",
+      extra: samplePrExtra,
+      /** 実形式の PR 通知本文を返す。 */
+      body: () => prNoticeBody,
+      expectedSender: "WithMate Local PR",
+      expectNoPrefixInBody: "WithMate Local PR",
+      expectPullRequestLink: true,
+    },
+    {
+      key: "ci",
+      kind: "local-pr-ci",
+      /** 実形式の CI 完了通知本文を返す。 */
+      body: () => ciNoticeBody,
+      expectedSender: "WithMate CI",
+      expectNoPrefixInBody: "WithMate CI",
+      expectPullRequestLink: true,
+    },
+    {
+      key: "sched",
+      kind: "schedule",
+      /** 予約実行本文を返す。 */
+      body: (phase) => `${phase}-sched`,
+      expectedSender: "WithMate Schedule",
+    },
+    {
+      key: "cmd",
+      kind: "command",
+      /** コマンド結果本文を返す。 */
+      body: (phase) => `### Command Result\n${phase}-cmd`,
+      expectedSender: "WithMate Command",
+    },
+    {
+      key: "replay-pr",
+      kind: "gui",
+      retryKind: "local-pr-review",
+      retryExtra: samplePrExtra,
+      /** 未編集再送の PR 本文を返す。 */
+      body: () => prNoticeBody,
+      expectedSender: "WithMate Local PR",
+      expectNoPrefixInBody: "WithMate Local PR",
+    },
+    {
+      key: "edited-pr",
+      kind: "gui",
+      retryKind: "local-pr-review",
+      retryExtra: samplePrExtra,
+      userEdited: true,
+      /** 実形式 (changedSinceAcceptance: false, userEdited: true) の編集済み再送本文を返す。 */
+      body: () => prNoticeBody,
+      expectedSender: null,
+    },
+    {
+      key: "gui",
+      kind: "gui",
+      /** GUI 入力本文を返す。 */
+      body: (phase) => `${phase}-gui`,
+      expectedSender: null,
+    },
+    {
+      key: "session",
+      kind: "session",
+      extra: {
+        actorSessionId: "peer-1",
+        actorIncarnationId: "peer-inc-1",
+        actorSnapshot: {
+          sessionTitle: "Peer Session",
+          character: { id: "char-peer", name: "Sender Mate", iconPath: "" },
+        },
+      },
+      /** 他 Session からの指示本文を返す。 */
+      body: (phase) => `${phase}-session`,
+      expectedSender: "Sender Mate",
+    },
+  ];
+  /** ケース定義から対象会話向けの送信元と再送元を作成する。 */
+  const buildCaseOrigin = (
+    c: OriginCase,
+    sessionTarget: { sessionId: string; incarnationId: string },
+  ) => ({
+    origin: baseOrigin(c.kind, sessionTarget, c.extra),
+    retryOrigin: c.retryKind
+      ? baseOrigin(c.retryKind, sessionTarget, c.retryExtra)
+      : undefined,
+  });
+
+  const mainTarget = {
+    kind: "main" as const,
+    sessionId: "owner-main",
+    incarnationId: "owner-inc",
+  };
+  const auxTarget = {
+    kind: "auxiliary" as const,
+    sessionId: "aux-1",
+    incarnationId: "aux-inc-1",
+    mainSessionId: "owner-main",
+    mainIncarnationId: "owner-inc",
+  };
+  const targets = [
+    {
+      name: "main",
+      target: mainTarget,
+      thread: undefined,
+    },
+    {
+      name: "aux",
+      target: auxTarget,
+      thread: {
+        target: auxTarget,
+        title: "Aux Thread",
+        messageIndexes: [0, 2, 4, 6, 8, 10, 12, 14, 100],
+        inboundTurnIds: [],
+        sentMessageIndexes: [],
+      },
+    },
+  ];
+
+  try {
+    /** 対象カードで送信者名の一致・本文重複なし・リンク保持を検証する。 */
+    const assertRow = (
+      row: Element,
+      c: OriginCase,
+      options?: { sourceMode?: boolean },
+    ) => {
+      const names = [...row.querySelectorAll(".message-character-name")].map(
+        (el) => el.textContent,
+      );
+      if (c.expectedSender === null) {
+        assert.deepEqual(names, [], `Expected no sender label for ${c.key}`);
+      } else {
+        assert.deepEqual(
+          names,
+          [c.expectedSender],
+          `Expected single sender label ${c.expectedSender} for ${c.key}`,
+        );
+      }
+      if (!options?.sourceMode && c.expectNoPrefixInBody) {
+        const bodyEl =
+          row.querySelector("[data-message-body]") ??
+          row.querySelector(".message-card-content");
+        const bodyText = bodyEl?.textContent ?? "";
+        assert.equal(
+          bodyText.includes(c.expectNoPrefixInBody),
+          false,
+          `Did not expect duplicated prefix ${c.expectNoPrefixInBody} in body: ${bodyText}`,
+        );
+      }
+      if (options?.sourceMode && c.expectNoPrefixInBody) {
+        const bodyText =
+          row.querySelector("[data-message-body]")?.textContent ?? "";
+        assert.ok(
+          bodyText.includes(c.expectNoPrefixInBody),
+          `Expected preserved prefix ${c.expectNoPrefixInBody} in source mode: ${bodyText}`,
+        );
+      }
+      if (c.key === "edited-pr") {
+        const bodyText = row.textContent ?? "";
+        assert.ok(
+          bodyText.includes("WithMate Local PR · "),
+          `Expected unedited user text preserved on edited retry: ${bodyText}`,
+        );
+      }
+      if (c.expectPullRequestLink) {
+        assert.ok(
+          row.textContent?.includes("Open Pull Request"),
+          `Expected Open Pull Request link for ${c.key}: ${row.textContent}`,
+        );
+      }
+    };
+
+    for (const columnCase of targets) {
+      for (const [index, c] of cases.entries()) {
+        const seq = index * 2;
+        const savedBody = c.body(`saved-${columnCase.name}`);
+        const built = buildCaseOrigin(c, columnCase.target);
+        const retrySource = built.retryOrigin
+          ? {
+              receiptId: `saved-orig-${c.key}`,
+              turnId: `${seq}`,
+              origin: built.retryOrigin,
+              changedSinceAcceptance: false,
+              ...(c.userEdited ? { userEdited: true as const } : {}),
+            }
+          : undefined;
+        const savedDisplay =
+          executionWindowResultSchemas.read_turn_input_display.parse({
+            ok: true,
+            origin: built.origin,
+            retryInputUnchanged: built.retryOrigin ? !c.userEdited : null,
+            retrySource: retrySource ?? null,
+            senderTheme: null,
+            receiptId: `saved-receipt-${c.key}`,
+            receiptState: "completed",
+            turnId: `saved-turn-${c.key}`,
+            turnState: "completed",
+            isFixedStart: true,
+          });
+
+        const queuedBody = c.body(`queued-${columnCase.name}`);
+        const queuedReceipt = makeOriginReceipt(
+          `queued-${columnCase.name}-${c.key}-${index}`,
+          columnCase.target,
+          "queued",
+          built.origin,
+          queuedBody,
+          built.retryOrigin,
+          c.userEdited ?? false,
+        );
+        const runningSpacer = makeOriginReceipt(
+          `active-spacer-${columnCase.name}`,
+          columnCase.target,
+          "running",
+          baseOrigin("gui", columnCase.target),
+          "active-turn",
+        );
+        // 本番のキュー投影 (projectSessionTurnQueue) で待機行を構築する
+        const queuedProjection = projectSessionTurnQueue(
+          {
+            messages: [{ role: "user", text: savedBody, historyIndex: seq }],
+            keys: [`saved-${columnCase.name}-${c.key}`],
+            sources: [
+              columnCase.target.kind === "main"
+                ? { kind: "session", messageIndex: seq }
+                : {
+                    kind: "auxiliary",
+                    sessionId: columnCase.target.sessionId,
+                    messageIndex: seq,
+                    artifact: undefined,
+                  },
+            ],
+            groups: [null],
+          },
+          [runningSpacer, queuedReceipt],
+          columnCase.target,
+          { submissions: [], hasActiveRun: true },
+        );
+
+        Object.defineProperty(dom.window, "withmate", {
+          configurable: true,
+          value: {
+            /** 保存済み入力表示のモックを返す。 */
+            readSessionExecution: async (
+              _owner: string,
+              operation: ExecutionReadInput["operation"],
+            ) => {
+              if (operation !== "read_turn_input_display")
+                return { ok: true, items: [], nextCursor: null };
+              return savedDisplay;
+            },
+          },
+        });
+
+        // 保存行・本番待機投影行・tail の SessionTurnQueueRow を同時に検証する
+        const tailQueueReceipt = makeOriginReceipt(
+          `tail-${columnCase.name}-${c.key}-${index}`,
+          columnCase.target,
+          "queued",
+          built.origin,
+          queuedBody,
+          built.retryOrigin,
+          c.userEdited ?? false,
+        );
+        await act(async () => {
+          root.render(
+            <SessionMessageColumn
+              sessionId={columnCase.target.sessionId}
+              conversationChild={
+                columnCase.thread
+                  ? {
+                      ...columnCase.thread,
+                      messageIndexes: [seq],
+                    }
+                  : undefined
+              }
+              character={mainChar}
+              inputReadContext={{
+                target: columnCase.target,
+                ownerSessionId: columnCase.target.sessionId,
+              }}
+              messages={queuedProjection.projection.messages}
+              messageKeys={queuedProjection.projection.keys}
+              turnQueueMetadata={queuedProjection.metadata}
+              /** tail 経路の待機/失敗キュー行も描画する。 */
+              renderQueueTail={() => (
+                <SessionTurnQueueRow
+                  receipt={tailQueueReceipt}
+                  character={mainChar}
+                  busy={false}
+                  onCancel={() => {}}
+                  inputReadContext={{
+                    target: columnCase.target,
+                    ownerSessionId: columnCase.target.sessionId,
+                  }}
+                />
+              )}
+              messageListRef={createRef()}
+              expandedArtifacts={{}}
+              isRunning={true}
+              liveApprovalRequest={null}
+              approvalActionRequestId={null}
+              liveElicitationRequest={null}
+              elicitationActionRequestId={null}
+              liveRunAssistantText=""
+              hasLiveRunAssistantText={false}
+              liveRunErrorMessage=""
+              isMessageListFollowing={true}
+              onResolveLiveApproval={() => {}}
+              onResolveLiveElicitation={() => {}}
+              onMessageListScroll={() => {}}
+              onToggleArtifact={() => {}}
+              onOpenDiff={() => {}}
+            />,
+          );
+        });
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 15));
+        });
+
+        const savedKey = `saved-${columnCase.name}-${c.key}`;
+        const waitingKey = `turn-submission-${columnCase.target.incarnationId}-${queuedReceipt.requestId}`;
+        const savedRow = container.querySelector(
+          `[data-conversation-row-key="${savedKey}"] article.message-row`,
+        );
+        const waitingRow = container.querySelector(
+          `[data-conversation-row-key="${waitingKey}"] article.message-row`,
+        );
+        const tailRow = container.querySelector(
+          'article.message-row[data-message-source="turn-queue"]',
+        );
+        assert.ok(savedRow, `Missing saved row for ${c.key}`);
+        assert.ok(waitingRow, `Missing projected waiting row for ${c.key}`);
+        assert.ok(tailRow, `Missing tail queue row for ${c.key}`);
+        assertRow(savedRow, c);
+        assertRow(waitingRow, c);
+        assertRow(tailRow, c);
+
+        // Source 表示モードでは PR・CI 本文の保存原文が保たれることも代表検証する
+        if (c.key === "pr" || c.key === "ci") {
+          await act(async () => {
+            root.render(
+              <SessionMessageColumn
+                sessionId={columnCase.target.sessionId}
+                conversationChild={
+                  columnCase.thread
+                    ? {
+                        ...columnCase.thread,
+                        messageIndexes: [seq],
+                      }
+                    : undefined
+                }
+                character={mainChar}
+                inputReadContext={{
+                  target: columnCase.target,
+                  ownerSessionId: columnCase.target.sessionId,
+                }}
+                messages={[
+                  { role: "user", text: savedBody, historyIndex: seq },
+                ]}
+                messageKeys={[savedKey]}
+                messageViewMode="source"
+                messageListRef={createRef()}
+                expandedArtifacts={{}}
+                isRunning={false}
+                liveApprovalRequest={null}
+                approvalActionRequestId={null}
+                liveElicitationRequest={null}
+                elicitationActionRequestId={null}
+                liveRunAssistantText=""
+                hasLiveRunAssistantText={false}
+                liveRunErrorMessage=""
+                isMessageListFollowing={true}
+                onResolveLiveApproval={() => {}}
+                onResolveLiveElicitation={() => {}}
+                onMessageListScroll={() => {}}
+                onToggleArtifact={() => {}}
+                onOpenDiff={() => {}}
+              />,
+            );
+          });
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 15));
+          });
+          const sourceRow = container.querySelector(
+            `[data-conversation-row-key="${savedKey}"] article.message-row`,
+          );
+          assert.ok(sourceRow, `Missing source-mode row for ${c.key}`);
+          assertRow(sourceRow, c, { sourceMode: true });
+        }
+
+        // 実行中の入力行 (running receipt) も同じシステム送信者名と重複除去を表示する
+        const runningKey = `running-${columnCase.name}-${c.key}`;
+        const runningBody = c.body(`running-${columnCase.name}`);
+        const runningReceipt = makeOriginReceipt(
+          runningKey,
+          columnCase.target,
+          "running",
+          built.origin,
+          runningBody,
+          built.retryOrigin,
+          c.userEdited ?? false,
+        );
+        await act(async () => {
+          root.render(
+            <SessionMessageColumn
+              sessionId={columnCase.target.sessionId}
+              conversationChild={
+                columnCase.thread
+                  ? {
+                      ...columnCase.thread,
+                      messageIndexes: [100],
+                    }
+                  : undefined
+              }
+              character={mainChar}
+              inputReadContext={{
+                target: columnCase.target,
+                ownerSessionId: columnCase.target.sessionId,
+              }}
+              messages={[
+                { role: "user", text: runningBody, historyIndex: 100 },
+              ]}
+              messageKeys={[runningKey]}
+              turnQueueMetadata={new Map([[runningKey, runningReceipt]])}
+              messageListRef={createRef()}
+              expandedArtifacts={{}}
+              isRunning={true}
+              liveApprovalRequest={null}
+              approvalActionRequestId={null}
+              liveElicitationRequest={null}
+              elicitationActionRequestId={null}
+              liveRunAssistantText=""
+              hasLiveRunAssistantText={false}
+              liveRunErrorMessage=""
+              isMessageListFollowing={true}
+              onResolveLiveApproval={() => {}}
+              onResolveLiveElicitation={() => {}}
+              onMessageListScroll={() => {}}
+              onToggleArtifact={() => {}}
+              onOpenDiff={() => {}}
+            />,
+          );
+        });
+        const runningRow = container.querySelector(
+          `[data-conversation-row-key="${runningKey}"] article.message-row`,
+        );
+        assert.ok(runningRow, `Missing running row for ${c.key}`);
+        assertRow(runningRow, c);
+      }
+    }
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.HTMLElement.prototype.scrollIntoView = previousScrollIntoView;
+    dom.window.close();
+    for (const [key, descriptor] of prior)
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
   }
 });

@@ -7,7 +7,10 @@ import type {
   SessionScheduleState,
 } from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
-import type { SessionCommandResult } from "../../src-shared/session/session-command.js";
+import type {
+  SessionCommandInput,
+  SessionCommandResult,
+} from "../../src-shared/session/session-command.js";
 import type {
   SessionScheduleTargetDisplay,
   SessionScheduleTargetOption,
@@ -151,6 +154,16 @@ const COMMAND_RUN_STATUS = {
   RunStatusDisplay
 >;
 
+/** コマンド完了時の Session 再開条件の表示ラベル。 */
+export const COMMAND_RESUME_LABELS: Record<
+  SessionCommandInput["resume"],
+  string
+> = {
+  both: "Both",
+  success: "On Success",
+  failure: "On Failure",
+};
+
 /** 実行一覧と予約履歴で、コマンドの保存状態と実終了コードを同じラベルで表示する。 */
 export function formatCommandRunStatus(
   result: Pick<SessionCommandResult, "state" | "exitCode">,
@@ -161,6 +174,17 @@ export function formatCommandRunStatus(
         tone: result.exitCode === 0 ? "success" : "danger",
       }
     : COMMAND_RUN_STATUS[result.state];
+}
+
+/** 実行管理が算出した待機順位と保存状態から、一覧と詳細で共通の状態バッジを返す。 */
+export function formatCommandRunBadge(
+  result: Pick<SessionCommandResult, "state" | "exitCode">,
+  waitingPosition: number | null,
+): RunStatusDisplay {
+  if (result.state === "waiting" && waitingPosition !== null) {
+    return { label: `Queued #${waitingPosition}`, tone: "running" };
+  }
+  return formatCommandRunStatus(result);
 }
 
 /** 別種別へ編集した後も、試行自体が持つ結果に対応した状態を表示する。 */

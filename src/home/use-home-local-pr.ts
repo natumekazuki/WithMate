@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   HomeLocalPrApi,
   HomeLocalPrRowsInput,
@@ -133,4 +133,40 @@ export function useHomeLocalPrRows(
     repositoryId,
     state === "open" || state === "all",
   );
+}
+
+/** 対象未指定の PR ウィンドウ起動処理と、その待機・失敗状態。 */
+export type HomeLocalPrOpenState = {
+  opening: boolean;
+  error: boolean;
+  open: () => Promise<void>;
+};
+
+/** 共通 PR 画面の重複起動を防ぎながら開き、失敗時の再試行状態も管理する。 */
+export function useHomeLocalPrOpen(
+  openTarget: () => Promise<void>,
+): HomeLocalPrOpenState {
+  const [opening, setOpening] = useState(false);
+  const [error, setError] = useState(false);
+  const openingRef = useRef(false);
+  const openTargetRef = useRef(openTarget);
+  openTargetRef.current = openTarget;
+
+  const open = useCallback(async () => {
+    if (openingRef.current) return;
+    openingRef.current = true;
+    setOpening(true);
+    try {
+      await openTargetRef.current();
+      setError(false);
+    } catch {
+      // 起動の失敗を一覧や他領域の取得失敗と混同しない。
+      setError(true);
+    } finally {
+      openingRef.current = false;
+      setOpening(false);
+    }
+  }, []);
+
+  return { opening, error, open };
 }

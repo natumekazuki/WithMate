@@ -3055,7 +3055,7 @@ test("finite Find counts accepted Steer bridge once before and after canonical a
 
 // @test-value v2
 // kind = "contract"
-// claim = "保存済みSteerが受付応答・queueの再取得より先に届いても、同じ入力行を応答前の保存位置に移し、古い予約操作は表示しない。待機中に無効化でfocusを失ったSteer操作からは、保存後に会話列へ戻す"
+// claim = "通知は編集せずSteerできる。保存済みSteerが受付応答やqueueの再取得より先に届いても、同じ行を保存位置へ移して古い操作を外し、focusを会話列へ戻す"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#session-window: 受付済みの入力を待機から開始・保存まで同じ会話行で更新" }
 // fault = "保存済みSteerを未解決の次Turn入力扱いで隠す、同じ本文を二重表示する、予約操作を残す、または行と操作中のfocusを無関係な場所へ飛ばす"
 // observable = "Main/Aux実会話列の入力・応答の順と件数、Steerされた行のDOM identity、取消buttonの撤去と退避focus、投影に渡す元receipt状態"
@@ -3064,8 +3064,8 @@ test("finite Find counts accepted Steer bridge once before and after canonical a
 // lifecycle = "permanent"
 // distinction = "既存のSteer検索テストはACK→保存の順。このテストは保存→ACKの順で同一行と操作の意味を観測する"
 // @end-test-value
-/** Steer の保存本文が応答より先に届いても既存入力行を使い、古い操作を外してフォーカスを列へ戻す。 */
-test("saved Steer keeps its queued row and retires stale controls before ACK", async () => {
+/** 編集できない通知の Steer が応答より先に保存されても、入力行を維持してフォーカスを列へ戻す。 */
+test("a steered system notice keeps its queued row and retires stale controls before ACK", async () => {
   const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
   const globals = {
     window: dom.window,
@@ -3135,7 +3135,13 @@ test("saved Steer keeps its queued row and retires stale controls before ACK", a
           attachments: [],
         },
       });
-      const steer = makeReceipt("steer", 2, "extra instruction");
+      const steer = makeReceipt("steer", 2, "system notice");
+      steer.captured.origin = {
+        kind: kind === "session" ? "command" : "local-pr-ci",
+        operation: "send",
+        targetSessionId: kind,
+        targetIncarnationId: "inc",
+      };
       const behind = makeReceipt("behind", 3, "next independent prompt");
       const started = {
         ...makeReceipt("initial", 1, "start prompt"),
@@ -3226,7 +3232,17 @@ test("saved Steer keeps its queued row and retires stale controls before ACK", a
           column?.turnQueueMetadata &&
           [...column.turnQueueMetadata.values()].find((r) => r.id === steer.id)
             ?.state;
-        return column ? <SessionMessageColumn {...column} /> : null;
+        return column ? (
+          <QueuedTurnEditContext.Provider
+            value={{
+              edits: {},
+              /** 通知に対する編集操作を受け付けない。 */
+              begin: () => assert.fail("Unexpected queued edit"),
+            }}
+          >
+            <SessionMessageColumn {...column} />
+          </QueuedTurnEditContext.Provider>
+        ) : null;
       }
       /** 同じ会話の履歴を更新して列を再描画する。 */
       const render = () => act(async () => root.render(<View key={kind} />));
@@ -3234,7 +3250,7 @@ test("saved Steer keeps its queued row and retires stale controls before ACK", a
       /** Steer の対象本文を表示するユーザー行を抽出する。 */
       const inputRows = () =>
         [...document.querySelectorAll("article.message-row.user")].filter(
-          (row) => row.textContent?.includes("extra instruction"),
+          (row) => row.textContent?.includes("system notice"),
         );
       await render();
       const [before] = inputRows();
@@ -3242,6 +3258,10 @@ test("saved Steer keeps its queued row and retires stale controls before ACK", a
         (button) => button.textContent === "Steer",
       )!;
       assert.ok(steerButton);
+      assert.equal(
+        before.querySelector('button[title="Edit queued message"]'),
+        null,
+      );
       steerButton.focus();
       await act(async () => steerButton.click());
       assert.equal(steerButton.disabled, true);
@@ -3252,7 +3272,7 @@ test("saved Steer keeps its queued row and retires stale controls before ACK", a
         ...history,
         {
           role: "user",
-          text: "extra instruction",
+          text: "system notice",
           historyIndex: 1,
           turnInput: {
             queueId: steer.id,

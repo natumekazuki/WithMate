@@ -1159,7 +1159,12 @@ export class LocalPrService {
     changes: LocalPrReviewNotice["changes"],
     { assertOwner, actor }: ReconcileReview,
   ) {
-    if (!this.deps.notifyReview) return;
+    // 統合先の先端移動や宛先変更だけでは Agent Turn を起こさず、他の通知理由と重なった時だけ合わせて届ける。
+    if (
+      !this.deps.notifyReview ||
+      !changes.some((change) => change !== "target-changed")
+    )
+      return;
     assertOwner();
     const submitter = subject.latest.submittedBy;
     const recipient =

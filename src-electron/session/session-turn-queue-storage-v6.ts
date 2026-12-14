@@ -308,7 +308,7 @@ export class SessionTurnQueueStorageV6 {
     );
   }
 
-  /** 作成受付の記録により、再作成された統括や管理 Subagent を通知対象にしない。 */
+  /** 担当と直属のタスク統括だけを通知対象にし、作成受付の記録で再作成された統括や管理 Subagent を除外する。 */
   listLocalPrReviewRecipients(responsible: SessionTarget): SessionTarget[] {
     const mainId =
       responsible.kind === "main"
@@ -340,10 +340,7 @@ export class SessionTurnQueueStorageV6 {
       return [];
 
     const recipients = [responsible];
-    if (
-      responsible.kind === "auxiliary" &&
-      ["overall-coordinator", "task-coordinator"].includes(main.role)
-    ) {
+    if (responsible.kind === "auxiliary" && main.role === "task-coordinator") {
       recipients.push({
         kind: "main",
         sessionId: mainId,
@@ -363,7 +360,7 @@ export class SessionTurnQueueStorageV6 {
           AND child.id=? AND child.incarnation_id=? AND child.parent_session_id=parent.id
           AND child.root_session_id=COALESCE(parent.root_session_id, parent.id)
           AND child.created_by_session_id=parent.id
-          AND parent.session_kind='default' AND parent.session_role IN ('task-coordinator', 'overall-coordinator')
+          AND parent.session_kind='default' AND parent.session_role='task-coordinator'
       `,
         )
         .get(mainId, mainIncarnation) as
@@ -1500,7 +1497,7 @@ export class SessionTurnQueueStorageV6 {
     id: string,
     expectedTurnId: string,
     unreleasedSourceTurnIds: readonly string[] = [],
-    collectionTurnId?: string,
+    expectedSavedTurn?: { kind: "collection" | "command"; turnId: string },
   ): SessionTurnQueueReceipt {
     if (!expectedTurnId.trim())
       throw new Error("Input turn identity is invalid.");
@@ -1511,21 +1508,14 @@ export class SessionTurnQueueStorageV6 {
         receipt.inputTurnId === expectedTurnId
       )
         return receipt;
-      if (collectionTurnId && receipt.captured.origin?.subagentResults)
+      const collection = expectedSavedTurn?.kind === "collection";
+      if (collection && receipt.captured.origin?.subagentResults)
         throw new Error("Managed Subagent results must start a new Turn.");
-      if (
-        localPrNotificationName(receipt.captured.origin?.kind) ||
-        receipt.captured.retrySource?.origin.kind === "local-pr-review"
-      )
-        throw new Error("Local PR notifications must start a new Turn.");
       if (receipt.captured.origin?.kind === "schedule")
         throw new Error("Scheduled input must start a new Turn.");
-      if (receipt.captured.origin?.kind === "command")
-        throw new Error("Command results must start a new Turn.");
-      if (
-        receipt.state !== "queued" ||
-        (collectionTurnId && receipt.captured.retrySource)
-      )
+      if (receipt.captured.retrySource)
+        throw new Error("A failed Turn retry must start a new Turn.");
+      if (receipt.state !== "queued")
         throw new Error("Only a queued receipt can be sent as input.");
       if (
         receipt.sourceTurnPhase === "running" ||
@@ -1540,7 +1530,25 @@ export class SessionTurnQueueStorageV6 {
       ) {
         throw new Error("The sender Turn is still releasing its execution.");
       }
-      const targetKind = receipt.captured.coordination?.targetKind;
+      let targetKind = receipt.captured.coordination?.targetKind;
+      if (expectedSavedTurn?.kind === "command") {
+        const origin = (receipt.accepted ?? receipt.captured).origin;
+        const source =
+          origin?.kind === "command" ? origin.command?.source : null;
+        if (
+          !source ||
+          source.turnId !== expectedSavedTurn.turnId ||
+          source.target.sessionId !== owner.sessionId ||
+          source.target.incarnationId !== owner.incarnationId
+        )
+          throw new Error("The command source Turn no longer matches.");
+        assertNormalSessionTarget(
+          this.db,
+          source.target,
+          (message) => new Error(message),
+        );
+        targetKind = source.target.kind;
+      }
       const turn = this.db
         .prepare(
           `SELECT t.id, t.auxiliary_session_id FROM session_turns_v6 t WHERE t.phase = 'running'
@@ -1559,9 +1567,12 @@ export class SessionTurnQueueStorageV6 {
           owner.sessionId,
           owner.incarnationId,
         ) as { id: number; auxiliary_session_id: string | null } | undefined;
-      if (!turn || (collectionTurnId && collectionTurnId !== String(turn.id)))
+      if (
+        !turn ||
+        (expectedSavedTurn && expectedSavedTurn.turnId !== String(turn.id))
+      )
         throw new Error("The current running turn no longer matches.");
-      if (receipt.captured.coordination && !collectionTurnId)
+      if (receipt.captured.coordination && !collection)
         assertCoordinationInputTurn(
           this.db,
           receipt.captured,
@@ -1902,6 +1913,6 @@ export function claimCollectedQueueInput(
     input.queueId,
     input.inputTurnId,
     input.collection.unreleasedSourceTurnIds,
-    String(turnId),
+    { kind: "collection", turnId: String(turnId) },
   );
 }
