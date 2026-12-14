@@ -9,7 +9,9 @@ import React, { act, createRef } from "react";
 import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { SessionTurnQueueRow } from "../../src/chat/conversation/session-turn-queue-row.js";
+import { projectSessionTurnQueue } from "../../src/chat/conversation/session-turn-queue-projection.js";
 import { SessionMessageColumn } from "../../src/chat/conversation/session-message-column.js";
+import { formatLocalPrReviewNotice } from "../../src-shared/local-pr/local-pr-review-notice.js";
 import { SessionStorageV6 } from "../../src-electron/session/session-storage-v6.js";
 import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
 import { SessionExecutionReadStorage } from "../../src-electron/storage/session-execution-read.js";
@@ -871,7 +873,7 @@ test("Main and Auxiliary message columns unify system sender names across queued
     inputOrigin: SessionTurnQueueOrigin,
     bodyText: string,
     retryOrigin?: SessionTurnQueueOrigin,
-    changedSinceAcceptance = false,
+    userEdited = false,
   ): SessionTurnQueueReceipt => {
     const captured: SessionTurnQueueCapturedInput = {
       origin: inputOrigin,
@@ -884,7 +886,8 @@ test("Main and Auxiliary message columns unify system sender names across queued
               receiptId: `${id}-orig`,
               turnId: "1",
               origin: retryOrigin,
-              changedSinceAcceptance,
+              changedSinceAcceptance: false,
+              ...(userEdited ? { userEdited: true as const } : {}),
             },
           }
         : {}),
@@ -916,53 +919,99 @@ test("Main and Auxiliary message columns unify system sender names across queued
     };
   };
 
+  const samplePrId = "00000000-0000-4000-8000-000000000638";
+  const sampleRunId = "00000000-0000-4000-8000-000000000639";
+  const samplePrExtra = {
+    localPrReview: {
+      id: "00000000-0000-4000-8000-000000000640",
+      prId: samplePrId,
+      title: "PR #638 Sender Unification",
+      version: 2,
+      targetBranch: "refs/heads/feat/v10.0.0",
+      targetCommit: null,
+      changes: ["approved" as const],
+    },
+  };
+  const prNoticeBody = formatLocalPrReviewNotice(samplePrExtra.localPrReview);
+  const ciNoticeBody = `WithMate CI: ${JSON.stringify({
+    prId: samplePrId,
+    version: 2,
+    runId: sampleRunId,
+    state: "succeeded",
+  })}`;
+
   /** 検証対象の送信元ケース定義。 */
   type OriginCase = {
     key: string;
     kind: SessionTurnQueueOrigin["kind"];
     retryKind?: SessionTurnQueueOrigin["kind"];
     extra?: Partial<SessionTurnQueueOrigin>;
+    retryExtra?: Partial<SessionTurnQueueOrigin>;
+    body: (phase: string) => string;
     expectedSender: string | null;
-    changedSinceAcceptance?: boolean;
+    expectNoPrefixInBody?: string;
+    expectPullRequestLink?: boolean;
+    userEdited?: boolean;
   };
   const cases: OriginCase[] = [
     {
       key: "pr",
       kind: "local-pr-review",
+      extra: samplePrExtra,
+      /** 実形式の PR 通知本文を返す。 */
+      body: () => prNoticeBody,
       expectedSender: "WithMate Local PR",
+      expectNoPrefixInBody: "WithMate Local PR",
+      expectPullRequestLink: true,
     },
     {
       key: "ci",
       kind: "local-pr-ci",
+      /** 実形式の CI 完了通知本文を返す。 */
+      body: () => ciNoticeBody,
       expectedSender: "WithMate CI",
+      expectNoPrefixInBody: "WithMate CI",
+      expectPullRequestLink: true,
     },
     {
       key: "sched",
       kind: "schedule",
+      /** 予約実行本文を返す。 */
+      body: (phase) => `${phase}-sched`,
       expectedSender: "WithMate Schedule",
     },
     {
       key: "cmd",
       kind: "command",
+      /** コマンド結果本文を返す。 */
+      body: (phase) => `### Command Result\n${phase}-cmd`,
       expectedSender: "WithMate Command",
     },
     {
       key: "replay-pr",
       kind: "gui",
       retryKind: "local-pr-review",
-      changedSinceAcceptance: false,
+      retryExtra: samplePrExtra,
+      /** 未編集再送の PR 本文を返す。 */
+      body: () => prNoticeBody,
       expectedSender: "WithMate Local PR",
+      expectNoPrefixInBody: "WithMate Local PR",
     },
     {
       key: "edited-pr",
       kind: "gui",
       retryKind: "local-pr-review",
-      changedSinceAcceptance: true,
+      retryExtra: samplePrExtra,
+      userEdited: true,
+      /** 実形式 (changedSinceAcceptance: false, userEdited: true) の編集済み再送本文を返す。 */
+      body: () => prNoticeBody,
       expectedSender: null,
     },
     {
       key: "gui",
       kind: "gui",
+      /** GUI 入力本文を返す。 */
+      body: (phase) => `${phase}-gui`,
       expectedSender: null,
     },
     {
@@ -976,6 +1025,8 @@ test("Main and Auxiliary message columns unify system sender names across queued
           character: { id: "char-peer", name: "Sender Mate", iconPath: "" },
         },
       },
+      /** 他 Session からの指示本文を返す。 */
+      body: (phase) => `${phase}-session`,
       expectedSender: "Sender Mate",
     },
   ];
@@ -986,7 +1037,7 @@ test("Main and Auxiliary message columns unify system sender names across queued
   ) => ({
     origin: baseOrigin(c.kind, sessionTarget, c.extra),
     retryOrigin: c.retryKind
-      ? baseOrigin(c.retryKind, sessionTarget)
+      ? baseOrigin(c.retryKind, sessionTarget, c.retryExtra)
       : undefined,
   });
 
@@ -1022,22 +1073,54 @@ test("Main and Auxiliary message columns unify system sender names across queued
   ];
 
   try {
-    /** 対象本文のカードから送信者名の表示数を検証する。 */
-    const assertRowSender = (bodyText: string, expected: string | null) => {
-      const row = [...container.querySelectorAll("article.message-row")].find(
-        (el) => el.textContent?.includes(bodyText),
-      );
-      assert.ok(row, `Missing row for ${bodyText}`);
+    /** 対象カードで送信者名の一致・本文重複なし・リンク保持を検証する。 */
+    const assertRow = (
+      row: Element,
+      c: OriginCase,
+      options?: { sourceMode?: boolean },
+    ) => {
       const names = [...row.querySelectorAll(".message-character-name")].map(
         (el) => el.textContent,
       );
-      if (expected === null) {
-        assert.deepEqual(names, [], `Expected no sender label for ${bodyText}`);
+      if (c.expectedSender === null) {
+        assert.deepEqual(names, [], `Expected no sender label for ${c.key}`);
       } else {
         assert.deepEqual(
           names,
-          [expected],
-          `Expected single sender label ${expected} for ${bodyText}`,
+          [c.expectedSender],
+          `Expected single sender label ${c.expectedSender} for ${c.key}`,
+        );
+      }
+      if (!options?.sourceMode && c.expectNoPrefixInBody) {
+        const bodyEl =
+          row.querySelector("[data-message-body]") ??
+          row.querySelector(".message-card-content");
+        const bodyText = bodyEl?.textContent ?? "";
+        assert.equal(
+          bodyText.includes(c.expectNoPrefixInBody),
+          false,
+          `Did not expect duplicated prefix ${c.expectNoPrefixInBody} in body: ${bodyText}`,
+        );
+      }
+      if (options?.sourceMode && c.expectNoPrefixInBody) {
+        const bodyText =
+          row.querySelector("[data-message-body]")?.textContent ?? "";
+        assert.ok(
+          bodyText.includes(c.expectNoPrefixInBody),
+          `Expected preserved prefix ${c.expectNoPrefixInBody} in source mode: ${bodyText}`,
+        );
+      }
+      if (c.key === "edited-pr") {
+        const bodyText = row.textContent ?? "";
+        assert.ok(
+          bodyText.includes("WithMate Local PR · "),
+          `Expected unedited user text preserved on edited retry: ${bodyText}`,
+        );
+      }
+      if (c.expectPullRequestLink) {
+        assert.ok(
+          row.textContent?.includes("Open Pull Request"),
+          `Expected Open Pull Request link for ${c.key}: ${row.textContent}`,
         );
       }
     };
@@ -1045,23 +1128,22 @@ test("Main and Auxiliary message columns unify system sender names across queued
     for (const columnCase of targets) {
       for (const [index, c] of cases.entries()) {
         const seq = index * 2;
-        const savedBody = `saved-${columnCase.name}-${c.key}`;
+        const savedBody = c.body(`saved-${columnCase.name}`);
         const built = buildCaseOrigin(c, columnCase.target);
         const retrySource = built.retryOrigin
           ? {
               receiptId: `saved-orig-${c.key}`,
               turnId: `${seq}`,
               origin: built.retryOrigin,
-              changedSinceAcceptance: c.changedSinceAcceptance ?? false,
+              changedSinceAcceptance: false,
+              ...(c.userEdited ? { userEdited: true as const } : {}),
             }
           : undefined;
         const savedDisplay =
           executionWindowResultSchemas.read_turn_input_display.parse({
             ok: true,
             origin: built.origin,
-            retryInputUnchanged: built.retryOrigin
-              ? !(c.changedSinceAcceptance ?? false)
-              : null,
+            retryInputUnchanged: built.retryOrigin ? !c.userEdited : null,
             retrySource: retrySource ?? null,
             senderTheme: null,
             receiptId: `saved-receipt-${c.key}`,
@@ -1071,7 +1153,7 @@ test("Main and Auxiliary message columns unify system sender names across queued
             isFixedStart: true,
           });
 
-        const queuedBody = `queued-${columnCase.name}-${c.key}`;
+        const queuedBody = c.body(`queued-${columnCase.name}`);
         const queuedReceipt = makeOriginReceipt(
           `queued-${columnCase.name}-${c.key}-${index}`,
           columnCase.target,
@@ -1079,7 +1161,35 @@ test("Main and Auxiliary message columns unify system sender names across queued
           built.origin,
           queuedBody,
           built.retryOrigin,
-          c.changedSinceAcceptance ?? false,
+          c.userEdited ?? false,
+        );
+        const runningSpacer = makeOriginReceipt(
+          `active-spacer-${columnCase.name}`,
+          columnCase.target,
+          "running",
+          baseOrigin("gui", columnCase.target),
+          "active-turn",
+        );
+        // 本番のキュー投影 (projectSessionTurnQueue) で待機行を構築する
+        const queuedProjection = projectSessionTurnQueue(
+          {
+            messages: [{ role: "user", text: savedBody, historyIndex: seq }],
+            keys: [`saved-${columnCase.name}-${c.key}`],
+            sources: [
+              columnCase.target.kind === "main"
+                ? { kind: "session", messageIndex: seq }
+                : {
+                    kind: "auxiliary",
+                    sessionId: columnCase.target.sessionId,
+                    messageIndex: seq,
+                    artifact: undefined,
+                  },
+            ],
+            groups: [null],
+          },
+          [runningSpacer, queuedReceipt],
+          columnCase.target,
+          { submissions: [], hasActiveRun: true },
         );
 
         Object.defineProperty(dom.window, "withmate", {
@@ -1097,7 +1207,16 @@ test("Main and Auxiliary message columns unify system sender names across queued
           },
         });
 
-        // 保存後の会話行と待機中のキュー行を同時に描画して確認する
+        // 保存行・本番待機投影行・tail の SessionTurnQueueRow を同時に検証する
+        const tailQueueReceipt = makeOriginReceipt(
+          `tail-${columnCase.name}-${c.key}-${index}`,
+          columnCase.target,
+          "queued",
+          built.origin,
+          queuedBody,
+          built.retryOrigin,
+          c.userEdited ?? false,
+        );
         await act(async () => {
           root.render(
             <SessionMessageColumn
@@ -1115,20 +1234,25 @@ test("Main and Auxiliary message columns unify system sender names across queued
                 target: columnCase.target,
                 ownerSessionId: columnCase.target.sessionId,
               }}
-              messages={[{ role: "user", text: savedBody, historyIndex: seq }]}
-              messageKeys={[`saved-${columnCase.name}-${c.key}`]}
-              /** 待機中のキュー行を会話末尾に描画する。 */
+              messages={queuedProjection.projection.messages}
+              messageKeys={queuedProjection.projection.keys}
+              turnQueueMetadata={queuedProjection.metadata}
+              /** tail 経路の待機/失敗キュー行も描画する。 */
               renderQueueTail={() => (
                 <SessionTurnQueueRow
-                  receipt={queuedReceipt}
+                  receipt={tailQueueReceipt}
                   character={mainChar}
                   busy={false}
                   onCancel={() => {}}
+                  inputReadContext={{
+                    target: columnCase.target,
+                    ownerSessionId: columnCase.target.sessionId,
+                  }}
                 />
               )}
               messageListRef={createRef()}
               expandedArtifacts={{}}
-              isRunning={false}
+              isRunning={true}
               liveApprovalRequest={null}
               approvalActionRequestId={null}
               liveElicitationRequest={null}
@@ -1149,12 +1273,80 @@ test("Main and Auxiliary message columns unify system sender names across queued
           await new Promise((resolve) => setTimeout(resolve, 15));
         });
 
-        assertRowSender(savedBody, c.expectedSender);
-        assertRowSender(queuedBody, c.expectedSender);
+        const savedKey = `saved-${columnCase.name}-${c.key}`;
+        const waitingKey = `turn-submission-${columnCase.target.incarnationId}-${queuedReceipt.requestId}`;
+        const savedRow = container.querySelector(
+          `[data-conversation-row-key="${savedKey}"] article.message-row`,
+        );
+        const waitingRow = container.querySelector(
+          `[data-conversation-row-key="${waitingKey}"] article.message-row`,
+        );
+        const tailRow = container.querySelector(
+          'article.message-row[data-message-source="turn-queue"]',
+        );
+        assert.ok(savedRow, `Missing saved row for ${c.key}`);
+        assert.ok(waitingRow, `Missing projected waiting row for ${c.key}`);
+        assert.ok(tailRow, `Missing tail queue row for ${c.key}`);
+        assertRow(savedRow, c);
+        assertRow(waitingRow, c);
+        assertRow(tailRow, c);
 
-        // 実行中の入力行 (running receipt) も同じシステム送信者名を表示する
+        // Source 表示モードでは PR・CI 本文の保存原文が保たれることも代表検証する
+        if (c.key === "pr" || c.key === "ci") {
+          await act(async () => {
+            root.render(
+              <SessionMessageColumn
+                sessionId={columnCase.target.sessionId}
+                conversationChild={
+                  columnCase.thread
+                    ? {
+                        ...columnCase.thread,
+                        messageIndexes: [seq],
+                      }
+                    : undefined
+                }
+                character={mainChar}
+                inputReadContext={{
+                  target: columnCase.target,
+                  ownerSessionId: columnCase.target.sessionId,
+                }}
+                messages={[
+                  { role: "user", text: savedBody, historyIndex: seq },
+                ]}
+                messageKeys={[savedKey]}
+                messageViewMode="source"
+                messageListRef={createRef()}
+                expandedArtifacts={{}}
+                isRunning={false}
+                liveApprovalRequest={null}
+                approvalActionRequestId={null}
+                liveElicitationRequest={null}
+                elicitationActionRequestId={null}
+                liveRunAssistantText=""
+                hasLiveRunAssistantText={false}
+                liveRunErrorMessage=""
+                isMessageListFollowing={true}
+                onResolveLiveApproval={() => {}}
+                onResolveLiveElicitation={() => {}}
+                onMessageListScroll={() => {}}
+                onToggleArtifact={() => {}}
+                onOpenDiff={() => {}}
+              />,
+            );
+          });
+          await act(async () => {
+            await new Promise((resolve) => setTimeout(resolve, 15));
+          });
+          const sourceRow = container.querySelector(
+            `[data-conversation-row-key="${savedKey}"] article.message-row`,
+          );
+          assert.ok(sourceRow, `Missing source-mode row for ${c.key}`);
+          assertRow(sourceRow, c, { sourceMode: true });
+        }
+
+        // 実行中の入力行 (running receipt) も同じシステム送信者名と重複除去を表示する
         const runningKey = `running-${columnCase.name}-${c.key}`;
-        const runningBody = `running-${columnCase.name}-${c.key}-body`;
+        const runningBody = c.body(`running-${columnCase.name}`);
         const runningReceipt = makeOriginReceipt(
           runningKey,
           columnCase.target,
@@ -1162,7 +1354,7 @@ test("Main and Auxiliary message columns unify system sender names across queued
           built.origin,
           runningBody,
           built.retryOrigin,
-          c.changedSinceAcceptance ?? false,
+          c.userEdited ?? false,
         );
         await act(async () => {
           root.render(
@@ -1205,7 +1397,11 @@ test("Main and Auxiliary message columns unify system sender names across queued
             />,
           );
         });
-        assertRowSender(runningBody, c.expectedSender);
+        const runningRow = container.querySelector(
+          `[data-conversation-row-key="${runningKey}"] article.message-row`,
+        );
+        assert.ok(runningRow, `Missing running row for ${c.key}`);
+        assertRow(runningRow, c);
       }
     }
   } finally {

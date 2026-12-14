@@ -15,6 +15,7 @@ import {
   MANAGED_SUBAGENT_RESULT_PREFIX,
   readManagedSubagentResults,
 } from "../../src-shared/session/managed-subagent-delivery.js";
+import { formatSystemNoticeDisplayText } from "../../src-shared/session/conversation-page.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-read.js";
 import type {
@@ -327,6 +328,7 @@ test("TurnInputOriginAvatar and Original Sender unify system sender names", asyn
     origin: SessionTurnQueueOrigin,
     retryOrigin?: SessionTurnQueueOrigin,
     changedSinceAcceptance = false,
+    userEdited = false,
   ): SessionTurnQueueReceipt => ({
     id: `receipt-${origin.kind}-${retryOrigin?.kind ?? "direct"}`,
     requestId: "req-1",
@@ -345,6 +347,7 @@ test("TurnInputOriginAvatar and Original Sender unify system sender names", asyn
               turnId: "1",
               origin: retryOrigin,
               changedSinceAcceptance,
+              ...(userEdited ? { userEdited: true as const } : {}),
             },
           }
         : {}),
@@ -367,6 +370,7 @@ test("TurnInputOriginAvatar and Original Sender unify system sender names", asyn
               turnId: "1",
               origin: retryOrigin,
               changedSinceAcceptance,
+              ...(userEdited ? { userEdited: true as const } : {}),
             },
           }
         : {}),
@@ -538,24 +542,53 @@ test("TurnInputOriginAvatar and Original Sender unify system sender names", asyn
         [item.expected],
       );
 
-      // ユーザー編集済み再送は送信者名を表示しない
-      await act(async () => {
-        root.render(
-          <div className="message-row user">
-            <TurnInputReadBoundary
-              message={{ role: "user", text: "edited body" }}
-              receipt={makeReceipt(baseOrigin("gui"), item.origin, true)}
-            >
-              {(read) => <TurnInputOriginAvatar read={read} />}
-            </TurnInputReadBoundary>
-          </div>,
+      // ユーザー編集済み再送 (userEdited: true / changedSinceAcceptance: false の実形式と true の両方) は送信者名を表示しない
+      for (const editedReceipt of [
+        makeReceipt(baseOrigin("gui"), item.origin, false, true),
+        makeReceipt(baseOrigin("gui"), item.origin, true, false),
+      ]) {
+        await act(async () => {
+          root.render(
+            <div className="message-row user">
+              <TurnInputReadBoundary
+                message={{ role: "user", text: "edited body" }}
+                receipt={editedReceipt}
+              >
+                {(read) => <TurnInputOriginAvatar read={read} />}
+              </TurnInputReadBoundary>
+            </div>,
+          );
+        });
+        assert.equal(
+          dom.window.document.querySelectorAll(".message-character-name")
+            .length,
+          0,
         );
-      });
-      assert.equal(
-        dom.window.document.querySelectorAll(".message-character-name").length,
-        0,
-      );
+      }
     }
+
+    // formatSystemNoticeDisplayText が PR・CI の通常表示だけ重複接頭辞を除き、GUI 入力は削らないことを確認する
+    assert.equal(
+      formatSystemNoticeDisplayText(
+        "WithMate Local PR · PR #1 · v2\nApproved",
+        baseOrigin("local-pr-review"),
+      ),
+      "PR #1 · v2\nApproved",
+    );
+    assert.equal(
+      formatSystemNoticeDisplayText(
+        'WithMate CI: {"prId":"p1","version":2,"runId":"r1","state":"succeeded"}',
+        baseOrigin("local-pr-ci"),
+      ),
+      '{"prId":"p1","version":2,"runId":"r1","state":"succeeded"}',
+    );
+    assert.equal(
+      formatSystemNoticeDisplayText(
+        "WithMate Local PR · PR #1 · v2\nApproved",
+        baseOrigin("gui"),
+      ),
+      "WithMate Local PR · PR #1 · v2\nApproved",
+    );
 
     // GUI 入力・origin 未設定は送信者名を表示せず、Session 入力はアイコンと名前を1回だけ表示する
     await act(async () => {

@@ -5,6 +5,7 @@ import {
   localPrNotificationName,
   type SessionTurnQueueReceipt,
 } from "../../../src-shared/session/session-turn-queue.js";
+import { formatSystemNoticeDisplayText } from "../../../src-shared/session/conversation-page.js";
 import { MessageRichText } from "../../ui/markdown/MessageRichText.js";
 import type {
   MarkdownImageContext,
@@ -374,7 +375,7 @@ export function SessionTurnQueueRow(
               </>
             ) : (
               <MessageRichText
-                text={read.text}
+                text={formatSystemNoticeDisplayText(read.text, origin)}
                 resolveImageSource={props.resolveImageSource}
                 markdownImageContext={props.markdownImageContext}
                 markdownLinkFileContext={props.markdownImageContext}
