@@ -1,5 +1,8 @@
 import { BrowserWindow, dialog } from "electron";
-import type { Session } from "../../src-shared/session/session-state.js";
+import type {
+  Session,
+  SessionSummary,
+} from "../../src-shared/session/session-state.js";
 import type { Awaitable } from "../storage/persistent-store-lifecycle-service.js";
 import type { DraftFlushResult } from "../platform/draft-flush-coordinator.js";
 import type { SessionFilePreviewWindowPayload } from "../../src-shared/file-explorer/file-explorer-contract.js";
@@ -36,8 +39,10 @@ export type MainWindowRuntimeDeps = {
   getSession(sessionId: string): Session | null;
   /** ウィンドウが現在のストレージ世代に属するか照合するための識別値を返す。 */
   getStorageGeneration(): object | null;
-  /** 復元対象の Session が保存先に残っているか、必要に応じて非同期に読み取る。 */
-  readSession(sessionId: string): Awaitable<Session | null>;
+  /** 復元対象の Session が保存先に残っているか、会話本文を読まずに要約だけで確認する。 */
+  readSessionSummary(sessionId: string): Awaitable<SessionSummary | null>;
+  /** 監視一覧へ復元した Session 群を Home と独立 Monitor へ知らせる。 */
+  onMonitorSessionsRestored?(sessionIds: readonly string[]): void;
   /** 実行詳細の宛先に使う所有 Main の ID を返す。Auxiliary の実行では親を解決する。 */
   getLiveSessionRunOwnerSessionId(sessionId: string): string | null;
   /** ウィンドウ閉鎖後も監視が必要になる進行中の実行があるか返す。 */
@@ -229,18 +234,20 @@ export class MainWindowRuntime {
     });
     this.sessionWindowRestoreService = new SessionWindowRestoreService({
       storage: new SessionWindowRestoreStorage(deps.userDataPath),
-      getSession: deps.readSession,
-      /** 復元開始時の照合に使う、現在の生成中・生成済みウィンドウの状態。 */
+      getSessionSummary: deps.readSessionSummary,
+      /** 復元開始時の照合に使う、現在のウィンドウと監視保持の状態。 */
       getSessionWindowRestoreStates: () =>
         this.sessionWindowBridge.getSessionWindowRestoreStates(),
-      /** 復元から開く場合も、通常と同じウィンドウ生成・再利用の経路を使う。 */
-      openSessionWindow: (sessionId, options) =>
-        this.sessionWindowBridge.openSessionWindow(sessionId, options),
+      /** ウィンドウを生成せずに対象を監視一覧へ復元し、次回の復元候補にも保持する。 */
+      restoreMonitorSession: (sessionId) =>
+        this.sessionWindowBridge.restoreMonitorSession(sessionId),
+      onMonitorSessionsRestored: deps.onMonitorSessionsRestored,
       /** 復元候補が変わったら、通知サービスから主 Home に知らせる。 */
       onRestoreSetChanged: (sessionIds) =>
         this.windowBroadcastService.broadcastSessionWindowRestoreSet(
           sessionIds,
         ),
+      onSnapshotPersistenceError: deps.persistSnapshotError,
     });
   }
 

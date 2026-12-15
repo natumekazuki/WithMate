@@ -716,8 +716,23 @@ const mainWindowRuntime = new MainWindowRuntime({
   },
   /** Window 処理が現在のストレージ世代を参照できるようにする。 */
   getStorageGeneration: () => mainStoreContext.storageWorker,
-  /** Session Window が表示する最新のデータを永続ストアから読み取る。 */
-  readSession: (sessionId) => requireSessionStorage().getSession(sessionId),
+  /** 会話本文を読まず、Monitor に表示できる準備済み Session の存在だけを永続ストアで確認する。 */
+  readSessionSummary: async (sessionId) => {
+    const owner =
+      requireActivePersistentStoreOwnerForFactory("Session restore");
+    if (!owner.storageWorker)
+      throw new Error("Saved Session queries require V6 storage.");
+    const summary =
+      await owner.storageWorker.stores.session.getReadySessionSummary(
+        sessionId,
+      );
+    assertPersistentStoreOwnerIsActive(owner, "Session restore");
+    return summary;
+  },
+  /** 監視一覧へ復元した Session 群を、開いている会話本文を再読込させず両方の Monitor へ通知する。 */
+  onMonitorSessionsRestored: (sessionIds) => {
+    broadcastSessions(sessionIds, false);
+  },
   /** Auxiliary 実行は親を、通常実行は対応 Window がある場合だけ自身を Window 所有者として返す。 */
   getLiveSessionRunOwnerSessionId: (sessionId) =>
     auxiliaryLiveRunParents.get(sessionId) ??

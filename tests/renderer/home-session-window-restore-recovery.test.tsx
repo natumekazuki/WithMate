@@ -4,7 +4,15 @@ import React, { act } from "react";
 import { JSDOM } from "jsdom";
 import type { Root } from "react-dom/client";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
+import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
+import {
+  buildNewSession,
+  projectHomeSessionSummary,
+  type SessionSummaryInvalidation,
+} from "../../src-shared/session/session-state.js";
+import { readSessionMonitorPage } from "../../src-electron/session/session-monitor-query.js";
+import { SessionWindowBridge } from "../../src-electron/windows/session-window-bridge.js";
 import { SessionWindowRestoreService } from "../../src-electron/windows/session-window-restore-service.js";
 
 (
@@ -18,7 +26,8 @@ async function mountHome(
     | "getSessionWindowRestoreSet"
     | "subscribeSessionWindowRestoreSet"
     | "restoreSessionWindows"
-  >,
+  > &
+    Partial<WithMateWindowApi>,
 ) {
   const dom = new JSDOM(
     '<!doctype html><html><body><div id="root"></div></body></html>',
@@ -160,12 +169,12 @@ test("Homeは読込失敗後だけfocusで再取得し、同一serviceの復元�
       /** 候補の読込と消費を検査するため、スナップショットを書き出さない。 */
       async saveSnapshot() {},
     },
-    /** 保存済みの ID に対して、復元サービスが扱える Session があるものとする。 */
-    getSession: () => ({}),
-    /** 既存ウィンドウの復元状態を空にし、保存候補が新たに開かれるようにする。 */
+    /** 保存済みの ID に対して、復元サービスが扱える Session 要約があるものとする。 */
+    getSessionSummary: () => ({}),
+    /** 既存ウィンドウの復元状態を空にし、保存候補が監視一覧へ復元されるようにする。 */
     getSessionWindowRestoreStates: () => new Map(),
-    /** サービスが復元できたウィンドウの Session ID を、実ウィンドウを開かず記録する。 */
-    async openSessionWindow(sessionId) {
+    /** サービスが監視一覧へ復元した Session ID を、実ウィンドウを開かず記録する。 */
+    async restoreMonitorSession(sessionId) {
       opened.push(sessionId);
     },
     /** サービスが発行した候補の最新版をコピーして Home のリスナーへ通知する。 */
@@ -263,13 +272,209 @@ test("回復通知より古い取得errorを表示せず、対象別復元失敗
     assert.equal(restores, 1);
     assert.match(
       home.container.textContent ?? "",
-      /saved \(Could not open window\)/,
+      /saved \(Could not add to Monitor\)/,
     );
     await act(async () => onSnapshot?.(["saved", "other"]));
     assert.match(
       home.container.textContent ?? "",
-      /saved \(Could not open window\)/,
+      /saved \(Could not add to Monitor\)/,
     );
+  } finally {
+    await home.dispose();
+  }
+});
+
+// @test-value v2
+// kind = "contract"
+// claim = "HomeのRestore Sessionsは表示タブや既存Windowを変えずMonitor一覧へ未読状態ごと復元し、行から必要なWindowだけ開ける"
+// oracle = { type = "contract", ref = "docs/features/session-window-restore.md#復元操作" }
+// fault = "Restoreでタブ切替やWindow生成を行うか、Monitor再取得が発火せず未読や対象行が欠けるか、行クリックで別Sessionを開く"
+// observable = "選択中タブ、openSession呼出し列、Home Monitorのカード一覧と未読表示、Restoreボタン状態"
+// observation_boundary = "consumer"
+// scope = "Home restore-to-monitor flow with unread state and row open"
+// lifecycle = "permanent"
+// impact = "利用者が復元時に既存画面を奪われず、Monitorから必要なSessionだけを開ける"
+// distinction = "Main単体ではHomeのタブ維持・invalidation購読経由のMonitor再描画・行クリックによる個別openの結線を検証できない"
+// @end-test-value
+/** Home のタブを維持したまま Restore Sessions で監視一覧へ復元し、未読表示を保って行から必要な Window だけ開けることを確かめる。 */
+test("HomeのRestore Sessionsはタブを変えずMonitorへ復元し、未読表示を保って行から個別openできる", async () => {
+  const alpha = projectHomeSessionSummary(
+    buildNewSession({
+      id: "session-alpha",
+      taskTitle: "Alpha Restored",
+      workspaceLabel: "demo",
+      workspacePath: "/demo",
+      branch: "main",
+      character: "Luna",
+      characterId: "char-1",
+      characterIconPath: "",
+      characterThemeColors: { main: "#6d88ff", sub: "#9fb5ff" },
+      provider: "codex",
+      approvalMode: DEFAULT_APPROVAL_MODE,
+    }),
+  );
+  const beta = projectHomeSessionSummary(
+    buildNewSession({
+      id: "session-beta",
+      taskTitle: "Beta Restored",
+      workspaceLabel: "demo",
+      workspacePath: "/demo",
+      branch: "main",
+      character: "Sora",
+      characterId: "char-2",
+      characterIconPath: "",
+      characterThemeColors: { main: "#6d88ff", sub: "#9fb5ff" },
+      provider: "codex",
+      approvalMode: DEFAULT_APPROVAL_MODE,
+    }),
+  );
+  const summaries = new Map([
+    [alpha.id, alpha],
+    [beta.id, beta],
+  ]);
+  let onSnapshot: ((sessionIds: string[]) => void) | undefined;
+  const invalidationListeners = new Set<
+    (payload: SessionSummaryInvalidation) => void
+  >();
+  const openedSessions: string[] = [];
+  let createdWindows = 0;
+  let service!: SessionWindowRestoreService;
+  const bridge = new SessionWindowBridge({
+    /** 復元時にウィンドウ生成が一切呼ばれないことを数える。 */
+    createWindow() {
+      createdWindows += 1;
+      throw new Error("Restore must not create a window");
+    },
+    /** 会話画面の読込が発生しないことを保証する。 */
+    async loadChatEntry() {
+      throw new Error("Restore must not load chat");
+    },
+    /** 復元経路ではウィンドウ用の同期取得を使わない。 */
+    getSession: () => null,
+    /** 実行中確認を挟まない。 */
+    isRunInFlight: () => false,
+    /** 終了確認は使わない。 */
+    confirmCloseWhileRunning: () => false,
+    /** 開窓一覧の配信を無操作にする。 */
+    broadcastOpenSessionWindowIds() {},
+    /** 監視保持の更新を同じ復元サービスへ保存する。 */
+    persistOpenSessionWindowIds: (ids) => service.saveSnapshot(ids),
+  });
+  service = new SessionWindowRestoreService({
+    storage: {
+      /** 2件の復元候補を返す。 */
+      async loadSnapshot() {
+        return [alpha.id, beta.id];
+      },
+      /** 保存の成否を分離する。 */
+      async saveSnapshot() {},
+    },
+    /** 会話本文を読まず要約の存在だけを返す。 */
+    getSessionSummary: (id) => summaries.get(id) ?? null,
+    /** 実ブリッジの現在状態を照合する。 */
+    getSessionWindowRestoreStates: () => bridge.getSessionWindowRestoreStates(),
+    /** Windowを作らず監視一覧へ復元する。 */
+    restoreMonitorSession: (id) => bridge.restoreMonitorSession(id),
+    /** 監視一覧への復元を Home の購読へ配信する。 */
+    onMonitorSessionsRestored: (ids) => {
+      for (const listener of invalidationListeners) {
+        listener({ scope: "ids", sessionIds: [...ids], detailChanged: false });
+      }
+    },
+    /** 候補変化を Home へ通知する。 */
+    onRestoreSetChanged: (ids) => onSnapshot?.([...ids]),
+  });
+
+  const home = await mountHome({
+    /** 実サービスから初期候補を取得する。 */
+    getSessionWindowRestoreSet: () => service.getSnapshot(),
+    /** 候補変化の購読を保持する。 */
+    subscribeSessionWindowRestoreSet(listener) {
+      onSnapshot = listener;
+      return () => {
+        onSnapshot = undefined;
+      };
+    },
+    /** 実サービスの復元を実行する。 */
+    restoreSessionWindows: () => service.restoreSnapshot(),
+    /** 復元通知を Monitor フックへ届ける。 */
+    subscribeSessionInvalidation(listener) {
+      invalidationListeners.add(listener);
+      return () => invalidationListeners.delete(listener);
+    },
+    /** 実ブリッジの監視集合と未読状態を Monitor ページとして返す。 */
+    listSessionMonitorPage: (request) =>
+      readSessionMonitorPage(
+        {
+          /** 実ブリッジから重複のない監視対象を返す。 */
+          listMonitorSessionIds: () => bridge.listMonitorSessionIds(),
+          /** 監視対象 ID に対応する保存済み要約だけを返す。 */
+          readSummaries: async (ids) =>
+            ids
+              .map((id) => summaries.get(id))
+              .filter((entry): entry is typeof alpha => Boolean(entry)),
+          /** Auxiliary は空とする。 */
+          readAuxiliarySummaries: async () => [],
+          /** 管理子は空とする。 */
+          readManagedSubagents: async () => [],
+          /** ライブ実行なしとする。 */
+          getLiveSessionRun: () => null,
+          /** Alpha にだけ未読結果がある状態を再現する。 */
+          hasUnreadResult: (id) => id === alpha.id,
+        },
+        request,
+      ),
+    /** 行クリック時に開かれた Session ID だけを記録する。 */
+    async openSession(sessionId) {
+      openedSessions.push(sessionId);
+    },
+  });
+
+  try {
+    const charactersTab = Array.from(
+      home.container.querySelectorAll<HTMLButtonElement>('button[role="tab"]'),
+    ).find((button) => button.getAttribute("aria-label") === "Characters");
+    const monitorTab = Array.from(
+      home.container.querySelectorAll<HTMLButtonElement>('button[role="tab"]'),
+    ).find((button) => button.getAttribute("aria-label") === "Monitor");
+    assert.ok(charactersTab && monitorTab);
+
+    await act(async () => charactersTab.click());
+    assert.equal(charactersTab.getAttribute("aria-selected"), "true");
+    assert.equal(home.restoreButton().disabled, false);
+
+    await act(async () => home.restoreButton().click());
+    assert.equal(createdWindows, 0);
+    assert.deepEqual(openedSessions, []);
+    assert.equal(charactersTab.getAttribute("aria-selected"), "true");
+    assert.equal(home.restoreButton().disabled, true);
+
+    await act(async () => monitorTab.click());
+    const rowButtons = Array.from(
+      home.container.querySelectorAll<HTMLButtonElement>(
+        "#home-panel-monitor .home-monitor-parent-button",
+      ),
+    );
+    const titles = rowButtons.map((button) =>
+      button.querySelector(".home-monitor-parent-title")?.textContent?.trim(),
+    );
+    assert.equal(rowButtons.length, 2);
+    assert.deepEqual(
+      new Set(titles),
+      new Set(["Alpha Restored", "Beta Restored"]),
+    );
+    const alphaButton = rowButtons.find((button) =>
+      button.textContent?.includes("Alpha Restored"),
+    );
+    const betaButton = rowButtons.find((button) =>
+      button.textContent?.includes("Beta Restored"),
+    );
+    assert.ok(alphaButton && betaButton);
+    assert.equal(alphaButton.classList.contains("has-unread-result"), true);
+    assert.equal(betaButton.classList.contains("has-unread-result"), false);
+
+    await act(async () => betaButton.click());
+    assert.deepEqual(openedSessions, [beta.id]);
   } finally {
     await home.dispose();
   }

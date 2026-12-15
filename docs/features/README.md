@@ -15,7 +15,7 @@ WithMateの利用者向け機能ガイドです。機能ごとの使い方をま
 - [Git履歴とcommit preview](git-history-and-commit-preview.md)
 - [ローカルPull Requests](local-pull-requests.md)
 - [キーボードショートカット](keyboard-shortcuts.md)
-- [Session Windowの復元](session-window-restore.md)
+- [Sessionの復元](session-window-restore.md)
 - [メッセージ画像のlightbox](../design/message-rich-text.md#image-handling)
 - [WindowsのCopy File](windows-file-object-copy.md)
 - [Prompt Template workspace](prompt-template-workspace.md)

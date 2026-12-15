@@ -3,10 +3,7 @@ import {
   normalizeSessionWindowRestoreIds,
   type SessionWindowRestoreResult,
 } from "../../src-shared/window/session-window-restore.js";
-import type {
-  SessionWindowOpenOptions,
-  SessionWindowRestoreState,
-} from "./session-window-bridge.js";
+import type { SessionWindowRestoreState } from "./session-window-bridge.js";
 
 /** 次回起動で復元する Session ID の永続化境界。 */
 type SessionWindowRestoreStorageLike = {
@@ -16,23 +13,24 @@ type SessionWindowRestoreStorageLike = {
   saveSnapshot(sessionIds: readonly string[]): Promise<void>;
 };
 
-/** 復元対象を保存・検証し、既存ウィンドウの状態と照合するための接続口。 */
+/** 復元対象を保存・検証し、ウィンドウを作らず監視一覧へ戻すための接続口。 */
 type SessionWindowRestoreServiceDeps = {
   storage: SessionWindowRestoreStorageLike;
-  /** 復元前に対象 Session が残っているか確認する。未存在と読み取り失敗は区別する。 */
-  getSession(sessionId: string): Awaitable<unknown | null>;
-  /** 復元開始時に確定済みと作成途中のウィンドウを区別する。 */
+  /** 復元前に対象 Session の要約が存在するか確認する。会話本文は読まず、未存在と読み取り失敗を区別する。 */
+  getSessionSummary(sessionId: string): Awaitable<unknown | null>;
+  /** 復元開始時に既存のウィンドウと監視保持の状態を区別する。 */
   getSessionWindowRestoreStates(): ReadonlyMap<
     string,
     SessionWindowRestoreState
   >;
-  /** 未作成なら指定の表示方法で開き、作成中ならその処理に合流する。 */
-  openSessionWindow(
-    sessionId: string,
-    options: SessionWindowOpenOptions,
-  ): Promise<unknown>;
+  /** ウィンドウを生成せずに対象 Session を監視一覧へ復元する。 */
+  restoreMonitorSession(sessionId: string): Awaitable<void>;
+  /** 監視一覧へ復元した Session 群を Home と独立 Monitor へ通知する。 */
+  onMonitorSessionsRestored?(sessionIds: readonly string[]): void;
   /** 現在の復元候補を購読側へ通知する。通知の失敗で復元結果を覆さない。 */
   onRestoreSetChanged?(sessionIds: readonly string[]): void;
+  /** 消失候補の整理などで保存に失敗した場合の診断通知。 */
+  onSnapshotPersistenceError?(error: unknown): void;
 };
 
 /** 前回からの復元候補と今回開いたウィンドウを別々に管理し、保存と復元に反映する。 */
@@ -119,86 +117,89 @@ export class SessionWindowRestoreService {
     return write;
   }
 
-  /** 作成途中のウィンドウには合流し、未作成の対象は最小化して開く。対象別の失敗は後続処理を止めない。 */
+  /** 既存ウィンドウには触れず、未監視の候補だけを要約確認のうえで監視一覧へ復元する。対象別の失敗は後続を止めない。 */
   async restoreSnapshot(): Promise<SessionWindowRestoreResult> {
-    const initialWindowStates = this.deps.getSessionWindowRestoreStates();
-    const openingResults = new Map<string, Promise<"opened" | "open-failed">>();
-    for (const [sessionId, state] of initialWindowStates.entries()) {
-      if (state.kind !== "opening") {
-        continue;
-      }
-      openingResults.set(
-        sessionId,
-        this.deps
-          .openSessionWindow(sessionId, { presentation: "minimized" })
-          .then(
-            () => "opened",
-            () => "open-failed",
-          ),
-      );
-    }
     const restoreSessionIds = await this.getSnapshot();
+    const initialWindowStates = this.deps.getSessionWindowRestoreStates();
+    /** 既に確定済みウィンドウまたは監視保持にある対象は再復元を要しない。 */
+    const isAlreadyInMonitor = (sessionId: string) => {
+      const kind = initialWindowStates.get(sessionId)?.kind;
+      return kind === "settled-open" || kind === "monitor-only";
+    };
     const candidates = restoreSessionIds.filter(
-      (sessionId) =>
-        initialWindowStates.get(sessionId)?.kind !== "settled-open",
+      (sessionId) => !isAlreadyInMonitor(sessionId),
     );
     this.restoreSet = this.restoreSet.filter(
-      (sessionId) =>
-        initialWindowStates.get(sessionId)?.kind !== "settled-open",
+      (sessionId) => !isAlreadyInMonitor(sessionId),
     );
     const requestedSessionIds: string[] = [];
     const openedSessionIds: string[] = [];
     const failures: SessionWindowRestoreResult["failures"] = [];
+    let missingRemoved = false;
 
     for (const sessionId of candidates) {
       // 手動で開いてから閉じると、まだ復元処理していない対象が消費されることがある。
       if (!this.restoreSet.includes(sessionId)) continue;
       requestedSessionIds.push(sessionId);
-      const initialWindowState = initialWindowStates.get(sessionId);
-      if (initialWindowState?.kind === "opening") {
-        const openingResult = await openingResults.get(sessionId);
-        if (openingResult === "opened") {
-          openedSessionIds.push(sessionId);
-          this.restoreSet = this.restoreSet.filter(
-            (candidate) => candidate !== sessionId,
-          );
-        } else {
-          failures.push({ sessionId, reason: "open-failed" });
-        }
-        continue;
-      }
 
       let session: unknown | null;
       try {
-        session = await this.deps.getSession(sessionId);
+        session = await this.deps.getSessionSummary(sessionId);
       } catch {
         failures.push({ sessionId, reason: "unreadable" });
         continue;
       }
       if (!session) {
         failures.push({ sessionId, reason: "missing" });
-        continue;
-      }
-      if (!this.restoreSet.includes(sessionId)) {
-        requestedSessionIds.pop();
-        continue;
-      }
-      try {
-        await this.deps.openSessionWindow(sessionId, {
-          presentation: "minimized",
-        });
-        openedSessionIds.push(sessionId);
         this.restoreSet = this.restoreSet.filter(
           (candidate) => candidate !== sessionId,
         );
+        missingRemoved = true;
+        continue;
+      }
+      const restoreIndex = this.restoreSet.indexOf(sessionId);
+      if (restoreIndex === -1) {
+        requestedSessionIds.pop();
+        continue;
+      }
+      this.restoreSet = this.restoreSet.filter(
+        (candidate) => candidate !== sessionId,
+      );
+      try {
+        await this.deps.restoreMonitorSession(sessionId);
+        openedSessionIds.push(sessionId);
       } catch {
+        if (!this.restoreSet.includes(sessionId)) {
+          this.restoreSet.splice(
+            Math.min(restoreIndex, this.restoreSet.length),
+            0,
+            sessionId,
+          );
+        }
         failures.push({ sessionId, reason: "open-failed" });
       }
     }
 
+    if (missingRemoved) {
+      void this.saveSnapshot(this.currentSessionIds).catch((error) => {
+        this.deps.onSnapshotPersistenceError?.(error);
+      });
+    }
+    if (openedSessionIds.length > 0) {
+      this.notifyMonitorSessionsRestored(openedSessionIds);
+    }
     this.notifyRestoreSetChanged();
 
     return { requestedSessionIds, openedSessionIds, failures };
+  }
+
+  /** 監視一覧へ復元した Session 群を通知する。通知の例外は復元結果へ伝えない。 */
+  private notifyMonitorSessionsRestored(sessionIds: readonly string[]): void {
+    try {
+      this.deps.onMonitorSessionsRestored?.(sessionIds);
+    } catch {
+      // renderer への通知に失敗しても、invoke の結果が正規の投影結果であることは変わらない。
+    }
   }
 
   /** 更新後の復元候補を通知する。通知の例外は読み取りや復元の結果へ伝えない。 */

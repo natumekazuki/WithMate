@@ -64,7 +64,7 @@ test("復元feedbackは正常系を空にし、失敗したSessionと理由だ�
         { sessionId: "session-d", reason: "open-failed" },
       ],
     }),
-    "Could not restore sessions: session-b (Deleted), session-c (Unavailable), session-d (Could not open window)",
+    "Could not restore sessions: session-b (Deleted), session-c (Unavailable), session-d (Could not add to Monitor)",
   );
   assert.equal(
     buildSessionWindowRestoreFeedback({

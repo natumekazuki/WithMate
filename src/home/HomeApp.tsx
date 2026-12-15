@@ -148,12 +148,13 @@ export default function HomeApp() {
   const pendingSessionWindowRestoreIds = useMemo(
     () =>
       openSessionWindowIdsState.status === "loaded"
-        ? selectPendingSessionWindowRestoreIds(
-            sessionWindowRestoreIds,
-            openSessionWindowIds,
-          )
+        ? selectPendingSessionWindowRestoreIds(sessionWindowRestoreIds, [
+            ...openSessionWindowIds,
+            ...monitorSnapshot.entries.map((entry) => entry.id),
+          ])
         : [],
     [
+      monitorSnapshot.entries,
       openSessionWindowIds,
       openSessionWindowIdsState.status,
       sessionWindowRestoreIds,
