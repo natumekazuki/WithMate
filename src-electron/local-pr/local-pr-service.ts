@@ -695,6 +695,7 @@ export class LocalPrService {
               current,
               origin,
               reconcile,
+              request.input.includeMergeAvailability,
             );
           },
         );
@@ -893,6 +894,7 @@ export class LocalPrService {
     record: LocalPrRecord,
     origin: Origin,
     reconcile?: ReconcileReview,
+    includeMergeAvailability = false,
   ): Promise<LocalPrDetail> {
     if (record.summary.state !== "open") {
       const current = repository
@@ -927,8 +929,8 @@ export class LocalPrService {
       origin,
       observed.review,
     );
-    if (origin === "gui") {
-      result.mergeAvailability =
+    if (origin === "gui" || includeMergeAvailability) {
+      const availability =
         repository && observed.currentTargetCommit
           ? await readLocalPrMergeAvailability(
               repository,
@@ -938,7 +940,9 @@ export class LocalPrService {
                 targetCommit: observed.currentTargetCommit,
               },
             )
-          : { state: "unavailable" };
+          : { state: "unavailable" as const };
+      result.mergeAvailability =
+        origin === "gui" ? availability : { state: availability.state };
     }
     return result;
   }
