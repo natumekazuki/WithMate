@@ -71,5 +71,5 @@ export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_ci_cancel:
     "Request a stop by PR ID, submitted version, and run ID. Stopping is not a confirmed stop.",
   pr_ci_log:
-    "Read a bounded UTF-8 log range by PR ID, version, run ID, and byte offset. Continue at nextOffset.",
+    "Read a bounded UTF-8 log range by PR ID, version, and run ID. Specify a byte offset to read forward; continue at nextOffset while hasMore is true. Use beforeOffset:null for the tail or beforeOffset:<byte offset> for the range ending before that position. beforeOffset takes precedence over offset. For earlier pages, pass the returned startOffset as beforeOffset until it is 0. hasMore only indicates later bytes.",
 } satisfies Record<LocalPrAgentOperation, string>;

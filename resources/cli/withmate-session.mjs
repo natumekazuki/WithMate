@@ -15407,9 +15407,10 @@ var localPrAgentInput = {
 	pr_ci_cancel: strictObject(ciRun),
 	pr_ci_log: strictObject({
 		...ciRun,
-		offset: number().int().nonnegative(),
+		offset: number().int().nonnegative().optional(),
+		beforeOffset: number().int().nonnegative().nullable().optional(),
 		limit: number().int().min(4).max(localPrCiLogLimit).optional()
-	})
+	}).refine(({ offset, beforeOffset }) => offset !== void 0 || beforeOffset !== void 0, { message: "Specify offset or beforeOffset." })
 };
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
 var localPrAgentData = {
@@ -15448,11 +15449,12 @@ var localPrAgentData = {
 	pr_ci_cancel: localPrCiRunSchema,
 	pr_ci_log: strictObject({
 		text: string(),
+		startOffset: number().int().nonnegative().optional(),
 		nextOffset: number().int().nonnegative(),
 		hasMore: boolean()
 	})
 };
-({ ...localPrAgentInput }), localPrAgentInput.pr_submit.extend({ expectedSourceCommit: localPrCommitSchema.optional() }), localPrAgentInput.pr_get.extend({ reviewMode: _enum(["history", "display"]).optional() }), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrAgentInput.pr_ci_log.extend({ beforeOffset: number().int().nonnegative().nullable().optional() }), localPrApprovalTargetSchema.extend({ expectedRepositoryPath: path$1.optional() }), strictObject(prVersion), strictObject({
+({ ...localPrAgentInput }), localPrAgentInput.pr_submit.extend({ expectedSourceCommit: localPrCommitSchema.optional() }), localPrAgentInput.pr_get.extend({ reviewMode: _enum(["history", "display"]).optional() }), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrApprovalTargetSchema.extend({ expectedRepositoryPath: path$1.optional() }), strictObject(prVersion), strictObject({
 	...prVersion,
 	headCommit: localPrCommitSchema,
 	blobId: localPrCommitSchema,
@@ -15484,7 +15486,7 @@ var localPrAgentData = {
 		id: true,
 		state: true
 	}).nullable().optional()
-}), localPrAgentData.pr_ci_log.extend({ startOffset: number().int().nonnegative().optional() }), strictObject({ entries: array(localPrReviewEntrySchema) }), strictObject({
+}), strictObject({ entries: array(localPrReviewEntrySchema) }), strictObject({
 	headCommit: localPrCommitSchema,
 	definition: localPrCiDefinitionSchema,
 	permission: strictObject({
@@ -15544,7 +15546,7 @@ var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_ci_status: "Read the submitted version's CI definition, whether the user allowed that exact definition, and its run history (newest first, 20 per page). A valid definition with allowed:false is waiting for the user to allow it in the Local PR window.",
 	pr_ci_run: "Start a new host CI run only if the user allowed the submitted version's exact CI definition. CI_NOT_ALLOWED means wait for that user action in the Local PR window; do not automatically retry. Returns the accepted run without waiting for completion. Running again creates a new run.\n\nMinimal .withmate/ci.yml at the submitted head:\ncommands:\n  - npm test",
 	pr_ci_cancel: "Request a stop by PR ID, submitted version, and run ID. Stopping is not a confirmed stop.",
-	pr_ci_log: "Read a bounded UTF-8 log range by PR ID, version, run ID, and byte offset. Continue at nextOffset."
+	pr_ci_log: "Read a bounded UTF-8 log range by PR ID, version, and run ID. Specify a byte offset to read forward; continue at nextOffset while hasMore is true. Use beforeOffset:null for the tail or beforeOffset:<byte offset> for the range ending before that position. beforeOffset takes precedence over offset. For earlier pages, pass the returned startOffset as beforeOffset until it is 0. hasMore only indicates later bytes."
 };
 // src-shared/character/character-owner.ts
 /** 保存値から所有者を復元できない場合に割り当てる予約ID。 */
@@ -19404,6 +19406,7 @@ ${LOCAL_PR_AGENT_WORKFLOW}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
 pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
 pr-comment: ${SESSION_OPERATION_DESCRIPTIONS.pr_comment}
+pr-ci-log: ${SESSION_OPERATION_DESCRIPTIONS.pr_ci_log}
 Use schema for exact shared input schemas and operation descriptions.
 `;
 /** コマンド名を内部名に正規化し、単一のJSON入力元と接続先オプションを読み取る。 */

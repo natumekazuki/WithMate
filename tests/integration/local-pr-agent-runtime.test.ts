@@ -338,6 +338,11 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       cliSchema.pr_ci_run.description,
       /\.withmate\/ci\.yml[^\n]*:\ncommands:\n  - npm test/u,
     );
+    const ciLogTool = tools.find(
+      ({ name }) => name === `${toolPrefix}pr_ci_log`,
+    );
+    assert.equal(ciLogTool?.annotations?.readOnlyHint, true);
+    assert.equal(ciLogTool?.description, cliSchema.pr_ci_log.description);
     for (const operation of [
       "pr_create",
       "pr_submit",
@@ -1593,6 +1598,90 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "closed",
     );
     const ciTarget = { prId: prIdB, version: 2 };
+    const logDirectory = join(directory, "ci", "logs");
+    await mkdir(logDirectory, { recursive: true });
+    const syntheticRunId = randomUUID();
+    const otherRunId = randomUUID();
+    for (const [id, text] of [
+      [syntheticRunId, "AAあ🙂Z"],
+      [otherRunId, "other run"],
+    ]) {
+      await worker.stores.localPr.saveCiRun(
+        secondPr.data.repositoryId,
+        prIdB,
+        2,
+        {
+          id,
+          headCommit: v2Head,
+          state: "succeeded",
+          startedAt: "2026-01-01T00:00:00Z",
+          endedAt: "2026-01-01T00:00:01Z",
+          source: "fixture",
+          shell: "sh",
+          timeoutSeconds: 1,
+          exitCode: 0,
+          error: null,
+        },
+      );
+      await writeFile(join(logDirectory, `${id}.log`), text);
+    }
+    /** CLI と認証済み HTTP MCP が保存済みの同じログ範囲を返すことを確かめる。 */
+    const readLog = async (
+      input: Record<string, unknown>,
+      errorCode?: string,
+    ) => {
+      const args = { ...ciTarget, runId: syntheticRunId, ...input };
+      const cliLog = await cli("pr-ci-log", args);
+      const mcpLog = await client.callTool({
+        name: `${toolPrefix}pr_ci_log`,
+        arguments: args,
+      });
+      assert.deepEqual(mcpLog.structuredContent, cliLog.value);
+      if (errorCode) {
+        assert.equal(mcpLog.isError, true);
+        assert.notEqual(cliLog.exit, 0);
+        assert.equal(cliLog.value.code, errorCode);
+        assert.equal(cliLog.value.effect, "none");
+      } else {
+        assert.equal(cliLog.exit, 0, JSON.stringify(cliLog.value));
+        assert.equal(mcpLog.isError, undefined);
+      }
+      return cliLog.value.data;
+    };
+    const tail = await readLog({ beforeOffset: null, limit: 6 });
+    assert.deepEqual(tail, {
+      text: "🙂Z",
+      startOffset: 5,
+      nextOffset: 10,
+      hasMore: false,
+    });
+    assert.deepEqual(
+      await readLog({ beforeOffset: tail.startOffset, limit: 6 }),
+      {
+        text: "AAあ",
+        startOffset: 0,
+        nextOffset: 5,
+        hasMore: true,
+      },
+    );
+    const first = await readLog({ offset: 0, limit: 6 });
+    assert.deepEqual(first, { text: "AAあ", nextOffset: 5, hasMore: true });
+    assert.deepEqual(await readLog({ offset: first.nextOffset }), {
+      text: "🙂Z",
+      nextOffset: 10,
+      hasMore: false,
+    });
+    assert.equal(
+      (await readLog({ runId: otherRunId, beforeOffset: null })).text,
+      "other run",
+    );
+    await readLog({ beforeOffset: null, version: 1 }, "CI_RUN_NOT_FOUND");
+    await readLog(
+      { beforeOffset: null, prId: idA, version: 1 },
+      "CI_RUN_NOT_FOUND",
+    );
+    await readLog({}, "SESSION_INVALID_REQUEST");
+
     const staleReopen = { ...ciTarget, version: 1 };
     const outdated = await cli("pr-reopen", staleReopen);
     assert.equal(outdated.value.code, "VERSION_CHANGED");
