@@ -215,19 +215,15 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     return [...this.activeMonitorRunIds];
   }
 
-  /** Session を監視に残し、閉鎖手続き中に開始した実行も見失わないようにする。 */
+  /** 実行開始に伴う監視保持を登録する。自動監視では次回の復元資格を新規付与しない。 */
   retainSessionForMonitor(sessionId: string): void {
-    const alreadyPresent = this.retainedMonitorSessions.has(sessionId);
-    const alreadyPersisted =
-      this.retainedMonitorSessions.get(sessionId) === true ||
-      this.hasSettledOpenWindow(sessionId);
-    if (!alreadyPresent) this.retainedMonitorSessions.set(sessionId, true);
+    if (!this.retainedMonitorSessions.has(sessionId)) {
+      this.retainedMonitorSessions.set(sessionId, false);
+    }
     const window = this.sessionWindows.get(sessionId);
     // 停止中として閉じる手続きの最中に処理が始まった場合も、後から明示的な終了操作が必要になる。
     if (window && this.retainMonitorOnClose.has(window))
       this.retainMonitorOnClose.set(window, true);
-    if (!alreadyPresent && !alreadyPersisted)
-      void this.persistSnapshotBestEffort();
   }
 
   /** ウィンドウを作らず対象 Session を監視一覧へ復元し、次回の復元候補にも残す。 */
@@ -330,8 +326,8 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
         states.set(sessionId, { kind: "opening" });
       }
     }
-    for (const sessionId of this.retainedMonitorSessions.keys()) {
-      if (!states.has(sessionId)) {
+    for (const [sessionId, restorable] of this.retainedMonitorSessions) {
+      if (restorable && !states.has(sessionId)) {
         states.set(sessionId, { kind: "monitor-only" });
       }
     }
@@ -947,10 +943,10 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     if (this.windowPresentations.get(sessionId)?.window === window)
       this.windowPresentations.delete(sessionId);
     if (retainOnClose || this.deps.isRunInFlight(sessionId)) {
-      // 明示的な閉鎖（Close And Continue を含む）では実行監視だけを続け、次回の復元候補からは外す。
+      // 明示的な閉鎖（Close And Continue を含む）や自動監視では復元資格を新規付与せず、既存の復元保持だけを保つ。
       const nextRestorable =
         retainOnClose === undefined
-          ? (this.retainedMonitorSessions.get(sessionId) ?? true)
+          ? (this.retainedMonitorSessions.get(sessionId) ?? false)
           : false;
       this.retainedMonitorSessions.set(sessionId, nextRestorable);
     } else if (retainOnClose === false) {

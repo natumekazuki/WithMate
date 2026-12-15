@@ -479,3 +479,154 @@ test("HomeのRestore Sessionsはタブを変えずMonitorへ復元し、未読�
     await home.dispose();
   }
 });
+
+// @test-value v2
+// kind = "contract"
+// claim = "前回の有効候補が自動の実行監視で Monitor に表示されていても Home の Restore CTA を無効化せず、Restore 実行で重複なく復元資格を確定できる"
+// oracle = { type = "contract", ref = "src/home/HomeApp.tsx; src-electron/windows/session-window-bridge.ts" }
+// fault = "Monitor 表示中の ID を Home の Restore CTA から除外し、自動監視中の前回候補を復元できなくする"
+// observable = "Restore ボタンの活性状態、Restore 実行後の Monitor 行数・ボタン非活性・Quit 保存候補"
+// observation_boundary = "public-boundary"
+// scope = "home-restore-cta-with-auto-monitor"
+// lifecycle = "permanent"
+// impact = "予約実行などで自動監視された前回候補をユーザーが復元・保持できなくなる"
+// distinction = "Bridge 単体テストでは HomeApp の pendingSessionWindowRestoreIds フィルタによる CTA 無効化を検出できない"
+// @end-test-value
+/** 自動監視だけで Monitor に出ている前回候補でも Home の Restore CTA が有効なまま残り、重複なく復元できることを確かめる。 */
+test("Homeは自動監視だけでMonitor表示中の前回候補をRestore CTAから除外しない", async () => {
+  const alpha = projectHomeSessionSummary(
+    buildNewSession({
+      id: "auto-monitored-alpha",
+      taskTitle: "Auto Monitored Alpha",
+      workspaceLabel: "demo",
+      workspacePath: "/tmp/demo",
+      branch: "",
+      characterId: "char-1",
+      character: "Luna",
+      characterIconPath: "",
+      characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+      approvalMode: DEFAULT_APPROVAL_MODE,
+    }),
+  );
+  let onSnapshot: ((sessionIds: string[]) => void) | undefined;
+  const invalidationListeners = new Set<
+    (payload: SessionSummaryInvalidation) => void
+  >();
+  let persistedSnapshot: string[] = [alpha.id];
+  const writes: Promise<void>[] = [];
+  let bridge!: SessionWindowBridge<never>;
+  const service = new SessionWindowRestoreService({
+    storage: {
+      /** 前回の有効候補として Alpha を返す。 */
+      async loadSnapshot() {
+        return [...persistedSnapshot];
+      },
+      /** 保存された候補一覧を記録する。 */
+      async saveSnapshot(ids) {
+        persistedSnapshot = [...ids];
+      },
+    },
+    /** Alpha の要約存在を返す。 */
+    getSessionSummary: (id) => (id === alpha.id ? alpha : null),
+    /** 実ブリッジの復元状態を渡す。 */
+    getSessionWindowRestoreStates: () => bridge.getSessionWindowRestoreStates(),
+    /** ウィンドウを作らず実ブリッジへ復元する。 */
+    restoreMonitorSession: (id) => bridge.restoreMonitorSession(id),
+    /** 復元通知を Home の Monitor 購読へ届ける。 */
+    onMonitorSessionsRestored: (ids) => {
+      for (const listener of invalidationListeners) {
+        listener({ scope: "ids", sessionIds: [...ids], detailChanged: false });
+      }
+    },
+    /** 候補変化を Home へ通知する。 */
+    onRestoreSetChanged: (ids) => onSnapshot?.([...ids]),
+  });
+  bridge = new SessionWindowBridge({
+    /** Window は作らない。 */
+    createWindow: () => {
+      throw new Error("must not create window");
+    },
+    /** 読込は使わない。 */
+    loadChatEntry: async () => undefined,
+    /** 会話詳細は不要。 */
+    getSession: () => null,
+    /** 自動監視で実行中とする。 */
+    isRunInFlight: () => true,
+    /** 確認は使わない。 */
+    confirmCloseWhileRunning: () => false,
+    /** 開窓一覧通知は使わない。 */
+    broadcastOpenSessionWindowIds() {},
+    /** 保存結果を実復元サービスへ渡す。 */
+    persistOpenSessionWindowIds: (ids) => {
+      const write = service.saveSnapshot(ids);
+      writes.push(write);
+      return write;
+    },
+  });
+
+  // 起動直後に予約実行などで Alpha が自動監視に入った状態を再現する。
+  bridge.updateSessionMonitorRun(alpha.id, alpha.id, true);
+
+  const home = await mountHome({
+    /** 実サービスから未復元候補を取得する。 */
+    getSessionWindowRestoreSet: () => service.getSnapshot(),
+    /** 候補変化の購読を保持する。 */
+    subscribeSessionWindowRestoreSet(listener) {
+      onSnapshot = listener;
+      return () => {
+        onSnapshot = undefined;
+      };
+    },
+    /** 実サービスの復元を実行する。 */
+    restoreSessionWindows: () => service.restoreSnapshot(),
+    /** 復元通知を Monitor フックへ届ける。 */
+    subscribeSessionInvalidation(listener) {
+      invalidationListeners.add(listener);
+      return () => invalidationListeners.delete(listener);
+    },
+    /** 実ブリッジの監視一覧を Monitor ページとして返す。 */
+    listSessionMonitorPage: (request) =>
+      readSessionMonitorPage(
+        {
+          /** 実ブリッジの監視対象を返す。 */
+          listMonitorSessionIds: () => bridge.listMonitorSessionIds(),
+          /** Alpha の要約だけを返す。 */
+          readSummaries: async (ids) => (ids.includes(alpha.id) ? [alpha] : []),
+          /** Auxiliary は空とする。 */
+          readAuxiliarySummaries: async () => [],
+          /** 管理子は空とする。 */
+          readManagedSubagents: async () => [],
+          /** ライブ実行状態は簡略化する。 */
+          getLiveSessionRun: () => null,
+          /** 未読なしとする。 */
+          hasUnreadResult: () => false,
+        },
+        request,
+      ),
+  });
+
+  try {
+    // Monitor に Alpha が表示されていても自動監視だけなので Restore ボタンは有効なまま。
+    const initialRows = home.container.querySelectorAll(
+      "#home-panel-monitor .home-monitor-parent-button",
+    );
+    assert.equal(initialRows.length, 1);
+    assert.equal(home.restoreButton().disabled, false);
+
+    // Restore 実行後は重複せず 1 行のまま CTA が非活性になり、Quit 保存候補にも残る。
+    await act(async () => home.restoreButton().click());
+    await Promise.all(writes);
+    assert.equal(home.restoreButton().disabled, true);
+    assert.equal(
+      home.container.querySelectorAll(
+        "#home-panel-monitor .home-monitor-parent-button",
+      ).length,
+      1,
+    );
+    await bridge.prepareSnapshotForQuit();
+    await Promise.all(writes);
+    assert.deepEqual(persistedSnapshot, [alpha.id]);
+  } finally {
+    await home.dispose();
+  }
+});

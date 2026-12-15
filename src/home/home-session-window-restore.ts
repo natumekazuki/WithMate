@@ -6,7 +6,7 @@ const FAILURE_LABELS = {
   "open-failed": "Could not add to Monitor",
 } as const;
 
-/** 復元の候補から既に開いているか Monitor に表示中の Session を除き、未復元の ID を元の順に残す。 */
+/** 復元の候補から既に開いている Session を除き、未復元の ID を元の順に残す。 */
 export function selectPendingSessionWindowRestoreIds(
   restoreSessionIds: readonly string[],
   openSessionIds: readonly string[],

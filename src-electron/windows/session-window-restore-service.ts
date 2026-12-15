@@ -38,6 +38,7 @@ export class SessionWindowRestoreService {
   private restoreSetLoaded: Promise<void> | null;
   private restoreSet: string[] = [];
   private restoreSetKnown = false;
+  private readonly forgottenSessionIds = new Set<string>();
   private currentSessionIds: string[] = [];
   private writeTail: Promise<void>;
 
@@ -102,6 +103,7 @@ export class SessionWindowRestoreService {
       await this.deps.storage.saveSnapshot(sessionIds);
       if (!this.restoreSetKnown) {
         // 復旧の書き込みを待っている間に出された終了要求のほうが新しい意思を示す。
+        this.forgottenSessionIds.clear();
         this.restoreSet = sessionIds.filter((sessionId) =>
           this.currentSessionIds.includes(sessionId),
         );
@@ -123,29 +125,26 @@ export class SessionWindowRestoreService {
       sessionIds.map((sessionId) => sessionId.trim()).filter(Boolean),
     );
     if (removedIds.size === 0) return Promise.resolve();
-    /** 既知の未復元候補から削除済み ID を外し、変化があったかを返す。 */
-    const applyRemoval = (): boolean => {
-      if (!this.restoreSetKnown) return false;
-      const nextRestoreSet = this.restoreSet.filter(
-        (sessionId) => !removedIds.has(sessionId),
+    if (!this.restoreSetKnown) {
+      // 未読込または一時読込失敗中は保存先を根拠なく上書きせず、読込回復時に除外を反映する。
+      for (const sessionId of removedIds) {
+        this.forgottenSessionIds.add(sessionId);
+      }
+      return (this.restoreSetLoaded ?? Promise.resolve()).then(
+        () => undefined,
+        () => undefined,
       );
-      if (nextRestoreSet.length === this.restoreSet.length) return false;
-      this.restoreSet = nextRestoreSet;
-      this.notifyRestoreSetChanged();
-      return true;
-    };
-    const removedNow = applyRemoval();
-    if (this.restoreSetKnown && !removedNow) return Promise.resolve();
+    }
+    const nextRestoreSet = this.restoreSet.filter(
+      (sessionId) => !removedIds.has(sessionId),
+    );
+    if (nextRestoreSet.length === this.restoreSet.length) {
+      return Promise.resolve();
+    }
+    this.restoreSet = nextRestoreSet;
+    this.notifyRestoreSetChanged();
     const write = this.writeTail
       .then(async () => {
-        if (!this.restoreSetKnown) {
-          try {
-            await this.restoreSetLoaded;
-          } catch {
-            return;
-          }
-          if (!applyRemoval()) return;
-        }
         await this.deps.storage.saveSnapshot(
           normalizeSessionWindowRestoreIds([
             ...this.restoreSet,
@@ -257,14 +256,39 @@ export class SessionWindowRestoreService {
     }
   }
 
-  /** 保存済みの ID を検証して復元候補を確定し、指定時だけ更新を通知する。 */
+  /** 保存済みの ID を検証して復元候補を確定し、未読込中に記録された削除も反映したうえで指定時だけ更新を通知する。 */
   private async loadRestoreSet(notify: boolean): Promise<void> {
     const normalized = normalizeSessionWindowRestoreIds(
       await this.deps.storage.loadSnapshot(),
     );
     if (!normalized)
       throw new Error("The Session Window restore snapshot is invalid.");
-    this.restoreSet = normalized;
+    let filtered = normalized;
+    let removedWhileUnloaded = false;
+    for (;;) {
+      if (this.forgottenSessionIds.size > 0) {
+        const next = filtered.filter(
+          (sessionId) => !this.forgottenSessionIds.has(sessionId),
+        );
+        if (next.length !== filtered.length) removedWhileUnloaded = true;
+        filtered = next;
+        this.forgottenSessionIds.clear();
+      }
+      if (!removedWhileUnloaded) break;
+      try {
+        await this.deps.storage.saveSnapshot(
+          normalizeSessionWindowRestoreIds([
+            ...filtered,
+            ...this.currentSessionIds,
+          ])!,
+        );
+      } catch (error) {
+        this.deps.onSnapshotPersistenceError?.(error);
+      }
+      if (this.forgottenSessionIds.size === 0) break;
+      removedWhileUnloaded = false;
+    }
+    this.restoreSet = filtered;
     this.restoreSetKnown = true;
     if (notify) this.notifyRestoreSetChanged();
   }
