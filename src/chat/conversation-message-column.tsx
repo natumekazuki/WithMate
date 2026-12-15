@@ -56,6 +56,8 @@ import type { MessageNavigatorPage } from "./shell/session-context-pane.js";
 import {
   useSessionTurnQueue,
   QueueActionDiagnostics,
+  isConfirmedQueueInput,
+  sameQueueReceipt,
   type QueueInputAnchor,
 } from "./conversation/use-session-turn-queue.js";
 import { isPreStartTurnFailure } from "../../src-shared/session/session-turn-queue.js";
@@ -698,11 +700,39 @@ export function useConversationMessageColumn({
       anchorBelongsToThread,
     ],
   );
-  const threadReceipts = useMemo(
-    () => allQueue.receipts.filter(receiptBelongsToThread),
-    [allQueue.receipts, receiptBelongsToThread],
-  );
-  const queue = frame ? { ...allQueue, receipts: threadReceipts } : allQueue;
+  const visibleQueueReceipts = useMemo(() => {
+    const failures = allQueue.actionFailures.filter(
+      ({ kind }) => kind === "input",
+    );
+    if (!frame && !failures.length) return allQueue.receipts;
+    return allQueue.receipts.flatMap((receipt) => {
+      const failedInput = !isConfirmedQueueInput(receipt)
+        ? failures.find((failure) => sameQueueReceipt(failure.receipt, receipt))
+        : undefined;
+      if (frame && !receiptBelongsToThread(failedInput?.receipt ?? receipt))
+        return [];
+      const { reason } = receipt;
+      // 同じ手動 Steer の例外だけを本文から除き、原文は操作詳細に残す。
+      if (
+        receipt.state === "interrupted" &&
+        receipt.inputTurnId != null &&
+        receipt.userMessageSeq === null &&
+        reason &&
+        failedInput &&
+        (failedInput.diagnostic === reason ||
+          failedInput.diagnostic ===
+            `Error invoking remote method 'withmate:send-queued-session-input': Error: ${reason}`)
+      )
+        return [{ ...receipt, reason: null }];
+      return [receipt];
+    });
+  }, [
+    allQueue.actionFailures,
+    allQueue.receipts,
+    frame,
+    receiptBelongsToThread,
+  ]);
+  const queue = { ...allQueue, receipts: visibleQueueReceipts };
   const turnQueueReceipts = useMemo(
     () => new Map(queue.receipts.map((receipt) => [receipt.id, receipt])),
     [queue.receipts],
@@ -2762,15 +2792,21 @@ export function useConversationMessageColumn({
   const queueOperations = useMemo(() => {
     if (!allQueue.actionFailures.length) return EMPTY_QUEUE_WARNINGS;
     return allQueue.actionFailures
-      .filter(({ receipt, kind, inputDestination }) => {
+      .filter(({ receipt, kind, inputReceipt, inputDestination }) => {
         if (!frame) return true;
         // 送信者枠に保存される本文と違い、確定した手動 Steer の診断は投入先に属する。
-        if (kind === "input" && receipt.inputTurnId != null && receipt.turnId) {
-          const current = resolveInputAnchor(receipt.turnId);
+        if (kind === "input") {
+          if (
+            !inputReceipt ||
+            !isConfirmedQueueInput(inputReceipt) ||
+            inputReceipt.turnId == null
+          )
+            return receiptBelongsToThread(receipt);
+          const current = resolveInputAnchor(inputReceipt.turnId);
           return anchorBelongsToThread(
             current !== undefined
               ? current
-              : inputDestination?.turnId === receipt.turnId
+              : inputDestination?.turnId === inputReceipt.turnId
                 ? inputDestination.anchor
                 : undefined,
           );

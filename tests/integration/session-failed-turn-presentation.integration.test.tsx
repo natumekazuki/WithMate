@@ -496,7 +496,11 @@ test(
 );
 
 /** 一覧に載らなかった送信の取消が確定したら、別受付の照会に失敗しても待機行と診断を解消する。 */
-async function checkConfirmedCancelAfterReadFailure(explicit: boolean) {
+async function checkConfirmedCancelAfterReadFailure(
+  mode: "lookup" | "explicit" | "uncertain",
+) {
+  const explicit = mode === "explicit";
+  const uncertain = mode === "uncertain";
   const api = loadBenchmarkWindowApi();
   const { main, rows, notifyQueueChanged } =
     await installFailedTurnRetryFixture(api);
@@ -512,6 +516,7 @@ async function checkConfirmedCancelAfterReadFailure(explicit: boolean) {
   let read: "initial" | "failing" | "recovered" = "initial";
   const cancellations: string[] = [];
   const lookups: string[] = [];
+  let enqueues = 0;
   const other: SessionTurnQueueReceipt = {
     ...rows.get(`${main.id}:A`)!,
     id: "other-queued",
@@ -528,6 +533,7 @@ async function checkConfirmedCancelAfterReadFailure(explicit: boolean) {
     return [];
   };
   api.enqueueSessionTurn = async (id, request) => {
+    enqueues++;
     assert.equal(id, main.id);
     assert.equal(request.userMessage, "Immediately cancel this draft");
     const requestId = request.clientRequestId!;
@@ -536,18 +542,21 @@ async function checkConfirmedCancelAfterReadFailure(explicit: boolean) {
       ...example.captured,
       request: { ...request, clientRequestId: requestId },
     };
-    return (saved = {
+    saved = {
       ...example,
       id: "locally-accepted",
       requestId,
-      state: "queued",
+      state: uncertain ? "canceled" : "queued",
       captured,
       accepted: captured,
       dispatched: undefined,
       turnId: null,
       userMessageSeq: null,
       reason: null,
-    });
+    };
+    if (uncertain)
+      throw new Error("Fixture: initial acceptance response was lost");
+    return saved;
   };
   api.getSessionTurnQueueReceipt = async (id, requestId) => {
     assert.equal(id, main.id);
@@ -587,11 +596,17 @@ async function checkConfirmedCancelAfterReadFailure(explicit: boolean) {
     )!;
     assert.equal(send.disabled, false, send.title);
     await act(async () => send.click());
+    /** ローカル受付が解決できるまで、後続送信の導線は確認操作に置き換わる。 */
+    const checkReceipt = () =>
+      Array.from(container.querySelectorAll("button")).find(
+        (button) => button.textContent?.trim() === "Check Receipt",
+      );
+    if (uncertain) assert.ok(checkReceipt());
     /** 取消の実行と診断の確認を、対象の待機行に限定する。 */
     const row = (id: string) =>
       container.querySelector(`[data-queue-receipt-id="${id}"]`)!;
     const details = 'button[aria-label="Queue Cancellation Details"]';
-    for (const id of [saved!.id, other.id]) {
+    for (const id of uncertain ? [other.id] : [saved!.id, other.id]) {
       await act(async () =>
         row(id)
           .querySelector<HTMLButtonElement>(
@@ -617,6 +632,16 @@ async function checkConfirmedCancelAfterReadFailure(explicit: boolean) {
     );
     assert.ok(!row(saved!.id));
     assert.ok(row(other.id).querySelector(details));
+    if (uncertain) {
+      assert.ok(
+        !checkReceipt(),
+        "confirmed cancellation releases the next send despite the separate read failure",
+      );
+      assert.doesNotMatch(
+        container.querySelector("#session-main-chat-pane")?.textContent ?? "",
+        /Immediately cancel this draft/,
+      );
+    }
     const { panel } = await openWarnings(container);
     const retry = panel.querySelector<HTMLButtonElement>(
       'button[aria-label="Retry Queue"]',
@@ -643,9 +668,19 @@ async function checkConfirmedCancelAfterReadFailure(explicit: boolean) {
     assert.ok(!row(saved!.id));
     assert.ok(row(other.id).querySelector(details));
     assert.ok(!retry.isConnected);
+    if (uncertain) assert.ok(!checkReceipt());
+    assert.equal(enqueues, 1);
+    assert.deepEqual(
+      lookups,
+      explicit ? [] : [saved!.requestId, other.requestId],
+    );
     assert.deepEqual(
       cancellations,
-      explicit ? [saved!.id, other.id, saved!.id] : [saved!.id, other.id],
+      explicit
+        ? [saved!.id, other.id, saved!.id]
+        : uncertain
+          ? [other.id]
+          : [saved!.id, other.id],
     );
   } finally {
     await view.close();
@@ -654,10 +689,13 @@ async function checkConfirmedCancelAfterReadFailure(explicit: boolean) {
 
 /** 取消は既存の正本照会でも操作応答でも、他の取得失敗と独立して反映する。 */
 test("confirmed cancel clears a locally accepted send diagnosis despite a later receipt read failure", () =>
-  checkConfirmedCancelAfterReadFailure(false));
+  checkConfirmedCancelAfterReadFailure("lookup"));
 /** IPC の取消確定を受けた行は、一覧を取得できなくても復活させない。 */
 test("explicit cancel clears a locally accepted send despite a failed list refresh", () =>
-  checkConfirmedCancelAfterReadFailure(true));
+  checkConfirmedCancelAfterReadFailure("explicit"));
+/** 受付応答がなくても正本の取消だけは独立して反映し、後続送信を解放する。 */
+test("confirmed cancel releases an unacknowledged submission despite a later receipt read failure", () =>
+  checkConfirmedCancelAfterReadFailure("uncertain"));
 
 /** 別の Auxiliary の表示中に届いた操作診断は、同じ会話・世代へ戻ったときだけ表示する。 */
 test("a detached input diagnostic returns with its Auxiliary, not a different session or incarnation", async () => {

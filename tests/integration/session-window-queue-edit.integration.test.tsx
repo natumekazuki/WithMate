@@ -514,21 +514,55 @@ for (const [order, source, destination] of [
   ["reply-first", "session", "B"],
   ["reply-first", "session", "initial"],
   ["receipt-first", "session", "initial"],
+  ["remount", "session", "initial"],
+  ["interrupted", "gui", "B"],
   ["reply-first", "session", "unknown"],
 ] as const) {
   /** 操作前の相手と実際に入力した相手が違う場合の診断を実 Window で確認する。 */
   test(`Main Steer diagnosis follows the saved turn after the bridge is retired (${order}, ${source}, ${destination})`, async () => {
     const reply = Promise.withResolvers<SessionTurnQueueReceipt>();
     const diagnostic = "Fixture: queued input runtime recovery failed";
+    const responseDiagnostic =
+      order === "interrupted"
+        ? `Error invoking remote method 'withmate:send-queued-session-input': Error: ${diagnostic}`
+        : diagnostic;
     const turnId = "running-withmate-turn";
     const inputText = "Saved current-turn input";
     let completed = false;
+    let ended = false;
     let saved = false;
     let lookups = 0;
     let saveMessages!: () => void;
     let endLive!: () => void;
     const calls: string[][] = [];
     const view = await mount(true, (api, queued, [a, b], main) => {
+      if (order === "remount") {
+        api.subscribeLiveSessionRunStatus = () => () => {};
+        const listAuxiliary = api.listAuxiliarySessions;
+        const getAuxiliary = api.getAuxiliarySession;
+        const childId = "managed-interlude";
+        api.listAuxiliarySessions = async (id, caller) => {
+          const list = await listAuxiliary(id);
+          if (!caller) return list;
+          return caller.sessionId === main.id
+            ? [{ ...list[0], id: childId, title: "Managed interlude" }]
+            : [];
+        };
+        api.getAuxiliarySession = async (id) => {
+          if (id !== childId) return getAuxiliary(id);
+          const [manual] = await listAuxiliary(main.id);
+          const child = await getAuxiliary(manual.id);
+          return (
+            child && {
+              ...child,
+              id,
+              title: "Managed interlude",
+              messages: [],
+              messageCount: 0,
+            }
+          );
+        };
+      }
       a.inboundTurnIds = [];
       b.inboundTurnIds = destination === "B" ? [turnId] : [];
       b.messageIndexes = destination === "initial" ? [] : [0];
@@ -605,6 +639,7 @@ for (const [order, source, destination] of [
       });
       const getLiveRun = api.getLiveSessionRun;
       api.getLiveSessionRun = async (id) => {
+        if (id === main.id && ended) return null;
         const run = await getLiveRun(id);
         return run && id === main.id
           ? {
@@ -630,6 +665,7 @@ for (const [order, source, destination] of [
         return () => void liveListeners.delete(listener);
       };
       endLive = () => {
+        ended = true;
         liveListeners.forEach((listener) => listener(main.id, null));
       };
       const list = api.listSessionTurnQueue;
@@ -641,10 +677,11 @@ for (const [order, source, destination] of [
         return completed
           ? {
               ...queued,
-              state: "completed",
+              state: order === "interrupted" ? "interrupted" : "completed",
               turnId,
-              inputTurnId: turnId,
-              userMessageSeq: 1,
+              inputTurnId: "running",
+              userMessageSeq: order === "interrupted" ? null : 1,
+              reason: order === "interrupted" ? diagnostic : null,
             }
           : queued;
       };
@@ -676,7 +713,7 @@ for (const [order, source, destination] of [
         await view.click(details);
         assert.equal(
           panel.querySelector(".conversation-warning-diagnostic")?.textContent,
-          diagnostic,
+          responseDiagnostic,
         );
       }
       await view.click(trigger);
@@ -700,7 +737,41 @@ for (const [order, source, destination] of [
         await view.refreshConversation();
         assert.ok(pane.textContent?.includes(inputText));
       }
-      await act(async () => reply.reject(new Error(diagnostic)));
+      if (order === "remount") {
+        const originalList = pane.querySelector(".session-message-list");
+        assert.ok(originalList);
+        const header = view.dom.window.document.querySelector(
+          ".main-thread-header",
+        )!;
+        await view.click(
+          header.querySelector<HTMLButtonElement>(
+            'button[aria-label="Subagents"]',
+          )!,
+        );
+        await view.click(
+          [
+            ...header.querySelectorAll<HTMLButtonElement>('[role="option"]'),
+          ].find((option) =>
+            option.textContent?.includes("Managed interlude"),
+          )!,
+        );
+        assert.equal(originalList.isConnected, false);
+        assert.ok(header.querySelector('[aria-label="Back to Caller"]'));
+        completed = true;
+        saveMessages();
+        await act(async () => endLive());
+        await act(async () => reply.reject(new Error(responseDiagnostic)));
+        assert.equal(lookups, 0);
+        await view.click(
+          header.querySelector<HTMLButtonElement>(
+            '[aria-label="Back to Caller"]',
+          )!,
+        );
+        await view.refreshConversation();
+        assert.equal(lookups, 1);
+      } else {
+        await act(async () => reply.reject(new Error(responseDiagnostic)));
+      }
       if (order === "not-sent") {
         await view.switchFrame("A");
         assert.ok(
@@ -710,6 +781,32 @@ for (const [order, source, destination] of [
         );
         await view.switchFrame("B");
         assert.equal(await headerHasInputWarning(), false);
+        assert.equal(calls.length, 1);
+        return;
+      }
+      if (order === "interrupted") {
+        completed = true;
+        await view.refreshQueue();
+        await view.switchFrame("B");
+        assert.equal(await headerHasInputWarning(), false);
+        assert.doesNotMatch(
+          pane.textContent ?? "",
+          /Original queued message 0/,
+        );
+        for (const frame of ["A", "ALL"]) {
+          await view.switchFrame(frame);
+          assert.match(pane.textContent ?? "", /Original queued message 0/);
+          assert.match(
+            pane.textContent ?? "",
+            /Input acceptance could not be confirmed/,
+          );
+          assert.doesNotMatch(
+            pane.textContent ?? "",
+            /Fixture: queued input runtime recovery failed/,
+          );
+          assert.equal(await headerHasInputWarning(), true);
+        }
+        assert.equal(lookups, 1);
         assert.equal(calls.length, 1);
         return;
       }
