@@ -566,10 +566,17 @@ export function useConversationMessageColumn({
               receipt.incarnationId === liveReceipt.incarnationId)),
       )
     : undefined;
+  const inboundTurnChild = useCallback(
+    (turnId: string | null | undefined) =>
+      turnId
+        ? children?.find(({ inboundTurnIds }) =>
+            inboundTurnIds.includes(turnId),
+          )
+        : undefined,
+    [children],
+  );
   const liveChild = currentTurnId
-    ? (children?.find(({ inboundTurnIds }) =>
-        inboundTurnIds.includes(currentTurnId),
-      ) ??
+    ? (inboundTurnChild(currentTurnId) ??
       (entry && findChild(receiptFrame(entry))))
     : undefined;
   const awaitingLiveFrame =
@@ -581,6 +588,20 @@ export function useConversationMessageColumn({
     !mainThreads?.initialMessageIndexes.includes(liveReceipt.userMessageSeq);
   const liveBelongsHere = !frame || (!awaitingLiveFrame && child === liveChild);
   const liveRun = liveBelongsHere ? rawLiveRun : null;
+  /** 投入先の所属には開始入力だけを使い、追加入力の送信元とは区別する。 */
+  const startBelongsToThread = useCallback(
+    (start: SessionTurnQueueReceipt | undefined, liveStartSeq?: number) => {
+      const target = start && receiptFrame(start);
+      if (target !== undefined)
+        return target === null
+          ? !child
+          : !!child &&
+              conversationPeerKey(target) === conversationPeerKey(child.target);
+      const seq = start?.userMessageSeq ?? liveStartSeq;
+      return seq !== undefined && threadFullIndexes?.has(seq);
+    },
+    [receiptFrame, child, threadFullIndexes],
+  );
   /** 現在の相手枠に、受付の入力を表示するか判定する。 */
   const receiptBelongsToThread = useCallback(
     (receipt: SessionTurnQueueReceipt) => {
@@ -595,27 +616,12 @@ export function useConversationMessageColumn({
           threadFullIndexes?.has(receipt.userMessageSeq)
         )
           return true;
-        const owner = receipt.turnId
-          ? children?.find(({ inboundTurnIds }) =>
-              inboundTurnIds.includes(receipt.turnId!),
-            )
-          : undefined;
+        const owner = inboundTurnChild(receipt.turnId);
         if (owner) return owner === child;
         // 実行中の開始受付情報が、スレッドのインデックスより先に到着する場合がある。
         // 一致する WithMate Turn だけを使い、予約行が以前属していたフレームは使わない。
-        if (receipt.turnId === currentTurnId && entry) {
-          const startFrame = receiptFrame(entry);
-          if (startFrame !== undefined)
-            return startFrame === null
-              ? !child
-              : !!child &&
-                  conversationPeerKey(startFrame) ===
-                    conversationPeerKey(child.target);
-          return (
-            entry.userMessageSeq !== null &&
-            threadFullIndexes?.has(entry.userMessageSeq)
-          );
-        }
+        if (receipt.turnId === currentTurnId && entry)
+          return startBelongsToThread(entry);
         return false;
       }
       const target = receiptFrame(receipt);
@@ -633,7 +639,16 @@ export function useConversationMessageColumn({
         ? owner === child
         : threadFullIndexes?.has(receipt.userMessageSeq);
     },
-    [threadFullIndexes, receiptFrame, children, child, currentTurnId, entry],
+    [
+      threadFullIndexes,
+      receiptFrame,
+      children,
+      child,
+      currentTurnId,
+      entry,
+      inboundTurnChild,
+      startBelongsToThread,
+    ],
   );
   const threadReceipts = useMemo(
     () => allQueue.receipts.filter(receiptBelongsToThread),
@@ -2680,14 +2695,36 @@ export function useConversationMessageColumn({
     (session?.accessMode !== undefined && session.accessMode !== "active");
   const liveReadError =
     enabled && liveRunOverride === undefined ? liveState.liveReadError : "";
+  const liveStartSeq =
+    rawLiveRun?.sessionId === sessionId &&
+    liveReceipt?.incarnationId === queueIncarnationId
+      ? liveReceipt?.userMessageSeq
+      : undefined;
   const queueOperations = useMemo(
     () =>
       allQueue.actionFailures
         .filter(({ receipt, kind }) => {
           if (!frame) return true;
-          // 保存済みの追加入力は、履歴との引き継ぎ後も実際に入力した Turn に属する。
-          if (kind === "input" && receipt.inputTurnId != null)
-            return receiptBelongsToThread(receipt);
+          // 送信者枠に保存される本文と違い、確定した手動 Steer の診断は投入先に属する。
+          if (
+            kind === "input" &&
+            receipt.inputTurnId != null &&
+            receipt.turnId
+          ) {
+            const destination = inboundTurnChild(receipt.turnId);
+            if (destination) return destination === child;
+            const sameLiveTurn = receipt.turnId === currentTurnId;
+            const start =
+              (sameLiveTurn ? entry : undefined) ??
+              allQueue.receipts.find(
+                (item) =>
+                  item.turnId === receipt.turnId && item.inputTurnId == null,
+              );
+            return startBelongsToThread(
+              start,
+              sameLiveTurn ? liveStartSeq : undefined,
+            );
+          }
           // 行がなくなった他の診断も、操作時の受付から同じ相手枠を引ける。
           const current = allQueue.receipts.find(
             (item) => item.id === receipt.id,
@@ -2700,7 +2737,18 @@ export function useConversationMessageColumn({
           message: diagnostic,
           guidance,
         })),
-    [allQueue.actionFailures, allQueue.receipts, frame, receiptBelongsToThread],
+    [
+      allQueue.actionFailures,
+      allQueue.receipts,
+      frame,
+      child,
+      inboundTurnChild,
+      currentTurnId,
+      entry,
+      liveStartSeq,
+      startBelongsToThread,
+      receiptBelongsToThread,
+    ],
   );
   const renderQueueTail = useMemo(
     () =>

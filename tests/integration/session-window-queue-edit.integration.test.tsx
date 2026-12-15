@@ -507,21 +507,58 @@ test("Main queue move diagnostics stay with their peer after switching and after
   }
 });
 
-for (const order of ["reply-first", "receipt-first", "not-sent"] as const) {
+for (const [order, source, destination] of [
+  ["reply-first", "gui", "B"],
+  ["receipt-first", "gui", "B"],
+  ["not-sent", "gui", "B"],
+  ["reply-first", "session", "B"],
+  ["reply-first", "session", "initial"],
+  ["reply-first", "session", "unknown"],
+] as const) {
   /** 操作前の相手と実際に入力した相手が違う場合の診断を実 Window で確認する。 */
-  test(`Main Steer diagnosis follows the saved turn after the bridge is retired (${order})`, async () => {
+  test(`Main Steer diagnosis follows the saved turn after the bridge is retired (${order}, ${source}, ${destination})`, async () => {
     const reply = Promise.withResolvers<SessionTurnQueueReceipt>();
     const diagnostic = "Fixture: queued input runtime recovery failed";
-    const turnId = "peer-b-running-turn";
+    const turnId = "running-withmate-turn";
+    const inputText = "Saved current-turn input";
     let completed = false;
     let saved = false;
     let lookups = 0;
     let saveMessages!: () => void;
+    let endLive!: () => void;
     const calls: string[][] = [];
     const view = await mount(true, (api, queued, [a, b], main) => {
       a.inboundTurnIds = [];
-      b.inboundTurnIds = [turnId];
-      b.messageIndexes = [0];
+      b.inboundTurnIds = destination === "B" ? [turnId] : [];
+      b.messageIndexes = destination === "initial" ? [] : [0];
+      if (destination === "initial") {
+        const read = api.readSessionExecution;
+        api.readSessionExecution = (async (...args: Parameters<typeof read>) =>
+          args[1] === "read_conversation_threads"
+            ? { ok: true, initialMessageIndexes: [0], children: [a, b] }
+            : read(...args)) as typeof read;
+      }
+      if (source === "session") {
+        queued.captured.origin = {
+          kind: "session",
+          operation: "send",
+          actorKind: "main",
+          actorSessionId: a.target.sessionId,
+          actorIncarnationId: a.target.incarnationId,
+          actorTurnId: "released-source-turn",
+          targetSessionId: main.id,
+          targetIncarnationId: queued.incarnationId,
+          deliveryTiming: "after_source_turn",
+          actorSnapshot: {
+            sessionTitle: a.title,
+            character: { id: "peer-a", name: a.title, iconPath: "" },
+          },
+        };
+        delete queued.captured.request.mainConversationFrame;
+        queued.accepted = structuredClone(queued.captured);
+        queued.sourceTurnPhase = "completed";
+        queued.sourceTurnPendingRelease = false;
+      }
       const started: Message = {
         role: "user",
         text: "Peer B started this turn",
@@ -529,7 +566,7 @@ for (const order of ["reply-first", "receipt-first", "not-sent"] as const) {
       };
       const input: Message = {
         role: "user",
-        text: "Saved input in Peer B's turn",
+        text: inputText,
         historyIndex: 1,
         turnInput: {
           turnId,
@@ -545,7 +582,8 @@ for (const order of ["reply-first", "receipt-first", "not-sent"] as const) {
         main.updatedAt = new Date(
           Date.parse(main.updatedAt) + 1000,
         ).toISOString();
-        b.messageIndexes = [0, 1];
+        if (source === "session") a.messageIndexes = [1];
+        else b.messageIndexes = [0, 1];
         saved = true;
       };
       const getSession = api.getSession;
@@ -567,7 +605,31 @@ for (const order of ["reply-first", "receipt-first", "not-sent"] as const) {
       const getLiveRun = api.getLiveSessionRun;
       api.getLiveSessionRun = async (id) => {
         const run = await getLiveRun(id);
-        return run && id === main.id ? { ...run, sessionTurnId: turnId } : run;
+        return run && id === main.id
+          ? {
+              ...run,
+              sessionTurnId: turnId,
+              ...(destination === "initial"
+                ? {
+                    queueReceipt: {
+                      id: "initial-start",
+                      incarnationId: queued.incarnationId,
+                      userMessageSeq: 0,
+                    },
+                  }
+                : {}),
+            }
+          : run;
+      };
+      const liveListeners = new Set<
+        Parameters<WithMateWindowApi["subscribeLiveSessionRun"]>[0]
+      >();
+      api.subscribeLiveSessionRun = (listener) => {
+        liveListeners.add(listener);
+        return () => void liveListeners.delete(listener);
+      };
+      endLive = () => {
+        liveListeners.forEach((listener) => listener(main.id, null));
       };
       const list = api.listSessionTurnQueue;
       api.listSessionTurnQueue = async (id) =>
@@ -635,7 +697,7 @@ for (const order of ["reply-first", "receipt-first", "not-sent"] as const) {
         assert.equal(lookups, 1);
         saveMessages();
         await view.refreshConversation();
-        assert.match(pane.textContent ?? "", /Saved input in Peer B's turn/);
+        assert.ok(pane.textContent?.includes(inputText));
       }
       await act(async () => reply.reject(new Error(diagnostic)));
       if (order === "not-sent") {
@@ -657,17 +719,21 @@ for (const order of ["reply-first", "receipt-first", "not-sent"] as const) {
         saveMessages();
         await view.refreshConversation();
       }
+      if (source === "session" && destination === "B")
+        await act(async () => endLive());
       for (const frame of ["B", "ALL", "A", view.mainTitle]) {
         await view.switchFrame(frame);
         assert.equal(
-          pane.textContent!.includes("Saved input in Peer B's turn"),
-          frame === "B" || frame === "ALL",
+          pane.textContent!.includes(inputText),
+          frame === (source === "session" ? "A" : "B") || frame === "ALL",
           frame,
         );
         assert.ok(!pane.querySelector(row), frame);
         assert.equal(
           await headerHasInputWarning(),
-          frame === "B" || frame === "ALL",
+          frame ===
+            (destination === "initial" ? view.mainTitle : destination) ||
+            frame === "ALL",
           frame,
         );
       }
