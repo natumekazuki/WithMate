@@ -140,6 +140,10 @@ test("host CI only accepts GUI repository permission and runs the submitted tree
   await writeFile(config, "uncommitted invalid yaml\n");
   git(f.root, "sparse-checkout", "set", "--no-cone", "/base.txt");
   const target = { prId: pr.id, version: 2 };
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).approvalRequest,
+    "preparing",
+  );
   const permission = await reviewedPermission(f, target, true);
   rejected(await f.execute("pr_ci_run", target), "CI_NOT_ALLOWED");
   rejected(await f.execute("pr_ci_set_permission", permission), "GUI_REQUIRED");
@@ -2063,6 +2067,7 @@ test("Local PR follows a clean forward target without resubmitting or reusing ap
   const read = { prId: pr.id };
   for (const origin of ["agent", "gui"] as const) {
     const result = value<"pr_get">(await f.execute("pr_get", read, origin));
+    assert.equal(result.approvalRequest, "preparing");
     assert.deepEqual(result.review, {
       state: "target-advanced",
       approvalTarget: advanced,
@@ -2105,6 +2110,187 @@ test("Local PR follows a clean forward target without resubmitting or reusing ap
     git(f.root, "show", "-s", "--format=%P", "HEAD"),
     `${advanced.targetCommit} ${f.head}`,
   );
+});
+
+/** 依頼は DB の最新版にだけ保存し、実効承認や Git の照合とは独立して扱う。 */
+test("Local PR requests approval once per submission across restart, revoke and Git changes", async (t) => {
+  const f = await fixture(t);
+  const pr = await f.create();
+  const next = { prId: pr.id, version: 1 };
+  /** ネイティブ通知に渡される保存確定イベントだけを見る。 */
+  const requests = () =>
+    f.changeEvents.flatMap((event) =>
+      event.kind === "approval-requested" && event.notifyUser
+        ? [event.pr.latestVersion]
+        : [],
+    );
+  /** 再起動後も公開の照会経路を通し、保存値と実効承認を確認する。 */
+  const read = async () =>
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id }));
+
+  await f.restart();
+  assert.equal((await read()).approvalRequest, "preparing");
+  const pair = pr.review!.approvalTarget!;
+  assert.equal(
+    value<"approve">(await f.execute("approve", pair, "gui")).review?.approved,
+    true,
+  );
+  assert.equal(
+    value<"revoke">(await f.execute("revoke", pair, "gui")).approvalRequest,
+    "preparing",
+  );
+  assert.deepEqual(requests(), []);
+
+  const executions = await Promise.all([
+    f.execute("pr_request_approval", next),
+    f.execute("pr_request_approval", next, "gui"),
+  ]);
+  for (const result of executions)
+    assert.deepEqual(value<"pr_request_approval">(result), next);
+  assert.deepEqual(requests(), [1]);
+  assert.equal(
+    value<"pr_list">(await f.execute("pr_list", {})).entries[0]
+      ?.approvalRequest,
+    "awaiting-approval",
+  );
+  rejected(await f.execute("pr_merge", next), "APPROVAL_REQUIRED");
+  await f.restart();
+  assert.equal((await read()).approvalRequest, "awaiting-approval");
+  value(await f.execute("pr_request_approval", next));
+  value(await f.execute("approve", pair, "gui"));
+  assert.equal(
+    value<"revoke">(await f.execute("revoke", pair, "gui")).approvalRequest,
+    "awaiting-approval",
+  );
+  value(await f.execute("approve", pair, "gui"));
+  await writeFile(path.join(f.root, "target-only.txt"), "another change\n");
+  git(f.root, "add", "target-only.txt");
+  git(f.root, "commit", "-qm", "Advance target");
+  const advanced = await read();
+  assert.equal(advanced.review?.approved, false);
+  assert.equal(advanced.approvalRequest, "awaiting-approval");
+  assert.deepEqual(requests(), [1]);
+
+  const submitted = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit: f.head,
+    }),
+  );
+  assert.equal(submitted.approval, null);
+  assert.equal(submitted.approvalRequest, "preparing");
+  rejected(await f.execute("pr_request_approval", next), "VERSION_CHANGED");
+  assert.deepEqual(requests(), [1]);
+
+  // 依頼は Git の比較可否を変更せず、source ref が欠落していても保存できる。
+  git(f.source, "switch", "--detach", f.head);
+  git(f.root, "branch", "-D", "topic");
+  const v2 = { ...next, version: 2 };
+  value(await f.execute("pr_request_approval", v2));
+  const missing = await read();
+  assert.equal(missing.review?.state, "source-missing");
+  assert.equal(missing.approvalRequest, "awaiting-approval");
+  assert.deepEqual(requests(), [1, 2]);
+  const closed = value<"pr_close">(await f.execute("pr_close", v2));
+  assert.equal(closed.approvalRequest, null);
+  rejected(await f.execute("pr_request_approval", v2), "PR_NOT_OPEN");
+});
+
+/** 初回の依頼でも同版の再依頼でも、詳細を再表示する前に両一覧へ最新の観測を反映する。 */
+test("requesting and re-requesting Local PR approval reconcile GUI approval in both lists", async (t) => {
+  const notices: LocalPrReviewNotice[] = [];
+  const f = await fixture(t, {
+    /** 承認依頼の保存と、既存の Session 宛通知を区別する。 */
+    notifyReview: async (_recipient, notice) => {
+      notices.push(notice);
+    },
+  });
+  const approved = await f.create("Still approved");
+  const stale = await f.create("First request after target advance");
+  const repeated = await f.create("Repeat request after target advance");
+  const repeatedRequest = { prId: repeated.id, version: 1 };
+  value(await f.execute("pr_request_approval", repeatedRequest, "agent"));
+  for (const pr of [approved, stale, repeated])
+    value(await f.execute("approve", pr.review!.approvalTarget!, "gui"));
+  f.changeEvents.length = 0;
+  notices.length = 0;
+
+  const activeRequest = { prId: approved.id, version: 1 };
+  value(await f.execute("pr_request_approval", activeRequest, "gui"));
+  const active = value<"pr_get">(
+    await f.execute("pr_get", { prId: approved.id }),
+  );
+  assert.equal(active.review?.approved, true);
+  assert.equal(active.approvalRequest, "awaiting-approval");
+  const previous = value<"pr_list">(
+    await f.execute("pr_list", {}, "gui"),
+  ).entries.find(({ id }) => id === repeated.id);
+  assert.equal(previous?.review?.approved, true);
+
+  git(
+    f.root,
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "Advance target outside WithMate",
+  );
+  const request = { prId: stale.id, version: 1 };
+  value(await f.execute("pr_request_approval", request, "agent"));
+  const beforeRetry = f.changeEvents.length;
+  value(await f.execute("pr_request_approval", repeatedRequest, "agent"));
+  assert.deepEqual(
+    f.changeEvents
+      .slice(beforeRetry)
+      .flatMap((event) =>
+        event.kind === "reviewed"
+          ? event.entries.map(({ prId, review }) => [prId, review.state])
+          : [],
+      ),
+    [[repeated.id, "target-advanced"]],
+  );
+  const overview = new LocalPrOverviewService(() => ({
+    generation: f,
+    store: f.stores.localPr,
+  }));
+  const rows = await overview.listRows({
+    repositoryId: stale.repositoryId,
+    state: "open",
+    inspect: false,
+  });
+  const list = value<"pr_list">(await f.execute("pr_list", {}, "gui"));
+  for (const pr of [stale, repeated]) {
+    const entry = list.entries.find(({ id }) => id === pr.id);
+    const detail = value<"pr_get">(
+      await f.execute("pr_get", { prId: pr.id }, "gui"),
+    );
+    for (const row of [rows.find(({ id }) => id === pr.id), entry, detail]) {
+      assert.ok(row);
+      assert.equal(row.approvalRequest, "awaiting-approval");
+      assert.equal(row.review?.state, "target-advanced");
+      assert.equal(row.review?.approved, false);
+    }
+    if (pr.id === repeated.id) {
+      assert.equal(entry?.updatedAt, previous?.updatedAt);
+      assert.equal(detail.updatedAt, previous?.updatedAt);
+    }
+    assert.equal(detail.approval?.headCommit, f.head);
+  }
+
+  await f.restart();
+  const eventCount = f.changeEvents.length;
+  value(await f.execute("pr_request_approval", repeatedRequest, "agent"));
+  value(await f.execute("pr_request_approval", request, "gui"));
+  assert.equal(f.changeEvents.length, eventCount);
+  assert.deepEqual(
+    f.changeEvents.flatMap((event) =>
+      event.kind === "approval-requested" && event.notifyUser
+        ? [event.pr.id]
+        : [],
+    ),
+    [stale.id],
+  );
+  assert.deepEqual(notices, []);
 });
 
 /** シリアル処理中や実マージの直前に Git が動いても、別の組を確定しない。 */
