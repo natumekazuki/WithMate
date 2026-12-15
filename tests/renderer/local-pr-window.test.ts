@@ -934,6 +934,28 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     assert.equal(statusButton().getAttribute("aria-expanded"), "false");
     assert.equal(dom.window.document.activeElement, statusButton());
+    fail = true;
+    await act(async () => button("Refresh Git Status").click());
+    assert.equal(
+      statusButton().getAttribute("aria-label"),
+      "Review Status: Review Unavailable",
+    );
+    assert.doesNotMatch(
+      first.querySelector(".local-pr-pr-meta")?.textContent ?? "",
+      /Approved|Preparing|Awaiting Approval/,
+    );
+    assert.match(first.querySelector("h2")?.textContent ?? "", /Review me/);
+    assert.equal(button("Merge").disabled, true);
+    fail = false;
+    await act(async () => button("Retry").click());
+    assert.equal(
+      statusButton().getAttribute("aria-label"),
+      "Review Status: Approved, Unresolved Conflicts",
+    );
+    assert.match(
+      first.querySelector(".local-pr-pr-meta")?.textContent ?? "",
+      /Approved/,
+    );
     detail.mergeAvailability = {
       state: "unavailable",
       worktreePath: "C:/fixture/checkout",

@@ -1748,27 +1748,26 @@ export class LocalPrService {
   ): Promise<LocalPrData<"pr_request_approval">> {
     ctx.guard();
     const latest = requireOpenVersion(record, input.version);
-    if (projectLocalPrApprovalRequest(record.summary) === "awaiting-approval")
-      return input;
+    const alreadyRequested =
+      projectLocalPrApprovalRequest(record.summary) === "awaiting-approval";
     const repository = await this.resolveSavedRepository(
       record.repositoryPath,
     ).catch(() => null);
     const observed = await this.observe(ctx.store, repository, record, latest);
-    const observation = recordableObservation(
-      observed,
-      latest.version,
-      record.observation,
-    );
     await ctx.assertCaller?.();
-    // 一覧が、依頼だけ新しく実効承認は古い状態を読み取らないよう一緒に確定する。
-    await this.save(ctx, record, {
-      summary: {
-        ...this.touched(record),
-        lastApprovalRequest: { version: input.version, active: true },
-      },
-      approval: record.approval,
-      observation,
-    });
+    const savedObservation = alreadyRequested
+      ? undefined
+      : recordableObservation(observed, latest.version, record.observation);
+    // 新しい依頼は実効承認の観測と一緒に確定し、再依頼では観測だけを更新する。
+    if (savedObservation)
+      await this.save(ctx, record, {
+        summary: {
+          ...this.touched(record),
+          lastApprovalRequest: { version: input.version, active: true },
+        },
+        approval: record.approval,
+        observation: savedObservation,
+      });
     await this.recordObservation(
       ctx.store,
       record.repositoryId,
@@ -1782,7 +1781,7 @@ export class LocalPrService {
       {
         assertOwner: ctx.assertOwner,
         actor: ctx.actor,
-        savedObservation: observation,
+        savedObservation,
       },
     );
     return input;

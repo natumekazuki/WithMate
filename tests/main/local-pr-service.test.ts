@@ -2197,8 +2197,8 @@ test("Local PR requests approval once per submission across restart, revoke and 
   rejected(await f.execute("pr_request_approval", v2), "PR_NOT_OPEN");
 });
 
-/** 詳細の再表示で Git を読み直す前に、承認依頼だけで両一覧が最新の承認状況を返す。 */
-test("requesting Local PR approval reconciles an existing GUI approval before publishing the change", async (t) => {
+/** 初回の依頼でも同版の再依頼でも、詳細を再表示する前に両一覧へ最新の観測を反映する。 */
+test("requesting and re-requesting Local PR approval reconcile GUI approval in both lists", async (t) => {
   const notices: LocalPrReviewNotice[] = [];
   const f = await fixture(t, {
     /** 承認依頼の保存と、既存の Session 宛通知を区別する。 */
@@ -2207,8 +2207,11 @@ test("requesting Local PR approval reconciles an existing GUI approval before pu
     },
   });
   const approved = await f.create("Still approved");
-  const stale = await f.create("Target advanced");
-  for (const pr of [approved, stale])
+  const stale = await f.create("First request after target advance");
+  const repeated = await f.create("Repeat request after target advance");
+  const repeatedRequest = { prId: repeated.id, version: 1 };
+  value(await f.execute("pr_request_approval", repeatedRequest, "agent"));
+  for (const pr of [approved, stale, repeated])
     value(await f.execute("approve", pr.review!.approvalTarget!, "gui"));
   f.changeEvents.length = 0;
   notices.length = 0;
@@ -2220,6 +2223,10 @@ test("requesting Local PR approval reconciles an existing GUI approval before pu
   );
   assert.equal(active.review?.approved, true);
   assert.equal(active.approvalRequest, "awaiting-approval");
+  const previous = value<"pr_list">(
+    await f.execute("pr_list", {}, "gui"),
+  ).entries.find(({ id }) => id === repeated.id);
+  assert.equal(previous?.review?.approved, true);
 
   git(
     f.root,
@@ -2230,6 +2237,18 @@ test("requesting Local PR approval reconciles an existing GUI approval before pu
   );
   const request = { prId: stale.id, version: 1 };
   value(await f.execute("pr_request_approval", request, "agent"));
+  const beforeRetry = f.changeEvents.length;
+  value(await f.execute("pr_request_approval", repeatedRequest, "agent"));
+  assert.deepEqual(
+    f.changeEvents
+      .slice(beforeRetry)
+      .flatMap((event) =>
+        event.kind === "reviewed"
+          ? event.entries.map(({ prId, review }) => [prId, review.state])
+          : [],
+      ),
+    [[repeated.id, "target-advanced"]],
+  );
   const overview = new LocalPrOverviewService(() => ({
     generation: f,
     store: f.stores.localPr,
@@ -2240,24 +2259,29 @@ test("requesting Local PR approval reconciles an existing GUI approval before pu
     inspect: false,
   });
   const list = value<"pr_list">(await f.execute("pr_list", {}, "gui"));
-  const detail = value<"pr_get">(
-    await f.execute("pr_get", { prId: stale.id }, "gui"),
-  );
-  for (const row of [
-    rows.find(({ id }) => id === stale.id),
-    list.entries.find(({ id }) => id === stale.id),
-    detail,
-  ]) {
-    assert.ok(row);
-    assert.equal(row.approvalRequest, "awaiting-approval");
-    assert.equal(row.review?.state, "target-advanced");
-    assert.equal(row.review?.approved, false);
+  for (const pr of [stale, repeated]) {
+    const entry = list.entries.find(({ id }) => id === pr.id);
+    const detail = value<"pr_get">(
+      await f.execute("pr_get", { prId: pr.id }, "gui"),
+    );
+    for (const row of [rows.find(({ id }) => id === pr.id), entry, detail]) {
+      assert.ok(row);
+      assert.equal(row.approvalRequest, "awaiting-approval");
+      assert.equal(row.review?.state, "target-advanced");
+      assert.equal(row.review?.approved, false);
+    }
+    if (pr.id === repeated.id) {
+      assert.equal(entry?.updatedAt, previous?.updatedAt);
+      assert.equal(detail.updatedAt, previous?.updatedAt);
+    }
+    assert.equal(detail.approval?.headCommit, f.head);
   }
-  assert.equal(detail.approval?.headCommit, f.head);
 
   await f.restart();
-  value(await f.execute("pr_request_approval", activeRequest, "agent"));
+  const eventCount = f.changeEvents.length;
+  value(await f.execute("pr_request_approval", repeatedRequest, "agent"));
   value(await f.execute("pr_request_approval", request, "gui"));
+  assert.equal(f.changeEvents.length, eventCount);
   assert.deepEqual(
     f.changeEvents.flatMap((event) =>
       event.kind === "approval-requested" && event.notifyUser
