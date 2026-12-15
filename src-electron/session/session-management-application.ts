@@ -565,7 +565,7 @@ export class SessionManagementApplication {
           } catch {
             throw new SessionManagementError(
               "SESSION_FORBIDDEN",
-              "Live requests can be answered only by the saved direct parent. Listing is also available for your own Session.",
+              "Only the saved direct parent or the saved caller of a managed Subagent can answer live requests. Listing is also available for your own Session.",
             );
           }
         }

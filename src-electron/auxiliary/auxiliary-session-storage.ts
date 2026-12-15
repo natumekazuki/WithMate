@@ -998,6 +998,7 @@ export class AuxiliarySessionStorage {
   ): AuxiliarySession | null {
     if (!input.nativeTurnId?.trim() || input.queuedInput)
       throw new Error("A direct Auxiliary Steer target is required.");
+    const { origin, questionRequestId } = input.userMessage.turnInput ?? {};
     return this.appendAuxiliarySteer({
       ...input,
       userMessage: {
@@ -1007,12 +1008,8 @@ export class AuxiliarySessionStorage {
           nativeTurnId: input.nativeTurnId,
           state: "pending",
           attachments: input.attachments,
-          ...(input.userMessage.turnInput?.questionRequestId
-            ? {
-                questionRequestId:
-                  input.userMessage.turnInput.questionRequestId,
-              }
-            : {}),
+          ...(origin ? { origin } : {}),
+          ...(questionRequestId ? { questionRequestId } : {}),
         },
       },
     });
