@@ -108,6 +108,7 @@ type GitCoreRequest = Exclude<
       | "pr_get"
       | "pr_diff"
       | "pr_request_approval"
+      | "pr_reopen"
       | "review_prs"
       | LocalPrCiRequest["operation"];
   }
@@ -210,6 +211,7 @@ const operations = new Set<LocalPrCoreOperation>([
   "pr_request_approval",
   "pr_update_description",
   "pr_close",
+  "pr_reopen",
   "pr_diff",
   "pr_comment",
   "post_comment",
@@ -279,13 +281,21 @@ function requireLocalPr<T>(record: T | null): T {
   return record;
 }
 
-/** ワークフローの状態を変更できるのは、PR が開いていて版がその最新版と完全に一致する場合だけ。 */
+/** Open が必要な操作では、状態と対象版を操作前に確認する。 */
 function requireOpenVersion(
   record: LocalPrRecord,
   requested: number,
 ): LocalPrVersion {
   if (record.summary.state !== "open")
     throw new LocalPrError("PR_NOT_OPEN", "The PR is no longer open.");
+  return requireLatestVersion(record, requested);
+}
+
+/** 状態を変更しても、操作対象の提出版は最新版に固定する。 */
+function requireLatestVersion(
+  record: LocalPrRecord,
+  requested: number,
+): LocalPrVersion {
   if (record.summary.latestVersion !== requested) {
     throw new LocalPrError(
       "VERSION_CHANGED",
@@ -787,16 +797,22 @@ export class LocalPrService {
               "The saved repository is unavailable.",
             );
           const { repositoryPath } = registration;
-          if (request.operation === "pr_request_approval") {
+          if (
+            request.operation === "pr_request_approval" ||
+            request.operation === "pr_reopen"
+          ) {
             const record = requireLocalPr(
-              await store.readLocalPr(id, request.input.prId, false),
+              await store.readLocalPr(
+                id,
+                request.input.prId,
+                request.operation === "pr_reopen" && origin === "gui",
+              ),
             );
             await assertCaller?.();
-            return this.requestApproval(
-              { ...context, repository: registration },
-              record,
-              request.input,
-            );
+            const registeredContext = { ...context, repository: registration };
+            return request.operation === "pr_reopen"
+              ? this.reopen(registeredContext, record, request.input.version)
+              : this.requestApproval(registeredContext, record, request.input);
           }
           const live = selected
             ? await checkCheckout(selected, repositoryPath)
@@ -1132,7 +1148,7 @@ export class LocalPrService {
     }
   }
 
-  /** 親の作成・Close・宛先変更が確定したら、親判定に関わる Open の子孫だけを更新する。 */
+  /** 親の状態・宛先が変わったら、親判定に関わる Open の子孫だけを更新する。 */
   private async reconcileStackChildren(ctx: Execution, parentId: string) {
     await runWithoutRuntimeTurnAdmission(async () => {
       try {
@@ -1737,6 +1753,49 @@ export class LocalPrService {
       ctx.repository.root,
       ["update-ref", "--stdin"],
       refUpdates.join("\n") + "\n",
+    );
+  }
+
+  /** 提出版と依頼履歴は残し、前回 Open 時の承認や観測は持ち越さない。 */
+  private async reopen(
+    ctx: Execution<RegisteredRepository>,
+    record: LocalPrRecord,
+    version: number,
+  ): Promise<LocalPrDetail> {
+    ctx.guard();
+    if (record.summary.state !== "closed")
+      throw new LocalPrError(
+        "PR_NOT_CLOSED",
+        "Only a closed, unmerged PR can be reopened.",
+      );
+    const latest = requireLatestVersion(record, version);
+    const summary = { ...this.touched(record), state: "open" } as const;
+    const reopened = { ...record, summary, approval: null };
+    const repository = await this.resolveSavedRepository(
+      record.repositoryPath,
+    ).catch(() => null);
+    const observed = await this.observe(
+      ctx.store,
+      repository,
+      reopened,
+      latest,
+    );
+    await ctx.assertCaller?.();
+    await this.save(ctx, record, {
+      summary,
+      approval: null,
+      observation: recordableObservation(observed, version),
+    });
+    if (repository && summary.sourceBranch)
+      await this.reconcileStackChildren(
+        { ...ctx, repository: { ...repository, ...ctx.repository } },
+        summary.id,
+      );
+    return detail(
+      reopened,
+      observed.currentTargetCommit,
+      ctx.origin,
+      observed.review,
     );
   }
 

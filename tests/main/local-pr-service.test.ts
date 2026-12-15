@@ -2197,6 +2197,129 @@ test("Local PR requests approval once per submission across restart, revoke and 
   rejected(await f.execute("pr_request_approval", v2), "PR_NOT_OPEN");
 });
 
+/** 再 Open は提出や承認と独立し、前回の依頼履歴は再起動しても同じ版の通知判定に使う。 */
+test("Local PR reopens the same closed version without restoring its approval or request", async (t) => {
+  const notices: LocalPrReviewNotice[] = [];
+  const f = await fixture(t, {
+    /** 観測の保存と Session 宛のレビュー通知を区別する。 */
+    notifyReview: async (_target, notice) => {
+      notices.push(notice);
+    },
+  });
+  const pr = await f.create();
+  const request = { prId: pr.id, version: 1 };
+  const diff = { ...request, mode: "full", path: "new name.txt" } as const;
+  const initialDiff = value(await f.execute("pr_diff", diff));
+  const comment = value<"pr_comment">(
+    await f.execute("pr_comment", { ...request, body: "Review" }),
+  );
+  const reply = value<"pr_comment">(
+    await f.execute("pr_comment", {
+      ...request,
+      body: "Reply",
+      replyTo: comment.id,
+    }),
+  );
+  const neverRequested = await f.create("Not requested before closing");
+  const never = { prId: neverRequested.id, version: 1 };
+  rejected(await f.execute("pr_reopen", request), "PR_NOT_CLOSED");
+  value(await f.execute("pr_request_approval", request));
+  value(await f.execute("approve", pr.review!.approvalTarget!, "gui"));
+  value(await f.execute("pr_close", request));
+  value(await f.execute("pr_close", never));
+  await f.restart();
+  git(f.root, "commit", "--allow-empty", "-qm", "Advance while closed");
+
+  rejected(
+    await f.execute("pr_reopen", { ...request, version: 2 }),
+    "VERSION_CHANGED",
+  );
+  const beforeReopen = notices.length;
+  const reopened = value<"pr_reopen">(
+    await f.execute("pr_reopen", request, "gui"),
+  );
+  assert.equal(reopened.id, pr.id);
+  assert.equal(reopened.state, "open");
+  assert.equal(reopened.approval, null);
+  assert.deepEqual(reopened.versions, pr.versions);
+  assert.deepEqual(
+    reopened.comments.map(({ id }) => id),
+    [comment.id, reply.id],
+  );
+  assert.equal(reopened.comments[1]?.replyTo, comment.id);
+  assert.deepEqual(value(await f.execute("pr_diff", diff)), initialDiff);
+  const overview = new LocalPrOverviewService(() => ({
+    generation: f,
+    store: f.stores.localPr,
+  }));
+  const home = (
+    await overview.listRows({
+      repositoryId: pr.repositoryId,
+      state: "open",
+      inspect: false,
+    })
+  ).find(({ id }) => id === pr.id);
+  const list = value<"pr_list">(await f.execute("pr_list", {}, "gui"));
+  for (const row of [
+    home,
+    list.entries.find(({ id }) => id === pr.id),
+    reopened,
+  ]) {
+    assert.equal(row?.approvalRequest, "preparing");
+    assert.equal(row?.review?.state, "target-advanced");
+    assert.equal(row?.review?.approved, false);
+  }
+  assert.equal(notices.length, beforeReopen);
+  rejected(await f.execute("pr_merge", request), "APPROVAL_REQUIRED");
+
+  await f.restart();
+  const restored = value<"pr_get">(await f.execute("pr_get", { prId: pr.id }));
+  assert.equal(restored.approvalRequest, "preparing");
+  assert.deepEqual(
+    restored.comments.map(({ id }) => id),
+    [comment.id, reply.id],
+  );
+  value(await f.execute("pr_request_approval", request));
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: pr.id })).approvalRequest,
+    "awaiting-approval",
+  );
+  const v2 = value<"pr_submit">(
+    await f.execute("pr_submit", {
+      prId: pr.id,
+      expectedVersion: 1,
+      headCommit: f.head,
+    }),
+  );
+  assert.equal(v2.approvalRequest, "preparing");
+  value(await f.execute("pr_request_approval", { prId: pr.id, version: 2 }));
+  value(await f.execute("approve", v2.review!.approvalTarget!, "gui"));
+  value(await f.execute("pr_merge", { prId: pr.id, version: 2 }));
+  rejected(
+    await f.execute("pr_reopen", { prId: pr.id, version: 2 }),
+    "PR_NOT_CLOSED",
+  );
+
+  // 先端への包含や比較不能を、Closed から戻す操作の条件にしない。
+  f.setReviewReadUnavailable(true);
+  const openedNever = value<"pr_reopen">(await f.execute("pr_reopen", never));
+  assert.equal(openedNever.approvalRequest, "preparing");
+  assert.equal(openedNever.review?.state, "unavailable");
+  value(await f.execute("pr_request_approval", never));
+  assert.deepEqual(
+    f.changeEvents.flatMap((event) =>
+      event.kind === "approval-requested" && event.notifyUser
+        ? [[event.pr.id, event.pr.latestVersion]]
+        : [],
+    ),
+    [
+      [pr.id, 1],
+      [pr.id, 2],
+      [never.prId, 1],
+    ],
+  );
+});
+
 /** 初回の依頼でも同版の再依頼でも、詳細を再表示する前に両一覧へ最新の観測を反映する。 */
 test("requesting and re-requesting Local PR approval reconcile GUI approval in both lists", async (t) => {
   const notices: LocalPrReviewNotice[] = [];
@@ -2408,7 +2531,7 @@ test("Local PR rejects a predicted conflict before changing the checkout or repo
 });
 
 /** 既に開いている子には、子自身を再取得する操作なしで親候補の変化を届ける。 */
-test("Local PR refreshes children when a parent closes or a replacement opens, without rebinding old versions", async (t) => {
+test("Local PR refreshes children when a parent closes, reopens, or is replaced without rebinding old versions", async (t) => {
   const f = await fixture(t);
   const parent = await f.create("Parent");
   git(f.source, "switch", "-qc", "child");
@@ -2435,6 +2558,10 @@ test("Local PR refreshes children when a parent closes or a replacement opens, w
     value(await f.execute("pr_close", { prId, version: 1 }));
   await close(parent.id);
   assert.equal(childReviews().at(-1)?.state, "reviewable");
+  value(await f.execute("pr_reopen", { prId: parent.id, version: 1 }));
+  assert.equal(childReviews().at(-1)?.state, "parent-pending");
+  assert.equal(childReviews().at(-1)?.parent?.prId, parent.id);
+  await close(parent.id);
   const replacement = await f.create("Replacement parent");
   assert.equal(childReviews().at(-1)?.state, "parent-ambiguous");
   assert.equal(childReviews().at(-1)?.parent?.prId, replacement.id);

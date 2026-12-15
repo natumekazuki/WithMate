@@ -72,6 +72,7 @@ For consultation, create then deliver to the saved actual caller; the authorized
 Enqueue and get-receipt require a UUID requestId. On unknown enqueue outcome recover using get-receipt with the original requestId; never automatically create a new request.
 ${LOCAL_PR_AGENT_WORKFLOW}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
+pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
 Use schema for exact shared input schemas and operation descriptions.
 `;
 /** コマンド名を内部名に正規化し、単一のJSON入力元と接続先オプションを読み取る。 */
