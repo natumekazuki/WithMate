@@ -701,17 +701,6 @@ export function useConversationMessageColumn({
       anchorBelongsToThread,
     ],
   );
-  /** 同じ手動 Steer の未保存中断は、行も操作診断も元の予約枠に属する。 */
-  const interruptedInputSource = useCallback(
-    (receipt: SessionTurnQueueReceipt) => {
-      if (!isUnsavedQueueInputInterruption(receipt)) return undefined;
-      const observed = queueDiagnostics.observedInput(receipt);
-      return observed && isUnsavedQueueInputInterruption(observed.result)
-        ? observed.source
-        : undefined;
-    },
-    [queueDiagnostics],
-  );
   /** 未保存の手動 Steer は、割り当てられた Turn ではなく操作元の枠に残す。 */
   const visibleQueueReceipts = useMemo(() => {
     const failures = allQueue.actionFailures.filter(
@@ -727,7 +716,9 @@ export function useConversationMessageColumn({
       const failedInput = !isConfirmedQueueInput(receipt)
         ? failures.find((failure) => sameQueueReceipt(failure.receipt, receipt))
         : undefined;
-      const source = interruptedInputSource(receipt);
+      const source = isUnsavedQueueInputInterruption(receipt)
+        ? queueDiagnostics.unsavedInputSource(receipt)
+        : undefined;
       if (
         frame &&
         !receiptBelongsToThread(source ?? failedInput?.receipt ?? receipt)
@@ -741,7 +732,7 @@ export function useConversationMessageColumn({
     allQueue.actionFailures,
     allQueue.receipts,
     frame,
-    interruptedInputSource,
+    queueDiagnostics,
     receiptBelongsToThread,
   ]);
   const queue = { ...allQueue, receipts: visibleQueueReceipts };
@@ -2828,7 +2819,9 @@ export function useConversationMessageColumn({
           sameQueueReceipt(item, receipt),
         );
         return receiptBelongsToThread(
-          (current && interruptedInputSource(current)) ?? current ?? receipt,
+          (current && queueDiagnostics.unsavedInputSource(current)) ??
+            current ??
+            receipt,
         );
       })
       .map(({ receipt, kind, diagnostic, guidance, inputReceipt }) => {
@@ -2857,7 +2850,7 @@ export function useConversationMessageColumn({
     resolveInputAnchor,
     anchorBelongsToThread,
     receiptBelongsToThread,
-    interruptedInputSource,
+    queueDiagnostics,
   ]);
   const queueWarningTailIds = useMemo(
     () =>

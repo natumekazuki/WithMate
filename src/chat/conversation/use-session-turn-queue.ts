@@ -188,6 +188,26 @@ export class QueueActionDiagnostics {
     );
   };
 
+  /** Turn を割り当てただけなら、照合した手動操作の診断は元の枠に残す。 */
+  readonly unsavedInputSource = (receipt: SessionTurnQueueReceipt) => {
+    if (
+      (receipt.state !== "starting" && receipt.state !== "interrupted") ||
+      receipt.inputTurnId == null ||
+      receipt.userMessageSeq !== null
+    )
+      return undefined;
+    const observed = this.observedInput(receipt);
+    if (observed)
+      return isUnsavedQueueInputInterruption(observed.result)
+        ? observed.source
+        : undefined;
+    if (receipt.state !== "starting") return undefined;
+    return [...this.pending, ...this.snapshot.failures].find(
+      (action) =>
+        action.kind === "input" && sameQueueReceipt(action.receipt, receipt),
+    )?.receipt;
+  };
+
   /** 列の再マウントで旧一覧がなくなっても、手動入力の同じ受付だけは照合対象に残す。 */
   readonly unresolvedInputs = () => [
     ...[...this.pending].flatMap((action) =>

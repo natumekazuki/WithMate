@@ -523,6 +523,7 @@ for (const [order, source, destination] of [
   ["interrupted-distinct-diagnostics", "gui", "B"],
   ["interrupted-local-remount", "gui", "B"],
   ["interrupted-with-move", "gui", "B"],
+  ["interrupted-starting-list", "gui", "B"],
   ["reply-first", "session", "unknown"],
 ] as const) {
   /** 操作前の相手と実際に入力した相手が違う場合の診断を実 Window で確認する。 */
@@ -532,12 +533,14 @@ for (const [order, source, destination] of [
     const reloadFailure = order === "interrupted-list-reload-failure";
     const distinctDiagnostics = order === "interrupted-distinct-diagnostics";
     const localRemount = order === "interrupted-local-remount";
-    const withMove = order === "interrupted-with-move";
+    const startingList = order === "interrupted-starting-list";
+    const withMove = order === "interrupted-with-move" || startingList;
     const prompt = localRemount
       ? "Locally submitted reservation"
       : "Original queued message 0";
     const moveMessage = "The queue changed before the move was saved.";
     let moves = 0;
+    let cancellations = 0;
     let localReceipt: SessionTurnQueueReceipt | undefined;
     const savedReason = distinctDiagnostics
       ? "The input claim recovery could not be confirmed."
@@ -561,6 +564,7 @@ for (const [order, source, destination] of [
     const turnId = "running-withmate-turn";
     const inputText = "Saved current-turn input";
     let completed = false;
+    let claimedForInput = false;
     let ended = false;
     let saved = false;
     let lookups = 0;
@@ -754,7 +758,22 @@ for (const [order, source, destination] of [
           return localReceipt
             ? [completed ? terminal() : localReceipt, other]
             : [other];
-        if (withMove) return [completed ? terminal() : queued, other];
+        if (withMove) {
+          // claimForInput は本文を保存する前に、両 Turn ID を持つ starting を一覧へ通知する。
+          const first = completed
+            ? terminal()
+            : claimedForInput
+              ? {
+                  ...queued,
+                  state: "starting" as const,
+                  turnId,
+                  inputTurnId: "running",
+                  userMessageSeq: null,
+                  dispatched: queued.captured,
+                }
+              : queued;
+          return [first, other];
+        }
         return !completed
           ? [queued]
           : order === "interrupted-first" || distinctDiagnostics
@@ -780,6 +799,13 @@ for (const [order, source, destination] of [
           assert.deepEqual(request.expectedQueuedIds, [queued.id, other.id]);
           assert.deepEqual(request.queuedIds, [other.id, queued.id]);
           return { outcome: "conflict", receipts: [queued, other] };
+        };
+      }
+      if (startingList) {
+        api.cancelQueuedSessionTurn = async (id, receiptId) => {
+          cancellations++;
+          assert.deepEqual([id, receiptId], [main.id, queued.id]);
+          throw new Error("Fixture: cancellation was not confirmed");
         };
       }
       api.sendQueuedSessionInput = (id, receiptId, expected) => {
@@ -815,6 +841,14 @@ for (const [order, source, destination] of [
           panel.textContent?.includes(moveMessage),
           expectMove,
           "移動診断は元枠とAllにだけ残る",
+        );
+      if (startingList && expectMove !== undefined)
+        assert.equal(
+          !!panel.querySelector(
+            'button[aria-label="Queue Cancellation Details"]',
+          ),
+          expectMove,
+          "取消診断も元枠とAllにだけ残る",
         );
       const details = panel.querySelector<HTMLButtonElement>(
         'button[aria-label="Current-Turn Input Details"]',
@@ -871,6 +905,25 @@ for (const [order, source, destination] of [
         );
       }
     }
+    /** 保存前の本文と、元の予約に属する診断を別々に確認する。 */
+    async function assertClaimedFrames(responseReceived: boolean) {
+      await view.switchFrame("B");
+      assert.equal(
+        pane.textContent?.includes(prompt),
+        !responseReceived,
+        "本文は従来どおり、応答前は投入先、例外後は元枠",
+      );
+      assert.ok(pane.querySelector(otherRow));
+      assert.equal(await headerHasInputWarning(false), false);
+      for (const frame of ["A", "ALL"]) {
+        await view.switchFrame(frame);
+        assert.equal(
+          pane.textContent?.includes(prompt),
+          frame === "ALL" || responseReceived,
+        );
+        assert.equal(await headerHasInputWarning(true), responseReceived);
+      }
+    }
     /** 別受付の失敗で残った警告と、対象だけの再読込を操作する。 */
     async function openQueueRetry(expected: boolean) {
       const trigger =
@@ -890,7 +943,7 @@ for (const [order, source, destination] of [
         await view.click(error);
         assert.equal(
           panel.querySelector(".conversation-warning-diagnostic")?.textContent,
-          reloadFailure || localRemount
+          reloadFailure || localRemount || startingList
             ? listError
             : "Fixture: other receipt read failed",
         );
@@ -930,6 +983,18 @@ for (const [order, source, destination] of [
           assert.equal(view.sends, 1);
           row = `[data-queue-receipt-id="${localReceipt.id}"]`;
         } else {
+          if (startingList) {
+            await view.click(
+              pane.querySelector<HTMLButtonElement>(
+                `${row} button[aria-label^="Cancel queued turn"]`,
+              )!,
+            );
+            assert.ok(
+              pane.querySelector(
+                `${row} button[aria-label="Queue Cancellation Details"]`,
+              ),
+            );
+          }
           await view.click(
             pane.querySelector<HTMLButtonElement>(
               `${row} button[aria-label="Move queued turn 1 down"]`,
@@ -937,7 +1002,7 @@ for (const [order, source, destination] of [
           );
           assert.ok(
             pane.querySelector(
-              `${row} button[aria-label="Queue Move Details"]`,
+              `${row} button[aria-label="${startingList ? "Queue Operation Details" : "Queue Move Details"}"]`,
             ),
           );
         }
@@ -965,7 +1030,13 @@ for (const [order, source, destination] of [
         assert.ok(pane.textContent?.includes(inputText));
       }
       let displayedWhileOtherReadPending = false;
-      if (
+      if (startingList) {
+        claimedForInput = true;
+        await view.refreshQueue();
+        await assertClaimedFrames(false);
+        completed = true;
+        failReload = true;
+      } else if (
         order === "interrupted-first" ||
         partial ||
         distinctDiagnostics ||
@@ -1024,6 +1095,15 @@ for (const [order, source, destination] of [
         if (reloadFailure) {
           assert.equal(failedLists, 1);
           await openQueueRetry(true);
+        }
+        if (startingList) {
+          assert.ok(failedLists > 0);
+          await assertClaimedFrames(true);
+          const retry = await openQueueRetry(true);
+          failReload = false;
+          await view.click(retry!);
+          await openQueueRetry(false);
+          assert.equal(cancellations, 1);
         }
         await assertInterruptedFrames(true);
         if (localRemount) {
