@@ -473,6 +473,10 @@ test("an older interrupted read cannot replace a newer saved or canceled input",
       active = [interrupted];
       await act(async () => view.current.reload());
       assert.deepEqual(lookups, [other.requestId]);
+      assert.equal(
+        view.current.receipts.find(({ id }) => id === queued.id)?.state,
+        "interrupted",
+      );
       active = [other];
       if (outcome === "completed") {
         await act(async () => reply.resolve(settled));
@@ -482,8 +486,9 @@ test("an older interrupted read cannot replace a newer saved or canceled input",
           "saved prompt",
         );
       } else {
+        // 取消後は一覧から外れる。既に中断を照合した受付を再照会しない。
         await act(async () => view.current.reload());
-        assert.deepEqual(lookups, [other.requestId, queued.requestId]);
+        assert.deepEqual(lookups, [other.requestId]);
         await act(async () =>
           reply.reject(new Error("input reply unavailable")),
         );

@@ -519,17 +519,29 @@ for (const [order, source, destination] of [
   ["interrupted-first", "gui", "B"],
   ["interrupted-list-partial", "gui", "B"],
   ["interrupted-lookup-partial", "gui", "B"],
+  ["interrupted-list-reload-failure", "gui", "B"],
+  ["interrupted-distinct-diagnostics", "gui", "B"],
   ["reply-first", "session", "unknown"],
 ] as const) {
   /** 操作前の相手と実際に入力した相手が違う場合の診断を実 Window で確認する。 */
   test(`Main Steer diagnosis follows the saved turn after the bridge is retired (${order}, ${source}, ${destination})`, async () => {
     const reply = Promise.withResolvers<SessionTurnQueueReceipt>();
     const diagnostic = "Fixture: queued input runtime recovery failed";
+    const reloadFailure = order === "interrupted-list-reload-failure";
+    const distinctDiagnostics = order === "interrupted-distinct-diagnostics";
+    const savedReason = distinctDiagnostics
+      ? "The input claim recovery could not be confirmed."
+      : diagnostic;
     const partial =
       order === "interrupted-list-partial" ||
-      order === "interrupted-lookup-partial";
+      order === "interrupted-lookup-partial" ||
+      reloadFailure;
     const interrupted = order.startsWith("interrupted");
     let failOtherLookup = partial;
+    let failReload = false;
+    let failedLists = 0;
+    const pendingOtherRead = Promise.withResolvers<SessionTurnQueueReceipt>();
+    const listError = "Fixture: list reload after Steer failed";
     let otherLookups = 0;
     const otherId = "queued-other";
     const otherText = "Unverified separate reservation";
@@ -685,7 +697,7 @@ for (const [order, source, destination] of [
         turnId,
         inputTurnId: "running",
         userMessageSeq: interrupted ? null : 1,
-        reason: interrupted ? diagnostic : null,
+        reason: interrupted ? savedReason : null,
       };
       const other: SessionTurnQueueReceipt = {
         ...queued,
@@ -707,15 +719,19 @@ for (const [order, source, destination] of [
       other.accepted = other.captured;
       api.listSessionTurnQueue = async (id) => {
         if (id !== main.id) return list(id);
+        if (failReload) {
+          failedLists++;
+          throw new Error(listError);
+        }
         if (partial) {
           if (!completed) return [queued, other];
           if (!failOtherLookup) return [terminal, other];
           // 実サービス同様、一覧に載る中断と、一覧との競合中に個別照会で見つかる中断を区別する。
-          return order === "interrupted-list-partial" ? [terminal] : [];
+          return order === "interrupted-lookup-partial" ? [] : [terminal];
         }
         return !completed
           ? [queued]
-          : order === "interrupted-first"
+          : order === "interrupted-first" || distinctDiagnostics
             ? [terminal]
             : [];
       };
@@ -723,6 +739,7 @@ for (const [order, source, destination] of [
         if (partial && requestId === other.requestId) {
           assert.equal(id, main.id);
           otherLookups++;
+          if (reloadFailure) return pendingOtherRead.promise;
           throw new Error("Fixture: other receipt read failed");
         }
         assert.deepEqual([id, requestId], [main.id, queued.requestId]);
@@ -761,7 +778,9 @@ for (const [order, source, destination] of [
         await view.click(details);
         assert.equal(
           panel.querySelector(".conversation-warning-diagnostic")?.textContent,
-          responseDiagnostic,
+          distinctDiagnostics
+            ? `${responseDiagnostic}\n\n${savedReason}`
+            : responseDiagnostic,
         );
       }
       await view.click(trigger);
@@ -795,6 +814,7 @@ for (const [order, source, destination] of [
           pane.textContent ?? "",
           /Fixture: queued input runtime recovery failed/,
         );
+        assert.ok(!pane.textContent?.includes(savedReason));
         assert.ok(!pane.querySelector(row), "古い予約行の操作は残らない");
         assert.equal(await headerHasInputWarning(), responseReceived);
       }
@@ -818,7 +838,7 @@ for (const [order, source, destination] of [
         await view.click(error);
         assert.equal(
           panel.querySelector(".conversation-warning-diagnostic")?.textContent,
-          "Fixture: other receipt read failed",
+          reloadFailure ? listError : "Fixture: other receipt read failed",
         );
       }
       return retry;
@@ -841,14 +861,22 @@ for (const [order, source, destination] of [
         await view.refreshConversation();
         assert.ok(pane.textContent?.includes(inputText));
       }
-      if (order === "interrupted-first" || partial) {
+      let displayedWhileOtherReadPending = false;
+      if (order === "interrupted-first" || partial || distinctDiagnostics) {
         completed = true;
         await view.refreshQueue();
-        if (partial) {
+        if (reloadFailure) {
+          assert.equal(otherLookups, 1);
+          displayedWhileOtherReadPending =
+            pane.textContent?.includes(
+              "Input acceptance could not be confirmed",
+            ) === true && !pane.querySelector(row);
+          failReload = true;
+        } else if (partial) {
           await openQueueRetry(true);
           assert.equal(otherLookups, 1);
         }
-        await assertInterruptedFrames(false);
+        if (!reloadFailure) await assertInterruptedFrames(false);
         assert.equal(lookups, order === "interrupted-lookup-partial" ? 1 : 0);
       }
       if (order === "remount") {
@@ -903,14 +931,27 @@ for (const [order, source, destination] of [
           completed = true;
           await view.refreshQueue();
         }
+        if (reloadFailure) {
+          assert.equal(failedLists, 1);
+          await openQueueRetry(true);
+        }
         await assertInterruptedFrames(true);
         if (partial) {
+          if (reloadFailure) {
+            assert.ok(displayedWhileOtherReadPending);
+            await act(async () =>
+              pendingOtherRead.reject(
+                new Error("Fixture: superseded receipt read failed"),
+              ),
+            );
+          }
           const retry = await openQueueRetry(true);
           failOtherLookup = false;
+          failReload = false;
           await view.click(retry!);
           await openQueueRetry(false);
           await assertInterruptedFrames(true);
-          assert.equal(otherLookups, 2);
+          assert.equal(otherLookups, reloadFailure ? 1 : 2);
         }
         assert.equal(
           lookups,

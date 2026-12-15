@@ -495,6 +495,42 @@ export function useSessionTurnQueue(
         (!receipt || sameQueueReceipt(canceled, receipt))
       );
     };
+    /** 照合済みの手動中断は、同じ読取に含まれる別受付の成否を待たない。 */
+    const observeReadReceipt = (receipt: SessionTurnQueueReceipt) => {
+      if (generation.current !== request) return;
+      observeCanonical(receipt);
+      if (
+        !isUnsavedQueueInputInterruption(receipt) ||
+        canceledFor(receipt.requestId, receipt) ||
+        !diagnostics.hasObservedInputInterruption(receipt)
+      )
+        return;
+      // 現行の読取で確認した一件をここで渡す。後から読取がやり直されても取り消さない。
+      setState((current) => {
+        if (current.owner !== owner) return current;
+        /** 別受付や、既に確定した保存・取消は中断で置き換えない。 */
+        const matches = (item: SessionTurnQueueReceipt) =>
+          sameQueueReceipt(item, receipt);
+        if (
+          [...current.active, ...current.bridges].some(
+            (item) =>
+              matches(item) &&
+              (item === receipt ||
+                item.userMessageSeq !== null ||
+                item.state === "completed" ||
+                item.state === "canceled"),
+          )
+        )
+          return current;
+        return {
+          ...current,
+          active: current.active.some(matches)
+            ? current.active.map((item) => (matches(item) ? receipt : item))
+            : [...current.active, receipt],
+          bridges: current.bridges.filter((item) => !matches(item)),
+        };
+      });
+    };
     setState((current) =>
       current.owner === owner
         ? { ...current, loading: true }
@@ -516,7 +552,7 @@ export function useSessionTurnQueue(
       );
       const bridges = [...(previous?.bridges ?? [])];
       if (generation.current !== request) return;
-      for (const receipt of active) observeCanonical(receipt);
+      for (const receipt of active) observeReadReceipt(receipt);
       const reads = new Map<
         string,
         {
@@ -564,7 +600,7 @@ export function useSessionTurnQueue(
           )
             continue;
           read.observed = receipt;
-          observeCanonical(receipt);
+          observeReadReceipt(receipt);
           if (isActiveReceipt(receipt)) active.push(receipt);
           else bridges.push(receipt);
         } catch (error) {
@@ -598,7 +634,7 @@ export function useSessionTurnQueue(
               "The finished turn's receipt could not be confirmed. Retry Queue.",
             );
           read.observed = terminal;
-          observeCanonical(terminal);
+          observeReadReceipt(terminal);
           bridges.push(terminal);
         } catch (error) {
           if (generation.current !== request) return;
@@ -606,51 +642,8 @@ export function useSessionTurnQueue(
         }
       }
       if (generation.current !== request) return;
-      if (failures.length) {
-        const error = failures[0];
-        const interruptions = [
-          ...active,
-          ...[...reads.values()].flatMap(({ observed }) =>
-            observed ? [observed] : [],
-          ),
-        ].filter(
-          (receipt) =>
-            isUnsavedQueueInputInterruption(receipt) &&
-            !canceledFor(receipt.requestId, receipt) &&
-            diagnostics.hasObservedInputInterruption(receipt),
-        );
-        setState((current) => {
-          if (generation.current !== request || current.owner !== owner)
-            return current;
-          const unread = {
-            ...current,
-            error: error instanceof Error ? error.message : String(error),
-            loading: false,
-          };
-          // 一覧全体は確定していない。照合済みの手動中断だけを古い予約行と置き換える。
-          const known = [...current.active, ...current.bridges];
-          const replace = interruptions.filter(
-            (receipt) =>
-              !known.some(
-                (item) =>
-                  sameQueueReceipt(item, receipt) &&
-                  (item.userMessageSeq !== null ||
-                    item.state === "completed" ||
-                    item.state === "canceled"),
-              ),
-          );
-          if (!replace.length) return unread;
-          /** 他の受付の行は、読み取りに失敗した一覧で置き換えない。 */
-          const keep = (item: SessionTurnQueueReceipt) =>
-            !replace.some((receipt) => sameQueueReceipt(item, receipt));
-          return {
-            ...unread,
-            active: [...current.active.filter(keep), ...replace],
-            bridges: current.bridges.filter(keep),
-          };
-        });
-        return;
-      }
+      // 別受付の失敗は一覧全体の成功にせず、最初の診断を残す。
+      if (failures.length) throw failures[0];
       const retained = [
         ...new Map(bridges.map((receipt) => [receipt.id, receipt])).values(),
       ].filter(

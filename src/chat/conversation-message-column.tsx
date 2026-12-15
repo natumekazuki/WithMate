@@ -727,15 +727,15 @@ export function useConversationMessageColumn({
         )
       )
         return [];
-      const { reason } = receipt;
-      // 一覧が応答より先に届いても、同じ手動 Steer の原文は本文に出さない。
+      const observed = failedInput?.inputReceipt;
+      // 保存理由と応答の例外は異なることがある。同じ手動操作の原文は本文に出さない。
       if (
         unsaved &&
-        reason &&
+        receipt.reason &&
         (pendingSource ||
-          failedInput?.diagnostic === reason ||
-          failedInput?.diagnostic ===
-            `Error invoking remote method 'withmate:send-queued-session-input': Error: ${reason}`)
+          (observed &&
+            sameQueueReceipt(observed, receipt) &&
+            isUnsavedQueueInputInterruption(observed)))
       )
         return [{ ...receipt, reason: null }];
       return [receipt];
@@ -2832,12 +2832,25 @@ export function useConversationMessageColumn({
         );
         return receiptBelongsToThread(current ?? receipt);
       })
-      .map(({ receipt, kind, diagnostic, guidance }) => ({
-        receiptId: receipt.id,
-        label: QUEUE_ACTION_LABELS[kind],
-        message: diagnostic,
-        guidance,
-      }));
+      .map(({ receipt, kind, diagnostic, guidance, inputReceipt }) => {
+        const reason =
+          kind === "input" &&
+          inputReceipt &&
+          isUnsavedQueueInputInterruption(inputReceipt)
+            ? inputReceipt.reason
+            : undefined;
+        // 同じ原文が応答側にも含まれる場合は、既存の操作詳細で繰り返さない。
+        const message =
+          reason && !diagnostic?.includes(reason)
+            ? [diagnostic, reason].filter(Boolean).join("\n\n")
+            : diagnostic;
+        return {
+          receiptId: receipt.id,
+          label: QUEUE_ACTION_LABELS[kind],
+          message,
+          guidance,
+        };
+      });
   }, [
     allQueue.actionFailures,
     allQueue.receipts,
