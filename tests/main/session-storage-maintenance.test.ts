@@ -13,6 +13,13 @@ import {
 import { createOrVerifyV6FreshDatabase } from "../../src-electron/storage/app-database-v6-bootstrap.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
 import {
+  SessionWindowBridge,
+  type SessionWindowCloseEvent,
+  type SessionWindowLike,
+} from "../../src-electron/windows/session-window-bridge.js";
+import { SessionWindowRestoreService } from "../../src-electron/windows/session-window-restore-service.js";
+import { SessionWindowRestoreStorage } from "../../src-electron/windows/session-window-restore-storage.js";
+import {
   normalizeAuxiliarySession,
   projectAuxiliarySessionSummary,
 } from "../../src-shared/auxiliary/auxiliary-session-state.js";
@@ -739,3 +746,271 @@ test("孤立フォルダーだけを本体ごと削除する", async (t) => {
     "root",
   );
 });
+
+// @test-value v2
+// kind = "contract"
+// claim = "Storage Maintenance の Delete Old Sessions は窓を閉じない契約を保ったまま、一覧のみ復元済みと未復元の削除 ID を監視保持と次回復元候補から除外する"
+// oracle = { type = "contract", ref = "src-electron/session/session-persistence-service.ts; src-electron/windows/session-window-restore-service.ts" }
+// fault = "closeWindows=false の削除経路で監視保持や未復元候補が取り残され、Quit や再起動の候補に削除済み ID が書き戻される"
+// observable = "削除後の Monitor 一覧、Quit 後の実スナップショットと再起動後の getSnapshot、閉窓処理の未呼び出し"
+// observation_boundary = "public-boundary"
+// scope = "Storage Maintenance delete + Monitor retention + restore snapshot"
+// lifecycle = "permanent"
+// impact = "削除済みの古い Session が Monitor と次回起動時の復元候補に亡霊として残る"
+// distinction = "個別削除の closeWindows=true 経路では再現しない closeWindows=false の取り残しを、実 SQLite・永続化サービス・Bridge・RestoreService の結合で検出する"
+// @end-test-value
+/** Delete Old Sessions で一覧復元済み・未復元の削除済み ID が監視と再起動候補から消え、開窓中 Session は閉じずに保護されることを確かめる。 */
+test(
+  "Delete Old Sessions は閉窓せず削除済み ID を監視保持と再起動候補から外す",
+  { timeout: 20000 },
+  async (t) => {
+    const userDataPath = await fs.mkdtemp(
+      path.join(os.tmpdir(), "withmate-maintenance-restore-"),
+    );
+    /** Worker を閉じた後で一時ディレクトリを片付ける。 */
+    t.after(() => fs.rm(userDataPath, { recursive: true, force: true }));
+    const { dbPath } = await createOrVerifyV6FreshDatabase(userDataPath);
+    const bundle = createV6StorageWorkerBundle({
+      dbPath,
+      userDataPath,
+      workerUrl: new URL(
+        "../../src-electron/storage/storage-worker-entry.ts",
+        import.meta.url,
+      ),
+      handlerModule: new URL(
+        "../../src-electron/storage/storage-worker-bundle.ts",
+        import.meta.url,
+      ),
+      workerOptions: { execArgv: ["--import", "tsx"] },
+    });
+
+    /** 開いている Window の保護と閉窓されない契約を検証する最小スタブ窓。 */
+    class StubMaintenanceWindow implements SessionWindowLike {
+      private destroyed = false;
+      private readonly closedListeners: Array<() => void> = [];
+      /** 破棄状態を返す。 */
+      isDestroyed(): boolean {
+        return this.destroyed;
+      }
+      /** この試験では最小化を使わない。 */
+      isMinimized(): boolean {
+        return false;
+      }
+      /** 最小化要求は検証対象外のため何もしない。 */
+      minimize(): void {}
+      /** 復元要求は検証対象外のため何もしない。 */
+      restore(): void {}
+      /** フォーカス要求は検証対象外のため何もしない。 */
+      focus(): void {}
+      /** 表示要求は検証対象外のため何もしない。 */
+      show(): void {}
+      /** 削除経路から窓が閉じられた場合は直ちに失敗させる。 */
+      close(): void {
+        assert.fail("Delete Old Sessions must not close windows");
+      }
+      /** 破棄して終了リスナーを呼ぶ。 */
+      destroy(): void {
+        if (this.destroyed) return;
+        this.destroyed = true;
+        for (const listener of this.closedListeners) listener();
+      }
+      /** 初回表示の購読はこの試験では使わない。 */
+      once(_event: "ready-to-show", _listener: () => void): void {}
+      /** 閉鎖イベントの購読を登録する。 */
+      on(
+        event: "close" | "closed",
+        listener: (() => void) | ((event: SessionWindowCloseEvent) => void),
+      ): void {
+        if (event === "closed")
+          this.closedListeners.push(listener as () => void);
+      }
+    }
+
+    try {
+      await bundle.initialize();
+      const { session: storage, auxiliary: auxiliaryStorage } = bundle.stores;
+      const old = new Date(2026, 4, 20, 12).toISOString();
+      /** 指定 ID で古い Main Session を保存する。 */
+      const insertOldMain = async (id: string) =>
+        storage.insertSession({
+          ...buildNewSession({
+            id,
+            taskTitle: id,
+            workspaceLabel: "repo",
+            workspacePath: path.join(userDataPath, "repo"),
+            branch: "",
+            characterId: "char-a",
+            character: "A",
+            characterIconPath: "",
+            characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+            approvalMode: "on-request",
+            sessionRole: "standalone",
+          }),
+          updatedAt: old,
+        });
+
+      const restoredOnlyOld = await insertOldMain("old-restored-only");
+      const unrestoredOld = await insertOldMain("old-unrestored");
+      const openProtectedOld = await insertOldMain("old-open-window");
+      let cache: Session[] = [restoredOnlyOld, unrestoredOld, openProtectedOld];
+
+      const restoreStorage = new SessionWindowRestoreStorage(userDataPath);
+      await restoreStorage.saveSnapshot([
+        restoredOnlyOld.id,
+        unrestoredOld.id,
+        openProtectedOld.id,
+      ]);
+
+      const writes: Promise<void>[] = [];
+      let bridge!: SessionWindowBridge<StubMaintenanceWindow>;
+      const restoreService = new SessionWindowRestoreService({
+        storage: restoreStorage,
+        /** 保存済み要約の存在確認に実ストアを使う。 */
+        getSessionSummary: (sessionId) =>
+          storage.getReadySessionSummary(sessionId),
+        /** 実ブリッジの開窓・監視保持状態を返す。 */
+        getSessionWindowRestoreStates: () =>
+          bridge.getSessionWindowRestoreStates(),
+        /** ウィンドウを作らず監視一覧へ復元する。 */
+        restoreMonitorSession: (sessionId) =>
+          bridge.restoreMonitorSession(sessionId),
+      });
+      bridge = new SessionWindowBridge({
+        /** 保護対象の開窓を再現する最小スタブ窓を作る。 */
+        createWindow: () => new StubMaintenanceWindow(),
+        /** 読込は即時完了させる。 */
+        loadChatEntry: async () => undefined,
+        /** 現行キャッシュから対象 Session を返す。 */
+        getSession: (id) => cache.find((entry) => entry.id === id) ?? null,
+        /** 実行中 Session はない前提とする。 */
+        isRunInFlight: () => false,
+        /** 確認ダイアログは使わない。 */
+        confirmCloseWhileRunning: () => false,
+        /** 外部配信は不要。 */
+        broadcastOpenSessionWindowIds() {},
+        /** ブリッジの保存を実復元サービスへ繋ぎ完了を待てるようにする。 */
+        persistOpenSessionWindowIds: (sessionIds) => {
+          const write = restoreService.saveSnapshot(sessionIds);
+          writes.push(write);
+          return write;
+        },
+      });
+
+      // old-open-window は開窓中、old-restored-only は一覧のみ復元済み、old-unrestored は未復元候補のままにする。
+      await bridge.openSessionWindow(openProtectedOld.id);
+      bridge.restoreMonitorSession(restoredOnlyOld.id);
+      await Promise.all(writes);
+      assert.deepEqual(
+        new Set(bridge.listMonitorSessionIds()),
+        new Set([openProtectedOld.id, restoredOnlyOld.id]),
+      );
+
+      const persistence = createSessionPersistenceAssembly({
+        owner: {
+          /** 現行世代のまま操作を通す。 */
+          assertActive() {},
+        },
+        storage,
+        pinStorage: storage,
+        cache: {
+          /** 現在のキャッシュ一覧を返す。 */
+          getSessions: () => cache,
+          /** 削除反映後のキャッシュを保持する。 */
+          setSessions: (next) => {
+            cache = next;
+          },
+          /** 指定 ID のキャッシュを返す。 */
+          getSession: (id) => cache.find((entry) => entry.id === id) ?? null,
+        },
+        runtime: {
+          /** テスト中は排他ロックなしでそのまま実行する。 */
+          runProviderRuntimeOperationExclusive: async (operation) =>
+            operation(),
+          /** 実行中 Session はない前提とする。 */
+          isSessionRunInFlight: () => false,
+        },
+        auxiliary: {
+          /** 同じ Worker の Auxiliary を保存済みの識別子で読む。 */
+          listAuxiliarySessionRuntimeIdentities: (id) =>
+            auxiliaryStorage.listAuxiliarySessions(id),
+        },
+        settings: {
+          /** 既定設定を返す。 */
+          getAppSettings: () => normalizeAppSettings({}),
+          /** モデル照会は使わない。 */
+          getModelCatalogSnapshot: () => ({ revision: 1, providers: [] }),
+        },
+        character: {
+          /** 削除試験では Character スナップショットを作らない。 */
+          createCharacterRuntimeSnapshot: () => null,
+        },
+        effects: {
+          /** テレメトリは使わない。 */
+          clearSessionContextTelemetry() {},
+          /** Provider は起動していない。 */
+          invalidateProviderSessionThread() {},
+          /** ランタイム接続は使わない。 */
+          revokeSessionAgentRuntimeBindings() {},
+          /** Delete Old Sessions は閉窓しない契約を強制する。 */
+          closeSessionWindow: () => assert.fail("must not close windows"),
+          /** Delete Old Sessions は破棄閉窓も呼ばない契約を強制する。 */
+          discardSessionWindow: () => assert.fail("must not discard windows"),
+          /** 本番と同じ投影経路で削除済み ID の監視保持と未復元候補を外す。 */
+          forgetDeletedSessions: (sessionIds) => {
+            bridge.forgetSessionsForMonitor(sessionIds);
+            writes.push(restoreService.forgetSessions(sessionIds));
+          },
+          /** 通知は結果確認に使わない。 */
+          broadcastSessions() {},
+        },
+      });
+
+      const result = await maintainSessionStorage(
+        { action: "delete", cutoffDate: "2026-06-01" },
+        {
+          coordinator: new CrewMaintenanceCoordinator(),
+          userDataPath,
+          fs,
+          storage,
+          auxiliaryStorage,
+          /** 開いている Window だけを保護対象とする（一覧のみ復元済みは削除対象のまま）。 */
+          listOpenSessionIds: () => bridge.listOpenSessionWindowIds(),
+          /** 実行中 Session はない。 */
+          isRunning: () => false,
+          /** 実永続化サービスの保守削除経路を通す。 */
+          deleteCrew: async (...args) =>
+            Boolean(await persistence.deleteMaintenanceCrew(...args)),
+        },
+      );
+
+      assert.equal(result.completedCrewCount, 2);
+      assert.equal(result.skippedCrewCount, 1);
+      assert.deepEqual(result.failures, []);
+      assert.deepEqual(bridge.listMonitorSessionIds(), [openProtectedOld.id]);
+      assert.deepEqual(bridge.listOpenSessionWindowIds(), [
+        openProtectedOld.id,
+      ]);
+
+      await Promise.all(writes);
+      await bridge.prepareSnapshotForQuit();
+      await Promise.all(writes);
+
+      const restarted = new SessionWindowRestoreService({
+        storage: new SessionWindowRestoreStorage(userDataPath),
+        /** 再起動後の候補読取だけを確認する。 */
+        getSessionSummary: (sessionId) =>
+          storage.getReadySessionSummary(sessionId),
+        /** 再起動直後は窓なしとする。 */
+        getSessionWindowRestoreStates: () => new Map(),
+        /** 候補確認のみのため復元は実行しない。 */
+        restoreMonitorSession: () => undefined,
+      });
+      assert.deepEqual(await restarted.getSnapshot(), [openProtectedOld.id]);
+      assert.deepEqual(await restoreStorage.loadSnapshot(), [
+        openProtectedOld.id,
+      ]);
+    } finally {
+      await bundle.client.close();
+    }
+  },
+);
