@@ -1907,4 +1907,321 @@ describe("SessionWindowRestoreService", () => {
       await rm(rootUnreadable, { recursive: true, force: true });
     }
   });
+
+  // @test-value v2
+  // kind = "invariant"
+  // claim = "読込・再読込・保存・Quit を一方向の単一キューで直列化し、先行保存 I/O 中に後続保存と getSnapshot が入っても自己循環せず失敗から回復して完了する"
+  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
+  // fault = "保存タスクが後からキューに積まれた再読込 Promise を待って自己循環し、getSnapshot・後続保存・Quit が永久停止する"
+  // observable = "決定的ゲートで制御した save1(失敗)→save2→getSnapshot→Quit および save→get / get→save の実行順と完了値"
+  // observation_boundary = "public-boundary"
+  // scope = "session-window-restore single-queue serialization"
+  // lifecycle = "permanent"
+  // impact = "初回読込失敗後に Home フォーカスと保存が重なると候補取得やアプリ終了がハングする"
+  // distinction = "逐次テストでは先行保存 I/O 中に次の保存と getSnapshot が重なる自己循環デッドロックを検出できない"
+  // @end-test-value
+  /** 先行保存の I/O 中に後続保存と getSnapshot が重なって最初が失敗しても、自己循環せず後続・getSnapshot・Quit まで完了することを決定的に確かめる。 */
+  it("先行保存I/O中の後続保存とgetSnapshotが自己循環せず、失敗回復とQuitまで完了する", async () => {
+    const events: string[] = [];
+    let loadCount = 0;
+    let saveCount = 0;
+    let durable: string[] = ["from-disk"];
+    let releaseSave1!: (fail: boolean) => void;
+    let save1Started!: () => void;
+    const onSave1Started = new Promise<void>((resolve) => {
+      save1Started = resolve;
+    });
+    const save1Gate = new Promise<boolean>((resolve) => {
+      releaseSave1 = resolve;
+    });
+
+    const service = new SessionWindowRestoreService({
+      storage: {
+        /** 1回目と2回目は読込失敗させ、3回目でディスク値を返す。 */
+        async loadSnapshot() {
+          loadCount += 1;
+          events.push(`load:${loadCount}`);
+          if (loadCount <= 2) throw new Error(`load failed ${loadCount}`);
+          return [...durable];
+        },
+        /** 1回目の保存だけをゲートで保留して失敗させ、2回目以降は成功させる。 */
+        async saveSnapshot(ids) {
+          saveCount += 1;
+          events.push(`save:${saveCount}:${ids.join(",")}`);
+          if (saveCount === 1) {
+            save1Started();
+            const shouldFail = await save1Gate;
+            if (shouldFail) throw new Error("save 1 failed");
+          }
+          durable = [...ids];
+        },
+      },
+      /** 要約存在を返す。 */
+      getSessionSummary: (id) => ({ id }),
+      /** 既存窓なしとする。 */
+      getSessionWindowRestoreStates: () => new Map(),
+      /** 復元は行わない。 */
+      restoreMonitorSession: () => undefined,
+    });
+
+    // 初回読込失敗を確認。
+    await assert.rejects(service.getSnapshot(), /load failed 1/);
+
+    // 1. 先行保存 I/O 中に後続保存 save2 と Home 再取得 getSnapshot が重なり、先行保存 save1 が失敗する。
+    const save1 = service.saveSnapshot(["a"]);
+    await onSave1Started;
+    const save2 = service.saveSnapshot(["a", "b"]);
+    const getAfterSaves = service.getSnapshot();
+    const quitSave = service.saveSnapshot(["a", "b"]);
+
+    releaseSave1(true);
+    await assert.rejects(save1, /save 1 failed/);
+    await save2;
+    assert.deepEqual(await getAfterSaves, ["a", "b"]);
+    await quitSave;
+    assert.deepEqual(durable, ["a", "b"]);
+    // save2 が修復を完了したため、後ろの getSnapshot は追加の loadSnapshot を呼ばず完了する。
+    assert.equal(loadCount, 1);
+    assert.deepEqual(events, [
+      "load:1",
+      "save:1:a",
+      "save:2:a,b",
+      "save:3:a,b",
+    ]);
+
+    // 2. 別インスタンスで save(失敗) → get(再読込失敗) → get(遅延回復) → save(合成保存) の順を決定的に検証する。
+    let load2Count = 0;
+    let releaseLoad3!: (ids: string[]) => void;
+    const load3Gate = new Promise<string[]>((resolve) => {
+      releaseLoad3 = resolve;
+    });
+    let durable2: string[] = [];
+    let failSave2 = true;
+    const service2 = new SessionWindowRestoreService({
+      storage: {
+        /** 1・2回目は失敗、3回目だけ遅延して前回候補を返す。 */
+        async loadSnapshot() {
+          load2Count += 1;
+          if (load2Count <= 2) throw new Error(`read fail ${load2Count}`);
+          return load3Gate;
+        },
+        /** 最初の保存だけ失敗させ、その後は保存結果を記録する。 */
+        async saveSnapshot(ids) {
+          if (failSave2) throw new Error("write fail 1");
+          durable2 = [...ids];
+        },
+      },
+      /** 要約存在を返す。 */
+      getSessionSummary: (id) => ({ id }),
+      /** 既存窓なしとする。 */
+      getSessionWindowRestoreStates: () => new Map(),
+      /** 復元は行わない。 */
+      restoreMonitorSession: () => undefined,
+    });
+    await assert.rejects(service2.getSnapshot(), /read fail 1/);
+    const failedSave = service2.saveSnapshot(["x"]);
+    const failedGet = service2.getSnapshot();
+    await assert.rejects(failedSave, /write fail 1/);
+    await assert.rejects(failedGet, /read fail 2/);
+
+    failSave2 = false;
+    const recoveringGet = service2.getSnapshot();
+    const joinedGet = service2.getSnapshot();
+    const saveAfterGet = service2.saveSnapshot(["current"]);
+    releaseLoad3(["pending"]);
+    assert.deepEqual(await recoveringGet, ["pending"]);
+    assert.deepEqual(await joinedGet, ["pending"]);
+    await saveAfterGet;
+    assert.deepEqual(durable2, ["pending", "current"]);
+  });
+
+  // @test-value v2
+  // kind = "invariant"
+  // claim = "初回読込失敗中に自動監視Aを明示Closeしたあと回復前にAを開き直しても、前回分の除外保留を維持して既存を読み直し、読込回復時は[A,B]を保存し読込不能時は既存ファイルを温存する"
+  // oracle = { type = "contract", ref = "src-electron/windows/session-window-restore-service.ts" }
+  // fault = "Aの開き直しで除外保留が空になり既存ファイルを読まず[A]で上書きして前回候補Bを失う"
+  // observable = "読込回復時の保存内容、読込不能時の保存回数と既存ファイル、再Close・別候補除外・Quit先行後の新サービス再読込結果"
+  // observation_boundary = "public-boundary"
+  // scope = "session-window-restore reopen-while-exclusion-pending"
+  // lifecycle = "permanent"
+  // impact = "一時読込障害中に1件Closeしてから開き直しただけで、未確認だった別の前回候補が消失する"
+  // distinction = "Close後にQuitするだけのテストでは、開き直しによって除外保留が空になった瞬間の誤上書きを検出できない"
+  // @end-test-value
+  /** 初回読込失敗中に A を明示 Close してから回復前に A を開き直した場合の、読込回復・読込不能・再Close・別候補除外・Quit先行を実ファイル再読込で確かめる。 */
+  it("初回読込失敗中に明示CloseしたAを回復前に開き直しても未確認候補Bを失わず、最後の意思を反映する", async () => {
+    // 1. 読込回復できる場合: [a, b] → 初期読込失敗 → 自動監視 a 明示 Close → a 開き直し → [a, b] 両方保存 → a 再Close → [b] のみ。
+    const root1 = await mkdtemp(join(tmpdir(), "withmate-reopen-recover-"));
+    try {
+      const storage = new SessionWindowRestoreStorage(root1);
+      await storage.saveSnapshot(["a", "b"]);
+      let canRead = false;
+      const writes: Promise<void>[] = [];
+      let bridge!: SessionWindowBridge<StubWindow>;
+      const service = new SessionWindowRestoreService({
+        storage: {
+          /** 初回読込だけ失敗させ、開き直し時の再読込は成功させる。 */
+          async loadSnapshot() {
+            if (!canRead) throw new Error("initial read failed");
+            return storage.loadSnapshot();
+          },
+          /** 実ファイルへ保存する。 */
+          saveSnapshot: (ids) => storage.saveSnapshot(ids),
+        },
+        /** 全対象が存在するものとする。 */
+        getSessionSummary: (id) => ({ id }),
+        /** 実ブリッジ状態を渡す。 */
+        getSessionWindowRestoreStates: () =>
+          bridge.getSessionWindowRestoreStates(),
+        /** 監視一覧へ復元する。 */
+        restoreMonitorSession: (id) => bridge.restoreMonitorSession(id),
+      });
+      bridge = new SessionWindowBridge<StubWindow>({
+        /** 開窓対象ごとにスタブ窓を作る。 */
+        createWindow: () => new StubWindow(),
+        /** 読込は即時完了させる。 */
+        loadChatEntry: async () => undefined,
+        /** 会話詳細は不要。 */
+        getSession: () => null,
+        /** 実行中なし。 */
+        isRunInFlight: () => false,
+        /** 確認なし。 */
+        confirmCloseWhileRunning: () => false,
+        /** 外部配信不要。 */
+        broadcastOpenSessionWindowIds() {},
+        /** 保存完了を待てるように記録する。 */
+        persistOpenSessionWindowIds: (ids) => {
+          const write = service.saveSnapshot(ids);
+          writes.push(write);
+          return write;
+        },
+        /** 明示 Close を除外保留経路へ流す。 */
+        onSessionExplicitlyClosed: (id) => {
+          writes.push(service.forgetSessions([id]));
+        },
+      });
+
+      await assert.rejects(service.getSnapshot(), /initial read failed/);
+      bridge.updateSessionMonitorRun("a", "a", true);
+      assert.equal(await bridge.closeSessionFromMonitor("a"), "hidden");
+
+      // Home が再取得する前に A を開き直す（この時点で読込回復可能）→ B を失わず [b, a] を保存。
+      canRead = true;
+      await bridge.openSessionWindow("a");
+      await Promise.all(writes);
+      assert.deepEqual(await service.getSnapshot(), ["b"]);
+      assert.deepEqual(
+        new Set(await storage.loadSnapshot()),
+        new Set(["a", "b"]),
+      );
+
+      // 再度 A を閉じると最後の意思が反映され [b] のみになる。
+      assert.equal(await bridge.requestCloseSessionWindow("a"), true);
+      await Promise.all(writes);
+      const restarted1 = new SessionWindowRestoreService({
+        storage: new SessionWindowRestoreStorage(root1),
+        /** 再読込確認のみ。 */
+        getSessionSummary: () => ({}),
+        /** 再起動直後は窓なし。 */
+        getSessionWindowRestoreStates: () => new Map(),
+        /** 復元は行わない。 */
+        restoreMonitorSession: () => undefined,
+      });
+      assert.deepEqual(await restarted1.getSnapshot(), ["b"]);
+    } finally {
+      await rm(root1, { recursive: true, force: true });
+    }
+
+    // 2. 読込不能が続く間は既存ファイルを温存し、再Close・別候補除外・Quit先行で最後の意思だけを反映する。
+    const root2 = await mkdtemp(join(tmpdir(), "withmate-reopen-unreadable-"));
+    try {
+      const storage = new SessionWindowRestoreStorage(root2);
+      await storage.saveSnapshot(["a", "b", "c"]);
+      let canRead = false;
+      let saveCalls = 0;
+      const writes: Promise<void>[] = [];
+      const errors: unknown[] = [];
+      let bridge!: SessionWindowBridge<StubWindow>;
+      const service = new SessionWindowRestoreService({
+        storage: {
+          /** Quit 時点まで読込不能を継続し、Quit 時に回復させる。 */
+          async loadSnapshot() {
+            if (!canRead) throw new Error("still unreadable");
+            return storage.loadSnapshot();
+          },
+          /** 読込不能中に上書きされないことを回数で監視する。 */
+          async saveSnapshot(ids) {
+            saveCalls += 1;
+            await storage.saveSnapshot(ids);
+          },
+        },
+        /** 対象存在を返す。 */
+        getSessionSummary: (id) => ({ id }),
+        /** 実ブリッジ状態を渡す。 */
+        getSessionWindowRestoreStates: () =>
+          bridge.getSessionWindowRestoreStates(),
+        /** 監視一覧へ復元する。 */
+        restoreMonitorSession: (id) => bridge.restoreMonitorSession(id),
+      });
+      bridge = new SessionWindowBridge<StubWindow>({
+        /** スタブ窓を作る。 */
+        createWindow: () => new StubWindow(),
+        /** 読込は即時完了させる。 */
+        loadChatEntry: async () => undefined,
+        /** 会話詳細は不要。 */
+        getSession: () => null,
+        /** 実行中なし。 */
+        isRunInFlight: () => false,
+        /** 確認なし。 */
+        confirmCloseWhileRunning: () => false,
+        /** 外部配信不要。 */
+        broadcastOpenSessionWindowIds() {},
+        /** 保存完了を待てるように記録する。 */
+        persistOpenSessionWindowIds: (ids) => {
+          const write = service.saveSnapshot(ids);
+          writes.push(write);
+          return write;
+        },
+        /** 明示 Close を除外保留経路へ流す。 */
+        onSessionExplicitlyClosed: (id) => {
+          writes.push(service.forgetSessions([id]));
+        },
+        /** 障害中の保存失敗を診断として記録する。 */
+        onSnapshotPersistenceError: (error) => errors.push(error),
+      });
+
+      await assert.rejects(service.getSnapshot(), /still unreadable/);
+      // 自動監視 A を明示 Close → 読込不能なまま A を開き直す → 既存ファイルは一度も上書きされない。
+      bridge.updateSessionMonitorRun("a", "a", true);
+      assert.equal(await bridge.closeSessionFromMonitor("a"), "hidden");
+      await bridge.openSessionWindow("a");
+      await Promise.allSettled(writes);
+      assert.equal(saveCalls, 0);
+      assert.deepEqual(await storage.loadSnapshot(), ["a", "b", "c"]);
+
+      // さらに読込不能なまま A を再度閉じ、別候補 B も保守削除して、Home 再取得前に Quit（Quit 時に読込回復）。
+      assert.equal(await bridge.requestCloseSessionWindow("a"), true);
+      await service.forgetSessions(["b"]);
+      await Promise.allSettled(writes);
+      assert.equal(saveCalls, 0);
+
+      canRead = true;
+      await bridge.prepareSnapshotForQuit();
+      await Promise.allSettled(writes);
+      assert.equal(saveCalls, 1);
+
+      const restarted2 = new SessionWindowRestoreService({
+        storage: new SessionWindowRestoreStorage(root2),
+        /** 再読込確認のみ。 */
+        getSessionSummary: () => ({}),
+        /** 再起動直後は窓なし。 */
+        getSessionWindowRestoreStates: () => new Map(),
+        /** 復元は行わない。 */
+        restoreMonitorSession: () => undefined,
+      });
+      assert.deepEqual(await restarted2.getSnapshot(), ["c"]);
+      assert.ok(errors.length >= 1);
+    } finally {
+      await rm(root2, { recursive: true, force: true });
+    }
+  });
 });
