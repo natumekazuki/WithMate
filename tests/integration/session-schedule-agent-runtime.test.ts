@@ -574,7 +574,6 @@ test(
       userMessageSeq: 0,
     });
     assert.deepEqual((await state()).unconfirmedRun, newer);
-    await stores.queue.settle(mainTarget, claimed!.id, "completed");
 
     rejectInput = null;
     now = new Date("2030-09-09T10:01:03.000Z");
@@ -584,6 +583,12 @@ test(
     });
     assert.equal(acceptedAgain.result.status, "queued");
     assert.deepEqual((await state()).unconfirmedRun, newer);
+    await stores.queue.settle(
+      mainTarget,
+      claimed!.id,
+      "failed",
+      "Older Turn failed after retry acceptance.",
+    );
     const next = await stores.queue.claimNext(mainTarget);
     assert.equal(next?.id, acceptedAgain.result.receiptId);
     assert.deepEqual((await state()).unconfirmedRun, newer);
@@ -591,7 +596,20 @@ test(
       turnId: active.turnId,
       userMessageSeq: 1,
     });
-    assert.equal((await state()).unconfirmedRun, undefined);
+    const lateFailure = (await state()).unconfirmedRun;
+    assert.equal(lateFailure?.receiptId, claimed!.id);
+    assert.equal(
+      lateFailure?.reason,
+      "Older Turn failed after retry acceptance.",
+    );
+    const history = sessionScheduleAgentSuccessSchemas.schedule_list_runs.parse(
+      await active.tool("schedule_list_runs", { id: errorId }),
+    ).result.items;
+    assert.equal(
+      history.find((run) => run.occurrenceAt === newer.occurrenceAt)
+        ?.unconfirmedError,
+      undefined,
+    );
     assert.equal((await state()).state, "paused");
     assert.equal((await state()).nextAt, null);
     assert.equal((await state()).pauseReason, autoPaused.pauseReason);

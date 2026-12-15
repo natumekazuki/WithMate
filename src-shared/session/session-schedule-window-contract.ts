@@ -10,6 +10,7 @@ import { sessionTargetSchema, type SessionTarget } from "./session-target.js";
 import {
   sessionCommandExecutionIdSchema,
   sessionCommandRequestSchemas,
+  type SessionCommandResponse,
   type SessionCommandResult,
 } from "./session-command.js";
 
@@ -62,11 +63,18 @@ export type SessionCommandWindowPage = {
   items: SessionCommandWindowItem[];
   nextOffset: number | null;
 };
+/** 再実行の受付は元と異なる実行 ID を返す。 */
+export type SessionCommandWindowAcceptance =
+  SessionCommandResponse<"command_retry">;
 /** 受付の未変更と応答不明を Home 側でも区別する。 */
 export type SessionCommandWindowResponse =
   | {
       ok: true;
-      data: SessionCommandWindowPage | SessionCommandWindowItem | void;
+      data:
+        | SessionCommandWindowPage
+        | SessionCommandWindowItem
+        | SessionCommandWindowAcceptance
+        | void;
     }
   | { ok: false; effect: "none" | "unknown"; message: string };
 /** preload から使う GUI コマンド操作。 */

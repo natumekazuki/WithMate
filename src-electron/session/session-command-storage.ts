@@ -45,6 +45,7 @@ import { SessionTurnQueueStorageV6 } from "./session-turn-queue-storage-v6.js";
 import { skipOverlappedCommandOccurrences } from "./session-schedule-schema-v9.js";
 import {
   acknowledgeBeforeScheduleRunStart,
+  commandRunCurrentOwnerSql,
   commandRunUnconfirmedSql,
   projectCommandRun,
 } from "./session-run-error-state.js";
@@ -276,6 +277,27 @@ export class SessionCommandStorage {
     return projectCommandRun(result, this.row(executionId)!);
   }
 
+  /** Home の既存履歴は旧世代でも読める。公開照会と変更操作の現行個体チェックは迂回しない。 */
+  getHomeHistory(
+    target: SessionTarget,
+    executionId: string,
+  ): SessionCommandResult {
+    const result = this.ownResult(target, executionId);
+    if (
+      result.state === "waiting" ||
+      result.state === "running" ||
+      result.state === "stopping"
+    )
+      return this.get({ target, turnId: null }, executionId);
+    const row = this.db
+      .prepare(
+        `SELECT c.*, ${commandRunCurrentOwnerSql("c")} AS current_owner
+      FROM session_commands c WHERE execution_id = ?`,
+      )
+      .get(executionId) as CommandRow & { current_owner: number };
+    return projectCommandRun(result, row);
+  }
+
   /** 未確認エラーと論理削除の履歴だけを、親 Main の世代まで含めた自己個体に公開する。 */
   listOwned(
     actor: SessionCommandActor,
@@ -444,6 +466,7 @@ export class SessionCommandStorage {
       .prepare(
         `WITH page AS MATERIALIZED (
       SELECT c.result_json, c.main_id, c.state, c.position, c.deleted, c.error_acknowledged, c.retry_of,
+        ${commandRunCurrentOwnerSql("c")} AS current_owner,
         CASE WHEN c.state IN ('running','stopping') THEN 0 WHEN c.state = 'waiting' THEN 1 ELSE 2 END AS state_order,
         CASE WHEN c.state = 'waiting' THEN c.position ELSE -c.position END AS run_order
       FROM session_commands c WHERE 1
@@ -452,7 +475,7 @@ export class SessionCommandStorage {
       ${term ? "AND instr(lower(json_extract(c.result_json, '$.command')), lower(?)) > 0" : ""}
       ${target ? `AND ${commandOwner("c")} IS (?, ?, ?, ?, ?)` : ""}
       ORDER BY state_order, run_order LIMIT 51 OFFSET ?)
-      SELECT result_json, deleted, error_acknowledged, retry_of,
+      SELECT result_json, deleted, error_acknowledged, retry_of, current_owner,
         CASE WHEN state = 'waiting' THEN (SELECT count(*) FROM session_commands ahead
           WHERE ahead.state = 'waiting' AND ahead.position <= page.position
             AND ${commandOwner("ahead")} IS ${commandOwner("page")}) END AS waiting_position
@@ -466,7 +489,7 @@ export class SessionCommandStorage {
       ) as (Pick<
       CommandRow,
       "result_json" | "deleted" | "error_acknowledged" | "retry_of"
-    > & { waiting_position: number | null })[];
+    > & { waiting_position: number | null; current_owner: number })[];
     return {
       items: rows.slice(0, 50).map((row) => ({
         result: projectCommandRun(

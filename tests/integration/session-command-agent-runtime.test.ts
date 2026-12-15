@@ -823,6 +823,65 @@ test(
   },
 );
 
+/** 予約の一回実行を受け付けた後で、古い発火回が失敗してもそのエラーは別に残す。 */
+test(
+  "a scheduled command that fails after a manual retry was accepted stays unconfirmed",
+  { timeout: 30000 },
+  async (t) => {
+    const task = await setup(t);
+    await task.start();
+    const owner = await task.begin(task.target);
+    const scheduleId = randomUUID();
+    await owner.cli("schedule_create", {
+      id: scheduleId,
+      trigger: { kind: "cron", expression: "* * * * *" },
+      input: {
+        command: `node -e "const fs = require('node:fs'); console.log('started'); setInterval(() => { if (fs.existsSync('finish-schedule-command')) process.exit(43) }, 25);"`,
+        cwd: task.directory,
+        resume: "success",
+        checkInMinutes: 5,
+      },
+    });
+    await task.evalSchedules("2030-01-01T00:01:00Z");
+    const first = sessionScheduleAgentSuccessSchemas.schedule_list_runs.parse(
+      await owner.mcp("schedule_list_runs", { id: scheduleId }),
+    ).result.items[0]!.executionId!;
+    await until(
+      async () =>
+        (await readFile((await owner.get(first)).stdoutPath, "utf8")).includes(
+          "started",
+        ) || undefined,
+    );
+    const paused = sessionScheduleAgentSuccessSchemas.schedule_pause.parse(
+      await owner.mcp("schedule_pause", { id: scheduleId }),
+    ).result;
+    const manual = sessionScheduleAgentSuccessSchemas.schedule_retry.parse(
+      await owner.cli("schedule_retry", {
+        id: scheduleId,
+        requestId: randomUUID(),
+      }),
+    ).result;
+    assert.equal((await owner.get(manual.executionId!)).state, "waiting");
+    await writeFile(join(task.directory, "finish-schedule-command"), "");
+    await until(
+      async () =>
+        (await owner.get(manual.executionId!)).unconfirmedError || undefined,
+    );
+    const remaining = sessionCommandSuccessSchemas.command_list.parse(
+      await owner.cli("command_list", {}),
+    ).result.items;
+    assert.deepEqual(
+      remaining.map(({ executionId }) => executionId).sort(),
+      [first, manual.executionId].sort(),
+    );
+    const after = sessionScheduleAgentSuccessSchemas.schedule_get.parse(
+      await owner.mcp("schedule_get", { id: scheduleId }),
+    ).result;
+    assert.equal(after.state, paused.state);
+    assert.equal(after.nextAt, paused.nextAt);
+  },
+);
+
 /** 両公開入口・実シェル・通常ターンの永続受付を通し、条件と冪等性を検証する。 */
 test(
   "owned shell resumes only on matching real exit codes via MCP and bundled CLI",
@@ -1521,6 +1580,105 @@ test("command list rank and eligibility use the saved owner incarnation", async 
     (await readHomeCommandRunItem(store, current, last.executionId))
       .waitingPosition,
     1,
+  );
+});
+
+/** 同じ ID の別世代と区別して、Home の未確認一覧だけから旧個体を除く。 */
+test("Home keeps historical Auxiliary result and logs without counting its errors", async (t) => {
+  const task = await setup(t);
+  const store = task.store().command;
+  const prior = await store.accept({
+    target: task.auxTarget,
+    executionId: randomUUID(),
+    source: null,
+    input: {
+      command: "echo old",
+      cwd: task.directory,
+      resume: "success",
+      checkInMinutes: 15,
+    },
+    recipient: task.recipient,
+  });
+  assert.equal((await store.claim())?.executionId, prior.executionId);
+  await writeFile(prior.stderrPath, "old failure");
+  await store.finish(prior.executionId, {
+    state: "completed",
+    exitCode: 47,
+    error: null,
+  });
+  assert.equal(
+    (await store.list(undefined, "", 0, { unconfirmedOnly: true })).items
+      .length,
+    1,
+  );
+  replaceAuxiliaryIncarnation(task.directory, task.auxTarget.sessionId);
+  assert.deepEqual(
+    (await store.list(undefined, "", 0, { unconfirmedOnly: true })).items,
+    [],
+  );
+  const historical = (await store.list()).items[0]!.result;
+  assert.equal(historical.executionId, prior.executionId);
+  assert.equal(historical.unconfirmedError, undefined);
+  assert.equal(
+    (await store.getHomeHistory(task.auxTarget, prior.executionId)).exitCode,
+    47,
+  );
+  assert.equal(await readFile(historical.stderrPath, "utf8"), "old failure");
+  await assert.rejects(
+    store.review(
+      { target: task.auxTarget, turnId: null },
+      prior.executionId,
+      false,
+    ),
+    /replaced|deleted/,
+  );
+  await assert.rejects(
+    store.getHomeHistory(
+      { ...task.auxTarget, mainIncarnationId: "other-main" },
+      prior.executionId,
+    ),
+    /not found/,
+  );
+  const current = await store.accept({
+    target: { ...task.auxTarget, incarnationId: "2026-11-29T06:00:00.000Z" },
+    executionId: randomUUID(),
+    source: null,
+    input: {
+      command: "echo new",
+      cwd: task.directory,
+      resume: "success",
+      checkInMinutes: 15,
+    },
+    recipient: task.recipient,
+  });
+  assert.equal((await store.claim())?.executionId, current.executionId);
+  await store.finish(current.executionId, {
+    state: "completed",
+    exitCode: 48,
+    error: null,
+  });
+  assert.deepEqual(
+    (await store.list(undefined, "", 0, { unconfirmedOnly: true })).items.map(
+      ({ result }) => result.executionId,
+    ),
+    [current.executionId],
+  );
+  const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+  try {
+    db.prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?").run(
+      randomUUID(),
+      task.target.sessionId,
+    );
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(
+    (await store.list(undefined, "", 0, { unconfirmedOnly: true })).items,
+    [],
+  );
+  assert.equal(
+    (await store.getHomeHistory(current.target, current.executionId)).exitCode,
+    48,
   );
 });
 

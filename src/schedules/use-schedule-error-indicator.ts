@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
-import type { SessionScheduleWindowApi } from "../../src-shared/session/session-schedule-window-contract.js";
 import { isSessionCommandWindowPage } from "./command-run-actions.js";
-import { invokeScheduleOperation } from "./use-home-schedules.js";
+import {
+  invokeScheduleOperation,
+  type HomeSchedulesApi,
+} from "./use-home-schedules.js";
 
 /** Home 全体の印は、右ペインの表示やフィルターに依存させない。 */
 export function useScheduleErrorIndicator(
-  api: SessionScheduleWindowApi | null,
+  api: HomeSchedulesApi | null,
 ): boolean {
   const [hasError, setHasError] = useState(false);
   useEffect(() => {
@@ -45,10 +47,12 @@ export function useScheduleErrorIndicator(
       });
     };
     const unsubscribe = api.subscribeSessionSchedulesChanged?.(read);
+    const unsubscribeSessions = api.subscribeSessionInvalidation?.(read);
     read();
     return () => {
       generation += 1;
       unsubscribe?.();
+      unsubscribeSessions?.();
     };
   }, [api]);
   return hasError;

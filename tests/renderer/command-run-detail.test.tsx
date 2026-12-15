@@ -1247,7 +1247,7 @@ test("Schedule history preserves expanded pages and focus on return, and stale t
         )!
         .click();
     });
-    // 変更通知が届いても削除済み終端履歴に余計な get エラーは重ならず、Reveal は disabled になる。
+    // 削除済みの終端履歴は変更対象から外れ、ログの参照はできる。
     const callsBeforeNotify = removedGetCalls;
     await act(async () => {
       for (const listener of listeners) listener();
@@ -1267,7 +1267,7 @@ test("Schedule history preserves expanded pages and focus on return, and stale t
       doc.querySelector<HTMLButtonElement>(
         '[role="dialog"] [aria-label="Reveal Result in Folder"]',
       )?.disabled,
-      true,
+      false,
     );
   } finally {
     await act(async () => root?.unmount());
@@ -2248,7 +2248,7 @@ test("HomeSchedulesPanel isolates state, async actions, and Escape focus when no
     target: targetA,
     source: null,
     state: "completed",
-    exitCode: 0,
+    exitCode: 18,
     acceptedAt: "2030-05-06T00:00:00.000Z",
     startedAt: "2030-05-06T00:00:01.000Z",
     finishedAt: "2030-05-06T00:00:02.000Z",
@@ -2274,6 +2274,9 @@ test("HomeSchedulesPanel isolates state, async actions, and Escape focus when no
   let resolveRevealA:
     ((value: { ok: false; effect: "none"; message: string }) => void) | null =
     null;
+  const retriedIds: string[] = [];
+  const retryReads: string[] = [];
+  let resolveRetry: ((ok: boolean) => void) | null = null;
   let resolveGetB:
     | ((value: {
         ok: true;
@@ -2343,6 +2346,22 @@ test("HomeSchedulesPanel isolates state, async actions, and Escape focus when no
         if (request.executionId === execA) {
           return { ok: true, data: { result: resultA, waitingPosition: null } };
         }
+        if (retriedIds.includes(request.executionId)) {
+          retryReads.push(request.executionId);
+          return {
+            ok: true,
+            data: {
+              result: {
+                ...resultA,
+                executionId: request.executionId,
+                exitCode: 27,
+                resultPath: "C:/demo/new/result.json",
+                retryOf: execA,
+              },
+              waitingPosition: null,
+            },
+          };
+        }
         return new Promise((resolve) => {
           resolveGetB = resolve;
         });
@@ -2350,6 +2369,24 @@ test("HomeSchedulesPanel isolates state, async actions, and Escape focus when no
       if (request.operation === "reveal" && request.executionId === execA) {
         return new Promise((resolve) => {
           resolveRevealA = resolve;
+        });
+      }
+      if (request.operation === "retry") {
+        assert.equal(request.executionId, execA);
+        retriedIds.push(request.requestId);
+        return new Promise((resolve) => {
+          resolveRetry = (ok) =>
+            resolve(
+              ok
+                ? {
+                    ok: true,
+                    data: {
+                      executionId: request.requestId,
+                      resultPath: "C:/demo/new/result.json",
+                    },
+                  }
+                : { ok: false, effect: "none", message: "Retry rejected" },
+            );
         });
       }
       return { ok: true, data: undefined };
@@ -2444,6 +2481,68 @@ test("HomeSchedulesPanel isolates state, async actions, and Escape focus when no
       );
     });
     assert.equal(doc.querySelector('[role="dialog"]'), null);
+
+    /** 通知経由で詳細の選択を変え、受付の遅着時にも同じ経路を通す。 */
+    const open = (target: SessionTarget, id: string, token: number) =>
+      act(async () => {
+        root!.render(
+          <HomeSchedulesPanel
+            api={api}
+            searchText=""
+            selectedTarget={target}
+            executionId={id}
+            navigationToken={token}
+            onChangeSelectedTarget={() => {}}
+          />,
+        );
+      });
+    /** 画面上の操作ボタンで再実行・閉じるを実行する。 */
+    const click = (label: string) =>
+      act(async () => {
+        doc
+          .querySelector<HTMLButtonElement>(
+            `[role="dialog"] [aria-label="${label}"]`,
+          )!
+          .click();
+      });
+    await open(targetA, execA, 3);
+    await click("Retry Command");
+    await act(async () => resolveRetry!(false));
+    assert.match(
+      doc.querySelector('[role="alert"]')?.textContent ?? "",
+      /Could not retry command/,
+    );
+    assert.deepEqual(retryReads, []);
+    await click("Retry Command");
+    await act(async () => resolveRetry!(true));
+    assert.deepEqual(retryReads, [retriedIds.at(-1)]);
+    assert.match(
+      doc.querySelector('[role="dialog"]')?.textContent ?? "",
+      /Exit 27/,
+    );
+
+    await open(targetA, execA, 4);
+    await click("Retry Command");
+    await click("Close Command Run Dialog");
+    await act(async () => resolveRetry!(true));
+    assert.equal(doc.querySelector('[role="dialog"]'), null);
+    assert.equal(retryReads.length, 1);
+
+    await open(targetA, execA, 5);
+    await click("Retry Command");
+    await open(targetB, execB, 6);
+    await act(async () => {
+      resolveGetB!({
+        ok: true,
+        data: { result: resultB, waitingPosition: null },
+      });
+      resolveRetry!(true);
+    });
+    assert.equal(
+      doc.querySelector('[role="dialog"] .schedule-prompt-full')?.textContent,
+      "echo command-b-body",
+    );
+    assert.equal(retryReads.length, 1);
   } finally {
     await act(async () => root?.unmount());
     cleanup();

@@ -89,6 +89,7 @@ export function useCommandRunDetailView({
   dialogRef,
   fallbackFocusRef,
   onBusyChange,
+  onRetryAccepted,
 }: {
   api: SessionScheduleWindowApi;
   request: CommandRunDetailRequest | null;
@@ -97,6 +98,7 @@ export function useCommandRunDetailView({
   dialogRef: RefObject<HTMLElement | null>;
   fallbackFocusRef: RefObject<HTMLButtonElement | null>;
   onBusyChange?: (busy: boolean) => void;
+  onRetryAccepted: (executionId: string) => void;
 }): CommandRunDetailView | null {
   const target = request?.target ?? null;
   const executionId = request?.executionId ?? null;
@@ -164,9 +166,15 @@ export function useCommandRunDetailView({
     isStaleTarget && currentResult && !canStopOrCancelCommandRun(currentResult),
   );
 
+  useLayoutEffect(() => {
+    actionGenerationRef.current += 1;
+    return () => {
+      actionGenerationRef.current += 1;
+    };
+  }, [requestKey]);
+
   // 表示対象の実行が切り替わったら、既知スナップショットから状態を初期化し旧操作の世代を無効化する。
   useEffect(() => {
-    actionGenerationRef.current += 1;
     copyInFlightRef.current = false;
     setItemState(
       request?.initialResult
@@ -200,7 +208,6 @@ export function useCommandRunDetailView({
 
   useEffect(
     () => () => {
-      actionGenerationRef.current += 1;
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current);
       }
@@ -299,7 +306,7 @@ export function useCommandRunDetailView({
   }, [api, targetKey, executionId, reloadTick, isStaleTerminal]);
 
   useEffect(() => {
-    onBusyChange?.(Boolean(request) && busy !== null);
+    onBusyChange?.(Boolean(request) && busy !== null && busy !== "retry");
     return () => {
       onBusyChange?.(false);
     };
@@ -490,6 +497,8 @@ export function useCommandRunDetailView({
           effect: outcome.effect,
           message: outcome.message,
         });
+      } else if (outcome.retryExecutionId) {
+        onRetryAccepted(outcome.retryExecutionId);
       }
     } finally {
       if (actionGenerationRef.current === ownAction) {
@@ -630,7 +639,7 @@ export function useCommandRunDetailView({
               onClick={() => void handleAction("delete")}
             />
           ) : null}
-          {showControl && controlOperation ? (
+          {showControl && controlOperation && !isStaleTarget ? (
             <ScheduleActionButton
               key={`${result.executionId}:${controlOperation}`}
               label={commandRunControlLabel(result)}
@@ -678,7 +687,7 @@ export function useCommandRunDetailView({
           <ScheduleActionButton
             label="Reveal Result in Folder"
             icon="folders"
-            disabled={busy !== null || isStaleTarget}
+            disabled={busy !== null || (isStaleTarget && !isStaleTerminal)}
             busy={busy === "reveal"}
             onClick={() => void handleAction("reveal")}
           />

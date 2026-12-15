@@ -3,7 +3,6 @@ import type { SessionCommandResult } from "../../src-shared/session/session-comm
 import type {
   SessionCommandWindowItem,
   SessionCommandWindowPage,
-  SessionScheduleWindowApi,
 } from "../../src-shared/session/session-schedule-window-contract.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
@@ -25,6 +24,7 @@ import {
   schedulePromptSummary,
 } from "./schedule-projection.js";
 import { ScheduleActionButton } from "./ScheduleControls.js";
+import type { HomeSchedulesApi } from "./use-home-schedules.js";
 
 /** 即時分と予約分を一覧表示し、実行管理が算出した待機順位と個別操作を提供する。 */
 export function CommandRuns({
@@ -36,7 +36,7 @@ export function CommandRuns({
   targetLabel,
   onSelectCommand,
 }: {
-  api: SessionScheduleWindowApi;
+  api: HomeSchedulesApi;
   target: SessionTarget | null;
   search: string;
   unconfirmedOnly?: boolean;
@@ -111,6 +111,10 @@ export function CommandRuns({
 
   useEffect(
     () => api.subscribeSessionSchedulesChanged(() => setTick((n) => n + 1)),
+    [api],
+  );
+  useEffect(
+    () => api.subscribeSessionInvalidation?.(() => setTick((n) => n + 1)),
     [api],
   );
 

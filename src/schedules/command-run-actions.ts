@@ -25,7 +25,8 @@ export type CommandRunActionError = {
 
 /** 個別操作の結果。未変更の確定失敗と応答不明を区別して返す。 */
 export type CommandRunActionOutcome =
-  { ok: true } | { ok: false; effect: "none" | "unknown"; message: string };
+  | { ok: true; retryExecutionId?: string }
+  | { ok: false; effect: "none" | "unknown"; message: string };
 
 /** 応答データが実行一覧ページかを判定する。 */
 export function isSessionCommandWindowPage(
@@ -147,17 +148,28 @@ export async function executeCommandRunAction(
         ? { operation, ...target, requestId: requestId! }
         : { operation, ...target },
     );
-    if (
-      operation === "retry" &&
-      (response.ok || (response.effect === "none" && !existing))
-    )
-      pending.delete(result.executionId);
     if (!response.ok) {
+      if (operation === "retry" && response.effect === "none" && !existing)
+        pending.delete(result.executionId);
       return {
         ok: false,
         effect: response.effect,
         message: response.message,
       };
+    }
+    if (operation === "retry") {
+      if (
+        !response.data ||
+        !("executionId" in response.data) ||
+        response.data.executionId !== requestId
+      )
+        return {
+          ok: false,
+          effect: "unknown",
+          message: "The retry acceptance could not be confirmed.",
+        };
+      pending.delete(result.executionId);
+      return { ok: true, retryExecutionId: response.data.executionId };
     }
     return { ok: true };
   } catch (error) {

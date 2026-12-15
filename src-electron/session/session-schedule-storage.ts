@@ -59,8 +59,10 @@ import { SessionCommandRejectedError } from "./session-command-errors.js";
 import { LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES } from "../../src-shared/session/session-command.js";
 import {
   acknowledgeScheduleRunsThrough,
+  commandRunCurrentOwnerSql,
   projectCommandRun,
   scheduleRunUnconfirmedSql,
+  snapshotScheduleErrors,
 } from "./session-run-error-state.js";
 
 /** 保存行の定義JSON。対象・条件・有効期間・入力・登録主体と、WithMate が止めた理由を持つ。 */
@@ -105,6 +107,7 @@ type RunRow = {
   command_deleted: number | null;
   command_acknowledged: number | null;
   command_retry_of: string | null;
+  command_current_owner: number | null;
   unconfirmed_error: number;
 };
 
@@ -148,6 +151,7 @@ export type SessionScheduleFireResult =
 const runColumns = `r.*, q.state AS receipt_state, q.turn_id AS receipt_turn_id, q.reason AS receipt_reason,
     c.result_json AS command_result_json, c.deleted AS command_deleted,
     c.error_acknowledged AS command_acknowledged, c.retry_of AS command_retry_of,
+    ${commandRunCurrentOwnerSql("c")} AS command_current_owner,
     ${scheduleRunUnconfirmedSql} AS unconfirmed_error
   FROM session_schedule_runs_v9 r LEFT JOIN session_turn_queue_v6 q ON q.id = r.receipt_id
   JOIN session_schedules_v9 parent ON parent.id = r.schedule_id
@@ -1149,8 +1153,8 @@ export class SessionScheduleStorage {
   ): void {
     this.db
       .prepare(
-        `INSERT INTO session_schedule_runs_v9 (schedule_id, occurrence_at, attempt, fired_at, receipt_id, reason, execution_id, manual_request_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO session_schedule_runs_v9 (schedule_id, occurrence_at, attempt, fired_at, receipt_id, reason, execution_id, manual_request_id, manual_error_attempts_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.scheduleId,
@@ -1161,6 +1165,14 @@ export class SessionScheduleStorage {
         reason,
         executionId,
         run.manual?.requestId ?? null,
+        run.manual && (receiptId || executionId)
+          ? snapshotScheduleErrors(
+              this.db,
+              run.scheduleId,
+              run.occurrenceAt,
+              run.attempt,
+            )
+          : null,
       );
   }
 
@@ -1556,6 +1568,7 @@ export class SessionScheduleStorage {
             deleted: run.command_deleted ?? 0,
             error_acknowledged: run.command_acknowledged ?? 0,
             retry_of: run.command_retry_of,
+            current_owner: run.command_current_owner ?? 0,
           },
         )
       : null;

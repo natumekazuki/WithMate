@@ -10,16 +10,38 @@ export const commandRunFailedSql = (alias: string) =>
   `(${alias}.state IN (${SESSION_COMMAND_FAILURE_STATES.map((state) => `'${state}'`).join(",")})
     OR (${alias}.state = 'completed' AND json_extract(${alias}.result_json, '$.exitCode') <> 0))`;
 
+/** Home の履歴には旧世代が残るが、確認できるのは現行の個体に属する実行だけ。 */
+export const commandRunCurrentOwnerSql = (alias: string) => {
+  /** 絞り込み対象は GUI の選択値ではなく、各実行の受付時に保存された個体。 */
+  const target = (key: string) =>
+    `json_extract(${alias}.result_json, '$.target.${key}')`;
+  return `EXISTS (
+    SELECT 1 FROM sessions_v6 s WHERE s.id = ${alias}.main_id
+      AND (
+        (${target("kind")} = 'main' AND s.incarnation_id = ${target("incarnationId")})
+        OR (${target("kind")} = 'auxiliary' AND s.incarnation_id = ${target("mainIncarnationId")}
+          AND EXISTS (SELECT 1 FROM auxiliary_sessions a
+            WHERE a.parent_session_id = s.id AND a.id = ${target("sessionId")}
+              AND a.created_at = ${target("incarnationId")}))
+      ))`;
+};
+
 /** 結果ファイルを書き換えず、読み取り時に管理状態を付ける。 */
 export function projectCommandRun(
   result: SessionCommandResult,
-  row: { deleted: number; error_acknowledged: number; retry_of: string | null },
+  row: {
+    deleted: number;
+    error_acknowledged: number;
+    retry_of: string | null;
+    current_owner?: number;
+  },
 ): SessionCommandResult {
   return {
     ...result,
     ...(row.deleted ? { deleted: true } : {}),
     ...(!row.deleted &&
     !row.error_acknowledged &&
+    row.current_owner !== 0 &&
     isSessionCommandFailure(result)
       ? { unconfirmedError: true }
       : {}),
@@ -29,13 +51,33 @@ export function projectCommandRun(
 
 /** 予約履歴からの参照とコマンド一覧で、同じ実行行の確認状態を判定する。 */
 export const commandRunUnconfirmedSql = (alias: string) =>
-  `(${alias}.deleted = 0 AND ${alias}.error_acknowledged = 0 AND ${commandRunFailedSql(alias)})`;
+  `(${alias}.deleted = 0 AND ${alias}.error_acknowledged = 0
+    AND ${commandRunFailedSql(alias)} AND ${commandRunCurrentOwnerSql(alias)})`;
 
 /** 予約から発火したコマンドの確認状態の正本は、その executionId の行に置く。 */
 export const scheduleRunUnconfirmedSql = `(
   (c.execution_id IS NOT NULL AND ${commandRunUnconfirmedSql("c")})
   OR (parent.deleted = 0 AND r.execution_id IS NULL AND r.error_acknowledged = 0
     AND (r.reason IS NOT NULL OR r.confirmed_state = 'failed')))`;
+
+/** 手動試行の受付トランザクションで、実開始時に確認してよい既存の失敗だけを固定する。 */
+export function snapshotScheduleErrors(
+  db: DatabaseSync,
+  scheduleId: string,
+  occurrenceAt: string,
+  attempt: number,
+): string {
+  const row = db
+    .prepare(
+      `SELECT json_group_array(json_array(r.occurrence_at, r.attempt)) AS attempts
+      FROM session_schedule_runs_v9 r JOIN session_schedules_v9 parent ON parent.id = r.schedule_id
+      LEFT JOIN session_commands c ON c.execution_id = r.execution_id
+      WHERE r.schedule_id = ? AND (r.occurrence_at, r.attempt) < (?, ?)
+        AND ${scheduleRunUnconfirmedSql}`,
+    )
+    .get(scheduleId, occurrenceAt, attempt) as { attempts: string };
+  return row.attempts;
+}
 
 /** 古い試行から開始しても、新しい試行のエラーには触れない。 */
 export function acknowledgeScheduleRunsThrough(
@@ -45,37 +87,43 @@ export function acknowledgeScheduleRunsThrough(
   attempt: number,
   onlyOccurrence = false,
 ): void {
-  const scope = `schedule_id = ? AND (occurrence_at, attempt) <= (?, ?)
-    ${onlyOccurrence ? "AND occurrence_at = ?" : ""}`;
+  const scope = `r.schedule_id = ? AND (r.occurrence_at, r.attempt) <= (?, ?)
+    ${onlyOccurrence ? "AND r.occurrence_at = ?" : ""}`;
   const args = onlyOccurrence
     ? [scheduleId, occurrenceAt, attempt, occurrenceAt]
     : [scheduleId, occurrenceAt, attempt];
+  acknowledgeScheduleRuns(db, scope, args);
+}
+
+/** 予約試行の種類に応じた正本だけを書き換え、失敗した試行そのものは保持する。 */
+function acknowledgeScheduleRuns(
+  db: DatabaseSync,
+  scope: string,
+  args: (string | number)[],
+): void {
   db.prepare(
     `UPDATE session_commands SET error_acknowledged = 1 WHERE execution_id IN (
-      SELECT execution_id FROM session_schedule_runs_v9
+      SELECT execution_id FROM session_schedule_runs_v9 r
       WHERE ${scope}
     ) AND ${commandRunFailedSql("session_commands")}`,
   ).run(...args);
   db.prepare(
-    `UPDATE session_schedule_runs_v9 SET error_acknowledged = 1
+    `UPDATE session_schedule_runs_v9 AS r SET error_acknowledged = 1
       WHERE ${scope}
         AND execution_id IS NULL AND (reason IS NOT NULL OR confirmed_state = 'failed')`,
   ).run(...args);
 }
 
-/** 自動再試行は同じ発火回、手動の一回実行は同じ予約の先行試行にだけ効く。 */
+/** 自動再試行は同じ発火回、手動の一回実行は受付時に固定した失敗にだけ効く。 */
 export function acknowledgeBeforeScheduleRunStart(
   db: DatabaseSync,
   key: "receipt_id" | "execution_id",
   id: string,
 ): void {
-  const prior = db
+  const run = db
     .prepare(
-      `SELECT p.schedule_id, p.occurrence_at, p.attempt, s.manual_request_id
-      FROM session_schedule_runs_v9 s JOIN session_schedule_runs_v9 p ON p.schedule_id = s.schedule_id
-      WHERE s.${key} = ? AND (p.occurrence_at, p.attempt) < (s.occurrence_at, s.attempt)
-        AND (s.manual_request_id IS NOT NULL OR p.occurrence_at = s.occurrence_at)
-      ORDER BY p.occurrence_at DESC, p.attempt DESC LIMIT 1`,
+      `SELECT schedule_id, occurrence_at, attempt, manual_request_id, manual_error_attempts_json
+      FROM session_schedule_runs_v9 WHERE ${key} = ?`,
     )
     .get(id) as
     | {
@@ -83,14 +131,27 @@ export function acknowledgeBeforeScheduleRunStart(
         occurrence_at: string;
         attempt: number;
         manual_request_id: string | null;
+        manual_error_attempts_json: string | null;
       }
     | undefined;
-  if (prior)
-    acknowledgeScheduleRunsThrough(
-      db,
-      prior.schedule_id,
-      prior.occurrence_at,
-      prior.attempt,
-      prior.manual_request_id === null,
-    );
+  if (!run) return;
+  if (run.manual_request_id !== null) {
+    if (run.manual_error_attempts_json !== null)
+      acknowledgeScheduleRuns(
+        db,
+        `r.schedule_id = ? AND (r.occurrence_at, r.attempt) IN (
+          SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') FROM json_each(?)
+        )`,
+        [run.schedule_id, run.manual_error_attempts_json],
+      );
+    return;
+  }
+  if (run.attempt === 1) return;
+  acknowledgeScheduleRunsThrough(
+    db,
+    run.schedule_id,
+    run.occurrence_at,
+    run.attempt - 1,
+    true,
+  );
 }

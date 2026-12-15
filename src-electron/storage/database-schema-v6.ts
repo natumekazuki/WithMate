@@ -1242,6 +1242,7 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
       {
         error_acknowledged: "INTEGER NOT NULL DEFAULT 0",
         manual_request_id: "TEXT",
+        manual_error_attempts_json: "TEXT",
       },
     ],
     [

@@ -135,6 +135,7 @@ const STORE_METHODS = {
     "accept",
     "get",
     "listOwned",
+    "getHomeHistory",
     "review",
     "retry",
     "recordActualStart",

@@ -724,6 +724,16 @@ export function ScheduleDetailDialog({
     dialogRef,
     fallbackFocusRef: returnsToDetail ? backFocusRef : closeFocusRef,
     onBusyChange: setCommandDetailBusy,
+    /** 選択中の詳細だけを新しい受付へ進め、予約履歴への戻り先はそのままにする。 */
+    onRetryAccepted: (executionId) => {
+      if (mode.kind === "command")
+        onChangeMode({
+          kind: "command",
+          target: mode.target,
+          executionId,
+          returnToSchedule: mode.returnToSchedule,
+        });
+    },
   });
 
   const isEditTriggerUnchanged =
