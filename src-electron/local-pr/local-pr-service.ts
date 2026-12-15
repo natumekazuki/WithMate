@@ -74,14 +74,16 @@ import {
   sameLocalPrApproval,
   type LocalPrObservation,
 } from "./local-pr-review.js";
-import type {
-  LocalPrChange,
-  LocalPrChatSource,
-  LocalPrRecord,
-  LocalPrRecordedObservation,
-  LocalPrStackEntry,
-  LocalPrStore,
-  LocalPrSummary,
+import {
+  projectLocalPrApprovalRequest,
+  projectLocalPrSummary,
+  type LocalPrChange,
+  type LocalPrChatSource,
+  type LocalPrRecord,
+  type LocalPrRecordedObservation,
+  type LocalPrStackEntry,
+  type LocalPrStore,
+  type LocalPrSummary,
 } from "./local-pr-store.js";
 
 export type { LocalPrStore } from "./local-pr-store.js";
@@ -105,6 +107,7 @@ type GitCoreRequest = Exclude<
       | "pr_list"
       | "pr_get"
       | "pr_diff"
+      | "pr_request_approval"
       | "review_prs"
       | LocalPrCiRequest["operation"];
   }
@@ -127,9 +130,7 @@ type ReconcileReview = {
   batch?: LocalPrReviewEntry[];
 };
 /** リポジトリ単位で直列化された要求に使う、捕捉済みの保存先・主体と再検証の手続き。 */
-type Execution<
-  Repository extends GitRepository = GitRepository & RegisteredRepository,
-> = {
+type Execution<Repository = GitRepository & RegisteredRepository> = {
   store: LocalPrStore;
   repository: Repository;
   actor: LocalPrActor;
@@ -145,6 +146,7 @@ type Execution<
 /** 確定した変更と再取得だけが必要な場合を区別する、Main 内部のイベント。 */
 export type LocalPrChangeEvent =
   | { kind: "created" | "submitted"; pr: LocalPrSummary }
+  | { kind: "approval-requested"; pr: LocalPrSummary; firstForVersion: boolean }
   | { kind: "state"; pr: LocalPrSummary }
   | { kind: "updated" | "invalidated" }
   | { kind: "reviewed"; entries: LocalPrReviewEntry[] };
@@ -203,6 +205,7 @@ const operations = new Set<LocalPrCoreOperation>([
   "pr_get",
   "pr_create",
   "pr_submit",
+  "pr_request_approval",
   "pr_update_description",
   "pr_close",
   "pr_diff",
@@ -247,7 +250,7 @@ function detail(
   review?: LocalPrObservation["review"],
 ): LocalPrDetail {
   return {
-    ...record.summary,
+    ...projectLocalPrSummary(record.summary),
     repositoryId: record.repositoryId,
     repositoryPath: record.repositoryPath,
     approval: record.approval,
@@ -766,6 +769,17 @@ export class LocalPrService {
               "The saved repository is unavailable.",
             );
           const { repositoryPath } = registration;
+          if (request.operation === "pr_request_approval") {
+            const record = requireLocalPr(
+              await store.readLocalPr(id, request.input.prId, false),
+            );
+            await assertCaller?.();
+            return this.requestApproval(
+              { ...context, repository: registration },
+              record,
+              request.input,
+            );
+          }
           const live = selected
             ? await checkCheckout(selected, repositoryPath)
             : await this.resolveSavedRepository(repositoryPath);
@@ -1292,6 +1306,12 @@ export class LocalPrService {
           ...record.summary,
           state: "closed",
           updatedAt: new Date().toISOString(),
+          ...(record.summary.lastApprovalRequest && {
+            lastApprovalRequest: {
+              ...record.summary.lastApprovalRequest,
+              active: false,
+            },
+          }),
         } as const;
         await this.save(ctx, record, { summary, approval: null });
         if (summary.sourceBranch)
@@ -1697,6 +1717,26 @@ export class LocalPrService {
     );
   }
 
+  /** 依頼は保存済みの最新版に対して行い、Git の照合や GUI 承認の可否を条件にしない。 */
+  private async requestApproval(
+    ctx: Execution<RegisteredRepository>,
+    record: LocalPrRecord,
+    input: LocalPrInput<"pr_request_approval">,
+  ): Promise<LocalPrData<"pr_request_approval">> {
+    ctx.guard();
+    requireOpenVersion(record, input.version);
+    if (projectLocalPrApprovalRequest(record.summary) === "awaiting-approval")
+      return input;
+    await this.save(ctx, record, {
+      summary: {
+        ...this.touched(record),
+        lastApprovalRequest: { version: input.version, active: true },
+      },
+      approval: record.approval,
+    });
+    return input;
+  }
+
   /** 古くなった GUI 承認の組は取り消せるが、変更されたマージ先の承認には使えない。 */
   private async approval(
     ctx: Execution,
@@ -2073,7 +2113,7 @@ export class LocalPrService {
 
   /** SQLite の比較・交換で保存し、変更があった場合か、結果の受信が不確かな場合だけリポジトリのリスナーに通知する。 */
   private async save(
-    ctx: Execution,
+    ctx: Execution<RegisteredRepository>,
     record: LocalPrRecord,
     change: LocalPrChange,
     finishingMerge = false,
@@ -2107,13 +2147,24 @@ export class LocalPrService {
         ? { kind: "submitted", pr: change.summary }
         : change.summary.state !== record.summary.state
           ? { kind: "state", pr: change.summary }
-          : { kind: "updated" },
+          : projectLocalPrApprovalRequest(change.summary) ===
+                "awaiting-approval" &&
+              projectLocalPrApprovalRequest(record.summary) !==
+                "awaiting-approval"
+            ? {
+                kind: "approval-requested",
+                pr: change.summary,
+                firstForVersion:
+                  record.summary.lastApprovalRequest?.version !==
+                  change.summary.latestVersion,
+              }
+            : { kind: "updated" },
     );
   }
 
   /** ウィンドウ通知の失敗を理由に、確定済みの書き込みを拒否として扱わない。 */
   private changed(
-    ctx: Execution<GitRepository & { repositoryId?: string }>,
+    ctx: Execution<Partial<RegisteredRepository>>,
     prId: string,
     event: LocalPrChangeEvent = { kind: "invalidated" },
   ): void {

@@ -95,6 +95,7 @@ test("Local PR checks the renderer's location before opening approval", async ()
     updatedAt: "",
     state: "open",
     latestVersion: 1,
+    approvalRequest: "preparing",
     mergedCommit: null,
     currentTargetCommit: commit,
     review: {

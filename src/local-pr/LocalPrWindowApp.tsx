@@ -21,6 +21,8 @@ import {
   branchName,
   commentThreads,
   formatAnchor,
+  localPrApprovalLabel,
+  localPrOpenRowStatusLabel,
   localPrReviewLabel,
   unifiedReviewRows,
 } from "./local-pr-review.js";
@@ -694,10 +696,8 @@ export default function LocalPrWindowApp({
                 {repositoryLabels.get(item.repositoryId)}
               </small>
               <span>
-                {item.review
-                  ? localPrReviewLabel(item.review)
-                  : prStateLabels[item.state]}{" "}
-                · v{item.latestVersion}
+                {localPrOpenRowStatusLabel(item) ?? prStateLabels[item.state]} ·
+                v{item.latestVersion}
               </span>
             </button>
           ))}
@@ -2634,6 +2634,14 @@ function ReviewStatus({
       <span className="local-pr-status" data-state={pr.state}>
         {prStateLabels[pr.state]}
       </span>
+      {selectedLatest && (
+        <span>
+          {localPrApprovalLabel(
+            pr.approvalRequest,
+            !detailFailed && review?.approved,
+          )}
+        </span>
+      )}
       <span className="sr-only" role="status">
         {showMergeIssue ? mergeIssue : null}
       </span>
@@ -2844,6 +2852,21 @@ function ReviewControls({
           <div className="local-pr-actions">
             {open && (
               <>
+                <ActionButton
+                  disabled={
+                    busy ||
+                    !selectedLatest ||
+                    pr.approvalRequest === "awaiting-approval"
+                  }
+                  onAction={() =>
+                    run("pr_request_approval", {
+                      prId: pr.id,
+                      version: submission.version,
+                    })
+                  }
+                >
+                  Request Approval
+                </ActionButton>
                 <ActionButton
                   disabled={busy || !approval}
                   onAction={() =>

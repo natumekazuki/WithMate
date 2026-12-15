@@ -8,7 +8,13 @@ import type {
 /** Home の選択先で表示する行。 */
 export type LocalPrOverviewItem = Pick<
   LocalPrDetail,
-  "id" | "title" | "state" | "latestVersion" | "targetBranch" | "review"
+  | "id"
+  | "title"
+  | "state"
+  | "latestVersion"
+  | "targetBranch"
+  | "review"
+  | "approvalRequest"
 >;
 
 /** 同一 Git リポジトリ内の件数と、その内訳を開くための項目。 */

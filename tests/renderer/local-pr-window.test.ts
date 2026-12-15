@@ -114,6 +114,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     updatedAt: "",
     state: "open",
     latestVersion: 1,
+    approvalRequest: "preparing",
     mergedCommit: null,
     currentTargetCommit: sha,
     review: {
@@ -281,8 +282,16 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   let finishMerge: (() => void) | undefined;
   let approvalFailure = "PR_APPROVAL_CANCELED";
   const approvals: LocalPrInput<"approve">[] = [];
+  const approvalRequests: LocalPrInput<"pr_request_approval">[] = [];
   /** 両ウィンドウの PR 操作に決定的な応答を返し、読取障害とマージ・ログの応答待ちを制御する。 */
   const execute = async (operation: string, input: unknown) => {
+    if (operation === "pr_request_approval") {
+      const request = localPrGuiInput.pr_request_approval.parse(input);
+      approvalRequests.push(request);
+      detail.approvalRequest = "awaiting-approval";
+      metadataChanged(request.prId);
+      return { ok: true, data: request };
+    }
     if (operation === "approve") {
       approvals.push(localPrGuiInput.approve.parse(input));
       return {
@@ -866,6 +875,10 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       first.querySelector(".local-pr-review-bar")?.textContent ?? "",
       /Ready for Review/,
     );
+    assert.match(
+      first.querySelector(".local-pr-pr-meta")?.textContent ?? "",
+      /Preparing/,
+    );
     await act(async () => button("Approve").click());
     assert.deepEqual(approvals.at(-1), {
       prId: detail.id,
@@ -1034,6 +1047,21 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       "Review Status: Review Required, Stale Approval",
     );
     assert.equal(button("Approve").disabled, true);
+    const requestMenu = first.querySelector<HTMLElement>(
+      "summary[aria-label='More Actions']",
+    )!;
+    await act(async () => requestMenu.click());
+    await act(async () => button("Request Approval").click());
+    assert.deepEqual(approvalRequests, [{ prId: detail.id, version: 1 }]);
+    assert.equal(button("Request Approval").disabled, true);
+    for (const viewer of [first, second]) {
+      for (const selector of [".local-pr-list-items", ".local-pr-pr-meta"])
+        assert.match(
+          viewer.querySelector(selector)?.textContent ?? "",
+          /Awaiting Approval/,
+        );
+    }
+    await act(async () => requestMenu.click());
     assert.ok(
       !Array.from(first.querySelectorAll("button")).some(
         (item) =>
@@ -1704,6 +1732,7 @@ test("Home Local PR applies an in-flight explicit inspection before deferred met
     title: "Saved comparison",
     state: "open",
     latestVersion: 1,
+    approvalRequest: "preparing",
     targetBranch: "refs/heads/main",
   };
   const loaders: HomeLocalPrRowsInput[] = [];
@@ -1807,8 +1836,11 @@ test("Home Local PR applies an in-flight explicit inspection before deferred met
       loaders.map(({ inspect }) => inspect),
       [true, false],
     );
-    await act(async () => metadata.resolve([observed]));
+    await act(async () =>
+      metadata.resolve([{ ...observed, approvalRequest: "awaiting-approval" }]),
+    );
     assert.match(container.textContent ?? "", /Target Updated/);
+    assert.match(container.textContent ?? "", /Awaiting Approval/);
     const beforeMove = loaders.length;
     await act(async () =>
       callbacks.forEach((listener) =>
@@ -1824,7 +1856,8 @@ test("Home Local PR applies an in-flight explicit inspection before deferred met
       ),
     );
     assert.equal(container.querySelector("h2")?.textContent, "relocated");
-    assert.match(container.textContent ?? "", /Ready for Review/);
+    assert.match(container.textContent ?? "", /Preparing/);
+    assert.doesNotMatch(container.textContent ?? "", /Target Updated/);
     assert.deepEqual(loaders.slice(beforeMove), [
       { repositoryId, state: "open", inspect: true },
     ]);
@@ -1988,6 +2021,7 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
     updatedAt: stamp,
     state: "open",
     latestVersion: 2,
+    approvalRequest: "preparing",
     mergedCommit: null,
     currentTargetCommit: sha,
     mergeAvailability: { state: "ready" },
@@ -2449,6 +2483,7 @@ test("local PR Change Target works on latest open PRs, highlights parent-merged 
     updatedAt: "2026-12-14T10:00:00Z",
     state: "open",
     latestVersion: 2,
+    approvalRequest: "preparing",
     mergedCommit: null,
     currentTargetCommit: mainCommit,
     review: {

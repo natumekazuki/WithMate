@@ -101,6 +101,7 @@ export function createWithMateSessionMcpServer(
             operation === "pr_merge",
           idempotentHint:
             read ||
+            operation === "pr_request_approval" ||
             operation === "enqueue" ||
             operation === "command_run" ||
             operation === "coordination_get",
