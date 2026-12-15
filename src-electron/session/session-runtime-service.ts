@@ -912,6 +912,7 @@ export class SessionRuntimeService {
   private setRuntimeLiveState(
     sessionId: string,
     state: LiveSessionRunState | null,
+    clearedRunIncarnationId?: string,
   ): void {
     const cancellationState = this.cancellationState(sessionId);
     const nextState = state
@@ -929,11 +930,13 @@ export class SessionRuntimeService {
       sessionId,
       cancellationState
         ? {
-            ...(nextState ??
-              buildEmptyLiveSessionRunState(
+            ...(nextState ?? {
+              ...buildEmptyLiveSessionRunState(
                 sessionId,
                 this.deps.getLiveSessionRun(sessionId)?.threadId ?? "",
-              )),
+              ),
+              sessionIncarnationId: clearedRunIncarnationId,
+            }),
             inputAvailable: false,
             cancellationState,
           }
@@ -2315,7 +2318,11 @@ export class SessionRuntimeService {
       });
       this.inFlightSessionRuns.delete(sessionId);
       if (setupLiveRun) {
-        this.setRuntimeLiveState(sessionId, null);
+        this.setRuntimeLiveState(
+          sessionId,
+          null,
+          getSessionIncarnationId(runningSession!),
+        );
       }
       if (setupRunningSessionSaved && !queued) {
         const failedSetup: Session = {
@@ -3042,7 +3049,11 @@ export class SessionRuntimeService {
           reasoningText: preservedReasoningText,
         });
       } else {
-        this.setRuntimeLiveState(sessionId, null);
+        this.setRuntimeLiveState(
+          sessionId,
+          null,
+          initialLiveState.sessionIncarnationId,
+        );
       }
       this.deps.broadcastLiveSessionRun(sessionId);
       logSessionRunStuckInvestigation("runtime.finally.done", {

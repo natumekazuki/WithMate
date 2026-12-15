@@ -322,7 +322,7 @@ const subagentSchema = z.object({
   runState: z.enum(["idle", "running", "error"]),
 });
 const crewSubagentSchema = subagentSchema
-  .omit({ provider: true })
+  .omit({ provider: true, title: true })
   .extend({
     target: auxiliarySessionTargetSchema,
     caller: sessionTargetSchema,
@@ -643,7 +643,7 @@ export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
     list_subagents:
       "List the managed Subagents of this exact bound Main or Auxiliary. Use the returned target for follow-up enqueue and live request operations.",
     list_crew_subagents:
-      "Read managed Subagent status across the bound Session's Crew, including those called by other Main and Auxiliary Sessions. Returns each child, its owning Main (in target), actual caller, run state, and whether approval or other input is pending. No Crew or actor selector, request details, or additional control authority.",
+      "Read managed Subagent status across the bound Session's Crew, including those called by other Main and Auxiliary Sessions. Returns each child, its owning Main (in target), actual caller, run and cancellation state, and whether approval or other input is pending. No Crew or actor selector, titles, request details, or additional control authority.",
     create_child:
       "Create a saved normal direct child without opening a Session Window: overall-coordinator may create task-coordinator/executor, task-coordinator only executor. Specify Provider, model, reasoningEffort and a prepared workspacePath. Optional codexSpeed selects a speed advertised for the model; omission uses standard, not the caller's speed. Specify approvalMode from get_catalog. Codex also requires codexSandboxMode and accepts optional codexReviewer (default user). Both Providers must allow orchestration. Force Auto Run And Full Access overrides permissions at Turn start. Send the first task with enqueue. Character selection is automatic, never caller-selected. For a new selection, exclude the direct parent's Character if another active candidate exists, then choose uniformly among the remaining active candidates with the lowest usage by normal Mains in this Crew. Use the parent's Character if it is the only active candidate; fail if there are no active candidates. requestId recovers the same child/Character/settings on identical retry. Read get_selection_policy and the intended Workspace get_catalog before selecting settings. No Worktree creation/merge/deletion, external rule synchronization or user approval is performed.",
     get_catalog:

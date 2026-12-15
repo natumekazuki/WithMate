@@ -452,6 +452,11 @@ const MUTATIONS = new Set([
 /** Worker に公開するストア名に対応する、Worker 側の実体の集合。 */
 type StorageInstances = Record<keyof typeof STORE_METHODS, object>;
 
+const AUXILIARY_TURN_ADMISSION_METHODS = new Set([
+  "startManagedSubagent",
+  "listCrewManagedSubagents",
+]);
+
 const SCHEDULE_READS = new Set([
   "get",
   "list",
@@ -628,7 +633,7 @@ function createStoreHandlers(data: StorageWorkerEntryData) {
           input.store === "localPr" ||
           input.store === "repository" ||
           (input.store === "auxiliary" &&
-            input.method === "startManagedSubagent") ||
+            AUXILIARY_TURN_ADMISSION_METHODS.has(input.method)) ||
           input.method === "readTurnContext" ||
           input.method === "readCollectedTurnInput" ||
           input.method === "appendSessionSteer" ||
@@ -757,7 +762,7 @@ export function createV6StorageWorkerBundle(options: {
                 store === "localPr" ||
                 store === "repository" ||
                 (store === "auxiliary" &&
-                  property === "startManagedSubagent") ||
+                  AUXILIARY_TURN_ADMISSION_METHODS.has(property)) ||
                 property === "readTurnContext" ||
                 property === "readCollectedTurnInput" ||
                 ((property === "appendSessionSteer" ||

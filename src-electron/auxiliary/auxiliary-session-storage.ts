@@ -562,14 +562,14 @@ export class AuxiliarySessionStorage {
         const rows = current.has(conversationPeerKey(actor))
           ? (db
               .prepare(
-                `SELECT a.id, a.parent_session_id, a.created_at, a.title, a.run_state, m.caller_json
+                `SELECT a.id, a.parent_session_id, a.created_at, a.run_state, m.caller_json
             FROM auxiliary_sessions a JOIN managed_subagent_callers m ON m.child_session_id = a.id
             WHERE a.parent_session_id IN (SELECT value FROM json_each(?))
             ORDER BY a.updated_at DESC, a.id DESC`,
               )
               .all(JSON.stringify([...mains.keys()])) as (Pick<
               AuxiliarySessionSummaryRow,
-              "id" | "parent_session_id" | "created_at" | "title" | "run_state"
+              "id" | "parent_session_id" | "created_at" | "run_state"
             > & { caller_json: string })[])
           : null;
         const result =
@@ -591,9 +591,7 @@ export class AuxiliarySessionStorage {
               mainIncarnationId: main.incarnationId,
             };
             if (!current.has(conversationPeerKey(target))) return [];
-            return [
-              { target, caller, title: row.title, runState: row.run_state },
-            ];
+            return [{ target, caller, runState: row.run_state }];
           }) ?? null;
         assertRuntimeTurnAdmission();
         db.exec("COMMIT");

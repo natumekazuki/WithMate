@@ -110,8 +110,8 @@ test("bundled CLI and managed MCP read only current Crew Subagent status", async
       const incarnationId = `gen-${id}`;
       db.prepare(
         `INSERT INTO auxiliary_sessions(id,parent_session_id,created_at,updated_at,title,description)
-        VALUES (?,?,?,?,?,'private task description')`,
-      ).run(id, owner.sessionId, incarnationId, id, id);
+        VALUES (?,?,?,?,'private task title','private task description')`,
+      ).run(id, owner.sessionId, incarnationId, id);
       if (caller)
         db.prepare("INSERT INTO managed_subagent_callers VALUES (?, ?, ?)").run(
           id,
@@ -302,14 +302,12 @@ test("bundled CLI and managed MCP read only current Crew Subagent status", async
         {
           target: byMain,
           caller: root,
-          title: "by-main",
           runState: "idle",
           waitingForInput: false,
         },
         {
           target: byAux,
           caller: peerAux,
-          title: "by-aux",
           runState: "running",
           waitingForInput: true,
         },
@@ -331,6 +329,33 @@ test("bundled CLI and managed MCP read only current Crew Subagent status", async
     const fromAux = await cli(["list-crew-subagents"], auxActor);
     assert.deepEqual(JSON.parse(fromAux.output), expected);
     turns.end(auxActor.turn);
+    runs.set(byMain.sessionId, {
+      ...live(byMain, byMain.incarnationId),
+      runState: undefined,
+      assistantText: "",
+      elicitationRequest: null,
+      cancellationState: "terminating",
+    });
+    const terminating = {
+      ...expected,
+      children: [
+        { ...expected.children[0], cancellationState: "terminating" },
+        expected.children[1],
+      ],
+    };
+    assert.deepEqual(
+      JSON.parse((await cli(["list-crew-subagents"])).output),
+      terminating,
+    );
+    assert.deepEqual(
+      (
+        await client.callTool({
+          name: "session.list_crew_subagents",
+          arguments: {},
+        })
+      ).structuredContent,
+      terminating,
+    );
     const outside = await cli(["list-crew-subagents"], bind(other));
     assert.deepEqual(JSON.parse(outside.output), {
       ok: true,
@@ -338,7 +363,6 @@ test("bundled CLI and managed MCP read only current Crew Subagent status", async
         {
           target: otherChild,
           caller: other,
-          title: "other-child",
           runState: "idle",
           waitingForInput: false,
         },
