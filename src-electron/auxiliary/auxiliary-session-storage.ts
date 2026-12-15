@@ -22,6 +22,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { validateSessionMetadataPatch } from "../../src-shared/session/session-metadata.js";
 import { acquireCoordinationAnswer } from "../coordination/coordination-dispatch.js";
+import { assertCommandCheckInStillRunning } from "../session/session-command-schema.js";
 import {
   claimCollectedQueueInput,
   SessionTurnQueueStorageV6,
@@ -40,6 +41,7 @@ import {
 } from "./managed-subagent-caller.js";
 import {
   QueuedInputPreDispatchError,
+  QueuedTurnPreStartCanceledError,
   type QueuedRunningInput,
 } from "../session/session-runtime-storage-contract.js";
 import {
@@ -185,7 +187,11 @@ export type AuxiliaryRuntimeWriteInput = {
 export type AuxiliaryRunningTurnStartInput = AuxiliaryRuntimeWriteInput & {
   userMessage: Message;
   characterRuntimeSnapshot?: AuxiliarySession["characterRuntimeSnapshot"];
-  queuedTurn?: { queueId: string; turn: SessionTurnInput };
+  queuedTurn?: {
+    queueId: string;
+    turn: SessionTurnInput;
+    commandCheckInRevocationState?: SharedArrayBuffer;
+  };
 };
 /** 現在の Turn にユーザー入力を追記する入力。キューからの入力ならその受領記録も照合する。 */
 export type AuxiliarySteerAppendInput = AuxiliaryRuntimeWriteInput & {
@@ -761,20 +767,36 @@ export class AuxiliarySessionStorage {
         if (input.queuedTurn) {
           const row = db
             .prepare(
-              `SELECT dispatched_json AS captured_json FROM session_turn_queue_v6 WHERE id = ?
-          AND session_id = ? AND auxiliary_session_id = ? AND incarnation_id = ? AND state = 'starting' AND input_turn_id IS NULL AND dispatched_json IS NOT NULL`,
+              `SELECT state, reason, dispatched_json AS captured_json FROM session_turn_queue_v6 WHERE id = ?
+          AND session_id = ? AND auxiliary_session_id = ? AND incarnation_id = ? AND input_turn_id IS NULL AND dispatched_json IS NOT NULL`,
             )
             .get(
               input.queuedTurn.queueId,
               current.parentSessionId,
               current.id,
               current.createdAt,
-            ) as { captured_json: string } | undefined;
+            ) as
+            | {
+                state: string;
+                reason: string | null;
+                captured_json: string;
+              }
+            | undefined;
           if (!row)
             throw new Error("The Auxiliary queued turn is not starting.");
           const captured = JSON.parse(
             row.captured_json,
           ) as SessionTurnQueueCapturedInput;
+          if (
+            row.state === "canceled" &&
+            captured.origin?.kind === "command-check-in"
+          ) {
+            throw new QueuedTurnPreStartCanceledError(
+              row.reason ?? "The command is no longer running.",
+            );
+          }
+          if (row.state !== "starting")
+            throw new Error("The Auxiliary queued turn is not starting.");
           const turn = input.queuedTurn.turn;
           if (
             captured.request.userMessage !== input.userMessage.text ||
@@ -803,6 +825,11 @@ export class AuxiliarySessionStorage {
             sessionId: current.id,
             incarnationId: current.createdAt,
           });
+          assertCommandCheckInStillRunning(
+            db,
+            captured,
+            input.queuedTurn.commandCheckInRevocationState,
+          );
           queuedTurn = insertSessionTurn(
             db,
             { sessionId: null, auxiliarySessionId: current.id },

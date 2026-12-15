@@ -23,6 +23,7 @@ import {
 import { readConversationQuerySnapshot } from "./conversation-query.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
 import {
+  isCommandNotificationOriginKind,
   projectSessionInputSender,
   type SessionTurnQueueOrigin,
 } from "../../src-shared/session/session-turn-queue.js";
@@ -550,7 +551,9 @@ export function projectLogConversation(
   const hidden =
     !own &&
     [source?.kind, retryOriginKind].some(
-      (kind) => kind === "command" || kind === "schedule",
+      (kind) =>
+        isCommandNotificationOriginKind(kind ?? undefined) ||
+        kind === "schedule",
     );
   const preview = hidden
     ? null

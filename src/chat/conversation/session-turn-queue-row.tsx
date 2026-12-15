@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
 import type { CSSProperties } from "react";
 import {
+  isCommandNotificationOriginKind,
   isManagedSubagentDelivery,
   localPrNotificationName,
   type SessionTurnQueueReceipt,
@@ -125,7 +126,7 @@ function SessionTurnQueueControls({
     hasStandardControls &&
     !localPrNotificationName(receipt.captured.origin?.kind) &&
     receipt.captured.retrySource?.origin.kind !== "local-pr-review" &&
-    receipt.captured.origin?.kind !== "command";
+    !isCommandNotificationOriginKind(receipt.captured.origin?.kind);
   const statusRef = useRef<HTMLDivElement>(null);
   const moveFocus = useRef<HTMLButtonElement | null>(null);
   const steerFocus = useRef(false);
@@ -236,6 +237,7 @@ function SessionTurnQueueControls({
       {receipt.state === "queued" &&
       hasStandardControls &&
       receipt.captured.origin?.kind !== "schedule" &&
+      receipt.captured.origin?.kind !== "command-check-in" &&
       !receipt.captured.retrySource &&
       onSendInput ? (
         <button

@@ -39,6 +39,7 @@ import {
   type ConversationQueryOutcome,
   type ConversationQueryCancelRequest,
 } from "../../../src-shared/session/conversation-page.js";
+import { isCommandNotificationOriginKind } from "../../../src-shared/session/session-turn-queue.js";
 import { useConversationQueryPages } from "./use-conversation-query-pages.js";
 import { useStreamedResponseText } from "./use-streamed-response-text.js";
 

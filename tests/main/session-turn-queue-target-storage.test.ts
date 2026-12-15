@@ -1915,7 +1915,12 @@ test("system notices support Steer and collection without becoming editable", as
         executionId,
         target: owner,
         source: { target: owner, turnId: storedTurnId },
-        input: { command: "exit 0", cwd: f.directory, resume: "success" },
+        input: {
+          command: "exit 0",
+          cwd: f.directory,
+          resume: "success",
+          checkInMinutes: 15,
+        },
         recipient,
       });
       assert.equal((await commands.claim())?.executionId, executionId);

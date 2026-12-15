@@ -241,6 +241,10 @@ export class MainSessionTurnQueueFacade {
         if (!source || source.id !== saved.id)
           throw new Error("The original acceptance could not be confirmed.");
         this.deps.service.reconcileKnownReceipt(source);
+        const sourceOrigin =
+          source.accepted?.retrySource?.origin ?? source.accepted?.origin;
+        if (sourceOrigin?.kind === "command-check-in")
+          throw new Error("Command check-ins cannot be retried.");
         const fixed = failedTurnRetryInput(source);
         if (!fixed || !source.accepted || source.turnId !== input.turnId)
           throw new Error(`Original receipt: ${source.state}.`);

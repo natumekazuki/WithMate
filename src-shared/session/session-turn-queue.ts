@@ -72,7 +72,8 @@ export type SessionTurnQueueOrigin = {
     | "local-pr-ci"
     | "local-pr-review"
     | "schedule"
-    | "command";
+    | "command"
+    | "command-check-in";
   actorSessionId?: string;
   actorKind?: "main" | "auxiliary";
   actorIncarnationId?: string;
@@ -106,6 +107,7 @@ export type SessionTurnQueueOrigin = {
     previousReceiptId?: string;
   };
   command?: import("./session-command.js").SessionCommandCompletion;
+  commandCheckIn?: import("./session-command.js").SessionCommandCheckIn;
   actorSnapshot?: SessionTurnQueueDisplaySnapshot;
   operation: "send";
   targetSessionId: string;
@@ -202,6 +204,13 @@ export function localPrNotificationName(
   return undefined;
 }
 
+/** コマンド完了または実行中の定期確認による通常 Turn 通知かを判定する。 */
+export function isCommandNotificationOriginKind(
+  kind: string | undefined,
+): boolean {
+  return kind === "command" || kind === "command-check-in";
+}
+
 /** 送信者の帰属はアプリケーションが付与し、メッセージ本文中の自己申告は使わない。 */
 export function projectSessionInputSender(
   origin: SessionTurnQueueOrigin | SessionSteerOrigin | null | undefined,
@@ -215,7 +224,7 @@ export function projectSessionInputSender(
     !origin ||
     localPrNotificationName(origin.kind) ||
     origin.kind === "schedule" ||
-    origin.kind === "command"
+    isCommandNotificationOriginKind(origin.kind)
   )
     return { kind: "unknown", participant: null };
   if (origin.kind === "gui")
@@ -296,16 +305,20 @@ export function isPreStartTurnFailure(receipt: SessionTurnQueueReceipt) {
   );
 }
 
-/** 開始前は保存済みの現在の入力、開始後は実際に固定した入力を再送元にする。 */
+/** 開始前は保存済みの現在の入力、開始後は実際に固定した入力を再送元にする。時限通知のコマンド定期確認は再送対象外。 */
 export function failedTurnRetryInput(receipt: SessionTurnQueueReceipt) {
   if (!receipt.accepted || receipt.inputTurnId) return null;
-  if (isPreStartTurnFailure(receipt))
-    return receipt.dispatched ?? receipt.captured;
-  return receipt.state === "failed" &&
-    receipt.turnId &&
-    receipt.userMessageSeq !== null
-    ? (receipt.dispatched ?? null)
-    : null;
+  const input = isPreStartTurnFailure(receipt)
+    ? (receipt.dispatched ?? receipt.captured)
+    : receipt.state === "failed" &&
+        receipt.turnId &&
+        receipt.userMessageSeq !== null
+      ? (receipt.dispatched ?? null)
+      : null;
+  if (!input) return null;
+  const origin = input.retrySource?.origin ?? input.origin;
+  if (origin?.kind === "command-check-in") return null;
+  return input;
 }
 /** 受付履歴の1ページ。受付の連番を基準に読み進め、続きがなければ nextCursor は null。 */
 export type SessionTurnQueueReceiptPage = {

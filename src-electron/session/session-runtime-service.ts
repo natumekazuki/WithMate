@@ -60,6 +60,7 @@ import {
   type SessionTurnQueueReceipt,
   type SessionTurnQueueCapturedInput,
 } from "../../src-shared/session/session-turn-queue.js";
+import { QueuedTurnPreStartCanceledError } from "./session-runtime-storage-contract.js";
 import {
   ManagedSubagentRequestResolvedError,
   QueuedInputPreDispatchError,
@@ -157,6 +158,7 @@ export type SessionRuntimeServiceDeps = {
     expectedMessageCount: number,
     queueId: string,
     turn: SessionTurnInput,
+    commandCheckInRevocationState?: SharedArrayBuffer,
   ): Awaitable<{ session: Session; turn: SessionTurnRecord }>;
   /** キューに捕捉した添付を送信前に検証し、利用不能なら開始を拒否する。 */
   assertCapturedComposerAttachmentsAvailable?(
@@ -733,6 +735,7 @@ type QueuedTurnContext = {
     userMessageSeq: number;
   }) => Promise<void>;
   isManagedRequestPending?: () => boolean;
+  commandCheckInRevocationState?: SharedArrayBuffer;
   startIssued?: boolean;
   outcome?: SessionTurnQueueDispatchResult;
 };
@@ -757,11 +760,6 @@ function queuedInputProvenance(
 
 /** キュー入力を永続的に開始する前に確定できた前提条件違反。 */
 class QueuedTurnPreflightError extends Error {}
-
-/** 開始処理を発行する前に確定し、実行結果が不明な取消と区別できるキューの取消。 */
-class QueuedTurnPreStartCanceledError extends Error {
-  override name = "AbortError";
-}
 
 /** 親からの Steer で、送信元・対象 Turn・送信境界を越えたかどうかを保持する。 */
 type ParentSessionInput = {
@@ -1750,6 +1748,7 @@ export class SessionRuntimeService {
     onStarted: QueuedTurnContext["onStarted"],
     control?: SessionTurnQueueDispatchControl,
     isManagedRequestPending?: () => boolean,
+    commandCheckInRevocationState?: SharedArrayBuffer,
   ): Promise<SessionTurnQueueDispatchResult> {
     if (!receipt.dispatched)
       throw new Error(
@@ -1760,6 +1759,7 @@ export class SessionRuntimeService {
       input: receipt.dispatched,
       onStarted,
       isManagedRequestPending,
+      commandCheckInRevocationState,
     };
     const controller = new AbortController();
     if (
@@ -2194,7 +2194,9 @@ export class SessionRuntimeService {
     throwIfRunCanceled(runAbortController.signal, queued);
     if (queued?.isManagedRequestPending?.() === false)
       throw new QueuedTurnPreStartCanceledError(
-        "The input request no longer exists.",
+        queued.input.origin?.kind === "command-check-in"
+          ? "The command is no longer running."
+          : "The input request no longer exists.",
       );
     const currentTimestampLabel =
       this.deps.currentTimestampLabel ?? defaultCurrentTimestampLabel;
@@ -2233,6 +2235,7 @@ export class SessionRuntimeService {
             session: runningSession,
             executionOptions,
           }),
+          queued.commandCheckInRevocationState,
         );
         runningSession = started.session;
         runningTurn = started.turn;

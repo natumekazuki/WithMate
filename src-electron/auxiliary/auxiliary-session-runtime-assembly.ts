@@ -251,13 +251,14 @@ export function createAuxiliarySessionRuntime(
         deps.auxiliary.persistRunningTurnStart(session, expectedMessageCount),
       ),
     persistQueuedTurnStart: deps.auxiliary.persistQueuedTurnStart
-      ? (session, count, queueId, turn) =>
+      ? (session, count, queueId, turn, commandCheckInRevocationState) =>
           guarded("queued turn start", () =>
             deps.auxiliary.persistQueuedTurnStart!(
               session,
               count,
               queueId,
               turn,
+              commandCheckInRevocationState,
             ),
           )
       : undefined,

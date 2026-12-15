@@ -3420,11 +3420,12 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                         "The saved result file could not be shown.",
                       );
                   } else if (request.operation === "run") {
-                    const { command, cwd, resume, requestId } = request;
+                    const { command, cwd, resume, checkInMinutes, requestId } =
+                      request;
                     await requireSessionCommandService().execute(
                       actor,
                       "command_run",
-                      { command, cwd, resume, requestId },
+                      { command, cwd, resume, checkInMinutes, requestId },
                     );
                   } else {
                     await requireSessionCommandService().execute(
@@ -5804,7 +5805,8 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
             receipt,
             onStarted,
             control,
-            managedSubagentRequestCheck(receipt.dispatched?.origin),
+            queuedDispatchPendingCheck(receipt.dispatched?.origin),
+            commandCheckInRevocationState(receipt.dispatched?.origin),
           );
         const result = await (auxiliary
           ? auxiliaryLiveRunParents.trackRun(auxiliary, owner, run)
@@ -6221,12 +6223,19 @@ function requireSessionRuntimeService(): SessionRuntimeService {
             expectedMessageCount,
           ),
         /** キュー ID とターン情報を指定して通常 Session の開始を保存する。 */
-        persistQueuedTurnStart: (session, count, queueId, turn) =>
+        persistQueuedTurnStart: (
+          session,
+          count,
+          queueId,
+          turn,
+          commandCheckInRevocationState,
+        ) =>
           requireMainSessionPersistenceFacade().persistQueuedTurnStart(
             session,
             count,
             queueId,
             turn,
+            commandCheckInRevocationState,
           ),
         /** Character 制作 Session に残ったランタイム状態を保存窓口でクリアする。 */
         clearCharacterAuthoringRuntimeState: (session) =>
@@ -6551,12 +6560,19 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
             expectedMessageCount,
           ),
         /** キューに紐づく Auxiliary ターンの開始を保存する。 */
-        persistQueuedTurnStart: (session, count, queueId, turn) =>
+        persistQueuedTurnStart: (
+          session,
+          count,
+          queueId,
+          turn,
+          commandCheckInRevocationState,
+        ) =>
           requireAuxiliarySessionService().persistQueuedTurnStart(
             session,
             count,
             queueId,
             turn,
+            commandCheckInRevocationState,
           ),
         /** 実行中に受理した追加入力を Auxiliary の会話に保存する。 */
         appendRunningInput: (...args) =>
@@ -8098,6 +8114,12 @@ function requireSessionCommandService(): SessionCommandService {
           newlyAccepted,
         );
       },
+      /** 未配送の定期確認を取り消した宛先の通常キュー表示を更新する。 */
+      queueChanged: (target) => {
+        if (mainStoreContext.activePersistentStoreOwner === owner) {
+          requireMainSessionTurnQueueService().notifyOwnerChanged(target);
+        }
+      },
       /** 保存された変化を通知するだけで、Home や Session Window を開いたり選択を動かしたりしない。 */
       changed: () => {
         if (mainStoreContext.activePersistentStoreOwner === owner)
@@ -8289,6 +8311,33 @@ async function prepareManagedSubagentReturns(
       asInput,
     ),
   );
+}
+
+/** 定期確認 Turn の開始保存へ、Main の終了観測を待ち行列非依存で伝える共有失効フラグを解決する。 */
+function commandCheckInRevocationState(
+  origin: SessionTurnQueueOrigin | undefined,
+): SharedArrayBuffer | undefined {
+  if (origin?.kind !== "command-check-in" || !origin.commandCheckIn) {
+    return undefined;
+  }
+  return (
+    sessionCommandService?.getCheckInRevocationState(
+      origin.commandCheckIn.executionId,
+    ) ?? undefined
+  );
+}
+
+/** 配送を開始する時点で、子の要求やコマンドの定期確認がまだ有効かを照合する。 */
+function queuedDispatchPendingCheck(
+  origin: SessionTurnQueueOrigin | undefined,
+): (() => boolean) | undefined {
+  const managedCheck = managedSubagentRequestCheck(origin);
+  if (managedCheck) return managedCheck;
+  if (origin?.kind === "command-check-in" && origin.commandCheckIn) {
+    const { executionId } = origin.commandCheckIn;
+    return () => sessionCommandService?.isCheckInPending(executionId) ?? false;
+  }
+  return undefined;
 }
 
 /** 配送を開始する時点で、保存された子の要求がまだ解決されていないか照合する。 */
