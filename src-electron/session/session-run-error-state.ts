@@ -10,20 +10,38 @@ export const commandRunFailedSql = (alias: string) =>
   `(${alias}.state IN (${SESSION_COMMAND_FAILURE_STATES.map((state) => `'${state}'`).join(",")})
     OR (${alias}.state = 'completed' AND json_extract(${alias}.result_json, '$.exitCode') <> 0))`;
 
-/** Home の履歴には旧世代が残るが、確認できるのは現行の個体に属する実行だけ。 */
+/** Home の履歴には旧世代が残るが、未確認の対象は現行の Main と通常 Auxiliary の個体だけ。 */
+const currentOwnerSql = (
+  mainId: string,
+  mainIncarnation: string,
+  isMain: string,
+  auxiliaryId: string,
+  auxiliaryIncarnation: string,
+) =>
+  `EXISTS (
+    SELECT 1 FROM sessions_v6 s WHERE s.id = ${mainId}
+      AND s.incarnation_id = ${mainIncarnation}
+      AND (${isMain} OR EXISTS (
+        SELECT 1 FROM auxiliary_sessions a
+        WHERE a.parent_session_id = s.id AND a.id = ${auxiliaryId}
+          AND a.created_at = ${auxiliaryIncarnation}
+      )))`;
+
+/** コマンド実行の受付時に保存した宛先から、所属 Main と実行対象の個体を照合する。 */
 export const commandRunCurrentOwnerSql = (alias: string) => {
-  /** 絞り込み対象は GUI の選択値ではなく、各実行の受付時に保存された個体。 */
+  /** 操作対象の一部はコマンド結果の JSON に保存される。 */
   const target = (key: string) =>
     `json_extract(${alias}.result_json, '$.target.${key}')`;
-  return `EXISTS (
-    SELECT 1 FROM sessions_v6 s WHERE s.id = ${alias}.main_id
-      AND (
-        (${target("kind")} = 'main' AND s.incarnation_id = ${target("incarnationId")})
-        OR (${target("kind")} = 'auxiliary' AND s.incarnation_id = ${target("mainIncarnationId")}
-          AND EXISTS (SELECT 1 FROM auxiliary_sessions a
-            WHERE a.parent_session_id = s.id AND a.id = ${target("sessionId")}
-              AND a.created_at = ${target("incarnationId")}))
-      ))`;
+  const kind = target("kind");
+  const incarnation = target("incarnationId");
+  return currentOwnerSql(
+    `${alias}.main_id`,
+    `CASE ${kind} WHEN 'main' THEN ${incarnation}
+      WHEN 'auxiliary' THEN ${target("mainIncarnationId")} END`,
+    `${kind} = 'main'`,
+    target("sessionId"),
+    incarnation,
+  );
 };
 
 /** 結果ファイルを書き換えず、読み取り時に管理状態を付ける。 */
@@ -56,9 +74,16 @@ export const commandRunUnconfirmedSql = (alias: string) =>
 
 /** 予約から発火したコマンドの確認状態の正本は、その executionId の行に置く。 */
 export const scheduleRunUnconfirmedSql = `(
-  (c.execution_id IS NOT NULL AND ${commandRunUnconfirmedSql("c")})
-  OR (parent.deleted = 0 AND r.execution_id IS NULL AND r.error_acknowledged = 0
-    AND (r.reason IS NOT NULL OR r.confirmed_state = 'failed')))`;
+  parent.deleted = 0 AND ${currentOwnerSql(
+    "parent.session_id",
+    "parent.main_incarnation_id",
+    "parent.auxiliary_session_id IS NULL",
+    "parent.auxiliary_session_id",
+    "parent.incarnation_id",
+  )} AND (
+    (c.execution_id IS NOT NULL AND ${commandRunUnconfirmedSql("c")})
+    OR (r.execution_id IS NULL AND r.error_acknowledged = 0
+      AND (r.reason IS NOT NULL OR r.confirmed_state = 'failed'))))`;
 
 /** 手動試行の受付トランザクションで、実開始時に確認してよい既存の失敗だけを固定する。 */
 export function snapshotScheduleErrors(

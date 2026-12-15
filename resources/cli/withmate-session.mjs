@@ -14946,7 +14946,8 @@ var sessionScheduleRequestSchemas = {
 	}),
 	retry: strictObject({
 		id: uuid,
-		requestId: uuid
+		requestId: uuid,
+		expectedRevision: revision.optional()
 	}),
 	delete: strictObject({
 		id: uuid,
@@ -15112,7 +15113,7 @@ var SESSION_SCHEDULE_AGENT_DESCRIPTIONS = {
 	schedule_cancel: "Cancel future runs of a schedule. This does not cancel accepted Turns or commands.",
 	schedule_list_runs: "List saved attempts of a schedule, including occurrence time, Turn receipts or command execution IDs and results, and any Turn retry time. Use offset and limit to page.",
 	schedule_acknowledge: "Acknowledge the displayed error by schedule ID, occurrence time and attempt. This does not change its failure, history, reason or Pause.",
-	schedule_retry: "Run the current saved input once under this schedule ID, leaving Pause and the next scheduled time unchanged. Use a UUID requestId and reuse it if the response is unconfirmed.",
+	schedule_retry: "Run the saved input once, leaving Pause and the next scheduled time unchanged. Supply expectedRevision to require the displayed version. Use a UUID requestId and reuse it to recover the same accepted run.",
 	schedule_delete: "Remove a schedule from the normal list, acknowledge its errors and stop future firings without stopping accepted runs. Its history remains readable."
 };
 // src-shared/local-pr/local-pr-ci-contract.ts

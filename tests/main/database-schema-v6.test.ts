@@ -74,6 +74,55 @@ function createV6Schema(dbPath = ":memory:"): DatabaseSync {
   return db;
 }
 
+/** 旧版の確認状態を持たない履歴では、入力まで保存した同一発火回の自動再試行だけが元エラーを解除する。 */
+it("旧予約の実開始済み再試行だけを移行で確認済みにする", () => {
+  const db = createV6Schema();
+  try {
+    db.exec(`
+      INSERT INTO sessions_v6 (id, incarnation_id, title, state, provider_id, catalog_revision,
+        model_id, approval_mode, created_at, updated_at, last_active_at)
+        VALUES ('main', 'inc', 'Main', 'active', 'codex', 1, 'model', 'never', 'now', 'now', 'now');
+      INSERT INTO session_schedules_v9
+        (id, session_id, incarnation_id, main_incarnation_id, state, revision, evaluated_through,
+         definition_json, created_at, updated_at)
+        VALUES ('schedule', 'main', 'inc', 'inc', 'paused', 1, 'now', '{}', 'now', 'now');
+      INSERT INTO session_turn_queue_v6
+        (id, session_id, incarnation_id, request_id, state, captured_json, turn_id, user_message_seq, created_at, updated_at)
+        VALUES ('started', 'main', 'inc', 'start', 'failed', '{}', '42', 0, 'now', 'now'),
+               ('claimed', 'main', 'inc', 'claim', 'starting', '{}', '43', NULL, 'now', 'now'),
+               ('unknown', 'main', 'inc', 'recover', 'interrupted', '{}', '44', NULL, 'now', 'now');
+      INSERT INTO session_schedule_runs_v9
+        (schedule_id, occurrence_at, attempt, fired_at, receipt_id, confirmed_state, reason)
+        VALUES ('schedule', 'a', 1, 'a', NULL, 'failed', 'first error'),
+               ('schedule', 'a', 2, 'a', 'started', 'failed', NULL),
+               ('schedule', 'b', 1, 'b', NULL, 'failed', 'second error'),
+               ('schedule', 'b', 2, 'b', 'claimed', NULL, NULL),
+               ('schedule', 'c', 1, 'c', NULL, 'failed', 'third error'),
+               ('schedule', 'c', 2, 'c', 'unknown', NULL, NULL);
+    `);
+    const history = db.prepare(`
+      SELECT occurrence_at, attempt, receipt_id, confirmed_state, reason
+      FROM session_schedule_runs_v9 ORDER BY occurrence_at, attempt
+    `);
+    const original = history.all();
+    ensureV6Schema(db);
+    ensureV6Schema(db);
+    assert.deepEqual(history.all(), original);
+    assert.deepEqual(
+      db
+        .prepare(
+          `SELECT occurrence_at, attempt FROM session_schedule_runs_v9
+        WHERE error_acknowledged = 1`,
+        )
+        .all()
+        .map((row) => ({ ...row })),
+      [{ occurrence_at: "a", attempt: 1 }],
+    );
+  } finally {
+    db.close();
+  }
+});
+
 /** 必須集合の比較対象として、SQLite内部を除いたテーブル名を取得する。 */
 function tableNames(db: DatabaseSync): string[] {
   return (

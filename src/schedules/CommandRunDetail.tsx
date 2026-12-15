@@ -141,7 +141,7 @@ export function useCommandRunDetailView({
   const actionTriggerRef = useRef<HTMLButtonElement | null>(null);
   const wasInteractingRef = useRef(false);
   const prevRequestKeyRef = useRef(requestKey);
-  const prevStateRef = useRef<SessionCommandResult["state"] | null>(null);
+  const prevResultRef = useRef<SessionCommandResult | null>(null);
   const prevHadLoadErrorRef = useRef(false);
   const prevStaleTargetRef = useRef(false);
 
@@ -197,7 +197,7 @@ export function useCommandRunDetailView({
     setResolvedDisplay(null);
     actionTriggerRef.current = null;
     wasInteractingRef.current = false;
-    prevStateRef.current = request?.initialResult?.state ?? null;
+    prevResultRef.current = request?.initialResult ?? null;
     prevHadLoadErrorRef.current = false;
     prevStaleTargetRef.current = false;
     if (copyTimerRef.current !== null) {
@@ -322,10 +322,13 @@ export function useCommandRunDetailView({
     const requestChanged = prevRequestKeyRef.current !== requestKey;
     prevRequestKeyRef.current = requestKey;
 
-    const currentState = currentResult?.state ?? null;
-    const stateChanged =
-      prevStateRef.current !== null && prevStateRef.current !== currentState;
-    prevStateRef.current = currentState;
+    const previous = prevResultRef.current;
+    const controlStateChanged =
+      previous !== null &&
+      (previous.state !== currentResult?.state ||
+        previous.unconfirmedError !== currentResult?.unconfirmedError ||
+        previous.deleted !== currentResult?.deleted);
+    prevResultRef.current = currentResult;
 
     const hasLoadError = Boolean(loadError);
     const loadErrorCleared = prevHadLoadErrorRef.current && !hasLoadError;
@@ -379,7 +382,7 @@ export function useCommandRunDetailView({
       !isUsableDialogFocus(dialog, active);
     if (
       focusedDisabledInDialog ||
-      ((stateChanged || loadErrorCleared || staleChanged) &&
+      ((controlStateChanged || loadErrorCleared || staleChanged) &&
         !isUsableDialogFocus(dialog, active))
     ) {
       (fallbackFocusRef.current ?? dialog).focus();
@@ -390,7 +393,7 @@ export function useCommandRunDetailView({
     busy,
     copying,
     loadError,
-    currentResult?.state,
+    currentResult,
     isStaleTarget,
     dialogRef,
     fallbackFocusRef,

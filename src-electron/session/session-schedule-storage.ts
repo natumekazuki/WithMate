@@ -600,6 +600,11 @@ export class SessionScheduleStorage {
       throw new SessionScheduleRejectedError(
         "A deleted schedule cannot be retried.",
       );
+    if (
+      request.expectedRevision !== undefined &&
+      request.expectedRevision !== row.revision
+    )
+      throw new SessionScheduleRejectedError("Schedule revision conflict.");
     const definition = this.definition(row);
     const common = {
       scheduleId: row.id,

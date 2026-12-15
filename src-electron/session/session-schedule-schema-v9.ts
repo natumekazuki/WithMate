@@ -50,6 +50,24 @@ export const CREATE_SESSION_SCHEDULE_SCHEMA_SQL = `
     ON session_schedule_runs_v9(retry_at) WHERE retry_at IS NOT NULL;
 `;
 
+/** 旧版の自動再試行は通常 Turn のみ。claim の turn_id ではなく、開始時に保存する入力の連番を根拠にする。 */
+export function migrateStartedScheduleRetryAcknowledgements(
+  db: DatabaseSync,
+): void {
+  db.exec(`UPDATE session_schedule_runs_v9 AS failed
+    SET error_acknowledged = 1
+    WHERE failed.execution_id IS NULL
+      AND (failed.reason IS NOT NULL OR failed.confirmed_state = 'failed')
+      AND EXISTS (
+        SELECT 1 FROM session_schedule_runs_v9 retry
+        JOIN session_turn_queue_v6 q ON q.id = retry.receipt_id
+        WHERE retry.schedule_id = failed.schedule_id
+          AND retry.occurrence_at = failed.occurrence_at
+          AND retry.attempt > failed.attempt
+          AND q.user_message_seq IS NOT NULL
+      )`);
+}
+
 /** 定義JSONの中で、無効な入力・設定を理由に WithMate が止めたことを示す説明を設定する。 */
 export function pauseSessionScheduleForInvalidInput(
   db: DatabaseSync,

@@ -185,7 +185,11 @@ export const sessionScheduleRequestSchemas = {
     occurrenceAt: isoDateTime,
     attempt: z.number().int().positive(),
   }),
-  retry: z.strictObject({ id: uuid, requestId: uuid }),
+  retry: z.strictObject({
+    id: uuid,
+    requestId: uuid,
+    expectedRevision: revision.optional(),
+  }),
   delete: z.strictObject({ id: uuid, expectedRevision: revision.optional() }),
   list: z
     .object({

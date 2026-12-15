@@ -1,4 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import type {
   SessionSchedule,
@@ -548,6 +555,7 @@ export function ScheduleDetailDialog({
           latestSchedule.state !== currentSchedule.state ||
           latestSchedule.startsAt !== currentSchedule.startsAt ||
           latestSchedule.endsAt !== currentSchedule.endsAt ||
+          latestSchedule.deleted !== currentSchedule.deleted ||
           latestSchedule.nextAt !== currentSchedule.nextAt ||
           latestSchedule.nextRetryAt !== currentSchedule.nextRetryAt ||
           JSON.stringify(latestSchedule.unconfirmedRun) !==
@@ -707,6 +715,26 @@ export function ScheduleDetailDialog({
               : closeFocusRef,
     closeOnEscape: canDismiss,
   });
+
+  // 受付直後または再読込でフォーカス中の操作が消えても、Escape を受ける要素を残す。
+  useLayoutEffect(() => {
+    if (mode.kind !== "detail") return;
+    const dialog = dialogRef.current;
+    const active = document.activeElement;
+    if (!dialog) return;
+    if (
+      active === document.body ||
+      (dialog.contains(active) && active?.matches(":disabled"))
+    )
+      (busyAction ? dialog : (closeFocusRef.current ?? dialog)).focus();
+  }, [
+    mode.kind,
+    activeSchedule,
+    runs,
+    busyAction,
+    targetDisplayMap,
+    dialogRef,
+  ]);
 
   const commandDetailView = useCommandRunDetailView({
     api,
@@ -1413,7 +1441,9 @@ export function ScheduleDetailDialog({
       )
     )
       return;
-    setBusyAction(action.kind);
+    setBusyAction(
+      action.kind === "acknowledge" ? scheduleRunKey(action.run) : action.kind,
+    );
     setActionFailure(null);
     try {
       let requests = unconfirmedScheduleRetries.get(api);
@@ -1439,6 +1469,7 @@ export function ScheduleDetailDialog({
             : await invokeScheduleOperation(api, action.kind, {
                 id: schedule.id,
                 requestId,
+                expectedRevision: schedule.revision,
               });
       if (
         action.kind === "retry" &&
@@ -1470,6 +1501,10 @@ export function ScheduleDetailDialog({
     const defState = formatScheduleDefinitionState(schedule);
     const activeRetryAt = getActiveRetryAt(schedule);
     const canManage = schedule.state !== "canceled";
+    const canManageErrors =
+      !schedule.deleted &&
+      (!targetDisplay ||
+        (targetDisplay.exists && targetDisplay.currentIncarnation));
     const executionSummary = formatScheduleExecutionOptions(
       "userMessage" in schedule.input
         ? schedule.input.executionOptions
@@ -1680,71 +1715,75 @@ export function ScheduleDetailDialog({
                                 Turn {run.turnId}
                               </span>
                             ) : null}
-                            {run.unconfirmedError && !schedule.deleted ? (
+                            {run.unconfirmedError && canManageErrors ? (
                               <span className="schedule-status-badge tone-warning">
                                 Unconfirmed Error
                               </span>
                             ) : null}
                           </div>
-                          {run.unconfirmedError && !schedule.deleted ? (
-                            <ScheduleActionButton
-                              label={`Mark as Acknowledged: ${formatLocalDateTime(run.firedAt)} #${run.attempt}`}
-                              icon="submit"
-                              disabled={busyAction !== null}
-                              onClick={() =>
-                                void handleErrorAction(schedule, {
-                                  kind: "acknowledge",
-                                  run,
-                                })
-                              }
-                            />
-                          ) : null}
-                          {run.executionId && api.executeScheduledCommand ? (
-                            <div className="schedule-run-actions">
+                          <div className="schedule-run-actions">
+                            {run.unconfirmedError && canManageErrors ? (
                               <ScheduleActionButton
-                                buttonRef={
-                                  runKey === returnFocusRunKey
-                                    ? returnRunFocusRef
-                                    : undefined
+                                label={`Mark as Acknowledged: ${formatLocalDateTime(run.firedAt)} #${run.attempt}`}
+                                icon="submit"
+                                disabled={busyAction !== null}
+                                busy={busyAction === scheduleRunKey(run)}
+                                onClick={() =>
+                                  void handleErrorAction(schedule, {
+                                    kind: "acknowledge",
+                                    run,
+                                  })
                                 }
-                                label={`View Command Run: ${formatLocalDateTime(run.firedAt)}${run.attempt > 1 ? ` #${run.attempt}` : ""}`}
-                                icon="preview"
-                                disabled={
-                                  openingRunKey !== null || busyAction !== null
-                                }
-                                onClick={() => {
-                                  setReturnFocusRunKey(runKey);
-                                  onChangeMode({
-                                    kind: "command",
-                                    target: schedule.target,
-                                    executionId: run.executionId!,
-                                    initialResult: run.commandResult ?? null,
-                                    initialWaitingPosition: null,
-                                    returnToSchedule: schedule,
-                                  });
-                                }}
                               />
+                            ) : null}
+                            {run.executionId && api.executeScheduledCommand ? (
+                              <>
+                                <ScheduleActionButton
+                                  buttonRef={
+                                    runKey === returnFocusRunKey
+                                      ? returnRunFocusRef
+                                      : undefined
+                                  }
+                                  label={`View Command Run: ${formatLocalDateTime(run.firedAt)}${run.attempt > 1 ? ` #${run.attempt}` : ""}`}
+                                  icon="preview"
+                                  disabled={
+                                    openingRunKey !== null ||
+                                    busyAction !== null
+                                  }
+                                  onClick={() => {
+                                    setReturnFocusRunKey(runKey);
+                                    onChangeMode({
+                                      kind: "command",
+                                      target: schedule.target,
+                                      executionId: run.executionId!,
+                                      initialResult: run.commandResult ?? null,
+                                      initialWaitingPosition: null,
+                                      returnToSchedule: schedule,
+                                    });
+                                  }}
+                                />
+                                <ScheduleActionButton
+                                  label={`Reveal Result in Folder: ${formatLocalDateTime(run.firedAt)}${run.attempt > 1 ? ` #${run.attempt}` : ""}`}
+                                  icon="folders"
+                                  disabled={openingRunKey !== null}
+                                  busy={isOpening}
+                                  onClick={() =>
+                                    void handleOpenRun(schedule.target, run)
+                                  }
+                                />
+                              </>
+                            ) : canOpenConversation ? (
                               <ScheduleActionButton
-                                label={`Reveal Result in Folder: ${formatLocalDateTime(run.firedAt)}${run.attempt > 1 ? ` #${run.attempt}` : ""}`}
-                                icon="folders"
+                                label={`View Turn ${run.turnId}`}
+                                icon="preview"
                                 disabled={openingRunKey !== null}
                                 busy={isOpening}
                                 onClick={() =>
                                   void handleOpenRun(schedule.target, run)
                                 }
                               />
-                            </div>
-                          ) : canOpenConversation ? (
-                            <ScheduleActionButton
-                              label={`View Turn ${run.turnId}`}
-                              icon="preview"
-                              disabled={openingRunKey !== null}
-                              busy={isOpening}
-                              onClick={() =>
-                                void handleOpenRun(schedule.target, run)
-                              }
-                            />
-                          ) : null}
+                            ) : null}
+                          </div>
                         </div>
                         {run.reason ? (
                           <p className="schedule-run-reason">{run.reason}</p>
@@ -1789,7 +1828,7 @@ export function ScheduleDetailDialog({
                   }}
                 />
               ) : null}
-              {!schedule.deleted ? (
+              {canManageErrors ? (
                 <ScheduleActionButton
                   label="Delete Schedule"
                   icon="trash"
@@ -1816,7 +1855,7 @@ export function ScheduleDetailDialog({
               ) : null}
             </div>
             <div className="schedule-dialog-footer-right">
-              {!schedule.deleted ? (
+              {canManageErrors ? (
                 <ScheduleActionButton
                   label="Run Schedule Once"
                   icon="resend"

@@ -109,7 +109,7 @@ export const SESSION_SCHEDULE_AGENT_DESCRIPTIONS: Record<
   schedule_acknowledge:
     "Acknowledge the displayed error by schedule ID, occurrence time and attempt. This does not change its failure, history, reason or Pause.",
   schedule_retry:
-    "Run the current saved input once under this schedule ID, leaving Pause and the next scheduled time unchanged. Use a UUID requestId and reuse it if the response is unconfirmed.",
+    "Run the saved input once, leaving Pause and the next scheduled time unchanged. Supply expectedRevision to require the displayed version. Use a UUID requestId and reuse it to recover the same accepted run.",
   schedule_delete:
     "Remove a schedule from the normal list, acknowledge its errors and stop future firings without stopping accepted runs. Its history remains readable.",
 };

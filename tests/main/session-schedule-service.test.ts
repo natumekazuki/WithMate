@@ -1329,6 +1329,22 @@ test("予約は所属Mainの世代まで照合し、拒否と結果不明・特�
   assert.equal(stopped.latestRun?.status, "rejected");
   assert.equal(stopped.latestRun?.receiptId, null);
   assert.deepEqual(stopped.target, auxTarget);
+  const mainStopped = schedule(
+    await f.schedules.execute(user, "get", { id: mainSchedule.id }),
+  );
+  for (const old of [mainStopped, stopped]) {
+    assert.equal(old.latestRun?.status, "rejected");
+    assert.ok(old.pauseReason);
+    assert.equal(old.unconfirmedRun, undefined);
+    const runs = await f.bundle.stores.schedule.listRuns(user, { id: old.id });
+    assert.equal(runs.items[0]?.reason, old.latestRun.reason);
+    assert.equal(runs.items[0]?.unconfirmedError, undefined);
+  }
+  assert.equal(
+    (await f.bundle.stores.schedule.list(user, { unconfirmedOnly: true }))
+      .total,
+    0,
+  );
   assert.equal(
     f.dispatched.some(({ sessionId }) => sessionId === auxiliary.id),
     false,

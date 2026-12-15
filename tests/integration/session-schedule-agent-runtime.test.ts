@@ -549,11 +549,37 @@ test(
     assert.equal(acked.result.latestRun.reason, error.reason);
     assert.equal(acked.result.latestRun.status, "rejected");
 
-    const olderRequest = { id: errorId, requestId: randomUUID() };
+    const revised = await active.command("schedule_update", {
+      id: errorId,
+      expectedRevision: autoPaused.revision,
+      input: { userMessage: "Edited scheduled workspace" },
+    });
+    const olderRequest = {
+      id: errorId,
+      requestId: randomUUID(),
+      expectedRevision: autoPaused.revision,
+    };
     now = new Date("2030-09-09T10:01:01.000Z");
     rejectInput = null;
-    const older = await active.command("schedule_retry", olderRequest);
-    assert.deepEqual(await active.tool("schedule_retry", olderRequest), older);
+    const conflict = await active.command("schedule_retry", olderRequest, 1);
+    assert.equal(conflict.code, SESSION_SCHEDULE_REJECTED_CODE);
+    assert.equal(conflict.effect, "none");
+    assert.deepEqual(
+      await active.tool("schedule_retry", olderRequest),
+      conflict,
+    );
+    const expected = {
+      ...olderRequest,
+      expectedRevision: revised.result.revision,
+    };
+    const older = await active.command("schedule_retry", expected);
+    await active.tool("schedule_update", {
+      id: errorId,
+      expectedRevision: expected.expectedRevision,
+      input: { userMessage: "Check the scheduled workspace" },
+    });
+    assert.deepEqual(await active.tool("schedule_retry", expected), older);
+    assert.deepEqual(await active.command("schedule_retry", expected), older);
     assert.equal(older.result.status, "queued");
     now = new Date("2030-09-09T10:01:02.000Z");
     rejectInput = "Check the scheduled workspace";
@@ -569,6 +595,10 @@ test(
     assert.deepEqual((await state()).unconfirmedRun, newer);
     const claimed = await stores.queue.claimNext(mainTarget);
     assert.equal(claimed?.id, older.result.receiptId);
+    assert.equal(
+      claimed?.captured.request.userMessage,
+      "Edited scheduled workspace",
+    );
     await stores.queue.markStarted(mainTarget, claimed!.id, {
       turnId: active.turnId,
       userMessageSeq: 0,
