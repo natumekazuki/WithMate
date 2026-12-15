@@ -92,6 +92,8 @@ export type SessionWindowBridgeDeps<TWindow extends SessionWindowLike> = {
   persistOpenSessionWindowIds?(
     openSessionIds: readonly string[],
   ): Promise<void>;
+  /** 明示的な閉鎖が確定した Session を、未復元候補からも外せるよう通知する。 */
+  onSessionExplicitlyClosed?(sessionId: string): void;
   /** 復元候補の保存失敗を、表示や閉鎖の結果とは別に通知する。 */
   onSnapshotPersistenceError?(error: unknown): void;
   /** 対象 Session の現在のウィンドウが閉じられ、登録が解除されたことを通知する。 */
@@ -287,7 +289,11 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     if (!this.retainedMonitorSessions.delete(sessionId)) {
       return "dismissed";
     }
-    if (wasRestorable) void this.persistSnapshotBestEffort();
+    if (wasRestorable) {
+      void this.persistSnapshotBestEffort();
+    } else {
+      this.deps.onSessionExplicitlyClosed?.(sessionId);
+    }
     return "hidden";
   }
 
@@ -955,11 +961,13 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     this.deps.onSessionWindowClosed?.(sessionId);
     const wasSnapshotEligible = this.snapshotEligibleWindows.delete(window);
     this.broadcast();
-    if (
+    const snapshotChanged =
       wasSnapshotEligible ||
-      hadInSnapshot !== (this.retainedMonitorSessions.get(sessionId) === true)
-    ) {
+      hadInSnapshot !== (this.retainedMonitorSessions.get(sessionId) === true);
+    if (snapshotChanged) {
       void this.persistSnapshotBestEffort();
+    } else if (retainOnClose !== undefined && !this.snapshotUpdatesSuspended) {
+      this.deps.onSessionExplicitlyClosed?.(sessionId);
     }
   }
 

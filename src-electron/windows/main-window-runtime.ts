@@ -230,6 +230,10 @@ export class MainWindowRuntime {
       /** 次回起動時の復元候補に反映できるよう、現在の集合を復元サービスへ渡す。 */
       persistOpenSessionWindowIds: (sessionIds) =>
         this.sessionWindowRestoreService.saveSnapshot(sessionIds),
+      /** 明示的な閉鎖が確定した Session を未復元候補からも外す。 */
+      onSessionExplicitlyClosed: (sessionId) => {
+        void this.sessionWindowRestoreService.forgetSessions([sessionId]);
+      },
       onSnapshotPersistenceError: deps.persistSnapshotError,
     });
     this.sessionWindowRestoreService = new SessionWindowRestoreService({

@@ -77,34 +77,70 @@ export class SessionWindowRestoreService {
     }
     const previousSessionIds = this.currentSessionIds;
     this.currentSessionIds = normalized;
-    const snapshot = (this.restoreSetLoaded ?? Promise.resolve()).then(
-      () => {
-        if (!this.restoreSetKnown) return normalized;
-        const closedSessionIds = new Set(
-          previousSessionIds.filter(
-            (sessionId) => !normalized.includes(sessionId),
-          ),
+    const closedSessionIds = new Set(
+      previousSessionIds.filter((sessionId) => !normalized.includes(sessionId)),
+    );
+    // 再度有効な開窓または明示復元の対象になった ID は、未反映の除外保留から外す。
+    for (const sessionId of normalized) {
+      this.forgottenSessionIds.delete(sessionId);
+    }
+    const write = this.writeTail.then(async () => {
+      if (!this.restoreSetKnown && this.restoreSetLoaded) {
+        try {
+          await this.restoreSetLoaded;
+        } catch {
+          // 初期読込の失敗は除外保留の有無に応じて後続の回復方針を切り替える。
+        }
+      }
+      if (!this.restoreSetKnown && this.forgottenSessionIds.size > 0) {
+        for (const sessionId of closedSessionIds) {
+          this.forgottenSessionIds.add(sessionId);
+        }
+        // 明示 Close・削除の除外保留がある間は既存候補を再読込して対象だけ除外する。
+        // 再読込も失敗する場合は既存ファイルを上書きせず、呼び出し元の診断・ベストエフォートに委ねる。
+        const loaded = normalizeSessionWindowRestoreIds(
+          await this.deps.storage.loadSnapshot(),
         );
+        if (!loaded) {
+          throw new Error("The Session Window restore snapshot is invalid.");
+        }
+        this.restoreSet = loaded.filter(
+          (sessionId) => !this.forgottenSessionIds.has(sessionId),
+        );
+        this.forgottenSessionIds.clear();
+        this.restoreSetKnown = true;
+        this.restoreSetLoaded = Promise.resolve();
+        this.notifyRestoreSetChanged();
+        await this.deps.storage.saveSnapshot(
+          normalizeSessionWindowRestoreIds([
+            ...this.restoreSet,
+            ...normalized,
+          ])!,
+        );
+        return;
+      }
+      if (this.restoreSetKnown) {
         const previousRestoreSetSize = this.restoreSet.length;
         this.restoreSet = this.restoreSet.filter(
           (sessionId) => !closedSessionIds.has(sessionId),
         );
-        if (this.restoreSet.length !== previousRestoreSetSize)
+        if (this.restoreSet.length !== previousRestoreSetSize) {
           this.notifyRestoreSetChanged();
-        return normalizeSessionWindowRestoreIds([
-          ...this.restoreSet,
-          ...normalized,
-        ])!;
-      },
-      () => normalized,
-    );
-    const write = this.writeTail.then(async () => {
-      const sessionIds = await snapshot;
-      await this.deps.storage.saveSnapshot(sessionIds);
+        }
+        await this.deps.storage.saveSnapshot(
+          normalizeSessionWindowRestoreIds([
+            ...this.restoreSet,
+            ...normalized,
+          ])!,
+        );
+        return;
+      }
+      // 除外保留がない未読込状態では、既存の回復方針に従い現在集合で保存先を修復する。
+      await this.deps.storage.saveSnapshot(normalized);
       if (!this.restoreSetKnown) {
         // 復旧の書き込みを待っている間に出された終了要求のほうが新しい意思を示す。
         this.forgottenSessionIds.clear();
-        this.restoreSet = sessionIds.filter((sessionId) =>
+        this.restoreSet = normalized.filter((sessionId) =>
           this.currentSessionIds.includes(sessionId),
         );
         this.restoreSetKnown = true;
