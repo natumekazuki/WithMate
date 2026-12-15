@@ -17,6 +17,8 @@ import {
   sessionCommandInputSchema,
   sessionCommandExecutionIdSchema,
   shouldResumeSessionCommand,
+  type SessionCommandRequest,
+  type SessionCommandResponse,
   type SessionCommandInput,
   type SessionCommandResult,
   type SessionCommandSource,
@@ -274,17 +276,17 @@ export class SessionCommandStorage {
     return projectCommandRun(result, this.row(executionId)!);
   }
 
-  /** 公開の一覧は検索指定にかかわらず、親 Main の世代まで含めた自己個体に固定する。 */
+  /** 未確認エラーと論理削除の履歴だけを、親 Main の世代まで含めた自己個体に公開する。 */
   listOwned(
     actor: SessionCommandActor,
-    query: {
-      offset?: number;
-      unconfirmedOnly?: boolean;
-      deletedOnly?: boolean;
-    },
-  ): SessionCommandWindowPage {
+    query: SessionCommandRequest<"command_list">,
+  ): SessionCommandResponse<"command_list"> {
     if (actor.turnId !== null) this.assertActor(actor);
-    return this.list(actor.target, "", query.offset, query);
+    const { items, nextOffset } = this.list(actor.target, "", query.offset, {
+      unconfirmedOnly: query.view === "unconfirmed",
+      deletedOnly: query.view === "deleted",
+    });
+    return { items: items.map(({ result }) => result), nextOffset };
   }
 
   /** 管理上の確認・削除はコマンド結果そのものを保存し直さない。 */

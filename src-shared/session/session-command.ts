@@ -174,8 +174,7 @@ export const sessionCommandRequestSchemas = {
   command_stop: reference,
   command_list: z.strictObject({
     offset: z.number().int().nonnegative().optional(),
-    unconfirmedOnly: z.boolean().optional(),
-    deletedOnly: z.boolean().optional(),
+    view: z.enum(["unconfirmed", "deleted"]).default("unconfirmed"),
   }),
   command_acknowledge: reference,
   command_retry: reference.extend({
@@ -185,12 +184,7 @@ export const sessionCommandRequestSchemas = {
 };
 /** 一覧と単件照会が同じ実行の失敗・ログ参照を返す。 */
 export const sessionCommandPageSchema = z.strictObject({
-  items: z.array(
-    z.strictObject({
-      result: sessionCommandResultSchema,
-      waitingPosition: z.number().int().positive().nullable(),
-    }),
-  ),
+  items: z.array(sessionCommandResultSchema),
   nextOffset: z.number().int().nonnegative().nullable(),
 });
 /** 公開コマンド操作名。 */
@@ -253,7 +247,7 @@ export const SESSION_COMMAND_DESCRIPTIONS: Record<
   command_stop:
     "Request stopping a running execution by execution ID. It does not resume the Session. Read command_get to confirm the final state.",
   command_list:
-    "List your command runs, with their error state and log references. Use unconfirmedOnly or deletedOnly to filter and offset to page.",
+    "List your command runs with unconfirmed errors, including their reasons and log references. Set view to deleted to read removed runs. Use offset to page.",
   command_acknowledge:
     "Mark the error for exactly this execution ID as acknowledged without changing its failure, reason or logs.",
   command_retry:

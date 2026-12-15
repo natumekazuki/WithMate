@@ -684,14 +684,25 @@ test(
     assert.equal((await history())[0]!.unconfirmedError, true);
     assert.match(await readFile(first.stderrPath, "utf8"), /stderr-tail/);
     assert.deepEqual(
-      await main.mcp("command_list", { unconfirmedOnly: true }),
-      await main.cli("command_list", { unconfirmedOnly: true }),
+      await main.mcp("command_list", {}),
+      await main.cli("command_list", { view: "unconfirmed" }),
     );
 
     const independent = randomUUID();
     await main.mcp("command_run", { requestId: independent, ...originalInput });
     await until(
       async () => (await main.get(independent)).unconfirmedError || undefined,
+    );
+    const successful = randomUUID();
+    await main.cli("command_run", {
+      ...originalInput,
+      command: shellResult(0),
+      resume: "failure",
+      requestId: successful,
+    });
+    await until(
+      async () =>
+        (await main.get(successful)).state === "completed" || undefined,
     );
     const requestId = randomUUID();
     const retry = { executionId: original, requestId };
@@ -715,6 +726,27 @@ test(
       assert.equal((await main.get(requestId)).state, "running"); // claim, not spawn
       assert.equal((await main.get(original)).unconfirmedError, true);
       assert.equal((await history())[0]!.unconfirmedError, true);
+      const waiting = randomUUID();
+      await main.mcp("command_run", { ...originalInput, requestId: waiting });
+      assert.equal((await main.get(waiting)).state, "waiting");
+      const listed = sessionCommandSuccessSchemas.command_list.parse(
+        await main.mcp("command_list", {}),
+      ).result;
+      assert.deepEqual(
+        listed.items.map(({ executionId }) => executionId).sort(),
+        [original, independent].sort(),
+      );
+      const auxListed = sessionCommandSuccessSchemas.command_list.parse(
+        await aux.cli("command_list", {}),
+      ).result;
+      assert.deepEqual(auxListed.items, []);
+      const unsupported = await main.cli("command_list", { view: "all" }, 2);
+      assert.equal(unsupported.code, "SESSION_INVALID_REQUEST");
+      assert.deepEqual(
+        await main.mcp("command_list", { view: "all" }),
+        unsupported,
+      );
+      await main.cli("command_cancel", { executionId: waiting });
     } finally {
       held.release();
     }
@@ -742,9 +774,9 @@ test(
     const getPage = async (args: Record<string, unknown>) =>
       sessionCommandSuccessSchemas.command_list
         .parse(await main.mcp("command_list", args))
-        .result.items.map(({ result }) => result.executionId);
-    assert.deepEqual(await getPage({ unconfirmedOnly: true }), [independent]);
-    assert.deepEqual(await getPage({ deletedOnly: true }), [requestId]);
+        .result.items.map(({ executionId }) => executionId);
+    assert.deepEqual(await getPage({}), [independent]);
+    assert.deepEqual(await getPage({ view: "deleted" }), [requestId]);
     assert.equal((await main.get(requestId)).exitCode, 23);
     assert.match(await readFile(failedAgain.stderrPath, "utf8"), /stderr-tail/);
 
