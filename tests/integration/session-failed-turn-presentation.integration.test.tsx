@@ -495,8 +495,8 @@ test(
   },
 );
 
-/** 一覧に一度も載らなかった予約でも、その受付の取消が確定すれば行と診断を取り除く。 */
-test("confirmed cancel clears the diagnosis for a locally accepted send not yet listed", async () => {
+/** 一覧に載らなかった送信の取消が確定したら、別受付の照会に失敗してもその取消診断だけを解消する。 */
+test("confirmed cancel clears a locally accepted send diagnosis despite a later receipt read failure", async () => {
   const api = loadBenchmarkWindowApi();
   const { main, rows, notifyQueueChanged } =
     await installFailedTurnRetryFixture(api);
@@ -509,9 +509,20 @@ test("confirmed cancel clears the diagnosis for a locally accepted send not yet 
     return catalog && { ...catalog, workspacePath: request?.workspacePath };
   };
   let saved: SessionTurnQueueReceipt | undefined;
-  let readConfirmedCancel = false;
-  let cancelCount = 0;
-  api.listSessionTurnQueue = async () => [];
+  let read: "initial" | "failing" | "recovered" = "initial";
+  const cancellations: string[] = [];
+  const lookups: string[] = [];
+  const other: SessionTurnQueueReceipt = {
+    ...rows.get(`${main.id}:A`)!,
+    id: "other-queued",
+    requestId: "other-request",
+    state: "queued",
+    queuePosition: 2,
+    turnId: null,
+    userMessageSeq: null,
+    reason: null,
+  };
+  api.listSessionTurnQueue = async () => (read === "failing" ? [] : [other]);
   api.enqueueSessionTurn = async (id, request) => {
     assert.equal(id, main.id);
     assert.equal(request.userMessage, "Immediately cancel this draft");
@@ -534,17 +545,20 @@ test("confirmed cancel clears the diagnosis for a locally accepted send not yet 
       reason: null,
     });
   };
-  api.getSessionTurnQueueReceipt = async (id, requestId) =>
-    readConfirmedCancel &&
-    saved?.sessionId === id &&
-    saved.requestId === requestId
-      ? saved
-      : null;
+  api.getSessionTurnQueueReceipt = async (id, requestId) => {
+    assert.equal(id, main.id);
+    if (read === "initial") return null;
+    lookups.push(requestId);
+    if (requestId === other.requestId)
+      throw new Error("Fixture: separate queue receipt was unavailable");
+    return saved?.requestId === requestId ? saved : null;
+  };
   api.cancelQueuedSessionTurn = async (id, receiptId) => {
     assert.ok(saved);
-    assert.deepEqual([id, receiptId], [main.id, saved.id]);
-    cancelCount++;
-    saved = { ...saved, state: "canceled" };
+    assert.equal(id, main.id);
+    assert.ok(receiptId === saved.id || receiptId === other.id);
+    cancellations.push(receiptId);
+    if (receiptId === saved.id) saved = { ...saved, state: "canceled" };
     throw new Error("Fixture: cancellation response was lost");
   };
   const view = await createFailureView(api);
@@ -565,38 +579,56 @@ test("confirmed cancel clears the diagnosis for a locally accepted send not yet 
     )!;
     assert.equal(send.disabled, false, send.title);
     await act(async () => send.click());
-    const row = container.querySelector(
-      '[data-queue-receipt-id="locally-accepted"]',
-    )!;
-    assert.ok(row);
-    await act(async () =>
-      row
-        .querySelector<HTMLButtonElement>(
-          'button[aria-label^="Cancel queued turn"]',
-        )!
-        .click(),
-    );
-    assert.ok(
-      row.querySelector('button[aria-label="Queue Cancellation Details"]'),
-    );
+    /** 取消の実行と診断の確認を、対象の待機行に限定する。 */
+    const row = (id: string) =>
+      container.querySelector(`[data-queue-receipt-id="${id}"]`)!;
+    const details = 'button[aria-label="Queue Cancellation Details"]';
+    for (const id of [saved!.id, other.id]) {
+      await act(async () =>
+        row(id)
+          .querySelector<HTMLButtonElement>(
+            'button[aria-label^="Cancel queued turn"]',
+          )!
+          .click(),
+      );
+      assert.ok(row(id).querySelector(details));
+    }
     await act(async () => {
-      readConfirmedCancel = true;
+      read = "failing";
       notifyQueueChanged(main.id);
     });
-    assert.equal(row.isConnected, false);
-    assert.ok(
-      !container.querySelector(
-        'button[aria-label="Main Conversation Warnings"]',
-      ),
-      "An exact saved cancellation must clear its warning",
+    assert.deepEqual(lookups, [saved!.requestId, other.requestId]);
+    assert.ok(!row(saved!.id).querySelector(details));
+    assert.ok(row(other.id).querySelector(details));
+    const { panel } = await openWarnings(container);
+    const retry = panel.querySelector<HTMLButtonElement>(
+      'button[aria-label="Retry Queue"]',
+    )!;
+    assert.ok(retry);
+    await act(async () =>
+      panel
+        .querySelector<HTMLButtonElement>('button[aria-label="Queue Error"]')!
+        .click(),
     );
-    assert.equal(cancelCount, 1);
+    assert.match(
+      panel.querySelector(".conversation-warning-diagnostic")?.textContent ??
+        "",
+      /separate queue receipt was unavailable/,
+    );
+    await act(async () => {
+      read = "recovered";
+      retry.click();
+    });
+    assert.ok(!row(saved!.id));
+    assert.ok(row(other.id).querySelector(details));
+    assert.ok(!retry.isConnected);
+    assert.deepEqual(cancellations, [saved!.id, other.id]);
   } finally {
     await view.close();
   }
 });
 
-/** 受付行が消えた操作の診断を、未回復のまま同じ Auxiliary に戻ったときだけ表示する。 */
+/** 別の Auxiliary の表示中に届いた操作診断は、同じ会話・世代へ戻ったときだけ表示する。 */
 test("a detached input diagnostic returns with its Auxiliary, not a different session or incarnation", async () => {
   const api = loadBenchmarkWindowApi(["--benchmark-auxiliary-count=2"]);
   const readPage = api.getConversationPage;
@@ -640,14 +672,19 @@ test("a detached input diagnostic returns with its Auxiliary, not a different se
     turnId: null,
     userMessageSeq: null,
   };
-  api.listSessionTurnQueue = async (id) =>
-    id === aux.id && input.state === "queued" ? [input] : [];
+  let otherReads = 0;
+  api.listSessionTurnQueue = async (id) => {
+    if (id === other.id) otherReads++;
+    return id === aux.id && input.state === "queued" ? [input] : [];
+  };
   api.getSessionTurnQueueReceipt = async (id, requestId) =>
     id === aux.id && requestId === input.requestId ? input : null;
   const diagnostic =
     "Auxiliary queued input runtime recovery could not be confirmed.";
+  const inputReply = Promise.withResolvers<void>();
   api.sendQueuedSessionInput = async (id, receiptId, turnId) => {
     assert.deepEqual([id, receiptId, turnId], [aux.id, input.id, "70"]);
+    await inputReply.promise;
     input = { ...input, state: "completed", turnId, inputTurnId: turnId };
     throw new Error(diagnostic);
   };
@@ -678,23 +715,24 @@ test("a detached input diagnostic returns with its Auxiliary, not a different se
         )!
         .click(),
     );
-    const row = container.querySelector(
-      '[data-queue-receipt-id="auxiliary-input"]',
-    )!;
-    await act(async () =>
-      row
-        .querySelector<HTMLButtonElement>(
-          'button[title="Send this message to the current turn"]',
-        )!
-        .click(),
-    );
-    assert.equal(row.isConnected, false);
-    assert.ok(container.querySelector(warningSelector));
-    await nextAuxiliary();
     const pane = container.querySelector("#session-auxiliary-chat-pane")!;
-    assert.match(pane.textContent!, /Second Auxiliary conversation/);
-    assert.equal(container.querySelector(warningSelector), null);
     await nextAuxiliary();
+    assert.match(pane.textContent!, /Second Auxiliary conversation/);
+    await nextAuxiliary();
+    const row = '[data-queue-receipt-id="auxiliary-input"]';
+    const steer = pane.querySelector<HTMLButtonElement>(
+      `${row} button[title="Send this message to the current turn"]`,
+    )!;
+    await act(async () => steer.click());
+    assert.equal(steer.getAttribute("aria-busy"), "true");
+    await nextAuxiliary();
+    assert.match(pane.textContent!, /Second Auxiliary conversation/);
+    const readsBeforeReply = otherReads;
+    await act(async () => inputReply.resolve());
+    assert.ok(!container.querySelector(warningSelector));
+    assert.equal(otherReads, readsBeforeReply);
+    await nextAuxiliary();
+    assert.ok(!pane.querySelector(row));
     const { panel } = await openWarnings(container, "Auxiliary");
     assert.equal(panel.querySelector('button[aria-label^="Retry"]'), null);
     await act(async () =>
@@ -713,7 +751,7 @@ test("a detached input diagnostic returns with its Auxiliary, not a different se
       liveListeners.forEach((listener) => listener(aux.id, null));
     });
     assert.match(pane.textContent!, /New Auxiliary incarnation/);
-    assert.equal(container.querySelector(warningSelector), null);
+    assert.ok(!container.querySelector(warningSelector));
   } finally {
     await view.close();
   }

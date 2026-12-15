@@ -565,3 +565,48 @@ test("an unacknowledged cancellation clears only after matching canceled receipt
     }
   }
 });
+
+/** 二つとも一覧から消えたとき、先に確認できた取消を後続の照会失敗で取り消さない。 */
+test("a listed cancellation clears despite a later receipt read failure", async () => {
+  const first = receipt({
+    state: "queued",
+    turnId: null,
+    userMessageSeq: null,
+  });
+  const second = { ...first, id: "second", requestId: "second", sequence: 2 };
+  const lookups: string[] = [];
+  let disappear = false;
+  const view = await mount({
+    /** 両方が一覧から消えたときだけ、直前の一覧から個別照会に進む。 */
+    listSessionTurnQueue: async () => (disappear ? [] : [first, second]),
+    /** 1件目の取消を確認した同じ読み取りで、2件目の照会を失敗させる。 */
+    getSessionTurnQueueReceipt: async (_sessionId, requestId) => {
+      lookups.push(requestId);
+      if (requestId === first.requestId) return { ...first, state: "canceled" };
+      throw new Error("second receipt unavailable");
+    },
+    /** 操作の応答だけでは取消を確定できない状態を作る。 */
+    cancelQueuedSessionTurn: async () => {
+      throw new Error("cancel reply lost");
+    },
+  });
+  try {
+    for (const item of [first, second])
+      await act(async () => view.current.cancel(item));
+    assert.deepEqual(
+      view.current.actionFailures.map(({ id }) => id),
+      [first.id, second.id],
+    );
+    disappear = true;
+    await act(async () => view.current.reload());
+    assert.deepEqual(lookups, [first.requestId, second.requestId]);
+    assert.deepEqual(view.current.receipts, [first, second]);
+    assert.equal(view.current.readError, "second receipt unavailable");
+    assert.deepEqual(
+      view.current.actionFailures.map(({ id }) => id),
+      [second.id],
+    );
+  } finally {
+    await view.unmount();
+  }
+});

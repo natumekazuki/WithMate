@@ -105,13 +105,16 @@ export function useSessionTurnQueue(
     [owner],
   );
   const diagnostics = cachedDiagnostics ?? localDiagnostics;
+  const displayed = useRef({ owner, diagnostics });
+  displayed.current = { owner, diagnostics };
   const [, rerenderDiagnostics] = useState(0);
   const updateActionFailures = useCallback(
     (update: (current: QueueActionFailure[]) => QueueActionFailure[]) => {
       const next = update(diagnostics.failures);
       if (next === diagnostics.failures) return;
       diagnostics.failures = next;
-      rerenderDiagnostics((revision) => revision + 1);
+      if (displayed.current.diagnostics === diagnostics)
+        rerenderDiagnostics((revision) => revision + 1);
     },
     [diagnostics],
   );
@@ -121,8 +124,6 @@ export function useSessionTurnQueue(
   } | null>(null);
   const actionRef = useRef<QueueAction | null>(null);
   const generation = useRef(0);
-  const currentOwner = useRef(owner);
-  currentOwner.current = owner;
   const reload = useCallback(() => setRevision((current) => current + 1), []);
   const startedId =
     liveRun?.sessionId === sessionId &&
@@ -234,6 +235,16 @@ export function useSessionTurnQueue(
       submissionSignature,
     };
     const requestedSubmissions = submissionsRef.current;
+    /** 正本で確認済みの取消は、後続の別受付の照会が失敗しても反映する。 */
+    const confirmCancellation = (id: string) => {
+      if (generation.current !== request) return;
+      updateActionFailures((current) => {
+        const retained = current.filter(
+          (failure) => failure.kind !== "cancel" || failure.id !== id,
+        );
+        return retained.length === current.length ? current : retained;
+      });
+    };
     setState((current) =>
       current.owner === owner
         ? { ...current, loading: true }
@@ -253,7 +264,6 @@ export function useSessionTurnQueue(
           receipt.incarnationId === incarnationId,
       );
       const bridges = [...(previous?.bridges ?? [])];
-      const confirmedCancellations = new Set<string>();
       let canReconcileHistory = true;
       // 処理中のキューの最初のスナップショットがこの列に届く前に、ローカル送信が完了する場合がある。
       for (const submission of requestedSubmissions) {
@@ -279,7 +289,7 @@ export function useSessionTurnQueue(
           receipt.state === "canceled" &&
           receipt.id === submission.receipt?.id
         )
-          confirmedCancellations.add(receipt.id);
+          confirmCancellation(receipt.id);
         if (
           receipt.state === "queued" ||
           receipt.state === "starting" ||
@@ -311,22 +321,11 @@ export function useSessionTurnQueue(
           throw new Error(
             "The finished turn's receipt could not be confirmed. Retry Queue.",
           );
-        if (terminal.state === "canceled")
-          confirmedCancellations.add(terminal.id);
+        if (terminal.state === "canceled") confirmCancellation(terminal.id);
         if (terminal.state !== "canceled" || terminal.userMessageSeq !== null)
           bridges.push(terminal);
       }
       if (generation.current !== request) return;
-      // 一覧から消えたことだけでは、取消後に応答が失われたのか、実行が始まったのか分からない。
-      if (confirmedCancellations.size)
-        updateActionFailures((current) => {
-          const retained = current.filter(
-            (failure) =>
-              failure.kind !== "cancel" ||
-              !confirmedCancellations.has(failure.id),
-          );
-          return retained.length === current.length ? current : retained;
-        });
       const retained = bridges.filter(
         (receipt) =>
           !active.some((candidate) => candidate.id === receipt.id) &&
@@ -420,7 +419,11 @@ export function useSessionTurnQueue(
             ...order,
           });
           succeeded = result.outcome === "reordered";
-          if (currentOwner.current === owner) {
+          if (!succeeded)
+            recordFailure({
+              guidance: "The queue changed before the move was saved.",
+            });
+          if (displayed.current.owner === owner) {
             // 変更前に始まった読み取りで、確定済みの順序を上書きしない。
             ++generation.current;
             const positions = new Map(
@@ -440,11 +443,7 @@ export function useSessionTurnQueue(
                     ),
                   },
             );
-            if (!succeeded)
-              recordFailure({
-                guidance: "The queue changed before the move was saved.",
-              });
-            else
+            if (succeeded)
               setAnnouncement({
                 owner,
                 message: `Queue order saved. Message moved to position ${order.queuedIds.indexOf(receipt.id) + 1} of ${order.queuedIds.length}.`,
@@ -465,7 +464,7 @@ export function useSessionTurnQueue(
           )
             throw new Error("Input receipt identity changed.");
           succeeded = accepted.state === "completed";
-          if (currentOwner.current === owner && succeeded)
+          if (displayed.current.owner === owner && succeeded)
             setState((current) =>
               current.owner !== owner
                 ? current
@@ -493,29 +492,27 @@ export function useSessionTurnQueue(
           // 送出が先に始まった場合も IPC は解決するが、取り消しが成功したわけではない。
           succeeded = canceled.state === "canceled";
         }
-        if (currentOwner.current === owner) {
-          if (succeeded)
-            updateActionFailures((current) =>
-              current.some(matchesAction)
-                ? current.filter((item) => !matchesAction(item))
-                : current,
-            );
-          reload();
-        }
+        if (succeeded)
+          updateActionFailures((current) =>
+            current.some(matchesAction)
+              ? current.filter((item) => !matchesAction(item))
+              : current,
+          );
+        if (displayed.current.owner === owner) reload();
       } catch (error) {
-        if (currentOwner.current === owner) {
-          reload();
-          recordFailure({
-            diagnostic: error instanceof Error ? error.message : String(error),
-            guidance:
-              diagnosticKind === "move"
-                ? "The queue move could not be confirmed. Check the refreshed order before trying again."
-                : undefined,
-          });
-        }
+        if (displayed.current.owner === owner) reload();
+        recordFailure({
+          diagnostic: error instanceof Error ? error.message : String(error),
+          guidance:
+            diagnosticKind === "move"
+              ? "The queue move could not be confirmed. Check the refreshed order before trying again."
+              : undefined,
+        });
       } finally {
-        if (actionRef.current === action) actionRef.current = null;
-        if (currentOwner.current === owner) setPendingAction(null);
+        if (actionRef.current === action) {
+          actionRef.current = null;
+          setPendingAction(null);
+        }
       }
     },
     [api, owner, sessionId, incarnationId, reload, updateActionFailures],
