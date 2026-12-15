@@ -52,7 +52,7 @@ type QueueAction = {
 };
 /** 同じ受付・操作の結果を確認するまで残す診断。並べ替えは移動方向を区別しない。 */
 type QueueActionFailure = {
-  id: string;
+  receipt: SessionTurnQueueReceipt;
   kind: "cancel" | "input" | "move";
   diagnostic?: string;
   guidance?: string;
@@ -263,7 +263,7 @@ export function useSessionTurnQueue(
       if (generation.current !== request) return;
       updateActionFailures((current) => {
         const retained = current.filter(
-          (failure) => failure.kind !== "cancel" || failure.id !== id,
+          (failure) => failure.kind !== "cancel" || failure.receipt.id !== id,
         );
         return retained.length === current.length ? current : retained;
       });
@@ -416,13 +416,13 @@ export function useSessionTurnQueue(
         kind === "move-up" || kind === "move-down" ? "move" : kind;
       /** 別の対象や操作の結果で、まだ回復していない診断を消さない。 */
       const matchesAction = (failure: QueueActionFailure) =>
-        failure.id === receipt.id && failure.kind === diagnosticKind;
+        failure.receipt.id === receipt.id && failure.kind === diagnosticKind;
       /** 再試行で失敗した場合は同じ位置に新しい結果を表示する。 */
       const recordFailure = (
         details: Pick<QueueActionFailure, "diagnostic" | "guidance">,
       ) => {
         const failure: QueueActionFailure = {
-          id: receipt.id,
+          receipt,
           kind: diagnosticKind,
           ...details,
         };

@@ -581,68 +581,63 @@ export function useConversationMessageColumn({
     !mainThreads?.initialMessageIndexes.includes(liveReceipt.userMessageSeq);
   const liveBelongsHere = !frame || (!awaitingLiveFrame && child === liveChild);
   const liveRun = liveBelongsHere ? rawLiveRun : null;
-  const threadReceipts = useMemo(
-    () =>
-      allQueue.receipts.filter((receipt) => {
-        const input =
-          receipt.dispatched ?? receipt.accepted ?? receipt.captured;
+  /** 現在の相手枠に、受付の入力を表示するか判定する。 */
+  const receiptBelongsToThread = useCallback(
+    (receipt: SessionTurnQueueReceipt) => {
+      const input = receipt.dispatched ?? receipt.accepted ?? receipt.captured;
+      if (
+        receipt.inputTurnId != null &&
+        input.origin?.kind === "gui" &&
+        !input.coordination
+      ) {
         if (
-          receipt.inputTurnId != null &&
-          input.origin?.kind === "gui" &&
-          !input.coordination
-        ) {
-          if (
-            receipt.userMessageSeq !== null &&
-            threadFullIndexes?.has(receipt.userMessageSeq)
-          )
-            return true;
-          const owner = receipt.turnId
-            ? children?.find(({ inboundTurnIds }) =>
-                inboundTurnIds.includes(receipt.turnId!),
-              )
-            : undefined;
-          if (owner) return owner === child;
-          // 実行中の開始受付情報が、スレッドのインデックスより先に到着する場合がある。
-          // 一致する WithMate Turn だけを使い、予約行が以前属していたフレームは使わない。
-          if (receipt.turnId === currentTurnId && entry) {
-            const startFrame = receiptFrame(entry);
-            if (startFrame !== undefined)
-              return startFrame === null
-                ? !child
-                : !!child &&
-                    conversationPeerKey(startFrame) ===
-                      conversationPeerKey(child.target);
-            return (
-              entry.userMessageSeq !== null &&
-              threadFullIndexes?.has(entry.userMessageSeq)
-            );
-          }
-          return false;
-        }
-        const target = receiptFrame(receipt);
-        const owner = target
-          ? children?.find(
-              (candidate) =>
-                conversationPeerKey(candidate.target) ===
-                conversationPeerKey(target),
+          receipt.userMessageSeq !== null &&
+          threadFullIndexes?.has(receipt.userMessageSeq)
+        )
+          return true;
+        const owner = receipt.turnId
+          ? children?.find(({ inboundTurnIds }) =>
+              inboundTurnIds.includes(receipt.turnId!),
             )
           : undefined;
-        return receipt.userMessageSeq === null ||
-          ((receipt.inputTurnId == null ||
-            input.coordination?.operation === "answer") &&
-            target !== undefined)
-          ? owner === child
-          : threadFullIndexes?.has(receipt.userMessageSeq);
-      }),
-    [
-      allQueue.receipts,
-      threadFullIndexes,
-      receiptFrame,
-      children,
-      child,
-      currentTurnId,
-      entry,
-    ],
+        if (owner) return owner === child;
+        // 実行中の開始受付情報が、スレッドのインデックスより先に到着する場合がある。
+        // 一致する WithMate Turn だけを使い、予約行が以前属していたフレームは使わない。
+        if (receipt.turnId === currentTurnId && entry) {
+          const startFrame = receiptFrame(entry);
+          if (startFrame !== undefined)
+            return startFrame === null
+              ? !child
+              : !!child &&
+                  conversationPeerKey(startFrame) ===
+                    conversationPeerKey(child.target);
+          return (
+            entry.userMessageSeq !== null &&
+            threadFullIndexes?.has(entry.userMessageSeq)
+          );
+        }
+        return false;
+      }
+      const target = receiptFrame(receipt);
+      const owner = target
+        ? children?.find(
+            (candidate) =>
+              conversationPeerKey(candidate.target) ===
+              conversationPeerKey(target),
+          )
+        : undefined;
+      return receipt.userMessageSeq === null ||
+        ((receipt.inputTurnId == null ||
+          input.coordination?.operation === "answer") &&
+          target !== undefined)
+        ? owner === child
+        : threadFullIndexes?.has(receipt.userMessageSeq);
+    },
+    [threadFullIndexes, receiptFrame, children, child, currentTurnId, entry],
+  );
+  const threadReceipts = useMemo(
+    () => allQueue.receipts.filter(receiptBelongsToThread),
+    [allQueue.receipts, receiptBelongsToThread],
   );
   const queue = frame ? { ...allQueue, receipts: threadReceipts } : allQueue;
   const turnQueueReceipts = useMemo(
@@ -2687,13 +2682,22 @@ export function useConversationMessageColumn({
     enabled && liveRunOverride === undefined ? liveState.liveReadError : "";
   const queueOperations = useMemo(
     () =>
-      queue.actionFailures.map(({ id, kind, diagnostic, guidance }) => ({
-        receiptId: id,
-        label: QUEUE_ACTION_LABELS[kind],
-        message: diagnostic,
-        guidance,
-      })),
-    [queue.actionFailures],
+      allQueue.actionFailures
+        .filter(({ receipt }) => {
+          if (!frame) return true;
+          // 行がなくなった診断も、操作時の受付から同じ相手枠を引ける。
+          const current = allQueue.receipts.find(
+            (item) => item.id === receipt.id,
+          );
+          return receiptBelongsToThread(current ?? receipt);
+        })
+        .map(({ receipt, kind, diagnostic, guidance }) => ({
+          receiptId: receipt.id,
+          label: QUEUE_ACTION_LABELS[kind],
+          message: diagnostic,
+          guidance,
+        })),
+    [allQueue.actionFailures, allQueue.receipts, frame, receiptBelongsToThread],
   );
   const renderQueueTail = useMemo(
     () =>

@@ -594,7 +594,7 @@ test("a listed cancellation clears despite a later receipt read failure", async 
     for (const item of [first, second])
       await act(async () => view.current.cancel(item));
     assert.deepEqual(
-      view.current.actionFailures.map(({ id }) => id),
+      view.current.actionFailures.map(({ receipt }) => receipt.id),
       [first.id, second.id],
     );
     disappear = true;
@@ -603,7 +603,7 @@ test("a listed cancellation clears despite a later receipt read failure", async 
     assert.deepEqual(view.current.receipts, [first, second]);
     assert.equal(view.current.readError, "second receipt unavailable");
     assert.deepEqual(
-      view.current.actionFailures.map(({ id }) => id),
+      view.current.actionFailures.map(({ receipt }) => receipt.id),
       [second.id],
     );
   } finally {

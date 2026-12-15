@@ -13,7 +13,14 @@ import {
 } from "../support/session-window-fixture.js";
 
 /** 通常の予約と失敗再送の予約を用意し、必要に応じて Main の相手枠を追加して実画面を開く。 */
-async function mount(withPeers = false) {
+async function mount(
+  withPeers = false,
+  configureQueue?: (
+    api: WithMateWindowApi,
+    first: SessionTurnQueueReceipt,
+    peers: ConversationThread[],
+  ) => void,
+) {
   const { dom, closeDom } = createSessionWindowDom("http");
   Object.defineProperty(dom.window.HTMLElement.prototype, "scrollIntoView", {
     /** スクロール位置を検査しないため、履歴行へのスクロール要求をそのまま受け流す。 */ value() {},
@@ -245,6 +252,7 @@ async function mount(withPeers = false) {
     elicitationRequest: null,
   });
   api.listSessionFileRoots = async () => [];
+  configureQueue?.(api, rows[0], children);
   Object.defineProperty(dom.window, "withmate", { value: api });
   const { createRoot } = await import("react-dom/client");
   const App = await loadSessionWindowApp();
@@ -331,6 +339,13 @@ async function mount(withPeers = false) {
     click,
     submitted,
     switchFrame,
+    mainTitle: main.taskTitle,
+    /** 正本のキュー更新を、購読している実際の会話列へ届ける。 */
+    async refreshQueue() {
+      await act(async () => {
+        queueListeners.forEach((listener) => listener(main.id));
+      });
+    },
     /** 会話枠の取得失敗と A の消失確定を切り替え、対象 Session の無効化を配信する。 */
     async invalidateThreads(error: boolean) {
       threadsError = error;
@@ -369,6 +384,109 @@ async function mount(withPeers = false) {
     },
   };
 }
+
+/** Aの診断は、別の相手に切り替えたときも予約が本当に消えた後も、元の相手から外へ漏らさない。 */
+test("Main queue move diagnostics stay with their peer after switching and after the row is gone", async () => {
+  let canceled = false;
+  let moves = 0;
+  const view = await mount(true, (api, first, [, b]) => {
+    assert.ok(b.target.kind === "main");
+    const second = {
+      ...structuredClone(first),
+      id: "peer-b-queued",
+      requestId: "peer-b-request",
+      queuePosition: first.queuePosition + 1,
+      sequence: first.sequence + 1,
+    };
+    second.captured.request.mainConversationFrame = b.target;
+    second.captured.request.userMessage = "B's queued message";
+    second.captured.request.clientRequestId = second.requestId;
+    second.accepted = structuredClone(second.captured);
+    const list = api.listSessionTurnQueue;
+    const read = api.getSessionTurnQueueReceipt;
+    api.listSessionTurnQueue = async (id) =>
+      id === first.sessionId
+        ? canceled
+          ? [second]
+          : [first, second]
+        : list(id);
+    api.getSessionTurnQueueReceipt = async (id, requestId) =>
+      canceled && id === first.sessionId && requestId === first.requestId
+        ? { ...first, state: "canceled" }
+        : read(id, requestId);
+    api.reorderQueuedSessionTurns = async (id, request) => {
+      moves++;
+      assert.equal(id, first.sessionId);
+      assert.deepEqual(request, {
+        incarnationId: first.incarnationId,
+        expectedQueuedIds: [first.id, second.id],
+        queuedIds: [second.id, first.id],
+      });
+      return { outcome: "conflict", receipts: [first, second] };
+    };
+  });
+  const document = view.dom.window.document;
+  const pane = document.querySelector("#session-main-chat-pane")!;
+  const first = '[data-queue-receipt-id="queued-0"]';
+  const details = 'button[aria-label="Queue Move Details"]';
+  /** 行に載らない診断を、実際の右上パネルから確認する。 */
+  async function headerHasMoveWarning() {
+    const trigger = document.querySelector<HTMLButtonElement>(
+      'button[aria-label="Main Conversation Warnings"]',
+    );
+    if (!trigger) return false;
+    if (trigger.getAttribute("aria-expanded") === "false")
+      await view.click(trigger);
+    const panel = document.querySelector(
+      '[role="dialog"][aria-label="Main Conversation Warnings"]',
+    );
+    assert.ok(panel);
+    const hasMove = panel.textContent!.includes(
+      "The queue changed before the move was saved.",
+    );
+    await view.click(trigger);
+    return hasMove;
+  }
+  try {
+    await view.switchFrame("A");
+    await view.click(
+      pane.querySelector<HTMLButtonElement>(
+        `${first} button[aria-label="Move queued turn 1 down"]`,
+      )!,
+    );
+    assert.ok(pane.querySelector(`${first} ${details}`));
+    for (const frame of ["B", view.mainTitle]) {
+      await view.switchFrame(frame);
+      assert.ok(!pane.querySelector(first));
+      if (frame === "B")
+        assert.ok(
+          pane.querySelector('[data-queue-receipt-id="peer-b-queued"]'),
+        );
+      assert.equal(await headerHasMoveWarning(), false, frame);
+    }
+    for (const frame of ["A", "ALL"]) {
+      await view.switchFrame(frame);
+      assert.ok(pane.querySelector(`${first} ${details}`), frame);
+      assert.equal(await headerHasMoveWarning(), false, frame);
+    }
+
+    canceled = true;
+    await view.refreshQueue();
+    for (const frame of ["ALL", "A", "B", view.mainTitle]) {
+      await view.switchFrame(frame);
+      assert.ok(!pane.querySelector(first));
+      assert.equal(
+        await headerHasMoveWarning(),
+        frame === "ALL" || frame === "A",
+        frame,
+      );
+    }
+    assert.equal(moves, 1);
+    assert.equal(view.sends, 0);
+  } finally {
+    await view.close();
+  }
+});
 
 // @test-value v2
 // kind = "contract"
