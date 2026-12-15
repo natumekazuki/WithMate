@@ -164,37 +164,27 @@ export class QueueActionDiagnostics {
     return () => this.pending.delete(action);
   };
 
-  /** 操作応答を待つ間も、未保存の Steer は操作を始めた受付の枠で表示する。 */
-  readonly pendingInputSource = (receipt: SessionTurnQueueReceipt) => {
-    for (const action of this.pending)
-      if (action.kind === "input" && sameQueueReceipt(action.receipt, receipt))
-        return action.receipt;
-    return undefined;
-  };
-
-  /** 手動操作で照合した中断だけを、別の受付の読取失敗から切り離せる。 */
-  readonly hasObservedInputInterruption = (
-    receipt: SessionTurnQueueReceipt,
-  ) => {
-    const results = [
+  /** 同一の手動 Steer について、操作時の受付と照合済みの正本を一緒に引き継ぐ。 */
+  readonly observedInput = (receipt: SessionTurnQueueReceipt) => {
+    const observations = [
       ...[...this.pending].flatMap((action) =>
         action.kind === "input" &&
         action.result &&
         sameQueueReceipt(action.receipt, receipt)
-          ? [action.result]
+          ? [{ source: action.receipt, result: action.result }]
           : [],
       ),
       ...this.snapshot.failures.flatMap((action) =>
         action.kind === "input" &&
         action.inputReceipt &&
         sameQueueReceipt(action.receipt, receipt)
-          ? [action.inputReceipt]
+          ? [{ source: action.receipt, result: action.inputReceipt }]
           : [],
       ),
     ];
     return (
-      results.some(isUnsavedQueueInputInterruption) &&
-      !results.some(isConfirmedQueueInput)
+      observations.find(({ result }) => isConfirmedQueueInput(result)) ??
+      observations.find(({ result }) => isUnsavedQueueInputInterruption(result))
     );
   };
 
@@ -501,9 +491,11 @@ export function useSessionTurnQueue(
       observeCanonical(receipt);
       if (
         !isUnsavedQueueInputInterruption(receipt) ||
-        canceledFor(receipt.requestId, receipt) ||
-        !diagnostics.hasObservedInputInterruption(receipt)
+        canceledFor(receipt.requestId, receipt)
       )
+        return;
+      const observed = diagnostics.observedInput(receipt);
+      if (!observed || !isUnsavedQueueInputInterruption(observed.result))
         return;
       // 現行の読取で確認した一件をここで渡す。後から読取がやり直されても取り消さない。
       setState((current) => {
@@ -905,10 +897,17 @@ export function useSessionTurnQueue(
         // 応答が欠けた送信でも、正本の取消を既存のローカル受付の引き継ぎへ渡す。
         const receipt =
           submission.receipt ?? canceledReceipts.get(submission.requestId);
-        return receipt?.sessionId === sessionId &&
-          receipt.incarnationId === incarnationId
-          ? [receipt]
-          : [];
+        if (
+          receipt?.sessionId !== sessionId ||
+          receipt.incarnationId !== incarnationId
+        )
+          return [];
+        // 列が作り直されても、古いローカル待機受付より同じ操作の正本を優先する。
+        const observed =
+          isActiveReceipt(receipt) && receipt.userMessageSeq === null
+            ? diagnostics.observedInput(receipt)
+            : undefined;
+        return [observed?.result ?? receipt];
       }),
     ].flatMap((receipt) => {
       const canceled = canceledReceipts.get(receipt.requestId);
@@ -938,6 +937,8 @@ export function useSessionTurnQueue(
     state.bridges,
     submissions,
     canceledReceipts,
+    diagnostics,
+    actionFailures,
     retainBridge,
     startedId,
     startedSeq,

@@ -701,6 +701,17 @@ export function useConversationMessageColumn({
       anchorBelongsToThread,
     ],
   );
+  /** 同じ手動 Steer の未保存中断は、行も操作診断も元の予約枠に属する。 */
+  const interruptedInputSource = useCallback(
+    (receipt: SessionTurnQueueReceipt) => {
+      if (!isUnsavedQueueInputInterruption(receipt)) return undefined;
+      const observed = queueDiagnostics.observedInput(receipt);
+      return observed && isUnsavedQueueInputInterruption(observed.result)
+        ? observed.source
+        : undefined;
+    },
+    [queueDiagnostics],
+  );
   /** 未保存の手動 Steer は、割り当てられた Turn ではなく操作元の枠に残す。 */
   const visibleQueueReceipts = useMemo(() => {
     const failures = allQueue.actionFailures.filter(
@@ -716,35 +727,21 @@ export function useConversationMessageColumn({
       const failedInput = !isConfirmedQueueInput(receipt)
         ? failures.find((failure) => sameQueueReceipt(failure.receipt, receipt))
         : undefined;
-      const unsaved = isUnsavedQueueInputInterruption(receipt);
-      const pendingSource = unsaved
-        ? queueDiagnostics.pendingInputSource(receipt)
-        : undefined;
+      const source = interruptedInputSource(receipt);
       if (
         frame &&
-        !receiptBelongsToThread(
-          failedInput?.receipt ?? pendingSource ?? receipt,
-        )
+        !receiptBelongsToThread(source ?? failedInput?.receipt ?? receipt)
       )
         return [];
-      const observed = failedInput?.inputReceipt;
       // 保存理由と応答の例外は異なることがある。同じ手動操作の原文は本文に出さない。
-      if (
-        unsaved &&
-        receipt.reason &&
-        (pendingSource ||
-          (observed &&
-            sameQueueReceipt(observed, receipt) &&
-            isUnsavedQueueInputInterruption(observed)))
-      )
-        return [{ ...receipt, reason: null }];
+      if (source && receipt.reason) return [{ ...receipt, reason: null }];
       return [receipt];
     });
   }, [
     allQueue.actionFailures,
     allQueue.receipts,
     frame,
-    queueDiagnostics,
+    interruptedInputSource,
     receiptBelongsToThread,
   ]);
   const queue = { ...allQueue, receipts: visibleQueueReceipts };
@@ -2827,10 +2824,12 @@ export function useConversationMessageColumn({
           );
         }
         // 行がなくなった他の診断も、操作時の受付から同じ相手枠を引ける。
-        const current = allQueue.receipts.find(
-          (item) => item.id === receipt.id,
+        const current = allQueue.receipts.find((item) =>
+          sameQueueReceipt(item, receipt),
         );
-        return receiptBelongsToThread(current ?? receipt);
+        return receiptBelongsToThread(
+          (current && interruptedInputSource(current)) ?? current ?? receipt,
+        );
       })
       .map(({ receipt, kind, diagnostic, guidance, inputReceipt }) => {
         const reason =
@@ -2858,6 +2857,7 @@ export function useConversationMessageColumn({
     resolveInputAnchor,
     anchorBelongsToThread,
     receiptBelongsToThread,
+    interruptedInputSource,
   ]);
   const queueWarningTailIds = useMemo(
     () =>

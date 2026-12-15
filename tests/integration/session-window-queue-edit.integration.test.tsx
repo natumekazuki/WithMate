@@ -521,6 +521,8 @@ for (const [order, source, destination] of [
   ["interrupted-lookup-partial", "gui", "B"],
   ["interrupted-list-reload-failure", "gui", "B"],
   ["interrupted-distinct-diagnostics", "gui", "B"],
+  ["interrupted-local-remount", "gui", "B"],
+  ["interrupted-with-move", "gui", "B"],
   ["reply-first", "session", "unknown"],
 ] as const) {
   /** 操作前の相手と実際に入力した相手が違う場合の診断を実 Window で確認する。 */
@@ -529,6 +531,14 @@ for (const [order, source, destination] of [
     const diagnostic = "Fixture: queued input runtime recovery failed";
     const reloadFailure = order === "interrupted-list-reload-failure";
     const distinctDiagnostics = order === "interrupted-distinct-diagnostics";
+    const localRemount = order === "interrupted-local-remount";
+    const withMove = order === "interrupted-with-move";
+    const prompt = localRemount
+      ? "Locally submitted reservation"
+      : "Original queued message 0";
+    const moveMessage = "The queue changed before the move was saved.";
+    let moves = 0;
+    let localReceipt: SessionTurnQueueReceipt | undefined;
     const savedReason = distinctDiagnostics
       ? "The input claim recovery could not be confirmed."
       : diagnostic;
@@ -557,8 +567,9 @@ for (const [order, source, destination] of [
     let saveMessages!: () => void;
     let endLive!: () => void;
     const calls: string[][] = [];
+    /** 実際の Main 列と送信受付を使い、正本の通知と操作応答だけを制御する。 */
     const view = await mount(true, (api, queued, [a, b], main) => {
-      if (order === "remount") {
+      if (order === "remount" || localRemount) {
         api.subscribeLiveSessionRunStatus = () => () => {};
         const listAuxiliary = api.listAuxiliarySessions;
         const getAuxiliary = api.getAuxiliarySession;
@@ -691,14 +702,24 @@ for (const [order, source, destination] of [
         liveListeners.forEach((listener) => listener(main.id, null));
       };
       const list = api.listSessionTurnQueue;
-      const terminal: SessionTurnQueueReceipt = {
-        ...queued,
+      if (localRemount) {
+        const enqueue = api.enqueueSessionTurn;
+        api.enqueueSessionTurn = async (...args) => {
+          const accepted = await enqueue(...args);
+          assert.ok(accepted.state === "queued");
+          localReceipt = accepted;
+          return accepted;
+        };
+      }
+      /** 一覧と個別照会の中断を、通常送信で実際に採番された受付へ結び付ける。 */
+      const terminal = (): SessionTurnQueueReceipt => ({
+        ...(localReceipt ?? queued),
         state: interrupted ? "interrupted" : "completed",
         turnId,
         inputTurnId: "running",
         userMessageSeq: interrupted ? null : 1,
         reason: interrupted ? savedReason : null,
-      };
+      });
       const other: SessionTurnQueueReceipt = {
         ...queued,
         id: otherId,
@@ -725,14 +746,19 @@ for (const [order, source, destination] of [
         }
         if (partial) {
           if (!completed) return [queued, other];
-          if (!failOtherLookup) return [terminal, other];
+          if (!failOtherLookup) return [terminal(), other];
           // 実サービス同様、一覧に載る中断と、一覧との競合中に個別照会で見つかる中断を区別する。
-          return order === "interrupted-lookup-partial" ? [] : [terminal];
+          return order === "interrupted-lookup-partial" ? [] : [terminal()];
         }
+        if (localRemount)
+          return localReceipt
+            ? [completed ? terminal() : localReceipt, other]
+            : [other];
+        if (withMove) return [completed ? terminal() : queued, other];
         return !completed
           ? [queued]
           : order === "interrupted-first" || distinctDiagnostics
-            ? [terminal]
+            ? [terminal()]
             : [];
       };
       api.getSessionTurnQueueReceipt = async (id, requestId) => {
@@ -742,10 +768,20 @@ for (const [order, source, destination] of [
           if (reloadFailure) return pendingOtherRead.promise;
           throw new Error("Fixture: other receipt read failed");
         }
-        assert.deepEqual([id, requestId], [main.id, queued.requestId]);
+        const target = localReceipt ?? queued;
+        assert.deepEqual([id, requestId], [main.id, target.requestId]);
         lookups++;
-        return completed ? terminal : queued;
+        return completed ? terminal() : target;
       };
+      if (withMove) {
+        api.reorderQueuedSessionTurns = async (id, request) => {
+          moves++;
+          assert.equal(id, main.id);
+          assert.deepEqual(request.expectedQueuedIds, [queued.id, other.id]);
+          assert.deepEqual(request.queuedIds, [other.id, queued.id]);
+          return { outcome: "conflict", receipts: [queued, other] };
+        };
+      }
       api.sendQueuedSessionInput = (id, receiptId, expected) => {
         calls.push([id, receiptId, expected]);
         return reply.promise;
@@ -754,23 +790,32 @@ for (const [order, source, destination] of [
     const pane = view.dom.window.document.querySelector(
       "#session-main-chat-pane",
     )!;
-    const row = '[data-queue-receipt-id="queued-0"]';
+    let row = '[data-queue-receipt-id="queued-0"]';
     const otherRow = `[data-queue-receipt-id="${otherId}"]`;
     const panelSelector =
       '[role="dialog"][aria-label="Main Conversation Warnings"]';
     const triggerSelector = 'button[aria-label="Main Conversation Warnings"]';
     const retrySelector = 'button[aria-label="Retry Queue"]';
     /** 保存済みの入力に対する診断を、現在の枠の警告パネルから確認する。 */
-    async function headerHasInputWarning() {
+    async function headerHasInputWarning(expectMove?: boolean) {
       const trigger =
         view.dom.window.document.querySelector<HTMLButtonElement>(
           triggerSelector,
         );
-      if (!trigger) return false;
+      if (!trigger) {
+        assert.ok(!expectMove);
+        return false;
+      }
       if (trigger.getAttribute("aria-expanded") === "false")
         await view.click(trigger);
       const panel = view.dom.window.document.querySelector(panelSelector);
       assert.ok(panel);
+      if (expectMove !== undefined)
+        assert.equal(
+          panel.textContent?.includes(moveMessage),
+          expectMove,
+          "移動診断は元枠とAllにだけ残る",
+        );
       const details = panel.querySelector<HTMLButtonElement>(
         'button[aria-label="Current-Turn Input Details"]',
       );
@@ -789,12 +834,16 @@ for (const [order, source, destination] of [
     /** 割り当てだけの受付は投入先には出さず、元枠に未確定の案内だけを置く。 */
     async function assertInterruptedFrames(responseReceived: boolean) {
       await view.switchFrame("B");
-      assert.equal(await headerHasInputWarning(), false);
+      assert.equal(
+        await headerHasInputWarning(withMove ? false : undefined),
+        false,
+      );
       assert.doesNotMatch(
         pane.textContent ?? "",
         /Original queued message 0|Input acceptance could not be confirmed/,
       );
-      if (partial) {
+      assert.ok(!pane.textContent?.includes(prompt));
+      if (partial || withMove) {
         assert.ok(
           pane
             .querySelector(otherRow)
@@ -805,7 +854,7 @@ for (const [order, source, destination] of [
       }
       for (const frame of ["A", "ALL"]) {
         await view.switchFrame(frame);
-        assert.match(pane.textContent ?? "", /Original queued message 0/);
+        assert.ok(pane.textContent?.includes(prompt), frame);
         assert.match(
           pane.textContent ?? "",
           /Input acceptance could not be confirmed/,
@@ -816,7 +865,10 @@ for (const [order, source, destination] of [
         );
         assert.ok(!pane.textContent?.includes(savedReason));
         assert.ok(!pane.querySelector(row), "古い予約行の操作は残らない");
-        assert.equal(await headerHasInputWarning(), responseReceived);
+        assert.equal(
+          await headerHasInputWarning(withMove ? true : undefined),
+          responseReceived,
+        );
       }
     }
     /** 別受付の失敗で残った警告と、対象だけの再読込を操作する。 */
@@ -838,20 +890,71 @@ for (const [order, source, destination] of [
         await view.click(error);
         assert.equal(
           panel.querySelector(".conversation-warning-diagnostic")?.textContent,
-          reloadFailure ? listError : "Fixture: other receipt read failed",
+          reloadFailure || localRemount
+            ? listError
+            : "Fixture: other receipt read failed",
         );
       }
       return retry;
     }
+    /** 管理子へ切り替えて Main の会話列を実際に取り外し、戻る操作を返す。 */
+    async function showManagedChild() {
+      const originalList = pane.querySelector(".session-message-list");
+      assert.ok(originalList);
+      const header = pane.ownerDocument.querySelector(".main-thread-header")!;
+      await view.click(
+        header.querySelector<HTMLButtonElement>(
+          'button[aria-label="Subagents"]',
+        )!,
+      );
+      await view.click(
+        [...header.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+          (option) => option.textContent?.includes("Managed interlude"),
+        )!,
+      );
+      assert.equal(originalList.isConnected, false);
+      const back = header.querySelector<HTMLButtonElement>(
+        '[aria-label="Back to Caller"]',
+      );
+      assert.ok(back);
+      return back;
+    }
     try {
+      if (localRemount || withMove) {
+        await view.switchFrame("A");
+        if (localRemount) {
+          await view.fill(prompt);
+          assert.equal(view.submit().disabled, false, view.submit().title);
+          await view.click(view.submit());
+          assert.ok(localReceipt);
+          assert.equal(view.sends, 1);
+          row = `[data-queue-receipt-id="${localReceipt.id}"]`;
+        } else {
+          await view.click(
+            pane.querySelector<HTMLButtonElement>(
+              `${row} button[aria-label="Move queued turn 1 down"]`,
+            )!,
+          );
+          assert.ok(
+            pane.querySelector(
+              `${row} button[aria-label="Queue Move Details"]`,
+            ),
+          );
+        }
+      }
       await view.switchFrame("ALL");
+      const lookupsBeforeSteer = lookups;
       await view.click(
         pane.querySelector<HTMLButtonElement>(
           `${row} button[title="Send this message to the current turn"]`,
         )!,
       );
       assert.deepEqual(calls, [
-        [view.rows[0].sessionId, view.rows[0].id, "running"],
+        [
+          (localReceipt ?? view.rows[0]).sessionId,
+          (localReceipt ?? view.rows[0]).id,
+          "running",
+        ],
       ]);
       if (order === "receipt-first") {
         completed = true;
@@ -862,7 +965,13 @@ for (const [order, source, destination] of [
         assert.ok(pane.textContent?.includes(inputText));
       }
       let displayedWhileOtherReadPending = false;
-      if (order === "interrupted-first" || partial || distinctDiagnostics) {
+      if (
+        order === "interrupted-first" ||
+        partial ||
+        distinctDiagnostics ||
+        localRemount ||
+        withMove
+      ) {
         completed = true;
         await view.refreshQueue();
         if (reloadFailure) {
@@ -877,38 +986,19 @@ for (const [order, source, destination] of [
           assert.equal(otherLookups, 1);
         }
         if (!reloadFailure) await assertInterruptedFrames(false);
-        assert.equal(lookups, order === "interrupted-lookup-partial" ? 1 : 0);
+        assert.equal(
+          lookups - lookupsBeforeSteer,
+          order === "interrupted-lookup-partial" ? 1 : 0,
+        );
       }
       if (order === "remount") {
-        const originalList = pane.querySelector(".session-message-list");
-        assert.ok(originalList);
-        const header = view.dom.window.document.querySelector(
-          ".main-thread-header",
-        )!;
-        await view.click(
-          header.querySelector<HTMLButtonElement>(
-            'button[aria-label="Subagents"]',
-          )!,
-        );
-        await view.click(
-          [
-            ...header.querySelectorAll<HTMLButtonElement>('[role="option"]'),
-          ].find((option) =>
-            option.textContent?.includes("Managed interlude"),
-          )!,
-        );
-        assert.equal(originalList.isConnected, false);
-        assert.ok(header.querySelector('[aria-label="Back to Caller"]'));
+        const back = await showManagedChild();
         completed = true;
         saveMessages();
         await act(async () => endLive());
         await act(async () => reply.reject(new Error(responseDiagnostic)));
         assert.equal(lookups, 0);
-        await view.click(
-          header.querySelector<HTMLButtonElement>(
-            '[aria-label="Back to Caller"]',
-          )!,
-        );
+        await view.click(back);
         await view.refreshConversation();
         assert.equal(lookups, 1);
       } else {
@@ -936,6 +1026,21 @@ for (const [order, source, destination] of [
           await openQueueRetry(true);
         }
         await assertInterruptedFrames(true);
+        if (localRemount) {
+          const back = await showManagedChild();
+          failReload = true;
+          await view.click(back);
+          assert.ok(failedLists > 0);
+          await openQueueRetry(true);
+          await assertInterruptedFrames(true);
+          const retry = await openQueueRetry(true);
+          failReload = false;
+          await view.click(retry!);
+          await openQueueRetry(false);
+          await assertInterruptedFrames(true);
+          assert.ok(pane.querySelector(otherRow));
+          assert.equal(view.sends, 1);
+        }
         if (partial) {
           if (reloadFailure) {
             assert.ok(displayedWhileOtherReadPending);
@@ -954,12 +1059,13 @@ for (const [order, source, destination] of [
           assert.equal(otherLookups, reloadFailure ? 1 : 2);
         }
         assert.equal(
-          lookups,
+          lookups - lookupsBeforeSteer,
           order === "interrupted" || order === "interrupted-lookup-partial"
             ? 1
             : 0,
         );
         assert.equal(calls.length, 1);
+        assert.equal(moves, withMove ? 1 : 0);
         return;
       }
       if (!saved) {
