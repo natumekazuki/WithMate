@@ -1571,6 +1571,78 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     });
     assert.equal(submit.exit, 0, JSON.stringify(submit.value));
     assert.equal(submit.value.data.latestVersion, 2);
+    // 実行や許可を増やさず、通常ページ外の未確定履歴と別リポジトリの同じ ID を用意する。
+    const oldRun = {
+      id: randomUUID(),
+      headCommit: headB,
+      state: "running",
+      startedAt: "2026-01-01T00:00:00.000Z",
+      endedAt: null,
+      source: "commands: []",
+      shell: process.platform === "win32" ? "cmd" : "sh",
+      timeoutSeconds: 60,
+      exitCode: null,
+      error: null,
+    } satisfies LocalPrData<"pr_ci_run">;
+    const ciStore = worker.stores.localPr;
+    const repoBId = secondPr.data.repositoryId;
+    await ciStore.saveCiRun(repoBId, prIdB, 1, oldRun);
+    await ciStore.saveCiRun(repositoryId, guiPr.data.id, 1, {
+      ...oldRun,
+      headCommit: headA,
+    });
+    for (let i = 1; i <= 20; i++) {
+      const at = new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString();
+      await ciStore.saveCiRun(repoBId, prIdB, 1, {
+        ...oldRun,
+        id: randomUUID(),
+        state: "succeeded",
+        startedAt: at,
+        endedAt: at,
+        exitCode: 0,
+      });
+    }
+    const ciChangesBefore = changes.length;
+    /** 一方の公開入口だけが照会結果を欠落させても検出する。 */
+    const readStatus = async (request: LocalPrInput<"pr_ci_status">) => {
+      const command = await cli("pr-ci-status", request);
+      assert.equal(command.exit, 0, JSON.stringify(command.value));
+      const tool = await client.callTool({
+        name: `${toolPrefix}pr_ci_status`,
+        arguments: request,
+      });
+      assert.deepEqual(tool.structuredContent, command.value);
+      return localPrAgentData.pr_ci_status.parse(command.value.data);
+    };
+    const oldVersion = { prId: prIdB, version: 1 };
+    const ciPage = await readStatus(oldVersion);
+    assert.equal(ciPage.allowed, false);
+    assert.equal(ciPage.headCommit, headB);
+    assert.equal(ciPage.runs.length, 20);
+    assert.equal(ciPage.hasMore, true);
+    assert.ok(ciPage.runs.every(({ id }) => id !== oldRun.id));
+    assert.equal(Object.hasOwn(ciPage, "selectedRun"), false);
+    assert.deepEqual(await readStatus({ ...oldVersion, runId: oldRun.id }), {
+      ...ciPage,
+      selectedRun: {
+        ...oldRun,
+        state: "interrupted",
+        error: "The final result was not recorded.",
+      },
+    });
+    assert.equal(
+      (await readStatus({ prId: guiPr.data.id, version: 1, runId: oldRun.id }))
+        .selectedRun?.headCommit,
+      headA,
+    );
+    for (const request of [
+      { ...oldVersion, runId: randomUUID() },
+      { prId: prIdB, version: 2, runId: oldRun.id },
+      { prId: idA, version: 1, runId: oldRun.id },
+    ]) {
+      assert.equal((await readStatus(request)).selectedRun, null);
+    }
+    assert.equal(changes.length, ciChangesBefore);
     assert.equal(
       submit.value.data.description,
       "## Evidence\n\n![after.png](C:/fixture/after.png)",

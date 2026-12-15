@@ -367,6 +367,7 @@ export const localPrAgentInput = {
   pr_ci_status: z.strictObject({
     ...prVersion,
     offset: z.number().int().nonnegative().optional(),
+    runId: id.optional(),
   }),
   pr_ci_run: z.strictObject(prVersion),
   pr_ci_cancel: z.strictObject(ciRun),
@@ -412,6 +413,7 @@ export const localPrAgentData = {
     definition: localPrCiDefinitionSchema,
     runs: z.array(localPrCiRunSchema),
     hasMore: z.boolean(),
+    selectedRun: localPrCiRunSchema.nullable().optional(),
   }),
   pr_ci_run: localPrCiRunSchema,
   pr_ci_cancel: localPrCiRunSchema,
@@ -432,7 +434,6 @@ export const localPrGuiInput = {
     reviewMode: z.enum(["history", "display"]).optional(),
   }),
   review_prs: localPrReviewSelectionSchema,
-  pr_ci_status: localPrAgentInput.pr_ci_status.extend({ runId: id.optional() }),
   pr_ci_log: localPrAgentInput.pr_ci_log.extend({
     beforeOffset: z.number().int().nonnegative().nullable().optional(),
   }),
@@ -478,7 +479,6 @@ export const localPrGuiData = {
   ...localPrAgentData,
   pr_ci_status: localPrAgentData.pr_ci_status.extend({
     activeRun: localPrCiRunSchema.nullable().optional(),
-    selectedRun: localPrCiRunSchema.nullable().optional(),
     latestRun: localPrCiRunSchema
       .pick({ id: true, state: true })
       .nullable()
