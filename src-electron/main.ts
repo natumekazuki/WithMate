@@ -534,7 +534,7 @@ const sessionMonitorContextMenuService = new SessionMonitorContextMenuService({
   closeMonitorSession: async (sessionId) => {
     const result =
       await requireSessionWindowBridge().closeSessionFromMonitor(sessionId);
-    if (result === "hidden") broadcastSessions([sessionId], false);
+    if (result === "hidden") broadcastMonitorSessions([sessionId]);
     return result !== "dismissed";
   },
   /** Monitor と Recent Sessions で同じピン留め更新を使う。 */
@@ -729,9 +729,9 @@ const mainWindowRuntime = new MainWindowRuntime({
     assertPersistentStoreOwnerIsActive(owner, "Session restore");
     return summary;
   },
-  /** 監視一覧へ復元した Session 群を、開いている会話本文を再読込させず両方の Monitor へ通知する。 */
+  /** 監視一覧へ復元した Session 群を、会話ウィンドウへ送らず両方の Monitor へだけ通知する。 */
   onMonitorSessionsRestored: (sessionIds) => {
-    broadcastSessions(sessionIds, false);
+    broadcastMonitorSessions(sessionIds);
   },
   /** Auxiliary 実行は親を、通常実行は対応 Window がある場合だけ自身を Window 所有者として返す。 */
   getLiveSessionRunOwnerSessionId: (sessionId) =>
@@ -6849,6 +6849,11 @@ function requireSessionPersistenceService(): SessionPersistenceService {
             sessionId,
           );
         },
+        /** 削除済み Session の監視保持と未復元候補を外し、開いている Window 自体は閉じない。 */
+        forgetDeletedSessions: (sessionIds) => {
+          requireSessionWindowBridge().forgetSessionsForMonitor(sessionIds);
+          void requireSessionWindowRestoreService().forgetSessions(sessionIds);
+        },
         broadcastSessions,
       },
     });
@@ -7774,6 +7779,11 @@ function broadcastSessions(
   detailChanged?: false,
 ): void {
   requireMainBroadcastFacade().broadcastSessions(sessionIds, detailChanged);
+}
+
+/** 監視一覧への追加・除外だけを、会話ウィンドウを含めず Home と独立 Monitor へ通知する。 */
+function broadcastMonitorSessions(sessionIds?: Iterable<string>): void {
+  requireMainBroadcastFacade().broadcastMonitorSessions(sessionIds);
 }
 
 /** 指定されたモデルカタログ、または現行カタログを配信する。 */

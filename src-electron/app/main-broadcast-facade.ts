@@ -38,11 +38,11 @@ export class MainBroadcastFacade<TWindow extends BroadcastWindowLike> {
   /** 状態を通知時に取得できるよう、読み取り口と配送サービスの取得口を保持する。 */
   constructor(private readonly deps: MainBroadcastFacadeDeps<TWindow>) {}
 
-  /** Session ID を整形・重複排除し、有効な対象を上限内で特定できなければ全件の再取得を通知する。 */
-  broadcastSessions(
+  /** Session ID を整形・重複排除し、有効な対象を上限内で特定できなければ全件の再取得にまとめる。 */
+  private toSessionSummaryInvalidation(
     sessionIds?: Iterable<string>,
     detailChanged?: false,
-  ): void {
+  ): SessionSummaryInvalidation {
     const invalidatedSessionIds =
       sessionIds === undefined
         ? []
@@ -62,12 +62,30 @@ export class MainBroadcastFacade<TWindow extends BroadcastWindowLike> {
       )
         ? { scope: "all" }
         : { scope: "ids", sessionIds: invalidatedSessionIds };
-    const windowBroadcastService = this.deps.getWindowBroadcastService();
-    windowBroadcastService.broadcastSessionInvalidation(
-      detailChanged === false
-        ? { ...invalidation, detailChanged }
-        : invalidation,
-    );
+    return detailChanged === false
+      ? { ...invalidation, detailChanged }
+      : invalidation;
+  }
+
+  /** Session ID を整形・重複排除し、有効な対象を上限内で特定できなければ全件の再取得を通知する。 */
+  broadcastSessions(
+    sessionIds?: Iterable<string>,
+    detailChanged?: false,
+  ): void {
+    this.deps
+      .getWindowBroadcastService()
+      .broadcastSessionInvalidation(
+        this.toSessionSummaryInvalidation(sessionIds, detailChanged),
+      );
+  }
+
+  /** 監視一覧の変更だけを、会話ウィンドウへ送らず Home と独立 Monitor へ通知する。 */
+  broadcastMonitorSessions(sessionIds?: Iterable<string>): void {
+    this.deps
+      .getWindowBroadcastService()
+      .broadcastMonitorSessionInvalidation(
+        this.toSessionSummaryInvalidation(sessionIds, false),
+      );
   }
 
   /** 指定値か現在のモデル一覧を通知する。取得結果がなければ空の一覧に置き換えず、通知しない。 */

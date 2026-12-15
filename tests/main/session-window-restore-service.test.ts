@@ -1172,4 +1172,136 @@ describe("SessionWindowRestoreService", () => {
     assert.deepEqual(bridge.listMonitorSessionIds(), ["session-b"]);
     assert.deepEqual(saved, ["session-b"]);
   });
+
+  // @test-value v2
+  // kind = "contract"
+  // claim = "実行中 Session の Close And Continue は監視表示を保ったまま次回復元候補から除外し、取消・開き直し・通常 Quit と区別する"
+  // oracle = { type = "contract", ref = "src-electron/windows/session-window-bridge.ts" }
+  // fault = "Close And Continue の監視保持が次回候補に残る、または開き直しや通常 Quit で復元対象が欠落する"
+  // observable = "Monitor 一覧、実 storage のスナップショット、終了・再起動後の getSnapshot"
+  // observation_boundary = "public-boundary"
+  // scope = "session-window-restore close-and-continue"
+  // lifecycle = "permanent"
+  // impact = "明示 Close した実行中 Session が次回起動で意図せず復元候補に戻る"
+  // distinction = "停止中 Close のテストだけでは実行継続による監視保持と復元候補の分離を検出できない"
+  // @end-test-value
+  /** Monitor と Window の両方からの Close And Continue、取消、開き直し、通常 Quit の違いを実スナップショットで確かめる。 */
+  it("実行中の Close And Continue は監視を保ちつつ復元候補から外し、開き直しと通常 Quit を区別する", async () => {
+    const root = await mkdtemp(join(tmpdir(), "withmate-restore-running-"));
+    const writes: Promise<void>[] = [];
+    const running = new Set<string>([
+      "s-monitor-close",
+      "s-window-close",
+      "s-quit",
+    ]);
+    let approveClose = false;
+    let bridge!: SessionWindowBridge<StubWindow>;
+    try {
+      const storage = new SessionWindowRestoreStorage(root);
+      await storage.saveSnapshot([
+        "s-monitor-close",
+        "s-window-close",
+        "s-quit",
+      ]);
+      const service = new SessionWindowRestoreService({
+        storage,
+        /** 全候補の要約が存在する前提で実行中 Close の影響を検証する。 */
+        getSessionSummary: (sessionId) => ({ id: sessionId }),
+        /** 実ブリッジの状態を復元側へ渡す。 */
+        getSessionWindowRestoreStates: () =>
+          bridge.getSessionWindowRestoreStates(),
+        /** ウィンドウを作らず実ブリッジの監視一覧へ復元する。 */
+        restoreMonitorSession: (sessionId) =>
+          bridge.restoreMonitorSession(sessionId),
+      });
+      bridge = new SessionWindowBridge({
+        /** 開いた対象ごとにスタブ窓を作る。 */
+        createWindow: () => new StubWindow(),
+        /** 初回読込は即時完了させる。 */
+        loadChatEntry: async () => undefined,
+        /** 会話詳細は必要としない。 */
+        getSession: () => null,
+        /** 試験対象の実行状態を返す。 */
+        isRunInFlight: (sessionId) => running.has(sessionId),
+        /** Close 確認の承認・取消をステップごとに切り替える。 */
+        confirmCloseWhileRunning: async () => approveClose,
+        /** 外部配信は不要。 */
+        broadcastOpenSessionWindowIds() {},
+        /** 保存結果を実スナップショットへ反映し完了を待てるようにする。 */
+        persistOpenSessionWindowIds: (sessionIds) => {
+          const write = service.saveSnapshot(sessionIds);
+          writes.push(write);
+          return write;
+        },
+      });
+
+      await service.restoreSnapshot();
+      await bridge.openSessionWindow("s-monitor-close");
+      await bridge.openSessionWindow("s-window-close");
+      await bridge.openSessionWindow("s-quit");
+      await Promise.all(writes);
+
+      // 1. 確認キャンセル (Keep Open): 窓も復元候補も維持される。
+      approveClose = false;
+      assert.equal(
+        await bridge.closeSessionFromMonitor("s-monitor-close"),
+        "dismissed",
+      );
+      assert.ok(bridge.getWindow("s-monitor-close"));
+      await Promise.all(writes);
+      assert.deepEqual(
+        new Set(await storage.loadSnapshot()),
+        new Set(["s-monitor-close", "s-window-close", "s-quit"]),
+      );
+
+      // 2. Monitor 経由と Window 経由の Close And Continue: 監視表示は残るが次回候補から外れる。
+      approveClose = true;
+      assert.equal(
+        await bridge.closeSessionFromMonitor("s-monitor-close"),
+        "closed",
+      );
+      assert.equal(
+        await bridge.requestCloseSessionWindow("s-window-close"),
+        true,
+      );
+      await Promise.all(writes);
+      assert.equal(bridge.getWindow("s-monitor-close"), null);
+      assert.equal(bridge.getWindow("s-window-close"), null);
+      assert.deepEqual(
+        new Set(bridge.listMonitorSessionIds()),
+        new Set(["s-monitor-close", "s-window-close", "s-quit"]),
+      );
+      // 閉鎖後に実行保持が再度通知されても復元候補へ戻らない。
+      bridge.retainSessionForMonitor("s-monitor-close");
+      await Promise.all(writes);
+      assert.deepEqual(await storage.loadSnapshot(), ["s-quit"]);
+
+      // 3. Monitor から開き直した Session だけは復元候補へ戻る。
+      await bridge.openSessionWindow("s-window-close");
+      await Promise.all(writes);
+      assert.deepEqual(
+        new Set(await storage.loadSnapshot()),
+        new Set(["s-window-close", "s-quit"]),
+      );
+
+      // 4. 通常 Quit では開いている実行中窓が候補に残り、Close And Continue 済みは除外されたままになる。
+      await bridge.prepareSnapshotForQuit();
+      await Promise.all(writes);
+      const restarted = new SessionWindowRestoreService({
+        storage: new SessionWindowRestoreStorage(root),
+        /** 再起動後の候補読取だけを確認する。 */
+        getSessionSummary: () => ({}),
+        /** 再起動直後は窓なしとする。 */
+        getSessionWindowRestoreStates: () => new Map(),
+        /** 候補確認のみのため復元は実行しない。 */
+        restoreMonitorSession: () => undefined,
+      });
+      assert.deepEqual(
+        new Set(await restarted.getSnapshot()),
+        new Set(["s-window-close", "s-quit"]),
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

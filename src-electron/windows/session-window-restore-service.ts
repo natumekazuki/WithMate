@@ -117,6 +117,52 @@ export class SessionWindowRestoreService {
     return write;
   }
 
+  /** 削除された Session を未復元候補と保存済みスナップショットから除外する。 */
+  forgetSessions(sessionIds: readonly string[]): Promise<void> {
+    const removedIds = new Set(
+      sessionIds.map((sessionId) => sessionId.trim()).filter(Boolean),
+    );
+    if (removedIds.size === 0) return Promise.resolve();
+    /** 既知の未復元候補から削除済み ID を外し、変化があったかを返す。 */
+    const applyRemoval = (): boolean => {
+      if (!this.restoreSetKnown) return false;
+      const nextRestoreSet = this.restoreSet.filter(
+        (sessionId) => !removedIds.has(sessionId),
+      );
+      if (nextRestoreSet.length === this.restoreSet.length) return false;
+      this.restoreSet = nextRestoreSet;
+      this.notifyRestoreSetChanged();
+      return true;
+    };
+    const removedNow = applyRemoval();
+    if (this.restoreSetKnown && !removedNow) return Promise.resolve();
+    const write = this.writeTail
+      .then(async () => {
+        if (!this.restoreSetKnown) {
+          try {
+            await this.restoreSetLoaded;
+          } catch {
+            return;
+          }
+          if (!applyRemoval()) return;
+        }
+        await this.deps.storage.saveSnapshot(
+          normalizeSessionWindowRestoreIds([
+            ...this.restoreSet,
+            ...this.currentSessionIds,
+          ])!,
+        );
+      })
+      .catch((error) => {
+        this.deps.onSnapshotPersistenceError?.(error);
+      });
+    this.writeTail = write.then(
+      () => undefined,
+      () => undefined,
+    );
+    return write;
+  }
+
   /** 既存ウィンドウには触れず、未監視の候補だけを要約確認のうえで監視一覧へ復元する。対象別の失敗は後続を止めない。 */
   async restoreSnapshot(): Promise<SessionWindowRestoreResult> {
     const restoreSessionIds = await this.getSnapshot();

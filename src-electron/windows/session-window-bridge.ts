@@ -136,7 +136,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
       committed: boolean;
     }
   >();
-  private readonly retainedMonitorSessionIds = new Set<string>();
+  private readonly retainedMonitorSessions = new Map<string, boolean>();
   private readonly activeMonitorRunIds = new Set<string>();
   private readonly retainMonitorOnClose = new Map<TWindow, boolean>();
   private readonly openingSessionWindows = new Map<string, Promise<TWindow>>();
@@ -205,7 +205,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     return [
       ...new Set([
         ...this.listOpenSessionWindowIds(),
-        ...this.retainedMonitorSessionIds,
+        ...this.retainedMonitorSessions.keys(),
       ]),
     ];
   }
@@ -217,15 +217,17 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
 
   /** Session を監視に残し、閉鎖手続き中に開始した実行も見失わないようにする。 */
   retainSessionForMonitor(sessionId: string): void {
+    const alreadyPresent = this.retainedMonitorSessions.has(sessionId);
     const alreadyPersisted =
-      this.retainedMonitorSessionIds.has(sessionId) ||
+      this.retainedMonitorSessions.get(sessionId) === true ||
       this.hasSettledOpenWindow(sessionId);
-    this.retainedMonitorSessionIds.add(sessionId);
+    if (!alreadyPresent) this.retainedMonitorSessions.set(sessionId, true);
     const window = this.sessionWindows.get(sessionId);
     // 停止中として閉じる手続きの最中に処理が始まった場合も、後から明示的な終了操作が必要になる。
     if (window && this.retainMonitorOnClose.has(window))
       this.retainMonitorOnClose.set(window, true);
-    if (!alreadyPersisted) void this.persistSnapshotBestEffort();
+    if (!alreadyPresent && !alreadyPersisted)
+      void this.persistSnapshotBestEffort();
   }
 
   /** ウィンドウを作らず対象 Session を監視一覧へ復元し、次回の復元候補にも残す。 */
@@ -236,9 +238,9 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
       );
     }
     const alreadyPersisted =
-      this.retainedMonitorSessionIds.has(sessionId) ||
+      this.retainedMonitorSessions.get(sessionId) === true ||
       this.hasSettledOpenWindow(sessionId);
-    this.retainedMonitorSessionIds.add(sessionId);
+    this.retainedMonitorSessions.set(sessionId, true);
     if (!alreadyPersisted) void this.persistSnapshotBestEffort();
   }
 
@@ -258,8 +260,21 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
 
   /** 閉鎖後も残していた監視対象から指定 Session を外す。ウィンドウ自体は操作しない。 */
   forgetSessionForMonitor(sessionId: string): void {
-    const removed = this.retainedMonitorSessionIds.delete(sessionId);
-    if (removed && !this.hasSettledOpenWindow(sessionId)) {
+    this.forgetSessionsForMonitor([sessionId]);
+  }
+
+  /** 閉鎖後も残していた監視対象から複数 Session をまとめて外す。ウィンドウ自体は操作しない。 */
+  forgetSessionsForMonitor(sessionIds: readonly string[]): void {
+    let snapshotChanged = false;
+    for (const sessionId of sessionIds) {
+      const wasRestorable =
+        this.retainedMonitorSessions.get(sessionId) === true;
+      if (!this.retainedMonitorSessions.delete(sessionId)) continue;
+      if (wasRestorable && !this.hasSettledOpenWindow(sessionId)) {
+        snapshotChanged = true;
+      }
+    }
+    if (snapshotChanged) {
       void this.persistSnapshotBestEffort();
     }
   }
@@ -272,10 +287,11 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
       return (await this.requestCloseSessionWindow(sessionId))
         ? "closed"
         : "dismissed";
-    if (!this.retainedMonitorSessionIds.delete(sessionId)) {
+    const wasRestorable = this.retainedMonitorSessions.get(sessionId) === true;
+    if (!this.retainedMonitorSessions.delete(sessionId)) {
       return "dismissed";
     }
-    void this.persistSnapshotBestEffort();
+    if (wasRestorable) void this.persistSnapshotBestEffort();
     return "hidden";
   }
 
@@ -314,7 +330,7 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
         states.set(sessionId, { kind: "opening" });
       }
     }
-    for (const sessionId of this.retainedMonitorSessionIds) {
+    for (const sessionId of this.retainedMonitorSessions.keys()) {
       if (!states.has(sessionId)) {
         states.set(sessionId, { kind: "monitor-only" });
       }
@@ -513,6 +529,8 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
       !window.isDestroyed()
     ) {
       this.snapshotEligibleWindows.add(window);
+      // 明示 Close 後に開き直した Session も、開いているウィンドウとして復元対象へ戻す。
+      this.retainedMonitorSessions.delete(sessionId);
       void this.persistSnapshotBestEffort();
     }
     return openedWindow;
@@ -705,17 +723,23 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
   /** ストレージリセットなどで、全 Session ウィンドウと監視保持を通常の保存手順なしで破棄する。 */
   closeAllSessionWindows(): void {
     // DB リセットは Session を明示的に破棄する。通常のウィンドウ終了では先に下書きの保存を試みる。
-    const hadRetained = this.retainedMonitorSessionIds.size > 0;
+    let hadRestorableRetained = false;
+    for (const restorable of this.retainedMonitorSessions.values()) {
+      if (restorable) {
+        hadRestorableRetained = true;
+        break;
+      }
+    }
     const openSessionIds = Array.from(this.sessionWindows.keys());
     const hasSettledOpen = openSessionIds.some((sessionId) =>
       this.hasSettledOpenWindow(sessionId),
     );
-    this.retainedMonitorSessionIds.clear();
+    this.retainedMonitorSessions.clear();
     this.activeMonitorRunIds.clear();
     for (const sessionId of openSessionIds) {
       this.discardSessionWindow(sessionId);
     }
-    if (hadRetained && !hasSettledOpen) {
+    if (hadRestorableRetained && !hasSettledOpen) {
       void this.persistSnapshotBestEffort();
     }
   }
@@ -918,21 +942,26 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
 
     const hadInSnapshot =
       this.snapshotEligibleWindows.has(window) ||
-      this.retainedMonitorSessionIds.has(sessionId);
+      this.retainedMonitorSessions.get(sessionId) === true;
     this.sessionWindows.delete(sessionId);
     if (this.windowPresentations.get(sessionId)?.window === window)
       this.windowPresentations.delete(sessionId);
     if (retainOnClose || this.deps.isRunInFlight(sessionId)) {
-      this.retainedMonitorSessionIds.add(sessionId);
+      // 明示的な閉鎖（Close And Continue を含む）では実行監視だけを続け、次回の復元候補からは外す。
+      const nextRestorable =
+        retainOnClose === undefined
+          ? (this.retainedMonitorSessions.get(sessionId) ?? true)
+          : false;
+      this.retainedMonitorSessions.set(sessionId, nextRestorable);
     } else if (retainOnClose === false) {
-      this.retainedMonitorSessionIds.delete(sessionId);
+      this.retainedMonitorSessions.delete(sessionId);
     }
     this.deps.onSessionWindowClosed?.(sessionId);
     const wasSnapshotEligible = this.snapshotEligibleWindows.delete(window);
     this.broadcast();
     if (
       wasSnapshotEligible ||
-      hadInSnapshot !== this.retainedMonitorSessionIds.has(sessionId)
+      hadInSnapshot !== (this.retainedMonitorSessions.get(sessionId) === true)
     ) {
       void this.persistSnapshotBestEffort();
     }
@@ -1088,12 +1117,16 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     );
   }
 
-  /** 復元用スナップショットに載せる、読み込み確定済みウィンドウと監視保持中の Session ID を返す。 */
+  /** 復元用スナップショットに載せる、読み込み確定済みウィンドウと復元対象の監視保持 Session ID を返す。 */
   private listSnapshotSessionWindowIds(): string[] {
+    const restorableRetainedIds: string[] = [];
+    for (const [sessionId, restorable] of this.retainedMonitorSessions) {
+      if (restorable) restorableRetainedIds.push(sessionId);
+    }
     return [
       ...new Set([
         ...this.listSettledOpenSessionWindowIds(),
-        ...this.retainedMonitorSessionIds,
+        ...restorableRetainedIds,
       ]),
     ];
   }
