@@ -21,6 +21,8 @@ import {
   branchName,
   commentThreads,
   formatAnchor,
+  localPrApprovalLabel,
+  localPrOpenRowStatusLabel,
   localPrReviewLabel,
   unifiedReviewRows,
 } from "./local-pr-review.js";
@@ -694,10 +696,8 @@ export default function LocalPrWindowApp({
                 {repositoryLabels.get(item.repositoryId)}
               </small>
               <span>
-                {item.review
-                  ? localPrReviewLabel(item.review)
-                  : prStateLabels[item.state]}{" "}
-                · v{item.latestVersion}
+                {localPrOpenRowStatusLabel(item) ?? prStateLabels[item.state]} ·
+                v{item.latestVersion}
               </span>
             </button>
           ))}
@@ -2568,7 +2568,7 @@ function ReviewStatus({
       </span>
     );
 
-  const review = selectedLatest ? pr.review : undefined;
+  const review = selectedLatest && !detailFailed ? pr.review : undefined;
   const mergeState = detailFailed
     ? "unavailable"
     : (pr.mergeAvailability?.state ?? "unavailable");
@@ -2597,22 +2597,20 @@ function ReviewStatus({
   const labels = [
     !selectedLatest
       ? "Previous Submission"
-      : review && !detailFailed
+      : review
         ? localPrReviewLabel(review)
         : "Review Unavailable",
   ];
-  if (selectedLatest && pr.approval && !review?.approved)
+  if (selectedLatest && !detailFailed && pr.approval && !review?.approved)
     labels.push("Stale Approval");
   if (review?.approved && review.state === "prediction-unavailable")
     labels.push("Prediction Unavailable");
   if (showMergeIssue) labels.push(mergeIssue);
-  const waiting =
-    !detailFailed && review?.state === "parent-pending" && labels.length === 1;
+  const waiting = review?.state === "parent-pending" && labels.length === 1;
   const neutral =
     !selectedLatest ||
     waiting ||
-    (!detailFailed &&
-      labels.length === 1 &&
+    (labels.length === 1 &&
       (review?.approved === true ||
         review?.state === "reviewable" ||
         review?.state === "already-included"));
@@ -2634,6 +2632,11 @@ function ReviewStatus({
       <span className="local-pr-status" data-state={pr.state}>
         {prStateLabels[pr.state]}
       </span>
+      {selectedLatest && !detailFailed && (
+        <span>
+          {localPrApprovalLabel(pr.approvalRequest, review?.approved)}
+        </span>
+      )}
       <span className="sr-only" role="status">
         {showMergeIssue ? mergeIssue : null}
       </span>
@@ -2844,6 +2847,21 @@ function ReviewControls({
           <div className="local-pr-actions">
             {open && (
               <>
+                <ActionButton
+                  disabled={
+                    busy ||
+                    !selectedLatest ||
+                    pr.approvalRequest === "awaiting-approval"
+                  }
+                  onAction={() =>
+                    run("pr_request_approval", {
+                      prId: pr.id,
+                      version: submission.version,
+                    })
+                  }
+                >
+                  Request Approval
+                </ActionButton>
                 <ActionButton
                   disabled={busy || !approval}
                   onAction={() =>

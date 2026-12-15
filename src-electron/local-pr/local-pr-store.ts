@@ -8,6 +8,7 @@ import type {
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type {
   LocalPrComment,
+  LocalPrData,
   LocalPrDetail,
   LocalPrReview,
   LocalPrVersion,
@@ -34,10 +35,41 @@ export type LocalPrSummary = Omit<
   | "versions"
   | "comments"
   | "approval"
+  | "approvalRequest"
   | "currentTargetCommit"
   | keyof RegisteredRepository
   | "review"
->;
+> & {
+  /** 最後に依頼した版を残し、Close 後に同じ版で再依頼しても再通知しない。 */
+  lastApprovalRequest?: { version: number; active: boolean };
+};
+
+/** 旧データや別の版の依頼を、現在の承認待ちとして扱わない。 */
+export function projectLocalPrApprovalRequest(
+  summary: Pick<
+    LocalPrSummary,
+    "state" | "latestVersion" | "lastApprovalRequest"
+  >,
+): LocalPrDetail["approvalRequest"] {
+  if (summary.state !== "open") return null;
+  const request = summary.lastApprovalRequest;
+  return request?.version === summary.latestVersion && request.active
+    ? "awaiting-approval"
+    : "preparing";
+}
+
+/** 内部の依頼履歴は返さず、現在の版の依頼状態を公開する。 */
+export function projectLocalPrSummary(summary: LocalPrSummary) {
+  const { lastApprovalRequest: _lastApprovalRequest, ...publicSummary } =
+    summary;
+  return {
+    ...publicSummary,
+    approvalRequest: projectLocalPrApprovalRequest(summary),
+  };
+}
+
+/** 保存済みの概要から組み立てる、操作と Home の共通一覧行。 */
+type LocalPrListRow = LocalPrData<"pr_list">["entries"][number];
 
 /** 親の特定に使う保存済みのブランチと提出履歴。本文や会話は取得しない。 */
 export type LocalPrStackEntry = Pick<
@@ -64,6 +96,7 @@ export type LocalPrRecord = RegisteredRepository & {
 export type LocalPrChange = {
   summary: LocalPrSummary;
   approval: LocalPrDetail["approval"];
+  observation?: LocalPrRecordedObservation;
   version?: LocalPrVersion;
   previousTargetBranch?: string;
   comments?: LocalPrComment[];
@@ -88,9 +121,7 @@ export type LocalPrStore = {
     repositoryId: string | undefined,
     offset: number,
     limit: number,
-  ): Promise<
-    Array<LocalPrSummary & RegisteredRepository & { review?: LocalPrReview }>
-  >;
+  ): Promise<LocalPrListRow[]>;
   /** 同じ固定リポジトリ ID に属する PR の親子判定に必要な情報をまとめて読む。 */
   listLocalPrStack(repositoryId: string): Promise<LocalPrStackEntry[]>;
   /** 表示順を変えず、明示 PR 操作で照合した状態だけを記録する。 */
@@ -293,7 +324,7 @@ export class LocalPrStorage {
     repositoryId: string | undefined,
     offset: number,
     limit: number,
-  ): Array<LocalPrSummary & RegisteredRepository & { review?: LocalPrReview }> {
+  ): LocalPrListRow[] {
     assertRuntimeTurnAdmission();
     const rows = this.db
       .prepare(
@@ -311,7 +342,7 @@ export class LocalPrStorage {
       JsonRow & RegisteredRepository & { review: string | null }
     >;
     return rows.map((row) => ({
-      ...(JSON.parse(row.value) as LocalPrSummary),
+      ...projectLocalPrSummary(JSON.parse(row.value) as LocalPrSummary),
       repositoryId: row.repositoryId,
       repositoryPath: row.repositoryPath,
       ...(row.review
@@ -582,7 +613,7 @@ export class LocalPrStorage {
           summary_json=json_set(?,
             CASE WHEN json_type(summary_json, '$.notifyOnCiCompletion') IS NOT NULL
               THEN '$.notifyOnCiCompletion' END, summary_json -> '$.notifyOnCiCompletion',
-            CASE WHEN json_type(summary_json, '$.observation') IS NOT NULL
+            CASE WHEN ? AND json_type(summary_json, '$.observation') IS NOT NULL
               THEN '$.observation' END, summary_json -> '$.observation'
           ),
           approval_json=?
@@ -591,7 +622,11 @@ export class LocalPrStorage {
         )
         .run(
           change.summary.updatedAt,
-          JSON.stringify(change.summary),
+          JSON.stringify({
+            ...change.summary,
+            observation: change.observation,
+          }),
+          Number(change.observation === undefined),
           change.approval ? JSON.stringify(change.approval) : null,
           repositoryId,
           id,

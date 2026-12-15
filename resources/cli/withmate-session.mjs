@@ -15206,13 +15206,18 @@ var localPrReviewEntrySchema = strictObject({
 	targetBranch: branch,
 	review: localPrReviewSchema
 });
-var localPrListEntrySchema = prSummary.extend({ review: localPrReviewSchema.optional() });
+var approvalRequest = _enum(["preparing", "awaiting-approval"]).nullable();
+var localPrListEntrySchema = prSummary.extend({
+	approvalRequest,
+	review: localPrReviewSchema.optional()
+});
 strictObject({ entries: array(strictObject({
 	...prId,
 	repositoryId: path$1
 })) });
 /** PRの概要に、提出版・コメント・記録された承認と現在のマージ先を加える。 */
 var localPrDetailSchema = prSummary.extend({
+	approvalRequest,
 	versions: array(localPrVersionSchema),
 	comments: array(localPrCommentSchema),
 	approval: localPrApprovalTargetSchema.extend({ approvedAt: stamp }).nullable(),
@@ -15311,6 +15316,7 @@ var localPrAgentInput = {
 		targetBranch: branch.optional(),
 		description: string().max(2e4).optional()
 	}),
+	pr_request_approval: strictObject(prVersion),
 	pr_update_description: strictObject({
 		...prId,
 		expectedVersion: version,
@@ -15358,6 +15364,7 @@ var localPrAgentData = {
 	pr_get: localPrDetailSchema,
 	pr_create: localPrDetailSchema,
 	pr_submit: localPrDetailSchema,
+	pr_request_approval: localPrWindowTargetSchema.extend({ version }),
 	pr_update_description: localPrDetailSchema,
 	pr_close: localPrDetailSchema,
 	pr_diff: localPrDiffSchema.extend({ repositoryId: path$1 }),
@@ -15452,14 +15459,15 @@ var LOCAL_PR_AGENT_READS = [
 	"pr_ci_log"
 ];
 /** Agent 共通の手順。認証、対象解決、PR 本文と差分確認の方針を説明する。 */
-var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. Existing PR operations resolve the saved repository by PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. Keep PR descriptions as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment instead of replacing the description with per-version deltas or review-response notes. Review and accept PRs using pr_diff with mode:\"full\", treating \"previous\" only as a supplement to trace changes since the prior version. Only the WithMate GUI user can allow host CI or approve or revoke approval. CI runs a submitted version with the user's OS permissions; it is not the provider shell. Use normal Session send for discussion outside the PR. To merge work from a WithMate Session, submit a WithMate local PR, wait for GUI approval, and merge through that PR. Do not substitute direct Git merge.";
+var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. Existing PR operations resolve the saved repository by PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. Keep PR descriptions as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment instead of replacing the description with per-version deltas or review-response notes. Review and accept PRs using pr_diff with mode:\"full\", treating \"previous\" only as a supplement to trace changes since the prior version. Submission alone does not notify the user. When ready for the user to review, call pr_request_approval for the latest version. Only the WithMate GUI user can allow host CI or approve or revoke approval. CI runs a submitted version with the user's OS permissions; it is not the provider shell. Use normal Session send for discussion outside the PR. Wait for GUI approval before merging through the Local PR. Do not substitute direct Git merge.";
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 var LOCAL_PR_AGENT_DESCRIPTIONS = {
-	pr_list: "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result. Open entries include the current review state. Reading does not send Session notifications.",
+	pr_list: "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result. Open entries include approvalRequest and the current Git review state. Reading does not send notifications.",
 	pr_branches: "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree. The repositoryId is null when the repository has not been registered; this read does not register it.",
-	pr_get: "Read a PR by ID, including its fixed repositoryId, current repositoryPath, submitted versions, published comments, recorded GUI approval and current review state. The effective approvalTarget may follow an advancing target without creating a new submission; approved indicates whether that exact pair has GUI approval.",
+	pr_get: "Read a PR by ID, including its fixed repositoryId, current repositoryPath, submitted versions, published comments, approvalRequest and current review state. The effective approvalTarget may follow an advancing target without creating a new submission. review.approved indicates effective GUI approval regardless of approvalRequest.",
 	pr_create: "Create a local PR from an exact committed head against a local target branch. Write description as a summary and evidence of the full diff from the target merge base to the submitted head. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
 	pr_submit: "Submit a new version of an open PR from an exact committed head at its expectedVersion. Pass any existing local branch ref (refs/heads/...) as targetBranch to retarget the same PR (when pr_get reports review.state \"parent-merged\", review.parent.targetBranch is the merged parent's target); keep the latest submitted headCommit to retarget without advancing the head, and pass expectedTargetCommit to guard against target movement. Review the new version via pr_diff mode:\"full\"; merging it requires a new GUI approval. Set description to replace the PR description with a summary and evidence of the full diff from the target merge base to the latest submitted head—use pr_comment for per-version deltas or review-response notes instead—or omit it to keep the existing description.",
+	pr_request_approval: "Request user approval for the latest submitted version of an open PR. The first request for that version can notify the user according to their notification setting. Repeating the request for the same version does not notify again. This neither grants approval nor changes Git, CI permissions, or merge requirements.",
 	pr_update_description: "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval. Keep it as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment for per-version deltas or review-response notes instead.",
 	pr_close: "Close an open PR at its expected version without merging it.",
 	pr_diff: "Read a version's fixed diff by PR ID and version. Use mode:\"full\" (target merge base to head) as the primary basis for review and acceptance, and mode:\"previous\" only as a supplement to trace changes since the prior version. The result identifies the repository. Specify a path to read that file's patch.",
@@ -19311,6 +19319,7 @@ ${SESSION_OPERATING_POLICY_READ_NOTICE} CLI operation names use hyphens instead 
 For consultation, create then deliver to the saved actual caller; the authorized respondent may escalate the same record to the user. Agent answers return directly to the immutable initiator. Save+queue delivery is atomic; reading does not consume answers. Withdrawal retains valid answers and accepted deliveries; only trusted GUI creates real user answers.
 Enqueue and get-receipt require a UUID requestId. On unknown enqueue outcome recover using get-receipt with the original requestId; never automatically create a new request.
 ${LOCAL_PR_AGENT_WORKFLOW}
+pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
 Use schema for exact shared input schemas and operation descriptions.
 `;
 /** コマンド名を内部名に正規化し、単一のJSON入力元と接続先オプションを読み取る。 */

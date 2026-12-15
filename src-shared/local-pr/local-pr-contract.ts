@@ -209,7 +209,10 @@ export function applyLocalPrReviews<
   });
 }
 
+const approvalRequest = z.enum(["preparing", "awaiting-approval"]).nullable();
+
 const localPrListEntrySchema = prSummary.extend({
+  approvalRequest,
   review: localPrReviewSchema.optional(),
 });
 
@@ -220,6 +223,7 @@ export const localPrReviewSelectionSchema = z.strictObject({
 
 /** PRの概要に、提出版・コメント・記録された承認と現在のマージ先を加える。 */
 export const localPrDetailSchema = prSummary.extend({
+  approvalRequest,
   versions: z.array(localPrVersionSchema),
   comments: z.array(localPrCommentSchema),
   approval: localPrApprovalTargetSchema
@@ -339,6 +343,7 @@ export const localPrAgentInput = {
     targetBranch: branch.optional(),
     description: z.string().max(20000).optional(),
   }),
+  pr_request_approval: z.strictObject(prVersion),
   pr_update_description: z.strictObject({
     ...prId,
     expectedVersion: version,
@@ -386,6 +391,7 @@ export const localPrAgentData = {
   pr_get: localPrDetailSchema,
   pr_create: localPrDetailSchema,
   pr_submit: localPrDetailSchema,
+  pr_request_approval: localPrWindowTargetSchema.extend({ version }),
   pr_update_description: localPrDetailSchema,
   pr_close: localPrDetailSchema,
   pr_diff: localPrDiffSchema.extend({ repositoryId: path }),

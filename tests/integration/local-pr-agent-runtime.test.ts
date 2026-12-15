@@ -340,6 +340,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     for (const operation of [
       "pr_create",
       "pr_submit",
+      "pr_request_approval",
       "pr_update_description",
       "pr_diff",
     ] as const) {
@@ -399,6 +400,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         /pr_comment/u,
         /pr_diff.*mode:"full"/u,
         /"previous".*supplement/u,
+        /call pr_request_approval/u,
       ]) {
         assert.match(guidance, pattern);
       }
@@ -436,6 +438,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     for (const operation of [
       "pr_list",
       "pr_create",
+      "pr_request_approval",
       "pr_comment",
       "pr_merge",
       "pr_ci_status",
@@ -803,6 +806,41 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       arguments: { prId: idA, version: 1, mode: "full", path: "example.txt" },
     });
     assert.deepEqual(mcpPatch.structuredContent, patch.value);
+    const request = { prId: idA, version: 1 };
+    /** 認証済みの HTTP MCP から CLI と同じ入力を送る。 */
+    const requestTool = (arguments_: typeof request) =>
+      client.callTool({
+        name: `${toolPrefix}pr_request_approval`,
+        arguments: arguments_,
+      });
+    const cliDenied = await cli("pr-request-approval", request);
+    assert.equal(cliDenied.exit, 1);
+    assert.equal(cliDenied.value.code, "SESSION_BINDING_INVALID");
+    assert.equal(cliDenied.value.effect, "none");
+    assert.deepEqual(
+      (await requestTool(request)).structuredContent,
+      cliDenied.value,
+    );
+    saved = original;
+    const expectedRequest = { ok: true, data: request };
+    assert.equal(firstPr.value.data.approvalRequest, "preparing");
+    assert.deepEqual(
+      (await cli("pr-request-approval", request)).value,
+      expectedRequest,
+    );
+    assert.deepEqual(
+      (await requestTool(request)).structuredContent,
+      expectedRequest,
+    );
+    assert.equal(
+      (await cli("pr-get", { prId: idA })).value.data.approvalRequest,
+      "awaiting-approval",
+    );
+    assert.equal(
+      (await cli("pr-list", { repositoryId })).value.data.entries[0]
+        .approvalRequest,
+      "awaiting-approval",
+    );
     const guiPr = await globalApp.execute(
       null,
       { kind: "user" },
@@ -926,7 +964,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.equal(approved.data.approval?.headCommit, headA);
     assert.deepEqual(
       changes.filter((kind) => kind !== "reviewed"),
-      ["created", "created", "created", "updated"],
+      ["created", "created", "approval-requested", "created", "updated"],
     );
     assert.equal(changes.at(-1), "reviewed");
     await assertMergeRejected(
@@ -1005,6 +1043,11 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         });
       }
       const [cliChild, mcpChild] = children;
+      for (const { prId } of children)
+        assert.equal(
+          (await cli("pr-request-approval", { prId, version: 1 })).exit,
+          0,
+        );
 
       // 親マージ前でも任意の実在ローカルブランチへ CLI / MCP 両入口から retarget でき、拒否条件も一致する。
       assert.equal(
@@ -1052,6 +1095,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         "refs/heads/release",
       );
       assert.equal(cliEarlyRetarget.value.data.latestVersion, 2);
+      assert.equal(cliEarlyRetarget.value.data.approvalRequest, "preparing");
       assert.equal(cliEarlyRetarget.value.data.review.state, "reviewable");
       assert.equal(cliEarlyRetarget.value.data.review.parent, undefined);
       assert.equal(
@@ -1072,6 +1116,12 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         true,
         JSON.stringify(mcpEarlyRetarget.structuredContent),
       );
+      const old = { prId: cliChild.prId, version: 1 };
+      const stale = await cli("pr-request-approval", old);
+      assert.equal(stale.exit, 1);
+      assert.equal(stale.value.code, "VERSION_CHANGED");
+      assert.equal(stale.value.effect, "none");
+      assert.deepEqual((await requestTool(old)).structuredContent, stale.value);
 
       // 親マージ後の従来経路（parent-merged 状態）も CLI / MCP 両入口で retarget できることを確認する。
       const mergedChildren = [];
@@ -1114,6 +1164,11 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       });
       assert.equal(stackMerge.exit, 0, JSON.stringify(stackMerge.value));
       for (const target of mergedChildren) {
+        assert.equal(
+          (await cli("pr-request-approval", { prId: target.prId, version: 1 }))
+            .exit,
+          0,
+        );
         const before = (await cli("pr-get", { prId: target.prId })).value.data;
         assert.equal(before.review.state, "parent-merged");
         assert.equal(before.review.parent.targetBranch, "refs/heads/main");
@@ -1136,6 +1191,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         assert.equal(retargeted.id, target.prId);
         assert.equal(retargeted.targetBranch, target.targetBranch);
         assert.equal(retargeted.latestVersion, 2);
+        assert.equal(retargeted.approvalRequest, "preparing");
         assert.equal(
           retargeted.versions[0].targetBranch,
           "refs/heads/stack-parent",

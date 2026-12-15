@@ -69,14 +69,25 @@ export class LocalPrOverviewService {
         (a, b) =>
           b.createdAt.localeCompare(a.createdAt) || a.id.localeCompare(b.id),
       )
-      .map(({ id, title, state, latestVersion, targetBranch, review }) => ({
-        id,
-        title,
-        state,
-        latestVersion,
-        targetBranch,
-        ...(review ? { review } : {}),
-      }));
+      .map(
+        ({
+          id,
+          title,
+          state,
+          latestVersion,
+          targetBranch,
+          approvalRequest,
+          review,
+        }) => ({
+          id,
+          title,
+          state,
+          latestVersion,
+          targetBranch,
+          approvalRequest,
+          ...(review ? { review } : {}),
+        }),
+      );
     if (!inspect || !readReviews) return rows;
     const entries = rows
       .filter((row) => row.state === "open")
