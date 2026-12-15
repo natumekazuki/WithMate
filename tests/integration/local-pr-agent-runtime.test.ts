@@ -341,6 +341,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "pr_create",
       "pr_submit",
       "pr_request_approval",
+      "pr_reopen",
       "pr_update_description",
       "pr_diff",
     ] as const) {
@@ -439,6 +440,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "pr_list",
       "pr_create",
       "pr_request_approval",
+      "pr_reopen",
       "pr_comment",
       "pr_merge",
       "pr_ci_status",
@@ -820,6 +822,18 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.deepEqual(
       (await requestTool(request)).structuredContent,
       cliDenied.value,
+    );
+    const deniedReopen = await cli("pr-reopen", request);
+    assert.equal(deniedReopen.exit, 1);
+    assert.equal(deniedReopen.value.code, "SESSION_BINDING_INVALID");
+    assert.deepEqual(
+      (
+        await client.callTool({
+          name: `${toolPrefix}pr_reopen`,
+          arguments: request,
+        })
+      ).structuredContent,
+      deniedReopen.value,
     );
     saved = original;
     const expectedRequest = { ok: true, data: request };
@@ -1560,6 +1574,40 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "closed",
     );
     const ciTarget = { prId: prIdB, version: 2 };
+    const staleReopen = { ...ciTarget, version: 1 };
+    const outdated = await cli("pr-reopen", staleReopen);
+    assert.equal(outdated.value.code, "VERSION_CHANGED");
+    assert.deepEqual(
+      (
+        await client.callTool({
+          name: `${toolPrefix}pr_reopen`,
+          arguments: staleReopen,
+        })
+      ).structuredContent,
+      outdated.value,
+    );
+    const reopened = (
+      providerId === "codex"
+        ? (await cli("pr-reopen", ciTarget)).value
+        : (
+            await client.callTool({
+              name: `${toolPrefix}pr_reopen`,
+              arguments: ciTarget,
+            })
+          ).structuredContent
+    ) as { ok: true; data: LocalPrData<"pr_reopen"> };
+    assert.equal(reopened.ok, true, JSON.stringify(reopened));
+    assert.equal(reopened.data.id, prIdB);
+    assert.equal(reopened.data.state, "open");
+    assert.equal(reopened.data.approvalRequest, "preparing");
+    assert.equal(reopened.data.approval, null);
+    assert.deepEqual(reopened.data.versions, edited.versions);
+    assert.ok(
+      reopened.data.comments.some(
+        ({ body }) => body === "Reviewed from another workspace.",
+      ),
+    );
+    assert.equal((await cli("pr-close", ciTarget)).value.data.state, "closed");
     const pendingCi = await cli("pr-ci-run", ciTarget);
     assert.equal(pendingCi.value.code, "CI_NOT_ALLOWED");
     assert.match(

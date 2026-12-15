@@ -15323,6 +15323,7 @@ var localPrAgentInput = {
 		description: string().max(2e4)
 	}),
 	pr_close: strictObject({ ...prVersion }),
+	pr_reopen: strictObject(prVersion),
 	pr_diff: strictObject({
 		...prVersion,
 		mode: _enum(["full", "previous"]),
@@ -15367,6 +15368,7 @@ var localPrAgentData = {
 	pr_request_approval: localPrWindowTargetSchema.extend({ version }),
 	pr_update_description: localPrDetailSchema,
 	pr_close: localPrDetailSchema,
+	pr_reopen: localPrDetailSchema,
 	pr_diff: localPrDiffSchema.extend({ repositoryId: path$1 }),
 	pr_comment: localPrCommentSchema,
 	pr_merge: localPrDetailSchema,
@@ -15470,6 +15472,7 @@ var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_request_approval: "Request user approval for the latest submitted version of an open PR. The first request for that version can notify the user according to their notification setting. Repeating the request for the same version does not notify again. This neither grants approval nor changes Git, CI permissions, or merge requirements.",
 	pr_update_description: "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval. Keep it as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment for per-version deltas or review-response notes instead.",
 	pr_close: "Close an open PR at its expected version without merging it.",
+	pr_reopen: "Reopen a closed, unmerged PR at its expected latest version. Keep its ID, submissions, and comments, without restoring an approval or requesting approval.",
 	pr_diff: "Read a version's fixed diff by PR ID and version. Use mode:\"full\" (target merge base to head) as the primary basis for review and acceptance, and mode:\"previous\" only as a supplement to trace changes since the prior version. The result identifies the repository. Specify a path to read that file's patch.",
 	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. The comment stays in the PR.",
 	pr_merge: "Merge the saved Pull Request by prId and its expected version. WithMate rechecks the effective commits and requires GUI approval of those exact commits. Pass expectedTargetCommit to reject a change from the target you reviewed.",
@@ -19320,6 +19323,7 @@ For consultation, create then deliver to the saved actual caller; the authorized
 Enqueue and get-receipt require a UUID requestId. On unknown enqueue outcome recover using get-receipt with the original requestId; never automatically create a new request.
 ${LOCAL_PR_AGENT_WORKFLOW}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
+pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
 Use schema for exact shared input schemas and operation descriptions.
 `;
 /** コマンド名を内部名に正規化し、単一のJSON入力元と接続先オプションを読み取る。 */

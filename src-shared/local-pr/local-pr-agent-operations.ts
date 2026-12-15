@@ -56,6 +56,8 @@ export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_update_description:
     "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval. Keep it as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment for per-version deltas or review-response notes instead.",
   pr_close: "Close an open PR at its expected version without merging it.",
+  pr_reopen:
+    "Reopen a closed, unmerged PR at its expected latest version. Keep its ID, submissions, and comments, without restoring an approval or requesting approval.",
   pr_diff:
     'Read a version\'s fixed diff by PR ID and version. Use mode:"full" (target merge base to head) as the primary basis for review and acceptance, and mode:"previous" only as a supplement to trace changes since the prior version. The result identifies the repository. Specify a path to read that file\'s patch.',
   pr_comment:

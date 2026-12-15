@@ -548,6 +548,7 @@ export default function LocalPrWindowApp({
               result.code === "VERSION_CHANGED" ||
               result.code === "PR_CHANGED" ||
               result.code === "PR_NOT_OPEN" ||
+              result.code === "PR_NOT_CLOSED" ||
               result.code === "TARGET_CHANGED" ||
               result.code === "SOURCE_CHANGED" ||
               result.code === "STACK_TARGET_REQUIRED" ||
@@ -2930,6 +2931,25 @@ function ReviewControls({
                   Close PR
                 </button>
               </>
+            )}
+            {pr.state === "closed" && (
+              <ActionButton
+                disabled={busy || !selectedLatest}
+                onAction={() =>
+                  run("pr_reopen", {
+                    prId: pr.id,
+                    version: submission.version,
+                  }).then((result) => {
+                    if (!result) return;
+                    const trigger = detailsToggle.current;
+                    const menu = trigger?.closest("details");
+                    if (menu) menu.open = false;
+                    trigger?.focus();
+                  })
+                }
+              >
+                Reopen PR
+              </ActionButton>
             )}
             <button
               type="button"

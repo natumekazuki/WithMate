@@ -350,6 +350,7 @@ export const localPrAgentInput = {
     description: z.string().max(20000),
   }),
   pr_close: z.strictObject({ ...prVersion }),
+  pr_reopen: z.strictObject(prVersion),
   pr_diff: z.strictObject({
     ...prVersion,
     mode: z.enum(["full", "previous"]),
@@ -394,6 +395,7 @@ export const localPrAgentData = {
   pr_request_approval: localPrWindowTargetSchema.extend({ version }),
   pr_update_description: localPrDetailSchema,
   pr_close: localPrDetailSchema,
+  pr_reopen: localPrDetailSchema,
   pr_diff: localPrDiffSchema.extend({ repositoryId: path }),
   pr_comment: localPrCommentSchema,
   pr_merge: localPrDetailSchema,
@@ -486,6 +488,7 @@ export const localPrGuiData = {
   pr_submit: guiLocalPrDetailSchema,
   pr_update_description: guiLocalPrDetailSchema,
   pr_close: guiLocalPrDetailSchema,
+  pr_reopen: guiLocalPrDetailSchema,
   pr_merge: guiLocalPrDetailSchema,
   approve: guiLocalPrDetailSchema,
   revoke: guiLocalPrDetailSchema,

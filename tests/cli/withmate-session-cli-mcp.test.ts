@@ -1033,6 +1033,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         description: "Evidence",
       },
       pr_close: pr,
+      pr_reopen: pr,
       pr_diff: { ...pr, mode: "full" },
       pr_comment: { ...pr, body: "Review" },
       pr_merge: pr,
@@ -1303,6 +1304,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       pr_request_approval: { data: pr },
       pr_update_description: { data: detail },
       pr_close: { data: { ...detail, state: "closed", approvalRequest: null } },
+      pr_reopen: { data: detail },
       pr_diff: {
         data: {
           repositoryId: submission.repositoryId,
