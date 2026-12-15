@@ -53,7 +53,10 @@ import {
 } from "./runtime/session-window-live-ingress.js";
 import { useConversationQueryPages } from "./conversation/use-conversation-query-pages.js";
 import type { MessageNavigatorPage } from "./shell/session-context-pane.js";
-import { useSessionTurnQueue } from "./conversation/use-session-turn-queue.js";
+import {
+  useSessionTurnQueue,
+  type QueueActionDiagnostics,
+} from "./conversation/use-session-turn-queue.js";
 import { isPreStartTurnFailure } from "../../src-shared/session/session-turn-queue.js";
 import {
   projectSessionTurnQueue,
@@ -220,6 +223,7 @@ export type ConversationColumnCache = {
   error: string;
   liveReadError?: string;
   liveReadBusy?: boolean;
+  queueActionDiagnostics?: QueueActionDiagnostics;
   messageJumpRequest: MessageJumpRequest | null;
   messageJumpRequestId: number;
   pageStart?: number;
@@ -469,6 +473,7 @@ export function useConversationMessageColumn({
     submissions,
     rawLiveRun,
     observedUserSeqs,
+    (liveState.queueActionDiagnostics ??= { failures: [] }),
   );
   const observeTurnReceipts = baseProps.onTurnReceiptsObserved;
   useEffect(() => {

@@ -50,11 +50,16 @@ type QueueAction = {
   kind: SessionTurnQueueActionKind;
 };
 /** 同じ受付・操作の結果を確認するまで残す診断。並べ替えは移動方向を区別しない。 */
-type QueueActionFailure = Omit<QueueAction, "kind"> & {
+type QueueActionFailure = {
+  id: string;
   kind: "cancel" | "input" | "move";
   diagnostic?: string;
   guidance?: string;
 };
+
+/** 会話列の選択とは別に、同じ Session 世代の操作診断だけを保持する。 */
+export type QueueActionDiagnostics = { failures: QueueActionFailure[] };
+const EMPTY_ACTION_FAILURES: QueueActionFailure[] = [];
 
 /** 対象セッションのキューを購読し、ローカル送信・実行開始・保存済み履歴の間の受付を補完する。操作失敗時は再実行せず状態を読み直す。 */
 export function useSessionTurnQueue(
@@ -66,6 +71,7 @@ export function useSessionTurnQueue(
   submissions: readonly SessionTurnSubmission[] = [],
   liveRun?: LiveSessionRunState | null,
   reconciliationUserSeqs: readonly number[] = canonicalUserSeqs,
+  cachedDiagnostics?: QueueActionDiagnostics,
 ) {
   const owner = `${sessionId}:${incarnationId}`;
   const [state, setState] = useState<QueueState>({
@@ -94,8 +100,20 @@ export function useSessionTurnQueue(
     .join(",");
   const [revision, setRevision] = useState(0);
   const [pendingAction, setPendingAction] = useState<QueueAction | null>(null);
-  const [actionFailures, setActionFailures] = useState<QueueActionFailure[]>(
-    [],
+  const localDiagnostics = useMemo<QueueActionDiagnostics>(
+    () => ({ failures: [] }),
+    [owner],
+  );
+  const diagnostics = cachedDiagnostics ?? localDiagnostics;
+  const [, rerenderDiagnostics] = useState(0);
+  const updateActionFailures = useCallback(
+    (update: (current: QueueActionFailure[]) => QueueActionFailure[]) => {
+      const next = update(diagnostics.failures);
+      if (next === diagnostics.failures) return;
+      diagnostics.failures = next;
+      rerenderDiagnostics((revision) => revision + 1);
+    },
+    [diagnostics],
   );
   const [announcement, setAnnouncement] = useState<{
     owner: string;
@@ -159,7 +177,6 @@ export function useSessionTurnQueue(
   });
   useEffect(() => {
     setPendingAction(null);
-    setActionFailures([]);
   }, [owner]);
   useEffect(() => {
     const previous = observedCanonical.current;
@@ -236,6 +253,7 @@ export function useSessionTurnQueue(
           receipt.incarnationId === incarnationId,
       );
       const bridges = [...(previous?.bridges ?? [])];
+      const confirmedCancellations = new Set<string>();
       let canReconcileHistory = true;
       // 処理中のキューの最初のスナップショットがこの列に届く前に、ローカル送信が完了する場合がある。
       for (const submission of requestedSubmissions) {
@@ -258,6 +276,11 @@ export function useSessionTurnQueue(
         )
           continue;
         if (
+          receipt.state === "canceled" &&
+          receipt.id === submission.receipt?.id
+        )
+          confirmedCancellations.add(receipt.id);
+        if (
           receipt.state === "queued" ||
           receipt.state === "starting" ||
           receipt.state === "running"
@@ -272,7 +295,6 @@ export function useSessionTurnQueue(
             receipt.state === "running") &&
           !active.some((candidate) => candidate.id === receipt.id),
       );
-      const confirmedCancellations = new Set<string>();
       for (const missing of missingTurns) {
         if (!api.getSessionTurnQueueReceipt)
           throw new Error("Could not resolve the finished turn's receipt.");
@@ -297,10 +319,9 @@ export function useSessionTurnQueue(
       if (generation.current !== request) return;
       // 一覧から消えたことだけでは、取消後に応答が失われたのか、実行が始まったのか分からない。
       if (confirmedCancellations.size)
-        setActionFailures((current) => {
+        updateActionFailures((current) => {
           const retained = current.filter(
             (failure) =>
-              failure.owner !== owner ||
               failure.kind !== "cancel" ||
               !confirmedCancellations.has(failure.id),
           );
@@ -337,7 +358,14 @@ export function useSessionTurnQueue(
     return () => {
       ++generation.current;
     };
-  }, [api, owner, enabled, revision, submissionSignature]);
+  }, [
+    api,
+    owner,
+    enabled,
+    revision,
+    submissionSignature,
+    updateActionFailures,
+  ]);
   useEffect(() => {
     if (!enabled) return;
     return api?.onSessionTurnQueueChanged?.((changedId) => {
@@ -366,19 +394,17 @@ export function useSessionTurnQueue(
         kind === "move-up" || kind === "move-down" ? "move" : kind;
       /** 別の対象や操作の結果で、まだ回復していない診断を消さない。 */
       const matchesAction = (failure: QueueActionFailure) =>
-        failure.owner === owner &&
-        failure.id === receipt.id &&
-        failure.kind === diagnosticKind;
+        failure.id === receipt.id && failure.kind === diagnosticKind;
       /** 再試行で失敗した場合は同じ位置に新しい結果を表示する。 */
       const recordFailure = (
         details: Pick<QueueActionFailure, "diagnostic" | "guidance">,
       ) => {
         const failure: QueueActionFailure = {
-          ...action,
+          id: receipt.id,
           kind: diagnosticKind,
           ...details,
         };
-        setActionFailures((current) =>
+        updateActionFailures((current) =>
           current.some(matchesAction)
             ? current.map((item) => (matchesAction(item) ? failure : item))
             : [...current, failure],
@@ -469,7 +495,7 @@ export function useSessionTurnQueue(
         }
         if (currentOwner.current === owner) {
           if (succeeded)
-            setActionFailures((current) =>
+            updateActionFailures((current) =>
               current.some(matchesAction)
                 ? current.filter((item) => !matchesAction(item))
                 : current,
@@ -492,7 +518,7 @@ export function useSessionTurnQueue(
         if (currentOwner.current === owner) setPendingAction(null);
       }
     },
-    [api, owner, sessionId, incarnationId, reload],
+    [api, owner, sessionId, incarnationId, reload, updateActionFailures],
   );
   const cancel = useCallback(
     (receipt: SessionTurnQueueReceipt) => void act(receipt, "cancel"),
@@ -575,13 +601,6 @@ export function useSessionTurnQueue(
     },
     [act, queuedReceipts],
   );
-  const visibleActionFailures = useMemo(
-    () =>
-      enabled
-        ? actionFailures.filter((failure) => failure.owner === owner)
-        : [],
-    [actionFailures, enabled, owner],
-  );
   return {
     historyReconciled:
       state.owner === owner &&
@@ -591,7 +610,7 @@ export function useSessionTurnQueue(
     queuedReceipts,
     announcement:
       enabled && announcement?.owner === owner ? announcement.message : "",
-    actionFailures: visibleActionFailures,
+    actionFailures: enabled ? diagnostics.failures : EMPTY_ACTION_FAILURES,
     readError: enabled && state.owner === owner ? state.error : "",
     ready: state.owner === owner && state.ready,
     loading:
