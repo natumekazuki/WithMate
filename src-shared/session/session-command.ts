@@ -172,10 +172,18 @@ export const sessionCommandRequestSchemas = {
   }),
   command_cancel: reference,
   command_stop: reference,
-  command_list: z.strictObject({
-    offset: z.number().int().nonnegative().optional(),
-    view: z.enum(["unconfirmed", "deleted"]).default("unconfirmed"),
-  }),
+  command_list: z
+    .strictObject({
+      offset: z.number().int().nonnegative().optional(),
+      view: z.enum(["unconfirmed", "deleted", "all"]).default("unconfirmed"),
+      search: z.string().optional(),
+      state: sessionCommandResultSchema.shape.state.optional(),
+    })
+    .refine(
+      ({ view, search, state }) =>
+        view === "all" || (search === undefined && state === undefined),
+      "search and state require view: all.",
+    ),
   command_acknowledge: reference,
   command_retry: reference.extend({
     requestId: sessionCommandExecutionIdSchema,
@@ -184,7 +192,11 @@ export const sessionCommandRequestSchemas = {
 };
 /** 一覧と単件照会が同じ実行の失敗・ログ参照を返す。 */
 export const sessionCommandPageSchema = z.strictObject({
-  items: z.array(sessionCommandResultSchema),
+  items: z.array(
+    sessionCommandResultSchema.extend({
+      waitingPosition: z.number().int().positive().optional(),
+    }),
+  ),
   nextOffset: z.number().int().nonnegative().nullable(),
 });
 /** 公開コマンド操作名。 */
@@ -247,7 +259,7 @@ export const SESSION_COMMAND_DESCRIPTIONS: Record<
   command_stop:
     "Request stopping a running execution by execution ID. It does not resume the Session. Read command_get to confirm the final state.",
   command_list:
-    "List your command runs with unconfirmed errors, including their reasons and log references. Set view to deleted to read removed runs. Use offset to page.",
+    "List your own command runs without an execution ID. Defaults to unconfirmed errors; use view: deleted for removed runs or view: all for all non-deleted runs. With view: all, optional search matches a case-insensitive command substring and optional state selects one exact state. Waiting runs include their position in your Session's waiting queue before filtering. Use nextOffset as offset for the next page.",
   command_acknowledge:
     "Mark the error for exactly this execution ID as acknowledged without changing its failure, reason or logs.",
   command_retry:

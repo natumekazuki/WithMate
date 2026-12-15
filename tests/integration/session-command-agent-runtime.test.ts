@@ -740,11 +740,37 @@ test(
         await aux.cli("command_list", {}),
       ).result;
       assert.deepEqual(auxListed.items, []);
-      const unsupported = await main.cli("command_list", { view: "all" }, 2);
+      const invalid = { search: "tail" };
+      const unsupported = await main.cli("command_list", invalid, 2);
       assert.equal(unsupported.code, "SESSION_INVALID_REQUEST");
+      assert.deepEqual(await main.mcp("command_list", invalid), unsupported);
+      const all = { view: "all" };
+      const discovery = await main.cli("command_list", all);
+      assert.deepEqual(await main.mcp("command_list", all), discovery);
       assert.deepEqual(
-        await main.mcp("command_list", { view: "all" }),
-        unsupported,
+        sessionCommandSuccessSchemas.command_list
+          .parse(discovery)
+          .result.items.map(({ executionId, state, waitingPosition }) => [
+            executionId,
+            state,
+            waitingPosition,
+          ]),
+        [
+          [requestId, "running", undefined],
+          [waiting, "waiting", 1],
+          [successful, "completed", undefined],
+          [independent, "completed", undefined],
+          [original, "completed", undefined],
+        ],
+      );
+      const running = { view: "all", state: "running", search: "STDERR-TAIL" };
+      const filtered = await main.mcp("command_list", running);
+      assert.deepEqual(await main.cli("command_list", running), filtered);
+      assert.deepEqual(
+        sessionCommandSuccessSchemas.command_list
+          .parse(filtered)
+          .result.items.map(({ executionId }) => executionId),
+        [requestId],
       );
       await main.cli("command_cancel", { executionId: waiting });
     } finally {
@@ -777,6 +803,8 @@ test(
         .result.items.map(({ executionId }) => executionId);
     assert.deepEqual(await getPage({}), [independent]);
     assert.deepEqual(await getPage({ view: "deleted" }), [requestId]);
+    assert.ok((await getPage({ view: "all" })).includes(successful));
+    assert.ok(!(await getPage({ view: "all" })).includes(requestId));
     assert.equal((await main.get(requestId)).exitCode, 23);
     assert.match(await readFile(failedAgain.stderrPath, "utf8"), /stderr-tail/);
 
@@ -904,6 +932,7 @@ test(
       "command_get",
       "command_cancel",
       "command_stop",
+      "command_list",
     ]) {
       const tool = tools.find(({ name }) => name === `session.${operation}`);
       assert.deepEqual(tool?.inputSchema, cliSchema[operation].input);
@@ -1521,6 +1550,100 @@ test(
     }
   },
 );
+
+/** 公開一覧は親の世代まで自己個体に限定し、絞り込みとページ分割の前の待機順位を返す。 */
+test("command discovery pages and ranks the exact owner through MCP and bundled CLI", async (t) => {
+  const task = await setup(t);
+  await task.start();
+  task.pause();
+  await task.settleAdmissions();
+  const store = task.store().command;
+  /** 探索だけを検証するため、シェルを起動せず本番の受付ストアで待機列を組み立てる。 */
+  const accept = (target: SessionTarget, command: string) =>
+    store.accept({
+      target,
+      executionId: randomUUID(),
+      source: null,
+      input: {
+        command,
+        cwd: task.directory,
+        resume: "success",
+        checkInMinutes: 15,
+      },
+      recipient: task.recipient,
+    });
+  await accept(task.auxTarget, "echo needle old parent");
+  const stale = await task.begin(task.auxTarget);
+  const mainIncarnation = randomUUID();
+  const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+  try {
+    db.prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?").run(
+      mainIncarnation,
+      task.target.sessionId,
+    );
+  } finally {
+    db.close();
+  }
+  const query = { view: "all", search: "  NEEDLE  ", state: "waiting" };
+  const denied = await stale.cli("command_list", query, 1);
+  assert.equal(denied.code, "SESSION_ACTOR_UNAVAILABLE");
+  assert.deepEqual(await stale.mcp("command_list", query), denied);
+  task.turns.end(stale.turn);
+  const auxTarget = { ...task.auxTarget, mainIncarnationId: mainIncarnation };
+  const mainTarget = { ...task.target, incarnationId: mainIncarnation };
+  const { otherAux } = await task.additionalTargets();
+  await accept(
+    { ...otherAux, mainIncarnationId: mainIncarnation },
+    "echo needle sibling",
+  );
+  const mainRun = await accept(mainTarget, "echo needle parent");
+  await accept(auxTarget, "echo not selected");
+  const matches: string[] = [];
+  for (let index = 0; index < 51; index += 1) {
+    matches.push((await accept(auxTarget, `echo needle ${index}`)).executionId);
+  }
+  const main = await task.begin(mainTarget);
+  const aux = await task.begin(auxTarget);
+  const first = await aux.mcp("command_list", query);
+  assert.deepEqual(await aux.cli("command_list", query), first);
+  const page = sessionCommandSuccessSchemas.command_list.parse(first).result;
+  assert.equal(page.nextOffset, 50);
+  assert.deepEqual(
+    page.items.map(({ executionId }) => executionId),
+    matches.slice(0, 50),
+  );
+  assert.deepEqual(
+    [page.items[0]?.waitingPosition, page.items.at(-1)?.waitingPosition],
+    [2, 51],
+  );
+  const next = { ...query, offset: page.nextOffset };
+  const second = await aux.cli("command_list", next);
+  assert.deepEqual(await aux.mcp("command_list", next), second);
+  const tail = sessionCommandSuccessSchemas.command_list.parse(second).result;
+  assert.equal(tail.nextOffset, null);
+  assert.deepEqual(
+    tail.items.map(({ executionId, waitingPosition }) => [
+      executionId,
+      waitingPosition,
+    ]),
+    [[matches[50], 52]],
+  );
+  const parent = await main.cli("command_list", query);
+  assert.deepEqual(await main.mcp("command_list", query), parent);
+  assert.deepEqual(
+    sessionCommandSuccessSchemas.command_list
+      .parse(parent)
+      .result.items.map(({ executionId, waitingPosition }) => [
+        executionId,
+        waitingPosition,
+      ]),
+    [[mainRun.executionId, 1]],
+  );
+  const forged = { ...query, target: mainTarget };
+  const invalid = await aux.cli("command_list", forged, 2);
+  assert.equal(invalid.code, "SESSION_INVALID_REQUEST");
+  assert.deepEqual(await aux.mcp("command_list", forged), invalid);
+});
 
 /** 同じ保存 ID の旧個体は、絞り込み・ページ外の順位や現行個体の取得を変えない。 */
 test("command list rank and eligibility use the saved owner incarnation", async (t) => {
