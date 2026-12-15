@@ -55,7 +55,7 @@ import { useConversationQueryPages } from "./conversation/use-conversation-query
 import type { MessageNavigatorPage } from "./shell/session-context-pane.js";
 import {
   useSessionTurnQueue,
-  type QueueActionDiagnostics,
+  QueueActionDiagnostics,
 } from "./conversation/use-session-turn-queue.js";
 import { isPreStartTurnFailure } from "../../src-shared/session/session-turn-queue.js";
 import {
@@ -473,7 +473,7 @@ export function useConversationMessageColumn({
     submissions,
     rawLiveRun,
     observedUserSeqs,
-    (liveState.queueActionDiagnostics ??= { failures: [] }),
+    (liveState.queueActionDiagnostics ??= new QueueActionDiagnostics()),
   );
   const observeTurnReceipts = baseProps.onTurnReceiptsObserved;
   useEffect(() => {

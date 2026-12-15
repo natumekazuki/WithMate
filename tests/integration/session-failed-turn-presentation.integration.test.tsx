@@ -757,6 +757,126 @@ test("a detached input diagnostic returns with its Auxiliary, not a different se
   }
 });
 
+for (const canceled of [false, true]) {
+  /** 未取得の Auxiliary を挟んで列が作り直されても、操作結果だけで表示が更新される。 */
+  test(`a remounted Auxiliary ${canceled ? "clears" : "shows"} the original queue action diagnostic without a refresh`, async () => {
+    const api = loadBenchmarkWindowApi(["--benchmark-auxiliary-count=2"]);
+    const { aux, rows } = await installFailedTurnRetryFixture(api);
+    const readAuxiliary = api.getAuxiliarySession;
+    const otherId = "benchmark-aux-2";
+    const detailReply = Promise.withResolvers<void>();
+    let otherDetails = 0;
+    api.getAuxiliarySession = async (id) => {
+      if (id === otherId) {
+        otherDetails++;
+        await detailReply.promise;
+      }
+      return readAuxiliary(id);
+    };
+    const queued: SessionTurnQueueReceipt = {
+      ...rows.get(`${aux.id}:A`)!,
+      id: "auxiliary-cancel",
+      state: "queued",
+      turnId: null,
+      userMessageSeq: null,
+    };
+    const reads: string[] = [];
+    const cancellations: string[] = [];
+    const diagnostic = "Fixture: queued cancellation could not be confirmed";
+    const reply = Promise.withResolvers<SessionTurnQueueReceipt>();
+    api.listSessionTurnQueue = async (id) => {
+      reads.push(id);
+      return id === aux.id ? [queued] : [];
+    };
+    api.cancelQueuedSessionTurn = async (id, receiptId) => {
+      assert.equal(id, aux.id);
+      cancellations.push(receiptId);
+      if (canceled && cancellations.length === 1)
+        throw new Error("Fixture: previous cancellation reply was lost");
+      return reply.promise;
+    };
+    const view = await createFailureView(api);
+    const { container } = view;
+    view.dom.window.localStorage.setItem(
+      "withmate:auxiliary-workspace:benchmark-main",
+      JSON.stringify({ selectedId: aux.id, widthRatio: 0.5 }),
+    );
+    try {
+      await view.mount();
+      await act(async () =>
+        container
+          .querySelector<HTMLButtonElement>(
+            '.concurrent-chat-target-dock button[title="Auxiliary"]',
+          )!
+          .click(),
+      );
+      const pane = container.querySelector("#session-auxiliary-chat-pane")!;
+      const selector = `[data-queue-receipt-id="${queued.id}"]`;
+      const details = 'button[aria-label="Queue Cancellation Details"]';
+      /** 取消を開始した列と、戻ってきた列で同じ受付の行を取り直す。 */
+      const cancel = () =>
+        pane.querySelector<HTMLButtonElement>(
+          `${selector} button[aria-label^="Cancel queued turn"]`,
+        )!;
+      /** 詳細取得中でも選択を戻せる実際の会話切替を使う。 */
+      const next = () =>
+        act(async () =>
+          container
+            .querySelector<HTMLButtonElement>(
+              '[aria-label="Auxiliary conversation"] button[aria-label="Next"]',
+            )!
+            .click(),
+        );
+      const firstRow = pane.querySelector(selector)!;
+      if (canceled) {
+        await act(async () => cancel().click());
+        assert.ok(firstRow.querySelector(details));
+      }
+      const firstCancel = cancel();
+      await act(async () => firstCancel.click());
+      assert.equal(firstCancel.getAttribute("aria-busy"), "true");
+      assert.equal(otherDetails, 0);
+      await next();
+      assert.equal(otherDetails, 1);
+      assert.equal(firstRow.isConnected, false);
+      assert.ok(!pane.querySelector(".session-message-list"));
+      const priorReads = reads.length;
+      await next();
+      const restoredRow = pane.querySelector(selector)!;
+      assert.ok(restoredRow);
+      assert.ok(restoredRow !== firstRow);
+      assert.ok(reads.slice(priorReads).includes(aux.id));
+      assert.equal(Boolean(restoredRow.querySelector(details)), canceled);
+
+      const settledReads = [...reads];
+      await act(async () => {
+        if (canceled) reply.resolve({ ...queued, state: "canceled" });
+        else reply.reject(new Error(diagnostic));
+      });
+      assert.deepEqual(reads, settledReads);
+      const diagnosticButton =
+        restoredRow.querySelector<HTMLButtonElement>(details);
+      assert.equal(Boolean(diagnosticButton), !canceled);
+      if (diagnosticButton) {
+        await act(async () => diagnosticButton.click());
+        assert.equal(
+          container.ownerDocument.querySelector(
+            '[role="dialog"][aria-label="Queue Cancellation Details"] p',
+          )?.textContent,
+          diagnostic,
+        );
+      }
+      assert.deepEqual(
+        cancellations,
+        canceled ? [queued.id, queued.id] : [queued.id],
+      );
+    } finally {
+      await view.close();
+      detailReply.resolve();
+    }
+  });
+}
+
 // @test-value v2
 // kind = "contract"
 // claim = "Main/Auxの最新と過去の確定失敗はそれぞれの入力からだけ再送し、Dockで前回本文を誤再送・草稿へ転記しない。各操作は指定された元受付を送り、現在の草稿を消費しない。最新実行記録の取得失敗は再送せず再取得できる"

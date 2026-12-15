@@ -5,6 +5,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import type { WithMateWindowApi } from "../../../src-shared/ipc/withmate-window-api.js";
 import type { SessionTurnQueueReceipt } from "../../../src-shared/session/session-turn-queue.js";
@@ -57,9 +58,36 @@ type QueueActionFailure = {
   guidance?: string;
 };
 
-/** 会話列の選択とは別に、同じ Session 世代の操作診断だけを保持する。 */
-export type QueueActionDiagnostics = { failures: QueueActionFailure[] };
-const EMPTY_ACTION_FAILURES: QueueActionFailure[] = [];
+const EMPTY_ACTION_FAILURES: readonly QueueActionFailure[] = [];
+
+/** 操作の応答を、同じ Session 世代で作り直された会話列にも届ける。 */
+export class QueueActionDiagnostics {
+  private snapshot = EMPTY_ACTION_FAILURES;
+  private readonly listeners = new Set<() => void>();
+
+  /** 診断が変わるまでは同じスナップショットを返す。 */
+  readonly getSnapshot = () => this.snapshot;
+
+  /** 表示中の会話列を購読に結び付ける。 */
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** 操作の結果で診断が変わった場合だけ購読者に通知する。 */
+  readonly update = (
+    change: (
+      current: readonly QueueActionFailure[],
+    ) => readonly QueueActionFailure[],
+  ) => {
+    const next = change(this.snapshot);
+    if (next === this.snapshot) return;
+    this.snapshot = next;
+    this.listeners.forEach((listener) => listener());
+  };
+}
 
 /** 対象セッションのキューを購読し、ローカル送信・実行開始・保存済み履歴の間の受付を補完する。操作失敗時は再実行せず状態を読み直す。 */
 export function useSessionTurnQueue(
@@ -101,23 +129,18 @@ export function useSessionTurnQueue(
   const [revision, setRevision] = useState(0);
   const [pendingAction, setPendingAction] = useState<QueueAction | null>(null);
   const localDiagnostics = useMemo<QueueActionDiagnostics>(
-    () => ({ failures: [] }),
+    () => new QueueActionDiagnostics(),
     [owner],
   );
   const diagnostics = cachedDiagnostics ?? localDiagnostics;
-  const displayed = useRef({ owner, diagnostics });
-  displayed.current = { owner, diagnostics };
-  const [, rerenderDiagnostics] = useState(0);
-  const updateActionFailures = useCallback(
-    (update: (current: QueueActionFailure[]) => QueueActionFailure[]) => {
-      const next = update(diagnostics.failures);
-      if (next === diagnostics.failures) return;
-      diagnostics.failures = next;
-      if (displayed.current.diagnostics === diagnostics)
-        rerenderDiagnostics((revision) => revision + 1);
-    },
-    [diagnostics],
+  const actionFailures = useSyncExternalStore(
+    diagnostics.subscribe,
+    diagnostics.getSnapshot,
+    diagnostics.getSnapshot,
   );
+  const updateActionFailures = diagnostics.update;
+  const currentOwner = useRef(owner);
+  currentOwner.current = owner;
   const [announcement, setAnnouncement] = useState<{
     owner: string;
     message: string;
@@ -423,7 +446,7 @@ export function useSessionTurnQueue(
             recordFailure({
               guidance: "The queue changed before the move was saved.",
             });
-          if (displayed.current.owner === owner) {
+          if (currentOwner.current === owner) {
             // 変更前に始まった読み取りで、確定済みの順序を上書きしない。
             ++generation.current;
             const positions = new Map(
@@ -464,7 +487,7 @@ export function useSessionTurnQueue(
           )
             throw new Error("Input receipt identity changed.");
           succeeded = accepted.state === "completed";
-          if (displayed.current.owner === owner && succeeded)
+          if (currentOwner.current === owner && succeeded)
             setState((current) =>
               current.owner !== owner
                 ? current
@@ -498,9 +521,9 @@ export function useSessionTurnQueue(
               ? current.filter((item) => !matchesAction(item))
               : current,
           );
-        if (displayed.current.owner === owner) reload();
+        if (currentOwner.current === owner) reload();
       } catch (error) {
-        if (displayed.current.owner === owner) reload();
+        if (currentOwner.current === owner) reload();
         recordFailure({
           diagnostic: error instanceof Error ? error.message : String(error),
           guidance:
@@ -607,7 +630,7 @@ export function useSessionTurnQueue(
     queuedReceipts,
     announcement:
       enabled && announcement?.owner === owner ? announcement.message : "",
-    actionFailures: enabled ? diagnostics.failures : EMPTY_ACTION_FAILURES,
+    actionFailures: enabled ? actionFailures : EMPTY_ACTION_FAILURES,
     readError: enabled && state.owner === owner ? state.error : "",
     ready: state.owner === owner && state.ready,
     loading:
