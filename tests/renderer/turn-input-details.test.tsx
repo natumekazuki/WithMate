@@ -6,6 +6,8 @@ import { createRoot } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import {
   TurnExecutionDetails,
+  TurnInputOriginAvatar,
+  TurnInputReadBoundary,
   TurnInputStatus,
   ManagedSubagentResultContent,
 } from "../../src/chat/conversation/turn-input-details.js";
@@ -13,7 +15,13 @@ import {
   MANAGED_SUBAGENT_RESULT_PREFIX,
   readManagedSubagentResults,
 } from "../../src-shared/session/managed-subagent-delivery.js";
-import type { SessionTurnQueueOrigin } from "../../src-shared/session/session-turn-queue.js";
+import { formatSystemNoticeDisplayText } from "../../src-shared/session/conversation-page.js";
+import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import { executionWindowResultSchemas } from "../../src-shared/session/session-execution-read.js";
+import type {
+  SessionTurnQueueOrigin,
+  SessionTurnQueueReceipt,
+} from "../../src-shared/session/session-turn-queue.js";
 
 /** 結果を一つの吹き出しにまとめても子ごとの本文と状態を取り違えず、内部の配送情報を表示しない。 */
 test("subagent return displays the source and result for each child without links", () => {
@@ -271,6 +279,380 @@ test("response details keep captured settings and exact delivery state", async (
     });
     assert.equal(settings.open, true);
     assert.equal(state.open, false);
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const key of keys) {
+      const descriptor = previous.get(key);
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+  }
+});
+
+/** TurnInputOriginAvatar と Original Sender が既存システム通知の送信元名を統一し、ユーザー・編集再送に誤表示しない。 */
+test("TurnInputOriginAvatar and Original Sender unify system sender names", async () => {
+  const dom = new JSDOM("<div id='root'></div>", { url: "http://localhost" });
+  const keys = ["window", "document", "IS_REACT_ACT_ENVIRONMENT"] as const;
+  const previous = new Map(
+    keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+  );
+  Object.assign(globalThis, {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  });
+
+  const options = captureSessionExecutionOptions({
+    model: "gpt-5.4",
+    reasoningEffort: "medium",
+    approvalMode: "never",
+    codexSandboxMode: "workspace-write",
+    codexSpeed: "standard",
+    codexReviewer: "user",
+    customAgentName: "",
+  });
+  /** 試験用の起点オブジェクトを組み立てる。 */
+  const baseOrigin = (
+    kind: SessionTurnQueueOrigin["kind"],
+    extra: Partial<SessionTurnQueueOrigin> = {},
+  ): SessionTurnQueueOrigin => ({
+    kind,
+    operation: "send",
+    targetSessionId: "owner-1",
+    targetIncarnationId: "inc-1",
+    ...extra,
+  });
+  /** 実行中または再送付きの受付データを作成する。 */
+  const makeReceipt = (
+    origin: SessionTurnQueueOrigin,
+    retryOrigin?: SessionTurnQueueOrigin,
+    changedSinceAcceptance = false,
+    userEdited = false,
+  ): SessionTurnQueueReceipt => ({
+    id: `receipt-${origin.kind}-${retryOrigin?.kind ?? "direct"}`,
+    requestId: "req-1",
+    sessionId: "owner-1",
+    incarnationId: "inc-1",
+    state: "running",
+    captured: {
+      origin,
+      provider: "codex",
+      workspacePath: "C:/fixture",
+      attachments: [],
+      ...(retryOrigin
+        ? {
+            retrySource: {
+              receiptId: "orig-1",
+              turnId: "1",
+              origin: retryOrigin,
+              changedSinceAcceptance,
+              ...(userEdited ? { userEdited: true as const } : {}),
+            },
+          }
+        : {}),
+      request: {
+        userMessage: "hello",
+        clientRequestId: "req-1",
+        submitSource: retryOrigin ? "retry" : "composer",
+        executionOptions: options,
+      },
+    },
+    accepted: {
+      origin,
+      provider: "codex",
+      workspacePath: "C:/fixture",
+      attachments: [],
+      ...(retryOrigin
+        ? {
+            retrySource: {
+              receiptId: "orig-1",
+              turnId: "1",
+              origin: retryOrigin,
+              changedSinceAcceptance,
+              ...(userEdited ? { userEdited: true as const } : {}),
+            },
+          }
+        : {}),
+      request: {
+        userMessage: "hello",
+        clientRequestId: "req-1",
+        submitSource: retryOrigin ? "retry" : "composer",
+        executionOptions: options,
+      },
+    },
+    dispatched: null,
+    turnId: "2",
+    userMessageSeq: null,
+    inputTurnId: "2",
+    reason: null,
+    releasedAt: null,
+    queuePosition: 0,
+    sequence: 1,
+    createdAt: "now",
+    updatedAt: "now",
+  });
+
+  const systemCases: {
+    origin: SessionTurnQueueOrigin;
+    expected: string;
+  }[] = [
+    {
+      origin: baseOrigin("local-pr-review"),
+      expected: "WithMate Local PR",
+    },
+    {
+      origin: baseOrigin("local-pr-ci"),
+      expected: "WithMate CI",
+    },
+    {
+      origin: baseOrigin("schedule"),
+      expected: "WithMate Schedule",
+    },
+    {
+      origin: baseOrigin("command"),
+      expected: "WithMate Command",
+    },
+  ];
+
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  try {
+    for (const [index, item] of systemCases.entries()) {
+      const assistantSeq = index + 1;
+      const executionPayload = executionWindowResultSchemas.get_execution.parse(
+        {
+          ok: true,
+          origin: baseOrigin("gui"),
+          retrySource: {
+            receiptId: `orig-${index}`,
+            turnId: "1",
+            origin: item.origin,
+            changedSinceAcceptance: false,
+          },
+          receiptId: `receipt-${index}`,
+          receiptState: "completed",
+          turnId: `${assistantSeq}`,
+          turnState: "completed",
+          resultState: "saved",
+          userMessageSeq: null,
+          assistantMessageSeq: assistantSeq,
+          executionSettings: null,
+          output: null,
+          inputs: {
+            entry: null,
+            startChanged: false,
+            additional: {
+              confirmedCount: 0,
+              references: [],
+              referencesNextOffset: null,
+              unresolved: [],
+              unresolvedCount: 0,
+              unresolvedNextOffset: null,
+              notSent: [],
+              notSentCount: 0,
+              notSentNextOffset: null,
+              coverage: "recorded",
+            },
+          },
+        },
+      );
+      Object.defineProperty(dom.window, "withmate", {
+        configurable: true,
+        value: {
+          /** 保存済みの実行詳細モックを返す。 */
+          readSessionExecution: async () => executionPayload,
+        },
+      });
+      await act(async () => {
+        root.render(
+          <div className="message-row user">
+            <TurnInputReadBoundary
+              message={{ role: "user", text: "notice body" }}
+              receipt={makeReceipt(item.origin)}
+            >
+              {(read) => <TurnInputOriginAvatar read={read} />}
+            </TurnInputReadBoundary>
+            <TurnExecutionDetails
+              message={{
+                role: "assistant",
+                text: "ok",
+                historyIndex: assistantSeq,
+              }}
+              context={{
+                ownerSessionId: "owner-1",
+                target: {
+                  kind: "main",
+                  sessionId: "owner-1",
+                  incarnationId: "inc-1",
+                },
+              }}
+            />
+          </div>,
+        );
+      });
+      await act(async () => {
+        await Promise.resolve();
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      });
+      const names = [
+        ...dom.window.document.querySelectorAll(".message-character-name"),
+      ].map((el) => el.textContent);
+      assert.deepEqual(names, [item.expected]);
+      assert.equal(
+        dom.window.document.querySelectorAll(".message-avatar").length,
+        0,
+      );
+
+      const details = dom.window.document.querySelector(
+        'details[aria-label="Input State"]',
+      ) as HTMLDetailsElement | null;
+      assert.ok(
+        details,
+        `Missing Input State details; html=${dom.window.document.body.innerHTML}`,
+      );
+      const detailRows = [...details.querySelectorAll("dt")].map((term) => [
+        term.textContent,
+        term.nextElementSibling?.textContent,
+      ]);
+      assert.ok(
+        detailRows.some(
+          ([label, value]) =>
+            label === "Original Sender" && value === item.expected,
+        ),
+        `Expected Original Sender ${item.expected} in ${JSON.stringify(detailRows)}`,
+      );
+
+      // 未編集再送は元のシステム送信者名を引き継ぐ
+      await act(async () => {
+        root.render(
+          <div className="message-row user">
+            <TurnInputReadBoundary
+              message={{ role: "user", text: "notice body" }}
+              receipt={makeReceipt(baseOrigin("gui"), item.origin, false)}
+            >
+              {(read) => <TurnInputOriginAvatar read={read} />}
+            </TurnInputReadBoundary>
+          </div>,
+        );
+      });
+      assert.deepEqual(
+        [
+          ...dom.window.document.querySelectorAll(".message-character-name"),
+        ].map((el) => el.textContent),
+        [item.expected],
+      );
+
+      // ユーザー編集済み再送 (userEdited: true / changedSinceAcceptance: false の実形式と true の両方) は送信者名を表示しない
+      for (const editedReceipt of [
+        makeReceipt(baseOrigin("gui"), item.origin, false, true),
+        makeReceipt(baseOrigin("gui"), item.origin, true, false),
+      ]) {
+        await act(async () => {
+          root.render(
+            <div className="message-row user">
+              <TurnInputReadBoundary
+                message={{ role: "user", text: "edited body" }}
+                receipt={editedReceipt}
+              >
+                {(read) => <TurnInputOriginAvatar read={read} />}
+              </TurnInputReadBoundary>
+            </div>,
+          );
+        });
+        assert.equal(
+          dom.window.document.querySelectorAll(".message-character-name")
+            .length,
+          0,
+        );
+      }
+    }
+
+    // formatSystemNoticeDisplayText が PR・CI の通常表示だけ重複接頭辞を除き、GUI 入力は削らないことを確認する
+    assert.equal(
+      formatSystemNoticeDisplayText(
+        "WithMate Local PR · PR #1 · v2\nApproved",
+        baseOrigin("local-pr-review"),
+      ),
+      "PR #1 · v2\nApproved",
+    );
+    assert.equal(
+      formatSystemNoticeDisplayText(
+        'WithMate CI: {"prId":"p1","version":2,"runId":"r1","state":"succeeded"}',
+        baseOrigin("local-pr-ci"),
+      ),
+      '{"prId":"p1","version":2,"runId":"r1","state":"succeeded"}',
+    );
+    assert.equal(
+      formatSystemNoticeDisplayText(
+        "WithMate Local PR · PR #1 · v2\nApproved",
+        baseOrigin("gui"),
+      ),
+      "WithMate Local PR · PR #1 · v2\nApproved",
+    );
+
+    // GUI 入力・origin 未設定は送信者名を表示せず、Session 入力はアイコンと名前を1回だけ表示する
+    await act(async () => {
+      root.render(
+        <div>
+          <div data-case="gui" className="message-row user">
+            <TurnInputReadBoundary
+              message={{ role: "user", text: "gui body" }}
+              receipt={makeReceipt(baseOrigin("gui"))}
+            >
+              {(read) => <TurnInputOriginAvatar read={read} />}
+            </TurnInputReadBoundary>
+          </div>
+          <div data-case="missing" className="message-row user">
+            <TurnInputReadBoundary
+              message={{ role: "user", text: "missing origin" }}
+            >
+              {(read) => <TurnInputOriginAvatar read={read} />}
+            </TurnInputReadBoundary>
+          </div>
+          <div data-case="session" className="message-row session-origin">
+            <TurnInputReadBoundary
+              message={{ role: "user", text: "from mate" }}
+              receipt={makeReceipt(
+                baseOrigin("session", {
+                  actorSessionId: "sender-1",
+                  actorIncarnationId: "sender-inc",
+                  actorSnapshot: {
+                    sessionTitle: "Sender Session",
+                    character: {
+                      id: "char-1",
+                      name: "Sender Mate",
+                      iconPath: "",
+                    },
+                  },
+                }),
+              )}
+            >
+              {(read) => <TurnInputOriginAvatar read={read} />}
+            </TurnInputReadBoundary>
+          </div>
+        </div>,
+      );
+    });
+    assert.equal(
+      dom.window.document.querySelectorAll(
+        '[data-case="gui"] .message-character-name, [data-case="missing"] .message-character-name',
+      ).length,
+      0,
+    );
+    assert.deepEqual(
+      [
+        ...dom.window.document.querySelectorAll(
+          '[data-case="session"] .message-character-name',
+        ),
+      ].map((el) => el.textContent),
+      ["Sender Mate"],
+    );
+    assert.equal(
+      dom.window.document.querySelectorAll(
+        '[data-case="session"] .message-avatar',
+      ).length,
+      1,
+    );
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

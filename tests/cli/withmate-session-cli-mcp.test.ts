@@ -36,6 +36,7 @@ import { SessionExecutionReadStorage } from "../../src-electron/storage/session-
 import { SessionTurnStorageV6 } from "../../src-electron/session/session-turn-storage-v6.js";
 import { SessionTurnQueueStorageV6 } from "../../src-electron/session/session-turn-queue-storage-v6.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
+import { sessionLogResultSchema } from "../../src-shared/session/session-log-read.js";
 import { captureSessionTurnQueueDisplay } from "../../src-shared/session/session-turn-queue.js";
 import { CoordinationStorageV7 } from "../../src-electron/coordination/coordination-storage-v7.js";
 import { CoordinationApplicationService } from "../../src-electron/coordination/coordination-application-service.js";
@@ -95,9 +96,9 @@ async function cli(
 
 // @test-value v2
 // kind = "contract"
-// claim = "配布CLIとMCPのlist_messagesは同じMainの確定スレッドで絞り、無効な相手や世代を全履歴へ戻さない"
+// claim = "配布CLIとMCPは同じMainの確定スレッドで保存メッセージ・実行・操作を絞り、無効な相手や世代を全履歴へ戻さない"
 // oracle = { type = "contract", ref = "docs/design/session-history.md#通常sessionの保存実行読取" }
-// fault = "配布側だけthreadを失う、相手自身の履歴に置き換える、または相手が不一致でも全履歴を返す"
+// fault = "配布側だけthreadを失う、他枠や所属不明のログを混ぜる、相手自身の履歴に置き換える、または相手が不一致でも全履歴を返す"
 // observable = "配布CLIとSDK MCPの成功結果、total・元のseq、失敗コードとCLI exit"
 // observation_boundary = "public-boundary"
 // scope = "合成SQLite → Session管理runtime／application → 配布bundleとSDK MCP（HTTP exchangeのみfixture）"
@@ -132,12 +133,28 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
       sessionRole: "overall-coordinator",
       rootSessionId: "thread-main",
     });
+    /** 各応答が専有する保存操作。同じ Main の別枠でも混ざらないことを確かめる。 */
+    const artifact = (summary: string) => ({
+      title: "Saved run",
+      activitySummary: [],
+      operationTimeline: [{ type: "check", summary }],
+      changedFiles: [],
+      runChecks: [],
+    });
     const main = sessions.insertSession({
       ...base,
       messages: [
-        { role: "user", text: "Initial" },
+        {
+          role: "assistant",
+          text: "Initial",
+          artifact: artifact("Initial check"),
+        },
         { role: "user", text: "Follow-up" },
-        { role: "assistant", text: "Response" },
+        {
+          role: "assistant",
+          text: "Response",
+          artifact: artifact("Peer check"),
+        },
       ],
     });
     const peer = sessions.insertSession({
@@ -159,6 +176,22 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
     });
     const target = exact(main),
       thread = exact(peer);
+    const otherCrew = exact(
+      sessions.insertSession(
+        buildNewSession({
+          id: "thread-other-crew",
+          taskTitle: "Other Crew",
+          workspaceLabel: "Workspace",
+          workspacePath: directory,
+          branch: "main",
+          characterId: "unknown",
+          character: "Unknown",
+          characterIconPath: "",
+          characterThemeColors: { main: "#112233", sub: "#223344" },
+          approvalMode: "on-request",
+        }),
+      ),
+    );
     const request = {
       clientRequestId: randomUUID(),
       userMessage: "Follow-up",
@@ -180,7 +213,7 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
     });
     const stored = turns.createSessionTurn({
       sessionId: main.id,
-      createdAt: "now",
+      createdAt: "2026-12-14T12:00:00.000Z",
       phase: "completed",
       provider: main.provider,
       model: main.model,
@@ -299,6 +332,8 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
           request,
         });
       },
+      /** MCP と配布 CLI の両方が認証された主体で同じ SQLite のログ範囲を使う。 */
+      listLogs: async (actor, request) => execution.listLogs(actor, request),
     });
     let currentTurnId = String(stored.id);
     const runtime = new SessionManagementRuntimeService({
@@ -339,6 +374,43 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
     try {
       await server.connect(b);
       await client.connect(a);
+      /** ログの成功と拒否が正本を通って両方の公開入口から同じ意味で返る。 */
+      const logs = async (arguments_: Record<string, unknown>) => {
+        const command = await cli(
+          "list-logs",
+          arguments_,
+          runtimeCall,
+          boundEnv,
+          bundle.runWithMateSessionCli,
+        );
+        const result = await client.callTool({
+          name: "session.list_logs",
+          arguments: arguments_,
+        });
+        assert.deepEqual(result.structuredContent, command.value);
+        return command;
+      };
+      const scoped = await logs({ scope: "session", target, thread });
+      assert.equal(scoped.exit, 0, JSON.stringify(scoped.value));
+      assert.deepEqual(
+        (
+          scoped.value.items as Array<{
+            messageSeq: number;
+            preview: { text: string };
+          }>
+        ).map(({ messageSeq, preview }) => [messageSeq, preview.text]),
+        [
+          [1, "Follow-up"],
+          [2, "Response"],
+        ],
+      );
+      const outside = await logs({ scope: "session", target: otherCrew });
+      assert.equal(outside.exit, 1);
+      assert.equal(outside.value.code, "SESSION_LOG_SCOPE_UNAVAILABLE");
+      assert.equal(outside.value.effect, "none");
+      const invalidLogs = await logs({ scope: "crew", types: [] });
+      assert.equal(invalidLogs.exit, 2);
+      assert.equal(invalidLogs.value.code, "SESSION_INVALID_REQUEST");
       /** 同じ履歴要求に対する配布 CLI と SDK MCP の構造化応答を照合する。 */
       const list = async (arguments_: Record<string, unknown>) => {
         const command = await cli(
@@ -542,6 +614,7 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
       assert.equal(refusal.code, "SESSION_REJECTED");
       assert.equal(refusal.effect, "none");
       assert.match(String(refusal.message), /queued receipt/);
+
       expireOnCollectedRead = true;
       const expired = await client.callTool({
         name: "session.collect_turn_input",
@@ -593,6 +666,110 @@ test("bundled CLI and MCP read the same Main thread through the persisted runtim
         sessions.getSession(main.id)?.messages[5]?.text,
         "Saved during revocation",
       );
+
+      turn = providerTurns.begin({
+        actorSessionId: main.id,
+        providerId: main.provider,
+      });
+      boundEnv.WITHMATE_AGENT_RUNTIME_TURN_CAPABILITY = turn.capability;
+      /** 両入口で取得したログを、その公開スキーマの行として比較する。 */
+      const logItems = async (input: Record<string, unknown>) =>
+        sessionLogResultSchema.parse((await logs(input)).value).items;
+      const initialTurn = turns.createSessionTurn({
+        ...stored,
+        userMessageSeq: undefined,
+        assistantMessageSeq: 0,
+      });
+      const unknownTurn = turns.createSessionTurn({
+        ...stored,
+        userMessageSeq: undefined,
+        assistantMessageSeq: undefined,
+      });
+      const initialPending = queue.enqueue(target, {
+        ...receipt.captured,
+        request: {
+          ...request,
+          clientRequestId: randomUUID(),
+          mainConversationFrame: null,
+        },
+      });
+      const unknownPending = queue.enqueue(target, {
+        ...receipt.captured,
+        request: {
+          ...request,
+          clientRequestId: randomUUID(),
+          mainConversationFrame: undefined,
+        },
+      });
+      const full = await logItems({
+        scope: "session",
+        target,
+        types: ["execution"],
+      });
+      assert(full.some((item) => item.turnId === String(unknownTurn.id)));
+      assert(full.some((item) => item.receiptId === unknownPending.id));
+      for (const frame of [
+        { thread, seq: 2, turnId: String(stored.id), pendingId: retained.id },
+        {
+          thread: null,
+          seq: 0,
+          turnId: String(initialTurn.id),
+          pendingId: initialPending.id,
+        },
+      ]) {
+        const scope = { scope: "session", target, thread: frame.thread };
+        const mixed = await logItems({
+          ...scope,
+          types: ["conversation", "execution", "operation"],
+        });
+        const execution = await logItems({
+          ...scope,
+          types: ["execution"],
+        });
+        const operations = await logItems({
+          ...scope,
+          types: ["operation"],
+        });
+        assert.deepEqual(
+          execution,
+          mixed.filter((item) => item.type === "execution"),
+        );
+        assert.deepEqual(
+          operations,
+          mixed.filter((item) => item.type === "operation"),
+        );
+        assert.deepEqual(
+          operations.flatMap((item) =>
+            item.type === "operation" ? [item.messageSeq] : [],
+          ),
+          [frame.seq],
+        );
+        assert(
+          execution.some(
+            (item) =>
+              item.type === "execution" &&
+              item.event === "turn_finished" &&
+              item.turnId === frame.turnId,
+          ),
+        );
+        assert(execution.some((item) => item.receiptId === frame.pendingId));
+        assert(
+          !execution.some(
+            (item) =>
+              item.turnId === String(unknownTurn.id) ||
+              item.receiptId === unknownPending.id,
+          ),
+        );
+        assert(
+          !execution.some(
+            (item) =>
+              item.turnId ===
+                (frame.thread ? String(initialTurn.id) : String(stored.id)) ||
+              item.receiptId ===
+                (frame.thread ? initialPending.id : retained.id),
+          ),
+        );
+      }
     } finally {
       await client.close();
       await server.close();
@@ -704,7 +881,10 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
     assert.equal(schema.exit, 0);
     const cliOperations = schema.value.operations as Record<
       string,
-      { input: (typeof tools)[number]["inputSchema"] }
+      {
+        input: (typeof tools)[number]["inputSchema"];
+        success: Record<string, unknown>;
+      }
     >;
     for (const operation of [
       "create_child",
@@ -739,6 +919,28 @@ test("CLI and MCP publish matching closed input schemas for create and send", as
       assert.equal(cliInput.additionalProperties, false, operation);
       assert.equal(mcpInput.additionalProperties, false, operation);
     }
+    // 通常 Turn 専用の commandCheckIn は get_execution 出力に含め、Steer 専用の list_sent_steers 出力からは両入口で除外する。
+    const mcpSteers = tools.find(
+      (tool) => tool.name === "session.list_sent_steers",
+    );
+    const mcpExecution = tools.find(
+      (tool) => tool.name === "session.get_execution",
+    );
+    assert.ok(mcpSteers?.outputSchema);
+    assert.ok(mcpExecution?.outputSchema);
+    assert.doesNotMatch(
+      JSON.stringify(cliOperations.list_sent_steers.success),
+      /"commandCheckIn"/,
+    );
+    assert.doesNotMatch(
+      JSON.stringify(mcpSteers.outputSchema),
+      /"commandCheckIn"/,
+    );
+    assert.match(
+      JSON.stringify(cliOperations.get_execution.success),
+      /"commandCheckIn"/,
+    );
+    assert.match(JSON.stringify(mcpExecution.outputSchema), /"commandCheckIn"/);
   } finally {
     await client.close();
     await server.close();
@@ -881,6 +1083,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         messageSeqs: [0, 1],
       },
       list_executions: { target },
+      list_logs: { scope: "crew" },
       get_execution: exact,
       list_execution_inputs: exact,
       get_execution_input: exact,
@@ -1297,6 +1500,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         items: [description],
         total: 1,
       },
+      list_logs: { items: [], hasMore: false, nextAfter: null },
       get_execution: {
         ...description,
         executionSettings,
@@ -1609,6 +1813,35 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         { id: requestId },
         "unknown",
         /Use schedule_get with the same ID/,
+      ],
+      [
+        "command_get",
+        { executionId: requestId, statusOnly: true },
+        "none",
+        new RegExp(
+          `Retry command_get with executionId ${requestId} and statusOnly: true`,
+        ),
+      ],
+      [
+        "command_get",
+        { executionId: requestId },
+        "none",
+        new RegExp(
+          `Check command_get with executionId ${requestId}\\. Do not automatically resend`,
+        ),
+      ],
+      [
+        "command_run",
+        {
+          requestId,
+          command: "echo status",
+          cwd: process.cwd(),
+          checkInMinutes: 15,
+        },
+        "unknown",
+        new RegExp(
+          `Check command_get with executionId ${requestId}\\. Do not automatically resend`,
+        ),
       ],
     ] as const) {
       const command = await cli(

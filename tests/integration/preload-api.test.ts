@@ -1011,6 +1011,8 @@ test("createWithMateWindowApi は current public API の key を揃えて expose
     "subscribeOpenCoordination",
     "executeSessionSchedule",
     "executeScheduledCommand",
+    "readSessionCommandAcceptances",
+    "onSessionCommandAcceptancesChanged",
     "sessionCommandShell",
     "listSessionScheduleTargets",
     "resolveSessionScheduleTargets",

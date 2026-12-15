@@ -60,6 +60,7 @@ import {
   type SessionTurnQueueReceipt,
   type SessionTurnQueueCapturedInput,
 } from "../../src-shared/session/session-turn-queue.js";
+import { QueuedTurnPreStartCanceledError } from "./session-runtime-storage-contract.js";
 import {
   ManagedSubagentRequestResolvedError,
   QueuedInputPreDispatchError,
@@ -157,6 +158,7 @@ export type SessionRuntimeServiceDeps = {
     expectedMessageCount: number,
     queueId: string,
     turn: SessionTurnInput,
+    commandCheckInRevocationState?: SharedArrayBuffer,
   ): Awaitable<{ session: Session; turn: SessionTurnRecord }>;
   /** キューに捕捉した添付を送信前に検証し、利用不能なら開始を拒否する。 */
   assertCapturedComposerAttachmentsAvailable?(
@@ -733,6 +735,7 @@ type QueuedTurnContext = {
     userMessageSeq: number;
   }) => Promise<void>;
   isManagedRequestPending?: () => boolean;
+  commandCheckInRevocationState?: SharedArrayBuffer;
   startIssued?: boolean;
   outcome?: SessionTurnQueueDispatchResult;
 };
@@ -757,11 +760,6 @@ function queuedInputProvenance(
 
 /** キュー入力を永続的に開始する前に確定できた前提条件違反。 */
 class QueuedTurnPreflightError extends Error {}
-
-/** 開始処理を発行する前に確定し、実行結果が不明な取消と区別できるキューの取消。 */
-class QueuedTurnPreStartCanceledError extends Error {
-  override name = "AbortError";
-}
 
 /** 親からの Steer で、送信元・対象 Turn・送信境界を越えたかどうかを保持する。 */
 type ParentSessionInput = {
@@ -1248,6 +1246,7 @@ export class SessionRuntimeService {
     receipt: SessionTurnQueueReceipt,
     expectedTurnId: string,
     isManagedRequestPending?: () => boolean,
+    commandSourceTurnId?: string,
   ): Promise<SteerSessionTurnResult> {
     if (!receipt.dispatched)
       return Promise.reject(
@@ -1268,6 +1267,7 @@ export class SessionRuntimeService {
               );
           }
         : undefined,
+      commandSourceTurnId,
     );
   }
 
@@ -1411,16 +1411,18 @@ export class SessionRuntimeService {
     parent?: ParentSessionInput,
     questionRequestId?: string,
     assertQuestionPending?: () => void,
+    commandSourceTurnId?: string,
   ): Promise<SteerSessionTurnResult> {
-    /** キューでは Provider へ送出していない前提条件エラーを、結果不明の失敗と区別する。 */
-    const automaticCoordination = Boolean(queued?.captured.coordination);
+    const automaticDelivery = Boolean(
+      queued?.captured.coordination || commandSourceTurnId,
+    );
     const restoreQueueOnPreparationFailure = Boolean(
       queued &&
-      (automaticCoordination ||
+      (automaticDelivery ||
         isManagedSubagentDelivery(queued.captured.origin) ||
         queued.dispatched?.provider !== "antigravity"),
     );
-    /** 自動 Coordination は未送出なら同じ受領に戻す。Antigravity の明示 Steer は繰り越さない。 */
+    /** 自動配送は未送出なら同じ受領に戻す。Antigravity の明示 Steer は繰り越さない。 */
     const preflightError = (message: string) =>
       restoreQueueOnPreparationFailure
         ? new QueuedInputPreDispatchError(message)
@@ -1459,7 +1461,10 @@ export class SessionRuntimeService {
         live?.cancellationState ||
         live?.turnId !== request.expectedTurnId ||
         live.inputAvailable !== true ||
-        (parent && live.sessionTurnId !== parent.turnId)
+        (parent && live.sessionTurnId !== parent.turnId) ||
+        (commandSourceTurnId &&
+          (queued?.turnId !== commandSourceTurnId ||
+            live.sessionTurnId !== commandSourceTurnId))
       ) {
         throw preflightError(
           "The selected turn no longer accepts input. Your draft is preserved.",
@@ -1649,15 +1654,19 @@ export class SessionRuntimeService {
             );
           return result;
         } catch (error) {
+          // Codex のローカル拒否で通常キューへ戻すのはコマンドの自動配送だけ。従来の明示送信や回答の確定扱いは変えない。
           const notSent =
-            !dispatched || error instanceof ProviderSteerNotSentError;
+            !dispatched ||
+            (error instanceof ProviderSteerNotSentError &&
+              (session.provider !== "codex" ||
+                commandSourceTurnId !== undefined));
           dispatched = !notSent;
           // 送出なしを Adapter が確認できた場合も、不明結果として保存しない。
           // キューから明示的に Steer した入力は別 Turn に振り替えない。
           if (parent && notSent) parent.dispatched = false;
           if (direct && inputSeq !== undefined)
             await direct.settle(inputSeq, notSent ? "not-sent" : "unknown");
-          if (automaticCoordination && notSent)
+          if (automaticDelivery && notSent)
             throw preflightError(
               error instanceof Error
                 ? error.message
@@ -1739,6 +1748,7 @@ export class SessionRuntimeService {
     onStarted: QueuedTurnContext["onStarted"],
     control?: SessionTurnQueueDispatchControl,
     isManagedRequestPending?: () => boolean,
+    commandCheckInRevocationState?: SharedArrayBuffer,
   ): Promise<SessionTurnQueueDispatchResult> {
     if (!receipt.dispatched)
       throw new Error(
@@ -1749,6 +1759,7 @@ export class SessionRuntimeService {
       input: receipt.dispatched,
       onStarted,
       isManagedRequestPending,
+      commandCheckInRevocationState,
     };
     const controller = new AbortController();
     if (
@@ -2183,7 +2194,9 @@ export class SessionRuntimeService {
     throwIfRunCanceled(runAbortController.signal, queued);
     if (queued?.isManagedRequestPending?.() === false)
       throw new QueuedTurnPreStartCanceledError(
-        "The input request no longer exists.",
+        queued.input.origin?.kind === "command-check-in"
+          ? "The command is no longer running."
+          : "The input request no longer exists.",
       );
     const currentTimestampLabel =
       this.deps.currentTimestampLabel ?? defaultCurrentTimestampLabel;
@@ -2222,6 +2235,7 @@ export class SessionRuntimeService {
             session: runningSession,
             executionOptions,
           }),
+          queued.commandCheckInRevocationState,
         );
         runningSession = started.session;
         runningTurn = started.turn;

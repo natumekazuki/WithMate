@@ -120,6 +120,12 @@ test("Home Characters は一覧をscroll ownerにするDOMとCSSを適用する"
       onEditCharacter: noOp,
       onOpenSession: noOp,
       onShowSessionMonitorContextMenu: noOp,
+      localPrWindowOpen: {
+        opening: false,
+        error: false,
+        /** スタイル検証では PR ウィンドウを開かない。 */
+        open: async () => {},
+      },
     }),
   );
   const dom = new JSDOM(

@@ -53,10 +53,17 @@ export function createSessionTransportError(
         ? execution.data.requestId
         : execution.data.executionId
       : null;
+    const statusOnly =
+      operation === "command_get" &&
+      execution.success &&
+      "statusOnly" in execution.data &&
+      execution.data.statusOnly === true;
     return {
       ok: false,
       code: "SESSION_TRANSPORT_ERROR",
-      message: `The command response was not confirmed. Check command_get${executionId ? ` with executionId ${executionId}` : ""}. Do not automatically resend a mutation or use a new ID.`,
+      message: statusOnly
+        ? `The command status response was not confirmed. Retry command_get${executionId ? ` with executionId ${executionId} and statusOnly: true` : " with statusOnly: true"}.`
+        : `The command response was not confirmed. Check command_get${executionId ? ` with executionId ${executionId}` : ""}. Do not automatically resend a mutation or use a new ID.`,
       effect,
     };
   }

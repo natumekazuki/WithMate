@@ -3,7 +3,10 @@ import type {
   SessionSteerOrigin,
   SessionTurnQueueOrigin,
 } from "./session-turn-queue.js";
-import { localPrNotificationName } from "./session-turn-queue.js";
+import {
+  isCommandNotificationOriginKind,
+  localPrNotificationName,
+} from "./session-turn-queue.js";
 
 /** 実行結果で再開する入力の発話者名。 */
 export const SESSION_COMMAND_SPEAKER_NAME = "WithMate Command";
@@ -24,7 +27,7 @@ export function conversationInputSpeaker(
   if (notice) return { kind: "app", name: notice, iconPath: "" };
   if (origin.kind === "schedule")
     return { kind: "app", name: "WithMate Schedule", iconPath: "" };
-  if (origin.kind === "command")
+  if (isCommandNotificationOriginKind(origin.kind))
     return { kind: "app", name: SESSION_COMMAND_SPEAKER_NAME, iconPath: "" };
   const character = origin.actorSnapshot?.character;
   return {
@@ -32,6 +35,23 @@ export function conversationInputSpeaker(
     name: character?.name?.trim() || "Unknown Sender",
     iconPath: character?.iconPath || "",
   };
+}
+
+/** 送信元欄にアプリ名を表示するシステム通知のうち、本文先頭にも同じ通知名が付くものは通常表示で重複を省く。 */
+export function formatSystemNoticeDisplayText(
+  text: string,
+  origin: SessionTurnQueueOrigin | SessionSteerOrigin | null | undefined,
+): string {
+  if (!origin) return text;
+  if (origin.kind === "local-pr-review") {
+    const prefix = `${localPrNotificationName("local-pr-review")} · `;
+    return text.startsWith(prefix) ? text.slice(prefix.length) : text;
+  }
+  if (origin.kind === "local-pr-ci") {
+    const prefix = `${localPrNotificationName("local-pr-ci")}: `;
+    return text.startsWith(prefix) ? text.slice(prefix.length) : text;
+  }
+  return text;
 }
 
 /** 会話本文を一度に扱うページ当たりの標準件数。 */

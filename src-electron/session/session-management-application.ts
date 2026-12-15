@@ -224,6 +224,12 @@ export type SessionManagementApplicationDeps = {
     request: ExecutionReadRequest,
     assertCurrent: () => void,
   ): Promise<SessionOperationResult>;
+  /** Crew 内の保存ログを、要求元から解決した範囲で読み取る。 */
+  listLogs?(
+    actor: SessionTarget,
+    request: SessionOperationRequest<"list_logs">,
+    assertCurrent: () => void,
+  ): Promise<SessionOperationResult>;
   /** 実行主体の Coordination 要求を処理し、変更時には起点 Turn をひも付ける。 */
   coordinate(
     actor: RelatedSession,
@@ -383,10 +389,25 @@ export class SessionManagementApplication {
         effect: "none",
         message: parsed.error.message,
       };
+    if (operation === "list_logs") {
+      if (!this.deps.listLogs)
+        throw new SessionManagementError(
+          "SESSION_REJECTED",
+          "Saved Session log storage is unavailable.",
+        );
+      context.assertCurrent();
+      const result = await this.deps.listLogs(
+        context.actor,
+        parsed.data as SessionOperationRequest<"list_logs">,
+        context.assertCurrent,
+      );
+      context.assertCurrent();
+      return result;
+    }
     const selection =
       operation === "list"
         ? { query: parsed.data as SessionOperationRequest<"list"> }
-        : "target" in parsed.data
+        : "target" in parsed.data && parsed.data.target
           ? { target: parsed.data.target }
           : null;
     const {

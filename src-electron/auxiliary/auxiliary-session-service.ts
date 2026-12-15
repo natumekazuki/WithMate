@@ -1778,11 +1778,18 @@ export class AuxiliarySessionService {
     expectedMessageCount: number,
     queueId: string,
     turn: SessionTurnInput,
+    commandCheckInRevocationState?: SharedArrayBuffer,
   ): Promise<{ session: Session; turn: SessionTurnRecord }> {
     const result = await this.persistTurnStart(
       runtimeSession,
       expectedMessageCount,
-      { queueId, turn },
+      {
+        queueId,
+        turn,
+        ...(commandCheckInRevocationState
+          ? { commandCheckInRevocationState }
+          : {}),
+      },
     );
     if (!result.turn)
       throw new Error("The queued Auxiliary turn identity was not persisted.");
@@ -1793,7 +1800,11 @@ export class AuxiliarySessionService {
   private async persistTurnStart(
     runtimeSession: Session,
     expectedMessageCount: number,
-    queuedTurn?: { queueId: string; turn: SessionTurnInput },
+    queuedTurn?: {
+      queueId: string;
+      turn: SessionTurnInput;
+      commandCheckInRevocationState?: SharedArrayBuffer;
+    },
   ): Promise<{ session: Session; turn?: SessionTurnRecord }> {
     const storage = this.deps.getStorage();
     const identity = this.deps.captureStorageIdentity?.();

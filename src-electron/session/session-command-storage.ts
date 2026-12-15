@@ -11,6 +11,7 @@ import { dirname, isAbsolute, join, win32 } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
+  sessionCommandCheckInMinutesSchema,
   sessionCommandInputSchema,
   sessionCommandExecutionIdSchema,
   shouldResumeSessionCommand,
@@ -25,6 +26,7 @@ import {
 import type {
   SessionTurnQueueCapturedInput,
   SessionTurnQueueDisplaySnapshot,
+  SessionTurnQueueReceipt,
 } from "../../src-shared/session/session-turn-queue.js";
 import { resolveSessionFilesDirectory } from "../files/session-files.js";
 import { assertRuntimeTurnAdmission } from "../platform/agent-runtime/runtime-turn-admission.js";
@@ -38,6 +40,10 @@ import { readActiveSessionCommands } from "./session-command-schema.js";
 import { SessionTurnQueueStorageV6 } from "./session-turn-queue-storage-v6.js";
 import { skipOverlappedCommandOccurrences } from "./session-schedule-schema-v9.js";
 import type { SessionCommandWindowPage } from "../../src-shared/session/session-schedule-window-contract.js";
+import type {
+  CommandAcceptanceAnchor,
+  CommandAcceptanceRead,
+} from "../../src-shared/session/session-command-chat.js";
 
 /** Agent は現行 Turn を照合し、Home は認可済み IPC が選んだ個体だけを渡す。 */
 export type SessionCommandActor =
@@ -72,6 +78,11 @@ export type SessionCommandOutcome = Pick<
   >;
 };
 
+/** 実行中コマンドの定期確認を通常キューへ届けた結果。stop は実行終了や宛先失効による以後抑止を示す。 */
+export type SessionCommandCheckInDeliveryResult =
+  | { status: "enqueued"; receipt: SessionTurnQueueReceipt }
+  | { status: "skipped" | "stop" };
+
 /** 実行結果の正本と、再開入力に使う受付時点の宛先設定。 */
 type CommandRow = {
   result_json: string;
@@ -80,6 +91,30 @@ type CommandRow = {
   resume_pending: number;
   publish_pending: number;
 };
+
+/** JSON のキー順に依存せず、親 Main の個体まで含めて所有者を照合する。 */
+function commandOwner(alias: string): string {
+  return `(${alias}.main_id,
+    json_extract(${alias}.result_json, '$.target.kind'),
+    json_extract(${alias}.result_json, '$.target.sessionId'),
+    json_extract(${alias}.result_json, '$.target.incarnationId'),
+    json_extract(${alias}.result_json, '$.target.mainIncarnationId'))`;
+}
+
+/** 引数・ディレクトリ名は投影せず、展開が必要でない先頭の名前だけを扱う。 */
+function commandAcceptanceLabel(command: string): string | null {
+  const trimmed = command.trim();
+  const first =
+    /^(?:"([^"\r\n]+)"|'([^'\r\n]+)'|([^\s"'&|;()<>]+))(?=$|[\s&|;()<>])/u.exec(
+      trimmed,
+    );
+  if (!first) return null;
+  const token = first[1] ?? first[2] ?? first[3];
+  if (/[%$!`^=]/u.test(token)) return null;
+  const name = win32.basename(token);
+  if (!/^[a-z0-9_][a-z0-9_.-]{0,47}$/iu.test(name)) return null;
+  return first[0].length === trimmed.length ? name : `${name} …`;
+}
 
 /** cmd.exe は UNC を作業場所にできず、別の場所へフォールバックするため受け付けない。 */
 export function assertSessionCommandCwd(cwd: string): void {
@@ -142,7 +177,8 @@ export class SessionCommandStorage {
             !isDeepStrictEqual(saved.target, target) ||
             saved.command !== input.command ||
             saved.cwd !== input.cwd ||
-            saved.resume !== input.resume
+            saved.resume !== input.resume ||
+            saved.checkInMinutes !== input.checkInMinutes
           )
             throw new SessionCommandRejectedError(
               "The command ID cannot be used for this request.",
@@ -224,7 +260,69 @@ export class SessionCommandStorage {
     return this.ownResult(actor.target, executionId);
   }
 
-  /** 信頼された Home が、現行の個体と全体 FIFO の位置付きで実行履歴を参照する。 */
+  /** 各起点で最初の受付だけを読み、チャットには本文でなく省略表示を返す。 */
+  readAcceptanceAnchors({
+    target,
+    messageSeqs,
+    liveTurnId,
+  }: CommandAcceptanceRead): CommandAcceptanceAnchor[] {
+    if (!messageSeqs.length && !liveTurnId) return [];
+    const auxiliary = target.kind === "auxiliary";
+    const anchors = this.db
+      .prepare(
+        `
+        WITH visible_seqs AS (SELECT value FROM json_each($messageSeqs))
+        SELECT CAST(t.id AS TEXT) AS turnId,
+          t.user_message_seq AS userMessageSeq, t.assistant_message_seq AS assistantMessageSeq,
+          json_extract(first.result_json, '$.command') AS command
+        FROM session_turns_v6 t
+        ${
+          auxiliary
+            ? `JOIN auxiliary_sessions a ON a.id = t.auxiliary_session_id
+               JOIN sessions_v6 m ON m.id = a.parent_session_id`
+            : "JOIN sessions_v6 m ON m.id = t.session_id"
+        }
+        JOIN session_commands first ON first.position = (
+            SELECT c.position FROM session_commands c
+            WHERE c.main_id = m.id
+              AND json_extract(c.result_json, '$.source.turnId') = CAST(t.id AS TEXT)
+              AND json_extract(c.result_json, '$.source.target.kind') = $kind
+              AND json_extract(c.result_json, '$.source.target.sessionId') = $sessionId
+              AND json_extract(c.result_json, '$.source.target.incarnationId') = $incarnationId
+              ${
+                auxiliary
+                  ? `AND json_extract(c.result_json, '$.source.target.mainSessionId') = $mainId
+                     AND json_extract(c.result_json, '$.source.target.mainIncarnationId') = $mainIncarnationId`
+                  : ""
+              }
+            ORDER BY c.position LIMIT 1
+        )
+        WHERE m.id = $mainId AND m.incarnation_id = $mainIncarnationId
+          ${auxiliary ? "AND a.id = $sessionId AND a.created_at = $incarnationId" : ""}
+          AND (t.id = $liveTurnId OR t.user_message_seq IN visible_seqs
+            OR t.assistant_message_seq IN visible_seqs)
+        `,
+      )
+      .all({
+        messageSeqs: JSON.stringify(messageSeqs),
+        liveTurnId: liveTurnId ?? null,
+        mainId: sessionTargetMainId(target),
+        mainIncarnationId: auxiliary
+          ? target.mainIncarnationId
+          : target.incarnationId,
+        kind: target.kind,
+        sessionId: target.sessionId,
+        incarnationId: target.incarnationId,
+      }) as (Omit<CommandAcceptanceAnchor, "commandLabel"> & {
+      command: string;
+    })[];
+    return anchors.map(({ command, ...anchor }) => ({
+      ...anchor,
+      commandLabel: commandAcceptanceLabel(command),
+    }));
+  }
+
+  /** 信頼された Home が、実行元内の待機順位付きで実行履歴を参照する。 */
   list(
     target?: SessionTarget,
     search = "",
@@ -234,32 +332,27 @@ export class SessionCommandStorage {
     const term = search.trim();
     const scope = target
       ? [
+          sessionTargetMainId(target),
           target.kind,
           target.sessionId,
           target.incarnationId,
-          sessionTargetMainId(target),
           target.kind === "auxiliary" ? target.mainIncarnationId : null,
         ]
       : [];
     const rows = this.db
       .prepare(
         `WITH page AS MATERIALIZED (
-      SELECT c.result_json, c.state, c.position,
+      SELECT c.result_json, c.main_id, c.state, c.position,
         CASE WHEN c.state IN ('running','stopping') THEN 0 WHEN c.state = 'waiting' THEN 1 ELSE 2 END AS state_order,
         CASE WHEN c.state = 'waiting' THEN c.position ELSE -c.position END AS run_order
       FROM session_commands c WHERE 1
       ${term ? "AND instr(lower(json_extract(c.result_json, '$.command')), lower(?)) > 0" : ""}
-      ${
-        target
-          ? `AND json_extract(c.result_json, '$.target.kind') = ?
-        AND json_extract(c.result_json, '$.target.sessionId') = ? AND json_extract(c.result_json, '$.target.incarnationId') = ?
-        AND c.main_id = ? AND json_extract(c.result_json, '$.target.mainIncarnationId') IS ?`
-          : ""
-      }
+      ${target ? `AND ${commandOwner("c")} IS (?, ?, ?, ?, ?)` : ""}
       ORDER BY state_order, run_order LIMIT 51 OFFSET ?)
       SELECT result_json,
         CASE WHEN state = 'waiting' THEN (SELECT count(*) FROM session_commands ahead
-          WHERE ahead.state = 'waiting' AND ahead.position <= page.position) END AS waiting_position
+          WHERE ahead.state = 'waiting' AND ahead.position <= page.position
+            AND ${commandOwner("ahead")} IS ${commandOwner("page")}) END AS waiting_position
       FROM page ORDER BY state_order, run_order`,
       )
       .all(...(term ? [term] : []), ...scope, offset) as (Pick<
@@ -318,6 +411,11 @@ export class SessionCommandStorage {
       }
       assertRuntimeTurnAdmission();
       this.save(result);
+      if (result.state === "stopping") {
+        new SessionTurnQueueStorageV6(this.db).cancelPendingCommandCheckIns(
+          executionId,
+        );
+      }
       if (result.finishedAt)
         skipOverlappedCommandOccurrences(
           this.db,
@@ -352,8 +450,9 @@ export class SessionCommandStorage {
   }
 
   /** 起動の可能性があった行を不明にする。待機と取消済みの行には触れない。 */
-  recover(groupsGone = true): void {
+  recover(remainingGroups: readonly number[] = []): void {
     this.transaction(() => {
+      const queue = new SessionTurnQueueStorageV6(this.db);
       for (const row of this.db
         .prepare(
           "SELECT * FROM session_commands WHERE state IN ('running','stopping')",
@@ -365,11 +464,14 @@ export class SessionCommandStorage {
         result.error =
           "WithMate closed before the command result could be confirmed.";
         this.save(result);
+        queue.cancelPendingCommandCheckIns(result.executionId);
       }
-      if (groupsGone)
-        this.db.exec(
-          "UPDATE session_commands SET process_group = NULL WHERE process_group IS NOT NULL",
-        );
+      this.db
+        .prepare(
+          `UPDATE session_commands SET process_group = NULL
+          WHERE process_group IS NOT NULL AND process_group NOT IN (SELECT value FROM json_each(?))`,
+        )
+        .run(JSON.stringify(remainingGroups));
     });
     for (const row of this.db
       .prepare("SELECT * FROM session_commands WHERE publish_pending = 1")
@@ -377,14 +479,21 @@ export class SessionCommandStorage {
       this.publishCommitted(this.result(row));
   }
 
-  /** 待機の先頭を確保する。このコミットを確認するまで Main はシェルを起動しない。 */
-  claim(): SessionCommandResult | null {
+  /** 実行元が空いている中で最古の待機を確保する。停止未確認の実行元は空きとして扱わない。 */
+  claim(heldExecutionIds: readonly string[] = []): SessionCommandResult | null {
     const claim = this.transaction(() => {
       const row = this.db
         .prepare(
-          "SELECT * FROM session_commands WHERE state = 'waiting' ORDER BY position LIMIT 1",
+          `SELECT candidate.* FROM session_commands candidate
+          WHERE candidate.state = 'waiting' AND NOT EXISTS (
+            SELECT 1 FROM session_commands blocker
+            WHERE ${commandOwner("blocker")} IS ${commandOwner("candidate")}
+            AND (blocker.state IN ('running', 'stopping') OR blocker.process_group IS NOT NULL
+              OR blocker.publish_pending = 1 OR blocker.execution_id IN (SELECT value FROM json_each(?)))
+          )
+          ORDER BY candidate.position LIMIT 1`,
         )
-        .get() as CommandRow | undefined;
+        .get(JSON.stringify(heldExecutionIds)) as CommandRow | undefined;
       if (!row) return null;
       const result = this.result(row);
       result.state = "running";
@@ -442,6 +551,9 @@ export class SessionCommandStorage {
       result.error = stopped ? null : outcome.error;
       result.finishedAt = new Date().toISOString();
       this.save(result);
+      new SessionTurnQueueStorageV6(this.db).cancelPendingCommandCheckIns(
+        executionId,
+      );
       if (outcome.state !== "unknown")
         this.db
           .prepare(
@@ -487,7 +599,8 @@ export class SessionCommandStorage {
         if (row.receipt_id) {
           this.assertTarget(result.target);
           const saved = queue.getReceiptById(result.target, row.receipt_id);
-          if (saved?.state === "queued") return saved;
+          if (saved?.state === "queued")
+            return { receipt: saved, newlyAccepted: false };
         } else if (result.exitCode !== null) {
           const digest = createHash("sha256")
             .update(`command-completion:${executionId}`)
@@ -509,7 +622,7 @@ export class SessionCommandStorage {
               "UPDATE session_commands SET receipt_id = ? WHERE execution_id = ?",
             )
             .run(receipt.id, executionId);
-          return receipt;
+          return { receipt, newlyAccepted: true };
         }
       } catch (error) {
         if (!(error instanceof SessionCommandRejectedError)) throw error;
@@ -520,6 +633,61 @@ export class SessionCommandStorage {
         )
         .run(executionId);
       return null;
+    });
+  }
+
+  /** 実行中の定期確認通知を、同じ SQLite トランザクション内で running と宛先世代を照合して通常キューへ登録する。 */
+  deliverCheckIn(
+    executionId: string,
+    sequence: number,
+  ): SessionCommandCheckInDeliveryResult {
+    if (!Number.isInteger(sequence) || sequence < 1) return { status: "stop" };
+    return this.transaction(() => {
+      const row = this.row(executionId);
+      if (!row) return { status: "stop" };
+      const result = this.result(row);
+      if (result.state !== "running") return { status: "stop" };
+      const parsedInterval = sessionCommandCheckInMinutesSchema.safeParse(
+        result.checkInMinutes,
+      );
+      if (!parsedInterval.success) return { status: "stop" };
+      const checkInMinutes = parsedInterval.data;
+      const digest = createHash("sha256")
+        .update(`command-check-in:${executionId}:${sequence}`)
+        .digest("hex");
+      const key = `${digest.slice(0, 8)}-${digest.slice(8, 12)}-8${digest.slice(13, 16)}-8${digest.slice(17, 20)}-${digest.slice(20, 32)}`;
+      const queue = new SessionTurnQueueStorageV6(this.db);
+      try {
+        this.assertTarget(result.target);
+        const receipt = queue.enqueueCommandCheckIn(
+          result.target,
+          {
+            executionId,
+            sequence,
+            checkInMinutes,
+            elapsedMinutes: sequence * checkInMinutes,
+            source: result.source,
+          },
+          JSON.parse(row.recipient_json) as SessionCommandRecipient,
+          key,
+        );
+        if (!receipt || receipt.state !== "queued")
+          return { status: "skipped" };
+        return { status: "enqueued", receipt };
+      } catch (error) {
+        if (error instanceof SessionCommandRejectedError)
+          return { status: "stop" };
+        throw error;
+      }
+    });
+  }
+
+  /** 実シェルの終了観測直後に、ログ保存完了を待たず未開始の定期確認だけを通常キューから失効させる。 */
+  cancelPendingCheckIns(executionId: string): void {
+    this.transaction(() => {
+      new SessionTurnQueueStorageV6(this.db).cancelPendingCommandCheckIns(
+        executionId,
+      );
     });
   }
 

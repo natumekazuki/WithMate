@@ -16,7 +16,11 @@ export type SessionRunningTurnStartInput = {
   userMessage: Message;
   updatedAt: string;
   characterRuntimeSnapshot?: CharacterRuntimeSnapshot | null;
-  queuedTurn?: { queueId: string; turn: SessionTurnInput };
+  queuedTurn?: {
+    queueId: string;
+    turn: SessionTurnInput;
+    commandCheckInRevocationState?: SharedArrayBuffer;
+  };
 };
 
 /** 開始保存後の正本の要約と定義。キュー経由の場合は同時に保存された Turn も返す。 */

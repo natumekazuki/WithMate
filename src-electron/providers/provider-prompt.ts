@@ -6,14 +6,27 @@ import {
 import { normalizeAllowedAdditionalDirectories } from "../files/additional-directories.js";
 import { buildCharacterRuntimePromptSection } from "../../src-shared/character/character-runtime-snapshot.js";
 import { LOCAL_USER_ID } from "../../src-shared/character/character-participant.js";
+import { conversationInputSpeaker } from "../../src-shared/session/conversation-page.js";
 import {
-  localPrNotificationName,
   projectSessionInputSender,
+  type SessionSteerOrigin,
   type SessionTurnQueueOrigin,
 } from "../../src-shared/session/session-turn-queue.js";
 import type { SessionScheduleActor } from "../../src-shared/session/session-schedule.js";
 import { LOCAL_PR_AGENT_WORKFLOW } from "../../src-shared/local-pr/local-pr-agent-operations.js";
 import { WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION } from "../../src-shared/text/assistant-file-references.js";
+
+/** 起点の種別から Prompt に記載する送信元ラベルを決める。 */
+function formatPromptOriginSender(
+  origin: SessionTurnQueueOrigin | SessionSteerOrigin | null | undefined,
+  fallbackLabel: string,
+): string {
+  const speaker = conversationInputSpeaker(origin);
+  if (speaker.kind === "app") return speaker.name;
+  if (speaker.kind === "agent") return "Session";
+  if (speaker.kind === "user") return "GUI user (" + LOCAL_USER_ID + ")";
+  return fallbackLabel;
+}
 
 /** 通常の会話と成果物でキャラクター表現を使い分ける指示を、有効時だけ組み立てる。 */
 function buildCharacterOutputBoundarySection(enabled: boolean): string {
@@ -70,6 +83,10 @@ const providerInputHeadings = {
   session: { initial: "Session Input", retry: "Retried Session Input" },
   schedule: { initial: "Scheduled Input", retry: "Retried Scheduled Input" },
   command: { initial: "Command Result Input", retry: "Retried Command Result" },
+  "command-check-in": {
+    initial: "Command Check-In Input",
+    retry: "Retried Command Check-In",
+  },
   "local-pr-review": {
     initial: "Local PR Review Notification",
     retry: "Retried Local PR Review Notification",
@@ -134,17 +151,7 @@ export function composeProviderInput(
     const lines = [
       "# Input Provenance",
       "",
-      "Sender: " +
-        (origin?.kind === "gui"
-          ? "GUI user (" + LOCAL_USER_ID + ")"
-          : origin?.kind === "session"
-            ? "Session"
-            : (localPrNotificationName(origin?.kind) ??
-              (origin?.kind === "schedule"
-                ? "WithMate Schedule"
-                : origin?.kind === "command"
-                  ? "WithMate Command"
-                  : "unknown"))),
+      "Sender: " + formatPromptOriginSender(origin, "unknown"),
     ];
     /** 予約登録主体を、GUI ユーザーと Session 個体の区別が残る表記へ整形する。 */
     const formatScheduleRegistrar = (registrar: SessionScheduleActor) =>
@@ -205,14 +212,10 @@ export function composeProviderInput(
       lines.push(
         "Retry requested by: GUI user (" + LOCAL_USER_ID + ")",
         "Original sender: " +
-          (source.origin.kind === "session"
-            ? "Session"
-            : (localPrNotificationName(source.origin.kind) ??
-              (source.origin.kind === "schedule"
-                ? "WithMate Schedule"
-                : source.origin.kind === "command"
-                  ? "WithMate Command"
-                  : "GUI user (" + LOCAL_USER_ID + ")"))),
+          formatPromptOriginSender(
+            source.origin,
+            "GUI user (" + LOCAL_USER_ID + ")",
+          ),
       );
       if (source.origin.kind === "session") {
         if (sourceSender.character)

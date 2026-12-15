@@ -4,6 +4,7 @@ import { SESSION_TURN_CLIENT_REQUEST_ID_PATTERN } from "./runtime-state.js";
 import { sessionTargetSchema } from "./session-target.js";
 import {
   sessionCommandInputSchema,
+  storedSessionCommandInputSchema,
   sessionCommandExecutionIdSchema,
   sessionCommandSourceSchema,
   sessionCommandResultSchema,
@@ -89,6 +90,11 @@ export const sessionScheduleInputSchema = z
 export const sessionScheduleActionSchema = z.union([
   sessionScheduleInputSchema,
   sessionCommandInputSchema,
+]);
+/** 保存済み予約の読み取り形。終端済みの旧コマンド予約では checkInMinutes が省略され得る。 */
+export const storedSessionScheduleActionSchema = z.union([
+  sessionScheduleInputSchema,
+  storedSessionCommandInputSchema,
 ]);
 
 /**
@@ -239,7 +245,7 @@ export const sessionScheduleSchema = z
     ]),
     startsAt: isoDateTime.nullable(),
     endsAt: isoDateTime.nullable(),
-    input: sessionScheduleActionSchema,
+    input: storedSessionScheduleActionSchema,
     commandSource: sessionCommandSourceSchema.nullable().optional(),
     registrar: sessionScheduleActorSchema,
     state: sessionScheduleStateSchema,
@@ -291,6 +297,10 @@ export type SessionScheduleTriggerInput = z.infer<
 export type SessionScheduleInput = z.infer<typeof sessionScheduleInputSchema>;
 /** 通常 Turn またはコマンドの排他的な入力。 */
 export type SessionScheduleAction = z.infer<typeof sessionScheduleActionSchema>;
+/** 保存済み予約の通常 Turn またはコマンド入力。 */
+export type StoredSessionScheduleAction = z.infer<
+  typeof storedSessionScheduleActionSchema
+>;
 /** 予約の登録・変更主体。 */
 export type SessionScheduleActor = z.infer<typeof sessionScheduleActorSchema>;
 /** 予約管理の操作名。 */

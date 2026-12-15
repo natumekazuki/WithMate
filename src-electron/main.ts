@@ -183,6 +183,7 @@ import {
 } from "./session/session-schedule-service.js";
 import type { SessionScheduleChangeEvent } from "../src-shared/session/session-schedule.js";
 import { SessionCommandService } from "./session/session-command-service.js";
+import { readHomeCommandRunItem } from "./session/home-command-detail-read.js";
 import {
   SessionCommandRecipientRejectedError,
   SessionCommandRejectedError,
@@ -382,6 +383,7 @@ import {
 import {
   registerSessionScheduleHandlers,
   notifyHomeSchedulesChanged,
+  notifySessionCommandAcceptancesChanged,
 } from "./ipc/session-schedule.js";
 import {
   listSessionScheduleTargetOptions,
@@ -2211,6 +2213,19 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
       assertCurrent();
       return result;
     },
+    /** 実行主体の個体を Worker に渡し、Crew の解決とログ取得を同じ保存世代で行う。 */
+    listLogs: async (actor, request, assertCurrent) => {
+      const owner =
+        requireActivePersistentStoreOwnerForFactory("Session log read");
+      const worker = owner.storageWorker;
+      if (!worker || databaseMaintenanceRequested)
+        throw new Error("Saved Session log storage is unavailable.");
+      assertCurrent();
+      const result = await worker.stores.execution.listLogs(actor, request);
+      assertPersistentStoreOwnerIsActive(owner, "Session log read");
+      assertCurrent();
+      return result;
+    },
     /** 対象の incarnation と受領 ID を指定してキュー上のターンを取り消す。 */
     cancelReceipt: (target, receiptId, assertCurrent) =>
       requireMainSessionTurnQueueFacade().cancelSessionTurnReceipt(
@@ -3257,6 +3272,21 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                 },
               });
               registerSessionScheduleHandlers(ipc, {
+                /** 現在のストレージ世代から、表示用の受付の位置だけを読む。 */
+                readCommandAcceptances: async (request) => {
+                  const owner = requireActivePersistentStoreOwnerForFactory(
+                    "Command acceptances",
+                  );
+                  const store = owner.storageWorker?.stores.command;
+                  if (!store)
+                    throw new Error("Session commands are unavailable.");
+                  const result = await store.readAcceptanceAnchors(request);
+                  assertPersistentStoreOwnerIsActive(
+                    owner,
+                    "Command acceptances",
+                  );
+                  return result;
+                },
                 /** 現在の Home ウィンドウを取得する。 */
                 homeWindow: () => requireAuxWindowService().getHomeWindow(),
                 /** IPC の送信元に対応するウィンドウを解決する。 */
@@ -3364,6 +3394,18 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                       request.offset,
                     );
                   const actor = { target: request.target, turnId: null };
+                  if (request.operation === "get") {
+                    return readHomeCommandRunItem(
+                      store,
+                      request.target,
+                      request.executionId,
+                      () =>
+                        assertPersistentStoreOwnerIsActive(
+                          owner,
+                          "Home command result",
+                        ),
+                    );
+                  }
                   if (request.operation === "reveal") {
                     const result = await store.get(actor, request.executionId);
                     assertPersistentStoreOwnerIsActive(
@@ -3378,11 +3420,12 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                         "The saved result file could not be shown.",
                       );
                   } else if (request.operation === "run") {
-                    const { command, cwd, resume, requestId } = request;
+                    const { command, cwd, resume, checkInMinutes, requestId } =
+                      request;
                     await requireSessionCommandService().execute(
                       actor,
                       "command_run",
-                      { command, cwd, resume, requestId },
+                      { command, cwd, resume, checkInMinutes, requestId },
                     );
                   } else {
                     await requireSessionCommandService().execute(
@@ -5762,7 +5805,8 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
             receipt,
             onStarted,
             control,
-            managedSubagentRequestCheck(receipt.dispatched?.origin),
+            queuedDispatchPendingCheck(receipt.dispatched?.origin),
+            commandCheckInRevocationState(receipt.dispatched?.origin),
           );
         const result = await (auxiliary
           ? auxiliaryLiveRunParents.trackRun(auxiliary, owner, run)
@@ -5770,10 +5814,12 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
         assertPersistentStoreOwnerIsActive(owner, "Queue dispatch");
         return result;
       },
-      /** Coordination が固定した種別を優先してランタイムを選び、キュー項目を指定ターンへの追加入力として送る。 */
-      sendInput: async (receipt, expectedTurnId) => {
+      /** 自動配送は保存された宛先の種別からランタイムを選び、指定 Turn に送る。 */
+      sendInput: async (receipt, expectedTurnId, commandSource) => {
         assertPersistentStoreOwnerIsActive(owner, "Queue input");
-        const kind = receipt.captured.coordination?.targetKind;
+        const kind =
+          commandSource?.target.kind ??
+          receipt.captured.coordination?.targetKind;
         const runtime =
           kind === "main"
             ? requireSessionRuntimeService()
@@ -5784,6 +5830,7 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
           receipt,
           expectedTurnId,
           managedSubagentRequestCheck(receipt.dispatched?.origin),
+          commandSource?.turnId,
         );
         assertPersistentStoreOwnerIsActive(owner, "Queue input");
         return result;
@@ -5808,6 +5855,38 @@ function requireMainSessionTurnQueueService(): SessionTurnQueueService {
         const turnId = await runtime.getCoordinationInputTurnId(receipt);
         assertPersistentStoreOwnerIsActive(owner, "Coordination input");
         return turnId;
+      },
+      /** 確保前に、依頼元の保存 Turn に対応する native Turn がまだ入力を受け付けるかを調べる。 */
+      getCommandInputTurnId: async (receipt, { target, turnId }) => {
+        assertPersistentStoreOwnerIsActive(owner, "Command result input");
+        if (
+          databaseMaintenanceRequested ||
+          requireSessionWindowBridge().isQuitPending()
+        )
+          return null;
+        const session =
+          target.kind === "main"
+            ? await getRuntimeSession(target.sessionId)
+            : await requireAuxiliarySessionService().getAuxiliaryRuntimeSession(
+                target.sessionId,
+              );
+        assertPersistentStoreOwnerIsActive(owner, "Command result input");
+        if (
+          !session ||
+          session.provider !== receipt.captured.provider ||
+          !supportsSessionSteer(session.provider)
+        )
+          return null;
+        const runtime =
+          target.kind === "main"
+            ? requireSessionRuntimeService()
+            : requireAuxiliarySessionRuntimeService();
+        const live = getLiveSessionRun(target.sessionId);
+        return live?.sessionTurnId === turnId &&
+          live.turnId &&
+          runtime.canAnswerSessionQuestion(target.sessionId, live.turnId)
+          ? live.turnId
+          : null;
       },
       /** 復旧した受領に対応する送信待ちを必要に応じて再開し、同じ incarnation の Session 表示に反映する。 */
       onTurnRecovered: (receipt) => {
@@ -6144,12 +6223,19 @@ function requireSessionRuntimeService(): SessionRuntimeService {
             expectedMessageCount,
           ),
         /** キュー ID とターン情報を指定して通常 Session の開始を保存する。 */
-        persistQueuedTurnStart: (session, count, queueId, turn) =>
+        persistQueuedTurnStart: (
+          session,
+          count,
+          queueId,
+          turn,
+          commandCheckInRevocationState,
+        ) =>
           requireMainSessionPersistenceFacade().persistQueuedTurnStart(
             session,
             count,
             queueId,
             turn,
+            commandCheckInRevocationState,
           ),
         /** Character 制作 Session に残ったランタイム状態を保存窓口でクリアする。 */
         clearCharacterAuthoringRuntimeState: (session) =>
@@ -6474,12 +6560,19 @@ function requireAuxiliarySessionRuntimeService(): SessionRuntimeService {
             expectedMessageCount,
           ),
         /** キューに紐づく Auxiliary ターンの開始を保存する。 */
-        persistQueuedTurnStart: (session, count, queueId, turn) =>
+        persistQueuedTurnStart: (
+          session,
+          count,
+          queueId,
+          turn,
+          commandCheckInRevocationState,
+        ) =>
           requireAuxiliarySessionService().persistQueuedTurnStart(
             session,
             count,
             queueId,
             turn,
+            commandCheckInRevocationState,
           ),
         /** 実行中に受理した追加入力を Auxiliary の会話に保存する。 */
         appendRunningInput: (...args) =>
@@ -8013,15 +8106,32 @@ function requireSessionCommandService(): SessionCommandService {
             );
           return main.rootSessionId ?? main.id;
         }, run),
-      /** 保存済みの受付を通常キューに知らせる。コマンド側は Turn 開始・応答を待たない。 */
-      notify: (receipt) => {
+      /** 初回の結果は依頼元 Turn への送出を試す。コマンド側は送出や応答を待たない。 */
+      notify: (receipt, newlyAccepted) => {
         assertPersistentStoreOwnerIsActive(owner, "Session command completion");
-        requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
+        requireMainSessionTurnQueueService().acceptCommittedReceipt(
+          receipt,
+          newlyAccepted,
+        );
+      },
+      /** 未配送の定期確認を取り消した宛先の通常キュー表示を更新する。 */
+      queueChanged: (target) => {
+        if (mainStoreContext.activePersistentStoreOwner === owner) {
+          requireMainSessionTurnQueueService().notifyOwnerChanged(target);
+        }
       },
       /** 保存された変化を通知するだけで、Home や Session Window を開いたり選択を動かしたりしない。 */
       changed: () => {
         if (mainStoreContext.activePersistentStoreOwner === owner)
           notifyHomeSchedulesChanged(requireAuxWindowService().getHomeWindow());
+      },
+      /** 会話にだけ受付時の再取得を促し、実行状態の変更は転送しない。 */
+      acceptanceChanged: (target) => {
+        if (mainStoreContext.activePersistentStoreOwner === owner)
+          notifySessionCommandAcceptancesChanged(
+            requireSessionWindowBridge().getWindow(sessionTargetMainId(target)),
+            target.sessionId,
+          );
       },
       /** 実行不能や状態不明をアプリログに残す。コマンド本文・出力はログへ転記しない。 */
       report: () =>
@@ -8201,6 +8311,33 @@ async function prepareManagedSubagentReturns(
       asInput,
     ),
   );
+}
+
+/** 定期確認 Turn の開始保存へ、Main の終了観測を待ち行列非依存で伝える共有失効フラグを解決する。 */
+function commandCheckInRevocationState(
+  origin: SessionTurnQueueOrigin | undefined,
+): SharedArrayBuffer | undefined {
+  if (origin?.kind !== "command-check-in" || !origin.commandCheckIn) {
+    return undefined;
+  }
+  return (
+    sessionCommandService?.getCheckInRevocationState(
+      origin.commandCheckIn.executionId,
+    ) ?? undefined
+  );
+}
+
+/** 配送を開始する時点で、子の要求やコマンドの定期確認がまだ有効かを照合する。 */
+function queuedDispatchPendingCheck(
+  origin: SessionTurnQueueOrigin | undefined,
+): (() => boolean) | undefined {
+  const managedCheck = managedSubagentRequestCheck(origin);
+  if (managedCheck) return managedCheck;
+  if (origin?.kind === "command-check-in" && origin.commandCheckIn) {
+    const { executionId } = origin.commandCheckIn;
+    return () => sessionCommandService?.isCheckInPending(executionId) ?? false;
+  }
+  return undefined;
 }
 
 /** 配送を開始する時点で、保存された子の要求がまだ解決されていないか照合する。 */
