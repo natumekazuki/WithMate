@@ -75,15 +75,19 @@ export class SessionWindowRestoreService {
     const closedSessionIds = new Set(
       previousSessionIds.filter((sessionId) => !normalized.includes(sessionId)),
     );
-    if (this.restoreSetKnown && closedSessionIds.size > 0) {
-      // 既知候補への明示 Close 除外と通知は、ファイル保存 I/O を待たず即座にメモリへ反映する。
-      this.removeFromKnownRestoreSet(closedSessionIds);
-    }
-    return this.enqueue(async () => {
-      if (!this.restoreSetKnown && this.forgottenSessionIds.size > 0) {
+    if (closedSessionIds.size > 0) {
+      if (this.restoreSetKnown) {
+        // 既知候補への明示 Close 除外と通知は、ファイル保存 I/O を待たず即座にメモリへ反映する。
+        this.removeFromKnownRestoreSet(closedSessionIds);
+      } else {
+        // 初回読込の未完了・失敗中も同期的に除外保留へ積み、読込公開や先行保存と一貫させる。
         for (const sessionId of closedSessionIds) {
           this.forgottenSessionIds.add(sessionId);
         }
+      }
+    }
+    return this.enqueue(async () => {
+      if (!this.restoreSetKnown && this.forgottenSessionIds.size > 0) {
         // 明示 Close・削除の除外保留がある間は既存候補を再読込し、前回分にだけ除外を適用して現在有効な集合を統合する。
         // 再読込も失敗する場合は既存ファイルを上書きせず、呼び出し元の診断・ベストエフォートに委ねる。
         const loaded = normalizeSessionWindowRestoreIds(
@@ -123,6 +127,7 @@ export class SessionWindowRestoreService {
       await this.deps.storage.saveSnapshot(normalized);
       if (!this.restoreSetKnown) {
         // 復旧の書き込みを待っている間に出された終了要求のほうが新しい意思を示す。
+        this.forgottenSessionIds.clear();
         this.restoreSet = normalized.filter((sessionId) =>
           this.currentSessionIds.includes(sessionId),
         );
