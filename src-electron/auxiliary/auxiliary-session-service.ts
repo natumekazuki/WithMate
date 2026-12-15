@@ -1920,7 +1920,7 @@ export class AuxiliarySessionService {
     turnId: number,
     nativeTurnId: string,
     attachments: ComposerAttachment[],
-    _origin?: import("../../src-shared/session/session-turn-queue.js").SessionSteerOrigin,
+    origin?: import("../../src-shared/session/session-turn-queue.js").SessionSteerOrigin,
     questionRequestId?: string,
     replyTo?: import("../../src-shared/session/session-reply.js").SessionReply,
   ): Promise<Session> {
@@ -1945,6 +1945,7 @@ export class AuxiliarySessionService {
         nativeTurnId,
         attachments,
         state: "pending" as const,
+        ...(origin ? { origin } : {}),
         ...(questionRequestId ? { questionRequestId } : {}),
       },
     };

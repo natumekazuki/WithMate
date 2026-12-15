@@ -19,7 +19,12 @@ import { resolveAgentRuntimeApi } from "../../src-electron/platform/agent-runtim
 import { WITHMATE_MANAGED_MCP_TOKEN_HEADER } from "../../src-electron/providers/managed-http-mcp.js";
 import { SessionManagementApplication } from "../../src-electron/session/session-management-application.js";
 import { SessionManagementRuntimeService } from "../../src-electron/session/session-management-runtime-service.js";
-import { SessionRuntimeService } from "../../src-electron/session/session-runtime-service.js";
+import {
+  SessionRuntimeService,
+  type SessionRuntimeServiceDeps,
+} from "../../src-electron/session/session-runtime-service.js";
+import { createAuxiliarySessionRuntime } from "../../src-electron/auxiliary/auxiliary-session-runtime-assembly.js";
+import { createAuxiliaryRuntimeFixture } from "../main/fixtures/auxiliary-runtime.js";
 import { SessionElicitationService } from "../../src-electron/session/session-elicitation-service.js";
 import { SessionApprovalService } from "../../src-electron/session/session-approval-service.js";
 import { SessionLiveRequestManagement } from "../../src-electron/session/session-live-request-management.js";
@@ -27,6 +32,7 @@ import { buildOpenCodeElicitation } from "../../src-electron/providers/opencode/
 import { buildCodexAsyncQuestionRequest } from "../../src-electron/providers/codex/codex-app-server-interactions.js";
 import { SessionPersistenceService } from "../../src-electron/session/session-persistence-service.js";
 import {
+  matchesRelatedSession,
   resolveRelatedSessions,
   type RelatedSession,
 } from "../../src-electron/session/session-relationship-resolver.js";
@@ -268,7 +274,7 @@ async function fixture(provider = "codex") {
         runs.push(input);
         await progress?.(
           {
-            sessionId: child.id,
+            sessionId: input.session.id,
             threadId: "thread",
             turnId: "native-turn",
             inputAvailable: true,
@@ -293,6 +299,16 @@ async function fixture(provider = "codex") {
       /** 来歴つき pending 入力が先に保存済みであることを検査してから、指定された native Turn の応答を模擬する。 */
       steerSessionTurn: async (input) => {
         sent.push(input);
+        if (input.sessionId !== child.id) {
+          const saved = await bundle.stores.auxiliary.getAuxiliarySession(
+            input.sessionId,
+          );
+          const pending = saved!.messages.at(-1)!.turnInput!;
+          assert.equal(pending.state, "pending");
+          assert.equal(pending.nativeTurnId, input.expectedTurnId);
+          await hooks.dispatch();
+          return { turnId: input.expectedTurnId };
+        }
         const saved = await bundle.stores.session.getSession(child.id);
         assert.equal(saved!.messages.at(-1)!.turnInput!.state, "pending");
         // Agent Steer の起点は親。本人の直接入力には Agent 来歴を付けない。
@@ -307,7 +323,7 @@ async function fixture(provider = "codex") {
         return { turnId: input.expectedTurnId };
       },
     };
-    const runtime = new SessionRuntimeService({
+    const runtimeDeps: SessionRuntimeServiceDeps = {
       /** 実行サービスが参照する Session を Worker から取得する。 */
       getSession: (id) => bundle.stores.session.getSession(id),
       /** 初回入力で実行開始する Session を永続化サービスに渡す。 */
@@ -374,6 +390,85 @@ async function fixture(provider = "codex") {
       resolvePendingApprovalRequest: (id) => approvals.cancelSession(id),
       /** Turn の終了とともに元の質問を失効させる。 */
       resolvePendingElicitationRequest: (id) => elicitations.cancelSession(id),
+    };
+    const runtime = new SessionRuntimeService(runtimeDeps);
+    const store = bundle.stores.auxiliary;
+    const auxiliary = createAuxiliaryRuntimeFixture({
+      /** 分離した Storage Worker の Auxiliary ストアを使用する。 */
+      getStorage: () => store,
+      getParentSession: runtimeDeps.getSession,
+      /** 固定カタログで、Provider の外部問い合わせを行わない。 */
+      getModelCatalogSnapshot: () => ({ providers: [catalog] }),
+    });
+    /** Character 更新など、回答に無関係な実行用の変換は行わない。 */
+    const keepSession = (session: Session) => session;
+    const auxiliaryRuntime = createAuxiliarySessionRuntime({
+      owner: {
+        /** このフィクスチャではストア所有者の切り替えを行わない。 */
+        assertActive() {},
+      },
+      admission: {
+        /** 起動する対象は一つなので、受付処理を直接実行する。 */
+        runSessionAdmissionExclusive: async (_id, operation) => operation(),
+      },
+      auxiliary: {
+        getRuntimeSession: auxiliary.getAuxiliaryRuntimeSession.bind(auxiliary),
+        getSession: auxiliary.getAuxiliarySessionMetadata.bind(auxiliary),
+        getManagedSubagentCaller: store.getManagedSubagentCaller.bind(store),
+        appendRunningInput: auxiliary.appendRunningInput.bind(auxiliary),
+        beginRunningInput: auxiliary.beginRunningInput.bind(auxiliary),
+        settleRunningInput: auxiliary.settleRunningInput.bind(auxiliary),
+        appendTerminalSession: auxiliary.appendTerminalSession.bind(auxiliary),
+        checkpointRuntimeMetadata:
+          auxiliary.checkpointRuntimeMetadata.bind(auxiliary),
+        persistRunningTurnStart:
+          auxiliary.persistRunningTurnStart.bind(auxiliary),
+        /** Auxiliary の所有者は固定値でなく保存済みの種別から判断する。 */
+        isAuxiliarySession: async (id) =>
+          Boolean(await auxiliary.getAuxiliarySessionMetadata(id)),
+      },
+      parent: {
+        getSession: bundle.stores.session.getSession.bind(
+          bundle.stores.session,
+        ),
+      },
+      resolution: {
+        resolveRuntimeSessionForTurn: keepSession,
+        resolveComposerPreview: runtimeDeps.resolveComposerPreview,
+        resolveProviderCatalog: runtimeDeps.resolveProviderCatalog,
+      },
+      provider: {
+        getProviderCodingAdapter: runtimeDeps.getProviderCodingAdapter,
+        /** 旧スレッドを含め、実 Provider には接続しない。 */
+        resetProviderSessionThread: async () => {},
+        resolveProviderSession: keepSession,
+        /** セッションのファイル作成先を隔離領域に閉じる。 */
+        resolveSessionFolderPath: () => directory,
+        /** Provider double 自体には公開操作の権限を与えない。 */
+        issueRuntimeBinding: async (session, provider) =>
+          new AgentRuntimeBindingRegistry().issueOrReuse({
+            actorSessionId: session.id,
+            providerId: provider.id,
+            operationGrants: [],
+          }),
+      },
+      context: {
+        getAppSettings: runtimeDeps.getAppSettings,
+        /** 保存済み Instructions はこのフィクスチャで作成しない。 */
+        readSessionInstructions: async () => "",
+      },
+      turn: runtimeDeps,
+      live: runtimeDeps,
+      interaction: {
+        waitForApprovalDecision: runtimeDeps.waitForApprovalDecision,
+        waitForElicitationResponse: runtimeDeps.waitForElicitationResponse,
+        cancelApprovals: approvals.cancelSession.bind(approvals),
+        cancelElicitations: elicitations.cancelSession.bind(elicitations),
+        /** 終了時の旧スレッド無効化も外部へ送らない。 */
+        invalidateProviderSessionThread: async () => {},
+      },
+      /** 終端通知は配信せず、受信した回答の保存までを検証する。 */
+      notification() {},
     });
     const source = await bundle.stores.turn.createSessionTurn({
       sessionId: parent.id,
@@ -447,18 +542,63 @@ async function fixture(provider = "codex") {
       liveRequests: new SessionLiveRequestManagement({
         approvals,
         elicitations,
-        /** 通常子は実 runtime、管理子は Provider のライブ投影を差し込む。 */
+        /** 宛先の種別に対応する実 runtime から現在の要求を読む。 */
         getLiveRun: (destination) =>
           destination.kind === "auxiliary"
-            ? (live.get(destination.id) ?? null)
+            ? auxiliaryRuntime.getLiveRequestRun(destination.id)
             : runtime.getLiveRequestRun(destination.id),
         /** Agent の既存の Provider 参加設定を渡す。 */
         getSettings: async () => settings,
         /** 非同期回答には既存の追加入力の条件を適用する。 */
-        canAcceptInput: (id, turnId) =>
-          runtime.canAnswerSessionQuestion(id, turnId),
+        canAcceptInput: (id, turnId, destination) =>
+          (destination?.kind === "auxiliary"
+            ? auxiliaryRuntime
+            : runtime
+          ).canAnswerSessionQuestion(id, turnId),
         /** 実ストアと同じ子 Turn への追加入力を使う。 */
         steerChild: (...args) => runtime.steerChildSessionTurn(...args),
+        /** Electron の所有者だけを差し替え、保存済み呼出元を実 Auxiliary runtime に渡す。 */
+        steerManagedQuestion: async (
+          child,
+          actor,
+          target,
+          turnId,
+          message,
+          source,
+          assertCurrent,
+          question,
+        ) => {
+          const saved = await store.getManagedSubagentCaller(child.id);
+          const sender =
+            (await bundle.stores.session.getSession(actor.id)) ??
+            (await auxiliary.getAuxiliaryRuntimeSession(actor.id));
+          assertCurrent();
+          if (
+            !saved ||
+            !matchesRelatedSession(actor, saved) ||
+            !sender ||
+            getSessionIncarnationId(sender) !== actor.incarnationId
+          )
+            return {
+              outcome: "not-applied",
+              turnId,
+              messageSeq: null,
+              reason: "The saved Subagent caller changed.",
+            };
+          return auxiliaryRuntime.steerChildSessionTurn(
+            target,
+            turnId,
+            message,
+            source,
+            assertCurrent,
+            question,
+            {
+              session: sender,
+              kind: actor.kind,
+              mainSessionId: actor.mainSessionId,
+            },
+          );
+        },
       }),
       /** 隔離したテストルートを Crew Folder として返す。 */
       crewFolder: async () => ({ rootSessionId: parent.id, path: directory }),
@@ -665,20 +805,27 @@ async function fixture(provider = "codex") {
       elicitations,
       endpoint,
       /** 子を起動し、adapter が追加入力可能になってから公開 Turn ID を返す。 */
-      async start() {
+      async start(id = child.id) {
         started = deferred();
         finish = deferred();
-        running = runtime.runSessionTurn(child.id, {
-          userMessage: "A",
-          executionOptions: captureSessionExecutionOptions(child),
-        });
+        const session =
+          id === child.id
+            ? child
+            : (await auxiliary.getAuxiliaryRuntimeSession(id))!;
+        running = (id === child.id ? runtime : auxiliaryRuntime).runSessionTurn(
+          id,
+          {
+            userMessage: "A",
+            executionOptions: captureSessionExecutionOptions(session),
+          },
+        );
         await Promise.race([
           started.promise,
           running.then(() => {
             throw new Error("Turn ended before starting");
           }),
         ]);
-        return live.get(child.id)!.sessionTurnId!;
+        return live.get(id)!.sessionTurnId!;
       },
       /** adapter の待機を解除し、現在の実行が実際に終わるまで待つ。 */
       async finish() {
@@ -973,7 +1120,7 @@ test("live requests share RPC resolution across MCP, CLI and the GUI without gra
   }
 });
 
-/** 一覧が返した管理子の宛先をそのまま使い、保存された実呼出元だけが元の要求に回答できる。 */
+/** 実呼出元だけが管理子へ回答でき、確認済みの追加入力を受信側の履歴から実呼出元までたどれる。 */
 test("the exact Auxiliary caller can answer its managed Subagent through MCP and the bundled CLI", async () => {
   const f = await fixture();
   const lifetime = new AbortController();
@@ -982,6 +1129,9 @@ test("the exact Auxiliary caller can answer its managed Subagent through MCP and
     const manual = {
       ...f.child,
       id: "manual-aux",
+      characterId: undefined,
+      characterRuntimeSnapshot: undefined,
+      characterRuntimeSnapshotInvalid: false,
       parentSessionId: f.parent.id,
       createdAt: "2026-12-01T00:00:00.000Z",
       runState: "idle" as const,
@@ -1014,30 +1164,27 @@ test("the exact Auxiliary caller can answer its managed Subagent through MCP and
     );
     const managedTarget = { ...callerTarget, sessionId: managed.id };
     const { id: _id, ...turnInput } = f.source;
-    for (const session of [manual, managed]) {
-      const turn = await f.bundle.stores.turn.createSessionTurn({
-        ...turnInput,
-        sessionId: session.id,
-        provider: session.provider,
-      });
-      f.live.set(session.id, {
-        sessionId: session.id,
-        sessionTurnId: String(turn.id),
-        threadId: "thread",
-        turnId: "native-turn",
-        assistantText: "",
-        reasoningText: "",
-        steps: [],
-        backgroundTasks: [],
-        usage: null,
-        errorMessage: "",
-        approvalRequest: null,
-        elicitationRequest: null,
-      });
-    }
+    const source = await f.bundle.stores.turn.createSessionTurn({
+      ...turnInput,
+      sessionId: manual.id,
+      provider: manual.provider,
+    });
+    f.live.set(manual.id, {
+      sessionId: manual.id,
+      sessionTurnId: String(source.id),
+      threadId: "",
+      assistantText: "",
+      reasoningText: "",
+      steps: [],
+      backgroundTasks: [],
+      usage: null,
+      errorMessage: "",
+      approvalRequest: null,
+      elicitationRequest: null,
+    });
     const caller = await f.endpoint(f.child, callerTarget);
     const turn = {
-      turnId: f.live.get(managed.id)!.sessionTurnId!,
+      turnId: await f.start(managed.id),
       incarnationId: managed.createdAt,
     };
     /** 元の Provider 待機を保持し、誤った宛先や回答で消費されないことを確かめる。 */
@@ -1164,6 +1311,84 @@ test("the exact Auxiliary caller can answer its managed Subagent through MCP and
       },
     );
     assert.deepEqual(await canceled, { action: "cancel" });
+    const providerInput = f.runs.at(-1)!;
+    assert.equal(providerInput.auxiliaryRole, "subagent");
+    const sourceTurnId = String(source.id);
+    const expectedOrigin = {
+      kind: "session",
+      operation: "steer",
+      actorSessionId: callerTarget.sessionId,
+      actorIncarnationId: callerTarget.incarnationId,
+      actorKind: callerTarget.kind,
+      actorMainSessionId: callerTarget.mainSessionId,
+      actorTurnId: sourceTurnId,
+      targetSessionId: managedTarget.sessionId,
+      targetIncarnationId: managedTarget.incarnationId,
+    };
+    for (const transport of ["mcp", "bundled-cli"] as const) {
+      const request = buildCodexAsyncQuestionRequest(
+        {
+          id: "accept-" + transport,
+          type: "agentMessage",
+          delivery: "async",
+          questions: [{ title: "Which format?" }],
+        },
+        "native-turn",
+        (text) => text,
+      )!;
+      const wait = providerInput.onElicitationRequest!(
+        request,
+        providerInput.signal,
+      );
+      const listed = await caller.call(transport, "list_live_requests", {
+        target: managedTarget,
+      });
+      const listedRequest = listed.requests.find(
+        (entry: { requestId: string }) => entry.requestId === request.requestId,
+      );
+      assert.ok(listedRequest.agentActions.includes("accept"));
+      assert.equal(listedRequest.delivery, "turn-input");
+      const content = { "question-1": "Text " + transport };
+      const result = await caller.call(transport, "answer_live_request", {
+        target: listed.target,
+        turnId: listed.turnId,
+        requestId: listedRequest.requestId,
+        response: { action: "accept", content },
+      });
+      assert.deepEqual(result, {
+        ok: true,
+        accepted: true,
+        turnId: turn.turnId,
+        requestId: request.requestId,
+        delivery: "confirmed",
+      });
+      assert.deepEqual((await wait).content, content);
+      const sent = f.sent.at(-1)!;
+      assert.equal(sent.sessionId, managed.id);
+      assert.equal(sent.expectedTurnId, "native-turn");
+      assert.ok(sent.userMessage.includes(content["question-1"]));
+      const stored = (await f.bundle.stores.auxiliary.getAuxiliarySession(
+        managed.id,
+      ))!.messages.at(-1)!.turnInput!;
+      assert.equal(stored.state, "confirmed");
+      assert.equal(stored.turnId, turn.turnId);
+      assert.equal(stored.nativeTurnId, sent.expectedTurnId);
+      assert.equal(stored.questionRequestId, request.requestId);
+      const savedInputs = await caller.call(
+        transport,
+        "list_execution_inputs",
+        {
+          target: listed.target,
+          turnId: listed.turnId,
+        },
+      );
+      assert.equal(savedInputs.ok, true);
+      assert.partialDeepStrictEqual(savedInputs.items.at(-1), {
+        kind: "additional",
+        state: "confirmed",
+        inputOrigin: expectedOrigin,
+      });
+    }
     const replacedCaller = await f.endpoint(f.child, {
       ...callerTarget,
       incarnationId: "old-caller",
