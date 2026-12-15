@@ -1,4 +1,11 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import type {
   SessionSchedule,
@@ -40,6 +47,7 @@ import {
   formatScheduleRunStatus,
   formatTargetDisplayName,
   getActiveRetryAt,
+  isSameSessionTarget,
   sessionTargetKey,
   scheduleActionText,
 } from "./schedule-projection.js";
@@ -63,6 +71,7 @@ import {
   fetchSchedulePages,
   invokeScheduleOperation,
   mergeSchedulePageItems,
+  type HomeSchedulesApi,
 } from "./use-home-schedules.js";
 
 const RUN_HISTORY_PAGE_LIMIT = 20;
@@ -90,6 +99,10 @@ type ScheduleActionFailure = {
   message: string;
   effect: "none" | "unknown";
 };
+const unconfirmedScheduleRetries = new WeakMap<
+  SessionScheduleWindowApi,
+  Map<string, string>
+>();
 
 /** 操作元ダイアログが閉じた後に失敗・結果不明となった既存予約への操作。 */
 export type ScheduleBackgroundFailure = ScheduleActionFailure & {
@@ -236,7 +249,7 @@ export type ScheduleDialogMode =
 
 /** 予約詳細・作成・編集・取消モーダルの入力契約。 */
 export type ScheduleDetailDialogProps = {
-  api: SessionScheduleWindowApi;
+  api: HomeSchedulesApi;
   mode: ScheduleDialogMode;
   targetOptions: readonly SessionScheduleTargetOption[];
   targetDisplayMap: ReadonlyMap<string, SessionScheduleTargetDisplay>;
@@ -355,6 +368,18 @@ export function ScheduleDetailDialog({
   const activeSchedule =
     mode.kind === "new" || mode.kind === "command" ? null : mode.schedule;
   const activeScheduleId = activeSchedule?.id ?? null;
+  const detailTarget =
+    activeSchedule?.target ??
+    (mode.kind === "command" ? (mode.returnToSchedule?.target ?? null) : null);
+  const detailTargetKey = detailTarget ? sessionTargetKey(detailTarget) : null;
+  const [resolvedTarget, setResolvedTarget] =
+    useState<SessionScheduleTargetDisplay | null>(null);
+  const detailTargetDisplay =
+    detailTarget &&
+    resolvedTarget &&
+    isSameSessionTarget(resolvedTarget.target, detailTarget)
+      ? resolvedTarget
+      : null;
   const preservedScheduleId =
     mode.kind === "detail"
       ? mode.schedule.id
@@ -490,6 +515,42 @@ export function ScheduleDetailDialog({
     }
   }, [preservedScheduleId]);
 
+  // 一覧のフィルターから消えても、表示中の予約が指す個体を所属 Main の世代まで照合する。
+  useEffect(() => {
+    if (!detailTarget) return;
+    let generation = 0;
+    /** 取得中・失敗・対象不明では、前回の解決結果を操作の根拠にしない。 */
+    const resolve = () => {
+      const own = ++generation;
+      setResolvedTarget(null);
+      void api.resolveSessionScheduleTargets([detailTarget]).then(
+        (displays) => {
+          if (generation !== own) return;
+          setResolvedTarget(
+            displays.find(({ target }) =>
+              isSameSessionTarget(target, detailTarget),
+            ) ?? null,
+          );
+        },
+        () => {},
+      );
+    };
+    const unsubscribe = api.subscribeSessionInvalidation?.((event) => {
+      if (
+        event.scope === "all" ||
+        event.sessionIds.includes(detailTarget.sessionId) ||
+        (detailTarget.kind === "auxiliary" &&
+          event.sessionIds.includes(detailTarget.mainSessionId))
+      )
+        resolve();
+    });
+    resolve();
+    return () => {
+      generation += 1;
+      unsubscribe?.();
+    };
+  }, [api, detailTargetKey]);
+
   // 取消確認中も実行は続くので、定義と履歴に使う既存の変更通知で最新状態を読む。
   useEffect(() => {
     if ((mode.kind !== "detail" && mode.kind !== "cancel") || !activeScheduleId)
@@ -544,7 +605,11 @@ export function ScheduleDetailDialog({
           latestSchedule.state !== currentSchedule.state ||
           latestSchedule.startsAt !== currentSchedule.startsAt ||
           latestSchedule.endsAt !== currentSchedule.endsAt ||
+          latestSchedule.deleted !== currentSchedule.deleted ||
           latestSchedule.nextAt !== currentSchedule.nextAt ||
+          latestSchedule.nextRetryAt !== currentSchedule.nextRetryAt ||
+          JSON.stringify(latestSchedule.unconfirmedRun) !==
+            JSON.stringify(currentSchedule.unconfirmedRun) ||
           runChanged
         ) {
           onChangeModeRef.current({
@@ -701,6 +766,26 @@ export function ScheduleDetailDialog({
     closeOnEscape: canDismiss,
   });
 
+  // 受付直後または再読込でフォーカス中の操作が消えても、Escape を受ける要素を残す。
+  useLayoutEffect(() => {
+    if (mode.kind !== "detail") return;
+    const dialog = dialogRef.current;
+    const active = document.activeElement;
+    if (!dialog) return;
+    if (
+      active === document.body ||
+      (dialog.contains(active) && active?.matches(":disabled"))
+    )
+      (busyAction ? dialog : (closeFocusRef.current ?? dialog)).focus();
+  }, [
+    mode.kind,
+    activeSchedule,
+    runs,
+    busyAction,
+    detailTargetDisplay,
+    dialogRef,
+  ]);
+
   const commandDetailView = useCommandRunDetailView({
     api,
     request:
@@ -717,6 +802,16 @@ export function ScheduleDetailDialog({
     dialogRef,
     fallbackFocusRef: returnsToDetail ? backFocusRef : closeFocusRef,
     onBusyChange: setCommandDetailBusy,
+    /** 選択中の詳細だけを新しい受付へ進め、予約履歴への戻り先はそのままにする。 */
+    onRetryAccepted: (executionId) => {
+      if (mode.kind === "command")
+        onChangeMode({
+          kind: "command",
+          target: mode.target,
+          executionId,
+          returnToSchedule: mode.returnToSchedule,
+        });
+    },
   });
 
   const isEditTriggerUnchanged =
@@ -1382,10 +1477,68 @@ export function ScheduleDetailDialog({
   };
 
   /** 予約詳細と実行履歴の本文・フッターを組み立てる。 */
-  const renderDetail = (schedule: SessionSchedule) => {
-    const targetDisplay = targetDisplayMap.get(
-      sessionTargetKey(schedule.target),
+  const handleErrorAction = async (
+    schedule: SessionSchedule,
+    action:
+      | { kind: "acknowledge"; run: SessionScheduleRun }
+      | { kind: "retry" | "delete" },
+  ) => {
+    if (busyAction !== null) return;
+    if (
+      action.kind === "delete" &&
+      !window.confirm(
+        `Remove "${scheduleActionText(schedule.input)}" from Schedules? Future firings will stop; accepted runs and history will remain.`,
+      )
+    )
+      return;
+    setBusyAction(
+      action.kind === "acknowledge" ? scheduleRunKey(action.run) : action.kind,
     );
+    setActionFailure(null);
+    try {
+      let requests = unconfirmedScheduleRetries.get(api);
+      if (!requests) {
+        requests = new Map();
+        unconfirmedScheduleRetries.set(api, requests);
+      }
+      const existing = requests.get(schedule.id);
+      const requestId = existing ?? crypto.randomUUID();
+      if (action.kind === "retry") requests.set(schedule.id, requestId);
+      const response =
+        action.kind === "acknowledge"
+          ? await invokeScheduleOperation(api, action.kind, {
+              id: schedule.id,
+              occurrenceAt: action.run.occurrenceAt,
+              attempt: action.run.attempt,
+            })
+          : action.kind === "delete"
+            ? await invokeScheduleOperation(api, action.kind, {
+                id: schedule.id,
+                expectedRevision: schedule.revision,
+              })
+            : await invokeScheduleOperation(api, action.kind, {
+                id: schedule.id,
+                requestId,
+                expectedRevision: schedule.revision,
+              });
+      if (
+        action.kind === "retry" &&
+        (response.ok || (response.effect === "none" && !existing))
+      )
+        requests.delete(schedule.id);
+      if (!response.ok) setActionFailure(response);
+      setDefinitionReloadTick((tick) => tick + 1);
+      setRunsReloadTick((tick) => tick + 1);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  /** 予約の状態と試行ごとのエラーを別々に表示する。 */
+  const renderDetail = (schedule: SessionSchedule) => {
+    const targetDisplay =
+      detailTargetDisplay ??
+      targetDisplayMap.get(sessionTargetKey(schedule.target));
     const targetName = formatTargetDisplayName(schedule.target, targetDisplay);
     const targetSubtitleParts = [
       schedule.target.kind === "auxiliary" ? "Auxiliary" : null,
@@ -1398,6 +1551,10 @@ export function ScheduleDetailDialog({
     const defState = formatScheduleDefinitionState(schedule);
     const activeRetryAt = getActiveRetryAt(schedule);
     const canManage = schedule.state !== "canceled";
+    const canManageErrors =
+      !schedule.deleted &&
+      detailTargetDisplay?.exists &&
+      detailTargetDisplay.currentIncarnation;
     const executionSummary = formatScheduleExecutionOptions(
       "userMessage" in schedule.input
         ? schedule.input.executionOptions
@@ -1608,53 +1765,75 @@ export function ScheduleDetailDialog({
                                 Turn {run.turnId}
                               </span>
                             ) : null}
+                            {run.unconfirmedError && canManageErrors ? (
+                              <span className="schedule-status-badge tone-warning">
+                                Unconfirmed Error
+                              </span>
+                            ) : null}
                           </div>
-                          {run.executionId && api.executeScheduledCommand ? (
-                            <div className="schedule-run-actions">
+                          <div className="schedule-run-actions">
+                            {run.unconfirmedError && canManageErrors ? (
                               <ScheduleActionButton
-                                buttonRef={
-                                  runKey === returnFocusRunKey
-                                    ? returnRunFocusRef
-                                    : undefined
+                                label={`Mark as Acknowledged: ${formatLocalDateTime(run.firedAt)} #${run.attempt}`}
+                                icon="submit"
+                                disabled={busyAction !== null}
+                                busy={busyAction === scheduleRunKey(run)}
+                                onClick={() =>
+                                  void handleErrorAction(schedule, {
+                                    kind: "acknowledge",
+                                    run,
+                                  })
                                 }
-                                label={`View Command Run: ${formatLocalDateTime(run.firedAt)}${run.attempt > 1 ? ` #${run.attempt}` : ""}`}
-                                icon="preview"
-                                disabled={
-                                  openingRunKey !== null || busyAction !== null
-                                }
-                                onClick={() => {
-                                  setReturnFocusRunKey(runKey);
-                                  onChangeMode({
-                                    kind: "command",
-                                    target: schedule.target,
-                                    executionId: run.executionId!,
-                                    initialResult: run.commandResult ?? null,
-                                    initialWaitingPosition: null,
-                                    returnToSchedule: schedule,
-                                  });
-                                }}
                               />
+                            ) : null}
+                            {run.executionId && api.executeScheduledCommand ? (
+                              <>
+                                <ScheduleActionButton
+                                  buttonRef={
+                                    runKey === returnFocusRunKey
+                                      ? returnRunFocusRef
+                                      : undefined
+                                  }
+                                  label={`View Command Run: ${formatLocalDateTime(run.firedAt)}${run.attempt > 1 ? ` #${run.attempt}` : ""}`}
+                                  icon="preview"
+                                  disabled={
+                                    openingRunKey !== null ||
+                                    busyAction !== null
+                                  }
+                                  onClick={() => {
+                                    setReturnFocusRunKey(runKey);
+                                    onChangeMode({
+                                      kind: "command",
+                                      target: schedule.target,
+                                      executionId: run.executionId!,
+                                      initialResult: run.commandResult ?? null,
+                                      initialWaitingPosition: null,
+                                      returnToSchedule: schedule,
+                                    });
+                                  }}
+                                />
+                                <ScheduleActionButton
+                                  label={`Reveal Result in Folder: ${formatLocalDateTime(run.firedAt)}${run.attempt > 1 ? ` #${run.attempt}` : ""}`}
+                                  icon="folders"
+                                  disabled={openingRunKey !== null}
+                                  busy={isOpening}
+                                  onClick={() =>
+                                    void handleOpenRun(schedule.target, run)
+                                  }
+                                />
+                              </>
+                            ) : canOpenConversation ? (
                               <ScheduleActionButton
-                                label={`Reveal Result in Folder: ${formatLocalDateTime(run.firedAt)}${run.attempt > 1 ? ` #${run.attempt}` : ""}`}
-                                icon="folders"
+                                label={`View Turn ${run.turnId}`}
+                                icon="preview"
                                 disabled={openingRunKey !== null}
                                 busy={isOpening}
                                 onClick={() =>
                                   void handleOpenRun(schedule.target, run)
                                 }
                               />
-                            </div>
-                          ) : canOpenConversation ? (
-                            <ScheduleActionButton
-                              label={`View Turn ${run.turnId}`}
-                              icon="preview"
-                              disabled={openingRunKey !== null}
-                              busy={isOpening}
-                              onClick={() =>
-                                void handleOpenRun(schedule.target, run)
-                              }
-                            />
-                          ) : null}
+                            ) : null}
+                          </div>
                         </div>
                         {run.reason ? (
                           <p className="schedule-run-reason">{run.reason}</p>
@@ -1684,7 +1863,7 @@ export function ScheduleDetailDialog({
         </div>
       ),
       footer:
-        canManage || actionFailure ? (
+        !schedule.deleted || actionFailure ? (
           <div className="schedule-dialog-footer">
             <div className="schedule-dialog-footer-left">
               {canManage ? (
@@ -1697,6 +1876,18 @@ export function ScheduleDetailDialog({
                     setActionFailure(null);
                     onChangeMode({ kind: "cancel", schedule });
                   }}
+                />
+              ) : null}
+              {canManageErrors ? (
+                <ScheduleActionButton
+                  label="Delete Schedule"
+                  icon="trash"
+                  danger
+                  disabled={busyAction !== null}
+                  busy={busyAction === "delete"}
+                  onClick={() =>
+                    void handleErrorAction(schedule, { kind: "delete" })
+                  }
                 />
               ) : null}
               {actionFailure ? (
@@ -1714,6 +1905,17 @@ export function ScheduleDetailDialog({
               ) : null}
             </div>
             <div className="schedule-dialog-footer-right">
+              {canManageErrors ? (
+                <ScheduleActionButton
+                  label="Run Schedule Once"
+                  icon="resend"
+                  disabled={busyAction !== null}
+                  busy={busyAction === "retry"}
+                  onClick={() =>
+                    void handleErrorAction(schedule, { kind: "retry" })
+                  }
+                />
+              ) : null}
               {canPauseOrResume ? (
                 <ScheduleActionButton
                   label={
@@ -2389,9 +2591,9 @@ export function ScheduleDetailDialog({
 
   /** 予約取消の確認画面の本文・フッターを組み立てる。 */
   const renderCancel = (schedule: SessionSchedule) => {
-    const targetDisplay = targetDisplayMap.get(
-      sessionTargetKey(schedule.target),
-    );
+    const targetDisplay =
+      detailTargetDisplay ??
+      targetDisplayMap.get(sessionTargetKey(schedule.target));
     const targetName = formatTargetDisplayName(schedule.target, targetDisplay);
     const commandSchedule = "command" in schedule.input;
     return {

@@ -15,6 +15,8 @@ import type { SessionCommandOutcome } from "./session-command-storage.js";
 export type SessionCommandProcessLifecycle = {
   /** 実シェルの spawn を確認した直後に呼ぶ。 */
   onStarted?: () => void;
+  /** 終了直前の短い実行も含め、実シェルが起動した事実を伝える。 */
+  onActualStart?: () => void;
   /** 実シェルの終了または停止要求を観測した直後（ログ flush 完了前）に呼ぶ。 */
   onEnding?: () => void;
 };
@@ -164,6 +166,7 @@ async function runCommandProcess(
   );
   const ready = owned.ready.then(
     () => {
+      lifecycle?.onActualStart?.();
       if (!endingNotified && !signal.aborted && owned.actualExit?.() == null) {
         lifecycle?.onStarted?.();
       }

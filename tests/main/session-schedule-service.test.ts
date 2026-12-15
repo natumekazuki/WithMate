@@ -41,6 +41,7 @@ import {
 } from "../../src-electron/storage/storage-worker-client.js";
 import {
   sessionSchedulePageSchema,
+  sessionScheduleRunSchema,
   sessionScheduleRunPageSchema,
   sessionScheduleSchema,
   type SessionSchedule,
@@ -1329,9 +1330,93 @@ test("予約は所属Mainの世代まで照合し、拒否と結果不明・特�
   assert.equal(stopped.latestRun?.status, "rejected");
   assert.equal(stopped.latestRun?.receiptId, null);
   assert.deepEqual(stopped.target, auxTarget);
+  const mainStopped = schedule(
+    await f.schedules.execute(user, "get", { id: mainSchedule.id }),
+  );
+  for (const old of [mainStopped, stopped]) {
+    assert.equal(old.latestRun?.status, "rejected");
+    assert.ok(old.pauseReason);
+    assert.equal(old.unconfirmedRun, undefined);
+    const runs = await f.bundle.stores.schedule.listRuns(user, { id: old.id });
+    assert.equal(runs.items[0]?.reason, old.latestRun.reason);
+    assert.equal(runs.items[0]?.unconfirmedError, undefined);
+  }
+  assert.equal(
+    (await f.bundle.stores.schedule.list(user, { unconfirmedOnly: true }))
+      .total,
+    0,
+  );
   assert.equal(
     f.dispatched.some(({ sessionId }) => sessionId === auxiliary.id),
     false,
+  );
+});
+
+/** 手動実行の検証中に個体が失効しても拒否試行を残さず、旧予約の取消・履歴と受付済みキーの再照会は維持する。 */
+test("手動実行の受付中に予約対象が失効したら新規の試行と論理削除を拒む", async (t) => {
+  const f = await fixture(t, "2030-01-01T10:01:00.000Z");
+  const created = schedule(
+    await f.schedules.execute(user, "create", {
+      id: randomUUID(),
+      target: f.mainTarget,
+      trigger: { kind: "cron", expression: "0 * * * *" },
+      input: { userMessage: "Check schedule owner before accepting." },
+    }),
+  );
+  const paused = schedule(
+    await f.schedules.execute(user, "pause", { id: created.id }),
+  );
+  const acceptedKey = {
+    id: paused.id,
+    requestId: randomUUID(),
+    expectedRevision: paused.revision,
+  };
+  const accepted = sessionScheduleRunSchema.parse(
+    await f.schedules.execute(user, "retry", acceptedKey),
+  );
+  assert.ok(accepted.receiptId);
+  f.setValidateProviderHook(() => {
+    const db = new DatabaseSync(f.dbPath);
+    try {
+      db.prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?").run(
+        "replaced-during-validation",
+        f.main.id,
+      );
+    } finally {
+      db.close();
+    }
+  });
+  const newKey = { ...acceptedKey, requestId: randomUUID() };
+  await assert.rejects(
+    f.schedules.execute(user, "retry", newKey),
+    isSessionScheduleRejection,
+  );
+  await assert.rejects(
+    f.schedules.execute(user, "retry", newKey),
+    isSessionScheduleRejection,
+  );
+  await assert.rejects(
+    f.schedules.execute(user, "delete", {
+      id: paused.id,
+      expectedRevision: paused.revision,
+    }),
+    isSessionScheduleRejection,
+  );
+  const canceled = schedule(
+    await f.schedules.execute(user, "cancel", { id: paused.id }),
+  );
+  assert.equal(canceled.state, "canceled");
+  assert.equal(canceled.deleted, undefined);
+  const replay = sessionScheduleRunSchema.parse(
+    await f.schedules.execute(user, "retry", acceptedKey),
+  );
+  assert.equal(replay.receiptId, accepted.receiptId);
+  const history = await f.bundle.stores.schedule.listRuns(user, {
+    id: paused.id,
+  });
+  assert.deepEqual(
+    history.items.map((run) => run.receiptId),
+    [accepted.receiptId],
   );
 });
 

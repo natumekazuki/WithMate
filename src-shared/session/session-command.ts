@@ -114,9 +114,30 @@ export const sessionCommandResultSchema =
     stdoutPath: z.string(),
     stderrPath: z.string(),
     error: z.string().nullable(),
+    unconfirmedError: z.boolean().optional(),
+    deleted: z.boolean().optional(),
+    retryOf: sessionCommandExecutionIdSchema.optional(),
   });
 /** コマンドの状態、実終了コード、結果ファイルとログの参照。 */
 export type SessionCommandResult = z.output<typeof sessionCommandResultSchema>;
+/** 結果不明やユーザーの停止・取消は、確定した失敗と区別する。 */
+export const SESSION_COMMAND_FAILURE_STATES = [
+  "start_failed",
+  "interrupted",
+  "save_failed",
+] as const;
+
+/** 実終了コードが保存されたコマンドは、終了状態と失敗が別の値になる。 */
+export function isSessionCommandFailure(
+  result: Pick<SessionCommandResult, "state" | "exitCode">,
+): boolean {
+  return (
+    SESSION_COMMAND_FAILURE_STATES.some((state) => state === result.state) ||
+    (result.state === "completed" &&
+      result.exitCode !== null &&
+      result.exitCode !== 0)
+  );
+}
 /** コマンド本文・作業場所・ファイルパスを含めない状態確認用の最小応答。 */
 export const sessionCommandStatusSchema = z.strictObject({
   executionId: sessionCommandExecutionIdSchema,
@@ -151,7 +172,21 @@ export const sessionCommandRequestSchemas = {
   }),
   command_cancel: reference,
   command_stop: reference,
+  command_list: z.strictObject({
+    offset: z.number().int().nonnegative().optional(),
+    view: z.enum(["unconfirmed", "deleted"]).default("unconfirmed"),
+  }),
+  command_acknowledge: reference,
+  command_retry: reference.extend({
+    requestId: sessionCommandExecutionIdSchema,
+  }),
+  command_delete: reference,
 };
+/** 一覧と単件照会が同じ実行の失敗・ログ参照を返す。 */
+export const sessionCommandPageSchema = z.strictObject({
+  items: z.array(sessionCommandResultSchema),
+  nextOffset: z.number().int().nonnegative().nullable(),
+});
 /** 公開コマンド操作名。 */
 export type SessionCommandOperation = keyof typeof sessionCommandRequestSchemas;
 /** 公開操作から得た正規化済みの入力。 */
@@ -167,6 +202,10 @@ export const sessionCommandResponseSchemas = {
   ]),
   command_cancel: sessionCommandResultSchema,
   command_stop: sessionCommandResultSchema,
+  command_list: sessionCommandPageSchema,
+  command_acknowledge: sessionCommandResultSchema,
+  command_retry: accepted,
+  command_delete: sessionCommandResultSchema,
 };
 /** Worker とアプリケーションが返すコマンド操作の結果。 */
 export type SessionCommandResponse<K extends SessionCommandOperation> =
@@ -180,6 +219,10 @@ export const sessionCommandSuccessSchemas = {
   command_get: success(sessionCommandResponseSchemas.command_get),
   command_cancel: success(sessionCommandResultSchema),
   command_stop: success(sessionCommandResultSchema),
+  command_list: success(sessionCommandPageSchema),
+  command_acknowledge: success(sessionCommandResultSchema),
+  command_retry: success(accepted),
+  command_delete: success(sessionCommandResultSchema),
 };
 /** 通常バインディングによるコマンド専用操作を識別する。 */
 export function isSessionCommandOperation(
@@ -203,6 +246,14 @@ export const SESSION_COMMAND_DESCRIPTIONS: Record<
     "Cancel a waiting execution by execution ID. For an unconfirmed response, read command_get with the same execution ID.",
   command_stop:
     "Request stopping a running execution by execution ID. It does not resume the Session. Read command_get to confirm the final state.",
+  command_list:
+    "List your command runs with unconfirmed errors, including their reasons and log references. Set view to deleted to read removed runs. Use offset to page.",
+  command_acknowledge:
+    "Mark the error for exactly this execution ID as acknowledged without changing its failure, reason or logs.",
+  command_retry:
+    "Queue a new execution of this failed command. Use a new UUID requestId; reuse that ID if the response is unconfirmed. The original error is acknowledged at actual start, not at acceptance.",
+  command_delete:
+    "Remove a terminal execution from the normal list and acknowledge its error. Its result and logs remain available by execution ID and in the deleted list.",
 };
 
 /** コマンドの意味ではなく、実シェルから得た終了コードだけを判定する。 */

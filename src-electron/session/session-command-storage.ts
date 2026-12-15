@@ -12,9 +12,13 @@ import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import {
   sessionCommandCheckInMinutesSchema,
+  LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES,
+  isSessionCommandFailure,
   sessionCommandInputSchema,
   sessionCommandExecutionIdSchema,
   shouldResumeSessionCommand,
+  type SessionCommandRequest,
+  type SessionCommandResponse,
   type SessionCommandInput,
   type SessionCommandResult,
   type SessionCommandSource,
@@ -39,6 +43,12 @@ import { SessionCommandRejectedError } from "./session-command-errors.js";
 import { readActiveSessionCommands } from "./session-command-schema.js";
 import { SessionTurnQueueStorageV6 } from "./session-turn-queue-storage-v6.js";
 import { skipOverlappedCommandOccurrences } from "./session-schedule-schema-v9.js";
+import {
+  acknowledgeBeforeScheduleRunStart,
+  commandRunCurrentOwnerSql,
+  commandRunUnconfirmedSql,
+  projectCommandRun,
+} from "./session-run-error-state.js";
 import type { SessionCommandWindowPage } from "../../src-shared/session/session-schedule-window-contract.js";
 import type {
   CommandAcceptanceAnchor,
@@ -65,6 +75,7 @@ export type SessionCommandAcceptance = {
   source: SessionCommandSource | null;
   input: SessionCommandInput;
   recipient: SessionCommandRecipient;
+  retryOf?: string;
 };
 
 /** 結果保存までに判明した実行の終端。停止要求の競合は Worker で解決する。 */
@@ -90,6 +101,9 @@ type CommandRow = {
   receipt_id: string | null;
   resume_pending: number;
   publish_pending: number;
+  deleted: number;
+  error_acknowledged: number;
+  retry_of: string | null;
 };
 
 /** JSON のキー順に依存せず、親 Main の個体まで含めて所有者を照合する。 */
@@ -178,7 +192,8 @@ export class SessionCommandStorage {
             saved.command !== input.command ||
             saved.cwd !== input.cwd ||
             saved.resume !== input.resume ||
-            saved.checkInMinutes !== input.checkInMinutes
+            saved.checkInMinutes !== input.checkInMinutes ||
+            current.retry_of !== (acceptance.retryOf ?? null)
           )
             throw new SessionCommandRejectedError(
               "The command ID cannot be used for this request.",
@@ -234,14 +249,15 @@ export class SessionCommandStorage {
         assertRuntimeTurnAdmission();
         this.db
           .prepare(
-            `INSERT INTO session_commands (execution_id, main_id, state, result_json, recipient_json)
-        VALUES (?, ?, 'waiting', ?, ?)`,
+            `INSERT INTO session_commands (execution_id, main_id, state, result_json, recipient_json, retry_of)
+        VALUES (?, ?, 'waiting', ?, ?, ?)`,
           )
           .run(
             executionId,
             mainId,
             JSON.stringify(result),
             JSON.stringify(recipient),
+            acceptance.retryOf ?? null,
           );
         return result;
       });
@@ -257,7 +273,113 @@ export class SessionCommandStorage {
   get(actor: SessionCommandActor, executionId: string): SessionCommandResult {
     if (actor.turnId === null) this.assertTarget(actor.target);
     else this.assertActor(actor);
-    return this.ownResult(actor.target, executionId);
+    const result = this.ownResult(actor.target, executionId);
+    return projectCommandRun(result, this.row(executionId)!);
+  }
+
+  /** Home の既存履歴は旧世代でも読める。公開照会と変更操作の現行個体チェックは迂回しない。 */
+  getHomeHistory(
+    target: SessionTarget,
+    executionId: string,
+  ): SessionCommandResult {
+    const result = this.ownResult(target, executionId);
+    if (
+      result.state === "waiting" ||
+      result.state === "running" ||
+      result.state === "stopping"
+    )
+      return this.get({ target, turnId: null }, executionId);
+    const row = this.db
+      .prepare(
+        `SELECT c.*, ${commandRunCurrentOwnerSql("c")} AS current_owner
+      FROM session_commands c WHERE execution_id = ?`,
+      )
+      .get(executionId) as CommandRow & { current_owner: number };
+    return projectCommandRun(result, row);
+  }
+
+  /** 未確認エラーと論理削除の履歴だけを、親 Main の世代まで含めた自己個体に公開する。 */
+  listOwned(
+    actor: SessionCommandActor,
+    query: SessionCommandRequest<"command_list">,
+  ): SessionCommandResponse<"command_list"> {
+    if (actor.turnId !== null) this.assertActor(actor);
+    const { items, nextOffset } = this.list(actor.target, "", query.offset, {
+      unconfirmedOnly: query.view === "unconfirmed",
+      deletedOnly: query.view === "deleted",
+    });
+    return { items: items.map(({ result }) => result), nextOffset };
+  }
+
+  /** 管理上の確認・削除はコマンド結果そのものを保存し直さない。 */
+  review(
+    actor: SessionCommandActor,
+    executionId: string,
+    remove: boolean,
+  ): SessionCommandResult {
+    return this.transaction(() => {
+      const result = this.get(actor, executionId);
+      if (remove && !result.finishedAt)
+        throw new SessionCommandRejectedError(
+          "Only terminal commands can be deleted.",
+        );
+      if (!remove && !isSessionCommandFailure(result))
+        throw new SessionCommandRejectedError(
+          "Only a failed command can be acknowledged.",
+        );
+      assertRuntimeTurnAdmission();
+      this.db
+        .prepare(
+          "UPDATE session_commands SET error_acknowledged = 1, deleted = max(deleted, ?) WHERE execution_id = ?",
+        )
+        .run(Number(remove), executionId);
+      return this.get(actor, executionId);
+    });
+  }
+
+  /** 再実行は元の入力と実行 ID を結び、結果ファイルは新規受付として確保する。 */
+  retry(
+    actor: SessionCommandActor,
+    executionId: string,
+    requestId: string,
+    recipient: SessionCommandRecipient,
+  ): SessionCommandResult {
+    const prior = this.get(actor, executionId);
+    if (
+      !isSessionCommandFailure(prior) ||
+      (prior.deleted && this.row(requestId)?.retry_of !== executionId)
+    )
+      throw new SessionCommandRejectedError(
+        "Only a failed, non-deleted command can be retried.",
+      );
+    const { command, cwd, resume, checkInMinutes } = prior;
+    return this.accept({
+      executionId: requestId,
+      target: actor.target,
+      source: actor.turnId === null ? null : actor,
+      input: {
+        command,
+        cwd,
+        resume,
+        checkInMinutes:
+          checkInMinutes ?? LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES,
+      },
+      recipient,
+      retryOf: executionId,
+    });
+  }
+
+  /** キューの claim ではなく実シェル起動時に、再実行の元だけを確認済みにする。 */
+  recordActualStart(executionId: string): void {
+    this.transaction(() => {
+      this.db
+        .prepare(
+          `UPDATE session_commands SET error_acknowledged = 1
+         WHERE execution_id = (SELECT retry_of FROM session_commands WHERE execution_id = ?)`,
+        )
+        .run(executionId);
+      acknowledgeBeforeScheduleRunStart(this.db, "execution_id", executionId);
+    });
   }
 
   /** 各起点で最初の受付だけを読み、チャットには本文でなく省略表示を返す。 */
@@ -327,6 +449,7 @@ export class SessionCommandStorage {
     target?: SessionTarget,
     search = "",
     offset = 0,
+    query: { unconfirmedOnly?: boolean; deletedOnly?: boolean } = {},
   ): SessionCommandWindowPage {
     if (target) this.assertTarget(target);
     const term = search.trim();
@@ -342,26 +465,37 @@ export class SessionCommandStorage {
     const rows = this.db
       .prepare(
         `WITH page AS MATERIALIZED (
-      SELECT c.result_json, c.main_id, c.state, c.position,
+      SELECT c.result_json, c.main_id, c.state, c.position, c.deleted, c.error_acknowledged, c.retry_of,
+        ${commandRunCurrentOwnerSql("c")} AS current_owner,
         CASE WHEN c.state IN ('running','stopping') THEN 0 WHEN c.state = 'waiting' THEN 1 ELSE 2 END AS state_order,
         CASE WHEN c.state = 'waiting' THEN c.position ELSE -c.position END AS run_order
       FROM session_commands c WHERE 1
+      AND c.deleted = ?
+      ${query.unconfirmedOnly ? `AND ${commandRunUnconfirmedSql("c")}` : ""}
       ${term ? "AND instr(lower(json_extract(c.result_json, '$.command')), lower(?)) > 0" : ""}
       ${target ? `AND ${commandOwner("c")} IS (?, ?, ?, ?, ?)` : ""}
       ORDER BY state_order, run_order LIMIT 51 OFFSET ?)
-      SELECT result_json,
+      SELECT result_json, deleted, error_acknowledged, retry_of, current_owner,
         CASE WHEN state = 'waiting' THEN (SELECT count(*) FROM session_commands ahead
           WHERE ahead.state = 'waiting' AND ahead.position <= page.position
             AND ${commandOwner("ahead")} IS ${commandOwner("page")}) END AS waiting_position
       FROM page ORDER BY state_order, run_order`,
       )
-      .all(...(term ? [term] : []), ...scope, offset) as (Pick<
+      .all(
+        Number(Boolean(query.deletedOnly)),
+        ...(term ? [term] : []),
+        ...scope,
+        offset,
+      ) as (Pick<
       CommandRow,
-      "result_json"
-    > & { waiting_position: number | null })[];
+      "result_json" | "deleted" | "error_acknowledged" | "retry_of"
+    > & { waiting_position: number | null; current_owner: number })[];
     return {
       items: rows.slice(0, 50).map((row) => ({
-        result: JSON.parse(row.result_json) as SessionCommandResult,
+        result: projectCommandRun(
+          JSON.parse(row.result_json) as SessionCommandResult,
+          row,
+        ),
         waitingPosition: row.waiting_position,
       })),
       nextOffset: rows.length > 50 ? offset + 50 : null,
@@ -391,7 +525,8 @@ export class SessionCommandStorage {
     operation: "cancel" | "stop",
   ): SessionCommandResult {
     const result = this.transaction(() => {
-      const result = this.get(actor, executionId);
+      this.get(actor, executionId);
+      const result = this.result(this.row(executionId)!);
       if (operation === "cancel") {
         if (result.state === "canceled") return result;
         if (result.state !== "waiting")

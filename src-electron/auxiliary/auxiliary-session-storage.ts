@@ -23,6 +23,7 @@ import { randomUUID } from "node:crypto";
 import { validateSessionMetadataPatch } from "../../src-shared/session/session-metadata.js";
 import { acquireCoordinationAnswer } from "../coordination/coordination-dispatch.js";
 import { assertCommandCheckInStillRunning } from "../session/session-command-schema.js";
+import { acknowledgeBeforeScheduleRunStart } from "../session/session-run-error-state.js";
 import {
   claimCollectedQueueInput,
   SessionTurnQueueStorageV6,
@@ -850,6 +851,11 @@ export class AuxiliarySessionStorage {
             throw new Error(
               "The Auxiliary queued turn could not be committed.",
             );
+          acknowledgeBeforeScheduleRunStart(
+            db,
+            "receipt_id",
+            input.queuedTurn.queueId,
+          );
         }
         insertAuxiliaryMessage(
           db,

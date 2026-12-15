@@ -73,6 +73,7 @@ export function createWithMateSessionMcpServer(
     const canScheduleCommand =
       operation === "schedule_create" ||
       operation === "schedule_update" ||
+      operation === "schedule_retry" ||
       operation === "schedule_resume";
     server.registerTool(
       `session${nameSeparator}${operation}`,
@@ -86,7 +87,10 @@ export function createWithMateSessionMcpServer(
             canScheduleCommand ||
             operation === "cancel_receipt" ||
             operation === "schedule_cancel" ||
+            operation === "schedule_delete" ||
             operation === "command_run" ||
+            operation === "command_retry" ||
+            operation === "command_delete" ||
             operation === "command_cancel" ||
             operation === "command_stop" ||
             operation === "stop_turn" ||
@@ -104,10 +108,13 @@ export function createWithMateSessionMcpServer(
             operation === "pr_request_approval" ||
             operation === "enqueue" ||
             operation === "command_run" ||
+            operation === "command_retry" ||
+            operation === "schedule_retry" ||
             operation === "coordination_get",
           openWorldHint:
             canScheduleCommand ||
             operation === "pr_ci_run" ||
+            operation === "command_retry" ||
             operation === "command_run",
         },
       },

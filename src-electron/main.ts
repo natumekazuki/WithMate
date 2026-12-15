@@ -3407,11 +3407,17 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                       request.target,
                       request.search,
                       request.offset,
+                      request,
                     );
                   const actor = { target: request.target, turnId: null };
                   if (request.operation === "get") {
                     return readHomeCommandRunItem(
-                      store,
+                      {
+                        /** Home の正規IPCに限り、旧世代の終端結果を履歴として読める。 */
+                        get: (viewer, id) =>
+                          store.getHomeHistory(viewer.target, id),
+                        list: store.list,
+                      },
                       request.target,
                       request.executionId,
                       () =>
@@ -3422,7 +3428,10 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                     );
                   }
                   if (request.operation === "reveal") {
-                    const result = await store.get(actor, request.executionId);
+                    const result = await store.getHomeHistory(
+                      request.target,
+                      request.executionId,
+                    );
                     assertPersistentStoreOwnerIsActive(
                       owner,
                       "Home command result",
@@ -3442,12 +3451,19 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                       "command_run",
                       { command, cwd, resume, checkInMinutes, requestId },
                     );
+                  } else if (request.operation === "retry") {
+                    return requireSessionCommandService().execute(
+                      actor,
+                      "command_retry",
+                      {
+                        executionId: request.executionId,
+                        requestId: request.requestId,
+                      },
+                    );
                   } else {
                     await requireSessionCommandService().execute(
                       actor,
-                      request.operation === "stop"
-                        ? "command_stop"
-                        : "command_cancel",
+                      `command_${request.operation}`,
                       { executionId: request.executionId },
                     );
                   }

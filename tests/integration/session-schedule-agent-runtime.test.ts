@@ -9,6 +9,7 @@ import { createSessionManagementScopeReader } from "../../src-electron/session/s
 import {
   SESSION_SCHEDULE_NOT_FOUND_CODE,
   SESSION_SCHEDULE_REJECTED_CODE,
+  SessionScheduleRejectedError,
 } from "../../src-electron/session/session-schedule-errors.js";
 import { SessionScheduleService } from "../../src-electron/session/session-schedule-service.js";
 import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
@@ -30,7 +31,7 @@ import { startSessionAgentRuntimeFixture } from "./session-agent-runtime-fixture
 /** 実 HTTP MCP と配布 CLI を、それぞれの認証から Worker の予約と受付まで通す。 */
 test(
   "schedule management through managed HTTP MCP and the bundled CLI is scoped to the exact bound Session",
-  { timeout: 20_000 },
+  { timeout: 30_000 },
   async (t) => {
     const directory = await mkdtemp(join(tmpdir(), "withmate-schedule-agent-"));
     const bundle = createV6StorageWorkerBundle({
@@ -107,6 +108,7 @@ test(
     );
     const managedTarget = { ...auxTarget, sessionId: managed.child.id };
     let now = new Date("2030-09-09T10:00:00Z");
+    let rejectInput: string | null = null;
     const accepted = Promise.withResolvers<SessionTurnQueueReceipt>();
     void accepted.promise.catch(() => undefined);
     const schedules = new SessionScheduleService({
@@ -114,16 +116,22 @@ test(
       /** 発火時刻は実時間を待たず、テストの進行に合わせる。 */
       now: () => now,
       /** 通常受付の前処理だけを差し替え、実際に予約の発火と受付を保存する。 */
-      prepare: async ({ target, userMessage }, requestId) => ({
-        ...captured,
-        request: request(userMessage, requestId),
-        origin: {
-          kind: "schedule",
-          operation: "send",
-          targetSessionId: target.sessionId,
-          targetIncarnationId: target.incarnationId,
-        },
-      }),
+      prepare: async ({ target, userMessage }, requestId) => {
+        if (userMessage === rejectInput)
+          throw new SessionScheduleRejectedError(
+            "Test workspace is unavailable.",
+          );
+        return {
+          ...captured,
+          request: request(userMessage, requestId),
+          origin: {
+            kind: "schedule",
+            operation: "send",
+            targetSessionId: target.sessionId,
+            targetIncarnationId: target.incarnationId,
+          },
+        };
+      },
       accept: accepted.resolve,
       onError: accepted.reject,
     });
@@ -497,6 +505,158 @@ test(
 
     turns.end(special.turn);
     const active = await begin(mainTarget);
+    const errorId = randomUUID();
+    rejectInput = "Check the scheduled workspace";
+    await active.command("schedule_create", {
+      id: errorId,
+      trigger: { kind: "cron", expression: "* * * * *" },
+      input: { userMessage: rejectInput },
+    });
+    now = new Date("2030-09-09T10:01:00.000Z");
+    await schedules.wake();
+    /** 読むだけではエラーを解除しない公開の照会を使う。 */
+    const state = async () =>
+      sessionScheduleAgentSuccessSchemas.schedule_get.parse(
+        await active.tool("schedule_get", { id: errorId }),
+      ).result;
+    const autoPaused = await state();
+    assert.equal(autoPaused.state, "paused");
+    assert.equal(autoPaused.pauseReason, "Test workspace is unavailable.");
+    const error = autoPaused.unconfirmedRun!;
+    assert.equal(error.status, "rejected");
+    const unconfirmedPage = await active.command("schedule_list", {
+      unconfirmedOnly: true,
+    });
+    assert.deepEqual(
+      await active.tool("schedule_list", { unconfirmedOnly: true }),
+      unconfirmedPage,
+    );
+    assert.equal(unconfirmedPage.result.total, 1);
+    assert.equal(
+      (await active.tool("schedule_list_runs", { id: errorId })).ok,
+      true,
+    );
+    assert.deepEqual((await state()).unconfirmedRun, error);
+    const ack = {
+      id: errorId,
+      occurrenceAt: error.occurrenceAt,
+      attempt: error.attempt,
+    };
+    const acked = await active.command("schedule_acknowledge", ack);
+    assert.equal(acked.result.unconfirmedRun, undefined);
+    assert.equal(acked.result.pauseReason, autoPaused.pauseReason);
+    assert.equal(acked.result.state, "paused");
+    assert.equal(acked.result.latestRun.reason, error.reason);
+    assert.equal(acked.result.latestRun.status, "rejected");
+
+    const revised = await active.command("schedule_update", {
+      id: errorId,
+      expectedRevision: autoPaused.revision,
+      input: { userMessage: "Edited scheduled workspace" },
+    });
+    const olderRequest = {
+      id: errorId,
+      requestId: randomUUID(),
+      expectedRevision: autoPaused.revision,
+    };
+    now = new Date("2030-09-09T10:01:01.000Z");
+    rejectInput = null;
+    const conflict = await active.command("schedule_retry", olderRequest, 1);
+    assert.equal(conflict.code, SESSION_SCHEDULE_REJECTED_CODE);
+    assert.equal(conflict.effect, "none");
+    assert.deepEqual(
+      await active.tool("schedule_retry", olderRequest),
+      conflict,
+    );
+    const expected = {
+      ...olderRequest,
+      expectedRevision: revised.result.revision,
+    };
+    const older = await active.command("schedule_retry", expected);
+    await active.tool("schedule_update", {
+      id: errorId,
+      expectedRevision: expected.expectedRevision,
+      input: { userMessage: "Check the scheduled workspace" },
+    });
+    assert.deepEqual(await active.tool("schedule_retry", expected), older);
+    assert.deepEqual(await active.command("schedule_retry", expected), older);
+    assert.equal(older.result.status, "queued");
+    now = new Date("2030-09-09T10:01:02.000Z");
+    rejectInput = "Check the scheduled workspace";
+    const failedAgain = await active.tool("schedule_retry", {
+      id: errorId,
+      requestId: randomUUID(),
+    });
+    assert.equal(failedAgain.ok, true);
+    const newer = (await state()).unconfirmedRun!;
+    assert.equal(newer.status, "rejected");
+    assert.notEqual(newer.occurrenceAt, error.occurrenceAt);
+    await active.tool("schedule_acknowledge", ack);
+    assert.deepEqual((await state()).unconfirmedRun, newer);
+    const claimed = await stores.queue.claimNext(mainTarget);
+    assert.equal(claimed?.id, older.result.receiptId);
+    assert.equal(
+      claimed?.captured.request.userMessage,
+      "Edited scheduled workspace",
+    );
+    await stores.queue.markStarted(mainTarget, claimed!.id, {
+      turnId: active.turnId,
+      userMessageSeq: 0,
+    });
+    assert.deepEqual((await state()).unconfirmedRun, newer);
+
+    rejectInput = null;
+    now = new Date("2030-09-09T10:01:03.000Z");
+    const acceptedAgain = await active.command("schedule_retry", {
+      id: errorId,
+      requestId: randomUUID(),
+    });
+    assert.equal(acceptedAgain.result.status, "queued");
+    assert.deepEqual((await state()).unconfirmedRun, newer);
+    await stores.queue.settle(
+      mainTarget,
+      claimed!.id,
+      "failed",
+      "Older Turn failed after retry acceptance.",
+    );
+    const next = await stores.queue.claimNext(mainTarget);
+    assert.equal(next?.id, acceptedAgain.result.receiptId);
+    assert.deepEqual((await state()).unconfirmedRun, newer);
+    await stores.queue.markStarted(mainTarget, next!.id, {
+      turnId: active.turnId,
+      userMessageSeq: 1,
+    });
+    const lateFailure = (await state()).unconfirmedRun;
+    assert.equal(lateFailure?.receiptId, claimed!.id);
+    assert.equal(
+      lateFailure?.reason,
+      "Older Turn failed after retry acceptance.",
+    );
+    const history = sessionScheduleAgentSuccessSchemas.schedule_list_runs.parse(
+      await active.tool("schedule_list_runs", { id: errorId }),
+    ).result.items;
+    assert.equal(
+      history.find((run) => run.occurrenceAt === newer.occurrenceAt)
+        ?.unconfirmedError,
+      undefined,
+    );
+    assert.equal((await state()).state, "paused");
+    assert.equal((await state()).nextAt, null);
+    assert.equal((await state()).pauseReason, autoPaused.pauseReason);
+    const deleted = await active.command("schedule_delete", { id: errorId });
+    assert.equal(deleted.result.deleted, true);
+    assert.equal(deleted.result.latestRun.status, "running");
+    assert.ok(
+      (
+        await active.command("schedule_list", { deletedOnly: true })
+      ).result.items.find((item: { id: string }) => item.id === errorId),
+    );
+    assert.equal(
+      (await active.command("schedule_list_runs", { id: errorId })).result
+        .total,
+      4,
+    );
+
     await schedules.close();
     await bundle.client.close();
     const cancel = { id: cron.id };
