@@ -33,6 +33,10 @@ export type SessionScheduleStore = {
       | "get"
       | "list"
       | "listRuns"
+      | "acknowledge"
+      | "delete"
+      | "manualRun"
+      | "findManualRun"
       | "nextWakeAt"
       | "captureMissed"
       | "listDue"
@@ -194,6 +198,35 @@ export class SessionScheduleService {
           actor,
           request as SessionScheduleRequest<"list_runs">,
         ) as Promise<SessionScheduleResponse<K>>;
+      case "acknowledge":
+        schedule = await store.acknowledge(
+          actor,
+          request as SessionScheduleRequest<"acknowledge">,
+        );
+        break;
+      case "delete":
+        schedule = await store.delete(
+          actor,
+          request as SessionScheduleRequest<"delete">,
+          now,
+        );
+        break;
+      case "retry": {
+        const retry = request as SessionScheduleRequest<"retry">;
+        const existing = await store.findManualRun(actor, retry);
+        if (existing) return existing as SessionScheduleResponse<K>;
+        const run = await store.manualRun(actor, retry, now);
+        const outcome = await this.fire(run);
+        const saved = await store.findManualRun(actor, retry);
+        if (saved) return saved as SessionScheduleResponse<K>;
+        if (outcome === "deferred")
+          throw new SessionScheduleDeferredError(
+            "Retry could not be confirmed. Reuse the same requestId.",
+          );
+        throw new SessionScheduleRejectedError(
+          "The schedule changed before retry could be accepted.",
+        );
+      }
       case "create":
         schedule = await store.create(
           actor,
@@ -234,7 +267,7 @@ export class SessionScheduleService {
       target: schedule.target,
       reason: "definition",
     });
-    void this.wake();
+    if (operation !== "acknowledge") void this.wake();
     return schedule as SessionScheduleResponse<K>;
   }
 

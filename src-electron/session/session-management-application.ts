@@ -500,11 +500,12 @@ export class SessionManagementApplication {
           throw new SessionManagementError(error.code, error.message);
         if (
           error instanceof StorageWorkerUnknownOutcomeError &&
-          operation !== "command_get"
+          operation !== "command_get" &&
+          operation !== "command_list"
         )
           throw new SessionManagementError(
             "SESSION_COMMAND_UNCONFIRMED",
-            "The command operation was not confirmed. Use command_get with the original executionId (the requestId for command_run). Do not resend with a new ID.",
+            "The command operation was not confirmed. Use command_get with the original executionId (the requestId for command_run or command_retry). Do not resend with a new ID.",
             "unknown",
           );
         if (

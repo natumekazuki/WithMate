@@ -649,6 +649,239 @@ async function setup(
   };
 }
 
+/** 定期回・手動再実行・他の実行を、公開入口と実シェルを通して区別する。 */
+test(
+  "a scheduled command shares its error with Command Runs without acknowledging a different execution",
+  { timeout: 30_000 },
+  async (t) => {
+    const task = await setup(t);
+    await task.start();
+    const main = await task.begin(task.target);
+    const aux = await task.begin(task.auxTarget);
+    const id = randomUUID();
+    const originalInput = {
+      command: `node -e "const fs = require('node:fs'); console.error('stderr-tail'); if (!fs.existsSync('hold-retry')) process.exit(23); setInterval(() => { if (fs.existsSync('release-retry')) process.exit(23) }, 25);"`,
+      cwd: task.directory,
+      resume: "success",
+      checkInMinutes: 5,
+    };
+    await main.cli("schedule_create", {
+      id,
+      trigger: { kind: "cron", expression: "* * * * *" },
+      input: originalInput,
+    });
+    await task.evalSchedules("2030-01-01T00:01:00Z");
+    /** 実行 ID の履歴リンクは予約の公開読取から確認する。 */
+    const history = async () =>
+      sessionScheduleAgentSuccessSchemas.schedule_list_runs.parse(
+        await main.mcp("schedule_list_runs", { id }),
+      ).result.items;
+    const original = (await history())[0]!.executionId!;
+    await until(
+      async () => (await main.get(original)).unconfirmedError || undefined,
+    );
+    const first = await main.get(original);
+    assert.equal((await history())[0]!.unconfirmedError, true);
+    assert.match(await readFile(first.stderrPath, "utf8"), /stderr-tail/);
+    assert.deepEqual(
+      await main.mcp("command_list", {}),
+      await main.cli("command_list", { view: "unconfirmed" }),
+    );
+
+    const independent = randomUUID();
+    await main.mcp("command_run", { requestId: independent, ...originalInput });
+    await until(
+      async () => (await main.get(independent)).unconfirmedError || undefined,
+    );
+    const successful = randomUUID();
+    await main.cli("command_run", {
+      ...originalInput,
+      command: shellResult(0),
+      resume: "failure",
+      requestId: successful,
+    });
+    await until(
+      async () =>
+        (await main.get(successful)).state === "completed" || undefined,
+    );
+    const requestId = randomUUID();
+    const retry = { executionId: original, requestId };
+    const denied = await aux.cli("command_retry", retry, 1);
+    assert.equal(denied.code, "SESSION_COMMAND_NOT_FOUND");
+    assert.deepEqual(
+      await aux.mcp("command_acknowledge", { executionId: original }),
+      denied,
+    );
+    assert.deepEqual(
+      await aux.mcp("command_delete", { executionId: original }),
+      denied,
+    );
+
+    const held = task.holdLaunchStep("stopRequested", requestId);
+    await writeFile(join(task.directory, "hold-retry"), "");
+    const accepted = await main.cli("command_retry", retry);
+    await held.entered;
+    try {
+      assert.deepEqual(await main.mcp("command_retry", retry), accepted);
+      assert.equal((await main.get(requestId)).state, "running"); // claim, not spawn
+      assert.equal((await main.get(original)).unconfirmedError, true);
+      assert.equal((await history())[0]!.unconfirmedError, true);
+      const waiting = randomUUID();
+      await main.mcp("command_run", { ...originalInput, requestId: waiting });
+      assert.equal((await main.get(waiting)).state, "waiting");
+      const listed = sessionCommandSuccessSchemas.command_list.parse(
+        await main.mcp("command_list", {}),
+      ).result;
+      assert.deepEqual(
+        listed.items.map(({ executionId }) => executionId).sort(),
+        [original, independent].sort(),
+      );
+      const auxListed = sessionCommandSuccessSchemas.command_list.parse(
+        await aux.cli("command_list", {}),
+      ).result;
+      assert.deepEqual(auxListed.items, []);
+      const unsupported = await main.cli("command_list", { view: "all" }, 2);
+      assert.equal(unsupported.code, "SESSION_INVALID_REQUEST");
+      assert.deepEqual(
+        await main.mcp("command_list", { view: "all" }),
+        unsupported,
+      );
+      await main.cli("command_cancel", { executionId: waiting });
+    } finally {
+      held.release();
+    }
+    await until(
+      async () => !(await main.get(original)).unconfirmedError || undefined,
+    );
+    assert.equal((await main.get(requestId)).state, "running");
+    await writeFile(join(task.directory, "release-retry"), "");
+    const failedAgain = await until(async () => {
+      const result = await main.get(requestId);
+      return result.unconfirmedError ? result : undefined;
+    });
+    assert.equal(failedAgain.retryOf, original);
+    assert.equal(failedAgain.exitCode, first.exitCode);
+    assert.notEqual(failedAgain.stderrPath, first.stderrPath);
+    assert.equal((await main.get(original)).unconfirmedError, undefined);
+    assert.equal((await history())[0]!.unconfirmedError, undefined);
+    assert.equal((await main.get(independent)).unconfirmedError, true);
+    assert.match(await readFile(first.stderrPath, "utf8"), /stderr-tail/);
+
+    await main.mcp("command_acknowledge", { executionId: original });
+    assert.equal((await main.get(requestId)).unconfirmedError, true);
+    await main.cli("command_delete", { executionId: requestId });
+    /** 絞り込み結果はコマンド管理の公開読取で観測する。 */
+    const getPage = async (args: Record<string, unknown>) =>
+      sessionCommandSuccessSchemas.command_list
+        .parse(await main.mcp("command_list", args))
+        .result.items.map(({ executionId }) => executionId);
+    assert.deepEqual(await getPage({}), [independent]);
+    assert.deepEqual(await getPage({ view: "deleted" }), [requestId]);
+    assert.equal((await main.get(requestId)).exitCode, 23);
+    assert.match(await readFile(failedAgain.stderrPath, "utf8"), /stderr-tail/);
+
+    const pause = sessionScheduleAgentSuccessSchemas.schedule_pause.parse(
+      await main.mcp("schedule_pause", { id }),
+    ).result;
+    const once = { id, requestId: randomUUID() };
+    const manual = sessionScheduleAgentSuccessSchemas.schedule_retry.parse(
+      await main.cli("schedule_retry", once),
+    ).result;
+    const manualId = manual.executionId!;
+    assert.notEqual(manualId, original);
+    await until(
+      async () => (await main.get(manualId)).unconfirmedError || undefined,
+    );
+    assert.equal(
+      sessionScheduleAgentSuccessSchemas.schedule_retry.parse(
+        await main.mcp("schedule_retry", once),
+      ).result.executionId,
+      manualId,
+    );
+    const snapshot = sessionScheduleAgentSuccessSchemas.schedule_get.parse(
+      await main.mcp("schedule_get", { id }),
+    ).result;
+    assert.equal(snapshot.state, pause.state);
+    assert.equal(snapshot.nextAt, pause.nextAt);
+    await main.cli("schedule_resume", { id });
+    await task.evalSchedules("2030-01-01T00:02:00Z");
+    const regularId = (await history()).find(
+      (run) => run.occurrenceAt === "2030-01-01T00:02:00.000Z",
+    )!.executionId!;
+    await until(
+      async () => (await main.get(regularId)).unconfirmedError || undefined,
+    );
+    assert.equal((await main.get(manualId)).unconfirmedError, true);
+    await main.mcp("schedule_acknowledge", {
+      id,
+      occurrenceAt: manual.occurrenceAt,
+      attempt: manual.attempt,
+    });
+    assert.equal((await main.get(manualId)).unconfirmedError, undefined);
+    assert.equal((await main.get(independent)).unconfirmedError, true);
+    assert.equal((await main.get(regularId)).unconfirmedError, true);
+  },
+);
+
+/** 予約の一回実行を受け付けた後で、古い発火回が失敗してもそのエラーは別に残す。 */
+test(
+  "a scheduled command that fails after a manual retry was accepted stays unconfirmed",
+  { timeout: 30000 },
+  async (t) => {
+    const task = await setup(t);
+    await task.start();
+    const owner = await task.begin(task.target);
+    const scheduleId = randomUUID();
+    await owner.cli("schedule_create", {
+      id: scheduleId,
+      trigger: { kind: "cron", expression: "* * * * *" },
+      input: {
+        command: `node -e "const fs = require('node:fs'); console.log('started'); setInterval(() => { if (fs.existsSync('finish-schedule-command')) process.exit(43) }, 25);"`,
+        cwd: task.directory,
+        resume: "success",
+        checkInMinutes: 5,
+      },
+    });
+    await task.evalSchedules("2030-01-01T00:01:00Z");
+    const first = sessionScheduleAgentSuccessSchemas.schedule_list_runs.parse(
+      await owner.mcp("schedule_list_runs", { id: scheduleId }),
+    ).result.items[0]!.executionId!;
+    await until(
+      async () =>
+        (await readFile((await owner.get(first)).stdoutPath, "utf8")).includes(
+          "started",
+        ) || undefined,
+    );
+    const paused = sessionScheduleAgentSuccessSchemas.schedule_pause.parse(
+      await owner.mcp("schedule_pause", { id: scheduleId }),
+    ).result;
+    const manual = sessionScheduleAgentSuccessSchemas.schedule_retry.parse(
+      await owner.cli("schedule_retry", {
+        id: scheduleId,
+        requestId: randomUUID(),
+      }),
+    ).result;
+    assert.equal((await owner.get(manual.executionId!)).state, "waiting");
+    await writeFile(join(task.directory, "finish-schedule-command"), "");
+    await until(
+      async () =>
+        (await owner.get(manual.executionId!)).unconfirmedError || undefined,
+    );
+    const remaining = sessionCommandSuccessSchemas.command_list.parse(
+      await owner.cli("command_list", {}),
+    ).result.items;
+    assert.deepEqual(
+      remaining.map(({ executionId }) => executionId).sort(),
+      [first, manual.executionId].sort(),
+    );
+    const after = sessionScheduleAgentSuccessSchemas.schedule_get.parse(
+      await owner.mcp("schedule_get", { id: scheduleId }),
+    ).result;
+    assert.equal(after.state, paused.state);
+    assert.equal(after.nextAt, paused.nextAt);
+  },
+);
+
 /** 両公開入口・実シェル・通常ターンの永続受付を通し、条件と冪等性を検証する。 */
 test(
   "owned shell resumes only on matching real exit codes via MCP and bundled CLI",
@@ -1347,6 +1580,105 @@ test("command list rank and eligibility use the saved owner incarnation", async 
     (await readHomeCommandRunItem(store, current, last.executionId))
       .waitingPosition,
     1,
+  );
+});
+
+/** 同じ ID の別世代と区別して、Home の未確認一覧だけから旧個体を除く。 */
+test("Home keeps historical Auxiliary result and logs without counting its errors", async (t) => {
+  const task = await setup(t);
+  const store = task.store().command;
+  const prior = await store.accept({
+    target: task.auxTarget,
+    executionId: randomUUID(),
+    source: null,
+    input: {
+      command: "echo old",
+      cwd: task.directory,
+      resume: "success",
+      checkInMinutes: 15,
+    },
+    recipient: task.recipient,
+  });
+  assert.equal((await store.claim())?.executionId, prior.executionId);
+  await writeFile(prior.stderrPath, "old failure");
+  await store.finish(prior.executionId, {
+    state: "completed",
+    exitCode: 47,
+    error: null,
+  });
+  assert.equal(
+    (await store.list(undefined, "", 0, { unconfirmedOnly: true })).items
+      .length,
+    1,
+  );
+  replaceAuxiliaryIncarnation(task.directory, task.auxTarget.sessionId);
+  assert.deepEqual(
+    (await store.list(undefined, "", 0, { unconfirmedOnly: true })).items,
+    [],
+  );
+  const historical = (await store.list()).items[0]!.result;
+  assert.equal(historical.executionId, prior.executionId);
+  assert.equal(historical.unconfirmedError, undefined);
+  assert.equal(
+    (await store.getHomeHistory(task.auxTarget, prior.executionId)).exitCode,
+    47,
+  );
+  assert.equal(await readFile(historical.stderrPath, "utf8"), "old failure");
+  await assert.rejects(
+    store.review(
+      { target: task.auxTarget, turnId: null },
+      prior.executionId,
+      false,
+    ),
+    /replaced|deleted/,
+  );
+  await assert.rejects(
+    store.getHomeHistory(
+      { ...task.auxTarget, mainIncarnationId: "other-main" },
+      prior.executionId,
+    ),
+    /not found/,
+  );
+  const current = await store.accept({
+    target: { ...task.auxTarget, incarnationId: "2026-11-29T06:00:00.000Z" },
+    executionId: randomUUID(),
+    source: null,
+    input: {
+      command: "echo new",
+      cwd: task.directory,
+      resume: "success",
+      checkInMinutes: 15,
+    },
+    recipient: task.recipient,
+  });
+  assert.equal((await store.claim())?.executionId, current.executionId);
+  await store.finish(current.executionId, {
+    state: "completed",
+    exitCode: 48,
+    error: null,
+  });
+  assert.deepEqual(
+    (await store.list(undefined, "", 0, { unconfirmedOnly: true })).items.map(
+      ({ result }) => result.executionId,
+    ),
+    [current.executionId],
+  );
+  const db = openAppDatabase(join(task.directory, "withmate-v6.db"));
+  try {
+    db.prepare("UPDATE sessions_v6 SET incarnation_id = ? WHERE id = ?").run(
+      randomUUID(),
+      task.target.sessionId,
+    );
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(
+    (await store.list(undefined, "", 0, { unconfirmedOnly: true })).items,
+    [],
+  );
+  assert.equal(
+    (await store.getHomeHistory(current.target, current.executionId)).exitCode,
+    48,
   );
 });
 

@@ -180,10 +180,23 @@ export const sessionScheduleRequestSchemas = {
     .object({ id: uuid, expectedRevision: revision.optional() })
     .strict(),
   get: z.object({ id: uuid }).strict(),
+  acknowledge: z.strictObject({
+    id: uuid,
+    occurrenceAt: isoDateTime,
+    attempt: z.number().int().positive(),
+  }),
+  retry: z.strictObject({
+    id: uuid,
+    requestId: uuid,
+    expectedRevision: revision.optional(),
+  }),
+  delete: z.strictObject({ id: uuid, expectedRevision: revision.optional() }),
   list: z
     .object({
       target: sessionTargetSchema.optional(),
       state: sessionScheduleStateSchema.optional(),
+      unconfirmedOnly: z.boolean().optional(),
+      deletedOnly: z.boolean().optional(),
       ...page,
     })
     .strict(),
@@ -231,6 +244,7 @@ export const sessionScheduleRunSchema = z
     retryAt: isoDateTime.nullable(),
     executionId: sessionCommandExecutionIdSchema.optional(),
     commandResult: sessionCommandResultSchema.optional(),
+    unconfirmedError: z.boolean().optional(),
   })
   .strict();
 
@@ -253,9 +267,12 @@ export const sessionScheduleSchema = z
     pauseReason: z.string().nullable(),
     revision,
     nextAt: isoDateTime.nullable(),
+    nextRetryAt: isoDateTime.optional(),
     createdAt: isoDateTime,
     updatedAt: isoDateTime,
     latestRun: sessionScheduleRunSchema.nullable(),
+    unconfirmedRun: sessionScheduleRunSchema.optional(),
+    deleted: z.boolean().optional(),
   })
   .strict();
 
@@ -287,6 +304,9 @@ export const sessionScheduleResponseSchemas = {
   get: sessionScheduleSchema,
   list: sessionSchedulePageSchema,
   list_runs: sessionScheduleRunPageSchema,
+  acknowledge: sessionScheduleSchema,
+  retry: sessionScheduleRunSchema,
+  delete: sessionScheduleSchema,
 } as const;
 
 /** 予約定義の起動条件。 */

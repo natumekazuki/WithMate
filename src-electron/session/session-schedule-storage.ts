@@ -1,7 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import type {
-  SessionCommandInput,
   SessionCommandResult,
   SessionCommandSource,
   StoredSessionCommandInput,
@@ -57,6 +56,14 @@ import {
   type SessionCommandRecipient,
 } from "./session-command-storage.js";
 import { SessionCommandRejectedError } from "./session-command-errors.js";
+import { LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES } from "../../src-shared/session/session-command.js";
+import {
+  acknowledgeScheduleRunsThrough,
+  commandRunCurrentOwnerSql,
+  projectCommandRun,
+  scheduleRunUnconfirmedSql,
+  snapshotScheduleErrors,
+} from "./session-run-error-state.js";
 
 /** 保存行の定義JSON。対象・条件・有効期間・入力・登録主体と、WithMate が止めた理由を持つ。 */
 type Definition = {
@@ -80,6 +87,7 @@ type ScheduleRow = {
   definition_json: string;
   created_at: string;
   updated_at: string;
+  deleted: number;
 };
 /** 試行の保存行に、指している受付の状態を加えたもの。 */
 type RunRow = {
@@ -96,6 +104,11 @@ type RunRow = {
   receipt_reason: string | null;
   execution_id: string | null;
   command_result_json: string | null;
+  command_deleted: number | null;
+  command_acknowledged: number | null;
+  command_retry_of: string | null;
+  command_current_owner: number | null;
+  unconfirmed_error: number;
 };
 
 /** Main が受付前検証へ回す、期限が来た一回分の試行。 */
@@ -106,6 +119,7 @@ type ScheduleDue = {
   occurrenceAt: string;
   attempt: number;
   previousReceiptId?: string;
+  manual?: { actor: SessionScheduleActor; requestId: string };
 };
 
 /** 通常 Turn だけが送信前検証と再試行を使う。 */
@@ -135,14 +149,19 @@ export type SessionScheduleFireResult =
   | { outcome: "skipped" | "stale" };
 
 const runColumns = `r.*, q.state AS receipt_state, q.turn_id AS receipt_turn_id, q.reason AS receipt_reason,
-    c.result_json AS command_result_json
+    c.result_json AS command_result_json, c.deleted AS command_deleted,
+    c.error_acknowledged AS command_acknowledged, c.retry_of AS command_retry_of,
+    ${commandRunCurrentOwnerSql("c")} AS command_current_owner,
+    ${scheduleRunUnconfirmedSql} AS unconfirmed_error
   FROM session_schedule_runs_v9 r LEFT JOIN session_turn_queue_v6 q ON q.id = r.receipt_id
+  JOIN session_schedules_v9 parent ON parent.id = r.schedule_id
   LEFT JOIN session_commands c ON c.execution_id = r.execution_id`;
 // 前回分が受付待ち・実行中・再試行待ち・結果照合待ちなら、重なった回を積み増さない。
 const unfinishedRunSql = `SELECT 1 FROM session_schedule_runs_v9 r
   LEFT JOIN session_turn_queue_v6 q ON q.id = r.receipt_id
   LEFT JOIN session_commands c ON c.execution_id = r.execution_id
-  WHERE r.schedule_id = ? AND (r.retry_at IS NOT NULL OR q.state IN ('queued','starting','running','interrupted')
+  WHERE r.schedule_id = ? AND r.manual_request_id IS NULL
+    AND (r.retry_at IS NOT NULL OR q.state IN ('queued','starting','running','interrupted')
     OR c.state IN ('waiting','running','stopping'))
   LIMIT 1`;
 
@@ -480,6 +499,129 @@ export class SessionScheduleStorage {
     });
   }
 
+  /** 画面・クライアントが見ていた試行に固定して、新しいエラーを誤って消さない。 */
+  acknowledge(
+    actor: SessionScheduleActor,
+    request: SessionScheduleRequest<"acknowledge">,
+  ): SessionSchedule {
+    return this.mutate(actor, () => {
+      const row = this.ownSchedule(actor, request.id);
+      this.assertCurrentTarget(this.definition(row).target);
+      const run = this.db
+        .prepare(
+          `SELECT ${runColumns} WHERE r.schedule_id = ? AND r.occurrence_at = ? AND r.attempt = ?`,
+        )
+        .get(row.id, request.occurrenceAt, request.attempt) as
+        RunRow | undefined;
+      if (!run)
+        throw new SessionScheduleRejectedError(
+          "The schedule attempt was not found.",
+        );
+      // コマンド履歴と同じ実行を確認する場合は、その executionId 以外を巻き込まない。
+      if (run.execution_id && run.unconfirmed_error) {
+        this.db
+          .prepare(
+            "UPDATE session_commands SET error_acknowledged = 1 WHERE execution_id = ?",
+          )
+          .run(run.execution_id);
+      } else if (!run.execution_id && run.unconfirmed_error) {
+        this.db
+          .prepare(
+            `UPDATE session_schedule_runs_v9 SET error_acknowledged = 1
+          WHERE schedule_id = ? AND occurrence_at = ? AND attempt = ?`,
+          )
+          .run(row.id, request.occurrenceAt, request.attempt);
+      }
+      return this.project(row);
+    });
+  }
+
+  /** 将来分だけ停止し、既存の受付・履歴への参照を維持する。 */
+  delete(
+    actor: SessionScheduleActor,
+    request: SessionScheduleRequest<"delete">,
+    now: string,
+  ): SessionSchedule {
+    return this.mutate(actor, () => {
+      const row = this.ownSchedule(actor, request.id);
+      if (row.deleted) return this.project(row);
+      this.assertCurrentTarget(this.definition(row).target);
+      if (
+        request.expectedRevision !== undefined &&
+        request.expectedRevision !== row.revision
+      )
+        throw new SessionScheduleRejectedError("Schedule revision conflict.");
+      this.clearRetries(row.id);
+      const latest = this.db
+        .prepare(
+          `SELECT occurrence_at, attempt FROM session_schedule_runs_v9
+        WHERE schedule_id = ? ORDER BY occurrence_at DESC, attempt DESC LIMIT 1`,
+        )
+        .get(row.id) as { occurrence_at: string; attempt: number } | undefined;
+      if (latest)
+        acknowledgeScheduleRunsThrough(
+          this.db,
+          row.id,
+          latest.occurrence_at,
+          latest.attempt,
+        );
+      this.db
+        .prepare(
+          `UPDATE session_schedules_v9 SET deleted = 1, state = 'canceled',
+        revision = revision + 1, next_at = NULL, pending_occurrence_at = NULL, updated_at = ? WHERE id = ?`,
+        )
+        .run(now, row.id);
+      return this.project(this.required(row.id));
+    });
+  }
+
+  /** 再送時は定義の最新状態で再発火せず、同じ要求で保存済みの試行を返す。 */
+  findManualRun(
+    actor: SessionScheduleActor,
+    request: SessionScheduleRequest<"retry">,
+  ): SessionScheduleRun | null {
+    this.assertActor(actor);
+    this.ownSchedule(actor, request.id);
+    const run = this.db
+      .prepare(
+        `SELECT ${runColumns} WHERE r.schedule_id = ? AND r.manual_request_id = ?`,
+      )
+      .get(request.id, request.requestId) as RunRow | undefined;
+    return run ? this.projectRun(run) : null;
+  }
+
+  /** 手動の一回実行にも受付前検証を通すため、保存済みの版と入力を採取する。 */
+  manualRun(
+    actor: SessionScheduleActor,
+    request: SessionScheduleRequest<"retry">,
+    now: string,
+  ): SessionScheduleDueRun {
+    this.assertActor(actor);
+    const row = this.ownSchedule(actor, request.id);
+    if (row.deleted)
+      throw new SessionScheduleRejectedError(
+        "A deleted schedule cannot be retried.",
+      );
+    if (
+      request.expectedRevision !== undefined &&
+      request.expectedRevision !== row.revision
+    )
+      throw new SessionScheduleRejectedError("Schedule revision conflict.");
+    const definition = this.definition(row);
+    this.assertCurrentTarget(definition.target);
+    const common = {
+      scheduleId: row.id,
+      revision: row.revision,
+      target: definition.target,
+      occurrenceAt: now,
+      attempt: 1,
+      manual: { actor, requestId: request.requestId },
+    };
+    return "command" in definition.input
+      ? { ...common, command: definition.input }
+      : { ...common, ...definition.input };
+  }
+
   /** 予約を次回予定順に並べる。Agent は自分の個体だけ、GUI は対象を省略すると全体を読む。 */
   list(
     actor: SessionScheduleActor,
@@ -491,7 +633,11 @@ export class SessionScheduleStorage {
       if (request.target) this.assertActorTarget(actor, request.target);
       const target =
         actor.kind === "user" ? request.target : this.actorTarget(actor);
-      const clauses: string[] = [];
+      const clauses = [request.deletedOnly ? "s.deleted = 1" : "s.deleted = 0"];
+      if (request.unconfirmedOnly)
+        clauses.push(
+          `EXISTS (SELECT ${runColumns} WHERE r.schedule_id = s.id AND ${scheduleRunUnconfirmedSql})`,
+        );
       const args: Array<string | null> = [];
       if (target) {
         clauses.push(
@@ -508,7 +654,7 @@ export class SessionScheduleStorage {
       const limit = request.limit ?? 50;
       const total = (
         this.db
-          .prepare(`SELECT count(*) AS n FROM session_schedules_v9 ${where}`)
+          .prepare(`SELECT count(*) AS n FROM session_schedules_v9 s ${where}`)
           .get(...args) as { n: number }
       ).n;
       const rows = this.db
@@ -765,6 +911,16 @@ export class SessionScheduleStorage {
     let cleanup: (() => void) | undefined;
     try {
       result = this.transaction(() => {
+        if (run.manual) {
+          if (
+            this.findManualRun(run.manual.actor, {
+              id: run.scheduleId,
+              requestId: run.manual.requestId,
+            })
+          )
+            return { outcome: "stale" as const };
+          run = this.withManualAttempt(run);
+        }
         const existing = this.db
           .prepare(
             "SELECT receipt_id, execution_id FROM session_schedule_runs_v9 WHERE schedule_id = ? AND occurrence_at = ? AND attempt = ?",
@@ -790,8 +946,9 @@ export class SessionScheduleStorage {
         const row = this.claimable(run, now);
         if (!row) return { outcome: "stale" as const };
         const definition = this.definition(row);
-        this.assertCurrentTarget(definition.target);
+        if (!run.manual) this.assertCurrentTarget(definition.target);
         if (
+          !run.manual &&
           run.attempt === 1 &&
           this.blocksNewOccurrence(
             run.scheduleId,
@@ -807,7 +964,7 @@ export class SessionScheduleStorage {
             !run.command ||
             !("recipient" in captured) ||
             !this.userDataPath ||
-            run.attempt !== 1 ||
+            (!run.manual && run.attempt !== 1) ||
             !isDeepStrictEqual(run.command, definition.input)
           )
             throw new Error("The scheduled command input does not match.");
@@ -819,7 +976,12 @@ export class SessionScheduleStorage {
               executionId: captured.executionId,
               target: definition.target,
               source: definition.commandSource ?? null,
-              input: definition.input as SessionCommandInput,
+              input: {
+                ...run.command,
+                checkInMinutes:
+                  run.command.checkInMinutes ??
+                  LEGACY_SESSION_COMMAND_CHECK_IN_MINUTES,
+              },
               recipient: captured.recipient,
             },
             (undo) => {
@@ -836,13 +998,14 @@ export class SessionScheduleStorage {
         if (run.command || "recipient" in captured)
           throw new Error("The scheduled Turn input does not match.");
         const origin = captured.origin;
+        const attachments = run.attachments;
         const attachmentsMatch =
-          run.attachments === undefined ||
-          (captured.attachments.length === run.attachments.length &&
+          attachments === undefined ||
+          (captured.attachments.length === attachments.length &&
             captured.attachments.every(
               (item, index) =>
-                item.absolutePath === run.attachments![index]?.absolutePath &&
-                item.kind === run.attachments![index]?.kind,
+                item.absolutePath === attachments[index]?.absolutePath &&
+                item.kind === attachments[index]?.kind,
             ));
         if (
           origin?.kind !== "schedule" ||
@@ -891,6 +1054,16 @@ export class SessionScheduleStorage {
     now: string,
   ): SessionScheduleFireResult {
     return this.transaction(() => {
+      if (run.manual) {
+        if (
+          this.findManualRun(run.manual.actor, {
+            id: run.scheduleId,
+            requestId: run.manual.requestId,
+          })
+        )
+          return { outcome: "stale" as const };
+        run = this.withManualAttempt(run);
+      }
       const row = this.claimable(run, now);
       if (
         !row ||
@@ -905,13 +1078,14 @@ export class SessionScheduleStorage {
       const definition = this.definition(row);
       this.settleTrigger(run, definition, now);
       if (
-        (run.command && isDeepStrictEqual(run.command, definition.input)) ||
-        (!run.command &&
-          isCurrentSessionScheduleInput(
-            definition.input,
-            run.userMessage,
-            run.executionOptions,
-          ))
+        !run.manual &&
+        ((run.command && isDeepStrictEqual(run.command, definition.input)) ||
+          (!run.command &&
+            isCurrentSessionScheduleInput(
+              definition.input,
+              run.userMessage,
+              run.executionOptions,
+            )))
       )
         pauseSessionScheduleForInvalidInput(
           this.db,
@@ -929,6 +1103,20 @@ export class SessionScheduleStorage {
     now: string,
   ): ScheduleRow | null {
     const row = this.row(run.scheduleId);
+    if (run.manual) {
+      this.assertActor(run.manual.actor);
+      assertRuntimeTurnAdmission();
+      const owned = this.ownSchedule(run.manual.actor, run.scheduleId);
+      if (owned.deleted || owned.revision !== run.revision) return null;
+      // 受付前検証中に個体が失効したら、拒否履歴も含めて書き込まない。
+      try {
+        this.assertCurrentTarget(this.definition(owned).target);
+      } catch (error) {
+        if (error instanceof SessionScheduleRejectedError) return null;
+        throw error;
+      }
+      return owned;
+    }
     if (!row || row.revision !== run.revision || row.state !== "active")
       return null;
     if (run.attempt === 1) {
@@ -949,6 +1137,28 @@ export class SessionScheduleStorage {
     return previous ? row : null;
   }
 
+  /** 手動実行と通常の発火回が同じ時刻に重なっても、別の試行として残す。 */
+  private withManualAttempt(run: SessionScheduleDueRun): SessionScheduleDueRun {
+    const row = this.required(run.scheduleId);
+    const definition = this.definition(row);
+    let occurrenceAt = run.occurrenceAt;
+    // その同じ瞬間に起きる定期回の (occurrence_at, attempt=1) を手動実行で奪わない。
+    if (
+      this.latestDue(row, definition, occurrenceAt) === occurrenceAt ||
+      occurrenceAt === row.next_at ||
+      occurrenceAt === row.pending_occurrence_at
+    ) {
+      occurrenceAt = new Date(Date.parse(occurrenceAt) + 1).toISOString();
+    }
+    const { attempt } = this.db
+      .prepare(
+        `SELECT COALESCE(MAX(attempt), 0) + 1 AS attempt
+      FROM session_schedule_runs_v9 WHERE schedule_id = ? AND occurrence_at = ?`,
+      )
+      .get(run.scheduleId, occurrenceAt) as { attempt: number };
+    return { ...run, occurrenceAt, attempt };
+  }
+
   /** 試行を保存する。受付を作らなかった試行は理由だけを持つ。 */
   private insertRun(
     run: SessionScheduleDueRun,
@@ -959,8 +1169,8 @@ export class SessionScheduleStorage {
   ): void {
     this.db
       .prepare(
-        `INSERT INTO session_schedule_runs_v9 (schedule_id, occurrence_at, attempt, fired_at, receipt_id, reason, execution_id)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO session_schedule_runs_v9 (schedule_id, occurrence_at, attempt, fired_at, receipt_id, reason, execution_id, manual_request_id, manual_error_attempts_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         run.scheduleId,
@@ -970,6 +1180,15 @@ export class SessionScheduleStorage {
         receiptId,
         reason,
         executionId,
+        run.manual?.requestId ?? null,
+        run.manual && (receiptId || executionId)
+          ? snapshotScheduleErrors(
+              this.db,
+              run.scheduleId,
+              run.occurrenceAt,
+              run.attempt,
+            )
+          : null,
       );
   }
 
@@ -979,6 +1198,7 @@ export class SessionScheduleStorage {
     definition: Definition,
     now: string,
   ): void {
+    if (run.manual) return;
     if (run.attempt === 1) {
       this.advance(run.scheduleId, definition, now);
       return;
@@ -1057,6 +1277,10 @@ export class SessionScheduleStorage {
   ): SessionSchedule {
     return this.mutate(actor, () => {
       const row = this.ownSchedule(actor, request.id);
+      if (row.deleted)
+        throw new SessionScheduleRejectedError(
+          "A deleted schedule cannot be changed.",
+        );
       const definition = this.definition(row);
       if (
         request.expectedRevision !== undefined &&
@@ -1307,6 +1531,23 @@ export class SessionScheduleStorage {
         `SELECT ${runColumns} WHERE r.schedule_id = ? ORDER BY r.occurrence_at DESC, r.attempt DESC LIMIT 1`,
       )
       .get(row.id) as RunRow | undefined;
+    const unconfirmed = row.deleted
+      ? undefined
+      : (this.db
+          .prepare(
+            `SELECT ${runColumns} WHERE r.schedule_id = ? AND ${scheduleRunUnconfirmedSql}
+        ORDER BY r.occurrence_at DESC, r.attempt DESC LIMIT 1`,
+          )
+          .get(row.id) as RunRow | undefined);
+    const retry =
+      row.state === "active"
+        ? (this.db
+            .prepare(
+              `SELECT MIN(retry_at) AS at
+      FROM session_schedule_runs_v9 WHERE schedule_id = ? AND retry_at IS NOT NULL`,
+            )
+            .get(row.id) as { at: string | null })
+        : null;
     return {
       id: row.id,
       target: definition.target,
@@ -1326,15 +1567,26 @@ export class SessionScheduleStorage {
           ? (row.pending_occurrence_at ?? row.next_at)
           : null,
       createdAt: row.created_at,
+      ...(retry?.at ? { nextRetryAt: retry.at } : {}),
       updatedAt: row.updated_at,
       latestRun: latest ? this.projectRun(latest) : null,
+      ...(row.deleted ? { deleted: true } : {}),
+      ...(unconfirmed ? { unconfirmedRun: this.projectRun(unconfirmed) } : {}),
     };
   }
 
   /** 試行の保存行と受付状態を公開用の試行に変換する。 */
   private projectRun(run: RunRow): SessionScheduleRun {
     const command = run.command_result_json
-      ? (JSON.parse(run.command_result_json) as SessionCommandResult)
+      ? projectCommandRun(
+          JSON.parse(run.command_result_json) as SessionCommandResult,
+          {
+            deleted: run.command_deleted ?? 0,
+            error_acknowledged: run.command_acknowledged ?? 0,
+            retry_of: run.command_retry_of,
+            current_owner: run.command_current_owner ?? 0,
+          },
+        )
       : null;
     return {
       scheduleId: run.schedule_id,
@@ -1363,6 +1615,7 @@ export class SessionScheduleStorage {
       retryAt: run.retry_at,
       ...(run.execution_id && { executionId: run.execution_id }),
       ...(command && { commandResult: command }),
+      ...(run.unconfirmed_error ? { unconfirmedError: true } : {}),
     };
   }
 

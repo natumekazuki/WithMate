@@ -26,7 +26,7 @@ import {
   matchesScheduleSearch,
   scheduleActorToTarget,
   sessionTargetKey,
-  toScheduleListStateFilter,
+  toScheduleListFilter,
   type ScheduleStatusFilter,
 } from "./schedule-projection.js";
 
@@ -199,7 +199,7 @@ async function fetchSearchedSchedules(options: {
     "executeSessionSchedule" | "resolveSessionScheduleTargets"
   >;
   target: SessionTarget | null;
-  state: ReturnType<typeof toScheduleListStateFilter>;
+  filter: ReturnType<typeof toScheduleListFilter>;
   searchText: string;
   loadedPageCount: number;
   isCurrent: () => boolean;
@@ -220,7 +220,7 @@ async function fetchSearchedSchedules(options: {
     if (!options.isCurrent()) return null;
     const result = await invokeScheduleOperation(options.api, "list", {
       ...(options.target ? { target: options.target } : {}),
-      ...(options.state ? { state: options.state } : {}),
+      ...options.filter,
       offset,
       limit: SCHEDULE_SEARCH_SCAN_LIMIT,
     });
@@ -374,7 +374,7 @@ export function useHomeSchedules(
       const own = ++generationRef.current;
       loadingMoreRef.current = false;
       const target = selectedTargetRef.current;
-      const state = toScheduleListStateFilter(statusFilterRef.current);
+      const filter = toScheduleListFilter(statusFilterRef.current);
       const search = searchTextRef.current;
       const targetPageCount = replaceList ? 1 : loadedPagesRef.current;
       setSnapshot((current) => ({
@@ -396,7 +396,7 @@ export function useHomeSchedules(
         void fetchSearchedSchedules({
           api,
           target,
-          state,
+          filter,
           searchText: search,
           loadedPageCount: targetPageCount,
           /** この検索取得が最新世代のままか判定する。 */
@@ -442,7 +442,7 @@ export function useHomeSchedules(
         fetchPage: async (offset, limit) => {
           const result = await invokeScheduleOperation(api, "list", {
             ...(target ? { target } : {}),
-            ...(state ? { state } : {}),
+            ...filter,
             offset,
             limit,
           });
@@ -606,7 +606,7 @@ export function useHomeSchedules(
     loadingMoreRef.current = true;
     const offset = snapshot.nextOffset;
     const target = selectedTargetRef.current;
-    const state = toScheduleListStateFilter(statusFilterRef.current);
+    const filter = toScheduleListFilter(statusFilterRef.current);
     setSnapshot((current) => ({
       ...current,
       loadingMore: true,
@@ -614,7 +614,7 @@ export function useHomeSchedules(
     }));
     void invokeScheduleOperation(api, "list", {
       ...(target ? { target } : {}),
-      ...(state ? { state } : {}),
+      ...filter,
       offset,
       limit: SCHEDULE_PAGE_LIMIT,
     })

@@ -3,7 +3,6 @@ import type { SessionCommandResult } from "../../src-shared/session/session-comm
 import type {
   SessionCommandWindowItem,
   SessionCommandWindowPage,
-  SessionScheduleWindowApi,
 } from "../../src-shared/session/session-schedule-window-contract.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import { ErrorDetailsButton } from "../ui/error-details.js";
@@ -25,18 +24,23 @@ import {
   schedulePromptSummary,
 } from "./schedule-projection.js";
 import { ScheduleActionButton } from "./ScheduleControls.js";
+import type { HomeSchedulesApi } from "./use-home-schedules.js";
 
 /** 即時分と予約分を一覧表示し、実行管理が算出した待機順位と個別操作を提供する。 */
 export function CommandRuns({
   api,
   target,
   search,
+  unconfirmedOnly = false,
+  deletedOnly = false,
   targetLabel,
   onSelectCommand,
 }: {
-  api: SessionScheduleWindowApi;
+  api: HomeSchedulesApi;
   target: SessionTarget | null;
   search: string;
+  unconfirmedOnly?: boolean;
+  deletedOnly?: boolean;
   targetLabel: (target: SessionTarget) => string;
   onSelectCommand?: (item: SessionCommandWindowItem) => void;
 }) {
@@ -61,7 +65,7 @@ export function CommandRuns({
   useEffect(() => {
     requestPage((page) => (page.offset === 0 ? page : { offset: 0 }));
     setLoaded(null);
-  }, [targetKey, search]);
+  }, [targetKey, search, unconfirmedOnly, deletedOnly]);
 
   useEffect(() => {
     let active = true;
@@ -72,6 +76,8 @@ export function CommandRuns({
         target: target ?? undefined,
         search,
         offset: requestedPage.offset,
+        ...(unconfirmedOnly ? { unconfirmedOnly } : {}),
+        ...(deletedOnly ? { deletedOnly } : {}),
       })
       .then((value) => {
         if (!active) return;
@@ -93,10 +99,22 @@ export function CommandRuns({
     return () => {
       active = false;
     };
-  }, [api, targetKey, search, requestedPage, tick]);
+  }, [
+    api,
+    targetKey,
+    search,
+    requestedPage,
+    tick,
+    unconfirmedOnly,
+    deletedOnly,
+  ]);
 
   useEffect(
     () => api.subscribeSessionSchedulesChanged(() => setTick((n) => n + 1)),
+    [api],
+  );
+  useEffect(
+    () => api.subscribeSessionInvalidation?.(() => setTick((n) => n + 1)),
     [api],
   );
 
@@ -196,6 +214,11 @@ export function CommandRuns({
                 ) : null}
               </div>
               <div className="home-schedule-aside">
+                {result.unconfirmedError ? (
+                  <span className="schedule-status-badge tone-warning">
+                    Unconfirmed Error
+                  </span>
+                ) : null}
                 <span className={`schedule-status-badge tone-${state.tone}`}>
                   {state.label}
                 </span>

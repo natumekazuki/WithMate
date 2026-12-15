@@ -11,6 +11,7 @@ import type {
   SessionScheduleRun,
 } from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import type { SessionCommandResult } from "../../src-shared/session/session-command.js";
 import type { SessionSummaryInvalidation } from "../../src-shared/session/session-state.js";
 import type { SessionScheduleWindowApi } from "../../src-shared/session/session-schedule-window-contract.js";
 import { HomeSchedulesPanel } from "../../src/home/HomeSchedulesPanel.js";
@@ -26,7 +27,7 @@ import {
   getActiveRetryAt,
   resolveEffectiveNextAt,
   schedulePromptSummary,
-  toScheduleListStateFilter,
+  toScheduleListFilter,
   type ScheduleStatusFilter,
 } from "../../src/schedules/schedule-projection.js";
 import {
@@ -184,10 +185,10 @@ test("schedule-projection distinguishes canceled schedules from pending retries 
     formatScheduleRunStatus(retryingRun, { allowRetrying: false }).label,
     "Failed",
   );
-  assert.equal(toScheduleListStateFilter("all"), undefined);
-  assert.equal(toScheduleListStateFilter("active"), "active");
-  assert.equal(toScheduleListStateFilter("paused"), "paused");
-  assert.equal(toScheduleListStateFilter("canceled"), "canceled");
+  assert.deepEqual(toScheduleListFilter("all"), {});
+  assert.deepEqual(toScheduleListFilter("active"), { state: "active" });
+  assert.deepEqual(toScheduleListFilter("paused"), { state: "paused" });
+  assert.deepEqual(toScheduleListFilter("canceled"), { state: "canceled" });
 
   // 単発予約の最新試行が canceled / completed でも、active 定義自体は "Completed" で上書きしない。
   const activeOnceCanceledTurn: SessionSchedule = {
@@ -693,6 +694,220 @@ function createDeferred<T>() {
   return { promise, resolve, reject };
 }
 
+/** 予約履歴とコマンド詳細で操作中・遅延再読込の両方から、フォーカス中の操作が消えても Escape が使える。 */
+test("error actions keep keyboard focus in schedule and command details after delayed refresh", async () => {
+  const { dom, cleanup } = setupDom();
+  const doc = dom.window.document;
+  dom.window.confirm = () => true;
+  const target: SessionTarget = {
+    kind: "main",
+    sessionId: "error-focus-main",
+    incarnationId: "inc",
+  };
+  const schedule = { ...makeScheduleFixture(0, target, "paused"), revision: 4 };
+  const at = schedule.updatedAt;
+  let result: SessionCommandResult = {
+    target,
+    source: null,
+    executionId: randomUUID(),
+    command: "exit 2",
+    cwd: "C:/work",
+    resume: "success",
+    state: "completed",
+    exitCode: 2,
+    acceptedAt: at,
+    startedAt: at,
+    finishedAt: at,
+    resultPath: "C:/work/result.json",
+    stdoutPath: "C:/work/stdout.log",
+    stderrPath: "C:/work/stderr.log",
+    error: null,
+    unconfirmedError: true,
+  };
+  /** 予約履歴とコマンド詳細に同じ実行の状態を返す。 */
+  const run = (): SessionScheduleRun => ({
+    scheduleId: schedule.id,
+    attempt: 1,
+    occurrenceAt: at,
+    firedAt: at,
+    receiptId: null,
+    receiptState: null,
+    turnId: null,
+    executionId: result.executionId,
+    commandResult: result,
+    reason: null,
+    retryAt: null,
+    status: "failed",
+    ...(result.unconfirmedError ? { unconfirmedError: true } : {}),
+  });
+  const ack = createDeferred<void>();
+  const scheduleReload = createDeferred<SessionScheduleRun>();
+  const commandDelete = createDeferred<void>();
+  const commandReload = createDeferred<SessionCommandResult>();
+  let holdScheduleRuns = false;
+  let holdCommand = false;
+  const revisionInputs: number[] = [];
+  const api: SessionScheduleWindowApi = {
+    executeSessionSchedule: (async (
+      op: SessionScheduleOperation,
+      request: { expectedRevision?: number },
+    ) => {
+      if (op === "list")
+        return {
+          ok: true,
+          data: { items: [schedule], nextOffset: null, total: 1 },
+        };
+      if (op === "list_runs")
+        return {
+          ok: true,
+          data: {
+            items: [holdScheduleRuns ? await scheduleReload.promise : run()],
+            total: 1,
+            nextOffset: null,
+          },
+        };
+      if (op === "acknowledge") {
+        await ack.promise;
+        holdScheduleRuns = true;
+      }
+      if (op === "retry") {
+        revisionInputs.push(request.expectedRevision!);
+        return { ok: true, data: run() };
+      }
+      return { ok: true, data: schedule };
+    }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 削除の受付応答と削除済みの読取を分けて、遅い反映を再現する。 */
+    executeScheduledCommand: async ({ operation }) => {
+      if (operation === "get")
+        return {
+          ok: true,
+          data: {
+            result: holdCommand ? await commandReload.promise : result,
+            waitingPosition: null,
+          },
+        };
+      if (operation === "delete") {
+        await commandDelete.promise;
+        holdCommand = true;
+      }
+      return { ok: true, data: undefined };
+    },
+    /** 宛先候補の選択はこの操作の対象外。 */
+    listSessionScheduleTargets: async () => [],
+    /** 現行個体の操作を有効にしてから、応答と遅い再読込を検証する。 */
+    resolveSessionScheduleTargets: async (targets) =>
+      targets.map((target) => ({
+        target,
+        title: "Focus Main",
+        parentTitle: null,
+        characterName: "",
+        characterIconPath: "",
+        exists: true,
+        currentIncarnation: true,
+      })),
+    /** 再読込は操作の応答で始まり、変更通知には頼らない。 */
+    subscribeSessionSchedulesChanged: () => () => {},
+    /** パネルはこの画面の中で開く。 */
+    openHomeSchedules: async () => {},
+    /** 別画面からパネルを開く通知は配信しない。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** コマンド履歴から会話画面への遷移は使わない。 */
+    openScheduleRunConversation: async () => {},
+    /** 外部からの会話遷移通知は配信しない。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+  };
+  let root: Root | undefined;
+  /** 時刻を含む履歴ボタンもラベルの先頭で取得する。 */
+  const button = (label: string) => {
+    const el = doc.querySelector<HTMLButtonElement>(
+      `button[aria-label^="${label}"]`,
+    );
+    assert.ok(el, label);
+    return el;
+  };
+  /** 同じ操作をクリックと直接フォーカスの両方から確実に開始する。 */
+  const click = async (el: HTMLButtonElement) =>
+    act(async () => {
+      el.focus();
+      el.click();
+    });
+  /** 実際のフォーカス先から Escape を届ける。 */
+  const escape = async () => {
+    assert.ok(
+      doc.querySelector('[role="dialog"]')?.contains(doc.activeElement),
+    );
+    await act(async () =>
+      doc.activeElement?.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+        }),
+      ),
+    );
+  };
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(doc.getElementById("root")!);
+    await act(async () =>
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText=""
+          selectedTarget={null}
+          onChangeSelectedTarget={() => {}}
+        />,
+      ),
+    );
+    const row = doc.querySelector<HTMLButtonElement>(
+      ".home-schedule-prompt-button",
+    )!;
+    await click(row);
+    await click(button("Run Schedule Once"));
+    assert.deepEqual(revisionInputs, [4]);
+    const acknowledge = button("Mark as Acknowledged:");
+    assert.equal(
+      acknowledge.parentElement,
+      button("View Command Run:").parentElement,
+    );
+    await click(acknowledge);
+    assert.equal(acknowledge.getAttribute("aria-busy"), "true");
+    assert.ok(
+      doc.querySelector('[role="dialog"]')?.contains(doc.activeElement),
+    );
+    await act(async () => ack.resolve());
+    await act(async () => acknowledge.focus());
+    result = { ...result, unconfirmedError: undefined };
+    await act(async () => scheduleReload.resolve(run()));
+    assert.equal(
+      doc.querySelector('button[aria-label^="Mark as Acknowledged:"]'),
+      null,
+    );
+    await escape();
+    assert.equal(doc.querySelector('[role="dialog"]'), null);
+
+    await click(row);
+    await click(button("View Command Run:"));
+    const remove = button("Delete Command Run");
+    await click(remove);
+    assert.ok(
+      doc.querySelector('[role="dialog"]')?.contains(doc.activeElement),
+    );
+    await act(async () => commandDelete.resolve());
+    await act(async () => remove.focus());
+    result = { ...result, deleted: true };
+    await act(async () => commandReload.resolve(result));
+    assert.equal(
+      doc.querySelector('button[aria-label="Delete Command Run"]'),
+      null,
+    );
+    await escape();
+    assert.ok(button("Close Schedule Dialog"));
+  } finally {
+    await act(async () => root?.unmount());
+    cleanup();
+  }
+});
+
 /** テスト用の予約データを連番で作る。 */
 function makeScheduleFixture(
   index: number,
@@ -721,6 +936,143 @@ function makeScheduleFixture(
     latestRun: null,
   };
 }
+
+/** Paused 一覧から消えた後も詳細の対象を解決し、旧親世代と現行個体で新設操作を出し分ける。 */
+test("canceling a filtered schedule keeps detail actions scoped to the resolved target", async () => {
+  const { dom, cleanup } = setupDom();
+  const doc = dom.window.document;
+  const current: SessionTarget = {
+    kind: "auxiliary",
+    sessionId: "cancel-aux",
+    incarnationId: "same-aux",
+    mainSessionId: "cancel-main",
+    mainIncarnationId: "new-main",
+  };
+  const archived: SessionTarget = { ...current, mainIncarnationId: "old-main" };
+  const schedules = new Map(
+    [current, archived].map((target, index) => {
+      const row = {
+        ...makeScheduleFixture(index, target, "paused", "workshop"),
+        pauseReason: "Saved workspace unavailable.",
+      };
+      return [row.id, row] as const;
+    }),
+  );
+  const api: SessionScheduleWindowApi = {
+    /** 取消で状態が変わると、Paused ページからだけ取り除く。 */
+    executeSessionSchedule: (async (
+      op: SessionScheduleOperation,
+      request: { id: string; state?: string },
+    ) => {
+      if (op === "list") {
+        const items = [...schedules.values()].filter(
+          (row) => !request.state || row.state === request.state,
+        );
+        return {
+          ok: true,
+          data: { items, total: items.length, nextOffset: null },
+        };
+      }
+      if (op === "list_runs")
+        return { ok: true, data: { items: [], total: 0, nextOffset: null } };
+      const saved = schedules.get(request.id)!;
+      if (op === "get") return { ok: true, data: saved };
+      assert.equal(op, "cancel");
+      const canceled = {
+        ...saved,
+        revision: saved.revision + 1,
+        state: "canceled" as const,
+      };
+      schedules.set(canceled.id, canceled);
+      return { ok: true, data: canceled };
+    }) as SessionScheduleWindowApi["executeSessionSchedule"],
+    /** 一覧の項目と独立に、Aux 自身と親の両世代を照合する。 */
+    resolveSessionScheduleTargets: async (targets) =>
+      targets.map((target) => ({
+        target,
+        title: "Workshop Auxiliary",
+        parentTitle: "Workshop",
+        characterName: "",
+        characterIconPath: "",
+        exists: true,
+        currentIncarnation:
+          target.kind === "auxiliary" &&
+          target.mainIncarnationId === current.mainIncarnationId,
+      })),
+    /** 絞り込みは All Sessions のままにする。 */
+    listSessionScheduleTargets: async () => [],
+    /** 取消の確定後はパネル自身が再取得する。 */
+    subscribeSessionSchedulesChanged: () => () => {},
+    /** 外部遷移は使用しない。 */
+    openHomeSchedules: async () => {},
+    /** 外部遷移は配信しない。 */
+    subscribeOpenHomeSchedules: () => () => {},
+    /** 会話を開かずに詳細に留まる。 */
+    openScheduleRunConversation: async () => {},
+    /** 会話遷移を配信しない。 */
+    subscribeOpenScheduleRunConversation: () => () => {},
+  };
+  let root: Root | undefined;
+  /** ボタンの表示または操作名でユーザー操作を実行する。 */
+  const click = async (name: string) => {
+    const el = [...doc.querySelectorAll("button")].find(
+      (button) =>
+        button.getAttribute("aria-label") === name ||
+        button.textContent?.trim() === name,
+    );
+    assert.ok(el, name);
+    await act(async () => el.click());
+  };
+  try {
+    const { createRoot } = await import("react-dom/client");
+    root = createRoot(doc.getElementById("root")!);
+    await act(async () =>
+      root!.render(
+        <HomeSchedulesPanel
+          api={api}
+          searchText=""
+          selectedTarget={null}
+          onChangeSelectedTarget={() => {}}
+        />,
+      ),
+    );
+    const filter = doc.querySelector<HTMLSelectElement>(
+      'select[aria-label="Filter By Status"]',
+    )!;
+    await act(async () => {
+      filter.value = "paused";
+      filter.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+    });
+    for (const target of [archived, current]) {
+      const row = [...schedules.values()].find(
+        ({ target: t }) => t === target,
+      )!;
+      assert.ok("userMessage" in row.input);
+      const buttonSelector = `button[title="${row.input.userMessage}"]`;
+      const button = doc.querySelector<HTMLButtonElement>(buttonSelector)!;
+      assert.ok(button);
+      await act(async () => button.click());
+      await click("Cancel Schedule");
+      await click("Cancel Future Runs");
+      assert.equal(doc.querySelector(buttonSelector), null);
+      const dialog = doc.querySelector('[role="dialog"]')!;
+      assert.match(dialog.textContent ?? "", /Canceled/);
+      assert.match(dialog.textContent ?? "", /Saved workspace unavailable/);
+      for (const label of ["Run Schedule Once", "Delete Schedule"]) {
+        const action = dialog.querySelector<HTMLButtonElement>(
+          `button[aria-label="${label}"]`,
+        );
+        assert.equal(action !== null && !action.disabled, target === current);
+      }
+      if (target === archived)
+        assert.match(dialog.textContent ?? "", /Previous Session Incarnation/);
+      await click("Close Schedule Dialog");
+    }
+  } finally {
+    await act(async () => root?.unmount());
+    cleanup();
+  }
+});
 
 /** テスト用の実行履歴データを連番（新しい順）で作る。 */
 function makeRunFixture(
@@ -2797,7 +3149,7 @@ test("an unconfirmed Run keeps its request ID after a rejected replay and across
     );
     await button("Run");
     assert.equal(doc.querySelector('[role="dialog"]'), null);
-    assert.equal(doc.querySelector('[aria-label="Filter By Status"]'), null);
+    assert.ok(doc.querySelector('[aria-label="Filter By Status"]'));
     assert.deepEqual(requests, [requests[0], requests[0], requests[0]]);
     assert.equal(accepted.size, 1);
     await draft();
@@ -2936,7 +3288,13 @@ test("Command Runs targets each action and prevents a second action while stoppi
       view.value = "runs";
       view.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
     });
-    assert.equal(doc.querySelector('[aria-label="Filter By Status"]'), null);
+    const status = doc.querySelector<HTMLSelectElement>(
+      '[aria-label="Filter By Status"]',
+    );
+    assert.deepEqual(
+      Array.from(status?.options ?? [], (option) => option.value),
+      ["all", "errors", "deleted"],
+    );
     assert.ok(doc.querySelector('[aria-label="Loading Command Runs"]'));
     await act(async () => firstRead.resolve());
     assert.match(

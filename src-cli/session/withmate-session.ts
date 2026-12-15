@@ -60,6 +60,13 @@ command-run: ${SESSION_OPERATION_DESCRIPTIONS.command_run}
 command-get: ${SESSION_OPERATION_DESCRIPTIONS.command_get}
 command-cancel: ${SESSION_OPERATION_DESCRIPTIONS.command_cancel}
 command-stop: ${SESSION_OPERATION_DESCRIPTIONS.command_stop}
+command-list: ${SESSION_OPERATION_DESCRIPTIONS.command_list}
+command-acknowledge: ${SESSION_OPERATION_DESCRIPTIONS.command_acknowledge}
+command-retry: ${SESSION_OPERATION_DESCRIPTIONS.command_retry}
+command-delete: ${SESSION_OPERATION_DESCRIPTIONS.command_delete}
+schedule-acknowledge: ${SESSION_OPERATION_DESCRIPTIONS.schedule_acknowledge}
+schedule-retry: ${SESSION_OPERATION_DESCRIPTIONS.schedule_retry}
+schedule-delete: ${SESSION_OPERATION_DESCRIPTIONS.schedule_delete}
 get-catalog: ${SESSION_OPERATION_DESCRIPTIONS.get_catalog}
 Enqueue captures the recipient's saved Approval, Sandbox and Reviewer in both directions. Permission overrides and inheritance switches are not accepted. Parent-to-child requests also require model and reasoningEffort; use "" for models without Depth. Child-to-parent may omit model/depth to capture the parent's saved choices at acceptance. For either direction, codexSpeed can select a speed from the recipient model's get-catalog entry; omitting it captures the recipient's saved speed. These choices affect only this receipt's normal Turn, never saved settings or a running Turn; Reviewer is retained and incompatible Approval is rejected. Retries must preserve explicit choices, including omissions. ${SESSION_ENQUEUE_PERMISSION_HELP}
 Enqueue deliveryTiming is immediate by default, or explicitly after_source_turn to wait for the exact sending Turn's saved completed/failed/canceled state before starting a normal recipient Turn. Both return a durable receipt immediately; unknown source state does not release delivery. Delayed messages never auto-Steer or block immediate consultation or GUI input. Coordination remains immediate.

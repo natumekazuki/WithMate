@@ -595,6 +595,7 @@ export const SESSION_TOOL_OPERATIONS = Object.fromEntries(
 /** 状態を変更しない管理操作の一覧。MCP の読取ヒントと応答未確認時の副作用判定で共用する。 */
 export const SESSION_READ_OPERATIONS: readonly SessionOperation[] = [
   "command_get",
+  "command_list",
   ...SESSION_SCHEDULE_AGENT_READS,
   ...LOCAL_PR_AGENT_READS,
   ...SESSION_OPERATING_POLICY_READS,
