@@ -90,6 +90,10 @@ type ScheduleActionFailure = {
   message: string;
   effect: "none" | "unknown";
 };
+const unconfirmedScheduleRetries = new WeakMap<
+  SessionScheduleWindowApi,
+  Map<string, string>
+>();
 
 /** 操作元ダイアログが閉じた後に失敗・結果不明となった既存予約への操作。 */
 export type ScheduleBackgroundFailure = ScheduleActionFailure & {
@@ -545,6 +549,9 @@ export function ScheduleDetailDialog({
           latestSchedule.startsAt !== currentSchedule.startsAt ||
           latestSchedule.endsAt !== currentSchedule.endsAt ||
           latestSchedule.nextAt !== currentSchedule.nextAt ||
+          latestSchedule.nextRetryAt !== currentSchedule.nextRetryAt ||
+          JSON.stringify(latestSchedule.unconfirmedRun) !==
+            JSON.stringify(currentSchedule.unconfirmedRun) ||
           runChanged
         ) {
           onChangeModeRef.current({
@@ -1382,6 +1389,61 @@ export function ScheduleDetailDialog({
   };
 
   /** 予約詳細と実行履歴の本文・フッターを組み立てる。 */
+  const handleErrorAction = async (
+    schedule: SessionSchedule,
+    action:
+      | { kind: "acknowledge"; run: SessionScheduleRun }
+      | { kind: "retry" | "delete" },
+  ) => {
+    if (busyAction !== null) return;
+    if (
+      action.kind === "delete" &&
+      !window.confirm(
+        `Remove "${scheduleActionText(schedule.input)}" from Schedules? Future firings will stop; accepted runs and history will remain.`,
+      )
+    )
+      return;
+    setBusyAction(action.kind);
+    setActionFailure(null);
+    try {
+      let requests = unconfirmedScheduleRetries.get(api);
+      if (!requests) {
+        requests = new Map();
+        unconfirmedScheduleRetries.set(api, requests);
+      }
+      const existing = requests.get(schedule.id);
+      const requestId = existing ?? crypto.randomUUID();
+      if (action.kind === "retry") requests.set(schedule.id, requestId);
+      const response =
+        action.kind === "acknowledge"
+          ? await invokeScheduleOperation(api, action.kind, {
+              id: schedule.id,
+              occurrenceAt: action.run.occurrenceAt,
+              attempt: action.run.attempt,
+            })
+          : action.kind === "delete"
+            ? await invokeScheduleOperation(api, action.kind, {
+                id: schedule.id,
+                expectedRevision: schedule.revision,
+              })
+            : await invokeScheduleOperation(api, action.kind, {
+                id: schedule.id,
+                requestId,
+              });
+      if (
+        action.kind === "retry" &&
+        (response.ok || (response.effect === "none" && !existing))
+      )
+        requests.delete(schedule.id);
+      if (!response.ok) setActionFailure(response);
+      setDefinitionReloadTick((tick) => tick + 1);
+      setRunsReloadTick((tick) => tick + 1);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  /** 予約の状態と試行ごとのエラーを別々に表示する。 */
   const renderDetail = (schedule: SessionSchedule) => {
     const targetDisplay = targetDisplayMap.get(
       sessionTargetKey(schedule.target),
@@ -1608,7 +1670,25 @@ export function ScheduleDetailDialog({
                                 Turn {run.turnId}
                               </span>
                             ) : null}
+                            {run.unconfirmedError && !schedule.deleted ? (
+                              <span className="schedule-status-badge tone-warning">
+                                Unconfirmed Error
+                              </span>
+                            ) : null}
                           </div>
+                          {run.unconfirmedError && !schedule.deleted ? (
+                            <ScheduleActionButton
+                              label={`Mark as Acknowledged: ${formatLocalDateTime(run.firedAt)} #${run.attempt}`}
+                              icon="submit"
+                              disabled={busyAction !== null}
+                              onClick={() =>
+                                void handleErrorAction(schedule, {
+                                  kind: "acknowledge",
+                                  run,
+                                })
+                              }
+                            />
+                          ) : null}
                           {run.executionId && api.executeScheduledCommand ? (
                             <div className="schedule-run-actions">
                               <ScheduleActionButton
@@ -1684,7 +1764,7 @@ export function ScheduleDetailDialog({
         </div>
       ),
       footer:
-        canManage || actionFailure ? (
+        !schedule.deleted || actionFailure ? (
           <div className="schedule-dialog-footer">
             <div className="schedule-dialog-footer-left">
               {canManage ? (
@@ -1697,6 +1777,18 @@ export function ScheduleDetailDialog({
                     setActionFailure(null);
                     onChangeMode({ kind: "cancel", schedule });
                   }}
+                />
+              ) : null}
+              {!schedule.deleted ? (
+                <ScheduleActionButton
+                  label="Delete Schedule"
+                  icon="trash"
+                  danger
+                  disabled={busyAction !== null}
+                  busy={busyAction === "delete"}
+                  onClick={() =>
+                    void handleErrorAction(schedule, { kind: "delete" })
+                  }
                 />
               ) : null}
               {actionFailure ? (
@@ -1714,6 +1806,17 @@ export function ScheduleDetailDialog({
               ) : null}
             </div>
             <div className="schedule-dialog-footer-right">
+              {!schedule.deleted ? (
+                <ScheduleActionButton
+                  label="Run Schedule Once"
+                  icon="resend"
+                  disabled={busyAction !== null}
+                  busy={busyAction === "retry"}
+                  onClick={() =>
+                    void handleErrorAction(schedule, { kind: "retry" })
+                  }
+                />
+              ) : null}
               {canPauseOrResume ? (
                 <ScheduleActionButton
                   label={

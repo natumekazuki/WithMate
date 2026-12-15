@@ -26,7 +26,7 @@ import {
   getActiveRetryAt,
   resolveEffectiveNextAt,
   schedulePromptSummary,
-  toScheduleListStateFilter,
+  toScheduleListFilter,
   type ScheduleStatusFilter,
 } from "../../src/schedules/schedule-projection.js";
 import {
@@ -184,10 +184,10 @@ test("schedule-projection distinguishes canceled schedules from pending retries 
     formatScheduleRunStatus(retryingRun, { allowRetrying: false }).label,
     "Failed",
   );
-  assert.equal(toScheduleListStateFilter("all"), undefined);
-  assert.equal(toScheduleListStateFilter("active"), "active");
-  assert.equal(toScheduleListStateFilter("paused"), "paused");
-  assert.equal(toScheduleListStateFilter("canceled"), "canceled");
+  assert.deepEqual(toScheduleListFilter("all"), {});
+  assert.deepEqual(toScheduleListFilter("active"), { state: "active" });
+  assert.deepEqual(toScheduleListFilter("paused"), { state: "paused" });
+  assert.deepEqual(toScheduleListFilter("canceled"), { state: "canceled" });
 
   // 単発予約の最新試行が canceled / completed でも、active 定義自体は "Completed" で上書きしない。
   const activeOnceCanceledTurn: SessionSchedule = {
@@ -2797,7 +2797,7 @@ test("an unconfirmed Run keeps its request ID after a rejected replay and across
     );
     await button("Run");
     assert.equal(doc.querySelector('[role="dialog"]'), null);
-    assert.equal(doc.querySelector('[aria-label="Filter By Status"]'), null);
+    assert.ok(doc.querySelector('[aria-label="Filter By Status"]'));
     assert.deepEqual(requests, [requests[0], requests[0], requests[0]]);
     assert.equal(accepted.size, 1);
     await draft();
@@ -2936,7 +2936,13 @@ test("Command Runs targets each action and prevents a second action while stoppi
       view.value = "runs";
       view.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
     });
-    assert.equal(doc.querySelector('[aria-label="Filter By Status"]'), null);
+    const status = doc.querySelector<HTMLSelectElement>(
+      '[aria-label="Filter By Status"]',
+    );
+    assert.deepEqual(
+      Array.from(status?.options ?? [], (option) => option.value),
+      ["all", "errors", "deleted"],
+    );
     assert.ok(doc.querySelector('[aria-label="Loading Command Runs"]'));
     await act(async () => firstRead.resolve());
     assert.match(

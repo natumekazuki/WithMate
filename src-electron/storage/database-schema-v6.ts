@@ -1235,6 +1235,32 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
   }
   migrateRepositoryIdentities(db);
   migrateLegacySessionCommandCheckInMinutes(db);
+  for (const [table, columns] of [
+    ["session_schedules_v9", { deleted: "INTEGER NOT NULL DEFAULT 0" }],
+    [
+      "session_schedule_runs_v9",
+      {
+        error_acknowledged: "INTEGER NOT NULL DEFAULT 0",
+        manual_request_id: "TEXT",
+      },
+    ],
+    [
+      "session_commands",
+      {
+        error_acknowledged: "INTEGER NOT NULL DEFAULT 0",
+        deleted: "INTEGER NOT NULL DEFAULT 0",
+        retry_of: "TEXT",
+      },
+    ],
+  ] as const) {
+    const existing = tableColumnNames(db, table);
+    for (const [name, type] of Object.entries(columns)) {
+      if (!existing.has(name))
+        db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+    }
+  }
+  db.exec(`CREATE UNIQUE INDEX IF NOT EXISTS idx_session_schedule_manual_request
+    ON session_schedule_runs_v9(schedule_id, manual_request_id) WHERE manual_request_id IS NOT NULL`);
   // 実行を許した定義を証明できない旧パス単位の許可は、新しい許可へ引き継がない。
   db.exec("DROP TABLE IF EXISTS local_pr_ci_permissions");
 }

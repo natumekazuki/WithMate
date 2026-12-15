@@ -31,12 +31,16 @@ export function CommandRuns({
   api,
   target,
   search,
+  unconfirmedOnly = false,
+  deletedOnly = false,
   targetLabel,
   onSelectCommand,
 }: {
   api: SessionScheduleWindowApi;
   target: SessionTarget | null;
   search: string;
+  unconfirmedOnly?: boolean;
+  deletedOnly?: boolean;
   targetLabel: (target: SessionTarget) => string;
   onSelectCommand?: (item: SessionCommandWindowItem) => void;
 }) {
@@ -61,7 +65,7 @@ export function CommandRuns({
   useEffect(() => {
     requestPage((page) => (page.offset === 0 ? page : { offset: 0 }));
     setLoaded(null);
-  }, [targetKey, search]);
+  }, [targetKey, search, unconfirmedOnly, deletedOnly]);
 
   useEffect(() => {
     let active = true;
@@ -72,6 +76,8 @@ export function CommandRuns({
         target: target ?? undefined,
         search,
         offset: requestedPage.offset,
+        ...(unconfirmedOnly ? { unconfirmedOnly } : {}),
+        ...(deletedOnly ? { deletedOnly } : {}),
       })
       .then((value) => {
         if (!active) return;
@@ -93,7 +99,15 @@ export function CommandRuns({
     return () => {
       active = false;
     };
-  }, [api, targetKey, search, requestedPage, tick]);
+  }, [
+    api,
+    targetKey,
+    search,
+    requestedPage,
+    tick,
+    unconfirmedOnly,
+    deletedOnly,
+  ]);
 
   useEffect(
     () => api.subscribeSessionSchedulesChanged(() => setTick((n) => n + 1)),
@@ -196,6 +210,11 @@ export function CommandRuns({
                 ) : null}
               </div>
               <div className="home-schedule-aside">
+                {result.unconfirmedError ? (
+                  <span className="schedule-status-badge tone-warning">
+                    Unconfirmed Error
+                  </span>
+                ) : null}
                 <span className={`schedule-status-badge tone-${state.tone}`}>
                   {state.label}
                 </span>

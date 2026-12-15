@@ -35,11 +35,19 @@ export const sessionScheduleWindowCommandSchema = z.discriminatedUnion(
     z.strictObject({ operation: z.literal("cancel"), ...commandControl }),
     z.strictObject({ operation: z.literal("stop"), ...commandControl }),
     z.strictObject({ operation: z.literal("reveal"), ...commandControl }),
+    z.strictObject({ operation: z.literal("acknowledge"), ...commandControl }),
+    z.strictObject({ operation: z.literal("delete"), ...commandControl }),
+    sessionCommandRequestSchemas.command_retry.extend({
+      operation: z.literal("retry"),
+      target: sessionTargetSchema,
+    }),
     z.strictObject({
       operation: z.literal("list"),
       target: sessionTargetSchema.optional(),
       search: z.string().optional(),
       offset: z.number().int().nonnegative().optional(),
+      unconfirmedOnly: z.boolean().optional(),
+      deletedOnly: z.boolean().optional(),
     }),
   ],
 );

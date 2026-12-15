@@ -44,7 +44,14 @@ export function ScheduleSelect(props: ComponentProps<"select">) {
 
 /** Schedules の移動・再開と共通ボタンの操作に使えるアイコン。 */
 type ScheduleActionIcon =
-  ComposerIconName | "back" | "next" | "more" | "pause" | "play" | "copy";
+  | ComposerIconName
+  | "back"
+  | "next"
+  | "more"
+  | "pause"
+  | "play"
+  | "copy"
+  | "trash";
 
 /** 対象付きの操作名を残し、処理中は同じ領域にスピナーだけを表示する。 */
 export function ScheduleActionButton({
@@ -76,6 +83,18 @@ export function ScheduleActionButton({
         <path
           d={icon === "pause" ? "M6 5h4v14H6zm8 0h4v14h-4z" : "M8 5v14l11-7z"}
         />
+      </svg>
+    ) : icon === "trash" ? (
+      <svg
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 10v7m4-7v7" />
       </svg>
     ) : icon === "copy" ? (
       <svg

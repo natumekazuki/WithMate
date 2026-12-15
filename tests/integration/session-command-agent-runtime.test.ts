@@ -649,6 +649,148 @@ async function setup(
   };
 }
 
+/** 定期回・手動再実行・他の実行を、公開入口と実シェルを通して区別する。 */
+test(
+  "a scheduled command shares its error with Command Runs without acknowledging a different execution",
+  { timeout: 30_000 },
+  async (t) => {
+    const task = await setup(t);
+    await task.start();
+    const main = await task.begin(task.target);
+    const aux = await task.begin(task.auxTarget);
+    const id = randomUUID();
+    const originalInput = {
+      command: `node -e "const fs = require('node:fs'); console.error('stderr-tail'); if (!fs.existsSync('hold-retry')) process.exit(23); setInterval(() => { if (fs.existsSync('release-retry')) process.exit(23) }, 25);"`,
+      cwd: task.directory,
+      resume: "success",
+      checkInMinutes: 5,
+    };
+    await main.cli("schedule_create", {
+      id,
+      trigger: { kind: "cron", expression: "* * * * *" },
+      input: originalInput,
+    });
+    await task.evalSchedules("2030-01-01T00:01:00Z");
+    /** 実行 ID の履歴リンクは予約の公開読取から確認する。 */
+    const history = async () =>
+      sessionScheduleAgentSuccessSchemas.schedule_list_runs.parse(
+        await main.mcp("schedule_list_runs", { id }),
+      ).result.items;
+    const original = (await history())[0]!.executionId!;
+    await until(
+      async () => (await main.get(original)).unconfirmedError || undefined,
+    );
+    const first = await main.get(original);
+    assert.equal((await history())[0]!.unconfirmedError, true);
+    assert.match(await readFile(first.stderrPath, "utf8"), /stderr-tail/);
+    assert.deepEqual(
+      await main.mcp("command_list", { unconfirmedOnly: true }),
+      await main.cli("command_list", { unconfirmedOnly: true }),
+    );
+
+    const independent = randomUUID();
+    await main.mcp("command_run", { requestId: independent, ...originalInput });
+    await until(
+      async () => (await main.get(independent)).unconfirmedError || undefined,
+    );
+    const requestId = randomUUID();
+    const retry = { executionId: original, requestId };
+    const denied = await aux.cli("command_retry", retry, 1);
+    assert.equal(denied.code, "SESSION_COMMAND_NOT_FOUND");
+    assert.deepEqual(
+      await aux.mcp("command_acknowledge", { executionId: original }),
+      denied,
+    );
+    assert.deepEqual(
+      await aux.mcp("command_delete", { executionId: original }),
+      denied,
+    );
+
+    const held = task.holdLaunchStep("stopRequested", requestId);
+    await writeFile(join(task.directory, "hold-retry"), "");
+    const accepted = await main.cli("command_retry", retry);
+    await held.entered;
+    try {
+      assert.deepEqual(await main.mcp("command_retry", retry), accepted);
+      assert.equal((await main.get(requestId)).state, "running"); // claim, not spawn
+      assert.equal((await main.get(original)).unconfirmedError, true);
+      assert.equal((await history())[0]!.unconfirmedError, true);
+    } finally {
+      held.release();
+    }
+    await until(
+      async () => !(await main.get(original)).unconfirmedError || undefined,
+    );
+    assert.equal((await main.get(requestId)).state, "running");
+    await writeFile(join(task.directory, "release-retry"), "");
+    const failedAgain = await until(async () => {
+      const result = await main.get(requestId);
+      return result.unconfirmedError ? result : undefined;
+    });
+    assert.equal(failedAgain.retryOf, original);
+    assert.equal(failedAgain.exitCode, first.exitCode);
+    assert.notEqual(failedAgain.stderrPath, first.stderrPath);
+    assert.equal((await main.get(original)).unconfirmedError, undefined);
+    assert.equal((await history())[0]!.unconfirmedError, undefined);
+    assert.equal((await main.get(independent)).unconfirmedError, true);
+    assert.match(await readFile(first.stderrPath, "utf8"), /stderr-tail/);
+
+    await main.mcp("command_acknowledge", { executionId: original });
+    assert.equal((await main.get(requestId)).unconfirmedError, true);
+    await main.cli("command_delete", { executionId: requestId });
+    /** 絞り込み結果はコマンド管理の公開読取で観測する。 */
+    const getPage = async (args: Record<string, unknown>) =>
+      sessionCommandSuccessSchemas.command_list
+        .parse(await main.mcp("command_list", args))
+        .result.items.map(({ result }) => result.executionId);
+    assert.deepEqual(await getPage({ unconfirmedOnly: true }), [independent]);
+    assert.deepEqual(await getPage({ deletedOnly: true }), [requestId]);
+    assert.equal((await main.get(requestId)).exitCode, 23);
+    assert.match(await readFile(failedAgain.stderrPath, "utf8"), /stderr-tail/);
+
+    const pause = sessionScheduleAgentSuccessSchemas.schedule_pause.parse(
+      await main.mcp("schedule_pause", { id }),
+    ).result;
+    const once = { id, requestId: randomUUID() };
+    const manual = sessionScheduleAgentSuccessSchemas.schedule_retry.parse(
+      await main.cli("schedule_retry", once),
+    ).result;
+    const manualId = manual.executionId!;
+    assert.notEqual(manualId, original);
+    await until(
+      async () => (await main.get(manualId)).unconfirmedError || undefined,
+    );
+    assert.equal(
+      sessionScheduleAgentSuccessSchemas.schedule_retry.parse(
+        await main.mcp("schedule_retry", once),
+      ).result.executionId,
+      manualId,
+    );
+    const snapshot = sessionScheduleAgentSuccessSchemas.schedule_get.parse(
+      await main.mcp("schedule_get", { id }),
+    ).result;
+    assert.equal(snapshot.state, pause.state);
+    assert.equal(snapshot.nextAt, pause.nextAt);
+    await main.cli("schedule_resume", { id });
+    await task.evalSchedules("2030-01-01T00:02:00Z");
+    const regularId = (await history()).find(
+      (run) => run.occurrenceAt === "2030-01-01T00:02:00.000Z",
+    )!.executionId!;
+    await until(
+      async () => (await main.get(regularId)).unconfirmedError || undefined,
+    );
+    assert.equal((await main.get(manualId)).unconfirmedError, true);
+    await main.mcp("schedule_acknowledge", {
+      id,
+      occurrenceAt: manual.occurrenceAt,
+      attempt: manual.attempt,
+    });
+    assert.equal((await main.get(manualId)).unconfirmedError, undefined);
+    assert.equal((await main.get(independent)).unconfirmedError, true);
+    assert.equal((await main.get(regularId)).unconfirmedError, true);
+  },
+);
+
 /** 両公開入口・実シェル・通常ターンの永続受付を通し、条件と冪等性を検証する。 */
 test(
   "owned shell resumes only on matching real exit codes via MCP and bundled CLI",

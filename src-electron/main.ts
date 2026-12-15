@@ -3392,6 +3392,7 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                       request.target,
                       request.search,
                       request.offset,
+                      request,
                     );
                   const actor = { target: request.target, turnId: null };
                   if (request.operation === "get") {
@@ -3427,12 +3428,19 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                       "command_run",
                       { command, cwd, resume, checkInMinutes, requestId },
                     );
+                  } else if (request.operation === "retry") {
+                    await requireSessionCommandService().execute(
+                      actor,
+                      "command_retry",
+                      {
+                        executionId: request.executionId,
+                        requestId: request.requestId,
+                      },
+                    );
                   } else {
                     await requireSessionCommandService().execute(
                       actor,
-                      request.operation === "stop"
-                        ? "command_stop"
-                        : "command_cancel",
+                      `command_${request.operation}`,
                       { executionId: request.executionId },
                     );
                   }

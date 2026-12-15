@@ -6,7 +6,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import type { SessionCommandResult } from "../../src-shared/session/session-command.js";
+import {
+  isSessionCommandFailure,
+  type SessionCommandResult,
+} from "../../src-shared/session/session-command.js";
 import type {
   SessionCommandWindowItem,
   SessionScheduleTargetDisplay,
@@ -466,6 +469,13 @@ export function useCommandRunDetailView({
   /** 選択中の 1 実行に対して結果フォルダ表示・取消・停止を実行する。 */
   const handleAction = async (operation: CommandRunActionOperation) => {
     if (!result || busy !== null) return;
+    if (
+      operation === "delete" &&
+      !window.confirm(
+        `Remove "${result.command}" from Command Runs? Its saved result and logs will remain available.`,
+      )
+    )
+      return;
     const ownAction = actionGenerationRef.current;
     captureActionTrigger();
     setBusy(operation);
@@ -493,6 +503,11 @@ export function useCommandRunDetailView({
 
   const controlOperation = result ? commandRunControlOperation(result) : null;
   const showControl = result ? canStopOrCancelCommandRun(result) : false;
+  const canRetry =
+    result &&
+    !result.deleted &&
+    !isStaleTarget &&
+    isSessionCommandFailure(result);
 
   return {
     title: "Command Run",
@@ -605,6 +620,16 @@ export function useCommandRunDetailView({
     footer: result ? (
       <div className="schedule-dialog-footer">
         <div className="schedule-dialog-footer-left">
+          {!showControl && !result.deleted ? (
+            <ScheduleActionButton
+              label="Delete Command Run"
+              icon="trash"
+              danger
+              disabled={busy !== null || isStaleTarget || !result.finishedAt}
+              busy={busy === "delete"}
+              onClick={() => void handleAction("delete")}
+            />
+          ) : null}
           {showControl && controlOperation ? (
             <ScheduleActionButton
               key={`${result.executionId}:${controlOperation}`}
@@ -632,6 +657,24 @@ export function useCommandRunDetailView({
           ) : null}
         </div>
         <div className="schedule-dialog-footer-right">
+          {result.unconfirmedError ? (
+            <ScheduleActionButton
+              label="Mark as Acknowledged"
+              icon="submit"
+              disabled={busy !== null || isStaleTarget}
+              busy={busy === "acknowledge"}
+              onClick={() => void handleAction("acknowledge")}
+            />
+          ) : null}
+          {canRetry ? (
+            <ScheduleActionButton
+              label="Retry Command"
+              icon="resend"
+              disabled={busy !== null}
+              busy={busy === "retry"}
+              onClick={() => void handleAction("retry")}
+            />
+          ) : null}
           <ScheduleActionButton
             label="Reveal Result in Folder"
             icon="folders"

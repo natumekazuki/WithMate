@@ -96,6 +96,7 @@ import {
 } from "../storage/conversation-threads.js";
 import { MAIN_SESSION_CHARACTER_AND_RUN_COLUMNS } from "./session-storage-v6.js";
 import { recordSessionScheduleSettlement } from "./session-schedule-schema-v9.js";
+import { acknowledgeBeforeScheduleRunStart } from "./session-run-error-state.js";
 
 /** キュー受付の DB 行。元の受付、編集後の入力、送出時の内容と、実行状態・メッセージ位置を別々に持つ。 */
 type QueueRow = {
@@ -1575,6 +1576,7 @@ export class SessionTurnQueueStorageV6 {
           "UPDATE session_turn_queue_v6 SET state = 'running', turn_id = ?, user_message_seq = ?, updated_at = ? WHERE id = ?",
         )
         .run(input.turnId, input.userMessageSeq, new Date().toISOString(), id);
+      acknowledgeBeforeScheduleRunStart(this.db, "receipt_id", id);
       return this.required(owner, id);
     });
   }

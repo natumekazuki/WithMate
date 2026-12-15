@@ -134,7 +134,12 @@ export class SessionCommandService {
     operation: K,
     request: SessionCommandRequest<K>,
   ): Promise<SessionCommandResponse<K>> {
-    if (this.closing || (this.paused && operation !== "command_get"))
+    if (
+      this.closing ||
+      (this.paused &&
+        operation !== "command_get" &&
+        operation !== "command_list")
+    )
       throw new SessionCommandRejectedError(
         "WithMate is not accepting command requests.",
       );
@@ -250,7 +255,37 @@ export class SessionCommandService {
       const result = await this.deps.store.get(actor, executionId);
       return statusOnly ? projectSessionCommandStatus(result) : result;
     }
+    if (operation === "command_list")
+      return this.deps.store.listOwned(
+        actor,
+        request as SessionCommandRequest<"command_list">,
+      );
+    if (operation === "command_retry") {
+      const { executionId, requestId } =
+        request as SessionCommandRequest<"command_retry">;
+      return this.admit(actor.target, async (recipient) => {
+        const result = await this.deps.store.retry(
+          actor,
+          executionId,
+          requestId,
+          recipient,
+        );
+        return {
+          executionId: result.executionId,
+          resultPath: result.resultPath,
+        };
+      });
+    }
     const { executionId } = request as SessionCommandRequest<"command_cancel">;
+    if (operation === "command_acknowledge" || operation === "command_delete") {
+      const result = await this.deps.store.review(
+        actor,
+        executionId,
+        operation === "command_delete",
+      );
+      this.deps.changed?.();
+      return result;
+    }
     try {
       const result = await this.deps.store.control(
         actor,
@@ -398,6 +433,7 @@ export class SessionCommandService {
     }
     this.deps.changed?.();
     onLaunch();
+    let actualStart: Promise<void> | undefined;
     let outcome: Awaited<ReturnType<typeof runSessionCommand>>;
     try {
       outcome = await runSessionCommand(
@@ -408,6 +444,13 @@ export class SessionCommandService {
           signal.throwIfAborted();
         },
         {
+          /** 短時間で終了したコマンドも、実シェルが起動したら元のエラーを解除する。 */
+          onActualStart: () => {
+            actualStart = this.deps.store
+              .recordActualStart(executionId)
+              .then(() => this.deps.changed?.())
+              .catch((error: unknown) => this.deps.report(error));
+          },
           /** 実シェルの spawn を確認した時刻を起点に定期確認を開始する。 */
           onStarted: () => {
             if (
@@ -431,6 +474,7 @@ export class SessionCommandService {
     } finally {
       this.stopActiveCheckIns(entry, false);
     }
+    await actualStart;
     /** 保存応答だけが不明なら、同じ実行 ID と終端で照合する。 */
     const finish = () => this.deps.store.finish(executionId, outcome);
     await finish().catch((error: unknown) => {

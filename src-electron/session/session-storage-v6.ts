@@ -32,6 +32,7 @@ import { withMessageRunFailure } from "../../src-shared/session/message-run-fail
 import type { ConversationPageRequest } from "../../src-shared/session/conversation-page.js";
 import { claimCollectedQueueInput } from "./session-turn-queue-storage-v6.js";
 import { recordSessionScheduleSettlement } from "./session-schedule-schema-v9.js";
+import { acknowledgeBeforeScheduleRunStart } from "./session-run-error-state.js";
 import type {
   SessionHistoryReadInput,
   SessionHistoryResult,
@@ -2757,6 +2758,11 @@ export class SessionStorageV6 {
           );
         if (Number(queueUpdate.changes) !== 1)
           throw new Error("The queued turn start could not be committed.");
+        acknowledgeBeforeScheduleRunStart(
+          this.db,
+          "receipt_id",
+          input.queuedTurn.queueId,
+        );
       }
       const storedRow: SessionV6Row = {
         ...currentRow,
