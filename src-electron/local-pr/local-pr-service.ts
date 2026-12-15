@@ -128,6 +128,8 @@ type ReconcileReview = {
   changes?: LocalPrReviewNotice["changes"];
   approvedTargetCommit?: string;
   batch?: LocalPrReviewEntry[];
+  /** 依頼と同時に確定し、一覧の再取得も通知済みの観測。既存のレビュー通知だけ判定する。 */
+  savedObservation?: LocalPrRecordedObservation;
 };
 /** リポジトリ単位で直列化された要求に使う、捕捉済みの保存先・主体と再検証の手続き。 */
 type Execution<Repository = GitRepository & RegisteredRepository> = {
@@ -146,7 +148,7 @@ type Execution<Repository = GitRepository & RegisteredRepository> = {
 /** 確定した変更と再取得だけが必要な場合を区別する、Main 内部のイベント。 */
 export type LocalPrChangeEvent =
   | { kind: "created" | "submitted"; pr: LocalPrSummary }
-  | { kind: "approval-requested"; pr: LocalPrSummary; firstForVersion: boolean }
+  | { kind: "approval-requested"; pr: LocalPrSummary; notifyUser: boolean }
   | { kind: "state"; pr: LocalPrSummary }
   | { kind: "updated" | "invalidated" }
   | { kind: "reviewed"; entries: LocalPrReviewEntry[] };
@@ -348,6 +350,22 @@ function lastAvailableObservation(observation?: LocalPrRecordedObservation) {
   return observation?.review.state === "unavailable"
     ? observation.lastAvailable
     : observation;
+}
+
+/** Git を照合できないときは、最後に比較できた状態を通知判定のために残す。 */
+function recordableObservation(
+  observed: LocalPrObservation,
+  version: number,
+  previous?: LocalPrRecordedObservation,
+): LocalPrRecordedObservation {
+  const lastAvailable = lastAvailableObservation(previous);
+  return {
+    ...observed,
+    version,
+    ...(observed.review.state === "unavailable" && lastAvailable
+      ? { lastAvailable }
+      : {}),
+  };
 }
 
 /** 比較に使った版と対象を一覧に返し、あとから別の保存行へ合成させない。 */
@@ -1039,12 +1057,17 @@ export class LocalPrService {
       options.assertOwner();
       const before = lastAvailableObservation(subject.observation);
       const available = observed.review.state !== "unavailable";
-      const next: LocalPrRecordedObservation = {
-        ...observed,
-        version: subject.latest.version,
-        ...(!available && before ? { lastAvailable: before } : {}),
-      };
-      if (!isDeepStrictEqual(next, subject.observation)) {
+      const next =
+        options.savedObservation ??
+        recordableObservation(
+          observed,
+          subject.latest.version,
+          subject.observation,
+        );
+      if (
+        !options.savedObservation &&
+        !isDeepStrictEqual(next, subject.observation)
+      ) {
         if (
           !(await store.saveLocalPrObservation(
             repositoryId,
@@ -1724,16 +1747,44 @@ export class LocalPrService {
     input: LocalPrInput<"pr_request_approval">,
   ): Promise<LocalPrData<"pr_request_approval">> {
     ctx.guard();
-    requireOpenVersion(record, input.version);
+    const latest = requireOpenVersion(record, input.version);
     if (projectLocalPrApprovalRequest(record.summary) === "awaiting-approval")
       return input;
+    const repository = await this.resolveSavedRepository(
+      record.repositoryPath,
+    ).catch(() => null);
+    const observed = await this.observe(ctx.store, repository, record, latest);
+    const observation = recordableObservation(
+      observed,
+      latest.version,
+      record.observation,
+    );
+    await ctx.assertCaller?.();
+    // 一覧が、依頼だけ新しく実効承認は古い状態を読み取らないよう一緒に確定する。
     await this.save(ctx, record, {
       summary: {
         ...this.touched(record),
         lastApprovalRequest: { version: input.version, active: true },
       },
       approval: record.approval,
+      observation,
     });
+    await this.recordObservation(
+      ctx.store,
+      record.repositoryId,
+      {
+        ...record.summary,
+        latest,
+        revision: record.revision,
+        observation: record.observation,
+      },
+      observed,
+      {
+        assertOwner: ctx.assertOwner,
+        actor: ctx.actor,
+        savedObservation: observation,
+      },
+    );
     return input;
   }
 
@@ -2154,9 +2205,10 @@ export class LocalPrService {
             ? {
                 kind: "approval-requested",
                 pr: change.summary,
-                firstForVersion:
+                notifyUser:
+                  !change.observation?.review.approved &&
                   record.summary.lastApprovalRequest?.version !==
-                  change.summary.latestVersion,
+                    change.summary.latestVersion,
               }
             : { kind: "updated" },
     );

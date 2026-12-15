@@ -16,7 +16,7 @@
 - Settings本文のApp、Prompt Context、Coding Agent Providers、Diagnostics、Repository Glossary、Storage Maintenance、Helpは、native disclosureで個別に開閉する。初期状態は開き、複数sectionを同時に開ける。閉じても子の編集面をunmountせず、draft・入力途中の値・既存の失敗情報を保持する。開閉だけでは設定を保存せず、開閉状態の永続化は行わない。Save Settingsと保存結果はsectionの外へ置く
 - section内部では、AppのNotifications、Providerごとの設定とProvider File Settings、DiagnosticsのApplication Logsを独立したnative disclosureにする。親を閉じても子の開閉・入力途中・処理結果は維持する。
 - `Settings Window` はfieldsetの内外でsection間の余白を24pxに揃え、直前の入力欄やfocus枠と区切り線を離す。内容が増えた場合は window 内スクロールで末尾まで操作できるようにする
-- `Session Turn Notification`はturn完了・失敗、Codexの構造化質問、ローカルPRの作成・新版の通知に共通で適用する。`Notification Response Preview`は成功したturnの完了通知だけを対象とし、質問文や入力値は表示しない。通知の条件と復帰先は[Desktop UI](desktop-ui.md#windows-session-notifications)を参照する
+- `Session Turn Notification`はturn完了・失敗、Codexの構造化質問に共通で適用する。`Notification Response Preview`は成功したturnの完了通知だけを対象とし、質問文や入力値は表示しない。通知の条件と復帰先は[Desktop UI](desktop-ui.md#windows-session-notifications)を参照する
 - `Session Approval Notification`はMain／AuxiliaryのCodex・Copilot・Claude・OpenCodeの承認待ち通知を独立して切り替える。既定値は有効で、通知内容はSession名と承認待ちだけとし、承認内容やwarning、pathは表示しない
 - file picker / save dialog は Main Process 側で開く
 

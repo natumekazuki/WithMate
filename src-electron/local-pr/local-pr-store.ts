@@ -96,6 +96,7 @@ export type LocalPrRecord = RegisteredRepository & {
 export type LocalPrChange = {
   summary: LocalPrSummary;
   approval: LocalPrDetail["approval"];
+  observation?: LocalPrRecordedObservation;
   version?: LocalPrVersion;
   previousTargetBranch?: string;
   comments?: LocalPrComment[];
@@ -612,7 +613,7 @@ export class LocalPrStorage {
           summary_json=json_set(?,
             CASE WHEN json_type(summary_json, '$.notifyOnCiCompletion') IS NOT NULL
               THEN '$.notifyOnCiCompletion' END, summary_json -> '$.notifyOnCiCompletion',
-            CASE WHEN json_type(summary_json, '$.observation') IS NOT NULL
+            CASE WHEN ? AND json_type(summary_json, '$.observation') IS NOT NULL
               THEN '$.observation' END, summary_json -> '$.observation'
           ),
           approval_json=?
@@ -621,7 +622,11 @@ export class LocalPrStorage {
         )
         .run(
           change.summary.updatedAt,
-          JSON.stringify(change.summary),
+          JSON.stringify({
+            ...change.summary,
+            observation: change.observation,
+          }),
+          Number(change.observation === undefined),
           change.approval ? JSON.stringify(change.approval) : null,
           repositoryId,
           id,

@@ -2,8 +2,6 @@
 
 Homeの **Pull Requests** から、リポジトリごとのPRを確認できます。リポジトリを横断してタイトルやPR IDを探すときや、最初のPRを作るときは **Open Pull Requests** を使います。ここで扱うPRはWithMate内のもので、GitHubには投稿されません。
 
-Windowsで提出の通知を受け取るには **Session Turn Notification** をオンにします。通知から対象PRを開けます。
-
 ## 提出とレビュー
 
 1. **New Pull Request** で対象のローカルGitリポジトリの絶対パスを入力し、**Load Branches** でブランチを取得します。merge先と変更元のcommitを選びます。未コミットのファイルは提出されず、自動commitやstashも行いません。

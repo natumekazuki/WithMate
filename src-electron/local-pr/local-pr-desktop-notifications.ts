@@ -25,7 +25,7 @@ type NotificationDeps = {
   logWarning(error: unknown): void;
 };
 
-/** 各版で初めて確定した承認依頼だけをネイティブ通知に渡す。 */
+/** 各版で初めて承認待ちに切り替わった依頼だけをネイティブ通知に渡す。 */
 export class LocalPrDesktopNotifications {
   private readonly handles = new Set<SessionTurnNotificationHandle>();
 
@@ -37,7 +37,7 @@ export class LocalPrDesktopNotifications {
     repositoryPath: string,
     event: LocalPrChangeEvent,
   ): Promise<void> {
-    if (event.kind !== "approval-requested" || !event.firstForVersion) return;
+    if (event.kind !== "approval-requested" || !event.notifyUser) return;
     try {
       const generation = this.deps.getGeneration();
       // 設定の応答後にも、通知元のストレージ世代が現在のものか確かめる。

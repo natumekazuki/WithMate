@@ -196,23 +196,23 @@ test("Local PR notifications display only the first approval request per submiss
   await service.notify(repo, {
     kind: "approval-requested",
     pr,
-    firstForVersion: true,
+    notifyUser: true,
   });
   await service.notify(repo, {
     kind: "approval-requested",
     pr,
-    firstForVersion: false,
+    notifyUser: false,
   });
   await service.notify(repo, {
     kind: "approval-requested",
     pr: { ...pr, latestVersion: 2 },
-    firstForVersion: true,
+    notifyUser: true,
   });
   enabled = false;
   await service.notify(repo, {
     kind: "approval-requested",
     pr: summary("open"),
-    firstForVersion: true,
+    notifyUser: true,
   });
   assert.deepEqual(
     shown.map(({ title }) => title),
