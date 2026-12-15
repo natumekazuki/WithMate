@@ -16718,7 +16718,7 @@ var entry = discriminatedUnion("kind", [object({
 var sessionLiveRequestInput = {
 	list_live_requests: object({ target: sessionTargetSchema }).strict(),
 	answer_live_request: object({
-		target: mainSessionTargetSchema,
+		target: sessionTargetSchema,
 		turnId,
 		requestId,
 		response: discriminatedUnion("action", [object({
