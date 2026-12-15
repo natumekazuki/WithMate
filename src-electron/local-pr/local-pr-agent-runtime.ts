@@ -58,6 +58,7 @@ export async function executeLocalPrAgentOperation<
     operation === "pr_request_approval" ||
     operation === "pr_update_description" ||
     operation === "pr_close" ||
+    operation === "pr_reopen" ||
     operation === "pr_comment" ||
     operation === "pr_merge" ||
     operation === "pr_ci_run" ||

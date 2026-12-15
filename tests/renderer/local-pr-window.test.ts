@@ -283,6 +283,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   let approvalFailure = "PR_APPROVAL_CANCELED";
   const approvals: LocalPrInput<"approve">[] = [];
   const approvalRequests: LocalPrInput<"pr_request_approval">[] = [];
+  const reopenRequests: LocalPrInput<"pr_reopen">[] = [];
   /** 両ウィンドウの PR 操作に決定的な応答を返し、読取障害とマージ・ログの応答待ちを制御する。 */
   const execute = async (operation: string, input: unknown) => {
     if (operation === "pr_request_approval") {
@@ -291,6 +292,14 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       detail.approvalRequest = "awaiting-approval";
       metadataChanged(request.prId);
       return { ok: true, data: request };
+    }
+    if (operation === "pr_reopen") {
+      const request = localPrGuiInput.pr_reopen.parse(input);
+      reopenRequests.push(request);
+      detail.state = "open";
+      detail.approvalRequest = "preparing";
+      metadataChanged(request.prId);
+      return { ok: true, data: detail };
     }
     if (operation === "approve") {
       approvals.push(localPrGuiInput.approve.parse(input));
@@ -1189,6 +1198,31 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       /^Review Status: Target Missing/,
     );
     assert.equal(button("Refresh Git Status").disabled, false);
+    assert.doesNotMatch(first.textContent ?? "", /Reopen PR/);
+    detail.state = "closed";
+    detail.approvalRequest = null;
+    await act(async () => metadataChanged(detail.id));
+    assert.equal(first.querySelector(".local-pr-list-item"), null);
+    assert.match(
+      first.querySelector(".local-pr-pr-meta")?.textContent ?? "",
+      /Closed/,
+    );
+    if (!menu.closest<HTMLDetailsElement>("details")?.open)
+      await act(async () => menu.click());
+    await act(async () => button("Reopen PR").click());
+    assert.deepEqual(reopenRequests, [{ prId: detail.id, version: 1 }]);
+    assert.match(
+      first.querySelector(".local-pr-list-item")?.textContent ?? "",
+      /Preparing/,
+    );
+    assert.match(
+      first.querySelector(".local-pr-pr-meta")?.textContent ?? "",
+      /OpenPreparing/,
+    );
+    assert.equal(
+      dom.window.document.activeElement,
+      first.querySelector("#local-pr-more-actions"),
+    );
     detail.state = "merged";
     detail.review = undefined;
     detail.currentTargetCommit = detail.mergedCommit = "b".repeat(40);
@@ -1196,6 +1230,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       metadataChanged(detail.id);
     });
     assert.match(first.textContent ?? "", /Merged/);
+    assert.doesNotMatch(first.textContent ?? "", /Reopen PR/);
     assert.doesNotMatch(first.textContent ?? "", /Target Branch Has Changed/);
     await act(async () => button("New PR").click());
     const attach = first.querySelector<HTMLButtonElement>(
