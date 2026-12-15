@@ -61,7 +61,7 @@ export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_diff:
     'Read a version\'s fixed diff by PR ID and version. Use mode:"full" (target merge base to head) as the primary basis for review and acceptance, and mode:"previous" only as a supplement to trace changes since the prior version. The result identifies the repository. Specify a path to read that file\'s patch.',
   pr_comment:
-    "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. The comment stays in the PR.",
+    "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. An optional UUID requestId returns the same saved comment for the same request and author; reusing it for another comment is rejected. Without a key each call posts a new comment.",
   pr_merge:
     "Merge the saved Pull Request by prId and its expected version. WithMate rechecks the effective commits and requires GUI approval of those exact commits. Pass expectedTargetCommit to reject a change from the target you reviewed.",
   pr_ci_status:

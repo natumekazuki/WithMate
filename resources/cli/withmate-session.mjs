@@ -15329,7 +15329,7 @@ var localPrAgentInput = {
 		mode: _enum(["full", "previous"]),
 		path: path$1.optional()
 	}),
-	pr_comment: commentInput,
+	pr_comment: commentInput.extend({ requestId: id$2.optional() }),
 	pr_merge: strictObject({
 		...prVersion,
 		expectedTargetCommit: localPrCommitSchema.optional()
@@ -15474,7 +15474,7 @@ var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_close: "Close an open PR at its expected version without merging it.",
 	pr_reopen: "Reopen a closed, unmerged PR at its expected latest version. Keep its ID, submissions, and comments, without restoring an approval or requesting approval.",
 	pr_diff: "Read a version's fixed diff by PR ID and version. Use mode:\"full\" (target merge base to head) as the primary basis for review and acceptance, and mode:\"previous\" only as a supplement to trace changes since the prior version. The result identifies the repository. Specify a path to read that file's patch.",
-	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. The comment stays in the PR.",
+	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. An optional UUID requestId returns the same saved comment for the same request and author; reusing it for another comment is rejected. Without a key each call posts a new comment.",
 	pr_merge: "Merge the saved Pull Request by prId and its expected version. WithMate rechecks the effective commits and requires GUI approval of those exact commits. Pass expectedTargetCommit to reject a change from the target you reviewed.",
 	pr_ci_status: "Read the submitted version's CI definition, whether the user allowed that exact definition, and its run history (newest first, 20 per page). A valid definition with allowed:false is waiting for the user to allow it in the Local PR window.",
 	pr_ci_run: "Start a new host CI run only if the user allowed the submitted version's exact CI definition. CI_NOT_ALLOWED means wait for that user action in the Local PR window; do not automatically retry. Returns the accepted run without waiting for completion. Running again creates a new run.\n\nMinimal .withmate/ci.yml at the submitted head:\ncommands:\n  - npm test",
@@ -19324,6 +19324,7 @@ Enqueue and get-receipt require a UUID requestId. On unknown enqueue outcome rec
 ${LOCAL_PR_AGENT_WORKFLOW}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
 pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
+pr-comment: ${SESSION_OPERATION_DESCRIPTIONS.pr_comment}
 Use schema for exact shared input schemas and operation descriptions.
 `;
 /** コマンド名を内部名に正規化し、単一のJSON入力元と接続先オプションを読み取る。 */

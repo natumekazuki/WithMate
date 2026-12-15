@@ -100,6 +100,7 @@ export type LocalPrChange = {
   version?: LocalPrVersion;
   previousTargetBranch?: string;
   comments?: LocalPrComment[];
+  newCommentRequestId?: string;
   deleteDraft?: string;
   chatSource?: LocalPrChatSource;
 };
@@ -159,13 +160,13 @@ export type LocalPrStore = {
     chatSource?: LocalPrChatSource,
     notifyOnCiCompletion?: boolean,
   ): Promise<RegisteredRepository>;
-  /** 期待リビジョンと一致した PR にだけ変更を適用する。不一致は false を返す。 */
+  /** リビジョン不一致や Agent の投稿キーが使用済みの場合は、変更を適用しない。 */
   saveLocalPr(
     repositoryId: string,
     expectedRevision: number,
     change: LocalPrChange,
     finishingMerge?: boolean,
-  ): Promise<boolean>;
+  ): Promise<boolean | "comment-request-conflict">;
   /** 指定された会話の表示範囲に属する操作の結果だけを返す。 */
   readLocalPrChatLinks(request: LocalPrChatRead): Promise<LocalPrChatLink[]>;
   /** 指定されたGit blobの許可だけを取得する。 */
@@ -602,9 +603,17 @@ export class LocalPrStorage {
     expectedRevision: number,
     change: LocalPrChange,
     finishingMerge = false,
-  ): boolean {
+  ): boolean | "comment-request-conflict" {
     return this.transaction(() => {
       const id = change.summary.id;
+      // リポジトリごとのキューをまたぐ競合や非公開の下書きも、保存と同じトランザクションで確認する。
+      if (
+        change.newCommentRequestId &&
+        this.db
+          .prepare("SELECT 1 FROM local_pr_comments_v7 WHERE id=? LIMIT 1")
+          .get(change.newCommentRequestId)
+      )
+        return "comment-request-conflict";
       // json_patch では観測オブジェクト内の null も削除扱いになる。
       const update = this.db
         .prepare(

@@ -408,6 +408,14 @@ function sameAnchor(
   );
 }
 
+/** 保存済みの投稿と一致しないキーの再利用は、副作用なしで拒否する。 */
+function commentRequestConflict(): LocalPrError {
+  return new LocalPrError(
+    "COMMENT_REQUEST_CONFLICT",
+    "This post ID belongs to a different comment.",
+  );
+}
+
 /** Worker の応答を受信できなかった書き込みは、コマンド自体が拒否された場合と区別する。 */
 function storeWriteError(error: unknown): LocalPrError {
   if (
@@ -1391,12 +1399,8 @@ export class LocalPrService {
           input.draftId,
         );
       case "pr_comment": {
-        const { senderTitle: _senderTitle, ...comment } = await this.comment(
-          ctx,
-          record,
-          input,
-          false,
-        );
+        const { senderTitle: _senderTitle, ...comment } =
+          await this.postComment(ctx, record, input, input.requestId);
         return comment;
       }
       case "save_draft":
@@ -2081,16 +2085,20 @@ export class LocalPrService {
     ctx: Execution,
     record: LocalPrRecord,
     input: CommentInput,
-    requestId: string,
+    requestId?: string,
     draftId?: string,
   ): Promise<LocalPrComment> {
+    if (requestId === undefined) return this.comment(ctx, record, input, false);
     const previous = record.comments.find(
       (comment) => comment.id === requestId,
     );
     if (previous && !(draftId && previous.draft)) {
       // requestId はコメントそのものの ID でもある。公開済み行を再書き込みしない。
       if (
-        previous.author.kind !== "user" ||
+        !isDeepStrictEqual(
+          previous.author,
+          ctx.origin === "gui" ? { kind: "user" } : ctx.actor,
+        ) ||
         previous.draft ||
         previous.body !== input.body ||
         previous.version !== input.version ||
@@ -2101,10 +2109,9 @@ export class LocalPrService {
           input.anchor === undefined &&
           previous.anchor !== null)
       )
-        throw new LocalPrError(
-          "COMMENT_REQUEST_CONFLICT",
-          "This post ID belongs to a different comment.",
-        );
+        throw commentRequestConflict();
+      await ctx.assertCaller?.();
+      ctx.guard();
       const {
         recipient: _recipient,
         senderTitle: _senderTitle,
@@ -2192,6 +2199,9 @@ export class LocalPrService {
       summary,
       approval: record.approval,
       comments: [comment],
+      ...(ctx.origin === "agent" && postId
+        ? { newCommentRequestId: postId }
+        : {}),
     });
     return comment;
   }
@@ -2234,7 +2244,7 @@ export class LocalPrService {
   ): Promise<void> {
     if (finishingMerge) ctx.assertOwner();
     else ctx.guard();
-    let saved: boolean;
+    let saved: Awaited<ReturnType<LocalPrStore["saveLocalPr"]>>;
     try {
       saved = await ctx.store.saveLocalPr(
         ctx.repository.repositoryId,
@@ -2249,6 +2259,7 @@ export class LocalPrService {
         this.changed(ctx, change.summary.id);
       throw failure;
     }
+    if (saved === "comment-request-conflict") throw commentRequestConflict();
     if (!saved)
       throw new LocalPrError(
         "PR_CHANGED",

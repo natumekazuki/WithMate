@@ -73,6 +73,7 @@ Enqueue and get-receipt require a UUID requestId. On unknown enqueue outcome rec
 ${LOCAL_PR_AGENT_WORKFLOW}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
 pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
+pr-comment: ${SESSION_OPERATION_DESCRIPTIONS.pr_comment}
 Use schema for exact shared input schemas and operation descriptions.
 `;
 /** コマンド名を内部名に正規化し、単一のJSON入力元と接続先オプションを読み取る。 */
