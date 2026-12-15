@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1547,19 +1548,37 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     await assertMergeRejected({ prId: prIdB, version: 2 }, "TARGET_CHANGED");
     assert.equal(await gitB("rev-parse", "HEAD"), advanced);
 
-    const commented = await client.callTool({
+    const commentInput = {
+      prId: prIdB,
+      version: 2,
+      body: "Reviewed from another workspace.",
+    };
+    const keyed = { ...commentInput, requestId: randomUUID() };
+    const [posted, commented] = await Promise.all([
+      cli("pr-comment", keyed),
+      client.callTool({ name: `${toolPrefix}pr_comment`, arguments: keyed }),
+    ]);
+    assert.equal(posted.exit, 0, JSON.stringify(posted.value));
+    assert.equal(posted.value.data.id, keyed.requestId);
+    assert.deepEqual(commented.structuredContent, posted.value);
+    assert.deepEqual(await cli("pr-comment", keyed), posted);
+
+    const changedBody = await cli("pr-comment", { ...keyed, body: "Changed" });
+    assert.equal(changedBody.exit, 1);
+    assert.equal(changedBody.value.code, "COMMENT_REQUEST_CONFLICT");
+    assert.equal(changedBody.value.effect, "none");
+    const changedPr = await client.callTool({
       name: `${toolPrefix}pr_comment`,
-      arguments: {
-        prId: prIdB,
-        version: 2,
-        body: "Reviewed from another workspace.",
-      },
+      arguments: { ...keyed, prId: idA, version: 1 },
     });
-    assert.equal(
-      commented.isError,
-      undefined,
-      JSON.stringify(commented.structuredContent),
-    );
+    assert.equal(changedPr.isError, true);
+    assert.deepEqual(changedPr.structuredContent, changedBody.value);
+
+    const firstUnkeyed = await cli("pr-comment", commentInput);
+    const secondUnkeyed = await cli("pr-comment", commentInput);
+    assert.equal(firstUnkeyed.exit, 0);
+    assert.equal(secondUnkeyed.exit, 0);
+    assert.notEqual(firstUnkeyed.value.data.id, secondUnkeyed.value.data.id);
     const closed = await client.callTool({
       name: `${toolPrefix}pr_close`,
       arguments: { prId: prIdB, version: 2 },
@@ -1602,10 +1621,13 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.equal(reopened.data.approvalRequest, "preparing");
     assert.equal(reopened.data.approval, null);
     assert.deepEqual(reopened.data.versions, edited.versions);
-    assert.ok(
-      reopened.data.comments.some(
-        ({ body }) => body === "Reviewed from another workspace.",
-      ),
+    assert.deepEqual(
+      new Set(reopened.data.comments.map(({ id }) => id)),
+      new Set([
+        keyed.requestId,
+        firstUnkeyed.value.data.id,
+        secondUnkeyed.value.data.id,
+      ]),
     );
     assert.equal((await cli("pr-close", ciTarget)).value.data.state, "closed");
     const pendingCi = await cli("pr-ci-run", ciTarget);

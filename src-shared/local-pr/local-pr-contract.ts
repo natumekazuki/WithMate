@@ -356,7 +356,7 @@ export const localPrAgentInput = {
     mode: z.enum(["full", "previous"]),
     path: path.optional(),
   }),
-  pr_comment: commentInput,
+  pr_comment: commentInput.extend({ requestId: id.optional() }),
   pr_merge: z.strictObject({
     ...prVersion,
     expectedTargetCommit: localPrCommitSchema.optional(),

@@ -1710,6 +1710,17 @@ test("Local PR displays authors and publishes drafts and replies without Session
     draftId: draft.id,
     requestId: draft.id,
   };
+  const { draftId: _draftId, ...draftCollision } = request;
+  rejected(
+    await f.service.execute(
+      null,
+      recipient,
+      "agent",
+      "pr_comment",
+      draftCollision,
+    ),
+    "COMMENT_REQUEST_CONFLICT",
+  );
   const posted = value<"post_comment">(
     await f.execute("post_comment", request, "gui"),
   );
@@ -1726,13 +1737,21 @@ test("Local PR displays authors and publishes drafts and replies without Session
       body: "Please cover the failed refresh.",
     }),
   );
+  const replyRequest = {
+    prId: pr.id,
+    version: 1,
+    body: "Updated",
+    replyTo: review.id,
+    requestId: randomUUID(),
+  };
   const reply = value<"pr_comment">(
-    await f.service.execute(null, implementer, "agent", "pr_comment", {
-      prId: pr.id,
-      version: 1,
-      body: "Updated",
-      replyTo: review.id,
-    }),
+    await f.service.execute(
+      null,
+      implementer,
+      "agent",
+      "pr_comment",
+      replyRequest,
+    ),
   );
   assert.equal(reply.replyTo, review.id);
   await f.stores.session.setSessionTitle(
@@ -1741,6 +1760,35 @@ test("Local PR displays authors and publishes drafts and replies without Session
     "Refactor Refresh",
   );
   await f.restart();
+  assert.deepEqual(
+    value<"pr_comment">(
+      await f.service.execute(
+        null,
+        implementer,
+        "agent",
+        "pr_comment",
+        replyRequest,
+      ),
+    ),
+    reply,
+  );
+  rejected(
+    await f.service.execute(
+      null,
+      recipient,
+      "agent",
+      "pr_comment",
+      replyRequest,
+    ),
+    "COMMENT_REQUEST_CONFLICT",
+  );
+  rejected(
+    await f.service.execute(null, implementer, "agent", "pr_comment", {
+      ...replyRequest,
+      replyTo: posted.id,
+    }),
+    "COMMENT_REQUEST_CONFLICT",
+  );
   const opened: string[] = [];
   /** 投稿時の識別子に対応する現在の Session を一時ストアから読む。 */
   const readParticipant = (target: SessionTarget) =>
