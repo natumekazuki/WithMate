@@ -75,6 +75,10 @@ export class SessionWindowRestoreService {
     const closedSessionIds = new Set(
       previousSessionIds.filter((sessionId) => !normalized.includes(sessionId)),
     );
+    if (this.restoreSetKnown && closedSessionIds.size > 0) {
+      // 既知候補への明示 Close 除外と通知は、ファイル保存 I/O を待たず即座にメモリへ反映する。
+      this.removeFromKnownRestoreSet(closedSessionIds);
+    }
     return this.enqueue(async () => {
       if (!this.restoreSetKnown && this.forgottenSessionIds.size > 0) {
         for (const sessionId of closedSessionIds) {
@@ -104,12 +108,8 @@ export class SessionWindowRestoreService {
         return;
       }
       if (this.restoreSetKnown) {
-        const previousRestoreSetSize = this.restoreSet.length;
-        this.restoreSet = this.restoreSet.filter(
-          (sessionId) => !closedSessionIds.has(sessionId),
-        );
-        if (this.restoreSet.length !== previousRestoreSetSize) {
-          this.notifyRestoreSetChanged();
+        if (closedSessionIds.size > 0) {
+          this.removeFromKnownRestoreSet(closedSessionIds);
         }
         await this.deps.storage.saveSnapshot(
           normalizeSessionWindowRestoreIds([
