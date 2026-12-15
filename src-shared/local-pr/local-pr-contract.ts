@@ -322,6 +322,7 @@ const submitInput = {
 export const localPrAgentInput = {
   pr_list: z.strictObject({
     repositoryId: path.optional(),
+    state: prSummary.shape.state.optional(),
     offset: z.number().int().nonnegative().optional(),
     limit: z.number().int().min(1).max(100).optional(),
   }),

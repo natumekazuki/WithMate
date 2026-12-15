@@ -42,7 +42,7 @@ export const LOCAL_PR_AGENT_WORKFLOW =
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_list:
-    "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result. Open entries include approvalRequest and the current Git review state. Reading does not send notifications.",
+    "Page through Local PRs from all repositories, or filter by repositoryId, saved state (open, closed, merged), or both before paging. Open entries include approvalRequest and the current Git review state, which is separate from the saved state filter. Reading does not send notifications.",
   pr_branches:
     "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree. The repositoryId is null when the repository has not been registered; this read does not register it.",
   pr_get:
