@@ -2585,6 +2585,56 @@ test("Local PR refreshes children when a parent closes, reopens, or is replaced 
     submitted.versions.map(({ parentPrId }) => parentPrId),
     [parent.id, replacement.id],
   );
+
+  const unrelated = value<"pr_create">(
+    await f.execute("pr_create", {
+      title: "Unrelated",
+      headCommit: f.head,
+      targetBranch: "refs/heads/main",
+    }),
+  );
+  await close(replacement.id);
+  const approved = value<"approve">(
+    await f.execute("approve", tuple(child.id, submitted.versions[1]), "gui"),
+  );
+  assert.equal(approved.review?.approved, true);
+  const eventOffset = f.changeEvents.length;
+  // Git の登録先を実際に参照できなくし、照合だけをモックで止めた場合と区別する。
+  const offline = f.root + "-offline";
+  await rename(f.root, offline);
+  try {
+    const reopened = value<"pr_reopen">(
+      await f.execute("pr_reopen", { prId: replacement.id, version: 1 }),
+    );
+    assert.equal(reopened.state, "open");
+    assert.equal(reopened.approvalRequest, "preparing");
+    assert.equal(reopened.review?.state, "unavailable");
+    const refreshed = f.changeEvents
+      .slice(eventOffset)
+      .flatMap((event) => (event.kind === "reviewed" ? event.entries : []));
+    assert.deepEqual(
+      refreshed.map(({ prId, review }) => [
+        prId,
+        review.state,
+        review.approved,
+      ]),
+      [[child.id, "unavailable", false]],
+    );
+    const list = value<"pr_list">(await f.execute("pr_list", {}, "gui"));
+    const childRow = list.entries.find(({ id }) => id === child.id);
+    assert.equal(childRow?.review?.state, "unavailable");
+    assert.equal(childRow?.review?.approved, false);
+    assert.deepEqual(
+      list.entries.find(({ id }) => id === unrelated.id)?.review,
+      unrelated.review,
+    );
+    assert.deepEqual(
+      value<"pr_get">(await f.execute("pr_get", { prId: child.id })).approval,
+      approved.approval,
+    );
+  } finally {
+    await rename(offline, f.root);
+  }
 });
 
 /** 最新先端としての選択と、同じ画面から行う固定 head の明示提出を区別する。 */

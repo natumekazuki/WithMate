@@ -1148,13 +1148,17 @@ export class LocalPrService {
     }
   }
 
-  /** 親の状態・宛先が変わったら、親判定に関わる Open の子孫だけを更新する。 */
-  private async reconcileStackChildren(ctx: Execution, parentId: string) {
+  /** Git がなくても、保存済みの親子関係から影響する Open の子孫だけを更新する。 */
+  private async reconcileStackChildren(
+    ctx: Execution<RegisteredRepository>,
+    parentId: string,
+    repository: GitRepository | null,
+  ) {
     await runWithoutRuntimeTurnAdmission(async () => {
       try {
         ctx.assertOwner();
-        const { repository, store } = ctx;
-        const { repositoryId } = repository;
+        const { store } = ctx;
+        const { repositoryId } = ctx.repository;
         const entries = await store.listLocalPrStack(repositoryId);
         const parent = entries.find(({ id }) => id === parentId);
         if (!parent?.sourceBranch) return;
@@ -1354,7 +1358,7 @@ export class LocalPrService {
         } as const;
         await this.save(ctx, record, { summary, approval: null });
         if (summary.sourceBranch)
-          await this.reconcileStackChildren(ctx, summary.id);
+          await this.reconcileStackChildren(ctx, summary.id, ctx.repository);
         return detail(
           { ...record, summary, approval: null },
           current,
@@ -1539,7 +1543,11 @@ export class LocalPrService {
         pr: summary,
       });
       if (summary.sourceBranch)
-        await this.reconcileStackChildren(registeredContext, summary.id);
+        await this.reconcileStackChildren(
+          registeredContext,
+          summary.id,
+          registeredContext.repository,
+        );
       return this.readDetail(
         ctx.store,
         registeredContext.repository,
@@ -1640,7 +1648,7 @@ export class LocalPrService {
         : {}),
     });
     if (retargeting && summary.sourceBranch)
-      await this.reconcileStackChildren(ctx, summary.id);
+      await this.reconcileStackChildren(ctx, summary.id, ctx.repository);
     return this.readDetail(
       ctx.store,
       ctx.repository,
@@ -1786,11 +1794,8 @@ export class LocalPrService {
       approval: null,
       observation: recordableObservation(observed, version),
     });
-    if (repository && summary.sourceBranch)
-      await this.reconcileStackChildren(
-        { ...ctx, repository: { ...repository, ...ctx.repository } },
-        summary.id,
-      );
+    if (summary.sourceBranch)
+      await this.reconcileStackChildren(ctx, summary.id, repository);
     return detail(
       reopened,
       observed.currentTargetCommit,
