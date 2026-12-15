@@ -2683,9 +2683,12 @@ export function useConversationMessageColumn({
   const queueOperations = useMemo(
     () =>
       allQueue.actionFailures
-        .filter(({ receipt }) => {
+        .filter(({ receipt, kind }) => {
           if (!frame) return true;
-          // 行がなくなった診断も、操作時の受付から同じ相手枠を引ける。
+          // 保存済みの追加入力は、履歴との引き継ぎ後も実際に入力した Turn に属する。
+          if (kind === "input" && receipt.inputTurnId != null)
+            return receiptBelongsToThread(receipt);
+          // 行がなくなった他の診断も、操作時の受付から同じ相手枠を引ける。
           const current = allQueue.receipts.find(
             (item) => item.id === receipt.id,
           );

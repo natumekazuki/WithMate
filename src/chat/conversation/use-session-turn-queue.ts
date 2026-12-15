@@ -36,9 +36,16 @@ type QueueState = {
   ready: boolean;
   reconciledHistory?: {
     canonicalSignature: string;
-    submissionSignature: string;
+    submissions: readonly SessionTurnSubmission[];
   };
 };
+/** 履歴との照合や読み直しを要するのは、新しい依頼か受付の更新。 */
+const isSameSubmission = (
+  previous: SessionTurnSubmission,
+  next: SessionTurnSubmission,
+) =>
+  previous.requestId === next.requestId &&
+  previous.receipt?.updatedAt === next.receipt?.updatedAt;
 /** 予約行で進行中の操作に合わせ、対応するボタンの状態を出し分ける種別。 */
 export type SessionTurnQueueActionKind =
   "cancel" | "input" | "move-up" | "move-down";
@@ -58,12 +65,19 @@ type QueueActionFailure = {
   guidance?: string;
 };
 
+/** 応答より先に正本が届いた場合に、操作診断へ渡す受付。 */
+type ObservedQueueAction = {
+  kind: "cancel" | "input";
+  receipt: SessionTurnQueueReceipt;
+};
+
 const EMPTY_ACTION_FAILURES: readonly QueueActionFailure[] = [];
 
 /** 操作の応答を、同じ Session 世代で作り直された会話列にも届ける。 */
 export class QueueActionDiagnostics {
   private snapshot = EMPTY_ACTION_FAILURES;
   private readonly listeners = new Set<() => void>();
+  private readonly pending = new Set<ObservedQueueAction>();
 
   /** 診断が変わるまでは同じスナップショットを返す。 */
   readonly getSnapshot = () => this.snapshot;
@@ -86,6 +100,48 @@ export class QueueActionDiagnostics {
     if (next === this.snapshot) return;
     this.snapshot = next;
     this.listeners.forEach((listener) => listener());
+  };
+
+  /** 一覧の照合が操作応答より先に終わっても、その受付を診断の記録に使えるようにする。 */
+  readonly observePending = (action: ObservedQueueAction) => {
+    this.pending.add(action);
+    return () => this.pending.delete(action);
+  };
+
+  /** 確定した取消は解消し、保存された追加入力は回復失敗の診断を残したまま所属を更新する。 */
+  readonly observeCanonical = (receipt: SessionTurnQueueReceipt) => {
+    const kind =
+      receipt.state === "canceled"
+        ? "cancel"
+        : receipt.state === "completed" &&
+            receipt.turnId != null &&
+            receipt.inputTurnId != null &&
+            receipt.userMessageSeq != null
+          ? "input"
+          : undefined;
+    if (!kind) return;
+    /** 別の受付・操作では診断の所属や解消を変更しない。 */
+    const matches = (action: Pick<QueueActionFailure, "kind" | "receipt">) =>
+      action.kind === kind &&
+      action.receipt.id === receipt.id &&
+      action.receipt.requestId === receipt.requestId &&
+      action.receipt.sessionId === receipt.sessionId &&
+      action.receipt.incarnationId === receipt.incarnationId;
+    for (const action of this.pending) {
+      if (matches(action)) action.receipt = receipt;
+    }
+    this.update((current) => {
+      if (!current.some(matches)) return current;
+      return kind === "cancel"
+        ? current.filter((action) => !matches(action))
+        : current.some(
+              (action) => matches(action) && action.receipt.inputTurnId == null,
+            )
+          ? current.map((action) =>
+              matches(action) ? { ...action, receipt } : action,
+            )
+          : current;
+    });
   };
 }
 
@@ -139,6 +195,7 @@ export function useSessionTurnQueue(
     diagnostics.getSnapshot,
   );
   const updateActionFailures = diagnostics.update;
+  const observeCanonical = diagnostics.observeCanonical;
   const currentOwner = useRef(owner);
   currentOwner.current = owner;
   const [announcement, setAnnouncement] = useState<{
@@ -148,6 +205,17 @@ export function useSessionTurnQueue(
   const actionRef = useRef<QueueAction | null>(null);
   const generation = useRef(0);
   const reload = useCallback(() => setRevision((current) => current + 1), []);
+  /** 履歴・ローカル送信の引き継ぎにまだ必要な受付だけを残す。 */
+  const retainBridge = useCallback(
+    (receipt: SessionTurnQueueReceipt) =>
+      submissionsRef.current.some(
+        (submission) => submission.requestId === receipt.requestId,
+      ) ||
+      (receipt.userMessageSeq === null
+        ? receipt.state !== "canceled"
+        : !canonicalRef.current.has(receipt.userMessageSeq)),
+    [],
+  );
   const startedId =
     liveRun?.sessionId === sessionId &&
     liveRun.queueReceipt?.incarnationId === incarnationId
@@ -199,9 +267,26 @@ export function useSessionTurnQueue(
     owner,
     signature: reconciliationSignature,
   });
+  const observedSubmissions = useRef({ owner, enabled, submissions });
   useEffect(() => {
     setPendingAction(null);
   }, [owner]);
+  useEffect(() => {
+    const previous = observedSubmissions.current;
+    const current = submissionsRef.current;
+    observedSubmissions.current = { owner, enabled, submissions: current };
+    // 確定した取消をローカル表示から除いたこと自体では、未確認の別受付を再照会しない。
+    if (
+      enabled &&
+      previous.enabled &&
+      previous.owner === owner &&
+      current.some(
+        (next) =>
+          !previous.submissions.some((old) => isSameSubmission(old, next)),
+      )
+    )
+      reload();
+  }, [owner, enabled, submissionSignature, reload]);
   useEffect(() => {
     const previous = observedCanonical.current;
     observedCanonical.current = { owner, signature: reconciliationSignature };
@@ -235,38 +320,39 @@ export function useSessionTurnQueue(
   useEffect(() => {
     setState((current) => {
       if (current.owner !== owner) return current;
-      const bridges = current.bridges.filter(
-        (receipt) =>
-          submissionsRef.current.some(
-            (submission) => submission.requestId === receipt.requestId,
-          ) ||
-          receipt.userMessageSeq === null ||
-          !canonicalRef.current.has(receipt.userMessageSeq),
-      );
+      const bridges = current.bridges.filter(retainBridge);
       return bridges.length === current.bridges.length
         ? current
         : { ...current, bridges };
     });
-  }, [owner, canonicalSignature, submissionSignature]);
+  }, [owner, canonicalSignature, submissionSignature, retainBridge]);
   useEffect(() => {
     if (!enabled || !api?.listSessionTurnQueue) return;
     const request = ++generation.current;
     const previous = stateRef.current.owner === owner ? stateRef.current : null;
     // 受付情報の読み取りで整合を取れるのは、読み取り開始前に観測した履歴と送信だけ。
+    const requestedSubmissions = submissionsRef.current;
     const reconciledHistory = {
       canonicalSignature: reconciliationSignature,
-      submissionSignature,
+      submissions: requestedSubmissions,
     };
-    const requestedSubmissions = submissionsRef.current;
-    /** 正本で確認済みの取消は、後続の別受付の照会が失敗しても反映する。 */
-    const confirmCancellation = (id: string) => {
+    /** 別受付の照会が失敗しても、確認済みの取消を表示へ反映する。 */
+    const observeReceipt = (receipt: SessionTurnQueueReceipt) => {
       if (generation.current !== request) return;
-      updateActionFailures((current) => {
-        const retained = current.filter(
-          (failure) => failure.kind !== "cancel" || failure.receipt.id !== id,
-        );
-        return retained.length === current.length ? current : retained;
-      });
+      observeCanonical(receipt);
+      if (receipt.state !== "canceled") return;
+      setState((current) =>
+        current.owner !== owner
+          ? current
+          : {
+              ...current,
+              active: current.active.filter((item) => item.id !== receipt.id),
+              bridges: [
+                ...current.bridges.filter((item) => item.id !== receipt.id),
+                ...(retainBridge(receipt) ? [receipt] : []),
+              ],
+            },
+      );
     };
     setState((current) =>
       current.owner === owner
@@ -305,14 +391,12 @@ export function useSessionTurnQueue(
         if (
           !receipt ||
           receipt.sessionId !== sessionId ||
-          receipt.incarnationId !== incarnationId
+          receipt.incarnationId !== incarnationId ||
+          receipt.requestId !== submission.requestId
         )
           continue;
-        if (
-          receipt.state === "canceled" &&
-          receipt.id === submission.receipt?.id
-        )
-          confirmCancellation(receipt.id);
+        if (!submission.receipt || receipt.id === submission.receipt.id)
+          observeReceipt(receipt);
         if (
           receipt.state === "queued" ||
           receipt.state === "starting" ||
@@ -339,31 +423,27 @@ export function useSessionTurnQueue(
           !terminal ||
           terminal.sessionId !== sessionId ||
           terminal.incarnationId !== incarnationId ||
+          terminal.requestId !== missing.requestId ||
           terminal.id !== missing.id
         )
           throw new Error(
             "The finished turn's receipt could not be confirmed. Retry Queue.",
           );
-        if (terminal.state === "canceled") confirmCancellation(terminal.id);
-        if (terminal.state !== "canceled" || terminal.userMessageSeq !== null)
-          bridges.push(terminal);
+        observeReceipt(terminal);
+        bridges.push(terminal);
       }
       if (generation.current !== request) return;
-      const retained = bridges.filter(
+      const retained = [
+        ...new Map(bridges.map((receipt) => [receipt.id, receipt])).values(),
+      ].filter(
         (receipt) =>
           !active.some((candidate) => candidate.id === receipt.id) &&
-          (submissionsRef.current.some(
-            (submission) => submission.requestId === receipt.requestId,
-          ) ||
-            receipt.userMessageSeq === null ||
-            !canonicalRef.current.has(receipt.userMessageSeq)),
+          retainBridge(receipt),
       );
       setState({
         owner,
         active,
-        bridges: [
-          ...new Map(retained.map((receipt) => [receipt.id, receipt])).values(),
-        ],
+        bridges: retained,
         error: "",
         loading: false,
         ready: true,
@@ -380,14 +460,7 @@ export function useSessionTurnQueue(
     return () => {
       ++generation.current;
     };
-  }, [
-    api,
-    owner,
-    enabled,
-    revision,
-    submissionSignature,
-    updateActionFailures,
-  ]);
+  }, [api, owner, enabled, revision, observeCanonical, retainBridge]);
   useEffect(() => {
     if (!enabled) return;
     return api?.onSessionTurnQueueChanged?.((changedId) => {
@@ -414,6 +487,10 @@ export function useSessionTurnQueue(
       setAnnouncement(null);
       const diagnosticKind =
         kind === "move-up" || kind === "move-down" ? "move" : kind;
+      const observed: ObservedQueueAction | null =
+        diagnosticKind === "move" ? null : { kind: diagnosticKind, receipt };
+      const releaseObservation =
+        observed && diagnostics.observePending(observed);
       /** 別の対象や操作の結果で、まだ回復していない診断を消さない。 */
       const matchesAction = (failure: QueueActionFailure) =>
         failure.receipt.id === receipt.id && failure.kind === diagnosticKind;
@@ -421,8 +498,13 @@ export function useSessionTurnQueue(
       const recordFailure = (
         details: Pick<QueueActionFailure, "diagnostic" | "guidance">,
       ) => {
+        if (
+          observed?.kind === "cancel" &&
+          observed.receipt.state === "canceled"
+        )
+          return;
         const failure: QueueActionFailure = {
-          receipt,
+          receipt: observed?.receipt ?? receipt,
           kind: diagnosticKind,
           ...details,
         };
@@ -532,13 +614,22 @@ export function useSessionTurnQueue(
               : undefined,
         });
       } finally {
+        releaseObservation?.();
         if (actionRef.current === action) {
           actionRef.current = null;
           setPendingAction(null);
         }
       }
     },
-    [api, owner, sessionId, incarnationId, reload, updateActionFailures],
+    [
+      api,
+      owner,
+      sessionId,
+      incarnationId,
+      reload,
+      diagnostics,
+      updateActionFailures,
+    ],
   );
   const cancel = useCallback(
     (receipt: SessionTurnQueueReceipt) => void act(receipt, "cancel"),
@@ -625,7 +716,11 @@ export function useSessionTurnQueue(
     historyReconciled:
       state.owner === owner &&
       state.reconciledHistory?.canonicalSignature === reconciliationSignature &&
-      state.reconciledHistory.submissionSignature === submissionSignature,
+      submissions.every((next) =>
+        state.reconciledHistory?.submissions.some((old) =>
+          isSameSubmission(old, next),
+        ),
+      ),
     receipts,
     queuedReceipts,
     announcement:

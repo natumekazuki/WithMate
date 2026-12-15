@@ -495,7 +495,7 @@ test(
   },
 );
 
-/** 一覧に載らなかった送信の取消が確定したら、別受付の照会に失敗してもその取消診断だけを解消する。 */
+/** 一覧に載らなかった送信の取消が確定したら、別受付の照会に失敗しても待機行と診断を解消する。 */
 test("confirmed cancel clears a locally accepted send diagnosis despite a later receipt read failure", async () => {
   const api = loadBenchmarkWindowApi();
   const { main, rows, notifyQueueChanged } =
@@ -598,7 +598,7 @@ test("confirmed cancel clears a locally accepted send diagnosis despite a later 
       notifyQueueChanged(main.id);
     });
     assert.deepEqual(lookups, [saved!.requestId, other.requestId]);
-    assert.ok(!row(saved!.id).querySelector(details));
+    assert.ok(!row(saved!.id));
     assert.ok(row(other.id).querySelector(details));
     const { panel } = await openWarnings(container);
     const retry = panel.querySelector<HTMLButtonElement>(
@@ -615,6 +615,8 @@ test("confirmed cancel clears a locally accepted send diagnosis despite a later 
         "",
       /separate queue receipt was unavailable/,
     );
+    assert.ok(!row(saved!.id));
+    assert.match(container.textContent ?? "", /B: Active instruction/);
     await act(async () => {
       read = "recovered";
       retry.click();

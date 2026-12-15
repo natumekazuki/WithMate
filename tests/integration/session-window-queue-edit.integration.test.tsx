@@ -5,6 +5,10 @@ import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api
 import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-turn-queue.js";
 import { captureSessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
 import { getSessionIncarnationId } from "../../src-shared/session/session-state.js";
+import type {
+  Message,
+  Session,
+} from "../../src-shared/session/session-state.js";
 import type { ConversationThread } from "../../src-shared/session/conversation-threads.js";
 import {
   createSessionWindowDom,
@@ -19,6 +23,7 @@ async function mount(
     api: WithMateWindowApi,
     first: SessionTurnQueueReceipt,
     peers: ConversationThread[],
+    main: Session,
   ) => void,
 ) {
   const { dom, closeDom } = createSessionWindowDom("http");
@@ -252,7 +257,7 @@ async function mount(
     elicitationRequest: null,
   });
   api.listSessionFileRoots = async () => [];
-  configureQueue?.(api, rows[0], children);
+  configureQueue?.(api, rows[0], children, main);
   Object.defineProperty(dom.window, "withmate", { value: api });
   const { createRoot } = await import("react-dom/client");
   const App = await loadSessionWindowApp();
@@ -324,6 +329,12 @@ async function mount(
       `Missing frame ${label}: ${options.map((entry) => entry.textContent).join(", ")}`,
     );
     await click(option);
+    // 相手を選ぶと、次の描画フレームでスイッチャーへフォーカスが戻る。
+    await act(async () => {
+      await new Promise<void>((resolve) =>
+        dom.window.requestAnimationFrame(() => resolve()),
+      );
+    });
   };
   return {
     dom,
@@ -344,6 +355,14 @@ async function mount(
     async refreshQueue() {
       await act(async () => {
         queueListeners.forEach((listener) => listener(main.id));
+      });
+    },
+    /** 保存済みの本文と相手枠を Main の通常購読から取り直す。 */
+    async refreshConversation() {
+      await act(async () => {
+        threadListeners.forEach((listener) =>
+          listener({ scope: "ids", sessionIds: [main.id] }),
+        );
       });
     },
     /** 会話枠の取得失敗と A の消失確定を切り替え、対象 Session の無効化を配信する。 */
@@ -487,6 +506,178 @@ test("Main queue move diagnostics stay with their peer after switching and after
     await view.close();
   }
 });
+
+for (const order of ["reply-first", "receipt-first", "not-sent"] as const) {
+  /** 操作前の相手と実際に入力した相手が違う場合の診断を実 Window で確認する。 */
+  test(`Main Steer diagnosis follows the saved turn after the bridge is retired (${order})`, async () => {
+    const reply = Promise.withResolvers<SessionTurnQueueReceipt>();
+    const diagnostic = "Fixture: queued input runtime recovery failed";
+    const turnId = "peer-b-running-turn";
+    let completed = false;
+    let saved = false;
+    let lookups = 0;
+    let saveMessages!: () => void;
+    const calls: string[][] = [];
+    const view = await mount(true, (api, queued, [a, b], main) => {
+      a.inboundTurnIds = [];
+      b.inboundTurnIds = [turnId];
+      b.messageIndexes = [0];
+      const started: Message = {
+        role: "user",
+        text: "Peer B started this turn",
+        historyIndex: 0,
+      };
+      const input: Message = {
+        role: "user",
+        text: "Saved input in Peer B's turn",
+        historyIndex: 1,
+        turnInput: {
+          turnId,
+          nativeTurnId: "running",
+          state: "confirmed",
+          queueId: queued.id,
+          attachments: [],
+        },
+      };
+      main.messages = [started];
+      saveMessages = () => {
+        main.messages = [started, input];
+        main.updatedAt = new Date(
+          Date.parse(main.updatedAt) + 1000,
+        ).toISOString();
+        b.messageIndexes = [0, 1];
+        saved = true;
+      };
+      const getSession = api.getSession;
+      api.getSession = async (id) =>
+        id === main.id
+          ? { ...main, messages: [...main.messages] }
+          : getSession(id);
+      api.getConversationPage = async (id, request) => ({
+        sessionId: id,
+        incarnationId: queued.incarnationId,
+        startIndex: 0,
+        totalCount: main.messages.length,
+        messages: main.messages.filter(
+          (message) =>
+            !request?.messageIndexes ||
+            request.messageIndexes.includes(message.historyIndex!),
+        ),
+      });
+      const getLiveRun = api.getLiveSessionRun;
+      api.getLiveSessionRun = async (id) => {
+        const run = await getLiveRun(id);
+        return run && id === main.id ? { ...run, sessionTurnId: turnId } : run;
+      };
+      const list = api.listSessionTurnQueue;
+      api.listSessionTurnQueue = async (id) =>
+        id === main.id ? (completed ? [] : [queued]) : list(id);
+      api.getSessionTurnQueueReceipt = async (id, requestId) => {
+        assert.deepEqual([id, requestId], [main.id, queued.requestId]);
+        lookups++;
+        return completed
+          ? {
+              ...queued,
+              state: "completed",
+              turnId,
+              inputTurnId: turnId,
+              userMessageSeq: 1,
+            }
+          : queued;
+      };
+      api.sendQueuedSessionInput = (id, receiptId, expected) => {
+        calls.push([id, receiptId, expected]);
+        return reply.promise;
+      };
+    });
+    const pane = view.dom.window.document.querySelector(
+      "#session-main-chat-pane",
+    )!;
+    const row = '[data-queue-receipt-id="queued-0"]';
+    /** 保存済みの入力に対する診断を、現在の枠の警告パネルから確認する。 */
+    async function headerHasInputWarning() {
+      const trigger = view.dom.window.document.querySelector<HTMLButtonElement>(
+        'button[aria-label="Main Conversation Warnings"]',
+      );
+      if (!trigger) return false;
+      if (trigger.getAttribute("aria-expanded") === "false")
+        await view.click(trigger);
+      const panel = view.dom.window.document.querySelector(
+        '[role="dialog"][aria-label="Main Conversation Warnings"]',
+      );
+      assert.ok(panel);
+      const details = panel.querySelector<HTMLButtonElement>(
+        'button[aria-label="Current-Turn Input Details"]',
+      );
+      if (details) {
+        await view.click(details);
+        assert.equal(
+          panel.querySelector(".conversation-warning-diagnostic")?.textContent,
+          diagnostic,
+        );
+      }
+      await view.click(trigger);
+      return !!details;
+    }
+    try {
+      await view.switchFrame("ALL");
+      await view.click(
+        pane.querySelector<HTMLButtonElement>(
+          `${row} button[title="Send this message to the current turn"]`,
+        )!,
+      );
+      assert.deepEqual(calls, [
+        [view.rows[0].sessionId, view.rows[0].id, "running"],
+      ]);
+      if (order === "receipt-first") {
+        completed = true;
+        await view.refreshQueue();
+        assert.equal(lookups, 1);
+        saveMessages();
+        await view.refreshConversation();
+        assert.match(pane.textContent ?? "", /Saved input in Peer B's turn/);
+      }
+      await act(async () => reply.reject(new Error(diagnostic)));
+      if (order === "not-sent") {
+        await view.switchFrame("A");
+        assert.ok(
+          pane.querySelector(
+            `${row} button[aria-label="Current-Turn Input Details"]`,
+          ),
+        );
+        await view.switchFrame("B");
+        assert.equal(await headerHasInputWarning(), false);
+        assert.equal(calls.length, 1);
+        return;
+      }
+      if (!saved) {
+        completed = true;
+        await view.refreshQueue();
+        assert.equal(lookups, 1);
+        saveMessages();
+        await view.refreshConversation();
+      }
+      for (const frame of ["B", "ALL", "A", view.mainTitle]) {
+        await view.switchFrame(frame);
+        assert.equal(
+          pane.textContent!.includes("Saved input in Peer B's turn"),
+          frame === "B" || frame === "ALL",
+          frame,
+        );
+        assert.ok(!pane.querySelector(row), frame);
+        assert.equal(
+          await headerHasInputWarning(),
+          frame === "B" || frame === "ALL",
+          frame,
+        );
+      }
+      assert.equal(lookups, 1);
+      assert.equal(calls.length, 1);
+    } finally {
+      await view.close();
+    }
+  });
+}
 
 // @test-value v2
 // kind = "contract"

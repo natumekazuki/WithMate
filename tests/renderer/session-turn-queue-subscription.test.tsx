@@ -576,6 +576,7 @@ test("a listed cancellation clears despite a later receipt read failure", async 
   const second = { ...first, id: "second", requestId: "second", sequence: 2 };
   const lookups: string[] = [];
   let disappear = false;
+  let secondReadable = false;
   const view = await mount({
     /** 両方が一覧から消えたときだけ、直前の一覧から個別照会に進む。 */
     listSessionTurnQueue: async () => (disappear ? [] : [first, second]),
@@ -583,6 +584,7 @@ test("a listed cancellation clears despite a later receipt read failure", async 
     getSessionTurnQueueReceipt: async (_sessionId, requestId) => {
       lookups.push(requestId);
       if (requestId === first.requestId) return { ...first, state: "canceled" };
+      if (secondReadable) return second;
       throw new Error("second receipt unavailable");
     },
     /** 操作の応答だけでは取消を確定できない状態を作る。 */
@@ -600,12 +602,25 @@ test("a listed cancellation clears despite a later receipt read failure", async 
     disappear = true;
     await act(async () => view.current.reload());
     assert.deepEqual(lookups, [first.requestId, second.requestId]);
-    assert.deepEqual(view.current.receipts, [first, second]);
+    assert.deepEqual(view.current.receipts, [second]);
+    assert.equal(
+      view.document.querySelector(`[data-queue-receipt-id="${first.id}"]`),
+      null,
+    );
     assert.equal(view.current.readError, "second receipt unavailable");
     assert.deepEqual(
       view.current.actionFailures.map(({ receipt }) => receipt.id),
       [second.id],
     );
+    secondReadable = true;
+    await view.click("Retry Queue");
+    assert.deepEqual(lookups, [
+      first.requestId,
+      second.requestId,
+      second.requestId,
+    ]);
+    assert.deepEqual(view.current.receipts, [second]);
+    assert.equal(view.current.readError, "");
   } finally {
     await view.unmount();
   }
