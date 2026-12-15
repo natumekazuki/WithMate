@@ -277,10 +277,13 @@ export class SessionWindowBridge<TWindow extends SessionWindowLike> {
     }
   }
 
-  /** Monitor の Close は現在の Window に対して通常の閉鎖を行い、なければ一覧からだけ外す。 */
+  /** Monitor の Close は終了処理中を除き、現在の Window に対して通常の閉鎖を行い、なければ一覧からだけ外す。 */
   async closeSessionFromMonitor(
     sessionId: string,
   ): Promise<"closed" | "hidden" | "dismissed"> {
+    if (this.draftFlushGateActive || this.snapshotUpdatesSuspended) {
+      return "dismissed";
+    }
     if (this.getWindow(sessionId))
       return (await this.requestCloseSessionWindow(sessionId))
         ? "closed"

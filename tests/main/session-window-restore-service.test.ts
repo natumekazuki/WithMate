@@ -2593,4 +2593,172 @@ describe("SessionWindowRestoreService", () => {
       }
     }
   });
+
+  // @test-value v2
+  // kind = "invariant"
+  // claim = "Quit の下書きフラッシュ中および最終スナップショット保存開始後は Monitor の Close を dismissed とし一覧・保存結果を変えず、終了前と Quit 取消後は通常どおり Close できる"
+  // oracle = { type = "contract", ref = "src-electron/windows/session-window-bridge.ts; src-electron/app/app-lifecycle-service.ts" }
+  // fault = "Quit 最終保存の開始後に windowless の Monitor Close が hidden を返して一覧だけ消し、保存済み候補へ次回復活する"
+  // observable = "終了前・flush失敗取消中/後・最終保存I/O停止中の closeSessionFromMonitor 戻り値、Monitor一覧、最終保存と新サービス再読込"
+  // observation_boundary = "public-boundary"
+  // scope = "session-window-bridge quit-boundary monitor close"
+  // lifecycle = "permanent"
+  // impact = "終了直前に閉じたはずの Session が次回起動時に復元候補として戻ってしまう"
+  // distinction = "通常時の Close テストでは draftFlushGateActive・snapshotUpdatesSuspended 成立後の Monitor Close 競合を検出できない"
+  // @end-test-value
+  /** 終了前・Quit下書き保存失敗による取消後・最終保存I/O停止中それぞれでの Monitor Close 挙動と再起動候補の一致を確かめる。 */
+  it("Quitの終了処理中はMonitor Closeをdismissedにして状態を変えず、終了前とQuit取消後は通常Closeできる", async () => {
+    const root = await mkdtemp(join(tmpdir(), "withmate-quit-monitor-close-"));
+    const writes: Promise<void>[] = [];
+    const flushRequests: Array<{ window: StubWindow; requestId: string }> = [];
+    let interceptFinalSave = false;
+    let releaseFinalSave!: () => void;
+    const finalSaveGate = new Promise<void>((resolve) => {
+      releaseFinalSave = resolve;
+    });
+    let finalSaveStarted!: () => void;
+    const onFinalSaveStarted = new Promise<void>((resolve) => {
+      finalSaveStarted = resolve;
+    });
+    let bridge!: SessionWindowBridge<StubWindow>;
+
+    try {
+      const storage = new SessionWindowRestoreStorage(root);
+      await storage.saveSnapshot(["a", "b", "c", "d"]);
+      const service = new SessionWindowRestoreService({
+        storage: {
+          /** 実ファイルから候補を読み込む。 */
+          loadSnapshot: () => storage.loadSnapshot(),
+          /** Quit の最終保存だけをゲートで止め、その最中の Monitor Close を検証する。 */
+          async saveSnapshot(ids) {
+            if (interceptFinalSave) {
+              interceptFinalSave = false;
+              finalSaveStarted();
+              await finalSaveGate;
+            }
+            await storage.saveSnapshot(ids);
+          },
+        },
+        /** 候補存在を返す。 */
+        getSessionSummary: (id) => ({ id }),
+        /** 実ブリッジ状態を渡す。 */
+        getSessionWindowRestoreStates: () =>
+          bridge.getSessionWindowRestoreStates(),
+        /** 監視一覧へ復元する。 */
+        restoreMonitorSession: (id) => bridge.restoreMonitorSession(id),
+      });
+      bridge = new SessionWindowBridge<StubWindow>({
+        /** スタブ窓を作る。 */
+        createWindow: () => new StubWindow(),
+        /** 読込は即時完了させる。 */
+        loadChatEntry: async () => undefined,
+        /** 会話詳細は不要。 */
+        getSession: () => null,
+        /** 実行中なし。 */
+        isRunInFlight: () => false,
+        /** 確認なし。 */
+        confirmCloseWhileRunning: () => false,
+        /** 外部配信不要。 */
+        broadcastOpenSessionWindowIds() {},
+        /** 保存完了を待てるように記録する。 */
+        persistOpenSessionWindowIds: (ids) => {
+          const write = service.saveSnapshot(ids);
+          writes.push(write);
+          return write;
+        },
+        /** 明示 Close の除外経路を接続する。 */
+        onSessionExplicitlyClosed: (id) => {
+          writes.push(service.forgetSessions([id]));
+        },
+        /** 下書き保存要求を記録し、失敗取消と成功完了をテスト側から制御する。 */
+        sendDraftFlushRequest: (window, request) => {
+          flushRequests.push({ window, requestId: request.requestId });
+        },
+        /** 窓自体を送信元識別子として返す。 */
+        getWindowSender: (window) => window,
+      });
+
+      await service.restoreSnapshot();
+      const windowC = await bridge.openSessionWindow("c");
+      await Promise.all(writes);
+
+      // 1. 終了以前の通常 Close は従来どおり成功し候補から外れる。
+      assert.equal(await bridge.closeSessionFromMonitor("a"), "hidden");
+      await Promise.all(writes);
+      assert.deepEqual(
+        new Set(bridge.listMonitorSessionIds()),
+        new Set(["b", "c", "d"]),
+      );
+      assert.deepEqual(
+        new Set(await storage.loadSnapshot()),
+        new Set(["b", "c", "d"]),
+      );
+
+      // 2. Quit 下書きフラッシュ中（draftFlushGateActive）は Monitor Close を dismissed とし一覧も保存も変えない。
+      const failedQuitFlush = bridge.flushSessionWindowDrafts();
+      assert.equal(flushRequests.length, 1);
+      assert.equal(await bridge.closeSessionFromMonitor("b"), "dismissed");
+      assert.equal(await bridge.closeSessionFromMonitor("c"), "dismissed");
+      assert.deepEqual(
+        new Set(bridge.listMonitorSessionIds()),
+        new Set(["b", "c", "d"]),
+      );
+
+      // 3. 下書きフラッシュ失敗で Quit が取り消された後は通常どおり Close できる。
+      bridge.acknowledgeDraftFlush(flushRequests[0].requestId, windowC, false);
+      assert.equal(await failedQuitFlush, false);
+      assert.equal(await bridge.closeSessionFromMonitor("b"), "hidden");
+      await Promise.all(writes);
+      assert.deepEqual(
+        new Set(bridge.listMonitorSessionIds()),
+        new Set(["c", "d"]),
+      );
+      assert.deepEqual(
+        new Set(await storage.loadSnapshot()),
+        new Set(["c", "d"]),
+      );
+
+      // 4. Quit がコミットし最終スナップショット保存が進行中の間は Monitor Close を dismissed にし、一覧・保存結果を変えない。
+      const committedQuitFlush = bridge.flushSessionWindowDrafts();
+      assert.equal(flushRequests.length, 2);
+      bridge.acknowledgeDraftFlush(flushRequests[1].requestId, windowC, true);
+      assert.equal(await committedQuitFlush, true);
+
+      interceptFinalSave = true;
+      const finalSave = bridge.prepareSnapshotForQuit();
+      await onFinalSaveStarted;
+      assert.equal(await bridge.closeSessionFromMonitor("d"), "dismissed");
+      assert.equal(await bridge.closeSessionFromMonitor("c"), "dismissed");
+      assert.deepEqual(
+        new Set(bridge.listMonitorSessionIds()),
+        new Set(["c", "d"]),
+      );
+
+      releaseFinalSave();
+      await finalSave;
+      await Promise.all(writes);
+
+      assert.deepEqual(
+        new Set(await storage.loadSnapshot()),
+        new Set(["c", "d"]),
+      );
+      const restarted = new SessionWindowRestoreService({
+        storage: new SessionWindowRestoreStorage(root),
+        /** 再読込確認のみ。 */
+        getSessionSummary: () => ({}),
+        /** 再起動直後は窓なし。 */
+        getSessionWindowRestoreStates: () => new Map(),
+        /** 復元は行わない。 */
+        restoreMonitorSession: () => undefined,
+      });
+      assert.deepEqual(
+        new Set(await restarted.getSnapshot()),
+        new Set(["c", "d"]),
+      );
+    } finally {
+      releaseFinalSave();
+      await Promise.allSettled(writes);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });
