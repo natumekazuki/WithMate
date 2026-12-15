@@ -2741,9 +2741,7 @@ export function SessionMessageColumn({
         )}
       </div>
     );
-  const userMentionLabel = (
-    <div className="message-character-name">{character.name}@User</div>
-  );
+  const userMentionLabel = <div className="message-character-name">@User</div>;
   /** 確定した応答行が到着するまで、応答の状態をアバター付きの行として表示する。 */
   const renderPendingResponse = (className = "") => (
     <article

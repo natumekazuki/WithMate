@@ -62,7 +62,7 @@ function mentionedResponseRowKeys(column: SessionMessageColumnProps) {
     ).querySelectorAll(".message-row.assistant"),
   ).flatMap((row) =>
     row.querySelector(":scope > .message-character-name")?.textContent ===
-    "Mate@User"
+    "@User"
       ? [
           row
             .closest("[data-conversation-row-key]")
@@ -473,7 +473,7 @@ test("peer reservations keep Session queue order and outgoing cards keep their r
       assert.equal(
         answer()?.querySelector(":scope > .message-character-name")
           ?.textContent,
-        "Mate@User",
+        "@User",
       );
       assert.match(
         answer()?.textContent ?? "",
@@ -2140,13 +2140,13 @@ test("conversation column retains empty responses when the next turn starts befo
             assert.equal(responses()[0], first);
             assert.equal(
               first.querySelector(".message-character-name")?.textContent,
-              "Mate@User",
+              "@User",
             );
             live = null;
             await render();
             assert.equal(
               first.querySelector(".message-character-name")?.textContent,
-              "Mate@User",
+              "@User",
             );
           }
           terminals.set("request-1", {
@@ -2167,7 +2167,7 @@ test("conversation column retains empty responses when the next turn starts befo
             assert.match(first.textContent ?? "", /Loading response/);
             assert.equal(
               first.querySelector(".message-character-name")?.textContent,
-              "Mate@User",
+              "@User",
             );
           }
           active = [
@@ -2243,7 +2243,7 @@ test("conversation column retains empty responses when the next turn starts befo
           if (checkEmptyMention) {
             assert.equal(
               first.querySelector(".message-character-name")?.textContent,
-              terminalState === "completed" ? "Mate@User" : undefined,
+              terminalState === "completed" ? "@User" : undefined,
             );
             assert.equal(second.querySelector(".message-character-name"), null);
           }
