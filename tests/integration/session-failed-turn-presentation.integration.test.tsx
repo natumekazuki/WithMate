@@ -497,10 +497,11 @@ test(
 
 /** 一覧に載らなかった送信の取消が確定したら、別受付の照会に失敗しても待機行と診断を解消する。 */
 async function checkConfirmedCancelAfterReadFailure(
-  mode: "lookup" | "explicit" | "uncertain",
+  mode: "lookup" | "explicit" | "uncertain" | "failure-first",
 ) {
   const explicit = mode === "explicit";
-  const uncertain = mode === "uncertain";
+  const failureFirst = mode === "failure-first";
+  const uncertain = mode === "uncertain" || failureFirst;
   const api = loadBenchmarkWindowApi();
   const { main, rows, notifyQueueChanged } =
     await installFailedTurnRetryFixture(api);
@@ -517,7 +518,9 @@ async function checkConfirmedCancelAfterReadFailure(
   const cancellations: string[] = [];
   const lookups: string[] = [];
   let enqueues = 0;
-  const other: SessionTurnQueueReceipt = {
+  const firstText = "An earlier locally accepted draft";
+  let firstAccepted = !failureFirst;
+  let other: SessionTurnQueueReceipt = {
     ...rows.get(`${main.id}:A`)!,
     id: "other-queued",
     requestId: "other-request",
@@ -528,20 +531,30 @@ async function checkConfirmedCancelAfterReadFailure(
     reason: null,
   };
   api.listSessionTurnQueue = async () => {
-    if (read !== "failing") return [other];
+    if (read !== "failing") return firstAccepted ? [other] : [];
     if (explicit) throw new Error("Fixture: queue list was unavailable");
     return [];
   };
   api.enqueueSessionTurn = async (id, request) => {
     enqueues++;
     assert.equal(id, main.id);
-    assert.equal(request.userMessage, "Immediately cancel this draft");
     const requestId = request.clientRequestId!;
     const example = rows.get(`${id}:A`)!;
     const captured = {
       ...example.captured,
       request: { ...request, clientRequestId: requestId },
     };
+    if (failureFirst && request.userMessage === firstText) {
+      firstAccepted = true;
+      return (other = {
+        ...other,
+        requestId,
+        captured,
+        accepted: captured,
+        dispatched: undefined,
+      });
+    }
+    assert.equal(request.userMessage, "Immediately cancel this draft");
     saved = {
       ...example,
       id: "locally-accepted",
@@ -584,16 +597,25 @@ async function checkConfirmedCancelAfterReadFailure(
     await view.mount();
     const draft =
       container.querySelector<HTMLTextAreaElement>(".composer textarea")!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(
-        dom.window.HTMLTextAreaElement.prototype,
-        "value",
-      )!.set!.call(draft, "Immediately cancel this draft");
-      draft.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
+    /** 先に受け付けた下書きと応答不明の下書きを、同じ入力欄から送る。 */
+    const fill = (text: string) =>
+      act(async () => {
+        Object.getOwnPropertyDescriptor(
+          dom.window.HTMLTextAreaElement.prototype,
+          "value",
+        )!.set!.call(draft, text);
+        draft.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      });
     const send = container.querySelector<HTMLButtonElement>(
       ".composer .session-send-button",
     )!;
+    if (failureFirst) {
+      await fill(firstText);
+      assert.equal(send.disabled, false, send.title);
+      await act(async () => send.click());
+      assert.ok(firstAccepted);
+    }
+    await fill("Immediately cancel this draft");
     assert.equal(send.disabled, false, send.title);
     await act(async () => send.click());
     /** ローカル受付が解決できるまで、後続送信の導線は確認操作に置き換わる。 */
@@ -606,7 +628,11 @@ async function checkConfirmedCancelAfterReadFailure(
     const row = (id: string) =>
       container.querySelector(`[data-queue-receipt-id="${id}"]`)!;
     const details = 'button[aria-label="Queue Cancellation Details"]';
-    for (const id of uncertain ? [other.id] : [saved!.id, other.id]) {
+    for (const id of failureFirst
+      ? []
+      : uncertain
+        ? [other.id]
+        : [saved!.id, other.id]) {
       await act(async () =>
         row(id)
           .querySelector<HTMLButtonElement>(
@@ -626,12 +652,15 @@ async function checkConfirmedCancelAfterReadFailure(
           .click();
       else notifyQueueChanged(main.id);
     });
-    assert.deepEqual(
-      lookups,
-      explicit ? [] : [saved!.requestId, other.requestId],
-    );
+    const expectedLookups = explicit
+      ? []
+      : failureFirst
+        ? [other.requestId, saved!.requestId]
+        : [saved!.requestId, other.requestId];
+    assert.deepEqual(lookups, expectedLookups);
     assert.ok(!row(saved!.id));
-    assert.ok(row(other.id).querySelector(details));
+    assert.ok(row(other.id));
+    if (!failureFirst) assert.ok(row(other.id).querySelector(details));
     if (uncertain) {
       assert.ok(
         !checkReceipt(),
@@ -666,21 +695,21 @@ async function checkConfirmedCancelAfterReadFailure(
       retry.click();
     });
     assert.ok(!row(saved!.id));
-    assert.ok(row(other.id).querySelector(details));
+    assert.ok(row(other.id));
+    if (!failureFirst) assert.ok(row(other.id).querySelector(details));
     assert.ok(!retry.isConnected);
     if (uncertain) assert.ok(!checkReceipt());
-    assert.equal(enqueues, 1);
-    assert.deepEqual(
-      lookups,
-      explicit ? [] : [saved!.requestId, other.requestId],
-    );
+    assert.equal(enqueues, failureFirst ? 2 : 1);
+    assert.deepEqual(lookups, expectedLookups);
     assert.deepEqual(
       cancellations,
       explicit
         ? [saved!.id, other.id, saved!.id]
-        : uncertain
-          ? [other.id]
-          : [saved!.id, other.id],
+        : failureFirst
+          ? []
+          : uncertain
+            ? [other.id]
+            : [saved!.id, other.id],
     );
   } finally {
     await view.close();
@@ -696,6 +725,9 @@ test("explicit cancel clears a locally accepted send despite a failed list refre
 /** 受付応答がなくても正本の取消だけは独立して反映し、後続送信を解放する。 */
 test("confirmed cancel releases an unacknowledged submission despite a later receipt read failure", () =>
   checkConfirmedCancelAfterReadFailure("uncertain"));
+/** 先の個別照会に失敗した場合でも、後続の取消確定は送信を解放する。 */
+test("an earlier receipt read failure does not hide the later confirmed cancel", () =>
+  checkConfirmedCancelAfterReadFailure("failure-first"));
 
 /** 別の Auxiliary の表示中に届いた操作診断は、同じ会話・世代へ戻ったときだけ表示する。 */
 test("a detached input diagnostic returns with its Auxiliary, not a different session or incarnation", async () => {

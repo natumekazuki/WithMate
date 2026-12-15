@@ -516,16 +516,18 @@ for (const [order, source, destination] of [
   ["receipt-first", "session", "initial"],
   ["remount", "session", "initial"],
   ["interrupted", "gui", "B"],
+  ["interrupted-first", "gui", "B"],
   ["reply-first", "session", "unknown"],
 ] as const) {
   /** 操作前の相手と実際に入力した相手が違う場合の診断を実 Window で確認する。 */
   test(`Main Steer diagnosis follows the saved turn after the bridge is retired (${order}, ${source}, ${destination})`, async () => {
     const reply = Promise.withResolvers<SessionTurnQueueReceipt>();
     const diagnostic = "Fixture: queued input runtime recovery failed";
-    const responseDiagnostic =
-      order === "interrupted"
-        ? `Error invoking remote method 'withmate:send-queued-session-input': Error: ${diagnostic}`
-        : diagnostic;
+    const interrupted =
+      order === "interrupted" || order === "interrupted-first";
+    const responseDiagnostic = interrupted
+      ? `Error invoking remote method 'withmate:send-queued-session-input': Error: ${diagnostic}`
+      : diagnostic;
     const turnId = "running-withmate-turn";
     const inputText = "Saved current-turn input";
     let completed = false;
@@ -669,21 +671,26 @@ for (const [order, source, destination] of [
         liveListeners.forEach((listener) => listener(main.id, null));
       };
       const list = api.listSessionTurnQueue;
+      const terminal: SessionTurnQueueReceipt = {
+        ...queued,
+        state: interrupted ? "interrupted" : "completed",
+        turnId,
+        inputTurnId: "running",
+        userMessageSeq: interrupted ? null : 1,
+        reason: interrupted ? diagnostic : null,
+      };
       api.listSessionTurnQueue = async (id) =>
-        id === main.id ? (completed ? [] : [queued]) : list(id);
+        id !== main.id
+          ? list(id)
+          : !completed
+            ? [queued]
+            : order === "interrupted-first"
+              ? [terminal]
+              : [];
       api.getSessionTurnQueueReceipt = async (id, requestId) => {
         assert.deepEqual([id, requestId], [main.id, queued.requestId]);
         lookups++;
-        return completed
-          ? {
-              ...queued,
-              state: order === "interrupted" ? "interrupted" : "completed",
-              turnId,
-              inputTurnId: "running",
-              userMessageSeq: order === "interrupted" ? null : 1,
-              reason: order === "interrupted" ? diagnostic : null,
-            }
-          : queued;
+        return completed ? terminal : queued;
       };
       api.sendQueuedSessionInput = (id, receiptId, expected) => {
         calls.push([id, receiptId, expected]);
@@ -719,6 +726,28 @@ for (const [order, source, destination] of [
       await view.click(trigger);
       return !!details;
     }
+    /** 割り当てだけの受付は投入先には出さず、元枠に未確定の案内だけを置く。 */
+    async function assertInterruptedFrames(responseReceived: boolean) {
+      await view.switchFrame("B");
+      assert.equal(await headerHasInputWarning(), false);
+      assert.doesNotMatch(
+        pane.textContent ?? "",
+        /Original queued message 0|Input acceptance could not be confirmed/,
+      );
+      for (const frame of ["A", "ALL"]) {
+        await view.switchFrame(frame);
+        assert.match(pane.textContent ?? "", /Original queued message 0/);
+        assert.match(
+          pane.textContent ?? "",
+          /Input acceptance could not be confirmed/,
+        );
+        assert.doesNotMatch(
+          pane.textContent ?? "",
+          /Fixture: queued input runtime recovery failed/,
+        );
+        assert.equal(await headerHasInputWarning(), responseReceived);
+      }
+    }
     try {
       await view.switchFrame("ALL");
       await view.click(
@@ -736,6 +765,12 @@ for (const [order, source, destination] of [
         saveMessages();
         await view.refreshConversation();
         assert.ok(pane.textContent?.includes(inputText));
+      }
+      if (order === "interrupted-first") {
+        completed = true;
+        await view.refreshQueue();
+        await assertInterruptedFrames(false);
+        assert.equal(lookups, 0);
       }
       if (order === "remount") {
         const originalList = pane.querySelector(".session-message-list");
@@ -784,29 +819,13 @@ for (const [order, source, destination] of [
         assert.equal(calls.length, 1);
         return;
       }
-      if (order === "interrupted") {
-        completed = true;
-        await view.refreshQueue();
-        await view.switchFrame("B");
-        assert.equal(await headerHasInputWarning(), false);
-        assert.doesNotMatch(
-          pane.textContent ?? "",
-          /Original queued message 0/,
-        );
-        for (const frame of ["A", "ALL"]) {
-          await view.switchFrame(frame);
-          assert.match(pane.textContent ?? "", /Original queued message 0/);
-          assert.match(
-            pane.textContent ?? "",
-            /Input acceptance could not be confirmed/,
-          );
-          assert.doesNotMatch(
-            pane.textContent ?? "",
-            /Fixture: queued input runtime recovery failed/,
-          );
-          assert.equal(await headerHasInputWarning(), true);
+      if (interrupted) {
+        if (order === "interrupted") {
+          completed = true;
+          await view.refreshQueue();
         }
-        assert.equal(lookups, 1);
+        await assertInterruptedFrames(true);
+        assert.equal(lookups, order === "interrupted-first" ? 0 : 1);
         assert.equal(calls.length, 1);
         return;
       }

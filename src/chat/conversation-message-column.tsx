@@ -700,27 +700,45 @@ export function useConversationMessageColumn({
       anchorBelongsToThread,
     ],
   );
+  /** 未保存の手動 Steer は、割り当てられた Turn ではなく操作元の枠に残す。 */
   const visibleQueueReceipts = useMemo(() => {
     const failures = allQueue.actionFailures.filter(
       ({ kind }) => kind === "input",
     );
-    if (!frame && !failures.length) return allQueue.receipts;
+    /** Turn ID が割り当てられても、本文が保存されていない中断を区別する。 */
+    const isUnsavedInterruption = (receipt: SessionTurnQueueReceipt) =>
+      receipt.state === "interrupted" &&
+      receipt.inputTurnId != null &&
+      receipt.userMessageSeq === null;
+    if (
+      !frame &&
+      !failures.length &&
+      !allQueue.receipts.some(isUnsavedInterruption)
+    )
+      return allQueue.receipts;
     return allQueue.receipts.flatMap((receipt) => {
       const failedInput = !isConfirmedQueueInput(receipt)
         ? failures.find((failure) => sameQueueReceipt(failure.receipt, receipt))
         : undefined;
-      if (frame && !receiptBelongsToThread(failedInput?.receipt ?? receipt))
+      const unsaved = isUnsavedInterruption(receipt);
+      const pendingSource = unsaved
+        ? queueDiagnostics.pendingInputSource(receipt)
+        : undefined;
+      if (
+        frame &&
+        !receiptBelongsToThread(
+          failedInput?.receipt ?? pendingSource ?? receipt,
+        )
+      )
         return [];
       const { reason } = receipt;
-      // 同じ手動 Steer の例外だけを本文から除き、原文は操作詳細に残す。
+      // 一覧が応答より先に届いても、同じ手動 Steer の原文は本文に出さない。
       if (
-        receipt.state === "interrupted" &&
-        receipt.inputTurnId != null &&
-        receipt.userMessageSeq === null &&
+        unsaved &&
         reason &&
-        failedInput &&
-        (failedInput.diagnostic === reason ||
-          failedInput.diagnostic ===
+        (pendingSource ||
+          failedInput?.diagnostic === reason ||
+          failedInput?.diagnostic ===
             `Error invoking remote method 'withmate:send-queued-session-input': Error: ${reason}`)
       )
         return [{ ...receipt, reason: null }];
@@ -730,6 +748,7 @@ export function useConversationMessageColumn({
     allQueue.actionFailures,
     allQueue.receipts,
     frame,
+    queueDiagnostics,
     receiptBelongsToThread,
   ]);
   const queue = { ...allQueue, receipts: visibleQueueReceipts };
