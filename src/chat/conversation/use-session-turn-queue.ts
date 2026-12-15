@@ -109,6 +109,14 @@ export const isConfirmedQueueInput = (receipt: SessionTurnQueueReceipt) =>
   receipt.inputTurnId != null &&
   receipt.userMessageSeq != null;
 
+/** Turn に割り当てられたが保存されず、中断になった追加入力を区別する。 */
+export const isUnsavedQueueInputInterruption = (
+  receipt: SessionTurnQueueReceipt,
+) =>
+  receipt.state === "interrupted" &&
+  receipt.inputTurnId != null &&
+  receipt.userMessageSeq === null;
+
 /** キューの一覧に残る進行中の受付を、保存済みの終端と区別する。 */
 const isActiveReceipt = ({ state }: SessionTurnQueueReceipt) =>
   state === "queued" || state === "starting" || state === "running";
@@ -162,6 +170,32 @@ export class QueueActionDiagnostics {
       if (action.kind === "input" && sameQueueReceipt(action.receipt, receipt))
         return action.receipt;
     return undefined;
+  };
+
+  /** 手動操作で照合した中断だけを、別の受付の読取失敗から切り離せる。 */
+  readonly hasObservedInputInterruption = (
+    receipt: SessionTurnQueueReceipt,
+  ) => {
+    const results = [
+      ...[...this.pending].flatMap((action) =>
+        action.kind === "input" &&
+        action.result &&
+        sameQueueReceipt(action.receipt, receipt)
+          ? [action.result]
+          : [],
+      ),
+      ...this.snapshot.failures.flatMap((action) =>
+        action.kind === "input" &&
+        action.inputReceipt &&
+        sameQueueReceipt(action.receipt, receipt)
+          ? [action.inputReceipt]
+          : [],
+      ),
+    ];
+    return (
+      results.some(isUnsavedQueueInputInterruption) &&
+      !results.some(isConfirmedQueueInput)
+    );
   };
 
   /** 列の再マウントで旧一覧がなくなっても、手動入力の同じ受付だけは照合対象に残す。 */
@@ -572,8 +606,51 @@ export function useSessionTurnQueue(
         }
       }
       if (generation.current !== request) return;
-      // 確定した個別結果は既に反映した。別受付の失敗は一覧の成功にせず、最初の診断を残す。
-      if (failures.length) throw failures[0];
+      if (failures.length) {
+        const error = failures[0];
+        const interruptions = [
+          ...active,
+          ...[...reads.values()].flatMap(({ observed }) =>
+            observed ? [observed] : [],
+          ),
+        ].filter(
+          (receipt) =>
+            isUnsavedQueueInputInterruption(receipt) &&
+            !canceledFor(receipt.requestId, receipt) &&
+            diagnostics.hasObservedInputInterruption(receipt),
+        );
+        setState((current) => {
+          if (generation.current !== request || current.owner !== owner)
+            return current;
+          const unread = {
+            ...current,
+            error: error instanceof Error ? error.message : String(error),
+            loading: false,
+          };
+          // 一覧全体は確定していない。照合済みの手動中断だけを古い予約行と置き換える。
+          const known = [...current.active, ...current.bridges];
+          const replace = interruptions.filter(
+            (receipt) =>
+              !known.some(
+                (item) =>
+                  sameQueueReceipt(item, receipt) &&
+                  (item.userMessageSeq !== null ||
+                    item.state === "completed" ||
+                    item.state === "canceled"),
+              ),
+          );
+          if (!replace.length) return unread;
+          /** 他の受付の行は、読み取りに失敗した一覧で置き換えない。 */
+          const keep = (item: SessionTurnQueueReceipt) =>
+            !replace.some((receipt) => sameQueueReceipt(item, receipt));
+          return {
+            ...unread,
+            active: [...current.active.filter(keep), ...replace],
+            bridges: current.bridges.filter(keep),
+          };
+        });
+        return;
+      }
       const retained = [
         ...new Map(bridges.map((receipt) => [receipt.id, receipt])).values(),
       ].filter(
@@ -738,7 +815,9 @@ export function useSessionTurnQueue(
           )
             throw new Error("Input receipt identity changed.");
           succeeded = accepted.state === "completed";
-          if (currentOwner.current === owner && succeeded)
+          if (currentOwner.current === owner && succeeded) {
+            // 保存を確認した応答より前に始まった読取で、未保存へ戻さない。
+            ++generation.current;
             setState((current) =>
               current.owner !== owner
                 ? current
@@ -759,6 +838,7 @@ export function useSessionTurnQueue(
                         : current.bridges,
                   },
             );
+          }
         } else {
           const operation = api?.cancelQueuedSessionTurn;
           if (!operation) throw new Error("Queue action is unavailable.");

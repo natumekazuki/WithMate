@@ -424,6 +424,85 @@ test("queued chat input captures the turn once and bridges a fast canonical acce
   }
 });
 
+/** 古い部分失敗の完了が、次に確認された保存・取消を上書きしないことを確かめる。 */
+test("an older interrupted read cannot replace a newer saved or canceled input", async () => {
+  for (const outcome of ["completed", "canceled"] as const) {
+    const queued = receipt({
+      state: "queued",
+      turnId: null,
+      userMessageSeq: null,
+    });
+    const other = receipt({
+      ...queued,
+      id: "other",
+      requestId: "other-request",
+      sequence: 2,
+    });
+    const interrupted = {
+      ...queued,
+      state: "interrupted" as const,
+      inputTurnId: "current-turn",
+      turnId: "turn",
+    };
+    const settled = {
+      ...interrupted,
+      state: outcome,
+      userMessageSeq: outcome === "completed" ? 42 : null,
+    };
+    let active = [queued, other];
+    const reply = Promise.withResolvers<SessionTurnQueueReceipt>();
+    const oldRead = Promise.withResolvers<SessionTurnQueueReceipt>();
+    const lookups: string[] = [];
+    let operations = 0;
+    const view = await mount({
+      /** 新しい読取では正本の一覧から中断が消え、別受付だけが残る。 */
+      listSessionTurnQueue: async () => active,
+      /** 古い読取の別受付だけを保留し、新しい読取による照合を先に完了させる。 */
+      getSessionTurnQueueReceipt: async (_owner, requestId) => {
+        lookups.push(requestId);
+        return requestId === other.requestId ? oldRead.promise : settled;
+      },
+      /** 正本の更新と応答の順番をテストで切り替える。 */
+      sendQueuedSessionInput: async () => {
+        operations++;
+        return reply.promise;
+      },
+    });
+    try {
+      await act(async () => view.current.sendInput(queued, "current-turn"));
+      active = [interrupted];
+      await act(async () => view.current.reload());
+      assert.deepEqual(lookups, [other.requestId]);
+      active = [other];
+      if (outcome === "completed") {
+        await act(async () => reply.resolve(settled));
+        await view.canonical([42]);
+        assert.equal(
+          view.document.querySelector("p")?.textContent,
+          "saved prompt",
+        );
+      } else {
+        await act(async () => view.current.reload());
+        assert.deepEqual(lookups, [other.requestId, queued.requestId]);
+        await act(async () =>
+          reply.reject(new Error("input reply unavailable")),
+        );
+      }
+      await act(async () =>
+        oldRead.reject(new Error("superseded receipt read")),
+      );
+      assert.equal(view.current.readError, "");
+      assert.deepEqual(
+        view.current.receipts.map(({ id }) => id),
+        [other.id],
+      );
+      assert.equal(operations, 1);
+    } finally {
+      await view.unmount();
+    }
+  }
+});
+
 // @test-value v2
 // kind = "contract"
 // claim = "予約bubbleの取消は対象要求を一度だけ指定し、取消確定まで本文を保持し、保存user seqのない取消は本文bridgeを残さない"

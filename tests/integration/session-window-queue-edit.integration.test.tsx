@@ -517,14 +517,22 @@ for (const [order, source, destination] of [
   ["remount", "session", "initial"],
   ["interrupted", "gui", "B"],
   ["interrupted-first", "gui", "B"],
+  ["interrupted-list-partial", "gui", "B"],
+  ["interrupted-lookup-partial", "gui", "B"],
   ["reply-first", "session", "unknown"],
 ] as const) {
   /** 操作前の相手と実際に入力した相手が違う場合の診断を実 Window で確認する。 */
   test(`Main Steer diagnosis follows the saved turn after the bridge is retired (${order}, ${source}, ${destination})`, async () => {
     const reply = Promise.withResolvers<SessionTurnQueueReceipt>();
     const diagnostic = "Fixture: queued input runtime recovery failed";
-    const interrupted =
-      order === "interrupted" || order === "interrupted-first";
+    const partial =
+      order === "interrupted-list-partial" ||
+      order === "interrupted-lookup-partial";
+    const interrupted = order.startsWith("interrupted");
+    let failOtherLookup = partial;
+    let otherLookups = 0;
+    const otherId = "queued-other";
+    const otherText = "Unverified separate reservation";
     const responseDiagnostic = interrupted
       ? `Error invoking remote method 'withmate:send-queued-session-input': Error: ${diagnostic}`
       : diagnostic;
@@ -679,15 +687,44 @@ for (const [order, source, destination] of [
         userMessageSeq: interrupted ? null : 1,
         reason: interrupted ? diagnostic : null,
       };
-      api.listSessionTurnQueue = async (id) =>
-        id !== main.id
-          ? list(id)
-          : !completed
-            ? [queued]
-            : order === "interrupted-first"
-              ? [terminal]
-              : [];
+      const other: SessionTurnQueueReceipt = {
+        ...queued,
+        id: otherId,
+        requestId: "request-other",
+        sequence: queued.sequence + 1,
+        queuePosition: queued.queuePosition + 1,
+        captured: {
+          ...queued.captured,
+          request: {
+            ...queued.captured.request,
+            clientRequestId: "request-other",
+            userMessage: otherText,
+            mainConversationFrame:
+              b.target.kind === "main" ? b.target : undefined,
+          },
+        },
+      };
+      other.accepted = other.captured;
+      api.listSessionTurnQueue = async (id) => {
+        if (id !== main.id) return list(id);
+        if (partial) {
+          if (!completed) return [queued, other];
+          if (!failOtherLookup) return [terminal, other];
+          // 実サービス同様、一覧に載る中断と、一覧との競合中に個別照会で見つかる中断を区別する。
+          return order === "interrupted-list-partial" ? [terminal] : [];
+        }
+        return !completed
+          ? [queued]
+          : order === "interrupted-first"
+            ? [terminal]
+            : [];
+      };
       api.getSessionTurnQueueReceipt = async (id, requestId) => {
+        if (partial && requestId === other.requestId) {
+          assert.equal(id, main.id);
+          otherLookups++;
+          throw new Error("Fixture: other receipt read failed");
+        }
         assert.deepEqual([id, requestId], [main.id, queued.requestId]);
         lookups++;
         return completed ? terminal : queued;
@@ -701,17 +738,21 @@ for (const [order, source, destination] of [
       "#session-main-chat-pane",
     )!;
     const row = '[data-queue-receipt-id="queued-0"]';
+    const otherRow = `[data-queue-receipt-id="${otherId}"]`;
+    const panelSelector =
+      '[role="dialog"][aria-label="Main Conversation Warnings"]';
+    const triggerSelector = 'button[aria-label="Main Conversation Warnings"]';
+    const retrySelector = 'button[aria-label="Retry Queue"]';
     /** 保存済みの入力に対する診断を、現在の枠の警告パネルから確認する。 */
     async function headerHasInputWarning() {
-      const trigger = view.dom.window.document.querySelector<HTMLButtonElement>(
-        'button[aria-label="Main Conversation Warnings"]',
-      );
+      const trigger =
+        view.dom.window.document.querySelector<HTMLButtonElement>(
+          triggerSelector,
+        );
       if (!trigger) return false;
       if (trigger.getAttribute("aria-expanded") === "false")
         await view.click(trigger);
-      const panel = view.dom.window.document.querySelector(
-        '[role="dialog"][aria-label="Main Conversation Warnings"]',
-      );
+      const panel = view.dom.window.document.querySelector(panelSelector);
       assert.ok(panel);
       const details = panel.querySelector<HTMLButtonElement>(
         'button[aria-label="Current-Turn Input Details"]',
@@ -734,6 +775,15 @@ for (const [order, source, destination] of [
         pane.textContent ?? "",
         /Original queued message 0|Input acceptance could not be confirmed/,
       );
+      if (partial) {
+        assert.ok(
+          pane
+            .querySelector(otherRow)
+            ?.closest("article")
+            ?.textContent?.includes(otherText),
+        );
+        assert.match(pane.textContent ?? "", /Peer B started this turn/);
+      }
       for (const frame of ["A", "ALL"]) {
         await view.switchFrame(frame);
         assert.match(pane.textContent ?? "", /Original queued message 0/);
@@ -745,8 +795,33 @@ for (const [order, source, destination] of [
           pane.textContent ?? "",
           /Fixture: queued input runtime recovery failed/,
         );
+        assert.ok(!pane.querySelector(row), "古い予約行の操作は残らない");
         assert.equal(await headerHasInputWarning(), responseReceived);
       }
+    }
+    /** 別受付の失敗で残った警告と、対象だけの再読込を操作する。 */
+    async function openQueueRetry(expected: boolean) {
+      const trigger =
+        pane.ownerDocument.querySelector<HTMLButtonElement>(triggerSelector);
+      assert.ok(trigger);
+      if (trigger.getAttribute("aria-expanded") === "false")
+        await view.click(trigger);
+      const panel = pane.ownerDocument.querySelector(panelSelector);
+      assert.ok(panel);
+      const retry = panel.querySelector<HTMLButtonElement>(retrySelector);
+      assert.equal(!!retry, expected);
+      if (expected) {
+        const error = panel.querySelector<HTMLButtonElement>(
+          'button[aria-label="Queue Error"]',
+        );
+        assert.ok(error);
+        await view.click(error);
+        assert.equal(
+          panel.querySelector(".conversation-warning-diagnostic")?.textContent,
+          "Fixture: other receipt read failed",
+        );
+      }
+      return retry;
     }
     try {
       await view.switchFrame("ALL");
@@ -766,11 +841,15 @@ for (const [order, source, destination] of [
         await view.refreshConversation();
         assert.ok(pane.textContent?.includes(inputText));
       }
-      if (order === "interrupted-first") {
+      if (order === "interrupted-first" || partial) {
         completed = true;
         await view.refreshQueue();
+        if (partial) {
+          await openQueueRetry(true);
+          assert.equal(otherLookups, 1);
+        }
         await assertInterruptedFrames(false);
-        assert.equal(lookups, 0);
+        assert.equal(lookups, order === "interrupted-lookup-partial" ? 1 : 0);
       }
       if (order === "remount") {
         const originalList = pane.querySelector(".session-message-list");
@@ -825,7 +904,20 @@ for (const [order, source, destination] of [
           await view.refreshQueue();
         }
         await assertInterruptedFrames(true);
-        assert.equal(lookups, order === "interrupted-first" ? 0 : 1);
+        if (partial) {
+          const retry = await openQueueRetry(true);
+          failOtherLookup = false;
+          await view.click(retry!);
+          await openQueueRetry(false);
+          await assertInterruptedFrames(true);
+          assert.equal(otherLookups, 2);
+        }
+        assert.equal(
+          lookups,
+          order === "interrupted" || order === "interrupted-lookup-partial"
+            ? 1
+            : 0,
+        );
         assert.equal(calls.length, 1);
         return;
       }

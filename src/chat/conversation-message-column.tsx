@@ -57,6 +57,7 @@ import {
   useSessionTurnQueue,
   QueueActionDiagnostics,
   isConfirmedQueueInput,
+  isUnsavedQueueInputInterruption,
   sameQueueReceipt,
   type QueueInputAnchor,
 } from "./conversation/use-session-turn-queue.js";
@@ -705,22 +706,17 @@ export function useConversationMessageColumn({
     const failures = allQueue.actionFailures.filter(
       ({ kind }) => kind === "input",
     );
-    /** Turn ID が割り当てられても、本文が保存されていない中断を区別する。 */
-    const isUnsavedInterruption = (receipt: SessionTurnQueueReceipt) =>
-      receipt.state === "interrupted" &&
-      receipt.inputTurnId != null &&
-      receipt.userMessageSeq === null;
     if (
       !frame &&
       !failures.length &&
-      !allQueue.receipts.some(isUnsavedInterruption)
+      !allQueue.receipts.some(isUnsavedQueueInputInterruption)
     )
       return allQueue.receipts;
     return allQueue.receipts.flatMap((receipt) => {
       const failedInput = !isConfirmedQueueInput(receipt)
         ? failures.find((failure) => sameQueueReceipt(failure.receipt, receipt))
         : undefined;
-      const unsaved = isUnsavedInterruption(receipt);
+      const unsaved = isUnsavedQueueInputInterruption(receipt);
       const pendingSource = unsaved
         ? queueDiagnostics.pendingInputSource(receipt)
         : undefined;
