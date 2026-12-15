@@ -47,6 +47,7 @@ import {
   formatScheduleRunStatus,
   formatTargetDisplayName,
   getActiveRetryAt,
+  isSameSessionTarget,
   sessionTargetKey,
   scheduleActionText,
 } from "./schedule-projection.js";
@@ -70,6 +71,7 @@ import {
   fetchSchedulePages,
   invokeScheduleOperation,
   mergeSchedulePageItems,
+  type HomeSchedulesApi,
 } from "./use-home-schedules.js";
 
 const RUN_HISTORY_PAGE_LIMIT = 20;
@@ -247,7 +249,7 @@ export type ScheduleDialogMode =
 
 /** 予約詳細・作成・編集・取消モーダルの入力契約。 */
 export type ScheduleDetailDialogProps = {
-  api: SessionScheduleWindowApi;
+  api: HomeSchedulesApi;
   mode: ScheduleDialogMode;
   targetOptions: readonly SessionScheduleTargetOption[];
   targetDisplayMap: ReadonlyMap<string, SessionScheduleTargetDisplay>;
@@ -366,6 +368,18 @@ export function ScheduleDetailDialog({
   const activeSchedule =
     mode.kind === "new" || mode.kind === "command" ? null : mode.schedule;
   const activeScheduleId = activeSchedule?.id ?? null;
+  const detailTarget =
+    activeSchedule?.target ??
+    (mode.kind === "command" ? (mode.returnToSchedule?.target ?? null) : null);
+  const detailTargetKey = detailTarget ? sessionTargetKey(detailTarget) : null;
+  const [resolvedTarget, setResolvedTarget] =
+    useState<SessionScheduleTargetDisplay | null>(null);
+  const detailTargetDisplay =
+    detailTarget &&
+    resolvedTarget &&
+    isSameSessionTarget(resolvedTarget.target, detailTarget)
+      ? resolvedTarget
+      : null;
   const preservedScheduleId =
     mode.kind === "detail"
       ? mode.schedule.id
@@ -500,6 +514,42 @@ export function ScheduleDetailDialog({
       setReturnFocusRunKey(null);
     }
   }, [preservedScheduleId]);
+
+  // 一覧のフィルターから消えても、表示中の予約が指す個体を所属 Main の世代まで照合する。
+  useEffect(() => {
+    if (!detailTarget) return;
+    let generation = 0;
+    /** 取得中・失敗・対象不明では、前回の解決結果を操作の根拠にしない。 */
+    const resolve = () => {
+      const own = ++generation;
+      setResolvedTarget(null);
+      void api.resolveSessionScheduleTargets([detailTarget]).then(
+        (displays) => {
+          if (generation !== own) return;
+          setResolvedTarget(
+            displays.find(({ target }) =>
+              isSameSessionTarget(target, detailTarget),
+            ) ?? null,
+          );
+        },
+        () => {},
+      );
+    };
+    const unsubscribe = api.subscribeSessionInvalidation?.((event) => {
+      if (
+        event.scope === "all" ||
+        event.sessionIds.includes(detailTarget.sessionId) ||
+        (detailTarget.kind === "auxiliary" &&
+          event.sessionIds.includes(detailTarget.mainSessionId))
+      )
+        resolve();
+    });
+    resolve();
+    return () => {
+      generation += 1;
+      unsubscribe?.();
+    };
+  }, [api, detailTargetKey]);
 
   // 取消確認中も実行は続くので、定義と履歴に使う既存の変更通知で最新状態を読む。
   useEffect(() => {
@@ -732,7 +782,7 @@ export function ScheduleDetailDialog({
     activeSchedule,
     runs,
     busyAction,
-    targetDisplayMap,
+    detailTargetDisplay,
     dialogRef,
   ]);
 
@@ -1486,9 +1536,9 @@ export function ScheduleDetailDialog({
 
   /** 予約の状態と試行ごとのエラーを別々に表示する。 */
   const renderDetail = (schedule: SessionSchedule) => {
-    const targetDisplay = targetDisplayMap.get(
-      sessionTargetKey(schedule.target),
-    );
+    const targetDisplay =
+      detailTargetDisplay ??
+      targetDisplayMap.get(sessionTargetKey(schedule.target));
     const targetName = formatTargetDisplayName(schedule.target, targetDisplay);
     const targetSubtitleParts = [
       schedule.target.kind === "auxiliary" ? "Auxiliary" : null,
@@ -1503,8 +1553,8 @@ export function ScheduleDetailDialog({
     const canManage = schedule.state !== "canceled";
     const canManageErrors =
       !schedule.deleted &&
-      (!targetDisplay ||
-        (targetDisplay.exists && targetDisplay.currentIncarnation));
+      detailTargetDisplay?.exists &&
+      detailTargetDisplay.currentIncarnation;
     const executionSummary = formatScheduleExecutionOptions(
       "userMessage" in schedule.input
         ? schedule.input.executionOptions
@@ -2541,9 +2591,9 @@ export function ScheduleDetailDialog({
 
   /** 予約取消の確認画面の本文・フッターを組み立てる。 */
   const renderCancel = (schedule: SessionSchedule) => {
-    const targetDisplay = targetDisplayMap.get(
-      sessionTargetKey(schedule.target),
-    );
+    const targetDisplay =
+      detailTargetDisplay ??
+      targetDisplayMap.get(sessionTargetKey(schedule.target));
     const targetName = formatTargetDisplayName(schedule.target, targetDisplay);
     const commandSchedule = "command" in schedule.input;
     return {

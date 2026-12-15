@@ -506,6 +506,7 @@ export class SessionScheduleStorage {
   ): SessionSchedule {
     return this.mutate(actor, () => {
       const row = this.ownSchedule(actor, request.id);
+      this.assertCurrentTarget(this.definition(row).target);
       const run = this.db
         .prepare(
           `SELECT ${runColumns} WHERE r.schedule_id = ? AND r.occurrence_at = ? AND r.attempt = ?`,
@@ -544,6 +545,7 @@ export class SessionScheduleStorage {
     return this.mutate(actor, () => {
       const row = this.ownSchedule(actor, request.id);
       if (row.deleted) return this.project(row);
+      this.assertCurrentTarget(this.definition(row).target);
       if (
         request.expectedRevision !== undefined &&
         request.expectedRevision !== row.revision
@@ -606,6 +608,7 @@ export class SessionScheduleStorage {
     )
       throw new SessionScheduleRejectedError("Schedule revision conflict.");
     const definition = this.definition(row);
+    this.assertCurrentTarget(definition.target);
     const common = {
       scheduleId: row.id,
       revision: row.revision,
@@ -943,7 +946,7 @@ export class SessionScheduleStorage {
         const row = this.claimable(run, now);
         if (!row) return { outcome: "stale" as const };
         const definition = this.definition(row);
-        this.assertCurrentTarget(definition.target);
+        if (!run.manual) this.assertCurrentTarget(definition.target);
         if (
           !run.manual &&
           run.attempt === 1 &&
@@ -1104,7 +1107,15 @@ export class SessionScheduleStorage {
       this.assertActor(run.manual.actor);
       assertRuntimeTurnAdmission();
       const owned = this.ownSchedule(run.manual.actor, run.scheduleId);
-      return !owned.deleted && owned.revision === run.revision ? owned : null;
+      if (owned.deleted || owned.revision !== run.revision) return null;
+      // 受付前検証中に個体が失効したら、拒否履歴も含めて書き込まない。
+      try {
+        this.assertCurrentTarget(this.definition(owned).target);
+      } catch (error) {
+        if (error instanceof SessionScheduleRejectedError) return null;
+        throw error;
+      }
+      return owned;
     }
     if (!row || row.revision !== run.revision || row.state !== "active")
       return null;
