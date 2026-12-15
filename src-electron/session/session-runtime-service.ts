@@ -2273,6 +2273,7 @@ export class SessionRuntimeService {
       this.inFlightSessionRuns.add(sessionId);
       initialLiveState = {
         ...buildEmptyLiveSessionRunState(sessionId, runningSession.threadId),
+        sessionIncarnationId: getSessionIncarnationId(runningSession),
         ...(queued
           ? { sessionTurnId: String(runningTurn.id), queueReceipt }
           : {}),
@@ -2692,6 +2693,7 @@ export class SessionRuntimeService {
           const currentLiveState = this.deps.getLiveSessionRun(sessionId);
           const nextLiveState: LiveSessionRunState = {
             ...state,
+            sessionIncarnationId: initialLiveState.sessionIncarnationId,
             sessionTurnId: String(runningTurn.id),
             queueReceipt,
             steps:
@@ -3035,6 +3037,7 @@ export class SessionRuntimeService {
             activeRunningSession.threadId,
           ),
           runState: activeRunningSession.runState,
+          sessionIncarnationId: initialLiveState.sessionIncarnationId,
           backgroundTasks: preservedBackgroundTasks,
           reasoningText: preservedReasoningText,
         });

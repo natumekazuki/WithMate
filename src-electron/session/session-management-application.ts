@@ -1,11 +1,14 @@
 import { projectCharacterPublicProfile } from "../../src-shared/character/character-participant.js";
 import {
   sessionOperationRequestSchemas,
+  type SavedCrewSubagent,
   type SessionOperation,
   type SessionOperationRequest,
   type SessionOperationResult,
   type SessionTarget,
 } from "../../src-shared/session/session-management-contract.js";
+import { projectLiveSessionRunStatus } from "../../src-shared/session/live-session-run-status.js";
+import type { LiveSessionRunState } from "../../src-shared/session/runtime-state.js";
 import {
   assertDirectChildSessionControl,
   assertDirectSessionSend,
@@ -110,6 +113,13 @@ export type SessionManagementApplicationDeps = {
     operation: "start_subagent" | "list_subagents",
     input?: SessionOperationRequest<"start_subagent">,
   ): Promise<SessionOperationResult>;
+  /** Crew 内の保存済み管理子に、同じ世代の Monitor 状態を重ねる。 */
+  crewSubagents?: {
+    /** 保存済みの実行主体が現存する Crew に属さなければ null を返す。 */
+    list(actor: SessionTarget): Promise<SavedCrewSubagent[] | null>;
+    /** Monitor と同じライブ状態を取得する。 */
+    getLiveRun(sessionId: string): LiveSessionRunState | null;
+  };
   /** 実行主体の作業場所を基準に、選定方針・利用枠・Worktree の照会や設定を扱う。 */
   operatingPolicy(
     actor: RelatedSession,
@@ -403,6 +413,47 @@ export class SessionManagementApplication {
       );
       context.assertCurrent();
       return result;
+    }
+    if (operation === "list_crew_subagents") {
+      const reader = this.deps.crewSubagents;
+      if (!reader)
+        throw new SessionManagementError(
+          "SESSION_REJECTED",
+          "Managed Subagent status is unavailable.",
+        );
+      context.assertCurrent();
+      const children = await reader.list(context.actor);
+      context.assertCurrent();
+      if (!children)
+        throw new SessionManagementError(
+          "SESSION_ACTOR_UNAVAILABLE",
+          "The bound actor no longer exists in a saved Crew.",
+        );
+      return {
+        ok: true,
+        children: children.map((child) => {
+          const live = reader.getLiveRun(child.target.sessionId);
+          const status = projectLiveSessionRunStatus(
+            live?.sessionIncarnationId === child.target.incarnationId
+              ? live
+              : null,
+          );
+          const runState = status?.runState;
+          return {
+            ...child,
+            runState:
+              runState === "running" ||
+              runState === "idle" ||
+              runState === "error"
+                ? runState
+                : child.runState,
+            waitingForInput: status?.approvalPending ?? false,
+            ...(status?.cancellationState
+              ? { cancellationState: status.cancellationState }
+              : {}),
+          };
+        }),
+      };
     }
     const selection =
       operation === "list"

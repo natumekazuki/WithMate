@@ -56,6 +56,7 @@ import {
 } from "../../src-shared/session/session-metadata.js";
 import {
   beginSessionLifecycleOperation,
+  readySessionClause,
   readSessionLifecycleOperation,
   type SessionLifecycleAdvance,
   type SessionLifecycleOperation,
@@ -306,12 +307,6 @@ type DecodedSessionV6RuntimeState = {
 };
 
 const AUXILIARY_SESSIONS_TABLE_NAME = "auxiliary_sessions";
-
-/** 作成操作が完了していない Session を通常の取得対象から除外する SQL 条件を組み立てる。 */
-export function readySessionClause(idExpression: string): string {
-  return `NOT EXISTS (SELECT 1 FROM session_lifecycle_operations_v6 operation, json_each(operation.targets_json) target
-    WHERE operation.kind = 'create' AND operation.phase <> 'complete' AND json_extract(target.value, '$.id') = ${idExpression})`;
-}
 
 /** 保存時のローカル分精度と ISO 日時を、端末時刻と明示オフセットの意味を保って比較する。 */
 export function registerSessionActivityTime(db: DatabaseSync): void {

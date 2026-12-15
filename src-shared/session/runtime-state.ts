@@ -238,6 +238,7 @@ export type CancelSessionRunRequest = {
 /** 実行中の Session から画面に配信する状態。生成途中の本文や操作履歴、承認・回答待ちをまとめる。 */
 export type LiveSessionRunState = {
   sessionId: string;
+  sessionIncarnationId?: string;
   threadId: string;
   runState?: string;
   /** 保存済みの WithMate Session の Turn ID。Provider の Turn ID とは別。 */

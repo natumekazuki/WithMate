@@ -1613,6 +1613,21 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
     /** 現在のストア世代が所有する予約サービスへ渡す。 */
     schedule: (actor, operation, request) =>
       requireSessionScheduleService().execute(actor, operation, request),
+    crewSubagents: {
+      /** Worker で実行主体の保存 Crew を解決し、同じストア世代の結果だけを返す。 */
+      list: async (actor) => {
+        const owner = requireActivePersistentStoreOwnerForFactory(
+          "Crew Subagent status",
+        );
+        const entries =
+          await owner.storageWorker!.stores.auxiliary.listCrewManagedSubagents(
+            actor,
+          );
+        assertPersistentStoreOwnerIsActive(owner, "Crew Subagent status");
+        return entries;
+      },
+      getLiveRun: getLiveSessionRun,
+    },
     /** 管理下の子を実呼出元と同じ Workspace に作り、保存済みの受付を通常キューへ渡す。 */
     managedSubagents: async (actor, context, operation, input) => {
       const owner =
