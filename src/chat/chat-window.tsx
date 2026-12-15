@@ -704,6 +704,17 @@ export function ChatWindow({
   );
   const [auxiliaryWarningSlot, setAuxiliaryWarningSlot] =
     useState<HTMLDivElement | null>(null);
+  const mainWarningHeader = useMemo(
+    () => ({ slot: mainWarningSlot, label: "Main Conversation Warnings" }),
+    [mainWarningSlot],
+  );
+  const auxiliaryWarningHeader = useMemo(
+    () => ({
+      slot: auxiliaryWarningSlot,
+      label: "Auxiliary Conversation Warnings",
+    }),
+    [auxiliaryWarningSlot],
+  );
   const {
     selectedMode: messageViewMode,
     renderedMode: renderedMessageViewMode,
@@ -1652,10 +1663,7 @@ export function ChatWindow({
                   }
                 }
                 messageSourceKind="session"
-                warningHeader={{
-                  slot: mainWarningSlot,
-                  label: "Main Conversation Warnings",
-                }}
+                warningHeader={mainWarningHeader}
                 composerRegistry={composerProps.composerController?.registry}
                 baseProps={{
                   ...resolvedMessageColumnProps,
@@ -1777,10 +1785,7 @@ export function ChatWindow({
                       }
                     }
                     messageSourceKind="auxiliary"
-                    warningHeader={{
-                      slot: auxiliaryWarningSlot,
-                      label: "Auxiliary Conversation Warnings",
-                    }}
+                    warningHeader={auxiliaryWarningHeader}
                     composerRegistry={
                       composerProps.composerController?.registry
                     }

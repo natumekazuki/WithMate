@@ -513,6 +513,7 @@ for (const [order, source, destination] of [
   ["not-sent", "gui", "B"],
   ["reply-first", "session", "B"],
   ["reply-first", "session", "initial"],
+  ["receipt-first", "session", "initial"],
   ["reply-first", "session", "unknown"],
 ] as const) {
   /** 操作前の相手と実際に入力した相手が違う場合の診断を実 Window で確認する。 */
@@ -721,6 +722,11 @@ for (const [order, source, destination] of [
       }
       if (source === "session" && destination === "B")
         await act(async () => endLive());
+      if (destination === "initial") {
+        await view.switchFrame(view.mainTitle);
+        assert.equal(await headerHasInputWarning(), true);
+        await act(async () => endLive());
+      }
       for (const frame of ["B", "ALL", "A", view.mainTitle]) {
         await view.switchFrame(frame);
         assert.equal(

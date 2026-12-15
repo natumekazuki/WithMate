@@ -496,7 +496,7 @@ test(
 );
 
 /** 一覧に載らなかった送信の取消が確定したら、別受付の照会に失敗しても待機行と診断を解消する。 */
-test("confirmed cancel clears a locally accepted send diagnosis despite a later receipt read failure", async () => {
+async function checkConfirmedCancelAfterReadFailure(explicit: boolean) {
   const api = loadBenchmarkWindowApi();
   const { main, rows, notifyQueueChanged } =
     await installFailedTurnRetryFixture(api);
@@ -522,7 +522,11 @@ test("confirmed cancel clears a locally accepted send diagnosis despite a later 
     userMessageSeq: null,
     reason: null,
   };
-  api.listSessionTurnQueue = async () => (read === "failing" ? [] : [other]);
+  api.listSessionTurnQueue = async () => {
+    if (read !== "failing") return [other];
+    if (explicit) throw new Error("Fixture: queue list was unavailable");
+    return [];
+  };
   api.enqueueSessionTurn = async (id, request) => {
     assert.equal(id, main.id);
     assert.equal(request.userMessage, "Immediately cancel this draft");
@@ -558,7 +562,11 @@ test("confirmed cancel clears a locally accepted send diagnosis despite a later 
     assert.equal(id, main.id);
     assert.ok(receiptId === saved.id || receiptId === other.id);
     cancellations.push(receiptId);
-    if (receiptId === saved.id) saved = { ...saved, state: "canceled" };
+    if (receiptId === saved.id) {
+      if (!explicit || read === "failing")
+        saved = { ...saved, state: "canceled" };
+      if (explicit && read === "failing") return saved;
+    }
     throw new Error("Fixture: cancellation response was lost");
   };
   const view = await createFailureView(api);
@@ -593,11 +601,20 @@ test("confirmed cancel clears a locally accepted send diagnosis despite a later 
       );
       assert.ok(row(id).querySelector(details));
     }
+    read = "failing";
     await act(async () => {
-      read = "failing";
-      notifyQueueChanged(main.id);
+      if (explicit)
+        row(saved!.id)
+          .querySelector<HTMLButtonElement>(
+            'button[aria-label^="Cancel queued turn"]',
+          )!
+          .click();
+      else notifyQueueChanged(main.id);
     });
-    assert.deepEqual(lookups, [saved!.requestId, other.requestId]);
+    assert.deepEqual(
+      lookups,
+      explicit ? [] : [saved!.requestId, other.requestId],
+    );
     assert.ok(!row(saved!.id));
     assert.ok(row(other.id).querySelector(details));
     const { panel } = await openWarnings(container);
@@ -613,7 +630,9 @@ test("confirmed cancel clears a locally accepted send diagnosis despite a later 
     assert.match(
       panel.querySelector(".conversation-warning-diagnostic")?.textContent ??
         "",
-      /separate queue receipt was unavailable/,
+      explicit
+        ? /queue list was unavailable/
+        : /separate queue receipt was unavailable/,
     );
     assert.ok(!row(saved!.id));
     assert.match(container.textContent ?? "", /B: Active instruction/);
@@ -624,11 +643,21 @@ test("confirmed cancel clears a locally accepted send diagnosis despite a later 
     assert.ok(!row(saved!.id));
     assert.ok(row(other.id).querySelector(details));
     assert.ok(!retry.isConnected);
-    assert.deepEqual(cancellations, [saved!.id, other.id]);
+    assert.deepEqual(
+      cancellations,
+      explicit ? [saved!.id, other.id, saved!.id] : [saved!.id, other.id],
+    );
   } finally {
     await view.close();
   }
-});
+}
+
+/** 取消は既存の正本照会でも操作応答でも、他の取得失敗と独立して反映する。 */
+test("confirmed cancel clears a locally accepted send diagnosis despite a later receipt read failure", () =>
+  checkConfirmedCancelAfterReadFailure(false));
+/** IPC の取消確定を受けた行は、一覧を取得できなくても復活させない。 */
+test("explicit cancel clears a locally accepted send despite a failed list refresh", () =>
+  checkConfirmedCancelAfterReadFailure(true));
 
 /** 別の Auxiliary の表示中に届いた操作診断は、同じ会話・世代へ戻ったときだけ表示する。 */
 test("a detached input diagnostic returns with its Auxiliary, not a different session or incarnation", async () => {
@@ -763,7 +792,8 @@ for (const canceled of [false, true]) {
   /** 未取得の Auxiliary を挟んで列が作り直されても、操作結果だけで表示が更新される。 */
   test(`a remounted Auxiliary ${canceled ? "clears" : "shows"} the original queue action diagnostic without a refresh`, async () => {
     const api = loadBenchmarkWindowApi(["--benchmark-auxiliary-count=2"]);
-    const { aux, rows } = await installFailedTurnRetryFixture(api);
+    const { aux, rows, notifyQueueChanged } =
+      await installFailedTurnRetryFixture(api);
     const readAuxiliary = api.getAuxiliarySession;
     const otherId = "benchmark-aux-2";
     const detailReply = Promise.withResolvers<void>();
@@ -786,8 +816,11 @@ for (const canceled of [false, true]) {
     const cancellations: string[] = [];
     const diagnostic = "Fixture: queued cancellation could not be confirmed";
     const reply = Promise.withResolvers<SessionTurnQueueReceipt>();
+    const staleRead = Promise.withResolvers<SessionTurnQueueReceipt[]>();
+    let readingBeforeCancel = false;
     api.listSessionTurnQueue = async (id) => {
       reads.push(id);
+      if (id === aux.id && readingBeforeCancel) return staleRead.promise;
       return id === aux.id ? [queued] : [];
     };
     api.cancelQueuedSessionTurn = async (id, receiptId) => {
@@ -850,14 +883,33 @@ for (const canceled of [false, true]) {
       assert.ok(reads.slice(priorReads).includes(aux.id));
       assert.equal(Boolean(restoredRow.querySelector(details)), canceled);
 
+      if (canceled) {
+        await act(async () => {
+          readingBeforeCancel = true;
+          notifyQueueChanged(aux.id);
+        });
+        assert.ok(pane.querySelector(selector));
+      }
       const settledReads = [...reads];
       await act(async () => {
         if (canceled) reply.resolve({ ...queued, state: "canceled" });
         else reply.reject(new Error(diagnostic));
       });
       assert.deepEqual(reads, settledReads);
-      const diagnosticButton =
-        restoredRow.querySelector<HTMLButtonElement>(details);
+      if (canceled) {
+        assert.ok(
+          !pane.querySelector(selector),
+          "Cancel response removes the restored row",
+        );
+        await act(async () => staleRead.resolve([queued]));
+        assert.ok(
+          !pane.querySelector(selector),
+          "Earlier list cannot restore the canceled row",
+        );
+      }
+      const diagnosticButton = pane.querySelector<HTMLButtonElement>(
+        `${selector} ${details}`,
+      );
       assert.equal(Boolean(diagnosticButton), !canceled);
       if (diagnosticButton) {
         await act(async () => diagnosticButton.click());
@@ -873,6 +925,7 @@ for (const canceled of [false, true]) {
         canceled ? [queued.id, queued.id] : [queued.id],
       );
     } finally {
+      staleRead.resolve([]);
       await view.close();
       detailReply.resolve();
     }

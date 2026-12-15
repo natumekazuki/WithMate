@@ -56,6 +56,7 @@ import type { MessageNavigatorPage } from "./shell/session-context-pane.js";
 import {
   useSessionTurnQueue,
   QueueActionDiagnostics,
+  type QueueInputAnchor,
 } from "./conversation/use-session-turn-queue.js";
 import { isPreStartTurnFailure } from "../../src-shared/session/session-turn-queue.js";
 import {
@@ -77,6 +78,10 @@ import {
   type ComposerControllerRegistry,
 } from "./composer-controller.js";
 import { observeSessionResultRead } from "./conversation/observe-session-result-read.js";
+import type {
+  ConversationReadWarning,
+  QueueOperationWarning,
+} from "./conversation/conversation-warnings.js";
 import {
   conversationPeerKey,
   type ConversationThreads,
@@ -91,6 +96,7 @@ import type { SessionTurnQueueReceipt } from "../../src-shared/session/session-t
 const CONVERSATION_WINDOW_SIZE = CONVERSATION_PAGE_SIZE * 3;
 const CONVERSATION_LOAD_MARGIN = 96;
 const EMPTY_MESSAGES: Message[] = [];
+const EMPTY_QUEUE_WARNINGS: readonly QueueOperationWarning[] = [];
 const QUEUE_ACTION_LABELS = {
   cancel: "Queue Cancellation",
   input: "Current-Turn Input",
@@ -464,6 +470,8 @@ export function useConversationMessageColumn({
   );
   const rawLiveRun =
     liveRunOverride !== undefined ? liveRunOverride : liveState.liveRun;
+  const queueDiagnostics = (liveState.queueActionDiagnostics ??=
+    new QueueActionDiagnostics());
   const allQueue = useSessionTurnQueue(
     api,
     sessionId,
@@ -473,7 +481,7 @@ export function useConversationMessageColumn({
     submissions,
     rawLiveRun,
     observedUserSeqs,
-    (liveState.queueActionDiagnostics ??= new QueueActionDiagnostics()),
+    queueDiagnostics,
   );
   const observeTurnReceipts = baseProps.onTurnReceiptsObserved;
   useEffect(() => {
@@ -588,20 +596,59 @@ export function useConversationMessageColumn({
     !mainThreads?.initialMessageIndexes.includes(liveReceipt.userMessageSeq);
   const liveBelongsHere = !frame || (!awaitingLiveFrame && child === liveChild);
   const liveRun = liveBelongsHere ? rawLiveRun : null;
-  /** 投入先の所属には開始入力だけを使い、追加入力の送信元とは区別する。 */
-  const startBelongsToThread = useCallback(
-    (start: SessionTurnQueueReceipt | undefined, liveStartSeq?: number) => {
+  const startAnchor = useCallback(
+    (
+      start: SessionTurnQueueReceipt | undefined,
+      liveStartSeq?: number,
+    ): QueueInputAnchor | undefined => {
       const target = start && receiptFrame(start);
-      if (target !== undefined)
-        return target === null
-          ? !child
-          : !!child &&
-              conversationPeerKey(target) === conversationPeerKey(child.target);
-      const seq = start?.userMessageSeq ?? liveStartSeq;
-      return seq !== undefined && threadFullIndexes?.has(seq);
+      return target !== undefined
+        ? target
+        : (start?.userMessageSeq ?? liveStartSeq);
     },
-    [receiptFrame, child, threadFullIndexes],
+    [receiptFrame],
   );
+  const anchorBelongsToThread = useCallback(
+    (anchor: QueueInputAnchor | undefined) => {
+      if (anchor === undefined) return false;
+      if (typeof anchor === "number") return threadFullIndexes?.has(anchor);
+      return anchor === null
+        ? !child
+        : !!child &&
+            conversationPeerKey(anchor) === conversationPeerKey(child.target);
+    },
+    [child, threadFullIndexes],
+  );
+  const liveStartSeq =
+    rawLiveRun?.sessionId === sessionId &&
+    liveReceipt?.incarnationId === queueIncarnationId
+      ? liveReceipt?.userMessageSeq
+      : undefined;
+  const resolveInputAnchor = useCallback(
+    (turnId: string) => {
+      const destination = inboundTurnChild(turnId);
+      if (destination) return destination.target;
+      // 追加入力の seq は送信元の本文に使われる。投入先は開始入力だけで確認する。
+      const sameLiveTurn = turnId === currentTurnId;
+      const start =
+        (sameLiveTurn ? entry : undefined) ??
+        allQueue.receipts.find(
+          (item) => item.turnId === turnId && item.inputTurnId == null,
+        );
+      return startAnchor(start, sameLiveTurn ? liveStartSeq : undefined);
+    },
+    [
+      inboundTurnChild,
+      currentTurnId,
+      entry,
+      allQueue.receipts,
+      liveStartSeq,
+      startAnchor,
+    ],
+  );
+  useLayoutEffect(() => {
+    if (enabled) queueDiagnostics.rememberInputDestinations(resolveInputAnchor);
+  }, [enabled, queueDiagnostics, resolveInputAnchor, allQueue.actionFailures]);
   /** 現在の相手枠に、受付の入力を表示するか判定する。 */
   const receiptBelongsToThread = useCallback(
     (receipt: SessionTurnQueueReceipt) => {
@@ -621,7 +668,7 @@ export function useConversationMessageColumn({
         // 実行中の開始受付情報が、スレッドのインデックスより先に到着する場合がある。
         // 一致する WithMate Turn だけを使い、予約行が以前属していたフレームは使わない。
         if (receipt.turnId === currentTurnId && entry)
-          return startBelongsToThread(entry);
+          return anchorBelongsToThread(startAnchor(entry));
         return false;
       }
       const target = receiptFrame(receipt);
@@ -647,7 +694,8 @@ export function useConversationMessageColumn({
       currentTurnId,
       entry,
       inboundTurnChild,
-      startBelongsToThread,
+      startAnchor,
+      anchorBelongsToThread,
     ],
   );
   const threadReceipts = useMemo(
@@ -2610,9 +2658,25 @@ export function useConversationMessageColumn({
         !composerRegistry.isFrozen &&
         currentInputTurnId
       )
-        queue.sendInput(receipt, currentInputTurnId);
+        queue.sendInput(
+          receipt,
+          currentInputTurnId,
+          currentTurnId
+            ? {
+                turnId: currentTurnId,
+                anchor: resolveInputAnchor(currentTurnId),
+              }
+            : undefined,
+        );
     },
-    [canSendQueuedInput, composerRegistry, currentInputTurnId, queue.sendInput],
+    [
+      canSendQueuedInput,
+      composerRegistry,
+      currentInputTurnId,
+      currentTurnId,
+      resolveInputAnchor,
+      queue.sendInput,
+    ],
   );
   const inputAction = canSendQueuedInput ? sendQueuedInput : undefined;
   const queuedTurnIds = useMemo(
@@ -2695,61 +2759,86 @@ export function useConversationMessageColumn({
     (session?.accessMode !== undefined && session.accessMode !== "active");
   const liveReadError =
     enabled && liveRunOverride === undefined ? liveState.liveReadError : "";
-  const liveStartSeq =
-    rawLiveRun?.sessionId === sessionId &&
-    liveReceipt?.incarnationId === queueIncarnationId
-      ? liveReceipt?.userMessageSeq
-      : undefined;
-  const queueOperations = useMemo(
-    () =>
-      allQueue.actionFailures
-        .filter(({ receipt, kind }) => {
-          if (!frame) return true;
-          // 送信者枠に保存される本文と違い、確定した手動 Steer の診断は投入先に属する。
-          if (
-            kind === "input" &&
-            receipt.inputTurnId != null &&
-            receipt.turnId
-          ) {
-            const destination = inboundTurnChild(receipt.turnId);
-            if (destination) return destination === child;
-            const sameLiveTurn = receipt.turnId === currentTurnId;
-            const start =
-              (sameLiveTurn ? entry : undefined) ??
-              allQueue.receipts.find(
-                (item) =>
-                  item.turnId === receipt.turnId && item.inputTurnId == null,
-              );
-            return startBelongsToThread(
-              start,
-              sameLiveTurn ? liveStartSeq : undefined,
-            );
-          }
-          // 行がなくなった他の診断も、操作時の受付から同じ相手枠を引ける。
-          const current = allQueue.receipts.find(
-            (item) => item.id === receipt.id,
+  const queueOperations = useMemo(() => {
+    if (!allQueue.actionFailures.length) return EMPTY_QUEUE_WARNINGS;
+    return allQueue.actionFailures
+      .filter(({ receipt, kind, inputDestination }) => {
+        if (!frame) return true;
+        // 送信者枠に保存される本文と違い、確定した手動 Steer の診断は投入先に属する。
+        if (kind === "input" && receipt.inputTurnId != null && receipt.turnId) {
+          const current = resolveInputAnchor(receipt.turnId);
+          return anchorBelongsToThread(
+            current !== undefined
+              ? current
+              : inputDestination?.turnId === receipt.turnId
+                ? inputDestination.anchor
+                : undefined,
           );
-          return receiptBelongsToThread(current ?? receipt);
-        })
-        .map(({ receipt, kind, diagnostic, guidance }) => ({
-          receiptId: receipt.id,
-          label: QUEUE_ACTION_LABELS[kind],
-          message: diagnostic,
-          guidance,
-        })),
-    [
-      allQueue.actionFailures,
-      allQueue.receipts,
-      frame,
-      child,
-      inboundTurnChild,
-      currentTurnId,
-      entry,
-      liveStartSeq,
-      startBelongsToThread,
-      receiptBelongsToThread,
-    ],
+        }
+        // 行がなくなった他の診断も、操作時の受付から同じ相手枠を引ける。
+        const current = allQueue.receipts.find(
+          (item) => item.id === receipt.id,
+        );
+        return receiptBelongsToThread(current ?? receipt);
+      })
+      .map(({ receipt, kind, diagnostic, guidance }) => ({
+        receiptId: receipt.id,
+        label: QUEUE_ACTION_LABELS[kind],
+        message: diagnostic,
+        guidance,
+      }));
+  }, [
+    allQueue.actionFailures,
+    allQueue.receipts,
+    frame,
+    resolveInputAnchor,
+    anchorBelongsToThread,
+    receiptBelongsToThread,
+  ]);
+  const queueWarningTailIds = useMemo(
+    () =>
+      isBrowsing
+        ? undefined
+        : queuedProjection.tail
+            .filter(({ state }) => state === "queued")
+            .map(({ id }) => id),
+    [isBrowsing, queuedProjection.tail],
   );
+  const queueReadError = queue.readError;
+  const queueReadBusy = queue.readBusy;
+  const queueReady = queue.ready;
+  const reloadQueue = queue.reload;
+  const liveReadBusy = !!liveState.liveReadBusy;
+  const conversationReadWarnings = useMemo(() => {
+    if (!queueReadError && !liveReadError) return undefined;
+    const warnings: ConversationReadWarning[] = [];
+    if (queueReadError)
+      warnings.push({
+        label: "Queue",
+        message: queueReadError,
+        guidance: queueReady
+          ? "The displayed queue may be out of date."
+          : undefined,
+        retry: reloadQueue,
+        busy: queueReadBusy,
+      });
+    if (liveReadError)
+      warnings.push({
+        label: "Live Updates",
+        message: liveReadError,
+        /** Live 購読を張り直さず、この列の現在の読み取りだけを再試行する。 */
+        retry: () => retryLiveRead.current?.(),
+        busy: liveReadBusy,
+      });
+    return warnings;
+  }, [
+    queueReadError,
+    queueReadBusy,
+    queueReady,
+    reloadQueue,
+    liveReadError,
+    liveReadBusy,
+  ]);
   const renderQueueTail = useMemo(
     () =>
       !isBrowsing &&
@@ -2858,37 +2947,8 @@ export function useConversationMessageColumn({
     renderQueueTail,
     warningHeader,
     queueOperationWarnings: queueOperations,
-    queueWarningTailIds: isBrowsing
-      ? []
-      : queuedProjection.tail
-          .filter(({ state }) => state === "queued")
-          .map(({ id }) => id),
-    conversationReadWarnings: [
-      ...(queue.readError
-        ? [
-            {
-              label: "Queue",
-              message: queue.readError,
-              guidance: queue.ready
-                ? "The displayed queue may be out of date."
-                : undefined,
-              retry: queue.reload,
-              busy: queue.readBusy,
-            },
-          ]
-        : []),
-      ...(liveReadError
-        ? [
-            {
-              label: "Live Updates",
-              message: liveReadError,
-              /** Live 購読を張り直さず、この列の現在の読み取りだけを再試行する。 */
-              retry: () => retryLiveRead.current?.(),
-              busy: !!liveState.liveReadBusy,
-            },
-          ]
-        : []),
-    ],
+    queueWarningTailIds,
+    conversationReadWarnings,
     pendingResponseMessageKey:
       pendingResponseMessageKey ?? presentationResponseKey,
     pendingResponseInsertIndex: queuedProjection.waitingStart,
