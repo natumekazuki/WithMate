@@ -5,6 +5,7 @@ import type {
   SessionScheduleRun,
   SessionScheduleRunStatus,
   SessionScheduleState,
+  StoredSessionScheduleAction,
 } from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import type {
@@ -273,7 +274,9 @@ export function matchesScheduleSearch(
 }
 
 /** 通常入力とコマンドのどちらも一覧の主文に使う。 */
-export function scheduleActionText(input: SessionScheduleAction): string {
+export function scheduleActionText(
+  input: SessionScheduleAction | StoredSessionScheduleAction,
+): string {
   return "command" in input ? input.command : input.userMessage;
 }
 

@@ -5,9 +5,13 @@ import type {
   SessionScheduleInput,
   SessionScheduleAction,
   SessionScheduleRun,
+  StoredSessionScheduleAction,
 } from "../../src-shared/session/session-schedule.js";
 import {
   DEFAULT_SESSION_COMMAND_RESUME,
+  SESSION_COMMAND_CHECK_IN_MAX_MINUTES,
+  SESSION_COMMAND_CHECK_IN_MIN_MINUTES,
+  sessionCommandCheckInMinutesSchema,
   type SessionCommandInput,
   type SessionCommandResult,
 } from "../../src-shared/session/session-command.js";
@@ -68,6 +72,18 @@ const unconfirmedCommandAttempts = new WeakMap<
   SessionScheduleWindowApi,
   Map<string, string>
 >();
+
+/** 定期確認間隔の入力文字列を検証し、5〜30 の整数分だけを返す。 */
+function parseCommandCheckInMinutesInput(
+  raw: string,
+  badInput = false,
+): number | null {
+  if (badInput) return null;
+  const trimmed = raw.trim();
+  if (!/^\d+$/u.test(trimmed)) return null;
+  const parsed = sessionCommandCheckInMinutesSchema.safeParse(Number(trimmed));
+  return parsed.success ? parsed.data : null;
+}
 
 /** 操作の失敗内容と、未変更が確定しているか結果不明かを保持する。 */
 type ScheduleActionFailure = {
@@ -139,8 +155,8 @@ function isSameScheduleTrigger(
 
 /** 2つの送信入力が本文と実行設定の全項目まで一致するか判定する。 */
 function isSameScheduleInput(
-  left: SessionScheduleAction,
-  right: SessionScheduleAction,
+  left: SessionScheduleAction | StoredSessionScheduleAction,
+  right: SessionScheduleAction | StoredSessionScheduleAction,
 ): boolean {
   if ("command" in left || "command" in right)
     return (
@@ -148,7 +164,8 @@ function isSameScheduleInput(
       "command" in right &&
       left.command === right.command &&
       left.cwd === right.cwd &&
-      left.resume === right.resume
+      left.resume === right.resume &&
+      left.checkInMinutes === right.checkInMinutes
     );
   if (left.userMessage !== right.userMessage) return false;
   const leftOpt = left.executionOptions ?? {};
@@ -279,14 +296,15 @@ export function ScheduleDetailDialog({
   const [resume, setResume] = useState<SessionCommandInput["resume"]>(
     DEFAULT_SESSION_COMMAND_RESUME,
   );
+  const [checkInInput, setCheckInInput] = useState("");
+  const [checkInBadInput, setCheckInBadInput] = useState(false);
   const [runNow, setRunNow] = useState(false);
   const commandMode = inputKind === "command";
   const immediate = mode.kind === "new" && commandMode && runNow;
-  const commandInput: SessionCommandInput = {
-    command: commandText,
-    cwd,
-    resume,
-  };
+  const parsedCheckInMinutes = parseCommandCheckInMinutesInput(
+    checkInInput,
+    checkInBadInput,
+  );
   const [triggerKind, setTriggerKind] = useState<"once" | "cron">("once");
   const [onceInput, setOnceInput] = useState(() =>
     defaultOnceLocalDateTimeInput(),
@@ -370,6 +388,7 @@ export function ScheduleDetailDialog({
     setClearExecutionOptions(false);
     setRunNow(false);
     setOnceBadInput(false);
+    setCheckInBadInput(false);
     setStartsAtBadInput(false);
     setEndsAtBadInput(false);
     if (mode.kind === "new") {
@@ -385,6 +404,7 @@ export function ScheduleDetailDialog({
       setCommandText("");
       setCwd("");
       setResume(DEFAULT_SESSION_COMMAND_RESUME);
+      setCheckInInput("");
       setTriggerKind("once");
       setOnceInput(initialOnce);
       setCronInput(DEFAULT_CRON_INPUT);
@@ -409,6 +429,11 @@ export function ScheduleDetailDialog({
       setCommandText(command?.command ?? "");
       setCwd(command?.cwd ?? "");
       setResume(command?.resume ?? DEFAULT_SESSION_COMMAND_RESUME);
+      setCheckInInput(
+        command?.checkInMinutes !== undefined
+          ? String(command.checkInMinutes)
+          : "",
+      );
       setPrompt("userMessage" in s.input ? s.input.userMessage : "");
       setStartsAtInput(initialStartsAt);
       setEndsAtInput(initialEndsAt);
@@ -727,6 +752,8 @@ export function ScheduleDetailDialog({
           commandText !== "" ||
           cwd !== "" ||
           resume !== DEFAULT_SESSION_COMMAND_RESUME ||
+          checkInInput !== "" ||
+          checkInBadInput ||
           selectedTargetKey !== initialNewDraft.targetKey ||
           triggerKind !== "once" ||
           onceBadInput ||
@@ -742,7 +769,12 @@ export function ScheduleDetailDialog({
       (mode.kind === "edit" &&
         (!isSameScheduleInput(
           commandMode
-            ? { command: commandText, cwd, resume }
+            ? {
+                command: commandText,
+                cwd,
+                resume,
+                checkInMinutes: parsedCheckInMinutes ?? undefined,
+              }
             : {
                 userMessage: prompt,
                 executionOptions:
@@ -752,6 +784,13 @@ export function ScheduleDetailDialog({
               },
           mode.schedule.input,
         ) ||
+          (commandMode &&
+            (checkInBadInput ||
+              checkInInput.trim() !==
+                ("command" in mode.schedule.input &&
+                mode.schedule.input.checkInMinutes !== undefined
+                  ? String(mode.schedule.input.checkInMinutes)
+                  : ""))) ||
           !isEditTriggerUnchanged ||
           !isEditStartsAtUnchanged ||
           !isEditEndsAtUnchanged ||
@@ -780,6 +819,9 @@ export function ScheduleDetailDialog({
     commandText,
     cwd,
     resume,
+    checkInInput,
+    checkInBadInput,
+    parsedCheckInMinutes,
     selectedTargetKey,
     startsAtBadInput,
     startsAtInput,
@@ -989,8 +1031,24 @@ export function ScheduleDetailDialog({
       });
       return;
     }
+    let commandInput: SessionCommandInput | null = null;
+    if (commandMode) {
+      if (parsedCheckInMinutes === null) {
+        setActionFailure({
+          effect: "none",
+          message: `Enter a whole number between ${SESSION_COMMAND_CHECK_IN_MIN_MINUTES} and ${SESSION_COMMAND_CHECK_IN_MAX_MINUTES} minutes for Check-In.`,
+        });
+        return;
+      }
+      commandInput = {
+        command: commandText,
+        cwd,
+        resume,
+        checkInMinutes: parsedCheckInMinutes,
+      };
+    }
     if (immediate) {
-      if (!selectedOption || !api.executeScheduledCommand) {
+      if (!selectedOption || !api.executeScheduledCommand || !commandInput) {
         setActionFailure({
           effect: "none",
           message: "Select the Session that will run this command.",
@@ -1102,7 +1160,7 @@ export function ScheduleDetailDialog({
           trigger: triggerPreview.trigger,
           startsAt: windowPreview.startsAt,
           endsAt: windowPreview.endsAt,
-          input: commandMode ? commandInput : { userMessage: trimmedPrompt },
+          input: commandInput ?? { userMessage: trimmedPrompt },
         };
         setPendingCreateAttempt(attempt);
         const result = await invokeScheduleOperation(api, "create", {
@@ -1148,7 +1206,7 @@ export function ScheduleDetailDialog({
         const sentEndsAt = isEditEndsAtUnchanged
           ? undefined
           : windowPreview.endsAt;
-        const sentInput: SessionScheduleAction = commandMode
+        const sentInput: SessionScheduleAction = commandInput
           ? commandInput
           : clearExecutionOptions || "command" in mode.schedule.input
             ? { userMessage: trimmedPrompt }
@@ -1381,6 +1439,12 @@ export function ScheduleDetailDialog({
                   <dt>Working Directory</dt>
                   <dd className="schedule-wrap-text">{schedule.input.cwd}</dd>
                 </div>
+                {schedule.input.checkInMinutes !== undefined ? (
+                  <div className="schedule-prop-row">
+                    <dt>Check-In</dt>
+                    <dd>Every {schedule.input.checkInMinutes} min</dd>
+                  </div>
+                ) : null}
                 <div className="schedule-prop-row">
                   <dt>Resume Session</dt>
                   <dd>{COMMAND_RESUME_LABELS[schedule.input.resume]}</dd>
@@ -1788,6 +1852,7 @@ export function ScheduleDetailDialog({
         <form
           id="schedule-editor-form"
           className="schedule-dialog-body schedule-form"
+          noValidate
           onSubmit={(event) => {
             event.preventDefault();
             void handleSave();
@@ -1896,32 +1961,70 @@ export function ScheduleDetailDialog({
                   onChange={(event) => setCwd(event.target.value)}
                 />
               </div>
-              <div className="schedule-field">
-                <label
-                  className="schedule-field-label"
-                  htmlFor="schedule-command-resume"
-                >
-                  Resume Session
-                </label>
-                <ScheduleSelect
-                  id="schedule-command-resume"
-                  className="launch-field-input"
-                  value={resume}
-                  disabled={busyAction !== null}
-                  onChange={(event) =>
-                    setResume(
-                      event.target.value as SessionCommandInput["resume"],
-                    )
-                  }
-                >
-                  {Object.entries(COMMAND_RESUME_LABELS).map(
-                    ([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ),
-                  )}
-                </ScheduleSelect>
+              <div className="schedule-window-grid">
+                <div className="schedule-field">
+                  <label
+                    className="schedule-field-label"
+                    htmlFor="schedule-command-check-in"
+                  >
+                    Check-In (5–30 Min)
+                  </label>
+                  <input
+                    id="schedule-command-check-in"
+                    type="number"
+                    inputMode="numeric"
+                    min={SESSION_COMMAND_CHECK_IN_MIN_MINUTES}
+                    max={SESSION_COMMAND_CHECK_IN_MAX_MINUTES}
+                    step={1}
+                    required
+                    className="launch-field-input"
+                    value={checkInInput}
+                    disabled={busyAction !== null}
+                    onInput={(event) => {
+                      const target = event.currentTarget;
+                      setCheckInInput(target.value);
+                      setCheckInBadInput(Boolean(target.validity?.badInput));
+                      if (actionFailure?.effect === "none") {
+                        setActionFailure(null);
+                      }
+                    }}
+                    onChange={(event) => {
+                      const target = event.currentTarget;
+                      setCheckInInput(target.value);
+                      setCheckInBadInput(Boolean(target.validity?.badInput));
+                      if (actionFailure?.effect === "none") {
+                        setActionFailure(null);
+                      }
+                    }}
+                  />
+                </div>
+                <div className="schedule-field">
+                  <label
+                    className="schedule-field-label"
+                    htmlFor="schedule-command-resume"
+                  >
+                    Resume Session
+                  </label>
+                  <ScheduleSelect
+                    id="schedule-command-resume"
+                    className="launch-field-input"
+                    value={resume}
+                    disabled={busyAction !== null}
+                    onChange={(event) =>
+                      setResume(
+                        event.target.value as SessionCommandInput["resume"],
+                      )
+                    }
+                  >
+                    {Object.entries(COMMAND_RESUME_LABELS).map(
+                      ([value, label]) => (
+                        <option key={value} value={value}>
+                          {label}
+                        </option>
+                      ),
+                    )}
+                  </ScheduleSelect>
+                </div>
               </div>
             </>
           ) : null}

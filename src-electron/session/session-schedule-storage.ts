@@ -4,19 +4,20 @@ import type {
   SessionCommandInput,
   SessionCommandResult,
   SessionCommandSource,
+  StoredSessionCommandInput,
 } from "../../src-shared/session/session-command.js";
 import {
   sessionScheduleRequestSchemas,
   type SessionSchedule,
   type SessionScheduleActor,
   type SessionScheduleInput,
-  type SessionScheduleAction,
   type SessionSchedulePage,
   type SessionScheduleRequest,
   type SessionScheduleRun,
   type SessionScheduleRunPage,
   type SessionScheduleRunStatus,
   type SessionScheduleState,
+  type StoredSessionScheduleAction,
 } from "../../src-shared/session/session-schedule.js";
 import {
   intersectSessionScheduleWindows,
@@ -63,7 +64,7 @@ type Definition = {
   trigger: SessionScheduleTrigger;
   startsAt: string | null;
   endsAt: string | null;
-  input: SessionScheduleAction;
+  input: StoredSessionScheduleAction;
   commandSource?: SessionCommandSource | null;
   registrar: SessionScheduleActor;
   pauseReason: string | null;
@@ -117,7 +118,8 @@ export type SessionScheduleDueTurn = ScheduleDue & {
 
 /** 一回の発火は普通の Turn か専用コマンドのどちらか。 */
 export type SessionScheduleDueRun =
-  SessionScheduleDueTurn | (ScheduleDue & { command: SessionCommandInput });
+  | SessionScheduleDueTurn
+  | (ScheduleDue & { command: StoredSessionCommandInput });
 
 /** 期限評価で見つかった発火候補と、前回分未完了のため今回スキップして次回へ進めた予約。 */
 export type SessionScheduleDueBatch = {
@@ -817,7 +819,7 @@ export class SessionScheduleStorage {
               executionId: captured.executionId,
               target: definition.target,
               source: definition.commandSource ?? null,
-              input: definition.input,
+              input: definition.input as SessionCommandInput,
               recipient: captured.recipient,
             },
             (undo) => {
@@ -1136,7 +1138,7 @@ export class SessionScheduleStorage {
   private commandSource(
     actor: SessionScheduleActor,
     target: SessionTarget,
-    command: SessionCommandInput,
+    command: StoredSessionCommandInput,
   ): SessionCommandSource | null {
     try {
       assertSessionCommandCwd(command.cwd);
@@ -1252,7 +1254,7 @@ export class SessionScheduleStorage {
   private blocksNewOccurrence(
     id: string,
     trigger: SessionScheduleTrigger,
-    input: SessionScheduleAction,
+    input: StoredSessionScheduleAction,
   ): boolean {
     return (
       (trigger.kind === "cron" || !("command" in input)) &&

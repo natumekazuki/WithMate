@@ -83,6 +83,10 @@ const providerInputHeadings = {
   session: { initial: "Session Input", retry: "Retried Session Input" },
   schedule: { initial: "Scheduled Input", retry: "Retried Scheduled Input" },
   command: { initial: "Command Result Input", retry: "Retried Command Result" },
+  "command-check-in": {
+    initial: "Command Check-In Input",
+    retry: "Retried Command Check-In",
+  },
   "local-pr-review": {
     initial: "Local PR Review Notification",
     retry: "Retried Local PR Review Notification",

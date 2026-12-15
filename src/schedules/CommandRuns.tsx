@@ -144,6 +144,10 @@ export function CommandRuns({
           const state = formatCommandRunBadge(result, waitingPosition);
           const commandLead = schedulePromptSummary(result.command);
           const context = `${targetLabel(result.target)} · ${formatLocalDateTime(result.acceptedAt)}`;
+          const meta =
+            result.checkInMinutes !== undefined
+              ? `${context} · Check-in ${result.checkInMinutes}m`
+              : context;
           const actionTarget = `${commandLead} · ${context}`;
           const showControl = canStopOrCancelCommandRun(result);
           const controlOperation = commandRunControlOperation(result);
@@ -175,7 +179,7 @@ export function CommandRuns({
                     {commandLead}
                   </div>
                 )}
-                <div className="home-schedule-meta">{context}</div>
+                <div className="home-schedule-meta">{meta}</div>
                 {result.error ? (
                   <ErrorDetailsButton
                     label="Command Error Details"

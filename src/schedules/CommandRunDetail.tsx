@@ -557,6 +557,12 @@ export function useCommandRunDetailView({
                   {result.cwd}
                 </dd>
               </div>
+              {result.checkInMinutes !== undefined ? (
+                <div className="schedule-prop-row">
+                  <dt>Check-In</dt>
+                  <dd>Every {result.checkInMinutes} min</dd>
+                </div>
+              ) : null}
               <div className="schedule-prop-row">
                 <dt>Resume Session</dt>
                 <dd>{COMMAND_RESUME_LABELS[result.resume]}</dd>

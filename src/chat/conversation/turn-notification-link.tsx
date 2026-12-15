@@ -57,16 +57,36 @@ export function TurnNotificationLink({
   )
     return null;
 
-  const executionId =
-    origin.kind === "command" ? origin.command?.executionId : undefined;
+  const commandNotification =
+    origin.kind === "command"
+      ? origin.command?.executionId
+        ? {
+            executionId: origin.command.executionId,
+            label: "Open Command Result",
+            errorLabel: "Could Not Open Command Result",
+          }
+        : undefined
+      : origin.kind === "command-check-in"
+        ? origin.commandCheckIn?.executionId
+          ? {
+              executionId: origin.commandCheckIn.executionId,
+              label: "Open Command Status",
+              errorLabel: "Could Not Open Command Status",
+            }
+          : undefined
+        : undefined;
   const prId =
     origin.kind === "local-pr-review"
       ? origin.localPrReview?.prId
       : origin.kind === "local-pr-ci"
         ? getCiPrId(text)
         : undefined;
-  const open = executionId
-    ? () => api.openHomeSchedules({ target: context.target, executionId })
+  const open = commandNotification
+    ? () =>
+        api.openHomeSchedules({
+          target: context.target,
+          executionId: commandNotification.executionId,
+        })
     : prId
       ? () => api.openSessionLocalPr(context.ownerSessionId, prId)
       : null;
@@ -83,13 +103,15 @@ export function TurnNotificationLink({
           );
         }}
       >
-        {executionId ? (
+        {commandNotification ? (
           <ComposerIcon name="terminal" />
         ) : (
           <LocalPrIcon name="comment" />
         )}
         <span className="related-session-title">
-          {executionId ? "Open Command Result" : "Open Pull Request"}
+          {commandNotification
+            ? commandNotification.label
+            : "Open Pull Request"}
         </span>
         <span aria-hidden="true">›</span>
       </button>
@@ -97,8 +119,8 @@ export function TurnNotificationLink({
         <ErrorDetailsButton
           message={failure}
           label={
-            executionId
-              ? "Could Not Open Command Result"
+            commandNotification
+              ? commandNotification.errorLabel
               : "Could Not Open Pull Request"
           }
         />

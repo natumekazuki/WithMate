@@ -812,6 +812,7 @@ test("readHomeCommandRunItem resolves waitingPosition past page 1 and recovers f
         command: `echo item-${i + 1}`,
         cwd: directory,
         resume: "both",
+        checkInMinutes: 15,
       },
       recipient,
     });

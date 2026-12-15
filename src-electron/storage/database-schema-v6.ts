@@ -11,7 +11,10 @@ import { CREATE_V7_COORDINATION_RECORDS_SQL } from "../coordination/coordination
 import { CREATE_LOCAL_PR_SCHEMA_SQL } from "../local-pr/local-pr-schema.js";
 import { CREATE_MANAGED_SUBAGENT_CALLERS_SQL } from "../auxiliary/managed-subagent-caller.js";
 import { CREATE_SESSION_SCHEDULE_SCHEMA_SQL } from "../session/session-schedule-schema-v9.js";
-import { CREATE_SESSION_COMMAND_SCHEMA_SQL } from "../session/session-command-schema.js";
+import {
+  CREATE_SESSION_COMMAND_SCHEMA_SQL,
+  migrateLegacySessionCommandCheckInMinutes,
+} from "../session/session-command-schema.js";
 import { CREATE_PROVIDER_QUOTA_HISTORY_SCHEMA_SQL } from "../provider-usage/provider-quota-history-schema.js";
 
 /** 通常起動で使用するV6 DBのファイル名。 */
@@ -1231,6 +1234,7 @@ function ensureV6SchemaUnsafe(db: DatabaseSync): void {
     db.exec("ALTER TABLE session_turns_v6 DROP COLUMN summary");
   }
   migrateRepositoryIdentities(db);
+  migrateLegacySessionCommandCheckInMinutes(db);
   // 実行を許した定義を証明できない旧パス単位の許可は、新しい許可へ引き継がない。
   db.exec("DROP TABLE IF EXISTS local_pr_ci_permissions");
 }

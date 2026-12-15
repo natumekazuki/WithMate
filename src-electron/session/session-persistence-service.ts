@@ -1472,12 +1472,19 @@ export class SessionPersistenceService {
     expectedMessageCount: number,
     queueId: string,
     turn: SessionTurnInput,
+    commandCheckInRevocationState?: SharedArrayBuffer,
   ): Promise<{ session: Session; turn: SessionTurnRecord }> {
     return this.enqueueSessionMutation(async () => {
       const result = await this.persistRunningTurnStartNow(
         nextSession,
         expectedMessageCount,
-        { queueId, turn },
+        {
+          queueId,
+          turn,
+          ...(commandCheckInRevocationState
+            ? { commandCheckInRevocationState }
+            : {}),
+        },
       );
       if (!result.turn)
         throw new Error(

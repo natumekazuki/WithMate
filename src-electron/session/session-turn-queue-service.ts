@@ -1,4 +1,5 @@
 import {
+  isCommandNotificationOriginKind,
   isManagedSubagentDelivery,
   localPrNotificationName,
 } from "../../src-shared/session/session-turn-queue.js";
@@ -239,6 +240,15 @@ export class SessionTurnQueueService {
     );
   }
 
+  /** 別の保存処理で待機中受付が取り消された宛先へ、一覧の再取得だけを促す。 */
+  notifyOwnerChanged(owner: SessionTurnQueueOwner): void {
+    if (this.closing || this.closed) return;
+    if (this.isCurrentOwner(owner)) {
+      this.notify(owner);
+      this.wake(owner.sessionId);
+    }
+  }
+
   /** 正本から読んだ受付を回復状態と照合し、再通知せずキューを起こす。 */
   reconcileKnownReceipt(receipt: SessionTurnQueueReceipt): void {
     this.adoptOwner(receipt);
@@ -345,8 +355,8 @@ export class SessionTurnQueueService {
           receipt.captured.retrySource?.origin.kind === "local-pr-review"
         )
           throw new Error("Local PR notifications cannot be edited.");
-        if (receipt.captured.origin?.kind === "command")
-          throw new Error("Command results cannot be edited.");
+        if (isCommandNotificationOriginKind(receipt.captured.origin?.kind))
+          throw new Error("Command notifications cannot be edited.");
         if (isManagedSubagentDelivery(receipt.captured.origin))
           throw new Error(
             "Managed Subagent input requires automatic delivery.",
