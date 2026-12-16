@@ -94,7 +94,7 @@ export type HomeLaunchHandlers = {
   onSelectRandomLaunchCharacter: () => void;
   onChangeTitle: (value: string) => void;
   onChangeWorkspacePath: (value: string) => void;
-  onStartSession: () => void;
+  onStartSession: (unconfirmedRequest?: CreateSessionRequest) => void;
 };
 
 /** 起動欄のイベントを現在の下書きと試行へ接続し、閉じた欄の取得結果を次の欄に反映しない。 */
@@ -205,7 +205,7 @@ export function buildHomeLaunchHandlers({
   };
 
   /** 同じ欄の二重開始を防ぎ、同じ入力なら未確定の作成要求をそのまま再送する。 */
-  const onStartSession = async () => {
+  const onStartSession = async (unconfirmedRequest?: CreateSessionRequest) => {
     const lifetime = launchLifetimeRef.current;
     if (!launchDraft.open || launchStarting || lifetime.starting) {
       return;
@@ -220,6 +220,7 @@ export function buildHomeLaunchHandlers({
     try {
       await startHomeLaunch({
         creationAttempt: lifetime,
+        unconfirmedRequest,
         draft: launchDraft,
         launchStarting,
         mateState,
@@ -303,6 +304,7 @@ export function buildHomeLaunchHandlers({
       scheduleWorkspaceValidation(value);
     },
     /** 画面の開始操作から、その欄に紐付く非同期の作成を開始する。 */
-    onStartSession: () => void onStartSession(),
+    onStartSession: (unconfirmedRequest) =>
+      void onStartSession(unconfirmedRequest),
   };
 }

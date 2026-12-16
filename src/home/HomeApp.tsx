@@ -108,7 +108,6 @@ import type {
 } from "../../src-shared/window/withmate-window-types.js";
 import { useHomeSessionMonitor } from "./use-home-session-monitor.js";
 import {
-  resolveRandomHomeLaunchReadiness,
   type HomeLaunchFeedbackSource,
   type HomeLaunchResult,
 } from "./home-launch-actions.js";
@@ -843,17 +842,27 @@ export default function HomeApp() {
   } = sessionProjection;
   const { request: launchRequest, draft: submittedLaunchDraft } =
     launchLifetimeRef.current;
+  const retryRequest =
+    launchFeedbackState.source === "creation-error" &&
+    matchesHomeLaunchRequest(launchDraft, submittedLaunchDraft, launchRequest)
+      ? launchRequest
+      : undefined;
   const keepLaunchProvider = launchRequest !== undefined;
   const launchProviderId =
     launchDraft.providerId === submittedLaunchDraft?.providerId
       ? (launchRequest?.provider ?? launchDraft.providerId)
       : launchDraft.providerId;
+  const openSessionsLoadStatus =
+    openSessionWindowIdsState.status === "loaded"
+      ? sessionSummariesState.openStatus
+      : openSessionWindowIdsState.status;
   const launchProjection = useMemo(
     () =>
       buildHomeLaunchProjection({
         modelCatalog,
         launchProviderId,
         keepLaunchProvider,
+        retryRequest,
         launchRole: launchDraft.sessionRole,
         launchTitle: launchDraft.title,
         launchWorkspace: launchDraft.workspace,
@@ -867,7 +876,7 @@ export default function HomeApp() {
         characterLoadStatus: launchCharacterCatalog.status,
         sessionCharacterUsageLoadStatus:
           sessionSummariesState.characterUsageStatus,
-        openSessionWindowIdsLoadStatus: openSessionWindowIdsState.status,
+        openSessionWindowIdsLoadStatus: openSessionsLoadStatus,
         appSettings,
         providerLoadStatus:
           modelCatalogLoadStatus === "error" ||
@@ -892,14 +901,19 @@ export default function HomeApp() {
       launchDraft,
       launchProviderId,
       keepLaunchProvider,
+      retryRequest,
       modelCatalog,
       modelCatalogLoadError,
       modelCatalogLoadStatus,
-      openSessionWindowIdsState.status,
+      openSessionsLoadStatus,
       sessionSummariesState.characterUsageStatus,
     ],
   );
-  const { enabledLaunchProviders, selectedLaunchProvider } = launchProjection;
+  const {
+    enabledLaunchProviders,
+    selectedLaunchProvider,
+    randomLaunchReadiness,
+  } = launchProjection;
 
   useEffect(() => {
     setLaunchDraft((current) => {
@@ -923,24 +937,9 @@ export default function HomeApp() {
 
   const homePageClassName = `page-shell home-page${isMonitorWindowMode ? " home-page-monitor-window" : ""}`;
 
-  const openSessionsLoadStatus =
-    openSessionWindowIdsState.status === "loaded"
-      ? sessionSummariesState.openStatus
-      : openSessionWindowIdsState.status;
-  const randomLaunchReadiness =
-    launchDraft.characterSelectionMode === "random"
-      ? resolveRandomHomeLaunchReadiness(
-          sessionSummariesState.characterUsageStatus,
-          openSessionsLoadStatus,
-        )
-      : null;
   const launchFeedback =
     launchFeedbackState.source === "launch" ? launchFeedbackState.message : "";
-  const launchCreationError =
-    launchFeedbackState.source === "creation-error" &&
-    matchesHomeLaunchRequest(launchDraft, submittedLaunchDraft, launchRequest)
-      ? launchFeedbackState.message
-      : "";
+  const launchCreationError = retryRequest ? launchFeedbackState.message : "";
   const randomLaunchWaiting = randomLaunchReadiness !== null;
   useEffect(() => {
     if (!randomLaunchWaiting) {
@@ -1309,7 +1308,6 @@ export default function HomeApp() {
         projection: launchProjection,
         canUsePrimaryFeatures,
         launchFeedback,
-        randomLaunchReadiness,
         launchCreationError,
         launchStarting,
         characterLoadError: launchCharacterCatalog.error,
@@ -1333,7 +1331,7 @@ export default function HomeApp() {
         onSelectRandomCharacter:
           homeLaunchHandlers.onSelectRandomLaunchCharacter,
         /** ダイアログの確定操作を、下書きの検証と Session 作成を扱う起動処理へ渡す。 */
-        onStartSession: () => void homeLaunchHandlers.onStartSession(),
+        onStartSession: () => homeLaunchHandlers.onStartSession(retryRequest),
       }),
     });
 

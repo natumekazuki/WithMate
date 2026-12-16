@@ -20,7 +20,7 @@ import {
 
 // @test-value v2
 // kind = "contract"
-// claim = "Newの送信済み要求は別窓のProvider設定変更・同値再選択・送信値が同じ入力編集では変わらず、元のProviderが利用可能になれば同じIDでRetryできる。元のProviderが候補外のときは、他の候補へフォーカスできるが選択はしない"
+// claim = "元のProviderが復帰したら、抽選済みの未確認要求は履歴と使用中Windowの再取得が両方失敗しても同じ内容・IDでRetryできる。無効な入力と別内容の新規抽選は通さない"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window; docs/design/ui-design-guidelines.md#読込・空・失敗" }
 // fault = "取得失敗で入力を消すか、診断全文を通常面へ出すか、詳細の終了でfocusを失うか、再試行を自動送信/二重送信する"
 // observable = "実HomeAppのdialog入力と操作可否、ProviderのTab候補と選択、注意、error詳細の本文とfocus/開閉、Retry busyと作成要求ID、成功後のWindow起動"
@@ -31,7 +31,7 @@ import {
 // distinction = "action単体や型検査ではHome stateからdialogへの失敗分類、実詳細surfaceと再試行入力の接続を検出できない"
 // @end-test-value
 /** 作成の成否が不明なら入力を残し、詳細を閉じてもフォーカスを失わず、同じ要求を明示的に再試行できる。 */
-test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維持する", async () => {
+test("抽選済みの要求はProvider復帰後に再取得失敗をまたいでRetryできる", async () => {
   const dom = new JSDOM(
     '<!doctype html><html><body><div id="root"></div></body></html>',
     { url: "https://withmate.local/" },
@@ -62,6 +62,9 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
   );
   const requests: CreateSessionRequest[] = [];
   const opened: string[] = [];
+  let randomInputsUnavailable = false;
+  const failedReads = new Set<"usage" | "open">();
+  let notifyOpenWindows!: (ids: string[]) => void;
   let settings = createDefaultAppSettings();
   settings.codingProviderSettings.copilot = {
     ...getProviderAppSettings(settings, "copilot"),
@@ -69,12 +72,16 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
   };
   let notifySettings!: (value: AppSettings) => void;
   /** 別ウィンドウでの保存と同じ設定通知をHomeの購読へ届ける。 */
-  const enableCodex = async (enabled: boolean) => {
+  const enableCodex = async (enabled: boolean, orchestrationAllowed = true) => {
     settings = {
       ...settings,
       codingProviderSettings: {
         ...settings.codingProviderSettings,
-        codex: { ...getProviderAppSettings(settings, "codex"), enabled },
+        codex: {
+          ...getProviderAppSettings(settings, "codex"),
+          enabled,
+          orchestrationAllowed,
+        },
       },
     };
     await act(async () => notifySettings(settings));
@@ -126,12 +133,14 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
     getProviderQuotaTelemetry: async () => null,
     /** クォータ通知を介さずに起動画面を操作する。 */
     subscribeProviderQuotaTelemetry: () => () => {},
-    /** 最近・ピン留めともに空のページを返す。 */
-    listSessionSummaryPage: async () => ({
-      entries: [],
-      hasMore: false,
-      nextCursor: null,
-    }),
+    /** 履歴の再取得と独立して、使用中WindowのSession要約を失敗させる。 */
+    listSessionSummaryPage: async (request) => {
+      if (request?.scope === "open" && randomInputsUnavailable) {
+        failedReads.add("open");
+        throw new Error("Open session summaries unavailable");
+      }
+      return { entries: [], hasMore: false, nextCursor: null };
+    },
     /** Main と Auxiliary がともに存在しない Monitor 一覧を返す。 */
     listSessionMonitorPage: async () => ({
       entries: [],
@@ -140,16 +149,25 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
       hasMore: false,
       nextCursor: null,
     }),
-    /** 起動前の Character 使用履歴を空にする。 */
-    listSessionCharacterUsage: async () => [],
+    /** 初回の抽選は許可し、再取得時だけ使用履歴を失敗させる。 */
+    listSessionCharacterUsage: async () => {
+      if (randomInputsUnavailable) {
+        failedReads.add("usage");
+        throw new Error("Character usage unavailable");
+      }
+      return [];
+    },
     /** 一覧を失効させる通知を配信しない。 */
     subscribeSessionInvalidation: () => () => {},
     /** 進行中のターンの更新は発生させない。 */
     onSessionTurnUpdated: () => () => {},
     /** 作成前に開いている会話はない状態にする。 */
     listOpenSessionWindowIds: async () => [],
-    /** 既存ウィンドウの開閉通知は配信しない。 */
-    subscribeOpenSessionWindowIds: () => () => {},
+    /** Window変更通知から使用中のSession要約を読み直す。 */
+    subscribeOpenSessionWindowIds: (listener) => {
+      notifyOpenWindows = listener;
+      return () => {};
+    },
     /** 復元するウィンドウの対象はない状態にする。 */
     getSessionWindowRestoreSet: async () => [],
     /** 復元対象は変わらないため、通知を配信しない。 */
@@ -185,6 +203,16 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
     assert.ok(found, label);
     return found;
   };
+  /** Reactの入力イベントを通じて、表示中の下書きを変更する。 */
+  const typeInto = async (input: HTMLInputElement, value: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        dom.window.HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, value);
+      input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+  };
   let root: Root | null = null;
   try {
     const { createRoot } = await import("react-dom/client");
@@ -214,6 +242,7 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
       )!.set!.call(title, "Keep My Task");
       title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
       button(dialog, "Session Folder").click();
+      button(dialog, "Overall Coordinator").click();
     });
     for (
       let attempt = 0;
@@ -228,6 +257,7 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
     await act(async () => button(dialog, "Start").click());
     assert.equal(requests.length, 1);
     assert.ok(requests[0]?.clientRequestId);
+    assert.equal(requests[0]?.sessionRole, "overall-coordinator");
     assert.ok(
       dialog.querySelector('[aria-busy="true"] .button-content-spinner'),
     );
@@ -250,13 +280,7 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
       "Error invoking session:createSession: Model discovery failed. Check the provider connection and try again.";
     await act(async () => rejectFirst(new Error(detail)));
     assert.equal(title.value, "Keep My Task");
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(
-        dom.window.HTMLInputElement.prototype,
-        "value",
-      )!.set!.call(title, "Keep My Task ");
-      title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
+    await typeInto(title, "Keep My Task ");
     assert.equal(title.value, "Keep My Task ");
     assert.equal(
       button(dialog, "Session Folder").getAttribute("aria-pressed"),
@@ -282,9 +306,27 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
     assert.equal(button(dialog, "Retry").disabled, true);
     await act(async () => button(dialog, "Retry").click());
     assert.equal(requests.length, 1);
+    randomInputsUnavailable = true;
+    await act(async () => notifyOpenWindows(["another-window"]));
+    await act(async () =>
+      dom.window.dispatchEvent(new dom.window.Event("focus")),
+    );
+    assert.deepEqual(failedReads, new Set(["open", "usage"]));
+    await enableCodex(true, false);
+    assert.equal(button(dialog, "Retry").disabled, true);
+    await act(async () => button(dialog, "Retry").click());
+    assert.equal(requests.length, 1, "起点Roleが無効なら再送しない");
     await enableCodex(true);
     assert.equal(button(dialog, "Codex").getAttribute("aria-selected"), "true");
     assert.equal(button(dialog, "Retry").disabled, false);
+    await typeInto(
+      dialog.querySelector<HTMLInputElement>("#launch-workspace-path")!,
+      "C:/unverified",
+    );
+    assert.equal(button(dialog, "Start").disabled, true);
+    await act(async () => button(dialog, "Start").click());
+    assert.equal(requests.length, 1, "検証済みのWorkspaceがなければ送信しない");
+    await act(async () => button(dialog, "Session Folder").click());
     const trigger = dialog.querySelector<HTMLButtonElement>(
       '[aria-label="Session Creation Details"]',
     )!;
@@ -324,7 +366,7 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
     await act(async () => {
       button(dialog, "Session Folder").click();
       button(dialog, "Codex").click();
-      button(dialog, "Standalone").click();
+      button(dialog, "Overall Coordinator").click();
     });
     await act(async () => button(dialog, "Retry").click());
     assert.equal(requests.length, 2);
@@ -339,19 +381,22 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
     assert.equal(requests.length, 2);
     await act(async () => rejectRetry(new Error(detail)));
     await enableCodex(false);
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(
-        dom.window.HTMLInputElement.prototype,
-        "value",
-      )!.set!.call(title, "Different Task");
-      title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
-    });
+    await typeInto(title, "Different Task");
     assert.equal(button(dialog, "Start").disabled, true);
     assert.equal(
       dialog.querySelector('[aria-label="Session Creation Details"]'),
       null,
     );
     await act(async () => button(dialog, "Copilot").click());
+    assert.equal(button(dialog, "Start").disabled, true);
+    await act(async () => button(dialog, "Start").click());
+    assert.equal(requests.length, 2, "別の入力には新規抽選の準備が必要");
+    randomInputsUnavailable = false;
+    await act(async () => notifyOpenWindows([]));
+    await act(async () =>
+      dom.window.dispatchEvent(new dom.window.Event("focus")),
+    );
+    assert.equal(button(dialog, "Start").disabled, false);
     await act(async () => button(dialog, "Start").click());
     assert.equal(requests.length, 3);
     assert.equal(requests[2]?.taskTitle, "Different Task");

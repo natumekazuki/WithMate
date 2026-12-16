@@ -8,7 +8,6 @@ type HomeLaunchDialogPropsInput = {
   projection: HomeLaunchProjection;
   canUsePrimaryFeatures: boolean;
   launchFeedback: string;
-  randomLaunchReadiness: HomeLaunchDialogProps["randomLaunchReadiness"];
   launchCreationError?: string;
   launchStarting: boolean;
   characterLoadError?: string;
@@ -32,7 +31,6 @@ export function buildHomeLaunchDialogProps({
   projection,
   canUsePrimaryFeatures,
   launchFeedback,
-  randomLaunchReadiness,
   launchCreationError,
   launchStarting,
   characterLoadError,
@@ -49,6 +47,7 @@ export function buildHomeLaunchDialogProps({
   onSelectRandomCharacter,
   onStartSession,
 }: HomeLaunchDialogPropsInput): HomeLaunchDialogProps {
+  const canStartSession = projection.canStartSession && canUsePrimaryFeatures;
   return {
     open: draft.open,
     title: draft.title,
@@ -70,9 +69,9 @@ export function buildHomeLaunchDialogProps({
     characterLoadError,
     onRetryLaunchCharacters,
     onRetryProviderLoad,
-    canStartSession: projection.canStartSession && canUsePrimaryFeatures,
+    canStartSession,
     launchFeedback,
-    randomLaunchReadiness,
+    randomLaunchReadiness: projection.randomLaunchReadiness,
     launchCreationError,
     launchStarting,
     onClose,
@@ -84,6 +83,9 @@ export function buildHomeLaunchDialogProps({
     onSelectProvider,
     onSelectCharacter,
     onSelectRandomCharacter,
-    onStartSession,
+    /** 表示と同じ条件で開始操作を通す。 */
+    onStartSession: () => {
+      if (canStartSession) onStartSession();
+    },
   };
 }

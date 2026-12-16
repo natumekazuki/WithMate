@@ -17,6 +17,7 @@ import {
   buildCreateSessionRequestFromLaunchDraft,
   resolveLaunchValidationMessage,
   type HomeLaunchDraft,
+  type LaunchCharacterSelectionMode,
 } from "./home-launch-state.js";
 
 /** 作成を要求し、確認できた保存済み Session または要約を返す。結果未確認の場合は null。 */
@@ -35,11 +36,27 @@ export type HomeLaunchResult = { requestId: string; title: string } & (
 /** 結果不明からの同じ試行の再実行に使う、ID を含む確定済みの作成入力。 */
 export type HomeLaunchCreationAttempt = { request?: CreateSessionRequest };
 
-/** ランダム選択に必要な利用履歴とウィンドウ一覧が揃ったか調べ、未準備と取得失敗を区別する。 */
-export function resolveRandomHomeLaunchReadiness(
-  characterUsageStatus: SessionSummariesLoadStatus,
-  openSessionsStatus: OpenSessionWindowIdsLoadStatus,
-): { kind: "loading" | "error"; message: string } | null {
+/** 新たに抽選する場合だけ、利用履歴とウィンドウ一覧の取得を待つ。 */
+export function resolveRandomHomeLaunchReadiness({
+  selectionMode,
+  retryRequest,
+  selectedProviderId,
+  characterUsageStatus,
+  openSessionsStatus,
+}: {
+  selectionMode: LaunchCharacterSelectionMode;
+  retryRequest?: CreateSessionRequest;
+  selectedProviderId: string | null;
+  characterUsageStatus: SessionSummariesLoadStatus;
+  openSessionsStatus: OpenSessionWindowIdsLoadStatus;
+}): { kind: "loading" | "error"; message: string } | null {
+  if (
+    selectionMode !== "random" ||
+    (retryRequest?.clientRequestId &&
+      retryRequest.provider === selectedProviderId)
+  ) {
+    return null;
+  }
   if (characterUsageStatus !== "loaded") {
     return characterUsageStatus === "loading"
       ? {
@@ -71,6 +88,7 @@ export function resolveRandomHomeLaunchReadiness(
 /** 起動時の下書きと Character 選択材料、作成 API、および現在の試行に結果を返す操作。 */
 export type StartHomeLaunchInput = {
   creationAttempt?: HomeLaunchCreationAttempt;
+  unconfirmedRequest?: CreateSessionRequest;
   draft: HomeLaunchDraft;
   launchStarting: boolean;
   mateState: MateStorageState | null;
@@ -115,13 +133,18 @@ export async function startHomeLaunch(
     return;
   }
 
-  const readiness =
-    input.draft.characterSelectionMode === "random"
-      ? resolveRandomHomeLaunchReadiness(
-          input.sessionCharacterUsageLoadStatus,
-          input.openSessionWindowIdsLoadStatus,
-        )
-      : null;
+  const retryRequest = input.creationAttempt?.request;
+  if (retryRequest && retryRequest.provider !== input.selectedProviderId) {
+    return;
+  }
+  const readiness = resolveRandomHomeLaunchReadiness({
+    selectionMode: input.draft.characterSelectionMode,
+    retryRequest:
+      retryRequest === input.unconfirmedRequest ? retryRequest : undefined,
+    selectedProviderId: input.selectedProviderId,
+    characterUsageStatus: input.sessionCharacterUsageLoadStatus,
+    openSessionsStatus: input.openSessionWindowIdsLoadStatus,
+  });
   if (readiness) {
     input.setLaunchFeedback(readiness.message, "readiness");
     return;
@@ -153,7 +176,7 @@ export async function startHomeLaunch(
       .map((session) => session.characterId);
 
     const sessionInput =
-      input.creationAttempt?.request ??
+      retryRequest ??
       buildCreateSessionRequestFromLaunchDraft({
         draft: input.draft,
         mateProfile: input.mateProfile,

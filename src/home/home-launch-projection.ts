@@ -1,4 +1,5 @@
 import type { CharacterCatalogEntry } from "../../src-shared/character/character-catalog.js";
+import type { CreateSessionRequest } from "../../src-shared/session/session-state.js";
 import type {
   ModelCatalogProvider,
   ModelCatalogSnapshot,
@@ -12,6 +13,7 @@ import type { SessionSummariesLoadStatus } from "../chat/runtime/session-summary
 import { resolveSelectedLaunchProviderId } from "../launch/launch-provider-selection.js";
 import type { ProviderLaunchLoadStatus } from "../launch/provider-launch-picker.js";
 import type { DirectoryPathValidationState } from "../launch/directory-path-validation.js";
+import { resolveRandomHomeLaunchReadiness } from "./home-launch-actions.js";
 import {
   resolveLaunchCharacterId,
   type HomeCharacterLoadStatus,
@@ -47,12 +49,14 @@ export type HomeLaunchProjection = {
   sessionFolderSelected: boolean;
   workspaceSelected: boolean;
   canStartSession: boolean;
+  randomLaunchReadiness: ReturnType<typeof resolveRandomHomeLaunchReadiness>;
 };
 
 /** 入力と取得済みデータから候補と開始可否を計算する。ランダム選択では履歴とウィンドウ一覧も必要とする。 */
 export function buildHomeLaunchProjection({
   launchProviderId,
   keepLaunchProvider = false,
+  retryRequest,
   launchRole = "standalone",
   launchTitle,
   launchWorkspace,
@@ -73,6 +77,7 @@ export function buildHomeLaunchProjection({
 }: {
   launchProviderId: string;
   keepLaunchProvider?: boolean;
+  retryRequest?: CreateSessionRequest;
   launchRole?: "standalone" | "overall-coordinator";
   launchTitle: string;
   launchWorkspace: LaunchWorkspaceSelection | null;
@@ -120,10 +125,13 @@ export function buildHomeLaunchProjection({
         ) ?? null);
   const validCharacterSelection =
     launchCharacterSelectionMode === "random" || selectedCharacter !== null;
-  const randomSelectionReady =
-    launchCharacterSelectionMode !== "random" ||
-    (sessionCharacterUsageLoadStatus === "loaded" &&
-      openSessionWindowIdsLoadStatus === "loaded");
+  const randomLaunchReadiness = resolveRandomHomeLaunchReadiness({
+    selectionMode: launchCharacterSelectionMode,
+    retryRequest,
+    selectedProviderId: selectedLaunchProvider?.id ?? null,
+    characterUsageStatus: sessionCharacterUsageLoadStatus,
+    openSessionsStatus: openSessionWindowIdsLoadStatus,
+  });
   const sessionFolderSelected = isSessionFolderLaunchWorkspace(launchWorkspace);
   const resolvedCharacterLoadStatus =
     characterLoadStatus ?? (charactersLoaded ? "loaded" : "loading");
@@ -157,6 +165,7 @@ export function buildHomeLaunchProjection({
       !!selectedLaunchProvider &&
       (launchRole === "standalone" || orchestrationAllowed) &&
       validCharacterSelection &&
-      randomSelectionReady,
+      randomLaunchReadiness === null,
+    randomLaunchReadiness,
   };
 }

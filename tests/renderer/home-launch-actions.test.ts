@@ -17,6 +17,7 @@ import {
 } from "../../src/home/home-launch-state.js";
 import type { MateProfile } from "../../src-shared/mate/mate-state.js";
 import type {
+  CreateSessionRequest,
   HomeSessionSummary,
   SessionSummary,
 } from "../../src-shared/session/session-state.js";
@@ -346,6 +347,59 @@ describe("home-launch-actions", () => {
         );
       }
     }
+  });
+
+  // @test-value v2
+  // kind = "contract"
+  // claim = "元Providerと有効なWorkspaceで、抽選済みの未確認要求だけを元の内容・IDで再送できる"
+  // oracle = { type = "contract", ref = "ISSUE-658 A v7 技術判定" }
+  // fault = "結果未確認でない要求やProvider・Workspaceが無効な要求を送るか、元の抽選済み要求のRetryを妨げる"
+  // observable = "履歴・使用中Windowの両取得失敗時の作成呼び出し、送信内容・ID、再抽選の有無"
+  // observation_boundary = "public-boundary"
+  // scope = "Homeの抽選済み作成要求を再送する実行ガード"
+  // lifecycle = "permanent"
+  // @end-test-value
+  /** 実際に保持した未確認の要求だけを、抽選データを読み直せない状態でも再送する。 */
+  it("未確認の同一要求だけが抽選準備を省略できる", async () => {
+    const creationAttempt: HomeLaunchCreationAttempt = {};
+    const sent: CreateSessionRequest[] = [];
+    const harness = createStartHomeLaunchHarness({
+      creationAttempt,
+      draft: { ...createReadyDraft(), characterSelectionMode: "random" },
+      /** 最初の抽選で先頭の候補を確定する。 */
+      random: () => 0,
+      /** 実行ごとのpayloadを記録し、作成は成否未確認とする。 */
+      createSession: async (request) => {
+        sent.push(structuredClone(request));
+        return null;
+      },
+    });
+    await startHomeLaunch(harness.input);
+    const unconfirmedRequest = creationAttempt.request;
+    assert.ok(unconfirmedRequest?.clientRequestId);
+    assert.equal(sent[0]?.characterId, "mia");
+
+    const retry = {
+      ...harness.input,
+      unconfirmedRequest,
+      sessionCharacterUsageLoadStatus: "error" as const,
+      openSessionWindowIdsLoadStatus: "error" as const,
+      /** 失敗した取得情報から再抽選してはいけない。 */
+      random: () =>
+        assert.fail("An existing request must not draw a Character again."),
+    };
+    for (const blocked of [
+      { unconfirmedRequest: undefined },
+      { creationAttempt: {} },
+      { selectedProviderId: null },
+      { selectedProviderId: "copilot" },
+      { draft: { ...retry.draft, workspace: null } },
+    ]) {
+      await startHomeLaunch({ ...retry, ...blocked });
+      assert.equal(sent.length, 1);
+    }
+    await startHomeLaunch(retry);
+    assert.deepEqual(sent, [sent[0], sent[0]]);
   });
 
   /** すでに起動中ならフィードバックや開始中フラグを再通知せず、ダイアログを閉じないことを確認する。 */
