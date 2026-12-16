@@ -25,6 +25,7 @@ export type HomeRightPaneProps = {
   searchText: string;
   providerQuota?: ReactNode;
   rightPaneView: HomeRightPaneView;
+  recentSessionsPanel?: ReactNode;
   approvalMonitorEntries: HomeMonitorEntry[];
   runningMonitorEntries: HomeMonitorEntry[];
   nonRunningMonitorEntries: HomeMonitorEntry[];
@@ -59,6 +60,7 @@ export function HomeRightPane({
   searchText,
   providerQuota,
   rightPaneView,
+  recentSessionsPanel,
   approvalMonitorEntries,
   runningMonitorEntries,
   nonRunningMonitorEntries,
@@ -84,12 +86,16 @@ export function HomeRightPane({
   localPrWindowOpen,
 }: HomeRightPaneProps) {
   return (
-    <section className="panel home-right-pane rise-3">
+    <section
+      className={`panel home-right-pane rise-3${rightPaneView === "recentSessions" ? " home-right-pane-recent" : ""}`}
+    >
       <HomeCrewPanel
         active={rightPaneView === "crew"}
         searchText={searchText}
       />
-      {rightPaneView === "monitor" ? (
+      {rightPaneView === "recentSessions" ? (
+        recentSessionsPanel
+      ) : rightPaneView === "monitor" ? (
         <section
           id="home-panel-monitor"
           className="home-monitor-panel"

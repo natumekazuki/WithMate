@@ -249,6 +249,12 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
     return session;
   };
 
+  /** 選んだ Home タブを変更し、復旧操作による切り替えも同じDOMから観測する。 */
+  const tab = (name: string) =>
+    container.querySelector<HTMLButtonElement>(
+      `[role="tab"][aria-label="${name}"]`,
+    )!;
+
   try {
     const { createRoot } = await import("react-dom/client");
     const { default: HomeApp } = await import("../../src/home/HomeApp.js");
@@ -359,20 +365,40 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
           container.querySelectorAll(".home-session-list-feedback"),
         ).find((entry) => entry.textContent?.includes(`Old ${label}`));
         assert.ok(result, label);
+        assert.equal(tab("Monitor").getAttribute("aria-selected"), "true");
         assert.match(
           result.textContent ?? "",
           outcome === "success"
-            ? /Session created/
-            : /Could not confirm session creation/,
+            ? /Session Created/
+            : /Could Not Confirm Session Creation/,
         );
-        if (outcome === "error")
-          assert.match(result.textContent ?? "", /Old attempt failed/);
+        if (outcome === "error") {
+          const details = result.querySelector<HTMLButtonElement>(
+            '[aria-label="Session Creation Details"]',
+          )!;
+          await act(async () => details.click());
+          assert.match(
+            dom.window.document.querySelector(
+              '[role="dialog"][aria-label="Session Creation Details"]',
+            )?.textContent ?? "",
+            /Old attempt failed/,
+          );
+          await act(async () => details.click());
+          await act(async () => button(result, "Recent Sessions").click());
+          assert.equal(
+            tab("Recent Sessions").getAttribute("aria-selected"),
+            "true",
+          );
+          assert.equal(requests.length, beforeRequests);
+          await act(async () => tab("Monitor").click());
+        }
         assert.ok(result.querySelector('[role="status"]'));
         await act(async () => button(result, "Dismiss").click());
         assert.equal(result.isConnected, false);
       }
     }
 
+    await act(async () => tab("Recent Sessions").click());
     const savedSession = saved[0]!;
     const row = Array.from(
       container.querySelectorAll<HTMLButtonElement>(".home-session-card-open"),
@@ -391,6 +417,7 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
     await act(async () => {
       succeed(opening);
     });
+    const recovered = saved.at(-1)!;
     assert.equal(container.querySelector('[role="dialog"]'), null);
     const nextTitle = await openDraft("New draft after success");
     await act(async () =>
@@ -400,11 +427,19 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
     assert.ok(dom.window.document.activeElement === nextTitle);
     assert.doesNotMatch(dialog().textContent ?? "", /Window unavailable/);
     await act(async () => button(dialog(), "Cancel").click());
-    assert.match(
-      container.textContent ?? "",
-      /Session created, but its window could not be opened/,
-    );
-    assert.match(container.textContent ?? "", /Window unavailable/);
+    const recovery = container.querySelector(
+      '[aria-label="New Session Results"]',
+    )!;
+    assert.match(recovery.textContent ?? "", /Could Not Open Session/);
+    await act(async () => tab("Characters").click());
+    assert.equal(recovery.isConnected, true);
+    const requestCount = requests.length;
+    windowResponse = Promise.resolve();
+    await act(async () => button(recovery, "Open Session").click());
+    assert.equal(opened.at(-1), recovered.id);
+    assert.equal(requests.length, requestCount);
+    assert.equal(tab("Characters").getAttribute("aria-selected"), "true");
+    assert.equal(recovery.isConnected, false);
   } finally {
     await act(async () => root?.unmount());
     dom.window.close();

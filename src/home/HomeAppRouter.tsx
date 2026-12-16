@@ -5,7 +5,6 @@ import { SettingsWindowScreen } from "../settings/SettingsWindowScreen.js";
 import { HomeDashboardScreen } from "./HomeDashboardScreen.js";
 import { HomeMonitorWindowScreen } from "./HomeMonitorWindowScreen.js";
 import { HomeStatusScreen } from "./HomeStatusScreen.js";
-import type { HomeDashboardScreenProps } from "./HomeDashboardScreen.js";
 
 /** 現在の実行環境・ウィンドウ種別と、選択した画面に挿入する内容。 */
 type HomeAppRouterProps = {
@@ -18,11 +17,8 @@ type HomeAppRouterProps = {
   isMonitorWindowMode: boolean;
   monitorContent: ReactNode;
   header: ReactNode;
-  rightPaneLabel: HomeDashboardScreenProps["rightPaneLabel"];
-  recentSessionsPanel: ReactNode;
-  rightPane: ReactNode;
+  content: ReactNode;
   launchDialog: ReactNode;
-  revealRightPaneToken?: number;
 };
 
 /** デスクトップ外では状態案内を出し、設定、Mate 編集、独立 Monitor、Home の順で表示先を決める。 */
@@ -36,11 +32,8 @@ export function HomeAppRouter({
   isMonitorWindowMode,
   monitorContent,
   header,
-  rightPaneLabel,
-  recentSessionsPanel,
-  rightPane,
+  content,
   launchDialog,
-  revealRightPaneToken,
 }: HomeAppRouterProps) {
   if (!desktopRuntime) {
     return (
@@ -82,11 +75,8 @@ export function HomeAppRouter({
     <HomeDashboardScreen
       homePageClassName={homePageClassName}
       header={header}
-      rightPaneLabel={rightPaneLabel}
-      recentSessionsPanel={recentSessionsPanel}
-      rightPane={rightPane}
+      content={content}
       launchDialog={launchDialog}
-      revealRightPaneToken={revealRightPaneToken}
     />
   );
 }

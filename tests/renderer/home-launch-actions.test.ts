@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import type { CharacterCatalogEntry } from "../../src-shared/character/character-catalog.js";
-import { startHomeLaunch } from "../../src/home/home-launch-actions.js";
+import {
+  startHomeLaunch,
+  type HomeLaunchCreationAttempt,
+  type HomeLaunchResult,
+} from "../../src/home/home-launch-actions.js";
 import { buildHomeLaunchProjection } from "../../src/home/home-launch-projection.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import {
@@ -203,8 +207,10 @@ describe("home-launch-actions", () => {
     let current = true;
     let resolve!: (value: null) => void;
     let createCount = 0;
-    const results: Array<{ title: string; message: string }> = [];
+    const results: HomeLaunchResult[] = [];
+    const attempt: HomeLaunchCreationAttempt = {};
     const harness = createStartHomeLaunchHarness({
+      creationAttempt: attempt,
       /** 開始時と結果取得時で所有状態を切り替えられるよう、その時点の値を返す。 */
       isCurrentAttempt: () => current,
       /** 閉じた試行の結果を、現在のダイアログ向けフィードバックと分けて保存する。 */
@@ -224,9 +230,10 @@ describe("home-launch-actions", () => {
     assert.equal(createCount, 1);
     assert.deepEqual(results, [
       {
+        requestId: attempt.request?.clientRequestId,
         title: "Task",
-        message:
-          "Could not confirm session creation. Check Recent Sessions before trying again.",
+        kind: "unconfirmed",
+        detail: "",
       },
     ]);
     assert.deepEqual(harness.feedback, [""]);

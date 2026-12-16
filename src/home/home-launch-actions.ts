@@ -26,8 +26,12 @@ export type HomeLaunchSessionCreator = (
 /** 通常の起動通知、前提データの準備状態、作成結果に関する失敗を区別する。 */
 export type HomeLaunchFeedbackSource =
   "launch" | "readiness" | "creation-error";
-/** 元の起動画面を離れていても、どの要求の結果かを示せるタイトルと案内。 */
-export type HomeLaunchResult = { title: string; message: string };
+/** 作成の確定有無で、開く対象または作成確認の案内を区別する。 */
+export type HomeLaunchResult = { requestId: string; title: string } & (
+  | { kind: "created"; sessionId: string }
+  | { kind: "window-failed"; sessionId: string; detail: string }
+  | { kind: "unconfirmed"; detail: string }
+);
 /** 結果不明からの同じ試行の再実行に使う、ID を含む確定済みの作成入力。 */
 export type HomeLaunchCreationAttempt = { request?: CreateSessionRequest };
 
@@ -126,22 +130,19 @@ export async function startHomeLaunch(
   input.setLaunchFeedback("");
   input.setLaunchStarting(true);
 
-  let createdSessionId: string | null = null;
-  /** 試行が現行なら起動欄に表示し、画面を離れていた場合は元のタイトル付きで別に通知する。 */
-  const reportFailure = (detail: string) => {
+  /** 作成結果の確認だけを再試行できるよう、現在のダイアログでは同じ要求を維持する。 */
+  const reportUnconfirmed = (
+    requestId: string,
+    title: string,
+    detail: string,
+  ) => {
     if (input.isCurrentAttempt()) {
       input.setLaunchFeedback(
         detail || "Could not confirm session creation.",
         "creation-error",
       );
     } else {
-      const recovery = createdSessionId
-        ? "Session created, but its window could not be opened. Open it from Recent Sessions."
-        : "Could not confirm session creation. Check Recent Sessions before trying again.";
-      input.onDetachedResult({
-        title: input.draft.title,
-        message: detail ? `${recovery} ${detail}` : recovery,
-      });
+      input.onDetachedResult({ requestId, title, kind: "unconfirmed", detail });
     }
   };
 
@@ -170,27 +171,47 @@ export async function startHomeLaunch(
     sessionInput.clientRequestId ??= crypto.randomUUID();
     if (input.creationAttempt) input.creationAttempt.request = sessionInput;
 
-    const createdSession = await input.createSession(sessionInput);
+    const resultTarget = {
+      requestId: sessionInput.clientRequestId,
+      title: sessionInput.taskTitle,
+    };
+    let createdSession: Awaited<ReturnType<HomeLaunchSessionCreator>>;
+    try {
+      createdSession = await input.createSession(sessionInput);
+    } catch (error) {
+      reportUnconfirmed(
+        resultTarget.requestId,
+        resultTarget.title,
+        error instanceof Error ? error.message : "Could not start session.",
+      );
+      return;
+    }
     if (!createdSession) {
-      reportFailure("");
+      reportUnconfirmed(resultTarget.requestId, resultTarget.title, "");
       return;
     }
 
-    createdSessionId = createdSession.id;
     input.upsertSessionSummary(projectHomeSessionSummary(createdSession));
     if (!input.isCurrentAttempt()) {
       input.onDetachedResult({
-        title: input.draft.title,
-        message: "Session created. Open it from Recent Sessions.",
+        ...resultTarget,
+        kind: "created",
+        sessionId: createdSession.id,
       });
       return;
     }
+    // 作成の確定で入力は完了する。Window を開けなくても作成の Retry には戻さない。
     input.closeLaunchDialog();
-    await input.openSessionWindow(createdSession.id);
-  } catch (error) {
-    const detail =
-      error instanceof Error ? error.message : "Could not start session.";
-    reportFailure(detail);
+    try {
+      await input.openSessionWindow(createdSession.id);
+    } catch (error) {
+      input.onDetachedResult({
+        ...resultTarget,
+        kind: "window-failed",
+        sessionId: createdSession.id,
+        detail: error instanceof Error ? error.message : "",
+      });
+    }
   } finally {
     if (input.isCurrentAttempt()) {
       input.setLaunchStarting(false);

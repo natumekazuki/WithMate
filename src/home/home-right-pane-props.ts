@@ -68,6 +68,7 @@ export type HomeRightPanePropsInput = {
   mateLoadStatus?: HomeHeaderProps["mateLoadStatus"];
   mateLoadError?: string;
   onRetryMateStatus?: () => void;
+  launchResults?: ReactNode;
   localPrWindowOpen: HomeLocalPrOpenState;
 };
 
@@ -103,6 +104,7 @@ export function buildHomeRightPaneProps({
   mateLoadStatus,
   mateLoadError,
   onRetryMateStatus,
+  launchResults,
   localPrWindowOpen,
 }: HomeRightPanePropsInput): HomeRightPaneProps & HomeHeaderProps {
   return {
@@ -149,5 +151,6 @@ export function buildHomeRightPaneProps({
     mateLoadStatus,
     mateLoadError,
     onRetryMateStatus,
+    launchResults,
   };
 }

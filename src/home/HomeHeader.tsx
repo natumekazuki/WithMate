@@ -12,6 +12,7 @@ import {
   renderHomePlusIcon,
   renderHomePreviewsTabIcon,
   renderHomePullRequestsTabIcon,
+  renderHomeRecentSessionsTabIcon,
   renderHomeRestoreIcon,
   renderHomeSchedulesTabIcon,
   renderHomeSearchIcon,
@@ -19,9 +20,10 @@ import {
 } from "./home-icons.js";
 import type { HomeLocalPrOpenState } from "./use-home-local-pr.js";
 
-/** タブの表示順を兼ねる、右ペイン種別ごとの名称。 */
+/** Home のタブの表示名と順序。 */
 export const homeRightPaneLabels = {
   monitor: "Monitor",
+  recentSessions: "Recent Sessions",
   crew: "Crew",
   schedules: "Schedules",
   characters: "Characters",
@@ -39,6 +41,8 @@ function renderHomeRightPaneIcon(view: HomeRightPaneView): ReactNode {
   switch (view) {
     case "monitor":
       return renderHomeMonitorTabIcon();
+    case "recentSessions":
+      return renderHomeRecentSessionsTabIcon();
     case "crew":
       return renderHomeCrewTabIcon();
     case "schedules":
@@ -73,6 +77,7 @@ export type HomeHeaderProps = {
   mateLoadStatus?: "loading" | "loaded" | "error";
   mateLoadError?: string;
   onRetryMateStatus?: () => void;
+  launchResults?: ReactNode;
 };
 
 /** 左の縦アイコンナビレールと上部の検索・作成・復元操作を構成する。 */
@@ -96,6 +101,7 @@ export function HomeHeader({
   mateLoadStatus = "loaded",
   mateLoadError = "",
   onRetryMateStatus,
+  launchResults,
 }: HomeHeaderProps) {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const hasScheduleErrors = useScheduleErrorIndicator(getWithMateApi());
@@ -110,7 +116,7 @@ export function HomeHeader({
         <div
           className="home-pane-toggle"
           role="tablist"
-          aria-label="Home right pane"
+          aria-label="Home Views"
           aria-orientation="vertical"
         >
           {homeRightPaneViews.map((view, index) => {
@@ -259,9 +265,6 @@ export function HomeHeader({
           >
             <span className="home-create-icon">{renderHomePlusIcon()}</span>
           </button>
-        </div>
-
-        <div className="home-settings-actions">
           <button
             className="restore-session-windows-button"
             type="button"
@@ -314,6 +317,7 @@ export function HomeHeader({
             />
           </div>
         ) : null}
+        {launchResults}
       </header>
     </>
   );

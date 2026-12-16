@@ -105,7 +105,7 @@ import {
   type HomeLaunchResult,
 } from "./home-launch-actions.js";
 
-import { homeRightPaneLabels, type HomeRightPaneView } from "./HomeHeader.js";
+import type { HomeRightPaneView } from "./HomeHeader.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 
 /** 表示モードに応じて Home、Monitor、設定に必要な購読と操作を各画面へ接続する。 */
@@ -165,7 +165,6 @@ export default function HomeApp() {
     useState<SessionTarget | null>(null);
   const [scheduleExecutionId, setScheduleExecutionId] = useState<string>();
   const [scheduleNavigationToken, setScheduleNavigationToken] = useState(0);
-  const [revealRightPaneToken, setRevealRightPaneToken] = useState(0);
   const localPrWindowOpen = useHomeLocalPrOpen(openLocalPrWindow);
   useEffect(() => {
     if (isSettingsWindowMode || isMonitorWindowMode) return;
@@ -178,9 +177,13 @@ export default function HomeApp() {
       );
       setScheduleNavigationToken((current) => current + 1);
       setRightPaneView("schedules");
-      setRevealRightPaneToken((current) => current + 1);
     });
   }, [isMonitorWindowMode, isSettingsWindowMode]);
+  /** Schedules の単件指定は、別の一覧に移る操作で解除する。 */
+  const changeHomeView = (view: HomeRightPaneView) => {
+    setRightPaneView(view);
+    if (view !== "schedules") setScheduleExecutionId(undefined);
+  };
   const {
     settingsFeedback,
     storageMaintenanceFeedback,
@@ -755,6 +758,7 @@ export default function HomeApp() {
       setSessionWindowRestoreFeedback(
         buildSessionWindowRestoreFeedback(result),
       );
+      if (result.openedSessionIds.length > 0) changeHomeView("monitor");
     } catch (error) {
       setSessionWindowRestoreFeedback(
         error instanceof Error
@@ -1153,7 +1157,7 @@ export default function HomeApp() {
       }),
     });
 
-  const { header, recentSessionsPanel, rightPane, launchDialog } =
+  const { header, selectedDashboardPanel, launchDialog } =
     buildHomeDashboardSlots({
       recentSessionsPanel: buildHomeRecentSessionsPanelProps({
         filteredSessionEntries,
@@ -1175,16 +1179,6 @@ export default function HomeApp() {
         sessionSummaryLoadStatus: sessionListLoadStatus,
         feedback: sessionListFeedback,
         onRetry: retrySessionSummaryLoad,
-        launchResults: launchDraft.open ? null : (
-          <HomeLaunchResults
-            results={launchResults}
-            onDismiss={(result) =>
-              setLaunchResults((current) =>
-                current.filter((entry) => entry !== result),
-              )
-            }
-          />
-        ),
       }),
       rightPane: buildHomeRightPaneProps({
         searchText: sessionSearchText,
@@ -1219,12 +1213,7 @@ export default function HomeApp() {
           onSearchCompositionStart: onCompositionStart,
           onSearchCompositionEnd: onCompositionEnd,
           onOpenLaunchDialog: homeLaunchHandlers.onOpenLaunchDialog,
-          /** タブ切替時に折りたたまれた右ペインも同時に開き、Schedules 外へ移ったら単件実行指定を解除する。 */
-          onChangeRightPaneView: (view) => {
-            setRightPaneView(view);
-            if (view !== "schedules") setScheduleExecutionId(undefined);
-            setRevealRightPaneToken((current) => current + 1);
-          },
+          onChangeRightPaneView: changeHomeView,
           /** Home 内の表示タブは変えず、独立した Monitor ウィンドウを開く。 */
           onOpenSessionMonitorWindow: () => void openSessionMonitorWindow(),
           /** Home 右ペインから独立したアプリ設定ウィンドウを開く。 */
@@ -1254,6 +1243,18 @@ export default function HomeApp() {
         /** Character 一覧の取得を取り直す。Mate の再取得は発火しない。 */
         onRetryCharacters: () => setCharacterRetry((current) => current + 1),
         localPrWindowOpen,
+        launchResults: (
+          <HomeLaunchResults
+            results={launchResults}
+            onOpenSession={openSessionWindow}
+            onShowRecentSessions={() => changeHomeView("recentSessions")}
+            onDismiss={(result) =>
+              setLaunchResults((current) =>
+                current.filter((entry) => entry !== result),
+              )
+            }
+          />
+        ),
       }),
       launchDialog: buildHomeLaunchDialogProps({
         draft: launchDraft,
@@ -1273,6 +1274,11 @@ export default function HomeApp() {
             baseSettingsContentProps.onRetryModelCatalog?.();
         },
         onClose: homeLaunchHandlers.onCloseLaunchDialog,
+        /** 作成結果が未確認のとき、再作成せず履歴を確認できるようにする。 */
+        onShowRecentSessions: () => {
+          homeLaunchHandlers.onCloseLaunchDialog();
+          changeHomeView("recentSessions");
+        },
         onChangeTitle: homeLaunchHandlers.onChangeTitle,
         onSelectRole: homeLaunchHandlers.onSelectLaunchRole,
         onChangeWorkspacePath: homeLaunchHandlers.onChangeWorkspacePath,
@@ -1299,11 +1305,8 @@ export default function HomeApp() {
       isMonitorWindowMode={isMonitorWindowMode}
       monitorContent={monitorContent}
       header={header}
-      rightPaneLabel={homeRightPaneLabels[rightPaneView]}
-      recentSessionsPanel={recentSessionsPanel}
-      rightPane={rightPane}
+      content={selectedDashboardPanel}
       launchDialog={launchDialog}
-      revealRightPaneToken={revealRightPaneToken}
     />
   );
 }

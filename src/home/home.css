@@ -110,17 +110,15 @@
   height: 16px;
 }
 
-.home-settings-actions {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-left: auto;
-}
-
 .home-header-feedback {
   flex-basis: 100%;
+}
+
+.home-launch-results {
+  display: grid;
+  gap: 6px;
+  max-height: 25vh;
+  overflow: auto;
 }
 
 .home-page.home-page-dashboard {
@@ -170,7 +168,7 @@
   height: 18px;
 }
 
-.home-page .home-settings-actions .restore-session-windows-button {
+.home-page .home-header-search .restore-session-windows-button {
   display: inline-grid;
   place-items: center;
   width: 40px;
@@ -185,34 +183,9 @@
   align-items: stretch;
 }
 
-.home-page .home-dashboard-layout {
-  --session-dock-splitter-size: 20px;
-  gap: 0;
-}
-
-.home-page .home-dashboard-pane {
-  display: flex;
+.home-page .home-dashboard-layout > .panel {
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
-}
-
-.home-page .home-dashboard-pane > .panel {
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-}
-
-.home-page .home-dashboard-pane.is-collapsed {
-  visibility: hidden;
-}
-
-.home-page .home-sessions-pane {
-  --session-region-min-width: 300px;
-}
-
-.home-page .home-monitor-pane {
-  --session-region-min-width: 320px;
 }
 
 .home-page.home-page-monitor-window {
@@ -292,6 +265,15 @@
   min-height: 0;
   padding: 8px;
   gap: 8px;
+}
+
+.home-page .home-right-pane-recent {
+  padding: 0;
+}
+
+.home-page .home-right-pane-recent > .home-session-list-panel {
+  flex: 1;
+  min-height: 0;
 }
 
 .home-page .home-monitor-panel,

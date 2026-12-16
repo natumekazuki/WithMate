@@ -250,9 +250,11 @@ test("回復通知より古い取得errorを表示せず、対象別復元失敗
         onSnapshot = undefined;
       };
     },
-    /** 復元操作の回数を記録し、保存済み対象を開けなかった結果を返す。 */
+    /** 復元失敗と、別の操作で候補がなくなった結果を順に返す。 */
     async restoreSessionWindows() {
       restores += 1;
+      if (restores > 1)
+        return { requestedSessionIds: [], openedSessionIds: [], failures: [] };
       return {
         requestedSessionIds: ["saved"],
         openedSessionIds: [],
@@ -268,8 +270,13 @@ test("回復通知より古い取得errorを表示せず、対象別復元失敗
       false,
     );
     assert.equal(home.restoreButton().disabled, false);
+    const charactersTab = home.container.querySelector<HTMLButtonElement>(
+      '[role="tab"][aria-label="Characters"]',
+    )!;
+    await act(async () => charactersTab.click());
     await act(async () => home.restoreButton().click());
     assert.equal(restores, 1);
+    assert.equal(charactersTab.getAttribute("aria-selected"), "true");
     assert.match(
       home.container.textContent ?? "",
       /saved \(Could not add to Monitor\)/,
@@ -279,6 +286,9 @@ test("回復通知より古い取得errorを表示せず、対象別復元失敗
       home.container.textContent ?? "",
       /saved \(Could not add to Monitor\)/,
     );
+    await act(async () => home.restoreButton().click());
+    assert.equal(restores, 2);
+    assert.equal(charactersTab.getAttribute("aria-selected"), "true");
   } finally {
     await home.dispose();
   }
@@ -286,18 +296,18 @@ test("回復通知より古い取得errorを表示せず、対象別復元失敗
 
 // @test-value v2
 // kind = "contract"
-// claim = "HomeのRestore Sessionsは表示タブや既存Windowを変えずMonitor一覧へ未読状態ごと復元し、行から必要なWindowだけ開ける"
+// claim = "HomeのRestore SessionsはMonitor一覧へ未読状態ごと復元し、成功時はWindowを開かずMonitorへ切り替える"
 // oracle = { type = "contract", ref = "docs/features/session-window-restore.md#復元操作" }
-// fault = "Restoreでタブ切替やWindow生成を行うか、Monitor再取得が発火せず未読や対象行が欠けるか、行クリックで別Sessionを開く"
+// fault = "Restoreで別タブに残る、Windowを生成する、復元した対象や未読状態を表示できない、または行クリックで別Sessionを開く"
 // observable = "選択中タブ、openSession呼出し列、Home Monitorのカード一覧と未読表示、Restoreボタン状態"
 // observation_boundary = "consumer"
 // scope = "Home restore-to-monitor flow with unread state and row open"
 // lifecycle = "permanent"
-// impact = "利用者が復元時に既存画面を奪われず、Monitorから必要なSessionだけを開ける"
-// distinction = "Main単体ではHomeのタブ維持・invalidation購読経由のMonitor再描画・行クリックによる個別openの結線を検証できない"
+// impact = "復元先が分からない、または再開不要なSessionのWindowまで開いてしまう"
+// distinction = "Main単体ではタブ切替・Monitorの再描画・個別openの結線を検証できない"
 // @end-test-value
-/** Home のタブを維持したまま Restore Sessions で監視一覧へ復元し、未読表示を保って行から必要な Window だけ開けることを確かめる。 */
-test("HomeのRestore Sessionsはタブを変えずMonitorへ復元し、未読表示を保って行から個別openできる", async () => {
+/** 復元の成功後に Monitor へ移り、各行から必要な Window だけ開けることを確かめる。 */
+test("HomeのRestore Sessionsは成功時だけMonitorへ切り替え、行から個別openできる", async () => {
   const alpha = projectHomeSessionSummary(
     buildNewSession({
       id: "session-alpha",
@@ -446,10 +456,9 @@ test("HomeのRestore Sessionsはタブを変えずMonitorへ復元し、未読�
     await act(async () => home.restoreButton().click());
     assert.equal(createdWindows, 0);
     assert.deepEqual(openedSessions, []);
-    assert.equal(charactersTab.getAttribute("aria-selected"), "true");
+    assert.equal(monitorTab.getAttribute("aria-selected"), "true");
     assert.equal(home.restoreButton().disabled, true);
 
-    await act(async () => monitorTab.click());
     const rowButtons = Array.from(
       home.container.querySelectorAll<HTMLButtonElement>(
         "#home-panel-monitor .home-monitor-parent-button",

@@ -44,6 +44,7 @@ export type HomeLaunchDialogProps = {
   launchCreationError?: string;
   launchStarting: boolean;
   onClose: () => void;
+  onShowRecentSessions?: () => void;
   onChangeTitle: (value: string) => void;
   onSelectRole: (role: "standalone" | "overall-coordinator") => void;
   onChangeWorkspacePath: (value: string) => void;
@@ -83,6 +84,7 @@ export function HomeLaunchDialog({
   launchCreationError = "",
   launchStarting,
   onClose,
+  onShowRecentSessions,
   onChangeTitle,
   onSelectRole,
   onChangeWorkspacePath,
@@ -147,13 +149,24 @@ export function HomeLaunchDialog({
           feedback={
             !launchStarting &&
             (launchCreationError ? (
-              <LaunchDialogError
-                key={launchCreationError}
-                message={launchCreationError}
-                label="Session Creation Details"
-                announcement="Check Recent Sessions before trying again."
-                unconfirmed
-              />
+              <>
+                <LaunchDialogError
+                  key={launchCreationError}
+                  message={launchCreationError}
+                  label="Session Creation Details"
+                  announcement="Check Recent Sessions before trying again."
+                  unconfirmed
+                />
+                {onShowRecentSessions ? (
+                  <button
+                    className="drawer-toggle compact secondary"
+                    type="button"
+                    onClick={onShowRecentSessions}
+                  >
+                    Recent Sessions
+                  </button>
+                ) : null}
+              </>
             ) : launchFeedback ? (
               <p className="launch-feedback" role="status">
                 {launchFeedback}
