@@ -46,7 +46,7 @@ function button(container: Element, label: string) {
 // claim = "Cancel後の作成結果は別試行を変えずHomeから復旧でき、明示的に開いた結果欄は後続モーダルやフォーカス移動を妨げない"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md New Session dialog / GitHub Issue #753" }
 // fault = "古い完了が新しいdialogを閉じる、feedbackやbusyを書き換える、二重作成を許す、作成済みSessionを失うか無断でWindowを開く"
-// observable = "HomeAppのtitle・選択・focus・dialog表示、Start/Retryのdisabled/busyと失敗詳細、作成要求数、後続モーダルやフォーカス移動時の結果欄の閉鎖とDismiss後のフォーカス"
+// observable = "HomeAppのtitle・選択・focus・dialog表示、Start/Retryのdisabled/busyと失敗詳細、作成要求数、後続モーダルやフォーカス移動時の結果欄の閉鎖、入口クリックの開閉、Dismiss後のフォーカス"
 // observation_boundary = "component-behavior"
 // scope = "HomeApp Start→Cancel→再表示と遅延したSession作成の完了"
 // lifecycle = "permanent"
@@ -523,12 +523,21 @@ test("閉じたNewの結果と後続操作を分離する", async (context) => {
       focusWhenHidden = dom.window.document.activeElement;
       panel.setAttribute("popover", "auto");
     };
+    // JSDOMはpopovertargetの既定の開閉を実行しないため、入口のクリック後の開閉だけを代替する。
+    entry.addEventListener("click", () => {
+      if (entry.getAttribute("popovertarget") !== panel.id) return;
+      if (popoverOpen) {
+        panel.hidePopover();
+      } else {
+        popoverOpen = true;
+        panel.removeAttribute("popover");
+      }
+    });
     /** 結果欄を明示的に開き、内部の詳細へフォーカスする。 */
     const showResult = async () => {
       await act(async () => {
         entry.focus();
-        popoverOpen = true;
-        panel.removeAttribute("popover");
+        entry.click();
         summary.focus();
       });
       assert.equal(popoverOpen, true);
@@ -558,6 +567,43 @@ test("閉じたNewの結果と後続操作を分離する", async (context) => {
         ),
       );
     };
+    await showResult();
+    // Shift+Tabそのものではなく、既定動作で移る先のフォーカスを再現する。
+    await act(async () => entry.focus());
+    assert.equal(popoverOpen, false);
+    assert.equal(focusWhenHidden === entry, true);
+    assert.ok(dom.window.document.activeElement === entry);
+    assert.equal(panel.querySelectorAll(".home-launch-result").length, 3);
+
+    await showResult();
+    await act(async () => {
+      entry.dispatchEvent(
+        new dom.window.MouseEvent("mousedown", { bubbles: true }),
+      );
+      entry.focus();
+    });
+    assert.equal(popoverOpen, true, "クリックに伴うフォーカスだけでは閉じない");
+    await act(async () => {
+      entry.dispatchEvent(
+        new dom.window.MouseEvent("mouseup", { bubbles: true }),
+      );
+      entry.click();
+    });
+    assert.equal(popoverOpen, false, "同じクリックで開き直さない");
+    assert.ok(dom.window.document.activeElement === entry);
+
+    await showResult();
+    await act(async () => {
+      entry.dispatchEvent(
+        new dom.window.MouseEvent("mousedown", { bubbles: true }),
+      );
+      newSchedule.dispatchEvent(
+        new dom.window.MouseEvent("mouseup", { bubbles: true }),
+      );
+      entry.focus();
+    });
+    assert.equal(popoverOpen, false, "クリック不成立後のフォーカスは閉じる");
+
     await showResult();
     await act(async () => summary.click());
     assert.equal(popoverOpen, true, "詳細を開く操作では結果欄を閉じない");

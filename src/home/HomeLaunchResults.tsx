@@ -109,19 +109,35 @@ export function HomeLaunchResults({
   useEffect(() => {
     const owner = panelRef.current?.ownerDocument;
     if (!hasResults || !owner) return;
+    let pressingTrigger = false;
+    /** 入口のクリックに伴うフォーカスでは、先に閉じずネイティブの開閉に任せる。 */
+    const rememberTriggerPress = (event: MouseEvent) => {
+      pressingTrigger =
+        event.button === 0 &&
+        triggerRef.current?.contains(event.target as Node) === true;
+    };
+    /** クリックにならなかった押下も、次のフォーカス移動に持ち越さない。 */
+    const forgetTriggerPress = () => {
+      pressingTrigger = false;
+    };
     /** focusout の途中ではなく移動後に閉じ、ブラウザーのフォーカス復帰で移動先を奪わない。 */
     const closeOnOutsideFocus = (event: FocusEvent) => {
       const target = event.target as Node;
       const panel = panelRef.current;
-      if (
-        panel &&
-        !panel.contains(target) &&
-        !triggerRef.current?.contains(target)
-      )
+      const isClickFocus =
+        pressingTrigger && triggerRef.current?.contains(target);
+      pressingTrigger = false;
+      if (panel && !panel.contains(target) && !isClickFocus)
         panel.hidePopover?.();
     };
+    owner.addEventListener("mousedown", rememberTriggerPress, true);
+    owner.addEventListener("mouseup", forgetTriggerPress, true);
     owner.addEventListener("focusin", closeOnOutsideFocus);
-    return () => owner.removeEventListener("focusin", closeOnOutsideFocus);
+    return () => {
+      owner.removeEventListener("mousedown", rememberTriggerPress, true);
+      owner.removeEventListener("mouseup", forgetTriggerPress, true);
+      owner.removeEventListener("focusin", closeOnOutsideFocus);
+    };
   }, [hasResults, panelRef]);
   /** 復旧先へ移るときは、開いた結果欄を閉じて移動先を覆わない。 */
   const closePanel = () => panelRef.current?.hidePopover?.();
