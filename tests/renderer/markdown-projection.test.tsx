@@ -23,11 +23,72 @@ import {
 } from "../../src/ui/markdown/markdown-components.js";
 import { MarkdownRenderContext } from "../../src/ui/markdown/markdown-context.js";
 import { markdownUrlTransform } from "../../src/ui/markdown/markdown-links.js";
+import { formatWithMateMarkdownLink } from "../../src-shared/window/withmate-open-link.js";
 import { remarkHtmlLineBreaks } from "../../src/ui/markdown/markdown-plugins.js";
 import {
   rehypeSourceRanges,
   remarkReferenceSourceRanges,
 } from "../../src/ui/markdown/markdown-source-ranges.js";
+
+/** タイトルにMarkdownの記号があっても表示名を保ち、専用の閲覧経路以外へ渡さない。 */
+test("a copied Markdown link opens the saved PR without using the file path handler", async () => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>');
+  const globals = {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  };
+  const previous = Object.keys(globals).map(
+    (key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const,
+  );
+  for (const [key, value] of Object.entries(globals))
+    Object.defineProperty(globalThis, key, { configurable: true, value });
+  const title = "Release [A] *review* &amp; _notes_";
+  const prId = "11111111-1111-4111-8111-111111111111";
+  const href = `withmate://open/local-pr/${prId}`;
+  const opens: string[] = [];
+  const failures: string[] = [];
+  Object.assign(dom.window, {
+    /** アプリ側の表示要求だけを捕捉し、未対応のリンクでは理由を返す。 */
+    withmateOpenLink: async (target: string) => {
+      opens.push(target);
+      if (target !== href)
+        throw new Error("This WithMate link is not supported.");
+    },
+    /** 開けない理由が利用者に伝わる文面を記録する。 */
+    alert: (message: string) => failures.push(message),
+  });
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  try {
+    await act(async () =>
+      root.render(
+        <MessageRichText
+          text={`${formatWithMateMarkdownLink(title, { kind: "local-pr", prId })}\n\n[Unsupported](withmate://open/unknown)`}
+          onOpenPath={() =>
+            assert.fail("An internal link reached the local path handler")
+          }
+        />,
+      ),
+    );
+    const [target, unsupported] = container.querySelectorAll("a");
+    assert.equal(target.textContent, title);
+    assert.equal(target.getAttribute("href"), href);
+    await act(async () => {
+      target.click();
+      unsupported.click();
+    });
+    assert.deepEqual(opens, [href, "withmate://open/unknown"]);
+    assert.deepEqual(failures, ["This WithMate link is not supported."]);
+  } finally {
+    await act(async () => root.unmount());
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else Reflect.deleteProperty(globalThis, key);
+    }
+    dom.window.close();
+  }
+});
 
 /** 漸進投影を通さず、フロントマター・GFM・数式を含む Markdown を一括解析する比較用 parser。 */
 function parser() {

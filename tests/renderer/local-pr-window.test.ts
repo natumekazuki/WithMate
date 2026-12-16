@@ -106,6 +106,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     repositoryId: "repo-id",
     repositoryPath: "C:/a/sub/app/.git",
     title: "Review me",
+    markdownLink: `[Review me](withmate://open/local-pr/${id})`,
     description: "### Review notes\n\n**lowercase USER text**",
     targetBranch: "refs/heads/main",
     sourceBranch: "refs/heads/my-feature",
@@ -2065,11 +2066,13 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
     ),
     { version: 1, anchor: { ...anchor, startLine: 100, endLine: 100 } },
   );
+  const detailId = randomUUID();
   const detail: LocalPrDetail = {
-    id: randomUUID(),
+    id: detailId,
     repositoryId: "repo-id",
     repositoryPath: "C:/fixture/repo/.git",
     title: "Review diff",
+    markdownLink: `[Review diff](withmate://open/local-pr/${detailId})`,
     description: "",
     targetBranch: "refs/heads/main",
     sourceBranch: "refs/heads/feature",
@@ -2532,6 +2535,7 @@ test("local PR Change Target works on latest open PRs, highlights parent-merged 
     repositoryId: "repo-1",
     repositoryPath: "C:/fixture/repo/.git",
     title: "Retarget UI PR",
+    markdownLink: `[Retarget UI PR](withmate://open/local-pr/${prId})`,
     description: "Keep original summary",
     targetBranch: "refs/heads/main",
     sourceBranch: "refs/heads/feature",

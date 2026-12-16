@@ -12,7 +12,7 @@ import { CrewMaintenanceCoordinator } from "./session/crew-maintenance-coordinat
 import { mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import {
   app,
@@ -375,6 +375,7 @@ import { LocalPrOverviewService } from "./local-pr/local-pr-overview-service.js"
 import type { HomeLocalPrChange } from "../src-shared/local-pr/local-pr-overview.js";
 import { SESSION_LOCAL_PR_CHANGED } from "../src-shared/local-pr/local-pr-chat.js";
 import { registerSessionLocalPrHandlers } from "./ipc/session-local-pr.js";
+import { registerMarkdownOpenLinkHandler } from "./ipc/markdown-open-link.js";
 import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
 import {
   registerHomeLocalPrHandlers,
@@ -1532,6 +1533,42 @@ const localPrWindowService = new LocalPrWindowService({
   openAttachment: (target) => openPathTarget(target),
   imageReader: createSessionFileExplorerService,
 });
+
+/** Markdownを読むウィンドウでも、登録されたアプリ文書だけに保存対象の遷移を許可する。 */
+function authorizeMarkdownOpenLink(event: Electron.IpcMainInvokeEvent) {
+  const frame = event.senderFrame;
+  const window = BrowserWindow.fromWebContents(event.sender);
+  const document = frame && URL.parse(frame.url);
+  if (window && document) {
+    const entry = document.pathname.split("/").at(-1);
+    if (
+      entry === "session.html" ||
+      entry === "file-preview.html" ||
+      entry === "local-pr.html"
+    ) {
+      const expected = devServerUrl
+        ? new URL(`/${entry}`, devServerUrl).href
+        : pathToFileURL(path.join(rendererDistPath, entry)).href;
+      const sessionId = document.searchParams.get("sessionId");
+      const token = document.searchParams.get("token");
+      document.search = "";
+      document.hash = "";
+      if (document.href === expected) {
+        if (entry === "local-pr.html")
+          return localPrWindowService.authorizeMarkdownOpenLink(event);
+        if (
+          entry === "session.html"
+            ? sessionId &&
+              requireSessionWindowBridge().getWindow(sessionId) === window
+            : token &&
+              requireAuxWindowService().isFilePreviewTokenWindow(window, token)
+        )
+          return;
+      }
+    }
+  }
+  throw new Error("WithMate links are only available in app documents.");
+}
 
 /** DB 保守中は Home から保存済み PR を取得・表示できない。 */
 function getHomeLocalPrStorage() {
@@ -3001,6 +3038,24 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
             registerMainIpcHandlers: (ipc, deps) => {
               registerMainIpcHandlers(ipc, deps);
               localPrWindowService.register(ipc);
+              registerMarkdownOpenLinkHandler(
+                ipc,
+                authorizeMarkdownOpenLink,
+                async (target, assertCurrent) => {
+                  const generation = getLocalPrStorageOwner();
+                  const store = getLocalPrStore();
+                  if (!generation || !store)
+                    throw new Error("The Pull Request store is unavailable.");
+                  if (!(await store.readLocalPrRepositoryId(target.prId)))
+                    throw new Error(
+                      "The linked Pull Request could not be found.",
+                    );
+                  await assertCurrent();
+                  if (generation !== getLocalPrStorageOwner())
+                    throw new Error("The Pull Request store changed.");
+                  await localPrWindowService.openFromApp(target);
+                },
+              );
               registerHomeLocalPrHandlers(ipc, {
                 /** 現在の Home だけを起動要求の送信元にできる。 */
                 homeWindow: () => requireAuxWindowService().getHomeWindow(),

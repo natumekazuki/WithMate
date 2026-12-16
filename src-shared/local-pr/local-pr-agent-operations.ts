@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { formatWithMateMarkdownLink } from "../window/withmate-open-link.js";
 import {
   localPrAgentData,
   localPrAgentInput,
@@ -39,14 +40,18 @@ export const LOCAL_PR_AGENT_READS = [
 export const LOCAL_PR_AGENT_WORKFLOW =
   'Use the existing WithMate authentication for Local PRs. pr_list defaults to all repositories and accepts an optional repositoryId filter. Existing PR operations resolve the saved repository by PR ID. Use repositoryPath in pr_branches and pr_create to select a local Git repository, including from a non-Git Workspace. Keep PR descriptions as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment instead of replacing the description with per-version deltas or review-response notes. Review and accept PRs using pr_diff with mode:"full", treating "previous" only as a supplement to trace changes since the prior version. Submission alone does not notify the user. When ready for the user to review, call pr_request_approval for the latest version. Only the WithMate GUI user can allow host CI or approve or revoke approval. CI runs a submitted version with the user\'s OS permissions; it is not the provider shell. Use normal Session send for discussion outside the PR. Wait for GUI approval before merging through the Local PR. Do not substitute direct Git merge.';
 
+const markdownLinkExample = formatWithMateMarkdownLink("Review Changes", {
+  kind: "local-pr",
+  prId: "2fe8c774-7651-4f31-9bb7-f3db8bd0e65e",
+});
+
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_list:
     "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result. Open entries include approvalRequest and the current Git review state. Reading does not send notifications.",
   pr_branches:
     "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree. The repositoryId is null when the repository has not been registered; this read does not register it.",
-  pr_get:
-    "Read a PR by ID, including its fixed repositoryId, current repositoryPath, submitted versions, published comments, approvalRequest and current review state. The effective approvalTarget may follow an advancing target without creating a new submission. review.approved indicates effective GUI approval regardless of approvalRequest.",
+  pr_get: `Read a PR by ID, including its fixed repositoryId, current repositoryPath, submitted versions, published comments, approvalRequest and current review state. The effective approvalTarget may follow an advancing target without creating a new submission. review.approved indicates effective GUI approval regardless of approvalRequest. Use the full markdownLink from a PR result (for example, ${markdownLinkExample}) to open its latest submission in WithMate without requesting approval.`,
   pr_create:
     "Create a local PR from an exact committed head against a local target branch. Write description as a summary and evidence of the full diff from the target merge base to the submitted head. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
   pr_submit:

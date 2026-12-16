@@ -15124,6 +15124,15 @@ var SESSION_SCHEDULE_AGENT_DESCRIPTIONS = {
 	schedule_retry: "Run the saved input once, leaving Pause and the next scheduled time unchanged. Supply expectedRevision to require the displayed version. Use a UUID requestId and reuse it to recover the same accepted run.",
 	schedule_delete: "Remove a schedule from the normal list, acknowledge its errors and stop future firings without stopping accepted runs. Its history remains readable."
 };
+// src-shared/window/withmate-open-link.ts
+var localPrPrefix = "withmate://open/local-pr/";
+/** 表示名をMarkdownの構文として解釈させず、アプリとツールで同じ文字列を渡す。 */
+function formatWithMateMarkdownLink(title, target) {
+	const label = title.replace(/[\r\n]+/g, " ").replace(/[\\\x60*_{}\[\]<>!&~$|]/g, "\\$&");
+	switch (target.kind) {
+		case "local-pr": return `[${label}](${localPrPrefix}${target.prId})`;
+	}
+}
 // src-shared/local-pr/local-pr-ci-contract.ts
 /** 提出コミットの定義と、検証に失敗した場合の理由。 */
 var localPrCiDefinitionSchema = strictObject({
@@ -15221,6 +15230,7 @@ var prSummary = strictObject({
 	targetBranch: branch,
 	sourceBranch: branch.nullable(),
 	title: string(),
+	markdownLink: string(),
 	description: string(),
 	createdBy: localPrActorSchema,
 	createdAt: stamp,
@@ -15535,7 +15545,10 @@ var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Loca
 var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_list: "Page through Local PRs from all repositories, or filter by the exact repositoryId returned on each result. Open entries include approvalRequest and the current Git review state. Reading does not send notifications.",
 	pr_branches: "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree. The repositoryId is null when the repository has not been registered; this read does not register it.",
-	pr_get: "Read a PR by ID, including its fixed repositoryId, current repositoryPath, submitted versions, published comments, approvalRequest and current review state. The effective approvalTarget may follow an advancing target without creating a new submission. review.approved indicates effective GUI approval regardless of approvalRequest.",
+	pr_get: `Read a PR by ID, including its fixed repositoryId, current repositoryPath, submitted versions, published comments, approvalRequest and current review state. The effective approvalTarget may follow an advancing target without creating a new submission. review.approved indicates effective GUI approval regardless of approvalRequest. Use the full markdownLink from a PR result (for example, ${formatWithMateMarkdownLink("Review Changes", {
+		kind: "local-pr",
+		prId: "2fe8c774-7651-4f31-9bb7-f3db8bd0e65e"
+	})}) to open its latest submission in WithMate without requesting approval.`,
 	pr_create: "Create a local PR from an exact committed head against a local target branch. Write description as a summary and evidence of the full diff from the target merge base to the submitted head. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
 	pr_submit: "Submit a new version of an open PR from an exact committed head at its expectedVersion. Pass any existing local branch ref (refs/heads/...) as targetBranch to retarget the same PR (when pr_get reports review.state \"parent-merged\", review.parent.targetBranch is the merged parent's target); keep the latest submitted headCommit to retarget without advancing the head, and pass expectedTargetCommit to guard against target movement. Review the new version via pr_diff mode:\"full\"; merging it requires a new GUI approval. Set description to replace the PR description with a summary and evidence of the full diff from the target merge base to the latest submitted head—use pr_comment for per-version deltas or review-response notes instead—or omit it to keep the existing description.",
 	pr_request_approval: "Request user approval for the latest submitted version of an open PR. The first request for that version can notify the user according to their notification setting. Repeating the request for the same version does not notify again. This neither grants approval nor changes Git, CI permissions, or merge requirements.",
@@ -19422,6 +19435,7 @@ ${SESSION_OPERATING_POLICY_READ_NOTICE} CLI operation names use hyphens instead 
 For consultation, create then deliver to the saved actual caller; the authorized respondent may escalate the same record to the user. Agent answers return directly to the immutable initiator. Save+queue delivery is atomic; reading does not consume answers. Withdrawal retains valid answers and accepted deliveries; only trusted GUI creates real user answers.
 Enqueue and get-receipt require a UUID requestId. On unknown enqueue outcome recover using get-receipt with the original requestId; never automatically create a new request.
 ${LOCAL_PR_AGENT_WORKFLOW}
+pr-get: ${SESSION_OPERATION_DESCRIPTIONS.pr_get}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
 pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
 pr-comment: ${SESSION_OPERATION_DESCRIPTIONS.pr_comment}

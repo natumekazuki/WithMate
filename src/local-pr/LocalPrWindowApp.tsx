@@ -779,11 +779,13 @@ export default function LocalPrWindowApp({
                       <code>{pr.id}</code>
                       <button
                         type="button"
-                        aria-label="Copy PR ID"
-                        title="Copy PR ID"
+                        aria-label="Copy Markdown Link"
+                        title="Copy Markdown Link"
                         onClick={async () => {
                           try {
-                            await navigator.clipboard.writeText(pr.id);
+                            await navigator.clipboard.writeText(
+                              pr.markdownLink,
+                            );
                             setCopyStatus("Copied");
                           } catch {
                             setCopyStatus("Copy failed");

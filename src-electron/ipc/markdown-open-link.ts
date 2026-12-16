@@ -1,0 +1,48 @@
+import {
+  WITHMATE_OPEN_LINK_CHANNEL,
+  parseWithMateOpenLink,
+} from "../../src-shared/window/withmate-open-link.js";
+import {
+  localPrWindowTargetSchema,
+  type LocalPrWindowTarget,
+} from "../../src-shared/local-pr/local-pr-contract.js";
+import { assertNotHtmlPreviewSender } from "../files/html-preview-isolation.js";
+import type { IpcMainInvokeEvent } from "electron";
+import type { IpcHandleRegistrar } from "./contracts.js";
+
+/** Markdownから可能な操作を、認可済みの表示ルートだけに限定する。 */
+export function registerMarkdownOpenLinkHandler(
+  ipc: IpcHandleRegistrar,
+  authorize: (event: IpcMainInvokeEvent) => void | Promise<void>,
+  openLocalPr: (
+    target: LocalPrWindowTarget,
+    assertCurrent: () => void | Promise<void>,
+  ) => Promise<void>,
+): void {
+  ipc.handle(WITHMATE_OPEN_LINK_CHANNEL, async (event, value: unknown) => {
+    assertNotHtmlPreviewSender(event);
+    const frame = event.senderFrame;
+    const url = frame?.url;
+    /** 保存先の照会中に、元の文書が閉じたり切り替わったりした要求を失効させる。 */
+    const assertCurrent = () => {
+      if (!frame || frame !== event.sender.mainFrame || frame.url !== url)
+        throw new Error("WithMate links require the current app document.");
+      return authorize(event);
+    };
+    await assertCurrent();
+    const target =
+      typeof value === "string" ? parseWithMateOpenLink(value) : null;
+    if (!target) throw new Error("This WithMate link is not supported.");
+    switch (target.kind) {
+      case "local-pr": {
+        const parsed = localPrWindowTargetSchema.safeParse({
+          prId: target.prId,
+        });
+        if (!parsed.success)
+          throw new Error("This Pull Request link is invalid.");
+        await openLocalPr(parsed.data, assertCurrent);
+        break;
+      }
+    }
+  });
+}

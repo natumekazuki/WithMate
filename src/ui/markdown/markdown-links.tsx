@@ -17,6 +17,14 @@ import type {
 } from "../../../src-shared/window/markdown-link-context-menu.js";
 import { MarkdownRenderContext } from "./markdown-context.js";
 import { resolveMarkdownImageTarget } from "./image-resource-source.js";
+import { isWithMateLink } from "../../../src-shared/window/withmate-open-link.js";
+
+declare global {
+  /** 通常とPRのpreloadが共通で公開する、保存対象を表示する専用の入口。 */
+  interface Window {
+    withmateOpenLink?: (target: string) => Promise<void>;
+  }
+}
 
 /** ドライブやUNCの判別に使う区切りだけを復号し、他のURLエンコードは残す。 */
 function decodeEncodedWindowsPathSeparators(target: string): string {
@@ -50,7 +58,8 @@ export function isAllowedMarkdownHref(target: string): boolean {
     !target ||
     target.startsWith("#") ||
     target.startsWith("//") ||
-    isWindowsAbsolutePathTarget(target)
+    isWindowsAbsolutePathTarget(target) ||
+    isWithMateLink(target)
   )
     return true;
   return !hasUnsupportedUrlScheme(target);
@@ -85,6 +94,19 @@ export function openMarkdownLink(
   target: string,
   onOpenPath?: (target: string) => void,
 ): void {
+  if (isWithMateLink(target)) {
+    const open = window.withmateOpenLink;
+    if (!open) {
+      showOpenPathFeedback("WithMate links can only be opened in the app.");
+    } else {
+      void open(target).catch((error: unknown) =>
+        showOpenPathFeedback(
+          error instanceof Error ? error.message : String(error),
+        ),
+      );
+    }
+    return;
+  }
   if (onOpenPath) {
     onOpenPath(target);
     return;
@@ -108,7 +130,7 @@ export function handleMarkdownLinkClick(
   if (
     !target ||
     target.startsWith("#") ||
-    hasUnsupportedUrlScheme(target) ||
+    !isAllowedMarkdownHref(target) ||
     event.defaultPrevented ||
     event.button !== 0
   )
@@ -138,7 +160,7 @@ export async function handleMarkdownLinkContextMenu(
   showContextMenu?: ShowMarkdownLinkContextMenu,
   fileContext?: MarkdownLinkContextMenuRequest["fileContext"],
 ): Promise<MarkdownLinkContextMenuResult | null> {
-  if (!target || target.startsWith("#") || hasUnsupportedUrlScheme(target))
+  if (!target || target.startsWith("#") || !isAllowedMarkdownHref(target))
     return null;
   const showMenu =
     showContextMenu ?? getWithMateApi()?.showMarkdownLinkContextMenu;
@@ -159,7 +181,7 @@ export async function handleMarkdownLinkContextMenu(
     return await showMenu({
       target,
       point,
-      ...(fileContext ? { fileContext } : {}),
+      ...(fileContext && !isWithMateLink(target) ? { fileContext } : {}),
     });
   } catch (error) {
     return {
@@ -187,6 +209,9 @@ export function MarkdownLink({
       {...props}
       href={href}
       onClick={(event) => handleMarkdownLinkClick(event, target, onOpenPath)}
+      onAuxClick={
+        isWithMateLink(target) ? (event) => event.preventDefault() : undefined
+      }
       onContextMenu={(event) => {
         void handleMarkdownLinkContextMenu(
           event,

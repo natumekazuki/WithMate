@@ -771,6 +771,19 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     ).structuredContent as { ok: true; data: LocalPrData<"pr_create"> };
     assert.equal(secondPr.ok, true, JSON.stringify(secondPr));
     const idA: string = firstPr.value.data.id;
+    const markdownLink = `[Global PR](withmate://open/local-pr/${idA})`;
+    assert.equal(firstPr.value.data.markdownLink, markdownLink);
+    assert.equal(
+      secondPr.data.markdownLink,
+      `[Global PR](withmate://open/local-pr/${secondPr.data.id})`,
+    );
+    const mcpRead = (
+      await client.callTool({
+        name: `${toolPrefix}pr_get`,
+        arguments: { prId: idA },
+      })
+    ).structuredContent as { ok: true; data: LocalPrData<"pr_get"> };
+    assert.equal(mcpRead.data.markdownLink, markdownLink);
     const repositoryId: string = firstPr.value.data.repositoryId;
     assert.notEqual(repositoryId, secondPr.data.repositoryId);
     for (const prId of [idA, secondPr.data.id]) {
