@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 
 import { ButtonContent } from "../ui/button-content.js";
 import { CloseButton } from "../ui/close-button.js";
@@ -13,7 +13,7 @@ function LaunchResultRow({
   onShowRecentSessions,
 }: {
   result: HomeLaunchResult;
-  onDismiss: () => void;
+  onDismiss: (continueFocus?: boolean) => void;
   onOpenSession: (sessionId: string) => Promise<void>;
   onShowRecentSessions: () => void;
 }) {
@@ -66,7 +66,12 @@ function LaunchResultRow({
           className="launch-toggle home-session-retry-button"
           type="button"
           aria-label={`Dismiss result for ${result.title}`}
-          onClick={onDismiss}
+          onClick={(event) =>
+            onDismiss(
+              event.currentTarget.ownerDocument.activeElement ===
+                event.currentTarget,
+            )
+          }
         >
           Dismiss
         </button>
@@ -85,24 +90,63 @@ function LaunchResultRow({
 
 /** 結果の到着ではナビの件数だけを更新し、復旧操作は入口を開いたときに表示する。 */
 export function HomeLaunchResults({
+  panelRef,
   results,
   onDismiss,
   onOpenSession,
   onShowRecentSessions,
 }: {
+  panelRef: RefObject<HTMLElement | null>;
   results: readonly HomeLaunchResult[];
   onDismiss: (result: HomeLaunchResult) => void;
   onOpenSession: (sessionId: string) => Promise<void>;
   onShowRecentSessions: () => void;
 }) {
   const panelId = useId();
-  const panelRef = useRef<HTMLElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const count = results.length;
+  const hasResults = count > 0;
+  useEffect(() => {
+    const owner = panelRef.current?.ownerDocument;
+    if (!hasResults || !owner) return;
+    /** focusout の途中ではなく移動後に閉じ、ブラウザーのフォーカス復帰で移動先を奪わない。 */
+    const closeOnOutsideFocus = (event: FocusEvent) => {
+      const target = event.target as Node;
+      const panel = panelRef.current;
+      if (
+        panel &&
+        !panel.contains(target) &&
+        !triggerRef.current?.contains(target)
+      )
+        panel.hidePopover?.();
+    };
+    owner.addEventListener("focusin", closeOnOutsideFocus);
+    return () => owner.removeEventListener("focusin", closeOnOutsideFocus);
+  }, [hasResults, panelRef]);
   /** 復旧先へ移るときは、開いた結果欄を閉じて移動先を覆わない。 */
   const closePanel = () => panelRef.current?.hidePopover?.();
+
+  /** フォーカス中のDismissを削除する前に、残る操作へ移す。 */
+  const dismissResult = (result: HomeLaunchResult, continueFocus?: boolean) => {
+    if (continueFocus) {
+      const next =
+        count > 1
+          ? panelRef.current?.querySelector<HTMLButtonElement>(
+              ".home-launch-results-heading button",
+            )
+          : triggerRef.current
+              ?.closest(".home-nav-rail")
+              ?.querySelector<HTMLButtonElement>(
+                '[role="tab"][aria-selected="true"]',
+              );
+      next?.focus({ preventScroll: true });
+    }
+    onDismiss(result);
+  };
   return (
     <>
       <button
+        ref={triggerRef}
         className="launch-toggle home-nav-icon-button"
         type="button"
         aria-label="New Session Results"
@@ -143,7 +187,9 @@ export function HomeLaunchResults({
             <LaunchResultRow
               key={result.requestId}
               result={result}
-              onDismiss={() => onDismiss(result)}
+              onDismiss={(continueFocus) =>
+                dismissResult(result, continueFocus)
+              }
               onOpenSession={onOpenSession}
               onShowRecentSessions={() => {
                 closePanel();

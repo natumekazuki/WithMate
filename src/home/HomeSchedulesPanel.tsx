@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { SessionSchedule } from "../../src-shared/session/session-schedule.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import { getWithMateApi } from "../app/renderer-withmate-api.js";
@@ -51,6 +51,7 @@ export type HomeSchedulesPanelProps = {
   executionId?: string;
   navigationToken?: number;
   onViewInteraction?: () => void;
+  onShowDialog?: () => void;
   onChangeSelectedTarget: (target: SessionTarget | null) => void;
 };
 
@@ -107,6 +108,7 @@ export function HomeSchedulesPanel({
   executionId,
   navigationToken = 0,
   onViewInteraction,
+  onShowDialog,
   onChangeSelectedTarget,
 }: HomeSchedulesPanelProps) {
   const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>("all");
@@ -137,6 +139,10 @@ export function HomeSchedulesPanel({
   );
   dialogKindRef.current = dialogMode?.kind ?? null;
   const lastNavigationTokenRef = useRef(navigationToken);
+  const showDialog = Boolean(api && dialogMode);
+  useLayoutEffect(() => {
+    if (showDialog) onShowDialog?.();
+  }, [showDialog, dialogSessionKey, onShowDialog]);
 
   /** 一覧内から開く詳細やフォームも、ユーザーの新しい画面選択として通知する。 */
   const openDialog = (mode: ScheduleDialogMode) => {
@@ -688,7 +694,7 @@ export function HomeSchedulesPanel({
           onDirtyChange={(dirty) => {
             dialogDirtyRef.current = dirty;
           }}
-          onChangeMode={openDialog}
+          onChangeMode={setDialogMode}
           onMutated={handleMutated}
           onCommandQueued={(target) => {
             if (selectedTarget && !isSameSessionTarget(selectedTarget, target))

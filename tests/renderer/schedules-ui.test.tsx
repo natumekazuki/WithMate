@@ -280,7 +280,9 @@ test("HomeSchedulesPanel lists schedules, clears session filter with All Session
   const openedRuns: Array<{ target: SessionTarget; turnId?: string | null }> =
     [];
   const listCalls: Array<Record<string, unknown>> = [];
-  let changeListener: (() => void) | null = null;
+  const changeListeners = new Set<() => void>();
+  let detailDefinition = schedule;
+  let viewInteractions = 0;
   let clearedFilter = false;
   const api: SessionScheduleWindowApi = {
     /** list と list_runs の応答を返す。 */
@@ -300,7 +302,7 @@ test("HomeSchedulesPanel lists schedules, clears session filter with All Session
         } as never;
       }
       if (operation === "get") {
-        return { ok: true, data: schedule } as never;
+        return { ok: true, data: detailDefinition } as never;
       }
       if (operation === "list_runs") {
         return {
@@ -339,9 +341,9 @@ test("HomeSchedulesPanel lists schedules, clears session filter with All Session
       })),
     /** 変更購読リスナーを保持して解除関数を返す。 */
     subscribeSessionSchedulesChanged: (listener) => {
-      changeListener = listener;
+      changeListeners.add(listener);
       return () => {
-        if (changeListener === listener) changeListener = null;
+        changeListeners.delete(listener);
       };
     },
     /** 未使用。 */
@@ -366,6 +368,9 @@ test("HomeSchedulesPanel lists schedules, clears session filter with All Session
           api={api}
           searchText=""
           selectedTarget={mainTarget}
+          onViewInteraction={() => {
+            viewInteractions += 1;
+          }}
           onChangeSelectedTarget={(next) => {
             if (next === null) clearedFilter = true;
           }}
@@ -393,7 +398,7 @@ test("HomeSchedulesPanel lists schedules, clears session filter with All Session
     // 変更通知を受け取ると一覧を再取得する
     const countBeforeNotify = listCalls.length;
     await act(async () => {
-      changeListener?.();
+      for (const listener of changeListeners) listener();
     });
     assert.ok(listCalls.length > countBeforeNotify);
 
@@ -424,6 +429,18 @@ test("HomeSchedulesPanel lists schedules, clears session filter with All Session
     assert.ok(dialog);
     assert.ok(dialog.textContent?.includes("Long Running Release Session"));
     assert.ok(dialog.textContent?.includes("Turn 77"));
+    assert.equal(viewInteractions, 3, "Status、Session、詳細を明示的に選んだ");
+
+    detailDefinition = {
+      ...schedule,
+      revision: 2,
+      input: { userMessage: "Updated background task" },
+    };
+    await act(async () => {
+      for (const listener of changeListeners) listener();
+    });
+    assert.match(dialog.textContent ?? "", /Updated background task/);
+    assert.equal(viewInteractions, 3, "詳細の自動更新は明示操作ではない");
 
     const viewTurnBtn = Array.from(dialog.querySelectorAll("button")).find(
       (btn) => btn.getAttribute("aria-label") === "View Turn 77",

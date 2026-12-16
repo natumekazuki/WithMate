@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import {
   createDefaultAppSettings,
@@ -223,6 +230,14 @@ export default function HomeApp() {
   const [launchDraft, setLaunchDraft] = useState<HomeLaunchDraft>(() =>
     createClosedLaunchDraft(),
   );
+  const launchResultsPanelRef = useRef<HTMLElement>(null);
+  /** 通常のモーダルが開く前に、トップレイヤーの結果欄を退避する。 */
+  const hideLaunchResults = useCallback(() => {
+    launchResultsPanelRef.current?.hidePopover?.();
+  }, []);
+  useLayoutEffect(() => {
+    if (launchDraft.open) hideLaunchResults();
+  }, [hideLaunchResults, launchDraft.open]);
   const launchDialogAttemptRef = useRef<object | null>(null);
   useEffect(
     () => () => {
@@ -1248,6 +1263,7 @@ export default function HomeApp() {
           onOpenSession: openMonitorSession,
           /** 復元より後の予約一覧の条件やダイアログを自動切替で失わない。 */
           onScheduleViewInteraction: () => changeHomeView("schedules"),
+          onShowScheduleDialog: hideLaunchResults,
           /** ユーザーが一覧の絞り込みを変更したら、通知から開いた個別表示を解除する。 */
           onChangeScheduleTargetFilter: (target) => {
             setScheduleTargetFilter(target);
@@ -1267,6 +1283,7 @@ export default function HomeApp() {
         localPrWindowOpen,
         launchResults: (
           <HomeLaunchResults
+            panelRef={launchResultsPanelRef}
             results={launchResults}
             onOpenSession={openSessionWindow}
             onShowRecentSessions={() => changeHomeView("recentSessions")}
