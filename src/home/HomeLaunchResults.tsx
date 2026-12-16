@@ -109,34 +109,48 @@ export function HomeLaunchResults({
   useEffect(() => {
     const owner = panelRef.current?.ownerDocument;
     if (!hasResults || !owner) return;
-    let pressingTrigger = false;
+    let triggerPress: "pressed" | "deferred-close" | null = null;
     /** 入口のクリックに伴うフォーカスでは、先に閉じずネイティブの開閉に任せる。 */
     const rememberTriggerPress = (event: MouseEvent) => {
-      pressingTrigger =
-        event.button === 0 &&
-        triggerRef.current?.contains(event.target as Node) === true;
+      triggerPress =
+        event.button === 0 && triggerRef.current?.contains(event.target as Node)
+          ? "pressed"
+          : null;
     };
-    /** クリックにならなかった押下も、次のフォーカス移動に持ち越さない。 */
-    const forgetTriggerPress = () => {
-      pressingTrigger = false;
+    /** ウィンドウを離れて解放を観測できなくても、次の操作に持ち越さない。 */
+    const clearTriggerPress = () => {
+      triggerPress = null;
+    };
+    /** 入口の外で解放してクリックにならなければ、見送った閉鎖を行う。 */
+    const finishTriggerPress = (event: MouseEvent) => {
+      const trigger = triggerRef.current;
+      const shouldClose =
+        triggerPress === "deferred-close" &&
+        trigger?.contains(owner.activeElement) &&
+        !trigger.contains(event.target as Node);
+      clearTriggerPress();
+      if (shouldClose) panelRef.current?.hidePopover?.();
     };
     /** focusout の途中ではなく移動後に閉じ、ブラウザーのフォーカス復帰で移動先を奪わない。 */
     const closeOnOutsideFocus = (event: FocusEvent) => {
       const target = event.target as Node;
       const panel = panelRef.current;
-      const isClickFocus =
-        pressingTrigger && triggerRef.current?.contains(target);
-      pressingTrigger = false;
-      if (panel && !panel.contains(target) && !isClickFocus)
-        panel.hidePopover?.();
+      if (triggerPress === "pressed" && triggerRef.current?.contains(target)) {
+        triggerPress = "deferred-close";
+        return;
+      }
+      clearTriggerPress();
+      if (panel && !panel.contains(target)) panel.hidePopover?.();
     };
     owner.addEventListener("mousedown", rememberTriggerPress, true);
-    owner.addEventListener("mouseup", forgetTriggerPress, true);
+    owner.addEventListener("mouseup", finishTriggerPress, true);
     owner.addEventListener("focusin", closeOnOutsideFocus);
+    owner.defaultView?.addEventListener("blur", clearTriggerPress);
     return () => {
       owner.removeEventListener("mousedown", rememberTriggerPress, true);
-      owner.removeEventListener("mouseup", forgetTriggerPress, true);
+      owner.removeEventListener("mouseup", finishTriggerPress, true);
       owner.removeEventListener("focusin", closeOnOutsideFocus);
+      owner.defaultView?.removeEventListener("blur", clearTriggerPress);
     };
   }, [hasResults, panelRef]);
   /** 復旧先へ移るときは、開いた結果欄を閉じて移動先を覆わない。 */

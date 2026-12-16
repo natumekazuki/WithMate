@@ -597,12 +597,28 @@ test("閉じたNewの結果と後続操作を分離する", async (context) => {
       entry.dispatchEvent(
         new dom.window.MouseEvent("mousedown", { bubbles: true }),
       );
+      entry.focus();
+    });
+    assert.equal(popoverOpen, true, "押下中はクリックの成立を待つ");
+    await act(async () => {
       newSchedule.dispatchEvent(
         new dom.window.MouseEvent("mouseup", { bubbles: true }),
       );
+    });
+    assert.equal(popoverOpen, false, "入口以外で解放したら見送った閉鎖を行う");
+    assert.equal(focusWhenHidden === entry, true);
+    assert.ok(dom.window.document.activeElement === entry);
+    assert.equal(panel.querySelectorAll(".home-launch-result").length, 3);
+
+    await showResult();
+    await act(async () => {
+      entry.dispatchEvent(
+        new dom.window.MouseEvent("mousedown", { bubbles: true }),
+      );
+      dom.window.dispatchEvent(new dom.window.Event("blur"));
       entry.focus();
     });
-    assert.equal(popoverOpen, false, "クリック不成立後のフォーカスは閉じる");
+    assert.equal(popoverOpen, false, "ウィンドウを離れた押下を持ち越さない");
 
     await showResult();
     await act(async () => summary.click());
