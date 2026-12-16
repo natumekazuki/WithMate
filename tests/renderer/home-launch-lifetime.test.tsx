@@ -54,7 +54,7 @@ function button(container: Element, label: string) {
 // distinction = "同期的なaction testや型検査では検出できないReact再描画をまたぐ要求の所属とUI配線を、制御したPromiseだけで低コストに確認する"
 // @end-test-value
 /** Cancel 済みの作成結果は次のダイアログの入力・選択・フォーカス・進行状態を変えず、作成済み Session を Home から開けることを確認する。 */
-test("閉じた開始試行の結果を次のNew Sessionと後続モーダルから分離する", async () => {
+test("閉じたNewの結果と後続操作を分離する", async (context) => {
   const dom = new JSDOM(
     '<!doctype html><html><body><div id="root"></div></body></html>',
     { url: "https://withmate.local/" },
@@ -600,6 +600,8 @@ test("閉じた開始試行の結果を次のNew Sessionと後続モーダルか
     await closeSchedule(commandModal);
 
     await showResult();
+    // JSDOMでは実スクロールを検証せず、標準のフォーカス移動を妨げない呼び出しを確認する。
+    const focusClose = context.mock.method(closeResult, "focus");
     const dismissFirst = button(panel, "Dismiss result for First result");
     await act(async () => {
       dismissFirst.focus();
@@ -609,6 +611,10 @@ test("閉じた開始試行の結果を次のNew Sessionと後続モーダルか
       dom.window.document.activeElement === closeResult,
       "残る閉じる操作にフォーカスする",
     );
+    assert.deepEqual(
+      focusClose.mock.calls.map((call) => call.arguments),
+      [[]],
+    );
     assert.equal(popoverOpen, true);
     await act(async () =>
       button(panel, "Dismiss result for Second result").click(),
@@ -617,7 +623,9 @@ test("閉じた開始試行の結果を次のNew Sessionと後続モーダルか
       dom.window.document.activeElement === closeResult,
       "Dismissにフォーカスがなければ移動しない",
     );
+    assert.equal(focusClose.mock.callCount(), 1);
     const dismissLast = button(panel, "Dismiss result for Third result");
+    const focusTab = context.mock.method(tab("Schedules"), "focus");
     await act(async () => {
       dismissLast.focus();
       dismissLast.click();
@@ -625,6 +633,10 @@ test("閉じた開始試行の結果を次のNew Sessionと後続モーダルか
     assert.ok(
       dom.window.document.activeElement === tab("Schedules"),
       "最後の結果を消すと一覧のタブに戻る",
+    );
+    assert.deepEqual(
+      focusTab.mock.calls.map((call) => call.arguments),
+      [[{ preventScroll: true }]],
     );
     assert.equal(popoverOpen, false);
     assert.equal(panel.isConnected, false);

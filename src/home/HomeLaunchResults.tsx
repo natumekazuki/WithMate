@@ -129,17 +129,20 @@ export function HomeLaunchResults({
   /** フォーカス中のDismissを削除する前に、残る操作へ移す。 */
   const dismissResult = (result: HomeLaunchResult, continueFocus?: boolean) => {
     if (continueFocus) {
-      const next =
-        count > 1
-          ? panelRef.current?.querySelector<HTMLButtonElement>(
-              ".home-launch-results-heading button",
-            )
-          : triggerRef.current
-              ?.closest(".home-nav-rail")
-              ?.querySelector<HTMLButtonElement>(
-                '[role="tab"][aria-selected="true"]',
-              );
-      next?.focus({ preventScroll: true });
+      if (count > 1) {
+        panelRef.current
+          ?.querySelector<HTMLButtonElement>(
+            ".home-launch-results-heading button",
+          )
+          ?.focus();
+      } else {
+        triggerRef.current
+          ?.closest(".home-nav-rail")
+          ?.querySelector<HTMLButtonElement>(
+            '[role="tab"][aria-selected="true"]',
+          )
+          ?.focus({ preventScroll: true });
+      }
     }
     onDismiss(result);
   };
