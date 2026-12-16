@@ -27,18 +27,22 @@ test("the internal Markdown IPC opens only a saved PR from a current app documen
     async (pr, assertCurrent) => {
       await assertCurrent();
       opened.push(pr.prId);
+      return { status: "opened" };
     },
   );
   const invoke = handlers.get(WITHMATE_OPEN_LINK_CHANNEL)!;
 
-  await invoke(appEvent, target);
-  await assert.rejects(
-    async () => invoke(appEvent, `${target}?version=1`),
-    /This Pull Request link is invalid/,
-  );
-  await assert.rejects(
-    async () => invoke(appEvent, target.replace("local-pr", "approve")),
-    /This WithMate link is not supported/,
+  assert.deepEqual(await invoke(appEvent, target), { status: "opened" });
+  assert.deepEqual(await invoke(appEvent, `${target}?version=1`), {
+    status: "failed",
+    message: "This Pull Request link is invalid.",
+  });
+  assert.deepEqual(
+    await invoke(appEvent, target.replace("local-pr", "approve")),
+    {
+      status: "failed",
+      message: "This WithMate link is not supported.",
+    },
   );
   const subframe = {
     ...appEvent,

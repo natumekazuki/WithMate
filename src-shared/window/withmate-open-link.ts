@@ -4,6 +4,10 @@ export const WITHMATE_OPEN_LINK_CHANNEL = "withmate:open-saved-target";
 /** URLが指定できるのは保存された表示対象だけ。 */
 export type WithMateOpenLinkTarget = { kind: "local-pr"; prId: string };
 
+/** 表示できない理由のうち、利用者に提示できるものだけを返す。 */
+export type WithMateOpenLinkResult =
+  { status: "opened" } | { status: "failed"; message: string };
+
 const localPrPrefix = "withmate://open/local-pr/";
 
 /** 未対応の内部URLも通常のパスや外部URLに流さない。 */

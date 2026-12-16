@@ -1,6 +1,7 @@
 import {
   WITHMATE_OPEN_LINK_CHANNEL,
   parseWithMateOpenLink,
+  type WithMateOpenLinkResult,
 } from "../../src-shared/window/withmate-open-link.js";
 import {
   localPrWindowTargetSchema,
@@ -17,7 +18,7 @@ export function registerMarkdownOpenLinkHandler(
   openLocalPr: (
     target: LocalPrWindowTarget,
     assertCurrent: () => void | Promise<void>,
-  ) => Promise<void>,
+  ) => Promise<WithMateOpenLinkResult>,
 ): void {
   ipc.handle(WITHMATE_OPEN_LINK_CHANNEL, async (event, value: unknown) => {
     assertNotHtmlPreviewSender(event);
@@ -32,16 +33,22 @@ export function registerMarkdownOpenLinkHandler(
     await assertCurrent();
     const target =
       typeof value === "string" ? parseWithMateOpenLink(value) : null;
-    if (!target) throw new Error("This WithMate link is not supported.");
+    if (!target)
+      return {
+        status: "failed",
+        message: "This WithMate link is not supported.",
+      };
     switch (target.kind) {
       case "local-pr": {
         const parsed = localPrWindowTargetSchema.safeParse({
           prId: target.prId,
         });
         if (!parsed.success)
-          throw new Error("This Pull Request link is invalid.");
-        await openLocalPr(parsed.data, assertCurrent);
-        break;
+          return {
+            status: "failed",
+            message: "This Pull Request link is invalid.",
+          };
+        return openLocalPr(parsed.data, assertCurrent);
       }
     }
   });

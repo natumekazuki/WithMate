@@ -3045,15 +3045,26 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
                   const generation = getLocalPrStorageOwner();
                   const store = getLocalPrStore();
                   if (!generation || !store)
-                    throw new Error("The Pull Request store is unavailable.");
-                  if (!(await store.readLocalPrRepositoryId(target.prId)))
-                    throw new Error(
-                      "The linked Pull Request could not be found.",
-                    );
+                    return {
+                      status: "failed",
+                      message: "The Pull Request store is unavailable.",
+                    };
+                  const repositoryId = await store.readLocalPrRepositoryId(
+                    target.prId,
+                  );
                   await assertCurrent();
                   if (generation !== getLocalPrStorageOwner())
-                    throw new Error("The Pull Request store changed.");
+                    return {
+                      status: "failed",
+                      message: "The Pull Request store changed.",
+                    };
+                  if (!repositoryId)
+                    return {
+                      status: "failed",
+                      message: "The linked Pull Request could not be found.",
+                    };
                   await localPrWindowService.openFromApp(target);
+                  return { status: "opened" };
                 },
               );
               registerHomeLocalPrHandlers(ipc, {

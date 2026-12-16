@@ -2538,7 +2538,7 @@ function CreatePr({
           ))}
         </select>
       </label>
-      <div className="local-pr-actions">
+      <div className="local-pr-actions local-pr-create-actions">
         <button
           type="button"
           disabled={busy || attachmentBusy}

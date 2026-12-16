@@ -1432,6 +1432,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     });
     (dom.window as unknown as Window).withmateOpenLink = async () => {
       openListeners.forEach((listener) => listener(detail.id));
+      return { status: "opened" };
     };
     const internalLink = form.querySelector<HTMLAnchorElement>(
       "a[href^='withmate:']",

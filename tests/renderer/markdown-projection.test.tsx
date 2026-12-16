@@ -52,8 +52,15 @@ test("a copied Markdown link opens the saved PR without using the file path hand
     /** アプリ側の表示要求だけを捕捉し、未対応のリンクでは理由を返す。 */
     withmateOpenLink: async (target: string) => {
       opens.push(target);
-      if (target !== href)
-        throw new Error("This WithMate link is not supported.");
+      if (target === href) return { status: "opened" };
+      if (target === "withmate://open/unknown")
+        return {
+          status: "failed",
+          message: "This WithMate link is not supported.",
+        };
+      throw new Error(
+        "Error invoking withmate:open-saved-target: Error: private diagnostic",
+      );
     },
     /** 開けない理由が利用者に伝わる文面を記録する。 */
     alert: (message: string) => failures.push(message),
@@ -64,22 +71,30 @@ test("a copied Markdown link opens the saved PR without using the file path hand
     await act(async () =>
       root.render(
         <MessageRichText
-          text={`${formatWithMateMarkdownLink(title, { kind: "local-pr", prId })}\n\n[Unsupported](withmate://open/unknown)`}
+          text={`${formatWithMateMarkdownLink(title, { kind: "local-pr", prId })}\n\n[Unsupported](withmate://open/unknown) [Unavailable](withmate://open/local-pr/22222222-2222-4222-8222-222222222222)`}
           onOpenPath={() =>
             assert.fail("An internal link reached the local path handler")
           }
         />,
       ),
     );
-    const [target, unsupported] = container.querySelectorAll("a");
+    const [target, unsupported, unavailable] = container.querySelectorAll("a");
     assert.equal(target.textContent, title);
     assert.equal(target.getAttribute("href"), href);
     await act(async () => {
       target.click();
       unsupported.click();
+      unavailable.click();
     });
-    assert.deepEqual(opens, [href, "withmate://open/unknown"]);
-    assert.deepEqual(failures, ["This WithMate link is not supported."]);
+    assert.deepEqual(opens, [
+      href,
+      "withmate://open/unknown",
+      unavailable.href,
+    ]);
+    assert.deepEqual(failures, [
+      "This WithMate link is not supported.",
+      "The WithMate link could not be opened.",
+    ]);
   } finally {
     await act(async () => root.unmount());
     for (const [key, descriptor] of previous) {

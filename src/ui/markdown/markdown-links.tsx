@@ -17,12 +17,15 @@ import type {
 } from "../../../src-shared/window/markdown-link-context-menu.js";
 import { MarkdownRenderContext } from "./markdown-context.js";
 import { resolveMarkdownImageTarget } from "./image-resource-source.js";
-import { isWithMateLink } from "../../../src-shared/window/withmate-open-link.js";
+import {
+  isWithMateLink,
+  type WithMateOpenLinkResult,
+} from "../../../src-shared/window/withmate-open-link.js";
 
 declare global {
   /** 通常とPRのpreloadが共通で公開する、保存対象を表示する専用の入口。 */
   interface Window {
-    withmateOpenLink?: (target: string) => Promise<void>;
+    withmateOpenLink?: (target: string) => Promise<WithMateOpenLinkResult>;
   }
 }
 
@@ -99,10 +102,11 @@ export function openMarkdownLink(
     if (!open) {
       showOpenPathFeedback("WithMate links can only be opened in the app.");
     } else {
-      void open(target).catch((error: unknown) =>
-        showOpenPathFeedback(
-          error instanceof Error ? error.message : String(error),
-        ),
+      void open(target).then(
+        (result) => {
+          if (result.status === "failed") showOpenPathFeedback(result.message);
+        },
+        () => showOpenPathFeedback("The WithMate link could not be opened."),
       );
     }
     return;
