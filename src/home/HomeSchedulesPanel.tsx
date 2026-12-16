@@ -50,6 +50,7 @@ export type HomeSchedulesPanelProps = {
   selectedTarget: SessionTarget | null;
   executionId?: string;
   navigationToken?: number;
+  onOpenDialog?: () => void;
   onChangeSelectedTarget: (target: SessionTarget | null) => void;
 };
 
@@ -105,6 +106,7 @@ export function HomeSchedulesPanel({
   selectedTarget,
   executionId,
   navigationToken = 0,
+  onOpenDialog,
   onChangeSelectedTarget,
 }: HomeSchedulesPanelProps) {
   const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>("all");
@@ -135,6 +137,12 @@ export function HomeSchedulesPanel({
   );
   dialogKindRef.current = dialogMode?.kind ?? null;
   const lastNavigationTokenRef = useRef(navigationToken);
+
+  /** 一覧内から開く詳細やフォームも、ユーザーの新しい画面選択として通知する。 */
+  const openDialog = (mode: ScheduleDialogMode) => {
+    onOpenDialog?.();
+    setDialogMode(mode);
+  };
 
   // 外部 Session からの遷移時は詳細・取消・未編集フォームを閉じて指定先へ揃え、
   // 実行 ID 付きの完了通知遷移なら共通のコマンド実行詳細を直接開く。
@@ -367,7 +375,7 @@ export function HomeSchedulesPanel({
           title="New Schedule"
           disabled={!api}
           onClick={() =>
-            setDialogMode({ kind: "new", initialTarget: selectedTarget })
+            openDialog({ kind: "new", initialTarget: selectedTarget })
           }
         >
           <span className="home-create-icon" aria-hidden="true">
@@ -421,7 +429,7 @@ export function HomeSchedulesPanel({
                   schedules?.find(
                     (item) => item.id === backgroundFailure.schedule.id,
                   ) ?? backgroundFailure.schedule;
-                setDialogMode({
+                openDialog({
                   kind: "detail",
                   schedule: latest,
                 });
@@ -458,7 +466,7 @@ export function HomeSchedulesPanel({
             )
           }
           onSelectCommand={({ result, waitingPosition }) =>
-            setDialogMode({
+            openDialog({
               kind: "command",
               target: result.target,
               executionId: result.executionId,
@@ -526,9 +534,7 @@ export function HomeSchedulesPanel({
                         type="button"
                         className="home-schedule-prompt-button"
                         title={promptLead}
-                        onClick={() =>
-                          setDialogMode({ kind: "detail", schedule })
-                        }
+                        onClick={() => openDialog({ kind: "detail", schedule })}
                       >
                         <span className="home-schedule-prompt-text">
                           {promptLead}
@@ -679,7 +685,7 @@ export function HomeSchedulesPanel({
           onDirtyChange={(dirty) => {
             dialogDirtyRef.current = dirty;
           }}
-          onChangeMode={setDialogMode}
+          onChangeMode={openDialog}
           onMutated={handleMutated}
           onCommandQueued={(target) => {
             if (selectedTarget && !isSameSessionTarget(selectedTarget, target))

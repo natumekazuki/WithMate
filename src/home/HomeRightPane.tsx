@@ -46,6 +46,7 @@ export type HomeRightPaneProps = {
   scheduleTargetFilter?: SessionTarget | null;
   scheduleExecutionId?: string;
   scheduleNavigationToken?: number;
+  onOpenScheduleDialog?: () => void;
   onChangeScheduleTargetFilter?: (target: SessionTarget | null) => void;
   onShowSessionMonitorContextMenu: (
     kind: SessionMonitorEntryKind,
@@ -81,6 +82,7 @@ export function HomeRightPane({
   scheduleTargetFilter = null,
   scheduleExecutionId,
   scheduleNavigationToken = 0,
+  onOpenScheduleDialog,
   onChangeScheduleTargetFilter,
   onShowSessionMonitorContextMenu,
   localPrWindowOpen,
@@ -133,6 +135,7 @@ export function HomeRightPane({
           selectedTarget={scheduleTargetFilter}
           executionId={scheduleExecutionId}
           navigationToken={scheduleNavigationToken}
+          onOpenDialog={onOpenScheduleDialog}
           onChangeSelectedTarget={onChangeScheduleTargetFilter ?? (() => {})}
         />
       ) : rightPaneView === "localPr" ? (

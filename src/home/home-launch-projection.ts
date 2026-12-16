@@ -52,6 +52,7 @@ export type HomeLaunchProjection = {
 /** 入力と取得済みデータから候補と開始可否を計算する。ランダム選択では履歴とウィンドウ一覧も必要とする。 */
 export function buildHomeLaunchProjection({
   launchProviderId,
+  keepLaunchProvider = false,
   launchRole = "standalone",
   launchTitle,
   launchWorkspace,
@@ -71,6 +72,7 @@ export function buildHomeLaunchProjection({
   providerLoadError,
 }: {
   launchProviderId: string;
+  keepLaunchProvider?: boolean;
   launchRole?: "standalone" | "overall-coordinator";
   launchTitle: string;
   launchWorkspace: LaunchWorkspaceSelection | null;
@@ -92,10 +94,9 @@ export function buildHomeLaunchProjection({
   const enabledLaunchProviders = (modelCatalog?.providers ?? []).filter(
     (provider) => getProviderAppSettings(appSettings, provider.id).enabled,
   );
-  const selectedLaunchProviderId = resolveSelectedLaunchProviderId(
-    enabledLaunchProviders,
-    launchProviderId,
-  );
+  const selectedLaunchProviderId = keepLaunchProvider
+    ? launchProviderId
+    : resolveSelectedLaunchProviderId(enabledLaunchProviders, launchProviderId);
   const selectedLaunchProvider =
     enabledLaunchProviders.find(
       (provider) => provider.id === selectedLaunchProviderId,

@@ -166,7 +166,7 @@ export default function HomeApp() {
   const [scheduleExecutionId, setScheduleExecutionId] = useState<string>();
   const [scheduleNavigationToken, setScheduleNavigationToken] = useState(0);
   const homeViewRevisionRef = useRef(0);
-  /** 同じタブの選び直しも、復元待ちより新しい画面選択として扱う。 */
+  /** タブの選び直しも、そのタブ内で後から開いた予約ダイアログも優先する。 */
   const changeHomeView = useCallback((view: HomeRightPaneView) => {
     homeViewRevisionRef.current += 1;
     setRightPaneView(view);
@@ -825,11 +825,19 @@ export default function HomeApp() {
     monitorRunningEmptyMessage,
     monitorCompletedEmptyMessage,
   } = sessionProjection;
+  const { request: launchRequest, draft: submittedLaunchDraft } =
+    launchLifetimeRef.current;
+  const keepLaunchProvider = launchRequest !== undefined;
+  const launchProviderId =
+    launchDraft.providerId === submittedLaunchDraft?.providerId
+      ? (launchRequest?.provider ?? launchDraft.providerId)
+      : launchDraft.providerId;
   const launchProjection = useMemo(
     () =>
       buildHomeLaunchProjection({
         modelCatalog,
-        launchProviderId: launchDraft.providerId,
+        launchProviderId,
+        keepLaunchProvider,
         launchRole: launchDraft.sessionRole,
         launchTitle: launchDraft.title,
         launchWorkspace: launchDraft.workspace,
@@ -866,6 +874,8 @@ export default function HomeApp() {
       appSettingsLoadStatus,
       launchCharacterCatalog,
       launchDraft,
+      launchProviderId,
+      keepLaunchProvider,
       modelCatalog,
       modelCatalogLoadError,
       modelCatalogLoadStatus,
@@ -877,6 +887,8 @@ export default function HomeApp() {
 
   useEffect(() => {
     setLaunchDraft((current) => {
+      // カタログの更新は、送信済みの下書きを別の作成要求に変えない。
+      if (launchLifetimeRef.current.request) return current;
       const nextProviderId = resolveSelectedLaunchProviderDraftId(
         enabledLaunchProviders,
         current.providerId,
@@ -1234,6 +1246,8 @@ export default function HomeApp() {
           onEditCharacter: (characterId) =>
             void openCharacterEditorWindow(characterId),
           onOpenSession: openMonitorSession,
+          /** 復元より後に開いた予約ダイアログを自動切替で閉じない。 */
+          onOpenScheduleDialog: () => changeHomeView("schedules"),
           /** ユーザーが一覧の絞り込みを変更したら、通知から開いた個別表示を解除する。 */
           onChangeScheduleTargetFilter: (target) => {
             setScheduleTargetFilter(target);

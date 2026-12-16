@@ -8,7 +8,11 @@ import {
   buildNewSession,
   type CreateSessionRequest,
 } from "../../src-shared/session/session-state.js";
-import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
+import {
+  createDefaultAppSettings,
+  getProviderAppSettings,
+  type AppSettings,
+} from "../../src-shared/settings/provider-settings-state.js";
 
 (
   globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
@@ -16,7 +20,7 @@ import { createDefaultAppSettings } from "../../src-shared/settings/provider-set
 
 // @test-value v2
 // kind = "contract"
-// claim = "New Sessionの作成中は入力を固定し、成否不明後の同値再選択は同じ要求でRetryし、異なる入力は別の要求で開始する"
+// claim = "Newの送信済み要求は別窓のProvider設定変更や同値再選択では変わらず、元のProviderが利用可能になれば同じIDでRetryできる"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window; docs/design/ui-design-guidelines.md#読込・空・失敗" }
 // fault = "取得失敗で入力を消すか、診断全文を通常面へ出すか、詳細の終了でfocusを失うか、再試行を自動送信/二重送信する"
 // observable = "実HomeAppのdialog入力と操作可否、注意、error詳細の本文とfocus/開閉、Retry busyと作成要求ID、成功後のWindow起動"
@@ -27,7 +31,7 @@ import { createDefaultAppSettings } from "../../src-shared/settings/provider-set
 // distinction = "action単体や型検査ではHome stateからdialogへの失敗分類、実詳細surfaceと再試行入力の接続を検出できない"
 // @end-test-value
 /** 作成の成否が不明なら入力を残し、詳細を閉じてもフォーカスを失わず、同じ要求を明示的に再試行できる。 */
-test("New SessionのModel取得失敗は入力を保持し詳細と明示Retryで回復する", async () => {
+test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維持する", async () => {
   const dom = new JSDOM(
     '<!doctype html><html><body><div id="root"></div></body></html>',
     { url: "https://withmate.local/" },
@@ -58,6 +62,23 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
   );
   const requests: CreateSessionRequest[] = [];
   const opened: string[] = [];
+  let settings = createDefaultAppSettings();
+  settings.codingProviderSettings.copilot = {
+    ...getProviderAppSettings(settings, "copilot"),
+    enabled: true,
+  };
+  let notifySettings!: (value: AppSettings) => void;
+  /** 別ウィンドウでの保存と同じ設定通知をHomeの購読へ届ける。 */
+  const enableCodex = async (enabled: boolean) => {
+    settings = {
+      ...settings,
+      codingProviderSettings: {
+        ...settings.codingProviderSettings,
+        codex: { ...getProviderAppSettings(settings, "codex"), enabled },
+      },
+    };
+    await act(async () => notifySettings(settings));
+  };
   const api: Partial<WithMateWindowApi> = {
     /** 調整一覧には該当する項目も続きのページもない状態にする。 */
     executeCoordination: async () => ({
@@ -73,16 +94,26 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
     getMateState: async () => "not_created",
     /** 保存済み Character 一覧は空にする。 */
     listCharacters: async () => [],
-    /** 起動時のプロバイダー設定には標準値を使う。 */
-    getAppSettings: async () => createDefaultAppSettings(),
-    /** 設定を変更しないため、更新を配信しない。 */
-    subscribeAppSettings: () => () => {},
-    /** 起動先を Codex に固定し、モデル項目はこのケースで選ばない。 */
+    /** 設定通知の前後で同じ保存済み設定を参照できるようにする。 */
+    getAppSettings: async () => settings,
+    /** Homeが実際に登録した設定リスナーへ変更を配信する。 */
+    subscribeAppSettings: (listener) => {
+      notifySettings = listener;
+      return () => {};
+    },
+    /** 元のProviderが無効になっても別候補が残るようにする。 */
     getModelCatalog: async () => ({
       providers: [
         {
           id: "codex",
           label: "Codex",
+          defaultModelId: "",
+          defaultReasoningEffort: "",
+          models: [],
+        },
+        {
+          id: "copilot",
+          label: "Copilot",
           defaultModelId: "",
           defaultReasoningEffort: "",
           models: [],
@@ -210,6 +241,11 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
       assert.equal(button(dialog, label).disabled, true, label);
     }
     assert.equal(button(dialog, "Cancel").disabled, false);
+    await enableCodex(false);
+    assert.equal(
+      button(dialog, "Copilot").getAttribute("aria-selected"),
+      "false",
+    );
     const detail =
       "Error invoking session:createSession: Model discovery failed. Check the provider connection and try again.";
     await act(async () => rejectFirst(new Error(detail)));
@@ -229,6 +265,11 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
       ),
       false,
     );
+    assert.equal(button(dialog, "Retry").disabled, true);
+    await act(async () => button(dialog, "Retry").click());
+    assert.equal(requests.length, 1);
+    await enableCodex(true);
+    assert.equal(button(dialog, "Codex").getAttribute("aria-selected"), "true");
     assert.equal(button(dialog, "Retry").disabled, false);
     const trigger = dialog.querySelector<HTMLButtonElement>(
       '[aria-label="Session Creation Details"]',
@@ -283,6 +324,7 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
     await act(async () => button(dialog, "Retry").click());
     assert.equal(requests.length, 2);
     await act(async () => rejectRetry(new Error(detail)));
+    await enableCodex(false);
     await act(async () => {
       Object.getOwnPropertyDescriptor(
         dom.window.HTMLInputElement.prototype,
@@ -290,9 +332,12 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
       )!.set!.call(title, "Different Task");
       title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     });
+    assert.equal(button(dialog, "Start").disabled, true);
+    await act(async () => button(dialog, "Copilot").click());
     await act(async () => button(dialog, "Start").click());
     assert.equal(requests.length, 3);
     assert.equal(requests[2]?.taskTitle, "Different Task");
+    assert.equal(requests[2]?.provider, "copilot");
     assert.notEqual(requests[2]?.clientRequestId, requests[0]?.clientRequestId);
     assert.deepEqual(opened, ["created"]);
     assert.equal(
