@@ -15404,7 +15404,8 @@ var localPrAgentInput = {
 	}),
 	pr_ci_status: strictObject({
 		...prVersion,
-		offset: number().int().nonnegative().optional()
+		offset: number().int().nonnegative().optional(),
+		runId: id$2.optional()
 	}),
 	pr_ci_run: strictObject(prVersion),
 	pr_ci_cancel: strictObject(ciRun),
@@ -15446,7 +15447,8 @@ var localPrAgentData = {
 		headCommit: localPrCommitSchema,
 		definition: localPrCiDefinitionSchema,
 		runs: array(localPrCiRunSchema),
-		hasMore: boolean()
+		hasMore: boolean(),
+		selectedRun: localPrCiRunSchema.nullable().optional()
 	}),
 	pr_ci_run: localPrCiRunSchema,
 	pr_ci_cancel: localPrCiRunSchema,
@@ -15457,7 +15459,7 @@ var localPrAgentData = {
 		hasMore: boolean()
 	})
 };
-({ ...localPrAgentInput }), localPrAgentInput.pr_submit.extend({ expectedSourceCommit: localPrCommitSchema.optional() }), localPrAgentInput.pr_get.extend({ reviewMode: _enum(["history", "display"]).optional() }), localPrAgentInput.pr_ci_status.extend({ runId: id$2.optional() }), localPrApprovalTargetSchema.extend({ expectedRepositoryPath: path$1.optional() }), strictObject(prVersion), strictObject({
+({ ...localPrAgentInput }), localPrAgentInput.pr_submit.extend({ expectedSourceCommit: localPrCommitSchema.optional() }), localPrAgentInput.pr_get.extend({ reviewMode: _enum(["history", "display"]).optional() }), localPrApprovalTargetSchema.extend({ expectedRepositoryPath: path$1.optional() }), strictObject(prVersion), strictObject({
 	...prVersion,
 	headCommit: localPrCommitSchema,
 	blobId: localPrCommitSchema,
@@ -15484,7 +15486,6 @@ var localPrAgentData = {
 }), strictObject({}), strictObject({});
 ({ ...localPrAgentData }), localPrAgentData.pr_ci_status.extend({
 	activeRun: localPrCiRunSchema.nullable().optional(),
-	selectedRun: localPrCiRunSchema.nullable().optional(),
 	latestRun: localPrCiRunSchema.pick({
 		id: true,
 		state: true
@@ -15546,7 +15547,7 @@ var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_diff: "Read a version's fixed diff by PR ID and version. Use mode:\"full\" (target merge base to head) as the primary basis for review and acceptance, and mode:\"previous\" only as a supplement to trace changes since the prior version. The result identifies the repository. Specify a path to read that file's patch.",
 	pr_comment: "Publish a comment or reply on an exact submitted version. Omit the anchor for the whole PR, use null line values for a whole file, or use positive line numbers. replyTo identifies the PR thread. An optional UUID requestId returns the same saved comment for the same request and author; reusing it for another comment is rejected. Without a key each call posts a new comment.",
 	pr_merge: "Merge the saved Pull Request by prId and its expected version. WithMate rechecks the effective commits and requires GUI approval of those exact commits. Pass expectedTargetCommit to reject a change from the target you reviewed.",
-	pr_ci_status: "Read the submitted version's CI definition, whether the user allowed that exact definition, and its run history (newest first, 20 per page). A valid definition with allowed:false is waiting for the user to allow it in the Local PR window.",
+	pr_ci_status: "Read the submitted version's CI definition, whether the user allowed that exact definition, and its run history (newest first, 20 per page). With runId, selectedRun returns that run independently of the page, or null if it does not belong to this PR version or does not exist. A valid definition with allowed:false is waiting for the user to allow it in the Local PR window.",
 	pr_ci_run: "Start a new host CI run only if the user allowed the submitted version's exact CI definition. CI_NOT_ALLOWED means wait for that user action in the Local PR window; do not automatically retry. Returns the accepted run without waiting for completion. Running again creates a new run.\n\nMinimal .withmate/ci.yml at the submitted head:\ncommands:\n  - npm test",
 	pr_ci_cancel: "Request a stop by PR ID, submitted version, and run ID. Stopping is not a confirmed stop.",
 	pr_ci_log: "Read a bounded UTF-8 log range by PR ID, version, and run ID. Specify a byte offset to read forward; continue at nextOffset while hasMore is true. Use beforeOffset:null for the tail or beforeOffset:<byte offset> for the range ending before that position. beforeOffset takes precedence over offset. For earlier pages, pass the returned startOffset as beforeOffset until it is 0. hasMore only indicates later bytes."

@@ -225,12 +225,12 @@ export class LocalPrCiService {
     if (operation === "pr_ci_status") {
       // 完了保存と並行する読み取りでは、取得を始めた時点の所有者を使う。
       const active = this.active;
-      const [runs, activeRuns, selectedRuns, newest] = await Promise.all([
+      const [runs, activeRuns, [selectedRun], newest] = await Promise.all([
         store.readCiRuns(repositoryId, prId, version, input.offset ?? 0, 21),
         gui && active
           ? store.readCiRuns(repositoryId, prId, version, 0, 1, active.id)
           : [],
-        gui && input.runId
+        input.runId
           ? store.readCiRuns(repositoryId, prId, version, 0, 1, input.runId)
           : [],
         gui && input.offset
@@ -245,15 +245,19 @@ export class LocalPrCiService {
         definition,
         runs: runs.slice(0, 20).map((run) => this.project(run, active)),
         hasMore: runs.length > 20,
+        ...(gui || input.runId
+          ? {
+              selectedRun: selectedRun
+                ? this.project(selectedRun, active)
+                : null,
+            }
+          : {}),
         ...(gui
           ? {
               activeRun:
                 activeRuns[0]?.state === "running"
                   ? this.project(activeRuns[0], active)
                   : null,
-              selectedRun: selectedRuns[0]
-                ? this.project(selectedRuns[0], active)
-                : null,
               latestRun: latest
                 ? { id: latest.id, state: this.project(latest, active).state }
                 : null,
