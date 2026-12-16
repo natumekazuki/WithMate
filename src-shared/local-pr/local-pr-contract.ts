@@ -371,11 +371,18 @@ export const localPrAgentInput = {
   }),
   pr_ci_run: z.strictObject(prVersion),
   pr_ci_cancel: z.strictObject(ciRun),
-  pr_ci_log: z.strictObject({
-    ...ciRun,
-    offset: z.number().int().nonnegative(),
-    limit: z.number().int().min(4).max(localPrCiLogLimit).optional(),
-  }),
+  pr_ci_log: z
+    .strictObject({
+      ...ciRun,
+      offset: z.number().int().nonnegative().optional(),
+      beforeOffset: z.number().int().nonnegative().nullable().optional(),
+      limit: z.number().int().min(4).max(localPrCiLogLimit).optional(),
+    })
+    .refine(
+      ({ offset, beforeOffset }) =>
+        offset !== undefined || beforeOffset !== undefined,
+      { message: "Specify offset or beforeOffset." },
+    ),
 } as const;
 
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
@@ -419,6 +426,7 @@ export const localPrAgentData = {
   pr_ci_cancel: localPrCiRunSchema,
   pr_ci_log: z.strictObject({
     text: z.string(),
+    startOffset: z.number().int().nonnegative().optional(),
     nextOffset: z.number().int().nonnegative(),
     hasMore: z.boolean(),
   }),
@@ -434,9 +442,6 @@ export const localPrGuiInput = {
     reviewMode: z.enum(["history", "display"]).optional(),
   }),
   review_prs: localPrReviewSelectionSchema,
-  pr_ci_log: localPrAgentInput.pr_ci_log.extend({
-    beforeOffset: z.number().int().nonnegative().nullable().optional(),
-  }),
   approve: localPrApprovalTargetSchema.extend({
     expectedRepositoryPath: path.optional(),
   }),
@@ -483,9 +488,6 @@ export const localPrGuiData = {
       .pick({ id: true, state: true })
       .nullable()
       .optional(),
-  }),
-  pr_ci_log: localPrAgentData.pr_ci_log.extend({
-    startOffset: z.number().int().nonnegative().optional(),
   }),
   pr_get: guiLocalPrDetailSchema,
   review_prs: z.strictObject({

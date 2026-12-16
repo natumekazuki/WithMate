@@ -5964,14 +5964,16 @@ var mainSessionTargetSchema = object({
 	sessionId: id$4,
 	incarnationId: id$4
 }).strict();
-/** MainとAuxiliaryを区別し、Auxiliaryには所属するMainの個体も要求する。 */
-var sessionTargetSchema = discriminatedUnion("kind", [mainSessionTargetSchema, object({
+/** Auxiliary は自身と所属 Main の個体を指定する。 */
+var auxiliarySessionTargetSchema = object({
 	kind: literal("auxiliary"),
 	sessionId: id$4,
 	incarnationId: id$4,
 	mainSessionId: id$4,
 	mainIncarnationId: id$4
-}).strict()]);
+}).strict();
+/** MainとAuxiliaryを区別し、Auxiliaryには所属するMainの個体も要求する。 */
+var sessionTargetSchema = discriminatedUnion("kind", [mainSessionTargetSchema, auxiliarySessionTargetSchema]);
 // src-shared/session/session-command.ts
 /** 実行 ID は要求照合と保存先で同じ UUID を使う。 */
 var sessionCommandExecutionIdSchema = string().trim().toLowerCase().regex(SESSION_TURN_CLIENT_REQUEST_ID_PATTERN, "Expected a UUID.");
@@ -15409,9 +15411,10 @@ var localPrAgentInput = {
 	pr_ci_cancel: strictObject(ciRun),
 	pr_ci_log: strictObject({
 		...ciRun,
-		offset: number().int().nonnegative(),
+		offset: number().int().nonnegative().optional(),
+		beforeOffset: number().int().nonnegative().nullable().optional(),
 		limit: number().int().min(4).max(localPrCiLogLimit).optional()
-	})
+	}).refine(({ offset, beforeOffset }) => offset !== void 0 || beforeOffset !== void 0, { message: "Specify offset or beforeOffset." })
 };
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
 var localPrAgentData = {
@@ -15451,11 +15454,12 @@ var localPrAgentData = {
 	pr_ci_cancel: localPrCiRunSchema,
 	pr_ci_log: strictObject({
 		text: string(),
+		startOffset: number().int().nonnegative().optional(),
 		nextOffset: number().int().nonnegative(),
 		hasMore: boolean()
 	})
 };
-({ ...localPrAgentInput }), localPrAgentInput.pr_submit.extend({ expectedSourceCommit: localPrCommitSchema.optional() }), localPrAgentInput.pr_get.extend({ reviewMode: _enum(["history", "display"]).optional() }), localPrAgentInput.pr_ci_log.extend({ beforeOffset: number().int().nonnegative().nullable().optional() }), localPrApprovalTargetSchema.extend({ expectedRepositoryPath: path$1.optional() }), strictObject(prVersion), strictObject({
+({ ...localPrAgentInput }), localPrAgentInput.pr_submit.extend({ expectedSourceCommit: localPrCommitSchema.optional() }), localPrAgentInput.pr_get.extend({ reviewMode: _enum(["history", "display"]).optional() }), localPrApprovalTargetSchema.extend({ expectedRepositoryPath: path$1.optional() }), strictObject(prVersion), strictObject({
 	...prVersion,
 	headCommit: localPrCommitSchema,
 	blobId: localPrCommitSchema,
@@ -15486,7 +15490,7 @@ var localPrAgentData = {
 		id: true,
 		state: true
 	}).nullable().optional()
-}), localPrAgentData.pr_ci_log.extend({ startOffset: number().int().nonnegative().optional() }), strictObject({ entries: array(localPrReviewEntrySchema) }), strictObject({
+}), strictObject({ entries: array(localPrReviewEntrySchema) }), strictObject({
 	headCommit: localPrCommitSchema,
 	definition: localPrCiDefinitionSchema,
 	permission: strictObject({
@@ -15546,7 +15550,7 @@ var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_ci_status: "Read the submitted version's CI definition, whether the user allowed that exact definition, and its run history (newest first, 20 per page). With runId, selectedRun returns that run independently of the page, or null if it does not belong to this PR version or does not exist. A valid definition with allowed:false is waiting for the user to allow it in the Local PR window.",
 	pr_ci_run: "Start a new host CI run only if the user allowed the submitted version's exact CI definition. CI_NOT_ALLOWED means wait for that user action in the Local PR window; do not automatically retry. Returns the accepted run without waiting for completion. Running again creates a new run.\n\nMinimal .withmate/ci.yml at the submitted head:\ncommands:\n  - npm test",
 	pr_ci_cancel: "Request a stop by PR ID, submitted version, and run ID. Stopping is not a confirmed stop.",
-	pr_ci_log: "Read a bounded UTF-8 log range by PR ID, version, run ID, and byte offset. Continue at nextOffset."
+	pr_ci_log: "Read a bounded UTF-8 log range by PR ID, version, and run ID. Specify a byte offset to read forward; continue at nextOffset while hasMore is true. Use beforeOffset:null for the tail or beforeOffset:<byte offset> for the range ending before that position. beforeOffset takes precedence over offset. For earlier pages, pass the returned startOffset as beforeOffset until it is 0. hasMore only indicates later bytes."
 };
 // src-shared/character/character-owner.ts
 /** 保存値から所有者を復元できない場合に割り当てる予約ID。 */
@@ -16867,6 +16871,7 @@ var sessionOperationRequestSchemas = {
 		message: string().trim().min(1).max(1e5)
 	}).check(childPermissions),
 	list_subagents: object({}).strict(),
+	list_crew_subagents: object({}).strict(),
 	get_catalog: object({
 		provider: provider.optional(),
 		workspacePath: string().min(1).max(32768).optional()
@@ -17024,6 +17029,15 @@ var subagentSchema = object({
 		"error"
 	])
 });
+var crewSubagentSchema = subagentSchema.omit({
+	provider: true,
+	title: true
+}).extend({
+	target: auxiliarySessionTargetSchema,
+	caller: sessionTargetSchema,
+	waitingForInput: boolean(),
+	cancellationState: _enum(["requested", "terminating"]).optional()
+}).strict();
 /** 管理操作の成功データを検証するスキーマ。子の作成、設定変更、送信などの操作固有の結果を保持する。 */
 var sessionOperationSuccessSchemas = {
 	...sessionCommandSuccessSchemas,
@@ -17041,6 +17055,10 @@ var sessionOperationSuccessSchemas = {
 	list_subagents: object({
 		ok: literal(true),
 		children: array(subagentSchema)
+	}).strict(),
+	list_crew_subagents: object({
+		ok: literal(true),
+		children: array(crewSubagentSchema)
 	}).strict(),
 	create_child: object({
 		ok: literal(true),
@@ -17217,6 +17235,7 @@ var SESSION_READ_OPERATIONS = [
 	"get_turn_context",
 	"list_live_requests",
 	"list_subagents",
+	"list_crew_subagents",
 	"get_catalog",
 	"coordination_list",
 	"list_logs",
@@ -17236,6 +17255,7 @@ var SESSION_OPERATION_DESCRIPTIONS = {
 	...SESSION_LIVE_REQUEST_DESCRIPTIONS,
 	start_subagent: "Start a managed Subagent and its first task in the bound Session's Workspace. Specify a request UUID, Provider, model, reasoningEffort (empty for no Depth), and the task message with any explicit file references. The child has an independent conversation. Use the same permission inputs and settings as create_child. Keep the request ID for retries. The receipt confirms acceptance, not task completion. Managed Subagents cannot create children.",
 	list_subagents: "List the managed Subagents of this exact bound Main or Auxiliary. Use the returned target for follow-up enqueue and live request operations.",
+	list_crew_subagents: "Read managed Subagent status across the bound Session's Crew, including those called by other Main and Auxiliary Sessions. Returns each child, its owning Main (in target), actual caller, run and cancellation state, and whether approval or other input is pending. No Crew or actor selector, titles, request details, or additional control authority.",
 	create_child: "Create a saved normal direct child without opening a Session Window: overall-coordinator may create task-coordinator/executor, task-coordinator only executor. Specify Provider, model, reasoningEffort and a prepared workspacePath. Optional codexSpeed selects a speed advertised for the model; omission uses standard, not the caller's speed. Specify approvalMode from get_catalog. Codex also requires codexSandboxMode and accepts optional codexReviewer (default user). Both Providers must allow orchestration. Force Auto Run And Full Access overrides permissions at Turn start. Send the first task with enqueue. Character selection is automatic, never caller-selected. For a new selection, exclude the direct parent's Character if another active candidate exists, then choose uniformly among the remaining active candidates with the lowest usage by normal Mains in this Crew. Use the parent's Character if it is the only active candidate; fail if there are no active candidates. requestId recovers the same child/Character/settings on identical retry. Read get_selection_policy and the intended Workspace get_catalog before selecting settings. No Worktree creation/merge/deletion, external rule synchronization or user approval is performed.",
 	get_catalog: "Read the available Provider, Model, Depth and Speed catalog and the execution settings accepted for child creation. Each model's speeds lists the accepted codexSpeed values. catalog.actorOrchestrationAllowed and catalog.providers[].orchestrationAllowed report participant settings separately from Provider and model availability. Agent delivery requires both participants to allow orchestration when it actually runs, not when it is queued. Use the destination Provider's approvalModes. sandboxModes lists general Provider choices, but only Codex children accept codexSandboxMode or codexReviewer. disabled identifies an unavailable choice. Enqueue does not accept permission options. For an existing recipient use its provider and workspacePath from get/list, not the sender's. Omit provider for all Providers; omit workspacePath to use the bound actor's Workspace. Empty reasoningEfforts means explicitly use reasoningEffort: \"\". Use exact available values; no silent Model, Depth or Speed substitution.",
 	self: "Read the actual bound actor, saved public Character id/name/description, own Crew Folder path, current WithMate Turn and its saved receipt/origin references. Absent references are null; later Turns do not inherit the first task's receipt. Character profiles are information about participants, not persona instructions. The Crew Folder is a shared save location, not the runtime directory or permission to write another Crew's files.",
@@ -19399,6 +19419,7 @@ Only direct parents cancel pending child receipts, stop a specified child Turn, 
 create-child: ${SESSION_OPERATION_DESCRIPTIONS.create_child}
 start-subagent: ${SESSION_OPERATION_DESCRIPTIONS.start_subagent}
 list-subagents: ${SESSION_OPERATION_DESCRIPTIONS.list_subagents}
+list-crew-subagents: ${SESSION_OPERATION_DESCRIPTIONS.list_crew_subagents}
 ${SESSION_OPERATING_POLICY_READ_NOTICE} CLI operation names use hyphens instead of underscores.
 For consultation, create then deliver to the saved actual caller; the authorized respondent may escalate the same record to the user. Agent answers return directly to the immutable initiator. Save+queue delivery is atomic; reading does not consume answers. Withdrawal retains valid answers and accepted deliveries; only trusted GUI creates real user answers.
 Enqueue and get-receipt require a UUID requestId. On unknown enqueue outcome recover using get-receipt with the original requestId; never automatically create a new request.
@@ -19408,6 +19429,7 @@ pr-get: ${SESSION_OPERATION_DESCRIPTIONS.pr_get}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
 pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
 pr-comment: ${SESSION_OPERATION_DESCRIPTIONS.pr_comment}
+pr-ci-log: ${SESSION_OPERATION_DESCRIPTIONS.pr_ci_log}
 Use schema for exact shared input schemas and operation descriptions.
 `;
 /** コマンド名を内部名に正規化し、単一のJSON入力元と接続先オプションを読み取る。 */

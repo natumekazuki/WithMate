@@ -1,7 +1,10 @@
 import { z } from "zod";
 import { characterPublicProfileSchema } from "../character/character-participant.js";
 import { SESSION_TURN_CLIENT_REQUEST_ID_PATTERN } from "./runtime-state.js";
-import { sessionTargetSchema } from "./session-target.js";
+import {
+  auxiliarySessionTargetSchema,
+  sessionTargetSchema,
+} from "./session-target.js";
 import {
   collectedTurnInputSchema,
   sessionTurnContextSchema,
@@ -121,6 +124,7 @@ export const sessionOperationRequestSchemas = {
     })
     .check(childPermissions),
   list_subagents: z.object({}).strict(),
+  list_crew_subagents: z.object({}).strict(),
   get_catalog: z
     .object({
       provider: provider.optional(),
@@ -317,6 +321,20 @@ const subagentSchema = z.object({
   provider: z.string(),
   runState: z.enum(["idle", "running", "error"]),
 });
+const crewSubagentSchema = subagentSchema
+  .omit({ provider: true, title: true })
+  .extend({
+    target: auxiliarySessionTargetSchema,
+    caller: sessionTargetSchema,
+    waitingForInput: z.boolean(),
+    cancellationState: z.enum(["requested", "terminating"]).optional(),
+  })
+  .strict();
+/** 状態を合成する前の管理子と実呼出元の保存情報。 */
+export type SavedCrewSubagent = Omit<
+  z.infer<typeof crewSubagentSchema>,
+  "waitingForInput" | "cancellationState"
+>;
 /** 管理操作の成功データを検証するスキーマ。子の作成、設定変更、送信などの操作固有の結果を保持する。 */
 export const sessionOperationSuccessSchemas = {
   ...sessionCommandSuccessSchemas,
@@ -335,6 +353,9 @@ export const sessionOperationSuccessSchemas = {
     .strict(),
   list_subagents: z
     .object({ ok: z.literal(true), children: z.array(subagentSchema) })
+    .strict(),
+  list_crew_subagents: z
+    .object({ ok: z.literal(true), children: z.array(crewSubagentSchema) })
     .strict(),
   create_child: z
     .object({
@@ -587,6 +608,7 @@ export const SESSION_READ_OPERATIONS: readonly SessionOperation[] = [
   "get_turn_context",
   "list_live_requests",
   "list_subagents",
+  "list_crew_subagents",
   "get_catalog",
   "coordination_list",
   "list_logs",
@@ -620,6 +642,8 @@ export const SESSION_OPERATION_DESCRIPTIONS: Record<SessionOperation, string> =
       "Start a managed Subagent and its first task in the bound Session's Workspace. Specify a request UUID, Provider, model, reasoningEffort (empty for no Depth), and the task message with any explicit file references. The child has an independent conversation. Use the same permission inputs and settings as create_child. Keep the request ID for retries. The receipt confirms acceptance, not task completion. Managed Subagents cannot create children.",
     list_subagents:
       "List the managed Subagents of this exact bound Main or Auxiliary. Use the returned target for follow-up enqueue and live request operations.",
+    list_crew_subagents:
+      "Read managed Subagent status across the bound Session's Crew, including those called by other Main and Auxiliary Sessions. Returns each child, its owning Main (in target), actual caller, run and cancellation state, and whether approval or other input is pending. No Crew or actor selector, titles, request details, or additional control authority.",
     create_child:
       "Create a saved normal direct child without opening a Session Window: overall-coordinator may create task-coordinator/executor, task-coordinator only executor. Specify Provider, model, reasoningEffort and a prepared workspacePath. Optional codexSpeed selects a speed advertised for the model; omission uses standard, not the caller's speed. Specify approvalMode from get_catalog. Codex also requires codexSandboxMode and accepts optional codexReviewer (default user). Both Providers must allow orchestration. Force Auto Run And Full Access overrides permissions at Turn start. Send the first task with enqueue. Character selection is automatic, never caller-selected. For a new selection, exclude the direct parent's Character if another active candidate exists, then choose uniformly among the remaining active candidates with the lowest usage by normal Mains in this Crew. Use the parent's Character if it is the only active candidate; fail if there are no active candidates. requestId recovers the same child/Character/settings on identical retry. Read get_selection_policy and the intended Workspace get_catalog before selecting settings. No Worktree creation/merge/deletion, external rule synchronization or user approval is performed.",
     get_catalog:

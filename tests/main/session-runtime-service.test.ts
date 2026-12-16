@@ -621,7 +621,7 @@ function createWindowCancelFixture(
 // claim = "Aに対する古いGUI Cancelは、同じSessionで後から開始したBの実行・承認・質問を取り消さない"
 // oracle = { type = "contract", ref = "https://github.com/natumekazuki/WithMate/issues/975 — 項目4と受入条件" }
 // fault = "Main runtimeのSession読取待ち、またはAuxの所有Window照合待ちの後で対象TurnをSession内の最新実行へ付け替える"
-// observable = "BのAbortSignal、live Turn IDと取消状態、承認・質問の要求ID、Providerが受け取る個別決定、Bの保存本文"
+// observable = "BのAbortSignal、live Turn ID・Session世代・取消状態、承認・質問の要求ID、Providerが受け取る個別決定、Bの保存本文"
 // observation_boundary = "consumer"
 // scope = "Main/Aux GUI Cancel IPCから本番Session runtimeとProvider callbackまで"
 // lifecycle = "permanent"
@@ -760,6 +760,8 @@ it("GUI Cancel IPC leaves the next Main and Auxiliary turns and their requests i
       const preserved = [
         bSignal?.aborted,
         currentLive()?.sessionTurnId,
+        currentLive()?.sessionIncarnationId ===
+          getSessionIncarnationId(session),
         currentLive()?.cancellationState,
         currentLive()?.approvalRequest?.requestId,
         currentLive()?.elicitationRequest?.requestId,
@@ -788,7 +790,7 @@ it("GUI Cancel IPC leaves the next Main and Auxiliary turns and their requests i
     results,
     ["main", "auxiliary"].map((kind) => ({
       kind,
-      preserved: [false, "2", undefined, "approval-B", "question-B"],
+      preserved: [false, "2", true, undefined, "approval-B", "question-B"],
       decisions: ["approve", { action: "decline" }],
       text: "B completed",
     })),
@@ -3437,7 +3439,7 @@ it("queue待ち後のModelとサービス無効化を開始前に拒否する", 
 // claim = "atomic開始前に実終了したqueued取消だけcanceledへ収束し、setup生存中のtimeoutと開始保存の結果不明はthrowを維持する"
 // oracle = { type = "contract", ref = "docs/design/session-run-lifecycle.md GUI Turn Queue / Session Run Cancel" }
 // fault = "確定した未開始取消をinterruptedへ変換するか、未終了setupや開始commit不明を既知canceledとして後続を許可する"
-// observable = "queued実行の返却state/throw、atomic開始・Provider呼出し件数、取消後の実guardと終了wait"
+// observable = "queued実行の返却state/throw、atomic開始・Provider呼出し件数、取消後のguardと空のlive状態の世代・解放"
 // observation_boundary = "public-boundary"
 // scope = "SessionRuntimeService.runQueuedSessionTurn pre-start cancellation"
 // lifecycle = "permanent"
@@ -3448,15 +3450,32 @@ it("queue待ち後のModelとサービス無効化を開始前に拒否する", 
 it("queued runtimeはatomic前の確定取消と結果不明を区別する", async () => {
   for (const mode of [
     "before-start",
+    "admission-timeout",
     "setup-timeout",
     "start-unknown",
   ] as const) {
     const session = createSession({ incarnationId: "owner" });
+    const receipt = queuedReceipt(session);
+    const timesOut = mode === "admission-timeout" || mode === "setup-timeout";
     const entered = queueGate();
     const validation = queueGate();
     const failure = new Error("Atomic start reply lost after cancel");
     let atomics = 0;
     let providers = 0;
+    let live: LiveSessionRunState | null =
+      mode === "setup-timeout"
+        ? {
+            ...createLiveRunState({
+              sessionId: session.id,
+              threadId: "old thread",
+              assistantText: "old answer",
+              reasoningText: "old reasoning",
+            }),
+            sessionIncarnationId: "previous-owner",
+          }
+        : null;
+    /** 非同期のランタイムが最後に公開した状態を取得する。 */
+    const readLive = () => live;
     let runtime!: SessionRuntimeService;
     runtime = createProgressRuntime(
       session,
@@ -3465,7 +3484,20 @@ it("queued runtimeはatomic前の確定取消と結果不明を区別する", as
         return createPartialResult();
       },
       {
-        providerCancelGraceMs: mode === "setup-timeout" ? 0 : 1_000,
+        providerCancelGraceMs: timesOut ? 0 : 1_000,
+        /** 受付期限待ちの場合は、保存 Session の読み出しより前を止める。 */
+        runSessionAdmissionExclusive: async (_id, admit) => {
+          if (mode === "admission-timeout") {
+            entered.resolve();
+            await validation.promise;
+          }
+          return admit();
+        },
+        getLiveSessionRun: readLive,
+        /** 取消要求・猶予切れ・実解放で公開される状態を同じ経路で捕捉する。 */
+        setLiveSessionRun: (_id, next) => {
+          live = next;
+        },
         /** 添付検証に到達したことを知らせ、開始保存の前で取消と競合させる。 */
         assertCapturedComposerAttachmentsAvailable: async () => {
           entered.resolve();
@@ -3479,30 +3511,39 @@ it("queued runtimeはatomic前の確定取消と結果不明を区別する", as
         },
       },
     );
-    const running = runtime.runQueuedSessionTurn(
-      queuedReceipt(session),
-      async () => {
-        assert.fail("Canceled start cannot be observed as started");
-      },
-    );
+    const running = runtime.runQueuedSessionTurn(receipt, async () => {
+      assert.fail("Canceled start cannot be observed as started");
+    });
     try {
       await entered.promise;
-      if (mode !== "start-unknown") runtime.cancelRun(session.id);
-      if (mode !== "setup-timeout") validation.resolve();
+      if (mode !== "start-unknown") {
+        runtime.cancelAllRuns();
+        assert.partialDeepStrictEqual(readLive(), {
+          cancellationState: "requested",
+          sessionIncarnationId: receipt.incarnationId,
+          threadId: "",
+          assistantText: "",
+          reasoningText: "",
+        });
+      }
+      if (!timesOut) validation.resolve();
       if (mode === "before-start") {
         assert.equal((await running).state, "canceled");
         assert.equal(runtime.isRunInFlight(session.id), false);
       } else {
         await assert.rejects(
           running,
-          mode === "setup-timeout"
-            ? /did not stop/
-            : (error: unknown) => error === failure,
+          timesOut ? /did not stop/ : (error: unknown) => error === failure,
         );
-        assert.equal(
-          runtime.isRunInFlight(session.id),
-          mode === "setup-timeout",
-        );
+        assert.equal(runtime.isRunInFlight(session.id), timesOut);
+        if (timesOut)
+          assert.partialDeepStrictEqual(readLive(), {
+            cancellationState: "terminating",
+            sessionIncarnationId: receipt.incarnationId,
+            threadId: "",
+            assistantText: "",
+            reasoningText: "",
+          });
       }
       assert.equal(atomics, mode === "start-unknown" ? 1 : 0);
       assert.equal(providers, 0);
@@ -3512,6 +3553,7 @@ it("queued runtimeはatomic前の確定取消と結果不明を区別する", as
       await runtime.waitForPendingRuns();
     }
     assert.equal(runtime.isRunInFlight(session.id), false);
+    assert.equal(readLive(), null);
   }
 });
 
@@ -4859,7 +4901,7 @@ describe("SessionRuntimeService", () => {
   // claim = "completed結果はcleanup待機で失敗へ変わらず、process実終了の通知までruntimeの再送と未確認quitを保護する"
   // oracle = { type = "contract", ref = "docs/adr/002-provider-turn-terminal-and-cancellation.md#現在の適用範囲" }
   // fault = "adapterのcleanup completionをMainへ接続せず、completed保存後にadmission guardとquit保護を解放する"
-  // observable = "返却SessionとTurn phase、isRunInFlight/hasInFlightRuns、live cancellationState、再送拒否、quit確認とDB close回数"
+  // observable = "返却SessionとTurn phase、isRunInFlight/hasInFlightRuns、空のlive状態のSession世代と取消状態、再送拒否、quit確認とDB close回数"
   // observation_boundary = "public-boundary"
   // scope = "SessionRuntimeService adapter cleanup admission and quit boundary"
   // lifecycle = "permanent"
@@ -4868,7 +4910,7 @@ describe("SessionRuntimeService", () => {
   // @end-test-value
   /** Provider から完了が届いた後も、実際の後片付けを終えるまで同じ Session への再送とアプリ終了を保護する。 */
   it("completed後もprovider cleanupの実終了まで再送とquitを保護する", async () => {
-    let stored = createSession();
+    let stored = createSession({ incarnationId: "run-cleanup-incarnation" });
     let live: LiveSessionRunState | null = null;
     let completeCleanup!: () => void;
     const cleanup = new Promise<void>((resolve) => {
@@ -4996,10 +5038,11 @@ describe("SessionRuntimeService", () => {
       );
       assert.equal(service.isRunInFlight(stored.id), true);
       assert.equal(service.hasInFlightRuns(), true);
-      assert.equal(
-        (live as LiveSessionRunState | null)?.cancellationState,
-        "terminating",
-      );
+      assert.partialDeepStrictEqual(live, {
+        sessionIncarnationId: getSessionIncarnationId(stored),
+        cancellationState: "terminating",
+        assistantText: "",
+      });
       await assert.rejects(
         service.runSessionTurn(stored.id, {
           executionOptions: TEST_EXECUTION_OPTIONS,

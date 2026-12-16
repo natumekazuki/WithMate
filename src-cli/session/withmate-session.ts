@@ -74,6 +74,7 @@ Only direct parents cancel pending child receipts, stop a specified child Turn, 
 create-child: ${SESSION_OPERATION_DESCRIPTIONS.create_child}
 start-subagent: ${SESSION_OPERATION_DESCRIPTIONS.start_subagent}
 list-subagents: ${SESSION_OPERATION_DESCRIPTIONS.list_subagents}
+list-crew-subagents: ${SESSION_OPERATION_DESCRIPTIONS.list_crew_subagents}
 ${SESSION_OPERATING_POLICY_READ_NOTICE} CLI operation names use hyphens instead of underscores.
 For consultation, create then deliver to the saved actual caller; the authorized respondent may escalate the same record to the user. Agent answers return directly to the immutable initiator. Save+queue delivery is atomic; reading does not consume answers. Withdrawal retains valid answers and accepted deliveries; only trusted GUI creates real user answers.
 Enqueue and get-receipt require a UUID requestId. On unknown enqueue outcome recover using get-receipt with the original requestId; never automatically create a new request.
@@ -83,6 +84,7 @@ pr-get: ${SESSION_OPERATION_DESCRIPTIONS.pr_get}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
 pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
 pr-comment: ${SESSION_OPERATION_DESCRIPTIONS.pr_comment}
+pr-ci-log: ${SESSION_OPERATION_DESCRIPTIONS.pr_ci_log}
 Use schema for exact shared input schemas and operation descriptions.
 `;
 /** コマンド名を内部名に正規化し、単一のJSON入力元と接続先オプションを読み取る。 */

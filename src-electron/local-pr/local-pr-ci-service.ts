@@ -150,12 +150,7 @@ export class LocalPrCiService {
         );
       await guard();
       if (operation === "pr_ci_log") {
-        const result = await this.readLog(
-          stored.id,
-          input.offset,
-          input.limit ?? localPrCiLogLimit,
-          gui ? input.beforeOffset : undefined,
-        );
+        const result = await this.readLog(stored.id, input);
         await guard();
         return result;
       }
@@ -510,9 +505,11 @@ export class LocalPrCiService {
   /** ログ全体は読み込まず、UTF-8 文字の途中を次のページへ残す。 */
   private async readLog(
     id: string,
-    offset: number,
-    limit: number,
-    beforeOffset: number | null | undefined,
+    {
+      offset = 0,
+      limit = localPrCiLogLimit,
+      beforeOffset,
+    }: LocalPrInput<"pr_ci_log">,
   ): Promise<LocalPrData<"pr_ci_log">> {
     const file = await open(this.logPath(id), "r").catch(
       (error: NodeJS.ErrnoException) => {

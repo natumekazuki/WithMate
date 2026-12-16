@@ -1140,6 +1140,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         codexSandboxMode: "read-only",
       },
       list_subagents: {},
+      list_crew_subagents: {},
       get_catalog: {},
       list_messages: { target },
       get_message: { target, seq: 1 },
@@ -1593,6 +1594,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         },
       },
       list_subagents: { children: [] },
+      list_crew_subagents: { children: [] },
       get_catalog: {
         catalog: {
           providers: [

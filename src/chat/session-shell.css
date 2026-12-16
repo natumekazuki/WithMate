@@ -624,6 +624,62 @@
   flex: 1;
 }
 
+.conversation-warning-slot {
+  flex: 0 0 32px;
+}
+
+.conversation-warning-list {
+  display: grid;
+  gap: 6px;
+  font-size: 0.84rem;
+}
+
+.conversation-warning-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+}
+
+.conversation-warning-row > span {
+  flex: 1;
+}
+
+.conversation-warning-row .error-details-trigger,
+.conversation-warning-row .drawer-toggle.load-error-retry-icon {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+}
+
+.conversation-warning-row .error-details-trigger[data-neutral] {
+  color: var(--ink);
+}
+
+.conversation-warning-guidance,
+.conversation-warning-diagnostic {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.conversation-warning-guidance {
+  color: var(--ink);
+}
+
+.conversation-warning-diagnostic {
+  white-space: pre-wrap;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  user-select: text;
+}
+
+.conversation-warning-operations:not(:first-child) {
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+
 .managed-subagent-header:has(.session-switcher-popover) {
   z-index: 21;
 }
