@@ -15367,7 +15367,7 @@ var localPrAgentInput = {
 		limit: number().int().min(1).max(100).optional()
 	}),
 	pr_branches: strictObject({ repositoryPath: path$1.optional() }),
-	pr_get: localPrWindowTargetSchema,
+	pr_get: localPrWindowTargetSchema.extend({ includeMergeAvailability: boolean().optional() }),
 	pr_create: strictObject({
 		...submitInput,
 		repositoryPath: path$1.optional(),
@@ -15431,7 +15431,7 @@ var localPrAgentData = {
 		head: localPrCommitSchema.nullable(),
 		headBranch: branch.nullable()
 	}),
-	pr_get: localPrDetailSchema,
+	pr_get: localPrDetailSchema.extend({ mergeAvailability: localPrMergeAvailabilitySchema.pick({ state: true }).optional() }),
 	pr_create: localPrDetailSchema,
 	pr_submit: localPrDetailSchema,
 	pr_request_approval: localPrWindowTargetSchema.extend({ version }),
@@ -15536,7 +15536,7 @@ var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Loca
 var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_list: "Page through Local PRs from all repositories, or filter by repositoryId, saved state (open, closed, merged), or both before paging. Open entries include approvalRequest and the current Git review state, which is separate from the saved state filter. Reading does not send notifications.",
 	pr_branches: "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree. The repositoryId is null when the repository has not been registered; this read does not register it.",
-	pr_get: "Read a PR by ID, including its fixed repositoryId, current repositoryPath, submitted versions, published comments, approvalRequest and current review state. The effective approvalTarget may follow an advancing target without creating a new submission. review.approved indicates effective GUI approval regardless of approvalRequest.",
+	pr_get: "Read a PR by ID, including its fixed repositoryId, current repositoryPath, submitted versions, published comments, approvalRequest and current review state. The effective approvalTarget may follow an advancing target without creating a new submission. review.approved indicates effective GUI approval regardless of approvalRequest. Set includeMergeAvailability: true to also observe the target checkout for an open PR. mergeAvailability.state is a read-only snapshot, not approval or a mergeability guarantee; check review separately for commit comparison, approval and parent PR status.",
 	pr_create: "Create a local PR from an exact committed head against a local target branch. Write description as a summary and evidence of the full diff from the target merge base to the submitted head. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
 	pr_submit: "Submit a new version of an open PR from an exact committed head at its expectedVersion. Pass any existing local branch ref (refs/heads/...) as targetBranch to retarget the same PR (when pr_get reports review.state \"parent-merged\", review.parent.targetBranch is the merged parent's target); keep the latest submitted headCommit to retarget without advancing the head, and pass expectedTargetCommit to guard against target movement. Review the new version via pr_diff mode:\"full\"; merging it requires a new GUI approval. Set description to replace the PR description with a summary and evidence of the full diff from the target merge base to the latest submitted head—use pr_comment for per-version deltas or review-response notes instead—or omit it to keep the existing description.",
 	pr_request_approval: "Request user approval for the latest submitted version of an open PR. The first request for that version can notify the user according to their notification setting. Repeating the request for the same version does not notify again. This neither grants approval nor changes Git, CI permissions, or merge requirements.",
@@ -19424,6 +19424,7 @@ For consultation, create then deliver to the saved actual caller; the authorized
 Enqueue and get-receipt require a UUID requestId. On unknown enqueue outcome recover using get-receipt with the original requestId; never automatically create a new request.
 ${LOCAL_PR_AGENT_WORKFLOW}
 pr-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_list}
+pr-get: ${SESSION_OPERATION_DESCRIPTIONS.pr_get}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
 pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
 pr-comment: ${SESSION_OPERATION_DESCRIPTIONS.pr_comment}
