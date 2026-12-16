@@ -519,6 +519,7 @@ test("閉じたNewの結果と後続操作を分離する", async (context) => {
     summary.tabIndex = 0;
     panel.hidePopover = () => {
       if (!popoverOpen) return;
+      panel.dispatchEvent(new dom.window.Event("beforetoggle"));
       popoverOpen = false;
       focusWhenHidden = dom.window.document.activeElement;
       panel.setAttribute("popover", "auto");
@@ -529,6 +530,7 @@ test("閉じたNewの結果と後続操作を分離する", async (context) => {
       if (popoverOpen) {
         panel.hidePopover();
       } else {
+        panel.dispatchEvent(new dom.window.Event("beforetoggle"));
         popoverOpen = true;
         panel.removeAttribute("popover");
       }
@@ -574,6 +576,38 @@ test("閉じたNewの結果と後続操作を分離する", async (context) => {
     assert.equal(focusWhenHidden === entry, true);
     assert.ok(dom.window.document.activeElement === entry);
     assert.equal(panel.querySelectorAll(".home-launch-result").length, 3);
+
+    await showResult();
+    await act(async () => {
+      entry.dispatchEvent(
+        new dom.window.MouseEvent("mousedown", { bubbles: true }),
+      );
+      entry.focus();
+    });
+    assert.equal(popoverOpen, true);
+    // Escapeの閉鎖とEnterのボタン起動だけを代替し、その間にマウス解放やフォーカス移動を挟まない。
+    await act(async () => panel.hidePopover());
+    assert.equal(popoverOpen, false);
+    await act(async () => entry.click());
+    assert.equal(popoverOpen, true);
+    await act(async () => {
+      newSchedule.dispatchEvent(
+        new dom.window.MouseEvent("mouseup", { bubbles: true }),
+      );
+    });
+    assert.equal(
+      popoverOpen,
+      true,
+      "開き直した結果欄を古い押下の解放で閉じない",
+    );
+    assert.ok(dom.window.document.activeElement === entry);
+    assert.equal(panel.querySelectorAll(".home-launch-result").length, 3);
+    await act(async () => entry.click());
+    assert.equal(
+      popoverOpen,
+      false,
+      "開き直した後も通常のクリックで閉じられる",
+    );
 
     await showResult();
     await act(async () => {

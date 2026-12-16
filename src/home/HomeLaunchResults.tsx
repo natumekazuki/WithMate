@@ -107,8 +107,9 @@ export function HomeLaunchResults({
   const count = results.length;
   const hasResults = count > 0;
   useEffect(() => {
-    const owner = panelRef.current?.ownerDocument;
-    if (!hasResults || !owner) return;
+    const resultsPanel = panelRef.current;
+    if (!hasResults || !resultsPanel) return;
+    const owner = resultsPanel.ownerDocument;
     let triggerPress: "pressed" | "deferred-close" | null = null;
     /** 入口のクリックに伴うフォーカスでは、先に閉じずネイティブの開閉に任せる。 */
     const rememberTriggerPress = (event: MouseEvent) => {
@@ -117,7 +118,7 @@ export function HomeLaunchResults({
           ? "pressed"
           : null;
     };
-    /** ウィンドウを離れて解放を観測できなくても、次の操作に持ち越さない。 */
+    /** 欄の開閉をまたいだ押下や、ウィンドウを離れた押下を持ち越さない。 */
     const clearTriggerPress = () => {
       triggerPress = null;
     };
@@ -146,11 +147,13 @@ export function HomeLaunchResults({
     owner.addEventListener("mouseup", finishTriggerPress, true);
     owner.addEventListener("focusin", closeOnOutsideFocus);
     owner.defaultView?.addEventListener("blur", clearTriggerPress);
+    resultsPanel.addEventListener("beforetoggle", clearTriggerPress);
     return () => {
       owner.removeEventListener("mousedown", rememberTriggerPress, true);
       owner.removeEventListener("mouseup", finishTriggerPress, true);
       owner.removeEventListener("focusin", closeOnOutsideFocus);
       owner.defaultView?.removeEventListener("blur", clearTriggerPress);
+      resultsPanel.removeEventListener("beforetoggle", clearTriggerPress);
     };
   }, [hasResults, panelRef]);
   /** 復旧先へ移るときは、開いた結果欄を閉じて移動先を覆わない。 */
