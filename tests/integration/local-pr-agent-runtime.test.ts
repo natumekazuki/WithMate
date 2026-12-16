@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,6 +32,7 @@ import {
   localPrAgentData,
   localPrAgentInput,
   type LocalPrData,
+  type LocalPrInput,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import { getSessionAgentRuntimeOperations } from "../../src-shared/session/session-management-contract.js";
 import type { SessionExecutionOptions } from "../../src-shared/session/session-execution-options.js";
@@ -814,6 +822,80 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       (await cli("pr-get", { prId: idA })).value.data.repositoryId,
       repositoryId,
     );
+    /** 配布 CLI と HTTP MCP が同じ診断とレビュー情報を返すことを確認する。 */
+    const readPr = async (input: LocalPrInput<"pr_get">) => {
+      const command = await cli("pr-get", input);
+      assert.equal(command.exit, 0, JSON.stringify(command.value));
+      const tool = await client.callTool({
+        name: `${toolPrefix}pr_get`,
+        arguments: input,
+      });
+      assert.deepEqual(tool.structuredContent, command.value);
+      return localPrAgentData.pr_get.parse(command.value.data);
+    };
+    if (providerId === "codex") {
+      const request = { prId: idA, includeMergeAvailability: true };
+      const savedBefore = await worker.stores.localPr.readLocalPr(
+        repositoryId,
+        idA,
+        false,
+      );
+      const changesBefore = changes.length;
+      const refs = await gitA("show-ref");
+      const indexPath = join(repoA, ".git", "index");
+      const index = await readFile(indexPath);
+      const file = join(repoA, "example.txt");
+      const cleanContent = await readFile(file);
+
+      const clean = await readPr(request);
+      assert.deepEqual(clean.mergeAvailability, { state: "ready" });
+      assert.equal(clean.review?.state, "reviewable");
+      assert.ok(clean.review.approvalTarget);
+      assert.equal(clean.review.approved, false);
+      assert.equal(clean.approval, null);
+
+      await writeFile(file, "uncommitted target edit\n");
+      const dirty = await readPr(request);
+      assert.deepEqual(dirty.mergeAvailability, { state: "dirty" });
+      assert.deepEqual(dirty.review, clean.review);
+      const { mergeAvailability: _checkout, ...ordinary } = dirty;
+      assert.deepEqual(await readPr({ prId: idA }), ordinary);
+
+      const marker = join(repoA, ".git", "CHERRY_PICK_HEAD");
+      await writeFile(marker, `${headA}\n`);
+      assert.deepEqual((await readPr(request)).mergeAvailability, {
+        state: "operation-in-progress",
+      });
+      assert.equal(await readFile(marker, "utf8"), `${headA}\n`);
+      await rm(marker);
+
+      const attributes = join(repoA, ".git", "info", "attributes");
+      await writeFile(attributes, "example.txt filter=fixture\n");
+      await gitA(
+        "config",
+        "filter.fixture.clean",
+        "echo filter-ran > filter-ran; cat",
+      );
+      assert.deepEqual((await readPr(request)).mergeAvailability, {
+        state: "unavailable",
+      });
+      await assert.rejects(readFile(join(repoA, "filter-ran")), {
+        code: "ENOENT",
+      });
+      assert.equal(await readFile(file, "utf8"), "uncommitted target edit\n");
+      assert.equal(await gitA("show-ref"), refs);
+      assert.equal(await gitA("symbolic-ref", "HEAD"), "refs/heads/main");
+      assert.deepEqual(await readFile(indexPath), index);
+      assert.deepEqual(
+        await worker.stores.localPr.readLocalPr(repositoryId, idA, false),
+        savedBefore,
+      );
+      assert.equal(changes.length, changesBefore);
+
+      await gitA("config", "--unset", "filter.fixture.clean");
+      await rm(attributes);
+      await writeFile(file, cleanContent);
+    }
     const patch = await cli("pr-diff", {
       prId: idA,
       version: 1,
@@ -1076,6 +1158,14 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         });
       }
       const [cliChild, mcpChild] = children;
+      const parentPending = await readPr({
+        prId: cliChild.prId,
+        includeMergeAvailability: true,
+      });
+      assert.deepEqual(parentPending.mergeAvailability, { state: "ready" });
+      assert.equal(parentPending.review?.state, "parent-pending");
+      assert.equal(parentPending.review.approvalTarget, null);
+      assert.equal(parentPending.review.approved, false);
       for (const { prId } of children)
         assert.equal(
           (await cli("pr-request-approval", { prId, version: 1 })).exit,
@@ -1731,7 +1821,68 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         secondUnkeyed.value.data.id,
       ]),
     );
+    const openIds: string[] = [];
+    for (const title of ["Older open PR", "Newer open PR"]) {
+      const result = await cli("pr-create", {
+        ...create,
+        title,
+        repositoryPath: repoB,
+        headCommit: v2Head,
+      });
+      assert.equal(result.exit, 0, JSON.stringify(result.value));
+      openIds.unshift(result.value.data.id);
+    }
     assert.equal((await cli("pr-close", ciTarget)).value.data.state, "closed");
+
+    /** 両入口から隔離ストレージを読み、ページと Git のレビュー観測まで照合する。 */
+    const listPage = async (input: LocalPrInput<"pr_list">) => {
+      const result = await cli("pr-list", input);
+      assert.equal(result.exit, 0, JSON.stringify(result.value));
+      assert.deepEqual(await repositoryTool("pr_list", input), result.value);
+      return localPrAgentData.pr_list.parse(result.value.data);
+    };
+    const repoFilter = { repositoryId: secondPr.data.repositoryId };
+    const changesBeforeList = changes.length;
+    const allRepoB = await listPage(repoFilter);
+    assert.deepEqual(
+      allRepoB.entries.map(({ id }) => id),
+      [prIdB, ...openIds],
+    );
+    const closedPage = await listPage({ ...repoFilter, state: "closed" });
+    assert.deepEqual(
+      closedPage.entries.map(({ id }) => id),
+      [prIdB],
+    );
+    const mergedPage = await listPage({ state: "merged" });
+    assert.ok(mergedPage.entries.some(({ id }) => id === guiPr.data.id));
+    assert.ok(mergedPage.entries.every(({ state }) => state === "merged"));
+    assert.deepEqual(
+      (await listPage({ ...repoFilter, state: "merged" })).entries,
+      [],
+    );
+
+    for (const [offset, id] of openIds.entries()) {
+      const page = await listPage({
+        ...repoFilter,
+        state: "open",
+        limit: 1,
+        offset,
+      });
+      assert.deepEqual(page.entries, [allRepoB.entries[offset + 1]]);
+      assert.equal(page.entries[0].id, id);
+      assert.ok(page.entries[0].review);
+      assert.equal(page.hasMore, offset === 0);
+    }
+    const invalidState = { state: "reviewable" };
+    const badList = await cli("pr-list", invalidState);
+    assert.equal(badList.exit, 2);
+    assert.equal(badList.value.code, "SESSION_INVALID_REQUEST");
+    assert.deepEqual(
+      await repositoryTool("pr_list", invalidState),
+      badList.value,
+    );
+    assert.equal(changes.length, changesBeforeList);
+
     const pendingCi = await cli("pr-ci-run", ciTarget);
     assert.equal(pendingCi.value.code, "CI_NOT_ALLOWED");
     assert.match(

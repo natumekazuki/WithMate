@@ -323,11 +323,14 @@ const submitInput = {
 export const localPrAgentInput = {
   pr_list: z.strictObject({
     repositoryId: path.optional(),
+    state: prSummary.shape.state.optional(),
     offset: z.number().int().nonnegative().optional(),
     limit: z.number().int().min(1).max(100).optional(),
   }),
   pr_branches: z.strictObject({ repositoryPath: path.optional() }),
-  pr_get: localPrWindowTargetSchema,
+  pr_get: localPrWindowTargetSchema.extend({
+    includeMergeAvailability: z.boolean().optional(),
+  }),
   pr_create: z.strictObject({
     ...submitInput,
     repositoryPath: path.optional(),
@@ -397,7 +400,11 @@ export const localPrAgentData = {
     head: localPrCommitSchema.nullable(),
     headBranch: branch.nullable(),
   }),
-  pr_get: localPrDetailSchema,
+  pr_get: localPrDetailSchema.extend({
+    mergeAvailability: localPrMergeAvailabilitySchema
+      .pick({ state: true })
+      .optional(),
+  }),
   pr_create: localPrDetailSchema,
   pr_submit: localPrDetailSchema,
   pr_request_approval: localPrWindowTargetSchema.extend({ version }),

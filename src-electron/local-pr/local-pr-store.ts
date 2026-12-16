@@ -128,6 +128,7 @@ export type LocalPrStore = {
     repositoryId: string | undefined,
     offset: number,
     limit: number,
+    state?: LocalPrListRow["state"],
   ): Promise<LocalPrListRow[]>;
   /** 同じ固定リポジトリ ID に属する PR の親子判定に必要な情報をまとめて読む。 */
   listLocalPrStack(repositoryId: string): Promise<LocalPrStackEntry[]>;
@@ -331,6 +332,7 @@ export class LocalPrStorage {
     repositoryId: string | undefined,
     offset: number,
     limit: number,
+    state?: LocalPrListRow["state"],
   ): LocalPrListRow[] {
     assertRuntimeTurnAdmission();
     const rows = this.db
@@ -342,12 +344,18 @@ export class LocalPrStorage {
             THEN summary_json -> '$.observation.review' END AS review
         FROM local_prs_v7 p JOIN repositories r ON r.id=p.repository_id
         WHERE (? IS NULL OR repository_id=?)
+          AND (? IS NULL OR json_extract(summary_json, '$.state') = ?)
         ORDER BY updated_at DESC, p.id, repository_id LIMIT ? OFFSET ?
     `,
       )
-      .all(repositoryId ?? null, repositoryId ?? null, limit, offset) as Array<
-      JsonRow & RegisteredRepository & { review: string | null }
-    >;
+      .all(
+        repositoryId ?? null,
+        repositoryId ?? null,
+        state ?? null,
+        state ?? null,
+        limit,
+        offset,
+      ) as Array<JsonRow & RegisteredRepository & { review: string | null }>;
     return rows.map((row) => ({
       ...projectLocalPrSummary(JSON.parse(row.value) as LocalPrSummary),
       repositoryId: row.repositoryId,
