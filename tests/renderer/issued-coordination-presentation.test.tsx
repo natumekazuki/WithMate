@@ -891,7 +891,12 @@ test("issued notices coalesce matching changes across pagination and recover wit
     assert.equal(state.error, "Read failed");
     assert.deepEqual(state.items, previous);
     fail = false;
+    hold = true;
     await act(async () => state.retry());
+    assert.equal(state.busy, true);
+    assert.equal(state.error, "Read failed");
+    assert.deepEqual(state.items, previous);
+    await act(async () => completeRead());
     assert.equal(state.error, "");
     assert.deepEqual(state.items, records.slice(0, 40));
     await act(async () =>

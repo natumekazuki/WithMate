@@ -86,7 +86,10 @@ export function useSentDeliveries(
   );
   const [data, setData] = useState<Catalogue | null>(null);
   const current = useRef<Catalogue | null>(null);
-  const [error, setError] = useState("");
+  const [failure, setFailure] = useState<{
+    owner: string;
+    message: string;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
   const retry = useRef<() => void>(undefined);
@@ -108,12 +111,17 @@ export function useSentDeliveries(
   );
 
   useEffect(() => {
-    setError("");
-    setBusy(false);
-    if (!enabled || !scope || !owner || !reader) return;
+    if (!enabled || !scope || !owner || !reader) {
+      setBusy(false);
+      return;
+    }
     const api = getWithMateApi();
+    /** 遅れて届く失敗を別の送信元の診断として表示しない。 */
+    const setError = (message: string) =>
+      setFailure({ owner: sourceOwner, message });
     if (!api?.readSessionExecution) {
       setError("Saved outgoing messages are unavailable.");
+      setBusy(false);
       return;
     }
     let active = true;
@@ -142,7 +150,6 @@ export function useSentDeliveries(
       const revision = ++generation.current;
       inFlight = true;
       unknownRecipients.clear();
-      setError("");
       setBusy(true);
       const read = new Map<string, CatalogueItem>();
       const previous =
@@ -205,6 +212,7 @@ export function useSentDeliveries(
               }
             }
             publish(read.values());
+            setFailure(null);
             return;
           }
           // この範囲の全件走査が成功するまでは、見つからないカードを削除済みとして扱わない。
@@ -214,9 +222,7 @@ export function useSentDeliveries(
       } catch (failure) {
         if (active && version === changed)
           setError(
-            failure instanceof Error
-              ? failure.message
-              : "Could not read outgoing messages.",
+            failure instanceof Error ? failure.message : String(failure),
           );
       } finally {
         inFlight = false;
@@ -268,7 +274,7 @@ export function useSentDeliveries(
           for (const id of event.sessionIds) unknownRecipients.add(id);
       }),
     ];
-    retry.current = invalidate;
+    retry.current = schedule;
     schedule();
     return () => {
       active = false;
@@ -301,7 +307,10 @@ export function useSentDeliveries(
     : [];
   return {
     items,
-    error,
+    error:
+      enabled && reader && failure?.owner === sourceOwner
+        ? failure.message
+        : "",
     busy,
     /** 現在の読取範囲が有効なら一覧を再取得する。 */
     retry: () => retry.current?.(),
