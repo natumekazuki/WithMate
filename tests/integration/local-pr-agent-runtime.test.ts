@@ -352,6 +352,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.equal(ciLogTool?.annotations?.readOnlyHint, true);
     assert.equal(ciLogTool?.description, cliSchema.pr_ci_log.description);
     for (const operation of [
+      "pr_get",
       "pr_create",
       "pr_submit",
       "pr_request_approval",
@@ -405,6 +406,10 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       process.execPath,
       [bundledCli, "help"],
       { env, cwd: directory, windowsHide: true },
+    );
+    assert.match(
+      helpResult.stdout,
+      /Paste the full markdownLink .* into Markdown in WithMate so a user can click it to view the latest PR submission/u,
     );
     const mcpInstructions = client.getInstructions() ?? "";
     for (const guidance of [helpResult.stdout, mcpInstructions]) {

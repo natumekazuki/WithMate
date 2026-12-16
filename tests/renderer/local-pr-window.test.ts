@@ -285,8 +285,26 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const approvals: LocalPrInput<"approve">[] = [];
   const approvalRequests: LocalPrInput<"pr_request_approval">[] = [];
   const reopenRequests: LocalPrInput<"pr_reopen">[] = [];
+  const createRequests: LocalPrInput<"pr_create">[] = [];
+  let createFails = true;
   /** 両ウィンドウの PR 操作に決定的な応答を返し、読取障害とマージ・ログの応答待ちを制御する。 */
   const execute = async (operation: string, input: unknown) => {
+    if (operation === "pr_branches")
+      return {
+        ok: true,
+        data: {
+          branches: [
+            { ref: "refs/heads/feature", commit: sha },
+            { ref: "refs/heads/main", commit: sha },
+          ],
+        },
+      };
+    if (operation === "pr_create") {
+      createRequests.push(localPrGuiInput.pr_create.parse(input));
+      if (createFails)
+        return { ok: false, effect: "none", message: "Create failed" };
+      return { ok: true, data: { ...detail, id: randomUUID() } };
+    }
     if (operation === "pr_request_approval") {
       const request = localPrGuiInput.pr_request_approval.parse(input);
       approvalRequests.push(request);
@@ -1284,6 +1302,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     } finally {
       globalThis.requestAnimationFrame = previousAnimationFrame;
     }
+    await act(async () => button("Cancel").click());
 
     const another = {
       ...detail,
@@ -1373,6 +1392,87 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     assert.equal(matches.length, 1);
     await act(async () => matches[0].click());
+    assert.equal(
+      first.querySelector(".local-pr-id code")?.textContent,
+      another.id,
+    );
+
+    // 作成フォーム内のプレビューから開く場合も、失敗や一覧操作で下書きを失わない。
+    await act(async () => button("New PR").click());
+    const form = first.querySelector(".local-pr-form")!;
+    const title = form.querySelectorAll("input")[1];
+    const body = form.querySelector("textarea")!;
+    const newTitle = "A new review";
+    await act(async () => {
+      const setInput = Object.getOwnPropertyDescriptor(
+        dom.window.HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      const setBody = Object.getOwnPropertyDescriptor(
+        dom.window.HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!;
+      setInput.call(title, newTitle);
+      title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      setBody.call(body, detail.markdownLink);
+      body.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      button("Load Branches").click();
+    });
+    const [sourceSelect, targetSelect] = form.querySelectorAll("select");
+    await act(async () => {
+      sourceSelect.value = "refs/heads/feature";
+      sourceSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+      targetSelect.value = "refs/heads/main";
+      targetSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+      button("Preview").click();
+    });
+    (dom.window as unknown as Window).withmateOpenLink = async () => {
+      openListeners.forEach((listener) => listener(detail.id));
+    };
+    const internalLink = form.querySelector<HTMLAnchorElement>(
+      "a[href^='withmate:']",
+    )!;
+    await act(async () => internalLink.click());
+    assert.ok(form.isConnected);
+    assert.equal(title.value, newTitle);
+    const row = first.querySelector<HTMLButtonElement>(".local-pr-list-item")!;
+    assert.equal(row.disabled, true);
+    await act(async () => row.click());
+    assert.ok(form.isConnected);
+    await act(async () => button("Create PR").click());
+    assert.match(
+      first.querySelector("[role='alert']")?.textContent ?? "",
+      /Create failed/,
+    );
+    assert.equal(title.value, newTitle);
+    assert.equal(createRequests[0].description, detail.markdownLink);
+
+    // 成功時は作成結果より、最後に届いていた明示的な表示先を優先する。
+    await act(async () =>
+      openListeners.forEach((listener) => listener(another.id)),
+    );
+    createFails = false;
+    await act(async () => button("Create PR").click());
+    assert.equal(form.isConnected, false);
+    assert.equal(
+      first.querySelector(".local-pr-id code")?.textContent,
+      another.id,
+    );
+
+    await act(async () => button("New PR").click());
+    await act(async () =>
+      openListeners.forEach((listener) => listener(detail.id)),
+    );
+    await act(async () => button("Cancel").click());
+    assert.equal(
+      first.querySelector(".local-pr-id code")?.textContent,
+      detail.id,
+    );
+    await act(async () => row.click());
     assert.equal(
       first.querySelector(".local-pr-id code")?.textContent,
       another.id,

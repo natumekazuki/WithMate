@@ -572,6 +572,7 @@ export default function LocalPrWindowApp({
 
   /** PR を開いたときは最新版を選択し、一覧の表示状態は変えない。 */
   const selectPr = useCallback((id: string) => {
+    deferredOpen.current = null;
     inspectDetail.current = id;
     setDetailRevision((value) => value + 1);
     setCiPermissions(null);
@@ -583,14 +584,21 @@ export default function LocalPrWindowApp({
     setAnchorComment(null);
     setTab("overview");
   }, []);
+  /** 編集が終わってから、最後に届いた明示指定を一度だけ開く。 */
+  const openDeferredPr = () => {
+    const id = deferredOpen.current;
+    if (!id) return false;
+    selectPr(id);
+    return true;
+  };
   useEffect(
     () =>
       api.subscribeOpen((id) => {
-        // 外部からの明示指定でも、説明の編集中は保存か取消まで切り替えない。
-        if (descriptionEdit) deferredOpen.current = id;
+        // 作成プレビュー内のリンクも同じ Window へ戻るため、入力を閉じずに待たせる。
+        if (creating || descriptionEdit) deferredOpen.current = id;
         else selectPr(id);
       }),
-    [api, descriptionEdit, selectPr],
+    [api, creating, descriptionEdit, selectPr],
   );
 
   return (
@@ -618,6 +626,7 @@ export default function LocalPrWindowApp({
               className="local-pr-primary local-pr-icon-control"
               aria-label="New PR"
               title="New PR"
+              disabled={creating}
               onClick={() => {
                 setDescriptionEdit(null);
                 setCreating(true);
@@ -690,6 +699,7 @@ export default function LocalPrWindowApp({
               className="local-pr-list-item"
               aria-current={selected === item.id ? "true" : undefined}
               key={item.id}
+              disabled={creating}
               onClick={() => selectPr(item.id)}
             >
               <strong>{item.title}</strong>
@@ -766,7 +776,18 @@ export default function LocalPrWindowApp({
       />
       <main className="local-pr-main">
         {creating ? (
-          <CreatePr api={api} run={run} busy={busy} onCreated={selectPr} />
+          <CreatePr
+            api={api}
+            run={run}
+            busy={busy}
+            onCreated={(id) => {
+              if (!openDeferredPr()) selectPr(id);
+            }}
+            onCancel={() => {
+              setFailure(null);
+              if (!openDeferredPr()) setCreating(false);
+            }}
+          />
         ) : selected ? (
           <>
             {pr && currentVersion && (
@@ -965,11 +986,8 @@ export default function LocalPrWindowApp({
                         retargetFallbackFocus.current = false;
                         const trigger = descriptionEdit.trigger;
                         setDescriptionEdit(null);
-                        const next = deferredOpen.current;
-                        deferredOpen.current = null;
-                        if (next) selectPr(next);
-                        else if (!fallback && trigger?.isConnected)
-                          trigger.focus();
+                        if (openDeferredPr()) return;
+                        if (!fallback && trigger?.isConnected) trigger.focus();
                         else
                           document
                             .getElementById("local-pr-more-actions")
@@ -1011,9 +1029,7 @@ export default function LocalPrWindowApp({
                       failure={failure}
                       onClose={() => {
                         setDescriptionEdit(null);
-                        const next = deferredOpen.current;
-                        deferredOpen.current = null;
-                        if (next) selectPr(next);
+                        openDeferredPr();
                       }}
                       onSave={async (text, original) => {
                         if (descriptionEdit.kind === "edit")
@@ -2409,11 +2425,13 @@ function CreatePr({
   run,
   busy,
   onCreated,
+  onCancel,
 }: {
   api: LocalPrWindowApi;
   run: Run;
   busy: boolean;
   onCreated: (id: string) => void;
+  onCancel: () => void;
 }) {
   const form = useRef<HTMLElement>(null);
   const [retry, setRetry] = useState(0);
@@ -2520,36 +2538,45 @@ function CreatePr({
           ))}
         </select>
       </label>
-      <ActionButton
-        className="local-pr-primary"
-        disabled={
-          busy ||
-          attachmentBusy ||
-          branches.loading ||
-          !!branches.error ||
-          loadedPath !== repositoryPath.trim() ||
-          !title.trim() ||
-          !targetRef ||
-          !localPrCommitSchema.safeParse(headCommit.trim()).success
-        }
-        onAction={() =>
-          targetRef && loadedPath !== null
-            ? run("pr_create", {
-                title,
-                description,
-                ...(loadedPath ? { repositoryPath: loadedPath } : {}),
-                headCommit: headCommit.trim(),
-                ...(source ? { sourceBranch: source } : {}),
-                targetBranch: targetRef.ref,
-                expectedTargetCommit: targetRef.commit,
-              }).then((result) => {
-                if (result && form.current) onCreated(result.id);
-              })
-            : undefined
-        }
-      >
-        Create PR
-      </ActionButton>
+      <div className="local-pr-actions">
+        <button
+          type="button"
+          disabled={busy || attachmentBusy}
+          onClick={onCancel}
+        >
+          Cancel
+        </button>
+        <ActionButton
+          className="local-pr-primary"
+          disabled={
+            busy ||
+            attachmentBusy ||
+            branches.loading ||
+            !!branches.error ||
+            loadedPath !== repositoryPath.trim() ||
+            !title.trim() ||
+            !targetRef ||
+            !localPrCommitSchema.safeParse(headCommit.trim()).success
+          }
+          onAction={() =>
+            targetRef && loadedPath !== null
+              ? run("pr_create", {
+                  title,
+                  description,
+                  ...(loadedPath ? { repositoryPath: loadedPath } : {}),
+                  headCommit: headCommit.trim(),
+                  ...(source ? { sourceBranch: source } : {}),
+                  targetBranch: targetRef.ref,
+                  expectedTargetCommit: targetRef.commit,
+                }).then((result) => {
+                  if (result && form.current) onCreated(result.id);
+                })
+              : undefined
+          }
+        >
+          Create PR
+        </ActionButton>
+      </div>
     </section>
   );
 }
