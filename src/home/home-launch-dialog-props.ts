@@ -15,7 +15,6 @@ type HomeLaunchDialogPropsInput = {
   onRetryLaunchCharacters?: () => void;
   onRetryProviderLoad?: () => void;
   onClose: () => void;
-  onShowRecentSessions: () => void;
   onChangeTitle: (value: string) => void;
   onSelectRole: (role: HomeLaunchDraft["sessionRole"]) => void;
   onChangeWorkspacePath: (value: string) => void;
@@ -40,7 +39,6 @@ export function buildHomeLaunchDialogProps({
   onRetryLaunchCharacters,
   onRetryProviderLoad,
   onClose,
-  onShowRecentSessions,
   onChangeTitle,
   onSelectRole,
   onChangeWorkspacePath,
@@ -78,7 +76,6 @@ export function buildHomeLaunchDialogProps({
     launchCreationError,
     launchStarting,
     onClose,
-    onShowRecentSessions,
     onChangeTitle,
     onSelectRole,
     onChangeWorkspacePath,

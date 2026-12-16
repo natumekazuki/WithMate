@@ -4,6 +4,9 @@ import React, { act } from "react";
 import { JSDOM } from "jsdom";
 import type { Root } from "react-dom/client";
 import type { WithMateWindowApi } from "../../src-shared/ipc/withmate-window-api.js";
+import type { SessionCommandResult } from "../../src-shared/session/session-command.js";
+import type { OpenHomeSchedulesRequest } from "../../src-shared/session/session-schedule-window-contract.js";
+import type { SessionWindowRestoreResult } from "../../src-shared/window/session-window-restore.js";
 import { DEFAULT_APPROVAL_MODE } from "../../src-shared/settings/approval-mode.js";
 import { createDefaultAppSettings } from "../../src-shared/settings/provider-settings-state.js";
 import {
@@ -139,6 +142,143 @@ async function mountHome(
     },
   };
 }
+
+// @test-value v2
+// kind = "contract"
+// claim = "Restore成功は実行中に受けた同じタブの選び直し、タブの往復、通知のCommand Run遷移を上書きしない"
+// oracle = { type = "contract", ref = "ISSUE-658 A Local PR v1 review" }
+// fault = "Restore開始時と現在のタブ名だけを比べるか、通知による遷移を明示選択として扱わない"
+// observable = "Homeの選択タブ、通知が指定するCommand Runの本文、部分失敗の案内"
+// observation_boundary = "component-behavior"
+// scope = "HomeAppのRestore完了とユーザー操作・Schedules通知の競合"
+// lifecycle = "permanent"
+// @end-test-value
+/** Restoreを保留して、後続の画面選択とコマンド実行詳細を優先することを確かめる。 */
+test("Restore待ちに選び直したタブと通知から開いたCommand Runを保つ", async () => {
+  const target = {
+    kind: "main",
+    sessionId: "notify-main",
+    incarnationId: "notify-incarnation",
+  } as const;
+  const command: SessionCommandResult = {
+    target,
+    executionId: "bf1a476b-eff4-45e3-86c1-4367c5f12345",
+    command: "npm run verify",
+    cwd: "C:/demo",
+    state: "completed",
+    resume: "both",
+    source: null,
+    exitCode: 0,
+    error: null,
+    acceptedAt: "2026-12-16T15:00:00.000Z",
+    startedAt: "2026-12-16T15:00:01.000Z",
+    finishedAt: "2026-12-16T15:00:02.000Z",
+    resultPath: "C:/demo/result.json",
+    stdoutPath: "C:/demo/stdout.log",
+    stderrPath: "C:/demo/stderr.log",
+  };
+  let completeRestore!: (value: SessionWindowRestoreResult) => void;
+  let notify!: (request: OpenHomeSchedulesRequest) => void;
+  const pendingIds = ["restored", "missing"];
+  const home = await mountHome({
+    /** APIが応答する前にタブ操作と通知が届く順序を作る。 */
+    restoreSessionWindows: () =>
+      new Promise((resolve) => {
+        completeRestore = resolve;
+      }),
+    /** 復元ボタンを操作できるよう保存済みの候補を提供する。 */
+    getSessionWindowRestoreSet: async () => pendingIds,
+    /** このケースでは別途候補更新のイベントを送らない。 */
+    subscribeSessionWindowRestoreSet: () => () => {},
+    /** Homeが開いている間に受けた通知を、実際の購読コールバックへ渡す。 */
+    subscribeOpenHomeSchedules: (listener) => {
+      notify = listener;
+      return () => {};
+    },
+    /** Schedulesの別データは増やさず、通知の対象だけを検証する。 */
+    executeSessionSchedule: (async () => ({
+      ok: true,
+      data: { items: [], total: 0, nextOffset: null },
+    })) as WithMateWindowApi["executeSessionSchedule"],
+    /** 通知のtargetとexecutionIdで取得した場合にだけ対象コマンドを返す。 */
+    executeScheduledCommand: async (request) => {
+      if (request.operation === "get") {
+        assert.deepEqual(request.target, target);
+        assert.equal(request.executionId, command.executionId);
+        return { ok: true, data: { result: command, waitingPosition: null } };
+      }
+      return { ok: true, data: { items: [], nextOffset: null } };
+    },
+    /** 通知が指定したSessionの表示名を返す。 */
+    listSessionScheduleTargets: async () => [
+      {
+        target,
+        title: "Notification Target",
+        parentTitle: null,
+        characterName: "",
+        characterIconPath: "",
+        isOpen: false,
+        updatedAt: command.finishedAt!,
+      },
+    ],
+    /** このケースの表示名は候補で足りるため、追加の対象は解決しない。 */
+    resolveSessionScheduleTargets: async () => [],
+    /** 実行詳細を表示している間はコマンドの状態を変更しない。 */
+    subscribeSessionSchedulesChanged: () => () => {},
+  });
+  /** 操作するタブを実際のナビゲーションから選ぶ。 */
+  const choose = async (name: string) => {
+    const tab = home.container.querySelector<HTMLButtonElement>(
+      `[role="tab"][aria-label="${name}"]`,
+    );
+    assert.ok(tab);
+    await act(async () => tab.click());
+  };
+  /** Homeで選択中の一覧を取得する。 */
+  const selected = () =>
+    home.container
+      .querySelector('[role="tab"][aria-selected="true"]')
+      ?.getAttribute("aria-label");
+  /** 登録成功と対象別エラーの両方を伴う復元応答を返す。 */
+  const finishRestore = async () => {
+    await act(async () =>
+      completeRestore({
+        requestedSessionIds: pendingIds,
+        openedSessionIds: ["restored"],
+        failures: [{ sessionId: "missing", reason: "missing" }],
+      }),
+    );
+    assert.match(home.container.textContent ?? "", /missing \(Deleted\)/);
+  };
+  try {
+    await choose("Characters");
+    for (const returnViaRecent of [false, true]) {
+      await act(async () => home.restoreButton().click());
+      if (returnViaRecent) await choose("Recent Sessions");
+      await choose("Characters");
+      await finishRestore();
+      assert.equal(selected(), "Characters");
+    }
+
+    await act(async () => home.restoreButton().click());
+    await act(async () => notify({ target, executionId: command.executionId }));
+    const detail = home.container.querySelector('[role="dialog"]');
+    assert.ok(detail);
+    assert.equal(
+      detail.querySelector(".schedule-prompt-full")?.textContent,
+      command.command,
+    );
+    await finishRestore();
+    assert.equal(selected(), "Schedules");
+    assert.equal(home.container.querySelector('[role="dialog"]'), detail);
+    assert.equal(
+      detail.querySelector(".schedule-prompt-full")?.textContent,
+      command.command,
+    );
+  } finally {
+    await home.dispose();
+  }
+});
 
 // @test-value v2
 // kind = "contract"

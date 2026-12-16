@@ -44,7 +44,6 @@ export type HomeLaunchDialogProps = {
   launchCreationError?: string;
   launchStarting: boolean;
   onClose: () => void;
-  onShowRecentSessions?: () => void;
   onChangeTitle: (value: string) => void;
   onSelectRole: (role: "standalone" | "overall-coordinator") => void;
   onChangeWorkspacePath: (value: string) => void;
@@ -84,7 +83,6 @@ export function HomeLaunchDialog({
   launchCreationError = "",
   launchStarting,
   onClose,
-  onShowRecentSessions,
   onChangeTitle,
   onSelectRole,
   onChangeWorkspacePath,
@@ -149,24 +147,13 @@ export function HomeLaunchDialog({
           feedback={
             !launchStarting &&
             (launchCreationError ? (
-              <>
-                <LaunchDialogError
-                  key={launchCreationError}
-                  message={launchCreationError}
-                  label="Session Creation Details"
-                  announcement="Check Recent Sessions before trying again."
-                  unconfirmed
-                />
-                {onShowRecentSessions ? (
-                  <button
-                    className="drawer-toggle compact secondary"
-                    type="button"
-                    onClick={onShowRecentSessions}
-                  >
-                    Recent Sessions
-                  </button>
-                ) : null}
-              </>
+              <LaunchDialogError
+                key={launchCreationError}
+                message={launchCreationError}
+                label="Session Creation Details"
+                announcement="Check Recent Sessions before trying again."
+                unconfirmed
+              />
             ) : launchFeedback ? (
               <p className="launch-feedback" role="status">
                 {launchFeedback}
@@ -200,6 +187,7 @@ export function HomeLaunchDialog({
             className="launch-field-input"
             type="text"
             value={title}
+            readOnly={launchStarting}
             onChange={(event) => onChangeTitle(event.target.value)}
           />
         </div>
@@ -214,6 +202,7 @@ export function HomeLaunchDialog({
               <button
                 className="browse-button compact"
                 type="button"
+                disabled={launchStarting}
                 onClick={onBrowseWorkspace}
               >
                 Browse
@@ -222,6 +211,7 @@ export function HomeLaunchDialog({
                 className={`browse-button compact${sessionFolderSelected ? " active" : ""}`}
                 type="button"
                 aria-pressed={sessionFolderSelected}
+                disabled={launchStarting}
                 onClick={onSelectSessionFolder}
               >
                 Session Folder
@@ -232,6 +222,7 @@ export function HomeLaunchDialog({
           validation={workspaceValidation}
           errorMessage={workspaceValidationMessage}
           checkingLabel="Checking workspace path…"
+          readOnly={launchStarting}
           onChange={onChangeWorkspacePath}
         />
       </section>
@@ -248,6 +239,7 @@ export function HomeLaunchDialog({
             selectedProviderId={selectedLaunchProviderId}
             onSelectProvider={onSelectProvider}
             onRetryLoad={onRetryProviderLoad}
+            disabled={launchStarting}
           />
         </div>
       </section>

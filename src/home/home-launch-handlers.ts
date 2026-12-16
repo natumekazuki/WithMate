@@ -31,6 +31,10 @@ import {
   type HomeLaunchFeedbackSource,
   type HomeLaunchResult,
 } from "./home-launch-actions.js";
+import {
+  isSessionFolderLaunchWorkspace,
+  resolveLaunchDirectoryWorkspace,
+} from "./home-launch-workspace.js";
 
 /** 起動欄を開いている間の作成要求、二重開始を防ぐ状態、要求が対応する下書き。 */
 export type HomeLaunchLifetime = HomeLaunchCreationAttempt & {
@@ -122,8 +126,15 @@ export function buildHomeLaunchHandlers({
 }: HomeLaunchHandlersContext): HomeLaunchHandlers {
   /** ディレクトリ選択が確定した場合だけ、そのパスの検証を予約する。 */
   const onBrowseWorkspace = async () => {
+    const lifetime = launchLifetimeRef.current;
     const selectedPath = await pickWorkspaceDirectory();
-    if (!selectedPath) {
+    if (
+      !selectedPath ||
+      launchLifetimeRef.current !== lifetime ||
+      lifetime.starting ||
+      resolveLaunchDirectoryWorkspace(launchDraft.workspace)?.path ===
+        selectedPath
+    ) {
       return;
     }
 
@@ -183,6 +194,7 @@ export function buildHomeLaunchHandlers({
 
   /** 選択した Provider を下書きに反映し、以前の通知を消す。 */
   const onSelectLaunchProvider = (providerId: string) => {
+    if (providerId === selectedLaunchProviderId) return;
     setLaunchFeedback("");
     setLaunchDraft((current) =>
       updateLaunchDraftForProviderSelection(current, providerId),
@@ -234,6 +246,7 @@ export function buildHomeLaunchHandlers({
     onBrowseWorkspace: () => void onBrowseWorkspace(),
     /** 手入力の検証を止め、ワークスペースを専用 Session Folder に切り替える。 */
     onSelectSessionFolder: () => {
+      if (isSessionFolderLaunchWorkspace(launchDraft.workspace)) return;
       cancelWorkspaceValidation();
       setLaunchFeedback("");
       setLaunchDraft((current) => setLaunchWorkspaceToSessionFolder(current));
@@ -248,11 +261,17 @@ export function buildHomeLaunchHandlers({
     onSelectLaunchProvider,
     /** 新規 Session の役割を変更し、以前の入力に対する通知を消す。 */
     onSelectLaunchRole: (sessionRole) => {
+      if (sessionRole === launchDraft.sessionRole) return;
       setLaunchFeedback("");
       setLaunchDraft((current) => ({ ...current, sessionRole }));
     },
     /** 選んだ Character の指定に切り替え、ランダム選択を解除する。 */
     onSelectLaunchCharacter: (characterId) => {
+      if (
+        launchDraft.characterSelectionMode === "specific" &&
+        launchDraft.characterId === characterId
+      )
+        return;
       setLaunchFeedback("");
       setLaunchDraft((current) =>
         updateLaunchDraftForCharacterSelection(current, characterId),
@@ -260,6 +279,7 @@ export function buildHomeLaunchHandlers({
     },
     /** 今は対象を固定せず、起動時に Character を選ぶ方式へ切り替える。 */
     onSelectRandomLaunchCharacter: () => {
+      if (launchDraft.characterSelectionMode === "random") return;
       setLaunchFeedback("");
       setLaunchDraft((current) =>
         updateLaunchDraftForRandomCharacterSelection(current),
@@ -267,11 +287,13 @@ export function buildHomeLaunchHandlers({
     },
     /** 起動入力のタイトルだけを更新し、前の値に対する通知を消す。 */
     onChangeTitle: (value) => {
+      if (value === launchDraft.title) return;
       setLaunchFeedback("");
       setLaunchDraft((current) => ({ ...current, title: value }));
     },
     /** 入力したパスをすぐ採用せず、新しい値の検証に渡す。 */
     onChangeWorkspacePath: (value) => {
+      if (value === launchDraft.workspacePathInput) return;
       setLaunchFeedback("");
       scheduleWorkspaceValidation(value);
     },

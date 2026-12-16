@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   createDefaultAppSettings,
@@ -165,6 +165,13 @@ export default function HomeApp() {
     useState<SessionTarget | null>(null);
   const [scheduleExecutionId, setScheduleExecutionId] = useState<string>();
   const [scheduleNavigationToken, setScheduleNavigationToken] = useState(0);
+  const homeViewRevisionRef = useRef(0);
+  /** 同じタブの選び直しも、復元待ちより新しい画面選択として扱う。 */
+  const changeHomeView = useCallback((view: HomeRightPaneView) => {
+    homeViewRevisionRef.current += 1;
+    setRightPaneView(view);
+    if (view !== "schedules") setScheduleExecutionId(undefined);
+  }, []);
   const localPrWindowOpen = useHomeLocalPrOpen(openLocalPrWindow);
   useEffect(() => {
     if (isSettingsWindowMode || isMonitorWindowMode) return;
@@ -176,14 +183,9 @@ export default function HomeApp() {
         "executionId" in request ? request.executionId : undefined,
       );
       setScheduleNavigationToken((current) => current + 1);
-      setRightPaneView("schedules");
+      changeHomeView("schedules");
     });
-  }, [isMonitorWindowMode, isSettingsWindowMode]);
-  /** Schedules の単件指定は、別の一覧に移る操作で解除する。 */
-  const changeHomeView = (view: HomeRightPaneView) => {
-    setRightPaneView(view);
-    if (view !== "schedules") setScheduleExecutionId(undefined);
-  };
+  }, [changeHomeView, isMonitorWindowMode, isSettingsWindowMode]);
   const {
     settingsFeedback,
     storageMaintenanceFeedback,
@@ -751,6 +753,7 @@ export default function HomeApp() {
     if (!api || sessionWindowRestorePending) {
       return;
     }
+    const viewRevision = homeViewRevisionRef.current;
     setSessionWindowRestorePending(true);
     setSessionWindowRestoreFeedback("");
     try {
@@ -758,7 +761,12 @@ export default function HomeApp() {
       setSessionWindowRestoreFeedback(
         buildSessionWindowRestoreFeedback(result),
       );
-      if (result.openedSessionIds.length > 0) changeHomeView("monitor");
+      if (
+        result.openedSessionIds.length > 0 &&
+        viewRevision === homeViewRevisionRef.current
+      ) {
+        changeHomeView("monitor");
+      }
     } catch (error) {
       setSessionWindowRestoreFeedback(
         error instanceof Error
@@ -1274,11 +1282,6 @@ export default function HomeApp() {
             baseSettingsContentProps.onRetryModelCatalog?.();
         },
         onClose: homeLaunchHandlers.onCloseLaunchDialog,
-        /** 作成結果が未確認のとき、再作成せず履歴を確認できるようにする。 */
-        onShowRecentSessions: () => {
-          homeLaunchHandlers.onCloseLaunchDialog();
-          changeHomeView("recentSessions");
-        },
         onChangeTitle: homeLaunchHandlers.onChangeTitle,
         onSelectRole: homeLaunchHandlers.onSelectLaunchRole,
         onChangeWorkspacePath: homeLaunchHandlers.onChangeWorkspacePath,

@@ -16,10 +16,10 @@ import { createDefaultAppSettings } from "../../src-shared/settings/provider-set
 
 // @test-value v2
 // kind = "contract"
-// claim = "New SessionのModel取得失敗は入力と成否不明の注意を保持し、診断を非modal詳細へ分けて同じ入力で明示再試行できる"
+// claim = "New Sessionの作成中は入力を固定し、成否不明後の同値再選択は同じ要求でRetryし、異なる入力は別の要求で開始する"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window; docs/design/ui-design-guidelines.md#読込・空・失敗" }
 // fault = "取得失敗で入力を消すか、診断全文を通常面へ出すか、詳細の終了でfocusを失うか、再試行を自動送信/二重送信する"
-// observable = "実HomeAppのdialog入力、注意、error詳細の本文とfocus/開閉、Retry busyとcreateSession要求列、成功後のWindow起動"
+// observable = "実HomeAppのdialog入力と操作可否、注意、error詳細の本文とfocus/開閉、Retry busyと作成要求ID、成功後のWindow起動"
 // observation_boundary = "component-behavior"
 // scope = "HomeApp New Session create rejection and explicit retry"
 // lifecycle = "permanent"
@@ -45,15 +45,17 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
     Object.defineProperty(globalThis, key, { value, configurable: true });
   }
   let rejectFirst!: (error: Error) => void;
-  let resolveRetry!: (value: ReturnType<typeof buildNewSession>) => void;
+  let rejectRetry!: (error: Error) => void;
   const first = new Promise<ReturnType<typeof buildNewSession>>(
     (_resolve, reject) => {
       rejectFirst = reject;
     },
   );
-  const retry = new Promise<ReturnType<typeof buildNewSession>>((resolve) => {
-    resolveRetry = resolve;
-  });
+  const retry = new Promise<ReturnType<typeof buildNewSession>>(
+    (_resolve, reject) => {
+      rejectRetry = reject;
+    },
+  );
   const requests: CreateSessionRequest[] = [];
   const opened: string[] = [];
   const api: Partial<WithMateWindowApi> = {
@@ -123,10 +125,19 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
     subscribeSessionWindowRestoreSet: () => () => {},
     /** 進行中の実行はなく、実行状態の通知も配信しない。 */
     subscribeLiveSessionRunStatus: () => () => {},
-    /** 作成要求を順番に記録し、初回と再試行の完了を別々に制御する。 */
+    /** 元の試行は二度とも成否未確認とし、意図を変更した別の試行で作成を確定する。 */
     createSession: async (input) => {
       requests.push(input);
-      return requests.length === 1 ? first : retry;
+      if (requests.length === 1) return first;
+      if (requests.length === 2) return retry;
+      return buildNewSession({
+        ...input,
+        id: "created",
+        workspacePath: "C:/sessions/created",
+        workspaceLabel: "Session Folder",
+        branch: "",
+        approvalMode: "on-request",
+      });
     },
     /** 成功後に開こうとした Session ID を記録する。 */
     openSession: async (id) => {
@@ -185,9 +196,19 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
     assert.equal(button(dialog, "Start").disabled, false);
     await act(async () => button(dialog, "Start").click());
     assert.equal(requests.length, 1);
+    assert.ok(requests[0]?.clientRequestId);
     assert.ok(
       dialog.querySelector('[aria-busy="true"] .button-content-spinner'),
     );
+    assert.equal(title.readOnly, true);
+    assert.equal(
+      dialog.querySelector<HTMLInputElement>("#launch-workspace-path")
+        ?.readOnly,
+      true,
+    );
+    for (const label of ["Browse", "Session Folder", "Codex", "Standalone"]) {
+      assert.equal(button(dialog, label).disabled, true, label);
+    }
     assert.equal(button(dialog, "Cancel").disabled, false);
     const detail =
       "Error invoking session:createSession: Model discovery failed. Check the provider connection and try again.";
@@ -202,6 +223,12 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
       /Check Recent Sessions before trying again/,
     );
     assert.equal(dialog.textContent?.includes(detail), false);
+    assert.equal(
+      [...dialog.querySelectorAll("button")].some(
+        (entry) => entry.textContent?.trim() === "Recent Sessions",
+      ),
+      false,
+    );
     assert.equal(button(dialog, "Retry").disabled, false);
     const trigger = dialog.querySelector<HTMLButtonElement>(
       '[aria-label="Session Creation Details"]',
@@ -239,6 +266,11 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
     });
     assert.equal(trigger.getAttribute("aria-expanded"), "false");
     assert.equal(dom.window.document.activeElement, title);
+    await act(async () => {
+      button(dialog, "Session Folder").click();
+      button(dialog, "Codex").click();
+      button(dialog, "Standalone").click();
+    });
     await act(async () => button(dialog, "Retry").click());
     assert.equal(requests.length, 2);
     assert.deepEqual(requests[1], requests[0]);
@@ -250,18 +282,18 @@ test("New SessionのModel取得失敗は入力を保持し詳細と明示Retry�
     assert.equal(title.value, "Keep My Task");
     await act(async () => button(dialog, "Retry").click());
     assert.equal(requests.length, 2);
-    await act(async () =>
-      resolveRetry(
-        buildNewSession({
-          ...requests[1]!,
-          id: "created",
-          workspacePath: "C:/sessions/created",
-          workspaceLabel: "Session Folder",
-          branch: "",
-          approvalMode: "on-request",
-        }),
-      ),
-    );
+    await act(async () => rejectRetry(new Error(detail)));
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        dom.window.HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(title, "Different Task");
+      title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => button(dialog, "Start").click());
+    assert.equal(requests.length, 3);
+    assert.equal(requests[2]?.taskTitle, "Different Task");
+    assert.notEqual(requests[2]?.clientRequestId, requests[0]?.clientRequestId);
     assert.deepEqual(opened, ["created"]);
     assert.equal(
       container.querySelector('[aria-label="New Session"][role="dialog"]'),
