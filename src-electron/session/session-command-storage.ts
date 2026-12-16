@@ -298,17 +298,30 @@ export class SessionCommandStorage {
     return projectCommandRun(result, row);
   }
 
-  /** 未確認エラーと論理削除の履歴だけを、親 Main の世代まで含めた自己個体に公開する。 */
+  /** 親 Main の世代まで含めた自己個体にだけ実行履歴を公開する。 */
   listOwned(
     actor: SessionCommandActor,
     query: SessionCommandRequest<"command_list">,
   ): SessionCommandResponse<"command_list"> {
     if (actor.turnId !== null) this.assertActor(actor);
-    const { items, nextOffset } = this.list(actor.target, "", query.offset, {
-      unconfirmedOnly: query.view === "unconfirmed",
-      deletedOnly: query.view === "deleted",
-    });
-    return { items: items.map(({ result }) => result), nextOffset };
+    const { items, nextOffset } = this.list(
+      actor.target,
+      query.search,
+      query.offset,
+      {
+        unconfirmedOnly: query.view === "unconfirmed",
+        deletedOnly: query.view === "deleted",
+        state: query.state,
+      },
+    );
+    return {
+      items: items.map(({ result, waitingPosition }) =>
+        query.view === "all" && waitingPosition !== null
+          ? { ...result, waitingPosition }
+          : result,
+      ),
+      nextOffset,
+    };
   }
 
   /** 管理上の確認・削除はコマンド結果そのものを保存し直さない。 */
@@ -444,12 +457,16 @@ export class SessionCommandStorage {
     }));
   }
 
-  /** 信頼された Home が、実行元内の待機順位付きで実行履歴を参照する。 */
+  /** Home と自己個体の公開照会で、実行元内の待機順位付きの履歴を共用する。 */
   list(
     target?: SessionTarget,
     search = "",
     offset = 0,
-    query: { unconfirmedOnly?: boolean; deletedOnly?: boolean } = {},
+    query: {
+      unconfirmedOnly?: boolean;
+      deletedOnly?: boolean;
+      state?: SessionCommandResult["state"];
+    } = {},
   ): SessionCommandWindowPage {
     if (target) this.assertTarget(target);
     const term = search.trim();
@@ -473,6 +490,7 @@ export class SessionCommandStorage {
       AND c.deleted = ?
       ${query.unconfirmedOnly ? `AND ${commandRunUnconfirmedSql("c")}` : ""}
       ${term ? "AND instr(lower(json_extract(c.result_json, '$.command')), lower(?)) > 0" : ""}
+      ${query.state ? "AND c.state = ?" : ""}
       ${target ? `AND ${commandOwner("c")} IS (?, ?, ?, ?, ?)` : ""}
       ORDER BY state_order, run_order LIMIT 51 OFFSET ?)
       SELECT result_json, deleted, error_acknowledged, retry_of, current_owner,
@@ -484,6 +502,7 @@ export class SessionCommandStorage {
       .all(
         Number(Boolean(query.deletedOnly)),
         ...(term ? [term] : []),
+        ...(query.state ? [query.state] : []),
         ...scope,
         offset,
       ) as (Pick<

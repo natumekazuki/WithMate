@@ -316,6 +316,23 @@ test(
     const managedTurn = await begin(managedTarget);
     const deniedManaged = await managedTurn.command("schedule_list", {}, 1);
     assert.equal(deniedManaged.code, "SESSION_FORBIDDEN");
+    const managedDiscovery = await managedTurn.cli([
+      "command-list",
+      "--json",
+      JSON.stringify({ view: "all" }),
+    ]);
+    assert.equal(managedDiscovery.exit, 1);
+    const deniedDiscovery = JSON.parse(managedDiscovery.stdout);
+    assert.equal(deniedDiscovery.code, "SESSION_FORBIDDEN");
+    assert.deepEqual(
+      (
+        await managedTurn.client.callTool({
+          name: "session.command_list",
+          arguments: { view: "all" },
+        })
+      ).structuredContent,
+      deniedDiscovery,
+    );
     assert.deepEqual(
       await managedTurn.tool("schedule_create", cron),
       deniedManaged,
