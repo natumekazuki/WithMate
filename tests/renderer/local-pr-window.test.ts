@@ -7,6 +7,7 @@ import { createServer } from "vite";
 import {
   localPrGuiInput,
   type LocalPrComment,
+  type LocalPrCondition,
   type LocalPrDetail,
   type LocalPrInput,
   type LocalPrWindowApi,
@@ -284,8 +285,45 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const approvals: LocalPrInput<"approve">[] = [];
   const approvalRequests: LocalPrInput<"pr_request_approval">[] = [];
   const reopenRequests: LocalPrInput<"pr_reopen">[] = [];
+  const condition: LocalPrCondition = {
+    id: "047387cf-1023-48be-9072-62e88e1e8891",
+    text: "Review the submitted behavior",
+    tags: [],
+    origin: { kind: "pr" },
+    judgment: null,
+  };
+  const revisedCondition = {
+    ...condition,
+    text: "Review the revised behavior",
+  };
+  const conditionUpdates: LocalPrInput<"pr_condition_update">[] = [];
   /** 両ウィンドウの PR 操作に決定的な応答を返し、読取障害とマージ・ログの応答待ちを制御する。 */
   const execute = async (operation: string, input: unknown) => {
+    if (operation === "pr_conditions_list") {
+      const { prId, version } = localPrGuiInput.pr_conditions_list.parse(input);
+      return {
+        ok: true,
+        data: {
+          prId,
+          version,
+          editable: version === entries[0].latestVersion,
+          entries: [version === 4 ? revisedCondition : condition],
+        },
+      };
+    }
+    if (operation === "pr_condition_update") {
+      const request = localPrGuiInput.pr_condition_update.parse(input);
+      conditionUpdates.push(request);
+      return {
+        ok: true,
+        data: {
+          prId: request.prId,
+          version: request.version,
+          editable: true,
+          entries: [revisedCondition],
+        },
+      };
+    }
     if (operation === "pr_request_approval") {
       const request = localPrGuiInput.pr_request_approval.parse(input);
       approvalRequests.push(request);
@@ -1754,6 +1792,90 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     assert.deepEqual(reviews.at(-1), { prId: detail.id, version: 1 });
     await act(async () => button("Close").click());
+
+    await act(async () =>
+      openListeners.forEach((listener) => listener(detail.id)),
+    );
+    await act(async () => button("Conditions").click());
+    await act(async () => button(`Judge: ${condition.text}`).click());
+    const judging = first.querySelector("dialog[open]");
+    assert.ok(judging);
+    const evidence = judging.querySelector<HTMLTextAreaElement>("textarea")!;
+    const evidenceDraft = "Evidence typed before resubmission";
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        dom.window.HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!.call(evidence, evidenceDraft);
+      evidence.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    assert.equal(
+      judging.querySelector<HTMLButtonElement>('button[type="submit"]')
+        ?.disabled,
+      false,
+    );
+    entries[0] = {
+      ...entries[0],
+      latestVersion: 4,
+      versions: [
+        ...entries[0].versions,
+        { ...entries[0].versions[0], version: 4 },
+      ],
+    };
+    const otherPr = entries[1];
+    await act(async () => {
+      metadataChanged(detail.id);
+      openListeners.forEach((listener) => listener(otherPr.id));
+    });
+    assert.equal(first.querySelector("dialog[open]"), judging);
+    assert.equal(
+      first.querySelector<HTMLSelectElement>('select[aria-label="Version"]')
+        ?.value,
+      "3",
+    );
+    assert.equal(evidence.value, evidenceDraft);
+    const saveCondition = judging.querySelector<HTMLButtonElement>(
+      'button[type="submit"]',
+    )!;
+    assert.equal(saveCondition.disabled, true);
+    await act(async () => {
+      judging
+        .querySelector("form")
+        ?.dispatchEvent(
+          new dom.window.Event("submit", { bubbles: true, cancelable: true }),
+        );
+    });
+    assert.deepEqual(conditionUpdates, []);
+    await act(async () => button("Review Current").click());
+    assert.ok(judging.textContent?.includes(revisedCondition.text));
+    assert.equal(saveCondition.disabled, true);
+    await act(async () => button("Use Current").click());
+    assert.equal(evidence.value, evidenceDraft);
+    assert.equal(saveCondition.disabled, false);
+    await act(async () => {
+      judging
+        .querySelector("form")
+        ?.dispatchEvent(
+          new dom.window.Event("submit", { bubbles: true, cancelable: true }),
+        );
+    });
+    assert.deepEqual(conditionUpdates, [
+      {
+        prId: detail.id,
+        version: 4,
+        change: {
+          action: "judge",
+          id: condition.id,
+          expectedText: revisedCondition.text,
+          judgment: { status: "OK", evidence: evidenceDraft },
+        },
+      },
+    ]);
+    assert.equal(first.querySelector("dialog[open]"), null);
+    assert.equal(
+      first.querySelector(".local-pr-heading h2")?.textContent,
+      otherPr.title,
+    );
   } finally {
     await act(async () => roots.forEach((root) => root.unmount()));
     await vite.close();

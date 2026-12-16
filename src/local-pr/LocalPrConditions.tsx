@@ -10,6 +10,7 @@ import {
 import { filterLocalPrConditions } from "../../src-shared/local-pr/local-pr-conditions.js";
 import { LoadingIndicator } from "../ui/loading-indicator.js";
 import { ButtonContent } from "../ui/button-content.js";
+import { localPrParticipantTitle } from "./local-pr-review.js";
 
 /** 版の履歴表示と編集可否を一緒に受け取る。 */
 type Conditions = LocalPrData<"pr_conditions_list">;
@@ -36,12 +37,18 @@ export function LocalPrConditions({
   api,
   repositoryId,
   data,
+  latestVersion,
+  open,
   disabled,
+  onEditing,
 }: {
   api: LocalPrWindowApi;
   repositoryId: string;
   data: Conditions;
+  latestVersion: number;
+  open: boolean;
   disabled: boolean;
+  onEditing: (active: boolean) => void;
 }) {
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState("");
@@ -61,6 +68,11 @@ export function LocalPrConditions({
     tags: selectedTag ? [selectedTag] : [],
   });
   const editable = data.editable && !disabled;
+  /** 入力がある間は外部要求と最新版への追従を PR 詳細で保留する。 */
+  const beginEditing = (next: Editor) => {
+    onEditing(true);
+    setEditor(next);
+  };
   return (
     <>
       <div className="local-pr-section-heading local-pr-conditions-toolbar">
@@ -91,7 +103,7 @@ export function LocalPrConditions({
           <button
             type="button"
             disabled={!editable}
-            onClick={() => setEditor({ kind: "include" })}
+            onClick={() => beginEditing({ kind: "include" })}
           >
             Include Common Condition
           </button>
@@ -100,7 +112,7 @@ export function LocalPrConditions({
             type="button"
             className="local-pr-primary"
             disabled={!editable}
-            onClick={() => setEditor({ kind: "edit" })}
+            onClick={() => beginEditing({ kind: "edit" })}
           >
             Add Condition
           </button>
@@ -139,7 +151,7 @@ export function LocalPrConditions({
                   type="button"
                   disabled={!editable}
                   aria-label={`Edit: ${entry.text}`}
-                  onClick={() => setEditor({ kind: "edit", entry })}
+                  onClick={() => beginEditing({ kind: "edit", entry })}
                 >
                   Edit
                 </button>
@@ -147,7 +159,7 @@ export function LocalPrConditions({
                   type="button"
                   disabled={!editable}
                   aria-label={`Judge: ${entry.text}`}
-                  onClick={() => setEditor({ kind: "judge", entry })}
+                  onClick={() => beginEditing({ kind: "judge", entry })}
                 >
                   Judge
                 </button>
@@ -181,22 +193,26 @@ export function LocalPrConditions({
               <dl className="local-pr-condition-evidence">
                 <dt>Judged by</dt>
                 <dd>
-                  {entry.judgment.actor.kind === "user"
-                    ? "User"
-                    : entry.judgment.actorTitle || "Session"}{" "}
+                  {localPrParticipantTitle(
+                    entry.judgment.actor,
+                    entry.judgment.actorTitle,
+                  )}{" "}
                   ·{" "}
                   <time dateTime={entry.judgment.judgedAt}>
                     {times.format(new Date(entry.judgment.judgedAt))}
                   </time>
                 </dd>
-                {entry.judgment.reason && (
+                {entry.judgment.status === "OutOfScope" ? (
                   <>
                     <dt>Reason</dt>
                     <dd>{entry.judgment.reason}</dd>
                   </>
+                ) : (
+                  <>
+                    <dt>Evidence</dt>
+                    <dd>{entry.judgment.evidence}</dd>
+                  </>
                 )}
-                <dt>Evidence</dt>
-                <dd>{entry.judgment.evidence}</dd>
               </dl>
             )}
           </li>
@@ -213,8 +229,11 @@ export function LocalPrConditions({
           api={api}
           repositoryId={repositoryId}
           data={data}
+          latestVersion={latestVersion}
+          open={open}
           onClose={() => {
             setEditor(null);
+            onEditing(false);
             if (
               !document.activeElement ||
               document.activeElement === document.body
@@ -233,27 +252,50 @@ function ConditionDialog({
   api,
   repositoryId,
   data,
+  latestVersion,
+  open,
   onClose,
 }: {
   editor: Editor;
   api: LocalPrWindowApi;
   repositoryId: string;
   data: Conditions;
+  latestVersion: number;
+  open: boolean;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const existing = editor.kind !== "include" ? editor.entry : undefined;
-  const [body, setBody] = useState(existing?.text ?? "");
-  const [tags, setTags] = useState(existing?.tags ?? []);
+  const original = editor.kind !== "include" ? editor.entry : undefined;
+  const [{ data: target, entry: existing }, setTarget] = useState({
+    data,
+    entry: original,
+  });
+  const [checked, setCandidate] = useState<Conditions | null>(null);
+  const [body, setBody] = useState(original?.text ?? "");
+  const [tags, setTags] = useState(original?.tags ?? []);
   const [tag, setTag] = useState("");
-  const [status, setStatus] = useState(existing?.judgment?.status ?? "OK");
-  const [evidence, setEvidence] = useState(existing?.judgment?.evidence ?? "");
-  const [reason, setReason] = useState(existing?.judgment?.reason ?? "");
+  const [status, setStatus] = useState(original?.judgment?.status ?? "OK");
+  const [evidence, setEvidence] = useState(
+    original?.judgment && "evidence" in original.judgment
+      ? original.judgment.evidence
+      : "",
+  );
+  const [reason, setReason] = useState(
+    original?.judgment?.status === "OutOfScope" ? original.judgment.reason : "",
+  );
   const [included, selectIncluded] = useState("");
   const [removing, setRemoving] = useState(false);
   const [pending, setPending] = useState(false);
+  const [rechecking, setRechecking] = useState(false);
+  const [changed, setChanged] = useState(false);
   const [error, setError] = useState("");
+  const stale = changed || target.version < latestVersion;
+  const candidate =
+    checked && checked.version >= latestVersion ? checked : null;
+  const candidateEntry = candidate?.entries.find(
+    ({ id }) => id === original?.id,
+  );
   const title = removing
     ? "Remove Condition"
     : editor.kind === "judge"
@@ -270,30 +312,63 @@ function ConditionDialog({
       : tags;
   const change: ConditionChange =
     removing && existing
-      ? { action: "remove", id: existing.id }
-      : editor.kind === "judge"
+      ? { action: "remove", id: existing.id, expectedText: existing.text }
+      : editor.kind === "judge" && existing
         ? {
             action: "judge",
-            id: editor.entry.id,
-            judgment: {
-              status,
-              evidence,
-              ...(status === "OutOfScope" ? { reason } : {}),
-            },
+            id: existing.id,
+            expectedText: existing.text,
+            judgment:
+              status === "OutOfScope"
+                ? { status, reason }
+                : { status, evidence },
           }
         : editor.kind === "include"
           ? { action: "include", repositoryConditionId: included }
           : {
               action: "put",
-              ...(existing ? { id: existing.id } : {}),
+              ...(existing
+                ? { id: existing.id, expectedText: existing.text }
+                : {}),
               text: body,
               tags: nextTags,
             };
   const request = localPrGuiInput.pr_condition_update.safeParse({
-    prId: data.prId,
-    version: data.version,
+    prId: target.prId,
+    version: target.version,
     change,
   });
+  const canSave =
+    open && !stale && !pending && !rechecking && (!original || !!existing);
+
+  /** 対象の更新と入力の書き換えを分け、再確認した本文だけを次の保存対象にする。 */
+  const reviewCurrent = async () => {
+    setRechecking(true);
+    setCandidate(null);
+    try {
+      const pr = await api.execute("pr_get", {
+        prId: target.prId,
+        reviewMode: "history",
+      });
+      if (!pr.ok) {
+        setError(pr.message);
+        return;
+      }
+      const current = await api.execute("pr_conditions_list", {
+        prId: target.prId,
+        version: pr.data.latestVersion,
+      });
+      if (!current.ok) {
+        setError(current.message);
+        return;
+      }
+      setCandidate(current.data);
+    } catch (failure) {
+      setError(String(failure));
+    } finally {
+      setRechecking(false);
+    }
+  };
 
   useLayoutEffect(() => {
     dialog.current?.showModal();
@@ -305,7 +380,7 @@ function ConditionDialog({
       aria-labelledby={titleId}
       onClose={onClose}
       onCancel={(event) => {
-        if (pending) event.preventDefault();
+        if (pending || rechecking) event.preventDefault();
       }}
     >
       <h3 id={titleId}>{title}</h3>
@@ -313,7 +388,7 @@ function ConditionDialog({
         className="local-pr-condition-form"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!request.success || pending) return;
+          if (!request.success || !canSave) return;
           setPending(true);
           setError("");
           void api
@@ -322,6 +397,15 @@ function ConditionDialog({
               if (result.ok) {
                 dialog.current?.close();
               } else {
+                if (
+                  [
+                    "CONDITION_CHANGED",
+                    "CONDITION_NOT_FOUND",
+                    "VERSION_CHANGED",
+                    "PR_CHANGED",
+                  ].includes(result.code)
+                )
+                  setChanged(true);
                 setError(
                   result.effect === "unknown"
                     ? `${result.message} Refresh before retrying.`
@@ -333,6 +417,7 @@ function ConditionDialog({
             .finally(() => setPending(false));
         }}
       >
+        <span className="local-pr-target-current">v{target.version}</span>
         {(removing || editor.kind === "judge") && existing && (
           <div className="local-pr-condition-text">{existing.text}</div>
         )}
@@ -406,7 +491,7 @@ function ConditionDialog({
                 ))}
               </select>
             </label>
-            {status === "OutOfScope" && (
+            {status === "OutOfScope" ? (
               <label>
                 Reason
                 <textarea
@@ -416,24 +501,25 @@ function ConditionDialog({
                   onChange={(event) => setReason(event.target.value)}
                 />
               </label>
+            ) : (
+              <label>
+                Evidence
+                <textarea
+                  value={evidence}
+                  maxLength={10000}
+                  rows={3}
+                  required
+                  onChange={(event) => setEvidence(event.target.value)}
+                />
+              </label>
             )}
-            <label>
-              Evidence
-              <textarea
-                value={evidence}
-                maxLength={10000}
-                rows={3}
-                required
-                onChange={(event) => setEvidence(event.target.value)}
-              />
-            </label>
           </>
         )}
         {editor.kind === "include" && (
           <RepositoryConditionPicker
             api={api}
             repositoryId={repositoryId}
-            entries={data.entries}
+            entries={target.entries}
             selected={included}
             select={selectIncluded}
           />
@@ -443,10 +529,60 @@ function ConditionDialog({
             {error}
           </div>
         )}
+        {stale && (
+          <section
+            className="local-pr-condition-form"
+            aria-label="Current Condition"
+          >
+            {target.version < latestVersion && (
+              <span role="status">New Version · v{latestVersion}</span>
+            )}
+            {!candidate ? (
+              <div>
+                <button
+                  type="button"
+                  disabled={!open || pending || rechecking}
+                  onClick={() => void reviewCurrent()}
+                >
+                  <ButtonContent busy={rechecking}>
+                    Review Current
+                  </ButtonContent>
+                </button>
+              </div>
+            ) : (
+              <>
+                <div className="local-pr-condition-text">
+                  v{candidate.version}
+                  {candidateEntry
+                    ? ` · ${candidateEntry.text}`
+                    : original
+                      ? " · Condition Removed"
+                      : ""}
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    disabled={
+                      !candidate.editable || (!!original && !candidateEntry)
+                    }
+                    onClick={() => {
+                      setTarget({ data: candidate, entry: candidateEntry });
+                      setCandidate(null);
+                      setChanged(false);
+                      setError("");
+                    }}
+                  >
+                    Use Current
+                  </button>
+                </div>
+              </>
+            )}
+          </section>
+        )}
         <footer className="local-pr-condition-actions">
           <button
             type="button"
-            disabled={pending}
+            disabled={pending || rechecking}
             onClick={() =>
               removing ? setRemoving(false) : dialog.current?.close()
             }
@@ -466,7 +602,7 @@ function ConditionDialog({
             <button
               className="local-pr-primary"
               type="submit"
-              disabled={pending || !request.success}
+              disabled={!canSave || !request.success}
               aria-busy={pending}
             >
               <ButtonContent busy={pending}>

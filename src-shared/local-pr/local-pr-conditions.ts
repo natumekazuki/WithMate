@@ -2,9 +2,12 @@ import { z } from "zod";
 
 const tag = z.string().trim().min(1).max(100);
 
+/** 比較に使う条件本文も、保存する本文と同じ長さ・空白の規則に従う。 */
+export const localPrConditionText = z.string().trim().min(1).max(4000);
+
 /** 出所にかかわらず共通の条件本文とタグ。 */
 export const localPrConditionContents = z.strictObject({
-  text: z.string().trim().min(1).max(4000),
+  text: localPrConditionText,
   tags: z.array(tag).optional(),
 });
 
@@ -17,20 +20,23 @@ export const localPrConditionOrigin = z.discriminatedUnion("kind", [
   }),
 ]);
 
-/** 未判定は判定レコードの不在とし、対象外には証跡と別に理由を保存する。 */
-export const localPrConditionJudgment = z
-  .strictObject({
-    status: z.enum(["OK", "NG", "OutOfScope"]),
-    evidence: z.string().trim().min(1).max(10000),
-    reason: z.string().trim().min(1).max(4000).optional(),
-  })
-  .refine(
-    ({ status, reason }) => status !== "OutOfScope" || reason !== undefined,
-    {
-      path: ["reason"],
-      message: "OutOfScope requires a reason.",
-    },
-  );
+/** OK・NG の根拠は、確認した内容を示す証跡として記録する。 */
+export const localPrConditionOutcome = z.strictObject({
+  status: z.enum(["OK", "NG"]),
+  evidence: z.string().trim().min(1).max(10000),
+});
+
+/** 対象外では、確認の代わりに対象外とした理由を記録する。 */
+export const localPrConditionOutOfScope = z.strictObject({
+  status: z.literal("OutOfScope"),
+  reason: z.string().trim().min(1).max(4000),
+});
+
+/** 判定区分に応じた根拠を必須とし、別区分の欄は受け付けない。 */
+export const localPrConditionJudgment = z.discriminatedUnion("status", [
+  localPrConditionOutcome,
+  localPrConditionOutOfScope,
+]);
 
 /** 検索は本文・タグ、絞り込みは指定した全タグとの一致を見る。 */
 export const localPrConditionFilter = z.strictObject({

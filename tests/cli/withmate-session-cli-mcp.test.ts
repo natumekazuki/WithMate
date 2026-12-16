@@ -1032,6 +1032,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
         change: {
           action: "judge",
           id: operationId,
+          expectedText: "Review boundaries",
           judgment: { status: "OK", evidence: "Verified" },
         },
       },

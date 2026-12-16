@@ -52,6 +52,7 @@ import {
 import {
   newLocalPrConditionContents,
   requireCondition,
+  requireCurrentCondition,
   snapshotLocalPrCondition,
 } from "./local-pr-conditions.js";
 import {
@@ -598,14 +599,14 @@ export class LocalPrService {
               const { change } = request.input;
               if (change.action === "remove")
                 entries.splice(
-                  entries.indexOf(requireCondition(entries, change.id)),
+                  entries.indexOf(requireCurrentCondition(entries, change)),
                   1,
                 );
               else {
                 const item = newLocalPrConditionContents(change);
-                if (change.id)
+                if ("id" in change)
                   entries[
-                    entries.indexOf(requireCondition(entries, change.id))
+                    entries.indexOf(requireCurrentCondition(entries, change))
                   ] = item;
                 else entries.push(item);
               }
@@ -1018,11 +1019,11 @@ export class LocalPrService {
       }
       case "put": {
         const contents = newLocalPrConditionContents(change);
-        if (!change.id) {
+        if (!("id" in change)) {
           entries.push({ ...contents, origin: { kind: "pr" }, judgment: null });
           break;
         }
-        const entry = requireCondition(entries, change.id);
+        const entry = requireCurrentCondition(entries, change);
         entries[entries.indexOf(entry)] = {
           ...entry,
           ...contents,
@@ -1032,12 +1033,12 @@ export class LocalPrService {
       }
       case "remove":
         entries.splice(
-          entries.indexOf(requireCondition(entries, change.id)),
+          entries.indexOf(requireCurrentCondition(entries, change)),
           1,
         );
         break;
       case "judge": {
-        const entry = requireCondition(entries, change.id);
+        const entry = requireCurrentCondition(entries, change);
         entry.judgment = {
           ...change.judgment,
           actor: ctx.actor,

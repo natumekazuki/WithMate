@@ -15,6 +15,9 @@ import {
   localPrConditionFilter,
   localPrConditionJudgment,
   localPrConditionOrigin,
+  localPrConditionOutcome,
+  localPrConditionOutOfScope,
+  localPrConditionText,
 } from "./local-pr-conditions.js";
 
 const id = z.uuid();
@@ -328,22 +331,30 @@ const repositoryCondition = localPrConditionContents.extend({
   id,
   tags: localPrConditionContents.shape.tags.unwrap(),
 });
+const judgmentAuthor = {
+  actor: localPrActorSchema,
+  actorTitle: z.string().nullable(),
+  judgedAt: stamp,
+};
 const prCondition = repositoryCondition.extend({
   origin: localPrConditionOrigin,
-  judgment: localPrConditionJudgment
-    .safeExtend({
-      actor: localPrActorSchema,
-      actorTitle: z.string().nullable(),
-      judgedAt: stamp,
-    })
+  judgment: z
+    .discriminatedUnion("status", [
+      localPrConditionOutcome.extend(judgmentAuthor),
+      localPrConditionOutOfScope.extend(judgmentAuthor),
+    ])
     .nullable(),
 });
 const repositoryConditions = { repositoryId: path };
-const removeCondition = z.strictObject({ action: z.literal("remove"), id });
-const putCondition = localPrConditionContents.extend({
-  action: z.literal("put"),
-  id: id.optional(),
+const conditionTarget = { id, expectedText: localPrConditionText };
+const removeCondition = z.strictObject({
+  action: z.literal("remove"),
+  ...conditionTarget,
 });
+const addCondition = localPrConditionContents.extend({
+  action: z.literal("put"),
+});
+const editCondition = addCondition.extend(conditionTarget);
 const repositoryConditionsData = z.strictObject({
   ...repositoryConditions,
   entries: z.array(repositoryCondition),
@@ -367,7 +378,7 @@ export const localPrAgentInput = {
   }),
   pr_repository_condition_update: z.strictObject({
     ...repositoryConditions,
-    change: z.discriminatedUnion("action", [putCondition, removeCondition]),
+    change: z.union([addCondition, editCondition, removeCondition]),
   }),
   pr_conditions_list: z.strictObject({
     ...prVersion,
@@ -375,8 +386,9 @@ export const localPrAgentInput = {
   }),
   pr_condition_update: z.strictObject({
     ...prVersion,
-    change: z.discriminatedUnion("action", [
-      putCondition,
+    change: z.union([
+      addCondition,
+      editCondition,
       removeCondition,
       z.strictObject({
         action: z.literal("include"),
@@ -384,7 +396,7 @@ export const localPrAgentInput = {
       }),
       z.strictObject({
         action: z.literal("judge"),
-        id,
+        ...conditionTarget,
         judgment: localPrConditionJudgment,
       }),
     ]),

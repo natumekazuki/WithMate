@@ -1,4 +1,5 @@
 import type {
+  LocalPrActor,
   LocalPrComment,
   LocalPrDetail,
   LocalPrReview,
@@ -11,6 +12,14 @@ import {
 /** ローカル参照を短いブランチ名として表示する。 */
 export function branchName(ref: string | null): string {
   return ref?.replace(/^refs\/heads\//, "") ?? "Detached Head";
+}
+
+/** Local PR の作成者・コメント・判定で、本人と名前がない実行元を同じ表記にする。 */
+export function localPrParticipantTitle(
+  actor: LocalPrActor,
+  title?: string | null,
+): string {
+  return actor.kind === "user" ? "You" : title || "Agent";
 }
 
 const reviewLabels: Record<LocalPrReview["state"], string> = {

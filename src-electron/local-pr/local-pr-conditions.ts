@@ -48,3 +48,17 @@ export function requireCondition<T extends { id: string }>(
     );
   return entry;
 }
+
+/** 版と ID が同じでも、確認した本文と保存時の本文が違えば操作しない。 */
+export function requireCurrentCondition<T extends { id: string; text: string }>(
+  entries: T[],
+  { id, expectedText }: { id: string; expectedText: string },
+): T {
+  const entry = requireCondition(entries, id);
+  if (entry.text !== expectedText)
+    throw new LocalPrError(
+      "CONDITION_CHANGED",
+      "The condition changed. Review its current text before retrying.",
+    );
+  return entry;
+}

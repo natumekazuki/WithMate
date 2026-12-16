@@ -1047,6 +1047,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         change: {
           action: "put",
           id: common.id,
+          expectedText: common.text,
           text: "Check the updated boundaries",
         },
       },
@@ -1074,7 +1075,11 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       (
         await cli("pr-repository-condition-update", {
           repositoryId,
-          change: { action: "remove", id: common.id },
+          change: {
+            action: "remove",
+            id: common.id,
+            expectedText: "Check the updated boundaries",
+          },
         })
       ).exit,
       0,
@@ -1233,6 +1238,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       change: {
         action: "judge",
         id: common.id,
+        expectedText: common.text,
         judgment: { status: "NG", evidence: "An independent check failed." },
       },
     });
@@ -1728,33 +1734,86 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     ).entries;
     assert.deepEqual(condition.origin, { kind: "pr" });
     assert.equal(condition.judgment, null);
-    const judgment = { status: "OutOfScope", evidence: "v1 review notes" };
-    const judgeCondition = {
-      ...conditionVersion,
-      change: { action: "judge", id: condition.id, judgment },
-    };
-    assert.equal((await cli("pr-condition-update", judgeCondition)).exit, 2);
-    assert.equal(
-      (
-        await client.callTool({
-          name: `${toolPrefix}pr_condition_update`,
-          arguments: judgeCondition,
-        })
-      ).isError,
-      true,
-    );
-    assert.equal(
-      (await readConditions("pr_conditions_list", conditionVersion)).entries[0]
-        .judgment,
-      null,
-    );
-    const judgedCondition = await cli("pr-condition-update", {
-      ...judgeCondition,
-      change: {
-        ...judgeCondition.change,
-        judgment: { ...judgment, reason: "Persistence was excluded in v1." },
+    const currentText = "Check how v1 review evidence is retained";
+    const changedCondition = await client.callTool({
+      name: `${toolPrefix}pr_condition_update`,
+      arguments: {
+        ...conditionVersion,
+        change: {
+          action: "put",
+          id: condition.id,
+          expectedText: condition.text,
+          text: currentText,
+          tags: condition.tags,
+        },
       },
     });
+    assert.equal(
+      changedCondition.isError,
+      undefined,
+      JSON.stringify(changedCondition.structuredContent),
+    );
+    const judgment = {
+      status: "OutOfScope",
+      reason: "Persistence was excluded in v1.",
+    };
+    const judgeCondition = {
+      ...conditionVersion,
+      change: {
+        action: "judge",
+        id: condition.id,
+        expectedText: currentText,
+        judgment,
+      },
+    };
+    for (const change of [
+      { ...judgeCondition.change, expectedText: condition.text },
+      {
+        action: "put",
+        id: condition.id,
+        expectedText: condition.text,
+        text: "Another stale rewrite",
+      },
+      { action: "remove", id: condition.id, expectedText: condition.text },
+    ]) {
+      const body = { ...conditionVersion, change };
+      const command = await cli("pr-condition-update", body);
+      assert.equal(command.value.code, "CONDITION_CHANGED");
+      assert.equal(command.value.effect, "none");
+      assert.deepEqual(
+        (
+          await client.callTool({
+            name: `${toolPrefix}pr_condition_update`,
+            arguments: body,
+          })
+        ).structuredContent,
+        command.value,
+      );
+    }
+    for (const invalid of [
+      { status: "OutOfScope", evidence: "The reason is missing" },
+      { status: "OK", evidence: "Checked", reason: "Only for OutOfScope" },
+    ]) {
+      const body = {
+        ...judgeCondition,
+        change: { ...judgeCondition.change, judgment: invalid },
+      };
+      assert.equal((await cli("pr-condition-update", body)).exit, 2);
+      assert.equal(
+        (
+          await client.callTool({
+            name: `${toolPrefix}pr_condition_update`,
+            arguments: body,
+          })
+        ).isError,
+        true,
+      );
+    }
+    assert.deepEqual(
+      (await readConditions("pr_conditions_list", conditionVersion)).entries,
+      [{ ...condition, text: currentText }],
+    );
+    const judgedCondition = await cli("pr-condition-update", judgeCondition);
     assert.equal(
       judgedCondition.exit,
       0,
@@ -1765,13 +1824,13 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     ).entries;
     assert.deepEqual(judged.judgment?.actor, actor);
     assert.equal(judged.judgment?.status, "OutOfScope");
-    assert.equal(judged.judgment?.reason, "Persistence was excluded in v1.");
-    assert.equal(judged.judgment?.evidence, judgment.evidence);
+    assert.equal(judged.judgment.reason, judgment.reason);
     const tagged = await cli("pr-condition-update", {
       ...conditionVersion,
       change: {
         action: "put",
         id: judged.id,
+        expectedText: judged.text,
         text: judged.text,
         tags: [...judged.tags, "Release"],
       },
@@ -1809,7 +1868,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     );
     const staleCondition = await cli("pr-condition-update", {
       ...conditionVersion,
-      change: { action: "remove", id: judged.id },
+      change: { action: "remove", id: judged.id, expectedText: judged.text },
     });
     assert.equal(staleCondition.value.code, "VERSION_CHANGED");
     assert.equal(staleCondition.value.effect, "none");

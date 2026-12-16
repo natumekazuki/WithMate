@@ -15161,9 +15161,11 @@ var localPrCiRunSchema = strictObject({
 var localPrCiLogLimit = 16384;
 // src-shared/local-pr/local-pr-conditions.ts
 var tag = string().trim().min(1).max(100);
+/** 比較に使う条件本文も、保存する本文と同じ長さ・空白の規則に従う。 */
+var localPrConditionText = string().trim().min(1).max(4e3);
 /** 出所にかかわらず共通の条件本文とタグ。 */
 var localPrConditionContents = strictObject({
-	text: string().trim().min(1).max(4e3),
+	text: localPrConditionText,
 	tags: array(tag).optional()
 });
 /** リポジトリ共通観点のコピーと PR 固有条件を区別する。 */
@@ -15171,19 +15173,18 @@ var localPrConditionOrigin = discriminatedUnion("kind", [strictObject({ kind: li
 	kind: literal("repository"),
 	repositoryConditionId: uuid$1()
 })]);
-/** 未判定は判定レコードの不在とし、対象外には証跡と別に理由を保存する。 */
-var localPrConditionJudgment = strictObject({
-	status: _enum([
-		"OK",
-		"NG",
-		"OutOfScope"
-	]),
-	evidence: string().trim().min(1).max(1e4),
-	reason: string().trim().min(1).max(4e3).optional()
-}).refine(({ status, reason }) => status !== "OutOfScope" || reason !== void 0, {
-	path: ["reason"],
-	message: "OutOfScope requires a reason."
+/** OK・NG の根拠は、確認した内容を示す証跡として記録する。 */
+var localPrConditionOutcome = strictObject({
+	status: _enum(["OK", "NG"]),
+	evidence: string().trim().min(1).max(1e4)
 });
+/** 対象外では、確認の代わりに対象外とした理由を記録する。 */
+var localPrConditionOutOfScope = strictObject({
+	status: literal("OutOfScope"),
+	reason: string().trim().min(1).max(4e3)
+});
+/** 判定区分に応じた根拠を必須とし、別区分の欄は受け付けない。 */
+var localPrConditionJudgment = discriminatedUnion("status", [localPrConditionOutcome, localPrConditionOutOfScope]);
 /** 検索は本文・タグ、絞り込みは指定した全タグとの一致を見る。 */
 var localPrConditionFilter = strictObject({
 	query: string().trim().optional(),
@@ -15392,23 +15393,26 @@ var repositoryCondition = localPrConditionContents.extend({
 	id: id$2,
 	tags: localPrConditionContents.shape.tags.unwrap()
 });
+var judgmentAuthor = {
+	actor: localPrActorSchema,
+	actorTitle: string().nullable(),
+	judgedAt: stamp
+};
 var prCondition = repositoryCondition.extend({
 	origin: localPrConditionOrigin,
-	judgment: localPrConditionJudgment.safeExtend({
-		actor: localPrActorSchema,
-		actorTitle: string().nullable(),
-		judgedAt: stamp
-	}).nullable()
+	judgment: discriminatedUnion("status", [localPrConditionOutcome.extend(judgmentAuthor), localPrConditionOutOfScope.extend(judgmentAuthor)]).nullable()
 });
 var repositoryConditions = { repositoryId: path$1 };
+var conditionTarget = {
+	id: id$2,
+	expectedText: localPrConditionText
+};
 var removeCondition = strictObject({
 	action: literal("remove"),
-	id: id$2
+	...conditionTarget
 });
-var putCondition = localPrConditionContents.extend({
-	action: literal("put"),
-	id: id$2.optional()
-});
+var addCondition = localPrConditionContents.extend({ action: literal("put") });
+var editCondition = addCondition.extend(conditionTarget);
 var repositoryConditionsData = strictObject({
 	...repositoryConditions,
 	entries: array(repositoryCondition)
@@ -15426,7 +15430,11 @@ var localPrAgentInput = {
 	}),
 	pr_repository_condition_update: strictObject({
 		...repositoryConditions,
-		change: discriminatedUnion("action", [putCondition, removeCondition])
+		change: union([
+			addCondition,
+			editCondition,
+			removeCondition
+		])
 	}),
 	pr_conditions_list: strictObject({
 		...prVersion,
@@ -15434,8 +15442,9 @@ var localPrAgentInput = {
 	}),
 	pr_condition_update: strictObject({
 		...prVersion,
-		change: discriminatedUnion("action", [
-			putCondition,
+		change: union([
+			addCondition,
+			editCondition,
 			removeCondition,
 			strictObject({
 				action: literal("include"),
@@ -15443,7 +15452,7 @@ var localPrAgentInput = {
 			}),
 			strictObject({
 				action: literal("judge"),
-				id: id$2,
+				...conditionTarget,
 				judgment: localPrConditionJudgment
 			})
 		])
@@ -15630,9 +15639,9 @@ var LOCAL_PR_AGENT_WORKFLOW = "Use the existing WithMate authentication for Loca
 /** CLI のヘルプ・スキーマと MCP のツール一覧は、同じ公開操作を記述する。 */
 var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	pr_repository_conditions_list: "List the common conditions of a registered repository by repositoryId. Search with query (condition text or tag), or filter by all supplied tags, case-insensitively.",
-	pr_repository_condition_update: "Manage common conditions by repositoryId. change.action:\"put\" adds a condition with text and optional tags, or replaces it when id is supplied. change.action:\"remove\" removes the condition by id. Existing PRs and version history are not changed.",
+	pr_repository_condition_update: "Manage common conditions by repositoryId. change.action:\"put\" adds a condition with text and optional tags. To replace it with \"put\" or remove it with \"remove\", supply id and expectedText from the condition you reviewed. CONDITION_CHANGED means reread it before retrying. Existing PRs and version history are not changed.",
 	pr_conditions_list: "Read both PR-specific and copied repository conditions by prId and exact version, with their origins and judgments (null means unjudged). Use query or tags to search or filter.",
-	pr_condition_update: "Change conditions on the exact latest version of an open PR. change.action:\"put\" adds a PR-specific condition, or replaces text and tags for an existing id. Editing text clears its judgment; editing only tags does not. Use \"include\" with repositoryConditionId to explicitly copy a common condition, or \"remove\" with id. Use \"judge\" with id and judgment (status OK, NG, or OutOfScope; evidence required; reason also required for OutOfScope). The authenticated caller is recorded as judge. Submission inherits conditions, not judgments; there is no approval or merge gate.",
+	pr_condition_update: "Change conditions on the exact latest version of an open PR. change.action:\"put\" adds a PR-specific condition. Use \"include\" with repositoryConditionId to explicitly copy a common condition. Replacing with \"put\", removing with \"remove\", and judging with \"judge\" require id and expectedText from the condition you reviewed; reread it on CONDITION_CHANGED. Editing text clears its judgment; editing only tags does not. A judgment requires evidence for OK or NG, and reason for OutOfScope. The authenticated caller is recorded as judge. Submission inherits conditions, not judgments; there is no approval or merge gate.",
 	pr_list: "Page through Local PRs from all repositories, or filter by repositoryId, saved state (open, closed, merged), or both before paging. Open entries include approvalRequest and the current Git review state, which is separate from the saved state filter. Reading does not send notifications.",
 	pr_branches: "List branches and HEAD from an explicit absolute local repositoryPath. Omit it to use the Session worktree. The repositoryId is null when the repository has not been registered; this read does not register it.",
 	pr_get: "Read a PR by ID, including its fixed repositoryId, current repositoryPath, submitted versions, published comments, approvalRequest and current review state. The effective approvalTarget may follow an advancing target without creating a new submission. review.approved indicates effective GUI approval regardless of approvalRequest. Set includeMergeAvailability: true to also observe the target checkout for an open PR. mergeAvailability.state is a read-only snapshot, not approval or a mergeability guarantee; check review separately for commit comparison, approval and parent PR status.",
