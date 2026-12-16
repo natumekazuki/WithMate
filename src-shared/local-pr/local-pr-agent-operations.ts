@@ -70,7 +70,7 @@ export const LOCAL_PR_AGENT_DESCRIPTIONS = {
   pr_merge:
     "Merge the saved Pull Request by prId and its expected version. WithMate rechecks the effective commits and requires GUI approval of those exact commits. Pass expectedTargetCommit to reject a change from the target you reviewed.",
   pr_ci_status:
-    "Read the submitted version's CI definition, whether the user allowed that exact definition, and its run history (newest first, 20 per page). A valid definition with allowed:false is waiting for the user to allow it in the Local PR window.",
+    "Read the submitted version's CI definition, whether the user allowed that exact definition, and its run history (newest first, 20 per page). With runId, selectedRun returns that run independently of the page, or null if it does not belong to this PR version or does not exist. A valid definition with allowed:false is waiting for the user to allow it in the Local PR window.",
   pr_ci_run:
     "Start a new host CI run only if the user allowed the submitted version's exact CI definition. CI_NOT_ALLOWED means wait for that user action in the Local PR window; do not automatically retry. Returns the accepted run without waiting for completion. Running again creates a new run.\n\nMinimal .withmate/ci.yml at the submitted head:\ncommands:\n  - npm test",
   pr_ci_cancel:
