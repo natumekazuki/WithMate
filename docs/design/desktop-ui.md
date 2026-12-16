@@ -26,7 +26,7 @@ Providerの質問には会話に出るフォームで回答します。通常の
 - Home左端のナビゲーションから `Monitor` や `Schedules` などの一覧を切り替えます。
 - 一覧の絞り込みを解除するには `Clear Search` を使います。
 - `New Session` のWorkspaceは、既存フォルダーを使う `Browse` と新しい管理フォルダーを使う `Session Folder` から選べます。入力途中の意図しない閉鎖を避けるため、閉じるときは `Cancel` を使います。
-- 作成結果が分からないときは、再試行する前に `Recent Sessions` を見て対象を探します。結果通知の `Dismiss` は通知だけを消します。
+- ダイアログを閉じた後に作成結果が届いた場合は、左端の `New Session Results` から確認できます。作成されたか分からないときは、再試行する前に `Recent Sessions` を確認します。`Dismiss` は結果表示だけを消します。
 
 ## Character Editor Window
 

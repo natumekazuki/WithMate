@@ -44,7 +44,7 @@ function button(container: Element, label: string) {
 // claim = "Cancelした開始要求の成功・失敗は再表示した入力とfocus、新しい試行のfeedbackとbusyを保持し、保存結果はHomeから再開できる"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md New Session dialog / GitHub Issue #753" }
 // fault = "古い完了が新しいdialogを閉じる、feedbackやbusyを書き換える、二重作成を許す、作成済みSessionを失うか無断でWindowを開く"
-// observable = "HomeAppのtitle・選択・focus・dialog表示、Start/Retryのdisabled/busyと失敗詳細、作成要求数、結果通知とRecent Sessionsから開くID"
+// observable = "HomeAppのtitle・選択・focus・dialog表示、Start/Retryのdisabled/busyと失敗詳細、作成要求数、常設の結果入口と復旧時に開くSession ID"
 // observation_boundary = "component-behavior"
 // scope = "HomeApp Start→Cancel→再表示と遅延したSession作成の完了"
 // lifecycle = "permanent"
@@ -362,7 +362,7 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
         }
         await act(async () => button(dialog(), "Cancel").click());
         const result = Array.from(
-          container.querySelectorAll(".home-session-list-feedback"),
+          container.querySelectorAll(".home-launch-result"),
         ).find((entry) => entry.textContent?.includes(`Old ${label}`));
         assert.ok(result, label);
         assert.equal(tab("Monitor").getAttribute("aria-selected"), "true");
@@ -373,17 +373,14 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
             : /Could Not Confirm Session Creation/,
         );
         if (outcome === "error") {
-          const details = result.querySelector<HTMLButtonElement>(
-            '[aria-label="Session Creation Details"]',
-          )!;
-          await act(async () => details.click());
+          const details = result.querySelector<HTMLDetailsElement>("details")!;
+          assert.equal(details.open, false);
+          await act(async () => details.querySelector("summary")!.click());
+          assert.equal(details.open, true);
           assert.match(
-            dom.window.document.querySelector(
-              '[role="dialog"][aria-label="Session Creation Details"]',
-            )?.textContent ?? "",
+            details.querySelector("p")?.textContent ?? "",
             /Old attempt failed/,
           );
-          await act(async () => details.click());
           await act(async () => button(result, "Recent Sessions").click());
           assert.equal(
             tab("Recent Sessions").getAttribute("aria-selected"),
@@ -413,6 +410,10 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
     const delayedWindow = deferred<void>();
     windowResponse = delayedWindow.promise;
     await openDraft("Saved before window failure");
+    const resultEntrance = container.querySelector<HTMLButtonElement>(
+      'button[aria-label="New Session Results"]',
+    )!;
+    assert.equal(resultEntrance.disabled, true);
     const opening = await start();
     await act(async () => {
       succeed(opening);
@@ -428,8 +429,12 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
     assert.doesNotMatch(dialog().textContent ?? "", /Window unavailable/);
     await act(async () => button(dialog(), "Cancel").click());
     const recovery = container.querySelector(
-      '[aria-label="New Session Results"]',
+      'section[aria-label="New Session Results"]',
     )!;
+    assert.equal(resultEntrance.disabled, false);
+    assert.equal(recovery.getAttribute("popover"), "auto");
+    assert.equal(resultEntrance.getAttribute("popovertarget"), recovery.id);
+    assert.ok(resultEntrance.closest(".home-nav-rail-actions"));
     assert.match(recovery.textContent ?? "", /Could Not Open Session/);
     await act(async () => tab("Characters").click());
     assert.equal(recovery.isConnected, true);
@@ -440,6 +445,8 @@ test("閉じた開始試行の完了を次のNew Sessionから分離する", asy
     assert.equal(requests.length, requestCount);
     assert.equal(tab("Characters").getAttribute("aria-selected"), "true");
     assert.equal(recovery.isConnected, false);
+    assert.equal(resultEntrance.disabled, true);
+    assert.ok(resultEntrance.isConnected);
   } finally {
     await act(async () => root?.unmount());
     dom.window.close();

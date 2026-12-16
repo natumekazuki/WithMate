@@ -20,10 +20,10 @@ import {
 
 // @test-value v2
 // kind = "contract"
-// claim = "Newの送信済み要求は別窓のProvider設定変更や同値再選択では変わらず、元のProviderが利用可能になれば同じIDでRetryできる"
+// claim = "Newの送信済み要求は別窓のProvider設定変更や同値再選択では変わらず、元のProviderが利用可能になれば同じIDでRetryできる。元のProviderが候補外のときは、他の候補へフォーカスできるが選択はしない"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window; docs/design/ui-design-guidelines.md#読込・空・失敗" }
 // fault = "取得失敗で入力を消すか、診断全文を通常面へ出すか、詳細の終了でfocusを失うか、再試行を自動送信/二重送信する"
-// observable = "実HomeAppのdialog入力と操作可否、注意、error詳細の本文とfocus/開閉、Retry busyと作成要求ID、成功後のWindow起動"
+// observable = "実HomeAppのdialog入力と操作可否、ProviderのTab候補と選択、注意、error詳細の本文とfocus/開閉、Retry busyと作成要求ID、成功後のWindow起動"
 // observation_boundary = "component-behavior"
 // scope = "HomeApp New Session create rejection and explicit retry"
 // lifecycle = "permanent"
@@ -265,6 +265,12 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
       ),
       false,
     );
+    assert.equal(button(dialog, "Retry").disabled, true);
+    const alternative = button(dialog, "Copilot");
+    assert.equal(alternative.tabIndex, 0);
+    await act(async () => alternative.focus());
+    assert.equal(dom.window.document.activeElement, alternative);
+    assert.equal(alternative.getAttribute("aria-selected"), "false");
     assert.equal(button(dialog, "Retry").disabled, true);
     await act(async () => button(dialog, "Retry").click());
     assert.equal(requests.length, 1);

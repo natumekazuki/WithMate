@@ -171,6 +171,7 @@ export function HomeHeader({
         </div>
 
         <div className="home-nav-rail-actions">
+          {launchResults}
           <button
             className="launch-toggle home-nav-icon-button home-monitor-window-button"
             type="button"
@@ -317,7 +318,6 @@ export function HomeHeader({
             />
           </div>
         ) : null}
-        {launchResults}
       </header>
     </>
   );

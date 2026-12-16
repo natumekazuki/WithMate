@@ -145,16 +145,16 @@ async function mountHome(
 
 // @test-value v2
 // kind = "contract"
-// claim = "Restore成功は待ち時間中のタブ選択、同じタブ内の予約フォーム、通知によるCommand Run遷移を上書きしない"
+// claim = "Restore成功は待ち時間中のタブ選択、Schedulesのビュー・絞り込み・予約フォーム、通知によるCommand Run遷移を上書きしない"
 // oracle = { type = "contract", ref = "ISSUE-658 A Local PR v1 review" }
 // fault = "Restore開始時と現在のタブ名だけを比べるか、通知による遷移を明示選択として扱わない"
-// observable = "Homeの選択タブ、予約フォームの入力、通知が指定するCommand Runの本文、部分失敗の案内"
+// observable = "Homeの選択タブ、Schedulesの選択値、予約フォームの入力、通知が指定するCommand Runの本文、部分失敗の案内"
 // observation_boundary = "component-behavior"
 // scope = "HomeAppのRestore完了とユーザー操作・Schedules通知の競合"
 // lifecycle = "permanent"
 // @end-test-value
 /** Restoreを保留して、後続の画面選択とコマンド実行詳細を優先することを確かめる。 */
-test("Restore待ちのタブ選択・予約フォーム・Command Runを保つ", async () => {
+test("Restore待ちのタブ選択・Schedulesの絞り込み・予約フォーム・Command Runを保つ", async () => {
   const target = {
     kind: "main",
     sessionId: "notify-main",
@@ -250,6 +250,20 @@ test("Restore待ちのタブ選択・予約フォーム・Command Runを保つ",
     );
     assert.match(home.container.textContent ?? "", /missing \(Deleted\)/);
   };
+  /** 一覧のselectを実際の変更イベントで操作する。 */
+  const selectOption = async (label: string, value: string) => {
+    const select = home.container.querySelector<HTMLSelectElement>(
+      `select[aria-label="${label}"]`,
+    );
+    assert.ok(select);
+    await act(async () => {
+      select.value = value;
+      select.dispatchEvent(
+        new home.dom.window.Event("change", { bubbles: true }),
+      );
+    });
+    return select;
+  };
   try {
     await choose("Characters");
     for (const returnViaRecent of [false, true]) {
@@ -287,6 +301,43 @@ test("Restore待ちのタブ選択・予約フォーム・Command Runを保つ",
       prompt,
     );
     assert.equal(prompt.value, "Keep this schedule draft");
+    await choose("Characters");
+
+    await choose("Schedules");
+    await act(async () => home.restoreButton().click());
+    const view = await selectOption("Schedules View", "runs");
+    await finishRestore();
+    assert.equal(selected(), "Schedules");
+    assert.ok(view.isConnected);
+    assert.equal(view.value, "runs");
+
+    await act(async () => home.restoreButton().click());
+    const status = await selectOption("Filter By Status", "errors");
+    await finishRestore();
+    assert.equal(selected(), "Schedules");
+    assert.ok(status.isConnected);
+    assert.equal(status.value, "errors");
+    assert.equal(view.value, "runs");
+
+    await act(async () => home.restoreButton().click());
+    const filter = home.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="Filter By Session"]',
+    );
+    assert.ok(filter);
+    await act(async () => filter.click());
+    const option = [
+      ...home.dom.window.document.querySelectorAll<HTMLElement>(
+        '[role="option"]',
+      ),
+    ].find((entry) => entry.textContent?.includes("Notification Target"));
+    assert.ok(option);
+    await act(async () => option.click());
+    await finishRestore();
+    assert.equal(selected(), "Schedules");
+    assert.ok(filter.isConnected);
+    assert.match(filter.textContent ?? "", /Notification Target/);
+    assert.equal(view.value, "runs");
+    assert.equal(status.value, "errors");
     await choose("Characters");
 
     await act(async () => home.restoreButton().click());

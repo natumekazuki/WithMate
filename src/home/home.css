@@ -114,11 +114,63 @@
   flex-basis: 100%;
 }
 
+.home-launch-result-count {
+  position: absolute;
+  inset: -7px -8px auto auto;
+  min-width: 14px;
+  padding: 1px 3px;
+  border-radius: 10px;
+  background: var(--ink);
+  color: var(--surface-strong);
+  font: 700 10px/12px system-ui;
+  text-align: center;
+}
+
 .home-launch-results {
-  display: grid;
-  gap: 6px;
-  max-height: 25vh;
-  overflow: auto;
+  position: fixed;
+  inset: auto;
+  position-area: top span-right;
+  position-try-fallbacks: flip-block;
+  box-sizing: border-box;
+  width: min(560px, calc(100vw - 76px));
+  max-height: min(380px, calc(100vh - 32px));
+  margin: 8px;
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-strong);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
+
+.home-launch-results-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.home-launch-result {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  margin-top: 8px;
+}
+
+.home-launch-result-details {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.84rem;
+}
+
+.home-launch-result-details > summary {
+  cursor: pointer;
+}
+
+.home-launch-result-details > p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .home-page.home-page-dashboard {

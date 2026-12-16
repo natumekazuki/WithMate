@@ -50,7 +50,7 @@ export type HomeSchedulesPanelProps = {
   selectedTarget: SessionTarget | null;
   executionId?: string;
   navigationToken?: number;
-  onOpenDialog?: () => void;
+  onViewInteraction?: () => void;
   onChangeSelectedTarget: (target: SessionTarget | null) => void;
 };
 
@@ -106,7 +106,7 @@ export function HomeSchedulesPanel({
   selectedTarget,
   executionId,
   navigationToken = 0,
-  onOpenDialog,
+  onViewInteraction,
   onChangeSelectedTarget,
 }: HomeSchedulesPanelProps) {
   const [statusFilter, setStatusFilter] = useState<ScheduleStatusFilter>("all");
@@ -140,7 +140,7 @@ export function HomeSchedulesPanel({
 
   /** 一覧内から開く詳細やフォームも、ユーザーの新しい画面選択として通知する。 */
   const openDialog = (mode: ScheduleDialogMode) => {
-    onOpenDialog?.();
+    onViewInteraction?.();
     setDialogMode(mode);
   };
 
@@ -317,6 +317,7 @@ export function HomeSchedulesPanel({
             aria-label="Schedules View"
             value={showCommands ? "runs" : "schedules"}
             onChange={(event) => {
+              onViewInteraction?.();
               setShowCommands(event.target.value === "runs");
               if (statusFilter !== "errors" && statusFilter !== "deleted")
                 setStatusFilter("all");
@@ -335,6 +336,7 @@ export function HomeSchedulesPanel({
           emptyLabel="All Sessions"
           onOpen={retryTargets}
           onChange={(value) => {
+            onViewInteraction?.();
             setLiveAnnouncement("");
             if (value === "all") {
               onChangeSelectedTarget(null);
@@ -352,6 +354,7 @@ export function HomeSchedulesPanel({
           aria-label="Filter By Status"
           value={statusFilter}
           onChange={(event) => {
+            onViewInteraction?.();
             setLiveAnnouncement("");
             setStatusFilter(event.target.value as ScheduleStatusFilter);
           }}

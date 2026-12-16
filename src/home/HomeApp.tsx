@@ -166,7 +166,7 @@ export default function HomeApp() {
   const [scheduleExecutionId, setScheduleExecutionId] = useState<string>();
   const [scheduleNavigationToken, setScheduleNavigationToken] = useState(0);
   const homeViewRevisionRef = useRef(0);
-  /** タブの選び直しも、そのタブ内で後から開いた予約ダイアログも優先する。 */
+  /** タブの選び直しや、そのタブ内での後続の画面操作も優先する。 */
   const changeHomeView = useCallback((view: HomeRightPaneView) => {
     homeViewRevisionRef.current += 1;
     setRightPaneView(view);
@@ -1246,8 +1246,8 @@ export default function HomeApp() {
           onEditCharacter: (characterId) =>
             void openCharacterEditorWindow(characterId),
           onOpenSession: openMonitorSession,
-          /** 復元より後に開いた予約ダイアログを自動切替で閉じない。 */
-          onOpenScheduleDialog: () => changeHomeView("schedules"),
+          /** 復元より後の予約一覧の条件やダイアログを自動切替で失わない。 */
+          onScheduleViewInteraction: () => changeHomeView("schedules"),
           /** ユーザーが一覧の絞り込みを変更したら、通知から開いた個別表示を解除する。 */
           onChangeScheduleTargetFilter: (target) => {
             setScheduleTargetFilter(target);
