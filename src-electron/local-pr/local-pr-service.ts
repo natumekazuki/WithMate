@@ -606,6 +606,7 @@ export class LocalPrService {
           request.input.repositoryId,
           request.input.offset ?? 0,
           limit + 1,
+          request.input.state,
         );
         let page = entries.slice(0, limit);
         if (origin === "agent") {
