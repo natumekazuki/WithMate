@@ -20,7 +20,7 @@ import {
 
 // @test-value v2
 // kind = "contract"
-// claim = "Newの送信済み要求は別窓のProvider設定変更や同値再選択では変わらず、元のProviderが利用可能になれば同じIDでRetryできる。元のProviderが候補外のときは、他の候補へフォーカスできるが選択はしない"
+// claim = "Newの送信済み要求は別窓のProvider設定変更・同値再選択・送信値が同じ入力編集では変わらず、元のProviderが利用可能になれば同じIDでRetryできる。元のProviderが候補外のときは、他の候補へフォーカスできるが選択はしない"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md#home-window; docs/design/ui-design-guidelines.md#読込・空・失敗" }
 // fault = "取得失敗で入力を消すか、診断全文を通常面へ出すか、詳細の終了でfocusを失うか、再試行を自動送信/二重送信する"
 // observable = "実HomeAppのdialog入力と操作可否、ProviderのTab候補と選択、注意、error詳細の本文とfocus/開閉、Retry busyと作成要求ID、成功後のWindow起動"
@@ -250,6 +250,14 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
       "Error invoking session:createSession: Model discovery failed. Check the provider connection and try again.";
     await act(async () => rejectFirst(new Error(detail)));
     assert.equal(title.value, "Keep My Task");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        dom.window.HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(title, "Keep My Task ");
+      title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    assert.equal(title.value, "Keep My Task ");
     assert.equal(
       button(dialog, "Session Folder").getAttribute("aria-pressed"),
       "true",
@@ -326,7 +334,7 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
       dialog.querySelector('[aria-label="Session Creation Details"]'),
       null,
     );
-    assert.equal(title.value, "Keep My Task");
+    assert.equal(title.value, "Keep My Task ");
     await act(async () => button(dialog, "Retry").click());
     assert.equal(requests.length, 2);
     await act(async () => rejectRetry(new Error(detail)));
@@ -339,6 +347,10 @@ test("New Sessionの作成IDはProviderの無効化と復帰をまたいで維�
       title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     });
     assert.equal(button(dialog, "Start").disabled, true);
+    assert.equal(
+      dialog.querySelector('[aria-label="Session Creation Details"]'),
+      null,
+    );
     await act(async () => button(dialog, "Copilot").click());
     await act(async () => button(dialog, "Start").click());
     assert.equal(requests.length, 3);

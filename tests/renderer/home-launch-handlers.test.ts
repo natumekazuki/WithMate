@@ -107,6 +107,10 @@ function createLaunchHarness(
       setLaunchFeedback: (message) => {
         state.feedback = message;
       },
+      /** 入力編集後に残る通常フィードバックを観測する。 */
+      clearLaunchFeedbackOnEdit: () => {
+        state.feedback = "";
+      },
       /** 実際には作成しないため、開始中フラグの伝播は行わない。 */
       setLaunchStarting: () => {},
       /** 直接更新と関数更新のどちらでも、検証で参照する最新 draft を反映する。 */
@@ -397,6 +401,8 @@ describe("home-launch-handlers", () => {
       },
       /** ダイアログ操作で表示したフィードバックを、発生順に保存する。 */
       setLaunchFeedback: (message) => feedback.push(message),
+      /** 入力編集による通知の消去も記録する。 */
+      clearLaunchFeedbackOnEdit: () => feedback.push(""),
       /** 作成待機の状態はこのケースで変更しない。 */
       setLaunchStarting: () => undefined,
       /** 直接値または更新関数を draft へ適用し、ランダム選択やパス変更を観測できるようにする。 */
@@ -520,6 +526,8 @@ describe("home-launch-handlers", () => {
       },
       /** 取得エラーが別の起動通知に混ざらないことを検査する。 */
       setLaunchFeedback: (message) => feedback.push(message),
+      /** 入力編集による通知の消去も記録する。 */
+      clearLaunchFeedbackOnEdit: () => feedback.push(""),
       /** カタログの失敗では Session 作成に進まないため、開始フラグを追跡しない。 */
       setLaunchStarting: () => undefined,
       /** 取得失敗後もダイアログとランダム選択を維持するか検査できるように、draft の更新を適用する。 */

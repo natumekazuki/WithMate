@@ -23,6 +23,7 @@ import {
   applyLaunchWorkspacePathValidation,
   beginLaunchWorkspacePathValidation,
   markLaunchWorkspacePathValidationPending,
+  matchesHomeLaunchRequest,
   type HomeCharacterLoadStatus,
   type HomeLaunchCharacterCatalog,
   type HomeLaunchDraft,
@@ -936,7 +937,8 @@ export default function HomeApp() {
   const launchFeedback =
     launchFeedbackState.source === "launch" ? launchFeedbackState.message : "";
   const launchCreationError =
-    launchFeedbackState.source === "creation-error"
+    launchFeedbackState.source === "creation-error" &&
+    matchesHomeLaunchRequest(launchDraft, submittedLaunchDraft, launchRequest)
       ? launchFeedbackState.message
       : "";
   const randomLaunchWaiting = randomLaunchReadiness !== null;
@@ -978,6 +980,13 @@ export default function HomeApp() {
     },
     setLaunchCharacterCatalog,
     setLaunchFeedback,
+    /** 作成結果の未確認は、表示中の入力ではなく送信済みの要求に属する。 */
+    clearLaunchFeedbackOnEdit: () =>
+      setLaunchFeedbackState((current) =>
+        current.source === "creation-error"
+          ? current
+          : { message: "", source: "launch" },
+      ),
     setLaunchStarting,
     setLaunchDraft,
     /** 起動先を選ぶために Desktop のディレクトリ選択を要求する。 */

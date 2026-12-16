@@ -19,6 +19,7 @@ import type {
 } from "./home-launch-state.js";
 import {
   closeLaunchDraft,
+  matchesHomeLaunchRequest,
   openLaunchDraft,
   setLaunchWorkspaceToSessionFolder,
   updateLaunchDraftForCharacterSelection,
@@ -65,6 +66,7 @@ type HomeLaunchHandlersContext = {
     message: string,
     source?: HomeLaunchFeedbackSource,
   ) => void;
+  clearLaunchFeedbackOnEdit: () => void;
   setLaunchStarting: (launchStarting: boolean) => void;
   setLaunchDraft: (
     updater: HomeLaunchDraft | ((draft: HomeLaunchDraft) => HomeLaunchDraft),
@@ -115,6 +117,7 @@ export function buildHomeLaunchHandlers({
   refreshCharacterEntries,
   setLaunchCharacterCatalog,
   setLaunchFeedback,
+  clearLaunchFeedbackOnEdit,
   setLaunchStarting,
   setLaunchDraft,
   pickWorkspaceDirectory,
@@ -138,7 +141,7 @@ export function buildHomeLaunchHandlers({
       return;
     }
 
-    setLaunchFeedback("");
+    clearLaunchFeedbackOnEdit();
     scheduleWorkspaceValidation(selectedPath);
   };
 
@@ -192,23 +195,25 @@ export function buildHomeLaunchHandlers({
     setLaunchDraft((current) => closeLaunchDraft(current));
   };
 
-  /** 選択した Provider を下書きに反映し、以前の通知を消す。 */
+  /** 選択した Provider を下書きに反映する。 */
   const onSelectLaunchProvider = (providerId: string) => {
     if (providerId === selectedLaunchProviderId) return;
-    setLaunchFeedback("");
+    clearLaunchFeedbackOnEdit();
     setLaunchDraft((current) =>
       updateLaunchDraftForProviderSelection(current, providerId),
     );
   };
 
-  /** 同じ欄の二重開始を防ぎ、下書きが一緒なら未確定の作成要求を次の試行でも引き継ぐ。 */
+  /** 同じ欄の二重開始を防ぎ、同じ入力なら未確定の作成要求をそのまま再送する。 */
   const onStartSession = async () => {
     const lifetime = launchLifetimeRef.current;
     if (!launchDraft.open || launchStarting || lifetime.starting) {
       return;
     }
     lifetime.starting = true;
-    if (lifetime.draft !== launchDraft) {
+    if (
+      !matchesHomeLaunchRequest(launchDraft, lifetime.draft, lifetime.request)
+    ) {
       lifetime.draft = launchDraft;
       delete lifetime.request;
     }
@@ -248,7 +253,7 @@ export function buildHomeLaunchHandlers({
     onSelectSessionFolder: () => {
       if (isSessionFolderLaunchWorkspace(launchDraft.workspace)) return;
       cancelWorkspaceValidation();
-      setLaunchFeedback("");
+      clearLaunchFeedbackOnEdit();
       setLaunchDraft((current) => setLaunchWorkspaceToSessionFolder(current));
     },
     onOpenLaunchDialog,
@@ -259,10 +264,10 @@ export function buildHomeLaunchHandlers({
     },
     onCloseLaunchDialog,
     onSelectLaunchProvider,
-    /** 新規 Session の役割を変更し、以前の入力に対する通知を消す。 */
+    /** 新規 Session の役割を変更する。 */
     onSelectLaunchRole: (sessionRole) => {
       if (sessionRole === launchDraft.sessionRole) return;
-      setLaunchFeedback("");
+      clearLaunchFeedbackOnEdit();
       setLaunchDraft((current) => ({ ...current, sessionRole }));
     },
     /** 選んだ Character の指定に切り替え、ランダム選択を解除する。 */
@@ -272,7 +277,7 @@ export function buildHomeLaunchHandlers({
         launchDraft.characterId === characterId
       )
         return;
-      setLaunchFeedback("");
+      clearLaunchFeedbackOnEdit();
       setLaunchDraft((current) =>
         updateLaunchDraftForCharacterSelection(current, characterId),
       );
@@ -280,21 +285,21 @@ export function buildHomeLaunchHandlers({
     /** 今は対象を固定せず、起動時に Character を選ぶ方式へ切り替える。 */
     onSelectRandomLaunchCharacter: () => {
       if (launchDraft.characterSelectionMode === "random") return;
-      setLaunchFeedback("");
+      clearLaunchFeedbackOnEdit();
       setLaunchDraft((current) =>
         updateLaunchDraftForRandomCharacterSelection(current),
       );
     },
-    /** 起動入力のタイトルだけを更新し、前の値に対する通知を消す。 */
+    /** 送信値とは別に、タイトルの入力原文を保持する。 */
     onChangeTitle: (value) => {
       if (value === launchDraft.title) return;
-      setLaunchFeedback("");
+      clearLaunchFeedbackOnEdit();
       setLaunchDraft((current) => ({ ...current, title: value }));
     },
     /** 入力したパスをすぐ採用せず、新しい値の検証に渡す。 */
     onChangeWorkspacePath: (value) => {
       if (value === launchDraft.workspacePathInput) return;
-      setLaunchFeedback("");
+      clearLaunchFeedbackOnEdit();
       scheduleWorkspaceValidation(value);
     },
     /** 画面の開始操作から、その欄に紐付く非同期の作成を開始する。 */
