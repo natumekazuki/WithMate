@@ -18,15 +18,15 @@ import {
 
 // @test-value v2
 // kind = "contract"
-// claim = "実Worker到着前に失効したturnのSession・履歴・設定・Coordination操作を拒否し、次turnの正当な操作は通す"
+// claim = "実Worker到着前に失効したTurnのSession・履歴・Crew管理子状態・設定・Coordination操作を拒否し、次の有効なTurnの操作は通す"
 // oracle = { type = "adr", ref = "docs/adr/027-shared-localhost-http-mcp-turn-identity.md" }
 // fault = "Mainの受付時だけで確認を終えて取消済み要求をWorkerへ適用する、または次turnまで誤拒否する"
-// observable = "各公開storage proxyの失効例外とeffect、保存設定/Directory/Coordination一覧/履歴の状態と次turn結果"
+// observable = "各storage proxyの失効例外とeffect、保存設定/Directory/Coordination一覧/履歴/Crew管理子状態の次Turn結果"
 // observation_boundary = "public-boundary"
 // scope = "通常storageのtyped proxy・実Worker transport・共有失効状態・実SQLite"
 // lifecycle = "permanent"
 // impact = "取消済みProviderの遅延保存と権限失効後の会話/相談読取を防ぎ、次turnの利用を維持する"
-// distinction = "型検査やadmission単体testではstructured clone後のworker側検査と実DB副作用を確認できないため、4経路を一fixtureで確認する"
+// distinction = "型検査やadmission単体testではstructured clone後のWorker側検査と実DB副作用を確認できない"
 // risk_tags = ["authorization", "privacy"]
 // @end-test-value
 /** 共有 Worker で到着後に失効した Turn の読み書きを効果なしで拒否し、次の有効な Turn は妨げないことを確認する。 */
@@ -84,6 +84,11 @@ test("shared storage checks captured turn admission on arrival without blocking 
           [directory],
         ),
       () => worker.stores.session.readSessionHistory(history),
+      () =>
+        worker.stores.auxiliary.listCrewManagedSubagents({
+          kind: "main",
+          ...owner,
+        }),
       () => worker.stores.settings.setWorktreeRoot(directory),
       () =>
         worker.stores.coordination.execute({
@@ -138,6 +143,15 @@ test("shared storage checks captured turn admission on arrival without blocking 
     const next = new SharedArrayBuffer(Int32Array.BYTES_PER_ELEMENT);
     for (const operation of operations)
       await runWithRuntimeTurnAdmission({ state: next }, operation);
+    assert.deepEqual(
+      await runWithRuntimeTurnAdmission({ state: next }, () =>
+        worker.stores.auxiliary.listCrewManagedSubagents({
+          kind: "main",
+          ...owner,
+        }),
+      ),
+      [],
+    );
     assert.equal(
       (await worker.stores.settings.getWorktreePolicy())?.rootPath,
       directory,

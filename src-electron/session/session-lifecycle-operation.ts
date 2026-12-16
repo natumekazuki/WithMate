@@ -1,6 +1,12 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { CreateSessionInput } from "../../src-shared/session/session-state.js";
 
+/** 作成操作が完了していない Session を通常の取得対象から除外する SQL 条件を組み立てる。 */
+export function readySessionClause(idExpression: string): string {
+  return `NOT EXISTS (SELECT 1 FROM session_lifecycle_operations_v6 operation, json_each(operation.targets_json) target
+    WHERE operation.kind = 'create' AND operation.phase <> 'complete' AND json_extract(target.value, '$.id') = ${idExpression})`;
+}
+
 /** 作成・削除が対象とする保存済み Session の識別情報。必要に応じて所属先と親の世代も固定する。 */
 export type SessionLifecycleTarget = {
   id: string;

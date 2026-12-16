@@ -30,10 +30,16 @@ import {
 } from "../session/session-turn-queue-storage-v6.js";
 import { recordSessionScheduleSettlement } from "../session/session-schedule-schema-v9.js";
 import {
+  sessionTargetMainId,
   sessionTargetSchema,
   type SessionTarget,
 } from "../../src-shared/session/session-target.js";
-import type { SessionOperationRequest } from "../../src-shared/session/session-management-contract.js";
+import { conversationPeerKey } from "../../src-shared/session/conversation-threads.js";
+import type {
+  SavedCrewSubagent,
+  SessionOperationRequest,
+} from "../../src-shared/session/session-management-contract.js";
+import { readCrew, readCrewAuxiliaries } from "../storage/saved-crew-scope.js";
 import { DEFAULT_CODEX_SPEED } from "../../src-shared/settings/codex-speed.js";
 import { DEFAULT_CODEX_REVIEWER } from "../../src-shared/settings/codex-reviewer.js";
 import {
@@ -536,6 +542,64 @@ export class AuxiliarySessionStorage {
       return rows
         .map(parseAuxiliarySessionSummaryRow)
         .filter((child): child is AuxiliarySessionSummary => child !== null);
+    });
+  }
+
+  /** 保存済みの Crew と実呼出元を同じスナップショットで解決し、状態表示に必要な列だけを読む。 */
+  listCrewManagedSubagents(actor: SessionTarget): SavedCrewSubagent[] | null {
+    return this.withDb((db) => {
+      assertRuntimeTurnAdmission();
+      db.exec("BEGIN DEFERRED");
+      try {
+        const crew = readCrew(db, sessionTargetMainId(actor));
+        const mains = new Map(
+          crew.map(({ target }) => [target.sessionId, target]),
+        );
+        const auxiliaries = readCrewAuxiliaries(db, mains);
+        const current = new Set(
+          [...mains.values(), ...auxiliaries].map(conversationPeerKey),
+        );
+        const rows = current.has(conversationPeerKey(actor))
+          ? (db
+              .prepare(
+                `SELECT a.id, a.parent_session_id, a.created_at, a.run_state, m.caller_json
+            FROM auxiliary_sessions a JOIN managed_subagent_callers m ON m.child_session_id = a.id
+            WHERE a.parent_session_id IN (SELECT value FROM json_each(?))
+            ORDER BY a.updated_at DESC, a.id DESC`,
+              )
+              .all(JSON.stringify([...mains.keys()])) as (Pick<
+              AuxiliarySessionSummaryRow,
+              "id" | "parent_session_id" | "created_at" | "run_state"
+            > & { caller_json: string })[])
+          : null;
+        const result =
+          rows?.flatMap<SavedCrewSubagent>((row) => {
+            const caller = sessionTargetSchema.parse(
+              JSON.parse(row.caller_json),
+            );
+            if (
+              sessionTargetMainId(caller) !== row.parent_session_id ||
+              !current.has(conversationPeerKey(caller))
+            )
+              return [];
+            const main = mains.get(row.parent_session_id)!;
+            const target = {
+              kind: "auxiliary" as const,
+              sessionId: row.id,
+              incarnationId: row.created_at,
+              mainSessionId: main.sessionId,
+              mainIncarnationId: main.incarnationId,
+            };
+            if (!current.has(conversationPeerKey(target))) return [];
+            return [{ target, caller, runState: row.run_state }];
+          }) ?? null;
+        assertRuntimeTurnAdmission();
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
     });
   }
 
