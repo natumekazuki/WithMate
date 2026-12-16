@@ -32,6 +32,19 @@ export const CREATE_LOCAL_PR_SCHEMA_SQL = `
     FOREIGN KEY (repository_id, pr_id, version)
       REFERENCES local_pr_versions_v7(repository_id, pr_id, version) ON DELETE CASCADE
   ) STRICT;
+  CREATE TABLE IF NOT EXISTS local_pr_repository_conditions (
+    repository_id TEXT PRIMARY KEY REFERENCES repositories(id),
+    conditions_json TEXT NOT NULL CHECK(json_valid(conditions_json))
+  ) STRICT;
+  CREATE TABLE IF NOT EXISTS local_pr_version_conditions (
+    repository_id TEXT NOT NULL,
+    pr_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    conditions_json TEXT NOT NULL CHECK(json_valid(conditions_json)),
+    PRIMARY KEY (repository_id, pr_id, version),
+    FOREIGN KEY (repository_id, pr_id, version)
+      REFERENCES local_pr_versions_v7(repository_id, pr_id, version) ON DELETE CASCADE
+  ) STRICT;
   CREATE TABLE IF NOT EXISTS local_pr_chat_links_v7 (
     id INTEGER PRIMARY KEY,
     repository_id TEXT NOT NULL,

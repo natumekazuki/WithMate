@@ -84,6 +84,10 @@ pr-get: ${SESSION_OPERATION_DESCRIPTIONS.pr_get}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
 pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
 pr-comment: ${SESSION_OPERATION_DESCRIPTIONS.pr_comment}
+pr-repository-conditions-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_repository_conditions_list}
+pr-repository-condition-update: ${SESSION_OPERATION_DESCRIPTIONS.pr_repository_condition_update}
+pr-conditions-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_conditions_list}
+pr-condition-update: ${SESSION_OPERATION_DESCRIPTIONS.pr_condition_update}
 pr-ci-log: ${SESSION_OPERATION_DESCRIPTIONS.pr_ci_log}
 Use schema for exact shared input schemas and operation descriptions.
 `;

@@ -10,6 +10,12 @@ import {
   localPrCiLogLimit,
   localPrCiRunSchema,
 } from "./local-pr-ci-contract.js";
+import {
+  localPrConditionContents,
+  localPrConditionFilter,
+  localPrConditionJudgment,
+  localPrConditionOrigin,
+} from "./local-pr-conditions.js";
 
 const id = z.uuid();
 /** PRの名前や本文に許容長を設定し、空白だけの入力を拒否する。 */
@@ -318,8 +324,71 @@ const submitInput = {
   expectedTargetCommit: localPrCommitSchema.optional(),
 };
 
+const repositoryCondition = localPrConditionContents.extend({
+  id,
+  tags: localPrConditionContents.shape.tags.unwrap(),
+});
+const prCondition = repositoryCondition.extend({
+  origin: localPrConditionOrigin,
+  judgment: localPrConditionJudgment
+    .safeExtend({
+      actor: localPrActorSchema,
+      actorTitle: z.string().nullable(),
+      judgedAt: stamp,
+    })
+    .nullable(),
+});
+const repositoryConditions = { repositoryId: path };
+const removeCondition = z.strictObject({ action: z.literal("remove"), id });
+const putCondition = localPrConditionContents.extend({
+  action: z.literal("put"),
+  id: id.optional(),
+});
+const repositoryConditionsData = z.strictObject({
+  ...repositoryConditions,
+  entries: z.array(repositoryCondition),
+});
+const prConditionsData = z.strictObject({
+  ...prVersion,
+  editable: z.boolean(),
+  entries: z.array(prCondition),
+});
+
+/** 新規 PR にコピーするリポジトリ共通観点。 */
+export type LocalPrRepositoryCondition = z.infer<typeof repositoryCondition>;
+/** 一つの提出版で扱う条件と、その版の判定。 */
+export type LocalPrCondition = z.infer<typeof prCondition>;
+
 /** Agent 向けの全操作。GUI 専用の操作には、意図的にここで公開スキーマを定義しない。 */
 export const localPrAgentInput = {
+  pr_repository_conditions_list: z.strictObject({
+    ...repositoryConditions,
+    ...localPrConditionFilter.shape,
+  }),
+  pr_repository_condition_update: z.strictObject({
+    ...repositoryConditions,
+    change: z.discriminatedUnion("action", [putCondition, removeCondition]),
+  }),
+  pr_conditions_list: z.strictObject({
+    ...prVersion,
+    ...localPrConditionFilter.shape,
+  }),
+  pr_condition_update: z.strictObject({
+    ...prVersion,
+    change: z.discriminatedUnion("action", [
+      putCondition,
+      removeCondition,
+      z.strictObject({
+        action: z.literal("include"),
+        repositoryConditionId: id,
+      }),
+      z.strictObject({
+        action: z.literal("judge"),
+        id,
+        judgment: localPrConditionJudgment,
+      }),
+    ]),
+  }),
   pr_list: z.strictObject({
     repositoryId: path.optional(),
     state: prSummary.shape.state.optional(),
@@ -387,6 +456,10 @@ export const localPrAgentInput = {
 
 /** Agentに公開した各PR操作の成功時に渡すデータを検証する。 */
 export const localPrAgentData = {
+  pr_repository_conditions_list: repositoryConditionsData,
+  pr_repository_condition_update: repositoryConditionsData,
+  pr_conditions_list: prConditionsData,
+  pr_condition_update: prConditionsData,
   pr_list: z.strictObject({
     entries: z.array(localPrListEntrySchema),
     hasMore: z.boolean(),

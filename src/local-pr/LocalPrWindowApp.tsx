@@ -52,6 +52,7 @@ import { ErrorDetailsButton } from "../ui/error-details.js";
 import { DiffViewer } from "../ui/DiffViewer.js";
 import { CharacterAvatar } from "../ui/ui-utils.js";
 import { LocalPrIcon } from "./LocalPrIcon.js";
+import { LocalPrConditions } from "./LocalPrConditions.js";
 import "./local-pr.css";
 
 const LocalPrCommentBody = lazy(async () => ({
@@ -67,10 +68,11 @@ const LocalPrDescriptionEditor = lazy(async () => ({
 /** PR 全体の比較と、一つ前の版との差分を区別する。 */
 type Mode = "full" | "previous";
 /** 選択中の PR に対する概要と変更のタブ。 */
-type Tab = "overview" | "changes" | "ci";
+type Tab = "overview" | "changes" | "conditions" | "ci";
 const sectionLabels: Record<Tab, string> = {
   overview: "Overview",
   changes: "Changes",
+  conditions: "Conditions",
   ci: "CI",
 };
 const ciStateLabels: Record<LocalPrCiRun["state"], string> = {
@@ -1049,6 +1051,16 @@ export default function LocalPrWindowApp({
                     }
                   />
                 )}
+                {tab === "conditions" && (
+                  <PrConditions
+                    key={`conditions:${pr.id}:${currentVersion.version}`}
+                    api={api}
+                    pr={pr}
+                    version={currentVersion.version}
+                    revision={contentRevision + detailRevision}
+                    disabled={busy || detail.loading || !!detail.error}
+                  />
+                )}
               </>
             )}
           </>
@@ -1069,6 +1081,41 @@ export default function LocalPrWindowApp({
           )}
         </div>
       </main>
+    </div>
+  );
+}
+
+/** 既存の版選択と変更通知で、参照する条件のスナップショットを切り替える。 */
+function PrConditions({
+  api,
+  pr,
+  version,
+  revision,
+  disabled,
+}: {
+  api: LocalPrWindowApi;
+  pr: LocalPrDetail;
+  version: number;
+  revision: number;
+  disabled: boolean;
+}) {
+  const [reload, setReload] = useState(0);
+  const load = useCallback(
+    () => api.execute("pr_conditions_list", { prId: pr.id, version }),
+    [api, pr.id, version],
+  );
+  const state = useRead(`${pr.id}:${version}`, load, revision + reload);
+  return (
+    <div className="local-pr-scroll">
+      <ReadState state={state} retry={() => setReload((value) => value + 1)} />
+      {state.data && (
+        <LocalPrConditions
+          api={api}
+          repositoryId={pr.repositoryId}
+          data={state.data}
+          disabled={disabled || !!state.error || state.loading}
+        />
+      )}
     </div>
   );
 }
