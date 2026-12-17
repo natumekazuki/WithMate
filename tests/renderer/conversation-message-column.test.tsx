@@ -5405,7 +5405,7 @@ test("received Coordination text stays authored across queue and saved Main/Aux 
   }
 });
 
-/** 回答来歴の取得待ちと失敗の間、通常発言はそのままに配送回答のファイル参照だけを待たせる。 */
+/** 来歴確定までは配送回答の外部リンクを開けるが、ファイル参照は受信側で解決しない。 */
 test("saved Coordination answers never use recipient files while provenance is pending or failed", async () => {
   const dom = new JSDOM("<div id='root'></div>", { pretendToBeVisual: true });
   const globals = {
@@ -5433,8 +5433,17 @@ test("saved Coordination answers never use recipient files while provenance is p
   const pathRequests: unknown[] = [];
   const imageRequests: unknown[] = [];
   const normalLinks: string[] = [];
+  const externalLinks: string[] = [];
   const alerts: string[] = [];
-  const savedAnswer = "[Answer file](./same.md)\n\n![Same name](./same.png)";
+  const externalUrl = "https://example.test/answer";
+  const savedAnswer = `[Answer file](./same.md)\n\n[External](${externalUrl})\n\n![Same name](./same.png)`;
+  Object.assign(dom.window, {
+    /** 外部リンクがファイル文脈なしで共通の起動経路に渡ったことを記録する。 */
+    withmateOpenMarkdownPath: async (target: string) => {
+      externalLinks.push(target);
+      return { status: "opened", targetType: "external-url", target };
+    },
+  });
   Object.defineProperty(dom.window, "withmate", {
     value: {
       /** 2件の回答来歴を保留し、通常発言との違いを観測する。 */
@@ -5455,10 +5464,10 @@ test("saved Coordination answers never use recipient files while provenance is p
         if (request.messageSeq === 11) return failed.promise;
         return { ok: true, origin: null };
       },
-      /** ファイルの読込先を検査し、画像自体は返さない。 */
+      /** 解決元の不在とは異なる、予期しない読込例外を返す。 */
       async inspectSessionImage(request: unknown) {
         imageRequests.push(request);
-        throw new Error("The local path was not found.");
+        throw new Error("Unexpected image diagnostics");
       },
       /** ファイルを開く要求先だけを記録し、実ファイルは開かない。 */
       async openSessionFilePreviewWindow(request: unknown) {
@@ -5470,14 +5479,19 @@ test("saved Coordination answers never use recipient files while provenance is p
   /** 出所がない間はコピー済みの文脈で開かず、案内に留める。 */
   dom.window.alert = (message) => alerts.push(String(message));
   const root = createRoot(dom.window.document.getElementById("root")!);
-  /** 表示された本文のファイルリンクを通常のクリックで開く。 */
-  const clickLink = async (index: number) =>
+  /** 表示された本文のリンクを通常のクリックで開く。 */
+  const clickLink = async (index: number, target = "./same.md") =>
     act(async () =>
       dom.window.document
         .querySelectorAll("[data-message-body]")
-        [index]!.querySelector<HTMLAnchorElement>("a[href='./same.md']")!
+        [index]!.querySelector<HTMLAnchorElement>(`a[href='${target}']`)!
         .click(),
     );
+  /** 各回答で局所的に表示されている画像の案内を取得する。 */
+  const imageFeedback = (index: number) =>
+    dom.window.document
+      .querySelectorAll("[data-message-body]")
+      [index]!.querySelector(".message-image-error")?.textContent;
   try {
     await act(async () =>
       root.render(
@@ -5512,10 +5526,22 @@ test("saved Coordination answers never use recipient files while provenance is p
       ),
     );
     await clickLink(0);
+    await clickLink(0, externalUrl);
+    assert.deepEqual(externalLinks, [externalUrl]);
+    assert.equal(
+      imageFeedback(0),
+      "Local images require an authorized file preview.",
+    );
     await act(async () =>
       failed.resolve({ ok: false, message: "Read failed" }),
     );
     await clickLink(1);
+    await clickLink(1, externalUrl);
+    assert.deepEqual(externalLinks, [externalUrl, externalUrl]);
+    assert.equal(
+      imageFeedback(1),
+      "Local images require an authorized file preview.",
+    );
     await clickLink(2);
     assert.deepEqual(imageRequests, []);
     assert.deepEqual(pathRequests, []);
@@ -5539,6 +5565,9 @@ test("saved Coordination answers never use recipient files while provenance is p
       }),
     );
     await clickLink(0);
+    await clickLink(0, externalUrl);
+    assert.deepEqual(externalLinks, [externalUrl, externalUrl, externalUrl]);
+    assert.equal(imageFeedback(0), "Image could not be loaded.");
     assert.deepEqual(imageRequests, [
       { sessionId: "respondent", target: "./same.png" },
     ]);

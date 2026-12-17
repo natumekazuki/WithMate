@@ -4,9 +4,17 @@ import {
   MessageRichText,
   type MessageViewMode,
 } from "../ui/markdown/MessageRichText.js";
+import {
+  isExternalMarkdownLink,
+  openMarkdownLink,
+} from "../ui/markdown/markdown-links.js";
 
-/** 出所を確認できない回答からローカルパスを開かない。 */
-function showUnavailableFileSource(): void {
+/** 外部リンクは文書の出所に依存しないため、通常の経路で開く。 */
+function openPathWithoutFileSource(target: string): void {
+  if (isExternalMarkdownLink(target)) {
+    openMarkdownLink(target);
+    return;
+  }
   showOpenPathFeedback(
     "The file source for this Coordination answer is unavailable.",
   );
@@ -33,7 +41,7 @@ export function CoordinationMarkdown({
       text={text}
       displayMode={displayMode}
       markdownLinkFileContext={fileContext}
-      onOpenPath={fileSourceUnresolved ? showUnavailableFileSource : undefined}
+      onOpenPath={fileSourceUnresolved ? openPathWithoutFileSource : undefined}
     />
   );
 }

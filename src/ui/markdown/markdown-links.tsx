@@ -52,7 +52,7 @@ function markdownLinkScheme(target: string): string | undefined {
 }
 
 /** 外部リンクに文書のファイル解決起点を渡さないための判定。 */
-function isExternalMarkdownLink(target: string): boolean {
+export function isExternalMarkdownLink(target: string): boolean {
   return (
     target.startsWith("//") ||
     isSupportedExternalUrlScheme(markdownLinkScheme(target) ?? "")
@@ -74,10 +74,6 @@ export function isAllowedMarkdownHref(target: string): boolean {
 /** リンクの許可リストではなく、画像の直接読込・ローカル解決の分類で表示可否を決める。 */
 function isAllowedMarkdownImageSource(target: string): boolean {
   return resolveMarkdownImageTarget(target).kind !== "unsupported";
-}
-/** セッションのファイル解決を経由せず画像URLを直接使えるかを判定する。 */
-export function isDirectMarkdownImageSource(target: string): boolean {
-  return resolveMarkdownImageTarget(target).kind === "external";
 }
 /** file・画像data・Blob URLは優先読込の対象とし、リモート画像とは区別する。 */
 export function shouldLoadMarkdownImageEagerly(target: string): boolean {

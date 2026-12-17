@@ -27,11 +27,11 @@ import {
 } from "./markdown-context.js";
 import type { MarkdownImageResolver } from "./image-resource-loader.js";
 import { resolveMarkdownImageTarget } from "./image-resource-source.js";
-import { markdownFileFailure } from "./markdown-file-feedback.js";
 import {
-  isDirectMarkdownImageSource,
-  shouldLoadMarkdownImageEagerly,
-} from "./markdown-links.js";
+  localImageSourceUnavailable,
+  markdownFileFailure,
+} from "./markdown-file-feedback.js";
+import { shouldLoadMarkdownImageEagerly } from "./markdown-links.js";
 import {
   pickMarkdownSourceAttributes,
   type MarkdownSourceAttributes,
@@ -140,11 +140,10 @@ export const MarkdownImage = memo(function MarkdownImage({
   sourceAttributes,
 }: MarkdownImageProps) {
   const { imageContext } = useContext(MarkdownRenderContext);
-  const canLoadDirectly =
-    !resolveImageSource && isDirectMarkdownImageSource(source);
+  const imageKind = resolveMarkdownImageTarget(source).kind;
+  const canLoadDirectly = !resolveImageSource && imageKind === "external";
   const shouldLoadEagerly = shouldLoadMarkdownImageEagerly(source);
-  const isLocalResource =
-    !!resolveImageSource && resolveMarkdownImageTarget(source).kind === "local";
+  const isLocalResource = !!resolveImageSource && imageKind === "local";
   const shellRef = useRef<HTMLSpanElement | null>(null);
   const resource = useMemo(
     () => ({ source, resolver: resolveImageSource }),
@@ -311,7 +310,7 @@ export const MarkdownImage = memo(function MarkdownImage({
       .showSessionFilePreviewImageContextMenu({
         sessionId: imageContext.sessionId,
         point,
-        ...(resolveMarkdownImageTarget(source).kind === "local"
+        ...(imageKind === "local"
           ? {
               image: {
                 target: source,
@@ -377,7 +376,9 @@ export const MarkdownImage = memo(function MarkdownImage({
         <span className="message-image-error" role="alert" title={source}>
           {resolutionError?.resource === resource
             ? resolutionError.message
-            : "Image could not be loaded."}
+            : !resolveImageSource && imageKind === "local"
+              ? localImageSourceUnavailable
+              : "Image could not be loaded."}
         </span>
       ) : null}
       {resolvedSource ? (

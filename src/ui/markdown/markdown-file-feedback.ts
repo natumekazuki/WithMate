@@ -2,6 +2,9 @@ const fileAccessDenied = "The linked file is not authorized for this window.";
 const fileNotFound = "The local path was not found.";
 const attachPrImage =
   "Attach the image to this Pull Request before previewing it.";
+/** 解決元を渡されていない Markdown と図のローカル画像で共通の案内。 */
+export const localImageSourceUnavailable =
+  "Local images require an authorized file preview.";
 
 // Electron は例外をメッセージだけで返す。表示できる既知の理由を固定し、IPC 名や診断を表示しない。
 const expectedReasons = new Map<string, string>([
@@ -42,7 +45,7 @@ const expectedReasons = new Map<string, string>([
     "The file is not a supported image.",
     "Image contents changed while they were being read.",
     "Image source is unsupported or could not be loaded.",
-    "Local images require an authorized file preview.",
+    localImageSourceUnavailable,
   ].map((reason): [string, string] => [reason, reason]),
 ]);
 

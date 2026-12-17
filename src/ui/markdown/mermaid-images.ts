@@ -1,7 +1,10 @@
 import type { Mermaid } from "mermaid";
 import type { MarkdownImageResolver } from "./image-resource-loader.js";
 import { resolveMarkdownImageTarget } from "./image-resource-source.js";
-import { markdownFileFailure } from "./markdown-file-feedback.js";
+import {
+  localImageSourceUnavailable,
+  markdownFileFailure,
+} from "./markdown-file-feedback.js";
 
 /** 画像ノードの再指定時にラベルを保つため、解析済み頂点から読む属性。 */
 type ImageVertex = {
@@ -169,7 +172,7 @@ export async function renderMermaidWithImages(
           throw new Error(
             resolveImageSource
               ? "Image source is unsupported or could not be loaded."
-              : "Local images require an authorized file preview.",
+              : localImageSourceUnavailable,
           );
         }
         size = await measureImage(resolved, signal);
