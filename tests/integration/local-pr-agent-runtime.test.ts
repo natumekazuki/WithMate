@@ -154,8 +154,9 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     throw new Error("Unexpected non-PR operation.");
   };
   let operatingPolicy: SessionOperatingPolicyService | undefined;
+  const readSessionScope = fixtureSessionManagementScope(() => [saved]);
   const application = new SessionManagementApplication({
-    readSessionScope: fixtureSessionManagementScope(() => [saved]),
+    readSessionScope,
     /** 配布CLIとHTTP MCPからPRと同じリポジトリの方針を照会する。 */
     operatingPolicy: (actor, operation, request, current) =>
       operatingPolicy?.execute(
@@ -359,6 +360,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "pr_create",
       "pr_submit",
       "pr_request_approval",
+      "pr_set_review_contact",
       "pr_reopen",
       "pr_update_description",
       "pr_diff",
@@ -462,6 +464,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "pr_list",
       "pr_create",
       "pr_request_approval",
+      "pr_set_review_contact",
       "pr_reopen",
       "pr_comment",
       "pr_merge",
@@ -648,6 +651,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     const changes: LocalPrChangeEvent["kind"][] = [];
     const core = new LocalPrService({
       repositoryOperations,
+      readSessionScope,
       ciDirectory: join(directory, "ci"),
       mergeWorktreeDirectory: join(directory, "merge-worktrees"),
       /** テストで初期化した SQLite のみを使う。 */
@@ -949,8 +953,55 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       deniedReopen.value,
     );
     saved = original;
+    const contactRequest = { prId: idA, contact: actor };
+    /** 配布 CLI と同じ窓口操作を、認証済みの HTTP MCP から実行する。 */
+    const setContactViaMcp = (
+      arguments_: LocalPrInput<"pr_set_review_contact">,
+    ) =>
+      client.callTool({
+        name: `${toolPrefix}pr_set_review_contact`,
+        arguments: arguments_,
+      });
+    const staleContact = {
+      ...contactRequest,
+      contact: { ...actor, incarnationId: "replaced" },
+    };
+    const staleContactResult = await cli("pr-set-review-contact", staleContact);
+    assert.equal(staleContactResult.exit, 1);
+    assert.equal(staleContactResult.value.code, "SESSION_NOT_FOUND");
+    assert.deepEqual(
+      (await setContactViaMcp(staleContact)).structuredContent,
+      staleContactResult.value,
+    );
+    const setContact = await cli("pr-set-review-contact", contactRequest);
+    assert.equal(setContact.exit, 0);
+    assert.deepEqual(
+      (await setContactViaMcp(contactRequest)).structuredContent,
+      setContact.value,
+    );
+    assert.deepEqual(
+      (await cli("pr-get", { prId: idA })).value.data.reviewContact,
+      actor,
+    );
+    const clearContact = { prId: idA, contact: null };
+    assert.deepEqual((await setContactViaMcp(clearContact)).structuredContent, {
+      ok: true,
+      data: clearContact,
+    });
+    assert.equal(
+      (await cli("pr-get", { prId: idA })).value.data.reviewContact,
+      undefined,
+    );
     const expectedRequest = { ok: true, data: request };
     assert.equal(firstPr.value.data.approvalRequest, "preparing");
+    const staleRequest = { ...request, expectedTargetCommit: headA };
+    const staleRequestResult = await cli("pr-request-approval", staleRequest);
+    assert.equal(staleRequestResult.exit, 1);
+    assert.equal(staleRequestResult.value.code, "TARGET_CHANGED");
+    assert.deepEqual(
+      (await requestTool(staleRequest)).structuredContent,
+      staleRequestResult.value,
+    );
     assert.deepEqual(
       (await cli("pr-request-approval", request)).value,
       expectedRequest,
@@ -1250,6 +1301,8 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       [
         "created",
         "created",
+        "updated",
+        "updated",
         "approval-requested",
         "created",
         "updated",

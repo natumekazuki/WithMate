@@ -124,6 +124,7 @@ const prSummary = z.strictObject({
   markdownLink: z.string(),
   description: z.string(),
   createdBy: localPrActorSchema,
+  reviewContact: sessionTargetSchema.optional(),
   createdAt: stamp,
   updatedAt: stamp,
   state: z.enum(["open", "closed", "merged"]),
@@ -429,7 +430,14 @@ export const localPrAgentInput = {
     targetBranch: branch.optional(),
     description: z.string().max(20000).optional(),
   }),
-  pr_request_approval: z.strictObject(prVersion),
+  pr_request_approval: z.strictObject({
+    ...prVersion,
+    expectedTargetCommit: localPrCommitSchema.optional(),
+  }),
+  pr_set_review_contact: z.strictObject({
+    ...prId,
+    contact: sessionTargetSchema.nullable(),
+  }),
   pr_update_description: z.strictObject({
     ...prId,
     expectedVersion: version,
@@ -495,6 +503,7 @@ export const localPrAgentData = {
   pr_create: localPrDetailSchema,
   pr_submit: localPrDetailSchema,
   pr_request_approval: localPrWindowTargetSchema.extend({ version }),
+  pr_set_review_contact: localPrAgentInput.pr_set_review_contact,
   pr_update_description: localPrDetailSchema,
   pr_close: localPrDetailSchema,
   pr_reopen: localPrDetailSchema,

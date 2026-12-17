@@ -16,6 +16,7 @@ import { test, type TestContext } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   localPrGuiData,
+  type LocalPrActor,
   type LocalPrInput,
   type LocalPrOperation,
   type LocalPrResult,
@@ -58,6 +59,7 @@ import { RepositoryOperationQueue } from "../../src-electron/repository/reposito
 import { SessionOperatingPolicyService } from "../../src-electron/session/session-operating-policy-service.js";
 import { APP_DATABASE_V6_FILENAME } from "../../src-electron/storage/database-schema-v6.js";
 import { createV6StorageWorkerBundle } from "../../src-electron/storage/storage-worker-bundle.js";
+import { excludeLocalPrReviewActor } from "../../src-electron/local-pr/local-pr-review.js";
 
 const actor = {
   kind: "main",
@@ -1052,6 +1054,8 @@ async function fixture(
     notifyReview?: (
       target: SessionTarget,
       notice: LocalPrReviewNotice,
+      actor?: LocalPrActor,
+      contactOnly?: boolean,
     ) => Promise<void>;
   } = {},
 ) {
@@ -1138,6 +1142,9 @@ async function fixture(
     options.repositoryOperations ?? new RepositoryOperationQueue();
   const service = new LocalPrService({
     repositoryOperations,
+    /** PR と同じ一時 DB で保存済みの Crew 関係を照合する。 */
+    readSessionScope: (target, selection) =>
+      worker!.stores.session.readSessionManagementScope(target, selection),
     ciDirectory: path.join(folder, "ci"),
     mergeWorktreeDirectory: path.join(folder, "merge-worktrees"),
     /** 再起動後もその時点の Worker を現在の実行所有者として返す。 */
@@ -1256,17 +1263,26 @@ async function fixture(
     operation: T,
     input: LocalPrInput<T>,
     origin: "agent" | "gui" = "agent",
-  ) => service.execute(repository, actor, origin, operation, input);
+    caller: LocalPrActor = actor,
+  ) => service.execute(repository, caller, origin, operation, input);
   /** 固定した topic の先端をもとに、main 向けの新しいローカル PR を起票する。 */
-  const create = async (title = "Review fixture") =>
+  const create = async (
+    title = "Review fixture",
+    submitter: LocalPrActor = actor,
+  ) =>
     value<"pr_create">(
-      await execute("pr_create", {
-        title,
-        description: "Original evidence",
-        headCommit: head,
-        targetBranch: "refs/heads/main",
-        sourceBranch: "refs/heads/topic",
-      }),
+      await execute(
+        "pr_create",
+        {
+          title,
+          description: "Original evidence",
+          headCommit: head,
+          targetBranch: "refs/heads/main",
+          sourceBranch: "refs/heads/topic",
+        },
+        "agent",
+        submitter,
+      ),
     );
   return {
     ciNotifications,
@@ -2164,7 +2180,7 @@ test("Local PR follows a clean forward target without resubmitting or reusing ap
 });
 
 /** 依頼は DB の最新版にだけ保存し、実効承認や Git の照合とは独立して扱う。 */
-test("Local PR requests approval once per submission across restart, revoke and Git changes", async (t) => {
+test("Local PR requests approval once per head and target pair across restart, revoke and resubmission", async (t) => {
   const f = await fixture(t);
   const pr = await f.create();
   const next = { prId: pr.id, version: 1 };
@@ -2214,13 +2230,41 @@ test("Local PR requests approval once per submission across restart, revoke and 
     "awaiting-approval",
   );
   value(await f.execute("approve", pair, "gui"));
-  await writeFile(path.join(f.root, "target-only.txt"), "another change\n");
-  git(f.root, "add", "target-only.txt");
-  git(f.root, "commit", "-qm", "Advance target");
+  git(f.root, "commit", "--allow-empty", "-qm", "Advance target");
   const advanced = await read();
   assert.equal(advanced.review?.approved, false);
   assert.equal(advanced.approvalRequest, "awaiting-approval");
+  const currentTarget = advanced.currentTargetCommit!;
+  value(
+    await f.execute(
+      "review_prs",
+      {
+        entries: [{ prId: pr.id, repositoryId: pr.repositoryId }],
+      },
+      "gui",
+    ),
+  );
   assert.deepEqual(requests(), [1]);
+  rejected(
+    await f.execute("pr_request_approval", {
+      ...next,
+      expectedTargetCommit: pair.targetCommit,
+    }),
+    "TARGET_CHANGED",
+  );
+  assert.deepEqual(requests(), [1]);
+  value(
+    await f.execute("pr_request_approval", {
+      ...next,
+      expectedTargetCommit: currentTarget,
+    }),
+  );
+  assert.deepEqual(requests(), [1, 1]);
+  await f.restart();
+  git(f.root, "update-ref", pr.targetBranch, pair.targetCommit, currentTarget);
+  value(await f.execute("pr_request_approval", next));
+  assert.deepEqual(requests(), [1, 1]);
+  git(f.root, "update-ref", pr.targetBranch, currentTarget, pair.targetCommit);
 
   const submitted = value<"pr_submit">(
     await f.execute("pr_submit", {
@@ -2232,7 +2276,7 @@ test("Local PR requests approval once per submission across restart, revoke and 
   assert.equal(submitted.approval, null);
   assert.equal(submitted.approvalRequest, "preparing");
   rejected(await f.execute("pr_request_approval", next), "VERSION_CHANGED");
-  assert.deepEqual(requests(), [1]);
+  assert.deepEqual(requests(), [1, 1]);
 
   // 依頼は Git の比較可否を変更せず、source ref が欠落していても保存できる。
   git(f.source, "switch", "--detach", f.head);
@@ -2242,10 +2286,151 @@ test("Local PR requests approval once per submission across restart, revoke and 
   const missing = await read();
   assert.equal(missing.review?.state, "source-missing");
   assert.equal(missing.approvalRequest, "awaiting-approval");
-  assert.deepEqual(requests(), [1, 2]);
+  assert.deepEqual(requests(), [1, 1]);
   const closed = value<"pr_close">(await f.execute("pr_close", v2));
   assert.equal(closed.approvalRequest, null);
   rejected(await f.execute("pr_request_approval", v2), "PR_NOT_OPEN");
+});
+
+/** 実ストアで発行された世代を使い、通知のテストに Crew の起点または子を用意する。 */
+async function saveReviewSession(
+  f: Awaited<ReturnType<typeof fixture>>,
+  id: string,
+  parent?: Extract<SessionTarget, { kind: "main" }>,
+) {
+  const session = await f.stores.session.insertSession(
+    buildNewSession({
+      id,
+      taskTitle: "Review",
+      workspaceLabel: "Fixture",
+      workspacePath: f.source,
+      branch: "topic",
+      characterId: "fixture",
+      character: "Fixture",
+      characterIconPath: "",
+      characterThemeColors: { main: "#6f8cff", sub: "#6fb8c7" },
+      approvalMode: "never",
+      sessionRole: parent ? "executor" : "overall-coordinator",
+      ...(parent && {
+        rootSessionId: parent.sessionId,
+        parentSessionId: parent.sessionId,
+        createdBySessionId: parent.sessionId,
+      }),
+    }),
+  );
+  return {
+    kind: "main",
+    sessionId: session.id,
+    incarnationId: getSessionIncarnationId(session),
+  } as const;
+}
+
+/** 実ストアへの窓口変更が、将来の配送だけに作用することを確かめる。 */
+test("Local PR sends future actionable review notices to the saved contact without replay or authority changes", async (t) => {
+  const deliveries: {
+    target: SessionTarget;
+    notice: LocalPrReviewNotice;
+    contactOnly?: boolean;
+  }[] = [];
+  const f = await fixture(t, {
+    /** キュー投入の手前で、配送先と通知理由を記録する。 */
+    notifyReview: async (target, notice, _actor, contactOnly) => {
+      deliveries.push({ target, notice, contactOnly });
+    },
+  });
+  const responsible = await saveReviewSession(f, "review-owner");
+  const contact = await saveReviewSession(f, "alternate", responsible);
+  const outsider = await saveReviewSession(f, "unrelated-crew");
+  const pr = await f.create(undefined, responsible);
+  const read = { prId: pr.id };
+  const pair = tuple(pr.id, pr.versions[0]);
+  assert.equal(pr.reviewContact, undefined);
+  rejected(
+    await f.execute(
+      "pr_set_review_contact",
+      { ...read, contact: outsider },
+      "agent",
+      outsider,
+    ),
+    "PR_FORBIDDEN",
+  );
+  rejected(
+    await f.execute(
+      "pr_set_review_contact",
+      { ...read, contact: outsider },
+      "agent",
+      responsible,
+    ),
+    "SESSION_NOT_FOUND",
+  );
+  value(await f.execute("approve", pair, "gui"));
+  assert.deepEqual(
+    deliveries.map(({ target, contactOnly }) => [target, contactOnly]),
+    [[responsible, false]],
+  );
+
+  value(
+    await f.execute(
+      "pr_set_review_contact",
+      { ...read, contact },
+      "agent",
+      responsible,
+    ),
+  );
+  await f.restart();
+  for (const replacement of [outsider, null])
+    rejected(
+      await f.execute(
+        "pr_set_review_contact",
+        { ...read, contact: replacement },
+        "agent",
+        outsider,
+      ),
+      "PR_FORBIDDEN",
+    );
+  const updated = value<"pr_get">(await f.execute("pr_get", read));
+  assert.deepEqual(updated.reviewContact, contact);
+  assert.deepEqual(updated.createdBy, pr.createdBy);
+  assert.deepEqual(updated.versions, pr.versions);
+  assert.equal(updated.review?.approved, true);
+  assert.equal(deliveries.length, 1);
+  value(await f.execute("revoke", pair, "gui"));
+  assert.deepEqual(deliveries.at(-1)?.target, contact);
+  assert.equal(deliveries.at(-1)?.contactOnly, true);
+  assert.deepEqual(deliveries.at(-1)?.notice.changes, ["approval-revoked"]);
+
+  await writeFile(path.join(f.root, "deleted.txt"), "conflicting target\n");
+  git(f.root, "commit", "-qam", "Advance target with conflict");
+  const refresh = { entries: [{ ...read, repositoryId: pr.repositoryId }] };
+  value(await f.execute("pr_get", read));
+  assert.equal(deliveries.length, 2);
+  value(await f.execute("review_prs", refresh, "gui"));
+  const conflict = deliveries.at(-1)!;
+  assert.equal(deliveries.length, 3);
+  assert.deepEqual(conflict.target, contact);
+  assert.equal(conflict.contactOnly, true);
+  assert.equal(conflict.notice.prId, pr.id);
+  assert.equal(conflict.notice.version, 1);
+  assert.equal(conflict.notice.headCommit, f.head);
+  assert.equal(conflict.notice.targetCommit, git(f.root, "rev-parse", "HEAD"));
+  assert.deepEqual(conflict.notice.changes, [
+    "target-changed",
+    "merge-conflict",
+  ]);
+  value(
+    await f.execute(
+      "pr_set_review_contact",
+      { ...read, contact: null },
+      "agent",
+      contact,
+    ),
+  );
+  value(await f.execute("review_prs", refresh, "gui"));
+  assert.equal(deliveries.length, 3);
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", read)).reviewContact,
+    undefined,
+  );
 });
 
 /** 再 Open は提出や承認と独立し、前回の依頼履歴は再起動しても同じ版の通知判定に使う。 */
@@ -2357,6 +2542,11 @@ test("Local PR reopens the same closed version without restoring its approval or
   assert.equal(openedNever.approvalRequest, "preparing");
   assert.equal(openedNever.review?.state, "unavailable");
   value(await f.execute("pr_request_approval", never));
+  assert.equal(
+    value<"pr_get">(await f.execute("pr_get", { prId: never.prId }))
+      .approvalRequest,
+    "awaiting-approval",
+  );
   assert.deepEqual(
     f.changeEvents.flatMap((event) =>
       event.kind === "approval-requested" && event.notifyUser
@@ -2365,8 +2555,7 @@ test("Local PR reopens the same closed version without restoring its approval or
     ),
     [
       [pr.id, 1],
-      [pr.id, 2],
-      [never.prId, 1],
+      [pr.id, 1],
     ],
   );
 });
@@ -2462,7 +2651,7 @@ test("requesting and re-requesting Local PR approval reconcile GUI approval in b
         ? [event.pr.id]
         : [],
     ),
-    [stale.id],
+    [stale.id, repeated.id],
   );
   assert.deepEqual(notices, []);
 });
@@ -3361,23 +3550,42 @@ test("Local PR distinguishes resubmitting a comparison from later moves and expl
 test("Local PR suppresses target-changed-only notices across GUI refresh, merge follow-up, and retargeting while keeping actionable reasons", async (t) => {
   const notices: LocalPrReviewNotice[] = [];
   const f = await fixture(t, {
-    /** 配送経路へ渡されたレビュー通知だけを順に取り出す。 */
-    notifyReview: async (_, notice) => {
+    /** 既定の通知を記録し、明示窓口では実配送と同じ操作元除外を通す。 */
+    notifyReview: async (recipient, notice, operationActor, contactOnly) => {
+      if (
+        contactOnly &&
+        !excludeLocalPrReviewActor([recipient], operationActor).length
+      )
+        return;
       notices.push(notice);
     },
   });
-  const parent = await f.create("Parent");
+  const coordinator = await saveReviewSession(f, "review-parent");
+  const parent = await f.create("Parent", coordinator);
   git(f.source, "switch", "-qc", "clean-child");
   await writeFile(path.join(f.source, "clean-child.txt"), "clean child\n");
   git(f.source, "add", "clean-child.txt");
   git(f.source, "commit", "-qm", "clean child");
   const cleanChild = value<"pr_create">(
-    await f.execute("pr_create", {
-      title: "Clean Child",
-      targetBranch: "refs/heads/topic",
-      sourceBranch: "refs/heads/clean-child",
-      headCommit: git(f.source, "rev-parse", "HEAD"),
-    }),
+    await f.execute(
+      "pr_create",
+      {
+        title: "Clean Child",
+        targetBranch: "refs/heads/topic",
+        sourceBranch: "refs/heads/clean-child",
+        headCommit: git(f.source, "rev-parse", "HEAD"),
+      },
+      "agent",
+      coordinator,
+    ),
+  );
+  value(
+    await f.execute(
+      "pr_set_review_contact",
+      { prId: cleanChild.id, contact: coordinator },
+      "agent",
+      coordinator,
+    ),
   );
   git(
     f.source,
@@ -3494,7 +3702,12 @@ test("Local PR suppresses target-changed-only notices across GUI refresh, merge 
   value(await f.execute("approve", parentApproval, "gui"));
   f.changeEvents.length = 0;
   const merged = value<"pr_merge">(
-    await f.execute("pr_merge", mergeTarget(parentApproval)),
+    await f.execute(
+      "pr_merge",
+      mergeTarget(parentApproval),
+      "agent",
+      coordinator,
+    ),
   );
   assert.equal(merged.state, "merged");
   const reviewedIds = f.changeEvents.flatMap((event) =>

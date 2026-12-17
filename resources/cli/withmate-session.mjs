@@ -15264,6 +15264,7 @@ var prSummary = strictObject({
 	markdownLink: string(),
 	description: string(),
 	createdBy: localPrActorSchema,
+	reviewContact: sessionTargetSchema.optional(),
 	createdAt: stamp,
 	updatedAt: stamp,
 	state: _enum([
@@ -15492,7 +15493,14 @@ var localPrAgentInput = {
 		targetBranch: branch.optional(),
 		description: string().max(2e4).optional()
 	}),
-	pr_request_approval: strictObject(prVersion),
+	pr_request_approval: strictObject({
+		...prVersion,
+		expectedTargetCommit: localPrCommitSchema.optional()
+	}),
+	pr_set_review_contact: strictObject({
+		...prId,
+		contact: sessionTargetSchema.nullable()
+	}),
 	pr_update_description: strictObject({
 		...prId,
 		expectedVersion: version,
@@ -15548,6 +15556,7 @@ var localPrAgentData = {
 	pr_create: localPrDetailSchema,
 	pr_submit: localPrDetailSchema,
 	pr_request_approval: localPrWindowTargetSchema.extend({ version }),
+	pr_set_review_contact: localPrAgentInput.pr_set_review_contact,
 	pr_update_description: localPrDetailSchema,
 	pr_close: localPrDetailSchema,
 	pr_reopen: localPrDetailSchema,
@@ -15661,7 +15670,8 @@ var LOCAL_PR_AGENT_DESCRIPTIONS = {
 	})}) into Markdown in WithMate so a user can click it to view the latest PR submission without requesting approval.`,
 	pr_create: "Create a local PR from an exact committed head against a local target branch. Write description as a summary and evidence of the full diff from the target merge base to the submitted head. Pass its absolute repositoryPath to select a repo independently of the Session worktree. Set notifyOnCiCompletion to receive a short CI result as a new Turn in the creating Session (default: false).",
 	pr_submit: "Submit a new version of an open PR from an exact committed head at its expectedVersion. Pass any existing local branch ref (refs/heads/...) as targetBranch to retarget the same PR (when pr_get reports review.state \"parent-merged\", review.parent.targetBranch is the merged parent's target); keep the latest submitted headCommit to retarget without advancing the head, and pass expectedTargetCommit to guard against target movement. Review the new version via pr_diff mode:\"full\"; merging it requires a new GUI approval. Set description to replace the PR description with a summary and evidence of the full diff from the target merge base to the latest submitted head—use pr_comment for per-version deltas or review-response notes instead—or omit it to keep the existing description.",
-	pr_request_approval: "Request user approval for the latest submitted version of an open PR. The first request for that version can notify the user according to their notification setting. Repeating the request for the same version does not notify again. This neither grants approval nor changes Git, CI permissions, or merge requirements.",
+	pr_request_approval: "After technical acceptance, request user approval for the latest submitted version of an open PR. Pass expectedTargetCommit to reject movement from the target you reviewed. Only an explicit request can notify the user, subject to their settings, at most once for each submitted head and current target commit pair. This does not grant approval or change Git, CI permissions, or merge requirements.",
+	pr_set_review_contact: "Set the single Session that receives future actionable review notices for a saved PR. Only the Crew of the PR's creating Session (or the first Session submitter for a GUI-created PR) may set or clear it. Set contact to a current normal Session in that Crew, or null to restore default delivery. Read the override as reviewContact in pr_get. This does not replay notices or grant PR, approval, merge, or CI permissions.",
 	pr_update_description: "Replace the description of an open PR at its expectedVersion without changing the submitted commits or approval. Keep it as a summary and evidence of the full diff from the target merge base to the latest submitted head; use pr_comment for per-version deltas or review-response notes instead.",
 	pr_close: "Close an open PR at its expected version without merging it.",
 	pr_reopen: "Reopen a closed, unmerged PR at its expected latest version. Keep its ID, submissions, and comments, without restoring an approval or requesting approval.",
@@ -16018,6 +16028,7 @@ var localPrReviewNoticeSchema = strictObject({
 	prId: uuid$1(),
 	title: string(),
 	version: number().int().positive(),
+	headCommit: localPrCommitSchema.optional(),
 	targetBranch: string(),
 	targetCommit: string().nullable(),
 	changes: array(reviewChange).min(1)
@@ -19548,6 +19559,7 @@ ${LOCAL_PR_AGENT_WORKFLOW}
 pr-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_list}
 pr-get: ${SESSION_OPERATION_DESCRIPTIONS.pr_get}
 pr-request-approval: ${SESSION_OPERATION_DESCRIPTIONS.pr_request_approval}
+pr-set-review-contact: ${SESSION_OPERATION_DESCRIPTIONS.pr_set_review_contact}
 pr-reopen: ${SESSION_OPERATION_DESCRIPTIONS.pr_reopen}
 pr-comment: ${SESSION_OPERATION_DESCRIPTIONS.pr_comment}
 pr-repository-conditions-list: ${SESSION_OPERATION_DESCRIPTIONS.pr_repository_conditions_list}

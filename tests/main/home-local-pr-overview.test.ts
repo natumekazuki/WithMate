@@ -141,8 +141,8 @@ test("Home Local PR counts every common page and retries a changed page boundary
   }
 });
 
-/** 版で最初の依頼が確定したときだけ通知し、対象を共通画面で開く。 */
-test("Local PR notifications display only the first approval request per submission", async () => {
+/** 保存側が新しい組と判定した依頼だけ通知し、対象を共通画面で開く。 */
+test("Local PR notifications display explicitly marked requests even for the same version", async () => {
   const opened: LocalPrWindowTarget[] = [];
   const shown: { title: string; click: () => void }[] = [];
   let generation = {};
@@ -205,7 +205,7 @@ test("Local PR notifications display only the first approval request per submiss
   });
   await service.notify(repo, {
     kind: "approval-requested",
-    pr: { ...pr, latestVersion: 2 },
+    pr,
     notifyUser: true,
   });
   enabled = false;

@@ -1312,8 +1312,12 @@ function getLocalPrStore() {
 }
 
 const repositoryOperations = new RepositoryOperationQueue();
+const readSavedSessionScope = createSessionManagementScopeReader(
+  () => mainStoreContext.activePersistentStoreOwner,
+);
 const localPrCore = new LocalPrService({
   repositoryOperations,
+  readSessionScope: readSavedSessionScope,
   ciDirectory: path.join(app.getPath("userData"), "local-pr-ci"),
   /** CI の許可はリポジトリの全PRに影響する。 */
   onCiChanged: () => localPrWindowService.notifyCi(),
@@ -1340,14 +1344,14 @@ const localPrCore = new LocalPrService({
     assertPersistentStoreOwnerIsActive(owner, "Local PR CI completion");
     requireMainSessionTurnQueueService().acceptCommittedReceipt(receipt);
   },
-  /** 担当と直属のタスク統括だけに、受信者の保存済み設定で通常 Turn を用意する。 */
-  notifyReview: async (responsible, notice, actor) => {
+  /** 指定の窓口、または既定の担当と直属のタスク統括に通常 Turn を用意する。 */
+  notifyReview: async (responsible, notice, actor, contactOnly) => {
     const owner =
       requireActivePersistentStoreOwnerForFactory("Local PR review");
     const queue = owner.storageWorker?.stores.queue;
     if (!queue) return;
     for (const target of excludeLocalPrReviewActor(
-      await queue.listLocalPrReviewRecipients(responsible),
+      await queue.listLocalPrReviewRecipients(responsible, contactOnly),
       actor,
     )) {
       try {
@@ -1936,9 +1940,7 @@ const sessionManagementRuntimeService = new SessionManagementRuntimeService({
         change,
         assertCurrent,
       ),
-    readSessionScope: createSessionManagementScopeReader(
-      () => mainStoreContext.activePersistentStoreOwner,
-    ),
+    readSessionScope: readSavedSessionScope,
     liveRequests: new SessionLiveRequestManagement({
       /** GUI が操作する現在の承認サービスを参照する。 */
       get approvals() {
