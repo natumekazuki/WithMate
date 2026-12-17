@@ -492,7 +492,7 @@ export class CodexAdapter implements ProviderTurnAdapter {
   }
   /** Codex に渡すシステム指示と入力の構成を、接続を開始せずに組み立てる。 */
   composePrompt(input: RunSessionTurnInput): ProviderPromptComposition {
-    return composeProviderPrompt(input);
+    return composeProviderPrompt(input, "codex");
   }
 
   /** 非表示を除いたモデルを全ページ取得する。既定モデルが一覧になければ先頭を選び、接続の後片付け失敗を別に伝える。 */

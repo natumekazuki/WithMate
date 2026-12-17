@@ -2419,9 +2419,20 @@ it("foregroundは保存thread resumeとnative設定、履歴結果を維持す�
       notification("item/completed", { item: message("answer", "done") }),
       completed([message("answer", "done")]),
     ];
-    const input = {
+    const input: RunSessionTurnInput = {
       ...createCodexRunSessionTurnInput(directory),
       sessionInstructions: "Codex 固定指示 🧭",
+      messageIdentity: {
+        sessionId: "saved-session",
+        incarnationId: "saved-incarnation",
+        seq: 0,
+        finalAnswerTurnId: "12",
+      },
+      mainConversationFrame: null,
+      turnContextSummary: {
+        queuedMessageCount: 1,
+        unresolvedCoordinationCount: 2,
+      },
     };
     input.session.threadId = "thread-1";
     input.session.allowedAdditionalDirectories = [
@@ -2458,7 +2469,19 @@ it("foregroundは保存thread resumeとnative設定、履歴結果を維持す�
     );
     assert.match(
       start.input[0].text,
-      /# Session Instructions\n\nCodex 固定指示 🧭\n\n#/,
+      /# Session Instructions\n\nCodex 固定指示 🧭\n\n# Session Context/,
+    );
+    assert.match(
+      start.input[0].text,
+      /Session ID: "saved-session"\nIncarnation ID: "saved-incarnation"\nMessage seq: 0\nThread: null/u,
+    );
+    assert.match(
+      start.input[0].text,
+      /Queued messages: 1\nUnresolved Coordinations with answers: 2/u,
+    );
+    assert.doesNotMatch(
+      start.input[0].text,
+      /finalAnswerTurnId|Inspect only if needed|# WithMate Local PR/u,
     );
     assert.equal(result.assistantText, "done");
     assert.equal(result.threadId, "thread-1");

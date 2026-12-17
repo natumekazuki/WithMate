@@ -14,6 +14,10 @@ import {
 } from "../../src-shared/session/session-turn-queue.js";
 import type { SessionScheduleActor } from "../../src-shared/session/session-schedule.js";
 import { LOCAL_PR_AGENT_WORKFLOW } from "../../src-shared/local-pr/local-pr-agent-operations.js";
+import {
+  formatLocalPrReviewNotice,
+  type LocalPrReviewNotice,
+} from "../../src-shared/local-pr/local-pr-review-notice.js";
 import { WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION } from "../../src-shared/text/assistant-file-references.js";
 
 /** 起点の種別から Prompt に記載する送信元ラベルを決める。 */
@@ -101,19 +105,48 @@ const providerInputHeadings = {
 >;
 
 /** 未編集の再送だけが、今回のGUI操作ではなく元の本文の起点を引き継ぐ。 */
+function originalRetryOrigin(
+  provenance: NonNullable<RunSessionTurnInput["inputProvenance"]>,
+) {
+  const { retrySource, originalChanged } = provenance;
+  return retrySource &&
+    !retrySource.userEdited &&
+    !retrySource.changedSinceAcceptance &&
+    originalChanged === false
+    ? retrySource.origin
+    : undefined;
+}
+
+/** 本文の起点を見出しへ反映する。 */
 function providerInputHeading(
   provenance: RunSessionTurnInput["inputProvenance"],
 ): string {
   if (!provenance) return providerInputHeadings.gui.initial;
-  const { origin, retrySource, originalChanged } = provenance;
-  if (
-    retrySource &&
-    !retrySource.userEdited &&
-    !retrySource.changedSinceAcceptance &&
-    originalChanged === false
-  )
-    return providerInputHeadings[retrySource.origin.kind].retry;
+  const retryOrigin = originalRetryOrigin(provenance);
+  if (retryOrigin) return providerInputHeadings[retryOrigin.kind].retry;
+  const { origin } = provenance;
   return origin ? providerInputHeadings[origin.kind].initial : "Queued Input";
+}
+
+const codexReviewEvents = {
+  approved: "GUI approval recorded",
+  "approval-revoked": "GUI approval revoked",
+  "merge-conflict": "Merge conflict observed",
+  "target-changed": "Target changed",
+  "parent-merged": "Parent PR merged",
+} satisfies Record<LocalPrReviewNotice["changes"][number], string>;
+
+/** 現在の承認判定ではなく、通知が記録した変化と対象を示す。 */
+function codexLocalPrReviewDetails(notice: LocalPrReviewNotice): string {
+  return [
+    `Event: ${notice.changes.map((change) => codexReviewEvents[change]).join(" · ")}`,
+    `PR: ${notice.prId}`,
+    `Title: ${JSON.stringify(notice.title)}`,
+    `Version: ${notice.version}`,
+    ...(notice.headCommit ? [`Head commit: ${notice.headCommit}`] : []),
+    `Target branch: ${notice.targetBranch}`,
+    `Target commit: ${notice.targetCommit}`,
+  ].join("\n");
 }
 
 /** 空白だけの入力は省き、入力の識別情報・出所・返信先を本文と分けてプロバイダーに渡す。 */
@@ -125,24 +158,51 @@ export function composeProviderInput(
     RunSessionTurnInput,
     "replyTo" | "messageIdentity" | "mainConversationFrame"
   >,
+  format: "default" | "codex" = "default",
 ): string {
   if (!userMessage.trim()) return "";
   const sections: string[] = [];
+  const currentOrigin = provenance?.origin;
+  const originalOrigin = provenance?.retrySource?.origin;
+  const currentReview =
+    currentOrigin?.kind === "local-pr-review"
+      ? currentOrigin.localPrReview
+      : undefined;
+  const originalReview =
+    originalOrigin?.kind === "local-pr-review"
+      ? originalOrigin.localPrReview
+      : undefined;
+  const bodyOrigin = provenance?.retrySource
+    ? originalRetryOrigin(provenance)
+    : provenance?.originalChanged === false
+      ? currentOrigin
+      : undefined;
+  const bodyReview =
+    bodyOrigin?.kind === "local-pr-review"
+      ? bodyOrigin.localPrReview
+      : undefined;
+  // 旧形式や編集された本文は、保存済みの通知情報で置き換えない。
+  const canonicalReview =
+    format === "codex" &&
+    bodyReview &&
+    userMessage.trim() === formatLocalPrReviewNotice(bodyReview)
+      ? bodyReview
+      : undefined;
   /** 未指定の項目を省き、残りを一行ずつ JSON 値として表す。 */
   const fields = (values: Record<string, string | number | undefined>) =>
     Object.entries(values)
       .filter(([, value]) => value !== undefined)
       .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
       .join("\n");
-  if (metadata?.messageIdentity)
+  if (format === "default" && metadata?.messageIdentity)
     sections.push("# Message Identity\n\n" + fields(metadata.messageIdentity));
-  if (metadata?.mainConversationFrame !== undefined) {
+  if (format === "default" && metadata?.mainConversationFrame !== undefined) {
     sections.push(
       "# Conversation Thread\n\nthread: " +
         JSON.stringify(metadata.mainConversationFrame),
     );
   }
-  if (provenance) {
+  if (provenance && !(canonicalReview && !provenance.retrySource)) {
     const origin = provenance.origin;
     const sender = projectSessionInputSender(origin);
     /** 出所の欠けた値を null として明示し、文字列も JSON の引用を保つ。 */
@@ -183,8 +243,13 @@ export function composeProviderInput(
           "Retry of receipt: " + value(origin.schedule.previousReceiptId),
         );
     }
-    if (origin?.kind === "local-pr-review" && origin.localPrReview)
-      lines.push("Local PR review: " + JSON.stringify(origin.localPrReview));
+    if (currentReview && currentReview !== canonicalReview)
+      lines.push(
+        "Local PR review:" +
+          (format === "codex"
+            ? "\n" + codexLocalPrReviewDetails(currentReview)
+            : " " + JSON.stringify(currentReview)),
+      );
     if (origin?.kind === "session") {
       if (sender.character)
         lines.push(
@@ -240,13 +305,12 @@ export function composeProviderInput(
             formatScheduleRegistrar(source.origin.schedule.registrar),
         );
       }
-      if (
-        source.origin.kind === "local-pr-review" &&
-        source.origin.localPrReview
-      )
+      if (originalReview && originalReview !== canonicalReview)
         lines.push(
-          "Original Local PR review: " +
-            JSON.stringify(source.origin.localPrReview),
+          "Original Local PR review:" +
+            (format === "codex"
+              ? "\n" + codexLocalPrReviewDetails(originalReview)
+              : " " + JSON.stringify(originalReview)),
         );
       lines.push(
         "Original receipt: " + value(source.receiptId),
@@ -283,7 +347,12 @@ export function composeProviderInput(
     "# " +
       providerInputHeading(provenance) +
       "\n\n" +
-      (preserveWhitespace ? userMessage : userMessage.trim()),
+      (canonicalReview
+        ? "Source: WithMate Local PR\n" +
+          codexLocalPrReviewDetails(canonicalReview)
+        : preserveWhitespace
+          ? userMessage
+          : userMessage.trim()),
   );
   return sections.join("\n\n");
 }
@@ -291,6 +360,7 @@ export function composeProviderInput(
 /** Turn のシステム指示と入力を分けて組み立て、結合版と画像・追加ディレクトリも返す。 */
 export function composeProviderPrompt(
   input: RunSessionTurnInput,
+  format: "default" | "codex" = "default",
 ): ProviderPromptComposition {
   const workspacePath = resolveRunWorkspacePath(input);
   const additionalDirectories = normalizeAllowedAdditionalDirectories(
@@ -304,6 +374,7 @@ export function composeProviderPrompt(
   );
   const isCharacterAuthoringSession =
     input.session.sessionKind === "character-authoring";
+  const compactContext = format === "codex" && !isCharacterAuthoringSession;
   const characterDefinitionBody = buildCharacterRuntimePromptSection(
     input.session.characterRuntimeSnapshot,
   );
@@ -316,12 +387,27 @@ export function composeProviderPrompt(
   );
   const { queuedMessageCount = 0, unresolvedCoordinationCount = 0 } =
     input.turnContextSummary ?? {};
+  const role =
+    input.runtimeOwner?.kind === "auxiliary"
+      ? (input.auxiliaryRole ?? "auxiliary")
+      : (input.session.sessionRole ?? "standalone");
+  const currentDate = input.appSettings.currentDateEnabled
+    ? input.currentDateTime
+    : undefined;
+  const turnContext = [
+    ...(queuedMessageCount ? [`Queued messages: ${queuedMessageCount}`] : []),
+    ...(unresolvedCoordinationCount
+      ? [
+          `Unresolved Coordinations with answers: ${unresolvedCoordinationCount}`,
+        ]
+      : []),
+  ];
   const systemPromptBody = [
     characterPromptBody,
     outputBoundaryBody,
     !isCharacterAuthoringSession ? WITHMATE_ARTIFACT_PREVIEW_INSTRUCTION : "",
     folderContextBody,
-    !isCharacterAuthoringSession
+    !isCharacterAuthoringSession && !compactContext
       ? [
           "# WithMate Local PR",
           "",
@@ -329,28 +415,18 @@ export function composeProviderPrompt(
           "Use session.pr_* tools or withmate-session pr-* commands. Missing tools or approval do not authorize a direct merge.",
         ].join("\n")
       : "",
-    !isCharacterAuthoringSession
-      ? "# Session Role\n\n" +
-        (input.runtimeOwner?.kind === "auxiliary"
-          ? (input.auxiliaryRole ?? "auxiliary")
-          : (input.session.sessionRole ?? "standalone"))
+    !isCharacterAuthoringSession && !compactContext
+      ? "# Session Role\n\n" + role
       : "",
     // 指示を無効にするのは空文字列だけ。空でない本文の空白はそのまま保持する。
     input.sessionInstructions
       ? "# Session Instructions\n\n" + input.sessionInstructions
       : "",
-    queuedMessageCount || unresolvedCoordinationCount
+    turnContext.length && !compactContext
       ? [
           "# WithMate Turn Context",
           "",
-          ...(queuedMessageCount
-            ? [`Queued messages: ${queuedMessageCount}`]
-            : []),
-          ...(unresolvedCoordinationCount
-            ? [
-                `Unresolved Coordinations with answers: ${unresolvedCoordinationCount}`,
-              ]
-            : []),
+          ...turnContext,
           "Inspect only if needed: session.get_turn_context or withmate-session get-turn-context.",
         ].join("\n")
       : "",
@@ -362,12 +438,32 @@ export function composeProviderPrompt(
   );
   const inputSections: string[] = [];
   const userMessageText = input.userMessage.trim();
-  if (
-    !isCharacterAuthoringSession &&
-    input.appSettings.currentDateEnabled &&
-    input.currentDateTime
-  ) {
-    inputSections.push("# Current Date\n\n" + input.currentDateTime);
+  if (compactContext) {
+    const { messageIdentity, runtimeOwner, mainConversationFrame } = input;
+    const sessionId = messageIdentity?.sessionId ?? runtimeOwner?.id;
+    const incarnationId =
+      messageIdentity?.incarnationId ?? runtimeOwner?.incarnationId;
+    inputSections.push(
+      [
+        "# Session Context",
+        "",
+        `Role: ${role}`,
+        ...(currentDate ? [`Current Date: ${currentDate}`] : []),
+        ...(sessionId ? [`Session ID: ${JSON.stringify(sessionId)}`] : []),
+        ...(incarnationId
+          ? [`Incarnation ID: ${JSON.stringify(incarnationId)}`]
+          : []),
+        ...(messageIdentity?.seq !== undefined
+          ? [`Message seq: ${messageIdentity.seq}`]
+          : []),
+        ...(mainConversationFrame !== undefined
+          ? [`Thread: ${JSON.stringify(mainConversationFrame)}`]
+          : []),
+        ...turnContext,
+      ].join("\n"),
+    );
+  } else if (!isCharacterAuthoringSession && currentDate) {
+    inputSections.push("# Current Date\n\n" + currentDate);
   }
 
   if (userMessageText) {
@@ -377,6 +473,7 @@ export function composeProviderPrompt(
         input.inputProvenance,
         false,
         input,
+        compactContext ? "codex" : "default",
       ),
     );
   }

@@ -6,7 +6,7 @@ Characterの表現と作業結果を分けます。コードや提出用成果�
 
 ## Metadataと必要時取得
 
-`Conversation Thread`は、Mainの入力が属する[画面と同じ会話枠](session-history.md#main列の初期枠子session枠)を指す。その枠の履歴が必要な場合は、`session.list_messages`に`Message Identity`が指すMainを`target`として指定し、`thread`を渡す。
+`Session Context`の`Thread`（Codex）または`Conversation Thread`は、Mainの入力が属する[画面と同じ会話枠](session-history.md#main列の初期枠子session枠)を指す。その枠の履歴が必要な場合は、`session.list_messages`の`target`に入力を保存したMainのSession IDとIncarnation IDを指定し、会話枠を`thread`として渡す。
 
 `Reply To`は送信時に選んだ一通を指す。元の本文が必要なら、返信先のSessionを対象に、`seq`で`session.get_message`、`receiptId`で`session.get_execution_input`を使う。最終回答のTurn IDが示されている場合は取得結果と照合する。
 

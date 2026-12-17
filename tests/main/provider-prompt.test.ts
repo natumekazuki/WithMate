@@ -295,7 +295,7 @@ it("Local PRのレビュー通知とCI完了はProviderに別の起点として�
 
 // @test-value v2
 // kind = "contract"
-// claim = "4Providerの新規/継続入力は同じ人格・Role・現在日時・元依頼をsystem/inputの所定境界へ渡す"
+// claim = "新規/継続入力は人格・元依頼を保ち、CodexだけRoleと日時をSession Contextにまとめる"
 // oracle = { type = "contract", ref = "docs/design/prompt-composition.md" }
 // fault = "Provider固有経路で日時をsystemへ固定するかRole・人格・元依頼を取り落とす"
 // observable = "4adapter.composePromptのsystemBodyText/inputBodyText/logicalPrompt"
@@ -303,8 +303,8 @@ it("Local PRのレビュー通知とCI完了はProviderに別の起点として�
 // scope = "provider共通の新規/継続prompt"
 // lifecycle = "permanent"
 // @end-test-value
-/** 4社のアダプターが新規・継続の両方で人格とRoleをシステム側、現在日時と原依頼を入力側へ分ける。 */
-it("4Providerで新規/継続の共通prompt境界を保つ", () => {
+/** Codex の定型指示を外しても、他 Provider と Character の出力は変えない。 */
+it("CodexだけRoleと日時を入力にまとめ、他Providerのprompt境界を保つ", () => {
   for (const adapter of [
     new CodexAdapter(),
     new CopilotAdapter(),
@@ -316,19 +316,30 @@ it("4Providerで新規/継続の共通prompt境界を保つ", () => {
       base.session.threadId = threadId;
       const prompt = adapter.composePrompt(base);
       assert.match(prompt.systemBodyText, /# Kernel\n人格の正本文。/);
-      assert.match(prompt.systemBodyText, /# Session Role\n\nexecutor$/);
-      assert.match(
-        prompt.systemBodyText,
-        /Submission alone does not notify the user\..*call pr_request_approval for the latest version\..*Only the WithMate GUI user can allow host CI or approve or revoke approval\..*Wait for GUI approval before merging through the Local PR\. Do not substitute direct Git merge\./u,
-      );
       assert.match(
         prompt.systemBodyText,
         /成果物は、明示指定がなければrepository・提出先の文体と形式を優先/,
       );
-      assert.equal(
-        prompt.inputBodyText,
-        "# Current Date\n\n2026-11-01T12:00:00.000+09:00\n\n# User Input\n\n依頼本文",
-      );
+      if (adapter instanceof CodexAdapter) {
+        assert.doesNotMatch(
+          prompt.logicalPrompt.composedText,
+          /# WithMate Local PR|# Session Role/,
+        );
+        assert.equal(
+          prompt.inputBodyText,
+          "# Session Context\n\nRole: executor\nCurrent Date: 2026-11-01T12:00:00.000+09:00\n\n# User Input\n\n依頼本文",
+        );
+      } else {
+        assert.match(prompt.systemBodyText, /# Session Role\n\nexecutor$/);
+        assert.match(
+          prompt.systemBodyText,
+          /Submission alone does not notify the user\..*call pr_request_approval for the latest version\..*Only the WithMate GUI user can allow host CI or approve or revoke approval\..*Wait for GUI approval before merging through the Local PR\. Do not substitute direct Git merge\./u,
+        );
+        assert.equal(
+          prompt.inputBodyText,
+          "# Current Date\n\n2026-11-01T12:00:00.000+09:00\n\n# User Input\n\n依頼本文",
+        );
+      }
       assert.equal(prompt.logicalPrompt.systemText, prompt.systemBodyText);
       assert.equal(prompt.logicalPrompt.inputText, prompt.inputBodyText);
       assert.equal(
@@ -336,6 +347,106 @@ it("4Providerで新規/継続の共通prompt境界を保つ", () => {
         prompt.systemBodyText + "\n\n" + prompt.inputBodyText,
       );
     }
+});
+
+/** 受信済みの通知は観測時の事実を一度だけ渡し、GUIの再送・編集とは区別する。 */
+it("CodexのLocal PR通知は対象の組・記録イベントを保ち、編集時は本文を残す", () => {
+  const adapter = new CodexAdapter();
+  const base = input();
+  const notice: LocalPrReviewNotice = {
+    id: "163ff7b9-f5f4-468b-b0f6-273c957cb156",
+    prId: "d8229e52-427d-4fe7-8760-52137002c682",
+    title: "通知の対象",
+    version: 2,
+    headCommit: "a".repeat(40),
+    targetBranch: "refs/heads/main",
+    targetCommit: "b".repeat(40),
+    changes: ["approved", "target-changed"],
+  };
+  const send = {
+    operation: "send",
+    targetSessionId: "recipient",
+    targetIncarnationId: "recipient-inc",
+  } as const;
+  const origin = {
+    kind: "local-pr-review",
+    localPrReview: notice,
+    ...send,
+  } as const;
+  const userMessage = formatLocalPrReviewNotice(notice);
+  const initial = adapter.composePrompt({
+    ...base,
+    userMessage,
+    inputProvenance: { origin, originalChanged: false },
+  }).inputBodyText;
+  assert.equal(
+    initial.split("\n\n# Local PR Review Notification\n\n")[1],
+    [
+      "Source: WithMate Local PR",
+      "Event: GUI approval recorded · Target changed",
+      `PR: ${notice.prId}`,
+      `Title: "${notice.title}"`,
+      "Version: 2",
+      `Head commit: ${notice.headCommit}`,
+      "Target branch: refs/heads/main",
+      `Target commit: ${notice.targetCommit}`,
+    ].join("\n"),
+  );
+  assert.doesNotMatch(initial, /# Input Provenance|# User Input|pr_merge/u);
+  assert.ok(!initial.includes(notice.id));
+
+  const retry = {
+    origin: { kind: "gui", ...send },
+    originalChanged: false,
+    retrySource: {
+      receiptId: "source-receipt",
+      turnId: "42",
+      changedSinceAcceptance: false,
+      origin,
+    },
+  } as const;
+  const unchanged = adapter.composePrompt({
+    ...base,
+    userMessage,
+    inputProvenance: retry,
+  }).inputBodyText;
+  assert.match(
+    unchanged,
+    /Sender: GUI user.*\n[\s\S]*Original sender: WithMate Local PR/u,
+  );
+  assert.match(
+    unchanged,
+    /# Retried Local PR Review Notification\n\nSource: WithMate Local PR/u,
+  );
+  assert.equal(unchanged.split(notice.prId).length, 2);
+  const edited = adapter.composePrompt({
+    ...base,
+    userMessage: "この承認は保留して",
+    inputProvenance: { ...retry, originalChanged: true },
+  }).inputBodyText;
+  assert.match(
+    edited,
+    /Original Local PR review:\nEvent: GUI approval recorded/u,
+  );
+  assert.match(edited, /# User Input\n\nこの承認は保留して$/u);
+
+  const revocation: LocalPrReviewNotice = {
+    ...notice,
+    headCommit: undefined,
+    targetCommit: null,
+    changes: ["approval-revoked"],
+  };
+  const older = adapter.composePrompt({
+    ...base,
+    userMessage: formatLocalPrReviewNotice(revocation),
+    inputProvenance: {
+      origin: { ...origin, localPrReview: revocation },
+      originalChanged: false,
+    },
+  }).inputBodyText;
+  assert.match(older, /Event: GUI approval revoked/u);
+  assert.match(older, /Target commit: null$/u);
+  assert.doesNotMatch(older, /Head commit:|approval recorded/u);
 });
 
 // @test-value v2
@@ -397,6 +508,13 @@ it("Session種別・owner・toggleを適用し作業境界を保つ", () => {
   assert.equal(authoring.inputBodyText, "# User Input\n\n依頼本文");
   assert.ok(!authoring.systemBodyText.includes("# Session Role"));
   assert.ok(!authoring.systemBodyText.includes("# WithMate Local PR"));
+  assert.deepEqual(
+    new CodexAdapter().composePrompt({
+      ...base,
+      session: { ...base.session, sessionKind: "character-authoring" },
+    }),
+    authoring,
+  );
   const neutral = composeProviderPrompt({
     ...base,
     session: { ...base.session, characterRuntimeSnapshot: null },
@@ -616,6 +734,17 @@ it("返信の必要IDのみを来歴と原文の間に置く", () => {
   assert.equal(
     reply.inputBodyText,
     plain.inputBodyText.replace("# User Input", replyTo + "# User Input"),
+  );
+  const codex = new CodexAdapter().composePrompt({
+    ...common,
+    mainConversationFrame: target,
+    replyTo: { target, seq: 4, finalAnswerTurnId: "7" },
+  });
+  assert.ok(
+    codex.inputBodyText.includes(`Thread: ${JSON.stringify(target)}\n`),
+  );
+  assert.ok(
+    codex.inputBodyText.endsWith(replyTo + "# User Input\n\n" + copiedHeading),
   );
   const receiptId = "11111111-1111-4111-8111-111111111111";
   const receipt = composeProviderInput("補足", undefined, false, {
