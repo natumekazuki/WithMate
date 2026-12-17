@@ -55,7 +55,7 @@ test("起点Roleと同一retryを保持し、入力編集で新しい作成試�
       launchDialogAttemptRef,
       launchLifetimeRef,
       launchStarting: false,
-      /** 起動ダイアログ外への結果引き継ぎは観測しない。 */ onLaunchError:
+      /** 起動ダイアログ外への結果引き継ぎは観測しない。 */ onLaunchIssue:
         () => {},
       mateState: null,
       mateProfile: null,

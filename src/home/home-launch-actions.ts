@@ -24,18 +24,15 @@ import {
 export type HomeLaunchSessionCreator = (
   input: CreateSessionRequest,
 ) => Promise<Session | SessionSummary | null>;
-/** 通常の起動通知、前提データの準備状態、作成結果に関する失敗を区別する。 */
+/** 通常の起動通知、前提データの準備状態、作成結果の未確認を区別する。 */
 export type HomeLaunchFeedbackSource =
-  "launch" | "readiness" | "creation-error";
-/** ダイアログの外で扱う失敗。保存を確認した場合だけ既知の Session を開ける。 */
-export type HomeLaunchFailure = {
+  "launch" | "readiness" | "creation-unconfirmed";
+/** 保存結果が未確認の試行と、保存済み Session の窓起動失敗を区別する。 */
+export type HomeLaunchIssue = {
   requestId: string;
   title: string;
   detail: string;
-} & (
-  | { kind: "window-failed"; sessionId: string }
-  | { kind: "creation-error" | "unconfirmed" }
-);
+} & ({ kind: "window-failed"; sessionId: string } | { kind: "unconfirmed" });
 /** 結果不明からの同じ試行の再実行に使う、ID を含む確定済みの作成入力。 */
 export type HomeLaunchCreationAttempt = { request?: CreateSessionRequest };
 
@@ -112,7 +109,7 @@ export type StartHomeLaunchInput = {
   ) => void;
   setLaunchStarting: (launchStarting: boolean) => void;
   isCurrentAttempt: () => boolean;
-  onLaunchError: (failure: HomeLaunchFailure) => void;
+  onLaunchIssue: (issue: HomeLaunchIssue) => void;
   upsertSessionSummary: (summary: HomeSessionSummary) => void;
   random?: () => number;
 };
@@ -186,31 +183,22 @@ export async function startHomeLaunch(
       title: sessionInput.taskTitle,
     };
     /** IPC の例外は保存前とは限らないため、同じ要求を再利用できる状態を保つ。 */
-    const reportCreationProblem = (
-      kind: "creation-error" | "unconfirmed",
-      detail: string,
-    ) => {
+    const reportUnconfirmedCreation = (detail: string) => {
       if (input.isCurrentAttempt()) {
-        input.setLaunchFeedback(
-          detail || "Could not confirm session creation.",
-          "creation-error",
-        );
+        input.setLaunchFeedback(detail, "creation-unconfirmed");
       } else {
-        input.onLaunchError({ ...resultTarget, kind, detail });
+        input.onLaunchIssue({ ...resultTarget, kind: "unconfirmed", detail });
       }
     };
     let createdSession: Awaited<ReturnType<HomeLaunchSessionCreator>>;
     try {
       createdSession = await input.createSession(sessionInput);
     } catch (error) {
-      reportCreationProblem(
-        "creation-error",
-        error instanceof Error ? error.message : "",
-      );
+      reportUnconfirmedCreation(error instanceof Error ? error.message : "");
       return;
     }
     if (!createdSession) {
-      reportCreationProblem("unconfirmed", "");
+      reportUnconfirmedCreation("");
       return;
     }
 
@@ -223,7 +211,7 @@ export async function startHomeLaunch(
     try {
       await input.openSessionWindow(createdSession.id);
     } catch (error) {
-      input.onLaunchError({
+      input.onLaunchIssue({
         ...resultTarget,
         kind: "window-failed",
         sessionId: createdSession.id,

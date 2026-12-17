@@ -102,7 +102,7 @@ import type {
 import { useHomeSessionMonitor } from "./use-home-session-monitor.js";
 import {
   type HomeLaunchFeedbackSource,
-  type HomeLaunchFailure,
+  type HomeLaunchIssue,
 } from "./home-launch-actions.js";
 
 import type { HomeRightPaneView } from "./HomeHeader.js";
@@ -239,7 +239,7 @@ export default function HomeApp() {
     message: "",
     source: "launch" as HomeLaunchFeedbackSource,
   });
-  /** 起動時の通知を、準備待ちや作成失敗の表示を分けられるよう発生元と一緒に保存する。 */
+  /** 起動時の通知を、準備待ちや作成未確認の表示を分けられるよう発生元と一緒に保存する。 */
   const setLaunchFeedback = (
     message: string,
     source: HomeLaunchFeedbackSource = "launch",
@@ -248,7 +248,7 @@ export default function HomeApp() {
   };
   const [launchStarting, setLaunchStarting] = useState(false);
   const launchLifetimeRef = useRef<HomeLaunchLifetime>({ starting: false });
-  const [launchFailures, setLaunchFailures] = useState<HomeLaunchFailure[]>([]);
+  const [launchIssues, setLaunchIssues] = useState<HomeLaunchIssue[]>([]);
   const [mateState, setMateState] = useState<MateStorageState | null>(null);
   const [mateLoadStatus, setMateLoadStatus] =
     useState<ProviderLaunchLoadStatus>("loading");
@@ -828,7 +828,7 @@ export default function HomeApp() {
   const { request: launchRequest, draft: submittedLaunchDraft } =
     launchLifetimeRef.current;
   const retryRequest =
-    launchFeedbackState.source === "creation-error" &&
+    launchFeedbackState.source === "creation-unconfirmed" &&
     matchesHomeLaunchRequest(launchDraft, submittedLaunchDraft, launchRequest)
       ? launchRequest
       : undefined;
@@ -924,7 +924,9 @@ export default function HomeApp() {
 
   const launchFeedback =
     launchFeedbackState.source === "launch" ? launchFeedbackState.message : "";
-  const launchCreationError = retryRequest ? launchFeedbackState.message : "";
+  const launchCreationDetail = retryRequest
+    ? launchFeedbackState.message
+    : undefined;
   const randomLaunchWaiting = randomLaunchReadiness !== null;
   useEffect(() => {
     if (!randomLaunchWaiting) {
@@ -941,9 +943,8 @@ export default function HomeApp() {
     launchDialogAttemptRef,
     launchStarting,
     launchLifetimeRef,
-    /** タブや別の起動ダイアログを切り替えても、未解決のエラーを残す。 */
-    onLaunchError: (failure) =>
-      setLaunchFailures((current) => [failure, ...current]),
+    /** タブや別の起動ダイアログを切り替えても、未解決の結果を残す。 */
+    onLaunchIssue: (issue) => setLaunchIssues((current) => [issue, ...current]),
     mateState,
     mateProfile,
     enabledLaunchProviders,
@@ -967,7 +968,7 @@ export default function HomeApp() {
     /** 作成結果の未確認は、表示中の入力ではなく送信済みの要求に属する。 */
     clearLaunchFeedbackOnEdit: () =>
       setLaunchFeedbackState((current) =>
-        current.source === "creation-error"
+        current.source === "creation-unconfirmed"
           ? current
           : { message: "", source: "launch" },
       ),
@@ -1279,7 +1280,7 @@ export default function HomeApp() {
         projection: launchProjection,
         canUsePrimaryFeatures,
         launchFeedback,
-        launchCreationError,
+        launchCreationDetail,
         launchStarting,
         characterLoadError: launchCharacterCatalog.error,
         onRetryLaunchCharacters: homeLaunchHandlers.onRetryLaunchCharacters,
@@ -1320,11 +1321,11 @@ export default function HomeApp() {
       content={selectedDashboardPanel}
       launchErrors={
         <HomeLaunchErrors
-          failures={launchFailures}
+          issues={launchIssues}
           onOpenSession={openSessionWindow}
           onShowRecentSessions={() => changeHomeView("recentSessions")}
           onDismiss={(requestId) =>
-            setLaunchFailures((current) =>
+            setLaunchIssues((current) =>
               current.filter((entry) => entry.requestId !== requestId),
             )
           }

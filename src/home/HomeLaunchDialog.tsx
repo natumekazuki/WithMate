@@ -41,7 +41,7 @@ export type HomeLaunchDialogProps = {
   canStartSession: boolean;
   launchFeedback: string;
   randomLaunchReadiness?: ReturnType<typeof resolveRandomHomeLaunchReadiness>;
-  launchCreationError?: string;
+  launchCreationDetail?: string;
   launchStarting: boolean;
   onClose: () => void;
   onChangeTitle: (value: string) => void;
@@ -80,7 +80,7 @@ export function HomeLaunchDialog({
   canStartSession,
   launchFeedback,
   randomLaunchReadiness,
-  launchCreationError = "",
+  launchCreationDetail,
   launchStarting,
   onClose,
   onChangeTitle,
@@ -112,9 +112,10 @@ export function HomeLaunchDialog({
   const resolvedCharacterLoadStatus =
     characterLoadStatus ?? (charactersLoaded ? "loaded" : "loading");
   const providerLoadReady = providerLoadStatus === "loaded";
+  const creationUnconfirmed = launchCreationDetail !== undefined;
   const readiness =
     !launchStarting &&
-    !launchCreationError &&
+    !creationUnconfirmed &&
     !launchFeedback &&
     providerLoadReady &&
     resolvedCharacterLoadStatus === "loaded"
@@ -146,10 +147,10 @@ export function HomeLaunchDialog({
           cancelPlacement="start"
           feedback={
             !launchStarting &&
-            (launchCreationError ? (
+            (creationUnconfirmed ? (
               <LaunchDialogError
-                key={launchCreationError}
-                message={launchCreationError}
+                key={launchCreationDetail}
+                message={launchCreationDetail}
                 label="Session Creation Details"
                 announcement="Check Recent Sessions before trying again."
                 unconfirmed
@@ -168,7 +169,7 @@ export function HomeLaunchDialog({
               <LoadingIndicator label={readiness.message} inline />
             ) : null)
           }
-          retry={!!launchCreationError}
+          retry={!!creationUnconfirmed}
           startButtonDisabled={!canStartSession || !providerLoadReady}
           startButtonBusy={launchStarting}
           onCancel={onClose}

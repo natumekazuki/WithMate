@@ -2,16 +2,17 @@ import { useRef, useState } from "react";
 
 import { ButtonContent } from "../ui/button-content.js";
 import { CloseButton } from "../ui/close-button.js";
-import type { HomeLaunchFailure } from "./home-launch-actions.js";
+import { ErrorDetailsButton, ErrorDetailsIcon } from "../ui/error-details.js";
+import type { HomeLaunchIssue } from "./home-launch-actions.js";
 
 /** 作成済みなら窓だけを開き直し、確認できていない要求は履歴へ案内する。 */
 function LaunchErrorRow({
-  failure,
+  issue,
   onDismiss,
   onOpenSession,
   onShowRecentSessions,
 }: {
-  failure: HomeLaunchFailure;
+  issue: HomeLaunchIssue;
   onDismiss: () => void;
   onOpenSession: (sessionId: string) => Promise<void>;
   onShowRecentSessions: () => void;
@@ -19,13 +20,12 @@ function LaunchErrorRow({
   const rowRef = useRef<HTMLElement>(null);
   const [opening, setOpening] = useState(false);
   const [openError, setOpenError] = useState<string>();
-  const label =
-    failure.kind === "window-failed"
-      ? "Could Not Open Session"
-      : failure.kind === "creation-error"
-        ? "Could Not Start Session"
-        : "Could Not Confirm Session Creation";
-  const detail = openError ?? failure.detail;
+  const unconfirmed = issue.kind === "unconfirmed";
+  const label = unconfirmed ? "Creation Unconfirmed" : "Could Not Open Session";
+  const detail = openError ?? issue.detail;
+  const detailsLabel = unconfirmed
+    ? "Session Creation Details"
+    : "Session Window Error Details";
 
   /** 操作中の行だけを除いたときに操作を続けられるようにし、別の操作に移ったフォーカスは奪わない。 */
   const dismiss = () => {
@@ -40,26 +40,35 @@ function LaunchErrorRow({
   };
 
   return (
-    <article ref={rowRef} className="load-error home-launch-error">
-      <div className="home-launch-error-copy" role="alert">
-        <p>
-          <strong>{failure.title}</strong>: {label}
-        </p>
-        {detail ? <p>{detail}</p> : null}
-      </div>
+    <article ref={rowRef} className="home-launch-error">
+      {detail ? (
+        <ErrorDetailsButton
+          label={`${detailsLabel} for ${issue.title}`}
+          message={detail}
+          neutral={unconfirmed}
+        />
+      ) : (
+        <ErrorDetailsIcon neutral={unconfirmed} />
+      )}
+      <p
+        className="home-launch-error-copy"
+        role={unconfirmed ? "status" : "alert"}
+      >
+        <strong>{issue.title}</strong>: {label}
+      </p>
       <button
         className="drawer-toggle compact secondary"
         type="button"
         disabled={opening}
         aria-busy={opening || undefined}
         onClick={async () => {
-          if (failure.kind !== "window-failed") {
+          if (issue.kind !== "window-failed") {
             onShowRecentSessions();
             return;
           }
           setOpening(true);
           try {
-            await onOpenSession(failure.sessionId);
+            await onOpenSession(issue.sessionId);
             dismiss();
           } catch (error) {
             setOpenError(error instanceof Error ? error.message : undefined);
@@ -69,41 +78,39 @@ function LaunchErrorRow({
         }}
       >
         <ButtonContent busy={opening}>
-          {failure.kind === "window-failed"
-            ? "Open Session"
-            : "Recent Sessions"}
+          {unconfirmed ? "Recent Sessions" : "Open Session"}
         </ButtonContent>
       </button>
       <CloseButton
-        ariaLabel={`Dismiss error for ${failure.title}`}
+        ariaLabel={`Dismiss Launch Issue for ${issue.title}`}
         onClose={dismiss}
       />
     </article>
   );
 }
 
-/** 通常の Home では、起動欄の外で起きた失敗だけをタブに関係なく表示する。 */
+/** 起動欄の外で対応が必要な結果だけを、タブに関係なく表示する。 */
 export function HomeLaunchErrors({
-  failures,
+  issues,
   onDismiss,
   onOpenSession,
   onShowRecentSessions,
 }: {
-  failures: readonly HomeLaunchFailure[];
+  issues: readonly HomeLaunchIssue[];
   onDismiss: (requestId: string) => void;
   onOpenSession: (sessionId: string) => Promise<void>;
   onShowRecentSessions: () => void;
 }) {
-  if (!failures.length) return null;
+  if (!issues.length) return null;
   return (
-    <section className="home-launch-errors" aria-label="Session Launch Errors">
-      {failures.map((failure) => (
+    <section className="home-launch-errors" aria-label="Session Launch Issues">
+      {issues.map((issue) => (
         <LaunchErrorRow
-          key={failure.requestId}
-          failure={failure}
+          key={issue.requestId}
+          issue={issue}
           onOpenSession={onOpenSession}
           onShowRecentSessions={onShowRecentSessions}
-          onDismiss={() => onDismiss(failure.requestId)}
+          onDismiss={() => onDismiss(issue.requestId)}
         />
       ))}
     </section>

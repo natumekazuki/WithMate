@@ -8,7 +8,7 @@ type HomeLaunchDialogPropsInput = {
   projection: HomeLaunchProjection;
   canUsePrimaryFeatures: boolean;
   launchFeedback: string;
-  launchCreationError?: string;
+  launchCreationDetail?: string;
   launchStarting: boolean;
   characterLoadError?: string;
   onRetryLaunchCharacters?: () => void;
@@ -31,7 +31,7 @@ export function buildHomeLaunchDialogProps({
   projection,
   canUsePrimaryFeatures,
   launchFeedback,
-  launchCreationError,
+  launchCreationDetail,
   launchStarting,
   characterLoadError,
   onRetryLaunchCharacters,
@@ -72,7 +72,7 @@ export function buildHomeLaunchDialogProps({
     canStartSession,
     launchFeedback,
     randomLaunchReadiness: projection.randomLaunchReadiness,
-    launchCreationError,
+    launchCreationDetail,
     launchStarting,
     onClose,
     onChangeTitle,

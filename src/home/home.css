@@ -124,21 +124,18 @@
 }
 
 .home-launch-error {
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--surface);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 8px;
 }
 
 .home-launch-error-copy {
   flex: 1 1 240px;
   min-inline-size: 0;
-}
-
-.home-launch-error-copy > p + p {
-  color: var(--muted);
-  font-size: 0.84rem;
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .home-page.home-page-dashboard {

@@ -41,7 +41,7 @@ function button(container: Element, label: string) {
 
 // @test-value v2
 // kind = "invariant"
-// claim = "通常時と成功時にはエラー領域がなく、ダイアログ外の失敗は現在の入力やタブ・フォーカスを変えずに復旧できる"
+// claim = "通常・成功は表示せず、作成未確認と窓起動失敗を区別し、診断原文を詳細に分離して現在の操作を妨げずに復旧できる"
 // oracle = { type = "contract", ref = "docs/design/desktop-ui.md New Session dialog / GitHub Issue #753" }
 // fault = "古い完了が新しいdialogを閉じる、feedbackやbusyを書き換える、二重作成を許す、作成済みSessionを失うか無断でWindowを開く"
 // observable = "HomeAppの入力・選択・フォーカス、ダイアログとHomeの失敗表示、復旧時の作成要求数・遷移先・起動ID"
@@ -257,7 +257,7 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
 
   /** 通常時は存在しない、ダイアログ外の復旧面を調べる。 */
   const errors = () =>
-    container.querySelector('[aria-label="Session Launch Errors"]');
+    container.querySelector('[aria-label="Session Launch Issues"]');
 
   try {
     const { createRoot } = await import("react-dom/client");
@@ -384,11 +384,25 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
         } else {
           const failure = errors();
           assert.ok(failure);
-          assert.match(failure.textContent ?? "", /Could Not Start Session/);
           assert.match(
-            failure.querySelector('[role="alert"]')?.textContent ?? "",
-            /Old attempt failed/,
+            failure.querySelector('[role="status"]')?.textContent ?? "",
+            /Creation Unconfirmed/,
           );
+          assert.equal(failure.querySelector('[role="alert"]'), null);
+          assert.doesNotMatch(failure.textContent ?? "", /Old attempt failed/);
+          if (nextState === "editing") {
+            const details = button(
+              failure,
+              `Session Creation Details for Old ${label}`,
+            );
+            await act(async () => details.click());
+            const panel = dom.window.document.querySelector(
+              '[role="dialog"][aria-label^="Session Creation Details"]',
+            );
+            assert.ok(panel);
+            assert.match(panel.textContent ?? "", /Old attempt failed/);
+            await act(async () => details.click());
+          }
           await act(async () => button(failure, "Recent Sessions").click());
           assert.equal(
             tab("Recent Sessions").getAttribute("aria-selected"),
@@ -396,7 +410,7 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
           );
           assert.equal(requests.length, beforeRequests);
           await act(async () =>
-            button(failure, `Dismiss error for Old ${label}`).click(),
+            button(failure, `Dismiss Launch Issue for Old ${label}`).click(),
           );
           assert.equal(errors(), null);
           await act(async () => tab("Monitor").click());
@@ -428,6 +442,22 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
       "通常成功は窓を開くだけでエラー領域を作らない",
     );
 
+    await openDraft("No creation response in dialog");
+    const noResponse = await start();
+    await act(async () => noResponse.response.resolve(null));
+    assert.match(
+      dialog().querySelector('.launch-error [role="status"]')?.textContent ??
+        "",
+      /Check Recent Sessions before trying again/,
+    );
+    assert.equal(
+      dialog().querySelector('[aria-label="Session Creation Details"]'),
+      null,
+    );
+    assert.equal(button(dialog(), "Retry").disabled, false);
+    assert.equal(errors(), null);
+    await act(async () => button(dialog(), "Cancel").click());
+
     await openDraft("Creation not confirmed");
     const unconfirmed = await start();
     await act(async () => button(dialog(), "Cancel").click());
@@ -441,8 +471,13 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
     const unknownFailure = errors();
     assert.ok(unknownFailure);
     assert.match(
-      unknownFailure.querySelector('[role="alert"]')?.textContent ?? "",
-      /Creation not confirmed: Could Not Confirm Session Creation/,
+      unknownFailure.querySelector('[role="status"]')?.textContent ?? "",
+      /Creation not confirmed: Creation Unconfirmed/,
+    );
+    assert.equal(unknownFailure.querySelector('[role="alert"]'), null);
+    assert.equal(
+      unknownFailure.querySelector('[aria-haspopup="dialog"]'),
+      null,
     );
     assert.equal(dom.window.document.activeElement, focused);
     assert.equal(tab("Characters").getAttribute("aria-selected"), "true");
@@ -462,7 +497,7 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
     await act(async () =>
       button(
         unknownFailure,
-        "Dismiss error for Creation not confirmed",
+        "Dismiss Launch Issue for Creation not confirmed",
       ).click(),
     );
     assert.equal(errors(), null);
@@ -488,8 +523,31 @@ test("閉じたNewの結果と後続操作を分離する", async () => {
     assert.ok(recovery);
     assert.match(
       recovery.querySelector('[role="alert"]')?.textContent ?? "",
-      /Could Not Open Session.*Window unavailable/,
+      /Saved before window failure: Could Not Open Session/,
     );
+    assert.doesNotMatch(recovery.textContent ?? "", /Window unavailable/);
+    const details = button(
+      recovery,
+      "Session Window Error Details for Saved before window failure",
+    );
+    details.focus();
+    await act(async () => details.click());
+    const panel = dom.window.document.querySelector(
+      '[role="dialog"][aria-label^="Session Window Error Details"]',
+    );
+    assert.ok(panel);
+    assert.match(panel.textContent ?? "", /Window unavailable/);
+    assert.equal(panel.hasAttribute("aria-modal"), false);
+    await act(async () =>
+      panel.dispatchEvent(
+        new dom.window.KeyboardEvent("keydown", {
+          key: "Escape",
+          bubbles: true,
+        }),
+      ),
+    );
+    assert.equal(dom.window.document.contains(panel), false);
+    assert.equal(dom.window.document.activeElement, details);
     await act(async () => tab("Characters").click());
     assert.equal(errors(), recovery);
     const requestCount = requests.length;
