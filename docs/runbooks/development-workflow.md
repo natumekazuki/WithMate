@@ -78,7 +78,7 @@ Windowsで作業branchのsmoke / 目視確認を行う場合は、対象Worktree
 & .\scripts\start-withmate-visual-check.ps1 -DataMode Copy
 ```
 
-このスクリプトは`%APPDATA%\WithMate-visual-check`を使用します。安全に識別できる既存のvisual check processがある場合は差し替えますが、インストール版WithMateは停止しません。
+動作検証には、Windowsが返す現在のユーザーのRoaming AppData配下の`WithMate-visual-check`だけを使用します。環境変数や引数で別の保存先に差し替えません。`Copy`の読み取り元は同じRoaming AppData配下の`WithMate`です。安全に識別できる既存のvisual check processがある場合は差し替えますが、インストール版WithMateは停止しません。
 
 検証専用データの退避や、置き換えのたびの確認は不要です。エージェントは起動前に、並行する作業が同じ検証環境を使っていないことを確認してください。
 
@@ -100,7 +100,7 @@ PR本文やユーザーの確認に使う画面のスクリーンショットは
 
 起動・終了時は次のルールを守ってください。
 
-- 検証用環境の起動はスクリプト経由に統一し、Electronや`release/win-unpacked/WithMate.exe`の直接起動で代替しません。手動で`WITHMATE_USER_DATA_PATH`や`--withmate-visual-check`を付けても、同じ管理対象になるとは限りません。配布物自体の検証は別目的として扱い、この検証用user dataを共用しません。
+- 検証用環境は必ずこのスクリプトで起動します。Electronや`release/win-unpacked/WithMate.exe`の直接起動や、保存先を手動で指定する起動では代替しません。配布物自体の検証は別目的として扱い、この検証用user dataを共用しません。
 - Electronが見つからない場合も別の実行ファイルへ独断で切り替えません。スクリプトは`package-lock.json`指定versionのElectronを探索・準備します。失敗した場合はその原因を確認します。
 - ロックが残って停止した場合は、使用中のプロセスの実行ファイルpath、引数、user dataを照合し、対象を安全に特定できた場合だけ終了します。アプリ名だけで一括終了したり、`lockfile`を削除して起動を強行したりしません。対象を特定できない場合は停止したまま確認を依頼します。
 - 検証終了時は、自分が起動した検証用アプリだけを終了し、ロック解放を確認します。ユーザーが継続利用するために残す場合は、起動中であることと終了対象を引き継ぎます。インストール版WithMateには触れません。
