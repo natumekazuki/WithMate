@@ -4599,14 +4599,41 @@ test("conversation column は連続queueの各応答とcanonical行identityを�
         ? kind === "session"
           ? "failed"
           : "interrupted"
-        : kind === "session" && firstReceiptState === "running"
+        : firstReceiptState === "running"
           ? "canceled"
           : null;
       if (nonSuccess) {
         const savedMentionedRows = mentionedResponseRowKeys(column());
+        if (nonSuccess === "canceled") {
+          assert.equal(store.getSnapshot().length, 0);
+          saved = [...saved, { role: "user", text: "prompt-5" }];
+        }
         live = { ...run(5), mentionsUser: true };
         await render();
         const fifthResponseKey = column().messageKeys?.at(-1);
+        if (nonSuccess === "canceled") {
+          const otherTurn = {
+            ...receipt(6),
+            state: "starting" as const,
+            userMessageSeq: null,
+          };
+          const supplemental = {
+            ...receipt(7),
+            state: "starting" as const,
+            turnId: "turn-5",
+            inputTurnId: "native-turn-5",
+            userMessageSeq: null,
+          };
+          active = [receipt(5), otherTurn, supplemental];
+          await act(async () => changed?.(kind));
+          for (const unrelated of [otherTurn, supplemental])
+            terminals.set(unrelated.requestId, {
+              ...unrelated,
+              state: "canceled",
+            });
+          active = [receipt(5)];
+          await act(async () => changed?.(kind));
+        }
         live = null;
         await render();
         assert.deepEqual(mentionedResponseRowKeys(column()), [

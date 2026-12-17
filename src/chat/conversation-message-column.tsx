@@ -1324,12 +1324,13 @@ export function useConversationMessageColumn({
   /** 追加入力の成否ではなく、この応答を所有する Turn 自体の終端を照合する。 */
   const isUnsuccessfulResponse = (turnId: string | undefined) =>
     !!turnId &&
-    allQueue.receipts.some(
-      (receipt) =>
-        receipt.turnId === turnId &&
-        !receipt.inputTurnId &&
-        (receipt.state === "canceled" || isFailedTurnReceipt(receipt)),
-    );
+    (allQueue.isResponseTurnCanceled(turnId) ||
+      allQueue.receipts.some(
+        (receipt) =>
+          receipt.turnId === turnId &&
+          !receipt.inputTurnId &&
+          (receipt.state === "canceled" || isFailedTurnReceipt(receipt)),
+      ));
   /** 保存待ちの本文は維持しつつ、非成功が確定した応答の宛先だけを外す。 */
   const positionBridge = <T extends Omit<ResponseBridge, "text">>(
     candidate: T,

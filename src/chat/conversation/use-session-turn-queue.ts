@@ -1010,6 +1010,16 @@ export function useSessionTurnQueue(
       ),
     receipts,
     queuedReceipts,
+    /** 表示用受付から外れた確定取消も、同じ会話世代の開始 Turn なら照合できる。 */
+    isResponseTurnCanceled: (turnId: string) =>
+      enabled &&
+      Array.from(canceledReceipts.values()).some(
+        (receipt) =>
+          receipt.sessionId === sessionId &&
+          receipt.incarnationId === incarnationId &&
+          receipt.turnId === turnId &&
+          receipt.inputTurnId == null,
+      ),
     announcement:
       enabled && announcement?.owner === owner ? announcement.message : "",
     actionFailures: enabled ? actionFailures : EMPTY_ACTION_FAILURES,
