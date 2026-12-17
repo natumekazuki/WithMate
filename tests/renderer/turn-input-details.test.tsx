@@ -23,7 +23,7 @@ import type {
   SessionTurnQueueReceipt,
 } from "../../src-shared/session/session-turn-queue.js";
 
-/** 結果を一つの吹き出しにまとめても子ごとの本文と状態を取り違えず、内部の配送情報を表示しない。 */
+/** 子ごとの送信元・本文・状態を取り違えず、内部の配送情報を表示しない。 */
 test("subagent return displays the source and result for each child without links", () => {
   const batch = [
     ["Lemon", "completed", "Finished the check."],

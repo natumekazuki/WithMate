@@ -1347,7 +1347,7 @@ export function SessionMessageColumn({
             ) ?? []),
           ].find((card) => card.dataset.sentInstructionKey === reply.sentKey)
         : row?.querySelector<HTMLElement>(
-            ":scope > .message-row > .message-card",
+            ":scope > .message-row > :is(.message-card, .managed-subagent-result-stack)",
           );
       if (!target) {
         if (!row && requestedMessageJumpRef.current !== messageJumpRequest) {
@@ -3160,6 +3160,11 @@ export function SessionMessageColumn({
                         const displayedRole = isSessionOrigin
                           ? "session-origin"
                           : message.role;
+                        // 返信や折りたたみの対象は、保存された一つの入力のまま保つ。
+                        const splitManagedResults =
+                          shouldRenderFullMessage &&
+                          (read.managedResults?.length ?? 0) > 1;
+                        const messageCardClassName = `message-card ${displayedRole}${senderTheme ? " has-sender-theme" : ""}${message.accent ? " accent" : ""}${artifact ? " has-artifact" : ""}${isMessageCollapsed ? " is-collapsed" : ""}${isMessageCollapsed && shouldRenderFullMessage ? " is-find-temporary-expanded" : ""}${replySelected ? " is-reply-selected" : ""}${messageJumpHighlight?.reply && messageJumpHighlight.reply.isCurrent() && !messageJumpHighlight.reply.sentKey && messageJumpHighlight.reply.seq === savedReplySourceIndexes?.[absoluteIndex] ? " is-reply-jump-target" : ""}`;
                         return (
                           <article
                             className={`message-row ${displayedRole}${isAwaitingSavedResponse || absoluteIndex === sharedPendingIndex ? " pending-row" : ""}${message.accent ? " accent" : ""}${
@@ -3218,7 +3223,11 @@ export function SessionMessageColumn({
                               />
                             ) : null}
                             <div
-                              className={`message-card ${displayedRole}${senderTheme ? " has-sender-theme" : ""}${message.accent ? " accent" : ""}${artifact ? " has-artifact" : ""}${isMessageCollapsed ? " is-collapsed" : ""}${isMessageCollapsed && shouldRenderFullMessage ? " is-find-temporary-expanded" : ""}${replySelected ? " is-reply-selected" : ""}${messageJumpHighlight?.reply && messageJumpHighlight.reply.isCurrent() && !messageJumpHighlight.reply.sentKey && messageJumpHighlight.reply.seq === savedReplySourceIndexes?.[absoluteIndex] ? " is-reply-jump-target" : ""}`}
+                              className={
+                                splitManagedResults
+                                  ? "managed-subagent-result-stack"
+                                  : messageCardClassName
+                              }
                               style={
                                 senderTheme
                                   ? ({
@@ -3386,6 +3395,11 @@ export function SessionMessageColumn({
                                       displayOrigin && (
                                         <ManagedSubagentResultContent
                                           results={read.managedResults}
+                                          resultCardClassName={
+                                            splitManagedResults
+                                              ? messageCardClassName
+                                              : undefined
+                                          }
                                           origin={displayOrigin}
                                           context={inputReadContext}
                                           onError={read.setReadError}

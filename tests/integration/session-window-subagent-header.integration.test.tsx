@@ -183,9 +183,7 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
   main.incarnationId = "benchmark-main-incarnation";
   main.messages = [
     { role: "user", text: "Give the child a task.", historyIndex: 0 },
-    { role: "assistant", text: "The task was sent.", historyIndex: 1 },
   ];
-  main.messageCount = main.messages.length;
   const list = api.listAuxiliarySessions;
   const get = api.getAuxiliarySession;
   const [manual] = await list("benchmark-main");
@@ -201,7 +199,7 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     receiptId: "main-child-initial",
     sequence: 1,
     sourceTurnId: "main-turn",
-    sourceMessageSeq: 1,
+    sourceMessageSeq: 3,
     target: {
       kind: "auxiliary",
       sessionId: mainChild.id,
@@ -244,9 +242,22 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     status: ["failed", "canceled", "completed"][index],
     response: `Result from managed child ${index + 1}.`,
   }));
-  const resultText =
-    MANAGED_SUBAGENT_RESULT_PREFIX + JSON.stringify(resultRows);
-  main.messages.push({ role: "user", text: resultText, historyIndex: 2 });
+  const managedReturns = [resultRows.slice(0, 2), resultRows.slice(2)];
+  main.messages.push(
+    ...managedReturns.map((rows, index) => ({
+      role: "user" as const,
+      text: MANAGED_SUBAGENT_RESULT_PREFIX + JSON.stringify(rows),
+      historyIndex: index + 1,
+      turnInput: {
+        turnId: delivery.sourceTurnId,
+        nativeTurnId: "native-caller-turn",
+        queueId: `managed-return-${index}`,
+        state: "confirmed" as const,
+        attachments: [],
+      },
+    })),
+    { role: "assistant", text: "The task was sent.", historyIndex: 3 },
+  );
   main.messageCount = main.messages.length;
   const childMessages = [
     { role: "user" as const, text: delivery.text, historyIndex: 0 },
@@ -275,6 +286,19 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     statusListeners.add(listener);
     return () => statusListeners.delete(listener);
   };
+  const savedResultSources = new Map(
+    managedReturns.map((rows, index) => [
+      JSON.stringify({
+        target: {
+          kind: "main",
+          sessionId: main.id,
+          incarnationId: main.incarnationId,
+        },
+        receiptId: `managed-return-${index}`,
+      }),
+      rows,
+    ]),
+  );
   /** Main に ALL と初期会話を表示し、履歴選択が戻ることを確認する。 */
   api.readSessionExecution = (async (
     owner: string,
@@ -282,17 +306,9 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
     request: unknown,
   ) =>
     operation === "read_conversation_threads"
-      ? { ok: true, initialMessageIndexes: [0, 1, 2], children: [] }
+      ? { ok: true, initialMessageIndexes: [0, 1, 2, 3], children: [] }
       : operation === "read_turn_input_display" &&
-          JSON.stringify(request) ===
-            JSON.stringify({
-              target: {
-                kind: "main",
-                sessionId: main.id,
-                incarnationId: main.incarnationId,
-              },
-              messageSeq: 2,
-            })
+          savedResultSources.has(JSON.stringify(request))
         ? {
             ok: true,
             origin: {
@@ -301,9 +317,11 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
               actorKind: "auxiliary",
               actorSessionId: mainChild.id,
               actorIncarnationId: mainChild.createdAt,
+              actorMainSessionId: main.id,
+              actorSnapshot: delivery.origin.targetSnapshot,
               targetSessionId: main.id,
               targetIncarnationId: main.incarnationId,
-              subagentResults: resultRows,
+              subagentResults: savedResultSources.get(JSON.stringify(request)),
             },
           }
         : operation === "read_turn_input_display" &&
@@ -635,6 +653,15 @@ test("managed Subagent headers preserve the caller's conversation and draft", as
       ),
     ];
     assert.equal(links.length, 3);
+    const resultCards = links.map((link) => link.closest(".message-card"));
+    assert.equal(new Set(resultCards.slice(0, 2)).size, 2);
+    assert.deepEqual(
+      resultCards.map((card) => card?.querySelector(".rich-text")?.textContent),
+      resultRows.map((result) => result.response),
+    );
+    assert.equal(resultCards[0]?.parentElement, resultCards[1]?.parentElement);
+    assert.equal(resultCards[0]?.parentElement?.closest(".message-card"), null);
+    assert.equal(resultCards[2]?.parentElement?.tagName, "ARTICLE");
     for (const [index, label] of ["Failed", "Stopped"].entries()) {
       const route = links[index]!;
       const status = find(`[role="img"][aria-label="${label}"]`, route);

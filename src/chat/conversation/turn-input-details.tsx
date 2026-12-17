@@ -781,17 +781,22 @@ export function ManagedSubagentResultContent({
   origin,
   context,
   onError,
+  resultCardClassName,
   ...messageContext
 }: Omit<ComponentProps<typeof MessageRichText>, "text"> & {
   results: NonNullable<ReturnType<typeof readManagedSubagentResults>>;
   origin: SessionTurnQueueOrigin | SessionSteerOrigin;
   context?: TurnInputReadContext;
   onError?: (message: string) => void;
+  resultCardClassName?: string;
 }) {
   return (
     <div className="managed-subagent-results">
       {results.map((result) => (
-        <div key={result.turnId ?? result.requestId}>
+        <div
+          key={result.turnId ?? result.requestId}
+          className={resultCardClassName}
+        >
           <SessionOriginRoute
             origin={origin}
             managedResult={result}
