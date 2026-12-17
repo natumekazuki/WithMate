@@ -1061,16 +1061,46 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       (await readConditions("pr_conditions_list", guiVersion)).entries[0].text,
       conditionText,
     );
-    const included = await cli("pr-condition-update", {
+    const includeCommon = {
       prId: idA,
       version: 1,
-      change: { action: "include", repositoryConditionId: common.id },
-    });
+      change: {
+        action: "include",
+        repositoryConditionId: common.id,
+        expectedText: common.text,
+      },
+    };
+    const staleInclusion = await cli("pr-condition-update", includeCommon);
+    assert.equal(staleInclusion.value.code, "CONDITION_CHANGED");
+    assert.equal(staleInclusion.value.effect, "none");
+    /** 公開経路の違いで、取り込みの拒否や重複の扱いが変わらないことを確かめる。 */
+    const includeViaMcp = async (input: typeof includeCommon) =>
+      (
+        await client.callTool({
+          name: `${toolPrefix}pr_condition_update`,
+          arguments: input,
+        })
+      ).structuredContent;
+    assert.deepEqual(await includeViaMcp(includeCommon), staleInclusion.value);
+    assert.deepEqual(
+      (await readConditions("pr_conditions_list", { prId: idA, version: 1 }))
+        .entries,
+      [],
+    );
+    includeCommon.change.expectedText = "Check the updated boundaries";
+    const included = await cli("pr-condition-update", includeCommon);
     assert.equal(included.exit, 0, JSON.stringify(included.value));
     assert.equal(
       included.value.data.entries[0].text,
       "Check the updated boundaries",
     );
+    const duplicateInclusion = await includeViaMcp(includeCommon);
+    assert.ok(
+      typeof duplicateInclusion === "object" &&
+        duplicateInclusion !== null &&
+        "code" in duplicateInclusion,
+    );
+    assert.equal(duplicateInclusion.code, "CONDITION_ALREADY_INCLUDED");
     assert.equal(
       (
         await cli("pr-repository-condition-update", {

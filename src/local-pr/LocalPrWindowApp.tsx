@@ -1067,11 +1067,18 @@ export default function LocalPrWindowApp({
                     version={currentVersion.version}
                     revision={contentRevision + detailRevision}
                     disabled={busy || detail.loading || !!detail.error}
-                    onEditing={(active) => {
+                    onEditing={(active, savedVersion) => {
                       setConditionEditVersion(
                         active ? currentVersion.version : null,
                       );
-                      if (!active) openDeferredPr();
+                      if (
+                        !active &&
+                        !openDeferredPr() &&
+                        version !== null &&
+                        savedVersion !== undefined &&
+                        savedVersion !== version
+                      )
+                        setVersion(savedVersion);
                     }}
                   />
                 )}
@@ -1113,7 +1120,7 @@ function PrConditions({
   version: number;
   revision: number;
   disabled: boolean;
-  onEditing: (active: boolean) => void;
+  onEditing: (active: boolean, savedVersion?: number) => void;
 }) {
   const [reload, setReload] = useState(0);
   const load = useCallback(

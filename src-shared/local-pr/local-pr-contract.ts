@@ -393,6 +393,7 @@ export const localPrAgentInput = {
       z.strictObject({
         action: z.literal("include"),
         repositoryConditionId: id,
+        expectedText: localPrConditionText,
       }),
       z.strictObject({
         action: z.literal("judge"),

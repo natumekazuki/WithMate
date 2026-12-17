@@ -48,7 +48,7 @@ export function LocalPrConditions({
   latestVersion: number;
   open: boolean;
   disabled: boolean;
-  onEditing: (active: boolean) => void;
+  onEditing: (active: boolean, savedVersion?: number) => void;
 }) {
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState("");
@@ -231,9 +231,9 @@ export function LocalPrConditions({
           data={data}
           latestVersion={latestVersion}
           open={open}
-          onClose={() => {
+          onClose={(savedVersion) => {
             setEditor(null);
-            onEditing(false);
+            onEditing(false, savedVersion);
             if (
               !document.activeElement ||
               document.activeElement === document.body
@@ -262,9 +262,10 @@ function ConditionDialog({
   data: Conditions;
   latestVersion: number;
   open: boolean;
-  onClose: () => void;
+  onClose: (savedVersion?: number) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const savedVersion = useRef<number>(undefined);
   const titleId = useId();
   const original = editor.kind !== "include" ? editor.entry : undefined;
   const [{ data: target, entry: existing }, setTarget] = useState({
@@ -272,29 +273,59 @@ function ConditionDialog({
     entry: original,
   });
   const [checked, setCandidate] = useState<Conditions | null>(null);
-  const [body, setBody] = useState(original?.text ?? "");
-  const [tags, setTags] = useState(original?.tags ?? []);
+  const [bodyDraft, setBody] = useState<string>();
+  const [tagsDraft, setTagsDraft] = useState<string[]>();
   const [tag, setTag] = useState("");
-  const [status, setStatus] = useState(original?.judgment?.status ?? "OK");
-  const [evidence, setEvidence] = useState(
-    original?.judgment && "evidence" in original.judgment
-      ? original.judgment.evidence
-      : "",
+  const [statusDraft, setStatus] = useState<keyof typeof judgmentStates>();
+  const [evidenceDraft, setEvidence] = useState<string>();
+  const [reasonDraft, setReason] = useState<string>();
+  const [included, selectIncluded] = useState<LocalPrRepositoryCondition>();
+  const [catalog, setCatalog] = useState<LocalPrRepositoryCondition[] | null>(
+    null,
   );
-  const [reason, setReason] = useState(
-    original?.judgment?.status === "OutOfScope" ? original.judgment.reason : "",
-  );
-  const [included, selectIncluded] = useState("");
+  const [catalogError, setCatalogError] = useState("");
+  const [catalogAttempt, setCatalogAttempt] = useState(0);
   const [removing, setRemoving] = useState(false);
   const [pending, setPending] = useState(false);
   const [rechecking, setRechecking] = useState(false);
   const [changed, setChanged] = useState(false);
   const [error, setError] = useState("");
+  // 未編集の項目は、再確認前の入力ではなく、新しく確認した対象から読む。
+  const currentBody = existing?.text ?? "";
+  const currentTags = existing?.tags ?? [];
+  const currentStatus = existing?.judgment?.status ?? "OK";
+  const currentEvidence =
+    existing?.judgment && "evidence" in existing.judgment
+      ? existing.judgment.evidence
+      : "";
+  const currentReason =
+    existing?.judgment?.status === "OutOfScope" ? existing.judgment.reason : "";
+  const body = bodyDraft ?? currentBody;
+  const tags = tagsDraft ?? currentTags;
+  const status = statusDraft ?? currentStatus;
+  const evidence = evidenceDraft ?? currentEvidence;
+  const reason = reasonDraft ?? currentReason;
+  /** タグを元に戻した場合も、再確認では現在のタグを採用する。 */
+  const setTags = (next: string[]) =>
+    setTagsDraft(
+      next.length === currentTags.length &&
+        next.every((value, index) => value === currentTags[index])
+        ? undefined
+        : next,
+    );
   const stale = changed || target.version < latestVersion;
   const candidate =
     checked && checked.version >= latestVersion ? checked : null;
   const candidateEntry = candidate?.entries.find(
     ({ id }) => id === original?.id,
+  );
+  const canUseCurrent =
+    open && !!candidate?.editable && (!original || !!candidateEntry);
+  const available = catalog?.filter(
+    ({ id }) => !(candidate ?? target).entries.some((entry) => entry.id === id),
+  );
+  const selected = available?.find(
+    ({ id, text }) => id === included?.id && text === included.text,
   );
   const title = removing
     ? "Remove Condition"
@@ -324,7 +355,11 @@ function ConditionDialog({
                 : { status, evidence },
           }
         : editor.kind === "include"
-          ? { action: "include", repositoryConditionId: included }
+          ? {
+              action: "include",
+              repositoryConditionId: selected?.id ?? "",
+              expectedText: selected?.text ?? "",
+            }
           : {
               action: "put",
               ...(existing
@@ -341,7 +376,25 @@ function ConditionDialog({
   const canSave =
     open && !stale && !pending && !rechecking && (!original || !!existing);
 
-  /** 対象の更新と入力の書き換えを分け、再確認した本文だけを次の保存対象にする。 */
+  useEffect(() => {
+    if (editor.kind !== "include") return;
+    let active = true;
+    void api
+      .execute("pr_repository_conditions_list", { repositoryId })
+      .then((result) => {
+        if (!active) return;
+        if (result.ok) setCatalog(result.data.entries);
+        else setCatalogError(result.message);
+      })
+      .catch((failure: unknown) => {
+        if (active) setCatalogError(String(failure));
+      });
+    return () => {
+      active = false;
+    };
+  }, [api, editor.kind, repositoryId, catalogAttempt]);
+
+  /** 版だけでなく、取り込む共通観点も現在の本文と取り込み状況を確認する。 */
   const reviewCurrent = async () => {
     setRechecking(true);
     setCandidate(null);
@@ -362,6 +415,25 @@ function ConditionDialog({
         setError(current.message);
         return;
       }
+      if (editor.kind === "include") {
+        const common = await api.execute("pr_repository_conditions_list", {
+          repositoryId,
+        });
+        if (!common.ok) {
+          setError(common.message);
+          return;
+        }
+        setCatalog(common.data.entries);
+        setCatalogError("");
+        selectIncluded((previous) =>
+          common.data.entries.find(
+            ({ id, text }) =>
+              id === previous?.id &&
+              text === previous.text &&
+              !current.data.entries.some((entry) => entry.id === id),
+          ),
+        );
+      }
       setCandidate(current.data);
     } catch (failure) {
       setError(String(failure));
@@ -378,7 +450,7 @@ function ConditionDialog({
       className="local-pr-dialog"
       ref={dialog}
       aria-labelledby={titleId}
-      onClose={onClose}
+      onClose={() => onClose(savedVersion.current)}
       onCancel={(event) => {
         if (pending || rechecking) event.preventDefault();
       }}
@@ -395,17 +467,22 @@ function ConditionDialog({
             .execute("pr_condition_update", request.data)
             .then((result) => {
               if (result.ok) {
+                savedVersion.current = result.data.version;
                 dialog.current?.close();
               } else {
                 if (
                   [
                     "CONDITION_CHANGED",
                     "CONDITION_NOT_FOUND",
+                    "CONDITION_ALREADY_INCLUDED",
                     "VERSION_CHANGED",
                     "PR_CHANGED",
+                    "PR_NOT_OPEN",
                   ].includes(result.code)
-                )
+                ) {
                   setChanged(true);
+                  setCandidate(null);
+                }
                 setError(
                   result.effect === "unknown"
                     ? `${result.message} Refresh before retrying.`
@@ -421,108 +498,158 @@ function ConditionDialog({
         {(removing || editor.kind === "judge") && existing && (
           <div className="local-pr-condition-text">{existing.text}</div>
         )}
-        {!removing && editor.kind === "edit" && (
-          <>
-            <label>
-              Condition
-              <textarea
-                value={body}
-                maxLength={4000}
-                rows={3}
-                required
-                onChange={(event) => setBody(event.target.value)}
-              />
-            </label>
-            <div role="group" aria-label="Tags" className="local-pr-ci-group">
-              {tags.map((value) => (
-                <button
-                  key={value}
-                  className="local-pr-condition-tag"
-                  type="button"
-                  aria-label={`Remove Tag: ${value}`}
-                  onClick={() => setTags(tags.filter((tag) => tag !== value))}
+        {!removing && (
+          <fieldset
+            className="local-pr-condition-form local-pr-condition-fields"
+            disabled={pending || rechecking}
+          >
+            {editor.kind === "edit" && (
+              <>
+                <label>
+                  Condition
+                  <textarea
+                    value={body}
+                    maxLength={4000}
+                    rows={3}
+                    required
+                    onChange={(event) =>
+                      setBody(
+                        event.target.value === currentBody
+                          ? undefined
+                          : event.target.value,
+                      )
+                    }
+                  />
+                </label>
+                <div
+                  role="group"
+                  aria-label="Tags"
+                  className="local-pr-ci-group"
                 >
-                  {value} ×
-                </button>
-              ))}
-            </div>
-            <div className="local-pr-ci-group">
-              <input
-                aria-label="Tag"
-                placeholder="Tag"
-                value={tag}
-                maxLength={100}
-                onChange={(event) => setTag(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    setTags(nextTags);
-                    setTag("");
-                  }
-                }}
-              />
-              <button
-                type="button"
-                disabled={!tag.trim()}
-                onClick={() => {
-                  setTags(nextTags);
-                  setTag("");
-                }}
-              >
-                Add Tag
-              </button>
-            </div>
-          </>
-        )}
-        {editor.kind === "judge" && (
-          <>
-            <label>
-              Result
-              <select
-                value={status}
-                onChange={(event) =>
-                  setStatus(event.target.value as keyof typeof judgmentStates)
-                }
-              >
-                {Object.entries(judgmentStates).map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {status === "OutOfScope" ? (
-              <label>
-                Reason
-                <textarea
-                  value={reason}
-                  maxLength={4000}
-                  required
-                  onChange={(event) => setReason(event.target.value)}
-                />
-              </label>
-            ) : (
-              <label>
-                Evidence
-                <textarea
-                  value={evidence}
-                  maxLength={10000}
-                  rows={3}
-                  required
-                  onChange={(event) => setEvidence(event.target.value)}
-                />
-              </label>
+                  {tags.map((value) => (
+                    <button
+                      key={value}
+                      className="local-pr-condition-tag"
+                      type="button"
+                      aria-label={`Remove Tag: ${value}`}
+                      onClick={() =>
+                        setTags(tags.filter((tag) => tag !== value))
+                      }
+                    >
+                      {value} ×
+                    </button>
+                  ))}
+                </div>
+                <div className="local-pr-ci-group">
+                  <input
+                    aria-label="Tag"
+                    placeholder="Tag"
+                    value={tag}
+                    maxLength={100}
+                    onChange={(event) => setTag(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.key === "Enter" &&
+                        !event.nativeEvent.isComposing
+                      ) {
+                        event.preventDefault();
+                        setTags(nextTags);
+                        setTag("");
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={!tag.trim()}
+                    onClick={() => {
+                      setTags(nextTags);
+                      setTag("");
+                    }}
+                  >
+                    Add Tag
+                  </button>
+                </div>
+              </>
             )}
-          </>
-        )}
-        {editor.kind === "include" && (
-          <RepositoryConditionPicker
-            api={api}
-            repositoryId={repositoryId}
-            entries={target.entries}
-            selected={included}
-            select={selectIncluded}
-          />
+            {editor.kind === "judge" && (
+              <>
+                <label>
+                  Result
+                  <select
+                    value={status}
+                    onChange={(event) => {
+                      const next = event.target
+                        .value as keyof typeof judgmentStates;
+                      setStatus(next === currentStatus ? undefined : next);
+                    }}
+                  >
+                    {Object.entries(judgmentStates).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {status === "OutOfScope" ? (
+                  <label>
+                    Reason
+                    <textarea
+                      value={reason}
+                      maxLength={4000}
+                      required
+                      onChange={(event) =>
+                        setReason(
+                          event.target.value === currentReason
+                            ? undefined
+                            : event.target.value,
+                        )
+                      }
+                    />
+                  </label>
+                ) : (
+                  <label>
+                    Evidence
+                    <textarea
+                      value={evidence}
+                      maxLength={10000}
+                      rows={3}
+                      required
+                      onChange={(event) =>
+                        setEvidence(
+                          event.target.value === currentEvidence
+                            ? undefined
+                            : event.target.value,
+                        )
+                      }
+                    />
+                  </label>
+                )}
+              </>
+            )}
+            {editor.kind === "include" &&
+              (catalogError ? (
+                <div className="local-pr-read-error" role="alert">
+                  {catalogError}{" "}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCatalogError("");
+                      setCatalogAttempt((value) => value + 1);
+                    }}
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : available ? (
+                <RepositoryConditionPicker
+                  entries={available}
+                  selected={selected?.id}
+                  select={selectIncluded}
+                />
+              ) : (
+                <LoadingIndicator inline label="Loading Common Conditions" />
+              ))}
+          </fieldset>
         )}
         {error && (
           <div className="app-notification error local-pr-error" role="alert">
@@ -537,11 +664,26 @@ function ConditionDialog({
             {target.version < latestVersion && (
               <span role="status">New Version · v{latestVersion}</span>
             )}
-            {!candidate ? (
+            {candidate && (
+              <div className="local-pr-condition-text">
+                v{candidate.version}
+                {candidateEntry
+                  ? ` · ${candidateEntry.text}`
+                  : original
+                    ? " · Condition Removed"
+                    : ""}
+              </div>
+            )}
+            {!canUseCurrent ? (
               <div>
                 <button
                   type="button"
-                  disabled={!open || pending || rechecking}
+                  disabled={
+                    !open ||
+                    pending ||
+                    rechecking ||
+                    (editor.kind === "include" && !catalog && !catalogError)
+                  }
                   onClick={() => void reviewCurrent()}
                 >
                   <ButtonContent busy={rechecking}>
@@ -550,32 +692,21 @@ function ConditionDialog({
                 </button>
               </div>
             ) : (
-              <>
-                <div className="local-pr-condition-text">
-                  v{candidate.version}
-                  {candidateEntry
-                    ? ` · ${candidateEntry.text}`
-                    : original
-                      ? " · Condition Removed"
-                      : ""}
-                </div>
-                <div>
-                  <button
-                    type="button"
-                    disabled={
-                      !candidate.editable || (!!original && !candidateEntry)
-                    }
-                    onClick={() => {
-                      setTarget({ data: candidate, entry: candidateEntry });
-                      setCandidate(null);
-                      setChanged(false);
-                      setError("");
-                    }}
-                  >
-                    Use Current
-                  </button>
-                </div>
-              </>
+              <div>
+                <button
+                  type="button"
+                  disabled={pending || rechecking}
+                  onClick={() => {
+                    if (!candidate) return;
+                    setTarget({ data: candidate, entry: candidateEntry });
+                    setCandidate(null);
+                    setChanged(false);
+                    setError("");
+                  }}
+                >
+                  Use Current
+                </button>
+              </div>
             )}
           </section>
         )}
@@ -593,7 +724,7 @@ function ConditionDialog({
             {editor.kind === "edit" && existing && !removing && (
               <button
                 type="button"
-                disabled={pending}
+                disabled={pending || rechecking}
                 onClick={() => setRemoving(true)}
               >
                 Remove…
@@ -622,59 +753,16 @@ function ConditionDialog({
 
 /** 追加候補は現在の共通観点だけを表示し、取り込み済みの条件は選択させない。 */
 function RepositoryConditionPicker({
-  api,
-  repositoryId,
   entries,
   selected,
   select,
 }: {
-  api: LocalPrWindowApi;
-  repositoryId: string;
-  entries: Conditions["entries"];
-  selected: string;
-  select: (id: string) => void;
+  entries: LocalPrRepositoryCondition[];
+  selected?: string;
+  select: (entry?: LocalPrRepositoryCondition) => void;
 }) {
-  const [data, setData] = useState<LocalPrRepositoryCondition[] | null>(null);
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
   const [query, setQuery] = useState("");
-  useEffect(() => {
-    let active = true;
-    void api
-      .execute("pr_repository_conditions_list", { repositoryId })
-      .then((result) => {
-        if (!active) return;
-        if (result.ok) setData(result.data.entries);
-        else setError(result.message);
-      })
-      .catch((failure: unknown) => {
-        if (active) setError(String(failure));
-      });
-    return () => {
-      active = false;
-    };
-  }, [api, repositoryId, attempt]);
-  if (error)
-    return (
-      <div className="local-pr-read-error" role="alert">
-        {error}{" "}
-        <button
-          type="button"
-          onClick={() => {
-            setError("");
-            setAttempt((value) => value + 1);
-          }}
-        >
-          Retry
-        </button>
-      </div>
-    );
-  if (!data)
-    return <LoadingIndicator inline label="Loading Common Conditions" />;
-  const available = filterLocalPrConditions(
-    data.filter(({ id }) => !entries.some((entry) => entry.id === id)),
-    { query },
-  );
+  const available = filterLocalPrConditions(entries, { query });
   return (
     <>
       <input
@@ -684,7 +772,7 @@ function RepositoryConditionPicker({
         value={query}
         onChange={(event) => {
           setQuery(event.target.value);
-          select("");
+          select();
         }}
       />
       {available.length === 0 ? (
@@ -702,7 +790,7 @@ function RepositoryConditionPicker({
                 type="radio"
                 name="condition"
                 checked={selected === id}
-                onChange={() => select(id)}
+                onChange={() => select({ id, text, tags })}
               />
               <span>
                 {text}

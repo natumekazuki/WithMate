@@ -51,7 +51,6 @@ import {
 } from "./local-pr-ci-service.js";
 import {
   newLocalPrConditionContents,
-  requireCondition,
   requireCurrentCondition,
   snapshotLocalPrCondition,
 } from "./local-pr-conditions.js";
@@ -1005,9 +1004,12 @@ export class LocalPrService {
     requireOpenVersion(record, version);
     switch (change.action) {
       case "include": {
-        const source = requireCondition(
+        const source = requireCurrentCondition(
           await ctx.store.readRepositoryConditions(record.repositoryId),
-          change.repositoryConditionId,
+          {
+            id: change.repositoryConditionId,
+            expectedText: change.expectedText,
+          },
         );
         if (entries.some((entry) => entry.id === source.id))
           throw new LocalPrError(
