@@ -6,6 +6,7 @@ import type {
   LocalPrChatRead,
 } from "../../src-shared/local-pr/local-pr-chat.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
+import { formatWithMateMarkdownLink } from "../../src-shared/window/withmate-open-link.js";
 import type {
   LocalPrComment,
   LocalPrCondition,
@@ -42,6 +43,7 @@ export type LocalPrSummary = Omit<
   | "currentTargetCommit"
   | keyof RegisteredRepository
   | "review"
+  | "markdownLink"
 > & {
   /** 最後に依頼した版を残し、Close 後に同じ版で再依頼しても再通知しない。 */
   lastApprovalRequest?: { version: number; active: boolean };
@@ -61,12 +63,16 @@ export function projectLocalPrApprovalRequest(
     : "preparing";
 }
 
-/** 内部の依頼履歴は返さず、現在の版の依頼状態を公開する。 */
+/** 現在の版の依頼状態と、版を特定しない共有リンクを保存済みの概要から作る。 */
 export function projectLocalPrSummary(summary: LocalPrSummary) {
   const { lastApprovalRequest: _lastApprovalRequest, ...publicSummary } =
     summary;
   return {
     ...publicSummary,
+    markdownLink: formatWithMateMarkdownLink(summary.title, {
+      kind: "local-pr",
+      prId: summary.id,
+    }),
     approvalRequest: projectLocalPrApprovalRequest(summary),
   };
 }

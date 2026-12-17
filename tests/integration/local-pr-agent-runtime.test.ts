@@ -69,6 +69,9 @@ async function createRepository(directory: string) {
           "commit.gpgsign=false",
           "-c",
           `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+          // 読み取り専用の照合で、OS の改行変換なしに追跡ファイルと blob を比べる。
+          "-c",
+          "core.autocrlf=false",
           ...args,
         ],
         { cwd: directory },
@@ -352,6 +355,7 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.equal(ciLogTool?.annotations?.readOnlyHint, true);
     assert.equal(ciLogTool?.description, cliSchema.pr_ci_log.description);
     for (const operation of [
+      "pr_get",
       "pr_create",
       "pr_submit",
       "pr_request_approval",
@@ -405,6 +409,10 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       process.execPath,
       [bundledCli, "help"],
       { env, cwd: directory, windowsHide: true },
+    );
+    assert.match(
+      helpResult.stdout,
+      /Paste the full markdownLink .* into Markdown in WithMate so a user can click it to view the latest PR submission/u,
     );
     const mcpInstructions = client.getInstructions() ?? "";
     for (const guidance of [helpResult.stdout, mcpInstructions]) {
@@ -783,6 +791,19 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     ).structuredContent as { ok: true; data: LocalPrData<"pr_create"> };
     assert.equal(secondPr.ok, true, JSON.stringify(secondPr));
     const idA: string = firstPr.value.data.id;
+    const markdownLink = `[Global PR](withmate://open/local-pr/${idA})`;
+    assert.equal(firstPr.value.data.markdownLink, markdownLink);
+    assert.equal(
+      secondPr.data.markdownLink,
+      `[Global PR](withmate://open/local-pr/${secondPr.data.id})`,
+    );
+    const mcpRead = (
+      await client.callTool({
+        name: `${toolPrefix}pr_get`,
+        arguments: { prId: idA },
+      })
+    ).structuredContent as { ok: true; data: LocalPrData<"pr_get"> };
+    assert.equal(mcpRead.data.markdownLink, markdownLink);
     const repositoryId: string = firstPr.value.data.repositoryId;
     assert.notEqual(repositoryId, secondPr.data.repositoryId);
     for (const prId of [idA, secondPr.data.id]) {

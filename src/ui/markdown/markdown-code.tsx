@@ -346,8 +346,8 @@ type MarkdownPreComponentProps = ComponentPropsWithoutRef<"pre"> & {
   node?: unknown;
 };
 
-/** コピー操作や図の展開を行わない画面にも、同じコードブロックのレイアウトを使う。 */
-export function MarkdownCodeBlock({
+/** 通常のコードとMermaidのフォールバックに同じコードブロックのレイアウトを使う。 */
+function MarkdownCodeBlock({
   className,
   node,
   ...props

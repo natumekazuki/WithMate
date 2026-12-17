@@ -715,6 +715,10 @@
   justify-self: start;
 }
 
+.local-pr-create-actions {
+  justify-content: space-between;
+}
+
 .local-pr-section-heading,
 .local-pr-description-toolbar,
 .local-pr-file-toolbar {

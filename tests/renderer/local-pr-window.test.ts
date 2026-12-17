@@ -107,6 +107,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     repositoryId: "repo-id",
     repositoryPath: "C:/a/sub/app/.git",
     title: "Review me",
+    markdownLink: `[Review me](withmate://open/local-pr/${id})`,
     description: "### Review notes\n\n**lowercase USER text**",
     targetBranch: "refs/heads/main",
     sourceBranch: "refs/heads/my-feature",
@@ -285,6 +286,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const approvals: LocalPrInput<"approve">[] = [];
   const approvalRequests: LocalPrInput<"pr_request_approval">[] = [];
   const reopenRequests: LocalPrInput<"pr_reopen">[] = [];
+  const createRequests: LocalPrInput<"pr_create">[] = [];
+  let createFails = true;
   const condition: LocalPrCondition = {
     id: "047387cf-1023-48be-9072-62e88e1e8891",
     text: "Review the submitted behavior",
@@ -313,6 +316,22 @@ test("local PR labels, dates, and independent window refreshes retain their boun
   const conditionUpdates: LocalPrInput<"pr_condition_update">[] = [];
   /** 両ウィンドウの PR 操作に決定的な応答を返し、読取障害とマージ・ログの応答待ちを制御する。 */
   const execute = async (operation: string, input: unknown) => {
+    if (operation === "pr_branches")
+      return {
+        ok: true,
+        data: {
+          branches: [
+            { ref: "refs/heads/feature", commit: sha },
+            { ref: "refs/heads/main", commit: sha },
+          ],
+        },
+      };
+    if (operation === "pr_create") {
+      createRequests.push(localPrGuiInput.pr_create.parse(input));
+      if (createFails)
+        return { ok: false, effect: "none", message: "Create failed" };
+      return { ok: true, data: { ...detail, id: randomUUID() } };
+    }
     if (operation === "pr_repository_conditions_list") {
       return {
         ok: true,
@@ -565,7 +584,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
           status: "failed",
           targetType: "external-url",
           target,
-          message: "Cannot open guide",
+          message: "The external URL could not be opened.",
         };
       return { status: "opened", targetType: "local-path", target };
     },
@@ -593,6 +612,8 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       };
     },
   };
+  (dom.window as unknown as Window).withmateOpenMarkdownPath =
+    api.openAttachment;
   const first = dom.window.document.getElementById("first");
   const second = dom.window.document.getElementById("second");
   assert.ok(first);
@@ -858,7 +879,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
       "C:/fixture/comment.txt",
       "https://example.test/docs",
     ]);
-    assert.deepEqual(alerts, ["Cannot open guide"]);
+    assert.deepEqual(alerts, ["The external URL could not be opened."]);
     await act(async () => image.dispatchEvent(new dom.window.Event("load")));
     await act(async () => image.closest("button")?.click());
     assert.ok(
@@ -1367,6 +1388,7 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     } finally {
       globalThis.requestAnimationFrame = previousAnimationFrame;
     }
+    await act(async () => button("Cancel").click());
 
     const another = {
       ...detail,
@@ -1456,6 +1478,90 @@ test("local PR labels, dates, and independent window refreshes retain their boun
     );
     assert.equal(matches.length, 1);
     await act(async () => matches[0].click());
+    assert.equal(
+      first.querySelector(".local-pr-id code")?.textContent,
+      another.id,
+    );
+
+    // 作成フォーム内のプレビューから開く場合も、失敗や一覧操作で下書きを失わない。
+    await act(async () => button("New PR").click());
+    const form = first.querySelector(".local-pr-form")!;
+    const title = form.querySelectorAll("input")[1];
+    const descriptionInput = form.querySelector("textarea")!;
+    const newTitle = "A new review";
+    await act(async () => {
+      const setInput = Object.getOwnPropertyDescriptor(
+        dom.window.HTMLInputElement.prototype,
+        "value",
+      )!.set!;
+      const setBody = Object.getOwnPropertyDescriptor(
+        dom.window.HTMLTextAreaElement.prototype,
+        "value",
+      )!.set!;
+      setInput.call(title, newTitle);
+      title.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+      setBody.call(descriptionInput, detail.markdownLink);
+      descriptionInput.dispatchEvent(
+        new dom.window.Event("input", { bubbles: true }),
+      );
+      button("Load Branches").click();
+    });
+    const [sourceSelect, targetSelect] = form.querySelectorAll("select");
+    await act(async () => {
+      sourceSelect.value = "refs/heads/feature";
+      sourceSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+      targetSelect.value = "refs/heads/main";
+      targetSelect.dispatchEvent(
+        new dom.window.Event("change", { bubbles: true }),
+      );
+      button("Preview").click();
+    });
+    (dom.window as unknown as Window).withmateOpenLink = async () => {
+      openListeners.forEach((listener) => listener(detail.id));
+      return { status: "opened" };
+    };
+    const internalLink = form.querySelector<HTMLAnchorElement>(
+      "a[href^='withmate:']",
+    )!;
+    await act(async () => internalLink.click());
+    assert.ok(form.isConnected);
+    assert.equal(title.value, newTitle);
+    const row = first.querySelector<HTMLButtonElement>(".local-pr-list-item")!;
+    assert.equal(row.disabled, true);
+    await act(async () => row.click());
+    assert.ok(form.isConnected);
+    await act(async () => button("Create PR").click());
+    assert.match(
+      first.querySelector("[role='alert']")?.textContent ?? "",
+      /Create failed/,
+    );
+    assert.equal(title.value, newTitle);
+    assert.equal(createRequests[0].description, detail.markdownLink);
+
+    // 成功時は作成結果より、最後に届いていた明示的な表示先を優先する。
+    await act(async () =>
+      openListeners.forEach((listener) => listener(another.id)),
+    );
+    createFails = false;
+    await act(async () => button("Create PR").click());
+    assert.equal(form.isConnected, false);
+    assert.equal(
+      first.querySelector(".local-pr-id code")?.textContent,
+      another.id,
+    );
+
+    await act(async () => button("New PR").click());
+    await act(async () =>
+      openListeners.forEach((listener) => listener(detail.id)),
+    );
+    await act(async () => button("Cancel").click());
+    assert.equal(
+      first.querySelector(".local-pr-id code")?.textContent,
+      detail.id,
+    );
+    await act(async () => row.click());
     assert.equal(
       first.querySelector(".local-pr-id code")?.textContent,
       another.id,
@@ -2362,11 +2468,13 @@ ${Array.from({ length: 95 }, (_, index) => ` // Context ${index + 6}`).join("\n"
     ),
     { version: 1, anchor: { ...anchor, startLine: 100, endLine: 100 } },
   );
+  const detailId = randomUUID();
   const detail: LocalPrDetail = {
-    id: randomUUID(),
+    id: detailId,
     repositoryId: "repo-id",
     repositoryPath: "C:/fixture/repo/.git",
     title: "Review diff",
+    markdownLink: `[Review diff](withmate://open/local-pr/${detailId})`,
     description: "",
     targetBranch: "refs/heads/main",
     sourceBranch: "refs/heads/feature",
@@ -2829,6 +2937,7 @@ test("local PR Change Target works on latest open PRs, highlights parent-merged 
     repositoryId: "repo-1",
     repositoryPath: "C:/fixture/repo/.git",
     title: "Retarget UI PR",
+    markdownLink: `[Retarget UI PR](withmate://open/local-pr/${prId})`,
     description: "Keep original summary",
     targetBranch: "refs/heads/main",
     sourceBranch: "refs/heads/feature",

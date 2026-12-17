@@ -375,6 +375,7 @@ import { LocalPrOverviewService } from "./local-pr/local-pr-overview-service.js"
 import type { HomeLocalPrChange } from "../src-shared/local-pr/local-pr-overview.js";
 import { SESSION_LOCAL_PR_CHANGED } from "../src-shared/local-pr/local-pr-chat.js";
 import { registerSessionLocalPrHandlers } from "./ipc/session-local-pr.js";
+import { registerMarkdownOpenLinkHandler } from "./ipc/markdown-open-link.js";
 import { LocalPrDesktopNotifications } from "./local-pr/local-pr-desktop-notifications.js";
 import {
   registerHomeLocalPrHandlers,
@@ -1532,6 +1533,19 @@ const localPrWindowService = new LocalPrWindowService({
   openAttachment: (target) => openPathTarget(target),
   imageReader: createSessionFileExplorerService,
 });
+
+/** Markdownを読むウィンドウでも、登録されたアプリ文書だけに保存対象の遷移を許可する。 */
+function authorizeMarkdownOpenLink(event: Electron.IpcMainInvokeEvent) {
+  const frame = event.senderFrame;
+  const window = BrowserWindow.fromWebContents(event.sender);
+  if (
+    window &&
+    frame &&
+    requireWindowEntryLoader().isAppDocument(window, frame.url)
+  )
+    return;
+  throw new Error("WithMate links are only available in app documents.");
+}
 
 /** DB 保守中は Home から保存済み PR を取得・表示できない。 */
 function getHomeLocalPrStorage() {
@@ -3001,6 +3015,35 @@ function requireMainInfrastructureRegistry(): MainInfrastructureRegistry<
             registerMainIpcHandlers: (ipc, deps) => {
               registerMainIpcHandlers(ipc, deps);
               localPrWindowService.register(ipc);
+              registerMarkdownOpenLinkHandler(
+                ipc,
+                authorizeMarkdownOpenLink,
+                async (target, assertCurrent) => {
+                  const generation = getLocalPrStorageOwner();
+                  const store = getLocalPrStore();
+                  if (!generation || !store)
+                    return {
+                      status: "failed",
+                      message: "The Pull Request store is unavailable.",
+                    };
+                  const repositoryId = await store.readLocalPrRepositoryId(
+                    target.prId,
+                  );
+                  await assertCurrent();
+                  if (generation !== getLocalPrStorageOwner())
+                    return {
+                      status: "failed",
+                      message: "The Pull Request store changed.",
+                    };
+                  if (!repositoryId)
+                    return {
+                      status: "failed",
+                      message: "The linked Pull Request could not be found.",
+                    };
+                  await localPrWindowService.openFromApp(target);
+                  return { status: "opened" };
+                },
+              );
               registerHomeLocalPrHandlers(ipc, {
                 /** 現在の Home だけを起動要求の送信元にできる。 */
                 homeWindow: () => requireAuxWindowService().getHomeWindow(),

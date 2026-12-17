@@ -59,8 +59,41 @@ export function coordinationNotificationText(
 export function coordinationDeliveryText(
   input: SessionTurnQueueCapturedInput,
 ): string {
+  return coordinationDeliveryDisplay(input)?.text ?? input.request.userMessage;
+}
+
+/** ユーザー回答の添付は、相談を起票した Main Session のフォルダーに保存される。 */
+export function coordinationFileSessionId(
+  actor: CoordinationActor | CoordinationRecord["initiator"] | null | undefined,
+  initiatorMainSessionId?: string,
+): string | undefined {
+  return actor?.kind === "user" ? initiatorMainSessionId : actor?.sessionId;
+}
+
+/** 保存済みの配送本文と、案内に併記する起票時の相談本文を取り出す。 */
+export function coordinationDeliveryDisplay(
+  input: SessionTurnQueueCapturedInput,
+) {
+  const delivery = input.coordination;
+  if (!delivery) return undefined;
   const notification = readCoordinationNotification(input);
-  return notification
-    ? coordinationNotificationText(notification)
-    : input.request.userMessage;
+  return {
+    id: delivery.id,
+    text: notification
+      ? coordinationNotificationText(notification)
+      : input.request.userMessage,
+    consultation: notification?.consultation,
+  };
+}
+
+/** 配送時に確定した出所を使い、受信側の作業領域を暗黙の起点にしない。 */
+export function coordinationDeliveryFileSessionId(
+  input: SessionTurnQueueCapturedInput,
+  recipientMainSessionId?: string,
+): string | undefined {
+  const delivery = input.coordination;
+  return coordinationFileSessionId(
+    delivery?.actor,
+    delivery?.operation === "answer" ? recipientMainSessionId : undefined,
+  );
 }

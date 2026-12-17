@@ -87,6 +87,7 @@ test("Local PR checks the renderer's location before opening approval", async ()
     repositoryId: "repo-id",
     repositoryPath: latestPath,
     title: "Weather",
+    markdownLink: `[Weather](withmate://open/local-pr/${prId})`,
     description: "",
     sourceBranch: "refs/heads/topic",
     targetBranch: "refs/heads/main",

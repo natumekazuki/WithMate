@@ -1255,6 +1255,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       targetBranch,
       sourceBranch: null,
       title: "Review",
+      markdownLink: `[Review](withmate://open/local-pr/${prId})`,
       description: "",
       createdBy: target,
       createdAt: "t",

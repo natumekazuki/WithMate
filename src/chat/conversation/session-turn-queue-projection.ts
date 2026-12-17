@@ -84,6 +84,9 @@ export function projectSessionTurnQueue(
     projection.messages.splice(index, 0, {
       role: "user",
       text: coordinationDeliveryText(input),
+      ...(input.coordination?.operation === "answer"
+        ? { isCoordinationAnswer: true }
+        : {}),
       ...(input.request.replyTo ? { replyTo: input.request.replyTo } : {}),
     });
     projection.keys.splice(index, 0, key);
@@ -160,12 +163,14 @@ export function projectSessionTurnQueue(
     );
     if (savedIndex >= 0) {
       projection.keys[savedIndex] = key;
-      if (receipt.captured.coordination)
+      const input = receipt.dispatched ?? receipt.captured;
+      if (input.coordination)
         projection.messages[savedIndex] = {
           ...projection.messages[savedIndex],
-          text: coordinationDeliveryText(
-            receipt.dispatched ?? receipt.captured,
-          ),
+          text: coordinationDeliveryText(input),
+          ...(input.coordination.operation === "answer"
+            ? { isCoordinationAnswer: true }
+            : {}),
         };
       if (receipt.state !== "completed" && receipt.state !== "canceled")
         metadata.set(key, receipt);

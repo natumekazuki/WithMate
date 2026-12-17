@@ -121,6 +121,7 @@ const prSummary = z.strictObject({
   targetBranch: branch,
   sourceBranch: branch.nullable(),
   title: z.string(),
+  markdownLink: z.string(),
   description: z.string(),
   createdBy: localPrActorSchema,
   createdAt: stamp,
