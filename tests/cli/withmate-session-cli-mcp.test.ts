@@ -1021,6 +1021,21 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       SessionScheduleAgentOperation | SessionCommandOperation
     >;
     const inputs: Record<FixtureOperation, Record<string, unknown>> = {
+      pr_repository_conditions_list: { repositoryId: "repo-id" },
+      pr_repository_condition_update: {
+        repositoryId: "repo-id",
+        change: { action: "put", text: "Review boundaries" },
+      },
+      pr_conditions_list: pr,
+      pr_condition_update: {
+        ...pr,
+        change: {
+          action: "judge",
+          id: operationId,
+          expectedText: "Review boundaries",
+          judgment: { status: "OK", evidence: "Verified" },
+        },
+      },
       pr_list: {},
       pr_branches: {},
       pr_get: { prId },
@@ -1240,6 +1255,7 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       targetBranch,
       sourceBranch: null,
       title: "Review",
+      markdownLink: `[Review](withmate://open/local-pr/${prId})`,
       description: "",
       createdBy: target,
       createdAt: "t",
@@ -1289,6 +1305,37 @@ test("bound CLI and MCP share dispatch, denial and unknown mutation outcome", as
       error: null,
     };
     const values: Record<FixtureOperation, Record<string, unknown>> = {
+      pr_repository_conditions_list: {
+        data: { repositoryId: "repo-id", entries: [] },
+      },
+      pr_repository_condition_update: {
+        data: {
+          repositoryId: "repo-id",
+          entries: [{ id: operationId, text: "Review boundaries", tags: [] }],
+        },
+      },
+      pr_conditions_list: { data: { ...pr, editable: true, entries: [] } },
+      pr_condition_update: {
+        data: {
+          ...pr,
+          editable: true,
+          entries: [
+            {
+              id: operationId,
+              text: "Review boundaries",
+              tags: [],
+              origin: { kind: "pr" },
+              judgment: {
+                status: "OK",
+                evidence: "Verified",
+                actor: target,
+                actorTitle: "Reviewer",
+                judgedAt: "t",
+              },
+            },
+          ],
+        },
+      },
       pr_list: { data: { entries: [submission], hasMore: false } },
       pr_branches: {
         data: {

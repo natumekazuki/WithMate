@@ -69,6 +69,9 @@ async function createRepository(directory: string) {
           "commit.gpgsign=false",
           "-c",
           `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+          // 読み取り専用の照合で、OS の改行変換なしに追跡ファイルと blob を比べる。
+          "-c",
+          "core.autocrlf=false",
           ...args,
         ],
         { cwd: directory },
@@ -466,6 +469,10 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
       "pr_ci_run",
       "pr_ci_cancel",
       "pr_ci_log",
+      "pr_repository_conditions_list",
+      "pr_repository_condition_update",
+      "pr_conditions_list",
+      "pr_condition_update",
     ]) {
       const tool = tools.find(
         ({ name }) => name === `${toolPrefix}${operation}`,
@@ -961,6 +968,73 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
         .approvalRequest,
       "awaiting-approval",
     );
+    /** 条件を公開経路で読み、同じ入力の配布 CLI と MCP を比較する。 */
+    const readConditions = async <
+      K extends "pr_conditions_list" | "pr_repository_conditions_list",
+    >(
+      operation: K,
+      input: LocalPrInput<K>,
+    ) => {
+      const command = await cli(operation.replaceAll("_", "-"), input);
+      assert.equal(command.exit, 0, JSON.stringify(command.value));
+      assert.deepEqual(
+        (
+          await client.callTool({
+            name: `${toolPrefix}${operation}`,
+            arguments: input,
+          })
+        ).structuredContent,
+        command.value,
+      );
+      return localPrAgentData[operation].parse(
+        command.value.data,
+      ) as LocalPrData<K>;
+    };
+    const conditionText = "Check render boundaries";
+    const repositoryAdded = await cli("pr-repository-condition-update", {
+      repositoryId,
+      change: {
+        action: "put",
+        text: conditionText,
+        tags: ["Renderer", "Accessibility", "renderer"],
+      },
+    });
+    assert.equal(
+      repositoryAdded.exit,
+      0,
+      JSON.stringify(repositoryAdded.value),
+    );
+    const [common] = (
+      await readConditions("pr_repository_conditions_list", {
+        repositoryId,
+        query: "rEnDer",
+        tags: ["ACCESSIBILITY", "renderer"],
+      })
+    ).entries;
+    assert.equal(common.text, conditionText);
+    assert.deepEqual(common.tags, ["Renderer", "Accessibility"]);
+    assert.deepEqual(
+      (
+        await readConditions("pr_repository_conditions_list", {
+          repositoryId,
+          tags: ["Renderer", "Not present"],
+        })
+      ).entries,
+      [],
+    );
+    assert.deepEqual(
+      (await readConditions("pr_conditions_list", { prId: idA, version: 1 }))
+        .entries,
+      [],
+    );
+    assert.deepEqual(
+      (
+        await readConditions("pr_repository_conditions_list", {
+          repositoryId: secondPr.data.repositoryId,
+        })
+      ).entries,
+      [],
+    );
     const guiPr = await globalApp.execute(
       null,
       { kind: "user" },
@@ -976,6 +1050,95 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     );
     assert.ok(guiPr.ok, JSON.stringify(guiPr));
     assert.deepEqual(guiPr.data.createdBy, { kind: "user" });
+    const guiVersion = { prId: guiPr.data.id, version: 1 };
+    assert.deepEqual(
+      (await readConditions("pr_conditions_list", guiVersion)).entries,
+      [
+        {
+          ...common,
+          origin: { kind: "repository", repositoryConditionId: common.id },
+          judgment: null,
+        },
+      ],
+    );
+    const repositoryEdited = await client.callTool({
+      name: `${toolPrefix}pr_repository_condition_update`,
+      arguments: {
+        repositoryId,
+        change: {
+          action: "put",
+          id: common.id,
+          expectedText: common.text,
+          text: "Check the updated boundaries",
+        },
+      },
+    });
+    assert.equal(
+      repositoryEdited.isError,
+      undefined,
+      JSON.stringify(repositoryEdited.structuredContent),
+    );
+    assert.equal(
+      (await readConditions("pr_conditions_list", guiVersion)).entries[0].text,
+      conditionText,
+    );
+    const includeCommon = {
+      prId: idA,
+      version: 1,
+      change: {
+        action: "include",
+        repositoryConditionId: common.id,
+        expectedText: common.text,
+      },
+    };
+    const staleInclusion = await cli("pr-condition-update", includeCommon);
+    assert.equal(staleInclusion.value.code, "CONDITION_CHANGED");
+    assert.equal(staleInclusion.value.effect, "none");
+    /** 公開経路の違いで、取り込みの拒否や重複の扱いが変わらないことを確かめる。 */
+    const includeViaMcp = async (input: typeof includeCommon) =>
+      (
+        await client.callTool({
+          name: `${toolPrefix}pr_condition_update`,
+          arguments: input,
+        })
+      ).structuredContent;
+    assert.deepEqual(await includeViaMcp(includeCommon), staleInclusion.value);
+    assert.deepEqual(
+      (await readConditions("pr_conditions_list", { prId: idA, version: 1 }))
+        .entries,
+      [],
+    );
+    includeCommon.change.expectedText = "Check the updated boundaries";
+    const included = await cli("pr-condition-update", includeCommon);
+    assert.equal(included.exit, 0, JSON.stringify(included.value));
+    assert.equal(
+      included.value.data.entries[0].text,
+      "Check the updated boundaries",
+    );
+    const duplicateInclusion = await includeViaMcp(includeCommon);
+    assert.ok(
+      typeof duplicateInclusion === "object" &&
+        duplicateInclusion !== null &&
+        "code" in duplicateInclusion,
+    );
+    assert.equal(duplicateInclusion.code, "CONDITION_ALREADY_INCLUDED");
+    assert.equal(
+      (
+        await cli("pr-repository-condition-update", {
+          repositoryId,
+          change: {
+            action: "remove",
+            id: common.id,
+            expectedText: "Check the updated boundaries",
+          },
+        })
+      ).exit,
+      0,
+    );
+    assert.equal(
+      (await readConditions("pr_conditions_list", guiVersion)).entries[0].text,
+      conditionText,
+    );
     const guiRead = await globalApp.execute(
       null,
       { kind: "user" },
@@ -1084,7 +1247,14 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     assert.equal(approved.data.approval?.headCommit, headA);
     assert.deepEqual(
       changes.filter((kind) => kind !== "reviewed"),
-      ["created", "created", "approval-requested", "created", "updated"],
+      [
+        "created",
+        "created",
+        "approval-requested",
+        "created",
+        "updated",
+        "updated",
+      ],
     );
     assert.equal(changes.at(-1), "reviewed");
     await assertMergeRejected(
@@ -1113,6 +1283,20 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
           () => {},
         )
       ).ok,
+    );
+    const reportedFailure = await cli("pr-condition-update", {
+      ...guiVersion,
+      change: {
+        action: "judge",
+        id: common.id,
+        expectedText: common.text,
+        judgment: { status: "NG", evidence: "An independent check failed." },
+      },
+    });
+    assert.equal(
+      reportedFailure.exit,
+      0,
+      JSON.stringify(reportedFailure.value),
     );
     const merged =
       providerId === "codex"
@@ -1575,6 +1759,136 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     );
 
     const prIdB = secondPr.data.id;
+    const conditionVersion = { prId: prIdB, version: 1 };
+    const conditionAdded = await client.callTool({
+      name: `${toolPrefix}pr_condition_update`,
+      arguments: {
+        ...conditionVersion,
+        change: {
+          action: "put",
+          text: "Check saved review evidence",
+          tags: ["Persistence", "Review"],
+        },
+      },
+    });
+    assert.equal(
+      conditionAdded.isError,
+      undefined,
+      JSON.stringify(conditionAdded.structuredContent),
+    );
+    const [condition] = (
+      await readConditions("pr_conditions_list", {
+        ...conditionVersion,
+        query: "persist",
+        tags: ["review"],
+      })
+    ).entries;
+    assert.deepEqual(condition.origin, { kind: "pr" });
+    assert.equal(condition.judgment, null);
+    const currentText = "Check how v1 review evidence is retained";
+    const changedCondition = await client.callTool({
+      name: `${toolPrefix}pr_condition_update`,
+      arguments: {
+        ...conditionVersion,
+        change: {
+          action: "put",
+          id: condition.id,
+          expectedText: condition.text,
+          text: currentText,
+          tags: condition.tags,
+        },
+      },
+    });
+    assert.equal(
+      changedCondition.isError,
+      undefined,
+      JSON.stringify(changedCondition.structuredContent),
+    );
+    const judgment = {
+      status: "OutOfScope",
+      reason: "Persistence was excluded in v1.",
+    };
+    const judgeCondition = {
+      ...conditionVersion,
+      change: {
+        action: "judge",
+        id: condition.id,
+        expectedText: currentText,
+        judgment,
+      },
+    };
+    for (const change of [
+      { ...judgeCondition.change, expectedText: condition.text },
+      {
+        action: "put",
+        id: condition.id,
+        expectedText: condition.text,
+        text: "Another stale rewrite",
+      },
+      { action: "remove", id: condition.id, expectedText: condition.text },
+    ]) {
+      const body = { ...conditionVersion, change };
+      const command = await cli("pr-condition-update", body);
+      assert.equal(command.value.code, "CONDITION_CHANGED");
+      assert.equal(command.value.effect, "none");
+      assert.deepEqual(
+        (
+          await client.callTool({
+            name: `${toolPrefix}pr_condition_update`,
+            arguments: body,
+          })
+        ).structuredContent,
+        command.value,
+      );
+    }
+    for (const invalid of [
+      { status: "OutOfScope", evidence: "The reason is missing" },
+      { status: "OK", evidence: "Checked", reason: "Only for OutOfScope" },
+    ]) {
+      const body = {
+        ...judgeCondition,
+        change: { ...judgeCondition.change, judgment: invalid },
+      };
+      assert.equal((await cli("pr-condition-update", body)).exit, 2);
+      assert.equal(
+        (
+          await client.callTool({
+            name: `${toolPrefix}pr_condition_update`,
+            arguments: body,
+          })
+        ).isError,
+        true,
+      );
+    }
+    assert.deepEqual(
+      (await readConditions("pr_conditions_list", conditionVersion)).entries,
+      [{ ...condition, text: currentText }],
+    );
+    const judgedCondition = await cli("pr-condition-update", judgeCondition);
+    assert.equal(
+      judgedCondition.exit,
+      0,
+      JSON.stringify(judgedCondition.value),
+    );
+    const [judged] = (
+      await readConditions("pr_conditions_list", conditionVersion)
+    ).entries;
+    assert.deepEqual(judged.judgment?.actor, actor);
+    assert.equal(judged.judgment?.status, "OutOfScope");
+    assert.equal(judged.judgment.reason, judgment.reason);
+    const tagged = await cli("pr-condition-update", {
+      ...conditionVersion,
+      change: {
+        action: "put",
+        id: judged.id,
+        expectedText: judged.text,
+        text: judged.text,
+        tags: [...judged.tags, "Release"],
+      },
+    });
+    assert.equal(tagged.exit, 0, JSON.stringify(tagged.value));
+    const taggedCondition = { ...judged, tags: [...judged.tags, "Release"] };
+    assert.deepEqual(tagged.value.data.entries[0], taggedCondition);
     await gitB("switch", "-q", "topic");
     await mkdir(join(repoB, ".withmate"));
     await writeFile(
@@ -1594,6 +1908,21 @@ async function verifyBoundLocalPr(providerId: "codex" | "antigravity") {
     });
     assert.equal(submit.exit, 0, JSON.stringify(submit.value));
     assert.equal(submit.value.data.latestVersion, 2);
+    assert.deepEqual(
+      await readConditions("pr_conditions_list", conditionVersion),
+      { ...conditionVersion, editable: false, entries: [taggedCondition] },
+    );
+    assert.deepEqual(
+      (await readConditions("pr_conditions_list", { prId: prIdB, version: 2 }))
+        .entries,
+      [{ ...taggedCondition, judgment: null }],
+    );
+    const staleCondition = await cli("pr-condition-update", {
+      ...conditionVersion,
+      change: { action: "remove", id: judged.id, expectedText: judged.text },
+    });
+    assert.equal(staleCondition.value.code, "VERSION_CHANGED");
+    assert.equal(staleCondition.value.effect, "none");
     // 実行や許可を増やさず、通常ページ外の未確定履歴と別リポジトリの同じ ID を用意する。
     const oldRun = {
       id: randomUUID(),

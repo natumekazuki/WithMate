@@ -18,6 +18,7 @@ import {
   type LocalPrVersion,
 } from "../../src-shared/local-pr/local-pr-contract.js";
 import type { LocalPrChatAction } from "../../src-shared/local-pr/local-pr-chat.js";
+import { filterLocalPrConditions } from "../../src-shared/local-pr/local-pr-conditions.js";
 import type { SessionTarget } from "../../src-shared/session/session-target.js";
 import {
   assertRuntimeTurnAdmission,
@@ -48,6 +49,11 @@ import {
   LocalPrCiService,
   type LocalPrCiRequest,
 } from "./local-pr-ci-service.js";
+import {
+  newLocalPrConditionContents,
+  requireCurrentCondition,
+  snapshotLocalPrCondition,
+} from "./local-pr-conditions.js";
 import {
   gitLine,
   gitObjectId,
@@ -110,6 +116,10 @@ type GitCoreRequest = Exclude<
       | "pr_request_approval"
       | "pr_reopen"
       | "review_prs"
+      | "pr_repository_conditions_list"
+      | "pr_repository_condition_update"
+      | "pr_conditions_list"
+      | "pr_condition_update"
       | LocalPrCiRequest["operation"];
   }
 >;
@@ -202,6 +212,10 @@ const chatActions: Partial<Record<LocalPrCoreOperation, LocalPrChatAction>> = {
 };
 
 const operations = new Set<LocalPrCoreOperation>([
+  "pr_repository_conditions_list",
+  "pr_repository_condition_update",
+  "pr_conditions_list",
+  "pr_condition_update",
   "pr_list",
   "review_prs",
   "pr_branches",
@@ -560,6 +574,99 @@ export class LocalPrService {
           );
       }
       switch (request.operation) {
+        case "pr_repository_conditions_list":
+        case "pr_repository_condition_update": {
+          const { repositoryId } = request.input;
+          const data = await this.deps.repositoryOperations.runForId(
+            repositoryId,
+            async () => {
+              guard();
+              if (!(await registry.readRepository(repositoryId)))
+                throw new LocalPrError(
+                  "PR_REPOSITORY_UNAVAILABLE",
+                  "The saved repository is unavailable.",
+                );
+              const entries =
+                await store.readRepositoryConditions(repositoryId);
+              await assertCaller?.();
+              guard();
+              if (request.operation === "pr_repository_conditions_list")
+                return {
+                  repositoryId,
+                  entries: filterLocalPrConditions(entries, request.input),
+                };
+              const { change } = request.input;
+              if (change.action === "remove")
+                entries.splice(
+                  entries.indexOf(requireCurrentCondition(entries, change)),
+                  1,
+                );
+              else {
+                const item = newLocalPrConditionContents(change);
+                if ("id" in change)
+                  entries[
+                    entries.indexOf(requireCurrentCondition(entries, change))
+                  ] = item;
+                else entries.push(item);
+              }
+              try {
+                await store.saveRepositoryConditions(repositoryId, entries);
+              } catch (error) {
+                throw storeWriteError(error);
+              }
+              return { repositoryId, entries };
+            },
+          );
+          return { ok: true, data: data as LocalPrData<T> };
+        }
+        case "pr_conditions_list":
+        case "pr_condition_update": {
+          const { prId, version } = request.input;
+          const repositoryId = savedRepositoryId!;
+          const data = await this.deps.repositoryOperations.runForId(
+            repositoryId,
+            async () => {
+              guard();
+              const record = requireLocalPr(
+                await store.readLocalPr(repositoryId, prId, false),
+              );
+              localPrVersion(record.versions, version);
+              const entries = await store.readVersionConditions(
+                repositoryId,
+                prId,
+                version,
+              );
+              if (request.operation === "pr_conditions_list") {
+                await assertCaller?.();
+                guard();
+                return {
+                  prId,
+                  version,
+                  editable:
+                    record.summary.state === "open" &&
+                    version === record.summary.latestVersion,
+                  entries: filterLocalPrConditions(entries, request.input),
+                };
+              }
+              await this.updateCondition(
+                {
+                  actor: identity.data,
+                  origin,
+                  store,
+                  repository: record,
+                  guard,
+                  assertOwner,
+                  assertCaller,
+                },
+                record,
+                entries,
+                request.input,
+              );
+              return { prId, version, editable: true, entries };
+            },
+          );
+          return { ok: true, data: data as LocalPrData<T> };
+        }
         case "pr_ci_status":
         case "pr_ci_run":
         case "pr_ci_cancel":
@@ -885,6 +992,70 @@ export class LocalPrService {
       workspacePath: repositoryPath,
       requestedWorkspacePath: repositoryPath,
     };
+  }
+
+  /** 保存済みの最新版だけを変更し、過去版・承認・差分の比較端点は変更しない。 */
+  private async updateCondition(
+    ctx: Execution<RegisteredRepository>,
+    record: LocalPrRecord,
+    entries: LocalPrData<"pr_conditions_list">["entries"],
+    { version, change }: LocalPrInput<"pr_condition_update">,
+  ): Promise<void> {
+    requireOpenVersion(record, version);
+    switch (change.action) {
+      case "include": {
+        const source = requireCurrentCondition(
+          await ctx.store.readRepositoryConditions(record.repositoryId),
+          {
+            id: change.repositoryConditionId,
+            expectedText: change.expectedText,
+          },
+        );
+        if (entries.some((entry) => entry.id === source.id))
+          throw new LocalPrError(
+            "CONDITION_ALREADY_INCLUDED",
+            "The repository condition is already included.",
+          );
+        entries.push(snapshotLocalPrCondition(source));
+        break;
+      }
+      case "put": {
+        const contents = newLocalPrConditionContents(change);
+        if (!("id" in change)) {
+          entries.push({ ...contents, origin: { kind: "pr" }, judgment: null });
+          break;
+        }
+        const entry = requireCurrentCondition(entries, change);
+        entries[entries.indexOf(entry)] = {
+          ...entry,
+          ...contents,
+          judgment: entry.text === contents.text ? entry.judgment : null,
+        };
+        break;
+      }
+      case "remove":
+        entries.splice(
+          entries.indexOf(requireCurrentCondition(entries, change)),
+          1,
+        );
+        break;
+      case "judge": {
+        const entry = requireCurrentCondition(entries, change);
+        entry.judgment = {
+          ...change.judgment,
+          actor: ctx.actor,
+          actorTitle: (await this.commentAuthorTitle(ctx.actor)) ?? null,
+          judgedAt: new Date().toISOString(),
+        };
+        break;
+      }
+    }
+    await ctx.assertCaller?.();
+    await this.save(ctx, record, {
+      summary: record.summary,
+      approval: record.approval,
+      conditions: entries,
+    });
   }
 
   /** 版とコメントが取得できていれば、現在の Git が読めなくても履歴を返す。 */
